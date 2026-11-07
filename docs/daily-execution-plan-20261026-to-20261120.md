@@ -423,3 +423,34 @@ Scope guardrails: no merge without owner approval; no production DB/Auth/Storage
   4. Execute and capture allow/deny tests for signed-out/unconfirmed users, customer/merchant/rider states, pending/rejected/disabled accounts, staff vs owner, and owner AAL1/AAL2. Include the exact commit SHA, workflow run, and test output.
   5. Reforecast the remaining customer browse, cart/order, merchant, rider, promotion, simulated payment, commission, COD, and regression scope only after the auth foundation has repeatable test evidence.
 - Scope guardrail: no production Supabase/Auth/Storage/grant/RLS/permission changes, no account/data changes, no PR merge, and no Midnight Meals work.
+
+
+## Daily scorecard — 2026-11-07
+
+- Date and target deliverable: Saturday 7 November — foundation regression and scope lock. Acceptance requires repeatable foundation tests to be rerun, high-priority foundation failures to be fixed, and infeasible MVP items to be explicitly deferred through an owner-approved scope baseline.
+- Status: **Red (foundation regression cannot be evidenced; MVP scope lock remains unresolved)**. The current `main` tree still contains no test/spec files or test directory, `package.json` has no test script, and the effective CI workflow has only a build job. Therefore there is no repeatable auth/profile/route regression suite to rerun today. No application-source commit has landed on `main` since the 6 November scorecard. This is an acceptance and schedule-risk assessment, not a claim that a production exploit or runtime failure was reproduced.
+- Evidence snapshot:
+  - Main HEAD at start of review: [`d4b69085b9e1a6aeb4a03985d42303a63f70ff15`](https://github.com/romrawinitt20/Dumri/commit/d4b69085b9e1a6aeb4a03985d42303a63f70ff15), commit message `docs: record Dumri Nov 6 auth test gate scorecard`, committed 2026-11-06T12:51:49Z. The commit diff modifies only `docs/daily-execution-plan-20261026-to-20261120.md` (35 additions, no deletions); it contains no app-source, test, migration, or workflow changes. The recent `main` history contains no newer commit dated 7 November at review time.
+  - Latest main workflow: [Dumri CI run #42220918791](https://github.com/romrawinitt20/Dumri/actions/runs/42220918791), event `push`, branch `main`, exact head SHA `d4b69085b9e1a6aeb4a03985d42303a63f70ff15`, status `completed`, conclusion `success`. Its only job, `build`, completed checkout, Node.js 22 setup, dependency installation, and `npm run build` successfully. This is build/type-check evidence only; it is not a regression, Auth, authorization, or E2E test result.
+  - Recursive `main` tree at the reviewed SHA contains 64 entries and is not truncated. It includes `.github/workflows/ci.yml`, the Auth/ProtectedRoute source, and two SQL draft documents under `docs/drafts/`; it contains no test/spec files, test directory, or `supabase/migrations/` directory. Repository contents do not evidence an isolated local/staging test harness.
+  - [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) defines only one `build` job (checkout, Node.js 22, `npm install`, `npm run build`). [`package.json`](../package.json) defines `dev`, `build`, and `preview`; there is no `test` script.
+  - Current [`src/App.tsx`](../src/App.tsx) exposes public demo routes and wraps only `/dashboard` with `ProtectedRoute`. [`src/auth/AuthProvider.tsx`](../src/auth/AuthProvider.tsx) restores session and signs out but exposes no MFA/AAL state; [`src/components/ProtectedRoute.tsx`](../src/components/ProtectedRoute.tsx) checks configuration, loading, signed-in user, and confirmed phone, not profile role/status or AAL2.
+  - Open PRs #4 (Email OTP) and #5 (Auth/profile test matrix) remain Draft and unmerged; they are not part of `main` and are not counted as implementation or executed test evidence. PR #3 (preview setup) is also Draft and unmerged.
+  - The GitHub branch API reports `main` as `protected: false`; required status-check enforcement is not evidenced.
+- What actually passed:
+  - Read-only inspection verified the current `main` HEAD, recent commit history, full recursive tree, target execution plan, package scripts, workflow definition, latest workflow run and its job steps, branch protection state, and open PR states.
+  - Build-only CI completed successfully on exact SHA `d4b69085b9e1a6aeb4a03985d42303a63f70ff15` in run #42220918791; every step in the only `build` job concluded `success`.
+  - No production Supabase/Auth/Storage/grant/RLS/permission changes, account/data changes, PR merge, or Midnight Meals work was performed.
+- Not passed / blocked:
+  - The planned foundation regression cannot be rerun because no repeatable test command, fixtures, test directory, or test CI job exists on `main`.
+  - No runtime evidence exists in this review for session restore, OTP, profile linkage, role/approval route denial, Owner/Staff authorization, MFA/AAL1/AAL2, or the core customer/merchant/rider journeys.
+  - No application-source fix or feature implementation is present in the latest `main` commit; the latest change is documentation only.
+  - The plan calls for an MVP scope lock, but no owner-approved revised scope/defer list is evidenced. The scorecard records the need for that decision; it does not change product scope on the owner's behalf.
+- Impact on 20 November 2026 target: **Red / schedule at risk, not declared impossible.** Thirteen calendar days remain after 7 November. The repository currently provides build evidence but no repeatable foundation regression evidence, so the testable-MVP acceptance claim is not supported. Recovery depends on an owner-approved narrow scope, an isolated test target, and a small repeatable test suite before expanding feature work.
+- Next actions:
+  1. Obtain/record the owner's explicit MVP scope lock: keep only flows that can be implemented and repeatably tested with synthetic data and simulated payments; mark all other items deferred rather than silently treating them as complete.
+  2. Establish Local Supabase CLI + Docker or a separately approved staging project, using synthetic disposable identities only.
+  3. Add a minimal reproducible harness for Auth/session, profile linkage, and protected-route allow/deny behavior; do not target the shared production project for negative tests.
+  4. Add focused tests to CI, then capture exact commit SHA, workflow run, and test output. Keep build success separate from security acceptance.
+  5. Resume customer browse/menu, cart/order, merchant, rider, promotion, simulated payment, commission, COD, and regression work only against the approved scope and tested foundations.
+- Scope guardrail: no production Supabase/Auth/Storage/grant/RLS/permission changes, no account/data changes, no PR merge, and no Midnight Meals work.
