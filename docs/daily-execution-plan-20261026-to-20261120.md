@@ -454,3 +454,36 @@ Scope guardrails: no merge without owner approval; no production DB/Auth/Storage
   4. Add focused tests to CI, then capture exact commit SHA, workflow run, and test output. Keep build success separate from security acceptance.
   5. Resume customer browse/menu, cart/order, merchant, rider, promotion, simulated payment, commission, COD, and regression work only against the approved scope and tested foundations.
 - Scope guardrail: no production Supabase/Auth/Storage/grant/RLS/permission changes, no account/data changes, no PR merge, and no Midnight Meals work.
+
+
+## Daily scorecard — 2026-11-08
+
+- Date and target deliverable: Sunday 8 November — customer browse and menu. Acceptance requires approved shops/categories/items to be visible, unapproved shops excluded, and loading/empty/error states tested.
+- Status: **Red (today's acceptance gate is not met; the unresolved Auth/test-environment blocker continues to put the 20 November target at risk).** A partial in-memory demo prototype exists, but it is not an implemented/tested customer browse flow backed by controlled test data.
+- Evidence snapshot:
+  - Main HEAD at start of review: [`3f84363578c4f329eb6e677b187e463772438d7c`](https://github.com/romrawinitt20/Dumri/commit/3f84363578c4f329eb6e677b187e463772438d7c), committed 2026-11-07T12:12:49Z. The latest commit changes only this execution-plan document; no application-source, test, migration, or workflow change is present in that commit. The recent commit list contains no newer main commit at review time.
+  - Latest completed main workflow: [Dumri CI run #42371475404](https://github.com/romrawinitt20/Dumri/actions/runs/42371475404), event `push`, branch `main`, exact head SHA `3f84363578c4f329eb6e677b187e463772438d7c`, conclusion `success`. Its only job, `build`, completed checkout, Node.js 22 setup, dependency installation, and `npm run build` successfully. The combined commit-status endpoint returned no separate status contexts. This is build/type-check evidence only, not a browse/menu, Auth, authorization, or E2E test.
+  - The workflow definition `.github/workflows/ci.yml` contains only the `build` job. `package.json` has `dev`, `build`, and `preview` scripts; no test script is defined.
+  - The recursive main tree contains 64 entries and is not truncated. The only path matching test/spec tooling is `docs/manual-auth-and-demo-test-checklist.md`, which is a manual checklist, not an executable test suite. No test directory/spec files or `supabase/migrations/` directory is present. Two SQL drafts under `docs/drafts/` are proposals, not applied migrations.
+  - `src/pages/DemoPage.tsx` contains a hard-coded array of three sample shops with one sample item each and uses component state for the simulated order. The page itself states that it does not connect to the database or accept real payment. It does not model shop approval state, query categories/items, or provide evidence of tested loading/empty/error states. `src/App.tsx` exposes `/demo` publicly; the only protected application route remains `/dashboard`. The dashboard reads `fn_my_profile` but is not a customer browse/menu page.
+  - `src/pages/PayoutDemoPage.tsx` is also an in-memory demo using fixed sample payouts; it is not evidence of a real payout workflow.
+  - The GitHub branch object reports `protected: false`; the repository rulesets endpoint returned an empty list. The branch-protection detail endpoint itself returned HTTP 403 to this integration, so its detailed settings could not be independently inspected.
+  - Open PRs #4 (Email OTP) and #5 (Auth/profile test matrix) remain Draft and unmerged; neither is part of `main` and neither is counted as implementation or executed test evidence.
+- What actually passed:
+  - Read-only inspection verified the current main SHA, recent commit history, full recursive tree, today's plan acceptance criteria, current source files, CI workflow, latest workflow run/job, and PR #4/#5 states.
+  - Build-only CI passed on exact SHA `3f84363578c4f329eb6e677b187e463772438d7c` in run #42371475404; all steps in the only `build` job concluded `success`.
+  - Source inspection confirmed that an isolated in-memory order demo exists. This is prototype presence only; no manual browser execution or runtime test was performed in this review.
+  - No production Supabase/Auth/Storage/grant/RLS/permission changes, account/data changes, PR merge, or Midnight Meals work was performed.
+- Not passed / blocked:
+  - Today's customer browse/menu acceptance is not met: there is no verified approved-shop filter, no test proving unapproved shops are excluded, and no tested categories/items data flow.
+  - Loading, empty, and error states have not been exercised with recorded results.
+  - No automated or recorded manual runtime tests were found for customer browse/menu, Auth/session, profile linkage, role/approval denial, Owner/Staff authorization, or MFA/AAL1/AAL2.
+  - The unresolved Auth/authorization blocker remains; no isolated Local Supabase/Staging harness or owner-approved revised MVP scope is evidenced on `main`.
+- Impact on 20 November 2026 target: **Red / schedule at risk, not declared impossible.** Twelve calendar days remain after 8 November. The current repository proves a successful build and contains a static demo prototype, but it does not prove the planned customer browse/menu acceptance or the Auth foundation needed for a testable MVP.
+- Next actions:
+  1. Keep the existing security boundary: do not point negative tests at the shared production Supabase project. Establish Local Supabase CLI + Docker or a separately approved staging target with synthetic accounts/data.
+  2. Obtain/record the owner's explicit MVP scope lock and deferred-feature list; do not change product scope on the owner's behalf.
+  3. Implement the minimum customer browse/menu against controlled test fixtures or isolated staging data, with an explicit approved/unapproved shop state and category/item ownership.
+  4. Add repeatable tests proving approved shops are visible, pending/rejected shops are excluded, and loading/empty/error states behave correctly.
+  5. Add the Auth/session/profile/route tests and run them in CI before treating the foundation as accepted. Record exact test output, commit SHA, and workflow run.
+- Scope guardrail: no production Supabase/Auth/Storage/grant/RLS/permission changes, no account/data changes, no PR merge, and no Midnight Meals work.
