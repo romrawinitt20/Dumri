@@ -12,6 +12,8 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { supabase } from '../../src/lib/supabase';
+import { DemoStore } from '../../src/services/demoStore';
+import { useAuth } from '../../src/context/AuthContext';
 import type { OrderStatus } from '../../src/types/database.types';
 
 type OrderListItem = {
@@ -30,6 +32,7 @@ type OrderListItem = {
 
 export default function CustomerOrdersScreen() {
   const router = useRouter();
+  const { profile, signOut } = useAuth();
   const [orders, setOrders] = useState<OrderListItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -37,32 +40,61 @@ export default function CustomerOrdersScreen() {
 
   useEffect(() => {
     fetchOrders();
-  }, []);
+  }, [profile]);
 
   const fetchOrders = async () => {
     try {
-      const { data, error } = await supabase
-        .from('orders')
-        .select(`
-          id,
-          order_no,
-          status,
-          total_amount,
-          placed_at,
-          created_at,
-          payment_method,
-          payment_status,
-          merchant_profiles (
-            shop_name
-          )
-        `)
-        .order('created_at', { ascending: false });
+      setLoading(true);
+      const customerId = profile?.id || 7;
+      let fetched: OrderListItem[] = [];
 
-      if (error) {
-        console.warn('Error fetching orders:', error.message);
-      } else {
-        setOrders((data as any) || []);
+      try {
+        const { data, error } = await supabase
+          .from('orders')
+          .select(`
+            id,
+            order_no,
+            status,
+            total_amount,
+            placed_at,
+            created_at,
+            payment_method,
+            payment_status,
+            merchant_profiles (
+              shop_name
+            )
+          `)
+          .eq('customer_id', customerId)
+          .order('created_at', { ascending: false });
+
+        if (!error && data && data.length > 0) {
+          fetched = data as any;
+        }
+      } catch (e) {
+        console.warn('Supabase customer orders query fallback:', e);
       }
+
+      // If empty or offline, merge with DemoStore
+      if (fetched.length === 0) {
+        const demoOrders = await DemoStore.getOrders();
+        fetched = demoOrders
+          .filter((o) => o.customer_id === customerId || o.customer_id === 7)
+          .map((o) => ({
+            id: o.id,
+            order_no: o.order_no,
+            status: o.status,
+            total_amount: o.total_amount,
+            placed_at: o.placed_at,
+            created_at: o.placed_at,
+            payment_method: o.payment_method,
+            payment_status: o.payment_status,
+            merchant_profiles: {
+              shop_name: o.shop_name,
+            },
+          }));
+      }
+
+      setOrders(fetched);
     } catch (err: any) {
       console.warn('Orders load error:', err.message);
     } finally {
@@ -85,7 +117,7 @@ export default function CustomerOrdersScreen() {
       case 'rider_assigned':
       case 'picked_up':
       case 'delivering':
-        return { text: 'กำลังจัดส่ง', color: '#FACC15', bg: '#29220A' };
+        return { text: 'ไรเดอร์กำลังนำส่ง', color: '#FACC15', bg: '#29220A' };
       case 'delivered':
         return { text: 'จัดส่งสำเร็จ', color: '#4ADE80', bg: '#0F3019' };
       case 'cancelled':
@@ -99,10 +131,15 @@ export default function CustomerOrdersScreen() {
   const filteredOrders = orders.filter((o) => {
     if (activeTab === 'all') return true;
     if (activeTab === 'active') {
-      return ![
-        'delivered',
-        'cancelled',
-        'merchant_rejected',
+      return [
+        'pending_payment',
+        'placed',
+        'merchant_accepted',
+        'preparing',
+        'ready_for_pickup',
+        'rider_assigned',
+        'picked_up',
+        'delivering',
       ].includes(o.status);
     }
     if (activeTab === 'completed') return o.status === 'delivered';
@@ -114,37 +151,67 @@ export default function CustomerOrdersScreen() {
 
   return (
     <SafeAreaView style={styles.safeContainer}>
-      {/* Header */}
       <View style={styles.header}>
-        <Text style={styles.headerTitle}>คำสั่งซื้อของฉัน</Text>
+        <View style={styles.brandRow}>
+          <View style={styles.logoBadge}>
+            <Text style={styles.logoText}>D</Text>
+          </View>
+          <Text style={styles.headerTitle}>ประวัติคำสั่งซื้อของฉัน</Text>
+        </View>
+
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <TouchableOpacity
+            style={styles.refreshBtn}
+            onPress={() => {
+              setRefreshing(true);
+              fetchOrders();
+            }}
+          >
+            <Text style={{ fontSize: 18 }}>🔄</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.refreshBtn} onPress={signOut}>
+            <Text style={{ fontSize: 18 }}>🚪</Text>
+          </TouchableOpacity>
+        </View>
       </View>
 
       {/* Filter Tabs */}
       <View style={styles.tabsRow}>
-        {[
-          { key: 'all', label: 'ทั้งหมด' },
-          { key: 'active', label: 'กำลังดำเนินการ' },
-          { key: 'completed', label: 'สำเร็จแล้ว' },
-          { key: 'cancelled', label: 'ยกเลิก' },
-        ].map((tab) => (
-          <TouchableOpacity
-            key={tab.key}
-            style={[
-              styles.tabBtn,
-              activeTab === tab.key && styles.tabBtnActive,
-            ]}
-            onPress={() => setActiveTab(tab.key as any)}
-          >
-            <Text
-              style={[
-                styles.tabBtnText,
-                activeTab === tab.key && styles.tabBtnTextActive,
-              ]}
-            >
-              {tab.label}
-            </Text>
-          </TouchableOpacity>
-        ))}
+        <TouchableOpacity
+          style={[styles.tabChip, activeTab === 'all' && styles.tabChipActive]}
+          onPress={() => setActiveTab('all')}
+        >
+          <Text style={[styles.tabText, activeTab === 'all' && styles.tabTextActive]}>
+            ทั้งหมด ({orders.length})
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={[styles.tabChip, activeTab === 'active' && styles.tabChipActive]}
+          onPress={() => setActiveTab('active')}
+        >
+          <Text style={[styles.tabText, activeTab === 'active' && styles.tabTextActive]}>
+            กำลังส่ง
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={[styles.tabChip, activeTab === 'completed' && styles.tabChipActive]}
+          onPress={() => setActiveTab('completed')}
+        >
+          <Text style={[styles.tabText, activeTab === 'completed' && styles.tabTextActive]}>
+            สำเร็จ
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={[styles.tabChip, activeTab === 'cancelled' && styles.tabChipActive]}
+          onPress={() => setActiveTab('cancelled')}
+        >
+          <Text style={[styles.tabText, activeTab === 'cancelled' && styles.tabTextActive]}>
+            ยกเลิก
+          </Text>
+        </TouchableOpacity>
       </View>
 
       {loading ? (
@@ -152,28 +219,10 @@ export default function CustomerOrdersScreen() {
           <ActivityIndicator size="large" color="#FACC15" />
           <Text style={styles.loadingText}>กำลังโหลดรายการคำสั่งซื้อ...</Text>
         </View>
-      ) : filteredOrders.length === 0 ? (
-        <View style={styles.emptyContainer}>
-          <View style={styles.emptyIconCircle}>
-            <Text style={styles.emptyIcon}>📋</Text>
-          </View>
-          <Text style={styles.emptyTitle}>ไม่มีรายการคำสั่งซื้อ</Text>
-          <Text style={styles.emptySubtitle}>
-            {activeTab === 'all'
-              ? 'คุณยังไม่มีประวัติคำสั่งซื้อ เริ่มสั่งอาหารร้านโปรดได้เลย!'
-              : 'ไม่พบรายการคำสั่งซื้อในหมวดหมู่นี้'}
-          </Text>
-          <TouchableOpacity
-            style={styles.browseButton}
-            onPress={() => router.push('/(customer)')}
-          >
-            <Text style={styles.browseButtonText}>เลือกร้านอาหารใกล้คุณ</Text>
-          </TouchableOpacity>
-        </View>
       ) : (
         <ScrollView
           style={styles.container}
-          contentContainerStyle={styles.listContent}
+          contentContainerStyle={styles.content}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
@@ -185,40 +234,77 @@ export default function CustomerOrdersScreen() {
             />
           }
         >
-          {filteredOrders.map((ord) => {
-            const badge = getStatusBadge(ord.status);
-            const shopName = ord.merchant_profiles?.shop_name || 'ร้านอาหาร Dumri';
-            const orderTime = new Date(ord.placed_at || ord.created_at).toLocaleString('th-TH', {
-              dateStyle: 'short',
-              timeStyle: 'short',
-            });
-
-            return (
+          {filteredOrders.length === 0 ? (
+            <View style={styles.emptyContainer}>
+              <Text style={styles.emptyIcon}>📋</Text>
+              <Text style={styles.emptyTitle}>ไม่มีรายการคำสั่งซื้อในหมวดนี้</Text>
+              <Text style={styles.emptySubtitle}>
+                สั่งอาหารอร่อยจากร้านโปรดใกล้คุณได้เลยตอนนี้
+              </Text>
               <TouchableOpacity
-                key={ord.id}
-                style={styles.orderCard}
-                onPress={() => router.push(`/(customer)/order/${ord.id}` as any)}
+                style={styles.browseButton}
+                onPress={() => router.push('/(customer)')}
               >
-                <View style={styles.cardTopRow}>
-                  <Text style={styles.shopName}>{shopName}</Text>
-                  <View style={[styles.badge, { backgroundColor: badge.bg }]}>
-                    <Text style={[styles.badgeText, { color: badge.color }]}>
-                      {badge.text}
-                    </Text>
-                  </View>
-                </View>
-
-                <Text style={styles.orderNo}>
-                  {ord.order_no ? `เลขที่ #${ord.order_no}` : `รหัสคำสั่งซื้อ #${ord.id}`}
-                </Text>
-
-                <View style={styles.cardBottomRow}>
-                  <Text style={styles.orderTime}>{orderTime}</Text>
-                  <Text style={styles.orderTotal}>{ord.total_amount} ฿</Text>
-                </View>
+                <Text style={styles.browseButtonText}>เลือกร้านอาหาร</Text>
               </TouchableOpacity>
-            );
-          })}
+            </View>
+          ) : (
+            filteredOrders.map((order) => {
+              const badge = getStatusBadge(order.status);
+              const orderTime = new Date(order.created_at || order.placed_at || '');
+
+              return (
+                <TouchableOpacity
+                  key={order.id}
+                  style={styles.orderCard}
+                  onPress={() =>
+                    router.push({
+                      pathname: '/(customer)/order/[id]',
+                      params: { id: order.id },
+                    })
+                  }
+                  activeOpacity={0.85}
+                >
+                  <View style={styles.cardHeader}>
+                    <View style={styles.shopInfo}>
+                      <Text style={styles.shopIcon}>🏪</Text>
+                      <View>
+                        <Text style={styles.shopName}>
+                          {order.merchant_profiles?.shop_name || 'ร้านอาหาร Dumri'}
+                        </Text>
+                        <Text style={styles.orderDate}>
+                          #{order.order_no || order.id} •{' '}
+                          {orderTime.toLocaleTimeString('th-TH', {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}{' '}
+                          น.
+                        </Text>
+                      </View>
+                    </View>
+
+                    <View style={[styles.badge, { backgroundColor: badge.bg }]}>
+                      <Text style={[styles.badgeText, { color: badge.color }]}>
+                        {badge.text}
+                      </Text>
+                    </View>
+                  </View>
+
+                  <View style={styles.cardDivider} />
+
+                  <View style={styles.cardFooter}>
+                    <Text style={styles.methodText}>
+                      {order.payment_method === 'cash' ? '💵 ชำระเงินสด' : '📱 PromptPay QR'}
+                    </Text>
+                    <View style={styles.amountBox}>
+                      <Text style={styles.amountLabel}>ยอดรวมสุทธิ</Text>
+                      <Text style={styles.amountValue}>฿{order.total_amount}</Text>
+                    </View>
+                  </View>
+                </TouchableOpacity>
+              );
+            })
+          )}
         </ScrollView>
       )}
     </SafeAreaView>
@@ -231,50 +317,81 @@ const styles = StyleSheet.create({
     backgroundColor: '#050505',
   },
   header: {
-    paddingHorizontal: 20,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
     paddingTop: Platform.OS === 'android' ? 36 : 10,
     paddingBottom: 14,
     borderBottomWidth: 1,
     borderBottomColor: '#18181B',
     backgroundColor: '#0A0A0A',
   },
+  brandRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  logoBadge: {
+    width: 38,
+    height: 38,
+    borderRadius: 8,
+    backgroundColor: '#FACC15',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 10,
+  },
+  logoText: {
+    color: '#000000',
+    fontSize: 22,
+    fontWeight: '900',
+  },
   headerTitle: {
     color: '#FFFFFF',
-    fontSize: 20,
+    fontSize: 18,
     fontWeight: '900',
+  },
+  refreshBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 8,
+    backgroundColor: '#1E1E22',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   tabsRow: {
     flexDirection: 'row',
     paddingHorizontal: 16,
-    paddingVertical: 12,
+    paddingVertical: 10,
     gap: 8,
+    backgroundColor: '#0A0A0A',
     borderBottomWidth: 1,
-    borderBottomColor: '#1A1A1E',
+    borderBottomColor: '#18181B',
   },
-  tabBtn: {
+  tabChip: {
     paddingVertical: 6,
     paddingHorizontal: 12,
-    borderRadius: 8,
-    backgroundColor: '#141416',
+    borderRadius: 20,
+    backgroundColor: '#18181B',
     borderWidth: 1,
-    borderColor: '#242428',
+    borderColor: '#27272A',
   },
-  tabBtnActive: {
+  tabChipActive: {
     backgroundColor: '#FACC15',
     borderColor: '#FACC15',
   },
-  tabBtnText: {
-    color: '#A1A1AA',
+  tabText: {
     fontSize: 12,
     fontWeight: '700',
+    color: '#A1A1AA',
   },
-  tabBtnTextActive: {
+  tabTextActive: {
     color: '#000000',
+    fontWeight: '900',
   },
   container: {
     flex: 1,
   },
-  listContent: {
+  content: {
     padding: 16,
     paddingBottom: 40,
   },
@@ -282,97 +399,31 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    padding: 32,
   },
   loadingText: {
     color: '#A1A1AA',
     fontSize: 13,
     marginTop: 10,
   },
-  orderCard: {
-    backgroundColor: '#111113',
-    borderRadius: 16,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: '#222226',
-    marginBottom: 12,
-  },
-  cardTopRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 6,
-  },
-  shopName: {
-    color: '#FFFFFF',
-    fontSize: 16,
-    fontWeight: '800',
-    flex: 1,
-    marginRight: 8,
-  },
-  badge: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-  },
-  badgeText: {
-    fontSize: 11,
-    fontWeight: '800',
-  },
-  orderNo: {
-    color: '#71717A',
-    fontSize: 12,
-    marginBottom: 10,
-  },
-  cardBottomRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    borderTopWidth: 1,
-    borderTopColor: '#1A1A1E',
-    paddingTop: 10,
-  },
-  orderTime: {
-    color: '#A1A1AA',
-    fontSize: 12,
-  },
-  orderTotal: {
-    color: '#FACC15',
-    fontSize: 16,
-    fontWeight: '900',
-  },
   emptyContainer: {
-    flex: 1,
     alignItems: 'center',
-    justifyContent: 'center',
-    padding: 32,
-  },
-  emptyIconCircle: {
-    width: 72,
-    height: 72,
-    borderRadius: 24,
-    backgroundColor: '#141416',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 16,
-    borderWidth: 1,
-    borderColor: '#242428',
+    padding: 40,
   },
   emptyIcon: {
-    fontSize: 32,
+    fontSize: 48,
+    marginBottom: 12,
   },
   emptyTitle: {
-    color: '#FFFFFF',
     fontSize: 17,
     fontWeight: '800',
-    marginBottom: 8,
+    color: '#FFFFFF',
+    marginBottom: 6,
   },
   emptySubtitle: {
-    color: '#71717A',
     fontSize: 13,
+    color: '#71717A',
     textAlign: 'center',
-    lineHeight: 20,
-    marginBottom: 24,
+    marginBottom: 20,
   },
   browseButton: {
     backgroundColor: '#FACC15',
@@ -383,6 +434,74 @@ const styles = StyleSheet.create({
   browseButtonText: {
     color: '#000000',
     fontSize: 14,
+    fontWeight: '900',
+  },
+  orderCard: {
+    backgroundColor: '#121214',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#242428',
+    padding: 16,
+    marginBottom: 12,
+  },
+  cardHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+  },
+  shopInfo: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+    marginRight: 10,
+  },
+  shopIcon: {
+    fontSize: 24,
+    marginRight: 10,
+  },
+  shopName: {
+    fontSize: 15,
     fontWeight: '800',
+    color: '#FFFFFF',
+    marginBottom: 2,
+  },
+  orderDate: {
+    fontSize: 11,
+    color: '#71717A',
+  },
+  badge: {
+    paddingVertical: 4,
+    paddingHorizontal: 8,
+    borderRadius: 6,
+  },
+  badgeText: {
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  cardDivider: {
+    height: 1,
+    backgroundColor: '#1F1F23',
+    marginVertical: 12,
+  },
+  cardFooter: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  methodText: {
+    fontSize: 12,
+    color: '#A1A1AA',
+  },
+  amountBox: {
+    alignItems: 'flex-end',
+  },
+  amountLabel: {
+    fontSize: 10,
+    color: '#71717A',
+  },
+  amountValue: {
+    fontSize: 16,
+    fontWeight: '900',
+    color: '#FACC15',
   },
 });

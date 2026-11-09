@@ -1,0 +1,341 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import type { OrderStatus, PaymentMethod, PaymentStatus } from '../types/database.types';
+
+export type DemoOrder = {
+  id: number;
+  order_no: string;
+  customer_id: number;
+  merchant_id: number;
+  rider_id: number | null;
+  shop_name: string;
+  shop_address: string;
+  customer_name: string;
+  customer_phone: string;
+  status: OrderStatus;
+  delivery_address: string;
+  delivery_detail?: string;
+  distance_km: number;
+  subtotal: number;
+  delivery_fee: number;
+  platform_fee: number;
+  total_amount: number;
+  gp_percent: number;
+  gp_amount: number;
+  merchant_payout: number;
+  rider_payout: number;
+  payment_method: PaymentMethod;
+  payment_status: PaymentStatus;
+  slip_url?: string;
+  items: {
+    name: string;
+    quantity: number;
+    price: number;
+    options?: string[];
+    note?: string;
+  }[];
+  placed_at: string;
+  completed_at?: string;
+};
+
+export type DemoAddress = {
+  id: number;
+  label: string;
+  address_text: string;
+  detail: string;
+  contact_name: string;
+  contact_phone: string;
+  lat: number;
+  lng: number;
+  is_default: boolean;
+};
+
+const STORAGE_KEY_ORDERS = 'dumri_demo_orders_v2';
+const STORAGE_KEY_ADDRESSES = 'dumri_demo_addresses_v2';
+const STORAGE_KEY_WALLET = 'dumri_demo_wallet_v2';
+
+const INITIAL_ADDRESSES: DemoAddress[] = [
+  {
+    id: 1,
+    label: 'คอนโด (บ้าน)',
+    address_text: 'คอนโด ลิฟวิง อารีย์ ซอย 1, แขวงสามเสนใน, เขตพญาไท, กรุงเทพฯ 10400',
+    detail: 'อาคาร A ชั้น 8 ห้อง 804 (ฝากไว้ที่ล็อบบี้ได้)',
+    contact_name: 'สมชาย รักดี',
+    contact_phone: '081-234-5678',
+    lat: 13.7797,
+    lng: 100.5447,
+    is_default: true,
+  },
+  {
+    id: 2,
+    label: 'ที่ทำงาน (ออฟฟิศ)',
+    address_text: 'อาคารเอสพี ทาวเวอร์ ถ.พหลโยธิน แขวงสามเสนใน เขตพญาไท กรุงเทพฯ',
+    detail: 'ชั้น 12 แผนกพัฒนาธุรกิจ',
+    contact_name: 'สมชาย รักดี',
+    contact_phone: '081-234-5678',
+    lat: 13.782,
+    lng: 100.546,
+    is_default: false,
+  },
+];
+
+const INITIAL_ORDERS: DemoOrder[] = [
+  {
+    id: 1001,
+    order_no: 'DMR-2026-001001',
+    customer_id: 7,
+    merchant_id: 2,
+    rider_id: 3,
+    shop_name: 'เส้น • สาย • ดึก',
+    shop_address: 'ซอยอารีย์ 2 พญาไท กรุงเทพฯ',
+    customer_name: 'สมชาย รักดี',
+    customer_phone: '081-234-5678',
+    status: 'delivering',
+    delivery_address: 'คอนโด ลิฟวิง อารีย์ ซอย 1, สามเสนใน, พญาไท, กทม.',
+    delivery_detail: 'ห้อง 804',
+    distance_km: 1.2,
+    subtotal: 170,
+    delivery_fee: 25,
+    platform_fee: 2,
+    total_amount: 197,
+    gp_percent: 7,
+    gp_amount: 11.9,
+    merchant_payout: 158.1,
+    rider_payout: 25,
+    payment_method: 'promptpay',
+    payment_status: 'paid',
+    slip_url: 'https://images.unsplash.com/photo-1554415707-9e49017aed81?q=80&w=400',
+    items: [
+      { name: 'บะหมี่ต้มยำหมูกรอบพิเศษ', quantity: 1, price: 80, options: ['เพิ่มหมูกรอบพิเศษ (+25฿)'] },
+      { name: 'เกี๊ยวหมูทอดกรอบ (6 ชิ้น)', quantity: 1, price: 55 },
+      { name: 'ชาไทยเย็น หวานมัน', quantity: 1, price: 35 },
+    ],
+    placed_at: new Date(Date.now() - 25 * 60 * 1000).toISOString(),
+  },
+  {
+    id: 1002,
+    order_no: 'DMR-2026-001002',
+    customer_id: 7,
+    merchant_id: 2,
+    rider_id: null,
+    shop_name: 'เส้น • สาย • ดึก',
+    shop_address: 'ซอยอารีย์ 2 พญาไท กรุงเทพฯ',
+    customer_name: 'คุณวิภาวรรณ',
+    customer_phone: '089-999-8888',
+    status: 'placed',
+    delivery_address: 'ซอยราชครู ถ.พหลโยธิน 5 สามเสนใน พญาไท กทม.',
+    distance_km: 1.8,
+    subtotal: 120,
+    delivery_fee: 25,
+    platform_fee: 2,
+    total_amount: 147,
+    gp_percent: 7,
+    gp_amount: 8.4,
+    merchant_payout: 111.6,
+    rider_payout: 25,
+    payment_method: 'promptpay',
+    payment_status: 'paid',
+    items: [
+      { name: 'ก๋วยเตี๋ยวเส้นเล็กน้ำใสหมูเด้ง', quantity: 1, price: 65 },
+      { name: 'เกี๊ยวหมูทอดกรอบ (6 ชิ้น)', quantity: 1, price: 55 },
+    ],
+    placed_at: new Date(Date.now() - 8 * 60 * 1000).toISOString(),
+  },
+  {
+    id: 1003,
+    order_no: 'DMR-2026-001003',
+    customer_id: 7,
+    merchant_id: 2,
+    rider_id: 3,
+    shop_name: 'เส้น • สาย • ดึก',
+    shop_address: 'ซอยอารีย์ 2 พญาไท กรุงเทพฯ',
+    customer_name: 'สมชาย รักดี',
+    customer_phone: '081-234-5678',
+    status: 'delivered',
+    delivery_address: 'คอนโด ลิฟวิง อารีย์ ซอย 1, สามเสนใน, พญาไท, กทม.',
+    distance_km: 0.8,
+    subtotal: 195,
+    delivery_fee: 20,
+    platform_fee: 2,
+    total_amount: 217,
+    gp_percent: 7,
+    gp_amount: 13.65,
+    merchant_payout: 181.35,
+    rider_payout: 20,
+    payment_method: 'promptpay',
+    payment_status: 'paid',
+    items: [
+      { name: 'บะหมี่ต้มยำหมูกรอบพิเศษ', quantity: 2, price: 160 },
+      { name: 'ชาไทยเย็น หวานมัน', quantity: 1, price: 35 },
+    ],
+    placed_at: new Date(Date.now() - 3 * 3600 * 1000).toISOString(),
+    completed_at: new Date(Date.now() - 2.5 * 3600 * 1000).toISOString(),
+  },
+  {
+    id: 1004,
+    order_no: 'DMR-2026-001004',
+    customer_id: 9,
+    merchant_id: 2,
+    rider_id: 3,
+    shop_name: 'เส้น • สาย • ดึก',
+    shop_address: 'ซอยอารีย์ 2 พญาไท กรุงเทพฯ',
+    customer_name: 'คุณชัยวัฒน์',
+    customer_phone: '082-111-2222',
+    status: 'delivered',
+    delivery_address: 'อารีย์การ์เดน ถ.พระราม 6 กทม.',
+    distance_km: 2.1,
+    subtotal: 320,
+    delivery_fee: 30,
+    platform_fee: 5,
+    total_amount: 355,
+    gp_percent: 7,
+    gp_amount: 22.4,
+    merchant_payout: 297.6,
+    rider_payout: 30,
+    payment_method: 'promptpay',
+    payment_status: 'paid',
+    items: [
+      { name: 'บะหมี่ต้มยำหมูกรอบพิเศษ', quantity: 3, price: 240 },
+      { name: 'เกี๊ยวหมูทอดกรอบ (6 ชิ้น)', quantity: 1, price: 55 },
+      { name: 'ชาไทยเย็น หวานมัน', quantity: 1, price: 25 },
+    ],
+    placed_at: new Date(Date.now() - 26 * 3600 * 1000).toISOString(),
+    completed_at: new Date(Date.now() - 25.5 * 3600 * 1000).toISOString(),
+  },
+  {
+    id: 1005,
+    order_no: 'DMR-2026-001005',
+    customer_id: 10,
+    merchant_id: 2,
+    rider_id: 3,
+    shop_name: 'เส้น • สาย • ดึก',
+    shop_address: 'ซอยอารีย์ 2 พญาไท กรุงเทพฯ',
+    customer_name: 'คุณสุชาดา',
+    customer_phone: '085-333-4444',
+    status: 'delivered',
+    delivery_address: 'ซอยสายลม ถ.พหลโยธิน 8 กทม.',
+    distance_km: 2.5,
+    subtotal: 450,
+    delivery_fee: 35,
+    platform_fee: 5,
+    total_amount: 490,
+    gp_percent: 7,
+    gp_amount: 31.5,
+    merchant_payout: 418.5,
+    rider_payout: 35,
+    payment_method: 'promptpay',
+    payment_status: 'paid',
+    items: [
+      { name: 'บะหมี่ต้มยำหมูกรอบพิเศษ', quantity: 4, price: 320 },
+      { name: 'เกี๊ยวหมูทอดกรอบ (6 ชิ้น)', quantity: 2, price: 110 },
+      { name: 'ชาไทยเย็น หวานมัน', quantity: 1, price: 20 },
+    ],
+    placed_at: new Date(Date.now() - 50 * 3600 * 1000).toISOString(),
+    completed_at: new Date(Date.now() - 49.2 * 3600 * 1000).toISOString(),
+  },
+];
+
+export class DemoStore {
+  static async getOrders(): Promise<DemoOrder[]> {
+    try {
+      const raw = await AsyncStorage.getItem(STORAGE_KEY_ORDERS);
+      if (raw) return JSON.parse(raw);
+      await AsyncStorage.setItem(STORAGE_KEY_ORDERS, JSON.stringify(INITIAL_ORDERS));
+      return INITIAL_ORDERS;
+    } catch {
+      return INITIAL_ORDERS;
+    }
+  }
+
+  static async saveOrders(orders: DemoOrder[]): Promise<void> {
+    try {
+      await AsyncStorage.setItem(STORAGE_KEY_ORDERS, JSON.stringify(orders));
+    } catch (e) {
+      console.warn('Error saving demo orders:', e);
+    }
+  }
+
+  static async addOrder(newOrder: Omit<DemoOrder, 'id' | 'order_no'>): Promise<DemoOrder> {
+    const orders = await this.getOrders();
+    const id = Date.now() % 100000;
+    const order_no = `DMR-2026-${String(id).padStart(6, '0')}`;
+    const fullOrder: DemoOrder = {
+      ...newOrder,
+      id,
+      order_no,
+    };
+    const updated = [fullOrder, ...orders];
+    await this.saveOrders(updated);
+    return fullOrder;
+  }
+
+  static async updateOrderStatus(
+    orderId: number,
+    status: OrderStatus,
+    patch?: Partial<DemoOrder>
+  ): Promise<DemoOrder | null> {
+    const orders = await this.getOrders();
+    const idx = orders.findIndex((o) => o.id === orderId);
+    if (idx === -1) return null;
+
+    orders[idx] = {
+      ...orders[idx],
+      status,
+      ...patch,
+      ...(status === 'delivered' ? { completed_at: new Date().toISOString() } : {}),
+    };
+    await this.saveOrders(orders);
+    return orders[idx];
+  }
+
+  static async getAddresses(): Promise<DemoAddress[]> {
+    try {
+      const raw = await AsyncStorage.getItem(STORAGE_KEY_ADDRESSES);
+      if (raw) return JSON.parse(raw);
+      await AsyncStorage.setItem(STORAGE_KEY_ADDRESSES, JSON.stringify(INITIAL_ADDRESSES));
+      return INITIAL_ADDRESSES;
+    } catch {
+      return INITIAL_ADDRESSES;
+    }
+  }
+
+  static async addAddress(
+    addr: Omit<DemoAddress, 'id' | 'is_default'>
+  ): Promise<DemoAddress> {
+    const list = await this.getAddresses();
+    const id = Date.now() % 10000;
+    const newAddress: DemoAddress = {
+      ...addr,
+      id,
+      is_default: list.length === 0,
+    };
+    const updated = [newAddress, ...list];
+    await AsyncStorage.setItem(STORAGE_KEY_ADDRESSES, JSON.stringify(updated));
+    return newAddress;
+  }
+
+  static async getRiderWalletBalance(): Promise<number> {
+    try {
+      const raw = await AsyncStorage.getItem(STORAGE_KEY_WALLET);
+      if (raw !== null) return Number(raw);
+      // Seed initial wallet balance: 1,480 THB
+      await AsyncStorage.setItem(STORAGE_KEY_WALLET, '1480');
+      return 1480;
+    } catch {
+      return 1480;
+    }
+  }
+
+  static async addRiderEarnings(amount: number): Promise<number> {
+    const current = await this.getRiderWalletBalance();
+    const updated = current + amount;
+    await AsyncStorage.setItem(STORAGE_KEY_WALLET, String(updated));
+    return updated;
+  }
+
+  static async withdrawRiderWallet(amount: number): Promise<number> {
+    const current = await this.getRiderWalletBalance();
+    const updated = Math.max(0, current - amount);
+    await AsyncStorage.setItem(STORAGE_KEY_WALLET, String(updated));
+    return updated;
+  }
+}

@@ -22,6 +22,9 @@ export type DBOrderItemPayload = {
   quantity: number;
   option_ids: number[];
   note?: string;
+  name?: string;
+  price?: number;
+  options?: CartItemOption[];
 };
 
 type CartContextType = {
@@ -137,6 +140,9 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       quantity: i.quantity,
       option_ids: i.options.map((o) => o.id),
       note: i.note?.trim() || undefined,
+      name: i.item.name,
+      price: i.item.price,
+      options: i.options,
     }));
   };
 

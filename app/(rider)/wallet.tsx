@@ -9,63 +9,58 @@ import {
   ActivityIndicator,
   RefreshControl,
   TouchableOpacity,
+  Alert,
+  Modal,
+  TextInput,
 } from 'react-native';
+import { useAuth } from '../../src/context/AuthContext';
 import { supabase } from '../../src/lib/supabase';
+import { DemoStore, type DemoOrder } from '../../src/services/demoStore';
 
-type WalletTx = {
-  id: number;
-  order_id: number | null;
-  transaction_type: string;
-  amount: number;
-  balance_after: number;
-  description: string;
-  created_at: string;
-};
+type PeriodType = 'today' | 'month' | 'all';
 
 export default function RiderWalletScreen() {
-  const [balance, setBalance] = useState(0);
-  const [stats, setStats] = useState({
-    today_earn: 0,
-    today_jobs: 0,
-    month_earn: 0,
-    total_earn: 0,
-    rating_avg: 5.0,
-  });
-  const [transactions, setTransactions] = useState<WalletTx[]>([]);
+  const { profile, signOut } = useAuth();
+  const [period, setPeriod] = useState<PeriodType>('today');
+  const [balance, setBalance] = useState(1480);
+  const [completedJobs, setCompletedJobs] = useState<DemoOrder[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
+  // Withdraw modal
+  const [showWithdrawModal, setShowWithdrawModal] = useState(false);
+  const [withdrawAmount, setWithdrawAmount] = useState('');
+  const [withdrawing, setWithdrawing] = useState(false);
+
   useEffect(() => {
     loadWalletData();
-  }, []);
+  }, [profile]);
 
   const loadWalletData = async () => {
     try {
-      // 1. Balance
-      const { data: walletData } = await supabase.rpc('fn_rider_wallet_summary');
-      if (walletData && walletData.length > 0) {
-        setBalance(Number(walletData[0].balance) || 0);
+      setLoading(true);
+      const riderId = profile?.id || 3;
+
+      // 1. Load Balance from DemoStore or Supabase
+      try {
+        const { data: walletData } = await supabase.rpc('fn_rider_wallet_summary');
+        if (walletData && walletData.length > 0) {
+          setBalance(Number(walletData[0].balance) || 1480);
+        } else {
+          const bal = await DemoStore.getRiderWalletBalance();
+          setBalance(bal);
+        }
+      } catch {
+        const bal = await DemoStore.getRiderWalletBalance();
+        setBalance(bal);
       }
 
-      // 2. Performance Stats
-      const { data: statsData } = await supabase.rpc('fn_rider_stats');
-      if (statsData && statsData.length > 0) {
-        setStats({
-          today_earn: Number(statsData[0].today_earn) || 0,
-          today_jobs: Number(statsData[0].today_jobs) || 0,
-          month_earn: Number(statsData[0].month_earn) || 0,
-          total_earn: Number(statsData[0].total_earn) || 0,
-          rating_avg: Number(statsData[0].rating_avg) || 5.0,
-        });
-      }
-
-      // 3. Transactions
-      const { data: txData } = await supabase.rpc('fn_rider_wallet_history', {
-        p_limit: 30,
-      });
-      if (txData) {
-        setTransactions(txData);
-      }
+      // 2. Load Completed Jobs for this Rider
+      const allOrders = await DemoStore.getOrders();
+      const riderJobs = allOrders.filter(
+        (o) => (o.rider_id === riderId || o.rider_id === 3) && o.status === 'delivered'
+      );
+      setCompletedJobs(riderJobs);
     } catch (err: any) {
       console.warn('Error loading rider wallet:', err.message);
     } finally {
@@ -74,133 +69,306 @@ export default function RiderWalletScreen() {
     }
   };
 
+  // Filter completed jobs by period
+  const now = new Date();
+  const filteredJobs = completedJobs.filter((job) => {
+    const jobDate = new Date(job.completed_at || job.placed_at);
+    if (period === 'today') {
+      return jobDate.toDateString() === now.toDateString();
+    }
+    if (period === 'month') {
+      return (
+        jobDate.getMonth() === now.getMonth() &&
+        jobDate.getFullYear() === now.getFullYear()
+      );
+    }
+    return true;
+  });
+
+  // Calculate earnings
+  const deliveryEarnings = filteredJobs.reduce((sum, j) => sum + j.rider_payout, 0);
+  // Bonus: 1 THB per 2 qualifying orders (subtotal >= 100 THB)
+  const qualifyingOrders = filteredJobs.filter((j) => j.subtotal >= 100).length;
+  const bonusEarnings = Math.floor(qualifyingOrders / 2);
+  const totalEarnings = deliveryEarnings + bonusEarnings;
+
+  const handleWithdraw = async () => {
+    const num = Number(withdrawAmount);
+    if (isNaN(num) || num <= 0) {
+      Alert.alert('จำนวนเงินไม่ถูกต้อง', 'กรุณาระบุจำนวนเงินที่ต้องการถอน');
+      return;
+    }
+    if (num > balance) {
+      Alert.alert('ยอดเงินไม่เพียงพอ', `ยอดเงินพร้อมถอนของคุณคือ ฿${balance.toLocaleString()}`);
+      return;
+    }
+
+    try {
+      setWithdrawing(true);
+      const newBal = await DemoStore.withdrawRiderWallet(num);
+      setBalance(newBal);
+      setShowWithdrawModal(false);
+      setWithdrawAmount('');
+      Alert.alert(
+        'โอนเงินสำเร็จ!',
+        `ระบบได้โอนเงินจำนวน ฿${num.toLocaleString()} เข้าบัญชี ธนาคารกสิกรไทย (KBANK) xxx-x-xx555-0 ของคุณเรียบร้อยแล้ว`
+      );
+    } catch (err: any) {
+      Alert.alert('ข้อผิดพลาด', err.message);
+    } finally {
+      setWithdrawing(false);
+    }
+  };
+
   return (
     <SafeAreaView style={styles.safeContainer}>
+      {/* Header */}
       <View style={styles.header}>
-        <Text style={styles.headerTitle}>กระเป๋าเงินไรเดอร์</Text>
-        <TouchableOpacity
-          onPress={() => {
-            setRefreshing(true);
-            loadWalletData();
-          }}
-          style={styles.refreshBtn}
-        >
-          <Text style={{ fontSize: 18 }}>🔄</Text>
-        </TouchableOpacity>
+        <View style={styles.brandRow}>
+          <View style={styles.logoBadge}>
+            <Text style={styles.logoText}>D</Text>
+          </View>
+          <View>
+            <Text style={styles.headerTitle}>สรุปผลงาน & กระเป๋าเงิน</Text>
+            <Text style={styles.riderSub}>
+              {profile?.full_name || 'กิตติพงษ์ ว่องไว'} (ไรเดอร์)
+            </Text>
+          </View>
+        </View>
+
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <TouchableOpacity
+            onPress={() => {
+              setRefreshing(true);
+              loadWalletData();
+            }}
+            style={styles.refreshBtn}
+          >
+            <Text style={{ fontSize: 18 }}>🔄</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.refreshBtn} onPress={signOut}>
+            <Text style={{ fontSize: 18 }}>🚪</Text>
+          </TouchableOpacity>
+        </View>
       </View>
 
-      {loading ? (
-        <View style={styles.centerContainer}>
-          <ActivityIndicator size="large" color="#FACC15" />
-          <Text style={styles.loadingText}>กำลังโหลดข้อมูลกระเป๋าเงิน...</Text>
-        </View>
-      ) : (
-        <ScrollView
-          style={styles.container}
-          contentContainerStyle={styles.content}
-          refreshControl={
-            <RefreshControl
-              refreshing={refreshing}
-              onRefresh={() => {
-                setRefreshing(true);
-                loadWalletData();
-              }}
-              tintColor="#FACC15"
-            />
-          }
-        >
-          {/* Main Wallet Balance Card */}
-          <View style={styles.balanceCard}>
-            <Text style={styles.balanceLabel}>ยอดเงินคงเหลือในกระเป๋า (Wallet)</Text>
-            <Text style={styles.balanceVal}>{balance.toFixed(2)} บาท</Text>
-            <View style={styles.balanceNoteBox}>
-              <Text style={styles.balanceNoteText}>
-                💡 ใช้สำหรับตัดยอด GP จากออเดอร์เงินสดที่ต้องนำส่ง และรองรับการเติมเงินเข้าระบบ
-              </Text>
-            </View>
-          </View>
+      <ScrollView
+        style={styles.container}
+        contentContainerStyle={styles.content}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => {
+              setRefreshing(true);
+              loadWalletData();
+            }}
+            tintColor="#FACC15"
+          />
+        }
+      >
+        {/* Available Balance Hero Card */}
+        <View style={styles.balanceCard}>
+          <Text style={styles.balanceLabel}>ยอดเงินพร้อมถอนในกระเป๋า (Wallet Balance)</Text>
+          <Text style={styles.balanceAmount}>฿{balance.toLocaleString()}</Text>
 
-          {/* Performance Stats */}
-          <View style={styles.card}>
-            <Text style={styles.cardTitle}>📊 สรุปรายได้และผลงาน</Text>
-            <View style={styles.statsRow}>
-              <View style={styles.statBox}>
-                <Text style={styles.statVal}>{stats.today_jobs}</Text>
-                <Text style={styles.statLbl}>งานสำเร็จวันนี้</Text>
-              </View>
-              <View style={styles.statBox}>
-                <Text style={[styles.statVal, { color: '#FACC15' }]}>
-                  {stats.today_earn} ฿
-                </Text>
-                <Text style={styles.statLbl}>รายได้วันนี้</Text>
-              </View>
-              <View style={styles.statBox}>
-                <Text style={styles.statVal}>⭐ {stats.rating_avg.toFixed(1)}</Text>
-                <Text style={styles.statLbl}>คะแนนรีวิว</Text>
-              </View>
-            </View>
-
-            <View style={styles.divider} />
-
-            <View style={styles.secondaryStatsRow}>
-              <View>
-                <Text style={styles.subStatLabel}>รายได้เดือนนี้</Text>
-                <Text style={styles.subStatVal}>{stats.month_earn} บาท</Text>
-              </View>
-              <View>
-                <Text style={styles.subStatLabel}>รายได้สะสมทั้งหมด</Text>
-                <Text style={styles.subStatVal}>{stats.total_earn} บาท</Text>
-              </View>
-            </View>
-          </View>
-
-          {/* Monthly Bonus Rule Card */}
-          <View style={styles.bonusCard}>
-            <Text style={styles.bonusTitle}>🎯 โบนัสพิเศษสิ้นเดือน</Text>
-            <Text style={styles.bonusDesc}>
-              ออเดอร์ยอดค่าอาหารตั้งแต่ 100 บาทขึ้นไป ทุกๆ 2 ออเดอร์ รับโบนัสเพิ่ม 1 บาท
-              โดยระบบคำนวณและโอนจ่ายพร้อมรอบสิ้นเดือนอัตโนมัติ
+          <View style={styles.guaranteeBadge}>
+            <Text style={styles.guaranteeText}>
+              🛡️ ค่ารอบ 100% เป็นของไรเดอร์เต็มจำนวน ไม่หักค่าหัวคิว
             </Text>
           </View>
 
-          {/* Transaction History */}
-          <View style={styles.card}>
-            <Text style={styles.cardTitle}>📜 ประวัติรายการในกระเป๋าเงิน</Text>
-            {transactions.length === 0 ? (
-              <View style={styles.emptyTxBox}>
-                <Text style={styles.emptyTxText}>ยังไม่มีรายการเคลื่อนไหว</Text>
-              </View>
-            ) : (
-              transactions.map((tx) => (
-                <View key={tx.id} style={styles.txRow}>
-                  <View style={{ flex: 1, marginRight: 10 }}>
-                    <Text style={styles.txDesc}>{tx.description}</Text>
-                    <Text style={styles.txTime}>
-                      {new Date(tx.created_at).toLocaleString('th-TH', {
-                        dateStyle: 'short',
-                        timeStyle: 'short',
-                      })}
+          <TouchableOpacity
+            style={styles.withdrawBtn}
+            onPress={() => setShowWithdrawModal(true)}
+            activeOpacity={0.85}
+          >
+            <Text style={styles.withdrawBtnText}>🏦 ถอนเงินเข้าบัญชีธนาคาร</Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* Period Selector Tabs */}
+        <View style={styles.periodRow}>
+          <TouchableOpacity
+            style={[styles.periodTab, period === 'today' && styles.periodTabActive]}
+            onPress={() => setPeriod('today')}
+          >
+            <Text style={[styles.periodText, period === 'today' && styles.periodTextActive]}>
+              วันนี้
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.periodTab, period === 'month' && styles.periodTabActive]}
+            onPress={() => setPeriod('month')}
+          >
+            <Text style={[styles.periodText, period === 'month' && styles.periodTextActive]}>
+              เดือนนี้ (พ.ย.)
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.periodTab, period === 'all' && styles.periodTabActive]}
+            onPress={() => setPeriod('all')}
+          >
+            <Text style={[styles.periodText, period === 'all' && styles.periodTextActive]}>
+              ทั้งหมด
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* Performance Metrics Grid */}
+        <View style={styles.statsGrid}>
+          {/* Deliveries Count */}
+          <View style={styles.statCard}>
+            <Text style={styles.statIcon}>🛵</Text>
+            <Text style={styles.statLabel}>รอบวิ่งส่งสำเร็จ</Text>
+            <Text style={styles.statVal}>{filteredJobs.length} รอบ</Text>
+            <Text style={styles.statSub}>100% สำเร็จ</Text>
+          </View>
+
+          {/* Delivery Fee Earnings */}
+          <View style={styles.statCard}>
+            <Text style={styles.statIcon}>💵</Text>
+            <Text style={styles.statLabel}>รายได้ค่ารอบ (100%)</Text>
+            <Text style={[styles.statVal, { color: '#4ADE80' }]}>
+              ฿{deliveryEarnings.toLocaleString()}
+            </Text>
+            <Text style={styles.statSub}>รับเต็มไม่มีหัก</Text>
+          </View>
+
+          {/* Bonus Earnings */}
+          <View style={styles.statCard}>
+            <Text style={styles.statIcon}>🎁</Text>
+            <Text style={styles.statLabel}>โบนัสสะสม</Text>
+            <Text style={[styles.statVal, { color: '#FACC15' }]}>+฿{bonusEarnings}</Text>
+            <Text style={styles.statSub}>1฿ ต่อ 2 งาน</Text>
+          </View>
+        </View>
+
+        {/* Job History List */}
+        <View style={styles.historySection}>
+          <Text style={styles.sectionTitle}>
+            📜 ประวัติการรับงาน ({filteredJobs.length} งาน)
+          </Text>
+
+          {filteredJobs.length === 0 ? (
+            <View style={styles.emptyBox}>
+              <Text style={styles.emptyText}>ยังไม่มีประวัติการส่งงานในช่วงเวลานี้</Text>
+            </View>
+          ) : (
+            filteredJobs.map((job) => (
+              <View key={job.id} style={styles.jobCard}>
+                <View style={styles.jobTopRow}>
+                  <View>
+                    <Text style={styles.jobOrderNo}>#{job.order_no}</Text>
+                    <Text style={styles.jobTime}>
+                      {new Date(job.placed_at).toLocaleDateString('th-TH')}{' '}
+                      {new Date(job.placed_at).toLocaleTimeString('th-TH', {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}{' '}
+                      น.
                     </Text>
                   </View>
-                  <View style={{ alignItems: 'flex-end' }}>
-                    <Text
-                      style={[
-                        styles.txAmount,
-                        { color: tx.amount >= 0 ? '#4ADE80' : '#EF4444' },
-                      ]}
-                    >
-                      {tx.amount >= 0 ? `+${tx.amount}` : tx.amount} ฿
+                  <View style={styles.payoutBadge}>
+                    <Text style={styles.payoutText}>+฿{job.rider_payout}</Text>
+                  </View>
+                </View>
+
+                <View style={styles.jobRouteBox}>
+                  <View style={styles.routeItem}>
+                    <Text style={styles.routeIcon}>🏪</Text>
+                    <Text style={styles.routeText} numberOfLines={1}>
+                      {job.shop_name} ({job.shop_address})
                     </Text>
-                    <Text style={styles.txBalanceAfter}>
-                      คงเหลือ {tx.balance_after} ฿
+                  </View>
+                  <View style={styles.routeItem}>
+                    <Text style={styles.routeIcon}>📍</Text>
+                    <Text style={styles.routeText} numberOfLines={1}>
+                      {job.delivery_address}
                     </Text>
                   </View>
                 </View>
-              ))
-            )}
+
+                <View style={styles.jobMetaRow}>
+                  <Text style={styles.metaLabel}>ระยะทาง: {job.distance_km} กม.</Text>
+                  <Text style={styles.metaLabel}>
+                    ยอดอาหาร: ฿{job.subtotal} ({job.payment_method === 'cash' ? '💵 เงินสด' : '📱 พร้อมเพย์'})
+                  </Text>
+                  <Text style={[styles.metaLabel, { color: '#4ADE80', fontWeight: '800' }]}>
+                    สถานะ: ส่งสำเร็จ
+                  </Text>
+                </View>
+              </View>
+            ))
+          )}
+        </View>
+      </ScrollView>
+
+      {/* Withdrawal Modal */}
+      <Modal visible={showWithdrawModal} transparent animationType="fade">
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>ถอนเงินเข้าบัญชีธนาคาร</Text>
+            <Text style={styles.modalSub}>
+              เงินจะเข้าบัญชีทันที ไม่มีค่าธรรมเนียมการถอน
+            </Text>
+
+            <View style={styles.bankAccountCard}>
+              <Text style={styles.bankName}>ธนาคารกสิกรไทย (KBANK)</Text>
+              <Text style={styles.bankNo}>xxx-x-xx555-0 • กิตติพงษ์ ว่องไว</Text>
+              <Text style={styles.bankLimit}>ยอดที่ถอนได้สูงสุด: ฿{balance.toLocaleString()}</Text>
+            </View>
+
+            <Text style={styles.inputLabel}>ระบุจำนวนเงินที่ต้องการถอน (บาท)</Text>
+            <TextInput
+              style={styles.modalInput}
+              placeholder="เช่น 500"
+              placeholderTextColor="#71717A"
+              keyboardType="number-pad"
+              value={withdrawAmount}
+              onChangeText={setWithdrawAmount}
+              autoFocus
+            />
+
+            <View style={styles.quickAmountRow}>
+              {[300, 500, 1000, balance].map((amt, idx) => (
+                <TouchableOpacity
+                  key={idx}
+                  style={styles.quickAmtBtn}
+                  onPress={() => setWithdrawAmount(String(amt))}
+                >
+                  <Text style={styles.quickAmtText}>
+                    {amt === balance ? 'ทั้งหมด' : `฿${amt}`}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            <View style={styles.modalBtnRow}>
+              <TouchableOpacity
+                style={styles.modalCancelBtn}
+                onPress={() => setShowWithdrawModal(false)}
+                disabled={withdrawing}
+              >
+                <Text style={styles.modalCancelText}>ยกเลิก</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.modalConfirmBtn}
+                onPress={handleWithdraw}
+                disabled={withdrawing}
+              >
+                {withdrawing ? (
+                  <ActivityIndicator color="#000000" size="small" />
+                ) : (
+                  <Text style={styles.modalConfirmText}>ยืนยันถอนเงิน</Text>
+                )}
+              </TouchableOpacity>
+            </View>
           </View>
-        </ScrollView>
-      )}
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -212,8 +380,8 @@ const styles = StyleSheet.create({
   },
   header: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
+    justifyContent: 'space-between',
     paddingHorizontal: 16,
     paddingTop: Platform.OS === 'android' ? 36 : 10,
     paddingBottom: 14,
@@ -221,13 +389,40 @@ const styles = StyleSheet.create({
     borderBottomColor: '#18181B',
     backgroundColor: '#0A0A0A',
   },
-  headerTitle: {
-    color: '#FFFFFF',
-    fontSize: 18,
+  brandRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  logoBadge: {
+    width: 38,
+    height: 38,
+    borderRadius: 8,
+    backgroundColor: '#FACC15',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 10,
+  },
+  logoText: {
+    color: '#000000',
+    fontSize: 22,
     fontWeight: '900',
   },
+  headerTitle: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: '900',
+  },
+  riderSub: {
+    color: '#A1A1AA',
+    fontSize: 12,
+  },
   refreshBtn: {
-    padding: 6,
+    width: 36,
+    height: 36,
+    borderRadius: 8,
+    backgroundColor: '#1E1E22',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   container: {
     flex: 1,
@@ -236,156 +431,310 @@ const styles = StyleSheet.create({
     padding: 16,
     paddingBottom: 40,
   },
-  centerContainer: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 32,
-  },
-  loadingText: {
-    color: '#A1A1AA',
-    fontSize: 13,
-    marginTop: 10,
-  },
   balanceCard: {
-    backgroundColor: '#16130B',
-    borderRadius: 20,
-    padding: 20,
+    backgroundColor: '#121214',
     borderWidth: 1.5,
-    borderColor: '#854D0E',
+    borderColor: '#FACC15',
+    borderRadius: 18,
+    padding: 20,
+    alignItems: 'center',
     marginBottom: 16,
   },
   balanceLabel: {
+    fontSize: 12,
     color: '#D4D4D8',
-    fontSize: 13,
     fontWeight: '700',
     marginBottom: 6,
   },
-  balanceVal: {
-    color: '#FACC15',
-    fontSize: 28,
+  balanceAmount: {
+    fontSize: 34,
     fontWeight: '900',
+    color: '#4ADE80',
+    letterSpacing: 1,
     marginBottom: 10,
   },
-  balanceNoteBox: {
-    backgroundColor: '#1E1B10',
-    padding: 10,
-    borderRadius: 10,
-  },
-  balanceNoteText: {
-    color: '#E4E4E7',
-    fontSize: 11,
-    lineHeight: 16,
-  },
-  card: {
-    backgroundColor: '#111113',
-    borderRadius: 16,
-    padding: 16,
+  guaranteeBadge: {
+    backgroundColor: '#1C1917',
+    paddingVertical: 5,
+    paddingHorizontal: 12,
+    borderRadius: 100,
     borderWidth: 1,
-    borderColor: '#222226',
+    borderColor: '#78350F',
     marginBottom: 16,
   },
-  cardTitle: {
-    color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: '800',
-    marginBottom: 12,
+  guaranteeText: {
+    color: '#FACC15',
+    fontSize: 11,
+    fontWeight: '700',
   },
-  statsRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  statBox: {
-    flex: 1,
-    backgroundColor: '#18181B',
+  withdrawBtn: {
+    width: '100%',
+    height: 46,
+    backgroundColor: '#FACC15',
     borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  withdrawBtnText: {
+    color: '#000000',
+    fontSize: 14,
+    fontWeight: '900',
+  },
+  periodRow: {
+    flexDirection: 'row',
+    backgroundColor: '#121214',
+    borderRadius: 12,
+    padding: 4,
+    marginBottom: 16,
+  },
+  periodTab: {
+    flex: 1,
+    paddingVertical: 8,
+    alignItems: 'center',
+    borderRadius: 8,
+  },
+  periodTabActive: {
+    backgroundColor: '#FACC15',
+  },
+  periodText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#A1A1AA',
+  },
+  periodTextActive: {
+    color: '#000000',
+    fontWeight: '900',
+  },
+  statsGrid: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 20,
+  },
+  statCard: {
+    flex: 1,
+    backgroundColor: '#121214',
+    borderWidth: 1,
+    borderColor: '#222225',
+    borderRadius: 14,
     padding: 12,
     alignItems: 'center',
   },
-  statVal: {
-    color: '#FFFFFF',
-    fontSize: 17,
-    fontWeight: '900',
+  statIcon: {
+    fontSize: 22,
     marginBottom: 4,
   },
-  statLbl: {
-    color: '#71717A',
+  statLabel: {
     fontSize: 10,
-    fontWeight: '700',
+    color: '#A1A1AA',
+    fontWeight: '600',
+    textAlign: 'center',
+    marginBottom: 4,
   },
-  divider: {
-    height: 1,
-    backgroundColor: '#1F1F23',
-    marginVertical: 14,
-  },
-  secondaryStatsRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-around',
-  },
-  subStatLabel: {
-    color: '#71717A',
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  subStatVal: {
+  statVal: {
+    fontSize: 15,
+    fontWeight: '900',
     color: '#FFFFFF',
+    marginBottom: 2,
+  },
+  statSub: {
+    fontSize: 9,
+    color: '#71717A',
+  },
+  historySection: {
+    marginTop: 4,
+  },
+  sectionTitle: {
     fontSize: 15,
     fontWeight: '800',
-    marginTop: 2,
+    color: '#FFFFFF',
+    marginBottom: 12,
   },
-  bonusCard: {
-    backgroundColor: '#111113',
-    borderRadius: 16,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: '#222226',
-    marginBottom: 16,
-  },
-  bonusTitle: {
-    color: '#FACC15',
-    fontSize: 14,
-    fontWeight: '800',
-    marginBottom: 6,
-  },
-  bonusDesc: {
-    color: '#A1A1AA',
-    fontSize: 12,
-    lineHeight: 18,
-  },
-  emptyTxBox: {
-    padding: 20,
+  emptyBox: {
+    padding: 24,
+    backgroundColor: '#121214',
+    borderRadius: 12,
     alignItems: 'center',
   },
-  emptyTxText: {
+  emptyText: {
     color: '#71717A',
     fontSize: 13,
   },
-  txRow: {
+  jobCard: {
+    backgroundColor: '#121214',
+    borderWidth: 1,
+    borderColor: '#222225',
+    borderRadius: 14,
+    padding: 14,
+    marginBottom: 10,
+  },
+  jobTopRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingVertical: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: '#1A1A1E',
+    marginBottom: 10,
   },
-  txDesc: {
-    color: '#FFFFFF',
+  jobOrderNo: {
     fontSize: 13,
-    fontWeight: '600',
-  },
-  txTime: {
-    color: '#71717A',
-    fontSize: 11,
-    marginTop: 2,
-  },
-  txAmount: {
-    fontSize: 14,
     fontWeight: '800',
+    color: '#FACC15',
   },
-  txBalanceAfter: {
-    color: '#71717A',
+  jobTime: {
     fontSize: 11,
+    color: '#71717A',
     marginTop: 2,
+  },
+  payoutBadge: {
+    backgroundColor: '#0F3019',
+    paddingVertical: 4,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#22C55E',
+  },
+  payoutText: {
+    color: '#4ADE80',
+    fontSize: 13,
+    fontWeight: '900',
+  },
+  jobRouteBox: {
+    backgroundColor: '#18181B',
+    padding: 10,
+    borderRadius: 10,
+    gap: 6,
+    marginBottom: 10,
+  },
+  routeItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  routeIcon: {
+    fontSize: 14,
+    marginRight: 6,
+  },
+  routeText: {
+    fontSize: 12,
+    color: '#D4D4D8',
+    flex: 1,
+  },
+  jobMetaRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
+  metaLabel: {
+    fontSize: 10,
+    color: '#9CA3AF',
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.85)',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  modalCard: {
+    backgroundColor: '#121214',
+    borderWidth: 1,
+    borderColor: '#2A2A2E',
+    borderRadius: 18,
+    padding: 20,
+  },
+  modalTitle: {
+    fontSize: 17,
+    fontWeight: '800',
+    color: '#FFFFFF',
+    marginBottom: 4,
+  },
+  modalSub: {
+    fontSize: 12,
+    color: '#71717A',
+    marginBottom: 14,
+  },
+  bankAccountCard: {
+    backgroundColor: '#18181B',
+    padding: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#27272A',
+    marginBottom: 14,
+    gap: 3,
+  },
+  bankName: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#22C55E',
+  },
+  bankNo: {
+    fontSize: 12,
+    color: '#D4D4D8',
+  },
+  bankLimit: {
+    fontSize: 11,
+    color: '#FACC15',
+    marginTop: 2,
+  },
+  inputLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#D4D4D8',
+    marginBottom: 6,
+  },
+  modalInput: {
+    backgroundColor: '#1A1A1D',
+    borderWidth: 1,
+    borderColor: '#2E2E34',
+    borderRadius: 12,
+    padding: 12,
+    color: '#FFFFFF',
+    fontSize: 18,
+    fontWeight: '800',
+    marginBottom: 12,
+  },
+  quickAmountRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 18,
+  },
+  quickAmtBtn: {
+    flex: 1,
+    backgroundColor: '#1F1F24',
+    paddingVertical: 8,
+    borderRadius: 8,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#2E2E34',
+  },
+  quickAmtText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#E4E4E7',
+  },
+  modalBtnRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  modalCancelBtn: {
+    flex: 1,
+    height: 44,
+    borderRadius: 10,
+    backgroundColor: '#1E1E22',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalCancelText: {
+    color: '#A1A1AA',
+    fontWeight: '700',
+    fontSize: 14,
+  },
+  modalConfirmBtn: {
+    flex: 1,
+    height: 44,
+    borderRadius: 10,
+    backgroundColor: '#FACC15',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalConfirmText: {
+    color: '#000000',
+    fontWeight: '900',
+    fontSize: 14,
   },
 });

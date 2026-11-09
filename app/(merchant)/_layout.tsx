@@ -44,6 +44,13 @@ export default function MerchantTabsLayout() {
           tabBarIcon: ({ color }) => <Text style={{ fontSize: 18, color }}>📜</Text>,
         }}
       />
+      <Tabs.Screen
+        name="reports"
+        options={{
+          title: 'รายงาน & รายได้',
+          tabBarIcon: ({ color }) => <Text style={{ fontSize: 18, color }}>📊</Text>,
+        }}
+      />
     </Tabs>
   );
 }

@@ -10,10 +10,13 @@ import {
   RefreshControl,
   SafeAreaView,
   Platform,
+  Modal,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { supabase } from '../../src/lib/supabase';
 import { useAuth } from '../../src/context/AuthContext';
+import { useCart } from '../../src/context/CartContext';
+import type { AppRole } from '../../src/types/database.types';
 
 // Showcase shops matching the design
 const SHOWCASE_SHOPS = [
@@ -83,12 +86,18 @@ const CATEGORIES = [
 
 export default function CustomerHomeScreen() {
   const router = useRouter();
-  const { signOut } = useAuth();
+  const { signOut, loginAsDemo } = useAuth();
+  const { itemCount } = useCart();
   const [activeCategory, setActiveCategory] = useState('ทั้งหมด');
   const [searchVisible, setSearchVisible] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [shops, setShops] = useState(SHOWCASE_SHOPS);
+  const [selectedAddressText, setSelectedAddressText] = useState('อารีย์, กรุงเทพฯ');
+
+  // Modals
+  const [showLocationModal, setShowLocationModal] = useState(false);
+  const [showRoleModal, setShowRoleModal] = useState(false);
 
   const fetchLiveShops = async () => {
     try {
@@ -98,7 +107,6 @@ export default function CustomerHomeScreen() {
       });
 
       if (!error && data && data.length > 0) {
-        // Map live shops
         const mapped = data.map((item: any, idx: number) => ({
           id: item.user_id?.toString() || idx.toString(),
           name: item.shop_name,
@@ -115,7 +123,6 @@ export default function CustomerHomeScreen() {
         }));
         setShops(mapped);
       } else {
-        // Use showcase matching the reference design
         setShops(SHOWCASE_SHOPS);
       }
     } catch {
@@ -132,6 +139,26 @@ export default function CustomerHomeScreen() {
   const onRefresh = () => {
     setRefreshing(true);
     fetchLiveShops();
+  };
+
+  const handleSwitchRole = async (role: AppRole) => {
+    setShowRoleModal(false);
+    await loginAsDemo(role);
+    switch (role) {
+      case 'merchant':
+        router.replace('/(merchant)');
+        break;
+      case 'rider':
+        router.replace('/(rider)');
+        break;
+      case 'admin':
+        router.replace('/(admin)');
+        break;
+      case 'customer':
+      default:
+        router.replace('/(customer)');
+        break;
+    }
   };
 
   const filteredShops = shops.filter((shop) => {
@@ -160,29 +187,44 @@ export default function CustomerHomeScreen() {
 
         {/* Right Actions */}
         <View style={styles.headerActions}>
-          <TouchableOpacity style={styles.locationButton}>
+          <TouchableOpacity
+            style={styles.locationButton}
+            onPress={() => setShowLocationModal(true)}
+            activeOpacity={0.8}
+          >
             <Text style={styles.pinIcon}>📍</Text>
             <Text style={styles.locationText} numberOfLines={1}>
-              อารีย์, กรุงเทพฯ
+              {selectedAddressText}
             </Text>
           </TouchableOpacity>
 
-          <TouchableOpacity style={styles.iconBtn} onPress={() => router.push('/(customer)/orders')}>
+          <TouchableOpacity
+            style={styles.iconBtn}
+            onPress={() => router.push('/(customer)/orders')}
+            activeOpacity={0.8}
+          >
             <Text style={styles.actionIcon}>🕒</Text>
           </TouchableOpacity>
 
-          <TouchableOpacity style={styles.iconBtn} onPress={signOut}>
+          <TouchableOpacity
+            style={styles.iconBtn}
+            onPress={signOut}
+            activeOpacity={0.8}
+          >
             <Text style={styles.actionIcon}>🚪</Text>
           </TouchableOpacity>
 
           <TouchableOpacity
             style={styles.cartButton}
             onPress={() => router.push('/(customer)/cart')}
+            activeOpacity={0.8}
           >
             <Text style={styles.cartIcon}>🛍️</Text>
-            <View style={styles.cartBadge}>
-              <Text style={styles.cartBadgeText}>2</Text>
-            </View>
+            {itemCount > 0 && (
+              <View style={styles.cartBadge}>
+                <Text style={styles.cartBadgeText}>{itemCount}</Text>
+              </View>
+            )}
           </TouchableOpacity>
         </View>
       </View>
@@ -206,11 +248,16 @@ export default function CustomerHomeScreen() {
             <TouchableOpacity
               style={[styles.heroControlBtn, searchVisible && styles.heroControlBtnActive]}
               onPress={() => setSearchVisible(!searchVisible)}
+              activeOpacity={0.8}
             >
               <Text style={styles.heroControlIcon}>🔍</Text>
             </TouchableOpacity>
 
-            <TouchableOpacity style={styles.heroControlBtn}>
+            <TouchableOpacity
+              style={styles.heroControlBtn}
+              onPress={() => setShowRoleModal(true)}
+              activeOpacity={0.8}
+            >
               <Text style={styles.heroControlIcon}>⚙️</Text>
             </TouchableOpacity>
           </View>
@@ -330,6 +377,99 @@ export default function CustomerHomeScreen() {
           ))}
         </View>
       </ScrollView>
+
+      {/* Location Picker Modal */}
+      <Modal visible={showLocationModal} transparent animationType="slide">
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>📍 เลือกที่อยู่จัดส่ง</Text>
+            <TouchableOpacity
+              style={styles.addrPickBtn}
+              onPress={() => {
+                setSelectedAddressText('คอนโด อารีย์ ซอย 1');
+                setShowLocationModal(false);
+              }}
+            >
+              <Text style={styles.addrPickLabel}>🏠 คอนโด (บ้าน)</Text>
+              <Text style={styles.addrPickDetail}>
+                คอนโด ลิฟวิง อารีย์ ซอย 1, พญาไท, กรุงเทพฯ (ห้อง 804)
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.addrPickBtn}
+              onPress={() => {
+                setSelectedAddressText('เอสพี ทาวเวอร์ พหลโยธิน');
+                setShowLocationModal(false);
+              }}
+            >
+              <Text style={styles.addrPickLabel}>🏢 ที่ทำงาน (ออฟฟิศ)</Text>
+              <Text style={styles.addrPickDetail}>
+                อาคารเอสพี ทาวเวอร์ ถ.พหลโยธิน สามเสนใน พญาไท (ชั้น 12)
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.modalCloseBtn}
+              onPress={() => setShowLocationModal(false)}
+            >
+              <Text style={styles.modalCloseText}>ปิดหน้าต่าง</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Role Switcher Modal */}
+      <Modal visible={showRoleModal} transparent animationType="slide">
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>⚡ สลับบทบาทเพื่อทดสอบระบบ</Text>
+            <Text style={styles.modalSub}>
+              เลือกบทบาทที่ต้องการ เพื่อตรวจสอบการเข้าถึงและหน้ารายงานของตนเอง
+            </Text>
+
+            <TouchableOpacity
+              style={styles.rolePickBtn}
+              onPress={() => handleSwitchRole('merchant')}
+            >
+              <Text style={{ fontSize: 24, marginRight: 12 }}>🏪</Text>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.rolePickTitle}>ร้านค้า (Merchant)</Text>
+                <Text style={styles.rolePickSub}>ดูออเดอร์, ปรุงอาหาร, สรุปยอดขาย GP 7%</Text>
+              </View>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.rolePickBtn}
+              onPress={() => handleSwitchRole('rider')}
+            >
+              <Text style={{ fontSize: 24, marginRight: 12 }}>🛵</Text>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.rolePickTitle}>ไรเดอร์ (Rider)</Text>
+                <Text style={styles.rolePickSub}>รับงาน, วิ่งส่ง, ค่ารอบ 100%, สรุปกระเป๋าเงิน</Text>
+              </View>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.rolePickBtn}
+              onPress={() => handleSwitchRole('admin')}
+            >
+              <Text style={{ fontSize: 24, marginRight: 12 }}>👑</Text>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.rolePickTitle}>ผู้ดูแลระบบ (Admin)</Text>
+                <Text style={styles.rolePickSub}>ตรวจสลิป, อนุมัติร้านค้า/ไรเดอร์, บัญชีแพลตฟอร์ม</Text>
+              </View>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.modalCloseBtn}
+              onPress={() => setShowRoleModal(false)}
+            >
+              <Text style={styles.modalCloseText}>ปิดหน้าต่าง</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -337,16 +477,18 @@ export default function CustomerHomeScreen() {
 const styles = StyleSheet.create({
   safeContainer: {
     flex: 1,
-    backgroundColor: '#000000',
+    backgroundColor: '#050505',
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 18,
+    paddingHorizontal: 20,
     paddingTop: Platform.OS === 'android' ? 36 : 10,
-    paddingBottom: 12,
-    backgroundColor: '#000000',
+    paddingBottom: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: '#141416',
+    backgroundColor: '#050505',
   },
   brandContainer: {
     flexDirection: 'row',
@@ -359,7 +501,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#FACC15',
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: 8,
+    marginRight: 10,
   },
   logoBadgeText: {
     color: '#000000',
@@ -367,68 +509,82 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
   brandTitle: {
-    color: '#FFFFFF',
-    fontSize: 18,
+    fontSize: 20,
     fontWeight: '900',
-    letterSpacing: 1.5,
+    letterSpacing: 2,
+    color: '#FFFFFF',
   },
   headerActions: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 8,
   },
   locationButton: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(255,255,255,0.06)',
+    backgroundColor: '#121214',
+    paddingVertical: 6,
     paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 20,
-    marginRight: 6,
-    maxWidth: 135,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: '#222225',
+    maxWidth: 130,
   },
   pinIcon: {
-    fontSize: 11,
+    fontSize: 12,
     marginRight: 4,
   },
   locationText: {
+    fontSize: 11,
+    fontWeight: '700',
     color: '#D4D4D8',
-    fontSize: 12,
-    fontWeight: '600',
   },
   iconBtn: {
-    padding: 6,
-    marginLeft: 2,
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    backgroundColor: '#121214',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: '#222225',
   },
   actionIcon: {
     fontSize: 15,
   },
   cartButton: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: '#1E1E22',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: '#2F2F35',
     position: 'relative',
-    padding: 6,
-    marginLeft: 4,
   },
   cartIcon: {
-    fontSize: 17,
+    fontSize: 16,
   },
   cartBadge: {
     position: 'absolute',
-    top: 2,
-    right: 0,
-    width: 16,
-    height: 16,
-    borderRadius: 8,
+    top: -4,
+    right: -4,
     backgroundColor: '#FACC15',
+    borderRadius: 9,
+    minWidth: 18,
+    height: 18,
     alignItems: 'center',
     justifyContent: 'center',
+    paddingHorizontal: 4,
   },
   cartBadgeText: {
     color: '#000000',
-    fontSize: 10,
+    fontSize: 11,
     fontWeight: '900',
   },
   scrollView: {
     flex: 1,
-    backgroundColor: '#050505',
   },
   scrollContent: {
     paddingBottom: 40,
@@ -436,45 +592,46 @@ const styles = StyleSheet.create({
   heroSection: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'flex-end',
-    paddingHorizontal: 18,
-    paddingTop: 18,
+    alignItems: 'flex-start',
+    paddingHorizontal: 20,
+    paddingTop: 24,
     paddingBottom: 16,
   },
   heroTextContainer: {
     flex: 1,
   },
   deliveryEstimate: {
-    color: '#EAB308',
     fontSize: 13,
     fontWeight: '700',
-    marginBottom: 8,
+    color: '#FACC15',
+    marginBottom: 6,
   },
   heroHeadline: {
-    color: '#FFFFFF',
-    fontSize: 34,
+    fontSize: 32,
     fontWeight: '900',
-    lineHeight: 40,
+    color: '#FFFFFF',
+    lineHeight: 38,
     letterSpacing: -0.5,
   },
   heroControls: {
     flexDirection: 'row',
+    alignItems: 'center',
     gap: 8,
-    marginBottom: 4,
+    marginTop: 10,
   },
   heroControlBtn: {
-    width: 42,
-    height: 42,
-    borderRadius: 10,
-    backgroundColor: '#18181B',
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: '#121214',
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#242428',
   },
   heroControlBtnActive: {
-    backgroundColor: '#27272A',
     borderColor: '#FACC15',
+    backgroundColor: '#1C1917',
   },
   heroControlIcon: {
     fontSize: 16,
@@ -482,97 +639,95 @@ const styles = StyleSheet.create({
   searchBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#18181B',
-    marginHorizontal: 18,
-    marginBottom: 12,
-    borderRadius: 12,
-    paddingHorizontal: 12,
+    backgroundColor: '#121214',
+    marginHorizontal: 20,
+    marginBottom: 16,
+    paddingHorizontal: 14,
     height: 46,
+    borderRadius: 12,
     borderWidth: 1,
     borderColor: '#27272A',
   },
   searchBoxIcon: {
-    fontSize: 14,
+    fontSize: 15,
     marginRight: 8,
   },
   searchInput: {
     flex: 1,
-    fontSize: 14,
     color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '600',
   },
   clearSearch: {
-    color: '#A1A1AA',
+    color: '#71717A',
     fontSize: 14,
     padding: 4,
   },
   categoryScroll: {
-    paddingHorizontal: 18,
-    paddingVertical: 12,
+    paddingHorizontal: 20,
+    paddingBottom: 20,
     gap: 8,
   },
   categoryChip: {
+    paddingVertical: 8,
     paddingHorizontal: 16,
-    paddingVertical: 9,
-    borderRadius: 8,
-    backgroundColor: '#18181B',
-    marginRight: 8,
+    borderRadius: 10,
+    backgroundColor: '#121214',
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#222225',
   },
   categoryChipActive: {
     backgroundColor: '#FACC15',
     borderColor: '#FACC15',
   },
   categoryChipText: {
-    color: '#D4D4D8',
     fontSize: 13,
     fontWeight: '700',
+    color: '#A1A1AA',
   },
   categoryChipTextActive: {
     color: '#000000',
-    fontWeight: '800',
+    fontWeight: '900',
   },
   sectionHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'flex-end',
-    paddingHorizontal: 18,
-    paddingTop: 16,
-    paddingBottom: 14,
+    paddingHorizontal: 20,
+    marginBottom: 16,
   },
   sectionSubtitle: {
-    color: '#A1A1AA',
     fontSize: 12,
-    fontWeight: '500',
+    color: '#71717A',
+    fontWeight: '600',
     marginBottom: 2,
   },
   sectionTitle: {
-    color: '#FFFFFF',
-    fontSize: 22,
+    fontSize: 20,
     fontWeight: '900',
+    color: '#FFFFFF',
   },
   shopCount: {
-    color: '#71717A',
     fontSize: 13,
+    color: '#71717A',
     fontWeight: '600',
   },
   shopListContainer: {
-    paddingHorizontal: 18,
+    paddingHorizontal: 20,
     gap: 16,
   },
   shopCard: {
-    backgroundColor: '#141416',
+    backgroundColor: '#0F0F11',
     borderRadius: 16,
     overflow: 'hidden',
     borderWidth: 1,
-    borderColor: '#222225',
-    marginBottom: 16,
+    borderColor: '#1E1E22',
   },
   cardImageContainer: {
     width: '100%',
     height: 180,
     position: 'relative',
-    backgroundColor: '#1F1F23',
+    backgroundColor: '#18181B',
   },
   cardImage: {
     width: '100%',
@@ -582,12 +737,12 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: 12,
     left: 12,
-    backgroundColor: 'rgba(0, 0, 0, 0.75)',
-    paddingHorizontal: 9,
+    backgroundColor: 'rgba(0,0,0,0.75)',
     paddingVertical: 4,
+    paddingHorizontal: 8,
     borderRadius: 6,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.1)',
+    borderColor: '#27272A',
   },
   badgeOpenText: {
     color: '#FFFFFF',
@@ -595,7 +750,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   cardBody: {
-    padding: 16,
+    padding: 14,
   },
   cardTopRow: {
     flexDirection: 'row',
@@ -604,73 +759,141 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   cardCategory: {
-    color: '#F59E0B',
-    fontSize: 12,
-    fontWeight: '700',
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#FACC15',
+    textTransform: 'uppercase',
     marginBottom: 2,
   },
   cardTitle: {
+    fontSize: 17,
+    fontWeight: '900',
     color: '#FFFFFF',
-    fontSize: 18,
-    fontWeight: '800',
   },
   ratingBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(250, 204, 21, 0.12)',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
+    gap: 3,
   },
   starIcon: {
     color: '#FACC15',
-    fontSize: 12,
-    marginRight: 3,
+    fontSize: 13,
   },
   ratingValue: {
-    color: '#FACC15',
-    fontSize: 12,
+    color: '#FFFFFF',
+    fontSize: 13,
     fontWeight: '800',
   },
   cardDesc: {
-    color: '#A1A1AA',
-    fontSize: 13,
-    lineHeight: 18,
-    marginBottom: 14,
+    fontSize: 12,
+    color: '#71717A',
+    marginBottom: 10,
+    lineHeight: 16,
   },
   cardMetaRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingTop: 10,
+    paddingTop: 8,
     borderTopWidth: 1,
-    borderTopColor: '#222225',
+    borderTopColor: '#19191D',
   },
   cardMetaLeft: {
     flexDirection: 'row',
     alignItems: 'center',
   },
   metaIcon: {
-    fontSize: 12,
+    fontSize: 11,
     marginRight: 4,
   },
   metaText: {
-    color: '#A1A1AA',
     fontSize: 12,
+    color: '#A1A1AA',
     fontWeight: '600',
   },
   metaIconSpacer: {
-    fontSize: 12,
-    marginLeft: 12,
+    fontSize: 11,
+    marginLeft: 8,
     marginRight: 4,
   },
-  cardMetaRight: {
+  cardMetaRight: {},
+  deliveryFeeText: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.85)',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  modalCard: {
+    backgroundColor: '#121214',
+    borderWidth: 1,
+    borderColor: '#2A2A2E',
+    borderRadius: 18,
+    padding: 20,
+  },
+  modalTitle: {
+    fontSize: 17,
+    fontWeight: '800',
+    color: '#FACC15',
+    marginBottom: 6,
+  },
+  modalSub: {
+    fontSize: 12,
+    color: '#A1A1AA',
+    marginBottom: 14,
+  },
+  addrPickBtn: {
+    backgroundColor: '#18181B',
+    padding: 12,
+    borderRadius: 12,
+    marginBottom: 10,
+    borderWidth: 1,
+    borderColor: '#27272A',
+  },
+  addrPickLabel: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#FFFFFF',
+    marginBottom: 2,
+  },
+  addrPickDetail: {
+    fontSize: 12,
+    color: '#A1A1AA',
+  },
+  rolePickBtn: {
     flexDirection: 'row',
     alignItems: 'center',
+    backgroundColor: '#18181B',
+    padding: 12,
+    borderRadius: 12,
+    marginBottom: 10,
+    borderWidth: 1,
+    borderColor: '#27272A',
   },
-  deliveryFeeText: {
+  rolePickTitle: {
+    fontSize: 14,
+    fontWeight: '800',
     color: '#FFFFFF',
-    fontSize: 13,
-    fontWeight: '700',
+    marginBottom: 2,
+  },
+  rolePickSub: {
+    fontSize: 11,
+    color: '#9CA3AF',
+  },
+  modalCloseBtn: {
+    backgroundColor: '#FACC15',
+    paddingVertical: 12,
+    borderRadius: 10,
+    alignItems: 'center',
+    marginTop: 8,
+  },
+  modalCloseText: {
+    color: '#000000',
+    fontSize: 14,
+    fontWeight: '900',
   },
 });
