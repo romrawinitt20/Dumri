@@ -18,6 +18,7 @@ import {
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { useAuth } from '../../../src/context/AuthContext';
+import { useOrderRealtime } from '../../../src/hooks/useOrderRealtime';
 import {
   getOrderDetail,
   uploadPaymentSlip,
@@ -50,6 +51,13 @@ export default function OrderTrackingScreen() {
       loadOrder();
     }
   }, [orderId]);
+
+  useOrderRealtime({
+    orderId,
+    onUpdate: () => {
+      loadOrder();
+    },
+  });
 
   const loadOrder = async () => {
     try {

@@ -14,6 +14,7 @@ import {
   TextInput,
 } from 'react-native';
 import { useAuth } from '../../src/context/AuthContext';
+import { useOrderRealtime } from '../../src/hooks/useOrderRealtime';
 import { supabase } from '../../src/lib/supabase';
 import type { OrderStatus } from '../../src/types/database.types';
 
@@ -33,6 +34,12 @@ export default function MerchantOrdersScreen() {
   useEffect(() => {
     loadOrders();
   }, [profile]);
+
+  useOrderRealtime({
+    merchantId: profile?.id,
+    onUpdate: () => loadOrders(),
+    onInsert: () => loadOrders(),
+  });
 
   const loadOrders = async () => {
     try {

@@ -14,6 +14,7 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useAuth } from '../../src/context/AuthContext';
+import { useOrderRealtime } from '../../src/hooks/useOrderRealtime';
 import { supabase } from '../../src/lib/supabase';
 
 type AvailableJob = {
@@ -45,6 +46,14 @@ export default function RiderHomeScreen() {
   useEffect(() => {
     loadRiderStatus();
   }, [profile]);
+
+  useOrderRealtime({
+    onUpdate: () => {
+      if (isOnline) {
+        loadAvailableJobs();
+      }
+    },
+  });
 
   const loadRiderStatus = async () => {
     try {
