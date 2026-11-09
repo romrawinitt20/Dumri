@@ -1,24 +1,48 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ScrollView, SafeAreaView, Platform } from 'react-native';
 import { useRouter } from 'expo-router';
+import { useCart } from '../../src/context/CartContext';
 
 export default function CustomerCartScreen() {
   const router = useRouter();
-  const [distanceKm] = useState(2.5);
-  const [subtotal] = useState(180); // < 200 THB
+  const { items, subtotal, itemCount, updateQuantity, clearCart, merchantName } = useCart();
 
-  // Delivery fee for 2.5 km: 25 THB
-  const deliveryFee = 25;
+  // Delivery fee calculation estimate for cart view
+  const deliveryFee = 25; // default estimate
 
-  // Newly approved 3-tier platform fee: <200 is 2 THB, 200-499 is 5 THB, >=500 is 7 THB
+  // 3-tier platform fee: <200 is 2 THB, 200-499 is 5 THB, >=500 is 7 THB
   const getPlatformFee = (amount: number) => {
+    if (amount <= 0) return 0;
     if (amount < 200) return 2;
     if (amount < 500) return 5;
     return 7;
   };
 
   const platformFee = getPlatformFee(subtotal);
-  const totalAmount = subtotal + deliveryFee + platformFee;
+  const totalAmount = subtotal > 0 ? subtotal + deliveryFee + platformFee : 0;
+
+  if (items.length === 0) {
+    return (
+      <SafeAreaView style={styles.safeContainer}>
+        <View style={styles.header}>
+          <Text style={styles.headerTitle}>ตะกร้าอาหาร</Text>
+        </View>
+        <View style={styles.emptyContainer}>
+          <Text style={styles.emptyIcon}>🛍️</Text>
+          <Text style={styles.emptyTitle}>ไม่มีรายการอาหารในตะกร้า</Text>
+          <Text style={styles.emptySubtitle}>
+            เลือกดูร้านอาหารอร่อยใกล้คุณและสั่งอาหารได้เลยตอนนี้
+          </Text>
+          <TouchableOpacity
+            style={styles.browseButton}
+            onPress={() => router.push('/(customer)')}
+          >
+            <Text style={styles.browseButtonText}>เลือกร้านอาหาร</Text>
+          </TouchableOpacity>
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView style={styles.safeContainer}>
@@ -26,48 +50,60 @@ export default function CustomerCartScreen() {
         <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
           <Text style={styles.backText}>← กลับ</Text>
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>ตะกร้าอาหาร</Text>
-        <View style={{ width: 40 }} />
+        <Text style={styles.headerTitle}>ตะกร้าอาหาร ({itemCount})</Text>
+        <TouchableOpacity onPress={clearCart} style={styles.clearButton}>
+          <Text style={styles.clearText}>ล้าง</Text>
+        </TouchableOpacity>
       </View>
 
       <ScrollView style={styles.container} contentContainerStyle={styles.content}>
         {/* Restaurant Header */}
         <View style={styles.shopHeader}>
           <View style={styles.shopLogo}>
-            <Text style={{ fontSize: 20 }}>🍜</Text>
+            <Text style={{ fontSize: 20 }}>🏪</Text>
           </View>
-          <View>
-            <Text style={styles.shopName}>เส้น • สาย • ดึก</Text>
-            <Text style={styles.shopSub}>ระยะทางจัดส่ง {distanceKm} กม.</Text>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.shopName}>{merchantName || 'ร้านอาหารที่เลือก'}</Text>
+            <Text style={styles.shopSub}>อาหารปรุงสดใหม่ตามคำสั่งซื้อ</Text>
           </View>
         </View>
 
-        {/* Cart Items */}
+        {/* Cart Items List */}
         <View style={styles.card}>
-          <Text style={styles.cardHeader}>รายการอาหารที่เลือก</Text>
-          <View style={styles.itemRow}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.itemName}>1x บะหมี่ต้มยำหมูกรอบพิเศษ</Text>
-              <Text style={styles.itemOption}>+ ไข่ต้มยางมะตูม, เส้นเหนียวนุ่ม</Text>
-            </View>
-            <Text style={styles.itemPrice}>80 ฿</Text>
-          </View>
+          <Text style={styles.cardHeader}>รายการที่เลือก ({items.length})</Text>
+          {items.map((cartItem) => (
+            <View key={cartItem.id} style={styles.itemRow}>
+              <View style={styles.itemInfo}>
+                <Text style={styles.itemName}>{cartItem.item.name}</Text>
+                {cartItem.options.length > 0 && (
+                  <Text style={styles.itemOption}>
+                    {cartItem.options.map((o) => `+ ${o.name}`).join(', ')}
+                  </Text>
+                )}
+                {cartItem.note && (
+                  <Text style={styles.itemNote}>"{cartItem.note}"</Text>
+                )}
+                <Text style={styles.itemPrice}>{cartItem.lineTotal} บาท</Text>
+              </View>
 
-          <View style={styles.itemRow}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.itemName}>1x เกี๊ยวหมูทอดกรอบ</Text>
-              <Text style={styles.itemOption}>น้ำจิ้มบ๊วยสูตรเด็ด</Text>
+              {/* Quantity Controls */}
+              <View style={styles.qtyBox}>
+                <TouchableOpacity
+                  style={styles.qtyBtn}
+                  onPress={() => updateQuantity(cartItem.id, cartItem.quantity - 1)}
+                >
+                  <Text style={styles.qtyBtnText}>-</Text>
+                </TouchableOpacity>
+                <Text style={styles.qtyValue}>{cartItem.quantity}</Text>
+                <TouchableOpacity
+                  style={styles.qtyBtn}
+                  onPress={() => updateQuantity(cartItem.id, cartItem.quantity + 1)}
+                >
+                  <Text style={styles.qtyBtnText}>+</Text>
+                </TouchableOpacity>
+              </View>
             </View>
-            <Text style={styles.itemPrice}>65 ฿</Text>
-          </View>
-
-          <View style={styles.itemRow}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.itemName}>1x ชาดำเย็น มะนาวสด</Text>
-              <Text style={styles.itemOption}>หวาน 50%</Text>
-            </View>
-            <Text style={styles.itemPrice}>35 ฿</Text>
-          </View>
+          ))}
         </View>
 
         {/* Pricing Summary */}
@@ -80,14 +116,16 @@ export default function CustomerCartScreen() {
           </View>
 
           <View style={styles.calcRow}>
-            <Text style={styles.calcLabel}>ค่าส่งตามระยะทาง ({distanceKm} กม.)</Text>
+            <Text style={styles.calcLabel}>ค่าส่งโดยประมาณ</Text>
             <Text style={styles.calcVal}>{deliveryFee} ฿</Text>
           </View>
 
           <View style={styles.calcRow}>
             <View style={styles.labelWithBadge}>
               <Text style={styles.calcLabel}>ค่าธรรมเนียมระบบ</Text>
-              <Text style={styles.tierBadge}>ต่ำกว่า 200บ. คิด 2บ.</Text>
+              <Text style={styles.tierBadge}>
+                {subtotal < 200 ? 'ต่ำกว่า 200บ. คิด 2บ.' : subtotal < 500 ? 'คิด 5บ.' : 'คิด 7บ.'}
+              </Text>
             </View>
             <Text style={styles.calcVal}>{platformFee} ฿</Text>
           </View>
@@ -95,20 +133,17 @@ export default function CustomerCartScreen() {
           <View style={styles.divider} />
 
           <View style={styles.totalRow}>
-            <Text style={styles.totalLabel}>ยอดรวมสุทธิ</Text>
+            <Text style={styles.totalLabel}>ยอดรวมสุทธิโดยประมาณ</Text>
             <Text style={styles.totalVal}>{totalAmount} บาท</Text>
           </View>
         </View>
 
-        {/* Payment notice */}
-        <View style={styles.paymentNotice}>
-          <Text style={styles.paymentNoticeText}>
-            💳 ยอดต่ำกว่า 500 บาท สามารถเลือกชำระเงินสดกับไรเดอร์ หรือสแกนพร้อมเพย์ได้
-          </Text>
-        </View>
-
-        <TouchableOpacity style={styles.checkoutButton}>
-          <Text style={styles.checkoutText}>ยืนยันการสั่งซื้อ ({totalAmount} ฿)</Text>
+        {/* Checkout Button */}
+        <TouchableOpacity
+          style={styles.checkoutButton}
+          onPress={() => router.push('/(customer)/checkout')}
+        >
+          <Text style={styles.checkoutText}>ไปที่หน้าสรุปและเลือกที่อยู่จัดส่ง →</Text>
         </TouchableOpacity>
       </ScrollView>
     </SafeAreaView>
@@ -142,6 +177,50 @@ const styles = StyleSheet.create({
   headerTitle: {
     color: '#FFFFFF',
     fontSize: 17,
+    fontWeight: '800',
+  },
+  clearButton: {
+    padding: 6,
+  },
+  clearText: {
+    color: '#EF4444',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  emptyContainer: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 32,
+  },
+  emptyIcon: {
+    fontSize: 56,
+    marginBottom: 16,
+  },
+  emptyTitle: {
+    fontSize: 20,
+    fontWeight: '800',
+    color: '#FFFFFF',
+    marginBottom: 8,
+  },
+  emptySubtitle: {
+    fontSize: 14,
+    color: '#71717A',
+    textAlign: 'center',
+    lineHeight: 20,
+    marginBottom: 24,
+  },
+  browseButton: {
+    height: 48,
+    backgroundColor: '#FACC15',
+    paddingHorizontal: 24,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  browseButtonText: {
+    color: '#000000',
+    fontSize: 15,
     fontWeight: '800',
   },
   container: {
@@ -198,10 +277,14 @@ const styles = StyleSheet.create({
   itemRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    paddingVertical: 10,
+    alignItems: 'center',
+    paddingVertical: 12,
     borderBottomWidth: 1,
     borderBottomColor: '#1F1F23',
+  },
+  itemInfo: {
+    flex: 1,
+    marginRight: 12,
   },
   itemName: {
     fontSize: 14,
@@ -210,14 +293,44 @@ const styles = StyleSheet.create({
   },
   itemOption: {
     fontSize: 12,
+    color: '#FACC15',
+    marginTop: 2,
+  },
+  itemNote: {
+    fontSize: 12,
     color: '#71717A',
+    fontStyle: 'italic',
     marginTop: 2,
   },
   itemPrice: {
     fontSize: 14,
-    fontWeight: '700',
+    fontWeight: '800',
     color: '#FFFFFF',
-    marginLeft: 8,
+    marginTop: 4,
+  },
+  qtyBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#18181B',
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#27272A',
+  },
+  qtyBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  qtyBtnText: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  qtyValue: {
+    color: '#FACC15',
+    fontSize: 14,
+    fontWeight: '800',
+    minWidth: 18,
+    textAlign: 'center',
   },
   pricingCard: {
     backgroundColor: '#121214',
@@ -273,27 +386,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   totalLabel: {
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: '800',
     color: '#FFFFFF',
   },
   totalVal: {
-    fontSize: 22,
+    fontSize: 20,
     fontWeight: '900',
     color: '#FACC15',
-  },
-  paymentNotice: {
-    backgroundColor: '#1C1917',
-    padding: 12,
-    borderRadius: 12,
-    marginBottom: 20,
-    borderWidth: 1,
-    borderColor: '#44403C',
-  },
-  paymentNoticeText: {
-    color: '#D6D3D1',
-    fontSize: 12,
-    lineHeight: 18,
   },
   checkoutButton: {
     height: 52,
@@ -305,7 +405,7 @@ const styles = StyleSheet.create({
   },
   checkoutText: {
     color: '#000000',
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: '900',
   },
 });

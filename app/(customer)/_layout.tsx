@@ -51,6 +51,24 @@ export default function CustomerTabsLayout() {
           tabBarIcon: ({ color }) => <Text style={{ fontSize: 18, color }}>👤</Text>,
         }}
       />
+      <Tabs.Screen
+        name="checkout"
+        options={{
+          href: null,
+        }}
+      />
+      <Tabs.Screen
+        name="shop/[id]"
+        options={{
+          href: null,
+        }}
+      />
+      <Tabs.Screen
+        name="order/[id]"
+        options={{
+          href: null,
+        }}
+      />
     </Tabs>
   );
 }

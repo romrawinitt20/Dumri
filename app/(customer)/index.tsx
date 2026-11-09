@@ -276,7 +276,12 @@ export default function CustomerHomeScreen() {
               key={shop.id}
               style={styles.shopCard}
               activeOpacity={0.88}
-              onPress={() => router.push('/(customer)/cart')}
+              onPress={() =>
+                router.push({
+                  pathname: '/(customer)/shop/[id]',
+                  params: { id: shop.id },
+                })
+              }
             >
               {/* Image with Open Badge */}
               <View style={styles.cardImageContainer}>

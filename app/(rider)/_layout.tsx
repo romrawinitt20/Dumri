@@ -1,23 +1,25 @@
 import React from 'react';
 import { Tabs } from 'expo-router';
-import { Text } from 'react-native';
+import { Text, Platform } from 'react-native';
 
 export default function RiderTabsLayout() {
   return (
     <Tabs
       screenOptions={{
-        headerShown: true,
-        tabBarActiveTintColor: '#2563EB',
-        tabBarInactiveTintColor: '#94A3B8',
+        headerShown: false,
+        tabBarActiveTintColor: '#FACC15',
+        tabBarInactiveTintColor: '#71717A',
         tabBarStyle: {
-          height: 60,
-          paddingBottom: 8,
-          paddingTop: 6,
+          backgroundColor: '#0E0E0E',
+          borderTopColor: '#1F1F1F',
+          borderTopWidth: 1,
+          height: Platform.OS === 'ios' ? 84 : 64,
+          paddingBottom: Platform.OS === 'ios' ? 24 : 10,
+          paddingTop: 8,
         },
-        headerTitleStyle: {
-          fontWeight: '800',
-          fontSize: 18,
-          color: '#0F172A',
+        tabBarLabelStyle: {
+          fontSize: 11,
+          fontWeight: '700',
         },
       }}
     >
@@ -25,24 +27,21 @@ export default function RiderTabsLayout() {
         name="index"
         options={{
           title: 'รับงาน',
-          headerTitle: 'ระบบไรเดอร์ (Rider)',
-          tabBarIcon: () => <Text style={{ fontSize: 20 }}>🛵</Text>,
+          tabBarIcon: ({ color }) => <Text style={{ fontSize: 18, color }}>🛵</Text>,
         }}
       />
       <Tabs.Screen
         name="active-job"
         options={{
           title: 'งานปัจจุบัน',
-          headerTitle: 'จัดส่งอาหาร',
-          tabBarIcon: () => <Text style={{ fontSize: 20 }}>🧭</Text>,
+          tabBarIcon: ({ color }) => <Text style={{ fontSize: 18, color }}>🧭</Text>,
         }}
       />
       <Tabs.Screen
         name="wallet"
         options={{
           title: 'กระเป๋าเงิน',
-          headerTitle: 'กระเป๋าเงินไรเดอร์',
-          tabBarIcon: () => <Text style={{ fontSize: 20 }}>💰</Text>,
+          tabBarIcon: ({ color }) => <Text style={{ fontSize: 18, color }}>💰</Text>,
         }}
       />
     </Tabs>
