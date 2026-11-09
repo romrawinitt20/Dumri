@@ -27,3 +27,6 @@ jobs:
 
       - name: Run TypeScript typecheck
         run: npx tsc --noEmit
+
+      - name: Run Business Rules Test Suite
+        run: npm test
