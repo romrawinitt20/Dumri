@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, SafeAreaView, Platform } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useAuth } from '../src/context/AuthContext';
 
@@ -22,131 +22,142 @@ export default function PendingApprovalScreen() {
   const roleText = profile?.role === 'merchant' ? 'ร้านอาหาร' : 'ไรเดอร์ส่งอาหาร';
 
   return (
-    <View style={styles.container}>
-      <View style={styles.card}>
-        <View style={styles.iconCircle}>
-          <Text style={styles.icon}>⏳</Text>
-        </View>
+    <SafeAreaView style={styles.safeArea}>
+      <View style={styles.container}>
+        <View style={styles.card}>
+          <View style={styles.iconCircle}>
+            <Text style={styles.icon}>⏳</Text>
+          </View>
 
-        <Text style={styles.title}>อยู่ระหว่างการตรวจสอบ</Text>
-        <Text style={styles.roleBadge}>บทบาท: {roleText}</Text>
+          <Text style={styles.title}>อยู่ระหว่างการตรวจสอบ</Text>
+          <View style={styles.roleBadge}>
+            <Text style={styles.roleBadgeText}>บทบาท: {roleText}</Text>
+          </View>
 
-        <Text style={styles.description}>
-          บัญชีของคุณได้รับการลงทะเบียนเรียบร้อยแล้ว ขณะนี้เจ้าหน้าที่ผู้ดูแลระบบ (Admin)
-          กำลังตรวจสอบข้อมูลและเอกสารเพื่อความปลอดภัยและมาตรฐานของระบบ
-        </Text>
-
-        <View style={styles.tipBox}>
-          <Text style={styles.tipText}>
-            💡 เมื่อได้รับการอนุมัติแล้ว คุณจะสามารถเข้าใช้งานระบบและเริ่มรับออเดอร์/งานส่งอาหารได้ทันที
+          <Text style={styles.description}>
+            บัญชีของคุณได้รับการลงทะเบียนเรียบร้อยแล้ว ขณะนี้เจ้าหน้าที่ผู้ดูแลระบบ (Admin)
+            กำลังตรวจสอบข้อมูลและเอกสารเพื่อความปลอดภัยและมาตรฐานของระบบ
           </Text>
+
+          <View style={styles.tipBox}>
+            <Text style={styles.tipText}>
+              💡 เมื่อได้รับการอนุมัติแล้ว คุณจะสามารถเข้าใช้งานระบบและเริ่มรับออเดอร์/งานส่งอาหารได้ทันที
+            </Text>
+          </View>
+
+          <TouchableOpacity
+            style={styles.refreshButton}
+            onPress={handleCheckStatus}
+            disabled={refreshing}
+          >
+            {refreshing ? (
+              <ActivityIndicator color="#000000" />
+            ) : (
+              <Text style={styles.refreshButtonText}>ตรวจเช็กสถานะการอนุมัติ</Text>
+            )}
+          </TouchableOpacity>
+
+          <TouchableOpacity style={styles.logoutButton} onPress={signOut}>
+            <Text style={styles.logoutText}>ออกจากระบบ</Text>
+          </TouchableOpacity>
         </View>
-
-        <TouchableOpacity
-          style={styles.refreshButton}
-          onPress={handleCheckStatus}
-          disabled={refreshing}
-        >
-          {refreshing ? (
-            <ActivityIndicator color="#FFFFFF" />
-          ) : (
-            <Text style={styles.refreshButtonText}>ตรวจเช็กสถานะการอนุมัติ</Text>
-          )}
-        </TouchableOpacity>
-
-        <TouchableOpacity style={styles.logoutButton} onPress={signOut}>
-          <Text style={styles.logoutText}>ออกจากระบบ</Text>
-        </TouchableOpacity>
       </View>
-    </View>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
+  safeArea: {
+    flex: 1,
+    backgroundColor: '#050505',
+  },
   container: {
     flex: 1,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: '#050505',
     justifyContent: 'center',
-    padding: 24,
+    padding: 20,
   },
   card: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#121214',
     borderRadius: 20,
-    padding: 28,
+    padding: 26,
     alignItems: 'center',
-    elevation: 4,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.1,
-    shadowRadius: 12,
+    borderWidth: 1,
+    borderColor: '#222225',
   },
   iconCircle: {
-    width: 72,
-    height: 72,
-    borderRadius: 36,
-    backgroundColor: '#FEF3C7',
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    backgroundColor: '#1C1917',
+    borderWidth: 1,
+    borderColor: '#44403C',
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 16,
   },
   icon: {
-    fontSize: 34,
+    fontSize: 32,
   },
   title: {
     fontSize: 20,
     fontWeight: '800',
-    color: '#0F172A',
-    marginBottom: 6,
+    color: '#FFFFFF',
+    marginBottom: 8,
   },
   roleBadge: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#D97706',
-    backgroundColor: '#FEF3C7',
+    backgroundColor: 'rgba(250, 204, 21, 0.15)',
     paddingHorizontal: 12,
     paddingVertical: 4,
     borderRadius: 12,
     marginBottom: 16,
   },
+  roleBadgeText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#FACC15',
+  },
   description: {
-    fontSize: 14,
-    color: '#64748B',
+    fontSize: 13,
+    color: '#A1A1AA',
     textAlign: 'center',
-    lineHeight: 22,
+    lineHeight: 20,
     marginBottom: 20,
   },
   tipBox: {
-    backgroundColor: '#F1F5F9',
+    backgroundColor: '#18181B',
     borderRadius: 12,
-    padding: 12,
+    padding: 14,
     marginBottom: 24,
     width: '100%',
+    borderWidth: 1,
+    borderColor: '#27272A',
   },
   tipText: {
     fontSize: 12,
-    color: '#475569',
+    color: '#D4D4D8',
     lineHeight: 18,
   },
   refreshButton: {
     width: '100%',
-    height: 48,
-    backgroundColor: '#E11D48',
+    height: 50,
+    backgroundColor: '#FACC15',
     borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 12,
   },
   refreshButtonText: {
-    color: '#FFFFFF',
+    color: '#000000',
     fontSize: 15,
-    fontWeight: '700',
+    fontWeight: '900',
   },
   logoutButton: {
     paddingVertical: 10,
   },
   logoutText: {
-    color: '#94A3B8',
-    fontSize: 14,
+    color: '#71717A',
+    fontSize: 13,
     fontWeight: '600',
   },
 });

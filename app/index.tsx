@@ -41,13 +41,13 @@ export default function IndexScreen() {
   return (
     <View style={styles.container}>
       <View style={styles.brandBox}>
-        <View style={styles.logoCircle}>
+        <View style={styles.logoSquare}>
           <Text style={styles.logoText}>D</Text>
         </View>
-        <Text style={styles.brandName}>ดำริ (Dum-Ri)</Text>
+        <Text style={styles.brandName}>DUM—RI</Text>
         <Text style={styles.brandSlogan}>แอปส่งอาหารที่เป็นธรรมสำหรับทุกคน</Text>
       </View>
-      <ActivityIndicator size="large" color="#E11D48" style={styles.spinner} />
+      <ActivityIndicator size="large" color="#FACC15" style={styles.spinner} />
       <Text style={styles.loadingText}>กำลังเตรียมระบบ...</Text>
     </View>
   );
@@ -56,7 +56,7 @@ export default function IndexScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#0B0B0B',
     alignItems: 'center',
     justifyContent: 'center',
     padding: 24,
@@ -65,34 +65,36 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 40,
   },
-  logoCircle: {
-    width: 80,
-    height: 80,
-    borderRadius: 24,
-    backgroundColor: '#E11D48',
+  logoSquare: {
+    width: 76,
+    height: 76,
+    borderRadius: 16,
+    backgroundColor: '#FACC15',
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: '#E11D48',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.3,
-    shadowRadius: 16,
-    elevation: 8,
     marginBottom: 16,
+    elevation: 10,
+    shadowColor: '#FACC15',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.35,
+    shadowRadius: 14,
   },
   logoText: {
-    color: '#FFFFFF',
-    fontSize: 44,
+    color: '#000000',
+    fontSize: 48,
     fontWeight: '900',
+    fontFamily: 'sans-serif-black',
   },
   brandName: {
-    fontSize: 28,
-    fontWeight: '800',
-    color: '#1E293B',
+    fontSize: 30,
+    fontWeight: '900',
+    color: '#FFFFFF',
+    letterSpacing: 2,
     marginBottom: 6,
   },
   brandSlogan: {
     fontSize: 14,
-    color: '#64748B',
+    color: '#A1A1AA',
   },
   spinner: {
     marginTop: 20,
@@ -100,6 +102,6 @@ const styles = StyleSheet.create({
   loadingText: {
     marginTop: 12,
     fontSize: 13,
-    color: '#94A3B8',
+    color: '#71717A',
   },
 });

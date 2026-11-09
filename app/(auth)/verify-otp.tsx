@@ -9,6 +9,7 @@ import {
   ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
+  SafeAreaView,
 } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { supabase } from '../../src/lib/supabase';
@@ -41,7 +42,6 @@ export default function VerifyOtpScreen() {
       }
 
       if (data.session) {
-        // Check if user already has an active profile
         const { data: profiles, error: profileErr } = await supabase.rpc('fn_my_profile');
         if (!profileErr && profiles && profiles.length > 0) {
           await refreshProfile();
@@ -60,7 +60,6 @@ export default function VerifyOtpScreen() {
             );
           }
         } else {
-          // New user -> register profile
           router.replace({
             pathname: '/(auth)/register',
             params: { phone: phone || '' },
@@ -75,48 +74,54 @@ export default function VerifyOtpScreen() {
   };
 
   return (
-    <KeyboardAvoidingView
-      style={styles.container}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-    >
-      <View style={styles.content}>
-        <Text style={styles.title}>กรอกรหัสยืนยัน OTP</Text>
-        <Text style={styles.subtitle}>
-          ระบบได้ส่งรหัส 6 หลักไปยังหมายเลข {phone}
-        </Text>
+    <SafeAreaView style={styles.safeArea}>
+      <KeyboardAvoidingView
+        style={styles.container}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        <View style={styles.content}>
+          <Text style={styles.title}>กรอกรหัสยืนยัน OTP</Text>
+          <Text style={styles.subtitle}>
+            ระบบส่งรหัส 6 หลักไปยังหมายเลข {phone}
+          </Text>
 
-        <TextInput
-          style={styles.otpInput}
-          placeholder="••••••"
-          placeholderTextColor="#94A3B8"
-          keyboardType="number-pad"
-          maxLength={6}
-          value={token}
-          onChangeText={setToken}
-          textAlign="center"
-          editable={!loading}
-        />
+          <TextInput
+            style={styles.otpInput}
+            placeholder="••••••"
+            placeholderTextColor="#52525B"
+            keyboardType="number-pad"
+            maxLength={6}
+            value={token}
+            onChangeText={setToken}
+            textAlign="center"
+            editable={!loading}
+          />
 
-        <TouchableOpacity
-          style={[styles.button, loading && styles.buttonDisabled]}
-          onPress={handleVerify}
-          disabled={loading}
-        >
-          {loading ? (
-            <ActivityIndicator color="#FFFFFF" />
-          ) : (
-            <Text style={styles.buttonText}>ยืนยันและเข้าใช้งาน</Text>
-          )}
-        </TouchableOpacity>
-      </View>
-    </KeyboardAvoidingView>
+          <TouchableOpacity
+            style={[styles.button, loading && styles.buttonDisabled]}
+            onPress={handleVerify}
+            disabled={loading}
+          >
+            {loading ? (
+              <ActivityIndicator color="#000000" />
+            ) : (
+              <Text style={styles.buttonText}>ยืนยันและเข้าใช้งาน</Text>
+            )}
+          </TouchableOpacity>
+        </View>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
+  safeArea: {
+    flex: 1,
+    backgroundColor: '#050505',
+  },
   container: {
     flex: 1,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#050505',
     padding: 24,
     justifyContent: 'center',
   },
@@ -126,12 +131,12 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 22,
     fontWeight: '800',
-    color: '#0F172A',
+    color: '#FFFFFF',
     marginBottom: 8,
   },
   subtitle: {
     fontSize: 14,
-    color: '#64748B',
+    color: '#A1A1AA',
     textAlign: 'center',
     marginBottom: 32,
     lineHeight: 20,
@@ -139,31 +144,30 @@ const styles = StyleSheet.create({
   otpInput: {
     width: '100%',
     height: 60,
-    borderWidth: 2,
-    borderColor: '#E2E8F0',
+    borderWidth: 1.5,
+    borderColor: '#3F3F46',
     borderRadius: 14,
     fontSize: 28,
     fontWeight: '800',
-    color: '#0F172A',
+    color: '#FACC15',
     letterSpacing: 8,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: '#121214',
     marginBottom: 24,
   },
   button: {
     width: '100%',
     height: 52,
-    backgroundColor: '#E11D48',
+    backgroundColor: '#FACC15',
     borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
-    elevation: 2,
   },
   buttonDisabled: {
-    backgroundColor: '#FDA4AF',
+    backgroundColor: '#786510',
   },
   buttonText: {
-    color: '#FFFFFF',
+    color: '#000000',
     fontSize: 16,
-    fontWeight: '700',
+    fontWeight: '900',
   },
 });

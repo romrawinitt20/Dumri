@@ -8,10 +8,11 @@ export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <AuthProvider>
-        <StatusBar style="dark" />
+        <StatusBar style="light" backgroundColor="#0B0B0B" />
         <Stack
           screenOptions={{
             headerShown: false,
+            contentStyle: { backgroundColor: '#0B0B0B' },
             animation: 'slide_from_right',
           }}
         >
@@ -21,7 +22,15 @@ export default function RootLayout() {
           <Stack.Screen name="(merchant)" options={{ headerShown: false }} />
           <Stack.Screen name="(rider)" options={{ headerShown: false }} />
           <Stack.Screen name="(admin)" options={{ headerShown: false }} />
-          <Stack.Screen name="pending-approval" options={{ title: 'รอการอนุมัติ', headerShown: true }} />
+          <Stack.Screen
+            name="pending-approval"
+            options={{
+              title: 'รอการอนุมัติ',
+              headerShown: true,
+              headerStyle: { backgroundColor: '#121212' },
+              headerTintColor: '#FACC15',
+            }}
+          />
         </Stack>
       </AuthProvider>
     </SafeAreaProvider>

@@ -6,9 +6,13 @@ export default function AuthLayout() {
       screenOptions={{
         headerShown: true,
         headerBackTitle: 'กลับ',
-        headerTintColor: '#E11D48',
+        headerTintColor: '#FACC15',
+        headerStyle: {
+          backgroundColor: '#0A0A0A',
+        },
         headerTitleStyle: {
-          fontWeight: '700',
+          fontWeight: '800',
+          color: '#FFFFFF',
         },
       }}
     >

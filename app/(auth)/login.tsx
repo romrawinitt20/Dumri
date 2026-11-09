@@ -10,6 +10,7 @@ import {
   KeyboardAvoidingView,
   Platform,
   ScrollView,
+  SafeAreaView,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { supabase } from '../../src/lib/supabase';
@@ -20,9 +21,7 @@ export default function LoginScreen() {
   const router = useRouter();
 
   const formatPhoneNumber = (text: string) => {
-    // Only allow numbers
-    const cleaned = text.replace(/[^0-9]/g, '');
-    return cleaned;
+    return text.replace(/[^0-9]/g, '');
   };
 
   const handleRequestOtp = async () => {
@@ -32,7 +31,6 @@ export default function LoginScreen() {
       return;
     }
 
-    // Format phone number to international E.164 (+66...)
     let formattedPhone = cleanedPhone;
     if (formattedPhone.startsWith('0')) {
       formattedPhone = '+66' + formattedPhone.slice(1);
@@ -63,62 +61,69 @@ export default function LoginScreen() {
   };
 
   return (
-    <KeyboardAvoidingView
-      style={styles.keyboardContainer}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-    >
-      <ScrollView contentContainerStyle={styles.container}>
-        <View style={styles.headerBox}>
-          <View style={styles.logoCircle}>
-            <Text style={styles.logoText}>D</Text>
-          </View>
-          <Text style={styles.title}>ยินดีต้อนรับสู่ ดำริ</Text>
-          <Text style={styles.subtitle}>กรอกเบอร์โทรศัพท์เพื่อเข้าสู่ระบบหรือสมัครสมาชิก</Text>
-        </View>
-
-        <View style={styles.formBox}>
-          <Text style={styles.label}>เบอร์โทรศัพท์มือถือ</Text>
-          <View style={styles.inputWrapper}>
-            <Text style={styles.countryCode}>🇹🇭 +66</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="0812345678"
-              placeholderTextColor="#94A3B8"
-              keyboardType="phone-pad"
-              value={phone}
-              onChangeText={setPhone}
-              maxLength={10}
-              editable={!loading}
-            />
+    <SafeAreaView style={styles.safeArea}>
+      <KeyboardAvoidingView
+        style={styles.keyboardContainer}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        <ScrollView contentContainerStyle={styles.container}>
+          <View style={styles.headerBox}>
+            <View style={styles.logoSquare}>
+              <Text style={styles.logoText}>D</Text>
+            </View>
+            <Text style={styles.brandName}>DUM—RI</Text>
+            <Text style={styles.subtitle}>กรอกเบอร์โทรศัพท์เพื่อเข้าสู่ระบบหรือสมัครสมาชิก</Text>
           </View>
 
-          <TouchableOpacity
-            style={[styles.button, loading && styles.buttonDisabled]}
-            onPress={handleRequestOtp}
-            disabled={loading}
-          >
-            {loading ? (
-              <ActivityIndicator color="#FFFFFF" />
-            ) : (
-              <Text style={styles.buttonText}>ขอรหัส OTP ทาง SMS</Text>
-            )}
-          </TouchableOpacity>
+          <View style={styles.formBox}>
+            <Text style={styles.label}>เบอร์โทรศัพท์มือถือ</Text>
+            <View style={styles.inputWrapper}>
+              <Text style={styles.countryCode}>🇹🇭 +66</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="0812345678"
+                placeholderTextColor="#71717A"
+                keyboardType="phone-pad"
+                value={phone}
+                onChangeText={setPhone}
+                maxLength={10}
+                editable={!loading}
+              />
+            </View>
 
-          <View style={styles.securityNotice}>
-            <Text style={styles.securityText}>
-              🔒 ระบบส่งรหัส OTP แบบใช้ครั้งเดียวเพื่อความปลอดภัยสูงสุดของบัญชีคุณ
-            </Text>
+            <TouchableOpacity
+              style={[styles.button, loading && styles.buttonDisabled]}
+              onPress={handleRequestOtp}
+              disabled={loading}
+              activeOpacity={0.85}
+            >
+              {loading ? (
+                <ActivityIndicator color="#000000" />
+              ) : (
+                <Text style={styles.buttonText}>ขอรหัส OTP ทาง SMS</Text>
+              )}
+            </TouchableOpacity>
+
+            <View style={styles.securityNotice}>
+              <Text style={styles.securityText}>
+                🔒 รหัส OTP ส่งตรงถึงเบอร์คุณ ปลอดภัย ไม่ต้องจำรหัสผ่าน
+              </Text>
+            </View>
           </View>
-        </View>
-      </ScrollView>
-    </KeyboardAvoidingView>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
+  safeArea: {
+    flex: 1,
+    backgroundColor: '#050505',
+  },
   keyboardContainer: {
     flex: 1,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#050505',
   },
   container: {
     flexGrow: 1,
@@ -129,98 +134,97 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 36,
   },
-  logoCircle: {
+  logoSquare: {
     width: 68,
     height: 68,
-    borderRadius: 20,
-    backgroundColor: '#E11D48',
+    borderRadius: 16,
+    backgroundColor: '#FACC15',
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 16,
-    elevation: 4,
-    shadowColor: '#E11D48',
+    elevation: 6,
+    shadowColor: '#FACC15',
     shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
+    shadowOpacity: 0.35,
+    shadowRadius: 10,
   },
   logoText: {
-    color: '#FFFFFF',
-    fontSize: 36,
+    color: '#000000',
+    fontSize: 42,
     fontWeight: '900',
   },
-  title: {
-    fontSize: 24,
-    fontWeight: '800',
-    color: '#0F172A',
+  brandName: {
+    fontSize: 26,
+    fontWeight: '900',
+    color: '#FFFFFF',
+    letterSpacing: 2,
     marginBottom: 8,
   },
   subtitle: {
-    fontSize: 14,
-    color: '#64748B',
+    fontSize: 13,
+    color: '#A1A1AA',
     textAlign: 'center',
-    lineHeight: 20,
+    lineHeight: 18,
   },
   formBox: {
     width: '100%',
   },
   label: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#334155',
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#D4D4D8',
     marginBottom: 8,
   },
   inputWrapper: {
     flexDirection: 'row',
     alignItems: 'center',
-    borderWidth: 1.5,
-    borderColor: '#E2E8F0',
+    borderWidth: 1,
+    borderColor: '#27272A',
     borderRadius: 12,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: '#121214',
     paddingHorizontal: 14,
     marginBottom: 20,
   },
   countryCode: {
     fontSize: 15,
     fontWeight: '700',
-    color: '#334155',
+    color: '#E4E4E7',
     marginRight: 10,
   },
   input: {
     flex: 1,
     height: 52,
     fontSize: 16,
-    color: '#0F172A',
+    color: '#FFFFFF',
     fontWeight: '600',
   },
   button: {
     height: 52,
-    backgroundColor: '#E11D48',
+    backgroundColor: '#FACC15',
     borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
-    elevation: 2,
-    shadowColor: '#E11D48',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.25,
-    shadowRadius: 8,
+    elevation: 3,
   },
   buttonDisabled: {
-    backgroundColor: '#FDA4AF',
+    backgroundColor: '#786510',
   },
   buttonText: {
-    color: '#FFFFFF',
+    color: '#000000',
     fontSize: 16,
-    fontWeight: '700',
+    fontWeight: '900',
   },
   securityNotice: {
     marginTop: 24,
-    padding: 12,
-    backgroundColor: '#F1F5F9',
-    borderRadius: 10,
+    padding: 14,
+    backgroundColor: '#121214',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#222225',
   },
   securityText: {
     fontSize: 12,
-    color: '#64748B',
+    color: '#71717A',
     textAlign: 'center',
     lineHeight: 18,
   },
