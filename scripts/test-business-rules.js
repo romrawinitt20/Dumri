@@ -122,6 +122,7 @@ test('Rider Bonus: 1 THB per 2 qualifying orders', () => {
 function calculateDeliveryFee(distanceKm) {
   const d = Math.max(0, Number(distanceKm) || 0);
   if (d <= 1.9) return 15;
+  if (d <= 2.9) return 20;
   if (d <= 3.9) {
     const extra = Math.max(0, d - 2.9) * 1.0;
     return Math.floor(25 + extra);
@@ -146,10 +147,14 @@ test('Delivery Fee: 0 - 1.9 km costs 15 THB', () => {
   assert.strictEqual(calculateDeliveryFee(1.9), 15);
 });
 
-test('Delivery Fee: 1.91 - 3.9 km costs 25 THB (+1 THB/km over 2.9 km)', () => {
-  assert.strictEqual(calculateDeliveryFee(2.0), 25);
-  assert.strictEqual(calculateDeliveryFee(2.4), 25);
-  assert.strictEqual(calculateDeliveryFee(2.9), 25);
+test('Delivery Fee: 1.91 - 2.9 km costs 20 THB', () => {
+  assert.strictEqual(calculateDeliveryFee(2.0), 20);
+  assert.strictEqual(calculateDeliveryFee(2.4), 20);
+  assert.strictEqual(calculateDeliveryFee(2.9), 20);
+});
+
+test('Delivery Fee: 2.91 - 3.9 km costs 25 THB (+1 THB/km over 2.9 km)', () => {
+  assert.strictEqual(calculateDeliveryFee(3.0), 25);
   assert.strictEqual(calculateDeliveryFee(3.5), 25);
   assert.strictEqual(calculateDeliveryFee(3.9), 26);
 });

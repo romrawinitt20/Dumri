@@ -53,6 +53,10 @@ export function calculateDeliveryFee(distanceKm: number): number {
   if (d <= 1.9) {
     return 15;
   }
+  // 2.0 - 2.9 km: 20 THB as requested
+  if (d <= 2.9) {
+    return 20;
+  }
   if (d <= 3.9) {
     const extra = Math.max(0, d - 2.9) * 1.0;
     return Math.floor(25 + extra);

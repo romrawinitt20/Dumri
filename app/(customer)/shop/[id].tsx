@@ -107,7 +107,7 @@ const SHOP_CATALOG: Record<
     reviewCount: 94,
     prepTime: '30 นาที',
     distance: '2.4 กม.',
-    deliveryFee: '25',
+    deliveryFee: '20',
     menu: [
       {
         id: 201,

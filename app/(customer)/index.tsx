@@ -42,7 +42,7 @@ const SHOWCASE_SHOPS = [
     rating: '4.8',
     prepTime: '30 นาที',
     distance: '2.4 กม.',
-    deliveryFee: '25',
+    deliveryFee: '20',
     isOpen: true,
     image:
       'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?q=80&w=800&auto=format&fit=crop',
