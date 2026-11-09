@@ -17,6 +17,7 @@ import {
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
+import { supabase } from '../../../src/lib/supabase';
 import { useAuth } from '../../../src/context/AuthContext';
 import { useOrderRealtime } from '../../../src/hooks/useOrderRealtime';
 import {
@@ -45,6 +46,14 @@ export default function OrderTrackingScreen() {
   const [showCancelModal, setShowCancelModal] = useState(false);
   const [cancelReason, setCancelReason] = useState('');
   const [cancelling, setCancelling] = useState(false);
+
+  // Review modal state
+  const [showReviewModal, setShowReviewModal] = useState(false);
+  const [merchantRating, setMerchantRating] = useState(5);
+  const [merchantComment, setMerchantComment] = useState('');
+  const [riderRating, setRiderRating] = useState(5);
+  const [riderComment, setRiderComment] = useState('');
+  const [submittingReview, setSubmittingReview] = useState(false);
 
   useEffect(() => {
     if (orderId) {
@@ -134,6 +143,35 @@ export default function OrderTrackingScreen() {
       Alert.alert('ไม่สามารถยกเลิกได้', err.message);
     } finally {
       setCancelling(false);
+    }
+  };
+
+  const handleSubmitReview = async () => {
+    try {
+      setSubmittingReview(true);
+      const { data, error } = await supabase.rpc('fn_submit_review', {
+        p_order_id: orderId,
+        p_merchant_rating: merchantRating,
+        p_merchant_comment: merchantComment.trim() || null,
+        p_rider_rating: order.rider_id ? riderRating : null,
+        p_rider_comment: order.rider_id ? riderComment.trim() || null : null,
+        p_tags: [],
+      });
+
+      if (error) {
+        Alert.alert('แจ้งเตือน', error.message);
+      } else {
+        Alert.alert(
+          'ขอบคุณสำหรับรีวิว!',
+          'คะแนนและข้อเสนอแนะของคุณช่วยให้ร้านค้าและไรเดอร์พัฒนาบริการ'
+        );
+        setShowReviewModal(false);
+        await loadOrder();
+      }
+    } catch (err: any) {
+      Alert.alert('ข้อผิดพลาด', err.message);
+    } finally {
+      setSubmittingReview(false);
     }
   };
 
@@ -428,6 +466,30 @@ export default function OrderTrackingScreen() {
           </View>
         </View>
 
+        {/* Review Card for Delivered Orders */}
+        {order.status === 'delivered' && (
+          <View style={styles.reviewBannerCard}>
+            <View style={{ flex: 1, marginRight: 10 }}>
+              <Text style={styles.reviewBannerTitle}>
+                {order.has_review ? '✓ ขอบคุณสำหรับคะแนนรีวิว' : '⭐ ให้คะแนนอาหารและไรเดอร์'}
+              </Text>
+              <Text style={styles.reviewBannerSub}>
+                {order.has_review
+                  ? 'คุณได้ส่งรีวิวและให้คะแนนคำสั่งซื้อนี้เรียบร้อยแล้ว'
+                  : 'ช่วยติชมรสชาติอาหารและการจัดส่งเพื่อเป็นกำลังใจให้ร้านค้าและไรเดอร์'}
+              </Text>
+            </View>
+            {!order.has_review && (
+              <TouchableOpacity
+                style={styles.reviewBannerBtn}
+                onPress={() => setShowReviewModal(true)}
+              >
+                <Text style={styles.reviewBannerBtnText}>รีวิวเลย →</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        )}
+
         {/* Customer Cancel Button (if permitted by DB rules) */}
         {canCancel && (
           <TouchableOpacity
@@ -478,6 +540,93 @@ export default function OrderTrackingScreen() {
                   <ActivityIndicator color="#FFFFFF" />
                 ) : (
                   <Text style={styles.modalConfirmCancelBtnText}>ยืนยันยกเลิก</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Review Modal */}
+      <Modal
+        visible={showReviewModal}
+        transparent={true}
+        animationType="slide"
+        onRequestClose={() => setShowReviewModal(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalBox}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+              <Text style={styles.modalTitle}>⭐ ให้คะแนนและรีวิว</Text>
+              <TouchableOpacity onPress={() => setShowReviewModal(false)}>
+                <Text style={{ color: '#A1A1AA', fontSize: 18, fontWeight: '700' }}>✕</Text>
+              </TouchableOpacity>
+            </View>
+
+            {/* Merchant Rating */}
+            <Text style={styles.reviewSectionLabel}>
+              🏪 รสชาติและคุณภาพอาหาร ({order.shop_name || 'ร้านอาหาร'})
+            </Text>
+            <View style={styles.starsRow}>
+              {[1, 2, 3, 4, 5].map((star) => (
+                <TouchableOpacity key={star} onPress={() => setMerchantRating(star)}>
+                  <Text style={[styles.starIcon, star <= merchantRating && styles.starIconActive]}>
+                    ★
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+            <TextInput
+              style={styles.reviewInput}
+              placeholder="ข้อเสนอแนะถึงร้านอาหาร เช่น อาหารอร่อยมาก ร้อนๆ..."
+              placeholderTextColor="#71717A"
+              value={merchantComment}
+              onChangeText={setMerchantComment}
+              maxLength={500}
+            />
+
+            {/* Rider Rating (if assigned) */}
+            {order.rider_name && (
+              <>
+                <Text style={[styles.reviewSectionLabel, { marginTop: 14 }]}>
+                  🛵 บริการของไรเดอร์ ({order.rider_name})
+                </Text>
+                <View style={styles.starsRow}>
+                  {[1, 2, 3, 4, 5].map((star) => (
+                    <TouchableOpacity key={star} onPress={() => setRiderRating(star)}>
+                      <Text style={[styles.starIcon, star <= riderRating && styles.starIconActive]}>
+                        ★
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+                <TextInput
+                  style={styles.reviewInput}
+                  placeholder="ข้อเสนอแนะถึงไรเดอร์ เช่น ส่งไว พูดจาสุภาพ..."
+                  placeholderTextColor="#71717A"
+                  value={riderComment}
+                  onChangeText={setRiderComment}
+                  maxLength={500}
+                />
+              </>
+            )}
+
+            <View style={[styles.modalActions, { marginTop: 16 }]}>
+              <TouchableOpacity
+                style={styles.modalCancelBtn}
+                onPress={() => setShowReviewModal(false)}
+              >
+                <Text style={styles.modalCancelBtnText}>ยกเลิก</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.confirmReviewBtn}
+                disabled={submittingReview}
+                onPress={handleSubmitReview}
+              >
+                {submittingReview ? (
+                  <ActivityIndicator color="#000000" />
+                ) : (
+                  <Text style={styles.confirmReviewBtnText}>ส่งคะแนนรีวิว</Text>
                 )}
               </TouchableOpacity>
             </View>
@@ -964,5 +1113,76 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 13,
     fontWeight: '800',
+  },
+  reviewBannerCard: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    backgroundColor: '#1E1B10',
+    borderRadius: 16,
+    padding: 16,
+    borderWidth: 1.5,
+    borderColor: '#854D0E',
+    marginBottom: 16,
+  },
+  reviewBannerTitle: {
+    color: '#FACC15',
+    fontSize: 14,
+    fontWeight: '800',
+    marginBottom: 2,
+  },
+  reviewBannerSub: {
+    color: '#D4D4D8',
+    fontSize: 11,
+    lineHeight: 16,
+  },
+  reviewBannerBtn: {
+    backgroundColor: '#FACC15',
+    paddingVertical: 8,
+    paddingHorizontal: 14,
+    borderRadius: 10,
+  },
+  reviewBannerBtnText: {
+    color: '#000000',
+    fontSize: 12,
+    fontWeight: '900',
+  },
+  reviewSectionLabel: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '700',
+    marginBottom: 6,
+  },
+  starsRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 8,
+  },
+  starIcon: {
+    fontSize: 28,
+    color: '#3F3F46',
+  },
+  starIconActive: {
+    color: '#FACC15',
+  },
+  reviewInput: {
+    backgroundColor: '#18181B',
+    borderRadius: 10,
+    padding: 10,
+    color: '#FFFFFF',
+    fontSize: 12,
+    borderWidth: 1,
+    borderColor: '#27272A',
+  },
+  confirmReviewBtn: {
+    paddingVertical: 10,
+    paddingHorizontal: 18,
+    borderRadius: 10,
+    backgroundColor: '#FACC15',
+  },
+  confirmReviewBtnText: {
+    color: '#000000',
+    fontSize: 13,
+    fontWeight: '900',
   },
 });
