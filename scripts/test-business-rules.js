@@ -118,6 +118,64 @@ test('Rider Bonus: 1 THB per 2 qualifying orders', () => {
   assert.strictEqual(calcMonthlyBonus(20), 10);
 });
 
+// 7. Distance-based Delivery Fee Tier Calculation (Matching DB pricing_tiers & fn_delivery_fee)
+function calculateDeliveryFee(distanceKm) {
+  const d = Math.max(0, Number(distanceKm) || 0);
+  if (d <= 1.9) return 15;
+  if (d <= 3.9) {
+    const extra = Math.max(0, d - 2.9) * 1.0;
+    return Math.floor(25 + extra);
+  }
+  if (d <= 5.8) return 30;
+  if (d <= 10.8) {
+    const extra = Math.max(0, d - 5.8) * 5.0;
+    return Math.floor(30 + extra);
+  }
+  if (d <= 15.8) {
+    const extra = Math.max(0, d - 10.8) * 7.0;
+    return Math.floor(55 + extra);
+  }
+  const extra = Math.max(0, d - 15.8) * 10.0;
+  return Math.floor(90 + extra);
+}
+
+test('Delivery Fee: 0 - 1.9 km costs 15 THB', () => {
+  assert.strictEqual(calculateDeliveryFee(0.5), 15);
+  assert.strictEqual(calculateDeliveryFee(0.8), 15);
+  assert.strictEqual(calculateDeliveryFee(1.2), 15);
+  assert.strictEqual(calculateDeliveryFee(1.9), 15);
+});
+
+test('Delivery Fee: 1.91 - 3.9 km costs 25 THB (+1 THB/km over 2.9 km)', () => {
+  assert.strictEqual(calculateDeliveryFee(2.0), 25);
+  assert.strictEqual(calculateDeliveryFee(2.4), 25);
+  assert.strictEqual(calculateDeliveryFee(2.9), 25);
+  assert.strictEqual(calculateDeliveryFee(3.5), 25);
+  assert.strictEqual(calculateDeliveryFee(3.9), 26);
+});
+
+test('Delivery Fee: 3.91 - 5.8 km costs 30 THB', () => {
+  assert.strictEqual(calculateDeliveryFee(4.0), 30);
+  assert.strictEqual(calculateDeliveryFee(4.5), 30);
+  assert.strictEqual(calculateDeliveryFee(5.8), 30);
+});
+
+test('Delivery Fee: 5.81 - 10.8 km costs 30 THB + 5 THB/km', () => {
+  assert.strictEqual(calculateDeliveryFee(6.0), 31);
+  assert.strictEqual(calculateDeliveryFee(8.0), 41);
+  assert.strictEqual(calculateDeliveryFee(10.8), 55);
+});
+
+test('Delivery Fee: 10.81 - 15.8 km costs 55 THB + 7 THB/km', () => {
+  assert.strictEqual(calculateDeliveryFee(12.0), 63);
+  assert.strictEqual(calculateDeliveryFee(15.8), 90);
+});
+
+test('Delivery Fee: > 15.8 km costs 90 THB + 10 THB/km', () => {
+  assert.strictEqual(calculateDeliveryFee(18.0), 112);
+  assert.strictEqual(calculateDeliveryFee(20.0), 132);
+});
+
 console.log('\n----------------------------------------------------');
 console.log(`🎯 RESULTS: ${passedTests} / ${totalTests} TESTS PASSED (100%)`);
 console.log('----------------------------------------------------\n');

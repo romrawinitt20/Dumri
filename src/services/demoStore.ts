@@ -49,9 +49,9 @@ export type DemoAddress = {
   is_default: boolean;
 };
 
-const STORAGE_KEY_ORDERS = 'dumri_demo_orders_v2';
-const STORAGE_KEY_ADDRESSES = 'dumri_demo_addresses_v2';
-const STORAGE_KEY_WALLET = 'dumri_demo_wallet_v2';
+const STORAGE_KEY_ORDERS = 'dumri_demo_orders_v3';
+const STORAGE_KEY_ADDRESSES = 'dumri_demo_addresses_v3';
+const STORAGE_KEY_WALLET = 'dumri_demo_wallet_v3';
 
 const INITIAL_ADDRESSES: DemoAddress[] = [
   {
@@ -72,8 +72,8 @@ const INITIAL_ADDRESSES: DemoAddress[] = [
     detail: 'ชั้น 12 แผนกพัฒนาธุรกิจ',
     contact_name: 'สมชาย รักดี',
     contact_phone: '081-234-5678',
-    lat: 13.782,
-    lng: 100.546,
+    lat: 13.7845,
+    lng: 100.5480,
     is_default: false,
   },
 ];
@@ -94,13 +94,13 @@ const INITIAL_ORDERS: DemoOrder[] = [
     delivery_detail: 'ห้อง 804',
     distance_km: 1.2,
     subtotal: 170,
-    delivery_fee: 25,
+    delivery_fee: 15,
     platform_fee: 2,
-    total_amount: 197,
+    total_amount: 187,
     gp_percent: 7,
     gp_amount: 11.9,
     merchant_payout: 158.1,
-    rider_payout: 25,
+    rider_payout: 15,
     payment_method: 'promptpay',
     payment_status: 'paid',
     slip_url: 'https://images.unsplash.com/photo-1554415707-9e49017aed81?q=80&w=400',
@@ -125,13 +125,13 @@ const INITIAL_ORDERS: DemoOrder[] = [
     delivery_address: 'ซอยราชครู ถ.พหลโยธิน 5 สามเสนใน พญาไท กทม.',
     distance_km: 1.8,
     subtotal: 120,
-    delivery_fee: 25,
+    delivery_fee: 15,
     platform_fee: 2,
-    total_amount: 147,
+    total_amount: 137,
     gp_percent: 7,
     gp_amount: 8.4,
     merchant_payout: 111.6,
-    rider_payout: 25,
+    rider_payout: 15,
     payment_method: 'promptpay',
     payment_status: 'paid',
     items: [
@@ -154,13 +154,13 @@ const INITIAL_ORDERS: DemoOrder[] = [
     delivery_address: 'คอนโด ลิฟวิง อารีย์ ซอย 1, สามเสนใน, พญาไท, กทม.',
     distance_km: 0.8,
     subtotal: 195,
-    delivery_fee: 20,
+    delivery_fee: 15,
     platform_fee: 2,
-    total_amount: 217,
+    total_amount: 212,
     gp_percent: 7,
     gp_amount: 13.65,
     merchant_payout: 181.35,
-    rider_payout: 20,
+    rider_payout: 15,
     payment_method: 'promptpay',
     payment_status: 'paid',
     items: [
@@ -184,13 +184,13 @@ const INITIAL_ORDERS: DemoOrder[] = [
     delivery_address: 'อารีย์การ์เดน ถ.พระราม 6 กทม.',
     distance_km: 2.1,
     subtotal: 320,
-    delivery_fee: 30,
+    delivery_fee: 25,
     platform_fee: 5,
-    total_amount: 355,
+    total_amount: 350,
     gp_percent: 7,
     gp_amount: 22.4,
     merchant_payout: 297.6,
-    rider_payout: 30,
+    rider_payout: 25,
     payment_method: 'promptpay',
     payment_status: 'paid',
     items: [
@@ -215,13 +215,13 @@ const INITIAL_ORDERS: DemoOrder[] = [
     delivery_address: 'ซอยสายลม ถ.พหลโยธิน 8 กทม.',
     distance_km: 2.5,
     subtotal: 450,
-    delivery_fee: 35,
+    delivery_fee: 25,
     platform_fee: 5,
-    total_amount: 490,
+    total_amount: 480,
     gp_percent: 7,
     gp_amount: 31.5,
     merchant_payout: 418.5,
-    rider_payout: 35,
+    rider_payout: 25,
     payment_method: 'promptpay',
     payment_status: 'paid',
     items: [

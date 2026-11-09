@@ -2,6 +2,12 @@ import { supabase } from '../lib/supabase';
 import type { DBOrderItemPayload } from '../context/CartContext';
 import type { PaymentMethod } from '../types/database.types';
 import { DemoStore } from './demoStore';
+import {
+  calculateDeliveryFee,
+  calculateDistanceKm,
+  calculatePlatformFee,
+  SHOP_COORDINATES,
+} from '../utils/pricing';
 
 export type OrderQuote = {
   distance_km: number;
@@ -37,24 +43,31 @@ export async function quoteOrder(
     console.warn('Supabase quote fallback:', err.message);
   }
 
-  // Exact Dumri financial rule calculation
+  // 1. Calculate actual distance based on address and shop coordinates
+  const addresses = await DemoStore.getAddresses();
+  const addr = addresses.find((a) => a.id === addressId) || addresses[0];
+  const shopCoords = SHOP_COORDINATES[merchantId] || SHOP_COORDINATES[1];
+
+  let distance_km = 1.2;
+  if (addr && shopCoords) {
+    distance_km = calculateDistanceKm(shopCoords.lat, shopCoords.lng, addr.lat, addr.lng);
+  }
+
+  // 2. Calculate delivery fee according to DB pricing_tiers
+  const delivery_fee = calculateDeliveryFee(distance_km);
+
+  // 3. Exact Dumri subtotal
   const subtotal = items.reduce((sum, item) => {
-    const optExtra = (item.options || []).reduce((s: number, o: { extra_price?: number }) => s + (o.extra_price || 0), 0);
+    const optExtra = (item.options || []).reduce(
+      (s: number, o: { extra_price?: number }) => s + (o.extra_price || 0),
+      0
+    );
     const itemPrice = item.price || 60;
     return sum + (itemPrice + optExtra) * item.quantity;
   }, 0);
 
-  const distance_km = 1.2;
-  const delivery_fee = 25; // 15 THB base + distance
-
-  // Platform fee 3 tiers: < 200 = 2, 200-499 = 5, >= 500 = 7
-  let platform_fee = 2;
-  if (subtotal >= 500) {
-    platform_fee = 7;
-  } else if (subtotal >= 200) {
-    platform_fee = 5;
-  }
-
+  // 4. Platform fee (3-tier)
+  const platform_fee = calculatePlatformFee(subtotal);
   const total_amount = subtotal + delivery_fee + platform_fee;
 
   return {
@@ -109,16 +122,27 @@ export async function placeOrder(
     note: i.note,
   }));
 
+  const shopNames: Record<number, string> = {
+    1: 'เส้น • สาย • ดึก',
+    2: 'NORI LAB',
+    3: 'เบอร์เกอร์ ทรัฟเฟิล คลับ',
+    4: 'ตำแซ่บ ครกหลวง',
+  };
+
+  const addresses = await DemoStore.getAddresses();
+  const addr = addresses.find((a) => a.id === addressId) || addresses[0];
+
   const created = await DemoStore.addOrder({
     customer_id: 7,
     merchant_id: merchantId,
     rider_id: null,
-    shop_name: merchantId === 2 ? 'NORI LAB' : 'เส้น • สาย • ดึก',
+    shop_name: shopNames[merchantId] || 'เส้น • สาย • ดึก',
     shop_address: 'ซอยอารีย์ 2 พญาไท กรุงเทพฯ',
-    customer_name: 'สมชาย รักดี',
-    customer_phone: '081-234-5678',
+    customer_name: addr?.contact_name || 'สมชาย รักดี',
+    customer_phone: addr?.contact_phone || '081-234-5678',
     status: 'placed',
-    delivery_address: 'คอนโด ลิฟวิง อารีย์ ซอย 1, สามเสนใน, พญาไท, กรุงเทพฯ',
+    delivery_address: addr?.address_text || 'คอนโด ลิฟวิง อารีย์ ซอย 1, สามเสนใน, พญาไท, กรุงเทพฯ',
+    delivery_detail: addr?.detail || undefined,
     distance_km: quote.distance_km,
     subtotal: quote.subtotal,
     delivery_fee: quote.delivery_fee,

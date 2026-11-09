@@ -16,6 +16,7 @@ import { useRouter } from 'expo-router';
 import { supabase } from '../../src/lib/supabase';
 import { useAuth } from '../../src/context/AuthContext';
 import { useCart } from '../../src/context/CartContext';
+import { calculateDeliveryFee } from '../../src/utils/pricing';
 import type { AppRole } from '../../src/types/database.types';
 
 // Showcase shops matching the design
@@ -41,7 +42,7 @@ const SHOWCASE_SHOPS = [
     rating: '4.8',
     prepTime: '30 นาที',
     distance: '2.4 กม.',
-    deliveryFee: '32',
+    deliveryFee: '25',
     isOpen: true,
     image:
       'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?q=80&w=800&auto=format&fit=crop',
@@ -54,7 +55,7 @@ const SHOWCASE_SHOPS = [
     rating: '4.9',
     prepTime: '20 นาที',
     distance: '1.5 กม.',
-    deliveryFee: '25',
+    deliveryFee: '15',
     isOpen: true,
     image:
       'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?q=80&w=800&auto=format&fit=crop',
@@ -115,7 +116,7 @@ export default function CustomerHomeScreen() {
           rating: Number(item.rating_avg || 5.0).toFixed(1),
           prepTime: `${item.prep_time_min || 20} นาที`,
           distance: `${Number(item.distance_km || 1.2).toFixed(1)} กม.`,
-          deliveryFee: '15',
+          deliveryFee: String(calculateDeliveryFee(Number(item.distance_km || 1.2))),
           isOpen: item.is_open,
           image:
             item.cover_url ||

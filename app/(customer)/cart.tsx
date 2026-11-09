@@ -2,23 +2,16 @@ import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ScrollView, SafeAreaView, Platform } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useCart } from '../../src/context/CartContext';
+import { calculateDeliveryFee, calculatePlatformFee } from '../../src/utils/pricing';
 
 export default function CustomerCartScreen() {
   const router = useRouter();
-  const { items, subtotal, itemCount, updateQuantity, clearCart, merchantName } = useCart();
+  const { items, subtotal, itemCount, updateQuantity, clearCart, merchantName, merchantId } = useCart();
 
-  // Delivery fee calculation estimate for cart view
-  const deliveryFee = 25; // default estimate
-
-  // 3-tier platform fee: <200 is 2 THB, 200-499 is 5 THB, >=500 is 7 THB
-  const getPlatformFee = (amount: number) => {
-    if (amount <= 0) return 0;
-    if (amount < 200) return 2;
-    if (amount < 500) return 5;
-    return 7;
-  };
-
-  const platformFee = getPlatformFee(subtotal);
+  // Delivery fee calculation according to DB pricing_tiers
+  const estimatedDistance = merchantId === 2 ? 2.4 : merchantId === 3 ? 1.5 : 0.8;
+  const deliveryFee = calculateDeliveryFee(estimatedDistance);
+  const platformFee = calculatePlatformFee(subtotal);
   const totalAmount = subtotal > 0 ? subtotal + deliveryFee + platformFee : 0;
 
   if (items.length === 0) {

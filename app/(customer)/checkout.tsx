@@ -18,6 +18,12 @@ import { useCart } from '../../src/context/CartContext';
 import { useAuth } from '../../src/context/AuthContext';
 import { getUserAddresses, saveAddress, type Address } from '../../src/services/addressService';
 import { quoteOrder, placeOrder, type OrderQuote } from '../../src/services/orderService';
+import {
+  calculateDeliveryFee,
+  calculateDistanceKm,
+  calculatePlatformFee,
+  SHOP_COORDINATES,
+} from '../../src/utils/pricing';
 import type { PaymentMethod } from '../../src/types/database.types';
 
 export default function CustomerCheckoutScreen() {
@@ -46,16 +52,13 @@ export default function CustomerCheckoutScreen() {
   const [orderNote, setOrderNote] = useState('');
   const [submittingOrder, setSubmittingOrder] = useState(false);
 
-  // Estimated platform fee rule: <200 -> 2, 200-499 -> 5, >=500 -> 7
-  const calcPlatformFee = (amount: number) => {
-    if (amount <= 0) return 0;
-    if (amount < 200) return 2;
-    if (amount < 500) return 5;
-    return 7;
-  };
-
-  const fallbackPlatformFee = calcPlatformFee(subtotal);
-  const fallbackDeliveryFee = 25;
+  // Dynamic Distance & Pricing
+  const shopCoords = SHOP_COORDINATES[merchantId || 1] || SHOP_COORDINATES[1];
+  const distanceKm = selectedAddress
+    ? calculateDistanceKm(shopCoords.lat, shopCoords.lng, selectedAddress.lat, selectedAddress.lng)
+    : 1.2;
+  const fallbackDeliveryFee = calculateDeliveryFee(distanceKm);
+  const fallbackPlatformFee = calculatePlatformFee(subtotal);
   const estimatedTotal = subtotal + fallbackDeliveryFee + fallbackPlatformFee;
   const isCashDisabled = (quote ? quote.total_amount : estimatedTotal) > 500;
 
@@ -391,7 +394,7 @@ export default function CustomerCheckoutScreen() {
 
           <View style={styles.calcRow}>
             <Text style={styles.calcLabel}>
-              ค่าจัดส่ง {quote?.distance_km ? `(${quote.distance_km} กม.)` : ''}
+              ค่าจัดส่ง ({quote?.distance_km ?? distanceKm} กม.)
             </Text>
             <Text style={styles.calcVal}>
               {quote ? quote.delivery_fee : fallbackDeliveryFee} ฿
