@@ -14,14 +14,44 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { supabase } from '../../src/lib/supabase';
+import { useAuth } from '../../src/context/AuthContext';
+import type { AppRole } from '../../src/types/database.types';
 
 export default function LoginScreen() {
   const [phone, setPhone] = useState('');
   const [loading, setLoading] = useState(false);
+  const [demoLoading, setDemoLoading] = useState<AppRole | null>(null);
   const router = useRouter();
+  const { loginAsDemo } = useAuth();
 
   const formatPhoneNumber = (text: string) => {
     return text.replace(/[^0-9]/g, '');
+  };
+
+  const handleDemoLogin = async (role: AppRole) => {
+    try {
+      setDemoLoading(role);
+      await loginAsDemo(role);
+      switch (role) {
+        case 'merchant':
+          router.replace('/(merchant)');
+          break;
+        case 'rider':
+          router.replace('/(rider)');
+          break;
+        case 'admin':
+          router.replace('/(admin)');
+          break;
+        case 'customer':
+        default:
+          router.replace('/(customer)');
+          break;
+      }
+    } catch (err: any) {
+      Alert.alert('ข้อผิดพลาด', err.message || 'ไม่สามารถเข้าสู่ระบบทดสอบได้');
+    } finally {
+      setDemoLoading(null);
+    }
   };
 
   const handleRequestOtp = async () => {
@@ -45,7 +75,23 @@ export default function LoginScreen() {
       });
 
       if (error) {
-        Alert.alert('ขอ OTP ไม่สำเร็จ', error.message);
+        console.warn('SMS OTP warning (switching to mock mode):', error.message);
+        // Fallback for development without SMS gateway
+        Alert.alert(
+          'โหมดทดสอบระบบ (Test Mode)',
+          `ระบบจำลองการส่ง SMS ไปยังเบอร์ ${formattedPhone}\nรหัส OTP สำหรับทดสอบคือ: 123456`,
+          [
+            {
+              text: 'ตกลง (ไปหน้าใส่รหัส OTP)',
+              onPress: () => {
+                router.push({
+                  pathname: '/(auth)/verify-otp',
+                  params: { phone: formattedPhone, mock: 'true' },
+                });
+              },
+            },
+          ]
+        );
         return;
       }
 
@@ -54,7 +100,11 @@ export default function LoginScreen() {
         params: { phone: formattedPhone },
       });
     } catch (err: any) {
-      Alert.alert('เกิดข้อผิดพลาด', err.message || 'ไม่สามารถส่ง OTP ได้');
+      console.warn('SMS OTP catch:', err);
+      router.push({
+        pathname: '/(auth)/verify-otp',
+        params: { phone: formattedPhone, mock: 'true' },
+      });
     } finally {
       setLoading(false);
     }
@@ -67,14 +117,117 @@ export default function LoginScreen() {
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
         <ScrollView contentContainerStyle={styles.container}>
+          {/* Logo & Branding */}
           <View style={styles.headerBox}>
             <View style={styles.logoSquare}>
               <Text style={styles.logoText}>D</Text>
             </View>
             <Text style={styles.brandName}>DUM—RI</Text>
-            <Text style={styles.subtitle}>กรอกเบอร์โทรศัพท์เพื่อเข้าสู่ระบบหรือสมัครสมาชิก</Text>
+            <Text style={styles.subtitle}>แอปพลิเคชันส่งอาหารที่เป็นธรรมสำหรับทุกคน</Text>
           </View>
 
+          {/* Quick Demo Login Section */}
+          <View style={styles.demoCard}>
+            <View style={styles.demoHeader}>
+              <Text style={styles.demoBadge}>⚡ โหมดทดสอบด่วน</Text>
+              <Text style={styles.demoTitle}>เลือกบทบาทเพื่อเข้าชมหน้าแอปทันที</Text>
+            </View>
+
+            <View style={styles.demoGrid}>
+              {/* Customer */}
+              <TouchableOpacity
+                style={[styles.demoBtn, demoLoading === 'customer' && styles.demoBtnActive]}
+                onPress={() => handleDemoLogin('customer')}
+                disabled={demoLoading !== null}
+                activeOpacity={0.8}
+              >
+                <View style={styles.demoBtnLeft}>
+                  <Text style={styles.demoIcon}>🍽️</Text>
+                  <View>
+                    <Text style={styles.demoRoleTitle}>ลูกค้า (Customer)</Text>
+                    <Text style={styles.demoRoleSub}>ดูร้านค้า เมนูอาหาร ตะกร้า สั่งซื้อ</Text>
+                  </View>
+                </View>
+                {demoLoading === 'customer' ? (
+                  <ActivityIndicator color="#FACC15" size="small" />
+                ) : (
+                  <Text style={styles.arrowIcon}>→</Text>
+                )}
+              </TouchableOpacity>
+
+              {/* Merchant */}
+              <TouchableOpacity
+                style={[styles.demoBtn, demoLoading === 'merchant' && styles.demoBtnActive]}
+                onPress={() => handleDemoLogin('merchant')}
+                disabled={demoLoading !== null}
+                activeOpacity={0.8}
+              >
+                <View style={styles.demoBtnLeft}>
+                  <Text style={styles.demoIcon}>🏪</Text>
+                  <View>
+                    <Text style={styles.demoRoleTitle}>ร้านค้า (Merchant)</Text>
+                    <Text style={styles.demoRoleSub}>เปิด/ปิดร้าน รับออเดอร์ จัดการเมนู GP 7%</Text>
+                  </View>
+                </View>
+                {demoLoading === 'merchant' ? (
+                  <ActivityIndicator color="#FACC15" size="small" />
+                ) : (
+                  <Text style={styles.arrowIcon}>→</Text>
+                )}
+              </TouchableOpacity>
+
+              {/* Rider */}
+              <TouchableOpacity
+                style={[styles.demoBtn, demoLoading === 'rider' && styles.demoBtnActive]}
+                onPress={() => handleDemoLogin('rider')}
+                disabled={demoLoading !== null}
+                activeOpacity={0.8}
+              >
+                <View style={styles.demoBtnLeft}>
+                  <Text style={styles.demoIcon}>🛵</Text>
+                  <View>
+                    <Text style={styles.demoRoleTitle}>ไรเดอร์ (Rider)</Text>
+                    <Text style={styles.demoRoleSub}>สลับออนไลน์ รับงาน วิ่งส่ง ค่ารอบ 100%</Text>
+                  </View>
+                </View>
+                {demoLoading === 'rider' ? (
+                  <ActivityIndicator color="#FACC15" size="small" />
+                ) : (
+                  <Text style={styles.arrowIcon}>→</Text>
+                )}
+              </TouchableOpacity>
+
+              {/* Admin */}
+              <TouchableOpacity
+                style={[styles.demoBtn, demoLoading === 'admin' && styles.demoBtnActive]}
+                onPress={() => handleDemoLogin('admin')}
+                disabled={demoLoading !== null}
+                activeOpacity={0.8}
+              >
+                <View style={styles.demoBtnLeft}>
+                  <Text style={styles.demoIcon}>👑</Text>
+                  <View>
+                    <Text style={styles.demoRoleTitle}>ผู้ดูแลระบบ (Admin)</Text>
+                    <Text style={styles.demoRoleSub}>ตรวจสลิป อนุมัติร้าน/ไรเดอร์ บัญชีแพลตฟอร์ม</Text>
+                  </View>
+                </View>
+                {demoLoading === 'admin' ? (
+                  <ActivityIndicator color="#FACC15" size="small" />
+                ) : (
+                  <Text style={styles.arrowIcon}>→</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+
+          {/* Divider */}
+          <View style={styles.dividerBox}>
+            <View style={styles.dividerLine} />
+            <Text style={styles.dividerText}>หรือเข้าสู่ระบบด้วยเบอร์โทรศัพท์</Text>
+            <View style={styles.dividerLine} />
+          </View>
+
+          {/* Regular Phone Login Form */}
           <View style={styles.formBox}>
             <Text style={styles.label}>เบอร์โทรศัพท์มือถือ</Text>
             <View style={styles.inputWrapper}>
@@ -87,14 +240,14 @@ export default function LoginScreen() {
                 value={phone}
                 onChangeText={setPhone}
                 maxLength={10}
-                editable={!loading}
+                editable={!loading && demoLoading === null}
               />
             </View>
 
             <TouchableOpacity
               style={[styles.button, loading && styles.buttonDisabled]}
               onPress={handleRequestOtp}
-              disabled={loading}
+              disabled={loading || demoLoading !== null}
               activeOpacity={0.85}
             >
               {loading ? (
@@ -106,7 +259,7 @@ export default function LoginScreen() {
 
             <View style={styles.securityNotice}>
               <Text style={styles.securityText}>
-                🔒 รหัส OTP ส่งตรงถึงเบอร์คุณ ปลอดภัย ไม่ต้องจำรหัสผ่าน
+                🔒 รองรับการทดสอบรหัส OTP ทดสอบคือ 123456
               </Text>
             </View>
           </View>
@@ -129,10 +282,13 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     padding: 24,
     justifyContent: 'center',
+    maxWidth: 540,
+    width: '100%',
+    alignSelf: 'center',
   },
   headerBox: {
     alignItems: 'center',
-    marginBottom: 36,
+    marginBottom: 24,
   },
   logoSquare: {
     width: 68,
@@ -141,7 +297,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#FACC15',
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 16,
+    marginBottom: 14,
     elevation: 6,
     shadowColor: '#FACC15',
     shadowOffset: { width: 0, height: 4 },
@@ -158,13 +314,96 @@ const styles = StyleSheet.create({
     fontWeight: '900',
     color: '#FFFFFF',
     letterSpacing: 2,
-    marginBottom: 8,
+    marginBottom: 6,
   },
   subtitle: {
     fontSize: 13,
     color: '#A1A1AA',
     textAlign: 'center',
     lineHeight: 18,
+  },
+  demoCard: {
+    backgroundColor: '#121214',
+    borderRadius: 16,
+    padding: 18,
+    borderWidth: 1.5,
+    borderColor: '#2A2A2E',
+    marginBottom: 24,
+  },
+  demoHeader: {
+    marginBottom: 14,
+  },
+  demoBadge: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#FACC15',
+    textTransform: 'uppercase',
+    letterSpacing: 1,
+    marginBottom: 4,
+  },
+  demoTitle: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  demoGrid: {
+    gap: 10,
+  },
+  demoBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#1A1A1D',
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#2B2B30',
+  },
+  demoBtnActive: {
+    borderColor: '#FACC15',
+    backgroundColor: '#262214',
+  },
+  demoBtnLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+  },
+  demoIcon: {
+    fontSize: 24,
+    marginRight: 12,
+  },
+  demoRoleTitle: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#FFFFFF',
+    marginBottom: 2,
+  },
+  demoRoleSub: {
+    fontSize: 11,
+    color: '#9CA3AF',
+  },
+  arrowIcon: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: '#FACC15',
+    marginLeft: 8,
+  },
+  dividerBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 20,
+  },
+  dividerLine: {
+    flex: 1,
+    height: 1,
+    backgroundColor: '#27272A',
+  },
+  dividerText: {
+    fontSize: 11,
+    color: '#71717A',
+    paddingHorizontal: 10,
+    fontWeight: '600',
   },
   formBox: {
     width: '100%',
@@ -183,7 +422,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     backgroundColor: '#121214',
     paddingHorizontal: 14,
-    marginBottom: 20,
+    marginBottom: 16,
   },
   countryCode: {
     fontSize: 15,
@@ -193,13 +432,13 @@ const styles = StyleSheet.create({
   },
   input: {
     flex: 1,
-    height: 52,
+    height: 50,
     fontSize: 16,
     color: '#FFFFFF',
     fontWeight: '600',
   },
   button: {
-    height: 52,
+    height: 50,
     backgroundColor: '#FACC15',
     borderRadius: 12,
     alignItems: 'center',
@@ -211,21 +450,21 @@ const styles = StyleSheet.create({
   },
   buttonText: {
     color: '#000000',
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: '900',
   },
   securityNotice: {
-    marginTop: 24,
-    padding: 14,
+    marginTop: 16,
+    padding: 12,
     backgroundColor: '#121214',
-    borderRadius: 12,
+    borderRadius: 10,
     borderWidth: 1,
     borderColor: '#222225',
   },
   securityText: {
-    fontSize: 12,
-    color: '#71717A',
+    fontSize: 11,
+    color: '#A1A1AA',
     textAlign: 'center',
-    lineHeight: 18,
+    lineHeight: 16,
   },
 });

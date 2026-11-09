@@ -90,15 +90,20 @@ export default function AdminDashboardScreen() {
             <Text style={styles.portalText}>แอดมิน</Text>
           </View>
         </View>
-        <TouchableOpacity
-          style={styles.refreshBtn}
-          onPress={() => {
-            setRefreshing(true);
-            loadDashboard();
-          }}
-        >
-          <Text style={{ fontSize: 18 }}>🔄</Text>
-        </TouchableOpacity>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <TouchableOpacity
+            style={styles.refreshBtn}
+            onPress={() => {
+              setRefreshing(true);
+              loadDashboard();
+            }}
+          >
+            <Text style={{ fontSize: 18 }}>🔄</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.refreshBtn} onPress={signOut}>
+            <Text style={{ fontSize: 18 }}>🚪</Text>
+          </TouchableOpacity>
+        </View>
       </View>
 
       {loading ? (

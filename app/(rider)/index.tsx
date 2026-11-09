@@ -150,15 +150,20 @@ export default function RiderHomeScreen() {
             <Text style={styles.portalText}>ไรเดอร์</Text>
           </View>
         </View>
-        <TouchableOpacity
-          style={styles.refreshBtn}
-          onPress={() => {
-            setRefreshing(true);
-            loadRiderStatus();
-          }}
-        >
-          <Text style={{ fontSize: 18 }}>🔄</Text>
-        </TouchableOpacity>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <TouchableOpacity
+            style={styles.refreshBtn}
+            onPress={() => {
+              setRefreshing(true);
+              loadRiderStatus();
+            }}
+          >
+            <Text style={{ fontSize: 18 }}>🔄</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.refreshBtn} onPress={signOut}>
+            <Text style={{ fontSize: 18 }}>🚪</Text>
+          </TouchableOpacity>
+        </View>
       </View>
 
       <ScrollView

@@ -101,9 +101,14 @@ export default function MerchantHomeScreen() {
             <Text style={styles.portalText}>ร้านค้า</Text>
           </View>
         </View>
-        <TouchableOpacity style={styles.refreshBtn} onPress={loadShopData}>
-          <Text style={{ fontSize: 18 }}>🔄</Text>
-        </TouchableOpacity>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <TouchableOpacity style={styles.refreshBtn} onPress={loadShopData}>
+            <Text style={{ fontSize: 18 }}>🔄</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.refreshBtn} onPress={signOut}>
+            <Text style={{ fontSize: 18 }}>🚪</Text>
+          </TouchableOpacity>
+        </View>
       </View>
 
       <ScrollView style={styles.container} contentContainerStyle={styles.content}>
