@@ -9,6 +9,9 @@ import {
   ActivityIndicator,
   RefreshControl,
   TouchableOpacity,
+  Alert,
+  Modal,
+  TextInput,
 } from 'react-native';
 import { supabase } from '../../src/lib/supabase';
 
@@ -31,7 +34,29 @@ type LedgerEntry = {
   created_at: string;
 };
 
+type MerchantInvoice = {
+  id: number;
+  merchant_id: number;
+  period_start: string;
+  period_end: string;
+  total_orders: number;
+  total_sales: number;
+  gp_amount: number;
+  merchant_payout: number;
+  status: string;
+  paid_at: string | null;
+  payout_reference: string | null;
+  merchant_profiles?: {
+    shop_name: string;
+    bank_name: string | null;
+    bank_account: string | null;
+  } | null;
+};
+
 export default function AdminLedgerScreen() {
+  const [activeSubTab, setActiveSubTab] = useState<'ledger' | 'settlement' | 'rider_bonus'>('ledger');
+
+  // Ledger state
   const [summary, setSummary] = useState({
     tax_reserve_percent: 7,
     platform_wallet_balance: 0,
@@ -42,34 +67,53 @@ export default function AdminLedgerScreen() {
   });
   const [reconciliation, setReconciliation] = useState<ReconciliationItem[]>([]);
   const [ledgerEntries, setLedgerEntries] = useState<LedgerEntry[]>([]);
+
+  // Invoices & settlement state
+  const [invoices, setInvoices] = useState<MerchantInvoice[]>([]);
+  const [generatingInvoices, setGeneratingInvoices] = useState(false);
+  const [selectedInvoice, setSelectedInvoice] = useState<MerchantInvoice | null>(null);
+  const [payoutRef, setPayoutRef] = useState('');
+  const [payoutNote, setPayoutNote] = useState('');
+  const [payingInvoice, setPayingInvoice] = useState(false);
+
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
   useEffect(() => {
-    loadLedgerData();
-  }, []);
+    loadData();
+  }, [activeSubTab]);
 
-  const loadLedgerData = async () => {
+  const loadData = async () => {
     try {
-      // 1. Finance summary
-      const { data: sumData } = await supabase.rpc('fn_admin_platform_finance_summary');
-      if (sumData && sumData.length > 0) {
-        setSummary(sumData[0]);
-      }
+      setLoading(true);
+      if (activeSubTab === 'ledger') {
+        const { data: sumData } = await supabase.rpc('fn_admin_platform_finance_summary');
+        if (sumData && sumData.length > 0) setSummary(sumData[0]);
 
-      // 2. Reconciliation check
-      const { data: recData } = await supabase.rpc('fn_admin_financial_reconciliation');
-      if (recData) {
-        setReconciliation(recData);
-      }
+        const { data: recData } = await supabase.rpc('fn_admin_financial_reconciliation');
+        if (recData) setReconciliation(recData);
 
-      // 3. Ledger history
-      const { data: legData } = await supabase.rpc('fn_admin_platform_finance_ledger', {
-        p_limit: 30,
-        p_account_code: null,
-      });
-      if (legData) {
-        setLedgerEntries(legData);
+        const { data: legData } = await supabase.rpc('fn_admin_platform_finance_ledger', {
+          p_limit: 30,
+          p_account_code: null,
+        });
+        if (legData) setLedgerEntries(legData);
+      } else if (activeSubTab === 'settlement') {
+        const { data: invData, error } = await supabase
+          .from('merchant_invoices')
+          .select(`
+            *,
+            merchant_profiles (
+              shop_name,
+              bank_name,
+              bank_account
+            )
+          `)
+          .order('period_start', { ascending: false });
+
+        if (!error && invData) {
+          setInvoices(invData as any);
+        }
       }
     } catch (err: any) {
       console.warn('Admin ledger load error:', err.message);
@@ -79,14 +123,76 @@ export default function AdminLedgerScreen() {
     }
   };
 
+  const handleGenerateDailyInvoices = async () => {
+    try {
+      setGeneratingInvoices(true);
+      const today = new Date();
+      const yesterday = new Date(today);
+      yesterday.setDate(yesterday.getDate() - 1);
+
+      const startStr = yesterday.toISOString().split('T')[0];
+      const endStr = today.toISOString().split('T')[0];
+
+      const { data, error } = await supabase.rpc('fn_admin_generate_merchant_invoices', {
+        p_period_start: startStr,
+        p_period_end: endStr,
+      });
+
+      if (error) {
+        Alert.alert('แจ้งเตือน', error.message);
+      } else {
+        Alert.alert(
+          'ตัดรอบบิลสำเร็จ!',
+          `สร้างรอบบิลร้านค้าจำนวน ${data?.length || 0} รายการ (รอบเวลาโอนสุทธิ 10:00 - 12:00 น.)`
+        );
+        await loadData();
+      }
+    } catch (err: any) {
+      Alert.alert('ข้อผิดพลาด', err.message);
+    } finally {
+      setGeneratingInvoices(false);
+    }
+  };
+
+  const handleConfirmPayout = async () => {
+    if (!selectedInvoice) return;
+    if (!payoutRef.trim()) {
+      Alert.alert('ข้อมูลไม่ครบ', 'กรุณาระบุเลขที่อ้างอิงการโอนเงิน (เช่น เลขที่สลิปธนาคาร)');
+      return;
+    }
+
+    try {
+      setPayingInvoice(true);
+      const { error } = await supabase.rpc('fn_admin_mark_merchant_invoice_paid', {
+        p_invoice_id: selectedInvoice.id,
+        p_payout_reference: payoutRef.trim(),
+        p_note: payoutNote.trim() || null,
+      });
+
+      if (error) {
+        Alert.alert('แจ้งเตือน', error.message);
+      } else {
+        Alert.alert('สำเร็จ', 'บันทึกการโอนเงินสุทธิให้ร้านค้าเรียบร้อยแล้ว');
+        setSelectedInvoice(null);
+        setPayoutRef('');
+        setPayoutNote('');
+        await loadData();
+      }
+    } catch (err: any) {
+      Alert.alert('ข้อผิดพลาด', err.message);
+    } finally {
+      setPayingInvoice(false);
+    }
+  };
+
   return (
     <SafeAreaView style={styles.safeContainer}>
       <View style={styles.header}>
-        <Text style={styles.headerTitle}>บัญชีระบบ & ภาษีสำรอง 7%</Text>
+        <Text style={styles.headerTitle}>บัญชีระบบ & การเงิน</Text>
         <TouchableOpacity
           onPress={() => {
             setRefreshing(true);
-            loadLedgerData();
+            loadData();
           }}
           style={styles.refreshBtn}
         >
@@ -94,12 +200,42 @@ export default function AdminLedgerScreen() {
         </TouchableOpacity>
       </View>
 
+      {/* Sub Tabs */}
+      <View style={styles.tabsRow}>
+        <TouchableOpacity
+          style={[styles.tabBtn, activeSubTab === 'ledger' && styles.tabBtnActive]}
+          onPress={() => setActiveSubTab('ledger')}
+        >
+          <Text
+            style={[
+              styles.tabBtnText,
+              activeSubTab === 'ledger' && styles.tabBtnTextActive,
+            ]}
+          >
+            📑 บัญชี & ภาษี 7%
+          </Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.tabBtn, activeSubTab === 'settlement' && styles.tabBtnActive]}
+          onPress={() => setActiveSubTab('settlement')}
+        >
+          <Text
+            style={[
+              styles.tabBtnText,
+              activeSubTab === 'settlement' && styles.tabBtnTextActive,
+            ]}
+          >
+            🏦 โอนร้านค้า (10-12น.)
+          </Text>
+        </TouchableOpacity>
+      </View>
+
       {loading ? (
         <View style={styles.centerContainer}>
           <ActivityIndicator size="large" color="#FACC15" />
-          <Text style={styles.loadingText}>กำลังโหลดข้อมูลบัญชีแยกประเภท...</Text>
+          <Text style={styles.loadingText}>กำลังโหลดข้อมูลการเงิน...</Text>
         </View>
-      ) : (
+      ) : activeSubTab === 'ledger' ? (
         <ScrollView
           style={styles.container}
           contentContainerStyle={styles.content}
@@ -108,7 +244,7 @@ export default function AdminLedgerScreen() {
               refreshing={refreshing}
               onRefresh={() => {
                 setRefreshing(true);
-                loadLedgerData();
+                loadData();
               }}
               tintColor="#FACC15"
             />
@@ -220,7 +356,189 @@ export default function AdminLedgerScreen() {
             )}
           </View>
         </ScrollView>
+      ) : (
+        /* Settlement Tab */
+        <ScrollView
+          style={styles.container}
+          contentContainerStyle={styles.content}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => {
+                setRefreshing(true);
+                loadData();
+              }}
+              tintColor="#FACC15"
+            />
+          }
+        >
+          {/* Daily Cutoff Action Card */}
+          <View style={styles.cutoffCard}>
+            <Text style={styles.cutoffHeader}>⏰ รอบตัดยอดประจำวัน (02:00 น.)</Text>
+            <Text style={styles.cutoffDesc}>
+              ตัดรอบคำสั่งซื้อที่ส่งสำเร็จ คำนวณ GP และสร้างบิลโอนเงินสุทธิให้ร้านค้ารอบ 10:00 - 12:00 น.
+            </Text>
+            <TouchableOpacity
+              style={styles.cutoffBtn}
+              disabled={generatingInvoices}
+              onPress={handleGenerateDailyInvoices}
+            >
+              {generatingInvoices ? (
+                <ActivityIndicator color="#000000" />
+              ) : (
+                <Text style={styles.cutoffBtnText}>⚡ กดประมวลผลตัดรอบบิลประจำวัน</Text>
+              )}
+            </TouchableOpacity>
+          </View>
+
+          <Text style={styles.sectionTitle}>
+            📋 รายการบิลร้านค้า ({invoices.length} บิล)
+          </Text>
+
+          {invoices.length === 0 ? (
+            <View style={styles.emptyBox}>
+              <Text style={styles.emptyText}>ยังไม่มีบิลที่สร้างในระบบ</Text>
+            </View>
+          ) : (
+            invoices.map((inv) => (
+              <View key={inv.id} style={styles.card}>
+                <View style={styles.cardTitleRow}>
+                  <Text style={styles.invoiceShop}>
+                    🏪 {inv.merchant_profiles?.shop_name || `ร้าน ID #${inv.merchant_id}`}
+                  </Text>
+                  <View
+                    style={[
+                      styles.statusBadge,
+                      inv.status === 'paid' ? styles.statusOk : styles.statusMismatch,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.statusBadgeText,
+                        inv.status === 'paid' ? styles.statusTextOk : styles.statusTextMismatch,
+                      ]}
+                    >
+                      {inv.status === 'paid' ? 'โอนแล้ว' : 'รอโอนเงิน'}
+                    </Text>
+                  </View>
+                </View>
+
+                <Text style={styles.periodText}>
+                  รอบ: {inv.period_start} ถึง {inv.period_end} ({inv.total_orders} ออเดอร์)
+                </Text>
+
+                <View style={styles.invoiceFinancialRow}>
+                  <View>
+                    <Text style={styles.invFinLbl}>ยอดขายรวม</Text>
+                    <Text style={styles.invFinVal}>{inv.total_sales} ฿</Text>
+                  </View>
+                  <View>
+                    <Text style={styles.invFinLbl}>หัก GP</Text>
+                    <Text style={[styles.invFinVal, { color: '#EF4444' }]}>
+                      -{inv.gp_amount} ฿
+                    </Text>
+                  </View>
+                  <View>
+                    <Text style={styles.invFinLbl}>ยอดโอนสุทธิ</Text>
+                    <Text style={[styles.invFinVal, { color: '#FACC15' }]}>
+                      {inv.merchant_payout} ฿
+                    </Text>
+                  </View>
+                </View>
+
+                {inv.merchant_profiles?.bank_account && (
+                  <Text style={styles.bankText}>
+                    🏦 ธนาคาร: {inv.merchant_profiles.bank_name || '-'}{' '}
+                    เลขบัญชี: {inv.merchant_profiles.bank_account}
+                  </Text>
+                )}
+
+                {inv.status === 'paid' ? (
+                  <View style={styles.paidInfoBox}>
+                    <Text style={styles.paidInfoText}>
+                      ✓ โอนเมื่อ: {new Date(inv.paid_at || '').toLocaleString('th-TH')}{'\n'}
+                      เลขอ้างอิง: {inv.payout_reference}
+                    </Text>
+                  </View>
+                ) : (
+                  <TouchableOpacity
+                    style={styles.payoutActionBtn}
+                    onPress={() => setSelectedInvoice(inv)}
+                  >
+                    <Text style={styles.payoutActionBtnText}>
+                      💸 บันทึกการโอนเงินสุทธิ ({inv.merchant_payout} ฿)
+                    </Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+            ))
+          )}
+        </ScrollView>
       )}
+
+      {/* Payout Confirmation Modal */}
+      <Modal
+        visible={!!selectedInvoice}
+        transparent={true}
+        animationType="slide"
+        onRequestClose={() => setSelectedInvoice(null)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <View style={styles.cardTitleRow}>
+              <Text style={styles.modalTitle}>บันทึกการโอนเงินสุทธิให้ร้านค้า</Text>
+              <TouchableOpacity onPress={() => setSelectedInvoice(null)}>
+                <Text style={{ color: '#A1A1AA', fontSize: 18, fontWeight: '700' }}>✕</Text>
+              </TouchableOpacity>
+            </View>
+
+            <Text style={styles.modalSub}>
+              ยอดเงินที่ต้องโอน:{' '}
+              <Text style={{ color: '#FACC15', fontWeight: '900' }}>
+                {selectedInvoice?.merchant_payout} บาท
+              </Text>
+            </Text>
+
+            <Text style={styles.fieldLabel}>เลขอ้างอิงการโอน / Transaction Ref *</Text>
+            <TextInput
+              style={styles.modalInput}
+              placeholder="เช่น KBANK-TX-987654321"
+              placeholderTextColor="#71717A"
+              value={payoutRef}
+              onChangeText={setPayoutRef}
+            />
+
+            <Text style={styles.fieldLabel}>หมายเหตุเพิ่มเติม (ไม่บังคับ)</Text>
+            <TextInput
+              style={styles.modalInput}
+              placeholder="หมายเหตุการโอน..."
+              placeholderTextColor="#71717A"
+              value={payoutNote}
+              onChangeText={setPayoutNote}
+            />
+
+            <View style={styles.modalActions}>
+              <TouchableOpacity
+                style={styles.cancelBtn}
+                onPress={() => setSelectedInvoice(null)}
+              >
+                <Text style={styles.cancelBtnText}>ยกเลิก</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.confirmPayoutBtn}
+                disabled={payingInvoice}
+                onPress={handleConfirmPayout}
+              >
+                {payingInvoice ? (
+                  <ActivityIndicator color="#000000" />
+                ) : (
+                  <Text style={styles.confirmPayoutBtnText}>✓ ยืนยันการโอนเงิน</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -248,6 +566,35 @@ const styles = StyleSheet.create({
   },
   refreshBtn: {
     padding: 6,
+  },
+  tabsRow: {
+    flexDirection: 'row',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    gap: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: '#1A1A1E',
+  },
+  tabBtn: {
+    flex: 1,
+    paddingVertical: 8,
+    borderRadius: 8,
+    backgroundColor: '#141416',
+    borderWidth: 1,
+    borderColor: '#242428',
+    alignItems: 'center',
+  },
+  tabBtnActive: {
+    backgroundColor: '#FACC15',
+    borderColor: '#FACC15',
+  },
+  tabBtnText: {
+    color: '#A1A1AA',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  tabBtnTextActive: {
+    color: '#000000',
   },
   container: {
     flex: 1,
@@ -329,7 +676,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 12,
+    marginBottom: 10,
   },
   cardTitle: {
     color: '#FFFFFF',
@@ -433,6 +780,167 @@ const styles = StyleSheet.create({
   },
   entryAmount: {
     fontSize: 14,
+    fontWeight: '900',
+  },
+  cutoffCard: {
+    backgroundColor: '#16130B',
+    borderRadius: 16,
+    padding: 16,
+    borderWidth: 1.5,
+    borderColor: '#854D0E',
+    marginBottom: 16,
+  },
+  cutoffHeader: {
+    color: '#FACC15',
+    fontSize: 15,
+    fontWeight: '900',
+    marginBottom: 6,
+  },
+  cutoffDesc: {
+    color: '#D4D4D8',
+    fontSize: 12,
+    lineHeight: 18,
+    marginBottom: 12,
+  },
+  cutoffBtn: {
+    backgroundColor: '#FACC15',
+    paddingVertical: 12,
+    borderRadius: 10,
+    alignItems: 'center',
+  },
+  cutoffBtnText: {
+    color: '#000000',
+    fontSize: 13,
+    fontWeight: '900',
+  },
+  sectionTitle: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '800',
+    marginBottom: 12,
+  },
+  invoiceShop: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '800',
+    flex: 1,
+  },
+  periodText: {
+    color: '#71717A',
+    fontSize: 11,
+    marginBottom: 10,
+  },
+  invoiceFinancialRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    backgroundColor: '#18181B',
+    padding: 10,
+    borderRadius: 10,
+    marginBottom: 8,
+  },
+  invFinLbl: {
+    color: '#71717A',
+    fontSize: 10,
+    fontWeight: '700',
+    marginBottom: 2,
+  },
+  invFinVal: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  bankText: {
+    color: '#A1A1AA',
+    fontSize: 11,
+    marginBottom: 10,
+  },
+  paidInfoBox: {
+    backgroundColor: '#0F2916',
+    padding: 8,
+    borderRadius: 8,
+  },
+  paidInfoText: {
+    color: '#4ADE80',
+    fontSize: 11,
+    fontWeight: '600',
+    lineHeight: 16,
+  },
+  payoutActionBtn: {
+    backgroundColor: '#FACC15',
+    paddingVertical: 10,
+    borderRadius: 10,
+    alignItems: 'center',
+  },
+  payoutActionBtnText: {
+    color: '#000000',
+    fontSize: 12,
+    fontWeight: '900',
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.8)',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  modalContent: {
+    backgroundColor: '#121214',
+    borderRadius: 16,
+    padding: 20,
+    borderWidth: 1,
+    borderColor: '#27272A',
+  },
+  modalTitle: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  modalSub: {
+    color: '#D4D4D8',
+    fontSize: 13,
+    marginVertical: 10,
+  },
+  fieldLabel: {
+    color: '#A1A1AA',
+    fontSize: 12,
+    fontWeight: '700',
+    marginTop: 8,
+    marginBottom: 4,
+  },
+  modalInput: {
+    backgroundColor: '#18181B',
+    borderRadius: 10,
+    padding: 10,
+    color: '#FFFFFF',
+    fontSize: 13,
+    borderWidth: 1,
+    borderColor: '#27272A',
+  },
+  modalActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 10,
+    marginTop: 16,
+  },
+  cancelBtn: {
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    borderRadius: 10,
+    backgroundColor: '#27272A',
+  },
+  cancelBtnText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  confirmPayoutBtn: {
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    borderRadius: 10,
+    backgroundColor: '#FACC15',
+  },
+  confirmPayoutBtnText: {
+    color: '#000000',
+    fontSize: 13,
     fontWeight: '900',
   },
 });
