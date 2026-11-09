@@ -2,6 +2,10 @@ import React, { createContext, useContext, useEffect, useState, useMemo } from '
 import type { Session, User } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
 import type { UserProfile, AppRole, UserStatus } from '../types/database.types';
+import {
+  registerForPushNotificationsAsync,
+  subscribeToUserNotifications,
+} from '../services/notificationService';
 
 type AuthContextType = {
   session: Session | null;
@@ -74,6 +78,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       subscription.unsubscribe();
     };
   }, []);
+
+  useEffect(() => {
+    if (profile?.id) {
+      registerForPushNotificationsAsync();
+      const unsubscribe = subscribeToUserNotifications(profile.id);
+      return () => {
+        unsubscribe();
+      };
+    }
+  }, [profile?.id]);
 
   const signOut = async () => {
     try {
