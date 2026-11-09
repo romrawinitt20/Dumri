@@ -1,0 +1,56 @@
+{
+  "expo": {
+    "name": "Dumri",
+    "slug": "dumri",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "scheme": "dumri",
+    "userInterfaceStyle": "light",
+    "newArchEnabled": true,
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#ffffff"
+    },
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.dumri.app",
+      "infoPlist": {
+        "NSCameraUsageDescription": "Dumri ต้องการเข้าถึงกล้องเพื่อถ่ายภาพสลิปการโอนเงิน บัตรประชาชน และใบขับขี่",
+        "NSPhotoLibraryUsageDescription": "Dumri ต้องการเข้าถึงรูปภาพเพื่ออัปโหลดหลักฐานการชำระเงินและเอกสารยืนยันตัวตน",
+        "NSLocationWhenInUseUsageDescription": "Dumri ใช้ตำแหน่งของคุณเพื่อค้นหาร้านอาหารใกล้เคียงและระบุตำแหน่งจัดส่ง"
+      }
+    },
+    "android": {
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#ffffff"
+      },
+      "package": "com.dumri.app",
+      "permissions": [
+        "CAMERA",
+        "READ_EXTERNAL_STORAGE",
+        "WRITE_EXTERNAL_STORAGE",
+        "ACCESS_FINE_LOCATION",
+        "ACCESS_COARSE_LOCATION",
+        "POST_NOTIFICATIONS"
+      ]
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Dumri ใช้ตำแหน่งเพื่อค้นหาร้านอาหารใกล้เคียงและนำทางจัดส่ง"
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Dumri ต้องการเข้าถึงกล้องเพื่อถ่ายภาพสลิปและเอกสารยืนยันตัวตน"
+        }
+      ]
+    ]
+  }
+}
