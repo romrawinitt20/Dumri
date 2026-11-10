@@ -14,44 +14,49 @@ import {
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAuth } from '../../src/context/AuthContext';
-import { DemoStore } from '../../src/services/demoStore';
 import { showAlert } from '../../src/utils/alert';
 import type { AppRole } from '../../src/types/database.types';
 
-export default function LoginScreen() {
+export default function LoginScreen({ initialMode }: { initialMode?: 'login' | 'register' } = {}) {
   const router = useRouter();
   const params = useLocalSearchParams<{ mode?: 'login' | 'register'; phone?: string }>();
-  const [mode, setMode] = useState<'login' | 'register'>(params.mode === 'register' ? 'register' : 'login');
+  const [mode, setMode] = useState<'login' | 'register'>(
+    initialMode || (params.mode === 'register' ? 'register' : 'login')
+  );
 
-  // Login form state
+  // Shared selected role for both login and register
+  const [selectedRole, setSelectedRole] = useState<'customer' | 'merchant' | 'rider'>('customer');
+
+  // Login method: email or phone
+  const [loginMethod, setLoginMethod] = useState<'email' | 'phone'>('email');
   const [loginEmail, setLoginEmail] = useState('');
+  const [loginPhone, setLoginPhone] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
-  const [loading, setLoading] = useState(false);
 
-  // Register form state
-  const [registerRole, setRegisterRole] = useState<'customer' | 'merchant' | 'rider'>('customer');
+  // Register form state (strictly 4 fields)
   const [fullName, setFullName] = useState('');
-  const [phone, setPhone] = useState(params.phone || '');
+  const [regPhone, setRegPhone] = useState(params.phone || '');
   const [regEmail, setRegEmail] = useState('');
   const [regPassword, setRegPassword] = useState('');
-  const [shopName, setShopName] = useState('');
 
+  const [loading, setLoading] = useState(false);
   const { loginAsDemo, registerCustomUser } = useAuth();
 
   const handleLogin = async () => {
     setLoading(true);
     try {
       const emailLower = loginEmail.trim().toLowerCase();
+      const phoneClean = loginPhone.trim().replace(/[^0-9]/g, '');
 
-      // Check if this matches a saved custom user
+      // 1. Check if user credentials match a saved registered profile
       try {
         const savedCustomProfile = await AsyncStorage.getItem('dumri_active_profile');
         if (savedCustomProfile) {
           const p = JSON.parse(savedCustomProfile);
-          if (
-            (p.email && p.email.toLowerCase() === emailLower) ||
-            (p.phone && p.phone === emailLower)
-          ) {
+          const emailMatch = loginMethod === 'email' && emailLower && p.email && p.email.toLowerCase() === emailLower;
+          const phoneMatch = loginMethod === 'phone' && phoneClean && p.phone && p.phone === phoneClean;
+
+          if (emailMatch || phoneMatch) {
             await registerCustomUser({
               fullName: p.full_name,
               phone: p.phone,
@@ -67,23 +72,23 @@ export default function LoginScreen() {
         }
       } catch {}
 
-      // Fallback: determine role from email or default to customer
-      let role: AppRole = 'customer';
+      // 2. Otherwise log in as the chosen role (selectedRole) directly
+      let roleToUse: AppRole = selectedRole;
       if (emailLower.includes('merchant') || emailLower.includes('shop') || emailLower.includes('store')) {
-        role = 'merchant';
+        roleToUse = 'merchant';
       } else if (emailLower.includes('rider') || emailLower.includes('driver')) {
-        role = 'rider';
+        roleToUse = 'rider';
       } else if (emailLower.includes('admin')) {
-        role = 'admin';
+        roleToUse = 'admin';
       }
 
-      await loginAsDemo(role);
+      await loginAsDemo(roleToUse);
 
-      if (role === 'merchant') {
+      if (roleToUse === 'merchant') {
         router.replace('/(merchant)');
-      } else if (role === 'rider') {
+      } else if (roleToUse === 'rider') {
         router.replace('/(rider)');
-      } else if (role === 'admin') {
+      } else if (roleToUse === 'admin') {
         router.replace('/(admin)');
       } else {
         router.replace('/(customer)');
@@ -101,7 +106,7 @@ export default function LoginScreen() {
       return;
     }
 
-    const cleanPhone = phone.trim().replace(/[^0-9]/g, '');
+    const cleanPhone = regPhone.trim().replace(/[^0-9]/g, '');
     if (!cleanPhone || cleanPhone.length < 9) {
       showAlert('ข้อมูลไม่ถูกต้อง', 'กรุณาระบุเบอร์โทรศัพท์มือถือ 10 หลัก เช่น 08xxxxxxxx');
       return;
@@ -112,23 +117,23 @@ export default function LoginScreen() {
       const newProf = await registerCustomUser({
         fullName: fullName.trim(),
         phone: cleanPhone,
-        role: registerRole,
+        role: selectedRole,
         email: regEmail.trim() || undefined,
-        shopName: registerRole === 'merchant' ? (shopName.trim() || fullName.trim()) : undefined,
+        shopName: selectedRole === 'merchant' ? fullName.trim() : undefined,
       });
 
       showAlert(
         '🎉 สมัครสมาชิกสำเร็จ!',
         `ยินดีต้อนรับคุณ ${newProf.full_name} เข้าสู่ระบบ Dumri ในบทบาท ${
-          registerRole === 'customer' ? 'ลูกค้า' : registerRole === 'merchant' ? 'ร้านค้า' : 'ไรเดอร์'
+          selectedRole === 'customer' ? 'ลูกค้า' : selectedRole === 'merchant' ? 'ร้านค้า' : 'ไรเดอร์'
         }!`,
         [
           {
             text: 'เริ่มต้นใช้งานทันที →',
             onPress: () => {
-              if (registerRole === 'merchant') {
+              if (selectedRole === 'merchant') {
                 router.replace('/(merchant)');
-              } else if (registerRole === 'rider') {
+              } else if (selectedRole === 'rider') {
                 router.replace('/(rider)');
               } else {
                 router.replace('/(customer)');
@@ -139,19 +144,6 @@ export default function LoginScreen() {
       );
     } catch (err: any) {
       showAlert('เกิดข้อผิดพลาด', err.message || 'ไม่สามารถลงทะเบียนได้');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleQuickDemo = async (role: AppRole) => {
-    setLoading(true);
-    try {
-      await loginAsDemo(role);
-      if (role === 'merchant') router.replace('/(merchant)');
-      else if (role === 'rider') router.replace('/(rider)');
-      else if (role === 'admin') router.replace('/(admin)');
-      else router.replace('/(customer)');
     } finally {
       setLoading(false);
     }
@@ -193,7 +185,7 @@ export default function LoginScreen() {
             activeOpacity={0.7}
           >
             <Text style={styles.navAuthLink}>
-              {mode === 'login' ? 'เข้าสู่ระบบ' : 'สมัครสมาชิก'}
+              {mode === 'login' ? 'สมัครสมาชิก' : 'เข้าสู่ระบบ'}
             </Text>
           </TouchableOpacity>
         </View>
@@ -205,24 +197,99 @@ export default function LoginScreen() {
       >
         <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
           <View style={styles.card}>
-            {mode === 'login' ? (
-              /* ==================== LOGIN VIEW (Image 1) ==================== */
-              <View style={styles.formSection}>
-                <Text style={styles.title}>เข้าสู่ระบบ</Text>
+            {/* Title */}
+            <Text style={styles.title}>
+              {mode === 'login' ? 'เข้าสู่ระบบ' : 'สมัครสมาชิก'}
+            </Text>
 
-                <View style={styles.inputGroup}>
-                  <Text style={styles.label}>อีเมล</Text>
-                  <TextInput
-                    style={styles.input}
-                    placeholder=""
-                    placeholderTextColor="#52525B"
-                    keyboardType="email-address"
-                    autoCapitalize="none"
-                    value={loginEmail}
-                    onChangeText={setLoginEmail}
-                    editable={!loading}
-                  />
+            {/* Role Selection Tabs for both Login and Register */}
+            <View style={styles.roleTabsRow}>
+              <TouchableOpacity
+                style={[styles.roleTab, selectedRole === 'customer' && styles.roleTabActive]}
+                onPress={() => setSelectedRole('customer')}
+                activeOpacity={0.8}
+              >
+                <Text style={[styles.roleTabText, selectedRole === 'customer' && styles.roleTabTextActive]}>
+                  🍽️ ลูกค้า
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.roleTab, selectedRole === 'merchant' && styles.roleTabActive]}
+                onPress={() => setSelectedRole('merchant')}
+                activeOpacity={0.8}
+              >
+                <Text style={[styles.roleTabText, selectedRole === 'merchant' && styles.roleTabTextActive]}>
+                  🏪 ร้านค้า
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.roleTab, selectedRole === 'rider' && styles.roleTabActive]}
+                onPress={() => setSelectedRole('rider')}
+                activeOpacity={0.8}
+              >
+                <Text style={[styles.roleTabText, selectedRole === 'rider' && styles.roleTabTextActive]}>
+                  🛵 ไรเดอร์
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            {mode === 'login' ? (
+              /* ==================== LOGIN VIEW ==================== */
+              <View style={styles.formSection}>
+                {/* Login Method Switcher: Email vs Phone */}
+                <View style={styles.loginMethodSwitcher}>
+                  <TouchableOpacity
+                    style={[styles.methodTab, loginMethod === 'email' && styles.methodTabActive]}
+                    onPress={() => setLoginMethod('email')}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={[styles.methodTabText, loginMethod === 'email' && styles.methodTabTextActive]}>
+                      ✉️ ใช้อีเมล
+                    </Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={[styles.methodTab, loginMethod === 'phone' && styles.methodTabActive]}
+                    onPress={() => setLoginMethod('phone')}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={[styles.methodTabText, loginMethod === 'phone' && styles.methodTabTextActive]}>
+                      📱 ใช้เบอร์โทร
+                    </Text>
+                  </TouchableOpacity>
                 </View>
+
+                {loginMethod === 'email' ? (
+                  <View style={styles.inputGroup}>
+                    <Text style={styles.label}>อีเมล</Text>
+                    <TextInput
+                      style={styles.input}
+                      placeholder=""
+                      placeholderTextColor="#52525B"
+                      keyboardType="email-address"
+                      autoCapitalize="none"
+                      value={loginEmail}
+                      onChangeText={setLoginEmail}
+                      editable={!loading}
+                    />
+                  </View>
+                ) : (
+                  <View style={styles.inputGroup}>
+                    <Text style={styles.label}>เบอร์โทรศัพท์</Text>
+                    <TextInput
+                      style={styles.input}
+                      placeholder="08xxxxxxxx"
+                      placeholderTextColor="#52525B"
+                      keyboardType="phone-pad"
+                      maxLength={10}
+                      value={loginPhone}
+                      onChangeText={setLoginPhone}
+                      editable={!loading}
+                    />
+                  </View>
+                )}
 
                 <View style={styles.inputGroup}>
                   <Text style={styles.label}>รหัสผ่าน</Text>
@@ -259,43 +326,9 @@ export default function LoginScreen() {
                 </TouchableOpacity>
               </View>
             ) : (
-              /* ==================== REGISTER VIEW (Image 2) ==================== */
+              /* ==================== REGISTER VIEW ==================== */
               <View style={styles.formSection}>
-                <Text style={styles.title}>สมัครสมาชิก</Text>
-
-                {/* 3 Role Selection Pills */}
-                <View style={styles.roleTabsRow}>
-                  <TouchableOpacity
-                    style={[styles.roleTab, registerRole === 'customer' && styles.roleTabActive]}
-                    onPress={() => setRoleSafe('customer')}
-                    activeOpacity={0.8}
-                  >
-                    <Text style={[styles.roleTabText, registerRole === 'customer' && styles.roleTabTextActive]}>
-                      ลูกค้า
-                    </Text>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    style={[styles.roleTab, registerRole === 'merchant' && styles.roleTabActive]}
-                    onPress={() => setRoleSafe('merchant')}
-                    activeOpacity={0.8}
-                  >
-                    <Text style={[styles.roleTabText, registerRole === 'merchant' && styles.roleTabTextActive]}>
-                      ร้านค้า
-                    </Text>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    style={[styles.roleTab, registerRole === 'rider' && styles.roleTabActive]}
-                    onPress={() => setRoleSafe('rider')}
-                    activeOpacity={0.8}
-                  >
-                    <Text style={[styles.roleTabText, registerRole === 'rider' && styles.roleTabTextActive]}>
-                      ไรเดอร์
-                    </Text>
-                  </TouchableOpacity>
-                </View>
-
+                {/* 1. ชื่อ-นามสกุล */}
                 <View style={styles.inputGroup}>
                   <Text style={styles.label}>ชื่อ-นามสกุล</Text>
                   <TextInput
@@ -308,6 +341,7 @@ export default function LoginScreen() {
                   />
                 </View>
 
+                {/* 2. เบอร์โทร */}
                 <View style={styles.inputGroup}>
                   <Text style={styles.label}>เบอร์โทร</Text>
                   <TextInput
@@ -316,26 +350,13 @@ export default function LoginScreen() {
                     placeholderTextColor="#52525B"
                     keyboardType="phone-pad"
                     maxLength={10}
-                    value={phone}
-                    onChangeText={setPhone}
+                    value={regPhone}
+                    onChangeText={setRegPhone}
                     editable={!loading}
                   />
                 </View>
 
-                {registerRole === 'merchant' && (
-                  <View style={styles.inputGroup}>
-                    <Text style={styles.label}>ชื่อร้านค้าของคุณ</Text>
-                    <TextInput
-                      style={styles.input}
-                      placeholder="เช่น ข้าวมันไก่ ประตูน้ำ หรือ ครัวตามสั่ง"
-                      placeholderTextColor="#52525B"
-                      value={shopName}
-                      onChangeText={setShopName}
-                      editable={!loading}
-                    />
-                  </View>
-                )}
-
+                {/* 3. อีเมล */}
                 <View style={styles.inputGroup}>
                   <Text style={styles.label}>อีเมล</Text>
                   <TextInput
@@ -350,6 +371,7 @@ export default function LoginScreen() {
                   />
                 </View>
 
+                {/* 4. รหัสผ่าน */}
                 <View style={styles.inputGroup}>
                   <Text style={styles.label}>รหัสผ่าน</Text>
                   <TextInput
@@ -385,46 +407,11 @@ export default function LoginScreen() {
                 </TouchableOpacity>
               </View>
             )}
-
-            {/* Quick Demo Tester Floating Pill (Discreet for fast testing) */}
-            <View style={styles.quickDemoBar}>
-              <Text style={styles.quickDemoLabel}>⚡ ทดสอบด่วนคลิกเดียว:</Text>
-              <View style={styles.quickDemoButtons}>
-                <TouchableOpacity
-                  style={styles.demoPill}
-                  onPress={() => handleQuickDemo('customer')}
-                >
-                  <Text style={styles.demoPillText}>🍽️ ลูกค้า</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={[styles.demoPill, { borderColor: '#FACC15' }]}
-                  onPress={() => handleQuickDemo('merchant')}
-                >
-                  <Text style={[styles.demoPillText, { color: '#FACC15' }]}>🏪 ร้านค้า</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={[styles.demoPill, { borderColor: '#FACC15' }]}
-                  onPress={() => handleQuickDemo('rider')}
-                >
-                  <Text style={[styles.demoPillText, { color: '#FACC15' }]}>🛵 ไรเดอร์</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={styles.demoPill}
-                  onPress={() => handleQuickDemo('admin')}
-                >
-                  <Text style={styles.demoPillText}>👑 แอดมิน</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
   );
-
-  function setRoleSafe(role: 'customer' | 'merchant' | 'rider') {
-    setRegisterRole(role);
-  }
 }
 
 const styles = StyleSheet.create({
@@ -521,10 +508,10 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     color: '#FFFFFF',
     textAlign: 'left',
-    marginBottom: 24,
+    marginBottom: 20,
   },
 
-  /* Role Tabs in Register View (Image 2) */
+  /* Role Selection Tabs for both Login and Register */
   roleTabsRow: {
     flexDirection: 'row',
     gap: 8,
@@ -538,13 +525,16 @@ const styles = StyleSheet.create({
     backgroundColor: '#1C1C1E',
     alignItems: 'center',
     justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: '#27272A',
   },
   roleTabActive: {
     backgroundColor: '#FACC15',
+    borderColor: '#FACC15',
   },
   roleTabText: {
-    fontSize: 14,
-    fontWeight: '500',
+    fontSize: 13,
+    fontWeight: '600',
     color: '#A1A1AA',
   },
   roleTabTextActive: {
@@ -552,7 +542,37 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
 
-  /* Input Fields matching Image 1 & 2 */
+  /* Login Method Switcher (Email vs Phone) */
+  loginMethodSwitcher: {
+    flexDirection: 'row',
+    backgroundColor: '#141416',
+    borderRadius: 8,
+    padding: 3,
+    marginBottom: 18,
+    borderWidth: 1,
+    borderColor: '#242428',
+  },
+  methodTab: {
+    flex: 1,
+    paddingVertical: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 6,
+  },
+  methodTabActive: {
+    backgroundColor: '#27272A',
+  },
+  methodTabText: {
+    fontSize: 13,
+    fontWeight: '500',
+    color: '#71717A',
+  },
+  methodTabTextActive: {
+    color: '#FFFFFF',
+    fontWeight: '700',
+  },
+
+  /* Input Fields */
   inputGroup: {
     marginBottom: 16,
   },
@@ -573,7 +593,7 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
   },
 
-  /* Submit Button matching Image 1 & 2 */
+  /* Submit Button */
   submitButton: {
     height: 46,
     backgroundColor: '#FACC15',
@@ -588,10 +608,10 @@ const styles = StyleSheet.create({
   submitButtonText: {
     color: '#000000',
     fontSize: 15,
-    fontWeight: '900',
+    fontWeight: '800',
   },
 
-  /* Switch Mode Link matching Image 1 & 2 */
+  /* Switch Mode Link */
   switchModeRow: {
     marginTop: 20,
     alignItems: 'center',
@@ -602,39 +622,5 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '500',
     textDecorationLine: 'underline',
-  },
-
-  /* Quick Demo Helper Bar (Clean & Discreet) */
-  quickDemoBar: {
-    marginTop: 40,
-    paddingTop: 16,
-    borderTopWidth: 1,
-    borderTopColor: '#18181B',
-    alignItems: 'center',
-  },
-  quickDemoLabel: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#71717A',
-    marginBottom: 10,
-  },
-  quickDemoButtons: {
-    flexDirection: 'row',
-    gap: 8,
-    flexWrap: 'wrap',
-    justifyContent: 'center',
-  },
-  demoPill: {
-    backgroundColor: '#121214',
-    borderWidth: 1,
-    borderColor: '#27272A',
-    paddingVertical: 6,
-    paddingHorizontal: 12,
-    borderRadius: 8,
-  },
-  demoPillText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#D4D4D8',
   },
 });
