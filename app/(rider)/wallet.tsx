@@ -19,6 +19,7 @@ import { supabase } from '../../src/lib/supabase';
 import { DemoStore, type DemoOrder } from '../../src/services/demoStore';
 import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
 import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
+import { TabIcon } from '../../src/components/TabIcon';
 
 type PeriodType = 'today' | 'month' | 'all';
 
@@ -227,7 +228,9 @@ export default function RiderWalletScreen() {
         <View style={styles.statsGrid}>
           {/* Deliveries Count */}
           <View style={styles.statCard}>
-            <Text style={styles.statIcon}>🛵</Text>
+            <View style={{ marginBottom: 6 }}>
+              <TabIcon name="scooter" size={24} color="#FFFFFF" />
+            </View>
             <Text style={styles.statLabel}>รอบวิ่งส่งสำเร็จ</Text>
             <Text style={styles.statVal}>{filteredJobs.length} รอบ</Text>
             <Text style={styles.statSub}>100% สำเร็จ</Text>
@@ -235,7 +238,9 @@ export default function RiderWalletScreen() {
 
           {/* Delivery Fee Earnings */}
           <View style={styles.statCard}>
-            <Text style={styles.statIcon}>💵</Text>
+            <View style={{ marginBottom: 6 }}>
+              <TabIcon name="wallet" size={24} color="#4ADE80" />
+            </View>
             <Text style={styles.statLabel}>รายได้ค่ารอบ (100%)</Text>
             <Text style={[styles.statVal, { color: '#4ADE80' }]}>
               ฿{deliveryEarnings.toLocaleString()}
@@ -245,7 +250,9 @@ export default function RiderWalletScreen() {
 
           {/* Bonus Earnings */}
           <View style={styles.statCard}>
-            <Text style={styles.statIcon}>🎁</Text>
+            <View style={{ marginBottom: 6 }}>
+              <TabIcon name="star" size={24} color="#FACC15" />
+            </View>
             <Text style={styles.statLabel}>โบนัสสะสม</Text>
             <Text style={[styles.statVal, { color: '#FACC15' }]}>+฿{bonusEarnings}</Text>
             <Text style={styles.statSub}>1฿ ต่อ 2 งาน</Text>
@@ -254,9 +261,12 @@ export default function RiderWalletScreen() {
 
         {/* Job History List */}
         <View style={styles.historySection}>
-          <Text style={styles.sectionTitle}>
-            📜 ประวัติการรับงาน ({filteredJobs.length} งาน)
-          </Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 14 }}>
+            <TabIcon name="orders" size={18} color="#FFFFFF" style={{ marginRight: 8 }} />
+            <Text style={styles.sectionTitle}>
+              ประวัติการรับงาน ({filteredJobs.length} งาน)
+            </Text>
+          </View>
 
           {filteredJobs.length === 0 ? (
             <View style={styles.emptyBox}>
@@ -284,13 +294,13 @@ export default function RiderWalletScreen() {
 
                 <View style={styles.jobRouteBox}>
                   <View style={styles.routeItem}>
-                    <Text style={styles.routeIcon}>🏪</Text>
+                    <TabIcon name="shop" size={16} color="#FFFFFF" style={{ marginRight: 8 }} />
                     <Text style={styles.routeText} numberOfLines={1}>
                       {job.shop_name} ({job.shop_address})
                     </Text>
                   </View>
                   <View style={styles.routeItem}>
-                    <Text style={styles.routeIcon}>📍</Text>
+                    <TabIcon name="navigation" size={16} color="#FFFFFF" style={{ marginRight: 8 }} />
                     <Text style={styles.routeText} numberOfLines={1}>
                       {job.delivery_address}
                     </Text>
@@ -300,7 +310,7 @@ export default function RiderWalletScreen() {
                 <View style={styles.jobMetaRow}>
                   <Text style={styles.metaLabel}>ระยะทาง: {job.distance_km} กม.</Text>
                   <Text style={styles.metaLabel}>
-                    ยอดอาหาร: ฿{job.subtotal} ({job.payment_method === 'cash' ? '💵 เงินสด' : '📱 พร้อมเพย์'})
+                    ยอดอาหาร: ฿{job.subtotal} ({job.payment_method === 'cash' ? 'เงินสด' : 'พร้อมเพย์'})
                   </Text>
                   <Text style={[styles.metaLabel, { color: '#4ADE80', fontWeight: '800' }]}>
                     สถานะ: ส่งสำเร็จ
@@ -453,13 +463,13 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   balanceLabel: {
-    fontSize: 12,
-    color: '#D4D4D8',
+    fontSize: 14,
+    color: '#E4E4E7',
     fontWeight: '700',
     marginBottom: 6,
   },
   balanceAmount: {
-    fontSize: 34,
+    fontSize: 38,
     fontWeight: '900',
     color: '#4ADE80',
     letterSpacing: 1,
@@ -467,8 +477,8 @@ const styles = StyleSheet.create({
   },
   guaranteeBadge: {
     backgroundColor: '#1C1917',
-    paddingVertical: 5,
-    paddingHorizontal: 12,
+    paddingVertical: 6,
+    paddingHorizontal: 14,
     borderRadius: 100,
     borderWidth: 1,
     borderColor: '#78350F',
@@ -476,12 +486,12 @@ const styles = StyleSheet.create({
   },
   guaranteeText: {
     color: '#FACC15',
-    fontSize: 11,
-    fontWeight: '700',
+    fontSize: 13,
+    fontWeight: '800',
   },
   withdrawBtn: {
     width: '100%',
-    height: 46,
+    height: 50,
     backgroundColor: '#FACC15',
     borderRadius: 12,
     alignItems: 'center',
@@ -489,7 +499,7 @@ const styles = StyleSheet.create({
   },
   withdrawBtnText: {
     color: '#000000',
-    fontSize: 14,
+    fontSize: 16,
     fontWeight: '900',
   },
   periodRow: {
@@ -501,7 +511,7 @@ const styles = StyleSheet.create({
   },
   periodTab: {
     flex: 1,
-    paddingVertical: 8,
+    paddingVertical: 10,
     alignItems: 'center',
     borderRadius: 8,
   },
@@ -509,7 +519,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#FACC15',
   },
   periodText: {
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '700',
     color: '#A1A1AA',
   },
@@ -528,113 +538,122 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#222225',
     borderRadius: 14,
-    padding: 12,
+    padding: 14,
     alignItems: 'center',
   },
   statIcon: {
-    fontSize: 22,
-    marginBottom: 4,
+    fontSize: 26,
+    marginBottom: 6,
   },
   statLabel: {
-    fontSize: 10,
-    color: '#A1A1AA',
-    fontWeight: '600',
+    fontSize: 13,
+    color: '#E4E4E7',
+    fontWeight: '700',
     textAlign: 'center',
-    marginBottom: 4,
+    marginBottom: 6,
   },
   statVal: {
-    fontSize: 15,
+    fontSize: 20,
     fontWeight: '900',
     color: '#FFFFFF',
-    marginBottom: 2,
+    marginBottom: 4,
   },
   statSub: {
-    fontSize: 9,
-    color: '#71717A',
+    fontSize: 12,
+    color: '#A1A1AA',
+    fontWeight: '600',
   },
   historySection: {
     marginTop: 4,
   },
   sectionTitle: {
-    fontSize: 15,
+    fontSize: 17,
     fontWeight: '800',
     color: '#FFFFFF',
-    marginBottom: 12,
+    marginBottom: 0,
   },
   emptyBox: {
-    padding: 24,
+    padding: 28,
     backgroundColor: '#121214',
-    borderRadius: 12,
+    borderRadius: 14,
     alignItems: 'center',
   },
   emptyText: {
-    color: '#71717A',
-    fontSize: 13,
+    color: '#A1A1AA',
+    fontSize: 14,
+    fontWeight: '600',
   },
   jobCard: {
     backgroundColor: '#121214',
     borderWidth: 1,
     borderColor: '#222225',
-    borderRadius: 14,
-    padding: 14,
-    marginBottom: 10,
+    borderRadius: 16,
+    padding: 16,
+    marginBottom: 12,
   },
   jobTopRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 10,
+    marginBottom: 12,
   },
   jobOrderNo: {
-    fontSize: 13,
+    fontSize: 16,
     fontWeight: '800',
     color: '#FACC15',
   },
   jobTime: {
-    fontSize: 11,
-    color: '#71717A',
-    marginTop: 2,
+    fontSize: 13,
+    color: '#A1A1AA',
+    marginTop: 3,
+    fontWeight: '500',
   },
   payoutBadge: {
     backgroundColor: '#0F3019',
-    paddingVertical: 4,
-    paddingHorizontal: 10,
-    borderRadius: 8,
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    borderRadius: 10,
     borderWidth: 1,
     borderColor: '#22C55E',
   },
   payoutText: {
     color: '#4ADE80',
-    fontSize: 13,
+    fontSize: 16,
     fontWeight: '900',
   },
   jobRouteBox: {
     backgroundColor: '#18181B',
-    padding: 10,
-    borderRadius: 10,
-    gap: 6,
-    marginBottom: 10,
+    padding: 12,
+    borderRadius: 12,
+    gap: 8,
+    marginBottom: 12,
   },
   routeItem: {
     flexDirection: 'row',
     alignItems: 'center',
   },
   routeIcon: {
-    fontSize: 14,
-    marginRight: 6,
+    fontSize: 16,
+    marginRight: 8,
   },
   routeText: {
-    fontSize: 12,
-    color: '#D4D4D8',
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#F4F4F5',
     flex: 1,
   },
   jobMetaRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: '#222225',
   },
   metaLabel: {
-    fontSize: 10,
-    color: '#9CA3AF',
+    fontSize: 13,
+    color: '#D4D4D8',
+    fontWeight: '600',
   },
   modalOverlay: {
     flex: 1,
