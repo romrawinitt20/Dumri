@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useEffect, useState, useRef, useMemo } from 'react';
 import {
   View,
   Text,
@@ -49,8 +49,18 @@ export default function AdminDashboardScreen() {
   const [shops, setShops] = useState<FleetShop[]>([]);
   const [showMapModal, setShowMapModal] = useState(false);
   const [mapTab, setMapTab] = useState<'all' | 'riders' | 'shops'>('riders');
+  const [mapViewMode, setMapViewMode] = useState<'multi' | 'single'>('multi');
   const [selectedRider, setSelectedRider] = useState<FleetRider | null>(null);
   const [selectedShop, setSelectedShop] = useState<FleetShop | null>(null);
+
+  // Set Location modal state
+  const [showSetLocModal, setShowSetLocModal] = useState(false);
+  const [targetType, setTargetType] = useState<'rider' | 'shop'>('rider');
+  const [targetItem, setTargetItem] = useState<FleetRider | FleetShop | null>(null);
+  const [customLat, setCustomLat] = useState('16.1914');
+  const [customLng, setCustomLng] = useState('103.2893');
+  const [customLocName, setCustomLocName] = useState('');
+  const [savingLoc, setSavingLoc] = useState(false);
 
   // Dispatch messenger state
   const [showMessageModal, setShowMessageModal] = useState(false);
@@ -212,6 +222,102 @@ export default function AdminDashboardScreen() {
       : selectedRider
       ? selectedRider.name
       : 'ตำแหน่งกองยานพาหนะ Dumri';
+
+  const multiMarkerHtml = useMemo(() => {
+    const centerLat = riders[0]?.lat || 16.1914;
+    const centerLng = riders[0]?.lng || 103.2893;
+    return FleetService.generateMultiMarkerMapHtml(riders, shops, centerLat, centerLng);
+  }, [riders, shops]);
+
+  const handleOpenSetLocation = (item: FleetRider | FleetShop, type: 'rider' | 'shop') => {
+    setTargetItem(item);
+    setTargetType(type);
+    setCustomLat(item.lat.toString());
+    setCustomLng(item.lng.toString());
+    setCustomLocName('location_name' in item ? item.location_name : item.address);
+    setShowSetLocModal(true);
+  };
+
+  const handleSaveLocation = async () => {
+    if (!targetItem) return;
+    const latNum = parseFloat(customLat);
+    const lngNum = parseFloat(customLng);
+    if (isNaN(latNum) || isNaN(lngNum)) {
+      Alert.alert('ข้อมูลไม่ถูกต้อง', 'กรุณาระบุพิกัด Latitude และ Longitude เป็นตัวเลข');
+      return;
+    }
+
+    setSavingLoc(true);
+    try {
+      if (targetType === 'rider') {
+        await FleetService.updateRiderLocation(targetItem.id, latNum, lngNum, customLocName.trim());
+      } else {
+        await FleetService.updateShopLocation(targetItem.id, latNum, lngNum, customLocName.trim());
+      }
+
+      // Reload fleet
+      const [newRiders, newShops] = await Promise.all([
+        FleetService.getOnlineRiders(),
+        FleetService.getPartnerShops(),
+      ]);
+      setRiders(newRiders);
+      setShops(newShops);
+
+      setShowSetLocModal(false);
+      Alert.alert('กำหนดจุดสำเร็จ 📍', `อัปเดตตำแหน่งพิกัดของ ${targetItem.name} เรียบร้อยแล้ว`);
+    } catch (e: any) {
+      Alert.alert('เกิดข้อผิดพลาด', e.message || 'ไม่สามารถบันทึกตำแหน่งได้');
+    } finally {
+      setSavingLoc(false);
+    }
+  };
+
+  const handleAutoDistributeAll = async () => {
+    Alert.alert(
+      '⚡ กำหนดจุดทุกคนอัตโนมัติ',
+      'ต้องการจัดสรรพิกัดให้ไรเดอร์ทั้ง 8 คัน และร้านค้า 5 ร้าน กระจายตัวรอบพิกัดปัจจุบันหรือไม่?',
+      [
+        { text: 'ยกเลิก', style: 'cancel' },
+        {
+          text: 'ยืนยันกำหนดจุดทุกคน',
+          onPress: async () => {
+            setLoading(true);
+            try {
+              await FleetService.autoDistributeAllLocations();
+              const [newRiders, newShops] = await Promise.all([
+                FleetService.getOnlineRiders(),
+                FleetService.getPartnerShops(),
+              ]);
+              setRiders(newRiders);
+              setShops(newShops);
+              Alert.alert('สำเร็จ 🎯', 'กำหนดจุดพิกัดกระจายตัวของไรเดอร์และร้านค้าทุกคนรอบพื้นที่เรียบร้อยแล้ว!');
+            } catch (err: any) {
+              Alert.alert('ข้อผิดพลาด', err.message);
+            } finally {
+              setLoading(false);
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  const handleQuickPreset = (latOffset: number, lngOffset: number, nameLabel: string) => {
+    const baseLat = riders[0]?.lat || 16.1914;
+    const baseLng = riders[0]?.lng || 103.2893;
+    const newLat = (baseLat + latOffset).toFixed(4);
+    const newLng = (baseLng + lngOffset).toFixed(4);
+    setCustomLat(newLat);
+    setCustomLng(newLng);
+    setCustomLocName(nameLabel);
+  };
+
+  const handleStepAdjust = (latDelta: number, lngDelta: number) => {
+    const curLat = parseFloat(customLat) || riders[0]?.lat || 16.1914;
+    const curLng = parseFloat(customLng) || riders[0]?.lng || 103.2893;
+    setCustomLat((curLat + latDelta).toFixed(4));
+    setCustomLng((curLng + lngDelta).toFixed(4));
+  };
 
   return (
     <SafeAreaView style={styles.safeContainer}>
@@ -504,23 +610,32 @@ export default function AdminDashboardScreen() {
           {/* Modal Header */}
           <View style={styles.modalHeader}>
             <View style={{ flex: 1, marginRight: 10 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                <Text style={styles.modalTitle}>🗺️ Google Maps ติดตามสด</Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <Text style={styles.modalTitle}>🗺️ แผนที่พิกัดเรียลไทม์</Text>
                 <View style={styles.liveBadgeOnline}>
                   <Text style={styles.liveBadgeOnlineText}>LIVE GPS</Text>
                 </View>
               </View>
               <Text style={styles.modalSubtitle}>
-                ติดตามพิกัดดาวเทียมเรียลไทม์ของไรเดอร์และร้านค้าในระบบ Dumri
+                ระบบติดตามและกำหนดจุดพิกัดตำแหน่งของไรเดอร์และร้านค้าในระบบ Dumri
               </Text>
             </View>
-            <TouchableOpacity
-              style={styles.modalCloseBtn}
-              onPress={() => setShowMapModal(false)}
-              activeOpacity={0.8}
-            >
-              <Text style={styles.modalCloseText}>✕</Text>
-            </TouchableOpacity>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <TouchableOpacity
+                style={styles.autoDistributeHeaderBtn}
+                onPress={handleAutoDistributeAll}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.autoDistributeHeaderText}>⚡ กำหนดจุดทุกคน</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.modalCloseBtn}
+                onPress={() => setShowMapModal(false)}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.modalCloseText}>✕</Text>
+              </TouchableOpacity>
+            </View>
           </View>
 
           {/* Map Tabs (All / Riders / Shops) */}
@@ -551,41 +666,86 @@ export default function AdminDashboardScreen() {
             </TouchableOpacity>
           </View>
 
+          {/* Map View Mode Switcher (Multi-marker vs Single Google Maps) */}
+          <View style={styles.viewModeRow}>
+            <TouchableOpacity
+              style={[styles.viewModeBtn, mapViewMode === 'multi' && styles.viewModeBtnActive]}
+              onPress={() => setMapViewMode('multi')}
+            >
+              <Text style={[styles.viewModeText, mapViewMode === 'multi' && styles.viewModeTextActive]}>
+                🌐 แผนที่รวมจุดทุกคน ({riders.length + shops.length} จุด)
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.viewModeBtn, mapViewMode === 'single' && styles.viewModeBtnActive]}
+              onPress={() => setMapViewMode('single')}
+            >
+              <Text style={[styles.viewModeText, mapViewMode === 'single' && styles.viewModeTextActive]}>
+                🛰️ Google Maps เจาะจง
+              </Text>
+            </TouchableOpacity>
+          </View>
+
           <ScrollView style={styles.modalBody} contentContainerStyle={{ paddingBottom: 60 }}>
             {/* Live Interactive Map Box */}
             <View style={styles.mapFrameCard}>
               <View style={styles.mapFrameHeader}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, marginRight: 8 }}>
-                  <Text style={styles.mapPinIcon}>📍</Text>
+                  <Text style={styles.mapPinIcon}>{mapViewMode === 'multi' ? '🌐' : '📍'}</Text>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.mapTargetTitle} numberOfLines={1}>
-                      {activeTitle}
+                      {mapViewMode === 'multi'
+                        ? `แผนที่พิกัดสดรวม (${riders.length} ไรเดอร์ + ${shops.length} ร้านค้า)`
+                        : activeTitle}
                     </Text>
                     <Text style={styles.mapCoordsText}>
-                      พิกัด GPS: {activeLat.toFixed(4)}, {activeLng.toFixed(4)}
+                      {mapViewMode === 'multi'
+                        ? `แสดงหมุดพิกัดทุกคนพร้อมกันบนแผนที่ (คลิกดูรายละเอียดที่หมุดได้)`
+                        : `พิกัด GPS: ${activeLat.toFixed(4)}, ${activeLng.toFixed(4)}`}
                     </Text>
                   </View>
                 </View>
-                <TouchableOpacity
-                  style={styles.openExternalMapBtn}
-                  onPress={() => FleetService.openInGoogleMaps(activeLat, activeLng, activeTitle)}
-                  activeOpacity={0.8}
-                >
-                  <Text style={styles.openExternalMapText}>เปิด Google Maps เต็มจอ ↗</Text>
-                </TouchableOpacity>
+                {mapViewMode === 'single' ? (
+                  <TouchableOpacity
+                    style={styles.openExternalMapBtn}
+                    onPress={() => FleetService.openInGoogleMaps(activeLat, activeLng, activeTitle)}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={styles.openExternalMapText}>เปิด Google Maps ↗</Text>
+                  </TouchableOpacity>
+                ) : (
+                  <TouchableOpacity
+                    style={styles.autoDistributeQuickBtn}
+                    onPress={handleAutoDistributeAll}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={styles.autoDistributeQuickText}>⚡ กระจายจุดทุกคน</Text>
+                  </TouchableOpacity>
+                )}
               </View>
 
               {/* Embedded Web Map or Native Fallback */}
               {Platform.OS === 'web' ? (
-                // @ts-ignore
-                <iframe
-                  title="Google Maps Fleet View"
-                  src={`https://maps.google.com/maps?q=${activeLat},${activeLng}&z=14&output=embed`}
-                  width="100%"
-                  height="260"
-                  style={{ border: 0, borderRadius: 12 }}
-                  loading="lazy"
-                />
+                mapViewMode === 'multi' ? (
+                  // @ts-ignore
+                  <iframe
+                    title="All Fleet Markers Map"
+                    srcDoc={multiMarkerHtml}
+                    width="100%"
+                    height="290"
+                    style={{ border: 0, borderRadius: 12 }}
+                  />
+                ) : (
+                  // @ts-ignore
+                  <iframe
+                    title="Google Maps Fleet View"
+                    src={`https://maps.google.com/maps?q=${activeLat},${activeLng}&z=14&output=embed`}
+                    width="100%"
+                    height="290"
+                    style={{ border: 0, borderRadius: 12 }}
+                    loading="lazy"
+                  />
+                )
               ) : (
                 <View style={styles.nativeMapPlaceholder}>
                   <Text style={{ fontSize: 36, marginBottom: 8 }}>🗺️</Text>
@@ -669,6 +829,13 @@ export default function AdminDashboardScreen() {
                       {/* Action buttons */}
                       <View style={styles.itemActionRow}>
                         <TouchableOpacity
+                          style={[styles.actionBtn, styles.actionBtnSetLoc]}
+                          onPress={() => handleOpenSetLocation(r, 'rider')}
+                        >
+                          <Text style={styles.actionBtnTextSetLoc}>📍 กำหนดจุด</Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
                           style={[
                             styles.actionBtn,
                             styles.actionBtnMap,
@@ -680,7 +847,7 @@ export default function AdminDashboardScreen() {
                           }}
                         >
                           <Text style={styles.actionBtnText}>
-                            {isSelected ? '📍 แผนที่ชี้อยู่' : '🗺️ ชี้พิกัดแผนที่'}
+                            {isSelected ? '📍 ชี้อยู่' : '🗺️ ชี้พิกัด'}
                           </Text>
                         </TouchableOpacity>
 
@@ -757,6 +924,13 @@ export default function AdminDashboardScreen() {
 
                       <View style={styles.itemActionRow}>
                         <TouchableOpacity
+                          style={[styles.actionBtn, styles.actionBtnSetLoc]}
+                          onPress={() => handleOpenSetLocation(s, 'shop')}
+                        >
+                          <Text style={styles.actionBtnTextSetLoc}>📍 กำหนดจุด</Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
                           style={[
                             styles.actionBtn,
                             styles.actionBtnMap,
@@ -768,7 +942,7 @@ export default function AdminDashboardScreen() {
                           }}
                         >
                           <Text style={styles.actionBtnText}>
-                            {isSelected ? '📍 แผนที่ชี้อยู่' : '🗺️ ชี้พิกัดแผนที่'}
+                            {isSelected ? '📍 ชี้อยู่' : '🗺️ ชี้พิกัด'}
                           </Text>
                         </TouchableOpacity>
 
@@ -778,14 +952,14 @@ export default function AdminDashboardScreen() {
                             FleetService.openInGoogleMaps(s.lat, s.lng, `ร้าน: ${s.name}`)
                           }
                         >
-                          <Text style={styles.actionBtnText}>↗ Google Maps</Text>
+                          <Text style={styles.actionBtnText}>↗ Maps</Text>
                         </TouchableOpacity>
 
                         <TouchableOpacity
                           style={[styles.actionBtn, styles.actionBtnCall]}
                           onPress={() => Linking.openURL(`tel:${s.phone}`)}
                         >
-                          <Text style={styles.actionBtnTextCall}>📞 โทรหาร้าน</Text>
+                          <Text style={styles.actionBtnTextCall}>📞 โทร</Text>
                         </TouchableOpacity>
                       </View>
                     </View>
@@ -911,6 +1085,151 @@ export default function AdminDashboardScreen() {
                 ))
               )}
             </ScrollView>
+          </View>
+        </View>
+      </Modal>
+
+      {/* 3. Set Location Modal */}
+      <Modal
+        visible={showSetLocModal}
+        animationType="slide"
+        transparent={true}
+        onRequestClose={() => setShowSetLocModal(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.setLocModalContent}>
+            <View style={styles.dispatchModalHeader}>
+              <View style={{ flex: 1, marginRight: 10 }}>
+                <Text style={styles.dispatchModalTitle}>📍 กำหนดจุดพิกัดตำแหน่ง</Text>
+                <Text style={styles.dispatchModalSub}>
+                  ระบุหรือปรับย้ายพิกัด GPS ของ{targetType === 'rider' ? 'ไรเดอร์' : 'ร้านค้า'} บนแผนที่
+                </Text>
+              </View>
+              <TouchableOpacity
+                style={styles.modalCloseBtn}
+                onPress={() => setShowSetLocModal(false)}
+              >
+                <Text style={styles.modalCloseText}>✕</Text>
+              </TouchableOpacity>
+            </View>
+
+            {targetItem && (
+              <View style={styles.targetRiderCard}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                  <View style={styles.riderAvatarBadge}>
+                    <Text style={{ fontSize: 20 }}>{targetType === 'rider' ? '🛵' : '🏪'}</Text>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.targetRiderName}>{targetItem.name}</Text>
+                    <Text style={styles.targetRiderLocation}>
+                      พิกัดเดิม: {targetItem.lat.toFixed(4)}, {targetItem.lng.toFixed(4)}
+                    </Text>
+                  </View>
+                </View>
+              </View>
+            )}
+
+            <ScrollView style={{ maxHeight: 380 }} nestedScrollEnabled>
+              {/* Quick Presets */}
+              <Text style={styles.quickChipTitle}>⚡ เลือกจุดพิกัดตามแลนด์มาร์กสำคัญในพื้นที่:</Text>
+              <View style={styles.chipRow}>
+                {[
+                  { label: '📍 จุดศูนย์กลาง (GPS สด)', dLat: 0, dLng: 0, name: 'จุดศูนย์กลางพื้นที่ (GPS สด)' },
+                  { label: '📍 โซนใจกลางเมือง / หอนาฬิกา', dLat: 0.0115, dLng: 0.0042, name: 'โซนเหนือ (หอนาฬิกา)' },
+                  { label: '📍 โซนเสริมไทยคอมเพล็กซ์', dLat: 0.0075, dLng: -0.0062, name: 'โซนตะวันตก (เสริมไทยคอมเพล็กซ์)' },
+                  { label: '📍 โซนหน้า ม.มหาสารคาม', dLat: -0.0084, dLng: 0.0091, name: 'โซนตะวันออก (หน้า มมส.)' },
+                  { label: '📍 โซน รพ.ศูนย์ / ศูนย์ราชการ', dLat: -0.0068, dLng: -0.0075, name: 'โซนใต้ (รพ.มหาสารคาม)' },
+                  { label: '📍 โซน มรภ.มหาสารคาม', dLat: 0.0035, dLng: 0.0108, name: 'โซน มรภ.มหาสารคาม' },
+                  { label: '📍 โซน บขส. มหาสารคาม', dLat: 0.0082, dLng: 0.0086, name: 'โซน บขส. มหาสารคาม' },
+                  { label: '📍 โซนอ่างเก็บน้ำแก่งเลิงจาน', dLat: -0.0112, dLng: -0.0035, name: 'โซนแก่งเลิงจาน' },
+                ].map((preset, idx) => (
+                  <TouchableOpacity
+                    key={idx}
+                    style={styles.presetChip}
+                    onPress={() => handleQuickPreset(preset.dLat, preset.dLng, preset.name)}
+                  >
+                    <Text style={styles.presetChipText}>{preset.label}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+
+              {/* Step Adjusters */}
+              <Text style={styles.quickChipTitle}>🎯 ปรับเลื่อนพิกัดละเอียด (Step Adjust ±0.003):</Text>
+              <View style={styles.stepGrid}>
+                <TouchableOpacity
+                  style={styles.stepBtn}
+                  onPress={() => handleStepAdjust(0.003, 0)}
+                >
+                  <Text style={styles.stepBtnText}>⬆ เหนือ (+0.003)</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.stepBtn}
+                  onPress={() => handleStepAdjust(-0.003, 0)}
+                >
+                  <Text style={styles.stepBtnText}>⬇ ใต้ (-0.003)</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.stepBtn}
+                  onPress={() => handleStepAdjust(0, -0.003)}
+                >
+                  <Text style={styles.stepBtnText}>⬅ ตก (-0.003)</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.stepBtn}
+                  onPress={() => handleStepAdjust(0, 0.003)}
+                >
+                  <Text style={styles.stepBtnText}>➡ ออก (+0.003)</Text>
+                </TouchableOpacity>
+              </View>
+
+              {/* Inputs */}
+              <View style={styles.inputsRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.inputLabel}>Latitude (ละติจูด):</Text>
+                  <TextInput
+                    style={styles.coordTextInput}
+                    value={customLat}
+                    onChangeText={setCustomLat}
+                    keyboardType="numeric"
+                    placeholder="16.1914"
+                    placeholderTextColor="#71717A"
+                  />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.inputLabel}>Longitude (ลองจิจูด):</Text>
+                  <TextInput
+                    style={styles.coordTextInput}
+                    value={customLng}
+                    onChangeText={setCustomLng}
+                    keyboardType="numeric"
+                    placeholder="103.2893"
+                    placeholderTextColor="#71717A"
+                  />
+                </View>
+              </View>
+
+              <Text style={styles.inputLabel}>ชื่อสถานที่ / คำอธิบายจุดประจำการ:</Text>
+              <TextInput
+                style={styles.coordTextInput}
+                value={customLocName}
+                onChangeText={setCustomLocName}
+                placeholder="เช่น หน้าห้างเสริมไทยคอมเพล็กซ์"
+                placeholderTextColor="#71717A"
+              />
+            </ScrollView>
+
+            {/* Save Button */}
+            <TouchableOpacity
+              style={[styles.saveLocBtn, savingLoc && { opacity: 0.6 }]}
+              onPress={handleSaveLocation}
+              disabled={savingLoc}
+            >
+              {savingLoc ? (
+                <ActivityIndicator color="#000000" size="small" />
+              ) : (
+                <Text style={styles.saveLocBtnText}>💾 บันทึกกำหนดจุดพิกัดนี้</Text>
+              )}
+            </TouchableOpacity>
           </View>
         </View>
       </Modal>
@@ -1763,5 +2082,148 @@ const styles = StyleSheet.create({
   historyText: {
     fontSize: 12,
     color: '#E4E4E7',
+  },
+  autoDistributeHeaderBtn: {
+    backgroundColor: '#78350F',
+    borderWidth: 1,
+    borderColor: '#FACC15',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+  autoDistributeHeaderText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#FEF08A',
+  },
+  autoDistributeQuickBtn: {
+    backgroundColor: '#1E1E22',
+    borderWidth: 1,
+    borderColor: '#EAB308',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+  autoDistributeQuickText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#FACC15',
+  },
+  viewModeRow: {
+    flexDirection: 'row',
+    backgroundColor: '#121214',
+    paddingHorizontal: 16,
+    paddingBottom: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: '#27272A',
+    gap: 8,
+  },
+  viewModeBtn: {
+    flex: 1,
+    paddingVertical: 6,
+    paddingHorizontal: 8,
+    borderRadius: 6,
+    backgroundColor: '#18181B',
+    borderWidth: 1,
+    borderColor: '#3F3F46',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  viewModeBtnActive: {
+    backgroundColor: '#27272A',
+    borderColor: '#FACC15',
+  },
+  viewModeText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#A1A1AA',
+  },
+  viewModeTextActive: {
+    color: '#FACC15',
+    fontWeight: '800',
+  },
+  actionBtnSetLoc: {
+    backgroundColor: '#3730A3',
+    borderWidth: 1,
+    borderColor: '#818CF8',
+  },
+  actionBtnTextSetLoc: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#E0E7FF',
+  },
+  setLocModalContent: {
+    backgroundColor: '#121214',
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    borderWidth: 1,
+    borderColor: '#27272A',
+    padding: 18,
+    maxHeight: '92%',
+  },
+  presetChip: {
+    backgroundColor: '#18181B',
+    borderWidth: 1,
+    borderColor: '#3F3F46',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  presetChipText: {
+    fontSize: 12,
+    color: '#E4E4E7',
+    fontWeight: '600',
+  },
+  stepGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginBottom: 12,
+  },
+  stepBtn: {
+    flex: 1,
+    minWidth: '45%',
+    backgroundColor: '#1E1E22',
+    borderWidth: 1,
+    borderColor: '#3F3F46',
+    borderRadius: 8,
+    paddingVertical: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stepBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#D4D4D8',
+  },
+  inputsRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginBottom: 8,
+  },
+  coordTextInput: {
+    backgroundColor: '#18181B',
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#3F3F46',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    color: '#FFFFFF',
+    fontSize: 14,
+    marginBottom: 10,
+  },
+  saveLocBtn: {
+    backgroundColor: '#FACC15',
+    paddingVertical: 12,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 10,
+    marginBottom: 8,
+  },
+  saveLocBtnText: {
+    color: '#000000',
+    fontSize: 14,
+    fontWeight: '900',
   },
 });
