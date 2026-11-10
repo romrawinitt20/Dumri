@@ -233,7 +233,7 @@ export default function MerchantOrdersScreen() {
           <View>
             <Text style={styles.brandTitle}>รายการออเดอร์ร้านค้า</Text>
             <Text style={styles.shopSub}>
-              {profile?.full_name || 'ร้าน เส้น • สาย • ดึก'}
+              {profile?.full_name || 'Khao Man Gai Midnight'}
             </Text>
           </View>
         </View>

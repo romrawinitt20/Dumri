@@ -154,7 +154,7 @@ export default function MerchantReviewsScreen() {
           <View>
             <Text style={styles.brandTitle}>รีวิว & คะแนนร้านค้า</Text>
             <Text style={styles.shopSubTitle}>
-              {profile?.full_name || 'ร้าน เจ๊ดำ ข้าวมันไก่ตอน'} (⭐ {avgRating})
+              {profile?.full_name || 'Khao Man Gai Midnight'} (⭐ {avgRating})
             </Text>
           </View>
         </View>

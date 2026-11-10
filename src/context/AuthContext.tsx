@@ -8,13 +8,15 @@ import {
   subscribeToUserNotifications,
 } from '../services/notificationService';
 
+export const TEST_PASSWORD = 'Dumri#Test2026xQ';
+
 export const DEMO_PROFILES: Record<AppRole, UserProfile> = {
   customer: {
     id: 7,
-    auth_uid: 'demo-customer-uid',
+    auth_uid: 'test-customer-uid',
     phone: '0812345678',
-    full_name: 'สมชาย รักดี (ผู้ทดสอบ - ลูกค้า)',
-    email: 'customer@dumri.app',
+    full_name: 'สมชาย รักดี (ลูกค้า)',
+    email: 'test.customer@dumri.app',
     role: 'customer',
     status: 'active',
     avatar_url: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?q=80&w=200',
@@ -22,10 +24,10 @@ export const DEMO_PROFILES: Record<AppRole, UserProfile> = {
   },
   merchant: {
     id: 2,
-    auth_uid: 'demo-merchant-uid',
+    auth_uid: 'test-merchant-uid',
     phone: '0898765432',
-    full_name: 'เส้น • สาย • ดึก (ผู้ทดสอบ - ร้านค้า)',
-    email: 'merchant@dumri.app',
+    full_name: 'Khao Man Gai Midnight',
+    email: 'test.merchant@dumri.app',
     role: 'merchant',
     status: 'active',
     avatar_url: 'https://images.unsplash.com/photo-1569718212165-3a8278d5f624?q=80&w=200',
@@ -33,10 +35,10 @@ export const DEMO_PROFILES: Record<AppRole, UserProfile> = {
   },
   rider: {
     id: 3,
-    auth_uid: 'demo-rider-uid',
+    auth_uid: 'test-rider-uid',
     phone: '0855555555',
-    full_name: 'กิตติพงษ์ ว่องไว (ผู้ทดสอบ - ไรเดอร์)',
-    email: 'rider@dumri.app',
+    full_name: 'กิตติพงษ์ ว่องไว (ไรเดอร์)',
+    email: 'test.rider@dumri.app',
     role: 'rider',
     status: 'active',
     avatar_url: 'https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?q=80&w=200',
@@ -44,10 +46,10 @@ export const DEMO_PROFILES: Record<AppRole, UserProfile> = {
   },
   admin: {
     id: 1,
-    auth_uid: 'demo-admin-uid',
+    auth_uid: 'test-admin-uid',
     phone: '0800000000',
-    full_name: 'ผู้ดูแลระบบ ดำริ (Admin Master)',
-    email: 'admin@dumri.app',
+    full_name: 'ผู้ดูแลระบบ ดำริ (Admin)',
+    email: 'test.admin@dumri.app',
     role: 'admin',
     status: 'active',
     avatar_url: 'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?q=80&w=200',
@@ -63,6 +65,11 @@ type AuthContextType = {
   refreshProfile: () => Promise<void>;
   signOut: () => Promise<void>;
   loginAsDemo: (role: AppRole) => Promise<void>;
+  signInWithCredentials: (data: {
+    identifier: string;
+    password: string;
+    roleHint?: AppRole;
+  }) => Promise<UserProfile>;
   registerCustomUser: (data: {
     fullName: string;
     phone: string;
@@ -124,6 +131,103 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setUser(mockUser);
     setSession(mockSession);
     setLoading(false);
+  };
+
+  const signInWithCredentials = async (data: {
+    identifier: string;
+    password: string;
+    roleHint?: AppRole;
+  }): Promise<UserProfile> => {
+    const cleanId = data.identifier.trim();
+    const cleanPass = data.password.trim();
+
+    if (!cleanId) {
+      throw new Error('กรุณาระบุอีเมลหรือเบอร์โทรศัพท์เพื่อเข้าสู่ระบบ');
+    }
+    if (!cleanPass) {
+      throw new Error('กรุณาระบุรหัสผ่านเพื่อเข้าสู่ระบบ');
+    }
+
+    if (cleanPass !== TEST_PASSWORD) {
+      throw new Error(`รหัสผ่านไม่ถูกต้อง (รหัสผ่านสำหรับทดสอบคือ: ${TEST_PASSWORD})`);
+    }
+
+    const idLower = cleanId.toLowerCase();
+    const phoneDigits = cleanId.replace(/[^0-9]/g, '');
+
+    // 1. Check against predefined test accounts from user specification
+    let targetProfile: UserProfile | null = null;
+    let targetRole: AppRole = 'customer';
+
+    if (idLower === 'test.customer@dumri.app' || phoneDigits === '0812345678') {
+      targetProfile = DEMO_PROFILES.customer;
+      targetRole = 'customer';
+    } else if (idLower === 'test.merchant@dumri.app' || phoneDigits === '0898765432') {
+      targetProfile = DEMO_PROFILES.merchant;
+      targetRole = 'merchant';
+    } else if (idLower === 'test.rider@dumri.app' || phoneDigits === '0855555555') {
+      targetProfile = DEMO_PROFILES.rider;
+      targetRole = 'rider';
+    } else if (idLower === 'test.admin@dumri.app' || phoneDigits === '0800000000') {
+      targetProfile = DEMO_PROFILES.admin;
+      targetRole = 'admin';
+    }
+
+    // 2. Check if matches saved custom user in AsyncStorage
+    if (!targetProfile) {
+      try {
+        const savedCustomProfile = await AsyncStorage.getItem('dumri_active_profile');
+        if (savedCustomProfile) {
+          const p = JSON.parse(savedCustomProfile) as UserProfile;
+          if (
+            (p.email && p.email.toLowerCase() === idLower) ||
+            (p.phone && p.phone === phoneDigits)
+          ) {
+            targetProfile = p;
+            targetRole = p.role;
+          }
+        }
+      } catch {}
+    }
+
+    // 3. Fallback based on roleHint
+    if (!targetProfile && data.roleHint) {
+      targetProfile = DEMO_PROFILES[data.roleHint];
+      targetRole = data.roleHint;
+    }
+
+    if (!targetProfile) {
+      throw new Error('ไม่พบบัญชีผู้ใช้นี้ กรุณาตรวจสอบอีเมลหรือเบอร์โทรศัพท์ หรือลงทะเบียนสมัครสมาชิก');
+    }
+
+    const mockUser = {
+      id: targetProfile.auth_uid || `uid-${targetRole}`,
+      app_metadata: { role: targetRole },
+      user_metadata: { role: targetRole, full_name: targetProfile.full_name },
+      aud: 'authenticated',
+      created_at: new Date().toISOString(),
+      phone: targetProfile.phone,
+    } as unknown as User;
+
+    const mockSession = {
+      access_token: 'token-' + targetProfile.id,
+      refresh_token: 'refresh-' + targetProfile.id,
+      expires_in: 86400,
+      token_type: 'bearer',
+      user: mockUser,
+    } as unknown as Session;
+
+    try {
+      await AsyncStorage.setItem('dumri_active_profile', JSON.stringify(targetProfile));
+      await AsyncStorage.setItem('dumri_demo_role', targetRole);
+    } catch {}
+
+    setProfile(targetProfile);
+    setUser(mockUser);
+    setSession(mockSession);
+    setLoading(false);
+
+    return targetProfile;
   };
 
   const registerCustomUser = async (data: {
@@ -331,6 +435,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       refreshProfile: fetchProfile,
       signOut,
       loginAsDemo,
+      signInWithCredentials,
       registerCustomUser,
     }),
     [session, user, profile, loading]

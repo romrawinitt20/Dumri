@@ -21,7 +21,7 @@ export default function MerchantHomeScreen() {
   const router = useRouter();
   const { profile, signOut } = useAuth();
   const [isOpen, setIsOpen] = useState(true);
-  const [shopName, setShopName] = useState(profile?.full_name || 'ร้านอาหารของฉัน');
+  const [shopName, setShopName] = useState(profile?.full_name || 'Khao Man Gai Midnight');
   const [loading, setLoading] = useState(true);
   const [updating, setUpdating] = useState(false);
   const [todayOrders, setTodayOrders] = useState(0);

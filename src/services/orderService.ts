@@ -124,10 +124,10 @@ export async function placeOrder(
   }));
 
   const shopNames: Record<number, string> = {
-    1: 'เส้น • สาย • ดึก',
-    2: 'NORI LAB',
-    3: 'เบอร์เกอร์ ทรัฟเฟิล คลับ',
-    4: 'ตำแซ่บ ครกหลวง',
+    1: 'Khao Man Gai Midnight',
+    2: 'Khao Man Gai Midnight',
+    3: 'Khao Man Gai Midnight',
+    4: 'Khao Man Gai Midnight',
   };
 
   const addresses = await DemoStore.getAddresses();

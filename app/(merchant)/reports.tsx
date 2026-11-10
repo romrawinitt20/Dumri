@@ -167,7 +167,7 @@ export default function MerchantReportsScreen() {
           <View>
             <Text style={styles.brandTitle}>รายงานยอดขาย & รายได้</Text>
             <Text style={styles.shopSubTitle}>
-              {profile?.full_name || 'ร้าน เส้น • สาย • ดึก'} (GP 7%)
+              {profile?.full_name || 'Khao Man Gai Midnight'} (GP 7%)
             </Text>
           </View>
         </View>

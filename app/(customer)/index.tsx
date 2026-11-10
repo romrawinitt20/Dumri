@@ -20,69 +20,26 @@ import { useUserLocation } from '../../src/utils/userLocation';
 import { calculateDeliveryFee } from '../../src/utils/pricing';
 import type { AppRole } from '../../src/types/database.types';
 
-// Showcase shops matching the design
+// Single test shop matching user requirement: Khao Man Gai Midnight
 const SHOWCASE_SHOPS = [
   {
-    id: '1',
-    name: 'เส้น • สาย • ดึก',
-    category: 'ก๋วยเตี๋ยว',
-    description: 'ก๋วยเตี๋ยวต้มยำรสจัด วัตถุดิบพรีเมียม เปิดถึงเที่ยงคืน',
-    rating: '4.9',
-    prepTime: '18 นาที',
-    distance: '0.8 กม.',
-    deliveryFee: '15',
-    isOpen: true,
-    image:
-      'https://images.unsplash.com/photo-1569718212165-3a8278d5f624?q=80&w=800&auto=format&fit=crop',
-  },
-  {
     id: '2',
-    name: 'NORI LAB',
-    category: 'อาหารญี่ปุ่น',
-    description: 'ซูชิและดงบุริสไตล์โมเดิร์น วัตถุดิบสดใหม่ทุกวัน',
-    rating: '4.8',
-    prepTime: '30 นาที',
-    distance: '2.4 กม.',
+    name: 'Khao Man Gai Midnight',
+    category: 'ข้าวมันไก่',
+    description: 'ข้าวมันไก่ตอนสูตรเด็ด ไก่นุ่ม น้ำจิ้มเต้าเจี้ยวรสเด็ด เปิดบริการดึก',
+    rating: '4.9',
+    prepTime: '15 นาที',
+    distance: '2.2 กม.',
     deliveryFee: '20',
     isOpen: true,
     image:
-      'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?q=80&w=800&auto=format&fit=crop',
-  },
-  {
-    id: '3',
-    name: 'เบอร์เกอร์ ทรัฟเฟิล คลับ',
-    category: 'เบอร์เกอร์',
-    description: 'เบอร์เกอร์เนื้อวากิวและซอสทรัฟเฟิล ขนมปังบริยอชอบสดใหม่',
-    rating: '4.9',
-    prepTime: '20 นาที',
-    distance: '1.5 กม.',
-    deliveryFee: '15',
-    isOpen: true,
-    image:
-      'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?q=80&w=800&auto=format&fit=crop',
-  },
-  {
-    id: '4',
-    name: 'ตำแซ่บ ครกหลวง',
-    category: 'ส้มตำ/อีสาน',
-    description: 'ส้มตำรสแซ่บ ปลาร้าต้มสุกหอมนัว ไก่ย่างเขาสวนกวาง',
-    rating: '4.7',
-    prepTime: '15 นาที',
-    distance: '1.2 กม.',
-    deliveryFee: '15',
-    isOpen: true,
-    image:
-      'https://images.unsplash.com/photo-1559847844-5315695dadae?q=80&w=800&auto=format&fit=crop',
+      'https://images.unsplash.com/photo-1569718212165-3a8278d5f624?q=80&w=800&auto=format&fit=crop',
   },
 ];
 
 const CATEGORIES = [
   'ทั้งหมด',
-  'ก๋วยเตี๋ยว',
-  'อาหารญี่ปุ่น',
-  'เบอร์เกอร์',
-  'อาหารไทย',
-  'ส้มตำ/อีสาน',
+  'ข้าวมันไก่',
   'เครื่องดื่ม',
 ];
 
@@ -109,36 +66,9 @@ export default function CustomerHomeScreen() {
   const [showRoleModal, setShowRoleModal] = useState(false);
 
   const fetchLiveShops = async () => {
-    try {
-      const { data, error } = await supabase.rpc('fn_list_shops', {
-        p_lat: 16.8,
-        p_lng: 103.2,
-      });
-
-      if (!error && data && data.length > 0) {
-        const mapped = data.map((item: any, idx: number) => ({
-          id: item.user_id?.toString() || idx.toString(),
-          name: item.shop_name,
-          category: item.category || 'อาหารทั่วไป',
-          description: 'อาหารรสเลิศ วัตถุดิบคัดสรรอย่างดี',
-          rating: Number(item.rating_avg || 5.0).toFixed(1),
-          prepTime: `${item.prep_time_min || 20} นาที`,
-          distance: `${Number(item.distance_km || 1.2).toFixed(1)} กม.`,
-          deliveryFee: String(calculateDeliveryFee(Number(item.distance_km || 1.2))),
-          isOpen: item.is_open,
-          image:
-            item.cover_url ||
-            SHOWCASE_SHOPS[idx % SHOWCASE_SHOPS.length].image,
-        }));
-        setShops(mapped);
-      } else {
-        setShops(SHOWCASE_SHOPS);
-      }
-    } catch {
-      setShops(SHOWCASE_SHOPS);
-    } finally {
-      setRefreshing(false);
-    }
+    // Single shop: Khao Man Gai Midnight
+    setShops(SHOWCASE_SHOPS);
+    setRefreshing(false);
   };
 
   useEffect(() => {

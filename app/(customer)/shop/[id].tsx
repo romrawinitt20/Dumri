@@ -16,278 +16,96 @@ import { useCart, type CartItemOption } from '../../../src/context/CartContext';
 import type { MenuItem } from '../../../src/types/database.types';
 
 // Multi-shop catalog matching the showcase design
-const SHOP_CATALOG: Record<
-  string,
-  {
-    id: number;
-    name: string;
-    category: string;
-    description: string;
-    rating: string;
-    reviewCount: number;
-    prepTime: string;
-    distance: string;
-    deliveryFee: string;
-    menu: MenuItem[];
-    options: CartItemOption[];
-  }
-> = {
-  '1': {
-    id: 1,
-    name: 'เส้น • สาย • ดึก',
-    category: 'ก๋วยเตี๋ยว • อาหารจานด่วน',
-    description: 'ก๋วยเตี๋ยวต้มยำรสจัด วัตถุดิบพรีเมียม เปิดถึงเที่ยงคืน',
-    rating: '4.9',
-    reviewCount: 128,
-    prepTime: '18 นาที',
-    distance: '0.8 กม.',
-    deliveryFee: '15',
-    menu: [
-      {
-        id: 101,
-        merchant_id: 1,
-        category_id: 1,
-        name: 'บะหมี่ต้มยำหมูกรอบพิเศษ',
-        description: 'บะหมี่ไข่เส้นสด ต้มยำน้ำข้นรสจัดจ้าน หมูกรอบทอดใหม่ และไข่ยางมะตูม',
-        price: 80,
-        image_url:
-          'https://images.unsplash.com/photo-1569718212165-3a8278d5f624?q=80&w=400',
-        is_available: true,
-        sort_order: 1,
-      },
-      {
-        id: 102,
-        merchant_id: 1,
-        category_id: 1,
-        name: 'ก๋วยเตี๋ยวเส้นเล็กน้ำใสหมูเด้ง',
-        description: 'น้ำซุปกระดูกหมูเคี่ยวนาน 8 ชั่วโมง หมูเด้งนุ่มละมุนลิ้น',
-        price: 65,
-        image_url:
-          'https://images.unsplash.com/photo-1559847844-5315695dadae?q=80&w=400',
-        is_available: true,
-        sort_order: 2,
-      },
-      {
-        id: 103,
-        merchant_id: 1,
-        category_id: 2,
-        name: 'เกี๊ยวหมูทอดกรอบ (6 ชิ้น)',
-        description: 'เกี๊ยวไส้หมูเน้นๆ ทอดกรอบไม่อมน้ำมัน พร้อมน้ำจิ้มบ๊วยสูตรเด็ด',
-        price: 55,
-        image_url:
-          'https://images.unsplash.com/photo-1541544741938-0af808871cc0?q=80&w=400',
-        is_available: true,
-        sort_order: 3,
-      },
-      {
-        id: 104,
-        merchant_id: 1,
-        category_id: 3,
-        name: 'ชาไทยเย็น หวานมัน',
-        description: 'ชาไทยคั่วสูตรโบราณ หอมเข้มข้น รสชาติหวานมันกำลังดี',
-        price: 35,
-        image_url:
-          'https://images.unsplash.com/photo-1517256064527-09c73fc73e38?q=80&w=400',
-        is_available: true,
-        sort_order: 4,
-      },
-    ],
-    options: [
-      { id: 201, name: 'เพิ่มไข่ต้มยางมะตูม', extra_price: 15 },
-      { id: 202, name: 'เพิ่มหมูกรอบพิเศษ', extra_price: 25 },
-      { id: 203, name: 'เพิ่มเส้นบะหมี่พิเศษ (+1 ก้อน)', extra_price: 15 },
-    ],
-  },
-  '2': {
-    id: 2,
-    name: 'NORI LAB',
-    category: 'อาหารญี่ปุ่น • ดงบุริ',
-    description: 'ซูชิและดงบุริสไตล์โมเดิร์น วัตถุดิบสดใหม่ส่งตรงจากตลาดปลาทุกวัน',
-    rating: '4.8',
-    reviewCount: 94,
-    prepTime: '30 นาที',
-    distance: '2.4 กม.',
-    deliveryFee: '20',
-    menu: [
-      {
-        id: 201,
-        merchant_id: 2,
-        category_id: 1,
-        name: 'ข้าวหน้าแซลมอนดองซีอิ๊วไข่ดอง',
-        description: 'แซลมอนนอร์เวย์สด ดองซีอิ๊วสูตรพิเศษ เสิร์ฟพร้อมไข่ดองและสาหร่าย',
-        price: 189,
-        image_url:
-          'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?q=80&w=400',
-        is_available: true,
-        sort_order: 1,
-      },
-      {
-        id: 202,
-        merchant_id: 2,
-        category_id: 1,
-        name: 'ข้าวหน้าเนื้อวากิวย่างซอสทรัฟเฟิล',
-        description: 'เนื้อวากิวออสเตรเลียย่างหอมกรุ่น ราดซอสทรัฟเฟิลเข้มข้น',
-        price: 240,
-        image_url:
-          'https://images.unsplash.com/photo-1544025162-d76694265947?q=80&w=400',
-        is_available: true,
-        sort_order: 2,
-      },
-      {
-        id: 203,
-        merchant_id: 2,
-        category_id: 2,
-        name: 'แซลมอนซาชิมิสด (5 ชิ้น)',
-        description: 'เนื้อแซลมอนสดฉ่ำ เกรดพรีเมียม วาซาบิสด',
-        price: 165,
-        image_url:
-          'https://images.unsplash.com/photo-1579871494447-9811cf80d66c?q=80&w=400',
-        is_available: true,
-        sort_order: 3,
-      },
-      {
-        id: 204,
-        merchant_id: 2,
-        category_id: 3,
-        name: 'ซุปมิโซะหอยตลับญี่ปุ่น',
-        description: 'ซุปมิโซะร้อนๆ หอมกลิ่นปลาโอแห้งและหอยตลับสด',
-        price: 45,
-        image_url:
-          'https://images.unsplash.com/photo-1569718212165-3a8278d5f624?q=80&w=400',
-        is_available: true,
-        sort_order: 4,
-      },
-    ],
-    options: [
-      { id: 301, name: 'เพิ่มไข่ดองโชยุ', extra_price: 20 },
-      { id: 302, name: 'เพิ่มสาหร่ายเกาหลีอบกรอบ', extra_price: 15 },
-      { id: 303, name: 'เพิ่มข้าวญี่ปุ่นพิเศษ', extra_price: 20 },
-    ],
-  },
-  '3': {
-    id: 3,
-    name: 'เบอร์เกอร์ ทรัฟเฟิล คลับ',
-    category: 'เบอร์เกอร์ • อาหารตะวันตก',
-    description: 'เบอร์เกอร์เนื้อวากิวและซอสทรัฟเฟิล ขนมปังบริยอชอบสดใหม่ทุกเช้า',
-    rating: '4.9',
-    reviewCount: 156,
-    prepTime: '20 นาที',
-    distance: '1.5 กม.',
-    deliveryFee: '15',
-    menu: [
-      {
-        id: 301,
-        merchant_id: 3,
-        category_id: 1,
-        name: 'ดับเบิ้ลทรัฟเฟิล วากิวเบอร์เกอร์',
-        description: 'เนื้อวากิวบด 2 ชิ้น ชีสเชดดาร์ ซอสเห็ดทรัฟเฟิลดำเข้มข้น',
-        price: 220,
-        image_url:
-          'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?q=80&w=400',
-        is_available: true,
-        sort_order: 1,
-      },
-      {
-        id: 302,
-        merchant_id: 3,
-        category_id: 1,
-        name: 'เบอร์เกอร์ไก่กรอบสไปซี่มาโย',
-        description: 'สะโพกไก่ทอดกรอบนอกนุ่มใน คลุกเคล้าซอสสไปซี่มาโยและโคลสลอว์',
-        price: 145,
-        image_url:
-          'https://images.unsplash.com/photo-1550547660-d9450f859349?q=80&w=400',
-        is_available: true,
-        sort_order: 2,
-      },
-      {
-        id: 303,
-        merchant_id: 3,
-        category_id: 2,
-        name: 'เฟรนช์ฟรายส์ทรัฟเฟิล & ดิปซอส',
-        description: 'มันฝรั่งทอดกรอบ โรยเกลือทะเล น้ำมันทรัฟเฟิลและพาร์เมซานชีส',
-        price: 85,
-        image_url:
-          'https://images.unsplash.com/photo-1573080496219-bb080dd4f877?q=80&w=400',
-        is_available: true,
-        sort_order: 3,
-      },
-    ],
-    options: [
-      { id: 401, name: 'เพิ่มชีสเชดดาร์เยิ้ม', extra_price: 25 },
-      { id: 402, name: 'เพิ่มเบคอนกรอบ 2 ชิ้น', extra_price: 30 },
-      { id: 403, name: 'อัปเกรดเซ็ตคู่เฟรนช์ฟรายส์', extra_price: 49 },
-    ],
-  },
-  '4': {
-    id: 4,
-    name: 'ตำแซ่บ ครกหลวง',
-    category: 'ส้มตำ • อีสานแท้',
-    description: 'ส้มตำรสแซ่บ ปลาร้าต้มสุกหอมนัว ไก่ย่างเขาสวนกวางสูตรลับ',
-    rating: '4.7',
-    reviewCount: 82,
-    prepTime: '15 นาที',
-    distance: '1.2 กม.',
-    deliveryFee: '15',
-    menu: [
-      {
-        id: 401,
-        merchant_id: 4,
-        category_id: 1,
-        name: 'ตำปูปลาร้าสูตรนัวแซ่บ',
-        description: 'มะละกอสับกรอบ ปลาร้าต้มสุกสะอาด หอมมะนาวสด พริกแห้งเผ็ดสะใจ',
-        price: 60,
-        image_url:
-          'https://images.unsplash.com/photo-1559847844-5315695dadae?q=80&w=400',
-        is_available: true,
-        sort_order: 1,
-      },
-      {
-        id: 402,
-        merchant_id: 4,
-        category_id: 1,
-        name: 'ไก่ย่างเขาสวนกวาง (ครึ่งตัว)',
-        description: 'ไก่บ้านหมักเครื่องเทศสมุนไพร ย่างเตาถ่านหนังกรอบเนื้อนุ่ม',
-        price: 120,
-        image_url:
-          'https://images.unsplash.com/photo-1598515214211-89d3c73ae83b?q=80&w=400',
-        is_available: true,
-        sort_order: 2,
-      },
-      {
-        id: 403,
-        merchant_id: 4,
-        category_id: 1,
-        name: 'ลาบหมูคั่วพริกหอม',
-        description: 'เนื้อหมูสับติดมันคั่วสุก ปรุงด้วยข้าวคั่วใหม่ หอมแดง สะระแหน่',
-        price: 85,
-        image_url:
-          'https://images.unsplash.com/photo-1540420773420-3366772f4999?q=80&w=400',
-        is_available: true,
-        sort_order: 3,
-      },
-      {
-        id: 404,
-        merchant_id: 4,
-        category_id: 2,
-        name: 'ข้าวเหนียวนุ่มร้อนๆ',
-        description: 'ข้าวเหนียวเขี้ยวงู นึ่งสุกใหม่ในกระติบ',
-        price: 15,
-        image_url:
-          'https://images.unsplash.com/photo-1569718212165-3a8278d5f624?q=80&w=400',
-        is_available: true,
-        sort_order: 4,
-      },
-    ],
-    options: [
-      { id: 501, name: 'ระดับความเผ็ด: พริก 2 เม็ด (เผ็ดน้อย)', extra_price: 0 },
-      { id: 502, name: 'ระดับความเผ็ด: พริก 5 เม็ด (เผ็ดกลาง)', extra_price: 0 },
-      { id: 503, name: 'ระดับความเผ็ด: พริก 10 เม็ด (เผ็ดมาก)', extra_price: 0 },
-      { id: 504, name: 'เพิ่มกากหมูเจียวกรอบ', extra_price: 20 },
-    ],
-  },
+const KHAO_MAN_GAI_SHOP = {
+  id: 2,
+  name: 'Khao Man Gai Midnight',
+  category: 'ข้าวมันไก่ • อาหารจานด่วน',
+  description: 'ข้าวมันไก่ตอนสูตรเด็ด ไก่นุ่ม น้ำจิ้มเต้าเจี้ยวรสเด็ด เปิดบริการดึก',
+  rating: '4.9',
+  reviewCount: 168,
+  prepTime: '15 นาที',
+  distance: '2.2 กม.',
+  deliveryFee: '20',
+  menu: [
+    {
+      id: 201,
+      merchant_id: 2,
+      category_id: 1,
+      name: 'ข้าวมันไก่ตอนเนื้อน่อง',
+      description: 'ไก่ตอนต้มเนื้อนุ่มชุ่มฉ่ำ ข้าวมันหอมกระเทียม พร้อมน้ำจิ้มเต้าเจี้ยวและน้ำซุป',
+      price: 65,
+      image_url:
+        'https://images.unsplash.com/photo-1569718212165-3a8278d5f624?q=80&w=400',
+      is_available: true,
+      sort_order: 1,
+    },
+    {
+      id: 202,
+      merchant_id: 2,
+      category_id: 1,
+      name: 'ข้าวมันไก่ทอดกรอบ',
+      description: 'สะโพกไก่ชุบแป้งทอดกรอบนอกนุ่มใน น้ำจิ้มไก่หวานสูตรเด็ด',
+      price: 65,
+      image_url:
+        'https://images.unsplash.com/photo-1541544741938-0af808871cc0?q=80&w=400',
+      is_available: true,
+      sort_order: 2,
+    },
+    {
+      id: 203,
+      merchant_id: 2,
+      category_id: 1,
+      name: 'ข้าวมันไก่ผสม (ต้ม+ทอด)',
+      description: 'ครบเครื่องทั้งไก่ต้มเนื้อน่องและไก่ทอดกรอบ อิ่มจุใจ',
+      price: 75,
+      image_url:
+        'https://images.unsplash.com/photo-1559847844-5315695dadae?q=80&w=400',
+      is_available: true,
+      sort_order: 3,
+    },
+    {
+      id: 204,
+      merchant_id: 2,
+      category_id: 2,
+      name: 'ต้มยำไก่มะนาวดอง',
+      description: 'ต้มยำน้ำใสรสจัดจ้าน หอมกลิ่นมะนาวดอง ซดคล่องคอ',
+      price: 55,
+      image_url:
+        'https://images.unsplash.com/photo-1544025162-d76694265947?q=80&w=400',
+      is_available: true,
+      sort_order: 4,
+    },
+    {
+      id: 205,
+      merchant_id: 2,
+      category_id: 3,
+      name: 'ชาไทยเย็น หวานมัน',
+      description: 'ชาไทยแท้ ชงสด หอมเข้มข้น หวานมันกำลังดี',
+      price: 35,
+      image_url:
+        'https://images.unsplash.com/photo-1517256064527-09c73fc73e38?q=80&w=400',
+      is_available: true,
+      sort_order: 5,
+    },
+  ],
+  options: [
+    { id: 301, name: 'เพิ่มตับไก่', extra_price: 15 },
+    { id: 302, name: 'เพิ่มไข่ต้มยางมะตูม', extra_price: 15 },
+    { id: 303, name: 'พิเศษเพิ่มเนื้อไก่', extra_price: 20 },
+    { id: 304, name: 'เพิ่มข้าวมัน', extra_price: 15 },
+  ],
 };
 
-export default function ShopDetailScreen() {
+const SHOP_CATALOG: Record<
+  string,
+  typeof KHAO_MAN_GAI_SHOP
+> = {
+  '1': KHAO_MAN_GAI_SHOP,
+  '2': KHAO_MAN_GAI_SHOP,
+  '3': KHAO_MAN_GAI_SHOP,
+  '4': KHAO_MAN_GAI_SHOP,
+};
+ export default function ShopDetailScreen() {
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
   const shopId = id || '1';

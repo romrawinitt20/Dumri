@@ -17,10 +17,68 @@ import { useAuth } from '../../src/context/AuthContext';
 import { supabase } from '../../src/lib/supabase';
 import type { MenuItem } from '../../src/types/database.types';
 
+const DEFAULT_KHAO_MAN_GAI_ITEMS: MenuItem[] = [
+  {
+    id: 201,
+    merchant_id: 2,
+    category_id: 1,
+    name: 'ข้าวมันไก่ตอนเนื้อน่อง',
+    description: 'ไก่ตอนต้มเนื้อนุ่มชุ่มฉ่ำ ข้าวมันหอมกระเทียม พร้อมน้ำจิ้มเต้าเจี้ยวและน้ำซุป',
+    price: 65,
+    image_url: 'https://images.unsplash.com/photo-1569718212165-3a8278d5f624?q=80&w=400',
+    is_available: true,
+    sort_order: 1,
+  },
+  {
+    id: 202,
+    merchant_id: 2,
+    category_id: 1,
+    name: 'ข้าวมันไก่ทอดกรอบ',
+    description: 'สะโพกไก่ชุบแป้งทอดกรอบนอกนุ่มใน น้ำจิ้มไก่หวานสูตรเด็ด',
+    price: 65,
+    image_url: 'https://images.unsplash.com/photo-1541544741938-0af808871cc0?q=80&w=400',
+    is_available: true,
+    sort_order: 2,
+  },
+  {
+    id: 203,
+    merchant_id: 2,
+    category_id: 1,
+    name: 'ข้าวมันไก่ผสม (ต้ม+ทอด)',
+    description: 'ครบเครื่องทั้งไก่ต้มเนื้อน่องและไก่ทอดกรอบ อิ่มจุใจ',
+    price: 75,
+    image_url: 'https://images.unsplash.com/photo-1559847844-5315695dadae?q=80&w=400',
+    is_available: true,
+    sort_order: 3,
+  },
+  {
+    id: 204,
+    merchant_id: 2,
+    category_id: 2,
+    name: 'ต้มยำไก่มะนาวดอง',
+    description: 'ต้มยำน้ำใสรสจัดจ้าน หอมกลิ่นมะนาวดอง ซดคล่องคอ',
+    price: 55,
+    image_url: 'https://images.unsplash.com/photo-1544025162-d76694265947?q=80&w=400',
+    is_available: true,
+    sort_order: 4,
+  },
+  {
+    id: 205,
+    merchant_id: 2,
+    category_id: 3,
+    name: 'ชาไทยเย็น หวานมัน',
+    description: 'ชาไทยแท้ ชงสด หอมเข้มข้น หวานมันกำลังดี',
+    price: 35,
+    image_url: 'https://images.unsplash.com/photo-1517256064527-09c73fc73e38?q=80&w=400',
+    is_available: true,
+    sort_order: 5,
+  },
+];
+
 export default function MerchantMenuScreen() {
   const { profile } = useAuth();
-  const [items, setItems] = useState<MenuItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [items, setItems] = useState<MenuItem[]>(DEFAULT_KHAO_MAN_GAI_ITEMS);
+  const [loading, setLoading] = useState(false);
   const [showAddModal, setShowAddModal] = useState(false);
   const [newName, setNewName] = useState('');
   const [newPrice, setNewPrice] = useState('');
@@ -40,15 +98,13 @@ export default function MerchantMenuScreen() {
         .eq('merchant_id', profile.id)
         .order('id', { ascending: true });
 
-      if (error) {
-        console.warn('Menu load error:', error.message);
+      if (!error && data && data.length > 0) {
+        setItems(data);
       } else {
-        setItems(data || []);
+        setItems(DEFAULT_KHAO_MAN_GAI_ITEMS);
       }
-    } catch (err: any) {
-      console.warn('Error loading menu:', err.message);
-    } finally {
-      setLoading(false);
+    } catch {
+      setItems(DEFAULT_KHAO_MAN_GAI_ITEMS);
     }
   };
 

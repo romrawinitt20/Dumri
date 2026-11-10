@@ -41,62 +41,61 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
   const [regPassword, setRegPassword] = useState('');
 
   const [loading, setLoading] = useState(false);
-  const { loginAsDemo, registerCustomUser } = useAuth();
+  const { signInWithCredentials, registerCustomUser } = useAuth();
   const { locationName, refreshLocation } = useUserLocation();
 
+  const handleAutofill = (role: 'customer' | 'merchant' | 'rider') => {
+    if (role === 'customer') {
+      if (loginMethod === 'email') setLoginEmail('test.customer@dumri.app');
+      else setLoginPhone('0812345678');
+      setLoginPassword('Dumri#Test2026xQ');
+    } else if (role === 'merchant') {
+      if (loginMethod === 'email') setLoginEmail('test.merchant@dumri.app');
+      else setLoginPhone('0898765432');
+      setLoginPassword('Dumri#Test2026xQ');
+    } else if (role === 'rider') {
+      if (loginMethod === 'email') setLoginEmail('test.rider@dumri.app');
+      else setLoginPhone('0855555555');
+      setLoginPassword('Dumri#Test2026xQ');
+    }
+  };
+
   const handleLogin = async () => {
+    const identifier = loginMethod === 'email' ? loginEmail.trim() : loginPhone.trim();
+    if (!identifier) {
+      showAlert(
+        'กรุณาระบุข้อมูล',
+        loginMethod === 'email' ? 'กรุณาระบุอีเมลเพื่อเข้าสู่ระบบ' : 'กรุณาระบุเบอร์โทรศัพท์เพื่อเข้าสู่ระบบ'
+      );
+      return;
+    }
+    if (!loginPassword.trim()) {
+      showAlert(
+        'กรุณาระบุรหัสผ่าน',
+        'กรุณากรอกรหัสผ่านเพื่อเข้าสู่ระบบ (รหัสผ่านสำหรับทดสอบคือ: Dumri#Test2026xQ)'
+      );
+      return;
+    }
+
     setLoading(true);
     try {
-      const emailLower = loginEmail.trim().toLowerCase();
-      const phoneClean = loginPhone.trim().replace(/[^0-9]/g, '');
+      const authedProfile = await signInWithCredentials({
+        identifier,
+        password: loginPassword.trim(),
+        roleHint: selectedRole,
+      });
 
-      // 1. Check if user credentials match a saved registered profile
-      try {
-        const savedCustomProfile = await AsyncStorage.getItem('dumri_active_profile');
-        if (savedCustomProfile) {
-          const p = JSON.parse(savedCustomProfile);
-          const emailMatch = loginMethod === 'email' && emailLower && p.email && p.email.toLowerCase() === emailLower;
-          const phoneMatch = loginMethod === 'phone' && phoneClean && p.phone && p.phone === phoneClean;
-
-          if (emailMatch || phoneMatch) {
-            await registerCustomUser({
-              fullName: p.full_name,
-              phone: p.phone,
-              role: p.role,
-              email: p.email,
-            });
-            if (p.role === 'merchant') router.replace('/(merchant)');
-            else if (p.role === 'rider') router.replace('/(rider)');
-            else if (p.role === 'admin') router.replace('/(admin)');
-            else router.replace('/(customer)');
-            return;
-          }
-        }
-      } catch {}
-
-      // 2. Otherwise log in as the chosen role (selectedRole) directly
-      let roleToUse: AppRole = selectedRole;
-      if (emailLower.includes('merchant') || emailLower.includes('shop') || emailLower.includes('store')) {
-        roleToUse = 'merchant';
-      } else if (emailLower.includes('rider') || emailLower.includes('driver')) {
-        roleToUse = 'rider';
-      } else if (emailLower.includes('admin')) {
-        roleToUse = 'admin';
-      }
-
-      await loginAsDemo(roleToUse);
-
-      if (roleToUse === 'merchant') {
+      if (authedProfile.role === 'merchant') {
         router.replace('/(merchant)');
-      } else if (roleToUse === 'rider') {
+      } else if (authedProfile.role === 'rider') {
         router.replace('/(rider)');
-      } else if (roleToUse === 'admin') {
+      } else if (authedProfile.role === 'admin') {
         router.replace('/(admin)');
       } else {
         router.replace('/(customer)');
       }
     } catch (err: any) {
-      showAlert('ข้อผิดพลาด', err.message || 'ไม่สามารถเข้าสู่ระบบได้');
+      showAlert('เข้าสู่ระบบไม่สำเร็จ', err.message || 'อีเมล/เบอร์โทร หรือรหัสผ่านไม่ถูกต้อง');
     } finally {
       setLoading(false);
     }
@@ -293,7 +292,7 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                   <Text style={styles.label}>รหัสผ่าน</Text>
                   <TextInput
                     style={styles.input}
-                    placeholder=""
+                    placeholder="กรอกรหัสผ่าน (Dumri#Test2026xQ)"
                     placeholderTextColor="#52525B"
                     secureTextEntry
                     value={loginPassword}
@@ -301,6 +300,17 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                     editable={!loading}
                   />
                 </View>
+
+                {/* 1-Tap Autofill Helper for Testing */}
+                <TouchableOpacity
+                  style={styles.autofillBtn}
+                  onPress={() => handleAutofill(selectedRole)}
+                  activeOpacity={0.7}
+                >
+                  <Text style={styles.autofillText}>
+                    ✨ เติมบัญชี {selectedRole === 'customer' ? 'ลูกค้า' : selectedRole === 'merchant' ? 'ร้านค้า' : 'ไรเดอร์'} อัตโนมัติ (รหัส: Dumri#Test2026xQ)
+                  </Text>
+                </TouchableOpacity>
 
                 <TouchableOpacity
                   style={[styles.submitButton, loading && styles.submitButtonDisabled]}
@@ -592,6 +602,21 @@ const styles = StyleSheet.create({
   },
 
   /* Submit Button */
+  autofillBtn: {
+    backgroundColor: '#18181B',
+    borderWidth: 1,
+    borderColor: '#3F3F46',
+    borderRadius: 8,
+    paddingVertical: 9,
+    paddingHorizontal: 12,
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  autofillText: {
+    fontSize: 12,
+    color: '#FACC15',
+    fontWeight: '600',
+  },
   submitButton: {
     height: 46,
     backgroundColor: '#FACC15',
