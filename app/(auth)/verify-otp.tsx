@@ -15,6 +15,8 @@ import {
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { supabase } from '../../src/lib/supabase';
 import { useAuth } from '../../src/context/AuthContext';
+import { showAlert } from '../../src/utils/alert';
+import type { AppRole } from '../../src/types/database.types';
 
 export default function VerifyOtpScreen() {
   const { phone, mock } = useLocalSearchParams<{ phone: string; mock?: string }>();
@@ -23,20 +25,24 @@ export default function VerifyOtpScreen() {
   const router = useRouter();
   const { refreshProfile, loginAsDemo } = useAuth();
 
-  const handleVerify = async (codeToVerify?: string) => {
+  const handleVerify = async (codeToVerify?: string, roleOverride?: AppRole) => {
     const code = (codeToVerify || token).trim();
     if (code.length < 6) {
-      Alert.alert('ข้อมูลไม่ถูกต้อง', 'กรุณากรอกรหัส OTP 6 หลัก');
+      showAlert('ข้อมูลไม่ถูกต้อง', 'กรุณากรอกรหัส OTP 6 หลัก');
       return;
     }
 
     setLoading(true);
 
+    const targetRole: AppRole = roleOverride || 'customer';
+
     // If mock code or mock flag is active
     if (code === '123456' || mock === 'true') {
       try {
-        await loginAsDemo('customer');
-        router.replace('/(customer)');
+        await loginAsDemo(targetRole);
+        if (targetRole === 'merchant') router.replace('/(merchant)');
+        else if (targetRole === 'rider') router.replace('/(rider)');
+        else router.replace('/(customer)');
         return;
       } catch (err: any) {
         console.warn('Demo login error:', err);
@@ -150,6 +156,45 @@ export default function VerifyOtpScreen() {
               ) : (
                 <Text style={styles.buttonText}>ยืนยันและเข้าใช้งาน</Text>
               )}
+            </TouchableOpacity>
+
+            {/* Quick 1-tap entry as specific role */}
+            <View style={styles.roleBypassRow}>
+              <Text style={styles.roleBypassLabel}>หรือเลือกเข้าใช้งานทันทีในบทบาท:</Text>
+              <View style={styles.roleBypassButtons}>
+                <TouchableOpacity
+                  style={styles.roleBypassPill}
+                  onPress={() => handleVerify('123456', 'customer')}
+                >
+                  <Text style={styles.roleBypassPillText}>🍽️ ลูกค้า</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[styles.roleBypassPill, { backgroundColor: '#FACC15' }]}
+                  onPress={() => handleVerify('123456', 'merchant')}
+                >
+                  <Text style={[styles.roleBypassPillText, { color: '#000000', fontWeight: '900' }]}>
+                    🏪 ร้านค้า
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[styles.roleBypassPill, { backgroundColor: '#FACC15' }]}
+                  onPress={() => handleVerify('123456', 'rider')}
+                >
+                  <Text style={[styles.roleBypassPillText, { color: '#000000', fontWeight: '900' }]}>
+                    🛵 ไรเดอร์
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+
+            {/* Direct Register Link */}
+            <TouchableOpacity
+              style={styles.registerLinkBtn}
+              onPress={() => router.replace({ pathname: '/(auth)/register', params: { phone } })}
+            >
+              <Text style={styles.registerLinkBtnText}>📝 ยังไม่มีบัญชี? ไปหน้าสมัครสมาชิกใหม่ →</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -284,5 +329,48 @@ const styles = StyleSheet.create({
     color: '#A1A1AA',
     fontSize: 13,
     fontWeight: '600',
+  },
+  roleBypassRow: {
+    width: '100%',
+    backgroundColor: '#121214',
+    padding: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#27272A',
+    marginBottom: 16,
+    alignItems: 'center',
+  },
+  roleBypassLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#D4D4D8',
+    marginBottom: 10,
+  },
+  roleBypassButtons: {
+    flexDirection: 'row',
+    gap: 8,
+    width: '100%',
+    justifyContent: 'center',
+  },
+  roleBypassPill: {
+    paddingVertical: 8,
+    paddingHorizontal: 14,
+    borderRadius: 8,
+    backgroundColor: '#27272A',
+  },
+  roleBypassPillText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  registerLinkBtn: {
+    paddingVertical: 8,
+    marginBottom: 12,
+  },
+  registerLinkBtnText: {
+    color: '#FACC15',
+    fontSize: 13,
+    fontWeight: '800',
+    textDecorationLine: 'underline',
   },
 });

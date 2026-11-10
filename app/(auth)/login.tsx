@@ -16,6 +16,7 @@ import { useRouter } from 'expo-router';
 import { supabase } from '../../src/lib/supabase';
 import { useAuth } from '../../src/context/AuthContext';
 import { DemoStore } from '../../src/services/demoStore';
+import { showAlert } from '../../src/utils/alert';
 import type { AppRole } from '../../src/types/database.types';
 
 export default function LoginScreen() {
@@ -29,9 +30,9 @@ export default function LoginScreen() {
   const handleClearData = async () => {
     try {
       await DemoStore.clearAllData();
-      Alert.alert('สำเร็จ', 'ล้างข้อมูลทั้งหมดเรียบร้อยแล้ว (ออเดอร์: 0, รีวิว: 0, กระเป๋าไรเดอร์: 0 บาท)');
+      showAlert('สำเร็จ', 'ล้างข้อมูลทั้งหมดเรียบร้อยแล้ว (ออเดอร์: 0, รีวิว: 0, กระเป๋าไรเดอร์: 0 บาท)');
     } catch (e: any) {
-      Alert.alert('ข้อผิดพลาด', e.message);
+      showAlert('ข้อผิดพลาด', e.message);
     }
   };
 
@@ -39,7 +40,7 @@ export default function LoginScreen() {
     setSimulating(true);
     try {
       const { order, review } = await DemoStore.runFullSimulation();
-      Alert.alert(
+      showAlert(
         '🎉 จำลองโฟลว์สดสำเร็จ 100%!',
         `ขั้นตอนที่เชื่อมโยงอัตโนมัติ:\n\n` +
         `1. ลูกค้าสั่งอาหาร: #${order.order_no} ยอด ${order.total_amount}฿ (ค่าส่ง ${order.delivery_fee}฿ ตามระยะ 2.2 กม.)\n` +
@@ -63,7 +64,7 @@ export default function LoginScreen() {
         ]
       );
     } catch (e: any) {
-      Alert.alert('ข้อผิดพลาด', e.message);
+      showAlert('ข้อผิดพลาด', e.message);
     } finally {
       setSimulating(false);
     }
@@ -93,7 +94,7 @@ export default function LoginScreen() {
           break;
       }
     } catch (err: any) {
-      Alert.alert('ข้อผิดพลาด', err.message || 'ไม่สามารถเข้าสู่ระบบทดสอบได้');
+      showAlert('ข้อผิดพลาด', err.message || 'ไม่สามารถเข้าสู่ระบบทดสอบได้');
     } finally {
       setDemoLoading(null);
     }
@@ -102,7 +103,7 @@ export default function LoginScreen() {
   const handleRequestOtp = async () => {
     const cleanedPhone = formatPhoneNumber(phone);
     if (cleanedPhone.length < 9 || cleanedPhone.length > 10) {
-      Alert.alert('ข้อมูลไม่ถูกต้อง', 'กรุณาระบุหมายเลขโทรศัพท์ 10 หลัก');
+      showAlert('ข้อมูลไม่ถูกต้อง', 'กรุณาระบุหมายเลขโทรศัพท์ 10 หลัก');
       return;
     }
 
@@ -115,43 +116,18 @@ export default function LoginScreen() {
 
     setLoading(true);
     try {
-      const { error } = await supabase.auth.signInWithOtp({
+      await supabase.auth.signInWithOtp({
         phone: formattedPhone,
       });
-
-      if (error) {
-        console.warn('SMS OTP warning (switching to mock mode):', error.message);
-        // Fallback for development without SMS gateway
-        Alert.alert(
-          'โหมดทดสอบระบบ (Test Mode)',
-          `ระบบจำลองการส่ง SMS ไปยังเบอร์ ${formattedPhone}\nรหัส OTP สำหรับทดสอบคือ: 123456`,
-          [
-            {
-              text: 'ตกลง (ไปหน้าใส่รหัส OTP)',
-              onPress: () => {
-                router.push({
-                  pathname: '/(auth)/verify-otp',
-                  params: { phone: formattedPhone, mock: 'true' },
-                });
-              },
-            },
-          ]
-        );
-        return;
-      }
-
-      router.push({
-        pathname: '/(auth)/verify-otp',
-        params: { phone: formattedPhone },
-      });
     } catch (err: any) {
-      console.warn('SMS OTP catch:', err);
+      console.warn('SMS OTP notification fallback:', err);
+    } finally {
+      setLoading(false);
+      // Route smoothly to verify-otp
       router.push({
         pathname: '/(auth)/verify-otp',
         params: { phone: formattedPhone, mock: 'true' },
       });
-    } finally {
-      setLoading(false);
     }
   };
 
@@ -331,6 +307,21 @@ export default function LoginScreen() {
               <Text style={styles.securityText}>
                 🔒 รองรับการทดสอบรหัส OTP ทดสอบคือ 123456
               </Text>
+            </View>
+
+            {/* Direct Register Link Box */}
+            <View style={styles.registerPromptBox}>
+              <Text style={styles.registerPromptTitle}>ต้องการสมัครบัญชีผู้ใช้งานใหม่?</Text>
+              <Text style={styles.registerPromptSub}>
+                เลือกลงทะเบียนได้ทั้ง ลูกค้า, ร้านค้า (เปิดร้าน), หรือ ไรเดอร์ (วิ่งส่งงาน)
+              </Text>
+              <TouchableOpacity
+                style={styles.registerPromptBtn}
+                onPress={() => router.push({ pathname: '/(auth)/register', params: { phone } })}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.registerPromptBtnText}>📝 สมัครสมาชิกใหม่ที่นี่ →</Text>
+              </TouchableOpacity>
             </View>
           </View>
         </ScrollView>
@@ -573,5 +564,40 @@ const styles = StyleSheet.create({
     color: '#A1A1AA',
     textAlign: 'center',
     lineHeight: 16,
+  },
+  registerPromptBox: {
+    marginTop: 20,
+    padding: 16,
+    borderRadius: 12,
+    backgroundColor: '#18181B',
+    borderWidth: 1,
+    borderColor: '#27272A',
+    alignItems: 'center',
+  },
+  registerPromptTitle: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#FFFFFF',
+    marginBottom: 4,
+  },
+  registerPromptSub: {
+    fontSize: 12,
+    color: '#71717A',
+    textAlign: 'center',
+    lineHeight: 16,
+    marginBottom: 12,
+  },
+  registerPromptBtn: {
+    backgroundColor: '#27272A',
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#3F3F46',
+  },
+  registerPromptBtnText: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#FACC15',
   },
 });

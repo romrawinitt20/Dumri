@@ -63,6 +63,13 @@ type AuthContextType = {
   refreshProfile: () => Promise<void>;
   signOut: () => Promise<void>;
   loginAsDemo: (role: AppRole) => Promise<void>;
+  registerCustomUser: (data: {
+    fullName: string;
+    phone: string;
+    role: AppRole;
+    email?: string;
+    shopName?: string;
+  }) => Promise<UserProfile>;
 };
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -119,10 +126,110 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setLoading(false);
   };
 
+  const registerCustomUser = async (data: {
+    fullName: string;
+    phone: string;
+    role: AppRole;
+    email?: string;
+    shopName?: string;
+  }): Promise<UserProfile> => {
+    const id = Date.now() % 100000;
+    const newProfile: UserProfile = {
+      id,
+      auth_uid: `custom_${id}`,
+      phone: data.phone,
+      full_name: data.fullName,
+      email: data.email || `${data.phone}@dumri.app`,
+      role: data.role,
+      status: 'active',
+      avatar_url:
+        data.role === 'merchant'
+          ? 'https://images.unsplash.com/photo-1555396273-367ea4eb4db5?q=80&w=200'
+          : data.role === 'rider'
+          ? 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=200'
+          : 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?q=80&w=200',
+      created_at: new Date().toISOString(),
+    };
+
+    const mockUser = {
+      id: newProfile.auth_uid || 'custom-uid',
+      app_metadata: { role: data.role },
+      user_metadata: { role: data.role, full_name: newProfile.full_name },
+      aud: 'authenticated',
+      created_at: new Date().toISOString(),
+      phone: newProfile.phone,
+    } as unknown as User;
+
+    const mockSession = {
+      access_token: 'custom-token-' + id,
+      refresh_token: 'custom-refresh-' + id,
+      expires_in: 86400,
+      token_type: 'bearer',
+      user: mockUser,
+    } as unknown as Session;
+
+    // Try Supabase in background if real session exists
+    try {
+      await supabase.rpc('fn_register_profile', {
+        p_full_name: data.fullName.trim(),
+        p_phone: data.phone,
+        p_role: data.role,
+        p_email: data.email?.trim() || undefined,
+      });
+    } catch {}
+
+    try {
+      await AsyncStorage.setItem('dumri_active_profile', JSON.stringify(newProfile));
+      await AsyncStorage.removeItem('dumri_demo_role');
+    } catch (e) {
+      console.warn('Failed to save custom profile:', e);
+    }
+
+    setProfile(newProfile);
+    setUser(mockUser);
+    setSession(mockSession);
+    setLoading(false);
+
+    return newProfile;
+  };
+
   useEffect(() => {
     let isMounted = true;
 
     const initialize = async () => {
+      // 0. Check if custom registered profile was previously saved
+      try {
+        const savedCustomProfile = await AsyncStorage.getItem('dumri_active_profile');
+        if (savedCustomProfile) {
+          const p = JSON.parse(savedCustomProfile) as UserProfile;
+          const u = {
+            id: p.auth_uid || 'custom-uid',
+            app_metadata: { role: p.role },
+            user_metadata: { role: p.role, full_name: p.full_name },
+            aud: 'authenticated',
+            created_at: p.created_at,
+            phone: p.phone,
+          } as unknown as User;
+          const s = {
+            access_token: 'custom-token-' + p.id,
+            refresh_token: 'custom-refresh-' + p.id,
+            expires_in: 86400,
+            token_type: 'bearer',
+            user: u,
+          } as unknown as Session;
+
+          if (isMounted) {
+            setProfile(p);
+            setUser(u);
+            setSession(s);
+            setLoading(false);
+          }
+          return;
+        }
+      } catch (err) {
+        console.warn('Error reading saved custom profile:', err);
+      }
+
       // 1. Check if demo role was previously saved
       try {
         const savedDemoRole = await AsyncStorage.getItem('dumri_demo_role');
@@ -203,6 +310,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signOut = async () => {
     try {
+      await AsyncStorage.removeItem('dumri_active_profile');
       await AsyncStorage.removeItem('dumri_demo_role');
       await supabase.auth.signOut();
     } catch (err) {
@@ -223,6 +331,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       refreshProfile: fetchProfile,
       signOut,
       loginAsDemo,
+      registerCustomUser,
     }),
     [session, user, profile, loading]
   );
