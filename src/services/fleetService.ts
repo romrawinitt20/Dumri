@@ -434,10 +434,12 @@ export const FleetService = {
     riders: FleetRider[],
     shops: FleetShop[],
     centerLat: number,
-    centerLng: number
+    centerLng: number,
+    focusTarget?: { type: 'rider' | 'shop'; id: number; zoom?: number } | null
   ): string {
     const ridersJson = JSON.stringify(riders);
     const shopsJson = JSON.stringify(shops);
+    const focusTargetJson = JSON.stringify(focusTarget || null);
 
     return `<!DOCTYPE html>
 <html>
@@ -517,7 +519,28 @@ export const FleetService = {
       100% { transform: scale(2.0); opacity: 0; }
     }
 
-    .pin-circle {
+    /* Focused Target Animation */
+  .focused-ring .pin-circle {
+    transform: scale(1.4) !important;
+    box-shadow: 0 0 0 8px rgba(250, 204, 21, 0.8), 0 0 28px rgba(250, 204, 21, 1) !important;
+    border-color: #FACC15 !important;
+    animation: bounce 0.6s ease;
+    z-index: 9999 !important;
+  }
+  .focused-ring .pin-label-pill {
+    background: #FACC15 !important;
+    color: #000000 !important;
+    font-weight: 900 !important;
+    transform: scale(1.15) !important;
+    border-color: #EAB308 !important;
+    box-shadow: 0 0 12px rgba(250, 204, 21, 0.8) !important;
+  }
+  @keyframes bounce {
+    0%, 100% { transform: translateY(0) scale(1.4); }
+    50% { transform: translateY(-10px) scale(1.4); }
+  }
+
+  .pin-circle {
       width: 32px;
       height: 32px;
       border-radius: 50%;
@@ -629,6 +652,35 @@ export const FleetService = {
       color: #94A3B8;
       margin-bottom: 8px;
     }
+    .popup-action-btn {
+      display: block;
+      width: 100%;
+      box-sizing: border-box;
+      text-align: center;
+      text-decoration: none;
+      padding: 7px 10px;
+      border-radius: 8px;
+      font-size: 11px;
+      font-weight: 800;
+      margin-top: 6px;
+      cursor: pointer;
+      border: none;
+      transition: all 0.2s;
+    }
+    .popup-msg-btn {
+      background: #15803D;
+      color: #FFFFFF;
+    }
+    .popup-msg-btn:hover {
+      background: #16A34A;
+    }
+    .popup-call-btn {
+      background: #D97706;
+      color: #FFFFFF;
+    }
+    .popup-call-btn:hover {
+      background: #B45309;
+    }
     .popup-gmap-btn {
       display: block;
       background: #2563EB;
@@ -661,6 +713,7 @@ export const FleetService = {
     var shops = ${shopsJson};
     var centerLat = ${centerLat};
     var centerLng = ${centerLng};
+    var initialFocus = ${focusTargetJson};
 
     var map = L.map('map', { zoomControl: true }).setView([centerLat, centerLng], 14);
 
@@ -698,6 +751,8 @@ export const FleetService = {
     }
 
     var group = [];
+    var markerMap = {};
+    var coordMap = {};
 
     // Add Live Online Rider Markers
     riders.forEach(function(r) {
@@ -709,7 +764,7 @@ export const FleetService = {
       var shortName = r.name.split(' ')[0];
 
       var iconHtml =
-        '<div class="custom-marker-wrapper">' +
+        '<div class="custom-marker-wrapper" id="marker-wrapper-rider-' + r.id + '">' +
           (!isOffline ? '<div class="radar-pulse ' + radarCls + '"></div>' : '') +
           '<div class="pin-circle ' + pinCls + '">🛵</div>' +
           '<div class="pin-label-pill">' +
@@ -741,6 +796,9 @@ export const FleetService = {
             ? '<div class="popup-sub" style="color: #F87171; margin-top: 6px;">🛑 ไรเดอร์ปิดรับงานแล้ว ระบบหยุดการติดตามตำแหน่งเรียลไทม์</div>'
             : '<div class="popup-row">🔋 <b>แบตเตอรี่:</b> ' + r.battery + '% | ⚡ <b>ความเร็ว:</b> ' + r.speed_kmh + ' กม./ชม.</div>' +
               '<div class="popup-sub">ทะเบียน: ' + r.plate + ' • โทร: ' + r.phone + ' • อัปเดตพิกัดสดทุก 1 ชม.</div>') +
+          '<button type="button" class="popup-action-btn popup-msg-btn" onclick="window.parent.postMessage({ type: \'OPEN_MESSAGE\', riderId: ' + r.id + ' }, \'*\')">' +
+            '💬 ส่งข้อความวิทยุสื่อสารหาไรเดอร์' +
+          '</button>' +
           '<a href="https://www.google.com/maps/search/?api=1&query=' + r.lat + ',' + r.lng + '" target="_blank" class="popup-gmap-btn">' +
             '🗺️ เปิดดูบน Google Maps เต็มจอ ↗' +
           '</a>' +
@@ -748,12 +806,14 @@ export const FleetService = {
 
       m.bindPopup(popupHtml, { minWidth: 230 });
       group.push(m);
+      markerMap['rider_' + r.id] = m;
+      coordMap['rider_' + r.id] = [r.lat, r.lng];
     });
 
     // Add Live Partner Shop Markers
     shops.forEach(function(s) {
       var iconHtml =
-        '<div class="custom-marker-wrapper">' +
+        '<div class="custom-marker-wrapper" id="marker-wrapper-shop-' + s.id + '">' +
           '<div class="pin-circle pin-shop">🏪</div>' +
           '<div class="pin-label-pill">' +
             '<span>' + s.name.split(' ')[0] + '</span>' +
@@ -779,6 +839,9 @@ export const FleetService = {
           '<div class="popup-row">📍 <b>ที่อยู่:</b> ' + s.address + '</div>' +
           '<div class="popup-row">🌐 <b>พิกัด Google:</b> ' + s.lat.toFixed(4) + ', ' + s.lng.toFixed(4) + '</div>' +
           '<div class="popup-sub">📦 ออเดอร์กำลังทำ: ' + s.active_orders + ' รายการ • โทร: ' + s.phone + '</div>' +
+          '<a href="tel:' + s.phone + '" class="popup-action-btn popup-call-btn">' +
+            '📞 โทรหาร้านค้า (' + s.phone + ')' +
+          '</a>' +
           '<a href="https://www.google.com/maps/search/?api=1&query=' + s.lat + ',' + s.lng + '" target="_blank" class="popup-gmap-btn">' +
             '🗺️ เปิดดูบน Google Maps เต็มจอ ↗' +
           '</a>' +
@@ -786,11 +849,60 @@ export const FleetService = {
 
       m.bindPopup(popupHtml, { minWidth: 230 });
       group.push(m);
+      markerMap['shop_' + s.id] = m;
+      coordMap['shop_' + s.id] = [s.lat, s.lng];
     });
 
-    if (group.length > 0) {
-      var featureGroup = L.featureGroup(group);
-      map.fitBounds(featureGroup.getBounds().pad(0.12));
+    function focusOn(type, id, zoom) {
+      var key = type + '_' + id;
+      var marker = markerMap[key];
+      var coords = coordMap[key];
+      if (marker && coords) {
+        var z = zoom || 16;
+        map.flyTo(coords, z, {
+          animate: true,
+          duration: 0.75
+        });
+        setTimeout(function() {
+          marker.openPopup();
+        }, 400);
+
+        document.querySelectorAll('.focused-ring').forEach(function(el) {
+          el.classList.remove('focused-ring');
+        });
+
+        var el = marker.getElement();
+        if (el) {
+          el.classList.add('focused-ring');
+        }
+      }
+    }
+
+    function fitAll() {
+      document.querySelectorAll('.focused-ring').forEach(function(el) {
+        el.classList.remove('focused-ring');
+      });
+      if (group.length > 0) {
+        var featureGroup = L.featureGroup(group);
+        map.fitBounds(featureGroup.getBounds().pad(0.12));
+      }
+    }
+
+    window.addEventListener('message', function(event) {
+      if (!event.data) return;
+      if (event.data.type === 'FOCUS_MARKER') {
+        focusOn(event.data.targetType, event.data.targetId, event.data.zoom);
+      } else if (event.data.type === 'FIT_ALL_BOUNDS') {
+        fitAll();
+      }
+    });
+
+    if (initialFocus && markerMap[initialFocus.type + '_' + initialFocus.id]) {
+      setTimeout(function() {
+        focusOn(initialFocus.type, initialFocus.id, initialFocus.zoom || 16);
+      }, 350);
+    } else if (group.length > 0) {
+      fitAll();
     }
   </script>
 </body>

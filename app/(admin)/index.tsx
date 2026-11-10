@@ -22,11 +22,13 @@ import { FleetService, FleetRider, FleetShop, DispatchMessage } from '../../src/
 import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
 import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
 import { TabIcon } from '../../src/components/TabIcon';
+import { showAlert } from '../../src/utils/alert';
 
 export default function AdminDashboardScreen() {
   const router = useRouter();
   const { signOut } = useAuth();
   const scrollRef = useRef<ScrollView>(null);
+  const modalScrollRef = useRef<ScrollView>(null);
   const [stats, setStats] = useState({
     today_orders: 14,
     today_gmv: 4850,
@@ -52,6 +54,11 @@ export default function AdminDashboardScreen() {
   const [mapViewMode, setMapViewMode] = useState<'multi' | 'single'>('multi');
   const [selectedRider, setSelectedRider] = useState<FleetRider | null>(null);
   const [selectedShop, setSelectedShop] = useState<FleetShop | null>(null);
+  const [focusTarget, setFocusTarget] = useState<{
+    type: 'rider' | 'shop';
+    id: number;
+    zoom?: number;
+  } | null>(null);
 
   // Set Location modal state
   const [showSetLocModal, setShowSetLocModal] = useState(false);
@@ -186,7 +193,7 @@ export default function AdminDashboardScreen() {
 
   const handleSendMessage = async () => {
     if (!selectedRider || !messageText.trim()) {
-      Alert.alert('แจ้งเตือน', 'กรุณาระบุข้อความก่อนกดส่ง');
+      showAlert('แจ้งเตือน', 'กรุณาระบุข้อความก่อนกดส่ง');
       return;
     }
     setSendingMessage(true);
@@ -198,40 +205,137 @@ export default function AdminDashboardScreen() {
       );
       setRiderMessages((prev) => [newMsg, ...prev]);
       setMessageText('');
-      Alert.alert('ส่งข้อความสำเร็จ 🚀', `ส่งข้อความถึง ${selectedRider.name} เรียบร้อยแล้ว`);
+      showAlert('ส่งข้อความสำเร็จ 🚀', `ส่งข้อความถึง ${selectedRider.name} เรียบร้อยแล้ว`);
     } catch (e: any) {
-      Alert.alert('เกิดข้อผิดพลาด', e.message || 'ไม่สามารถส่งข้อความได้');
+      showAlert('เกิดข้อผิดพลาด', e.message || 'ไม่สามารถส่งข้อความได้');
     } finally {
       setSendingMessage(false);
     }
   };
 
+  const handleFocusRider = (rider: FleetRider) => {
+    setSelectedRider(rider);
+    setFocusTarget({ type: 'rider', id: rider.id, zoom: 16 });
+
+    // Send postMessage to Leaflet iframe for instant smooth flyTo + popup
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      try {
+        const iframe = document.getElementById('fleet-map-iframe') as HTMLIFrameElement;
+        if (iframe && iframe.contentWindow) {
+          iframe.contentWindow.postMessage(
+            {
+              type: 'FOCUS_MARKER',
+              targetType: 'rider',
+              targetId: rider.id,
+              zoom: 16,
+            },
+            '*'
+          );
+        }
+      } catch (e) {
+        console.warn('postMessage to map iframe error:', e);
+      }
+    }
+
+    // Scroll up smoothly so the admin sees the map focused
+    modalScrollRef.current?.scrollTo({ y: 0, animated: true });
+  };
+
+  const handleFocusShop = (shop: FleetShop) => {
+    setSelectedShop(shop);
+    setFocusTarget({ type: 'shop', id: shop.id, zoom: 16 });
+
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      try {
+        const iframe = document.getElementById('fleet-map-iframe') as HTMLIFrameElement;
+        if (iframe && iframe.contentWindow) {
+          iframe.contentWindow.postMessage(
+            {
+              type: 'FOCUS_MARKER',
+              targetType: 'shop',
+              targetId: shop.id,
+              zoom: 16,
+            },
+            '*'
+          );
+        }
+      } catch (e) {
+        console.warn('postMessage to map iframe error:', e);
+      }
+    }
+
+    modalScrollRef.current?.scrollTo({ y: 0, animated: true });
+  };
+
+  // Listen for actions originating inside the map iframe (e.g. click "ส่งข้อความ" inside marker popup)
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+    const handleWindowMessage = (event: MessageEvent) => {
+      if (event.data && event.data.type === 'OPEN_MESSAGE' && event.data.riderId) {
+        const targetRider = riders.find((r) => r.id === event.data.riderId);
+        if (targetRider) {
+          handleOpenMessageModal(targetRider);
+        }
+      }
+    };
+    window.addEventListener('message', handleWindowMessage);
+    return () => window.removeEventListener('message', handleWindowMessage);
+  }, [riders]);
+
   const activeLat =
-    mapTab === 'shops' && selectedShop
+    focusTarget?.type === 'shop' && selectedShop
+      ? selectedShop.lat
+      : focusTarget?.type === 'rider' && selectedRider
+      ? selectedRider.lat
+      : mapTab === 'shops' && selectedShop
       ? selectedShop.lat
       : selectedRider
       ? selectedRider.lat
       : riders[0]?.lat || 16.1914;
 
   const activeLng =
-    mapTab === 'shops' && selectedShop
+    focusTarget?.type === 'shop' && selectedShop
+      ? selectedShop.lng
+      : focusTarget?.type === 'rider' && selectedRider
+      ? selectedRider.lng
+      : mapTab === 'shops' && selectedShop
       ? selectedShop.lng
       : selectedRider
       ? selectedRider.lng
       : riders[0]?.lng || 103.2893;
 
   const activeTitle =
-    mapTab === 'shops' && selectedShop
+    focusTarget?.type === 'shop' && selectedShop
+      ? selectedShop.name
+      : focusTarget?.type === 'rider' && selectedRider
+      ? selectedRider.name
+      : mapTab === 'shops' && selectedShop
       ? selectedShop.name
       : selectedRider
       ? selectedRider.name
       : 'ตำแหน่งกองยานพาหนะ Dumri';
 
   const multiMarkerHtml = useMemo(() => {
-    const centerLat = riders[0]?.lat || 16.1914;
-    const centerLng = riders[0]?.lng || 103.2893;
-    return FleetService.generateMultiMarkerMapHtml(riders, shops, centerLat, centerLng);
-  }, [riders, shops]);
+    const centerLat =
+      focusTarget?.type === 'shop' && selectedShop
+        ? selectedShop.lat
+        : focusTarget?.type === 'rider' && selectedRider
+        ? selectedRider.lat
+        : riders[0]?.lat || 16.1914;
+    const centerLng =
+      focusTarget?.type === 'shop' && selectedShop
+        ? selectedShop.lng
+        : focusTarget?.type === 'rider' && selectedRider
+        ? selectedRider.lng
+        : riders[0]?.lng || 103.2893;
+    return FleetService.generateMultiMarkerMapHtml(
+      riders,
+      shops,
+      centerLat,
+      centerLng,
+      focusTarget
+    );
+  }, [riders, shops, focusTarget?.type, focusTarget?.id, selectedRider?.lat, selectedShop?.lat]);
 
   const handleOpenSetLocation = (item: FleetRider | FleetShop, type: 'rider' | 'shop') => {
     setTargetItem(item);
@@ -247,7 +351,7 @@ export default function AdminDashboardScreen() {
     const latNum = parseFloat(customLat);
     const lngNum = parseFloat(customLng);
     if (isNaN(latNum) || isNaN(lngNum)) {
-      Alert.alert('ข้อมูลไม่ถูกต้อง', 'กรุณาระบุพิกัด Latitude และ Longitude เป็นตัวเลข');
+      showAlert('ข้อมูลไม่ถูกต้อง', 'กรุณาระบุพิกัด Latitude และ Longitude เป็นตัวเลข');
       return;
     }
 
@@ -267,17 +371,26 @@ export default function AdminDashboardScreen() {
       setRiders(newRiders);
       setShops(newShops);
 
+      // Keep selected references up to date
+      if (targetType === 'rider') {
+        const updatedR = newRiders.find((r) => r.id === targetItem.id);
+        if (updatedR) setSelectedRider(updatedR);
+      } else {
+        const updatedS = newShops.find((s) => s.id === targetItem.id);
+        if (updatedS) setSelectedShop(updatedS);
+      }
+
       setShowSetLocModal(false);
-      Alert.alert('กำหนดจุดสำเร็จ 📍', `อัปเดตตำแหน่งพิกัดของ ${targetItem.name} เรียบร้อยแล้ว`);
+      showAlert('กำหนดจุดสำเร็จ 📍', `อัปเดตตำแหน่งพิกัดของ ${targetItem.name} เรียบร้อยแล้ว`);
     } catch (e: any) {
-      Alert.alert('เกิดข้อผิดพลาด', e.message || 'ไม่สามารถบันทึกตำแหน่งได้');
+      showAlert('เกิดข้อผิดพลาด', e.message || 'ไม่สามารถบันทึกตำแหน่งได้');
     } finally {
       setSavingLoc(false);
     }
   };
 
   const handleAutoDistributeAll = async () => {
-    Alert.alert(
+    showAlert(
       '⚡ กำหนดจุดทุกคนอัตโนมัติ',
       'ต้องการจัดสรรพิกัดให้ไรเดอร์ทั้ง 8 คัน และร้านค้า 5 ร้าน กระจายตัวรอบพิกัดปัจจุบันหรือไม่?',
       [
@@ -294,9 +407,10 @@ export default function AdminDashboardScreen() {
               ]);
               setRiders(newRiders);
               setShops(newShops);
-              Alert.alert('สำเร็จ 🎯', 'กำหนดจุดพิกัดกระจายตัวของไรเดอร์และร้านค้าทุกคนรอบพื้นที่เรียบร้อยแล้ว!');
+              setFocusTarget(null);
+              showAlert('สำเร็จ 🎯', 'กำหนดจุดพิกัดกระจายตัวของไรเดอร์และร้านค้าทุกคนรอบพื้นที่เรียบร้อยแล้ว!');
             } catch (err: any) {
-              Alert.alert('ข้อผิดพลาด', err.message);
+              showAlert('ข้อผิดพลาด', err.message);
             } finally {
               setLoading(false);
             }
@@ -690,27 +804,46 @@ export default function AdminDashboardScreen() {
             </TouchableOpacity>
           </View>
 
-          <ScrollView style={styles.modalBody} contentContainerStyle={{ paddingBottom: 60 }}>
+          <ScrollView ref={modalScrollRef} style={styles.modalBody} contentContainerStyle={{ paddingBottom: 60 }}>
             {/* Live Interactive Map Box */}
             <View style={styles.mapFrameCard}>
               <View style={styles.mapFrameHeader}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, marginRight: 8 }}>
-                  <Text style={styles.mapPinIcon}>{mapViewMode === 'multi' ? '🌐' : '📍'}</Text>
+                  <Text style={styles.mapPinIcon}>{focusTarget ? '🎯' : mapViewMode === 'multi' ? '🌐' : '📍'}</Text>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.mapTargetTitle} numberOfLines={1}>
-                      {mapViewMode === 'multi'
+                      {focusTarget
+                        ? `📍 กำลังชี้พิกัด: ${activeTitle}`
+                        : mapViewMode === 'multi'
                         ? `แผนที่พิกัดสด Google Maps (${riders.length} ไรเดอร์ + ${shops.length} ร้านค้า)`
                         : activeTitle}
                     </Text>
                     <Text style={styles.mapCoordsText}>
-                      {mapViewMode === 'multi'
-                        ? `ออนไลน์ในแมพจริงบน Google พร้อมเรดาร์สัญญาณสด (สลับโหมดถนน/ดาวเทียมได้)`
+                      {focusTarget
+                        ? `พิกัด GPS: ${activeLat.toFixed(4)}, ${activeLng.toFixed(4)} (ซูมเจาะจงระดับ 16)`
+                        : mapViewMode === 'multi'
+                        ? `ออนไลน์ในแมพจริงบน Google พร้อมเรดาร์สัญญาณสด (กด "ชี้พิกัด" เพื่อซูมเจาะจง)`
                         : `พิกัด GPS: ${activeLat.toFixed(4)}, ${activeLng.toFixed(4)}`}
                     </Text>
                   </View>
                 </View>
 
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  {focusTarget && (
+                    <TouchableOpacity
+                      style={styles.resetFocusBtn}
+                      onPress={() => {
+                        setFocusTarget(null);
+                        if (Platform.OS === 'web' && typeof window !== 'undefined') {
+                          const iframe = document.getElementById('fleet-map-iframe') as HTMLIFrameElement;
+                          iframe?.contentWindow?.postMessage({ type: 'FIT_ALL_BOUNDS' }, '*');
+                        }
+                      }}
+                      activeOpacity={0.8}
+                    >
+                      <Text style={styles.resetFocusText}>🌐 รวมทุกคน</Text>
+                    </TouchableOpacity>
+                  )}
                   {mapViewMode === 'multi' && (
                     <TouchableOpacity
                       style={styles.autoDistributeQuickBtn}
@@ -724,9 +857,9 @@ export default function AdminDashboardScreen() {
                     style={styles.openExternalMapBtn}
                     onPress={() =>
                       FleetService.openInGoogleMaps(
-                        mapViewMode === 'multi' ? (riders[0]?.lat || 16.1914) : activeLat,
-                        mapViewMode === 'multi' ? (riders[0]?.lng || 103.2893) : activeLng,
-                        mapViewMode === 'multi' ? 'Dumri Live Fleet Center' : activeTitle
+                        focusTarget ? activeLat : (mapViewMode === 'multi' ? (riders[0]?.lat || 16.1914) : activeLat),
+                        focusTarget ? activeLng : (mapViewMode === 'multi' ? (riders[0]?.lng || 103.2893) : activeLng),
+                        focusTarget ? activeTitle : (mapViewMode === 'multi' ? 'Dumri Live Fleet Center' : activeTitle)
                       )
                     }
                     activeOpacity={0.8}
@@ -741,6 +874,7 @@ export default function AdminDashboardScreen() {
                 mapViewMode === 'multi' ? (
                   // @ts-ignore
                   <iframe
+                    id="fleet-map-iframe"
                     title="All Fleet Markers Map"
                     srcDoc={multiMarkerHtml}
                     width="100%"
@@ -750,8 +884,9 @@ export default function AdminDashboardScreen() {
                 ) : (
                   // @ts-ignore
                   <iframe
+                    id="fleet-map-iframe"
                     title="Google Maps Fleet View"
-                    src={`https://maps.google.com/maps?q=${activeLat},${activeLng}&z=15&output=embed`}
+                    src={`https://maps.google.com/maps?q=${activeLat},${activeLng}&z=16&output=embed`}
                     width="100%"
                     height="340"
                     style={{ border: 0, borderRadius: 12 }}
@@ -788,12 +923,13 @@ export default function AdminDashboardScreen() {
                 {riders.map((r) => {
                   const isSelected = selectedRider?.id === r.id;
                   const isOffline = r.status === 'offline';
+                  const isFocused = focusTarget?.type === 'rider' && focusTarget.id === r.id;
                   return (
                     <View
                       key={`rider-${r.id}`}
                       style={[
                         styles.itemCard,
-                        isSelected && styles.itemCardSelected,
+                        (isFocused || isSelected) && styles.itemCardSelected,
                         isOffline && { borderColor: '#27272A', opacity: 0.8 },
                       ]}
                     >
@@ -860,15 +996,13 @@ export default function AdminDashboardScreen() {
                           style={[
                             styles.actionBtn,
                             styles.actionBtnMap,
-                            isSelected && styles.actionBtnActive,
+                            isFocused && styles.actionBtnActive,
                           ]}
-                          onPress={() => {
-                            setSelectedRider(r);
-                            setMapTab('riders');
-                          }}
+                          onPress={() => handleFocusRider(r)}
+                          activeOpacity={0.8}
                         >
-                          <Text style={styles.actionBtnText}>
-                            {isSelected ? '📍 ชี้อยู่' : '🗺️ ชี้พิกัด'}
+                          <Text style={[styles.actionBtnText, isFocused && styles.actionBtnTextActive]}>
+                            {isFocused ? '📍 ชี้อยู่' : '🗺️ ชี้พิกัด'}
                           </Text>
                         </TouchableOpacity>
 
@@ -908,10 +1042,11 @@ export default function AdminDashboardScreen() {
 
                 {shops.map((s) => {
                   const isSelected = selectedShop?.id === s.id;
+                  const isFocused = focusTarget?.type === 'shop' && focusTarget.id === s.id;
                   return (
                     <View
                       key={`shop-${s.id}`}
-                      style={[styles.itemCard, isSelected && styles.itemCardSelected]}
+                      style={[styles.itemCard, (isFocused || isSelected) && styles.itemCardSelected]}
                     >
                       <View style={styles.itemHeader}>
                         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
@@ -955,15 +1090,13 @@ export default function AdminDashboardScreen() {
                           style={[
                             styles.actionBtn,
                             styles.actionBtnMap,
-                            isSelected && styles.actionBtnActive,
+                            isFocused && styles.actionBtnActive,
                           ]}
-                          onPress={() => {
-                            setSelectedShop(s);
-                            setMapTab('shops');
-                          }}
+                          onPress={() => handleFocusShop(s)}
+                          activeOpacity={0.8}
                         >
-                          <Text style={styles.actionBtnText}>
-                            {isSelected ? '📍 ชี้อยู่' : '🗺️ ชี้พิกัด'}
+                          <Text style={[styles.actionBtnText, isFocused && styles.actionBtnTextActive]}>
+                            {isFocused ? '📍 ชี้อยู่' : '🗺️ ชี้พิกัด'}
                           </Text>
                         </TouchableOpacity>
 
@@ -1926,7 +2059,24 @@ const styles = StyleSheet.create({
   },
   actionBtnActive: {
     borderColor: '#FACC15',
+    backgroundColor: '#372E08',
+  },
+  actionBtnTextActive: {
+    color: '#FACC15',
+    fontWeight: '800',
+  },
+  resetFocusBtn: {
     backgroundColor: '#27272A',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: '#52525B',
+  },
+  resetFocusText: {
+    color: '#FACC15',
+    fontSize: 11,
+    fontWeight: '800',
   },
   actionBtnExternal: {
     backgroundColor: '#1E293B',
