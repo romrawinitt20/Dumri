@@ -10,11 +10,15 @@ import {
   ActivityIndicator,
   RefreshControl,
   TextInput,
+  Modal,
+  Alert,
+  Linking,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { supabase } from '../../src/lib/supabase';
 import { useAuth } from '../../src/context/AuthContext';
 import { DemoStore } from '../../src/services/demoStore';
+import { FleetService, FleetRider, FleetShop, DispatchMessage } from '../../src/services/fleetService';
 import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
 import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
 import { TabIcon } from '../../src/components/TabIcon';
@@ -39,6 +43,20 @@ export default function AdminDashboardScreen() {
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+
+  // Fleet & Google Maps state
+  const [riders, setRiders] = useState<FleetRider[]>([]);
+  const [shops, setShops] = useState<FleetShop[]>([]);
+  const [showMapModal, setShowMapModal] = useState(false);
+  const [mapTab, setMapTab] = useState<'all' | 'riders' | 'shops'>('riders');
+  const [selectedRider, setSelectedRider] = useState<FleetRider | null>(null);
+  const [selectedShop, setSelectedShop] = useState<FleetShop | null>(null);
+
+  // Dispatch messenger state
+  const [showMessageModal, setShowMessageModal] = useState(false);
+  const [messageText, setMessageText] = useState('');
+  const [sendingMessage, setSendingMessage] = useState(false);
+  const [riderMessages, setRiderMessages] = useState<DispatchMessage[]>([]);
 
   const handleHomePress = () => {
     scrollRef.current?.scrollTo({ y: 0, animated: true });
@@ -92,6 +110,16 @@ export default function AdminDashboardScreen() {
       }
 
       setRecentOrders(ordersList);
+
+      // 3. Load live fleet riders and partner shops
+      const [ridersList, shopsList] = await Promise.all([
+        FleetService.getOnlineRiders(),
+        FleetService.getPartnerShops(),
+      ]);
+      setRiders(ridersList);
+      setShops(shopsList);
+      if (ridersList.length > 0 && !selectedRider) setSelectedRider(ridersList[0]);
+      if (shopsList.length > 0 && !selectedShop) setSelectedShop(shopsList[0]);
     } catch (err: any) {
       console.warn('Admin dashboard error:', err.message);
     } finally {
@@ -119,6 +147,71 @@ export default function AdminDashboardScreen() {
       console.warn('Admin search error:', err.message);
     }
   };
+
+  const openMapForRiders = () => {
+    setMapTab('riders');
+    if (riders.length > 0 && !selectedRider) setSelectedRider(riders[0]);
+    setShowMapModal(true);
+  };
+
+  const openMapForShops = () => {
+    setMapTab('shops');
+    if (shops.length > 0 && !selectedShop) setSelectedShop(shops[0]);
+    setShowMapModal(true);
+  };
+
+  const handleOpenMessageModal = async (rider: FleetRider) => {
+    setSelectedRider(rider);
+    try {
+      const msgs = await FleetService.getDispatchMessages(rider.id);
+      setRiderMessages(msgs);
+    } catch {}
+    setMessageText('');
+    setShowMessageModal(true);
+  };
+
+  const handleSendMessage = async () => {
+    if (!selectedRider || !messageText.trim()) {
+      Alert.alert('แจ้งเตือน', 'กรุณาระบุข้อความก่อนกดส่ง');
+      return;
+    }
+    setSendingMessage(true);
+    try {
+      const newMsg = await FleetService.sendDispatchMessage(
+        selectedRider.id,
+        selectedRider.name,
+        messageText
+      );
+      setRiderMessages((prev) => [newMsg, ...prev]);
+      setMessageText('');
+      Alert.alert('ส่งข้อความสำเร็จ 🚀', `ส่งข้อความถึง ${selectedRider.name} เรียบร้อยแล้ว`);
+    } catch (e: any) {
+      Alert.alert('เกิดข้อผิดพลาด', e.message || 'ไม่สามารถส่งข้อความได้');
+    } finally {
+      setSendingMessage(false);
+    }
+  };
+
+  const activeLat =
+    mapTab === 'shops' && selectedShop
+      ? selectedShop.lat
+      : selectedRider
+      ? selectedRider.lat
+      : riders[0]?.lat || 16.1914;
+
+  const activeLng =
+    mapTab === 'shops' && selectedShop
+      ? selectedShop.lng
+      : selectedRider
+      ? selectedRider.lng
+      : riders[0]?.lng || 103.2893;
+
+  const activeTitle =
+    mapTab === 'shops' && selectedShop
+      ? selectedShop.name
+      : selectedRider
+      ? selectedRider.name
+      : 'ตำแหน่งกองยานพาหนะ Dumri';
 
   return (
     <SafeAreaView style={styles.safeContainer}>
@@ -259,22 +352,68 @@ export default function AdminDashboardScreen() {
 
           {/* Active Fleet & Operations */}
           <View style={styles.fleetRow}>
-            <View style={styles.fleetCard}>
+            <TouchableOpacity
+              style={styles.fleetCard}
+              activeOpacity={0.8}
+              onPress={openMapForRiders}
+            >
               <Text style={styles.fleetIcon}>🛵</Text>
-              <View>
-                <Text style={styles.fleetVal}>{stats.online_riders} คัน</Text>
-                <Text style={styles.fleetLabel}>ไรเดอร์ออนไลน์พร้อมวิ่ง</Text>
+              <View style={{ flex: 1 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <Text style={styles.fleetVal}>{riders.length > 0 ? riders.length : stats.online_riders} คัน</Text>
+                  <View style={styles.mapPillBadge}>
+                    <Text style={styles.mapPillText}>🗺️ แผนที่</Text>
+                  </View>
+                </View>
+                <Text style={styles.fleetLabel}>ไรเดอร์พร้อมวิ่ง (คลิกดูสด)</Text>
               </View>
-            </View>
+            </TouchableOpacity>
 
-            <View style={styles.fleetCard}>
+            <TouchableOpacity
+              style={styles.fleetCard}
+              activeOpacity={0.8}
+              onPress={openMapForShops}
+            >
               <Text style={styles.fleetIcon}>🏪</Text>
-              <View>
-                <Text style={styles.fleetVal}>{stats.open_merchants} ร้าน</Text>
+              <View style={{ flex: 1 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <Text style={styles.fleetVal}>{shops.length > 0 ? shops.length : stats.open_merchants} ร้าน</Text>
+                  <View style={styles.mapPillBadge}>
+                    <Text style={styles.mapPillText}>🗺️ พิกัด</Text>
+                  </View>
+                </View>
                 <Text style={styles.fleetLabel}>ร้านค้าเปิดให้บริการ</Text>
               </View>
-            </View>
+            </TouchableOpacity>
           </View>
+
+          {/* Live GPS Fleet Tracking Banner */}
+          <TouchableOpacity
+            style={styles.liveTrackingBanner}
+            activeOpacity={0.85}
+            onPress={() => {
+              setMapTab('all');
+              setShowMapModal(true);
+            }}
+          >
+            <View style={styles.liveTrackingLeft}>
+              <View style={styles.livePulseDot} />
+              <View style={{ flex: 1 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <Text style={styles.liveTrackingTitle}>🛰️ ติดตาม Google Maps เรียลไทม์</Text>
+                  <View style={styles.liveBadgeOnline}>
+                    <Text style={styles.liveBadgeOnlineText}>LIVE GPS</Text>
+                  </View>
+                </View>
+                <Text style={styles.liveTrackingSubtitle}>
+                  ดูตำแหน่งไรเดอร์ทุกคันและร้านค้าพาร์ทเนอร์บนแผนที่ พร้อมวิทยุสื่อสารส่งข้อความหาไรเดอร์
+                </Text>
+              </View>
+            </View>
+            <View style={styles.liveTrackingActionBtn}>
+              <Text style={styles.liveTrackingActionText}>เปิดแผนที่สด 🗺️</Text>
+            </View>
+          </TouchableOpacity>
 
           {/* Monthly Performance Hero */}
           <View style={styles.monthlyCard}>
@@ -353,6 +492,428 @@ export default function AdminDashboardScreen() {
           </TouchableOpacity>
         </ScrollView>
       )}
+
+      {/* 1. Google Maps & Fleet Modal */}
+      <Modal
+        visible={showMapModal}
+        animationType="slide"
+        transparent={false}
+        onRequestClose={() => setShowMapModal(false)}
+      >
+        <SafeAreaView style={styles.modalSafeContainer}>
+          {/* Modal Header */}
+          <View style={styles.modalHeader}>
+            <View style={{ flex: 1, marginRight: 10 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <Text style={styles.modalTitle}>🗺️ Google Maps ติดตามสด</Text>
+                <View style={styles.liveBadgeOnline}>
+                  <Text style={styles.liveBadgeOnlineText}>LIVE GPS</Text>
+                </View>
+              </View>
+              <Text style={styles.modalSubtitle}>
+                ติดตามพิกัดดาวเทียมเรียลไทม์ของไรเดอร์และร้านค้าในระบบ Dumri
+              </Text>
+            </View>
+            <TouchableOpacity
+              style={styles.modalCloseBtn}
+              onPress={() => setShowMapModal(false)}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.modalCloseText}>✕</Text>
+            </TouchableOpacity>
+          </View>
+
+          {/* Map Tabs (All / Riders / Shops) */}
+          <View style={styles.tabContainer}>
+            <TouchableOpacity
+              style={[styles.tabBtn, mapTab === 'riders' && styles.tabBtnActive]}
+              onPress={() => setMapTab('riders')}
+            >
+              <Text style={[styles.tabText, mapTab === 'riders' && styles.tabTextActive]}>
+                🛵 ไรเดอร์ ({riders.length})
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.tabBtn, mapTab === 'shops' && styles.tabBtnActive]}
+              onPress={() => setMapTab('shops')}
+            >
+              <Text style={[styles.tabText, mapTab === 'shops' && styles.tabTextActive]}>
+                🏪 ร้านค้า ({shops.length})
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.tabBtn, mapTab === 'all' && styles.tabBtnActive]}
+              onPress={() => setMapTab('all')}
+            >
+              <Text style={[styles.tabText, mapTab === 'all' && styles.tabTextActive]}>
+                🌐 ทั้งหมด ({riders.length + shops.length})
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          <ScrollView style={styles.modalBody} contentContainerStyle={{ paddingBottom: 60 }}>
+            {/* Live Interactive Map Box */}
+            <View style={styles.mapFrameCard}>
+              <View style={styles.mapFrameHeader}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, marginRight: 8 }}>
+                  <Text style={styles.mapPinIcon}>📍</Text>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.mapTargetTitle} numberOfLines={1}>
+                      {activeTitle}
+                    </Text>
+                    <Text style={styles.mapCoordsText}>
+                      พิกัด GPS: {activeLat.toFixed(4)}, {activeLng.toFixed(4)}
+                    </Text>
+                  </View>
+                </View>
+                <TouchableOpacity
+                  style={styles.openExternalMapBtn}
+                  onPress={() => FleetService.openInGoogleMaps(activeLat, activeLng, activeTitle)}
+                  activeOpacity={0.8}
+                >
+                  <Text style={styles.openExternalMapText}>เปิด Google Maps เต็มจอ ↗</Text>
+                </TouchableOpacity>
+              </View>
+
+              {/* Embedded Web Map or Native Fallback */}
+              {Platform.OS === 'web' ? (
+                // @ts-ignore
+                <iframe
+                  title="Google Maps Fleet View"
+                  src={`https://maps.google.com/maps?q=${activeLat},${activeLng}&z=14&output=embed`}
+                  width="100%"
+                  height="260"
+                  style={{ border: 0, borderRadius: 12 }}
+                  loading="lazy"
+                />
+              ) : (
+                <View style={styles.nativeMapPlaceholder}>
+                  <Text style={{ fontSize: 36, marginBottom: 8 }}>🗺️</Text>
+                  <Text style={styles.nativeMapTitle}>Google Maps Real-time Tracking</Text>
+                  <Text style={styles.nativeMapDesc}>
+                    พิกัด GPS: {activeLat.toFixed(4)}, {activeLng.toFixed(4)}
+                  </Text>
+                  <TouchableOpacity
+                    style={styles.openExternalMapBtnLarge}
+                    onPress={() => FleetService.openInGoogleMaps(activeLat, activeLng, activeTitle)}
+                  >
+                    <Text style={styles.openExternalMapTextLarge}>
+                      คลิกเปิดนำทางบน Google Maps App
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              )}
+            </View>
+
+            {/* List Section: Riders */}
+            {(mapTab === 'riders' || mapTab === 'all') && (
+              <View style={styles.fleetListSection}>
+                <View style={styles.listSectionHeader}>
+                  <Text style={styles.listSectionTitle}>🛵 รายชื่อไรเดอร์ในระบบ ({riders.length} คัน)</Text>
+                  <Text style={styles.listSectionHint}>คลิกเลือกเพื่อดูพิกัดสด หรือกดส่งข้อความ</Text>
+                </View>
+
+                {riders.map((r) => {
+                  const isSelected = selectedRider?.id === r.id;
+                  return (
+                    <View
+                      key={`rider-${r.id}`}
+                      style={[styles.itemCard, isSelected && styles.itemCardSelected]}
+                    >
+                      <View style={styles.itemHeader}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+                          <View style={styles.riderAvatarBadge}>
+                            <Text style={styles.riderAvatarText}>🛵</Text>
+                          </View>
+                          <View style={{ flex: 1 }}>
+                            <Text style={styles.itemTitle}>{r.name}</Text>
+                            <Text style={styles.itemMeta}>
+                              ทะเบียน: {r.plate} • โทร: {r.phone}
+                            </Text>
+                          </View>
+                        </View>
+                        <View
+                          style={[
+                            styles.statusPill,
+                            r.status === 'available'
+                              ? styles.statusPillGreen
+                              : styles.statusPillYellow,
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.statusPillText,
+                              r.status === 'available'
+                                ? styles.statusPillTextGreen
+                                : styles.statusPillTextYellow,
+                            ]}
+                          >
+                            {r.status_text}
+                          </Text>
+                        </View>
+                      </View>
+
+                      {/* Location & telemetry */}
+                      <View style={styles.itemTelemetryRow}>
+                        <Text style={styles.itemTelemetryText}>
+                          📍 {r.location_name}
+                        </Text>
+                        <View style={styles.telemetryBadges}>
+                          <Text style={styles.telemetryTag}>🔋 {r.battery}%</Text>
+                          <Text style={styles.telemetryTag}>⚡ {r.speed_kmh} กม./ชม.</Text>
+                        </View>
+                      </View>
+
+                      <View style={styles.itemDivider} />
+
+                      {/* Action buttons */}
+                      <View style={styles.itemActionRow}>
+                        <TouchableOpacity
+                          style={[
+                            styles.actionBtn,
+                            styles.actionBtnMap,
+                            isSelected && styles.actionBtnActive,
+                          ]}
+                          onPress={() => {
+                            setSelectedRider(r);
+                            setMapTab('riders');
+                          }}
+                        >
+                          <Text style={styles.actionBtnText}>
+                            {isSelected ? '📍 แผนที่ชี้อยู่' : '🗺️ ชี้พิกัดแผนที่'}
+                          </Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                          style={[styles.actionBtn, styles.actionBtnExternal]}
+                          onPress={() =>
+                            FleetService.openInGoogleMaps(
+                              r.lat,
+                              r.lng,
+                              `Dumri Rider: ${r.name}`
+                            )
+                          }
+                        >
+                          <Text style={styles.actionBtnText}>↗ Maps</Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                          style={[styles.actionBtn, styles.actionBtnMessage]}
+                          onPress={() => handleOpenMessageModal(r)}
+                        >
+                          <Text style={styles.actionBtnTextMessage}>💬 ส่งข้อความ</Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  );
+                })}
+              </View>
+            )}
+
+            {/* List Section: Partner Shops */}
+            {(mapTab === 'shops' || mapTab === 'all') && (
+              <View style={styles.fleetListSection}>
+                <View style={styles.listSectionHeader}>
+                  <Text style={styles.listSectionTitle}>🏪 ร้านค้าพาร์ทเนอร์ในระบบ ({shops.length} ร้าน)</Text>
+                  <Text style={styles.listSectionHint}>คลิกเลือกเพื่อดูพิกัดร้านบนแผนที่</Text>
+                </View>
+
+                {shops.map((s) => {
+                  const isSelected = selectedShop?.id === s.id;
+                  return (
+                    <View
+                      key={`shop-${s.id}`}
+                      style={[styles.itemCard, isSelected && styles.itemCardSelected]}
+                    >
+                      <View style={styles.itemHeader}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+                          <View style={styles.shopAvatarBadge}>
+                            <Text style={styles.riderAvatarText}>🏪</Text>
+                          </View>
+                          <View style={{ flex: 1 }}>
+                            <Text style={styles.itemTitle}>{s.name}</Text>
+                            <Text style={styles.itemMeta}>
+                              หมวดหมู่: {s.category} • ⭐ {s.rating}
+                            </Text>
+                          </View>
+                        </View>
+                        <View style={[styles.statusPill, styles.statusPillGreen]}>
+                          <Text style={[styles.statusPillText, styles.statusPillTextGreen]}>
+                            เปิดให้บริการ
+                          </Text>
+                        </View>
+                      </View>
+
+                      <View style={styles.itemTelemetryRow}>
+                        <Text style={styles.itemTelemetryText}>📍 {s.address}</Text>
+                        <View style={styles.telemetryBadges}>
+                          <Text style={styles.telemetryTag}>
+                            📦 ออเดอร์กำลังทำ {s.active_orders}
+                          </Text>
+                        </View>
+                      </View>
+
+                      <View style={styles.itemDivider} />
+
+                      <View style={styles.itemActionRow}>
+                        <TouchableOpacity
+                          style={[
+                            styles.actionBtn,
+                            styles.actionBtnMap,
+                            isSelected && styles.actionBtnActive,
+                          ]}
+                          onPress={() => {
+                            setSelectedShop(s);
+                            setMapTab('shops');
+                          }}
+                        >
+                          <Text style={styles.actionBtnText}>
+                            {isSelected ? '📍 แผนที่ชี้อยู่' : '🗺️ ชี้พิกัดแผนที่'}
+                          </Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                          style={[styles.actionBtn, styles.actionBtnExternal]}
+                          onPress={() =>
+                            FleetService.openInGoogleMaps(s.lat, s.lng, `ร้าน: ${s.name}`)
+                          }
+                        >
+                          <Text style={styles.actionBtnText}>↗ Google Maps</Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                          style={[styles.actionBtn, styles.actionBtnCall]}
+                          onPress={() => Linking.openURL(`tel:${s.phone}`)}
+                        >
+                          <Text style={styles.actionBtnTextCall}>📞 โทรหาร้าน</Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  );
+                })}
+              </View>
+            )}
+          </ScrollView>
+        </SafeAreaView>
+      </Modal>
+
+      {/* 2. Dispatch Messenger Modal */}
+      <Modal
+        visible={showMessageModal}
+        animationType="slide"
+        transparent={true}
+        onRequestClose={() => setShowMessageModal(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.dispatchModalContent}>
+            <View style={styles.dispatchModalHeader}>
+              <View style={{ flex: 1, marginRight: 10 }}>
+                <Text style={styles.dispatchModalTitle}>💬 ส่งข้อความหาไรเดอร์ (Dispatch)</Text>
+                <Text style={styles.dispatchModalSub}>
+                  ส่งข้อความด่วนจากศูนย์ควบคุมถึงไรเดอร์โดยตรงแบบเรียลไทม์
+                </Text>
+              </View>
+              <TouchableOpacity
+                style={styles.modalCloseBtn}
+                onPress={() => setShowMessageModal(false)}
+              >
+                <Text style={styles.modalCloseText}>✕</Text>
+              </TouchableOpacity>
+            </View>
+
+            {/* Target Rider Card */}
+            {selectedRider && (
+              <View style={styles.targetRiderCard}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                  <View style={styles.riderAvatarBadge}>
+                    <Text style={{ fontSize: 22 }}>🛵</Text>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.targetRiderName}>{selectedRider.name}</Text>
+                    <Text style={styles.targetRiderMeta}>
+                      ทะเบียน: {selectedRider.plate} • โทร: {selectedRider.phone}
+                    </Text>
+                    <Text style={styles.targetRiderLocation}>
+                      📍 {selectedRider.location_name} ({selectedRider.status_text})
+                    </Text>
+                  </View>
+                </View>
+              </View>
+            )}
+
+            {/* Quick Template Chips */}
+            <Text style={styles.quickChipTitle}>⚡ ข้อความด่วนสำเร็จรูป (คลิกเพื่อเลือก):</Text>
+            <View style={styles.chipRow}>
+              {[
+                '🚀 มีออเดอร์หนาแน่นในโซนคุณ กรุณาสแตนด์บายรับงาน',
+                '📍 ลูกค้าสอบถามตำแหน่งจัดส่ง กำลังรอนำส่งอาหารครับ',
+                '⚠️ สภาพอากาศมีฝนตก โปรดขับขี่ด้วยความระมัดระวัง',
+                '🏪 ร้านค้าเตรียมอาหารพร้อมแล้ว สามารถเข้ารับได้ทันที',
+                '🎉 ทำรอบได้ตามเป้าหมายโบนัสแล้ว ยอดเยี่ยมมากครับ!',
+              ].map((tmpl, idx) => (
+                <TouchableOpacity
+                  key={idx}
+                  style={styles.quickChip}
+                  onPress={() => setMessageText(tmpl)}
+                >
+                  <Text style={styles.quickChipText}>{tmpl}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            {/* Custom Input */}
+            <Text style={styles.inputLabel}>ข้อความที่ต้องการส่ง:</Text>
+            <TextInput
+              style={styles.messageTextInput}
+              placeholder="พิมพ์ข้อความวิทยุสื่อสารส่งหาไรเดอร์..."
+              placeholderTextColor="#71717A"
+              multiline
+              numberOfLines={3}
+              value={messageText}
+              onChangeText={setMessageText}
+            />
+
+            {/* Send Button */}
+            <TouchableOpacity
+              style={[
+                styles.sendDispatchBtn,
+                (!messageText.trim() || sendingMessage) && styles.sendDispatchBtnDisabled,
+              ]}
+              onPress={handleSendMessage}
+              disabled={!messageText.trim() || sendingMessage}
+            >
+              {sendingMessage ? (
+                <ActivityIndicator color="#000000" size="small" />
+              ) : (
+                <Text style={styles.sendDispatchText}>🚀 ส่งข้อความวิทยุสื่อสารทันที</Text>
+              )}
+            </TouchableOpacity>
+
+            {/* History of messages sent to this rider */}
+            <Text style={styles.historyTitle}>ประวัติข้อความที่ส่ง ({riderMessages.length}):</Text>
+            <ScrollView style={styles.historyList} nestedScrollEnabled>
+              {riderMessages.length === 0 ? (
+                <Text style={styles.emptyHistoryText}>ยังไม่มีประวัติการส่งข้อความถึงไรเดอร์คนนี้</Text>
+              ) : (
+                riderMessages.map((m) => (
+                  <View key={m.id} style={styles.historyItem}>
+                    <View style={styles.historyHeader}>
+                      <Text style={styles.historySender}>{m.sender}</Text>
+                      <Text style={styles.historyTime}>
+                        {new Date(m.created_at).toLocaleTimeString('th-TH', {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })} น.
+                      </Text>
+                    </View>
+                    <Text style={styles.historyText}>{m.message}</Text>
+                  </View>
+                ))
+              )}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -672,5 +1233,535 @@ const styles = StyleSheet.create({
     color: '#EF4444',
     fontSize: 15,
     fontWeight: '800',
+  },
+  mapPillBadge: {
+    backgroundColor: '#27272A',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  mapPillText: {
+    color: '#FACC15',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  liveTrackingBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#0F172A',
+    borderWidth: 1,
+    borderColor: '#1E3A8A',
+    borderRadius: 14,
+    padding: 14,
+    marginBottom: 16,
+    gap: 12,
+  },
+  liveTrackingLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    flex: 1,
+  },
+  livePulseDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: '#22C55E',
+  },
+  liveTrackingTitle: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  liveBadgeOnline: {
+    backgroundColor: '#15803D',
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: 4,
+  },
+  liveBadgeOnlineText: {
+    fontSize: 10,
+    fontWeight: '900',
+    color: '#FFFFFF',
+    letterSpacing: 0.5,
+  },
+  liveTrackingSubtitle: {
+    fontSize: 12,
+    color: '#94A3B8',
+    marginTop: 2,
+  },
+  liveTrackingActionBtn: {
+    backgroundColor: '#2563EB',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 8,
+    alignSelf: 'center',
+  },
+  liveTrackingActionText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  modalSafeContainer: {
+    flex: 1,
+    backgroundColor: '#09090B',
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingTop: Platform.OS === 'android' ? 36 : 14,
+    paddingBottom: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: '#27272A',
+    backgroundColor: '#121214',
+  },
+  modalTitle: {
+    fontSize: 17,
+    fontWeight: '900',
+    color: '#FFFFFF',
+  },
+  modalSubtitle: {
+    fontSize: 12,
+    color: '#A1A1AA',
+    marginTop: 2,
+  },
+  modalCloseBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: '#27272A',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalCloseText: {
+    fontSize: 16,
+    color: '#E4E4E7',
+    fontWeight: '700',
+  },
+  tabContainer: {
+    flexDirection: 'row',
+    backgroundColor: '#121214',
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: '#27272A',
+    gap: 8,
+  },
+  tabBtn: {
+    flex: 1,
+    paddingVertical: 8,
+    borderRadius: 8,
+    backgroundColor: '#1E1E22',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tabBtnActive: {
+    backgroundColor: '#FACC15',
+  },
+  tabText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#A1A1AA',
+  },
+  tabTextActive: {
+    color: '#000000',
+    fontWeight: '900',
+  },
+  modalBody: {
+    flex: 1,
+    padding: 16,
+  },
+  mapFrameCard: {
+    backgroundColor: '#121214',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#27272A',
+    padding: 12,
+    marginBottom: 16,
+  },
+  mapFrameHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 10,
+  },
+  mapPinIcon: {
+    fontSize: 22,
+  },
+  mapTargetTitle: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  mapCoordsText: {
+    fontSize: 11,
+    color: '#71717A',
+    marginTop: 1,
+  },
+  openExternalMapBtn: {
+    backgroundColor: '#1E293B',
+    borderWidth: 1,
+    borderColor: '#38BDF8',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+  openExternalMapText: {
+    color: '#38BDF8',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  nativeMapPlaceholder: {
+    backgroundColor: '#18181B',
+    borderRadius: 12,
+    padding: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  nativeMapTitle: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '800',
+    marginBottom: 4,
+  },
+  nativeMapDesc: {
+    color: '#A1A1AA',
+    fontSize: 12,
+    marginBottom: 14,
+  },
+  openExternalMapBtnLarge: {
+    backgroundColor: '#FACC15',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 10,
+  },
+  openExternalMapTextLarge: {
+    color: '#000000',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  fleetListSection: {
+    marginTop: 4,
+  },
+  listSectionHeader: {
+    marginBottom: 10,
+  },
+  listSectionTitle: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  listSectionHint: {
+    fontSize: 12,
+    color: '#71717A',
+    marginTop: 2,
+  },
+  itemCard: {
+    backgroundColor: '#121214',
+    borderWidth: 1,
+    borderColor: '#222225',
+    borderRadius: 14,
+    padding: 14,
+    marginBottom: 10,
+  },
+  itemCardSelected: {
+    borderColor: '#FACC15',
+    backgroundColor: '#18181B',
+  },
+  itemHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  riderAvatarBadge: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: '#27272A',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  shopAvatarBadge: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: '#1E293B',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  riderAvatarText: {
+    fontSize: 18,
+  },
+  itemTitle: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  itemMeta: {
+    fontSize: 12,
+    color: '#A1A1AA',
+    marginTop: 1,
+  },
+  statusPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  statusPillGreen: {
+    backgroundColor: '#052E16',
+    borderWidth: 1,
+    borderColor: '#15803D',
+  },
+  statusPillYellow: {
+    backgroundColor: '#422006',
+    borderWidth: 1,
+    borderColor: '#A16207',
+  },
+  statusPillText: {
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  statusPillTextGreen: {
+    color: '#4ADE80',
+  },
+  statusPillTextYellow: {
+    color: '#FDE047',
+  },
+  itemTelemetryRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginVertical: 4,
+  },
+  itemTelemetryText: {
+    fontSize: 12,
+    color: '#D4D4D8',
+    flex: 1,
+  },
+  telemetryBadges: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  telemetryTag: {
+    fontSize: 11,
+    color: '#A1A1AA',
+    backgroundColor: '#1E1E22',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+  },
+  itemDivider: {
+    height: 1,
+    backgroundColor: '#1F1F23',
+    marginVertical: 10,
+  },
+  itemActionRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  actionBtn: {
+    flex: 1,
+    paddingVertical: 8,
+    paddingHorizontal: 8,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  actionBtnMap: {
+    backgroundColor: '#1E1E22',
+    borderWidth: 1,
+    borderColor: '#3F3F46',
+  },
+  actionBtnActive: {
+    borderColor: '#FACC15',
+    backgroundColor: '#27272A',
+  },
+  actionBtnExternal: {
+    backgroundColor: '#1E293B',
+    borderWidth: 1,
+    borderColor: '#38BDF8',
+  },
+  actionBtnMessage: {
+    backgroundColor: '#14532D',
+    borderWidth: 1,
+    borderColor: '#22C55E',
+  },
+  actionBtnCall: {
+    backgroundColor: '#312E81',
+    borderWidth: 1,
+    borderColor: '#6366F1',
+  },
+  actionBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  actionBtnTextMessage: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#86EFAC',
+  },
+  actionBtnTextCall: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#C7D2FE',
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.75)',
+    justifyContent: 'flex-end',
+  },
+  dispatchModalContent: {
+    backgroundColor: '#121214',
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    borderWidth: 1,
+    borderColor: '#27272A',
+    padding: 18,
+    maxHeight: '90%',
+  },
+  dispatchModalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    marginBottom: 14,
+  },
+  dispatchModalTitle: {
+    fontSize: 17,
+    fontWeight: '900',
+    color: '#FFFFFF',
+  },
+  dispatchModalSub: {
+    fontSize: 12,
+    color: '#A1A1AA',
+    marginTop: 2,
+  },
+  targetRiderCard: {
+    backgroundColor: '#18181B',
+    borderRadius: 12,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: '#27272A',
+    marginBottom: 14,
+  },
+  targetRiderName: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  targetRiderMeta: {
+    fontSize: 12,
+    color: '#A1A1AA',
+    marginTop: 1,
+  },
+  targetRiderLocation: {
+    fontSize: 12,
+    color: '#4ADE80',
+    marginTop: 2,
+    fontWeight: '600',
+  },
+  quickChipTitle: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#E4E4E7',
+    marginBottom: 6,
+  },
+  chipRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginBottom: 12,
+  },
+  quickChip: {
+    backgroundColor: '#1E1E22',
+    borderWidth: 1,
+    borderColor: '#3F3F46',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  quickChipText: {
+    fontSize: 12,
+    color: '#D4D4D8',
+  },
+  inputLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#E4E4E7',
+    marginBottom: 6,
+  },
+  messageTextInput: {
+    backgroundColor: '#18181B',
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#3F3F46',
+    padding: 12,
+    color: '#FFFFFF',
+    fontSize: 14,
+    minHeight: 70,
+    textAlignVertical: 'top',
+    marginBottom: 12,
+  },
+  sendDispatchBtn: {
+    backgroundColor: '#FACC15',
+    paddingVertical: 12,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 16,
+  },
+  sendDispatchBtnDisabled: {
+    opacity: 0.5,
+  },
+  sendDispatchText: {
+    color: '#000000',
+    fontSize: 14,
+    fontWeight: '900',
+  },
+  historyTitle: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#FFFFFF',
+    marginBottom: 8,
+  },
+  historyList: {
+    maxHeight: 140,
+  },
+  emptyHistoryText: {
+    fontSize: 12,
+    color: '#71717A',
+    fontStyle: 'italic',
+    textAlign: 'center',
+    paddingVertical: 12,
+  },
+  historyItem: {
+    backgroundColor: '#18181B',
+    borderRadius: 8,
+    padding: 10,
+    marginBottom: 6,
+    borderLeftWidth: 3,
+    borderLeftColor: '#FACC15',
+  },
+  historyHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginBottom: 4,
+  },
+  historySender: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#FACC15',
+  },
+  historyTime: {
+    fontSize: 10,
+    color: '#71717A',
+  },
+  historyText: {
+    fontSize: 12,
+    color: '#E4E4E7',
   },
 });

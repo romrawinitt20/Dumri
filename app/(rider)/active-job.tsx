@@ -16,6 +16,7 @@ import { useRouter } from 'expo-router';
 import { useAuth } from '../../src/context/AuthContext';
 import { supabase } from '../../src/lib/supabase';
 import { DemoStore } from '../../src/services/demoStore';
+import { FleetService, DispatchMessage } from '../../src/services/fleetService';
 import { useOrderRealtime } from '../../src/hooks/useOrderRealtime';
 import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
 import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
@@ -28,9 +29,25 @@ export default function RiderActiveJobScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [updating, setUpdating] = useState(false);
+  const [adminMessage, setAdminMessage] = useState<DispatchMessage | null>(null);
 
   useEffect(() => {
     loadActiveJob();
+  }, [profile]);
+
+  useEffect(() => {
+    FleetService.getDispatchMessages(profile?.id || 1).then((msgs) => {
+      if (msgs.length > 0 && !msgs[0].read) {
+        setAdminMessage(msgs[0]);
+      }
+    });
+
+    const unsubscribe = FleetService.subscribeToMessages((msg) => {
+      if (msg.rider_id === 1 || msg.rider_id === (profile?.id || 1) || !msg.rider_id) {
+        setAdminMessage(msg);
+      }
+    });
+    return () => unsubscribe();
   }, [profile]);
 
   useOrderRealtime({
@@ -266,6 +283,29 @@ export default function RiderActiveJobScreen() {
             />
           }
         >
+          {/* Admin Dispatch Broadcast Message Banner */}
+          {adminMessage && (
+            <View style={styles.adminMessageBanner}>
+              <View style={styles.adminMessageHeader}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
+                  <Text style={{ fontSize: 18 }}>📢</Text>
+                  <Text style={styles.adminMessageTitle}>ข้อความจากศูนย์ควบคุมแอดมิน</Text>
+                </View>
+                <TouchableOpacity
+                  style={styles.adminDismissBtn}
+                  onPress={() => setAdminMessage(null)}
+                  activeOpacity={0.8}
+                >
+                  <Text style={styles.adminDismissText}>รับทราบแล้ว ✓</Text>
+                </TouchableOpacity>
+              </View>
+              <Text style={styles.adminMessageBody}>{adminMessage.message}</Text>
+              <Text style={styles.adminMessageMeta}>
+                ส่งเมื่อ {new Date(adminMessage.created_at).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })} น. • {adminMessage.sender}
+              </Text>
+            </View>
+          )}
+
           {/* Status Tracker Banner */}
           <View style={styles.statusBanner}>
             <Text style={styles.statusBannerSub}>สถานะปัจจุบัน:</Text>
@@ -718,5 +758,48 @@ const styles = StyleSheet.create({
     color: '#E4E4E7',
     fontSize: 13,
     fontWeight: '700',
+  },
+  adminMessageBanner: {
+    backgroundColor: '#1E1B4B',
+    borderWidth: 1.5,
+    borderColor: '#6366F1',
+    borderRadius: 14,
+    padding: 14,
+    marginBottom: 16,
+  },
+  adminMessageHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 6,
+  },
+  adminMessageTitle: {
+    fontSize: 14,
+    fontWeight: '900',
+    color: '#A5B4FC',
+  },
+  adminDismissBtn: {
+    backgroundColor: '#312E81',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: '#818CF8',
+  },
+  adminDismissText: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#E0E7FF',
+  },
+  adminMessageBody: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#FFFFFF',
+    lineHeight: 20,
+    marginBottom: 6,
+  },
+  adminMessageMeta: {
+    fontSize: 11,
+    color: '#94A3B8',
   },
 });
