@@ -11,37 +11,32 @@ import {
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
-import { useRouter, useLocalSearchParams } from 'expo-router';
+import { useRouter } from 'expo-router';
 import { useAuth } from '../../src/context/AuthContext';
 import { showAlert } from '../../src/utils/alert';
 import type { AppRole } from '../../src/types/database.types';
 
 export default function RegisterScreen() {
-  const params = useLocalSearchParams<{ phone?: string }>();
-  const [phone, setPhone] = useState(params.phone || '');
-  const [fullName, setFullName] = useState('');
-  const [email, setEmail] = useState('');
-  const [role, setRole] = useState<AppRole>('customer');
-  const [shopName, setShopName] = useState('');
-  const [vehicleInfo, setVehicleInfo] = useState('');
-  const [loading, setLoading] = useState(false);
   const router = useRouter();
+  const [registerRole, setRegisterRole] = useState<'customer' | 'merchant' | 'rider'>('customer');
+  const [fullName, setFullName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [shopName, setShopName] = useState('');
+  const [loading, setLoading] = useState(false);
+
   const { registerCustomUser } = useAuth();
 
   const handleRegister = async () => {
     if (!fullName.trim()) {
-      showAlert('ข้อมูลไม่ครบถ้วน', 'กรุณาระบุชื่อ-นามสกุลของคุณ');
+      showAlert('ข้อมูลไม่ครบถ้วน', 'กรุณาระบุชื่อ-นามสกุล');
       return;
     }
 
-    const cleanPhone = phone.trim().replace(/[^0-9+]/g, '');
+    const cleanPhone = phone.trim().replace(/[^0-9]/g, '');
     if (!cleanPhone || cleanPhone.length < 9) {
-      showAlert('ข้อมูลไม่ถูกต้อง', 'กรุณาระบุหมายเลขโทรศัพท์ 10 หลัก');
-      return;
-    }
-
-    if (role === 'merchant' && !shopName.trim()) {
-      showAlert('ข้อมูลไม่ครบถ้วน', 'กรุณาระบุชื่อร้านค้าของคุณ');
+      showAlert('ข้อมูลไม่ถูกต้อง', 'กรุณาระบุเบอร์โทรศัพท์มือถือ 10 หลัก เช่น 08xxxxxxxx');
       return;
     }
 
@@ -50,33 +45,33 @@ export default function RegisterScreen() {
       const newProf = await registerCustomUser({
         fullName: fullName.trim(),
         phone: cleanPhone,
-        role,
+        role: registerRole,
         email: email.trim() || undefined,
-        shopName: role === 'merchant' ? shopName.trim() : undefined,
+        shopName: registerRole === 'merchant' ? (shopName.trim() || fullName.trim()) : undefined,
       });
 
       showAlert(
         '🎉 สมัครสมาชิกสำเร็จ!',
         `ยินดีต้อนรับคุณ ${newProf.full_name} เข้าสู่ระบบ Dumri ในบทบาท ${
-          role === 'customer' ? '🍽️ ลูกค้า' : role === 'merchant' ? '🏪 ร้านค้า' : '🛵 ไรเดอร์'
-        }\nระบบเปิดให้เข้าใช้งานได้ทันทีครับ!`,
+          registerRole === 'customer' ? 'ลูกค้า' : registerRole === 'merchant' ? 'ร้านค้า' : 'ไรเดอร์'
+        }!`,
         [
           {
             text: 'เริ่มต้นใช้งานทันที →',
             onPress: () => {
-              if (role === 'customer') {
-                router.replace('/(customer)');
-              } else if (role === 'merchant') {
+              if (registerRole === 'merchant') {
                 router.replace('/(merchant)');
-              } else if (role === 'rider') {
+              } else if (registerRole === 'rider') {
                 router.replace('/(rider)');
+              } else {
+                router.replace('/(customer)');
               }
             },
           },
         ]
       );
     } catch (err: any) {
-      showAlert('เกิดข้อผิดพลาด', err.message || 'ไม่สามารถลงทะเบียนได้ กรุณาลองใหม่อีกครั้ง');
+      showAlert('เกิดข้อผิดพลาด', err.message || 'ไม่สามารถลงทะเบียนได้');
     } finally {
       setLoading(false);
     }
@@ -84,103 +79,118 @@ export default function RegisterScreen() {
 
   return (
     <SafeAreaView style={styles.safeArea}>
-      <KeyboardAvoidingView
-        style={styles.keyboardContainer}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      >
-        <ScrollView contentContainerStyle={styles.container}>
-          {/* Header */}
-          <View style={styles.headerBox}>
-            <View style={styles.logoSquare}>
-              <Text style={styles.logoText}>D</Text>
-            </View>
-            <Text style={styles.title}>สร้างบัญชีผู้ใช้งานใหม่</Text>
-            <Text style={styles.subtitle}>กรอกข้อมูลเพื่อเริ่มต้นใช้งาน ดำริ (Dum-Ri) ทุกบทบาท</Text>
+      {/* Top Navbar matching Image 1 & 2 */}
+      <View style={styles.navbar}>
+        {/* Left: Brand Logo */}
+        <TouchableOpacity
+          style={styles.navBrand}
+          onPress={() => router.replace('/(customer)')}
+          activeOpacity={0.8}
+        >
+          <View style={styles.navLogoSquare}>
+            <Text style={styles.navLogoText}>D</Text>
+          </View>
+          <Text style={styles.navBrandName}>DUM—RI</Text>
+        </TouchableOpacity>
+
+        {/* Right: Location, History, Auth link */}
+        <View style={styles.navRight}>
+          <View style={styles.navLocation}>
+            <Text style={styles.navLocationPin}>📍</Text>
+            <Text style={styles.navLocationText}>อารีย์, กรุงเทพฯ</Text>
           </View>
 
-          {/* Form */}
-          <View style={styles.formCard}>
-            <Text style={styles.label}>ชื่อ - นามสกุล *</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="สมชาย รักดี"
-              placeholderTextColor="#71717A"
-              value={fullName}
-              onChangeText={setFullName}
-              editable={!loading}
-            />
+          <TouchableOpacity
+            style={styles.navIconBtn}
+            onPress={() => router.push('/(customer)/orders')}
+            activeOpacity={0.7}
+          >
+            <Text style={styles.navHistoryIcon}>🕒</Text>
+          </TouchableOpacity>
 
-            <Text style={styles.label}>เบอร์โทรศัพท์มือถือ *</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="0812345678"
-              placeholderTextColor="#71717A"
-              keyboardType="phone-pad"
-              value={phone}
-              onChangeText={setPhone}
-              maxLength={10}
-              editable={!loading}
-            />
+          <TouchableOpacity
+            onPress={() => router.replace('/(auth)/login')}
+            activeOpacity={0.7}
+          >
+            <Text style={styles.navAuthLink}>เข้าสู่ระบบ</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
 
-            <Text style={styles.label}>อีเมล (ไม่บังคับ)</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="somchai@example.com"
-              placeholderTextColor="#71717A"
-              keyboardType="email-address"
-              autoCapitalize="none"
-              value={email}
-              onChangeText={setEmail}
-              editable={!loading}
-            />
+      <KeyboardAvoidingView
+        style={styles.container}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
+          <View style={styles.card}>
+            <Text style={styles.title}>สมัครสมาชิก</Text>
 
-            <Text style={styles.label}>เลือกบทบาทที่ต้องการสมัคร *</Text>
-            <View style={styles.roleContainer}>
+            {/* 3 Role Selection Pills */}
+            <View style={styles.roleTabsRow}>
               <TouchableOpacity
-                style={[styles.roleCard, role === 'customer' && styles.roleCardActive]}
-                onPress={() => setRole('customer')}
+                style={[styles.roleTab, registerRole === 'customer' && styles.roleTabActive]}
+                onPress={() => setRegisterRole('customer')}
                 activeOpacity={0.8}
               >
-                <Text style={styles.roleIcon}>🍽️</Text>
-                <Text style={[styles.roleTitle, role === 'customer' && styles.roleTitleActive]}>
+                <Text style={[styles.roleTabText, registerRole === 'customer' && styles.roleTabTextActive]}>
                   ลูกค้า
                 </Text>
-                <Text style={styles.roleDesc}>สั่งอาหารส่งถึงที่</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
-                style={[styles.roleCard, role === 'merchant' && styles.roleCardActive]}
-                onPress={() => setRole('merchant')}
+                style={[styles.roleTab, registerRole === 'merchant' && styles.roleTabActive]}
+                onPress={() => setRegisterRole('merchant')}
                 activeOpacity={0.8}
               >
-                <Text style={styles.roleIcon}>🏪</Text>
-                <Text style={[styles.roleTitle, role === 'merchant' && styles.roleTitleActive]}>
+                <Text style={[styles.roleTabText, registerRole === 'merchant' && styles.roleTabTextActive]}>
                   ร้านค้า
                 </Text>
-                <Text style={styles.roleDesc}>ขายอาหาร GP 7%</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
-                style={[styles.roleCard, role === 'rider' && styles.roleCardActive]}
-                onPress={() => setRole('rider')}
+                style={[styles.roleTab, registerRole === 'rider' && styles.roleTabActive]}
+                onPress={() => setRegisterRole('rider')}
                 activeOpacity={0.8}
               >
-                <Text style={styles.roleIcon}>🛵</Text>
-                <Text style={[styles.roleTitle, role === 'rider' && styles.roleTitleActive]}>
+                <Text style={[styles.roleTabText, registerRole === 'rider' && styles.roleTabTextActive]}>
                   ไรเดอร์
                 </Text>
-                <Text style={styles.roleDesc}>รับค่ารอบ 100%</Text>
               </TouchableOpacity>
             </View>
 
-            {/* Merchant-Specific Field */}
-            {role === 'merchant' && (
-              <View style={styles.extraBox}>
-                <Text style={styles.label}>ชื่อร้านค้าของคุณ *</Text>
+            <View style={styles.inputGroup}>
+              <Text style={styles.label}>ชื่อ-นามสกุล</Text>
+              <TextInput
+                style={styles.input}
+                placeholder=""
+                placeholderTextColor="#52525B"
+                value={fullName}
+                onChangeText={setFullName}
+                editable={!loading}
+              />
+            </View>
+
+            <View style={styles.inputGroup}>
+              <Text style={styles.label}>เบอร์โทร</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="08xxxxxxxx"
+                placeholderTextColor="#52525B"
+                keyboardType="phone-pad"
+                maxLength={10}
+                value={phone}
+                onChangeText={setPhone}
+                editable={!loading}
+              />
+            </View>
+
+            {registerRole === 'merchant' && (
+              <View style={styles.inputGroup}>
+                <Text style={styles.label}>ชื่อร้านค้าของคุณ</Text>
                 <TextInput
                   style={styles.input}
-                  placeholder="เช่น ข้าวมันไก่ ประตูน้ำ หรือ ร้านก๋วยเตี๋ยวต้มยำ"
-                  placeholderTextColor="#71717A"
+                  placeholder="เช่น ข้าวมันไก่ ประตูน้ำ หรือ ครัวตามสั่ง"
+                  placeholderTextColor="#52525B"
                   value={shopName}
                   onChangeText={setShopName}
                   editable={!loading}
@@ -188,24 +198,35 @@ export default function RegisterScreen() {
               </View>
             )}
 
-            {/* Rider-Specific Field */}
-            {role === 'rider' && (
-              <View style={styles.extraBox}>
-                <Text style={styles.label}>รุ่นรถจักรยานยนต์ / ป้ายทะเบียน</Text>
-                <TextInput
-                  style={styles.input}
-                  placeholder="เช่น Honda Wave 110i (1กข 9999 กทม.)"
-                  placeholderTextColor="#71717A"
-                  value={vehicleInfo}
-                  onChangeText={setVehicleInfo}
-                  editable={!loading}
-                />
-              </View>
-            )}
+            <View style={styles.inputGroup}>
+              <Text style={styles.label}>อีเมล</Text>
+              <TextInput
+                style={styles.input}
+                placeholder=""
+                placeholderTextColor="#52525B"
+                keyboardType="email-address"
+                autoCapitalize="none"
+                value={email}
+                onChangeText={setEmail}
+                editable={!loading}
+              />
+            </View>
 
-            {/* Submit Button */}
+            <View style={styles.inputGroup}>
+              <Text style={styles.label}>รหัสผ่าน</Text>
+              <TextInput
+                style={styles.input}
+                placeholder=""
+                placeholderTextColor="#52525B"
+                secureTextEntry
+                value={password}
+                onChangeText={setPassword}
+                editable={!loading}
+              />
+            </View>
+
             <TouchableOpacity
-              style={[styles.button, loading && styles.buttonDisabled]}
+              style={[styles.submitButton, loading && styles.submitButtonDisabled]}
               onPress={handleRegister}
               disabled={loading}
               activeOpacity={0.85}
@@ -213,17 +234,17 @@ export default function RegisterScreen() {
               {loading ? (
                 <ActivityIndicator color="#000000" />
               ) : (
-                <Text style={styles.buttonText}>ยืนยันและเริ่มต้นใช้งานทันที →</Text>
+                <Text style={styles.submitButtonText}>สมัครสมาชิก</Text>
               )}
             </TouchableOpacity>
 
-            {/* Back to Login Link */}
-            <View style={styles.loginLinkRow}>
-              <Text style={styles.loginLinkMuted}>มีบัญชีอยู่แล้ว?</Text>
-              <TouchableOpacity onPress={() => router.replace('/(auth)/login')}>
-                <Text style={styles.loginLinkBold}>เข้าสู่ระบบที่นี่</Text>
-              </TouchableOpacity>
-            </View>
+            <TouchableOpacity
+              style={styles.switchModeRow}
+              onPress={() => router.replace('/(auth)/login')}
+              activeOpacity={0.7}
+            >
+              <Text style={styles.switchModeText}>มีบัญชีแล้ว? เข้าสู่ระบบ</Text>
+            </TouchableOpacity>
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -234,156 +255,169 @@ export default function RegisterScreen() {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: '#050505',
+    backgroundColor: '#000000',
   },
-  keyboardContainer: {
-    flex: 1,
-    backgroundColor: '#050505',
-  },
-  container: {
-    padding: 24,
-    backgroundColor: '#050505',
-    flexGrow: 1,
-    maxWidth: 540,
-    width: '100%',
-    alignSelf: 'center',
-    justifyContent: 'center',
-  },
-  headerBox: {
-    alignItems: 'center',
-    marginBottom: 20,
-  },
-  logoSquare: {
-    width: 60,
+  navbar: {
     height: 60,
-    borderRadius: 14,
+    backgroundColor: '#000000',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 20,
+    borderBottomWidth: 1,
+    borderBottomColor: '#121214',
+  },
+  navBrand: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  navLogoSquare: {
+    width: 32,
+    height: 32,
+    borderRadius: 6,
     backgroundColor: '#FACC15',
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 12,
-    elevation: 6,
-    shadowColor: '#FACC15',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.35,
-    shadowRadius: 10,
+    marginRight: 10,
   },
-  logoText: {
-    color: '#000000',
-    fontSize: 36,
+  navLogoText: {
+    fontSize: 20,
     fontWeight: '900',
+    color: '#000000',
   },
-  title: {
-    fontSize: 22,
+  navBrandName: {
+    fontSize: 17,
     fontWeight: '900',
     color: '#FFFFFF',
-    marginBottom: 4,
+    letterSpacing: 1.5,
   },
-  subtitle: {
+  navRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 16,
+  },
+  navLocation: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  navLocationPin: {
     fontSize: 13,
-    color: '#A1A1AA',
-    textAlign: 'center',
   },
-  formCard: {
-    backgroundColor: '#121214',
-    borderRadius: 16,
-    padding: 20,
-    borderWidth: 1.5,
-    borderColor: '#2A2A2E',
+  navLocationText: {
+    fontSize: 13,
+    color: '#D4D4D8',
+    fontWeight: '600',
+  },
+  navIconBtn: {
+    padding: 4,
+  },
+  navHistoryIcon: {
+    fontSize: 14,
+    color: '#A1A1AA',
+  },
+  navAuthLink: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  container: {
+    flex: 1,
+    backgroundColor: '#000000',
+  },
+  scrollContent: {
+    flexGrow: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingVertical: 36,
+    paddingHorizontal: 20,
+  },
+  card: {
+    width: '100%',
+    maxWidth: 440,
+    alignSelf: 'center',
+  },
+  title: {
+    fontSize: 28,
+    fontWeight: '900',
+    color: '#FFFFFF',
+    textAlign: 'center',
+    marginBottom: 24,
+  },
+  roleTabsRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginBottom: 22,
+    width: '100%',
+  },
+  roleTab: {
+    flex: 1,
+    height: 44,
+    borderRadius: 8,
+    backgroundColor: '#1C1C1F',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: '#27272A',
+  },
+  roleTabActive: {
+    backgroundColor: '#FACC15',
+    borderColor: '#FACC15',
+  },
+  roleTabText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#A1A1AA',
+  },
+  roleTabTextActive: {
+    color: '#000000',
+    fontWeight: '900',
+  },
+  inputGroup: {
+    marginBottom: 16,
   },
   label: {
     fontSize: 13,
-    fontWeight: '700',
-    color: '#D4D4D8',
+    fontWeight: '600',
+    color: '#E4E4E7',
     marginBottom: 8,
   },
   input: {
-    height: 50,
+    height: 48,
+    backgroundColor: '#080809',
     borderWidth: 1,
-    borderColor: '#27272A',
-    borderRadius: 12,
+    borderColor: '#242428',
+    borderRadius: 8,
     paddingHorizontal: 14,
     fontSize: 15,
     color: '#FFFFFF',
-    backgroundColor: '#18181B',
-    marginBottom: 16,
   },
-  roleContainer: {
-    flexDirection: 'row',
-    gap: 8,
-    marginBottom: 20,
-  },
-  roleCard: {
-    flex: 1,
-    borderWidth: 1.5,
-    borderColor: '#27272A',
-    borderRadius: 14,
-    padding: 12,
-    alignItems: 'center',
-    backgroundColor: '#18181B',
-  },
-  roleCardActive: {
-    borderColor: '#FACC15',
-    backgroundColor: 'rgba(250, 204, 21, 0.12)',
-  },
-  roleIcon: {
-    fontSize: 26,
-    marginBottom: 6,
-  },
-  roleTitle: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#A1A1AA',
-    marginBottom: 2,
-  },
-  roleTitleActive: {
-    color: '#FACC15',
-    fontWeight: '900',
-  },
-  roleDesc: {
-    fontSize: 10,
-    color: '#71717A',
-    textAlign: 'center',
-  },
-  extraBox: {
-    backgroundColor: '#18181B',
-    borderRadius: 12,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: '#2A2A2E',
-    marginBottom: 16,
-  },
-  button: {
-    height: 52,
+  submitButton: {
+    height: 48,
     backgroundColor: '#FACC15',
-    borderRadius: 12,
+    borderRadius: 8,
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: 8,
+    marginTop: 10,
     elevation: 3,
   },
-  buttonDisabled: {
+  submitButtonDisabled: {
     backgroundColor: '#786510',
   },
-  buttonText: {
+  submitButtonText: {
     color: '#000000',
     fontSize: 15,
     fontWeight: '900',
   },
-  loginLinkRow: {
-    flexDirection: 'row',
-    justifyContent: 'center',
+  switchModeRow: {
+    marginTop: 20,
     alignItems: 'center',
-    gap: 6,
-    marginTop: 18,
+    justifyContent: 'center',
   },
-  loginLinkMuted: {
-    color: '#71717A',
+  switchModeText: {
+    color: '#8A8A93',
     fontSize: 13,
-  },
-  loginLinkBold: {
-    color: '#FACC15',
-    fontSize: 13,
-    fontWeight: '800',
+    fontWeight: '500',
     textDecorationLine: 'underline',
   },
 });
