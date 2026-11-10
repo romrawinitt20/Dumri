@@ -1,7 +1,8 @@
 import React, { useEffect } from 'react';
 import { Tabs, useRouter } from 'expo-router';
-import { Text, Platform, View, ActivityIndicator } from 'react-native';
+import { Platform, View, ActivityIndicator } from 'react-native';
 import { useAuth } from '../../src/context/AuthContext';
+import { TabIcon } from '../../src/components/TabIcon';
 
 export default function RiderTabsLayout() {
   const { session, profile, loading } = useAuth();
@@ -43,7 +44,7 @@ export default function RiderTabsLayout() {
     <Tabs
       screenOptions={{
         headerShown: false,
-        tabBarActiveTintColor: '#FACC15',
+        tabBarActiveTintColor: '#FFFFFF',
         tabBarInactiveTintColor: '#71717A',
         tabBarStyle: {
           backgroundColor: '#0E0E0E',
@@ -63,21 +64,27 @@ export default function RiderTabsLayout() {
         name="index"
         options={{
           title: 'รับงาน',
-          tabBarIcon: ({ color }) => <Text style={{ fontSize: 18, color }}>🛵</Text>,
+          tabBarIcon: ({ color, focused }) => (
+            <TabIcon name="scooter" size={20} color={color} focused={focused} />
+          ),
         }}
       />
       <Tabs.Screen
         name="active-job"
         options={{
           title: 'งานปัจจุบัน',
-          tabBarIcon: ({ color }) => <Text style={{ fontSize: 18, color }}>🧭</Text>,
+          tabBarIcon: ({ color, focused }) => (
+            <TabIcon name="navigation" size={20} color={color} focused={focused} />
+          ),
         }}
       />
       <Tabs.Screen
         name="wallet"
         options={{
           title: 'กระเป๋าเงิน',
-          tabBarIcon: ({ color }) => <Text style={{ fontSize: 18, color }}>💰</Text>,
+          tabBarIcon: ({ color, focused }) => (
+            <TabIcon name="wallet" size={20} color={color} focused={focused} />
+          ),
         }}
       />
     </Tabs>

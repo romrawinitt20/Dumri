@@ -1,7 +1,8 @@
 import React, { useEffect } from 'react';
 import { Tabs, useRouter } from 'expo-router';
-import { Text, Platform, View, ActivityIndicator } from 'react-native';
+import { Platform, View, ActivityIndicator } from 'react-native';
 import { useAuth } from '../../src/context/AuthContext';
+import { TabIcon } from '../../src/components/TabIcon';
 
 export default function MerchantTabsLayout() {
   const { session, profile, loading } = useAuth();
@@ -43,7 +44,7 @@ export default function MerchantTabsLayout() {
     <Tabs
       screenOptions={{
         headerShown: false,
-        tabBarActiveTintColor: '#FACC15',
+        tabBarActiveTintColor: '#FFFFFF',
         tabBarInactiveTintColor: '#71717A',
         tabBarStyle: {
           backgroundColor: '#0E0E0E',
@@ -63,35 +64,45 @@ export default function MerchantTabsLayout() {
         name="index"
         options={{
           title: 'ร้านของฉัน',
-          tabBarIcon: ({ color }) => <Text style={{ fontSize: 18, color }}>🏪</Text>,
+          tabBarIcon: ({ color, focused }) => (
+            <TabIcon name="shop" size={20} color={color} focused={focused} />
+          ),
         }}
       />
       <Tabs.Screen
         name="orders"
         options={{
           title: 'ออเดอร์',
-          tabBarIcon: ({ color }) => <Text style={{ fontSize: 18, color }}>🔔</Text>,
+          tabBarIcon: ({ color, focused }) => (
+            <TabIcon name="bell" size={20} color={color} focused={focused} />
+          ),
         }}
       />
       <Tabs.Screen
         name="menu"
         options={{
           title: 'เมนูอาหาร',
-          tabBarIcon: ({ color }) => <Text style={{ fontSize: 18, color }}>📜</Text>,
+          tabBarIcon: ({ color, focused }) => (
+            <TabIcon name="menu" size={20} color={color} focused={focused} />
+          ),
         }}
       />
       <Tabs.Screen
         name="reports"
         options={{
           title: 'รายงาน & รายได้',
-          tabBarIcon: ({ color }) => <Text style={{ fontSize: 18, color }}>📊</Text>,
+          tabBarIcon: ({ color, focused }) => (
+            <TabIcon name="chart" size={20} color={color} focused={focused} />
+          ),
         }}
       />
       <Tabs.Screen
         name="reviews"
         options={{
           title: 'รีวิวร้านค้า',
-          tabBarIcon: ({ color }) => <Text style={{ fontSize: 18, color }}>⭐</Text>,
+          tabBarIcon: ({ color, focused }) => (
+            <TabIcon name="star" size={20} color={color} focused={focused} />
+          ),
         }}
       />
     </Tabs>

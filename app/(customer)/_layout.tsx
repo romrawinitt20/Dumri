@@ -2,7 +2,7 @@ import React, { useEffect } from 'react';
 import { Tabs, useRouter } from 'expo-router';
 import { Text, Platform, View, ActivityIndicator } from 'react-native';
 import { useAuth } from '../../src/context/AuthContext';
-import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
+import { TabIcon } from '../../src/components/TabIcon';
 
 export default function CustomerTabsLayout() {
   const { session, profile, loading } = useAuth();
@@ -43,7 +43,7 @@ export default function CustomerTabsLayout() {
     <Tabs
       screenOptions={{
         headerShown: false,
-        tabBarActiveTintColor: '#FACC15',
+        tabBarActiveTintColor: '#FFFFFF',
         tabBarInactiveTintColor: '#71717A',
         tabBarStyle: {
           backgroundColor: '#0E0E0E',
@@ -64,7 +64,7 @@ export default function CustomerTabsLayout() {
         options={{
           title: 'หน้าแรก',
           tabBarIcon: ({ color, focused }) => (
-            <WhiteHomeIcon size={20} color={focused ? '#FFFFFF' : '#A1A1AA'} />
+            <TabIcon name="home" size={20} color={color} focused={focused} />
           ),
         }}
       />
@@ -72,21 +72,27 @@ export default function CustomerTabsLayout() {
         name="cart"
         options={{
           title: 'รถเข็น',
-          tabBarIcon: ({ color }) => <Text style={{ fontSize: 18, color }}>🛒</Text>,
+          tabBarIcon: ({ color, focused }) => (
+            <TabIcon name="cart" size={20} color={color} focused={focused} />
+          ),
         }}
       />
       <Tabs.Screen
         name="orders"
         options={{
           title: 'คำสั่งซื้อ',
-          tabBarIcon: ({ color }) => <Text style={{ fontSize: 18, color }}>📋</Text>,
+          tabBarIcon: ({ color, focused }) => (
+            <TabIcon name="orders" size={20} color={color} focused={focused} />
+          ),
         }}
       />
       <Tabs.Screen
         name="profile"
         options={{
           title: 'โปรไฟล์',
-          tabBarIcon: ({ color }) => <Text style={{ fontSize: 18, color }}>👤</Text>,
+          tabBarIcon: ({ color, focused }) => (
+            <TabIcon name="user" size={20} color={color} focused={focused} />
+          ),
         }}
       />
       <Tabs.Screen
