@@ -435,11 +435,13 @@ export const FleetService = {
     shops: FleetShop[],
     centerLat: number,
     centerLng: number,
-    focusTarget?: { type: 'rider' | 'shop'; id: number; zoom?: number } | null
+    focusTarget?: { type: 'rider' | 'shop'; id: number; zoom?: number } | null,
+    initialTab: 'all' | 'riders' | 'shops' = 'riders'
   ): string {
     const ridersJson = JSON.stringify(riders);
     const shopsJson = JSON.stringify(shops);
     const focusTargetJson = JSON.stringify(focusTarget || null);
+    const initialTabJson = JSON.stringify(initialTab || 'riders');
 
     return `<!DOCTYPE html>
 <html>
@@ -727,6 +729,7 @@ export const FleetService = {
     var centerLat = ${centerLat};
     var centerLng = ${centerLng};
     var initialFocus = ${focusTargetJson};
+    var initialTab = ${initialTabJson};
 
     var map = L.map('map', { zoomControl: true }).setView([centerLat, centerLng], 14);
 
@@ -771,11 +774,12 @@ export const FleetService = {
       }
     }
 
-    var group = [];
+    var riderMarkers = [];
+    var shopMarkers = [];
     var markerMap = {};
     var coordMap = {};
 
-    // Add Live Online Rider Markers
+    // Build Live Online Rider Markers
     riders.forEach(function(r) {
       var isDevice = r.id === 1;
       var isOffline = r.status === 'offline';
@@ -801,7 +805,7 @@ export const FleetService = {
         iconAnchor: [30, 20]
       });
 
-      var m = L.marker([r.lat, r.lng], { icon: icon }).addTo(map);
+      var m = L.marker([r.lat, r.lng], { icon: icon });
 
       var popupHtml =
         '<div class="popup-container">' +
@@ -826,12 +830,12 @@ export const FleetService = {
         '</div>';
 
       m.bindPopup(popupHtml, { minWidth: 230 });
-      group.push(m);
+      riderMarkers.push(m);
       markerMap['rider_' + r.id] = m;
       coordMap['rider_' + r.id] = [r.lat, r.lng];
     });
 
-    // Add Live Partner Shop Markers
+    // Build Live Partner Shop Markers
     shops.forEach(function(s) {
       var iconHtml =
         '<div class="custom-marker-wrapper" id="marker-wrapper-shop-' + s.id + '">' +
@@ -848,7 +852,7 @@ export const FleetService = {
         iconAnchor: [30, 20]
       });
 
-      var m = L.marker([s.lat, s.lng], { icon: icon }).addTo(map);
+      var m = L.marker([s.lat, s.lng], { icon: icon });
 
       var popupHtml =
         '<div class="popup-container">' +
@@ -869,12 +873,57 @@ export const FleetService = {
         '</div>';
 
       m.bindPopup(popupHtml, { minWidth: 230 });
-      group.push(m);
+      shopMarkers.push(m);
       markerMap['shop_' + s.id] = m;
       coordMap['shop_' + s.id] = [s.lat, s.lng];
     });
 
+    var riderLayerGroup = L.featureGroup(riderMarkers);
+    var shopLayerGroup = L.featureGroup(shopMarkers);
+    var currentTab = initialTab || 'riders';
+
+    function applyTabFilter(tab, shouldFit) {
+      currentTab = tab || currentTab;
+      document.querySelectorAll('.focused-ring').forEach(function(el) {
+        el.classList.remove('focused-ring');
+      });
+
+      if (currentTab === 'riders') {
+        if (!map.hasLayer(riderLayerGroup)) map.addLayer(riderLayerGroup);
+        if (map.hasLayer(shopLayerGroup)) map.removeLayer(shopLayerGroup);
+        if (shouldFit && riderMarkers.length > 0) {
+          map.fitBounds(riderLayerGroup.getBounds().pad(0.12));
+        }
+      } else if (currentTab === 'shops') {
+        if (!map.hasLayer(shopLayerGroup)) map.addLayer(shopLayerGroup);
+        if (map.hasLayer(riderLayerGroup)) map.removeLayer(riderLayerGroup);
+        if (shouldFit && shopMarkers.length > 0) {
+          map.fitBounds(shopLayerGroup.getBounds().pad(0.12));
+        }
+      } else { // 'all'
+        if (!map.hasLayer(riderLayerGroup)) map.addLayer(riderLayerGroup);
+        if (!map.hasLayer(shopLayerGroup)) map.addLayer(shopLayerGroup);
+        if (shouldFit) {
+          var allMarkers = riderMarkers.concat(shopMarkers);
+          if (allMarkers.length > 0) {
+            map.fitBounds(L.featureGroup(allMarkers).getBounds().pad(0.12));
+          }
+        }
+      }
+    }
+
+    // Apply initial tab filter
+    applyTabFilter(currentTab, false);
+
     function focusOn(type, id, zoom) {
+      // Ensure target layer group is visible
+      if (type === 'rider' && !map.hasLayer(riderLayerGroup)) {
+        map.addLayer(riderLayerGroup);
+      }
+      if (type === 'shop' && !map.hasLayer(shopLayerGroup)) {
+        map.addLayer(shopLayerGroup);
+      }
+
       var key = type + '_' + id;
       var marker = markerMap[key];
       var coords = coordMap[key];
@@ -900,13 +949,7 @@ export const FleetService = {
     }
 
     function fitAll() {
-      document.querySelectorAll('.focused-ring').forEach(function(el) {
-        el.classList.remove('focused-ring');
-      });
-      if (group.length > 0) {
-        var featureGroup = L.featureGroup(group);
-        map.fitBounds(featureGroup.getBounds().pad(0.12));
-      }
+      applyTabFilter(currentTab, true);
     }
 
     // Delegated click listener for popup buttons (avoids nested quote escaping)
@@ -928,6 +971,8 @@ export const FleetService = {
         focusOn(event.data.targetType, event.data.targetId, event.data.zoom);
       } else if (event.data.type === 'FIT_ALL_BOUNDS') {
         fitAll();
+      } else if (event.data.type === 'SET_TAB_FILTER') {
+        applyTabFilter(event.data.tab, event.data.fit !== false);
       }
     });
 
@@ -935,8 +980,10 @@ export const FleetService = {
       setTimeout(function() {
         focusOn(initialFocus.type, initialFocus.id, initialFocus.zoom || 16);
       }, 350);
-    } else if (group.length > 0) {
-      fitAll();
+    } else {
+      setTimeout(function() {
+        applyTabFilter(currentTab, true);
+      }, 250);
     }
 
     if (window.parent) {

@@ -220,16 +220,47 @@ export default function AdminDashboardScreen() {
     }
   };
 
+  const handleTabChange = (newTab: 'riders' | 'shops' | 'all') => {
+    setMapTab(newTab);
+    setFocusTarget(null);
+
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      try {
+        const iframe = document.getElementById('fleet-map-iframe') as HTMLIFrameElement;
+        if (iframe && iframe.contentWindow) {
+          iframe.contentWindow.postMessage(
+            {
+              type: 'SET_TAB_FILTER',
+              tab: newTab,
+              fit: true,
+            },
+            '*'
+          );
+        }
+      } catch (e) {
+        console.warn('postMessage tab filter error:', e);
+      }
+    }
+  };
+
   const openMapForRiders = () => {
     setMapTab('riders');
+    setFocusTarget(null);
     if (riders.length > 0 && !selectedRider) setSelectedRider(riders[0]);
     setShowMapModal(true);
+    setTimeout(() => {
+      handleTabChange('riders');
+    }, 150);
   };
 
   const openMapForShops = () => {
     setMapTab('shops');
+    setFocusTarget(null);
     if (shops.length > 0 && !selectedShop) setSelectedShop(shops[0]);
     setShowMapModal(true);
+    setTimeout(() => {
+      handleTabChange('shops');
+    }, 150);
   };
 
   const handleOpenMessageModal = async (rider: FleetRider) => {
@@ -337,23 +368,33 @@ export default function AdminDashboardScreen() {
           handleOpenMessageModal(targetRider);
         }
       } else if (event.data.type === 'MAP_READY') {
-        if (focusTarget) {
-          const iframe = document.getElementById('fleet-map-iframe') as HTMLIFrameElement;
-          iframe?.contentWindow?.postMessage(
+        const iframe = document.getElementById('fleet-map-iframe') as HTMLIFrameElement;
+        if (iframe && iframe.contentWindow) {
+          iframe.contentWindow.postMessage(
             {
-              type: 'FOCUS_MARKER',
-              targetType: focusTarget.type,
-              targetId: focusTarget.id,
-              zoom: focusTarget.zoom || 16,
+              type: 'SET_TAB_FILTER',
+              tab: mapTab,
+              fit: !focusTarget,
             },
             '*'
           );
+          if (focusTarget) {
+            iframe.contentWindow.postMessage(
+              {
+                type: 'FOCUS_MARKER',
+                targetType: focusTarget.type,
+                targetId: focusTarget.id,
+                zoom: focusTarget.zoom || 16,
+              },
+              '*'
+            );
+          }
         }
       }
     };
     window.addEventListener('message', handleWindowMessage);
     return () => window.removeEventListener('message', handleWindowMessage);
-  }, [riders, focusTarget]);
+  }, [riders, focusTarget, mapTab]);
 
   const activeLat =
     focusTarget?.type === 'shop' && selectedShop
@@ -396,7 +437,8 @@ export default function AdminDashboardScreen() {
       shops,
       centerLat,
       centerLng,
-      null
+      null,
+      mapTab
     );
   }, [riders, shops]);
 
@@ -796,7 +838,7 @@ export default function AdminDashboardScreen() {
           <View style={styles.tabContainer}>
             <TouchableOpacity
               style={[styles.tabBtn, mapTab === 'riders' && styles.tabBtnActive]}
-              onPress={() => setMapTab('riders')}
+              onPress={() => handleTabChange('riders')}
             >
               <Text style={[styles.tabText, mapTab === 'riders' && styles.tabTextActive]}>
                 🛵 ไรเดอร์ ({onlineRidersCount}/{riders.length})
@@ -804,7 +846,7 @@ export default function AdminDashboardScreen() {
             </TouchableOpacity>
             <TouchableOpacity
               style={[styles.tabBtn, mapTab === 'shops' && styles.tabBtnActive]}
-              onPress={() => setMapTab('shops')}
+              onPress={() => handleTabChange('shops')}
             >
               <Text style={[styles.tabText, mapTab === 'shops' && styles.tabTextActive]}>
                 🏪 ร้านค้า ({shops.length})
@@ -812,7 +854,7 @@ export default function AdminDashboardScreen() {
             </TouchableOpacity>
             <TouchableOpacity
               style={[styles.tabBtn, mapTab === 'all' && styles.tabBtnActive]}
-              onPress={() => setMapTab('all')}
+              onPress={() => handleTabChange('all')}
             >
               <Text style={[styles.tabText, mapTab === 'all' && styles.tabTextActive]}>
                 🌐 ทั้งหมด ({riders.length + shops.length})
@@ -824,10 +866,17 @@ export default function AdminDashboardScreen() {
           <View style={styles.viewModeRow}>
             <TouchableOpacity
               style={[styles.viewModeBtn, mapViewMode === 'multi' && styles.viewModeBtnActive]}
-              onPress={() => setMapViewMode('multi')}
+              onPress={() => {
+                setMapViewMode('multi');
+                handleTabChange(mapTab);
+              }}
             >
               <Text style={[styles.viewModeText, mapViewMode === 'multi' && styles.viewModeTextActive]}>
-                🌐 แผนที่ Google สดรวมทุกคน ({riders.length + shops.length} จุดออนไลน์)
+                {mapTab === 'riders'
+                  ? `🛵 แผนที่ Google สดเฉพาะไรเดอร์ (${onlineRidersCount}/${riders.length} คันออนไลน์)`
+                  : mapTab === 'shops'
+                  ? `🏪 แผนที่ Google สดเฉพาะร้านค้า (${shops.length} ร้านพาร์ทเนอร์)`
+                  : `🌐 แผนที่ Google สดรวมทุกคน (${riders.length + shops.length} จุดออนไลน์)`}
               </Text>
             </TouchableOpacity>
             <TouchableOpacity
@@ -851,14 +900,22 @@ export default function AdminDashboardScreen() {
                       {focusTarget
                         ? `📍 กำลังชี้พิกัด: ${activeTitle}`
                         : mapViewMode === 'multi'
-                        ? `แผนที่พิกัดสด Google Maps (${riders.length} ไรเดอร์ + ${shops.length} ร้านค้า)`
+                        ? mapTab === 'riders'
+                          ? `🛵 แผนที่พิกัดสดเฉพาะไรเดอร์ (${onlineRidersCount}/${riders.length} คัน)`
+                          : mapTab === 'shops'
+                          ? `🏪 แผนที่พิกัดสดเฉพาะร้านค้า (${shops.length} ร้านค้า)`
+                          : `🌐 แผนที่พิกัดสดรวมทุกคน (${riders.length + shops.length} จุด)`
                         : activeTitle}
                     </Text>
                     <Text style={styles.mapCoordsText}>
                       {focusTarget
                         ? `พิกัด GPS: ${activeLat.toFixed(4)}, ${activeLng.toFixed(4)} (ซูมเจาะจงระดับ 16)`
                         : mapViewMode === 'multi'
-                        ? `ออนไลน์ในแมพจริงบน Google พร้อมเรดาร์สัญญาณสด (กด "ชี้พิกัด" เพื่อซูมเจาะจง)`
+                        ? mapTab === 'riders'
+                          ? `แสดงเฉพาะตำแหน่งไรเดอร์ ${onlineRidersCount} คันที่ออนไลน์อยู่บน Google Maps`
+                          : mapTab === 'shops'
+                          ? `แสดงเฉพาะตำแหน่งร้านค้าพาร์ทเนอร์ ${shops.length} ร้านบน Google Maps`
+                          : `ออนไลน์ในแมพจริงบน Google พร้อมเรดาร์สัญญาณสด (กด "ชี้พิกัด" เพื่อซูมเจาะจง)`
                         : `พิกัด GPS: ${activeLat.toFixed(4)}, ${activeLng.toFixed(4)}`}
                     </Text>
                   </View>
