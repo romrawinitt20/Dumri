@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { supabase } from '../lib/supabase';
 import { DemoStore, type DemoOrder } from '../services/demoStore';
 
@@ -17,100 +17,139 @@ export function useOrderRealtime({
   onUpdate,
   onInsert,
 }: OrderRealtimeOptions) {
+  const onUpdateRef = useRef(onUpdate);
+  onUpdateRef.current = onUpdate;
+
+  const onInsertRef = useRef(onInsert);
+  onInsertRef.current = onInsert;
+
   useEffect(() => {
     // 1. Subscribe to DemoStore local / cross-tab broadcast events
     const unsubscribeDemo = DemoStore.subscribeOrders((order: DemoOrder, action) => {
       if (orderId) {
         if (order.id === orderId) {
-          onUpdate(order);
+          onUpdateRef.current(order);
         }
       } else if (merchantId) {
         if (order.merchant_id === merchantId || merchantId === 2 || merchantId === 1) {
-          if (action === 'created' && onInsert) {
-            onInsert(order);
+          if (action === 'created' && onInsertRef.current) {
+            onInsertRef.current(order);
           } else {
-            onUpdate(order);
+            onUpdateRef.current(order);
           }
         }
       } else if (riderId) {
-        onUpdate(order);
+        if (!order.rider_id || order.rider_id === riderId) {
+          onUpdateRef.current(order);
+        }
       } else {
-        if (action === 'created' && onInsert) {
-          onInsert(order);
+        if (action === 'created' && onInsertRef.current) {
+          onInsertRef.current(order);
         } else {
-          onUpdate(order);
+          onUpdateRef.current(order);
         }
       }
     });
 
-    // 2. Subscribe to Supabase Postgres changes
-    const channelName = orderId
-      ? `order_${orderId}_channel`
+    // 2. Subscribe to Supabase Postgres changes safely with an isolated, unique channel topic
+    const baseTopic = orderId
+      ? `order_${orderId}`
       : merchantId
-      ? `merchant_${merchantId}_orders`
-      : 'all_orders_realtime';
+      ? `merchant_${merchantId}`
+      : riderId
+      ? `rider_${riderId}`
+      : 'all_orders';
 
-    const channel = supabase.channel(channelName);
+    const uniqueChannelName = `rt_${baseTopic}_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
 
-    if (orderId) {
-      channel.on(
-        'postgres_changes',
-        {
-          event: 'UPDATE',
-          schema: 'public',
-          table: 'orders',
-          filter: `id=eq.${orderId}`,
-        },
-        (payload) => {
-          onUpdate(payload.new);
-        }
-      );
-    } else if (merchantId) {
-      channel
-        .on(
-          'postgres_changes',
-          {
-            event: 'INSERT',
-            schema: 'public',
-            table: 'orders',
-            filter: `merchant_id=eq.${merchantId}`,
-          },
-          (payload) => {
-            if (onInsert) onInsert(payload.new);
-            else onUpdate(payload.new);
-          }
-        )
-        .on(
+    let channel: any = null;
+    try {
+      channel = supabase.channel(uniqueChannelName);
+
+      if (orderId) {
+        channel.on(
           'postgres_changes',
           {
             event: 'UPDATE',
             schema: 'public',
             table: 'orders',
-            filter: `merchant_id=eq.${merchantId}`,
+            filter: `id=eq.${orderId}`,
           },
-          (payload) => {
-            onUpdate(payload.new);
+          (payload: any) => {
+            onUpdateRef.current(payload.new);
           }
         );
-    } else {
-      channel.on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'orders',
-        },
-        (payload) => {
-          onUpdate(payload.new);
-        }
-      );
-    }
+      } else if (merchantId) {
+        channel
+          .on(
+            'postgres_changes',
+            {
+              event: 'INSERT',
+              schema: 'public',
+              table: 'orders',
+              filter: `merchant_id=eq.${merchantId}`,
+            },
+            (payload: any) => {
+              if (onInsertRef.current) onInsertRef.current(payload.new);
+              else onUpdateRef.current(payload.new);
+            }
+          )
+          .on(
+            'postgres_changes',
+            {
+              event: 'UPDATE',
+              schema: 'public',
+              table: 'orders',
+              filter: `merchant_id=eq.${merchantId}`,
+            },
+            (payload: any) => {
+              onUpdateRef.current(payload.new);
+            }
+          );
+      } else if (riderId) {
+        channel.on(
+          'postgres_changes',
+          {
+            event: '*',
+            schema: 'public',
+            table: 'orders',
+          },
+          (payload: any) => {
+            onUpdateRef.current(payload.new);
+          }
+        );
+      } else {
+        channel.on(
+          'postgres_changes',
+          {
+            event: '*',
+            schema: 'public',
+            table: 'orders',
+          },
+          (payload: any) => {
+            onUpdateRef.current(payload.new);
+          }
+        );
+      }
 
-    channel.subscribe();
+      channel.subscribe((status: string) => {
+        if (status === 'CHANNEL_ERROR') {
+          console.warn(`[Realtime] Subscription error on ${uniqueChannelName}`);
+        }
+      });
+    } catch (err) {
+      console.warn('[Realtime] Failed to create or configure channel:', err);
+    }
 
     return () => {
       unsubscribeDemo();
-      supabase.removeChannel(channel);
+      if (channel) {
+        try {
+          supabase.removeChannel(channel);
+        } catch (e) {
+          console.warn('[Realtime] Error removing channel:', e);
+        }
+      }
     };
-  }, [orderId, merchantId, riderId, onUpdate, onInsert]);
+  }, [orderId, merchantId, riderId]);
 }

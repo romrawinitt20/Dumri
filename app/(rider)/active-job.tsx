@@ -21,7 +21,7 @@ import type { OrderStatus, AppRole } from '../../src/types/database.types';
 
 export default function RiderActiveJobScreen() {
   const router = useRouter();
-  const { profile, signOut, loginAsDemo } = useAuth();
+  const { profile, signOut } = useAuth();
   const [activeOrder, setActiveOrder] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -33,25 +33,11 @@ export default function RiderActiveJobScreen() {
 
   useOrderRealtime({
     orderId: activeOrder?.id,
+    riderId: profile?.id,
     onUpdate: () => {
       loadActiveJob();
     },
   });
-
-  const handleRoleSwitch = async (role: AppRole) => {
-    await loginAsDemo(role);
-    switch (role) {
-      case 'customer':
-        router.replace('/(customer)');
-        break;
-      case 'merchant':
-        router.replace('/(merchant)');
-        break;
-      case 'rider':
-        router.replace('/(rider)');
-        break;
-    }
-  };
 
   const loadActiveJob = async () => {
     try {
@@ -155,7 +141,7 @@ export default function RiderActiveJobScreen() {
       if (newStatus === 'delivered') {
         // Add 100% rider payout to wallet
         const payout = activeOrder.rider_payout || 25;
-        await DemoStore.addRiderEarnings(payout);
+        await DemoStore.addRiderEarnings(payout, profile?.id);
 
         Alert.alert(
           '🎉 จัดส่งอาหารสำเร็จ!',
@@ -232,28 +218,6 @@ export default function RiderActiveJobScreen() {
           </TouchableOpacity>
           <TouchableOpacity style={styles.refreshBtn} onPress={signOut}>
             <Text style={{ fontSize: 18 }}>🚪</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
-
-      {/* Role Testing Quick Bar */}
-      <View style={styles.testRoleBar}>
-        <Text style={styles.testRoleLabel}>⚡ สลับบทบาททดสอบโฟลว์:</Text>
-        <View style={styles.testRoleButtons}>
-          <TouchableOpacity
-            style={styles.rolePill}
-            onPress={() => handleRoleSwitch('customer')}
-          >
-            <Text style={styles.rolePillText}>🍽️ หน้าลูกค้า</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.rolePill, { backgroundColor: '#FACC15' }]}
-            onPress={() => handleRoleSwitch('merchant')}
-          >
-            <Text style={[styles.rolePillText, { color: '#000000', fontWeight: '900' }]}>
-              🏪 หน้าร้านค้า
-            </Text>
           </TouchableOpacity>
         </View>
       </View>
