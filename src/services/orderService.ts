@@ -219,37 +219,84 @@ export async function getOrderDetail(orderId: number) {
   const orders = await DemoStore.getOrders();
   const found = orders.find((o) => o.id === Number(orderId));
   if (found) {
+    let hasReview = false;
+    try {
+      const reviews = await DemoStore.getReviews(found.merchant_id);
+      hasReview = reviews.some((r) => r.order_id === found.id);
+    } catch {}
+
+    const orderSubtotal = Number(found.subtotal) || found.items.reduce((s, it) => s + (it.price * it.quantity), 0);
+    const orderDeliveryFee = Number(found.delivery_fee) || 15;
+    const orderPlatformFee = Number(found.platform_fee) || 2;
+    const orderTotalAmount = Number(found.total_amount) || (orderSubtotal + orderDeliveryFee + orderPlatformFee);
+    const orderPlacedAt = found.placed_at || new Date().toISOString();
+    const orderDropAddress = found.delivery_address || 'คอนโด ลิฟวิง อารีย์ ซอย 1, สามเสนใน, พญาไท, กรุงเทพฯ';
+
     return {
+      // Top-level normalized fields (matches Supabase fn_order_detail return shape)
+      id: found.id,
+      order_no: found.order_no || `DMR-${found.id}`,
+      status: found.status,
+      customer_id: found.customer_id,
+      merchant_id: found.merchant_id,
+      rider_id: found.rider_id,
+      subtotal: orderSubtotal,
+      delivery_fee: orderDeliveryFee,
+      platform_fee: orderPlatformFee,
+      total_amount: orderTotalAmount,
+      payment_method: found.payment_method || 'promptpay',
+      payment_status: found.payment_status || 'unpaid',
+      slip_url: found.slip_url,
+      shop_name: found.shop_name || 'ร้านอาหาร Dumri',
+      shop_address: found.shop_address || 'ซอยอารีย์ 2 พญาไท กรุงเทพฯ',
+      pickup_address: found.shop_address || 'ซอยอารีย์ 2 พญาไท กรุงเทพฯ',
+      drop_address: orderDropAddress,
+      delivery_address: orderDropAddress,
+      drop_detail: found.delivery_detail,
+      contact_phone: found.customer_phone || '089-123-4567',
+      distance_km: Number(found.distance_km) || 1.8,
+      placed_at: orderPlacedAt,
+      created_at: orderPlacedAt,
+      merchant_name: found.shop_name || 'ร้านอาหาร Dumri',
+      merchant_phone: '089-876-5432',
+      rider_name: found.rider_id ? 'กิตติพงษ์ ว่องไว' : null,
+      rider_phone: found.rider_id ? '085-555-5555' : null,
+      rider_plate: found.rider_id ? '1กข-9999 กทม.' : null,
+      has_review: hasReview,
+      items: found.items.map((item, idx) => ({
+        id: idx + 1,
+        item_name: item.name,
+        quantity: item.quantity,
+        price: item.price,
+        line_total: item.price * item.quantity,
+        note: item.note,
+        options: (item.options || []).map((opt) => (typeof opt === 'string' ? opt : (opt as any).name || opt)),
+      })),
+      // Also provide nested .order for any legacy access
       order: {
         id: found.id,
-        order_no: found.order_no,
+        order_no: found.order_no || `DMR-${found.id}`,
         status: found.status,
-        subtotal: found.subtotal,
-        delivery_fee: found.delivery_fee,
-        platform_fee: found.platform_fee,
-        total_amount: found.total_amount,
-        payment_method: found.payment_method,
-        payment_status: found.payment_status,
+        subtotal: orderSubtotal,
+        delivery_fee: orderDeliveryFee,
+        platform_fee: orderPlatformFee,
+        total_amount: orderTotalAmount,
+        payment_method: found.payment_method || 'promptpay',
+        payment_status: found.payment_status || 'unpaid',
         slip_url: found.slip_url,
         pickup_address: found.shop_address,
-        drop_address: found.delivery_address,
+        drop_address: orderDropAddress,
+        delivery_address: orderDropAddress,
         drop_detail: found.delivery_detail,
-        distance_km: found.distance_km,
-        placed_at: found.placed_at,
+        distance_km: Number(found.distance_km) || 1.8,
+        placed_at: orderPlacedAt,
+        created_at: orderPlacedAt,
         merchant_name: found.shop_name,
         merchant_phone: '089-876-5432',
         rider_name: found.rider_id ? 'กิตติพงษ์ ว่องไว' : null,
         rider_phone: found.rider_id ? '085-555-5555' : null,
         rider_plate: found.rider_id ? '1กข-9999 กทม.' : null,
       },
-      items: found.items.map((item, idx) => ({
-        id: idx + 1,
-        item_name: item.name,
-        quantity: item.quantity,
-        line_total: item.price * item.quantity,
-        note: item.note,
-        options: (item.options || []).map((opt) => ({ option_name: opt, extra_price: 0 })),
-      })),
       timeline: [
         { status: 'placed', title: 'สั่งซื้อสำเร็จ', time: '10:00' },
         { status: 'merchant_accepted', title: 'ร้านค้ารับออเดอร์', time: '10:02' },
