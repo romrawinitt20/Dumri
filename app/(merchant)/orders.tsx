@@ -22,7 +22,7 @@ import type { OrderStatus, AppRole } from '../../src/types/database.types';
 
 export default function MerchantOrdersScreen() {
   const router = useRouter();
-  const { profile, signOut, loginAsDemo } = useAuth();
+  const { profile, signOut } = useAuth();
   const [orders, setOrders] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -138,21 +138,6 @@ export default function MerchantOrdersScreen() {
     }
   };
 
-  const handleRoleSwitch = async (role: AppRole) => {
-    await loginAsDemo(role);
-    switch (role) {
-      case 'customer':
-        router.replace('/(customer)');
-        break;
-      case 'rider':
-        router.replace('/(rider)');
-        break;
-      case 'merchant':
-        router.replace('/(merchant)');
-        break;
-    }
-  };
-
   const handleUpdateStatus = async (
     orderId: number,
     newStatus: OrderStatus,
@@ -250,52 +235,6 @@ export default function MerchantOrdersScreen() {
           </TouchableOpacity>
           <TouchableOpacity style={styles.refreshBtn} onPress={signOut}>
             <Text style={{ fontSize: 18 }}>🚪</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
-
-      {/* Role Testing Quick Bar */}
-      <View style={styles.testRoleBar}>
-        <Text style={styles.testRoleLabel}>⚡ สลับบทบาททดสอบโฟลว์:</Text>
-        <View style={styles.testRoleButtons}>
-          <TouchableOpacity
-            style={styles.rolePill}
-            onPress={() => handleRoleSwitch('customer')}
-          >
-            <Text style={styles.rolePillText}>🍽️ หน้าลูกค้า</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.rolePill, { backgroundColor: '#FACC15' }]}
-            onPress={() => handleRoleSwitch('rider')}
-          >
-            <Text style={[styles.rolePillText, { color: '#000000', fontWeight: '900' }]}>
-              🛵 หน้าไรเดอร์ (รับงาน)
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.rolePill, { backgroundColor: '#27272A' }]}
-            onPress={async () => {
-              await DemoStore.clearAllData();
-              loadOrders();
-              Alert.alert('สำเร็จ', 'ล้างข้อมูลเป็น 0 เรียบร้อยแล้ว');
-            }}
-          >
-            <Text style={styles.rolePillText}>🗑️ ล้างเป็น 0</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.rolePill, { backgroundColor: '#FACC15' }]}
-            onPress={async () => {
-              await DemoStore.runFullSimulation();
-              loadOrders();
-              Alert.alert('สำเร็จ', 'จำลองโฟลว์ครบวงจรเรียบร้อยแล้ว: ลูกค้าสั่ง -> ร้านรับ -> ไรเดอร์ส่ง -> ลูกค้ารีวิว');
-            }}
-          >
-            <Text style={[styles.rolePillText, { color: '#000000', fontWeight: '900' }]}>
-              🚀 จำลองโฟลว์สด
-            </Text>
           </TouchableOpacity>
         </View>
       </View>

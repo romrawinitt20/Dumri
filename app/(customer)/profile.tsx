@@ -16,28 +16,8 @@ import type { AppRole } from '../../src/types/database.types';
 
 export default function CustomerProfileScreen() {
   const router = useRouter();
-  const { profile, signOut, loginAsDemo } = useAuth();
+  const { profile, signOut } = useAuth();
   const [activeModal, setActiveModal] = useState<string | null>(null);
-
-  const handleSwitchRole = async (role: AppRole) => {
-    setActiveModal(null);
-    await loginAsDemo(role);
-    switch (role) {
-      case 'merchant':
-        router.replace('/(merchant)');
-        break;
-      case 'rider':
-        router.replace('/(rider)');
-        break;
-      case 'admin':
-        router.replace('/(admin)');
-        break;
-      case 'customer':
-      default:
-        router.replace('/(customer)');
-        break;
-    }
-  };
 
   return (
     <SafeAreaView style={styles.safeContainer}>
@@ -73,40 +53,6 @@ export default function CustomerProfileScreen() {
                 ? '🛵 ไรเดอร์ (Rider)'
                 : '👑 ผู้ดูแลระบบ (Admin)'}
             </Text>
-          </View>
-        </View>
-
-        {/* Quick Role Switcher Card */}
-        <View style={styles.switchRoleCard}>
-          <Text style={styles.switchRoleTitle}>⚡ สลับบทบาทเพื่อทดสอบระบบ</Text>
-          <Text style={styles.switchRoleSub}>
-            คลิกเลือกบทบาทเพื่อสลับหน้าการใช้งานได้ทันที
-          </Text>
-
-          <View style={styles.roleGrid}>
-            <TouchableOpacity
-              style={styles.roleBtn}
-              onPress={() => handleSwitchRole('merchant')}
-            >
-              <Text style={styles.roleBtnIcon}>🏪</Text>
-              <Text style={styles.roleBtnText}>ร้านค้า</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.roleBtn}
-              onPress={() => handleSwitchRole('rider')}
-            >
-              <Text style={styles.roleBtnIcon}>🛵</Text>
-              <Text style={styles.roleBtnText}>ไรเดอร์</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.roleBtn}
-              onPress={() => handleSwitchRole('admin')}
-            >
-              <Text style={styles.roleBtnIcon}>👑</Text>
-              <Text style={styles.roleBtnText}>แอดมิน</Text>
-            </TouchableOpacity>
           </View>
         </View>
 

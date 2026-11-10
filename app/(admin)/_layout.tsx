@@ -1,8 +1,44 @@
-import React from 'react';
-import { Tabs } from 'expo-router';
-import { Text, Platform } from 'react-native';
+import React, { useEffect } from 'react';
+import { Tabs, useRouter } from 'expo-router';
+import { Text, Platform, View, ActivityIndicator } from 'react-native';
+import { useAuth } from '../../src/context/AuthContext';
 
 export default function AdminTabsLayout() {
+  const { session, profile, loading } = useAuth();
+  const router = useRouter();
+
+  useEffect(() => {
+    if (loading) return;
+
+    if (!session || !profile) {
+      router.replace('/(auth)/login');
+      return;
+    }
+
+    if (profile.role !== 'admin') {
+      switch (profile.role) {
+        case 'merchant':
+          router.replace('/(merchant)');
+          break;
+        case 'rider':
+          router.replace('/(rider)');
+          break;
+        case 'customer':
+        default:
+          router.replace('/(customer)');
+          break;
+      }
+    }
+  }, [session, profile, loading, router]);
+
+  if (loading || !profile || profile.role !== 'admin') {
+    return (
+      <View style={{ flex: 1, backgroundColor: '#0B0B0B', justifyContent: 'center', alignItems: 'center' }}>
+        <ActivityIndicator size="large" color="#FACC15" />
+      </View>
+    );
+  }
+
   return (
     <Tabs
       screenOptions={{

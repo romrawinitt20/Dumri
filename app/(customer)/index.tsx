@@ -28,7 +28,7 @@ const CATEGORIES = [
 
 export default function CustomerHomeScreen() {
   const router = useRouter();
-  const { signOut, loginAsDemo } = useAuth();
+  const { signOut } = useAuth();
   const { itemCount } = useCart();
   const [activeCategory, setActiveCategory] = useState('ทั้งหมด');
   const [searchVisible, setSearchVisible] = useState(false);
@@ -68,31 +68,10 @@ export default function CustomerHomeScreen() {
 
   // Modals
   const [showLocationModal, setShowLocationModal] = useState(false);
-  const [showRoleModal, setShowRoleModal] = useState(false);
 
   const onRefresh = () => {
     setRefreshing(true);
     refreshLocation().finally(() => setRefreshing(false));
-  };
-
-  const handleSwitchRole = async (role: AppRole) => {
-    setShowRoleModal(false);
-    await loginAsDemo(role);
-    switch (role) {
-      case 'merchant':
-        router.replace('/(merchant)');
-        break;
-      case 'rider':
-        router.replace('/(rider)');
-        break;
-      case 'admin':
-        router.replace('/(admin)');
-        break;
-      case 'customer':
-      default:
-        router.replace('/(customer)');
-        break;
-    }
   };
 
   const filteredShops = liveShops.filter((shop) => {
@@ -185,14 +164,6 @@ export default function CustomerHomeScreen() {
               activeOpacity={0.8}
             >
               <Text style={styles.heroControlIcon}>🔍</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.heroControlBtn}
-              onPress={() => setShowRoleModal(true)}
-              activeOpacity={0.8}
-            >
-              <Text style={styles.heroControlIcon}>⚙️</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -407,58 +378,6 @@ export default function CustomerHomeScreen() {
             <TouchableOpacity
               style={styles.modalCloseBtn}
               onPress={() => setShowLocationModal(false)}
-            >
-              <Text style={styles.modalCloseText}>ปิดหน้าต่าง</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
-
-      {/* Role Switcher Modal */}
-      <Modal visible={showRoleModal} transparent animationType="slide">
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>⚡ สลับบทบาทเพื่อทดสอบระบบ</Text>
-            <Text style={styles.modalSub}>
-              เลือกบทบาทที่ต้องการ เพื่อตรวจสอบการเข้าถึงและหน้ารายงานของตนเอง
-            </Text>
-
-            <TouchableOpacity
-              style={styles.rolePickBtn}
-              onPress={() => handleSwitchRole('merchant')}
-            >
-              <Text style={{ fontSize: 24, marginRight: 12 }}>🏪</Text>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.rolePickTitle}>ร้านค้า (Merchant)</Text>
-                <Text style={styles.rolePickSub}>ดูออเดอร์, ปรุงอาหาร, สรุปยอดขาย GP 7%</Text>
-              </View>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.rolePickBtn}
-              onPress={() => handleSwitchRole('rider')}
-            >
-              <Text style={{ fontSize: 24, marginRight: 12 }}>🛵</Text>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.rolePickTitle}>ไรเดอร์ (Rider)</Text>
-                <Text style={styles.rolePickSub}>รับงาน, วิ่งส่ง, ค่ารอบ 100%, สรุปกระเป๋าเงิน</Text>
-              </View>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.rolePickBtn}
-              onPress={() => handleSwitchRole('admin')}
-            >
-              <Text style={{ fontSize: 24, marginRight: 12 }}>👑</Text>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.rolePickTitle}>ผู้ดูแลระบบ (Admin)</Text>
-                <Text style={styles.rolePickSub}>ตรวจสลิป, อนุมัติร้านค้า/ไรเดอร์, บัญชีแพลตฟอร์ม</Text>
-              </View>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.modalCloseBtn}
-              onPress={() => setShowRoleModal(false)}
             >
               <Text style={styles.modalCloseText}>ปิดหน้าต่าง</Text>
             </TouchableOpacity>
