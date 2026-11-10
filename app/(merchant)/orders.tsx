@@ -678,53 +678,54 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   orderIdText: {
-    fontSize: 15,
+    fontSize: 17,
     fontWeight: '900',
     color: '#FACC15',
   },
   timeText: {
-    fontSize: 11,
-    color: '#71717A',
+    fontSize: 13,
+    color: '#A1A1AA',
     marginTop: 2,
   },
   statusBadge: {
     backgroundColor: '#1C1917',
-    paddingVertical: 4,
-    paddingHorizontal: 8,
+    paddingVertical: 5,
+    paddingHorizontal: 10,
     borderRadius: 8,
     borderWidth: 1,
     borderColor: '#78350F',
   },
   statusBadgeText: {
     color: '#FBBF24',
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '800',
   },
   customerBox: {
     backgroundColor: '#18181B',
-    padding: 10,
+    padding: 12,
     borderRadius: 10,
     marginBottom: 12,
-    gap: 3,
+    gap: 4,
   },
   customerName: {
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '700',
     color: '#FFFFFF',
   },
   customerPhone: {
-    fontSize: 12,
+    fontSize: 14,
     color: '#A1A1AA',
   },
   customerAddress: {
-    fontSize: 12,
-    color: '#71717A',
+    fontSize: 14,
+    color: '#D4D4D8',
+    lineHeight: 18,
   },
   itemsBox: {
     marginBottom: 12,
   },
   itemsHeader: {
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '800',
     color: '#A1A1AA',
     marginBottom: 6,
@@ -736,21 +737,22 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
   },
   itemName: {
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '700',
     color: '#FFFFFF',
   },
   itemOptions: {
-    fontSize: 11,
+    fontSize: 13,
     color: '#FACC15',
+    fontWeight: '600',
   },
   itemNote: {
-    fontSize: 11,
+    fontSize: 13,
     color: '#FB923C',
     fontStyle: 'italic',
   },
   itemPrice: {
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '700',
     color: '#FFFFFF',
   },
@@ -759,21 +761,21 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     backgroundColor: '#19191D',
-    padding: 10,
+    padding: 12,
     borderRadius: 10,
     marginBottom: 12,
   },
   financialLabel: {
-    fontSize: 11,
+    fontSize: 13,
     color: '#A1A1AA',
   },
   netLabel: {
-    fontSize: 10,
+    fontSize: 12,
     color: '#9CA3AF',
     textTransform: 'uppercase',
   },
   netAmount: {
-    fontSize: 17,
+    fontSize: 19,
     fontWeight: '900',
     color: '#4ADE80',
   },
@@ -908,7 +910,7 @@ const styles = StyleSheet.create({
   },
   testRoleLabel: {
     color: '#A1A1AA',
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '700',
   },
   testRoleButtons: {
@@ -917,13 +919,13 @@ const styles = StyleSheet.create({
   },
   rolePill: {
     backgroundColor: '#27272A',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
     borderRadius: 8,
   },
   rolePillText: {
     color: '#E4E4E7',
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '700',
   },
   incomingCard: {
@@ -955,18 +957,19 @@ const styles = StyleSheet.create({
   },
   incomingOrderNo: {
     color: '#FFFFFF',
-    fontSize: 18,
+    fontSize: 20,
     fontWeight: '900',
     marginBottom: 4,
   },
   incomingCustomer: {
     color: '#E4E4E7',
-    fontSize: 13,
+    fontSize: 15,
     marginBottom: 2,
+    fontWeight: '700',
   },
   incomingAddress: {
-    color: '#71717A',
-    fontSize: 12,
+    color: '#D4D4D8',
+    fontSize: 14,
     marginBottom: 12,
   },
   incomingItemsList: {
@@ -977,14 +980,14 @@ const styles = StyleSheet.create({
   },
   incomingItemsHeader: {
     color: '#A1A1AA',
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '700',
     marginBottom: 4,
   },
   incomingItemText: {
     color: '#FFFFFF',
-    fontSize: 13,
-    lineHeight: 18,
+    fontSize: 14,
+    lineHeight: 20,
   },
   incomingPriceRow: {
     flexDirection: 'row',
@@ -994,11 +997,11 @@ const styles = StyleSheet.create({
   },
   incomingPriceLabel: {
     color: '#A1A1AA',
-    fontSize: 12,
+    fontSize: 14,
   },
   incomingPriceVal: {
     color: '#4ADE80',
-    fontSize: 20,
+    fontSize: 22,
     fontWeight: '900',
   },
   incomingActions: {

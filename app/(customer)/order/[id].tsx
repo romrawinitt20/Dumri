@@ -892,12 +892,12 @@ const styles = StyleSheet.create({
   },
   cancelLabel: {
     color: '#F87171',
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '700',
   },
   cancelVal: {
     color: '#FECACA',
-    fontSize: 12,
+    fontSize: 13,
     marginTop: 2,
   },
   paymentSection: {
@@ -916,16 +916,16 @@ const styles = StyleSheet.create({
   },
   paymentHeaderTitle: {
     color: '#FACC15',
-    fontSize: 15,
+    fontSize: 16,
     fontWeight: '800',
   },
   unpaidTag: {
     backgroundColor: '#78350F',
     color: '#FEF08A',
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '800',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
     borderRadius: 4,
   },
   qrPlaceholder: {
@@ -945,7 +945,7 @@ const styles = StyleSheet.create({
   },
   qrPromptPayText: {
     color: '#FFFFFF',
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '800',
     marginTop: 4,
   },
@@ -1101,18 +1101,18 @@ const styles = StyleSheet.create({
   },
   orderItemOptions: {
     color: '#A1A1AA',
-    fontSize: 12,
+    fontSize: 13,
     marginTop: 2,
   },
   orderItemNote: {
     color: '#EAB308',
-    fontSize: 11,
+    fontSize: 13,
     fontStyle: 'italic',
     marginTop: 2,
   },
   orderItemTotal: {
     color: '#FFFFFF',
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '800',
   },
   divider: {
@@ -1127,11 +1127,11 @@ const styles = StyleSheet.create({
   },
   priceLabel: {
     color: '#A1A1AA',
-    fontSize: 13,
+    fontSize: 14,
   },
   priceVal: {
     color: '#FFFFFF',
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: '600',
   },
   priceTotalRow: {
@@ -1142,12 +1142,12 @@ const styles = StyleSheet.create({
   },
   priceTotalLabel: {
     color: '#FFFFFF',
-    fontSize: 15,
+    fontSize: 16,
     fontWeight: '900',
   },
   priceTotalVal: {
     color: '#FACC15',
-    fontSize: 18,
+    fontSize: 19,
     fontWeight: '900',
   },
   paymentMethodRow: {
@@ -1160,14 +1160,15 @@ const styles = StyleSheet.create({
     borderTopColor: '#1A1A1E',
   },
   paymentMethodText: {
-    color: '#A1A1AA',
-    fontSize: 12,
+    color: '#D4D4D8',
+    fontSize: 13,
+    fontWeight: '600',
   },
   paymentStatusBadge: {
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '800',
     paddingHorizontal: 8,
-    paddingVertical: 2,
+    paddingVertical: 3,
     borderRadius: 6,
   },
   paidBadge: {
@@ -1274,31 +1275,31 @@ const styles = StyleSheet.create({
   },
   reviewBannerSub: {
     color: '#D4D4D8',
-    fontSize: 11,
-    lineHeight: 16,
+    fontSize: 13,
+    lineHeight: 18,
   },
   reviewBannerBtn: {
     backgroundColor: '#FACC15',
-    paddingVertical: 8,
-    paddingHorizontal: 14,
+    paddingVertical: 9,
+    paddingHorizontal: 16,
     borderRadius: 10,
   },
   reviewBannerBtnText: {
     color: '#000000',
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '900',
   },
   reviewedBadge: {
     backgroundColor: '#0F3019',
     paddingVertical: 6,
-    paddingHorizontal: 10,
+    paddingHorizontal: 12,
     borderRadius: 8,
     borderWidth: 1,
     borderColor: '#22C55E',
   },
   reviewedBadgeText: {
     color: '#4ADE80',
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '800',
   },
   simulateReviewBar: {
@@ -1317,7 +1318,7 @@ const styles = StyleSheet.create({
   },
   simulateReviewBtnText: {
     color: '#FACC15',
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '800',
   },
   simulateDeliveredBtn: {
@@ -1331,7 +1332,7 @@ const styles = StyleSheet.create({
   },
   simulateDeliveredBtnText: {
     color: '#4ADE80',
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '800',
   },
   reviewChipsRow: {
@@ -1344,18 +1345,18 @@ const styles = StyleSheet.create({
     backgroundColor: '#1E1E22',
     borderWidth: 1,
     borderColor: '#3F3F46',
-    paddingVertical: 4,
-    paddingHorizontal: 8,
+    paddingVertical: 6,
+    paddingHorizontal: 10,
     borderRadius: 6,
   },
   reviewChipPillText: {
     color: '#D4D4D8',
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '600',
   },
   reviewSectionLabel: {
     color: '#FFFFFF',
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '700',
     marginBottom: 6,
   },

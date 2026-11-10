@@ -661,13 +661,13 @@ const styles = StyleSheet.create({
   },
   merchantLabel: {
     color: '#71717A',
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '700',
     textTransform: 'uppercase',
   },
   merchantName: {
     color: '#FFFFFF',
-    fontSize: 16,
+    fontSize: 17,
     fontWeight: '800',
   },
   sectionCard: {
@@ -686,13 +686,13 @@ const styles = StyleSheet.create({
   },
   sectionTitle: {
     color: '#FFFFFF',
-    fontSize: 15,
+    fontSize: 17,
     fontWeight: '800',
     marginBottom: 10,
   },
   changeAddressText: {
     color: '#FACC15',
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: '700',
   },
   addressBox: {
@@ -708,26 +708,26 @@ const styles = StyleSheet.create({
   addressBadge: {
     backgroundColor: '#FACC15',
     color: '#000000',
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '800',
     paddingHorizontal: 8,
-    paddingVertical: 2,
+    paddingVertical: 3,
     borderRadius: 6,
     marginRight: 8,
   },
   addressContact: {
-    color: '#A1A1AA',
-    fontSize: 12,
+    color: '#D4D4D8',
+    fontSize: 14,
   },
   addressText: {
     color: '#F4F4F5',
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '600',
-    lineHeight: 20,
+    lineHeight: 22,
   },
   addressDetail: {
-    color: '#71717A',
-    fontSize: 12,
+    color: '#A1A1AA',
+    fontSize: 13,
     marginTop: 4,
   },
   addAddressPrompt: {
@@ -741,35 +741,35 @@ const styles = StyleSheet.create({
   },
   addAddressPromptText: {
     color: '#FACC15',
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: '700',
   },
   itemRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    paddingVertical: 8,
+    paddingVertical: 10,
     borderBottomWidth: 1,
     borderBottomColor: '#1F1F23',
   },
   itemName: {
     color: '#FFFFFF',
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '700',
   },
   itemOptions: {
     color: '#A1A1AA',
-    fontSize: 12,
+    fontSize: 13,
     marginTop: 2,
   },
   itemNoteText: {
     color: '#EAB308',
-    fontSize: 11,
+    fontSize: 13,
     fontStyle: 'italic',
     marginTop: 2,
   },
   itemPriceText: {
     color: '#FFFFFF',
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '800',
   },
   noteInput: {
@@ -777,7 +777,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     padding: 12,
     color: '#FFFFFF',
-    fontSize: 13,
+    fontSize: 14,
     borderWidth: 1,
     borderColor: '#27272A',
   },
@@ -799,9 +799,9 @@ const styles = StyleSheet.create({
     opacity: 0.5,
   },
   radioCircle: {
-    width: 20,
-    height: 20,
-    borderRadius: 10,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
     borderWidth: 2,
     borderColor: '#71717A',
     alignItems: 'center',
@@ -820,27 +820,27 @@ const styles = StyleSheet.create({
   },
   paymentTitle: {
     color: '#FFFFFF',
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '700',
   },
   recommendBadge: {
     backgroundColor: '#854D0E',
     color: '#FEF08A',
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '800',
-    paddingHorizontal: 6,
-    paddingVertical: 1,
-    borderRadius: 4,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 5,
     marginLeft: 6,
   },
   paymentSub: {
     color: '#A1A1AA',
-    fontSize: 11,
+    fontSize: 13,
     marginTop: 2,
   },
   cashWarningText: {
     color: '#EF4444',
-    fontSize: 11,
+    fontSize: 13,
     marginTop: 2,
     fontWeight: '700',
   },
@@ -860,11 +860,11 @@ const styles = StyleSheet.create({
   },
   calcLabel: {
     color: '#A1A1AA',
-    fontSize: 13,
+    fontSize: 14,
   },
   calcVal: {
     color: '#FFFFFF',
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '700',
   },
   labelWithBadge: {
@@ -874,10 +874,10 @@ const styles = StyleSheet.create({
   tierBadge: {
     backgroundColor: '#27272A',
     color: '#E4E4E7',
-    fontSize: 10,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 4,
+    fontSize: 12,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: 5,
     marginLeft: 6,
   },
   divider: {
@@ -892,12 +892,12 @@ const styles = StyleSheet.create({
   },
   totalLabel: {
     color: '#FFFFFF',
-    fontSize: 15,
+    fontSize: 17,
     fontWeight: '900',
   },
   totalVal: {
     color: '#FACC15',
-    fontSize: 19,
+    fontSize: 22,
     fontWeight: '900',
   },
   bottomBar: {
@@ -915,19 +915,19 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
   },
   bottomTotalLabel: {
-    color: '#71717A',
-    fontSize: 11,
+    color: '#A1A1AA',
+    fontSize: 13,
     fontWeight: '700',
   },
   bottomTotalAmount: {
     color: '#FACC15',
-    fontSize: 18,
+    fontSize: 20,
     fontWeight: '900',
   },
   submitButton: {
     backgroundColor: '#FACC15',
     paddingVertical: 12,
-    paddingHorizontal: 20,
+    paddingHorizontal: 22,
     borderRadius: 12,
   },
   submitButtonDisabled: {
@@ -935,7 +935,7 @@ const styles = StyleSheet.create({
   },
   submitButtonText: {
     color: '#000000',
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '900',
   },
   // Modal
@@ -971,7 +971,7 @@ const styles = StyleSheet.create({
   },
   fieldLabel: {
     color: '#D4D4D8',
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '700',
     marginTop: 10,
     marginBottom: 6,
@@ -982,8 +982,8 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   labelChoice: {
-    paddingVertical: 6,
-    paddingHorizontal: 12,
+    paddingVertical: 7,
+    paddingHorizontal: 14,
     borderRadius: 8,
     backgroundColor: '#1F1F23',
     borderWidth: 1,
@@ -995,15 +995,15 @@ const styles = StyleSheet.create({
   },
   labelChoiceText: {
     color: '#A1A1AA',
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '700',
   },
   labelChoiceTextActive: {
     color: '#000000',
   },
   gpsButton: {
-    paddingVertical: 8,
-    paddingHorizontal: 12,
+    paddingVertical: 9,
+    paddingHorizontal: 14,
     borderRadius: 8,
     backgroundColor: '#1E293B',
     borderWidth: 1,
@@ -1013,15 +1013,15 @@ const styles = StyleSheet.create({
   },
   gpsButtonText: {
     color: '#38BDF8',
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '700',
   },
   modalInput: {
     backgroundColor: '#1F1F23',
     borderRadius: 10,
-    padding: 10,
+    padding: 11,
     color: '#FFFFFF',
-    fontSize: 13,
+    fontSize: 14,
     borderWidth: 1,
     borderColor: '#2E2E33',
   },
@@ -1040,7 +1040,7 @@ const styles = StyleSheet.create({
   },
   cancelBtnText: {
     color: '#FFFFFF',
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: '700',
   },
   saveBtn: {
@@ -1051,7 +1051,7 @@ const styles = StyleSheet.create({
   },
   saveBtnText: {
     color: '#000000',
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: '900',
   },
   addressPickItem: {
@@ -1070,17 +1070,17 @@ const styles = StyleSheet.create({
   },
   pickItemLabel: {
     color: '#FFFFFF',
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '800',
     marginBottom: 2,
   },
   pickItemText: {
     color: '#D4D4D8',
-    fontSize: 12,
+    fontSize: 14,
   },
   pickItemDetail: {
     color: '#71717A',
-    fontSize: 11,
+    fontSize: 13,
     marginTop: 2,
   },
   checkIcon: {
@@ -1100,7 +1100,7 @@ const styles = StyleSheet.create({
   },
   addNewAddrText: {
     color: '#FACC15',
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: '800',
   },
 });

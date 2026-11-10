@@ -1072,12 +1072,12 @@ const styles = StyleSheet.create({
   },
   headerTitle: {
     color: '#FFFFFF',
-    fontSize: 18,
+    fontSize: 19,
     fontWeight: '900',
   },
   headerSubtitle: {
     color: '#71717A',
-    fontSize: 11,
+    fontSize: 13,
     marginTop: 2,
   },
   headerActionsRow: {
@@ -1089,24 +1089,24 @@ const styles = StyleSheet.create({
     backgroundColor: '#1E1E22',
     borderWidth: 1,
     borderColor: '#3F3F46',
-    paddingVertical: 8,
-    paddingHorizontal: 12,
+    paddingVertical: 9,
+    paddingHorizontal: 14,
     borderRadius: 10,
   },
   optionGroupsBtnText: {
     color: '#FACC15',
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '800',
   },
   addMenuBtn: {
     backgroundColor: '#FACC15',
-    paddingVertical: 8,
-    paddingHorizontal: 14,
+    paddingVertical: 9,
+    paddingHorizontal: 16,
     borderRadius: 10,
   },
   addMenuBtnText: {
     color: '#000000',
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '900',
   },
   container: {
@@ -1124,7 +1124,7 @@ const styles = StyleSheet.create({
   },
   loadingText: {
     color: '#A1A1AA',
-    fontSize: 13,
+    fontSize: 14,
     marginTop: 10,
   },
   emptyContainer: {
@@ -1135,13 +1135,13 @@ const styles = StyleSheet.create({
   },
   emptyTitle: {
     color: '#FFFFFF',
-    fontSize: 16,
+    fontSize: 17,
     fontWeight: '800',
     marginBottom: 6,
   },
   emptySubtitle: {
     color: '#71717A',
-    fontSize: 12,
+    fontSize: 13,
     textAlign: 'center',
   },
   menuCard: {
@@ -1158,14 +1158,14 @@ const styles = StyleSheet.create({
     marginRight: 12,
   },
   itemImage: {
-    width: 74,
-    height: 74,
+    width: 76,
+    height: 76,
     borderRadius: 10,
     backgroundColor: '#1E1E22',
   },
   itemImagePlaceholder: {
-    width: 74,
-    height: 74,
+    width: 76,
+    height: 76,
     borderRadius: 10,
     backgroundColor: '#1E1E22',
     justifyContent: 'center',
@@ -1179,19 +1179,19 @@ const styles = StyleSheet.create({
   },
   itemName: {
     color: '#FFFFFF',
-    fontSize: 15,
+    fontSize: 16,
     fontWeight: '800',
-    marginBottom: 2,
+    marginBottom: 3,
   },
   itemDesc: {
     color: '#8E8E93',
-    fontSize: 12,
-    lineHeight: 16,
+    fontSize: 13,
+    lineHeight: 18,
     marginBottom: 4,
   },
   itemPrice: {
     color: '#FACC15',
-    fontSize: 14,
+    fontSize: 16,
     fontWeight: '800',
     marginBottom: 4,
   },
@@ -1200,37 +1200,37 @@ const styles = StyleSheet.create({
   },
   optionsPreviewTitle: {
     color: '#71717A',
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '700',
     marginBottom: 4,
   },
   optionsChipsRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 4,
+    gap: 5,
   },
   optionChip: {
     backgroundColor: '#1C1C20',
-    paddingVertical: 2,
-    paddingHorizontal: 6,
+    paddingVertical: 3,
+    paddingHorizontal: 8,
     borderRadius: 6,
     borderWidth: 1,
     borderColor: '#2E2E36',
   },
   optionChipText: {
     color: '#D4D4D8',
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '600',
   },
   optionChipMore: {
     backgroundColor: '#27272A',
-    paddingVertical: 2,
-    paddingHorizontal: 6,
+    paddingVertical: 3,
+    paddingHorizontal: 8,
     borderRadius: 6,
   },
   optionChipMoreText: {
     color: '#A1A1AA',
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '700',
   },
   actionCol: {
@@ -1242,21 +1242,21 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   availText: {
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '700',
     marginBottom: 4,
   },
   editBtn: {
     backgroundColor: '#1E1E22',
-    paddingVertical: 5,
-    paddingHorizontal: 10,
+    paddingVertical: 6,
+    paddingHorizontal: 12,
     borderRadius: 8,
     borderWidth: 1,
     borderColor: '#3F3F46',
   },
   editBtnText: {
     color: '#FACC15',
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '800',
   },
 
@@ -1288,12 +1288,12 @@ const styles = StyleSheet.create({
   },
   modalTitle: {
     color: '#FFFFFF',
-    fontSize: 17,
+    fontSize: 18,
     fontWeight: '900',
   },
   modalSubtitle: {
     color: '#71717A',
-    fontSize: 11,
+    fontSize: 13,
     marginTop: 2,
   },
   closeIconBtn: {
@@ -1301,7 +1301,7 @@ const styles = StyleSheet.create({
   },
   closeIconText: {
     color: '#71717A',
-    fontSize: 16,
+    fontSize: 18,
     fontWeight: '800',
   },
   modalScroll: {
@@ -1313,7 +1313,7 @@ const styles = StyleSheet.create({
   },
   fieldLabel: {
     color: '#D4D4D8',
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '700',
     marginTop: 12,
     marginBottom: 6,
@@ -1323,7 +1323,7 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     padding: 12,
     color: '#FFFFFF',
-    fontSize: 13,
+    fontSize: 14,
     borderWidth: 1,
     borderColor: '#27272A',
   },
@@ -1369,7 +1369,7 @@ const styles = StyleSheet.create({
   },
   imageOverlayBtnText: {
     color: '#FFFFFF',
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '700',
   },
   imageUploadPlaceholder: {
@@ -1385,26 +1385,26 @@ const styles = StyleSheet.create({
   },
   uploadPlaceholderText: {
     color: '#FACC15',
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: '800',
     marginBottom: 2,
   },
   uploadPlaceholderSub: {
     color: '#71717A',
-    fontSize: 11,
+    fontSize: 13,
   },
   presetImagesRow: {
     marginTop: 10,
   },
   presetLabel: {
     color: '#71717A',
-    fontSize: 11,
+    fontSize: 13,
     marginBottom: 6,
   },
   presetImageBtn: {
     backgroundColor: '#1A1A1E',
-    paddingVertical: 5,
-    paddingHorizontal: 10,
+    paddingVertical: 6,
+    paddingHorizontal: 12,
     borderRadius: 8,
     marginRight: 6,
     borderWidth: 1,
@@ -1416,7 +1416,7 @@ const styles = StyleSheet.create({
   },
   presetImageText: {
     color: '#A1A1AA',
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '600',
   },
   presetImageTextActive: {
@@ -1434,25 +1434,25 @@ const styles = StyleSheet.create({
   },
   optionsSectionTitle: {
     color: '#FFFFFF',
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '800',
   },
   optionsSectionSub: {
     color: '#71717A',
-    fontSize: 11,
+    fontSize: 13,
     marginTop: 2,
   },
   quickCreateGroupBtn: {
     backgroundColor: '#1E1E22',
     borderWidth: 1,
     borderColor: '#3F3F46',
-    paddingVertical: 5,
-    paddingHorizontal: 10,
+    paddingVertical: 6,
+    paddingHorizontal: 12,
     borderRadius: 8,
   },
   quickCreateGroupBtnText: {
     color: '#FACC15',
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '800',
   },
   groupSelectorList: {
@@ -1476,8 +1476,8 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   checkboxBox: {
-    width: 20,
-    height: 20,
+    width: 22,
+    height: 22,
     borderRadius: 6,
     borderWidth: 2,
     borderColor: '#52525B',
@@ -1491,13 +1491,13 @@ const styles = StyleSheet.create({
   },
   checkboxCheck: {
     color: '#000000',
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: '900',
-    lineHeight: 14,
+    lineHeight: 15,
   },
   groupSelectorName: {
     color: '#D4D4D8',
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: '800',
   },
   groupSelectorNameSelected: {
@@ -1505,25 +1505,25 @@ const styles = StyleSheet.create({
   },
   groupSelectorSub: {
     color: '#71717A',
-    fontSize: 11,
-    marginTop: 1,
+    fontSize: 13,
+    marginTop: 2,
   },
   groupSelectorChips: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 4,
+    gap: 5,
     marginTop: 8,
-    paddingLeft: 30,
+    paddingLeft: 32,
   },
   groupSelectorChipPill: {
     backgroundColor: '#27272A',
-    paddingVertical: 2,
-    paddingHorizontal: 6,
+    paddingVertical: 3,
+    paddingHorizontal: 8,
     borderRadius: 6,
   },
   groupSelectorChipText: {
     color: '#A1A1AA',
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '600',
   },
 
@@ -1531,13 +1531,13 @@ const styles = StyleSheet.create({
   createGroupTopBtn: {
     backgroundColor: '#FACC15',
     borderRadius: 10,
-    paddingVertical: 10,
+    paddingVertical: 12,
     alignItems: 'center',
     marginBottom: 14,
   },
   createGroupTopBtnText: {
     color: '#000000',
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '900',
   },
   emptyGroupsBox: {
@@ -1550,15 +1550,15 @@ const styles = StyleSheet.create({
   },
   emptyGroupsTitle: {
     color: '#FFFFFF',
-    fontSize: 15,
+    fontSize: 16,
     fontWeight: '800',
     marginBottom: 4,
   },
   emptyGroupsDesc: {
     color: '#71717A',
-    fontSize: 12,
+    fontSize: 13,
     textAlign: 'center',
-    lineHeight: 16,
+    lineHeight: 18,
   },
   groupCard: {
     backgroundColor: '#18181B',
@@ -1575,13 +1575,13 @@ const styles = StyleSheet.create({
   },
   groupCardTitle: {
     color: '#FFFFFF',
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '800',
     marginBottom: 2,
   },
   groupCardSubtitle: {
     color: '#A1A1AA',
-    fontSize: 11,
+    fontSize: 13,
   },
   groupCardActions: {
     flexDirection: 'row',
@@ -1589,24 +1589,24 @@ const styles = StyleSheet.create({
   },
   groupEditBtn: {
     backgroundColor: '#27272A',
-    paddingVertical: 4,
-    paddingHorizontal: 8,
+    paddingVertical: 5,
+    paddingHorizontal: 10,
     borderRadius: 6,
   },
   groupEditBtnText: {
     color: '#FACC15',
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '700',
   },
   groupDeleteBtn: {
     backgroundColor: '#27272A',
-    paddingVertical: 4,
-    paddingHorizontal: 8,
+    paddingVertical: 5,
+    paddingHorizontal: 10,
     borderRadius: 6,
   },
   groupDeleteBtnText: {
     color: '#EF4444',
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '700',
   },
   groupOptionsPreviewList: {
@@ -1620,20 +1620,20 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    paddingVertical: 3,
-    paddingHorizontal: 8,
+    paddingVertical: 4,
+    paddingHorizontal: 9,
     borderRadius: 6,
     borderWidth: 1,
     borderColor: '#2E2E36',
   },
   groupOptionPillText: {
     color: '#D4D4D8',
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '600',
   },
   groupOptionPillPrice: {
     color: '#FACC15',
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '700',
   },
 
@@ -1642,14 +1642,14 @@ const styles = StyleSheet.create({
     backgroundColor: '#1E1E22',
     borderWidth: 1,
     borderColor: '#3F3F46',
-    paddingVertical: 6,
-    paddingHorizontal: 12,
+    paddingVertical: 7,
+    paddingHorizontal: 13,
     borderRadius: 8,
     marginRight: 6,
   },
   templatePillText: {
     color: '#FACC15',
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '700',
   },
   ruleSwitchRow: {
@@ -1665,12 +1665,12 @@ const styles = StyleSheet.create({
   },
   ruleSwitchTitle: {
     color: '#FFFFFF',
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '800',
   },
   ruleSwitchSub: {
     color: '#71717A',
-    fontSize: 10,
+    fontSize: 12,
     marginTop: 2,
     marginRight: 8,
   },
@@ -1678,13 +1678,13 @@ const styles = StyleSheet.create({
     backgroundColor: '#1E1E22',
     borderWidth: 1,
     borderColor: '#3F3F46',
-    paddingVertical: 4,
-    paddingHorizontal: 10,
+    paddingVertical: 5,
+    paddingHorizontal: 11,
     borderRadius: 8,
   },
   addOptionSmallBtnText: {
     color: '#FACC15',
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '800',
   },
   optionsListContainer: {
@@ -1699,9 +1699,9 @@ const styles = StyleSheet.create({
   },
   optionNameInput: {
     flex: 2,
-    paddingVertical: 8,
-    paddingHorizontal: 10,
-    fontSize: 12,
+    paddingVertical: 9,
+    paddingHorizontal: 11,
+    fontSize: 14,
   },
   optionPriceWrapper: {
     flex: 1,
@@ -1715,7 +1715,7 @@ const styles = StyleSheet.create({
   },
   optionPricePrefix: {
     color: '#FACC15',
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '800',
     marginRight: 2,
   },
@@ -1723,13 +1723,13 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: 'transparent',
     borderWidth: 0,
-    paddingVertical: 8,
+    paddingVertical: 9,
     paddingHorizontal: 2,
-    fontSize: 12,
+    fontSize: 14,
   },
   optionDeleteBtn: {
-    width: 32,
-    height: 32,
+    width: 34,
+    height: 34,
     borderRadius: 8,
     backgroundColor: '#27272A',
     justifyContent: 'center',
@@ -1737,7 +1737,7 @@ const styles = StyleSheet.create({
   },
   optionDeleteBtnText: {
     color: '#EF4444',
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '900',
   },
 
@@ -1768,7 +1768,7 @@ const styles = StyleSheet.create({
   },
   deleteBtnText: {
     color: '#EF4444',
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '800',
   },
   cancelBtn: {
@@ -1779,12 +1779,12 @@ const styles = StyleSheet.create({
   },
   cancelBtnText: {
     color: '#FFFFFF',
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: '700',
   },
   saveBtn: {
-    paddingVertical: 10,
-    paddingHorizontal: 18,
+    paddingVertical: 11,
+    paddingHorizontal: 20,
     borderRadius: 10,
     backgroundColor: '#FACC15',
     minWidth: 110,
@@ -1792,7 +1792,7 @@ const styles = StyleSheet.create({
   },
   saveBtnText: {
     color: '#000000',
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: '900',
   },
   closeFullBtn: {
@@ -1804,7 +1804,7 @@ const styles = StyleSheet.create({
   },
   closeFullBtnText: {
     color: '#FFFFFF',
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: '800',
   },
   emptyOptionsBox: {
@@ -1817,8 +1817,8 @@ const styles = StyleSheet.create({
   },
   emptyOptionsText: {
     color: '#71717A',
-    fontSize: 11,
-    lineHeight: 16,
+    fontSize: 13,
+    lineHeight: 18,
     textAlign: 'center',
   },
 });

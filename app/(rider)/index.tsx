@@ -719,7 +719,7 @@ const styles = StyleSheet.create({
   },
   portalText: {
     color: '#FACC15',
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '800',
   },
   refreshBtn: {
@@ -784,13 +784,13 @@ const styles = StyleSheet.create({
     marginRight: 10,
   },
   guaranteeTitle: {
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '800',
     color: '#FACC15',
     marginBottom: 2,
   },
   guaranteeSub: {
-    fontSize: 11,
+    fontSize: 13,
     color: '#D4D4D8',
   },
   sectionHeader: {
@@ -800,12 +800,12 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   sectionTitle: {
-    fontSize: 15,
+    fontSize: 17,
     fontWeight: '800',
     color: '#FFFFFF',
   },
   refreshLink: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '700',
     color: '#FACC15',
   },
@@ -820,13 +820,13 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   offlineTitle: {
-    fontSize: 16,
+    fontSize: 17,
     fontWeight: '800',
     color: '#FFFFFF',
     marginBottom: 6,
   },
   offlineSub: {
-    fontSize: 13,
+    fontSize: 14,
     color: '#71717A',
     textAlign: 'center',
   },
@@ -836,7 +836,7 @@ const styles = StyleSheet.create({
   },
   loadingText: {
     color: '#A1A1AA',
-    fontSize: 13,
+    fontSize: 14,
     marginTop: 10,
   },
   emptyContainer: {
@@ -848,13 +848,13 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   emptyTitle: {
-    fontSize: 16,
+    fontSize: 17,
     fontWeight: '800',
     color: '#FFFFFF',
     marginBottom: 6,
   },
   emptySubtitle: {
-    fontSize: 13,
+    fontSize: 14,
     color: '#71717A',
     textAlign: 'center',
   },
@@ -873,31 +873,31 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   jobNo: {
-    fontSize: 14,
+    fontSize: 16,
     fontWeight: '800',
     color: '#FFFFFF',
   },
   jobItemsCount: {
-    fontSize: 11,
+    fontSize: 13,
     color: '#A1A1AA',
     marginTop: 2,
   },
   payoutBadge: {
     backgroundColor: '#0F3019',
-    paddingVertical: 4,
-    paddingHorizontal: 8,
+    paddingVertical: 5,
+    paddingHorizontal: 10,
     borderRadius: 8,
     borderWidth: 1,
     borderColor: '#22C55E',
     alignItems: 'flex-end',
   },
   payoutLabel: {
-    fontSize: 9,
+    fontSize: 12,
     fontWeight: '700',
     color: '#86EFAC',
   },
   payoutAmount: {
-    fontSize: 18,
+    fontSize: 20,
     fontWeight: '900',
     color: '#4ADE80',
   },
@@ -924,22 +924,22 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   routePointTitle: {
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '800',
     color: '#71717A',
     textTransform: 'uppercase',
   },
   routeShopName: {
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '800',
     color: '#FFFFFF',
   },
   routeShopAddress: {
-    fontSize: 11,
+    fontSize: 13,
     color: '#A1A1AA',
   },
   routeDropAddress: {
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '700',
     color: '#FFFFFF',
   },
@@ -956,8 +956,9 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   metaText: {
-    fontSize: 11,
-    color: '#A1A1AA',
+    fontSize: 13,
+    color: '#D4D4D8',
+    fontWeight: '600',
   },
   acceptBtn: {
     height: 48,
@@ -971,7 +972,7 @@ const styles = StyleSheet.create({
   },
   acceptBtnText: {
     color: '#000000',
-    fontSize: 15,
+    fontSize: 16,
     fontWeight: '900',
   },
   testRoleBar: {
@@ -1065,17 +1066,17 @@ const styles = StyleSheet.create({
   },
   incomingMetricLabel: {
     color: '#A1A1AA',
-    fontSize: 11,
+    fontSize: 13,
     marginBottom: 2,
   },
   incomingMetricVal: {
     color: '#FFFFFF',
-    fontSize: 14,
+    fontSize: 16,
     fontWeight: '800',
   },
   incomingPayoutVal: {
     color: '#4ADE80',
-    fontSize: 22,
+    fontSize: 24,
     fontWeight: '900',
   },
   incomingJobActions: {
@@ -1092,7 +1093,7 @@ const styles = StyleSheet.create({
   },
   jobDismissText: {
     color: '#A1A1AA',
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: '700',
   },
   jobAcceptBtn: {
@@ -1105,7 +1106,7 @@ const styles = StyleSheet.create({
   },
   jobAcceptText: {
     color: '#000000',
-    fontSize: 14,
+    fontSize: 16,
     fontWeight: '900',
   },
   locationButton: {
@@ -1117,7 +1118,7 @@ const styles = StyleSheet.create({
     borderRadius: 18,
     borderWidth: 1,
     borderColor: '#2F2F35',
-    maxWidth: 155,
+    maxWidth: 165,
   },
   gpsPulseDot: {
     width: 6,
@@ -1127,7 +1128,7 @@ const styles = StyleSheet.create({
     marginRight: 6,
   },
   locationText: {
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '700',
     color: '#E4E4E7',
   },
@@ -1136,8 +1137,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginTop: 8,
     backgroundColor: '#18181B',
-    paddingVertical: 5,
-    paddingHorizontal: 8,
+    paddingVertical: 6,
+    paddingHorizontal: 10,
     borderRadius: 8,
     borderWidth: 1,
     borderColor: '#27272A',
@@ -1149,7 +1150,7 @@ const styles = StyleSheet.create({
     marginRight: 6,
   },
   locationStripText: {
-    fontSize: 11,
+    fontSize: 13,
     color: '#A1A1AA',
     flex: 1,
   },
@@ -1158,11 +1159,11 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   gpsAutoBadge: {
-    fontSize: 9,
+    fontSize: 12,
     fontWeight: '800',
     color: '#22C55E',
     backgroundColor: 'rgba(34, 197, 94, 0.15)',
-    paddingHorizontal: 5,
+    paddingHorizontal: 6,
     paddingVertical: 2,
     borderRadius: 4,
     marginLeft: 6,
@@ -1183,8 +1184,8 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   modalGpsIconBox: {
-    width: 38,
-    height: 38,
+    width: 42,
+    height: 42,
     borderRadius: 10,
     backgroundColor: '#1E1E22',
     borderWidth: 1,
@@ -1194,12 +1195,12 @@ const styles = StyleSheet.create({
     marginRight: 10,
   },
   modalTitle: {
-    fontSize: 16,
+    fontSize: 18,
     fontWeight: '800',
     color: '#FFFFFF',
   },
   modalSub: {
-    fontSize: 11,
+    fontSize: 13,
     color: '#9CA3AF',
     marginTop: 2,
   },
@@ -1245,12 +1246,12 @@ const styles = StyleSheet.create({
     backgroundColor: '#22C55E',
   },
   activeGpsLabel: {
-    fontSize: 10,
+    fontSize: 12,
     color: '#71717A',
     fontWeight: '600',
   },
   activeGpsStatus: {
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '800',
     color: '#4ADE80',
     marginTop: 1,
@@ -1258,8 +1259,8 @@ const styles = StyleSheet.create({
   activeGpsDetailBox: {
     backgroundColor: '#121214',
     borderRadius: 10,
-    padding: 10,
-    gap: 6,
+    padding: 12,
+    gap: 8,
     marginBottom: 12,
   },
   gpsDetailRow: {
@@ -1268,22 +1269,22 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   gpsDetailLabel: {
-    fontSize: 11,
+    fontSize: 13,
     color: '#A1A1AA',
   },
   gpsDetailValue: {
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '800',
     color: '#FFFFFF',
   },
   gpsDetailCoords: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '700',
     color: '#FACC15',
     fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
   },
   gpsDetailTime: {
-    fontSize: 11,
+    fontSize: 13,
     color: '#9CA3AF',
   },
   refreshGpsBtn: {
@@ -1291,16 +1292,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: '#FACC15',
-    paddingVertical: 10,
+    paddingVertical: 12,
     borderRadius: 10,
   },
   refreshGpsBtnText: {
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '900',
     color: '#050505',
   },
   presetsTitle: {
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '700',
     color: '#D4D4D8',
     marginBottom: 10,
@@ -1326,7 +1327,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   presetName: {
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '700',
     color: '#FFFFFF',
   },
@@ -1334,12 +1335,12 @@ const styles = StyleSheet.create({
     color: '#FACC15',
   },
   presetDesc: {
-    fontSize: 11,
+    fontSize: 13,
     color: '#71717A',
     marginTop: 2,
   },
   presetCheck: {
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '800',
     color: '#FACC15',
   },
@@ -1352,7 +1353,7 @@ const styles = StyleSheet.create({
   },
   modalDoneText: {
     color: '#FFFFFF',
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: '700',
   },
 });

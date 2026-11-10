@@ -467,22 +467,22 @@ const styles = StyleSheet.create({
     marginRight: 10,
   },
   shopName: {
-    fontSize: 15,
+    fontSize: 17,
     fontWeight: '800',
     color: '#FFFFFF',
     marginBottom: 2,
   },
   orderDate: {
-    fontSize: 11,
-    color: '#71717A',
+    fontSize: 13,
+    color: '#A1A1AA',
   },
   badge: {
-    paddingVertical: 4,
-    paddingHorizontal: 8,
+    paddingVertical: 5,
+    paddingHorizontal: 10,
     borderRadius: 6,
   },
   badgeText: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '800',
   },
   cardDivider: {
@@ -496,18 +496,19 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   methodText: {
-    fontSize: 12,
-    color: '#A1A1AA',
+    fontSize: 13,
+    color: '#D4D4D8',
+    fontWeight: '600',
   },
   amountBox: {
     alignItems: 'flex-end',
   },
   amountLabel: {
-    fontSize: 10,
-    color: '#71717A',
+    fontSize: 12,
+    color: '#A1A1AA',
   },
   amountValue: {
-    fontSize: 16,
+    fontSize: 18,
     fontWeight: '900',
     color: '#FACC15',
   },

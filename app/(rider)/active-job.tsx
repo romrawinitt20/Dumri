@@ -520,19 +520,20 @@ const styles = StyleSheet.create({
     marginBottom: 14,
   },
   statusBannerSub: {
-    fontSize: 11,
+    fontSize: 13,
     color: '#A1A1AA',
     fontWeight: '700',
   },
   statusBannerTitle: {
-    fontSize: 18,
+    fontSize: 20,
     fontWeight: '900',
     color: '#FACC15',
     marginVertical: 4,
   },
   statusOrderNo: {
-    fontSize: 12,
+    fontSize: 14,
     color: '#D4D4D8',
+    fontWeight: '600',
   },
   payoutCard: {
     flexDirection: 'row',
@@ -546,16 +547,17 @@ const styles = StyleSheet.create({
     marginBottom: 14,
   },
   payoutCardLabel: {
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '800',
     color: '#86EFAC',
   },
   payoutCardSub: {
-    fontSize: 11,
+    fontSize: 13,
     color: '#BBF7D0',
+    fontWeight: '600',
   },
   payoutCardValue: {
-    fontSize: 26,
+    fontSize: 28,
     fontWeight: '900',
     color: '#4ADE80',
   },
@@ -564,7 +566,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#222225',
     borderRadius: 16,
-    padding: 14,
+    padding: 16,
     marginBottom: 14,
   },
   pointHeader: {
@@ -574,38 +576,40 @@ const styles = StyleSheet.create({
   },
   pointBadgeGreen: {
     backgroundColor: '#15803D',
-    paddingVertical: 3,
+    paddingVertical: 4,
     paddingHorizontal: 8,
     borderRadius: 6,
     marginRight: 8,
   },
   pointBadgeRed: {
     backgroundColor: '#B91C1C',
-    paddingVertical: 3,
+    paddingVertical: 4,
     paddingHorizontal: 8,
     borderRadius: 6,
     marginRight: 8,
   },
   pointBadgeText: {
     color: '#FFFFFF',
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '800',
   },
   pointTitle: {
-    fontSize: 15,
+    fontSize: 17,
     fontWeight: '800',
     color: '#FFFFFF',
   },
   pointAddress: {
-    fontSize: 13,
+    fontSize: 15,
     color: '#D4D4D8',
     marginBottom: 4,
-    lineHeight: 18,
+    lineHeight: 20,
+    fontWeight: '500',
   },
   pointDetail: {
-    fontSize: 12,
+    fontSize: 13,
     color: '#FACC15',
     marginBottom: 10,
+    fontWeight: '600',
   },
   actionBtnRow: {
     flexDirection: 'row',
@@ -697,7 +701,7 @@ const styles = StyleSheet.create({
   },
   testRoleLabel: {
     color: '#A1A1AA',
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '700',
   },
   testRoleButtons: {
@@ -706,13 +710,13 @@ const styles = StyleSheet.create({
   },
   rolePill: {
     backgroundColor: '#27272A',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
     borderRadius: 8,
   },
   rolePillText: {
     color: '#E4E4E7',
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '700',
   },
 });

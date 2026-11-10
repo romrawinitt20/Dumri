@@ -408,7 +408,7 @@ const styles = StyleSheet.create({
   },
   portalText: {
     color: '#FACC15',
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '800',
   },
   refreshBtn: {
@@ -510,13 +510,13 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   statLabel: {
-    fontSize: 10,
+    fontSize: 12,
     color: '#A1A1AA',
     marginBottom: 4,
     textAlign: 'center',
   },
   statVal: {
-    fontSize: 14,
+    fontSize: 16,
     fontWeight: '900',
     color: '#FFFFFF',
     textAlign: 'center',
@@ -541,12 +541,12 @@ const styles = StyleSheet.create({
     marginRight: 10,
   },
   fleetVal: {
-    fontSize: 16,
+    fontSize: 18,
     fontWeight: '800',
     color: '#FFFFFF',
   },
   fleetLabel: {
-    fontSize: 11,
+    fontSize: 13,
     color: '#71717A',
   },
   monthlyCard: {
@@ -558,7 +558,7 @@ const styles = StyleSheet.create({
     marginBottom: 20,
   },
   monthlyTitle: {
-    fontSize: 14,
+    fontSize: 16,
     fontWeight: '800',
     color: '#FFFFFF',
     marginBottom: 12,
@@ -568,7 +568,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   monthlySub: {
-    fontSize: 11,
+    fontSize: 13,
     color: '#A1A1AA',
     marginBottom: 4,
   },
@@ -594,7 +594,7 @@ const styles = StyleSheet.create({
   searchInput: {
     flex: 1,
     color: '#FFFFFF',
-    fontSize: 13,
+    fontSize: 14,
   },
   searchBtn: {
     padding: 6,
@@ -613,7 +613,7 @@ const styles = StyleSheet.create({
     marginBottom: 6,
   },
   orderItemNo: {
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '800',
     color: '#FACC15',
   },
@@ -624,18 +624,18 @@ const styles = StyleSheet.create({
     borderRadius: 6,
   },
   orderStatusText: {
-    fontSize: 11,
+    fontSize: 13,
     color: '#D4D4D8',
     fontWeight: '700',
   },
   orderItemShop: {
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '700',
     color: '#FFFFFF',
     marginBottom: 2,
   },
   orderItemCust: {
-    fontSize: 11,
+    fontSize: 13,
     color: '#71717A',
   },
   orderItemDivider: {

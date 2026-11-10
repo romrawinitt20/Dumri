@@ -49,13 +49,13 @@ export default function CustomerTabsLayout() {
           backgroundColor: '#0E0E0E',
           borderTopColor: '#1F1F1F',
           borderTopWidth: 1,
-          height: Platform.OS === 'ios' ? 84 : 64,
+          height: Platform.OS === 'ios' ? 88 : 68,
           paddingBottom: Platform.OS === 'ios' ? 24 : 10,
           paddingTop: 8,
         },
         tabBarLabelStyle: {
-          fontSize: 11,
-          fontWeight: '700',
+          fontSize: 13,
+          fontWeight: '800',
         },
       }}
     >
@@ -64,7 +64,7 @@ export default function CustomerTabsLayout() {
         options={{
           title: 'หน้าแรก',
           tabBarIcon: ({ color, focused }) => (
-            <TabIcon name="home" size={22} color={color} focused={focused} />
+            <TabIcon name="home" size={24} color={color} focused={focused} />
           ),
         }}
       />
@@ -73,7 +73,7 @@ export default function CustomerTabsLayout() {
         options={{
           title: 'รถเข็น',
           tabBarIcon: ({ color, focused }) => (
-            <TabIcon name="cart" size={22} color={color} focused={focused} />
+            <TabIcon name="cart" size={24} color={color} focused={focused} />
           ),
         }}
       />
@@ -82,7 +82,7 @@ export default function CustomerTabsLayout() {
         options={{
           title: 'คำสั่งซื้อ',
           tabBarIcon: ({ color, focused }) => (
-            <TabIcon name="orders" size={22} color={color} focused={focused} />
+            <TabIcon name="orders" size={24} color={color} focused={focused} />
           ),
         }}
       />
@@ -91,7 +91,7 @@ export default function CustomerTabsLayout() {
         options={{
           title: 'โปรไฟล์',
           tabBarIcon: ({ color, focused }) => (
-            <TabIcon name="user" size={22} color={color} focused={focused} />
+            <TabIcon name="user" size={24} color={color} focused={focused} />
           ),
         }}
       />

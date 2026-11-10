@@ -50,13 +50,13 @@ export default function MerchantTabsLayout() {
           backgroundColor: '#0E0E0E',
           borderTopColor: '#1F1F1F',
           borderTopWidth: 1,
-          height: Platform.OS === 'ios' ? 84 : 64,
+          height: Platform.OS === 'ios' ? 88 : 68,
           paddingBottom: Platform.OS === 'ios' ? 24 : 10,
           paddingTop: 8,
         },
         tabBarLabelStyle: {
-          fontSize: 11,
-          fontWeight: '700',
+          fontSize: 13,
+          fontWeight: '800',
         },
       }}
     >
@@ -65,7 +65,7 @@ export default function MerchantTabsLayout() {
         options={{
           title: 'ร้านของฉัน',
           tabBarIcon: ({ color, focused }) => (
-            <TabIcon name="shop" size={22} color={color} focused={focused} />
+            <TabIcon name="shop" size={24} color={color} focused={focused} />
           ),
         }}
       />
@@ -74,7 +74,7 @@ export default function MerchantTabsLayout() {
         options={{
           title: 'ออเดอร์',
           tabBarIcon: ({ color, focused }) => (
-            <TabIcon name="bell" size={22} color={color} focused={focused} />
+            <TabIcon name="bell" size={24} color={color} focused={focused} />
           ),
         }}
       />
@@ -83,7 +83,7 @@ export default function MerchantTabsLayout() {
         options={{
           title: 'เมนูอาหาร',
           tabBarIcon: ({ color, focused }) => (
-            <TabIcon name="menu" size={22} color={color} focused={focused} />
+            <TabIcon name="menu" size={24} color={color} focused={focused} />
           ),
         }}
       />
@@ -92,7 +92,7 @@ export default function MerchantTabsLayout() {
         options={{
           title: 'รายงาน & รายได้',
           tabBarIcon: ({ color, focused }) => (
-            <TabIcon name="chart" size={22} color={color} focused={focused} />
+            <TabIcon name="chart" size={24} color={color} focused={focused} />
           ),
         }}
       />
@@ -101,7 +101,7 @@ export default function MerchantTabsLayout() {
         options={{
           title: 'รีวิวร้านค้า',
           tabBarIcon: ({ color, focused }) => (
-            <TabIcon name="star" size={22} color={color} focused={focused} />
+            <TabIcon name="star" size={24} color={color} focused={focused} />
           ),
         }}
       />

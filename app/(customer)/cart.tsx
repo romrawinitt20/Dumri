@@ -272,12 +272,12 @@ const styles = StyleSheet.create({
     marginRight: 12,
   },
   shopName: {
-    fontSize: 16,
+    fontSize: 17,
     fontWeight: '800',
     color: '#FFFFFF',
   },
   shopSub: {
-    fontSize: 12,
+    fontSize: 14,
     color: '#A1A1AA',
     marginTop: 2,
   },
@@ -290,7 +290,7 @@ const styles = StyleSheet.create({
     borderColor: '#222225',
   },
   cardHeader: {
-    fontSize: 15,
+    fontSize: 17,
     fontWeight: '800',
     color: '#FFFFFF',
     marginBottom: 14,
@@ -308,23 +308,23 @@ const styles = StyleSheet.create({
     marginRight: 12,
   },
   itemName: {
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '700',
     color: '#E4E4E7',
   },
   itemOption: {
-    fontSize: 12,
+    fontSize: 13,
     color: '#FACC15',
     marginTop: 2,
   },
   itemNote: {
-    fontSize: 12,
+    fontSize: 13,
     color: '#71717A',
     fontStyle: 'italic',
     marginTop: 2,
   },
   itemPrice: {
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '800',
     color: '#FFFFFF',
     marginTop: 4,
@@ -338,7 +338,7 @@ const styles = StyleSheet.create({
     borderColor: '#27272A',
   },
   qtyBtn: {
-    paddingHorizontal: 10,
+    paddingHorizontal: 12,
     paddingVertical: 6,
   },
   qtyBtnText: {
@@ -348,9 +348,9 @@ const styles = StyleSheet.create({
   },
   qtyValue: {
     color: '#FACC15',
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '800',
-    minWidth: 18,
+    minWidth: 20,
     textAlign: 'center',
   },
   pricingCard: {
@@ -362,7 +362,7 @@ const styles = StyleSheet.create({
     borderColor: '#222225',
   },
   pricingHeader: {
-    fontSize: 15,
+    fontSize: 17,
     fontWeight: '800',
     color: '#FFFFFF',
     marginBottom: 14,
@@ -374,7 +374,7 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   calcLabel: {
-    fontSize: 13,
+    fontSize: 14,
     color: '#A1A1AA',
   },
   labelWithBadge: {
@@ -382,17 +382,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   tierBadge: {
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '700',
     color: '#000000',
     backgroundColor: '#FACC15',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 4,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: 5,
     marginLeft: 6,
   },
   calcVal: {
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '600',
     color: '#FFFFFF',
   },
@@ -407,12 +407,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   totalLabel: {
-    fontSize: 15,
+    fontSize: 17,
     fontWeight: '800',
     color: '#FFFFFF',
   },
   totalVal: {
-    fontSize: 20,
+    fontSize: 22,
     fontWeight: '900',
     color: '#FACC15',
   },
@@ -426,7 +426,7 @@ const styles = StyleSheet.create({
   },
   checkoutText: {
     color: '#000000',
-    fontSize: 15,
+    fontSize: 16,
     fontWeight: '900',
   },
 });

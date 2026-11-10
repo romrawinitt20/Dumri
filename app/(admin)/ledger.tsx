@@ -643,7 +643,7 @@ const styles = StyleSheet.create({
   },
   taxSub: {
     color: '#71717A',
-    fontSize: 10,
+    fontSize: 12,
     marginTop: 2,
   },
   summaryVal: {
@@ -653,12 +653,12 @@ const styles = StyleSheet.create({
   },
   summaryValPrimary: {
     color: '#FACC15',
-    fontSize: 18,
+    fontSize: 19,
     fontWeight: '900',
   },
   summaryValTax: {
     color: '#38BDF8',
-    fontSize: 16,
+    fontSize: 17,
     fontWeight: '900',
   },
   divider: {
@@ -682,21 +682,21 @@ const styles = StyleSheet.create({
   },
   cardTitle: {
     color: '#FFFFFF',
-    fontSize: 14,
+    fontSize: 16,
     fontWeight: '800',
     flex: 1,
   },
   allPassBadge: {
     backgroundColor: '#0F2916',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
     borderRadius: 6,
     borderWidth: 1,
     borderColor: '#166534',
   },
   allPassText: {
     color: '#4ADE80',
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '800',
   },
   recItemRow: {
@@ -709,13 +709,13 @@ const styles = StyleSheet.create({
   },
   recDetailsText: {
     color: '#E4E4E7',
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '600',
     marginBottom: 2,
   },
   recCheckName: {
     color: '#71717A',
-    fontSize: 10,
+    fontSize: 12,
   },
   statusBadge: {
     paddingHorizontal: 8,
@@ -729,7 +729,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#261212',
   },
   statusBadgeText: {
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '900',
   },
   statusTextOk: {
@@ -744,7 +744,7 @@ const styles = StyleSheet.create({
   },
   emptyText: {
     color: '#71717A',
-    fontSize: 12,
+    fontSize: 13,
   },
   entryRow: {
     flexDirection: 'row',
@@ -756,7 +756,7 @@ const styles = StyleSheet.create({
   },
   entryDesc: {
     color: '#FFFFFF',
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '600',
     marginBottom: 4,
   },
@@ -768,20 +768,20 @@ const styles = StyleSheet.create({
   accountBadge: {
     backgroundColor: '#1E1B10',
     color: '#FACC15',
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '700',
-    paddingHorizontal: 6,
-    paddingVertical: 1,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
     borderRadius: 4,
     borderWidth: 1,
     borderColor: '#854D0E',
   },
   entryTime: {
     color: '#71717A',
-    fontSize: 11,
+    fontSize: 13,
   },
   entryAmount: {
-    fontSize: 14,
+    fontSize: 16,
     fontWeight: '900',
   },
   cutoffCard: {
@@ -794,14 +794,14 @@ const styles = StyleSheet.create({
   },
   cutoffHeader: {
     color: '#FACC15',
-    fontSize: 15,
+    fontSize: 17,
     fontWeight: '900',
     marginBottom: 6,
   },
   cutoffDesc: {
     color: '#D4D4D8',
-    fontSize: 12,
-    lineHeight: 18,
+    fontSize: 14,
+    lineHeight: 20,
     marginBottom: 12,
   },
   cutoffBtn: {
@@ -812,24 +812,24 @@ const styles = StyleSheet.create({
   },
   cutoffBtnText: {
     color: '#000000',
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '900',
   },
   sectionTitle: {
     color: '#FFFFFF',
-    fontSize: 15,
+    fontSize: 16,
     fontWeight: '800',
     marginBottom: 12,
   },
   invoiceShop: {
     color: '#FFFFFF',
-    fontSize: 15,
+    fontSize: 16,
     fontWeight: '800',
     flex: 1,
   },
   periodText: {
     color: '#71717A',
-    fontSize: 11,
+    fontSize: 13,
     marginBottom: 10,
   },
   invoiceFinancialRow: {
@@ -842,18 +842,18 @@ const styles = StyleSheet.create({
   },
   invFinLbl: {
     color: '#71717A',
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '700',
     marginBottom: 2,
   },
   invFinVal: {
     color: '#FFFFFF',
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '800',
   },
   bankText: {
     color: '#A1A1AA',
-    fontSize: 11,
+    fontSize: 13,
     marginBottom: 10,
   },
   paidInfoBox: {
@@ -863,9 +863,9 @@ const styles = StyleSheet.create({
   },
   paidInfoText: {
     color: '#4ADE80',
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '600',
-    lineHeight: 16,
+    lineHeight: 18,
   },
   payoutActionBtn: {
     backgroundColor: '#FACC15',
@@ -875,7 +875,7 @@ const styles = StyleSheet.create({
   },
   payoutActionBtnText: {
     color: '#000000',
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '900',
   },
   modalOverlay: {

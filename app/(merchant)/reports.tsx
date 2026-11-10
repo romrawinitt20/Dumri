@@ -713,21 +713,22 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   metricLabel: {
-    fontSize: 11,
-    color: '#A1A1AA',
-    fontWeight: '600',
+    fontSize: 13,
+    color: '#D4D4D8',
+    fontWeight: '700',
     textAlign: 'center',
     marginBottom: 4,
   },
   metricValue: {
-    fontSize: 16,
+    fontSize: 18,
     fontWeight: '900',
     color: '#FFFFFF',
     marginBottom: 2,
   },
   metricSub: {
-    fontSize: 9,
-    color: '#71717A',
+    fontSize: 12,
+    color: '#A1A1AA',
+    fontWeight: '600',
   },
   settlementCard: {
     backgroundColor: '#141416',
@@ -744,13 +745,13 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   settlementTitle: {
-    fontSize: 14,
+    fontSize: 16,
     fontWeight: '800',
     color: '#FFFFFF',
   },
   statusActiveBadge: {
     backgroundColor: '#15301D',
-    paddingVertical: 3,
+    paddingVertical: 4,
     paddingHorizontal: 8,
     borderRadius: 6,
     borderWidth: 1,
@@ -758,7 +759,7 @@ const styles = StyleSheet.create({
   },
   statusActiveText: {
     color: '#4ADE80',
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '800',
   },
   settlementDetails: {
@@ -799,7 +800,7 @@ const styles = StyleSheet.create({
     marginBottom: 6,
   },
   thText: {
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '800',
     color: '#A1A1AA',
   },
@@ -814,14 +815,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 4,
   },
   tdText: {
-    fontSize: 11,
+    fontSize: 13,
     color: '#D4D4D8',
   },
   ordersSection: {
     marginTop: 8,
   },
   sectionTitle: {
-    fontSize: 15,
+    fontSize: 17,
     fontWeight: '800',
     color: '#FFFFFF',
     marginBottom: 12,
@@ -834,7 +835,7 @@ const styles = StyleSheet.create({
   },
   emptyText: {
     color: '#71717A',
-    fontSize: 13,
+    fontSize: 14,
   },
   orderCard: {
     backgroundColor: '#121214',
@@ -851,13 +852,13 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   orderNo: {
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '800',
     color: '#FACC15',
   },
   orderTime: {
-    fontSize: 11,
-    color: '#71717A',
+    fontSize: 13,
+    color: '#A1A1AA',
     marginTop: 2,
   },
   orderStatusBadge: {
@@ -867,7 +868,7 @@ const styles = StyleSheet.create({
     borderRadius: 6,
   },
   orderStatusText: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '700',
     color: '#A1A1AA',
   },
@@ -876,7 +877,7 @@ const styles = StyleSheet.create({
     marginVertical: 6,
   },
   itemLine: {
-    fontSize: 12,
+    fontSize: 14,
     color: '#D4D4D8',
   },
   orderDivider: {
@@ -889,8 +890,8 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   orderFinancialText: {
-    fontSize: 11,
-    color: '#9CA3AF',
+    fontSize: 13,
+    color: '#D4D4D8',
   },
   menuSectionCard: {
     backgroundColor: '#121214',
@@ -907,15 +908,15 @@ const styles = StyleSheet.create({
     marginBottom: 14,
   },
   menuSectionTitle: {
-    fontSize: 15,
+    fontSize: 17,
     fontWeight: '800',
     color: '#FFFFFF',
     marginBottom: 2,
   },
   menuSectionSub: {
-    fontSize: 11,
+    fontSize: 13,
     color: '#A1A1AA',
-    lineHeight: 16,
+    lineHeight: 18,
   },
   sortToggleRow: {
     flexDirection: 'row',
@@ -926,15 +927,15 @@ const styles = StyleSheet.create({
     borderColor: '#2D2D32',
   },
   sortBtn: {
-    paddingHorizontal: 8,
-    paddingVertical: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
     borderRadius: 6,
   },
   sortBtnActive: {
     backgroundColor: '#FACC15',
   },
   sortBtnText: {
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '700',
     color: '#A1A1AA',
   },
@@ -965,12 +966,12 @@ const styles = StyleSheet.create({
   },
   podiumBadgeText: {
     color: '#000000',
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '900',
   },
   podiumItemName: {
     color: '#FFFFFF',
-    fontSize: 15,
+    fontSize: 16,
     fontWeight: '800',
     marginBottom: 6,
   },
@@ -982,11 +983,11 @@ const styles = StyleSheet.create({
   },
   podiumQtyText: {
     color: '#E4E4E7',
-    fontSize: 13,
+    fontSize: 14,
   },
   podiumRevText: {
     color: '#4ADE80',
-    fontSize: 16,
+    fontSize: 17,
     fontWeight: '900',
   },
   shareBadge: {
@@ -998,7 +999,7 @@ const styles = StyleSheet.create({
   },
   shareBadgeText: {
     color: '#FACC15',
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '700',
   },
   podiumSubRow: {
@@ -1020,24 +1021,24 @@ const styles = StyleSheet.create({
     borderColor: '#452A18',
   },
   podiumSubRank: {
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '800',
     color: '#E4E4E7',
     marginBottom: 2,
   },
   podiumSubName: {
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '700',
     color: '#FFFFFF',
     marginBottom: 4,
   },
   podiumSubStat: {
-    fontSize: 11,
+    fontSize: 13,
     color: '#A1A1AA',
   },
   allMenuTitle: {
     color: '#E4E4E7',
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '800',
     marginBottom: 10,
     marginTop: 4,
@@ -1052,7 +1053,7 @@ const styles = StyleSheet.create({
   },
   mthText: {
     color: '#A1A1AA',
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '700',
   },
   menuTableRow: {
@@ -1066,17 +1067,17 @@ const styles = StyleSheet.create({
     backgroundColor: '#161619',
   },
   rankNumber: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '800',
     color: '#71717A',
     width: 24,
   },
   rankTop: {
-    fontSize: 13,
+    fontSize: 14,
   },
   menuItemName: {
     color: '#FFFFFF',
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '700',
     flex: 1,
   },
@@ -1094,11 +1095,11 @@ const styles = StyleSheet.create({
     borderRadius: 2,
   },
   mtdText: {
-    fontSize: 12,
+    fontSize: 13,
   },
   sharePercentText: {
-    color: '#71717A',
-    fontSize: 10,
+    color: '#A1A1AA',
+    fontSize: 12,
     marginTop: 2,
   },
   logoutButton: {

@@ -502,7 +502,7 @@ const styles = StyleSheet.create({
   },
   timeText: {
     color: '#71717A',
-    fontSize: 11,
+    fontSize: 13,
     marginBottom: 10,
   },
   viewSlipBtn: {
@@ -516,7 +516,7 @@ const styles = StyleSheet.create({
   },
   viewSlipBtnText: {
     color: '#FACC15',
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '700',
   },
   actionsRow: {
@@ -534,7 +534,7 @@ const styles = StyleSheet.create({
   },
   rejectBtnText: {
     color: '#F87171',
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: '800',
   },
   approveBtn: {
@@ -546,16 +546,16 @@ const styles = StyleSheet.create({
   },
   approveBtnText: {
     color: '#000000',
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '900',
   },
   userRoleTag: {
     backgroundColor: '#27272A',
     color: '#FACC15',
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '800',
     paddingHorizontal: 8,
-    paddingVertical: 2,
+    paddingVertical: 3,
     borderRadius: 6,
   },
   userNameText: {

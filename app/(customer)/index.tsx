@@ -450,14 +450,14 @@ const styles = StyleSheet.create({
     borderRadius: 18,
     borderWidth: 1,
     borderColor: '#222225',
-    maxWidth: 130,
+    maxWidth: 150,
   },
   pinIcon: {
     fontSize: 12,
     marginRight: 4,
   },
   locationText: {
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '700',
     color: '#D4D4D8',
   },
@@ -668,7 +668,7 @@ const styles = StyleSheet.create({
   },
   badgeOpenText: {
     color: '#FFFFFF',
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '700',
   },
   cardBody: {
@@ -681,14 +681,14 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   cardCategory: {
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '800',
     color: '#FACC15',
     textTransform: 'uppercase',
     marginBottom: 2,
   },
   cardTitle: {
-    fontSize: 17,
+    fontSize: 18,
     fontWeight: '900',
     color: '#FFFFFF',
   },
@@ -699,18 +699,18 @@ const styles = StyleSheet.create({
   },
   starIcon: {
     color: '#FACC15',
-    fontSize: 13,
+    fontSize: 14,
   },
   ratingValue: {
     color: '#FFFFFF',
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: '800',
   },
   cardDesc: {
-    fontSize: 12,
-    color: '#71717A',
+    fontSize: 13,
+    color: '#A1A1AA',
     marginBottom: 10,
-    lineHeight: 16,
+    lineHeight: 18,
   },
   cardMetaRow: {
     flexDirection: 'row',
@@ -725,22 +725,22 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   metaIcon: {
-    fontSize: 11,
+    fontSize: 13,
     marginRight: 4,
   },
   metaText: {
-    fontSize: 12,
-    color: '#A1A1AA',
+    fontSize: 13,
+    color: '#D4D4D8',
     fontWeight: '600',
   },
   metaIconSpacer: {
-    fontSize: 11,
+    fontSize: 13,
     marginLeft: 8,
     marginRight: 4,
   },
   cardMetaRight: {},
   deliveryFeeText: {
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: '800',
     color: '#FFFFFF',
   },
