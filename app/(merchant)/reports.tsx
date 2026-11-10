@@ -43,6 +43,30 @@ export default function MerchantReportsScreen() {
 
   useEffect(() => {
     loadReportsData();
+
+    const unsubOrders = DemoStore.subscribeOrders(() => {
+      loadReportsData();
+    });
+
+    const unsubWithdrawals = WithdrawalService.subscribe(() => {
+      loadReportsData();
+    });
+
+    let handleCustom: any = null;
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      handleCustom = () => {
+        loadReportsData();
+      };
+      window.addEventListener('dumri_merchant_wallet_event' as any, handleCustom);
+    }
+
+    return () => {
+      unsubOrders();
+      unsubWithdrawals();
+      if (Platform.OS === 'web' && typeof window !== 'undefined' && handleCustom) {
+        window.removeEventListener('dumri_merchant_wallet_event' as any, handleCustom);
+      }
+    };
   }, [profile]);
 
   const loadReportsData = async () => {

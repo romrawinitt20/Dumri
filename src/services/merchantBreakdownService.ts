@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { DemoStore } from './demoStore';
 
 export interface BreakdownOrderItem {
   name: string;
@@ -444,9 +445,86 @@ export class MerchantBreakdownService {
   static async getBreakdowns(): Promise<ShopBreakdown[]> {
     try {
       const raw = await AsyncStorage.getItem(STORAGE_KEY_MERCHANT_BREAKDOWN);
-      if (raw) return JSON.parse(raw);
-      await AsyncStorage.setItem(STORAGE_KEY_MERCHANT_BREAKDOWN, JSON.stringify(INITIAL_MERCHANT_BREAKDOWN));
-      return INITIAL_MERCHANT_BREAKDOWN;
+      let list: ShopBreakdown[] = raw ? JSON.parse(raw) : INITIAL_MERCHANT_BREAKDOWN;
+
+      // Dynamically merge live orders from DemoStore so actions affect breakdowns in real time
+      const demoOrders = await DemoStore.getOrders();
+      if (demoOrders && demoOrders.length > 0) {
+        list = JSON.parse(JSON.stringify(list));
+        demoOrders.forEach((dOrder) => {
+          let shop = list.find(
+            (s) =>
+              s.shop_id === dOrder.merchant_id ||
+              s.shop_name.toLowerCase().includes(dOrder.shop_name.toLowerCase())
+          );
+          if (!shop) {
+            shop = list[0];
+          }
+          if (shop) {
+            const existingOrderIdx = shop.orders.findIndex(
+              (o) => o.id === dOrder.id || o.order_no === dOrder.order_no
+            );
+            const breakdownOrder: BreakdownOrder = {
+              id: dOrder.id,
+              order_no: dOrder.order_no,
+              customer_name: dOrder.customer_name,
+              customer_phone: dOrder.customer_phone,
+              delivery_address: dOrder.delivery_address,
+              placed_at:
+                new Date(dOrder.placed_at).toLocaleTimeString('th-TH', {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                }) + ' น.',
+              status: (dOrder.status === 'delivered'
+                ? 'delivered'
+                : dOrder.status === 'delivering'
+                ? 'delivering'
+                : 'cooking') as any,
+              status_text:
+                dOrder.status === 'delivered'
+                  ? '🟢 จัดส่งสำเร็จ'
+                  : dOrder.status === 'delivering'
+                  ? '⚡ กำลังนำส่ง'
+                  : '🟡 กำลังปรุงอาหาร',
+              rider_name: dOrder.rider_id ? 'กิตติพงษ์ ว่องไว' : 'รอจัดสรรไรเดอร์',
+              items: dOrder.items.map((it) => ({
+                name: it.name,
+                quantity: it.quantity,
+                price: it.price,
+                options: it.options,
+              })),
+              subtotal: dOrder.subtotal,
+              delivery_fee: dOrder.delivery_fee,
+              platform_fee: dOrder.platform_fee,
+              total_amount: dOrder.total_amount,
+              gp_percent: dOrder.gp_percent || 7,
+              gp_amount:
+                dOrder.gp_amount || Number(((dOrder.subtotal * 7) / 100).toFixed(2)),
+              merchant_payout:
+                dOrder.merchant_payout ||
+                Number((dOrder.subtotal - (dOrder.subtotal * 7) / 100).toFixed(2)),
+            };
+
+            if (existingOrderIdx >= 0) {
+              shop.orders[existingOrderIdx] = breakdownOrder;
+            } else {
+              shop.orders.unshift(breakdownOrder);
+            }
+
+            // Recalculate shop stats dynamically from real orders
+            shop.total_orders = shop.orders.length;
+            shop.gmv = shop.orders.reduce((sum, o) => sum + o.subtotal, 0);
+            shop.gp_amount = Number(
+              shop.orders.reduce((sum, o) => sum + o.gp_amount, 0).toFixed(2)
+            );
+            shop.merchant_payout = Number(
+              shop.orders.reduce((sum, o) => sum + o.merchant_payout, 0).toFixed(2)
+            );
+          }
+        });
+      }
+
+      return list;
     } catch {
       return INITIAL_MERCHANT_BREAKDOWN;
     }

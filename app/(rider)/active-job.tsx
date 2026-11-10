@@ -158,10 +158,7 @@ export default function RiderActiveJobScreen() {
       await DemoStore.updateOrderStatus(activeOrder.id, newStatus);
 
       if (newStatus === 'delivered') {
-        // Add 100% rider payout to wallet
         const payout = activeOrder.rider_payout || 25;
-        await DemoStore.addRiderEarnings(payout, profile?.id);
-
         Alert.alert(
           '🎉 จัดส่งอาหารสำเร็จ!',
           `คุณได้รับค่ารอบ ฿${payout} เข้ากระเป๋าเงินเรียบร้อยแล้ว (100% เต็มจำนวน)`,

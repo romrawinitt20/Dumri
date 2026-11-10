@@ -49,7 +49,61 @@ const STORAGE_KEY_CUSTOM_SHOP_LOCS = 'dumri_custom_shop_locs_v1';
 type MessageListener = (msg: DispatchMessage) => void;
 const messageListeners: Set<MessageListener> = new Set();
 
+export type FleetEventListener = (event: { type: string; payload?: any }) => void;
+const fleetListeners: Set<FleetEventListener> = new Set();
+
 export const FleetService = {
+  subscribeToFleet(listener: FleetEventListener): () => void {
+    fleetListeners.add(listener);
+    let handleStorage: any = null;
+    let handleCustom: any = null;
+
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      handleStorage = (e: StorageEvent) => {
+        if (e.key === 'dumri_cross_tab_sync_fleet' && e.newValue) {
+          try {
+            const parsed = JSON.parse(e.newValue);
+            listener(parsed);
+          } catch {}
+        }
+      };
+      handleCustom = (e: any) => {
+        if (e.detail) {
+          listener(e.detail);
+        }
+      };
+      window.addEventListener('storage', handleStorage);
+      window.addEventListener('dumri_fleet_event' as any, handleCustom);
+    }
+
+    return () => {
+      fleetListeners.delete(listener);
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        if (handleStorage) window.removeEventListener('storage', handleStorage);
+        if (handleCustom) window.removeEventListener('dumri_fleet_event' as any, handleCustom);
+      }
+    };
+  },
+
+  notifyFleetChange(event: { type: string; payload?: any }) {
+    fleetListeners.forEach((fn) => {
+      try {
+        fn(event);
+      } catch (err) {
+        console.warn('Fleet listener error:', err);
+      }
+    });
+
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      try {
+        window.dispatchEvent(new CustomEvent('dumri_fleet_event', { detail: event }));
+        window.localStorage.setItem(
+          'dumri_cross_tab_sync_fleet',
+          JSON.stringify({ ...event, timestamp: Date.now() })
+        );
+      } catch {}
+    }
+  },
   /**
    * Get all live riders in fleet, combining real device GPS coordinates with active fleet
    */
@@ -342,6 +396,7 @@ export const FleetService = {
         await AsyncStorage.removeItem('dumri_rider_next_gps_sync');
       }
     }
+    this.notifyFleetChange({ type: 'RIDER_STATUS_CHANGED', payload: { riderId, isOnline } });
   },
 
   /**
@@ -361,6 +416,7 @@ export const FleetService = {
       await AsyncStorage.setItem(STORAGE_KEY_RIDER_COORDS, JSON.stringify({ lat, lng }));
       if (locationName) await AsyncStorage.setItem(STORAGE_KEY_RIDER_LOCATION, locationName);
     }
+    this.notifyFleetChange({ type: 'RIDER_LOCATION_CHANGED', payload: { riderId, lat, lng, locationName } });
   },
 
   /**
@@ -374,6 +430,7 @@ export const FleetService = {
     } catch {}
     customShops[shopId] = { lat: Number(lat.toFixed(4)), lng: Number(lng.toFixed(4)), address };
     await AsyncStorage.setItem(STORAGE_KEY_CUSTOM_SHOP_LOCS, JSON.stringify(customShops));
+    this.notifyFleetChange({ type: 'SHOP_LOCATION_CHANGED', payload: { shopId, lat, lng, address } });
   },
 
   /**

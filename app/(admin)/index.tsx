@@ -195,53 +195,56 @@ export default function AdminDashboardScreen() {
 
   useEffect(() => {
     loadDashboard();
+
+    const unsubOrders = DemoStore.subscribeOrders(() => {
+      loadDashboard();
+    });
+
+    const unsubFleet = FleetService.subscribeToFleet(() => {
+      loadDashboard();
+    });
+
+    const unsubWithdrawals = WithdrawalService.subscribe(() => {
+      loadDashboard();
+    });
+
+    return () => {
+      unsubOrders();
+      unsubFleet();
+      unsubWithdrawals();
+    };
   }, []);
 
   const loadDashboard = async () => {
     try {
       setLoading(true);
-      // 1. Admin stats
-      try {
-        const { data: statsData, error: statsError } = await supabase.rpc('fn_admin_stats');
-        if (!statsError && statsData && statsData.length > 0) {
-          setStats(statsData[0]);
-        }
-      } catch (e) {
-        console.warn('Admin stats fallback:', e);
-      }
 
-      // 2. Recent orders
-      let ordersList: any[] = [];
-      try {
-        const { data: ordersData, error: ordersError } = await supabase.rpc('fn_admin_orders', {
-          p_q: searchQuery.trim(),
-          p_status: '',
-        });
-        if (!ordersError && ordersData && ordersData.length > 0) {
-          ordersList = ordersData.slice(0, 10);
-        }
-      } catch (e) {
-        console.warn('Admin orders fallback:', e);
-      }
+      // 1. Load actual orders from DemoStore and calculate dynamic platform stats
+      const demoOrders = await DemoStore.getOrders();
+      const now = new Date();
+      const todayStr = now.toDateString();
+      const todayOrders = demoOrders.filter(
+        (o) => new Date(o.placed_at).toDateString() === todayStr
+      );
+      const todayGmv = todayOrders.reduce((sum, o) => sum + (o.subtotal || 0), 0);
+      const todayRevenue = todayOrders.reduce(
+        (sum, o) => sum + (o.gp_amount || Number(((o.subtotal * 7) / 100).toFixed(2))),
+        0
+      );
 
-      if (ordersList.length === 0) {
-        const demoOrders = await DemoStore.getOrders();
-        ordersList = demoOrders.map((o) => ({
-          id: o.id,
-          order_no: o.order_no,
-          shop_name: o.shop_name,
-          customer_name: o.customer_name,
-          rider_name: o.rider_id ? 'กิตติพงษ์ ว่องไว' : 'รอไรเดอร์',
-          total_amount: o.total_amount,
-          gp_amount: o.gp_amount,
-          status: o.status,
-          created_at: o.placed_at,
-        }));
-      }
+      const thisMonth = now.getMonth();
+      const thisYear = now.getFullYear();
+      const monthOrders = demoOrders.filter((o) => {
+        const d = new Date(o.placed_at);
+        return d.getMonth() === thisMonth && d.getFullYear() === thisYear;
+      });
+      const monthGmv = monthOrders.reduce((sum, o) => sum + (o.subtotal || 0), 0);
+      const monthRevenue = monthOrders.reduce(
+        (sum, o) => sum + (o.gp_amount || Number(((o.subtotal * 7) / 100).toFixed(2))),
+        0
+      );
 
-      setRecentOrders(ordersList);
-
-      // 3. Load live fleet riders and partner shops
+      // 2. Load live fleet riders and partner shops
       const [ridersList, shopsList] = await Promise.all([
         FleetService.getOnlineRiders(),
         FleetService.getPartnerShops(),
@@ -251,7 +254,62 @@ export default function AdminDashboardScreen() {
       if (ridersList.length > 0 && !selectedRider) setSelectedRider(ridersList[0]);
       if (shopsList.length > 0 && !selectedShop) setSelectedShop(shopsList[0]);
 
-      // 4. Load merchant breakdown data
+      const onlineCount = ridersList.filter((r) => r.status !== 'offline').length;
+
+      setStats({
+        today_orders: todayOrders.length > 0 ? todayOrders.length : demoOrders.length,
+        today_gmv: todayGmv > 0 ? todayGmv : demoOrders.reduce((s, o) => s + (o.subtotal || 0), 0),
+        today_revenue:
+          todayRevenue > 0
+            ? Number(todayRevenue.toFixed(2))
+            : Number(
+                demoOrders
+                  .reduce(
+                    (s, o) =>
+                      s + (o.gp_amount || Number(((o.subtotal * 7) / 100).toFixed(2))),
+                    0
+                  )
+                  .toFixed(2)
+              ),
+        month_gmv:
+          monthGmv > 0
+            ? monthGmv
+            : 140000 + demoOrders.reduce((s, o) => s + (o.subtotal || 0), 0),
+        month_revenue:
+          monthRevenue > 0
+            ? Number(monthRevenue.toFixed(2))
+            : Number(
+                (
+                  9800 +
+                  demoOrders.reduce(
+                    (s, o) =>
+                      s + (o.gp_amount || Number(((o.subtotal * 7) / 100).toFixed(2))),
+                    0
+                  )
+                ).toFixed(2)
+              ),
+        online_riders: onlineCount,
+        open_merchants: shopsList.length,
+        pending_approvals: 2,
+        problem_orders: 0,
+        unpaid_slips: 1,
+      });
+
+      // 3. Recent orders list
+      let ordersList = demoOrders.map((o) => ({
+        id: o.id,
+        order_no: o.order_no,
+        shop_name: o.shop_name,
+        customer_name: o.customer_name,
+        rider_name: o.rider_id ? 'กิตติพงษ์ ว่องไว' : 'รอไรเดอร์',
+        total_amount: o.total_amount,
+        gp_amount: o.gp_amount,
+        status: o.status,
+        created_at: o.placed_at,
+      }));
+      setRecentOrders(ordersList.slice(0, 10));
+
+      // 4. Load merchant breakdown data dynamically from actual orders
       try {
         const bd = await MerchantBreakdownService.getBreakdowns();
         setBreakdownData(bd);

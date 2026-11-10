@@ -436,12 +436,35 @@ export class DemoStore {
     await this.saveOrders(orders);
     this.notifyOrderChange(orders[idx], 'status_changed');
 
-    // Automatically deposit delivery payout to rider wallet when delivered
+    // Automatically deposit delivery payout to rider wallet & merchant payout to merchant wallet when delivered
     if (status === 'delivered' && previousStatus !== 'delivered') {
       const riderId = orders[idx].rider_id;
       const payout = orders[idx].rider_payout || 0;
       if (riderId && payout > 0) {
         await this.addRiderEarnings(payout, riderId);
+      }
+
+      const merchantId = orders[idx].merchant_id;
+      const merchantPayout = orders[idx].merchant_payout || 0;
+      if (merchantId && merchantPayout > 0) {
+        const key = `dumri_merchant_wallet_v1_${merchantId}`;
+        const raw = await AsyncStorage.getItem(key);
+        const cur = raw !== null ? Number(raw) : 3450;
+        const updated = Number((cur + merchantPayout).toFixed(2));
+        await AsyncStorage.setItem(key, String(updated));
+        if (Platform.OS === 'web' && typeof window !== 'undefined') {
+          try {
+            window.dispatchEvent(
+              new CustomEvent('dumri_merchant_wallet_event', {
+                detail: { merchantId, balance: updated },
+              })
+            );
+            window.localStorage.setItem(
+              'dumri_cross_tab_sync_merchant_wallet',
+              JSON.stringify({ merchantId, balance: updated, timestamp: Date.now() })
+            );
+          } catch {}
+        }
       }
     }
 

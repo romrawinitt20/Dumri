@@ -1,8 +1,13 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Platform } from 'react-native';
 import { DemoStore } from './demoStore';
 
 export type WithdrawalRequesterType = 'rider' | 'merchant';
 export type WithdrawalStatus = 'pending' | 'completed' | 'rejected';
+export type WithdrawalEventListener = (
+  req: WithdrawalRequest,
+  action: 'created' | 'approved' | 'rejected'
+) => void;
 
 export interface WithdrawalRequest {
   id: string; // e.g. 'WD-20261110-001'
@@ -95,6 +100,65 @@ export const INITIAL_WITHDRAWAL_REQUESTS: WithdrawalRequest[] = [
 ];
 
 export class WithdrawalService {
+  private static listeners: Set<WithdrawalEventListener> = new Set();
+
+  /**
+   * Subscribe to real-time withdrawal events (across components and browser tabs)
+   */
+  static subscribe(listener: WithdrawalEventListener): () => void {
+    this.listeners.add(listener);
+    let handleStorage: any = null;
+    let handleCustom: any = null;
+
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      handleStorage = (e: StorageEvent) => {
+        if (e.key === 'dumri_cross_tab_sync_withdrawal' && e.newValue) {
+          try {
+            const parsed = JSON.parse(e.newValue);
+            listener(parsed.req, parsed.action);
+          } catch {}
+        }
+      };
+      handleCustom = (e: any) => {
+        if (e.detail) {
+          listener(e.detail.req, e.detail.action);
+        }
+      };
+      window.addEventListener('storage', handleStorage);
+      window.addEventListener('dumri_withdrawal_event' as any, handleCustom);
+    }
+
+    return () => {
+      this.listeners.delete(listener);
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        if (handleStorage) window.removeEventListener('storage', handleStorage);
+        if (handleCustom) window.removeEventListener('dumri_withdrawal_event' as any, handleCustom);
+      }
+    };
+  }
+
+  static notifyChange(req: WithdrawalRequest, action: 'created' | 'approved' | 'rejected'): void {
+    this.listeners.forEach((fn) => {
+      try {
+        fn(req, action);
+      } catch (err) {
+        console.warn('Withdrawal listener error:', err);
+      }
+    });
+
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      try {
+        window.dispatchEvent(
+          new CustomEvent('dumri_withdrawal_event', { detail: { req, action } })
+        );
+        window.localStorage.setItem(
+          'dumri_cross_tab_sync_withdrawal',
+          JSON.stringify({ req, action, timestamp: Date.now() })
+        );
+      } catch {}
+    }
+  }
+
   /**
    * Get all withdrawal requests with optional filters
    */
@@ -207,6 +271,7 @@ export class WithdrawalService {
 
     const updated = [newRequest, ...list];
     await AsyncStorage.setItem(STORAGE_KEY_WITHDRAWALS, JSON.stringify(updated));
+    this.notifyChange(newRequest, 'created');
     return newRequest;
   }
 
@@ -235,6 +300,7 @@ export class WithdrawalService {
     };
 
     await AsyncStorage.setItem(STORAGE_KEY_WITHDRAWALS, JSON.stringify(list));
+    this.notifyChange(list[idx], 'approved');
     return list[idx];
   }
 
@@ -268,6 +334,7 @@ export class WithdrawalService {
     };
 
     await AsyncStorage.setItem(STORAGE_KEY_WITHDRAWALS, JSON.stringify(list));
+    this.notifyChange(list[idx], 'rejected');
     return list[idx];
   }
 
@@ -293,6 +360,12 @@ export class WithdrawalService {
     const current = await this.getMerchantWalletBalance(merchantId);
     const updated = Number((current + amount).toFixed(2));
     await AsyncStorage.setItem(key, String(updated));
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      try {
+        window.dispatchEvent(new CustomEvent('dumri_merchant_wallet_event', { detail: { merchantId, balance: updated } }));
+        window.localStorage.setItem('dumri_cross_tab_sync_merchant_wallet', JSON.stringify({ merchantId, balance: updated, timestamp: Date.now() }));
+      } catch {}
+    }
     return updated;
   }
 
@@ -301,6 +374,12 @@ export class WithdrawalService {
     const current = await this.getMerchantWalletBalance(merchantId);
     const updated = Math.max(0, Number((current - amount).toFixed(2)));
     await AsyncStorage.setItem(key, String(updated));
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      try {
+        window.dispatchEvent(new CustomEvent('dumri_merchant_wallet_event', { detail: { merchantId, balance: updated } }));
+        window.localStorage.setItem('dumri_cross_tab_sync_merchant_wallet', JSON.stringify({ merchantId, balance: updated, timestamp: Date.now() }));
+      } catch {}
+    }
     return updated;
   }
 }

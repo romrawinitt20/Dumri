@@ -44,6 +44,19 @@ export default function RiderWalletScreen() {
 
   useEffect(() => {
     loadWalletData();
+
+    const unsubOrders = DemoStore.subscribeOrders(() => {
+      loadWalletData();
+    });
+
+    const unsubWithdrawals = WithdrawalService.subscribe(() => {
+      loadWalletData();
+    });
+
+    return () => {
+      unsubOrders();
+      unsubWithdrawals();
+    };
   }, [profile]);
 
   const loadWalletData = async () => {
