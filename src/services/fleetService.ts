@@ -402,7 +402,7 @@ export const FleetService = {
   },
 
   /**
-   * Generate an interactive Multi-Marker Fleet Map HTML string (Leaflet)
+   * Generate an interactive Multi-Marker Fleet Map HTML string powered by genuine Google Maps tiles
    */
   generateMultiMarkerMapHtml(
     riders: FleetRider[],
@@ -422,97 +422,327 @@ export const FleetService = {
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <style>
     * { box-sizing: border-box; }
-    body, html { margin: 0; padding: 0; width: 100%; height: 100%; background: #0A0A0C; font-family: -apple-system, sans-serif; overflow: hidden; }
+    body, html { margin: 0; padding: 0; width: 100%; height: 100%; background: #0A0A0C; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; overflow: hidden; }
     #map { width: 100%; height: 100%; }
-    .rider-pin {
-      width: 32px; height: 32px; border-radius: 50%;
-      background: #16A34A; color: white; display: flex; align-items: center; justify-content: center;
-      font-size: 16px; border: 2px solid #FFFFFF; box-shadow: 0 4px 10px rgba(0,0,0,0.6);
+
+    /* Floating Google Layer Switcher */
+    .layer-controls {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      z-index: 1000;
+      display: flex;
+      gap: 6px;
+      background: rgba(18, 18, 20, 0.92);
+      padding: 4px;
+      border-radius: 8px;
+      border: 1px solid #3F3F46;
+      box-shadow: 0 4px 14px rgba(0,0,0,0.5);
+    }
+    .layer-btn {
+      background: #27272A;
+      color: #D4D4D8;
+      border: none;
+      padding: 6px 10px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+    .layer-btn.active {
+      background: #FACC15;
+      color: #000;
+      font-weight: 900;
+    }
+
+    /* Live Online Radar & Marker Styling */
+    .custom-marker-wrapper {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
       cursor: pointer;
     }
-    .rider-pin.device {
-      background: #DC2626; border-color: #FACC15;
-      animation: pulse 1.5s infinite;
+    .radar-pulse {
+      position: absolute;
+      top: -6px;
+      left: 50%;
+      margin-left: -20px;
+      width: 40px;
+      height: 40px;
+      border-radius: 50%;
+      pointer-events: none;
     }
-    .rider-pin.delivering {
-      background: #D97706; border-color: #FDE047;
+    .radar-green {
+      border: 2px solid #22C55E;
+      animation: pulse-ring 2s infinite ease-out;
     }
-    .shop-pin {
-      width: 32px; height: 32px; border-radius: 50%;
-      background: #2563EB; color: white; display: flex; align-items: center; justify-content: center;
-      font-size: 16px; border: 2px solid #FFFFFF; box-shadow: 0 4px 10px rgba(0,0,0,0.6);
-      cursor: pointer;
+    .radar-red {
+      border: 2.5px solid #EF4444;
+      animation: pulse-ring 1.3s infinite ease-out;
     }
-    @keyframes pulse {
-      0% { box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.7); }
-      70% { box-shadow: 0 0 0 12px rgba(220, 38, 38, 0); }
-      100% { box-shadow: 0 0 0 0 rgba(220, 38, 38, 0); }
+    .radar-yellow {
+      border: 2px solid #EAB308;
+      animation: pulse-ring 2.2s infinite ease-out;
     }
+    @keyframes pulse-ring {
+      0% { transform: scale(0.6); opacity: 1; }
+      100% { transform: scale(2.0); opacity: 0; }
+    }
+
+    .pin-circle {
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 16px;
+      border: 2px solid #FFFFFF;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.7);
+      position: relative;
+      z-index: 2;
+    }
+    .pin-rider-avail {
+      background: #16A34A;
+    }
+    .pin-rider-delivering {
+      background: #D97706;
+    }
+    .pin-rider-device {
+      background: #DC2626;
+      border-color: #FACC15;
+    }
+    .pin-shop {
+      background: #2563EB;
+      border-color: #FFFFFF;
+    }
+
+    /* Name Pill Label below pin */
+    .pin-label-pill {
+      margin-top: 3px;
+      background: rgba(15, 23, 42, 0.95);
+      color: #FFFFFF;
+      font-size: 10px;
+      font-weight: 800;
+      padding: 2px 6px;
+      border-radius: 6px;
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      white-space: nowrap;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.6);
+      display: flex;
+      align-items: center;
+      gap: 3px;
+    }
+    .online-indicator {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #22C55E;
+      display: inline-block;
+    }
+
+    /* Popup Styling */
     .leaflet-popup-content-wrapper {
-      background: #18181B; color: #FFF; border-radius: 12px; border: 1px solid #3F3F46;
-      box-shadow: 0 8px 24px rgba(0,0,0,0.8);
+      background: #121214;
+      color: #FFFFFF;
+      border-radius: 14px;
+      border: 1px solid #3F3F46;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.85);
+      padding: 4px;
     }
-    .leaflet-popup-tip { background: #18181B; }
-    .popup-title { font-weight: 800; font-size: 14px; color: #FACC15; margin-bottom: 2px; }
-    .popup-sub { font-size: 12px; color: #A1A1AA; margin-bottom: 3px; line-height: 1.4; }
-    .popup-tag { display: inline-block; padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: 700; margin-top: 4px; }
-    .tag-green { background: #052E16; color: #4ADE80; border: 1px solid #15803D; }
-    .tag-yellow { background: #422006; color: #FDE047; border: 1px solid #A16207; }
-    .tag-blue { background: #082F49; color: #38BDF8; border: 1px solid #0284C7; }
+    .leaflet-popup-tip {
+      background: #121214;
+    }
+    .popup-container {
+      padding: 8px 4px;
+    }
+    .popup-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 6px;
+    }
+    .popup-title {
+      font-size: 14px;
+      font-weight: 900;
+      color: #FACC15;
+    }
+    .popup-badge {
+      font-size: 10px;
+      font-weight: 800;
+      padding: 2px 6px;
+      border-radius: 4px;
+    }
+    .badge-green { background: #052E16; color: #4ADE80; border: 1px solid #15803D; }
+    .badge-yellow { background: #422006; color: #FDE047; border: 1px solid #A16207; }
+    .badge-blue { background: #082F49; color: #38BDF8; border: 1px solid #0284C7; }
+    .popup-row {
+      font-size: 11px;
+      color: #D4D4D8;
+      margin-bottom: 3px;
+      line-height: 1.4;
+    }
+    .popup-sub {
+      font-size: 11px;
+      color: #94A3B8;
+      margin-bottom: 8px;
+    }
+    .popup-gmap-btn {
+      display: block;
+      background: #2563EB;
+      color: #FFFFFF;
+      text-align: center;
+      text-decoration: none;
+      padding: 6px 10px;
+      border-radius: 8px;
+      font-size: 11px;
+      font-weight: 800;
+      margin-top: 6px;
+      transition: background 0.2s;
+    }
+    .popup-gmap-btn:hover {
+      background: #1D4ED8;
+    }
   </style>
 </head>
 <body>
   <div id="map"></div>
+
+  <!-- Layer Switcher (Google Roadmap / Google Satellite) -->
+  <div class="layer-controls">
+    <button id="btn-roadmap" class="layer-btn active" onclick="switchLayer('roadmap')">🗺️ Google แผนที่ถนน</button>
+    <button id="btn-satellite" class="layer-btn" onclick="switchLayer('satellite')">🛰️ Google ดาวเทียม</button>
+  </div>
+
   <script>
     var riders = ${ridersJson};
     var shops = ${shopsJson};
     var centerLat = ${centerLat};
     var centerLng = ${centerLng};
 
-    var map = L.map('map').setView([centerLat, centerLng], 14);
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-      maxZoom: 19,
-      attribution: '© OpenStreetMap'
-    }).addTo(map);
+    var map = L.map('map', { zoomControl: true }).setView([centerLat, centerLng], 14);
+
+    // Genuine Google Maps Tile Layers
+    var googleRoadmap = L.tileLayer('https://mt{s}.google.com/vt/lyrs=m&x={x}&y={y}&z={z}', {
+      maxZoom: 20,
+      subdomains: ['0', '1', '2', '3'],
+      attribution: '© Google Maps'
+    });
+
+    var googleSatellite = L.tileLayer('https://mt{s}.google.com/vt/lyrs=y&x={x}&y={y}&z={z}', {
+      maxZoom: 20,
+      subdomains: ['0', '1', '2', '3'],
+      attribution: '© Google Maps Satellite'
+    });
+
+    // Default to Google Maps Roadmap
+    googleRoadmap.addTo(map);
+    var currentLayer = googleRoadmap;
+
+    function switchLayer(type) {
+      if (type === 'roadmap') {
+        map.removeLayer(googleSatellite);
+        map.addLayer(googleRoadmap);
+        currentLayer = googleRoadmap;
+        document.getElementById('btn-roadmap').classList.add('active');
+        document.getElementById('btn-satellite').classList.remove('active');
+      } else {
+        map.removeLayer(googleRoadmap);
+        map.addLayer(googleSatellite);
+        currentLayer = googleSatellite;
+        document.getElementById('btn-satellite').classList.add('active');
+        document.getElementById('btn-roadmap').classList.remove('active');
+      }
+    }
 
     var group = [];
 
-    // Add Rider Markers
+    // Add Live Online Rider Markers
     riders.forEach(function(r) {
       var isDevice = r.id === 1;
       var isDelivering = r.status === 'delivering';
-      var cls = 'rider-pin' + (isDevice ? ' device' : isDelivering ? ' delivering' : '');
+      var radarCls = isDevice ? 'radar-red' : isDelivering ? 'radar-yellow' : 'radar-green';
+      var pinCls = isDevice ? 'pin-rider-device' : isDelivering ? 'pin-rider-delivering' : 'pin-rider-avail';
+      var shortName = r.name.split(' ')[0];
+
+      var iconHtml =
+        '<div class="custom-marker-wrapper">' +
+          '<div class="radar-pulse ' + radarCls + '"></div>' +
+          '<div class="pin-circle ' + pinCls + '">🛵</div>' +
+          '<div class="pin-label-pill">' +
+            '<span class="online-indicator"></span>' +
+            '<span>' + shortName + '</span>' +
+          '</div>' +
+        '</div>';
+
       var icon = L.divIcon({
-        className: 'custom-icon',
-        html: '<div class="' + cls + '">🛵</div>',
-        iconSize: [32, 32],
-        iconAnchor: [16, 16]
+        className: 'rider-marker-container',
+        html: iconHtml,
+        iconSize: [60, 52],
+        iconAnchor: [30, 20]
       });
+
       var m = L.marker([r.lat, r.lng], { icon: icon }).addTo(map);
-      var popupHtml = '<div class="popup-title">🛵 ' + r.name + '</div>' +
-        '<div class="popup-sub">📍 ' + r.location_name + '</div>' +
-        '<div class="popup-sub">พิกัด GPS: ' + r.lat.toFixed(4) + ', ' + r.lng.toFixed(4) + '</div>' +
-        '<div class="popup-sub">🔋 แบต: ' + r.battery + '% | ⚡ ' + r.speed_kmh + ' กม./ชม. | ทะเบียน: ' + r.plate + '</div>' +
-        '<span class="popup-tag ' + (r.status === 'available' ? 'tag-green' : 'tag-yellow') + '">' + r.status_text + '</span>';
-      m.bindPopup(popupHtml);
+
+      var popupHtml =
+        '<div class="popup-container">' +
+          '<div class="popup-header">' +
+            '<span class="popup-title">🛵 ' + r.name + '</span>' +
+            '<span class="popup-badge ' + (r.status === 'available' ? 'badge-green' : 'badge-yellow') + '">' +
+              (r.status === 'available' ? '🟢 ออนไลน์พร้อมวิ่ง' : '⚡ กำลังส่ง') +
+            '</span>' +
+          '</div>' +
+          '<div class="popup-row">📍 <b>จุดประจำการ:</b> ' + r.location_name + '</div>' +
+          '<div class="popup-row">🌐 <b>พิกัด Google:</b> ' + r.lat.toFixed(4) + ', ' + r.lng.toFixed(4) + '</div>' +
+          '<div class="popup-row">🔋 <b>แบตเตอรี่:</b> ' + r.battery + '% | ⚡ <b>ความเร็ว:</b> ' + r.speed_kmh + ' กม./ชม.</div>' +
+          '<div class="popup-sub">ทะเบียนรถ: ' + r.plate + ' • โทร: ' + r.phone + '</div>' +
+          '<a href="https://www.google.com/maps/search/?api=1&query=' + r.lat + ',' + r.lng + '" target="_blank" class="popup-gmap-btn">' +
+            '🗺️ เปิดดูบน Google Maps เต็มจอ ↗' +
+          '</a>' +
+        '</div>';
+
+      m.bindPopup(popupHtml, { minWidth: 230 });
       group.push(m);
     });
 
-    // Add Shop Markers
+    // Add Live Partner Shop Markers
     shops.forEach(function(s) {
+      var iconHtml =
+        '<div class="custom-marker-wrapper">' +
+          '<div class="pin-circle pin-shop">🏪</div>' +
+          '<div class="pin-label-pill">' +
+            '<span>' + s.name.split(' ')[0] + '</span>' +
+          '</div>' +
+        '</div>';
+
       var icon = L.divIcon({
-        className: 'custom-icon',
-        html: '<div class="shop-pin">🏪</div>',
-        iconSize: [32, 32],
-        iconAnchor: [16, 16]
+        className: 'shop-marker-container',
+        html: iconHtml,
+        iconSize: [60, 52],
+        iconAnchor: [30, 20]
       });
+
       var m = L.marker([s.lat, s.lng], { icon: icon }).addTo(map);
-      var popupHtml = '<div class="popup-title">🏪 ' + s.name + '</div>' +
-        '<div class="popup-sub">🍽️ ' + s.category + ' | ⭐ ' + s.rating + '</div>' +
-        '<div class="popup-sub">📍 ' + s.address + '</div>' +
-        '<div class="popup-sub">พิกัด GPS: ' + s.lat.toFixed(4) + ', ' + s.lng.toFixed(4) + '</div>' +
-        '<span class="popup-tag tag-blue">เปิดให้บริการ (มี ' + s.active_orders + ' ออเดอร์)</span>';
-      m.bindPopup(popupHtml);
+
+      var popupHtml =
+        '<div class="popup-container">' +
+          '<div class="popup-header">' +
+            '<span class="popup-title">🏪 ' + s.name + '</span>' +
+            '<span class="popup-badge badge-blue">เปิดร้านค้า</span>' +
+          '</div>' +
+          '<div class="popup-row">🍽️ <b>หมวดหมู่:</b> ' + s.category + ' | ⭐ ' + s.rating + '</div>' +
+          '<div class="popup-row">📍 <b>ที่อยู่:</b> ' + s.address + '</div>' +
+          '<div class="popup-row">🌐 <b>พิกัด Google:</b> ' + s.lat.toFixed(4) + ', ' + s.lng.toFixed(4) + '</div>' +
+          '<div class="popup-sub">📦 ออเดอร์กำลังทำ: ' + s.active_orders + ' รายการ • โทร: ' + s.phone + '</div>' +
+          '<a href="https://www.google.com/maps/search/?api=1&query=' + s.lat + ',' + s.lng + '" target="_blank" class="popup-gmap-btn">' +
+            '🗺️ เปิดดูบน Google Maps เต็มจอ ↗' +
+          '</a>' +
+        '</div>';
+
+      m.bindPopup(popupHtml, { minWidth: 230 });
       group.push(m);
     });
 

@@ -673,7 +673,7 @@ export default function AdminDashboardScreen() {
               onPress={() => setMapViewMode('multi')}
             >
               <Text style={[styles.viewModeText, mapViewMode === 'multi' && styles.viewModeTextActive]}>
-                🌐 แผนที่รวมจุดทุกคน ({riders.length + shops.length} จุด)
+                🌐 แผนที่ Google สดรวมทุกคน ({riders.length + shops.length} จุดออนไลน์)
               </Text>
             </TouchableOpacity>
             <TouchableOpacity
@@ -681,7 +681,7 @@ export default function AdminDashboardScreen() {
               onPress={() => setMapViewMode('single')}
             >
               <Text style={[styles.viewModeText, mapViewMode === 'single' && styles.viewModeTextActive]}>
-                🛰️ Google Maps เจาะจง
+                🛰️ Google Maps ดาวเทียมเจาะจง
               </Text>
             </TouchableOpacity>
           </View>
@@ -695,33 +695,41 @@ export default function AdminDashboardScreen() {
                   <View style={{ flex: 1 }}>
                     <Text style={styles.mapTargetTitle} numberOfLines={1}>
                       {mapViewMode === 'multi'
-                        ? `แผนที่พิกัดสดรวม (${riders.length} ไรเดอร์ + ${shops.length} ร้านค้า)`
+                        ? `แผนที่พิกัดสด Google Maps (${riders.length} ไรเดอร์ + ${shops.length} ร้านค้า)`
                         : activeTitle}
                     </Text>
                     <Text style={styles.mapCoordsText}>
                       {mapViewMode === 'multi'
-                        ? `แสดงหมุดพิกัดทุกคนพร้อมกันบนแผนที่ (คลิกดูรายละเอียดที่หมุดได้)`
+                        ? `ออนไลน์ในแมพจริงบน Google พร้อมเรดาร์สัญญาณสด (สลับโหมดถนน/ดาวเทียมได้)`
                         : `พิกัด GPS: ${activeLat.toFixed(4)}, ${activeLng.toFixed(4)}`}
                     </Text>
                   </View>
                 </View>
-                {mapViewMode === 'single' ? (
+
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  {mapViewMode === 'multi' && (
+                    <TouchableOpacity
+                      style={styles.autoDistributeQuickBtn}
+                      onPress={handleAutoDistributeAll}
+                      activeOpacity={0.8}
+                    >
+                      <Text style={styles.autoDistributeQuickText}>⚡ กระจายจุดทุกคน</Text>
+                    </TouchableOpacity>
+                  )}
                   <TouchableOpacity
                     style={styles.openExternalMapBtn}
-                    onPress={() => FleetService.openInGoogleMaps(activeLat, activeLng, activeTitle)}
+                    onPress={() =>
+                      FleetService.openInGoogleMaps(
+                        mapViewMode === 'multi' ? (riders[0]?.lat || 16.1914) : activeLat,
+                        mapViewMode === 'multi' ? (riders[0]?.lng || 103.2893) : activeLng,
+                        mapViewMode === 'multi' ? 'Dumri Live Fleet Center' : activeTitle
+                      )
+                    }
                     activeOpacity={0.8}
                   >
                     <Text style={styles.openExternalMapText}>เปิด Google Maps ↗</Text>
                   </TouchableOpacity>
-                ) : (
-                  <TouchableOpacity
-                    style={styles.autoDistributeQuickBtn}
-                    onPress={handleAutoDistributeAll}
-                    activeOpacity={0.8}
-                  >
-                    <Text style={styles.autoDistributeQuickText}>⚡ กระจายจุดทุกคน</Text>
-                  </TouchableOpacity>
-                )}
+                </View>
               </View>
 
               {/* Embedded Web Map or Native Fallback */}
@@ -732,16 +740,16 @@ export default function AdminDashboardScreen() {
                     title="All Fleet Markers Map"
                     srcDoc={multiMarkerHtml}
                     width="100%"
-                    height="290"
+                    height="340"
                     style={{ border: 0, borderRadius: 12 }}
                   />
                 ) : (
                   // @ts-ignore
                   <iframe
                     title="Google Maps Fleet View"
-                    src={`https://maps.google.com/maps?q=${activeLat},${activeLng}&z=14&output=embed`}
+                    src={`https://maps.google.com/maps?q=${activeLat},${activeLng}&z=15&output=embed`}
                     width="100%"
-                    height="290"
+                    height="340"
                     style={{ border: 0, borderRadius: 12 }}
                     loading="lazy"
                   />
