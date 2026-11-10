@@ -15,6 +15,7 @@ import {
 import { useAuth } from '../../src/context/AuthContext';
 import { DemoStore, type DemoReview } from '../../src/services/demoStore';
 import { supabase } from '../../src/lib/supabase';
+import { getSatisfactionTheme, getSatisfactionColor } from '../../src/utils/satisfaction';
 
 type FilterType = 'all' | '5' | '4' | 'pending';
 
@@ -140,8 +141,47 @@ export default function MerchantReviewsScreen() {
     return true;
   });
 
-  const totalReviewsCount = 128; // official total
-  const avgRating = 4.9;
+  // Dynamic metrics & star breakdown
+  // Baseline Khao Man Gai Midnight reviews (128 total)
+  const baseCounts = { 5: 112, 4: 12, 3: 3, 2: 1, 1: 0 };
+
+  // Real dynamic reviews submitted in app (id > 10)
+  const additionalReviews = reviews.filter((r) => r.id > 10);
+  const starCounts = { ...baseCounts };
+  additionalReviews.forEach((r) => {
+    const star = Math.min(5, Math.max(1, Math.round(r.rating || 5))) as 1 | 2 | 3 | 4 | 5;
+    starCounts[star] = (starCounts[star] || 0) + 1;
+  });
+
+  const totalReviewsCount =
+    starCounts[5] + starCounts[4] + starCounts[3] + starCounts[2] + starCounts[1];
+
+  const totalScore =
+    starCounts[5] * 5 +
+    starCounts[4] * 4 +
+    starCounts[3] * 3 +
+    starCounts[2] * 2 +
+    starCounts[1] * 1;
+
+  const avgRating =
+    totalReviewsCount > 0 ? Number((totalScore / totalReviewsCount).toFixed(1)) : 4.9;
+
+  // Positive reviews: 4 and 5 stars
+  const satisfiedCount = starCounts[5] + starCounts[4];
+  const calculatedPercent =
+    totalReviewsCount > 0 ? Math.round((satisfiedCount / totalReviewsCount) * 100) : 98;
+
+  // Interactive test preview for the user (cycles >70% -> 40-69% -> <40% -> live)
+  const [testOverridePercent, setTestOverridePercent] = useState<number | null>(null);
+  const activePercent = testOverridePercent !== null ? testOverridePercent : calculatedPercent;
+  const satTheme = getSatisfactionTheme(activePercent);
+
+  // Width percentages for star distribution bars
+  const width5 = `${Math.round((starCounts[5] / totalReviewsCount) * 100)}%`;
+  const width4 = `${Math.round((starCounts[4] / totalReviewsCount) * 100)}%`;
+  const width3 = `${Math.round((starCounts[3] / totalReviewsCount) * 100)}%`;
+  const width2 = `${Math.round((starCounts[2] / totalReviewsCount) * 100)}%`;
+  const width1 = `${Math.round((starCounts[1] / totalReviewsCount) * 100)}%`;
 
   return (
     <SafeAreaView style={styles.safeContainer}>
@@ -195,9 +235,31 @@ export default function MerchantReviewsScreen() {
             <Text style={styles.heroRatingScore}>{avgRating}</Text>
             <Text style={styles.heroRatingStars}>★★★★★</Text>
             <Text style={styles.heroTotalCount}>{totalReviewsCount} รีวิวทั้งหมด</Text>
-            <View style={styles.satisfactionBadge}>
-              <Text style={styles.satisfactionText}>❤️ 98% พึงพอใจมาก</Text>
-            </View>
+            <TouchableOpacity
+              activeOpacity={0.7}
+              onPress={() => {
+                // Cycle through test values to easily preview all 3 color states
+                if (activePercent >= 70) {
+                  setTestOverridePercent(55); // Orange (40-69%)
+                } else if (activePercent >= 40) {
+                  setTestOverridePercent(30); // Red (<40%)
+                } else {
+                  setTestOverridePercent(null); // Back to live (Green >70%)
+                }
+              }}
+              style={[
+                styles.satisfactionBadge,
+                {
+                  backgroundColor: satTheme.bgColor,
+                  borderColor: satTheme.borderColor,
+                  borderWidth: 1,
+                },
+              ]}
+            >
+              <Text style={[styles.satisfactionText, { color: satTheme.color }]}>
+                {satTheme.icon} {satTheme.percent}% {satTheme.label}
+              </Text>
+            </TouchableOpacity>
           </View>
 
           {/* Star Distribution Breakdown */}
@@ -205,42 +267,100 @@ export default function MerchantReviewsScreen() {
             <View style={styles.barRow}>
               <Text style={styles.barStarLabel}>5 ดาว</Text>
               <View style={styles.barTrack}>
-                <View style={[styles.barFill, { width: '88%' }]} />
+                <View style={[styles.barFill, { width: width5 as any }]} />
               </View>
-              <Text style={styles.barCountLabel}>112</Text>
+              <Text style={styles.barCountLabel}>{starCounts[5]}</Text>
             </View>
 
             <View style={styles.barRow}>
               <Text style={styles.barStarLabel}>4 ดาว</Text>
               <View style={styles.barTrack}>
-                <View style={[styles.barFill, { width: '10%' }]} />
+                <View style={[styles.barFill, { width: width4 as any }]} />
               </View>
-              <Text style={styles.barCountLabel}>12</Text>
+              <Text style={styles.barCountLabel}>{starCounts[4]}</Text>
             </View>
 
             <View style={styles.barRow}>
               <Text style={styles.barStarLabel}>3 ดาว</Text>
               <View style={styles.barTrack}>
-                <View style={[styles.barFill, { width: '2%' }]} />
+                <View style={[styles.barFill, { width: width3 as any }]} />
               </View>
-              <Text style={styles.barCountLabel}>3</Text>
+              <Text style={styles.barCountLabel}>{starCounts[3]}</Text>
             </View>
 
             <View style={styles.barRow}>
               <Text style={styles.barStarLabel}>2 ดาว</Text>
               <View style={styles.barTrack}>
-                <View style={[styles.barFill, { width: '1%' }]} />
+                <View style={[styles.barFill, { width: width2 as any }]} />
               </View>
-              <Text style={styles.barCountLabel}>1</Text>
+              <Text style={styles.barCountLabel}>{starCounts[2]}</Text>
             </View>
 
             <View style={styles.barRow}>
               <Text style={styles.barStarLabel}>1 ดาว</Text>
               <View style={styles.barTrack}>
-                <View style={[styles.barFill, { width: '0%' }]} />
+                <View style={[styles.barFill, { width: width1 as any }]} />
               </View>
-              <Text style={styles.barCountLabel}>0</Text>
+              <Text style={styles.barCountLabel}>{starCounts[1]}</Text>
             </View>
+          </View>
+        </View>
+
+        {/* Color Threshold Rule Legend & Live Simulator */}
+        <View style={styles.thresholdLegendCard}>
+          <Text style={styles.legendHeaderTitle}>เกณฑ์คะแนนความพึงพอใจ:</Text>
+          <View style={styles.legendChipsRow}>
+            <TouchableOpacity
+              activeOpacity={0.8}
+              onPress={() => setTestOverridePercent(98)}
+              style={[
+                styles.legendChip,
+                activePercent >= 70 && styles.legendChipSelectedGreen,
+              ]}
+            >
+              <View style={[styles.legendDot, { backgroundColor: '#22C55E' }]} />
+              <Text style={[styles.legendChipText, activePercent >= 70 && { color: '#22C55E', fontWeight: '800' }]}>
+                &gt;70% สีเขียว (98%)
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              activeOpacity={0.8}
+              onPress={() => setTestOverridePercent(55)}
+              style={[
+                styles.legendChip,
+                activePercent >= 40 && activePercent < 70 && styles.legendChipSelectedOrange,
+              ]}
+            >
+              <View style={[styles.legendDot, { backgroundColor: '#F97316' }]} />
+              <Text style={[styles.legendChipText, activePercent >= 40 && activePercent < 70 && { color: '#F97316', fontWeight: '800' }]}>
+                40-69% สีส้ม (55%)
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              activeOpacity={0.8}
+              onPress={() => setTestOverridePercent(30)}
+              style={[
+                styles.legendChip,
+                activePercent < 40 && styles.legendChipSelectedRed,
+              ]}
+            >
+              <View style={[styles.legendDot, { backgroundColor: '#EF4444' }]} />
+              <Text style={[styles.legendChipText, activePercent < 40 && { color: '#EF4444', fontWeight: '800' }]}>
+                &lt;40% สีแดง (30%)
+              </Text>
+            </TouchableOpacity>
+
+            {testOverridePercent !== null && (
+              <TouchableOpacity
+                activeOpacity={0.8}
+                onPress={() => setTestOverridePercent(null)}
+                style={styles.legendResetBtn}
+              >
+                <Text style={styles.legendResetText}>🔄 คำนวณจริง</Text>
+              </TouchableOpacity>
+            )}
           </View>
         </View>
 
@@ -549,16 +669,81 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   satisfactionBadge: {
-    backgroundColor: '#27272A',
     paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
+    paddingVertical: 4,
+    borderRadius: 8,
     marginTop: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   satisfactionText: {
-    color: '#F43F5E',
     fontSize: 10,
     fontWeight: '800',
+  },
+  thresholdLegendCard: {
+    backgroundColor: '#121214',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#222225',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 20,
+  },
+  legendHeaderTitle: {
+    color: '#A1A1AA',
+    fontSize: 11,
+    fontWeight: '700',
+    marginBottom: 8,
+  },
+  legendChipsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    alignItems: 'center',
+  },
+  legendChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#1A1A1E',
+    borderWidth: 1,
+    borderColor: '#2B2B30',
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    borderRadius: 6,
+    gap: 6,
+  },
+  legendChipSelectedGreen: {
+    borderColor: '#22C55E',
+    backgroundColor: 'rgba(34, 197, 94, 0.15)',
+  },
+  legendChipSelectedOrange: {
+    borderColor: '#F97316',
+    backgroundColor: 'rgba(249, 115, 22, 0.15)',
+  },
+  legendChipSelectedRed: {
+    borderColor: '#EF4444',
+    backgroundColor: 'rgba(239, 68, 68, 0.15)',
+  },
+  legendDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  legendChipText: {
+    color: '#D4D4D8',
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  legendResetBtn: {
+    backgroundColor: '#27272A',
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    borderRadius: 6,
+  },
+  legendResetText: {
+    color: '#FACC15',
+    fontSize: 11,
+    fontWeight: '700',
   },
   heroRight: {
     flex: 1,

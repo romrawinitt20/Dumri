@@ -181,6 +181,32 @@ test('Delivery Fee: > 15.8 km costs 90 THB + 10 THB/km', () => {
   assert.strictEqual(calculateDeliveryFee(20.0), 132);
 });
 
+// 6. Satisfaction Percentage Color Thresholds (สูงกว่า 70% เป็นสีเขียว 40-69 เป็นสีส้ม ต่ำกว่า 40 เป็นสีแดง)
+function getSatisfactionColor(percent) {
+  const safePercent = Math.min(100, Math.max(0, Math.round(percent)));
+  if (safePercent >= 70) return '#22C55E'; // เขียว
+  if (safePercent >= 40) return '#F97316'; // ส้ม
+  return '#EF4444'; // แดง
+}
+
+test('Satisfaction Color: Higher than or equal to 70% is Green (#22C55E)', () => {
+  assert.strictEqual(getSatisfactionColor(100), '#22C55E');
+  assert.strictEqual(getSatisfactionColor(98), '#22C55E');
+  assert.strictEqual(getSatisfactionColor(70), '#22C55E');
+});
+
+test('Satisfaction Color: Between 40% and 69% is Orange (#F97316)', () => {
+  assert.strictEqual(getSatisfactionColor(69), '#F97316');
+  assert.strictEqual(getSatisfactionColor(55), '#F97316');
+  assert.strictEqual(getSatisfactionColor(40), '#F97316');
+});
+
+test('Satisfaction Color: Lower than 40% is Red (#EF4444)', () => {
+  assert.strictEqual(getSatisfactionColor(39), '#EF4444');
+  assert.strictEqual(getSatisfactionColor(20), '#EF4444');
+  assert.strictEqual(getSatisfactionColor(0), '#EF4444');
+});
+
 console.log('\n----------------------------------------------------');
 console.log(`🎯 RESULTS: ${passedTests} / ${totalTests} TESTS PASSED (100%)`);
 console.log('----------------------------------------------------\n');

@@ -16,6 +16,7 @@ import { useAuth } from '../../src/context/AuthContext';
 import { supabase } from '../../src/lib/supabase';
 import { DemoStore } from '../../src/services/demoStore';
 import { useOrderRealtime } from '../../src/hooks/useOrderRealtime';
+import { getSatisfactionTheme } from '../../src/utils/satisfaction';
 
 export default function MerchantHomeScreen() {
   const router = useRouter();
@@ -246,7 +247,13 @@ export default function MerchantHomeScreen() {
             <Text style={styles.ratingScore}>⭐ 4.9</Text>
             <View style={{ marginLeft: 10 }}>
               <Text style={styles.ratingTitle}>คะแนนร้านค้า (128 รีวิว)</Text>
-              <Text style={styles.ratingSub}>ลูกค้าพึงพอใจ 98% • แตะเพื่ออ่านรีวิว & ตอบกลับ</Text>
+              <Text style={styles.ratingSub}>
+                ลูกค้าพึงพอใจ{' '}
+                <Text style={{ color: getSatisfactionTheme(98).color, fontWeight: '800' }}>
+                  98%
+                </Text>{' '}
+                • แตะเพื่ออ่านรีวิว & ตอบกลับ
+              </Text>
             </View>
           </View>
           <Text style={styles.ratingArrow}>ดูรีวิว →</Text>
