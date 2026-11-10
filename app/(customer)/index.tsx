@@ -18,6 +18,7 @@ import { useAuth } from '../../src/context/AuthContext';
 import { useCart } from '../../src/context/CartContext';
 import { useUserLocation } from '../../src/utils/userLocation';
 import { calculateDeliveryFee, calculateDistanceKm, SHOP_COORDINATES } from '../../src/utils/pricing';
+import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
 import type { AppRole } from '../../src/types/database.types';
 
 const CATEGORIES = [
@@ -119,14 +120,14 @@ export default function CustomerHomeScreen() {
             </Text>
           </TouchableOpacity>
 
-          {/* Home Button (รูปบ้านเพื่อกลับหน้าหลัก) */}
+          {/* Home Button (รูปบ้านสีขาวล้วนเพื่อกลับหน้าหลัก) */}
           <TouchableOpacity
             style={styles.iconBtn}
             onPress={handleHomePress}
             activeOpacity={0.8}
             accessibilityLabel="หน้าหลัก"
           >
-            <Text style={styles.actionIcon}>🏠</Text>
+            <WhiteHomeIcon size={18} color="#FFFFFF" />
           </TouchableOpacity>
 
           {/* Cart Button (รูปรถเข็นสินค้า) */}

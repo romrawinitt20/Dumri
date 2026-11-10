@@ -16,6 +16,7 @@ import { useCart, type CartItemOption } from '../../../src/context/CartContext';
 import type { MenuItem } from '../../../src/types/database.types';
 import { useUserLocation } from '../../../src/utils/userLocation';
 import { calculateDistanceKm, calculateDeliveryFee, SHOP_COORDINATES } from '../../../src/utils/pricing';
+import { WhiteHomeIcon } from '../../../src/components/WhiteHomeIcon';
 
 // Multi-shop catalog matching the showcase design
 const KHAO_MAN_GAI_SHOP = {
@@ -176,7 +177,7 @@ const SHOP_CATALOG: Record<
             onPress={() => router.push('/(customer)')}
             accessibilityLabel="กลับหน้าหลัก"
           >
-            <Text style={{ fontSize: 18 }}>🏠</Text>
+            <WhiteHomeIcon size={18} color="#FFFFFF" />
           </TouchableOpacity>
           <TouchableOpacity
             style={styles.cartIconBtn}

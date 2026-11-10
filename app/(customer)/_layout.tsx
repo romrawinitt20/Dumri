@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import { Tabs, useRouter } from 'expo-router';
 import { Text, Platform, View, ActivityIndicator } from 'react-native';
 import { useAuth } from '../../src/context/AuthContext';
+import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
 
 export default function CustomerTabsLayout() {
   const { session, profile, loading } = useAuth();
@@ -62,7 +63,9 @@ export default function CustomerTabsLayout() {
         name="index"
         options={{
           title: 'หน้าแรก',
-          tabBarIcon: ({ color }) => <Text style={{ fontSize: 18, color }}>🏠</Text>,
+          tabBarIcon: ({ color, focused }) => (
+            <WhiteHomeIcon size={20} color={focused ? '#FFFFFF' : '#A1A1AA'} />
+          ),
         }}
       />
       <Tabs.Screen

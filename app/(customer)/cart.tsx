@@ -3,6 +3,7 @@ import { View, Text, StyleSheet, TouchableOpacity, ScrollView, SafeAreaView, Pla
 import { useRouter } from 'expo-router';
 import { useCart } from '../../src/context/CartContext';
 import { calculateDeliveryFee, calculatePlatformFee } from '../../src/utils/pricing';
+import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
 
 export default function CustomerCartScreen() {
   const router = useRouter();
@@ -27,7 +28,7 @@ export default function CustomerCartScreen() {
             style={styles.headerIconBtn}
             accessibilityLabel="กลับหน้าหลัก"
           >
-            <Text style={{ fontSize: 18 }}>🏠</Text>
+            <WhiteHomeIcon size={18} color="#FFFFFF" />
           </TouchableOpacity>
         </View>
         <View style={styles.emptyContainer}>
@@ -60,7 +61,7 @@ export default function CustomerCartScreen() {
             style={styles.headerIconBtn}
             accessibilityLabel="กลับหน้าหลัก"
           >
-            <Text style={{ fontSize: 18 }}>🏠</Text>
+            <WhiteHomeIcon size={18} color="#FFFFFF" />
           </TouchableOpacity>
           <TouchableOpacity onPress={clearCart} style={styles.clearButton}>
             <Text style={styles.clearText}>ล้าง</Text>

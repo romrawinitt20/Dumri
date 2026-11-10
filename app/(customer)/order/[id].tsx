@@ -27,6 +27,7 @@ import {
   cancelOrderByCustomer,
 } from '../../../src/services/orderService';
 import { DemoStore } from '../../../src/services/demoStore';
+import { WhiteHomeIcon } from '../../../src/components/WhiteHomeIcon';
 import type { OrderStatus, AppRole } from '../../../src/types/database.types';
 
 export default function OrderTrackingScreen() {
@@ -262,7 +263,7 @@ export default function OrderTrackingScreen() {
             style={styles.refreshBtn}
             accessibilityLabel="กลับหน้าหลัก"
           >
-            <Text style={{ fontSize: 16 }}>🏠</Text>
+            <WhiteHomeIcon size={16} color="#FFFFFF" />
           </TouchableOpacity>
           <TouchableOpacity onPress={loadOrder} style={styles.refreshBtn}>
             <Text style={styles.refreshBtnText}>🔄</Text>

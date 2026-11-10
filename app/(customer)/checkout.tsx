@@ -24,6 +24,7 @@ import {
   calculatePlatformFee,
   SHOP_COORDINATES,
 } from '../../src/utils/pricing';
+import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
 import type { PaymentMethod } from '../../src/types/database.types';
 
 export default function CustomerCheckoutScreen() {
@@ -239,7 +240,7 @@ export default function CustomerCheckoutScreen() {
           style={{ padding: 6 }}
           accessibilityLabel="กลับหน้าหลัก"
         >
-          <Text style={{ fontSize: 18 }}>🏠</Text>
+          <WhiteHomeIcon size={18} color="#FFFFFF" />
         </TouchableOpacity>
       </View>
 

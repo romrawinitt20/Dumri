@@ -14,6 +14,7 @@ import { useRouter } from 'expo-router';
 import { supabase } from '../../src/lib/supabase';
 import { DemoStore } from '../../src/services/demoStore';
 import { useAuth } from '../../src/context/AuthContext';
+import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
 import type { OrderStatus } from '../../src/types/database.types';
 
 type OrderListItem = {
@@ -165,7 +166,7 @@ export default function CustomerOrdersScreen() {
             onPress={() => router.push('/(customer)')}
             accessibilityLabel="กลับหน้าหลัก"
           >
-            <Text style={{ fontSize: 18 }}>🏠</Text>
+            <WhiteHomeIcon size={18} color="#FFFFFF" />
           </TouchableOpacity>
           <TouchableOpacity
             style={styles.refreshBtn}

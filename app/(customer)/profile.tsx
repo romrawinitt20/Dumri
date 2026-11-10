@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useAuth } from '../../src/context/AuthContext';
+import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
 import type { AppRole } from '../../src/types/database.types';
 
 export default function CustomerProfileScreen() {
@@ -33,7 +34,7 @@ export default function CustomerProfileScreen() {
           onPress={() => router.push('/(customer)')}
           accessibilityLabel="กลับหน้าหลัก"
         >
-          <Text style={{ fontSize: 18 }}>🏠</Text>
+          <WhiteHomeIcon size={18} color="#FFFFFF" />
         </TouchableOpacity>
       </View>
 
