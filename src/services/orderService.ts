@@ -47,9 +47,9 @@ export async function quoteOrder(
   // 1. Calculate actual distance based on address and shop coordinates
   const addresses = await DemoStore.getAddresses();
   const addr = addresses.find((a) => a.id === addressId) || addresses[0];
-  const shopCoords = SHOP_COORDINATES[merchantId] || SHOP_COORDINATES[1];
+  const shopCoords = SHOP_COORDINATES[merchantId || 2] || SHOP_COORDINATES[2];
 
-  let distance_km = 1.2;
+  let distance_km = 1.5;
   if (addr && shopCoords) {
     distance_km = calculateDistanceKm(shopCoords.lat, shopCoords.lng, addr.lat, addr.lng);
   }

@@ -14,6 +14,8 @@ import {
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCart, type CartItemOption } from '../../../src/context/CartContext';
 import type { MenuItem } from '../../../src/types/database.types';
+import { useUserLocation } from '../../../src/utils/userLocation';
+import { calculateDistanceKm, calculateDeliveryFee, SHOP_COORDINATES } from '../../../src/utils/pricing';
 
 // Multi-shop catalog matching the showcase design
 const KHAO_MAN_GAI_SHOP = {
@@ -112,6 +114,14 @@ const SHOP_CATALOG: Record<
   const shop = SHOP_CATALOG[shopId] || SHOP_CATALOG['1'];
 
   const { addItem, itemCount, subtotal, setCartMerchant } = useCart();
+  const { coords } = useUserLocation();
+
+  // Calculate actual distance & delivery fee dynamically
+  const shopCoords = SHOP_COORDINATES[shop.id || 2] || SHOP_COORDINATES[2];
+  const currentCoords = coords || { lat: 13.7797, lng: 100.5447 };
+  const realDistanceKm = calculateDistanceKm(shopCoords.lat, shopCoords.lng, currentCoords.lat, currentCoords.lng);
+  const realDeliveryFee = calculateDeliveryFee(realDistanceKm);
+  const prepTime = realDistanceKm > 5 ? '30-40 นาที' : realDistanceKm > 2.5 ? '20-25 นาที' : '15 นาที';
 
   const [selectedItem, setSelectedItem] = useState<MenuItem | null>(null);
   const [modalVisible, setModalVisible] = useState(false);
@@ -185,11 +195,11 @@ const SHOP_CATALOG: Record<
               ⭐ {shop.rating} ({shop.reviewCount} รีวิว)
             </Text>
             <Text style={styles.dot}>•</Text>
-            <Text style={styles.metaText}>⏱ {shop.prepTime}</Text>
+            <Text style={styles.metaText}>⏱ {prepTime}</Text>
             <Text style={styles.dot}>•</Text>
-            <Text style={styles.metaText}>📍 {shop.distance}</Text>
+            <Text style={styles.metaText}>📍 {realDistanceKm} กม.</Text>
             <Text style={styles.dot}>•</Text>
-            <Text style={styles.feeText}>ค่าส่งเริ่มต้น ฿{shop.deliveryFee}</Text>
+            <Text style={styles.feeText}>ค่าส่งเริ่มต้น ฿{realDeliveryFee}</Text>
           </View>
         </View>
 

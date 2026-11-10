@@ -17,25 +17,8 @@ import { supabase } from '../../src/lib/supabase';
 import { useAuth } from '../../src/context/AuthContext';
 import { useCart } from '../../src/context/CartContext';
 import { useUserLocation } from '../../src/utils/userLocation';
-import { calculateDeliveryFee } from '../../src/utils/pricing';
+import { calculateDeliveryFee, calculateDistanceKm, SHOP_COORDINATES } from '../../src/utils/pricing';
 import type { AppRole } from '../../src/types/database.types';
-
-// Single test shop matching user requirement: Khao Man Gai Midnight
-const SHOWCASE_SHOPS = [
-  {
-    id: '2',
-    name: 'Khao Man Gai Midnight',
-    category: 'ข้าวมันไก่',
-    description: 'ข้าวมันไก่ตอนสูตรเด็ด ไก่นุ่ม น้ำจิ้มเต้าเจี้ยวรสเด็ด เปิดบริการดึก',
-    rating: '4.9',
-    prepTime: '15 นาที',
-    distance: '2.2 กม.',
-    deliveryFee: '20',
-    isOpen: true,
-    image:
-      'https://images.unsplash.com/photo-1569718212165-3a8278d5f624?q=80&w=800&auto=format&fit=crop',
-  },
-];
 
 const CATEGORIES = [
   'ทั้งหมด',
@@ -51,8 +34,7 @@ export default function CustomerHomeScreen() {
   const [searchVisible, setSearchVisible] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [refreshing, setRefreshing] = useState(false);
-  const [shops, setShops] = useState(SHOWCASE_SHOPS);
-  const { locationName } = useUserLocation();
+  const { locationName, coords, setManualLocation, refreshLocation } = useUserLocation();
   const [selectedAddressText, setSelectedAddressText] = useState(locationName || 'ตำแหน่งปัจจุบัน');
 
   useEffect(() => {
@@ -61,23 +43,36 @@ export default function CustomerHomeScreen() {
     }
   }, [locationName]);
 
+  // Dynamically calculate actual distance and delivery fee from user coords to Khao Man Gai Midnight
+  const shopCoords = SHOP_COORDINATES[2] || { lat: 13.7920, lng: 100.5500 };
+  const currentCoords = coords || { lat: 13.7797, lng: 100.5447 };
+  const realDistanceKm = calculateDistanceKm(shopCoords.lat, shopCoords.lng, currentCoords.lat, currentCoords.lng);
+  const realDeliveryFee = calculateDeliveryFee(realDistanceKm);
+  const prepTime = realDistanceKm > 5 ? '30-40 นาที' : realDistanceKm > 2.5 ? '20-25 นาที' : '15 นาที';
+
+  const liveShops = [
+    {
+      id: '2',
+      name: 'Khao Man Gai Midnight',
+      category: 'ข้าวมันไก่',
+      description: 'ข้าวมันไก่ตอนสูตรเด็ด ไก่นุ่ม น้ำจิ้มเต้าเจี้ยวรสเด็ด เปิดบริการดึก',
+      rating: '4.9',
+      prepTime,
+      distance: `${realDistanceKm} กม.`,
+      deliveryFee: String(realDeliveryFee),
+      isOpen: true,
+      image:
+        'https://images.unsplash.com/photo-1569718212165-3a8278d5f624?q=80&w=800&auto=format&fit=crop',
+    },
+  ];
+
   // Modals
   const [showLocationModal, setShowLocationModal] = useState(false);
   const [showRoleModal, setShowRoleModal] = useState(false);
 
-  const fetchLiveShops = async () => {
-    // Single shop: Khao Man Gai Midnight
-    setShops(SHOWCASE_SHOPS);
-    setRefreshing(false);
-  };
-
-  useEffect(() => {
-    fetchLiveShops();
-  }, []);
-
   const onRefresh = () => {
     setRefreshing(true);
-    fetchLiveShops();
+    refreshLocation().finally(() => setRefreshing(false));
   };
 
   const handleSwitchRole = async (role: AppRole) => {
@@ -100,7 +95,7 @@ export default function CustomerHomeScreen() {
     }
   };
 
-  const filteredShops = shops.filter((shop) => {
+  const filteredShops = liveShops.filter((shop) => {
     const matchesCat =
       activeCategory === 'ทั้งหมด' ||
       shop.category.toLowerCase().includes(activeCategory.toLowerCase());
@@ -321,15 +316,38 @@ export default function CustomerHomeScreen() {
       <Modal visible={showLocationModal} transparent animationType="slide">
         <View style={styles.modalOverlay}>
           <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>📍 เลือกที่อยู่จัดส่ง</Text>
+            <Text style={styles.modalTitle}>📍 เลือกจุดจัดส่ง (คำนวณค่าส่งตามระยะจริง)</Text>
+            <Text style={styles.modalSub}>
+              ค่าจัดส่งจะคำนวณตามพิกัดและระยะห่างจริงจากร้าน Khao Man Gai Midnight
+            </Text>
+
             <TouchableOpacity
-              style={styles.addrPickBtn}
+              style={[styles.addrPickBtn, { borderColor: '#FACC15', borderWidth: 1 }]}
               onPress={() => {
-                setSelectedAddressText('คอนโด อารีย์ ซอย 1');
+                refreshLocation();
                 setShowLocationModal(false);
               }}
             >
-              <Text style={styles.addrPickLabel}>🏠 คอนโด (บ้าน)</Text>
+              <Text style={[styles.addrPickLabel, { color: '#FACC15' }]}>
+                🛰️ ตรวจจับพิกัด GPS สดอัตโนมัติ
+              </Text>
+              <Text style={styles.addrPickDetail}>
+                ใช้ GPS ปัจจุบันของเครื่อง ({coords ? `${coords.lat.toFixed(3)}, ${coords.lng.toFixed(3)}` : 'เปิดการระบุตำแหน่ง'})
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.addrPickBtn}
+              onPress={() => {
+                setManualLocation('คอนโด ลิฟวิง อารีย์ ซอย 1', { lat: 13.7797, lng: 100.5447 });
+                setSelectedAddressText('คอนโด ลิฟวิง อารีย์ ซอย 1');
+                setShowLocationModal(false);
+              }}
+            >
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                <Text style={styles.addrPickLabel}>🏠 คอนโด (บ้าน - อารีย์ ซอย 1)</Text>
+                <Text style={{ color: '#4ADE80', fontWeight: '800', fontSize: 12 }}>1.5 กม. • ฿15</Text>
+              </View>
               <Text style={styles.addrPickDetail}>
                 คอนโด ลิฟวิง อารีย์ ซอย 1, พญาไท, กรุงเทพฯ (ห้อง 804)
               </Text>
@@ -338,13 +356,51 @@ export default function CustomerHomeScreen() {
             <TouchableOpacity
               style={styles.addrPickBtn}
               onPress={() => {
+                setManualLocation('เอสพี ทาวเวอร์ ถ.พหลโยธิน', { lat: 13.7845, lng: 100.5480 });
                 setSelectedAddressText('เอสพี ทาวเวอร์ พหลโยธิน');
                 setShowLocationModal(false);
               }}
             >
-              <Text style={styles.addrPickLabel}>🏢 ที่ทำงาน (ออฟฟิศ)</Text>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                <Text style={styles.addrPickLabel}>🏢 ที่ทำงาน (เอสพี ทาวเวอร์)</Text>
+                <Text style={{ color: '#4ADE80', fontWeight: '800', fontSize: 12 }}>0.9 กม. • ฿15</Text>
+              </View>
               <Text style={styles.addrPickDetail}>
                 อาคารเอสพี ทาวเวอร์ ถ.พหลโยธิน สามเสนใน พญาไท (ชั้น 12)
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.addrPickBtn}
+              onPress={() => {
+                setManualLocation('สยามพารากอน, ปทุมวัน', { lat: 13.7460, lng: 100.5348 });
+                setSelectedAddressText('สยามพารากอน, ปทุมวัน');
+                setShowLocationModal(false);
+              }}
+            >
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                <Text style={styles.addrPickLabel}>🛍️ สยามพารากอน (ปทุมวัน)</Text>
+                <Text style={{ color: '#FACC15', fontWeight: '800', fontSize: 12 }}>5.4 กม. • ฿30</Text>
+              </View>
+              <Text style={styles.addrPickDetail}>
+                ถนนพระรามที่ 1 แขวงปทุมวัน เขตปทุมวัน กรุงเทพฯ
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.addrPickBtn}
+              onPress={() => {
+                setManualLocation('เดอะมอลล์ งามวงศ์วาน', { lat: 13.8580, lng: 100.5410 });
+                setSelectedAddressText('เดอะมอลล์ งามวงศ์วาน');
+                setShowLocationModal(false);
+              }}
+            >
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                <Text style={styles.addrPickLabel}>🚗 เดอะมอลล์ งามวงศ์วาน</Text>
+                <Text style={{ color: '#FB923C', fontWeight: '800', fontSize: 12 }}>7.4 กม. • ฿38</Text>
+              </View>
+              <Text style={styles.addrPickDetail}>
+                ถนนงามวงศ์วาน บางเขน เมืองนนทบุรี นนทบุรี
               </Text>
             </TouchableOpacity>
 

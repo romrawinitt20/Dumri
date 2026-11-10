@@ -52,11 +52,11 @@ export default function CustomerCheckoutScreen() {
   const [orderNote, setOrderNote] = useState('');
   const [submittingOrder, setSubmittingOrder] = useState(false);
 
-  // Dynamic Distance & Pricing
-  const shopCoords = SHOP_COORDINATES[merchantId || 1] || SHOP_COORDINATES[1];
+  // Dynamic Distance & Pricing (Defaults to Khao Man Gai Midnight - Merchant 2)
+  const shopCoords = SHOP_COORDINATES[merchantId || 2] || SHOP_COORDINATES[2];
   const distanceKm = selectedAddress
     ? calculateDistanceKm(shopCoords.lat, shopCoords.lng, selectedAddress.lat, selectedAddress.lng)
-    : 1.2;
+    : 1.5;
   const fallbackDeliveryFee = calculateDeliveryFee(distanceKm);
   const fallbackPlatformFee = calculatePlatformFee(subtotal);
   const estimatedTotal = subtotal + fallbackDeliveryFee + fallbackPlatformFee;
