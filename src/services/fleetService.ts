@@ -77,6 +77,15 @@ export const FleetService = {
       if (customRaw) customRiders = JSON.parse(customRaw);
     } catch {}
 
+    let isRider1Online = true;
+    try {
+      const isOnlineRaw = await AsyncStorage.getItem('dumri_rider_is_online');
+      const isTrackingRaw = await AsyncStorage.getItem('dumri_rider_tracking_active');
+      if (isOnlineRaw !== null) {
+        isRider1Online = isOnlineRaw === 'true' && isTrackingRaw !== 'false';
+      }
+    } catch {}
+
     const nowStr = new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) + ' น.';
 
     const defaultRiders: FleetRider[] = [
@@ -87,11 +96,15 @@ export const FleetService = {
         plate: '1กข-9999 กทม.',
         lat: currentRiderLat,
         lng: currentRiderLng,
-        location_name: currentRiderLoc + ' (จุดประจำการสด GPS)',
-        status: 'available',
-        status_text: 'ว่างพร้อมรับงาน (GPS สด)',
+        location_name: isRider1Online
+          ? currentRiderLoc + ' (จุดประจำการสด GPS)'
+          : currentRiderLoc + ' (ปิดรับงาน - ปิดแชร์ตำแหน่ง)',
+        status: isRider1Online ? 'available' : 'offline',
+        status_text: isRider1Online
+          ? 'ว่างพร้อมรับงาน (ส่งพิกัดสดทุก 1 ชม.)'
+          : 'ปิดรับงาน (ปิดการแชร์ตำแหน่ง)',
         current_order: null,
-        battery: 94,
+        battery: isRider1Online ? 94 : 0,
         speed_kmh: 0,
         last_updated: nowStr,
       },
@@ -319,6 +332,19 @@ export const FleetService = {
   },
 
   /**
+   * Set and persist a rider's online status (opening or closing job acceptance)
+   */
+  async setRiderOnlineStatus(riderId: number, isOnline: boolean) {
+    if (riderId === 1) {
+      await AsyncStorage.setItem('dumri_rider_is_online', isOnline ? 'true' : 'false');
+      await AsyncStorage.setItem('dumri_rider_tracking_active', isOnline ? 'true' : 'false');
+      if (!isOnline) {
+        await AsyncStorage.removeItem('dumri_rider_next_gps_sync');
+      }
+    }
+  },
+
+  /**
    * Update and persist a rider's designated location
    */
   async updateRiderLocation(riderId: number, lat: number, lng: number, locationName?: string) {
@@ -514,6 +540,11 @@ export const FleetService = {
       background: #DC2626;
       border-color: #FACC15;
     }
+    .pin-rider-offline {
+      background: #4B5563;
+      border-color: #9CA3AF;
+      opacity: 0.85;
+    }
     .pin-shop {
       background: #2563EB;
       border-color: #FFFFFF;
@@ -540,6 +571,13 @@ export const FleetService = {
       height: 6px;
       border-radius: 50%;
       background: #22C55E;
+      display: inline-block;
+    }
+    .offline-indicator {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #EF4444;
       display: inline-block;
     }
 
@@ -579,6 +617,7 @@ export const FleetService = {
     .badge-green { background: #052E16; color: #4ADE80; border: 1px solid #15803D; }
     .badge-yellow { background: #422006; color: #FDE047; border: 1px solid #A16207; }
     .badge-blue { background: #082F49; color: #38BDF8; border: 1px solid #0284C7; }
+    .badge-grey { background: #1F2937; color: #9CA3AF; border: 1px solid #4B5563; }
     .popup-row {
       font-size: 11px;
       color: #D4D4D8;
@@ -663,18 +702,19 @@ export const FleetService = {
     // Add Live Online Rider Markers
     riders.forEach(function(r) {
       var isDevice = r.id === 1;
+      var isOffline = r.status === 'offline';
       var isDelivering = r.status === 'delivering';
-      var radarCls = isDevice ? 'radar-red' : isDelivering ? 'radar-yellow' : 'radar-green';
-      var pinCls = isDevice ? 'pin-rider-device' : isDelivering ? 'pin-rider-delivering' : 'pin-rider-avail';
+      var radarCls = isOffline ? '' : (isDevice ? 'radar-red' : isDelivering ? 'radar-yellow' : 'radar-green');
+      var pinCls = isOffline ? 'pin-rider-offline' : (isDevice ? 'pin-rider-device' : isDelivering ? 'pin-rider-delivering' : 'pin-rider-avail');
       var shortName = r.name.split(' ')[0];
 
       var iconHtml =
         '<div class="custom-marker-wrapper">' +
-          '<div class="radar-pulse ' + radarCls + '"></div>' +
+          (!isOffline ? '<div class="radar-pulse ' + radarCls + '"></div>' : '') +
           '<div class="pin-circle ' + pinCls + '">🛵</div>' +
           '<div class="pin-label-pill">' +
-            '<span class="online-indicator"></span>' +
-            '<span>' + shortName + '</span>' +
+            '<span class="' + (isOffline ? 'offline-indicator' : 'online-indicator') + '"></span>' +
+            '<span>' + shortName + (isOffline ? ' (ปิดรับงาน)' : '') + '</span>' +
           '</div>' +
         '</div>';
 
@@ -691,14 +731,16 @@ export const FleetService = {
         '<div class="popup-container">' +
           '<div class="popup-header">' +
             '<span class="popup-title">🛵 ' + r.name + '</span>' +
-            '<span class="popup-badge ' + (r.status === 'available' ? 'badge-green' : 'badge-yellow') + '">' +
-              (r.status === 'available' ? '🟢 ออนไลน์พร้อมวิ่ง' : '⚡ กำลังส่ง') +
+            '<span class="popup-badge ' + (isOffline ? 'badge-grey' : r.status === 'available' ? 'badge-green' : 'badge-yellow') + '">' +
+              (isOffline ? '🔴 ปิดรับงาน (ปิดแชร์พิกัด)' : r.status === 'available' ? '🟢 ออนไลน์พร้อมวิ่ง' : '⚡ กำลังส่ง') +
             '</span>' +
           '</div>' +
           '<div class="popup-row">📍 <b>จุดประจำการ:</b> ' + r.location_name + '</div>' +
-          '<div class="popup-row">🌐 <b>พิกัด Google:</b> ' + r.lat.toFixed(4) + ', ' + r.lng.toFixed(4) + '</div>' +
-          '<div class="popup-row">🔋 <b>แบตเตอรี่:</b> ' + r.battery + '% | ⚡ <b>ความเร็ว:</b> ' + r.speed_kmh + ' กม./ชม.</div>' +
-          '<div class="popup-sub">ทะเบียนรถ: ' + r.plate + ' • โทร: ' + r.phone + '</div>' +
+          '<div class="popup-row">🌐 <b>พิกัด Google:</b> ' + (isOffline ? 'ปิดการแชร์พิกัด' : r.lat.toFixed(4) + ', ' + r.lng.toFixed(4)) + '</div>' +
+          (isOffline
+            ? '<div class="popup-sub" style="color: #F87171; margin-top: 6px;">🛑 ไรเดอร์ปิดรับงานแล้ว ระบบหยุดการติดตามตำแหน่งเรียลไทม์</div>'
+            : '<div class="popup-row">🔋 <b>แบตเตอรี่:</b> ' + r.battery + '% | ⚡ <b>ความเร็ว:</b> ' + r.speed_kmh + ' กม./ชม.</div>' +
+              '<div class="popup-sub">ทะเบียน: ' + r.plate + ' • โทร: ' + r.phone + ' • อัปเดตพิกัดสดทุก 1 ชม.</div>') +
           '<a href="https://www.google.com/maps/search/?api=1&query=' + r.lat + ',' + r.lng + '" target="_blank" class="popup-gmap-btn">' +
             '🗺️ เปิดดูบน Google Maps เต็มจอ ↗' +
           '</a>' +

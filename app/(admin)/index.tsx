@@ -68,6 +68,10 @@ export default function AdminDashboardScreen() {
   const [sendingMessage, setSendingMessage] = useState(false);
   const [riderMessages, setRiderMessages] = useState<DispatchMessage[]>([]);
 
+  const onlineRidersCount = useMemo(() => {
+    return riders.length > 0 ? riders.filter((r) => r.status !== 'offline').length : stats.online_riders;
+  }, [riders, stats.online_riders]);
+
   const handleHomePress = () => {
     scrollRef.current?.scrollTo({ y: 0, animated: true });
     loadDashboard();
@@ -466,12 +470,12 @@ export default function AdminDashboardScreen() {
               <Text style={styles.fleetIcon}>🛵</Text>
               <View style={{ flex: 1 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                  <Text style={styles.fleetVal}>{riders.length > 0 ? riders.length : stats.online_riders} คัน</Text>
+                  <Text style={styles.fleetVal}>{onlineRidersCount} คัน</Text>
                   <View style={styles.mapPillBadge}>
                     <Text style={styles.mapPillText}>🗺️ แผนที่</Text>
                   </View>
                 </View>
-                <Text style={styles.fleetLabel}>ไรเดอร์พร้อมวิ่ง (คลิกดูสด)</Text>
+                <Text style={styles.fleetLabel}>ไรเดอร์ออนไลน์พร้อมวิ่ง (คลิกดูสด)</Text>
               </View>
             </TouchableOpacity>
 
@@ -645,7 +649,7 @@ export default function AdminDashboardScreen() {
               onPress={() => setMapTab('riders')}
             >
               <Text style={[styles.tabText, mapTab === 'riders' && styles.tabTextActive]}>
-                🛵 ไรเดอร์ ({riders.length})
+                🛵 ไรเดอร์ ({onlineRidersCount}/{riders.length})
               </Text>
             </TouchableOpacity>
             <TouchableOpacity
@@ -777,24 +781,29 @@ export default function AdminDashboardScreen() {
             {(mapTab === 'riders' || mapTab === 'all') && (
               <View style={styles.fleetListSection}>
                 <View style={styles.listSectionHeader}>
-                  <Text style={styles.listSectionTitle}>🛵 รายชื่อไรเดอร์ในระบบ ({riders.length} คัน)</Text>
+                  <Text style={styles.listSectionTitle}>🛵 รายชื่อไรเดอร์ในระบบ ({onlineRidersCount}/{riders.length} ออนไลน์)</Text>
                   <Text style={styles.listSectionHint}>คลิกเลือกเพื่อดูพิกัดสด หรือกดส่งข้อความ</Text>
                 </View>
 
                 {riders.map((r) => {
                   const isSelected = selectedRider?.id === r.id;
+                  const isOffline = r.status === 'offline';
                   return (
                     <View
                       key={`rider-${r.id}`}
-                      style={[styles.itemCard, isSelected && styles.itemCardSelected]}
+                      style={[
+                        styles.itemCard,
+                        isSelected && styles.itemCardSelected,
+                        isOffline && { borderColor: '#27272A', opacity: 0.8 },
+                      ]}
                     >
                       <View style={styles.itemHeader}>
                         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
-                          <View style={styles.riderAvatarBadge}>
+                          <View style={[styles.riderAvatarBadge, isOffline && { backgroundColor: '#27272A' }]}>
                             <Text style={styles.riderAvatarText}>🛵</Text>
                           </View>
                           <View style={{ flex: 1 }}>
-                            <Text style={styles.itemTitle}>{r.name}</Text>
+                            <Text style={[styles.itemTitle, isOffline && { color: '#9CA3AF' }]}>{r.name}</Text>
                             <Text style={styles.itemMeta}>
                               ทะเบียน: {r.plate} • โทร: {r.phone}
                             </Text>
@@ -805,6 +814,8 @@ export default function AdminDashboardScreen() {
                             styles.statusPill,
                             r.status === 'available'
                               ? styles.statusPillGreen
+                              : isOffline
+                              ? styles.statusPillRed
                               : styles.statusPillYellow,
                           ]}
                         >
@@ -813,6 +824,8 @@ export default function AdminDashboardScreen() {
                               styles.statusPillText,
                               r.status === 'available'
                                 ? styles.statusPillTextGreen
+                                : isOffline
+                                ? styles.statusPillTextRed
                                 : styles.statusPillTextYellow,
                             ]}
                           >
@@ -1848,6 +1861,11 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#A16207',
   },
+  statusPillRed: {
+    backgroundColor: '#450A0A',
+    borderWidth: 1,
+    borderColor: '#B91C1C',
+  },
   statusPillText: {
     fontSize: 11,
     fontWeight: '800',
@@ -1857,6 +1875,9 @@ const styles = StyleSheet.create({
   },
   statusPillTextYellow: {
     color: '#FDE047',
+  },
+  statusPillTextRed: {
+    color: '#F87171',
   },
   itemTelemetryRow: {
     flexDirection: 'row',

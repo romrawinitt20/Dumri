@@ -13,6 +13,7 @@ import {
   Alert,
   Modal,
 } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useRouter } from 'expo-router';
 import { useAuth } from '../../src/context/AuthContext';
 import { useOrderRealtime } from '../../src/hooks/useOrderRealtime';
@@ -62,7 +63,10 @@ export default function RiderHomeScreen() {
     isGpsActive,
     detecting: gpsDetecting,
     lastUpdated: gpsLastUpdated,
+    nextSyncAt: gpsNextSyncAt,
+    countdownMinutes: gpsCountdownMinutes,
     refreshLocation,
+    forceSyncLocation,
   } = useRiderLocation(isOnline);
   const [showLocationModal, setShowLocationModal] = useState(false);
   const [adminMessage, setAdminMessage] = useState<DispatchMessage | null>(null);
@@ -248,15 +252,27 @@ export default function RiderHomeScreen() {
     setIsOnline(val);
     setUpdating(true);
     try {
+      await AsyncStorage.setItem('dumri_rider_is_online', val ? 'true' : 'false');
+      await AsyncStorage.setItem('dumri_rider_tracking_active', val ? 'true' : 'false');
+      await FleetService.setRiderOnlineStatus(1, val);
       await supabase.rpc('fn_rider_set_online', { p_is_online: val });
     } catch (err: any) {
       console.warn('Toggle online fallback:', err.message);
     } finally {
       setUpdating(false);
       if (val) {
+        await refreshLocation();
         await loadAvailableJobs();
+        Alert.alert(
+          '🟢 เปิดรับงานแล้ว',
+          'ระบบเริ่มต้นจับตำแหน่ง GPS เรียลไทม์ และจะส่งพิกัดให้อัตโนมัติทุก 1 ชั่วโมง'
+        );
       } else {
         setJobs([]);
+        Alert.alert(
+          '🔴 ปิดรับงานแล้ว',
+          'ระบบปิดการติดตามและหยุดการส่งตำแหน่ง GPS เรียบร้อยแล้ว'
+        );
       }
     }
   };
@@ -383,12 +399,18 @@ export default function RiderHomeScreen() {
               onPress={() => setShowLocationModal(true)}
               activeOpacity={0.8}
             >
-              <View style={[styles.gpsDot, { backgroundColor: isGpsActive ? '#22C55E' : '#EAB308' }]} />
+              <View style={[styles.gpsDot, { backgroundColor: isOnline ? '#22C55E' : '#EF4444' }]} />
               <TabIcon name="navigation" size={12} color="#FFFFFF" style={{ marginRight: 4 }} />
               <Text style={styles.locationStripText} numberOfLines={1}>
-                จุดปัจจุบัน: <Text style={styles.locationStripBold}>{locationName}</Text>
+                {isOnline ? (
+                  <>จุด: <Text style={styles.locationStripBold}>{locationName}</Text></>
+                ) : (
+                  <Text style={{ color: '#EF4444', fontWeight: '700' }}>ปิดการแชร์ตำแหน่ง GPS</Text>
+                )}
               </Text>
-              <Text style={styles.gpsAutoBadge}>{gpsDetecting ? 'กำลังจับ...' : 'จับออโต้'}</Text>
+              <Text style={[styles.gpsAutoBadge, !isOnline && { backgroundColor: '#450A0A', color: '#F87171' }]}>
+                {isOnline ? (gpsDetecting ? 'กำลังจับ...' : `ส่งทุก 1 ชม. (อีก ${gpsCountdownMinutes}น.)`) : 'ปิดติดตาม'}
+              </Text>
             </TouchableOpacity>
           </View>
 
@@ -618,61 +640,80 @@ export default function RiderHomeScreen() {
             {/* Current Active Location Card */}
             <View style={styles.activeGpsCard}>
               <View style={styles.activeGpsRow}>
-                <View style={styles.gpsLiveIndicator}>
-                  <View style={styles.gpsInnerCircle} />
+                <View style={[styles.gpsLiveIndicator, !isOnline && { backgroundColor: '#7F1D1D' }]}>
+                  <View style={[styles.gpsInnerCircle, !isOnline && { backgroundColor: '#EF4444' }]} />
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.activeGpsLabel}>สถานะสัญญาณ GPS เรียลไทม์:</Text>
-                  <Text style={styles.activeGpsStatus}>🟢 ติดตามพิกัดดาวเทียมเรียลไทม์ (ความแม่นยำ ±{accuracy || 10} ม.)</Text>
+                  <Text style={[styles.activeGpsStatus, !isOnline && { color: '#F87171' }]}>
+                    {isOnline
+                      ? `🟢 เปิดรับงาน: ติดตามและส่งตำแหน่งเรียลไทม์ทุก 1 ชั่วโมง (ความแม่นยำ ±${accuracy || 10} ม.)`
+                      : `🔴 ปิดรับงาน: ปิดระบบติดตามและหยุดการส่งตำแหน่ง GPS แล้ว`}
+                  </Text>
                 </View>
               </View>
 
               <View style={styles.activeGpsDetailBox}>
                 <View style={styles.gpsDetailRow}>
                   <Text style={styles.gpsDetailLabel}>พื้นที่ปัจจุบัน:</Text>
-                  <Text style={styles.gpsDetailValue}>{locationName}</Text>
+                  <Text style={styles.gpsDetailValue}>
+                    {isOnline ? locationName : 'ปิดรับงาน (ไม่แชร์ตำแหน่ง GPS)'}
+                  </Text>
                 </View>
                 <View style={styles.gpsDetailRow}>
                   <Text style={styles.gpsDetailLabel}>พิกัดสด (Lat, Lng):</Text>
-                  <Text style={styles.gpsDetailCoords}>{coords.lat.toFixed(4)}, {coords.lng.toFixed(4)}</Text>
+                  <Text style={styles.gpsDetailCoords}>
+                    {isOnline ? `${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)}` : 'หยุดการส่งพิกัด'}
+                  </Text>
                 </View>
                 <View style={styles.gpsDetailRow}>
-                  <Text style={styles.gpsDetailLabel}>เวลาอัปเดตเรียลไทม์:</Text>
+                  <Text style={styles.gpsDetailLabel}>รอบการส่งตำแหน่ง:</Text>
+                  <Text style={[styles.gpsDetailValue, { color: isOnline ? '#FACC15' : '#71717A' }]}>
+                    {isOnline
+                      ? `ส่งอัตโนมัติทุก 1 ชั่วโมง (รอบถัดไป: อีก ${gpsCountdownMinutes} นาที)`
+                      : 'ปิดการทำงานตามการปิดรับงาน'}
+                  </Text>
+                </View>
+                <View style={styles.gpsDetailRow}>
+                  <Text style={styles.gpsDetailLabel}>เวลาอัปเดตล่าสุด:</Text>
                   <Text style={styles.gpsDetailTime}>
                     {gpsLastUpdated.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', second: '2-digit' })} น.
                   </Text>
                 </View>
               </View>
 
-              {/* Refresh Auto GPS Button */}
-              <TouchableOpacity
-                style={styles.refreshGpsBtn}
-                onPress={async () => {
-                  await refreshLocation();
-                  Alert.alert('📡 จับพิกัด GPS สำเร็จ', `อัปเดตตำแหน่งเป็น: ${locationName} เรียบร้อยแล้ว`);
-                }}
-                disabled={gpsDetecting}
-                activeOpacity={0.8}
-              >
-                {gpsDetecting ? (
-                  <ActivityIndicator size="small" color="#050505" style={{ marginRight: 8 }} />
-                ) : (
-                  <WhiteRefreshIcon size={16} color="#050505" style={{ marginRight: 8 }} />
-                )}
-                <Text style={styles.refreshGpsBtnText}>
-                  {gpsDetecting ? 'กำลังดึงพิกัดจากดาวเทียม...' : '🛰️ ตรวจจับพิกัด GPS อัตโนมัติอีกครั้ง'}
-                </Text>
-              </TouchableOpacity>
+              {/* Refresh / Force Send Auto GPS Button */}
+              {isOnline && (
+                <TouchableOpacity
+                  style={styles.refreshGpsBtn}
+                  onPress={async () => {
+                    await forceSyncLocation();
+                    Alert.alert('📡 ส่งตำแหน่งเรียลไทม์สำเร็จ', `อัปเดตพิกัด (${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)}) ไปยังระบบแล้ว (เริ่มนับ 1 ชั่วโมงรอบใหม่)`);
+                  }}
+                  disabled={gpsDetecting}
+                  activeOpacity={0.8}
+                >
+                  {gpsDetecting ? (
+                    <ActivityIndicator size="small" color="#050505" style={{ marginRight: 8 }} />
+                  ) : (
+                    <WhiteRefreshIcon size={16} color="#050505" style={{ marginRight: 8 }} />
+                  )}
+                  <Text style={styles.refreshGpsBtnText}>
+                    {gpsDetecting ? 'กำลังส่งพิกัดดาวเทียม...' : '🔄 ส่งพิกัดเดี๋ยวนี้ (ทดสอบส่งก่อน 1 ชม.)'}
+                  </Text>
+                </TouchableOpacity>
+              )}
             </View>
 
             {/* Enforced Auto-GPS Info Banner (Replacing manual selection) */}
             <View style={styles.gpsEnforcedBanner}>
               <View style={styles.gpsEnforcedHeader}>
                 <Text style={styles.gpsEnforcedIcon}>🛡️</Text>
-                <Text style={styles.gpsEnforcedTitle}>บังคับระบุตำแหน่งอัตโนมัติ (Live Tracking)</Text>
+                <Text style={styles.gpsEnforcedTitle}>เงื่อนไขการแชร์ตำแหน่งตามการรับงาน</Text>
               </View>
               <Text style={styles.gpsEnforcedDesc}>
-                ระบบ Dumri ไรเดอร์บังคับจับพิกัดดาวเทียมอัตโนมัติตลอดเวลา เพื่อความเที่ยงธรรมในการคำนวณระยะทางจริง และจับคู่ออเดอร์จากร้านค้าในรัศมีรอบตัวคุณแบบเรียลไทม์ จึงไม่มีการเลือกจุดพื้นที่ด้วยตนเอง
+                • เมื่อเปิดรับงาน: ระบบจะจับพิกัดดาวเทียม GPS ทันที และส่งตำแหน่งเรียลไทม์ทุก 1 ชั่วโมงโดยอัตโนมัติ{'\n'}
+                • เมื่อปิดรับงาน: ระบบจะปิดการติดตามและหยุดส่งตำแหน่งทันที เพื่อความเป็นส่วนตัวสูงสุดของไรเดอร์
               </Text>
             </View>
 
