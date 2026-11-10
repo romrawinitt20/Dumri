@@ -1,7 +1,8 @@
 import React, { useEffect } from 'react';
 import { Tabs, useRouter } from 'expo-router';
-import { Text, Platform, View, ActivityIndicator } from 'react-native';
+import { Platform, View, ActivityIndicator } from 'react-native';
 import { useAuth } from '../../src/context/AuthContext';
+import { TabIcon } from '../../src/components/TabIcon';
 
 export default function AdminTabsLayout() {
   const { session, profile, loading } = useAuth();
@@ -43,7 +44,7 @@ export default function AdminTabsLayout() {
     <Tabs
       screenOptions={{
         headerShown: false,
-        tabBarActiveTintColor: '#FACC15',
+        tabBarActiveTintColor: '#FFFFFF',
         tabBarInactiveTintColor: '#71717A',
         tabBarStyle: {
           backgroundColor: '#0E0E0E',
@@ -63,21 +64,27 @@ export default function AdminTabsLayout() {
         name="index"
         options={{
           title: 'ภาพรวม',
-          tabBarIcon: ({ color }) => <Text style={{ fontSize: 18, color }}>📊</Text>,
+          tabBarIcon: ({ color, focused }) => (
+            <TabIcon name="chart" size={20} color={color} focused={focused} />
+          ),
         }}
       />
       <Tabs.Screen
         name="verify"
         options={{
           title: 'ตรวจอนุมัติ & สลิป',
-          tabBarIcon: ({ color }) => <Text style={{ fontSize: 18, color }}>🔍</Text>,
+          tabBarIcon: ({ color, focused }) => (
+            <TabIcon name="search" size={20} color={color} focused={focused} />
+          ),
         }}
       />
       <Tabs.Screen
         name="ledger"
         options={{
           title: 'บัญชี & ภาษี 7%',
-          tabBarIcon: ({ color }) => <Text style={{ fontSize: 18, color }}>📑</Text>,
+          tabBarIcon: ({ color, focused }) => (
+            <TabIcon name="orders" size={20} color={color} focused={focused} />
+          ),
         }}
       />
     </Tabs>

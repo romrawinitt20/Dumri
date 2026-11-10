@@ -28,6 +28,7 @@ import {
 } from '../../../src/services/orderService';
 import { DemoStore } from '../../../src/services/demoStore';
 import { WhiteHomeIcon } from '../../../src/components/WhiteHomeIcon';
+import { TabIcon } from '../../../src/components/TabIcon';
 import type { OrderStatus, AppRole } from '../../../src/types/database.types';
 
 export default function OrderTrackingScreen() {
@@ -226,7 +227,7 @@ export default function OrderTrackingScreen() {
           <View style={{ width: 44 }} />
         </View>
         <View style={styles.centerContainer}>
-          <Text style={{ fontSize: 44, marginBottom: 12 }}>🔍</Text>
+          <TabIcon name="search" size={48} color="#FFFFFF" style={{ marginBottom: 16 }} />
           <Text style={styles.notFoundTitle}>ไม่พบข้อมูลคำสั่งซื้อ #{orderId}</Text>
           <TouchableOpacity
             style={styles.retryButton}

@@ -16,6 +16,7 @@ import { supabase } from '../../src/lib/supabase';
 import { useAuth } from '../../src/context/AuthContext';
 import { DemoStore } from '../../src/services/demoStore';
 import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
+import { TabIcon } from '../../src/components/TabIcon';
 
 export default function AdminDashboardScreen() {
   const router = useRouter();
@@ -307,7 +308,7 @@ export default function AdminDashboardScreen() {
                 onSubmitEditing={handleSearch}
               />
               <TouchableOpacity style={styles.searchBtn} onPress={handleSearch}>
-                <Text style={{ fontSize: 16 }}>🔍</Text>
+                <TabIcon name="search" size={16} color="#FFFFFF" />
               </TouchableOpacity>
             </View>
 

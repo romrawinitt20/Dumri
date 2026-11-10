@@ -19,6 +19,7 @@ import { useCart } from '../../src/context/CartContext';
 import { useUserLocation } from '../../src/utils/userLocation';
 import { calculateDeliveryFee, calculateDistanceKm, SHOP_COORDINATES } from '../../src/utils/pricing';
 import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
+import { TabIcon } from '../../src/components/TabIcon';
 import type { AppRole } from '../../src/types/database.types';
 
 const CATEGORIES = [
@@ -168,8 +169,9 @@ export default function CustomerHomeScreen() {
               style={[styles.heroControlBtn, searchVisible && styles.heroControlBtnActive]}
               onPress={() => setSearchVisible(!searchVisible)}
               activeOpacity={0.8}
+              accessibilityLabel="ค้นหาร้านอาหาร"
             >
-              <Text style={styles.heroControlIcon}>🔍</Text>
+              <TabIcon name="search" size={18} color="#FFFFFF" />
             </TouchableOpacity>
           </View>
         </View>
@@ -177,7 +179,7 @@ export default function CustomerHomeScreen() {
         {/* Search input when open */}
         {searchVisible && (
           <View style={styles.searchBox}>
-            <Text style={styles.searchBoxIcon}>🔍</Text>
+            <TabIcon name="search" size={16} color="#FFFFFF" style={{ marginRight: 10 }} />
             <TextInput
               style={styles.searchInput}
               placeholder="ค้นหาร้านอาหาร หรือเมนูที่ชอบ..."

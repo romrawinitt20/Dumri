@@ -13,7 +13,8 @@ export type TabIconName =
   | 'bell'
   | 'menu'
   | 'chart'
-  | 'star';
+  | 'star'
+  | 'search';
 
 const ICON_SOURCES: Record<TabIconName, ImageSourcePropType> = {
   home: require('../assets/home-white.png'),
@@ -28,6 +29,7 @@ const ICON_SOURCES: Record<TabIconName, ImageSourcePropType> = {
   menu: require('../assets/icons/menu.png'),
   chart: require('../assets/icons/chart.png'),
   star: require('../assets/icons/star.png'),
+  search: require('../assets/icons/search.png'),
 };
 
 export interface TabIconProps {
