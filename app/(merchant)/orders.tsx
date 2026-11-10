@@ -13,17 +13,23 @@ import {
   Modal,
   TextInput,
 } from 'react-native';
+import { useRouter } from 'expo-router';
 import { useAuth } from '../../src/context/AuthContext';
 import { supabase } from '../../src/lib/supabase';
 import { DemoStore } from '../../src/services/demoStore';
-import type { OrderStatus } from '../../src/types/database.types';
+import { useOrderRealtime } from '../../src/hooks/useOrderRealtime';
+import type { OrderStatus, AppRole } from '../../src/types/database.types';
 
 export default function MerchantOrdersScreen() {
-  const { profile, signOut } = useAuth();
+  const router = useRouter();
+  const { profile, signOut, loginAsDemo } = useAuth();
   const [orders, setOrders] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [activeTab, setActiveTab] = useState<'pending' | 'in_progress' | 'history'>('pending');
+
+  // Incoming order alert popup
+  const [incomingOrder, setIncomingOrder] = useState<any | null>(null);
 
   // Reject order modal
   const [showRejectModal, setShowRejectModal] = useState(false);
@@ -34,6 +40,23 @@ export default function MerchantOrdersScreen() {
   useEffect(() => {
     loadOrders();
   }, [profile]);
+
+  // Realtime hook listening to both Supabase and DemoStore events
+  useOrderRealtime({
+    merchantId: profile?.id || 2,
+    onInsert: (newOrder) => {
+      setIncomingOrder(newOrder);
+      setActiveTab('pending');
+      loadOrders();
+    },
+    onUpdate: (updatedOrder) => {
+      if (updatedOrder && updatedOrder.status === 'placed') {
+        setIncomingOrder(updatedOrder);
+        setActiveTab('pending');
+      }
+      loadOrders();
+    },
+  });
 
   const loadOrders = async () => {
     try {
@@ -67,36 +90,47 @@ export default function MerchantOrdersScreen() {
         console.warn('Supabase merchant orders query fallback:', e);
       }
 
-      // If empty or offline, merge with DemoStore
-      if (fetched.length === 0) {
-        const demoOrders = await DemoStore.getOrders();
-        fetched = demoOrders
-          .filter((o) => o.merchant_id === merchantId)
-          .map((o) => ({
-            id: o.id,
-            order_no: o.order_no,
-            status: o.status,
-            customer_name: o.customer_name,
-            contact_phone: o.customer_phone,
-            drop_address: o.delivery_address,
-            drop_detail: o.delivery_detail,
-            subtotal: o.subtotal,
-            gp_amount: o.gp_amount,
-            merchant_payout: o.merchant_payout,
-            total_amount: o.total_amount,
-            created_at: o.placed_at,
-            order_items: o.items.map((it, idx) => ({
-              id: idx + 1,
-              item_name: it.name,
-              quantity: it.quantity,
-              line_total: it.price * it.quantity,
-              note: it.note,
-              order_item_options: (it.options || []).map((opt) => ({
-                option_name: opt,
-                extra_price: 0,
-              })),
+      // Merge with DemoStore
+      const demoOrders = await DemoStore.getOrders();
+      const mapped = demoOrders
+        .filter(
+          (o) =>
+            o.merchant_id === merchantId ||
+            (merchantId === 2 && (o.merchant_id === 1 || o.merchant_id === 2))
+        )
+        .map((o) => ({
+          id: o.id,
+          order_no: o.order_no,
+          status: o.status,
+          customer_name: o.customer_name,
+          contact_phone: o.customer_phone,
+          drop_address: o.delivery_address,
+          drop_detail: o.delivery_detail,
+          subtotal: o.subtotal,
+          gp_amount: o.gp_amount,
+          merchant_payout: o.merchant_payout,
+          total_amount: o.total_amount,
+          created_at: o.placed_at,
+          order_items: o.items.map((it, idx) => ({
+            id: idx + 1,
+            item_name: it.name,
+            quantity: it.quantity,
+            line_total: it.price * it.quantity,
+            note: it.note,
+            order_item_options: (it.options || []).map((opt) => ({
+              option_name: opt,
+              extra_price: 0,
             })),
-          }));
+          })),
+        }));
+
+      if (fetched.length === 0) {
+        fetched = mapped;
+      } else {
+        const existingIds = new Set(fetched.map((f) => f.id));
+        mapped.forEach((m) => {
+          if (!existingIds.has(m.id)) fetched.push(m);
+        });
       }
 
       setOrders(fetched);
@@ -105,6 +139,21 @@ export default function MerchantOrdersScreen() {
     } finally {
       setLoading(false);
       setRefreshing(false);
+    }
+  };
+
+  const handleRoleSwitch = async (role: AppRole) => {
+    await loginAsDemo(role);
+    switch (role) {
+      case 'customer':
+        router.replace('/(customer)');
+        break;
+      case 'rider':
+        router.replace('/(rider)');
+        break;
+      case 'merchant':
+        router.replace('/(merchant)');
+        break;
     }
   };
 
@@ -132,7 +181,7 @@ export default function MerchantOrdersScreen() {
       const statusLabels: Record<string, string> = {
         merchant_accepted: 'รับออเดอร์เรียบร้อยแล้ว',
         preparing: 'เริ่มปรุงอาหารแล้ว',
-        ready_for_pickup: 'อาหารพร้อมส่งให้ไรเดอร์แล้ว',
+        ready_for_pickup: '📦 อาหารปรุงเสร็จแล้ว!\nระบบได้ส่งต่อใบงานให้ไรเดอร์ในพื้นที่ทันที',
         merchant_rejected: 'ปฏิเสธออเดอร์เรียบร้อยแล้ว',
       };
       Alert.alert('สำเร็จ', statusLabels[newStatus] || 'อัปเดตสถานะเรียบร้อยแล้ว');
@@ -205,6 +254,28 @@ export default function MerchantOrdersScreen() {
           </TouchableOpacity>
           <TouchableOpacity style={styles.refreshBtn} onPress={signOut}>
             <Text style={{ fontSize: 18 }}>🚪</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+
+      {/* Role Testing Quick Bar */}
+      <View style={styles.testRoleBar}>
+        <Text style={styles.testRoleLabel}>⚡ สลับบทบาททดสอบโฟลว์:</Text>
+        <View style={styles.testRoleButtons}>
+          <TouchableOpacity
+            style={styles.rolePill}
+            onPress={() => handleRoleSwitch('customer')}
+          >
+            <Text style={styles.rolePillText}>🍽️ หน้าลูกค้า</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.rolePill, { backgroundColor: '#FACC15' }]}
+            onPress={() => handleRoleSwitch('rider')}
+          >
+            <Text style={[styles.rolePillText, { color: '#000000', fontWeight: '900' }]}>
+              🛵 หน้าไรเดอร์ (รับงาน)
+            </Text>
           </TouchableOpacity>
         </View>
       </View>
@@ -445,6 +516,63 @@ export default function MerchantOrdersScreen() {
 
               <TouchableOpacity style={styles.modalConfirmBtn} onPress={confirmReject}>
                 <Text style={styles.modalConfirmText}>ยืนยันปฏิเสธ</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Incoming Order Alert Modal (เด้งเตือนออเดอร์ใหม่) */}
+      <Modal visible={!!incomingOrder} transparent animationType="slide">
+        <View style={styles.modalOverlay}>
+          <View style={styles.incomingCard}>
+            <View style={styles.incomingBadge}>
+              <Text style={styles.incomingBadgeText}>🔔 มีออเดอร์ใหม่เข้ามาแล้ว!</Text>
+            </View>
+
+            <Text style={styles.incomingOrderNo}>
+              บิล #{incomingOrder?.order_no || incomingOrder?.id}
+            </Text>
+            <Text style={styles.incomingCustomer}>
+              ลูกค้า: {incomingOrder?.customer_name || 'ลูกค้า Dum-Ri'}
+            </Text>
+            <Text style={styles.incomingAddress} numberOfLines={1}>
+              📍 จัดส่ง: {incomingOrder?.delivery_address || incomingOrder?.drop_address || 'ที่อยู่จัดส่ง'}
+            </Text>
+
+            <View style={styles.incomingItemsList}>
+              <Text style={styles.incomingItemsHeader}>รายการอาหารที่สั่ง:</Text>
+              {(incomingOrder?.items || incomingOrder?.order_items || []).map((it: any, idx: number) => (
+                <Text key={idx} style={styles.incomingItemText}>
+                  • {it.name || it.item_name} x {it.quantity}
+                </Text>
+              ))}
+            </View>
+
+            <View style={styles.incomingPriceRow}>
+              <Text style={styles.incomingPriceLabel}>ยอดร้านค้ารับสุทธิ (หัก GP 7%):</Text>
+              <Text style={styles.incomingPriceVal}>
+                ฿{incomingOrder?.merchant_payout || Number(((Number(incomingOrder?.subtotal || 0) * 93) / 100).toFixed(2))}
+              </Text>
+            </View>
+
+            <View style={styles.incomingActions}>
+              <TouchableOpacity
+                style={styles.incomingDismissBtn}
+                onPress={() => setIncomingOrder(null)}
+              >
+                <Text style={styles.incomingDismissText}>ดูในรายการ</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.incomingAcceptBtn}
+                onPress={async () => {
+                  const targetId = incomingOrder.id;
+                  setIncomingOrder(null);
+                  await handleUpdateStatus(targetId, 'preparing');
+                }}
+              >
+                <Text style={styles.incomingAcceptText}>✅ รับออเดอร์ & เริ่มปรุง</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -799,5 +927,140 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontWeight: '800',
     fontSize: 14,
+  },
+  testRoleBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#18181B',
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: '#27272A',
+  },
+  testRoleLabel: {
+    color: '#A1A1AA',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  testRoleButtons: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  rolePill: {
+    backgroundColor: '#27272A',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+  },
+  rolePillText: {
+    color: '#E4E4E7',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  incomingCard: {
+    backgroundColor: '#121214',
+    borderWidth: 2,
+    borderColor: '#FACC15',
+    borderRadius: 20,
+    padding: 20,
+    width: '90%',
+    maxWidth: 420,
+    shadowColor: '#FACC15',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.35,
+    shadowRadius: 16,
+    elevation: 10,
+  },
+  incomingBadge: {
+    backgroundColor: '#FACC15',
+    alignSelf: 'flex-start',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 6,
+    marginBottom: 10,
+  },
+  incomingBadgeText: {
+    color: '#000000',
+    fontWeight: '900',
+    fontSize: 13,
+  },
+  incomingOrderNo: {
+    color: '#FFFFFF',
+    fontSize: 18,
+    fontWeight: '900',
+    marginBottom: 4,
+  },
+  incomingCustomer: {
+    color: '#E4E4E7',
+    fontSize: 13,
+    marginBottom: 2,
+  },
+  incomingAddress: {
+    color: '#71717A',
+    fontSize: 12,
+    marginBottom: 12,
+  },
+  incomingItemsList: {
+    backgroundColor: '#18181B',
+    borderRadius: 10,
+    padding: 10,
+    marginBottom: 12,
+  },
+  incomingItemsHeader: {
+    color: '#A1A1AA',
+    fontSize: 11,
+    fontWeight: '700',
+    marginBottom: 4,
+  },
+  incomingItemText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    lineHeight: 18,
+  },
+  incomingPriceRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'baseline',
+    marginBottom: 16,
+  },
+  incomingPriceLabel: {
+    color: '#A1A1AA',
+    fontSize: 12,
+  },
+  incomingPriceVal: {
+    color: '#4ADE80',
+    fontSize: 20,
+    fontWeight: '900',
+  },
+  incomingActions: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  incomingDismissBtn: {
+    flex: 1,
+    backgroundColor: '#27272A',
+    height: 46,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  incomingDismissText: {
+    color: '#A1A1AA',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  incomingAcceptBtn: {
+    flex: 1.8,
+    backgroundColor: '#FACC15',
+    height: 46,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  incomingAcceptText: {
+    color: '#000000',
+    fontSize: 13,
+    fontWeight: '900',
   },
 });

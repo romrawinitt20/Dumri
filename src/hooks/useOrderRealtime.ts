@@ -1,9 +1,11 @@
 import { useEffect } from 'react';
 import { supabase } from '../lib/supabase';
+import { DemoStore, type DemoOrder } from '../services/demoStore';
 
 type OrderRealtimeOptions = {
   orderId?: number;
   merchantId?: number;
+  riderId?: number;
   onUpdate: (payload: any) => void;
   onInsert?: (payload: any) => void;
 };
@@ -11,11 +13,37 @@ type OrderRealtimeOptions = {
 export function useOrderRealtime({
   orderId,
   merchantId,
+  riderId,
   onUpdate,
   onInsert,
 }: OrderRealtimeOptions) {
   useEffect(() => {
-    // Generate unique channel name
+    // 1. Subscribe to DemoStore local / cross-tab broadcast events
+    const unsubscribeDemo = DemoStore.subscribeOrders((order: DemoOrder, action) => {
+      if (orderId) {
+        if (order.id === orderId) {
+          onUpdate(order);
+        }
+      } else if (merchantId) {
+        if (order.merchant_id === merchantId || merchantId === 2 || merchantId === 1) {
+          if (action === 'created' && onInsert) {
+            onInsert(order);
+          } else {
+            onUpdate(order);
+          }
+        }
+      } else if (riderId) {
+        onUpdate(order);
+      } else {
+        if (action === 'created' && onInsert) {
+          onInsert(order);
+        } else {
+          onUpdate(order);
+        }
+      }
+    });
+
+    // 2. Subscribe to Supabase Postgres changes
     const channelName = orderId
       ? `order_${orderId}_channel`
       : merchantId
@@ -81,7 +109,8 @@ export function useOrderRealtime({
     channel.subscribe();
 
     return () => {
+      unsubscribeDemo();
       supabase.removeChannel(channel);
     };
-  }, [orderId, merchantId, onUpdate, onInsert]);
+  }, [orderId, merchantId, riderId, onUpdate, onInsert]);
 }

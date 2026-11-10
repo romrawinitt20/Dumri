@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { View, Text, StyleSheet, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet, ActivityIndicator, TouchableOpacity } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useAuth } from '../src/context/AuthContext';
 
@@ -49,6 +49,14 @@ export default function IndexScreen() {
       </View>
       <ActivityIndicator size="large" color="#FACC15" style={styles.spinner} />
       <Text style={styles.loadingText}>กำลังเตรียมระบบ...</Text>
+
+      <TouchableOpacity
+        style={styles.manualLoginBtn}
+        onPress={() => router.replace('/(auth)/login')}
+        activeOpacity={0.8}
+      >
+        <Text style={styles.manualLoginText}>แตะที่นี่เพื่อเข้าสู่ระบบ / ทดสอบบทบาท →</Text>
+      </TouchableOpacity>
     </View>
   );
 }
@@ -103,5 +111,19 @@ const styles = StyleSheet.create({
     marginTop: 12,
     fontSize: 13,
     color: '#71717A',
+  },
+  manualLoginBtn: {
+    marginTop: 24,
+    backgroundColor: '#1E1E22',
+    borderWidth: 1,
+    borderColor: '#3F3F46',
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+    borderRadius: 12,
+  },
+  manualLoginText: {
+    color: '#FACC15',
+    fontWeight: '800',
+    fontSize: 14,
   },
 });

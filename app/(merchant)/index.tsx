@@ -15,6 +15,7 @@ import { useRouter } from 'expo-router';
 import { useAuth } from '../../src/context/AuthContext';
 import { supabase } from '../../src/lib/supabase';
 import { DemoStore } from '../../src/services/demoStore';
+import { useOrderRealtime } from '../../src/hooks/useOrderRealtime';
 
 export default function MerchantHomeScreen() {
   const router = useRouter();
@@ -27,10 +28,22 @@ export default function MerchantHomeScreen() {
   const [todaySales, setTodaySales] = useState(1135);
   const [todayGp, setTodayGp] = useState(79.45);
   const [todayNet, setTodayNet] = useState(1055.55);
+  const [incomingBannerOrder, setIncomingBannerOrder] = useState<any | null>(null);
 
   useEffect(() => {
     loadShopData();
   }, [profile]);
+
+  useOrderRealtime({
+    merchantId: profile?.id || 2,
+    onInsert: (order) => {
+      setIncomingBannerOrder(order);
+      loadShopData();
+    },
+    onUpdate: () => {
+      loadShopData();
+    },
+  });
 
   const loadShopData = async () => {
     try {
@@ -136,6 +149,28 @@ export default function MerchantHomeScreen() {
       </View>
 
       <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+        {/* Incoming Order Notification Banner */}
+        {incomingBannerOrder && (
+          <TouchableOpacity
+            style={styles.incomingBanner}
+            onPress={() => {
+              setIncomingBannerOrder(null);
+              router.push('/(merchant)/orders');
+            }}
+            activeOpacity={0.8}
+          >
+            <View style={{ flex: 1 }}>
+              <Text style={styles.incomingBannerTitle}>
+                🔔 มีออเดอร์ใหม่เข้ามา! (#{incomingBannerOrder.order_no || incomingBannerOrder.id})
+              </Text>
+              <Text style={styles.incomingBannerSub}>
+                ลูกค้า: {incomingBannerOrder.customer_name || 'ลูกค้า Dum-Ri'} • ยอดรับสุทธิ ฿{incomingBannerOrder.merchant_payout || incomingBannerOrder.subtotal}
+              </Text>
+            </View>
+            <Text style={styles.incomingBannerAction}>แตะเพื่อรับออเดอร์ →</Text>
+          </TouchableOpacity>
+        )}
+
         {/* Shop Status Toggle Card */}
         <View style={styles.statusCard}>
           <View style={{ flex: 1, marginRight: 12 }}>
@@ -355,6 +390,38 @@ const styles = StyleSheet.create({
   content: {
     padding: 16,
     paddingBottom: 40,
+  },
+  incomingBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#1E1B0E',
+    borderWidth: 1.5,
+    borderColor: '#FACC15',
+    borderRadius: 14,
+    padding: 14,
+    marginBottom: 16,
+    shadowColor: '#FACC15',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 10,
+    elevation: 6,
+  },
+  incomingBannerTitle: {
+    color: '#FACC15',
+    fontSize: 14,
+    fontWeight: '900',
+    marginBottom: 2,
+  },
+  incomingBannerSub: {
+    color: '#E4E4E7',
+    fontSize: 12,
+  },
+  incomingBannerAction: {
+    color: '#FACC15',
+    fontSize: 12,
+    fontWeight: '800',
+    marginLeft: 8,
   },
   statusCard: {
     flexDirection: 'row',

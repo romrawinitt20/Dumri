@@ -26,13 +26,28 @@ import {
   submitPayment,
   cancelOrderByCustomer,
 } from '../../../src/services/orderService';
-import type { OrderStatus } from '../../../src/types/database.types';
+import type { OrderStatus, AppRole } from '../../../src/types/database.types';
 
 export default function OrderTrackingScreen() {
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
   const orderId = Number(id);
-  const { user, profile } = useAuth();
+  const { user, profile, loginAsDemo } = useAuth();
+
+  const handleRoleSwitch = async (role: AppRole) => {
+    await loginAsDemo(role);
+    switch (role) {
+      case 'merchant':
+        router.replace('/(merchant)/orders');
+        break;
+      case 'rider':
+        router.replace('/(rider)');
+        break;
+      case 'customer':
+        router.replace('/(customer)');
+        break;
+    }
+  };
 
   const [order, setOrder] = useState<any>(null);
   const [loading, setLoading] = useState(true);
@@ -258,6 +273,28 @@ export default function OrderTrackingScreen() {
         <TouchableOpacity onPress={loadOrder} style={styles.refreshBtn}>
           <Text style={styles.refreshBtnText}>🔄</Text>
         </TouchableOpacity>
+      </View>
+
+      {/* Role Testing Quick Bar */}
+      <View style={styles.testRoleBar}>
+        <Text style={styles.testRoleLabel}>⚡ สลับบทบาททดสอบโฟลว์:</Text>
+        <View style={styles.testRoleButtons}>
+          <TouchableOpacity
+            style={styles.rolePill}
+            onPress={() => handleRoleSwitch('merchant')}
+          >
+            <Text style={styles.rolePillText}>🏪 หน้าร้านค้า (กดรับออเดอร์)</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.rolePill, { backgroundColor: '#FACC15' }]}
+            onPress={() => handleRoleSwitch('rider')}
+          >
+            <Text style={[styles.rolePillText, { color: '#000000', fontWeight: '900' }]}>
+              🛵 หน้าไรเดอร์ (รับงานส่ง)
+            </Text>
+          </TouchableOpacity>
+        </View>
       </View>
 
       <ScrollView
@@ -1184,5 +1221,37 @@ const styles = StyleSheet.create({
     color: '#000000',
     fontSize: 13,
     fontWeight: '900',
+  },
+  testRoleBar: {
+    backgroundColor: '#1C1917',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: '#292524',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  testRoleLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#FACC15',
+  },
+  testRoleButtons: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  rolePill: {
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    borderRadius: 8,
+    backgroundColor: '#292524',
+  },
+  rolePillText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#FFFFFF',
   },
 });

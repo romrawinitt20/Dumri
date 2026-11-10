@@ -11,12 +11,14 @@ import {
   ActivityIndicator,
   RefreshControl,
   Alert,
+  Modal,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useAuth } from '../../src/context/AuthContext';
 import { useOrderRealtime } from '../../src/hooks/useOrderRealtime';
 import { supabase } from '../../src/lib/supabase';
 import { DemoStore } from '../../src/services/demoStore';
+import type { AppRole } from '../../src/types/database.types';
 
 type AvailableJob = {
   id: number;
@@ -36,25 +38,88 @@ type AvailableJob = {
 
 export default function RiderHomeScreen() {
   const router = useRouter();
-  const { profile, signOut } = useAuth();
+  const { profile, signOut, loginAsDemo } = useAuth();
   const [isOnline, setIsOnline] = useState(true);
   const [loading, setLoading] = useState(true);
   const [updating, setUpdating] = useState(false);
   const [jobs, setJobs] = useState<AvailableJob[]>([]);
   const [refreshing, setRefreshing] = useState(false);
   const [acceptingId, setAcceptingId] = useState<number | null>(null);
+  const [incomingJobAlert, setIncomingJobAlert] = useState<AvailableJob | null>(null);
 
   useEffect(() => {
     loadRiderStatus();
   }, [profile]);
 
   useOrderRealtime({
-    onUpdate: () => {
+    onUpdate: (updatedOrder) => {
       if (isOnline) {
         loadAvailableJobs();
+        if (
+          updatedOrder &&
+          ['ready_for_pickup', 'preparing', 'placed'].includes(updatedOrder.status) &&
+          !updatedOrder.rider_id
+        ) {
+          setIncomingJobAlert({
+            id: updatedOrder.id,
+            order_no: updatedOrder.order_no,
+            shop_name: updatedOrder.shop_name,
+            shop_address: updatedOrder.shop_address,
+            shop_lat: 13.7797,
+            shop_lng: 100.5447,
+            drop_zone: updatedOrder.delivery_address,
+            distance_km: updatedOrder.distance_km,
+            rider_payout: updatedOrder.rider_payout || 20,
+            total_amount: updatedOrder.total_amount,
+            payment_method: updatedOrder.payment_method,
+            item_count: (updatedOrder.items || []).reduce(
+              (s: number, it: any) => s + (it.quantity || 1),
+              0
+            ),
+            ready_at: updatedOrder.placed_at,
+          });
+        }
+      }
+    },
+    onInsert: (newOrder) => {
+      if (isOnline) {
+        loadAvailableJobs();
+        setIncomingJobAlert({
+          id: newOrder.id,
+          order_no: newOrder.order_no,
+          shop_name: newOrder.shop_name,
+          shop_address: newOrder.shop_address,
+          shop_lat: 13.7797,
+          shop_lng: 100.5447,
+          drop_zone: newOrder.delivery_address,
+          distance_km: newOrder.distance_km,
+          rider_payout: newOrder.rider_payout || 20,
+          total_amount: newOrder.total_amount,
+          payment_method: newOrder.payment_method,
+          item_count: (newOrder.items || []).reduce(
+            (s: number, it: any) => s + (it.quantity || 1),
+            0
+          ),
+          ready_at: newOrder.placed_at,
+        });
       }
     },
   });
+
+  const handleRoleSwitch = async (role: AppRole) => {
+    await loginAsDemo(role);
+    switch (role) {
+      case 'customer':
+        router.replace('/(customer)');
+        break;
+      case 'merchant':
+        router.replace('/(merchant)');
+        break;
+      case 'rider':
+        router.replace('/(rider)');
+        break;
+    }
+  };
 
   const loadRiderStatus = async () => {
     try {
@@ -96,31 +161,36 @@ export default function RiderHomeScreen() {
         console.warn('Available jobs error fallback:', e);
       }
 
-      // If empty, load available jobs from DemoStore
-      if (available.length === 0) {
-        const orders = await DemoStore.getOrders();
-        available = orders
-          .filter(
-            (o) =>
-              o.rider_id === null &&
-              ['placed', 'merchant_accepted', 'preparing', 'ready_for_pickup'].includes(o.status)
-          )
-          .map((o) => ({
-            id: o.id,
-            order_no: o.order_no,
-            shop_name: o.shop_name,
-            shop_address: o.shop_address,
-            shop_lat: 13.7797,
-            shop_lng: 100.5447,
-            drop_zone: o.delivery_address,
-            distance_km: o.distance_km,
-            rider_payout: o.rider_payout,
-            total_amount: o.total_amount,
-            payment_method: o.payment_method,
-            item_count: o.items.reduce((s, it) => s + it.quantity, 0),
-            ready_at: o.placed_at,
-          }));
-      }
+      // Merge available jobs from DemoStore
+      const orders = await DemoStore.getOrders();
+      const demoAvailable = orders
+        .filter(
+          (o) =>
+            o.rider_id === null &&
+            ['placed', 'merchant_accepted', 'preparing', 'ready_for_pickup'].includes(o.status)
+        )
+        .map((o) => ({
+          id: o.id,
+          order_no: o.order_no,
+          shop_name: o.shop_name,
+          shop_address: o.shop_address,
+          shop_lat: 13.7797,
+          shop_lng: 100.5447,
+          drop_zone: o.delivery_address,
+          distance_km: o.distance_km,
+          rider_payout: o.rider_payout,
+          total_amount: o.total_amount,
+          payment_method: o.payment_method,
+          item_count: o.items.reduce((s, it) => s + it.quantity, 0),
+          ready_at: o.placed_at,
+        }));
+
+      const seenIds = new Set(available.map((j) => j.id));
+      demoAvailable.forEach((dj) => {
+        if (!seenIds.has(dj.id)) {
+          available.unshift(dj);
+        }
+      });
 
       setJobs(available);
     } catch (err: any) {
@@ -201,6 +271,28 @@ export default function RiderHomeScreen() {
           </TouchableOpacity>
           <TouchableOpacity style={styles.refreshBtn} onPress={signOut}>
             <Text style={{ fontSize: 18 }}>🚪</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+
+      {/* Role Testing Quick Bar */}
+      <View style={styles.testRoleBar}>
+        <Text style={styles.testRoleLabel}>⚡ สลับบทบาททดสอบโฟลว์:</Text>
+        <View style={styles.testRoleButtons}>
+          <TouchableOpacity
+            style={styles.rolePill}
+            onPress={() => handleRoleSwitch('customer')}
+          >
+            <Text style={styles.rolePillText}>🍽️ หน้าลูกค้า</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.rolePill, { backgroundColor: '#FACC15' }]}
+            onPress={() => handleRoleSwitch('merchant')}
+          >
+            <Text style={[styles.rolePillText, { color: '#000000', fontWeight: '900' }]}>
+              🏪 หน้าร้านค้า (ทำอาหาร)
+            </Text>
           </TouchableOpacity>
         </View>
       </View>
@@ -364,6 +456,58 @@ export default function RiderHomeScreen() {
           })
         )}
       </ScrollView>
+
+      {/* Incoming Job Modal (เด้งเตือนงานใหม่) */}
+      <Modal visible={!!incomingJobAlert} transparent animationType="slide">
+        <View style={styles.modalOverlay}>
+          <View style={styles.incomingJobCard}>
+            <View style={styles.jobAlertBadge}>
+              <Text style={styles.jobAlertBadgeText}>🛵 มีงานส่งอาหารใหม่เข้ามา!</Text>
+            </View>
+
+            <Text style={styles.incomingJobShop}>
+              {incomingJobAlert?.shop_name || 'ร้านอาหาร Dum-Ri'}
+            </Text>
+            <Text style={styles.incomingJobPickup} numberOfLines={1}>
+              📍 รับที่: {incomingJobAlert?.shop_address || 'ที่อยู่ร้านค้า'}
+            </Text>
+            <Text style={styles.incomingJobDrop} numberOfLines={1}>
+              🏁 ไปส่งที่: {incomingJobAlert?.drop_zone || 'ที่อยู่ลูกค้า'}
+            </Text>
+
+            <View style={styles.incomingMetricsRow}>
+              <View>
+                <Text style={styles.incomingMetricLabel}>ระยะทางจัดส่ง</Text>
+                <Text style={styles.incomingMetricVal}>{incomingJobAlert?.distance_km} กม.</Text>
+              </View>
+              <View style={{ alignItems: 'flex-end' }}>
+                <Text style={styles.incomingMetricLabel}>ค่ารอบที่ได้รับ (100% เต็ม)</Text>
+                <Text style={styles.incomingPayoutVal}>฿{incomingJobAlert?.rider_payout}</Text>
+              </View>
+            </View>
+
+            <View style={styles.incomingJobActions}>
+              <TouchableOpacity
+                style={styles.jobDismissBtn}
+                onPress={() => setIncomingJobAlert(null)}
+              >
+                <Text style={styles.jobDismissText}>ข้ามงานนี้</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.jobAcceptBtn}
+                onPress={async () => {
+                  const targetId = incomingJobAlert!.id;
+                  setIncomingJobAlert(null);
+                  await handleAcceptJob(targetId);
+                }}
+              >
+                <Text style={styles.jobAcceptText}>⚡ รับงานส่งทันที</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -672,6 +816,140 @@ const styles = StyleSheet.create({
   acceptBtnText: {
     color: '#000000',
     fontSize: 15,
+    fontWeight: '900',
+  },
+  testRoleBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#18181B',
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: '#27272A',
+  },
+  testRoleLabel: {
+    color: '#A1A1AA',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  testRoleButtons: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  rolePill: {
+    backgroundColor: '#27272A',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+  },
+  rolePillText: {
+    color: '#E4E4E7',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.75)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 16,
+  },
+  incomingJobCard: {
+    backgroundColor: '#121214',
+    borderWidth: 2,
+    borderColor: '#FACC15',
+    borderRadius: 20,
+    padding: 20,
+    width: '90%',
+    maxWidth: 420,
+    shadowColor: '#FACC15',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.35,
+    shadowRadius: 16,
+    elevation: 10,
+  },
+  jobAlertBadge: {
+    backgroundColor: '#FACC15',
+    alignSelf: 'flex-start',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 6,
+    marginBottom: 10,
+  },
+  jobAlertBadgeText: {
+    color: '#000000',
+    fontWeight: '900',
+    fontSize: 13,
+  },
+  incomingJobShop: {
+    color: '#FFFFFF',
+    fontSize: 18,
+    fontWeight: '900',
+    marginBottom: 6,
+  },
+  incomingJobPickup: {
+    color: '#E4E4E7',
+    fontSize: 13,
+    marginBottom: 4,
+  },
+  incomingJobDrop: {
+    color: '#71717A',
+    fontSize: 12,
+    marginBottom: 14,
+  },
+  incomingMetricsRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    backgroundColor: '#18181B',
+    padding: 12,
+    borderRadius: 10,
+    marginBottom: 16,
+  },
+  incomingMetricLabel: {
+    color: '#A1A1AA',
+    fontSize: 11,
+    marginBottom: 2,
+  },
+  incomingMetricVal: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  incomingPayoutVal: {
+    color: '#4ADE80',
+    fontSize: 22,
+    fontWeight: '900',
+  },
+  incomingJobActions: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  jobDismissBtn: {
+    flex: 1,
+    backgroundColor: '#27272A',
+    height: 48,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  jobDismissText: {
+    color: '#A1A1AA',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  jobAcceptBtn: {
+    flex: 1.8,
+    backgroundColor: '#FACC15',
+    height: 48,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  jobAcceptText: {
+    color: '#000000',
+    fontSize: 14,
     fontWeight: '900',
   },
 });

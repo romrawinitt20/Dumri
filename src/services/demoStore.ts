@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Platform } from 'react-native';
 import type { OrderStatus, PaymentMethod, PaymentStatus } from '../types/database.types';
 
 export type DemoOrder = {
@@ -36,6 +37,11 @@ export type DemoOrder = {
   placed_at: string;
   completed_at?: string;
 };
+
+export type OrderEventListener = (
+  order: DemoOrder,
+  action: 'created' | 'updated' | 'status_changed'
+) => void;
 
 export type DemoAddress = {
   id: number;
@@ -318,6 +324,65 @@ const INITIAL_ORDERS: DemoOrder[] = [
 ];
 
 export class DemoStore {
+  private static orderListeners = new Set<OrderEventListener>();
+
+  static subscribeOrders(listener: OrderEventListener): () => void {
+    this.orderListeners.add(listener);
+
+    let handleStorage: any = null;
+    let handleCustom: any = null;
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      handleStorage = (e: StorageEvent) => {
+        if (e.key === 'dumri_cross_tab_sync' && e.newValue) {
+          try {
+            const data = JSON.parse(e.newValue);
+            listener(data.order, data.action);
+          } catch {}
+        }
+      };
+      handleCustom = (e: any) => {
+        if (e.detail?.order) {
+          listener(e.detail.order, e.detail.action);
+        }
+      };
+      window.addEventListener('storage', handleStorage);
+      window.addEventListener('dumri_order_event' as any, handleCustom);
+    }
+
+    return () => {
+      this.orderListeners.delete(listener);
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        if (handleStorage) window.removeEventListener('storage', handleStorage);
+        if (handleCustom) window.removeEventListener('dumri_order_event' as any, handleCustom);
+      }
+    };
+  }
+
+  static notifyOrderChange(
+    order: DemoOrder,
+    action: 'created' | 'updated' | 'status_changed'
+  ): void {
+    this.orderListeners.forEach((fn) => {
+      try {
+        fn(order, action);
+      } catch (err) {
+        console.warn('Order listener error:', err);
+      }
+    });
+
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      try {
+        window.dispatchEvent(
+          new CustomEvent('dumri_order_event', { detail: { order, action } })
+        );
+        window.localStorage.setItem(
+          'dumri_cross_tab_sync',
+          JSON.stringify({ order, action, timestamp: Date.now() })
+        );
+      } catch {}
+    }
+  }
+
   static async getOrders(): Promise<DemoOrder[]> {
     try {
       const raw = await AsyncStorage.getItem(STORAGE_KEY_ORDERS);
@@ -348,6 +413,7 @@ export class DemoStore {
     };
     const updated = [fullOrder, ...orders];
     await this.saveOrders(updated);
+    this.notifyOrderChange(fullOrder, 'created');
     return fullOrder;
   }
 
@@ -367,6 +433,7 @@ export class DemoStore {
       ...(status === 'delivered' ? { completed_at: new Date().toISOString() } : {}),
     };
     await this.saveOrders(orders);
+    this.notifyOrderChange(orders[idx], 'status_changed');
     return orders[idx];
   }
 

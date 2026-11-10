@@ -16,11 +16,12 @@ import { useRouter } from 'expo-router';
 import { useAuth } from '../../src/context/AuthContext';
 import { supabase } from '../../src/lib/supabase';
 import { DemoStore } from '../../src/services/demoStore';
-import type { OrderStatus } from '../../src/types/database.types';
+import { useOrderRealtime } from '../../src/hooks/useOrderRealtime';
+import type { OrderStatus, AppRole } from '../../src/types/database.types';
 
 export default function RiderActiveJobScreen() {
   const router = useRouter();
-  const { profile, signOut } = useAuth();
+  const { profile, signOut, loginAsDemo } = useAuth();
   const [activeOrder, setActiveOrder] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -29,6 +30,28 @@ export default function RiderActiveJobScreen() {
   useEffect(() => {
     loadActiveJob();
   }, [profile]);
+
+  useOrderRealtime({
+    orderId: activeOrder?.id,
+    onUpdate: () => {
+      loadActiveJob();
+    },
+  });
+
+  const handleRoleSwitch = async (role: AppRole) => {
+    await loginAsDemo(role);
+    switch (role) {
+      case 'customer':
+        router.replace('/(customer)');
+        break;
+      case 'merchant':
+        router.replace('/(merchant)');
+        break;
+      case 'rider':
+        router.replace('/(rider)');
+        break;
+    }
+  };
 
   const loadActiveJob = async () => {
     try {
@@ -205,6 +228,28 @@ export default function RiderActiveJobScreen() {
           </TouchableOpacity>
           <TouchableOpacity style={styles.refreshBtn} onPress={signOut}>
             <Text style={{ fontSize: 18 }}>🚪</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+
+      {/* Role Testing Quick Bar */}
+      <View style={styles.testRoleBar}>
+        <Text style={styles.testRoleLabel}>⚡ สลับบทบาททดสอบโฟลว์:</Text>
+        <View style={styles.testRoleButtons}>
+          <TouchableOpacity
+            style={styles.rolePill}
+            onPress={() => handleRoleSwitch('customer')}
+          >
+            <Text style={styles.rolePillText}>🍽️ หน้าลูกค้า</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.rolePill, { backgroundColor: '#FACC15' }]}
+            onPress={() => handleRoleSwitch('merchant')}
+          >
+            <Text style={[styles.rolePillText, { color: '#000000', fontWeight: '900' }]}>
+              🏪 หน้าร้านค้า
+            </Text>
           </TouchableOpacity>
         </View>
       </View>
@@ -662,5 +707,35 @@ const styles = StyleSheet.create({
     color: '#000000',
     fontSize: 15,
     fontWeight: '900',
+  },
+  testRoleBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#18181B',
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: '#27272A',
+  },
+  testRoleLabel: {
+    color: '#A1A1AA',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  testRoleButtons: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  rolePill: {
+    backgroundColor: '#27272A',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+  },
+  rolePillText: {
+    color: '#E4E4E7',
+    fontSize: 11,
+    fontWeight: '700',
   },
 });
