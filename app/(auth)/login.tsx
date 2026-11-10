@@ -15,14 +15,59 @@ import {
 import { useRouter } from 'expo-router';
 import { supabase } from '../../src/lib/supabase';
 import { useAuth } from '../../src/context/AuthContext';
+import { DemoStore } from '../../src/services/demoStore';
 import type { AppRole } from '../../src/types/database.types';
 
 export default function LoginScreen() {
   const [phone, setPhone] = useState('');
   const [loading, setLoading] = useState(false);
   const [demoLoading, setDemoLoading] = useState<AppRole | null>(null);
+  const [simulating, setSimulating] = useState(false);
   const router = useRouter();
   const { loginAsDemo } = useAuth();
+
+  const handleClearData = async () => {
+    try {
+      await DemoStore.clearAllData();
+      Alert.alert('สำเร็จ', 'ล้างข้อมูลทั้งหมดเรียบร้อยแล้ว (ออเดอร์: 0, รีวิว: 0, กระเป๋าไรเดอร์: 0 บาท)');
+    } catch (e: any) {
+      Alert.alert('ข้อผิดพลาด', e.message);
+    }
+  };
+
+  const handleRunSimulation = async () => {
+    setSimulating(true);
+    try {
+      const { order, review } = await DemoStore.runFullSimulation();
+      Alert.alert(
+        '🎉 จำลองโฟลว์สดสำเร็จ 100%!',
+        `ขั้นตอนที่เชื่อมโยงอัตโนมัติ:\n\n` +
+        `1. ลูกค้าสั่งอาหาร: #${order.order_no} ยอด ${order.total_amount}฿ (ค่าส่ง ${order.delivery_fee}฿ ตามระยะ 2.2 กม.)\n` +
+        `2. ร้านค้ารับออเดอร์ & ปรุงเสร็จ -> ส่งต่องานให้ไรเดอร์\n` +
+        `3. ไรเดอร์รับงาน & นำส่งสำเร็จ -> ค่าส่ง ${order.rider_payout}฿ เข้ากระเป๋าไรเดอร์ 100%\n` +
+        `4. ลูกค้ารีวิว 5 ดาว: "${review.comment}"\n` +
+        `5. หน้ารายงานร้านค้าคำนวณยอดขาย ${order.subtotal}฿, GP 7% (${order.gp_amount}฿), กำไรสุทธิ ${order.merchant_payout}฿ และจัดอันดับเมนูขายดีอัตโนมัติ!`,
+        [
+          {
+            text: '🏪 ไปดูหน้าร้านค้า (รายงาน & รีวิว)',
+            onPress: () => handleDemoLogin('merchant'),
+          },
+          {
+            text: '🛵 ไปดูหน้าไรเดอร์ (กระเป๋าเงิน)',
+            onPress: () => handleDemoLogin('rider'),
+          },
+          {
+            text: '🍽️ ไปดูหน้าลูกค้า',
+            onPress: () => handleDemoLogin('customer'),
+          },
+        ]
+      );
+    } catch (e: any) {
+      Alert.alert('ข้อผิดพลาด', e.message);
+    } finally {
+      setSimulating(false);
+    }
+  };
 
   const formatPhoneNumber = (text: string) => {
     return text.replace(/[^0-9]/g, '');
@@ -218,6 +263,31 @@ export default function LoginScreen() {
                 )}
               </TouchableOpacity>
             </View>
+
+            {/* Simulation & Reset Action Buttons */}
+            <View style={styles.simActionsRow}>
+              <TouchableOpacity
+                style={styles.simBtnReset}
+                onPress={handleClearData}
+                disabled={simulating || demoLoading !== null}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.simBtnResetText}>🗑️ ล้างข้อมูลทั้งหมด (เป็น 0)</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.simBtnRun}
+                onPress={handleRunSimulation}
+                disabled={simulating || demoLoading !== null}
+                activeOpacity={0.85}
+              >
+                {simulating ? (
+                  <ActivityIndicator color="#000000" size="small" />
+                ) : (
+                  <Text style={styles.simBtnRunText}>🚀 จำลองโฟลว์สด (ครบวงจร)</Text>
+                )}
+              </TouchableOpacity>
+            </View>
           </View>
 
           {/* Divider */}
@@ -388,6 +458,43 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#FACC15',
     marginLeft: 8,
+  },
+  simActionsRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 14,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: '#27272A',
+  },
+  simBtnReset: {
+    flex: 1,
+    backgroundColor: '#1E1E22',
+    borderWidth: 1,
+    borderColor: '#3F3F46',
+    borderRadius: 10,
+    paddingVertical: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  simBtnResetText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#A1A1AA',
+  },
+  simBtnRun: {
+    flex: 1.3,
+    backgroundColor: '#FACC15',
+    borderRadius: 10,
+    paddingVertical: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    elevation: 2,
+  },
+  simBtnRunText: {
+    fontSize: 12,
+    fontWeight: '900',
+    color: '#000000',
   },
   dividerBox: {
     flexDirection: 'row',

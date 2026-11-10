@@ -467,11 +467,9 @@ export class DemoStore {
     try {
       const raw = await AsyncStorage.getItem(STORAGE_KEY_WALLET);
       if (raw !== null) return Number(raw);
-      // Seed initial wallet balance: 1,480 THB
-      await AsyncStorage.setItem(STORAGE_KEY_WALLET, '1480');
-      return 1480;
+      return 0;
     } catch {
-      return 1480;
+      return 0;
     }
   }
 
@@ -492,16 +490,13 @@ export class DemoStore {
   static async getReviews(merchantId?: number): Promise<DemoReview[]> {
     try {
       const raw = await AsyncStorage.getItem(STORAGE_KEY_REVIEWS);
-      let list: DemoReview[] = raw ? JSON.parse(raw) : INITIAL_REVIEWS;
-      if (!raw) {
-        await AsyncStorage.setItem(STORAGE_KEY_REVIEWS, JSON.stringify(INITIAL_REVIEWS));
-      }
+      let list: DemoReview[] = raw !== null ? JSON.parse(raw) : INITIAL_REVIEWS;
       if (merchantId) {
         list = list.filter((r) => r.merchant_id === merchantId);
       }
       return list;
     } catch {
-      return merchantId ? INITIAL_REVIEWS.filter((r) => r.merchant_id === merchantId) : INITIAL_REVIEWS;
+      return [];
     }
   }
 
@@ -535,5 +530,93 @@ export class DemoStore {
     const updated = [newReview, ...list];
     await AsyncStorage.setItem(STORAGE_KEY_REVIEWS, JSON.stringify(updated));
     return newReview;
+  }
+
+  static async clearAllData(): Promise<void> {
+    await AsyncStorage.setItem(STORAGE_KEY_ORDERS, JSON.stringify([]));
+    await AsyncStorage.setItem(STORAGE_KEY_REVIEWS, JSON.stringify([]));
+    await AsyncStorage.setItem(STORAGE_KEY_WALLET, '0');
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem('dumri_cross_tab_sync', JSON.stringify({ action: 'reset', timestamp: Date.now() }));
+        window.dispatchEvent(new CustomEvent('dumri_order_event', { detail: { action: 'reset' } }));
+      } catch {}
+    }
+    this.orderListeners.forEach((fn) => {
+      try {
+        fn({} as any, 'status_changed');
+      } catch {}
+    });
+  }
+
+  static async runFullSimulation(): Promise<{ order: DemoOrder; review: DemoReview }> {
+    // 1. Reset all data to clean slate (0 data)
+    await this.clearAllData();
+
+    // 2. Customer places order:
+    // 1x บะหมี่ต้มยำหมูกรอบพิเศษ (80฿), 1x เกี๊ยวหมูทอดกรอบ (55฿), 1x ชาไทยเย็น (35฿)
+    // Distance: 2.2 km -> Delivery fee: 20฿ (Tier 2.0-2.9 km = 20฿)
+    // Subtotal: 170฿ -> Platform fee: 2฿ (< 200฿ = 2฿)
+    // Total: 192฿
+    // GP 7%: 11.90฿ -> Merchant payout: 158.10฿
+    // Rider payout: 20฿ (100% of delivery fee)
+    const newOrder = await this.addOrder({
+      customer_id: 7,
+      merchant_id: 2,
+      rider_id: null,
+      shop_name: 'เส้น • สาย • ดึก',
+      shop_address: 'ซอยอารีย์ 2 พญาไท กรุงเทพฯ',
+      customer_name: 'สมชาย รักดี',
+      customer_phone: '081-234-5678',
+      status: 'placed',
+      delivery_address: 'คอนโด ลิฟวิง อารีย์ ซอย 1, แขวงสามเสนใน, พญาไท, กรุงเทพฯ 10400',
+      delivery_detail: 'อาคาร A ชั้น 8 ห้อง 804',
+      distance_km: 2.2,
+      subtotal: 170,
+      delivery_fee: 20,
+      platform_fee: 2,
+      total_amount: 192,
+      gp_percent: 7,
+      gp_amount: 11.9,
+      merchant_payout: 158.1,
+      rider_payout: 20,
+      payment_method: 'promptpay',
+      payment_status: 'paid',
+      items: [
+        { name: 'บะหมี่ต้มยำหมูกรอบพิเศษ', quantity: 1, price: 80, options: ['เพิ่มหมูกรอบพิเศษ (+25฿)'] },
+        { name: 'เกี๊ยวหมูทอดกรอบ (6 ชิ้น)', quantity: 1, price: 55 },
+        { name: 'ชาไทยเย็น หวานมัน', quantity: 1, price: 35 },
+      ],
+      placed_at: new Date().toISOString(),
+    });
+
+    // 3. Merchant receives & accepts order, starts cooking
+    await this.updateOrderStatus(newOrder.id, 'preparing');
+
+    // 4. Merchant finishes cooking, marks ready for pickup
+    await this.updateOrderStatus(newOrder.id, 'ready_for_pickup');
+
+    // 5. Rider receives job, accepts
+    await this.updateOrderStatus(newOrder.id, 'rider_assigned', { rider_id: 3 });
+
+    // 6. Rider picks up from shop, delivers
+    await this.updateOrderStatus(newOrder.id, 'delivering');
+
+    // 7. Rider delivers successfully, gets 100% of delivery fee into wallet
+    const completed = await this.updateOrderStatus(newOrder.id, 'delivered');
+    await this.addRiderEarnings(newOrder.rider_payout);
+
+    // 8. Customer reviews
+    const review = await this.submitReview({
+      order_id: newOrder.id,
+      customer_id: 7,
+      customer_name: 'สมชาย รักดี',
+      merchant_id: 2,
+      rating: 5,
+      comment: 'อาหารอร่อยมาก ร้อนๆ เลย เกี๊ยวทอดกรอบสุดๆ ไรเดอร์ส่งไวมากครับ ประทับใจ!',
+      tags: ['อร่อยมาก', 'ส่งไวอาหารร้อน', 'อาหารตรงปก'],
+    });
+
+    return { order: completed || newOrder, review };
   }
 }

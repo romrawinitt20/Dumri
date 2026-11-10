@@ -103,6 +103,11 @@ export default function MerchantHomeScreen() {
           setTodaySales(sales);
           setTodayGp(gp);
           setTodayNet(net);
+        } else {
+          setTodayOrders(0);
+          setTodaySales(0);
+          setTodayGp(0);
+          setTodayNet(0);
         }
       }
     } catch (err: any) {

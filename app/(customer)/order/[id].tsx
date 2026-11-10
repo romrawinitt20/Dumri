@@ -26,6 +26,7 @@ import {
   submitPayment,
   cancelOrderByCustomer,
 } from '../../../src/services/orderService';
+import { DemoStore } from '../../../src/services/demoStore';
 import type { OrderStatus, AppRole } from '../../../src/types/database.types';
 
 export default function OrderTrackingScreen() {
@@ -292,6 +293,30 @@ export default function OrderTrackingScreen() {
           >
             <Text style={[styles.rolePillText, { color: '#000000', fontWeight: '900' }]}>
               🛵 หน้าไรเดอร์ (รับงานส่ง)
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.rolePill, { backgroundColor: '#27272A' }]}
+            onPress={async () => {
+              await DemoStore.clearAllData();
+              loadOrder();
+              Alert.alert('สำเร็จ', 'ล้างข้อมูลเป็น 0 เรียบร้อยแล้ว');
+            }}
+          >
+            <Text style={styles.rolePillText}>🗑️ ล้างเป็น 0</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.rolePill, { backgroundColor: '#FACC15' }]}
+            onPress={async () => {
+              await DemoStore.runFullSimulation();
+              loadOrder();
+              Alert.alert('สำเร็จ', 'จำลองโฟลว์ครบวงจรเรียบร้อยแล้ว: ลูกค้าสั่ง -> ร้านรับ -> ไรเดอร์ส่ง -> ลูกค้ารีวิว');
+            }}
+          >
+            <Text style={[styles.rolePillText, { color: '#000000', fontWeight: '900' }]}>
+              🚀 จำลองโฟลว์สด
             </Text>
           </TouchableOpacity>
         </View>

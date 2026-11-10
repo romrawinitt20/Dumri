@@ -8,6 +8,7 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "test": "node scripts/test-business-rules.js",
+    "simulate": "node scripts/test-simulate-journey.js",
     "typecheck": "tsc --noEmit",
     "postinstall": "node scripts/patch-expo-router.js"
   },

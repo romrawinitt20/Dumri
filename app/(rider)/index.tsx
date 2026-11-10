@@ -294,6 +294,30 @@ export default function RiderHomeScreen() {
               🏪 หน้าร้านค้า (ทำอาหาร)
             </Text>
           </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.rolePill, { backgroundColor: '#27272A' }]}
+            onPress={async () => {
+              await DemoStore.clearAllData();
+              await loadAvailableJobs();
+              Alert.alert('สำเร็จ', 'ล้างข้อมูลเป็น 0 เรียบร้อยแล้ว');
+            }}
+          >
+            <Text style={styles.rolePillText}>🗑️ ล้างเป็น 0</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.rolePill, { backgroundColor: '#FACC15' }]}
+            onPress={async () => {
+              await DemoStore.runFullSimulation();
+              await loadAvailableJobs();
+              Alert.alert('สำเร็จ', 'จำลองโฟลว์ครบวงจรเรียบร้อยแล้ว: ค่าส่ง 20฿ เข้ากระเป๋าไรเดอร์ 100%');
+            }}
+          >
+            <Text style={[styles.rolePillText, { color: '#000000', fontWeight: '900' }]}>
+              🚀 จำลองโฟลว์สด
+            </Text>
+          </TouchableOpacity>
         </View>
       </View>
 

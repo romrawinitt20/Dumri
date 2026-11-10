@@ -77,16 +77,31 @@ export default function MerchantReportsScreen() {
   const orderCount = filteredOrders.length;
   const avgOrderValue = orderCount > 0 ? Math.round(totalSales / orderCount) : 0;
 
-  // Mock daily breakdown for monthly view
-  const dailyBreakdown = [
-    { date: 'วันนี้ (9 พ.ย.)', count: 4, sales: 1135, gp: 79.45, net: 1055.55 },
-    { date: '8 พ.ย.', count: 6, sales: 1820, gp: 127.4, net: 1692.6 },
-    { date: '7 พ.ย.', count: 5, sales: 1450, gp: 101.5, net: 1348.5 },
-    { date: '6 พ.ย.', count: 7, sales: 2100, gp: 147.0, net: 1953.0 },
-    { date: '5 พ.ย.', count: 4, sales: 1250, gp: 87.5, net: 1162.5 },
-  ];
+  // Daily breakdown calculated dynamically from actual filteredOrders
+  const dailyBreakdown = React.useMemo(() => {
+    const dailyMap = new Map<string, { count: number; sales: number; gp: number; net: number }>();
+    filteredOrders.forEach((o) => {
+      const d = new Date(o.placed_at);
+      const dStr = `${d.getDate()} ${d.toLocaleDateString('th-TH', { month: 'short' })}`;
+      const cur = dailyMap.get(dStr) || { count: 0, sales: 0, gp: 0, net: 0 };
+      cur.count += 1;
+      cur.sales += o.subtotal;
+      const gp = o.gp_amount || Number(((o.subtotal * 7) / 100).toFixed(2));
+      cur.gp += gp;
+      cur.net += o.merchant_payout || Number((o.subtotal - gp).toFixed(2));
+      dailyMap.set(dStr, cur);
+    });
 
-  // Menu Item Sales & Bestsellers Calculation
+    return Array.from(dailyMap.entries()).map(([date, val]) => ({
+      date,
+      count: val.count,
+      sales: val.sales,
+      gp: Number(val.gp.toFixed(2)),
+      net: Number(val.net.toFixed(2)),
+    }));
+  }, [filteredOrders]);
+
+  // Menu Item Sales & Bestsellers Calculation (100% from actual orders)
   type MenuItemStat = {
     name: string;
     quantity: number;
@@ -98,7 +113,7 @@ export default function MerchantReportsScreen() {
   const menuSales: MenuItemStat[] = React.useMemo(() => {
     const map = new Map<string, { quantity: number; revenue: number; price: number }>();
 
-    // 1. Aggregate from actual orders in filteredOrders
+    // 1. Aggregate purely from actual orders placed
     filteredOrders.forEach((order) => {
       order.items?.forEach((item) => {
         const current = map.get(item.name) || { quantity: 0, revenue: 0, price: item.price };
@@ -106,40 +121,6 @@ export default function MerchantReportsScreen() {
         current.revenue += item.price * item.quantity;
         map.set(item.name, current);
       });
-    });
-
-    // 2. Expand with realistic shop catalog scaled to period
-    const shopName = profile?.full_name || 'ร้าน เส้น • สาย • ดึก';
-    const isChickenShop = shopName.includes('ไก่');
-
-    const defaultCatalog = isChickenShop
-      ? [
-          { name: 'ข้าวมันไก่ตอนเนื้อน่องพิเศษ', baseQty: 18, price: 65 },
-          { name: 'ข้าวมันไก่ทอดกรอบเนื้อสะโพก', baseQty: 14, price: 65 },
-          { name: 'ข้าวมันไก่ผสม (ต้ม+ทอด)', baseQty: 12, price: 75 },
-          { name: 'ต้มยำไก่ฉีกมะนาวสด', baseQty: 9, price: 80 },
-          { name: 'ต้มแซ่บซุปเปอร์ขาไก่ดึก', baseQty: 6, price: 90 },
-          { name: 'ชาดำเย็นโบราณ', baseQty: 10, price: 25 },
-          { name: 'ชาไทยเย็น หวานมัน', baseQty: 8, price: 35 },
-        ]
-      : [
-          { name: 'บะหมี่ต้มยำหมูกรอบพิเศษ', baseQty: 16, price: 80 },
-          { name: 'ก๋วยเตี๋ยวเส้นเล็กน้ำใสหมูเด้ง', baseQty: 12, price: 65 },
-          { name: 'เกี๊ยวหมูทอดกรอบ (6 ชิ้น)', baseQty: 10, price: 55 },
-          { name: 'ต้มยำน้ำข้นทะเลรวมมิตร', baseQty: 7, price: 120 },
-          { name: 'ลวกจิ้มหมูเด้งน้ำจิ้มซีฟู้ด', baseQty: 6, price: 85 },
-          { name: 'ชาไทยเย็น หวานมัน', baseQty: 11, price: 35 },
-          { name: 'น้ำเก๊กฮวยโบราณ', baseQty: 8, price: 25 },
-        ];
-
-    const mult = period === 'today' ? 1 : period === 'week' ? 4 : period === 'month' ? 14 : 12;
-
-    defaultCatalog.forEach((item) => {
-      const current = map.get(item.name) || { quantity: 0, revenue: 0, price: item.price };
-      const addQty = Math.max(1, Math.round(item.baseQty * (mult / 3)));
-      current.quantity += addQty;
-      current.revenue += addQty * item.price;
-      map.set(item.name, current);
     });
 
     let grandTotalRevenue = 0;
@@ -166,7 +147,7 @@ export default function MerchantReportsScreen() {
     }
 
     return list;
-  }, [filteredOrders, period, menuSortBy, profile]);
+  }, [filteredOrders, menuSortBy]);
 
   const totalUnitsSold = menuSales.reduce((acc, m) => acc + m.quantity, 0);
   const totalMenuRevenue = menuSales.reduce((acc, m) => acc + m.revenue, 0);
