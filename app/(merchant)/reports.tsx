@@ -11,11 +11,14 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { useAuth } from '../../src/context/AuthContext';
+import { useRouter } from 'expo-router';
 import { DemoStore, type DemoOrder } from '../../src/services/demoStore';
+import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
 
 type PeriodType = 'today' | 'week' | 'month' | 'last_month';
 
 export default function MerchantReportsScreen() {
+  const router = useRouter();
   const { profile, signOut } = useAuth();
   const [period, setPeriod] = useState<PeriodType>('today');
   const [orders, setOrders] = useState<DemoOrder[]>([]);
@@ -175,15 +178,22 @@ export default function MerchantReportsScreen() {
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <TouchableOpacity
             style={styles.headerBtn}
+            onPress={() => router.push('/(merchant)')}
+            activeOpacity={0.8}
+            accessibilityLabel="กลับหน้าหลักร้านค้า"
+          >
+            <WhiteHomeIcon size={18} color="#FFFFFF" />
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.headerBtn}
             onPress={() => {
               setRefreshing(true);
               loadReportsData();
             }}
+            activeOpacity={0.8}
+            accessibilityLabel="รีเฟรชข้อมูล"
           >
             <Text style={{ fontSize: 18 }}>🔄</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.headerBtn} onPress={signOut}>
-            <Text style={{ fontSize: 18 }}>🚪</Text>
           </TouchableOpacity>
         </View>
       </View>
@@ -554,6 +564,11 @@ export default function MerchantReportsScreen() {
             ))
           )}
         </View>
+
+        {/* Logout Section */}
+        <TouchableOpacity style={styles.logoutButton} onPress={signOut}>
+          <Text style={styles.logoutText}>ออกจากระบบ</Text>
+        </TouchableOpacity>
       </ScrollView>
     </SafeAreaView>
   );
@@ -1084,5 +1099,21 @@ const styles = StyleSheet.create({
     color: '#71717A',
     fontSize: 10,
     marginTop: 2,
+  },
+  logoutButton: {
+    marginTop: 20,
+    marginBottom: 30,
+    backgroundColor: '#1E1212',
+    borderWidth: 1,
+    borderColor: '#7F1D1D',
+    borderRadius: 14,
+    paddingVertical: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  logoutText: {
+    color: '#EF4444',
+    fontSize: 15,
+    fontWeight: '800',
   },
 });

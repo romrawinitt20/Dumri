@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -18,10 +18,12 @@ import { DemoStore } from '../../src/services/demoStore';
 import { useOrderRealtime } from '../../src/hooks/useOrderRealtime';
 import { getSatisfactionTheme } from '../../src/utils/satisfaction';
 import { DumriSwitch } from '../../src/components/DumriSwitch';
+import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
 
 export default function MerchantHomeScreen() {
   const router = useRouter();
   const { profile, signOut } = useAuth();
+  const scrollRef = useRef<ScrollView>(null);
   const [isOpen, setIsOpen] = useState(true);
   const [shopName, setShopName] = useState(profile?.full_name || 'Khao Man Gai Midnight');
   const [loading, setLoading] = useState(true);
@@ -29,6 +31,11 @@ export default function MerchantHomeScreen() {
   const [todayOrders, setTodayOrders] = useState(0);
   const [todaySales, setTodaySales] = useState(0);
   const [todayGp, setTodayGp] = useState(0);
+
+  const handleHomePress = () => {
+    scrollRef.current?.scrollTo({ y: 0, animated: true });
+    loadShopData();
+  };
   const [todayNet, setTodayNet] = useState(0);
   const [incomingBannerOrder, setIncomingBannerOrder] = useState<any | null>(null);
 
@@ -146,16 +153,28 @@ export default function MerchantHomeScreen() {
         </View>
 
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <TouchableOpacity style={styles.refreshBtn} onPress={loadShopData}>
-            <Text style={{ fontSize: 18 }}>🔄</Text>
+          <TouchableOpacity
+            style={styles.refreshBtn}
+            onPress={handleHomePress}
+            activeOpacity={0.8}
+            accessibilityLabel="กลับหน้าหลักร้านค้า"
+          >
+            <WhiteHomeIcon size={18} color="#FFFFFF" />
           </TouchableOpacity>
-          <TouchableOpacity style={styles.refreshBtn} onPress={signOut}>
-            <Text style={{ fontSize: 18 }}>🚪</Text>
+          <TouchableOpacity
+            style={styles.refreshBtn}
+            onPress={loadShopData}
+            activeOpacity={0.8}
+            accessibilityLabel="รีเฟรชข้อมูล"
+          >
+            <Text style={{ fontSize: 18 }}>🔄</Text>
           </TouchableOpacity>
         </View>
       </View>
 
-      <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+      <ScrollView
+        ref={scrollRef}
+        style={styles.container} contentContainerStyle={styles.content}>
         {/* Incoming Order Notification Banner */}
         {incomingBannerOrder && (
           <TouchableOpacity
@@ -327,6 +346,11 @@ export default function MerchantHomeScreen() {
             </View>
           </View>
           <Text style={styles.navActionArrow}>→</Text>
+        </TouchableOpacity>
+
+        {/* Logout Button */}
+        <TouchableOpacity style={styles.logoutButton} onPress={signOut}>
+          <Text style={styles.logoutText}>ออกจากระบบ</Text>
         </TouchableOpacity>
       </ScrollView>
     </SafeAreaView>
@@ -614,5 +638,21 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     color: '#FACC15',
     marginLeft: 6,
+  },
+  logoutButton: {
+    marginTop: 10,
+    marginBottom: 30,
+    backgroundColor: '#1E1212',
+    borderWidth: 1,
+    borderColor: '#7F1D1D',
+    borderRadius: 14,
+    paddingVertical: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  logoutText: {
+    color: '#EF4444',
+    fontSize: 15,
+    fontWeight: '800',
   },
 });

@@ -14,12 +14,15 @@ import {
   TextInput,
 } from 'react-native';
 import { useAuth } from '../../src/context/AuthContext';
+import { useRouter } from 'expo-router';
 import { supabase } from '../../src/lib/supabase';
 import { DemoStore, type DemoOrder } from '../../src/services/demoStore';
+import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
 
 type PeriodType = 'today' | 'month' | 'all';
 
 export default function RiderWalletScreen() {
+  const router = useRouter();
   const { profile, signOut } = useAuth();
   const [period, setPeriod] = useState<PeriodType>('today');
   const [balance, setBalance] = useState(1480);
@@ -134,16 +137,23 @@ export default function RiderWalletScreen() {
 
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <TouchableOpacity
+            style={styles.refreshBtn}
+            onPress={() => router.push('/(rider)')}
+            activeOpacity={0.8}
+            accessibilityLabel="กลับหน้าหลักไรเดอร์"
+          >
+            <WhiteHomeIcon size={18} color="#FFFFFF" />
+          </TouchableOpacity>
+          <TouchableOpacity
             onPress={() => {
               setRefreshing(true);
               loadWalletData();
             }}
             style={styles.refreshBtn}
+            activeOpacity={0.8}
+            accessibilityLabel="รีเฟรชข้อมูล"
           >
             <Text style={{ fontSize: 18 }}>🔄</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.refreshBtn} onPress={signOut}>
-            <Text style={{ fontSize: 18 }}>🚪</Text>
           </TouchableOpacity>
         </View>
       </View>
@@ -299,6 +309,11 @@ export default function RiderWalletScreen() {
             ))
           )}
         </View>
+
+        {/* Logout Section */}
+        <TouchableOpacity style={styles.logoutButton} onPress={signOut}>
+          <Text style={styles.logoutText}>ออกจากระบบ</Text>
+        </TouchableOpacity>
       </ScrollView>
 
       {/* Withdrawal Modal */}
@@ -732,5 +747,21 @@ const styles = StyleSheet.create({
     color: '#000000',
     fontWeight: '900',
     fontSize: 14,
+  },
+  logoutButton: {
+    marginTop: 24,
+    marginBottom: 20,
+    backgroundColor: '#1E1212',
+    borderWidth: 1,
+    borderColor: '#7F1D1D',
+    borderRadius: 14,
+    paddingVertical: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  logoutText: {
+    color: '#EF4444',
+    fontSize: 15,
+    fontWeight: '800',
   },
 });

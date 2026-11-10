@@ -17,6 +17,7 @@ import { useAuth } from '../../src/context/AuthContext';
 import { supabase } from '../../src/lib/supabase';
 import { DemoStore } from '../../src/services/demoStore';
 import { useOrderRealtime } from '../../src/hooks/useOrderRealtime';
+import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
 import type { OrderStatus, AppRole } from '../../src/types/database.types';
 
 export default function RiderActiveJobScreen() {
@@ -209,15 +210,22 @@ export default function RiderActiveJobScreen() {
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <TouchableOpacity
             style={styles.refreshBtn}
+            onPress={() => router.push('/(rider)')}
+            activeOpacity={0.8}
+            accessibilityLabel="กลับหน้าหลักไรเดอร์"
+          >
+            <WhiteHomeIcon size={18} color="#FFFFFF" />
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.refreshBtn}
             onPress={() => {
               setRefreshing(true);
               loadActiveJob();
             }}
+            activeOpacity={0.8}
+            accessibilityLabel="รีเฟรชข้อมูล"
           >
             <Text style={{ fontSize: 18 }}>🔄</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.refreshBtn} onPress={signOut}>
-            <Text style={{ fontSize: 18 }}>🚪</Text>
           </TouchableOpacity>
         </View>
       </View>

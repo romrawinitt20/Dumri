@@ -13,13 +13,16 @@ import {
   Alert,
 } from 'react-native';
 import { useAuth } from '../../src/context/AuthContext';
+import { useRouter } from 'expo-router';
 import { DemoStore, type DemoReview } from '../../src/services/demoStore';
 import { supabase } from '../../src/lib/supabase';
 import { getSatisfactionTheme, getSatisfactionColor } from '../../src/utils/satisfaction';
+import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
 
 type FilterType = 'all' | '5' | '4' | 'pending';
 
 export default function MerchantReviewsScreen() {
+  const router = useRouter();
   const { profile, signOut } = useAuth();
   const [reviews, setReviews] = useState<DemoReview[]>([]);
   const [filter, setFilter] = useState<FilterType>('all');
@@ -202,15 +205,22 @@ export default function MerchantReviewsScreen() {
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <TouchableOpacity
             style={styles.headerBtn}
+            onPress={() => router.push('/(merchant)')}
+            activeOpacity={0.8}
+            accessibilityLabel="กลับหน้าหลักร้านค้า"
+          >
+            <WhiteHomeIcon size={18} color="#FFFFFF" />
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.headerBtn}
             onPress={() => {
               setRefreshing(true);
               loadReviewsData();
             }}
+            activeOpacity={0.8}
+            accessibilityLabel="รีเฟรชข้อมูล"
           >
             <Text style={{ fontSize: 18 }}>🔄</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.headerBtn} onPress={signOut}>
-            <Text style={{ fontSize: 18 }}>🚪</Text>
           </TouchableOpacity>
         </View>
       </View>

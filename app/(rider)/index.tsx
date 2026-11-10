@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -19,6 +19,7 @@ import { useOrderRealtime } from '../../src/hooks/useOrderRealtime';
 import { supabase } from '../../src/lib/supabase';
 import { DemoStore } from '../../src/services/demoStore';
 import { DumriSwitch } from '../../src/components/DumriSwitch';
+import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
 import type { AppRole } from '../../src/types/database.types';
 
 type AvailableJob = {
@@ -40,6 +41,7 @@ type AvailableJob = {
 export default function RiderHomeScreen() {
   const router = useRouter();
   const { profile, signOut } = useAuth();
+  const scrollRef = useRef<ScrollView>(null);
   const [isOnline, setIsOnline] = useState(true);
   const [loading, setLoading] = useState(true);
   const [updating, setUpdating] = useState(false);
@@ -47,6 +49,12 @@ export default function RiderHomeScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [acceptingId, setAcceptingId] = useState<number | null>(null);
   const [incomingJobAlert, setIncomingJobAlert] = useState<AvailableJob | null>(null);
+
+  const handleHomePress = () => {
+    scrollRef.current?.scrollTo({ y: 0, animated: true });
+    setRefreshing(true);
+    loadRiderStatus();
+  };
 
   useEffect(() => {
     loadRiderStatus();
@@ -248,20 +256,28 @@ export default function RiderHomeScreen() {
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <TouchableOpacity
             style={styles.refreshBtn}
+            onPress={handleHomePress}
+            activeOpacity={0.8}
+            accessibilityLabel="กลับหน้าหลักไรเดอร์"
+          >
+            <WhiteHomeIcon size={18} color="#FFFFFF" />
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.refreshBtn}
             onPress={() => {
               setRefreshing(true);
               loadRiderStatus();
             }}
+            activeOpacity={0.8}
+            accessibilityLabel="รีเฟรชข้อมูล"
           >
             <Text style={{ fontSize: 18 }}>🔄</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.refreshBtn} onPress={signOut}>
-            <Text style={{ fontSize: 18 }}>🚪</Text>
           </TouchableOpacity>
         </View>
       </View>
 
       <ScrollView
+        ref={scrollRef}
         style={styles.container}
         contentContainerStyle={styles.content}
         refreshControl={

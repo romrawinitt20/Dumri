@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import {
   View,
   Text,
@@ -15,10 +15,12 @@ import { useRouter } from 'expo-router';
 import { supabase } from '../../src/lib/supabase';
 import { useAuth } from '../../src/context/AuthContext';
 import { DemoStore } from '../../src/services/demoStore';
+import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
 
 export default function AdminDashboardScreen() {
   const router = useRouter();
   const { signOut } = useAuth();
+  const scrollRef = useRef<ScrollView>(null);
   const [stats, setStats] = useState({
     today_orders: 14,
     today_gmv: 4850,
@@ -35,6 +37,11 @@ export default function AdminDashboardScreen() {
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+
+  const handleHomePress = () => {
+    scrollRef.current?.scrollTo({ y: 0, animated: true });
+    loadDashboard();
+  };
 
   useEffect(() => {
     loadDashboard();
@@ -128,15 +135,22 @@ export default function AdminDashboardScreen() {
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <TouchableOpacity
             style={styles.refreshBtn}
+            onPress={handleHomePress}
+            activeOpacity={0.8}
+            accessibilityLabel="กลับหน้าหลักแอดมิน"
+          >
+            <WhiteHomeIcon size={18} color="#FFFFFF" />
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.refreshBtn}
             onPress={() => {
               setRefreshing(true);
               loadDashboard();
             }}
+            activeOpacity={0.8}
+            accessibilityLabel="รีเฟรชข้อมูล"
           >
             <Text style={{ fontSize: 18 }}>🔄</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.refreshBtn} onPress={signOut}>
-            <Text style={{ fontSize: 18 }}>🚪</Text>
           </TouchableOpacity>
         </View>
       </View>
@@ -148,6 +162,7 @@ export default function AdminDashboardScreen() {
         </View>
       ) : (
         <ScrollView
+          ref={scrollRef}
           style={styles.container}
           contentContainerStyle={styles.content}
           refreshControl={
@@ -329,6 +344,11 @@ export default function AdminDashboardScreen() {
               </View>
             ))}
           </View>
+
+          {/* Logout Button */}
+          <TouchableOpacity style={styles.logoutButton} onPress={signOut}>
+            <Text style={styles.logoutText}>ออกจากระบบ</Text>
+          </TouchableOpacity>
         </ScrollView>
       )}
     </SafeAreaView>
@@ -634,5 +654,21 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: '#4ADE80',
     fontWeight: '700',
+  },
+  logoutButton: {
+    marginTop: 20,
+    marginBottom: 30,
+    backgroundColor: '#1E1212',
+    borderWidth: 1,
+    borderColor: '#7F1D1D',
+    borderRadius: 14,
+    paddingVertical: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  logoutText: {
+    color: '#EF4444',
+    fontSize: 15,
+    fontWeight: '800',
   },
 });
