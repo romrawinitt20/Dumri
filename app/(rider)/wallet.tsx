@@ -18,6 +18,7 @@ import { useRouter } from 'expo-router';
 import { supabase } from '../../src/lib/supabase';
 import { DemoStore, type DemoOrder } from '../../src/services/demoStore';
 import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
+import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
 
 type PeriodType = 'today' | 'month' | 'all';
 
@@ -153,7 +154,7 @@ export default function RiderWalletScreen() {
             activeOpacity={0.8}
             accessibilityLabel="รีเฟรชข้อมูล"
           >
-            <Text style={{ fontSize: 18 }}>🔄</Text>
+            <WhiteRefreshIcon size={18} color="#FFFFFF" />
           </TouchableOpacity>
         </View>
       </View>

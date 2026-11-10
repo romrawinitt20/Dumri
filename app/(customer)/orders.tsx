@@ -15,6 +15,7 @@ import { supabase } from '../../src/lib/supabase';
 import { DemoStore } from '../../src/services/demoStore';
 import { useAuth } from '../../src/context/AuthContext';
 import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
+import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
 import type { OrderStatus } from '../../src/types/database.types';
 
 type OrderListItem = {
@@ -176,7 +177,7 @@ export default function CustomerOrdersScreen() {
             }}
             accessibilityLabel="รีเฟรชข้อมูล"
           >
-            <Text style={{ fontSize: 18 }}>🔄</Text>
+            <WhiteRefreshIcon size={18} color="#FFFFFF" />
           </TouchableOpacity>
         </View>
       </View>

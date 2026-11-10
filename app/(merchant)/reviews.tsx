@@ -18,6 +18,7 @@ import { DemoStore, type DemoReview } from '../../src/services/demoStore';
 import { supabase } from '../../src/lib/supabase';
 import { getSatisfactionTheme, getSatisfactionColor } from '../../src/utils/satisfaction';
 import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
+import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
 
 type FilterType = 'all' | '5' | '4' | 'pending';
 
@@ -220,7 +221,7 @@ export default function MerchantReviewsScreen() {
             activeOpacity={0.8}
             accessibilityLabel="รีเฟรชข้อมูล"
           >
-            <Text style={{ fontSize: 18 }}>🔄</Text>
+            <WhiteRefreshIcon size={18} color="#FFFFFF" />
           </TouchableOpacity>
         </View>
       </View>
@@ -368,7 +369,8 @@ export default function MerchantReviewsScreen() {
                 onPress={() => setTestOverridePercent(null)}
                 style={styles.legendResetBtn}
               >
-                <Text style={styles.legendResetText}>🔄 คำนวณจริง</Text>
+                <WhiteRefreshIcon size={11} color="#FACC15" style={{ marginRight: 4 }} />
+                <Text style={styles.legendResetText}>คำนวณจริง</Text>
               </TouchableOpacity>
             )}
           </View>
@@ -746,6 +748,8 @@ const styles = StyleSheet.create({
   },
   legendResetBtn: {
     backgroundColor: '#27272A',
+    flexDirection: 'row',
+    alignItems: 'center',
     paddingHorizontal: 8,
     paddingVertical: 5,
     borderRadius: 6,

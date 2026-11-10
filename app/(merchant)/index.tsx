@@ -19,6 +19,7 @@ import { useOrderRealtime } from '../../src/hooks/useOrderRealtime';
 import { getSatisfactionTheme } from '../../src/utils/satisfaction';
 import { DumriSwitch } from '../../src/components/DumriSwitch';
 import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
+import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
 
 export default function MerchantHomeScreen() {
   const router = useRouter();
@@ -167,7 +168,7 @@ export default function MerchantHomeScreen() {
             activeOpacity={0.8}
             accessibilityLabel="รีเฟรชข้อมูล"
           >
-            <Text style={{ fontSize: 18 }}>🔄</Text>
+            <WhiteRefreshIcon size={18} color="#FFFFFF" />
           </TouchableOpacity>
         </View>
       </View>

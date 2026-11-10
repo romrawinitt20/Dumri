@@ -31,7 +31,7 @@ const ICON_SOURCES: Record<TabIconName, ImageSourcePropType> = {
   chart: require('../assets/icons/chart.png'),
   star: require('../assets/icons/star.png'),
   search: require('../assets/icons/search.png'),
-  refresh: require('../assets/icons/search.png'),
+  refresh: require('../assets/icons/refresh.png'),
 };
 
 const SVG_PATHS: Record<TabIconName, React.ReactNode> = {

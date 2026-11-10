@@ -18,6 +18,7 @@ import { supabase } from '../../src/lib/supabase';
 import { DemoStore } from '../../src/services/demoStore';
 import { useOrderRealtime } from '../../src/hooks/useOrderRealtime';
 import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
+import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
 import type { OrderStatus, AppRole } from '../../src/types/database.types';
 
 export default function RiderActiveJobScreen() {
@@ -225,7 +226,7 @@ export default function RiderActiveJobScreen() {
             activeOpacity={0.8}
             accessibilityLabel="รีเฟรชข้อมูล"
           >
-            <Text style={{ fontSize: 18 }}>🔄</Text>
+            <WhiteRefreshIcon size={18} color="#FFFFFF" />
           </TouchableOpacity>
         </View>
       </View>

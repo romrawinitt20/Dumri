@@ -28,6 +28,7 @@ import {
 } from '../../../src/services/orderService';
 import { DemoStore } from '../../../src/services/demoStore';
 import { WhiteHomeIcon } from '../../../src/components/WhiteHomeIcon';
+import { WhiteRefreshIcon } from '../../../src/components/WhiteRefreshIcon';
 import { TabIcon } from '../../../src/components/TabIcon';
 import type { OrderStatus, AppRole } from '../../../src/types/database.types';
 
@@ -340,8 +341,8 @@ export default function OrderTrackingScreen() {
           >
             <WhiteHomeIcon size={16} color="#FFFFFF" />
           </TouchableOpacity>
-          <TouchableOpacity onPress={loadOrder} style={styles.refreshBtn}>
-            <Text style={styles.refreshBtnText}>🔄</Text>
+          <TouchableOpacity onPress={loadOrder} style={styles.refreshBtn} accessibilityLabel="รีเฟรช">
+            <WhiteRefreshIcon size={16} color="#FFFFFF" />
           </TouchableOpacity>
         </View>
       </View>

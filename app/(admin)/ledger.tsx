@@ -14,6 +14,7 @@ import {
   TextInput,
 } from 'react-native';
 import { supabase } from '../../src/lib/supabase';
+import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
 
 type ReconciliationItem = {
   check_name: string;
@@ -195,8 +196,9 @@ export default function AdminLedgerScreen() {
             loadData();
           }}
           style={styles.refreshBtn}
+          accessibilityLabel="รีเฟรชข้อมูล"
         >
-          <Text style={{ fontSize: 18 }}>🔄</Text>
+          <WhiteRefreshIcon size={18} color="#FFFFFF" />
         </TouchableOpacity>
       </View>
 
