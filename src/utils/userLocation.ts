@@ -50,7 +50,31 @@ export function approximateDistrict(lat: number, lng: number): string {
   if (lat >= 13.5 && lat <= 14.1 && lng >= 100.3 && lng <= 100.9) {
     return 'กรุงเทพมหานคร';
   }
-  return `ตำแหน่ง (${lat.toFixed(2)}, ${lng.toFixed(2)})`;
+  // Maha Sarakham / Kalasin / Roi Et (~15.8-16.5, 103.0-103.8)
+  if (lat >= 15.8 && lat <= 16.5 && lng >= 103.0 && lng <= 103.8) {
+    return 'เมืองมหาสารคาม, มหาสารคาม';
+  }
+  // Khon Kaen (~16.2-16.6, 102.6-103.0)
+  if (lat >= 16.2 && lat <= 16.6 && lng >= 102.6 && lng < 103.0) {
+    return 'เมืองขอนแก่น, ขอนแก่น';
+  }
+  // Chiang Mai (~18.6-19.1, 98.8-99.2)
+  if (lat >= 18.6 && lat <= 19.1 && lng >= 98.8 && lng <= 99.2) {
+    return 'เมืองเชียงใหม่, เชียงใหม่';
+  }
+  // Chonburi / Pattaya (~12.8-13.4, 100.8-101.2)
+  if (lat >= 12.8 && lat <= 13.4 && lng >= 100.8 && lng <= 101.2) {
+    return 'พัทยา - บางแสน, ชลบุรี';
+  }
+  // Nakhon Ratchasima (Korat) (~14.8-15.2, 101.9-102.3)
+  if (lat >= 14.8 && lat <= 15.2 && lng >= 101.9 && lng <= 102.3) {
+    return 'เมืองนครราชสีมา, นครราชสีมา';
+  }
+  // Phuket (~7.8-8.2, 98.2-98.5)
+  if (lat >= 7.8 && lat <= 8.2 && lng >= 98.2 && lng <= 98.5) {
+    return 'เมืองภูเก็ต, ภูเก็ต';
+  }
+  return `ตำแหน่ง GPS (${lat.toFixed(4)}, ${lng.toFixed(4)})`;
 }
 
 export async function detectCurrentLocation(): Promise<UserLocationState> {

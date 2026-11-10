@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
-import { approximateDistrict, LocationCoords, DEFAULT_LOCATION } from './userLocation';
+import { approximateDistrict, LocationCoords } from './userLocation';
 
 const STORAGE_KEY_RIDER_LOCATION = 'dumri_rider_location_name';
 const STORAGE_KEY_RIDER_COORDS = 'dumri_rider_location_coords';
@@ -17,20 +17,12 @@ export interface RiderLocationState {
 export const RIDER_DEFAULT_LOCATION: RiderLocationState = {
   locationName: 'อารีย์, กรุงเทพฯ',
   coords: { lat: 13.7797, lng: 100.5447 },
-  accuracy: 15,
+  accuracy: 10,
   isGpsActive: true,
 };
 
-export const PRESET_RIDER_LOCATIONS = [
-  { name: 'อารีย์ (พญาไท)', coords: { lat: 13.7797, lng: 100.5447 }, desc: 'จุดศูนย์กลางร้านอาหารหนาแน่น' },
-  { name: 'สะพานควาย - จตุจักร', coords: { lat: 13.7925, lng: 100.5498 }, desc: 'โซนประดิพัทธ์ / ตลาดนัดจตุจักร' },
-  { name: 'สยาม - ปทุมวัน', coords: { lat: 13.7460, lng: 100.5348 }, desc: 'ศูนย์การค้าสยามพารากอน' },
-  { name: 'อนุสาวรีย์ชัยสมรภูมิ', coords: { lat: 13.7649, lng: 100.5383 }, desc: 'จุดเชื่อมต่อการเดินทางหลัก' },
-  { name: 'ลาดพร้าว - รัชดา', coords: { lat: 13.8035, lng: 100.5742 }, desc: 'แยกลาดพร้าว / MRT พหลโยธิน' },
-];
-
 /**
- * Auto-detect current rider GPS position
+ * Auto-detect current rider GPS position from device satellite/sensor
  */
 export async function detectRiderLocation(): Promise<RiderLocationState> {
   try {
@@ -38,9 +30,9 @@ export async function detectRiderLocation(): Promise<RiderLocationState> {
     if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.geolocation) {
       const position = await new Promise<GeolocationPosition>((resolve, reject) => {
         navigator.geolocation.getCurrentPosition(resolve, reject, {
-          timeout: 8000,
+          timeout: 10000,
           enableHighAccuracy: true,
-          maximumAge: 5000,
+          maximumAge: 1000,
         });
       });
 
@@ -133,11 +125,35 @@ export async function detectRiderLocation(): Promise<RiderLocationState> {
   return RIDER_DEFAULT_LOCATION;
 }
 
+/**
+ * Forced Real-Time Live GPS tracking hook for Rider
+ * Continuously tracks and streams real-time satellite coordinates without manual override
+ */
 export function useRiderLocation(isOnline = true) {
   const [locationState, setLocationState] = useState<RiderLocationState>(RIDER_DEFAULT_LOCATION);
   const [detecting, setDetecting] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<Date>(new Date());
   const timerRef = useRef<any>(null);
+  const watchIdRef = useRef<number | null>(null);
+  const nativeSubRef = useRef<Location.LocationSubscription | null>(null);
+
+  const applyNewCoords = (lat: number, lng: number, acc: number | null) => {
+    const name = approximateDistrict(lat, lng);
+    const coords = {
+      lat: Number(lat.toFixed(4)),
+      lng: Number(lng.toFixed(4)),
+    };
+    setLocationState({
+      locationName: name,
+      coords,
+      accuracy: acc ? Math.round(acc) : 10,
+      isGpsActive: true,
+    });
+    setLastUpdated(new Date());
+
+    AsyncStorage.setItem(STORAGE_KEY_RIDER_LOCATION, name).catch(() => {});
+    AsyncStorage.setItem(STORAGE_KEY_RIDER_COORDS, JSON.stringify(coords)).catch(() => {});
+  };
 
   const refreshLocation = async () => {
     setDetecting(true);
@@ -150,21 +166,8 @@ export function useRiderLocation(isOnline = true) {
     }
   };
 
-  const setManualLocation = async (name: string, coords: LocationCoords) => {
-    const newState: RiderLocationState = {
-      locationName: name,
-      coords,
-      accuracy: 10,
-      isGpsActive: true,
-    };
-    setLocationState(newState);
-    setLastUpdated(new Date());
-    await AsyncStorage.setItem(STORAGE_KEY_RIDER_LOCATION, name);
-    await AsyncStorage.setItem(STORAGE_KEY_RIDER_COORDS, JSON.stringify(coords));
-  };
-
+  // Initial load from storage and trigger immediate auto-detect
   useEffect(() => {
-    // Initial auto-detect
     AsyncStorage.multiGet([STORAGE_KEY_RIDER_LOCATION, STORAGE_KEY_RIDER_COORDS]).then(([namePair, coordsPair]) => {
       if (namePair[1] && coordsPair[1]) {
         try {
@@ -180,22 +183,80 @@ export function useRiderLocation(isOnline = true) {
     });
   }, []);
 
-  // Periodic auto GPS tracking when rider is online (every 45s)
+  // Continuous real-time GPS stream (WatchPosition)
   useEffect(() => {
     if (!isOnline) {
       if (timerRef.current) clearInterval(timerRef.current);
+      if (watchIdRef.current !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
+        navigator.geolocation.clearWatch(watchIdRef.current);
+        watchIdRef.current = null;
+      }
+      if (nativeSubRef.current) {
+        nativeSubRef.current.remove();
+        nativeSubRef.current = null;
+      }
       return;
     }
 
+    // 1. Web Live Watch Position
+    if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.geolocation) {
+      try {
+        watchIdRef.current = navigator.geolocation.watchPosition(
+          (pos) => {
+            applyNewCoords(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy);
+          },
+          (err) => console.warn('Web live GPS watch error:', err),
+          {
+            enableHighAccuracy: true,
+            maximumAge: 1000,
+            timeout: 10000,
+          }
+        );
+      } catch (err) {
+        console.warn('Unable to start web geolocation watch:', err);
+      }
+    }
+
+    // 2. Native Expo Live Location Watch
+    if (Platform.OS !== 'web') {
+      Location.requestForegroundPermissionsAsync().then(({ status }) => {
+        if (status === 'granted') {
+          Location.watchPositionAsync(
+            {
+              accuracy: Location.Accuracy.High,
+              timeInterval: 4000,
+              distanceInterval: 4,
+            },
+            (loc) => {
+              applyNewCoords(loc.coords.latitude, loc.coords.longitude, loc.coords.accuracy);
+            }
+          ).then((sub) => {
+            nativeSubRef.current = sub;
+          }).catch((err) => {
+            console.warn('Native GPS watch error:', err);
+          });
+        }
+      });
+    }
+
+    // 3. Periodic Auto-sync fallback (every 15s)
     timerRef.current = setInterval(() => {
       detectRiderLocation().then((loc) => {
         setLocationState(loc);
         setLastUpdated(new Date());
       });
-    }, 45000);
+    }, 15000);
 
     return () => {
       if (timerRef.current) clearInterval(timerRef.current);
+      if (watchIdRef.current !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
+        navigator.geolocation.clearWatch(watchIdRef.current);
+        watchIdRef.current = null;
+      }
+      if (nativeSubRef.current) {
+        nativeSubRef.current.remove();
+        nativeSubRef.current = null;
+      }
     };
   }, [isOnline]);
 
@@ -207,6 +268,5 @@ export function useRiderLocation(isOnline = true) {
     detecting,
     lastUpdated,
     refreshLocation,
-    setManualLocation,
   };
 }

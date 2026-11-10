@@ -22,7 +22,7 @@ import { DumriSwitch } from '../../src/components/DumriSwitch';
 import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
 import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
 import { TabIcon } from '../../src/components/TabIcon';
-import { useRiderLocation, PRESET_RIDER_LOCATIONS } from '../../src/utils/riderLocation';
+import { useRiderLocation } from '../../src/utils/riderLocation';
 import { calculateDistanceKm } from '../../src/utils/pricing';
 import type { AppRole } from '../../src/types/database.types';
 
@@ -62,7 +62,6 @@ export default function RiderHomeScreen() {
     detecting: gpsDetecting,
     lastUpdated: gpsLastUpdated,
     refreshLocation,
-    setManualLocation,
   } = useRiderLocation(isOnline);
   const [showLocationModal, setShowLocationModal] = useState(false);
 
@@ -562,8 +561,8 @@ export default function RiderHomeScreen() {
                   <TabIcon name="navigation" size={18} color="#FFFFFF" />
                 </View>
                 <View>
-                  <Text style={styles.modalTitle}>ตำแหน่งของไรเดอร์ (จับออโต้)</Text>
-                  <Text style={styles.modalSub}>ระบบระบุพิกัด GPS เพื่อจับคู่งานส่งอาหารรอบตัวคุณ</Text>
+                  <Text style={styles.modalTitle}>ตำแหน่งดาวเทียมเรียลไทม์ (Live GPS)</Text>
+                  <Text style={styles.modalSub}>ระบบบังคับจับพิกัดจากดาวเทียมเพื่อจับคู่งานส่งอาหารรอบตัวคุณ</Text>
                 </View>
               </View>
               <TouchableOpacity
@@ -581,8 +580,8 @@ export default function RiderHomeScreen() {
                   <View style={styles.gpsInnerCircle} />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.activeGpsLabel}>สถานะสัญญาณ GPS:</Text>
-                  <Text style={styles.activeGpsStatus}>🟢 เชื่อมต่อดาวเทียมเรียบร้อย (ความแม่นยำ ±{accuracy || 10} ม.)</Text>
+                  <Text style={styles.activeGpsLabel}>สถานะสัญญาณ GPS เรียลไทม์:</Text>
+                  <Text style={styles.activeGpsStatus}>🟢 ติดตามพิกัดดาวเทียมเรียลไทม์ (ความแม่นยำ ±{accuracy || 10} ม.)</Text>
                 </View>
               </View>
 
@@ -592,11 +591,11 @@ export default function RiderHomeScreen() {
                   <Text style={styles.gpsDetailValue}>{locationName}</Text>
                 </View>
                 <View style={styles.gpsDetailRow}>
-                  <Text style={styles.gpsDetailLabel}>พิกัด (Lat, Lng):</Text>
+                  <Text style={styles.gpsDetailLabel}>พิกัดสด (Lat, Lng):</Text>
                   <Text style={styles.gpsDetailCoords}>{coords.lat.toFixed(4)}, {coords.lng.toFixed(4)}</Text>
                 </View>
                 <View style={styles.gpsDetailRow}>
-                  <Text style={styles.gpsDetailLabel}>อัปเดตล่าสุด:</Text>
+                  <Text style={styles.gpsDetailLabel}>เวลาอัปเดตเรียลไทม์:</Text>
                   <Text style={styles.gpsDetailTime}>
                     {gpsLastUpdated.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', second: '2-digit' })} น.
                   </Text>
@@ -624,36 +623,16 @@ export default function RiderHomeScreen() {
               </TouchableOpacity>
             </View>
 
-            {/* Preset Test Locations */}
-            <Text style={styles.presetsTitle}>หรือเลือกจุดพื้นที่เพื่อทดสอบการรับงาน:</Text>
-            <ScrollView style={{ maxHeight: 200 }}>
-              {PRESET_RIDER_LOCATIONS.map((preset) => {
-                const isSelected = locationName.includes(preset.name.split(' ')[0]);
-                return (
-                  <TouchableOpacity
-                    key={preset.name}
-                    style={[styles.presetRow, isSelected && styles.presetRowActive]}
-                    onPress={async () => {
-                      await setManualLocation(preset.name, preset.coords);
-                      setShowLocationModal(false);
-                      loadAvailableJobs();
-                    }}
-                    activeOpacity={0.7}
-                  >
-                    <View style={styles.presetLeft}>
-                      <TabIcon name="navigation" size={14} color={isSelected ? '#FACC15' : '#71717A'} style={{ marginRight: 8 }} />
-                      <View>
-                        <Text style={[styles.presetName, isSelected && styles.presetNameActive]}>
-                          {preset.name}
-                        </Text>
-                        <Text style={styles.presetDesc}>{preset.desc}</Text>
-                      </View>
-                    </View>
-                    {isSelected && <Text style={styles.presetCheck}>✓ ปัจจุบัน</Text>}
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
+            {/* Enforced Auto-GPS Info Banner (Replacing manual selection) */}
+            <View style={styles.gpsEnforcedBanner}>
+              <View style={styles.gpsEnforcedHeader}>
+                <Text style={styles.gpsEnforcedIcon}>🛡️</Text>
+                <Text style={styles.gpsEnforcedTitle}>บังคับระบุตำแหน่งอัตโนมัติ (Live Tracking)</Text>
+              </View>
+              <Text style={styles.gpsEnforcedDesc}>
+                ระบบ Dumri ไรเดอร์บังคับจับพิกัดดาวเทียมอัตโนมัติตลอดเวลา เพื่อความเที่ยงธรรมในการคำนวณระยะทางจริง และจับคู่ออเดอร์จากร้านค้าในรัศมีรอบตัวคุณแบบเรียลไทม์ จึงไม่มีการเลือกจุดพื้นที่ด้วยตนเอง
+              </Text>
+            </View>
 
             <TouchableOpacity
               style={styles.modalDoneBtn}
@@ -1300,49 +1279,32 @@ const styles = StyleSheet.create({
     fontWeight: '900',
     color: '#050505',
   },
-  presetsTitle: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#D4D4D8',
-    marginBottom: 10,
-  },
-  presetRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: '#18181B',
-    padding: 12,
-    borderRadius: 12,
-    marginBottom: 8,
+  gpsEnforcedBanner: {
+    backgroundColor: '#16140A',
+    borderRadius: 14,
     borderWidth: 1,
-    borderColor: '#222225',
+    borderColor: '#785A0D',
+    padding: 16,
+    marginBottom: 6,
   },
-  presetRowActive: {
-    borderColor: '#FACC15',
-    backgroundColor: '#1E1E22',
-  },
-  presetLeft: {
+  gpsEnforcedHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    flex: 1,
+    gap: 8,
+    marginBottom: 6,
   },
-  presetName: {
+  gpsEnforcedIcon: {
+    fontSize: 20,
+  },
+  gpsEnforcedTitle: {
+    color: '#FACC15',
     fontSize: 15,
-    fontWeight: '700',
-    color: '#FFFFFF',
-  },
-  presetNameActive: {
-    color: '#FACC15',
-  },
-  presetDesc: {
-    fontSize: 13,
-    color: '#71717A',
-    marginTop: 2,
-  },
-  presetCheck: {
-    fontSize: 13,
     fontWeight: '800',
-    color: '#FACC15',
+  },
+  gpsEnforcedDesc: {
+    color: '#D4D4D8',
+    fontSize: 13,
+    lineHeight: 18,
   },
   modalDoneBtn: {
     backgroundColor: '#27272A',
