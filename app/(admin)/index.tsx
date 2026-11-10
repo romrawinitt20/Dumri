@@ -23,6 +23,10 @@ import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
 import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
 import { TabIcon } from '../../src/components/TabIcon';
 import { showAlert } from '../../src/utils/alert';
+import {
+  MerchantBreakdownService,
+  ShopBreakdown,
+} from '../../src/services/merchantBreakdownService';
 
 export default function AdminDashboardScreen() {
   const router = useRouter();
@@ -74,6 +78,45 @@ export default function AdminDashboardScreen() {
   const [messageText, setMessageText] = useState('');
   const [sendingMessage, setSendingMessage] = useState(false);
   const [riderMessages, setRiderMessages] = useState<DispatchMessage[]>([]);
+
+  // Merchant Orders & GP Breakdown state
+  const [showBreakdownModal, setShowBreakdownModal] = useState(false);
+  const [breakdownData, setBreakdownData] = useState<ShopBreakdown[]>([]);
+  const [breakdownFilter, setBreakdownFilter] = useState<'all' | 'gmv' | 'gp' | 'orders'>('all');
+  const [breakdownSearch, setBreakdownSearch] = useState('');
+  const [expandedShopIds, setExpandedShopIds] = useState<Record<number, boolean>>({ 1: true });
+
+  const filteredBreakdown = useMemo(() => {
+    let list = [...breakdownData];
+    if (breakdownSearch.trim()) {
+      const q = breakdownSearch.trim().toLowerCase();
+      list = list.filter(
+        (s) =>
+          s.shop_name.toLowerCase().includes(q) ||
+          s.category.toLowerCase().includes(q) ||
+          s.orders.some((o) => o.order_no.toLowerCase().includes(q) || o.customer_name.toLowerCase().includes(q))
+      );
+    }
+    if (breakdownFilter === 'gmv') {
+      list.sort((a, b) => b.gmv - a.gmv);
+    } else if (breakdownFilter === 'gp') {
+      list.sort((a, b) => b.gp_amount - a.gp_amount);
+    } else if (breakdownFilter === 'orders') {
+      list.sort((a, b) => b.total_orders - a.total_orders);
+    }
+    return list;
+  }, [breakdownData, breakdownSearch, breakdownFilter]);
+
+  const breakdownTotals = useMemo(() => {
+    return MerchantBreakdownService.getTotals(breakdownData);
+  }, [breakdownData]);
+
+  const toggleExpandShop = (shopId: number) => {
+    setExpandedShopIds((prev) => ({
+      ...prev,
+      [shopId]: !prev[shopId],
+    }));
+  };
 
   const onlineRidersCount = useMemo(() => {
     return riders.length > 0 ? riders.filter((r) => r.status !== 'offline').length : stats.online_riders;
@@ -141,6 +184,14 @@ export default function AdminDashboardScreen() {
       setShops(shopsList);
       if (ridersList.length > 0 && !selectedRider) setSelectedRider(ridersList[0]);
       if (shopsList.length > 0 && !selectedShop) setSelectedShop(shopsList[0]);
+
+      // 4. Load merchant breakdown data
+      try {
+        const bd = await MerchantBreakdownService.getBreakdowns();
+        setBreakdownData(bd);
+      } catch (e) {
+        console.warn('Breakdown data fallback:', e);
+      }
     } catch (err: any) {
       console.warn('Admin dashboard error:', err.message);
     } finally {
@@ -551,27 +602,52 @@ export default function AdminDashboardScreen() {
           </View>
 
           {/* Today Overview Grid */}
-          <Text style={styles.sectionTitle}>ภาพรวมประจำวัน (Today)</Text>
+          <View style={styles.todayHeaderRow}>
+            <Text style={styles.sectionTitle}>ภาพรวมประจำวัน (Today)</Text>
+            <TouchableOpacity
+              style={styles.viewBreakdownHeaderBtn}
+              onPress={() => setShowBreakdownModal(true)}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.viewBreakdownHeaderText}>📊 ดูแยกรายร้าน & ค่า GP ↗</Text>
+            </TouchableOpacity>
+          </View>
+
           <View style={styles.statsGrid}>
-            <View style={styles.statCard}>
+            <TouchableOpacity
+              style={styles.statCardClickable}
+              onPress={() => setShowBreakdownModal(true)}
+              activeOpacity={0.8}
+            >
               <Text style={styles.statIcon}>📦</Text>
               <Text style={styles.statLabel}>ออเดอร์วันนี้</Text>
               <Text style={styles.statVal}>{stats.today_orders} ออเดอร์</Text>
-            </View>
+              <Text style={styles.statClickHint}>แตะดูแยกรายร้าน ↗</Text>
+            </TouchableOpacity>
 
-            <View style={styles.statCard}>
+            <TouchableOpacity
+              style={styles.statCardClickable}
+              onPress={() => setShowBreakdownModal(true)}
+              activeOpacity={0.8}
+            >
               <Text style={styles.statIcon}>💰</Text>
               <Text style={styles.statLabel}>ยอดขายรวม (GMV)</Text>
               <Text style={styles.statVal}>฿{Number(stats.today_gmv).toLocaleString()}</Text>
-            </View>
+              <Text style={styles.statClickHint}>แตะดูแยกรายร้าน ↗</Text>
+            </TouchableOpacity>
 
-            <View style={styles.statCard}>
+            <TouchableOpacity
+              style={styles.statCardClickable}
+              onPress={() => setShowBreakdownModal(true)}
+              activeOpacity={0.8}
+            >
               <Text style={styles.statIcon}>🏷️</Text>
               <Text style={styles.statLabel}>รายได้แพลตฟอร์ม (GP 7%)</Text>
               <Text style={[styles.statVal, { color: '#FACC15' }]}>
                 ฿{Number(stats.today_revenue).toLocaleString()}
               </Text>
-            </View>
+              <Text style={styles.statClickHint}>แตะดูแยกรายร้าน ↗</Text>
+            </TouchableOpacity>
           </View>
 
           {/* Active Fleet & Operations */}
@@ -1387,6 +1463,303 @@ export default function AdminDashboardScreen() {
           </View>
         </View>
       </Modal>
+
+      {/* 4. Merchant Orders & GP Breakdown Modal */}
+      <Modal
+        visible={showBreakdownModal}
+        animationType="slide"
+        transparent={true}
+        onRequestClose={() => setShowBreakdownModal(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.breakdownModalContent}>
+            {/* Modal Header */}
+            <View style={styles.breakdownHeader}>
+              <View style={{ flex: 1, marginRight: 10 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  <Text style={{ fontSize: 22 }}>📊</Text>
+                  <Text style={styles.breakdownTitle}>ยอดขาย & ค่า GP แยกรายร้านค้า</Text>
+                </View>
+                <Text style={styles.breakdownSub}>
+                  สรุปคำสั่งซื้อและส่วนแบ่งรายได้แพลตฟอร์ม (GP 7%) ของแต่ละร้านประจำวันนี้
+                </Text>
+              </View>
+              <TouchableOpacity
+                style={styles.modalCloseBtn}
+                onPress={() => setShowBreakdownModal(false)}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.modalCloseText}>✕</Text>
+              </TouchableOpacity>
+            </View>
+
+            {/* Platform KPI Banner */}
+            <View style={styles.breakdownKpiBanner}>
+              <View style={styles.breakdownKpiItem}>
+                <Text style={styles.breakdownKpiLabel}>🏪 ร้านค้าที่มีออเดอร์</Text>
+                <Text style={styles.breakdownKpiVal}>{breakdownTotals.total_shops} ร้าน</Text>
+              </View>
+              <View style={styles.breakdownKpiDivider} />
+              <View style={styles.breakdownKpiItem}>
+                <Text style={styles.breakdownKpiLabel}>📦 ออเดอร์ทั้งหมด</Text>
+                <Text style={styles.breakdownKpiVal}>{breakdownTotals.total_orders} รายการ</Text>
+              </View>
+              <View style={styles.breakdownKpiDivider} />
+              <View style={styles.breakdownKpiItem}>
+                <Text style={styles.breakdownKpiLabel}>💰 ยอดขายรวม (GMV)</Text>
+                <Text style={styles.breakdownKpiVal}>฿{breakdownTotals.total_gmv.toLocaleString()}</Text>
+              </View>
+              <View style={styles.breakdownKpiDivider} />
+              <View style={styles.breakdownKpiItem}>
+                <Text style={[styles.breakdownKpiLabel, { color: '#FACC15' }]}>🏷️ รายได้ GP 7% รวม</Text>
+                <Text style={[styles.breakdownKpiVal, { color: '#FACC15' }]}>฿{breakdownTotals.total_gp.toFixed(2)}</Text>
+              </View>
+            </View>
+
+            {/* Net Payout Callout */}
+            <View style={styles.netPayoutCallout}>
+              <Text style={styles.netPayoutCalloutText}>
+                💵 ยอดที่ต้องโอนให้ร้านค้าสุทธิ (93%): <Text style={{ color: '#4ADE80', fontWeight: '900' }}>฿{breakdownTotals.total_payout.toFixed(2)} บาท</Text> • ตัดรอบโอน 02:00 น.
+              </Text>
+            </View>
+
+            {/* Search & Sort Filters */}
+            <View style={styles.breakdownControlsRow}>
+              <View style={styles.breakdownSearchBox}>
+                <Text style={{ fontSize: 13, marginRight: 6 }}>🔍</Text>
+                <TextInput
+                  style={styles.breakdownSearchInput}
+                  placeholder="ค้นหาชื่อร้านค้า หรือเลขออเดอร์..."
+                  placeholderTextColor="#71717A"
+                  value={breakdownSearch}
+                  onChangeText={setBreakdownSearch}
+                />
+                {breakdownSearch ? (
+                  <TouchableOpacity onPress={() => setBreakdownSearch('')}>
+                    <Text style={{ color: '#A1A1AA', fontSize: 14 }}>✕</Text>
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+
+              <View style={styles.breakdownFilterTabs}>
+                <TouchableOpacity
+                  style={[styles.filterChip, breakdownFilter === 'all' && styles.filterChipActive]}
+                  onPress={() => setBreakdownFilter('all')}
+                >
+                  <Text style={[styles.filterChipText, breakdownFilter === 'all' && styles.filterChipTextActive]}>
+                    ทั้งหมด ({breakdownData.length})
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[styles.filterChip, breakdownFilter === 'gmv' && styles.filterChipActive]}
+                  onPress={() => setBreakdownFilter('gmv')}
+                >
+                  <Text style={[styles.filterChipText, breakdownFilter === 'gmv' && styles.filterChipTextActive]}>
+                    💰 ยอดขายสูงสุด
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[styles.filterChip, breakdownFilter === 'gp' && styles.filterChipActive]}
+                  onPress={() => setBreakdownFilter('gp')}
+                >
+                  <Text style={[styles.filterChipText, breakdownFilter === 'gp' && styles.filterChipTextActive]}>
+                    🏷️ GP สูงสุด
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[styles.filterChip, breakdownFilter === 'orders' && styles.filterChipActive]}
+                  onPress={() => setBreakdownFilter('orders')}
+                >
+                  <Text style={[styles.filterChipText, breakdownFilter === 'orders' && styles.filterChipTextActive]}>
+                    📦 ออเดอร์สูงสุด
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+
+            {/* Shop Breakdown List */}
+            <ScrollView style={styles.breakdownListScroll} contentContainerStyle={{ paddingBottom: 30 }}>
+              {filteredBreakdown.length === 0 ? (
+                <View style={styles.emptyBreakdown}>
+                  <Text style={{ fontSize: 32, marginBottom: 8 }}>🔍</Text>
+                  <Text style={styles.emptyBreakdownText}>ไม่พบร้านค้าที่ตรงกับเงื่อนไขการค้นหา</Text>
+                </View>
+              ) : (
+                filteredBreakdown.map((shop) => {
+                  const isExpanded = !!expandedShopIds[shop.shop_id];
+                  const percentOfGmv = ((shop.gmv / breakdownTotals.total_gmv) * 100).toFixed(1);
+
+                  return (
+                    <View key={`shop-bd-${shop.shop_id}`} style={styles.shopBreakdownCard}>
+                      {/* Shop Header */}
+                      <View style={styles.shopBreakdownHeader}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
+                          <View style={styles.shopBreakdownIconBox}>
+                            <Text style={{ fontSize: 22 }}>{shop.shop_icon}</Text>
+                          </View>
+                          <View style={{ flex: 1 }}>
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                              <Text style={styles.shopBreakdownName}>{shop.shop_name}</Text>
+                              <View style={styles.gpRateBadge}>
+                                <Text style={styles.gpRateText}>GP {shop.gp_percent}%</Text>
+                              </View>
+                            </View>
+                            <Text style={styles.shopBreakdownMeta}>
+                              {shop.category} • โทร: {shop.phone}
+                            </Text>
+                            <Text style={styles.shopBreakdownAddress} numberOfLines={1}>
+                              📍 {shop.address}
+                            </Text>
+                          </View>
+                        </View>
+                      </View>
+
+                      {/* Shop Financial Metrics Strip */}
+                      <View style={styles.shopMetricsStrip}>
+                        <View style={styles.shopMetricCol}>
+                          <Text style={styles.shopMetricLabel}>📦 จำนวนออเดอร์</Text>
+                          <Text style={styles.shopMetricVal}>{shop.total_orders} รายการ</Text>
+                        </View>
+                        <View style={styles.shopMetricCol}>
+                          <Text style={styles.shopMetricLabel}>💰 ยอดขาย (GMV)</Text>
+                          <Text style={styles.shopMetricVal}>฿{shop.gmv.toLocaleString()} ({percentOfGmv}%)</Text>
+                        </View>
+                        <View style={styles.shopMetricCol}>
+                          <Text style={[styles.shopMetricLabel, { color: '#FACC15' }]}>🏷️ GP 7% (แพลตฟอร์ม)</Text>
+                          <Text style={[styles.shopMetricVal, { color: '#FACC15', fontWeight: '900' }]}>
+                            ฿{shop.gp_amount.toFixed(2)}
+                          </Text>
+                        </View>
+                        <View style={styles.shopMetricCol}>
+                          <Text style={[styles.shopMetricLabel, { color: '#4ADE80' }]}>💵 ยอดโอนร้านสุทธิ (93%)</Text>
+                          <Text style={[styles.shopMetricVal, { color: '#4ADE80', fontWeight: '900' }]}>
+                            ฿{shop.merchant_payout.toFixed(2)}
+                          </Text>
+                        </View>
+                      </View>
+
+                      {/* Toggle Orders Button */}
+                      <TouchableOpacity
+                        style={styles.toggleOrdersBtn}
+                        onPress={() => toggleExpandShop(shop.shop_id)}
+                        activeOpacity={0.8}
+                      >
+                        <Text style={styles.toggleOrdersText}>
+                          {isExpanded
+                            ? `▲ ซ่อนรายการคำสั่งซื้อ (${shop.orders.length} ออเดอร์)`
+                            : `▼ ดูรายการคำสั่งซื้อ & รายละเอียดอาหาร (${shop.orders.length} ออเดอร์)`}
+                        </Text>
+                      </TouchableOpacity>
+
+                      {/* Expanded Orders List */}
+                      {isExpanded && (
+                        <View style={styles.shopOrdersContainer}>
+                          {shop.orders.map((o) => (
+                            <View key={`ord-${o.id}`} style={styles.orderDetailCard}>
+                              <View style={styles.orderDetailHeader}>
+                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                                  <Text style={styles.orderNoBold}>{o.order_no}</Text>
+                                  <Text style={styles.orderPlacedTime}>• {o.placed_at}</Text>
+                                </View>
+                                <View
+                                  style={[
+                                    styles.bdOrderStatusBadge,
+                                    o.status === 'delivered'
+                                      ? styles.bdOrderStatusBadgeGreen
+                                      : o.status === 'delivering'
+                                      ? styles.bdOrderStatusBadgeYellow
+                                      : styles.bdOrderStatusBadgeBlue,
+                                  ]}
+                                >
+                                  <Text
+                                    style={[
+                                      styles.bdOrderStatusBadgeText,
+                                      o.status === 'delivered'
+                                        ? styles.bdOrderStatusBadgeTextGreen
+                                        : o.status === 'delivering'
+                                        ? styles.bdOrderStatusBadgeTextYellow
+                                        : styles.bdOrderStatusBadgeTextBlue,
+                                    ]}
+                                  >
+                                    {o.status_text}
+                                  </Text>
+                                </View>
+                              </View>
+
+                              {/* Customer & Rider Info */}
+                              <View style={styles.orderCustomerRow}>
+                                <Text style={styles.orderCustomerText}>
+                                  👤 {o.customer_name} ({o.customer_phone})
+                                </Text>
+                                <Text style={styles.orderRiderText}>
+                                  🛵 ไรเดอร์: <Text style={{ color: '#FFFFFF', fontWeight: '700' }}>{o.rider_name}</Text>
+                                </Text>
+                              </View>
+                              <Text style={styles.orderAddressText} numberOfLines={1}>
+                                📍 ส่งที่: {o.delivery_address}
+                              </Text>
+
+                              {/* Itemized food list */}
+                              <View style={styles.orderItemsList}>
+                                {o.items.map((it, itIdx) => (
+                                  <View key={itIdx} style={styles.orderItemRow}>
+                                    <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center' }}>
+                                      <Text style={styles.orderItemBullet}>• </Text>
+                                      <Text style={styles.orderItemName}>{it.name} x{it.quantity}</Text>
+                                      {it.options && it.options.length > 0 && (
+                                        <Text style={styles.orderItemOptions}> ({it.options.join(', ')})</Text>
+                                      )}
+                                    </View>
+                                    <Text style={styles.orderItemPrice}>฿{it.price * it.quantity}</Text>
+                                  </View>
+                                ))}
+                              </View>
+
+                              {/* Order Financial Breakdown */}
+                              <View style={styles.orderFinRow}>
+                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                                  <Text style={styles.orderFinText}>
+                                    ยอดอาหาร: <Text style={styles.orderFinBold}>฿{o.subtotal}</Text>
+                                  </Text>
+                                  <Text style={styles.orderFinText}>
+                                    ค่าส่ง: <Text style={styles.orderFinBold}>฿{o.delivery_fee}</Text>
+                                  </Text>
+                                </View>
+                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                                  <Text style={[styles.orderFinText, { color: '#FACC15' }]}>
+                                    GP 7%: <Text style={[styles.orderFinBold, { color: '#FACC15' }]}>฿{o.gp_amount.toFixed(2)}</Text>
+                                  </Text>
+                                  <Text style={[styles.orderFinText, { color: '#4ADE80' }]}>
+                                    ร้านรับสุทธิ: <Text style={[styles.orderFinBold, { color: '#4ADE80' }]}>฿{o.merchant_payout.toFixed(2)}</Text>
+                                  </Text>
+                                </View>
+                              </View>
+                            </View>
+                          ))}
+                        </View>
+                      )}
+                    </View>
+                  );
+                })
+              )}
+            </ScrollView>
+
+            {/* Modal Footer */}
+            <View style={styles.breakdownFooter}>
+              <TouchableOpacity
+                style={styles.breakdownCloseBtn}
+                onPress={() => setShowBreakdownModal(false)}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.breakdownCloseBtnText}>ปิดหน้าต่าง</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -1525,6 +1898,25 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     marginBottom: 12,
   },
+  todayHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 12,
+  },
+  viewBreakdownHeaderBtn: {
+    backgroundColor: '#1E1E22',
+    borderWidth: 1,
+    borderColor: '#FACC15',
+    paddingVertical: 5,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+  },
+  viewBreakdownHeaderText: {
+    color: '#FACC15',
+    fontSize: 12,
+    fontWeight: '800',
+  },
   statsGrid: {
     flexDirection: 'row',
     gap: 8,
@@ -1538,6 +1930,21 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     padding: 12,
     alignItems: 'center',
+  },
+  statCardClickable: {
+    flex: 1,
+    backgroundColor: '#121214',
+    borderWidth: 1,
+    borderColor: '#2F2F36',
+    borderRadius: 14,
+    padding: 12,
+    alignItems: 'center',
+  },
+  statClickHint: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#FACC15',
+    marginTop: 6,
   },
   statIcon: {
     fontSize: 20,
@@ -2404,5 +2811,362 @@ const styles = StyleSheet.create({
     color: '#000000',
     fontSize: 14,
     fontWeight: '900',
+  },
+  breakdownModalContent: {
+    backgroundColor: '#121214',
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: '#27272A',
+    width: '95%',
+    maxWidth: 820,
+    maxHeight: '90%',
+    padding: 20,
+  },
+  breakdownHeader: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    paddingBottom: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: '#222225',
+  },
+  breakdownTitle: {
+    fontSize: 18,
+    fontWeight: '900',
+    color: '#FFFFFF',
+  },
+  breakdownSub: {
+    fontSize: 12,
+    color: '#A1A1AA',
+    marginTop: 3,
+  },
+  breakdownKpiBanner: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    backgroundColor: '#18181B',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#27272A',
+    padding: 12,
+    marginVertical: 10,
+    justifyContent: 'space-around',
+    gap: 8,
+  },
+  breakdownKpiItem: {
+    alignItems: 'center',
+    minWidth: 120,
+    flex: 1,
+  },
+  breakdownKpiLabel: {
+    fontSize: 11,
+    color: '#A1A1AA',
+  },
+  breakdownKpiVal: {
+    fontSize: 16,
+    fontWeight: '900',
+    color: '#FFFFFF',
+    marginTop: 2,
+  },
+  breakdownKpiDivider: {
+    width: 1,
+    backgroundColor: '#27272A',
+  },
+  netPayoutCallout: {
+    backgroundColor: '#052E16',
+    borderWidth: 1,
+    borderColor: '#15803D',
+    borderRadius: 8,
+    paddingVertical: 7,
+    paddingHorizontal: 12,
+    marginBottom: 10,
+  },
+  netPayoutCalloutText: {
+    fontSize: 12,
+    color: '#D4D4D8',
+    textAlign: 'center',
+  },
+  breakdownControlsRow: {
+    gap: 8,
+    marginBottom: 10,
+  },
+  breakdownSearchBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#18181B',
+    borderWidth: 1,
+    borderColor: '#27272A',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    height: 38,
+  },
+  breakdownSearchInput: {
+    flex: 1,
+    fontSize: 13,
+    color: '#FFFFFF',
+  },
+  breakdownFilterTabs: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  filterChip: {
+    backgroundColor: '#1E1E22',
+    borderWidth: 1,
+    borderColor: '#3F3F46',
+    borderRadius: 8,
+    paddingVertical: 5,
+    paddingHorizontal: 10,
+  },
+  filterChipActive: {
+    backgroundColor: '#FACC15',
+    borderColor: '#FACC15',
+  },
+  filterChipText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#D4D4D8',
+  },
+  filterChipTextActive: {
+    color: '#000000',
+    fontWeight: '900',
+  },
+  breakdownListScroll: {
+    maxHeight: 460,
+  },
+  emptyBreakdown: {
+    alignItems: 'center',
+    paddingVertical: 40,
+  },
+  emptyBreakdownText: {
+    fontSize: 14,
+    color: '#A1A1AA',
+  },
+  shopBreakdownCard: {
+    backgroundColor: '#18181B',
+    borderWidth: 1,
+    borderColor: '#27272A',
+    borderRadius: 14,
+    padding: 14,
+    marginBottom: 12,
+  },
+  shopBreakdownHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  shopBreakdownIconBox: {
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    backgroundColor: '#27272A',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  shopBreakdownName: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  shopBreakdownMeta: {
+    fontSize: 12,
+    color: '#A1A1AA',
+    marginTop: 1,
+  },
+  shopBreakdownAddress: {
+    fontSize: 11,
+    color: '#71717A',
+    marginTop: 2,
+  },
+  gpRateBadge: {
+    backgroundColor: '#422006',
+    borderWidth: 1,
+    borderColor: '#A16207',
+    borderRadius: 4,
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+  },
+  gpRateText: {
+    color: '#FDE047',
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  shopMetricsStrip: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    backgroundColor: '#121214',
+    borderRadius: 10,
+    padding: 10,
+    marginVertical: 10,
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  shopMetricCol: {
+    minWidth: 110,
+    flex: 1,
+  },
+  shopMetricLabel: {
+    fontSize: 11,
+    color: '#A1A1AA',
+  },
+  shopMetricVal: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#FFFFFF',
+    marginTop: 2,
+  },
+  toggleOrdersBtn: {
+    backgroundColor: '#27272A',
+    borderWidth: 1,
+    borderColor: '#3F3F46',
+    borderRadius: 8,
+    paddingVertical: 7,
+    alignItems: 'center',
+  },
+  toggleOrdersText: {
+    color: '#FACC15',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  shopOrdersContainer: {
+    marginTop: 10,
+    gap: 8,
+  },
+  orderDetailCard: {
+    backgroundColor: '#121214',
+    borderWidth: 1,
+    borderColor: '#27272A',
+    borderRadius: 10,
+    padding: 10,
+  },
+  orderDetailHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 4,
+  },
+  orderNoBold: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#FACC15',
+  },
+  orderPlacedTime: {
+    fontSize: 11,
+    color: '#A1A1AA',
+  },
+  bdOrderStatusBadge: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+  },
+  bdOrderStatusBadgeGreen: {
+    backgroundColor: '#052E16',
+    borderWidth: 1,
+    borderColor: '#15803D',
+  },
+  bdOrderStatusBadgeYellow: {
+    backgroundColor: '#422006',
+    borderWidth: 1,
+    borderColor: '#A16207',
+  },
+  bdOrderStatusBadgeBlue: {
+    backgroundColor: '#082F49',
+    borderWidth: 1,
+    borderColor: '#0284C7',
+  },
+  bdOrderStatusBadgeText: {
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  bdOrderStatusBadgeTextGreen: {
+    color: '#4ADE80',
+  },
+  bdOrderStatusBadgeTextYellow: {
+    color: '#FDE047',
+  },
+  bdOrderStatusBadgeTextBlue: {
+    color: '#38BDF8',
+  },
+  orderCustomerRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginVertical: 3,
+  },
+  orderCustomerText: {
+    fontSize: 11,
+    color: '#D4D4D8',
+  },
+  orderRiderText: {
+    fontSize: 11,
+    color: '#A1A1AA',
+  },
+  orderAddressText: {
+    fontSize: 11,
+    color: '#71717A',
+    marginBottom: 6,
+  },
+  orderItemsList: {
+    borderTopWidth: 1,
+    borderBottomWidth: 1,
+    borderColor: '#222225',
+    paddingVertical: 6,
+    marginVertical: 4,
+  },
+  orderItemRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginVertical: 1,
+  },
+  orderItemBullet: {
+    color: '#FACC15',
+    fontWeight: '900',
+  },
+  orderItemName: {
+    fontSize: 12,
+    color: '#E4E4E7',
+  },
+  orderItemOptions: {
+    fontSize: 11,
+    color: '#A1A1AA',
+  },
+  orderItemPrice: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  orderFinRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginTop: 4,
+  },
+  orderFinText: {
+    fontSize: 11,
+    color: '#A1A1AA',
+  },
+  orderFinBold: {
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  breakdownFooter: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: '#222225',
+  },
+  breakdownCloseBtn: {
+    backgroundColor: '#27272A',
+    borderWidth: 1,
+    borderColor: '#3F3F46',
+    borderRadius: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 22,
+  },
+  breakdownCloseBtnText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '700',
   },
 });
