@@ -20,13 +20,15 @@ import type { AppRole } from '../../src/types/database.types';
 
 export default function LoginScreen({ initialMode }: { initialMode?: 'login' | 'register' } = {}) {
   const router = useRouter();
-  const params = useLocalSearchParams<{ mode?: 'login' | 'register'; phone?: string }>();
+  const params = useLocalSearchParams<{ mode?: 'login' | 'register'; phone?: string; role?: string }>();
   const [mode, setMode] = useState<'login' | 'register'>(
     initialMode || (params.mode === 'register' ? 'register' : 'login')
   );
 
   // Shared selected role for both login and register
-  const [selectedRole, setSelectedRole] = useState<'customer' | 'merchant' | 'rider'>('customer');
+  const [selectedRole, setSelectedRole] = useState<'customer' | 'merchant' | 'rider' | 'admin'>(
+    (params.role as any) === 'admin' ? 'admin' : 'customer'
+  );
 
   // Login method: email or phone
   const [loginMethod, setLoginMethod] = useState<'email' | 'phone'>('email');
@@ -44,7 +46,7 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
   const { signInWithCredentials, registerCustomUser } = useAuth();
   const { locationName, refreshLocation } = useUserLocation();
 
-  const handleAutofill = (role: 'customer' | 'merchant' | 'rider') => {
+  const handleAutofill = (role: 'customer' | 'merchant' | 'rider' | 'admin') => {
     if (role === 'customer') {
       if (loginMethod === 'email') setLoginEmail('test.customer@dumri.app');
       else setLoginPhone('0812345678');
@@ -56,6 +58,10 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
     } else if (role === 'rider') {
       if (loginMethod === 'email') setLoginEmail('test.rider@dumri.app');
       else setLoginPhone('0855555555');
+      setLoginPassword('Dumri#Test2026xQ');
+    } else if (role === 'admin') {
+      if (loginMethod === 'email') setLoginEmail('test.admin@dumri.app');
+      else setLoginPhone('0800000000');
       setLoginPassword('Dumri#Test2026xQ');
     }
   };
@@ -230,6 +236,16 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                   🛵 ไรเดอร์
                 </Text>
               </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.roleTab, selectedRole === 'admin' && styles.roleTabActive]}
+                onPress={() => setSelectedRole('admin')}
+                activeOpacity={0.8}
+              >
+                <Text style={[styles.roleTabText, selectedRole === 'admin' && styles.roleTabTextActive]}>
+                  🛡️ แอดมิน
+                </Text>
+              </TouchableOpacity>
             </View>
 
             {mode === 'login' ? (
@@ -308,7 +324,7 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                   activeOpacity={0.7}
                 >
                   <Text style={styles.autofillText}>
-                    ✨ เติมบัญชี {selectedRole === 'customer' ? 'ลูกค้า' : selectedRole === 'merchant' ? 'ร้านค้า' : 'ไรเดอร์'} อัตโนมัติ (รหัส: Dumri#Test2026xQ)
+                    ✨ เติมบัญชี {selectedRole === 'customer' ? 'ลูกค้า' : selectedRole === 'merchant' ? 'ร้านค้า' : selectedRole === 'rider' ? 'ไรเดอร์' : 'แอดมิน (test.admin@dumri.app)'} อัตโนมัติ
                   </Text>
                 </TouchableOpacity>
 
@@ -331,6 +347,17 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                   activeOpacity={0.7}
                 >
                   <Text style={styles.switchModeText}>ยังไม่มีบัญชี? สมัครสมาชิก</Text>
+                </TouchableOpacity>
+
+                {/* Direct Admin Portal Entrance */}
+                <TouchableOpacity
+                  style={styles.adminEntranceBtn}
+                  onPress={() => router.push('/admin/login')}
+                  activeOpacity={0.8}
+                >
+                  <Text style={styles.adminEntranceText}>
+                    🛡️ เข้าสู่ระบบผู้ดูแลระบบ (Admin Portal /admin/login) →
+                  </Text>
                 </TouchableOpacity>
               </View>
             ) : (
@@ -645,5 +672,21 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '500',
     textDecorationLine: 'underline',
+  },
+  adminEntranceBtn: {
+    marginTop: 18,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 8,
+    backgroundColor: '#16130B',
+    borderWidth: 1,
+    borderColor: '#854D0E',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  adminEntranceText: {
+    color: '#FACC15',
+    fontSize: 13,
+    fontWeight: '800',
   },
 });

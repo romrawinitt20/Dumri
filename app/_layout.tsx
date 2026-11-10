@@ -24,6 +24,7 @@ export default function RootLayout() {
             <Stack.Screen name="(merchant)" options={{ headerShown: false }} />
             <Stack.Screen name="(rider)" options={{ headerShown: false }} />
             <Stack.Screen name="(admin)" options={{ headerShown: false }} />
+            <Stack.Screen name="admin/login" options={{ headerShown: false }} />
             <Stack.Screen
               name="pending-approval"
               options={{
