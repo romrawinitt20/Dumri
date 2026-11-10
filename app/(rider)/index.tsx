@@ -18,6 +18,7 @@ import { useAuth } from '../../src/context/AuthContext';
 import { useOrderRealtime } from '../../src/hooks/useOrderRealtime';
 import { supabase } from '../../src/lib/supabase';
 import { DemoStore } from '../../src/services/demoStore';
+import { DumriSwitch } from '../../src/components/DumriSwitch';
 import type { AppRole } from '../../src/types/database.types';
 
 type AvailableJob = {
@@ -293,11 +294,9 @@ export default function RiderHomeScreen() {
             </View>
           </View>
 
-          <Switch
+          <DumriSwitch
             value={isOnline}
             onValueChange={toggleOnline}
-            trackColor={{ false: '#3F3F46', true: '#FACC15' }}
-            thumbColor={isOnline ? '#000000' : '#A1A1AA'}
             disabled={updating}
           />
         </View>

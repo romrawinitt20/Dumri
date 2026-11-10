@@ -15,6 +15,7 @@ import {
 } from 'react-native';
 import { useAuth } from '../../src/context/AuthContext';
 import { supabase } from '../../src/lib/supabase';
+import { DumriSwitch } from '../../src/components/DumriSwitch';
 import type { MenuItem } from '../../src/types/database.types';
 
 const DEFAULT_KHAO_MAN_GAI_ITEMS: MenuItem[] = [
@@ -215,11 +216,9 @@ export default function MerchantMenuScreen() {
                 >
                   {it.is_available ? 'พร้อมขาย' : 'หมด'}
                 </Text>
-                <Switch
+                <DumriSwitch
                   value={it.is_available}
                   onValueChange={() => toggleAvailability(it.id, it.is_available)}
-                  trackColor={{ false: '#3F3F46', true: '#854D0E' }}
-                  thumbColor={it.is_available ? '#FACC15' : '#71717A'}
                 />
               </View>
             </View>

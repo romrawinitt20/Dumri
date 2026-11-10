@@ -17,6 +17,7 @@ import { supabase } from '../../src/lib/supabase';
 import { DemoStore } from '../../src/services/demoStore';
 import { useOrderRealtime } from '../../src/hooks/useOrderRealtime';
 import { getSatisfactionTheme } from '../../src/utils/satisfaction';
+import { DumriSwitch } from '../../src/components/DumriSwitch';
 
 export default function MerchantHomeScreen() {
   const router = useRouter();
@@ -194,11 +195,9 @@ export default function MerchantHomeScreen() {
             </View>
           </View>
 
-          <Switch
+          <DumriSwitch
             value={isOpen}
             onValueChange={toggleOpen}
-            trackColor={{ false: '#3F3F46', true: '#FACC15' }}
-            thumbColor={isOpen ? '#000000' : '#A1A1AA'}
             disabled={updating}
           />
         </View>
