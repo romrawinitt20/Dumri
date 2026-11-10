@@ -110,14 +110,20 @@ const SVG_PATHS: Record<TabIconName, React.ReactNode> = {
   ),
   chart: (
     <>
-      <line x1="12" x2="12" y1="20" y2="10" />
       <line x1="18" x2="18" y1="20" y2="4" />
-      <line x1="6" x2="6" y1="20" y2="16" />
+      <line x1="12" x2="12" y1="20" y2="10" />
+      <line x1="6" x2="6" y1="20" y2="15" />
+      <line x1="3" x2="21" y1="20" y2="20" />
     </>
   ),
   star: (
     <>
-      <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+      <polygon
+        points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"
+        fill="currentColor"
+        stroke="currentColor"
+        strokeWidth="1"
+      />
     </>
   ),
   search: (

@@ -20,6 +20,7 @@ import { getSatisfactionTheme } from '../../src/utils/satisfaction';
 import { DumriSwitch } from '../../src/components/DumriSwitch';
 import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
 import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
+import { TabIcon } from '../../src/components/TabIcon';
 
 export default function MerchantHomeScreen() {
   const router = useRouter();
@@ -263,8 +264,11 @@ export default function MerchantHomeScreen() {
           activeOpacity={0.8}
         >
           <View style={styles.ratingBannerLeft}>
-            <Text style={styles.ratingScore}>⭐ 4.9</Text>
-            <View style={{ marginLeft: 10 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', marginRight: 10 }}>
+              <TabIcon name="star" size={18} color="#FFFFFF" style={{ marginRight: 6 }} />
+              <Text style={styles.ratingScore}>4.9</Text>
+            </View>
+            <View>
               <Text style={styles.ratingTitle}>คะแนนร้านค้า (128 รีวิว)</Text>
               <Text style={styles.ratingSub}>
                 ลูกค้าพึงพอใจ{' '}
@@ -287,8 +291,8 @@ export default function MerchantHomeScreen() {
           activeOpacity={0.8}
         >
           <View style={styles.navActionLeft}>
-            <View style={[styles.navActionIconBox, { backgroundColor: '#2E1065' }]}>
-              <Text style={{ fontSize: 24 }}>🔔</Text>
+            <View style={styles.navActionIconBox}>
+              <TabIcon name="orders" size={22} color="#FFFFFF" />
             </View>
             <View>
               <Text style={styles.navActionTitle}>รายการคำสั่งซื้อของร้าน</Text>
@@ -304,8 +308,8 @@ export default function MerchantHomeScreen() {
           activeOpacity={0.8}
         >
           <View style={styles.navActionLeft}>
-            <View style={[styles.navActionIconBox, { backgroundColor: '#064E3B' }]}>
-              <Text style={{ fontSize: 24 }}>📊</Text>
+            <View style={styles.navActionIconBox}>
+              <TabIcon name="chart" size={22} color="#FFFFFF" />
             </View>
             <View>
               <Text style={styles.navActionTitle}>รายงานการขาย & รอบโอนเงิน</Text>
@@ -321,8 +325,8 @@ export default function MerchantHomeScreen() {
           activeOpacity={0.8}
         >
           <View style={styles.navActionLeft}>
-            <View style={[styles.navActionIconBox, { backgroundColor: '#78350F' }]}>
-              <Text style={{ fontSize: 24 }}>📜</Text>
+            <View style={styles.navActionIconBox}>
+              <TabIcon name="menu" size={22} color="#FFFFFF" />
             </View>
             <View>
               <Text style={styles.navActionTitle}>จัดการเมนูอาหาร & วัตถุดิบ</Text>
@@ -338,8 +342,8 @@ export default function MerchantHomeScreen() {
           activeOpacity={0.8}
         >
           <View style={styles.navActionLeft}>
-            <View style={[styles.navActionIconBox, { backgroundColor: '#831843' }]}>
-              <Text style={{ fontSize: 24 }}>⭐</Text>
+            <View style={styles.navActionIconBox}>
+              <TabIcon name="star" size={22} color="#FFFFFF" />
             </View>
             <View>
               <Text style={styles.navActionTitle}>รีวิว & คะแนนร้านค้า (Rating)</Text>
@@ -583,6 +587,9 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 12,
+    backgroundColor: '#27272A',
+    borderWidth: 1,
+    borderColor: '#3F3F46',
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 12,
