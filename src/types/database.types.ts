@@ -80,6 +80,16 @@ export type MenuItemOption = {
   extra_price: number;
 };
 
+export type StoreOptionGroup = {
+  id: number;
+  merchant_id: number;
+  name: string;
+  is_required: boolean;
+  min_select: number;
+  max_select: number;
+  options: MenuItemOption[];
+};
+
 export type MenuItem = {
   id: number;
   merchant_id: number;
@@ -90,6 +100,7 @@ export type MenuItem = {
   image_url: string | null;
   is_available: boolean;
   sort_order: number;
+  option_group_ids?: number[];
   options?: MenuItemOption[];
 };
 

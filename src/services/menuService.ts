@@ -1,8 +1,54 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../lib/supabase';
-import type { MenuItem, MenuItemOption } from '../types/database.types';
+import type { MenuItem, MenuItemOption, StoreOptionGroup } from '../types/database.types';
 
 const STORAGE_KEY_MENU = 'dumri_merchant_menu_items_v2';
+const STORAGE_KEY_OPTION_GROUPS = 'dumri_merchant_option_groups_v2';
+
+export const DEFAULT_STORE_OPTION_GROUPS: StoreOptionGroup[] = [
+  {
+    id: 1,
+    merchant_id: 2,
+    name: 'ท็อปปิ้ง / เครื่องเคียงข้าวมันไก่',
+    is_required: false,
+    min_select: 0,
+    max_select: 10,
+    options: [
+      { id: 301, name: 'เพิ่มตับไก่', extra_price: 15 },
+      { id: 302, name: 'เพิ่มไข่ต้มยางมะตูม', extra_price: 15 },
+      { id: 303, name: 'พิเศษเพิ่มเนื้อไก่', extra_price: 20 },
+      { id: 304, name: 'เพิ่มข้าวมัน', extra_price: 15 },
+      { id: 305, name: 'เพิ่มน้ำจิ้มเต้าเจี้ยว', extra_price: 10 },
+    ],
+  },
+  {
+    id: 2,
+    merchant_id: 2,
+    name: 'ระดับความหวาน (เครื่องดื่ม)',
+    is_required: false,
+    min_select: 0,
+    max_select: 1,
+    options: [
+      { id: 313, name: 'หวานน้อย (50%)', extra_price: 0 },
+      { id: 314, name: 'ไม่หวาน (0%)', extra_price: 0 },
+      { id: 315, name: 'หวานปกติ (100%)', extra_price: 0 },
+      { id: 316, name: 'เพิ่มไข่มุกหนึบ', extra_price: 10 },
+    ],
+  },
+  {
+    id: 3,
+    merchant_id: 2,
+    name: 'เครื่องเคียงและข้าวสวย',
+    is_required: false,
+    min_select: 0,
+    max_select: 5,
+    options: [
+      { id: 320, name: 'เพิ่มข้าวสวยหอมมะลิ', extra_price: 10 },
+      { id: 321, name: 'พิเศษเนื้อไก่', extra_price: 15 },
+      { id: 322, name: 'เพิ่มไข่เจียว', extra_price: 15 },
+    ],
+  },
+];
 
 export const DEFAULT_KHAO_MAN_GAI_ITEMS: MenuItem[] = [
   {
@@ -15,11 +61,13 @@ export const DEFAULT_KHAO_MAN_GAI_ITEMS: MenuItem[] = [
     image_url: 'https://images.unsplash.com/photo-1569718212165-3a8278d5f624?q=80&w=400',
     is_available: true,
     sort_order: 1,
+    option_group_ids: [1],
     options: [
       { id: 301, name: 'เพิ่มตับไก่', extra_price: 15 },
       { id: 302, name: 'เพิ่มไข่ต้มยางมะตูม', extra_price: 15 },
       { id: 303, name: 'พิเศษเพิ่มเนื้อไก่', extra_price: 20 },
       { id: 304, name: 'เพิ่มข้าวมัน', extra_price: 15 },
+      { id: 305, name: 'เพิ่มน้ำจิ้มเต้าเจี้ยว', extra_price: 10 },
     ],
   },
   {
@@ -32,10 +80,12 @@ export const DEFAULT_KHAO_MAN_GAI_ITEMS: MenuItem[] = [
     image_url: 'https://images.unsplash.com/photo-1541544741938-0af808871cc0?q=80&w=400',
     is_available: true,
     sort_order: 2,
+    option_group_ids: [1],
     options: [
-      { id: 305, name: 'พิเศษเพิ่มไก่ทอด', extra_price: 20 },
-      { id: 306, name: 'เพิ่มข้าวมัน', extra_price: 15 },
-      { id: 307, name: 'เพิ่มไข่ต้มยางมะตูม', extra_price: 15 },
+      { id: 301, name: 'เพิ่มตับไก่', extra_price: 15 },
+      { id: 302, name: 'เพิ่มไข่ต้มยางมะตูม', extra_price: 15 },
+      { id: 303, name: 'พิเศษเพิ่มเนื้อไก่', extra_price: 20 },
+      { id: 304, name: 'เพิ่มข้าวมัน', extra_price: 15 },
     ],
   },
   {
@@ -48,10 +98,12 @@ export const DEFAULT_KHAO_MAN_GAI_ITEMS: MenuItem[] = [
     image_url: 'https://images.unsplash.com/photo-1559847844-5315695dadae?q=80&w=400',
     is_available: true,
     sort_order: 3,
+    option_group_ids: [1],
     options: [
-      { id: 308, name: 'พิเศษไก่ 2 อย่าง', extra_price: 25 },
-      { id: 309, name: 'เพิ่มข้าวมัน', extra_price: 15 },
-      { id: 310, name: 'เพิ่มไข่ต้มยางมะตูม', extra_price: 15 },
+      { id: 301, name: 'เพิ่มตับไก่', extra_price: 15 },
+      { id: 302, name: 'เพิ่มไข่ต้มยางมะตูม', extra_price: 15 },
+      { id: 303, name: 'พิเศษเพิ่มเนื้อไก่', extra_price: 20 },
+      { id: 304, name: 'เพิ่มข้าวมัน', extra_price: 15 },
     ],
   },
   {
@@ -64,9 +116,10 @@ export const DEFAULT_KHAO_MAN_GAI_ITEMS: MenuItem[] = [
     image_url: 'https://images.unsplash.com/photo-1544025162-d76694265947?q=80&w=400',
     is_available: true,
     sort_order: 4,
+    option_group_ids: [3],
     options: [
-      { id: 311, name: 'พิเศษเนื้อไก่', extra_price: 15 },
-      { id: 312, name: 'เพิ่มข้าวสวย', extra_price: 10 },
+      { id: 320, name: 'เพิ่มข้าวสวยหอมมะลิ', extra_price: 10 },
+      { id: 321, name: 'พิเศษเนื้อไก่', extra_price: 15 },
     ],
   },
   {
@@ -79,27 +132,32 @@ export const DEFAULT_KHAO_MAN_GAI_ITEMS: MenuItem[] = [
     image_url: 'https://images.unsplash.com/photo-1517256064527-09c73fc73e38?q=80&w=400',
     is_available: true,
     sort_order: 5,
+    option_group_ids: [2],
     options: [
       { id: 313, name: 'หวานน้อย (50%)', extra_price: 0 },
       { id: 314, name: 'ไม่หวาน (0%)', extra_price: 0 },
-      { id: 315, name: 'เพิ่มไข่มุกหนึบ', extra_price: 10 },
+      { id: 315, name: 'หวานปกติ (100%)', extra_price: 0 },
+      { id: 316, name: 'เพิ่มไข่มุกหนึบ', extra_price: 10 },
     ],
   },
 ];
 
 type MenuListener = (items: MenuItem[]) => void;
-const listeners = new Set<MenuListener>();
+type OptionGroupListener = (groups: StoreOptionGroup[]) => void;
+
+const menuListeners = new Set<MenuListener>();
+const groupListeners = new Set<OptionGroupListener>();
 
 export const MenuService = {
   subscribe(listener: MenuListener) {
-    listeners.add(listener);
+    menuListeners.add(listener);
     return () => {
-      listeners.delete(listener);
+      menuListeners.delete(listener);
     };
   },
 
   notify(items: MenuItem[]) {
-    listeners.forEach((fn) => {
+    menuListeners.forEach((fn) => {
       try {
         fn(items);
       } catch (e) {
@@ -108,9 +166,173 @@ export const MenuService = {
     });
   },
 
+  subscribeOptionGroups(listener: OptionGroupListener) {
+    groupListeners.add(listener);
+    return () => {
+      groupListeners.delete(listener);
+    };
+  },
+
+  notifyOptionGroups(groups: StoreOptionGroup[]) {
+    groupListeners.forEach((fn) => {
+      try {
+        fn(groups);
+      } catch (e) {
+        console.warn('MenuService notifyOptionGroups error:', e);
+      }
+    });
+  },
+
+  // ----------------------------------------------------
+  // Option Groups Management (แบบ Grab / LINE MAN)
+  // ----------------------------------------------------
+  async getOptionGroups(merchantId: number = 2): Promise<StoreOptionGroup[]> {
+    try {
+      const stored = await AsyncStorage.getItem(STORAGE_KEY_OPTION_GROUPS);
+      if (stored) {
+        const parsed = JSON.parse(stored) as StoreOptionGroup[];
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed;
+        }
+      }
+
+      // Default groups
+      await AsyncStorage.setItem(
+        STORAGE_KEY_OPTION_GROUPS,
+        JSON.stringify(DEFAULT_STORE_OPTION_GROUPS)
+      );
+      return DEFAULT_STORE_OPTION_GROUPS;
+    } catch {
+      return DEFAULT_STORE_OPTION_GROUPS;
+    }
+  },
+
+  async saveOptionGroup(
+    groupData: {
+      id?: number;
+      name: string;
+      is_required?: boolean;
+      min_select?: number;
+      max_select?: number;
+      options: MenuItemOption[];
+    },
+    merchantId: number = 2
+  ): Promise<StoreOptionGroup> {
+    const currentGroups = await this.getOptionGroups(merchantId);
+    let updatedGroup: StoreOptionGroup;
+
+    if (groupData.id) {
+      const index = currentGroups.findIndex((g) => g.id === groupData.id);
+      if (index >= 0) {
+        updatedGroup = {
+          ...currentGroups[index],
+          name: groupData.name.trim(),
+          is_required: !!groupData.is_required,
+          min_select: groupData.min_select ?? 0,
+          max_select: groupData.max_select ?? 10,
+          options: groupData.options,
+        };
+        currentGroups[index] = updatedGroup;
+      } else {
+        updatedGroup = {
+          id: groupData.id,
+          merchant_id: merchantId,
+          name: groupData.name.trim(),
+          is_required: !!groupData.is_required,
+          min_select: groupData.min_select ?? 0,
+          max_select: groupData.max_select ?? 10,
+          options: groupData.options,
+        };
+        currentGroups.push(updatedGroup);
+      }
+    } else {
+      const nextId =
+        currentGroups.length > 0 ? Math.max(...currentGroups.map((g) => g.id)) + 1 : 1;
+      updatedGroup = {
+        id: nextId,
+        merchant_id: merchantId,
+        name: groupData.name.trim(),
+        is_required: !!groupData.is_required,
+        min_select: groupData.min_select ?? 0,
+        max_select: groupData.max_select ?? 10,
+        options: groupData.options,
+      };
+      currentGroups.push(updatedGroup);
+    }
+
+    await AsyncStorage.setItem(STORAGE_KEY_OPTION_GROUPS, JSON.stringify(currentGroups));
+    this.notifyOptionGroups(currentGroups);
+
+    // Also update any menu items that are linked to this group
+    await this.refreshMenuItemsAttachedToGroup(updatedGroup, merchantId);
+
+    return updatedGroup;
+  },
+
+  async deleteOptionGroup(groupId: number, merchantId: number = 2): Promise<void> {
+    const currentGroups = await this.getOptionGroups(merchantId);
+    const filtered = currentGroups.filter((g) => g.id !== groupId);
+    await AsyncStorage.setItem(STORAGE_KEY_OPTION_GROUPS, JSON.stringify(filtered));
+    this.notifyOptionGroups(filtered);
+
+    // Remove group id from any menu items
+    const menuItems = await this.getMenuItems(merchantId);
+    let hasChanges = false;
+    const updatedItems = menuItems.map((item) => {
+      if (item.option_group_ids && item.option_group_ids.includes(groupId)) {
+        hasChanges = true;
+        const newGroupIds = item.option_group_ids.filter((id) => id !== groupId);
+        return {
+          ...item,
+          option_group_ids: newGroupIds,
+        };
+      }
+      return item;
+    });
+
+    if (hasChanges) {
+      await AsyncStorage.setItem(STORAGE_KEY_MENU, JSON.stringify(updatedItems));
+      this.notify(updatedItems);
+    }
+  },
+
+  async refreshMenuItemsAttachedToGroup(group: StoreOptionGroup, merchantId: number) {
+    const menuItems = await this.getMenuItems(merchantId);
+    const groups = await this.getOptionGroups(merchantId);
+    let hasChanges = false;
+
+    const updatedItems = menuItems.map((item) => {
+      if (item.option_group_ids && item.option_group_ids.includes(group.id)) {
+        hasChanges = true;
+        // Re-compose options from all attached groups
+        const attachedGroups = groups.filter((g) => item.option_group_ids?.includes(g.id));
+        const mergedOptions: MenuItemOption[] = [];
+        attachedGroups.forEach((g) => {
+          g.options.forEach((opt) => {
+            if (!mergedOptions.some((existing) => existing.name === opt.name)) {
+              mergedOptions.push(opt);
+            }
+          });
+        });
+        return {
+          ...item,
+          options: mergedOptions,
+        };
+      }
+      return item;
+    });
+
+    if (hasChanges) {
+      await AsyncStorage.setItem(STORAGE_KEY_MENU, JSON.stringify(updatedItems));
+      this.notify(updatedItems);
+    }
+  },
+
+  // ----------------------------------------------------
+  // Menu Items Management
+  // ----------------------------------------------------
   async getMenuItems(merchantId: number = 2): Promise<MenuItem[]> {
     try {
-      // 1. Try local AsyncStorage cache
       const stored = await AsyncStorage.getItem(STORAGE_KEY_MENU);
       if (stored) {
         const parsed = JSON.parse(stored) as MenuItem[];
@@ -119,7 +341,7 @@ export const MenuService = {
         }
       }
 
-      // 2. Try Supabase
+      // Try Supabase
       try {
         const { data, error } = await supabase
           .from('menu_items')
@@ -153,6 +375,7 @@ export const MenuService = {
               image_url: item.image_url,
               is_available: item.is_available,
               sort_order: item.sort_order || 1,
+              option_group_ids: [1],
               options: opts.length > 0 ? opts : undefined,
             };
           });
@@ -164,7 +387,7 @@ export const MenuService = {
         console.warn('Supabase menu fetch fallback:', sbErr);
       }
 
-      // 3. Fallback to default catalog
+      // Fallback
       await AsyncStorage.setItem(STORAGE_KEY_MENU, JSON.stringify(DEFAULT_KHAO_MAN_GAI_ITEMS));
       return DEFAULT_KHAO_MAN_GAI_ITEMS;
     } catch {
@@ -180,15 +403,36 @@ export const MenuService = {
       description?: string | null;
       image_url?: string | null;
       is_available?: boolean;
+      option_group_ids?: number[];
       options?: MenuItemOption[];
     },
     merchantId: number = 2
   ): Promise<MenuItem> {
     const currentItems = await this.getMenuItems(merchantId);
+    const groups = await this.getOptionGroups(merchantId);
+
+    // Resolve options from attached groups if option_group_ids are provided
+    let finalOptions: MenuItemOption[] = itemData.options || [];
+    if (itemData.option_group_ids && itemData.option_group_ids.length > 0) {
+      const selectedGroups = groups.filter((g) =>
+        itemData.option_group_ids?.includes(g.id)
+      );
+      const groupOptions: MenuItemOption[] = [];
+      selectedGroups.forEach((g) => {
+        g.options.forEach((opt) => {
+          if (!groupOptions.some((o) => o.name === opt.name)) {
+            groupOptions.push(opt);
+          }
+        });
+      });
+
+      // Combine group options + any custom options
+      finalOptions = groupOptions;
+    }
+
     let updatedItem: MenuItem;
 
     if (itemData.id) {
-      // Update existing item
       const index = currentItems.findIndex((it) => it.id === itemData.id);
       if (index >= 0) {
         updatedItem = {
@@ -196,9 +440,16 @@ export const MenuService = {
           name: itemData.name.trim(),
           price: itemData.price,
           description: itemData.description?.trim() || null,
-          image_url: itemData.image_url !== undefined ? itemData.image_url : currentItems[index].image_url,
-          is_available: itemData.is_available !== undefined ? itemData.is_available : currentItems[index].is_available,
-          options: itemData.options || [],
+          image_url:
+            itemData.image_url !== undefined
+              ? itemData.image_url
+              : currentItems[index].image_url,
+          is_available:
+            itemData.is_available !== undefined
+              ? itemData.is_available
+              : currentItems[index].is_available,
+          option_group_ids: itemData.option_group_ids || currentItems[index].option_group_ids,
+          options: finalOptions,
         };
         currentItems[index] = updatedItem;
       } else {
@@ -212,12 +463,12 @@ export const MenuService = {
           image_url: itemData.image_url || null,
           is_available: itemData.is_available !== undefined ? itemData.is_available : true,
           sort_order: currentItems.length + 1,
-          options: itemData.options || [],
+          option_group_ids: itemData.option_group_ids || [],
+          options: finalOptions,
         };
         currentItems.push(updatedItem);
       }
     } else {
-      // Create new item
       const nextId =
         currentItems.length > 0 ? Math.max(...currentItems.map((i) => i.id)) + 1 : 201;
       updatedItem = {
@@ -230,12 +481,12 @@ export const MenuService = {
         image_url: itemData.image_url || null,
         is_available: itemData.is_available !== undefined ? itemData.is_available : true,
         sort_order: currentItems.length + 1,
-        options: itemData.options || [],
+        option_group_ids: itemData.option_group_ids || [],
+        options: finalOptions,
       };
       currentItems.push(updatedItem);
     }
 
-    // Persist to local storage
     await AsyncStorage.setItem(STORAGE_KEY_MENU, JSON.stringify(currentItems));
     this.notify(currentItems);
 
@@ -253,7 +504,6 @@ export const MenuService = {
     await AsyncStorage.setItem(STORAGE_KEY_MENU, JSON.stringify(filtered));
     this.notify(filtered);
 
-    // Delete in Supabase in background
     try {
       await supabase.from('menu_items').delete().eq('id', itemId);
     } catch (e) {
@@ -310,7 +560,6 @@ export const MenuService = {
       console.warn('Upload image to Supabase fallback:', err.message);
     }
 
-    // Fallback: return fileUri directly so the user sees their chosen image immediately
     return fileUri;
   },
 
@@ -336,9 +585,7 @@ export const MenuService = {
 
       if (itemError || !upsertedItem) return;
 
-      // Sync options if present
       if (item.options && item.options.length > 0) {
-        // Find or create option_group
         let groupId: number | null = null;
         const { data: existingGroups } = await supabase
           .from('option_groups')
@@ -364,7 +611,6 @@ export const MenuService = {
         }
 
         if (groupId) {
-          // Replace options for this group
           await supabase.from('options').delete().eq('group_id', groupId);
           const optionRows = item.options.map((opt) => ({
             group_id: groupId,
