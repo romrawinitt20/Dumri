@@ -374,11 +374,11 @@ export default function AdminLedgerScreen() {
             />
           }
         >
-          {/* Daily Cutoff Action Card */}
+          {/* Daily Accounting & Shop Invoices Card */}
           <View style={styles.cutoffCard}>
-            <Text style={styles.cutoffHeader}>⏰ รอบตัดยอดประจำวัน (02:00 น.)</Text>
+            <Text style={styles.cutoffHeader}>📊 สรุปยอดบัญชี & บิลร้านค้า</Text>
             <Text style={styles.cutoffDesc}>
-              ตัดรอบคำสั่งซื้อที่ส่งสำเร็จ คำนวณ GP และสร้างบิลโอนเงินสุทธิให้ร้านค้ารอบ 10:00 - 12:00 น.
+              คำนวณยอดขายสำเร็จ หัก GP 7% และสรุปยอดสุทธิของร้านค้าเพื่อตรวจสอบกับยอดแจ้งถอนเงิน
             </Text>
             <TouchableOpacity
               style={styles.cutoffBtn}
@@ -388,7 +388,7 @@ export default function AdminLedgerScreen() {
               {generatingInvoices ? (
                 <ActivityIndicator color="#000000" />
               ) : (
-                <Text style={styles.cutoffBtnText}>⚡ กดประมวลผลตัดรอบบิลประจำวัน</Text>
+                <Text style={styles.cutoffBtnText}>⚡ กดประมวลผลสรุปบิลร้านค้า</Text>
               )}
             </TouchableOpacity>
           </View>

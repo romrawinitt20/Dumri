@@ -312,8 +312,8 @@ export default function MerchantHomeScreen() {
               <TabIcon name="chart" size={22} color="#FFFFFF" />
             </View>
             <View>
-              <Text style={styles.navActionTitle}>รายงานการขาย & รอบโอนเงิน</Text>
-              <Text style={styles.navActionSub}>สรุปยอดขายรายวัน/รายเดือน, รอบตัดเงิน 02:00 น.</Text>
+              <Text style={styles.navActionTitle}>รายงานการขาย & แจ้งถอนเงิน</Text>
+              <Text style={styles.navActionSub}>สรุปยอดขายรายวัน/รายเดือน, แจ้งถอนเงินตามยอดจริง (ไม่ใช้รอบโอน)</Text>
             </View>
           </View>
           <Text style={styles.navActionArrow}>→</Text>

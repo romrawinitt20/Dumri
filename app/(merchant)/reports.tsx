@@ -611,35 +611,79 @@ export default function MerchantReportsScreen() {
           })}
         </View>
 
-        {/* Settlement Payout Schedule Box */}
+        {/* On-Demand Payout & Withdrawal Box (Replaces legacy settlement schedule) */}
         <View style={styles.settlementCard}>
           <View style={styles.settlementHeader}>
-            <Text style={styles.settlementTitle}>🏦 รอบการโอนเงินเข้าบัญชี (Settlement)</Text>
-            <View style={styles.statusActiveBadge}>
-              <Text style={styles.statusActiveText}>อัตโนมัติทุกวัน</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1, marginRight: 8 }}>
+              <Text style={{ fontSize: 18 }}>🏦</Text>
+              <Text style={styles.settlementTitle}>การโอนเงินเข้าบัญชีร้านค้า (ตามยอดแจ้งถอน)</Text>
+            </View>
+            <View style={[styles.statusActiveBadge, { backgroundColor: 'rgba(250, 204, 21, 0.15)', borderColor: '#FACC15' }]}>
+              <Text style={[styles.statusActiveText, { color: '#FACC15' }]}>โอนตามยอดแจ้งถอน (ไม่มีรอบโอน)</Text>
             </View>
           </View>
 
           <View style={styles.settlementDetails}>
             <View style={styles.settleRow}>
-              <Text style={styles.settleKey}>⏰ เวลาตัดรอบยอดขาย:</Text>
-              <Text style={styles.settleVal}>ทุกวัน เวลา 02:00 น. (กทม.)</Text>
+              <Text style={styles.settleKey}>💸 รูปแบบการจ่ายเงิน:</Text>
+              <Text style={[styles.settleVal, { color: '#FACC15', fontWeight: '800' }]}>
+                โอนตามยอดที่แจ้งถอนเข้ามา (ไม่ใช้การโอนตามรอบ)
+              </Text>
             </View>
             <View style={styles.settleRow}>
-              <Text style={styles.settleKey}>💸 ช่วงเวลาโอนเงิน:</Text>
-              <Text style={styles.settleVal}>10:00 – 12:00 น. ของวันถัดไป</Text>
+              <Text style={styles.settleKey}>🔔 การแจ้งเตือนแอดมิน:</Text>
+              <Text style={styles.settleVal}>แจ้งเตือนหน้าแอดมินทันทีเพื่อทำการโอนเงินตามยอดถอนจริง</Text>
             </View>
             <View style={styles.settleRow}>
               <Text style={styles.settleKey}>🏧 บัญชีรับเงินของร้าน:</Text>
-              <Text style={styles.settleVal}>ธนาคารไทยพาณิชย์ (SCB) xxx-x-xx128-9</Text>
+              <Text style={styles.settleVal}>ธนาคารไทยพาณิชย์ (SCB) 405-2-99881-4 (นายสมชาย ค้าขายดี)</Text>
             </View>
             <View style={styles.settleRow}>
-              <Text style={styles.settleKey}>✅ สถานะรอบล่าสุด:</Text>
-              <Text style={[styles.settleVal, { color: '#4ADE80', fontWeight: '800' }]}>
-                โอนเรียบร้อยแล้ว (฿1,692.60)
+              <Text style={styles.settleKey}>💰 ยอดพร้อมถอนปัจจุบัน:</Text>
+              <Text style={[styles.settleVal, { color: '#4ADE80', fontWeight: '900', fontSize: 14 }]}>
+                ฿{merchantBalance.toLocaleString('th-TH', { minimumFractionDigits: 2 })}
               </Text>
             </View>
+            <View style={styles.settleRow}>
+              <Text style={styles.settleKey}>📋 สถานะการถอนล่าสุด:</Text>
+              {merchantWithdrawals.length > 0 ? (
+                <Text
+                  style={[
+                    styles.settleVal,
+                    {
+                      fontWeight: '800',
+                      color:
+                        merchantWithdrawals[0].status === 'pending'
+                          ? '#FACC15'
+                          : merchantWithdrawals[0].status === 'completed'
+                          ? '#4ADE80'
+                          : '#EF4444',
+                    },
+                  ]}
+                >
+                  {merchantWithdrawals[0].status === 'pending'
+                    ? `⏳ รอแอดมินโอนเงินตามยอด ฿${merchantWithdrawals[0].amount.toLocaleString()} (${merchantWithdrawals[0].id})`
+                    : merchantWithdrawals[0].status === 'completed'
+                    ? `✅ โอนตามยอดถอนเรียบร้อยแล้ว (฿${merchantWithdrawals[0].amount.toLocaleString()} - Ref: ${merchantWithdrawals[0].transfer_ref || 'TRF-DONE'})`
+                    : `❌ ปฏิเสธคำขอ (คืนเงิน ฿${merchantWithdrawals[0].amount.toLocaleString()} เข้ากระเป๋าแล้ว)`}
+                </Text>
+              ) : (
+                <Text style={[styles.settleVal, { color: '#4ADE80' }]}>
+                  พร้อมแจ้งถอนได้ตลอด 24 ชม. (โอนตามยอดถอนจริง)
+                </Text>
+              )}
+            </View>
           </View>
+
+          <TouchableOpacity
+            style={styles.settlementWithdrawBtn}
+            onPress={() => setShowWithdrawModal(true)}
+            activeOpacity={0.85}
+          >
+            <Text style={styles.settlementWithdrawBtnText}>
+              💸 แจ้งถอนเงินเข้าบัญชี (฿{merchantBalance.toLocaleString('th-TH', { minimumFractionDigits: 2 })})
+            </Text>
+          </TouchableOpacity>
         </View>
 
         {/* Daily Breakdown Table */}
@@ -1020,16 +1064,35 @@ const styles = StyleSheet.create({
   },
   settleRow: {
     flexDirection: 'row',
+    alignItems: 'flex-start',
     justifyContent: 'space-between',
+    gap: 8,
   },
   settleKey: {
     fontSize: 12,
     color: '#9CA3AF',
+    flexShrink: 0,
   },
   settleVal: {
     fontSize: 12,
     color: '#E4E4E7',
     fontWeight: '600',
+    textAlign: 'right',
+    flex: 1,
+  },
+  settlementWithdrawBtn: {
+    backgroundColor: '#FACC15',
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 12,
+  },
+  settlementWithdrawBtnText: {
+    fontSize: 13,
+    fontWeight: '900',
+    color: '#000000',
   },
   tableCard: {
     backgroundColor: '#121214',

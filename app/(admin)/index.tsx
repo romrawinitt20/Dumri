@@ -1872,7 +1872,7 @@ export default function AdminDashboardScreen() {
             {/* Net Payout Callout */}
             <View style={styles.netPayoutCallout}>
               <Text style={styles.netPayoutCalloutText}>
-                💵 ยอดที่ต้องโอนให้ร้านค้าสุทธิ (93%): <Text style={{ color: '#4ADE80', fontWeight: '900' }}>฿{breakdownTotals.total_payout.toFixed(2)} บาท</Text> • ตัดรอบโอน 02:00 น.
+                💵 ยอดที่ต้องโอนให้ร้านค้าสุทธิ (93%): <Text style={{ color: '#4ADE80', fontWeight: '900' }}>฿{breakdownTotals.total_payout.toFixed(2)} บาท</Text> • โอนตามยอดที่ร้านค้าแจ้งถอนเข้ามา (ไม่ใช้รอบโอน)
               </Text>
             </View>
 
