@@ -270,22 +270,26 @@ export default function AdminDashboardScreen() {
 
     // Send postMessage to Leaflet iframe for instant smooth flyTo + popup
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
-      try {
-        const iframe = document.getElementById('fleet-map-iframe') as HTMLIFrameElement;
-        if (iframe && iframe.contentWindow) {
-          iframe.contentWindow.postMessage(
-            {
-              type: 'FOCUS_MARKER',
-              targetType: 'rider',
-              targetId: rider.id,
-              zoom: 16,
-            },
-            '*'
-          );
+      const sendPost = () => {
+        try {
+          const iframe = document.getElementById('fleet-map-iframe') as HTMLIFrameElement;
+          if (iframe && iframe.contentWindow) {
+            iframe.contentWindow.postMessage(
+              {
+                type: 'FOCUS_MARKER',
+                targetType: 'rider',
+                targetId: rider.id,
+                zoom: 16,
+              },
+              '*'
+            );
+          }
+        } catch (e) {
+          console.warn('postMessage to map iframe error:', e);
         }
-      } catch (e) {
-        console.warn('postMessage to map iframe error:', e);
-      }
+      };
+      sendPost();
+      setTimeout(sendPost, 150);
     }
 
     // Scroll up smoothly so the admin sees the map focused
@@ -297,22 +301,26 @@ export default function AdminDashboardScreen() {
     setFocusTarget({ type: 'shop', id: shop.id, zoom: 16 });
 
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
-      try {
-        const iframe = document.getElementById('fleet-map-iframe') as HTMLIFrameElement;
-        if (iframe && iframe.contentWindow) {
-          iframe.contentWindow.postMessage(
-            {
-              type: 'FOCUS_MARKER',
-              targetType: 'shop',
-              targetId: shop.id,
-              zoom: 16,
-            },
-            '*'
-          );
+      const sendPost = () => {
+        try {
+          const iframe = document.getElementById('fleet-map-iframe') as HTMLIFrameElement;
+          if (iframe && iframe.contentWindow) {
+            iframe.contentWindow.postMessage(
+              {
+                type: 'FOCUS_MARKER',
+                targetType: 'shop',
+                targetId: shop.id,
+                zoom: 16,
+              },
+              '*'
+            );
+          }
+        } catch (e) {
+          console.warn('postMessage to map iframe error:', e);
         }
-      } catch (e) {
-        console.warn('postMessage to map iframe error:', e);
-      }
+      };
+      sendPost();
+      setTimeout(sendPost, 150);
     }
 
     modalScrollRef.current?.scrollTo({ y: 0, animated: true });
@@ -322,16 +330,30 @@ export default function AdminDashboardScreen() {
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof window === 'undefined') return;
     const handleWindowMessage = (event: MessageEvent) => {
-      if (event.data && event.data.type === 'OPEN_MESSAGE' && event.data.riderId) {
+      if (!event.data) return;
+      if (event.data.type === 'OPEN_MESSAGE' && event.data.riderId) {
         const targetRider = riders.find((r) => r.id === event.data.riderId);
         if (targetRider) {
           handleOpenMessageModal(targetRider);
+        }
+      } else if (event.data.type === 'MAP_READY') {
+        if (focusTarget) {
+          const iframe = document.getElementById('fleet-map-iframe') as HTMLIFrameElement;
+          iframe?.contentWindow?.postMessage(
+            {
+              type: 'FOCUS_MARKER',
+              targetType: focusTarget.type,
+              targetId: focusTarget.id,
+              zoom: focusTarget.zoom || 16,
+            },
+            '*'
+          );
         }
       }
     };
     window.addEventListener('message', handleWindowMessage);
     return () => window.removeEventListener('message', handleWindowMessage);
-  }, [riders]);
+  }, [riders, focusTarget]);
 
   const activeLat =
     focusTarget?.type === 'shop' && selectedShop
@@ -367,26 +389,16 @@ export default function AdminDashboardScreen() {
       : 'ตำแหน่งกองยานพาหนะ Dumri';
 
   const multiMarkerHtml = useMemo(() => {
-    const centerLat =
-      focusTarget?.type === 'shop' && selectedShop
-        ? selectedShop.lat
-        : focusTarget?.type === 'rider' && selectedRider
-        ? selectedRider.lat
-        : riders[0]?.lat || 16.1914;
-    const centerLng =
-      focusTarget?.type === 'shop' && selectedShop
-        ? selectedShop.lng
-        : focusTarget?.type === 'rider' && selectedRider
-        ? selectedRider.lng
-        : riders[0]?.lng || 103.2893;
+    const centerLat = riders[0]?.lat || 16.1914;
+    const centerLng = riders[0]?.lng || 103.2893;
     return FleetService.generateMultiMarkerMapHtml(
       riders,
       shops,
       centerLat,
       centerLng,
-      focusTarget
+      null
     );
-  }, [riders, shops, focusTarget?.type, focusTarget?.id, selectedRider?.lat, selectedShop?.lat]);
+  }, [riders, shops]);
 
   const handleOpenSetLocation = (item: FleetRider | FleetShop, type: 'rider' | 'shop') => {
     setTargetItem(item);

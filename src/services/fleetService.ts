@@ -450,8 +450,21 @@ export const FleetService = {
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <style>
     * { box-sizing: border-box; }
-    body, html { margin: 0; padding: 0; width: 100%; height: 100%; background: #0A0A0C; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; overflow: hidden; }
-    #map { width: 100%; height: 100%; }
+    body, html {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: #0A0A0C;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      overflow: hidden;
+    }
+    #map {
+      width: 100%;
+      height: 100%;
+      min-height: 340px;
+      background: #0A0A0C;
+    }
 
     /* Floating Google Layer Switcher */
     .layer-controls {
@@ -717,6 +730,14 @@ export const FleetService = {
 
     var map = L.map('map', { zoomControl: true }).setView([centerLat, centerLng], 14);
 
+    // Invalidate size once DOM layout is settled inside iframe
+    setTimeout(function() {
+      try { map.invalidateSize(); } catch (e) {}
+    }, 200);
+    window.addEventListener('resize', function() {
+      try { map.invalidateSize(); } catch (e) {}
+    });
+
     // Genuine Google Maps Tile Layers
     var googleRoadmap = L.tileLayer('https://mt{s}.google.com/vt/lyrs=m&x={x}&y={y}&z={z}', {
       maxZoom: 20,
@@ -796,7 +817,7 @@ export const FleetService = {
             ? '<div class="popup-sub" style="color: #F87171; margin-top: 6px;">🛑 ไรเดอร์ปิดรับงานแล้ว ระบบหยุดการติดตามตำแหน่งเรียลไทม์</div>'
             : '<div class="popup-row">🔋 <b>แบตเตอรี่:</b> ' + r.battery + '% | ⚡ <b>ความเร็ว:</b> ' + r.speed_kmh + ' กม./ชม.</div>' +
               '<div class="popup-sub">ทะเบียน: ' + r.plate + ' • โทร: ' + r.phone + ' • อัปเดตพิกัดสดทุก 1 ชม.</div>') +
-          '<button type="button" class="popup-action-btn popup-msg-btn" onclick="window.parent.postMessage({ type: \'OPEN_MESSAGE\', riderId: ' + r.id + ' }, \'*\')">' +
+          '<button type="button" class="popup-action-btn popup-msg-btn" data-rider-id="' + r.id + '">' +
             '💬 ส่งข้อความวิทยุสื่อสารหาไรเดอร์' +
           '</button>' +
           '<a href="https://www.google.com/maps/search/?api=1&query=' + r.lat + ',' + r.lng + '" target="_blank" class="popup-gmap-btn">' +
@@ -888,6 +909,19 @@ export const FleetService = {
       }
     }
 
+    // Delegated click listener for popup buttons (avoids nested quote escaping)
+    document.addEventListener('click', function(e) {
+      var target = e.target;
+      if (!target) return;
+      var msgBtn = target.closest ? target.closest('.popup-msg-btn') : null;
+      if (msgBtn) {
+        var rId = parseInt(msgBtn.getAttribute('data-rider-id'), 10);
+        if (!isNaN(rId) && window.parent) {
+          window.parent.postMessage({ type: 'OPEN_MESSAGE', riderId: rId }, '*');
+        }
+      }
+    });
+
     window.addEventListener('message', function(event) {
       if (!event.data) return;
       if (event.data.type === 'FOCUS_MARKER') {
@@ -903,6 +937,12 @@ export const FleetService = {
       }, 350);
     } else if (group.length > 0) {
       fitAll();
+    }
+
+    if (window.parent) {
+      try {
+        window.parent.postMessage({ type: 'MAP_READY' }, '*');
+      } catch (e) {}
     }
   </script>
 </body>
