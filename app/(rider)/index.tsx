@@ -392,26 +392,6 @@ export default function RiderHomeScreen() {
                 {isOnline ? 'พร้อมรับงานวิ่งส่งอาหาร' : 'ออฟไลน์ (พักการทำงาน)'}
               </Text>
             </View>
-
-            {/* GPS Location status strip */}
-            <TouchableOpacity
-              style={styles.locationStrip}
-              onPress={() => setShowLocationModal(true)}
-              activeOpacity={0.8}
-            >
-              <View style={[styles.gpsDot, { backgroundColor: isOnline ? '#22C55E' : '#EF4444' }]} />
-              <TabIcon name="navigation" size={12} color="#FFFFFF" style={{ marginRight: 4 }} />
-              <Text style={styles.locationStripText} numberOfLines={1}>
-                {isOnline ? (
-                  <>จุด: <Text style={styles.locationStripBold}>{locationName}</Text></>
-                ) : (
-                  <Text style={{ color: '#EF4444', fontWeight: '700' }}>ปิดการแชร์ตำแหน่ง GPS</Text>
-                )}
-              </Text>
-              <Text style={[styles.gpsAutoBadge, !isOnline && { backgroundColor: '#450A0A', color: '#F87171' }]}>
-                {isOnline ? (gpsDetecting ? 'กำลังจับ...' : `ส่งทุก 1 ชม. (อีก ${gpsCountdownMinutes}น.)`) : 'ปิดติดตาม'}
-              </Text>
-            </TouchableOpacity>
           </View>
 
           <DumriSwitch
