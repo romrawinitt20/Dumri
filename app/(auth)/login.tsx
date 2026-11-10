@@ -12,6 +12,7 @@ import {
   Platform,
 } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAuth } from '../../src/context/AuthContext';
 import { DemoStore } from '../../src/services/demoStore';
 import { showAlert } from '../../src/utils/alert';
@@ -42,7 +43,31 @@ export default function LoginScreen() {
     try {
       const emailLower = loginEmail.trim().toLowerCase();
 
-      // Determine role from email or password
+      // Check if this matches a saved custom user
+      try {
+        const savedCustomProfile = await AsyncStorage.getItem('dumri_active_profile');
+        if (savedCustomProfile) {
+          const p = JSON.parse(savedCustomProfile);
+          if (
+            (p.email && p.email.toLowerCase() === emailLower) ||
+            (p.phone && p.phone === emailLower)
+          ) {
+            await registerCustomUser({
+              fullName: p.full_name,
+              phone: p.phone,
+              role: p.role,
+              email: p.email,
+            });
+            if (p.role === 'merchant') router.replace('/(merchant)');
+            else if (p.role === 'rider') router.replace('/(rider)');
+            else if (p.role === 'admin') router.replace('/(admin)');
+            else router.replace('/(customer)');
+            return;
+          }
+        }
+      } catch {}
+
+      // Fallback: determine role from email or default to customer
       let role: AppRole = 'customer';
       if (emailLower.includes('merchant') || emailLower.includes('shop') || emailLower.includes('store')) {
         role = 'merchant';
@@ -409,22 +434,20 @@ const styles = StyleSheet.create({
   },
   /* Top Navbar matching Image 1 & 2 */
   navbar: {
-    height: 60,
+    height: 56,
     backgroundColor: '#000000',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 20,
-    borderBottomWidth: 1,
-    borderBottomColor: '#121214',
+    paddingHorizontal: 24,
   },
   navBrand: {
     flexDirection: 'row',
     alignItems: 'center',
   },
   navLogoSquare: {
-    width: 32,
-    height: 32,
+    width: 30,
+    height: 30,
     borderRadius: 6,
     backgroundColor: '#FACC15',
     alignItems: 'center',
@@ -432,12 +455,12 @@ const styles = StyleSheet.create({
     marginRight: 10,
   },
   navLogoText: {
-    fontSize: 20,
+    fontSize: 18,
     fontWeight: '900',
     color: '#000000',
   },
   navBrandName: {
-    fontSize: 17,
+    fontSize: 18,
     fontWeight: '900',
     color: '#FFFFFF',
     letterSpacing: 1.5,
@@ -450,15 +473,15 @@ const styles = StyleSheet.create({
   navLocation: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    gap: 6,
   },
   navLocationPin: {
     fontSize: 13,
   },
   navLocationText: {
     fontSize: 13,
-    color: '#D4D4D8',
-    fontWeight: '600',
+    color: '#EAB308',
+    fontWeight: '500',
   },
   navIconBtn: {
     padding: 4,
@@ -468,8 +491,8 @@ const styles = StyleSheet.create({
     color: '#A1A1AA',
   },
   navAuthLink: {
-    fontSize: 13,
-    fontWeight: '700',
+    fontSize: 14,
+    fontWeight: '600',
     color: '#FFFFFF',
   },
 
@@ -487,49 +510,46 @@ const styles = StyleSheet.create({
   },
   card: {
     width: '100%',
-    maxWidth: 440,
+    maxWidth: 400,
     alignSelf: 'center',
   },
   formSection: {
     width: '100%',
   },
   title: {
-    fontSize: 28,
-    fontWeight: '900',
+    fontSize: 26,
+    fontWeight: '800',
     color: '#FFFFFF',
-    textAlign: 'center',
-    marginBottom: 26,
+    textAlign: 'left',
+    marginBottom: 24,
   },
 
   /* Role Tabs in Register View (Image 2) */
   roleTabsRow: {
     flexDirection: 'row',
-    gap: 10,
-    marginBottom: 22,
+    gap: 8,
+    marginBottom: 20,
     width: '100%',
   },
   roleTab: {
     flex: 1,
-    height: 44,
+    height: 42,
     borderRadius: 8,
-    backgroundColor: '#1C1C1F',
+    backgroundColor: '#1C1C1E',
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: '#27272A',
   },
   roleTabActive: {
     backgroundColor: '#FACC15',
-    borderColor: '#FACC15',
   },
   roleTabText: {
     fontSize: 14,
-    fontWeight: '700',
+    fontWeight: '500',
     color: '#A1A1AA',
   },
   roleTabTextActive: {
     color: '#000000',
-    fontWeight: '900',
+    fontWeight: '800',
   },
 
   /* Input Fields matching Image 1 & 2 */
@@ -538,15 +558,15 @@ const styles = StyleSheet.create({
   },
   label: {
     fontSize: 13,
-    fontWeight: '600',
+    fontWeight: '500',
     color: '#E4E4E7',
     marginBottom: 8,
   },
   input: {
-    height: 48,
-    backgroundColor: '#080809',
+    height: 46,
+    backgroundColor: '#09090B',
     borderWidth: 1,
-    borderColor: '#242428',
+    borderColor: '#27272A',
     borderRadius: 8,
     paddingHorizontal: 14,
     fontSize: 15,
@@ -555,13 +575,12 @@ const styles = StyleSheet.create({
 
   /* Submit Button matching Image 1 & 2 */
   submitButton: {
-    height: 48,
+    height: 46,
     backgroundColor: '#FACC15',
     borderRadius: 8,
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: 10,
-    elevation: 3,
+    marginTop: 8,
   },
   submitButtonDisabled: {
     backgroundColor: '#786510',
