@@ -90,14 +90,10 @@ export default function MerchantOrdersScreen() {
         console.warn('Supabase merchant orders query fallback:', e);
       }
 
-      // Merge with DemoStore
+      // Filter strictly for this merchant's shop orders
       const demoOrders = await DemoStore.getOrders();
       const mapped = demoOrders
-        .filter(
-          (o) =>
-            o.merchant_id === merchantId ||
-            (merchantId === 2 && (o.merchant_id === 1 || o.merchant_id === 2))
-        )
+        .filter((o) => o.merchant_id === merchantId)
         .map((o) => ({
           id: o.id,
           order_no: o.order_no,

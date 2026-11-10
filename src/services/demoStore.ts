@@ -426,6 +426,7 @@ export class DemoStore {
     const idx = orders.findIndex((o) => o.id === orderId);
     if (idx === -1) return null;
 
+    const previousStatus = orders[idx].status;
     orders[idx] = {
       ...orders[idx],
       status,
@@ -434,6 +435,16 @@ export class DemoStore {
     };
     await this.saveOrders(orders);
     this.notifyOrderChange(orders[idx], 'status_changed');
+
+    // Automatically deposit delivery payout to rider wallet when delivered
+    if (status === 'delivered' && previousStatus !== 'delivered') {
+      const riderId = orders[idx].rider_id;
+      const payout = orders[idx].rider_payout || 0;
+      if (riderId && payout > 0) {
+        await this.addRiderEarnings(payout, riderId);
+      }
+    }
+
     return orders[idx];
   }
 
@@ -463,27 +474,31 @@ export class DemoStore {
     return newAddress;
   }
 
-  static async getRiderWalletBalance(): Promise<number> {
+  static async getRiderWalletBalance(riderId?: number): Promise<number> {
     try {
-      const raw = await AsyncStorage.getItem(STORAGE_KEY_WALLET);
+      const key = riderId ? `${STORAGE_KEY_WALLET}_${riderId}` : STORAGE_KEY_WALLET;
+      const raw = await AsyncStorage.getItem(key);
       if (raw !== null) return Number(raw);
+      // Default to 0 for any custom or new rider
       return 0;
     } catch {
       return 0;
     }
   }
 
-  static async addRiderEarnings(amount: number): Promise<number> {
-    const current = await this.getRiderWalletBalance();
+  static async addRiderEarnings(amount: number, riderId?: number): Promise<number> {
+    const key = riderId ? `${STORAGE_KEY_WALLET}_${riderId}` : STORAGE_KEY_WALLET;
+    const current = await this.getRiderWalletBalance(riderId);
     const updated = current + amount;
-    await AsyncStorage.setItem(STORAGE_KEY_WALLET, String(updated));
+    await AsyncStorage.setItem(key, String(updated));
     return updated;
   }
 
-  static async withdrawRiderWallet(amount: number): Promise<number> {
-    const current = await this.getRiderWalletBalance();
+  static async withdrawRiderWallet(amount: number, riderId?: number): Promise<number> {
+    const key = riderId ? `${STORAGE_KEY_WALLET}_${riderId}` : STORAGE_KEY_WALLET;
+    const current = await this.getRiderWalletBalance(riderId);
     const updated = Math.max(0, current - amount);
-    await AsyncStorage.setItem(STORAGE_KEY_WALLET, String(updated));
+    await AsyncStorage.setItem(key, String(updated));
     return updated;
   }
 
@@ -602,9 +617,8 @@ export class DemoStore {
     // 6. Rider picks up from shop, delivers
     await this.updateOrderStatus(newOrder.id, 'delivering');
 
-    // 7. Rider delivers successfully, gets 100% of delivery fee into wallet
+    // 7. Rider delivers successfully, gets 100% of delivery fee into wallet automatically
     const completed = await this.updateOrderStatus(newOrder.id, 'delivered');
-    await this.addRiderEarnings(newOrder.rider_payout);
 
     // 8. Customer reviews
     const review = await this.submitReview({

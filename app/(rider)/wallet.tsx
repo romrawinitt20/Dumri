@@ -39,26 +39,21 @@ export default function RiderWalletScreen() {
   const loadWalletData = async () => {
     try {
       setLoading(true);
-      const riderId = profile?.id || 3;
-
-      // 1. Load Balance from DemoStore or Supabase
-      try {
-        const { data: walletData } = await supabase.rpc('fn_rider_wallet_summary');
-        if (walletData && walletData.length > 0) {
-          setBalance(Number(walletData[0].balance) || 1480);
-        } else {
-          const bal = await DemoStore.getRiderWalletBalance();
-          setBalance(bal);
-        }
-      } catch {
-        const bal = await DemoStore.getRiderWalletBalance();
-        setBalance(bal);
+      const riderId = profile?.id;
+      if (!riderId) {
+        setBalance(0);
+        setCompletedJobs([]);
+        return;
       }
 
-      // 2. Load Completed Jobs for this Rider
+      // 1. Load Balance for THIS Rider
+      const bal = await DemoStore.getRiderWalletBalance(riderId);
+      setBalance(bal);
+
+      // 2. Load Completed Jobs for ONLY this Rider
       const allOrders = await DemoStore.getOrders();
       const riderJobs = allOrders.filter(
-        (o) => (o.rider_id === riderId || o.rider_id === 3) && o.status === 'delivered'
+        (o) => o.rider_id === riderId && o.status === 'delivered'
       );
       setCompletedJobs(riderJobs);
     } catch (err: any) {
@@ -105,7 +100,8 @@ export default function RiderWalletScreen() {
 
     try {
       setWithdrawing(true);
-      const newBal = await DemoStore.withdrawRiderWallet(num);
+      const riderId = profile?.id;
+      const newBal = await DemoStore.withdrawRiderWallet(num, riderId);
       setBalance(newBal);
       setShowWithdrawModal(false);
       setWithdrawAmount('');

@@ -56,7 +56,11 @@ export default function RiderActiveJobScreen() {
   const loadActiveJob = async () => {
     try {
       setLoading(true);
-      const riderId = profile?.id || 3;
+      const riderId = profile?.id;
+      if (!riderId) {
+        setActiveOrder(null);
+        return;
+      }
       let orderData: any = null;
 
       try {
@@ -91,7 +95,7 @@ export default function RiderActiveJobScreen() {
         const orders = await DemoStore.getOrders();
         const found = orders.find(
           (o) =>
-            (o.rider_id === riderId || o.rider_id === 3) &&
+            o.rider_id === riderId &&
             ['rider_assigned', 'picked_up', 'delivering'].includes(o.status)
         );
         if (found) {

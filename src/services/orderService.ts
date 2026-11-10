@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { DBOrderItemPayload } from '../context/CartContext';
 import type { PaymentMethod } from '../types/database.types';
 import { DemoStore } from './demoStore';
@@ -132,14 +133,28 @@ export async function placeOrder(
   const addresses = await DemoStore.getAddresses();
   const addr = addresses.find((a) => a.id === addressId) || addresses[0];
 
+  // Resolve active customer profile dynamically
+  let activeCustomerId = 7;
+  let activeCustomerName = addr?.contact_name || 'ลูกค้าทั่วไป';
+  let activeCustomerPhone = addr?.contact_phone || '081-234-5678';
+  try {
+    const rawProfile = await AsyncStorage.getItem('dumri_active_profile');
+    if (rawProfile) {
+      const p = JSON.parse(rawProfile);
+      if (p.id) activeCustomerId = p.id;
+      if (p.full_name) activeCustomerName = p.full_name;
+      if (p.phone) activeCustomerPhone = p.phone;
+    }
+  } catch {}
+
   const created = await DemoStore.addOrder({
-    customer_id: 7,
+    customer_id: activeCustomerId,
     merchant_id: merchantId,
     rider_id: null,
-    shop_name: shopNames[merchantId] || 'เส้น • สาย • ดึก',
+    shop_name: shopNames[merchantId] || 'ร้านอาหาร Dumri',
     shop_address: 'ซอยอารีย์ 2 พญาไท กรุงเทพฯ',
-    customer_name: addr?.contact_name || 'สมชาย รักดี',
-    customer_phone: addr?.contact_phone || '081-234-5678',
+    customer_name: activeCustomerName,
+    customer_phone: activeCustomerPhone,
     status: 'placed',
     delivery_address: addr?.address_text || 'คอนโด ลิฟวิง อารีย์ ซอย 1, สามเสนใน, พญาไท, กรุงเทพฯ',
     delivery_detail: addr?.detail || undefined,

@@ -21,13 +21,13 @@ export default function MerchantHomeScreen() {
   const router = useRouter();
   const { profile, signOut } = useAuth();
   const [isOpen, setIsOpen] = useState(true);
-  const [shopName, setShopName] = useState('ร้าน เส้น • สาย • ดึก');
+  const [shopName, setShopName] = useState(profile?.full_name || 'ร้านอาหารของฉัน');
   const [loading, setLoading] = useState(true);
   const [updating, setUpdating] = useState(false);
-  const [todayOrders, setTodayOrders] = useState(4);
-  const [todaySales, setTodaySales] = useState(1135);
-  const [todayGp, setTodayGp] = useState(79.45);
-  const [todayNet, setTodayNet] = useState(1055.55);
+  const [todayOrders, setTodayOrders] = useState(0);
+  const [todaySales, setTodaySales] = useState(0);
+  const [todayGp, setTodayGp] = useState(0);
+  const [todayNet, setTodayNet] = useState(0);
   const [incomingBannerOrder, setIncomingBannerOrder] = useState<any | null>(null);
 
   useEffect(() => {

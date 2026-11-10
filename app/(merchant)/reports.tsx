@@ -30,9 +30,13 @@ export default function MerchantReportsScreen() {
   const loadReportsData = async () => {
     try {
       setLoading(true);
+      const merchantId = profile?.id;
+      if (!merchantId) {
+        setOrders([]);
+        return;
+      }
       const allOrders = await DemoStore.getOrders();
-      // Filter for this merchant (ID 2 or profile.id)
-      const merchantId = profile?.id || 2;
+      // Filter strictly for this merchant
       const merchantOrders = allOrders.filter(
         (o) => o.merchant_id === merchantId && o.status !== 'cancelled'
       );

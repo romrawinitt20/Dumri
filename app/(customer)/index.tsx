@@ -16,6 +16,7 @@ import { useRouter } from 'expo-router';
 import { supabase } from '../../src/lib/supabase';
 import { useAuth } from '../../src/context/AuthContext';
 import { useCart } from '../../src/context/CartContext';
+import { useUserLocation } from '../../src/utils/userLocation';
 import { calculateDeliveryFee } from '../../src/utils/pricing';
 import type { AppRole } from '../../src/types/database.types';
 
@@ -94,7 +95,14 @@ export default function CustomerHomeScreen() {
   const [searchQuery, setSearchQuery] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [shops, setShops] = useState(SHOWCASE_SHOPS);
-  const [selectedAddressText, setSelectedAddressText] = useState('อารีย์, กรุงเทพฯ');
+  const { locationName } = useUserLocation();
+  const [selectedAddressText, setSelectedAddressText] = useState(locationName || 'ตำแหน่งปัจจุบัน');
+
+  useEffect(() => {
+    if (locationName && locationName !== 'กำลังระบุตำแหน่ง...') {
+      setSelectedAddressText(locationName);
+    }
+  }, [locationName]);
 
   // Modals
   const [showLocationModal, setShowLocationModal] = useState(false);

@@ -74,11 +74,11 @@ export default function CustomerOrdersScreen() {
         console.warn('Supabase customer orders query fallback:', e);
       }
 
-      // If empty or offline, merge with DemoStore
+      // Filter strictly for this customer's own orders
       if (fetched.length === 0) {
         const demoOrders = await DemoStore.getOrders();
         fetched = demoOrders
-          .filter((o) => o.customer_id === customerId || o.customer_id === 7)
+          .filter((o) => o.customer_id === customerId)
           .map((o) => ({
             id: o.id,
             order_no: o.order_no,

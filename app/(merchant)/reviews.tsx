@@ -35,7 +35,11 @@ export default function MerchantReviewsScreen() {
   const loadReviewsData = async () => {
     try {
       setLoading(true);
-      const merchantId = profile?.id || 2;
+      const merchantId = profile?.id;
+      if (!merchantId) {
+        setReviews([]);
+        return;
+      }
 
       // Try fetching from Supabase first
       let supabaseReviews: DemoReview[] = [];

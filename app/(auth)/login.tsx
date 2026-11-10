@@ -14,6 +14,7 @@ import {
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAuth } from '../../src/context/AuthContext';
+import { useUserLocation } from '../../src/utils/userLocation';
 import { showAlert } from '../../src/utils/alert';
 import type { AppRole } from '../../src/types/database.types';
 
@@ -41,6 +42,7 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
 
   const [loading, setLoading] = useState(false);
   const { loginAsDemo, registerCustomUser } = useAuth();
+  const { locationName, refreshLocation } = useUserLocation();
 
   const handleLogin = async () => {
     setLoading(true);
@@ -165,19 +167,15 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
           <Text style={styles.navBrandName}>DUM—RI</Text>
         </TouchableOpacity>
 
-        {/* Right: Location, History, Auth link */}
+        {/* Right: Location & Auth Link (No history button in auth screen) */}
         <View style={styles.navRight}>
-          <View style={styles.navLocation}>
-            <Text style={styles.navLocationPin}>📍</Text>
-            <Text style={styles.navLocationText}>อารีย์, กรุงเทพฯ</Text>
-          </View>
-
           <TouchableOpacity
-            style={styles.navIconBtn}
-            onPress={() => router.push('/(customer)/orders')}
+            style={styles.navLocation}
+            onPress={refreshLocation}
             activeOpacity={0.7}
           >
-            <Text style={styles.navHistoryIcon}>🕒</Text>
+            <Text style={styles.navLocationPin}>📍</Text>
+            <Text style={styles.navLocationText}>{locationName}</Text>
           </TouchableOpacity>
 
           <TouchableOpacity
