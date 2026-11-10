@@ -170,17 +170,27 @@ const SHOP_CATALOG: Record<
         <Text style={styles.topBarTitle} numberOfLines={1}>
           {shop.name}
         </Text>
-        <TouchableOpacity
-          style={styles.cartIconBtn}
-          onPress={() => router.push('/(customer)/cart')}
-        >
-          <Text style={{ fontSize: 18 }}>🛍️</Text>
-          {itemCount > 0 && (
-            <View style={styles.headerCartBadge}>
-              <Text style={styles.headerCartBadgeText}>{itemCount}</Text>
-            </View>
-          )}
-        </TouchableOpacity>
+        <View style={styles.topBarRight}>
+          <TouchableOpacity
+            style={styles.topBarIconBtn}
+            onPress={() => router.push('/(customer)')}
+            accessibilityLabel="กลับหน้าหลัก"
+          >
+            <Text style={{ fontSize: 18 }}>🏠</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.cartIconBtn}
+            onPress={() => router.push('/(customer)/cart')}
+            accessibilityLabel="รถเข็นสินค้า"
+          >
+            <Text style={{ fontSize: 18 }}>🛒</Text>
+            {itemCount > 0 && (
+              <View style={styles.headerCartBadge}>
+                <Text style={styles.headerCartBadgeText}>{itemCount}</Text>
+              </View>
+            )}
+          </TouchableOpacity>
+        </View>
       </View>
 
       <ScrollView style={styles.container} contentContainerStyle={styles.content}>
@@ -362,6 +372,14 @@ const styles = StyleSheet.create({
     flex: 1,
     textAlign: 'center',
     marginHorizontal: 10,
+  },
+  topBarRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  topBarIconBtn: {
+    padding: 6,
   },
   cartIconBtn: {
     position: 'relative',

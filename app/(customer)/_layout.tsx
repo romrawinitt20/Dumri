@@ -62,14 +62,14 @@ export default function CustomerTabsLayout() {
         name="index"
         options={{
           title: 'หน้าแรก',
-          tabBarIcon: ({ color }) => <Text style={{ fontSize: 18, color }}>🍽️</Text>,
+          tabBarIcon: ({ color }) => <Text style={{ fontSize: 18, color }}>🏠</Text>,
         }}
       />
       <Tabs.Screen
         name="cart"
         options={{
-          title: 'ตะกร้า',
-          tabBarIcon: ({ color }) => <Text style={{ fontSize: 18, color }}>🛍️</Text>,
+          title: 'รถเข็น',
+          tabBarIcon: ({ color }) => <Text style={{ fontSize: 18, color }}>🛒</Text>,
         }}
       />
       <Tabs.Screen

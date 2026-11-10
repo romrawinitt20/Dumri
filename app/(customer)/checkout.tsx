@@ -234,7 +234,13 @@ export default function CustomerCheckoutScreen() {
           <Text style={styles.backText}>← กลับ</Text>
         </TouchableOpacity>
         <Text style={styles.headerTitle}>สรุปและยืนยันคำสั่งซื้อ</Text>
-        <View style={{ width: 44 }} />
+        <TouchableOpacity
+          onPress={() => router.push('/(customer)')}
+          style={{ padding: 6 }}
+          accessibilityLabel="กลับหน้าหลัก"
+        >
+          <Text style={{ fontSize: 18 }}>🏠</Text>
+        </TouchableOpacity>
       </View>
 
       <ScrollView style={styles.container} contentContainerStyle={styles.content}>
@@ -292,7 +298,7 @@ export default function CustomerCheckoutScreen() {
 
         {/* Order Items Summary */}
         <View style={styles.sectionCard}>
-          <Text style={styles.sectionTitle}>🛍️ รายการอาหาร ({items.length})</Text>
+          <Text style={styles.sectionTitle}>🛒 รายการอาหาร ({items.length})</Text>
           {items.map((cartItem) => (
             <View key={cartItem.id} style={styles.itemRow}>
               <View style={{ flex: 1 }}>

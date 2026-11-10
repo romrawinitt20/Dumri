@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -30,12 +30,20 @@ export default function CustomerHomeScreen() {
   const router = useRouter();
   const { signOut } = useAuth();
   const { itemCount } = useCart();
+  const scrollRef = useRef<ScrollView>(null);
   const [activeCategory, setActiveCategory] = useState('ทั้งหมด');
   const [searchVisible, setSearchVisible] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const { locationName, coords, setManualLocation, refreshLocation } = useUserLocation();
   const [selectedAddressText, setSelectedAddressText] = useState(locationName || 'ตำแหน่งปัจจุบัน');
+
+  const handleHomePress = () => {
+    scrollRef.current?.scrollTo({ y: 0, animated: true });
+    setActiveCategory('ทั้งหมด');
+    setSearchQuery('');
+    setSearchVisible(false);
+  };
 
   useEffect(() => {
     if (locationName && locationName !== 'กำลังระบุตำแหน่ง...') {
@@ -111,28 +119,24 @@ export default function CustomerHomeScreen() {
             </Text>
           </TouchableOpacity>
 
+          {/* Home Button (รูปบ้านเพื่อกลับหน้าหลัก) */}
           <TouchableOpacity
             style={styles.iconBtn}
-            onPress={() => router.push('/(customer)/orders')}
+            onPress={handleHomePress}
             activeOpacity={0.8}
+            accessibilityLabel="หน้าหลัก"
           >
-            <Text style={styles.actionIcon}>🕒</Text>
+            <Text style={styles.actionIcon}>🏠</Text>
           </TouchableOpacity>
 
-          <TouchableOpacity
-            style={styles.iconBtn}
-            onPress={signOut}
-            activeOpacity={0.8}
-          >
-            <Text style={styles.actionIcon}>🚪</Text>
-          </TouchableOpacity>
-
+          {/* Cart Button (รูปรถเข็นสินค้า) */}
           <TouchableOpacity
             style={styles.cartButton}
             onPress={() => router.push('/(customer)/cart')}
             activeOpacity={0.8}
+            accessibilityLabel="รถเข็นสินค้า"
           >
-            <Text style={styles.cartIcon}>🛍️</Text>
+            <Text style={styles.cartIcon}>🛒</Text>
             {itemCount > 0 && (
               <View style={styles.cartBadge}>
                 <Text style={styles.cartBadgeText}>{itemCount}</Text>
@@ -143,6 +147,7 @@ export default function CustomerHomeScreen() {
       </View>
 
       <ScrollView
+        ref={scrollRef}
         style={styles.scrollView}
         contentContainerStyle={styles.scrollContent}
         refreshControl={

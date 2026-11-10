@@ -162,15 +162,20 @@ export default function CustomerOrdersScreen() {
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <TouchableOpacity
             style={styles.refreshBtn}
+            onPress={() => router.push('/(customer)')}
+            accessibilityLabel="กลับหน้าหลัก"
+          >
+            <Text style={{ fontSize: 18 }}>🏠</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.refreshBtn}
             onPress={() => {
               setRefreshing(true);
               fetchOrders();
             }}
+            accessibilityLabel="รีเฟรชข้อมูล"
           >
             <Text style={{ fontSize: 18 }}>🔄</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.refreshBtn} onPress={signOut}>
-            <Text style={{ fontSize: 18 }}>🚪</Text>
           </TouchableOpacity>
         </View>
       </View>

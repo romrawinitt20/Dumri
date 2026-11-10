@@ -28,8 +28,12 @@ export default function CustomerProfileScreen() {
           </View>
           <Text style={styles.headerTitle}>โปรไฟล์ & ข้อมูลบัญชี</Text>
         </View>
-        <TouchableOpacity style={styles.headerLogoutBtn} onPress={signOut}>
-          <Text style={{ fontSize: 18 }}>🚪</Text>
+        <TouchableOpacity
+          style={styles.headerLogoutBtn}
+          onPress={() => router.push('/(customer)')}
+          accessibilityLabel="กลับหน้าหลัก"
+        >
+          <Text style={{ fontSize: 18 }}>🏠</Text>
         </TouchableOpacity>
       </View>
 

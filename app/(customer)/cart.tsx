@@ -18,11 +18,21 @@ export default function CustomerCartScreen() {
     return (
       <SafeAreaView style={styles.safeContainer}>
         <View style={styles.header}>
-          <Text style={styles.headerTitle}>ตะกร้าอาหาร</Text>
+          <TouchableOpacity onPress={() => router.push('/(customer)')} style={styles.backButton}>
+            <Text style={styles.backText}>← กลับ</Text>
+          </TouchableOpacity>
+          <Text style={styles.headerTitle}>รถเข็นอาหาร</Text>
+          <TouchableOpacity
+            onPress={() => router.push('/(customer)')}
+            style={styles.headerIconBtn}
+            accessibilityLabel="กลับหน้าหลัก"
+          >
+            <Text style={{ fontSize: 18 }}>🏠</Text>
+          </TouchableOpacity>
         </View>
         <View style={styles.emptyContainer}>
-          <Text style={styles.emptyIcon}>🛍️</Text>
-          <Text style={styles.emptyTitle}>ไม่มีรายการอาหารในตะกร้า</Text>
+          <Text style={styles.emptyIcon}>🛒</Text>
+          <Text style={styles.emptyTitle}>ไม่มีรายการอาหารในรถเข็น</Text>
           <Text style={styles.emptySubtitle}>
             เลือกดูร้านอาหารอร่อยใกล้คุณและสั่งอาหารได้เลยตอนนี้
           </Text>
@@ -43,10 +53,19 @@ export default function CustomerCartScreen() {
         <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
           <Text style={styles.backText}>← กลับ</Text>
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>ตะกร้าอาหาร ({itemCount})</Text>
-        <TouchableOpacity onPress={clearCart} style={styles.clearButton}>
-          <Text style={styles.clearText}>ล้าง</Text>
-        </TouchableOpacity>
+        <Text style={styles.headerTitle}>รถเข็นอาหาร ({itemCount})</Text>
+        <View style={styles.headerRight}>
+          <TouchableOpacity
+            onPress={() => router.push('/(customer)')}
+            style={styles.headerIconBtn}
+            accessibilityLabel="กลับหน้าหลัก"
+          >
+            <Text style={{ fontSize: 18 }}>🏠</Text>
+          </TouchableOpacity>
+          <TouchableOpacity onPress={clearCart} style={styles.clearButton}>
+            <Text style={styles.clearText}>ล้าง</Text>
+          </TouchableOpacity>
+        </View>
       </View>
 
       <ScrollView style={styles.container} contentContainerStyle={styles.content}>
@@ -173,6 +192,14 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   clearButton: {
+    padding: 6,
+  },
+  headerRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  headerIconBtn: {
     padding: 6,
   },
   clearText: {

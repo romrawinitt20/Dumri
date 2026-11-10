@@ -256,9 +256,18 @@ export default function OrderTrackingScreen() {
         <Text style={styles.headerTitle}>
           ออเดอร์ {order.order_no ? `#${order.order_no}` : `#${order.id}`}
         </Text>
-        <TouchableOpacity onPress={loadOrder} style={styles.refreshBtn}>
-          <Text style={styles.refreshBtnText}>🔄</Text>
-        </TouchableOpacity>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <TouchableOpacity
+            onPress={() => router.push('/(customer)')}
+            style={styles.refreshBtn}
+            accessibilityLabel="กลับหน้าหลัก"
+          >
+            <Text style={{ fontSize: 16 }}>🏠</Text>
+          </TouchableOpacity>
+          <TouchableOpacity onPress={loadOrder} style={styles.refreshBtn}>
+            <Text style={styles.refreshBtnText}>🔄</Text>
+          </TouchableOpacity>
+        </View>
       </View>
 
       <ScrollView
@@ -409,7 +418,7 @@ export default function OrderTrackingScreen() {
 
         {/* Items Card */}
         <View style={styles.card}>
-          <Text style={styles.cardTitle}>🛍️ รายการอาหาร</Text>
+          <Text style={styles.cardTitle}>🛒 รายการอาหาร</Text>
           {Array.isArray(order.items) &&
             order.items.map((it: any, idx: number) => (
               <View key={idx} style={styles.orderItemRow}>
