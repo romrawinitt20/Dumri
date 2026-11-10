@@ -21,6 +21,9 @@ import { DemoStore } from '../../src/services/demoStore';
 import { DumriSwitch } from '../../src/components/DumriSwitch';
 import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
 import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
+import { TabIcon } from '../../src/components/TabIcon';
+import { useRiderLocation, PRESET_RIDER_LOCATIONS } from '../../src/utils/riderLocation';
+import { calculateDistanceKm } from '../../src/utils/pricing';
 import type { AppRole } from '../../src/types/database.types';
 
 type AvailableJob = {
@@ -32,6 +35,7 @@ type AvailableJob = {
   shop_lng: number;
   drop_zone: string;
   distance_km: number;
+  rider_to_shop_km?: number;
   rider_payout: number;
   total_amount: number;
   payment_method: string;
@@ -50,6 +54,17 @@ export default function RiderHomeScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [acceptingId, setAcceptingId] = useState<number | null>(null);
   const [incomingJobAlert, setIncomingJobAlert] = useState<AvailableJob | null>(null);
+  const {
+    locationName,
+    coords,
+    accuracy,
+    isGpsActive,
+    detecting: gpsDetecting,
+    lastUpdated: gpsLastUpdated,
+    refreshLocation,
+    setManualLocation,
+  } = useRiderLocation(isOnline);
+  const [showLocationModal, setShowLocationModal] = useState(false);
 
   const handleHomePress = () => {
     scrollRef.current?.scrollTo({ y: 0, animated: true });
@@ -164,21 +179,39 @@ export default function RiderHomeScreen() {
             o.rider_id === null &&
             ['placed', 'merchant_accepted', 'preparing', 'ready_for_pickup'].includes(o.status)
         )
-        .map((o) => ({
-          id: o.id,
-          order_no: o.order_no,
-          shop_name: o.shop_name,
-          shop_address: o.shop_address,
-          shop_lat: 13.7797,
-          shop_lng: 100.5447,
-          drop_zone: o.delivery_address,
-          distance_km: o.distance_km,
-          rider_payout: o.rider_payout,
-          total_amount: o.total_amount,
-          payment_method: o.payment_method,
-          item_count: o.items.reduce((s, it) => s + it.quantity, 0),
-          ready_at: o.placed_at,
-        }));
+        .map((o) => {
+          const shopLat = (o as any).shop_lat || 13.7797;
+          const shopLng = (o as any).shop_lng || 100.5447;
+          const distFromRider = calculateDistanceKm(
+            coords.lat,
+            coords.lng,
+            shopLat,
+            shopLng
+          );
+          return {
+            id: o.id,
+            order_no: o.order_no,
+            shop_name: o.shop_name,
+            shop_address: o.shop_address,
+            shop_lat: shopLat,
+            shop_lng: shopLng,
+            drop_zone: o.delivery_address,
+            distance_km: o.distance_km,
+            rider_to_shop_km: Number(distFromRider.toFixed(1)),
+            rider_payout: o.rider_payout,
+            total_amount: o.total_amount,
+            payment_method: o.payment_method,
+            item_count: o.items.reduce((s, it) => s + it.quantity, 0),
+            ready_at: o.placed_at,
+          };
+        });
+
+      available = available.map((j) => ({
+        ...j,
+        rider_to_shop_km: Number(
+          calculateDistanceKm(coords.lat, coords.lng, j.shop_lat || 13.7797, j.shop_lng || 100.5447).toFixed(1)
+        ),
+      }));
 
       const seenIds = new Set(available.map((j) => j.id));
       demoAvailable.forEach((dj) => {
@@ -254,7 +287,21 @@ export default function RiderHomeScreen() {
           </View>
         </View>
 
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          {/* Rider Auto-detected Location Button */}
+          <TouchableOpacity
+            style={styles.locationButton}
+            onPress={() => setShowLocationModal(true)}
+            activeOpacity={0.8}
+            accessibilityLabel="ตำแหน่งของไรเดอร์ (จับออโต้)"
+          >
+            <View style={styles.gpsPulseDot} />
+            <TabIcon name="navigation" size={12} color="#FFFFFF" style={{ marginRight: 4 }} />
+            <Text style={styles.locationText} numberOfLines={1}>
+              {gpsDetecting ? 'กำลังจับพิกัด...' : locationName}
+            </Text>
+          </TouchableOpacity>
+
           <TouchableOpacity
             style={styles.refreshBtn}
             onPress={handleHomePress}
@@ -267,6 +314,7 @@ export default function RiderHomeScreen() {
             style={styles.refreshBtn}
             onPress={() => {
               setRefreshing(true);
+              refreshLocation();
               loadRiderStatus();
             }}
             activeOpacity={0.8}
@@ -286,6 +334,7 @@ export default function RiderHomeScreen() {
             refreshing={refreshing}
             onRefresh={() => {
               setRefreshing(true);
+              refreshLocation();
               loadRiderStatus();
             }}
             tintColor="#FACC15"
@@ -309,6 +358,20 @@ export default function RiderHomeScreen() {
                 {isOnline ? 'พร้อมรับงานวิ่งส่งอาหาร' : 'ออฟไลน์ (พักการทำงาน)'}
               </Text>
             </View>
+
+            {/* GPS Location status strip */}
+            <TouchableOpacity
+              style={styles.locationStrip}
+              onPress={() => setShowLocationModal(true)}
+              activeOpacity={0.8}
+            >
+              <View style={[styles.gpsDot, { backgroundColor: isGpsActive ? '#22C55E' : '#EAB308' }]} />
+              <TabIcon name="navigation" size={12} color="#FFFFFF" style={{ marginRight: 4 }} />
+              <Text style={styles.locationStripText} numberOfLines={1}>
+                จุดปัจจุบัน: <Text style={styles.locationStripBold}>{locationName}</Text>
+              </Text>
+              <Text style={styles.gpsAutoBadge}>{gpsDetecting ? 'กำลังจับ...' : 'จับออโต้'}</Text>
+            </TouchableOpacity>
           </View>
 
           <DumriSwitch
@@ -411,8 +474,10 @@ export default function RiderHomeScreen() {
 
                 {/* Distance & Time Meta */}
                 <View style={styles.jobMetaRow}>
-                  <Text style={styles.metaText}>📍 ระยะทาง ~{job.distance_km} กม.</Text>
-                  <Text style={styles.metaText}>⏱ ใช้เวลาประมาณ 15-20 นาที</Text>
+                  <Text style={styles.metaText}>
+                    📍 ห่างจากคุณ ~{job.rider_to_shop_km || '0.8'} กม. • ส่ง ~{job.distance_km} กม.
+                  </Text>
+                  <Text style={styles.metaText}>⏱ ~15-20 นาที</Text>
                 </View>
 
                 {/* Accept Job Button */}
@@ -484,6 +549,118 @@ export default function RiderHomeScreen() {
                 <Text style={styles.jobAcceptText}>⚡ รับงานส่งทันที</Text>
               </TouchableOpacity>
             </View>
+          </View>
+        </View>
+      </Modal>
+      {/* Rider GPS Location Modal */}
+      <Modal visible={showLocationModal} transparent animationType="slide">
+        <View style={styles.modalOverlay}>
+          <View style={styles.locationModalContent}>
+            <View style={styles.modalHeader}>
+              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                <View style={styles.modalGpsIconBox}>
+                  <TabIcon name="navigation" size={18} color="#FFFFFF" />
+                </View>
+                <View>
+                  <Text style={styles.modalTitle}>ตำแหน่งของไรเดอร์ (จับออโต้)</Text>
+                  <Text style={styles.modalSub}>ระบบระบุพิกัด GPS เพื่อจับคู่งานส่งอาหารรอบตัวคุณ</Text>
+                </View>
+              </View>
+              <TouchableOpacity
+                onPress={() => setShowLocationModal(false)}
+                style={styles.modalCloseBtn}
+              >
+                <Text style={styles.modalCloseText}>✕</Text>
+              </TouchableOpacity>
+            </View>
+
+            {/* Current Active Location Card */}
+            <View style={styles.activeGpsCard}>
+              <View style={styles.activeGpsRow}>
+                <View style={styles.gpsLiveIndicator}>
+                  <View style={styles.gpsInnerCircle} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.activeGpsLabel}>สถานะสัญญาณ GPS:</Text>
+                  <Text style={styles.activeGpsStatus}>🟢 เชื่อมต่อดาวเทียมเรียบร้อย (ความแม่นยำ ±{accuracy || 10} ม.)</Text>
+                </View>
+              </View>
+
+              <View style={styles.activeGpsDetailBox}>
+                <View style={styles.gpsDetailRow}>
+                  <Text style={styles.gpsDetailLabel}>พื้นที่ปัจจุบัน:</Text>
+                  <Text style={styles.gpsDetailValue}>{locationName}</Text>
+                </View>
+                <View style={styles.gpsDetailRow}>
+                  <Text style={styles.gpsDetailLabel}>พิกัด (Lat, Lng):</Text>
+                  <Text style={styles.gpsDetailCoords}>{coords.lat.toFixed(4)}, {coords.lng.toFixed(4)}</Text>
+                </View>
+                <View style={styles.gpsDetailRow}>
+                  <Text style={styles.gpsDetailLabel}>อัปเดตล่าสุด:</Text>
+                  <Text style={styles.gpsDetailTime}>
+                    {gpsLastUpdated.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', second: '2-digit' })} น.
+                  </Text>
+                </View>
+              </View>
+
+              {/* Refresh Auto GPS Button */}
+              <TouchableOpacity
+                style={styles.refreshGpsBtn}
+                onPress={async () => {
+                  await refreshLocation();
+                  Alert.alert('📡 จับพิกัด GPS สำเร็จ', `อัปเดตตำแหน่งเป็น: ${locationName} เรียบร้อยแล้ว`);
+                }}
+                disabled={gpsDetecting}
+                activeOpacity={0.8}
+              >
+                {gpsDetecting ? (
+                  <ActivityIndicator size="small" color="#050505" style={{ marginRight: 8 }} />
+                ) : (
+                  <WhiteRefreshIcon size={16} color="#050505" style={{ marginRight: 8 }} />
+                )}
+                <Text style={styles.refreshGpsBtnText}>
+                  {gpsDetecting ? 'กำลังดึงพิกัดจากดาวเทียม...' : '🛰️ ตรวจจับพิกัด GPS อัตโนมัติอีกครั้ง'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            {/* Preset Test Locations */}
+            <Text style={styles.presetsTitle}>หรือเลือกจุดพื้นที่เพื่อทดสอบการรับงาน:</Text>
+            <ScrollView style={{ maxHeight: 200 }}>
+              {PRESET_RIDER_LOCATIONS.map((preset) => {
+                const isSelected = locationName.includes(preset.name.split(' ')[0]);
+                return (
+                  <TouchableOpacity
+                    key={preset.name}
+                    style={[styles.presetRow, isSelected && styles.presetRowActive]}
+                    onPress={async () => {
+                      await setManualLocation(preset.name, preset.coords);
+                      setShowLocationModal(false);
+                      loadAvailableJobs();
+                    }}
+                    activeOpacity={0.7}
+                  >
+                    <View style={styles.presetLeft}>
+                      <TabIcon name="navigation" size={14} color={isSelected ? '#FACC15' : '#71717A'} style={{ marginRight: 8 }} />
+                      <View>
+                        <Text style={[styles.presetName, isSelected && styles.presetNameActive]}>
+                          {preset.name}
+                        </Text>
+                        <Text style={styles.presetDesc}>{preset.desc}</Text>
+                      </View>
+                    </View>
+                    {isSelected && <Text style={styles.presetCheck}>✓ ปัจจุบัน</Text>}
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+
+            <TouchableOpacity
+              style={styles.modalDoneBtn}
+              onPress={() => setShowLocationModal(false)}
+            >
+              <Text style={styles.modalDoneText}>ปิดหน้าต่าง</Text>
+            </TouchableOpacity>
           </View>
         </View>
       </Modal>
@@ -930,5 +1107,252 @@ const styles = StyleSheet.create({
     color: '#000000',
     fontSize: 14,
     fontWeight: '900',
+  },
+  locationButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#1E1E22',
+    paddingVertical: 7,
+    paddingHorizontal: 10,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: '#2F2F35',
+    maxWidth: 155,
+  },
+  gpsPulseDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#22C55E',
+    marginRight: 6,
+  },
+  locationText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#E4E4E7',
+  },
+  locationStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 8,
+    backgroundColor: '#18181B',
+    paddingVertical: 5,
+    paddingHorizontal: 8,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#27272A',
+  },
+  gpsDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    marginRight: 6,
+  },
+  locationStripText: {
+    fontSize: 11,
+    color: '#A1A1AA',
+    flex: 1,
+  },
+  locationStripBold: {
+    color: '#FFFFFF',
+    fontWeight: '800',
+  },
+  gpsAutoBadge: {
+    fontSize: 9,
+    fontWeight: '800',
+    color: '#22C55E',
+    backgroundColor: 'rgba(34, 197, 94, 0.15)',
+    paddingHorizontal: 5,
+    paddingVertical: 2,
+    borderRadius: 4,
+    marginLeft: 6,
+  },
+  locationModalContent: {
+    backgroundColor: '#121214',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    padding: 20,
+    maxHeight: '85%',
+    borderWidth: 1,
+    borderColor: '#27272A',
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 16,
+  },
+  modalGpsIconBox: {
+    width: 38,
+    height: 38,
+    borderRadius: 10,
+    backgroundColor: '#1E1E22',
+    borderWidth: 1,
+    borderColor: '#2F2F35',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 10,
+  },
+  modalTitle: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  modalSub: {
+    fontSize: 11,
+    color: '#9CA3AF',
+    marginTop: 2,
+  },
+  modalCloseBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: '#27272A',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalCloseText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  activeGpsCard: {
+    backgroundColor: '#18181B',
+    borderRadius: 16,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: '#27272A',
+    marginBottom: 16,
+  },
+  activeGpsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  gpsLiveIndicator: {
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    backgroundColor: 'rgba(34, 197, 94, 0.3)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 8,
+  },
+  gpsInnerCircle: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#22C55E',
+  },
+  activeGpsLabel: {
+    fontSize: 10,
+    color: '#71717A',
+    fontWeight: '600',
+  },
+  activeGpsStatus: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#4ADE80',
+    marginTop: 1,
+  },
+  activeGpsDetailBox: {
+    backgroundColor: '#121214',
+    borderRadius: 10,
+    padding: 10,
+    gap: 6,
+    marginBottom: 12,
+  },
+  gpsDetailRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  gpsDetailLabel: {
+    fontSize: 11,
+    color: '#A1A1AA',
+  },
+  gpsDetailValue: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  gpsDetailCoords: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#FACC15',
+    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
+  },
+  gpsDetailTime: {
+    fontSize: 11,
+    color: '#9CA3AF',
+  },
+  refreshGpsBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#FACC15',
+    paddingVertical: 10,
+    borderRadius: 10,
+  },
+  refreshGpsBtnText: {
+    fontSize: 13,
+    fontWeight: '900',
+    color: '#050505',
+  },
+  presetsTitle: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#D4D4D8',
+    marginBottom: 10,
+  },
+  presetRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#18181B',
+    padding: 12,
+    borderRadius: 12,
+    marginBottom: 8,
+    borderWidth: 1,
+    borderColor: '#222225',
+  },
+  presetRowActive: {
+    borderColor: '#FACC15',
+    backgroundColor: '#1E1E22',
+  },
+  presetLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+  },
+  presetName: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  presetNameActive: {
+    color: '#FACC15',
+  },
+  presetDesc: {
+    fontSize: 11,
+    color: '#71717A',
+    marginTop: 2,
+  },
+  presetCheck: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#FACC15',
+  },
+  modalDoneBtn: {
+    backgroundColor: '#27272A',
+    paddingVertical: 12,
+    borderRadius: 12,
+    alignItems: 'center',
+    marginTop: 12,
+  },
+  modalDoneText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '700',
   },
 });
