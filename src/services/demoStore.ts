@@ -386,9 +386,26 @@ export class DemoStore {
   static async getOrders(): Promise<DemoOrder[]> {
     try {
       const raw = await AsyncStorage.getItem(STORAGE_KEY_ORDERS);
-      if (raw) return JSON.parse(raw);
-      await AsyncStorage.setItem(STORAGE_KEY_ORDERS, JSON.stringify(INITIAL_ORDERS));
-      return INITIAL_ORDERS;
+      let orders: DemoOrder[] = raw ? JSON.parse(raw) : INITIAL_ORDERS;
+      if (!raw || !Array.isArray(orders) || orders.length === 0) {
+        orders = INITIAL_ORDERS;
+        await AsyncStorage.setItem(STORAGE_KEY_ORDERS, JSON.stringify(INITIAL_ORDERS));
+      }
+
+      // Check if any order is from today; if not, ensure active demo orders have fresh timestamps for today
+      const now = new Date();
+      const hasToday = orders.some((o) => new Date(o.placed_at).toDateString() === now.toDateString());
+      if (!hasToday && orders.length >= 3) {
+        orders[0].placed_at = new Date(Date.now() - 25 * 60 * 1000).toISOString();
+        orders[1].placed_at = new Date(Date.now() - 45 * 60 * 1000).toISOString();
+        orders[2].placed_at = new Date(Date.now() - 2 * 3600 * 1000).toISOString();
+        if (orders[2].status === 'delivered') {
+          orders[2].completed_at = new Date(Date.now() - 1.5 * 3600 * 1000).toISOString();
+        }
+        await this.saveOrders(orders);
+      }
+
+      return orders;
     } catch {
       return INITIAL_ORDERS;
     }
