@@ -32,6 +32,12 @@ import {
   MonthData,
   AnnualAnalyticsSummary,
 } from '../../src/services/monthlyAnalyticsService';
+import {
+  WithdrawalService,
+  WithdrawalRequest,
+  WithdrawalStatus,
+  WithdrawalRequesterType,
+} from '../../src/services/withdrawalService';
 
 export default function AdminDashboardScreen() {
   const router = useRouter();
@@ -95,6 +101,51 @@ export default function AdminDashboardScreen() {
   const [showMonthlyModal, setShowMonthlyModal] = useState(false);
   const [annualSummary, setAnnualSummary] = useState<AnnualAnalyticsSummary | null>(null);
   const [selectedMonthId, setSelectedMonthId] = useState<string>('2026-11');
+
+  // Withdrawal & Payout Management state (On-demand payout, no periodic batching)
+  const [showWithdrawalModal, setShowWithdrawalModal] = useState(false);
+  const [withdrawalList, setWithdrawalList] = useState<WithdrawalRequest[]>([]);
+  const [pendingWithdrawalSummary, setPendingWithdrawalSummary] = useState({
+    count: 2,
+    totalAmount: 1700,
+    riderCount: 1,
+    merchantCount: 1,
+  });
+  const [withdrawalStatusFilter, setWithdrawalStatusFilter] = useState<'all' | 'pending' | 'completed' | 'rejected'>('pending');
+  const [withdrawalTypeFilter, setWithdrawalTypeFilter] = useState<'all' | 'rider' | 'merchant'>('all');
+  const [selectedWithdrawal, setSelectedWithdrawal] = useState<WithdrawalRequest | null>(null);
+  const [showTransferConfirmModal, setShowTransferConfirmModal] = useState(false);
+  const [showRejectModal, setShowRejectModal] = useState(false);
+  const [transferRefInput, setTransferRefInput] = useState('');
+  const [adminNoteInput, setAdminNoteInput] = useState('');
+  const [rejectReasonInput, setRejectReasonInput] = useState('');
+  const [processingWithdrawal, setProcessingWithdrawal] = useState(false);
+
+  const filteredWithdrawals = useMemo(() => {
+    return withdrawalList.filter((item) => {
+      const matchStatus =
+        withdrawalStatusFilter === 'all' ? true : item.status === withdrawalStatusFilter;
+      const matchType =
+        withdrawalTypeFilter === 'all' ? true : item.requester_type === withdrawalTypeFilter;
+      return matchStatus && matchType;
+    });
+  }, [withdrawalList, withdrawalStatusFilter, withdrawalTypeFilter]);
+
+  const withdrawalStatusCounts = useMemo(() => {
+    const pending = withdrawalList.filter((w) => w.status === 'pending').length;
+    const completed = withdrawalList.filter((w) => w.status === 'completed').length;
+    const rejected = withdrawalList.filter((w) => w.status === 'rejected').length;
+    const riders = withdrawalList.filter((w) => w.requester_type === 'rider').length;
+    const merchants = withdrawalList.filter((w) => w.requester_type === 'merchant').length;
+    return {
+      all: withdrawalList.length,
+      pending,
+      completed,
+      rejected,
+      riders,
+      merchants,
+    };
+  }, [withdrawalList]);
 
   const selectedMonthData = useMemo<MonthData | null>(() => {
     if (!annualSummary || !annualSummary.months) return null;
@@ -215,11 +266,97 @@ export default function AdminDashboardScreen() {
       } catch (e) {
         console.warn('Annual analytics fallback:', e);
       }
+
+      // 6. Load Withdrawal Requests & Pending Summary (On-demand payout)
+      try {
+        const [wList, wSumm] = await Promise.all([
+          WithdrawalService.getAllRequests(),
+          WithdrawalService.getPendingSummary(),
+        ]);
+        setWithdrawalList(wList);
+        setPendingWithdrawalSummary(wSumm);
+      } catch (e) {
+        console.warn('Withdrawals fallback:', e);
+      }
     } catch (err: any) {
       console.warn('Admin dashboard error:', err.message);
     } finally {
       setLoading(false);
       setRefreshing(false);
+    }
+  };
+
+  const handleOpenTransferModal = (req: WithdrawalRequest) => {
+    setSelectedWithdrawal(req);
+    const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    const rand = Math.floor(1000 + Math.random() * 9000);
+    setTransferRefInput(`TRF-${dateStr}-${rand}`);
+    setAdminNoteInput(`โอนเงินตามยอดถอน ฿${req.amount.toLocaleString()} เรียบร้อยแล้ว`);
+    setShowTransferConfirmModal(true);
+  };
+
+  const handleConfirmTransfer = async () => {
+    if (!selectedWithdrawal) return;
+    try {
+      setProcessingWithdrawal(true);
+      await WithdrawalService.approveAndTransfer(
+        selectedWithdrawal.id,
+        transferRefInput.trim(),
+        adminNoteInput.trim()
+      );
+      const [wList, wSumm] = await Promise.all([
+        WithdrawalService.getAllRequests(),
+        WithdrawalService.getPendingSummary(),
+      ]);
+      setWithdrawalList(wList);
+      setPendingWithdrawalSummary(wSumm);
+      setShowTransferConfirmModal(false);
+      const transferredName = selectedWithdrawal.requester_name;
+      const transferredAmt = selectedWithdrawal.amount;
+      setSelectedWithdrawal(null);
+      showAlert(
+        'โอนเงินสำเร็จ',
+        `บันทึกการโอนเงินตามยอดถอน ฿${transferredAmt.toLocaleString()} ให้กับ ${transferredName} เรียบร้อยแล้ว (รหัสอ้างอิง: ${transferRefInput})`
+      );
+    } catch (err: any) {
+      showAlert('ข้อผิดพลาด', err.message || 'ไม่สามารถบันทึกการโอนเงินได้');
+    } finally {
+      setProcessingWithdrawal(false);
+    }
+  };
+
+  const handleOpenRejectModal = (req: WithdrawalRequest) => {
+    setSelectedWithdrawal(req);
+    setRejectReasonInput('ข้อมูลบัญชีธนาคารไม่ถูกต้อง กรุณาติดต่อแอดมิน');
+    setShowRejectModal(true);
+  };
+
+  const handleConfirmReject = async () => {
+    if (!selectedWithdrawal) return;
+    try {
+      setProcessingWithdrawal(true);
+      await WithdrawalService.rejectWithdrawal(
+        selectedWithdrawal.id,
+        rejectReasonInput.trim() || 'คำขอไม่ถูกต้อง คืนเงินเข้ากระเป๋าเรียบร้อย'
+      );
+      const [wList, wSumm] = await Promise.all([
+        WithdrawalService.getAllRequests(),
+        WithdrawalService.getPendingSummary(),
+      ]);
+      setWithdrawalList(wList);
+      setPendingWithdrawalSummary(wSumm);
+      setShowRejectModal(false);
+      const rejectedName = selectedWithdrawal.requester_name;
+      const refundedAmt = selectedWithdrawal.amount;
+      setSelectedWithdrawal(null);
+      showAlert(
+        'ปฏิเสธคำขอเรียบร้อย',
+        `ได้ทำการยกเลิกคำขอและคืนเงิน ฿${refundedAmt.toLocaleString()} กลับเข้ากระเป๋าของ ${rejectedName} เรียบร้อยแล้ว`
+      );
+    } catch (err: any) {
+      showAlert('ข้อผิดพลาด', err.message || 'ไม่สามารถปฏิเสธคำขอได้');
+    } finally {
+      setProcessingWithdrawal(false);
     }
   };
 
@@ -676,6 +813,64 @@ export default function AdminDashboardScreen() {
                 </Text>
               </View>
             </TouchableOpacity>
+
+            <View style={styles.alertDivider} />
+
+            <TouchableOpacity
+              style={[
+                styles.alertRow,
+                pendingWithdrawalSummary.count > 0 && {
+                  backgroundColor: 'rgba(250, 204, 21, 0.08)',
+                  borderRadius: 10,
+                  paddingHorizontal: 8,
+                  paddingVertical: 6,
+                  marginHorizontal: -8,
+                },
+              ]}
+              onPress={() => {
+                setWithdrawalStatusFilter('pending');
+                setShowWithdrawalModal(true);
+              }}
+              activeOpacity={0.8}
+            >
+              <View style={{ flex: 1, paddingRight: 8 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <Text
+                    style={[
+                      styles.alertLabel,
+                      pendingWithdrawalSummary.count > 0 && { color: '#FACC15', fontWeight: 'bold' },
+                    ]}
+                  >
+                    💸 คำขอถอนเงินรอโอน (แจ้งถอนเข้า):
+                  </Text>
+                </View>
+                {pendingWithdrawalSummary.count > 0 && (
+                  <Text style={{ fontSize: 11, color: '#A1A1AA', marginTop: 2 }}>
+                    ยอดรอโอนรวม <Text style={{ color: '#FACC15', fontWeight: 'bold' }}>฿{pendingWithdrawalSummary.totalAmount.toLocaleString()}</Text> (ไรเดอร์ {pendingWithdrawalSummary.riderCount} รายการ • ร้านค้า {pendingWithdrawalSummary.merchantCount} รายการ)
+                  </Text>
+                )}
+              </View>
+              <View
+                style={[
+                  styles.alertBadge,
+                  pendingWithdrawalSummary.count > 0 && {
+                    backgroundColor: '#FACC15',
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.alertBadgeText,
+                    pendingWithdrawalSummary.count > 0 && {
+                      color: '#000000',
+                      fontWeight: '900',
+                    },
+                  ]}
+                >
+                  {pendingWithdrawalSummary.count} รายการ
+                </Text>
+              </View>
+            </TouchableOpacity>
           </View>
 
           {/* Today Overview Grid */}
@@ -825,6 +1020,49 @@ export default function AdminDashboardScreen() {
                 </Text>
                 <Text style={[styles.monthlySubNote, { color: '#4ADE80' }]}>ส่วนแบ่งแพลตฟอร์ม 7%</Text>
               </View>
+            </View>
+          </TouchableOpacity>
+
+          {/* Withdrawal & Payout Banner (On-demand payout, no periodic batching) */}
+          <TouchableOpacity
+            style={[
+              styles.withdrawalBanner,
+              pendingWithdrawalSummary.count > 0 && styles.withdrawalBannerActive,
+            ]}
+            onPress={() => {
+              setWithdrawalStatusFilter('pending');
+              setShowWithdrawalModal(true);
+            }}
+            activeOpacity={0.85}
+          >
+            <View style={styles.withdrawalBannerLeft}>
+              <View style={styles.withdrawalIconBox}>
+                <Text style={{ fontSize: 24 }}>💸</Text>
+              </View>
+              <View style={{ flex: 1 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <Text style={styles.withdrawalBannerTitle}>ระบบแจ้งถอนเงิน & โอนตามยอด</Text>
+                  {pendingWithdrawalSummary.count > 0 ? (
+                    <View style={styles.withdrawalPendingBadge}>
+                      <Text style={styles.withdrawalPendingBadgeText}>
+                        รอโอน {pendingWithdrawalSummary.count} รายการ
+                      </Text>
+                    </View>
+                  ) : (
+                    <View style={styles.withdrawalCompletedBadge}>
+                      <Text style={styles.withdrawalCompletedBadgeText}>ไม่มีคำขอค้าง</Text>
+                    </View>
+                  )}
+                </View>
+                <Text style={styles.withdrawalBannerSubtitle}>
+                  {pendingWithdrawalSummary.count > 0
+                    ? `มียอดรอโอน ฿${pendingWithdrawalSummary.totalAmount.toLocaleString()} (ไรเดอร์ ${pendingWithdrawalSummary.riderCount} • ร้าน ${pendingWithdrawalSummary.merchantCount}) แตะเพื่อโอนตามยอด`
+                    : 'โอนเงินตามคำขอถอนจริงของไรเดอร์และร้านค้า ไม่ใช้การโอนตามรอบ'}
+                </Text>
+              </View>
+            </View>
+            <View style={styles.withdrawalBannerRightBtn}>
+              <Text style={styles.withdrawalBannerRightBtnText}>จัดการยอดถอน ↗</Text>
             </View>
           </TouchableOpacity>
 
@@ -2106,6 +2344,546 @@ export default function AdminDashboardScreen() {
                 activeOpacity={0.8}
               >
                 <Text style={styles.monthlyCloseBtnText}>ปิดหน้าต่างสรุปยอด</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* 6. Withdrawal & Payout Management Modal */}
+      <Modal
+        visible={showWithdrawalModal}
+        animationType="slide"
+        transparent={true}
+        onRequestClose={() => setShowWithdrawalModal(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.withdrawalModalContent}>
+            {/* Modal Header */}
+            <View style={styles.monthlyModalHeader}>
+              <View style={{ flex: 1, marginRight: 10 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <Text style={{ fontSize: 22 }}>💸</Text>
+                  <Text style={styles.monthlyModalTitle}>จัดการการโอนเงินตามยอดถอน</Text>
+                  <View style={styles.onDemandTag}>
+                    <Text style={styles.onDemandTagText}>โอนตามยอดถอนจริง</Text>
+                  </View>
+                </View>
+                <Text style={styles.monthlyModalSub}>
+                  ไรเดอร์และร้านค้าแจ้งถอนเงินเข้ามา แอดมินตรวจสอบบัญชีและทำการโอนเงินตามยอดถอน (ไม่ใช้การโอนตามรอบ)
+                </Text>
+              </View>
+              <TouchableOpacity
+                style={styles.modalCloseBtn}
+                onPress={() => setShowWithdrawalModal(false)}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.modalCloseText}>✕</Text>
+              </TouchableOpacity>
+            </View>
+
+            {/* Summary Top Cards */}
+            <View style={styles.withdrawalSummaryGrid}>
+              <View style={[styles.withdrawalSummaryCard, { borderColor: '#FACC15' }]}>
+                <Text style={styles.withdrawalSummaryLabel}>⏳ รอโอนตามยอดถอน</Text>
+                <Text style={[styles.withdrawalSummaryVal, { color: '#FACC15' }]}>
+                  ฿{pendingWithdrawalSummary.totalAmount.toLocaleString()}
+                </Text>
+                <Text style={styles.withdrawalSummarySub}>
+                  {pendingWithdrawalSummary.count} คำขอรอดำเนินการ
+                </Text>
+              </View>
+
+              <View style={styles.withdrawalSummaryCard}>
+                <Text style={styles.withdrawalSummaryLabel}>🛵 ไรเดอร์ขอถอน</Text>
+                <Text style={styles.withdrawalSummaryVal}>
+                  {pendingWithdrawalSummary.riderCount} รายการ
+                </Text>
+                <Text style={styles.withdrawalSummarySub}>ค่ารอบ 100%</Text>
+              </View>
+
+              <View style={styles.withdrawalSummaryCard}>
+                <Text style={styles.withdrawalSummaryLabel}>🏬 ร้านค้าขอถอน</Text>
+                <Text style={styles.withdrawalSummaryVal}>
+                  {pendingWithdrawalSummary.merchantCount} รายการ
+                </Text>
+                <Text style={styles.withdrawalSummarySub}>ยอดขายหลังหัก GP 7%</Text>
+              </View>
+            </View>
+
+            {/* Filter Tabs - Status */}
+            <View style={styles.withdrawalFilterTabs}>
+              <TouchableOpacity
+                style={[
+                  styles.withdrawalFilterTab,
+                  withdrawalStatusFilter === 'pending' && styles.withdrawalFilterTabActive,
+                ]}
+                onPress={() => setWithdrawalStatusFilter('pending')}
+              >
+                <Text
+                  style={[
+                    styles.withdrawalFilterTabText,
+                    withdrawalStatusFilter === 'pending' && styles.withdrawalFilterTabTextActive,
+                  ]}
+                >
+                  ⏳ รอโอน ({withdrawalStatusCounts.pending})
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[
+                  styles.withdrawalFilterTab,
+                  withdrawalStatusFilter === 'completed' && styles.withdrawalFilterTabActive,
+                ]}
+                onPress={() => setWithdrawalStatusFilter('completed')}
+              >
+                <Text
+                  style={[
+                    styles.withdrawalFilterTabText,
+                    withdrawalStatusFilter === 'completed' && styles.withdrawalFilterTabTextActive,
+                  ]}
+                >
+                  ✅ โอนแล้ว ({withdrawalStatusCounts.completed})
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[
+                  styles.withdrawalFilterTab,
+                  withdrawalStatusFilter === 'rejected' && styles.withdrawalFilterTabActive,
+                ]}
+                onPress={() => setWithdrawalStatusFilter('rejected')}
+              >
+                <Text
+                  style={[
+                    styles.withdrawalFilterTabText,
+                    withdrawalStatusFilter === 'rejected' && styles.withdrawalFilterTabTextActive,
+                  ]}
+                >
+                  ❌ ปฏิเสธ ({withdrawalStatusCounts.rejected})
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[
+                  styles.withdrawalFilterTab,
+                  withdrawalStatusFilter === 'all' && styles.withdrawalFilterTabActive,
+                ]}
+                onPress={() => setWithdrawalStatusFilter('all')}
+              >
+                <Text
+                  style={[
+                    styles.withdrawalFilterTabText,
+                    withdrawalStatusFilter === 'all' && styles.withdrawalFilterTabTextActive,
+                  ]}
+                >
+                  ทั้งหมด ({withdrawalStatusCounts.all})
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            {/* Sub-filter: Requester Type */}
+            <View style={styles.withdrawalTypeRow}>
+              <Text style={styles.withdrawalTypeLabel}>ผู้ขอถอน:</Text>
+              <TouchableOpacity
+                style={[
+                  styles.withdrawalTypePill,
+                  withdrawalTypeFilter === 'all' && styles.withdrawalTypePillActive,
+                ]}
+                onPress={() => setWithdrawalTypeFilter('all')}
+              >
+                <Text
+                  style={[
+                    styles.withdrawalTypePillText,
+                    withdrawalTypeFilter === 'all' && styles.withdrawalTypePillTextActive,
+                  ]}
+                >
+                  ทั้งหมด
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[
+                  styles.withdrawalTypePill,
+                  withdrawalTypeFilter === 'rider' && styles.withdrawalTypePillActive,
+                ]}
+                onPress={() => setWithdrawalTypeFilter('rider')}
+              >
+                <Text
+                  style={[
+                    styles.withdrawalTypePillText,
+                    withdrawalTypeFilter === 'rider' && styles.withdrawalTypePillTextActive,
+                  ]}
+                >
+                  🛵 ไรเดอร์ ({withdrawalStatusCounts.riders})
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[
+                  styles.withdrawalTypePill,
+                  withdrawalTypeFilter === 'merchant' && styles.withdrawalTypePillActive,
+                ]}
+                onPress={() => setWithdrawalTypeFilter('merchant')}
+              >
+                <Text
+                  style={[
+                    styles.withdrawalTypePillText,
+                    withdrawalTypeFilter === 'merchant' && styles.withdrawalTypePillTextActive,
+                  ]}
+                >
+                  🏬 ร้านค้า ({withdrawalStatusCounts.merchants})
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            {/* Requests List */}
+            <ScrollView style={{ flex: 1 }} showsVerticalScrollIndicator={false}>
+              {filteredWithdrawals.length === 0 ? (
+                <View style={styles.emptyWithdrawalBox}>
+                  <Text style={{ fontSize: 32, marginBottom: 8 }}>📭</Text>
+                  <Text style={styles.emptyWithdrawalText}>ไม่พบรายการคำขอถอนเงินในหมวดนี้</Text>
+                  <Text style={styles.emptyWithdrawalSub}>
+                    เมื่อไรเดอร์หรือร้านค้ากดแจ้งถอนเงิน รายการจะแสดงขึ้นที่นี่พร้อมแจ้งเตือนแอดมินทันที
+                  </Text>
+                </View>
+              ) : (
+                filteredWithdrawals.map((item) => (
+                  <View key={item.id} style={styles.withdrawalItemCard}>
+                    {/* Header Row */}
+                    <View style={styles.withdrawalCardHeader}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+                        <View
+                          style={[
+                            styles.rolePill,
+                            item.requester_type === 'rider'
+                              ? styles.rolePillRider
+                              : styles.rolePillMerchant,
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.rolePillText,
+                              item.requester_type === 'rider'
+                                ? styles.rolePillTextRider
+                                : styles.rolePillTextMerchant,
+                            ]}
+                          >
+                            {item.requester_type === 'rider' ? '🛵 ไรเดอร์' : '🏬 ร้านค้า'}
+                          </Text>
+                        </View>
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.withdrawalRequesterName}>
+                            {item.requester_name}
+                          </Text>
+                          <Text style={styles.withdrawalRequesterSub}>
+                            {item.shop_name || item.vehicle_plate || 'สมาชิก Dumri'} • 📞 {item.requester_phone}
+                          </Text>
+                        </View>
+                      </View>
+
+                      {/* Status Tag */}
+                      <View
+                        style={[
+                          styles.withdrawalStatusBadge,
+                          item.status === 'pending'
+                            ? styles.withdrawalStatusPending
+                            : item.status === 'completed'
+                            ? styles.withdrawalStatusCompleted
+                            : styles.withdrawalStatusRejected,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.withdrawalStatusText,
+                            item.status === 'pending'
+                              ? styles.withdrawalStatusTextPending
+                              : item.status === 'completed'
+                              ? styles.withdrawalStatusTextCompleted
+                              : styles.withdrawalStatusTextRejected,
+                          ]}
+                        >
+                          {item.status === 'pending'
+                            ? '⏳ รอโอนเงิน'
+                            : item.status === 'completed'
+                            ? '✅ โอนเงินแล้ว'
+                            : '❌ ปฏิเสธคำขอ'}
+                        </Text>
+                      </View>
+                    </View>
+
+                    {/* Middle Info Row: Amount & Bank details */}
+                    <View style={styles.withdrawalCardBody}>
+                      <View style={styles.withdrawalAmountCol}>
+                        <Text style={styles.withdrawalAmountLabel}>ยอดเงินที่ขอถอน</Text>
+                        <Text style={styles.withdrawalAmountValue}>
+                          ฿{item.amount.toLocaleString()}
+                        </Text>
+                        <Text style={styles.withdrawalDateText}>
+                          คำขอ: {new Date(item.created_at).toLocaleDateString('th-TH')}{' '}
+                          {new Date(item.created_at).toLocaleTimeString('th-TH', {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}{' '}
+                          น.
+                        </Text>
+                      </View>
+
+                      <View style={styles.withdrawalBankCol}>
+                        <Text style={styles.withdrawalBankLabel}>ข้อมูลบัญชีปลายทาง</Text>
+                        <Text style={styles.withdrawalBankName}>{item.bank_name}</Text>
+                        <Text style={styles.withdrawalAccountNo}>{item.account_number}</Text>
+                        <Text style={styles.withdrawalAccountHolder}>
+                          ชื่อ: {item.account_holder_name}
+                        </Text>
+                      </View>
+                    </View>
+
+                    {/* Completed / Rejected Details */}
+                    {item.status === 'completed' && (
+                      <View style={styles.completedDetailBox}>
+                        <Text style={styles.completedRefText}>
+                          🧾 รหัสอ้างอิงโอนเงิน: <Text style={{ color: '#4ADE80', fontWeight: 'bold' }}>{item.transfer_ref}</Text>
+                        </Text>
+                        {item.completed_at && (
+                          <Text style={styles.completedTimeText}>
+                            โอนสำเร็จเมื่อ: {new Date(item.completed_at).toLocaleDateString('th-TH')}{' '}
+                            {new Date(item.completed_at).toLocaleTimeString('th-TH', {
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}{' '}
+                            น.
+                          </Text>
+                        )}
+                        {item.admin_note && (
+                          <Text style={styles.adminNoteText}>บันทึก: {item.admin_note}</Text>
+                        )}
+                      </View>
+                    )}
+
+                    {item.status === 'rejected' && (
+                      <View style={styles.rejectedDetailBox}>
+                        <Text style={styles.rejectedReasonText}>
+                          ⚠️ เหตุผลการปฏิเสธ: {item.reject_reason}
+                        </Text>
+                        <Text style={styles.rejectedRefundNotice}>
+                          * คืนยอดเงิน ฿{item.amount.toLocaleString()} กลับเข้ากระเป๋าเรียบร้อยแล้ว
+                        </Text>
+                      </View>
+                    )}
+
+                    {/* Action Buttons for Pending */}
+                    {item.status === 'pending' && (
+                      <View style={styles.withdrawalActionRow}>
+                        <TouchableOpacity
+                          style={styles.transferActionBtn}
+                          onPress={() => handleOpenTransferModal(item)}
+                          activeOpacity={0.85}
+                        >
+                          <Text style={styles.transferActionBtnText}>
+                            💳 ทำการโอนเงินตามยอดถอน (฿{item.amount.toLocaleString()})
+                          </Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                          style={styles.rejectActionBtn}
+                          onPress={() => handleOpenRejectModal(item)}
+                          activeOpacity={0.85}
+                        >
+                          <Text style={styles.rejectActionBtnText}>❌ ปฏิเสธ</Text>
+                        </TouchableOpacity>
+                      </View>
+                    )}
+                  </View>
+                ))
+              )}
+            </ScrollView>
+
+            {/* Modal Footer */}
+            <View style={styles.monthlyModalFooter}>
+              <TouchableOpacity
+                style={styles.monthlyCloseBtn}
+                onPress={() => setShowWithdrawalModal(false)}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.monthlyCloseBtnText}>ปิดหน้าต่างจัดการยอดถอน</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Sub-modal: Confirm Transfer */}
+      <Modal
+        visible={showTransferConfirmModal}
+        transparent={true}
+        animationType="fade"
+        onRequestClose={() => setShowTransferConfirmModal(false)}
+      >
+        <View style={styles.subModalBackdrop}>
+          <View style={styles.subModalCard}>
+            <View style={styles.subModalHeader}>
+              <Text style={{ fontSize: 24, marginRight: 8 }}>💳</Text>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.subModalTitle}>ยืนยันการโอนเงินตามยอดถอน</Text>
+                <Text style={styles.subModalSubtitle}>
+                  โอนตามยอดที่แจ้งถอนเข้ามา ไม่ใช้การโอนตามรอบ
+                </Text>
+              </View>
+            </View>
+
+            {selectedWithdrawal && (
+              <View style={styles.subModalContentBox}>
+                <View style={styles.subModalDetailRow}>
+                  <Text style={styles.subModalDetailLabel}>ผู้รับเงิน:</Text>
+                  <Text style={styles.subModalDetailVal}>
+                    {selectedWithdrawal.requester_name} ({selectedWithdrawal.requester_type === 'rider' ? 'ไรเดอร์' : 'ร้านค้า'})
+                  </Text>
+                </View>
+
+                <View style={styles.subModalDetailRow}>
+                  <Text style={styles.subModalDetailLabel}>ปลายทาง:</Text>
+                  <Text style={styles.subModalDetailVal}>
+                    {selectedWithdrawal.bank_name}
+                  </Text>
+                </View>
+
+                <View style={styles.subModalDetailRow}>
+                  <Text style={styles.subModalDetailLabel}>เลขบัญชี/พร้อมเพย์:</Text>
+                  <Text style={[styles.subModalDetailVal, { color: '#FACC15', fontWeight: 'bold' }]}>
+                    {selectedWithdrawal.account_number}
+                  </Text>
+                </View>
+
+                <View style={styles.subModalDetailRow}>
+                  <Text style={styles.subModalDetailLabel}>ชื่อบัญชี:</Text>
+                  <Text style={styles.subModalDetailVal}>
+                    {selectedWithdrawal.account_holder_name}
+                  </Text>
+                </View>
+
+                <View style={styles.subModalAmountHero}>
+                  <Text style={styles.subModalAmountHeroLabel}>ยอดเงินที่ต้องโอนสุทธิ</Text>
+                  <Text style={styles.subModalAmountHeroVal}>
+                    ฿{selectedWithdrawal.amount.toLocaleString()}
+                  </Text>
+                </View>
+
+                <Text style={styles.inputFieldLabel}>รหัสอ้างอิงการโอนเงิน (Transfer Reference):</Text>
+                <TextInput
+                  style={styles.subModalInput}
+                  value={transferRefInput}
+                  onChangeText={setTransferRefInput}
+                  placeholder="เช่น TRF-20261110-8842"
+                  placeholderTextColor="#71717A"
+                />
+
+                <Text style={styles.inputFieldLabel}>บันทึกช่วยจำแอดมิน (ไม่บังคับ):</Text>
+                <TextInput
+                  style={styles.subModalInput}
+                  value={adminNoteInput}
+                  onChangeText={setAdminNoteInput}
+                  placeholder="เช่น โอนผ่าน K-Biz เรียบร้อย"
+                  placeholderTextColor="#71717A"
+                />
+              </View>
+            )}
+
+            <View style={styles.subModalBtnRow}>
+              <TouchableOpacity
+                style={styles.subModalCancelBtn}
+                onPress={() => setShowTransferConfirmModal(false)}
+                disabled={processingWithdrawal}
+              >
+                <Text style={styles.subModalCancelText}>ยกเลิก</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.subModalConfirmBtn}
+                onPress={handleConfirmTransfer}
+                disabled={processingWithdrawal}
+              >
+                {processingWithdrawal ? (
+                  <ActivityIndicator color="#000000" size="small" />
+                ) : (
+                  <Text style={styles.subModalConfirmText}>
+                    ✅ ยืนยันว่าได้โอนเงินแล้ว
+                  </Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Sub-modal: Reject Request */}
+      <Modal
+        visible={showRejectModal}
+        transparent={true}
+        animationType="fade"
+        onRequestClose={() => setShowRejectModal(false)}
+      >
+        <View style={styles.subModalBackdrop}>
+          <View style={styles.subModalCard}>
+            <View style={styles.subModalHeader}>
+              <Text style={{ fontSize: 24, marginRight: 8 }}>❌</Text>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.subModalTitle}>ปฏิเสธคำขอถอนเงิน</Text>
+                <Text style={styles.subModalSubtitle}>
+                  ยอดเงินจะถูกคืนกลับเข้ากระเป๋าเงินของผู้ขอทันที
+                </Text>
+              </View>
+            </View>
+
+            {selectedWithdrawal && (
+              <View style={styles.subModalContentBox}>
+                <View style={styles.subModalDetailRow}>
+                  <Text style={styles.subModalDetailLabel}>ผู้ขอถอน:</Text>
+                  <Text style={styles.subModalDetailVal}>
+                    {selectedWithdrawal.requester_name}
+                  </Text>
+                </View>
+
+                <View style={styles.subModalDetailRow}>
+                  <Text style={styles.subModalDetailLabel}>ยอดเงินที่ขอถอน:</Text>
+                  <Text style={[styles.subModalDetailVal, { color: '#F87171', fontWeight: 'bold' }]}>
+                    ฿{selectedWithdrawal.amount.toLocaleString()}
+                  </Text>
+                </View>
+
+                <Text style={styles.inputFieldLabel}>ระบุเหตุผลในการปฏิเสธคำขอ:</Text>
+                <TextInput
+                  style={[styles.subModalInput, { height: 70, textAlignVertical: 'top' }]}
+                  multiline
+                  value={rejectReasonInput}
+                  onChangeText={setRejectReasonInput}
+                  placeholder="ระบุเหตุผล เช่น ข้อมูลบัญชีไม่ถูกต้อง หรือชื่อบัญชีไม่ตรง"
+                  placeholderTextColor="#71717A"
+                />
+              </View>
+            )}
+
+            <View style={styles.subModalBtnRow}>
+              <TouchableOpacity
+                style={styles.subModalCancelBtn}
+                onPress={() => setShowRejectModal(false)}
+                disabled={processingWithdrawal}
+              >
+                <Text style={styles.subModalCancelText}>ยกเลิก</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.subModalConfirmBtn, { backgroundColor: '#EF4444' }]}
+                onPress={handleConfirmReject}
+                disabled={processingWithdrawal}
+              >
+                {processingWithdrawal ? (
+                  <ActivityIndicator color="#FFFFFF" size="small" />
+                ) : (
+                  <Text style={[styles.subModalConfirmText, { color: '#FFFFFF' }]}>
+                    ❌ ปฏิเสธและคืนเงินเข้ากระเป๋า
+                  </Text>
+                )}
               </TouchableOpacity>
             </View>
           </View>
@@ -4062,6 +4840,531 @@ const styles = StyleSheet.create({
   monthlyCloseBtnText: {
     color: '#FFFFFF',
     fontWeight: '800',
+    fontSize: 13,
+  },
+
+  // Withdrawal Banner & Modal Styles
+  withdrawalBanner: {
+    backgroundColor: '#121214',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#27272A',
+    padding: 14,
+    marginBottom: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  withdrawalBannerActive: {
+    borderColor: '#FACC15',
+    backgroundColor: '#181815',
+  },
+  withdrawalBannerLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    flex: 1,
+  },
+  withdrawalIconBox: {
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    backgroundColor: '#27272A',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  withdrawalBannerTitle: {
+    fontSize: 15,
+    fontWeight: '900',
+    color: '#FFFFFF',
+  },
+  withdrawalPendingBadge: {
+    backgroundColor: '#FACC15',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 10,
+  },
+  withdrawalPendingBadgeText: {
+    fontSize: 10,
+    fontWeight: '900',
+    color: '#000000',
+  },
+  withdrawalCompletedBadge: {
+    backgroundColor: '#27272A',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 10,
+  },
+  withdrawalCompletedBadgeText: {
+    fontSize: 10,
+    color: '#A1A1AA',
+  },
+  withdrawalBannerSubtitle: {
+    fontSize: 11,
+    color: '#A1A1AA',
+    marginTop: 2,
+  },
+  withdrawalBannerRightBtn: {
+    backgroundColor: '#27272A',
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#3F3F46',
+  },
+  withdrawalBannerRightBtnText: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#FACC15',
+  },
+  withdrawalModalContent: {
+    backgroundColor: '#121214',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#27272A',
+    maxHeight: '92%',
+    padding: 16,
+    width: '100%',
+    maxWidth: Platform.OS === 'web' ? 760 : undefined,
+    alignSelf: 'center',
+    flex: 1,
+  },
+  onDemandTag: {
+    backgroundColor: 'rgba(250, 204, 21, 0.15)',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: '#FACC15',
+  },
+  onDemandTagText: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#FACC15',
+  },
+  withdrawalSummaryGrid: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 14,
+  },
+  withdrawalSummaryCard: {
+    flex: 1,
+    backgroundColor: '#18181B',
+    borderRadius: 10,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: '#27272A',
+  },
+  withdrawalSummaryLabel: {
+    fontSize: 11,
+    color: '#A1A1AA',
+    marginBottom: 4,
+  },
+  withdrawalSummaryVal: {
+    fontSize: 16,
+    fontWeight: '900',
+    color: '#FFFFFF',
+  },
+  withdrawalSummarySub: {
+    fontSize: 10,
+    color: '#71717A',
+    marginTop: 2,
+  },
+  withdrawalFilterTabs: {
+    flexDirection: 'row',
+    backgroundColor: '#18181B',
+    borderRadius: 10,
+    padding: 3,
+    marginBottom: 10,
+  },
+  withdrawalFilterTab: {
+    flex: 1,
+    paddingVertical: 7,
+    alignItems: 'center',
+    borderRadius: 7,
+  },
+  withdrawalFilterTabActive: {
+    backgroundColor: '#27272A',
+  },
+  withdrawalFilterTabText: {
+    fontSize: 11,
+    color: '#71717A',
+    fontWeight: '600',
+  },
+  withdrawalFilterTabTextActive: {
+    color: '#FFFFFF',
+    fontWeight: '800',
+  },
+  withdrawalTypeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginBottom: 12,
+  },
+  withdrawalTypeLabel: {
+    fontSize: 11,
+    color: '#71717A',
+  },
+  withdrawalTypePill: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 14,
+    backgroundColor: '#18181B',
+    borderWidth: 1,
+    borderColor: '#27272A',
+  },
+  withdrawalTypePillActive: {
+    backgroundColor: 'rgba(250, 204, 21, 0.15)',
+    borderColor: '#FACC15',
+  },
+  withdrawalTypePillText: {
+    fontSize: 11,
+    color: '#A1A1AA',
+    fontWeight: '600',
+  },
+  withdrawalTypePillTextActive: {
+    color: '#FACC15',
+    fontWeight: '800',
+  },
+  emptyWithdrawalBox: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 40,
+    paddingHorizontal: 20,
+  },
+  emptyWithdrawalText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#A1A1AA',
+    marginBottom: 4,
+  },
+  emptyWithdrawalSub: {
+    fontSize: 11,
+    color: '#71717A',
+    textAlign: 'center',
+  },
+  withdrawalItemCard: {
+    backgroundColor: '#18181B',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#27272A',
+    padding: 14,
+    marginBottom: 12,
+  },
+  withdrawalCardHeader: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    marginBottom: 10,
+  },
+  rolePill: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+    borderWidth: 1,
+  },
+  rolePillRider: {
+    backgroundColor: 'rgba(6, 182, 212, 0.15)',
+    borderColor: '#06B6D4',
+  },
+  rolePillMerchant: {
+    backgroundColor: 'rgba(245, 158, 11, 0.15)',
+    borderColor: '#F59E0B',
+  },
+  rolePillText: {
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  rolePillTextRider: {
+    color: '#06B6D4',
+  },
+  rolePillTextMerchant: {
+    color: '#F59E0B',
+  },
+  withdrawalRequesterName: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  withdrawalRequesterSub: {
+    fontSize: 11,
+    color: '#A1A1AA',
+    marginTop: 1,
+  },
+  withdrawalStatusBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  withdrawalStatusPending: {
+    backgroundColor: 'rgba(250, 204, 21, 0.15)',
+    borderWidth: 1,
+    borderColor: '#FACC15',
+  },
+  withdrawalStatusCompleted: {
+    backgroundColor: 'rgba(74, 222, 128, 0.15)',
+    borderWidth: 1,
+    borderColor: '#4ADE80',
+  },
+  withdrawalStatusRejected: {
+    backgroundColor: 'rgba(239, 68, 68, 0.15)',
+    borderWidth: 1,
+    borderColor: '#EF4444',
+  },
+  withdrawalStatusText: {
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  withdrawalStatusTextPending: {
+    color: '#FACC15',
+  },
+  withdrawalStatusTextCompleted: {
+    color: '#4ADE80',
+  },
+  withdrawalStatusTextRejected: {
+    color: '#EF4444',
+  },
+  withdrawalCardBody: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    backgroundColor: '#121214',
+    borderRadius: 10,
+    padding: 12,
+    marginBottom: 10,
+    gap: 12,
+  },
+  withdrawalAmountCol: {
+    flex: 1,
+  },
+  withdrawalAmountLabel: {
+    fontSize: 10,
+    color: '#71717A',
+    marginBottom: 2,
+  },
+  withdrawalAmountValue: {
+    fontSize: 20,
+    fontWeight: '900',
+    color: '#FACC15',
+  },
+  withdrawalDateText: {
+    fontSize: 10,
+    color: '#71717A',
+    marginTop: 4,
+  },
+  withdrawalBankCol: {
+    flex: 1.2,
+    borderLeftWidth: 1,
+    borderLeftColor: '#27272A',
+    paddingLeft: 12,
+  },
+  withdrawalBankLabel: {
+    fontSize: 10,
+    color: '#71717A',
+    marginBottom: 2,
+  },
+  withdrawalBankName: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  withdrawalAccountNo: {
+    fontSize: 13,
+    fontWeight: '900',
+    color: '#4ADE80',
+    letterSpacing: 0.5,
+    marginTop: 2,
+  },
+  withdrawalAccountHolder: {
+    fontSize: 11,
+    color: '#A1A1AA',
+    marginTop: 2,
+  },
+  completedDetailBox: {
+    backgroundColor: 'rgba(74, 222, 128, 0.08)',
+    borderRadius: 8,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(74, 222, 128, 0.25)',
+    marginBottom: 8,
+  },
+  completedRefText: {
+    fontSize: 12,
+    color: '#FFFFFF',
+  },
+  completedTimeText: {
+    fontSize: 10,
+    color: '#A1A1AA',
+    marginTop: 2,
+  },
+  adminNoteText: {
+    fontSize: 11,
+    color: '#71717A',
+    marginTop: 2,
+  },
+  rejectedDetailBox: {
+    backgroundColor: 'rgba(239, 68, 68, 0.08)',
+    borderRadius: 8,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(239, 68, 68, 0.25)',
+    marginBottom: 8,
+  },
+  rejectedReasonText: {
+    fontSize: 12,
+    color: '#EF4444',
+    fontWeight: '600',
+  },
+  rejectedRefundNotice: {
+    fontSize: 10,
+    color: '#A1A1AA',
+    marginTop: 2,
+  },
+  withdrawalActionRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 4,
+  },
+  transferActionBtn: {
+    flex: 1,
+    backgroundColor: '#FACC15',
+    paddingVertical: 10,
+    borderRadius: 8,
+    alignItems: 'center',
+  },
+  transferActionBtnText: {
+    fontSize: 12,
+    fontWeight: '900',
+    color: '#000000',
+  },
+  rejectActionBtn: {
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 8,
+    backgroundColor: '#27272A',
+    borderWidth: 1,
+    borderColor: '#EF4444',
+    alignItems: 'center',
+  },
+  rejectActionBtnText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#EF4444',
+  },
+  subModalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.85)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20,
+  },
+  subModalCard: {
+    backgroundColor: '#121214',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#27272A',
+    padding: 18,
+    width: '100%',
+    maxWidth: 480,
+  },
+  subModalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 14,
+  },
+  subModalTitle: {
+    fontSize: 17,
+    fontWeight: '900',
+    color: '#FFFFFF',
+  },
+  subModalSubtitle: {
+    fontSize: 11,
+    color: '#A1A1AA',
+    marginTop: 2,
+  },
+  subModalContentBox: {
+    backgroundColor: '#18181B',
+    borderRadius: 10,
+    padding: 12,
+    marginBottom: 14,
+  },
+  subModalDetailRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingVertical: 4,
+    borderBottomWidth: 1,
+    borderBottomColor: '#27272A',
+  },
+  subModalDetailLabel: {
+    fontSize: 12,
+    color: '#71717A',
+  },
+  subModalDetailVal: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  subModalAmountHero: {
+    alignItems: 'center',
+    paddingVertical: 12,
+    marginVertical: 8,
+    backgroundColor: '#121214',
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#FACC15',
+  },
+  subModalAmountHeroLabel: {
+    fontSize: 11,
+    color: '#A1A1AA',
+    marginBottom: 2,
+  },
+  subModalAmountHeroVal: {
+    fontSize: 26,
+    fontWeight: '900',
+    color: '#FACC15',
+  },
+  inputFieldLabel: {
+    fontSize: 11,
+    color: '#A1A1AA',
+    marginTop: 8,
+    marginBottom: 4,
+  },
+  subModalInput: {
+    backgroundColor: '#121214',
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#3F3F46',
+    color: '#FFFFFF',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    fontSize: 13,
+  },
+  subModalBtnRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  subModalCancelBtn: {
+    flex: 1,
+    paddingVertical: 11,
+    borderRadius: 8,
+    backgroundColor: '#27272A',
+    alignItems: 'center',
+  },
+  subModalCancelText: {
+    color: '#FFFFFF',
+    fontWeight: '700',
+    fontSize: 13,
+  },
+  subModalConfirmBtn: {
+    flex: 1.5,
+    paddingVertical: 11,
+    borderRadius: 8,
+    backgroundColor: '#4ADE80',
+    alignItems: 'center',
+  },
+  subModalConfirmText: {
+    color: '#000000',
+    fontWeight: '900',
     fontSize: 13,
   },
 });

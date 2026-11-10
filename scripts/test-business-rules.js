@@ -207,6 +207,93 @@ test('Satisfaction Color: Lower than 40% is Red (#EF4444)', () => {
   assert.strictEqual(getSatisfactionColor(0), '#EF4444');
 });
 
+// 7. On-Demand Withdrawal & Admin Payout Rules (ไม่ใช้การโอนตามรอบ โอนตามยอดถอนจริง)
+class MockWithdrawalEngine {
+  constructor() {
+    this.wallets = { rider_1: 1500, merchant_1: 3450 };
+    this.requests = [];
+  }
+
+  requestWithdrawal(type, id, amount, bankInfo) {
+    if (amount <= 0) throw new Error('ยอดเงินถอนต้องมากกว่า 0 บาท');
+    const key = `${type}_${id}`;
+    if ((this.wallets[key] || 0) < amount) {
+      throw new Error('ยอดเงินคงเหลือไม่เพียงพอสำหรับถอน');
+    }
+    // Deduct / reserve immediately
+    this.wallets[key] -= amount;
+    const req = {
+      id: `WD-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
+      type,
+      id_ref: id,
+      amount,
+      status: 'pending', // Pending admin payout
+      bankInfo,
+      created_at: new Date().toISOString(),
+    };
+    this.requests.push(req);
+    return req;
+  }
+
+  adminTransferPayout(reqId, transferRef) {
+    const r = this.requests.find((x) => x.id === reqId);
+    if (!r) throw new Error('ไม่พบคำขอถอนเงิน');
+    if (r.status !== 'pending') throw new Error('คำขอนี้ไม่ได้อยู่ในสถานะรอโอน');
+    r.status = 'completed';
+    r.transfer_ref = transferRef || `TRF-${Date.now()}`;
+    r.completed_at = new Date().toISOString();
+    return r;
+  }
+
+  adminRejectAndRefund(reqId, reason) {
+    const r = this.requests.find((x) => x.id === reqId);
+    if (!r) throw new Error('ไม่พบคำขอถอนเงิน');
+    if (r.status !== 'pending') throw new Error('คำขอนี้ไม่ได้อยู่ในสถานะรอโอน');
+    r.status = 'rejected';
+    r.reject_reason = reason;
+    r.rejected_at = new Date().toISOString();
+    // Refund back to user wallet
+    const key = `${r.type}_${r.id_ref}`;
+    this.wallets[key] += r.amount;
+    return r;
+  }
+}
+
+test('On-Demand Withdrawal: Request creates pending status and reserves balance', () => {
+  const engine = new MockWithdrawalEngine();
+  const req = engine.requestWithdrawal('rider', 1, 500, { bank: 'PromptPay', account: '0855555555' });
+  assert.strictEqual(req.status, 'pending');
+  assert.strictEqual(req.amount, 500);
+  assert.strictEqual(engine.wallets['rider_1'], 1000); // 1500 - 500
+});
+
+test('On-Demand Withdrawal: Request rejected if amount exceeds available balance', () => {
+  const engine = new MockWithdrawalEngine();
+  assert.throws(() => {
+    engine.requestWithdrawal('rider', 1, 2000, { bank: 'PromptPay', account: '0855555555' });
+  }, /ยอดเงินคงเหลือไม่เพียงพอ/);
+});
+
+test('Admin Payout: Admin transfers payout by exact requested amount with transfer reference', () => {
+  const engine = new MockWithdrawalEngine();
+  const req = engine.requestWithdrawal('merchant', 1, 1200, { bank: 'SCB', account: '405-2-99881-4' });
+  const transferred = engine.adminTransferPayout(req.id, 'TRF-20261110-8842');
+  assert.strictEqual(transferred.status, 'completed');
+  assert.strictEqual(transferred.transfer_ref, 'TRF-20261110-8842');
+  assert.strictEqual(transferred.amount, 1200);
+  assert.strictEqual(engine.wallets['merchant_1'], 2250); // 3450 - 1200
+});
+
+test('Admin Payout: Admin rejects request and automatically refunds balance back to wallet', () => {
+  const engine = new MockWithdrawalEngine();
+  const req = engine.requestWithdrawal('rider', 1, 400, { bank: 'KBANK', account: '028-8-76543-2' });
+  assert.strictEqual(engine.wallets['rider_1'], 1100);
+  const rejected = engine.adminRejectAndRefund(req.id, 'ข้อมูลเลขบัญชีไม่ถูกต้อง');
+  assert.strictEqual(rejected.status, 'rejected');
+  assert.strictEqual(rejected.reject_reason, 'ข้อมูลเลขบัญชีไม่ถูกต้อง');
+  assert.strictEqual(engine.wallets['rider_1'], 1500); // Refunded back 1100 + 400 = 1500
+});
+
 console.log('\n----------------------------------------------------');
 console.log(`🎯 RESULTS: ${passedTests} / ${totalTests} TESTS PASSED (100%)`);
 console.log('----------------------------------------------------\n');

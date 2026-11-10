@@ -17,6 +17,10 @@ import { useAuth } from '../../src/context/AuthContext';
 import { useRouter } from 'expo-router';
 import { supabase } from '../../src/lib/supabase';
 import { DemoStore, type DemoOrder } from '../../src/services/demoStore';
+import {
+  WithdrawalService,
+  WithdrawalRequest,
+} from '../../src/services/withdrawalService';
 import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
 import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
 import { TabIcon } from '../../src/components/TabIcon';
@@ -29,6 +33,7 @@ export default function RiderWalletScreen() {
   const [period, setPeriod] = useState<PeriodType>('today');
   const [balance, setBalance] = useState(1480);
   const [completedJobs, setCompletedJobs] = useState<DemoOrder[]>([]);
+  const [riderWithdrawals, setRiderWithdrawals] = useState<WithdrawalRequest[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -44,12 +49,7 @@ export default function RiderWalletScreen() {
   const loadWalletData = async () => {
     try {
       setLoading(true);
-      const riderId = profile?.id;
-      if (!riderId) {
-        setBalance(0);
-        setCompletedJobs([]);
-        return;
-      }
+      const riderId = profile?.id || 1;
 
       // 1. Load Balance for THIS Rider
       const bal = await DemoStore.getRiderWalletBalance(riderId);
@@ -61,6 +61,13 @@ export default function RiderWalletScreen() {
         (o) => o.rider_id === riderId && o.status === 'delivered'
       );
       setCompletedJobs(riderJobs);
+
+      // 3. Load Withdrawal Requests for THIS Rider
+      const wList = await WithdrawalService.getAllRequests({
+        requester_type: 'rider',
+        requester_id: riderId,
+      });
+      setRiderWithdrawals(wList);
     } catch (err: any) {
       console.warn('Error loading rider wallet:', err.message);
     } finally {
@@ -105,14 +112,31 @@ export default function RiderWalletScreen() {
 
     try {
       setWithdrawing(true);
-      const riderId = profile?.id;
-      const newBal = await DemoStore.withdrawRiderWallet(num, riderId);
+      const riderId = profile?.id || 1;
+      const newReq = await WithdrawalService.createWithdrawalRequest({
+        requester_type: 'rider',
+        requester_id: riderId,
+        requester_name: profile?.full_name || 'กิตติพงษ์ ว่องไว',
+        requester_phone: profile?.phone || '085-555-5555',
+        vehicle_plate: '1กข-9999 กทม.',
+        amount: num,
+        bank_name: 'พร้อมเพย์ (PromptPay)',
+        account_number: '085-555-5555',
+        account_holder_name: profile?.full_name || 'นายกิตติพงษ์ ว่องไว',
+      });
+
+      const newBal = await DemoStore.getRiderWalletBalance(riderId);
+      const updatedList = await WithdrawalService.getAllRequests({
+        requester_type: 'rider',
+        requester_id: riderId,
+      });
       setBalance(newBal);
+      setRiderWithdrawals(updatedList);
       setShowWithdrawModal(false);
       setWithdrawAmount('');
       Alert.alert(
-        'โอนเงินสำเร็จ!',
-        `ระบบได้โอนเงินจำนวน ฿${num.toLocaleString()} เข้าบัญชี ธนาคารกสิกรไทย (KBANK) xxx-x-xx555-0 ของคุณเรียบร้อยแล้ว`
+        'แจ้งถอนเงินสำเร็จ!',
+        `ระบบส่งคำขอถอนเงินจำนวน ฿${num.toLocaleString()} ไปยังแอดมินแล้ว (รหัสคำขอ: ${newReq.id})\n\nระบบจะแจ้งเตือนหน้าแอดมินเพื่อทำการโอนเงินตามยอดถอนเข้าบัญชีของคุณ (ไม่ใช้การโอนตามรอบ)`
       );
     } catch (err: any) {
       Alert.alert('ข้อผิดพลาด', err.message);
@@ -190,7 +214,7 @@ export default function RiderWalletScreen() {
             onPress={() => setShowWithdrawModal(true)}
             activeOpacity={0.85}
           >
-            <Text style={styles.withdrawBtnText}>🏦 ถอนเงินเข้าบัญชีธนาคาร</Text>
+            <Text style={styles.withdrawBtnText}>💸 แจ้งถอนเงินเข้าบัญชี (ตามยอดถอนจริง)</Text>
           </TouchableOpacity>
         </View>
 
@@ -321,6 +345,99 @@ export default function RiderWalletScreen() {
           )}
         </View>
 
+        {/* Withdrawal Requests Section (On-demand payout) */}
+        <View style={styles.historySection}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <Text style={{ fontSize: 18 }}>💸</Text>
+              <Text style={styles.sectionTitle}>รายการแจ้งถอนเงิน (โอนตามยอด)</Text>
+            </View>
+            <View style={styles.onDemandPill}>
+              <Text style={styles.onDemandPillText}>ไม่ใช้การโอนตามรอบ</Text>
+            </View>
+          </View>
+
+          {riderWithdrawals.length === 0 ? (
+            <View style={styles.emptyBox}>
+              <Text style={styles.emptyText}>ยังไม่มีรายการแจ้งถอนเงิน</Text>
+              <Text style={[styles.emptyText, { fontSize: 11, color: '#71717A', marginTop: 4 }]}>
+                เมื่อคุณกดแจ้งถอนเงิน รายการจะแสดงที่นี่และแจ้งเตือนแอดมินเพื่อทำการโอนทันที
+              </Text>
+            </View>
+          ) : (
+            riderWithdrawals.map((req) => (
+              <View key={req.id} style={styles.withdrawalCard}>
+                <View style={styles.withdrawalCardTop}>
+                  <View>
+                    <Text style={styles.withdrawalIdText}>รหัสคำขอ: {req.id}</Text>
+                    <Text style={styles.withdrawalDateText}>
+                      {new Date(req.created_at).toLocaleDateString('th-TH')}{' '}
+                      {new Date(req.created_at).toLocaleTimeString('th-TH', {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}{' '}
+                      น.
+                    </Text>
+                  </View>
+                  <View
+                    style={[
+                      styles.riderStatusBadge,
+                      req.status === 'pending'
+                        ? styles.riderStatusPending
+                        : req.status === 'completed'
+                        ? styles.riderStatusCompleted
+                        : styles.riderStatusRejected,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.riderStatusBadgeText,
+                        req.status === 'pending'
+                          ? styles.riderStatusTextPending
+                          : req.status === 'completed'
+                          ? styles.riderStatusTextCompleted
+                          : styles.riderStatusTextRejected,
+                      ]}
+                    >
+                      {req.status === 'pending'
+                        ? '⏳ รอแอดมินโอนเงิน'
+                        : req.status === 'completed'
+                        ? '✅ โอนเงินแล้ว'
+                        : '❌ ปฏิเสธคำขอ'}
+                    </Text>
+                  </View>
+                </View>
+
+                <View style={styles.withdrawalCardBody}>
+                  <Text style={styles.withdrawalAmtText}>฿{req.amount.toLocaleString()}</Text>
+                  <Text style={styles.withdrawalAccountText}>
+                    เข้า: {req.bank_name} ({req.account_number})
+                  </Text>
+                </View>
+
+                {req.status === 'completed' && (
+                  <View style={styles.completedRefBanner}>
+                    <Text style={styles.completedRefBannerText}>
+                      🧾 รหัสอ้างอิง: {req.transfer_ref || 'TRF-SUCCESS'}
+                    </Text>
+                    {req.admin_note && (
+                      <Text style={styles.completedRefNoteText}>{req.admin_note}</Text>
+                    )}
+                  </View>
+                )}
+
+                {req.status === 'rejected' && (
+                  <View style={styles.rejectedBanner}>
+                    <Text style={styles.rejectedBannerText}>
+                      ⚠️ เหตุผล: {req.reject_reason || 'ข้อมูลไม่ถูกต้อง คืนเงินเข้ากระเป๋าแล้ว'}
+                    </Text>
+                  </View>
+                )}
+              </View>
+            ))
+          )}
+        </View>
+
         {/* Logout Section */}
         <TouchableOpacity style={styles.logoutButton} onPress={signOut}>
           <Text style={styles.logoutText}>ออกจากระบบ</Text>
@@ -331,14 +448,14 @@ export default function RiderWalletScreen() {
       <Modal visible={showWithdrawModal} transparent animationType="fade">
         <View style={styles.modalOverlay}>
           <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>ถอนเงินเข้าบัญชีธนาคาร</Text>
+            <Text style={styles.modalTitle}>แจ้งถอนเงินเข้าบัญชี (ตามยอดถอนจริง)</Text>
             <Text style={styles.modalSub}>
-              เงินจะเข้าบัญชีทันที ไม่มีค่าธรรมเนียมการถอน
+              แจ้งถอนตามยอดที่ต้องการ ระบบจะแจ้งเตือนแอดมินทันทีเพื่อทำการโอนเงินตามยอดถอนเข้าบัญชีของคุณ (ไม่ใช้การโอนตามรอบ)
             </Text>
 
             <View style={styles.bankAccountCard}>
-              <Text style={styles.bankName}>ธนาคารกสิกรไทย (KBANK)</Text>
-              <Text style={styles.bankNo}>xxx-x-xx555-0 • กิตติพงษ์ ว่องไว</Text>
+              <Text style={styles.bankName}>พร้อมเพย์ (PromptPay)</Text>
+              <Text style={styles.bankNo}>085-555-5555 • นายกิตติพงษ์ ว่องไว</Text>
               <Text style={styles.bankLimit}>ยอดที่ถอนได้สูงสุด: ฿{balance.toLocaleString()}</Text>
             </View>
 
@@ -384,7 +501,7 @@ export default function RiderWalletScreen() {
                 {withdrawing ? (
                   <ActivityIndicator color="#000000" size="small" />
                 ) : (
-                  <Text style={styles.modalConfirmText}>ยืนยันถอนเงิน</Text>
+                  <Text style={styles.modalConfirmText}>ยืนยันส่งคำขอถอนเงิน</Text>
                 )}
               </TouchableOpacity>
             </View>
@@ -783,5 +900,124 @@ const styles = StyleSheet.create({
     color: '#EF4444',
     fontSize: 15,
     fontWeight: '800',
+  },
+  onDemandPill: {
+    backgroundColor: 'rgba(250, 204, 21, 0.12)',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: '#FACC15',
+  },
+  onDemandPillText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#FACC15',
+  },
+  withdrawalCard: {
+    backgroundColor: '#18181B',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#27272A',
+    padding: 14,
+    marginBottom: 10,
+  },
+  withdrawalCardTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+  },
+  withdrawalIdText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  withdrawalDateText: {
+    fontSize: 10,
+    color: '#71717A',
+    marginTop: 2,
+  },
+  riderStatusBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  riderStatusPending: {
+    backgroundColor: 'rgba(250, 204, 21, 0.15)',
+    borderWidth: 1,
+    borderColor: '#FACC15',
+  },
+  riderStatusCompleted: {
+    backgroundColor: 'rgba(74, 222, 128, 0.15)',
+    borderWidth: 1,
+    borderColor: '#4ADE80',
+  },
+  riderStatusRejected: {
+    backgroundColor: 'rgba(239, 68, 68, 0.15)',
+    borderWidth: 1,
+    borderColor: '#EF4444',
+  },
+  riderStatusBadgeText: {
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  riderStatusTextPending: {
+    color: '#FACC15',
+  },
+  riderStatusTextCompleted: {
+    color: '#4ADE80',
+  },
+  riderStatusTextRejected: {
+    color: '#EF4444',
+  },
+  withdrawalCardBody: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+    backgroundColor: '#121214',
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  withdrawalAmtText: {
+    fontSize: 18,
+    fontWeight: '900',
+    color: '#FACC15',
+  },
+  withdrawalAccountText: {
+    fontSize: 11,
+    color: '#A1A1AA',
+  },
+  completedRefBanner: {
+    marginTop: 8,
+    backgroundColor: 'rgba(74, 222, 128, 0.08)',
+    borderRadius: 6,
+    padding: 8,
+    borderWidth: 1,
+    borderColor: 'rgba(74, 222, 128, 0.25)',
+  },
+  completedRefBannerText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#4ADE80',
+  },
+  completedRefNoteText: {
+    fontSize: 10,
+    color: '#A1A1AA',
+    marginTop: 2,
+  },
+  rejectedBanner: {
+    marginTop: 8,
+    backgroundColor: 'rgba(239, 68, 68, 0.08)',
+    borderRadius: 6,
+    padding: 8,
+    borderWidth: 1,
+    borderColor: 'rgba(239, 68, 68, 0.25)',
+  },
+  rejectedBannerText: {
+    fontSize: 11,
+    color: '#EF4444',
+    fontWeight: '700',
   },
 });

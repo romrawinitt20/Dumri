@@ -9,10 +9,17 @@ import {
   Platform,
   RefreshControl,
   ActivityIndicator,
+  Modal,
+  TextInput,
+  Alert,
 } from 'react-native';
 import { useAuth } from '../../src/context/AuthContext';
 import { useRouter } from 'expo-router';
 import { DemoStore, type DemoOrder } from '../../src/services/demoStore';
+import {
+  WithdrawalService,
+  WithdrawalRequest,
+} from '../../src/services/withdrawalService';
 import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
 import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
 
@@ -27,6 +34,13 @@ export default function MerchantReportsScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [menuSortBy, setMenuSortBy] = useState<'quantity' | 'revenue'>('quantity');
 
+  // Merchant Wallet & On-Demand Withdrawal state
+  const [merchantBalance, setMerchantBalance] = useState<number>(3450);
+  const [merchantWithdrawals, setMerchantWithdrawals] = useState<WithdrawalRequest[]>([]);
+  const [showWithdrawModal, setShowWithdrawModal] = useState<boolean>(false);
+  const [withdrawAmount, setWithdrawAmount] = useState<string>('');
+  const [withdrawing, setWithdrawing] = useState<boolean>(false);
+
   useEffect(() => {
     loadReportsData();
   }, [profile]);
@@ -34,22 +48,77 @@ export default function MerchantReportsScreen() {
   const loadReportsData = async () => {
     try {
       setLoading(true);
-      const merchantId = profile?.id;
-      if (!merchantId) {
-        setOrders([]);
-        return;
-      }
+      const merchantId = profile?.id || 1;
       const allOrders = await DemoStore.getOrders();
       // Filter strictly for this merchant
       const merchantOrders = allOrders.filter(
         (o) => o.merchant_id === merchantId && o.status !== 'cancelled'
       );
       setOrders(merchantOrders);
+
+      // Load wallet balance and withdrawal requests
+      const [bal, wList] = await Promise.all([
+        WithdrawalService.getMerchantWalletBalance(merchantId),
+        WithdrawalService.getAllRequests({
+          requester_type: 'merchant',
+          requester_id: merchantId,
+        }),
+      ]);
+      setMerchantBalance(bal);
+      setMerchantWithdrawals(wList);
     } catch (err: any) {
       console.warn('Error loading merchant reports:', err.message);
     } finally {
       setLoading(false);
       setRefreshing(false);
+    }
+  };
+
+  const handleMerchantWithdraw = async () => {
+    const num = Number(withdrawAmount);
+    if (isNaN(num) || num <= 0) {
+      Alert.alert('จำนวนเงินไม่ถูกต้อง', 'กรุณาระบุจำนวนเงินที่ต้องการถอน');
+      return;
+    }
+    if (num > merchantBalance) {
+      Alert.alert('ยอดเงินไม่เพียงพอ', `ยอดเงินพร้อมถอนของร้านค้าคือ ฿${merchantBalance.toLocaleString()}`);
+      return;
+    }
+
+    try {
+      setWithdrawing(true);
+      const merchantId = profile?.id || 1;
+      const newReq = await WithdrawalService.createWithdrawalRequest({
+        requester_type: 'merchant',
+        requester_id: merchantId,
+        requester_name: profile?.full_name || 'คุณสมชาย ค้าขายดี',
+        shop_name: 'Khao Man Gai Midnight (ข้าวมันไก่โต้รุ่ง)',
+        requester_phone: profile?.phone || '089-876-5432',
+        amount: num,
+        bank_name: 'ธนาคารไทยพาณิชย์ (SCB)',
+        account_number: '405-2-99881-4',
+        account_holder_name: profile?.full_name || 'นายสมชาย ค้าขายดี',
+      });
+
+      const [newBal, updatedList] = await Promise.all([
+        WithdrawalService.getMerchantWalletBalance(merchantId),
+        WithdrawalService.getAllRequests({
+          requester_type: 'merchant',
+          requester_id: merchantId,
+        }),
+      ]);
+      setMerchantBalance(newBal);
+      setMerchantWithdrawals(updatedList);
+      setShowWithdrawModal(false);
+      setWithdrawAmount('');
+      Alert.alert(
+        'แจ้งถอนเงินสำเร็จ!',
+        `ระบบได้ส่งคำขอถอนเงินจำนวน ฿${num.toLocaleString()} ไปยังแอดมินแล้ว (รหัสคำขอ: ${newReq.id})\n\nระบบจะแจ้งเตือนหน้าแอดมินเพื่อทำการโอนเงินตามยอดถอนเข้าบัญชี SCB 405-2-99881-4 ของคุณ (ไม่ใช้การโอนตามรอบ)`
+      );
+    } catch (err: any) {
+      Alert.alert('ข้อผิดพลาด', err.message);
+    } finally {
+      setWithdrawing(false);
     }
   };
 
@@ -294,6 +363,94 @@ export default function MerchantReportsScreen() {
             <Text style={[styles.metricValue, { color: '#FACC15' }]}>{orderCount} รายการ</Text>
             <Text style={styles.metricSub}>เฉลี่ย ฿{avgOrderValue}/บิล</Text>
           </View>
+        </View>
+
+        {/* Merchant Wallet & On-Demand Withdrawal Card */}
+        <View style={styles.merchantWalletCard}>
+          <View style={styles.merchantWalletHeader}>
+            <View style={{ flex: 1, marginRight: 8 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <Text style={{ fontSize: 20 }}>💸</Text>
+                <Text style={styles.merchantWalletTitle}>กระเป๋าเงินร้านค้า & แจ้งถอนเงิน</Text>
+              </View>
+              <Text style={styles.merchantWalletSub}>
+                ระบบโอนเงินตามยอดที่แจ้งถอนเข้ามา ไม่ใช้การโอนตามรอบ แอดมินดำเนินการโอนตามยอดทันที
+              </Text>
+            </View>
+            <View style={styles.onDemandTag}>
+              <Text style={styles.onDemandTagText}>โอนตามยอดถอน</Text>
+            </View>
+          </View>
+
+          <View style={styles.merchantBalanceRow}>
+            <View>
+              <Text style={styles.merchantBalanceLabel}>ยอดเงินพร้อมถอนสะสม (Available Balance)</Text>
+              <Text style={styles.merchantBalanceValue}>
+                ฿{merchantBalance.toLocaleString('th-TH', { minimumFractionDigits: 2 })}
+              </Text>
+            </View>
+
+            <TouchableOpacity
+              style={styles.merchantWithdrawBtn}
+              onPress={() => setShowWithdrawModal(true)}
+              activeOpacity={0.85}
+            >
+              <Text style={styles.merchantWithdrawBtnText}>💸 แจ้งถอนเงินเข้าบัญชี</Text>
+            </TouchableOpacity>
+          </View>
+
+          {/* Recent Merchant Withdrawals */}
+          {merchantWithdrawals.length > 0 && (
+            <View style={styles.merchantWithdrawalsList}>
+              <Text style={styles.merchantWithdrawalsListTitle}>
+                ประวัติการแจ้งถอน ({merchantWithdrawals.length} รายการล่าสุด):
+              </Text>
+              {merchantWithdrawals.slice(0, 3).map((w) => (
+                <View key={w.id} style={styles.merchantWithdrawItem}>
+                  <View style={{ flex: 1 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <Text style={styles.merchantWithdrawItemAmt}>฿{w.amount.toLocaleString()}</Text>
+                      <View
+                        style={[
+                          styles.merchantWithdrawBadge,
+                          w.status === 'pending'
+                            ? styles.merchantWithdrawPending
+                            : w.status === 'completed'
+                            ? styles.merchantWithdrawCompleted
+                            : styles.merchantWithdrawRejected,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.merchantWithdrawBadgeText,
+                            w.status === 'pending'
+                              ? styles.merchantWithdrawPendingText
+                              : w.status === 'completed'
+                              ? styles.merchantWithdrawCompletedText
+                              : styles.merchantWithdrawRejectedText,
+                          ]}
+                        >
+                          {w.status === 'pending'
+                            ? '⏳ รอแอดมินโอน'
+                            : w.status === 'completed'
+                            ? '✅ โอนแล้ว'
+                            : '❌ ปฏิเสธ'}
+                        </Text>
+                      </View>
+                    </View>
+                    <Text style={styles.merchantWithdrawItemSub}>
+                      {w.bank_name} ({w.account_number}) • {new Date(w.created_at).toLocaleDateString('th-TH')} {new Date(w.created_at).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })} น.
+                    </Text>
+                    {w.transfer_ref && (
+                      <Text style={styles.merchantWithdrawRefText}>
+                        รหัสอ้างอิง: {w.transfer_ref} {w.admin_note ? `(${w.admin_note})` : ''}
+                      </Text>
+                    )}
+                  </View>
+                </View>
+              ))}
+            </View>
+          )}
         </View>
 
         {/* Menu Items Sales & Bestsellers Section */}
@@ -571,6 +728,78 @@ export default function MerchantReportsScreen() {
           <Text style={styles.logoutText}>ออกจากระบบ</Text>
         </TouchableOpacity>
       </ScrollView>
+
+      {/* Merchant Withdrawal Modal (On-demand payout) */}
+      <Modal
+        visible={showWithdrawModal}
+        transparent={true}
+        animationType="fade"
+        onRequestClose={() => setShowWithdrawModal(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>แจ้งถอนเงินเข้าบัญชีร้านค้า</Text>
+            <Text style={styles.modalSub}>
+              ระบุยอดเงินที่ต้องการถอน ระบบจะแจ้งเตือนไปยังหน้าแอดมินทันทีเพื่อโอนเงินเข้าบัญชีตามยอดถอนจริง (ไม่ใช้การโอนตามรอบ)
+            </Text>
+
+            <View style={styles.bankAccountCard}>
+              <Text style={styles.bankName}>ธนาคารไทยพาณิชย์ (SCB)</Text>
+              <Text style={styles.bankNo}>405-2-99881-4 • นายสมชาย ค้าขายดี</Text>
+              <Text style={styles.bankLimit}>
+                ยอดที่ถอนได้สูงสุด: ฿{merchantBalance.toLocaleString('th-TH', { minimumFractionDigits: 2 })}
+              </Text>
+            </View>
+
+            <Text style={styles.inputLabel}>ระบุจำนวนเงินที่ต้องการถอน (บาท)</Text>
+            <TextInput
+              style={styles.modalInput}
+              placeholder="เช่น 1000"
+              placeholderTextColor="#71717A"
+              keyboardType="number-pad"
+              value={withdrawAmount}
+              onChangeText={setWithdrawAmount}
+              autoFocus
+            />
+
+            <View style={styles.quickAmountRow}>
+              {[500, 1000, 2000, Math.floor(merchantBalance)].map((amt, idx) => (
+                <TouchableOpacity
+                  key={idx}
+                  style={styles.quickAmtBtn}
+                  onPress={() => setWithdrawAmount(String(amt))}
+                >
+                  <Text style={styles.quickAmtText}>
+                    {amt === Math.floor(merchantBalance) ? 'ทั้งหมด' : `฿${amt}`}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            <View style={styles.modalBtnRow}>
+              <TouchableOpacity
+                style={styles.modalCancelBtn}
+                onPress={() => setShowWithdrawModal(false)}
+                disabled={withdrawing}
+              >
+                <Text style={styles.modalCancelText}>ยกเลิก</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.modalConfirmBtn}
+                onPress={handleMerchantWithdraw}
+                disabled={withdrawing}
+              >
+                {withdrawing ? (
+                  <ActivityIndicator color="#000000" size="small" />
+                ) : (
+                  <Text style={styles.modalConfirmText}>ยืนยันส่งคำขอถอนเงิน</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -1117,5 +1346,265 @@ const styles = StyleSheet.create({
     color: '#EF4444',
     fontSize: 15,
     fontWeight: '800',
+  },
+
+  // Merchant Wallet & On-Demand Withdrawal Styles
+  merchantWalletCard: {
+    backgroundColor: '#121214',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#27272A',
+    padding: 16,
+    marginBottom: 16,
+  },
+  merchantWalletHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    marginBottom: 14,
+  },
+  merchantWalletTitle: {
+    fontSize: 16,
+    fontWeight: '900',
+    color: '#FFFFFF',
+  },
+  merchantWalletSub: {
+    fontSize: 11,
+    color: '#A1A1AA',
+    marginTop: 2,
+  },
+  onDemandTag: {
+    backgroundColor: 'rgba(250, 204, 21, 0.12)',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: '#FACC15',
+  },
+  onDemandTagText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#FACC15',
+  },
+  merchantBalanceRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    backgroundColor: '#18181B',
+    borderRadius: 12,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: '#27272A',
+  },
+  merchantBalanceLabel: {
+    fontSize: 11,
+    color: '#A1A1AA',
+    marginBottom: 4,
+  },
+  merchantBalanceValue: {
+    fontSize: 22,
+    fontWeight: '900',
+    color: '#4ADE80',
+  },
+  merchantWithdrawBtn: {
+    backgroundColor: '#FACC15',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 8,
+    alignItems: 'center',
+  },
+  merchantWithdrawBtnText: {
+    fontSize: 12,
+    fontWeight: '900',
+    color: '#000000',
+  },
+  merchantWithdrawalsList: {
+    marginTop: 14,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: '#27272A',
+  },
+  merchantWithdrawalsListTitle: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#A1A1AA',
+    marginBottom: 8,
+  },
+  merchantWithdrawItem: {
+    backgroundColor: '#18181B',
+    borderRadius: 8,
+    padding: 10,
+    marginBottom: 6,
+    borderWidth: 1,
+    borderColor: '#27272A',
+  },
+  merchantWithdrawItemAmt: {
+    fontSize: 14,
+    fontWeight: '900',
+    color: '#FACC15',
+  },
+  merchantWithdrawBadge: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+  },
+  merchantWithdrawPending: {
+    backgroundColor: 'rgba(250, 204, 21, 0.15)',
+    borderWidth: 1,
+    borderColor: '#FACC15',
+  },
+  merchantWithdrawCompleted: {
+    backgroundColor: 'rgba(74, 222, 128, 0.15)',
+    borderWidth: 1,
+    borderColor: '#4ADE80',
+  },
+  merchantWithdrawRejected: {
+    backgroundColor: 'rgba(239, 68, 68, 0.15)',
+    borderWidth: 1,
+    borderColor: '#EF4444',
+  },
+  merchantWithdrawBadgeText: {
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  merchantWithdrawPendingText: {
+    color: '#FACC15',
+  },
+  merchantWithdrawCompletedText: {
+    color: '#4ADE80',
+  },
+  merchantWithdrawRejectedText: {
+    color: '#EF4444',
+  },
+  merchantWithdrawItemSub: {
+    fontSize: 10,
+    color: '#71717A',
+    marginTop: 2,
+  },
+  merchantWithdrawRefText: {
+    fontSize: 10,
+    color: '#4ADE80',
+    marginTop: 2,
+  },
+
+  // Modal Styles
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.85)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20,
+  },
+  modalCard: {
+    backgroundColor: '#18181B',
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: '#27272A',
+    padding: 20,
+    width: '100%',
+    maxWidth: 440,
+  },
+  modalTitle: {
+    fontSize: 18,
+    fontWeight: '900',
+    color: '#FFFFFF',
+    marginBottom: 4,
+  },
+  modalSub: {
+    fontSize: 12,
+    color: '#A1A1AA',
+    marginBottom: 16,
+    lineHeight: 18,
+  },
+  bankAccountCard: {
+    backgroundColor: '#121214',
+    borderRadius: 12,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: '#27272A',
+    marginBottom: 16,
+  },
+  bankName: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#FFFFFF',
+    marginBottom: 4,
+  },
+  bankNo: {
+    fontSize: 13,
+    color: '#A1A1AA',
+    marginBottom: 4,
+  },
+  bankLimit: {
+    fontSize: 11,
+    color: '#4ADE80',
+    fontWeight: '700',
+  },
+  inputLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#E4E4E7',
+    marginBottom: 8,
+  },
+  modalInput: {
+    backgroundColor: '#121214',
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#3F3F46',
+    color: '#FFFFFF',
+    fontSize: 18,
+    fontWeight: '800',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    marginBottom: 12,
+  },
+  quickAmountRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 18,
+  },
+  quickAmtBtn: {
+    flex: 1,
+    backgroundColor: '#27272A',
+    borderRadius: 8,
+    paddingVertical: 8,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#3F3F46',
+  },
+  quickAmtText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#FACC15',
+  },
+  modalBtnRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  modalCancelBtn: {
+    flex: 1,
+    height: 44,
+    borderRadius: 10,
+    backgroundColor: '#27272A',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalCancelText: {
+    color: '#A1A1AA',
+    fontWeight: '700',
+    fontSize: 14,
+  },
+  modalConfirmBtn: {
+    flex: 1.4,
+    height: 44,
+    borderRadius: 10,
+    backgroundColor: '#FACC15',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalConfirmText: {
+    color: '#000000',
+    fontWeight: '900',
+    fontSize: 14,
   },
 });
