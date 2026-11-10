@@ -49,9 +49,92 @@ export type DemoAddress = {
   is_default: boolean;
 };
 
+export type DemoReview = {
+  id: number;
+  order_id: number;
+  customer_id: number;
+  customer_name: string;
+  merchant_id: number;
+  rating: number; // 1-5
+  comment: string;
+  tags: string[];
+  reply?: {
+    text: string;
+    replied_at: string;
+  };
+  created_at: string;
+};
+
 const STORAGE_KEY_ORDERS = 'dumri_demo_orders_v3';
 const STORAGE_KEY_ADDRESSES = 'dumri_demo_addresses_v3';
 const STORAGE_KEY_WALLET = 'dumri_demo_wallet_v3';
+const STORAGE_KEY_REVIEWS = 'dumri_demo_reviews_v3';
+
+const INITIAL_REVIEWS: DemoReview[] = [
+  {
+    id: 1,
+    order_id: 1001,
+    customer_id: 7,
+    customer_name: 'สมชาย รักดี',
+    merchant_id: 2,
+    rating: 5,
+    comment: 'ไก่นุ่ม ข้าวมันหอมมาก น้ำจิ้มเต้าเจี้ยวเด็ดสุดๆ สั่งประจำตอนดึกๆ ประทับใจมากครับ ให้เยอะคุ้มราคา 50 บาท',
+    tags: ['อร่อยมาก', 'คุ้มค่าคุ้มราคา', 'อาหารตรงปก'],
+    reply: {
+      text: 'ขอบคุณมากครับคุณสมชาย ยินดีให้บริการเสมอนะครับ ดึกแค่ไหนก็แวะมาได้ครับ 🙏✨',
+      replied_at: new Date(Date.now() - 3600 * 1000).toISOString(),
+    },
+    created_at: new Date(Date.now() - 7200 * 1000).toISOString(),
+  },
+  {
+    id: 2,
+    order_id: 1002,
+    customer_id: 8,
+    customer_name: 'มาลี สดใส',
+    merchant_id: 2,
+    rating: 5,
+    comment: 'ต้มยำแซ่บถึงใจ ซดคล่องคอมาก แพ็กเกจห่อมาดีไม่มีหกเลย ไรเดอร์ส่งไวมาก แนะนำเลยค่ะ!',
+    tags: ['แพ็กเกจดีไม่หก', 'อร่อยมาก', 'ส่งไวอาหารร้อน'],
+    created_at: new Date(Date.now() - 18000 * 1000).toISOString(),
+  },
+  {
+    id: 3,
+    order_id: 1003,
+    customer_id: 7,
+    customer_name: 'สมชาย รักดี',
+    merchant_id: 2,
+    rating: 4,
+    comment: 'ข้าวมันไก่ทอดกรอบดีมาก เนื้อแน่น แต่น้ำจิ้มหวานไปนิดนึง โดยรวมชอบมากครับ ปริมาณเยอะจุกๆ',
+    tags: ['ปริมาณเยอะ', 'คุ้มค่าคุ้มราคา'],
+    reply: {
+      text: 'ขอบคุณสำหรับคำติชมเรื่องรสชาติน้ำจิ้มนะครับ ทางร้านจะปรับให้กลมกล่อมยิ่งขึ้นครับผม 🙏',
+      replied_at: new Date(Date.now() - 40000 * 1000).toISOString(),
+    },
+    created_at: new Date(Date.now() - 86400 * 1000).toISOString(),
+  },
+  {
+    id: 4,
+    order_id: 1004,
+    customer_id: 8,
+    customer_name: 'มาลี สดใส',
+    merchant_id: 2,
+    rating: 5,
+    comment: 'ให้เยอะมาก คุ้มราคา อิ่มจุกๆ เลย ไก่ชิ้นหนาไม่มีตบแบน ขอบคุณร้านค้ามากค่ะ ขอให้ขายดีๆ',
+    tags: ['คุ้มค่าคุ้มราคา', 'ปริมาณเยอะ', 'ไก่ชิ้นหนานุ่ม'],
+    created_at: new Date(Date.now() - 172800 * 1000).toISOString(),
+  },
+  {
+    id: 5,
+    order_id: 1005,
+    customer_id: 44,
+    customer_name: 'Romrawin ITT',
+    merchant_id: 2,
+    rating: 5,
+    comment: 'รสชาติติดใจ สั่งเบิ้ล 2 กล่องตลอด น้ำซุปมะนาวดองกลมกล่อมมาก ส่งไวถึงคอนโดอาหารยังร้อนฉ่า',
+    tags: ['อร่อยมาก', 'ส่งไวอาหารร้อน'],
+    created_at: new Date(Date.now() - 259200 * 1000).toISOString(),
+  },
+];
 
 const INITIAL_ADDRESSES: DemoAddress[] = [
   {
@@ -337,5 +420,53 @@ export class DemoStore {
     const updated = Math.max(0, current - amount);
     await AsyncStorage.setItem(STORAGE_KEY_WALLET, String(updated));
     return updated;
+  }
+
+  static async getReviews(merchantId?: number): Promise<DemoReview[]> {
+    try {
+      const raw = await AsyncStorage.getItem(STORAGE_KEY_REVIEWS);
+      let list: DemoReview[] = raw ? JSON.parse(raw) : INITIAL_REVIEWS;
+      if (!raw) {
+        await AsyncStorage.setItem(STORAGE_KEY_REVIEWS, JSON.stringify(INITIAL_REVIEWS));
+      }
+      if (merchantId) {
+        list = list.filter((r) => r.merchant_id === merchantId);
+      }
+      return list;
+    } catch {
+      return merchantId ? INITIAL_REVIEWS.filter((r) => r.merchant_id === merchantId) : INITIAL_REVIEWS;
+    }
+  }
+
+  static async addReviewReply(
+    reviewId: number,
+    replyText: string
+  ): Promise<DemoReview | null> {
+    const list = await this.getReviews();
+    const idx = list.findIndex((r) => r.id === reviewId);
+    if (idx === -1) return null;
+    list[idx] = {
+      ...list[idx],
+      reply: {
+        text: replyText,
+        replied_at: new Date().toISOString(),
+      },
+    };
+    await AsyncStorage.setItem(STORAGE_KEY_REVIEWS, JSON.stringify(list));
+    return list[idx];
+  }
+
+  static async submitReview(
+    review: Omit<DemoReview, 'id' | 'created_at'>
+  ): Promise<DemoReview> {
+    const list = await this.getReviews();
+    const newReview: DemoReview = {
+      ...review,
+      id: Date.now() % 100000,
+      created_at: new Date().toISOString(),
+    };
+    const updated = [newReview, ...list];
+    await AsyncStorage.setItem(STORAGE_KEY_REVIEWS, JSON.stringify(updated));
+    return newReview;
   }
 }

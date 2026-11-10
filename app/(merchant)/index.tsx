@@ -196,6 +196,22 @@ export default function MerchantHomeScreen() {
           </View>
         </View>
 
+        {/* Rating & Review Banner */}
+        <TouchableOpacity
+          style={styles.ratingBanner}
+          onPress={() => router.push('/(merchant)/reviews')}
+          activeOpacity={0.8}
+        >
+          <View style={styles.ratingBannerLeft}>
+            <Text style={styles.ratingScore}>⭐ 4.9</Text>
+            <View style={{ marginLeft: 10 }}>
+              <Text style={styles.ratingTitle}>คะแนนร้านค้า (128 รีวิว)</Text>
+              <Text style={styles.ratingSub}>ลูกค้าพึงพอใจ 98% • แตะเพื่ออ่านรีวิว & ตอบกลับ</Text>
+            </View>
+          </View>
+          <Text style={styles.ratingArrow}>ดูรีวิว →</Text>
+        </TouchableOpacity>
+
         {/* Quick Nav Action Cards */}
         <Text style={styles.sectionHeader}>เมนูลัดการจัดการ</Text>
 
@@ -245,6 +261,23 @@ export default function MerchantHomeScreen() {
             <View>
               <Text style={styles.navActionTitle}>จัดการเมนูอาหาร & วัตถุดิบ</Text>
               <Text style={styles.navActionSub}>เปิด/ปิดเมนูที่หมด, แก้ไขราคา, เพิ่มเมนูใหม่</Text>
+            </View>
+          </View>
+          <Text style={styles.navActionArrow}>→</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.navActionCard}
+          onPress={() => router.push('/(merchant)/reviews')}
+          activeOpacity={0.8}
+        >
+          <View style={styles.navActionLeft}>
+            <View style={[styles.navActionIconBox, { backgroundColor: '#831843' }]}>
+              <Text style={{ fontSize: 24 }}>⭐</Text>
+            </View>
+            <View>
+              <Text style={styles.navActionTitle}>รีวิว & คะแนนร้านค้า (Rating)</Text>
+              <Text style={styles.navActionSub}>คะแนน 4.9 ดาว (128 รีวิว), อ่านคำชม & ตอบกลับ</Text>
             </View>
           </View>
           <Text style={styles.navActionArrow}>→</Text>
@@ -466,5 +499,42 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     color: '#FACC15',
     marginLeft: 8,
+  },
+  ratingBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#18181B',
+    borderWidth: 1,
+    borderColor: '#27272A',
+    borderRadius: 14,
+    padding: 14,
+    marginBottom: 20,
+  },
+  ratingBannerLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+  },
+  ratingScore: {
+    fontSize: 20,
+    fontWeight: '900',
+    color: '#FACC15',
+  },
+  ratingTitle: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#FFFFFF',
+    marginBottom: 2,
+  },
+  ratingSub: {
+    fontSize: 11,
+    color: '#A1A1AA',
+  },
+  ratingArrow: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#FACC15',
+    marginLeft: 6,
   },
 });

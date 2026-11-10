@@ -51,6 +51,13 @@ export default function MerchantTabsLayout() {
           tabBarIcon: ({ color }) => <Text style={{ fontSize: 18, color }}>📊</Text>,
         }}
       />
+      <Tabs.Screen
+        name="reviews"
+        options={{
+          title: 'รีวิวร้านค้า',
+          tabBarIcon: ({ color }) => <Text style={{ fontSize: 18, color }}>⭐</Text>,
+        }}
+      />
     </Tabs>
   );
 }
