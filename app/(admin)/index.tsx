@@ -27,6 +27,11 @@ import {
   MerchantBreakdownService,
   ShopBreakdown,
 } from '../../src/services/merchantBreakdownService';
+import {
+  MonthlyAnalyticsService,
+  MonthData,
+  AnnualAnalyticsSummary,
+} from '../../src/services/monthlyAnalyticsService';
 
 export default function AdminDashboardScreen() {
   const router = useRouter();
@@ -85,6 +90,16 @@ export default function AdminDashboardScreen() {
   const [breakdownFilter, setBreakdownFilter] = useState<'all' | 'gmv' | 'gp' | 'orders'>('all');
   const [breakdownSearch, setBreakdownSearch] = useState('');
   const [expandedShopIds, setExpandedShopIds] = useState<Record<number, boolean>>({ 1: true });
+
+  // Monthly & 1-Year Historical Analytics state
+  const [showMonthlyModal, setShowMonthlyModal] = useState(false);
+  const [annualSummary, setAnnualSummary] = useState<AnnualAnalyticsSummary | null>(null);
+  const [selectedMonthId, setSelectedMonthId] = useState<string>('2026-11');
+
+  const selectedMonthData = useMemo<MonthData | null>(() => {
+    if (!annualSummary || !annualSummary.months) return null;
+    return annualSummary.months.find((m) => m.month_id === selectedMonthId) || annualSummary.months[0] || null;
+  }, [annualSummary, selectedMonthId]);
 
   const filteredBreakdown = useMemo(() => {
     let list = [...breakdownData];
@@ -191,6 +206,14 @@ export default function AdminDashboardScreen() {
         setBreakdownData(bd);
       } catch (e) {
         console.warn('Breakdown data fallback:', e);
+      }
+
+      // 5. Load Monthly & 1-Year Historical Analytics
+      try {
+        const annualData = await MonthlyAnalyticsService.getAnnualData();
+        setAnnualSummary(annualData);
+      } catch (e) {
+        console.warn('Annual analytics fallback:', e);
       }
     } catch (err: any) {
       console.warn('Admin dashboard error:', err.message);
@@ -770,23 +793,40 @@ export default function AdminDashboardScreen() {
           </TouchableOpacity>
 
           {/* Monthly Performance Hero */}
-          <View style={styles.monthlyCard}>
-            <Text style={styles.monthlyTitle}>📈 ยอดรวมสะสมเดือนนี้ (MTD)</Text>
+          <TouchableOpacity
+            style={styles.monthlyCardClickable}
+            onPress={() => setShowMonthlyModal(true)}
+            activeOpacity={0.85}
+          >
+            <View style={styles.monthlyHeaderRow}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <Text style={styles.monthlyTitle}>📈 ยอดรวมสะสมเดือนนี้ (MTD)</Text>
+                <View style={styles.monthlyLiveTag}>
+                  <Text style={styles.monthlyLiveTagText}>พ.ย. 69</Text>
+                </View>
+              </View>
+              <View style={styles.monthlyClickBadge}>
+                <Text style={styles.monthlyClickBadgeText}>แตะดูสรุปยอด & ย้อนหลัง 1 ปี ↗</Text>
+              </View>
+            </View>
+
             <View style={styles.monthlyGrid}>
               <View>
                 <Text style={styles.monthlySub}>ยอดขายหมุนเวียนรวม</Text>
                 <Text style={styles.monthlyAmount}>
                   ฿{Number(stats.month_gmv).toLocaleString()}
                 </Text>
+                <Text style={styles.monthlySubNote}>คำสั่งซื้อ 412 รายการ</Text>
               </View>
               <View style={{ alignItems: 'flex-end' }}>
                 <Text style={styles.monthlySub}>รายได้ค่าคอมมิชชั่น GP</Text>
                 <Text style={[styles.monthlyAmount, { color: '#4ADE80' }]}>
                   ฿{Number(stats.month_revenue).toLocaleString()}
                 </Text>
+                <Text style={[styles.monthlySubNote, { color: '#4ADE80' }]}>ส่วนแบ่งแพลตฟอร์ม 7%</Text>
               </View>
             </View>
-          </View>
+          </TouchableOpacity>
 
           {/* Logout Button */}
           <TouchableOpacity style={styles.logoutButton} onPress={signOut}>
@@ -1772,6 +1812,300 @@ export default function AdminDashboardScreen() {
                 activeOpacity={0.8}
               >
                 <Text style={styles.breakdownCloseBtnText}>ปิดหน้าต่าง</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* 5. Monthly & 1-Year Historical Analytics Modal */}
+      <Modal
+        visible={showMonthlyModal}
+        animationType="slide"
+        transparent={true}
+        onRequestClose={() => setShowMonthlyModal(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.monthlyModalContent}>
+            {/* Modal Header */}
+            <View style={styles.monthlyModalHeader}>
+              <View style={{ flex: 1, marginRight: 10 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <Text style={{ fontSize: 22 }}>📈</Text>
+                  <Text style={styles.monthlyModalTitle}>สรุปยอดรายเดือน & ย้อนหลัง 1 ปี</Text>
+                  <View style={styles.annualBadge}>
+                    <Text style={styles.annualBadgeText}>12 เดือนสะสม</Text>
+                  </View>
+                </View>
+                <Text style={styles.monthlyModalSub}>
+                  วิเคราะห์ยอดขายรวม (GMV) ค่าคอมมิชชั่น GP 7% และคำสั่งซื้อย้อนหลัง 12 เดือนเต็ม
+                </Text>
+              </View>
+              <TouchableOpacity
+                style={styles.modalCloseBtn}
+                onPress={() => setShowMonthlyModal(false)}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.modalCloseText}>✕</Text>
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView style={styles.monthlyModalScroll} showsVerticalScrollIndicator={false}>
+              {/* 1-Year Annual Snapshot Hero Card */}
+              {annualSummary && (
+                <View style={styles.annualHeroCard}>
+                  <View style={styles.annualHeroHeader}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <Text style={{ fontSize: 16 }}>🏆</Text>
+                      <Text style={styles.annualHeroTitle}>ภาพรวมรอบปีสะสม (1 Year Overview)</Text>
+                    </View>
+                    <View style={styles.annualGrowthPill}>
+                      <Text style={styles.annualGrowthText}>+{annualSummary.annual_growth_percent}% YoY 🚀</Text>
+                    </View>
+                  </View>
+
+                  <View style={styles.annualStatsRow}>
+                    <View style={styles.annualStatBox}>
+                      <Text style={styles.annualStatLabel}>ยอดขายรวมทั้งปี</Text>
+                      <Text style={styles.annualStatVal}>฿{annualSummary.annual_gmv.toLocaleString()}</Text>
+                      <Text style={styles.annualStatHint}>เฉลี่ย ฿{annualSummary.avg_monthly_gmv.toLocaleString()}/เดือน</Text>
+                    </View>
+                    <View style={styles.annualStatDivider} />
+                    <View style={styles.annualStatBox}>
+                      <Text style={styles.annualStatLabel}>รายได้ GP แพลตฟอร์ม (7%)</Text>
+                      <Text style={[styles.annualStatVal, { color: '#4ADE80' }]}>
+                        ฿{annualSummary.annual_gp.toLocaleString()}
+                      </Text>
+                      <Text style={styles.annualStatHint}>คอมมิชชั่นสะสม</Text>
+                    </View>
+                    <View style={styles.annualStatDivider} />
+                    <View style={styles.annualStatBox}>
+                      <Text style={styles.annualStatLabel}>ออเดอร์สำเร็จทั้งปี</Text>
+                      <Text style={[styles.annualStatVal, { color: '#38BDF8' }]}>
+                        {annualSummary.annual_orders.toLocaleString()}
+                      </Text>
+                      <Text style={styles.annualStatHint}>รายการอาหาร</Text>
+                    </View>
+                  </View>
+
+                  {/* 12-Month Bar Chart */}
+                  <View style={styles.chartContainer}>
+                    <View style={styles.chartHeaderRow}>
+                      <Text style={styles.chartTitle}>📊 กราฟแท่งเปรียบเทียบยอดขาย 12 เดือน (แตะแท่งเพื่อเลือกเดือน)</Text>
+                      <Text style={styles.chartPeakHint}>เดือนยอดสูงสุด: {annualSummary.best_month_name}</Text>
+                    </View>
+
+                    <View style={styles.chartBarsRow}>
+                      {annualSummary.months.map((m) => {
+                        const isSelected = m.month_id === selectedMonthId;
+                        const maxGmv = annualSummary.best_month_gmv || 142500;
+                        const heightPct = Math.max(18, Math.round((m.total_gmv / maxGmv) * 100));
+                        return (
+                          <TouchableOpacity
+                            key={`bar-${m.month_id}`}
+                            style={styles.chartBarCol}
+                            onPress={() => setSelectedMonthId(m.month_id)}
+                            activeOpacity={0.7}
+                          >
+                            <Text style={[styles.barValText, isSelected && styles.barValTextActive]}>
+                              {(m.total_gmv / 1000).toFixed(0)}k
+                            </Text>
+                            <View style={styles.barTrack}>
+                              <View
+                                style={[
+                                  styles.barFill,
+                                  { height: `${heightPct}%` },
+                                  isSelected ? styles.barFillActive : styles.barFillInactive,
+                                ]}
+                              />
+                            </View>
+                            <Text style={[styles.barMonthLabel, isSelected && styles.barMonthLabelActive]}>
+                              {m.month_short_th.split(' ')[0]}
+                            </Text>
+                            <Text style={styles.barYearLabel}>
+                              {m.month_short_th.split(' ')[1] || ''}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+                  </View>
+                </View>
+              )}
+
+              {/* Month Selector Pills (Horizontal Scroll) */}
+              <View style={styles.monthPillsSection}>
+                <Text style={styles.monthPillsTitle}>🗓️ เลือกเดือนที่ต้องการดูรายละเอียด (ย้อนหลัง 12 เดือน):</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.monthPillsScroll}>
+                  {annualSummary?.months.map((m) => {
+                    const isSelected = m.month_id === selectedMonthId;
+                    return (
+                      <TouchableOpacity
+                        key={`pill-${m.month_id}`}
+                        style={[styles.monthPill, isSelected && styles.monthPillActive]}
+                        onPress={() => setSelectedMonthId(m.month_id)}
+                        activeOpacity={0.8}
+                      >
+                        <Text style={[styles.monthPillText, isSelected && styles.monthPillTextActive]}>
+                          {m.month_short_th} {m.is_current ? '(เดือนนี้)' : ''}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+              </View>
+
+              {/* Selected Month Deep-Dive Details */}
+              {selectedMonthData && (
+                <View style={styles.monthDetailsCard}>
+                  {/* Selected Month Title & Badge */}
+                  <View style={styles.monthDetailsHeader}>
+                    <View>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                        <Text style={styles.monthDetailsTitle}>{selectedMonthData.month_name_th}</Text>
+                        {selectedMonthData.is_current && (
+                          <View style={styles.currentMonthBadge}>
+                            <Text style={styles.currentMonthBadgeText}>เดือนปัจจุบัน (MTD)</Text>
+                          </View>
+                        )}
+                      </View>
+                      <Text style={styles.monthDetailsSub}>
+                        สรุปยอดจำหน่าย ค่าคอมมิชชั่น GP 7% และสถิติตลอดทั้งเดือน
+                      </Text>
+                    </View>
+                    {selectedMonthData.growth_mom_percent > 0 && (
+                      <View style={styles.momBadge}>
+                        <Text style={styles.momBadgeText}>
+                          +{selectedMonthData.growth_mom_percent}% MoM
+                        </Text>
+                      </View>
+                    )}
+                  </View>
+
+                  {/* 4 Selected Month KPI Cards */}
+                  <View style={styles.monthKpiGrid}>
+                    <View style={styles.monthKpiBox}>
+                      <Text style={styles.monthKpiIcon}>💰</Text>
+                      <Text style={styles.monthKpiLabel}>ยอดขายรวม (GMV)</Text>
+                      <Text style={styles.monthKpiVal}>฿{selectedMonthData.total_gmv.toLocaleString()}</Text>
+                      <Text style={styles.monthKpiSub}>ยอดเงินหมุนเวียน</Text>
+                    </View>
+
+                    <View style={styles.monthKpiBox}>
+                      <Text style={styles.monthKpiIcon}>🏷️</Text>
+                      <Text style={styles.monthKpiLabel}>รายได้แพลตฟอร์ม (GP 7%)</Text>
+                      <Text style={[styles.monthKpiVal, { color: '#4ADE80' }]}>
+                        ฿{selectedMonthData.total_gp.toLocaleString()}
+                      </Text>
+                      <Text style={styles.monthKpiSub}>ค่าคอมมิชชั่นสุทธิ</Text>
+                    </View>
+
+                    <View style={styles.monthKpiBox}>
+                      <Text style={styles.monthKpiIcon}>📦</Text>
+                      <Text style={styles.monthKpiLabel}>จำนวนคำสั่งซื้อ</Text>
+                      <Text style={styles.monthKpiVal}>{selectedMonthData.total_orders} ออเดอร์</Text>
+                      <Text style={styles.monthKpiSub}>เฉลี่ย ฿{selectedMonthData.avg_order_value.toFixed(1)}/บิล</Text>
+                    </View>
+
+                    <View style={styles.monthKpiBox}>
+                      <Text style={styles.monthKpiIcon}>🤝</Text>
+                      <Text style={styles.monthKpiLabel}>ยอดจ่ายร้านค้าพาร์ทเนอร์</Text>
+                      <Text style={[styles.monthKpiVal, { color: '#FACC15' }]}>
+                        ฿{selectedMonthData.merchant_payout.toLocaleString()}
+                      </Text>
+                      <Text style={styles.monthKpiSub}>{selectedMonthData.active_shops} ร้านค้า • {selectedMonthData.active_riders} ไรเดอร์</Text>
+                    </View>
+                  </View>
+
+                  {/* 4-Week Breakdown */}
+                  {selectedMonthData.weekly_stats && selectedMonthData.weekly_stats.length > 0 && (
+                    <View style={styles.weeklySection}>
+                      <Text style={styles.subSectionTitle}>📅 ความคืบหน้ารายสัปดาห์ (Weekly Breakdown)</Text>
+                      <View style={styles.weeklyGrid}>
+                        {selectedMonthData.weekly_stats.map((w, idx) => (
+                          <View key={`week-${idx}`} style={styles.weekCard}>
+                            <View style={styles.weekHeader}>
+                              <Text style={styles.weekName}>{w.week_name}</Text>
+                              <Text style={styles.weekDates}>{w.date_range}</Text>
+                            </View>
+                            <View style={styles.weekRow}>
+                              <Text style={styles.weekMetricLabel}>ยอดขาย (GMV):</Text>
+                              <Text style={styles.weekMetricVal}>฿{w.gmv.toLocaleString()}</Text>
+                            </View>
+                            <View style={styles.weekRow}>
+                              <Text style={styles.weekMetricLabel}>ค่า GP 7%:</Text>
+                              <Text style={[styles.weekMetricVal, { color: '#4ADE80' }]}>฿{w.gp_amount.toLocaleString()}</Text>
+                            </View>
+                            <View style={styles.weekRow}>
+                              <Text style={styles.weekMetricLabel}>ออเดอร์:</Text>
+                              <Text style={styles.weekMetricVal}>{w.orders} บิล</Text>
+                            </View>
+                          </View>
+                        ))}
+                      </View>
+                    </View>
+                  )}
+
+                  {/* Partner Shops Breakdown for the Month */}
+                  {selectedMonthData.shop_stats && selectedMonthData.shop_stats.length > 0 && (
+                    <View style={styles.shopsMonthlySection}>
+                      <View style={styles.subSectionHeader}>
+                        <Text style={styles.subSectionTitle}>🏪 ยอดขาย & ค่าคอมมิชชั่น GP แยกรายร้านค้า</Text>
+                        <Text style={styles.subSectionHint}>สัดส่วนยอดขายตลอดทั้งเดือน</Text>
+                      </View>
+
+                      {selectedMonthData.shop_stats.map((shop, sIdx) => (
+                        <View key={`shop-stat-${shop.shop_id || sIdx}`} style={styles.monthlyShopCard}>
+                          <View style={styles.monthlyShopHeader}>
+                            <View style={styles.monthlyShopInfo}>
+                              <View style={styles.monthlyShopAvatar}>
+                                <Text style={{ fontSize: 18 }}>{shop.shop_icon}</Text>
+                              </View>
+                              <View style={{ flex: 1 }}>
+                                <Text style={styles.monthlyShopName}>{shop.shop_name}</Text>
+                                <Text style={styles.monthlyShopCat}>{shop.category} • {shop.total_orders} ออเดอร์</Text>
+                              </View>
+                            </View>
+                            <View style={styles.monthlyShopSharePill}>
+                              <Text style={styles.monthlyShopShareText}>{shop.share_percent}% ของยอดขาย</Text>
+                            </View>
+                          </View>
+
+                          {/* Progress bar of share */}
+                          <View style={styles.shareTrack}>
+                            <View style={[styles.shareFill, { width: `${Math.min(100, shop.share_percent * 3.5)}%` }]} />
+                          </View>
+
+                          <View style={styles.monthlyShopFinanceRow}>
+                            <View style={styles.financeCol}>
+                              <Text style={styles.financeLabel}>ยอดขายรวม (GMV)</Text>
+                              <Text style={styles.financeVal}>฿{shop.gmv.toLocaleString()}</Text>
+                            </View>
+                            <View style={styles.financeCol}>
+                              <Text style={styles.financeLabel}>ค่า GP 7%</Text>
+                              <Text style={[styles.financeVal, { color: '#4ADE80' }]}>฿{shop.gp_amount.toLocaleString()}</Text>
+                            </View>
+                            <View style={[styles.financeCol, { alignItems: 'flex-end' }]}>
+                              <Text style={styles.financeLabel}>จ่ายให้ร้านค้า</Text>
+                              <Text style={[styles.financeVal, { color: '#FACC15' }]}>฿{shop.merchant_payout.toLocaleString()}</Text>
+                            </View>
+                          </View>
+                        </View>
+                      ))}
+                    </View>
+                  )}
+                </View>
+              )}
+            </ScrollView>
+
+            {/* Modal Footer */}
+            <View style={styles.monthlyModalFooter}>
+              <TouchableOpacity
+                style={styles.monthlyCloseBtn}
+                onPress={() => setShowMonthlyModal(false)}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.monthlyCloseBtnText}>ปิดหน้าต่างสรุปยอด</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -3185,5 +3519,549 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 13,
     fontWeight: '700',
+  },
+
+  // Monthly Performance Hero & 1-Year History Modal Styles
+  monthlyCardClickable: {
+    backgroundColor: '#121214',
+    borderRadius: 14,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: '#27272A',
+    marginBottom: 16,
+  },
+  monthlyHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 12,
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  monthlyLiveTag: {
+    backgroundColor: '#372E08',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+    borderWidth: 1,
+    borderColor: '#A16207',
+  },
+  monthlyLiveTagText: {
+    color: '#FACC15',
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  monthlyClickBadge: {
+    backgroundColor: '#27272A',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: '#3F3F46',
+  },
+  monthlyClickBadgeText: {
+    color: '#FACC15',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  monthlySubNote: {
+    fontSize: 11,
+    color: '#71717A',
+    marginTop: 2,
+  },
+  monthlyModalContent: {
+    backgroundColor: '#121214',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#27272A',
+    width: '100%',
+    maxWidth: 840,
+    maxHeight: '92%',
+    padding: 20,
+  },
+  monthlyModalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    marginBottom: 16,
+    paddingBottom: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: '#27272A',
+  },
+  monthlyModalTitle: {
+    fontSize: 18,
+    fontWeight: '900',
+    color: '#FFFFFF',
+  },
+  monthlyModalSub: {
+    fontSize: 12,
+    color: '#A1A1AA',
+    marginTop: 4,
+    lineHeight: 1.4,
+  },
+  annualBadge: {
+    backgroundColor: '#422006',
+    borderWidth: 1,
+    borderColor: '#CA8A04',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 12,
+  },
+  annualBadgeText: {
+    color: '#FDE047',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  monthlyModalScroll: {
+    flex: 1,
+  },
+  annualHeroCard: {
+    backgroundColor: '#18181B',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#27272A',
+    padding: 14,
+    marginBottom: 16,
+  },
+  annualHeroHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  annualHeroTitle: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  annualGrowthPill: {
+    backgroundColor: '#052E16',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#15803D',
+  },
+  annualGrowthText: {
+    color: '#4ADE80',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  annualStatsRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    backgroundColor: '#0E0E10',
+    borderRadius: 10,
+    padding: 12,
+    marginBottom: 14,
+  },
+  annualStatBox: {
+    flex: 1,
+    alignItems: 'center',
+  },
+  annualStatDivider: {
+    width: 1,
+    height: 36,
+    backgroundColor: '#27272A',
+  },
+  annualStatLabel: {
+    fontSize: 11,
+    color: '#94A3B8',
+    marginBottom: 2,
+  },
+  annualStatVal: {
+    fontSize: 15,
+    fontWeight: '900',
+    color: '#FFFFFF',
+  },
+  annualStatHint: {
+    fontSize: 10,
+    color: '#71717A',
+    marginTop: 2,
+  },
+  chartContainer: {
+    backgroundColor: '#0E0E10',
+    borderRadius: 10,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: '#27272A',
+  },
+  chartHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 10,
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  chartTitle: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#D4D4D8',
+  },
+  chartPeakHint: {
+    fontSize: 11,
+    color: '#FACC15',
+    fontWeight: '700',
+  },
+  chartBarsRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    justifyContent: 'space-between',
+    height: 120,
+    paddingTop: 8,
+    paddingBottom: 4,
+    gap: 4,
+  },
+  chartBarCol: {
+    flex: 1,
+    alignItems: 'center',
+    height: '100%',
+    justifyContent: 'flex-end',
+  },
+  barValText: {
+    fontSize: 9,
+    color: '#71717A',
+    marginBottom: 2,
+  },
+  barValTextActive: {
+    color: '#FACC15',
+    fontWeight: '800',
+  },
+  barTrack: {
+    width: '100%',
+    maxWidth: 24,
+    height: 70,
+    backgroundColor: '#18181B',
+    borderRadius: 4,
+    justifyContent: 'flex-end',
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: '#27272A',
+  },
+  barFill: {
+    width: '100%',
+    borderTopLeftRadius: 4,
+    borderTopRightRadius: 4,
+  },
+  barFillActive: {
+    backgroundColor: '#FACC15',
+  },
+  barFillInactive: {
+    backgroundColor: '#38BDF8',
+    opacity: 0.7,
+  },
+  barMonthLabel: {
+    fontSize: 10,
+    color: '#94A3B8',
+    marginTop: 4,
+  },
+  barMonthLabelActive: {
+    color: '#FACC15',
+    fontWeight: '800',
+  },
+  barYearLabel: {
+    fontSize: 8,
+    color: '#52525B',
+  },
+  monthPillsSection: {
+    marginBottom: 16,
+  },
+  monthPillsTitle: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#A1A1AA',
+    marginBottom: 8,
+  },
+  monthPillsScroll: {
+    flexDirection: 'row',
+    gap: 8,
+    paddingBottom: 4,
+  },
+  monthPill: {
+    paddingVertical: 7,
+    paddingHorizontal: 12,
+    borderRadius: 8,
+    backgroundColor: '#18181B',
+    borderWidth: 1,
+    borderColor: '#27272A',
+  },
+  monthPillActive: {
+    backgroundColor: '#FACC15',
+    borderColor: '#EAB308',
+  },
+  monthPillText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#A1A1AA',
+  },
+  monthPillTextActive: {
+    color: '#000000',
+    fontWeight: '900',
+  },
+  monthDetailsCard: {
+    backgroundColor: '#18181B',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#27272A',
+    padding: 16,
+    marginBottom: 16,
+  },
+  monthDetailsHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    marginBottom: 14,
+    paddingBottom: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: '#27272A',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  monthDetailsTitle: {
+    fontSize: 16,
+    fontWeight: '900',
+    color: '#FFFFFF',
+  },
+  monthDetailsSub: {
+    fontSize: 11,
+    color: '#A1A1AA',
+    marginTop: 2,
+  },
+  currentMonthBadge: {
+    backgroundColor: '#372E08',
+    borderWidth: 1,
+    borderColor: '#CA8A04',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+  },
+  currentMonthBadgeText: {
+    color: '#FACC15',
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  momBadge: {
+    backgroundColor: '#052E16',
+    borderWidth: 1,
+    borderColor: '#15803D',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  momBadgeText: {
+    color: '#4ADE80',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  monthKpiGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+    marginBottom: 16,
+  },
+  monthKpiBox: {
+    flex: 1,
+    minWidth: 150,
+    backgroundColor: '#121214',
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#27272A',
+    padding: 12,
+  },
+  monthKpiIcon: {
+    fontSize: 18,
+    marginBottom: 4,
+  },
+  monthKpiLabel: {
+    fontSize: 11,
+    color: '#94A3B8',
+    marginBottom: 4,
+  },
+  monthKpiVal: {
+    fontSize: 16,
+    fontWeight: '900',
+    color: '#FFFFFF',
+  },
+  monthKpiSub: {
+    fontSize: 10,
+    color: '#71717A',
+    marginTop: 2,
+  },
+  weeklySection: {
+    marginTop: 8,
+    marginBottom: 16,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: '#27272A',
+  },
+  subSectionHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  subSectionTitle: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#FFFFFF',
+    marginBottom: 8,
+  },
+  subSectionHint: {
+    fontSize: 11,
+    color: '#71717A',
+  },
+  weeklyGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  weekCard: {
+    flex: 1,
+    minWidth: 140,
+    backgroundColor: '#121214',
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#27272A',
+    padding: 10,
+  },
+  weekHeader: {
+    marginBottom: 6,
+    paddingBottom: 4,
+    borderBottomWidth: 1,
+    borderBottomColor: '#1E1E22',
+  },
+  weekName: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#FACC15',
+  },
+  weekDates: {
+    fontSize: 9,
+    color: '#71717A',
+  },
+  weekRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginVertical: 2,
+  },
+  weekMetricLabel: {
+    fontSize: 10,
+    color: '#A1A1AA',
+  },
+  weekMetricVal: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  shopsMonthlySection: {
+    marginTop: 8,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: '#27272A',
+  },
+  monthlyShopCard: {
+    backgroundColor: '#121214',
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#27272A',
+    padding: 12,
+    marginBottom: 10,
+  },
+  monthlyShopHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  monthlyShopInfo: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flex: 1,
+  },
+  monthlyShopAvatar: {
+    width: 32,
+    height: 32,
+    borderRadius: 8,
+    backgroundColor: '#18181B',
+    borderWidth: 1,
+    borderColor: '#27272A',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  monthlyShopName: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  monthlyShopCat: {
+    fontSize: 10,
+    color: '#71717A',
+  },
+  monthlyShopSharePill: {
+    backgroundColor: '#18181B',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+    borderWidth: 1,
+    borderColor: '#27272A',
+  },
+  monthlyShopShareText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#FACC15',
+  },
+  shareTrack: {
+    height: 4,
+    backgroundColor: '#1E1E22',
+    borderRadius: 2,
+    marginBottom: 8,
+    overflow: 'hidden',
+  },
+  shareFill: {
+    height: '100%',
+    backgroundColor: '#FACC15',
+    borderRadius: 2,
+  },
+  monthlyShopFinanceRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingTop: 6,
+    borderTopWidth: 1,
+    borderTopColor: '#1A1A1E',
+  },
+  financeCol: {
+    flex: 1,
+  },
+  financeLabel: {
+    fontSize: 10,
+    color: '#71717A',
+    marginBottom: 2,
+  },
+  financeVal: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  monthlyModalFooter: {
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: '#27272A',
+    marginTop: 8,
+  },
+  monthlyCloseBtn: {
+    backgroundColor: '#27272A',
+    paddingVertical: 10,
+    borderRadius: 8,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#3F3F46',
+  },
+  monthlyCloseBtnText: {
+    color: '#FFFFFF',
+    fontWeight: '800',
+    fontSize: 13,
   },
 });
