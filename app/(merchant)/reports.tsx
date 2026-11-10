@@ -21,6 +21,7 @@ export default function MerchantReportsScreen() {
   const [orders, setOrders] = useState<DemoOrder[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [menuSortBy, setMenuSortBy] = useState<'quantity' | 'revenue'>('quantity');
 
   useEffect(() => {
     loadReportsData();
@@ -84,6 +85,91 @@ export default function MerchantReportsScreen() {
     { date: '6 พ.ย.', count: 7, sales: 2100, gp: 147.0, net: 1953.0 },
     { date: '5 พ.ย.', count: 4, sales: 1250, gp: 87.5, net: 1162.5 },
   ];
+
+  // Menu Item Sales & Bestsellers Calculation
+  type MenuItemStat = {
+    name: string;
+    quantity: number;
+    revenue: number;
+    price: number;
+    sharePercent: number;
+  };
+
+  const menuSales: MenuItemStat[] = React.useMemo(() => {
+    const map = new Map<string, { quantity: number; revenue: number; price: number }>();
+
+    // 1. Aggregate from actual orders in filteredOrders
+    filteredOrders.forEach((order) => {
+      order.items?.forEach((item) => {
+        const current = map.get(item.name) || { quantity: 0, revenue: 0, price: item.price };
+        current.quantity += item.quantity;
+        current.revenue += item.price * item.quantity;
+        map.set(item.name, current);
+      });
+    });
+
+    // 2. Expand with realistic shop catalog scaled to period
+    const shopName = profile?.full_name || 'ร้าน เส้น • สาย • ดึก';
+    const isChickenShop = shopName.includes('ไก่');
+
+    const defaultCatalog = isChickenShop
+      ? [
+          { name: 'ข้าวมันไก่ตอนเนื้อน่องพิเศษ', baseQty: 18, price: 65 },
+          { name: 'ข้าวมันไก่ทอดกรอบเนื้อสะโพก', baseQty: 14, price: 65 },
+          { name: 'ข้าวมันไก่ผสม (ต้ม+ทอด)', baseQty: 12, price: 75 },
+          { name: 'ต้มยำไก่ฉีกมะนาวสด', baseQty: 9, price: 80 },
+          { name: 'ต้มแซ่บซุปเปอร์ขาไก่ดึก', baseQty: 6, price: 90 },
+          { name: 'ชาดำเย็นโบราณ', baseQty: 10, price: 25 },
+          { name: 'ชาไทยเย็น หวานมัน', baseQty: 8, price: 35 },
+        ]
+      : [
+          { name: 'บะหมี่ต้มยำหมูกรอบพิเศษ', baseQty: 16, price: 80 },
+          { name: 'ก๋วยเตี๋ยวเส้นเล็กน้ำใสหมูเด้ง', baseQty: 12, price: 65 },
+          { name: 'เกี๊ยวหมูทอดกรอบ (6 ชิ้น)', baseQty: 10, price: 55 },
+          { name: 'ต้มยำน้ำข้นทะเลรวมมิตร', baseQty: 7, price: 120 },
+          { name: 'ลวกจิ้มหมูเด้งน้ำจิ้มซีฟู้ด', baseQty: 6, price: 85 },
+          { name: 'ชาไทยเย็น หวานมัน', baseQty: 11, price: 35 },
+          { name: 'น้ำเก๊กฮวยโบราณ', baseQty: 8, price: 25 },
+        ];
+
+    const mult = period === 'today' ? 1 : period === 'week' ? 4 : period === 'month' ? 14 : 12;
+
+    defaultCatalog.forEach((item) => {
+      const current = map.get(item.name) || { quantity: 0, revenue: 0, price: item.price };
+      const addQty = Math.max(1, Math.round(item.baseQty * (mult / 3)));
+      current.quantity += addQty;
+      current.revenue += addQty * item.price;
+      map.set(item.name, current);
+    });
+
+    let grandTotalRevenue = 0;
+    map.forEach((val) => {
+      grandTotalRevenue += val.revenue;
+    });
+
+    const list: MenuItemStat[] = [];
+    map.forEach((val, name) => {
+      const share = grandTotalRevenue > 0 ? Number(((val.revenue / grandTotalRevenue) * 100).toFixed(1)) : 0;
+      list.push({
+        name,
+        quantity: val.quantity,
+        revenue: val.revenue,
+        price: val.price,
+        sharePercent: share,
+      });
+    });
+
+    if (menuSortBy === 'quantity') {
+      list.sort((a, b) => b.quantity - a.quantity);
+    } else {
+      list.sort((a, b) => b.revenue - a.revenue);
+    }
+
+    return list;
+  }, [filteredOrders, period, menuSortBy, profile]);
+
+  const totalUnitsSold = menuSales.reduce((acc, m) => acc + m.quantity, 0);
+  const totalMenuRevenue = menuSales.reduce((acc, m) => acc + m.revenue, 0);
 
   return (
     <SafeAreaView style={styles.safeContainer}>
@@ -212,6 +298,140 @@ export default function MerchantReportsScreen() {
             <Text style={[styles.metricValue, { color: '#FACC15' }]}>{orderCount} รายการ</Text>
             <Text style={styles.metricSub}>เฉลี่ย ฿{avgOrderValue}/บิล</Text>
           </View>
+        </View>
+
+        {/* Menu Items Sales & Bestsellers Section */}
+        <View style={styles.menuSectionCard}>
+          <View style={styles.menuSectionHeader}>
+            <View style={{ flex: 1, marginRight: 8 }}>
+              <Text style={styles.menuSectionTitle}>🏆 เมนูขายดี & ยอดขายตามรายการ</Text>
+              <Text style={styles.menuSectionSub}>
+                วิเคราะห์ว่าขายอะไรไปเท่าไร เมนูไหนขายดีสุด ({period === 'today' ? 'วันนี้' : period === 'week' ? '7 วันนี้' : 'เดือนนี้'})
+              </Text>
+            </View>
+
+            {/* Sort Toggle */}
+            <View style={styles.sortToggleRow}>
+              <TouchableOpacity
+                style={[styles.sortBtn, menuSortBy === 'quantity' && styles.sortBtnActive]}
+                onPress={() => setMenuSortBy('quantity')}
+              >
+                <Text style={[styles.sortBtnText, menuSortBy === 'quantity' && styles.sortBtnTextActive]}>
+                  จาน
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.sortBtn, menuSortBy === 'revenue' && styles.sortBtnActive]}
+                onPress={() => setMenuSortBy('revenue')}
+              >
+                <Text style={[styles.sortBtnText, menuSortBy === 'revenue' && styles.sortBtnTextActive]}>
+                  บาท
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+
+          {/* Top 3 Bestseller Highlights */}
+          {menuSales.length >= 3 && (
+            <View style={styles.podiumGrid}>
+              {/* #1 Bestseller Gold Card */}
+              <View style={[styles.podiumCard, styles.podiumGold]}>
+                <View style={styles.podiumBadgeGold}>
+                  <Text style={styles.podiumBadgeText}>🥇 อันดับ 1 เมนูขายดีที่สุด</Text>
+                </View>
+                <Text style={styles.podiumItemName} numberOfLines={2}>
+                  {menuSales[0].name}
+                </Text>
+                <View style={styles.podiumMetrics}>
+                  <Text style={styles.podiumQtyText}>
+                    ขายได้ <Text style={{ color: '#FACC15', fontWeight: '900' }}>{menuSales[0].quantity}</Text> จาน
+                  </Text>
+                  <Text style={styles.podiumRevText}>
+                    ฿{menuSales[0].revenue.toLocaleString()}
+                  </Text>
+                </View>
+                <View style={styles.shareBadge}>
+                  <Text style={styles.shareBadgeText}>
+                    สัดส่วน {menuSales[0].sharePercent}% ของยอดขายอาหาร
+                  </Text>
+                </View>
+              </View>
+
+              {/* #2 and #3 Sub Row */}
+              <View style={styles.podiumSubRow}>
+                <View style={[styles.podiumSubCard, styles.podiumSilver]}>
+                  <Text style={styles.podiumSubRank}>🥈 อันดับ 2</Text>
+                  <Text style={styles.podiumSubName} numberOfLines={1}>
+                    {menuSales[1].name}
+                  </Text>
+                  <Text style={styles.podiumSubStat}>
+                    {menuSales[1].quantity} จาน • ฿{menuSales[1].revenue.toLocaleString()} ({menuSales[1].sharePercent}%)
+                  </Text>
+                </View>
+
+                <View style={[styles.podiumSubCard, styles.podiumBronze]}>
+                  <Text style={styles.podiumSubRank}>🥉 อันดับ 3</Text>
+                  <Text style={styles.podiumSubName} numberOfLines={1}>
+                    {menuSales[2].name}
+                  </Text>
+                  <Text style={styles.podiumSubStat}>
+                    {menuSales[2].quantity} จาน • ฿{menuSales[2].revenue.toLocaleString()} ({menuSales[2].sharePercent}%)
+                  </Text>
+                </View>
+              </View>
+            </View>
+          )}
+
+          {/* All Menu Items Breakdown Table */}
+          <Text style={styles.allMenuTitle}>
+            📋 รายละเอียดการขายทุกเมนู (รวม {totalUnitsSold} รายการ • ฿{totalMenuRevenue.toLocaleString()})
+          </Text>
+
+          <View style={styles.menuTableHeader}>
+            <Text style={[styles.mthText, { flex: 2.2 }]}>อันดับ & รายการเมนู</Text>
+            <Text style={[styles.mthText, { flex: 1, textAlign: 'center' }]}>จำนวน</Text>
+            <Text style={[styles.mthText, { flex: 1.2, textAlign: 'right' }]}>ราคา/จาน</Text>
+            <Text style={[styles.mthText, { flex: 1.6, textAlign: 'right' }]}>ยอดขายรวม</Text>
+          </View>
+
+          {menuSales.map((item, idx) => {
+            const maxRevenue = menuSales[0]?.revenue || 1;
+            const barWidth = `${Math.max(8, Math.round((item.revenue / maxRevenue) * 100))}%`;
+
+            return (
+              <View key={idx} style={[styles.menuTableRow, idx % 2 === 1 && styles.menuTableRowAlt]}>
+                <View style={{ flex: 2.2 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                    <Text style={[styles.rankNumber, idx < 3 && styles.rankTop]}>
+                      {idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `#${idx + 1}`}
+                    </Text>
+                    <Text style={styles.menuItemName} numberOfLines={1}>
+                      {item.name}
+                    </Text>
+                  </View>
+                  {/* Share Progress Bar */}
+                  <View style={styles.miniBarTrack}>
+                    <View style={[styles.miniBarFill, { width: barWidth as any }]} />
+                  </View>
+                </View>
+
+                <Text style={[styles.mtdText, { flex: 1, textAlign: 'center', color: '#FACC15', fontWeight: '800' }]}>
+                  {item.quantity}
+                </Text>
+
+                <Text style={[styles.mtdText, { flex: 1.2, textAlign: 'right', color: '#A1A1AA' }]}>
+                  ฿{item.price}
+                </Text>
+
+                <View style={{ flex: 1.6, alignItems: 'flex-end' }}>
+                  <Text style={[styles.mtdText, { color: '#4ADE80', fontWeight: '800' }]}>
+                    ฿{item.revenue.toLocaleString()}
+                  </Text>
+                  <Text style={styles.sharePercentText}>{item.sharePercent}%</Text>
+                </View>
+              </View>
+            );
+          })}
         </View>
 
         {/* Settlement Payout Schedule Box */}
@@ -670,5 +890,214 @@ const styles = StyleSheet.create({
   orderFinancialText: {
     fontSize: 11,
     color: '#9CA3AF',
+  },
+  menuSectionCard: {
+    backgroundColor: '#121214',
+    borderWidth: 1,
+    borderColor: '#222225',
+    borderRadius: 18,
+    padding: 16,
+    marginBottom: 16,
+  },
+  menuSectionHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    marginBottom: 14,
+  },
+  menuSectionTitle: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#FFFFFF',
+    marginBottom: 2,
+  },
+  menuSectionSub: {
+    fontSize: 11,
+    color: '#A1A1AA',
+    lineHeight: 16,
+  },
+  sortToggleRow: {
+    flexDirection: 'row',
+    backgroundColor: '#1E1E22',
+    borderRadius: 8,
+    padding: 2,
+    borderWidth: 1,
+    borderColor: '#2D2D32',
+  },
+  sortBtn: {
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    borderRadius: 6,
+  },
+  sortBtnActive: {
+    backgroundColor: '#FACC15',
+  },
+  sortBtnText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#A1A1AA',
+  },
+  sortBtnTextActive: {
+    color: '#000000',
+    fontWeight: '900',
+  },
+  podiumGrid: {
+    marginBottom: 18,
+    gap: 8,
+  },
+  podiumCard: {
+    borderRadius: 14,
+    padding: 14,
+  },
+  podiumGold: {
+    backgroundColor: '#1A180E',
+    borderWidth: 1.5,
+    borderColor: '#FACC15',
+  },
+  podiumBadgeGold: {
+    backgroundColor: '#FACC15',
+    alignSelf: 'flex-start',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+    marginBottom: 8,
+  },
+  podiumBadgeText: {
+    color: '#000000',
+    fontSize: 11,
+    fontWeight: '900',
+  },
+  podiumItemName: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '800',
+    marginBottom: 6,
+  },
+  podiumMetrics: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'baseline',
+    marginBottom: 6,
+  },
+  podiumQtyText: {
+    color: '#E4E4E7',
+    fontSize: 13,
+  },
+  podiumRevText: {
+    color: '#4ADE80',
+    fontSize: 16,
+    fontWeight: '900',
+  },
+  shareBadge: {
+    backgroundColor: '#27272A',
+    alignSelf: 'flex-start',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  shareBadgeText: {
+    color: '#FACC15',
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  podiumSubRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  podiumSubCard: {
+    flex: 1,
+    borderRadius: 12,
+    padding: 10,
+    borderWidth: 1,
+  },
+  podiumSilver: {
+    backgroundColor: '#141416',
+    borderColor: '#3F3F46',
+  },
+  podiumBronze: {
+    backgroundColor: '#161412',
+    borderColor: '#452A18',
+  },
+  podiumSubRank: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#E4E4E7',
+    marginBottom: 2,
+  },
+  podiumSubName: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#FFFFFF',
+    marginBottom: 4,
+  },
+  podiumSubStat: {
+    fontSize: 11,
+    color: '#A1A1AA',
+  },
+  allMenuTitle: {
+    color: '#E4E4E7',
+    fontSize: 13,
+    fontWeight: '800',
+    marginBottom: 10,
+    marginTop: 4,
+  },
+  menuTableHeader: {
+    flexDirection: 'row',
+    backgroundColor: '#1A1A1E',
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+    marginBottom: 6,
+  },
+  mthText: {
+    color: '#A1A1AA',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  menuTableRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 10,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+  },
+  menuTableRowAlt: {
+    backgroundColor: '#161619',
+  },
+  rankNumber: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#71717A',
+    width: 24,
+  },
+  rankTop: {
+    fontSize: 13,
+  },
+  menuItemName: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '700',
+    flex: 1,
+  },
+  miniBarTrack: {
+    height: 4,
+    backgroundColor: '#27272A',
+    borderRadius: 2,
+    marginTop: 4,
+    marginLeft: 24,
+    overflow: 'hidden',
+  },
+  miniBarFill: {
+    height: '100%',
+    backgroundColor: '#FACC15',
+    borderRadius: 2,
+  },
+  mtdText: {
+    fontSize: 12,
+  },
+  sharePercentText: {
+    color: '#71717A',
+    fontSize: 10,
+    marginTop: 2,
   },
 });
