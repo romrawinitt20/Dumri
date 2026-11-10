@@ -17,6 +17,7 @@ import type { MenuItem } from '../../../src/types/database.types';
 import { useUserLocation } from '../../../src/utils/userLocation';
 import { calculateDistanceKm, calculateDeliveryFee, SHOP_COORDINATES } from '../../../src/utils/pricing';
 import { WhiteHomeIcon } from '../../../src/components/WhiteHomeIcon';
+import { MenuService } from '../../../src/services/menuService';
 
 // Multi-shop catalog matching the showcase design
 const KHAO_MAN_GAI_SHOP = {
@@ -129,10 +130,31 @@ const SHOP_CATALOG: Record<
   const [quantity, setQuantity] = useState(1);
   const [selectedOptions, setSelectedOptions] = useState<CartItemOption[]>([]);
   const [itemNote, setItemNote] = useState('');
+  const [menuItems, setMenuItems] = useState<MenuItem[]>(shop.menu);
 
   useEffect(() => {
     setCartMerchant(shop.id, shop.name);
   }, [shopId]);
+
+  useEffect(() => {
+    let isMounted = true;
+    MenuService.getMenuItems(shop.id || 2).then((data) => {
+      if (isMounted && data && data.length > 0) {
+        setMenuItems(data);
+      }
+    });
+
+    const unsubscribe = MenuService.subscribe((updated) => {
+      if (isMounted && updated && updated.length > 0) {
+        setMenuItems(updated);
+      }
+    });
+
+    return () => {
+      isMounted = false;
+      unsubscribe();
+    };
+  }, [shop.id]);
 
   const openItemModal = (item: MenuItem) => {
     setSelectedItem(item);
@@ -157,7 +179,10 @@ const SHOP_CATALOG: Record<
     setModalVisible(false);
   };
 
-  const currentOptions = shop.options;
+  const currentOptions: CartItemOption[] =
+    selectedItem?.options && selectedItem.options.length > 0
+      ? selectedItem.options
+      : shop.options;
   const optionsExtraTotal = selectedOptions.reduce((s, o) => s + o.extra_price, 0);
   const modalItemTotal = selectedItem ? (selectedItem.price + optionsExtraTotal) * quantity : 0;
 
@@ -218,27 +243,59 @@ const SHOP_CATALOG: Record<
         <Text style={styles.sectionTitle}>เมนูแนะนำยอดนิยม</Text>
 
         <View style={styles.menuList}>
-          {shop.menu.map((item) => (
+          {menuItems.map((item) => (
             <TouchableOpacity
               key={item.id}
-              style={styles.menuCard}
-              onPress={() => openItemModal(item)}
-              activeOpacity={0.8}
+              style={[styles.menuCard, !item.is_available && styles.menuCardUnavailable]}
+              onPress={() => item.is_available && openItemModal(item)}
+              activeOpacity={item.is_available ? 0.8 : 1}
             >
               <View style={styles.menuInfo}>
-                <Text style={styles.menuName}>{item.name}</Text>
-                <Text style={styles.menuDesc} numberOfLines={2}>
-                  {item.description}
-                </Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <Text style={[styles.menuName, !item.is_available && styles.menuNameUnavailable]}>
+                    {item.name}
+                  </Text>
+                  {!item.is_available && (
+                    <View style={styles.soldOutBadge}>
+                      <Text style={styles.soldOutBadgeText}>หมด</Text>
+                    </View>
+                  )}
+                </View>
+                {item.description ? (
+                  <Text style={styles.menuDesc} numberOfLines={2}>
+                    {item.description}
+                  </Text>
+                ) : null}
                 <Text style={styles.menuPrice}>฿{item.price}</Text>
+
+                {item.options && item.options.length > 0 && (
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 4, marginTop: 4 }}>
+                    {item.options.slice(0, 2).map((opt, idx) => (
+                      <View key={idx} style={styles.shopOptionChip}>
+                        <Text style={styles.shopOptionChipText}>
+                          +{opt.name} ฿{opt.extra_price}
+                        </Text>
+                      </View>
+                    ))}
+                    {item.options.length > 2 && (
+                      <View style={styles.shopOptionChip}>
+                        <Text style={styles.shopOptionChipText}>+{item.options.length - 2} ตัวเลือก</Text>
+                      </View>
+                    )}
+                  </View>
+                )}
               </View>
 
-              {item.image_url && (
+              {item.image_url ? (
                 <Image
                   source={{ uri: item.image_url }}
-                  style={styles.menuImage}
+                  style={[styles.menuImage, !item.is_available && { opacity: 0.4 }]}
                   resizeMode="cover"
                 />
+              ) : (
+                <View style={[styles.menuImage, styles.menuImagePlaceholder]}>
+                  <Text style={{ fontSize: 24 }}>🍲</Text>
+                </View>
               )}
             </TouchableOpacity>
           ))}
@@ -477,6 +534,44 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     padding: 14,
     justifyContent: 'space-between',
+  },
+  menuCardUnavailable: {
+    opacity: 0.6,
+    backgroundColor: '#0F0F11',
+  },
+  menuNameUnavailable: {
+    color: '#71717A',
+  },
+  soldOutBadge: {
+    backgroundColor: '#EF4444',
+    paddingVertical: 2,
+    paddingHorizontal: 6,
+    borderRadius: 4,
+  },
+  soldOutBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  shopOptionChip: {
+    backgroundColor: '#1E1E22',
+    paddingVertical: 2,
+    paddingHorizontal: 6,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: '#2A2A30',
+  },
+  shopOptionChipText: {
+    color: '#A1A1AA',
+    fontSize: 10,
+    fontWeight: '600',
+  },
+  menuImagePlaceholder: {
+    backgroundColor: '#1E1E22',
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#2E2E33',
   },
   menuInfo: {
     flex: 1,

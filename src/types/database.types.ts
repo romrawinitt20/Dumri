@@ -74,6 +74,12 @@ export type RiderProfile = {
   total_earned: number;
 };
 
+export type MenuItemOption = {
+  id: number;
+  name: string;
+  extra_price: number;
+};
+
 export type MenuItem = {
   id: number;
   merchant_id: number;
@@ -84,6 +90,7 @@ export type MenuItem = {
   image_url: string | null;
   is_available: boolean;
   sort_order: number;
+  options?: MenuItemOption[];
 };
 
 export type OptionGroup = {
