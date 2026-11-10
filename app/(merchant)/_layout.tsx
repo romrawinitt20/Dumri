@@ -65,7 +65,7 @@ export default function MerchantTabsLayout() {
         options={{
           title: 'ร้านของฉัน',
           tabBarIcon: ({ color, focused }) => (
-            <TabIcon name="shop" size={20} color={color} focused={focused} />
+            <TabIcon name="shop" size={22} color={color} focused={focused} />
           ),
         }}
       />
@@ -74,7 +74,7 @@ export default function MerchantTabsLayout() {
         options={{
           title: 'ออเดอร์',
           tabBarIcon: ({ color, focused }) => (
-            <TabIcon name="bell" size={20} color={color} focused={focused} />
+            <TabIcon name="bell" size={22} color={color} focused={focused} />
           ),
         }}
       />
@@ -83,7 +83,7 @@ export default function MerchantTabsLayout() {
         options={{
           title: 'เมนูอาหาร',
           tabBarIcon: ({ color, focused }) => (
-            <TabIcon name="menu" size={20} color={color} focused={focused} />
+            <TabIcon name="menu" size={22} color={color} focused={focused} />
           ),
         }}
       />
@@ -92,7 +92,7 @@ export default function MerchantTabsLayout() {
         options={{
           title: 'รายงาน & รายได้',
           tabBarIcon: ({ color, focused }) => (
-            <TabIcon name="chart" size={20} color={color} focused={focused} />
+            <TabIcon name="chart" size={22} color={color} focused={focused} />
           ),
         }}
       />
@@ -101,7 +101,7 @@ export default function MerchantTabsLayout() {
         options={{
           title: 'รีวิวร้านค้า',
           tabBarIcon: ({ color, focused }) => (
-            <TabIcon name="star" size={20} color={color} focused={focused} />
+            <TabIcon name="star" size={22} color={color} focused={focused} />
           ),
         }}
       />

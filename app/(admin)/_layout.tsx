@@ -65,7 +65,7 @@ export default function AdminTabsLayout() {
         options={{
           title: 'ภาพรวม',
           tabBarIcon: ({ color, focused }) => (
-            <TabIcon name="chart" size={20} color={color} focused={focused} />
+            <TabIcon name="chart" size={22} color={color} focused={focused} />
           ),
         }}
       />
@@ -74,7 +74,7 @@ export default function AdminTabsLayout() {
         options={{
           title: 'ตรวจอนุมัติ & สลิป',
           tabBarIcon: ({ color, focused }) => (
-            <TabIcon name="search" size={20} color={color} focused={focused} />
+            <TabIcon name="search" size={22} color={color} focused={focused} />
           ),
         }}
       />
@@ -83,7 +83,7 @@ export default function AdminTabsLayout() {
         options={{
           title: 'บัญชี & ภาษี 7%',
           tabBarIcon: ({ color, focused }) => (
-            <TabIcon name="orders" size={20} color={color} focused={focused} />
+            <TabIcon name="orders" size={22} color={color} focused={focused} />
           ),
         }}
       />

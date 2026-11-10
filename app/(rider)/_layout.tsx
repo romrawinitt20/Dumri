@@ -65,7 +65,7 @@ export default function RiderTabsLayout() {
         options={{
           title: 'รับงาน',
           tabBarIcon: ({ color, focused }) => (
-            <TabIcon name="scooter" size={20} color={color} focused={focused} />
+            <TabIcon name="scooter" size={22} color={color} focused={focused} />
           ),
         }}
       />
@@ -74,7 +74,7 @@ export default function RiderTabsLayout() {
         options={{
           title: 'งานปัจจุบัน',
           tabBarIcon: ({ color, focused }) => (
-            <TabIcon name="navigation" size={20} color={color} focused={focused} />
+            <TabIcon name="navigation" size={22} color={color} focused={focused} />
           ),
         }}
       />
@@ -83,7 +83,7 @@ export default function RiderTabsLayout() {
         options={{
           title: 'กระเป๋าเงิน',
           tabBarIcon: ({ color, focused }) => (
-            <TabIcon name="wallet" size={20} color={color} focused={focused} />
+            <TabIcon name="wallet" size={22} color={color} focused={focused} />
           ),
         }}
       />

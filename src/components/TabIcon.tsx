@@ -1,5 +1,5 @@
 import React from 'react';
-import { Image, ImageSourcePropType, StyleProp, ImageStyle } from 'react-native';
+import { Platform, View, Image, ImageSourcePropType, StyleProp, ImageStyle, ViewStyle } from 'react-native';
 
 export type TabIconName =
   | 'home'
@@ -14,7 +14,8 @@ export type TabIconName =
   | 'menu'
   | 'chart'
   | 'star'
-  | 'search';
+  | 'search'
+  | 'refresh';
 
 const ICON_SOURCES: Record<TabIconName, ImageSourcePropType> = {
   home: require('../assets/home-white.png'),
@@ -30,6 +31,109 @@ const ICON_SOURCES: Record<TabIconName, ImageSourcePropType> = {
   chart: require('../assets/icons/chart.png'),
   star: require('../assets/icons/star.png'),
   search: require('../assets/icons/search.png'),
+  refresh: require('../assets/icons/search.png'),
+};
+
+const SVG_PATHS: Record<TabIconName, React.ReactNode> = {
+  // Delivery Motorbike with Delivery Box (unmistakable rider delivery bike)
+  scooter: (
+    <>
+      <circle cx="5" cy="16" r="3" />
+      <circle cx="19" cy="16" r="3" />
+      <path d="M5 16h4l3-5h4l2 5" />
+      <path d="M16 11l1-6h2" />
+      <rect x="3" y="7" width="5" height="5" rx="1" />
+    </>
+  ),
+  // Location Map Pin (universal symbol for delivery destination / active route)
+  navigation: (
+    <>
+      <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z" />
+      <circle cx="12" cy="10" r="3" />
+    </>
+  ),
+  // Folded Leather Wallet with Clasp
+  wallet: (
+    <>
+      <path d="M21 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-2" />
+      <path d="M16 12h5a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1h-5a2 2 0 0 1-2-2v0a2 2 0 0 1 2-2Z" />
+      <circle cx="18" cy="14" r="1" fill="currentColor" />
+    </>
+  ),
+  home: (
+    <>
+      <path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+      <polyline points="9 22 9 12 15 12 15 22" />
+    </>
+  ),
+  cart: (
+    <>
+      <circle cx="8" cy="21" r="1" />
+      <circle cx="19" cy="21" r="1" />
+      <path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12" />
+    </>
+  ),
+  orders: (
+    <>
+      <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
+      <rect x="8" y="2" width="8" height="4" rx="1" ry="1" />
+      <path d="M9 12h6M9 16h6" />
+    </>
+  ),
+  user: (
+    <>
+      <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2" />
+      <circle cx="12" cy="7" r="4" />
+    </>
+  ),
+  shop: (
+    <>
+      <path d="m2 7 4.41-4.41A2 2 0 0 1 7.83 2h8.34a2 2 0 0 1 1.42.59L22 7" />
+      <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8" />
+      <path d="M15 22v-4a2 2 0 0 0-2-2h-2a2 2 0 0 0-2 2v4" />
+      <path d="M2 7h20" />
+    </>
+  ),
+  bell: (
+    <>
+      <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
+      <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+    </>
+  ),
+  menu: (
+    <>
+      <path d="M18 2v20" />
+      <path d="M21 15V2v0a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7" />
+      <path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2" />
+      <path d="M7 2v20" />
+    </>
+  ),
+  chart: (
+    <>
+      <line x1="12" x2="12" y1="20" y2="10" />
+      <line x1="18" x2="18" y1="20" y2="4" />
+      <line x1="6" x2="6" y1="20" y2="16" />
+    </>
+  ),
+  star: (
+    <>
+      <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+    </>
+  ),
+  search: (
+    <>
+      <circle cx="11" cy="11" r="8" />
+      <line x1="21" x2="16.65" y1="21" y2="16.65" />
+    </>
+  ),
+  refresh: (
+    <>
+      <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+      <path d="M3 3v5h5" />
+      <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+      <path d="M16 21h5v-5" />
+    </>
+  ),
 };
 
 export interface TabIconProps {
@@ -37,7 +141,7 @@ export interface TabIconProps {
   size?: number;
   color?: string;
   focused?: boolean;
-  style?: StyleProp<ImageStyle>;
+  style?: StyleProp<ViewStyle | ImageStyle>;
 }
 
 export function TabIcon({
@@ -49,8 +153,40 @@ export function TabIcon({
 }: TabIconProps) {
   // White tone theme: Focused is pure white #FFFFFF, inactive is muted gray #71717A
   const resolvedColor = color || (focused ? '#FFFFFF' : '#71717A');
-  const source = ICON_SOURCES[name] || ICON_SOURCES.home;
 
+  if (Platform.OS === 'web') {
+    const svgContent = SVG_PATHS[name] || SVG_PATHS.home;
+    return (
+      <View
+        style={[
+          {
+            width: size,
+            height: size,
+            alignItems: 'center',
+            justifyContent: 'center',
+          },
+          style as any,
+        ]}
+      >
+        <svg
+          width={size}
+          height={size}
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke={resolvedColor}
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          style={{ display: 'block', color: resolvedColor }}
+        >
+          {svgContent}
+        </svg>
+      </View>
+    );
+  }
+
+  // Native mobile fallback
+  const source = ICON_SOURCES[name] || ICON_SOURCES.home;
   return (
     <Image
       source={source}
@@ -60,7 +196,7 @@ export function TabIcon({
           height: size,
           tintColor: resolvedColor,
         },
-        style,
+        style as any,
       ]}
       resizeMode="contain"
     />
