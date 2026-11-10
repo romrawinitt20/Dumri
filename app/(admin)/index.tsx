@@ -746,58 +746,6 @@ export default function AdminDashboardScreen() {
             </View>
           </View>
 
-          {/* Recent Orders Search & Feed */}
-          <View style={styles.ordersSection}>
-            <Text style={styles.sectionTitle}>คำสั่งซื้อล่าสุดในระบบ</Text>
-
-            <View style={styles.searchBar}>
-              <TextInput
-                style={styles.searchInput}
-                placeholder="ค้นหาเลขออเดอร์, ร้านค้า, ลูกค้า..."
-                placeholderTextColor="#71717A"
-                value={searchQuery}
-                onChangeText={setSearchQuery}
-                onSubmitEditing={handleSearch}
-              />
-              <TouchableOpacity style={styles.searchBtn} onPress={handleSearch}>
-                <TabIcon name="search" size={16} color="#FFFFFF" />
-              </TouchableOpacity>
-            </View>
-
-            {recentOrders.map((ord) => (
-              <View key={ord.id} style={styles.orderItemCard}>
-                <View style={styles.orderItemHeader}>
-                  <Text style={styles.orderItemNo}>#{ord.order_no || ord.id}</Text>
-                  <View style={styles.orderStatusBadge}>
-                    <Text style={styles.orderStatusText}>
-                      {ord.status === 'delivered'
-                        ? 'ส่งสำเร็จ'
-                        : ord.status === 'delivering'
-                        ? 'กำลังส่ง'
-                        : ord.status === 'placed'
-                        ? 'รอร้านรับ'
-                        : ord.status}
-                    </Text>
-                  </View>
-                </View>
-
-                <Text style={styles.orderItemShop}>🏪 {ord.shop_name}</Text>
-                <Text style={styles.orderItemCust}>
-                  👤 ลูกค้า: {ord.customer_name} • 🛵 ไรเดอร์: {ord.rider_name || 'ยังไม่กำหนด'}
-                </Text>
-
-                <View style={styles.orderItemDivider} />
-
-                <View style={styles.orderItemFooter}>
-                  <Text style={styles.orderItemAmount}>ยอดรวม: ฿{ord.total_amount}</Text>
-                  <Text style={styles.orderItemGp}>
-                    GP 7%: ฿{Number(ord.gp_amount || ord.total_amount * 0.07).toFixed(2)}
-                  </Text>
-                </View>
-              </View>
-            ))}
-          </View>
-
           {/* Logout Button */}
           <TouchableOpacity style={styles.logoutButton} onPress={signOut}>
             <Text style={styles.logoutText}>ออกจากระบบ</Text>
