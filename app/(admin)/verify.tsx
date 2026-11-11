@@ -120,6 +120,11 @@ export default function AdminVerifyScreen() {
   const [selectedUserForAudit, setSelectedUserForAudit] = useState<PendingUser | null>(null);
   const [auditModalVisible, setAuditModalVisible] = useState(false);
 
+  // User application rejection modal state (ทั้งร้านค้าและไรเดอร์)
+  const [userRejectModalVisible, setUserRejectModalVisible] = useState(false);
+  const [targetUserForReject, setTargetUserForReject] = useState<PendingUser | null>(null);
+  const [userRejectionReason, setUserRejectionReason] = useState('');
+
   // Fullscreen Photo Modal
   const [fullscreenPhotoUrl, setFullscreenPhotoUrl] = useState<string | null>(null);
   const [fullscreenPhotoTitle, setFullscreenPhotoTitle] = useState<string>('');
@@ -318,14 +323,23 @@ export default function AdminVerifyScreen() {
   };
 
   // Verify User (Merchant / Rider)
-  const handleVerifyUser = async (userId: number, role: string, approve: boolean) => {
+  const handleVerifyUser = async (userId: number, role: string, approve: boolean, rejectionReason?: string) => {
     try {
       setProcessingId(userId);
 
-      if (role === 'merchant') {
-        await MerchantRegistrationService.approveMerchant(userId);
-      } else if (role === 'rider') {
-        await RiderRegistrationService.approveRider(userId);
+      if (approve) {
+        if (role === 'merchant') {
+          await MerchantRegistrationService.approveMerchant(userId);
+        } else if (role === 'rider') {
+          await RiderRegistrationService.approveRider(userId);
+        }
+      } else {
+        const reason = rejectionReason || 'เอกสารไม่ชัดเจนหรือไม่ครบถ้วนตามเงื่อนไข กรุณาแก้ไขและส่งใหม่';
+        if (role === 'merchant') {
+          await MerchantRegistrationService.rejectMerchant(userId, reason);
+        } else if (role === 'rider') {
+          await RiderRegistrationService.rejectRider(userId, reason);
+        }
       }
 
       const { error } = await supabase.rpc('fn_admin_verify_user', {
@@ -341,13 +355,58 @@ export default function AdminVerifyScreen() {
         'สำเร็จ',
         approve
           ? `อนุมัติการเปิดใช้งานบัญชี${role === 'merchant' ? 'ร้านค้า' : 'ไรเดอร์'}เรียบร้อยแล้ว`
-          : 'ปฏิเสธบัญชีเรียบร้อยแล้ว'
+          : 'ปฏิเสธบัญชีและแจ้งเหตุผลให้ผู้สมัครแก้ไขเรียบร้อยแล้ว'
       );
       setAuditModalVisible(false);
       setSelectedUserForAudit(null);
       await loadData();
     } catch (err: any) {
       Alert.alert('ข้อผิดพลาด', err.message);
+    } finally {
+      setProcessingId(null);
+    }
+  };
+
+  // Open Rejection Modal for User Application
+  const handleOpenUserRejectModal = (user: PendingUser) => {
+    setTargetUserForReject(user);
+    setUserRejectionReason('');
+    setUserRejectModalVisible(true);
+  };
+
+  // Confirm Reject User Application with reason
+  const handleConfirmRejectUserApplication = async () => {
+    if (!targetUserForReject) return;
+    const reasonToSave =
+      userRejectionReason.trim() || 'เอกสารภาพถ่ายไม่ชัดเจน หรือข้อมูลไม่ครบถ้วนตามเงื่อนไข กรุณาแก้ไขและส่งใหม่';
+
+    try {
+      setProcessingId(targetUserForReject.user_id);
+      if (targetUserForReject.role === 'merchant') {
+        await MerchantRegistrationService.rejectMerchant(targetUserForReject.user_id, reasonToSave);
+      } else if (targetUserForReject.role === 'rider') {
+        await RiderRegistrationService.rejectRider(targetUserForReject.user_id, reasonToSave);
+      }
+
+      try {
+        await supabase.rpc('fn_admin_verify_user', {
+          p_user_id: targetUserForReject.user_id,
+          p_approve: false,
+        });
+      } catch {}
+
+      Alert.alert(
+        'บันทึกการปฏิเสธเรียบร้อย',
+        `ระบบได้บันทึกเหตุผล: "${reasonToSave}" และส่งการแจ้งเตือนให้ผู้สมัครแก้ไขเอกสารเรียบร้อยแล้ว`
+      );
+
+      setUserRejectModalVisible(false);
+      setTargetUserForReject(null);
+      setAuditModalVisible(false);
+      setSelectedUserForAudit(null);
+      await loadData();
+    } catch (err: any) {
+      Alert.alert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถปฏิเสธใบสมัครได้');
     } finally {
       setProcessingId(null);
     }
@@ -753,7 +812,7 @@ export default function AdminVerifyScreen() {
                         <TouchableOpacity
                           style={styles.rejectBtn}
                           disabled={isProcessing}
-                          onPress={() => handleVerifyUser(m.user_id, 'merchant', false)}
+                          onPress={() => handleOpenUserRejectModal(m)}
                         >
                           <Text style={styles.rejectBtnText}>ปฏิเสธ</Text>
                         </TouchableOpacity>
@@ -883,7 +942,7 @@ export default function AdminVerifyScreen() {
                         <TouchableOpacity
                           style={styles.rejectBtn}
                           disabled={isProcessing}
-                          onPress={() => handleVerifyUser(r.user_id, 'rider', false)}
+                          onPress={() => handleOpenUserRejectModal(r)}
                         >
                           <Text style={styles.rejectBtnText}>ปฏิเสธ</Text>
                         </TouchableOpacity>
@@ -1970,7 +2029,7 @@ export default function AdminVerifyScreen() {
                 style={styles.modalRejectBtn}
                 onPress={() => {
                   if (selectedUserForAudit) {
-                    handleVerifyUser(selectedUserForAudit.user_id, selectedUserForAudit.role, false);
+                    handleOpenUserRejectModal(selectedUserForAudit);
                   }
                 }}
               >
@@ -2102,6 +2161,95 @@ export default function AdminVerifyScreen() {
                 activeOpacity={0.8}
               >
                 <Text style={styles.confirmRejectText}>ยืนยันปฏิเสธ</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* ========================================================================= */}
+      {/* REJECTION MODAL FOR USER APPLICATIONS (ระบุเหตุผล / ขอให้แก้ไขเอกสาร)      */}
+      {/* ========================================================================= */}
+      <Modal visible={userRejectModalVisible} transparent={true} animationType="fade">
+        <View style={styles.rejectModalOverlay}>
+          <View style={styles.rejectModalContent}>
+            <Text style={styles.rejectModalTitle}>
+              {targetUserForReject?.role === 'merchant'
+                ? 'ปฏิเสธใบสมัครร้านค้า / ให้แก้ไขเอกสาร'
+                : 'ปฏิเสธใบสมัครไรเดอร์ / ให้แก้ไขเอกสาร'}
+            </Text>
+            <Text style={styles.rejectModalShop}>
+              ผู้สมัคร: {targetUserForReject?.full_name} (ID: #{targetUserForReject?.user_id})
+            </Text>
+            <Text style={styles.rejectModalSub}>
+              กรุณาระบุเหตุผลในการไม่อนุมัติ หรือสิ่งที่ต้องแก้ไข เพื่อส่งแจ้งเตือนให้ผู้สมัครเปิดแอปและแก้ไขเอกสาร:
+            </Text>
+
+            {/* Quick Reason Preset Chips */}
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}>
+              {(targetUserForReject?.role === 'rider'
+                ? [
+                    '📷 รูปถ่ายใบขับขี่ไม่ชัดเจน / เบลอ',
+                    '🪪 เลขประจำตัวประชาชนหรือใบขับขี่ไม่ถูกต้อง',
+                    '🏦 ข้อมูลบัญชีธนาคารไม่ตรงกับชื่อผู้สมัคร',
+                    '🛵 รูปถ่ายยานพาหนะหรือป้ายทะเบียนไม่ชัดเจน',
+                  ]
+                : [
+                    '🏪 รูปถ่ายหน้าร้านไม่ชัดเจนหรือไม่ตรงกับชื่อร้าน',
+                    '📍 พิกัดที่ตั้งร้านค้าไม่ตรงกับที่อยู่จริง',
+                    '🏦 ข้อมูลบัญชีธนาคารไม่ตรงกับชื่อเจ้าของร้าน',
+                    '📋 ข้อมูลเมนูหรือประเภทอาหารไม่ชัดเจน',
+                  ]
+              ).map((preset) => {
+                const textOnly = preset.replace(/^[^\s]+\s/, '');
+                const isSelected = userRejectionReason === textOnly;
+                return (
+                  <TouchableOpacity
+                    key={preset}
+                    style={{
+                      backgroundColor: isSelected ? '#3F3F46' : '#27272A',
+                      paddingHorizontal: 8,
+                      paddingVertical: 6,
+                      borderRadius: 6,
+                      borderWidth: 1,
+                      borderColor: isSelected ? '#FACC15' : '#3F3F46',
+                    }}
+                    onPress={() => setUserRejectionReason(textOnly)}
+                    activeOpacity={0.7}
+                  >
+                    <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '700' }}>{preset}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            <TextInput
+              style={styles.rejectInput}
+              placeholder="พิมพ์ระบุเหตุผล หรือคำแนะนำในการแก้ไขเอกสาร..."
+              placeholderTextColor="#71717A"
+              multiline
+              numberOfLines={3}
+              value={userRejectionReason}
+              onChangeText={setUserRejectionReason}
+            />
+
+            <View style={styles.rejectModalBtns}>
+              <TouchableOpacity
+                style={styles.cancelRejectBtn}
+                onPress={() => {
+                  setUserRejectModalVisible(false);
+                  setTargetUserForReject(null);
+                }}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.cancelRejectText}>ยกเลิก</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.confirmRejectBtn}
+                onPress={handleConfirmRejectUserApplication}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.confirmRejectText}>ยืนยันปฏิเสธ & ส่งให้แก้ไข</Text>
               </TouchableOpacity>
             </View>
           </View>

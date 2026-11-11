@@ -19,41 +19,78 @@ export default function PendingApprovalScreen() {
     }
   };
 
+  const isRejected = profile?.status === 'rejected';
   const roleText = profile?.role === 'merchant' ? 'ร้านอาหาร' : 'ไรเดอร์ส่งอาหาร';
 
   return (
     <SafeAreaView style={styles.safeArea}>
       <View style={styles.container}>
         <View style={styles.card}>
-          <View style={styles.iconCircle}>
-            <Text style={styles.icon}>⏳</Text>
+          <View style={[styles.iconCircle, isRejected && styles.iconCircleRejected]}>
+            <Text style={styles.icon}>{isRejected ? '⚠️' : '⏳'}</Text>
           </View>
 
-          <Text style={styles.title}>อยู่ระหว่างการตรวจสอบ</Text>
-          <View style={styles.roleBadge}>
-            <Text style={styles.roleBadgeText}>บทบาท: {roleText}</Text>
-          </View>
-
-          <Text style={styles.description}>
-            บัญชีของคุณได้รับการลงทะเบียนเรียบร้อยแล้ว ขณะนี้เจ้าหน้าที่ผู้ดูแลระบบ (Admin)
-            กำลังตรวจสอบข้อมูลและเอกสารเพื่อความปลอดภัยและมาตรฐานของระบบ
+          <Text style={[styles.title, isRejected && styles.titleRejected]}>
+            {isRejected ? 'เอกสารไม่ผ่านการอนุมัติ' : 'อยู่ระหว่างการตรวจสอบ'}
           </Text>
-
-          <View style={styles.tipBox}>
-            <Text style={styles.tipText}>
-              💡 เมื่อได้รับการอนุมัติแล้ว คุณจะสามารถเข้าใช้งานระบบและเริ่มรับออเดอร์/งานส่งอาหารได้ทันที
+          <View style={[styles.roleBadge, isRejected && styles.roleBadgeRejected]}>
+            <Text style={[styles.roleBadgeText, isRejected && styles.roleBadgeTextRejected]}>
+              บทบาท: {roleText} {isRejected ? '(ขอให้แก้ไขเอกสาร)' : ''}
             </Text>
           </View>
 
+          <Text style={styles.description}>
+            {isRejected
+              ? 'ผู้ดูแลระบบ (Admin) ได้ตรวจสอบข้อมูลของคุณแล้ว และพบข้อมูลหรือเอกสารที่ต้องดำเนินการแก้ไขเพิ่มเติมเพื่อความถูกต้องและปลอดภัย:'
+              : 'บัญชีของคุณได้รับการลงทะเบียนเรียบร้อยแล้ว ขณะนี้เจ้าหน้าที่ผู้ดูแลระบบ (Admin) กำลังตรวจสอบข้อมูลและเอกสารเพื่อความปลอดภัยและมาตรฐานของระบบ'}
+          </Text>
+
+          {/* Rejection Reason Notice Box */}
+          {isRejected && (
+            <View style={styles.rejectionBox}>
+              <Text style={styles.rejectionLabel}>⚠️ รายละเอียดและเหตุผลจากผู้ดูแลระบบ:</Text>
+              <Text style={styles.rejectionText}>
+                {profile?.rejection_reason || 'เอกสารภาพถ่ายไม่ชัดเจน หรือข้อมูลไม่ครบถ้วน กรุณาถ่ายใหม่และแก้ไขข้อมูล'}
+              </Text>
+            </View>
+          )}
+
+          {/* Edit Documents Action Button */}
+          {isRejected && (
+            <TouchableOpacity
+              style={styles.editDocsBtn}
+              onPress={() => {
+                if (profile?.role === 'merchant') {
+                  router.replace('/(auth)/merchant-register');
+                } else {
+                  router.replace('/(auth)/rider-register');
+                }
+              }}
+              activeOpacity={0.85}
+            >
+              <Text style={styles.editDocsBtnText}>📝 ไปแก้ไขเอกสารและส่งข้อมูลใหม่ →</Text>
+            </TouchableOpacity>
+          )}
+
+          {!isRejected && (
+            <View style={styles.tipBox}>
+              <Text style={styles.tipText}>
+                💡 เมื่อได้รับการอนุมัติแล้ว คุณจะสามารถเข้าใช้งานระบบและเริ่มรับออเดอร์/งานส่งอาหารได้ทันที
+              </Text>
+            </View>
+          )}
+
           <TouchableOpacity
-            style={styles.refreshButton}
+            style={[styles.refreshButton, isRejected && styles.refreshButtonSecondary]}
             onPress={handleCheckStatus}
             disabled={refreshing}
           >
             {refreshing ? (
-              <ActivityIndicator color="#000000" />
+              <ActivityIndicator color={isRejected ? '#FFFFFF' : '#000000'} />
             ) : (
-              <Text style={styles.refreshButtonText}>ตรวจเช็กสถานะการอนุมัติ</Text>
+              <Text style={[styles.refreshButtonText, isRejected && styles.refreshButtonTextSecondary]}>
+                ตรวจเช็กสถานะการอนุมัติ
+              </Text>
             )}
           </TouchableOpacity>
 
@@ -96,6 +133,10 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginBottom: 16,
   },
+  iconCircleRejected: {
+    backgroundColor: 'rgba(239, 68, 68, 0.15)',
+    borderColor: '#EF4444',
+  },
   icon: {
     fontSize: 32,
   },
@@ -104,6 +145,10 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     color: '#FFFFFF',
     marginBottom: 8,
+    textAlign: 'center',
+  },
+  titleRejected: {
+    color: '#EF4444',
   },
   roleBadge: {
     backgroundColor: 'rgba(250, 204, 21, 0.15)',
@@ -112,17 +157,58 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     marginBottom: 16,
   },
+  roleBadgeRejected: {
+    backgroundColor: 'rgba(239, 68, 68, 0.15)',
+  },
   roleBadgeText: {
     fontSize: 12,
     fontWeight: '800',
     color: '#FACC15',
+  },
+  roleBadgeTextRejected: {
+    color: '#EF4444',
   },
   description: {
     fontSize: 13,
     color: '#A1A1AA',
     textAlign: 'center',
     lineHeight: 20,
-    marginBottom: 20,
+    marginBottom: 16,
+  },
+  rejectionBox: {
+    backgroundColor: '#1E1214',
+    borderWidth: 1,
+    borderColor: '#EF4444',
+    borderRadius: 12,
+    padding: 14,
+    width: '100%',
+    marginBottom: 16,
+  },
+  rejectionLabel: {
+    color: '#EF4444',
+    fontSize: 12,
+    fontWeight: '800',
+    marginBottom: 4,
+  },
+  rejectionText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    lineHeight: 19,
+    fontWeight: '600',
+  },
+  editDocsBtn: {
+    width: '100%',
+    backgroundColor: '#FACC15',
+    borderRadius: 12,
+    paddingVertical: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 12,
+  },
+  editDocsBtnText: {
+    color: '#000000',
+    fontSize: 14,
+    fontWeight: '900',
   },
   tipBox: {
     backgroundColor: '#18181B',
@@ -147,10 +233,18 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginBottom: 12,
   },
+  refreshButtonSecondary: {
+    backgroundColor: '#27272A',
+    borderWidth: 1,
+    borderColor: '#3F3F46',
+  },
   refreshButtonText: {
     color: '#000000',
     fontSize: 15,
     fontWeight: '900',
+  },
+  refreshButtonTextSecondary: {
+    color: '#FFFFFF',
   },
   logoutButton: {
     paddingVertical: 10,

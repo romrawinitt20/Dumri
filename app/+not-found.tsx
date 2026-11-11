@@ -19,7 +19,10 @@ export default function NotFoundScreen() {
       return;
     }
 
-    if (profile.status === 'pending' && (profile.role === 'merchant' || profile.role === 'rider')) {
+    if (
+      (profile.status === 'pending' || profile.status === 'rejected') &&
+      (profile.role === 'merchant' || profile.role === 'rider')
+    ) {
       router.replace('/pending-approval');
       return;
     }

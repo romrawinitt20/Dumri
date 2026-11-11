@@ -16,7 +16,10 @@ export default function IndexScreen() {
     }
 
     // Role-based routing
-    if (profile.status === 'pending' && (profile.role === 'merchant' || profile.role === 'rider')) {
+    if (
+      (profile.status === 'pending' || profile.status === 'rejected') &&
+      (profile.role === 'merchant' || profile.role === 'rider')
+    ) {
       router.replace('/pending-approval');
       return;
     }

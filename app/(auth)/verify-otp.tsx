@@ -71,7 +71,7 @@ export default function VerifyOtpScreen() {
         if (!profileErr && profiles && profiles.length > 0) {
           await refreshProfile();
           const p = profiles[0];
-          if (p.status === 'pending' && (p.role === 'merchant' || p.role === 'rider')) {
+          if ((p.status === 'pending' || p.status === 'rejected') && (p.role === 'merchant' || p.role === 'rider')) {
             router.replace('/pending-approval');
           } else {
             router.replace(
