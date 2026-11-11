@@ -376,6 +376,48 @@ test('Rider Registration: Proximity GPS matching automatically detects closest z
   assert.strictEqual(matchZone(17.0650, 103.1190), 3);
 });
 
+test('Rider Registration: Disqualify completely purges rider from pending list (ยกเลิกแล้วหายไปเลย)', () => {
+  let pendingList = [
+    { user_id: 88881, role: 'rider', full_name: 'นายอดิศักดิ์ ว่องไว', status: 'pending' },
+    { user_id: 88882, role: 'rider', full_name: 'นายบุญมี ขี่เร็ว', status: 'pending' },
+  ];
+
+  const disqualifyRider = (userId) => {
+    pendingList = pendingList.filter((r) => r.user_id !== userId);
+    return {
+      user_id: userId,
+      status: 'disqualified',
+      reason: 'ไม่ผ่านคุณสมบัติตามเกณฑ์ที่ระบบกำหนด',
+    };
+  };
+
+  const result = disqualifyRider(88881);
+
+  assert.strictEqual(result.status, 'disqualified');
+  assert.strictEqual(pendingList.length, 1);
+  assert.strictEqual(pendingList.some((r) => r.user_id === 88881), false, 'Disqualified rider must completely disappear from pending list');
+});
+
+test('Merchant Registration: Disqualify completely purges merchant from pending list (ยกเลิกแล้วหายไปเลย)', () => {
+  let pendingList = [
+    { user_id: 77701, role: 'merchant', shop_name: 'ร้านต้มยำโบราณ', status: 'pending' },
+  ];
+
+  const disqualifyMerchant = (userId) => {
+    pendingList = pendingList.filter((m) => m.user_id !== userId);
+    return {
+      user_id: userId,
+      status: 'disqualified',
+      reason: 'ไม่ผ่านคุณสมบัติตามเกณฑ์ที่ระบบกำหนด',
+    };
+  };
+
+  const result = disqualifyMerchant(77701);
+
+  assert.strictEqual(result.status, 'disqualified');
+  assert.strictEqual(pendingList.length, 0, 'Disqualified merchant must completely disappear from pending list');
+});
+
 // 10. Merchant Profile Management & Admin Approval Workflow for Sensitive Data
 class MockMerchantProfileEngine {
   constructor() {

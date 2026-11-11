@@ -400,4 +400,80 @@ export class RiderRegistrationService {
       console.warn('Error rejecting rider locally:', err);
     }
   }
+
+  /**
+   * Disqualify a rider application completely without revision (ไม่ผ่านคุณสมบัติ - ยกเลิกแล้วนำออกจากรายการทันที)
+   * Purges application from pending list so it disappears completely from Admin verification screen
+   */
+  static async disqualifyRider(userId: number, reason?: string): Promise<void> {
+    try {
+      const disqualificationReason = reason?.trim() || 'ไม่ผ่านคุณสมบัติตามเกณฑ์ที่ระบบกำหนด';
+      const nowIso = new Date().toISOString();
+
+      // 1. Remove completely from pending riders so it disappears from Admin verification
+      const raw = await AsyncStorage.getItem(STORAGE_KEY_PENDING_RIDERS);
+      if (raw) {
+        const list = JSON.parse(raw);
+        const filtered = list.filter((r: any) => r.user_id !== userId);
+        await AsyncStorage.setItem(STORAGE_KEY_PENDING_RIDERS, JSON.stringify(filtered));
+      }
+
+      // 2. Record in disqualified applications archive
+      const rawArchived = await AsyncStorage.getItem('dumri_disqualified_applications');
+      const archivedList = rawArchived ? JSON.parse(rawArchived) : [];
+      const archIdx = archivedList.findIndex((item: any) => item.user_id === userId);
+      const archItem = {
+        user_id: userId,
+        role: 'rider',
+        status: 'disqualified',
+        reason: disqualificationReason,
+        disqualified_at: nowIso,
+      };
+      if (archIdx !== -1) {
+        archivedList[archIdx] = archItem;
+      } else {
+        archivedList.unshift(archItem);
+      }
+      await AsyncStorage.setItem('dumri_disqualified_applications', JSON.stringify(archivedList));
+
+      // 3. Remove from rejected applications if present
+      const rawRejected = await AsyncStorage.getItem('dumri_rejected_applications');
+      if (rawRejected) {
+        const rejList = JSON.parse(rawRejected);
+        const filtered = rejList.filter((item: any) => item.user_id !== userId);
+        await AsyncStorage.setItem('dumri_rejected_applications', JSON.stringify(filtered));
+      }
+
+      // 4. Update active profile if currently logged in
+      const activeRaw = await AsyncStorage.getItem('dumri_active_profile');
+      if (activeRaw) {
+        const active = JSON.parse(activeRaw);
+        if (active.id === userId) {
+          active.status = 'disqualified';
+          active.rejection_reason = disqualificationReason;
+          await AsyncStorage.setItem('dumri_active_profile', JSON.stringify(active));
+        }
+      }
+
+      // 5. Update rider profile
+      const profRaw = await AsyncStorage.getItem(`dumri_rider_profile_${userId}`);
+      if (profRaw) {
+        const prof = JSON.parse(profRaw);
+        prof.is_verified = false;
+        prof.status = 'disqualified';
+        prof.rejection_reason = disqualificationReason;
+        await AsyncStorage.setItem(`dumri_rider_profile_${userId}`, JSON.stringify(prof));
+      }
+
+      // 6. Send notification to rider applicant
+      await sendUserNotification(userId, {
+        type: 'rejection',
+        title: '❌ ใบสมัครไม่ผ่านคุณสมบัติ',
+        body: `ใบสมัครไรเดอร์ของคุณไม่ผ่านการพิจารณา (${disqualificationReason})`,
+        data: { status: 'disqualified', role: 'rider' },
+      });
+    } catch (err) {
+      console.warn('Error disqualifying rider locally:', err);
+    }
+  }
 }

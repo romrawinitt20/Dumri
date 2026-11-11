@@ -443,6 +443,67 @@ export default function AdminVerifyScreen() {
     }
   };
 
+  // Disqualify User Application (ยกเลิกแบบไม่มีเหตุผล / ไม่ผ่านคุณสมบัติ - ยกเลิกแล้วหายไปเลย)
+  const handleConfirmDisqualifyUser = async () => {
+    if (!targetUserForReject) return;
+    const user = targetUserForReject;
+
+    const doDisqualify = async () => {
+      try {
+        setProcessingId(user.user_id);
+        if (user.role === 'merchant') {
+          await MerchantRegistrationService.disqualifyMerchant(user.user_id);
+        } else if (user.role === 'rider') {
+          await RiderRegistrationService.disqualifyRider(user.user_id);
+        }
+
+        try {
+          await supabase.rpc('fn_admin_verify_user', {
+            p_user_id: user.user_id,
+            p_approve: false,
+          });
+        } catch {}
+
+        Alert.alert(
+          'ยกเลิกใบสมัครเรียบร้อยแล้ว',
+          `ระบบได้ตัดสิทธิ์และยกเลิกใบสมัครของ "${user.full_name}" แล้ว (ไม่ผ่านคุณสมบัติ และนำออกจากรายการรอตรวจสอบเรียบร้อยแล้ว)`
+        );
+
+        setUserRejectModalVisible(false);
+        setTargetUserForReject(null);
+        setAuditModalVisible(false);
+        setSelectedUserForAudit(null);
+        await loadData();
+      } catch (err: any) {
+        Alert.alert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถยกเลิกใบสมัครได้');
+      } finally {
+        setProcessingId(null);
+      }
+    };
+
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      const confirmed = window.confirm(
+        `ยืนยันไม่ผ่านคุณสมบัติ?\n\nคุณต้องการยกเลิกใบสมัครของ "${user.full_name}" หรือไม่?\n(ใบสมัครจะถูกตัดสิทธิ์และนำออกจากรายการตรวจสอบทันทีโดยไม่ต้องระบุเหตุผล)`
+      );
+      if (confirmed) {
+        await doDisqualify();
+      }
+    } else {
+      Alert.alert(
+        'ยืนยันไม่ผ่านคุณสมบัติ?',
+        `คุณต้องการยกเลิกใบสมัครของ "${user.full_name}" หรือไม่?\n\n(ใบสมัครจะถูกตัดสิทธิ์และนำออกจากรายการตรวจสอบทันทีโดยไม่ต้องระบุเหตุผล)`,
+        [
+          { text: 'ย้อนกลับ', style: 'cancel' },
+          {
+            text: 'ยืนยันยกเลิก & นำออกทันที',
+            style: 'destructive',
+            onPress: doDisqualify,
+          },
+        ]
+      );
+    }
+  };
+
   // Approve Withdrawal Payout
   const handleApproveWithdrawal = async (req: WithdrawalRequest) => {
     try {
@@ -2345,12 +2406,14 @@ export default function AdminVerifyScreen() {
                     '🪪 เลขประจำตัวประชาชนหรือใบขับขี่ไม่ถูกต้อง',
                     '🏦 ข้อมูลบัญชีธนาคารไม่ตรงกับชื่อผู้สมัคร',
                     '🛵 รูปถ่ายยานพาหนะหรือป้ายทะเบียนไม่ชัดเจน',
+                    '🚫 ไม่ผ่านคุณสมบัติตามเกณฑ์ (ตัดสิทธิ์ถาวร)',
                   ]
                 : [
                     '🏪 รูปถ่ายหน้าร้านไม่ชัดเจนหรือไม่ตรงกับชื่อร้าน',
                     '📍 พิกัดที่ตั้งร้านค้าไม่ตรงกับที่อยู่จริง',
                     '🏦 ข้อมูลบัญชีธนาคารไม่ตรงกับชื่อเจ้าของร้าน',
                     '📋 ข้อมูลเมนูหรือประเภทอาหารไม่ชัดเจน',
+                    '🚫 ไม่ผ่านคุณสมบัติตามเกณฑ์ (ตัดสิทธิ์ถาวร)',
                   ]
               ).map((preset) => {
                 const textOnly = preset.replace(/^[^\s]+\s/, '');
@@ -2384,6 +2447,47 @@ export default function AdminVerifyScreen() {
               value={userRejectionReason}
               onChangeText={setUserRejectionReason}
             />
+
+            {/* Option: ไม่ผ่านคุณสมบัติ (ยกเลิกแล้วหายไปเลย ไม่ต้องระบุเหตุผล) */}
+            <View
+              style={{
+                marginTop: 12,
+                marginBottom: 12,
+                paddingTop: 12,
+                borderTopWidth: 1,
+                borderTopColor: '#27272A',
+              }}
+            >
+              <Text style={{ color: '#A1A1AA', fontSize: 11, marginBottom: 8, fontWeight: '600' }}>
+                หรือ หากผู้สมัครขาดคุณสมบัติ / ไม่ผ่านเกณฑ์ (ยกเลิกถาวร):
+              </Text>
+              <TouchableOpacity
+                style={{
+                  backgroundColor: '#2A0E0E',
+                  borderWidth: 1.5,
+                  borderColor: '#DC2626',
+                  borderRadius: 8,
+                  paddingVertical: 10,
+                  paddingHorizontal: 12,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 8,
+                }}
+                onPress={handleConfirmDisqualifyUser}
+                activeOpacity={0.8}
+              >
+                <Text style={{ fontSize: 16 }}>🚫</Text>
+                <View style={{ alignItems: 'center' }}>
+                  <Text style={{ color: '#FCA5A5', fontSize: 13, fontWeight: '800' }}>
+                    ไม่ผ่านคุณสมบัติ (ยกเลิกแล้วนำออกจากรายการทันที)
+                  </Text>
+                  <Text style={{ color: '#9CA3AF', fontSize: 10, marginTop: 1 }}>
+                    ไม่ต้องระบุเหตุผล • ตัดสิทธิ์และลบใบสมัครออกจากหน้านี้ทันที
+                  </Text>
+                </View>
+              </TouchableOpacity>
+            </View>
 
             <View style={styles.rejectModalBtns}>
               <TouchableOpacity

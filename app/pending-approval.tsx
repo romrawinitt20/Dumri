@@ -11,7 +11,8 @@ export default function PendingApprovalScreen() {
   const [notifications, setNotifications] = useState<UserNotificationItem[]>([]);
   const router = useRouter();
 
-  const isRejected = profile?.status === 'rejected' || profile?.status === 'needs_revision';
+  const isDisqualified = profile?.status === 'disqualified';
+  const isRejected = (profile?.status === 'rejected' || profile?.status === 'needs_revision') && !isDisqualified;
   const roleText = profile?.role === 'merchant' ? 'ร้านอาหาร' : 'ไรเดอร์ส่งอาหาร';
 
   useEffect(() => {
@@ -39,16 +40,20 @@ export default function PendingApprovalScreen() {
     <SafeAreaView style={styles.safeArea}>
       <View style={styles.container}>
         <View style={styles.card}>
-          <View style={[styles.iconCircle, isRejected && styles.iconCircleRejected]}>
-            <Text style={styles.icon}>{isRejected ? '⚠️' : '⏳'}</Text>
+          <View style={[styles.iconCircle, (isRejected || isDisqualified) && styles.iconCircleRejected]}>
+            <Text style={styles.icon}>{isDisqualified ? '❌' : isRejected ? '⚠️' : '⏳'}</Text>
           </View>
 
-          <Text style={[styles.title, isRejected && styles.titleRejected]}>
-            {isRejected ? 'เอกสารไม่ผ่านการอนุมัติ (รอแก้ไข)' : 'อยู่ระหว่างการตรวจสอบ (รอตรวจสอบ)'}
+          <Text style={[styles.title, (isRejected || isDisqualified) && styles.titleRejected]}>
+            {isDisqualified
+              ? 'ใบสมัครไม่ผ่านคุณสมบัติ (ถูกยกเลิก)'
+              : isRejected
+              ? 'เอกสารไม่ผ่านการอนุมัติ (รอแก้ไข)'
+              : 'อยู่ระหว่างการตรวจสอบ (รอตรวจสอบ)'}
           </Text>
-          <View style={[styles.roleBadge, isRejected && styles.roleBadgeRejected]}>
-            <Text style={[styles.roleBadgeText, isRejected && styles.roleBadgeTextRejected]}>
-              บทบาท: {roleText} • สถานะ: {isRejected ? 'รอแก้ไข' : 'รอตรวจสอบ'}
+          <View style={[styles.roleBadge, (isRejected || isDisqualified) && styles.roleBadgeRejected]}>
+            <Text style={[styles.roleBadgeText, (isRejected || isDisqualified) && styles.roleBadgeTextRejected]}>
+              บทบาท: {roleText} • สถานะ: {isDisqualified ? 'ไม่ผ่านคุณสมบัติ' : isRejected ? 'รอแก้ไข' : 'รอตรวจสอบ'}
             </Text>
           </View>
 
@@ -61,17 +66,24 @@ export default function PendingApprovalScreen() {
           )}
 
           <Text style={styles.description}>
-            {isRejected
+            {isDisqualified
+              ? 'ขออภัย ใบสมัครของคุณไม่ผ่านการพิจารณาตามเกณฑ์คุณสมบัติที่ Dumri Delivery กำหนด และระบบได้ยกเลิกใบสมัครของคุณแล้ว'
+              : isRejected
               ? 'ผู้ดูแลระบบ (Admin) ได้ตรวจสอบข้อมูลของคุณแล้ว และพบข้อมูลหรือเอกสารที่ต้องดำเนินการแก้ไขเพิ่มเติมเพื่อความถูกต้องและปลอดภัย:'
               : 'บัญชีของคุณได้รับการลงทะเบียนเรียบร้อยแล้ว ขณะนี้เจ้าหน้าที่ผู้ดูแลระบบ (Admin) กำลังตรวจสอบข้อมูลและเอกสารเพื่อความปลอดภัยและมาตรฐานของระบบ'}
           </Text>
 
-          {/* Rejection Reason Notice Box */}
-          {isRejected && (
+          {/* Rejection / Disqualification Reason Notice Box */}
+          {(isRejected || isDisqualified) && (
             <View style={styles.rejectionBox}>
-              <Text style={styles.rejectionLabel}>⚠️ รายละเอียดและเหตุผลจากผู้ดูแลระบบ:</Text>
+              <Text style={styles.rejectionLabel}>
+                {isDisqualified ? '❌ ข้อมูลการพิจารณา:' : '⚠️ รายละเอียดและเหตุผลจากผู้ดูแลระบบ:'}
+              </Text>
               <Text style={styles.rejectionText}>
-                {profile?.rejection_reason || 'เอกสารภาพถ่ายไม่ชัดเจน หรือข้อมูลไม่ครบถ้วน กรุณาถ่ายใหม่และแก้ไขข้อมูล'}
+                {profile?.rejection_reason ||
+                  (isDisqualified
+                    ? 'ไม่ผ่านคุณสมบัติตามเกณฑ์ที่ระบบกำหนด'
+                    : 'เอกสารภาพถ่ายไม่ชัดเจน หรือข้อมูลไม่ครบถ้วน กรุณาถ่ายใหม่และแก้ไขข้อมูล')}
               </Text>
             </View>
           )}
@@ -93,7 +105,23 @@ export default function PendingApprovalScreen() {
             </TouchableOpacity>
           )}
 
-          {!isRejected && (
+          {isDisqualified && (
+            <TouchableOpacity
+              style={[styles.editDocsBtn, { backgroundColor: '#3F1212', borderColor: '#EF4444' }]}
+              onPress={() => {
+                if (profile?.role === 'merchant') {
+                  router.replace('/(auth)/merchant-register');
+                } else {
+                  router.replace('/(auth)/rider-register');
+                }
+              }}
+              activeOpacity={0.85}
+            >
+              <Text style={[styles.editDocsBtnText, { color: '#FCA5A5' }]}>🔄 ลงทะเบียนสมัครใหม่อีกครั้ง →</Text>
+            </TouchableOpacity>
+          )}
+
+          {!isRejected && !isDisqualified && (
             <View style={styles.tipBox}>
               <Text style={styles.tipText}>
                 💡 เมื่อได้รับการอนุมัติแล้ว คุณจะสามารถเข้าใช้งานระบบและเริ่มรับออเดอร์/งานส่งอาหารได้ทันที
