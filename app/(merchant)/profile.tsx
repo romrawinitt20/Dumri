@@ -712,7 +712,7 @@ export default function MerchantProfileScreen() {
                 <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
                   <Text style={styles.sectionTitle}>ข้อมูลสำคัญประจำร้านค้า</Text>
                   <View style={styles.verifiedBadge}>
-                    <TabIcon name="check" color="#FFFFFF" size={12} />
+                    <TabIcon name="check" color="#4ADE80" size={12} />
                     <Text style={styles.verifiedBadgeText}>อนุมัติแล้ว</Text>
                   </View>
                 </View>
@@ -1422,7 +1422,7 @@ const styles = StyleSheet.create({
   pendingRequestCard: {
     backgroundColor: '#18181B',
     borderWidth: 1,
-    borderColor: '#3F3F46',
+    borderColor: '#FACC15',
     borderRadius: 12,
     padding: 14,
     marginBottom: 16,
@@ -1434,15 +1434,15 @@ const styles = StyleSheet.create({
     marginBottom: 6,
   },
   pendingBadge: {
-    backgroundColor: '#27272A',
+    backgroundColor: 'rgba(250, 204, 21, 0.15)',
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 6,
     borderWidth: 1,
-    borderColor: '#3F3F46',
+    borderColor: '#FACC15',
   },
   pendingBadgeText: {
-    color: '#FFFFFF',
+    color: '#FACC15',
     fontSize: 12,
     fontWeight: '800',
   },
@@ -1498,7 +1498,7 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   rejectedRequestCard: {
-    backgroundColor: '#1E1212',
+    backgroundColor: 'rgba(239, 68, 68, 0.12)',
     borderWidth: 1,
     borderColor: '#EF4444',
     borderRadius: 12,
@@ -1506,7 +1506,7 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   rejectedTitle: {
-    color: '#F87171',
+    color: '#EF4444',
     fontSize: 13,
     fontWeight: '800',
     marginBottom: 4,
@@ -1557,15 +1557,15 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    backgroundColor: 'rgba(34, 197, 94, 0.15)',
     borderWidth: 1,
-    borderColor: '#3F3F46',
+    borderColor: '#22C55E',
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 6,
   },
   verifiedBadgeText: {
-    color: '#FFFFFF',
+    color: '#4ADE80',
     fontSize: 11,
     fontWeight: '800',
   },

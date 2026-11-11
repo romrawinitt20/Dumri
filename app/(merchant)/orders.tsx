@@ -328,8 +328,20 @@ export default function MerchantOrdersScreen() {
                         น.
                       </Text>
                     </View>
-                    <View style={styles.statusBadge}>
-                      <Text style={styles.statusBadgeText}>
+                    <View
+                      style={[
+                        styles.statusBadge,
+                        order.status === 'delivered' && styles.statusBadgeDelivered,
+                        (order.status === 'cancelled' || order.status === 'merchant_rejected') && styles.statusBadgeRejected,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.statusBadgeText,
+                          order.status === 'delivered' && styles.statusBadgeTextDelivered,
+                          (order.status === 'cancelled' || order.status === 'merchant_rejected') && styles.statusBadgeTextRejected,
+                        ]}
+                      >
                         {order.status === 'placed'
                           ? '🔔 ออเดอร์ใหม่'
                           : order.status === 'merchant_accepted'
@@ -342,6 +354,10 @@ export default function MerchantOrdersScreen() {
                           ? '🛵 ไรเดอร์กำลังส่ง'
                           : order.status === 'delivered'
                           ? '✨ สำเร็จแล้ว'
+                          : order.status === 'merchant_rejected'
+                          ? '❌ ปฏิเสธออเดอร์'
+                          : order.status === 'cancelled'
+                          ? '❌ ยกเลิกแล้ว'
                           : order.status}
                       </Text>
                     </View>
@@ -688,17 +704,31 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   statusBadge: {
-    backgroundColor: '#1C1917',
+    backgroundColor: 'rgba(250, 204, 21, 0.15)',
     paddingVertical: 5,
     paddingHorizontal: 10,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: '#78350F',
+    borderColor: '#FACC15',
   },
   statusBadgeText: {
-    color: '#FBBF24',
+    color: '#FACC15',
     fontSize: 12,
     fontWeight: '800',
+  },
+  statusBadgeDelivered: {
+    backgroundColor: 'rgba(34, 197, 94, 0.15)',
+    borderColor: '#22C55E',
+  },
+  statusBadgeTextDelivered: {
+    color: '#4ADE80',
+  },
+  statusBadgeRejected: {
+    backgroundColor: 'rgba(239, 68, 68, 0.15)',
+    borderColor: '#EF4444',
+  },
+  statusBadgeTextRejected: {
+    color: '#EF4444',
   },
   customerBox: {
     backgroundColor: '#18181B',

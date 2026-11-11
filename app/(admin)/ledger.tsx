@@ -411,13 +411,13 @@ export default function AdminLedgerScreen() {
                   <View
                     style={[
                       styles.statusBadge,
-                      inv.status === 'paid' ? styles.statusOk : styles.statusMismatch,
+                      inv.status === 'paid' ? styles.statusOk : styles.statusPending,
                     ]}
                   >
                     <Text
                       style={[
                         styles.statusBadgeText,
-                        inv.status === 'paid' ? styles.statusTextOk : styles.statusTextMismatch,
+                        inv.status === 'paid' ? styles.statusTextOk : styles.statusTextPending,
                       ]}
                     >
                       {inv.status === 'paid' ? 'โอนแล้ว' : 'รอโอนเงิน'}
@@ -723,10 +723,19 @@ const styles = StyleSheet.create({
     borderRadius: 6,
   },
   statusOk: {
-    backgroundColor: '#0F2916',
+    backgroundColor: 'rgba(34, 197, 94, 0.15)',
+    borderWidth: 1,
+    borderColor: '#22C55E',
+  },
+  statusPending: {
+    backgroundColor: 'rgba(250, 204, 21, 0.15)',
+    borderWidth: 1,
+    borderColor: '#FACC15',
   },
   statusMismatch: {
-    backgroundColor: '#261212',
+    backgroundColor: 'rgba(239, 68, 68, 0.15)',
+    borderWidth: 1,
+    borderColor: '#EF4444',
   },
   statusBadgeText: {
     fontSize: 12,
@@ -735,8 +744,11 @@ const styles = StyleSheet.create({
   statusTextOk: {
     color: '#4ADE80',
   },
+  statusTextPending: {
+    color: '#FACC15',
+  },
   statusTextMismatch: {
-    color: '#F87171',
+    color: '#EF4444',
   },
   emptyBox: {
     padding: 20,
