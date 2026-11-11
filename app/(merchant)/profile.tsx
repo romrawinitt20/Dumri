@@ -97,6 +97,10 @@ export default function MerchantProfileScreen() {
   const [activeRequest, setActiveRequest] = useState<MerchantProfileChangeRequest | null>(null);
   const [latestRequest, setLatestRequest] = useState<MerchantProfileChangeRequest | null>(null);
 
+  // 5. Sensitive Edit Mode Toggle
+  const [isEditingSensitive, setIsEditingSensitive] = useState(false);
+  const [submittingSensitive, setSubmittingSensitive] = useState(false);
+
   useEffect(() => {
     loadData();
   }, [merchantId]);
@@ -263,12 +267,11 @@ export default function MerchantProfileScreen() {
     );
   };
 
-  // Save changes
-  const handleSaveAll = async () => {
+  // 1. Save direct branding and general store information (มีผลทันที)
+  const handleSaveGeneralInfo = async () => {
     try {
       setSaving(true);
 
-      // Validation
       if (!shopName.trim()) {
         showAlert('ข้อมูลไม่ครบถ้วน', 'กรุณาระบุชื่อร้านค้า');
         return;
@@ -285,52 +288,80 @@ export default function MerchantProfileScreen() {
         avatarUrl,
       };
 
-      // 1. Update direct profile info immediately
       await MerchantProfileService.updateDirectProfile(merchantId, directInput);
-
-      // 2. Check if sensitive fields changed
-      const sensitiveChanged = hasSensitiveChanges();
-
-      if (sensitiveChanged) {
-        if (!phone.trim() || phone.trim().replace(/[^0-9]/g, '').length < 9) {
-          showAlert('ข้อมูลไม่ถูกต้อง', 'กรุณาระบุเบอร์โทรศัพท์ที่ถูกต้อง (9-10 หลัก)');
-          return;
-        }
-        if (!bankAccount.trim()) {
-          showAlert('ข้อมูลไม่ถูกต้อง', 'กรุณาระบุเลขที่บัญชีธนาคาร');
-          return;
-        }
-
-        const sensitiveInput: SensitiveProfileUpdateInput = {
-          ownerName: ownerName.trim(),
-          phone: phone.trim().replace(/[^0-9]/g, ''),
-          bankName: bankName.trim(),
-          bankAccount: bankAccount.trim(),
-          bankAccountName: bankAccountName.trim() || ownerName.trim(),
-          reason: changeReason.trim(),
-          supportingPhotoUri: supportingPhoto,
-        };
-
-        const newRequest = await MerchantProfileService.requestSensitiveProfileUpdate(
-          merchantId,
-          sensitiveInput
-        );
-        setActiveRequest(newRequest);
-        setLatestRequest(newRequest);
-
-        showAlert(
-          'ส่งคำขอสำเร็จ 📝',
-          'บันทึกข้อมูลร้านค้าและรูปภาพเรียบร้อยแล้ว!\n\nส่วนข้อมูลสำคัญ (เบอร์โทร / บัญชีธนาคาร / ชื่อเจ้าของ) ได้ถูกส่งให้แอดมินเพื่อตรวจสอบและอนุมัติแล้วครับ'
-        );
-      } else {
-        showAlert('บันทึกสำเร็จ 🎉', 'อัปเดตข้อมูลร้านค้า รูปภาพหน้าปก และรูปภาพแบนเนอร์เรียบร้อยแล้ว');
-      }
-
+      showAlert('บันทึกสำเร็จ 🎉', 'อัปเดตข้อมูลร้านค้า รูปภาพหน้าปก และรูปภาพแบนเนอร์เรียบร้อยแล้ว (มีผลทันที)');
       await loadData();
     } catch (err: any) {
       showAlert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถบันทึกข้อมูลได้');
     } finally {
       setSaving(false);
+    }
+  };
+
+  // 2. Submit sensitive profile update request to Admin (ส่งให้แอดมินอนุมัติ)
+  const handleSubmitSensitiveRequest = async () => {
+    try {
+      setSubmittingSensitive(true);
+
+      const cleanPhone = phone.trim().replace(/[^0-9]/g, '');
+      if (!cleanPhone || cleanPhone.length < 9) {
+        showAlert('ข้อมูลไม่ถูกต้อง', 'กรุณาระบุเบอร์โทรศัพท์ที่ถูกต้อง (9-10 หลัก)');
+        return;
+      }
+      if (!bankAccount.trim()) {
+        showAlert('ข้อมูลไม่ถูกต้อง', 'กรุณาระบุเลขที่บัญชีธนาคาร');
+        return;
+      }
+      if (!ownerName.trim()) {
+        showAlert('ข้อมูลไม่ถูกต้อง', 'กรุณาระบุชื่อเจ้าของร้าน');
+        return;
+      }
+
+      const cleanOwner = ownerName.trim();
+      const cleanBankName = bankName.trim();
+      const cleanBankAccount = bankAccount.trim().replace(/[^0-9-]/g, '');
+
+      // Check if anything actually changed compared to current approved data
+      const hasChange =
+        cleanPhone !== originalPhone.trim().replace(/[^0-9]/g, '') ||
+        cleanOwner !== originalOwnerName.trim() ||
+        cleanBankName !== (originalProfile?.bank_name || '').trim() ||
+        cleanBankAccount !== (originalProfile?.bank_account || '').trim().replace(/[^0-9-]/g, '');
+
+      if (!hasChange) {
+        showAlert('ไม่พบการเปลี่ยนแปลง', 'ข้อมูลที่ระบุตรงกับข้อมูลที่อนุมัติแล้วในปัจจุบัน ไม่จำเป็นต้องยื่นคำขอใหม่ครับ');
+        setIsEditingSensitive(false);
+        return;
+      }
+
+      const sensitiveInput: SensitiveProfileUpdateInput = {
+        ownerName: cleanOwner,
+        phone: cleanPhone,
+        bankName: cleanBankName,
+        bankAccount: cleanBankAccount,
+        bankAccountName: bankAccountName.trim() || cleanOwner,
+        reason: changeReason.trim(),
+        supportingPhotoUri: supportingPhoto,
+      };
+
+      const newRequest = await MerchantProfileService.requestSensitiveProfileUpdate(
+        merchantId,
+        sensitiveInput
+      );
+      setActiveRequest(newRequest);
+      setLatestRequest(newRequest);
+      setIsEditingSensitive(false);
+
+      showAlert(
+        'ส่งคำขอสำเร็จ 📝',
+        'ระบบได้ส่งข้อมูลที่ขอเปลี่ยนแปลงไปยังแอดมินเพื่อตรวจสอบและอนุมัติเรียบร้อยแล้วครับ!\n\nข้อมูลเดิมจะยังคงถูกใช้งานต่อไป จนกว่าแอดมินจะดำเนินการอนุมัติ'
+      );
+
+      await loadData();
+    } catch (err: any) {
+      showAlert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถส่งคำขอได้');
+    } finally {
+      setSubmittingSensitive(false);
     }
   };
 
@@ -653,189 +684,301 @@ export default function MerchantProfileScreen() {
         )}
 
         {/* ========================================================================= */}
-        {/* SECTION 3: SENSITIVE INFO (ข้อมูลสำคัญ - ต้องผ่านการอนุมัติจากแอดมิน)     */}
+        {/* SECTION 3: SENSITIVE INFO (ข้อมูลสำคัญประจำร้านค้า - โชว์อย่างเดียว)       */}
         {/* ========================================================================= */}
-        <View style={styles.sectionCard}>
-          <View style={styles.sectionHeader}>
-            <View style={[styles.badgeOrange, { backgroundColor: '#F59E0B' }]}>
-              <Text style={[styles.badgeText, { color: '#000000' }]}>3</Text>
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.sectionTitle}>
-                ข้อมูลสำคัญประจำร้านค้า <Text style={{ color: '#EF4444' }}>(ต้องผ่านการอนุมัติ)</Text>
-              </Text>
-              <Text style={styles.sectionSub}>เบอร์โทรศัพท์, ข้อมูลบัญชีรับเงิน และชื่อเจ้าของร้าน</Text>
-            </View>
-          </View>
-
-          {/* Security Notice Banner */}
-          <View style={styles.securityBanner}>
-            <Text style={styles.securityBannerText}>
-              🛡️ <Text style={{ color: '#FACC15', fontWeight: '800' }}>ข้อกำหนดความปลอดภัย:</Text>{' '}
-              การแก้ไข<Text style={{ color: '#FFFFFF', fontWeight: '800' }}>เบอร์โทรศัพท์</Text>,{' '}
-              <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>บัญชีธนาคารรับเงินโอน</Text>, หรือ{' '}
-              <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>ชื่อเจ้าของร้าน</Text>{' '}
-              ต้องผ่านการตรวจสอบและอนุมัติจากแอดมิน เพื่อความถูกต้องในการทำธุรกรรมทางการเงิน
-            </Text>
-          </View>
-
-          {/* 3.1 Owner Full Name */}
-          <View style={styles.inputGroup}>
-            <Text style={styles.label}>
-              ชื่อ-นามสกุลจริงเจ้าของร้าน <Text style={{ color: '#EF4444' }}>(ต้องผ่านการอนุมัติ)</Text>
-            </Text>
-            <TextInput
-              style={styles.input}
-              placeholder="เช่น นายสมชาย ค้าขายดี"
-              placeholderTextColor="#71717A"
-              value={ownerName}
-              onChangeText={setOwnerName}
-            />
-          </View>
-
-          {/* 3.2 Phone Number */}
-          <View style={styles.inputGroup}>
-            <Text style={styles.label}>
-              เบอร์โทรศัพท์มือถือติดต่อ <Text style={{ color: '#EF4444' }}>(9-10 หลัก) *(ต้องผ่านการอนุมัติ)</Text>
-            </Text>
-            <TextInput
-              style={styles.input}
-              placeholder="เช่น 0898765432"
-              placeholderTextColor="#71717A"
-              keyboardType="phone-pad"
-              maxLength={10}
-              value={phone}
-              onChangeText={setPhone}
-            />
-          </View>
-
-          {/* 3.3 Bank Selector */}
-          <View style={styles.inputGroup}>
-            <Text style={styles.label}>
-              ธนาคารสำหรับรับเงินโอนค่าอาหาร <Text style={{ color: '#EF4444' }}>(ต้องผ่านการอนุมัติ)</Text>
-            </Text>
-            <View style={styles.bankGrid}>
-              {BANK_OPTIONS.slice(0, 8).map((b) => {
-                const isSelected = bankName.includes(b.id) || bankName.includes(b.shortName);
-                return (
-                  <TouchableOpacity
-                    key={b.id}
-                    style={[styles.bankChip, isSelected && styles.bankChipActive]}
-                    onPress={() => setBankName(b.name)}
-                    activeOpacity={0.8}
-                  >
-                    <Text style={[styles.bankChipText, isSelected && styles.bankChipTextActive]}>
-                      {b.name}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-          </View>
-
-          {/* 3.4 Bank Account Number */}
-          <View style={styles.inputGroup}>
-            <Text style={styles.label}>
-              เลขที่บัญชีธนาคาร (ตัวเลขเท่านั้น) <Text style={{ color: '#EF4444' }}>*(ต้องผ่านการอนุมัติ)</Text>
-            </Text>
-            <TextInput
-              style={styles.input}
-              placeholder="เช่น 405-2-99881-4 หรือ 4052998814"
-              placeholderTextColor="#71717A"
-              keyboardType="number-pad"
-              value={bankAccount}
-              onChangeText={setBankAccount}
-            />
-          </View>
-
-          {/* 3.5 Bank Account Holder Name */}
-          <View style={styles.inputGroup}>
-            <Text style={styles.label}>ชื่อบัญชีธนาคาร (ต้องตรงกับชื่อผู้รับเงิน)</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="เช่น นายสมชาย ค้าขายดี"
-              placeholderTextColor="#71717A"
-              value={bankAccountName}
-              onChangeText={setBankAccountName}
-            />
-          </View>
-
-          {/* 3.6 Supporting Document (รูปหน้าสมุดบัญชี / เอกสารยืนยัน) */}
-          <View style={styles.inputGroup}>
-            <Text style={styles.label}>
-              📸 รูปถ่ายหน้าสมุดบัญชีธนาคาร (Bookbank) <Text style={styles.hintTag}>แนะนำแนบเพื่ออนุมัติไว</Text>
-            </Text>
-            {supportingPhoto ? (
-              <View style={styles.supportingPreviewBox}>
-                <Image source={{ uri: supportingPhoto }} style={styles.supportingImage} resizeMode="cover" />
-                <View style={styles.supportingActionRow}>
-                  <TouchableOpacity
-                    style={styles.imageActionBtn}
-                    onPress={handlePickSupportingPhoto}
-                    activeOpacity={0.8}
-                  >
-                    <Text style={styles.imageActionText}>🔄 เปลี่ยนรูปเอกสาร</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={[styles.imageActionBtn, styles.deleteBtn]}
-                    onPress={() => setSupportingPhoto(null)}
-                    activeOpacity={0.8}
-                  >
-                    <Text style={styles.deleteBtnText}>✕ ลบรูป</Text>
-                  </TouchableOpacity>
+        {!isEditingSensitive ? (
+          <View style={styles.sectionCard}>
+            <View style={styles.sectionHeader}>
+              <View style={[styles.badgeOrange, { backgroundColor: '#F59E0B' }]}>
+                <Text style={[styles.badgeText, { color: '#000000' }]}>3</Text>
+              </View>
+              <View style={{ flex: 1 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <Text style={styles.sectionTitle}>ข้อมูลสำคัญประจำร้านค้า</Text>
+                  <View style={styles.verifiedBadge}>
+                    <Text style={styles.verifiedBadgeText}>✓ อนุมัติแล้ว</Text>
+                  </View>
                 </View>
+                <Text style={styles.sectionSub}>เบอร์โทรศัพท์, ข้อมูลบัญชีรับเงินโอน และชื่อเจ้าของร้าน</Text>
+              </View>
+            </View>
+
+            {/* Read-Only Information Display Cards (โชว์อย่างเดียว) */}
+            <View style={styles.readOnlyContainer}>
+              {/* 3.1 Owner Name */}
+              <View style={styles.readOnlyRow}>
+                <View style={styles.readOnlyIconBox}>
+                  <Text style={{ fontSize: 16 }}>👤</Text>
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.readOnlyLabel}>ชื่อ-นามสกุลจริงเจ้าของร้าน</Text>
+                  <Text style={styles.readOnlyValue}>{originalOwnerName || 'นายสมชาย ค้าขายดี'}</Text>
+                </View>
+              </View>
+
+              <View style={styles.readOnlyDivider} />
+
+              {/* 3.2 Phone */}
+              <View style={styles.readOnlyRow}>
+                <View style={styles.readOnlyIconBox}>
+                  <Text style={{ fontSize: 16 }}>📞</Text>
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.readOnlyLabel}>เบอร์โทรศัพท์มือถือติดต่อร้านค้า</Text>
+                  <Text style={styles.readOnlyValue}>{originalPhone || '0898765432'}</Text>
+                </View>
+              </View>
+
+              <View style={styles.readOnlyDivider} />
+
+              {/* 3.3 Bank Name & Account */}
+              <View style={styles.readOnlyRow}>
+                <View style={styles.readOnlyIconBox}>
+                  <Text style={{ fontSize: 16 }}>🏦</Text>
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.readOnlyLabel}>ธนาคารและเลขที่บัญชีรับเงินโอนค่าอาหาร</Text>
+                  <Text style={styles.readOnlyBankValue}>
+                    {originalProfile?.bank_name || 'ไทยพาณิชย์ (SCB)'}
+                  </Text>
+                  <Text style={styles.readOnlyAccountNo}>
+                    เลขที่บัญชี: <Text style={{ color: '#4ADE80', fontWeight: '800' }}>{originalProfile?.bank_account || '405-2-99881-4'}</Text>
+                  </Text>
+                  <Text style={styles.readOnlyAccountHolder}>
+                    ชื่อบัญชี: {originalProfile?.bank_account_name || originalOwnerName || 'นายสมชาย ค้าขายดี'}
+                  </Text>
+                </View>
+              </View>
+            </View>
+
+            {/* Action Button: ขอแก้ไขข้อมูลสำคัญ */}
+            {activeRequest && activeRequest.status === 'pending' ? (
+              <View style={styles.pendingNoticeInline}>
+                <Text style={styles.pendingNoticeInlineTitle}>
+                  ⏳ มีคำขอแก้ไขข้อมูลสำคัญอยู่ระหว่างรอแอดมินอนุมัติ
+                </Text>
+                <Text style={styles.pendingNoticeInlineSub}>
+                  ยื่นคำขอเมื่อ {new Date(activeRequest.created_at).toLocaleDateString('th-TH')} ข้อมูลเดิมข้างต้นยังคงใช้งานตามปกติ จนกว่าแอดมินจะดำเนินการอนุมัติ
+                </Text>
               </View>
             ) : (
               <TouchableOpacity
-                style={styles.uploadDocBox}
-                onPress={handlePickSupportingPhoto}
+                style={styles.openEditBtn}
+                onPress={() => {
+                  setOwnerName(originalOwnerName);
+                  setPhone(originalPhone);
+                  setBankName(originalProfile?.bank_name || 'ไทยพาณิชย์ (SCB)');
+                  setBankAccount(originalProfile?.bank_account || '');
+                  setBankAccountName(originalProfile?.bank_account_name || originalOwnerName);
+                  setChangeReason('');
+                  setSupportingPhoto(null);
+                  setIsEditingSensitive(true);
+                }}
                 activeOpacity={0.8}
               >
-                <Text style={{ fontSize: 28, marginBottom: 4 }}>📖</Text>
-                <Text style={styles.uploadDocTitle}>แตะเพื่อเลือกรูปหน้าสมุดบัญชีธนาคาร</Text>
-                <Text style={styles.uploadDocSub}>
-                  รองรับไฟล์ภาพ JPG, PNG (ถ่ายหน้าแรกของสมุดบัญชีให้เห็นชื่อ-เลขที่ชัดเจน)
+                <Text style={styles.openEditBtnText}>✏️ ขอแก้ไขข้อมูลสำคัญ (เบอร์โทร / บัญชี / เจ้าของ)</Text>
+                <Text style={styles.openEditBtnSub}>
+                  หากต้องการเปลี่ยนแปลง ระบบจะส่งเรื่องไปที่แอดมินเพื่อตรวจสอบและอนุมัติ
                 </Text>
               </TouchableOpacity>
             )}
           </View>
+        ) : (
+          /* ========================================================================= */
+          /* SECTION 3 (EDIT MODE): SENSITIVE INFO EDIT FORM (ฟอร์มขอแก้ไขข้อมูลสำคัญ)  */
+          /* ========================================================================= */
+          <View style={[styles.sectionCard, { borderColor: '#F59E0B' }]}>
+            <View style={styles.sectionHeader}>
+              <View style={[styles.badgeOrange, { backgroundColor: '#F59E0B' }]}>
+                <Text style={[styles.badgeText, { color: '#000000' }]}>3</Text>
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.sectionTitle}>
+                  ยื่นคำขอแก้ไขข้อมูลสำคัญ <Text style={{ color: '#EF4444' }}>(ส่งให้แอดมินอนุมัติ)</Text>
+                </Text>
+                <Text style={styles.sectionSub}>กรอกข้อมูลใหม่ที่ต้องการเปลี่ยน ระบบจะส่งเรื่องไปที่แอดมินทันที</Text>
+              </View>
+            </View>
 
-          {/* 3.7 Reason for change */}
-          <View style={styles.inputGroup}>
-            <Text style={styles.label}>เหตุผลในการขอแก้ไขข้อมูลสำคัญ</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="เช่น อัปเดตเบอร์ติดต่อใหม่ของร้าน, เปลี่ยนบัญชีรับเงิน"
-              placeholderTextColor="#71717A"
-              value={changeReason}
-              onChangeText={setChangeReason}
-            />
-          </View>
-        </View>
+            {/* Security Alert Banner */}
+            <View style={styles.securityBanner}>
+              <Text style={styles.securityBannerText}>
+                🛡️ <Text style={{ color: '#FACC15', fontWeight: '800' }}>ข้อกำหนดความปลอดภัย:</Text>{' '}
+                เมื่อกดส่งคำขอ ระบบจะส่งการแจ้งเตือนไปยังหน้าแอดมินเพื่อตรวจสอบความถูกต้องทันที โดยข้อมูลเดิมจะยังคงถูกใช้งานต่อไปจนกว่าแอดมินจะอนุมัติ
+              </Text>
+            </View>
 
-        {/* Change Detection Notice */}
-        {sensitiveChanged && (
-          <View style={styles.sensitiveAlertBox}>
-            <Text style={styles.sensitiveAlertTitle}>⚠️ ตรวจพบการแก้ไขข้อมูลสำคัญ</Text>
-            <Text style={styles.sensitiveAlertText}>
-              เมื่อกดบันทึก ระบบจะส่งคำขอแก้ไข (เบอร์โทร / บัญชีรับเงิน / เจ้าของ) ไปยังแอดมินเพื่อตรวจสอบและอนุมัติทันที
-            </Text>
+            {/* Owner Name */}
+            <View style={styles.inputGroup}>
+              <Text style={styles.label}>
+                ชื่อ-นามสกุลจริงเจ้าของร้าน <Text style={{ color: '#EF4444' }}>(ส่งให้แอดมินอนุมัติ)</Text>
+              </Text>
+              <TextInput
+                style={styles.input}
+                placeholder="เช่น นายสมชาย ค้าขายดี"
+                placeholderTextColor="#71717A"
+                value={ownerName}
+                onChangeText={setOwnerName}
+              />
+            </View>
+
+            {/* Phone */}
+            <View style={styles.inputGroup}>
+              <Text style={styles.label}>
+                เบอร์โทรศัพท์มือถือติดต่อ <Text style={{ color: '#EF4444' }}>(9-10 หลัก) *(ส่งให้แอดมินอนุมัติ)</Text>
+              </Text>
+              <TextInput
+                style={styles.input}
+                placeholder="เช่น 0898765432"
+                placeholderTextColor="#71717A"
+                keyboardType="phone-pad"
+                maxLength={10}
+                value={phone}
+                onChangeText={setPhone}
+              />
+            </View>
+
+            {/* Bank Selector */}
+            <View style={styles.inputGroup}>
+              <Text style={styles.label}>
+                ธนาคารสำหรับรับเงินโอนค่าอาหาร <Text style={{ color: '#EF4444' }}>(ส่งให้แอดมินอนุมัติ)</Text>
+              </Text>
+              <View style={styles.bankGrid}>
+                {BANK_OPTIONS.slice(0, 8).map((b) => {
+                  const isSelected = bankName.includes(b.id) || bankName.includes(b.shortName);
+                  return (
+                    <TouchableOpacity
+                      key={b.id}
+                      style={[styles.bankChip, isSelected && styles.bankChipActive]}
+                      onPress={() => setBankName(b.name)}
+                      activeOpacity={0.8}
+                    >
+                      <Text style={[styles.bankChipText, isSelected && styles.bankChipTextActive]}>
+                        {b.name}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </View>
+
+            {/* Bank Account */}
+            <View style={styles.inputGroup}>
+              <Text style={styles.label}>
+                เลขที่บัญชีธนาคาร (ตัวเลขเท่านั้น) <Text style={{ color: '#EF4444' }}>*(ส่งให้แอดมินอนุมัติ)</Text>
+              </Text>
+              <TextInput
+                style={styles.input}
+                placeholder="เช่น 405-2-99881-4 หรือ 4052998814"
+                placeholderTextColor="#71717A"
+                keyboardType="number-pad"
+                value={bankAccount}
+                onChangeText={setBankAccount}
+              />
+            </View>
+
+            {/* Account Holder Name */}
+            <View style={styles.inputGroup}>
+              <Text style={styles.label}>ชื่อบัญชีธนาคาร (ต้องตรงกับชื่อผู้รับเงิน)</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="เช่น นายสมชาย ค้าขายดี"
+                placeholderTextColor="#71717A"
+                value={bankAccountName}
+                onChangeText={setBankAccountName}
+              />
+            </View>
+
+            {/* Supporting Photo */}
+            <View style={styles.inputGroup}>
+              <Text style={styles.label}>
+                📸 รูปถ่ายหน้าสมุดบัญชีธนาคาร (Bookbank) <Text style={styles.hintTag}>(แนะนำแนบเพื่ออนุมัติไว)</Text>
+              </Text>
+              {supportingPhoto ? (
+                <View style={styles.supportingPreviewBox}>
+                  <Image source={{ uri: supportingPhoto }} style={styles.supportingImage} resizeMode="cover" />
+                  <View style={styles.supportingActionRow}>
+                    <TouchableOpacity
+                      style={styles.imageActionBtn}
+                      onPress={handlePickSupportingPhoto}
+                      activeOpacity={0.8}
+                    >
+                      <Text style={styles.imageActionText}>🔄 เปลี่ยนรูปเอกสาร</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[styles.imageActionBtn, styles.deleteBtn]}
+                      onPress={() => setSupportingPhoto(null)}
+                      activeOpacity={0.8}
+                    >
+                      <Text style={styles.deleteBtnText}>✕ ลบรูป</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              ) : (
+                <TouchableOpacity
+                  style={styles.uploadDocBox}
+                  onPress={handlePickSupportingPhoto}
+                  activeOpacity={0.8}
+                >
+                  <Text style={{ fontSize: 28, marginBottom: 4 }}>📖</Text>
+                  <Text style={styles.uploadDocTitle}>แตะเพื่อเลือกรูปหน้าสมุดบัญชีธนาคาร</Text>
+                  <Text style={styles.uploadDocSub}>
+                    รองรับไฟล์ภาพ JPG, PNG (ถ่ายหน้าแรกของสมุดบัญชีให้เห็นชื่อ-เลขที่ชัดเจน)
+                  </Text>
+                </TouchableOpacity>
+              )}
+            </View>
+
+            {/* Reason */}
+            <View style={styles.inputGroup}>
+              <Text style={styles.label}>เหตุผลในการขอแก้ไขข้อมูลสำคัญ</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="เช่น อัปเดตเบอร์ติดต่อใหม่ของร้าน, เปลี่ยนบัญชีรับเงิน"
+                placeholderTextColor="#71717A"
+                value={changeReason}
+                onChangeText={setChangeReason}
+              />
+            </View>
+
+            {/* Action Buttons for Sensitive Edit */}
+            <View style={{ flexDirection: 'row', gap: 10, marginTop: 8 }}>
+              <TouchableOpacity
+                style={styles.cancelEditBtn}
+                onPress={() => setIsEditingSensitive(false)}
+                disabled={submittingSensitive}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.cancelEditBtnText}>✕ ยกเลิก</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.submitSensitiveBtn, submittingSensitive && { opacity: 0.7 }]}
+                onPress={handleSubmitSensitiveRequest}
+                disabled={submittingSensitive}
+                activeOpacity={0.8}
+              >
+                {submittingSensitive ? (
+                  <ActivityIndicator color="#000000" />
+                ) : (
+                  <Text style={styles.submitSensitiveBtnText}>🚀 ส่งคำขอให้แอดมินอนุมัติ</Text>
+                )}
+              </TouchableOpacity>
+            </View>
           </View>
         )}
 
-        {/* Submit / Save Button */}
+        {/* Main Save Button for General Store Info & Visuals */}
         <TouchableOpacity
           style={[styles.saveBtn, saving && { opacity: 0.7 }]}
-          onPress={handleSaveAll}
+          onPress={handleSaveGeneralInfo}
           disabled={saving}
           activeOpacity={0.8}
         >
           {saving ? (
             <ActivityIndicator color="#000000" />
           ) : (
-            <Text style={styles.saveBtnText}>
-              {sensitiveChanged ? 'บันทึก & ส่งคำขอให้แอดมินอนุมัติ 🚀' : 'บันทึกข้อมูลร้านค้า ✓'}
-            </Text>
+            <Text style={styles.saveBtnText}>บันทึกรูปภาพและข้อมูลร้านค้า (มีผลทันที) ✓</Text>
           )}
         </TouchableOpacity>
 
@@ -1380,6 +1523,139 @@ const styles = StyleSheet.create({
   saveBtnText: {
     color: '#000000',
     fontSize: 15,
+    fontWeight: '900',
+  },
+
+  // Read-Only Display Styles
+  verifiedBadge: {
+    backgroundColor: 'rgba(74, 222, 128, 0.15)',
+    borderWidth: 1,
+    borderColor: '#4ADE80',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  verifiedBadgeText: {
+    color: '#4ADE80',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  readOnlyContainer: {
+    backgroundColor: '#09090B',
+    borderWidth: 1,
+    borderColor: '#27272A',
+    borderRadius: 12,
+    padding: 14,
+    marginBottom: 14,
+  },
+  readOnlyRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 12,
+  },
+  readOnlyIconBox: {
+    width: 36,
+    height: 36,
+    borderRadius: 8,
+    backgroundColor: '#18181B',
+    borderWidth: 1,
+    borderColor: '#27272A',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  readOnlyLabel: {
+    color: '#71717A',
+    fontSize: 11,
+    fontWeight: '600',
+    marginBottom: 2,
+  },
+  readOnlyValue: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  readOnlyBankValue: {
+    color: '#FACC15',
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  readOnlyAccountNo: {
+    color: '#D4D4D8',
+    fontSize: 13,
+    marginTop: 2,
+  },
+  readOnlyAccountHolder: {
+    color: '#A1A1AA',
+    fontSize: 12,
+    marginTop: 2,
+  },
+  readOnlyDivider: {
+    height: 1,
+    backgroundColor: '#18181B',
+    marginVertical: 12,
+  },
+  openEditBtn: {
+    backgroundColor: '#18181B',
+    borderWidth: 1.5,
+    borderColor: '#FB923C',
+    borderRadius: 10,
+    paddingVertical: 13,
+    paddingHorizontal: 16,
+    alignItems: 'center',
+  },
+  openEditBtnText: {
+    color: '#FB923C',
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  openEditBtnSub: {
+    color: '#A1A1AA',
+    fontSize: 11,
+    marginTop: 3,
+    textAlign: 'center',
+  },
+  pendingNoticeInline: {
+    backgroundColor: '#1C1917',
+    borderWidth: 1,
+    borderColor: '#F59E0B',
+    borderRadius: 10,
+    padding: 12,
+  },
+  pendingNoticeInlineTitle: {
+    color: '#FBBF24',
+    fontSize: 13,
+    fontWeight: '800',
+    marginBottom: 4,
+  },
+  pendingNoticeInlineSub: {
+    color: '#D4D4D8',
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  cancelEditBtn: {
+    flex: 1,
+    backgroundColor: '#27272A',
+    borderWidth: 1,
+    borderColor: '#3F3F46',
+    paddingVertical: 12,
+    borderRadius: 10,
+    alignItems: 'center',
+  },
+  cancelEditBtnText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  submitSensitiveBtn: {
+    flex: 2,
+    backgroundColor: '#FACC15',
+    paddingVertical: 12,
+    borderRadius: 10,
+    alignItems: 'center',
+  },
+  submitSensitiveBtnText: {
+    color: '#000000',
+    fontSize: 13,
     fontWeight: '900',
   },
 });
