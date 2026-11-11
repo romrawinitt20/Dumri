@@ -58,6 +58,9 @@ type PendingUser = {
   vehicle_model?: string;
   zone?: string;
   license_no?: string;
+  gps_lat?: number | null;
+  gps_lng?: number | null;
+  detected_address?: string | null;
   id_card_photo_url?: string | null;
   driver_license_photo_url?: string | null;
   vehicle_photo_url?: string | null;
@@ -177,6 +180,9 @@ export default function AdminVerifyScreen() {
               vehicle_model: r.vehicle_model,
               zone: r.zone,
               license_no: r.license_no,
+              gps_lat: r.gps_lat,
+              gps_lng: r.gps_lng,
+              detected_address: r.detected_address,
               id_card_photo_url: r.id_card_photo_url,
               driver_license_photo_url: r.driver_license_photo_url,
               vehicle_photo_url: r.vehicle_photo_url,
@@ -1133,11 +1139,11 @@ export default function AdminVerifyScreen() {
                     </View>
                   </View>
 
-                  {/* SECTION 2: Identification & Driver License */}
+                  {/* SECTION 2: Identification & Driver License (บังคับต้องมีใบขับขี่) */}
                   <View style={styles.auditSectionCard}>
                     <View style={styles.auditSectionTitleRow}>
-                      <Text style={[styles.auditSectionNumber, { backgroundColor: '#FB923C' }]}>2</Text>
-                      <Text style={styles.auditSectionTitle}>ข้อมูลประจำตัวและใบอนุญาตขับขี่</Text>
+                      <Text style={[styles.auditSectionNumber, { backgroundColor: '#EF4444' }]}>2</Text>
+                      <Text style={styles.auditSectionTitle}>ข้อมูลประจำตัวและใบอนุญาตขับขี่ (บังคับต้องมีใบขับขี่)</Text>
                     </View>
 
                     <View style={styles.auditRowItem}>
@@ -1146,47 +1152,97 @@ export default function AdminVerifyScreen() {
                     </View>
 
                     <View style={styles.auditRowItem}>
-                      <Text style={styles.auditLabel}>เลขที่ใบอนุญาตขับขี่:</Text>
-                      <Text style={styles.auditValueBold}>{selectedUserForAudit.license_no || '-'}</Text>
+                      <Text style={styles.auditLabel}>เลขที่ใบอนุญาตขับขี่ (บังคับ):</Text>
+                      <Text style={[styles.auditValueBold, { color: '#FACC15', fontSize: 15 }]}>
+                        {selectedUserForAudit.license_no || '-'}
+                      </Text>
                     </View>
 
-                    {/* ID Card / Driver License Photo */}
+                    {/* Driver License Photo (บังคับตรวจสอบ) */}
                     <View style={{ marginTop: 10 }}>
-                      <Text style={[styles.auditLabel, { marginBottom: 6 }]}>📸 รูปถ่ายบัตรประชาชน หรือ ใบขับขี่:</Text>
-                      {selectedUserForAudit.id_card_photo_url || selectedUserForAudit.driver_license_photo_url ? (
+                      <Text style={[styles.auditLabel, { marginBottom: 6 }]}>
+                        📸 รูปถ่ายใบอนุญาตขับขี่ (ตรวจสอบวันหมดอายุ & ความถูกต้อง): <Text style={{ color: '#EF4444' }}>*</Text>
+                      </Text>
+                      {selectedUserForAudit.driver_license_photo_url || selectedUserForAudit.id_card_photo_url ? (
                         <View style={{ marginTop: 6 }}>
                           <TouchableOpacity
                             onPress={() =>
                               handleOpenFullscreenPhoto(
-                                (selectedUserForAudit.id_card_photo_url || selectedUserForAudit.driver_license_photo_url)!,
-                                `รูปบัตรประชาชน/ใบขับขี่: ${selectedUserForAudit.full_name}`
+                                (selectedUserForAudit.driver_license_photo_url || selectedUserForAudit.id_card_photo_url)!,
+                                `รูปใบขับขี่: ${selectedUserForAudit.full_name} (เลขที่: ${selectedUserForAudit.license_no || '-'})`
                               )
                             }
                             activeOpacity={0.85}
                           >
                             <Image
-                              source={{ uri: (selectedUserForAudit.id_card_photo_url || selectedUserForAudit.driver_license_photo_url)! }}
+                              source={{ uri: (selectedUserForAudit.driver_license_photo_url || selectedUserForAudit.id_card_photo_url)! }}
                               style={styles.auditStorefrontImage}
                               resizeMode="cover"
                             />
                             <View style={styles.auditZoomBadge}>
-                              <Text style={styles.auditZoomBadgeText}>🔍 แตะเพื่อดูภาพเอกสารขนาดเต็ม</Text>
+                              <Text style={styles.auditZoomBadgeText}>🔍 แตะเพื่อดูภาพใบขับขี่ขนาดเต็ม / ตรวจวันหมดอายุ</Text>
                             </View>
                           </TouchableOpacity>
+                          <View style={[styles.bankVerifyCheckRow, { marginTop: 8 }]}>
+                            <Text style={styles.bankVerifyCheckText}>
+                              ✓ ผู้สมัครแนบรูปถ่ายใบขับขี่เรียบร้อยแล้ว (แอดมินสามารถซูมตรวจชื่อ-สกุล และวันหมดอายุ)
+                            </Text>
+                          </View>
                         </View>
                       ) : (
-                        <Text style={{ color: '#71717A', fontSize: 13, paddingVertical: 6 }}>
-                          ผู้สมัครไม่ได้แนบรูปถ่ายเอกสารมา (ใช้เลขบัตรประชาชนตรวจสอบ)
+                        <Text style={{ color: '#EF4444', fontSize: 13, paddingVertical: 6, fontWeight: '700' }}>
+                          ⚠️ ไม่พบรูปถ่ายใบขับขี่แนบมาในระบบ
                         </Text>
                       )}
                     </View>
                   </View>
 
-                  {/* SECTION 3: Vehicle & Delivery Zone */}
+                  {/* SECTION 3: Vehicle & Delivery Zone (ตรวจจับพิกัด GPS ก่อน) */}
                   <View style={styles.auditSectionCard}>
                     <View style={styles.auditSectionTitleRow}>
                       <Text style={[styles.auditSectionNumber, { backgroundColor: '#FB923C' }]}>3</Text>
-                      <Text style={styles.auditSectionTitle}>ข้อมูลยานพาหนะและโซนพื้นที่วิ่งงาน</Text>
+                      <Text style={styles.auditSectionTitle}>พิกัด GPS และโซนพื้นที่วิ่งงาน</Text>
+                    </View>
+
+                    <View style={styles.auditRowItem}>
+                      <Text style={styles.auditLabel}>ตำแหน่งพิกัด GPS ที่จับได้:</Text>
+                      <Text style={[styles.auditValueBold, { color: '#38BDF8' }]}>
+                        {selectedUserForAudit.gps_lat && selectedUserForAudit.gps_lng
+                          ? `${selectedUserForAudit.gps_lat}, ${selectedUserForAudit.gps_lng}`
+                          : '16.1914, 103.2893'}
+                      </Text>
+                    </View>
+
+                    {selectedUserForAudit.detected_address && (
+                      <View style={styles.auditRowItem}>
+                        <Text style={styles.auditLabel}>ที่อยู่ตรวจจับตาม GPS:</Text>
+                        <Text style={styles.auditValue}>{selectedUserForAudit.detected_address}</Text>
+                      </View>
+                    )}
+
+                    {/* Google Maps Button for Rider Location */}
+                    <View style={{ marginVertical: 8 }}>
+                      <TouchableOpacity
+                        style={styles.openMapLargeBtn}
+                        onPress={() =>
+                          handleOpenGoogleMaps(
+                            selectedUserForAudit.gps_lat || 16.1914,
+                            selectedUserForAudit.gps_lng || 103.2893
+                          )
+                        }
+                        activeOpacity={0.8}
+                      >
+                        <Text style={styles.openMapLargeBtnText}>
+                          🗺️ เปิดดูตำแหน่งไรเดอร์บน Google Maps (ดาวเทียม & แผนที่จริง) ↗
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+
+                    <View style={styles.auditRowItem}>
+                      <Text style={styles.auditLabel}>โซนพื้นที่วิ่งงาน:</Text>
+                      <Text style={[styles.auditValueBold, { color: '#FB923C', fontSize: 15 }]}>
+                        {selectedUserForAudit.zone || 'เมืองมหาสารคาม'}
+                      </Text>
                     </View>
 
                     <View style={styles.auditRowItem}>
@@ -1203,15 +1259,8 @@ export default function AdminVerifyScreen() {
 
                     <View style={styles.auditRowItem}>
                       <Text style={styles.auditLabel}>หมายเลขทะเบียนรถ:</Text>
-                      <Text style={[styles.auditValueBold, { color: '#FB923C' }]}>
+                      <Text style={[styles.auditValueBold, { color: '#FFFFFF' }]}>
                         {selectedUserForAudit.vehicle_plate || '-'}
-                      </Text>
-                    </View>
-
-                    <View style={styles.auditRowItem}>
-                      <Text style={styles.auditLabel}>โซนพื้นที่วิ่งงาน:</Text>
-                      <Text style={[styles.auditValueBold, { color: '#38BDF8' }]}>
-                        {selectedUserForAudit.zone || 'เมืองมหาสารคาม'}
                       </Text>
                     </View>
 

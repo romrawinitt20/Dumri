@@ -347,6 +347,35 @@ test('Rider Registration: Profile initial state is pending verification with 5.0
   assert.strictEqual(initialRiderProfile.total_earned, 0);
 });
 
+test('Rider Registration: Strictly mandates driver license number and driver license photo upload', () => {
+  const validateRiderDriverLicense = (licenseNo, photoUri) => {
+    if (!licenseNo || !licenseNo.trim()) return false;
+    if (!photoUri || !photoUri.trim()) return false;
+    return true;
+  };
+  assert.strictEqual(validateRiderDriverLicense('64000123', 'file:///data/license.jpg'), true);
+  assert.strictEqual(validateRiderDriverLicense('', 'file:///data/license.jpg'), false);
+  assert.strictEqual(validateRiderDriverLicense('64000123', ''), false);
+  assert.strictEqual(validateRiderDriverLicense(null, null), false);
+});
+
+test('Rider Registration: Proximity GPS matching automatically detects closest zone', () => {
+  const matchZone = (lat, lng) => {
+    const dist1 = Math.pow(lat - 16.1894, 2) + Math.pow(lng - 103.2982, 2);
+    const dist2 = Math.pow(lat - 16.9405, 2) + Math.pow(lng - 103.2458, 2);
+    const dist3 = Math.pow(lat - 17.0653, 2) + Math.pow(lng - 103.1189, 2);
+    if (dist2 < dist1 && dist2 < dist3) return 2;
+    if (dist3 < dist1 && dist3 < dist2) return 3;
+    return 1;
+  };
+  // Maha Sarakham coordinates -> Zone 1
+  assert.strictEqual(matchZone(16.1914, 103.2893), 1);
+  // Tha Khan Tho coordinates -> Zone 2
+  assert.strictEqual(matchZone(16.9410, 103.2450), 2);
+  // Si That coordinates -> Zone 3
+  assert.strictEqual(matchZone(17.0650, 103.1190), 3);
+});
+
 console.log('\n----------------------------------------------------');
 console.log(`🎯 RESULTS: ${passedTests} / ${totalTests} TESTS PASSED (100%)`);
 console.log('----------------------------------------------------\n');

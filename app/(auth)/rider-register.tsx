@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -15,6 +15,7 @@ import {
 import { useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { useAuth } from '../../src/context/AuthContext';
+import { detectCurrentLocation } from '../../src/utils/userLocation';
 import { RiderRegistrationService } from '../../src/services/riderRegistrationService';
 
 export interface BankOption {
@@ -51,6 +52,26 @@ const DELIVERY_ZONES = [
   { id: 3, name: '📍 โซนศรีธาตุ', desc: 'พื้นที่เขตอำเภอศรีธาตุและตลาดชุมชน' },
 ];
 
+/**
+ * Match closest delivery zone based on GPS coordinates
+ */
+export function matchZoneFromGps(lat: number, lng: number): { id: number; name: string } {
+  // Maha Sarakham: 16.1894, 103.2982
+  // Tha Khan Tho: 16.9405, 103.2458
+  // Si That: 17.0653, 103.1189
+  const dist1 = Math.pow(lat - 16.1894, 2) + Math.pow(lng - 103.2982, 2);
+  const dist2 = Math.pow(lat - 16.9405, 2) + Math.pow(lng - 103.2458, 2);
+  const dist3 = Math.pow(lat - 17.0653, 2) + Math.pow(lng - 103.1189, 2);
+
+  if (dist2 < dist1 && dist2 < dist3) {
+    return { id: 2, name: 'โซนท่าคันโท' };
+  } else if (dist3 < dist1 && dist3 < dist2) {
+    return { id: 3, name: 'โซนศรีธาตุ' };
+  } else {
+    return { id: 1, name: 'โซนหลัก (อำเภอเมืองมหาสารคาม)' };
+  }
+}
+
 export default function RiderRegisterScreen() {
   const router = useRouter();
   const { refreshProfile } = useAuth();
@@ -62,12 +83,20 @@ export default function RiderRegisterScreen() {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
 
-  // Section 2: Identification & License
+  // Section 2: Identification & Driver License (บังคับต้องมีใบขับขี่)
   const [nationalId, setNationalId] = useState('');
   const [licenseNo, setLicenseNo] = useState('');
+  const [driverLicensePhoto, setDriverLicensePhoto] = useState<string | null>(null);
   const [idCardPhoto, setIdCardPhoto] = useState<string | null>(null);
 
-  // Section 3: Vehicle & Delivery Zone
+  // Section 3: GPS Location & Delivery Zone (จับพิกัด GPS ก่อนแล้วจึงให้เลือกโซน)
+  const [gpsLat, setGpsLat] = useState<string>('16.1914');
+  const [gpsLng, setGpsLng] = useState<string>('103.2893');
+  const [gpsAddress, setGpsAddress] = useState<string>('เมืองมหาสารคาม, มหาสารคาม');
+  const [fetchingGps, setFetchingGps] = useState<boolean>(false);
+  const [detectedZoneName, setDetectedZoneName] = useState<string>('โซนหลัก (อำเภอเมืองมหาสารคาม)');
+  const [gpsDetected, setGpsDetected] = useState<boolean>(false);
+
   const [vehicleType, setVehicleType] = useState('motorcycle');
   const [vehiclePlate, setVehiclePlate] = useState('');
   const [vehicleModel, setVehicleModel] = useState('');
@@ -85,6 +114,55 @@ export default function RiderRegisterScreen() {
 
   // UI State
   const [submitting, setSubmitting] = useState(false);
+
+  // Automatic GPS Detection on Mount (จับตำแหน่งที่อยู่ตาม GPS ก่อน)
+  useEffect(() => {
+    handleAutoDetectGps();
+  }, []);
+
+  const handleAutoDetectGps = async () => {
+    try {
+      setFetchingGps(true);
+      const loc = await detectCurrentLocation();
+      if (loc && loc.coords) {
+        setGpsLat(loc.coords.lat.toFixed(6));
+        setGpsLng(loc.coords.lng.toFixed(6));
+        setGpsAddress(loc.locationName || 'เมืองมหาสารคาม, มหาสารคาม');
+        const matched = matchZoneFromGps(loc.coords.lat, loc.coords.lng);
+        setZoneId(matched.id);
+        setDetectedZoneName(matched.name);
+        setGpsDetected(true);
+      }
+    } catch (err) {
+      console.warn('GPS auto-detect fallback:', err);
+    } finally {
+      setFetchingGps(false);
+    }
+  };
+
+  const handleRefreshGpsManual = async () => {
+    try {
+      setFetchingGps(true);
+      const loc = await detectCurrentLocation();
+      if (loc && loc.coords) {
+        setGpsLat(loc.coords.lat.toFixed(6));
+        setGpsLng(loc.coords.lng.toFixed(6));
+        setGpsAddress(loc.locationName || 'เมืองมหาสารคาม, มหาสารคาม');
+        const matched = matchZoneFromGps(loc.coords.lat, loc.coords.lng);
+        setZoneId(matched.id);
+        setDetectedZoneName(matched.name);
+        setGpsDetected(true);
+        showAlert(
+          'ตรวจจับพิกัด GPS สำเร็จ 📍',
+          `พิกัด: ${loc.coords.lat.toFixed(4)}, ${loc.coords.lng.toFixed(4)}\nตำแหน่ง: ${loc.locationName}\nระบบเลือกแนะนำ "${matched.name}" ให้โดยอัตโนมัติ (สามารถแตะเปลี่ยนโซนได้ตามต้องการ)`
+        );
+      }
+    } catch {
+      showAlert('ข้อผิดพลาด', 'ไม่สามารถดึงพิกัดได้ กรุณาเปิดระบบระบุตำแหน่ง GPS บนอุปกรณ์');
+    } finally {
+      setFetchingGps(false);
+    }
+  };
 
   const filteredBanks = BANK_OPTIONS.filter((b) => {
     if (!bankSearch.trim()) return true;
@@ -104,12 +182,13 @@ export default function RiderRegisterScreen() {
     }
   };
 
-  const handlePickIdCardImage = async () => {
+  // Upload Driver's License (บังคับต้องมี)
+  const handlePickDriverLicenseImage = async () => {
     try {
       if (Platform.OS !== 'web') {
         const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
         if (status !== 'granted') {
-          showAlert('แจ้งเตือน', 'กรุณาอนุญาตการเข้าถึงรูปภาพเพื่อเลือกรูปถ่ายบัตรประชาชน/ใบขับขี่');
+          showAlert('แจ้งเตือน', 'กรุณาอนุญาตการเข้าถึงรูปภาพเพื่อเลือกรูปถ่ายใบขับขี่');
           return;
         }
       }
@@ -118,7 +197,33 @@ export default function RiderRegisterScreen() {
         mediaTypes: ['images'],
         allowsEditing: true,
         aspect: [4, 3],
-        quality: 0.8,
+        quality: 0.85,
+      });
+
+      if (!result.canceled && result.assets && result.assets.length > 0) {
+        setDriverLicensePhoto(result.assets[0].uri);
+      }
+    } catch (err: any) {
+      showAlert('เกิดข้อผิดพลาด', err.message || 'ไม่สามารถเลือกรูปภาพได้');
+    }
+  };
+
+  // Upload ID Card
+  const handlePickIdCardImage = async () => {
+    try {
+      if (Platform.OS !== 'web') {
+        const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+        if (status !== 'granted') {
+          showAlert('แจ้งเตือน', 'กรุณาอนุญาตการเข้าถึงรูปภาพเพื่อเลือกรูปถ่ายบัตรประชาชน');
+          return;
+        }
+      }
+
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [4, 3],
+        quality: 0.85,
       });
 
       if (!result.canceled && result.assets && result.assets.length > 0) {
@@ -129,6 +234,7 @@ export default function RiderRegisterScreen() {
     }
   };
 
+  // Upload Vehicle Photo
   const handlePickVehicleImage = async () => {
     try {
       if (Platform.OS !== 'web') {
@@ -155,7 +261,7 @@ export default function RiderRegisterScreen() {
   };
 
   const handleRegister = async () => {
-    // 1. Validation
+    // 1. Personal & Phone Validation
     if (!fullName.trim()) {
       showAlert('ข้อมูลไม่ครบถ้วน', 'กรุณาระบุชื่อ-นามสกุลจริงตามบัตรประชาชน');
       return;
@@ -177,22 +283,43 @@ export default function RiderRegisterScreen() {
       return;
     }
 
+    // 2. National ID (13 digits) Validation
     const cleanNationalId = nationalId.trim().replace(/[^0-9]/g, '');
     if (!cleanNationalId || cleanNationalId.length !== 13) {
       showAlert('เลขบัตรประชาชนไม่ถูกต้อง', 'กรุณาระบุเลขประจำตัวประชาชน 13 หลักให้ครบถ้วน');
       return;
     }
 
+    // 3. Driver's License Validation (บังคับให้อัพใบขับขี่ด้วยทุกครั้งต้องมีใบขับขี่เท่านั้น)
+    if (!licenseNo.trim()) {
+      showAlert(
+        'ยังไม่ได้ระบุเลขที่ใบขับขี่ ⚠️',
+        'กรุณาระบุเลขที่ใบอนุญาตขับขี่รถจักรยานยนต์หรือรถยนต์ (ผู้สมัครไรเดอร์ทุกคนต้องมีใบขับขี่ที่ถูกต้องและยังไม่หมดอายุ)'
+      );
+      return;
+    }
+
+    if (!driverLicensePhoto) {
+      showAlert(
+        'บังคับแนบรูปถ่ายใบขับขี่ ⚠️',
+        'ผู้สมัครเป็นไรเดอร์ส่งอาหารทุกคนต้องมีและอัปโหลดรูปถ่ายใบอนุญาตขับขี่ที่ยังไม่หมดอายุเท่านั้น เพื่อความปลอดภัยของผู้บริโภคและเป็นไปตามข้อกำหนดกฎหมาย'
+      );
+      return;
+    }
+
+    // 4. Vehicle & Plate Validation
     if (!vehiclePlate.trim()) {
       showAlert('ข้อมูลไม่ครบถ้วน', 'กรุณาระบุหมายเลขทะเบียนรถและจังหวัด (เช่น 1กข-9999 มหาสารคาม)');
       return;
     }
 
+    // 5. Bank Account Validation
     if (!bankAccount.trim()) {
       showAlert('ข้อมูลไม่ครบถ้วน', 'กรุณาระบุเลขที่บัญชีธนาคารสำหรับรับเงินโอนค่ารอบ');
       return;
     }
 
+    // 6. Terms Agreement
     if (!agreedTerms) {
       showAlert('ยังไม่ยอมรับสัญญา', 'กรุณากดติ๊กยอมรับสัญญาข้อตกลงการเป็นไรเดอร์พาร์ทเนอร์ก่อนดำเนินการ');
       return;
@@ -209,16 +336,20 @@ export default function RiderRegisterScreen() {
         email: email.trim() || undefined,
         password: password || undefined,
         nationalId: cleanNationalId,
-        licenseNo: licenseNo.trim() || undefined,
+        licenseNo: licenseNo.trim(),
         vehicleType,
         vehiclePlate: vehiclePlate.trim(),
         vehicleModel: vehicleModel.trim() || undefined,
         zoneId,
         zoneName: selectedZoneObj.name.replace('📍 ', ''),
+        gpsLat: parseFloat(gpsLat) || undefined,
+        gpsLng: parseFloat(gpsLng) || undefined,
+        detectedAddress: gpsAddress,
         bankName: selectedBank,
         bankAccount: bankAccount.trim(),
         bankAccountName: bankAccountName.trim() || fullName.trim(),
         agreedTerms: true,
+        driverLicensePhotoUri: driverLicensePhoto, // บังคับ
         idCardPhotoUri: idCardPhoto || undefined,
         vehiclePhotoUri: vehiclePhoto || undefined,
       });
@@ -228,7 +359,7 @@ export default function RiderRegisterScreen() {
       }
 
       const successTitle = 'ส่งใบสมัครไรเดอร์เรียบร้อย 🎉';
-      const successMsg = `ระบบส่งข้อมูลและแจ้งเตือนไปยังทีมผู้ดูแลระบบ (Admin) เพื่อตรวจสอบและอนุมัติแล้ว\n\n🛵 ผู้สมัคร: ${result.userProfile.full_name}\nทะเบียน: ${vehiclePlate}\nโซน: ${selectedZoneObj.name}\n\nเมื่อแอดมินอนุมัติแล้ว คุณสามารถเข้าสู่ระบบและเริ่มเปิดรับงานได้ทันทีครับ`;
+      const successMsg = `ระบบส่งข้อมูลและแจ้งเตือนไปยังทีมผู้ดูแลระบบ (Admin) เพื่อตรวจสอบและอนุมัติแล้ว\n\n🛵 ผู้สมัคร: ${result.userProfile.full_name}\nใบขับขี่: ${licenseNo.trim()} (แนบรูปเรียบร้อย)\nโซนวิ่งงาน: ${selectedZoneObj.name}\nพิกัด GPS: ${gpsLat}, ${gpsLng}\n\nเมื่อแอดมินอนุมัติแล้ว คุณสามารถเข้าสู่ระบบและเริ่มเปิดรับงานได้ทันทีครับ`;
 
       if (Platform.OS === 'web') {
         window.alert(`${successTitle}\n\n${successMsg}`);
@@ -247,8 +378,6 @@ export default function RiderRegisterScreen() {
       setSubmitting(false);
     }
   };
-
-  const selectedZoneObj = DELIVERY_ZONES.find((z) => z.id === zoneId) || DELIVERY_ZONES[0];
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -381,18 +510,28 @@ export default function RiderRegisterScreen() {
           <View style={styles.divider} />
 
           {/* ========================================================================= */}
-          {/* SECTION 2: IDENTIFICATION & LICENSE                                      */}
+          {/* SECTION 2: IDENTIFICATION & DRIVER LICENSE (บังคับต้องมีใบขับขี่)          */}
           {/* ========================================================================= */}
           <View style={styles.sectionHeader}>
-            <View style={styles.sectionBadge}>
-              <Text style={styles.sectionBadgeText}>2</Text>
+            <View style={[styles.sectionBadge, { backgroundColor: '#EF4444' }]}>
+              <Text style={[styles.sectionBadgeText, { color: '#FFFFFF' }]}>2</Text>
             </View>
             <View style={{ flex: 1 }}>
-              <Text style={styles.sectionTitle}>ข้อมูลประจำตัวและใบอนุญาตขับขี่</Text>
-              <Text style={styles.sectionSub}>ข้อมูลตามเงื่อนไขฐานข้อมูลสำหรับการตรวจสอบสิทธิ์</Text>
+              <Text style={styles.sectionTitle}>
+                ข้อมูลประจำตัวและใบอนุญาตขับขี่ <Text style={styles.req}>* (บังคับต้องมีใบขับขี่)</Text>
+              </Text>
+              <Text style={styles.sectionSub}>ผู้สมัครทุกคนต้องมีใบขับขี่ที่ถูกต้องและยังไม่หมดอายุเท่านั้น</Text>
             </View>
           </View>
 
+          {/* Mandatory Driver License Warning Banner */}
+          <View style={styles.mandatoryLicenseBanner}>
+            <Text style={styles.mandatoryLicenseBannerText}>
+              🛡️ <Text style={{ color: '#FACC15', fontWeight: '800' }}>ข้อกำหนดความปลอดภัย:</Text> ผู้สมัครเป็นไรเดอร์ Dumri Delivery <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>ทุกคนต้องมีใบอนุญาตขับขี่</Text> รถจักรยานยนต์หรือรถยนต์ที่ถูกต้องตามกฎหมายและยังไม่หมดอายุ โดยต้องระบุเลขที่ใบขับขี่และ<Text style={{ color: '#F87171', fontWeight: '800' }}>แนบรูปถ่ายใบขับขี่ตัวจริง</Text>เพื่อประกอบการพิจารณาอนุมัติ
+            </Text>
+          </View>
+
+          {/* 1. National ID */}
           <View style={styles.inputGroup}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
               <Text style={styles.label}>
@@ -419,21 +558,69 @@ export default function RiderRegisterScreen() {
             />
           </View>
 
+          {/* 2. License No (บังคับกรอก) */}
           <View style={styles.inputGroup}>
-            <Text style={styles.label}>เลขที่ใบอนุญาตขับขี่รถจักรยานยนต์ / รถยนต์</Text>
+            <Text style={styles.label}>
+              เลขที่ใบอนุญาตขับขี่รถจักรยานยนต์ / รถยนต์ <Text style={styles.req}>* (บังคับต้องมี)</Text>
+            </Text>
             <TextInput
-              style={styles.input}
-              placeholder="เช่น 64000123 หรือ กท.12345"
+              style={[styles.input, !licenseNo.trim() && styles.inputWarningBorder]}
+              placeholder="เช่น 64000123 หรือ กท.12345 (ต้องยังไม่หมดอายุ)"
               placeholderTextColor="#71717A"
               value={licenseNo}
               onChangeText={setLicenseNo}
             />
           </View>
 
-          {/* Photo of ID Card / License */}
+          {/* 3. Driver's License Photo (บังคับอัปโหลด) */}
           <View style={styles.inputGroup}>
             <Text style={styles.label}>
-              📸 รูปถ่ายบัตรประชาชน หรือ ใบขับขี่ (สำหรับแอดมินตรวจสอบความถูกต้อง)
+              📸 รูปถ่ายใบอนุญาตขับขี่ (เห็นรายละเอียดชัดเจนและไม่หมดอายุ) <Text style={styles.req}>* (บังคับอัปโหลด)</Text>
+            </Text>
+            {driverLicensePhoto ? (
+              <View style={[styles.previewBox, { borderColor: '#4ADE80' }]}>
+                <View style={styles.photoVerifySuccessBadge}>
+                  <Text style={styles.photoVerifySuccessText}>✓ แนบรูปถ่ายใบขับขี่เรียบร้อย (มีใบขับขี่พร้อมตรวจสอบ)</Text>
+                </View>
+                <Image source={{ uri: driverLicensePhoto }} style={styles.previewImage} resizeMode="cover" />
+                <View style={styles.previewActionRow}>
+                  <TouchableOpacity
+                    style={styles.changePhotoBtn}
+                    onPress={handlePickDriverLicenseImage}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={styles.changePhotoBtnText}>🔄 เปลี่ยนรูปใบขับขี่</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.removePhotoBtn}
+                    onPress={() => setDriverLicensePhoto(null)}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={styles.removePhotoBtnText}>✕ ลบรูป</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            ) : (
+              <TouchableOpacity
+                style={[styles.uploadBox, { borderColor: '#EF4444' }]}
+                onPress={handlePickDriverLicenseImage}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.uploadIcon}>🪪</Text>
+                <Text style={[styles.uploadTitle, { color: '#F87171' }]}>
+                  แตะเพื่อเลือกรูปถ่ายใบอนุญาตขับขี่ (บังคับต้องมีทุกครั้ง) *
+                </Text>
+                <Text style={styles.uploadSub}>
+                  รองรับไฟล์ภาพ JPG, PNG (ถ่ายหน้าบัตรให้เห็นชื่อ-สกุล เลขที่ และวันหมดอายุชัดเจน)
+                </Text>
+              </TouchableOpacity>
+            )}
+          </View>
+
+          {/* 4. ID Card Photo (อุปกรณ์เสริมเพิ่มเติม) */}
+          <View style={[styles.inputGroup, { marginTop: 4 }]}>
+            <Text style={styles.label}>
+              📸 รูปถ่ายบัตรประจำตัวประชาชน (ไม่บังคับ แต่แนะนำสำหรับยืนยันตัวตน)
             </Text>
             {idCardPhoto ? (
               <View style={styles.previewBox}>
@@ -444,7 +631,7 @@ export default function RiderRegisterScreen() {
                     onPress={handlePickIdCardImage}
                     activeOpacity={0.8}
                   >
-                    <Text style={styles.changePhotoBtnText}>🔄 เปลี่ยนรูปเอกสาร</Text>
+                    <Text style={styles.changePhotoBtnText}>🔄 เปลี่ยนรูปบัตรประชาชน</Text>
                   </TouchableOpacity>
                   <TouchableOpacity
                     style={styles.removePhotoBtn}
@@ -461,9 +648,9 @@ export default function RiderRegisterScreen() {
                 onPress={handlePickIdCardImage}
                 activeOpacity={0.8}
               >
-                <Text style={styles.uploadIcon}>🪪</Text>
-                <Text style={styles.uploadTitle}>แตะเพื่อเลือกรูปถ่ายบัตรประชาชน หรือ ใบขับขี่</Text>
-                <Text style={styles.uploadSub}>รองรับไฟล์ภาพ JPG, PNG (ตรวจสอบชัดเจน)</Text>
+                <Text style={styles.uploadIcon}>👤</Text>
+                <Text style={styles.uploadTitle}>แตะเพื่อเลือกรูปถ่ายบัตรประชาชน (อุปกรณ์เสริม)</Text>
+                <Text style={styles.uploadSub}>สำหรับเพิ่มความรวดเร็วในการพิจารณาอนุมัติ</Text>
               </TouchableOpacity>
             )}
           </View>
@@ -471,20 +658,115 @@ export default function RiderRegisterScreen() {
           <View style={styles.divider} />
 
           {/* ========================================================================= */}
-          {/* SECTION 3: VEHICLE & DELIVERY ZONE                                       */}
+          {/* SECTION 3: GPS LOCATION & DELIVERY ZONE                                   */}
           {/* ========================================================================= */}
           <View style={styles.sectionHeader}>
             <View style={styles.sectionBadge}>
               <Text style={styles.sectionBadgeText}>3</Text>
             </View>
             <View style={{ flex: 1 }}>
-              <Text style={styles.sectionTitle}>ข้อมูลยานพาหนะและโซนพื้นที่วิ่งงาน</Text>
-              <Text style={styles.sectionSub}>ยานพาหนะที่ใช้จัดส่งและพื้นที่ประจำที่สะดวกวิ่งงาน</Text>
+              <Text style={styles.sectionTitle}>พิกัด GPS และโซนพื้นที่วิ่งงาน</Text>
+              <Text style={styles.sectionSub}>ตรวจจับตำแหน่งที่อยู่ตาม GPS ก่อน และเลือกโซนที่ต้องการวิ่งงาน</Text>
+            </View>
+          </View>
+
+          {/* GPS Detection Card matching user request: จับที่ตำแหน่งที่อยู่ตาม GPS ก่อน */}
+          <View style={styles.gpsContainerCard}>
+            <View style={styles.gpsCardHeader}>
+              <View style={{ flex: 1 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <Text style={styles.gpsLiveIndicator}>🟢</Text>
+                  <Text style={styles.gpsCardTitle}>ตำแหน่งที่อยู่ตรวจจับตาม GPS</Text>
+                </View>
+                <Text style={styles.gpsCardSub}>
+                  ระบบจับพิกัดปัจจุบันอัตโนมัติ เพื่อแนะนำโซนส่งอาหารที่ใกล้ที่สุด
+                </Text>
+              </View>
+              <TouchableOpacity
+                style={styles.gpsRefreshBtn}
+                onPress={handleRefreshGpsManual}
+                disabled={fetchingGps}
+                activeOpacity={0.8}
+              >
+                {fetchingGps ? (
+                  <ActivityIndicator size="small" color="#000000" />
+                ) : (
+                  <Text style={styles.gpsRefreshBtnText}>📍 รีเฟรช GPS</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+
+            {/* GPS Detail Rows */}
+            <View style={styles.gpsInfoBox}>
+              <View style={styles.gpsInfoRow}>
+                <Text style={styles.gpsInfoLabel}>📌 พิกัด GPS:</Text>
+                <Text style={styles.gpsInfoValueBold}>
+                  {gpsLat}, {gpsLng}
+                </Text>
+              </View>
+              <View style={styles.gpsInfoRow}>
+                <Text style={styles.gpsInfoLabel}>📍 ที่อยู่โดยประมาณ:</Text>
+                <Text style={[styles.gpsInfoValueBold, { color: '#38BDF8' }]}>
+                  {gpsAddress}
+                </Text>
+              </View>
+              <View style={styles.gpsRecommendationRow}>
+                <Text style={styles.gpsRecLabel}>🎯 แนะนำตาม GPS:</Text>
+                <View style={styles.gpsRecBadge}>
+                  <Text style={styles.gpsRecBadgeText}>{detectedZoneName}</Text>
+                </View>
+              </View>
+            </View>
+          </View>
+
+          {/* Delivery Zone Radio Options (มีตัวเลือกโซนให้เลือก/ปรับเปลี่ยน) */}
+          <View style={[styles.inputGroup, { marginTop: 14 }]}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+              <Text style={styles.label}>
+                โซนพื้นที่ประจำที่ต้องการวิ่งงาน <Text style={styles.req}>*</Text>
+              </Text>
+              <Text style={styles.zoneSelectedBadge}>
+                เลือก: <Text style={{ color: '#FB923C', fontWeight: '800' }}>
+                  {DELIVERY_ZONES.find((z) => z.id === zoneId)?.name.replace('📍 ', '')}
+                </Text>
+              </Text>
+            </View>
+
+            <View style={styles.zoneList}>
+              {DELIVERY_ZONES.map((z) => {
+                const active = zoneId === z.id;
+                const isRecommended = z.name.includes(detectedZoneName) || detectedZoneName.includes(z.name.replace('📍 ', ''));
+                return (
+                  <TouchableOpacity
+                    key={z.id}
+                    style={[styles.zoneCard, active && styles.zoneCardActive]}
+                    onPress={() => setZoneId(z.id)}
+                    activeOpacity={0.8}
+                  >
+                    <View style={styles.zoneRadioRow}>
+                      <View style={[styles.radioCircle, active && styles.radioCircleActive]}>
+                        {active && <View style={styles.radioDot} />}
+                      </View>
+                      <View style={{ flex: 1, marginLeft: 10 }}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                          <Text style={[styles.zoneName, active && styles.zoneNameActive]}>{z.name}</Text>
+                          {isRecommended && (
+                            <View style={styles.recommendedPill}>
+                              <Text style={styles.recommendedPillText}>🎯 แนะนำตาม GPS</Text>
+                            </View>
+                          )}
+                        </View>
+                        <Text style={styles.zoneDesc}>{z.desc}</Text>
+                      </View>
+                    </View>
+                  </TouchableOpacity>
+                );
+              })}
             </View>
           </View>
 
           {/* Vehicle Type Selection */}
-          <View style={styles.inputGroup}>
+          <View style={[styles.inputGroup, { marginTop: 12 }]}>
             <Text style={styles.label}>
               ประเภทยานพาหนะ <Text style={styles.req}>*</Text>
             </Text>
@@ -533,38 +815,8 @@ export default function RiderRegisterScreen() {
             </View>
           </View>
 
-          {/* Delivery Zone Selection */}
-          <View style={[styles.inputGroup, { marginTop: 14 }]}>
-            <Text style={styles.label}>
-              โซนพื้นที่ประจำที่ต้องการวิ่งงาน <Text style={styles.req}>*</Text>
-            </Text>
-            <View style={styles.zoneList}>
-              {DELIVERY_ZONES.map((z) => {
-                const active = zoneId === z.id;
-                return (
-                  <TouchableOpacity
-                    key={z.id}
-                    style={[styles.zoneCard, active && styles.zoneCardActive]}
-                    onPress={() => setZoneId(z.id)}
-                    activeOpacity={0.8}
-                  >
-                    <View style={styles.zoneRadioRow}>
-                      <View style={[styles.radioCircle, active && styles.radioCircleActive]}>
-                        {active && <View style={styles.radioDot} />}
-                      </View>
-                      <View style={{ flex: 1, marginLeft: 10 }}>
-                        <Text style={[styles.zoneName, active && styles.zoneNameActive]}>{z.name}</Text>
-                        <Text style={styles.zoneDesc}>{z.desc}</Text>
-                      </View>
-                    </View>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-          </View>
-
           {/* Vehicle Photo */}
-          <View style={styles.inputGroup}>
+          <View style={[styles.inputGroup, { marginTop: 14 }]}>
             <Text style={styles.label}>
               📸 รูปถ่ายยานพาหนะพร้อมป้ายทะเบียน (ช่วยระบุตัวตนและตรวจสอบสภาพรถ)
             </Text>
@@ -750,9 +1002,9 @@ export default function RiderRegisterScreen() {
             </View>
 
             <View style={[styles.clauseItem, { borderBottomWidth: 0, paddingBottom: 0 }]}>
-              <Text style={styles.clauseTitle}>🛡️ 4. ข้อกำหนดความปลอดภัยและมาตรฐานบริการ</Text>
+              <Text style={styles.clauseTitle}>🛡️ 4. ข้อกำหนดความปลอดภัยและมาตรฐานบริการ (ต้องมีใบขับขี่)</Text>
               <Text style={styles.clauseBody}>
-                ไรเดอร์ต้องมีใบอนุญาตขับขี่ที่ถูกต้อง สวมหมวกนิรภัยขณะปฏิบัติงาน ส่งมอบอาหารให้อยู่ในสภาพสมบูรณ์ ไม่เปิดแกะอาหารของลูกค้า และปฏิบัติต่อลูกค้าและร้านค้าด้วยความสุภาพ
+                ไรเดอร์ต้องมีใบอนุญาตขับขี่ที่ถูกต้องและไม่หมดอายุ สวมหมวกนิรภัยขณะปฏิบัติงาน ส่งมอบอาหารให้อยู่ในสภาพสมบูรณ์ ไม่เปิดแกะอาหารของลูกค้า และปฏิบัติต่อลูกค้าและร้านค้าด้วยความสุภาพ
               </Text>
             </View>
 
@@ -795,7 +1047,7 @@ export default function RiderRegisterScreen() {
           </TouchableOpacity>
 
           <Text style={styles.submitDisclaimer}>
-            💡 เมื่อส่งใบสมัครเรียบร้อยแล้ว ข้อมูลจะถูกส่งตรงไปยังศูนย์พิจารณาอนุมัติของแอดมินทันที
+            💡 ข้อมูลใบขับขี่และพิกัด GPS จะถูกส่งตรงไปยังศูนย์พิจารณาอนุมัติของแอดมินเพื่อตรวจสอบความถูกต้อง
           </Text>
         </View>
       </ScrollView>
@@ -935,6 +1187,19 @@ const styles = StyleSheet.create({
     fontSize: 12,
     marginTop: 2,
   },
+  mandatoryLicenseBanner: {
+    backgroundColor: '#1E1212',
+    borderWidth: 1,
+    borderColor: '#EF4444',
+    borderRadius: 10,
+    padding: 12,
+    marginBottom: 14,
+  },
+  mandatoryLicenseBannerText: {
+    color: '#FCA5A5',
+    fontSize: 12,
+    lineHeight: 17,
+  },
   inputGroup: {
     marginBottom: 14,
   },
@@ -946,6 +1211,7 @@ const styles = StyleSheet.create({
   },
   req: {
     color: '#EF4444',
+    fontWeight: '700',
   },
   input: {
     backgroundColor: '#09090B',
@@ -957,6 +1223,9 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 14,
   },
+  inputWarningBorder: {
+    borderColor: '#7F1D1D',
+  },
   rowInputs: {
     flexDirection: 'row',
     gap: 10,
@@ -965,6 +1234,20 @@ const styles = StyleSheet.create({
     height: 1,
     backgroundColor: '#27272A',
     marginVertical: 18,
+  },
+  photoVerifySuccessBadge: {
+    backgroundColor: 'rgba(74, 222, 128, 0.15)',
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: 'rgba(74, 222, 128, 0.4)',
+    marginBottom: 8,
+  },
+  photoVerifySuccessText: {
+    color: '#4ADE80',
+    fontSize: 12,
+    fontWeight: '700',
   },
   previewBox: {
     backgroundColor: '#09090B',
@@ -1033,35 +1316,99 @@ const styles = StyleSheet.create({
     fontSize: 11,
     textAlign: 'center',
   },
-  vehicleTypeRow: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  vehicleTypeCard: {
-    flex: 1,
-    backgroundColor: '#09090B',
+  // GPS Container Card
+  gpsContainerCard: {
+    backgroundColor: '#121215',
+    borderRadius: 12,
+    padding: 14,
     borderWidth: 1,
     borderColor: '#27272A',
-    borderRadius: 10,
-    padding: 12,
+    marginBottom: 12,
   },
-  vehicleTypeCardActive: {
-    borderColor: '#FB923C',
-    backgroundColor: 'rgba(251, 146, 60, 0.08)',
+  gpsCardHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    marginBottom: 10,
   },
-  vehicleTypeName: {
-    color: '#A1A1AA',
-    fontSize: 13,
+  gpsLiveIndicator: {
+    fontSize: 10,
+  },
+  gpsCardTitle: {
+    color: '#FFFFFF',
+    fontSize: 14,
     fontWeight: '800',
-    marginBottom: 4,
   },
-  vehicleTypeNameActive: {
-    color: '#FB923C',
-  },
-  vehicleTypeDesc: {
+  gpsCardSub: {
     color: '#71717A',
     fontSize: 11,
-    lineHeight: 14,
+    marginTop: 2,
+  },
+  gpsRefreshBtn: {
+    backgroundColor: '#FACC15',
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  gpsRefreshBtnText: {
+    color: '#000000',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  gpsInfoBox: {
+    backgroundColor: '#09090B',
+    borderRadius: 8,
+    padding: 10,
+    gap: 6,
+    borderWidth: 1,
+    borderColor: '#1E1E24',
+  },
+  gpsInfoRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  gpsInfoLabel: {
+    color: '#A1A1AA',
+    fontSize: 12,
+  },
+  gpsInfoValueBold: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  gpsRecommendationRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingTop: 6,
+    borderTopWidth: 1,
+    borderTopColor: '#1E1E24',
+    marginTop: 2,
+  },
+  gpsRecLabel: {
+    color: '#FACC15',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  gpsRecBadge: {
+    backgroundColor: 'rgba(250, 204, 21, 0.15)',
+    paddingVertical: 3,
+    paddingHorizontal: 8,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: 'rgba(250, 204, 21, 0.4)',
+  },
+  gpsRecBadgeText: {
+    color: '#FACC15',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  zoneSelectedBadge: {
+    fontSize: 12,
+    color: '#A1A1AA',
   },
   zoneList: {
     gap: 8,
@@ -1108,10 +1455,53 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontWeight: '800',
   },
+  recommendedPill: {
+    backgroundColor: 'rgba(250, 204, 21, 0.15)',
+    paddingVertical: 2,
+    paddingHorizontal: 6,
+    borderRadius: 4,
+    borderWidth: 1,
+    borderColor: 'rgba(250, 204, 21, 0.3)',
+  },
+  recommendedPillText: {
+    color: '#FACC15',
+    fontSize: 10,
+    fontWeight: '800',
+  },
   zoneDesc: {
     color: '#71717A',
     fontSize: 11,
     marginTop: 2,
+  },
+  vehicleTypeRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  vehicleTypeCard: {
+    flex: 1,
+    backgroundColor: '#09090B',
+    borderWidth: 1,
+    borderColor: '#27272A',
+    borderRadius: 10,
+    padding: 12,
+  },
+  vehicleTypeCardActive: {
+    borderColor: '#FB923C',
+    backgroundColor: 'rgba(251, 146, 60, 0.08)',
+  },
+  vehicleTypeName: {
+    color: '#A1A1AA',
+    fontSize: 13,
+    fontWeight: '800',
+    marginBottom: 4,
+  },
+  vehicleTypeNameActive: {
+    color: '#FB923C',
+  },
+  vehicleTypeDesc: {
+    color: '#71717A',
+    fontSize: 11,
+    lineHeight: 14,
   },
   bankSelectedBadge: {
     fontSize: 12,

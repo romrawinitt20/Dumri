@@ -9,18 +9,21 @@ export interface RiderRegisterInput {
   email?: string;
   password?: string;
   nationalId: string;
-  licenseNo?: string;
+  licenseNo: string; // บังคับต้องมีใบขับขี่
   vehicleType: string;
   vehiclePlate: string;
   vehicleModel?: string;
   zoneId: number;
   zoneName: string;
+  gpsLat?: number;
+  gpsLng?: number;
+  detectedAddress?: string;
   bankName: string;
   bankAccount: string;
   bankAccountName: string;
   agreedTerms: boolean;
+  driverLicensePhotoUri: string; // บังคับอัปโหลดรูปถ่ายใบขับขี่
   idCardPhotoUri?: string;
-  driverLicensePhotoUri?: string;
   vehiclePhotoUri?: string;
 }
 
@@ -50,6 +53,15 @@ export class RiderRegistrationService {
     const cleanNationalId = input.nationalId.trim().replace(/[^0-9]/g, '');
     if (!cleanNationalId || cleanNationalId.length !== 13) {
       throw new Error('กรุณาระบุเลขประจำตัวประชาชน 13 หลักให้ถูกต้อง');
+    }
+
+    // บังคับต้องมีใบขับขี่ตามคำสั่งผู้ใช้งาน
+    if (!input.licenseNo || !input.licenseNo.trim()) {
+      throw new Error('กรุณาระบุเลขที่ใบอนุญาตขับขี่ (ผู้สมัครไรเดอร์ทุกคนต้องมีใบขับขี่ที่ถูกต้อง)');
+    }
+
+    if (!input.driverLicensePhotoUri || !input.driverLicensePhotoUri.trim()) {
+      throw new Error('กรุณาอัปโหลดรูปถ่ายใบอนุญาตขับขี่ (ผู้สมัครไรเดอร์ทุกคนต้องมีและแนบรูปถ่ายใบขับขี่เท่านั้น)');
     }
 
     if (!input.vehiclePlate.trim()) {
@@ -182,6 +194,9 @@ export class RiderRegistrationService {
       vehicle_model: input.vehicleModel?.trim() || '-',
       zone: input.zoneName,
       license_no: input.licenseNo?.trim() || '-',
+      gps_lat: input.gpsLat || null,
+      gps_lng: input.gpsLng || null,
+      detected_address: input.detectedAddress || null,
       id_card_photo_url: input.idCardPhotoUri || null,
       driver_license_photo_url: input.driverLicensePhotoUri || null,
       vehicle_photo_url: input.vehiclePhotoUri || null,
