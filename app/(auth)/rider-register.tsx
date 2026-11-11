@@ -513,12 +513,12 @@ export default function RiderRegisterScreen() {
           {/* SECTION 2: IDENTIFICATION & DRIVER LICENSE (บังคับต้องมีใบขับขี่)          */}
           {/* ========================================================================= */}
           <View style={styles.sectionHeader}>
-            <View style={[styles.sectionBadge, { backgroundColor: '#EF4444' }]}>
-              <Text style={[styles.sectionBadgeText, { color: '#FFFFFF' }]}>2</Text>
+            <View style={styles.sectionBadge}>
+              <Text style={styles.sectionBadgeText}>2</Text>
             </View>
             <View style={{ flex: 1 }}>
               <Text style={styles.sectionTitle}>
-                ข้อมูลประจำตัวและใบอนุญาตขับขี่ <Text style={styles.req}>* (บังคับต้องมีใบขับขี่)</Text>
+                ข้อมูลประจำตัวและใบอนุญาตขับขี่ <Text style={{ color: '#EF4444' }}>(บังคับต้องมีใบขับขี่)</Text>
               </Text>
               <Text style={styles.sectionSub}>ผู้สมัครทุกคนต้องมีใบขับขี่ที่ถูกต้องและยังไม่หมดอายุเท่านั้น</Text>
             </View>
@@ -527,7 +527,7 @@ export default function RiderRegisterScreen() {
           {/* Mandatory Driver License Warning Banner */}
           <View style={styles.mandatoryLicenseBanner}>
             <Text style={styles.mandatoryLicenseBannerText}>
-              🛡️ <Text style={{ color: '#FACC15', fontWeight: '800' }}>ข้อกำหนดความปลอดภัย:</Text> ผู้สมัครเป็นไรเดอร์ Dumri Delivery <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>ทุกคนต้องมีใบอนุญาตขับขี่</Text> รถจักรยานยนต์หรือรถยนต์ที่ถูกต้องตามกฎหมายและยังไม่หมดอายุ โดยต้องระบุเลขที่ใบขับขี่และ<Text style={{ color: '#F87171', fontWeight: '800' }}>แนบรูปถ่ายใบขับขี่ตัวจริง</Text>เพื่อประกอบการพิจารณาอนุมัติ
+              🛡️ <Text style={{ color: '#FACC15', fontWeight: '700' }}>ข้อกำหนดความปลอดภัย:</Text> ผู้สมัครเป็นไรเดอร์ Dumri Delivery ทุกคนต้องมีใบอนุญาตขับขี่ รถจักรยานยนต์หรือรถยนต์ที่ถูกต้องตามกฎหมายและยังไม่หมดอายุ โดยต้องระบุเลขที่ใบขับขี่และแนบรูปถ่ายใบขับขี่ตัวจริงเพื่อประกอบการพิจารณาอนุมัติ
             </Text>
           </View>
 
@@ -535,7 +535,7 @@ export default function RiderRegisterScreen() {
           <View style={styles.inputGroup}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
               <Text style={styles.label}>
-                เลขประจำตัวประชาชน (13 หลัก) <Text style={styles.req}>*</Text>
+                เลขประจำตัวประชาชน <Text style={{ color: '#EF4444' }}>(13 หลัก) *</Text>
               </Text>
               <Text
                 style={{
@@ -561,10 +561,10 @@ export default function RiderRegisterScreen() {
           {/* 2. License No (บังคับกรอก) */}
           <View style={styles.inputGroup}>
             <Text style={styles.label}>
-              เลขที่ใบอนุญาตขับขี่รถจักรยานยนต์ / รถยนต์ <Text style={styles.req}>* (บังคับต้องมี)</Text>
+              เลขที่ใบอนุญาตขับขี่รถจักรยานยนต์ / รถยนต์ <Text style={{ color: '#EF4444' }}>(บังคับต้องมี) *</Text>
             </Text>
             <TextInput
-              style={[styles.input, !licenseNo.trim() && styles.inputWarningBorder]}
+              style={styles.input}
               placeholder="เช่น 64000123 หรือ กท.12345 (ต้องยังไม่หมดอายุ)"
               placeholderTextColor="#71717A"
               value={licenseNo}
@@ -575,7 +575,7 @@ export default function RiderRegisterScreen() {
           {/* 3. Driver's License Photo (บังคับอัปโหลด) */}
           <View style={styles.inputGroup}>
             <Text style={styles.label}>
-              📸 รูปถ่ายใบอนุญาตขับขี่ (เห็นรายละเอียดชัดเจนและไม่หมดอายุ) <Text style={styles.req}>* (บังคับอัปโหลด)</Text>
+              📸 รูปถ่ายใบอนุญาตขับขี่ <Text style={{ color: '#EF4444' }}>(บังคับอัปโหลด) *</Text>
             </Text>
             {driverLicensePhoto ? (
               <View style={[styles.previewBox, { borderColor: '#4ADE80' }]}>
@@ -602,13 +602,13 @@ export default function RiderRegisterScreen() {
               </View>
             ) : (
               <TouchableOpacity
-                style={[styles.uploadBox, { borderColor: '#EF4444' }]}
+                style={styles.uploadBox}
                 onPress={handlePickDriverLicenseImage}
                 activeOpacity={0.8}
               >
                 <Text style={styles.uploadIcon}>🪪</Text>
-                <Text style={[styles.uploadTitle, { color: '#F87171' }]}>
-                  แตะเพื่อเลือกรูปถ่ายใบอนุญาตขับขี่ (บังคับต้องมีทุกครั้ง) *
+                <Text style={styles.uploadTitle}>
+                  แตะเพื่อเลือกรูปถ่ายใบอนุญาตขับขี่ <Text style={{ color: '#EF4444' }}>(บังคับต้องมีทุกครั้ง) *</Text>
                 </Text>
                 <Text style={styles.uploadSub}>
                   รองรับไฟล์ภาพ JPG, PNG (ถ่ายหน้าบัตรให้เห็นชื่อ-สกุล เลขที่ และวันหมดอายุชัดเจน)
@@ -1188,17 +1188,17 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   mandatoryLicenseBanner: {
-    backgroundColor: '#1E1212',
+    backgroundColor: '#18181B',
     borderWidth: 1,
-    borderColor: '#EF4444',
+    borderColor: '#27272A',
     borderRadius: 10,
     padding: 12,
     marginBottom: 14,
   },
   mandatoryLicenseBannerText: {
-    color: '#FCA5A5',
+    color: '#A1A1AA',
     fontSize: 12,
-    lineHeight: 17,
+    lineHeight: 18,
   },
   inputGroup: {
     marginBottom: 14,
@@ -1222,9 +1222,6 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     color: '#FFFFFF',
     fontSize: 14,
-  },
-  inputWarningBorder: {
-    borderColor: '#7F1D1D',
   },
   rowInputs: {
     flexDirection: 'row',
