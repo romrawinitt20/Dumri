@@ -842,13 +842,15 @@ export default function MerchantRegisterScreen() {
             <TouchableOpacity
               style={[styles.submitBtn, (!agreedGpTier || loading) && styles.submitBtnDisabled]}
               onPress={handleRegister}
-              disabled={loading}
+              disabled={!agreedGpTier || loading}
               activeOpacity={0.85}
             >
               {loading ? (
-                <ActivityIndicator color="#000000" size="small" />
+                <ActivityIndicator color={agreedGpTier ? '#000000' : '#FFFFFF'} size="small" />
               ) : (
-                <Text style={styles.submitBtnText}>ยืนยันการสมัครเปิดร้านค้า</Text>
+                <Text style={[styles.submitBtnText, !agreedGpTier && styles.submitBtnTextDisabled]}>
+                  ยืนยันการสมัครเปิดร้านค้า
+                </Text>
               )}
             </TouchableOpacity>
 
@@ -1355,10 +1357,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 2,
+    backgroundColor: '#18181B',
   },
   checkboxSquareChecked: {
-    borderColor: '#FFFFFF',
-    backgroundColor: '#FFFFFF',
+    borderColor: '#FACC15',
+    backgroundColor: '#FACC15',
   },
   checkMark: {
     color: '#000000',
@@ -1372,21 +1375,26 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
   submitBtn: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#FACC15',
     paddingVertical: 14,
     borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 14,
+    borderWidth: 1,
+    borderColor: '#FACC15',
   },
   submitBtnDisabled: {
-    backgroundColor: '#3F3F46',
-    opacity: 0.6,
+    backgroundColor: '#27272A',
+    borderColor: '#3F3F46',
   },
   submitBtnText: {
     color: '#000000',
     fontSize: 15,
     fontWeight: '900',
+  },
+  submitBtnTextDisabled: {
+    color: '#71717A',
   },
   bottomLinkRow: {
     flexDirection: 'row',

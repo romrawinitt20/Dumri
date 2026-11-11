@@ -111,7 +111,7 @@ export default function RiderRegisterScreen() {
   const [bankAccountName, setBankAccountName] = useState('');
 
   // Section 5: Agreement
-  const [agreedTerms, setAgreedTerms] = useState(true);
+  const [agreedTerms, setAgreedTerms] = useState(false);
 
   // UI State
   const [submitting, setSubmitting] = useState(false);
@@ -1058,18 +1058,20 @@ export default function RiderRegisterScreen() {
 
           {/* Submit Button */}
           <TouchableOpacity
-            style={[styles.submitBtn, submitting && styles.submitBtnDisabled]}
+            style={[styles.submitBtn, (!agreedTerms || submitting) && styles.submitBtnDisabled]}
             onPress={handleRegister}
-            disabled={submitting}
+            disabled={!agreedTerms || submitting}
             activeOpacity={0.85}
           >
             {submitting ? (
               <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                <ActivityIndicator size="small" color="#000000" />
-                <Text style={styles.submitBtnText}> กำลังส่งใบสมัครและแจ้งเตือนแอดมิน...</Text>
+                <ActivityIndicator size="small" color={agreedTerms ? '#000000' : '#FFFFFF'} />
+                <Text style={[styles.submitBtnText, !agreedTerms && styles.submitBtnTextDisabled]}>
+                  {' '}กำลังส่งใบสมัครและแจ้งเตือนแอดมิน...
+                </Text>
               </View>
             ) : (
-              <Text style={styles.submitBtnText}>
+              <Text style={[styles.submitBtnText, !agreedTerms && styles.submitBtnTextDisabled]}>
                 ส่งใบสมัครเป็นไรเดอร์พาร์ทเนอร์ Dumri Delivery →
               </Text>
             )}
@@ -1681,10 +1683,11 @@ const styles = StyleSheet.create({
     borderColor: '#52525B',
     alignItems: 'center',
     justifyContent: 'center',
+    backgroundColor: '#18181B',
   },
   checkboxActive: {
-    backgroundColor: '#FFFFFF',
-    borderColor: '#FFFFFF',
+    backgroundColor: '#FACC15',
+    borderColor: '#FACC15',
   },
   checkmark: {
     color: '#000000',
@@ -1698,19 +1701,25 @@ const styles = StyleSheet.create({
     lineHeight: 16,
   },
   submitBtn: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#FACC15',
     borderRadius: 12,
     paddingVertical: 14,
     alignItems: 'center',
     justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: '#FACC15',
   },
   submitBtnDisabled: {
-    opacity: 0.6,
+    backgroundColor: '#27272A',
+    borderColor: '#3F3F46',
   },
   submitBtnText: {
     color: '#000000',
     fontSize: 15,
     fontWeight: '900',
+  },
+  submitBtnTextDisabled: {
+    color: '#71717A',
   },
   submitDisclaimer: {
     color: '#71717A',
