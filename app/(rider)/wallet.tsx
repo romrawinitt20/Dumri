@@ -291,7 +291,7 @@ export default function RiderWalletScreen() {
               <TabIcon name="star" size={24} color="#FACC15" />
             </View>
             <Text style={styles.statLabel}>โบนัสสะสม</Text>
-            <Text style={[styles.statVal, { color: '#FACC15' }]}>+฿{bonusEarnings}</Text>
+            <Text style={[styles.statVal, { color: '#4ADE80' }]}>+฿{bonusEarnings}</Text>
             <Text style={styles.statSub}>1฿ ต่อ 2 งาน</Text>
           </View>
         </View>

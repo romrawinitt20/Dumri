@@ -1632,7 +1632,7 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   groupOptionPillPrice: {
-    color: '#FACC15',
+    color: '#4ADE80',
     fontSize: 12,
     fontWeight: '700',
   },

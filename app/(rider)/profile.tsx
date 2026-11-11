@@ -574,7 +574,7 @@ export default function RiderProfileScreen() {
                 <Text style={styles.statBoxLabel}>ส่วนแบ่งค่ารอบ</Text>
                 <Text style={styles.statChevron}>↗</Text>
               </View>
-              <Text style={styles.statBoxValue}>100%</Text>
+              <Text style={[styles.statBoxValue, { color: '#4ADE80' }]}>100%</Text>
               <Text style={styles.statBoxSub}>เต็มทุกบิล · แตะดู</Text>
             </TouchableOpacity>
           </View>
@@ -1322,9 +1322,9 @@ export default function RiderProfileScreen() {
               {activeDetailModal === 'payout' && (
                 <View>
                   <View style={styles.detailScoreBox}>
-                    <Text style={[styles.detailBigScore, { color: '#FFFFFF' }]}>100%</Text>
+                    <Text style={[styles.detailBigScore, { color: '#4ADE80' }]}>100%</Text>
                     <Text style={styles.detailScoreDesc}>ส่วนแบ่งค่ารอบเต็มทุกบิล (0% GP ไม่หักค่าบริการ)</Text>
-                    <Text style={styles.detailDistanceText}>ยอดค่ารอบสะสมรวม: ฿5,280.00</Text>
+                    <Text style={styles.detailDistanceText}>ยอดค่ารอบสะสมรวม: <Text style={{ color: '#4ADE80', fontWeight: 'bold' }}>+฿5,280.00</Text></Text>
                   </View>
 
                   <Text style={styles.detailSectionTitle}>คำมั่นสัญญาธรรมภิบาลของ ดำริ Delivery:</Text>
@@ -1333,7 +1333,7 @@ export default function RiderProfileScreen() {
                       <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>รับค่าส่งเต็ม 100%:</Text> ค่าจัดส่งที่ลูกค้าชำระจะโอนเข้ากระเป๋าไรเดอร์เต็มจำนวน 100% ทุกบิล ไม่มีการหักค่าธรรมเนียมแม้แต่บาทเดียว
                     </Text>
                     <Text style={styles.policyItem}>
-                      <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>โบนัสเงินสดอัตโนมัติ:</Text> วิ่งส่งอาหารสำเร็จครบทุกๆ 2 ออเดอร์ รับเงินโบนัสพิเศษ +฿1 เข้ากระเป๋าเงินทันที
+                      <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>โบนัสเงินสดอัตโนมัติ:</Text> วิ่งส่งอาหารสำเร็จครบทุกๆ 2 ออเดอร์ รับเงินโบนัสพิเศษ <Text style={{ color: '#4ADE80', fontWeight: 'bold' }}>+฿1</Text> เข้ากระเป๋าเงินทันที
                     </Text>
                     <Text style={styles.policyItem}>
                       <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>ถอนเงิน On-Demand:</Text> ไรเดอร์สามารถกดแจ้งถอนเงินเข้าบัญชีธนาคารได้ตลอดเวลา ยอดโอนเข้าบัญชีตรง
@@ -2322,7 +2322,7 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   orderHistoryPayout: {
-    color: '#FFFFFF',
+    color: '#4ADE80',
     fontSize: 13,
     fontWeight: '800',
   },

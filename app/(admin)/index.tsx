@@ -1167,7 +1167,7 @@ export default function AdminDashboardScreen() {
             >
               <Text style={styles.statIcon}>🏷️</Text>
               <Text style={styles.statLabel}>รายได้แพลตฟอร์ม (GP 7%)</Text>
-              <Text style={[styles.statVal, { color: '#FACC15' }]}>
+              <Text style={[styles.statVal, { color: '#4ADE80' }]}>
                 ฿{Number(stats.today_revenue).toLocaleString()}
               </Text>
               <Text style={styles.statClickHint}>แตะดูแยกรายร้าน ↗</Text>
@@ -2058,8 +2058,8 @@ export default function AdminDashboardScreen() {
               </View>
               <View style={styles.breakdownKpiDivider} />
               <View style={styles.breakdownKpiItem}>
-                <Text style={[styles.breakdownKpiLabel, { color: '#FACC15' }]}>🏷️ รายได้ GP 7% รวม</Text>
-                <Text style={[styles.breakdownKpiVal, { color: '#FACC15' }]}>฿{breakdownTotals.total_gp.toFixed(2)}</Text>
+                <Text style={[styles.breakdownKpiLabel, { color: '#4ADE80' }]}>🏷️ รายได้ GP 7% รวม</Text>
+                <Text style={[styles.breakdownKpiVal, { color: '#4ADE80' }]}>฿{breakdownTotals.total_gp.toFixed(2)}</Text>
               </View>
             </View>
 
@@ -2276,8 +2276,8 @@ export default function AdminDashboardScreen() {
                                   </Text>
                                 </View>
                                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-                                  <Text style={[styles.orderFinText, { color: '#FACC15' }]}>
-                                    GP 7%: <Text style={[styles.orderFinBold, { color: '#FACC15' }]}>฿{o.gp_amount.toFixed(2)}</Text>
+                                  <Text style={[styles.orderFinText, { color: '#4ADE80' }]}>
+                                    GP 7%: <Text style={[styles.orderFinBold, { color: '#4ADE80' }]}>฿{o.gp_amount.toFixed(2)}</Text>
                                   </Text>
                                   <Text style={[styles.orderFinText, { color: '#4ADE80' }]}>
                                     ร้านรับสุทธิ: <Text style={[styles.orderFinBold, { color: '#4ADE80' }]}>฿{o.merchant_payout.toFixed(2)}</Text>

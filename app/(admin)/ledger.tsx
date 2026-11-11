@@ -442,7 +442,7 @@ export default function AdminLedgerScreen() {
                   </View>
                   <View>
                     <Text style={styles.invFinLbl}>ยอดโอนสุทธิ</Text>
-                    <Text style={[styles.invFinVal, { color: '#FACC15' }]}>
+                    <Text style={[styles.invFinVal, { color: '#4ADE80' }]}>
                       {inv.merchant_payout} ฿
                     </Text>
                   </View>
