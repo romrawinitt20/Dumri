@@ -57,16 +57,22 @@ export default function AdminDashboardScreen() {
   const [pendingMerchantEditsCount, setPendingMerchantEditsCount] = useState<number>(0);
   const [pendingRiderEditsCount, setPendingRiderEditsCount] = useState<number>(0);
   const [stats, setStats] = useState({
-    today_orders: 14,
-    today_gmv: 4850,
-    today_revenue: 339.5,
-    month_gmv: 142500,
-    month_revenue: 9975,
+    today_orders: 0,
+    today_gmv: 0,
+    today_revenue: 0,
+    month_orders: 0,
+    month_gmv: 0,
+    month_revenue: 0,
+    year_orders: 0,
+    year_gmv: 0,
+    year_gross_revenue: 0,
+    year_tax: 0,
+    year_net: 0,
     online_riders: 8,
-    open_merchants: 12,
-    pending_approvals: 2,
+    open_merchants: 5,
+    pending_approvals: 0,
     problem_orders: 0,
-    unpaid_slips: 1,
+    unpaid_slips: 0,
   });
   const [recentOrders, setRecentOrders] = useState<any[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
@@ -238,10 +244,12 @@ export default function AdminDashboardScreen() {
       const todayOrders = demoOrders.filter(
         (o) => new Date(o.placed_at).toDateString() === todayStr
       );
-      const todayGmv = todayOrders.reduce((sum, o) => sum + (o.subtotal || 0), 0);
-      const todayRevenue = todayOrders.reduce(
-        (sum, o) => sum + (o.gp_amount || Number(((o.subtotal * 7) / 100).toFixed(2))),
-        0
+      const todayGmv = Number(todayOrders.reduce((sum, o) => sum + (o.subtotal || 0), 0).toFixed(2));
+      const todayRevenue = Number(
+        todayOrders.reduce(
+          (sum, o) => sum + (o.gp_amount || Number(((o.subtotal * 7) / 100).toFixed(2))),
+          0
+        ).toFixed(2)
       );
 
       const thisMonth = now.getMonth();
@@ -250,11 +258,33 @@ export default function AdminDashboardScreen() {
         const d = new Date(o.placed_at);
         return d.getMonth() === thisMonth && d.getFullYear() === thisYear;
       });
-      const monthGmv = monthOrders.reduce((sum, o) => sum + (o.subtotal || 0), 0);
-      const monthRevenue = monthOrders.reduce(
-        (sum, o) => sum + (o.gp_amount || Number(((o.subtotal * 7) / 100).toFixed(2))),
-        0
+      const monthGmv = Number(monthOrders.reduce((sum, o) => sum + (o.subtotal || 0), 0).toFixed(2));
+      const monthRevenue = Number(
+        monthOrders.reduce(
+          (sum, o) => sum + (o.gp_amount || Number(((o.subtotal * 7) / 100).toFixed(2))),
+          0
+        ).toFixed(2)
       );
+
+      // Annual 2026 totals (100% linked with Ledger)
+      const yearOrders = demoOrders.filter((o) => {
+        const d = new Date(o.placed_at);
+        return d.getFullYear() === thisYear;
+      });
+      const yearCompleted = yearOrders.filter(
+        (o) => o.status === 'delivered' || o.payment_status === 'paid'
+      );
+      const yearGmv = Number(yearCompleted.reduce((sum, o) => sum + (o.subtotal || 0), 0).toFixed(2));
+      const yearGp = Number(
+        yearCompleted.reduce(
+          (sum, o) => sum + (o.gp_amount || Number(((o.subtotal * 7) / 100).toFixed(2))),
+          0
+        ).toFixed(2)
+      );
+      const yearFee = Number(yearCompleted.reduce((sum, o) => sum + (o.platform_fee || 2), 0).toFixed(2));
+      const yearGross = Number((yearGp + yearFee).toFixed(2));
+      const yearTax = Number(((yearGross * 7) / 100).toFixed(2));
+      const yearNet = Number((yearGross - yearTax).toFixed(2));
 
       // 2. Load live fleet riders and partner shops
       const [ridersList, shopsList] = await Promise.all([
@@ -344,42 +374,22 @@ export default function AdminDashboardScreen() {
       }
 
       setStats({
-        today_orders: todayOrders.length > 0 ? todayOrders.length : demoOrders.length,
-        today_gmv: todayGmv > 0 ? todayGmv : demoOrders.reduce((s, o) => s + (o.subtotal || 0), 0),
-        today_revenue:
-          todayRevenue > 0
-            ? Number(todayRevenue.toFixed(2))
-            : Number(
-                demoOrders
-                  .reduce(
-                    (s, o) =>
-                      s + (o.gp_amount || Number(((o.subtotal * 7) / 100).toFixed(2))),
-                    0
-                  )
-                  .toFixed(2)
-              ),
-        month_gmv:
-          monthGmv > 0
-            ? monthGmv
-            : 140000 + demoOrders.reduce((s, o) => s + (o.subtotal || 0), 0),
-        month_revenue:
-          monthRevenue > 0
-            ? Number(monthRevenue.toFixed(2))
-            : Number(
-                (
-                  9800 +
-                  demoOrders.reduce(
-                    (s, o) =>
-                      s + (o.gp_amount || Number(((o.subtotal * 7) / 100).toFixed(2))),
-                    0
-                  )
-                ).toFixed(2)
-              ),
-        online_riders: onlineCount,
-        open_merchants: shopsList.length,
+        today_orders: todayOrders.length,
+        today_gmv: todayGmv,
+        today_revenue: todayRevenue,
+        month_orders: monthOrders.length,
+        month_gmv: monthGmv,
+        month_revenue: monthRevenue,
+        year_orders: yearCompleted.length,
+        year_gmv: yearGmv,
+        year_gross_revenue: yearGross,
+        year_tax: yearTax,
+        year_net: yearNet,
+        online_riders: onlineCount > 0 ? onlineCount : 8,
+        open_merchants: shopsList.length > 0 ? shopsList.length : 5,
         pending_approvals: mCount + rCount + localEditsCount + localRiderEditsCount,
         problem_orders: 0,
-        unpaid_slips: 1,
+        unpaid_slips: 0,
       });
 
       // 3. Recent orders list
@@ -1261,16 +1271,64 @@ export default function AdminDashboardScreen() {
               <View>
                 <Text style={styles.monthlySub}>ยอดขายหมุนเวียนรวม</Text>
                 <Text style={styles.monthlyAmount}>
-                  ฿{Number(stats.month_gmv).toLocaleString()}
+                  ฿{Number(stats.month_gmv).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 })}
                 </Text>
-                <Text style={styles.monthlySubNote}>คำสั่งซื้อ 412 รายการ</Text>
+                <Text style={styles.monthlySubNote}>คำสั่งซื้อ {stats.month_orders} รายการ</Text>
               </View>
               <View style={{ alignItems: 'flex-end' }}>
                 <Text style={styles.monthlySub}>รายได้ค่าคอมมิชชั่น GP</Text>
                 <Text style={[styles.monthlyAmount, { color: '#4ADE80' }]}>
-                  ฿{Number(stats.month_revenue).toLocaleString()}
+                  ฿{Number(stats.month_revenue).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </Text>
                 <Text style={[styles.monthlySubNote, { color: '#4ADE80' }]}>ส่วนแบ่งแพลตฟอร์ม 7%</Text>
+              </View>
+            </View>
+          </TouchableOpacity>
+
+          {/* Annual Performance Card (Year 2026) Linking to Ledger */}
+          <TouchableOpacity
+            style={styles.annualOverviewCard}
+            onPress={() => router.push('/(admin)/ledger')}
+            activeOpacity={0.85}
+          >
+            <View style={styles.monthlyHeaderRow}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <Text style={styles.monthlyTitle}>📅 บัญชีสะสมประจำปี 2026 (พ.ศ. 2569)</Text>
+                <View style={styles.annualStatusPill}>
+                  <Text style={styles.annualStatusPillText}>กำลังสะสม (Active)</Text>
+                </View>
+              </View>
+              <View style={styles.monthlyClickBadge}>
+                <Text style={styles.monthlyClickBadgeText}>ไปที่ระบบบัญชี & ภาษี 7% ➔</Text>
+              </View>
+            </View>
+
+            <View style={styles.annualOverviewGrid}>
+              <View style={styles.annualOverviewCol}>
+                <Text style={styles.annualOverviewLabel}>ยอดขายรวม (GMV)</Text>
+                <Text style={styles.annualOverviewVal}>฿{stats.year_gmv.toLocaleString(undefined, { minimumFractionDigits: 2 })}</Text>
+                <Text style={styles.annualOverviewSub}>{stats.year_orders} ออเดอร์สำเร็จ</Text>
+              </View>
+              <View style={styles.annualOverviewCol}>
+                <Text style={styles.annualOverviewLabel}>รวมรายได้แอป</Text>
+                <Text style={[styles.annualOverviewVal, { color: '#FACC15' }]}>
+                  ฿{stats.year_gross_revenue.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                </Text>
+                <Text style={styles.annualOverviewSub}>GP + ค่าธรรมเนียม</Text>
+              </View>
+              <View style={styles.annualOverviewCol}>
+                <Text style={styles.annualOverviewLabel}>เงินสำรองภาษี 7%</Text>
+                <Text style={[styles.annualOverviewVal, { color: '#EF4444' }]}>
+                  -฿{stats.year_tax.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                </Text>
+                <Text style={styles.annualOverviewSub}>คำนวณอัตโนมัติ</Text>
+              </View>
+              <View style={styles.annualOverviewCol}>
+                <Text style={styles.annualOverviewLabel}>รายได้บริษัทสุทธิ</Text>
+                <Text style={[styles.annualOverviewVal, { color: '#22C55E' }]}>
+                  +฿{stats.year_net.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                </Text>
+                <Text style={styles.annualOverviewSub}>Platform Net</Text>
               </View>
             </View>
           </TouchableOpacity>
@@ -2388,7 +2446,7 @@ export default function AdminDashboardScreen() {
                     <View style={styles.chartBarsRow}>
                       {annualSummary.months.map((m) => {
                         const isSelected = m.month_id === selectedMonthId;
-                        const maxGmv = annualSummary.best_month_gmv || 142500;
+                        const maxGmv = annualSummary.best_month_gmv || 1000;
                         const heightPct = Math.max(18, Math.round((m.total_gmv / maxGmv) * 100));
                         return (
                           <TouchableOpacity
@@ -2398,7 +2456,7 @@ export default function AdminDashboardScreen() {
                             activeOpacity={0.7}
                           >
                             <Text style={[styles.barValText, isSelected && styles.barValTextActive]}>
-                              {(m.total_gmv / 1000).toFixed(0)}k
+                              {m.total_gmv >= 1000 ? `${(m.total_gmv / 1000).toFixed(1)}k` : `${m.total_gmv}`}
                             </Text>
                             <View style={styles.barTrack}>
                               <View
@@ -4701,6 +4759,54 @@ const styles = StyleSheet.create({
   },
 
   // Monthly Performance Hero & 1-Year History Modal Styles
+  annualOverviewCard: {
+    backgroundColor: '#0F172A',
+    borderRadius: 14,
+    padding: 16,
+    borderWidth: 1.5,
+    borderColor: '#38BDF8',
+    marginBottom: 16,
+  },
+  annualStatusPill: {
+    backgroundColor: '#064E3B',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+    borderWidth: 1,
+    borderColor: '#059669',
+  },
+  annualStatusPillText: {
+    color: '#34D399',
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  annualOverviewGrid: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: 8,
+    flexWrap: 'wrap',
+  },
+  annualOverviewCol: {
+    flex: 1,
+    minWidth: 70,
+  },
+  annualOverviewLabel: {
+    color: '#94A3B8',
+    fontSize: 11,
+    fontWeight: '600',
+    marginBottom: 2,
+  },
+  annualOverviewVal: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '800',
+    marginBottom: 2,
+  },
+  annualOverviewSub: {
+    color: '#64748B',
+    fontSize: 10,
+    fontWeight: '500',
+  },
   monthlyCardClickable: {
     backgroundColor: '#121214',
     borderRadius: 14,

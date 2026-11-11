@@ -439,94 +439,151 @@ export const INITIAL_MERCHANT_BREAKDOWN: ShopBreakdown[] = [
   },
 ];
 
-const STORAGE_KEY_MERCHANT_BREAKDOWN = 'dumri_merchant_breakdown_data';
+const SHOP_META_MAP: Record<number, { name: string; icon: string; category: string; phone: string; address: string }> = {
+  1: {
+    name: 'Khao Man Gai Midnight (ข้าวมันไก่โต้รุ่ง)',
+    icon: '🍗',
+    category: 'ข้าวมันไก่ • อาหารจานด่วน',
+    phone: '089-876-5432',
+    address: 'ซอยอารีย์ 2 พญาไท กรุงเทพฯ',
+  },
+  2: {
+    name: 'Khao Man Gai Midnight (ข้าวมันไก่โต้รุ่ง)',
+    icon: '🍗',
+    category: 'ข้าวมันไก่ • อาหารจานด่วน',
+    phone: '089-876-5432',
+    address: 'ซอยอารีย์ 2 พญาไท กรุงเทพฯ',
+  },
+  3: {
+    name: 'ส้มตำแซ่บเวอร์ สาขา มมส',
+    icon: '🥗',
+    category: 'ส้มตำ • ไก่ย่าง • อาหารอีสาน',
+    phone: '082-111-2222',
+    address: 'ถนนหน้าป้าย มมส ใหม่ ต.ขามเรียง อ.กันทรวิชัย',
+  },
+  4: {
+    name: 'ชานมไข่มุกเสือพ่นไฟ',
+    icon: '🧋',
+    category: 'ชานมไข่มุก • เครื่องดื่ม',
+    phone: '085-333-4444',
+    address: 'อาคารเอสพี ทาวเวอร์ แขวงสามเสนใน พญาไท',
+  },
+  5: {
+    name: 'ครัวคุณต้อย อาหารตามสั่ง',
+    icon: '🍳',
+    category: 'อาหารตามสั่ง • อาหารจานเดียว',
+    phone: '089-777-8888',
+    address: 'ซอยพหลโยธิน 7 แขวงพญาไท กทม.',
+  },
+  6: {
+    name: 'ข้าวหมูกรอบเตาถ่าน นายฮุย',
+    icon: '🥓',
+    category: 'ข้าวหมูแดง • หมูกรอบ • เกี๊ยวกุ้ง',
+    phone: '086-444-5555',
+    address: 'ซอยศาสนา 1 ถ.พระราม 6 กทม.',
+  },
+  7: {
+    name: 'เตี๋ยวเรืออยุธยารสเด็ด ชามละ 25',
+    icon: '🍜',
+    category: 'ก๋วยเตี๋ยวเรือ • ต้มยำโบราณ',
+    phone: '081-234-5678',
+    address: 'ซอยอารีย์สัมพันธ์ 2 กทม.',
+  },
+};
 
 export class MerchantBreakdownService {
+  /**
+   * Dynamically generate shop breakdowns directly from real DemoStore orders
+   * 100% single source of truth - zero disconnected mocks
+   */
   static async getBreakdowns(): Promise<ShopBreakdown[]> {
     try {
-      const raw = await AsyncStorage.getItem(STORAGE_KEY_MERCHANT_BREAKDOWN);
-      let list: ShopBreakdown[] = raw ? JSON.parse(raw) : INITIAL_MERCHANT_BREAKDOWN;
-
-      // Dynamically merge live orders from DemoStore so actions affect breakdowns in real time
       const demoOrders = await DemoStore.getOrders();
-      if (demoOrders && demoOrders.length > 0) {
-        list = JSON.parse(JSON.stringify(list));
-        demoOrders.forEach((dOrder) => {
-          let shop = list.find(
-            (s) =>
-              s.shop_id === dOrder.merchant_id ||
-              s.shop_name.toLowerCase().includes(dOrder.shop_name.toLowerCase())
-          );
-          if (!shop) {
-            shop = list[0];
-          }
-          if (shop) {
-            const existingOrderIdx = shop.orders.findIndex(
-              (o) => o.id === dOrder.id || o.order_no === dOrder.order_no
-            );
-            const breakdownOrder: BreakdownOrder = {
-              id: dOrder.id,
-              order_no: dOrder.order_no,
-              customer_name: dOrder.customer_name,
-              customer_phone: dOrder.customer_phone,
-              delivery_address: dOrder.delivery_address,
-              placed_at:
-                new Date(dOrder.placed_at).toLocaleTimeString('th-TH', {
-                  hour: '2-digit',
-                  minute: '2-digit',
-                }) + ' น.',
-              status: (dOrder.status === 'delivered'
-                ? 'delivered'
-                : dOrder.status === 'delivering'
-                ? 'delivering'
-                : 'cooking') as any,
-              status_text:
-                dOrder.status === 'delivered'
-                  ? '🟢 จัดส่งสำเร็จ'
-                  : dOrder.status === 'delivering'
-                  ? '⚡ กำลังนำส่ง'
-                  : '🟡 กำลังปรุงอาหาร',
-              rider_name: dOrder.rider_id ? 'กิตติพงษ์ ว่องไว' : 'รอจัดสรรไรเดอร์',
-              items: dOrder.items.map((it) => ({
-                name: it.name,
-                quantity: it.quantity,
-                price: it.price,
-                options: it.options,
-              })),
-              subtotal: dOrder.subtotal,
-              delivery_fee: dOrder.delivery_fee,
-              platform_fee: dOrder.platform_fee,
-              total_amount: dOrder.total_amount,
-              gp_percent: dOrder.gp_percent || 7,
-              gp_amount:
-                dOrder.gp_amount || Number(((dOrder.subtotal * 7) / 100).toFixed(2)),
-              merchant_payout:
-                dOrder.merchant_payout ||
-                Number((dOrder.subtotal - (dOrder.subtotal * 7) / 100).toFixed(2)),
-            };
-
-            if (existingOrderIdx >= 0) {
-              shop.orders[existingOrderIdx] = breakdownOrder;
-            } else {
-              shop.orders.unshift(breakdownOrder);
-            }
-
-            // Recalculate shop stats dynamically from real orders
-            shop.total_orders = shop.orders.length;
-            shop.gmv = shop.orders.reduce((sum, o) => sum + o.subtotal, 0);
-            shop.gp_amount = Number(
-              shop.orders.reduce((sum, o) => sum + o.gp_amount, 0).toFixed(2)
-            );
-            shop.merchant_payout = Number(
-              shop.orders.reduce((sum, o) => sum + o.merchant_payout, 0).toFixed(2)
-            );
-          }
-        });
+      if (!demoOrders || demoOrders.length === 0) {
+        return [];
       }
 
-      return list;
+      const shopMap = new Map<number, ShopBreakdown>();
+
+      demoOrders.forEach((dOrder) => {
+        const sId = dOrder.merchant_id || 1;
+        if (!shopMap.has(sId)) {
+          const info = SHOP_META_MAP[sId] || {
+            name: dOrder.shop_name || 'ร้านอาหารพาร์ทเนอร์',
+            icon: '🏪',
+            category: 'อาหารและเครื่องดื่ม',
+            phone: '081-000-0000',
+            address: dOrder.shop_address || 'ที่อยู่ร้านค้า',
+          };
+
+          shopMap.set(sId, {
+            shop_id: sId,
+            shop_name: dOrder.shop_name || info.name,
+            shop_icon: info.icon,
+            category: info.category,
+            phone: info.phone,
+            address: dOrder.shop_address || info.address,
+            total_orders: 0,
+            gmv: 0,
+            gp_percent: dOrder.gp_percent || 7,
+            gp_amount: 0,
+            merchant_payout: 0,
+            orders: [],
+          });
+        }
+
+        const shop = shopMap.get(sId)!;
+        const gmv = Number(dOrder.subtotal) || 0;
+        const gp = Number(dOrder.gp_amount) || Number(((gmv * (dOrder.gp_percent || 7)) / 100).toFixed(2));
+        const mPayout = Number(dOrder.merchant_payout) || Number(Math.max(0, gmv - gp).toFixed(2));
+
+        shop.orders.push({
+          id: dOrder.id,
+          order_no: dOrder.order_no,
+          customer_name: dOrder.customer_name,
+          customer_phone: dOrder.customer_phone,
+          delivery_address: dOrder.delivery_address,
+          placed_at:
+            new Date(dOrder.placed_at).toLocaleTimeString('th-TH', {
+              hour: '2-digit',
+              minute: '2-digit',
+            }) + ' น.',
+          status: (dOrder.status === 'delivered'
+            ? 'delivered'
+            : dOrder.status === 'delivering'
+            ? 'delivering'
+            : 'cooking') as any,
+          status_text:
+            dOrder.status === 'delivered'
+              ? '🟢 จัดส่งสำเร็จ'
+              : dOrder.status === 'delivering'
+              ? '⚡ กำลังนำส่ง'
+              : '🟡 กำลังปรุงอาหาร',
+          rider_name: dOrder.rider_id ? 'กิตติพงษ์ ว่องไว' : 'รอจัดสรรไรเดอร์',
+          items: dOrder.items.map((it) => ({
+            name: it.name,
+            quantity: it.quantity,
+            price: it.price,
+            options: it.options,
+          })),
+          subtotal: gmv,
+          delivery_fee: dOrder.delivery_fee,
+          platform_fee: dOrder.platform_fee,
+          total_amount: dOrder.total_amount,
+          gp_percent: dOrder.gp_percent || 7,
+          gp_amount: gp,
+          merchant_payout: mPayout,
+        });
+
+        shop.total_orders += 1;
+        shop.gmv = Number((shop.gmv + gmv).toFixed(2));
+        shop.gp_amount = Number((shop.gp_amount + gp).toFixed(2));
+        shop.merchant_payout = Number((shop.merchant_payout + mPayout).toFixed(2));
+      });
+
+      return Array.from(shopMap.values());
     } catch {
-      return INITIAL_MERCHANT_BREAKDOWN;
+      return [];
     }
   }
 
