@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
+import { supabase } from '../lib/supabase';
 import type { OrderStatus, PaymentMethod, PaymentStatus } from '../types/database.types';
 
 export type DemoOrder = {
@@ -1132,6 +1133,59 @@ export class DemoStore {
         await this.saveOrders(orders);
       }
 
+      // Sync any orders from Supabase cloud database
+      try {
+        const { data: dbOrders } = await supabase.from('orders').select('*').order('placed_at', { ascending: false });
+        if (dbOrders && dbOrders.length > 0) {
+          const localMap = new Map(orders.map((o) => [o.id, o]));
+          let hasChange = false;
+          dbOrders.forEach((dbo: any) => {
+            if (!localMap.has(dbo.id)) {
+              hasChange = true;
+              orders.unshift({
+                id: dbo.id,
+                order_no: dbo.order_no || `DMR-2026-${dbo.id}`,
+                customer_id: dbo.customer_id,
+                merchant_id: dbo.merchant_id,
+                rider_id: dbo.rider_id,
+                shop_name: dbo.pickup_address || 'ร้านอาหารพาร์ทเนอร์',
+                shop_address: dbo.pickup_address || 'ที่อยู่ร้านค้า',
+                customer_name: dbo.drop_detail || 'ลูกค้า Dumri',
+                customer_phone: dbo.contact_phone || '-',
+                status: dbo.status,
+                delivery_address: dbo.drop_address || 'ที่อยู่จัดส่งลูกค้า',
+                distance_km: Number(dbo.distance_km) || 1.5,
+                subtotal: Number(dbo.subtotal) || 0,
+                delivery_fee: Number(dbo.delivery_fee) || 15,
+                platform_fee: Number(dbo.platform_fee) || 2,
+                total_amount: Number(dbo.total_amount) || 0,
+                gp_percent: Number(dbo.gp_percent) || 7,
+                gp_amount: Number(dbo.gp_amount) || 0,
+                merchant_payout: Number(dbo.merchant_payout) || 0,
+                rider_payout: Number(dbo.rider_payout) || 15,
+                payment_method: dbo.payment_method || 'promptpay',
+                payment_status: dbo.payment_status || 'paid',
+                items: [],
+                placed_at: dbo.placed_at || new Date().toISOString(),
+                completed_at: dbo.delivered_at || null,
+              });
+            } else {
+              const local = localMap.get(dbo.id)!;
+              if (local.status !== dbo.status) {
+                local.status = dbo.status;
+                if (dbo.delivered_at) local.completed_at = dbo.delivered_at;
+                hasChange = true;
+              }
+            }
+          });
+          if (hasChange) {
+            await this.saveOrders(orders);
+          }
+        }
+      } catch (cloudErr) {
+        // Fallback silently if offline
+      }
+
       return orders;
     } catch {
       return INITIAL_ORDERS;
@@ -1158,6 +1212,47 @@ export class DemoStore {
     const updated = [fullOrder, ...orders];
     await this.saveOrders(updated);
     this.notifyOrderChange(fullOrder, 'created');
+
+    // Sync order creation to Supabase Cloud Database
+    try {
+      supabase
+        .from('orders')
+        .insert({
+          id,
+          order_no,
+          customer_id: fullOrder.customer_id || 7,
+          merchant_id: fullOrder.merchant_id || 2,
+          rider_id: fullOrder.rider_id || null,
+          status: fullOrder.status || 'placed',
+          pickup_lat: 16.1914,
+          pickup_lng: 103.2893,
+          pickup_address: fullOrder.shop_address || 'ที่อยู่ร้านค้า',
+          drop_lat: 16.195,
+          drop_lng: 103.292,
+          drop_address: fullOrder.delivery_address || 'ที่อยู่จัดส่งลูกค้า',
+          distance_km: fullOrder.distance_km || 1.5,
+          pricing_version: 1,
+          delivery_fee: fullOrder.delivery_fee || 15,
+          subtotal: fullOrder.subtotal || 0,
+          platform_fee: fullOrder.platform_fee || 2,
+          total_amount: fullOrder.total_amount || 0,
+          gp_percent: fullOrder.gp_percent || 7,
+          gp_amount: fullOrder.gp_amount || 0,
+          merchant_payout: fullOrder.merchant_payout || 0,
+          rider_payout: fullOrder.rider_payout || 15,
+          payment_method: fullOrder.payment_method || 'promptpay',
+          payment_status: fullOrder.payment_status || 'paid',
+          placed_at: fullOrder.placed_at || new Date().toISOString(),
+          payment_plan: 'full',
+          gp_excluded: false,
+        })
+        .then(({ error }: any) => {
+          if (error) console.warn('Supabase order insert sync note:', error.message);
+        });
+    } catch (e) {
+      console.warn('Supabase cloud insert error:', e);
+    }
+
     return fullOrder;
   }
 
@@ -1179,6 +1274,26 @@ export class DemoStore {
     };
     await this.saveOrders(orders);
     this.notifyOrderChange(orders[idx], 'status_changed');
+
+    // Sync order update to Supabase Cloud Database
+    try {
+      const updatePayload: any = {
+        status,
+        ...(status === 'delivered' ? { delivered_at: new Date().toISOString() } : {}),
+      };
+      if (patch?.payment_status) updatePayload.payment_status = patch.payment_status;
+      if (patch?.rider_id) updatePayload.rider_id = patch.rider_id;
+
+      supabase
+        .from('orders')
+        .update(updatePayload)
+        .eq('id', orderId)
+        .then(({ error }: any) => {
+          if (error) console.warn('Supabase order status update sync note:', error.message);
+        });
+    } catch (e) {
+      console.warn('Supabase cloud update error:', e);
+    }
 
     // Automatically deposit delivery payout to rider wallet & merchant payout to merchant wallet when delivered
     if (status === 'delivered' && previousStatus !== 'delivered') {
