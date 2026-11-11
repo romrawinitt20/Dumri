@@ -1514,14 +1514,33 @@ export default function MerchantReportsScreen() {
                 </View>
               )}
 
-              {/* TAB 3: PLATFORM GP 7% FEE BREAKDOWN */}
+              {/* TAB 3: PLATFORM TIERED GP FEE BREAKDOWN */}
               {reportDetailTab === 'gp' && (
                 <View style={{ gap: 12 }}>
                   <View style={styles.reportGpCard}>
-                    <Text style={styles.reportGpCardTitle}>🏷️ การคิดค่าบริการแพลตฟอร์ม Dumri Delivery (GP 7%)</Text>
+                    <Text style={styles.reportGpCardTitle}>🏷️ การคิดค่าบริการแพลตฟอร์ม Dumri Delivery (GP แบบขั้นบันได)</Text>
                     <Text style={styles.reportGpCardDesc}>
-                      ตามข้อตกลงสัญญามาตรฐาน แพลตฟอร์มเรียกเก็บค่า GP ในอัตราคงที่ <Text style={{ color: '#FACC15', fontWeight: '900' }}>7% จากยอดค่าอาหารรวม (Subtotal)</Text> ไม่มีการคิดค่าบริการแอบแฝง และไม่หักเงินค่าจัดส่งของไรเดอร์ (ไรเดอร์ได้รับค่าส่งเต็ม 100%)
+                      ตามสัญญาข้อตกลงพาร์ทเนอร์ แพลตฟอร์มเรียกเก็บค่า GP ในอัตรา <Text style={{ color: '#FACC15', fontWeight: '900' }}>แบบขั้นบันไดตามจำนวนออเดอร์สะสมต่อเดือน (Tiered GP)</Text> หักเฉพาะจากยอดค่าอาหารรวม (Subtotal) ไม่หักเงินค่าจัดส่งของไรเดอร์ (ไรเดอร์ได้ค่าส่งเต็ม 100%)
                     </Text>
+
+                    {/* Tiered GP Contract Schedule in Report */}
+                    <View style={{ gap: 6, marginVertical: 10 }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: '#18181B', padding: 8, borderRadius: 8, borderWidth: 1, borderColor: '#22C55E' }}>
+                        <Text style={{ flex: 1.2, color: '#4ADE80', fontWeight: '800', fontSize: 11 }}>🟢 Tier 1 (ร้านใหม่):</Text>
+                        <Text style={{ flex: 1.5, color: '#FFFFFF', fontSize: 11 }}>0 – 499 ออเดอร์/เดือน</Text>
+                        <Text style={{ flex: 1, color: '#4ADE80', fontWeight: '900', fontSize: 12, textAlign: 'right' }}>GP 5.0%</Text>
+                      </View>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: '#18181B', padding: 8, borderRadius: 8, borderWidth: 1, borderColor: '#FACC15' }}>
+                        <Text style={{ flex: 1.2, color: '#FACC15', fontWeight: '800', fontSize: 11 }}>🟡 Tier 2 (ร้านทั่วไป):</Text>
+                        <Text style={{ flex: 1.5, color: '#FFFFFF', fontSize: 11 }}>500 – 999 ออเดอร์/เดือน</Text>
+                        <Text style={{ flex: 1, color: '#FACC15', fontWeight: '900', fontSize: 12, textAlign: 'right' }}>GP 7.0%</Text>
+                      </View>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: '#18181B', padding: 8, borderRadius: 8, borderWidth: 1, borderColor: '#F97316' }}>
+                        <Text style={{ flex: 1.2, color: '#F97316', fontWeight: '800', fontSize: 11 }}>🔴 Tier 3 (ร้านยอดนิยม):</Text>
+                        <Text style={{ flex: 1.5, color: '#FFFFFF', fontSize: 11 }}>1,000 ออเดอร์ขึ้นไป/เดือน</Text>
+                        <Text style={{ flex: 1, color: '#F97316', fontWeight: '900', fontSize: 12, textAlign: 'right' }}>GP 10.0%</Text>
+                      </View>
+                    </View>
 
                     <View style={styles.reportGpStatsGrid}>
                       <View style={styles.reportGpStatBox}>
@@ -1532,9 +1551,9 @@ export default function MerchantReportsScreen() {
                         <Text style={styles.reportGpStatSub}>คิดจาก GMV ฿{totalSales.toLocaleString()}</Text>
                       </View>
                       <View style={styles.reportGpStatBox}>
-                        <Text style={styles.reportGpStatLabel}>อัตรา GP ที่ใช้</Text>
-                        <Text style={[styles.reportGpStatValue, { color: '#FACC15' }]}>7.00%</Text>
-                        <Text style={styles.reportGpStatSub}>อัตรามาตรฐานทุกบิล</Text>
+                        <Text style={styles.reportGpStatLabel}>สถานะ Tier ปัจจุบัน</Text>
+                        <Text style={[styles.reportGpStatValue, { color: '#FACC15' }]}>Tier 2 (7%)</Text>
+                        <Text style={styles.reportGpStatSub}>ตามลำดับออเดอร์สะสม</Text>
                       </View>
                       <View style={styles.reportGpStatBox}>
                         <Text style={styles.reportGpStatLabel}>ค่าเฉลี่ย GP ต่อยูนิตบิล</Text>

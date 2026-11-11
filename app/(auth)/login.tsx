@@ -359,10 +359,44 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                     🛡️ เข้าสู่ระบบผู้ดูแลระบบ (Admin Portal /admin/login) →
                   </Text>
                 </TouchableOpacity>
+
+                {/* Merchant Dedicated Register Link when merchant is selected */}
+                {selectedRole === 'merchant' && (
+                  <TouchableOpacity
+                    style={styles.merchantDedicatedCard}
+                    onPress={() => router.push('/(auth)/merchant-register')}
+                    activeOpacity={0.85}
+                  >
+                    <Text style={styles.merchantDedicatedTitle}>🏪 ต้องการเปิดร้านอาหารกับ Dumri Delivery?</Text>
+                    <Text style={styles.merchantDedicatedSub}>
+                      สัญญา GP แบบขั้นบันได (5% / 7% / 10%) • ยอดสุทธิโอนตามยอดถอนจริง
+                    </Text>
+                    <Text style={{ color: '#FACC15', fontWeight: '800', marginTop: 6, fontSize: 13 }}>
+                      สมัครเปิดร้านค้าใหม่ & ดูสัญญา GP ที่นี่ →
+                    </Text>
+                  </TouchableOpacity>
+                )}
               </View>
             ) : (
               /* ==================== REGISTER VIEW ==================== */
               <View style={styles.formSection}>
+                {selectedRole === 'merchant' && (
+                  <View style={styles.merchantDedicatedCard}>
+                    <Text style={styles.merchantDedicatedTitle}>🏪 ต้องการเปิดร้านอาหารกับ Dumri Delivery?</Text>
+                    <Text style={styles.merchantDedicatedSub}>
+                      สมัครเป็นร้านค้าพาร์ทเนอร์ พร้อมระบบคิด GP แบบขั้นบันได (5% / 7% / 10%) ระบุที่ตั้งร้าน และบัญชีรับเงินโอน
+                    </Text>
+                    <TouchableOpacity
+                      style={styles.merchantDedicatedBtn}
+                      onPress={() => router.push('/(auth)/merchant-register')}
+                      activeOpacity={0.85}
+                    >
+                      <Text style={styles.merchantDedicatedBtnText}>
+                        📝 กรอกใบสมัครเปิดร้านค้า & ดูสัญญา GP →
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
                 {/* 1. ชื่อ-นามสกุล */}
                 <View style={styles.inputGroup}>
                   <Text style={styles.label}>ชื่อ-นามสกุล</Text>
@@ -688,5 +722,39 @@ const styles = StyleSheet.create({
     color: '#FACC15',
     fontSize: 13,
     fontWeight: '800',
+  },
+  merchantDedicatedCard: {
+    backgroundColor: '#16130B',
+    borderWidth: 1.5,
+    borderColor: '#FACC15',
+    borderRadius: 12,
+    padding: 14,
+    marginTop: 16,
+    marginBottom: 8,
+  },
+  merchantDedicatedTitle: {
+    fontSize: 14,
+    fontWeight: '900',
+    color: '#FFFFFF',
+    marginBottom: 4,
+  },
+  merchantDedicatedSub: {
+    fontSize: 12,
+    color: '#A1A1AA',
+    lineHeight: 18,
+    marginBottom: 8,
+  },
+  merchantDedicatedBtn: {
+    backgroundColor: '#FACC15',
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  merchantDedicatedBtnText: {
+    color: '#000000',
+    fontSize: 13,
+    fontWeight: '900',
   },
 });

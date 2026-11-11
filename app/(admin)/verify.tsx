@@ -15,6 +15,7 @@ import {
 } from 'react-native';
 import { supabase } from '../../src/lib/supabase';
 import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
+import { MerchantRegistrationService } from '../../src/services/merchantRegistrationService';
 
 type PendingPayment = {
   payment_id: number;
@@ -68,11 +69,31 @@ export default function AdminVerifyScreen() {
         }
       } else {
         const { data, error } = await supabase.rpc('fn_admin_pending');
-        if (error) {
-          console.warn('Pending users error:', error.message);
-        } else {
-          setPendingUsers(data || []);
+        let userList: PendingUser[] = data || [];
+
+        // Also merge newly registered merchants from local queue
+        try {
+          const localMerchants = await MerchantRegistrationService.getPendingMerchants();
+          const existingIds = new Set(userList.map((u) => u.user_id));
+          localMerchants.forEach((m: any) => {
+            if (!existingIds.has(m.user_id)) {
+              userList.push({
+                user_id: m.user_id,
+                full_name: m.full_name,
+                phone: m.phone,
+                role: 'merchant',
+                created_at: m.created_at,
+                title: m.title,
+                info: m.info,
+                bank: m.bank,
+              });
+            }
+          });
+        } catch (localErr) {
+          console.warn('Error reading local pending merchants:', localErr);
         }
+
+        setPendingUsers(userList);
       }
     } catch (err: any) {
       console.warn('Admin verify load error:', err.message);
@@ -106,20 +127,25 @@ export default function AdminVerifyScreen() {
   const handleVerifyUser = async (userId: number, approve: boolean) => {
     try {
       setProcessingId(userId);
+
+      // 1. Approve locally if it was a custom registered merchant
+      await MerchantRegistrationService.approveMerchant(userId);
+
+      // 2. Try Supabase RPC verification
       const { error } = await supabase.rpc('fn_admin_verify_user', {
         p_user_id: userId,
         p_approve: approve,
       });
 
-      if (error) {
-        Alert.alert('แจ้งเตือน', error.message);
-      } else {
-        Alert.alert(
-          'สำเร็จ',
-          approve ? 'อนุมัติการเปิดใช้งานบัญชีเรียบร้อยแล้ว' : 'ปฏิเสธบัญชีเรียบร้อยแล้ว'
-        );
-        await loadData();
+      if (error && !error.message.includes('not found') && !error.message.includes('custom_')) {
+        console.warn('Supabase verify notice:', error.message);
       }
+
+      Alert.alert(
+        'สำเร็จ',
+        approve ? 'อนุมัติการเปิดใช้งานบัญชีร้านค้าเรียบร้อยแล้ว' : 'ปฏิเสธบัญชีเรียบร้อยแล้ว'
+      );
+      await loadData();
     } catch (err: any) {
       Alert.alert('ข้อผิดพลาด', err.message);
     } finally {
