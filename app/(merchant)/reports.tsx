@@ -43,6 +43,20 @@ export default function MerchantReportsScreen() {
   const [showAllWithdrawalsModal, setShowAllWithdrawalsModal] = useState<boolean>(false);
   const [allWithdrawalsFilter, setAllWithdrawalsFilter] = useState<'all' | 'pending' | 'completed' | 'rejected'>('all');
 
+  // Interactive Report & Drill-Down Modal state
+  const [showReportDetailModal, setShowReportDetailModal] = useState<boolean>(false);
+  const [reportDetailTab, setReportDetailTab] = useState<'net' | 'sales' | 'gp' | 'orders'>('net');
+  const [orderSearchQuery, setOrderSearchQuery] = useState<string>('');
+  const [orderStatusFilter, setOrderStatusFilter] = useState<'all' | 'delivered' | 'delivering' | 'placed'>('all');
+  const [selectedDetailOrder, setSelectedDetailOrder] = useState<DemoOrder | null>(null);
+
+  const openReportDetailModal = (tab: 'net' | 'sales' | 'gp' | 'orders') => {
+    setReportDetailTab(tab);
+    setOrderSearchQuery('');
+    setOrderStatusFilter('all');
+    setShowReportDetailModal(true);
+  };
+
   useEffect(() => {
     loadReportsData();
 
@@ -202,6 +216,20 @@ export default function MerchantReportsScreen() {
 
     return list;
   }, [orders, period]);
+
+  const modalOrders = React.useMemo(() => {
+    return filteredOrders.filter((o) => {
+      if (orderStatusFilter !== 'all' && o.status !== orderStatusFilter) return false;
+      if (orderSearchQuery.trim()) {
+        const q = orderSearchQuery.toLowerCase().trim();
+        const mNo = o.order_no.toLowerCase().includes(q);
+        const mName = o.customer_name.toLowerCase().includes(q);
+        const mItem = o.items.some((it) => it.name.toLowerCase().includes(q));
+        if (!mNo && !mName && !mItem) return false;
+      }
+      return true;
+    });
+  }, [filteredOrders, orderStatusFilter, orderSearchQuery]);
 
   // Calculate totals
   const totalSales = filteredOrders.reduce((sum, o) => sum + o.subtotal, 0);
@@ -445,48 +473,69 @@ export default function MerchantReportsScreen() {
           </TouchableOpacity>
         </View>
 
-        {/* Big Net Income Card */}
-        <View style={styles.heroIncomeCard}>
-          <Text style={styles.heroIncomeLabel}>
-            💵 รายได้สุทธิที่ร้านค้าได้รับ ({period === 'today' ? 'วันนี้' : period === 'week' ? '7 วันนี้' : 'ประจำเดือน'})
-          </Text>
+        {/* Big Net Income Card (Clickable to view detailed financial report) */}
+        <TouchableOpacity
+          style={styles.heroIncomeCard}
+          onPress={() => openReportDetailModal('net')}
+          activeOpacity={0.85}
+        >
+          <View style={styles.heroIncomeHeaderRow}>
+            <Text style={styles.heroIncomeLabel}>
+              💵 รายได้สุทธิที่ร้านค้าได้รับ ({period === 'today' ? 'วันนี้' : period === 'week' ? '7 วันนี้' : 'ประจำเดือน'})
+            </Text>
+            <View style={styles.clickableHintBadge}>
+              <Text style={styles.clickableHintText}>🔍 แตะดูรายงานละเอียด →</Text>
+            </View>
+          </View>
           <Text style={styles.heroIncomeValue}>
             ฿{netIncome.toLocaleString('th-TH', { minimumFractionDigits: 2 })}
           </Text>
           <View style={styles.heroBadgeRow}>
             <View style={styles.gpPill}>
-              <Text style={styles.gpPillText}>หัก GP แพลตฟอร์ม 7% ถูกต้องตามสัญญา</Text>
+              <Text style={styles.gpPillText}>หัก GP แพลตฟอร์ม 7% ถูกต้องตามสัญญา • แตะดูสเตทเมนต์</Text>
             </View>
           </View>
-        </View>
+        </TouchableOpacity>
 
-        {/* 3 Metric Cards Grid */}
+        {/* 3 Metric Cards Grid (All Clickable to view specific drill-down reports) */}
         <View style={styles.metricGrid}>
           {/* Gross Sales */}
-          <View style={styles.metricCard}>
+          <TouchableOpacity
+            style={styles.metricCard}
+            onPress={() => openReportDetailModal('sales')}
+            activeOpacity={0.8}
+          >
             <Text style={styles.metricIcon}>💰</Text>
             <Text style={styles.metricLabel}>ยอดขายรวม (อาหาร)</Text>
             <Text style={styles.metricValue}>฿{totalSales.toLocaleString()}</Text>
-            <Text style={styles.metricSub}>ก่อนหัก GP</Text>
-          </View>
+            <Text style={styles.metricSub}>ก่อนหัก GP • 👆 ดูรายงาน</Text>
+          </TouchableOpacity>
 
           {/* GP Fee */}
-          <View style={styles.metricCard}>
+          <TouchableOpacity
+            style={styles.metricCard}
+            onPress={() => openReportDetailModal('gp')}
+            activeOpacity={0.8}
+          >
             <Text style={styles.metricIcon}>🏷️</Text>
             <Text style={styles.metricLabel}>ค่าบริการ GP (7%)</Text>
             <Text style={[styles.metricValue, { color: '#F87171' }]}>
               -฿{totalGp.toLocaleString('th-TH', { minimumFractionDigits: 2 })}
             </Text>
-            <Text style={styles.metricSub}>Tier มาตรฐาน 7%</Text>
-          </View>
+            <Text style={styles.metricSub}>Tier มาตรฐาน 7% • 👆 ดูรายงาน</Text>
+          </TouchableOpacity>
 
           {/* Orders Count */}
-          <View style={styles.metricCard}>
+          <TouchableOpacity
+            style={styles.metricCard}
+            onPress={() => openReportDetailModal('orders')}
+            activeOpacity={0.8}
+          >
             <Text style={styles.metricIcon}>📦</Text>
             <Text style={styles.metricLabel}>จำนวนออเดอร์</Text>
             <Text style={[styles.metricValue, { color: '#FACC15' }]}>{orderCount} รายการ</Text>
-            <Text style={styles.metricSub}>เฉลี่ย ฿{avgOrderValue}/บิล</Text>
-          </View>
+            <Text style={styles.metricSub}>เฉลี่ย ฿{avgOrderValue}/บิล • 👆 ดูรายงาน</Text>
+          </TouchableOpacity>
         </View>
 
         {/* Merchant Wallet & On-Demand Withdrawal Card */}
@@ -803,9 +852,14 @@ export default function MerchantReportsScreen() {
 
         {/* Daily Breakdown Table */}
         <View style={styles.tableCard}>
-          <Text style={styles.tableHeaderTitle}>
-            📅 สรุปยอดขายรายวันของร้านคุณ (เดือนพฤศจิกายน)
-          </Text>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+            <Text style={styles.tableHeaderTitle}>
+              📅 สรุปยอดขายรายวันของร้านคุณ (เดือนพฤศจิกายน)
+            </Text>
+            <TouchableOpacity onPress={() => openReportDetailModal('net')} activeOpacity={0.7}>
+              <Text style={{ color: '#FACC15', fontSize: 11, fontWeight: '700' }}>แตะดูรายงานแยกวัน 🔍</Text>
+            </TouchableOpacity>
+          </View>
 
           <View style={styles.tableHeaderRow}>
             <Text style={[styles.thText, { flex: 2 }]}>วันที่</Text>
@@ -816,7 +870,12 @@ export default function MerchantReportsScreen() {
           </View>
 
           {dailyBreakdown.map((row, idx) => (
-            <View key={idx} style={[styles.tableRow, idx % 2 === 1 && styles.tableRowAlt]}>
+            <TouchableOpacity
+              key={idx}
+              style={[styles.tableRow, idx % 2 === 1 && styles.tableRowAlt]}
+              onPress={() => openReportDetailModal('net')}
+              activeOpacity={0.7}
+            >
               <Text style={[styles.tdText, { flex: 2, color: '#FFFFFF', fontWeight: '700' }]}>
                 {row.date}
               </Text>
@@ -837,15 +896,20 @@ export default function MerchantReportsScreen() {
               >
                 ฿{row.net.toFixed(2)}
               </Text>
-            </View>
+            </TouchableOpacity>
           ))}
         </View>
 
         {/* Orders in this Period */}
         <View style={styles.ordersSection}>
-          <Text style={styles.sectionTitle}>
-            📝 รายการคำสั่งซื้อของร้าน ({filteredOrders.length} รายการ)
-          </Text>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+            <Text style={styles.sectionTitle}>
+              📝 รายการคำสั่งซื้อของร้าน ({filteredOrders.length} รายการ)
+            </Text>
+            <TouchableOpacity onPress={() => openReportDetailModal('orders')} activeOpacity={0.7}>
+              <Text style={{ color: '#FACC15', fontSize: 12, fontWeight: '700' }}>ดูรายงานละเอียดทั้งหมด →</Text>
+            </TouchableOpacity>
+          </View>
 
           {filteredOrders.length === 0 ? (
             <View style={styles.emptyBox}>
@@ -853,10 +917,20 @@ export default function MerchantReportsScreen() {
             </View>
           ) : (
             filteredOrders.map((o) => (
-              <View key={o.id} style={styles.orderCard}>
+              <TouchableOpacity
+                key={o.id}
+                style={styles.orderCard}
+                onPress={() => setSelectedDetailOrder(o)}
+                activeOpacity={0.8}
+              >
                 <View style={styles.orderTopRow}>
                   <View>
-                    <Text style={styles.orderNo}>#{o.order_no}</Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <Text style={styles.orderNo}>#{o.order_no}</Text>
+                      <View style={styles.orderReceiptHintBadge}>
+                        <Text style={styles.orderReceiptHintText}>แตะดูใบเสร็จ 🧾</Text>
+                      </View>
+                    </View>
                     <Text style={styles.orderTime}>
                       {new Date(o.placed_at).toLocaleTimeString('th-TH', {
                         hour: '2-digit',
@@ -901,7 +975,7 @@ export default function MerchantReportsScreen() {
                     ร้านรับสุทธิ: ฿{o.merchant_payout.toFixed(2)}
                   </Text>
                 </View>
-              </View>
+              </TouchableOpacity>
             ))
           )}
         </View>
@@ -1111,6 +1185,653 @@ export default function MerchantReportsScreen() {
               </TouchableOpacity>
             </View>
           </View>
+        </View>
+      </Modal>
+
+      {/* ========================================================================= */}
+      {/* Interactive Report Drill-Down Modal (Linked Financial & Sales Details)   */}
+      {/* ========================================================================= */}
+      <Modal
+        visible={showReportDetailModal}
+        transparent={true}
+        animationType="slide"
+        onRequestClose={() => setShowReportDetailModal(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalCard, styles.reportModalCard]}>
+            {/* Modal Header */}
+            <View style={styles.reportModalHeader}>
+              <View style={{ flex: 1, marginRight: 8 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <Text style={{ fontSize: 22 }}>📊</Text>
+                  <Text style={styles.reportModalTitle}>รายงานสรุปรายได้และยอดขายร้านค้า</Text>
+                </View>
+                <Text style={styles.reportModalSub}>
+                  ช่วงเวลา: {period === 'today' ? 'วันนี้' : period === 'week' ? '7 วันล่าสุด' : period === 'month' ? 'เดือนนี้ (พ.ย.)' : 'เดือนก่อน'} • สรุปข้อมูลเชื่อมโยงทุกมิติการเงิน
+                </Text>
+              </View>
+              <TouchableOpacity
+                style={styles.historyCloseBtn}
+                onPress={() => setShowReportDetailModal(false)}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.historyCloseText}>✕</Text>
+              </TouchableOpacity>
+            </View>
+
+            {/* 4 Linked Interactive Metric Cards as View Toggles */}
+            <View style={styles.reportLinkedTabsGrid}>
+              {/* Tab 1: Net Income */}
+              <TouchableOpacity
+                style={[
+                  styles.reportLinkedTab,
+                  reportDetailTab === 'net' && styles.reportLinkedTabActiveNet,
+                ]}
+                onPress={() => setReportDetailTab('net')}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.reportLinkedTabIcon}>💵</Text>
+                <Text style={styles.reportLinkedTabLabel}>รายได้สุทธิ</Text>
+                <Text style={[styles.reportLinkedTabVal, { color: '#4ADE80' }]}>
+                  ฿{netIncome.toLocaleString('th-TH', { minimumFractionDigits: 2 })}
+                </Text>
+                <Text style={styles.reportLinkedTabHint}>
+                  {reportDetailTab === 'net' ? '● กำลังดู' : 'ดูการคำนวณ'}
+                </Text>
+              </TouchableOpacity>
+
+              {/* Tab 2: Total Gross Sales */}
+              <TouchableOpacity
+                style={[
+                  styles.reportLinkedTab,
+                  reportDetailTab === 'sales' && styles.reportLinkedTabActiveSales,
+                ]}
+                onPress={() => setReportDetailTab('sales')}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.reportLinkedTabIcon}>💰</Text>
+                <Text style={styles.reportLinkedTabLabel}>ยอดขายรวม (อาหาร)</Text>
+                <Text style={[styles.reportLinkedTabVal, { color: '#FFFFFF' }]}>
+                  ฿{totalSales.toLocaleString()}
+                </Text>
+                <Text style={styles.reportLinkedTabHint}>
+                  {reportDetailTab === 'sales' ? '● กำลังดู' : 'ดูเมนู/จาน'}
+                </Text>
+              </TouchableOpacity>
+
+              {/* Tab 3: GP Fee */}
+              <TouchableOpacity
+                style={[
+                  styles.reportLinkedTab,
+                  reportDetailTab === 'gp' && styles.reportLinkedTabActiveGp,
+                ]}
+                onPress={() => setReportDetailTab('gp')}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.reportLinkedTabIcon}>🏷️</Text>
+                <Text style={styles.reportLinkedTabLabel}>ค่าบริการ GP (7%)</Text>
+                <Text style={[styles.reportLinkedTabVal, { color: '#F87171' }]}>
+                  -฿{totalGp.toLocaleString('th-TH', { minimumFractionDigits: 2 })}
+                </Text>
+                <Text style={styles.reportLinkedTabHint}>
+                  {reportDetailTab === 'gp' ? '● กำลังดู' : 'ตรวจการหัก GP'}
+                </Text>
+              </TouchableOpacity>
+
+              {/* Tab 4: Orders Count */}
+              <TouchableOpacity
+                style={[
+                  styles.reportLinkedTab,
+                  reportDetailTab === 'orders' && styles.reportLinkedTabActiveOrders,
+                ]}
+                onPress={() => setReportDetailTab('orders')}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.reportLinkedTabIcon}>📦</Text>
+                <Text style={styles.reportLinkedTabLabel}>จำนวนออเดอร์</Text>
+                <Text style={[styles.reportLinkedTabVal, { color: '#FACC15' }]}>
+                  {orderCount} บิล
+                </Text>
+                <Text style={styles.reportLinkedTabHint}>
+                  {reportDetailTab === 'orders' ? '● กำลังดู' : 'ดูรายการบิล'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            {/* Search and Status Filter Row */}
+            <View style={styles.reportFilterRow}>
+              <View style={styles.reportSearchContainer}>
+                <Text style={styles.reportSearchIcon}>🔍</Text>
+                <TextInput
+                  style={styles.reportSearchInput}
+                  placeholder="ค้นหาเลขออเดอร์, ชื่อลูกค้า, หรือชื่อเมนู..."
+                  placeholderTextColor="#71717A"
+                  value={orderSearchQuery}
+                  onChangeText={setOrderSearchQuery}
+                />
+                {orderSearchQuery.length > 0 && (
+                  <TouchableOpacity onPress={() => setOrderSearchQuery('')}>
+                    <Text style={{ color: '#71717A', paddingHorizontal: 6 }}>✕</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+
+              <View style={styles.reportStatusTabs}>
+                {(['all', 'delivered', 'delivering', 'placed'] as const).map((st) => {
+                  const count =
+                    st === 'all'
+                      ? filteredOrders.length
+                      : filteredOrders.filter((o) => o.status === st).length;
+                  const label =
+                    st === 'all'
+                      ? `ทั้งหมด (${count})`
+                      : st === 'delivered'
+                      ? `ส่งสำเร็จ (${count})`
+                      : st === 'delivering'
+                      ? `กำลังส่ง (${count})`
+                      : `ใหม่ (${count})`;
+                  const active = orderStatusFilter === st;
+                  return (
+                    <TouchableOpacity
+                      key={st}
+                      style={[styles.reportStatusTab, active && styles.reportStatusTabActive]}
+                      onPress={() => setOrderStatusFilter(st)}
+                      activeOpacity={0.8}
+                    >
+                      <Text
+                        style={[
+                          styles.reportStatusTabText,
+                          active && styles.reportStatusTabTextActive,
+                        ]}
+                      >
+                        {label}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </View>
+
+            {/* Scrollable Tab Content */}
+            <ScrollView style={styles.reportScrollBody} showsVerticalScrollIndicator={false}>
+              {/* TAB 1: NET INCOME DETAIL & FORMULA */}
+              {reportDetailTab === 'net' && (
+                <View style={{ gap: 12 }}>
+                  <View style={styles.reportFormulaCard}>
+                    <Text style={styles.reportFormulaTitle}>🧮 สูตรคำนวณรายได้สุทธิของร้านค้า (Net Income)</Text>
+                    <View style={styles.reportMathRow}>
+                      <View style={styles.reportMathBox}>
+                        <Text style={styles.reportMathLabel}>ยอดขายค่าอาหารรวม</Text>
+                        <Text style={styles.reportMathValue}>฿{totalSales.toLocaleString()}</Text>
+                        <Text style={styles.reportMathSub}>100% GMV</Text>
+                      </View>
+                      <Text style={styles.reportMathOp}>-</Text>
+                      <View style={styles.reportMathBox}>
+                        <Text style={styles.reportMathLabel}>ค่าบริการ GP แพลตฟอร์ม</Text>
+                        <Text style={[styles.reportMathValue, { color: '#F87171' }]}>
+                          ฿{totalGp.toLocaleString('th-TH', { minimumFractionDigits: 2 })}
+                        </Text>
+                        <Text style={styles.reportMathSub}>7% ตามสัญญา</Text>
+                      </View>
+                      <Text style={styles.reportMathOp}>=</Text>
+                      <View style={[styles.reportMathBox, { borderColor: '#22C55E' }]}>
+                        <Text style={styles.reportMathLabel}>รายได้สุทธิร้านค้าได้รับ</Text>
+                        <Text style={[styles.reportMathValue, { color: '#4ADE80' }]}>
+                          ฿{netIncome.toLocaleString('th-TH', { minimumFractionDigits: 2 })}
+                        </Text>
+                        <Text style={[styles.reportMathSub, { color: '#4ADE80' }]}>93% เข้ากระเป๋า</Text>
+                      </View>
+                    </View>
+                    <Text style={styles.reportFormulaExplain}>
+                      💡 ข้อมูลเชื่อมโยงจริง: ทุกยอดขายจะถูกหัก GP 7% อัตโนมัติ ยอดสุทธิ 93% สะสมเข้ากระเป๋าเงินร้านค้าทันที (ปัจจุบันมีเงินพร้อมถอน ฿{merchantBalance.toLocaleString('th-TH', { minimumFractionDigits: 2 })}) เมื่อร้านค้ากดแจ้งถอนเงิน แอดมินจะดำเนินการโอนตามยอดถอนจริงโดยตรง
+                    </Text>
+                  </View>
+
+                  {/* Financial Audit Table */}
+                  <View style={styles.reportTableCard}>
+                    <Text style={styles.reportTableCardTitle}>
+                      📋 รายละเอียดการตรวจสอบรายได้แยกตามออเดอร์ ({modalOrders.length} รายการ)
+                    </Text>
+                    <View style={styles.reportTableHeaderRow}>
+                      <Text style={[styles.rthText, { flex: 1.8 }]}>ออเดอร์/ลูกค้า</Text>
+                      <Text style={[styles.rthText, { flex: 1.2, textAlign: 'right' }]}>ยอดขาย</Text>
+                      <Text style={[styles.rthText, { flex: 1.2, textAlign: 'right' }]}>GP 7%</Text>
+                      <Text style={[styles.rthText, { flex: 1.4, textAlign: 'right' }]}>สุทธิ (93%)</Text>
+                      <Text style={[styles.rthText, { flex: 1.2, textAlign: 'center' }]}>ตรวจสอบ</Text>
+                    </View>
+
+                    {modalOrders.length === 0 ? (
+                      <View style={styles.reportEmptyBox}>
+                        <Text style={styles.reportEmptyText}>ไม่พบรายการที่ตรงกับเงื่อนไขการค้นหา</Text>
+                      </View>
+                    ) : (
+                      modalOrders.map((o, idx) => (
+                        <TouchableOpacity
+                          key={o.id}
+                          style={[styles.reportTableRow, idx % 2 === 1 && styles.reportTableRowAlt]}
+                          onPress={() => setSelectedDetailOrder(o)}
+                          activeOpacity={0.7}
+                        >
+                          <View style={{ flex: 1.8 }}>
+                            <Text style={styles.rtdOrderNo}>#{o.order_no}</Text>
+                            <Text style={styles.rtdCustomer} numberOfLines={1}>
+                              {o.customer_name} • {new Date(o.placed_at).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })} น.
+                            </Text>
+                          </View>
+                          <Text style={[styles.rtdVal, { flex: 1.2 }]}>฿{o.subtotal.toLocaleString()}</Text>
+                          <Text style={[styles.rtdVal, { flex: 1.2, color: '#F87171' }]}>
+                            -฿{o.gp_amount.toFixed(2)}
+                          </Text>
+                          <Text style={[styles.rtdVal, { flex: 1.4, color: '#4ADE80', fontWeight: '800' }]}>
+                            ฿{o.merchant_payout.toFixed(2)}
+                          </Text>
+                          <View style={{ flex: 1.2, alignItems: 'center' }}>
+                            <View style={styles.rtdViewBtn}>
+                              <Text style={styles.rtdViewBtnText}>ดูบิล 🧾</Text>
+                            </View>
+                          </View>
+                        </TouchableOpacity>
+                      ))
+                    )}
+                  </View>
+                </View>
+              )}
+
+              {/* TAB 2: GROSS SALES & DISH CONTRIBUTION */}
+              {reportDetailTab === 'sales' && (
+                <View style={{ gap: 12 }}>
+                  <View style={styles.reportSalesSummaryCard}>
+                    <View style={styles.reportSalesSummaryRow}>
+                      <View style={styles.reportSalesSummaryItem}>
+                        <Text style={styles.reportSalesSummaryLabel}>ยอดขายรวมทั้งหมด (GMV)</Text>
+                        <Text style={styles.reportSalesSummaryValue}>฿{totalSales.toLocaleString()}</Text>
+                        <Text style={styles.reportSalesSummarySub}>ก่อนหักค่าบริการ GP</Text>
+                      </View>
+                      <View style={styles.reportSalesSummaryDivider} />
+                      <View style={styles.reportSalesSummaryItem}>
+                        <Text style={styles.reportSalesSummaryLabel}>ยอดขายเฉลี่ยต่อบิล (Basket)</Text>
+                        <Text style={[styles.reportSalesSummaryValue, { color: '#FACC15' }]}>
+                          ฿{avgOrderValue}
+                        </Text>
+                        <Text style={styles.reportSalesSummarySub}>จากทั้งหมด {orderCount} บิล</Text>
+                      </View>
+                      <View style={styles.reportSalesSummaryDivider} />
+                      <View style={styles.reportSalesSummaryItem}>
+                        <Text style={styles.reportSalesSummaryLabel}>จำนวนจานที่ขายได้</Text>
+                        <Text style={[styles.reportSalesSummaryValue, { color: '#60A5FA' }]}>
+                          {totalUnitsSold} จาน
+                        </Text>
+                        <Text style={styles.reportSalesSummarySub}>รวม {menuSales.length} เมนู</Text>
+                      </View>
+                    </View>
+                  </View>
+
+                  {/* Menu contribution list */}
+                  <View style={styles.reportTableCard}>
+                    <Text style={styles.reportTableCardTitle}>
+                      🍛 สัดส่วนยอดขายและการทำกำไรแยกตามเมนูอาหาร
+                    </Text>
+                    {menuSales.map((item, idx) => {
+                      const maxRevenue = menuSales[0]?.revenue || 1;
+                      const barWidth = `${Math.max(6, Math.round((item.revenue / maxRevenue) * 100))}%`;
+                      return (
+                        <View key={idx} style={styles.reportDishItemCard}>
+                          <View style={styles.reportDishItemTop}>
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+                              <View style={[styles.dishRankBadge, idx < 3 && styles.dishRankBadgeTop]}>
+                                <Text style={styles.dishRankText}>
+                                  {idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `#${idx + 1}`}
+                                </Text>
+                              </View>
+                              <View style={{ flex: 1 }}>
+                                <Text style={styles.dishNameText}>{item.name}</Text>
+                                <Text style={styles.dishPriceText}>ราคาจานละ ฿{item.price}</Text>
+                              </View>
+                            </View>
+                            <View style={{ alignItems: 'flex-end' }}>
+                              <Text style={styles.dishRevenueText}>฿{item.revenue.toLocaleString()}</Text>
+                              <Text style={styles.dishQtyText}>
+                                {item.quantity} จาน • คิดเป็น {item.sharePercent}%
+                              </Text>
+                            </View>
+                          </View>
+                          {/* Progress bar */}
+                          <View style={styles.dishProgressBarBg}>
+                            <View
+                              style={[
+                                styles.dishProgressBarFill,
+                                {
+                                  width: barWidth as any,
+                                  backgroundColor: idx === 0 ? '#FACC15' : idx === 1 ? '#94A3B8' : idx === 2 ? '#F97316' : '#4ADE80',
+                                },
+                              ]}
+                            />
+                          </View>
+                        </View>
+                      );
+                    })}
+                  </View>
+                </View>
+              )}
+
+              {/* TAB 3: PLATFORM GP 7% FEE BREAKDOWN */}
+              {reportDetailTab === 'gp' && (
+                <View style={{ gap: 12 }}>
+                  <View style={styles.reportGpCard}>
+                    <Text style={styles.reportGpCardTitle}>🏷️ การคิดค่าบริการแพลตฟอร์ม Dumri Delivery (GP 7%)</Text>
+                    <Text style={styles.reportGpCardDesc}>
+                      ตามข้อตกลงสัญญามาตรฐาน แพลตฟอร์มเรียกเก็บค่า GP ในอัตราคงที่ <Text style={{ color: '#FACC15', fontWeight: '900' }}>7% จากยอดค่าอาหารรวม (Subtotal)</Text> ไม่มีการคิดค่าบริการแอบแฝง และไม่หักเงินค่าจัดส่งของไรเดอร์ (ไรเดอร์ได้รับค่าส่งเต็ม 100%)
+                    </Text>
+
+                    <View style={styles.reportGpStatsGrid}>
+                      <View style={styles.reportGpStatBox}>
+                        <Text style={styles.reportGpStatLabel}>ยอดหัก GP รวมรอบนี้</Text>
+                        <Text style={styles.reportGpStatValue}>
+                          -฿{totalGp.toLocaleString('th-TH', { minimumFractionDigits: 2 })}
+                        </Text>
+                        <Text style={styles.reportGpStatSub}>คิดจาก GMV ฿{totalSales.toLocaleString()}</Text>
+                      </View>
+                      <View style={styles.reportGpStatBox}>
+                        <Text style={styles.reportGpStatLabel}>อัตรา GP ที่ใช้</Text>
+                        <Text style={[styles.reportGpStatValue, { color: '#FACC15' }]}>7.00%</Text>
+                        <Text style={styles.reportGpStatSub}>อัตรามาตรฐานทุกบิล</Text>
+                      </View>
+                      <View style={styles.reportGpStatBox}>
+                        <Text style={styles.reportGpStatLabel}>ค่าเฉลี่ย GP ต่อยูนิตบิล</Text>
+                        <Text style={[styles.reportGpStatValue, { color: '#D4D4D8' }]}>
+                          ฿{orderCount > 0 ? (totalGp / orderCount).toFixed(2) : '0.00'}
+                        </Text>
+                        <Text style={styles.reportGpStatSub}>ต่อ 1 คำสั่งซื้อ</Text>
+                      </View>
+                    </View>
+                  </View>
+
+                  {/* GP Audit Per Order Table */}
+                  <View style={styles.reportTableCard}>
+                    <Text style={styles.reportTableCardTitle}>
+                      📑 ตารางแจกแจงการหัก GP 7% ทุกคำสั่งซื้อ ({modalOrders.length} รายการ)
+                    </Text>
+                    <View style={styles.reportTableHeaderRow}>
+                      <Text style={[styles.rthText, { flex: 1.8 }]}>เลขออเดอร์</Text>
+                      <Text style={[styles.rthText, { flex: 1.3, textAlign: 'right' }]}>ค่าอาหาร</Text>
+                      <Text style={[styles.rthText, { flex: 1.1, textAlign: 'center' }]}>อัตรา</Text>
+                      <Text style={[styles.rthText, { flex: 1.4, textAlign: 'right' }]}>หัก GP 7%</Text>
+                      <Text style={[styles.rthText, { flex: 1.4, textAlign: 'right' }]}>ร้านค้าได้รับ</Text>
+                    </View>
+
+                    {modalOrders.map((o, idx) => (
+                      <TouchableOpacity
+                        key={o.id}
+                        style={[styles.reportTableRow, idx % 2 === 1 && styles.reportTableRowAlt]}
+                        onPress={() => setSelectedDetailOrder(o)}
+                        activeOpacity={0.7}
+                      >
+                        <View style={{ flex: 1.8 }}>
+                          <Text style={styles.rtdOrderNo}>#{o.order_no}</Text>
+                          <Text style={styles.rtdCustomer} numberOfLines={1}>
+                            {o.customer_name}
+                          </Text>
+                        </View>
+                        <Text style={[styles.rtdVal, { flex: 1.3 }]}>฿{o.subtotal.toFixed(2)}</Text>
+                        <Text style={[styles.rtdVal, { flex: 1.1, textAlign: 'center', color: '#A1A1AA' }]}>7%</Text>
+                        <Text style={[styles.rtdVal, { flex: 1.4, color: '#F87171', fontWeight: '700' }]}>
+                          -฿{o.gp_amount.toFixed(2)}
+                        </Text>
+                        <Text style={[styles.rtdVal, { flex: 1.4, color: '#4ADE80', fontWeight: '800' }]}>
+                          ฿{o.merchant_payout.toFixed(2)}
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                </View>
+              )}
+
+              {/* TAB 4: ORDERS LIST WITH DETAILED AUDIT CARDS */}
+              {reportDetailTab === 'orders' && (
+                <View style={{ gap: 12 }}>
+                  <Text style={styles.reportSectionHeader}>
+                    📦 รายการคำสั่งซื้อทั้งหมด ({modalOrders.length} บิล) • แตะเพื่อดูใบเสร็จและรายละเอียดเต็ม
+                  </Text>
+                  {modalOrders.length === 0 ? (
+                    <View style={styles.reportEmptyBox}>
+                      <Text style={styles.reportEmptyText}>ไม่พบรายการออเดอร์ตามเงื่อนไขที่เลือก</Text>
+                    </View>
+                  ) : (
+                    modalOrders.map((o) => (
+                      <TouchableOpacity
+                        key={o.id}
+                        style={styles.reportDetailOrderCard}
+                        onPress={() => setSelectedDetailOrder(o)}
+                        activeOpacity={0.8}
+                      >
+                        <View style={styles.reportDetailOrderTop}>
+                          <View>
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                              <Text style={styles.reportDetailOrderNo}>#{o.order_no}</Text>
+                              <View
+                                style={[
+                                  styles.orderStatusBadge,
+                                  o.status === 'delivered' && { backgroundColor: '#14291A' },
+                                  o.status === 'delivering' && { backgroundColor: '#2E2005' },
+                                ]}
+                              >
+                                <Text
+                                  style={[
+                                    styles.orderStatusText,
+                                    o.status === 'delivered' && { color: '#4ADE80' },
+                                    o.status === 'delivering' && { color: '#FACC15' },
+                                  ]}
+                                >
+                                  {o.status === 'delivered'
+                                    ? 'จัดส่งสำเร็จ'
+                                    : o.status === 'delivering'
+                                    ? 'กำลังนำส่ง'
+                                    : o.status === 'placed'
+                                    ? 'ออเดอร์ใหม่'
+                                    : o.status}
+                                </Text>
+                              </View>
+                            </View>
+                            <Text style={styles.reportDetailOrderSub}>
+                              {new Date(o.placed_at).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })} น. • ลูกค้า: {o.customer_name} • {o.delivery_address || 'มหาสารคาม'}
+                            </Text>
+                          </View>
+                          <View style={styles.openReceiptBadge}>
+                            <Text style={styles.openReceiptBadgeText}>ใบเสร็จ 🧾</Text>
+                          </View>
+                        </View>
+
+                        {/* Items in order */}
+                        <View style={styles.reportDetailItemsBox}>
+                          {o.items.map((it, idx) => (
+                            <View key={idx} style={styles.reportDetailItemRow}>
+                              <Text style={styles.reportDetailItemName}>• {it.name}</Text>
+                              <Text style={styles.reportDetailItemPrice}>
+                                x{it.quantity} (฿{it.price * it.quantity})
+                              </Text>
+                            </View>
+                          ))}
+                        </View>
+
+                        <View style={styles.orderDivider} />
+
+                        {/* Order financial audit bar */}
+                        <View style={styles.reportDetailFinRow}>
+                          <Text style={styles.reportDetailFinText}>
+                            ค่าอาหาร: <Text style={{ color: '#FFFFFF', fontWeight: '700' }}>฿{o.subtotal}</Text>
+                          </Text>
+                          <Text style={styles.reportDetailFinText}>
+                            GP 7%: <Text style={{ color: '#F87171', fontWeight: '700' }}>-฿{o.gp_amount.toFixed(2)}</Text>
+                          </Text>
+                          <Text style={[styles.reportDetailFinText, { color: '#4ADE80', fontWeight: '900' }]}>
+                            สุทธิร้านรับ: ฿{o.merchant_payout.toFixed(2)}
+                          </Text>
+                        </View>
+                      </TouchableOpacity>
+                    ))
+                  )}
+                </View>
+              )}
+            </ScrollView>
+
+            {/* Footer with Close Button */}
+            <View style={styles.reportModalFooter}>
+              <TouchableOpacity
+                style={styles.historyDoneBtn}
+                onPress={() => setShowReportDetailModal(false)}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.historyDoneBtnText}>ปิดหน้ารายงานสรุป</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* ========================================================================= */}
+      {/* Single Order Detail Modal (Itemized Receipt & Financial Settlement Slip)   */}
+      {/* ========================================================================= */}
+      <Modal
+        visible={!!selectedDetailOrder}
+        transparent={true}
+        animationType="fade"
+        onRequestClose={() => setSelectedDetailOrder(null)}
+      >
+        <View style={styles.modalOverlay}>
+          {selectedDetailOrder && (
+            <View style={[styles.modalCard, styles.receiptModalCard]}>
+              {/* Receipt Header */}
+              <View style={styles.receiptHeaderRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.receiptStoreTitle}>{profile?.full_name || 'Khao Man Gai Midnight'}</Text>
+                  <Text style={styles.receiptOrderNoText}>
+                    ใบเสร็จและสรุปยอดคำสั่งซื้อ #{selectedDetailOrder.order_no}
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  style={styles.historyCloseBtn}
+                  onPress={() => setSelectedDetailOrder(null)}
+                  activeOpacity={0.8}
+                >
+                  <Text style={styles.historyCloseText}>✕</Text>
+                </TouchableOpacity>
+              </View>
+
+              <ScrollView style={{ maxHeight: 420 }} showsVerticalScrollIndicator={false}>
+                {/* Meta details */}
+                <View style={styles.receiptMetaCard}>
+                  <View style={styles.receiptMetaRow}>
+                    <Text style={styles.receiptMetaKey}>สถานะออเดอร์:</Text>
+                    <Text style={[styles.receiptMetaVal, { color: selectedDetailOrder.status === 'delivered' ? '#4ADE80' : '#FACC15', fontWeight: '800' }]}>
+                      {selectedDetailOrder.status === 'delivered'
+                        ? '✅ จัดส่งสำเร็จ'
+                        : selectedDetailOrder.status === 'delivering'
+                        ? '🛵 ไรเดอร์กำลังนำส่ง'
+                        : selectedDetailOrder.status === 'placed'
+                        ? '📥 คำสั่งซื้อใหม่'
+                        : selectedDetailOrder.status}
+                    </Text>
+                  </View>
+                  <View style={styles.receiptMetaRow}>
+                    <Text style={styles.receiptMetaKey}>เวลาสั่งซื้อ:</Text>
+                    <Text style={styles.receiptMetaVal}>
+                      {new Date(selectedDetailOrder.placed_at).toLocaleDateString('th-TH')}{' '}
+                      {new Date(selectedDetailOrder.placed_at).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })} น.
+                    </Text>
+                  </View>
+                  <View style={styles.receiptMetaRow}>
+                    <Text style={styles.receiptMetaKey}>ลูกค้า:</Text>
+                    <Text style={styles.receiptMetaVal}>
+                      {selectedDetailOrder.customer_name} ({selectedDetailOrder.customer_phone || '081-xxx-xxxx'})
+                    </Text>
+                  </View>
+                  <View style={styles.receiptMetaRow}>
+                    <Text style={styles.receiptMetaKey}>สถานที่จัดส่ง:</Text>
+                    <Text style={[styles.receiptMetaVal, { flex: 1, textAlign: 'right' }]}>
+                      {selectedDetailOrder.delivery_address || 'ต.ตลาด อ.เมือง จ.มหาสารคาม'}
+                    </Text>
+                  </View>
+                  <View style={styles.receiptMetaRow}>
+                    <Text style={styles.receiptMetaKey}>ไรเดอร์ผู้ส่ง:</Text>
+                    <Text style={[styles.receiptMetaVal, { color: '#FACC15' }]}>
+                      {selectedDetailOrder.rider_id ? 'กิตติพงษ์ ว่องไว (085-555-5555)' : 'กิตติพงษ์ ว่องไว'}
+                    </Text>
+                  </View>
+                </View>
+
+                {/* Itemized List */}
+                <Text style={styles.receiptSectionHeader}>รายการอาหาร ({selectedDetailOrder.items.length} รายการ)</Text>
+                <View style={styles.receiptItemsBox}>
+                  {selectedDetailOrder.items.map((it, idx) => (
+                    <View key={idx} style={styles.receiptItemRow}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.receiptItemTitle}>{it.name}</Text>
+                        {it.options && it.options.length > 0 && (
+                          <Text style={styles.receiptItemOpt}>+ {it.options.join(', ')}</Text>
+                        )}
+                      </View>
+                      <Text style={styles.receiptItemQtyText}>x{it.quantity}</Text>
+                      <Text style={styles.receiptItemPriceText}>฿{it.price * it.quantity}</Text>
+                    </View>
+                  ))}
+                </View>
+
+                {/* Financial Summary */}
+                <Text style={styles.receiptSectionHeader}>สรุปการเงินและการหักค่าบริการ GP</Text>
+                <View style={styles.receiptFinancialBox}>
+                  <View style={styles.receiptFinLine}>
+                    <Text style={styles.receiptFinKey}>ยอดค่าอาหารรวม (Subtotal):</Text>
+                    <Text style={styles.receiptFinVal}>฿{selectedDetailOrder.subtotal.toFixed(2)}</Text>
+                  </View>
+                  <View style={styles.receiptFinLine}>
+                    <Text style={styles.receiptFinKey}>หักค่าบริการแพลตฟอร์ม GP (7%):</Text>
+                    <Text style={[styles.receiptFinVal, { color: '#F87171' }]}>
+                      -฿{selectedDetailOrder.gp_amount.toFixed(2)}
+                    </Text>
+                  </View>
+                  <View style={styles.receiptFinDivider} />
+                  <View style={styles.receiptFinLine}>
+                    <Text style={[styles.receiptFinKey, { color: '#4ADE80', fontWeight: '900', fontSize: 14 }]}>
+                      💵 รายได้สุทธิที่ร้านค้าได้รับ (93%):
+                    </Text>
+                    <Text style={[styles.receiptFinVal, { color: '#4ADE80', fontWeight: '900', fontSize: 16 }]}>
+                      ฿{selectedDetailOrder.merchant_payout.toFixed(2)}
+                    </Text>
+                  </View>
+
+                  {/* Customer-side info */}
+                  <View style={styles.receiptFinDivider} />
+                  <View style={styles.receiptFinLine}>
+                    <Text style={[styles.receiptFinKey, { fontSize: 11, color: '#71717A' }]}>
+                      ค่าจัดส่ง (ไรเดอร์รับ 100%):
+                    </Text>
+                    <Text style={[styles.receiptFinVal, { fontSize: 11, color: '#71717A' }]}>
+                      ฿{selectedDetailOrder.delivery_fee || 15}
+                    </Text>
+                  </View>
+                  <View style={styles.receiptFinLine}>
+                    <Text style={[styles.receiptFinKey, { fontSize: 11, color: '#71717A' }]}>
+                      ยอดรวมที่ลูกค้าชำระ:
+                    </Text>
+                    <Text style={[styles.receiptFinVal, { fontSize: 11, color: '#A1A1AA' }]}>
+                      ฿{selectedDetailOrder.total_amount || (selectedDetailOrder.subtotal + 15)}
+                    </Text>
+                  </View>
+                </View>
+              </ScrollView>
+
+              {/* Receipt Footer */}
+              <View style={styles.receiptFooter}>
+                <TouchableOpacity
+                  style={styles.historyDoneBtn}
+                  onPress={() => setSelectedDetailOrder(null)}
+                  activeOpacity={0.8}
+                >
+                  <Text style={styles.historyDoneBtnText}>ปิดใบเสร็จ</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          )}
         </View>
       </Modal>
     </SafeAreaView>
@@ -2022,5 +2743,630 @@ const styles = StyleSheet.create({
     color: '#000000',
     fontWeight: '900',
     fontSize: 14,
+  },
+
+  // Hero Income header & hint badge
+  heroIncomeHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    width: '100%',
+    marginBottom: 6,
+  },
+  clickableHintBadge: {
+    backgroundColor: 'rgba(250, 204, 21, 0.15)',
+    borderWidth: 1,
+    borderColor: 'rgba(250, 204, 21, 0.4)',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
+  },
+  clickableHintText: {
+    color: '#FACC15',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  orderReceiptHintBadge: {
+    backgroundColor: '#1E1E22',
+    borderWidth: 1,
+    borderColor: '#3F3F46',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  orderReceiptHintText: {
+    color: '#FACC15',
+    fontSize: 10,
+    fontWeight: '700',
+  },
+
+  // Report Detail Modal Styles
+  reportModalCard: {
+    maxHeight: '92%',
+    maxWidth: 680,
+    padding: 16,
+  },
+  reportModalHeader: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    borderBottomWidth: 1,
+    borderBottomColor: '#27272A',
+    paddingBottom: 12,
+  },
+  reportModalTitle: {
+    fontSize: 17,
+    fontWeight: '900',
+    color: '#FFFFFF',
+  },
+  reportModalSub: {
+    fontSize: 12,
+    color: '#A1A1AA',
+    marginTop: 3,
+  },
+  reportLinkedTabsGrid: {
+    flexDirection: 'row',
+    gap: 8,
+    marginVertical: 12,
+  },
+  reportLinkedTab: {
+    flex: 1,
+    backgroundColor: '#121214',
+    borderWidth: 1,
+    borderColor: '#27272A',
+    borderRadius: 12,
+    padding: 8,
+    alignItems: 'center',
+  },
+  reportLinkedTabActiveNet: {
+    borderColor: '#22C55E',
+    backgroundColor: '#102416',
+  },
+  reportLinkedTabActiveSales: {
+    borderColor: '#E4E4E7',
+    backgroundColor: '#27272A',
+  },
+  reportLinkedTabActiveGp: {
+    borderColor: '#EF4444',
+    backgroundColor: '#2A1416',
+  },
+  reportLinkedTabActiveOrders: {
+    borderColor: '#FACC15',
+    backgroundColor: '#292206',
+  },
+  reportLinkedTabIcon: {
+    fontSize: 16,
+    marginBottom: 2,
+  },
+  reportLinkedTabLabel: {
+    fontSize: 11,
+    color: '#A1A1AA',
+    fontWeight: '700',
+    marginBottom: 2,
+    textAlign: 'center',
+  },
+  reportLinkedTabVal: {
+    fontSize: 13,
+    fontWeight: '900',
+    marginBottom: 2,
+  },
+  reportLinkedTabHint: {
+    fontSize: 9,
+    color: '#71717A',
+    fontWeight: '700',
+  },
+  reportFilterRow: {
+    marginBottom: 10,
+    gap: 8,
+  },
+  reportSearchContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#121214',
+    borderWidth: 1,
+    borderColor: '#27272A',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    height: 38,
+  },
+  reportSearchIcon: {
+    fontSize: 14,
+    marginRight: 6,
+  },
+  reportSearchInput: {
+    flex: 1,
+    color: '#FFFFFF',
+    fontSize: 13,
+    paddingVertical: 0,
+  },
+  reportStatusTabs: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  reportStatusTab: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    backgroundColor: '#141416',
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#27272A',
+  },
+  reportStatusTabActive: {
+    backgroundColor: '#FACC15',
+    borderColor: '#FACC15',
+  },
+  reportStatusTabText: {
+    fontSize: 11,
+    color: '#A1A1AA',
+    fontWeight: '700',
+  },
+  reportStatusTabTextActive: {
+    color: '#000000',
+    fontWeight: '900',
+  },
+  reportScrollBody: {
+    maxHeight: 380,
+  },
+  reportFormulaCard: {
+    backgroundColor: '#121214',
+    borderWidth: 1,
+    borderColor: '#27272A',
+    borderRadius: 14,
+    padding: 12,
+  },
+  reportFormulaTitle: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#FFFFFF',
+    marginBottom: 10,
+  },
+  reportMathRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 4,
+  },
+  reportMathBox: {
+    flex: 1,
+    backgroundColor: '#18181B',
+    borderWidth: 1,
+    borderColor: '#27272A',
+    borderRadius: 10,
+    padding: 8,
+    alignItems: 'center',
+  },
+  reportMathLabel: {
+    fontSize: 10,
+    color: '#A1A1AA',
+    fontWeight: '700',
+    textAlign: 'center',
+    marginBottom: 2,
+  },
+  reportMathValue: {
+    fontSize: 13,
+    fontWeight: '900',
+    color: '#FFFFFF',
+    marginBottom: 2,
+  },
+  reportMathSub: {
+    fontSize: 9,
+    color: '#71717A',
+    fontWeight: '600',
+  },
+  reportMathOp: {
+    fontSize: 18,
+    fontWeight: '900',
+    color: '#A1A1AA',
+  },
+  reportFormulaExplain: {
+    fontSize: 11,
+    color: '#9CA3AF',
+    lineHeight: 16,
+    marginTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: '#222225',
+    paddingTop: 8,
+  },
+  reportTableCard: {
+    backgroundColor: '#121214',
+    borderWidth: 1,
+    borderColor: '#27272A',
+    borderRadius: 14,
+    padding: 12,
+  },
+  reportTableCardTitle: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#FACC15',
+    marginBottom: 10,
+  },
+  reportTableHeaderRow: {
+    flexDirection: 'row',
+    borderBottomWidth: 1,
+    borderBottomColor: '#27272A',
+    paddingBottom: 6,
+    marginBottom: 6,
+  },
+  rthText: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#A1A1AA',
+  },
+  reportTableRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 7,
+    paddingHorizontal: 4,
+    borderRadius: 6,
+  },
+  reportTableRowAlt: {
+    backgroundColor: '#18181B',
+  },
+  rtdOrderNo: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#FACC15',
+  },
+  rtdCustomer: {
+    fontSize: 10,
+    color: '#A1A1AA',
+  },
+  rtdVal: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#E4E4E7',
+    textAlign: 'right',
+  },
+  rtdViewBtn: {
+    backgroundColor: '#27272A',
+    paddingHorizontal: 6,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  rtdViewBtnText: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  reportEmptyBox: {
+    paddingVertical: 20,
+    alignItems: 'center',
+  },
+  reportEmptyText: {
+    color: '#71717A',
+    fontSize: 12,
+  },
+  reportSalesSummaryCard: {
+    backgroundColor: '#121214',
+    borderWidth: 1,
+    borderColor: '#27272A',
+    borderRadius: 14,
+    padding: 12,
+  },
+  reportSalesSummaryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  reportSalesSummaryItem: {
+    flex: 1,
+    alignItems: 'center',
+  },
+  reportSalesSummaryDivider: {
+    width: 1,
+    height: 36,
+    backgroundColor: '#27272A',
+  },
+  reportSalesSummaryLabel: {
+    fontSize: 10,
+    color: '#A1A1AA',
+    fontWeight: '700',
+    marginBottom: 2,
+    textAlign: 'center',
+  },
+  reportSalesSummaryValue: {
+    fontSize: 15,
+    fontWeight: '900',
+    color: '#4ADE80',
+    marginBottom: 2,
+  },
+  reportSalesSummarySub: {
+    fontSize: 9,
+    color: '#71717A',
+  },
+  reportDishItemCard: {
+    borderBottomWidth: 1,
+    borderBottomColor: '#1E1E22',
+    paddingVertical: 8,
+  },
+  reportDishItemTop: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 4,
+  },
+  dishRankBadge: {
+    width: 24,
+    height: 24,
+    borderRadius: 6,
+    backgroundColor: '#27272A',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dishRankBadgeTop: {
+    backgroundColor: 'rgba(250, 204, 21, 0.2)',
+  },
+  dishRankText: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  dishNameText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  dishPriceText: {
+    fontSize: 10,
+    color: '#A1A1AA',
+  },
+  dishRevenueText: {
+    fontSize: 13,
+    fontWeight: '900',
+    color: '#4ADE80',
+  },
+  dishQtyText: {
+    fontSize: 10,
+    color: '#A1A1AA',
+  },
+  dishProgressBarBg: {
+    height: 4,
+    backgroundColor: '#27272A',
+    borderRadius: 2,
+    overflow: 'hidden',
+  },
+  dishProgressBarFill: {
+    height: '100%',
+    borderRadius: 2,
+  },
+  reportGpCard: {
+    backgroundColor: '#121214',
+    borderWidth: 1,
+    borderColor: '#27272A',
+    borderRadius: 14,
+    padding: 12,
+  },
+  reportGpCardTitle: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#FFFFFF',
+    marginBottom: 6,
+  },
+  reportGpCardDesc: {
+    fontSize: 11,
+    color: '#9CA3AF',
+    lineHeight: 16,
+    marginBottom: 10,
+  },
+  reportGpStatsGrid: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  reportGpStatBox: {
+    flex: 1,
+    backgroundColor: '#18181B',
+    borderWidth: 1,
+    borderColor: '#27272A',
+    borderRadius: 10,
+    padding: 8,
+    alignItems: 'center',
+  },
+  reportGpStatLabel: {
+    fontSize: 10,
+    color: '#A1A1AA',
+    fontWeight: '700',
+    marginBottom: 2,
+    textAlign: 'center',
+  },
+  reportGpStatValue: {
+    fontSize: 13,
+    fontWeight: '900',
+    color: '#F87171',
+    marginBottom: 2,
+  },
+  reportGpStatSub: {
+    fontSize: 9,
+    color: '#71717A',
+    textAlign: 'center',
+  },
+  reportSectionHeader: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#FACC15',
+    marginBottom: 4,
+  },
+  reportDetailOrderCard: {
+    backgroundColor: '#121214',
+    borderWidth: 1,
+    borderColor: '#27272A',
+    borderRadius: 12,
+    padding: 10,
+    marginBottom: 8,
+  },
+  reportDetailOrderTop: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    marginBottom: 6,
+  },
+  reportDetailOrderNo: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#FACC15',
+  },
+  reportDetailOrderSub: {
+    fontSize: 10,
+    color: '#A1A1AA',
+    marginTop: 2,
+  },
+  openReceiptBadge: {
+    backgroundColor: '#27272A',
+    paddingHorizontal: 6,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  openReceiptBadgeText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  reportDetailItemsBox: {
+    gap: 2,
+    marginVertical: 4,
+  },
+  reportDetailItemRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
+  reportDetailItemName: {
+    fontSize: 11,
+    color: '#D4D4D8',
+  },
+  reportDetailItemPrice: {
+    fontSize: 11,
+    color: '#A1A1AA',
+  },
+  reportDetailFinRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
+  reportDetailFinText: {
+    fontSize: 11,
+    color: '#D4D4D8',
+  },
+  reportModalFooter: {
+    borderTopWidth: 1,
+    borderTopColor: '#27272A',
+    paddingTop: 10,
+    marginTop: 8,
+  },
+
+  // Single Order Receipt Modal Styles
+  receiptModalCard: {
+    maxWidth: 480,
+    padding: 16,
+  },
+  receiptHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    borderBottomWidth: 1,
+    borderBottomColor: '#27272A',
+    paddingBottom: 10,
+    marginBottom: 10,
+  },
+  receiptStoreTitle: {
+    fontSize: 16,
+    fontWeight: '900',
+    color: '#FFFFFF',
+  },
+  receiptOrderNoText: {
+    fontSize: 12,
+    color: '#FACC15',
+    fontWeight: '700',
+    marginTop: 2,
+  },
+  receiptMetaCard: {
+    backgroundColor: '#121214',
+    borderWidth: 1,
+    borderColor: '#27272A',
+    borderRadius: 10,
+    padding: 10,
+    gap: 6,
+    marginBottom: 10,
+  },
+  receiptMetaRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  receiptMetaKey: {
+    fontSize: 11,
+    color: '#A1A1AA',
+  },
+  receiptMetaVal: {
+    fontSize: 11,
+    color: '#FFFFFF',
+    fontWeight: '600',
+  },
+  receiptSectionHeader: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#FACC15',
+    marginVertical: 6,
+  },
+  receiptItemsBox: {
+    backgroundColor: '#121214',
+    borderWidth: 1,
+    borderColor: '#27272A',
+    borderRadius: 10,
+    padding: 10,
+    gap: 6,
+    marginBottom: 10,
+  },
+  receiptItemRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  receiptItemTitle: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  receiptItemOpt: {
+    fontSize: 10,
+    color: '#71717A',
+  },
+  receiptItemQtyText: {
+    fontSize: 11,
+    color: '#A1A1AA',
+  },
+  receiptItemPriceText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  receiptFinancialBox: {
+    backgroundColor: '#121214',
+    borderWidth: 1,
+    borderColor: '#27272A',
+    borderRadius: 10,
+    padding: 10,
+    gap: 6,
+    marginBottom: 10,
+  },
+  receiptFinLine: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  receiptFinKey: {
+    fontSize: 12,
+    color: '#D4D4D8',
+  },
+  receiptFinVal: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  receiptFinDivider: {
+    height: 1,
+    backgroundColor: '#27272A',
+    marginVertical: 2,
+  },
+  receiptFooter: {
+    borderTopWidth: 1,
+    borderTopColor: '#27272A',
+    paddingTop: 10,
   },
 });
