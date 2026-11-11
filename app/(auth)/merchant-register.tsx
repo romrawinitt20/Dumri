@@ -32,13 +32,34 @@ const FOOD_CATEGORIES = [
 
 const PREP_TIMES = [10, 15, 20, 25, 30];
 
-const BANK_OPTIONS = [
-  { id: 'SCB', name: 'ไทยพาณิชย์ (SCB)' },
-  { id: 'KBANK', name: 'กสิกรไทย (KBANK)' },
-  { id: 'KTB', name: 'กรุงไทย (KTB)' },
-  { id: 'BBL', name: 'กรุงเทพ (BBL)' },
-  { id: 'TTB', name: 'ทีเอ็มบีธนชาต (TTB)' },
-  { id: 'GSB', name: 'ออมสิน (GSB)' },
+export interface BankOption {
+  id: string;
+  name: string;
+  shortName: string;
+}
+
+const BANK_OPTIONS: BankOption[] = [
+  { id: 'KBANK', name: 'กสิกรไทย (KBANK)', shortName: 'กสิกร' },
+  { id: 'SCB', name: 'ไทยพาณิชย์ (SCB)', shortName: 'ไทยพาณิชย์' },
+  { id: 'KTB', name: 'กรุงไทย (KTB)', shortName: 'กรุงไทย' },
+  { id: 'BBL', name: 'กรุงเทพ (BBL)', shortName: 'กรุงเทพ' },
+  { id: 'BAY', name: 'กรุงศรีอยุธยา (BAY)', shortName: 'กรุงศรี' },
+  { id: 'TTB', name: 'ทีเอ็มบีธนชาต (TTB)', shortName: 'ทีทีบี ทหารไทย ธนชาต' },
+  { id: 'GSB', name: 'ออมสิน (GSB)', shortName: 'ออมสิน' },
+  { id: 'BAAC', name: 'ธ.ก.ส. (BAAC)', shortName: 'ธกส เพื่อการเกษตรและสหกรณ์การเกษตร' },
+  { id: 'GHB', name: 'ธอส. (GHB)', shortName: 'ธอส อาคารสงเคราะห์' },
+  { id: 'UOB', name: 'ยูโอบี (UOB)', shortName: 'ยูโอบี' },
+  { id: 'CIMBT', name: 'ซีไอเอ็มบี ไทย (CIMBT)', shortName: 'ซีไอเอ็มบี' },
+  { id: 'KKP', name: 'เกียรตินาคินภัทร (KKP)', shortName: 'เกียรตินาคิน' },
+  { id: 'TISCO', name: 'ทิสโก้ (TISCO)', shortName: 'ทิสโก้' },
+  { id: 'LHBANK', name: 'แลนด์ แอนด์ เฮ้าส์ (LH Bank)', shortName: 'แลนด์แอนด์เฮ้าส์' },
+  { id: 'IBANK', name: 'อิสลามแห่งประเทศไทย (iBank)', shortName: 'อิสลาม' },
+  { id: 'TCRB', name: 'ไทยเครดิต (Thai Credit)', shortName: 'ไทยเครดิต' },
+  { id: 'ICBC', name: 'ไอซีบีซี ไทย (ICBC)', shortName: 'ไอซีบีซี' },
+  { id: 'BOC', name: 'แห่งประเทศจีน (Bank of China)', shortName: 'จีน BOC' },
+  { id: 'EXIM', name: 'เพื่อการส่งออกและนำเข้า (EXIM)', shortName: 'เอ็กซิม' },
+  { id: 'SME', name: 'พัฒนาวิสาหกิจฯ (SME D Bank)', shortName: 'เอสเอ็มอี' },
+  { id: 'PROMPTPAY', name: 'พร้อมเพย์ (PromptPay)', shortName: 'พร้อมเพย์' },
 ];
 
 export default function MerchantRegisterScreen() {
@@ -70,8 +91,19 @@ export default function MerchantRegisterScreen() {
 
   // Section 4: Bank Account for Payouts
   const [selectedBank, setSelectedBank] = useState(BANK_OPTIONS[0].name);
+  const [bankSearch, setBankSearch] = useState('');
   const [bankAccount, setBankAccount] = useState('');
   const [bankAccountName, setBankAccountName] = useState('');
+
+  const filteredBanks = BANK_OPTIONS.filter((b) => {
+    if (!bankSearch.trim()) return true;
+    const query = bankSearch.toLowerCase().trim();
+    return (
+      b.name.toLowerCase().includes(query) ||
+      b.id.toLowerCase().includes(query) ||
+      b.shortName.toLowerCase().includes(query)
+    );
+  });
 
   // Section 5: Tiered GP Contract Agreement
   const [agreedGpTier, setAgreedGpTier] = useState(false);
@@ -592,11 +624,39 @@ export default function MerchantRegisterScreen() {
 
             {/* Bank Select Chips */}
             <View style={styles.inputGroup}>
-              <Text style={styles.label}>
-                เลือกธนาคาร <Text style={styles.req}>*</Text>
-              </Text>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                <Text style={styles.label}>
+                  เลือกธนาคาร <Text style={styles.req}>*</Text>
+                </Text>
+                <Text style={styles.bankSelectedBadge}>
+                  เลือก: <Text style={{ color: '#4ADE80', fontWeight: '800' }}>{selectedBank}</Text>
+                </Text>
+              </View>
+
+              {/* Instant Bank Search Input */}
+              <View style={styles.bankSearchContainer}>
+                <Text style={styles.searchIconText}>🔍</Text>
+                <TextInput
+                  style={styles.bankSearchInput}
+                  placeholder="ค้นหาชื่อธนาคาร (เช่น กสิกร, กรุงศรี, ธกส, ธอส, UOB)..."
+                  placeholderTextColor="#71717A"
+                  value={bankSearch}
+                  onChangeText={setBankSearch}
+                />
+                {bankSearch.trim().length > 0 && (
+                  <TouchableOpacity
+                    onPress={() => setBankSearch('')}
+                    style={styles.clearSearchBtn}
+                    activeOpacity={0.7}
+                  >
+                    <Text style={styles.clearSearchBtnText}>✕ ล้าง</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+
+              {/* Bank Chips */}
               <View style={styles.chipRow}>
-                {BANK_OPTIONS.map((b) => {
+                {filteredBanks.map((b) => {
                   const active = selectedBank === b.name;
                   return (
                     <TouchableOpacity
@@ -606,11 +666,24 @@ export default function MerchantRegisterScreen() {
                       activeOpacity={0.8}
                     >
                       <Text style={[styles.bankChipText, active && styles.bankChipTextActive]}>
-                        {b.name}
+                        {active ? `✓ ${b.name}` : b.name}
                       </Text>
                     </TouchableOpacity>
                   );
                 })}
+                {filteredBanks.length === 0 && (
+                  <View style={styles.noBankFoundBox}>
+                    <Text style={styles.noBankFoundText}>
+                      ไม่พบธนาคารที่ตรงกับ "{bankSearch}"
+                    </Text>
+                    <TouchableOpacity
+                      onPress={() => setBankSearch('')}
+                      style={styles.resetBankBtn}
+                    >
+                      <Text style={styles.resetBankBtnText}>ดูธนาคารทั้งหมด ({BANK_OPTIONS.length} ธนาคาร)</Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
               </View>
             </View>
 
@@ -1041,6 +1114,67 @@ const styles = StyleSheet.create({
     fontSize: 13,
     paddingHorizontal: 10,
     paddingVertical: 7,
+  },
+  bankSelectedBadge: {
+    fontSize: 11,
+    color: '#A1A1AA',
+  },
+  bankSearchContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#18181B',
+    borderWidth: 1,
+    borderColor: '#2E2E33',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    marginBottom: 10,
+    height: 40,
+  },
+  searchIconText: {
+    fontSize: 14,
+    marginRight: 6,
+  },
+  bankSearchInput: {
+    flex: 1,
+    color: '#FFFFFF',
+    fontSize: 13,
+    paddingVertical: 4,
+  },
+  clearSearchBtn: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    backgroundColor: '#27272A',
+    borderRadius: 6,
+  },
+  clearSearchBtnText: {
+    color: '#A1A1AA',
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  noBankFoundBox: {
+    width: '100%',
+    padding: 14,
+    alignItems: 'center',
+    backgroundColor: '#18181B',
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#27272A',
+    gap: 8,
+  },
+  noBankFoundText: {
+    color: '#71717A',
+    fontSize: 12,
+  },
+  resetBankBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    backgroundColor: '#27272A',
+    borderRadius: 6,
+  },
+  resetBankBtnText: {
+    color: '#FACC15',
+    fontSize: 12,
+    fontWeight: '700',
   },
   bankChip: {
     backgroundColor: '#18181B',
