@@ -382,7 +382,13 @@ export default function RiderProfileScreen() {
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
           <TouchableOpacity
             style={styles.backBtn}
-            onPress={() => router.back()}
+            onPress={() => {
+              if (router.canGoBack()) {
+                router.back();
+              } else {
+                router.replace('/(rider)');
+              }
+            }}
             activeOpacity={0.8}
             accessibilityLabel="ย้อนกลับ"
           >

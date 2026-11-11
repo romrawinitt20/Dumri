@@ -51,7 +51,16 @@ export default function CustomerCartScreen() {
   return (
     <SafeAreaView style={styles.safeContainer}>
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
+        <TouchableOpacity
+          onPress={() => {
+            if (router.canGoBack()) {
+              router.back();
+            } else {
+              router.replace('/(customer)');
+            }
+          }}
+          style={styles.backButton}
+        >
           <Text style={styles.backText}>← กลับ</Text>
         </TouchableOpacity>
         <Text style={styles.headerTitle}>รถเข็นอาหาร ({itemCount})</Text>

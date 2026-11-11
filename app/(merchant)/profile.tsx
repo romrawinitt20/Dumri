@@ -385,7 +385,13 @@ export default function MerchantProfileScreen() {
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
           <TouchableOpacity
             style={styles.backBtn}
-            onPress={() => router.back()}
+            onPress={() => {
+              if (router.canGoBack()) {
+                router.back();
+              } else {
+                router.replace('/(merchant)');
+              }
+            }}
             activeOpacity={0.8}
             accessibilityLabel="ย้อนกลับ"
           >

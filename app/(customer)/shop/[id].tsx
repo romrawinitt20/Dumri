@@ -190,7 +190,16 @@ const SHOP_CATALOG: Record<
     <SafeAreaView style={styles.safeArea}>
       {/* Top Bar */}
       <View style={styles.topBar}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
+        <TouchableOpacity
+          onPress={() => {
+            if (router.canGoBack()) {
+              router.back();
+            } else {
+              router.replace('/(customer)');
+            }
+          }}
+          style={styles.backButton}
+        >
           <Text style={styles.backText}>← กลับ</Text>
         </TouchableOpacity>
         <Text style={styles.topBarTitle} numberOfLines={1}>

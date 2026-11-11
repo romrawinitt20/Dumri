@@ -244,7 +244,13 @@ export default function MerchantRegisterScreen() {
       <View style={styles.navbar}>
         <TouchableOpacity
           style={styles.backBtn}
-          onPress={() => router.back()}
+          onPress={() => {
+            if (router.canGoBack()) {
+              router.back();
+            } else {
+              router.replace('/(auth)/login');
+            }
+          }}
           activeOpacity={0.8}
         >
           <Text style={styles.backBtnText}>← ย้อนกลับ</Text>

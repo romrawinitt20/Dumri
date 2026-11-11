@@ -231,7 +231,16 @@ export default function CustomerCheckoutScreen() {
     <SafeAreaView style={styles.safeContainer}>
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
+        <TouchableOpacity
+          onPress={() => {
+            if (router.canGoBack()) {
+              router.back();
+            } else {
+              router.replace('/(customer)/cart');
+            }
+          }}
+          style={styles.backButton}
+        >
           <Text style={styles.backText}>← กลับ</Text>
         </TouchableOpacity>
         <Text style={styles.headerTitle}>สรุปและยืนยันคำสั่งซื้อ</Text>

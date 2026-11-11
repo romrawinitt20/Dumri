@@ -243,7 +243,16 @@ export default function OrderTrackingScreen() {
     return (
       <SafeAreaView style={styles.safeContainer}>
         <View style={styles.header}>
-          <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
+          <TouchableOpacity
+            onPress={() => {
+              if (router.canGoBack()) {
+                router.back();
+              } else {
+                router.replace('/(customer)');
+              }
+            }}
+            style={styles.backButton}
+          >
             <Text style={styles.backText}>← กลับ</Text>
           </TouchableOpacity>
           <Text style={styles.headerTitle}>ไม่พบคำสั่งซื้อ</Text>
@@ -327,7 +336,16 @@ export default function OrderTrackingScreen() {
     <SafeAreaView style={styles.safeContainer}>
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
+        <TouchableOpacity
+          onPress={() => {
+            if (router.canGoBack()) {
+              router.back();
+            } else {
+              router.replace('/(customer)');
+            }
+          }}
+          style={styles.backButton}
+        >
           <Text style={styles.backText}>← กลับ</Text>
         </TouchableOpacity>
         <Text style={styles.headerTitle}>

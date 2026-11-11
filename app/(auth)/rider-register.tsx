@@ -388,7 +388,7 @@ export default function RiderRegisterScreen() {
         <View style={styles.headerRow}>
           <TouchableOpacity
             style={styles.backBtn}
-            onPress={() => router.back()}
+            onPress={() => router.replace('/(auth)/login')}
             activeOpacity={0.7}
           >
             <Text style={styles.backBtnText}>← เข้าสู่ระบบ</Text>
@@ -1082,6 +1082,14 @@ export default function RiderRegisterScreen() {
           <Text style={styles.submitDisclaimer}>
             ข้อมูลใบขับขี่และพิกัด GPS จะถูกส่งตรงไปยังศูนย์พิจารณาอนุมัติของแอดมินเพื่อตรวจสอบความถูกต้อง
           </Text>
+
+          {/* Bottom Link back to login */}
+          <View style={styles.bottomLinkRow}>
+            <Text style={styles.bottomLinkSub}>มีบัญชีไรเดอร์อยู่แล้ว?</Text>
+            <TouchableOpacity onPress={() => router.replace('/(auth)/login')}>
+              <Text style={styles.bottomLinkAction}>เข้าสู่ระบบที่นี่ →</Text>
+            </TouchableOpacity>
+          </View>
         </View>
       </ScrollView>
     </SafeAreaView>
@@ -1735,5 +1743,22 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginTop: 10,
     lineHeight: 16,
+    marginBottom: 14,
+  },
+  bottomLinkRow: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: 4,
+  },
+  bottomLinkSub: {
+    color: '#A1A1AA',
+    fontSize: 13,
+  },
+  bottomLinkAction: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '800',
   },
 });
