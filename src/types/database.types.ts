@@ -96,6 +96,7 @@ export type RiderProfile = {
   vehicle_model?: string | null;
   bank_name: string | null;
   bank_account: string | null;
+  bank_account_name?: string | null;
   zone_id: number | null;
   zone?: string | null;
   is_online: boolean;
@@ -107,6 +108,47 @@ export type RiderProfile = {
   vehicle_photo_url?: string | null;
   id_card_photo_url?: string | null;
   driver_license_photo_url?: string | null;
+};
+
+export type RiderProfileChangeRequest = {
+  id: string;
+  rider_id: number;
+  rider_name: string;
+  current_data: {
+    full_name: string;
+    phone: string;
+    national_id?: string | null;
+    license_no?: string | null;
+    vehicle_plate: string;
+    vehicle_type: string;
+    vehicle_model?: string | null;
+    bank_name: string;
+    bank_account: string;
+    bank_account_name?: string | null;
+    driver_license_photo_url?: string | null;
+    vehicle_photo_url?: string | null;
+  };
+  requested_data: {
+    full_name: string;
+    phone: string;
+    national_id?: string | null;
+    license_no?: string | null;
+    vehicle_plate: string;
+    vehicle_type: string;
+    vehicle_model?: string | null;
+    bank_name: string;
+    bank_account: string;
+    bank_account_name?: string | null;
+    reason?: string;
+    driver_license_photo_url?: string | null;
+    vehicle_photo_url?: string | null;
+    supporting_photo_url?: string | null;
+  };
+  status: 'pending' | 'approved' | 'rejected';
+  rejection_reason?: string;
+  created_at: string;
+  reviewed_at?: string;
+  reviewed_by?: string;
 };
 
 export type MenuItemOption = {

@@ -356,6 +356,14 @@ export default function RiderHomeScreen() {
           >
             <WhiteRefreshIcon size={18} color="#FFFFFF" />
           </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.refreshBtn}
+            onPress={() => router.push('/(rider)/profile')}
+            activeOpacity={0.8}
+            accessibilityLabel="โปรไฟล์ไรเดอร์"
+          >
+            <TabIcon name="user" size={18} color="#FFFFFF" />
+          </TouchableOpacity>
         </View>
       </View>
 

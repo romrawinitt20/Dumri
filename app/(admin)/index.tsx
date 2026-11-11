@@ -41,6 +41,7 @@ import {
 import { MerchantRegistrationService } from '../../src/services/merchantRegistrationService';
 import { RiderRegistrationService } from '../../src/services/riderRegistrationService';
 import { MerchantProfileService } from '../../src/services/merchantProfileService';
+import { RiderProfileService } from '../../src/services/riderProfileService';
 
 export default function AdminDashboardScreen() {
   const router = useRouter();
@@ -50,9 +51,11 @@ export default function AdminDashboardScreen() {
   const [latestPendingMerchant, setLatestPendingMerchant] = useState<any | null>(null);
   const [latestPendingRider, setLatestPendingRider] = useState<any | null>(null);
   const [latestPendingMerchantEdit, setLatestPendingMerchantEdit] = useState<any | null>(null);
+  const [latestPendingRiderEdit, setLatestPendingRiderEdit] = useState<any | null>(null);
   const [pendingMerchantsCount, setPendingMerchantsCount] = useState<number>(0);
   const [pendingRidersCount, setPendingRidersCount] = useState<number>(0);
   const [pendingMerchantEditsCount, setPendingMerchantEditsCount] = useState<number>(0);
+  const [pendingRiderEditsCount, setPendingRiderEditsCount] = useState<number>(0);
   const [stats, setStats] = useState({
     today_orders: 14,
     today_gmv: 4850,
@@ -311,8 +314,10 @@ export default function AdminDashboardScreen() {
       }
 
       // Load pending merchant profile edit requests
+      let localEditsCount = 0;
       try {
         const localEdits = await MerchantProfileService.getPendingChangeRequests();
+        localEditsCount = localEdits.length;
         setPendingMerchantEditsCount(localEdits.length);
         if (localEdits.length > 0) {
           setLatestPendingMerchantEdit(localEdits[0]);
@@ -321,6 +326,21 @@ export default function AdminDashboardScreen() {
         }
       } catch (editErr) {
         console.warn('Error loading merchant edits in admin:', editErr);
+      }
+
+      // Load pending rider profile edit requests
+      let localRiderEditsCount = 0;
+      try {
+        const localRiderEdits = await RiderProfileService.getPendingChangeRequests();
+        localRiderEditsCount = localRiderEdits.length;
+        setPendingRiderEditsCount(localRiderEdits.length);
+        if (localRiderEdits.length > 0) {
+          setLatestPendingRiderEdit(localRiderEdits[0]);
+        } else {
+          setLatestPendingRiderEdit(null);
+        }
+      } catch (rEditErr) {
+        console.warn('Error loading rider edits in admin:', rEditErr);
       }
 
       setStats({
@@ -357,7 +377,7 @@ export default function AdminDashboardScreen() {
               ),
         online_riders: onlineCount,
         open_merchants: shopsList.length,
-        pending_approvals: mCount + rCount,
+        pending_approvals: mCount + rCount + localEditsCount + localRiderEditsCount,
         problem_orders: 0,
         unpaid_slips: 1,
       });
@@ -995,6 +1015,42 @@ export default function AdminDashboardScreen() {
                   </Text>
                 ) : (
                   <Text style={styles.categoryAlertSubMuted}>ไม่มีคำขอแก้ไขข้อมูลสำคัญในขณะนี้</Text>
+                )}
+              </View>
+              <Text style={{ color: '#71717A', fontSize: 14 }}>→</Text>
+            </TouchableOpacity>
+
+            <View style={styles.alertDivider} />
+
+            {/* 4. ขอแก้ข้อมูลสำคัญไรเดอร์ (Rider Profile Edits) */}
+            <TouchableOpacity
+              style={[
+                styles.categoryAlertRow,
+                pendingRiderEditsCount > 0 && styles.categoryAlertRowOrange,
+              ]}
+              onPress={() => router.push('/(admin)/verify?tab=rider_edits')}
+              activeOpacity={0.8}
+            >
+              <View style={[styles.categoryIconBox, { backgroundColor: 'rgba(251, 146, 60, 0.15)' }]}>
+                <Text style={{ fontSize: 18 }}>🛵</Text>
+              </View>
+              <View style={{ flex: 1, paddingHorizontal: 10 }}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <Text style={[styles.categoryAlertTitle, pendingRiderEditsCount > 0 && { color: '#FB923C' }]}>
+                    ขอแก้ข้อมูลสำคัญไรเดอร์ (ใบขับขี่/รถ/บัญชี)
+                  </Text>
+                  <View style={[styles.categoryAlertBadge, pendingRiderEditsCount > 0 ? styles.badgeOrange : styles.badgeInactive]}>
+                    <Text style={[styles.categoryAlertBadgeText, pendingRiderEditsCount > 0 && { color: '#000000', fontWeight: '900' }]}>
+                      {pendingRiderEditsCount} คำขอ
+                    </Text>
+                  </View>
+                </View>
+                {latestPendingRiderEdit ? (
+                  <Text style={styles.categoryAlertSub} numberOfLines={1}>
+                    ล่าสุด: {latestPendingRiderEdit.rider_name} (ยื่นขอแก้ {latestPendingRiderEdit.requested_data.license_no ? 'ใบขับขี่' : 'ข้อมูล'})
+                  </Text>
+                ) : (
+                  <Text style={styles.categoryAlertSubMuted}>ไม่มีคำขอแก้ไขข้อมูลไรเดอร์ในขณะนี้</Text>
                 )}
               </View>
               <Text style={{ color: '#71717A', fontSize: 14 }}>→</Text>

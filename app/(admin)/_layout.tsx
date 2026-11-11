@@ -7,6 +7,7 @@ import { MerchantRegistrationService } from '../../src/services/merchantRegistra
 import { RiderRegistrationService } from '../../src/services/riderRegistrationService';
 import { WithdrawalService } from '../../src/services/withdrawalService';
 import { MerchantProfileService } from '../../src/services/merchantProfileService';
+import { RiderProfileService } from '../../src/services/riderProfileService';
 
 export default function AdminTabsLayout() {
   const { session, profile, loading } = useAuth();
@@ -16,14 +17,17 @@ export default function AdminTabsLayout() {
   useEffect(() => {
     const checkPending = async () => {
       try {
-        const [merchants, riders, withdrawals, edits] = await Promise.all([
+        const [merchants, riders, withdrawals, merchantEdits, riderEdits] = await Promise.all([
           MerchantRegistrationService.getPendingMerchants(),
           RiderRegistrationService.getPendingRiders(),
           WithdrawalService.getAllRequests(),
           MerchantProfileService.getPendingChangeRequests(),
+          RiderProfileService.getPendingChangeRequests(),
         ]);
         const pendingWd = withdrawals.filter((w) => w.status === 'pending');
-        setPendingCount(merchants.length + riders.length + pendingWd.length + edits.length);
+        setPendingCount(
+          merchants.length + riders.length + pendingWd.length + merchantEdits.length + riderEdits.length
+        );
       } catch {}
     };
     checkPending();

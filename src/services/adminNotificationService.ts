@@ -8,6 +8,7 @@ export interface AdminNotification {
     | 'merchant_registration'
     | 'rider_registration'
     | 'merchant_change_request'
+    | 'rider_change_request'
     | 'payment_slip'
     | 'withdrawal_request'
     | 'general';
@@ -149,6 +150,47 @@ export class AdminNotificationService {
   }
 
   /**
+   * Send notification to admin when a rider requests critical profile updates (license, vehicle plate, phone, bank, name)
+   */
+  static async notifyRiderChangeRequest(params: {
+    requestId: string;
+    riderId: number;
+    riderName: string;
+    phone: string;
+    licenseNo?: string;
+    vehiclePlate: string;
+    bankName: string;
+    bankAccount: string;
+    changedFields: string[];
+  }): Promise<AdminNotification> {
+    const nowIso = new Date().toISOString();
+    const notif: AdminNotification = {
+      id: `notif_rchg_${Date.now()}_${params.riderId}`,
+      type: 'rider_change_request',
+      title: `🛵 ไรเดอร์ขอแก้ข้อมูลสำคัญ: ${params.riderName}`,
+      body: `ไรเดอร์ "${params.riderName}" ขอแก้ไข ${params.changedFields.join(', ')} (โทร: ${params.phone}, ทะเบียน: ${params.vehiclePlate}, บัญชี: ${params.bankName} ${params.bankAccount}) รอแอดมินตรวจสอบและอนุมัติ`,
+      data: {
+        requestId: params.requestId,
+        riderId: params.riderId,
+        riderName: params.riderName,
+        phone: params.phone,
+        licenseNo: params.licenseNo,
+        vehiclePlate: params.vehiclePlate,
+        bankName: params.bankName,
+        bankAccount: params.bankAccount,
+        changedFields: params.changedFields,
+        created_at: nowIso,
+      },
+      created_at: nowIso,
+      is_read: false,
+      action_url: '/(admin)/verify?tab=rider_edits',
+    };
+
+    await this.saveAndDispatch(notif);
+    return notif;
+  }
+
+  /**
    * Send notification to admin when a withdrawal request is submitted
    */
   static async notifyNewWithdrawal(params: {
@@ -247,6 +289,7 @@ export class AdminNotificationService {
     merchants: number;
     riders: number;
     merchant_edits: number;
+    rider_edits: number;
     withdrawals: number;
     slips: number;
     total: number;
@@ -256,6 +299,7 @@ export class AdminNotificationService {
     const merchants = unread.filter((n) => n.type === 'merchant_registration').length;
     const riders = unread.filter((n) => n.type === 'rider_registration').length;
     const merchant_edits = unread.filter((n) => n.type === 'merchant_change_request').length;
+    const rider_edits = unread.filter((n) => n.type === 'rider_change_request').length;
     const withdrawals = unread.filter((n) => n.type === 'withdrawal_request').length;
     const slips = unread.filter((n) => n.type === 'payment_slip').length;
 
@@ -263,6 +307,7 @@ export class AdminNotificationService {
       merchants,
       riders,
       merchant_edits,
+      rider_edits,
       withdrawals,
       slips,
       total: unread.length,

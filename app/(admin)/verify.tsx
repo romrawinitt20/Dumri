@@ -27,9 +27,15 @@ import {
 import {
   MerchantProfileService,
 } from '../../src/services/merchantProfileService';
-import type { MerchantProfileChangeRequest } from '../../src/types/database.types';
+import {
+  RiderProfileService,
+} from '../../src/services/riderProfileService';
+import type {
+  MerchantProfileChangeRequest,
+  RiderProfileChangeRequest,
+} from '../../src/types/database.types';
 
-export type VerifyTab = 'merchants' | 'riders' | 'merchant_edits' | 'withdrawals' | 'slips';
+export type VerifyTab = 'merchants' | 'riders' | 'merchant_edits' | 'rider_edits' | 'withdrawals' | 'slips';
 
 type PendingPayment = {
   payment_id: number;
@@ -79,6 +85,7 @@ export default function AdminVerifyScreen() {
     if (params.tab === 'merchants') return 'merchants';
     if (params.tab === 'riders') return 'riders';
     if (params.tab === 'merchant_edits') return 'merchant_edits';
+    if (params.tab === 'rider_edits') return 'rider_edits';
     if (params.tab === 'withdrawals') return 'withdrawals';
     if (params.tab === 'slips') return 'slips';
     if (params.tab === 'users') return 'merchants';
@@ -90,6 +97,7 @@ export default function AdminVerifyScreen() {
   const [pendingUsers, setPendingUsers] = useState<PendingUser[]>([]);
   const [pendingWithdrawals, setPendingWithdrawals] = useState<WithdrawalRequest[]>([]);
   const [pendingMerchantEdits, setPendingMerchantEdits] = useState<MerchantProfileChangeRequest[]>([]);
+  const [pendingRiderEdits, setPendingRiderEdits] = useState<RiderProfileChangeRequest[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [processingId, setProcessingId] = useState<string | number | null>(null);
@@ -98,6 +106,11 @@ export default function AdminVerifyScreen() {
   const [rejectModalVisible, setRejectModalVisible] = useState(false);
   const [selectedEditForReject, setSelectedEditForReject] = useState<MerchantProfileChangeRequest | null>(null);
   const [rejectionReasonText, setRejectionReasonText] = useState('');
+
+  // Rider edit rejection modal state
+  const [riderRejectModalVisible, setRiderRejectModalVisible] = useState(false);
+  const [selectedRiderEditForReject, setSelectedRiderEditForReject] = useState<RiderProfileChangeRequest | null>(null);
+  const [riderRejectionReasonText, setRiderRejectionReasonText] = useState('');
 
   // Transfer reference text map for withdrawal approval
   const [transferRefs, setTransferRefs] = useState<Record<string, string>>({});
@@ -116,6 +129,7 @@ export default function AdminVerifyScreen() {
       if (params.tab === 'merchants') setActiveTab('merchants');
       else if (params.tab === 'riders') setActiveTab('riders');
       else if (params.tab === 'merchant_edits') setActiveTab('merchant_edits');
+      else if (params.tab === 'rider_edits') setActiveTab('rider_edits');
       else if (params.tab === 'withdrawals') setActiveTab('withdrawals');
       else if (params.tab === 'slips') setActiveTab('slips');
       else if (params.tab === 'users') setActiveTab('merchants');
@@ -244,6 +258,14 @@ export default function AdminVerifyScreen() {
         setPendingMerchantEdits(edits);
       } catch (editsErr) {
         console.warn('Error reading merchant edit requests:', editsErr);
+      }
+
+      // 5. Load pending rider profile edit requests (ข้อมูลสำคัญไรเดอร์รออนุมัติ)
+      try {
+        const riderEdits = await RiderProfileService.getPendingChangeRequests();
+        setPendingRiderEdits(riderEdits);
+      } catch (riderEditsErr) {
+        console.warn('Error reading rider edit requests:', riderEditsErr);
       }
     } catch (err: any) {
       console.warn('Admin verify load error:', err.message);
@@ -422,6 +444,51 @@ export default function AdminVerifyScreen() {
     }
   };
 
+  // Approve Rider Profile Edit Request
+  const handleApproveRiderEdit = async (req: RiderProfileChangeRequest) => {
+    try {
+      setProcessingId(req.id);
+      await RiderProfileService.approveChangeRequest(req.id, 1);
+      Alert.alert(
+        'อนุมัติสำเร็จ 🎉',
+        `อนุมัติการแก้ไขข้อมูลสำคัญของไรเดอร์ "${req.rider_name}" เรียบร้อยแล้ว ข้อมูลใหม่ (ใบขับขี่/ทะเบียนรถ/เบอร์โทร/บัญชีรับเงิน) มีผลใช้งานทันที`
+      );
+      await loadData();
+    } catch (err: any) {
+      Alert.alert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถอนุมัติได้');
+    } finally {
+      setProcessingId(null);
+    }
+  };
+
+  // Open Rider Reject Modal
+  const handleOpenRiderRejectModal = (req: RiderProfileChangeRequest) => {
+    setSelectedRiderEditForReject(req);
+    setRiderRejectionReasonText('');
+    setRiderRejectModalVisible(true);
+  };
+
+  // Confirm Reject Rider Profile Edit
+  const handleConfirmRejectRiderEdit = async () => {
+    if (!selectedRiderEditForReject) return;
+    try {
+      setProcessingId(selectedRiderEditForReject.id);
+      await RiderProfileService.rejectChangeRequest(
+        selectedRiderEditForReject.id,
+        riderRejectionReasonText || 'ข้อมูลไม่ตรงกับหลักฐานหรือเอกสารไม่ชัดเจน',
+        1
+      );
+      Alert.alert('สำเร็จ', 'ปฏิเสธคำขอแก้ไขข้อมูลสำคัญของไรเดอร์เรียบร้อยแล้ว');
+      setRiderRejectModalVisible(false);
+      setSelectedRiderEditForReject(null);
+      await loadData();
+    } catch (err: any) {
+      Alert.alert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถปฏิเสธคำขอได้');
+    } finally {
+      setProcessingId(null);
+    }
+  };
+
   return (
     <SafeAreaView style={styles.safeContainer}>
       {/* Header */}
@@ -494,6 +561,22 @@ export default function AdminVerifyScreen() {
               ]}
             >
               📝 ขอแก้ข้อมูลร้าน ({pendingMerchantEdits.length})
+            </Text>
+          </TouchableOpacity>
+
+          {/* Tab 4: ขอแก้ข้อมูลไรเดอร์ */}
+          <TouchableOpacity
+            style={[styles.tabBtn, activeTab === 'rider_edits' && styles.tabBtnActiveOrange]}
+            onPress={() => setActiveTab('rider_edits')}
+            activeOpacity={0.8}
+          >
+            <Text
+              style={[
+                styles.tabBtnText,
+                activeTab === 'rider_edits' && styles.tabBtnTextActiveOrange,
+              ]}
+            >
+              🛵 ขอแก้ข้อมูลไรเดอร์ ({pendingRiderEdits.length})
             </Text>
           </TouchableOpacity>
 
@@ -950,7 +1033,237 @@ export default function AdminVerifyScreen() {
             </>
           )}
 
-          {/* TAB 4: แจ้งถอนเงิน On-Demand Payout */}
+          {/* TAB 4: ขอแก้ข้อมูลไรเดอร์ */}
+          {activeTab === 'rider_edits' && (
+            <>
+              {pendingRiderEdits.length === 0 ? (
+                <View style={styles.emptyContainer}>
+                  <Text style={{ fontSize: 44, marginBottom: 12 }}>🛵</Text>
+                  <Text style={styles.emptyTitle}>ไม่มีคำขอแก้ไขข้อมูลไรเดอร์รออนุมัติ</Text>
+                  <Text style={styles.emptySubtitle}>
+                    เมื่อไรเดอร์กดขอแก้ไขข้อมูลสำคัญ (ใบขับขี่ / ทะเบียนรถ / เบอร์โทร / บัญชีรับเงิน) ข้อมูลจะขึ้นให้ตรวจสอบที่นี่ทันที
+                  </Text>
+                </View>
+              ) : (
+                pendingRiderEdits.map((req) => {
+                  const isProcessing = processingId === req.id;
+                  const hasNameDiff = req.requested_data.full_name !== req.current_data.full_name;
+                  const hasPhoneDiff = req.requested_data.phone !== req.current_data.phone;
+                  const hasLicenseDiff = req.requested_data.license_no !== req.current_data.license_no;
+                  const hasPlateDiff = req.requested_data.vehicle_plate !== req.current_data.vehicle_plate;
+                  const hasBankDiff =
+                    req.requested_data.bank_name !== req.current_data.bank_name ||
+                    req.requested_data.bank_account !== req.current_data.bank_account;
+
+                  return (
+                    <View key={req.id} style={[styles.cardMerchantEdit, { borderColor: '#FB923C' }]}>
+                      {/* Top Header */}
+                      <View style={styles.cardTopRow}>
+                        <View style={[styles.badgeMerchant, { backgroundColor: 'rgba(251, 146, 60, 0.15)', borderColor: '#FB923C' }]}>
+                          <Text style={[styles.badgeMerchantText, { color: '#FB923C' }]}>
+                            🛵 คำขอแก้ไขข้อมูลสำคัญของไรเดอร์
+                          </Text>
+                        </View>
+                        <Text style={styles.timeText}>
+                          ยื่นเมื่อ: {new Date(req.created_at).toLocaleDateString('th-TH')}
+                        </Text>
+                      </View>
+
+                      {/* Rider Details */}
+                      <Text style={styles.editShopName}>{req.rider_name}</Text>
+                      <Text style={styles.merchantOwnerText}>
+                        🛵 ไรเดอร์ ID: #{req.rider_id} · ทะเบียนเดิม: <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>{req.current_data.vehicle_plate}</Text> · 📞 โทร: <Text style={{ color: '#FB923C', fontWeight: 'bold' }}>{req.current_data.phone}</Text>
+                      </Text>
+
+                      {/* Before / After Comparison */}
+                      <View style={styles.diffComparisonBox}>
+                        <Text style={styles.diffComparisonHeader}>เปรียบเทียบข้อมูลที่ขอเปลี่ยนแปลง (Before ➔ After):</Text>
+
+                        {/* Full Name Diff */}
+                        <View style={[styles.diffItemBox, hasNameDiff && styles.diffItemBoxChanged]}>
+                          <Text style={styles.diffItemTitle}>👤 ชื่อ-นามสกุลจริงไรเดอร์:</Text>
+                          <View style={styles.diffValueRow}>
+                            <Text style={styles.diffOldVal}>เดิม: {req.current_data.full_name}</Text>
+                            <Text style={styles.diffArrow}>➔</Text>
+                            <Text style={[styles.diffNewVal, hasNameDiff && styles.diffNewValHighlight]}>
+                              ใหม่: {req.requested_data.full_name}
+                            </Text>
+                          </View>
+                        </View>
+
+                        {/* Phone Diff */}
+                        <View style={[styles.diffItemBox, hasPhoneDiff && styles.diffItemBoxChanged]}>
+                          <Text style={styles.diffItemTitle}>📞 เบอร์โทรศัพท์มือถือ:</Text>
+                          <View style={styles.diffValueRow}>
+                            <Text style={styles.diffOldVal}>เดิม: {req.current_data.phone}</Text>
+                            <Text style={styles.diffArrow}>➔</Text>
+                            <Text style={[styles.diffNewVal, hasPhoneDiff && styles.diffNewValHighlight]}>
+                              ใหม่: {req.requested_data.phone}
+                            </Text>
+                          </View>
+                        </View>
+
+                        {/* License No Diff */}
+                        <View style={[styles.diffItemBox, hasLicenseDiff && styles.diffItemBoxChanged]}>
+                          <Text style={styles.diffItemTitle}>🪪 เลขที่ใบอนุญาตขับขี่:</Text>
+                          <View style={styles.diffValueRow}>
+                            <Text style={styles.diffOldVal}>เดิม: {req.current_data.license_no || '-'}</Text>
+                            <Text style={styles.diffArrow}>➔</Text>
+                            <Text style={[styles.diffNewVal, hasLicenseDiff && styles.diffNewValHighlight]}>
+                              ใหม่: {req.requested_data.license_no}
+                            </Text>
+                          </View>
+                        </View>
+
+                        {/* Vehicle Plate Diff */}
+                        <View style={[styles.diffItemBox, hasPlateDiff && styles.diffItemBoxChanged]}>
+                          <Text style={styles.diffItemTitle}>🛵 ข้อมูลยานพาหนะและทะเบียนรถ:</Text>
+                          <View style={styles.diffValueRow}>
+                            <Text style={styles.diffOldVal}>
+                              เดิม: {req.current_data.vehicle_plate} ({req.current_data.vehicle_model || req.current_data.vehicle_type})
+                            </Text>
+                            <Text style={styles.diffArrow}>➔</Text>
+                            <Text style={[styles.diffNewVal, hasPlateDiff && styles.diffNewValHighlight]}>
+                              ใหม่: {req.requested_data.vehicle_plate} ({req.requested_data.vehicle_model || req.requested_data.vehicle_type})
+                            </Text>
+                          </View>
+                        </View>
+
+                        {/* Bank Diff */}
+                        <View style={[styles.diffItemBox, hasBankDiff && styles.diffItemBoxChanged]}>
+                          <Text style={styles.diffItemTitle}>🏦 ข้อมูลบัญชีธนาคารรับเงินค่ารอบ:</Text>
+                          <View style={styles.diffValueRow}>
+                            <Text style={styles.diffOldVal}>
+                              เดิม: {req.current_data.bank_name} ({req.current_data.bank_account})
+                              {req.current_data.bank_account_name ? ` · ${req.current_data.bank_account_name}` : ''}
+                            </Text>
+                            <Text style={styles.diffArrow}>➔</Text>
+                            <Text style={[styles.diffNewVal, hasBankDiff && styles.diffNewValHighlight]}>
+                              ใหม่: {req.requested_data.bank_name} ({req.requested_data.bank_account})
+                              {req.requested_data.bank_account_name ? ` · ${req.requested_data.bank_account_name}` : ''}
+                            </Text>
+                          </View>
+                        </View>
+
+                        {/* Reason */}
+                        {req.requested_data.reason && (
+                          <View style={styles.reasonBox}>
+                            <Text style={styles.reasonLabel}>📝 เหตุผลที่ไรเดอร์ระบุ:</Text>
+                            <Text style={styles.reasonText}>{req.requested_data.reason}</Text>
+                          </View>
+                        )}
+                      </View>
+
+                      {/* Photos Row (Driver License / Vehicle / Bookbank) */}
+                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 10 }}>
+                        {req.requested_data.driver_license_photo_url && (
+                          <View style={{ flex: 1, minWidth: 150 }}>
+                            <Text style={styles.docLabel}>🪪 รูปถ่ายใบขับขี่ใหม่:</Text>
+                            <TouchableOpacity
+                              style={styles.docThumbContainer}
+                              onPress={() =>
+                                handleOpenFullscreenPhoto(
+                                  req.requested_data.driver_license_photo_url!,
+                                  `รูปใบขับขี่: ${req.rider_name} (เลขที่: ${req.requested_data.license_no})`
+                                )
+                              }
+                              activeOpacity={0.8}
+                            >
+                              <Image
+                                source={{ uri: req.requested_data.driver_license_photo_url }}
+                                style={styles.docThumbImage}
+                                resizeMode="cover"
+                              />
+                              <View style={styles.zoomOverlayBadge}>
+                                <Text style={styles.zoomOverlayText}>🔍 ซูมดูใบขับขี่</Text>
+                              </View>
+                            </TouchableOpacity>
+                          </View>
+                        )}
+
+                        {req.requested_data.vehicle_photo_url && (
+                          <View style={{ flex: 1, minWidth: 150 }}>
+                            <Text style={styles.docLabel}>🛵 รูปถ่ายยานพาหนะ:</Text>
+                            <TouchableOpacity
+                              style={styles.docThumbContainer}
+                              onPress={() =>
+                                handleOpenFullscreenPhoto(
+                                  req.requested_data.vehicle_photo_url!,
+                                  `รูปยานพาหนะ: ${req.rider_name} (${req.requested_data.vehicle_plate})`
+                                )
+                              }
+                              activeOpacity={0.8}
+                            >
+                              <Image
+                                source={{ uri: req.requested_data.vehicle_photo_url }}
+                                style={styles.docThumbImage}
+                                resizeMode="cover"
+                              />
+                              <View style={styles.zoomOverlayBadge}>
+                                <Text style={styles.zoomOverlayText}>🔍 ซูมดูรูปตัวรถ</Text>
+                              </View>
+                            </TouchableOpacity>
+                          </View>
+                        )}
+
+                        {req.requested_data.supporting_photo_url && (
+                          <View style={{ flex: 1, minWidth: 150 }}>
+                            <Text style={styles.docLabel}>📖 รูปหน้าสมุดบัญชี:</Text>
+                            <TouchableOpacity
+                              style={styles.docThumbContainer}
+                              onPress={() =>
+                                handleOpenFullscreenPhoto(
+                                  req.requested_data.supporting_photo_url!,
+                                  `รูปสมุดบัญชี: ${req.rider_name}`
+                                )
+                              }
+                              activeOpacity={0.8}
+                            >
+                              <Image
+                                source={{ uri: req.requested_data.supporting_photo_url }}
+                                style={styles.docThumbImage}
+                                resizeMode="cover"
+                              />
+                              <View style={styles.zoomOverlayBadge}>
+                                <Text style={styles.zoomOverlayText}>🔍 ซูมดูสมุดบัญชี</Text>
+                              </View>
+                            </TouchableOpacity>
+                          </View>
+                        )}
+                      </View>
+
+                      {/* Action Buttons */}
+                      <View style={styles.editActionRow}>
+                        <TouchableOpacity
+                          style={[styles.approveEditBtn, { backgroundColor: '#FB923C' }, isProcessing && { opacity: 0.6 }]}
+                          onPress={() => handleApproveRiderEdit(req)}
+                          disabled={isProcessing}
+                          activeOpacity={0.8}
+                        >
+                          {isProcessing ? (
+                            <ActivityIndicator size="small" color="#000000" />
+                          ) : (
+                            <Text style={styles.approveEditBtnText}>✓ อนุมัติการแก้ไข</Text>
+                          )}
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                          style={[styles.rejectEditBtn, isProcessing && { opacity: 0.6 }]}
+                          onPress={() => handleOpenRiderRejectModal(req)}
+                          disabled={isProcessing}
+                          activeOpacity={0.8}
+                        >
+                          <Text style={styles.rejectEditBtnText}>✕ ปฏิเสธคำขอ</Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  );
+                })
+              )}
+            </>
+          )}
+
+          {/* TAB 5: แจ้งถอนเงิน On-Demand Payout */}
           {activeTab === 'withdrawals' && (
             <>
               {pendingWithdrawals.length === 0 ? (
@@ -1720,6 +2033,48 @@ export default function AdminVerifyScreen() {
               <TouchableOpacity
                 style={styles.confirmRejectBtn}
                 onPress={handleConfirmRejectMerchantEdit}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.confirmRejectText}>ยืนยันปฏิเสธ</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* ========================================================================= */}
+      {/* REJECTION MODAL FOR RIDER EDIT (ระบุเหตุผลในการปฏิเสธ)                     */}
+      {/* ========================================================================= */}
+      <Modal visible={riderRejectModalVisible} transparent={true} animationType="fade">
+        <View style={styles.rejectModalOverlay}>
+          <View style={styles.rejectModalContent}>
+            <Text style={styles.rejectModalTitle}>ปฏิเสธคำขอแก้ไขข้อมูลไรเดอร์</Text>
+            <Text style={styles.rejectModalShop}>
+              ไรเดอร์: {selectedRiderEditForReject?.rider_name} (ID: #{selectedRiderEditForReject?.rider_id})
+            </Text>
+            <Text style={styles.rejectModalSub}>
+              กรุณาระบุเหตุผลในการไม่อนุมัติ เพื่อให้ไรเดอร์ทราบและดำเนินการส่งหลักฐานแก้ไขใหม่:
+            </Text>
+            <TextInput
+              style={styles.rejectInput}
+              placeholder="เช่น ภาพถ่ายใบขับขี่ไม่ชัดเจน/หมดอายุ, เลขบัญชีไม่ตรงกับชื่อไรเดอร์"
+              placeholderTextColor="#71717A"
+              multiline
+              numberOfLines={3}
+              value={riderRejectionReasonText}
+              onChangeText={setRiderRejectionReasonText}
+            />
+            <View style={styles.rejectModalBtns}>
+              <TouchableOpacity
+                style={styles.cancelRejectBtn}
+                onPress={() => setRiderRejectModalVisible(false)}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.cancelRejectText}>ยกเลิก</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.confirmRejectBtn}
+                onPress={handleConfirmRejectRiderEdit}
                 activeOpacity={0.8}
               >
                 <Text style={styles.confirmRejectText}>ยืนยันปฏิเสธ</Text>

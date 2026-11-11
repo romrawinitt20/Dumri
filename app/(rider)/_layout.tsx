@@ -87,6 +87,15 @@ export default function RiderTabsLayout() {
           ),
         }}
       />
+      <Tabs.Screen
+        name="profile"
+        options={{
+          title: 'โปรไฟล์',
+          tabBarIcon: ({ color, focused }) => (
+            <TabIcon name="user" size={24} color={color} focused={focused} />
+          ),
+        }}
+      />
     </Tabs>
   );
 }

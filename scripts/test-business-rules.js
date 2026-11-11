@@ -530,6 +530,177 @@ test('Merchant Profile: Admin rejection retains the original approved sensitive 
   assert.strictEqual(engine.activeProfile.bank_account, '405-2-99881-4');
 });
 
+// 12. Rider Profile Direct vs Sensitive Admin-Approved Updates Engine
+class MockRiderProfileEngine {
+  constructor() {
+    this.activeProfile = {
+      rider_id: 3,
+      full_name: 'นายกิตติพงษ์ ว่องไว',
+      phone: '0855555555',
+      national_id: '1449900123456',
+      license_no: '64000123',
+      vehicle_type: 'มอเตอร์ไซค์',
+      vehicle_plate: '1กข-9999 มหาสารคาม',
+      vehicle_model: 'Honda Wave 125i (สีน้ำเงิน-ดำ)',
+      zone: 'โซนหลัก (อำเภอเมืองมหาสารคาม)',
+      bank_name: 'ไทยพาณิชย์ (SCB)',
+      bank_account: '405-2-99881-4',
+      bank_account_name: 'นายกิตติพงษ์ ว่องไว',
+      avatar_url: 'https://images.unsplash.com/rider-avatar-1',
+      vehicle_photo_url: 'https://images.unsplash.com/vehicle-photo-1',
+      driver_license_photo_url: 'https://images.unsplash.com/license-photo-1',
+      is_online: true,
+      // Strictly NO cover or banner for riders
+      has_cover_image: false,
+      has_banner_image: false,
+    };
+    this.changeRequests = [];
+  }
+
+  updateDirect(input) {
+    if (input.avatar_url !== undefined) this.activeProfile.avatar_url = input.avatar_url;
+    if (input.vehicle_model !== undefined) this.activeProfile.vehicle_model = input.vehicle_model;
+    if (input.zone !== undefined) this.activeProfile.zone = input.zone;
+    if (input.is_online !== undefined) this.activeProfile.is_online = input.is_online;
+    return { ...this.activeProfile };
+  }
+
+  requestSensitiveUpdate(input) {
+    const req = {
+      id: `req-rider-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      rider_id: this.activeProfile.rider_id,
+      rider_name: this.activeProfile.full_name,
+      status: 'pending',
+      current_data: {
+        full_name: this.activeProfile.full_name,
+        phone: this.activeProfile.phone,
+        license_no: this.activeProfile.license_no,
+        vehicle_plate: this.activeProfile.vehicle_plate,
+        vehicle_model: this.activeProfile.vehicle_model,
+        bank_name: this.activeProfile.bank_name,
+        bank_account: this.activeProfile.bank_account,
+        bank_account_name: this.activeProfile.bank_account_name,
+        driver_license_photo_url: this.activeProfile.driver_license_photo_url,
+        vehicle_photo_url: this.activeProfile.vehicle_photo_url,
+      },
+      requested_data: { ...input },
+      created_at: new Date().toISOString(),
+    };
+    this.changeRequests.push(req);
+    return req;
+  }
+
+  adminApprove(requestId) {
+    const req = this.changeRequests.find((r) => r.id === requestId);
+    if (!req) throw new Error('Request not found');
+    req.status = 'approved';
+    req.reviewed_at = new Date().toISOString();
+
+    // Commit to active profile
+    if (req.requested_data.full_name) this.activeProfile.full_name = req.requested_data.full_name;
+    if (req.requested_data.phone) this.activeProfile.phone = req.requested_data.phone;
+    if (req.requested_data.license_no) this.activeProfile.license_no = req.requested_data.license_no;
+    if (req.requested_data.vehicle_plate) this.activeProfile.vehicle_plate = req.requested_data.vehicle_plate;
+    if (req.requested_data.vehicle_model) this.activeProfile.vehicle_model = req.requested_data.vehicle_model;
+    if (req.requested_data.bank_name) this.activeProfile.bank_name = req.requested_data.bank_name;
+    if (req.requested_data.bank_account) this.activeProfile.bank_account = req.requested_data.bank_account;
+    if (req.requested_data.bank_account_name) this.activeProfile.bank_account_name = req.requested_data.bank_account_name;
+    if (req.requested_data.driver_license_photo_url) this.activeProfile.driver_license_photo_url = req.requested_data.driver_license_photo_url;
+    if (req.requested_data.vehicle_photo_url) this.activeProfile.vehicle_photo_url = req.requested_data.vehicle_photo_url;
+
+    return req;
+  }
+
+  adminReject(requestId, reason) {
+    const req = this.changeRequests.find((r) => r.id === requestId);
+    if (!req) throw new Error('Request not found');
+    req.status = 'rejected';
+    req.rejection_reason = reason;
+    req.reviewed_at = new Date().toISOString();
+    return req;
+  }
+}
+
+test('Rider Profile: Strictly differs from Merchant by having NO cover image and NO banner image', () => {
+  const engine = new MockRiderProfileEngine();
+  assert.strictEqual(engine.activeProfile.has_cover_image, false);
+  assert.strictEqual(engine.activeProfile.has_banner_image, false);
+  assert.strictEqual(engine.activeProfile.cover_url, undefined);
+  assert.strictEqual(engine.activeProfile.banner_url, undefined);
+});
+
+test('Rider Profile: Direct operational updates (Avatar, Zone, Online toggle, Vehicle Model) take effect immediately', () => {
+  const engine = new MockRiderProfileEngine();
+  const updated = engine.updateDirect({
+    avatar_url: 'https://images.unsplash.com/new-rider-avatar-2',
+    zone: 'โซนท่าคันโท',
+    is_online: false,
+    vehicle_model: 'Yamaha Grand Filano 125 (สีขาว)',
+  });
+
+  assert.strictEqual(updated.avatar_url, 'https://images.unsplash.com/new-rider-avatar-2');
+  assert.strictEqual(updated.zone, 'โซนท่าคันโท');
+  assert.strictEqual(updated.is_online, false);
+  assert.strictEqual(updated.vehicle_model, 'Yamaha Grand Filano 125 (สีขาว)');
+});
+
+test('Rider Profile: Sensitive changes (Driver License, Vehicle Plate, Phone, Bank) trigger pending admin review without altering active profile immediately', () => {
+  const engine = new MockRiderProfileEngine();
+  const req = engine.requestSensitiveUpdate({
+    license_no: '65998877',
+    vehicle_plate: '2กง-8888 มหาสารคาม',
+    phone: '0899991122',
+    bank_name: 'กสิกรไทย (KBANK)',
+    bank_account: '789-2-33445-6',
+    reason: 'ต่อใบขับขี่ใหม่และเปลี่ยนรถคันใหม่',
+  });
+
+  assert.strictEqual(req.status, 'pending');
+  assert.strictEqual(req.requested_data.license_no, '65998877');
+  assert.strictEqual(req.requested_data.vehicle_plate, '2กง-8888 มหาสารคาม');
+  assert.strictEqual(req.requested_data.bank_account, '789-2-33445-6');
+
+  // Active verified profile still holds safe original values
+  assert.strictEqual(engine.activeProfile.license_no, '64000123');
+  assert.strictEqual(engine.activeProfile.vehicle_plate, '1กข-9999 มหาสารคาม');
+  assert.strictEqual(engine.activeProfile.phone, '0855555555');
+  assert.strictEqual(engine.activeProfile.bank_account, '405-2-99881-4');
+});
+
+test('Rider Profile: Admin approval updates verified profile with new license, plate, phone, and bank details', () => {
+  const engine = new MockRiderProfileEngine();
+  const req = engine.requestSensitiveUpdate({
+    license_no: '65998877',
+    vehicle_plate: '2กง-8888 มหาสารคาม',
+    phone: '0899991122',
+    bank_name: 'กสิกรไทย (KBANK)',
+    bank_account: '789-2-33445-6',
+  });
+
+  engine.adminApprove(req.id);
+
+  assert.strictEqual(req.status, 'approved');
+  assert.strictEqual(engine.activeProfile.license_no, '65998877');
+  assert.strictEqual(engine.activeProfile.vehicle_plate, '2กง-8888 มหาสารคาม');
+  assert.strictEqual(engine.activeProfile.phone, '0899991122');
+  assert.strictEqual(engine.activeProfile.bank_account, '789-2-33445-6');
+});
+
+test('Rider Profile: Admin rejection retains active safe values and saves rejection explanation', () => {
+  const engine = new MockRiderProfileEngine();
+  const req = engine.requestSensitiveUpdate({
+    license_no: '00000000',
+    vehicle_plate: 'ไม่ตรงกับภาพ',
+  });
+
+  engine.adminReject(req.id, 'ภาพถ่ายใบขับขี่ไม่ชัดเจนและไม่ตรงกับเลขที่ระบุ');
+
+  assert.strictEqual(req.status, 'rejected');
+  assert.strictEqual(req.rejection_reason, 'ภาพถ่ายใบขับขี่ไม่ชัดเจนและไม่ตรงกับเลขที่ระบุ');
+  assert.strictEqual(engine.activeProfile.license_no, '64000123');
+  assert.strictEqual(engine.activeProfile.vehicle_plate, '1กข-9999 มหาสารคาม');
+});
+
 console.log('\n----------------------------------------------------');
 console.log(`🎯 RESULTS: ${passedTests} / ${totalTests} TESTS PASSED (100%)`);
 console.log('----------------------------------------------------\n');
