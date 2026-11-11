@@ -83,6 +83,12 @@ export default function RiderProfileScreen() {
   const [licenseNo, setLicenseNo] = useState('');
   const [vehiclePlate, setVehiclePlate] = useState('');
   const [vehicleType, setVehicleType] = useState('มอเตอร์ไซค์');
+
+  const isCar =
+    (originalProfile?.vehicle_type || '').toLowerCase().includes('car') ||
+    (originalProfile?.vehicle_type || '').includes('รถยนต์') ||
+    vehicleType === 'car';
+
   const [bankName, setBankName] = useState('ไทยพาณิชย์ (SCB)');
   const [bankAccount, setBankAccount] = useState('');
   const [bankAccountName, setBankAccountName] = useState('');
@@ -516,7 +522,7 @@ export default function RiderProfileScreen() {
                 activeOpacity={0.8}
               >
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-                  <TabIcon name="scooter" color="#FFFFFF" size={14} />
+                  <TabIcon name={isCar ? 'car' : 'scooter'} color="#FFFFFF" size={14} />
                   <Text style={styles.inspectVehicleLink}>ดูรายละเอียดรถ ↗</Text>
                 </View>
               </TouchableOpacity>
@@ -750,7 +756,7 @@ export default function RiderProfileScreen() {
               {/* 3.5 Vehicle Plate */}
               <View style={styles.readOnlyRow}>
                 <View style={styles.readOnlyIconBox}>
-                  <TabIcon name="scooter" color="#FFFFFF" size={16} />
+                  <TabIcon name={isCar ? 'car' : 'scooter'} color="#FFFFFF" size={16} />
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.readOnlyLabel}>ประเภทยานพาหนะ & หมายเลขทะเบียนรถ</Text>
@@ -988,7 +994,7 @@ export default function RiderProfileScreen() {
                   onPress={handlePickVehiclePhoto}
                   activeOpacity={0.8}
                 >
-                  <TabIcon name="scooter" color="#FFFFFF" size={32} style={{ marginBottom: 6 }} />
+                  <TabIcon name={isCar ? 'car' : 'scooter'} color="#FFFFFF" size={32} style={{ marginBottom: 6 }} />
                   <Text style={styles.uploadDocTitle}>แตะเพื่อเลือกรูปถ่ายยานพาหนะพร้อมป้ายทะเบียน</Text>
                   <Text style={styles.uploadDocSub}>
                     ถ่ายให้เห็นตัวรถและป้ายทะเบียนชัดเจน
@@ -1366,7 +1372,7 @@ export default function RiderProfileScreen() {
               {activeDetailModal === 'vehicle' && (
                 <View>
                   <View style={styles.detailScoreBox}>
-                    <TabIcon name="scooter" color="#FFFFFF" size={40} style={{ marginBottom: 8 }} />
+                    <TabIcon name={isCar ? 'car' : 'scooter'} color="#FFFFFF" size={40} style={{ marginBottom: 8 }} />
                     <Text style={[styles.detailBigScore, { fontSize: 20 }]}>{vehicleModel || 'Honda Wave 125i (สีน้ำเงิน-ดำ)'}</Text>
                     <Text style={styles.detailScoreDesc}>ยานพาหนะที่ลงทะเบียนวิ่งงาน</Text>
                   </View>

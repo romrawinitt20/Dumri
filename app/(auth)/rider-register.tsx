@@ -797,7 +797,7 @@ export default function RiderRegisterScreen() {
                     activeOpacity={0.8}
                   >
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 }}>
-                      <TabIcon name={v.id === 'motorcycle' ? 'scooter' : 'orders'} color="#FFFFFF" size={16} />
+                      <TabIcon name={v.id === 'motorcycle' ? 'scooter' : 'car'} color="#FFFFFF" size={16} />
                       <Text style={[styles.vehicleTypeName, active && styles.vehicleTypeNameActive]}>
                         {v.name}
                       </Text>
@@ -868,7 +868,7 @@ export default function RiderRegisterScreen() {
                 onPress={handlePickVehicleImage}
                 activeOpacity={0.8}
               >
-                <TabIcon name="scooter" color="#FFFFFF" size={32} style={{ marginBottom: 8 }} />
+                <TabIcon name={vehicleType === 'car' ? 'car' : 'scooter'} color="#FFFFFF" size={32} style={{ marginBottom: 8 }} />
                 <Text style={styles.uploadTitle}>แตะเพื่อเลือกรูปถ่ายยานพาหนะที่เห็นป้ายทะเบียนชัดเจน</Text>
                 <Text style={styles.uploadSub}>รองรับไฟล์ภาพ JPG, PNG</Text>
               </TouchableOpacity>

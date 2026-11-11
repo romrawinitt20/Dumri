@@ -4,6 +4,7 @@ import { Platform, View, Image, ImageSourcePropType, StyleProp, ImageStyle, View
 export type TabIconName =
   | 'home'
   | 'scooter'
+  | 'car'
   | 'navigation'
   | 'wallet'
   | 'cart'
@@ -55,6 +56,15 @@ const SVG_PATHS: Record<TabIconName, React.ReactNode> = {
       <path d="M5 16h4l3-5h4l2 5" />
       <path d="M16 11l1-6h2" />
       <rect x="3" y="7" width="5" height="5" rx="1" />
+    </>
+  ),
+  // Delivery Car (for large orders / rainy weather)
+  car: (
+    <>
+      <path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2" />
+      <circle cx="7" cy="17" r="2" />
+      <path d="M9 17h6" />
+      <circle cx="17" cy="17" r="2" />
     </>
   ),
   // Location Map Pin (universal symbol for delivery destination / active route)
