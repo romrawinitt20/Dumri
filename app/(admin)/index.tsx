@@ -1679,7 +1679,7 @@ export default function AdminDashboardScreen() {
                           <View style={{ flex: 1 }}>
                             <Text style={styles.itemTitle}>{s.name}</Text>
                             <Text style={styles.itemMeta}>
-                              หมวดหมู่: {s.category} • ⭐ {s.rating}
+                              หมวดหมู่: {s.category} • <Text style={{ color: '#FACC15' }}>★</Text> {s.rating}
                             </Text>
                           </View>
                         </View>

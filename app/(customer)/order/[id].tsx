@@ -400,11 +400,11 @@ export default function OrderTrackingScreen() {
           <View style={styles.reviewBannerCard}>
             <View style={{ flex: 1, marginRight: 10 }}>
               <Text style={styles.reviewBannerTitle}>
-                {hasReview ? '✓ ส่งคะแนนรีวิวเรียบร้อยแล้ว' : '⭐ ให้คะแนนอาหารและไรเดอร์'}
+                {hasReview ? '✓ ส่งคะแนนรีวิวเรียบร้อยแล้ว' : '★ ให้คะแนนอาหารและไรเดอร์'}
               </Text>
               <Text style={styles.reviewBannerSub}>
                 {hasReview
-                  ? 'ขอบคุณสำหรับคะแนนและข้อเสนอแนะในการพัฒนาบริการ 🙏✨'
+                  ? 'ขอบคุณสำหรับคะแนนและข้อเสนอแนะในการพัฒนาบริการ'
                   : 'ช่วยติชมรสชาติอาหารและการจัดส่งเพื่อเป็นกำลังใจให้ร้านค้าและไรเดอร์'}
               </Text>
             </View>
@@ -413,11 +413,11 @@ export default function OrderTrackingScreen() {
                 style={styles.reviewBannerBtn}
                 onPress={() => setShowReviewModal(true)}
               >
-                <Text style={styles.reviewBannerBtnText}>รีวิวเลย ⭐</Text>
+                <Text style={styles.reviewBannerBtnText}>รีวิวเลย ★</Text>
               </TouchableOpacity>
             ) : (
               <View style={styles.reviewedBadge}>
-                <Text style={styles.reviewedBadgeText}>⭐⭐⭐⭐⭐ 5/5</Text>
+                <Text style={[styles.reviewedBadgeText, { color: '#FACC15' }]}>★★★★★ 5/5</Text>
               </View>
             )}
           </View>
@@ -428,7 +428,7 @@ export default function OrderTrackingScreen() {
               style={styles.simulateReviewBtn}
               onPress={() => setShowReviewModal(true)}
             >
-              <Text style={styles.simulateReviewBtnText}>⭐ เขียนรีวิวคำสั่งซื้อนี้</Text>
+              <Text style={styles.simulateReviewBtnText}>★ เขียนรีวิวคำสั่งซื้อนี้</Text>
             </TouchableOpacity>
             <TouchableOpacity
               style={styles.simulateDeliveredBtn}
@@ -668,7 +668,7 @@ export default function OrderTrackingScreen() {
         <View style={styles.modalOverlay}>
           <View style={styles.modalBox}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-              <Text style={styles.modalTitle}>⭐ ให้คะแนนและรีวิว</Text>
+              <Text style={styles.modalTitle}><Text style={{ color: '#FACC15' }}>★</Text> ให้คะแนนและรีวิว</Text>
               <TouchableOpacity onPress={() => setShowReviewModal(false)}>
                 <Text style={{ color: '#A1A1AA', fontSize: 18, fontWeight: '700' }}>✕</Text>
               </TouchableOpacity>

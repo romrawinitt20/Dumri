@@ -228,7 +228,7 @@ const SHOP_CATALOG: Record<
 
           <View style={styles.metaRow}>
             <Text style={styles.ratingText}>
-              ⭐ {shop.rating} ({shop.reviewCount} รีวิว)
+              ★ {shop.rating} ({shop.reviewCount} รีวิว)
             </Text>
             <Text style={styles.dot}>•</Text>
             <Text style={styles.metaText}>⏱ {prepTime}</Text>

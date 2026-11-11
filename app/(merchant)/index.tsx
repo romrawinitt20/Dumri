@@ -273,7 +273,7 @@ export default function MerchantHomeScreen() {
         >
           <View style={styles.ratingBannerLeft}>
             <View style={{ flexDirection: 'row', alignItems: 'center', marginRight: 10 }}>
-              <TabIcon name="star" size={18} color="#FFFFFF" style={{ marginRight: 6 }} />
+              <TabIcon name="star" size={18} color="#FACC15" style={{ marginRight: 6 }} />
               <Text style={styles.ratingScore}>4.9</Text>
             </View>
             <View>
@@ -351,7 +351,7 @@ export default function MerchantHomeScreen() {
         >
           <View style={styles.navActionLeft}>
             <View style={styles.navActionIconBox}>
-              <TabIcon name="star" size={22} color="#FFFFFF" />
+              <TabIcon name="star" size={22} color="#FACC15" />
             </View>
             <View>
               <Text style={styles.navActionTitle}>รีวิว & คะแนนร้านค้า (Rating)</Text>
@@ -367,8 +367,8 @@ export default function MerchantHomeScreen() {
           activeOpacity={0.8}
         >
           <View style={styles.navActionLeft}>
-            <View style={[styles.navActionIconBox, { backgroundColor: '#FB923C' }]}>
-              <TabIcon name="user" size={22} color="#000000" />
+            <View style={styles.navActionIconBox}>
+              <TabIcon name="user" size={22} color="#FFFFFF" />
             </View>
             <View style={{ flex: 1, marginRight: 8 }}>
               <Text style={styles.navActionTitle}>โปรไฟล์ร้านค้า & รูปภาพแบนเนอร์</Text>

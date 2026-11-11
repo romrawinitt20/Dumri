@@ -917,7 +917,7 @@ export const FleetService = {
             '<span class="popup-title">🏪 ' + s.name + '</span>' +
             '<span class="popup-badge badge-blue">เปิดร้านค้า</span>' +
           '</div>' +
-          '<div class="popup-row">🍽️ <b>หมวดหมู่:</b> ' + s.category + ' | ⭐ ' + s.rating + '</div>' +
+          '<div class="popup-row">🍽️ <b>หมวดหมู่:</b> ' + s.category + ' | <span style="color: #FACC15;">★</span> ' + s.rating + '</div>' +
           '<div class="popup-row">📍 <b>ที่อยู่:</b> ' + s.address + '</div>' +
           '<div class="popup-row">🌐 <b>พิกัด Google:</b> ' + s.lat.toFixed(4) + ', ' + s.lng.toFixed(4) + '</div>' +
           '<div class="popup-sub">📦 ออเดอร์กำลังทำ: ' + s.active_orders + ' รายการ • โทร: ' + s.phone + '</div>' +

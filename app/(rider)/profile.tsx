@@ -546,7 +546,7 @@ export default function RiderProfileScreen() {
                 <Text style={styles.statChevron}>↗</Text>
               </View>
               <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4 }}>
-                <TabIcon name="star" color="#FFFFFF" size={15} />
+                <TabIcon name="star" color="#FACC15" size={15} />
                 <Text style={styles.statBoxValue}>5.0</Text>
               </View>
               <Text style={styles.statBoxSub}>86 รีวิว · แตะดู</Text>
@@ -1192,11 +1192,11 @@ export default function RiderProfileScreen() {
                   <View style={styles.detailScoreBox}>
                     <Text style={styles.detailBigScore}>5.0</Text>
                     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, marginVertical: 4 }}>
-                      <TabIcon name="star" color="#FFFFFF" size={16} />
-                      <TabIcon name="star" color="#FFFFFF" size={16} />
-                      <TabIcon name="star" color="#FFFFFF" size={16} />
-                      <TabIcon name="star" color="#FFFFFF" size={16} />
-                      <TabIcon name="star" color="#FFFFFF" size={16} />
+                      <TabIcon name="star" color="#FACC15" size={16} />
+                      <TabIcon name="star" color="#FACC15" size={16} />
+                      <TabIcon name="star" color="#FACC15" size={16} />
+                      <TabIcon name="star" color="#FACC15" size={16} />
+                      <TabIcon name="star" color="#FACC15" size={16} />
                     </View>
                     <Text style={styles.detailScoreDesc}>คะแนนเฉลี่ยระดับดีเยี่ยม จากลูกค้า 86 รีวิว</Text>
                   </View>
