@@ -13,6 +13,7 @@ import {
   Image,
   Modal,
 } from 'react-native';
+import { useLocalSearchParams } from 'expo-router';
 import { supabase } from '../../src/lib/supabase';
 import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
 import { MerchantRegistrationService } from '../../src/services/merchantRegistrationService';
@@ -41,7 +42,10 @@ type PendingUser = {
 };
 
 export default function AdminVerifyScreen() {
-  const [activeTab, setActiveTab] = useState<'slips' | 'users'>('slips');
+  const params = useLocalSearchParams<{ tab?: string }>();
+  const [activeTab, setActiveTab] = useState<'slips' | 'users'>(
+    params.tab === 'users' ? 'users' : 'slips'
+  );
   const [pendingPayments, setPendingPayments] = useState<PendingPayment[]>([]);
   const [pendingUsers, setPendingUsers] = useState<PendingUser[]>([]);
   const [loading, setLoading] = useState(true);
@@ -53,50 +57,58 @@ export default function AdminVerifyScreen() {
   const [previewModalVisible, setPreviewModalVisible] = useState(false);
 
   useEffect(() => {
+    if (params.tab === 'users') {
+      setActiveTab('users');
+    } else if (params.tab === 'slips') {
+      setActiveTab('slips');
+    }
+  }, [params.tab]);
+
+  useEffect(() => {
     loadData();
   }, [activeTab]);
 
   const loadData = async () => {
     try {
       setLoading(true);
-      if (activeTab === 'slips') {
-        const { data, error } = await supabase.rpc('fn_admin_pending_payments', {
-          p_limit: 50,
-        });
-        if (error) {
-          console.warn('Pending payments error:', error.message);
-        } else {
-          setPendingPayments(data || []);
-        }
+
+      // 1. Load pending payment slips
+      const { data: slipsData, error: slipsErr } = await supabase.rpc('fn_admin_pending_payments', {
+        p_limit: 50,
+      });
+      if (slipsErr) {
+        console.warn('Pending payments error:', slipsErr.message);
       } else {
-        const { data, error } = await supabase.rpc('fn_admin_pending');
-        let userList: PendingUser[] = data || [];
-
-        // Also merge newly registered merchants from local queue
-        try {
-          const localMerchants = await MerchantRegistrationService.getPendingMerchants();
-          const existingIds = new Set(userList.map((u) => u.user_id));
-          localMerchants.forEach((m: any) => {
-            if (!existingIds.has(m.user_id)) {
-              userList.push({
-                user_id: m.user_id,
-                full_name: m.full_name,
-                phone: m.phone,
-                role: 'merchant',
-                created_at: m.created_at,
-                title: m.title,
-                info: m.info,
-                bank: m.bank,
-                storefront_image_url: m.storefront_image_url || m.merchant_profile?.storefront_image_url || null,
-              });
-            }
-          });
-        } catch (localErr) {
-          console.warn('Error reading local pending merchants:', localErr);
-        }
-
-        setPendingUsers(userList);
+        setPendingPayments(slipsData || []);
       }
+
+      // 2. Load pending users & newly registered merchants
+      const { data: usersData, error: usersErr } = await supabase.rpc('fn_admin_pending');
+      let userList: PendingUser[] = usersData || [];
+
+      try {
+        const localMerchants = await MerchantRegistrationService.getPendingMerchants();
+        const existingIds = new Set(userList.map((u) => u.user_id));
+        localMerchants.forEach((m: any) => {
+          if (!existingIds.has(m.user_id)) {
+            userList.push({
+              user_id: m.user_id,
+              full_name: m.full_name,
+              phone: m.phone,
+              role: 'merchant',
+              created_at: m.created_at,
+              title: m.title,
+              info: m.info,
+              bank: m.bank,
+              storefront_image_url: m.storefront_image_url || m.merchant_profile?.storefront_image_url || null,
+            });
+          }
+        });
+      } catch (localErr) {
+        console.warn('Error reading local pending merchants:', localErr);
+      }
+
+      setPendingUsers(userList);
     } catch (err: any) {
       console.warn('Admin verify load error:', err.message);
     } finally {

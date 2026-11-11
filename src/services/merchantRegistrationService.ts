@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../lib/supabase';
 import type { UserProfile, MerchantProfile } from '../types/database.types';
+import { AdminNotificationService } from './adminNotificationService';
 
 export interface MerchantRegisterInput {
   fullName: string;
@@ -169,6 +170,18 @@ export class MerchantRegistrationService {
       await AsyncStorage.setItem('dumri_active_profile', JSON.stringify(userProfile));
       await AsyncStorage.setItem('dumri_merchant_contract', JSON.stringify(contractAgreement));
       await AsyncStorage.setItem(`dumri_merchant_profile_${userId}`, JSON.stringify(merchantProfile));
+
+      // 3. Dispatch real-time alert and notification to Admin screen
+      await AdminNotificationService.notifyNewMerchant({
+        userId,
+        fullName: input.fullName.trim(),
+        phone: cleanPhone,
+        shopName: input.shopName.trim(),
+        category: input.category,
+        bankName: input.bankName.trim(),
+        bankAccount: input.bankAccount.trim(),
+        storefrontPhotoUri: input.storefrontPhotoUri,
+      });
     } catch (err: any) {
       console.warn('AsyncStorage pending save error:', err);
     }
@@ -219,6 +232,21 @@ export class MerchantRegistrationService {
         const prof = JSON.parse(profRaw);
         prof.is_verified = true;
         await AsyncStorage.setItem(`dumri_merchant_profile_${userId}`, JSON.stringify(prof));
+      }
+
+      // Notify merchant that account is approved
+      try {
+        await supabase.from('notifications').insert({
+          user_id: userId,
+          type: 'approval',
+          title: '🎉 บัญชีร้านค้าของคุณได้รับการอนุมัติแล้ว!',
+          body: 'ยินดีต้อนรับสู่ Dumri Delivery ร้านอาหารของคุณเปิดให้บริการและพร้อมรับออเดอร์แล้วครับ',
+          data: { status: 'active', is_verified: true },
+          is_read: false,
+          created_at: new Date().toISOString(),
+        });
+      } catch (notifErr: any) {
+        console.warn('Merchant approval notification error:', notifErr?.message);
       }
     } catch (err) {
       console.warn('Error approving merchant locally:', err);

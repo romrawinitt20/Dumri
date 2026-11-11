@@ -1,12 +1,26 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Tabs, useRouter } from 'expo-router';
 import { Platform, View, ActivityIndicator } from 'react-native';
 import { useAuth } from '../../src/context/AuthContext';
 import { TabIcon } from '../../src/components/TabIcon';
+import { MerchantRegistrationService } from '../../src/services/merchantRegistrationService';
 
 export default function AdminTabsLayout() {
   const { session, profile, loading } = useAuth();
   const router = useRouter();
+  const [pendingCount, setPendingCount] = useState<number>(0);
+
+  useEffect(() => {
+    const checkPending = async () => {
+      try {
+        const merchants = await MerchantRegistrationService.getPendingMerchants();
+        setPendingCount(merchants.length);
+      } catch {}
+    };
+    checkPending();
+    const interval = setInterval(checkPending, 4000);
+    return () => clearInterval(interval);
+  }, []);
 
   useEffect(() => {
     if (loading) return;
@@ -73,6 +87,13 @@ export default function AdminTabsLayout() {
         name="verify"
         options={{
           title: 'ตรวจอนุมัติ & สลิป',
+          tabBarBadge: pendingCount > 0 ? pendingCount : undefined,
+          tabBarBadgeStyle: {
+            backgroundColor: '#EF4444',
+            color: '#FFFFFF',
+            fontSize: 10,
+            fontWeight: '900',
+          },
           tabBarIcon: ({ color, focused }) => (
             <TabIcon name="search" size={24} color={color} focused={focused} />
           ),

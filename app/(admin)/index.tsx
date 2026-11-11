@@ -38,12 +38,14 @@ import {
   WithdrawalStatus,
   WithdrawalRequesterType,
 } from '../../src/services/withdrawalService';
+import { MerchantRegistrationService } from '../../src/services/merchantRegistrationService';
 
 export default function AdminDashboardScreen() {
   const router = useRouter();
   const { signOut } = useAuth();
   const scrollRef = useRef<ScrollView>(null);
   const modalScrollRef = useRef<ScrollView>(null);
+  const [latestPendingMerchant, setLatestPendingMerchant] = useState<any | null>(null);
   const [stats, setStats] = useState({
     today_orders: 14,
     today_gmv: 4850,
@@ -256,6 +258,20 @@ export default function AdminDashboardScreen() {
 
       const onlineCount = ridersList.filter((r) => r.status !== 'offline').length;
 
+      // Load real-time pending merchants for approval alerts
+      let pendingMerchantsCount = 0;
+      try {
+        const localMerchants = await MerchantRegistrationService.getPendingMerchants();
+        pendingMerchantsCount = localMerchants.length;
+        if (localMerchants.length > 0) {
+          setLatestPendingMerchant(localMerchants[0]);
+        } else {
+          setLatestPendingMerchant(null);
+        }
+      } catch (err) {
+        console.warn('Error reading pending merchants in admin:', err);
+      }
+
       setStats({
         today_orders: todayOrders.length > 0 ? todayOrders.length : demoOrders.length,
         today_gmv: todayGmv > 0 ? todayGmv : demoOrders.reduce((s, o) => s + (o.subtotal || 0), 0),
@@ -290,7 +306,7 @@ export default function AdminDashboardScreen() {
               ),
         online_riders: onlineCount,
         open_merchants: shopsList.length,
-        pending_approvals: 2,
+        pending_approvals: pendingMerchantsCount,
         problem_orders: 0,
         unpaid_slips: 1,
       });
@@ -818,13 +834,55 @@ export default function AdminDashboardScreen() {
             />
           }
         >
+          {/* Real-time Notification Banner: New Merchant Application */}
+          {latestPendingMerchant && (
+            <View style={styles.newMerchantNotificationBanner}>
+              <View style={styles.newMerchantNotifTopRow}>
+                <View style={styles.newMerchantBadge}>
+                  <Text style={styles.newMerchantBadgeText}>🔔 มีร้านค้าใหม่ส่งใบสมัคร!</Text>
+                </View>
+                <Text style={styles.newMerchantNotifTime}>
+                  {new Date(latestPendingMerchant.created_at).toLocaleTimeString('th-TH', {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })} น.
+                </Text>
+              </View>
+
+              <Text style={styles.newMerchantNotifTitle}>
+                🏪 {latestPendingMerchant.title}
+              </Text>
+              <Text style={styles.newMerchantNotifSub}>
+                เจ้าของ: {latestPendingMerchant.full_name} · โทร: {latestPendingMerchant.phone}
+              </Text>
+              <Text style={styles.newMerchantNotifInfo}>
+                {latestPendingMerchant.info}
+              </Text>
+
+              <View style={styles.newMerchantNotifFooter}>
+                <View style={styles.newMerchantNotifPill}>
+                  <Text style={styles.newMerchantNotifPillText} numberOfLines={1}>
+                    🏦 {latestPendingMerchant.bank}
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  style={styles.newMerchantNotifBtn}
+                  onPress={() => router.push('/(admin)/verify?tab=users')}
+                  activeOpacity={0.8}
+                >
+                  <Text style={styles.newMerchantNotifBtnText}>🔍 ตรวจอนุมัติทันที →</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          )}
+
           {/* Action Required Alert Box */}
           <View style={styles.alertCard}>
             <Text style={styles.alertHeader}>⚡ รายการที่ต้องดำเนินการเร่งด่วน</Text>
 
             <TouchableOpacity
               style={styles.alertRow}
-              onPress={() => router.push('/(admin)/verify')}
+              onPress={() => router.push('/(admin)/verify?tab=users')}
             >
               <Text style={styles.alertLabel}>
                 📝 สมาชิกใหม่รอการอนุมัติ (ร้านค้า/ไรเดอร์):
@@ -850,7 +908,7 @@ export default function AdminDashboardScreen() {
 
             <TouchableOpacity
               style={styles.alertRow}
-              onPress={() => router.push('/(admin)/verify')}
+              onPress={() => router.push('/(admin)/verify?tab=slips')}
             >
               <Text style={styles.alertLabel}>
                 💳 สลิปโอนเงินรอดำเนินการตรวจสอบ:
@@ -3029,6 +3087,84 @@ const styles = StyleSheet.create({
   content: {
     padding: 16,
     paddingBottom: 40,
+  },
+  newMerchantNotificationBanner: {
+    backgroundColor: '#1E1B13',
+    borderWidth: 1.5,
+    borderColor: '#FACC15',
+    borderRadius: 16,
+    padding: 16,
+    marginBottom: 16,
+  },
+  newMerchantNotifTopRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  newMerchantBadge: {
+    backgroundColor: '#FACC15',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  newMerchantBadgeText: {
+    color: '#000000',
+    fontSize: 11,
+    fontWeight: '900',
+  },
+  newMerchantNotifTime: {
+    color: '#A1A1AA',
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  newMerchantNotifTitle: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: '900',
+    marginBottom: 4,
+  },
+  newMerchantNotifSub: {
+    color: '#FACC15',
+    fontSize: 13,
+    fontWeight: '700',
+    marginBottom: 4,
+  },
+  newMerchantNotifInfo: {
+    color: '#A1A1AA',
+    fontSize: 12,
+    lineHeight: 16,
+    marginBottom: 10,
+  },
+  newMerchantNotifFooter: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 8,
+  },
+  newMerchantNotifPill: {
+    flex: 1,
+    backgroundColor: '#141416',
+    borderWidth: 1,
+    borderColor: '#2E2E33',
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+  },
+  newMerchantNotifPillText: {
+    color: '#D4D4D8',
+    fontSize: 11,
+  },
+  newMerchantNotifBtn: {
+    backgroundColor: '#4ADE80',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 8,
+  },
+  newMerchantNotifBtnText: {
+    color: '#000000',
+    fontSize: 12,
+    fontWeight: '900',
   },
   alertCard: {
     backgroundColor: '#161310',
