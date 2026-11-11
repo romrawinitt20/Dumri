@@ -51,11 +51,7 @@ const BANK_OPTIONS: BankOption[] = [
   { id: 'UOB', name: 'ยูโอบี (UOB)', shortName: 'ยูโอบี' },
   { id: 'CIMBT', name: 'ซีไอเอ็มบี ไทย (CIMBT)', shortName: 'ซีไอเอ็มบี' },
   { id: 'KKP', name: 'เกียรตินาคินภัทร (KKP)', shortName: 'เกียรตินาคิน' },
-  { id: 'TISCO', name: 'ทิสโก้ (TISCO)', shortName: 'ทิสโก้' },
-  { id: 'LHBANK', name: 'แลนด์ แอนด์ เฮ้าส์ (LH Bank)', shortName: 'แลนด์แอนด์เฮ้าส์' },
   { id: 'IBANK', name: 'อิสลามแห่งประเทศไทย (iBank)', shortName: 'อิสลาม' },
-  { id: 'TCRB', name: 'ไทยเครดิต (Thai Credit)', shortName: 'ไทยเครดิต' },
-  { id: 'ICBC', name: 'ไอซีบีซี ไทย (ICBC)', shortName: 'ไอซีบีซี' },
   { id: 'PROMPTPAY', name: 'พร้อมเพย์ (PromptPay)', shortName: 'พร้อมเพย์' },
 ];
 
