@@ -333,7 +333,7 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
   navBrandName: {
-    color: '#FFFFFF',
+    color: '#FACC15',
     fontSize: 16,
     fontWeight: '900',
     letterSpacing: 1,

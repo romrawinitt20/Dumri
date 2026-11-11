@@ -3180,7 +3180,7 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
   brandTitle: {
-    color: '#FFFFFF',
+    color: '#FACC15',
     fontSize: 18,
     fontWeight: '900',
     letterSpacing: 1,

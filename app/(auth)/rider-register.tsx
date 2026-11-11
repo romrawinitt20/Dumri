@@ -394,14 +394,14 @@ export default function RiderRegisterScreen() {
             <Text style={styles.backBtnText}>← เข้าสู่ระบบ</Text>
           </TouchableOpacity>
           <View style={styles.roleTag}>
-            <Text style={styles.roleTagText}>DUMRI RIDER PARTNER</Text>
+            <Text style={styles.roleTagText}><Text style={{ color: '#FACC15' }}>DUMRI</Text> RIDER PARTNER</Text>
           </View>
         </View>
 
         {/* Hero Title Card */}
         <View style={styles.heroCard}>
           <Text style={styles.heroPreTitle}>ใบสมัครพาร์ทเนอร์คนขับ</Text>
-          <Text style={styles.heroTitle}>ร่วมเป็นไรเดอร์ส่งอาหาร Dumri Delivery</Text>
+          <Text style={styles.heroTitle}>ร่วมเป็นไรเดอร์ส่งอาหาร <Text style={{ color: '#FACC15' }}>Dumri Delivery</Text></Text>
           <Text style={styles.heroSub}>
             รับค่าส่ง 100% เต็มจำนวน ไม่หัก GP • สะสมโบนัสพิเศษทุก 2 ออเดอร์ • เบิกเงิน On-Demand ได้ทุกวัน
           </Text>
@@ -533,7 +533,7 @@ export default function RiderRegisterScreen() {
             <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
               <TabIcon name="shield" color="#FFFFFF" size={16} style={{ marginTop: 2 }} />
               <Text style={[styles.mandatoryLicenseBannerText, { flex: 1 }]}>
-                <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>ข้อกำหนดความปลอดภัย:</Text> ผู้สมัครเป็นไรเดอร์ Dumri Delivery ทุกคนต้องมีใบอนุญาตขับขี่ รถจักรยานยนต์หรือรถยนต์ที่ถูกต้องตามกฎหมายและยังไม่หมดอายุ โดยต้องระบุเลขที่ใบขับขี่และแนบรูปถ่ายใบขับขี่ตัวจริงเพื่อประกอบการพิจารณาอนุมัติ
+                <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>ข้อกำหนดความปลอดภัย:</Text> ผู้สมัครเป็นไรเดอร์ <Text style={{ color: '#FACC15', fontWeight: '800' }}>Dumri Delivery</Text> ทุกคนต้องมีใบอนุญาตขับขี่ รถจักรยานยนต์หรือรถยนต์ที่ถูกต้องตามกฎหมายและยังไม่หมดอายุ โดยต้องระบุเลขที่ใบขับขี่และแนบรูปถ่ายใบขับขี่ตัวจริงเพื่อประกอบการพิจารณาอนุมัติ
               </Text>
             </View>
           </View>
@@ -990,7 +990,7 @@ export default function RiderRegisterScreen() {
             </View>
             <View style={{ flex: 1 }}>
               <Text style={styles.sectionTitle}>
-                สัญญาและข้อตกลงไรเดอร์พาร์ทเนอร์ Dumri Delivery
+                สัญญาและข้อตกลงไรเดอร์พาร์ทเนอร์ <Text style={{ color: '#FACC15' }}>Dumri Delivery</Text>
               </Text>
               <Text style={styles.sectionSub}>สิทธิประโยชน์การการันตีรายได้และมาตรฐานการขับขี่</Text>
             </View>
@@ -1012,7 +1012,7 @@ export default function RiderRegisterScreen() {
             <View style={styles.clauseItem}>
               <Text style={styles.clauseTitle}>1. 100% ค่าจัดส่งเป็นของไรเดอร์ (Rider Compensation)</Text>
               <Text style={styles.clauseBody}>
-                แพลตฟอร์ม Dumri Delivery ไม่หักค่าบริการหรือเปอร์เซ็นต์ GP จากค่าจัดส่ง ค่าส่งตามระยะทางทั้งหมดที่เรียกเก็บจากลูกค้า (15 บาท, 20 บาท, 25 บาท, 30 บาท + ค่าระยะทาง) เป็นรายได้ของไรเดอร์ผู้จัดส่งเต็ม 100%
+                แพลตฟอร์ม <Text style={{ color: '#FACC15', fontWeight: '800' }}>Dumri Delivery</Text> ไม่หักค่าบริการหรือเปอร์เซ็นต์ GP จากค่าจัดส่ง ค่าส่งตามระยะทางทั้งหมดที่เรียกเก็บจากลูกค้า (15 บาท, 20 บาท, 25 บาท, 30 บาท + ค่าระยะทาง) เป็นรายได้ของไรเดอร์ผู้จัดส่งเต็ม 100%
               </Text>
             </View>
 
@@ -1051,7 +1051,7 @@ export default function RiderRegisterScreen() {
               <Text style={styles.checkboxLabel}>
                 ฉันได้อ่าน ทำความเข้าใจ และยินยอมปฏิบัติตาม{' '}
                 <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>
-                  สัญญาและข้อตกลงการเป็นไรเดอร์พาร์ทเนอร์ Dumri Delivery
+                  สัญญาและข้อตกลงการเป็นไรเดอร์พาร์ทเนอร์ <Text style={{ color: '#FACC15' }}>Dumri Delivery</Text>
                 </Text>{' '}
                 ทุกประการ <Text style={styles.req}>*</Text>
               </Text>
@@ -1126,7 +1126,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     borderRadius: 999,
     borderWidth: 1,
-    borderColor: '#3F3F46',
+    borderColor: '#FACC15',
   },
   roleTagText: {
     color: '#FFFFFF',

@@ -433,7 +433,7 @@ export default function RiderProfileScreen() {
             <View style={{ flex: 1, marginLeft: 16 }}>
               <Text style={styles.avatarNameText}>{originalFullName || 'นายกิตติพงษ์ ว่องไว'}</Text>
               <Text style={styles.avatarSubText}>
-                Dumri Rider Partner · {vehicleModel || 'Honda Wave 125i'}
+                <Text style={{ color: '#FACC15', fontWeight: '800' }}>Dumri</Text> Rider Partner · {vehicleModel || 'Honda Wave 125i'}
               </Text>
               <TouchableOpacity
                 style={styles.changeAvatarBtn}

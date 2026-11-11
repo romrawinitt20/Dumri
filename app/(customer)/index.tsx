@@ -434,7 +434,7 @@ const styles = StyleSheet.create({
     fontSize: 20,
     fontWeight: '900',
     letterSpacing: 2,
-    color: '#FFFFFF',
+    color: '#FACC15',
   },
   headerActions: {
     flexDirection: 'row',

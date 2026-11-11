@@ -96,7 +96,7 @@ const styles = StyleSheet.create({
   brandName: {
     fontSize: 30,
     fontWeight: '900',
-    color: '#FFFFFF',
+    color: '#FACC15',
     letterSpacing: 2,
     marginBottom: 6,
   },

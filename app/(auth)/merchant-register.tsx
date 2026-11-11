@@ -281,7 +281,7 @@ export default function MerchantRegisterScreen() {
             </View>
             <Text style={styles.heroTitle}>ร่วมเป็นร้านอาหารพาร์ทเนอร์</Text>
             <Text style={styles.heroSub}>
-              เปิดร้านรับออเดอร์กับ Dumri Delivery พร้อมระบบคิด GP แบบขั้นบันไดที่เป็นธรรม ยอดสุทธิโอนตามยอดถอนจริง
+              เปิดร้านรับออเดอร์กับ <Text style={{ color: '#FACC15', fontWeight: '800' }}>Dumri Delivery</Text> พร้อมระบบคิด GP แบบขั้นบันไดที่เป็นธรรม ยอดสุทธิโอนตามยอดถอนจริง
             </Text>
           </View>
 
@@ -748,7 +748,7 @@ export default function MerchantRegisterScreen() {
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1, marginRight: 6 }}>
                   <TabIcon name="book" color="#FFFFFF" size={16} />
                   <Text style={styles.contractTitle}>
-                    สัญญาข้อตกลงค่าบริการแพลตฟอร์ม Dumri Delivery
+                    สัญญาข้อตกลงค่าบริการแพลตฟอร์ม <Text style={{ color: '#FACC15' }}>Dumri Delivery</Text>
                   </Text>
                 </View>
                 <View style={styles.contractVersionTag}>
@@ -757,7 +757,7 @@ export default function MerchantRegisterScreen() {
               </View>
 
               <Text style={styles.contractIntro}>
-                แพลตฟอร์ม Dumri Delivery เรียกเก็บค่าบริการส่วนแบ่งยอดขาย (GP) จากร้านค้าพาร์ทเนอร์
+                แพลตฟอร์ม <Text style={{ color: '#FACC15', fontWeight: '800' }}>Dumri Delivery</Text> เรียกเก็บค่าบริการส่วนแบ่งยอดขาย (GP) จากร้านค้าพาร์ทเนอร์
                 โดยคิดอัตราแบบ <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>ขั้นบันไดตามจำนวนออเดอร์สะสมต่อเดือน (Monthly Order Volume)</Text> เพื่อความเป็นธรรมและช่วยเหลือร้านค้าขนาดเล็กในรอบเดือนปฏิทิน:
               </Text>
 
@@ -835,7 +835,7 @@ export default function MerchantRegisterScreen() {
                   {agreedGpTier && <TabIcon name="check" color="#000000" size={14} />}
                 </View>
                 <Text style={styles.checkboxLabel}>
-                  ข้าพเจ้าได้อ่าน เข้าใจ และ<Text style={{ color: '#FFFFFF', fontWeight: '800' }}>ยินยอมยอมรับสัญญาข้อตกลงค่าบริการ GP แบบขั้นบันได (5% / 7% / 10%)</Text> และเงื่อนไขการเป็นร้านค้าพาร์ทเนอร์ของ Dumri Delivery ทุกประการ
+                  ข้าพเจ้าได้อ่าน เข้าใจ และ<Text style={{ color: '#FFFFFF', fontWeight: '800' }}>ยินยอมยอมรับสัญญาข้อตกลงค่าบริการ GP แบบขั้นบันได (5% / 7% / 10%)</Text> และเงื่อนไขการเป็นร้านค้าพาร์ทเนอร์ของ <Text style={{ color: '#FACC15', fontWeight: '800' }}>Dumri Delivery</Text> ทุกประการ
                 </Text>
               </TouchableOpacity>
             </View>
@@ -905,7 +905,7 @@ const styles = StyleSheet.create({
     width: 28,
     height: 28,
     borderRadius: 6,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#FACC15',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -915,7 +915,7 @@ const styles = StyleSheet.create({
     fontSize: 16,
   },
   brandTitle: {
-    color: '#FFFFFF',
+    color: '#FACC15',
     fontWeight: '900',
     fontSize: 14,
     letterSpacing: 0.5,

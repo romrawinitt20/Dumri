@@ -1937,7 +1937,7 @@ export default function AdminVerifyScreen() {
                   <View style={styles.auditSectionCard}>
                     <View style={styles.auditSectionTitleRow}>
                       <Text style={styles.auditSectionNumber}>5</Text>
-                      <Text style={styles.auditSectionTitle}>สัญญาและข้อตกลงไรเดอร์ Dumri Delivery</Text>
+                      <Text style={styles.auditSectionTitle}>สัญญาและข้อตกลงไรเดอร์ <Text style={{ color: '#FACC15' }}>Dumri Delivery</Text></Text>
                     </View>
 
                     <View style={styles.gpTierMiniTable}>

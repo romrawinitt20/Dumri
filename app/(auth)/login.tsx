@@ -367,7 +367,7 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                     onPress={() => router.push('/(auth)/merchant-register')}
                     activeOpacity={0.85}
                   >
-                    <Text style={styles.merchantDedicatedTitle}>🏪 ต้องการเปิดร้านอาหารกับ Dumri Delivery?</Text>
+                    <Text style={styles.merchantDedicatedTitle}>🏪 ต้องการเปิดร้านอาหารกับ <Text style={{ color: '#FACC15' }}>Dumri Delivery</Text>?</Text>
                     <Text style={styles.merchantDedicatedSub}>
                       สัญญา GP แบบขั้นบันได (5% / 7% / 10%) • ยอดสุทธิโอนตามยอดถอนจริง
                     </Text>
@@ -384,7 +384,7 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                     onPress={() => router.push('/(auth)/rider-register')}
                     activeOpacity={0.85}
                   >
-                    <Text style={styles.riderDedicatedTitle}>🛵 ต้องการเป็นไรเดอร์ส่งอาหารกับ Dumri Delivery?</Text>
+                    <Text style={styles.riderDedicatedTitle}>🛵 ต้องการเป็นไรเดอร์ส่งอาหารกับ <Text style={{ color: '#FACC15' }}>Dumri Delivery</Text>?</Text>
                     <Text style={styles.riderDedicatedSub}>
                       รับค่าส่ง 100% เต็มจำนวน ไม่หัก GP • โบนัสทุก 2 เที่ยว • เบิกถอนเงิน On-Demand รายวัน
                     </Text>
@@ -399,7 +399,7 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
               <View style={styles.formSection}>
                 {selectedRole === 'merchant' && (
                   <View style={styles.merchantDedicatedCard}>
-                    <Text style={styles.merchantDedicatedTitle}>🏪 ต้องการเปิดร้านอาหารกับ Dumri Delivery?</Text>
+                    <Text style={styles.merchantDedicatedTitle}>🏪 ต้องการเปิดร้านอาหารกับ <Text style={{ color: '#FACC15' }}>Dumri Delivery</Text>?</Text>
                     <Text style={styles.merchantDedicatedSub}>
                       สมัครเป็นร้านค้าพาร์ทเนอร์ พร้อมระบบคิด GP แบบขั้นบันได (5% / 7% / 10%) ระบุที่ตั้งร้าน และบัญชีรับเงินโอน
                     </Text>
@@ -417,7 +417,7 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
 
                 {selectedRole === 'rider' && (
                   <View style={styles.riderDedicatedCard}>
-                    <Text style={styles.riderDedicatedTitle}>🛵 ต้องการเป็นไรเดอร์ส่งอาหารกับ Dumri Delivery?</Text>
+                    <Text style={styles.riderDedicatedTitle}>🛵 ต้องการเป็นไรเดอร์ส่งอาหารกับ <Text style={{ color: '#FACC15' }}>Dumri Delivery</Text>?</Text>
                     <Text style={styles.riderDedicatedSub}>
                       สมัครเป็นไรเดอร์พาร์ทเนอร์ รับค่าส่ง 100% ไม่หัก GP สะสมโบนัสพิเศษ และเบิกถอนเงิน On-Demand ได้ทุกวัน
                     </Text>
@@ -553,7 +553,7 @@ const styles = StyleSheet.create({
   navBrandName: {
     fontSize: 18,
     fontWeight: '900',
-    color: '#FFFFFF',
+    color: '#FACC15',
     letterSpacing: 1.5,
   },
   navRight: {

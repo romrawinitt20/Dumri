@@ -1518,7 +1518,7 @@ export default function MerchantReportsScreen() {
               {reportDetailTab === 'gp' && (
                 <View style={{ gap: 12 }}>
                   <View style={styles.reportGpCard}>
-                    <Text style={styles.reportGpCardTitle}>🏷️ การคิดค่าบริการแพลตฟอร์ม Dumri Delivery (GP แบบขั้นบันได)</Text>
+                    <Text style={styles.reportGpCardTitle}>🏷️ การคิดค่าบริการแพลตฟอร์ม <Text style={{ color: '#FACC15' }}>Dumri Delivery</Text> (GP แบบขั้นบันได)</Text>
                     <Text style={styles.reportGpCardDesc}>
                       ตามสัญญาข้อตกลงพาร์ทเนอร์ แพลตฟอร์มเรียกเก็บค่า GP ในอัตรา <Text style={{ color: '#FACC15', fontWeight: '900' }}>แบบขั้นบันไดตามจำนวนออเดอร์สะสมต่อเดือน (Tiered GP)</Text> หักเฉพาะจากยอดค่าอาหารรวม (Subtotal) ไม่หักเงินค่าจัดส่งของไรเดอร์ (ไรเดอร์ได้ค่าส่งเต็ม 100%)
                     </Text>
