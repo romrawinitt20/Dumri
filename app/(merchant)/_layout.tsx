@@ -105,6 +105,15 @@ export default function MerchantTabsLayout() {
           ),
         }}
       />
+      <Tabs.Screen
+        name="profile"
+        options={{
+          title: 'โปรไฟล์ร้าน',
+          tabBarIcon: ({ color, focused }) => (
+            <TabIcon name="user" size={24} color={color} focused={focused} />
+          ),
+        }}
+      />
     </Tabs>
   );
 }

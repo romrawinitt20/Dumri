@@ -24,8 +24,12 @@ import {
   WithdrawalService,
   WithdrawalRequest,
 } from '../../src/services/withdrawalService';
+import {
+  MerchantProfileService,
+} from '../../src/services/merchantProfileService';
+import type { MerchantProfileChangeRequest } from '../../src/types/database.types';
 
-export type VerifyTab = 'merchants' | 'riders' | 'withdrawals' | 'slips';
+export type VerifyTab = 'merchants' | 'riders' | 'merchant_edits' | 'withdrawals' | 'slips';
 
 type PendingPayment = {
   payment_id: number;
@@ -74,6 +78,7 @@ export default function AdminVerifyScreen() {
   const resolveInitialTab = (): VerifyTab => {
     if (params.tab === 'merchants') return 'merchants';
     if (params.tab === 'riders') return 'riders';
+    if (params.tab === 'merchant_edits') return 'merchant_edits';
     if (params.tab === 'withdrawals') return 'withdrawals';
     if (params.tab === 'slips') return 'slips';
     if (params.tab === 'users') return 'merchants';
@@ -84,9 +89,15 @@ export default function AdminVerifyScreen() {
   const [pendingPayments, setPendingPayments] = useState<PendingPayment[]>([]);
   const [pendingUsers, setPendingUsers] = useState<PendingUser[]>([]);
   const [pendingWithdrawals, setPendingWithdrawals] = useState<WithdrawalRequest[]>([]);
+  const [pendingMerchantEdits, setPendingMerchantEdits] = useState<MerchantProfileChangeRequest[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [processingId, setProcessingId] = useState<string | number | null>(null);
+
+  // Merchant edit rejection modal state
+  const [rejectModalVisible, setRejectModalVisible] = useState(false);
+  const [selectedEditForReject, setSelectedEditForReject] = useState<MerchantProfileChangeRequest | null>(null);
+  const [rejectionReasonText, setRejectionReasonText] = useState('');
 
   // Transfer reference text map for withdrawal approval
   const [transferRefs, setTransferRefs] = useState<Record<string, string>>({});
@@ -104,6 +115,7 @@ export default function AdminVerifyScreen() {
     if (params.tab) {
       if (params.tab === 'merchants') setActiveTab('merchants');
       else if (params.tab === 'riders') setActiveTab('riders');
+      else if (params.tab === 'merchant_edits') setActiveTab('merchant_edits');
       else if (params.tab === 'withdrawals') setActiveTab('withdrawals');
       else if (params.tab === 'slips') setActiveTab('slips');
       else if (params.tab === 'users') setActiveTab('merchants');
@@ -224,6 +236,14 @@ export default function AdminVerifyScreen() {
         setPendingWithdrawals(pendingWd);
       } catch (wdErr) {
         console.warn('Error reading withdrawals:', wdErr);
+      }
+
+      // 4. Load pending merchant profile edit requests (ข้อมูลสำคัญรออนุมัติ)
+      try {
+        const edits = await MerchantProfileService.getPendingChangeRequests();
+        setPendingMerchantEdits(edits);
+      } catch (editsErr) {
+        console.warn('Error reading merchant edit requests:', editsErr);
       }
     } catch (err: any) {
       console.warn('Admin verify load error:', err.message);
@@ -357,6 +377,51 @@ export default function AdminVerifyScreen() {
     }
   };
 
+  // Approve Merchant Profile Edit Request
+  const handleApproveMerchantEdit = async (req: MerchantProfileChangeRequest) => {
+    try {
+      setProcessingId(req.id);
+      await MerchantProfileService.approveChangeRequest(req.id, 1);
+      Alert.alert(
+        'อนุมัติสำเร็จ 🎉',
+        `อนุมัติการแก้ไขข้อมูลสำคัญของร้าน "${req.shop_name}" เรียบร้อยแล้ว ข้อมูลใหม่ (เบอร์โทร/บัญชีรับเงิน/ชื่อเจ้าของ) มีผลใช้งานทันที`
+      );
+      await loadData();
+    } catch (err: any) {
+      Alert.alert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถอนุมัติได้');
+    } finally {
+      setProcessingId(null);
+    }
+  };
+
+  // Open Reject Modal
+  const handleOpenRejectModal = (req: MerchantProfileChangeRequest) => {
+    setSelectedEditForReject(req);
+    setRejectionReasonText('');
+    setRejectModalVisible(true);
+  };
+
+  // Confirm Reject Merchant Profile Edit
+  const handleConfirmRejectMerchantEdit = async () => {
+    if (!selectedEditForReject) return;
+    try {
+      setProcessingId(selectedEditForReject.id);
+      await MerchantProfileService.rejectChangeRequest(
+        selectedEditForReject.id,
+        rejectionReasonText || 'ข้อมูลไม่ตรงกับหลักฐานหรือเอกสารไม่ชัดเจน',
+        1
+      );
+      Alert.alert('สำเร็จ', 'ปฏิเสธคำขอแก้ไขข้อมูลสำคัญเรียบร้อยแล้ว');
+      setRejectModalVisible(false);
+      setSelectedEditForReject(null);
+      await loadData();
+    } catch (err: any) {
+      Alert.alert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถปฏิเสธคำขอได้');
+    } finally {
+      setProcessingId(null);
+    }
+  };
+
   return (
     <SafeAreaView style={styles.safeContainer}>
       {/* Header */}
@@ -413,6 +478,22 @@ export default function AdminVerifyScreen() {
               ]}
             >
               🛵 สมัครไรเดอร์ ({pendingRiders.length})
+            </Text>
+          </TouchableOpacity>
+
+          {/* Tab 3: ขอแก้ข้อมูลร้าน */}
+          <TouchableOpacity
+            style={[styles.tabBtn, activeTab === 'merchant_edits' && styles.tabBtnActiveAmber]}
+            onPress={() => setActiveTab('merchant_edits')}
+            activeOpacity={0.8}
+          >
+            <Text
+              style={[
+                styles.tabBtnText,
+                activeTab === 'merchant_edits' && styles.tabBtnTextActiveAmber,
+              ]}
+            >
+              📝 ขอแก้ข้อมูลร้าน ({pendingMerchantEdits.length})
             </Text>
           </TouchableOpacity>
 
@@ -723,7 +804,153 @@ export default function AdminVerifyScreen() {
             </>
           )}
 
-          {/* TAB 3: แจ้งถอนเงิน On-Demand Payout */}
+          {/* TAB 3: ขอแก้ข้อมูลร้านค้า (Merchant Profile Edits) */}
+          {activeTab === 'merchant_edits' && (
+            <>
+              {pendingMerchantEdits.length === 0 ? (
+                <View style={styles.emptyContainer}>
+                  <Text style={{ fontSize: 44, marginBottom: 12 }}>📝</Text>
+                  <Text style={styles.emptyTitle}>ไม่มีคำขอแก้ไขข้อมูลสำคัญ</Text>
+                  <Text style={styles.emptySubtitle}>
+                    เมื่อร้านค้าขอเปลี่ยนเบอร์โทรศัพท์, ข้อมูลบัญชีธนาคาร หรือชื่อเจ้าของร้าน คำขอจะแสดงที่นี่เพื่อรอการอนุมัติ
+                  </Text>
+                </View>
+              ) : (
+                pendingMerchantEdits.map((req) => {
+                  const isProcessing = processingId === req.id;
+                  const hasOwnerDiff = req.requested_data.owner_name !== req.current_data.owner_name;
+                  const hasPhoneDiff = req.requested_data.phone !== req.current_data.phone;
+                  const hasBankDiff =
+                    req.requested_data.bank_name !== req.current_data.bank_name ||
+                    req.requested_data.bank_account !== req.current_data.bank_account;
+
+                  return (
+                    <View key={req.id} style={styles.cardMerchantEdit}>
+                      <View style={styles.cardTopRow}>
+                        <View style={styles.badgeAmber}>
+                          <Text style={styles.badgeAmberText}>🛡️ คำขอเปลี่ยนข้อมูลสำคัญ</Text>
+                        </View>
+                        <Text style={styles.timeText}>
+                          ยื่นเมื่อ: {new Date(req.created_at).toLocaleDateString('th-TH')}
+                        </Text>
+                      </View>
+
+                      <Text style={styles.editShopName}>{req.shop_name}</Text>
+                      <Text style={styles.editIdText}>รหัสคำขอ: {req.id}</Text>
+
+                      {/* Diff Comparison Box */}
+                      <View style={styles.diffComparisonBox}>
+                        <Text style={styles.diffComparisonHeader}>
+                          📊 รายการข้อมูลสำคัญที่ขอเปลี่ยนแปลง (ก่อน ➔ หลัง):
+                        </Text>
+
+                        {/* Owner Name Diff */}
+                        <View style={[styles.diffItemBox, hasOwnerDiff && styles.diffItemBoxChanged]}>
+                          <Text style={styles.diffItemTitle}>👤 ชื่อ-นามสกุลเจ้าของร้าน:</Text>
+                          <View style={styles.diffValueRow}>
+                            <Text style={styles.diffOldVal}>เดิม: {req.current_data.owner_name}</Text>
+                            <Text style={styles.diffArrow}>➔</Text>
+                            <Text style={[styles.diffNewVal, hasOwnerDiff && styles.diffNewValHighlight]}>
+                              ใหม่: {req.requested_data.owner_name}
+                            </Text>
+                          </View>
+                        </View>
+
+                        {/* Phone Diff */}
+                        <View style={[styles.diffItemBox, hasPhoneDiff && styles.diffItemBoxChanged]}>
+                          <Text style={styles.diffItemTitle}>📞 เบอร์โทรศัพท์มือถือ:</Text>
+                          <View style={styles.diffValueRow}>
+                            <Text style={styles.diffOldVal}>เดิม: {req.current_data.phone}</Text>
+                            <Text style={styles.diffArrow}>➔</Text>
+                            <Text style={[styles.diffNewVal, hasPhoneDiff && styles.diffNewValHighlight]}>
+                              ใหม่: {req.requested_data.phone}
+                            </Text>
+                          </View>
+                        </View>
+
+                        {/* Bank Diff */}
+                        <View style={[styles.diffItemBox, hasBankDiff && styles.diffItemBoxChanged]}>
+                          <Text style={styles.diffItemTitle}>🏦 ข้อมูลบัญชีธนาคารรับเงินโอน:</Text>
+                          <View style={styles.diffValueRow}>
+                            <Text style={styles.diffOldVal}>
+                              เดิม: {req.current_data.bank_name} ({req.current_data.bank_account})
+                              {req.current_data.bank_account_name ? ` · ${req.current_data.bank_account_name}` : ''}
+                            </Text>
+                            <Text style={styles.diffArrow}>➔</Text>
+                            <Text style={[styles.diffNewVal, hasBankDiff && styles.diffNewValHighlight]}>
+                              ใหม่: {req.requested_data.bank_name} ({req.requested_data.bank_account})
+                              {req.requested_data.bank_account_name ? ` · ${req.requested_data.bank_account_name}` : ''}
+                            </Text>
+                          </View>
+                        </View>
+
+                        {/* Reason */}
+                        {req.requested_data.reason && (
+                          <View style={styles.reasonBox}>
+                            <Text style={styles.reasonLabel}>📝 เหตุผลที่ร้านค้าระบุ:</Text>
+                            <Text style={styles.reasonText}>{req.requested_data.reason}</Text>
+                          </View>
+                        )}
+                      </View>
+
+                      {/* Supporting Photo (Bookbank / ID) */}
+                      {req.requested_data.supporting_photo_url && (
+                        <View style={{ marginTop: 10 }}>
+                          <Text style={styles.docLabel}>📸 หลักฐานแนบประกอบ (สมุดบัญชี / เอกสาร):</Text>
+                          <TouchableOpacity
+                            style={styles.docThumbContainer}
+                            onPress={() =>
+                              handleOpenFullscreenPhoto(
+                                req.requested_data.supporting_photo_url!,
+                                `หลักฐานแก้ไขข้อมูล: ${req.shop_name}`
+                              )
+                            }
+                            activeOpacity={0.8}
+                          >
+                            <Image
+                              source={{ uri: req.requested_data.supporting_photo_url }}
+                              style={styles.docThumbImage}
+                              resizeMode="cover"
+                            />
+                            <View style={styles.zoomOverlayBadge}>
+                              <Text style={styles.zoomOverlayText}>🔍 แตะเพื่อดูภาพขนาดเต็ม</Text>
+                            </View>
+                          </TouchableOpacity>
+                        </View>
+                      )}
+
+                      {/* Action Buttons */}
+                      <View style={styles.editActionRow}>
+                        <TouchableOpacity
+                          style={[styles.approveEditBtn, isProcessing && { opacity: 0.6 }]}
+                          onPress={() => handleApproveMerchantEdit(req)}
+                          disabled={isProcessing}
+                          activeOpacity={0.8}
+                        >
+                          {isProcessing ? (
+                            <ActivityIndicator size="small" color="#000000" />
+                          ) : (
+                            <Text style={styles.approveEditBtnText}>✓ อนุมัติการแก้ไข</Text>
+                          )}
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                          style={[styles.rejectEditBtn, isProcessing && { opacity: 0.6 }]}
+                          onPress={() => handleOpenRejectModal(req)}
+                          disabled={isProcessing}
+                          activeOpacity={0.8}
+                        >
+                          <Text style={styles.rejectEditBtnText}>✕ ปฏิเสธคำขอ</Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  );
+                })
+              )}
+            </>
+          )}
+
+          {/* TAB 4: แจ้งถอนเงิน On-Demand Payout */}
           {activeTab === 'withdrawals' && (
             <>
               {pendingWithdrawals.length === 0 ? (
@@ -1459,6 +1686,48 @@ export default function AdminVerifyScreen() {
           )}
         </View>
       </Modal>
+
+      {/* ========================================================================= */}
+      {/* REJECTION MODAL FOR MERCHANT EDIT (ระบุเหตุผลในการปฏิเสธ)                  */}
+      {/* ========================================================================= */}
+      <Modal visible={rejectModalVisible} transparent={true} animationType="fade">
+        <View style={styles.rejectModalOverlay}>
+          <View style={styles.rejectModalContent}>
+            <Text style={styles.rejectModalTitle}>ปฏิเสธคำขอแก้ไขข้อมูลสำคัญ</Text>
+            <Text style={styles.rejectModalShop}>
+              ร้าน: {selectedEditForReject?.shop_name}
+            </Text>
+            <Text style={styles.rejectModalSub}>
+              กรุณาระบุเหตุผลในการไม่อนุมัติ เพื่อให้ร้านค้าทราบและดำเนินการแก้ไขใหม่:
+            </Text>
+            <TextInput
+              style={styles.rejectInput}
+              placeholder="เช่น เลขบัญชีไม่ตรงกับชื่อผู้ถือ, เอกสารภาพถ่ายสมุดบัญชีไม่ชัดเจน"
+              placeholderTextColor="#71717A"
+              multiline
+              numberOfLines={3}
+              value={rejectionReasonText}
+              onChangeText={setRejectionReasonText}
+            />
+            <View style={styles.rejectModalBtns}>
+              <TouchableOpacity
+                style={styles.cancelRejectBtn}
+                onPress={() => setRejectModalVisible(false)}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.cancelRejectText}>ยกเลิก</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.confirmRejectBtn}
+                onPress={handleConfirmRejectMerchantEdit}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.confirmRejectText}>ยืนยันปฏิเสธ</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -1528,6 +1797,14 @@ const styles = StyleSheet.create({
   },
   tabBtnTextActiveOrange: {
     color: '#FB923C',
+    fontWeight: '900',
+  },
+  tabBtnActiveAmber: {
+    backgroundColor: 'rgba(245, 158, 11, 0.2)',
+    borderColor: '#F59E0B',
+  },
+  tabBtnTextActiveAmber: {
+    color: '#FBBF24',
     fontWeight: '900',
   },
   tabBtnActiveGold: {
@@ -2285,5 +2562,238 @@ const styles = StyleSheet.create({
   fullscreenImage: {
     width: '100%',
     height: '100%',
+  },
+
+  // Merchant Edit Card & Diff Styles
+  cardMerchantEdit: {
+    backgroundColor: '#121215',
+    borderWidth: 1,
+    borderColor: '#2E2E38',
+    borderRadius: 14,
+    padding: 16,
+    marginBottom: 16,
+  },
+  badgeAmber: {
+    backgroundColor: 'rgba(245, 158, 11, 0.2)',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: 'rgba(245, 158, 11, 0.4)',
+  },
+  badgeAmberText: {
+    color: '#FBBF24',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  editShopName: {
+    color: '#FFFFFF',
+    fontSize: 17,
+    fontWeight: '900',
+    marginTop: 6,
+    marginBottom: 2,
+  },
+  editIdText: {
+    color: '#71717A',
+    fontSize: 11,
+    marginBottom: 12,
+  },
+  diffComparisonBox: {
+    backgroundColor: '#09090B',
+    borderWidth: 1,
+    borderColor: '#27272A',
+    borderRadius: 10,
+    padding: 12,
+    gap: 10,
+  },
+  diffComparisonHeader: {
+    color: '#FACC15',
+    fontSize: 12,
+    fontWeight: '800',
+    marginBottom: 2,
+  },
+  diffItemBox: {
+    backgroundColor: '#18181B',
+    borderWidth: 1,
+    borderColor: '#27272A',
+    borderRadius: 8,
+    padding: 10,
+  },
+  diffItemBoxChanged: {
+    borderColor: '#F59E0B',
+    backgroundColor: 'rgba(245, 158, 11, 0.06)',
+  },
+  diffItemTitle: {
+    color: '#A1A1AA',
+    fontSize: 11,
+    fontWeight: '700',
+    marginBottom: 4,
+  },
+  diffValueRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  diffOldVal: {
+    color: '#71717A',
+    fontSize: 12,
+    textDecorationLine: 'line-through',
+  },
+  diffArrow: {
+    color: '#F59E0B',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  diffNewVal: {
+    color: '#D4D4D8',
+    fontSize: 12,
+  },
+  diffNewValHighlight: {
+    color: '#4ADE80',
+    fontWeight: '700',
+  },
+  reasonBox: {
+    backgroundColor: '#1C1917',
+    borderWidth: 1,
+    borderColor: '#78350F',
+    borderRadius: 6,
+    padding: 8,
+    marginTop: 4,
+  },
+  reasonLabel: {
+    color: '#FBBF24',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  reasonText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    marginTop: 2,
+  },
+  docLabel: {
+    color: '#D4D4D8',
+    fontSize: 12,
+    fontWeight: '700',
+    marginBottom: 6,
+  },
+  docThumbContainer: {
+    height: 140,
+    borderRadius: 8,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: '#3F3F46',
+    position: 'relative',
+  },
+  docThumbImage: {
+    width: '100%',
+    height: '100%',
+  },
+  editActionRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 14,
+  },
+  approveEditBtn: {
+    flex: 1,
+    backgroundColor: '#22C55E',
+    paddingVertical: 12,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  approveEditBtnText: {
+    color: '#000000',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  rejectEditBtn: {
+    flex: 1,
+    backgroundColor: '#EF4444',
+    paddingVertical: 12,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  rejectEditBtnText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+
+  // Reject Modal Styles
+  rejectModalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.85)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20,
+  },
+  rejectModalContent: {
+    width: '100%',
+    maxWidth: 440,
+    backgroundColor: '#18181B',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#3F3F46',
+    padding: 20,
+  },
+  rejectModalTitle: {
+    color: '#EF4444',
+    fontSize: 16,
+    fontWeight: '900',
+    marginBottom: 6,
+  },
+  rejectModalShop: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '700',
+    marginBottom: 6,
+  },
+  rejectModalSub: {
+    color: '#A1A1AA',
+    fontSize: 12,
+    lineHeight: 18,
+    marginBottom: 12,
+  },
+  rejectInput: {
+    backgroundColor: '#09090B',
+    borderWidth: 1,
+    borderColor: '#3F3F46',
+    borderRadius: 8,
+    padding: 12,
+    color: '#FFFFFF',
+    fontSize: 13,
+    height: 80,
+    textAlignVertical: 'top',
+    marginBottom: 16,
+  },
+  rejectModalBtns: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  cancelRejectBtn: {
+    flex: 1,
+    backgroundColor: '#27272A',
+    paddingVertical: 10,
+    borderRadius: 8,
+    alignItems: 'center',
+  },
+  cancelRejectText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  confirmRejectBtn: {
+    flex: 1,
+    backgroundColor: '#EF4444',
+    paddingVertical: 10,
+    borderRadius: 8,
+    alignItems: 'center',
+  },
+  confirmRejectText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '800',
   },
 });

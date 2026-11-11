@@ -157,6 +157,14 @@ export default function MerchantHomeScreen() {
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <TouchableOpacity
             style={styles.refreshBtn}
+            onPress={() => router.push('/(merchant)/profile')}
+            activeOpacity={0.8}
+            accessibilityLabel="โปรไฟล์ร้านค้า"
+          >
+            <TabIcon name="user" size={18} color="#FFFFFF" />
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.refreshBtn}
             onPress={handleHomePress}
             activeOpacity={0.8}
             accessibilityLabel="กลับหน้าหลักร้านค้า"
@@ -348,6 +356,23 @@ export default function MerchantHomeScreen() {
             <View>
               <Text style={styles.navActionTitle}>รีวิว & คะแนนร้านค้า (Rating)</Text>
               <Text style={styles.navActionSub}>คะแนน 4.9 ดาว (128 รีวิว), อ่านคำชม & ตอบกลับ</Text>
+            </View>
+          </View>
+          <Text style={styles.navActionArrow}>→</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.navActionCard}
+          onPress={() => router.push('/(merchant)/profile')}
+          activeOpacity={0.8}
+        >
+          <View style={styles.navActionLeft}>
+            <View style={[styles.navActionIconBox, { backgroundColor: '#FB923C' }]}>
+              <TabIcon name="user" size={22} color="#000000" />
+            </View>
+            <View style={{ flex: 1, marginRight: 8 }}>
+              <Text style={styles.navActionTitle}>โปรไฟล์ร้านค้า & รูปภาพแบนเนอร์</Text>
+              <Text style={styles.navActionSub}>เปลี่ยนรูปปก, รูปแบนเนอร์, ข้อมูลร้าน, ขอเปลี่ยนบัญชี/เบอร์โทร</Text>
             </View>
           </View>
           <Text style={styles.navActionArrow}>→</Text>

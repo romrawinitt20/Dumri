@@ -40,6 +40,7 @@ import {
 } from '../../src/services/withdrawalService';
 import { MerchantRegistrationService } from '../../src/services/merchantRegistrationService';
 import { RiderRegistrationService } from '../../src/services/riderRegistrationService';
+import { MerchantProfileService } from '../../src/services/merchantProfileService';
 
 export default function AdminDashboardScreen() {
   const router = useRouter();
@@ -48,8 +49,10 @@ export default function AdminDashboardScreen() {
   const modalScrollRef = useRef<ScrollView>(null);
   const [latestPendingMerchant, setLatestPendingMerchant] = useState<any | null>(null);
   const [latestPendingRider, setLatestPendingRider] = useState<any | null>(null);
+  const [latestPendingMerchantEdit, setLatestPendingMerchantEdit] = useState<any | null>(null);
   const [pendingMerchantsCount, setPendingMerchantsCount] = useState<number>(0);
   const [pendingRidersCount, setPendingRidersCount] = useState<number>(0);
+  const [pendingMerchantEditsCount, setPendingMerchantEditsCount] = useState<number>(0);
   const [stats, setStats] = useState({
     today_orders: 14,
     today_gmv: 4850,
@@ -305,6 +308,19 @@ export default function AdminDashboardScreen() {
         setPendingWithdrawalSummary(wdSummary);
       } catch (wdErr) {
         console.warn('Error loading withdrawal summary in admin:', wdErr);
+      }
+
+      // Load pending merchant profile edit requests
+      try {
+        const localEdits = await MerchantProfileService.getPendingChangeRequests();
+        setPendingMerchantEditsCount(localEdits.length);
+        if (localEdits.length > 0) {
+          setLatestPendingMerchantEdit(localEdits[0]);
+        } else {
+          setLatestPendingMerchantEdit(null);
+        }
+      } catch (editErr) {
+        console.warn('Error loading merchant edits in admin:', editErr);
       }
 
       setStats({
@@ -950,7 +966,43 @@ export default function AdminDashboardScreen() {
 
             <View style={styles.alertDivider} />
 
-            {/* 3. แจ้งถอนเงิน On-Demand Payout (Withdrawals) */}
+            {/* 3. ขอแก้ข้อมูลสำคัญร้านค้า (Merchant Profile Edits) */}
+            <TouchableOpacity
+              style={[
+                styles.categoryAlertRow,
+                pendingMerchantEditsCount > 0 && styles.categoryAlertRowAmber,
+              ]}
+              onPress={() => router.push('/(admin)/verify?tab=merchant_edits')}
+              activeOpacity={0.8}
+            >
+              <View style={[styles.categoryIconBox, { backgroundColor: 'rgba(245, 158, 11, 0.15)' }]}>
+                <Text style={{ fontSize: 18 }}>📝</Text>
+              </View>
+              <View style={{ flex: 1, paddingHorizontal: 10 }}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <Text style={[styles.categoryAlertTitle, pendingMerchantEditsCount > 0 && { color: '#F59E0B' }]}>
+                    ขอแก้ข้อมูลสำคัญร้านค้า (เบอร์/บัญชี/เจ้าของ)
+                  </Text>
+                  <View style={[styles.categoryAlertBadge, pendingMerchantEditsCount > 0 ? styles.badgeAmber : styles.badgeInactive]}>
+                    <Text style={[styles.categoryAlertBadgeText, pendingMerchantEditsCount > 0 && { color: '#000000', fontWeight: '900' }]}>
+                      {pendingMerchantEditsCount} คำขอ
+                    </Text>
+                  </View>
+                </View>
+                {latestPendingMerchantEdit ? (
+                  <Text style={styles.categoryAlertSub} numberOfLines={1}>
+                    ล่าสุด: ร้าน "{latestPendingMerchantEdit.shop_name}" (ยื่นขอแก้ {latestPendingMerchantEdit.requested_data.bank_name ? 'บัญชี' : 'ข้อมูล'})
+                  </Text>
+                ) : (
+                  <Text style={styles.categoryAlertSubMuted}>ไม่มีคำขอแก้ไขข้อมูลสำคัญในขณะนี้</Text>
+                )}
+              </View>
+              <Text style={{ color: '#71717A', fontSize: 14 }}>→</Text>
+            </TouchableOpacity>
+
+            <View style={styles.alertDivider} />
+
+            {/* 4. แจ้งถอนเงิน On-Demand Payout (Withdrawals) */}
             <TouchableOpacity
               style={[
                 styles.categoryAlertRow,
@@ -3220,6 +3272,9 @@ const styles = StyleSheet.create({
   categoryAlertRowOrange: {
     backgroundColor: 'rgba(251, 146, 60, 0.06)',
   },
+  categoryAlertRowAmber: {
+    backgroundColor: 'rgba(245, 158, 11, 0.08)',
+  },
   categoryAlertRowGold: {
     backgroundColor: 'rgba(250, 204, 21, 0.06)',
   },
@@ -3258,6 +3313,9 @@ const styles = StyleSheet.create({
   },
   badgeOrange: {
     backgroundColor: '#FB923C',
+  },
+  badgeAmber: {
+    backgroundColor: '#F59E0B',
   },
   badgeGold: {
     backgroundColor: '#FACC15',

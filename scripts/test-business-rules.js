@@ -376,6 +376,160 @@ test('Rider Registration: Proximity GPS matching automatically detects closest z
   assert.strictEqual(matchZone(17.0650, 103.1190), 3);
 });
 
+// 10. Merchant Profile Management & Admin Approval Workflow for Sensitive Data
+class MockMerchantProfileEngine {
+  constructor() {
+    this.activeProfile = {
+      user_id: 2,
+      shop_name: 'Khao Man Gai Midnight',
+      owner_name: 'นายสมชาย ค้าขายดี',
+      phone: '0898765432',
+      bank_name: 'ไทยพาณิชย์ (SCB)',
+      bank_account: '405-2-99881-4',
+      bank_account_name: 'นายสมชาย ค้าขายดี',
+      cover_url: 'https://images.unsplash.com/default-cover',
+      banner_url: 'https://images.unsplash.com/default-banner',
+      description: 'ข้าวมันไก่ตอนสูตรเด็ด',
+      prep_time_min: 15,
+    };
+    this.requests = [];
+  }
+
+  updateDirect(visualsAndGeneral) {
+    if (visualsAndGeneral.cover_url !== undefined) this.activeProfile.cover_url = visualsAndGeneral.cover_url;
+    if (visualsAndGeneral.banner_url !== undefined) this.activeProfile.banner_url = visualsAndGeneral.banner_url;
+    if (visualsAndGeneral.description !== undefined) this.activeProfile.description = visualsAndGeneral.description;
+    if (visualsAndGeneral.prep_time_min !== undefined) this.activeProfile.prep_time_min = visualsAndGeneral.prep_time_min;
+    return { ...this.activeProfile };
+  }
+
+  requestSensitiveUpdate(sensitiveFields) {
+    const isOwnerChanged = sensitiveFields.owner_name && sensitiveFields.owner_name !== this.activeProfile.owner_name;
+    const isPhoneChanged = sensitiveFields.phone && sensitiveFields.phone !== this.activeProfile.phone;
+    const isBankChanged = (sensitiveFields.bank_name && sensitiveFields.bank_name !== this.activeProfile.bank_name) ||
+                          (sensitiveFields.bank_account && sensitiveFields.bank_account !== this.activeProfile.bank_account);
+
+    if (!isOwnerChanged && !isPhoneChanged && !isBankChanged) {
+      throw new Error('ไม่พบการเปลี่ยนแปลงในข้อมูลสำคัญ');
+    }
+
+    const req = {
+      id: `req_chg_${Date.now()}`,
+      merchant_id: this.activeProfile.user_id,
+      shop_name: this.activeProfile.shop_name,
+      current_data: {
+        owner_name: this.activeProfile.owner_name,
+        phone: this.activeProfile.phone,
+        bank_name: this.activeProfile.bank_name,
+        bank_account: this.activeProfile.bank_account,
+      },
+      requested_data: { ...sensitiveFields },
+      status: 'pending',
+      created_at: new Date().toISOString(),
+    };
+    this.requests.push(req);
+    return req;
+  }
+
+  adminApprove(reqId) {
+    const req = this.requests.find((r) => r.id === reqId);
+    if (!req) throw new Error('ไม่พบคำขอ');
+    req.status = 'approved';
+    req.reviewed_at = new Date().toISOString();
+    // Commit new values to active profile
+    if (req.requested_data.owner_name) this.activeProfile.owner_name = req.requested_data.owner_name;
+    if (req.requested_data.phone) this.activeProfile.phone = req.requested_data.phone;
+    if (req.requested_data.bank_name) this.activeProfile.bank_name = req.requested_data.bank_name;
+    if (req.requested_data.bank_account) this.activeProfile.bank_account = req.requested_data.bank_account;
+    return req;
+  }
+
+  adminReject(reqId, reason) {
+    const req = this.requests.find((r) => r.id === reqId);
+    if (!req) throw new Error('ไม่พบคำขอ');
+    req.status = 'rejected';
+    req.rejection_reason = reason;
+    req.reviewed_at = new Date().toISOString();
+    // Active profile remains UNCHANGED
+    return req;
+  }
+}
+
+test('Merchant Profile: Direct branding updates (Cover URL, Banner URL, Description) take effect immediately', () => {
+  const engine = new MockMerchantProfileEngine();
+  const updated = engine.updateDirect({
+    cover_url: 'https://images.unsplash.com/new-cover-photo-800w',
+    banner_url: 'https://images.unsplash.com/new-banner-photo-1200w',
+    description: 'ข้าวมันไก่ตอนสูตรเด็ด น้ำจิ้มเข้มข้น ไก่นุ่มชุ่มฉ่ำ',
+    prep_time_min: 20,
+  });
+
+  assert.strictEqual(updated.cover_url, 'https://images.unsplash.com/new-cover-photo-800w');
+  assert.strictEqual(updated.banner_url, 'https://images.unsplash.com/new-banner-photo-1200w');
+  assert.strictEqual(updated.description, 'ข้าวมันไก่ตอนสูตรเด็ด น้ำจิ้มเข้มข้น ไก่นุ่มชุ่มฉ่ำ');
+  assert.strictEqual(updated.prep_time_min, 20);
+});
+
+test('Merchant Profile: Sensitive info changes (Phone, Bank, Owner Name) trigger pending admin approval request and do not alter active profile immediately', () => {
+  const engine = new MockMerchantProfileEngine();
+  const req = engine.requestSensitiveUpdate({
+    owner_name: 'นายสมชาย ค้าขายดี (เปลี่ยนเป็นชื่อนิติบุคคล)',
+    phone: '0819998877',
+    bank_name: 'กสิกรไทย (KBANK)',
+    bank_account: '098-7-65432-1',
+    reason: 'เปลี่ยนเบอร์ติดต่อหลักและบัญชีบริษัท',
+  });
+
+  assert.strictEqual(req.status, 'pending');
+  assert.strictEqual(req.requested_data.phone, '0819998877');
+  assert.strictEqual(req.requested_data.bank_name, 'กสิกรไทย (KBANK)');
+  assert.strictEqual(req.requested_data.bank_account, '098-7-65432-1');
+
+  // Verify that active profile STILL retains original safe payout values
+  assert.strictEqual(engine.activeProfile.phone, '0898765432');
+  assert.strictEqual(engine.activeProfile.bank_name, 'ไทยพาณิชย์ (SCB)');
+  assert.strictEqual(engine.activeProfile.bank_account, '405-2-99881-4');
+  assert.strictEqual(engine.activeProfile.owner_name, 'นายสมชาย ค้าขายดี');
+});
+
+test('Merchant Profile: Admin approval commits the new sensitive values to active profile and transitions request to approved', () => {
+  const engine = new MockMerchantProfileEngine();
+  const req = engine.requestSensitiveUpdate({
+    phone: '0819998877',
+    bank_name: 'กสิกรไทย (KBANK)',
+    bank_account: '098-7-65432-1',
+    owner_name: 'นายสมชาย ค้าขายดี (อนุมัติแล้ว)',
+  });
+
+  engine.adminApprove(req.id);
+
+  assert.strictEqual(req.status, 'approved');
+  assert.strictEqual(engine.activeProfile.phone, '0819998877');
+  assert.strictEqual(engine.activeProfile.bank_name, 'กสิกรไทย (KBANK)');
+  assert.strictEqual(engine.activeProfile.bank_account, '098-7-65432-1');
+  assert.strictEqual(engine.activeProfile.owner_name, 'นายสมชาย ค้าขายดี (อนุมัติแล้ว)');
+});
+
+test('Merchant Profile: Admin rejection retains the original approved sensitive values and records rejection reason', () => {
+  const engine = new MockMerchantProfileEngine();
+  const req = engine.requestSensitiveUpdate({
+    phone: '0819998877',
+    bank_name: 'กสิกรไทย (KBANK)',
+    bank_account: '098-7-65432-1',
+    owner_name: 'ชื่อไม่ตรงกับสมุดบัญชี',
+  });
+
+  engine.adminReject(req.id, 'เลขที่บัญชีและชื่อผู้ถือไม่ตรงกับหลักฐานสมุดบัญชีที่แนบมา');
+
+  assert.strictEqual(req.status, 'rejected');
+  assert.strictEqual(req.rejection_reason, 'เลขที่บัญชีและชื่อผู้ถือไม่ตรงกับหลักฐานสมุดบัญชีที่แนบมา');
+
+  // Active profile remains unchanged
+  assert.strictEqual(engine.activeProfile.phone, '0898765432');
+  assert.strictEqual(engine.activeProfile.bank_name, 'ไทยพาณิชย์ (SCB)');
+  assert.strictEqual(engine.activeProfile.bank_account, '405-2-99881-4');
+});
+
 console.log('\n----------------------------------------------------');
 console.log(`🎯 RESULTS: ${passedTests} / ${totalTests} TESTS PASSED (100%)`);
 console.log('----------------------------------------------------\n');

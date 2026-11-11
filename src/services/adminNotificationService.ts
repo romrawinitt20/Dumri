@@ -4,7 +4,13 @@ import { supabase } from '../lib/supabase';
 
 export interface AdminNotification {
   id: string;
-  type: 'merchant_registration' | 'rider_registration' | 'payment_slip' | 'withdrawal_request' | 'general';
+  type:
+    | 'merchant_registration'
+    | 'rider_registration'
+    | 'merchant_change_request'
+    | 'payment_slip'
+    | 'withdrawal_request'
+    | 'general';
   title: string;
   body: string;
   data?: any;
@@ -97,6 +103,45 @@ export class AdminNotificationService {
       created_at: nowIso,
       is_read: false,
       action_url: '/(admin)/verify?tab=riders',
+    };
+
+    await this.saveAndDispatch(notif);
+    return notif;
+  }
+
+  /**
+   * Send notification to admin when a merchant requests critical profile updates (phone, bank, owner name)
+   */
+  static async notifyMerchantChangeRequest(params: {
+    requestId: string;
+    merchantId: number;
+    shopName: string;
+    ownerName: string;
+    phone: string;
+    bankName: string;
+    bankAccount: string;
+    changedFields: string[];
+  }): Promise<AdminNotification> {
+    const nowIso = new Date().toISOString();
+    const notif: AdminNotification = {
+      id: `notif_chg_${Date.now()}_${params.merchantId}`,
+      type: 'merchant_change_request',
+      title: `📝 ร้านค้าขอแก้ข้อมูลสำคัญ: ${params.shopName}`,
+      body: `ร้าน "${params.shopName}" ขอแก้ไข ${params.changedFields.join(', ')} (โทร: ${params.phone}, บัญชี: ${params.bankName} ${params.bankAccount}) รอแอดมินตรวจสอบและอนุมัติ`,
+      data: {
+        requestId: params.requestId,
+        merchantId: params.merchantId,
+        shopName: params.shopName,
+        ownerName: params.ownerName,
+        phone: params.phone,
+        bankName: params.bankName,
+        bankAccount: params.bankAccount,
+        changedFields: params.changedFields,
+        created_at: nowIso,
+      },
+      created_at: nowIso,
+      is_read: false,
+      action_url: '/(admin)/verify?tab=merchant_edits',
     };
 
     await this.saveAndDispatch(notif);
@@ -201,6 +246,7 @@ export class AdminNotificationService {
   static async getCategorizedCounts(): Promise<{
     merchants: number;
     riders: number;
+    merchant_edits: number;
     withdrawals: number;
     slips: number;
     total: number;
@@ -209,12 +255,14 @@ export class AdminNotificationService {
     const unread = list.filter((n) => !n.is_read);
     const merchants = unread.filter((n) => n.type === 'merchant_registration').length;
     const riders = unread.filter((n) => n.type === 'rider_registration').length;
+    const merchant_edits = unread.filter((n) => n.type === 'merchant_change_request').length;
     const withdrawals = unread.filter((n) => n.type === 'withdrawal_request').length;
     const slips = unread.filter((n) => n.type === 'payment_slip').length;
 
     return {
       merchants,
       riders,
+      merchant_edits,
       withdrawals,
       slips,
       total: unread.length,

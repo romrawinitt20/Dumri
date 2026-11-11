@@ -48,6 +48,7 @@ export type MerchantProfile = {
   zone_id: number | null;
   gp_tier_id: number | null;
   cover_url: string | null;
+  banner_url?: string | null;
   is_open: boolean;
   is_verified: boolean;
   prep_time_min: number;
@@ -55,7 +56,35 @@ export type MerchantProfile = {
   rating_count: number;
   bank_name: string | null;
   bank_account: string | null;
+  bank_account_name?: string | null;
   storefront_image_url?: string | null;
+};
+
+export type MerchantProfileChangeRequest = {
+  id: string;
+  merchant_id: number;
+  shop_name: string;
+  current_data: {
+    owner_name: string;
+    phone: string;
+    bank_name: string;
+    bank_account: string;
+    bank_account_name?: string;
+  };
+  requested_data: {
+    owner_name: string;
+    phone: string;
+    bank_name: string;
+    bank_account: string;
+    bank_account_name?: string;
+    reason?: string;
+    supporting_photo_url?: string | null;
+  };
+  status: 'pending' | 'approved' | 'rejected';
+  rejection_reason?: string;
+  created_at: string;
+  reviewed_at?: string;
+  reviewed_by?: string;
 };
 
 export type RiderProfile = {
