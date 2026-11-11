@@ -61,23 +61,37 @@ export class AdminNotificationService {
     userId: number;
     fullName: string;
     phone: string;
+    licenseNo?: string;
     vehiclePlate: string;
     vehicleType?: string;
+    vehicleModel?: string;
     zone?: string;
+    gpsLat?: number;
+    gpsLng?: number;
+    driverLicensePhotoUri?: string;
+    idCardPhotoUri?: string;
+    vehiclePhotoUri?: string;
   }): Promise<AdminNotification> {
     const nowIso = new Date().toISOString();
     const notif: AdminNotification = {
       id: `notif_r_${Date.now()}_${params.userId}`,
       type: 'rider_registration',
       title: `🛵 ไรเดอร์ใหม่รออนุมัติ: ${params.fullName}`,
-      body: `ไรเดอร์ ${params.fullName} (${params.phone}, ทะเบียน ${params.vehiclePlate}) ส่งเอกสารสมัครเข้าร่วมทีมจัดส่ง รอตรวจสอบและอนุมัติ`,
+      body: `ไรเดอร์ ${params.fullName} (${params.phone}, ทะเบียน ${params.vehiclePlate}) แนบรูปถ่ายใบขับขี่ (เลขที่ ${params.licenseNo || '-'}) และพิกัดโซน ${params.zone || 'เมืองมหาสารคาม'} รอแอดมินตรวจสอบเอกสารและอนุมัติ`,
       data: {
         userId: params.userId,
         fullName: params.fullName,
         phone: params.phone,
+        licenseNo: params.licenseNo,
         vehiclePlate: params.vehiclePlate,
         vehicleType: params.vehicleType,
+        vehicleModel: params.vehicleModel,
         zone: params.zone,
+        gpsLat: params.gpsLat,
+        gpsLng: params.gpsLng,
+        driverLicensePhotoUri: params.driverLicensePhotoUri,
+        idCardPhotoUri: params.idCardPhotoUri,
+        vehiclePhotoUri: params.vehiclePhotoUri,
         created_at: nowIso,
       },
       created_at: nowIso,

@@ -220,9 +220,16 @@ export class RiderRegistrationService {
         userId,
         fullName: input.fullName.trim(),
         phone: cleanPhone,
+        licenseNo: input.licenseNo?.trim(),
         vehiclePlate: input.vehiclePlate.trim(),
         vehicleType: input.vehicleType,
+        vehicleModel: input.vehicleModel?.trim(),
         zone: input.zoneName,
+        gpsLat: input.gpsLat,
+        gpsLng: input.gpsLng,
+        driverLicensePhotoUri: input.driverLicensePhotoUri,
+        idCardPhotoUri: input.idCardPhotoUri,
+        vehiclePhotoUri: input.vehiclePhotoUri,
       });
     } catch (err: any) {
       console.warn('AsyncStorage pending save error:', err);

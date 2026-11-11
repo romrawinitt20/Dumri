@@ -626,9 +626,61 @@ export default function AdminVerifyScreen() {
 
                       <View style={styles.metaBox}>
                         <Text style={styles.metaText}>🪪 ข้อมูล: {r.info}</Text>
+                        <Text style={styles.metaText}>🪪 ใบขับขี่: <Text style={{ color: '#FACC15', fontWeight: '700' }}>{r.license_no || 'มีใบขับขี่'}</Text></Text>
+                        {r.gps_lat && r.gps_lng && (
+                          <Text style={styles.metaText}>📍 พิกัด GPS: {r.gps_lat}, {r.gps_lng} (โซน: {r.zone})</Text>
+                        )}
                         <Text style={styles.metaText}>🏦 บัญชีรับเงินค่ารอบ: <Text style={{ color: '#FB923C', fontWeight: '700' }}>{r.bank}</Text></Text>
                         <Text style={styles.metaText}>🛵 เงื่อนไขค่ารอบ: ไรเดอร์รับ 100% ของค่าส่งตามระยะทางจริง</Text>
                       </View>
+
+                      {/* Driver License & Vehicle Photo Thumbnails on Card */}
+                      {(r.driver_license_photo_url || r.vehicle_photo_url) && (
+                        <View style={{ flexDirection: 'row', gap: 10, marginVertical: 8 }}>
+                          {r.driver_license_photo_url && (
+                            <TouchableOpacity
+                              style={{ flex: 1 }}
+                              onPress={() =>
+                                handleOpenFullscreenPhoto(
+                                  r.driver_license_photo_url!,
+                                  `รูปใบขับขี่: ${r.full_name} (${r.license_no || '-'})`
+                                )
+                              }
+                              activeOpacity={0.85}
+                            >
+                              <Image
+                                source={{ uri: r.driver_license_photo_url }}
+                                style={styles.storefrontPhoto}
+                                resizeMode="cover"
+                              />
+                              <Text style={{ color: '#4ADE80', fontSize: 11, fontWeight: '700', marginTop: 4 }}>
+                                🪪 ใบขับขี่ (แตะเพื่อซูม)
+                              </Text>
+                            </TouchableOpacity>
+                          )}
+                          {r.vehicle_photo_url && (
+                            <TouchableOpacity
+                              style={{ flex: 1 }}
+                              onPress={() =>
+                                handleOpenFullscreenPhoto(
+                                  r.vehicle_photo_url!,
+                                  `รูปยานพาหนะ: ${r.vehicle_plate || r.full_name}`
+                                )
+                              }
+                              activeOpacity={0.85}
+                            >
+                              <Image
+                                source={{ uri: r.vehicle_photo_url }}
+                                style={styles.storefrontPhoto}
+                                resizeMode="cover"
+                              />
+                              <Text style={{ color: '#FB923C', fontSize: 11, fontWeight: '700', marginTop: 4 }}>
+                                🛵 ทะเบียนรถ (แตะเพื่อซูม)
+                              </Text>
+                            </TouchableOpacity>
+                          )}
+                        </View>
+                      )}
 
                       {/* Deep Audit Button for Rider */}
                       <TouchableOpacity

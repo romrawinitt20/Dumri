@@ -39,6 +39,7 @@ import {
   WithdrawalRequesterType,
 } from '../../src/services/withdrawalService';
 import { MerchantRegistrationService } from '../../src/services/merchantRegistrationService';
+import { RiderRegistrationService } from '../../src/services/riderRegistrationService';
 
 export default function AdminDashboardScreen() {
   const router = useRouter();
@@ -46,8 +47,9 @@ export default function AdminDashboardScreen() {
   const scrollRef = useRef<ScrollView>(null);
   const modalScrollRef = useRef<ScrollView>(null);
   const [latestPendingMerchant, setLatestPendingMerchant] = useState<any | null>(null);
+  const [latestPendingRider, setLatestPendingRider] = useState<any | null>(null);
   const [pendingMerchantsCount, setPendingMerchantsCount] = useState<number>(0);
-  const [pendingRidersCount, setPendingRidersCount] = useState<number>(1);
+  const [pendingRidersCount, setPendingRidersCount] = useState<number>(0);
   const [stats, setStats] = useState({
     today_orders: 14,
     today_gmv: 4850,
@@ -262,9 +264,13 @@ export default function AdminDashboardScreen() {
 
       // Load real-time pending merchants & riders for approval alerts
       let mCount = 0;
-      let rCount = 1;
+      let rCount = 0;
       try {
-        const localMerchants = await MerchantRegistrationService.getPendingMerchants();
+        const [localMerchants, localRiders] = await Promise.all([
+          MerchantRegistrationService.getPendingMerchants(),
+          RiderRegistrationService.getPendingRiders(),
+        ]);
+
         mCount = localMerchants.length;
         setPendingMerchantsCount(localMerchants.length);
         if (localMerchants.length > 0) {
@@ -273,12 +279,20 @@ export default function AdminDashboardScreen() {
           setLatestPendingMerchant(null);
         }
 
+        rCount = localRiders.length;
+        setPendingRidersCount(localRiders.length);
+        if (localRiders.length > 0) {
+          setLatestPendingRider(localRiders[0]);
+        } else {
+          setLatestPendingRider(null);
+        }
+
         const { data: usersData } = await supabase.rpc('fn_admin_pending');
         if (usersData) {
           const riders = usersData.filter((u: any) => u.role === 'rider');
           if (riders.length > 0) {
-            rCount = riders.length;
-            setPendingRidersCount(riders.length);
+            rCount = Math.max(rCount, riders.length);
+            setPendingRidersCount(rCount);
           }
         }
       } catch (err) {
@@ -921,9 +935,15 @@ export default function AdminDashboardScreen() {
                     </Text>
                   </View>
                 </View>
-                <Text style={styles.categoryAlertSub} numberOfLines={1}>
-                  มีผู้สมัครเป็นไรเดอร์ส่งอาหาร รอตรวจสอบเอกสารใบขับขี่
-                </Text>
+                {latestPendingRider ? (
+                  <Text style={styles.categoryAlertSub} numberOfLines={1}>
+                    ล่าสุด: {latestPendingRider.full_name} ({latestPendingRider.vehicle_plate || latestPendingRider.phone}) · มีใบขับขี่พร้อมตรวจ
+                  </Text>
+                ) : (
+                  <Text style={styles.categoryAlertSub} numberOfLines={1}>
+                    มีผู้สมัครเป็นไรเดอร์ส่งอาหาร รอตรวจสอบเอกสารใบขับขี่
+                  </Text>
+                )}
               </View>
               <Text style={{ color: '#71717A', fontSize: 14 }}>→</Text>
             </TouchableOpacity>
