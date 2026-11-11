@@ -239,8 +239,16 @@ export default function AdminVerifyScreen() {
         console.warn('Error reading local pending riders:', riderErr);
       }
 
-      // Sample rider application for testing if none in DB
-      if (!userList.some((u) => u.role === 'rider')) {
+      // Load disqualified applications blacklist to permanently exclude
+      let disqualifiedIds = new Set<number>();
+      try {
+        const rawDisqualified = await AsyncStorage.getItem('dumri_disqualified_applications');
+        const disqualifiedList: any[] = rawDisqualified ? JSON.parse(rawDisqualified) : [];
+        disqualifiedIds = new Set(disqualifiedList.map((d: any) => d.user_id));
+      } catch {}
+
+      // Sample rider application for testing ONLY IF none in DB and NOT previously disqualified/deleted
+      if (!userList.some((u) => u.role === 'rider') && !disqualifiedIds.has(88881)) {
         userList.push({
           user_id: 88881,
           full_name: 'นายกิตติพงษ์ ว่องไว',
@@ -259,20 +267,48 @@ export default function AdminVerifyScreen() {
         });
       }
 
+      // Filter out ANY disqualified user from userList
+      userList = userList.filter((u) => !disqualifiedIds.has(u.user_id));
+
       // 2.3 Enrich with audit tracking / rejected applications (Status: รอแก้ไข)
       try {
         const rawRejected = await AsyncStorage.getItem('dumri_rejected_applications');
         if (rawRejected) {
           const rejectedList = JSON.parse(rawRejected);
           const rejectedMap = new Map<number, any>(rejectedList.map((item: any) => [item.user_id, item]));
+          let needsCleanRejected = false;
+
           userList.forEach((u) => {
-            if (rejectedMap.has(u.user_id)) {
+            if (!disqualifiedIds.has(u.user_id) && rejectedMap.has(u.user_id)) {
               const rej: any = rejectedMap.get(u.user_id);
-              u.status = 'needs_revision';
-              u.rejection_reason = rej.rejection_reason;
-              u.rejected_at = rej.rejected_at;
+              // If previously marked as "ไม่ผ่านคุณสมบัติ" or "ตัดสิทธิ์", treat as disqualified!
+              if (
+                rej.rejection_reason &&
+                (rej.rejection_reason.includes('ไม่ผ่านคุณสมบัติ') || rej.rejection_reason.includes('ตัดสิทธิ์'))
+              ) {
+                u.status = 'disqualified';
+                disqualifiedIds.add(u.user_id);
+                needsCleanRejected = true;
+              } else {
+                u.status = 'needs_revision';
+                u.rejection_reason = rej.rejection_reason;
+                u.rejected_at = rej.rejected_at;
+              }
             }
           });
+
+          // Filter out any disqualified user
+          userList = userList.filter((u) => u.status !== 'disqualified' && !disqualifiedIds.has(u.user_id));
+
+          if (needsCleanRejected) {
+            const cleaned = rejectedList.filter(
+              (item: any) =>
+                !item.rejection_reason?.includes('ไม่ผ่านคุณสมบัติ') &&
+                !item.rejection_reason?.includes('ตัดสิทธิ์') &&
+                !disqualifiedIds.has(item.user_id)
+            );
+            await AsyncStorage.setItem('dumri_rejected_applications', JSON.stringify(cleaned));
+          }
         }
       } catch (rejErr) {
         console.warn('Error reading rejected applications for audit status:', rejErr);
@@ -405,11 +441,103 @@ export default function AdminVerifyScreen() {
     setUserRejectModalVisible(true);
   };
 
+  // Direct Disqualify user from card or modal (ตัดสิทธิ์ / ไม่ผ่านคุณสมบัติ - หายไปเลยทันที)
+  const handleDirectDisqualify = async (user: PendingUser) => {
+    const doDisqualify = async () => {
+      try {
+        setProcessingId(user.user_id);
+        if (user.role === 'merchant') {
+          await MerchantRegistrationService.disqualifyMerchant(user.user_id);
+        } else if (user.role === 'rider') {
+          await RiderRegistrationService.disqualifyRider(user.user_id);
+        }
+
+        // Clean from dumri_rejected_applications
+        const rawRejected = await AsyncStorage.getItem('dumri_rejected_applications');
+        if (rawRejected) {
+          const rejList = JSON.parse(rawRejected);
+          const filtered = rejList.filter((item: any) => item.user_id !== user.user_id);
+          await AsyncStorage.setItem('dumri_rejected_applications', JSON.stringify(filtered));
+        }
+
+        // Add to dumri_disqualified_applications
+        const rawDisq = await AsyncStorage.getItem('dumri_disqualified_applications');
+        const disqList = rawDisq ? JSON.parse(rawDisq) : [];
+        if (!disqList.some((d: any) => d.user_id === user.user_id)) {
+          disqList.unshift({
+            user_id: user.user_id,
+            role: user.role,
+            status: 'disqualified',
+            reason: 'ไม่ผ่านคุณสมบัติตามเกณฑ์ที่ระบบกำหนด',
+            disqualified_at: new Date().toISOString(),
+          });
+          await AsyncStorage.setItem('dumri_disqualified_applications', JSON.stringify(disqList));
+        }
+
+        try {
+          await supabase.rpc('fn_admin_verify_user', {
+            p_user_id: user.user_id,
+            p_approve: false,
+          });
+        } catch {}
+
+        // Remove from in-memory state immediately so UI updates with 0 lag
+        setPendingUsers((prev) => prev.filter((u) => u.user_id !== user.user_id));
+        setAuditModalVisible(false);
+        setSelectedUserForAudit(null);
+        setUserRejectModalVisible(false);
+        setTargetUserForReject(null);
+
+        Alert.alert(
+          'ยกเลิกใบสมัครเรียบร้อยแล้ว',
+          `ระบบได้ตัดสิทธิ์และยกเลิกใบสมัครของ "${user.full_name || user.title || 'ผู้สมัคร'}" แล้ว (ไม่ผ่านคุณสมบัติ และนำออกจากรายการรอตรวจสอบเรียบร้อยแล้ว)`
+        );
+
+        await loadData();
+      } catch (err: any) {
+        Alert.alert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถยกเลิกใบสมัครได้');
+      } finally {
+        setProcessingId(null);
+      }
+    };
+
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      const confirmed = window.confirm(
+        `ยืนยันไม่ผ่านคุณสมบัติ?\n\nคุณต้องการยกเลิกใบสมัครของ "${user.full_name || user.title || 'ผู้สมัคร'}" หรือไม่?\n\n(ใบสมัครจะถูกตัดสิทธิ์และลบออกจากรายการตรวจสอบทันทีโดยไม่ต้องระบุเหตุผล)`
+      );
+      if (confirmed) {
+        await doDisqualify();
+      }
+    } else {
+      Alert.alert(
+        'ยืนยันไม่ผ่านคุณสมบัติ?',
+        `คุณต้องการยกเลิกใบสมัครของ "${user.full_name || user.title || 'ผู้สมัคร'}" หรือไม่?\n\n(ใบสมัครจะถูกตัดสิทธิ์และลบออกจากรายการตรวจสอบทันทีโดยไม่ต้องระบุเหตุผล)`,
+        [
+          { text: 'ย้อนกลับ', style: 'cancel' },
+          {
+            text: 'ยืนยันยกเลิก & นำออกทันที',
+            style: 'destructive',
+            onPress: doDisqualify,
+          },
+        ]
+      );
+    }
+  };
+
   // Confirm Reject User Application with reason
   const handleConfirmRejectUserApplication = async () => {
     if (!targetUserForReject) return;
     const reasonToSave =
       userRejectionReason.trim() || 'เอกสารภาพถ่ายไม่ชัดเจน หรือข้อมูลไม่ครบถ้วนตามเงื่อนไข กรุณาแก้ไขและส่งใหม่';
+
+    // If reason is "ไม่ผ่านคุณสมบัติ" or "ตัดสิทธิ์", execute disqualify instead of sending revision!
+    if (
+      reasonToSave.includes('ไม่ผ่านคุณสมบัติ') ||
+      reasonToSave.includes('ตัดสิทธิ์')
+    ) {
+      await handleDirectDisqualify(targetUserForReject);
+      return;
+    }
 
     try {
       setProcessingId(targetUserForReject.user_id);
@@ -443,65 +571,10 @@ export default function AdminVerifyScreen() {
     }
   };
 
-  // Disqualify User Application (ยกเลิกแบบไม่มีเหตุผล / ไม่ผ่านคุณสมบัติ - ยกเลิกแล้วหายไปเลย)
+  // Disqualify User Application from modal button
   const handleConfirmDisqualifyUser = async () => {
     if (!targetUserForReject) return;
-    const user = targetUserForReject;
-
-    const doDisqualify = async () => {
-      try {
-        setProcessingId(user.user_id);
-        if (user.role === 'merchant') {
-          await MerchantRegistrationService.disqualifyMerchant(user.user_id);
-        } else if (user.role === 'rider') {
-          await RiderRegistrationService.disqualifyRider(user.user_id);
-        }
-
-        try {
-          await supabase.rpc('fn_admin_verify_user', {
-            p_user_id: user.user_id,
-            p_approve: false,
-          });
-        } catch {}
-
-        Alert.alert(
-          'ยกเลิกใบสมัครเรียบร้อยแล้ว',
-          `ระบบได้ตัดสิทธิ์และยกเลิกใบสมัครของ "${user.full_name}" แล้ว (ไม่ผ่านคุณสมบัติ และนำออกจากรายการรอตรวจสอบเรียบร้อยแล้ว)`
-        );
-
-        setUserRejectModalVisible(false);
-        setTargetUserForReject(null);
-        setAuditModalVisible(false);
-        setSelectedUserForAudit(null);
-        await loadData();
-      } catch (err: any) {
-        Alert.alert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถยกเลิกใบสมัครได้');
-      } finally {
-        setProcessingId(null);
-      }
-    };
-
-    if (Platform.OS === 'web' && typeof window !== 'undefined') {
-      const confirmed = window.confirm(
-        `ยืนยันไม่ผ่านคุณสมบัติ?\n\nคุณต้องการยกเลิกใบสมัครของ "${user.full_name}" หรือไม่?\n(ใบสมัครจะถูกตัดสิทธิ์และนำออกจากรายการตรวจสอบทันทีโดยไม่ต้องระบุเหตุผล)`
-      );
-      if (confirmed) {
-        await doDisqualify();
-      }
-    } else {
-      Alert.alert(
-        'ยืนยันไม่ผ่านคุณสมบัติ?',
-        `คุณต้องการยกเลิกใบสมัครของ "${user.full_name}" หรือไม่?\n\n(ใบสมัครจะถูกตัดสิทธิ์และนำออกจากรายการตรวจสอบทันทีโดยไม่ต้องระบุเหตุผล)`,
-        [
-          { text: 'ย้อนกลับ', style: 'cancel' },
-          {
-            text: 'ยืนยันยกเลิก & นำออกทันที',
-            style: 'destructive',
-            onPress: doDisqualify,
-          },
-        ]
-      );
-    }
+    await handleDirectDisqualify(targetUserForReject);
   };
 
   // Approve Withdrawal Payout
@@ -933,9 +1006,30 @@ export default function AdminVerifyScreen() {
                       {/* Quick Action Buttons */}
                       <View style={styles.actionsRow}>
                         <TouchableOpacity
+                          style={{
+                            backgroundColor: '#271010',
+                            borderWidth: 1.5,
+                            borderColor: '#DC2626',
+                            paddingHorizontal: 12,
+                            paddingVertical: 10,
+                            borderRadius: 8,
+                            justifyContent: 'center',
+                            alignItems: 'center',
+                          }}
+                          disabled={isProcessing}
+                          onPress={() => handleDirectDisqualify(m)}
+                          activeOpacity={0.8}
+                        >
+                          <Text style={{ color: '#FCA5A5', fontSize: 12, fontWeight: '800' }}>
+                            🚫 ไม่ผ่าน / ลบทิ้ง
+                          </Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
                           style={[
                             styles.rejectBtn,
                             (m.status === 'needs_revision' || m.status === 'rejected') && styles.rejectBtnSecondary,
+                            { flex: 1 },
                           ]}
                           disabled={isProcessing}
                           onPress={() => handleOpenUserRejectModal(m)}
@@ -946,11 +1040,11 @@ export default function AdminVerifyScreen() {
                               (m.status === 'needs_revision' || m.status === 'rejected') && { color: '#FACC15' },
                             ]}
                           >
-                            {m.status === 'needs_revision' || m.status === 'rejected' ? '✏️ แก้ไขเหตุผล' : 'ปฏิเสธ'}
+                            {m.status === 'needs_revision' || m.status === 'rejected' ? '✏️ แก้ไขเหตุผล' : 'ขอให้แก้ไข'}
                           </Text>
                         </TouchableOpacity>
                         <TouchableOpacity
-                          style={styles.approveBtnGreen}
+                          style={[styles.approveBtnGreen, { flex: 1.2 }]}
                           disabled={isProcessing}
                           onPress={() => handleVerifyUser(m.user_id, 'merchant', true)}
                         >
@@ -1104,9 +1198,30 @@ export default function AdminVerifyScreen() {
 
                       <View style={styles.actionsRow}>
                         <TouchableOpacity
+                          style={{
+                            backgroundColor: '#271010',
+                            borderWidth: 1.5,
+                            borderColor: '#DC2626',
+                            paddingHorizontal: 12,
+                            paddingVertical: 10,
+                            borderRadius: 8,
+                            justifyContent: 'center',
+                            alignItems: 'center',
+                          }}
+                          disabled={isProcessing}
+                          onPress={() => handleDirectDisqualify(r)}
+                          activeOpacity={0.8}
+                        >
+                          <Text style={{ color: '#FCA5A5', fontSize: 12, fontWeight: '800' }}>
+                            🚫 ไม่ผ่าน / ลบทิ้ง
+                          </Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
                           style={[
                             styles.rejectBtn,
                             (r.status === 'needs_revision' || r.status === 'rejected') && styles.rejectBtnSecondary,
+                            { flex: 1 },
                           ]}
                           disabled={isProcessing}
                           onPress={() => handleOpenUserRejectModal(r)}
@@ -1117,11 +1232,11 @@ export default function AdminVerifyScreen() {
                               (r.status === 'needs_revision' || r.status === 'rejected') && { color: '#FACC15' },
                             ]}
                           >
-                            {r.status === 'needs_revision' || r.status === 'rejected' ? '✏️ แก้ไขเหตุผล' : 'ปฏิเสธ'}
+                            {r.status === 'needs_revision' || r.status === 'rejected' ? '✏️ แก้ไขเหตุผล' : 'ขอให้แก้ไข'}
                           </Text>
                         </TouchableOpacity>
                         <TouchableOpacity
-                          style={styles.approveBtnOrange}
+                          style={[styles.approveBtnOrange, { flex: 1.2 }]}
                           disabled={isProcessing}
                           onPress={() => handleVerifyUser(r.user_id, 'rider', true)}
                         >
@@ -2222,12 +2337,35 @@ export default function AdminVerifyScreen() {
             {/* Sticky Action Footer */}
             <View style={styles.auditModalFooter}>
               <TouchableOpacity
+                style={{
+                  backgroundColor: '#271010',
+                  borderWidth: 1.5,
+                  borderColor: '#DC2626',
+                  paddingHorizontal: 12,
+                  paddingVertical: 12,
+                  borderRadius: 10,
+                  justifyContent: 'center',
+                  alignItems: 'center',
+                }}
+                onPress={() => {
+                  if (selectedUserForAudit) {
+                    handleDirectDisqualify(selectedUserForAudit);
+                  }
+                }}
+                activeOpacity={0.8}
+              >
+                <Text style={{ color: '#FCA5A5', fontSize: 13, fontWeight: '800' }}>
+                  🚫 ไม่ผ่าน / ลบทิ้ง
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
                 style={[
                   styles.modalRejectBtn,
                   (selectedUserForAudit?.status === 'needs_revision' || selectedUserForAudit?.status === 'rejected') && {
                     backgroundColor: '#27272A',
                     borderColor: '#FACC15',
                   },
+                  { flex: 1 },
                 ]}
                 onPress={() => {
                   if (selectedUserForAudit) {
@@ -2244,12 +2382,12 @@ export default function AdminVerifyScreen() {
                   ]}
                 >
                   {selectedUserForAudit?.status === 'needs_revision' || selectedUserForAudit?.status === 'rejected'
-                    ? '✏️ แก้ไขเหตุผล'
-                    : 'ปฏิเสธใบสมัคร'}
+                    ? '✏️ ขอให้แก้ไข'
+                    : 'ขอให้แก้ไข'}
                 </Text>
               </TouchableOpacity>
               <TouchableOpacity
-                style={styles.modalApproveBtn}
+                style={[styles.modalApproveBtn, { flex: 1.2 }]}
                 onPress={() => {
                   if (selectedUserForAudit) {
                     handleVerifyUser(selectedUserForAudit.user_id, selectedUserForAudit.role, true);

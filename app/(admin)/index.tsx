@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useRef, useMemo } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   View,
   Text,
@@ -323,11 +324,21 @@ export default function AdminDashboardScreen() {
           setLatestPendingRider(null);
         }
 
+        let disqualifiedSet = new Set<number>();
+        try {
+          const rawDisq = await AsyncStorage.getItem('dumri_disqualified_applications');
+          if (rawDisq) {
+            disqualifiedSet = new Set(JSON.parse(rawDisq).map((d: any) => d.user_id));
+          }
+        } catch {}
+
         const { data: usersData } = await supabase.rpc('fn_admin_pending');
         if (usersData) {
-          const riders = usersData.filter((u: any) => u.role === 'rider');
-          if (riders.length > 0) {
-            rCount = Math.max(rCount, riders.length);
+          const validRiders = usersData.filter(
+            (u: any) => u.role === 'rider' && !disqualifiedSet.has(u.user_id)
+          );
+          if (validRiders.length > 0) {
+            rCount = Math.max(rCount, validRiders.length);
             setPendingRidersCount(rCount);
           }
         }
