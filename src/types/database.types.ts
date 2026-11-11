@@ -64,15 +64,20 @@ export type RiderProfile = {
   license_no: string | null;
   vehicle_plate: string;
   vehicle_type: string;
+  vehicle_model?: string | null;
   bank_name: string | null;
   bank_account: string | null;
   zone_id: number | null;
+  zone?: string | null;
   is_online: boolean;
   is_verified: boolean;
   rating_avg: number;
   rating_count: number;
   completed_jobs: number;
   total_earned: number;
+  vehicle_photo_url?: string | null;
+  id_card_photo_url?: string | null;
+  driver_license_photo_url?: string | null;
 };
 
 export type MenuItemOption = {

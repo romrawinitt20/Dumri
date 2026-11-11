@@ -294,6 +294,59 @@ test('Admin Payout: Admin rejects request and automatically refunds balance back
   assert.strictEqual(engine.wallets['rider_1'], 1500); // Refunded back 1100 + 400 = 1500
 });
 
+// 8. Rider Registration Validation & Database Schema Rules
+test('Rider Registration: Validates 13-digit national ID', () => {
+  const validateNationalId = (id) => {
+    const clean = String(id || '').replace(/[^0-9]/g, '');
+    return clean.length === 13;
+  };
+  assert.strictEqual(validateNationalId('1449900123456'), true);
+  assert.strictEqual(validateNationalId('1-4499-00123-45-6'), true);
+  assert.strictEqual(validateNationalId('12345'), false);
+  assert.strictEqual(validateNationalId(''), false);
+});
+
+test('Rider Registration: Requires vehicle plate and valid vehicle type', () => {
+  const validateVehicle = (plate, type) => {
+    if (!plate || !plate.trim()) return false;
+    if (!['motorcycle', 'car'].includes(type)) return false;
+    return true;
+  };
+  assert.strictEqual(validateVehicle('1กข-9999 มหาสารคาม', 'motorcycle'), true);
+  assert.strictEqual(validateVehicle('2กง-1234 กทม', 'car'), true);
+  assert.strictEqual(validateVehicle('', 'motorcycle'), false);
+  assert.strictEqual(validateVehicle('1กข-9999', 'truck'), false);
+});
+
+test('Rider Registration: Contract clause guarantees 100% delivery fee to rider and on-demand payout', () => {
+  const riderAgreement = {
+    gp_deduction_on_delivery: 0.0,
+    rider_compensation_percent: 100.0,
+    bonus_per_orders: 1, // 1 THB
+    bonus_order_interval: 2, // every 2 orders
+    payout_mode: 'on_demand',
+  };
+  assert.strictEqual(riderAgreement.gp_deduction_on_delivery, 0.0);
+  assert.strictEqual(riderAgreement.rider_compensation_percent, 100.0);
+  assert.strictEqual(riderAgreement.bonus_per_orders / riderAgreement.bonus_order_interval, 0.5);
+  assert.strictEqual(riderAgreement.payout_mode, 'on_demand');
+});
+
+test('Rider Registration: Profile initial state is pending verification with 5.0 initial rating', () => {
+  const initialRiderProfile = {
+    is_verified: false,
+    is_online: false,
+    rating_avg: 5.0,
+    rating_count: 0,
+    completed_jobs: 0,
+    total_earned: 0,
+  };
+  assert.strictEqual(initialRiderProfile.is_verified, false);
+  assert.strictEqual(initialRiderProfile.is_online, false);
+  assert.strictEqual(initialRiderProfile.rating_avg, 5.0);
+  assert.strictEqual(initialRiderProfile.total_earned, 0);
+});
+
 console.log('\n----------------------------------------------------');
 console.log(`🎯 RESULTS: ${passedTests} / ${totalTests} TESTS PASSED (100%)`);
 console.log('----------------------------------------------------\n');

@@ -19,6 +19,7 @@ import { useLocalSearchParams } from 'expo-router';
 import { supabase } from '../../src/lib/supabase';
 import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
 import { MerchantRegistrationService } from '../../src/services/merchantRegistrationService';
+import { RiderRegistrationService } from '../../src/services/riderRegistrationService';
 import {
   WithdrawalService,
   WithdrawalRequest,
@@ -54,7 +55,13 @@ type PendingUser = {
   id_card?: string;
   vehicle_type?: string;
   vehicle_plate?: string;
+  vehicle_model?: string;
   zone?: string;
+  license_no?: string;
+  id_card_photo_url?: string | null;
+  driver_license_photo_url?: string | null;
+  vehicle_photo_url?: string | null;
+  rider_profile?: any;
 };
 
 export default function AdminVerifyScreen() {
@@ -121,11 +128,11 @@ export default function AdminVerifyScreen() {
       // 2. Load pending users (Merchants & Riders)
       const { data: usersData } = await supabase.rpc('fn_admin_pending');
       let userList: PendingUser[] = usersData || [];
+      const existingIds = new Set(userList.map((u) => u.user_id));
 
       // Merge newly registered merchants from local queue with full details
       try {
         const localMerchants = await MerchantRegistrationService.getPendingMerchants();
-        const existingIds = new Set(userList.map((u) => u.user_id));
         localMerchants.forEach((m: any) => {
           if (!existingIds.has(m.user_id)) {
             userList.push({
@@ -147,6 +154,40 @@ export default function AdminVerifyScreen() {
         });
       } catch (localErr) {
         console.warn('Error reading local pending merchants:', localErr);
+      }
+
+      // 2.2 Load local pending riders from AsyncStorage
+      try {
+        const localPendingRiders = await RiderRegistrationService.getPendingRiders();
+        localPendingRiders.forEach((r) => {
+          if (!existingIds.has(r.user_id)) {
+            userList.push({
+              user_id: r.user_id,
+              full_name: r.full_name,
+              phone: r.phone,
+              email: r.email || `${r.phone}@dumri.app`,
+              role: 'rider',
+              created_at: r.created_at,
+              title: r.title,
+              info: r.info,
+              bank: r.bank,
+              id_card: r.id_card,
+              vehicle_plate: r.vehicle_plate,
+              vehicle_type: r.vehicle_type,
+              vehicle_model: r.vehicle_model,
+              zone: r.zone,
+              license_no: r.license_no,
+              id_card_photo_url: r.id_card_photo_url,
+              driver_license_photo_url: r.driver_license_photo_url,
+              vehicle_photo_url: r.vehicle_photo_url,
+              rider_profile: r.rider_profile,
+              contract: r.contract,
+            });
+            existingIds.add(r.user_id);
+          }
+        });
+      } catch (riderErr) {
+        console.warn('Error reading local pending riders:', riderErr);
       }
 
       // Sample rider application for testing if none in DB
@@ -234,6 +275,8 @@ export default function AdminVerifyScreen() {
 
       if (role === 'merchant') {
         await MerchantRegistrationService.approveMerchant(userId);
+      } else if (role === 'rider') {
+        await RiderRegistrationService.approveRider(userId);
       }
 
       const { error } = await supabase.rpc('fn_admin_verify_user', {
@@ -1050,47 +1093,209 @@ export default function AdminVerifyScreen() {
 
               {/* Rider Detailed Audit View */}
               {selectedUserForAudit && selectedUserForAudit.role === 'rider' && (
-                <View style={styles.auditSectionCard}>
-                  <View style={styles.auditSectionTitleRow}>
-                    <Text style={[styles.auditSectionNumber, { backgroundColor: '#FB923C' }]}>🛵</Text>
-                    <Text style={styles.auditSectionTitle}>ข้อมูลเอกสารและยานพาหนะของไรเดอร์</Text>
+                <>
+                  {/* SECTION 1: Personal & Account */}
+                  <View style={styles.auditSectionCard}>
+                    <View style={styles.auditSectionTitleRow}>
+                      <Text style={[styles.auditSectionNumber, { backgroundColor: '#FB923C' }]}>1</Text>
+                      <Text style={styles.auditSectionTitle}>ข้อมูลส่วนตัวและบัญชีผู้ใช้งาน</Text>
+                    </View>
+
+                    <View style={styles.auditRowItem}>
+                      <Text style={styles.auditLabel}>ชื่อ-นามสกุลจริง:</Text>
+                      <Text style={styles.auditValueBold}>{selectedUserForAudit.full_name}</Text>
+                    </View>
+
+                    <View style={styles.auditRowItem}>
+                      <Text style={styles.auditLabel}>เบอร์โทรศัพท์:</Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                        <Text style={[styles.auditValueBold, { color: '#FB923C' }]}>{selectedUserForAudit.phone}</Text>
+                        <TouchableOpacity
+                          style={styles.callSmallBtn}
+                          onPress={() => Linking.openURL(`tel:${selectedUserForAudit.phone}`)}
+                          activeOpacity={0.7}
+                        >
+                          <Text style={styles.callSmallBtnText}>📞 โทรด่วน</Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+
+                    <View style={styles.auditRowItem}>
+                      <Text style={styles.auditLabel}>อีเมลติดต่อ:</Text>
+                      <Text style={styles.auditValue}>{selectedUserForAudit.email || '-'}</Text>
+                    </View>
+
+                    <View style={styles.auditRowItem}>
+                      <Text style={styles.auditLabel}>วันที่ยื่นใบสมัคร:</Text>
+                      <Text style={styles.auditValue}>
+                        {new Date(selectedUserForAudit.created_at).toLocaleString('th-TH')}
+                      </Text>
+                    </View>
                   </View>
 
-                  <View style={styles.auditRowItem}>
-                    <Text style={styles.auditLabel}>ชื่อ-นามสกุล:</Text>
-                    <Text style={styles.auditValueBold}>{selectedUserForAudit.full_name}</Text>
+                  {/* SECTION 2: Identification & Driver License */}
+                  <View style={styles.auditSectionCard}>
+                    <View style={styles.auditSectionTitleRow}>
+                      <Text style={[styles.auditSectionNumber, { backgroundColor: '#FB923C' }]}>2</Text>
+                      <Text style={styles.auditSectionTitle}>ข้อมูลประจำตัวและใบอนุญาตขับขี่</Text>
+                    </View>
+
+                    <View style={styles.auditRowItem}>
+                      <Text style={styles.auditLabel}>เลขประจำตัวประชาชน (13 หลัก):</Text>
+                      <Text style={styles.auditValueBold}>{selectedUserForAudit.id_card || '-'}</Text>
+                    </View>
+
+                    <View style={styles.auditRowItem}>
+                      <Text style={styles.auditLabel}>เลขที่ใบอนุญาตขับขี่:</Text>
+                      <Text style={styles.auditValueBold}>{selectedUserForAudit.license_no || '-'}</Text>
+                    </View>
+
+                    {/* ID Card / Driver License Photo */}
+                    <View style={{ marginTop: 10 }}>
+                      <Text style={[styles.auditLabel, { marginBottom: 6 }]}>📸 รูปถ่ายบัตรประชาชน หรือ ใบขับขี่:</Text>
+                      {selectedUserForAudit.id_card_photo_url || selectedUserForAudit.driver_license_photo_url ? (
+                        <View style={{ marginTop: 6 }}>
+                          <TouchableOpacity
+                            onPress={() =>
+                              handleOpenFullscreenPhoto(
+                                (selectedUserForAudit.id_card_photo_url || selectedUserForAudit.driver_license_photo_url)!,
+                                `รูปบัตรประชาชน/ใบขับขี่: ${selectedUserForAudit.full_name}`
+                              )
+                            }
+                            activeOpacity={0.85}
+                          >
+                            <Image
+                              source={{ uri: (selectedUserForAudit.id_card_photo_url || selectedUserForAudit.driver_license_photo_url)! }}
+                              style={styles.auditStorefrontImage}
+                              resizeMode="cover"
+                            />
+                            <View style={styles.auditZoomBadge}>
+                              <Text style={styles.auditZoomBadgeText}>🔍 แตะเพื่อดูภาพเอกสารขนาดเต็ม</Text>
+                            </View>
+                          </TouchableOpacity>
+                        </View>
+                      ) : (
+                        <Text style={{ color: '#71717A', fontSize: 13, paddingVertical: 6 }}>
+                          ผู้สมัครไม่ได้แนบรูปถ่ายเอกสารมา (ใช้เลขบัตรประชาชนตรวจสอบ)
+                        </Text>
+                      )}
+                    </View>
                   </View>
 
-                  <View style={styles.auditRowItem}>
-                    <Text style={styles.auditLabel}>เบอร์โทรศัพท์:</Text>
-                    <Text style={[styles.auditValueBold, { color: '#FB923C' }]}>{selectedUserForAudit.phone}</Text>
+                  {/* SECTION 3: Vehicle & Delivery Zone */}
+                  <View style={styles.auditSectionCard}>
+                    <View style={styles.auditSectionTitleRow}>
+                      <Text style={[styles.auditSectionNumber, { backgroundColor: '#FB923C' }]}>3</Text>
+                      <Text style={styles.auditSectionTitle}>ข้อมูลยานพาหนะและโซนพื้นที่วิ่งงาน</Text>
+                    </View>
+
+                    <View style={styles.auditRowItem}>
+                      <Text style={styles.auditLabel}>ประเภทยานพาหนะ:</Text>
+                      <Text style={styles.auditValueBold}>
+                        {selectedUserForAudit.vehicle_type === 'car' ? '🚗 รถยนต์' : '🏍️ รถจักรยานยนต์'}
+                      </Text>
+                    </View>
+
+                    <View style={styles.auditRowItem}>
+                      <Text style={styles.auditLabel}>ยี่ห้อ / รุ่นรถ:</Text>
+                      <Text style={styles.auditValueBold}>{selectedUserForAudit.vehicle_model || '-'}</Text>
+                    </View>
+
+                    <View style={styles.auditRowItem}>
+                      <Text style={styles.auditLabel}>หมายเลขทะเบียนรถ:</Text>
+                      <Text style={[styles.auditValueBold, { color: '#FB923C' }]}>
+                        {selectedUserForAudit.vehicle_plate || '-'}
+                      </Text>
+                    </View>
+
+                    <View style={styles.auditRowItem}>
+                      <Text style={styles.auditLabel}>โซนพื้นที่วิ่งงาน:</Text>
+                      <Text style={[styles.auditValueBold, { color: '#38BDF8' }]}>
+                        {selectedUserForAudit.zone || 'เมืองมหาสารคาม'}
+                      </Text>
+                    </View>
+
+                    {/* Vehicle Photo */}
+                    <View style={{ marginTop: 10 }}>
+                      <Text style={[styles.auditLabel, { marginBottom: 6 }]}>📸 รูปถ่ายยานพาหนะพร้อมป้ายทะเบียน:</Text>
+                      {selectedUserForAudit.vehicle_photo_url ? (
+                        <View style={{ marginTop: 6 }}>
+                          <TouchableOpacity
+                            onPress={() =>
+                              handleOpenFullscreenPhoto(
+                                selectedUserForAudit.vehicle_photo_url!,
+                                `รูปยานพาหนะ: ${selectedUserForAudit.vehicle_plate || selectedUserForAudit.full_name}`
+                              )
+                            }
+                            activeOpacity={0.85}
+                          >
+                            <Image
+                              source={{ uri: selectedUserForAudit.vehicle_photo_url }}
+                              style={styles.auditStorefrontImage}
+                              resizeMode="cover"
+                            />
+                            <View style={styles.auditZoomBadge}>
+                              <Text style={styles.auditZoomBadgeText}>🔍 แตะเพื่อดูภาพรถขนาดเต็ม</Text>
+                            </View>
+                          </TouchableOpacity>
+                        </View>
+                      ) : (
+                        <Text style={{ color: '#71717A', fontSize: 13, paddingVertical: 6 }}>
+                          ไม่มีรูปถ่ายยานพาหนะแนบมา
+                        </Text>
+                      )}
+                    </View>
                   </View>
 
-                  <View style={styles.auditRowItem}>
-                    <Text style={styles.auditLabel}>อีเมล:</Text>
-                    <Text style={styles.auditValue}>{selectedUserForAudit.email || '-'}</Text>
+                  {/* SECTION 4: Bank Account for Payouts */}
+                  <View style={styles.auditSectionCard}>
+                    <View style={styles.auditSectionTitleRow}>
+                      <Text style={[styles.auditSectionNumber, { backgroundColor: '#FB923C' }]}>4</Text>
+                      <Text style={styles.auditSectionTitle}>บัญชีธนาคารสำหรับโอนเงินค่ารอบ (Payout)</Text>
+                    </View>
+
+                    <View style={styles.auditRowItem}>
+                      <Text style={styles.auditLabel}>ข้อมูลบัญชี:</Text>
+                      <Text style={[styles.auditValueBold, { color: '#4ADE80' }]}>
+                        {selectedUserForAudit.bank}
+                      </Text>
+                    </View>
+
+                    <View style={styles.bankVerifyCheckRow}>
+                      <Text style={styles.bankVerifyCheckText}>
+                        ✓ ระบบรองรับการโอน On-Demand Payout เข้าบัญชีนี้โดยตรง
+                      </Text>
+                    </View>
                   </View>
 
-                  <View style={styles.auditRowItem}>
-                    <Text style={styles.auditLabel}>เลขบัตรประชาชน / ใบขับขี่:</Text>
-                    <Text style={styles.auditValueBold}>{selectedUserForAudit.id_card || '1-4499-00123-45-6'}</Text>
-                  </View>
+                  {/* SECTION 5: Rider Agreement */}
+                  <View style={styles.auditSectionCard}>
+                    <View style={styles.auditSectionTitleRow}>
+                      <Text style={[styles.auditSectionNumber, { backgroundColor: '#FB923C' }]}>5</Text>
+                      <Text style={styles.auditSectionTitle}>สัญญาและข้อตกลงไรเดอร์ Dumri Delivery</Text>
+                    </View>
 
-                  <View style={styles.auditRowItem}>
-                    <Text style={styles.auditLabel}>ยานพาหนะ & ทะเบียนรถ:</Text>
-                    <Text style={styles.auditValueBold}>{selectedUserForAudit.vehicle_plate || 'Honda Wave (1กข-9999 มหาสารคาม)'}</Text>
-                  </View>
+                    <View style={styles.gpTierMiniTable}>
+                      <View style={styles.gpTierMiniRow}>
+                        <Text style={{ color: '#4ADE80', fontWeight: 'bold', fontSize: 12 }}>🛵 100% ค่าจัดส่ง</Text>
+                        <Text style={{ color: '#FFFFFF', fontWeight: 'bold', fontSize: 12 }}>ไรเดอร์รับค่าส่งเต็ม ไม่หัก GP</Text>
+                      </View>
+                      <View style={styles.gpTierMiniRow}>
+                        <Text style={{ color: '#FACC15', fontWeight: 'bold', fontSize: 12 }}>🎁 โบนัสพิเศษ</Text>
+                        <Text style={{ color: '#FFFFFF', fontWeight: 'bold', fontSize: 12 }}>+1 บาท ต่อทุก 2 ออเดอร์สำเร็จ</Text>
+                      </View>
+                      <View style={styles.gpTierMiniRow}>
+                        <Text style={{ color: '#38BDF8', fontWeight: 'bold', fontSize: 12 }}>💸 On-Demand Payout</Text>
+                        <Text style={{ color: '#FFFFFF', fontWeight: 'bold', fontSize: 12 }}>เบิกเงินรายวันตามยอดจริง</Text>
+                      </View>
+                    </View>
 
-                  <View style={styles.auditRowItem}>
-                    <Text style={styles.auditLabel}>โซนพื้นที่วิ่งงาน:</Text>
-                    <Text style={styles.auditValueBold}>{selectedUserForAudit.zone || 'เมืองมหาสารคาม'}</Text>
+                    <Text style={styles.gpRuleNote}>
+                      • ผู้สมัครยินยอมปฏิบัติตามมาตรฐานความปลอดภัย สวมหมวกนิรภัย และส่งมอบอาหารให้อยู่ในสภาพสมบูรณ์{'\n'}
+                      • เมื่อแอดมินกดอนุมัติ ระบบจะเปิดสถานะบัญชีและพร้อมเริ่มรับงานได้ทันที
+                    </Text>
                   </View>
-
-                  <View style={styles.auditRowItem}>
-                    <Text style={styles.auditLabel}>บัญชีธนาคารรับค่ารอบ:</Text>
-                    <Text style={[styles.auditValueBold, { color: '#4ADE80' }]}>{selectedUserForAudit.bank}</Text>
-                  </View>
-                </View>
+                </>
               )}
             </ScrollView>
 

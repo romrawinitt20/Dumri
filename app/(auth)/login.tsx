@@ -376,6 +376,23 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                     </Text>
                   </TouchableOpacity>
                 )}
+
+                {/* Rider Dedicated Register Link when rider is selected */}
+                {selectedRole === 'rider' && (
+                  <TouchableOpacity
+                    style={styles.riderDedicatedCard}
+                    onPress={() => router.push('/(auth)/rider-register')}
+                    activeOpacity={0.85}
+                  >
+                    <Text style={styles.riderDedicatedTitle}>🛵 ต้องการเป็นไรเดอร์ส่งอาหารกับ Dumri Delivery?</Text>
+                    <Text style={styles.riderDedicatedSub}>
+                      รับค่าส่ง 100% เต็มจำนวน ไม่หัก GP • โบนัสทุก 2 เที่ยว • เบิกถอนเงิน On-Demand รายวัน
+                    </Text>
+                    <Text style={{ color: '#FB923C', fontWeight: '800', marginTop: 6, fontSize: 13 }}>
+                      สมัครเป็นไรเดอร์พาร์ทเนอร์ & ดูสัญญาไรเดอร์ที่นี่ →
+                    </Text>
+                  </TouchableOpacity>
+                )}
               </View>
             ) : (
               /* ==================== REGISTER VIEW ==================== */
@@ -393,6 +410,24 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                     >
                       <Text style={styles.merchantDedicatedBtnText}>
                         📝 กรอกใบสมัครเปิดร้านค้า & ดูสัญญา GP →
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
+
+                {selectedRole === 'rider' && (
+                  <View style={styles.riderDedicatedCard}>
+                    <Text style={styles.riderDedicatedTitle}>🛵 ต้องการเป็นไรเดอร์ส่งอาหารกับ Dumri Delivery?</Text>
+                    <Text style={styles.riderDedicatedSub}>
+                      สมัครเป็นไรเดอร์พาร์ทเนอร์ รับค่าส่ง 100% ไม่หัก GP สะสมโบนัสพิเศษ และเบิกถอนเงิน On-Demand ได้ทุกวัน
+                    </Text>
+                    <TouchableOpacity
+                      style={styles.riderDedicatedBtn}
+                      onPress={() => router.push('/(auth)/rider-register')}
+                      activeOpacity={0.85}
+                    >
+                      <Text style={styles.riderDedicatedBtnText}>
+                        📝 กรอกใบสมัครไรเดอร์ & ดูสัญญาไรเดอร์ →
                       </Text>
                     </TouchableOpacity>
                   </View>
@@ -753,6 +788,40 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   merchantDedicatedBtnText: {
+    color: '#000000',
+    fontSize: 13,
+    fontWeight: '900',
+  },
+  riderDedicatedCard: {
+    backgroundColor: '#1C120A',
+    borderWidth: 1.5,
+    borderColor: '#FB923C',
+    borderRadius: 12,
+    padding: 14,
+    marginTop: 16,
+    marginBottom: 8,
+  },
+  riderDedicatedTitle: {
+    fontSize: 14,
+    fontWeight: '900',
+    color: '#FFFFFF',
+    marginBottom: 4,
+  },
+  riderDedicatedSub: {
+    fontSize: 12,
+    color: '#A1A1AA',
+    lineHeight: 18,
+    marginBottom: 8,
+  },
+  riderDedicatedBtn: {
+    backgroundColor: '#FB923C',
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  riderDedicatedBtnText: {
     color: '#000000',
     fontSize: 13,
     fontWeight: '900',
