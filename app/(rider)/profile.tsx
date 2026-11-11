@@ -394,7 +394,7 @@ export default function RiderProfileScreen() {
 
       <ScrollView style={styles.container} contentContainerStyle={styles.content}>
         {/* ========================================================================= */}
-        {/* SECTION 1: RIDER AVATAR & VEHICLE PREVIEW (ไม่มีรูปปก/แบนเนอร์)           */}
+        {/* SECTION 1: RIDER AVATAR (ไม่มีรูปปก/ไม่มีแบนเนอร์)                        */}
         {/* ========================================================================= */}
         <View style={styles.sectionCard}>
           <View style={styles.sectionHeader}>
@@ -402,12 +402,12 @@ export default function RiderProfileScreen() {
               <Text style={styles.badgeText}>1</Text>
             </View>
             <View style={{ flex: 1 }}>
-              <Text style={styles.sectionTitle}>รูปถ่ายโปรไฟล์และยานพาหนะ</Text>
+              <Text style={styles.sectionTitle}>รูปถ่ายโปรไฟล์ไรเดอร์</Text>
               <Text style={styles.sectionSub}>รูปประจำตัวไรเดอร์สำหรับแสดงให้ลูกค้าและร้านค้าเห็น</Text>
             </View>
           </View>
 
-          {/* 1.1 Rider Avatar */}
+          {/* Rider Avatar */}
           <View style={styles.avatarRow}>
             <View style={styles.avatarBox}>
               {avatarUrl ? (
@@ -431,27 +431,6 @@ export default function RiderProfileScreen() {
                 <Text style={styles.changeAvatarBtnText}>📸 เปลี่ยนรูปโปรไฟล์</Text>
               </TouchableOpacity>
             </View>
-          </View>
-
-          {/* 1.2 Registered Vehicle Photo Thumbnail */}
-          <View style={styles.vehiclePhotoCard}>
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-              <Text style={styles.vehiclePhotoTitle}>🛵 ยานพาหนะที่ลงทะเบียนไว้</Text>
-              <Text style={styles.vehiclePlateBadge}>{originalProfile?.vehicle_plate || '1กข-9999 มหาสารคาม'}</Text>
-            </View>
-            {originalProfile?.vehicle_photo_url ? (
-              <View style={styles.vehicleThumbBox}>
-                <Image
-                  source={{ uri: originalProfile.vehicle_photo_url }}
-                  style={styles.vehicleThumbImage}
-                  resizeMode="cover"
-                />
-              </View>
-            ) : (
-              <View style={styles.emptyVehicleBox}>
-                <Text style={{ color: '#71717A', fontSize: 12 }}>ยังไม่มีรูปถ่ายยานพาหนะ</Text>
-              </View>
-            )}
           </View>
         </View>
 
