@@ -11,6 +11,7 @@ import {
   ActivityIndicator,
   Alert,
   Platform,
+  Modal,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
@@ -96,6 +97,9 @@ export default function RiderProfileScreen() {
   // 5. Sensitive Edit Mode Toggle
   const [isEditingSensitive, setIsEditingSensitive] = useState(false);
   const [submittingSensitive, setSubmittingSensitive] = useState(false);
+
+  // 6. Interactive Stat & Vehicle Detail Modals (กดดูข้อมูลรายละเอียดได้)
+  const [activeDetailModal, setActiveDetailModal] = useState<'rating' | 'orders' | 'payout' | 'vehicle' | null>(null);
 
   useEffect(() => {
     loadData();
@@ -497,7 +501,15 @@ export default function RiderProfileScreen() {
 
           {/* Vehicle Model Input */}
           <View style={styles.inputGroup}>
-            <Text style={styles.label}>ยี่ห้อและรุ่นรถจักรยานยนต์ / รถยนต์</Text>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+              <Text style={styles.label}>ยี่ห้อและรุ่นรถจักรยานยนต์ / รถยนต์</Text>
+              <TouchableOpacity
+                onPress={() => setActiveDetailModal('vehicle')}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.inspectVehicleLink}>🛵 ดูรายละเอียดรถ ↗</Text>
+              </TouchableOpacity>
+            </View>
             <TextInput
               style={styles.input}
               placeholder="เช่น Honda Wave 125i (สีน้ำเงิน-ดำ)"
@@ -507,23 +519,50 @@ export default function RiderProfileScreen() {
             />
           </View>
 
-          {/* Performance & Contract Highlights */}
+          {/* Performance & Contract Highlights (กดดูข้อมูลรายละเอียดได้) */}
+          <View style={{ marginBottom: 6, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+            <Text style={styles.statsSectionHeading}>สถิติผลงานและส่วนแบ่งค่ารอบ</Text>
+            <Text style={styles.statsSectionHint}>แตะที่การ์ดเพื่อดูรายละเอียด ↗</Text>
+          </View>
           <View style={styles.statsSummaryGrid}>
-            <View style={styles.statBox}>
-              <Text style={styles.statBoxLabel}>คะแนนรีวิว</Text>
+            <TouchableOpacity
+              style={styles.statBox}
+              onPress={() => setActiveDetailModal('rating')}
+              activeOpacity={0.75}
+            >
+              <View style={styles.statBoxTopRow}>
+                <Text style={styles.statBoxLabel}>คะแนนรีวิว</Text>
+                <Text style={styles.statChevron}>↗</Text>
+              </View>
               <Text style={styles.statBoxValue}>⭐ 5.0</Text>
-              <Text style={styles.statBoxSub}>86 รีวิว</Text>
-            </View>
-            <View style={styles.statBox}>
-              <Text style={styles.statBoxLabel}>ส่งสำเร็จแล้ว</Text>
+              <Text style={styles.statBoxSub}>86 รีวิว · แตะดู</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.statBox}
+              onPress={() => setActiveDetailModal('orders')}
+              activeOpacity={0.75}
+            >
+              <View style={styles.statBoxTopRow}>
+                <Text style={styles.statBoxLabel}>ส่งสำเร็จแล้ว</Text>
+                <Text style={styles.statChevron}>↗</Text>
+              </View>
               <Text style={styles.statBoxValue}>142</Text>
-              <Text style={styles.statBoxSub}>ออเดอร์</Text>
-            </View>
-            <View style={styles.statBox}>
-              <Text style={styles.statBoxLabel}>ส่วนแบ่งค่ารอบ</Text>
+              <Text style={styles.statBoxSub}>ออเดอร์ · แตะดู</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.statBox}
+              onPress={() => setActiveDetailModal('payout')}
+              activeOpacity={0.75}
+            >
+              <View style={styles.statBoxTopRow}>
+                <Text style={styles.statBoxLabel}>ส่วนแบ่งค่ารอบ</Text>
+                <Text style={styles.statChevron}>↗</Text>
+              </View>
               <Text style={[styles.statBoxValue, { color: '#4ADE80' }]}>100%</Text>
-              <Text style={styles.statBoxSub}>เต็มทุกบิล</Text>
-            </View>
+              <Text style={styles.statBoxSub}>เต็มทุกบิล · แตะดู</Text>
+            </TouchableOpacity>
           </View>
         </View>
 
@@ -1077,6 +1116,263 @@ export default function RiderProfileScreen() {
 
         <View style={{ height: 40 }} />
       </ScrollView>
+
+      {/* ========================================================================= */}
+      {/* STAT & VEHICLE DETAIL MODAL (กดดูข้อมูลรายละเอียดได้)                     */}
+      {/* ========================================================================= */}
+      <Modal
+        visible={activeDetailModal !== null}
+        transparent={true}
+        animationType="fade"
+        onRequestClose={() => setActiveDetailModal(null)}
+      >
+        <View style={styles.detailModalOverlay}>
+          <View style={styles.detailModalCard}>
+            {/* Modal Header */}
+            <View style={styles.detailModalHeader}>
+              <View style={{ flex: 1, paddingRight: 8 }}>
+                <Text style={styles.detailModalTitle}>
+                  {activeDetailModal === 'rating' && '⭐ รายละเอียดคะแนนรีวิว & ความพึงพอใจ'}
+                  {activeDetailModal === 'orders' && '📦 ประวัติและรายละเอียดงานที่ส่งสำเร็จ'}
+                  {activeDetailModal === 'payout' && '💰 สัญญาและส่วนแบ่งค่ารอบ 100%'}
+                  {activeDetailModal === 'vehicle' && '🛵 ข้อมูลยานพาหนะที่ลงทะเบียน'}
+                </Text>
+                <Text style={styles.detailModalSub}>
+                  {activeDetailModal === 'rating' && 'ประเมินจากความพึงพอใจของลูกค้าและร้านค้าจริง'}
+                  {activeDetailModal === 'orders' && 'สถิติการวิ่งงานรับส่งอาหารสะสมบนระบบ ดำริ'}
+                  {activeDetailModal === 'payout' && 'นโยบายธรรมภิบาล: ไม่หักเปอร์เซ็นต์ค่ารอบไรเดอร์'}
+                  {activeDetailModal === 'vehicle' && 'ข้อมูลยานพาหนะสำหรับรับงานวิ่งส่งอาหาร'}
+                </Text>
+              </View>
+              <TouchableOpacity
+                style={styles.detailModalCloseBtn}
+                onPress={() => setActiveDetailModal(null)}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.detailModalCloseText}>✕</Text>
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView style={styles.detailModalBody} showsVerticalScrollIndicator={false}>
+              {/* 1. Rating Details */}
+              {activeDetailModal === 'rating' && (
+                <View>
+                  <View style={styles.detailScoreBox}>
+                    <Text style={styles.detailBigScore}>5.0</Text>
+                    <Text style={styles.detailStarsRow}>⭐⭐⭐⭐⭐</Text>
+                    <Text style={styles.detailScoreDesc}>คะแนนเฉลี่ยระดับดีเยี่ยม จากลูกค้า 86 รีวิว</Text>
+                  </View>
+
+                  <Text style={styles.detailSectionTitle}>📊 การกระจายคะแนนดาวรีวิว:</Text>
+                  <View style={styles.ratingBarRow}>
+                    <Text style={styles.ratingBarLabel}>5 ดาว</Text>
+                    <View style={styles.ratingBarTrack}>
+                      <View style={[styles.ratingBarFill, { width: '95%' }]} />
+                    </View>
+                    <Text style={styles.ratingBarCount}>82 ครั้ง (95%)</Text>
+                  </View>
+                  <View style={styles.ratingBarRow}>
+                    <Text style={styles.ratingBarLabel}>4 ดาว</Text>
+                    <View style={styles.ratingBarTrack}>
+                      <View style={[styles.ratingBarFill, { width: '5%', backgroundColor: '#FACC15' }]} />
+                    </View>
+                    <Text style={styles.ratingBarCount}>4 ครั้ง (5%)</Text>
+                  </View>
+                  <View style={styles.ratingBarRow}>
+                    <Text style={styles.ratingBarLabel}>3 ดาว</Text>
+                    <View style={styles.ratingBarTrack}>
+                      <View style={[styles.ratingBarFill, { width: '0%' }]} />
+                    </View>
+                    <Text style={styles.ratingBarCount}>0 ครั้ง</Text>
+                  </View>
+
+                  <Text style={[styles.detailSectionTitle, { marginTop: 16 }]}>🎯 ตัวชี้วัดคุณภาพการบริการ:</Text>
+                  <View style={styles.metricGrid}>
+                    <View style={styles.metricItem}>
+                      <Text style={styles.metricLabel}>⏱️ ส่งตรงเวลา</Text>
+                      <Text style={styles.metricVal}>99.4%</Text>
+                    </View>
+                    <View style={styles.metricItem}>
+                      <Text style={styles.metricLabel}>🛡️ ดูแลอาหารสมบูรณ์</Text>
+                      <Text style={styles.metricVal}>100%</Text>
+                    </View>
+                    <View style={styles.metricItem}>
+                      <Text style={styles.metricLabel}>🤝 ตอบรับงานเร็ว</Text>
+                      <Text style={styles.metricVal}>98.2%</Text>
+                    </View>
+                  </View>
+
+                  <Text style={[styles.detailSectionTitle, { marginTop: 16 }]}>💬 คำชมล่าสุดจากลูกค้าจริง:</Text>
+                  <View style={styles.commentCard}>
+                    <Text style={styles.commentHeader}>⭐⭐⭐⭐⭐ · ออเดอร์ #ORD-1092</Text>
+                    <Text style={styles.commentText}>"อาหารส่งไวมาก ยังร้อนอยู่เลย พูดจาสุภาพมากครับ"</Text>
+                    <Text style={styles.commentTime}>ส่งสำเร็จ 20 นาทีที่แล้ว</Text>
+                  </View>
+                  <View style={styles.commentCard}>
+                    <Text style={styles.commentHeader}>⭐⭐⭐⭐⭐ · ออเดอร์ #ORD-1088</Text>
+                    <Text style={styles.commentText}>"โทรแจ้งก่อนถึง วางอาหารในจุดที่แจ้งไว้เรียบร้อยดีมากค่ะ"</Text>
+                    <Text style={styles.commentTime}>วันนี้ 11:20 น.</Text>
+                  </View>
+                  <View style={styles.commentCard}>
+                    <Text style={styles.commentHeader}>⭐⭐⭐⭐⭐ · ออเดอร์ #ORD-1075</Text>
+                    <Text style={styles.commentText}>"ขับขี่ระมัดระวัง น้ำไม่หกเลย ขอบคุณมากครับ"</Text>
+                    <Text style={styles.commentTime}>เมื่อวานนี้ 19:40 น.</Text>
+                  </View>
+                </View>
+              )}
+
+              {/* 2. Completed Orders Details */}
+              {activeDetailModal === 'orders' && (
+                <View>
+                  <View style={styles.detailScoreBox}>
+                    <Text style={[styles.detailBigScore, { color: '#FB923C' }]}>142</Text>
+                    <Text style={styles.detailScoreDesc}>ออเดอร์ที่วิ่งส่งสำเร็จทั้งหมด</Text>
+                    <Text style={styles.detailDistanceText}>ระยะทางรวมสะสม: 486.5 กิโลเมตร</Text>
+                  </View>
+
+                  <Text style={styles.detailSectionTitle}>📍 ยอดงานแยกตามโซนพื้นที่:</Text>
+                  <View style={styles.zoneStatRow}>
+                    <Text style={styles.zoneStatName}>🏙️ โซนหลัก (อำเภอเมืองมหาสารคาม):</Text>
+                    <Text style={styles.zoneStatVal}>118 งาน (83%)</Text>
+                  </View>
+                  <View style={styles.zoneStatRow}>
+                    <Text style={styles.zoneStatName}>🏡 โซนท่าคันโท:</Text>
+                    <Text style={styles.zoneStatVal}>16 งาน (11%)</Text>
+                  </View>
+                  <View style={styles.zoneStatRow}>
+                    <Text style={styles.zoneStatName}>🌾 โซนศรีธาตุ:</Text>
+                    <Text style={styles.zoneStatVal}>8 งาน (6%)</Text>
+                  </View>
+
+                  <Text style={[styles.detailSectionTitle, { marginTop: 16 }]}>📦 ออเดอร์ล่าสุดที่ส่งสำเร็จ:</Text>
+                  <View style={styles.orderHistoryItem}>
+                    <View style={styles.orderHistoryTop}>
+                      <Text style={styles.orderHistoryNo}>#ORD-1092</Text>
+                      <Text style={styles.orderHistoryPayout}>+฿20.00</Text>
+                    </View>
+                    <Text style={styles.orderHistoryRoute}>ข้าวมันไก่ตอนสูตรเด็ด ➔ หอพัก มมส.อินเตอร์</Text>
+                    <Text style={styles.orderHistoryMeta}>ระยะทาง 2.4 กม. · วันนี้ 12:35 น.</Text>
+                  </View>
+                  <View style={styles.orderHistoryItem}>
+                    <View style={styles.orderHistoryTop}>
+                      <Text style={styles.orderHistoryNo}>#ORD-1088</Text>
+                      <Text style={styles.orderHistoryPayout}>+฿30.00</Text>
+                    </View>
+                    <Text style={styles.orderHistoryRoute}>ส้มตำแซ่บนัว ➔ ตลาดชุมชนท่าคันโท</Text>
+                    <Text style={styles.orderHistoryMeta}>ระยะทาง 4.1 กม. · วันนี้ 11:15 น.</Text>
+                  </View>
+                  <View style={styles.orderHistoryItem}>
+                    <View style={styles.orderHistoryTop}>
+                      <Text style={styles.orderHistoryNo}>#ORD-1075</Text>
+                      <Text style={styles.orderHistoryPayout}>+฿25.00</Text>
+                    </View>
+                    <Text style={styles.orderHistoryRoute}>กะเพราถาดเจ๊ณี ➔ ศูนย์ราชการมหาสารคาม</Text>
+                    <Text style={styles.orderHistoryMeta}>ระยะทาง 3.2 กม. · เมื่อวานนี้</Text>
+                  </View>
+                  <View style={styles.orderHistoryItem}>
+                    <View style={styles.orderHistoryTop}>
+                      <Text style={styles.orderHistoryNo}>#ORD-1064</Text>
+                      <Text style={styles.orderHistoryPayout}>+฿15.00</Text>
+                    </View>
+                    <Text style={styles.orderHistoryRoute}>ก๋วยเตี๋ยวเรืออยุธยา ➔ ซอยสุขสมบูรณ์ 4</Text>
+                    <Text style={styles.orderHistoryMeta}>ระยะทาง 1.8 กม. · เมื่อวานนี้</Text>
+                  </View>
+                </View>
+              )}
+
+              {/* 3. Payout 100% Policy Details */}
+              {activeDetailModal === 'payout' && (
+                <View>
+                  <View style={styles.detailScoreBox}>
+                    <Text style={[styles.detailBigScore, { color: '#4ADE80' }]}>100%</Text>
+                    <Text style={styles.detailScoreDesc}>ส่วนแบ่งค่ารอบเต็มทุกบิล (0% GP ไม่หักค่าบริการ)</Text>
+                    <Text style={styles.detailDistanceText}>ยอดค่ารอบสะสมรวม: ฿5,280.00</Text>
+                  </View>
+
+                  <Text style={styles.detailSectionTitle}>🛡️ คำมั่นสัญญาธรรมภิบาลของ ดำริ Delivery:</Text>
+                  <View style={styles.policyBox}>
+                    <Text style={styles.policyItem}>
+                      ✅ <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>รับค่าส่งเต็ม 100%:</Text> ค่าจัดส่งที่ลูกค้าชำระจะโอนเข้ากระเป๋าไรเดอร์เต็มจำนวน 100% ทุกบิล ไม่มีการหักค่าธรรมเนียมแม้แต่บาทเดียว
+                    </Text>
+                    <Text style={styles.policyItem}>
+                      ✅ <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>โบนัสเงินสดอัตโนมัติ:</Text> วิ่งส่งอาหารสำเร็จครบทุกๆ 2 ออเดอร์ รับเงินโบนัสพิเศษ +฿1 เข้ากระเป๋าเงินทันที
+                    </Text>
+                    <Text style={styles.policyItem}>
+                      ✅ <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>ถอนเงิน On-Demand:</Text> ไรเดอร์สามารถกดแจ้งถอนเงินเข้าบัญชีธนาคารได้ตลอดเวลา ยอดโอนเข้าบัญชีตรง
+                    </Text>
+                  </View>
+
+                  <Text style={[styles.detailSectionTitle, { marginTop: 16 }]}>📏 ตารางอัตราค่ารอบมาตรฐานตามระยะทาง:</Text>
+                  <View style={styles.rateTable}>
+                    <View style={styles.rateRow}><Text style={styles.rateCol1}>0 - 1.9 กม.</Text><Text style={styles.rateCol2}>฿15.00 เต็ม</Text></View>
+                    <View style={styles.rateRow}><Text style={styles.rateCol1}>1.91 - 2.9 กม.</Text><Text style={styles.rateCol2}>฿20.00 เต็ม</Text></View>
+                    <View style={styles.rateRow}><Text style={styles.rateCol1}>2.91 - 3.9 กม.</Text><Text style={styles.rateCol2}>฿25.00 เต็ม</Text></View>
+                    <View style={styles.rateRow}><Text style={styles.rateCol1}>3.91 - 5.8 กม.</Text><Text style={styles.rateCol2}>฿30.00 เต็ม</Text></View>
+                    <View style={styles.rateRow}><Text style={styles.rateCol1}>มากกว่า 5.8 กม.</Text><Text style={styles.rateCol2}>คำนวณตามจริง</Text></View>
+                  </View>
+
+                  <TouchableOpacity
+                    style={styles.gotoWalletBtn}
+                    onPress={() => {
+                      setActiveDetailModal(null);
+                      router.push('/(rider)/wallet');
+                    }}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={styles.gotoWalletBtnText}>👛 ไปที่หน้ากระเป๋าเงินไรเดอร์ (Wallet) →</Text>
+                  </TouchableOpacity>
+                </View>
+              )}
+
+              {/* 4. Vehicle Details */}
+              {activeDetailModal === 'vehicle' && (
+                <View>
+                  <View style={styles.detailScoreBox}>
+                    <Text style={{ fontSize: 40, marginBottom: 4 }}>🛵</Text>
+                    <Text style={[styles.detailBigScore, { fontSize: 20 }]}>{vehicleModel || 'Honda Wave 125i (สีน้ำเงิน-ดำ)'}</Text>
+                    <Text style={styles.detailScoreDesc}>ยานพาหนะที่ลงทะเบียนวิ่งงาน</Text>
+                  </View>
+
+                  <View style={styles.vehicleInfoList}>
+                    <View style={styles.vehicleInfoRow}>
+                      <Text style={styles.vehicleInfoLabel}>ประเภทยานพาหนะ:</Text>
+                      <Text style={styles.vehicleInfoVal}>{originalProfile?.vehicle_type || 'รถจักรยานยนต์'}</Text>
+                    </View>
+                    <View style={styles.vehicleInfoRow}>
+                      <Text style={styles.vehicleInfoLabel}>หมายเลขทะเบียนรถ:</Text>
+                      <Text style={[styles.vehicleInfoVal, { color: '#FB923C', fontWeight: 'bold' }]}>
+                        {originalProfile?.vehicle_plate || '1กข-9999 มหาสารคาม'}
+                      </Text>
+                    </View>
+                    <View style={styles.vehicleInfoRow}>
+                      <Text style={styles.vehicleInfoLabel}>เลขที่ใบอนุญาตขับขี่:</Text>
+                      <Text style={[styles.vehicleInfoVal, { color: '#FACC15', fontWeight: 'bold' }]}>
+                        {originalProfile?.license_no || '64000123'} (อนุมัติแล้ว)
+                      </Text>
+                    </View>
+                    <View style={styles.vehicleInfoRow}>
+                      <Text style={styles.vehicleInfoLabel}>สถานะความปลอดภัย:</Text>
+                      <Text style={[styles.vehicleInfoVal, { color: '#4ADE80' }]}>✓ พร้อมวิ่งงานถูกกฎหมาย</Text>
+                    </View>
+                    <View style={styles.vehicleInfoRow}>
+                      <Text style={styles.vehicleInfoLabel}>โซนพื้นที่ประจำ:</Text>
+                      <Text style={styles.vehicleInfoVal}>{zone}</Text>
+                    </View>
+                  </View>
+                </View>
+              )}
+            </ScrollView>
+
+            <TouchableOpacity
+              style={styles.detailModalBottomCloseBtn}
+              onPress={() => setActiveDetailModal(null)}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.detailModalBottomCloseText}>ปิดหน้าต่าง</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -1377,6 +1673,21 @@ const styles = StyleSheet.create({
     fontSize: 11,
     marginTop: 2,
   },
+  inspectVehicleLink: {
+    color: '#FB923C',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  statsSectionHeading: {
+    color: '#D4D4D8',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  statsSectionHint: {
+    color: '#FB923C',
+    fontSize: 11,
+    fontWeight: '600',
+  },
   statsSummaryGrid: {
     flexDirection: 'row',
     gap: 8,
@@ -1391,10 +1702,20 @@ const styles = StyleSheet.create({
     padding: 10,
     alignItems: 'center',
   },
+  statBoxTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginBottom: 4,
+  },
+  statChevron: {
+    color: '#FB923C',
+    fontSize: 11,
+    fontWeight: '800',
+  },
   statBoxLabel: {
     color: '#71717A',
     fontSize: 11,
-    marginBottom: 4,
   },
   statBoxValue: {
     color: '#FFFFFF',
@@ -1758,5 +2079,305 @@ const styles = StyleSheet.create({
     color: '#000000',
     fontSize: 15,
     fontWeight: '900',
+  },
+  // Detail Modal Styles
+  detailModalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.85)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 16,
+  },
+  detailModalCard: {
+    width: '100%',
+    maxHeight: '85%',
+    backgroundColor: '#121214',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#27272A',
+    overflow: 'hidden',
+  },
+  detailModalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: '#27272A',
+    backgroundColor: '#18181B',
+  },
+  detailModalTitle: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  detailModalSub: {
+    color: '#A1A1AA',
+    fontSize: 11,
+    marginTop: 2,
+  },
+  detailModalCloseBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: '#27272A',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  detailModalCloseText: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  detailModalBody: {
+    padding: 16,
+  },
+  detailScoreBox: {
+    backgroundColor: '#18181B',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#27272A',
+    padding: 14,
+    alignItems: 'center',
+    marginBottom: 16,
+  },
+  detailBigScore: {
+    color: '#FACC15',
+    fontSize: 36,
+    fontWeight: '900',
+  },
+  detailStarsRow: {
+    fontSize: 18,
+    marginVertical: 4,
+  },
+  detailScoreDesc: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '700',
+    marginTop: 2,
+  },
+  detailDistanceText: {
+    color: '#A1A1AA',
+    fontSize: 12,
+    marginTop: 4,
+  },
+  detailSectionTitle: {
+    color: '#D4D4D8',
+    fontSize: 13,
+    fontWeight: '800',
+    marginBottom: 8,
+  },
+  ratingBarRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 8,
+    gap: 8,
+  },
+  ratingBarLabel: {
+    color: '#A1A1AA',
+    fontSize: 12,
+    width: 44,
+  },
+  ratingBarTrack: {
+    flex: 1,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#27272A',
+    overflow: 'hidden',
+  },
+  ratingBarFill: {
+    height: '100%',
+    backgroundColor: '#22C55E',
+    borderRadius: 4,
+  },
+  ratingBarCount: {
+    color: '#D4D4D8',
+    fontSize: 11,
+    minWidth: 80,
+    textAlign: 'right',
+  },
+  metricGrid: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 8,
+  },
+  metricItem: {
+    flex: 1,
+    backgroundColor: '#18181B',
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#27272A',
+    padding: 10,
+    alignItems: 'center',
+  },
+  metricLabel: {
+    color: '#71717A',
+    fontSize: 11,
+    marginBottom: 4,
+    textAlign: 'center',
+  },
+  metricVal: {
+    color: '#4ADE80',
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  commentCard: {
+    backgroundColor: '#18181B',
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#27272A',
+    padding: 10,
+    marginBottom: 8,
+  },
+  commentHeader: {
+    color: '#FACC15',
+    fontSize: 11,
+    fontWeight: '700',
+    marginBottom: 4,
+  },
+  commentText: {
+    color: '#E4E4E7',
+    fontSize: 12,
+    lineHeight: 18,
+    marginBottom: 4,
+  },
+  commentTime: {
+    color: '#71717A',
+    fontSize: 10,
+  },
+  zoneStatRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: '#1F1F23',
+  },
+  zoneStatName: {
+    color: '#D4D4D8',
+    fontSize: 12,
+  },
+  zoneStatVal: {
+    color: '#FB923C',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  orderHistoryItem: {
+    backgroundColor: '#18181B',
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#27272A',
+    padding: 10,
+    marginBottom: 8,
+  },
+  orderHistoryTop: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginBottom: 4,
+  },
+  orderHistoryNo: {
+    color: '#FB923C',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  orderHistoryPayout: {
+    color: '#4ADE80',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  orderHistoryRoute: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '600',
+    marginBottom: 2,
+  },
+  orderHistoryMeta: {
+    color: '#71717A',
+    fontSize: 11,
+  },
+  policyBox: {
+    backgroundColor: '#18181B',
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#27272A',
+    padding: 12,
+    gap: 8,
+  },
+  policyItem: {
+    color: '#A1A1AA',
+    fontSize: 12,
+    lineHeight: 18,
+  },
+  rateTable: {
+    backgroundColor: '#18181B',
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#27272A',
+    overflow: 'hidden',
+  },
+  rateRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: '#222227',
+  },
+  rateCol1: {
+    color: '#D4D4D8',
+    fontSize: 12,
+  },
+  rateCol2: {
+    color: '#4ADE80',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  gotoWalletBtn: {
+    marginTop: 14,
+    backgroundColor: '#22C55E',
+    borderRadius: 10,
+    paddingVertical: 12,
+    alignItems: 'center',
+  },
+  gotoWalletBtnText: {
+    color: '#000000',
+    fontSize: 13,
+    fontWeight: '900',
+  },
+  vehicleInfoList: {
+    backgroundColor: '#18181B',
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#27272A',
+    padding: 12,
+    gap: 8,
+  },
+  vehicleInfoRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingVertical: 4,
+    borderBottomWidth: 1,
+    borderBottomColor: '#222227',
+  },
+  vehicleInfoLabel: {
+    color: '#A1A1AA',
+    fontSize: 12,
+  },
+  vehicleInfoVal: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  detailModalBottomCloseBtn: {
+    backgroundColor: '#18181B',
+    borderTopWidth: 1,
+    borderTopColor: '#27272A',
+    paddingVertical: 13,
+    alignItems: 'center',
+  },
+  detailModalBottomCloseText: {
+    color: '#A1A1AA',
+    fontSize: 13,
+    fontWeight: '700',
   },
 });
