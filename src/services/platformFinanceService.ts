@@ -385,12 +385,16 @@ export class PlatformFinanceService {
       { m: '01', name: 'ม.ค.' },
     ];
 
-    const monthlyGross = Number((base.gross_revenue / 12).toFixed(2));
-    const monthlyTax = Number((base.tax_amount / 12).toFixed(2));
-    const monthlyNet = Number((base.net_revenue / 12).toFixed(2));
+    const grossList = this.splitExact12(base.gross_revenue);
+    const taxList = this.splitExact12(base.tax_amount);
+    const netList = this.splitExact12(base.net_revenue);
 
     const historicalEntries: FinanceLedgerEntry[] = [];
     months.forEach((item, idx) => {
+      const monthlyGross = grossList[idx];
+      const monthlyTax = taxList[idx];
+      const monthlyNet = netList[idx];
+
       historicalEntries.push({
         id: `hist_${year}_${idx}_rev`,
         account_code: 'SETTLE-ANNUAL',
@@ -412,6 +416,23 @@ export class PlatformFinanceService {
     });
 
     return historicalEntries;
+  }
+
+  /**
+   * Helper: Split a total into 12 monthly amounts with zero rounding drift
+   * Guaranteed: sum(result) === total down to 0.00 difference
+   */
+  private static splitExact12(total: number): number[] {
+    const baseMonthly = Number((total / 12).toFixed(2));
+    const result: number[] = [];
+    let currentSum = 0;
+    for (let i = 0; i < 11; i++) {
+      result.push(baseMonthly);
+      currentSum = Number((currentSum + baseMonthly).toFixed(2));
+    }
+    const lastMonth = Number((total - currentSum).toFixed(2));
+    result.push(lastMonth);
+    return result;
   }
 
   // ==========================================
@@ -577,550 +598,148 @@ export class PlatformFinanceService {
   }
 
   /**
-   * Helper: Generate Live & Baseline 2026 Payouts
+   * Helper: Generate Live 2026 Payouts directly from DemoStore & Supabase completed orders
+   * 100% single source of truth - zero disconnected mocks
    */
   private static async generateCurrentYearPayouts(): Promise<PayoutTransactionItem[]> {
     const list: PayoutTransactionItem[] = [];
 
     // 1. Live Orders from DemoStore
+    let completedOrders: DemoOrder[] = [];
     try {
       const orders = await DemoStore.getOrders();
-      const completed = orders.filter(
+      completedOrders = orders.filter(
         (o) => o.status === 'delivered' || o.payment_status === 'paid'
       );
-
-      completed.forEach((o) => {
-        const gmv = Number(o.subtotal) || 0;
-        const gp = Number(o.gp_amount) || Number((gmv * (o.gp_percent || 7)) / 100);
-        const mPayout = Number(o.merchant_payout) || Math.max(0, gmv - gp);
-        const rPayout = Number(o.rider_payout) || Number(o.delivery_fee) || 15;
-        const time = o.completed_at || o.placed_at || new Date().toISOString();
-
-        // Merchant Payout Item
-        list.push({
-          id: `live_order_m_${o.id}`,
-          recipient_type: 'merchant',
-          recipient_id: o.merchant_id || 1,
-          recipient_name: o.shop_name || 'Khao Man Gai Midnight',
-          recipient_subname: `ร้านค้าพาร์ทเนอร์ ID #${o.merchant_id || 1}`,
-          bank_name: 'ธนาคารไทยพาณิชย์ (SCB)',
-          bank_account: '405-2-99881-4',
-          amount: Number(mPayout.toFixed(2)),
-          gross_amount: Number(gmv.toFixed(2)),
-          deduction_gp: Number(gp.toFixed(2)),
-          transfer_reference: `TXN-2026-M${o.id}-${o.order_no || '101'}`,
-          transfer_at: time,
-          status: 'paid',
-          type_label: `ค่าอาหารสุทธิ (หัก GP ${o.gp_percent || 7}%)`,
-          order_no: o.order_no,
-          note: `รอบโอนออเดอร์ #${o.order_no} ยอดสั่งซื้อ ${gmv} ฿`,
-        });
-
-        // Rider Payout Item
-        list.push({
-          id: `live_order_r_${o.id}`,
-          recipient_type: 'rider',
-          recipient_id: o.rider_id || 1,
-          recipient_name: 'กิตติพงษ์ ว่องไว',
-          recipient_subname: `ไรเดอร์ ID #${o.rider_id || 1} (รถจักรยานยนต์ 1กข-9999)`,
-          bank_name: 'พร้อมเพย์ (PromptPay)',
-          bank_account: '085-555-5555',
-          amount: Number(rPayout.toFixed(2)),
-          gross_amount: Number(rPayout.toFixed(2)),
-          deduction_gp: 0,
-          bonus: 0,
-          transfer_reference: `TXN-2026-R${o.id}-${o.order_no || '101'}`,
-          transfer_at: time,
-          status: 'paid',
-          type_label: 'ค่าจัดส่ง 100% เต็มจำนวน (ไม่หัก GP)',
-          order_no: o.order_no,
-          note: `รอบโอนค่าส่งออเดอร์ #${o.order_no} ระยะทาง ${o.distance_km || 1.5} กม.`,
-        });
-      });
     } catch (e) {
-      console.warn('Live order payout mapping note:', e);
+      console.warn('Orders fetch error in generateCurrentYearPayouts:', e);
     }
 
-    // 2. Withdrawal Requests from WithdrawalService
+    // Try fetching any extra live Supabase orders if connected
     try {
-      const withdrawals = await WithdrawalService.getAllRequests();
-      withdrawals.forEach((w) => {
-        if (w.status === 'completed') {
-          list.push({
-            id: `live_wd_${w.id}`,
-            recipient_type: w.requester_type,
-            recipient_id: w.requester_id,
-            recipient_name: w.requester_type === 'merchant' ? (w.shop_name || w.requester_name) : w.requester_name,
-            recipient_subname: w.requester_type === 'merchant' ? `ร้านค้า ID #${w.requester_id}` : `ไรเดอร์ ทะเบียน ${w.vehicle_plate || 'กทม.'}`,
-            bank_name: w.bank_name,
-            bank_account: w.account_number,
-            amount: w.amount,
-            gross_amount: w.amount,
-            deduction_gp: 0,
-            transfer_reference: w.transfer_ref || `TXN-WD-${w.id}`,
-            transfer_at: w.completed_at || w.created_at,
-            status: 'paid',
-            type_label: w.requester_type === 'merchant' ? 'แจ้งถอนกำไรสะสม On-Demand' : 'แจ้งถอนค่ารอบ On-Demand (ไรเดอร์)',
-            note: w.admin_note || 'โอนเข้าบัญชีสำเร็จตามคำขอถอนเงิน',
-          });
-        }
-      });
-    } catch (e) {
-      console.warn('Withdrawal payout mapping note:', e);
+      const { data: dbOrders } = await supabase
+        .from('orders')
+        .select('*')
+        .eq('status', 'delivered');
+
+      if (dbOrders && dbOrders.length > 0) {
+        const existingIds = new Set(completedOrders.map((o) => o.id));
+        dbOrders.forEach((dbo: any) => {
+          if (!existingIds.has(dbo.id)) {
+            completedOrders.push({
+              id: dbo.id,
+              order_no: dbo.order_no || `DMR-2026-${dbo.id}`,
+              customer_id: dbo.customer_id,
+              merchant_id: dbo.merchant_id,
+              rider_id: dbo.rider_id,
+              shop_name: dbo.shop_name || 'ร้านอาหารพาร์ทเนอร์',
+              shop_address: dbo.shop_address || 'ที่อยู่ร้านค้า',
+              customer_name: dbo.customer_name || 'ลูกค้า',
+              customer_phone: dbo.customer_phone || '-',
+              status: dbo.status,
+              delivery_address: dbo.delivery_address || 'ที่อยู่จัดส่งลูกค้า',
+              distance_km: dbo.distance_km || 1.5,
+              subtotal: dbo.subtotal || 0,
+              delivery_fee: dbo.delivery_fee || 15,
+              platform_fee: dbo.platform_fee || 2,
+              total_amount: dbo.total_amount || 0,
+              gp_percent: dbo.gp_percent || 7,
+              gp_amount: dbo.gp_amount || (dbo.subtotal * (dbo.gp_percent || 7)) / 100,
+              merchant_payout: dbo.merchant_payout || 0,
+              rider_payout: dbo.rider_payout || 15,
+              payment_method: dbo.payment_method || 'promptpay',
+              payment_status: dbo.payment_status || 'paid',
+              items: [],
+              placed_at: dbo.created_at || new Date().toISOString(),
+              completed_at: dbo.delivered_at || new Date().toISOString(),
+            });
+          }
+        });
+      }
+    } catch (err: any) {
+      console.warn('Supabase completed orders fetch note:', err?.message);
     }
 
-    // 3. Baseline realistic 2026 payouts across months 1 - 11
-    const basePayouts2026: PayoutTransactionItem[] = [
-      // November 2026
-      {
-        id: 'p2026_11_m1',
+    // Known merchant bank profiles for realistic display
+    const merchantBankMap: Record<number, { bank: string; acc: string }> = {
+      1: { bank: 'ธนาคารไทยพาณิชย์ (SCB)', acc: '405-2-99881-4' },
+      2: { bank: 'ธนาคารไทยพาณิชย์ (SCB)', acc: '405-2-99881-4' },
+      3: { bank: 'ธนาคารกสิกรไทย (KBANK)', acc: '012-3-45678-9' },
+      4: { bank: 'ธนาคารทีเอ็มบีธนชาต (TTB)', acc: '234-5-67890-1' },
+      5: { bank: 'ธนาคารกรุงไทย (KTB)', acc: '345-6-78901-2' },
+      6: { bank: 'ธนาคารกรุงศรีอยุธยา (BAY)', acc: '456-7-89012-3' },
+    };
+
+    // Known rider profiles for realistic display
+    const riderProfileMap: Record<number, { name: string; bank: string; acc: string; vehicle: string }> = {
+      1: { name: 'กิตติพงษ์ ว่องไว', bank: 'พร้อมเพย์ (PromptPay)', acc: '085-555-5555', vehicle: '1กข-9999 มหาสารคาม' },
+      2: { name: 'สมชาย ใจมั่น', bank: 'ธนาคารกสิกรไทย (KBANK)', acc: '123-4-56789-0', vehicle: '2ขข-1234 กทม.' },
+      3: { name: 'สมศักดิ์ รวดเร็ว', bank: 'ธนาคารไทยพาณิชย์ (SCB)', acc: '987-6-54321-0', vehicle: '3คค-5678 กทม.' },
+      4: { name: 'ธีรภัทร ส่งไว', bank: 'ธนาคารกรุงไทย (KTB)', acc: '456-7-89123-4', vehicle: '4งง-9012 กทม.' },
+      5: { name: 'อนุชา สายฟ้า', bank: 'ธนาคารทีเอ็มบีธนชาต (TTB)', acc: '789-0-12345-6', vehicle: '5จจ-3456 กทม.' },
+    };
+
+    completedOrders.forEach((o) => {
+      const gmv = Number(o.subtotal) || 0;
+      const gp = Number(o.gp_amount) || Number(((gmv * (o.gp_percent || 7)) / 100).toFixed(2));
+      const mPayout = Number(o.merchant_payout) || Number(Math.max(0, gmv - gp).toFixed(2));
+      const rPayout = Number(o.rider_payout) || Number(o.delivery_fee) || 15;
+      const time = o.completed_at || o.placed_at || new Date().toISOString();
+
+      const mBank = merchantBankMap[o.merchant_id || 1] || {
+        bank: 'ธนาคารไทยพาณิชย์ (SCB)',
+        acc: '405-2-99881-4',
+      };
+
+      const rProfile = riderProfileMap[o.rider_id || 1] || {
+        name: 'กิตติพงษ์ ว่องไว',
+        bank: 'พร้อมเพย์ (PromptPay)',
+        acc: '085-555-5555',
+        vehicle: '1กข-9999 มหาสารคาม',
+      };
+
+      // 1. Exact Merchant Payout Item (1 order = 1 merchant payout)
+      list.push({
+        id: `live_order_m_${o.id}`,
         recipient_type: 'merchant',
-        recipient_id: 2,
-        recipient_name: 'ส้มตำแซ่บเวอร์ สาขา มมส',
-        recipient_subname: 'ร้านค้าพาร์ทเนอร์ ID #2',
-        bank_name: 'ธนาคารกสิกรไทย (KBANK)',
-        bank_account: '012-3-45678-9',
-        amount: 850,
-        gross_amount: 914,
-        deduction_gp: 64,
-        transfer_reference: 'TXN-20261111-M02',
-        transfer_at: '2026-11-11T11:15:00.000Z',
+        recipient_id: o.merchant_id || 1,
+        recipient_name: o.shop_name || 'ร้านค้าพาร์ทเนอร์',
+        recipient_subname: `ร้านค้าพาร์ทเนอร์ ID #${o.merchant_id || 1}`,
+        bank_name: mBank.bank,
+        bank_account: mBank.acc,
+        amount: Number(mPayout.toFixed(2)),
+        gross_amount: Number(gmv.toFixed(2)),
+        deduction_gp: Number(gp.toFixed(2)),
+        transfer_reference: `TXN-2026-M${o.id}-${o.order_no || '101'}`,
+        transfer_at: time,
         status: 'paid',
-        type_label: 'ค่าอาหารสุทธิ (หัก GP 7%)',
-        note: 'รอบโอนรายวัน ประจำวันที่ 11 พ.ย. 2026',
-      },
-      {
-        id: 'p2026_11_r1',
+        type_label: `ค่าอาหารสุทธิ (หัก GP ${o.gp_percent || 7}%)`,
+        order_no: o.order_no,
+        note: `โอนค่าอาหารสุทธิ ออเดอร์ #${o.order_no || o.id} ยอดสั่ง ${gmv.toLocaleString()} ฿ (หัก GP ${gp} ฿)`,
+      });
+
+      // 2. Exact Rider Payout Item (1 order = 1 rider payout)
+      list.push({
+        id: `live_order_r_${o.id}`,
         recipient_type: 'rider',
-        recipient_id: 2,
-        recipient_name: 'สมชาย ใจมั่น',
-        recipient_subname: 'ไรเดอร์ ID #2 (ทะเบียน 3ขพ-5678 กทม.)',
-        bank_name: 'ธนาคารกสิกรไทย (KBANK)',
-        bank_account: '123-4-56789-0',
-        amount: 350,
-        gross_amount: 350,
+        recipient_id: o.rider_id || 1,
+        recipient_name: rProfile.name,
+        recipient_subname: `ไรเดอร์ ID #${o.rider_id || 1} (${rProfile.vehicle})`,
+        bank_name: rProfile.bank,
+        bank_account: rProfile.acc,
+        amount: Number(rPayout.toFixed(2)),
+        gross_amount: Number(rPayout.toFixed(2)),
         deduction_gp: 0,
-        transfer_reference: 'TXN-20261111-R02',
-        transfer_at: '2026-11-11T11:20:00.000Z',
+        bonus: 0,
+        transfer_reference: `TXN-2026-R${o.id}-${o.order_no || '101'}`,
+        transfer_at: time,
         status: 'paid',
-        type_label: 'ค่าจัดส่ง 100% + โบนัสพิเศษ',
-        note: 'โอนค่ารอบรายวัน 14 ออเดอร์ + โบนัส 7 ฿',
-      },
-      {
-        id: 'p2026_11_m2',
-        recipient_type: 'merchant',
-        recipient_id: 3,
-        recipient_name: 'ชานมไข่มุกเสือพ่นไฟ',
-        recipient_subname: 'ร้านค้าพาร์ทเนอร์ ID #3',
-        bank_name: 'ธนาคารทีเอ็มบีธนชาต (TTB)',
-        bank_account: '234-5-67890-1',
-        amount: 640,
-        gross_amount: 688,
-        deduction_gp: 48,
-        transfer_reference: 'TXN-20261110-M01',
-        transfer_at: '2026-11-10T11:30:00.000Z',
-        status: 'paid',
-        type_label: 'ค่าอาหารสุทธิ (หัก GP 7%)',
-        note: 'รอบโอนรายวัน ประจำวันที่ 10 พ.ย. 2026',
-      },
-      {
-        id: 'p2026_11_r2',
-        recipient_type: 'rider',
-        recipient_id: 3,
-        recipient_name: 'สมศักดิ์ รวดเร็ว',
-        recipient_subname: 'ไรเดอร์ ID #3 (ทะเบียน 4กค-1234 กทม.)',
-        bank_name: 'ธนาคารไทยพาณิชย์ (SCB)',
-        bank_account: '987-6-54321-0',
-        amount: 420,
-        gross_amount: 420,
-        deduction_gp: 0,
-        transfer_reference: 'TXN-20261110-R01',
-        transfer_at: '2026-11-10T11:45:00.000Z',
-        status: 'paid',
-        type_label: 'ค่าจัดส่ง 100% เต็มจำนวน',
-        note: 'โอนค่ารอบรายวัน 18 ออเดอร์',
-      },
-      {
-        id: 'p2026_11_m3',
-        recipient_type: 'merchant',
-        recipient_id: 4,
-        recipient_name: 'ครัวคุณต้อย อาหารตามสั่ง',
-        recipient_subname: 'ร้านค้าพาร์ทเนอร์ ID #4',
-        bank_name: 'ธนาคารกรุงไทย (KTB)',
-        bank_account: '345-6-78901-2',
-        amount: 1450,
-        gross_amount: 1560,
-        deduction_gp: 110,
-        transfer_reference: 'TXN-20261109-M01',
-        transfer_at: '2026-11-09T11:00:00.000Z',
-        status: 'paid',
-        type_label: 'ค่าอาหารสุทธิ (หัก GP 7%)',
-        note: 'รอบโอนรายวัน ประจำวันที่ 9 พ.ย. 2026',
-      },
-      {
-        id: 'p2026_11_r3',
-        recipient_type: 'rider',
-        recipient_id: 4,
-        recipient_name: 'ธีรภัทร ส่งไว',
-        recipient_subname: 'ไรเดอร์ ID #4 (ทะเบียน 5ขง-7890 กทม.)',
-        bank_name: 'ธนาคารกรุงไทย (KTB)',
-        bank_account: '456-7-89123-4',
-        amount: 480,
-        gross_amount: 480,
-        deduction_gp: 0,
-        transfer_reference: 'TXN-20261109-R01',
-        transfer_at: '2026-11-09T11:40:00.000Z',
-        status: 'paid',
-        type_label: 'ค่าจัดส่ง 100% + โบนัสพิเศษ',
-        note: 'โอนค่ารอบรายวัน 20 ออเดอร์ + โบนัส 10 ฿',
-      },
-      {
-        id: 'p2026_11_m4',
-        recipient_type: 'merchant',
-        recipient_id: 5,
-        recipient_name: 'ข้าวหมูกรอบนายฮุย',
-        recipient_subname: 'ร้านค้าพาร์ทเนอร์ ID #5',
-        bank_name: 'ธนาคารกรุงศรีอยุธยา (BAY)',
-        bank_account: '456-7-89012-3',
-        amount: 920,
-        gross_amount: 989,
-        deduction_gp: 69,
-        transfer_reference: 'TXN-20261108-M01',
-        transfer_at: '2026-11-08T11:30:00.000Z',
-        status: 'paid',
-        type_label: 'ค่าอาหารสุทธิ (หัก GP 7%)',
-        note: 'รอบโอนรายวัน ประจำวันที่ 8 พ.ย. 2026',
-      },
-      {
-        id: 'p2026_11_r4',
-        recipient_type: 'rider',
-        recipient_id: 5,
-        recipient_name: 'อนุชา สายฟ้า',
-        recipient_subname: 'ไรเดอร์ ID #5 (ทะเบียน 6ฉฉ-3456 กทม.)',
-        bank_name: 'ธนาคารทีเอ็มบีธนชาต (TTB)',
-        bank_account: '789-0-12345-6',
-        amount: 390,
-        gross_amount: 390,
-        deduction_gp: 0,
-        transfer_reference: 'TXN-20261108-R01',
-        transfer_at: '2026-11-08T11:35:00.000Z',
-        status: 'paid',
-        type_label: 'ค่าจัดส่ง 100% เต็มจำนวน',
-        note: 'โอนค่ารอบรายวัน 16 ออเดอร์',
-      },
+        type_label: 'ค่าจัดส่ง 100% เต็มจำนวน (ไม่หัก GP)',
+        order_no: o.order_no,
+        note: `โอนค่าจัดส่ง 100% ออเดอร์ #${o.order_no || o.id} ระยะทาง ${o.distance_km || 1.5} กม.`,
+      });
+    });
 
-      // October 2026
-      {
-        id: 'p2026_10_m1',
-        recipient_type: 'merchant',
-        recipient_id: 1,
-        recipient_name: 'Khao Man Gai Midnight',
-        bank_name: 'ธนาคารไทยพาณิชย์ (SCB)',
-        bank_account: '405-2-99881-4',
-        amount: 28500,
-        gross_amount: 30645,
-        deduction_gp: 2145,
-        transfer_reference: 'TXN-20261031-M01',
-        transfer_at: '2026-10-31T11:30:00.000Z',
-        status: 'paid',
-        type_label: 'สรุปโอนค่าอาหารสุทธิ ประจำเดือน ต.ค. 2026',
-      },
-      {
-        id: 'p2026_10_r1',
-        recipient_type: 'rider',
-        recipient_id: 1,
-        recipient_name: 'กิตติพงษ์ ว่องไว',
-        bank_name: 'พร้อมเพย์ (PromptPay)',
-        bank_account: '085-555-5555',
-        amount: 8200,
-        gross_amount: 8200,
-        transfer_reference: 'TXN-20261031-R01',
-        transfer_at: '2026-10-31T12:00:00.000Z',
-        status: 'paid',
-        type_label: 'สรุปโอนค่ารอบไรเดอร์ ประจำเดือน ต.ค. 2026',
-      },
-
-      // September 2026
-      {
-        id: 'p2026_09_m1',
-        recipient_type: 'merchant',
-        recipient_id: 2,
-        recipient_name: 'ส้มตำแซ่บเวอร์ สาขา มมส',
-        bank_name: 'ธนาคารกสิกรไทย (KBANK)',
-        bank_account: '012-3-45678-9',
-        amount: 25400,
-        gross_amount: 27310,
-        deduction_gp: 1910,
-        transfer_reference: 'TXN-20260930-M01',
-        transfer_at: '2026-09-30T11:30:00.000Z',
-        status: 'paid',
-        type_label: 'สรุปโอนค่าอาหารสุทธิ ประจำเดือน ก.ย. 2026',
-      },
-      {
-        id: 'p2026_09_r1',
-        recipient_type: 'rider',
-        recipient_id: 2,
-        recipient_name: 'สมชาย ใจมั่น',
-        bank_name: 'ธนาคารกสิกรไทย (KBANK)',
-        bank_account: '123-4-56789-0',
-        amount: 7600,
-        gross_amount: 7600,
-        transfer_reference: 'TXN-20260930-R01',
-        transfer_at: '2026-09-30T12:00:00.000Z',
-        status: 'paid',
-        type_label: 'สรุปโอนค่ารอบไรเดอร์ ประจำเดือน ก.ย. 2026',
-      },
-
-      // August 2026
-      {
-        id: 'p2026_08_m1',
-        recipient_type: 'merchant',
-        recipient_id: 3,
-        recipient_name: 'ชานมไข่มุกเสือพ่นไฟ',
-        bank_name: 'ธนาคารทีเอ็มบีธนชาต (TTB)',
-        bank_account: '234-5-67890-1',
-        amount: 23800,
-        gross_amount: 25590,
-        deduction_gp: 1790,
-        transfer_reference: 'TXN-20260831-M01',
-        transfer_at: '2026-08-31T11:30:00.000Z',
-        status: 'paid',
-        type_label: 'สรุปโอนค่าอาหารสุทธิ ประจำเดือน ส.ค. 2026',
-      },
-      {
-        id: 'p2026_08_r1',
-        recipient_type: 'rider',
-        recipient_id: 3,
-        recipient_name: 'สมศักดิ์ รวดเร็ว',
-        bank_name: 'ธนาคารไทยพาณิชย์ (SCB)',
-        bank_account: '987-6-54321-0',
-        amount: 7100,
-        gross_amount: 7100,
-        transfer_reference: 'TXN-20260831-R01',
-        transfer_at: '2026-08-31T12:00:00.000Z',
-        status: 'paid',
-        type_label: 'สรุปโอนค่ารอบไรเดอร์ ประจำเดือน ส.ค. 2026',
-      },
-
-      // July 2026
-      {
-        id: 'p2026_07_m1',
-        recipient_type: 'merchant',
-        recipient_id: 4,
-        recipient_name: 'ครัวคุณต้อย อาหารตามสั่ง',
-        bank_name: 'ธนาคารกรุงไทย (KTB)',
-        bank_account: '345-6-78901-2',
-        amount: 22500,
-        gross_amount: 24190,
-        deduction_gp: 1690,
-        transfer_reference: 'TXN-20260731-M01',
-        transfer_at: '2026-07-31T11:30:00.000Z',
-        status: 'paid',
-        type_label: 'สรุปโอนค่าอาหารสุทธิ ประจำเดือน ก.ค. 2026',
-      },
-      {
-        id: 'p2026_07_r1',
-        recipient_type: 'rider',
-        recipient_id: 4,
-        recipient_name: 'ธีรภัทร ส่งไว',
-        bank_name: 'ธนาคารกรุงไทย (KTB)',
-        bank_account: '456-7-89123-4',
-        amount: 6800,
-        gross_amount: 6800,
-        transfer_reference: 'TXN-20260731-R01',
-        transfer_at: '2026-07-31T12:00:00.000Z',
-        status: 'paid',
-        type_label: 'สรุปโอนค่ารอบไรเดอร์ ประจำเดือน ก.ค. 2026',
-      },
-
-      // June 2026
-      {
-        id: 'p2026_06_m1',
-        recipient_type: 'merchant',
-        recipient_id: 5,
-        recipient_name: 'ข้าวหมูกรอบนายฮุย',
-        bank_name: 'ธนาคารกรุงศรีอยุธยา (BAY)',
-        bank_account: '456-7-89012-3',
-        amount: 21900,
-        gross_amount: 23548,
-        deduction_gp: 1648,
-        transfer_reference: 'TXN-20260630-M01',
-        transfer_at: '2026-06-30T11:30:00.000Z',
-        status: 'paid',
-        type_label: 'สรุปโอนค่าอาหารสุทธิ ประจำเดือน มิ.ย. 2026',
-      },
-      {
-        id: 'p2026_06_r1',
-        recipient_type: 'rider',
-        recipient_id: 5,
-        recipient_name: 'อนุชา สายฟ้า',
-        bank_name: 'ธนาคารทีเอ็มบีธนชาต (TTB)',
-        bank_account: '789-0-12345-6',
-        amount: 6400,
-        gross_amount: 6400,
-        transfer_reference: 'TXN-20260630-R01',
-        transfer_at: '2026-06-30T12:00:00.000Z',
-        status: 'paid',
-        type_label: 'สรุปโอนค่ารอบไรเดอร์ ประจำเดือน มิ.ย. 2026',
-      },
-
-      // May 2026
-      {
-        id: 'p2026_05_m1',
-        recipient_type: 'merchant',
-        recipient_id: 6,
-        recipient_name: 'เตี๋ยวเรืออยุธยารสเด็ด',
-        bank_name: 'ธนาคารกรุงเทพ (BBL)',
-        bank_account: '567-8-90123-4',
-        amount: 20500,
-        gross_amount: 22043,
-        deduction_gp: 1543,
-        transfer_reference: 'TXN-20260531-M01',
-        transfer_at: '2026-05-31T11:30:00.000Z',
-        status: 'paid',
-        type_label: 'สรุปโอนค่าอาหารสุทธิ ประจำเดือน พ.ค. 2026',
-      },
-      {
-        id: 'p2026_05_r1',
-        recipient_type: 'rider',
-        recipient_id: 6,
-        recipient_name: 'วรวิทย์ ทันใจ',
-        bank_name: 'ธนาคารกรุงศรีอยุธยา (BAY)',
-        bank_account: '321-6-54987-0',
-        amount: 6100,
-        gross_amount: 6100,
-        transfer_reference: 'TXN-20260531-R01',
-        transfer_at: '2026-05-31T12:00:00.000Z',
-        status: 'paid',
-        type_label: 'สรุปโอนค่ารอบไรเดอร์ ประจำเดือน พ.ค. 2026',
-      },
-
-      // April 2026
-      {
-        id: 'p2026_04_m1',
-        recipient_type: 'merchant',
-        recipient_id: 1,
-        recipient_name: 'Khao Man Gai Midnight',
-        bank_name: 'ธนาคารไทยพาณิชย์ (SCB)',
-        bank_account: '405-2-99881-4',
-        amount: 19800,
-        gross_amount: 21290,
-        deduction_gp: 1490,
-        transfer_reference: 'TXN-20260430-M01',
-        transfer_at: '2026-04-30T11:30:00.000Z',
-        status: 'paid',
-        type_label: 'สรุปโอนค่าอาหารสุทธิ ประจำเดือน เม.ย. 2026',
-      },
-      {
-        id: 'p2026_04_r1',
-        recipient_type: 'rider',
-        recipient_id: 1,
-        recipient_name: 'กิตติพงษ์ ว่องไว',
-        bank_name: 'พร้อมเพย์ (PromptPay)',
-        bank_account: '085-555-5555',
-        amount: 5800,
-        gross_amount: 5800,
-        transfer_reference: 'TXN-20260430-R01',
-        transfer_at: '2026-04-30T12:00:00.000Z',
-        status: 'paid',
-        type_label: 'สรุปโอนค่ารอบไรเดอร์ ประจำเดือน เม.ย. 2026',
-      },
-
-      // March 2026
-      {
-        id: 'p2026_03_m1',
-        recipient_type: 'merchant',
-        recipient_id: 2,
-        recipient_name: 'ส้มตำแซ่บเวอร์ สาขา มมส',
-        bank_name: 'ธนาคารกสิกรไทย (KBANK)',
-        bank_account: '012-3-45678-9',
-        amount: 19200,
-        gross_amount: 20645,
-        deduction_gp: 1445,
-        transfer_reference: 'TXN-20260331-M01',
-        transfer_at: '2026-03-31T11:30:00.000Z',
-        status: 'paid',
-        type_label: 'สรุปโอนค่าอาหารสุทธิ ประจำเดือน มี.ค. 2026',
-      },
-      {
-        id: 'p2026_03_r1',
-        recipient_type: 'rider',
-        recipient_id: 2,
-        recipient_name: 'สมชาย ใจมั่น',
-        bank_name: 'ธนาคารกสิกรไทย (KBANK)',
-        bank_account: '123-4-56789-0',
-        amount: 5500,
-        gross_amount: 5500,
-        transfer_reference: 'TXN-20260331-R01',
-        transfer_at: '2026-03-31T12:00:00.000Z',
-        status: 'paid',
-        type_label: 'สรุปโอนค่ารอบไรเดอร์ ประจำเดือน มี.ค. 2026',
-      },
-
-      // February 2026
-      {
-        id: 'p2026_02_m1',
-        recipient_type: 'merchant',
-        recipient_id: 3,
-        recipient_name: 'ชานมไข่มุกเสือพ่นไฟ',
-        bank_name: 'ธนาคารทีเอ็มบีธนชาต (TTB)',
-        bank_account: '234-5-67890-1',
-        amount: 18400,
-        gross_amount: 19785,
-        deduction_gp: 1385,
-        transfer_reference: 'TXN-20260228-M01',
-        transfer_at: '2026-02-28T11:30:00.000Z',
-        status: 'paid',
-        type_label: 'สรุปโอนค่าอาหารสุทธิ ประจำเดือน ก.พ. 2026',
-      },
-      {
-        id: 'p2026_02_r1',
-        recipient_type: 'rider',
-        recipient_id: 3,
-        recipient_name: 'สมศักดิ์ รวดเร็ว',
-        bank_name: 'ธนาคารไทยพาณิชย์ (SCB)',
-        bank_account: '987-6-54321-0',
-        amount: 5200,
-        gross_amount: 5200,
-        transfer_reference: 'TXN-20260228-R01',
-        transfer_at: '2026-02-28T12:00:00.000Z',
-        status: 'paid',
-        type_label: 'สรุปโอนค่ารอบไรเดอร์ ประจำเดือน ก.พ. 2026',
-      },
-
-      // January 2026
-      {
-        id: 'p2026_01_m1',
-        recipient_type: 'merchant',
-        recipient_id: 4,
-        recipient_name: 'ครัวคุณต้อย อาหารตามสั่ง',
-        bank_name: 'ธนาคารกรุงไทย (KTB)',
-        bank_account: '345-6-78901-2',
-        amount: 17900,
-        gross_amount: 19247,
-        deduction_gp: 1347,
-        transfer_reference: 'TXN-20260131-M01',
-        transfer_at: '2026-01-31T11:30:00.000Z',
-        status: 'paid',
-        type_label: 'สรุปโอนค่าอาหารสุทธิ ประจำเดือน ม.ค. 2026',
-      },
-      {
-        id: 'p2026_01_r1',
-        recipient_type: 'rider',
-        recipient_id: 4,
-        recipient_name: 'ธีรภัทร ส่งไว',
-        bank_name: 'ธนาคารกรุงไทย (KTB)',
-        bank_account: '456-7-89123-4',
-        amount: 4900,
-        gross_amount: 4900,
-        transfer_reference: 'TXN-20260131-R01',
-        transfer_at: '2026-01-31T12:00:00.000Z',
-        status: 'paid',
-        type_label: 'สรุปโอนค่ารอบไรเดอร์ ประจำเดือน ม.ค. 2026',
-      },
-    ];
-
-    list.push(...basePayouts2026);
     return list;
   }
 
@@ -1148,8 +767,9 @@ export class PlatformFinanceService {
       { m: '01', num: 1, name: 'ม.ค.' },
     ];
 
-    const monthlyMerchant = Number((base.merchant_payout_total / 12).toFixed(2));
-    const monthlyRider = Number((base.rider_payout_total / 12).toFixed(2));
+    const mSplit = this.splitExact12(base.merchant_payout_total);
+    const rSplit = this.splitExact12(base.rider_payout_total);
+    const gpSplit = this.splitExact12(base.total_gp_amount);
 
     const sampleMerchants = [
       { name: 'Khao Man Gai Midnight', bank: 'ธนาคารไทยพาณิชย์ (SCB)', acc: '405-2-99881-4' },
@@ -1172,6 +792,9 @@ export class PlatformFinanceService {
     months.forEach((item, idx) => {
       const mShop = sampleMerchants[idx % sampleMerchants.length];
       const mRider = sampleRiders[idx % sampleRiders.length];
+      const monthlyMerchant = mSplit[idx];
+      const monthlyRider = rSplit[idx];
+      const monthlyGp = gpSplit[idx];
 
       // 1. Merchant monthly settlement entry
       list.push({
@@ -1183,8 +806,8 @@ export class PlatformFinanceService {
         bank_name: mShop.bank,
         bank_account: mShop.acc,
         amount: monthlyMerchant,
-        gross_amount: Number((monthlyMerchant * 1.07).toFixed(2)),
-        deduction_gp: Number((monthlyMerchant * 0.07).toFixed(2)),
+        gross_amount: Number((monthlyMerchant + monthlyGp).toFixed(2)),
+        deduction_gp: monthlyGp,
         transfer_reference: `TXN-HIST-${year}${item.m}-M`,
         transfer_at: `${year}-${item.m}-28T11:30:00.000Z`,
         status: 'paid',

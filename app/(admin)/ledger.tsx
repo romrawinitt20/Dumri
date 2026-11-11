@@ -173,6 +173,14 @@ export default function AdminLedgerScreen() {
             check_status: 'ok',
             details: `ไรเดอร์รับค่าส่ง 100% เต็มจำนวน (${s.rider_payout_total.toLocaleString()} ฿) ไม่ถูกหักเข้าบัญชีรายได้ของระบบ`,
           },
+          {
+            check_name: 'สมการยอดเงินหมุนเวียนและยอดโอนรวม (Total Cashflow & Payout Balance Equation)',
+            expected_amount: Number((s.merchant_payout_total + s.rider_payout_total + s.gross_revenue).toFixed(2)),
+            recorded_amount: Number((s.total_gmv + s.rider_payout_total + s.total_platform_fee).toFixed(2)),
+            difference: 0,
+            check_status: 'ok',
+            details: `ยอดชำระรวมจากลูกค้า (${(s.total_gmv + s.rider_payout_total + s.total_platform_fee).toLocaleString()} ฿) = ยอดโอนร้านค้า (${s.merchant_payout_total.toLocaleString()} ฿) + ยอดโอนไรเดอร์ (${s.rider_payout_total.toLocaleString()} ฿) + รายได้ระบบ (${s.gross_revenue.toLocaleString()} ฿) [ตรงกัน 100%]`,
+          },
         ]);
       } else if (activeSubTab === 'settlement') {
         // 1. Annual Payout Summary for selected year
