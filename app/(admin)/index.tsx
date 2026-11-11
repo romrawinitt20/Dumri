@@ -929,36 +929,36 @@ export default function AdminDashboardScreen() {
           {/* Categorized Notification & Action Center */}
           <View style={styles.alertCard}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-              <Text style={styles.alertHeader}>⚡ ศูนย์แจ้งเตือนงานเร่งด่วน (แยกหมวดหมู่งาน)</Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <TabIcon name="bell" color="#FFFFFF" size={16} />
+                <Text style={styles.alertHeader}>ศูนย์แจ้งเตือนงานเร่งด่วน (แยกหมวดหมู่งาน)</Text>
+              </View>
               <Text style={{ fontSize: 11, color: '#A1A1AA' }}>อัปเดต Real-time</Text>
             </View>
 
             {/* 1. แจ้งสมัครร้านค้าใหม่ (Merchants) */}
             <TouchableOpacity
-              style={[
-                styles.categoryAlertRow,
-                pendingMerchantsCount > 0 && styles.categoryAlertRowGreen,
-              ]}
+              style={styles.categoryAlertRow}
               onPress={() => router.push('/(admin)/verify?tab=merchants')}
               activeOpacity={0.8}
             >
-              <View style={[styles.categoryIconBox, { backgroundColor: 'rgba(74, 222, 128, 0.15)' }]}>
-                <Text style={{ fontSize: 18 }}>🏪</Text>
+              <View style={styles.categoryIconBox}>
+                <TabIcon name="shop" color="#FFFFFF" size={16} />
               </View>
               <View style={{ flex: 1, paddingHorizontal: 10 }}>
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <Text style={[styles.categoryAlertTitle, pendingMerchantsCount > 0 && { color: '#4ADE80' }]}>
+                  <Text style={styles.categoryAlertTitle}>
                     แจ้งสมัครร้านค้าใหม่ (รอตรวจหน้าร้าน & GP)
                   </Text>
-                  <View style={[styles.categoryAlertBadge, pendingMerchantsCount > 0 ? styles.badgeGreen : styles.badgeInactive]}>
-                    <Text style={[styles.categoryAlertBadgeText, pendingMerchantsCount > 0 && { color: '#000000', fontWeight: '900' }]}>
+                  <View style={[styles.categoryAlertBadge, pendingMerchantsCount > 0 && styles.categoryAlertBadgeActive]}>
+                    <Text style={[styles.categoryAlertBadgeText, pendingMerchantsCount > 0 && styles.categoryAlertBadgeTextActive]}>
                       {pendingMerchantsCount} ร้าน
                     </Text>
                   </View>
                 </View>
                 {latestPendingMerchant ? (
                   <Text style={styles.categoryAlertSub} numberOfLines={1}>
-                    ล่าสุด: ร้าน "{latestPendingMerchant.title}" ({latestPendingMerchant.phone})
+                    ล่าสุด: ร้าน "{latestPendingMerchant.title || 'ร้านค้าใหม่'}"{latestPendingMerchant.phone ? ` (${latestPendingMerchant.phone})` : ''}
                   </Text>
                 ) : (
                   <Text style={styles.categoryAlertSubMuted}>ไม่มีร้านค้ารอการตรวจสอบในขณะนี้</Text>
@@ -971,35 +971,30 @@ export default function AdminDashboardScreen() {
 
             {/* 2. แจ้งสมัครไรเดอร์ใหม่ (Riders) */}
             <TouchableOpacity
-              style={[
-                styles.categoryAlertRow,
-                pendingRidersCount > 0 && styles.categoryAlertRowOrange,
-              ]}
+              style={styles.categoryAlertRow}
               onPress={() => router.push('/(admin)/verify?tab=riders')}
               activeOpacity={0.8}
             >
-              <View style={[styles.categoryIconBox, { backgroundColor: 'rgba(251, 146, 60, 0.15)' }]}>
-                <Text style={{ fontSize: 18 }}>🛵</Text>
+              <View style={styles.categoryIconBox}>
+                <TabIcon name="scooter" color="#FFFFFF" size={16} />
               </View>
               <View style={{ flex: 1, paddingHorizontal: 10 }}>
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <Text style={[styles.categoryAlertTitle, pendingRidersCount > 0 && { color: '#FB923C' }]}>
+                  <Text style={styles.categoryAlertTitle}>
                     แจ้งสมัครไรเดอร์ใหม่ (รอตรวจใบขับขี่ & รถ)
                   </Text>
-                  <View style={[styles.categoryAlertBadge, pendingRidersCount > 0 ? styles.badgeOrange : styles.badgeInactive]}>
-                    <Text style={[styles.categoryAlertBadgeText, pendingRidersCount > 0 && { color: '#000000', fontWeight: '900' }]}>
+                  <View style={[styles.categoryAlertBadge, pendingRidersCount > 0 && styles.categoryAlertBadgeActive]}>
+                    <Text style={[styles.categoryAlertBadgeText, pendingRidersCount > 0 && styles.categoryAlertBadgeTextActive]}>
                       {pendingRidersCount} คน
                     </Text>
                   </View>
                 </View>
                 {latestPendingRider ? (
                   <Text style={styles.categoryAlertSub} numberOfLines={1}>
-                    ล่าสุด: {latestPendingRider.full_name} ({latestPendingRider.vehicle_plate || latestPendingRider.phone}) · มีใบขับขี่พร้อมตรวจ
+                    ล่าสุด: {latestPendingRider.full_name || 'ผู้สมัครไรเดอร์'}{latestPendingRider.vehicle_plate || latestPendingRider.phone ? ` (${latestPendingRider.vehicle_plate || latestPendingRider.phone})` : ''} · มีใบขับขี่พร้อมตรวจ
                   </Text>
                 ) : (
-                  <Text style={styles.categoryAlertSub} numberOfLines={1}>
-                    มีผู้สมัครเป็นไรเดอร์ส่งอาหาร รอตรวจสอบเอกสารใบขับขี่
-                  </Text>
+                  <Text style={styles.categoryAlertSubMuted}>ไม่มีไรเดอร์รอการตรวจสอบในขณะนี้</Text>
                 )}
               </View>
               <Text style={{ color: '#71717A', fontSize: 14 }}>→</Text>
@@ -1009,23 +1004,20 @@ export default function AdminDashboardScreen() {
 
             {/* 3. ขอแก้ข้อมูลสำคัญร้านค้า (Merchant Profile Edits) */}
             <TouchableOpacity
-              style={[
-                styles.categoryAlertRow,
-                pendingMerchantEditsCount > 0 && styles.categoryAlertRowAmber,
-              ]}
+              style={styles.categoryAlertRow}
               onPress={() => router.push('/(admin)/verify?tab=merchant_edits')}
               activeOpacity={0.8}
             >
-              <View style={[styles.categoryIconBox, { backgroundColor: 'rgba(245, 158, 11, 0.15)' }]}>
-                <Text style={{ fontSize: 18 }}>📝</Text>
+              <View style={styles.categoryIconBox}>
+                <TabIcon name="edit" color="#FFFFFF" size={16} />
               </View>
               <View style={{ flex: 1, paddingHorizontal: 10 }}>
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <Text style={[styles.categoryAlertTitle, pendingMerchantEditsCount > 0 && { color: '#F59E0B' }]}>
+                  <Text style={styles.categoryAlertTitle}>
                     ขอแก้ข้อมูลสำคัญร้านค้า (เบอร์/บัญชี/เจ้าของ)
                   </Text>
-                  <View style={[styles.categoryAlertBadge, pendingMerchantEditsCount > 0 ? styles.badgeAmber : styles.badgeInactive]}>
-                    <Text style={[styles.categoryAlertBadgeText, pendingMerchantEditsCount > 0 && { color: '#000000', fontWeight: '900' }]}>
+                  <View style={[styles.categoryAlertBadge, pendingMerchantEditsCount > 0 && styles.categoryAlertBadgeActive]}>
+                    <Text style={[styles.categoryAlertBadgeText, pendingMerchantEditsCount > 0 && styles.categoryAlertBadgeTextActive]}>
                       {pendingMerchantEditsCount} คำขอ
                     </Text>
                   </View>
@@ -1045,23 +1037,20 @@ export default function AdminDashboardScreen() {
 
             {/* 4. ขอแก้ข้อมูลสำคัญไรเดอร์ (Rider Profile Edits) */}
             <TouchableOpacity
-              style={[
-                styles.categoryAlertRow,
-                pendingRiderEditsCount > 0 && styles.categoryAlertRowOrange,
-              ]}
+              style={styles.categoryAlertRow}
               onPress={() => router.push('/(admin)/verify?tab=rider_edits')}
               activeOpacity={0.8}
             >
-              <View style={[styles.categoryIconBox, { backgroundColor: 'rgba(251, 146, 60, 0.15)' }]}>
-                <Text style={{ fontSize: 18 }}>🛵</Text>
+              <View style={styles.categoryIconBox}>
+                <TabIcon name="scooter" color="#FFFFFF" size={16} />
               </View>
               <View style={{ flex: 1, paddingHorizontal: 10 }}>
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <Text style={[styles.categoryAlertTitle, pendingRiderEditsCount > 0 && { color: '#FB923C' }]}>
+                  <Text style={styles.categoryAlertTitle}>
                     ขอแก้ข้อมูลสำคัญไรเดอร์ (ใบขับขี่/รถ/บัญชี)
                   </Text>
-                  <View style={[styles.categoryAlertBadge, pendingRiderEditsCount > 0 ? styles.badgeOrange : styles.badgeInactive]}>
-                    <Text style={[styles.categoryAlertBadgeText, pendingRiderEditsCount > 0 && { color: '#000000', fontWeight: '900' }]}>
+                  <View style={[styles.categoryAlertBadge, pendingRiderEditsCount > 0 && styles.categoryAlertBadgeActive]}>
+                    <Text style={[styles.categoryAlertBadgeText, pendingRiderEditsCount > 0 && styles.categoryAlertBadgeTextActive]}>
                       {pendingRiderEditsCount} คำขอ
                     </Text>
                   </View>
@@ -1079,32 +1068,29 @@ export default function AdminDashboardScreen() {
 
             <View style={styles.alertDivider} />
 
-            {/* 4. แจ้งถอนเงิน On-Demand Payout (Withdrawals) */}
+            {/* 5. แจ้งถอนเงิน On-Demand Payout (Withdrawals) */}
             <TouchableOpacity
-              style={[
-                styles.categoryAlertRow,
-                pendingWithdrawalSummary.count > 0 && styles.categoryAlertRowGold,
-              ]}
+              style={styles.categoryAlertRow}
               onPress={() => router.push('/(admin)/verify?tab=withdrawals')}
               activeOpacity={0.8}
             >
-              <View style={[styles.categoryIconBox, { backgroundColor: 'rgba(250, 204, 21, 0.15)' }]}>
-                <Text style={{ fontSize: 18 }}>💸</Text>
+              <View style={styles.categoryIconBox}>
+                <TabIcon name="bank" color="#FFFFFF" size={16} />
               </View>
               <View style={{ flex: 1, paddingHorizontal: 10 }}>
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <Text style={[styles.categoryAlertTitle, pendingWithdrawalSummary.count > 0 && { color: '#FACC15' }]}>
+                  <Text style={styles.categoryAlertTitle}>
                     แจ้งถอนเงิน On-Demand (รอแอดมินโอนเงิน)
                   </Text>
-                  <View style={[styles.categoryAlertBadge, pendingWithdrawalSummary.count > 0 ? styles.badgeGold : styles.badgeInactive]}>
-                    <Text style={[styles.categoryAlertBadgeText, pendingWithdrawalSummary.count > 0 && { color: '#000000', fontWeight: '900' }]}>
+                  <View style={[styles.categoryAlertBadge, pendingWithdrawalSummary.count > 0 && styles.categoryAlertBadgeActive]}>
+                    <Text style={[styles.categoryAlertBadgeText, pendingWithdrawalSummary.count > 0 && styles.categoryAlertBadgeTextActive]}>
                       {pendingWithdrawalSummary.count} รายการ
                     </Text>
                   </View>
                 </View>
                 {pendingWithdrawalSummary.count > 0 ? (
                   <Text style={styles.categoryAlertSub} numberOfLines={1}>
-                    ยอดรอโอนรวม <Text style={{ color: '#FACC15', fontWeight: 'bold' }}>฿{pendingWithdrawalSummary.totalAmount.toLocaleString()}</Text> (ไรเดอร์ {pendingWithdrawalSummary.riderCount} รายการ • ร้านค้า {pendingWithdrawalSummary.merchantCount} รายการ)
+                    ยอดรอโอนรวม <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>฿{pendingWithdrawalSummary.totalAmount.toLocaleString()}</Text> (ไรเดอร์ {pendingWithdrawalSummary.riderCount} รายการ • ร้านค้า {pendingWithdrawalSummary.merchantCount} รายการ)
                   </Text>
                 ) : (
                   <Text style={styles.categoryAlertSubMuted}>ไม่มีคำขอแจ้งถอนเงินตกค้างในระบบ</Text>
@@ -1115,25 +1101,22 @@ export default function AdminDashboardScreen() {
 
             <View style={styles.alertDivider} />
 
-            {/* 4. สลิปโอนเงินค่าอาหาร (Slips) */}
+            {/* 6. สลิปโอนเงินค่าอาหาร (Slips) */}
             <TouchableOpacity
-              style={[
-                styles.categoryAlertRow,
-                stats.unpaid_slips > 0 && styles.categoryAlertRowBlue,
-              ]}
+              style={styles.categoryAlertRow}
               onPress={() => router.push('/(admin)/verify?tab=slips')}
               activeOpacity={0.8}
             >
-              <View style={[styles.categoryIconBox, { backgroundColor: 'rgba(96, 165, 250, 0.15)' }]}>
-                <Text style={{ fontSize: 18 }}>💳</Text>
+              <View style={styles.categoryIconBox}>
+                <TabIcon name="card" color="#FFFFFF" size={16} />
               </View>
               <View style={{ flex: 1, paddingHorizontal: 10 }}>
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <Text style={[styles.categoryAlertTitle, stats.unpaid_slips > 0 && { color: '#60A5FA' }]}>
+                  <Text style={styles.categoryAlertTitle}>
                     สลิปโอนเงินค่าอาหาร (รอยืนยันยอดเงิน)
                   </Text>
-                  <View style={[styles.categoryAlertBadge, stats.unpaid_slips > 0 ? styles.badgeBlue : styles.badgeInactive]}>
-                    <Text style={[styles.categoryAlertBadgeText, stats.unpaid_slips > 0 && { color: '#000000', fontWeight: '900' }]}>
+                  <View style={[styles.categoryAlertBadge, stats.unpaid_slips > 0 && styles.categoryAlertBadgeActive]}>
+                    <Text style={[styles.categoryAlertBadgeText, stats.unpaid_slips > 0 && styles.categoryAlertBadgeTextActive]}>
                       {stats.unpaid_slips} สลิป
                     </Text>
                   </View>
@@ -3372,9 +3355,9 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
   alertCard: {
-    backgroundColor: '#161310',
+    backgroundColor: '#0E0E12',
     borderWidth: 1,
-    borderColor: '#78350F',
+    borderColor: '#27272A',
     borderRadius: 16,
     padding: 16,
     marginBottom: 20,
@@ -3382,7 +3365,7 @@ const styles = StyleSheet.create({
   alertHeader: {
     fontSize: 14,
     fontWeight: '800',
-    color: '#FACC15',
+    color: '#FFFFFF',
   },
   categoryAlertRow: {
     flexDirection: 'row',
@@ -3392,24 +3375,27 @@ const styles = StyleSheet.create({
     borderRadius: 12,
   },
   categoryAlertRowGreen: {
-    backgroundColor: 'rgba(74, 222, 128, 0.06)',
+    backgroundColor: 'rgba(255, 255, 255, 0.03)',
   },
   categoryAlertRowOrange: {
-    backgroundColor: 'rgba(251, 146, 60, 0.06)',
+    backgroundColor: 'rgba(255, 255, 255, 0.03)',
   },
   categoryAlertRowAmber: {
-    backgroundColor: 'rgba(245, 158, 11, 0.08)',
+    backgroundColor: 'rgba(255, 255, 255, 0.03)',
   },
   categoryAlertRowGold: {
-    backgroundColor: 'rgba(250, 204, 21, 0.06)',
+    backgroundColor: 'rgba(255, 255, 255, 0.03)',
   },
   categoryAlertRowBlue: {
-    backgroundColor: 'rgba(96, 165, 250, 0.06)',
+    backgroundColor: 'rgba(255, 255, 255, 0.03)',
   },
   categoryIconBox: {
     width: 38,
     height: 38,
     borderRadius: 10,
+    backgroundColor: '#18181B',
+    borderWidth: 1,
+    borderColor: '#2A2A30',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -3429,32 +3415,56 @@ const styles = StyleSheet.create({
     marginTop: 3,
   },
   categoryAlertBadge: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 8,
+    backgroundColor: '#18181B',
+    borderWidth: 1,
+    borderColor: '#2A2A30',
   },
-  badgeGreen: {
-    backgroundColor: '#4ADE80',
-  },
-  badgeOrange: {
-    backgroundColor: '#FB923C',
-  },
-  badgeAmber: {
-    backgroundColor: '#F59E0B',
-  },
-  badgeGold: {
-    backgroundColor: '#FACC15',
-  },
-  badgeBlue: {
-    backgroundColor: '#60A5FA',
-  },
-  badgeInactive: {
+  categoryAlertBadgeActive: {
     backgroundColor: '#27272A',
+    borderColor: '#FFFFFF',
+    borderWidth: 1.5,
   },
   categoryAlertBadgeText: {
     fontSize: 11,
     fontWeight: '700',
     color: '#A1A1AA',
+  },
+  categoryAlertBadgeTextActive: {
+    color: '#FFFFFF',
+    fontWeight: '800',
+  },
+  badgeGreen: {
+    backgroundColor: '#27272A',
+    borderColor: '#FFFFFF',
+    borderWidth: 1.5,
+  },
+  badgeOrange: {
+    backgroundColor: '#27272A',
+    borderColor: '#FFFFFF',
+    borderWidth: 1.5,
+  },
+  badgeAmber: {
+    backgroundColor: '#27272A',
+    borderColor: '#FFFFFF',
+    borderWidth: 1.5,
+  },
+  badgeGold: {
+    backgroundColor: '#27272A',
+    borderColor: '#FFFFFF',
+    borderWidth: 1.5,
+  },
+  badgeBlue: {
+    backgroundColor: '#27272A',
+    borderColor: '#FFFFFF',
+    borderWidth: 1.5,
+  },
+  badgeInactive: {
+    backgroundColor: '#18181B',
+    borderColor: '#2A2A30',
+    borderWidth: 1,
   },
   alertRow: {
     flexDirection: 'row',
@@ -3488,7 +3498,7 @@ const styles = StyleSheet.create({
   },
   alertDivider: {
     height: 1,
-    backgroundColor: '#292524',
+    backgroundColor: '#24242A',
     marginVertical: 8,
   },
   sectionTitle: {
