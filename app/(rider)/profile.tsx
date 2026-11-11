@@ -18,6 +18,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { useAuth } from '../../src/context/AuthContext';
 import { DumriSwitch } from '../../src/components/DumriSwitch';
 import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
+import { TabIcon } from '../../src/components/TabIcon';
 import {
   RiderProfileService,
   DirectRiderUpdateInput,
@@ -260,7 +261,7 @@ export default function RiderProfileScreen() {
       };
 
       await RiderProfileService.updateDirectProfile(riderId, directInput);
-      showAlert('บันทึกสำเร็จ 🎉', 'อัปเดตข้อมูลทั่วไป รูปโปรไฟล์ และสถานะรับงานเรียบร้อยแล้ว (มีผลทันที)');
+      showAlert('บันทึกสำเร็จ', 'อัปเดตข้อมูลทั่วไป รูปโปรไฟล์ และสถานะรับงานเรียบร้อยแล้ว (มีผลทันที)');
       await loadData();
     } catch (err: any) {
       showAlert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถบันทึกข้อมูลได้');
@@ -346,7 +347,7 @@ export default function RiderProfileScreen() {
       setIsEditingSensitive(false);
 
       showAlert(
-        'ส่งคำขอสำเร็จ 📝',
+        'ส่งคำขอสำเร็จ',
         'ระบบได้ส่งข้อมูลที่ขอเปลี่ยนแปลงไปยังแอดมินเพื่อตรวจสอบและอนุมัติเรียบร้อยแล้วครับ!\n\nข้อมูลเดิมจะยังคงถูกใช้งานต่อไป จนกว่าแอดมินจะดำเนินการอนุมัติ'
       );
 
@@ -402,7 +403,7 @@ export default function RiderProfileScreen() {
         {/* ========================================================================= */}
         <View style={styles.sectionCard}>
           <View style={styles.sectionHeader}>
-            <View style={styles.badgeOrange}>
+            <View style={styles.badgeNeutral}>
               <Text style={styles.badgeText}>1</Text>
             </View>
             <View style={{ flex: 1 }}>
@@ -418,7 +419,7 @@ export default function RiderProfileScreen() {
                 <Image source={{ uri: avatarUrl }} style={styles.avatarImage} />
               ) : (
                 <View style={[styles.avatarImage, styles.emptyAvatar]}>
-                  <Text style={{ fontSize: 32 }}>🛵</Text>
+                  <TabIcon name="scooter" color="#FFFFFF" size={28} />
                 </View>
               )}
             </View>
@@ -432,7 +433,10 @@ export default function RiderProfileScreen() {
                 onPress={handlePickAvatar}
                 activeOpacity={0.8}
               >
-                <Text style={styles.changeAvatarBtnText}>📸 เปลี่ยนรูปโปรไฟล์</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <TabIcon name="camera" color="#FFFFFF" size={14} />
+                  <Text style={styles.changeAvatarBtnText}>เปลี่ยนรูปโปรไฟล์</Text>
+                </View>
               </TouchableOpacity>
             </View>
           </View>
@@ -443,7 +447,7 @@ export default function RiderProfileScreen() {
         {/* ========================================================================= */}
         <View style={styles.sectionCard}>
           <View style={styles.sectionHeader}>
-            <View style={styles.badgeOrange}>
+            <View style={styles.badgeNeutral}>
               <Text style={styles.badgeText}>2</Text>
             </View>
             <View style={{ flex: 1 }}>
@@ -460,7 +464,7 @@ export default function RiderProfileScreen() {
                 <View
                   style={[
                     styles.statusDot,
-                    { backgroundColor: isOnline ? '#22C55E' : '#71717A' },
+                    { backgroundColor: isOnline ? '#FFFFFF' : '#71717A' },
                   ]}
                 />
                 <Text style={styles.statusText}>
@@ -477,21 +481,25 @@ export default function RiderProfileScreen() {
               โซนพื้นที่ประจำที่ต้องการวิ่งงาน <Text style={styles.instantTag}>(มีผลทันที)</Text>
             </Text>
             {ZONE_OPTIONS.map((z) => {
-              const isSelected = zone.includes(z.name) || zone.includes(z.id.toString());
+              const cleanZoneName = z.name.replace('📍 ', '');
+              const isSelected = zone.includes(cleanZoneName) || zone.includes(z.name) || zone.includes(z.id.toString());
               return (
                 <TouchableOpacity
                   key={z.id}
                   style={[styles.zoneRadioOption, isSelected && styles.zoneRadioOptionActive]}
-                  onPress={() => setZone(z.name)}
+                  onPress={() => setZone(cleanZoneName)}
                   activeOpacity={0.8}
                 >
                   <View style={[styles.radioCircle, isSelected && styles.radioCircleActive]}>
                     {isSelected && <View style={styles.radioDot} />}
                   </View>
                   <View style={{ flex: 1, marginLeft: 10 }}>
-                    <Text style={[styles.zoneTitle, isSelected && styles.zoneTitleActive]}>
-                      📍 {z.name}
-                    </Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <TabIcon name="mapPin" color="#FFFFFF" size={14} />
+                      <Text style={[styles.zoneTitle, isSelected && styles.zoneTitleActive]}>
+                        {cleanZoneName}
+                      </Text>
+                    </View>
                     <Text style={styles.zoneDesc}>{z.desc}</Text>
                   </View>
                 </TouchableOpacity>
@@ -507,7 +515,10 @@ export default function RiderProfileScreen() {
                 onPress={() => setActiveDetailModal('vehicle')}
                 activeOpacity={0.8}
               >
-                <Text style={styles.inspectVehicleLink}>🛵 ดูรายละเอียดรถ ↗</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                  <TabIcon name="scooter" color="#FFFFFF" size={14} />
+                  <Text style={styles.inspectVehicleLink}>ดูรายละเอียดรถ ↗</Text>
+                </View>
               </TouchableOpacity>
             </View>
             <TextInput
@@ -534,7 +545,10 @@ export default function RiderProfileScreen() {
                 <Text style={styles.statBoxLabel}>คะแนนรีวิว</Text>
                 <Text style={styles.statChevron}>↗</Text>
               </View>
-              <Text style={styles.statBoxValue}>⭐ 5.0</Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4 }}>
+                <TabIcon name="star" color="#FFFFFF" size={15} />
+                <Text style={styles.statBoxValue}>5.0</Text>
+              </View>
               <Text style={styles.statBoxSub}>86 รีวิว · แตะดู</Text>
             </TouchableOpacity>
 
@@ -560,7 +574,7 @@ export default function RiderProfileScreen() {
                 <Text style={styles.statBoxLabel}>ส่วนแบ่งค่ารอบ</Text>
                 <Text style={styles.statChevron}>↗</Text>
               </View>
-              <Text style={[styles.statBoxValue, { color: '#4ADE80' }]}>100%</Text>
+              <Text style={styles.statBoxValue}>100%</Text>
               <Text style={styles.statBoxSub}>เต็มทุกบิล · แตะดู</Text>
             </TouchableOpacity>
           </View>
@@ -573,7 +587,7 @@ export default function RiderProfileScreen() {
           <View style={styles.pendingRequestCard}>
             <View style={styles.pendingHeaderRow}>
               <View style={styles.pendingBadge}>
-                <Text style={styles.pendingBadgeText}>⏳ อยู่ระหว่างรอแอดมินอนุมัติ</Text>
+                <Text style={styles.pendingBadgeText}>อยู่ระหว่างรอแอดมินอนุมัติ</Text>
               </View>
               <Text style={styles.pendingDate}>
                 ส่งคำขอเมื่อ: {new Date(activeRequest.created_at).toLocaleDateString('th-TH')}
@@ -590,7 +604,7 @@ export default function RiderProfileScreen() {
             <View style={styles.diffTable}>
               {activeRequest.requested_data.full_name !== activeRequest.current_data.full_name && (
                 <View style={styles.diffRow}>
-                  <Text style={styles.diffLabel}>👤 ชื่อ-นามสกุล:</Text>
+                  <Text style={styles.diffLabel}>ชื่อ-นามสกุล:</Text>
                   <Text style={styles.diffCurrent}>{activeRequest.current_data.full_name}</Text>
                   <Text style={styles.diffArrow}>➔</Text>
                   <Text style={styles.diffRequested}>{activeRequest.requested_data.full_name}</Text>
@@ -599,7 +613,7 @@ export default function RiderProfileScreen() {
 
               {activeRequest.requested_data.phone !== activeRequest.current_data.phone && (
                 <View style={styles.diffRow}>
-                  <Text style={styles.diffLabel}>📞 เบอร์โทร:</Text>
+                  <Text style={styles.diffLabel}>เบอร์โทร:</Text>
                   <Text style={styles.diffCurrent}>{activeRequest.current_data.phone}</Text>
                   <Text style={styles.diffArrow}>➔</Text>
                   <Text style={styles.diffRequested}>{activeRequest.requested_data.phone}</Text>
@@ -608,7 +622,7 @@ export default function RiderProfileScreen() {
 
               {activeRequest.requested_data.license_no !== activeRequest.current_data.license_no && (
                 <View style={styles.diffRow}>
-                  <Text style={styles.diffLabel}>🪪 เลขใบขับขี่:</Text>
+                  <Text style={styles.diffLabel}>เลขใบขับขี่:</Text>
                   <Text style={styles.diffCurrent}>{activeRequest.current_data.license_no || '-'}</Text>
                   <Text style={styles.diffArrow}>➔</Text>
                   <Text style={styles.diffRequested}>{activeRequest.requested_data.license_no}</Text>
@@ -617,7 +631,7 @@ export default function RiderProfileScreen() {
 
               {activeRequest.requested_data.vehicle_plate !== activeRequest.current_data.vehicle_plate && (
                 <View style={styles.diffRow}>
-                  <Text style={styles.diffLabel}>🛵 ทะเบียนรถ:</Text>
+                  <Text style={styles.diffLabel}>ทะเบียนรถ:</Text>
                   <Text style={styles.diffCurrent}>{activeRequest.current_data.vehicle_plate}</Text>
                   <Text style={styles.diffArrow}>➔</Text>
                   <Text style={styles.diffRequested}>{activeRequest.requested_data.vehicle_plate}</Text>
@@ -627,7 +641,7 @@ export default function RiderProfileScreen() {
               {(activeRequest.requested_data.bank_name !== activeRequest.current_data.bank_name ||
                 activeRequest.requested_data.bank_account !== activeRequest.current_data.bank_account) && (
                 <View style={styles.diffRow}>
-                  <Text style={styles.diffLabel}>🏦 บัญชีธนาคาร:</Text>
+                  <Text style={styles.diffLabel}>บัญชีธนาคาร:</Text>
                   <Text style={styles.diffCurrent}>
                     {activeRequest.current_data.bank_name} {activeRequest.current_data.bank_account}
                   </Text>
@@ -644,7 +658,7 @@ export default function RiderProfileScreen() {
         {/* Latest Rejection Notice */}
         {latestRequest && latestRequest.status === 'rejected' && !activeRequest && (
           <View style={styles.rejectedRequestCard}>
-            <Text style={styles.rejectedTitle}>❌ คำขอแก้ไขข้อมูลสำคัญล่าสุดไม่ผ่านการอนุมัติ</Text>
+            <Text style={styles.rejectedTitle}>คำขอแก้ไขข้อมูลสำคัญล่าสุดไม่ผ่านการอนุมัติ</Text>
             <Text style={styles.rejectedReason}>
               เหตุผล: {latestRequest.rejection_reason || 'ข้อมูลไม่ตรงกับหลักฐานที่แนบ'}
             </Text>
@@ -660,14 +674,15 @@ export default function RiderProfileScreen() {
         {!isEditingSensitive ? (
           <View style={styles.sectionCard}>
             <View style={styles.sectionHeader}>
-              <View style={[styles.badgeOrange, { backgroundColor: '#FB923C' }]}>
-                <Text style={[styles.badgeText, { color: '#000000' }]}>3</Text>
+              <View style={styles.badgeNeutral}>
+                <Text style={styles.badgeText}>3</Text>
               </View>
               <View style={{ flex: 1 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
                   <Text style={styles.sectionTitle}>ข้อมูลสำคัญประจำไรเดอร์</Text>
                   <View style={styles.verifiedBadge}>
-                    <Text style={styles.verifiedBadgeText}>✓ อนุมัติแล้ว</Text>
+                    <TabIcon name="check" color="#FFFFFF" size={12} />
+                    <Text style={styles.verifiedBadgeText}>อนุมัติแล้ว</Text>
                   </View>
                 </View>
                 <Text style={styles.sectionSub}>ใบอนุญาตขับขี่, ทะเบียนรถ, บัญชีรับเงิน และข้อมูลส่วนตัว</Text>
@@ -679,7 +694,7 @@ export default function RiderProfileScreen() {
               {/* 3.1 Full Name */}
               <View style={styles.readOnlyRow}>
                 <View style={styles.readOnlyIconBox}>
-                  <Text style={{ fontSize: 16 }}>👤</Text>
+                  <TabIcon name="user" color="#FFFFFF" size={16} />
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.readOnlyLabel}>ชื่อ-นามสกุลจริงไรเดอร์</Text>
@@ -692,7 +707,7 @@ export default function RiderProfileScreen() {
               {/* 3.2 Phone */}
               <View style={styles.readOnlyRow}>
                 <View style={styles.readOnlyIconBox}>
-                  <Text style={{ fontSize: 16 }}>📞</Text>
+                  <TabIcon name="phone" color="#FFFFFF" size={16} />
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.readOnlyLabel}>เบอร์โทรศัพท์มือถือติดต่อ</Text>
@@ -705,7 +720,7 @@ export default function RiderProfileScreen() {
               {/* 3.3 National ID */}
               <View style={styles.readOnlyRow}>
                 <View style={styles.readOnlyIconBox}>
-                  <Text style={{ fontSize: 16 }}>🆔</Text>
+                  <TabIcon name="card" color="#FFFFFF" size={16} />
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.readOnlyLabel}>
@@ -720,11 +735,11 @@ export default function RiderProfileScreen() {
               {/* 3.4 Driver License No */}
               <View style={styles.readOnlyRow}>
                 <View style={styles.readOnlyIconBox}>
-                  <Text style={{ fontSize: 16 }}>🪪</Text>
+                  <TabIcon name="license" color="#FFFFFF" size={16} />
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.readOnlyLabel}>เลขที่ใบอนุญาตขับขี่รถจักรยานยนต์ / รถยนต์</Text>
-                  <Text style={[styles.readOnlyValue, { color: '#FACC15' }]}>
+                  <Text style={styles.readOnlyValue}>
                     {originalProfile?.license_no || '64000123'} (มีใบขับขี่ถูกต้อง)
                   </Text>
                 </View>
@@ -735,7 +750,7 @@ export default function RiderProfileScreen() {
               {/* 3.5 Vehicle Plate */}
               <View style={styles.readOnlyRow}>
                 <View style={styles.readOnlyIconBox}>
-                  <Text style={{ fontSize: 16 }}>🛵</Text>
+                  <TabIcon name="scooter" color="#FFFFFF" size={16} />
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.readOnlyLabel}>ประเภทยานพาหนะ & หมายเลขทะเบียนรถ</Text>
@@ -751,7 +766,7 @@ export default function RiderProfileScreen() {
               {/* 3.6 Bank Details */}
               <View style={styles.readOnlyRow}>
                 <View style={styles.readOnlyIconBox}>
-                  <Text style={{ fontSize: 16 }}>🏦</Text>
+                  <TabIcon name="bank" color="#FFFFFF" size={16} />
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.readOnlyLabel}>ธนาคารและเลขบัญชีรับเงินโอนค่ารอบและโบนัส</Text>
@@ -759,7 +774,7 @@ export default function RiderProfileScreen() {
                     {originalProfile?.bank_name || 'ไทยพาณิชย์ (SCB)'}
                   </Text>
                   <Text style={styles.readOnlyAccountNo}>
-                    เลขที่บัญชี: <Text style={{ color: '#4ADE80', fontWeight: '800' }}>{originalProfile?.bank_account || '405-2-99881-4'}</Text>
+                    เลขที่บัญชี: <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>{originalProfile?.bank_account || '405-2-99881-4'}</Text>
                   </Text>
                   <Text style={styles.readOnlyAccountHolder}>
                     ชื่อบัญชี: {originalProfile?.bank_account_name || originalFullName || 'นายกิตติพงษ์ ว่องไว'}
@@ -772,7 +787,7 @@ export default function RiderProfileScreen() {
             {activeRequest && activeRequest.status === 'pending' ? (
               <View style={styles.pendingNoticeInline}>
                 <Text style={styles.pendingNoticeInlineTitle}>
-                  ⏳ มีคำขอแก้ไขข้อมูลสำคัญอยู่ระหว่างรอแอดมินอนุมัติ
+                  มีคำขอแก้ไขข้อมูลสำคัญอยู่ระหว่างรอแอดมินอนุมัติ
                 </Text>
                 <Text style={styles.pendingNoticeInlineSub}>
                   ยื่นคำขอเมื่อ {new Date(activeRequest.created_at).toLocaleDateString('th-TH')} ข้อมูลเดิมข้างต้นยังคงใช้งานตามปกติ จนกว่าแอดมินจะดำเนินการอนุมัติ
@@ -798,7 +813,10 @@ export default function RiderProfileScreen() {
                 }}
                 activeOpacity={0.8}
               >
-                <Text style={styles.openEditBtnText}>✏️ ขอแก้ไขข้อมูลสำคัญ (ใบขับขี่ / ทะเบียน / เบอร์ / บัญชี)</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 2 }}>
+                  <TabIcon name="edit" color="#FFFFFF" size={16} />
+                  <Text style={styles.openEditBtnText}>ขอแก้ไขข้อมูลสำคัญ (ใบขับขี่ / ทะเบียน / เบอร์ / บัญชี)</Text>
+                </View>
                 <Text style={styles.openEditBtnSub}>
                   หากต้องการเปลี่ยนแปลง ระบบจะส่งเรื่องไปที่แอดมินเพื่อตรวจสอบและอนุมัติ
                 </Text>
@@ -809,10 +827,10 @@ export default function RiderProfileScreen() {
           /* ========================================================================= */
           /* SECTION 3 (EDIT MODE): SENSITIVE INFO EDIT FORM (ฟอร์มขอแก้ไขข้อมูลสำคัญ)  */
           /* ========================================================================= */
-          <View style={[styles.sectionCard, { borderColor: '#FB923C' }]}>
+          <View style={[styles.sectionCard, { borderColor: '#3F3F46' }]}>
             <View style={styles.sectionHeader}>
-              <View style={[styles.badgeOrange, { backgroundColor: '#FB923C' }]}>
-                <Text style={[styles.badgeText, { color: '#000000' }]}>3</Text>
+              <View style={styles.badgeNeutral}>
+                <Text style={styles.badgeText}>3</Text>
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={styles.sectionTitle}>
@@ -824,10 +842,13 @@ export default function RiderProfileScreen() {
 
             {/* Security Alert Banner */}
             <View style={styles.securityBanner}>
-              <Text style={styles.securityBannerText}>
-                🛡️ <Text style={{ color: '#60A5FA', fontWeight: '800' }}>ข้อกำหนดความปลอดภัย:</Text>{' '}
-                การแก้ไขเบอร์โทรศัพท์, ข้อมูลใบขับขี่, ทะเบียนรถ หรือ บัญชีธนาคารรับเงินโอน ต้องผ่านการตรวจสอบและอนุมัติจากแอดมิน เพื่อความถูกต้องในการทำธุรกรรมทางการเงินและความปลอดภัย
-              </Text>
+              <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
+                <TabIcon name="shield" color="#FFFFFF" size={16} style={{ marginTop: 2 }} />
+                <Text style={[styles.securityBannerText, { flex: 1 }]}>
+                  <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>ข้อกำหนดความปลอดภัย:</Text>{' '}
+                  การแก้ไขเบอร์โทรศัพท์, ข้อมูลใบขับขี่, ทะเบียนรถ หรือ บัญชีธนาคารรับเงินโอน ต้องผ่านการตรวจสอบและอนุมัติจากแอดมิน เพื่อความถูกต้องในการทำธุรกรรมทางการเงินและความปลอดภัย
+                </Text>
+              </View>
             </View>
 
             {/* Full Name */}
@@ -876,9 +897,12 @@ export default function RiderProfileScreen() {
 
             {/* Driver License Photo Upload */}
             <View style={styles.inputGroup}>
-              <Text style={styles.label}>
-                📸 รูปถ่ายใบอนุญาตขับขี่ <Text style={{ color: '#EF4444' }}>(เห็นรายละเอียดชัดเจนและไม่หมดอายุ) * (บังคับอัปโหลด)</Text>
-              </Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 6 }}>
+                <TabIcon name="camera" color="#FFFFFF" size={14} />
+                <Text style={styles.label}>
+                  รูปถ่ายใบอนุญาตขับขี่ <Text style={{ color: '#EF4444' }}>(เห็นรายละเอียดชัดเจนและไม่หมดอายุ) * (บังคับอัปโหลด)</Text>
+                </Text>
+              </View>
               {driverLicensePhoto ? (
                 <View style={styles.supportingPreviewBox}>
                   <Image source={{ uri: driverLicensePhoto }} style={styles.supportingImage} resizeMode="cover" />
@@ -888,14 +912,14 @@ export default function RiderProfileScreen() {
                       onPress={handlePickLicensePhoto}
                       activeOpacity={0.8}
                     >
-                      <Text style={styles.imageActionText}>🔄 เปลี่ยนรูปใบขับขี่</Text>
+                      <Text style={styles.imageActionText}>เปลี่ยนรูปใบขับขี่</Text>
                     </TouchableOpacity>
                     <TouchableOpacity
                       style={[styles.imageActionBtn, styles.deleteBtn]}
                       onPress={() => setDriverLicensePhoto(null)}
                       activeOpacity={0.8}
                     >
-                      <Text style={styles.deleteBtnText}>✕ ลบรูป</Text>
+                      <Text style={styles.deleteBtnText}>ลบรูป</Text>
                     </TouchableOpacity>
                   </View>
                 </View>
@@ -905,7 +929,7 @@ export default function RiderProfileScreen() {
                   onPress={handlePickLicensePhoto}
                   activeOpacity={0.8}
                 >
-                  <Text style={{ fontSize: 28, marginBottom: 4 }}>🪪</Text>
+                  <TabIcon name="license" color="#FFFFFF" size={32} style={{ marginBottom: 6 }} />
                   <Text style={styles.uploadDocTitle}>
                     แตะเพื่อเลือกรูปถ่ายใบอนุญาตขับขี่ <Text style={{ color: '#EF4444' }}>(บังคับต้องมีทุกครั้ง) *</Text>
                   </Text>
@@ -932,9 +956,12 @@ export default function RiderProfileScreen() {
 
             {/* Vehicle Photo Upload */}
             <View style={styles.inputGroup}>
-              <Text style={styles.label}>
-                📸 รูปถ่ายยานพาหนะพร้อมป้ายทะเบียน <Text style={styles.hintTag}>(แนะนำแนบเพื่ออนุมัติไว)</Text>
-              </Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 6 }}>
+                <TabIcon name="camera" color="#FFFFFF" size={14} />
+                <Text style={styles.label}>
+                  รูปถ่ายยานพาหนะพร้อมป้ายทะเบียน <Text style={styles.hintTag}>(แนะนำแนบเพื่ออนุมัติไว)</Text>
+                </Text>
+              </View>
               {vehiclePhoto ? (
                 <View style={styles.supportingPreviewBox}>
                   <Image source={{ uri: vehiclePhoto }} style={styles.supportingImage} resizeMode="cover" />
@@ -944,14 +971,14 @@ export default function RiderProfileScreen() {
                       onPress={handlePickVehiclePhoto}
                       activeOpacity={0.8}
                     >
-                      <Text style={styles.imageActionText}>🔄 เปลี่ยนรูปรถ</Text>
+                      <Text style={styles.imageActionText}>เปลี่ยนรูปรถ</Text>
                     </TouchableOpacity>
                     <TouchableOpacity
                       style={[styles.imageActionBtn, styles.deleteBtn]}
                       onPress={() => setVehiclePhoto(null)}
                       activeOpacity={0.8}
                     >
-                      <Text style={styles.deleteBtnText}>✕ ลบรูป</Text>
+                      <Text style={styles.deleteBtnText}>ลบรูป</Text>
                     </TouchableOpacity>
                   </View>
                 </View>
@@ -961,7 +988,7 @@ export default function RiderProfileScreen() {
                   onPress={handlePickVehiclePhoto}
                   activeOpacity={0.8}
                 >
-                  <Text style={{ fontSize: 28, marginBottom: 4 }}>🛵</Text>
+                  <TabIcon name="scooter" color="#FFFFFF" size={32} style={{ marginBottom: 6 }} />
                   <Text style={styles.uploadDocTitle}>แตะเพื่อเลือกรูปถ่ายยานพาหนะพร้อมป้ายทะเบียน</Text>
                   <Text style={styles.uploadDocSub}>
                     ถ่ายให้เห็นตัวรถและป้ายทะเบียนชัดเจน
@@ -1025,9 +1052,12 @@ export default function RiderProfileScreen() {
 
             {/* Bookbank Photo Upload */}
             <View style={styles.inputGroup}>
-              <Text style={styles.label}>
-                📸 รูปถ่ายหน้าสมุดบัญชีธนาคาร (Bookbank) <Text style={styles.hintTag}>(แนะนำแนบเพื่ออนุมัติไว)</Text>
-              </Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 6 }}>
+                <TabIcon name="camera" color="#FFFFFF" size={14} />
+                <Text style={styles.label}>
+                  รูปถ่ายหน้าสมุดบัญชีธนาคาร (Bookbank) <Text style={styles.hintTag}>(แนะนำแนบเพื่ออนุมัติไว)</Text>
+                </Text>
+              </View>
               {supportingPhoto ? (
                 <View style={styles.supportingPreviewBox}>
                   <Image source={{ uri: supportingPhoto }} style={styles.supportingImage} resizeMode="cover" />
@@ -1037,14 +1067,14 @@ export default function RiderProfileScreen() {
                       onPress={handlePickSupportingPhoto}
                       activeOpacity={0.8}
                     >
-                      <Text style={styles.imageActionText}>🔄 เปลี่ยนรูปสมุดบัญชี</Text>
+                      <Text style={styles.imageActionText}>เปลี่ยนรูปสมุดบัญชี</Text>
                     </TouchableOpacity>
                     <TouchableOpacity
                       style={[styles.imageActionBtn, styles.deleteBtn]}
                       onPress={() => setSupportingPhoto(null)}
                       activeOpacity={0.8}
                     >
-                      <Text style={styles.deleteBtnText}>✕ ลบรูป</Text>
+                      <Text style={styles.deleteBtnText}>ลบรูป</Text>
                     </TouchableOpacity>
                   </View>
                 </View>
@@ -1054,7 +1084,7 @@ export default function RiderProfileScreen() {
                   onPress={handlePickSupportingPhoto}
                   activeOpacity={0.8}
                 >
-                  <Text style={{ fontSize: 28, marginBottom: 4 }}>📖</Text>
+                  <TabIcon name="book" color="#FFFFFF" size={32} style={{ marginBottom: 6 }} />
                   <Text style={styles.uploadDocTitle}>แตะเพื่อเลือกรูปหน้าสมุดบัญชีธนาคาร</Text>
                   <Text style={styles.uploadDocSub}>
                     รองรับไฟล์ภาพ JPG, PNG (ถ่ายหน้าแรกของสมุดบัญชีให้เห็นชื่อ-เลขที่ชัดเจน)
@@ -1083,7 +1113,7 @@ export default function RiderProfileScreen() {
                 disabled={submittingSensitive}
                 activeOpacity={0.8}
               >
-                <Text style={styles.cancelEditBtnText}>✕ ยกเลิก</Text>
+                <Text style={styles.cancelEditBtnText}>ยกเลิก</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
@@ -1095,7 +1125,7 @@ export default function RiderProfileScreen() {
                 {submittingSensitive ? (
                   <ActivityIndicator color="#000000" />
                 ) : (
-                  <Text style={styles.submitSensitiveBtnText}>🚀 ส่งคำขอให้แอดมินอนุมัติ</Text>
+                  <Text style={styles.submitSensitiveBtnText}>ส่งคำขอให้แอดมินอนุมัติ</Text>
                 )}
               </TouchableOpacity>
             </View>
@@ -1112,7 +1142,7 @@ export default function RiderProfileScreen() {
           {saving ? (
             <ActivityIndicator color="#000000" />
           ) : (
-            <Text style={styles.saveBtnText}>บันทึกข้อมูลทั่วไปและรูปโปรไฟล์ (มีผลทันที) ✓</Text>
+            <Text style={styles.saveBtnText}>บันทึกข้อมูลทั่วไปและรูปโปรไฟล์ (มีผลทันที)</Text>
           )}
         </TouchableOpacity>
 
@@ -1134,10 +1164,10 @@ export default function RiderProfileScreen() {
             <View style={styles.detailModalHeader}>
               <View style={{ flex: 1, paddingRight: 8 }}>
                 <Text style={styles.detailModalTitle}>
-                  {activeDetailModal === 'rating' && '⭐ รายละเอียดคะแนนรีวิว & ความพึงพอใจ'}
-                  {activeDetailModal === 'orders' && '📦 ประวัติและรายละเอียดงานที่ส่งสำเร็จ'}
-                  {activeDetailModal === 'payout' && '💰 สัญญาและส่วนแบ่งค่ารอบ 100%'}
-                  {activeDetailModal === 'vehicle' && '🛵 ข้อมูลยานพาหนะที่ลงทะเบียน'}
+                  {activeDetailModal === 'rating' && 'รายละเอียดคะแนนรีวิว & ความพึงพอใจ'}
+                  {activeDetailModal === 'orders' && 'ประวัติและรายละเอียดงานที่ส่งสำเร็จ'}
+                  {activeDetailModal === 'payout' && 'สัญญาและส่วนแบ่งค่ารอบ 100%'}
+                  {activeDetailModal === 'vehicle' && 'ข้อมูลยานพาหนะที่ลงทะเบียน'}
                 </Text>
                 <Text style={styles.detailModalSub}>
                   {activeDetailModal === 'rating' && 'ประเมินจากความพึงพอใจของลูกค้าและร้านค้าจริง'}
@@ -1151,7 +1181,7 @@ export default function RiderProfileScreen() {
                 onPress={() => setActiveDetailModal(null)}
                 activeOpacity={0.8}
               >
-                <Text style={styles.detailModalCloseText}>✕</Text>
+                <Text style={styles.detailModalCloseText}>ปิด</Text>
               </TouchableOpacity>
             </View>
 
@@ -1161,11 +1191,17 @@ export default function RiderProfileScreen() {
                 <View>
                   <View style={styles.detailScoreBox}>
                     <Text style={styles.detailBigScore}>5.0</Text>
-                    <Text style={styles.detailStarsRow}>⭐⭐⭐⭐⭐</Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, marginVertical: 4 }}>
+                      <TabIcon name="star" color="#FFFFFF" size={16} />
+                      <TabIcon name="star" color="#FFFFFF" size={16} />
+                      <TabIcon name="star" color="#FFFFFF" size={16} />
+                      <TabIcon name="star" color="#FFFFFF" size={16} />
+                      <TabIcon name="star" color="#FFFFFF" size={16} />
+                    </View>
                     <Text style={styles.detailScoreDesc}>คะแนนเฉลี่ยระดับดีเยี่ยม จากลูกค้า 86 รีวิว</Text>
                   </View>
 
-                  <Text style={styles.detailSectionTitle}>📊 การกระจายคะแนนดาวรีวิว:</Text>
+                  <Text style={styles.detailSectionTitle}>การกระจายคะแนนดาวรีวิว:</Text>
                   <View style={styles.ratingBarRow}>
                     <Text style={styles.ratingBarLabel}>5 ดาว</Text>
                     <View style={styles.ratingBarTrack}>
@@ -1176,7 +1212,7 @@ export default function RiderProfileScreen() {
                   <View style={styles.ratingBarRow}>
                     <Text style={styles.ratingBarLabel}>4 ดาว</Text>
                     <View style={styles.ratingBarTrack}>
-                      <View style={[styles.ratingBarFill, { width: '5%', backgroundColor: '#FACC15' }]} />
+                      <View style={[styles.ratingBarFill, { width: '5%', backgroundColor: '#FFFFFF' }]} />
                     </View>
                     <Text style={styles.ratingBarCount}>4 ครั้ง (5%)</Text>
                   </View>
@@ -1188,35 +1224,35 @@ export default function RiderProfileScreen() {
                     <Text style={styles.ratingBarCount}>0 ครั้ง</Text>
                   </View>
 
-                  <Text style={[styles.detailSectionTitle, { marginTop: 16 }]}>🎯 ตัวชี้วัดคุณภาพการบริการ:</Text>
+                  <Text style={[styles.detailSectionTitle, { marginTop: 16 }]}>ตัวชี้วัดคุณภาพการบริการ:</Text>
                   <View style={styles.metricGrid}>
                     <View style={styles.metricItem}>
-                      <Text style={styles.metricLabel}>⏱️ ส่งตรงเวลา</Text>
+                      <Text style={styles.metricLabel}>ส่งตรงเวลา</Text>
                       <Text style={styles.metricVal}>99.4%</Text>
                     </View>
                     <View style={styles.metricItem}>
-                      <Text style={styles.metricLabel}>🛡️ ดูแลอาหารสมบูรณ์</Text>
+                      <Text style={styles.metricLabel}>ดูแลอาหารสมบูรณ์</Text>
                       <Text style={styles.metricVal}>100%</Text>
                     </View>
                     <View style={styles.metricItem}>
-                      <Text style={styles.metricLabel}>🤝 ตอบรับงานเร็ว</Text>
+                      <Text style={styles.metricLabel}>ตอบรับงานเร็ว</Text>
                       <Text style={styles.metricVal}>98.2%</Text>
                     </View>
                   </View>
 
-                  <Text style={[styles.detailSectionTitle, { marginTop: 16 }]}>💬 คำชมล่าสุดจากลูกค้าจริง:</Text>
+                  <Text style={[styles.detailSectionTitle, { marginTop: 16 }]}>คำชมล่าสุดจากลูกค้าจริง:</Text>
                   <View style={styles.commentCard}>
-                    <Text style={styles.commentHeader}>⭐⭐⭐⭐⭐ · ออเดอร์ #ORD-1092</Text>
+                    <Text style={styles.commentHeader}>5.0 ดาว · ออเดอร์ #ORD-1092</Text>
                     <Text style={styles.commentText}>"อาหารส่งไวมาก ยังร้อนอยู่เลย พูดจาสุภาพมากครับ"</Text>
                     <Text style={styles.commentTime}>ส่งสำเร็จ 20 นาทีที่แล้ว</Text>
                   </View>
                   <View style={styles.commentCard}>
-                    <Text style={styles.commentHeader}>⭐⭐⭐⭐⭐ · ออเดอร์ #ORD-1088</Text>
+                    <Text style={styles.commentHeader}>5.0 ดาว · ออเดอร์ #ORD-1088</Text>
                     <Text style={styles.commentText}>"โทรแจ้งก่อนถึง วางอาหารในจุดที่แจ้งไว้เรียบร้อยดีมากค่ะ"</Text>
                     <Text style={styles.commentTime}>วันนี้ 11:20 น.</Text>
                   </View>
                   <View style={styles.commentCard}>
-                    <Text style={styles.commentHeader}>⭐⭐⭐⭐⭐ · ออเดอร์ #ORD-1075</Text>
+                    <Text style={styles.commentHeader}>5.0 ดาว · ออเดอร์ #ORD-1075</Text>
                     <Text style={styles.commentText}>"ขับขี่ระมัดระวัง น้ำไม่หกเลย ขอบคุณมากครับ"</Text>
                     <Text style={styles.commentTime}>เมื่อวานนี้ 19:40 น.</Text>
                   </View>
@@ -1227,26 +1263,26 @@ export default function RiderProfileScreen() {
               {activeDetailModal === 'orders' && (
                 <View>
                   <View style={styles.detailScoreBox}>
-                    <Text style={[styles.detailBigScore, { color: '#FB923C' }]}>142</Text>
+                    <Text style={[styles.detailBigScore, { color: '#FFFFFF' }]}>142</Text>
                     <Text style={styles.detailScoreDesc}>ออเดอร์ที่วิ่งส่งสำเร็จทั้งหมด</Text>
                     <Text style={styles.detailDistanceText}>ระยะทางรวมสะสม: 486.5 กิโลเมตร</Text>
                   </View>
 
-                  <Text style={styles.detailSectionTitle}>📍 ยอดงานแยกตามโซนพื้นที่:</Text>
+                  <Text style={styles.detailSectionTitle}>ยอดงานแยกตามโซนพื้นที่:</Text>
                   <View style={styles.zoneStatRow}>
-                    <Text style={styles.zoneStatName}>🏙️ โซนหลัก (อำเภอเมืองมหาสารคาม):</Text>
+                    <Text style={styles.zoneStatName}>โซนหลัก (อำเภอเมืองมหาสารคาม):</Text>
                     <Text style={styles.zoneStatVal}>118 งาน (83%)</Text>
                   </View>
                   <View style={styles.zoneStatRow}>
-                    <Text style={styles.zoneStatName}>🏡 โซนท่าคันโท:</Text>
+                    <Text style={styles.zoneStatName}>โซนท่าคันโท:</Text>
                     <Text style={styles.zoneStatVal}>16 งาน (11%)</Text>
                   </View>
                   <View style={styles.zoneStatRow}>
-                    <Text style={styles.zoneStatName}>🌾 โซนศรีธาตุ:</Text>
+                    <Text style={styles.zoneStatName}>โซนศรีธาตุ:</Text>
                     <Text style={styles.zoneStatVal}>8 งาน (6%)</Text>
                   </View>
 
-                  <Text style={[styles.detailSectionTitle, { marginTop: 16 }]}>📦 ออเดอร์ล่าสุดที่ส่งสำเร็จ:</Text>
+                  <Text style={[styles.detailSectionTitle, { marginTop: 16 }]}>ออเดอร์ล่าสุดที่ส่งสำเร็จ:</Text>
                   <View style={styles.orderHistoryItem}>
                     <View style={styles.orderHistoryTop}>
                       <Text style={styles.orderHistoryNo}>#ORD-1092</Text>
@@ -1286,25 +1322,25 @@ export default function RiderProfileScreen() {
               {activeDetailModal === 'payout' && (
                 <View>
                   <View style={styles.detailScoreBox}>
-                    <Text style={[styles.detailBigScore, { color: '#4ADE80' }]}>100%</Text>
+                    <Text style={[styles.detailBigScore, { color: '#FFFFFF' }]}>100%</Text>
                     <Text style={styles.detailScoreDesc}>ส่วนแบ่งค่ารอบเต็มทุกบิล (0% GP ไม่หักค่าบริการ)</Text>
                     <Text style={styles.detailDistanceText}>ยอดค่ารอบสะสมรวม: ฿5,280.00</Text>
                   </View>
 
-                  <Text style={styles.detailSectionTitle}>🛡️ คำมั่นสัญญาธรรมภิบาลของ ดำริ Delivery:</Text>
+                  <Text style={styles.detailSectionTitle}>คำมั่นสัญญาธรรมภิบาลของ ดำริ Delivery:</Text>
                   <View style={styles.policyBox}>
                     <Text style={styles.policyItem}>
-                      ✅ <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>รับค่าส่งเต็ม 100%:</Text> ค่าจัดส่งที่ลูกค้าชำระจะโอนเข้ากระเป๋าไรเดอร์เต็มจำนวน 100% ทุกบิล ไม่มีการหักค่าธรรมเนียมแม้แต่บาทเดียว
+                      <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>รับค่าส่งเต็ม 100%:</Text> ค่าจัดส่งที่ลูกค้าชำระจะโอนเข้ากระเป๋าไรเดอร์เต็มจำนวน 100% ทุกบิล ไม่มีการหักค่าธรรมเนียมแม้แต่บาทเดียว
                     </Text>
                     <Text style={styles.policyItem}>
-                      ✅ <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>โบนัสเงินสดอัตโนมัติ:</Text> วิ่งส่งอาหารสำเร็จครบทุกๆ 2 ออเดอร์ รับเงินโบนัสพิเศษ +฿1 เข้ากระเป๋าเงินทันที
+                      <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>โบนัสเงินสดอัตโนมัติ:</Text> วิ่งส่งอาหารสำเร็จครบทุกๆ 2 ออเดอร์ รับเงินโบนัสพิเศษ +฿1 เข้ากระเป๋าเงินทันที
                     </Text>
                     <Text style={styles.policyItem}>
-                      ✅ <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>ถอนเงิน On-Demand:</Text> ไรเดอร์สามารถกดแจ้งถอนเงินเข้าบัญชีธนาคารได้ตลอดเวลา ยอดโอนเข้าบัญชีตรง
+                      <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>ถอนเงิน On-Demand:</Text> ไรเดอร์สามารถกดแจ้งถอนเงินเข้าบัญชีธนาคารได้ตลอดเวลา ยอดโอนเข้าบัญชีตรง
                     </Text>
                   </View>
 
-                  <Text style={[styles.detailSectionTitle, { marginTop: 16 }]}>📏 ตารางอัตราค่ารอบมาตรฐานตามระยะทาง:</Text>
+                  <Text style={[styles.detailSectionTitle, { marginTop: 16 }]}>ตารางอัตราค่ารอบมาตรฐานตามระยะทาง:</Text>
                   <View style={styles.rateTable}>
                     <View style={styles.rateRow}><Text style={styles.rateCol1}>0 - 1.9 กม.</Text><Text style={styles.rateCol2}>฿15.00 เต็ม</Text></View>
                     <View style={styles.rateRow}><Text style={styles.rateCol1}>1.91 - 2.9 กม.</Text><Text style={styles.rateCol2}>฿20.00 เต็ม</Text></View>
@@ -1321,7 +1357,7 @@ export default function RiderProfileScreen() {
                     }}
                     activeOpacity={0.8}
                   >
-                    <Text style={styles.gotoWalletBtnText}>👛 ไปที่หน้ากระเป๋าเงินไรเดอร์ (Wallet) →</Text>
+                    <Text style={styles.gotoWalletBtnText}>ไปที่หน้ากระเป๋าเงินไรเดอร์ (Wallet) →</Text>
                   </TouchableOpacity>
                 </View>
               )}
@@ -1330,7 +1366,7 @@ export default function RiderProfileScreen() {
               {activeDetailModal === 'vehicle' && (
                 <View>
                   <View style={styles.detailScoreBox}>
-                    <Text style={{ fontSize: 40, marginBottom: 4 }}>🛵</Text>
+                    <TabIcon name="scooter" color="#FFFFFF" size={40} style={{ marginBottom: 8 }} />
                     <Text style={[styles.detailBigScore, { fontSize: 20 }]}>{vehicleModel || 'Honda Wave 125i (สีน้ำเงิน-ดำ)'}</Text>
                     <Text style={styles.detailScoreDesc}>ยานพาหนะที่ลงทะเบียนวิ่งงาน</Text>
                   </View>
@@ -1342,19 +1378,19 @@ export default function RiderProfileScreen() {
                     </View>
                     <View style={styles.vehicleInfoRow}>
                       <Text style={styles.vehicleInfoLabel}>หมายเลขทะเบียนรถ:</Text>
-                      <Text style={[styles.vehicleInfoVal, { color: '#FB923C', fontWeight: 'bold' }]}>
+                      <Text style={[styles.vehicleInfoVal, { color: '#FFFFFF', fontWeight: 'bold' }]}>
                         {originalProfile?.vehicle_plate || '1กข-9999 มหาสารคาม'}
                       </Text>
                     </View>
                     <View style={styles.vehicleInfoRow}>
                       <Text style={styles.vehicleInfoLabel}>เลขที่ใบอนุญาตขับขี่:</Text>
-                      <Text style={[styles.vehicleInfoVal, { color: '#FACC15', fontWeight: 'bold' }]}>
+                      <Text style={[styles.vehicleInfoVal, { color: '#FFFFFF', fontWeight: 'bold' }]}>
                         {originalProfile?.license_no || '64000123'} (อนุมัติแล้ว)
                       </Text>
                     </View>
                     <View style={styles.vehicleInfoRow}>
                       <Text style={styles.vehicleInfoLabel}>สถานะความปลอดภัย:</Text>
-                      <Text style={[styles.vehicleInfoVal, { color: '#4ADE80' }]}>✓ พร้อมวิ่งงานถูกกฎหมาย</Text>
+                      <Text style={[styles.vehicleInfoVal, { color: '#FFFFFF' }]}>พร้อมวิ่งงานถูกกฎหมาย</Text>
                     </View>
                     <View style={styles.vehicleInfoRow}>
                       <Text style={styles.vehicleInfoLabel}>โซนพื้นที่ประจำ:</Text>
@@ -1461,16 +1497,18 @@ const styles = StyleSheet.create({
     marginBottom: 16,
     gap: 12,
   },
-  badgeOrange: {
+  badgeNeutral: {
     width: 28,
     height: 28,
     borderRadius: 14,
-    backgroundColor: '#FB923C',
+    backgroundColor: '#27272A',
+    borderWidth: 1,
+    borderColor: '#3F3F46',
     alignItems: 'center',
     justifyContent: 'center',
   },
   badgeText: {
-    color: '#000000',
+    color: '#FFFFFF',
     fontSize: 14,
     fontWeight: '800',
   },
@@ -1493,8 +1531,8 @@ const styles = StyleSheet.create({
     width: 76,
     height: 76,
     borderRadius: 38,
-    borderWidth: 2,
-    borderColor: '#FB923C',
+    borderWidth: 1,
+    borderColor: '#3F3F46',
     overflow: 'hidden',
   },
   avatarImage: {
@@ -1527,7 +1565,7 @@ const styles = StyleSheet.create({
     borderRadius: 6,
   },
   changeAvatarBtnText: {
-    color: '#FB923C',
+    color: '#FFFFFF',
     fontSize: 12,
     fontWeight: '700',
   },
@@ -1544,15 +1582,15 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   vehiclePlateBadge: {
-    backgroundColor: 'rgba(251, 146, 60, 0.15)',
-    color: '#FB923C',
+    backgroundColor: '#27272A',
+    color: '#FFFFFF',
     fontSize: 11,
     fontWeight: '800',
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: 6,
     borderWidth: 1,
-    borderColor: 'rgba(251, 146, 60, 0.4)',
+    borderColor: '#3F3F46',
   },
   vehicleThumbBox: {
     width: '100%',
@@ -1641,8 +1679,8 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   zoneRadioOptionActive: {
-    borderColor: '#FB923C',
-    backgroundColor: 'rgba(251, 146, 60, 0.05)',
+    borderColor: '#FFFFFF',
+    backgroundColor: '#1E1E24',
   },
   radioCircle: {
     width: 20,
@@ -1654,13 +1692,13 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   radioCircleActive: {
-    borderColor: '#FB923C',
+    borderColor: '#FFFFFF',
   },
   radioDot: {
     width: 10,
     height: 10,
     borderRadius: 5,
-    backgroundColor: '#FB923C',
+    backgroundColor: '#FFFFFF',
   },
   zoneTitle: {
     color: '#FFFFFF',
@@ -1668,7 +1706,8 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   zoneTitleActive: {
-    color: '#FB923C',
+    color: '#FFFFFF',
+    fontWeight: '800',
   },
   zoneDesc: {
     color: '#E4E4E7',
@@ -1676,7 +1715,7 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   inspectVehicleLink: {
-    color: '#FB923C',
+    color: '#FFFFFF',
     fontSize: 12,
     fontWeight: '700',
   },
@@ -1686,7 +1725,7 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   statsSectionHint: {
-    color: '#FB923C',
+    color: '#A1A1AA',
     fontSize: 11,
     fontWeight: '600',
   },
@@ -1711,7 +1750,7 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   statChevron: {
-    color: '#FB923C',
+    color: '#A1A1AA',
     fontSize: 11,
     fontWeight: '800',
   },
@@ -1731,15 +1770,18 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   verifiedBadge: {
-    backgroundColor: 'rgba(74, 222, 128, 0.15)',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
     borderWidth: 1,
-    borderColor: '#4ADE80',
+    borderColor: '#3F3F46',
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 6,
   },
   verifiedBadgeText: {
-    color: '#4ADE80',
+    color: '#FFFFFF',
     fontSize: 11,
     fontWeight: '800',
   },
@@ -1778,7 +1820,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   readOnlyBankValue: {
-    color: '#FACC15',
+    color: '#FFFFFF',
     fontSize: 14,
     fontWeight: '800',
   },
@@ -1804,15 +1846,15 @@ const styles = StyleSheet.create({
   },
   openEditBtn: {
     backgroundColor: '#18181B',
-    borderWidth: 1.5,
-    borderColor: '#FB923C',
+    borderWidth: 1,
+    borderColor: '#3F3F46',
     borderRadius: 10,
     paddingVertical: 13,
     paddingHorizontal: 16,
     alignItems: 'center',
   },
   openEditBtnText: {
-    color: '#FB923C',
+    color: '#FFFFFF',
     fontSize: 14,
     fontWeight: '800',
   },
@@ -1867,16 +1909,16 @@ const styles = StyleSheet.create({
     paddingVertical: 7,
   },
   bankChipActive: {
-    backgroundColor: '#22C55E',
-    borderColor: '#22C55E',
+    backgroundColor: '#27272A',
+    borderColor: '#FFFFFF',
   },
   bankChipText: {
-    color: '#D4D4D8',
+    color: '#FFFFFF',
     fontSize: 11,
     fontWeight: '600',
   },
   bankChipTextActive: {
-    color: '#000000',
+    color: '#FFFFFF',
     fontWeight: '800',
   },
   uploadDocBox: {
@@ -1890,7 +1932,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   uploadDocTitle: {
-    color: '#FB923C',
+    color: '#FFFFFF',
     fontSize: 13,
     fontWeight: '700',
     marginBottom: 4,
@@ -1956,7 +1998,7 @@ const styles = StyleSheet.create({
   },
   submitSensitiveBtn: {
     flex: 2,
-    backgroundColor: '#FB923C',
+    backgroundColor: '#FFFFFF',
     paddingVertical: 12,
     borderRadius: 10,
     alignItems: 'center',
@@ -1964,12 +2006,12 @@ const styles = StyleSheet.create({
   submitSensitiveBtnText: {
     color: '#000000',
     fontSize: 13,
-    fontWeight: '900',
+    fontWeight: '800',
   },
   pendingRequestCard: {
-    backgroundColor: '#1C1917',
+    backgroundColor: '#18181B',
     borderWidth: 1,
-    borderColor: '#F59E0B',
+    borderColor: '#3F3F46',
     borderRadius: 12,
     padding: 14,
     marginBottom: 16,
@@ -1981,15 +2023,15 @@ const styles = StyleSheet.create({
     marginBottom: 6,
   },
   pendingBadge: {
-    backgroundColor: 'rgba(245, 158, 11, 0.2)',
+    backgroundColor: '#27272A',
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 6,
     borderWidth: 1,
-    borderColor: 'rgba(245, 158, 11, 0.4)',
+    borderColor: '#3F3F46',
   },
   pendingBadgeText: {
-    color: '#FBBF24',
+    color: '#FFFFFF',
     fontSize: 12,
     fontWeight: '800',
   },
@@ -2010,11 +2052,11 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   diffTable: {
-    backgroundColor: '#0C0A09',
+    backgroundColor: '#09090B',
     borderRadius: 8,
     padding: 10,
     borderWidth: 1,
-    borderColor: '#292524',
+    borderColor: '#27272A',
     gap: 6,
   },
   diffRow: {
@@ -2035,14 +2077,14 @@ const styles = StyleSheet.create({
     textDecorationLine: 'line-through',
   },
   diffArrow: {
-    color: '#F59E0B',
+    color: '#FFFFFF',
     fontSize: 12,
     fontWeight: '800',
   },
   diffRequested: {
-    color: '#4ADE80',
+    color: '#FFFFFF',
     fontSize: 12,
-    fontWeight: '700',
+    fontWeight: '800',
   },
   rejectedRequestCard: {
     backgroundColor: '#1E1212',
@@ -2068,20 +2110,16 @@ const styles = StyleSheet.create({
     fontSize: 11,
   },
   saveBtn: {
-    backgroundColor: '#FB923C',
+    backgroundColor: '#FFFFFF',
     borderRadius: 12,
     paddingVertical: 14,
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: '#FB923C',
-    shadowOpacity: 0.25,
-    shadowRadius: 8,
-    elevation: 4,
   },
   saveBtnText: {
     color: '#000000',
     fontSize: 15,
-    fontWeight: '900',
+    fontWeight: '800',
   },
   // Detail Modal Styles
   detailModalOverlay: {
@@ -2146,7 +2184,7 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   detailBigScore: {
-    color: '#FACC15',
+    color: '#FFFFFF',
     fontSize: 36,
     fontWeight: '900',
   },
@@ -2191,7 +2229,7 @@ const styles = StyleSheet.create({
   },
   ratingBarFill: {
     height: '100%',
-    backgroundColor: '#22C55E',
+    backgroundColor: '#FFFFFF',
     borderRadius: 4,
   },
   ratingBarCount: {
@@ -2221,7 +2259,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   metricVal: {
-    color: '#4ADE80',
+    color: '#FFFFFF',
     fontSize: 15,
     fontWeight: '800',
   },
@@ -2234,7 +2272,7 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   commentHeader: {
-    color: '#FACC15',
+    color: '#FFFFFF',
     fontSize: 11,
     fontWeight: '700',
     marginBottom: 4,
@@ -2261,7 +2299,7 @@ const styles = StyleSheet.create({
     fontSize: 12,
   },
   zoneStatVal: {
-    color: '#FB923C',
+    color: '#FFFFFF',
     fontSize: 12,
     fontWeight: '700',
   },
@@ -2279,12 +2317,12 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   orderHistoryNo: {
-    color: '#FB923C',
+    color: '#FFFFFF',
     fontSize: 12,
     fontWeight: '800',
   },
   orderHistoryPayout: {
-    color: '#4ADE80',
+    color: '#FFFFFF',
     fontSize: 13,
     fontWeight: '800',
   },
@@ -2331,21 +2369,23 @@ const styles = StyleSheet.create({
     fontSize: 12,
   },
   rateCol2: {
-    color: '#4ADE80',
+    color: '#FFFFFF',
     fontSize: 12,
     fontWeight: '800',
   },
   gotoWalletBtn: {
     marginTop: 14,
-    backgroundColor: '#22C55E',
+    backgroundColor: '#27272A',
+    borderWidth: 1,
+    borderColor: '#3F3F46',
     borderRadius: 10,
     paddingVertical: 12,
     alignItems: 'center',
   },
   gotoWalletBtnText: {
-    color: '#000000',
+    color: '#FFFFFF',
     fontSize: 13,
-    fontWeight: '900',
+    fontWeight: '800',
   },
   vehicleInfoList: {
     backgroundColor: '#18181B',

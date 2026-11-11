@@ -18,6 +18,7 @@ import {
 import { useLocalSearchParams } from 'expo-router';
 import { supabase } from '../../src/lib/supabase';
 import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
+import { TabIcon } from '../../src/components/TabIcon';
 import { MerchantRegistrationService } from '../../src/services/merchantRegistrationService';
 import { RiderRegistrationService } from '../../src/services/riderRegistrationService';
 import {
@@ -367,7 +368,7 @@ export default function AdminVerifyScreen() {
       );
 
       Alert.alert(
-        'โอนเงินสำเร็จ 🎉',
+        'โอนเงินสำเร็จ',
         `ยืนยันการโอนเงินจำนวน ฿${req.amount.toLocaleString()} ให้กับ ${req.requester_name} เรียบร้อยแล้ว (เลขอ้างอิง: ${ref})`
       );
       await loadData();
@@ -405,7 +406,7 @@ export default function AdminVerifyScreen() {
       setProcessingId(req.id);
       await MerchantProfileService.approveChangeRequest(req.id, 1);
       Alert.alert(
-        'อนุมัติสำเร็จ 🎉',
+        'อนุมัติสำเร็จ',
         `อนุมัติการแก้ไขข้อมูลสำคัญของร้าน "${req.shop_name}" เรียบร้อยแล้ว ข้อมูลใหม่ (เบอร์โทร/บัญชีรับเงิน/ชื่อเจ้าของ) มีผลใช้งานทันที`
       );
       await loadData();
@@ -450,7 +451,7 @@ export default function AdminVerifyScreen() {
       setProcessingId(req.id);
       await RiderProfileService.approveChangeRequest(req.id, 1);
       Alert.alert(
-        'อนุมัติสำเร็จ 🎉',
+        'อนุมัติสำเร็จ',
         `อนุมัติการแก้ไขข้อมูลสำคัญของไรเดอร์ "${req.rider_name}" เรียบร้อยแล้ว ข้อมูลใหม่ (ใบขับขี่/ทะเบียนรถ/เบอร์โทร/บัญชีรับเงิน) มีผลใช้งานทันที`
       );
       await loadData();
@@ -522,14 +523,17 @@ export default function AdminVerifyScreen() {
             onPress={() => setActiveTab('merchants')}
             activeOpacity={0.8}
           >
-            <Text
-              style={[
-                styles.tabBtnText,
-                activeTab === 'merchants' && styles.tabBtnTextActiveGreen,
-              ]}
-            >
-              🏪 สมัครร้านค้า ({pendingMerchants.length})
-            </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <TabIcon name="shop" color="#FFFFFF" size={14} />
+              <Text
+                style={[
+                  styles.tabBtnText,
+                  activeTab === 'merchants' && styles.tabBtnTextActiveGreen,
+                ]}
+              >
+                สมัครร้านค้า ({pendingMerchants.length})
+              </Text>
+            </View>
           </TouchableOpacity>
 
           {/* Tab 2: ไรเดอร์สมัคร */}
@@ -538,14 +542,17 @@ export default function AdminVerifyScreen() {
             onPress={() => setActiveTab('riders')}
             activeOpacity={0.8}
           >
-            <Text
-              style={[
-                styles.tabBtnText,
-                activeTab === 'riders' && styles.tabBtnTextActiveOrange,
-              ]}
-            >
-              🛵 สมัครไรเดอร์ ({pendingRiders.length})
-            </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <TabIcon name="scooter" color="#FFFFFF" size={14} />
+              <Text
+                style={[
+                  styles.tabBtnText,
+                  activeTab === 'riders' && styles.tabBtnTextActiveOrange,
+                ]}
+              >
+                สมัครไรเดอร์ ({pendingRiders.length})
+              </Text>
+            </View>
           </TouchableOpacity>
 
           {/* Tab 3: ขอแก้ข้อมูลร้าน */}
@@ -554,14 +561,17 @@ export default function AdminVerifyScreen() {
             onPress={() => setActiveTab('merchant_edits')}
             activeOpacity={0.8}
           >
-            <Text
-              style={[
-                styles.tabBtnText,
-                activeTab === 'merchant_edits' && styles.tabBtnTextActiveAmber,
-              ]}
-            >
-              📝 ขอแก้ข้อมูลร้าน ({pendingMerchantEdits.length})
-            </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <TabIcon name="edit" color="#FFFFFF" size={14} />
+              <Text
+                style={[
+                  styles.tabBtnText,
+                  activeTab === 'merchant_edits' && styles.tabBtnTextActiveAmber,
+                ]}
+              >
+                ขอแก้ข้อมูลร้าน ({pendingMerchantEdits.length})
+              </Text>
+            </View>
           </TouchableOpacity>
 
           {/* Tab 4: ขอแก้ข้อมูลไรเดอร์ */}
@@ -570,14 +580,17 @@ export default function AdminVerifyScreen() {
             onPress={() => setActiveTab('rider_edits')}
             activeOpacity={0.8}
           >
-            <Text
-              style={[
-                styles.tabBtnText,
-                activeTab === 'rider_edits' && styles.tabBtnTextActiveOrange,
-              ]}
-            >
-              🛵 ขอแก้ข้อมูลไรเดอร์ ({pendingRiderEdits.length})
-            </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <TabIcon name="scooter" color="#FFFFFF" size={14} />
+              <Text
+                style={[
+                  styles.tabBtnText,
+                  activeTab === 'rider_edits' && styles.tabBtnTextActiveOrange,
+                ]}
+              >
+                ขอแก้ข้อมูลไรเดอร์ ({pendingRiderEdits.length})
+              </Text>
+            </View>
           </TouchableOpacity>
 
           {/* Tab 3: แจ้งถอนเงิน */}
@@ -586,14 +599,17 @@ export default function AdminVerifyScreen() {
             onPress={() => setActiveTab('withdrawals')}
             activeOpacity={0.8}
           >
-            <Text
-              style={[
-                styles.tabBtnText,
-                activeTab === 'withdrawals' && styles.tabBtnTextActiveGold,
-              ]}
-            >
-              💸 แจ้งถอนเงิน ({pendingWithdrawals.length})
-            </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <TabIcon name="bank" color="#FFFFFF" size={14} />
+              <Text
+                style={[
+                  styles.tabBtnText,
+                  activeTab === 'withdrawals' && styles.tabBtnTextActiveGold,
+                ]}
+              >
+                แจ้งถอนเงิน ({pendingWithdrawals.length})
+              </Text>
+            </View>
           </TouchableOpacity>
 
           {/* Tab 4: สลิปโอนเงิน */}
@@ -602,11 +618,14 @@ export default function AdminVerifyScreen() {
             onPress={() => setActiveTab('slips')}
             activeOpacity={0.8}
           >
-            <Text
-              style={[styles.tabBtnText, activeTab === 'slips' && styles.tabBtnTextActiveBlue]}
-            >
-              💳 สลิปโอนเงิน ({pendingPayments.length})
-            </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <TabIcon name="card" color="#FFFFFF" size={14} />
+              <Text
+                style={[styles.tabBtnText, activeTab === 'slips' && styles.tabBtnTextActiveBlue]}
+              >
+                สลิปโอนเงิน ({pendingPayments.length})
+              </Text>
+            </View>
           </TouchableOpacity>
         </ScrollView>
       </View>
@@ -637,7 +656,7 @@ export default function AdminVerifyScreen() {
             <>
               {pendingMerchants.length === 0 ? (
                 <View style={styles.emptyContainer}>
-                  <Text style={{ fontSize: 44, marginBottom: 12 }}>🏪</Text>
+                  <TabIcon name="shop" color="#FFFFFF" size={44} style={{ marginBottom: 12 }} />
                   <Text style={styles.emptyTitle}>ไม่มีร้านค้ารอการตรวจสอบ</Text>
                   <Text style={styles.emptySubtitle}>
                     เมื่อมีร้านอาหารสมัครเปิดร้านใหม่ ข้อมูลพร้อมภาพถ่ายหน้าร้านจะแสดงที่นี่
@@ -653,7 +672,7 @@ export default function AdminVerifyScreen() {
                     <View key={m.user_id} style={styles.cardMerchant}>
                       <View style={styles.cardTopRow}>
                         <View style={styles.badgeMerchant}>
-                          <Text style={styles.badgeMerchantText}>🏪 ใบสมัครร้านอาหารพาร์ทเนอร์</Text>
+                          <Text style={styles.badgeMerchantText}>ใบสมัครร้านอาหารพาร์ทเนอร์</Text>
                         </View>
                         <Text style={styles.timeText}>
                           สมัครเมื่อ: {new Date(m.created_at).toLocaleDateString('th-TH')}
@@ -662,7 +681,7 @@ export default function AdminVerifyScreen() {
 
                       <Text style={styles.merchantShopName}>{m.title}</Text>
                       <Text style={styles.merchantOwnerText}>
-                        👤 เจ้าของ: <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>{m.full_name}</Text> · 📞 โทร: <Text style={{ color: '#FACC15', fontWeight: 'bold' }}>{m.phone}</Text>
+                        เจ้าของ: <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>{m.full_name}</Text> · โทร: <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>{m.phone}</Text>
                       </Text>
 
                       {/* Storefront Photo Thumbnail */}
@@ -678,7 +697,7 @@ export default function AdminVerifyScreen() {
                             resizeMode="cover"
                           />
                           <View style={styles.zoomOverlayBadge}>
-                            <Text style={styles.zoomOverlayText}>🔍 แตะเพื่อดูภาพขนาดเต็ม</Text>
+                            <Text style={styles.zoomOverlayText}>แตะเพื่อดูภาพขนาดเต็ม</Text>
                           </View>
                         </TouchableOpacity>
                       )}
@@ -686,7 +705,7 @@ export default function AdminVerifyScreen() {
                       {/* Location & GPS Info */}
                       <View style={styles.locationSummaryBox}>
                         <View style={{ flex: 1 }}>
-                          <Text style={styles.locSummaryLabel}>📍 ที่ตั้งร้านค้า:</Text>
+                          <Text style={styles.locSummaryLabel}>ที่ตั้งร้านค้า:</Text>
                           <Text style={styles.locSummaryText} numberOfLines={2}>
                             {m.merchant_profile?.address_text || m.info}
                           </Text>
@@ -699,18 +718,18 @@ export default function AdminVerifyScreen() {
                           onPress={() => handleOpenGoogleMaps(lat, lng)}
                           activeOpacity={0.8}
                         >
-                          <Text style={styles.mapPinBtnText}>🗺️ เปิด Maps</Text>
+                          <Text style={styles.mapPinBtnText}>เปิด Maps</Text>
                         </TouchableOpacity>
                       </View>
 
                       {/* Bank & GP Summary */}
                       <View style={styles.metaBox}>
                         <Text style={styles.metaText}>
-                          🏦 บัญชีรับเงิน: <Text style={{ color: '#4ADE80', fontWeight: '700' }}>{m.bank}</Text>
+                          บัญชีรับเงิน: <Text style={{ color: '#FFFFFF', fontWeight: '700' }}>{m.bank}</Text>
                         </Text>
                         <View style={styles.gpBadge}>
                           <Text style={styles.gpBadgeText}>
-                            ⚖️ สัญญา GP ขั้นบันได (5% / 7% / 10%) • ยอดสุทธิโอนตามยอดถอนจริง
+                            สัญญา GP ขั้นบันได (5% / 7% / 10%) • ยอดสุทธิโอนตามยอดถอนจริง
                           </Text>
                         </View>
                       </View>
@@ -725,7 +744,7 @@ export default function AdminVerifyScreen() {
                         activeOpacity={0.8}
                       >
                         <Text style={styles.deepAuditBtnText}>
-                          📋 ตรวจสอบข้อมูล & สัญญาที่ส่งมาทั้งหมดอย่างละเอียด →
+                          ตรวจสอบข้อมูล & สัญญาที่ส่งมาทั้งหมดอย่างละเอียด →
                         </Text>
                       </TouchableOpacity>
 
@@ -736,7 +755,7 @@ export default function AdminVerifyScreen() {
                           disabled={isProcessing}
                           onPress={() => handleVerifyUser(m.user_id, 'merchant', false)}
                         >
-                          <Text style={styles.rejectBtnText}>✕ ปฏิเสธ</Text>
+                          <Text style={styles.rejectBtnText}>ปฏิเสธ</Text>
                         </TouchableOpacity>
                         <TouchableOpacity
                           style={styles.approveBtnGreen}
@@ -746,7 +765,7 @@ export default function AdminVerifyScreen() {
                           {isProcessing ? (
                             <ActivityIndicator color="#000000" />
                           ) : (
-                            <Text style={styles.approveBtnGreenText}>✓ อนุมัติเปิดร้านทันที</Text>
+                            <Text style={styles.approveBtnGreenText}>อนุมัติเปิดร้านทันที</Text>
                           )}
                         </TouchableOpacity>
                       </View>
@@ -762,7 +781,7 @@ export default function AdminVerifyScreen() {
             <>
               {pendingRiders.length === 0 ? (
                 <View style={styles.emptyContainer}>
-                  <Text style={{ fontSize: 44, marginBottom: 12 }}>🛵</Text>
+                  <TabIcon name="scooter" color="#FFFFFF" size={44} style={{ marginBottom: 12 }} />
                   <Text style={styles.emptyTitle}>ไม่มีไรเดอร์รอการตรวจสอบ</Text>
                   <Text style={styles.emptySubtitle}>
                     เมื่อมีผู้สมัครเป็นไรเดอร์ส่งอาหาร ข้อมูลเอกสารจะปรากฏที่นี่
@@ -776,7 +795,7 @@ export default function AdminVerifyScreen() {
                     <View key={r.user_id} style={styles.cardRider}>
                       <View style={styles.cardTopRow}>
                         <View style={styles.badgeRider}>
-                          <Text style={styles.badgeRiderText}>🛵 ใบสมัครไรเดอร์ส่งอาหาร</Text>
+                          <Text style={styles.badgeRiderText}>ใบสมัครไรเดอร์ส่งอาหาร</Text>
                         </View>
                         <Text style={styles.timeText}>
                           สมัครเมื่อ: {new Date(r.created_at).toLocaleDateString('th-TH')}
@@ -785,17 +804,17 @@ export default function AdminVerifyScreen() {
 
                       <Text style={styles.riderName}>{r.title}</Text>
                       <Text style={styles.riderContact}>
-                        👤 ชื่อจริง: <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>{r.full_name}</Text> · 📞 โทร: <Text style={{ color: '#FB923C', fontWeight: 'bold' }}>{r.phone}</Text>
+                        ชื่อจริง: <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>{r.full_name}</Text> · โทร: <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>{r.phone}</Text>
                       </Text>
 
                       <View style={styles.metaBox}>
-                        <Text style={styles.metaText}>🪪 ข้อมูล: {r.info}</Text>
-                        <Text style={styles.metaText}>🪪 ใบขับขี่: <Text style={{ color: '#FACC15', fontWeight: '700' }}>{r.license_no || 'มีใบขับขี่'}</Text></Text>
+                        <Text style={styles.metaText}>ข้อมูล: {r.info}</Text>
+                        <Text style={styles.metaText}>ใบขับขี่: <Text style={{ color: '#FFFFFF', fontWeight: '700' }}>{r.license_no || 'มีใบขับขี่'}</Text></Text>
                         {r.gps_lat && r.gps_lng && (
-                          <Text style={styles.metaText}>📍 พิกัด GPS: {r.gps_lat}, {r.gps_lng} (โซน: {r.zone})</Text>
+                          <Text style={styles.metaText}>พิกัด GPS: {r.gps_lat}, {r.gps_lng} (โซน: {r.zone})</Text>
                         )}
-                        <Text style={styles.metaText}>🏦 บัญชีรับเงินค่ารอบ: <Text style={{ color: '#FB923C', fontWeight: '700' }}>{r.bank}</Text></Text>
-                        <Text style={styles.metaText}>🛵 เงื่อนไขค่ารอบ: ไรเดอร์รับ 100% ของค่าส่งตามระยะทางจริง</Text>
+                        <Text style={styles.metaText}>บัญชีรับเงินค่ารอบ: <Text style={{ color: '#FFFFFF', fontWeight: '700' }}>{r.bank}</Text></Text>
+                        <Text style={styles.metaText}>เงื่อนไขค่ารอบ: ไรเดอร์รับ 100% ของค่าส่งตามระยะทางจริง</Text>
                       </View>
 
                       {/* Driver License & Vehicle Photo Thumbnails on Card */}
@@ -817,8 +836,8 @@ export default function AdminVerifyScreen() {
                                 style={styles.storefrontPhoto}
                                 resizeMode="cover"
                               />
-                              <Text style={{ color: '#4ADE80', fontSize: 11, fontWeight: '700', marginTop: 4 }}>
-                                🪪 ใบขับขี่ (แตะเพื่อซูม)
+                              <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '700', marginTop: 4 }}>
+                                ใบขับขี่ (แตะเพื่อซูม)
                               </Text>
                             </TouchableOpacity>
                           )}
@@ -838,8 +857,8 @@ export default function AdminVerifyScreen() {
                                 style={styles.storefrontPhoto}
                                 resizeMode="cover"
                               />
-                              <Text style={{ color: '#FB923C', fontSize: 11, fontWeight: '700', marginTop: 4 }}>
-                                🛵 ทะเบียนรถ (แตะเพื่อซูม)
+                              <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '700', marginTop: 4 }}>
+                                ทะเบียนรถ (แตะเพื่อซูม)
                               </Text>
                             </TouchableOpacity>
                           )}
@@ -848,15 +867,15 @@ export default function AdminVerifyScreen() {
 
                       {/* Deep Audit Button for Rider */}
                       <TouchableOpacity
-                        style={[styles.deepAuditBtn, { borderColor: '#FB923C', backgroundColor: 'rgba(251, 146, 60, 0.08)' }]}
+                        style={styles.deepAuditBtn}
                         onPress={() => {
                           setSelectedUserForAudit(r);
                           setAuditModalVisible(true);
                         }}
                         activeOpacity={0.8}
                       >
-                        <Text style={[styles.deepAuditBtnText, { color: '#FB923C' }]}>
-                          📋 ตรวจสอบข้อมูลไรเดอร์ & ใบขับขี่อย่างละเอียด →
+                        <Text style={styles.deepAuditBtnText}>
+                          ตรวจสอบข้อมูลไรเดอร์ & ใบขับขี่อย่างละเอียด →
                         </Text>
                       </TouchableOpacity>
 
@@ -866,7 +885,7 @@ export default function AdminVerifyScreen() {
                           disabled={isProcessing}
                           onPress={() => handleVerifyUser(r.user_id, 'rider', false)}
                         >
-                          <Text style={styles.rejectBtnText}>✕ ปฏิเสธ</Text>
+                          <Text style={styles.rejectBtnText}>ปฏิเสธ</Text>
                         </TouchableOpacity>
                         <TouchableOpacity
                           style={styles.approveBtnOrange}
@@ -876,7 +895,7 @@ export default function AdminVerifyScreen() {
                           {isProcessing ? (
                             <ActivityIndicator color="#000000" />
                           ) : (
-                            <Text style={styles.approveBtnOrangeText}>✓ อนุมัติไรเดอร์</Text>
+                            <Text style={styles.approveBtnOrangeText}>อนุมัติไรเดอร์</Text>
                           )}
                         </TouchableOpacity>
                       </View>
@@ -892,7 +911,7 @@ export default function AdminVerifyScreen() {
             <>
               {pendingMerchantEdits.length === 0 ? (
                 <View style={styles.emptyContainer}>
-                  <Text style={{ fontSize: 44, marginBottom: 12 }}>📝</Text>
+                  <TabIcon name="edit" color="#FFFFFF" size={44} style={{ marginBottom: 12 }} />
                   <Text style={styles.emptyTitle}>ไม่มีคำขอแก้ไขข้อมูลสำคัญ</Text>
                   <Text style={styles.emptySubtitle}>
                     เมื่อร้านค้าขอเปลี่ยนเบอร์โทรศัพท์, ข้อมูลบัญชีธนาคาร หรือชื่อเจ้าของร้าน คำขอจะแสดงที่นี่เพื่อรอการอนุมัติ
@@ -911,7 +930,7 @@ export default function AdminVerifyScreen() {
                     <View key={req.id} style={styles.cardMerchantEdit}>
                       <View style={styles.cardTopRow}>
                         <View style={styles.badgeAmber}>
-                          <Text style={styles.badgeAmberText}>🛡️ คำขอเปลี่ยนข้อมูลสำคัญ</Text>
+                          <Text style={styles.badgeAmberText}>คำขอเปลี่ยนข้อมูลสำคัญ</Text>
                         </View>
                         <Text style={styles.timeText}>
                           ยื่นเมื่อ: {new Date(req.created_at).toLocaleDateString('th-TH')}
@@ -924,12 +943,12 @@ export default function AdminVerifyScreen() {
                       {/* Diff Comparison Box */}
                       <View style={styles.diffComparisonBox}>
                         <Text style={styles.diffComparisonHeader}>
-                          📊 รายการข้อมูลสำคัญที่ขอเปลี่ยนแปลง (ก่อน ➔ หลัง):
+                          รายการข้อมูลสำคัญที่ขอเปลี่ยนแปลง (ก่อน ➔ หลัง):
                         </Text>
 
                         {/* Owner Name Diff */}
                         <View style={[styles.diffItemBox, hasOwnerDiff && styles.diffItemBoxChanged]}>
-                          <Text style={styles.diffItemTitle}>👤 ชื่อ-นามสกุลเจ้าของร้าน:</Text>
+                          <Text style={styles.diffItemTitle}>ชื่อ-นามสกุลเจ้าของร้าน:</Text>
                           <View style={styles.diffValueRow}>
                             <Text style={styles.diffOldVal}>เดิม: {req.current_data.owner_name}</Text>
                             <Text style={styles.diffArrow}>➔</Text>
@@ -941,7 +960,7 @@ export default function AdminVerifyScreen() {
 
                         {/* Phone Diff */}
                         <View style={[styles.diffItemBox, hasPhoneDiff && styles.diffItemBoxChanged]}>
-                          <Text style={styles.diffItemTitle}>📞 เบอร์โทรศัพท์มือถือ:</Text>
+                          <Text style={styles.diffItemTitle}>เบอร์โทรศัพท์มือถือ:</Text>
                           <View style={styles.diffValueRow}>
                             <Text style={styles.diffOldVal}>เดิม: {req.current_data.phone}</Text>
                             <Text style={styles.diffArrow}>➔</Text>
@@ -953,7 +972,7 @@ export default function AdminVerifyScreen() {
 
                         {/* Bank Diff */}
                         <View style={[styles.diffItemBox, hasBankDiff && styles.diffItemBoxChanged]}>
-                          <Text style={styles.diffItemTitle}>🏦 ข้อมูลบัญชีธนาคารรับเงินโอน:</Text>
+                          <Text style={styles.diffItemTitle}>ข้อมูลบัญชีธนาคารรับเงินโอน:</Text>
                           <View style={styles.diffValueRow}>
                             <Text style={styles.diffOldVal}>
                               เดิม: {req.current_data.bank_name} ({req.current_data.bank_account})
@@ -970,7 +989,7 @@ export default function AdminVerifyScreen() {
                         {/* Reason */}
                         {req.requested_data.reason && (
                           <View style={styles.reasonBox}>
-                            <Text style={styles.reasonLabel}>📝 เหตุผลที่ร้านค้าระบุ:</Text>
+                            <Text style={styles.reasonLabel}>เหตุผลที่ร้านค้าระบุ:</Text>
                             <Text style={styles.reasonText}>{req.requested_data.reason}</Text>
                           </View>
                         )}
@@ -979,7 +998,7 @@ export default function AdminVerifyScreen() {
                       {/* Supporting Photo (Bookbank / ID) */}
                       {req.requested_data.supporting_photo_url && (
                         <View style={{ marginTop: 10 }}>
-                          <Text style={styles.docLabel}>📸 หลักฐานแนบประกอบ (สมุดบัญชี / เอกสาร):</Text>
+                          <Text style={styles.docLabel}>หลักฐานแนบประกอบ (สมุดบัญชี / เอกสาร):</Text>
                           <TouchableOpacity
                             style={styles.docThumbContainer}
                             onPress={() =>
@@ -996,7 +1015,7 @@ export default function AdminVerifyScreen() {
                               resizeMode="cover"
                             />
                             <View style={styles.zoomOverlayBadge}>
-                              <Text style={styles.zoomOverlayText}>🔍 แตะเพื่อดูภาพขนาดเต็ม</Text>
+                              <Text style={styles.zoomOverlayText}>แตะเพื่อดูภาพขนาดเต็ม</Text>
                             </View>
                           </TouchableOpacity>
                         </View>
@@ -1013,7 +1032,7 @@ export default function AdminVerifyScreen() {
                           {isProcessing ? (
                             <ActivityIndicator size="small" color="#000000" />
                           ) : (
-                            <Text style={styles.approveEditBtnText}>✓ อนุมัติการแก้ไข</Text>
+                            <Text style={styles.approveEditBtnText}>อนุมัติการแก้ไข</Text>
                           )}
                         </TouchableOpacity>
 
@@ -1023,7 +1042,7 @@ export default function AdminVerifyScreen() {
                           disabled={isProcessing}
                           activeOpacity={0.8}
                         >
-                          <Text style={styles.rejectEditBtnText}>✕ ปฏิเสธคำขอ</Text>
+                          <Text style={styles.rejectEditBtnText}>ปฏิเสธคำขอ</Text>
                         </TouchableOpacity>
                       </View>
                     </View>
@@ -1038,7 +1057,7 @@ export default function AdminVerifyScreen() {
             <>
               {pendingRiderEdits.length === 0 ? (
                 <View style={styles.emptyContainer}>
-                  <Text style={{ fontSize: 44, marginBottom: 12 }}>🛵</Text>
+                  <TabIcon name="scooter" color="#FFFFFF" size={44} style={{ marginBottom: 12 }} />
                   <Text style={styles.emptyTitle}>ไม่มีคำขอแก้ไขข้อมูลไรเดอร์รออนุมัติ</Text>
                   <Text style={styles.emptySubtitle}>
                     เมื่อไรเดอร์กดขอแก้ไขข้อมูลสำคัญ (ใบขับขี่ / ทะเบียนรถ / เบอร์โทร / บัญชีรับเงิน) ข้อมูลจะขึ้นให้ตรวจสอบที่นี่ทันที
@@ -1056,12 +1075,12 @@ export default function AdminVerifyScreen() {
                     req.requested_data.bank_account !== req.current_data.bank_account;
 
                   return (
-                    <View key={req.id} style={[styles.cardMerchantEdit, { borderColor: '#FB923C' }]}>
+                    <View key={req.id} style={styles.cardMerchantEdit}>
                       {/* Top Header */}
                       <View style={styles.cardTopRow}>
-                        <View style={[styles.badgeMerchant, { backgroundColor: 'rgba(251, 146, 60, 0.15)', borderColor: '#FB923C' }]}>
-                          <Text style={[styles.badgeMerchantText, { color: '#FB923C' }]}>
-                            🛵 คำขอแก้ไขข้อมูลสำคัญของไรเดอร์
+                        <View style={styles.badgeAmber}>
+                          <Text style={styles.badgeAmberText}>
+                            คำขอแก้ไขข้อมูลสำคัญของไรเดอร์
                           </Text>
                         </View>
                         <Text style={styles.timeText}>
@@ -1072,7 +1091,7 @@ export default function AdminVerifyScreen() {
                       {/* Rider Details */}
                       <Text style={styles.editShopName}>{req.rider_name}</Text>
                       <Text style={styles.merchantOwnerText}>
-                        🛵 ไรเดอร์ ID: #{req.rider_id} · ทะเบียนเดิม: <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>{req.current_data.vehicle_plate}</Text> · 📞 โทร: <Text style={{ color: '#FB923C', fontWeight: 'bold' }}>{req.current_data.phone}</Text>
+                        ไรเดอร์ ID: #{req.rider_id} · ทะเบียนเดิม: <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>{req.current_data.vehicle_plate}</Text> · โทร: <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>{req.current_data.phone}</Text>
                       </Text>
 
                       {/* Before / After Comparison */}
@@ -1081,7 +1100,7 @@ export default function AdminVerifyScreen() {
 
                         {/* Full Name Diff */}
                         <View style={[styles.diffItemBox, hasNameDiff && styles.diffItemBoxChanged]}>
-                          <Text style={styles.diffItemTitle}>👤 ชื่อ-นามสกุลจริงไรเดอร์:</Text>
+                          <Text style={styles.diffItemTitle}>ชื่อ-นามสกุลจริงไรเดอร์:</Text>
                           <View style={styles.diffValueRow}>
                             <Text style={styles.diffOldVal}>เดิม: {req.current_data.full_name}</Text>
                             <Text style={styles.diffArrow}>➔</Text>
@@ -1093,7 +1112,7 @@ export default function AdminVerifyScreen() {
 
                         {/* Phone Diff */}
                         <View style={[styles.diffItemBox, hasPhoneDiff && styles.diffItemBoxChanged]}>
-                          <Text style={styles.diffItemTitle}>📞 เบอร์โทรศัพท์มือถือ:</Text>
+                          <Text style={styles.diffItemTitle}>เบอร์โทรศัพท์มือถือ:</Text>
                           <View style={styles.diffValueRow}>
                             <Text style={styles.diffOldVal}>เดิม: {req.current_data.phone}</Text>
                             <Text style={styles.diffArrow}>➔</Text>
@@ -1105,7 +1124,7 @@ export default function AdminVerifyScreen() {
 
                         {/* License No Diff */}
                         <View style={[styles.diffItemBox, hasLicenseDiff && styles.diffItemBoxChanged]}>
-                          <Text style={styles.diffItemTitle}>🪪 เลขที่ใบอนุญาตขับขี่:</Text>
+                          <Text style={styles.diffItemTitle}>เลขที่ใบอนุญาตขับขี่:</Text>
                           <View style={styles.diffValueRow}>
                             <Text style={styles.diffOldVal}>เดิม: {req.current_data.license_no || '-'}</Text>
                             <Text style={styles.diffArrow}>➔</Text>
@@ -1117,7 +1136,7 @@ export default function AdminVerifyScreen() {
 
                         {/* Vehicle Plate Diff */}
                         <View style={[styles.diffItemBox, hasPlateDiff && styles.diffItemBoxChanged]}>
-                          <Text style={styles.diffItemTitle}>🛵 ข้อมูลยานพาหนะและทะเบียนรถ:</Text>
+                          <Text style={styles.diffItemTitle}>ข้อมูลยานพาหนะและทะเบียนรถ:</Text>
                           <View style={styles.diffValueRow}>
                             <Text style={styles.diffOldVal}>
                               เดิม: {req.current_data.vehicle_plate} ({req.current_data.vehicle_model || req.current_data.vehicle_type})
@@ -1131,7 +1150,7 @@ export default function AdminVerifyScreen() {
 
                         {/* Bank Diff */}
                         <View style={[styles.diffItemBox, hasBankDiff && styles.diffItemBoxChanged]}>
-                          <Text style={styles.diffItemTitle}>🏦 ข้อมูลบัญชีธนาคารรับเงินค่ารอบ:</Text>
+                          <Text style={styles.diffItemTitle}>ข้อมูลบัญชีธนาคารรับเงินค่ารอบ:</Text>
                           <View style={styles.diffValueRow}>
                             <Text style={styles.diffOldVal}>
                               เดิม: {req.current_data.bank_name} ({req.current_data.bank_account})
@@ -1148,7 +1167,7 @@ export default function AdminVerifyScreen() {
                         {/* Reason */}
                         {req.requested_data.reason && (
                           <View style={styles.reasonBox}>
-                            <Text style={styles.reasonLabel}>📝 เหตุผลที่ไรเดอร์ระบุ:</Text>
+                            <Text style={styles.reasonLabel}>เหตุผลที่ไรเดอร์ระบุ:</Text>
                             <Text style={styles.reasonText}>{req.requested_data.reason}</Text>
                           </View>
                         )}
@@ -1158,7 +1177,7 @@ export default function AdminVerifyScreen() {
                       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 10 }}>
                         {req.requested_data.driver_license_photo_url && (
                           <View style={{ flex: 1, minWidth: 150 }}>
-                            <Text style={styles.docLabel}>🪪 รูปถ่ายใบขับขี่ใหม่:</Text>
+                            <Text style={styles.docLabel}>รูปถ่ายใบขับขี่ใหม่:</Text>
                             <TouchableOpacity
                               style={styles.docThumbContainer}
                               onPress={() =>
@@ -1175,7 +1194,7 @@ export default function AdminVerifyScreen() {
                                 resizeMode="cover"
                               />
                               <View style={styles.zoomOverlayBadge}>
-                                <Text style={styles.zoomOverlayText}>🔍 ซูมดูใบขับขี่</Text>
+                                <Text style={styles.zoomOverlayText}>ซูมดูใบขับขี่</Text>
                               </View>
                             </TouchableOpacity>
                           </View>
@@ -1183,7 +1202,7 @@ export default function AdminVerifyScreen() {
 
                         {req.requested_data.vehicle_photo_url && (
                           <View style={{ flex: 1, minWidth: 150 }}>
-                            <Text style={styles.docLabel}>🛵 รูปถ่ายยานพาหนะ:</Text>
+                            <Text style={styles.docLabel}>รูปถ่ายยานพาหนะ:</Text>
                             <TouchableOpacity
                               style={styles.docThumbContainer}
                               onPress={() =>
@@ -1200,7 +1219,7 @@ export default function AdminVerifyScreen() {
                                 resizeMode="cover"
                               />
                               <View style={styles.zoomOverlayBadge}>
-                                <Text style={styles.zoomOverlayText}>🔍 ซูมดูรูปตัวรถ</Text>
+                                <Text style={styles.zoomOverlayText}>ซูมดูรูปตัวรถ</Text>
                               </View>
                             </TouchableOpacity>
                           </View>
@@ -1208,7 +1227,7 @@ export default function AdminVerifyScreen() {
 
                         {req.requested_data.supporting_photo_url && (
                           <View style={{ flex: 1, minWidth: 150 }}>
-                            <Text style={styles.docLabel}>📖 รูปหน้าสมุดบัญชี:</Text>
+                            <Text style={styles.docLabel}>รูปหน้าสมุดบัญชี:</Text>
                             <TouchableOpacity
                               style={styles.docThumbContainer}
                               onPress={() =>
@@ -1225,7 +1244,7 @@ export default function AdminVerifyScreen() {
                                 resizeMode="cover"
                               />
                               <View style={styles.zoomOverlayBadge}>
-                                <Text style={styles.zoomOverlayText}>🔍 ซูมดูสมุดบัญชี</Text>
+                                <Text style={styles.zoomOverlayText}>ซูมดูสมุดบัญชี</Text>
                               </View>
                             </TouchableOpacity>
                           </View>
@@ -1235,7 +1254,7 @@ export default function AdminVerifyScreen() {
                       {/* Action Buttons */}
                       <View style={styles.editActionRow}>
                         <TouchableOpacity
-                          style={[styles.approveEditBtn, { backgroundColor: '#FB923C' }, isProcessing && { opacity: 0.6 }]}
+                          style={[styles.approveEditBtn, isProcessing && { opacity: 0.6 }]}
                           onPress={() => handleApproveRiderEdit(req)}
                           disabled={isProcessing}
                           activeOpacity={0.8}
@@ -1243,7 +1262,7 @@ export default function AdminVerifyScreen() {
                           {isProcessing ? (
                             <ActivityIndicator size="small" color="#000000" />
                           ) : (
-                            <Text style={styles.approveEditBtnText}>✓ อนุมัติการแก้ไข</Text>
+                            <Text style={styles.approveEditBtnText}>อนุมัติการแก้ไข</Text>
                           )}
                         </TouchableOpacity>
 
@@ -1253,7 +1272,7 @@ export default function AdminVerifyScreen() {
                           disabled={isProcessing}
                           activeOpacity={0.8}
                         >
-                          <Text style={styles.rejectEditBtnText}>✕ ปฏิเสธคำขอ</Text>
+                          <Text style={styles.rejectEditBtnText}>ปฏิเสธคำขอ</Text>
                         </TouchableOpacity>
                       </View>
                     </View>
@@ -1268,7 +1287,7 @@ export default function AdminVerifyScreen() {
             <>
               {pendingWithdrawals.length === 0 ? (
                 <View style={styles.emptyContainer}>
-                  <Text style={{ fontSize: 44, marginBottom: 12 }}>💸</Text>
+                  <TabIcon name="bank" color="#FFFFFF" size={44} style={{ marginBottom: 12 }} />
                   <Text style={styles.emptyTitle}>ไม่มีคำขอแจ้งถอนเงินรอโอน</Text>
                   <Text style={styles.emptySubtitle}>
                     เมื่อร้านค้าหรือไรเดอร์กดแจ้งถอนเงินสดเข้าบัญชี รายการจะขึ้นแจ้งเตือนที่นี่ทันที
@@ -1284,7 +1303,7 @@ export default function AdminVerifyScreen() {
                       <View style={styles.cardTopRow}>
                         <View style={[styles.badgeWithdrawal, isRider ? styles.badgeWdRider : styles.badgeWdMerchant]}>
                           <Text style={styles.badgeWithdrawalText}>
-                            {isRider ? '🛵 ไรเดอร์ขอถอนเงิน' : '🏪 ร้านค้าขอถอนเงิน'}
+                            {isRider ? 'ไรเดอร์ขอถอนเงิน' : 'ร้านค้าขอถอนเงิน'}
                           </Text>
                         </View>
                         <Text style={styles.timeText}>
@@ -1298,14 +1317,14 @@ export default function AdminVerifyScreen() {
                       </View>
 
                       <Text style={styles.wdRequesterText}>
-                        👤 ผู้ขอถอน: <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>{w.requester_name}</Text>
-                        {w.shop_name ? ` (${w.shop_name})` : w.vehicle_plate ? ` (${w.vehicle_plate})` : ''} · 📞 {w.requester_phone}
+                        ผู้ขอถอน: <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>{w.requester_name}</Text>
+                        {w.shop_name ? ` (${w.shop_name})` : w.vehicle_plate ? ` (${w.vehicle_plate})` : ''} · โทร: <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>{w.requester_phone}</Text>
                       </Text>
 
                       <View style={styles.wdBankBox}>
-                        <Text style={styles.wdBankTitle}>🏦 บัญชีธนาคารปลายทางสำหรับโอนเงิน:</Text>
+                        <Text style={styles.wdBankTitle}>บัญชีธนาคารปลายทางสำหรับโอนเงิน:</Text>
                         <Text style={styles.wdBankDetail}>ธนาคาร: <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>{w.bank_name}</Text></Text>
-                        <Text style={styles.wdBankDetail}>เลขที่บัญชี: <Text style={{ color: '#FACC15', fontWeight: '900', fontSize: 14 }}>{w.account_number}</Text></Text>
+                        <Text style={styles.wdBankDetail}>เลขที่บัญชี: <Text style={{ color: '#FFFFFF', fontWeight: '900', fontSize: 14 }}>{w.account_number}</Text></Text>
                         <Text style={styles.wdBankDetail}>ชื่อบัญชี: <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>{w.account_holder_name}</Text></Text>
                       </View>
 
@@ -1327,7 +1346,7 @@ export default function AdminVerifyScreen() {
                           disabled={isProcessing}
                           onPress={() => handleRejectWithdrawal(w)}
                         >
-                          <Text style={styles.rejectBtnText}>✕ ปฏิเสธ</Text>
+                          <Text style={styles.rejectBtnText}>ปฏิเสธ</Text>
                         </TouchableOpacity>
                         <TouchableOpacity
                           style={styles.approveBtnGold}
@@ -1337,7 +1356,7 @@ export default function AdminVerifyScreen() {
                           {isProcessing ? (
                             <ActivityIndicator color="#000000" />
                           ) : (
-                            <Text style={styles.approveBtnGoldText}>✓ ยืนยันโอนเงินเรียบร้อย</Text>
+                            <Text style={styles.approveBtnGoldText}>ยืนยันโอนเงินเรียบร้อย</Text>
                           )}
                         </TouchableOpacity>
                       </View>
@@ -1348,12 +1367,12 @@ export default function AdminVerifyScreen() {
             </>
           )}
 
-          {/* TAB 4: สลิปโอนเงิน */}
+          {/* TAB 6: สลิปโอนเงิน */}
           {activeTab === 'slips' && (
             <>
               {pendingPayments.length === 0 ? (
                 <View style={styles.emptyContainer}>
-                  <Text style={{ fontSize: 44, marginBottom: 12 }}>💳</Text>
+                  <TabIcon name="card" color="#FFFFFF" size={44} style={{ marginBottom: 12 }} />
                   <Text style={styles.emptyTitle}>ไม่มีสลิปที่รอตรวจสอบในขณะนี้</Text>
                   <Text style={styles.emptySubtitle}>
                     เมื่อลูกค้าสั่งอาหารและแนบสลิปการโอนเงิน รายการจะแสดงขึ้นที่นี่ทันที
@@ -1370,7 +1389,7 @@ export default function AdminVerifyScreen() {
                         <Text style={styles.amountText}>฿{p.amount.toFixed(2)}</Text>
                       </View>
 
-                      <Text style={styles.customerName}>👤 ลูกค้า: {p.customer_name}</Text>
+                      <Text style={styles.customerName}>ลูกค้า: {p.customer_name}</Text>
                       <Text style={styles.methodText}>วิธีชำระ: {p.payment_method}</Text>
                       <Text style={styles.timeText}>
                         ส่งสลิปเมื่อ: {new Date(p.submitted_at).toLocaleTimeString('th-TH')} น.
@@ -1385,7 +1404,7 @@ export default function AdminVerifyScreen() {
                           )}
                           activeOpacity={0.8}
                         >
-                          <Text style={styles.viewSlipBtnText}>🔍 แตะเพื่อดูภาพสลิปขนาดเต็ม</Text>
+                          <Text style={styles.viewSlipBtnText}>แตะเพื่อดูภาพสลิปขนาดเต็ม</Text>
                         </TouchableOpacity>
                       )}
 
@@ -1395,7 +1414,7 @@ export default function AdminVerifyScreen() {
                           disabled={isProcessing}
                           onPress={() => handleVerifyPayment(p.payment_id, false)}
                         >
-                          <Text style={styles.rejectBtnText}>✕ ปฏิเสธ</Text>
+                          <Text style={styles.rejectBtnText}>ปฏิเสธ</Text>
                         </TouchableOpacity>
                         <TouchableOpacity
                           style={styles.approveBtnBlue}
@@ -1405,7 +1424,7 @@ export default function AdminVerifyScreen() {
                           {isProcessing ? (
                             <ActivityIndicator color="#000000" />
                           ) : (
-                            <Text style={styles.approveBtnBlueText}>✓ ยืนยันชำระเงิน</Text>
+                            <Text style={styles.approveBtnBlueText}>ยืนยันชำระเงิน</Text>
                           )}
                         </TouchableOpacity>
                       </View>
@@ -1434,8 +1453,8 @@ export default function AdminVerifyScreen() {
               <View style={{ flex: 1 }}>
                 <Text style={styles.auditModalTitle}>
                   {selectedUserForAudit?.role === 'merchant'
-                    ? '🏪 ตรวจสอบข้อมูลใบสมัครร้านอาหารอย่างละเอียด'
-                    : '🛵 ตรวจสอบข้อมูลผู้สมัครไรเดอร์อย่างละเอียด'}
+                    ? 'ตรวจสอบข้อมูลใบสมัครร้านอาหารอย่างละเอียด'
+                    : 'ตรวจสอบข้อมูลผู้สมัครไรเดอร์อย่างละเอียด'}
                 </Text>
                 <Text style={styles.auditModalSub}>
                   รหัสผู้สมัคร #{selectedUserForAudit?.user_id} · สถานะ: รอตรวจสอบ (Pending)
@@ -1445,7 +1464,7 @@ export default function AdminVerifyScreen() {
                 style={styles.auditCloseBtn}
                 onPress={() => setAuditModalVisible(false)}
               >
-                <Text style={styles.auditCloseBtnText}>✕ ปิด</Text>
+                <Text style={styles.auditCloseBtnText}>ปิด</Text>
               </TouchableOpacity>
             </View>
 
@@ -1472,14 +1491,14 @@ export default function AdminVerifyScreen() {
                     <View style={styles.auditRowItem}>
                       <Text style={styles.auditLabel}>เบอร์โทรศัพท์มือถือ:</Text>
                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                        <Text style={[styles.auditValueBold, { color: '#FACC15' }]}>
+                        <Text style={[styles.auditValueBold, { color: '#FFFFFF' }]}>
                           {selectedUserForAudit.phone}
                         </Text>
                         <TouchableOpacity
                           style={styles.callSmallBtn}
                           onPress={() => Linking.openURL(`tel:${selectedUserForAudit.phone}`)}
                         >
-                          <Text style={styles.callSmallBtnText}>📞 โทรด่วน</Text>
+                          <Text style={styles.callSmallBtnText}>โทรด่วน</Text>
                         </TouchableOpacity>
                       </View>
                     </View>
@@ -1508,7 +1527,7 @@ export default function AdminVerifyScreen() {
 
                     <View style={styles.auditRowItem}>
                       <Text style={styles.auditLabel}>ชื่อร้านค้า (Shop Name):</Text>
-                      <Text style={[styles.auditValueBold, { fontSize: 16, color: '#4ADE80' }]}>
+                      <Text style={[styles.auditValueBold, { fontSize: 16, color: '#FFFFFF' }]}>
                         {selectedUserForAudit.merchant_profile?.shop_name || selectedUserForAudit.title}
                       </Text>
                     </View>
@@ -1517,7 +1536,7 @@ export default function AdminVerifyScreen() {
                       <Text style={styles.auditLabel}>หมวดหมู่อาหารหลัก:</Text>
                       <View style={styles.auditChipPill}>
                         <Text style={styles.auditChipPillText}>
-                          🍲 {selectedUserForAudit.merchant_profile?.category || 'อาหารจานเดียว'}
+                          {selectedUserForAudit.merchant_profile?.category || 'อาหารจานเดียว'}
                         </Text>
                       </View>
                     </View>
@@ -1532,7 +1551,7 @@ export default function AdminVerifyScreen() {
                     <View style={styles.auditRowItem}>
                       <Text style={styles.auditLabel}>ระยะเวลาเตรียมอาหารเฉลี่ย:</Text>
                       <Text style={styles.auditValueBold}>
-                        ⏱️ {selectedUserForAudit.merchant_profile?.prep_time_min || 15} นาที
+                        {selectedUserForAudit.merchant_profile?.prep_time_min || 15} นาที
                       </Text>
                     </View>
                   </View>
@@ -1553,7 +1572,7 @@ export default function AdminVerifyScreen() {
 
                     <View style={styles.auditRowItem}>
                       <Text style={styles.auditLabel}>พิกัดแผนที่ (Latitude, Longitude):</Text>
-                      <Text style={[styles.auditValueBold, { color: '#FACC15' }]}>
+                      <Text style={[styles.auditValueBold, { color: '#FFFFFF' }]}>
                         {selectedUserForAudit.merchant_profile?.lat || 16.1914},{' '}
                         {selectedUserForAudit.merchant_profile?.lng || 103.2893}
                       </Text>
@@ -1571,7 +1590,7 @@ export default function AdminVerifyScreen() {
                       activeOpacity={0.8}
                     >
                       <Text style={styles.openMapLargeBtnText}>
-                        🗺️ เปิดดูตำแหน่งร้านค้าบน Google Maps (ดาวเทียม & Street View) ↗
+                        เปิดดูตำแหน่งร้านค้าบน Google Maps (ดาวเทียม & Street View) ↗
                       </Text>
                     </TouchableOpacity>
                   </View>
@@ -1585,7 +1604,7 @@ export default function AdminVerifyScreen() {
 
                     <View style={styles.storefrontNoteBox}>
                       <Text style={styles.storefrontNoteText}>
-                        💡 <Text style={{ fontWeight: 'bold' }}>คำชี้แจง:</Text> ภาพนี้ใช้สำหรับให้แอดมินตรวจเช็กว่ามีร้านอยู่จริง และเป็นจุดสังเกตป้ายร้านให้ไรเดอร์มองเห็นเพื่อมารับอาหารได้อย่างถูกต้อง (ไม่นำไปเป็นรูปปกร้าน)
+                        <Text style={{ fontWeight: 'bold' }}>คำชี้แจง:</Text> ภาพนี้ใช้สำหรับให้แอดมินตรวจเช็กว่ามีร้านอยู่จริง และเป็นจุดสังเกตป้ายร้านให้ไรเดอร์มองเห็นเพื่อมารับอาหารได้อย่างถูกต้อง (ไม่นำไปเป็นรูปปกร้าน)
                       </Text>
                     </View>
 
@@ -1606,7 +1625,7 @@ export default function AdminVerifyScreen() {
                             resizeMode="cover"
                           />
                           <View style={styles.auditZoomBadge}>
-                            <Text style={styles.auditZoomBadgeText}>🔍 แตะเพื่อดูภาพขนาดเต็ม / ซูมดูป้ายร้าน</Text>
+                            <Text style={styles.auditZoomBadgeText}>แตะเพื่อดูภาพขนาดเต็ม / ซูมดูป้ายร้าน</Text>
                           </View>
                         </TouchableOpacity>
                       </View>
@@ -1626,14 +1645,14 @@ export default function AdminVerifyScreen() {
 
                     <View style={styles.auditRowItem}>
                       <Text style={styles.auditLabel}>ธนาคารที่เลือก:</Text>
-                      <Text style={[styles.auditValueBold, { color: '#4ADE80' }]}>
+                      <Text style={[styles.auditValueBold, { color: '#FFFFFF' }]}>
                         {selectedUserForAudit.merchant_profile?.bank_name || selectedUserForAudit.bank}
                       </Text>
                     </View>
 
                     <View style={styles.auditRowItem}>
                       <Text style={styles.auditLabel}>เลขที่บัญชีธนาคาร:</Text>
-                      <Text style={[styles.auditValueBold, { color: '#FACC15', fontSize: 16 }]}>
+                      <Text style={[styles.auditValueBold, { color: '#FFFFFF', fontSize: 16 }]}>
                         {selectedUserForAudit.merchant_profile?.bank_account || '-'}
                       </Text>
                     </View>
@@ -1646,7 +1665,6 @@ export default function AdminVerifyScreen() {
                     </View>
 
                     <View style={styles.bankVerifyCheckRow}>
-                      <Text style={{ fontSize: 14 }}>✓</Text>
                       <Text style={styles.bankVerifyCheckText}>
                         ตรวจสอบแล้ว: ชื่อบัญชีธนาคารตรงกับชื่อผู้สมัครเปิดร้านค้า
                       </Text>
@@ -1662,21 +1680,21 @@ export default function AdminVerifyScreen() {
 
                     <View style={styles.gpContractVerifiedBadge}>
                       <Text style={styles.gpContractVerifiedText}>
-                        ✓ ร้านค้ายอมรับสัญญา GP ขั้นบันได (5% / 7% / 10%) เรียบร้อยแล้ว
+                        ร้านค้ายอมรับสัญญา GP ขั้นบันได (5% / 7% / 10%) เรียบร้อยแล้ว
                       </Text>
                     </View>
 
                     <View style={styles.gpTierMiniTable}>
                       <View style={styles.gpTierMiniRow}>
-                        <Text style={{ color: '#4ADE80', fontWeight: 'bold', fontSize: 12 }}>🟢 ขั้น 1 (0 – 499 ออเดอร์/ด.)</Text>
+                        <Text style={{ color: '#FFFFFF', fontWeight: 'bold', fontSize: 12 }}>ขั้น 1 (0 – 499 ออเดอร์/ด.)</Text>
                         <Text style={{ color: '#FFFFFF', fontWeight: 'bold', fontSize: 12 }}>GP 5.0% (ร้านรับ 95%)</Text>
                       </View>
                       <View style={styles.gpTierMiniRow}>
-                        <Text style={{ color: '#FACC15', fontWeight: 'bold', fontSize: 12 }}>🟡 ขั้น 2 (500 – 999 ออเดอร์/ด.)</Text>
+                        <Text style={{ color: '#FFFFFF', fontWeight: 'bold', fontSize: 12 }}>ขั้น 2 (500 – 999 ออเดอร์/ด.)</Text>
                         <Text style={{ color: '#FFFFFF', fontWeight: 'bold', fontSize: 12 }}>GP 7.0% (ร้านรับ 93%)</Text>
                       </View>
                       <View style={styles.gpTierMiniRow}>
-                        <Text style={{ color: '#F43F5E', fontWeight: 'bold', fontSize: 12 }}>🔴 ขั้น 3 (1,000+ ออเดอร์/ด.)</Text>
+                        <Text style={{ color: '#FFFFFF', fontWeight: 'bold', fontSize: 12 }}>ขั้น 3 (1,000+ ออเดอร์/ด.)</Text>
                         <Text style={{ color: '#FFFFFF', fontWeight: 'bold', fontSize: 12 }}>GP 10.0% (ร้านรับ 90%)</Text>
                       </View>
                     </View>
@@ -1695,7 +1713,7 @@ export default function AdminVerifyScreen() {
                   {/* SECTION 1: Personal & Account */}
                   <View style={styles.auditSectionCard}>
                     <View style={styles.auditSectionTitleRow}>
-                      <Text style={[styles.auditSectionNumber, { backgroundColor: '#FB923C' }]}>1</Text>
+                      <Text style={styles.auditSectionNumber}>1</Text>
                       <Text style={styles.auditSectionTitle}>ข้อมูลส่วนตัวและบัญชีผู้ใช้งาน</Text>
                     </View>
 
@@ -1707,13 +1725,13 @@ export default function AdminVerifyScreen() {
                     <View style={styles.auditRowItem}>
                       <Text style={styles.auditLabel}>เบอร์โทรศัพท์:</Text>
                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                        <Text style={[styles.auditValueBold, { color: '#FB923C' }]}>{selectedUserForAudit.phone}</Text>
+                        <Text style={[styles.auditValueBold, { color: '#FFFFFF' }]}>{selectedUserForAudit.phone}</Text>
                         <TouchableOpacity
                           style={styles.callSmallBtn}
                           onPress={() => Linking.openURL(`tel:${selectedUserForAudit.phone}`)}
                           activeOpacity={0.7}
                         >
-                          <Text style={styles.callSmallBtnText}>📞 โทรด่วน</Text>
+                          <Text style={styles.callSmallBtnText}>โทรด่วน</Text>
                         </TouchableOpacity>
                       </View>
                     </View>
@@ -1734,18 +1752,24 @@ export default function AdminVerifyScreen() {
                   {/* SECTION 2: Identification & Driver License (บังคับต้องมีใบขับขี่) */}
                   <View style={styles.auditSectionCard}>
                     <View style={styles.auditSectionTitleRow}>
-                      <Text style={[styles.auditSectionNumber, { backgroundColor: '#EF4444' }]}>2</Text>
-                      <Text style={styles.auditSectionTitle}>ข้อมูลประจำตัวและใบอนุญาตขับขี่ (บังคับต้องมีใบขับขี่)</Text>
+                      <Text style={styles.auditSectionNumber}>2</Text>
+                      <Text style={styles.auditSectionTitle}>
+                        ข้อมูลประจำตัวและใบอนุญาตขับขี่ <Text style={{ color: '#EF4444' }}>(บังคับต้องมีใบขับขี่)</Text>
+                      </Text>
                     </View>
 
                     <View style={styles.auditRowItem}>
-                      <Text style={styles.auditLabel}>เลขประจำตัวประชาชน (13 หลัก):</Text>
+                      <Text style={styles.auditLabel}>
+                        เลขประจำตัวประชาชน <Text style={{ color: '#EF4444' }}>(13 หลัก)</Text>:
+                      </Text>
                       <Text style={styles.auditValueBold}>{selectedUserForAudit.id_card || '-'}</Text>
                     </View>
 
                     <View style={styles.auditRowItem}>
-                      <Text style={styles.auditLabel}>เลขที่ใบอนุญาตขับขี่ (บังคับ):</Text>
-                      <Text style={[styles.auditValueBold, { color: '#FACC15', fontSize: 15 }]}>
+                      <Text style={styles.auditLabel}>
+                        เลขที่ใบอนุญาตขับขี่ <Text style={{ color: '#EF4444' }}>(บังคับ)</Text>:
+                      </Text>
+                      <Text style={[styles.auditValueBold, { color: '#FFFFFF', fontSize: 15 }]}>
                         {selectedUserForAudit.license_no || '-'}
                       </Text>
                     </View>
@@ -1753,7 +1777,7 @@ export default function AdminVerifyScreen() {
                     {/* Driver License Photo (บังคับตรวจสอบ) */}
                     <View style={{ marginTop: 10 }}>
                       <Text style={[styles.auditLabel, { marginBottom: 6 }]}>
-                        📸 รูปถ่ายใบอนุญาตขับขี่ (ตรวจสอบวันหมดอายุ & ความถูกต้อง): <Text style={{ color: '#EF4444' }}>*</Text>
+                        รูปถ่ายใบอนุญาตขับขี่ (ตรวจสอบวันหมดอายุ & ความถูกต้อง): <Text style={{ color: '#EF4444' }}>*</Text>
                       </Text>
                       {selectedUserForAudit.driver_license_photo_url || selectedUserForAudit.id_card_photo_url ? (
                         <View style={{ marginTop: 6 }}>
@@ -1772,18 +1796,18 @@ export default function AdminVerifyScreen() {
                               resizeMode="cover"
                             />
                             <View style={styles.auditZoomBadge}>
-                              <Text style={styles.auditZoomBadgeText}>🔍 แตะเพื่อดูภาพใบขับขี่ขนาดเต็ม / ตรวจวันหมดอายุ</Text>
+                              <Text style={styles.auditZoomBadgeText}>แตะเพื่อดูภาพใบขับขี่ขนาดเต็ม / ตรวจวันหมดอายุ</Text>
                             </View>
                           </TouchableOpacity>
                           <View style={[styles.bankVerifyCheckRow, { marginTop: 8 }]}>
                             <Text style={styles.bankVerifyCheckText}>
-                              ✓ ผู้สมัครแนบรูปถ่ายใบขับขี่เรียบร้อยแล้ว (แอดมินสามารถซูมตรวจชื่อ-สกุล และวันหมดอายุ)
+                              ผู้สมัครแนบรูปถ่ายใบขับขี่เรียบร้อยแล้ว (แอดมินสามารถซูมตรวจชื่อ-สกุล และวันหมดอายุ)
                             </Text>
                           </View>
                         </View>
                       ) : (
                         <Text style={{ color: '#EF4444', fontSize: 13, paddingVertical: 6, fontWeight: '700' }}>
-                          ⚠️ ไม่พบรูปถ่ายใบขับขี่แนบมาในระบบ
+                          ไม่พบรูปถ่ายใบขับขี่แนบมาในระบบ
                         </Text>
                       )}
                     </View>
@@ -1792,13 +1816,13 @@ export default function AdminVerifyScreen() {
                   {/* SECTION 3: Vehicle & Delivery Zone (ตรวจจับพิกัด GPS ก่อน) */}
                   <View style={styles.auditSectionCard}>
                     <View style={styles.auditSectionTitleRow}>
-                      <Text style={[styles.auditSectionNumber, { backgroundColor: '#FB923C' }]}>3</Text>
+                      <Text style={styles.auditSectionNumber}>3</Text>
                       <Text style={styles.auditSectionTitle}>พิกัด GPS และโซนพื้นที่วิ่งงาน</Text>
                     </View>
 
                     <View style={styles.auditRowItem}>
                       <Text style={styles.auditLabel}>ตำแหน่งพิกัด GPS ที่จับได้:</Text>
-                      <Text style={[styles.auditValueBold, { color: '#38BDF8' }]}>
+                      <Text style={[styles.auditValueBold, { color: '#FFFFFF' }]}>
                         {selectedUserForAudit.gps_lat && selectedUserForAudit.gps_lng
                           ? `${selectedUserForAudit.gps_lat}, ${selectedUserForAudit.gps_lng}`
                           : '16.1914, 103.2893'}
@@ -1825,14 +1849,14 @@ export default function AdminVerifyScreen() {
                         activeOpacity={0.8}
                       >
                         <Text style={styles.openMapLargeBtnText}>
-                          🗺️ เปิดดูตำแหน่งไรเดอร์บน Google Maps (ดาวเทียม & แผนที่จริง) ↗
+                          เปิดดูตำแหน่งไรเดอร์บน Google Maps (ดาวเทียม & แผนที่จริง) ↗
                         </Text>
                       </TouchableOpacity>
                     </View>
 
                     <View style={styles.auditRowItem}>
                       <Text style={styles.auditLabel}>โซนพื้นที่วิ่งงาน:</Text>
-                      <Text style={[styles.auditValueBold, { color: '#FB923C', fontSize: 15 }]}>
+                      <Text style={[styles.auditValueBold, { color: '#FFFFFF', fontSize: 15 }]}>
                         {selectedUserForAudit.zone || 'เมืองมหาสารคาม'}
                       </Text>
                     </View>
@@ -1840,7 +1864,7 @@ export default function AdminVerifyScreen() {
                     <View style={styles.auditRowItem}>
                       <Text style={styles.auditLabel}>ประเภทยานพาหนะ:</Text>
                       <Text style={styles.auditValueBold}>
-                        {selectedUserForAudit.vehicle_type === 'car' ? '🚗 รถยนต์' : '🏍️ รถจักรยานยนต์'}
+                        {selectedUserForAudit.vehicle_type === 'car' ? 'รถยนต์' : 'รถจักรยานยนต์'}
                       </Text>
                     </View>
 
@@ -1858,7 +1882,7 @@ export default function AdminVerifyScreen() {
 
                     {/* Vehicle Photo */}
                     <View style={{ marginTop: 10 }}>
-                      <Text style={[styles.auditLabel, { marginBottom: 6 }]}>📸 รูปถ่ายยานพาหนะพร้อมป้ายทะเบียน:</Text>
+                      <Text style={[styles.auditLabel, { marginBottom: 6 }]}>รูปถ่ายยานพาหนะพร้อมป้ายทะเบียน:</Text>
                       {selectedUserForAudit.vehicle_photo_url ? (
                         <View style={{ marginTop: 6 }}>
                           <TouchableOpacity
@@ -1876,7 +1900,7 @@ export default function AdminVerifyScreen() {
                               resizeMode="cover"
                             />
                             <View style={styles.auditZoomBadge}>
-                              <Text style={styles.auditZoomBadgeText}>🔍 แตะเพื่อดูภาพรถขนาดเต็ม</Text>
+                              <Text style={styles.auditZoomBadgeText}>แตะเพื่อดูภาพรถขนาดเต็ม</Text>
                             </View>
                           </TouchableOpacity>
                         </View>
@@ -1891,20 +1915,20 @@ export default function AdminVerifyScreen() {
                   {/* SECTION 4: Bank Account for Payouts */}
                   <View style={styles.auditSectionCard}>
                     <View style={styles.auditSectionTitleRow}>
-                      <Text style={[styles.auditSectionNumber, { backgroundColor: '#FB923C' }]}>4</Text>
+                      <Text style={styles.auditSectionNumber}>4</Text>
                       <Text style={styles.auditSectionTitle}>บัญชีธนาคารสำหรับโอนเงินค่ารอบ (Payout)</Text>
                     </View>
 
                     <View style={styles.auditRowItem}>
                       <Text style={styles.auditLabel}>ข้อมูลบัญชี:</Text>
-                      <Text style={[styles.auditValueBold, { color: '#4ADE80' }]}>
+                      <Text style={[styles.auditValueBold, { color: '#FFFFFF' }]}>
                         {selectedUserForAudit.bank}
                       </Text>
                     </View>
 
                     <View style={styles.bankVerifyCheckRow}>
                       <Text style={styles.bankVerifyCheckText}>
-                        ✓ ระบบรองรับการโอน On-Demand Payout เข้าบัญชีนี้โดยตรง
+                        ระบบรองรับการโอน On-Demand Payout เข้าบัญชีนี้โดยตรง
                       </Text>
                     </View>
                   </View>
@@ -1912,21 +1936,21 @@ export default function AdminVerifyScreen() {
                   {/* SECTION 5: Rider Agreement */}
                   <View style={styles.auditSectionCard}>
                     <View style={styles.auditSectionTitleRow}>
-                      <Text style={[styles.auditSectionNumber, { backgroundColor: '#FB923C' }]}>5</Text>
+                      <Text style={styles.auditSectionNumber}>5</Text>
                       <Text style={styles.auditSectionTitle}>สัญญาและข้อตกลงไรเดอร์ Dumri Delivery</Text>
                     </View>
 
                     <View style={styles.gpTierMiniTable}>
                       <View style={styles.gpTierMiniRow}>
-                        <Text style={{ color: '#4ADE80', fontWeight: 'bold', fontSize: 12 }}>🛵 100% ค่าจัดส่ง</Text>
+                        <Text style={{ color: '#FFFFFF', fontWeight: 'bold', fontSize: 12 }}>100% ค่าจัดส่ง</Text>
                         <Text style={{ color: '#FFFFFF', fontWeight: 'bold', fontSize: 12 }}>ไรเดอร์รับค่าส่งเต็ม ไม่หัก GP</Text>
                       </View>
                       <View style={styles.gpTierMiniRow}>
-                        <Text style={{ color: '#FACC15', fontWeight: 'bold', fontSize: 12 }}>🎁 โบนัสพิเศษ</Text>
+                        <Text style={{ color: '#FFFFFF', fontWeight: 'bold', fontSize: 12 }}>โบนัสพิเศษ</Text>
                         <Text style={{ color: '#FFFFFF', fontWeight: 'bold', fontSize: 12 }}>+1 บาท ต่อทุก 2 ออเดอร์สำเร็จ</Text>
                       </View>
                       <View style={styles.gpTierMiniRow}>
-                        <Text style={{ color: '#38BDF8', fontWeight: 'bold', fontSize: 12 }}>💸 On-Demand Payout</Text>
+                        <Text style={{ color: '#FFFFFF', fontWeight: 'bold', fontSize: 12 }}>On-Demand Payout</Text>
                         <Text style={{ color: '#FFFFFF', fontWeight: 'bold', fontSize: 12 }}>เบิกเงินรายวันตามยอดจริง</Text>
                       </View>
                     </View>
@@ -1950,7 +1974,7 @@ export default function AdminVerifyScreen() {
                   }
                 }}
               >
-                <Text style={styles.modalRejectBtnText}>✕ ปฏิเสธใบสมัคร</Text>
+                <Text style={styles.modalRejectBtnText}>ปฏิเสธใบสมัคร</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={styles.modalApproveBtn}
@@ -1960,7 +1984,7 @@ export default function AdminVerifyScreen() {
                   }
                 }}
               >
-                <Text style={styles.modalApproveBtnText}>✓ อนุมัติเปิดใช้งานทันที</Text>
+                <Text style={styles.modalApproveBtnText}>อนุมัติเปิดใช้งานทันที</Text>
               </TouchableOpacity>
             </View>
           </SafeAreaView>
@@ -1985,7 +2009,7 @@ export default function AdminVerifyScreen() {
               onPress={() => setPhotoModalVisible(false)}
               style={styles.photoCloseBtn}
             >
-              <Text style={styles.photoCloseBtnText}>✕ ปิด</Text>
+              <Text style={styles.photoCloseBtnText}>ปิด</Text>
             </TouchableOpacity>
           </View>
           {fullscreenPhotoUrl && (
@@ -2139,44 +2163,44 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   tabBtnActiveGreen: {
-    backgroundColor: 'rgba(74, 222, 128, 0.15)',
-    borderColor: '#4ADE80',
+    backgroundColor: '#27272A',
+    borderColor: '#FFFFFF',
   },
   tabBtnTextActiveGreen: {
-    color: '#4ADE80',
-    fontWeight: '900',
+    color: '#FFFFFF',
+    fontWeight: '800',
   },
   tabBtnActiveOrange: {
-    backgroundColor: 'rgba(251, 146, 60, 0.15)',
-    borderColor: '#FB923C',
+    backgroundColor: '#27272A',
+    borderColor: '#FFFFFF',
   },
   tabBtnTextActiveOrange: {
-    color: '#FB923C',
-    fontWeight: '900',
+    color: '#FFFFFF',
+    fontWeight: '800',
   },
   tabBtnActiveAmber: {
-    backgroundColor: 'rgba(245, 158, 11, 0.2)',
-    borderColor: '#F59E0B',
+    backgroundColor: '#27272A',
+    borderColor: '#FFFFFF',
   },
   tabBtnTextActiveAmber: {
-    color: '#FBBF24',
-    fontWeight: '900',
+    color: '#FFFFFF',
+    fontWeight: '800',
   },
   tabBtnActiveGold: {
-    backgroundColor: 'rgba(250, 204, 21, 0.15)',
-    borderColor: '#FACC15',
+    backgroundColor: '#27272A',
+    borderColor: '#FFFFFF',
   },
   tabBtnTextActiveGold: {
-    color: '#FACC15',
-    fontWeight: '900',
+    color: '#FFFFFF',
+    fontWeight: '800',
   },
   tabBtnActiveBlue: {
-    backgroundColor: 'rgba(96, 165, 250, 0.15)',
-    borderColor: '#60A5FA',
+    backgroundColor: '#27272A',
+    borderColor: '#FFFFFF',
   },
   tabBtnTextActiveBlue: {
-    color: '#60A5FA',
-    fontWeight: '900',
+    color: '#FFFFFF',
+    fontWeight: '800',
   },
   tabBtnText: {
     color: '#A1A1AA',
@@ -2225,20 +2249,20 @@ const styles = StyleSheet.create({
     backgroundColor: '#121215',
     borderRadius: 16,
     padding: 16,
-    borderWidth: 1.5,
-    borderColor: 'rgba(74, 222, 128, 0.3)',
+    borderWidth: 1,
+    borderColor: '#27272A',
     marginBottom: 14,
   },
   badgeMerchant: {
-    backgroundColor: 'rgba(74, 222, 128, 0.15)',
+    backgroundColor: '#27272A',
     borderWidth: 1,
-    borderColor: '#4ADE80',
+    borderColor: '#3F3F46',
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 6,
   },
   badgeMerchantText: {
-    color: '#4ADE80',
+    color: '#FFFFFF',
     fontSize: 11,
     fontWeight: '800',
   },
@@ -2307,26 +2331,28 @@ const styles = StyleSheet.create({
   },
   locGpsText: {
     fontSize: 10,
-    color: '#FACC15',
+    color: '#FFFFFF',
     marginTop: 2,
     fontWeight: '600',
   },
   mapPinBtn: {
-    backgroundColor: '#FACC15',
+    backgroundColor: '#27272A',
+    borderWidth: 1,
+    borderColor: '#3F3F46',
     paddingHorizontal: 10,
     paddingVertical: 8,
     borderRadius: 8,
   },
   mapPinBtnText: {
-    color: '#000000',
+    color: '#FFFFFF',
     fontSize: 11,
-    fontWeight: '900',
+    fontWeight: '800',
   },
 
   deepAuditBtn: {
-    backgroundColor: 'rgba(74, 222, 128, 0.1)',
+    backgroundColor: '#27272A',
     borderWidth: 1,
-    borderColor: '#4ADE80',
+    borderColor: '#3F3F46',
     borderRadius: 10,
     paddingVertical: 10,
     paddingHorizontal: 12,
@@ -2334,9 +2360,9 @@ const styles = StyleSheet.create({
     marginVertical: 8,
   },
   deepAuditBtnText: {
-    color: '#4ADE80',
+    color: '#FFFFFF',
     fontSize: 12,
-    fontWeight: '900',
+    fontWeight: '800',
   },
 
   // Rider card
@@ -2344,20 +2370,20 @@ const styles = StyleSheet.create({
     backgroundColor: '#121215',
     borderRadius: 16,
     padding: 16,
-    borderWidth: 1.5,
-    borderColor: 'rgba(251, 146, 60, 0.3)',
+    borderWidth: 1,
+    borderColor: '#27272A',
     marginBottom: 14,
   },
   badgeRider: {
-    backgroundColor: 'rgba(251, 146, 60, 0.15)',
+    backgroundColor: '#27272A',
     borderWidth: 1,
-    borderColor: '#FB923C',
+    borderColor: '#3F3F46',
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 6,
   },
   badgeRiderText: {
-    color: '#FB923C',
+    color: '#FFFFFF',
     fontSize: 11,
     fontWeight: '800',
   },
@@ -2379,8 +2405,8 @@ const styles = StyleSheet.create({
     backgroundColor: '#141310',
     borderRadius: 16,
     padding: 16,
-    borderWidth: 1.5,
-    borderColor: 'rgba(250, 204, 21, 0.3)',
+    borderWidth: 1,
+    borderColor: '#27272A',
     marginBottom: 14,
   },
   badgeWithdrawal: {
@@ -2389,14 +2415,14 @@ const styles = StyleSheet.create({
     borderRadius: 6,
   },
   badgeWdRider: {
-    backgroundColor: 'rgba(251, 146, 60, 0.2)',
+    backgroundColor: '#27272A',
     borderWidth: 1,
-    borderColor: '#FB923C',
+    borderColor: '#3F3F46',
   },
   badgeWdMerchant: {
-    backgroundColor: 'rgba(74, 222, 128, 0.2)',
+    backgroundColor: '#27272A',
     borderWidth: 1,
-    borderColor: '#4ADE80',
+    borderColor: '#3F3F46',
   },
   badgeWithdrawalText: {
     color: '#FFFFFF',
@@ -2418,7 +2444,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   wdAmountValue: {
-    color: '#FACC15',
+    color: '#FFFFFF',
     fontSize: 20,
     fontWeight: '900',
   },
@@ -2471,8 +2497,8 @@ const styles = StyleSheet.create({
     backgroundColor: '#111114',
     borderRadius: 16,
     padding: 16,
-    borderWidth: 1.5,
-    borderColor: 'rgba(96, 165, 250, 0.3)',
+    borderWidth: 1,
+    borderColor: '#27272A',
     marginBottom: 14,
   },
 
@@ -2488,7 +2514,7 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   amountText: {
-    color: '#60A5FA',
+    color: '#FFFFFF',
     fontSize: 16,
     fontWeight: '900',
   },
@@ -2525,26 +2551,26 @@ const styles = StyleSheet.create({
     marginTop: 4,
     paddingHorizontal: 6,
     paddingVertical: 3,
-    backgroundColor: 'rgba(250, 204, 21, 0.1)',
+    backgroundColor: '#27272A',
     borderRadius: 6,
     alignSelf: 'flex-start',
   },
   gpBadgeText: {
-    color: '#FACC15',
+    color: '#FFFFFF',
     fontSize: 11,
     fontWeight: '700',
   },
   viewSlipBtn: {
-    backgroundColor: '#181C26',
+    backgroundColor: '#27272A',
     borderWidth: 1,
-    borderColor: '#2B3954',
+    borderColor: '#3F3F46',
     paddingVertical: 8,
     borderRadius: 8,
     alignItems: 'center',
     marginVertical: 10,
   },
   viewSlipBtnText: {
-    color: '#60A5FA',
+    color: '#FFFFFF',
     fontSize: 12,
     fontWeight: '700',
   },
@@ -2562,13 +2588,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   rejectBtnText: {
-    color: '#F43F5E',
+    color: '#EF4444',
     fontSize: 13,
     fontWeight: '800',
   },
   approveBtnGreen: {
     flex: 2,
-    backgroundColor: '#4ADE80',
+    backgroundColor: '#FFFFFF',
     paddingVertical: 10,
     borderRadius: 10,
     alignItems: 'center',
@@ -2580,7 +2606,7 @@ const styles = StyleSheet.create({
   },
   approveBtnOrange: {
     flex: 2,
-    backgroundColor: '#FB923C',
+    backgroundColor: '#FFFFFF',
     paddingVertical: 10,
     borderRadius: 10,
     alignItems: 'center',
@@ -2592,7 +2618,7 @@ const styles = StyleSheet.create({
   },
   approveBtnGold: {
     flex: 2,
-    backgroundColor: '#FACC15',
+    backgroundColor: '#FFFFFF',
     paddingVertical: 10,
     borderRadius: 10,
     alignItems: 'center',
@@ -2604,7 +2630,7 @@ const styles = StyleSheet.create({
   },
   approveBtnBlue: {
     flex: 2,
-    backgroundColor: '#60A5FA',
+    backgroundColor: '#FFFFFF',
     paddingVertical: 10,
     borderRadius: 10,
     alignItems: 'center',
@@ -2681,12 +2707,14 @@ const styles = StyleSheet.create({
     width: 22,
     height: 22,
     borderRadius: 11,
-    backgroundColor: '#4ADE80',
-    color: '#000000',
+    backgroundColor: '#27272A',
+    borderWidth: 1,
+    borderColor: '#3F3F46',
+    color: '#FFFFFF',
     fontSize: 12,
-    fontWeight: '900',
+    fontWeight: '800',
     textAlign: 'center',
-    lineHeight: 22,
+    lineHeight: 20,
   },
   auditSectionTitle: {
     color: '#FFFFFF',
@@ -2720,33 +2748,35 @@ const styles = StyleSheet.create({
     textAlign: 'right',
   },
   callSmallBtn: {
-    backgroundColor: '#FACC15',
+    backgroundColor: '#27272A',
+    borderWidth: 1,
+    borderColor: '#3F3F46',
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 6,
   },
   callSmallBtnText: {
-    color: '#000000',
+    color: '#FFFFFF',
     fontSize: 10,
     fontWeight: '800',
   },
   auditChipPill: {
-    backgroundColor: '#1C1917',
+    backgroundColor: '#27272A',
     borderWidth: 1,
-    borderColor: '#FACC15',
+    borderColor: '#3F3F46',
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 6,
   },
   auditChipPillText: {
-    color: '#FACC15',
+    color: '#FFFFFF',
     fontSize: 11,
     fontWeight: '700',
   },
   openMapLargeBtn: {
-    backgroundColor: '#1C1917',
-    borderWidth: 1.5,
-    borderColor: '#FACC15',
+    backgroundColor: '#27272A',
+    borderWidth: 1,
+    borderColor: '#3F3F46',
     borderRadius: 10,
     paddingVertical: 10,
     paddingHorizontal: 12,
@@ -2754,19 +2784,19 @@ const styles = StyleSheet.create({
     marginTop: 6,
   },
   openMapLargeBtnText: {
-    color: '#FACC15',
+    color: '#FFFFFF',
     fontSize: 12,
     fontWeight: '800',
   },
   storefrontNoteBox: {
-    backgroundColor: '#181512',
+    backgroundColor: '#18181B',
     borderRadius: 8,
     padding: 8,
     borderWidth: 1,
-    borderColor: '#422006',
+    borderColor: '#27272A',
   },
   storefrontNoteText: {
-    color: '#FDBA74',
+    color: '#FFFFFF',
     fontSize: 11,
     lineHeight: 16,
   },
@@ -2798,29 +2828,29 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: 'rgba(74, 222, 128, 0.1)',
+    backgroundColor: '#27272A',
     borderRadius: 8,
     padding: 8,
     borderWidth: 1,
-    borderColor: 'rgba(74, 222, 128, 0.3)',
+    borderColor: '#3F3F46',
     marginTop: 4,
   },
   bankVerifyCheckText: {
-    color: '#4ADE80',
+    color: '#FFFFFF',
     fontSize: 11,
     fontWeight: '700',
   },
   gpContractVerifiedBadge: {
-    backgroundColor: 'rgba(74, 222, 128, 0.1)',
+    backgroundColor: '#27272A',
     borderWidth: 1,
-    borderColor: '#4ADE80',
+    borderColor: '#3F3F46',
     borderRadius: 8,
     padding: 8,
     alignItems: 'center',
     marginBottom: 6,
   },
   gpContractVerifiedText: {
-    color: '#4ADE80',
+    color: '#FFFFFF',
     fontSize: 12,
     fontWeight: '800',
   },
@@ -2866,7 +2896,7 @@ const styles = StyleSheet.create({
   },
   modalApproveBtn: {
     flex: 2,
-    backgroundColor: '#4ADE80',
+    backgroundColor: '#FFFFFF',
     paddingVertical: 12,
     borderRadius: 10,
     alignItems: 'center',
@@ -2929,15 +2959,15 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   badgeAmber: {
-    backgroundColor: 'rgba(245, 158, 11, 0.2)',
+    backgroundColor: '#27272A',
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 6,
     borderWidth: 1,
-    borderColor: 'rgba(245, 158, 11, 0.4)',
+    borderColor: '#3F3F46',
   },
   badgeAmberText: {
-    color: '#FBBF24',
+    color: '#FFFFFF',
     fontSize: 11,
     fontWeight: '800',
   },
@@ -2962,7 +2992,7 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   diffComparisonHeader: {
-    color: '#FACC15',
+    color: '#FFFFFF',
     fontSize: 12,
     fontWeight: '800',
     marginBottom: 2,
@@ -2975,8 +3005,8 @@ const styles = StyleSheet.create({
     padding: 10,
   },
   diffItemBoxChanged: {
-    borderColor: '#F59E0B',
-    backgroundColor: 'rgba(245, 158, 11, 0.06)',
+    borderColor: '#FFFFFF',
+    backgroundColor: '#1E1E24',
   },
   diffItemTitle: {
     color: '#FFFFFF',
@@ -2996,7 +3026,7 @@ const styles = StyleSheet.create({
     textDecorationLine: 'line-through',
   },
   diffArrow: {
-    color: '#F59E0B',
+    color: '#FFFFFF',
     fontSize: 12,
     fontWeight: '800',
   },
@@ -3005,19 +3035,19 @@ const styles = StyleSheet.create({
     fontSize: 12,
   },
   diffNewValHighlight: {
-    color: '#4ADE80',
+    color: '#FFFFFF',
     fontWeight: '800',
   },
   reasonBox: {
-    backgroundColor: '#1C1917',
+    backgroundColor: '#18181B',
     borderWidth: 1,
-    borderColor: '#78350F',
+    borderColor: '#27272A',
     borderRadius: 6,
     padding: 8,
     marginTop: 4,
   },
   reasonLabel: {
-    color: '#FBBF24',
+    color: '#FFFFFF',
     fontSize: 11,
     fontWeight: '700',
   },
@@ -3051,7 +3081,7 @@ const styles = StyleSheet.create({
   },
   approveEditBtn: {
     flex: 1,
-    backgroundColor: '#22C55E',
+    backgroundColor: '#FFFFFF',
     paddingVertical: 12,
     borderRadius: 8,
     alignItems: 'center',

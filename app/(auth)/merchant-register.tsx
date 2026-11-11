@@ -17,6 +17,7 @@ import { useRouter } from 'expo-router';
 import { useAuth } from '../../src/context/AuthContext';
 import { useUserLocation } from '../../src/utils/userLocation';
 import { showAlert } from '../../src/utils/alert';
+import { TabIcon } from '../../src/components/TabIcon';
 import { MerchantRegistrationService } from '../../src/services/merchantRegistrationService';
 
 const FOOD_CATEGORIES = [
@@ -114,7 +115,7 @@ export default function MerchantRegisterScreen() {
         if (locationName) {
           setAddressText(locationName);
         }
-        showAlert('พิกัดอัปเดตเรียบร้อย 📍', `ดึงพิกัด GPS: ${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)} สำเร็จ`);
+        showAlert('พิกัดอัปเดตเรียบร้อย', `ดึงพิกัด GPS: ${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)} สำเร็จ`);
       }
     } catch {
       showAlert('ข้อผิดพลาด', 'ไม่สามารถดึงพิกัดได้ กรุณาเปิดระบบระบุตำแหน่ง GPS');
@@ -218,7 +219,7 @@ export default function MerchantRegisterScreen() {
       await refreshProfile();
 
       showAlert(
-        '🎉 ส่งใบสมัครเปิดร้านค้าสำเร็จ!',
+        'ส่งใบสมัครเปิดร้านค้าสำเร็จ!',
         `ระบบได้รับข้อมูลการสมัครของร้าน "${shopName.trim()}" เรียบร้อยแล้ว ขณะนี้ส่งเรื่องไปยังเจ้าหน้าที่ Admin เพื่อตรวจสอบและอนุมัติเปิดร้านตามมาตรฐานความปลอดภัยครับ`,
         [
           {
@@ -275,7 +276,7 @@ export default function MerchantRegisterScreen() {
           {/* Hero Banner */}
           <View style={styles.heroBanner}>
             <View style={styles.heroTag}>
-              <Text style={styles.heroTagText}>🏪 สมัครเปิดร้านค้าใหม่</Text>
+              <Text style={styles.heroTagText}>สมัครเปิดร้านค้าใหม่</Text>
             </View>
             <Text style={styles.heroTitle}>ร่วมเป็นร้านอาหารพาร์ทเนอร์</Text>
             <Text style={styles.heroSub}>
@@ -498,9 +499,12 @@ export default function MerchantRegisterScreen() {
                   activeOpacity={0.8}
                 >
                   {fetchingGps ? (
-                    <ActivityIndicator size="small" color="#000000" />
+                    <ActivityIndicator size="small" color="#FFFFFF" />
                   ) : (
-                    <Text style={styles.gpsFetchBtnText}>📍 ใช้พิกัดปัจจุบัน</Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                      <TabIcon name="mapPin" color="#FFFFFF" size={13} />
+                      <Text style={styles.gpsFetchBtnText}>ใช้พิกัดปัจจุบัน</Text>
+                    </View>
                   )}
                 </TouchableOpacity>
               </View>
@@ -533,15 +537,21 @@ export default function MerchantRegisterScreen() {
 
             {/* Storefront Physical Location Photo */}
             <View style={[styles.inputGroup, { marginTop: 14 }]}>
-              <Text style={styles.label}>
-                📸 รูปถ่ายหน้าร้านจริง <Text style={{ color: '#EF4444' }}>(สำหรับยืนยันว่ามีหน้าร้านจริง & ช่วยไรเดอร์หาจุดรับอาหาร) *</Text>
-              </Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 6 }}>
+                <TabIcon name="camera" color="#FFFFFF" size={14} />
+                <Text style={styles.label}>
+                  รูปถ่ายหน้าร้านจริง <Text style={{ color: '#EF4444' }}>(สำหรับยืนยันว่ามีหน้าร้านจริง & ช่วยไรเดอร์หาจุดรับอาหาร) *</Text>
+                </Text>
+              </View>
 
               {/* Explanatory banner matching user request */}
               <View style={styles.storefrontNoteCard}>
-                <Text style={styles.storefrontNoteText}>
-                  💡 <Text style={{ color: '#FACC15', fontWeight: '800' }}>คำชี้แจงสำคัญ:</Text> รูปถ่ายนี้ใช้เพื่อ<Text style={{ color: '#FFFFFF', fontWeight: '700' }}>ยืนยันว่ามีสถานที่ตั้งหน้าร้านอยู่จริง</Text> และช่วยให้ไรเดอร์มองเห็นป้าย/จุดสังเกตหน้าร้านเพื่อมารับอาหารได้อย่างถูกต้อง โดยรูปนี้จะ<Text style={{ color: '#F87171', fontWeight: '700' }}>ไม่ถูกนำไปเป็นรูปปกร้านค้าหรือแบนเนอร์</Text> (รูปปกร้านและแบนเนอร์โปรโมชั่น ร้านค้าสามารถเข้าไปอัปโหลดและตกแต่งได้เองที่เมนูโปรไฟล์ร้านค้าภายหลังครับ)
-                </Text>
+                <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 6 }}>
+                  <TabIcon name="info" color="#FFFFFF" size={14} style={{ marginTop: 2 }} />
+                  <Text style={[styles.storefrontNoteText, { flex: 1 }]}>
+                    <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>คำชี้แจงสำคัญ:</Text> รูปถ่ายนี้ใช้เพื่อ<Text style={{ color: '#FFFFFF', fontWeight: '700' }}>ยืนยันว่ามีสถานที่ตั้งหน้าร้านอยู่จริง</Text> และช่วยให้ไรเดอร์มองเห็นป้าย/จุดสังเกตหน้าร้านเพื่อมารับอาหารได้อย่างถูกต้อง โดยรูปนี้จะ<Text style={{ color: '#FFFFFF', fontWeight: '700' }}>ไม่ถูกนำไปเป็นรูปปกร้านค้าหรือแบนเนอร์</Text> (รูปปกร้านและแบนเนอร์โปรโมชั่น ร้านค้าสามารถเข้าไปอัปโหลดและตกแต่งได้เองที่เมนูโปรไฟล์ร้านค้าภายหลังครับ)
+                  </Text>
+                </View>
               </View>
 
               {storefrontPhoto ? (
@@ -557,14 +567,14 @@ export default function MerchantRegisterScreen() {
                       onPress={handlePickStorefrontImage}
                       activeOpacity={0.8}
                     >
-                      <Text style={styles.storefrontChangeBtnText}>🔄 เลือกรูปภาพใหม่</Text>
+                      <Text style={styles.storefrontChangeBtnText}>เลือกรูปภาพใหม่</Text>
                     </TouchableOpacity>
                     <TouchableOpacity
                       style={styles.storefrontClearBtn}
                       onPress={() => setStorefrontPhoto('')}
                       activeOpacity={0.8}
                     >
-                      <Text style={styles.storefrontClearBtnText}>✕ ลบรูป</Text>
+                      <Text style={styles.storefrontClearBtnText}>ลบรูป</Text>
                     </TouchableOpacity>
                   </View>
                 </View>
@@ -575,7 +585,7 @@ export default function MerchantRegisterScreen() {
                     onPress={handlePickStorefrontImage}
                     activeOpacity={0.8}
                   >
-                    <Text style={{ fontSize: 32, marginBottom: 6 }}>📷</Text>
+                    <TabIcon name="camera" color="#FFFFFF" size={32} style={{ marginBottom: 6 }} />
                     <Text style={styles.storefrontUploadTitle}>แตะเพื่อเลือกรูปถ่ายหน้าร้านจริง / ถ่ายภาพ</Text>
                     <Text style={styles.storefrontUploadSub}>ถ่ายให้เห็นป้ายร้านและจุดสังเกตชัดเจน (JPG, PNG)</Text>
                   </TouchableOpacity>
@@ -585,9 +595,9 @@ export default function MerchantRegisterScreen() {
                     <Text style={styles.storefrontPresetsLabel}>หรือเลือกภาพตัวอย่างหน้าร้านสำหรับทดสอบ:</Text>
                     <View style={styles.storefrontPresetsRow}>
                       {[
-                        { label: '🏪 หน้าร้านข้าวมันไก่', url: 'https://images.unsplash.com/photo-1555396273-367ea4eb4db5?q=80&w=600' },
-                        { label: '🍜 หน้าร้านก๋วยเตี๋ยว', url: 'https://images.unsplash.com/photo-1569718212165-3a8278d5f624?q=80&w=600' },
-                        { label: '☕ หน้าร้านคาเฟ่/เครื่องดื่ม', url: 'https://images.unsplash.com/photo-1501339847302-ac426a4a7cbb?q=80&w=600' },
+                        { label: 'หน้าร้านข้าวมันไก่', url: 'https://images.unsplash.com/photo-1555396273-367ea4eb4db5?q=80&w=600' },
+                        { label: 'หน้าร้านก๋วยเตี๋ยว', url: 'https://images.unsplash.com/photo-1569718212165-3a8278d5f624?q=80&w=600' },
+                        { label: 'หน้าร้านคาเฟ่/เครื่องดื่ม', url: 'https://images.unsplash.com/photo-1501339847302-ac426a4a7cbb?q=80&w=600' },
                       ].map((item, idx) => (
                         <TouchableOpacity
                           key={idx}
@@ -628,13 +638,13 @@ export default function MerchantRegisterScreen() {
                   เลือกธนาคาร <Text style={styles.req}>*</Text>
                 </Text>
                 <Text style={styles.bankSelectedBadge}>
-                  เลือก: <Text style={{ color: '#4ADE80', fontWeight: '800' }}>{selectedBank}</Text>
+                  เลือก: <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>{selectedBank}</Text>
                 </Text>
               </View>
 
               {/* Instant Bank Search Input */}
               <View style={styles.bankSearchContainer}>
-                <Text style={styles.searchIconText}>🔍</Text>
+                <TabIcon name="search" color="#FFFFFF" size={14} style={{ marginRight: 6 }} />
                 <TextInput
                   style={styles.bankSearchInput}
                   placeholder="ค้นหาชื่อธนาคาร (เช่น กสิกร, กรุงศรี, ธกส, ธอส, UOB)..."
@@ -648,7 +658,7 @@ export default function MerchantRegisterScreen() {
                     style={styles.clearSearchBtn}
                     activeOpacity={0.7}
                   >
-                    <Text style={styles.clearSearchBtnText}>✕ ล้าง</Text>
+                    <Text style={styles.clearSearchBtnText}>ล้าง</Text>
                   </TouchableOpacity>
                 )}
               </View>
@@ -665,7 +675,7 @@ export default function MerchantRegisterScreen() {
                       activeOpacity={0.8}
                     >
                       <Text style={[styles.bankChipText, active && styles.bankChipTextActive]}>
-                        {active ? `✓ ${b.name}` : b.name}
+                        {b.name}
                       </Text>
                     </TouchableOpacity>
                   );
@@ -719,11 +729,11 @@ export default function MerchantRegisterScreen() {
             {/* SECTION 5: TIERED GP CONTRACT & AGREEMENT                                 */}
             {/* ========================================================================= */}
             <View style={styles.sectionHeader}>
-              <View style={[styles.sectionBadge, { backgroundColor: '#FACC15' }]}>
-                <Text style={[styles.sectionBadgeText, { color: '#000000' }]}>5</Text>
+              <View style={styles.sectionBadge}>
+                <Text style={styles.sectionBadgeText}>5</Text>
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={[styles.sectionTitle, { color: '#FACC15' }]}>
+                <Text style={styles.sectionTitle}>
                   สัญญาและข้อตกลงค่าบริการ GP แบบขั้นบันได (Tiered GP)
                 </Text>
                 <Text style={styles.sectionSub}>โปรดอ่านข้อตกลงและเงื่อนไขการคิดค่าบริการก่อนยืนยัน</Text>
@@ -733,9 +743,12 @@ export default function MerchantRegisterScreen() {
             {/* Tiered GP Contract Agreement Box */}
             <View style={styles.contractBox}>
               <View style={styles.contractHeader}>
-                <Text style={styles.contractTitle}>
-                  📜 สัญญาข้อตกลงค่าบริการแพลตฟอร์ม Dumri Delivery
-                </Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1, marginRight: 6 }}>
+                  <TabIcon name="book" color="#FFFFFF" size={16} />
+                  <Text style={styles.contractTitle}>
+                    สัญญาข้อตกลงค่าบริการแพลตฟอร์ม Dumri Delivery
+                  </Text>
+                </View>
                 <View style={styles.contractVersionTag}>
                   <Text style={styles.contractVersionText}>สัญญามาตรฐาน 2026</Text>
                 </View>
@@ -743,7 +756,7 @@ export default function MerchantRegisterScreen() {
 
               <Text style={styles.contractIntro}>
                 แพลตฟอร์ม Dumri Delivery เรียกเก็บค่าบริการส่วนแบ่งยอดขาย (GP) จากร้านค้าพาร์ทเนอร์
-                โดยคิดอัตราแบบ <Text style={{ color: '#FACC15', fontWeight: '800' }}>ขั้นบันไดตามจำนวนออเดอร์สะสมต่อเดือน (Monthly Order Volume)</Text> เพื่อความเป็นธรรมและช่วยเหลือร้านค้าขนาดเล็กในรอบเดือนปฏิทิน:
+                โดยคิดอัตราแบบ <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>ขั้นบันไดตามจำนวนออเดอร์สะสมต่อเดือน (Monthly Order Volume)</Text> เพื่อความเป็นธรรมและช่วยเหลือร้านค้าขนาดเล็กในรอบเดือนปฏิทิน:
               </Text>
 
               {/* Tier Breakdown Table */}
@@ -751,7 +764,7 @@ export default function MerchantRegisterScreen() {
                 {/* Tier 1 */}
                 <View style={[styles.tierRow, styles.tierRowGreen]}>
                   <View style={styles.tierColRank}>
-                    <Text style={[styles.tierName, { color: '#4ADE80' }]}>🟢 ขั้นที่ 1 (Tier 1)</Text>
+                    <Text style={[styles.tierName, { color: '#FFFFFF' }]}>ขั้นที่ 1 (Tier 1)</Text>
                     <Text style={styles.tierSub}>ร้านเปิดใหม่ / เริ่มต้น</Text>
                   </View>
                   <View style={styles.tierColOrders}>
@@ -759,7 +772,7 @@ export default function MerchantRegisterScreen() {
                     <Text style={styles.tierOrderSub}>สะสมในเดือนนั้น</Text>
                   </View>
                   <View style={styles.tierColRate}>
-                    <Text style={[styles.tierRateText, { color: '#4ADE80' }]}>หัก GP 5.0%</Text>
+                    <Text style={[styles.tierRateText, { color: '#FFFFFF' }]}>หัก GP 5.0%</Text>
                     <Text style={styles.tierPayoutText}>ร้านรับสุทธิ 95%</Text>
                   </View>
                 </View>
@@ -767,7 +780,7 @@ export default function MerchantRegisterScreen() {
                 {/* Tier 2 */}
                 <View style={[styles.tierRow, styles.tierRowYellow]}>
                   <View style={styles.tierColRank}>
-                    <Text style={[styles.tierName, { color: '#FACC15' }]}>🟡 ขั้นที่ 2 (Tier 2)</Text>
+                    <Text style={[styles.tierName, { color: '#FFFFFF' }]}>ขั้นที่ 2 (Tier 2)</Text>
                     <Text style={styles.tierSub}>ร้านทั่วไป / ยอดขายเติบโต</Text>
                   </View>
                   <View style={styles.tierColOrders}>
@@ -775,7 +788,7 @@ export default function MerchantRegisterScreen() {
                     <Text style={styles.tierOrderSub}>สะสมในเดือนนั้น</Text>
                   </View>
                   <View style={styles.tierColRate}>
-                    <Text style={[styles.tierRateText, { color: '#FACC15' }]}>หัก GP 7.0%</Text>
+                    <Text style={[styles.tierRateText, { color: '#FFFFFF' }]}>หัก GP 7.0%</Text>
                     <Text style={styles.tierPayoutText}>ร้านรับสุทธิ 93%</Text>
                   </View>
                 </View>
@@ -783,7 +796,7 @@ export default function MerchantRegisterScreen() {
                 {/* Tier 3 */}
                 <View style={[styles.tierRow, styles.tierRowOrange]}>
                   <View style={styles.tierColRank}>
-                    <Text style={[styles.tierName, { color: '#F97316' }]}>🔴 ขั้นที่ 3 (Tier 3)</Text>
+                    <Text style={[styles.tierName, { color: '#FFFFFF' }]}>ขั้นที่ 3 (Tier 3)</Text>
                     <Text style={styles.tierSub}>ร้านยอดนิยม (High Volume)</Text>
                   </View>
                   <View style={styles.tierColOrders}>
@@ -791,7 +804,7 @@ export default function MerchantRegisterScreen() {
                     <Text style={styles.tierOrderSub}>สะสมในเดือนนั้น</Text>
                   </View>
                   <View style={styles.tierColRate}>
-                    <Text style={[styles.tierRateText, { color: '#F97316' }]}>หัก GP 10.0%</Text>
+                    <Text style={[styles.tierRateText, { color: '#FFFFFF' }]}>หัก GP 10.0%</Text>
                     <Text style={styles.tierPayoutText}>ร้านรับสุทธิ 90%</Text>
                   </View>
                 </View>
@@ -817,10 +830,10 @@ export default function MerchantRegisterScreen() {
                 activeOpacity={0.8}
               >
                 <View style={[styles.checkboxSquare, agreedGpTier && styles.checkboxSquareChecked]}>
-                  {agreedGpTier && <Text style={styles.checkMark}>✓</Text>}
+                  {agreedGpTier && <TabIcon name="check" color="#000000" size={12} />}
                 </View>
                 <Text style={styles.checkboxLabel}>
-                  ข้าพเจ้าได้อ่าน เข้าใจ และ<Text style={{ color: '#FACC15', fontWeight: '800' }}>ยินยอมยอมรับสัญญาข้อตกลงค่าบริการ GP แบบขั้นบันได (5% / 7% / 10%)</Text> และเงื่อนไขการเป็นร้านค้าพาร์ทเนอร์ของ Dumri Delivery ทุกประการ
+                  ข้าพเจ้าได้อ่าน เข้าใจ และ<Text style={{ color: '#FFFFFF', fontWeight: '800' }}>ยินยอมยอมรับสัญญาข้อตกลงค่าบริการ GP แบบขั้นบันได (5% / 7% / 10%)</Text> และเงื่อนไขการเป็นร้านค้าพาร์ทเนอร์ของ Dumri Delivery ทุกประการ
                 </Text>
               </TouchableOpacity>
             </View>
@@ -835,7 +848,7 @@ export default function MerchantRegisterScreen() {
               {loading ? (
                 <ActivityIndicator color="#000000" size="small" />
               ) : (
-                <Text style={styles.submitBtnText}>🚀 ยืนยันการสมัครเปิดร้านค้า</Text>
+                <Text style={styles.submitBtnText}>ยืนยันการสมัครเปิดร้านค้า</Text>
               )}
             </TouchableOpacity>
 
@@ -888,7 +901,7 @@ const styles = StyleSheet.create({
     width: 28,
     height: 28,
     borderRadius: 6,
-    backgroundColor: '#FACC15',
+    backgroundColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -904,7 +917,7 @@ const styles = StyleSheet.create({
     letterSpacing: 0.5,
   },
   loginLinkText: {
-    color: '#FACC15',
+    color: '#FFFFFF',
     fontSize: 13,
     fontWeight: '700',
   },
@@ -922,16 +935,16 @@ const styles = StyleSheet.create({
   },
   heroTag: {
     alignSelf: 'flex-start',
-    backgroundColor: 'rgba(250, 204, 21, 0.15)',
+    backgroundColor: '#27272A',
     borderWidth: 1,
-    borderColor: 'rgba(250, 204, 21, 0.4)',
+    borderColor: '#3F3F46',
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 8,
     marginBottom: 10,
   },
   heroTagText: {
-    color: '#FACC15',
+    color: '#FFFFFF',
     fontSize: 12,
     fontWeight: '800',
   },
@@ -964,6 +977,8 @@ const styles = StyleSheet.create({
     height: 30,
     borderRadius: 15,
     backgroundColor: '#27272A',
+    borderWidth: 1,
+    borderColor: '#3F3F46',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1032,8 +1047,8 @@ const styles = StyleSheet.create({
     paddingVertical: 7,
   },
   chipActive: {
-    backgroundColor: 'rgba(250, 204, 21, 0.15)',
-    borderColor: '#FACC15',
+    backgroundColor: '#27272A',
+    borderColor: '#FFFFFF',
   },
   chipText: {
     color: '#FFFFFF',
@@ -1041,7 +1056,7 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   chipTextActive: {
-    color: '#FACC15',
+    color: '#FFFFFF',
     fontWeight: '800',
   },
   prepRow: {
@@ -1058,8 +1073,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   prepBtnActive: {
-    backgroundColor: '#FACC15',
-    borderColor: '#FACC15',
+    backgroundColor: '#FFFFFF',
+    borderColor: '#FFFFFF',
   },
   prepBtnText: {
     color: '#FFFFFF',
@@ -1095,15 +1110,17 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   gpsFetchBtn: {
-    backgroundColor: '#FACC15',
+    backgroundColor: '#27272A',
+    borderWidth: 1,
+    borderColor: '#3F3F46',
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 8,
   },
   gpsFetchBtnText: {
-    color: '#000000',
+    color: '#FFFFFF',
     fontSize: 11,
-    fontWeight: '900',
+    fontWeight: '800',
   },
   gpsInputLabel: {
     fontSize: 11,
@@ -1178,7 +1195,7 @@ const styles = StyleSheet.create({
     borderRadius: 6,
   },
   resetBankBtnText: {
-    color: '#FACC15',
+    color: '#FFFFFF',
     fontSize: 12,
     fontWeight: '700',
   },
@@ -1191,8 +1208,8 @@ const styles = StyleSheet.create({
     paddingVertical: 7,
   },
   bankChipActive: {
-    backgroundColor: 'rgba(74, 222, 128, 0.15)',
-    borderColor: '#4ADE80',
+    backgroundColor: '#27272A',
+    borderColor: '#FFFFFF',
   },
   bankChipText: {
     color: '#FFFFFF',
@@ -1200,15 +1217,15 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   bankChipTextActive: {
-    color: '#4ADE80',
+    color: '#FFFFFF',
     fontWeight: '800',
   },
 
   // Contract Styles
   contractBox: {
     backgroundColor: '#151518',
-    borderWidth: 1.5,
-    borderColor: '#FACC15',
+    borderWidth: 1,
+    borderColor: '#27272A',
     borderRadius: 14,
     padding: 14,
     marginBottom: 16,
@@ -1256,16 +1273,16 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   tierRowGreen: {
-    borderColor: 'rgba(74, 222, 128, 0.4)',
-    backgroundColor: 'rgba(74, 222, 128, 0.05)',
+    borderColor: '#27272A',
+    backgroundColor: '#18181B',
   },
   tierRowYellow: {
-    borderColor: 'rgba(250, 204, 21, 0.4)',
-    backgroundColor: 'rgba(250, 204, 21, 0.05)',
+    borderColor: '#27272A',
+    backgroundColor: '#18181B',
   },
   tierRowOrange: {
-    borderColor: 'rgba(249, 115, 22, 0.4)',
-    backgroundColor: 'rgba(249, 115, 22, 0.05)',
+    borderColor: '#27272A',
+    backgroundColor: '#18181B',
   },
   tierColRank: {
     flex: 1.3,
@@ -1273,6 +1290,7 @@ const styles = StyleSheet.create({
   tierName: {
     fontSize: 12,
     fontWeight: '900',
+    color: '#FFFFFF',
   },
   tierSub: {
     fontSize: 10,
@@ -1299,6 +1317,7 @@ const styles = StyleSheet.create({
   tierRateText: {
     fontSize: 13,
     fontWeight: '900',
+    color: '#FFFFFF',
   },
   tierPayoutText: {
     fontSize: 10,
@@ -1338,8 +1357,8 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   checkboxSquareChecked: {
-    borderColor: '#FACC15',
-    backgroundColor: '#FACC15',
+    borderColor: '#FFFFFF',
+    backgroundColor: '#FFFFFF',
   },
   checkMark: {
     color: '#000000',
@@ -1353,7 +1372,7 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
   submitBtn: {
-    backgroundColor: '#FACC15',
+    backgroundColor: '#FFFFFF',
     paddingVertical: 14,
     borderRadius: 12,
     alignItems: 'center',
@@ -1380,14 +1399,14 @@ const styles = StyleSheet.create({
     fontSize: 13,
   },
   bottomLinkAction: {
-    color: '#FACC15',
+    color: '#FFFFFF',
     fontSize: 13,
     fontWeight: '800',
   },
   storefrontNoteCard: {
-    backgroundColor: '#16130B',
+    backgroundColor: '#18181B',
     borderWidth: 1,
-    borderColor: '#78350F',
+    borderColor: '#27272A',
     borderRadius: 10,
     padding: 10,
     marginBottom: 10,

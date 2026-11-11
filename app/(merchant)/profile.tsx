@@ -16,6 +16,7 @@ import { useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { useAuth } from '../../src/context/AuthContext';
 import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
+import { TabIcon } from '../../src/components/TabIcon';
 import {
   MerchantProfileService,
   DirectProfileUpdateInput,
@@ -289,7 +290,7 @@ export default function MerchantProfileScreen() {
       };
 
       await MerchantProfileService.updateDirectProfile(merchantId, directInput);
-      showAlert('บันทึกสำเร็จ 🎉', 'อัปเดตข้อมูลร้านค้า รูปภาพหน้าปก และรูปภาพแบนเนอร์เรียบร้อยแล้ว (มีผลทันที)');
+      showAlert('บันทึกสำเร็จ', 'อัปเดตข้อมูลร้านค้า รูปภาพหน้าปก และรูปภาพแบนเนอร์เรียบร้อยแล้ว (มีผลทันที)');
       await loadData();
     } catch (err: any) {
       showAlert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถบันทึกข้อมูลได้');
@@ -353,7 +354,7 @@ export default function MerchantProfileScreen() {
       setIsEditingSensitive(false);
 
       showAlert(
-        'ส่งคำขอสำเร็จ 📝',
+        'ส่งคำขอสำเร็จ',
         'ระบบได้ส่งข้อมูลที่ขอเปลี่ยนแปลงไปยังแอดมินเพื่อตรวจสอบและอนุมัติเรียบร้อยแล้วครับ!\n\nข้อมูลเดิมจะยังคงถูกใช้งานต่อไป จนกว่าแอดมินจะดำเนินการอนุมัติ'
       );
 
@@ -411,7 +412,7 @@ export default function MerchantProfileScreen() {
         {/* ========================================================================= */}
         <View style={styles.sectionCard}>
           <View style={styles.sectionHeader}>
-            <View style={styles.badgeOrange}>
+            <View style={styles.badgeNeutral}>
               <Text style={styles.badgeText}>1</Text>
             </View>
             <View style={{ flex: 1 }}>
@@ -423,7 +424,10 @@ export default function MerchantProfileScreen() {
           {/* 1.1 Shop Cover Image */}
           <View style={styles.imageGroup}>
             <View style={styles.imageLabelRow}>
-              <Text style={styles.imageLabel}>📸 รูปภาพหน้าปกหลัก (Shop Cover - 16:9)</Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <TabIcon name="camera" color="#FFFFFF" size={14} />
+                <Text style={styles.imageLabel}>รูปภาพหน้าปกหลัก (Shop Cover - 16:9)</Text>
+              </View>
               <Text style={styles.instantTag}>มีผลทันที</Text>
             </View>
             <View style={styles.coverBox}>
@@ -431,7 +435,7 @@ export default function MerchantProfileScreen() {
                 <Image source={{ uri: coverUrl }} style={styles.coverImage} resizeMode="cover" />
               ) : (
                 <View style={styles.emptyImageBox}>
-                  <Text style={styles.emptyImageIcon}>🏪</Text>
+                  <TabIcon name="shop" color="#FFFFFF" size={32} style={{ marginBottom: 4 }} />
                   <Text style={styles.emptyImageText}>ยังไม่มีรูปภาพหน้าปก</Text>
                 </View>
               )}
@@ -441,7 +445,10 @@ export default function MerchantProfileScreen() {
                   onPress={handlePickCoverImage}
                   activeOpacity={0.8}
                 >
-                  <Text style={styles.imageActionText}>📷 เปลี่ยนรูปหน้าปก</Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    <TabIcon name="camera" color="#FFFFFF" size={14} />
+                    <Text style={styles.imageActionText}>เปลี่ยนรูปหน้าปก</Text>
+                  </View>
                 </TouchableOpacity>
                 {coverUrl && (
                   <TouchableOpacity
@@ -449,7 +456,7 @@ export default function MerchantProfileScreen() {
                     onPress={() => setCoverUrl(null)}
                     activeOpacity={0.8}
                   >
-                    <Text style={styles.deleteBtnText}>✕ ลบรูป</Text>
+                    <Text style={styles.deleteBtnText}>ลบรูป</Text>
                   </TouchableOpacity>
                 )}
               </View>
@@ -459,7 +466,10 @@ export default function MerchantProfileScreen() {
           {/* 1.2 Shop Banner Image */}
           <View style={styles.imageGroup}>
             <View style={styles.imageLabelRow}>
-              <Text style={styles.imageLabel}>🖼️ รูปภาพแบนเนอร์โปรโมท (Shop Banner - Wide)</Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <TabIcon name="camera" color="#FFFFFF" size={14} />
+                <Text style={styles.imageLabel}>รูปภาพแบนเนอร์โปรโมท (Shop Banner - Wide)</Text>
+              </View>
               <Text style={styles.instantTag}>มีผลทันที</Text>
             </View>
             <View style={styles.bannerBox}>
@@ -467,7 +477,7 @@ export default function MerchantProfileScreen() {
                 <Image source={{ uri: bannerUrl }} style={styles.bannerImage} resizeMode="cover" />
               ) : (
                 <View style={styles.emptyImageBox}>
-                  <Text style={styles.emptyImageIcon}>🎨</Text>
+                  <TabIcon name="shop" color="#FFFFFF" size={32} style={{ marginBottom: 4 }} />
                   <Text style={styles.emptyImageText}>ยังไม่มีรูปแบนเนอร์โปรโมท</Text>
                 </View>
               )}
@@ -477,7 +487,10 @@ export default function MerchantProfileScreen() {
                   onPress={handlePickBannerImage}
                   activeOpacity={0.8}
                 >
-                  <Text style={styles.imageActionText}>🖼️ เปลี่ยนรูปแบนเนอร์</Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    <TabIcon name="camera" color="#FFFFFF" size={14} />
+                    <Text style={styles.imageActionText}>เปลี่ยนรูปแบนเนอร์</Text>
+                  </View>
                 </TouchableOpacity>
                 {bannerUrl && (
                   <TouchableOpacity
@@ -485,7 +498,7 @@ export default function MerchantProfileScreen() {
                     onPress={() => setBannerUrl(null)}
                     activeOpacity={0.8}
                   >
-                    <Text style={styles.deleteBtnText}>✕ ลบรูป</Text>
+                    <Text style={styles.deleteBtnText}>ลบรูป</Text>
                   </TouchableOpacity>
                 )}
               </View>
@@ -499,7 +512,7 @@ export default function MerchantProfileScreen() {
                 <Image source={{ uri: avatarUrl }} style={styles.avatarImage} />
               ) : (
                 <View style={[styles.avatarImage, styles.emptyAvatar]}>
-                  <Text style={{ fontSize: 24 }}>🍽️</Text>
+                  <TabIcon name="shop" color="#FFFFFF" size={24} />
                 </View>
               )}
             </View>
@@ -511,7 +524,10 @@ export default function MerchantProfileScreen() {
                 onPress={handlePickAvatar}
                 activeOpacity={0.8}
               >
-                <Text style={styles.smallActionBtnText}>📸 เลือกรูปโลโก้ใหม่</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <TabIcon name="camera" color="#FFFFFF" size={14} />
+                  <Text style={styles.smallActionBtnText}>เลือกรูปโลโก้ใหม่</Text>
+                </View>
               </TouchableOpacity>
             </View>
           </View>
@@ -522,7 +538,7 @@ export default function MerchantProfileScreen() {
         {/* ========================================================================= */}
         <View style={styles.sectionCard}>
           <View style={styles.sectionHeader}>
-            <View style={styles.badgeOrange}>
+            <View style={styles.badgeNeutral}>
               <Text style={styles.badgeText}>2</Text>
             </View>
             <View style={{ flex: 1 }}>
@@ -620,7 +636,7 @@ export default function MerchantProfileScreen() {
           <View style={styles.pendingRequestCard}>
             <View style={styles.pendingHeaderRow}>
               <View style={styles.pendingBadge}>
-                <Text style={styles.pendingBadgeText}>⏳ อยู่ระหว่างรอแอดมินอนุมัติ</Text>
+                <Text style={styles.pendingBadgeText}>อยู่ระหว่างรอแอดมินอนุมัติ</Text>
               </View>
               <Text style={styles.pendingDate}>
                 ส่งคำขอเมื่อ: {new Date(activeRequest.created_at).toLocaleDateString('th-TH')}
@@ -637,7 +653,7 @@ export default function MerchantProfileScreen() {
             <View style={styles.diffTable}>
               {activeRequest.requested_data.owner_name !== activeRequest.current_data.owner_name && (
                 <View style={styles.diffRow}>
-                  <Text style={styles.diffLabel}>👤 เจ้าของร้าน:</Text>
+                  <Text style={styles.diffLabel}>เจ้าของร้าน:</Text>
                   <Text style={styles.diffCurrent}>{activeRequest.current_data.owner_name}</Text>
                   <Text style={styles.diffArrow}>➔</Text>
                   <Text style={styles.diffRequested}>{activeRequest.requested_data.owner_name}</Text>
@@ -646,7 +662,7 @@ export default function MerchantProfileScreen() {
 
               {activeRequest.requested_data.phone !== activeRequest.current_data.phone && (
                 <View style={styles.diffRow}>
-                  <Text style={styles.diffLabel}>📞 เบอร์โทร:</Text>
+                  <Text style={styles.diffLabel}>เบอร์โทร:</Text>
                   <Text style={styles.diffCurrent}>{activeRequest.current_data.phone}</Text>
                   <Text style={styles.diffArrow}>➔</Text>
                   <Text style={styles.diffRequested}>{activeRequest.requested_data.phone}</Text>
@@ -656,7 +672,7 @@ export default function MerchantProfileScreen() {
               {(activeRequest.requested_data.bank_name !== activeRequest.current_data.bank_name ||
                 activeRequest.requested_data.bank_account !== activeRequest.current_data.bank_account) && (
                 <View style={styles.diffRow}>
-                  <Text style={styles.diffLabel}>🏦 บัญชีธนาคาร:</Text>
+                  <Text style={styles.diffLabel}>บัญชีธนาคาร:</Text>
                   <Text style={styles.diffCurrent}>
                     {activeRequest.current_data.bank_name} {activeRequest.current_data.bank_account}
                   </Text>
@@ -673,7 +689,7 @@ export default function MerchantProfileScreen() {
         {/* Latest Rejection Notice */}
         {latestRequest && latestRequest.status === 'rejected' && !activeRequest && (
           <View style={styles.rejectedRequestCard}>
-            <Text style={styles.rejectedTitle}>❌ คำขอแก้ไขข้อมูลสำคัญล่าสุดไม่ผ่านการอนุมัติ</Text>
+            <Text style={styles.rejectedTitle}>คำขอแก้ไขข้อมูลสำคัญล่าสุดไม่ผ่านการอนุมัติ</Text>
             <Text style={styles.rejectedReason}>
               เหตุผล: {latestRequest.rejection_reason || 'ข้อมูลไม่ตรงกับหลักฐานที่แนบ'}
             </Text>
@@ -689,14 +705,15 @@ export default function MerchantProfileScreen() {
         {!isEditingSensitive ? (
           <View style={styles.sectionCard}>
             <View style={styles.sectionHeader}>
-              <View style={[styles.badgeOrange, { backgroundColor: '#F59E0B' }]}>
-                <Text style={[styles.badgeText, { color: '#000000' }]}>3</Text>
+              <View style={styles.badgeNeutral}>
+                <Text style={styles.badgeText}>3</Text>
               </View>
               <View style={{ flex: 1 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
                   <Text style={styles.sectionTitle}>ข้อมูลสำคัญประจำร้านค้า</Text>
                   <View style={styles.verifiedBadge}>
-                    <Text style={styles.verifiedBadgeText}>✓ อนุมัติแล้ว</Text>
+                    <TabIcon name="check" color="#FFFFFF" size={12} />
+                    <Text style={styles.verifiedBadgeText}>อนุมัติแล้ว</Text>
                   </View>
                 </View>
                 <Text style={styles.sectionSub}>เบอร์โทรศัพท์, ข้อมูลบัญชีรับเงินโอน และชื่อเจ้าของร้าน</Text>
@@ -708,7 +725,7 @@ export default function MerchantProfileScreen() {
               {/* 3.1 Owner Name */}
               <View style={styles.readOnlyRow}>
                 <View style={styles.readOnlyIconBox}>
-                  <Text style={{ fontSize: 16 }}>👤</Text>
+                  <TabIcon name="user" color="#FFFFFF" size={16} />
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.readOnlyLabel}>ชื่อ-นามสกุลจริงเจ้าของร้าน</Text>
@@ -721,7 +738,7 @@ export default function MerchantProfileScreen() {
               {/* 3.2 Phone */}
               <View style={styles.readOnlyRow}>
                 <View style={styles.readOnlyIconBox}>
-                  <Text style={{ fontSize: 16 }}>📞</Text>
+                  <TabIcon name="phone" color="#FFFFFF" size={16} />
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.readOnlyLabel}>เบอร์โทรศัพท์มือถือติดต่อร้านค้า</Text>
@@ -734,7 +751,7 @@ export default function MerchantProfileScreen() {
               {/* 3.3 Bank Name & Account */}
               <View style={styles.readOnlyRow}>
                 <View style={styles.readOnlyIconBox}>
-                  <Text style={{ fontSize: 16 }}>🏦</Text>
+                  <TabIcon name="bank" color="#FFFFFF" size={16} />
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.readOnlyLabel}>ธนาคารและเลขที่บัญชีรับเงินโอนค่าอาหาร</Text>
@@ -742,7 +759,7 @@ export default function MerchantProfileScreen() {
                     {originalProfile?.bank_name || 'ไทยพาณิชย์ (SCB)'}
                   </Text>
                   <Text style={styles.readOnlyAccountNo}>
-                    เลขที่บัญชี: <Text style={{ color: '#4ADE80', fontWeight: '800' }}>{originalProfile?.bank_account || '405-2-99881-4'}</Text>
+                    เลขที่บัญชี: <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>{originalProfile?.bank_account || '405-2-99881-4'}</Text>
                   </Text>
                   <Text style={styles.readOnlyAccountHolder}>
                     ชื่อบัญชี: {originalProfile?.bank_account_name || originalOwnerName || 'นายสมชาย ค้าขายดี'}
@@ -755,7 +772,7 @@ export default function MerchantProfileScreen() {
             {activeRequest && activeRequest.status === 'pending' ? (
               <View style={styles.pendingNoticeInline}>
                 <Text style={styles.pendingNoticeInlineTitle}>
-                  ⏳ มีคำขอแก้ไขข้อมูลสำคัญอยู่ระหว่างรอแอดมินอนุมัติ
+                  มีคำขอแก้ไขข้อมูลสำคัญอยู่ระหว่างรอแอดมินอนุมัติ
                 </Text>
                 <Text style={styles.pendingNoticeInlineSub}>
                   ยื่นคำขอเมื่อ {new Date(activeRequest.created_at).toLocaleDateString('th-TH')} ข้อมูลเดิมข้างต้นยังคงใช้งานตามปกติ จนกว่าแอดมินจะดำเนินการอนุมัติ
@@ -776,7 +793,10 @@ export default function MerchantProfileScreen() {
                 }}
                 activeOpacity={0.8}
               >
-                <Text style={styles.openEditBtnText}>✏️ ขอแก้ไขข้อมูลสำคัญ (เบอร์โทร / บัญชี / เจ้าของ)</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 2 }}>
+                  <TabIcon name="edit" color="#FFFFFF" size={16} />
+                  <Text style={styles.openEditBtnText}>ขอแก้ไขข้อมูลสำคัญ (เบอร์โทร / บัญชี / เจ้าของ)</Text>
+                </View>
                 <Text style={styles.openEditBtnSub}>
                   หากต้องการเปลี่ยนแปลง ระบบจะส่งเรื่องไปที่แอดมินเพื่อตรวจสอบและอนุมัติ
                 </Text>
@@ -787,10 +807,10 @@ export default function MerchantProfileScreen() {
           /* ========================================================================= */
           /* SECTION 3 (EDIT MODE): SENSITIVE INFO EDIT FORM (ฟอร์มขอแก้ไขข้อมูลสำคัญ)  */
           /* ========================================================================= */
-          <View style={[styles.sectionCard, { borderColor: '#F59E0B' }]}>
+          <View style={[styles.sectionCard, { borderColor: '#3F3F46' }]}>
             <View style={styles.sectionHeader}>
-              <View style={[styles.badgeOrange, { backgroundColor: '#F59E0B' }]}>
-                <Text style={[styles.badgeText, { color: '#000000' }]}>3</Text>
+              <View style={styles.badgeNeutral}>
+                <Text style={styles.badgeText}>3</Text>
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={styles.sectionTitle}>
@@ -802,10 +822,13 @@ export default function MerchantProfileScreen() {
 
             {/* Security Alert Banner */}
             <View style={styles.securityBanner}>
-              <Text style={styles.securityBannerText}>
-                🛡️ <Text style={{ color: '#FACC15', fontWeight: '800' }}>ข้อกำหนดความปลอดภัย:</Text>{' '}
-                เมื่อกดส่งคำขอ ระบบจะส่งการแจ้งเตือนไปยังหน้าแอดมินเพื่อตรวจสอบความถูกต้องทันที โดยข้อมูลเดิมจะยังคงถูกใช้งานต่อไปจนกว่าแอดมินจะอนุมัติ
-              </Text>
+              <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
+                <TabIcon name="shield" color="#FFFFFF" size={16} style={{ marginTop: 2 }} />
+                <Text style={[styles.securityBannerText, { flex: 1 }]}>
+                  <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>ข้อกำหนดความปลอดภัย:</Text>{' '}
+                  เมื่อกดส่งคำขอ ระบบจะส่งการแจ้งเตือนไปยังหน้าแอดมินเพื่อตรวจสอบความถูกต้องทันที โดยข้อมูลเดิมจะยังคงถูกใช้งานต่อไปจนกว่าแอดมินจะอนุมัติ
+                </Text>
+              </View>
             </View>
 
             {/* Owner Name */}
@@ -893,9 +916,12 @@ export default function MerchantProfileScreen() {
 
             {/* Supporting Photo */}
             <View style={styles.inputGroup}>
-              <Text style={styles.label}>
-                📸 รูปถ่ายหน้าสมุดบัญชีธนาคาร (Bookbank) <Text style={styles.hintTag}>(แนะนำแนบเพื่ออนุมัติไว)</Text>
-              </Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 6 }}>
+                <TabIcon name="camera" color="#FFFFFF" size={14} />
+                <Text style={styles.label}>
+                  รูปถ่ายหน้าสมุดบัญชีธนาคาร (Bookbank) <Text style={styles.hintTag}>(แนะนำแนบเพื่ออนุมัติไว)</Text>
+                </Text>
+              </View>
               {supportingPhoto ? (
                 <View style={styles.supportingPreviewBox}>
                   <Image source={{ uri: supportingPhoto }} style={styles.supportingImage} resizeMode="cover" />
@@ -905,14 +931,14 @@ export default function MerchantProfileScreen() {
                       onPress={handlePickSupportingPhoto}
                       activeOpacity={0.8}
                     >
-                      <Text style={styles.imageActionText}>🔄 เปลี่ยนรูปเอกสาร</Text>
+                      <Text style={styles.imageActionText}>เปลี่ยนรูปเอกสาร</Text>
                     </TouchableOpacity>
                     <TouchableOpacity
                       style={[styles.imageActionBtn, styles.deleteBtn]}
                       onPress={() => setSupportingPhoto(null)}
                       activeOpacity={0.8}
                     >
-                      <Text style={styles.deleteBtnText}>✕ ลบรูป</Text>
+                      <Text style={styles.deleteBtnText}>ลบรูป</Text>
                     </TouchableOpacity>
                   </View>
                 </View>
@@ -922,7 +948,7 @@ export default function MerchantProfileScreen() {
                   onPress={handlePickSupportingPhoto}
                   activeOpacity={0.8}
                 >
-                  <Text style={{ fontSize: 28, marginBottom: 4 }}>📖</Text>
+                  <TabIcon name="book" color="#FFFFFF" size={32} style={{ marginBottom: 6 }} />
                   <Text style={styles.uploadDocTitle}>แตะเพื่อเลือกรูปหน้าสมุดบัญชีธนาคาร</Text>
                   <Text style={styles.uploadDocSub}>
                     รองรับไฟล์ภาพ JPG, PNG (ถ่ายหน้าแรกของสมุดบัญชีให้เห็นชื่อ-เลขที่ชัดเจน)
@@ -951,7 +977,7 @@ export default function MerchantProfileScreen() {
                 disabled={submittingSensitive}
                 activeOpacity={0.8}
               >
-                <Text style={styles.cancelEditBtnText}>✕ ยกเลิก</Text>
+                <Text style={styles.cancelEditBtnText}>ยกเลิก</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
@@ -963,7 +989,7 @@ export default function MerchantProfileScreen() {
                 {submittingSensitive ? (
                   <ActivityIndicator color="#000000" />
                 ) : (
-                  <Text style={styles.submitSensitiveBtnText}>🚀 ส่งคำขอให้แอดมินอนุมัติ</Text>
+                  <Text style={styles.submitSensitiveBtnText}>ส่งคำขอให้แอดมินอนุมัติ</Text>
                 )}
               </TouchableOpacity>
             </View>
@@ -980,7 +1006,7 @@ export default function MerchantProfileScreen() {
           {saving ? (
             <ActivityIndicator color="#000000" />
           ) : (
-            <Text style={styles.saveBtnText}>บันทึกรูปภาพและข้อมูลร้านค้า (มีผลทันที) ✓</Text>
+            <Text style={styles.saveBtnText}>บันทึกรูปภาพและข้อมูลร้านค้า (มีผลทันที)</Text>
           )}
         </TouchableOpacity>
 
@@ -1072,16 +1098,18 @@ const styles = StyleSheet.create({
     marginBottom: 16,
     gap: 12,
   },
-  badgeOrange: {
+  badgeNeutral: {
     width: 28,
     height: 28,
     borderRadius: 14,
-    backgroundColor: '#FB923C',
+    backgroundColor: '#27272A',
+    borderWidth: 1,
+    borderColor: '#3F3F46',
     alignItems: 'center',
     justifyContent: 'center',
   },
   badgeText: {
-    color: '#000000',
+    color: '#FFFFFF',
     fontSize: 14,
     fontWeight: '800',
   },
@@ -1091,7 +1119,7 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   sectionSub: {
-    color: '#71717A',
+    color: '#E4E4E7',
     fontSize: 12,
     marginTop: 2,
   },
@@ -1199,8 +1227,8 @@ const styles = StyleSheet.create({
     width: 68,
     height: 68,
     borderRadius: 34,
-    borderWidth: 2,
-    borderColor: '#FACC15',
+    borderWidth: 1,
+    borderColor: '#3F3F46',
     overflow: 'hidden',
   },
   avatarImage: {
@@ -1228,7 +1256,7 @@ const styles = StyleSheet.create({
     borderRadius: 6,
   },
   smallActionBtnText: {
-    color: '#FB923C',
+    color: '#FFFFFF',
     fontSize: 12,
     fontWeight: '700',
   },
@@ -1275,8 +1303,8 @@ const styles = StyleSheet.create({
     marginRight: 8,
   },
   catChipActive: {
-    backgroundColor: '#FACC15',
-    borderColor: '#FACC15',
+    backgroundColor: '#27272A',
+    borderColor: '#FFFFFF',
   },
   catChipText: {
     color: '#FFFFFF',
@@ -1284,7 +1312,7 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   catChipTextActive: {
-    color: '#000000',
+    color: '#FFFFFF',
     fontWeight: '800',
   },
   prepTimeRow: {
@@ -1301,8 +1329,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   prepTimeBtnActive: {
-    backgroundColor: '#FACC15',
-    borderColor: '#FACC15',
+    backgroundColor: '#27272A',
+    borderColor: '#FFFFFF',
   },
   prepTimeBtnText: {
     color: '#FFFFFF',
@@ -1310,7 +1338,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   prepTimeBtnTextActive: {
-    color: '#000000',
+    color: '#FFFFFF',
     fontWeight: '800',
   },
   securityBanner: {
@@ -1340,8 +1368,8 @@ const styles = StyleSheet.create({
     paddingVertical: 7,
   },
   bankChipActive: {
-    backgroundColor: '#22C55E',
-    borderColor: '#22C55E',
+    backgroundColor: '#27272A',
+    borderColor: '#FFFFFF',
   },
   bankChipText: {
     color: '#FFFFFF',
@@ -1349,7 +1377,7 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   bankChipTextActive: {
-    color: '#000000',
+    color: '#FFFFFF',
     fontWeight: '800',
   },
   uploadDocBox: {
@@ -1363,7 +1391,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   uploadDocTitle: {
-    color: '#FB923C',
+    color: '#FFFFFF',
     fontSize: 13,
     fontWeight: '700',
     marginBottom: 4,
@@ -1392,9 +1420,9 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   pendingRequestCard: {
-    backgroundColor: '#1C1917',
+    backgroundColor: '#18181B',
     borderWidth: 1,
-    borderColor: '#F59E0B',
+    borderColor: '#3F3F46',
     borderRadius: 12,
     padding: 14,
     marginBottom: 16,
@@ -1406,15 +1434,15 @@ const styles = StyleSheet.create({
     marginBottom: 6,
   },
   pendingBadge: {
-    backgroundColor: 'rgba(245, 158, 11, 0.2)',
+    backgroundColor: '#27272A',
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 6,
     borderWidth: 1,
-    borderColor: 'rgba(245, 158, 11, 0.4)',
+    borderColor: '#3F3F46',
   },
   pendingBadgeText: {
-    color: '#FBBF24',
+    color: '#FFFFFF',
     fontSize: 12,
     fontWeight: '800',
   },
@@ -1435,11 +1463,11 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   diffTable: {
-    backgroundColor: '#0C0A09',
+    backgroundColor: '#09090B',
     borderRadius: 8,
     padding: 10,
     borderWidth: 1,
-    borderColor: '#292524',
+    borderColor: '#27272A',
     gap: 6,
   },
   diffRow: {
@@ -1460,14 +1488,14 @@ const styles = StyleSheet.create({
     textDecorationLine: 'line-through',
   },
   diffArrow: {
-    color: '#F59E0B',
+    color: '#FFFFFF',
     fontSize: 12,
     fontWeight: '800',
   },
   diffRequested: {
-    color: '#4ADE80',
+    color: '#FFFFFF',
     fontSize: 12,
-    fontWeight: '700',
+    fontWeight: '800',
   },
   rejectedRequestCard: {
     backgroundColor: '#1E1212',
@@ -1493,15 +1521,15 @@ const styles = StyleSheet.create({
     fontSize: 11,
   },
   sensitiveAlertBox: {
-    backgroundColor: '#1C1917',
+    backgroundColor: '#18181B',
     borderWidth: 1,
-    borderColor: '#F59E0B',
+    borderColor: '#3F3F46',
     borderRadius: 10,
     padding: 12,
     marginBottom: 14,
   },
   sensitiveAlertTitle: {
-    color: '#FBBF24',
+    color: '#FFFFFF',
     fontSize: 13,
     fontWeight: '800',
     marginBottom: 2,
@@ -1512,33 +1540,32 @@ const styles = StyleSheet.create({
     lineHeight: 17,
   },
   saveBtn: {
-    backgroundColor: '#FACC15',
+    backgroundColor: '#FFFFFF',
     borderRadius: 12,
     paddingVertical: 14,
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: '#FACC15',
-    shadowOpacity: 0.25,
-    shadowRadius: 8,
-    elevation: 4,
   },
   saveBtnText: {
     color: '#000000',
     fontSize: 15,
-    fontWeight: '900',
+    fontWeight: '800',
   },
 
   // Read-Only Display Styles
   verifiedBadge: {
-    backgroundColor: 'rgba(74, 222, 128, 0.15)',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
     borderWidth: 1,
-    borderColor: '#4ADE80',
+    borderColor: '#3F3F46',
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 6,
   },
   verifiedBadgeText: {
-    color: '#4ADE80',
+    color: '#FFFFFF',
     fontSize: 11,
     fontWeight: '800',
   },
@@ -1577,7 +1604,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   readOnlyBankValue: {
-    color: '#FACC15',
+    color: '#FFFFFF',
     fontSize: 14,
     fontWeight: '800',
   },
@@ -1598,15 +1625,15 @@ const styles = StyleSheet.create({
   },
   openEditBtn: {
     backgroundColor: '#18181B',
-    borderWidth: 1.5,
-    borderColor: '#FB923C',
+    borderWidth: 1,
+    borderColor: '#3F3F46',
     borderRadius: 10,
     paddingVertical: 13,
     paddingHorizontal: 16,
     alignItems: 'center',
   },
   openEditBtnText: {
-    color: '#FB923C',
+    color: '#FFFFFF',
     fontSize: 14,
     fontWeight: '800',
   },
@@ -1617,14 +1644,14 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   pendingNoticeInline: {
-    backgroundColor: '#1C1917',
+    backgroundColor: '#18181B',
     borderWidth: 1,
-    borderColor: '#F59E0B',
+    borderColor: '#3F3F46',
     borderRadius: 10,
     padding: 12,
   },
   pendingNoticeInlineTitle: {
-    color: '#FBBF24',
+    color: '#FFFFFF',
     fontSize: 13,
     fontWeight: '800',
     marginBottom: 4,
@@ -1650,7 +1677,7 @@ const styles = StyleSheet.create({
   },
   submitSensitiveBtn: {
     flex: 2,
-    backgroundColor: '#FACC15',
+    backgroundColor: '#FFFFFF',
     paddingVertical: 12,
     borderRadius: 10,
     alignItems: 'center',
@@ -1658,6 +1685,6 @@ const styles = StyleSheet.create({
   submitSensitiveBtnText: {
     color: '#000000',
     fontSize: 13,
-    fontWeight: '900',
+    fontWeight: '800',
   },
 });
