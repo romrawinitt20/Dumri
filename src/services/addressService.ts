@@ -84,6 +84,7 @@ export async function saveAddress(
     contact_phone: address.contact_phone || '080-000-0000',
     lat: address.lat,
     lng: address.lng,
+    is_default: address.is_default,
   });
 
   return {
@@ -97,4 +98,70 @@ export async function saveAddress(
     lng: saved.lng,
     is_default: saved.is_default,
   };
+}
+
+export async function updateUserAddress(
+  id: number,
+  patch: Partial<Omit<Address, 'id' | 'user_id'>>
+): Promise<Address | null> {
+  try {
+    const { error } = await supabase
+      .from('addresses')
+      .update(patch)
+      .eq('id', id);
+
+    if (!error) {
+      const addresses = await getUserAddresses();
+      const updated = addresses.find((a) => a.id === id);
+      if (updated) return updated;
+    }
+  } catch (err: any) {
+    console.warn('Supabase updateUserAddress fallback:', err.message);
+  }
+
+  const updated = await DemoStore.updateAddress(id, {
+    label: patch.label ?? undefined,
+    address_text: patch.address_text ?? undefined,
+    detail: patch.detail ?? undefined,
+    contact_name: patch.contact_name ?? undefined,
+    contact_phone: patch.contact_phone ?? undefined,
+    lat: patch.lat ?? undefined,
+    lng: patch.lng ?? undefined,
+    is_default: patch.is_default ?? undefined,
+  });
+
+  if (!updated) return null;
+  return {
+    id: updated.id,
+    label: updated.label,
+    address_text: updated.address_text,
+    detail: updated.detail,
+    contact_name: updated.contact_name,
+    contact_phone: updated.contact_phone,
+    lat: updated.lat,
+    lng: updated.lng,
+    is_default: updated.is_default,
+  };
+}
+
+export async function deleteUserAddress(id: number): Promise<void> {
+  try {
+    await supabase.from('addresses').delete().eq('id', id);
+  } catch (err: any) {
+    console.warn('Supabase deleteUserAddress fallback:', err.message);
+  }
+  await DemoStore.deleteAddress(id);
+}
+
+export async function setDefaultUserAddress(id: number): Promise<void> {
+  try {
+    const { data: userData } = await supabase.rpc('fn_my_user_id');
+    if (userData) {
+      await supabase.from('addresses').update({ is_default: false }).eq('user_id', userData);
+      await supabase.from('addresses').update({ is_default: true }).eq('id', id);
+    }
+  } catch (err: any) {
+    console.warn('Supabase setDefaultUserAddress fallback:', err.message);
+  }
+  await DemoStore.setDefaultAddress(id);
 }

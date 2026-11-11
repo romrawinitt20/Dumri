@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -9,16 +9,158 @@ import {
   ScrollView,
   Modal,
   Alert,
+  TextInput,
+  ActivityIndicator,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useAuth } from '../../src/context/AuthContext';
 import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
 import type { AppRole } from '../../src/types/database.types';
+import {
+  getUserAddresses,
+  saveAddress,
+  updateUserAddress,
+  deleteUserAddress,
+  setDefaultUserAddress,
+  type Address,
+} from '../../src/services/addressService';
 
 export default function CustomerProfileScreen() {
   const router = useRouter();
   const { profile, signOut } = useAuth();
   const [activeModal, setActiveModal] = useState<string | null>(null);
+
+  // Address Management States
+  const [addresses, setAddresses] = useState<Address[]>([]);
+  const [loadingAddresses, setLoadingAddresses] = useState(false);
+
+  // Form Modal States (Add / Edit)
+  const [formModalVisible, setFormModalVisible] = useState(false);
+  const [editingAddr, setEditingAddr] = useState<Address | null>(null);
+  const [formLabel, setFormLabel] = useState('บ้าน');
+  const [formAddressText, setFormAddressText] = useState('');
+  const [formDetail, setFormDetail] = useState('');
+  const [formContactName, setFormContactName] = useState('');
+  const [formContactPhone, setFormContactPhone] = useState('');
+  const [formIsDefault, setFormIsDefault] = useState(false);
+  const [savingAddress, setSavingAddress] = useState(false);
+
+  useEffect(() => {
+    loadAddresses();
+  }, []);
+
+  const loadAddresses = async () => {
+    try {
+      setLoadingAddresses(true);
+      const list = await getUserAddresses();
+      setAddresses(list);
+    } catch (err: any) {
+      console.warn('Error loading addresses:', err?.message);
+    } finally {
+      setLoadingAddresses(false);
+    }
+  };
+
+  const handleOpenAdd = () => {
+    setEditingAddr(null);
+    setFormLabel('บ้าน');
+    setFormAddressText('');
+    setFormDetail('');
+    setFormContactName(profile?.full_name || 'สมชาย รักดี');
+    setFormContactPhone(profile?.phone || '081-234-5678');
+    setFormIsDefault(addresses.length === 0);
+    setFormModalVisible(true);
+  };
+
+  const handleOpenEdit = (addr: Address) => {
+    setEditingAddr(addr);
+    setFormLabel(addr.label || 'บ้าน');
+    setFormAddressText(addr.address_text || '');
+    setFormDetail(addr.detail || '');
+    setFormContactName(addr.contact_name || profile?.full_name || '');
+    setFormContactPhone(addr.contact_phone || profile?.phone || '');
+    setFormIsDefault(addr.is_default);
+    setFormModalVisible(true);
+  };
+
+  const handleSaveForm = async () => {
+    if (!formAddressText.trim()) {
+      Alert.alert('ข้อมูลไม่ครบถ้วน', 'กรุณาระบุที่อยู่จัดส่ง');
+      return;
+    }
+
+    try {
+      setSavingAddress(true);
+      if (editingAddr) {
+        await updateUserAddress(editingAddr.id, {
+          label: formLabel.trim() || 'ที่อยู่จัดส่ง',
+          address_text: formAddressText.trim(),
+          detail: formDetail.trim() || null,
+          contact_name: formContactName.trim() || null,
+          contact_phone: formContactPhone.trim() || null,
+          is_default: formIsDefault,
+        });
+      } else {
+        await saveAddress({
+          label: formLabel.trim() || 'ที่อยู่จัดส่ง',
+          address_text: formAddressText.trim(),
+          detail: formDetail.trim() || null,
+          contact_name: formContactName.trim() || null,
+          contact_phone: formContactPhone.trim() || null,
+          lat: 13.7801,
+          lng: 100.5451,
+          is_default: formIsDefault,
+        });
+      }
+
+      setFormModalVisible(false);
+      await loadAddresses();
+      Alert.alert(
+        'สำเร็จ',
+        editingAddr ? 'แก้ไขที่อยู่จัดส่งเรียบร้อยแล้ว' : 'เพิ่มที่อยู่จัดส่งใหม่เรียบร้อยแล้ว'
+      );
+    } catch (err: any) {
+      Alert.alert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถบันทึกที่อยู่ได้');
+    } finally {
+      setSavingAddress(false);
+    }
+  };
+
+  const handleDelete = (addr: Address) => {
+    const doDelete = async () => {
+      try {
+        await deleteUserAddress(addr.id);
+        await loadAddresses();
+        Alert.alert('สำเร็จ', 'ลบที่อยู่จัดส่งเรียบร้อยแล้ว');
+      } catch (err: any) {
+        Alert.alert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถลบที่อยู่ได้');
+      }
+    };
+
+    if (Platform.OS === 'web') {
+      if (typeof window !== 'undefined' && window.confirm(`ยืนยันการลบที่อยู่ "${addr.label || addr.address_text}" หรือไม่?`)) {
+        doDelete();
+      }
+    } else {
+      Alert.alert(
+        'ยืนยันการลบที่อยู่',
+        `คุณต้องการลบที่อยู่ "${addr.label || addr.address_text}" หรือไม่?`,
+        [
+          { text: 'ยกเลิก', style: 'cancel' },
+          { text: 'ลบที่อยู่', style: 'destructive', onPress: doDelete },
+        ]
+      );
+    }
+  };
+
+  const handleSetDefault = async (addr: Address) => {
+    try {
+      await setDefaultUserAddress(addr.id);
+      await loadAddresses();
+    } catch (err: any) {
+      Alert.alert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถตั้งเป็นค่าเริ่มต้นได้');
+    }
+  };
 
   return (
     <SafeAreaView style={styles.safeContainer}>
@@ -67,7 +209,7 @@ export default function CustomerProfileScreen() {
             style={styles.menuRow}
             onPress={() => setActiveModal('address')}
           >
-            <Text style={styles.menuText}>📍 ที่อยู่จัดส่งของฉัน (2 แห่ง)</Text>
+            <Text style={styles.menuText}>📍 ที่อยู่จัดส่งของฉัน ({addresses.length} แห่ง)</Text>
             <Text style={styles.chevron}>›</Text>
           </TouchableOpacity>
 
@@ -111,25 +253,227 @@ export default function CustomerProfileScreen() {
       <Modal visible={activeModal === 'address'} transparent animationType="slide">
         <View style={styles.modalOverlay}>
           <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>📍 ที่อยู่จัดส่งของฉัน</Text>
-            <View style={styles.addrItem}>
-              <Text style={styles.addrLabel}>🏠 คอนโด (ค่าเริ่มต้น)</Text>
-              <Text style={styles.addrText}>
-                คอนโด ลิฟวิง อารีย์ ซอย 1, แขวงสามเสนใน, เขตพญาไท, กทม. (ห้อง 804)
-              </Text>
+            <View style={styles.modalHeaderRow}>
+              <View>
+                <Text style={styles.modalTitle}>📍 ที่อยู่จัดส่งของฉัน</Text>
+                <Text style={styles.modalSubTitle}>
+                  {addresses.length > 0 ? `บันทึกไว้ทั้งหมด ${addresses.length} แห่ง` : 'ยังไม่มีที่อยู่'}
+                </Text>
+              </View>
+              <TouchableOpacity
+                style={styles.addAddrTopBtn}
+                onPress={handleOpenAdd}
+              >
+                <Text style={styles.addAddrTopBtnText}>+ เพิ่มที่อยู่ใหม่</Text>
+              </TouchableOpacity>
             </View>
-            <View style={styles.addrItem}>
-              <Text style={styles.addrLabel}>🏢 ที่ทำงาน (ออฟฟิศ)</Text>
-              <Text style={styles.addrText}>
-                อาคารเอสพี ทาวเวอร์ ถ.พหลโยธิน สามเสนใน พญาไท กทม. (ชั้น 12)
-              </Text>
-            </View>
+
+            <ScrollView style={styles.addrListScroll} showsVerticalScrollIndicator={false}>
+              {loadingAddresses ? (
+                <View style={styles.emptyAddrBox}>
+                  <ActivityIndicator color="#FACC15" size="large" />
+                  <Text style={[styles.emptyAddrText, { marginTop: 8 }]}>กำลังโหลดที่อยู่...</Text>
+                </View>
+              ) : addresses.length === 0 ? (
+                <View style={styles.emptyAddrBox}>
+                  <Text style={styles.emptyAddrText}>ยังไม่มีที่อยู่จัดส่งที่บันทึกไว้</Text>
+                  <TouchableOpacity style={styles.emptyAddBtn} onPress={handleOpenAdd}>
+                    <Text style={styles.emptyAddBtnText}>+ เพิ่มที่อยู่แรกของคุณ</Text>
+                  </TouchableOpacity>
+                </View>
+              ) : (
+                addresses.map((item) => (
+                  <View key={item.id} style={styles.addrCard}>
+                    <View style={styles.addrCardHeader}>
+                      <View style={styles.addrLabelBadge}>
+                        <Text style={styles.addrLabelText}>
+                          {item.label?.includes('คอนโด')
+                            ? '🏬 '
+                            : item.label?.includes('งาน') || item.label?.includes('ออฟฟิศ')
+                            ? '🏢 '
+                            : item.label?.includes('บ้าน')
+                            ? '🏠 '
+                            : '📍 '}
+                          {item.label || 'ที่อยู่จัดส่ง'}
+                        </Text>
+                      </View>
+                      {item.is_default ? (
+                        <View style={styles.defaultBadge}>
+                          <Text style={styles.defaultBadgeText}>⭐ ค่าเริ่มต้น</Text>
+                        </View>
+                      ) : null}
+                    </View>
+
+                    <Text style={styles.addrCardText}>{item.address_text}</Text>
+                    {item.detail ? (
+                      <Text style={styles.addrCardDetail}>📝 {item.detail}</Text>
+                    ) : null}
+
+                    <View style={styles.addrContactRow}>
+                      <Text style={styles.addrContactText}>
+                        👤 {item.contact_name || profile?.full_name || 'ลูกค้า'} | 📞 {item.contact_phone || profile?.phone || '-'}
+                      </Text>
+                    </View>
+
+                    {/* Action buttons: Set Default, Edit, Delete */}
+                    <View style={styles.addrActionRow}>
+                      {!item.is_default && (
+                        <TouchableOpacity
+                          style={styles.actionBtnOutline}
+                          onPress={() => handleSetDefault(item)}
+                        >
+                          <Text style={styles.actionBtnOutlineText}>⭐ ตั้งเป็นค่าเริ่มต้น</Text>
+                        </TouchableOpacity>
+                      )}
+                      <TouchableOpacity
+                        style={styles.actionBtnEdit}
+                        onPress={() => handleOpenEdit(item)}
+                      >
+                        <Text style={styles.actionBtnEditText}>✏️ แก้ไข</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={styles.actionBtnDelete}
+                        onPress={() => handleDelete(item)}
+                      >
+                        <Text style={styles.actionBtnDeleteText}>🗑️ ลบ</Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                ))
+              )}
+            </ScrollView>
+
             <TouchableOpacity
               style={styles.modalCloseBtn}
               onPress={() => setActiveModal(null)}
             >
               <Text style={styles.modalCloseText}>ปิดหน้าต่าง</Text>
             </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Add / Edit Address Form Modal */}
+      <Modal visible={formModalVisible} transparent animationType="slide">
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalCard, { maxHeight: '90%' }]}>
+            <View style={styles.modalHeaderRow}>
+              <Text style={styles.modalTitle}>
+                {editingAddr ? '✏️ แก้ไขที่อยู่จัดส่ง' : '➕ เพิ่มที่อยู่จัดส่งใหม่'}
+              </Text>
+              <TouchableOpacity
+                onPress={() => setFormModalVisible(false)}
+                style={styles.formCloseBtn}
+              >
+                <Text style={styles.formCloseX}>✕</Text>
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: 420 }}>
+              {/* Preset Labels */}
+              <Text style={styles.formLabel}>ประเภทที่อยู่</Text>
+              <View style={styles.chipRow}>
+                {['บ้าน', 'ที่ทำงาน', 'คอนโด', 'อื่นๆ'].map((preset) => {
+                  const isSelected = formLabel === preset;
+                  return (
+                    <TouchableOpacity
+                      key={preset}
+                      style={[styles.chipBtn, isSelected && styles.chipBtnActive]}
+                      onPress={() => setFormLabel(preset)}
+                    >
+                      <Text style={[styles.chipBtnText, isSelected && styles.chipBtnTextActive]}>
+                        {preset === 'บ้าน' ? '🏠 ' : preset === 'ที่ทำงาน' ? '🏢 ' : preset === 'คอนโด' ? '🏬 ' : '📍 '}
+                        {preset}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
+              <Text style={styles.formLabel}>ชื่อเรียกที่อยู่</Text>
+              <TextInput
+                style={styles.formInput}
+                placeholder="เช่น บ้าน, คอนโด, ออฟฟิศ"
+                placeholderTextColor="#71717A"
+                value={formLabel}
+                onChangeText={setFormLabel}
+              />
+
+              <Text style={styles.formLabel}>ที่อยู่จัดส่ง (บ้านเลขที่, ถนน, แขวง/ตำบล, เขต/อำเภอ, จังหวัด) *</Text>
+              <TextInput
+                style={[styles.formInput, { minHeight: 64, textAlignVertical: 'top' }]}
+                multiline
+                numberOfLines={3}
+                placeholder="เช่น 123/45 ถนนพหลโยธิน แขวงสามเสนใน เขตพญาไท กทม."
+                placeholderTextColor="#71717A"
+                value={formAddressText}
+                onChangeText={setFormAddressText}
+              />
+
+              <Text style={styles.formLabel}>รายละเอียดเพิ่มเติม (ห้อง/ชั้น/จุดสังเกต)</Text>
+              <TextInput
+                style={styles.formInput}
+                placeholder="เช่น ห้อง 804 ชั้น 8 ตึก A หรือ ป้อมยามหน้าหมู่บ้าน"
+                placeholderTextColor="#71717A"
+                value={formDetail}
+                onChangeText={setFormDetail}
+              />
+
+              <Text style={styles.formLabel}>ชื่อผู้รับอาหาร</Text>
+              <TextInput
+                style={styles.formInput}
+                placeholder="ชื่อ-นามสกุล ผู้รับ"
+                placeholderTextColor="#71717A"
+                value={formContactName}
+                onChangeText={setFormContactName}
+              />
+
+              <Text style={styles.formLabel}>เบอร์โทรศัพท์ติดต่อ</Text>
+              <TextInput
+                style={styles.formInput}
+                placeholder="08X-XXX-XXXX"
+                placeholderTextColor="#71717A"
+                keyboardType="phone-pad"
+                value={formContactPhone}
+                onChangeText={setFormContactPhone}
+              />
+
+              {/* Default checkbox */}
+              <TouchableOpacity
+                style={styles.checkboxRow}
+                onPress={() => setFormIsDefault(!formIsDefault)}
+              >
+                <View style={[styles.checkboxBox, formIsDefault && styles.checkboxBoxChecked]}>
+                  {formIsDefault && <Text style={styles.checkboxCheckText}>✓</Text>}
+                </View>
+                <Text style={styles.checkboxLabel}>ตั้งเป็นที่อยู่จัดส่งค่าเริ่มต้น (Default)</Text>
+              </TouchableOpacity>
+
+              {/* Form Buttons */}
+              <View style={styles.formBtnRow}>
+                <TouchableOpacity
+                  style={styles.formCancelBtn}
+                  onPress={() => setFormModalVisible(false)}
+                  disabled={savingAddress}
+                >
+                  <Text style={styles.formCancelText}>ยกเลิก</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={styles.formSaveBtn}
+                  onPress={handleSaveForm}
+                  disabled={savingAddress}
+                >
+                  {savingAddress ? (
+                    <ActivityIndicator color="#000000" size="small" />
+                  ) : (
+                    <Text style={styles.formSaveText}>
+                      {editingAddr ? '💾 บันทึกการแก้ไข' : '💾 บันทึกที่อยู่ใหม่'}
+                    </Text>
+                  )}
+                </TouchableOpacity>
+              </View>
+            </ScrollView>
           </View>
         </View>
       </Modal>
@@ -397,7 +741,268 @@ const styles = StyleSheet.create({
     fontSize: 17,
     fontWeight: '800',
     color: '#FACC15',
+  },
+  modalSubTitle: {
+    fontSize: 12,
+    color: '#A1A1AA',
+    marginTop: 2,
+  },
+  modalHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 14,
+  },
+  addAddrTopBtn: {
+    backgroundColor: '#FACC15',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 8,
+  },
+  addAddrTopBtnText: {
+    color: '#000000',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  addrListScroll: {
+    maxHeight: 380,
+    marginBottom: 12,
+  },
+  addrCard: {
+    backgroundColor: '#18181B',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#27272A',
+    padding: 14,
+    marginBottom: 10,
+  },
+  addrCardHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     marginBottom: 8,
+  },
+  addrLabelBadge: {
+    backgroundColor: '#27272A',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 6,
+  },
+  addrLabelText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  defaultBadge: {
+    backgroundColor: '#FACC15',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  defaultBadgeText: {
+    color: '#000000',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  addrCardText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '600',
+    lineHeight: 19,
+    marginBottom: 4,
+  },
+  addrCardDetail: {
+    color: '#A1A1AA',
+    fontSize: 12,
+    marginBottom: 6,
+  },
+  addrContactRow: {
+    borderTopWidth: 1,
+    borderTopColor: '#27272A',
+    paddingTop: 8,
+    marginBottom: 10,
+  },
+  addrContactText: {
+    color: '#9CA3AF',
+    fontSize: 11,
+  },
+  addrActionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 8,
+    flexWrap: 'wrap',
+  },
+  actionBtnOutline: {
+    borderWidth: 1,
+    borderColor: '#FACC15',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 6,
+  },
+  actionBtnOutlineText: {
+    color: '#FACC15',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  actionBtnEdit: {
+    backgroundColor: '#27272A',
+    borderWidth: 1,
+    borderColor: '#3F3F46',
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 6,
+  },
+  actionBtnEditText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  actionBtnDelete: {
+    backgroundColor: '#2D1515',
+    borderWidth: 1,
+    borderColor: '#7F1D1D',
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 6,
+  },
+  actionBtnDeleteText: {
+    color: '#EF4444',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  emptyAddrBox: {
+    padding: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  emptyAddrText: {
+    color: '#71717A',
+    fontSize: 13,
+    marginBottom: 12,
+  },
+  emptyAddBtn: {
+    backgroundColor: '#FACC15',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 10,
+  },
+  emptyAddBtnText: {
+    color: '#000000',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  formCloseBtn: {
+    padding: 4,
+  },
+  formCloseX: {
+    color: '#A1A1AA',
+    fontSize: 18,
+    fontWeight: '700',
+  },
+  formLabel: {
+    color: '#D4D4D8',
+    fontSize: 12,
+    fontWeight: '700',
+    marginTop: 10,
+    marginBottom: 6,
+  },
+  chipRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 8,
+    flexWrap: 'wrap',
+  },
+  chipBtn: {
+    backgroundColor: '#1E1E22',
+    borderWidth: 1,
+    borderColor: '#333338',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+  chipBtnActive: {
+    backgroundColor: '#FACC15',
+    borderColor: '#FACC15',
+  },
+  chipBtnText: {
+    color: '#D4D4D8',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  chipBtnTextActive: {
+    color: '#000000',
+    fontWeight: '800',
+  },
+  formInput: {
+    backgroundColor: '#18181B',
+    borderWidth: 1,
+    borderColor: '#2E2E34',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    color: '#FFFFFF',
+    fontSize: 13,
+  },
+  checkboxRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 14,
+    marginBottom: 14,
+    gap: 10,
+  },
+  checkboxBox: {
+    width: 22,
+    height: 22,
+    borderRadius: 6,
+    borderWidth: 2,
+    borderColor: '#71717A',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  checkboxBoxChecked: {
+    borderColor: '#FACC15',
+    backgroundColor: '#FACC15',
+  },
+  checkboxCheckText: {
+    color: '#000000',
+    fontSize: 13,
+    fontWeight: '900',
+  },
+  checkboxLabel: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  formBtnRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 8,
+    marginBottom: 10,
+  },
+  formCancelBtn: {
+    flex: 1,
+    backgroundColor: '#27272A',
+    paddingVertical: 12,
+    borderRadius: 10,
+    alignItems: 'center',
+  },
+  formCancelText: {
+    color: '#D4D4D8',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  formSaveBtn: {
+    flex: 1,
+    backgroundColor: '#FACC15',
+    paddingVertical: 12,
+    borderRadius: 10,
+    alignItems: 'center',
+  },
+  formSaveText: {
+    color: '#000000',
+    fontSize: 13,
+    fontWeight: '900',
   },
   modalDesc: {
     fontSize: 12,

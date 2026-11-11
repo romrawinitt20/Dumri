@@ -500,18 +500,61 @@ export class DemoStore {
   }
 
   static async addAddress(
-    addr: Omit<DemoAddress, 'id' | 'is_default'>
+    addr: Omit<DemoAddress, 'id' | 'is_default'> & { is_default?: boolean }
   ): Promise<DemoAddress> {
     const list = await this.getAddresses();
     const id = Date.now() % 10000;
+    const shouldBeDefault = addr.is_default !== undefined ? addr.is_default : (list.length === 0);
+    if (shouldBeDefault) {
+      list.forEach((a) => {
+        a.is_default = false;
+      });
+    }
     const newAddress: DemoAddress = {
       ...addr,
       id,
-      is_default: list.length === 0,
+      is_default: shouldBeDefault,
     };
     const updated = [newAddress, ...list];
     await AsyncStorage.setItem(STORAGE_KEY_ADDRESSES, JSON.stringify(updated));
     return newAddress;
+  }
+
+  static async updateAddress(
+    id: number,
+    patch: Partial<Omit<DemoAddress, 'id'>>
+  ): Promise<DemoAddress | null> {
+    const list = await this.getAddresses();
+    const idx = list.findIndex((a) => a.id === id);
+    if (idx === -1) return null;
+
+    if (patch.is_default) {
+      list.forEach((a) => {
+        a.is_default = a.id === id;
+      });
+    }
+
+    list[idx] = { ...list[idx], ...patch };
+    await AsyncStorage.setItem(STORAGE_KEY_ADDRESSES, JSON.stringify(list));
+    return list[idx];
+  }
+
+  static async deleteAddress(id: number): Promise<void> {
+    const list = await this.getAddresses();
+    const updated = list.filter((a) => a.id !== id);
+    if (updated.length > 0 && !updated.some((a) => a.is_default)) {
+      updated[0].is_default = true;
+    }
+    await AsyncStorage.setItem(STORAGE_KEY_ADDRESSES, JSON.stringify(updated));
+  }
+
+  static async setDefaultAddress(id: number): Promise<void> {
+    const list = await this.getAddresses();
+    const updated = list.map((a) => ({
+      ...a,
+      is_default: a.id === id,
+    }));
+    await AsyncStorage.setItem(STORAGE_KEY_ADDRESSES, JSON.stringify(updated));
   }
 
   static async getRiderWalletBalance(riderId?: number): Promise<number> {
