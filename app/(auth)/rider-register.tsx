@@ -16,6 +16,7 @@ import { useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { useAuth } from '../../src/context/AuthContext';
 import { TabIcon } from '../../src/components/TabIcon';
+import { BankLogo } from '../../src/components/BankLogo';
 import { detectCurrentLocation } from '../../src/utils/userLocation';
 import { RiderRegistrationService } from '../../src/services/riderRegistrationService';
 
@@ -933,6 +934,7 @@ export default function RiderRegisterScreen() {
                     onPress={() => setSelectedBank(b.name)}
                     activeOpacity={0.8}
                   >
+                    <BankLogo bankId={b.id} size={18} />
                     <Text style={[styles.bankChipText, active && styles.bankChipTextActive]}>
                       {b.name}
                     </Text>
@@ -1580,11 +1582,14 @@ const styles = StyleSheet.create({
     marginBottom: 6,
   },
   bankChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
     backgroundColor: '#09090B',
     borderWidth: 1,
     borderColor: '#27272A',
-    paddingVertical: 8,
-    paddingHorizontal: 12,
+    paddingVertical: 7,
+    paddingHorizontal: 11,
     borderRadius: 8,
   },
   bankChipActive: {

@@ -18,6 +18,7 @@ import { useAuth } from '../../src/context/AuthContext';
 import { useUserLocation } from '../../src/utils/userLocation';
 import { showAlert } from '../../src/utils/alert';
 import { TabIcon } from '../../src/components/TabIcon';
+import { BankLogo } from '../../src/components/BankLogo';
 import { MerchantRegistrationService } from '../../src/services/merchantRegistrationService';
 
 const FOOD_CATEGORIES = [
@@ -674,6 +675,7 @@ export default function MerchantRegisterScreen() {
                       onPress={() => setSelectedBank(b.name)}
                       activeOpacity={0.8}
                     >
+                      <BankLogo bankId={b.id} size={18} />
                       <Text style={[styles.bankChipText, active && styles.bankChipTextActive]}>
                         {b.name}
                       </Text>
@@ -1202,6 +1204,9 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   bankChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
     backgroundColor: '#18181B',
     borderWidth: 1,
     borderColor: '#2E2E33',

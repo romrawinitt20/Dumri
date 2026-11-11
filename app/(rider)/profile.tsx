@@ -19,6 +19,7 @@ import { useAuth } from '../../src/context/AuthContext';
 import { DumriSwitch } from '../../src/components/DumriSwitch';
 import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
 import { TabIcon } from '../../src/components/TabIcon';
+import { BankLogo } from '../../src/components/BankLogo';
 import {
   RiderProfileService,
   DirectRiderUpdateInput,
@@ -776,9 +777,12 @@ export default function RiderProfileScreen() {
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.readOnlyLabel}>ธนาคารและเลขบัญชีรับเงินโอนค่ารอบและโบนัส</Text>
-                  <Text style={styles.readOnlyBankValue}>
-                    {originalProfile?.bank_name || 'ไทยพาณิชย์ (SCB)'}
-                  </Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginVertical: 2 }}>
+                    <BankLogo bankName={originalProfile?.bank_name} size={16} />
+                    <Text style={styles.readOnlyBankValue}>
+                      {originalProfile?.bank_name || 'ไทยพาณิชย์ (SCB)'}
+                    </Text>
+                  </View>
                   <Text style={styles.readOnlyAccountNo}>
                     เลขที่บัญชี: <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>{originalProfile?.bank_account || '405-2-99881-4'}</Text>
                   </Text>
@@ -1018,6 +1022,7 @@ export default function RiderProfileScreen() {
                       onPress={() => setBankName(b.name)}
                       activeOpacity={0.8}
                     >
+                      <BankLogo bankId={b.id} size={18} />
                       <Text style={[styles.bankChipText, isSelected && styles.bankChipTextActive]}>
                         {b.name}
                       </Text>
@@ -1907,6 +1912,9 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   bankChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
     backgroundColor: '#18181B',
     borderWidth: 1,
     borderColor: '#27272A',
