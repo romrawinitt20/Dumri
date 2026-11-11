@@ -1,16 +1,32 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, SafeAreaView, Platform } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useRouter } from 'expo-router';
 import { useAuth } from '../src/context/AuthContext';
+import { getUserNotifications, UserNotificationItem } from '../src/services/notificationService';
 
 export default function PendingApprovalScreen() {
   const { profile, refreshProfile, signOut } = useAuth();
   const [refreshing, setRefreshing] = useState(false);
+  const [notifications, setNotifications] = useState<UserNotificationItem[]>([]);
   const router = useRouter();
+
+  const isRejected = profile?.status === 'rejected' || profile?.status === 'needs_revision';
+  const roleText = profile?.role === 'merchant' ? 'ร้านอาหาร' : 'ไรเดอร์ส่งอาหาร';
+
+  useEffect(() => {
+    if (profile?.id) {
+      getUserNotifications(profile.id).then(setNotifications);
+    }
+  }, [profile?.id]);
 
   const handleCheckStatus = async () => {
     setRefreshing(true);
     await refreshProfile();
+    if (profile?.id) {
+      const notifs = await getUserNotifications(profile.id);
+      setNotifications(notifs);
+    }
     setRefreshing(false);
 
     if (profile?.status === 'active') {
@@ -18,9 +34,6 @@ export default function PendingApprovalScreen() {
       else if (profile.role === 'rider') router.replace('/(rider)');
     }
   };
-
-  const isRejected = profile?.status === 'rejected';
-  const roleText = profile?.role === 'merchant' ? 'ร้านอาหาร' : 'ไรเดอร์ส่งอาหาร';
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -31,13 +44,21 @@ export default function PendingApprovalScreen() {
           </View>
 
           <Text style={[styles.title, isRejected && styles.titleRejected]}>
-            {isRejected ? 'เอกสารไม่ผ่านการอนุมัติ' : 'อยู่ระหว่างการตรวจสอบ'}
+            {isRejected ? 'เอกสารไม่ผ่านการอนุมัติ (รอแก้ไข)' : 'อยู่ระหว่างการตรวจสอบ (รอตรวจสอบ)'}
           </Text>
           <View style={[styles.roleBadge, isRejected && styles.roleBadgeRejected]}>
             <Text style={[styles.roleBadgeText, isRejected && styles.roleBadgeTextRejected]}>
-              บทบาท: {roleText} {isRejected ? '(ขอให้แก้ไขเอกสาร)' : ''}
+              บทบาท: {roleText} • สถานะ: {isRejected ? 'รอแก้ไข' : 'รอตรวจสอบ'}
             </Text>
           </View>
+
+          {/* In-App Notification Alert Banner */}
+          {notifications.length > 0 && notifications[0].type === 'rejection' && (
+            <View style={styles.notifBanner}>
+              <Text style={styles.notifBannerTitle}>🔔 การแจ้งเตือนล่าสุดจากระบบ:</Text>
+              <Text style={styles.notifBannerText}>{notifications[0].body}</Text>
+            </View>
+          )}
 
           <Text style={styles.description}>
             {isRejected
@@ -174,6 +195,26 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     lineHeight: 20,
     marginBottom: 16,
+  },
+  notifBanner: {
+    backgroundColor: '#271710',
+    borderWidth: 1,
+    borderColor: '#F97316',
+    borderRadius: 12,
+    padding: 12,
+    width: '100%',
+    marginBottom: 14,
+  },
+  notifBannerTitle: {
+    color: '#FB923C',
+    fontSize: 12,
+    fontWeight: '800',
+    marginBottom: 4,
+  },
+  notifBannerText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    lineHeight: 18,
   },
   rejectionBox: {
     backgroundColor: '#1E1214',

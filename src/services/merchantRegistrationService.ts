@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../lib/supabase';
 import type { UserProfile, MerchantProfile } from '../types/database.types';
 import { AdminNotificationService } from './adminNotificationService';
+import { sendUserNotification } from './notificationService';
 
 export interface MerchantRegisterInput {
   fullName: string;
@@ -164,8 +165,27 @@ export class MerchantRegistrationService {
     try {
       const rawPending = await AsyncStorage.getItem(STORAGE_KEY_PENDING_MERCHANTS);
       const list = rawPending ? JSON.parse(rawPending) : [];
-      list.push(pendingItem);
+      const idx = list.findIndex((m: any) => m.user_id === userId);
+      const pendingData = {
+        ...pendingItem,
+        status: 'pending',
+        rejection_reason: undefined,
+        rejected_at: undefined,
+      };
+      if (idx !== -1) {
+        list[idx] = pendingData;
+      } else {
+        list.push(pendingData);
+      }
       await AsyncStorage.setItem(STORAGE_KEY_PENDING_MERCHANTS, JSON.stringify(list));
+
+      // Remove from rejected applications list if previously rejected (resubmitted)
+      const rawRejected = await AsyncStorage.getItem('dumri_rejected_applications');
+      if (rawRejected) {
+        const rejList = JSON.parse(rawRejected);
+        const filtered = rejList.filter((item: any) => item.user_id !== userId);
+        await AsyncStorage.setItem('dumri_rejected_applications', JSON.stringify(filtered));
+      }
 
       // Also set as active pending profile for AuthContext
       await AsyncStorage.setItem('dumri_active_profile', JSON.stringify(userProfile));
@@ -217,6 +237,14 @@ export class MerchantRegistrationService {
         await AsyncStorage.setItem(STORAGE_KEY_PENDING_MERCHANTS, JSON.stringify(filtered));
       }
 
+      // Remove from rejected applications if present
+      const rawRejected = await AsyncStorage.getItem('dumri_rejected_applications');
+      if (rawRejected) {
+        const rejList = JSON.parse(rawRejected);
+        const filtered = rejList.filter((item: any) => item.user_id !== userId);
+        await AsyncStorage.setItem('dumri_rejected_applications', JSON.stringify(filtered));
+      }
+
       // If active user is this merchant, update status to active
       const activeRaw = await AsyncStorage.getItem('dumri_active_profile');
       if (activeRaw) {
@@ -236,48 +264,60 @@ export class MerchantRegistrationService {
       }
 
       // Notify merchant that account is approved
-      try {
-        await supabase.from('notifications').insert({
-          user_id: userId,
-          type: 'approval',
-          title: '🎉 บัญชีร้านค้าของคุณได้รับการอนุมัติแล้ว!',
-          body: 'ยินดีต้อนรับสู่ Dumri Delivery ร้านอาหารของคุณเปิดให้บริการและพร้อมรับออเดอร์แล้วครับ',
-          data: { status: 'active', is_verified: true },
-          is_read: false,
-          created_at: new Date().toISOString(),
-        });
-      } catch (notifErr: any) {
-        console.warn('Merchant approval notification error:', notifErr?.message);
-      }
+      await sendUserNotification(userId, {
+        type: 'approval',
+        title: '🎉 บัญชีร้านค้าของคุณได้รับการอนุมัติแล้ว!',
+        body: 'ยินดีต้อนรับสู่ Dumri Delivery ร้านอาหารของคุณเปิดให้บริการและพร้อมรับออเดอร์แล้วครับ',
+        data: { status: 'active', is_verified: true, role: 'merchant' },
+      });
     } catch (err) {
       console.warn('Error approving merchant locally:', err);
     }
   }
 
   /**
-   * Reject a merchant application with a reason / request document edits
+   * Reject a merchant application with a reason / request document edits (Status: รอแก้ไข)
    */
   static async rejectMerchant(userId: number, reason: string): Promise<void> {
     try {
       const cleanReason = reason.trim() || 'เอกสารไม่ชัดเจนหรือไม่ครบถ้วนตามเงื่อนไข กรุณาแก้ไขและส่งใหม่';
+      const nowIso = new Date().toISOString();
 
-      // 1. Remove from pending merchants
+      // 1. Update status in pending merchants to 'needs_revision' (keep visible in Admin verify)
       const raw = await AsyncStorage.getItem(STORAGE_KEY_PENDING_MERCHANTS);
-      if (raw) {
-        const list = JSON.parse(raw);
-        const filtered = list.filter((m: any) => m.user_id !== userId);
-        await AsyncStorage.setItem(STORAGE_KEY_PENDING_MERCHANTS, JSON.stringify(filtered));
+      const list = raw ? JSON.parse(raw) : [];
+      const idx = list.findIndex((m: any) => m.user_id === userId);
+      if (idx !== -1) {
+        list[idx].status = 'needs_revision';
+        list[idx].rejection_reason = cleanReason;
+        list[idx].rejected_at = nowIso;
+      } else {
+        list.push({
+          user_id: userId,
+          role: 'merchant',
+          status: 'needs_revision',
+          rejection_reason: cleanReason,
+          rejected_at: nowIso,
+        });
       }
+      await AsyncStorage.setItem(STORAGE_KEY_PENDING_MERCHANTS, JSON.stringify(list));
 
       // 2. Also keep in rejected applications for audit tracking
       const rawRejected = await AsyncStorage.getItem('dumri_rejected_applications');
       const rejectedList = rawRejected ? JSON.parse(rawRejected) : [];
-      rejectedList.push({
+      const rejIdx = rejectedList.findIndex((item: any) => item.user_id === userId);
+      const rejItem = {
         user_id: userId,
         role: 'merchant',
+        status: 'needs_revision',
         rejection_reason: cleanReason,
-        rejected_at: new Date().toISOString(),
-      });
+        rejected_at: nowIso,
+      };
+      if (rejIdx !== -1) {
+        rejectedList[rejIdx] = rejItem;
+      } else {
+        rejectedList.push(rejItem);
+      }
       await AsyncStorage.setItem('dumri_rejected_applications', JSON.stringify(rejectedList));
 
       // 3. Update active profile if currently logged in
@@ -296,24 +336,18 @@ export class MerchantRegistrationService {
       if (profRaw) {
         const prof = JSON.parse(profRaw);
         prof.is_verified = false;
+        prof.status = 'needs_revision';
         prof.rejection_reason = cleanReason;
         await AsyncStorage.setItem(`dumri_merchant_profile_${userId}`, JSON.stringify(prof));
       }
 
-      // 5. Send notification to applicant
-      try {
-        await supabase.from('notifications').insert({
-          user_id: userId,
-          type: 'rejection',
-          title: '⚠️ ใบสมัครเปิดร้านค้าไม่ผ่านการอนุมัติ / ให้แก้ไขเอกสาร',
-          body: `เหตุผล: ${cleanReason} กรุณาตรวจสอบและแก้ไขเอกสารเพื่อส่งใหม่อีกครั้ง`,
-          data: { status: 'rejected', rejection_reason: cleanReason },
-          is_read: false,
-          created_at: new Date().toISOString(),
-        });
-      } catch (notifErr: any) {
-        console.warn('Merchant rejection notification error:', notifErr?.message);
-      }
+      // 5. Send notification to merchant applicant (Push + In-app + Supabase)
+      await sendUserNotification(userId, {
+        type: 'rejection',
+        title: '⚠️ ใบสมัครร้านอาหารไม่ผ่านการอนุมัติ / ขอให้แก้ไขเอกสาร',
+        body: `เหตุผล: ${cleanReason} กรุณาเข้าสู่ระบบเพื่อแก้ไขและส่งเอกสารใหม่`,
+        data: { status: 'needs_revision', rejection_reason: cleanReason, role: 'merchant' },
+      });
     } catch (err) {
       console.warn('Error rejecting merchant locally:', err);
     }

@@ -16,6 +16,7 @@ import {
   Linking,
 } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../../src/lib/supabase';
 import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
 import { TabIcon } from '../../src/components/TabIcon';
@@ -55,6 +56,9 @@ type PendingUser = {
   phone: string;
   email?: string;
   role: string;
+  status?: string;
+  rejection_reason?: string;
+  rejected_at?: string;
   created_at: string;
   title: string;
   info: string;
@@ -176,6 +180,9 @@ export default function AdminVerifyScreen() {
               phone: m.phone,
               email: m.email || m.merchant_profile?.email || `${m.phone}@dumri.app`,
               role: 'merchant',
+              status: m.status || 'pending',
+              rejection_reason: m.rejection_reason,
+              rejected_at: m.rejected_at,
               created_at: m.created_at,
               title: m.title,
               info: m.info,
@@ -185,6 +192,7 @@ export default function AdminVerifyScreen() {
               merchant_profile: m.merchant_profile,
               contract: m.contract,
             });
+            existingIds.add(m.user_id);
           }
         });
       } catch (localErr) {
@@ -202,6 +210,9 @@ export default function AdminVerifyScreen() {
               phone: r.phone,
               email: r.email || `${r.phone}@dumri.app`,
               role: 'rider',
+              status: r.status || 'pending',
+              rejection_reason: r.rejection_reason,
+              rejected_at: r.rejected_at,
               created_at: r.created_at,
               title: r.title,
               info: r.info,
@@ -236,6 +247,7 @@ export default function AdminVerifyScreen() {
           phone: '089-112-3344',
           email: 'kittipong.rider@gmail.com',
           role: 'rider',
+          status: 'pending',
           created_at: new Date(Date.now() - 3600000).toISOString(),
           title: 'กิตติพงษ์ ว่องไว (ไรเดอร์ใหม่)',
           info: 'บัตร 1449900123456 · มอเตอร์ไซค์ Honda Wave 125i (1กข-9999 มหาสารคาม) · โซน เมืองมหาสารคาม',
@@ -245,6 +257,25 @@ export default function AdminVerifyScreen() {
           vehicle_plate: '1กข-9999 มหาสารคาม',
           zone: 'เมืองมหาสารคาม',
         });
+      }
+
+      // 2.3 Enrich with audit tracking / rejected applications (Status: รอแก้ไข)
+      try {
+        const rawRejected = await AsyncStorage.getItem('dumri_rejected_applications');
+        if (rawRejected) {
+          const rejectedList = JSON.parse(rawRejected);
+          const rejectedMap = new Map<number, any>(rejectedList.map((item: any) => [item.user_id, item]));
+          userList.forEach((u) => {
+            if (rejectedMap.has(u.user_id)) {
+              const rej: any = rejectedMap.get(u.user_id);
+              u.status = 'needs_revision';
+              u.rejection_reason = rej.rejection_reason;
+              u.rejected_at = rej.rejected_at;
+            }
+          });
+        }
+      } catch (rejErr) {
+        console.warn('Error reading rejected applications for audit status:', rejErr);
       }
 
       setPendingUsers(userList);
@@ -396,8 +427,8 @@ export default function AdminVerifyScreen() {
       } catch {}
 
       Alert.alert(
-        'บันทึกการปฏิเสธเรียบร้อย',
-        `ระบบได้บันทึกเหตุผล: "${reasonToSave}" และส่งการแจ้งเตือนให้ผู้สมัครแก้ไขเอกสารเรียบร้อยแล้ว`
+        'บันทึกสถานะรอแก้ไขเรียบร้อย',
+        `ระบบได้เปลี่ยนสถานะเป็น "รอแก้ไข" และส่งข้อความแจ้งเตือนไปยัง${targetUserForReject.role === 'merchant' ? 'ร้านค้า' : 'ไรเดอร์'}: "${reasonToSave}" เรียบร้อยแล้ว`
       );
 
       setUserRejectModalVisible(false);
@@ -730,13 +761,44 @@ export default function AdminVerifyScreen() {
                   return (
                     <View key={m.user_id} style={styles.cardMerchant}>
                       <View style={styles.cardTopRow}>
-                        <View style={styles.badgeMerchant}>
-                          <Text style={styles.badgeMerchantText}>ใบสมัครร้านอาหารพาร์ทเนอร์</Text>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                          <View style={styles.badgeMerchant}>
+                            <Text style={styles.badgeMerchantText}>ใบสมัครร้านอาหารพาร์ทเนอร์</Text>
+                          </View>
+                          {m.status === 'needs_revision' || m.status === 'rejected' ? (
+                            <View style={styles.badgeStatusNeedsRevision}>
+                              <Text style={styles.badgeStatusNeedsRevisionText}>⚠️ รอแก้ไข (ให้แก้ไขเอกสาร)</Text>
+                            </View>
+                          ) : (
+                            <View style={styles.badgeStatusPending}>
+                              <Text style={styles.badgeStatusPendingText}>⏳ รอตรวจสอบ (Pending)</Text>
+                            </View>
+                          )}
                         </View>
                         <Text style={styles.timeText}>
                           สมัครเมื่อ: {new Date(m.created_at).toLocaleDateString('th-TH')}
                         </Text>
                       </View>
+
+                      {/* Rejection notice box if status is needs_revision */}
+                      {(m.status === 'needs_revision' || m.status === 'rejected') && (
+                        <View style={styles.rejectionNoticeCard}>
+                          <View style={styles.rejectionNoticeHeader}>
+                            <Text style={styles.rejectionNoticeTitle}>⚠️ รายการนี้ถูกส่งกลับให้แก้ไข (สถานะ: รอแก้ไข)</Text>
+                            {m.rejected_at && (
+                              <Text style={styles.rejectionNoticeTime}>
+                                {new Date(m.rejected_at).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })} น.
+                              </Text>
+                            )}
+                          </View>
+                          <Text style={styles.rejectionNoticeBody}>
+                            เหตุผลที่แจ้งให้ร้านค้าแก้ไข: <Text style={{ color: '#FACC15', fontWeight: '700' }}>"{m.rejection_reason}"</Text>
+                          </Text>
+                          <Text style={styles.rejectionNoticeSub}>
+                            ระบบได้ส่งการแจ้งเตือนไปยังร้านค้าแล้ว กำลังรอผู้สมัครเปิดแอปเพื่อแก้ไขและส่งเอกสารใหม่
+                          </Text>
+                        </View>
+                      )}
 
                       <Text style={styles.merchantShopName}>{m.title}</Text>
                       <Text style={styles.merchantOwnerText}>
@@ -810,11 +872,21 @@ export default function AdminVerifyScreen() {
                       {/* Quick Action Buttons */}
                       <View style={styles.actionsRow}>
                         <TouchableOpacity
-                          style={styles.rejectBtn}
+                          style={[
+                            styles.rejectBtn,
+                            (m.status === 'needs_revision' || m.status === 'rejected') && styles.rejectBtnSecondary,
+                          ]}
                           disabled={isProcessing}
                           onPress={() => handleOpenUserRejectModal(m)}
                         >
-                          <Text style={styles.rejectBtnText}>ปฏิเสธ</Text>
+                          <Text
+                            style={[
+                              styles.rejectBtnText,
+                              (m.status === 'needs_revision' || m.status === 'rejected') && { color: '#FACC15' },
+                            ]}
+                          >
+                            {m.status === 'needs_revision' || m.status === 'rejected' ? '✏️ แก้ไขเหตุผล' : 'ปฏิเสธ'}
+                          </Text>
                         </TouchableOpacity>
                         <TouchableOpacity
                           style={styles.approveBtnGreen}
@@ -853,13 +925,44 @@ export default function AdminVerifyScreen() {
                   return (
                     <View key={r.user_id} style={styles.cardRider}>
                       <View style={styles.cardTopRow}>
-                        <View style={styles.badgeRider}>
-                          <Text style={styles.badgeRiderText}>ใบสมัครไรเดอร์ส่งอาหาร</Text>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                          <View style={styles.badgeRider}>
+                            <Text style={styles.badgeRiderText}>ใบสมัครไรเดอร์ส่งอาหาร</Text>
+                          </View>
+                          {r.status === 'needs_revision' || r.status === 'rejected' ? (
+                            <View style={styles.badgeStatusNeedsRevision}>
+                              <Text style={styles.badgeStatusNeedsRevisionText}>⚠️ รอแก้ไข (ให้แก้ไขเอกสาร)</Text>
+                            </View>
+                          ) : (
+                            <View style={styles.badgeStatusPending}>
+                              <Text style={styles.badgeStatusPendingText}>⏳ รอตรวจสอบ (Pending)</Text>
+                            </View>
+                          )}
                         </View>
                         <Text style={styles.timeText}>
                           สมัครเมื่อ: {new Date(r.created_at).toLocaleDateString('th-TH')}
                         </Text>
                       </View>
+
+                      {/* Rejection notice box if status is needs_revision */}
+                      {(r.status === 'needs_revision' || r.status === 'rejected') && (
+                        <View style={styles.rejectionNoticeCard}>
+                          <View style={styles.rejectionNoticeHeader}>
+                            <Text style={styles.rejectionNoticeTitle}>⚠️ รายการนี้ถูกส่งกลับให้แก้ไข (สถานะ: รอแก้ไข)</Text>
+                            {r.rejected_at && (
+                              <Text style={styles.rejectionNoticeTime}>
+                                {new Date(r.rejected_at).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })} น.
+                              </Text>
+                            )}
+                          </View>
+                          <Text style={styles.rejectionNoticeBody}>
+                            เหตุผลที่แจ้งให้ไรเดอร์แก้ไข: <Text style={{ color: '#FACC15', fontWeight: '700' }}>"{r.rejection_reason}"</Text>
+                          </Text>
+                          <Text style={styles.rejectionNoticeSub}>
+                            ระบบได้ส่งการแจ้งเตือนไปยังไรเดอร์แล้ว กำลังรอผู้สมัครเปิดแอปเพื่อแก้ไขและส่งเอกสารใหม่
+                          </Text>
+                        </View>
+                      )}
 
                       <Text style={styles.riderName}>{r.title}</Text>
                       <Text style={styles.riderContact}>
@@ -940,11 +1043,21 @@ export default function AdminVerifyScreen() {
 
                       <View style={styles.actionsRow}>
                         <TouchableOpacity
-                          style={styles.rejectBtn}
+                          style={[
+                            styles.rejectBtn,
+                            (r.status === 'needs_revision' || r.status === 'rejected') && styles.rejectBtnSecondary,
+                          ]}
                           disabled={isProcessing}
                           onPress={() => handleOpenUserRejectModal(r)}
                         >
-                          <Text style={styles.rejectBtnText}>ปฏิเสธ</Text>
+                          <Text
+                            style={[
+                              styles.rejectBtnText,
+                              (r.status === 'needs_revision' || r.status === 'rejected') && { color: '#FACC15' },
+                            ]}
+                          >
+                            {r.status === 'needs_revision' || r.status === 'rejected' ? '✏️ แก้ไขเหตุผล' : 'ปฏิเสธ'}
+                          </Text>
                         </TouchableOpacity>
                         <TouchableOpacity
                           style={styles.approveBtnOrange}
@@ -1516,7 +1629,10 @@ export default function AdminVerifyScreen() {
                     : 'ตรวจสอบข้อมูลผู้สมัครไรเดอร์อย่างละเอียด'}
                 </Text>
                 <Text style={styles.auditModalSub}>
-                  รหัสผู้สมัคร #{selectedUserForAudit?.user_id} · สถานะ: รอตรวจสอบ (Pending)
+                  รหัสผู้สมัคร #{selectedUserForAudit?.user_id} · สถานะ:{' '}
+                  {selectedUserForAudit?.status === 'needs_revision' || selectedUserForAudit?.status === 'rejected'
+                    ? '⚠️ รอแก้ไข (ขอให้แก้ไขเอกสาร)'
+                    : '⏳ รอตรวจสอบ (Pending)'}
                 </Text>
               </View>
               <TouchableOpacity
@@ -1533,6 +1649,25 @@ export default function AdminVerifyScreen() {
               contentContainerStyle={styles.auditModalScrollContent}
               showsVerticalScrollIndicator={false}
             >
+              {/* Notice Banner if status is needs_revision */}
+              {(selectedUserForAudit?.status === 'needs_revision' || selectedUserForAudit?.status === 'rejected') && (
+                <View style={styles.rejectionNoticeCard}>
+                  <View style={styles.rejectionNoticeHeader}>
+                    <Text style={styles.rejectionNoticeTitle}>⚠️ รายการนี้ถูกส่งกลับให้แก้ไข (สถานะ: รอแก้ไข)</Text>
+                    {selectedUserForAudit?.rejected_at && (
+                      <Text style={styles.rejectionNoticeTime}>
+                        {new Date(selectedUserForAudit.rejected_at).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })} น.
+                      </Text>
+                    )}
+                  </View>
+                  <Text style={styles.rejectionNoticeBody}>
+                    เหตุผลที่แจ้งให้แก้ไข: <Text style={{ color: '#FACC15', fontWeight: '700' }}>"{selectedUserForAudit?.rejection_reason}"</Text>
+                  </Text>
+                  <Text style={styles.rejectionNoticeSub}>
+                    ระบบได้ส่งการแจ้งเตือนไปยังผู้สมัครแล้ว กำลังรอผู้สมัครเปิดแอปเพื่อแก้ไขและส่งเอกสารใหม่
+                  </Text>
+                </View>
+              )}
               {selectedUserForAudit && selectedUserForAudit.role === 'merchant' && (
                 <>
                   {/* Section 1: ข้อมูลเจ้าของร้าน & การติดต่อ */}
@@ -2026,14 +2161,31 @@ export default function AdminVerifyScreen() {
             {/* Sticky Action Footer */}
             <View style={styles.auditModalFooter}>
               <TouchableOpacity
-                style={styles.modalRejectBtn}
+                style={[
+                  styles.modalRejectBtn,
+                  (selectedUserForAudit?.status === 'needs_revision' || selectedUserForAudit?.status === 'rejected') && {
+                    backgroundColor: '#27272A',
+                    borderColor: '#FACC15',
+                  },
+                ]}
                 onPress={() => {
                   if (selectedUserForAudit) {
                     handleOpenUserRejectModal(selectedUserForAudit);
                   }
                 }}
               >
-                <Text style={styles.modalRejectBtnText}>ปฏิเสธใบสมัคร</Text>
+                <Text
+                  style={[
+                    styles.modalRejectBtnText,
+                    (selectedUserForAudit?.status === 'needs_revision' || selectedUserForAudit?.status === 'rejected') && {
+                      color: '#FACC15',
+                    },
+                  ]}
+                >
+                  {selectedUserForAudit?.status === 'needs_revision' || selectedUserForAudit?.status === 'rejected'
+                    ? '✏️ แก้ไขเหตุผล'
+                    : 'ปฏิเสธใบสมัคร'}
+                </Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={styles.modalApproveBtn}
@@ -2414,6 +2566,66 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '800',
   },
+  badgeStatusNeedsRevision: {
+    backgroundColor: 'rgba(249, 115, 22, 0.15)',
+    borderWidth: 1,
+    borderColor: '#F97316',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  badgeStatusNeedsRevisionText: {
+    color: '#FB923C',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  badgeStatusPending: {
+    backgroundColor: 'rgba(250, 204, 21, 0.15)',
+    borderWidth: 1,
+    borderColor: '#FACC15',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  badgeStatusPendingText: {
+    color: '#FACC15',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  rejectionNoticeCard: {
+    backgroundColor: '#1E1410',
+    borderWidth: 1,
+    borderColor: '#F97316',
+    borderRadius: 10,
+    padding: 12,
+    marginTop: 8,
+    marginBottom: 8,
+  },
+  rejectionNoticeHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 4,
+  },
+  rejectionNoticeTitle: {
+    color: '#FB923C',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  rejectionNoticeTime: {
+    color: '#A1A1AA',
+    fontSize: 11,
+  },
+  rejectionNoticeBody: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    lineHeight: 18,
+    marginBottom: 4,
+  },
+  rejectionNoticeSub: {
+    color: '#9CA3AF',
+    fontSize: 11,
+  },
   merchantShopName: {
     color: '#FFFFFF',
     fontSize: 17,
@@ -2734,6 +2946,10 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     borderRadius: 10,
     alignItems: 'center',
+  },
+  rejectBtnSecondary: {
+    borderWidth: 1,
+    borderColor: '#FACC15',
   },
   rejectBtnText: {
     color: '#EF4444',

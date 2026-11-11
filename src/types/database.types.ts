@@ -7,7 +7,7 @@ export type Json =
   | Json[];
 
 export type AppRole = 'customer' | 'merchant' | 'rider' | 'admin';
-export type UserStatus = 'pending' | 'active' | 'suspended' | 'banned' | 'rejected';
+export type UserStatus = 'pending' | 'active' | 'suspended' | 'banned' | 'rejected' | 'needs_revision';
 export type OrderStatus =
   | 'pending_payment'
   | 'placed'

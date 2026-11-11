@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../lib/supabase';
 import type { UserProfile, RiderProfile } from '../types/database.types';
 import { AdminNotificationService } from './adminNotificationService';
+import { sendUserNotification } from './notificationService';
 
 export interface RiderRegisterInput {
   fullName: string;
@@ -207,8 +208,27 @@ export class RiderRegistrationService {
     try {
       const rawPending = await AsyncStorage.getItem(STORAGE_KEY_PENDING_RIDERS);
       const list = rawPending ? JSON.parse(rawPending) : [];
-      list.push(pendingItem);
+      const idx = list.findIndex((r: any) => r.user_id === userId);
+      const pendingData = {
+        ...pendingItem,
+        status: 'pending',
+        rejection_reason: undefined,
+        rejected_at: undefined,
+      };
+      if (idx !== -1) {
+        list[idx] = pendingData;
+      } else {
+        list.push(pendingData);
+      }
       await AsyncStorage.setItem(STORAGE_KEY_PENDING_RIDERS, JSON.stringify(list));
+
+      // Remove from rejected applications list if previously rejected (resubmitted)
+      const rawRejected = await AsyncStorage.getItem('dumri_rejected_applications');
+      if (rawRejected) {
+        const rejList = JSON.parse(rawRejected);
+        const filtered = rejList.filter((item: any) => item.user_id !== userId);
+        await AsyncStorage.setItem('dumri_rejected_applications', JSON.stringify(filtered));
+      }
 
       // Set active pending profile
       await AsyncStorage.setItem('dumri_active_profile', JSON.stringify(userProfile));
@@ -265,6 +285,14 @@ export class RiderRegistrationService {
         await AsyncStorage.setItem(STORAGE_KEY_PENDING_RIDERS, JSON.stringify(filtered));
       }
 
+      // Remove from rejected applications if present
+      const rawRejected = await AsyncStorage.getItem('dumri_rejected_applications');
+      if (rawRejected) {
+        const rejList = JSON.parse(rawRejected);
+        const filtered = rejList.filter((item: any) => item.user_id !== userId);
+        await AsyncStorage.setItem('dumri_rejected_applications', JSON.stringify(filtered));
+      }
+
       // If active user is this rider, update status to active
       const activeRaw = await AsyncStorage.getItem('dumri_active_profile');
       if (activeRaw) {
@@ -284,48 +312,60 @@ export class RiderRegistrationService {
       }
 
       // Notify rider that account is approved
-      try {
-        await supabase.from('notifications').insert({
-          user_id: userId,
-          type: 'approval',
-          title: '🎉 บัญชีไรเดอร์ของคุณได้รับการอนุมัติแล้ว!',
-          body: 'ยินดีต้อนรับสู่ทีมจัดส่ง Dumri Delivery บัญชีของคุณพร้อมเปิดสถานะออนไลน์เพื่อรับงานแล้วครับ',
-          data: { status: 'active', is_verified: true },
-          is_read: false,
-          created_at: new Date().toISOString(),
-        });
-      } catch (notifErr: any) {
-        console.warn('Rider approval notification error:', notifErr?.message);
-      }
+      await sendUserNotification(userId, {
+        type: 'approval',
+        title: '🎉 บัญชีไรเดอร์ของคุณได้รับการอนุมัติแล้ว!',
+        body: 'ยินดีต้อนรับสู่ทีมจัดส่ง Dumri Delivery บัญชีของคุณพร้อมเปิดสถานะออนไลน์เพื่อรับงานแล้วครับ',
+        data: { status: 'active', is_verified: true, role: 'rider' },
+      });
     } catch (err) {
       console.warn('Error approving rider locally:', err);
     }
   }
 
   /**
-   * Reject a rider application with a reason / request document edits
+   * Reject a rider application with a reason / request document edits (Status: รอแก้ไข)
    */
   static async rejectRider(userId: number, reason: string): Promise<void> {
     try {
       const cleanReason = reason.trim() || 'เอกสารภาพถ่ายใบขับขี่หรือข้อมูลไม่ชัดเจน กรุณาแก้ไขและส่งใหม่';
+      const nowIso = new Date().toISOString();
 
-      // 1. Remove from pending riders
+      // 1. Update in pending riders list to status 'needs_revision' (keep visible in Admin verify)
       const raw = await AsyncStorage.getItem(STORAGE_KEY_PENDING_RIDERS);
-      if (raw) {
-        const list = JSON.parse(raw);
-        const filtered = list.filter((r: any) => r.user_id !== userId);
-        await AsyncStorage.setItem(STORAGE_KEY_PENDING_RIDERS, JSON.stringify(filtered));
+      const list = raw ? JSON.parse(raw) : [];
+      const idx = list.findIndex((r: any) => r.user_id === userId);
+      if (idx !== -1) {
+        list[idx].status = 'needs_revision';
+        list[idx].rejection_reason = cleanReason;
+        list[idx].rejected_at = nowIso;
+      } else {
+        list.push({
+          user_id: userId,
+          role: 'rider',
+          status: 'needs_revision',
+          rejection_reason: cleanReason,
+          rejected_at: nowIso,
+        });
       }
+      await AsyncStorage.setItem(STORAGE_KEY_PENDING_RIDERS, JSON.stringify(list));
 
       // 2. Also keep in rejected applications for audit tracking
       const rawRejected = await AsyncStorage.getItem('dumri_rejected_applications');
       const rejectedList = rawRejected ? JSON.parse(rawRejected) : [];
-      rejectedList.push({
+      const rejIdx = rejectedList.findIndex((item: any) => item.user_id === userId);
+      const rejItem = {
         user_id: userId,
         role: 'rider',
+        status: 'needs_revision',
         rejection_reason: cleanReason,
-        rejected_at: new Date().toISOString(),
-      });
+        rejected_at: nowIso,
+      };
+      if (rejIdx !== -1) {
+        rejectedList[rejIdx] = rejItem;
+      } else {
+        rejectedList.push(rejItem);
+      }
       await AsyncStorage.setItem('dumri_rejected_applications', JSON.stringify(rejectedList));
 
       // 3. Update active profile if currently logged in
@@ -344,24 +384,18 @@ export class RiderRegistrationService {
       if (profRaw) {
         const prof = JSON.parse(profRaw);
         prof.is_verified = false;
+        prof.status = 'needs_revision';
         prof.rejection_reason = cleanReason;
         await AsyncStorage.setItem(`dumri_rider_profile_${userId}`, JSON.stringify(prof));
       }
 
-      // 5. Send notification to applicant
-      try {
-        await supabase.from('notifications').insert({
-          user_id: userId,
-          type: 'rejection',
-          title: '⚠️ ใบสมัครไรเดอร์ไม่ผ่านการอนุมัติ / ให้แก้ไขเอกสาร',
-          body: `เหตุผล: ${cleanReason} กรุณาตรวจสอบและอัปโหลดรูปถ่ายเอกสารใหม่เพื่อส่งใหม่อีกครั้ง`,
-          data: { status: 'rejected', rejection_reason: cleanReason },
-          is_read: false,
-          created_at: new Date().toISOString(),
-        });
-      } catch (notifErr: any) {
-        console.warn('Rider rejection notification error:', notifErr?.message);
-      }
+      // 5. Send notification to rider applicant (Push + In-app + Supabase)
+      await sendUserNotification(userId, {
+        type: 'rejection',
+        title: '⚠️ ใบสมัครไรเดอร์ไม่ผ่านการอนุมัติ / ขอให้แก้ไขเอกสาร',
+        body: `เหตุผล: ${cleanReason} กรุณาตรวจสอบและอัปโหลดรูปถ่ายเอกสารใหม่เพื่อส่งใหม่อีกครั้ง`,
+        data: { status: 'rejected', rejection_reason: cleanReason, role: 'rider' },
+      });
     } catch (err) {
       console.warn('Error rejecting rider locally:', err);
     }
