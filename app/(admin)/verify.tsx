@@ -2297,7 +2297,7 @@ const styles = StyleSheet.create({
   locSummaryLabel: {
     fontSize: 11,
     fontWeight: '700',
-    color: '#A1A1AA',
+    color: '#FFFFFF',
     marginBottom: 2,
   },
   locSummaryText: {
@@ -2369,7 +2369,7 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   riderContact: {
-    color: '#A1A1AA',
+    color: '#FFFFFF',
     fontSize: 13,
     marginBottom: 8,
   },
@@ -2413,9 +2413,9 @@ const styles = StyleSheet.create({
     borderBottomColor: '#25231C',
   },
   wdAmountLabel: {
-    color: '#D4D4D8',
+    color: '#FFFFFF',
     fontSize: 13,
-    fontWeight: '600',
+    fontWeight: '700',
   },
   wdAmountValue: {
     color: '#FACC15',
@@ -2423,7 +2423,7 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
   wdRequesterText: {
-    color: '#A1A1AA',
+    color: '#FFFFFF',
     fontSize: 13,
     marginBottom: 10,
   },
@@ -2437,22 +2437,22 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   wdBankTitle: {
-    color: '#A1A1AA',
+    color: '#FFFFFF',
     fontSize: 11,
-    fontWeight: '700',
+    fontWeight: '800',
     marginBottom: 2,
   },
   wdBankDetail: {
-    color: '#A1A1AA',
+    color: '#FFFFFF',
     fontSize: 12,
   },
   refInputGroup: {
     marginBottom: 12,
   },
   refInputLabel: {
-    color: '#A1A1AA',
+    color: '#FFFFFF',
     fontSize: 11,
-    fontWeight: '600',
+    fontWeight: '700',
     marginBottom: 4,
   },
   refInput: {
@@ -2493,18 +2493,18 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
   customerName: {
-    color: '#D4D4D8',
+    color: '#FFFFFF',
     fontSize: 13,
     fontWeight: '700',
     marginBottom: 2,
   },
   methodText: {
-    color: '#A1A1AA',
+    color: '#E4E4E7',
     fontSize: 12,
     marginBottom: 2,
   },
   timeText: {
-    color: '#71717A',
+    color: '#A1A1AA',
     fontSize: 11,
   },
   metaBox: {
@@ -2517,7 +2517,7 @@ const styles = StyleSheet.create({
     borderColor: '#24242A',
   },
   metaText: {
-    color: '#D4D4D8',
+    color: '#FFFFFF',
     fontSize: 12,
     lineHeight: 16,
   },
@@ -2979,8 +2979,8 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(245, 158, 11, 0.06)',
   },
   diffItemTitle: {
-    color: '#A1A1AA',
-    fontSize: 11,
+    color: '#FFFFFF',
+    fontSize: 12,
     fontWeight: '700',
     marginBottom: 4,
   },
@@ -3001,12 +3001,12 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   diffNewVal: {
-    color: '#D4D4D8',
+    color: '#FFFFFF',
     fontSize: 12,
   },
   diffNewValHighlight: {
     color: '#4ADE80',
-    fontWeight: '700',
+    fontWeight: '800',
   },
   reasonBox: {
     backgroundColor: '#1C1917',
@@ -3027,9 +3027,9 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   docLabel: {
-    color: '#D4D4D8',
+    color: '#FFFFFF',
     fontSize: 12,
-    fontWeight: '700',
+    fontWeight: '800',
     marginBottom: 6,
   },
   docThumbContainer: {

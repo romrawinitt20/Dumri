@@ -794,7 +794,7 @@ export default function MerchantProfileScreen() {
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={styles.sectionTitle}>
-                  ยื่นคำขอแก้ไขข้อมูลสำคัญ <Text style={{ color: '#EF4444' }}>(ส่งให้แอดมินอนุมัติ)</Text>
+                  ยื่นคำขอแก้ไขข้อมูลสำคัญ <Text style={{ color: '#EF4444' }}>(ต้องผ่านการอนุมัติ)</Text>
                 </Text>
                 <Text style={styles.sectionSub}>กรอกข้อมูลใหม่ที่ต้องการเปลี่ยน ระบบจะส่งเรื่องไปที่แอดมินทันที</Text>
               </View>
@@ -811,7 +811,7 @@ export default function MerchantProfileScreen() {
             {/* Owner Name */}
             <View style={styles.inputGroup}>
               <Text style={styles.label}>
-                ชื่อ-นามสกุลจริงเจ้าของร้าน <Text style={{ color: '#EF4444' }}>(ส่งให้แอดมินอนุมัติ)</Text>
+                ชื่อ-นามสกุลจริงเจ้าของร้าน <Text style={{ color: '#EF4444' }}>(ต้องผ่านการอนุมัติ)</Text>
               </Text>
               <TextInput
                 style={styles.input}
@@ -825,7 +825,7 @@ export default function MerchantProfileScreen() {
             {/* Phone */}
             <View style={styles.inputGroup}>
               <Text style={styles.label}>
-                เบอร์โทรศัพท์มือถือติดต่อ <Text style={{ color: '#EF4444' }}>(9-10 หลัก) *(ส่งให้แอดมินอนุมัติ)</Text>
+                เบอร์โทรศัพท์ติดต่อ <Text style={{ color: '#EF4444' }}>(9-10 หลัก) * (ต้องผ่านการอนุมัติ)</Text>
               </Text>
               <TextInput
                 style={styles.input}
@@ -841,7 +841,7 @@ export default function MerchantProfileScreen() {
             {/* Bank Selector */}
             <View style={styles.inputGroup}>
               <Text style={styles.label}>
-                ธนาคารสำหรับรับเงินโอนค่าอาหาร <Text style={{ color: '#EF4444' }}>(ส่งให้แอดมินอนุมัติ)</Text>
+                ธนาคารสำหรับรับเงินโอนค่าอาหาร <Text style={{ color: '#EF4444' }}>(ต้องผ่านการอนุมัติ)</Text>
               </Text>
               <View style={styles.bankGrid}>
                 {BANK_OPTIONS.slice(0, 8).map((b) => {
@@ -865,7 +865,7 @@ export default function MerchantProfileScreen() {
             {/* Bank Account */}
             <View style={styles.inputGroup}>
               <Text style={styles.label}>
-                เลขที่บัญชีธนาคาร (ตัวเลขเท่านั้น) <Text style={{ color: '#EF4444' }}>*(ส่งให้แอดมินอนุมัติ)</Text>
+                เลขที่บัญชีธนาคาร <Text style={{ color: '#EF4444' }}>(ตัวเลขเท่านั้น) * (ต้องผ่านการอนุมัติ)</Text>
               </Text>
               <TextInput
                 style={styles.input}
@@ -879,7 +879,9 @@ export default function MerchantProfileScreen() {
 
             {/* Account Holder Name */}
             <View style={styles.inputGroup}>
-              <Text style={styles.label}>ชื่อบัญชีธนาคาร (ต้องตรงกับชื่อผู้รับเงิน)</Text>
+              <Text style={styles.label}>
+                ชื่อบัญชีธนาคาร <Text style={{ color: '#EF4444' }}>(ต้องตรงกับชื่อผู้รับเงิน)</Text>
+              </Text>
               <TextInput
                 style={styles.input}
                 placeholder="เช่น นายสมชาย ค้าขายดี"
@@ -1234,9 +1236,9 @@ const styles = StyleSheet.create({
     marginBottom: 14,
   },
   label: {
-    color: '#D4D4D8',
+    color: '#FFFFFF',
     fontSize: 13,
-    fontWeight: '600',
+    fontWeight: '700',
     marginBottom: 6,
   },
   instantNote: {
@@ -1245,7 +1247,7 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   hintTag: {
-    color: '#A1A1AA',
+    color: '#E4E4E7',
     fontSize: 11,
     fontWeight: '500',
   },
@@ -1277,7 +1279,7 @@ const styles = StyleSheet.create({
     borderColor: '#FACC15',
   },
   catChipText: {
-    color: '#A1A1AA',
+    color: '#FFFFFF',
     fontSize: 12,
     fontWeight: '600',
   },
@@ -1303,7 +1305,7 @@ const styles = StyleSheet.create({
     borderColor: '#FACC15',
   },
   prepTimeBtnText: {
-    color: '#A1A1AA',
+    color: '#FFFFFF',
     fontSize: 12,
     fontWeight: '700',
   },
@@ -1320,7 +1322,7 @@ const styles = StyleSheet.create({
     marginBottom: 14,
   },
   securityBannerText: {
-    color: '#A1A1AA',
+    color: '#FFFFFF',
     fontSize: 12,
     lineHeight: 18,
   },
@@ -1342,7 +1344,7 @@ const styles = StyleSheet.create({
     borderColor: '#22C55E',
   },
   bankChipText: {
-    color: '#D4D4D8',
+    color: '#FFFFFF',
     fontSize: 11,
     fontWeight: '600',
   },
@@ -1564,9 +1566,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   readOnlyLabel: {
-    color: '#71717A',
-    fontSize: 11,
-    fontWeight: '600',
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '700',
     marginBottom: 2,
   },
   readOnlyValue: {
@@ -1580,12 +1582,12 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   readOnlyAccountNo: {
-    color: '#D4D4D8',
+    color: '#FFFFFF',
     fontSize: 13,
     marginTop: 2,
   },
   readOnlyAccountHolder: {
-    color: '#A1A1AA',
+    color: '#FFFFFF',
     fontSize: 12,
     marginTop: 2,
   },

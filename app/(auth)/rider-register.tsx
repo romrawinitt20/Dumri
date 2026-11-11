@@ -440,7 +440,7 @@ export default function RiderRegisterScreen() {
 
           <View style={styles.inputGroup}>
             <Text style={styles.label}>
-              ชื่อ-นามสกุลจริง (ตรงตามบัตรประชาชน) <Text style={styles.req}>*</Text>
+              ชื่อ-นามสกุลจริง <Text style={{ color: '#EF4444' }}>(ตรงตามบัตรประชาชน) *</Text>
             </Text>
             <TextInput
               style={styles.input}
@@ -453,7 +453,7 @@ export default function RiderRegisterScreen() {
 
           <View style={styles.inputGroup}>
             <Text style={styles.label}>
-              เบอร์โทรศัพท์มือถือ (9-10 หลัก) <Text style={styles.req}>*</Text>
+              เบอร์โทรศัพท์มือถือ <Text style={{ color: '#EF4444' }}>(9-10 หลัก) *</Text>
             </Text>
             <TextInput
               style={styles.input}
@@ -466,7 +466,9 @@ export default function RiderRegisterScreen() {
           </View>
 
           <View style={styles.inputGroup}>
-            <Text style={styles.label}>อีเมลติดต่อ (ไม่บังคับ)</Text>
+            <Text style={styles.label}>
+              อีเมลติดต่อ <Text style={{ color: '#D4D4D8' }}>(ไม่บังคับ)</Text>
+            </Text>
             <TextInput
               style={styles.input}
               placeholder="เช่น rider.dumri@gmail.com"
@@ -481,7 +483,7 @@ export default function RiderRegisterScreen() {
           <View style={styles.rowInputs}>
             <View style={[styles.inputGroup, { flex: 1, marginBottom: 0 }]}>
               <Text style={styles.label}>
-                รหัสผ่าน (อย่างน้อย 6 หลัก) <Text style={styles.req}>*</Text>
+                รหัสผ่าน <Text style={{ color: '#EF4444' }}>(อย่างน้อย 6 หลัก) *</Text>
               </Text>
               <TextInput
                 style={styles.input}
@@ -620,7 +622,7 @@ export default function RiderRegisterScreen() {
           {/* 4. ID Card Photo (อุปกรณ์เสริมเพิ่มเติม) */}
           <View style={[styles.inputGroup, { marginTop: 4 }]}>
             <Text style={styles.label}>
-              📸 รูปถ่ายบัตรประจำตัวประชาชน (ไม่บังคับ แต่แนะนำสำหรับยืนยันตัวตน)
+              📸 รูปถ่ายบัตรประจำตัวประชาชน <Text style={{ color: '#D4D4D8' }}>(ไม่บังคับ แต่แนะนำสำหรับยืนยันตัวตน)</Text>
             </Text>
             {idCardPhoto ? (
               <View style={styles.previewBox}>
@@ -818,7 +820,7 @@ export default function RiderRegisterScreen() {
           {/* Vehicle Photo */}
           <View style={[styles.inputGroup, { marginTop: 14 }]}>
             <Text style={styles.label}>
-              📸 รูปถ่ายยานพาหนะพร้อมป้ายทะเบียน (ช่วยระบุตัวตนและตรวจสอบสภาพรถ)
+              📸 รูปถ่ายยานพาหนะพร้อมป้ายทะเบียน <Text style={{ color: '#D4D4D8' }}>(ช่วยระบุตัวตนและตรวจสอบสภาพรถ)</Text>
             </Text>
             {vehiclePhoto ? (
               <View style={styles.previewBox}>
@@ -930,7 +932,7 @@ export default function RiderRegisterScreen() {
 
           <View style={styles.inputGroup}>
             <Text style={styles.label}>
-              เลขที่บัญชีธนาคาร (ตัวเลขเท่านั้น) <Text style={styles.req}>*</Text>
+              เลขที่บัญชีธนาคาร <Text style={{ color: '#EF4444' }}>(ตัวเลขเท่านั้น) *</Text>
             </Text>
             <TextInput
               style={styles.input}
@@ -943,7 +945,9 @@ export default function RiderRegisterScreen() {
           </View>
 
           <View style={styles.inputGroup}>
-            <Text style={styles.label}>ชื่อบัญชีธนาคาร (ต้องตรงกับชื่อผู้สมัครเปิดใช้งาน)</Text>
+            <Text style={styles.label}>
+              ชื่อบัญชีธนาคาร <Text style={{ color: '#EF4444' }}>(ต้องตรงกับชื่อผู้สมัครเปิดใช้งาน) *</Text>
+            </Text>
             <TextInput
               style={styles.input}
               placeholder={fullName || 'เช่น นายกิตติพงษ์ ว่องไว'}
@@ -1002,7 +1006,9 @@ export default function RiderRegisterScreen() {
             </View>
 
             <View style={[styles.clauseItem, { borderBottomWidth: 0, paddingBottom: 0 }]}>
-              <Text style={styles.clauseTitle}>🛡️ 4. ข้อกำหนดความปลอดภัยและมาตรฐานบริการ (ต้องมีใบขับขี่)</Text>
+              <Text style={styles.clauseTitle}>
+                🛡️ 4. ข้อกำหนดความปลอดภัยและมาตรฐานบริการ <Text style={{ color: '#EF4444' }}>(ต้องมีใบขับขี่)</Text>
+              </Text>
               <Text style={styles.clauseBody}>
                 ไรเดอร์ต้องมีใบอนุญาตขับขี่ที่ถูกต้องและไม่หมดอายุ สวมหมวกนิรภัยขณะปฏิบัติงาน ส่งมอบอาหารให้อยู่ในสภาพสมบูรณ์ ไม่เปิดแกะอาหารของลูกค้า และปฏิบัติต่อลูกค้าและร้านค้าด้วยความสุภาพ
               </Text>
@@ -1183,7 +1189,7 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   sectionSub: {
-    color: '#71717A',
+    color: '#E4E4E7',
     fontSize: 12,
     marginTop: 2,
   },
@@ -1196,7 +1202,7 @@ const styles = StyleSheet.create({
     marginBottom: 14,
   },
   mandatoryLicenseBannerText: {
-    color: '#A1A1AA',
+    color: '#FFFFFF',
     fontSize: 12,
     lineHeight: 18,
   },
@@ -1204,9 +1210,9 @@ const styles = StyleSheet.create({
     marginBottom: 14,
   },
   label: {
-    color: '#D4D4D8',
+    color: '#FFFFFF',
     fontSize: 13,
-    fontWeight: '600',
+    fontWeight: '700',
     marginBottom: 6,
   },
   req: {
@@ -1368,7 +1374,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   gpsInfoLabel: {
-    color: '#A1A1AA',
+    color: '#FFFFFF',
     fontSize: 12,
   },
   gpsInfoValueBold: {
@@ -1405,7 +1411,7 @@ const styles = StyleSheet.create({
   },
   zoneSelectedBadge: {
     fontSize: 12,
-    color: '#A1A1AA',
+    color: '#E4E4E7',
   },
   zoneList: {
     gap: 8,
@@ -1444,7 +1450,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#FB923C',
   },
   zoneName: {
-    color: '#D4D4D8',
+    color: '#FFFFFF',
     fontSize: 13,
     fontWeight: '700',
   },
@@ -1466,7 +1472,7 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   zoneDesc: {
-    color: '#71717A',
+    color: '#E4E4E7',
     fontSize: 11,
     marginTop: 2,
   },
@@ -1487,7 +1493,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(251, 146, 60, 0.08)',
   },
   vehicleTypeName: {
-    color: '#A1A1AA',
+    color: '#FFFFFF',
     fontSize: 13,
     fontWeight: '800',
     marginBottom: 4,
@@ -1496,7 +1502,7 @@ const styles = StyleSheet.create({
     color: '#FB923C',
   },
   vehicleTypeDesc: {
-    color: '#71717A',
+    color: '#E4E4E7',
     fontSize: 11,
     lineHeight: 14,
   },
@@ -1555,7 +1561,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(74, 222, 128, 0.1)',
   },
   bankChipText: {
-    color: '#A1A1AA',
+    color: '#FFFFFF',
     fontSize: 12,
     fontWeight: '600',
   },
@@ -1573,7 +1579,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   noBankFoundText: {
-    color: '#A1A1AA',
+    color: '#E4E4E7',
     fontSize: 12,
     marginBottom: 6,
   },
@@ -1608,7 +1614,7 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   contractHeaderDate: {
-    color: '#71717A',
+    color: '#E4E4E7',
     fontSize: 11,
     marginTop: 2,
   },
@@ -1625,7 +1631,7 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   clauseBody: {
-    color: '#A1A1AA',
+    color: '#FFFFFF',
     fontSize: 12,
     lineHeight: 18,
   },
@@ -1658,7 +1664,7 @@ const styles = StyleSheet.create({
   },
   checkboxLabel: {
     flex: 1,
-    color: '#D4D4D8',
+    color: '#FFFFFF',
     fontSize: 12,
     lineHeight: 16,
   },

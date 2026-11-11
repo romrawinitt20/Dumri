@@ -313,7 +313,7 @@ export default function MerchantRegisterScreen() {
 
             <View style={styles.inputGroup}>
               <Text style={styles.label}>
-                เบอร์โทรศัพท์มือถือ (ใช้สำหรับล็อกอิน & รับ OTP) <Text style={styles.req}>*</Text>
+                เบอร์โทรศัพท์มือถือ <Text style={{ color: '#EF4444' }}>(ใช้สำหรับล็อกอิน & รับ OTP) *</Text>
               </Text>
               <TextInput
                 style={styles.input}
@@ -326,7 +326,9 @@ export default function MerchantRegisterScreen() {
             </View>
 
             <View style={styles.inputGroup}>
-              <Text style={styles.label}>อีเมลร้านค้า (สำหรับรับรายงานสรุปยอดขาย)</Text>
+              <Text style={styles.label}>
+                อีเมลร้านค้า <Text style={styles.hintText}>(สำหรับรับรายงานสรุปยอดขาย)</Text>
+              </Text>
               <TextInput
                 style={styles.input}
                 placeholder="เช่น shop@example.com"
@@ -340,7 +342,9 @@ export default function MerchantRegisterScreen() {
 
             <View style={styles.rowInputs}>
               <View style={[styles.inputGroup, { flex: 1 }]}>
-                <Text style={styles.label}>รหัสผ่านเข้าสู่ระบบ</Text>
+                <Text style={styles.label}>
+                  รหัสผ่านเข้าสู่ระบบ <Text style={{ color: '#EF4444' }}>(อย่างน้อย 6 ตัวอักษร) *</Text>
+                </Text>
                 <TextInput
                   style={styles.input}
                   placeholder="อย่างน้อย 6 ตัวอักษร"
@@ -351,7 +355,9 @@ export default function MerchantRegisterScreen() {
                 />
               </View>
               <View style={[styles.inputGroup, { flex: 1 }]}>
-                <Text style={styles.label}>ยืนยันรหัสผ่าน</Text>
+                <Text style={styles.label}>
+                  ยืนยันรหัสผ่าน <Text style={styles.req}>*</Text>
+                </Text>
                 <TextInput
                   style={styles.input}
                   placeholder="พิมพ์ซ้ำอีกครั้ง"
@@ -380,7 +386,7 @@ export default function MerchantRegisterScreen() {
 
             <View style={styles.inputGroup}>
               <Text style={styles.label}>
-                ชื่อร้านค้า (Shop Name) <Text style={styles.req}>*</Text>
+                ชื่อร้านค้า <Text style={{ color: '#EF4444' }}>(Shop Name) *</Text>
               </Text>
               <TextInput
                 style={styles.input}
@@ -528,7 +534,7 @@ export default function MerchantRegisterScreen() {
             {/* Storefront Physical Location Photo */}
             <View style={[styles.inputGroup, { marginTop: 14 }]}>
               <Text style={styles.label}>
-                📸 รูปถ่ายหน้าร้านจริง (สำหรับยืนยันว่ามีหน้าร้านจริง & ช่วยไรเดอร์หาจุดรับอาหาร) <Text style={styles.req}>*</Text>
+                📸 รูปถ่ายหน้าร้านจริง <Text style={{ color: '#EF4444' }}>(สำหรับยืนยันว่ามีหน้าร้านจริง & ช่วยไรเดอร์หาจุดรับอาหาร) *</Text>
               </Text>
 
               {/* Explanatory banner matching user request */}
@@ -682,7 +688,7 @@ export default function MerchantRegisterScreen() {
 
             <View style={styles.inputGroup}>
               <Text style={styles.label}>
-                เลขที่บัญชีธนาคาร (ตัวเลขเท่านั้น) <Text style={styles.req}>*</Text>
+                เลขที่บัญชีธนาคาร <Text style={{ color: '#EF4444' }}>(ตัวเลขเท่านั้น) *</Text>
               </Text>
               <TextInput
                 style={styles.input}
@@ -695,7 +701,9 @@ export default function MerchantRegisterScreen() {
             </View>
 
             <View style={styles.inputGroup}>
-              <Text style={styles.label}>ชื่อบัญชีธนาคาร (ต้องตรงกับชื่อผู้สมัครเปิดร้าน)</Text>
+              <Text style={styles.label}>
+                ชื่อบัญชีธนาคาร <Text style={{ color: '#EF4444' }}>(ต้องตรงกับชื่อผู้สมัครเปิดร้าน) *</Text>
+              </Text>
               <TextInput
                 style={styles.input}
                 placeholder={fullName || 'เช่น นายสมชาย ค้าขายดี'}
@@ -971,17 +979,22 @@ const styles = StyleSheet.create({
   },
   sectionSub: {
     fontSize: 12,
-    color: '#A1A1AA',
+    color: '#E4E4E7',
     marginTop: 2,
   },
   inputGroup: {
     marginBottom: 14,
   },
   label: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '700',
-    color: '#D4D4D8',
+    color: '#FFFFFF',
     marginBottom: 6,
+  },
+  hintText: {
+    color: '#D4D4D8',
+    fontSize: 11,
+    fontWeight: '500',
   },
   req: {
     color: '#EF4444',
@@ -1023,7 +1036,7 @@ const styles = StyleSheet.create({
     borderColor: '#FACC15',
   },
   chipText: {
-    color: '#A1A1AA',
+    color: '#FFFFFF',
     fontSize: 12,
     fontWeight: '600',
   },
@@ -1049,7 +1062,7 @@ const styles = StyleSheet.create({
     borderColor: '#FACC15',
   },
   prepBtnText: {
-    color: '#A1A1AA',
+    color: '#FFFFFF',
     fontSize: 12,
     fontWeight: '700',
   },
@@ -1078,7 +1091,7 @@ const styles = StyleSheet.create({
   },
   gpsSub: {
     fontSize: 11,
-    color: '#A1A1AA',
+    color: '#E4E4E7',
     marginTop: 2,
   },
   gpsFetchBtn: {
@@ -1093,9 +1106,9 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
   gpsInputLabel: {
-    fontSize: 10,
+    fontSize: 11,
     fontWeight: '700',
-    color: '#A1A1AA',
+    color: '#FFFFFF',
     marginBottom: 4,
   },
   gpsInput: {
@@ -1182,7 +1195,7 @@ const styles = StyleSheet.create({
     borderColor: '#4ADE80',
   },
   bankChipText: {
-    color: '#A1A1AA',
+    color: '#FFFFFF',
     fontSize: 12,
     fontWeight: '600',
   },
@@ -1221,12 +1234,12 @@ const styles = StyleSheet.create({
   },
   contractVersionText: {
     fontSize: 10,
-    color: '#A1A1AA',
+    color: '#E4E4E7',
     fontWeight: '700',
   },
   contractIntro: {
     fontSize: 12,
-    color: '#D4D4D8',
+    color: '#FFFFFF',
     lineHeight: 18,
     marginBottom: 12,
   },
@@ -1263,7 +1276,7 @@ const styles = StyleSheet.create({
   },
   tierSub: {
     fontSize: 10,
-    color: '#A1A1AA',
+    color: '#E4E4E7',
     marginTop: 2,
   },
   tierColOrders: {
@@ -1277,7 +1290,7 @@ const styles = StyleSheet.create({
   },
   tierOrderSub: {
     fontSize: 9,
-    color: '#71717A',
+    color: '#E4E4E7',
   },
   tierColRate: {
     flex: 1.2,
@@ -1289,7 +1302,7 @@ const styles = StyleSheet.create({
   },
   tierPayoutText: {
     fontSize: 10,
-    color: '#A1A1AA',
+    color: '#E4E4E7',
     fontWeight: '600',
   },
   rulesList: {
@@ -1301,7 +1314,7 @@ const styles = StyleSheet.create({
   },
   ruleItem: {
     fontSize: 11,
-    color: '#A1A1AA',
+    color: '#FFFFFF',
     lineHeight: 16,
   },
   checkboxRow: {
@@ -1336,7 +1349,7 @@ const styles = StyleSheet.create({
   checkboxLabel: {
     flex: 1,
     fontSize: 12,
-    color: '#E4E4E7',
+    color: '#FFFFFF',
     lineHeight: 18,
   },
   submitBtn: {

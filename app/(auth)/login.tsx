@@ -682,8 +682,8 @@ const styles = StyleSheet.create({
   },
   label: {
     fontSize: 13,
-    fontWeight: '500',
-    color: '#E4E4E7',
+    fontWeight: '700',
+    color: '#FFFFFF',
     marginBottom: 8,
   },
   input: {

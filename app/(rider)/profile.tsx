@@ -708,7 +708,9 @@ export default function RiderProfileScreen() {
                   <Text style={{ fontSize: 16 }}>🆔</Text>
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.readOnlyLabel}>เลขประจำตัวประชาชน (13 หลัก)</Text>
+                  <Text style={styles.readOnlyLabel}>
+                    เลขประจำตัวประชาชน <Text style={{ color: '#EF4444' }}>(13 หลัก)</Text>
+                  </Text>
                   <Text style={styles.readOnlyValue}>{originalProfile?.national_id || '1449900123456'}</Text>
                 </View>
               </View>
@@ -845,7 +847,7 @@ export default function RiderProfileScreen() {
             {/* Phone */}
             <View style={styles.inputGroup}>
               <Text style={styles.label}>
-                เบอร์โทรศัพท์ติดต่อ (9-10 หลัก) * <Text style={{ color: '#EF4444' }}>(ต้องผ่านการอนุมัติ)</Text>
+                เบอร์โทรศัพท์ติดต่อ <Text style={{ color: '#EF4444' }}>(9-10 หลัก) * (ต้องผ่านการอนุมัติ)</Text>
               </Text>
               <TextInput
                 style={styles.input}
@@ -861,7 +863,7 @@ export default function RiderProfileScreen() {
             {/* Driver License No */}
             <View style={styles.inputGroup}>
               <Text style={styles.label}>
-                เลขที่ใบอนุญาตขับขี่รถจักรยานยนต์ / รถยนต์ * <Text style={{ color: '#EF4444' }}>(บังคับต้องมี)</Text>
+                เลขที่ใบอนุญาตขับขี่รถจักรยานยนต์ / รถยนต์ <Text style={{ color: '#EF4444' }}>(บังคับต้องมี) *</Text>
               </Text>
               <TextInput
                 style={styles.input}
@@ -875,7 +877,7 @@ export default function RiderProfileScreen() {
             {/* Driver License Photo Upload */}
             <View style={styles.inputGroup}>
               <Text style={styles.label}>
-                📸 รูปถ่ายใบอนุญาตขับขี่ (เห็นรายละเอียดชัดเจนและไม่หมดอายุ) * <Text style={{ color: '#EF4444' }}>(บังคับอัปโหลด)</Text>
+                📸 รูปถ่ายใบอนุญาตขับขี่ <Text style={{ color: '#EF4444' }}>(เห็นรายละเอียดชัดเจนและไม่หมดอายุ) * (บังคับอัปโหลด)</Text>
               </Text>
               {driverLicensePhoto ? (
                 <View style={styles.supportingPreviewBox}>
@@ -917,7 +919,7 @@ export default function RiderProfileScreen() {
             {/* Vehicle Plate */}
             <View style={styles.inputGroup}>
               <Text style={styles.label}>
-                หมายเลขทะเบียนรถ * <Text style={{ color: '#EF4444' }}>(ต้องผ่านการอนุมัติ)</Text>
+                หมายเลขทะเบียนรถ <Text style={{ color: '#EF4444' }}>(ต้องผ่านการอนุมัติ) *</Text>
               </Text>
               <TextInput
                 style={styles.input}
@@ -995,7 +997,7 @@ export default function RiderProfileScreen() {
             {/* Bank Account */}
             <View style={styles.inputGroup}>
               <Text style={styles.label}>
-                เลขที่บัญชีธนาคาร (ตัวเลขเท่านั้น) * <Text style={{ color: '#EF4444' }}>(ต้องผ่านการอนุมัติ)</Text>
+                เลขที่บัญชีธนาคาร <Text style={{ color: '#EF4444' }}>(ตัวเลขเท่านั้น) * (ต้องผ่านการอนุมัติ)</Text>
               </Text>
               <TextInput
                 style={styles.input}
@@ -1010,7 +1012,7 @@ export default function RiderProfileScreen() {
             {/* Bank Account Holder Name */}
             <View style={styles.inputGroup}>
               <Text style={styles.label}>
-                ชื่อบัญชีธนาคาร <Text style={styles.hintTag}>(ต้องตรงกับชื่อไรเดอร์ผู้รับเงิน)</Text>
+                ชื่อบัญชีธนาคาร <Text style={{ color: '#EF4444' }}>(ต้องตรงกับชื่อไรเดอร์ผู้รับเงิน)</Text>
               </Text>
               <TextInput
                 style={styles.input}
@@ -1478,7 +1480,7 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   sectionSub: {
-    color: '#71717A',
+    color: '#E4E4E7',
     fontSize: 12,
     marginTop: 2,
   },
@@ -1603,9 +1605,9 @@ const styles = StyleSheet.create({
     marginBottom: 14,
   },
   label: {
-    color: '#D4D4D8',
+    color: '#FFFFFF',
     fontSize: 13,
-    fontWeight: '600',
+    fontWeight: '700',
     marginBottom: 6,
   },
   instantTag: {
@@ -1614,7 +1616,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   hintTag: {
-    color: '#A1A1AA',
+    color: '#E4E4E7',
     fontSize: 11,
     fontWeight: '500',
   },
@@ -1669,7 +1671,7 @@ const styles = StyleSheet.create({
     color: '#FB923C',
   },
   zoneDesc: {
-    color: '#71717A',
+    color: '#E4E4E7',
     fontSize: 11,
     marginTop: 2,
   },
@@ -1679,9 +1681,9 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   statsSectionHeading: {
-    color: '#D4D4D8',
-    fontSize: 12,
-    fontWeight: '700',
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '800',
   },
   statsSectionHint: {
     color: '#FB923C',
@@ -1714,8 +1716,9 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   statBoxLabel: {
-    color: '#71717A',
-    fontSize: 11,
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '700',
   },
   statBoxValue: {
     color: '#FFFFFF',
@@ -1723,7 +1726,7 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
   statBoxSub: {
-    color: '#A1A1AA',
+    color: '#E4E4E7',
     fontSize: 10,
     marginTop: 2,
   },
@@ -1764,9 +1767,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   readOnlyLabel: {
-    color: '#71717A',
-    fontSize: 11,
-    fontWeight: '600',
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '700',
     marginBottom: 2,
   },
   readOnlyValue: {
@@ -1780,17 +1783,17 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   readOnlyAccountNo: {
-    color: '#D4D4D8',
+    color: '#FFFFFF',
     fontSize: 13,
     marginTop: 2,
   },
   readOnlyAccountHolder: {
-    color: '#A1A1AA',
+    color: '#FFFFFF',
     fontSize: 12,
     marginTop: 2,
   },
   readOnlySubValue: {
-    color: '#A1A1AA',
+    color: '#FFFFFF',
     fontSize: 12,
     marginTop: 2,
   },
@@ -1846,7 +1849,7 @@ const styles = StyleSheet.create({
     marginBottom: 14,
   },
   securityBannerText: {
-    color: '#A1A1AA',
+    color: '#FFFFFF',
     fontSize: 12,
     lineHeight: 18,
   },
@@ -2163,7 +2166,7 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   detailSectionTitle: {
-    color: '#D4D4D8',
+    color: '#FFFFFF',
     fontSize: 13,
     fontWeight: '800',
     marginBottom: 8,
@@ -2175,7 +2178,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   ratingBarLabel: {
-    color: '#A1A1AA',
+    color: '#FFFFFF',
     fontSize: 12,
     width: 44,
   },
@@ -2192,7 +2195,7 @@ const styles = StyleSheet.create({
     borderRadius: 4,
   },
   ratingBarCount: {
-    color: '#D4D4D8',
+    color: '#FFFFFF',
     fontSize: 11,
     minWidth: 80,
     textAlign: 'right',
@@ -2212,7 +2215,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   metricLabel: {
-    color: '#71717A',
+    color: '#FFFFFF',
     fontSize: 11,
     marginBottom: 4,
     textAlign: 'center',
@@ -2237,13 +2240,13 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   commentText: {
-    color: '#E4E4E7',
+    color: '#FFFFFF',
     fontSize: 12,
     lineHeight: 18,
     marginBottom: 4,
   },
   commentTime: {
-    color: '#71717A',
+    color: '#E4E4E7',
     fontSize: 10,
   },
   zoneStatRow: {
@@ -2254,7 +2257,7 @@ const styles = StyleSheet.create({
     borderBottomColor: '#1F1F23',
   },
   zoneStatName: {
-    color: '#D4D4D8',
+    color: '#FFFFFF',
     fontSize: 12,
   },
   zoneStatVal: {
@@ -2292,7 +2295,7 @@ const styles = StyleSheet.create({
     marginBottom: 2,
   },
   orderHistoryMeta: {
-    color: '#71717A',
+    color: '#E4E4E7',
     fontSize: 11,
   },
   policyBox: {
@@ -2304,7 +2307,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   policyItem: {
-    color: '#A1A1AA',
+    color: '#FFFFFF',
     fontSize: 12,
     lineHeight: 18,
   },
@@ -2324,7 +2327,7 @@ const styles = StyleSheet.create({
     borderBottomColor: '#222227',
   },
   rateCol1: {
-    color: '#D4D4D8',
+    color: '#FFFFFF',
     fontSize: 12,
   },
   rateCol2: {
@@ -2360,7 +2363,7 @@ const styles = StyleSheet.create({
     borderBottomColor: '#222227',
   },
   vehicleInfoLabel: {
-    color: '#A1A1AA',
+    color: '#FFFFFF',
     fontSize: 12,
   },
   vehicleInfoVal: {
