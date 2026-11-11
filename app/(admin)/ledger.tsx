@@ -15,11 +15,15 @@ import {
 } from 'react-native';
 import { supabase } from '../../src/lib/supabase';
 import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
+import { BankLogo } from '../../src/components/BankLogo';
 import { DemoStore } from '../../src/services/demoStore';
 import {
   PlatformFinanceService,
   type AnnualFinanceSummary,
   type FinanceLedgerEntry,
+  type PayoutTransactionItem,
+  type YearPayoutSummary,
+  type DayPayoutGroup,
 } from '../../src/services/platformFinanceService';
 
 type ReconciliationItem = {
@@ -50,6 +54,22 @@ type MerchantInvoice = {
   } | null;
 };
 
+const MONTHS_LIST: { id: number | 'all'; label: string }[] = [
+  { id: 'all', label: 'ทั้งหมด (ทั้งปี)' },
+  { id: 1, label: 'ม.ค.' },
+  { id: 2, label: 'ก.พ.' },
+  { id: 3, label: 'มี.ค.' },
+  { id: 4, label: 'เม.ย.' },
+  { id: 5, label: 'พ.ค.' },
+  { id: 6, label: 'มิ.ย.' },
+  { id: 7, label: 'ก.ค.' },
+  { id: 8, label: 'ส.ค.' },
+  { id: 9, label: 'ก.ย.' },
+  { id: 10, label: 'ต.ค.' },
+  { id: 11, label: 'พ.ย.' },
+  { id: 12, label: 'ธ.ค.' },
+];
+
 export default function AdminLedgerScreen() {
   const [activeSubTab, setActiveSubTab] = useState<'ledger' | 'settlement' | 'rider_bonus'>('ledger');
 
@@ -61,7 +81,17 @@ export default function AdminLedgerScreen() {
   const [financeLedgerEntries, setFinanceLedgerEntries] = useState<FinanceLedgerEntry[]>([]);
   const [reconciliation, setReconciliation] = useState<ReconciliationItem[]>([]);
 
-  // Invoices & settlement state
+  // Payouts for Merchants & Riders (แสดงยอดการโอนเงินให้ร้านค้าและไรเดอร์ • ตัดรอบ 1 ปี • ย้อนหลัง 5 ปี • แยก วัน/เดือน/ปี)
+  const [yearPayoutSummary, setYearPayoutSummary] = useState<YearPayoutSummary | null>(null);
+  const [allYearsPayoutSummary, setAllYearsPayoutSummary] = useState<YearPayoutSummary[]>([]);
+  const [payoutTransactions, setPayoutTransactions] = useState<PayoutTransactionItem[]>([]);
+  const [dayPayoutGroups, setDayPayoutGroups] = useState<DayPayoutGroup[]>([]);
+  const [selectedMonth, setSelectedMonth] = useState<number | 'all'>('all');
+  const [recipientFilter, setRecipientFilter] = useState<'all' | 'merchant' | 'rider'>('all');
+  const [viewMode, setViewMode] = useState<'daily' | 'all'>('daily');
+  const [selectedPayoutDetail, setSelectedPayoutDetail] = useState<PayoutTransactionItem | null>(null);
+
+  // Invoices & settlement state (Legacy batch process)
   const [invoices, setInvoices] = useState<MerchantInvoice[]>([]);
   const [generatingInvoices, setGeneratingInvoices] = useState(false);
   const [selectedInvoice, setSelectedInvoice] = useState<MerchantInvoice | null>(null);
@@ -74,9 +104,9 @@ export default function AdminLedgerScreen() {
 
   useEffect(() => {
     loadData();
-  }, [activeSubTab, selectedYear]);
+  }, [activeSubTab, selectedYear, selectedMonth, recipientFilter]);
 
-  // Subscribe to real-time order updates (when any order is delivered/completed)
+  // Subscribe to real-time order & withdrawal updates (automatic revenue & payout accumulation)
   useEffect(() => {
     const unsubscribe = DemoStore.subscribeOrders((order, action) => {
       if (action === 'status_changed' || action === 'created') {
@@ -91,6 +121,7 @@ export default function AdminLedgerScreen() {
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
       window.addEventListener('dumri_order_event', handleWebEvent);
       window.addEventListener('dumri_merchant_wallet_event', handleWebEvent);
+      window.addEventListener('dumri_withdrawal_event', handleWebEvent);
     }
 
     return () => {
@@ -98,9 +129,10 @@ export default function AdminLedgerScreen() {
       if (Platform.OS === 'web' && typeof window !== 'undefined') {
         window.removeEventListener('dumri_order_event', handleWebEvent);
         window.removeEventListener('dumri_merchant_wallet_event', handleWebEvent);
+        window.removeEventListener('dumri_withdrawal_event', handleWebEvent);
       }
     };
-  }, [selectedYear]);
+  }, [selectedYear, selectedMonth, recipientFilter, activeSubTab]);
 
   const loadData = async () => {
     try {
@@ -143,6 +175,27 @@ export default function AdminLedgerScreen() {
           },
         ]);
       } else if (activeSubTab === 'settlement') {
+        // 1. Annual Payout Summary for selected year
+        const pSummary = await PlatformFinanceService.getYearPayoutSummary(selectedYear);
+        setYearPayoutSummary(pSummary);
+
+        // 2. 5-Year Comparative Payout Summaries
+        const allPSummaries = await PlatformFinanceService.getAllYearsPayoutSummary();
+        setAllYearsPayoutSummary(allPSummaries);
+
+        // 3. Transactions with filters for month & recipient
+        const txs = await PlatformFinanceService.getPayoutTransactions(
+          selectedYear,
+          selectedMonth,
+          recipientFilter
+        );
+        setPayoutTransactions(txs);
+
+        // 4. Daily Groups
+        const groups = PlatformFinanceService.groupPayoutsByDay(txs);
+        setDayPayoutGroups(groups);
+
+        // 5. Invoices (for legacy batch process)
         const { data: invData, error } = await supabase
           .from('merchant_invoices')
           .select(`
@@ -229,6 +282,152 @@ export default function AdminLedgerScreen() {
     }
   };
 
+  // Calculations for current Tab 2 filter view
+  const currentFilteredMerchantAmount = payoutTransactions
+    .filter((t) => t.recipient_type === 'merchant')
+    .reduce((sum, t) => sum + t.amount, 0);
+
+  const currentFilteredRiderAmount = payoutTransactions
+    .filter((t) => t.recipient_type === 'rider')
+    .reduce((sum, t) => sum + t.amount, 0);
+
+  const currentFilteredTotalAmount =
+    currentFilteredMerchantAmount + currentFilteredRiderAmount;
+
+  const currentFilteredMerchantCount = payoutTransactions.filter(
+    (t) => t.recipient_type === 'merchant'
+  ).length;
+
+  const currentFilteredRiderCount = payoutTransactions.filter(
+    (t) => t.recipient_type === 'rider'
+  ).length;
+
+  const displayTotalPayout =
+    selectedMonth === 'all' && recipientFilter === 'all'
+      ? (yearPayoutSummary?.total_payout_amount ?? currentFilteredTotalAmount)
+      : currentFilteredTotalAmount;
+
+  const displayMerchantPayout =
+    selectedMonth === 'all' && recipientFilter === 'all'
+      ? (yearPayoutSummary?.merchant_payout_amount ?? currentFilteredMerchantAmount)
+      : currentFilteredMerchantAmount;
+
+  const displayRiderPayout =
+    selectedMonth === 'all' && recipientFilter === 'all'
+      ? (yearPayoutSummary?.rider_payout_amount ?? currentFilteredRiderAmount)
+      : currentFilteredRiderAmount;
+
+  const displayTotalCount =
+    selectedMonth === 'all' && recipientFilter === 'all'
+      ? (yearPayoutSummary?.total_transactions_count ?? payoutTransactions.length)
+      : payoutTransactions.length;
+
+  const displayMerchantCount =
+    selectedMonth === 'all' && recipientFilter === 'all'
+      ? (yearPayoutSummary?.merchant_count ?? currentFilteredMerchantCount)
+      : currentFilteredMerchantCount;
+
+  const displayRiderCount =
+    selectedMonth === 'all' && recipientFilter === 'all'
+      ? (yearPayoutSummary?.rider_count ?? currentFilteredRiderCount)
+      : currentFilteredRiderCount;
+
+  const merchantPercent =
+    displayTotalPayout > 0
+      ? Math.round((displayMerchantPayout / displayTotalPayout) * 100)
+      : 0;
+  const riderPercent =
+    displayTotalPayout > 0 ? Math.max(0, 100 - merchantPercent) : 0;
+
+  const renderPayoutItem = (item: PayoutTransactionItem) => {
+    const isMerchant = item.recipient_type === 'merchant';
+    return (
+      <TouchableOpacity
+        key={item.id}
+        style={styles.payoutItemCard}
+        onPress={() => setSelectedPayoutDetail(item)}
+        activeOpacity={0.7}
+      >
+        <View style={styles.payoutItemMainRow}>
+          {/* Avatar Icon */}
+          <View
+            style={[
+              styles.payoutItemAvatar,
+              { backgroundColor: isMerchant ? '#064E3B' : '#0C4A6E' },
+            ]}
+          >
+            <Text style={{ fontSize: 18 }}>{isMerchant ? '🏪' : '🛵'}</Text>
+          </View>
+
+          {/* Info Center */}
+          <View style={styles.payoutItemCenter}>
+            <View style={styles.payoutNameRow}>
+              <Text style={styles.payoutItemName} numberOfLines={1}>
+                {item.recipient_name}
+              </Text>
+              <View
+                style={[
+                  styles.recipientTypePill,
+                  { backgroundColor: isMerchant ? '#064E3B' : '#0C4A6E' },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.recipientTypeText,
+                    { color: isMerchant ? '#34D399' : '#38BDF8' },
+                  ]}
+                >
+                  {isMerchant ? 'ร้านค้า' : 'ไรเดอร์'}
+                </Text>
+              </View>
+            </View>
+
+            <Text style={styles.payoutItemSub} numberOfLines={1}>
+              {item.type_label}
+            </Text>
+
+            {/* Bank Logo & Account */}
+            <View style={styles.payoutBankRow}>
+              <BankLogo bankName={item.bank_name} size={15} />
+              <Text style={styles.payoutBankText}>
+                {item.bank_name} • {item.bank_account}
+              </Text>
+            </View>
+
+            {/* Meta Row (Time & Ref) */}
+            <View style={styles.payoutMetaRow}>
+              <Text style={styles.payoutTimeText}>
+                🕒 {new Date(item.transfer_at).toLocaleString('th-TH', {
+                  dateStyle: 'short',
+                  timeStyle: 'short',
+                })}
+              </Text>
+              <View style={styles.payoutRefBadge}>
+                <Text style={styles.payoutRefText}>Ref: {item.transfer_reference}</Text>
+              </View>
+            </View>
+          </View>
+
+          {/* Right Amount */}
+          <View style={styles.payoutItemRight}>
+            <Text
+              style={[
+                styles.payoutAmountText,
+                { color: isMerchant ? '#34D399' : '#38BDF8' },
+              ]}
+            >
+              +{item.amount.toLocaleString(undefined, { minimumFractionDigits: 2 })} ฿
+            </Text>
+            <View style={styles.payoutSuccessPill}>
+              <Text style={styles.payoutSuccessText}>✓ โอนสำเร็จ</Text>
+            </View>
+            <Text style={styles.payoutDetailHint}>ดูรายละเอียด ➔</Text>
+          </View>
+        </View>
+      </TouchableOpacity>
+    );
+  };
+
   return (
     <SafeAreaView style={styles.safeContainer}>
       <View style={styles.header}>
@@ -270,7 +469,7 @@ export default function AdminLedgerScreen() {
               activeSubTab === 'settlement' && styles.tabBtnTextActive,
             ]}
           >
-            🏦 โอนร้านค้า (10-12น.)
+            💸 ยอดโอนร้านค้า & ไรเดอร์
           </Text>
         </TouchableOpacity>
       </View>
@@ -547,7 +746,7 @@ export default function AdminLedgerScreen() {
           </View>
         </ScrollView>
       ) : (
-        /* Settlement Tab */
+        /* Settlement Tab (ยอดโอนร้านค้า & ไรเดอร์) */
         <ScrollView
           style={styles.container}
           contentContainerStyle={styles.content}
@@ -562,11 +761,368 @@ export default function AdminLedgerScreen() {
             />
           }
         >
-          {/* Daily Accounting & Shop Invoices Card */}
+          {/* 1. Year Selector (ตัดรอบทุก 1 ปี • ดูย้อนหลัง 5 ปี) */}
+          <View style={styles.yearSelectorCard}>
+            <View style={styles.yearSelectorHeader}>
+              <Text style={styles.yearSelectorTitle}>📅 เลือกรอบปีงบประมาณ (ตัดรอบทุก 1 ปี • ดูย้อนหลัง 5 ปี)</Text>
+              <View
+                style={[
+                  styles.periodStatusPill,
+                  selectedYear === PlatformFinanceService.CURRENT_YEAR ? styles.pillActive : styles.pillClosed,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.periodStatusText,
+                    selectedYear === PlatformFinanceService.CURRENT_YEAR ? styles.pillActiveText : styles.pillClosedText,
+                  ]}
+                >
+                  {selectedYear === PlatformFinanceService.CURRENT_YEAR ? '🟢 กำลังสะสม (Active)' : '🔒 ปิดรอบแล้ว (Closed)'}
+                </Text>
+              </View>
+            </View>
+
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.yearPillsRow}>
+              {availableYears.map((yr) => {
+                const isSelected = yr === selectedYear;
+                const isCurrent = yr === PlatformFinanceService.CURRENT_YEAR;
+                const thYr = yr + 543;
+                return (
+                  <TouchableOpacity
+                    key={yr}
+                    style={[styles.yearPill, isSelected && styles.yearPillActive]}
+                    onPress={() => setSelectedYear(yr)}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={[styles.yearPillText, isSelected && styles.yearPillTextActive]}>
+                      {isCurrent ? `✨ ${yr} (ปีปัจจุบัน)` : `${yr} (พ.ศ. ${thYr})`}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+
+            <View style={styles.periodBanner}>
+              <Text style={styles.periodBannerText}>
+                📌 รอบการโอนเงินประจำปี: 1 ม.ค. – 31 ธ.ค. {selectedYear} (พ.ศ. {selectedYear + 543})
+              </Text>
+            </View>
+          </View>
+
+          {/* 2. Grand Total Combined Payout Card (แสดงยอดเป็นจำนวนรวม) */}
+          <View style={styles.payoutGrandCard}>
+            <View style={styles.payoutGrandHeaderRow}>
+              <Text style={styles.payoutGrandTitle}>
+                💰 ยอดเงินโอนรวมทั้งหมด (Total Payouts)
+              </Text>
+              <View style={styles.verifiedBadge}>
+                <Text style={styles.verifiedBadgeText}>✓ โอนสำเร็จเข้าบัญชี</Text>
+              </View>
+            </View>
+            <Text style={styles.payoutGrandSubtitle}>
+              สรุปยอดโอนให้ร้านค้าและไรเดอร์ รอบปี {selectedYear}{' '}
+              {selectedMonth !== 'all'
+                ? `(เฉพาะเดือน ${MONTHS_LIST.find((m) => m.id === selectedMonth)?.label})`
+                : '(ตัดรอบสะสมทั้งปี)'}
+            </Text>
+
+            <View style={styles.payoutGrandAmountBox}>
+              <Text style={styles.payoutGrandAmount}>
+                {displayTotalPayout.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                <Text style={styles.payoutGrandUnit}> ฿</Text>
+              </Text>
+            </View>
+
+            <View style={styles.payoutGrandStatsRow}>
+              <View style={styles.payoutGrandStatItem}>
+                <Text style={styles.payoutGrandStatLbl}>🏪 สัดส่วนโอนร้านค้า</Text>
+                <Text style={[styles.payoutGrandStatVal, { color: '#34D399' }]}>
+                  {displayMerchantPayout.toLocaleString()} ฿ ({merchantPercent}%)
+                </Text>
+              </View>
+              <View style={styles.payoutGrandStatDivider} />
+              <View style={styles.payoutGrandStatItem}>
+                <Text style={styles.payoutGrandStatLbl}>🛵 สัดส่วนโอนไรเดอร์</Text>
+                <Text style={[styles.payoutGrandStatVal, { color: '#38BDF8' }]}>
+                  {displayRiderPayout.toLocaleString()} ฿ ({riderPercent}%)
+                </Text>
+              </View>
+              <View style={styles.payoutGrandStatDivider} />
+              <View style={styles.payoutGrandStatItem}>
+                <Text style={styles.payoutGrandStatLbl}>⚡ โอนสำเร็จทั้งหมด</Text>
+                <Text style={[styles.payoutGrandStatVal, { color: '#FACC15' }]}>
+                  {displayTotalCount} รายการ
+                </Text>
+              </View>
+            </View>
+          </View>
+
+          {/* 3. Category Split Cards: Merchant vs Rider */}
+          <View style={styles.payoutSplitRow}>
+            {/* Merchant Card */}
+            <TouchableOpacity
+              style={[
+                styles.payoutCategoryCard,
+                recipientFilter === 'merchant' && styles.payoutCategoryCardSelectedMerchant,
+              ]}
+              onPress={() => setRecipientFilter(recipientFilter === 'merchant' ? 'all' : 'merchant')}
+              activeOpacity={0.8}
+            >
+              <View style={styles.catCardHeader}>
+                <View style={[styles.catIconWrap, { backgroundColor: '#064E3B' }]}>
+                  <Text style={{ fontSize: 18 }}>🏪</Text>
+                </View>
+                <View style={[styles.catBadge, { backgroundColor: '#064E3B' }]}>
+                  <Text style={[styles.catBadgeText, { color: '#34D399' }]}>
+                    {displayMerchantCount} รายการ
+                  </Text>
+                </View>
+              </View>
+              <Text style={styles.catCardTitle}>ยอดโอนร้านค้าสุทธิ</Text>
+              <Text style={styles.catCardSub}>ค่าอาหารหลังหักส่วนแบ่ง GP</Text>
+              <Text style={[styles.catCardAmount, { color: '#34D399' }]}>
+                {displayMerchantPayout.toLocaleString(undefined, { minimumFractionDigits: 2 })} ฿
+              </Text>
+              <Text style={styles.catCardHint}>
+                {recipientFilter === 'merchant' ? '✓ กำลังกรองเฉพาะร้านค้า' : 'คลิกเพื่อกรองดูเฉพาะร้านค้า ➔'}
+              </Text>
+            </TouchableOpacity>
+
+            {/* Rider Card */}
+            <TouchableOpacity
+              style={[
+                styles.payoutCategoryCard,
+                recipientFilter === 'rider' && styles.payoutCategoryCardSelectedRider,
+              ]}
+              onPress={() => setRecipientFilter(recipientFilter === 'rider' ? 'all' : 'rider')}
+              activeOpacity={0.8}
+            >
+              <View style={styles.catCardHeader}>
+                <View style={[styles.catIconWrap, { backgroundColor: '#0C4A6E' }]}>
+                  <Text style={{ fontSize: 18 }}>🛵</Text>
+                </View>
+                <View style={[styles.catBadge, { backgroundColor: '#0C4A6E' }]}>
+                  <Text style={[styles.catBadgeText, { color: '#38BDF8' }]}>
+                    {displayRiderCount} รายการ
+                  </Text>
+                </View>
+              </View>
+              <Text style={styles.catCardTitle}>ยอดโอนไรเดอร์ 100%</Text>
+              <Text style={styles.catCardSub}>ค่าจัดส่งเต็มจำนวน + โบนัส</Text>
+              <Text style={[styles.catCardAmount, { color: '#38BDF8' }]}>
+                {displayRiderPayout.toLocaleString(undefined, { minimumFractionDigits: 2 })} ฿
+              </Text>
+              <Text style={styles.catCardHint}>
+                {recipientFilter === 'rider' ? '✓ กำลังกรองเฉพาะไรเดอร์' : 'คลิกเพื่อกรองดูเฉพาะไรเดอร์ ➔'}
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          {/* 4. 5-Year Historical Comparative Table */}
+          <View style={styles.card}>
+            <View style={styles.cardTitleRow}>
+              <Text style={styles.cardTitle}>📊 สรุปเปรียบเทียบยอดโอนย้อนหลัง 5 ปี (2022 – 2026)</Text>
+            </View>
+            <Text style={styles.compSub}>
+              ตัดรอบบัญชีการโอนเงินปีละ 1 ครั้ง สามารถคลิกที่แถวเพื่อสลับดูข้อมูลของปีนั้นๆ ได้ทันที
+            </Text>
+
+            <View style={styles.tableWrapper}>
+              <View style={styles.tableHeaderRow}>
+                <Text style={[styles.tableTh, { flex: 1.2 }]}>ปีงบประมาณ</Text>
+                <Text style={[styles.tableTh, { flex: 1.3, textAlign: 'right' }]}>🏪 ร้านค้า (฿)</Text>
+                <Text style={[styles.tableTh, { flex: 1.3, textAlign: 'right' }]}>🛵 ไรเดอร์ (฿)</Text>
+                <Text style={[styles.tableTh, { flex: 1.5, textAlign: 'right' }]}>💰 รวมโอน (฿)</Text>
+                <Text style={[styles.tableTh, { flex: 1.2, textAlign: 'center' }]}>สถานะ</Text>
+              </View>
+
+              {allYearsPayoutSummary.map((item) => {
+                const isSelected = item.year === selectedYear;
+                const isCurrent = item.year === PlatformFinanceService.CURRENT_YEAR;
+                return (
+                  <TouchableOpacity
+                    key={item.year}
+                    style={[styles.tableRow, isSelected && styles.tableRowActive]}
+                    onPress={() => setSelectedYear(item.year)}
+                    activeOpacity={0.7}
+                  >
+                    <View style={{ flex: 1.2 }}>
+                      <Text style={[styles.tableTdBold, isSelected && { color: '#FACC15' }]}>
+                        {item.year}
+                      </Text>
+                      <Text style={styles.tableSubtext}>พ.ศ. {item.year + 543}</Text>
+                    </View>
+
+                    <Text style={[styles.tableTd, { flex: 1.3, textAlign: 'right', color: '#34D399', fontWeight: '700' }]}>
+                      {item.merchant_payout_amount.toLocaleString()}
+                    </Text>
+
+                    <Text style={[styles.tableTd, { flex: 1.3, textAlign: 'right', color: '#38BDF8', fontWeight: '700' }]}>
+                      {item.rider_payout_amount.toLocaleString()}
+                    </Text>
+
+                    <Text style={[styles.tableTdBold, { flex: 1.5, textAlign: 'right', color: '#FACC15' }]}>
+                      {item.total_payout_amount.toLocaleString()}
+                    </Text>
+
+                    <View style={{ flex: 1.2, alignItems: 'center' }}>
+                      <View
+                        style={[
+                          styles.tableStatusBadge,
+                          isCurrent ? styles.tableStatusActive : styles.tableStatusClosed,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.tableStatusText,
+                            isCurrent ? styles.tableStatusActiveText : styles.tableStatusClosedText,
+                          ]}
+                        >
+                          {isCurrent ? 'กำลังสะสม' : 'ปิดรอบ'}
+                        </Text>
+                      </View>
+                    </View>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </View>
+
+          {/* 5. Interactive Drill-down Filters (ตามวัน เดือน ปี) */}
+          <View style={styles.filterSectionCard}>
+            <View style={styles.filterHeaderRow}>
+              <Text style={styles.filterSectionTitle}>
+                🔍 คลิกดูแยกรายละเอียดตาม วัน เดือน ปี (รอบปี {selectedYear})
+              </Text>
+              {(selectedMonth !== 'all' || recipientFilter !== 'all') && (
+                <TouchableOpacity
+                  onPress={() => {
+                    setSelectedMonth('all');
+                    setRecipientFilter('all');
+                  }}
+                  style={styles.clearFilterBtn}
+                >
+                  <Text style={styles.clearFilterText}>↺ ล้างตัวกรอง</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+
+            {/* Month Filter Bar */}
+            <Text style={styles.filterLabel}>🗓️ เลือกรอบเดือน (ประจำปี {selectedYear}):</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.monthPillsRow}>
+              {MONTHS_LIST.map((m) => {
+                const isActive = selectedMonth === m.id;
+                return (
+                  <TouchableOpacity
+                    key={String(m.id)}
+                    style={[styles.monthPill, isActive && styles.monthPillActive]}
+                    onPress={() => setSelectedMonth(m.id)}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={[styles.monthPillText, isActive && styles.monthPillTextActive]}>
+                      {m.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+
+            {/* Recipient Filter & View Mode */}
+            <View style={styles.filterControlsRow}>
+              <View style={styles.recipientFilterGroup}>
+                <TouchableOpacity
+                  style={[styles.recFilterBtn, recipientFilter === 'all' && styles.recFilterBtnActive]}
+                  onPress={() => setRecipientFilter('all')}
+                >
+                  <Text style={[styles.recFilterBtnText, recipientFilter === 'all' && styles.recFilterBtnTextActive]}>
+                    ทั้งหมด ({payoutTransactions.length})
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.recFilterBtn, recipientFilter === 'merchant' && styles.recFilterBtnActiveMerchant]}
+                  onPress={() => setRecipientFilter('merchant')}
+                >
+                  <Text style={[styles.recFilterBtnText, recipientFilter === 'merchant' && styles.recFilterBtnTextActiveMerchant]}>
+                    🏪 ร้านค้า ({displayMerchantCount})
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.recFilterBtn, recipientFilter === 'rider' && styles.recFilterBtnActiveRider]}
+                  onPress={() => setRecipientFilter('rider')}
+                >
+                  <Text style={[styles.recFilterBtnText, recipientFilter === 'rider' && styles.recFilterBtnTextActiveRider]}>
+                    🛵 ไรเดอร์ ({displayRiderCount})
+                  </Text>
+                </TouchableOpacity>
+              </View>
+
+              <View style={styles.viewModeToggleGroup}>
+                <TouchableOpacity
+                  style={[styles.viewModeBtn, viewMode === 'daily' && styles.viewModeBtnActive]}
+                  onPress={() => setViewMode('daily')}
+                >
+                  <Text style={[styles.viewModeBtnText, viewMode === 'daily' && styles.viewModeBtnTextActive]}>
+                    📅 แยกตามวัน
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.viewModeBtn, viewMode === 'all' && styles.viewModeBtnActive]}
+                  onPress={() => setViewMode('all')}
+                >
+                  <Text style={[styles.viewModeBtnText, viewMode === 'all' && styles.viewModeBtnTextActive]}>
+                    📜 ทั้งหมด
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          </View>
+
+          {/* 6. Transactions List */}
+          {payoutTransactions.length === 0 ? (
+            <View style={styles.emptyBox}>
+              <Text style={styles.emptyText}>ไม่พบรายการโอนเงินตามเงื่อนไขที่เลือก</Text>
+            </View>
+          ) : viewMode === 'daily' ? (
+            dayPayoutGroups.map((group) => (
+              <View key={group.date_str} style={styles.dayGroupCard}>
+                {/* Day Header */}
+                <View style={styles.dayGroupHeader}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.dayGroupDateTitle}>
+                      📅 {group.day_of_week}ที่ {group.date_display}
+                    </Text>
+                    <Text style={styles.dayGroupSubTitle}>
+                      🏪 ร้านค้า: {group.merchant_amount.toLocaleString()} ฿  •  🛵 ไรเดอร์: {group.rider_amount.toLocaleString()} ฿
+                    </Text>
+                  </View>
+                  <View style={styles.dayGroupTotalBadge}>
+                    <Text style={styles.dayGroupTotalText}>
+                      รวมวันนึ้ {group.total_amount.toLocaleString()} ฿
+                    </Text>
+                    <Text style={styles.dayGroupCountText}>{group.items_count} รายการ</Text>
+                  </View>
+                </View>
+
+                {/* Day Items */}
+                {group.items.map((item) => renderPayoutItem(item))}
+              </View>
+            ))
+          ) : (
+            <View style={styles.card}>
+              <View style={styles.cardTitleRow}>
+                <Text style={styles.cardTitle}>
+                  📜 รายการโอนเงินทั้งหมด ({payoutTransactions.length} รายการ)
+                </Text>
+              </View>
+              {payoutTransactions.map((item) => renderPayoutItem(item))}
+            </View>
+          )}
+
+          {/* 7. Daily Batch Invoice Generation Card (เดิมสำหรับประมวลผลรอบบิลร้านค้า) */}
           <View style={styles.cutoffCard}>
-            <Text style={styles.cutoffHeader}>📊 สรุปยอดบัญชี & บิลร้านค้า</Text>
+            <Text style={styles.cutoffHeader}>⚡ ประมวลผลรอบโอนเงินอัตโนมัติ (รอบประจำวัน)</Text>
             <Text style={styles.cutoffDesc}>
-              คำนวณยอดขายสำเร็จ หัก GP 7% และสรุปยอดสุทธิของร้านค้าเพื่อตรวจสอบกับยอดแจ้งถอนเงิน
+              คำนวณยอดขายสำเร็จ หักส่วนแบ่ง GP และตัดรอบบิลโอนเงินสุทธิให้ร้านค้าประจำรอบวัน (10:00 - 12:00 น.)
             </Text>
             <TouchableOpacity
               style={styles.cutoffBtn}
@@ -576,93 +1132,10 @@ export default function AdminLedgerScreen() {
               {generatingInvoices ? (
                 <ActivityIndicator color="#000000" />
               ) : (
-                <Text style={styles.cutoffBtnText}>⚡ กดประมวลผลสรุปบิลร้านค้า</Text>
+                <Text style={styles.cutoffBtnText}>⚡ กดประมวลผลสรุปบิลรอบวัน</Text>
               )}
             </TouchableOpacity>
           </View>
-
-          <Text style={styles.sectionTitle}>
-            📋 รายการบิลร้านค้า ({invoices.length} บิล)
-          </Text>
-
-          {invoices.length === 0 ? (
-            <View style={styles.emptyBox}>
-              <Text style={styles.emptyText}>ยังไม่มีบิลที่สร้างในระบบ</Text>
-            </View>
-          ) : (
-            invoices.map((inv) => (
-              <View key={inv.id} style={styles.card}>
-                <View style={styles.cardTitleRow}>
-                  <Text style={styles.invoiceShop}>
-                    🏪 {inv.merchant_profiles?.shop_name || `ร้าน ID #${inv.merchant_id}`}
-                  </Text>
-                  <View
-                    style={[
-                      styles.statusBadge,
-                      inv.status === 'paid' ? styles.statusOk : styles.statusPending,
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.statusBadgeText,
-                        inv.status === 'paid' ? styles.statusTextOk : styles.statusTextPending,
-                      ]}
-                    >
-                      {inv.status === 'paid' ? 'โอนแล้ว' : 'รอโอนเงิน'}
-                    </Text>
-                  </View>
-                </View>
-
-                <Text style={styles.periodText}>
-                  รอบ: {inv.period_start} ถึง {inv.period_end} ({inv.total_orders} ออเดอร์)
-                </Text>
-
-                <View style={styles.invoiceFinancialRow}>
-                  <View>
-                    <Text style={styles.invFinLbl}>ยอดขายรวม</Text>
-                    <Text style={styles.invFinVal}>{inv.total_sales} ฿</Text>
-                  </View>
-                  <View>
-                    <Text style={styles.invFinLbl}>หัก GP</Text>
-                    <Text style={[styles.invFinVal, { color: '#EF4444' }]}>
-                      -{inv.gp_amount} ฿
-                    </Text>
-                  </View>
-                  <View>
-                    <Text style={styles.invFinLbl}>ยอดโอนสุทธิ</Text>
-                    <Text style={[styles.invFinVal, { color: '#4ADE80' }]}>
-                      {inv.merchant_payout} ฿
-                    </Text>
-                  </View>
-                </View>
-
-                {inv.merchant_profiles?.bank_account && (
-                  <Text style={styles.bankText}>
-                    🏦 ธนาคาร: {inv.merchant_profiles.bank_name || '-'}{' '}
-                    เลขบัญชี: {inv.merchant_profiles.bank_account}
-                  </Text>
-                )}
-
-                {inv.status === 'paid' ? (
-                  <View style={styles.paidInfoBox}>
-                    <Text style={styles.paidInfoText}>
-                      ✓ โอนเมื่อ: {new Date(inv.paid_at || '').toLocaleString('th-TH')}{'\n'}
-                      เลขอ้างอิง: {inv.payout_reference}
-                    </Text>
-                  </View>
-                ) : (
-                  <TouchableOpacity
-                    style={styles.payoutActionBtn}
-                    onPress={() => setSelectedInvoice(inv)}
-                  >
-                    <Text style={styles.payoutActionBtnText}>
-                      💸 บันทึกการโอนเงินสุทธิ ({inv.merchant_payout} ฿)
-                    </Text>
-                  </TouchableOpacity>
-                )}
-              </View>
-            ))
-          )}
         </ScrollView>
       )}
 
@@ -726,6 +1199,181 @@ export default function AdminLedgerScreen() {
                 )}
               </TouchableOpacity>
             </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Detailed Payout Modal (สลิปและรายละเอียดการโอนเงิน) */}
+      <Modal
+        visible={!!selectedPayoutDetail}
+        transparent={true}
+        animationType="fade"
+        onRequestClose={() => setSelectedPayoutDetail(null)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.payoutModalContent}>
+            <View style={styles.payoutModalHeader}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <Text style={{ fontSize: 20 }}>
+                  {selectedPayoutDetail?.recipient_type === 'merchant' ? '🏪' : '🛵'}
+                </Text>
+                <Text style={styles.payoutModalTitle}>
+                  สลิปและรายละเอียดการโอนเงิน
+                </Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => setSelectedPayoutDetail(null)}
+                style={styles.modalCloseBtn}
+              >
+                <Text style={styles.modalCloseBtnText}>✕</Text>
+              </TouchableOpacity>
+            </View>
+
+            {/* Amount Box */}
+            <View style={styles.payoutModalAmountBox}>
+              <Text style={styles.payoutModalAmountLbl}>ยอดเงินโอนเข้าบัญชีสุทธิ</Text>
+              <Text
+                style={[
+                  styles.payoutModalAmountVal,
+                  {
+                    color:
+                      selectedPayoutDetail?.recipient_type === 'merchant'
+                        ? '#34D399'
+                        : '#38BDF8',
+                  },
+                ]}
+              >
+                {selectedPayoutDetail?.amount.toLocaleString(undefined, {
+                  minimumFractionDigits: 2,
+                })}{' '}
+                ฿
+              </Text>
+              <View style={styles.payoutModalStatusRow}>
+                <Text style={styles.payoutModalStatusText}>
+                  ✓ ดำเนินการโอนเงินสำเร็จเข้าบัญชีเรียบร้อย (Transferred)
+                </Text>
+              </View>
+            </View>
+
+            {/* Recipient Details */}
+            <View style={styles.payoutModalCard}>
+              <Text style={styles.payoutModalSecTitle}>👤 ข้อมูลผู้รับโอน</Text>
+              <View style={styles.payoutModalRow}>
+                <Text style={styles.payoutModalLbl}>ประเภทผู้รับ:</Text>
+                <Text style={styles.payoutModalValBold}>
+                  {selectedPayoutDetail?.recipient_type === 'merchant'
+                    ? '🏪 ร้านค้าพาร์ทเนอร์'
+                    : '🛵 ไรเดอร์พาร์ทเนอร์'}
+                </Text>
+              </View>
+              <View style={styles.payoutModalRow}>
+                <Text style={styles.payoutModalLbl}>ชื่อผู้รับ:</Text>
+                <Text style={styles.payoutModalValBold}>
+                  {selectedPayoutDetail?.recipient_name}
+                </Text>
+              </View>
+              {selectedPayoutDetail?.recipient_subname && (
+                <View style={styles.payoutModalRow}>
+                  <Text style={styles.payoutModalLbl}>ข้อมูลเพิ่มเติม:</Text>
+                  <Text style={styles.payoutModalVal}>
+                    {selectedPayoutDetail?.recipient_subname}
+                  </Text>
+                </View>
+              )}
+              <View style={styles.payoutModalRow}>
+                <Text style={styles.payoutModalLbl}>ธนาคารปลายทาง:</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <BankLogo bankName={selectedPayoutDetail?.bank_name} size={18} />
+                  <Text style={styles.payoutModalValBold}>
+                    {selectedPayoutDetail?.bank_name}
+                  </Text>
+                </View>
+              </View>
+              <View style={styles.payoutModalRow}>
+                <Text style={styles.payoutModalLbl}>เลขที่บัญชี:</Text>
+                <Text style={[styles.payoutModalValBold, { color: '#FACC15' }]}>
+                  {selectedPayoutDetail?.bank_account}
+                </Text>
+              </View>
+            </View>
+
+            {/* Financial Breakdown */}
+            <View style={styles.payoutModalCard}>
+              <Text style={styles.payoutModalSecTitle}>📑 แจกแจงยอดเงินโอน</Text>
+              {selectedPayoutDetail?.recipient_type === 'merchant' ? (
+                <>
+                  <View style={styles.payoutModalRow}>
+                    <Text style={styles.payoutModalLbl}>ยอดขายอาหารรวม:</Text>
+                    <Text style={styles.payoutModalVal}>
+                      {(selectedPayoutDetail?.gross_amount || selectedPayoutDetail?.amount || 0).toLocaleString()} ฿
+                    </Text>
+                  </View>
+                  <View style={styles.payoutModalRow}>
+                    <Text style={styles.payoutModalLbl}>หักส่วนแบ่ง GP:</Text>
+                    <Text style={[styles.payoutModalVal, { color: '#EF4444' }]}>
+                      -{(selectedPayoutDetail?.deduction_gp || 0).toLocaleString()} ฿
+                    </Text>
+                  </View>
+                  <View style={[styles.payoutModalRow, styles.payoutModalTotalRow]}>
+                    <Text style={styles.payoutModalTotalLbl}>ยอดโอนสุทธิ:</Text>
+                    <Text style={[styles.payoutModalTotalVal, { color: '#34D399' }]}>
+                      {selectedPayoutDetail?.amount.toLocaleString(undefined, { minimumFractionDigits: 2 })} ฿
+                    </Text>
+                  </View>
+                </>
+              ) : (
+                <>
+                  <View style={styles.payoutModalRow}>
+                    <Text style={styles.payoutModalLbl}>ค่าจัดส่งเต็ม 100%:</Text>
+                    <Text style={styles.payoutModalVal}>
+                      {(selectedPayoutDetail?.gross_amount || selectedPayoutDetail?.amount || 0).toLocaleString()} ฿
+                    </Text>
+                  </View>
+                  <View style={styles.payoutModalRow}>
+                    <Text style={styles.payoutModalLbl}>โบนัสพิเศษสะสม:</Text>
+                    <Text style={[styles.payoutModalVal, { color: '#FACC15' }]}>
+                      +{(selectedPayoutDetail?.bonus || 0).toLocaleString()} ฿
+                    </Text>
+                  </View>
+                  <View style={[styles.payoutModalRow, styles.payoutModalTotalRow]}>
+                    <Text style={styles.payoutModalTotalLbl}>ยอดโอนสุทธิ:</Text>
+                    <Text style={[styles.payoutModalTotalVal, { color: '#38BDF8' }]}>
+                      {selectedPayoutDetail?.amount.toLocaleString(undefined, { minimumFractionDigits: 2 })} ฿
+                    </Text>
+                  </View>
+                </>
+              )}
+            </View>
+
+            {/* Transfer Reference & Meta */}
+            <View style={styles.payoutModalCard}>
+              <Text style={styles.payoutModalSecTitle}>🔒 ข้อมูลการทำรายการ</Text>
+              <View style={styles.payoutModalRow}>
+                <Text style={styles.payoutModalLbl}>เลขอ้างอิงธนาคาร:</Text>
+                <Text style={[styles.payoutModalValBold, { color: '#FFFFFF' }]}>
+                  {selectedPayoutDetail?.transfer_reference}
+                </Text>
+              </View>
+              <View style={styles.payoutModalRow}>
+                <Text style={styles.payoutModalLbl}>วัน-เวลาที่โอน:</Text>
+                <Text style={styles.payoutModalVal}>
+                  {new Date(selectedPayoutDetail?.transfer_at || '').toLocaleString('th-TH')}
+                </Text>
+              </View>
+              {selectedPayoutDetail?.note && (
+                <View style={styles.payoutModalRow}>
+                  <Text style={styles.payoutModalLbl}>หมายเหตุ:</Text>
+                  <Text style={styles.payoutModalVal}>{selectedPayoutDetail?.note}</Text>
+                </View>
+              )}
+            </View>
+
+            <TouchableOpacity
+              style={styles.closeDetailModalBtn}
+              onPress={() => setSelectedPayoutDetail(null)}
+            >
+              <Text style={styles.closeDetailModalBtnText}>ปิดหน้าต่าง</Text>
+            </TouchableOpacity>
           </View>
         </View>
       </Modal>
@@ -1367,6 +2015,640 @@ const styles = StyleSheet.create({
   confirmPayoutBtnText: {
     color: '#000000',
     fontSize: 13,
+    fontWeight: '900',
+  },
+
+  // ==========================================
+  // TAB 2: PAYOUT STYLES (ร้านค้า & ไรเดอร์)
+  // ==========================================
+  payoutGrandCard: {
+    backgroundColor: '#0F0F12',
+    borderRadius: 16,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: '#FACC15',
+    marginBottom: 16,
+  },
+  payoutGrandHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 4,
+  },
+  payoutGrandTitle: {
+    color: '#FACC15',
+    fontSize: 16,
+    fontWeight: '900',
+  },
+  verifiedBadge: {
+    backgroundColor: '#0F2916',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: '#22C55E',
+  },
+  verifiedBadgeText: {
+    color: '#4ADE80',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  payoutGrandSubtitle: {
+    color: '#A1A1AA',
+    fontSize: 12,
+    marginBottom: 12,
+  },
+  payoutGrandAmountBox: {
+    paddingVertical: 8,
+    marginBottom: 12,
+  },
+  payoutGrandAmount: {
+    color: '#FACC15',
+    fontSize: 32,
+    fontWeight: '900',
+    letterSpacing: -0.5,
+  },
+  payoutGrandUnit: {
+    fontSize: 20,
+    fontWeight: '700',
+    color: '#E4E4E7',
+  },
+  payoutGrandStatsRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    backgroundColor: '#18181B',
+    padding: 12,
+    borderRadius: 12,
+  },
+  payoutGrandStatItem: {
+    flex: 1,
+    alignItems: 'center',
+  },
+  payoutGrandStatLbl: {
+    color: '#71717A',
+    fontSize: 11,
+    fontWeight: '700',
+    marginBottom: 4,
+  },
+  payoutGrandStatVal: {
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  payoutGrandStatDivider: {
+    width: 1,
+    height: 24,
+    backgroundColor: '#27272A',
+  },
+
+  // 5-Year Comparative Table Styles (Tab 2)
+  compSub: {
+    color: '#71717A',
+    fontSize: 12,
+    marginBottom: 12,
+  },
+  tableWrapper: {
+    backgroundColor: '#18181B',
+    borderRadius: 12,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: '#27272A',
+  },
+  tableHeaderRow: {
+    flexDirection: 'row',
+    backgroundColor: '#202024',
+    paddingVertical: 10,
+    paddingHorizontal: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: '#27272A',
+  },
+  tableTh: {
+    color: '#A1A1AA',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  tableRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 10,
+    paddingHorizontal: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: '#222226',
+  },
+  tableRowActive: {
+    backgroundColor: '#2A2410',
+  },
+  tableTd: {
+    fontSize: 12,
+    color: '#E4E4E7',
+  },
+  tableTdBold: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  tableSubtext: {
+    fontSize: 9,
+    color: '#71717A',
+  },
+  tableStatusBadge: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+  },
+  tableStatusActive: {
+    backgroundColor: '#0F2916',
+  },
+  tableStatusClosed: {
+    backgroundColor: '#27272A',
+  },
+  tableStatusText: {
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  tableStatusActiveText: {
+    color: '#4ADE80',
+  },
+  tableStatusClosedText: {
+    color: '#A1A1AA',
+  },
+
+  // Split Category Cards (Merchant vs Rider)
+  payoutSplitRow: {
+    flexDirection: 'row',
+    gap: 12,
+    marginBottom: 16,
+  },
+  payoutCategoryCard: {
+    flex: 1,
+    backgroundColor: '#121214',
+    borderRadius: 14,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: '#27272A',
+  },
+  payoutCategoryCardSelectedMerchant: {
+    borderColor: '#34D399',
+    backgroundColor: '#062B1D',
+  },
+  payoutCategoryCardSelectedRider: {
+    borderColor: '#38BDF8',
+    backgroundColor: '#082638',
+  },
+  catCardHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 10,
+  },
+  catIconWrap: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  catBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  catBadgeText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  catCardTitle: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '800',
+    marginBottom: 2,
+  },
+  catCardSub: {
+    color: '#71717A',
+    fontSize: 11,
+    marginBottom: 8,
+  },
+  catCardAmount: {
+    fontSize: 17,
+    fontWeight: '900',
+    marginBottom: 8,
+  },
+  catCardHint: {
+    color: '#A1A1AA',
+    fontSize: 10,
+    fontWeight: '600',
+  },
+
+  // Interactive Filter Section
+  filterSectionCard: {
+    backgroundColor: '#121214',
+    borderRadius: 14,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: '#27272A',
+    marginBottom: 16,
+  },
+  filterHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 10,
+  },
+  filterSectionTitle: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '800',
+    flex: 1,
+  },
+  clearFilterBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    backgroundColor: '#27272A',
+    borderRadius: 6,
+  },
+  clearFilterText: {
+    color: '#FACC15',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  filterLabel: {
+    color: '#A1A1AA',
+    fontSize: 12,
+    fontWeight: '700',
+    marginBottom: 8,
+  },
+  monthPillsRow: {
+    flexDirection: 'row',
+    gap: 6,
+    paddingBottom: 10,
+  },
+  monthPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: '#18181B',
+    borderWidth: 1,
+    borderColor: '#27272A',
+  },
+  monthPillActive: {
+    backgroundColor: '#FACC15',
+    borderColor: '#FACC15',
+  },
+  monthPillText: {
+    color: '#A1A1AA',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  monthPillTextActive: {
+    color: '#000000',
+  },
+  filterControlsRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 6,
+    flexWrap: 'wrap',
+  },
+  recipientFilterGroup: {
+    flexDirection: 'row',
+    gap: 6,
+    flex: 1,
+    minWidth: 240,
+  },
+  recFilterBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: '#18181B',
+    borderWidth: 1,
+    borderColor: '#27272A',
+  },
+  recFilterBtnActive: {
+    backgroundColor: '#FACC15',
+    borderColor: '#FACC15',
+  },
+  recFilterBtnActiveMerchant: {
+    backgroundColor: '#064E3B',
+    borderColor: '#34D399',
+  },
+  recFilterBtnActiveRider: {
+    backgroundColor: '#0C4A6E',
+    borderColor: '#38BDF8',
+  },
+  recFilterBtnText: {
+    color: '#A1A1AA',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  recFilterBtnTextActive: {
+    color: '#000000',
+  },
+  recFilterBtnTextActiveMerchant: {
+    color: '#34D399',
+  },
+  recFilterBtnTextActiveRider: {
+    color: '#38BDF8',
+  },
+  viewModeToggleGroup: {
+    flexDirection: 'row',
+    backgroundColor: '#18181B',
+    borderRadius: 8,
+    padding: 2,
+    borderWidth: 1,
+    borderColor: '#27272A',
+  },
+  viewModeBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 6,
+  },
+  viewModeBtnActive: {
+    backgroundColor: '#27272A',
+  },
+  viewModeBtnText: {
+    color: '#71717A',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  viewModeBtnTextActive: {
+    color: '#FFFFFF',
+  },
+
+  // Day Group Card
+  dayGroupCard: {
+    backgroundColor: '#121214',
+    borderRadius: 14,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: '#27272A',
+    marginBottom: 14,
+  },
+  dayGroupHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingBottom: 10,
+    marginBottom: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: '#1E1E22',
+  },
+  dayGroupDateTitle: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '800',
+    marginBottom: 2,
+  },
+  dayGroupSubTitle: {
+    color: '#71717A',
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  dayGroupTotalBadge: {
+    backgroundColor: '#18181B',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    alignItems: 'flex-end',
+    borderWidth: 1,
+    borderColor: '#27272A',
+  },
+  dayGroupTotalText: {
+    color: '#FACC15',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  dayGroupCountText: {
+    color: '#A1A1AA',
+    fontSize: 10,
+    marginTop: 1,
+  },
+
+  // Payout Item Card
+  payoutItemCard: {
+    backgroundColor: '#18181B',
+    borderRadius: 10,
+    padding: 10,
+    marginBottom: 8,
+    borderWidth: 1,
+    borderColor: '#27272A',
+  },
+  payoutItemMainRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  payoutItemAvatar: {
+    width: 38,
+    height: 38,
+    borderRadius: 10,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  payoutItemCenter: {
+    flex: 1,
+  },
+  payoutNameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginBottom: 2,
+  },
+  payoutItemName: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '800',
+    flexShrink: 1,
+  },
+  recipientTypePill: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+  },
+  recipientTypeText: {
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  payoutItemSub: {
+    color: '#71717A',
+    fontSize: 11,
+    marginBottom: 4,
+  },
+  payoutBankRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginBottom: 4,
+  },
+  payoutBankText: {
+    color: '#A1A1AA',
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  payoutMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  payoutTimeText: {
+    color: '#71717A',
+    fontSize: 10,
+  },
+  payoutRefBadge: {
+    backgroundColor: '#27272A',
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: 4,
+  },
+  payoutRefText: {
+    color: '#D4D4D8',
+    fontSize: 9,
+    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
+  },
+  payoutItemRight: {
+    alignItems: 'flex-end',
+    justifyContent: 'center',
+    minWidth: 90,
+  },
+  payoutAmountText: {
+    fontSize: 14,
+    fontWeight: '900',
+    marginBottom: 4,
+  },
+  payoutSuccessPill: {
+    backgroundColor: '#0F2916',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+    marginBottom: 4,
+  },
+  payoutSuccessText: {
+    color: '#4ADE80',
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  payoutDetailHint: {
+    color: '#71717A',
+    fontSize: 9,
+    fontWeight: '600',
+  },
+
+  // Detailed Payout Modal
+  payoutModalContent: {
+    backgroundColor: '#121214',
+    borderRadius: 16,
+    padding: 20,
+    borderWidth: 1,
+    borderColor: '#27272A',
+    maxHeight: '90%',
+  },
+  payoutModalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 16,
+  },
+  payoutModalTitle: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  modalCloseBtn: {
+    padding: 6,
+  },
+  modalCloseBtnText: {
+    color: '#A1A1AA',
+    fontSize: 18,
+    fontWeight: '700',
+  },
+  payoutModalAmountBox: {
+    backgroundColor: '#18181B',
+    padding: 14,
+    borderRadius: 12,
+    alignItems: 'center',
+    marginBottom: 14,
+    borderWidth: 1,
+    borderColor: '#27272A',
+  },
+  payoutModalAmountLbl: {
+    color: '#71717A',
+    fontSize: 12,
+    fontWeight: '700',
+    marginBottom: 4,
+  },
+  payoutModalAmountVal: {
+    fontSize: 26,
+    fontWeight: '900',
+    marginBottom: 6,
+  },
+  payoutModalStatusRow: {
+    backgroundColor: '#0F2916',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 6,
+  },
+  payoutModalStatusText: {
+    color: '#4ADE80',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  payoutModalCard: {
+    backgroundColor: '#18181B',
+    borderRadius: 10,
+    padding: 12,
+    marginBottom: 10,
+  },
+  payoutModalSecTitle: {
+    color: '#FACC15',
+    fontSize: 12,
+    fontWeight: '800',
+    marginBottom: 8,
+  },
+  payoutModalRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 6,
+  },
+  payoutModalLbl: {
+    color: '#71717A',
+    fontSize: 12,
+  },
+  payoutModalVal: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  payoutModalValBold: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  payoutModalTotalRow: {
+    marginTop: 6,
+    paddingTop: 6,
+    borderTopWidth: 1,
+    borderTopColor: '#27272A',
+  },
+  payoutModalTotalLbl: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  payoutModalTotalVal: {
+    fontSize: 15,
+    fontWeight: '900',
+  },
+  closeDetailModalBtn: {
+    backgroundColor: '#FACC15',
+    paddingVertical: 12,
+    borderRadius: 10,
+    alignItems: 'center',
+    marginTop: 8,
+  },
+  closeDetailModalBtnText: {
+    color: '#000000',
+    fontSize: 14,
     fontWeight: '900',
   },
 });
