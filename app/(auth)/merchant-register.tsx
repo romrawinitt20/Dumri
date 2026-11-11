@@ -56,9 +56,6 @@ const BANK_OPTIONS: BankOption[] = [
   { id: 'IBANK', name: 'อิสลามแห่งประเทศไทย (iBank)', shortName: 'อิสลาม' },
   { id: 'TCRB', name: 'ไทยเครดิต (Thai Credit)', shortName: 'ไทยเครดิต' },
   { id: 'ICBC', name: 'ไอซีบีซี ไทย (ICBC)', shortName: 'ไอซีบีซี' },
-  { id: 'BOC', name: 'แห่งประเทศจีน (Bank of China)', shortName: 'จีน BOC' },
-  { id: 'EXIM', name: 'เพื่อการส่งออกและนำเข้า (EXIM)', shortName: 'เอ็กซิม' },
-  { id: 'SME', name: 'พัฒนาวิสาหกิจฯ (SME D Bank)', shortName: 'เอสเอ็มอี' },
   { id: 'PROMPTPAY', name: 'พร้อมเพย์ (PromptPay)', shortName: 'พร้อมเพย์' },
 ];
 
