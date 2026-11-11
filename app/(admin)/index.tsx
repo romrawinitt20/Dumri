@@ -46,6 +46,8 @@ export default function AdminDashboardScreen() {
   const scrollRef = useRef<ScrollView>(null);
   const modalScrollRef = useRef<ScrollView>(null);
   const [latestPendingMerchant, setLatestPendingMerchant] = useState<any | null>(null);
+  const [pendingMerchantsCount, setPendingMerchantsCount] = useState<number>(0);
+  const [pendingRidersCount, setPendingRidersCount] = useState<number>(1);
   const [stats, setStats] = useState({
     today_orders: 14,
     today_gmv: 4850,
@@ -258,18 +260,37 @@ export default function AdminDashboardScreen() {
 
       const onlineCount = ridersList.filter((r) => r.status !== 'offline').length;
 
-      // Load real-time pending merchants for approval alerts
-      let pendingMerchantsCount = 0;
+      // Load real-time pending merchants & riders for approval alerts
+      let mCount = 0;
+      let rCount = 1;
       try {
         const localMerchants = await MerchantRegistrationService.getPendingMerchants();
-        pendingMerchantsCount = localMerchants.length;
+        mCount = localMerchants.length;
+        setPendingMerchantsCount(localMerchants.length);
         if (localMerchants.length > 0) {
           setLatestPendingMerchant(localMerchants[0]);
         } else {
           setLatestPendingMerchant(null);
         }
+
+        const { data: usersData } = await supabase.rpc('fn_admin_pending');
+        if (usersData) {
+          const riders = usersData.filter((u: any) => u.role === 'rider');
+          if (riders.length > 0) {
+            rCount = riders.length;
+            setPendingRidersCount(riders.length);
+          }
+        }
       } catch (err) {
-        console.warn('Error reading pending merchants in admin:', err);
+        console.warn('Error reading pending merchants/riders in admin:', err);
+      }
+
+      // Load pending withdrawal summary
+      try {
+        const wdSummary = await WithdrawalService.getPendingSummary();
+        setPendingWithdrawalSummary(wdSummary);
+      } catch (wdErr) {
+        console.warn('Error loading withdrawal summary in admin:', wdErr);
       }
 
       setStats({
@@ -306,7 +327,7 @@ export default function AdminDashboardScreen() {
               ),
         online_riders: onlineCount,
         open_merchants: shopsList.length,
-        pending_approvals: pendingMerchantsCount,
+        pending_approvals: mCount + rCount,
         problem_orders: 0,
         unpaid_slips: 1,
       });
@@ -834,158 +855,145 @@ export default function AdminDashboardScreen() {
             />
           }
         >
-          {/* Real-time Notification Banner: New Merchant Application */}
-          {latestPendingMerchant && (
-            <View style={styles.newMerchantNotificationBanner}>
-              <View style={styles.newMerchantNotifTopRow}>
-                <View style={styles.newMerchantBadge}>
-                  <Text style={styles.newMerchantBadgeText}>🔔 มีร้านค้าใหม่ส่งใบสมัคร!</Text>
-                </View>
-                <Text style={styles.newMerchantNotifTime}>
-                  {new Date(latestPendingMerchant.created_at).toLocaleTimeString('th-TH', {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  })} น.
-                </Text>
-              </View>
-
-              <Text style={styles.newMerchantNotifTitle}>
-                🏪 {latestPendingMerchant.title}
-              </Text>
-              <Text style={styles.newMerchantNotifSub}>
-                เจ้าของ: {latestPendingMerchant.full_name} · โทร: {latestPendingMerchant.phone}
-              </Text>
-              <Text style={styles.newMerchantNotifInfo}>
-                {latestPendingMerchant.info}
-              </Text>
-
-              <View style={styles.newMerchantNotifFooter}>
-                <View style={styles.newMerchantNotifPill}>
-                  <Text style={styles.newMerchantNotifPillText} numberOfLines={1}>
-                    🏦 {latestPendingMerchant.bank}
-                  </Text>
-                </View>
-                <TouchableOpacity
-                  style={styles.newMerchantNotifBtn}
-                  onPress={() => router.push('/(admin)/verify?tab=users')}
-                  activeOpacity={0.8}
-                >
-                  <Text style={styles.newMerchantNotifBtnText}>🔍 ตรวจอนุมัติทันที →</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-          )}
-
-          {/* Action Required Alert Box */}
+          {/* Categorized Notification & Action Center */}
           <View style={styles.alertCard}>
-            <Text style={styles.alertHeader}>⚡ รายการที่ต้องดำเนินการเร่งด่วน</Text>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+              <Text style={styles.alertHeader}>⚡ ศูนย์แจ้งเตือนงานเร่งด่วน (แยกหมวดหมู่งาน)</Text>
+              <Text style={{ fontSize: 11, color: '#A1A1AA' }}>อัปเดต Real-time</Text>
+            </View>
 
-            <TouchableOpacity
-              style={styles.alertRow}
-              onPress={() => router.push('/(admin)/verify?tab=users')}
-            >
-              <Text style={styles.alertLabel}>
-                📝 สมาชิกใหม่รอการอนุมัติ (ร้านค้า/ไรเดอร์):
-              </Text>
-              <View
-                style={[
-                  styles.alertBadge,
-                  stats.pending_approvals > 0 && styles.alertBadgeHighlight,
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.alertBadgeText,
-                    stats.pending_approvals > 0 && styles.alertBadgeTextHighlight,
-                  ]}
-                >
-                  {stats.pending_approvals} รายการ
-                </Text>
-              </View>
-            </TouchableOpacity>
-
-            <View style={styles.alertDivider} />
-
-            <TouchableOpacity
-              style={styles.alertRow}
-              onPress={() => router.push('/(admin)/verify?tab=slips')}
-            >
-              <Text style={styles.alertLabel}>
-                💳 สลิปโอนเงินรอดำเนินการตรวจสอบ:
-              </Text>
-              <View
-                style={[
-                  styles.alertBadge,
-                  stats.unpaid_slips > 0 && styles.alertBadgeHighlight,
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.alertBadgeText,
-                    stats.unpaid_slips > 0 && styles.alertBadgeTextHighlight,
-                  ]}
-                >
-                  {stats.unpaid_slips} รายการ
-                </Text>
-              </View>
-            </TouchableOpacity>
-
-            <View style={styles.alertDivider} />
-
+            {/* 1. แจ้งสมัครร้านค้าใหม่ (Merchants) */}
             <TouchableOpacity
               style={[
-                styles.alertRow,
-                pendingWithdrawalSummary.count > 0 && {
-                  backgroundColor: 'rgba(250, 204, 21, 0.08)',
-                  borderRadius: 10,
-                  paddingHorizontal: 8,
-                  paddingVertical: 6,
-                  marginHorizontal: -8,
-                },
+                styles.categoryAlertRow,
+                pendingMerchantsCount > 0 && styles.categoryAlertRowGreen,
               ]}
-              onPress={() => {
-                setWithdrawalStatusFilter('pending');
-                setShowWithdrawalModal(true);
-              }}
+              onPress={() => router.push('/(admin)/verify?tab=merchants')}
               activeOpacity={0.8}
             >
-              <View style={{ flex: 1, paddingRight: 8 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <Text
-                    style={[
-                      styles.alertLabel,
-                      pendingWithdrawalSummary.count > 0 && { color: '#FACC15', fontWeight: 'bold' },
-                    ]}
-                  >
-                    💸 คำขอถอนเงินรอโอน (แจ้งถอนเข้า):
+              <View style={[styles.categoryIconBox, { backgroundColor: 'rgba(74, 222, 128, 0.15)' }]}>
+                <Text style={{ fontSize: 18 }}>🏪</Text>
+              </View>
+              <View style={{ flex: 1, paddingHorizontal: 10 }}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <Text style={[styles.categoryAlertTitle, pendingMerchantsCount > 0 && { color: '#4ADE80' }]}>
+                    แจ้งสมัครร้านค้าใหม่ (รอตรวจหน้าร้าน & GP)
                   </Text>
+                  <View style={[styles.categoryAlertBadge, pendingMerchantsCount > 0 ? styles.badgeGreen : styles.badgeInactive]}>
+                    <Text style={[styles.categoryAlertBadgeText, pendingMerchantsCount > 0 && { color: '#000000', fontWeight: '900' }]}>
+                      {pendingMerchantsCount} ร้าน
+                    </Text>
+                  </View>
                 </View>
-                {pendingWithdrawalSummary.count > 0 && (
-                  <Text style={{ fontSize: 11, color: '#A1A1AA', marginTop: 2 }}>
-                    ยอดรอโอนรวม <Text style={{ color: '#FACC15', fontWeight: 'bold' }}>฿{pendingWithdrawalSummary.totalAmount.toLocaleString()}</Text> (ไรเดอร์ {pendingWithdrawalSummary.riderCount} รายการ • ร้านค้า {pendingWithdrawalSummary.merchantCount} รายการ)
+                {latestPendingMerchant ? (
+                  <Text style={styles.categoryAlertSub} numberOfLines={1}>
+                    ล่าสุด: ร้าน "{latestPendingMerchant.title}" ({latestPendingMerchant.phone})
                   </Text>
+                ) : (
+                  <Text style={styles.categoryAlertSubMuted}>ไม่มีร้านค้ารอการตรวจสอบในขณะนี้</Text>
                 )}
               </View>
-              <View
-                style={[
-                  styles.alertBadge,
-                  pendingWithdrawalSummary.count > 0 && {
-                    backgroundColor: '#FACC15',
-                  },
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.alertBadgeText,
-                    pendingWithdrawalSummary.count > 0 && {
-                      color: '#000000',
-                      fontWeight: '900',
-                    },
-                  ]}
-                >
-                  {pendingWithdrawalSummary.count} รายการ
+              <Text style={{ color: '#71717A', fontSize: 14 }}>→</Text>
+            </TouchableOpacity>
+
+            <View style={styles.alertDivider} />
+
+            {/* 2. แจ้งสมัครไรเดอร์ใหม่ (Riders) */}
+            <TouchableOpacity
+              style={[
+                styles.categoryAlertRow,
+                pendingRidersCount > 0 && styles.categoryAlertRowOrange,
+              ]}
+              onPress={() => router.push('/(admin)/verify?tab=riders')}
+              activeOpacity={0.8}
+            >
+              <View style={[styles.categoryIconBox, { backgroundColor: 'rgba(251, 146, 60, 0.15)' }]}>
+                <Text style={{ fontSize: 18 }}>🛵</Text>
+              </View>
+              <View style={{ flex: 1, paddingHorizontal: 10 }}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <Text style={[styles.categoryAlertTitle, pendingRidersCount > 0 && { color: '#FB923C' }]}>
+                    แจ้งสมัครไรเดอร์ใหม่ (รอตรวจใบขับขี่ & รถ)
+                  </Text>
+                  <View style={[styles.categoryAlertBadge, pendingRidersCount > 0 ? styles.badgeOrange : styles.badgeInactive]}>
+                    <Text style={[styles.categoryAlertBadgeText, pendingRidersCount > 0 && { color: '#000000', fontWeight: '900' }]}>
+                      {pendingRidersCount} คน
+                    </Text>
+                  </View>
+                </View>
+                <Text style={styles.categoryAlertSub} numberOfLines={1}>
+                  มีผู้สมัครเป็นไรเดอร์ส่งอาหาร รอตรวจสอบเอกสารใบขับขี่
                 </Text>
               </View>
+              <Text style={{ color: '#71717A', fontSize: 14 }}>→</Text>
+            </TouchableOpacity>
+
+            <View style={styles.alertDivider} />
+
+            {/* 3. แจ้งถอนเงิน On-Demand Payout (Withdrawals) */}
+            <TouchableOpacity
+              style={[
+                styles.categoryAlertRow,
+                pendingWithdrawalSummary.count > 0 && styles.categoryAlertRowGold,
+              ]}
+              onPress={() => router.push('/(admin)/verify?tab=withdrawals')}
+              activeOpacity={0.8}
+            >
+              <View style={[styles.categoryIconBox, { backgroundColor: 'rgba(250, 204, 21, 0.15)' }]}>
+                <Text style={{ fontSize: 18 }}>💸</Text>
+              </View>
+              <View style={{ flex: 1, paddingHorizontal: 10 }}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <Text style={[styles.categoryAlertTitle, pendingWithdrawalSummary.count > 0 && { color: '#FACC15' }]}>
+                    แจ้งถอนเงิน On-Demand (รอแอดมินโอนเงิน)
+                  </Text>
+                  <View style={[styles.categoryAlertBadge, pendingWithdrawalSummary.count > 0 ? styles.badgeGold : styles.badgeInactive]}>
+                    <Text style={[styles.categoryAlertBadgeText, pendingWithdrawalSummary.count > 0 && { color: '#000000', fontWeight: '900' }]}>
+                      {pendingWithdrawalSummary.count} รายการ
+                    </Text>
+                  </View>
+                </View>
+                {pendingWithdrawalSummary.count > 0 ? (
+                  <Text style={styles.categoryAlertSub} numberOfLines={1}>
+                    ยอดรอโอนรวม <Text style={{ color: '#FACC15', fontWeight: 'bold' }}>฿{pendingWithdrawalSummary.totalAmount.toLocaleString()}</Text> (ไรเดอร์ {pendingWithdrawalSummary.riderCount} รายการ • ร้านค้า {pendingWithdrawalSummary.merchantCount} รายการ)
+                  </Text>
+                ) : (
+                  <Text style={styles.categoryAlertSubMuted}>ไม่มีคำขอแจ้งถอนเงินตกค้างในระบบ</Text>
+                )}
+              </View>
+              <Text style={{ color: '#71717A', fontSize: 14 }}>→</Text>
+            </TouchableOpacity>
+
+            <View style={styles.alertDivider} />
+
+            {/* 4. สลิปโอนเงินค่าอาหาร (Slips) */}
+            <TouchableOpacity
+              style={[
+                styles.categoryAlertRow,
+                stats.unpaid_slips > 0 && styles.categoryAlertRowBlue,
+              ]}
+              onPress={() => router.push('/(admin)/verify?tab=slips')}
+              activeOpacity={0.8}
+            >
+              <View style={[styles.categoryIconBox, { backgroundColor: 'rgba(96, 165, 250, 0.15)' }]}>
+                <Text style={{ fontSize: 18 }}>💳</Text>
+              </View>
+              <View style={{ flex: 1, paddingHorizontal: 10 }}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <Text style={[styles.categoryAlertTitle, stats.unpaid_slips > 0 && { color: '#60A5FA' }]}>
+                    สลิปโอนเงินค่าอาหาร (รอยืนยันยอดเงิน)
+                  </Text>
+                  <View style={[styles.categoryAlertBadge, stats.unpaid_slips > 0 ? styles.badgeBlue : styles.badgeInactive]}>
+                    <Text style={[styles.categoryAlertBadgeText, stats.unpaid_slips > 0 && { color: '#000000', fontWeight: '900' }]}>
+                      {stats.unpaid_slips} สลิป
+                    </Text>
+                  </View>
+                </View>
+                <Text style={styles.categoryAlertSubMuted}>
+                  {stats.unpaid_slips > 0 ? 'มีสลิปชำระเงินค่าอาหารรอแอดมินตรวจสอบ' : 'ไม่มีสลิปรอตรวจสอบในขณะนี้'}
+                </Text>
+              </View>
+              <Text style={{ color: '#71717A', fontSize: 14 }}>→</Text>
             </TouchableOpacity>
           </View>
 
@@ -3178,7 +3186,72 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '800',
     color: '#FACC15',
-    marginBottom: 12,
+  },
+  categoryAlertRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 10,
+    paddingHorizontal: 8,
+    borderRadius: 12,
+  },
+  categoryAlertRowGreen: {
+    backgroundColor: 'rgba(74, 222, 128, 0.06)',
+  },
+  categoryAlertRowOrange: {
+    backgroundColor: 'rgba(251, 146, 60, 0.06)',
+  },
+  categoryAlertRowGold: {
+    backgroundColor: 'rgba(250, 204, 21, 0.06)',
+  },
+  categoryAlertRowBlue: {
+    backgroundColor: 'rgba(96, 165, 250, 0.06)',
+  },
+  categoryIconBox: {
+    width: 38,
+    height: 38,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  categoryAlertTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  categoryAlertSub: {
+    fontSize: 11,
+    color: '#D4D4D8',
+    marginTop: 3,
+  },
+  categoryAlertSubMuted: {
+    fontSize: 11,
+    color: '#71717A',
+    marginTop: 3,
+  },
+  categoryAlertBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  badgeGreen: {
+    backgroundColor: '#4ADE80',
+  },
+  badgeOrange: {
+    backgroundColor: '#FB923C',
+  },
+  badgeGold: {
+    backgroundColor: '#FACC15',
+  },
+  badgeBlue: {
+    backgroundColor: '#60A5FA',
+  },
+  badgeInactive: {
+    backgroundColor: '#27272A',
+  },
+  categoryAlertBadgeText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#A1A1AA',
   },
   alertRow: {
     flexDirection: 'row',

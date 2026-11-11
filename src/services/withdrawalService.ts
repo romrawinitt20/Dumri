@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 import { DemoStore } from './demoStore';
+import { AdminNotificationService } from './adminNotificationService';
 
 export type WithdrawalRequesterType = 'rider' | 'merchant';
 export type WithdrawalStatus = 'pending' | 'completed' | 'rejected';
@@ -306,6 +307,21 @@ export class WithdrawalService {
     const updated = [newRequest, ...list];
     await AsyncStorage.setItem(STORAGE_KEY_WITHDRAWALS, JSON.stringify(updated));
     this.notifyChange(newRequest, 'created');
+
+    // Notify Admin center
+    try {
+      await AdminNotificationService.notifyNewWithdrawal({
+        withdrawalId: newRequest.id,
+        requesterType: newRequest.requester_type,
+        requesterName: newRequest.requester_name,
+        amount: newRequest.amount,
+        bankName: newRequest.bank_name,
+        accountNumber: newRequest.account_number,
+      });
+    } catch (e) {
+      console.warn('Admin withdrawal notification error:', e);
+    }
+
     return newRequest;
   }
 

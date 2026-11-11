@@ -47,10 +47,86 @@ export class AdminNotificationService {
       },
       created_at: nowIso,
       is_read: false,
-      action_url: '/(admin)/verify?tab=users',
+      action_url: '/(admin)/verify?tab=merchants',
     };
 
-    // 1. Save locally in AsyncStorage for fast reactive UI
+    await this.saveAndDispatch(notif);
+    return notif;
+  }
+
+  /**
+   * Send notification to admin when a new rider registers
+   */
+  static async notifyNewRider(params: {
+    userId: number;
+    fullName: string;
+    phone: string;
+    vehiclePlate: string;
+    vehicleType?: string;
+    zone?: string;
+  }): Promise<AdminNotification> {
+    const nowIso = new Date().toISOString();
+    const notif: AdminNotification = {
+      id: `notif_r_${Date.now()}_${params.userId}`,
+      type: 'rider_registration',
+      title: `🛵 ไรเดอร์ใหม่รออนุมัติ: ${params.fullName}`,
+      body: `ไรเดอร์ ${params.fullName} (${params.phone}, ทะเบียน ${params.vehiclePlate}) ส่งเอกสารสมัครเข้าร่วมทีมจัดส่ง รอตรวจสอบและอนุมัติ`,
+      data: {
+        userId: params.userId,
+        fullName: params.fullName,
+        phone: params.phone,
+        vehiclePlate: params.vehiclePlate,
+        vehicleType: params.vehicleType,
+        zone: params.zone,
+        created_at: nowIso,
+      },
+      created_at: nowIso,
+      is_read: false,
+      action_url: '/(admin)/verify?tab=riders',
+    };
+
+    await this.saveAndDispatch(notif);
+    return notif;
+  }
+
+  /**
+   * Send notification to admin when a withdrawal request is submitted
+   */
+  static async notifyNewWithdrawal(params: {
+    withdrawalId: string;
+    requesterType: 'rider' | 'merchant';
+    requesterName: string;
+    amount: number;
+    bankName: string;
+    accountNumber: string;
+  }): Promise<AdminNotification> {
+    const nowIso = new Date().toISOString();
+    const typeLabel = params.requesterType === 'rider' ? '🛵 ไรเดอร์' : '🏪 ร้านค้า';
+    const notif: AdminNotification = {
+      id: `notif_w_${Date.now()}_${params.withdrawalId}`,
+      type: 'withdrawal_request',
+      title: `💸 ${typeLabel} แจ้งถอนเงิน: ฿${params.amount.toLocaleString()}`,
+      body: `${params.requesterName} แจ้งถอนเงิน ฿${params.amount.toLocaleString()} โอนเข้า ${params.bankName} (${params.accountNumber}) รอแอดมินดำเนินการโอนเงิน`,
+      data: {
+        withdrawalId: params.withdrawalId,
+        requesterType: params.requesterType,
+        requesterName: params.requesterName,
+        amount: params.amount,
+        bankName: params.bankName,
+        accountNumber: params.accountNumber,
+        created_at: nowIso,
+      },
+      created_at: nowIso,
+      is_read: false,
+      action_url: '/(admin)/verify?tab=withdrawals',
+    };
+
+    await this.saveAndDispatch(notif);
+    return notif;
+  }
+
+  private static async saveAndDispatch(notif: AdminNotification) {
+    // 1. Save locally in AsyncStorage
     try {
       const raw = await AsyncStorage.getItem(STORAGE_KEY_ADMIN_NOTIFS);
       const list: AdminNotification[] = raw ? JSON.parse(raw) : [];
@@ -60,7 +136,7 @@ export class AdminNotificationService {
       console.warn('AsyncStorage admin notif save error:', e);
     }
 
-    // 2. Insert into Supabase notifications table for admin (user_id = 1)
+    // 2. Insert into Supabase notifications table for admin
     try {
       await supabase.from('notifications').insert({
         user_id: 1, // Admin account
@@ -69,13 +145,13 @@ export class AdminNotificationService {
         body: notif.body,
         data: notif.data,
         is_read: false,
-        created_at: nowIso,
+        created_at: notif.created_at,
       });
     } catch (supabaseErr: any) {
       console.warn('Supabase admin notification insert note:', supabaseErr?.message);
     }
 
-    // 3. Trigger local device notification if permitted
+    // 3. Trigger local device notification
     try {
       await Notifications.scheduleNotificationAsync({
         content: {
@@ -91,8 +167,6 @@ export class AdminNotificationService {
     } catch (pushErr: any) {
       console.warn('Expo scheduleNotification note:', pushErr?.message);
     }
-
-    return notif;
   }
 
   /**
@@ -108,11 +182,29 @@ export class AdminNotificationService {
   }
 
   /**
-   * Get unread notification count
+   * Get unread notification counts separated by categories
    */
-  static async getUnreadCount(): Promise<number> {
+  static async getCategorizedCounts(): Promise<{
+    merchants: number;
+    riders: number;
+    withdrawals: number;
+    slips: number;
+    total: number;
+  }> {
     const list = await this.getNotifications();
-    return list.filter((n) => !n.is_read).length;
+    const unread = list.filter((n) => !n.is_read);
+    const merchants = unread.filter((n) => n.type === 'merchant_registration').length;
+    const riders = unread.filter((n) => n.type === 'rider_registration').length;
+    const withdrawals = unread.filter((n) => n.type === 'withdrawal_request').length;
+    const slips = unread.filter((n) => n.type === 'payment_slip').length;
+
+    return {
+      merchants,
+      riders,
+      withdrawals,
+      slips,
+      total: unread.length,
+    };
   }
 
   /**

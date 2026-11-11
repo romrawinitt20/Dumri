@@ -4,6 +4,7 @@ import { Platform, View, ActivityIndicator } from 'react-native';
 import { useAuth } from '../../src/context/AuthContext';
 import { TabIcon } from '../../src/components/TabIcon';
 import { MerchantRegistrationService } from '../../src/services/merchantRegistrationService';
+import { WithdrawalService } from '../../src/services/withdrawalService';
 
 export default function AdminTabsLayout() {
   const { session, profile, loading } = useAuth();
@@ -13,8 +14,12 @@ export default function AdminTabsLayout() {
   useEffect(() => {
     const checkPending = async () => {
       try {
-        const merchants = await MerchantRegistrationService.getPendingMerchants();
-        setPendingCount(merchants.length);
+        const [merchants, withdrawals] = await Promise.all([
+          MerchantRegistrationService.getPendingMerchants(),
+          WithdrawalService.getAllRequests(),
+        ]);
+        const pendingWd = withdrawals.filter((w) => w.status === 'pending');
+        setPendingCount(merchants.length + pendingWd.length);
       } catch {}
     };
     checkPending();
