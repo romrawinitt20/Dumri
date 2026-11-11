@@ -2868,10 +2868,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   gpRuleNote: {
-    color: '#71717A',
-    fontSize: 10,
-    lineHeight: 14,
-    marginTop: 4,
+    color: '#FFFFFF',
+    fontSize: 12,
+    lineHeight: 18,
+    marginTop: 6,
   },
 
   auditModalFooter: {

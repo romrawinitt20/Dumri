@@ -1046,7 +1046,7 @@ export default function RiderRegisterScreen() {
               activeOpacity={0.8}
             >
               <View style={[styles.checkbox, agreedTerms && styles.checkboxActive]}>
-                {agreedTerms && <TabIcon name="check" color="#000000" size={12} />}
+                {agreedTerms && <TabIcon name="check" color="#000000" size={14} />}
               </View>
               <Text style={styles.checkboxLabel}>
                 ฉันได้อ่าน ทำความเข้าใจ และยินยอมปฏิบัติตาม{' '}
@@ -1221,7 +1221,7 @@ const styles = StyleSheet.create({
   },
   sectionSub: {
     color: '#E4E4E7',
-    fontSize: 12,
+    fontSize: 13,
     marginTop: 2,
   },
   mandatoryLicenseBanner: {
@@ -1632,62 +1632,65 @@ const styles = StyleSheet.create({
   },
   contractCard: {
     backgroundColor: '#09090B',
-    borderRadius: 12,
+    borderRadius: 14,
     borderWidth: 1,
     borderColor: '#27272A',
-    padding: 14,
+    padding: 16,
     marginBottom: 16,
   },
   contractHeader: {
     borderBottomWidth: 1,
     borderBottomColor: '#27272A',
-    paddingBottom: 10,
-    marginBottom: 12,
+    paddingBottom: 12,
+    marginBottom: 14,
   },
   contractHeaderTitle: {
     color: '#FFFFFF',
-    fontSize: 14,
+    fontSize: 15.5,
     fontWeight: '800',
   },
   contractHeaderDate: {
     color: '#E4E4E7',
-    fontSize: 11,
-    marginTop: 2,
+    fontSize: 12,
+    marginTop: 4,
   },
   clauseItem: {
     borderBottomWidth: 1,
     borderBottomColor: '#18181B',
-    paddingBottom: 10,
-    marginBottom: 10,
+    paddingBottom: 12,
+    marginBottom: 12,
   },
   clauseTitle: {
     color: '#FFFFFF',
-    fontSize: 13,
+    fontSize: 14.5,
     fontWeight: '700',
-    marginBottom: 4,
+    marginBottom: 6,
   },
   clauseBody: {
     color: '#FFFFFF',
-    fontSize: 12,
-    lineHeight: 18,
+    fontSize: 13.5,
+    lineHeight: 21,
   },
   checkboxRow: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    marginTop: 14,
-    paddingTop: 12,
-    borderTopWidth: 1,
-    borderTopColor: '#27272A',
+    alignItems: 'flex-start',
+    backgroundColor: '#18181B',
+    borderWidth: 1,
+    borderColor: '#3F3F46',
+    borderRadius: 10,
+    padding: 12,
+    gap: 12,
+    marginTop: 16,
   },
   checkbox: {
-    width: 22,
-    height: 22,
+    width: 24,
+    height: 24,
     borderRadius: 6,
     borderWidth: 2,
-    borderColor: '#52525B',
+    borderColor: '#71717A',
     alignItems: 'center',
     justifyContent: 'center',
+    marginTop: 2,
     backgroundColor: '#18181B',
   },
   checkboxActive: {
@@ -1696,14 +1699,14 @@ const styles = StyleSheet.create({
   },
   checkmark: {
     color: '#000000',
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: '900',
   },
   checkboxLabel: {
     flex: 1,
     color: '#FFFFFF',
-    fontSize: 12,
-    lineHeight: 16,
+    fontSize: 13.5,
+    lineHeight: 20,
   },
   submitBtn: {
     backgroundColor: '#FACC15',

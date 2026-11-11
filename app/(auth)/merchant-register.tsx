@@ -832,7 +832,7 @@ export default function MerchantRegisterScreen() {
                 activeOpacity={0.8}
               >
                 <View style={[styles.checkboxSquare, agreedGpTier && styles.checkboxSquareChecked]}>
-                  {agreedGpTier && <TabIcon name="check" color="#000000" size={12} />}
+                  {agreedGpTier && <TabIcon name="check" color="#000000" size={14} />}
                 </View>
                 <Text style={styles.checkboxLabel}>
                   ข้าพเจ้าได้อ่าน เข้าใจ และ<Text style={{ color: '#FFFFFF', fontWeight: '800' }}>ยินยอมยอมรับสัญญาข้อตกลงค่าบริการ GP แบบขั้นบันได (5% / 7% / 10%)</Text> และเงื่อนไขการเป็นร้านค้าพาร์ทเนอร์ของ Dumri Delivery ทุกประการ
@@ -997,7 +997,7 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
   },
   sectionSub: {
-    fontSize: 12,
+    fontSize: 13,
     color: '#E4E4E7',
     marginTop: 2,
   },
@@ -1234,49 +1234,50 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#27272A',
     borderRadius: 14,
-    padding: 14,
+    padding: 16,
     marginBottom: 16,
   },
   contractHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    marginBottom: 8,
+    alignItems: 'center',
+    marginBottom: 10,
   },
   contractTitle: {
-    fontSize: 14,
+    fontSize: 15.5,
     fontWeight: '900',
     color: '#FFFFFF',
     flex: 1,
-    marginRight: 6,
+    marginRight: 8,
   },
   contractVersionTag: {
     backgroundColor: '#27272A',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
     borderRadius: 6,
   },
   contractVersionText: {
-    fontSize: 10,
+    fontSize: 11.5,
     color: '#E4E4E7',
     fontWeight: '700',
   },
   contractIntro: {
-    fontSize: 12,
+    fontSize: 13.5,
     color: '#FFFFFF',
-    lineHeight: 18,
-    marginBottom: 12,
+    lineHeight: 21,
+    marginBottom: 14,
   },
   tierTable: {
-    gap: 8,
-    marginBottom: 12,
+    gap: 10,
+    marginBottom: 14,
   },
   tierRow: {
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: '#18181B',
     borderRadius: 10,
-    padding: 10,
+    paddingVertical: 12,
+    paddingHorizontal: 12,
     borderWidth: 1,
   },
   tierRowGreen: {
@@ -1292,56 +1293,58 @@ const styles = StyleSheet.create({
     backgroundColor: '#18181B',
   },
   tierColRank: {
-    flex: 1.3,
+    flex: 1.35,
   },
   tierName: {
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '900',
     color: '#FFFFFF',
   },
   tierSub: {
-    fontSize: 10,
+    fontSize: 11.5,
     color: '#E4E4E7',
     marginTop: 2,
   },
   tierColOrders: {
-    flex: 1.2,
+    flex: 1.35,
     alignItems: 'center',
   },
   tierOrderCount: {
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '800',
     color: '#FFFFFF',
   },
   tierOrderSub: {
-    fontSize: 9,
+    fontSize: 11.5,
     color: '#E4E4E7',
+    marginTop: 2,
   },
   tierColRate: {
-    flex: 1.2,
+    flex: 1.3,
     alignItems: 'flex-end',
   },
   tierRateText: {
-    fontSize: 13,
+    fontSize: 14.5,
     fontWeight: '900',
     color: '#FFFFFF',
   },
   tierPayoutText: {
-    fontSize: 10,
+    fontSize: 11.5,
     color: '#E4E4E7',
     fontWeight: '600',
+    marginTop: 2,
   },
   rulesList: {
     borderTopWidth: 1,
     borderTopColor: '#27272A',
-    paddingTop: 10,
-    gap: 6,
-    marginBottom: 14,
+    paddingTop: 12,
+    gap: 8,
+    marginBottom: 16,
   },
   ruleItem: {
-    fontSize: 11,
+    fontSize: 13,
     color: '#FFFFFF',
-    lineHeight: 16,
+    lineHeight: 20,
   },
   checkboxRow: {
     flexDirection: 'row',
@@ -1350,12 +1353,12 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#3F3F46',
     borderRadius: 10,
-    padding: 10,
-    gap: 10,
+    padding: 12,
+    gap: 12,
   },
   checkboxSquare: {
-    width: 22,
-    height: 22,
+    width: 24,
+    height: 24,
     borderRadius: 6,
     borderWidth: 2,
     borderColor: '#71717A',
@@ -1375,9 +1378,9 @@ const styles = StyleSheet.create({
   },
   checkboxLabel: {
     flex: 1,
-    fontSize: 12,
+    fontSize: 13.5,
     color: '#FFFFFF',
-    lineHeight: 18,
+    lineHeight: 20,
   },
   submitBtn: {
     backgroundColor: '#FACC15',
