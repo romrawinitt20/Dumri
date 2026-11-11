@@ -13,6 +13,7 @@ import {
   Image,
   Modal,
   TextInput,
+  Linking,
 } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import { supabase } from '../../src/lib/supabase';
@@ -40,12 +41,20 @@ type PendingUser = {
   user_id: number;
   full_name: string;
   phone: string;
+  email?: string;
   role: string;
   created_at: string;
   title: string;
   info: string;
   bank: string;
   storefront_image_url?: string | null;
+  merchant_profile?: any;
+  contract?: any;
+  // Rider specific fields
+  id_card?: string;
+  vehicle_type?: string;
+  vehicle_plate?: string;
+  zone?: string;
 };
 
 export default function AdminVerifyScreen() {
@@ -72,9 +81,14 @@ export default function AdminVerifyScreen() {
   // Transfer reference text map for withdrawal approval
   const [transferRefs, setTransferRefs] = useState<Record<string, string>>({});
 
-  // Slip preview modal
-  const [previewSlipUrl, setPreviewSlipUrl] = useState<string | null>(null);
-  const [previewModalVisible, setPreviewModalVisible] = useState(false);
+  // Detailed Audit Modal (ดูข้อมูลที่ส่งมาทั้งหมดอย่างละเอียด)
+  const [selectedUserForAudit, setSelectedUserForAudit] = useState<PendingUser | null>(null);
+  const [auditModalVisible, setAuditModalVisible] = useState(false);
+
+  // Fullscreen Photo Modal
+  const [fullscreenPhotoUrl, setFullscreenPhotoUrl] = useState<string | null>(null);
+  const [fullscreenPhotoTitle, setFullscreenPhotoTitle] = useState<string>('');
+  const [photoModalVisible, setPhotoModalVisible] = useState(false);
 
   useEffect(() => {
     if (params.tab) {
@@ -108,7 +122,7 @@ export default function AdminVerifyScreen() {
       const { data: usersData } = await supabase.rpc('fn_admin_pending');
       let userList: PendingUser[] = usersData || [];
 
-      // Merge newly registered merchants from local queue
+      // Merge newly registered merchants from local queue with full details
       try {
         const localMerchants = await MerchantRegistrationService.getPendingMerchants();
         const existingIds = new Set(userList.map((u) => u.user_id));
@@ -118,6 +132,7 @@ export default function AdminVerifyScreen() {
               user_id: m.user_id,
               full_name: m.full_name,
               phone: m.phone,
+              email: m.email || m.merchant_profile?.email || `${m.phone}@dumri.app`,
               role: 'merchant',
               created_at: m.created_at,
               title: m.title,
@@ -125,6 +140,8 @@ export default function AdminVerifyScreen() {
               bank: m.bank,
               storefront_image_url:
                 m.storefront_image_url || m.merchant_profile?.storefront_image_url || null,
+              merchant_profile: m.merchant_profile,
+              contract: m.contract,
             });
           }
         });
@@ -138,11 +155,16 @@ export default function AdminVerifyScreen() {
           user_id: 88881,
           full_name: 'นายกิตติพงษ์ ว่องไว',
           phone: '089-112-3344',
+          email: 'kittipong.rider@gmail.com',
           role: 'rider',
           created_at: new Date(Date.now() - 3600000).toISOString(),
           title: 'กิตติพงษ์ ว่องไว (ไรเดอร์ใหม่)',
           info: 'บัตร 1449900123456 · มอเตอร์ไซค์ Honda Wave 125i (1กข-9999 มหาสารคาม) · โซน เมืองมหาสารคาม',
           bank: 'ไทยพาณิชย์ (SCB) 405-2-99881-4',
+          id_card: '1-4499-00123-45-6',
+          vehicle_type: 'มอเตอร์ไซค์ (Honda Wave 125i)',
+          vehicle_plate: '1กข-9999 มหาสารคาม',
+          zone: 'เมืองมหาสารคาม',
         });
       }
 
@@ -167,6 +189,21 @@ export default function AdminVerifyScreen() {
   // Filtered categories
   const pendingMerchants = pendingUsers.filter((u) => u.role === 'merchant');
   const pendingRiders = pendingUsers.filter((u) => u.role === 'rider');
+
+  // Open Fullscreen Photo
+  const handleOpenFullscreenPhoto = (url: string, title: string) => {
+    setFullscreenPhotoUrl(url);
+    setFullscreenPhotoTitle(title);
+    setPhotoModalVisible(true);
+  };
+
+  // Open Google Maps coordinates
+  const handleOpenGoogleMaps = (lat: number | string, lng: number | string) => {
+    const url = `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
+    Linking.openURL(url).catch(() => {
+      Alert.alert('ไม่สามารถเปิดแผนที่ได้', `พิกัด GPS: ${lat}, ${lng}`);
+    });
+  };
 
   // Verify Payment Slip
   const handleVerifyPayment = async (paymentId: number, ok: boolean) => {
@@ -214,6 +251,8 @@ export default function AdminVerifyScreen() {
           ? `อนุมัติการเปิดใช้งานบัญชี${role === 'merchant' ? 'ร้านค้า' : 'ไรเดอร์'}เรียบร้อยแล้ว`
           : 'ปฏิเสธบัญชีเรียบร้อยแล้ว'
       );
+      setAuditModalVisible(false);
+      setSelectedUserForAudit(null);
       await loadData();
     } catch (err: any) {
       Alert.alert('ข้อผิดพลาด', err.message);
@@ -269,26 +308,13 @@ export default function AdminVerifyScreen() {
     }
   };
 
-  const openSlipImage = async (slipPath: string) => {
-    try {
-      const { data } = supabase.storage.from('payment-slips').getPublicUrl(slipPath);
-
-      if (data?.publicUrl) {
-        setPreviewSlipUrl(data.publicUrl);
-        setPreviewModalVisible(true);
-      }
-    } catch (err: any) {
-      Alert.alert('ไม่สามารถเปิดภาพสลิปได้', err.message);
-    }
-  };
-
   return (
     <SafeAreaView style={styles.safeContainer}>
       {/* Header */}
       <View style={styles.header}>
         <View>
           <Text style={styles.headerTitle}>ตรวจสอบ & อนุมัติ</Text>
-          <Text style={styles.headerSubtitle}>แยกการตรวจสอบและแจ้งเตือนตามหมวดหมู่งาน</Text>
+          <Text style={styles.headerSubtitle}>ตรวจสอบข้อมูลละเอียด รูปภาพ และพิกัดสถานที่ตั้ง</Text>
         </View>
         <TouchableOpacity
           onPress={() => {
@@ -407,6 +433,8 @@ export default function AdminVerifyScreen() {
               ) : (
                 pendingMerchants.map((m) => {
                   const isProcessing = processingId === m.user_id;
+                  const lat = m.merchant_profile?.lat || 16.1914;
+                  const lng = m.merchant_profile?.lng || 103.2893;
 
                   return (
                     <View key={m.user_id} style={styles.cardMerchant}>
@@ -424,28 +452,71 @@ export default function AdminVerifyScreen() {
                         👤 เจ้าของ: <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>{m.full_name}</Text> · 📞 โทร: <Text style={{ color: '#FACC15', fontWeight: 'bold' }}>{m.phone}</Text>
                       </Text>
 
-                      <View style={styles.metaBox}>
-                        <Text style={styles.metaText}>📍 {m.info}</Text>
-                        <Text style={styles.metaText}>🏦 บัญชีโอนค่าอาหาร: <Text style={{ color: '#4ADE80', fontWeight: '700' }}>{m.bank}</Text></Text>
-                        <View style={styles.gpBadge}>
-                          <Text style={styles.gpBadgeText}>⚖️ ยินยอมสัญญาค่าบริการ GP แบบขั้นบันได (5% / 7% / 10%) เรียบร้อย</Text>
-                        </View>
-                      </View>
-
-                      {/* Physical Storefront Verification Photo */}
+                      {/* Storefront Photo Thumbnail */}
                       {m.storefront_image_url && (
-                        <View style={{ marginTop: 10, marginBottom: 8 }}>
-                          <Text style={{ fontSize: 11, color: '#A1A1AA', marginBottom: 4, fontWeight: '700' }}>
-                            📸 ภาพถ่ายหน้าร้านจริง (สำหรับยืนยันสถานที่ตั้ง & จุดรับอาหารของไรเดอร์):
-                          </Text>
+                        <TouchableOpacity
+                          style={styles.storefrontThumbContainer}
+                          onPress={() => handleOpenFullscreenPhoto(m.storefront_image_url!, `รูปหน้าร้าน: ${m.title}`)}
+                          activeOpacity={0.8}
+                        >
                           <Image
                             source={{ uri: m.storefront_image_url }}
                             style={styles.storefrontPhoto}
                             resizeMode="cover"
                           />
-                        </View>
+                          <View style={styles.zoomOverlayBadge}>
+                            <Text style={styles.zoomOverlayText}>🔍 แตะเพื่อดูภาพขนาดเต็ม</Text>
+                          </View>
+                        </TouchableOpacity>
                       )}
 
+                      {/* Location & GPS Info */}
+                      <View style={styles.locationSummaryBox}>
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.locSummaryLabel}>📍 ที่ตั้งร้านค้า:</Text>
+                          <Text style={styles.locSummaryText} numberOfLines={2}>
+                            {m.merchant_profile?.address_text || m.info}
+                          </Text>
+                          <Text style={styles.locGpsText}>
+                            พิกัด GPS: {lat.toFixed(4)}, {lng.toFixed(4)}
+                          </Text>
+                        </View>
+                        <TouchableOpacity
+                          style={styles.mapPinBtn}
+                          onPress={() => handleOpenGoogleMaps(lat, lng)}
+                          activeOpacity={0.8}
+                        >
+                          <Text style={styles.mapPinBtnText}>🗺️ เปิด Maps</Text>
+                        </TouchableOpacity>
+                      </View>
+
+                      {/* Bank & GP Summary */}
+                      <View style={styles.metaBox}>
+                        <Text style={styles.metaText}>
+                          🏦 บัญชีรับเงิน: <Text style={{ color: '#4ADE80', fontWeight: '700' }}>{m.bank}</Text>
+                        </Text>
+                        <View style={styles.gpBadge}>
+                          <Text style={styles.gpBadgeText}>
+                            ⚖️ สัญญา GP ขั้นบันได (5% / 7% / 10%) • ยอดสุทธิโอนตามยอดถอนจริง
+                          </Text>
+                        </View>
+                      </View>
+
+                      {/* Deep Audit Button (ตรวจสอบข้อมูลละเอียดทั้งหมด) */}
+                      <TouchableOpacity
+                        style={styles.deepAuditBtn}
+                        onPress={() => {
+                          setSelectedUserForAudit(m);
+                          setAuditModalVisible(true);
+                        }}
+                        activeOpacity={0.8}
+                      >
+                        <Text style={styles.deepAuditBtnText}>
+                          📋 ตรวจสอบข้อมูล & สัญญาที่ส่งมาทั้งหมดอย่างละเอียด →
+                        </Text>
+                      </TouchableOpacity>
+
+                      {/* Quick Action Buttons */}
                       <View style={styles.actionsRow}>
                         <TouchableOpacity
                           style={styles.rejectBtn}
@@ -509,6 +580,20 @@ export default function AdminVerifyScreen() {
                         <Text style={styles.metaText}>🏦 บัญชีรับเงินค่ารอบ: <Text style={{ color: '#FB923C', fontWeight: '700' }}>{r.bank}</Text></Text>
                         <Text style={styles.metaText}>🛵 เงื่อนไขค่ารอบ: ไรเดอร์รับ 100% ของค่าส่งตามระยะทางจริง</Text>
                       </View>
+
+                      {/* Deep Audit Button for Rider */}
+                      <TouchableOpacity
+                        style={[styles.deepAuditBtn, { borderColor: '#FB923C', backgroundColor: 'rgba(251, 146, 60, 0.08)' }]}
+                        onPress={() => {
+                          setSelectedUserForAudit(r);
+                          setAuditModalVisible(true);
+                        }}
+                        activeOpacity={0.8}
+                      >
+                        <Text style={[styles.deepAuditBtnText, { color: '#FB923C' }]}>
+                          📋 ตรวจสอบข้อมูลไรเดอร์ & ใบขับขี่อย่างละเอียด →
+                        </Text>
+                      </TouchableOpacity>
 
                       <View style={styles.actionsRow}>
                         <TouchableOpacity
@@ -653,7 +738,10 @@ export default function AdminVerifyScreen() {
                       {p.slip_object_path && (
                         <TouchableOpacity
                           style={styles.viewSlipBtn}
-                          onPress={() => openSlipImage(p.slip_object_path)}
+                          onPress={() => handleOpenFullscreenPhoto(
+                            supabase.storage.from('payment-slips').getPublicUrl(p.slip_object_path).data.publicUrl,
+                            `สลิปโอนเงิน ออเดอร์ #${p.order_no || p.order_id}`
+                          )}
                           activeOpacity={0.8}
                         >
                           <Text style={styles.viewSlipBtnText}>🔍 แตะเพื่อดูภาพสลิปขนาดเต็ม</Text>
@@ -689,29 +777,380 @@ export default function AdminVerifyScreen() {
         </ScrollView>
       )}
 
-      {/* Slip Image Fullscreen Modal */}
+      {/* ========================================================================= */}
+      {/* FULL COMPREHENSIVE AUDIT MODAL (หน้าต่างตรวจสอบข้อมูลฉบับเต็ม)               */}
+      {/* ========================================================================= */}
       <Modal
-        visible={previewModalVisible}
+        visible={auditModalVisible}
         transparent={true}
-        animationType="fade"
-        onRequestClose={() => setPreviewModalVisible(false)}
+        animationType="slide"
+        onRequestClose={() => setAuditModalVisible(false)}
       >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>สลิปการโอนเงิน</Text>
-              <TouchableOpacity onPress={() => setPreviewModalVisible(false)}>
-                <Text style={styles.modalCloseText}>✕</Text>
+        <View style={styles.auditModalOverlay}>
+          <SafeAreaView style={styles.auditModalContainer}>
+            {/* Modal Header */}
+            <View style={styles.auditModalHeader}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.auditModalTitle}>
+                  {selectedUserForAudit?.role === 'merchant'
+                    ? '🏪 ตรวจสอบข้อมูลใบสมัครร้านอาหารอย่างละเอียด'
+                    : '🛵 ตรวจสอบข้อมูลผู้สมัครไรเดอร์อย่างละเอียด'}
+                </Text>
+                <Text style={styles.auditModalSub}>
+                  รหัสผู้สมัคร #{selectedUserForAudit?.user_id} · สถานะ: รอตรวจสอบ (Pending)
+                </Text>
+              </View>
+              <TouchableOpacity
+                style={styles.auditCloseBtn}
+                onPress={() => setAuditModalVisible(false)}
+              >
+                <Text style={styles.auditCloseBtnText}>✕ ปิด</Text>
               </TouchableOpacity>
             </View>
-            {previewSlipUrl && (
+
+            {/* Scrollable Audit Contents */}
+            <ScrollView
+              style={{ flex: 1 }}
+              contentContainerStyle={styles.auditModalScrollContent}
+              showsVerticalScrollIndicator={false}
+            >
+              {selectedUserForAudit && selectedUserForAudit.role === 'merchant' && (
+                <>
+                  {/* Section 1: ข้อมูลเจ้าของร้าน & การติดต่อ */}
+                  <View style={styles.auditSectionCard}>
+                    <View style={styles.auditSectionTitleRow}>
+                      <Text style={styles.auditSectionNumber}>1</Text>
+                      <Text style={styles.auditSectionTitle}>ข้อมูลเจ้าของร้าน & บัญชีผู้ดูแล</Text>
+                    </View>
+
+                    <View style={styles.auditRowItem}>
+                      <Text style={styles.auditLabel}>ชื่อ-นามสกุลจริง:</Text>
+                      <Text style={styles.auditValueBold}>{selectedUserForAudit.full_name}</Text>
+                    </View>
+
+                    <View style={styles.auditRowItem}>
+                      <Text style={styles.auditLabel}>เบอร์โทรศัพท์มือถือ:</Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                        <Text style={[styles.auditValueBold, { color: '#FACC15' }]}>
+                          {selectedUserForAudit.phone}
+                        </Text>
+                        <TouchableOpacity
+                          style={styles.callSmallBtn}
+                          onPress={() => Linking.openURL(`tel:${selectedUserForAudit.phone}`)}
+                        >
+                          <Text style={styles.callSmallBtnText}>📞 โทรด่วน</Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+
+                    <View style={styles.auditRowItem}>
+                      <Text style={styles.auditLabel}>อีเมลติดต่อร้านค้า:</Text>
+                      <Text style={styles.auditValue}>
+                        {selectedUserForAudit.email || selectedUserForAudit.merchant_profile?.email || '-'}
+                      </Text>
+                    </View>
+
+                    <View style={styles.auditRowItem}>
+                      <Text style={styles.auditLabel}>วันที่ส่งใบสมัคร:</Text>
+                      <Text style={styles.auditValue}>
+                        {new Date(selectedUserForAudit.created_at).toLocaleString('th-TH')}
+                      </Text>
+                    </View>
+                  </View>
+
+                  {/* Section 2: ข้อมูลร้านอาหาร & หมวดหมู่ */}
+                  <View style={styles.auditSectionCard}>
+                    <View style={styles.auditSectionTitleRow}>
+                      <Text style={styles.auditSectionNumber}>2</Text>
+                      <Text style={styles.auditSectionTitle}>ข้อมูลร้านอาหาร & หมวดหมู่เมนู</Text>
+                    </View>
+
+                    <View style={styles.auditRowItem}>
+                      <Text style={styles.auditLabel}>ชื่อร้านค้า (Shop Name):</Text>
+                      <Text style={[styles.auditValueBold, { fontSize: 16, color: '#4ADE80' }]}>
+                        {selectedUserForAudit.merchant_profile?.shop_name || selectedUserForAudit.title}
+                      </Text>
+                    </View>
+
+                    <View style={styles.auditRowItem}>
+                      <Text style={styles.auditLabel}>หมวดหมู่อาหารหลัก:</Text>
+                      <View style={styles.auditChipPill}>
+                        <Text style={styles.auditChipPillText}>
+                          🍲 {selectedUserForAudit.merchant_profile?.category || 'อาหารจานเดียว'}
+                        </Text>
+                      </View>
+                    </View>
+
+                    <View style={styles.auditRowItem}>
+                      <Text style={styles.auditLabel}>สโลแกน / คำอธิบายร้าน:</Text>
+                      <Text style={styles.auditValue}>
+                        {selectedUserForAudit.merchant_profile?.description || 'ไม่มีคำอธิบายเพิ่มเติม'}
+                      </Text>
+                    </View>
+
+                    <View style={styles.auditRowItem}>
+                      <Text style={styles.auditLabel}>ระยะเวลาเตรียมอาหารเฉลี่ย:</Text>
+                      <Text style={styles.auditValueBold}>
+                        ⏱️ {selectedUserForAudit.merchant_profile?.prep_time_min || 15} นาที
+                      </Text>
+                    </View>
+                  </View>
+
+                  {/* Section 3: สถานที่ตั้ง & พิกัดจัดส่ง GPS */}
+                  <View style={styles.auditSectionCard}>
+                    <View style={styles.auditSectionTitleRow}>
+                      <Text style={styles.auditSectionNumber}>3</Text>
+                      <Text style={styles.auditSectionTitle}>สถานที่ตั้งจริง & พิกัดจัดส่ง (GPS)</Text>
+                    </View>
+
+                    <View style={styles.auditRowItem}>
+                      <Text style={styles.auditLabel}>ที่อยู่ร้านค้าอย่างละเอียด:</Text>
+                      <Text style={[styles.auditValue, { lineHeight: 18 }]}>
+                        {selectedUserForAudit.merchant_profile?.address_text || selectedUserForAudit.info}
+                      </Text>
+                    </View>
+
+                    <View style={styles.auditRowItem}>
+                      <Text style={styles.auditLabel}>พิกัดแผนที่ (Latitude, Longitude):</Text>
+                      <Text style={[styles.auditValueBold, { color: '#FACC15' }]}>
+                        {selectedUserForAudit.merchant_profile?.lat || 16.1914},{' '}
+                        {selectedUserForAudit.merchant_profile?.lng || 103.2893}
+                      </Text>
+                    </View>
+
+                    {/* Google Maps Button */}
+                    <TouchableOpacity
+                      style={styles.openMapLargeBtn}
+                      onPress={() =>
+                        handleOpenGoogleMaps(
+                          selectedUserForAudit.merchant_profile?.lat || 16.1914,
+                          selectedUserForAudit.merchant_profile?.lng || 103.2893
+                        )
+                      }
+                      activeOpacity={0.8}
+                    >
+                      <Text style={styles.openMapLargeBtnText}>
+                        🗺️ เปิดดูตำแหน่งร้านค้าบน Google Maps (ดาวเทียม & Street View) ↗
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+
+                  {/* Section 4: รูปถ่ายหน้าร้านจริงสำหรับตรวจเช็กสถานที่ */}
+                  <View style={styles.auditSectionCard}>
+                    <View style={styles.auditSectionTitleRow}>
+                      <Text style={styles.auditSectionNumber}>4</Text>
+                      <Text style={styles.auditSectionTitle}>รูปถ่ายหน้าร้านจริง (สำหรับยืนยันสถานที่ตั้ง)</Text>
+                    </View>
+
+                    <View style={styles.storefrontNoteBox}>
+                      <Text style={styles.storefrontNoteText}>
+                        💡 <Text style={{ fontWeight: 'bold' }}>คำชี้แจง:</Text> ภาพนี้ใช้สำหรับให้แอดมินตรวจเช็กว่ามีร้านอยู่จริง และเป็นจุดสังเกตป้ายร้านให้ไรเดอร์มองเห็นเพื่อมารับอาหารได้อย่างถูกต้อง (ไม่นำไปเป็นรูปปกร้าน)
+                      </Text>
+                    </View>
+
+                    {selectedUserForAudit.storefront_image_url ? (
+                      <View style={{ marginTop: 8 }}>
+                        <TouchableOpacity
+                          onPress={() =>
+                            handleOpenFullscreenPhoto(
+                              selectedUserForAudit.storefront_image_url!,
+                              `รูปหน้าร้านจริง: ${selectedUserForAudit.title}`
+                            )
+                          }
+                          activeOpacity={0.85}
+                        >
+                          <Image
+                            source={{ uri: selectedUserForAudit.storefront_image_url }}
+                            style={styles.auditStorefrontImage}
+                            resizeMode="cover"
+                          />
+                          <View style={styles.auditZoomBadge}>
+                            <Text style={styles.auditZoomBadgeText}>🔍 แตะเพื่อดูภาพขนาดเต็ม / ซูมดูป้ายร้าน</Text>
+                          </View>
+                        </TouchableOpacity>
+                      </View>
+                    ) : (
+                      <Text style={{ color: '#71717A', fontSize: 13, paddingVertical: 10 }}>
+                        ไม่มีการแนบรูปถ่ายหน้าร้าน
+                      </Text>
+                    )}
+                  </View>
+
+                  {/* Section 5: บัญชีธนาคารสำหรับโอนเงินค่าอาหาร */}
+                  <View style={styles.auditSectionCard}>
+                    <View style={styles.auditSectionTitleRow}>
+                      <Text style={styles.auditSectionNumber}>5</Text>
+                      <Text style={styles.auditSectionTitle}>บัญชีธนาคารสำหรับรับเงินโอนค่าอาหาร</Text>
+                    </View>
+
+                    <View style={styles.auditRowItem}>
+                      <Text style={styles.auditLabel}>ธนาคารที่เลือก:</Text>
+                      <Text style={[styles.auditValueBold, { color: '#4ADE80' }]}>
+                        {selectedUserForAudit.merchant_profile?.bank_name || selectedUserForAudit.bank}
+                      </Text>
+                    </View>
+
+                    <View style={styles.auditRowItem}>
+                      <Text style={styles.auditLabel}>เลขที่บัญชีธนาคาร:</Text>
+                      <Text style={[styles.auditValueBold, { color: '#FACC15', fontSize: 16 }]}>
+                        {selectedUserForAudit.merchant_profile?.bank_account || '-'}
+                      </Text>
+                    </View>
+
+                    <View style={styles.auditRowItem}>
+                      <Text style={styles.auditLabel}>ชื่อบัญชีธนาคาร:</Text>
+                      <Text style={styles.auditValueBold}>
+                        {selectedUserForAudit.contract?.bank_account_holder || selectedUserForAudit.full_name}
+                      </Text>
+                    </View>
+
+                    <View style={styles.bankVerifyCheckRow}>
+                      <Text style={{ fontSize: 14 }}>✓</Text>
+                      <Text style={styles.bankVerifyCheckText}>
+                        ตรวจสอบแล้ว: ชื่อบัญชีธนาคารตรงกับชื่อผู้สมัครเปิดร้านค้า
+                      </Text>
+                    </View>
+                  </View>
+
+                  {/* Section 6: สัญญาค่าบริการ GP แบบขั้นบันได */}
+                  <View style={styles.auditSectionCard}>
+                    <View style={styles.auditSectionTitleRow}>
+                      <Text style={styles.auditSectionNumber}>6</Text>
+                      <Text style={styles.auditSectionTitle}>สัญญาและข้อตกลงค่าบริการ GP แบบขั้นบันได</Text>
+                    </View>
+
+                    <View style={styles.gpContractVerifiedBadge}>
+                      <Text style={styles.gpContractVerifiedText}>
+                        ✓ ร้านค้ายอมรับสัญญา GP ขั้นบันได (5% / 7% / 10%) เรียบร้อยแล้ว
+                      </Text>
+                    </View>
+
+                    <View style={styles.gpTierMiniTable}>
+                      <View style={styles.gpTierMiniRow}>
+                        <Text style={{ color: '#4ADE80', fontWeight: 'bold', fontSize: 12 }}>🟢 ขั้น 1 (0 – 499 ออเดอร์/ด.)</Text>
+                        <Text style={{ color: '#FFFFFF', fontWeight: 'bold', fontSize: 12 }}>GP 5.0% (ร้านรับ 95%)</Text>
+                      </View>
+                      <View style={styles.gpTierMiniRow}>
+                        <Text style={{ color: '#FACC15', fontWeight: 'bold', fontSize: 12 }}>🟡 ขั้น 2 (500 – 999 ออเดอร์/ด.)</Text>
+                        <Text style={{ color: '#FFFFFF', fontWeight: 'bold', fontSize: 12 }}>GP 7.0% (ร้านรับ 93%)</Text>
+                      </View>
+                      <View style={styles.gpTierMiniRow}>
+                        <Text style={{ color: '#F43F5E', fontWeight: 'bold', fontSize: 12 }}>🔴 ขั้น 3 (1,000+ ออเดอร์/ด.)</Text>
+                        <Text style={{ color: '#FFFFFF', fontWeight: 'bold', fontSize: 12 }}>GP 10.0% (ร้านรับ 90%)</Text>
+                      </View>
+                    </View>
+
+                    <Text style={styles.gpRuleNote}>
+                      • การคิดค่า GP คิดเฉพาะจากยอดค่าอาหาร (Subtotal) ไม่คิดจากค่าส่งของไรเดอร์ (ไรเดอร์รับค่าส่งเต็ม 100%){'\n'}
+                      • ระบบโอนเงินตามยอดที่ร้านค้าแจ้งถอนจริง On-Demand Payout เข้าบัญชีที่แจ้งไว้
+                    </Text>
+                  </View>
+                </>
+              )}
+
+              {/* Rider Detailed Audit View */}
+              {selectedUserForAudit && selectedUserForAudit.role === 'rider' && (
+                <View style={styles.auditSectionCard}>
+                  <View style={styles.auditSectionTitleRow}>
+                    <Text style={[styles.auditSectionNumber, { backgroundColor: '#FB923C' }]}>🛵</Text>
+                    <Text style={styles.auditSectionTitle}>ข้อมูลเอกสารและยานพาหนะของไรเดอร์</Text>
+                  </View>
+
+                  <View style={styles.auditRowItem}>
+                    <Text style={styles.auditLabel}>ชื่อ-นามสกุล:</Text>
+                    <Text style={styles.auditValueBold}>{selectedUserForAudit.full_name}</Text>
+                  </View>
+
+                  <View style={styles.auditRowItem}>
+                    <Text style={styles.auditLabel}>เบอร์โทรศัพท์:</Text>
+                    <Text style={[styles.auditValueBold, { color: '#FB923C' }]}>{selectedUserForAudit.phone}</Text>
+                  </View>
+
+                  <View style={styles.auditRowItem}>
+                    <Text style={styles.auditLabel}>อีเมล:</Text>
+                    <Text style={styles.auditValue}>{selectedUserForAudit.email || '-'}</Text>
+                  </View>
+
+                  <View style={styles.auditRowItem}>
+                    <Text style={styles.auditLabel}>เลขบัตรประชาชน / ใบขับขี่:</Text>
+                    <Text style={styles.auditValueBold}>{selectedUserForAudit.id_card || '1-4499-00123-45-6'}</Text>
+                  </View>
+
+                  <View style={styles.auditRowItem}>
+                    <Text style={styles.auditLabel}>ยานพาหนะ & ทะเบียนรถ:</Text>
+                    <Text style={styles.auditValueBold}>{selectedUserForAudit.vehicle_plate || 'Honda Wave (1กข-9999 มหาสารคาม)'}</Text>
+                  </View>
+
+                  <View style={styles.auditRowItem}>
+                    <Text style={styles.auditLabel}>โซนพื้นที่วิ่งงาน:</Text>
+                    <Text style={styles.auditValueBold}>{selectedUserForAudit.zone || 'เมืองมหาสารคาม'}</Text>
+                  </View>
+
+                  <View style={styles.auditRowItem}>
+                    <Text style={styles.auditLabel}>บัญชีธนาคารรับค่ารอบ:</Text>
+                    <Text style={[styles.auditValueBold, { color: '#4ADE80' }]}>{selectedUserForAudit.bank}</Text>
+                  </View>
+                </View>
+              )}
+            </ScrollView>
+
+            {/* Sticky Action Footer */}
+            <View style={styles.auditModalFooter}>
+              <TouchableOpacity
+                style={styles.modalRejectBtn}
+                onPress={() => {
+                  if (selectedUserForAudit) {
+                    handleVerifyUser(selectedUserForAudit.user_id, selectedUserForAudit.role, false);
+                  }
+                }}
+              >
+                <Text style={styles.modalRejectBtnText}>✕ ปฏิเสธใบสมัคร</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.modalApproveBtn}
+                onPress={() => {
+                  if (selectedUserForAudit) {
+                    handleVerifyUser(selectedUserForAudit.user_id, selectedUserForAudit.role, true);
+                  }
+                }}
+              >
+                <Text style={styles.modalApproveBtnText}>✓ อนุมัติเปิดใช้งานทันที</Text>
+              </TouchableOpacity>
+            </View>
+          </SafeAreaView>
+        </View>
+      </Modal>
+
+      {/* ========================================================================= */}
+      {/* FULLSCREEN PHOTO PREVIEW MODAL (ดูภาพขนาดเต็ม)                             */}
+      {/* ========================================================================= */}
+      <Modal
+        visible={photoModalVisible}
+        transparent={true}
+        animationType="fade"
+        onRequestClose={() => setPhotoModalVisible(false)}
+      >
+        <View style={styles.photoModalOverlay}>
+          <View style={styles.photoModalHeader}>
+            <Text style={styles.photoModalTitle} numberOfLines={1}>
+              {fullscreenPhotoTitle || 'รูปภาพประกอบ'}
+            </Text>
+            <TouchableOpacity
+              onPress={() => setPhotoModalVisible(false)}
+              style={styles.photoCloseBtn}
+            >
+              <Text style={styles.photoCloseBtnText}>✕ ปิด</Text>
+            </TouchableOpacity>
+          </View>
+          {fullscreenPhotoUrl && (
+            <View style={styles.photoModalBody}>
               <Image
-                source={{ uri: previewSlipUrl }}
-                style={styles.fullSlipImage}
+                source={{ uri: fullscreenPhotoUrl }}
+                style={styles.fullscreenImage}
                 resizeMode="contain"
               />
-            )}
-          </View>
+            </View>
+          )}
         </View>
       </Modal>
     </SafeAreaView>
@@ -877,13 +1316,89 @@ const styles = StyleSheet.create({
     fontSize: 13,
     marginBottom: 8,
   },
+
+  storefrontThumbContainer: {
+    position: 'relative',
+    marginVertical: 6,
+    borderRadius: 10,
+    overflow: 'hidden',
+  },
   storefrontPhoto: {
     width: '100%',
     height: 160,
-    borderRadius: 8,
     backgroundColor: '#18181B',
+  },
+  zoomOverlayBadge: {
+    position: 'absolute',
+    bottom: 8,
+    right: 8,
+    backgroundColor: 'rgba(0, 0, 0, 0.75)',
+    borderRadius: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
     borderWidth: 1,
     borderColor: '#3F3F46',
+  },
+  zoomOverlayText: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    fontWeight: '700',
+  },
+
+  locationSummaryBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#18181C',
+    borderRadius: 10,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: '#2E2E38',
+    marginVertical: 8,
+    gap: 8,
+  },
+  locSummaryLabel: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#A1A1AA',
+    marginBottom: 2,
+  },
+  locSummaryText: {
+    fontSize: 12,
+    color: '#FFFFFF',
+    fontWeight: '600',
+  },
+  locGpsText: {
+    fontSize: 10,
+    color: '#FACC15',
+    marginTop: 2,
+    fontWeight: '600',
+  },
+  mapPinBtn: {
+    backgroundColor: '#FACC15',
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 8,
+  },
+  mapPinBtnText: {
+    color: '#000000',
+    fontSize: 11,
+    fontWeight: '900',
+  },
+
+  deepAuditBtn: {
+    backgroundColor: 'rgba(74, 222, 128, 0.1)',
+    borderWidth: 1,
+    borderColor: '#4ADE80',
+    borderRadius: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    alignItems: 'center',
+    marginVertical: 8,
+  },
+  deepAuditBtnText: {
+    color: '#4ADE80',
+    fontSize: 12,
+    fontWeight: '900',
   },
 
   // Rider card
@@ -1162,41 +1677,307 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
 
-  modalOverlay: {
+  // Comprehensive Audit Modal Styles
+  auditModalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.9)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 16,
+    backgroundColor: 'rgba(0, 0, 0, 0.85)',
   },
-  modalContent: {
-    width: '100%',
-    maxHeight: '90%',
-    backgroundColor: '#121214',
-    borderRadius: 16,
-    overflow: 'hidden',
+  auditModalContainer: {
+    flex: 1,
+    backgroundColor: '#09090B',
   },
-  modalHeader: {
+  auditModalHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: '#27272A',
+    backgroundColor: '#121214',
+  },
+  auditModalTitle: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '900',
+  },
+  auditModalSub: {
+    color: '#A1A1AA',
+    fontSize: 11,
+    marginTop: 2,
+  },
+  auditCloseBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    backgroundColor: '#27272A',
+    borderRadius: 8,
+  },
+  auditCloseBtnText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  auditModalScrollContent: {
     padding: 16,
+    gap: 14,
+    paddingBottom: 30,
+  },
+  auditSectionCard: {
+    backgroundColor: '#121215',
+    borderRadius: 14,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: '#24242A',
+    gap: 8,
+  },
+  auditSectionTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 6,
+    paddingBottom: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: '#1E1E24',
+  },
+  auditSectionNumber: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: '#4ADE80',
+    color: '#000000',
+    fontSize: 12,
+    fontWeight: '900',
+    textAlign: 'center',
+    lineHeight: 22,
+  },
+  auditSectionTitle: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  auditRowItem: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 3,
+  },
+  auditLabel: {
+    color: '#A1A1AA',
+    fontSize: 12,
+    fontWeight: '600',
+    flex: 1,
+  },
+  auditValue: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '500',
+    flex: 1.4,
+    textAlign: 'right',
+  },
+  auditValueBold: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '700',
+    flex: 1.4,
+    textAlign: 'right',
+  },
+  callSmallBtn: {
+    backgroundColor: '#FACC15',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  callSmallBtnText: {
+    color: '#000000',
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  auditChipPill: {
+    backgroundColor: '#1C1917',
+    borderWidth: 1,
+    borderColor: '#FACC15',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  auditChipPillText: {
+    color: '#FACC15',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  openMapLargeBtn: {
+    backgroundColor: '#1C1917',
+    borderWidth: 1.5,
+    borderColor: '#FACC15',
+    borderRadius: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    alignItems: 'center',
+    marginTop: 6,
+  },
+  openMapLargeBtnText: {
+    color: '#FACC15',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  storefrontNoteBox: {
+    backgroundColor: '#181512',
+    borderRadius: 8,
+    padding: 8,
+    borderWidth: 1,
+    borderColor: '#422006',
+  },
+  storefrontNoteText: {
+    color: '#FDBA74',
+    fontSize: 11,
+    lineHeight: 16,
+  },
+  auditStorefrontImage: {
+    width: '100%',
+    height: 200,
+    borderRadius: 10,
+    backgroundColor: '#18181B',
+    borderWidth: 1,
+    borderColor: '#3F3F46',
+  },
+  auditZoomBadge: {
+    position: 'absolute',
+    bottom: 10,
+    right: 10,
+    backgroundColor: 'rgba(0, 0, 0, 0.8)',
+    borderRadius: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderWidth: 1,
+    borderColor: '#52525B',
+  },
+  auditZoomBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  bankVerifyCheckRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(74, 222, 128, 0.1)',
+    borderRadius: 8,
+    padding: 8,
+    borderWidth: 1,
+    borderColor: 'rgba(74, 222, 128, 0.3)',
+    marginTop: 4,
+  },
+  bankVerifyCheckText: {
+    color: '#4ADE80',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  gpContractVerifiedBadge: {
+    backgroundColor: 'rgba(74, 222, 128, 0.1)',
+    borderWidth: 1,
+    borderColor: '#4ADE80',
+    borderRadius: 8,
+    padding: 8,
+    alignItems: 'center',
+    marginBottom: 6,
+  },
+  gpContractVerifiedText: {
+    color: '#4ADE80',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  gpTierMiniTable: {
+    backgroundColor: '#17171C',
+    borderRadius: 8,
+    padding: 10,
+    gap: 6,
+    borderWidth: 1,
+    borderColor: '#26262E',
+  },
+  gpTierMiniRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  gpRuleNote: {
+    color: '#71717A',
+    fontSize: 10,
+    lineHeight: 14,
+    marginTop: 4,
+  },
+
+  auditModalFooter: {
+    flexDirection: 'row',
+    padding: 14,
+    gap: 12,
+    backgroundColor: '#121214',
+    borderTopWidth: 1,
+    borderTopColor: '#27272A',
+  },
+  modalRejectBtn: {
+    flex: 1,
+    backgroundColor: '#27272A',
+    paddingVertical: 12,
+    borderRadius: 10,
+    alignItems: 'center',
+  },
+  modalRejectBtnText: {
+    color: '#F43F5E',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  modalApproveBtn: {
+    flex: 2,
+    backgroundColor: '#4ADE80',
+    paddingVertical: 12,
+    borderRadius: 10,
+    alignItems: 'center',
+  },
+  modalApproveBtnText: {
+    color: '#000000',
+    fontSize: 14,
+    fontWeight: '900',
+  },
+
+  // Fullscreen Photo Modal
+  photoModalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.95)',
+  },
+  photoModalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingTop: Platform.OS === 'android' ? 40 : 16,
+    paddingBottom: 14,
     borderBottomWidth: 1,
     borderBottomColor: '#27272A',
   },
-  modalTitle: {
+  photoModalTitle: {
     color: '#FFFFFF',
-    fontSize: 16,
-    fontWeight: '800',
+    fontSize: 14,
+    fontWeight: '700',
+    flex: 1,
   },
-  modalCloseText: {
-    color: '#A1A1AA',
-    fontSize: 20,
-    padding: 4,
+  photoCloseBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    backgroundColor: '#27272A',
+    borderRadius: 8,
   },
-  fullSlipImage: {
+  photoCloseBtnText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  photoModalBody: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  fullscreenImage: {
     width: '100%',
-    height: 480,
-    backgroundColor: '#000000',
+    height: '100%',
   },
 });

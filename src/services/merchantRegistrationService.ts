@@ -150,6 +150,7 @@ export class MerchantRegistrationService {
       user_id: userId,
       full_name: input.fullName.trim(),
       phone: cleanPhone,
+      email: input.email?.trim() || `${cleanPhone}@dumri.app`,
       role: 'merchant',
       created_at: nowIso,
       title: input.shopName.trim(),
