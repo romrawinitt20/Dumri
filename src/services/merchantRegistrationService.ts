@@ -18,6 +18,7 @@ export interface MerchantRegisterInput {
   bankAccount: string;
   bankAccountName: string;
   agreedGpTier: boolean;
+  storefrontPhotoUri?: string;
 }
 
 export const STORAGE_KEY_PENDING_MERCHANTS = 'dumri_pending_merchants';
@@ -92,6 +93,7 @@ export class MerchantRegistrationService {
       rating_count: 0,
       bank_name: input.bankName.trim(),
       bank_account: input.bankAccount.trim(),
+      storefront_image_url: input.storefrontPhotoUri || null,
     };
 
     // Contract agreement record metadata
@@ -136,6 +138,7 @@ export class MerchantRegistrationService {
         gp_tier_id: 4,
         is_verified: false,
         prep_time_min: merchantProfile.prep_time_min,
+        storefront_image_url: merchantProfile.storefront_image_url,
       });
     } catch (err: any) {
       console.warn('Supabase merchant registration background note:', err?.message);
@@ -151,6 +154,7 @@ export class MerchantRegistrationService {
       title: input.shopName.trim(),
       info: `หมวด: ${input.category} · ${input.addressText.trim()} (GP ขั้นบันได 5%-10%)`,
       bank: `${input.bankName.trim()} (${input.bankAccount.trim()}) · ${input.bankAccountName || input.fullName}`,
+      storefront_image_url: input.storefrontPhotoUri || null,
       merchant_profile: merchantProfile,
       contract: contractAgreement,
     };

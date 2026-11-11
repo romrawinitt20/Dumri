@@ -55,6 +55,7 @@ export type MerchantProfile = {
   rating_count: number;
   bank_name: string | null;
   bank_account: string | null;
+  storefront_image_url?: string | null;
 };
 
 export type RiderProfile = {

@@ -10,7 +10,9 @@ import {
   SafeAreaView,
   KeyboardAvoidingView,
   Platform,
+  Image,
 } from 'react-native';
+import * as ImagePicker from 'expo-image-picker';
 import { useRouter } from 'expo-router';
 import { useAuth } from '../../src/context/AuthContext';
 import { useUserLocation } from '../../src/utils/userLocation';
@@ -57,11 +59,14 @@ export default function MerchantRegisterScreen() {
   const [description, setDescription] = useState('');
   const [prepTimeMin, setPrepTimeMin] = useState(15);
 
-  // Section 3: Location & Coordinates
+  // Section 3: Location & Coordinates & Storefront Photo
   const [addressText, setAddressText] = useState('เมืองมหาสารคาม, มหาสารคาม');
   const [lat, setLat] = useState('16.1914');
   const [lng, setLng] = useState('103.2893');
   const [fetchingGps, setFetchingGps] = useState(false);
+  const [storefrontPhoto, setStorefrontPhoto] = useState<string>(
+    'https://images.unsplash.com/photo-1555396273-367ea4eb4db5?q=80&w=600'
+  );
 
   // Section 4: Bank Account for Payouts
   const [selectedBank, setSelectedBank] = useState(BANK_OPTIONS[0].name);
@@ -90,6 +95,31 @@ export default function MerchantRegisterScreen() {
       showAlert('ข้อผิดพลาด', 'ไม่สามารถดึงพิกัดได้ กรุณาเปิดระบบระบุตำแหน่ง GPS');
     } finally {
       setFetchingGps(false);
+    }
+  };
+
+  const handlePickStorefrontImage = async () => {
+    try {
+      if (Platform.OS !== 'web') {
+        const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+        if (status !== 'granted') {
+          showAlert('แจ้งเตือน', 'กรุณาอนุญาตการเข้าถึงรูปภาพเพื่อเลือกรูปถ่ายหน้าร้าน');
+          return;
+        }
+      }
+
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [4, 3],
+        quality: 0.8,
+      });
+
+      if (!result.canceled && result.assets && result.assets.length > 0) {
+        setStorefrontPhoto(result.assets[0].uri);
+      }
+    } catch (err: any) {
+      showAlert('เกิดข้อผิดพลาด', err.message || 'ไม่สามารถเลือกรูปภาพได้');
     }
   };
 
@@ -157,6 +187,7 @@ export default function MerchantRegisterScreen() {
         bankAccount: bankAccount.trim(),
         bankAccountName: bankAccountName.trim() || fullName.trim(),
         agreedGpTier,
+        storefrontPhotoUri: storefrontPhoto.trim() || undefined,
       });
 
       await refreshProfile();
@@ -467,6 +498,79 @@ export default function MerchantRegisterScreen() {
                   />
                 </View>
               </View>
+            </View>
+
+            {/* Storefront Physical Location Photo */}
+            <View style={[styles.inputGroup, { marginTop: 14 }]}>
+              <Text style={styles.label}>
+                📸 รูปถ่ายหน้าร้านจริง (สำหรับยืนยันว่ามีหน้าร้านจริง & ช่วยไรเดอร์หาจุดรับอาหาร) <Text style={styles.req}>*</Text>
+              </Text>
+
+              {/* Explanatory banner matching user request */}
+              <View style={styles.storefrontNoteCard}>
+                <Text style={styles.storefrontNoteText}>
+                  💡 <Text style={{ color: '#FACC15', fontWeight: '800' }}>คำชี้แจงสำคัญ:</Text> รูปถ่ายนี้ใช้เพื่อ<Text style={{ color: '#FFFFFF', fontWeight: '700' }}>ยืนยันว่ามีสถานที่ตั้งหน้าร้านอยู่จริง</Text> และช่วยให้ไรเดอร์มองเห็นป้าย/จุดสังเกตหน้าร้านเพื่อมารับอาหารได้อย่างถูกต้อง โดยรูปนี้จะ<Text style={{ color: '#F87171', fontWeight: '700' }}>ไม่ถูกนำไปเป็นรูปปกร้านค้าหรือแบนเนอร์</Text> (รูปปกร้านและแบนเนอร์โปรโมชั่น ร้านค้าสามารถเข้าไปอัปโหลดและตกแต่งได้เองที่เมนูโปรไฟล์ร้านค้าภายหลังครับ)
+                </Text>
+              </View>
+
+              {storefrontPhoto ? (
+                <View style={styles.storefrontPreviewCard}>
+                  <Image
+                    source={{ uri: storefrontPhoto }}
+                    style={styles.storefrontImg}
+                    resizeMode="cover"
+                  />
+                  <View style={styles.storefrontActionsRow}>
+                    <TouchableOpacity
+                      style={styles.storefrontChangeBtn}
+                      onPress={handlePickStorefrontImage}
+                      activeOpacity={0.8}
+                    >
+                      <Text style={styles.storefrontChangeBtnText}>🔄 เลือกรูปภาพใหม่</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={styles.storefrontClearBtn}
+                      onPress={() => setStorefrontPhoto('')}
+                      activeOpacity={0.8}
+                    >
+                      <Text style={styles.storefrontClearBtnText}>✕ ลบรูป</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              ) : (
+                <View style={styles.storefrontEmptyCard}>
+                  <TouchableOpacity
+                    style={styles.storefrontUploadArea}
+                    onPress={handlePickStorefrontImage}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={{ fontSize: 32, marginBottom: 6 }}>📷</Text>
+                    <Text style={styles.storefrontUploadTitle}>แตะเพื่อเลือกรูปถ่ายหน้าร้านจริง / ถ่ายภาพ</Text>
+                    <Text style={styles.storefrontUploadSub}>ถ่ายให้เห็นป้ายร้านและจุดสังเกตชัดเจน (JPG, PNG)</Text>
+                  </TouchableOpacity>
+
+                  {/* Quick select presets for testing */}
+                  <View style={styles.storefrontPresetsBox}>
+                    <Text style={styles.storefrontPresetsLabel}>หรือเลือกภาพตัวอย่างหน้าร้านสำหรับทดสอบ:</Text>
+                    <View style={styles.storefrontPresetsRow}>
+                      {[
+                        { label: '🏪 หน้าร้านข้าวมันไก่', url: 'https://images.unsplash.com/photo-1555396273-367ea4eb4db5?q=80&w=600' },
+                        { label: '🍜 หน้าร้านก๋วยเตี๋ยว', url: 'https://images.unsplash.com/photo-1569718212165-3a8278d5f624?q=80&w=600' },
+                        { label: '☕ หน้าร้านคาเฟ่/เครื่องดื่ม', url: 'https://images.unsplash.com/photo-1501339847302-ac426a4a7cbb?q=80&w=600' },
+                      ].map((item, idx) => (
+                        <TouchableOpacity
+                          key={idx}
+                          style={styles.presetChip}
+                          onPress={() => setStorefrontPhoto(item.url)}
+                          activeOpacity={0.8}
+                        >
+                          <Text style={styles.presetChipText}>{item.label}</Text>
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                  </View>
+                </View>
+              )}
             </View>
 
             <View style={styles.divider} />
@@ -1139,5 +1243,119 @@ const styles = StyleSheet.create({
     color: '#FACC15',
     fontSize: 13,
     fontWeight: '800',
+  },
+  storefrontNoteCard: {
+    backgroundColor: '#16130B',
+    borderWidth: 1,
+    borderColor: '#78350F',
+    borderRadius: 10,
+    padding: 10,
+    marginBottom: 10,
+  },
+  storefrontNoteText: {
+    fontSize: 11,
+    color: '#D4D4D8',
+    lineHeight: 17,
+  },
+  storefrontPreviewCard: {
+    backgroundColor: '#18181B',
+    borderWidth: 1,
+    borderColor: '#2E2E33',
+    borderRadius: 12,
+    padding: 10,
+  },
+  storefrontImg: {
+    width: '100%',
+    height: 180,
+    borderRadius: 8,
+    backgroundColor: '#0A0A0A',
+    marginBottom: 10,
+  },
+  storefrontActionsRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  storefrontChangeBtn: {
+    flex: 1,
+    backgroundColor: '#27272A',
+    paddingVertical: 8,
+    borderRadius: 8,
+    alignItems: 'center',
+  },
+  storefrontChangeBtnText: {
+    color: '#FACC15',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  storefrontClearBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    backgroundColor: '#2A1416',
+    borderWidth: 1,
+    borderColor: '#7F1D1D',
+    borderRadius: 8,
+    alignItems: 'center',
+  },
+  storefrontClearBtnText: {
+    color: '#F87171',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  storefrontEmptyCard: {
+    backgroundColor: '#18181B',
+    borderWidth: 1,
+    borderColor: '#2E2E33',
+    borderRadius: 12,
+    padding: 14,
+  },
+  storefrontUploadArea: {
+    borderWidth: 1.5,
+    borderColor: '#3F3F46',
+    borderStyle: 'dashed',
+    borderRadius: 10,
+    padding: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255, 255, 255, 0.02)',
+    marginBottom: 12,
+  },
+  storefrontUploadTitle: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#FFFFFF',
+    marginBottom: 2,
+  },
+  storefrontUploadSub: {
+    fontSize: 11,
+    color: '#A1A1AA',
+  },
+  storefrontPresetsBox: {
+    borderTopWidth: 1,
+    borderTopColor: '#27272A',
+    paddingTop: 10,
+  },
+  storefrontPresetsLabel: {
+    fontSize: 11,
+    color: '#A1A1AA',
+    marginBottom: 6,
+    fontWeight: '600',
+  },
+  storefrontPresetsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  presetChip: {
+    backgroundColor: '#27272A',
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: '#3F3F46',
+  },
+  presetChipText: {
+    fontSize: 11,
+    color: '#E4E4E7',
+    fontWeight: '600',
   },
 });

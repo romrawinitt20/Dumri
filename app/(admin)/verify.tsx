@@ -37,6 +37,7 @@ type PendingUser = {
   title: string;
   info: string;
   bank: string;
+  storefront_image_url?: string | null;
 };
 
 export default function AdminVerifyScreen() {
@@ -86,6 +87,7 @@ export default function AdminVerifyScreen() {
                 title: m.title,
                 info: m.info,
                 bank: m.bank,
+                storefront_image_url: m.storefront_image_url || m.merchant_profile?.storefront_image_url || null,
               });
             }
           });
@@ -346,6 +348,27 @@ export default function AdminVerifyScreen() {
                   </Text>
                   <Text style={styles.userInfoText}>ℹ️ {u.info}</Text>
                   <Text style={styles.userBankText}>🏦 บัญชี: {u.bank}</Text>
+
+                  {/* Physical Storefront Verification Photo */}
+                  {u.storefront_image_url && (
+                    <View style={{ marginTop: 10, marginBottom: 8 }}>
+                      <Text style={{ fontSize: 11, color: '#A1A1AA', marginBottom: 4, fontWeight: '700' }}>
+                        📸 ภาพถ่ายหน้าร้านจริง (สำหรับยืนยันพิกัดตำแหน่งร้าน):
+                      </Text>
+                      <Image
+                        source={{ uri: u.storefront_image_url }}
+                        style={{
+                          width: '100%',
+                          height: 160,
+                          borderRadius: 8,
+                          backgroundColor: '#18181B',
+                          borderWidth: 1,
+                          borderColor: '#3F3F46',
+                        }}
+                        resizeMode="cover"
+                      />
+                    </View>
+                  )}
 
                   <View style={styles.actionsRow}>
                     <TouchableOpacity
