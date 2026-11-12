@@ -3,6 +3,7 @@ import { Tabs, useRouter } from 'expo-router';
 import { Platform, View, ActivityIndicator } from 'react-native';
 import { useAuth } from '../../src/context/AuthContext';
 import { TabIcon } from '../../src/components/TabIcon';
+import { makeFontStyle } from '../../src/theme/typography';
 
 export default function MerchantTabsLayout() {
   const { session, profile, loading } = useAuth();
@@ -56,7 +57,7 @@ export default function MerchantTabsLayout() {
         },
         tabBarLabelStyle: {
           fontSize: 13,
-          fontWeight: '800',
+          ...makeFontStyle('800'),
         },
       }}
     >

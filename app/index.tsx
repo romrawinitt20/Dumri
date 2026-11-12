@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import { View, Text, StyleSheet, ActivityIndicator, TouchableOpacity } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useAuth } from '../src/context/AuthContext';
+import { makeFontStyle } from '../src/theme/typography';
 
 export default function IndexScreen() {
   const { session, profile, loading } = useAuth();
@@ -93,12 +94,11 @@ const styles = StyleSheet.create({
   logoText: {
     color: '#000000',
     fontSize: 48,
-    fontWeight: '900',
-    fontFamily: 'sans-serif-black',
+    ...makeFontStyle('900', 'display'),
   },
   brandName: {
     fontSize: 30,
-    fontWeight: '900',
+    ...makeFontStyle('900', 'display'),
     color: '#FACC15',
     letterSpacing: 2,
     marginBottom: 6,

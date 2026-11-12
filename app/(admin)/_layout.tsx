@@ -3,6 +3,7 @@ import { Tabs, useRouter } from 'expo-router';
 import { Platform, View, ActivityIndicator } from 'react-native';
 import { useAuth } from '../../src/context/AuthContext';
 import { TabIcon } from '../../src/components/TabIcon';
+import { makeFontStyle } from '../../src/theme/typography';
 import { MerchantRegistrationService } from '../../src/services/merchantRegistrationService';
 import { RiderRegistrationService } from '../../src/services/riderRegistrationService';
 import { WithdrawalService } from '../../src/services/withdrawalService';
@@ -83,7 +84,7 @@ export default function AdminTabsLayout() {
         },
         tabBarLabelStyle: {
           fontSize: 13,
-          fontWeight: '800',
+          ...makeFontStyle('800'),
         },
       }}
     >
@@ -105,7 +106,7 @@ export default function AdminTabsLayout() {
             backgroundColor: '#EF4444',
             color: '#FFFFFF',
             fontSize: 10,
-            fontWeight: '900',
+            ...makeFontStyle('900', 'inter'),
           },
           tabBarIcon: ({ color, focused }) => (
             <TabIcon name="search" size={24} color={color} focused={focused} />

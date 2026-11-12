@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Linking, Platform } from 'react-native';
+import { GOOGLE_FONTS_STYLESHEET_URL, WEB_FONT_STACK } from '../theme/fontTokens';
 
 export interface FleetRider {
   id: number;
@@ -505,6 +506,7 @@ export const FleetService = {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="stylesheet" href="${GOOGLE_FONTS_STYLESHEET_URL}" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <style>
@@ -515,7 +517,8 @@ export const FleetService = {
       width: 100%;
       height: 100%;
       background: #0A0A0C;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-family: ${WEB_FONT_STACK};
+      -webkit-font-smoothing: antialiased;
       overflow: hidden;
     }
     #map {
