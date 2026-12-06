@@ -1,0 +1,24 @@
+# DUMRI Production Supabase Configuration (Explicit Edge Function JWT Policies)
+project_id = "yenzejmpdxbocgqpvogu"
+
+# Note: Supabase asymmetric JWTs + mixed auth (Cron key / POS API key / public PDPA endpoint)
+# are verified inside each Edge Function via strict cryptographic getUser(jwt),
+# Vault cron secret comparison, or SHA-256 POS API key lookup.
+
+[functions.auto-verify-slip]
+verify_jwt = false
+
+[functions.dumri-admin-auth]
+verify_jwt = false
+
+[functions.dumri-account-wallet]
+verify_jwt = false
+
+[functions.dumri-pos-gateway]
+verify_jwt = false
+
+[functions.dumri-cfo-daily-email]
+verify_jwt = false
+
+[functions.dumri-autonomous-hq]
+verify_jwt = false

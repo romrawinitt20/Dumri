@@ -20,11 +20,77 @@ Notifications.setNotificationHandler({
     shouldShowAlert: true,
     shouldPlaySound: true,
     shouldSetBadge: true,
+    shouldShowBanner: true,
+    shouldShowList: true,
   }),
 });
 
+export type DbNotificationType =
+  | 'order'
+  | 'payment'
+  | 'approval'
+  | 'promo'
+  | 'complaint'
+  | 'system';
+
 /**
- * Dispatch an in-app and device push notification to a specific user (rider, merchant, customer)
+ * Map arbitrary client notification types onto valid public.notif_type PostgreSQL enum values.
+ */
+export function normalizeDbNotificationType(rawType?: string | null): DbNotificationType {
+  const t = String(rawType || '').trim().toLowerCase();
+  if (t === 'order' || t.includes('order') || t.includes('ride') || t.includes('delivery')) {
+    return 'order';
+  }
+  if (t === 'payment' || t.includes('pay') || t.includes('slip') || t.includes('withdraw') || t.includes('wallet')) {
+    return 'payment';
+  }
+  if (
+    t === 'approval' ||
+    t.includes('approv') ||
+    t.includes('reject') ||
+    t.includes('disqualif') ||
+    t.includes('verify') ||
+    t.includes('registration')
+  ) {
+    return 'approval';
+  }
+  if (t === 'promo' || t.includes('promo') || t.includes('coin')) {
+    return 'promo';
+  }
+  if (t === 'complaint' || t.includes('complaint') || t.includes('ticket') || t.includes('support')) {
+    return 'complaint';
+  }
+  return 'system';
+}
+
+/**
+ * Safely schedule an Expo local notification with a hard timeout so Android/iOS
+ * NotificationScheduler IPC can NEVER block UI flows (e.g. Admin approve button).
+ */
+export async function scheduleLocalNotificationSafe(
+  request: Notifications.NotificationRequestInput,
+  timeoutMs = 1500
+): Promise<string | null> {
+  if (Platform.OS === 'web') return null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    const schedulePromise = Notifications.scheduleNotificationAsync(request);
+    const timeoutPromise = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), timeoutMs);
+    });
+    const res = await Promise.race([schedulePromise, timeoutPromise]);
+    return typeof res === 'string' ? res : null;
+  } catch (err: any) {
+    console.warn('Native notification trigger warning:', err?.message);
+    return null;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/**
+ * Dispatch an in-app and device push notification to a specific user (rider, merchant, customer).
+ * Never blocks callers on Android local-notification scheduling or background DB logging.
  */
 export async function sendUserNotification(
   userId: number,
@@ -33,6 +99,7 @@ export async function sendUserNotification(
     title: string;
     body: string;
     data?: Record<string, any>;
+    skipDbInsert?: boolean;
   }
 ): Promise<UserNotificationItem> {
   const notifItem: UserNotificationItem = {
@@ -52,31 +119,56 @@ export async function sendUserNotification(
     const raw = await AsyncStorage.getItem(key);
     const list: UserNotificationItem[] = raw ? JSON.parse(raw) : [];
     list.unshift(notifItem);
-    await AsyncStorage.setItem(key, JSON.stringify(list));
+    await AsyncStorage.setItem(key, JSON.stringify(list.slice(0, 100)));
   } catch (err) {
     console.warn('Failed to save user notification locally:', err);
   }
 
-  // 2. Schedule native / local notification on device
-  try {
-    await Notifications.scheduleNotificationAsync({
-      content: {
+  // 2. Schedule native local notification ONLY if the currently signed-in viewer IS this target user
+  // (Prevents Admin approval actions from triggering/blocking on local notifications for another user)
+  void (async () => {
+    try {
+      const rawProfile = await AsyncStorage.getItem('dumri_active_profile');
+      const activeProfile = rawProfile ? JSON.parse(rawProfile) : null;
+      if (activeProfile && Number(activeProfile.id) === Number(userId)) {
+        await scheduleLocalNotificationSafe({
+          content: {
+            title: params.title,
+            body: params.body,
+            data: params.data || {},
+            sound: true,
+          },
+          trigger: null,
+        });
+      }
+    } catch (err: any) {
+      console.warn('Local viewer notification check note:', err?.message);
+    }
+  })();
+
+  // 3. Persist to Supabase public.notifications in background (omit string `id` so Postgres generates BIGINT id)
+  if (!params.skipDbInsert && Number.isFinite(Number(userId)) && Number(userId) > 0) {
+    void Promise.resolve(
+      supabase.from('notifications').insert({
+        user_id: Number(userId),
+        type: normalizeDbNotificationType(params.type),
         title: params.title,
         body: params.body,
-        data: params.data || {},
-        sound: true,
-      },
-      trigger: null,
-    });
-  } catch (err: any) {
-    console.warn('Native notification trigger warning:', err?.message);
-  }
-
-  // 3. Save to Supabase notifications table in background
-  try {
-    await supabase.from('notifications').insert(notifItem);
-  } catch (err: any) {
-    console.warn('Supabase notification insert warning:', err?.message);
+        data: {
+          ...(params.data || {}),
+          client_type: params.type,
+        },
+        is_read: false,
+      })
+    )
+      .then(({ error }) => {
+        if (error) {
+          console.warn('Supabase notification insert note:', error.message);
+        }
+      })
+      .catch((err: any) => {
+        console.warn('Supabase notification insert warning:', err?.message);
+      });
   }
 
   return notifItem;
@@ -143,9 +235,9 @@ export function subscribeToUserNotifications(
       async (payload) => {
         const notif = payload.new;
 
-        // Trigger native device local notification
+        // Trigger native device local notification (timeout-guarded)
         try {
-          await Notifications.scheduleNotificationAsync({
+          await scheduleLocalNotificationSafe({
             content: {
               title: notif.title || 'อัปเดตคำสั่งซื้อ Dumri',
               body: notif.body || 'มีข้อมูลใหม่เกี่ยวกับคำสั่งซื้อของคุณ',

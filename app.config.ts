@@ -1,0 +1,216 @@
+import type { ExpoConfig, ConfigContext } from 'expo/config';
+
+type BuildVariant = 'customer' | 'rider' | 'merchant' | 'admin';
+
+const rawVariant = String(
+  process.env.APP_VARIANT || process.env.EXPO_PUBLIC_APP_VARIANT || 'customer'
+)
+  .trim()
+  .toLowerCase();
+
+const VARIANT: BuildVariant =
+  rawVariant === 'rider' || rawVariant === 'merchant' || rawVariant === 'admin'
+    ? rawVariant
+    : 'customer';
+
+const VARIANT_CONFIG: Record<
+  BuildVariant,
+  {
+    name: string;
+    scheme: string;
+    androidPackage: string;
+    iosBundleId: string;
+    icon: string;
+    adaptiveForeground: string;
+    adaptiveBg: string;
+    splashImage: string;
+    splashBg: string;
+    androidPermissions: string[];
+    includePrinterPlugin: boolean;
+  }
+> = {
+  customer: {
+    name: 'Dumri',
+    scheme: 'dumri',
+    androidPackage: 'com.dumri.app',
+    iosBundleId: 'com.dumri.app',
+    icon: './assets/icon.png',
+    adaptiveForeground: './assets/adaptive-icon.png',
+    adaptiveBg: '#FACC15',
+    splashImage: './assets/splash-icon.png',
+    splashBg: '#FACC15',
+    androidPermissions: [
+      'CAMERA',
+      'ACCESS_FINE_LOCATION',
+      'ACCESS_COARSE_LOCATION',
+      'POST_NOTIFICATIONS',
+    ],
+    includePrinterPlugin: false,
+  },
+  rider: {
+    name: 'Dumri Rider',
+    scheme: 'dumri-rider',
+    androidPackage: 'com.dumri.rider',
+    iosBundleId: 'com.dumri.rider',
+    icon: './assets/variants/rider/icon.png',
+    adaptiveForeground: './assets/variants/rider/adaptive-icon.png',
+    adaptiveBg: '#FFFFFF',
+    splashImage: './assets/variants/rider/splash-icon.png',
+    splashBg: '#FFFFFF',
+    androidPermissions: [
+      'CAMERA',
+      'ACCESS_FINE_LOCATION',
+      'ACCESS_COARSE_LOCATION',
+      'POST_NOTIFICATIONS',
+      'WAKE_LOCK',
+    ],
+    includePrinterPlugin: false,
+  },
+  merchant: {
+    name: 'Dumri Merchant',
+    scheme: 'dumri-merchant',
+    androidPackage: 'com.dumri.merchant',
+    iosBundleId: 'com.dumri.merchant',
+    icon: './assets/variants/merchant/icon.png',
+    adaptiveForeground: './assets/variants/merchant/adaptive-icon.png',
+    adaptiveBg: '#0B192C',
+    splashImage: './assets/variants/merchant/splash-icon.png',
+    splashBg: '#0B192C',
+    androidPermissions: [
+      'CAMERA',
+      'ACCESS_FINE_LOCATION',
+      'ACCESS_COARSE_LOCATION',
+      'POST_NOTIFICATIONS',
+      'WAKE_LOCK',
+      'BLUETOOTH_SCAN',
+      'BLUETOOTH_CONNECT',
+      'NEARBY_WIFI_DEVICES',
+      'ACCESS_WIFI_STATE',
+      'ACCESS_NETWORK_STATE',
+      'CHANGE_WIFI_MULTICAST_STATE',
+    ],
+    includePrinterPlugin: true,
+  },
+  admin: {
+    name: 'DUMRI BACK',
+    scheme: 'dumri-admin',
+    androidPackage: 'com.dumri.admin',
+    iosBundleId: 'com.dumri.admin',
+    icon: './assets/variants/admin/icon.png',
+    adaptiveForeground: './assets/variants/admin/adaptive-icon.png',
+    adaptiveBg: '#0B192C',
+    splashImage: './assets/variants/admin/splash-icon.png',
+    splashBg: '#0B192C',
+    androidPermissions: [
+      'CAMERA',
+      'RECORD_AUDIO',
+      'ACCESS_FINE_LOCATION',
+      'ACCESS_COARSE_LOCATION',
+      'POST_NOTIFICATIONS',
+    ],
+    includePrinterPlugin: false,
+  },
+};
+
+export default ({
+  config,
+}: ConfigContext): ExpoConfig & {
+  splash?: { image: string; resizeMode: 'contain' | 'cover'; backgroundColor: string };
+} => {
+  const v = VARIANT_CONFIG[VARIANT];
+  const plugins: NonNullable<ExpoConfig['plugins']> = ['expo-router'];
+  if (v.includePrinterPlugin) {
+    plugins.push('./plugins/withDumriPrinterPermissions');
+  }
+  plugins.push(
+    [
+      'expo-location',
+      {
+        locationWhenInUsePermission:
+          'Dumri ใช้ตำแหน่งเพื่อค้นหาร้านอาหารใกล้เคียงและนำทางจัดส่ง',
+      },
+    ],
+    [
+      'expo-camera',
+      {
+        cameraPermission:
+          'Dumri ต้องการเข้าถึงกล้องเพื่อถ่ายภาพสลิป อาหาร และเอกสารยืนยันตัวตน',
+      },
+    ]
+  );
+
+  return {
+    ...config,
+    name: v.name,
+    slug: 'dumri',
+    owner: 'dumris-team',
+    version: '1.0.0',
+    runtimeVersion: `1.0.0-${VARIANT}`,
+    updates: {
+      url: 'https://u.expo.dev/9afbeb83-b530-4abb-9ea3-c221d06dbe2d',
+      enabled: true,
+      checkAutomatically: 'ON_LOAD',
+      fallbackToCacheTimeout: 0,
+    },
+    orientation: 'portrait',
+    icon: v.icon,
+    scheme: v.scheme,
+    userInterfaceStyle: 'light',
+    splash: {
+      image: v.splashImage,
+      resizeMode: 'contain',
+      backgroundColor: v.splashBg,
+    },
+    ios: {
+      supportsTablet: false,
+      bundleIdentifier: v.iosBundleId,
+      infoPlist: {
+        NSCameraUsageDescription:
+          'Dumri ต้องการเข้าถึงกล้องเพื่อถ่ายภาพสลิปการโอนเงิน บัตรประชาชน และใบขับขี่',
+        NSPhotoLibraryUsageDescription:
+          'Dumri ต้องการเข้าถึงรูปภาพเพื่ออัปโหลดหลักฐานการชำระเงินและเอกสารยืนยันตัวตน',
+        NSLocationWhenInUseUsageDescription:
+          'Dumri ใช้ตำแหน่งของคุณเพื่อค้นหาร้านอาหารใกล้เคียงและระบุตำแหน่งจัดส่ง',
+        ...(v.includePrinterPlugin
+          ? {
+              NSBluetoothAlwaysUsageDescription:
+                'Dumri ใช้ Bluetooth เฉพาะกรณีร้านค้าเชื่อมต่อเครื่องปริ้นใบเสร็จ (ตัวเลือกเสริม)',
+              NSBluetoothPeripheralUsageDescription:
+                'Dumri ใช้ Bluetooth เพื่อเชื่อมต่อเครื่องปริ้นใบเสร็จหน้าร้าน (ตัวเลือกเสริม)',
+              NSLocalNetworkUsageDescription:
+                'Dumri ใช้เครือข่าย Wi-Fi ภายในร้านเพื่อค้นหาและพิมพ์บิลออกเครื่องปริ้นหรือเครื่อง POS ของร้าน (ตัวเลือกเสริม)',
+              NSBonjourServices: [
+                '_ipp._tcp',
+                '_ipps._tcp',
+                '_pdl-datastream._tcp',
+                '_printer._tcp',
+                '_http._tcp',
+              ],
+              UISupportedExternalAccessoryProtocols: [
+                'com.epson.escpos',
+                'jp.star-m.starpro',
+                'com.sunmi.printer',
+              ],
+            }
+          : {}),
+      },
+    },
+    android: {
+      adaptiveIcon: {
+        foregroundImage: v.adaptiveForeground,
+        backgroundColor: v.adaptiveBg,
+      },
+      package: v.androidPackage,
+      versionCode: 6,
+      allowBackup: false,
+      permissions: v.androidPermissions,
+    },
+    plugins,
+    extra: {
+      appVariant: VARIANT,
+      eas: {
+        projectId: '9afbeb83-b530-4abb-9ea3-c221d06dbe2d',
+      },
+    },
+  };
+};

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -7,19 +7,38 @@ import {
   StyleSheet,
   ActivityIndicator,
   ScrollView,
-  SafeAreaView,
   KeyboardAvoidingView,
   Platform,
   Image,
+  Switch,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as ImagePicker from 'expo-image-picker';
 import { useRouter } from 'expo-router';
-import { useAuth } from '../../src/context/AuthContext';
+import { useAuth, type OAuthProviderKey } from '../../src/context/AuthContext';
 import { useUserLocation } from '../../src/utils/userLocation';
 import { showAlert } from '../../src/utils/alert';
 import { TabIcon } from '../../src/components/TabIcon';
 import { BankLogo } from '../../src/components/BankLogo';
+import { BankSelectDropdown } from '../../src/components/BankSelectDropdown';
+import { CompactSelectDropdown } from '../../src/components/CompactSelectDropdown';
+import { PrepTimeSelectDropdown } from '../../src/components/PrepTimeSelectDropdown';
+import { DumriHeaderLogo } from '../../src/components/DumriBrandHeader';
+import { DumriMapWebView } from '../../src/components/DumriMapWebView';
 import { MerchantRegistrationService } from '../../src/services/merchantRegistrationService';
+import { LaundryService } from '../../src/services/laundryService';
+import type { LaundryProviderMode } from '../../src/utils/laundryPricing';
+import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
+import { isRoleAllowedInCurrentApp } from '../../src/config/appVariant';
+import {
+  cleanThaiTaxIdDigits,
+  formatThaiTaxId,
+  isValidThaiTaxId,
+  sanitizeVatRate,
+  validateMerchantVatConfig,
+  type VatMode,
+} from '../../src/utils/vat';
 
 const FOOD_CATEGORIES = [
   'ข้าวมันไก่ / อาหารจานเดียว',
@@ -59,8 +78,24 @@ const BANK_OPTIONS: BankOption[] = [
 
 export default function MerchantRegisterScreen() {
   const router = useRouter();
-  const { refreshProfile } = useAuth();
+  const { profile, session, refreshProfile, registerCustomUser, signInWithOAuthProvider } = useAuth();
+  const sheetBottomPad = useSafeSheetPadding(18);
   const { coords, locationName, refreshLocation } = useUserLocation();
+
+  useEffect(() => {
+    if (!isRoleAllowedInCurrentApp('merchant')) {
+      router.replace('/(auth)/login');
+    }
+  }, [router]);
+
+  const isOAuthLinked = Boolean(
+    session?.access_token &&
+      !session.access_token.startsWith('token-') &&
+      profile &&
+      profile.id > 0 &&
+      profile.role === 'merchant'
+  );
+  const [oauthConnecting, setOauthConnecting] = useState<OAuthProviderKey | null>(null);
 
   // Section 1: Account & Owner Info
   const [fullName, setFullName] = useState('');
@@ -68,21 +103,80 @@ export default function MerchantRegisterScreen() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [nationalId, setNationalId] = useState('');
+  const [idCardPhoto, setIdCardPhoto] = useState<string | null>(null);
+  const [passbookPhoto, setPassbookPhoto] = useState<string | null>(null);
+
+  // Pre-fill owner name, email & real phone from current profile (supports multi-role registration with same phone!)
+  // Note: NEVER auto-fill bankAccountName with applicant name (bank holder may be a different person)
+  useEffect(() => {
+    if (!profile) return;
+    if (profile.full_name) {
+      setFullName((curr) => curr || profile.full_name);
+    }
+    if (profile.email) {
+      setEmail((curr) => curr || profile.email || '');
+    }
+    if (profile.phone && /^[0-9]{9,15}$/.test(profile.phone)) {
+      setPhone((curr) => curr || profile.phone);
+    }
+  }, [profile]);
+
+  const handleConnectSocialAccount = async (provider: OAuthProviderKey) => {
+    if (loading || oauthConnecting) return;
+    const providerLabel = provider === 'facebook' ? 'Facebook' : 'Google';
+    setOauthConnecting(provider);
+    try {
+      await AsyncStorage.setItem('dumri_oauth_return_route', '/(auth)/merchant-register');
+      await signInWithOAuthProvider(provider, 'merchant');
+    } catch (err: any) {
+      showAlert(
+        `เชื่อมต่อบัญชี ${providerLabel}`,
+        err?.message || `ไม่สามารถเชื่อมต่อบัญชี ${providerLabel} ได้ในขณะนี้`
+      );
+    } finally {
+      await AsyncStorage.removeItem('dumri_oauth_return_route').catch(() => {});
+      setOauthConnecting(null);
+    }
+  };
 
   // Section 2: Store Profile Info
+  const [businessType, setBusinessType] = useState<'food' | 'laundry'>('food');
+  const [laundryProviderMode, setLaundryProviderMode] = useState<LaundryProviderMode>('open_self_service');
+  const [detergentSachetPrice, setDetergentSachetPrice] = useState('5');
+  const [softenerSachetPrice, setSoftenerSachetPrice] = useState('5');
+  const [spotLockInfo, setSpotLockInfo] = useState<{ locked: boolean; spotName?: string | null }>({
+    locked: false,
+  });
   const [shopName, setShopName] = useState('');
   const [category, setCategory] = useState(FOOD_CATEGORIES[0]);
   const [description, setDescription] = useState('');
   const [prepTimeMin, setPrepTimeMin] = useState(15);
 
-  // Section 3: Location & Coordinates & Storefront Photo
-  const [addressText, setAddressText] = useState('เมืองมหาสารคาม, มหาสารคาม');
-  const [lat, setLat] = useState('16.1914');
-  const [lng, setLng] = useState('103.2893');
+  // Section 3: Location & Coordinates & Storefront Photo (Start empty — zero Maha Sarakham/Unsplash mock defaults)
+  const [addressText, setAddressText] = useState('');
+  const [lat, setLat] = useState('');
+  const [lng, setLng] = useState('');
   const [fetchingGps, setFetchingGps] = useState(false);
-  const [storefrontPhoto, setStorefrontPhoto] = useState<string>(
-    'https://images.unsplash.com/photo-1555396273-367ea4eb4db5?q=80&w=600'
-  );
+  const [isPinConfirmed, setIsPinConfirmed] = useState(false);
+  const [storefrontPhoto, setStorefrontPhoto] = useState<string>('');
+
+  const SI_THAT_CENTER_LAT = 16.9688;
+  const SI_THAT_CENTER_LNG = 103.2185;
+  const parsedLatVal = parseFloat(lat);
+  const parsedLngVal = parseFloat(lng);
+  const hasValidCoords = Number.isFinite(parsedLatVal) && Number.isFinite(parsedLngVal);
+  const parsedLat = hasValidCoords ? parsedLatVal : SI_THAT_CENTER_LAT;
+  const parsedLng = hasValidCoords ? parsedLngVal : SI_THAT_CENTER_LNG;
+
+  const applyLandmarkPreset = (_presetName: string, pLat: number, pLng: number, pAddr?: string) => {
+    setLat(pLat.toFixed(6));
+    setLng(pLng.toFixed(6));
+    if (pAddr && !addressText.trim()) {
+      setAddressText(pAddr);
+    }
+    setIsPinConfirmed(true);
+  };
 
   // Section 4: Bank Account for Payouts
   const [selectedBank, setSelectedBank] = useState(BANK_OPTIONS[0].name);
@@ -100,10 +194,37 @@ export default function MerchantRegisterScreen() {
     );
   });
 
+  // Optional Section: VAT & Thai Tax ID (100% optional for standard non-VAT shops)
+  const [vatEnabled, setVatEnabled] = useState(false);
+  const [vatRate, setVatRate] = useState('7');
+  const [vatMode, setVatMode] = useState<VatMode>('exclusive');
+  const [taxId, setTaxId] = useState('');
+  const [taxRegisteredName, setTaxRegisteredName] = useState('');
+  const [taxBranchCode, setTaxBranchCode] = useState('สำนักงานใหญ่');
+  const [confirmedPorPor20, setConfirmedPorPor20] = useState(false);
+
   // Section 5: Tiered GP Contract Agreement
   const [agreedGpTier, setAgreedGpTier] = useState(false);
 
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (businessType !== 'laundry' || !hasValidCoords) {
+      setSpotLockInfo({ locked: false });
+      return;
+    }
+    let active = true;
+    LaundryService.checkSpotLock(parsedLatVal, parsedLngVal)
+      .then((res) => {
+        if (active) setSpotLockInfo({ locked: res.locked, spotName: res.spot_name });
+      })
+      .catch(() => {
+        if (active) setSpotLockInfo({ locked: false });
+      });
+    return () => {
+      active = false;
+    };
+  }, [businessType, hasValidCoords, parsedLatVal, parsedLngVal]);
 
   // Auto-fill GPS location from userLocation hook
   const handleUseCurrentLocation = async () => {
@@ -116,6 +237,7 @@ export default function MerchantRegisterScreen() {
         if (locationName) {
           setAddressText(locationName);
         }
+        setIsPinConfirmed(true);
         showAlert('พิกัดอัปเดตเรียบร้อย', `ดึงพิกัด GPS: ${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)} สำเร็จ`);
       }
     } catch {
@@ -150,6 +272,52 @@ export default function MerchantRegisterScreen() {
     }
   };
 
+  const handlePickIdCardImage = async () => {
+    try {
+      if (Platform.OS !== 'web') {
+        const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+        if (status !== 'granted') {
+          showAlert('แจ้งเตือน', 'กรุณาอนุญาตการเข้าถึงรูปภาพเพื่อเลือกรูปถ่ายบัตรประชาชน');
+          return;
+        }
+      }
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [4, 3],
+        quality: 0.85,
+      });
+      if (!result.canceled && result.assets && result.assets.length > 0) {
+        setIdCardPhoto(result.assets[0].uri);
+      }
+    } catch (err: any) {
+      showAlert('เกิดข้อผิดพลาด', err.message || 'ไม่สามารถเลือกรูปภาพได้');
+    }
+  };
+
+  const handlePickPassbookImage = async () => {
+    try {
+      if (Platform.OS !== 'web') {
+        const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+        if (status !== 'granted') {
+          showAlert('แจ้งเตือน', 'กรุณาอนุญาตการเข้าถึงรูปภาพเพื่อเลือกรูปถ่ายหน้าสมุดบัญชี');
+          return;
+        }
+      }
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [4, 3],
+        quality: 0.85,
+      });
+      if (!result.canceled && result.assets && result.assets.length > 0) {
+        setPassbookPhoto(result.assets[0].uri);
+      }
+    } catch (err: any) {
+      showAlert('เกิดข้อผิดพลาด', err.message || 'ไม่สามารถเลือกรูปภาพได้');
+    }
+  };
+
   const handleRegister = async () => {
     // 1. Validation
     if (!fullName.trim()) {
@@ -163,14 +331,16 @@ export default function MerchantRegisterScreen() {
       return;
     }
 
-    if (password.length > 0 && password.length < 6) {
-      showAlert('รหัสผ่านสั้นเกินไป', 'กรุณากำหนดรหัสผ่านอย่างน้อย 6 ตัวอักษร');
-      return;
-    }
+    if (!isOAuthLinked) {
+      if (!password.trim() || password.trim().length < 6) {
+        showAlert('รหัสผ่านไม่ถูกต้อง', 'กรุณากำหนดรหัสผ่านอย่างน้อย 6 ตัวอักษรเพื่อความปลอดภัยของบัญชีร้านค้า');
+        return;
+      }
 
-    if (password && confirmPassword && password !== confirmPassword) {
-      showAlert('รหัสผ่านไม่ตรงกัน', 'กรุณากรอกรหัสผ่านและยืนยันรหัสผ่านให้ตรงกัน');
-      return;
+      if (password.trim() !== confirmPassword.trim()) {
+        showAlert('รหัสผ่านไม่ตรงกัน', 'กรุณากรอกรหัสผ่านและยืนยันรหัสผ่านให้ตรงกัน');
+        return;
+      }
     }
 
     if (!shopName.trim()) {
@@ -183,8 +353,50 @@ export default function MerchantRegisterScreen() {
       return;
     }
 
+    const submitLat = parseFloat(lat);
+    const submitLng = parseFloat(lng);
+    if (!Number.isFinite(submitLat) || !Number.isFinite(submitLng)) {
+      showAlert('ยังไม่ได้ระบุพิกัดร้านค้า', 'กรุณากดปุ่ม "ใช้พิกัดปัจจุบัน" หรือกรอกพิกัด GPS หน้าร้านจริงก่อนส่งใบสมัคร');
+      return;
+    }
+
+    if (businessType === 'laundry' && laundryProviderMode === 'open_self_service') {
+      const lockCheck = await LaundryService.checkSpotLock(submitLat, submitLng);
+      if (lockCheck.locked) {
+        showAlert(
+          'จุดซักนี้มีเจ้าของร้านดูแลอยู่แล้ว',
+          `ร้าน "${lockCheck.spot_name || 'ร้านสะดวกซักนี้'}" เปิดรับซักเองโดยเจ้าของ/พนักงานแล้ว ระบบไม่อนุญาตให้สมัครรับซักอิสระทับร้านนี้ กรุณาเลือกปักหมุดที่ร้านสะดวกซัก 24 ชม. ที่ไม่มีคนดูแลแทนครับ`
+        );
+        return;
+      }
+    }
+
     if (!bankAccount.trim()) {
       showAlert('ข้อมูลไม่ครบถ้วน', 'กรุณาระบุเลขที่บัญชีธนาคารสำหรับรับเงินโอนค่าอาหาร');
+      return;
+    }
+
+    if (!bankAccountName.trim()) {
+      showAlert(
+        'ข้อมูลไม่ครบถ้วน',
+        'กรุณาระบุชื่อเจ้าของบัญชีธนาคารตามหน้าสมุดบัญชี (สามารถเป็นคนละชื่อกับผู้สมัครได้)'
+      );
+      return;
+    }
+
+    const vatValidation = validateMerchantVatConfig(
+      {
+        vatEnabled,
+        vatRate: sanitizeVatRate(vatRate),
+        vatMode,
+        taxId,
+        taxRegisteredName,
+        taxBranchCode,
+      },
+      confirmedPorPor20
+    );
+    if (!vatValidation.ok) {
+      showAlert('ข้อมูลภาษีมูลค่าเพิ่ม (VAT) ไม่สมบูรณ์', vatValidation.error || 'กรุณาตรวจสอบข้อมูล VAT');
       return;
     }
 
@@ -198,23 +410,56 @@ export default function MerchantRegisterScreen() {
 
     setLoading(true);
     try {
+      let resolvedUserId = isOAuthLinked ? profile?.id : undefined;
+      let resolvedAuthUid: string | undefined = isOAuthLinked
+        ? (session?.user?.id || profile?.auth_uid || undefined)
+        : undefined;
+
+      if (!isOAuthLinked) {
+        const createdUser = await registerCustomUser({
+          fullName: fullName.trim(),
+          phone: cleanPhone,
+          email: email.trim() || undefined,
+          password: password.trim(),
+          role: 'merchant',
+          shopName: shopName.trim(),
+        });
+        resolvedUserId = createdUser.id;
+        resolvedAuthUid = createdUser.auth_uid || undefined;
+      }
+
       await MerchantRegistrationService.registerMerchant({
+        existingUserId: resolvedUserId,
+        existingAuthUid: resolvedAuthUid,
         fullName: fullName.trim(),
         phone: cleanPhone,
         email: email.trim() || undefined,
-        password: password.trim() || undefined,
+        password: isOAuthLinked ? undefined : (password.trim() || undefined),
         shopName: shopName.trim(),
-        category,
+        category: businessType === 'laundry' ? 'บริการรับซัก-อบผ้า' : category,
+        businessType,
+        laundryProviderMode: businessType === 'laundry' ? laundryProviderMode : undefined,
+        detergentSachetPrice: businessType === 'laundry' ? Number(detergentSachetPrice || 5) : undefined,
+        softenerSachetPrice: businessType === 'laundry' ? Number(softenerSachetPrice || 5) : undefined,
         description: description.trim() || undefined,
         prepTimeMin,
         addressText: addressText.trim(),
-        lat: parseFloat(lat) || 16.1914,
-        lng: parseFloat(lng) || 103.2893,
+        lat: submitLat,
+        lng: submitLng,
         bankName: selectedBank,
         bankAccount: bankAccount.trim(),
-        bankAccountName: bankAccountName.trim() || fullName.trim(),
+        bankAccountName: bankAccountName.trim(),
         agreedGpTier,
         storefrontPhotoUri: storefrontPhoto.trim() || undefined,
+        nationalId: nationalId.trim() || undefined,
+        idCardPhotoUri: idCardPhoto || undefined,
+        passbookPhotoUri: passbookPhoto || undefined,
+        vatEnabled,
+        vatRate: vatEnabled ? sanitizeVatRate(vatRate) : 7,
+        vatMode,
+        taxId: vatEnabled ? cleanThaiTaxIdDigits(taxId) : undefined,
+        taxRegisteredName: vatEnabled ? (taxRegisteredName.trim() || shopName.trim()) : undefined,
+        taxBranchCode: vatEnabled ? (taxBranchCode.trim() || 'สำนักงานใหญ่') : undefined,
       });
 
       await refreshProfile();
@@ -238,8 +483,12 @@ export default function MerchantRegisterScreen() {
     }
   };
 
+  if (!isRoleAllowedInCurrentApp('merchant')) {
+    return null;
+  }
+
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <SafeAreaView edges={['top']} style={styles.safeArea}>
       {/* Top Header Navbar */}
       <View style={styles.navbar}>
         <TouchableOpacity
@@ -256,12 +505,7 @@ export default function MerchantRegisterScreen() {
           <Text style={styles.backBtnText}>← ย้อนกลับ</Text>
         </TouchableOpacity>
 
-        <View style={styles.brandContainer}>
-          <View style={styles.brandLogo}>
-            <Text style={styles.brandLogoText}>D</Text>
-          </View>
-          <Text style={styles.brandTitle}>DUM—RI PARTNER</Text>
-        </View>
+        <DumriHeaderLogo pageTitle="สมัครเป็นพาร์ทเนอร์ร้านค้า" pageSubtitle="Dumri Merchant Partner" />
 
         <TouchableOpacity
           onPress={() => router.replace('/(auth)/login')}
@@ -276,7 +520,7 @@ export default function MerchantRegisterScreen() {
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
         <ScrollView
-          contentContainerStyle={styles.scrollContent}
+          contentContainerStyle={[styles.scrollContent, { paddingBottom: sheetBottomPad }]}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         >
@@ -287,7 +531,7 @@ export default function MerchantRegisterScreen() {
             </View>
             <Text style={styles.heroTitle}>ร่วมเป็นร้านอาหารพาร์ทเนอร์</Text>
             <Text style={styles.heroSub}>
-              เปิดร้านรับออเดอร์กับ <Text style={{ color: '#FACC15', fontWeight: '800' }}>Dumri Delivery</Text> พร้อมระบบคิด GP แบบขั้นบันไดที่เป็นธรรม ยอดสุทธิโอนตามยอดถอนจริง
+              เปิดร้านรับออเดอร์กับ <Text style={{ color: '#B45309', fontWeight: '800' }}>Dumri Delivery</Text> พร้อมระบบคิด GP แบบขั้นบันไดที่เป็นธรรม ยอดสุทธิโอนตามยอดถอนจริง
             </Text>
           </View>
 
@@ -302,9 +546,50 @@ export default function MerchantRegisterScreen() {
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={styles.sectionTitle}>ข้อมูลผู้สมัคร & บัญชีเข้าสู่ระบบ</Text>
-                <Text style={styles.sectionSub}>ระบุชื่อเจ้าของร้านและเบอร์โทรสำหรับล็อกอิน</Text>
+                <Text style={styles.sectionSub}>ผูกบัญชี Google/Facebook หรือกรอกข้อมูลเจ้าของร้านด้านล่าง</Text>
               </View>
             </View>
+
+            {isOAuthLinked ? (
+              <View style={styles.oauthLinkedCard}>
+                <Text style={styles.oauthLinkedTitle}>
+                  ✓ เชื่อมต่อบัญชีแล้ว ({profile?.email || profile?.full_name})
+                </Text>
+                <Text style={styles.oauthLinkedSub}>
+                  ระบบดึงชื่อและอีเมลให้อัตโนมัติแล้ว ไม่ต้องตั้งรหัสผ่านแยก — กรอกเบอร์โทรและข้อมูลร้านค้าต่อได้เลยครับ
+                </Text>
+              </View>
+            ) : (
+              <View style={styles.oauthQuickBox}>
+                <Text style={styles.oauthQuickTitle}>ผูกบัญชีด่วนด้วย Google หรือ Facebook (ดึงชื่อ & อีเมลอัตโนมัติ)</Text>
+                <View style={styles.oauthQuickRow}>
+                  <TouchableOpacity
+                    style={[styles.oauthQuickBtn, Boolean(oauthConnecting) && { opacity: 0.65 }]}
+                    onPress={() => handleConnectSocialAccount('google')}
+                    disabled={loading || Boolean(oauthConnecting)}
+                    activeOpacity={0.8}
+                  >
+                    {oauthConnecting === 'google' ? (
+                      <ActivityIndicator size="small" color="#0F172A" />
+                    ) : (
+                      <Text style={styles.oauthQuickBtnText}>เชื่อม Google (Gmail)</Text>
+                    )}
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.oauthQuickBtnFb, Boolean(oauthConnecting) && { opacity: 0.65 }]}
+                    onPress={() => handleConnectSocialAccount('facebook')}
+                    disabled={loading || Boolean(oauthConnecting)}
+                    activeOpacity={0.8}
+                  >
+                    {oauthConnecting === 'facebook' ? (
+                      <ActivityIndicator size="small" color="#FFFFFF" />
+                    ) : (
+                      <Text style={styles.oauthQuickBtnFbText}>เชื่อม Facebook</Text>
+                    )}
+                  </TouchableOpacity>
+                </View>
+              </View>
+            )}
 
             <View style={styles.inputGroup}>
               <Text style={styles.label}>
@@ -312,11 +597,51 @@ export default function MerchantRegisterScreen() {
               </Text>
               <TextInput
                 style={styles.input}
-                placeholder="เช่น นายสมชาย ค้าขายดี"
-                placeholderTextColor="#71717A"
+                placeholder="กรอกชื่อ-นามสกุลจริงตามบัตรประชาชน"
+                placeholderTextColor="#94A3B8"
                 value={fullName}
                 onChangeText={setFullName}
               />
+            </View>
+
+            <View style={styles.inputGroup}>
+              <Text style={styles.label}>เลขประจำตัวประชาชน (13 หลัก)</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="กรอกเลขบัตรประชาชน 13 หลัก"
+                placeholderTextColor="#94A3B8"
+                keyboardType="number-pad"
+                maxLength={13}
+                value={nationalId}
+                onChangeText={setNationalId}
+              />
+            </View>
+
+            {/* ID Card Photo Upload for Merchant Owner */}
+            <View style={[styles.inputGroup, { marginTop: 4 }]}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 6 }}>
+                <TabIcon name="camera" color="#0F172A" size={14} />
+                <Text style={styles.label}>รูปถ่ายบัตรประจำตัวประชาชนเจ้าของร้าน</Text>
+              </View>
+              {idCardPhoto ? (
+                <View style={styles.storefrontPreviewCard}>
+                  <Image source={{ uri: idCardPhoto }} style={styles.storefrontImg} resizeMode="cover" />
+                  <View style={styles.storefrontActionsRow}>
+                    <TouchableOpacity style={styles.storefrontChangeBtn} onPress={handlePickIdCardImage} activeOpacity={0.8}>
+                      <Text style={styles.storefrontChangeBtnText}>เปลี่ยนรูปบัตร ปชช.</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity style={styles.storefrontClearBtn} onPress={() => setIdCardPhoto(null)} activeOpacity={0.8}>
+                      <Text style={styles.storefrontClearBtnText}>ลบรูป</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              ) : (
+                <TouchableOpacity style={styles.storefrontUploadArea} onPress={handlePickIdCardImage} activeOpacity={0.8}>
+                  <TabIcon name="card" color="#0F172A" size={28} style={{ marginBottom: 6 }} />
+                  <Text style={styles.storefrontUploadTitle}>แตะเพื่อเลือกรูปถ่ายบัตรประชาชนเจ้าของร้าน</Text>
+                  <Text style={styles.storefrontUploadSub}>สำหรับประกอบการตรวจสอบและพิมพ์ใบสมัคร (JPG, PNG)</Text>
+                </TouchableOpacity>
+              )}
             </View>
 
             <View style={styles.inputGroup}>
@@ -326,7 +651,7 @@ export default function MerchantRegisterScreen() {
               <TextInput
                 style={styles.input}
                 placeholder="เช่น 0812345678"
-                placeholderTextColor="#71717A"
+                placeholderTextColor="#94A3B8"
                 keyboardType="phone-pad"
                 value={phone}
                 onChangeText={setPhone}
@@ -340,7 +665,7 @@ export default function MerchantRegisterScreen() {
               <TextInput
                 style={styles.input}
                 placeholder="เช่น shop@example.com"
-                placeholderTextColor="#71717A"
+                placeholderTextColor="#94A3B8"
                 keyboardType="email-address"
                 autoCapitalize="none"
                 value={email}
@@ -348,34 +673,46 @@ export default function MerchantRegisterScreen() {
               />
             </View>
 
-            <View style={styles.rowInputs}>
-              <View style={[styles.inputGroup, { flex: 1 }]}>
-                <Text style={styles.label}>
-                  รหัสผ่านเข้าสู่ระบบ <Text style={{ color: '#EF4444' }}>(อย่างน้อย 6 ตัวอักษร) *</Text>
-                </Text>
-                <TextInput
-                  style={styles.input}
-                  placeholder="อย่างน้อย 6 ตัวอักษร"
-                  placeholderTextColor="#71717A"
-                  secureTextEntry
-                  value={password}
-                  onChangeText={setPassword}
-                />
+            {!isOAuthLinked && (
+              <View style={styles.rowInputs}>
+                <View style={[styles.inputGroup, { flex: 1 }]}>
+                  <Text style={styles.label}>
+                    รหัสผ่านเข้าสู่ระบบ <Text style={{ color: '#EF4444' }}>(อย่างน้อย 6 ตัวอักษร) *</Text>
+                  </Text>
+                  <TextInput
+                    style={styles.input}
+                    placeholder="อย่างน้อย 6 ตัวอักษร"
+                    placeholderTextColor="#94A3B8"
+                    secureTextEntry
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    autoComplete="new-password"
+                    textContentType="newPassword"
+                    {...(Platform.OS === 'web' ? ({ name: 'dumri_merchant_reg_pwd', autoComplete: 'new-password' } as any) : {})}
+                    value={password}
+                    onChangeText={setPassword}
+                  />
+                </View>
+                <View style={[styles.inputGroup, { flex: 1 }]}>
+                  <Text style={styles.label}>
+                    ยืนยันรหัสผ่าน <Text style={styles.req}>*</Text>
+                  </Text>
+                  <TextInput
+                    style={styles.input}
+                    placeholder="พิมพ์ซ้ำอีกครั้ง"
+                    placeholderTextColor="#94A3B8"
+                    secureTextEntry
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    autoComplete="new-password"
+                    textContentType="newPassword"
+                    {...(Platform.OS === 'web' ? ({ name: 'dumri_merchant_reg_confirm_pwd', autoComplete: 'new-password' } as any) : {})}
+                    value={confirmPassword}
+                    onChangeText={setConfirmPassword}
+                  />
+                </View>
               </View>
-              <View style={[styles.inputGroup, { flex: 1 }]}>
-                <Text style={styles.label}>
-                  ยืนยันรหัสผ่าน <Text style={styles.req}>*</Text>
-                </Text>
-                <TextInput
-                  style={styles.input}
-                  placeholder="พิมพ์ซ้ำอีกครั้ง"
-                  placeholderTextColor="#71717A"
-                  secureTextEntry
-                  value={confirmPassword}
-                  onChangeText={setConfirmPassword}
-                />
-              </View>
-            </View>
+            )}
 
             <View style={styles.divider} />
 
@@ -387,54 +724,197 @@ export default function MerchantRegisterScreen() {
                 <Text style={styles.sectionBadgeText}>2</Text>
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={styles.sectionTitle}>ข้อมูลร้านอาหาร & หมวดหมู่เมนู</Text>
-                <Text style={styles.sectionSub}>ชื่อร้านที่จะแสดงบนหน้าแอปให้ลูกค้าสั่งอาหาร</Text>
+                <Text style={styles.sectionTitle}>
+                  {businessType === 'laundry' ? 'ข้อมูลบริการรับซัก-อบผ้า DUMRI' : 'ข้อมูลร้านอาหาร & หมวดหมู่เมนู'}
+                </Text>
+                <Text style={styles.sectionSub}>
+                  {businessType === 'laundry'
+                    ? 'เลือกเป็นร้านซักผ้าดูแลเอง หรือพาร์ทเนอร์อิสระ @ ตู้ 24 ชม.'
+                    : 'ชื่อร้านที่จะแสดงบนหน้าแอปให้ลูกค้าสั่งอาหาร'}
+                </Text>
               </View>
+            </View>
+
+            {/* Business Type Switcher (Food vs Laundry) */}
+            <View style={[styles.inputGroup, { flexDirection: 'row', gap: 10 }]}>
+              <TouchableOpacity
+                style={{
+                  flex: 1,
+                  paddingVertical: 11,
+                  borderRadius: 12,
+                  borderWidth: 1.5,
+                  borderColor: businessType === 'food' ? '#0F172A' : '#CBD5E1',
+                  backgroundColor: businessType === 'food' ? '#0F172A' : '#FFFFFF',
+                  alignItems: 'center',
+                }}
+                onPress={() => setBusinessType('food')}
+                activeOpacity={0.85}
+              >
+                <Text
+                  style={{
+                    fontSize: 13,
+                    fontWeight: '800',
+                    color: businessType === 'food' ? '#FACC15' : '#334155',
+                  }}
+                >
+                  ร้านอาหาร / เครื่องดื่ม
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={{
+                  flex: 1,
+                  paddingVertical: 11,
+                  borderRadius: 12,
+                  borderWidth: 1.5,
+                  borderColor: businessType === 'laundry' ? '#0284C7' : '#CBD5E1',
+                  backgroundColor: businessType === 'laundry' ? '#E0F2FE' : '#FFFFFF',
+                  alignItems: 'center',
+                }}
+                onPress={() => setBusinessType('laundry')}
+                activeOpacity={0.85}
+              >
+                <Text
+                  style={{
+                    fontSize: 13,
+                    fontWeight: '800',
+                    color: businessType === 'laundry' ? '#0369A1' : '#334155',
+                  }}
+                >
+                  บริการรับซัก-อบผ้า
+                </Text>
+              </TouchableOpacity>
             </View>
 
             <View style={styles.inputGroup}>
               <Text style={styles.label}>
-                ชื่อร้านค้า <Text style={{ color: '#EF4444' }}>(Shop Name) *</Text>
+                {businessType === 'laundry' ? 'ชื่อร้าน / ชื่อพาร์ทเนอร์รับซัก *' : 'ชื่อร้านค้า'}{' '}
+                {businessType !== 'laundry' && <Text style={{ color: '#EF4444' }}>(Shop Name) *</Text>}
               </Text>
               <TextInput
                 style={styles.input}
-                placeholder="เช่น ข้าวมันไก่ตอน สูตรโกฮับ (สาขา 1)"
-                placeholderTextColor="#71717A"
+                placeholder={
+                  businessType === 'laundry'
+                    ? 'เช่น ร้านซักอบสะอาด ศรีธาตุ หรือ พี่สมชาย @ ตู้ซัก 24 ชม.'
+                    : 'เช่น ข้าวมันไก่ตอน สูตรโกฮับ (สาขา 1)'
+                }
+                placeholderTextColor="#94A3B8"
                 value={shopName}
                 onChangeText={setShopName}
               />
             </View>
 
-            {/* Category Select Chips */}
-            <View style={styles.inputGroup}>
-              <Text style={styles.label}>
-                หมวดหมู่อาหารหลัก <Text style={styles.req}>*</Text>
-              </Text>
-              <View style={styles.chipRow}>
-                {FOOD_CATEGORIES.map((cat) => {
-                  const active = category === cat;
-                  return (
-                    <TouchableOpacity
-                      key={cat}
-                      style={[styles.chip, active && styles.chipActive]}
-                      onPress={() => setCategory(cat)}
-                      activeOpacity={0.8}
+            {businessType === 'laundry' ? (
+              <View style={styles.inputGroup}>
+                <Text style={styles.label}>รูปแบบผู้ให้บริการรับซัก-อบผ้า *</Text>
+                <View style={{ flexDirection: 'row', gap: 10, marginTop: 4 }}>
+                  <TouchableOpacity
+                    style={{
+                      flex: 1,
+                      paddingVertical: 10,
+                      paddingHorizontal: 8,
+                      borderRadius: 12,
+                      borderWidth: 1.5,
+                      borderColor: laundryProviderMode === 'owner_managed' ? '#0F172A' : '#CBD5E1',
+                      backgroundColor: laundryProviderMode === 'owner_managed' ? '#0F172A' : '#FFFFFF',
+                      alignItems: 'center',
+                    }}
+                    onPress={() => setLaundryProviderMode('owner_managed')}
+                  >
+                    <Text
+                      style={{
+                        fontSize: 12,
+                        fontWeight: '800',
+                        color: laundryProviderMode === 'owner_managed' ? '#FACC15' : '#334155',
+                        textAlign: 'center',
+                      }}
                     >
-                      <Text style={[styles.chipText, active && styles.chipTextActive]}>
-                        {cat}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
+                      ร้านซักผ้าดูแลเอง (ล็อกร้าน)
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={{
+                      flex: 1,
+                      paddingVertical: 10,
+                      paddingHorizontal: 8,
+                      borderRadius: 12,
+                      borderWidth: 1.5,
+                      borderColor: laundryProviderMode === 'open_self_service' ? '#0284C7' : '#CBD5E1',
+                      backgroundColor: laundryProviderMode === 'open_self_service' ? '#E0F2FE' : '#FFFFFF',
+                      alignItems: 'center',
+                    }}
+                    onPress={() => setLaundryProviderMode('open_self_service')}
+                  >
+                    <Text
+                      style={{
+                        fontSize: 12,
+                        fontWeight: '800',
+                        color: laundryProviderMode === 'open_self_service' ? '#0369A1' : '#334155',
+                        textAlign: 'center',
+                      }}
+                    >
+                      พาร์ทเนอร์อิสระ @ ตู้ 24 ชม.
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+
+                {spotLockInfo.locked && laundryProviderMode === 'open_self_service' && (
+                  <View
+                    style={{
+                      marginTop: 8,
+                      padding: 10,
+                      borderRadius: 10,
+                      backgroundColor: '#FEF2F2',
+                      borderWidth: 1,
+                      borderColor: '#FECACA',
+                    }}
+                  >
+                    <Text style={{ fontSize: 12, color: '#B91C1C', fontWeight: '700' }}>
+                      จุดซัก "{spotLockInfo.spotName || 'บริเวณพิกัดนี้'}" มีเจ้าของร้านรับซักดูแลอยู่แล้ว พาร์ทเนอร์อิสระไม่สามารถสมัครทับร้านนี้ได้
+                    </Text>
+                  </View>
+                )}
+
+                <View style={{ flexDirection: 'row', gap: 10, marginTop: 10 }}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.label}>ค่าน้ำยาซัก (บาท/ซอง)</Text>
+                    <TextInput
+                      style={styles.input}
+                      keyboardType="numeric"
+                      value={detergentSachetPrice}
+                      onChangeText={setDetergentSachetPrice}
+                    />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.label}>ค่าปรับผ้านุ่ม (บาท/ซอง)</Text>
+                    <TextInput
+                      style={styles.input}
+                      keyboardType="numeric"
+                      value={softenerSachetPrice}
+                      onChangeText={setSoftenerSachetPrice}
+                    />
+                  </View>
+                </View>
               </View>
-            </View>
+            ) : (
+              /* Category Select Dropdown */
+              <View style={styles.inputGroup}>
+                <CompactSelectDropdown
+                  label="หมวดหมู่อาหารหลัก *"
+                  title="เลือกหมวดหมู่อาหารหลัก"
+                  prefixIcon="🍲"
+                  options={FOOD_CATEGORIES.map((cat) => ({ label: cat, value: cat }))}
+                  value={category}
+                  onSelect={(cat) => setCategory(cat)}
+                />
+              </View>
+            )}
 
             <View style={styles.inputGroup}>
               <Text style={styles.label}>สโลแกน / คำอธิบายร้านอาหาร</Text>
               <TextInput
                 style={[styles.input, { height: 70, textAlignVertical: 'top', paddingTop: 10 }]}
                 placeholder="เช่น ข้าวมันไก่ตอนเนื้อนุ่ม น้ำจิ้มเต้าเจี้ยวรสเด็ด เปิดขายมานานกว่า 20 ปี"
-                placeholderTextColor="#71717A"
+                placeholderTextColor="#94A3B8"
                 multiline
                 numberOfLines={3}
                 value={description}
@@ -442,25 +922,13 @@ export default function MerchantRegisterScreen() {
               />
             </View>
 
-            {/* Prep Time */}
+            {/* Prep Time Dropdown + Custom Number Input */}
             <View style={styles.inputGroup}>
-              <Text style={styles.label}>ระยะเวลาเตรียมอาหารเฉลี่ย</Text>
-              <View style={styles.prepRow}>
-                {PREP_TIMES.map((m) => {
-                  const active = prepTimeMin === m;
-                  return (
-                    <TouchableOpacity
-                      key={m}
-                      style={[styles.prepBtn, active && styles.prepBtnActive]}
-                      onPress={() => setPrepTimeMin(m)}
-                    >
-                      <Text style={[styles.prepBtnText, active && styles.prepBtnTextActive]}>
-                        {m} นาที
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
+              <PrepTimeSelectDropdown
+                value={prepTimeMin}
+                onChange={setPrepTimeMin}
+                label="ระยะเวลาเตรียมอาหารเฉลี่ย"
+              />
             </View>
 
             <View style={styles.divider} />
@@ -484,8 +952,8 @@ export default function MerchantRegisterScreen() {
               </Text>
               <TextInput
                 style={[styles.input, { height: 60, textAlignVertical: 'top', paddingTop: 8 }]}
-                placeholder="เช่น 128/4 ซอยตลาดโต้รุ่ง ถ.ผดุงวิถี ต.ตลาด อ.เมือง จ.มหาสารคาม"
-                placeholderTextColor="#71717A"
+                placeholder="เช่น บ้านเลขที่ 128/4 ต.ศรีธาตุ อ.ศรีธาตุ จ.อุดรธานี"
+                placeholderTextColor="#94A3B8"
                 multiline
                 value={addressText}
                 onChangeText={setAddressText}
@@ -496,8 +964,8 @@ export default function MerchantRegisterScreen() {
             <View style={styles.gpsCard}>
               <View style={styles.gpsTopRow}>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.gpsTitle}>พิกัดแผนที่ (Latitude, Longitude)</Text>
-                  <Text style={styles.gpsSub}>พิกัดจริงสำหรับการนำทางของไรเดอร์</Text>
+                  <Text style={styles.gpsTitle}>พิกัดแผนที่ & ตำแหน่งหน้าร้าน (Latitude, Longitude)</Text>
+                  <Text style={styles.gpsSub}>พิกัดจริงสำหรับการนำทางของไรเดอร์และคำนวณค่าส่ง</Text>
                 </View>
                 <TouchableOpacity
                   style={styles.gpsFetchBtn}
@@ -509,7 +977,7 @@ export default function MerchantRegisterScreen() {
                     <ActivityIndicator size="small" color="#FFFFFF" />
                   ) : (
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                      <TabIcon name="mapPin" color="#FFFFFF" size={13} />
+                      <TabIcon name="mapPin" color="#0F172A" size={13} />
                       <Text style={styles.gpsFetchBtnText}>ใช้พิกัดปัจจุบัน</Text>
                     </View>
                   )}
@@ -522,10 +990,13 @@ export default function MerchantRegisterScreen() {
                   <TextInput
                     style={styles.gpsInput}
                     value={lat}
-                    onChangeText={setLat}
+                    onChangeText={(v) => {
+                      setLat(v);
+                      setIsPinConfirmed(false);
+                    }}
                     keyboardType="numeric"
-                    placeholder="16.1914"
-                    placeholderTextColor="#71717A"
+                    placeholder="เช่น 16.968800"
+                    placeholderTextColor="#94A3B8"
                   />
                 </View>
                 <View style={[styles.inputGroup, { flex: 1, marginBottom: 0 }]}>
@@ -533,19 +1004,130 @@ export default function MerchantRegisterScreen() {
                   <TextInput
                     style={styles.gpsInput}
                     value={lng}
-                    onChangeText={setLng}
+                    onChangeText={(v) => {
+                      setLng(v);
+                      setIsPinConfirmed(false);
+                    }}
                     keyboardType="numeric"
-                    placeholder="103.2893"
-                    placeholderTextColor="#71717A"
+                    placeholder="เช่น 103.218500"
+                    placeholderTextColor="#94A3B8"
                   />
                 </View>
+              </View>
+
+              {/* Launch District Quick Presets (Si That & Tha Khantho) */}
+              <View style={styles.presetsBox}>
+                <Text style={styles.presetsTitle}>📍 เลือกศูนย์กลางพื้นที่เปิดให้บริการด่วน (หรือกดใช้พิกัด GPS ปัจจุบัน):</Text>
+                <View style={styles.presetChipsWrap}>
+                  <TouchableOpacity
+                    style={styles.mapPresetChip}
+                    onPress={() =>
+                      applyLandmarkPreset(
+                        'อ.ศรีธาตุ จ.อุดรธานี',
+                        16.9688,
+                        103.2185,
+                        'ต.ศรีธาตุ อ.ศรีธาตุ จ.อุดรธานี'
+                      )
+                    }
+                    activeOpacity={0.8}
+                  >
+                    <Text style={styles.mapPresetChipText}>📍 อ.ศรีธาตุ จ.อุดรธานี</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.mapPresetChip}
+                    onPress={() =>
+                      applyLandmarkPreset(
+                        'อ.ท่าคันโท จ.กาฬสินธุ์',
+                        16.9450,
+                        103.2380,
+                        'ต.ท่าคันโท อ.ท่าคันโท จ.กาฬสินธุ์'
+                      )
+                    }
+                    activeOpacity={0.8}
+                  >
+                    <Text style={styles.mapPresetChipText}>📍 อ.ท่าคันโท จ.กาฬสินธุ์</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+
+              {/* Live Embedded Interactive Map Preview */}
+              <View style={styles.liveMapPreviewWrapper}>
+                <View style={styles.liveMapHeader}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    <TabIcon name="mapPin" color="#0F172A" size={14} />
+                    <Text style={styles.liveMapTitle}>แผนที่แสดงตำแหน่งหน้าร้านจริง (Google Maps):</Text>
+                  </View>
+                  <Text style={styles.liveMapCoords}>
+                    {parsedLat.toFixed(5)}, {parsedLng.toFixed(5)}
+                  </Text>
+                </View>
+                <DumriMapWebView
+                  key={`reg-map-${parsedLat}-${parsedLng}`}
+                  title="Store Registration Map Pin"
+                  uri={`https://maps.google.com/maps?q=${parsedLat},${parsedLng}&z=17&output=embed`}
+                  style={{
+                    width: '100%',
+                    height: 220,
+                    borderRadius: 8,
+                    overflow: 'hidden',
+                  }}
+                />
+                {isPinConfirmed ? (
+                  <View style={styles.pinConfirmedInAppCard}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+                        <View style={styles.checkIconWrap}>
+                          <TabIcon name="check" color="#000000" size={14} />
+                        </View>
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.pinConfirmedTitle}>
+                            ยืนยันตำแหน่งปักหมุดหน้าร้านค้าเรียบร้อยแล้ว
+                          </Text>
+                          <Text style={styles.pinConfirmedSub}>
+                            พิกัดที่บันทึก: {parsedLat.toFixed(5)}, {parsedLng.toFixed(5)} (ใช้คำนวณระยะทางจริง)
+                          </Text>
+                        </View>
+                      </View>
+                      <TouchableOpacity
+                        style={styles.reAdjustPinBtn}
+                        onPress={() => setIsPinConfirmed(false)}
+                        activeOpacity={0.8}
+                      >
+                        <Text style={styles.reAdjustPinBtnText}>แก้ไขหมุด</Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                ) : (
+                  <TouchableOpacity
+                    style={styles.confirmPinActionBtn}
+                    onPress={() => {
+                      if (!hasValidCoords) {
+                        setLat(SI_THAT_CENTER_LAT.toFixed(6));
+                        setLng(SI_THAT_CENTER_LNG.toFixed(6));
+                      }
+                      setIsPinConfirmed(true);
+                      showAlert(
+                        'ยืนยันตำแหน่งปักหมุดเรียบร้อย',
+                        `บันทึกพิกัดร้านค้า:\nละติจูด (Lat): ${parsedLat.toFixed(5)}\nลองจิจูด (Lng): ${parsedLng.toFixed(5)}\n\nไรเดอร์จะใช้ตำแหน่งนี้ในการนำทางมารับอาหารครับ`
+                      );
+                    }}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={styles.confirmPinActionBtnText}>
+                      📍 ยืนยันตำแหน่งปักหมุดนี้บนแผนที่
+                    </Text>
+                  </TouchableOpacity>
+                )}
+                <Text style={styles.mapPinGuideNote}>
+                  💡 คำแนะนำ: ตรวจสอบให้หมุดสีแดงบนแผนที่ตรงกับอาคารหรือประตูทางเข้าร้านจริง เพื่อให้ไรเดอร์ขับมารับอาหารได้ถูกต้องรวดเร็ว ไม่หลงทาง
+                </Text>
               </View>
             </View>
 
             {/* Storefront Physical Location Photo */}
             <View style={[styles.inputGroup, { marginTop: 14 }]}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 6 }}>
-                <TabIcon name="camera" color="#FFFFFF" size={14} />
+                <TabIcon name="camera" color="#0F172A" size={14} />
                 <Text style={styles.label}>
                   รูปถ่ายหน้าร้านจริง <Text style={{ color: '#EF4444' }}>(สำหรับยืนยันว่ามีหน้าร้านจริง & ช่วยไรเดอร์หาจุดรับอาหาร) *</Text>
                 </Text>
@@ -554,9 +1136,9 @@ export default function MerchantRegisterScreen() {
               {/* Explanatory banner matching user request */}
               <View style={styles.storefrontNoteCard}>
                 <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 6 }}>
-                  <TabIcon name="info" color="#FFFFFF" size={14} style={{ marginTop: 2 }} />
+                  <TabIcon name="info" color="#0F172A" size={14} style={{ marginTop: 2 }} />
                   <Text style={[styles.storefrontNoteText, { flex: 1 }]}>
-                    <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>คำชี้แจงสำคัญ:</Text> รูปถ่ายนี้ใช้เพื่อ<Text style={{ color: '#FFFFFF', fontWeight: '700' }}>ยืนยันว่ามีสถานที่ตั้งหน้าร้านอยู่จริง</Text> และช่วยให้ไรเดอร์มองเห็นป้าย/จุดสังเกตหน้าร้านเพื่อมารับอาหารได้อย่างถูกต้อง โดยรูปนี้จะ<Text style={{ color: '#FFFFFF', fontWeight: '700' }}>ไม่ถูกนำไปเป็นรูปปกร้านค้าหรือแบนเนอร์</Text> (รูปปกร้านและแบนเนอร์โปรโมชั่น ร้านค้าสามารถเข้าไปอัปโหลดและตกแต่งได้เองที่เมนูโปรไฟล์ร้านค้าภายหลังครับ)
+                    <Text style={{ color: '#0F172A', fontWeight: '800' }}>คำชี้แจงสำคัญ:</Text> รูปถ่ายนี้ใช้เพื่อ<Text style={{ color: '#0F172A', fontWeight: '700' }}>ยืนยันว่ามีสถานที่ตั้งหน้าร้านอยู่จริง</Text> และช่วยให้ไรเดอร์มองเห็นป้าย/จุดสังเกตหน้าร้านเพื่อมารับอาหารได้อย่างถูกต้อง โดยรูปนี้จะ<Text style={{ color: '#0F172A', fontWeight: '700' }}>ไม่ถูกนำไปเป็นรูปปกร้านค้าหรือแบนเนอร์</Text> (รูปปกร้านและแบนเนอร์โปรโมชั่น ร้านค้าสามารถเข้าไปอัปโหลดและตกแต่งได้เองที่เมนูโปรไฟล์ร้านค้าภายหลังครับ)
                   </Text>
                 </View>
               </View>
@@ -592,31 +1174,10 @@ export default function MerchantRegisterScreen() {
                     onPress={handlePickStorefrontImage}
                     activeOpacity={0.8}
                   >
-                    <TabIcon name="camera" color="#FFFFFF" size={32} style={{ marginBottom: 6 }} />
+                    <TabIcon name="camera" color="#0F172A" size={32} style={{ marginBottom: 6 }} />
                     <Text style={styles.storefrontUploadTitle}>แตะเพื่อเลือกรูปถ่ายหน้าร้านจริง / ถ่ายภาพ</Text>
                     <Text style={styles.storefrontUploadSub}>ถ่ายให้เห็นป้ายร้านและจุดสังเกตชัดเจน (JPG, PNG)</Text>
                   </TouchableOpacity>
-
-                  {/* Quick select presets for testing */}
-                  <View style={styles.storefrontPresetsBox}>
-                    <Text style={styles.storefrontPresetsLabel}>หรือเลือกภาพตัวอย่างหน้าร้านสำหรับทดสอบ:</Text>
-                    <View style={styles.storefrontPresetsRow}>
-                      {[
-                        { label: 'หน้าร้านข้าวมันไก่', url: 'https://images.unsplash.com/photo-1555396273-367ea4eb4db5?q=80&w=600' },
-                        { label: 'หน้าร้านก๋วยเตี๋ยว', url: 'https://images.unsplash.com/photo-1569718212165-3a8278d5f624?q=80&w=600' },
-                        { label: 'หน้าร้านคาเฟ่/เครื่องดื่ม', url: 'https://images.unsplash.com/photo-1501339847302-ac426a4a7cbb?q=80&w=600' },
-                      ].map((item, idx) => (
-                        <TouchableOpacity
-                          key={idx}
-                          style={styles.presetChip}
-                          onPress={() => setStorefrontPhoto(item.url)}
-                          activeOpacity={0.8}
-                        >
-                          <Text style={styles.presetChipText}>{item.label}</Text>
-                        </TouchableOpacity>
-                      ))}
-                    </View>
-                  </View>
                 </View>
               )}
             </View>
@@ -638,70 +1199,13 @@ export default function MerchantRegisterScreen() {
               </View>
             </View>
 
-            {/* Bank Select Chips */}
+            {/* Bank Select Dropdown */}
             <View style={styles.inputGroup}>
-              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                <Text style={styles.label}>
-                  เลือกธนาคาร <Text style={styles.req}>*</Text>
-                </Text>
-                <Text style={styles.bankSelectedBadge}>
-                  เลือก: <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>{selectedBank}</Text>
-                </Text>
-              </View>
-
-              {/* Instant Bank Search Input */}
-              <View style={styles.bankSearchContainer}>
-                <TabIcon name="search" color="#FFFFFF" size={14} style={{ marginRight: 6 }} />
-                <TextInput
-                  style={styles.bankSearchInput}
-                  placeholder="ค้นหาชื่อธนาคาร (เช่น กสิกร, กรุงศรี, ธกส, ธอส, UOB)..."
-                  placeholderTextColor="#71717A"
-                  value={bankSearch}
-                  onChangeText={setBankSearch}
-                />
-                {bankSearch.trim().length > 0 && (
-                  <TouchableOpacity
-                    onPress={() => setBankSearch('')}
-                    style={styles.clearSearchBtn}
-                    activeOpacity={0.7}
-                  >
-                    <Text style={styles.clearSearchBtnText}>ล้าง</Text>
-                  </TouchableOpacity>
-                )}
-              </View>
-
-              {/* Bank Chips */}
-              <View style={styles.chipRow}>
-                {filteredBanks.map((b) => {
-                  const active = selectedBank === b.name;
-                  return (
-                    <TouchableOpacity
-                      key={b.id}
-                      style={[styles.bankChip, active && styles.bankChipActive]}
-                      onPress={() => setSelectedBank(b.name)}
-                      activeOpacity={0.8}
-                    >
-                      <BankLogo bankId={b.id} size={18} />
-                      <Text style={[styles.bankChipText, active && styles.bankChipTextActive]}>
-                        {b.name}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-                {filteredBanks.length === 0 && (
-                  <View style={styles.noBankFoundBox}>
-                    <Text style={styles.noBankFoundText}>
-                      ไม่พบธนาคารที่ตรงกับ "{bankSearch}"
-                    </Text>
-                    <TouchableOpacity
-                      onPress={() => setBankSearch('')}
-                      style={styles.resetBankBtn}
-                    >
-                      <Text style={styles.resetBankBtnText}>ดูธนาคารทั้งหมด ({BANK_OPTIONS.length} ธนาคาร)</Text>
-                    </TouchableOpacity>
-                  </View>
-                )}
-              </View>
+              <BankSelectDropdown
+                label="ธนาคารสำหรับรับเงินโอน *"
+                value={selectedBank}
+                onSelect={(bank) => setSelectedBank(bank.name)}
+              />
             </View>
 
             <View style={styles.inputGroup}>
@@ -710,8 +1214,8 @@ export default function MerchantRegisterScreen() {
               </Text>
               <TextInput
                 style={styles.input}
-                placeholder="เช่น 405-2-99881-4 หรือ 4052998814"
-                placeholderTextColor="#71717A"
+                placeholder="กรอกเลขที่บัญชีธนาคาร (เฉพาะตัวเลข)"
+                placeholderTextColor="#94A3B8"
                 keyboardType="number-pad"
                 value={bankAccount}
                 onChangeText={setBankAccount}
@@ -720,15 +1224,197 @@ export default function MerchantRegisterScreen() {
 
             <View style={styles.inputGroup}>
               <Text style={styles.label}>
-                ชื่อบัญชีธนาคาร <Text style={{ color: '#EF4444' }}>(ต้องตรงกับชื่อผู้สมัครเปิดร้าน) *</Text>
+                ชื่อบัญชีธนาคาร <Text style={{ color: '#EF4444' }}>*</Text>{' '}
+                <Text style={styles.hintText}>(กรอกตามหน้าสมุดบัญชีจริง — ใช้ชื่อบุคคลอื่นหรือนิติบุคคลได้)</Text>
               </Text>
               <TextInput
                 style={styles.input}
-                placeholder={fullName || 'เช่น นายสมชาย ค้าขายดี'}
-                placeholderTextColor="#71717A"
+                placeholder="กรอกชื่อ-นามสกุล หรือชื่อบริษัทตามหน้าสมุดบัญชีจริง"
+                placeholderTextColor="#94A3B8"
                 value={bankAccountName}
                 onChangeText={setBankAccountName}
               />
+            </View>
+
+            {/* Bank Passbook Photo Upload */}
+            <View style={[styles.inputGroup, { marginTop: 4 }]}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 6 }}>
+                <TabIcon name="camera" color="#0F172A" size={14} />
+                <Text style={styles.label}>
+                  รูปถ่ายหน้าสมุดบัญชีธนาคาร (Passbook) <Text style={styles.hintText}>(สำหรับยืนยันการโอนเงิน)</Text>
+                </Text>
+              </View>
+              {passbookPhoto ? (
+                <View style={styles.storefrontPreviewCard}>
+                  <Image source={{ uri: passbookPhoto }} style={styles.storefrontImg} resizeMode="cover" />
+                  <View style={styles.storefrontActionsRow}>
+                    <TouchableOpacity style={styles.storefrontChangeBtn} onPress={handlePickPassbookImage} activeOpacity={0.8}>
+                      <Text style={styles.storefrontChangeBtnText}>เปลี่ยนรูปสมุดบัญชี</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity style={styles.storefrontClearBtn} onPress={() => setPassbookPhoto(null)} activeOpacity={0.8}>
+                      <Text style={styles.storefrontClearBtnText}>ลบรูป</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              ) : (
+                <TouchableOpacity style={styles.storefrontUploadArea} onPress={handlePickPassbookImage} activeOpacity={0.8}>
+                  <TabIcon name="bank" color="#0F172A" size={28} style={{ marginBottom: 6 }} />
+                  <Text style={styles.storefrontUploadTitle}>แตะเพื่อเลือกรูปถ่ายหน้าสมุดบัญชีธนาคาร</Text>
+                  <Text style={styles.storefrontUploadSub}>ถ่ายให้เห็นเลขบัญชีและชื่อบัญชีชัดเจน (JPG, PNG)</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+
+            <View style={styles.divider} />
+
+            {/* ========================================================================= */}
+            {/* OPTIONAL SECTION: VAT & THAI TAX ID (100% OPTIONAL FOR NON-VAT SHOPS)     */}
+            {/* ========================================================================= */}
+            <View
+              style={{
+                backgroundColor: '#F8FAFC',
+                borderRadius: 14,
+                borderWidth: 1,
+                borderColor: vatEnabled ? '#EAB308' : '#E2E8F0',
+                padding: 14,
+                marginBottom: 14,
+              }}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontSize: 15, fontWeight: '800', color: '#0F172A' }}>
+                    ภาษีมูลค่าเพิ่ม VAT & ใบกำกับภาษี (ไม่บังคับ)
+                  </Text>
+                  <Text style={{ fontSize: 12, color: '#64748B', marginTop: 2 }}>
+                    ร้านทั่วไปที่ไม่ได้จด ภ.พ.20 ข้ามส่วนนี้ได้เลย • หากเปิดใช้ ระบบคิด GP จากยอดก่อน VAT และคืน VAT 100% ให้ร้าน
+                  </Text>
+                </View>
+                <Switch
+                  value={vatEnabled}
+                  onValueChange={setVatEnabled}
+                  trackColor={{ false: '#CBD5E1', true: '#FACC15' }}
+                  thumbColor={vatEnabled ? '#0F172A' : '#FFFFFF'}
+                />
+              </View>
+
+              {vatEnabled && (
+                <View style={{ marginTop: 12, gap: 10 }}>
+                  <View>
+                    <Text style={styles.label}>
+                      เลขประจำตัวผู้เสียภาษี 13 หลัก <Text style={styles.req}>*</Text>
+                    </Text>
+                    <TextInput
+                      style={styles.input}
+                      placeholder="เช่น 0105560123454"
+                      placeholderTextColor="#94A3B8"
+                      keyboardType="number-pad"
+                      maxLength={13}
+                      value={taxId}
+                      onChangeText={(v) => setTaxId(cleanThaiTaxIdDigits(v))}
+                    />
+                    {taxId.length > 0 && (
+                      <Text
+                        style={{
+                          fontSize: 11,
+                          fontWeight: '700',
+                          marginTop: 4,
+                          color: isValidThaiTaxId(taxId) ? '#166534' : '#DC2626',
+                        }}
+                      >
+                        {isValidThaiTaxId(taxId)
+                          ? `✓ เลขผู้เสียภาษีถูกต้อง (${formatThaiTaxId(taxId)})`
+                          : 'กรุณากรอกเลขประจำตัวผู้เสียภาษี 13 หลักให้ถูกต้อง'}
+                      </Text>
+                    )}
+                  </View>
+
+                  <View style={{ flexDirection: 'row', gap: 8 }}>
+                    <View style={{ flex: 2 }}>
+                      <Text style={styles.label}>ชื่อผู้ประกอบการ / บริษัท (ตาม ภ.พ.20)</Text>
+                      <TextInput
+                        style={styles.input}
+                        placeholder={shopName || 'เว้นว่างเพื่อใช้ชื่อร้าน'}
+                        placeholderTextColor="#94A3B8"
+                        value={taxRegisteredName}
+                        onChangeText={setTaxRegisteredName}
+                      />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.label}>สาขา</Text>
+                      <TextInput
+                        style={styles.input}
+                        placeholder="สำนักงานใหญ่"
+                        placeholderTextColor="#94A3B8"
+                        value={taxBranchCode}
+                        onChangeText={setTaxBranchCode}
+                      />
+                    </View>
+                  </View>
+
+                  <View style={{ flexDirection: 'row', gap: 8, alignItems: 'flex-end' }}>
+                    <View style={{ width: 100 }}>
+                      <Text style={styles.label}>อัตรา VAT (%)</Text>
+                      <TextInput
+                        style={styles.input}
+                        placeholder="7"
+                        placeholderTextColor="#94A3B8"
+                        keyboardType="decimal-pad"
+                        value={vatRate}
+                        onChangeText={setVatRate}
+                      />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.label}>รูปแบบการคิดราคา</Text>
+                      <View style={{ flexDirection: 'row', gap: 6 }}>
+                        {(
+                          [
+                            { id: 'exclusive', label: 'บวกเพิ่ม (แนะนำ)' },
+                            { id: 'inclusive', label: 'รวมในราคาแล้ว' },
+                          ] as const
+                        ).map((m) => (
+                          <TouchableOpacity
+                            key={m.id}
+                            style={{
+                              flex: 1,
+                              paddingVertical: 10,
+                              borderRadius: 10,
+                              borderWidth: 1,
+                              borderColor: vatMode === m.id ? '#CA8A04' : '#CBD5E1',
+                              backgroundColor: vatMode === m.id ? '#FEF9C3' : '#FFFFFF',
+                              alignItems: 'center',
+                            }}
+                            onPress={() => setVatMode(m.id)}
+                          >
+                            <Text style={{ fontSize: 11, fontWeight: '800', color: '#0F172A' }}>
+                              {m.label}
+                            </Text>
+                          </TouchableOpacity>
+                        ))}
+                      </View>
+                    </View>
+                  </View>
+
+                  <TouchableOpacity
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 8,
+                      backgroundColor: '#FFFFFF',
+                      borderWidth: 1,
+                      borderColor: confirmedPorPor20 ? '#16A34A' : '#CBD5E1',
+                      borderRadius: 10,
+                      padding: 10,
+                    }}
+                    onPress={() => setConfirmedPorPor20((prev) => !prev)}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={{ fontSize: 16 }}>{confirmedPorPor20 ? '☑️' : '⬜'}</Text>
+                    <Text style={{ flex: 1, fontSize: 12, color: '#0F172A', fontWeight: '600' }}>
+                      ยืนยันว่าร้านจดทะเบียนภาษีมูลค่าเพิ่ม (ภ.พ.20) จริงตามกฎหมาย เพื่อแสดงเลขผู้เสียภาษีบนใบกำกับภาษีอย่างย่อ (ABB)
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              )}
             </View>
 
             <View style={styles.divider} />
@@ -752,9 +1438,9 @@ export default function MerchantRegisterScreen() {
             <View style={styles.contractBox}>
               <View style={styles.contractHeader}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1, marginRight: 6 }}>
-                  <TabIcon name="book" color="#FFFFFF" size={16} />
+                  <TabIcon name="book" color="#0F172A" size={16} />
                   <Text style={styles.contractTitle}>
-                    สัญญาข้อตกลงค่าบริการแพลตฟอร์ม <Text style={{ color: '#FACC15' }}>Dumri Delivery</Text>
+                    สัญญาข้อตกลงค่าบริการแพลตฟอร์ม <Text style={{ color: '#B45309' }}>Dumri Delivery</Text>
                   </Text>
                 </View>
                 <View style={styles.contractVersionTag}>
@@ -763,8 +1449,8 @@ export default function MerchantRegisterScreen() {
               </View>
 
               <Text style={styles.contractIntro}>
-                แพลตฟอร์ม <Text style={{ color: '#FACC15', fontWeight: '800' }}>Dumri Delivery</Text> เรียกเก็บค่าบริการส่วนแบ่งยอดขาย (GP) จากร้านค้าพาร์ทเนอร์
-                โดยคิดอัตราแบบ <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>ขั้นบันไดตามจำนวนออเดอร์สะสมต่อเดือน (Monthly Order Volume)</Text> เพื่อความเป็นธรรมและช่วยเหลือร้านค้าขนาดเล็กในรอบเดือนปฏิทิน:
+                แพลตฟอร์ม <Text style={{ color: '#B45309', fontWeight: '800' }}>Dumri Delivery</Text> เรียกเก็บค่าบริการส่วนแบ่งยอดขาย (GP) จากร้านค้าพาร์ทเนอร์
+                โดยคิดอัตราแบบ <Text style={{ color: '#0F172A', fontWeight: '800' }}>ขั้นบันไดตามจำนวนออเดอร์สะสมต่อเดือน (Monthly Order Volume)</Text> เพื่อความเป็นธรรมและช่วยเหลือร้านค้าขนาดเล็กในรอบเดือนปฏิทิน:
               </Text>
 
               {/* Tier Breakdown Table */}
@@ -772,7 +1458,7 @@ export default function MerchantRegisterScreen() {
                 {/* Tier 1 */}
                 <View style={[styles.tierRow, styles.tierRowGreen]}>
                   <View style={styles.tierColRank}>
-                    <Text style={[styles.tierName, { color: '#FFFFFF' }]}>ขั้นที่ 1 (Tier 1)</Text>
+                    <Text style={[styles.tierName, { color: '#0F172A' }]}>ขั้นที่ 1 (Tier 1)</Text>
                     <Text style={styles.tierSub}>ร้านเปิดใหม่ / เริ่มต้น</Text>
                   </View>
                   <View style={styles.tierColOrders}>
@@ -780,7 +1466,7 @@ export default function MerchantRegisterScreen() {
                     <Text style={styles.tierOrderSub}>สะสมในเดือนนั้น</Text>
                   </View>
                   <View style={styles.tierColRate}>
-                    <Text style={[styles.tierRateText, { color: '#FFFFFF' }]}>หัก GP 5.0%</Text>
+                    <Text style={[styles.tierRateText, { color: '#0F172A' }]}>หัก GP 5.0%</Text>
                     <Text style={styles.tierPayoutText}>ร้านรับสุทธิ 95%</Text>
                   </View>
                 </View>
@@ -788,7 +1474,7 @@ export default function MerchantRegisterScreen() {
                 {/* Tier 2 */}
                 <View style={[styles.tierRow, styles.tierRowYellow]}>
                   <View style={styles.tierColRank}>
-                    <Text style={[styles.tierName, { color: '#FFFFFF' }]}>ขั้นที่ 2 (Tier 2)</Text>
+                    <Text style={[styles.tierName, { color: '#0F172A' }]}>ขั้นที่ 2 (Tier 2)</Text>
                     <Text style={styles.tierSub}>ร้านทั่วไป / ยอดขายเติบโต</Text>
                   </View>
                   <View style={styles.tierColOrders}>
@@ -796,7 +1482,7 @@ export default function MerchantRegisterScreen() {
                     <Text style={styles.tierOrderSub}>สะสมในเดือนนั้น</Text>
                   </View>
                   <View style={styles.tierColRate}>
-                    <Text style={[styles.tierRateText, { color: '#FFFFFF' }]}>หัก GP 7.0%</Text>
+                    <Text style={[styles.tierRateText, { color: '#0F172A' }]}>หัก GP 7.0%</Text>
                     <Text style={styles.tierPayoutText}>ร้านรับสุทธิ 93%</Text>
                   </View>
                 </View>
@@ -804,7 +1490,7 @@ export default function MerchantRegisterScreen() {
                 {/* Tier 3 */}
                 <View style={[styles.tierRow, styles.tierRowOrange]}>
                   <View style={styles.tierColRank}>
-                    <Text style={[styles.tierName, { color: '#FFFFFF' }]}>ขั้นที่ 3 (Tier 3)</Text>
+                    <Text style={[styles.tierName, { color: '#0F172A' }]}>ขั้นที่ 3 (Tier 3)</Text>
                     <Text style={styles.tierSub}>ร้านยอดนิยม (High Volume)</Text>
                   </View>
                   <View style={styles.tierColOrders}>
@@ -812,7 +1498,7 @@ export default function MerchantRegisterScreen() {
                     <Text style={styles.tierOrderSub}>สะสมในเดือนนั้น</Text>
                   </View>
                   <View style={styles.tierColRate}>
-                    <Text style={[styles.tierRateText, { color: '#FFFFFF' }]}>หัก GP 10.0%</Text>
+                    <Text style={[styles.tierRateText, { color: '#0F172A' }]}>หัก GP 10.0%</Text>
                     <Text style={styles.tierPayoutText}>ร้านรับสุทธิ 90%</Text>
                   </View>
                 </View>
@@ -821,13 +1507,19 @@ export default function MerchantRegisterScreen() {
               {/* Contract Rules Summary */}
               <View style={styles.rulesList}>
                 <Text style={styles.ruleItem}>
-                  • <Text style={{ color: '#FFFFFF', fontWeight: '700' }}>การรีเซ็ตรอบเดือน:</Text> เริ่มต้นเดือนใหม่ทุกวันที่ 1 (เวลา 00:00 น. ประเทศไทย) จำนวนออเดอร์จะเริ่มต้นนับใหม่ที่ Tier 1 (5%) เสมอ
+                  • <Text style={{ color: '#B45309', fontWeight: '800' }}>1. การคิดค่า GP & การรีเซ็ตรอบเดือน:</Text> คิดเฉพาะจากยอดค่าอาหารรวม (Subtotal) ไม่หักจากค่าจัดส่งของไรเดอร์ เริ่มต้นเดือนใหม่ทุกวันที่ 1 เวลา 00:00 น. จะรีเซ็ตเริ่มนับที่ Tier 1 (5%) เสมอ (อัตราค่าบริการระบบและ GP อาจปรับเปลี่ยนได้ตามประกาศของแพลตฟอร์ม)
                 </Text>
                 <Text style={styles.ruleItem}>
-                  • <Text style={{ color: '#FFFFFF', fontWeight: '700' }}>ฐานคิดค่า GP:</Text> คิดเฉพาะจากยอดค่าอาหารรวม (Subtotal) ไม่มีการหักค่าจัดส่งของไรเดอร์ (ไรเดอร์ได้รับค่าจัดส่งเต็ม 100%)
+                  • <Text style={{ color: '#B45309', fontWeight: '800' }}>2. การรับเงิน & รอบการถอนเงิน:</Text> ยอดชำระผ่านพร้อมเพย์ QR จะเข้าสู่ระบบแพลตฟอร์มก่อนและสะสมในกระเป๋าเงินร้านค้า โดยร้านค้าสามารถแจ้งถอนเงินได้ตลอดเวลาใน <Text style={{ color: '#0F172A', fontWeight: '800' }}>ยอดก่อนสรุปรายวัน (ยอดขายของวันนี้จะสามารถถอนได้ในวันพรุ่งนี้)</Text> ส่วนออเดอร์เงินสด (เปิดเฉพาะลูกค้าที่มีประวัติรับของดีและยอดรวมไม่เกิน 500 บาท) ไรเดอร์จะสำรองจ่ายเงินสดให้ร้านค้า ณ ตอนรับอาหาร
                 </Text>
                 <Text style={styles.ruleItem}>
-                  • <Text style={{ color: '#FFFFFF', fontWeight: '700' }}>การโอนเงิน (Payout):</Text> รายได้สุทธิสะสมในกระเป๋าเงินร้านค้าทันที และสามารถแจ้งถอนเงินได้ตามยอดจริง แอดมินดำเนินการโอนเข้าบัญชีธนาคารตามยอดถอนจริง
+                  • <Text style={{ color: '#B45309', fontWeight: '800' }}>3. กฎการยกเลิกออเดอร์ & การสลับไรเดอร์:</Text> ลูกค้ากดยกเลิกได้เฉพาะ <Text style={{ color: '#0F172A', fontWeight: '800' }}>ก่อนร้านค้ากดรับออเดอร์</Text> เท่านั้น หากร้านค้าเป็นฝ่ายกดยกเลิกเองจะไม่มีการชดเชยใดๆ และหากร้านค้าทำอาหารแล้วแต่ไรเดอร์ยกเลิก ระบบจะจัดหาไรเดอร์คนใหม่มารับอาหารแทนทันที
+                </Text>
+                <Text style={styles.ruleItem}>
+                  • <Text style={{ color: '#B45309', fontWeight: '800' }}>4. กรณีติดต่อลูกค้าปลายทางไม่ได้ & การนำอาหารคืนร้าน:</Text> หากไรเดอร์ไปถึงจุดส่ง (ตรวจพิกัด GPS จริง) โทรหาลูกค้าครบ 3 สาย และรอครบ 10 นาทีแล้วยังติดต่อไม่ได้และไม่มีข้อความในแชท ไรเดอร์จะต้อง <Text style={{ color: '#0F172A', fontWeight: '800' }}>นำอาหารกลับมาส่งคืนที่ร้านค้า พร้อมตรวจพิกัด GPS กลับถึงร้านและถ่ายรูปยืนยันการคืนอาหารให้ร้านค้า</Text> โดยระบบจะแบนเบอร์ลูกค้าและแพลตฟอร์มเป็นผู้รับผิดชอบคืนเงินต้นทุนค่าอาหารที่ไรเดอร์สำรองจ่าย
+                </Text>
+                <Text style={styles.ruleItem}>
+                  • <Text style={{ color: '#B45309', fontWeight: '800' }}>5. มาตรฐานร้านค้า & การตรวจสอบอนุมัติ:</Text> ร้านค้าต้องมีหน้าร้านจริง ปักหมุด GPS ตรงจุดจริง และรอแอดมินตรวจสอบอนุมัติก่อนเปิดขาย ยึดหลัก <Text style={{ color: '#0F172A', fontWeight: '800' }}>"ห้ามเอาเปรียบผู้บริโภคและไรเดอร์"</Text> ห้ามสร้างออเดอร์เท็จหรือฮั้วกับไรเดอร์เพื่อเบิกเงินชดเชย หากตรวจพบจะถูกระงับบัญชีถาวรและดำเนินคดีตามกฎหมาย
                 </Text>
               </View>
 
@@ -841,7 +1533,7 @@ export default function MerchantRegisterScreen() {
                   {agreedGpTier && <TabIcon name="check" color="#000000" size={14} />}
                 </View>
                 <Text style={styles.checkboxLabel}>
-                  ข้าพเจ้าได้อ่าน เข้าใจ และ<Text style={{ color: '#FFFFFF', fontWeight: '800' }}>ยินยอมยอมรับสัญญาข้อตกลงค่าบริการ GP แบบขั้นบันได (5% / 7% / 10%)</Text> และเงื่อนไขการเป็นร้านค้าพาร์ทเนอร์ของ <Text style={{ color: '#FACC15', fontWeight: '800' }}>Dumri Delivery</Text> ทุกประการ
+                  ข้าพเจ้าได้อ่าน เข้าใจ และ<Text style={{ color: '#0F172A', fontWeight: '800' }}>ยินยอมปฏิบัติตามกฎระเบียบการเงิน การยกเลิกออเดอร์ การรับคืนอาหาร และสัญญาค่าบริการ GP แบบขั้นบันได (5% / 7% / 10%)</Text> ของ <Text style={{ color: '#B45309', fontWeight: '800' }}>Dumri Delivery</Text> ทุกประการ
                 </Text>
               </TouchableOpacity>
             </View>
@@ -879,13 +1571,13 @@ export default function MerchantRegisterScreen() {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: '#050505',
+    backgroundColor: '#FFFFFF',
   },
   navbar: {
     height: 60,
-    backgroundColor: '#0A0A0A',
+    backgroundColor: '#FFFFFF',
     borderBottomWidth: 1,
-    borderBottomColor: '#18181B',
+    borderBottomColor: '#E2E8F0',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -895,10 +1587,10 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     paddingHorizontal: 10,
     borderRadius: 8,
-    backgroundColor: '#1E1E22',
+    backgroundColor: '#F8FAFC',
   },
   backBtnText: {
-    color: '#D4D4D8',
+    color: '#334155',
     fontSize: 12,
     fontWeight: '700',
   },
@@ -921,13 +1613,13 @@ const styles = StyleSheet.create({
     fontSize: 16,
   },
   brandTitle: {
-    color: '#FACC15',
+    color: '#B45309',
     fontWeight: '900',
     fontSize: 14,
     letterSpacing: 0.5,
   },
   loginLinkText: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 13,
     fontWeight: '700',
   },
@@ -936,43 +1628,43 @@ const styles = StyleSheet.create({
     paddingBottom: 50,
   },
   heroBanner: {
-    backgroundColor: '#121214',
+    backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     borderRadius: 18,
     padding: 20,
     marginBottom: 16,
   },
   heroTag: {
     alignSelf: 'flex-start',
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
     borderWidth: 1,
-    borderColor: '#3F3F46',
+    borderColor: '#CBD5E1',
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 8,
     marginBottom: 10,
   },
   heroTagText: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 12,
     fontWeight: '800',
   },
   heroTitle: {
     fontSize: 22,
     fontWeight: '900',
-    color: '#FFFFFF',
+    color: '#0F172A',
     marginBottom: 6,
   },
   heroSub: {
     fontSize: 13,
-    color: '#A1A1AA',
+    color: '#475569',
     lineHeight: 20,
   },
   formCard: {
-    backgroundColor: '#121214',
+    backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#222225',
+    borderColor: '#E2E8F0',
     borderRadius: 18,
     padding: 18,
   },
@@ -986,25 +1678,25 @@ const styles = StyleSheet.create({
     width: 30,
     height: 30,
     borderRadius: 15,
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
     borderWidth: 1,
-    borderColor: '#3F3F46',
+    borderColor: '#CBD5E1',
     alignItems: 'center',
     justifyContent: 'center',
   },
   sectionBadgeText: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 14,
     fontWeight: '900',
   },
   sectionTitle: {
     fontSize: 16,
     fontWeight: '800',
-    color: '#FFFFFF',
+    color: '#0F172A',
   },
   sectionSub: {
     fontSize: 13,
-    color: '#E4E4E7',
+    color: '#64748B',
     marginTop: 2,
   },
   inputGroup: {
@@ -1013,11 +1705,11 @@ const styles = StyleSheet.create({
   label: {
     fontSize: 13,
     fontWeight: '700',
-    color: '#FFFFFF',
+    color: '#0F172A',
     marginBottom: 6,
   },
   hintText: {
-    color: '#D4D4D8',
+    color: '#334155',
     fontSize: 11,
     fontWeight: '500',
   },
@@ -1025,11 +1717,11 @@ const styles = StyleSheet.create({
     color: '#EF4444',
   },
   input: {
-    backgroundColor: '#18181B',
+    backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#2E2E33',
+    borderColor: '#E2E8F0',
     borderRadius: 10,
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 14,
     paddingHorizontal: 14,
     paddingVertical: 10,
@@ -1040,7 +1732,7 @@ const styles = StyleSheet.create({
   },
   divider: {
     height: 1,
-    backgroundColor: '#222225',
+    backgroundColor: '#F1F5F9',
     marginVertical: 18,
   },
   chipRow: {
@@ -1049,24 +1741,24 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   chip: {
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#2E2E33',
+    borderColor: '#E2E8F0',
     borderRadius: 8,
     paddingHorizontal: 10,
     paddingVertical: 7,
   },
   chipActive: {
-    backgroundColor: '#27272A',
-    borderColor: '#FFFFFF',
+    backgroundColor: '#F1F5F9',
+    borderColor: '#E2E8F0',
   },
   chipText: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 12,
     fontWeight: '600',
   },
   chipTextActive: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontWeight: '800',
   },
   prepRow: {
@@ -1075,19 +1767,19 @@ const styles = StyleSheet.create({
   },
   prepBtn: {
     flex: 1,
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#2E2E33',
+    borderColor: '#E2E8F0',
     borderRadius: 8,
     paddingVertical: 8,
     alignItems: 'center',
   },
   prepBtnActive: {
-    backgroundColor: '#FFFFFF',
-    borderColor: '#FFFFFF',
+    backgroundColor: '#FACC15',
+    borderColor: '#FACC15',
   },
   prepBtnText: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 12,
     fontWeight: '700',
   },
@@ -1096,9 +1788,9 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
   gpsCard: {
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#2E2E33',
+    borderColor: '#E2E8F0',
     borderRadius: 12,
     padding: 12,
     marginBottom: 6,
@@ -1112,52 +1804,175 @@ const styles = StyleSheet.create({
   gpsTitle: {
     fontSize: 13,
     fontWeight: '800',
-    color: '#FFFFFF',
+    color: '#0F172A',
   },
   gpsSub: {
     fontSize: 11,
-    color: '#E4E4E7',
+    color: '#0F172A',
     marginTop: 2,
   },
   gpsFetchBtn: {
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
     borderWidth: 1,
-    borderColor: '#3F3F46',
+    borderColor: '#CBD5E1',
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 8,
   },
   gpsFetchBtnText: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 11,
     fontWeight: '800',
   },
   gpsInputLabel: {
     fontSize: 11,
     fontWeight: '700',
-    color: '#FFFFFF',
+    color: '#0F172A',
     marginBottom: 4,
   },
   gpsInput: {
-    backgroundColor: '#121214',
+    backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#3F3F46',
+    borderColor: '#CBD5E1',
     borderRadius: 8,
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 13,
     paddingHorizontal: 10,
     paddingVertical: 7,
   },
+  presetsBox: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 8,
+    padding: 10,
+    marginBottom: 10,
+  },
+  presetsTitle: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#0F172A',
+    marginBottom: 6,
+  },
+  presetChipsWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  mapPresetChip: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+  },
+  mapPresetChipText: {
+    fontSize: 11,
+    color: '#0F172A',
+    fontWeight: '600',
+  },
+  liveMapPreviewWrapper: {
+    marginTop: 10,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 8,
+    padding: 10,
+  },
+  liveMapHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  liveMapTitle: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#0F172A',
+  },
+  liveMapCoords: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#B45309',
+  },
+  mobileMapBox: {
+    backgroundColor: '#F8FAFC',
+    borderRadius: 8,
+    padding: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  pinConfirmedInAppCard: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#22C55E',
+    borderRadius: 8,
+    padding: 10,
+    marginTop: 10,
+  },
+  checkIconWrap: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: '#22C55E',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pinConfirmedTitle: {
+    color: '#0F172A',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  pinConfirmedSub: {
+    color: '#475569',
+    fontSize: 11,
+    marginTop: 2,
+  },
+  reAdjustPinBtn: {
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  reAdjustPinBtnText: {
+    color: '#0F172A',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  confirmPinActionBtn: {
+    backgroundColor: '#FACC15',
+    borderRadius: 8,
+    paddingVertical: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 10,
+  },
+  confirmPinActionBtnText: {
+    color: '#000000',
+    fontSize: 12,
+    fontWeight: '900',
+  },
+  mapPinGuideNote: {
+    color: '#475569',
+    fontSize: 11,
+    marginTop: 8,
+    lineHeight: 16,
+  },
   bankSelectedBadge: {
     fontSize: 11,
-    color: '#A1A1AA',
+    color: '#475569',
   },
   bankSearchContainer: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#18181B',
+    backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#2E2E33',
+    borderColor: '#E2E8F0',
     borderRadius: 8,
     paddingHorizontal: 10,
     marginBottom: 10,
@@ -1169,18 +1984,18 @@ const styles = StyleSheet.create({
   },
   bankSearchInput: {
     flex: 1,
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 13,
     paddingVertical: 4,
   },
   clearSearchBtn: {
     paddingHorizontal: 8,
     paddingVertical: 3,
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
     borderRadius: 6,
   },
   clearSearchBtnText: {
-    color: '#A1A1AA',
+    color: '#475569',
     fontSize: 11,
     fontWeight: '600',
   },
@@ -1188,24 +2003,24 @@ const styles = StyleSheet.create({
     width: '100%',
     padding: 14,
     alignItems: 'center',
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     gap: 8,
   },
   noBankFoundText: {
-    color: '#71717A',
+    color: '#64748B',
     fontSize: 12,
   },
   resetBankBtn: {
     paddingHorizontal: 12,
     paddingVertical: 6,
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
     borderRadius: 6,
   },
   resetBankBtnText: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 12,
     fontWeight: '700',
   },
@@ -1213,32 +2028,32 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 7,
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#2E2E33',
+    borderColor: '#E2E8F0',
     borderRadius: 8,
     paddingHorizontal: 10,
     paddingVertical: 7,
   },
   bankChipActive: {
-    backgroundColor: '#27272A',
-    borderColor: '#FFFFFF',
+    backgroundColor: '#F1F5F9',
+    borderColor: '#E2E8F0',
   },
   bankChipText: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 12,
     fontWeight: '600',
   },
   bankChipTextActive: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontWeight: '800',
   },
 
   // Contract Styles
   contractBox: {
-    backgroundColor: '#151518',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     borderRadius: 14,
     padding: 16,
     marginBottom: 16,
@@ -1252,24 +2067,24 @@ const styles = StyleSheet.create({
   contractTitle: {
     fontSize: 15.5,
     fontWeight: '900',
-    color: '#FFFFFF',
+    color: '#0F172A',
     flex: 1,
     marginRight: 8,
   },
   contractVersionTag: {
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 6,
   },
   contractVersionText: {
     fontSize: 11.5,
-    color: '#E4E4E7',
+    color: '#0F172A',
     fontWeight: '700',
   },
   contractIntro: {
     fontSize: 13.5,
-    color: '#FFFFFF',
+    color: '#0F172A',
     lineHeight: 21,
     marginBottom: 14,
   },
@@ -1280,23 +2095,23 @@ const styles = StyleSheet.create({
   tierRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderRadius: 10,
     paddingVertical: 12,
     paddingHorizontal: 12,
     borderWidth: 1,
   },
   tierRowGreen: {
-    borderColor: '#27272A',
-    backgroundColor: '#18181B',
+    borderColor: '#E2E8F0',
+    backgroundColor: '#F8FAFC',
   },
   tierRowYellow: {
-    borderColor: '#27272A',
-    backgroundColor: '#18181B',
+    borderColor: '#E2E8F0',
+    backgroundColor: '#F8FAFC',
   },
   tierRowOrange: {
-    borderColor: '#27272A',
-    backgroundColor: '#18181B',
+    borderColor: '#E2E8F0',
+    backgroundColor: '#F8FAFC',
   },
   tierColRank: {
     flex: 1.35,
@@ -1304,11 +2119,11 @@ const styles = StyleSheet.create({
   tierName: {
     fontSize: 14,
     fontWeight: '900',
-    color: '#FFFFFF',
+    color: '#0F172A',
   },
   tierSub: {
     fontSize: 11.5,
-    color: '#E4E4E7',
+    color: '#0F172A',
     marginTop: 2,
   },
   tierColOrders: {
@@ -1318,11 +2133,11 @@ const styles = StyleSheet.create({
   tierOrderCount: {
     fontSize: 14,
     fontWeight: '800',
-    color: '#FFFFFF',
+    color: '#0F172A',
   },
   tierOrderSub: {
     fontSize: 11.5,
-    color: '#E4E4E7',
+    color: '#0F172A',
     marginTop: 2,
   },
   tierColRate: {
@@ -1332,32 +2147,32 @@ const styles = StyleSheet.create({
   tierRateText: {
     fontSize: 14.5,
     fontWeight: '900',
-    color: '#FFFFFF',
+    color: '#0F172A',
   },
   tierPayoutText: {
     fontSize: 11.5,
-    color: '#E4E4E7',
+    color: '#0F172A',
     fontWeight: '600',
     marginTop: 2,
   },
   rulesList: {
     borderTopWidth: 1,
-    borderTopColor: '#27272A',
+    borderTopColor: '#E2E8F0',
     paddingTop: 12,
     gap: 8,
     marginBottom: 16,
   },
   ruleItem: {
     fontSize: 13,
-    color: '#FFFFFF',
+    color: '#0F172A',
     lineHeight: 20,
   },
   checkboxRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#3F3F46',
+    borderColor: '#CBD5E1',
     borderRadius: 10,
     padding: 12,
     gap: 12,
@@ -1371,7 +2186,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 2,
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
   },
   checkboxSquareChecked: {
     borderColor: '#FACC15',
@@ -1385,7 +2200,7 @@ const styles = StyleSheet.create({
   checkboxLabel: {
     flex: 1,
     fontSize: 13.5,
-    color: '#FFFFFF',
+    color: '#0F172A',
     lineHeight: 20,
   },
   submitBtn: {
@@ -1399,8 +2214,8 @@ const styles = StyleSheet.create({
     borderColor: '#FACC15',
   },
   submitBtnDisabled: {
-    backgroundColor: '#27272A',
-    borderColor: '#3F3F46',
+    backgroundColor: '#F1F5F9',
+    borderColor: '#CBD5E1',
   },
   submitBtnText: {
     color: '#000000',
@@ -1408,7 +2223,7 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
   submitBtnTextDisabled: {
-    color: '#71717A',
+    color: '#64748B',
   },
   bottomLinkRow: {
     flexDirection: 'row',
@@ -1417,31 +2232,31 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   bottomLinkSub: {
-    color: '#A1A1AA',
+    color: '#475569',
     fontSize: 13,
   },
   bottomLinkAction: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 13,
     fontWeight: '800',
   },
   storefrontNoteCard: {
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     borderRadius: 10,
     padding: 10,
     marginBottom: 10,
   },
   storefrontNoteText: {
     fontSize: 11,
-    color: '#D4D4D8',
+    color: '#334155',
     lineHeight: 17,
   },
   storefrontPreviewCard: {
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#2E2E33',
+    borderColor: '#E2E8F0',
     borderRadius: 12,
     padding: 10,
   },
@@ -1449,7 +2264,7 @@ const styles = StyleSheet.create({
     width: '100%',
     height: 180,
     borderRadius: 8,
-    backgroundColor: '#0A0A0A',
+    backgroundColor: '#FFFFFF',
     marginBottom: 10,
   },
   storefrontActionsRow: {
@@ -1458,66 +2273,66 @@ const styles = StyleSheet.create({
   },
   storefrontChangeBtn: {
     flex: 1,
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
     paddingVertical: 8,
     borderRadius: 8,
     alignItems: 'center',
   },
   storefrontChangeBtnText: {
-    color: '#FACC15',
+    color: '#B45309',
     fontSize: 12,
     fontWeight: '700',
   },
   storefrontClearBtn: {
     paddingHorizontal: 12,
     paddingVertical: 8,
-    backgroundColor: '#2A1416',
+    backgroundColor: '#FEE2E2',
     borderWidth: 1,
-    borderColor: '#7F1D1D',
+    borderColor: '#FCA5A5',
     borderRadius: 8,
     alignItems: 'center',
   },
   storefrontClearBtnText: {
-    color: '#F87171',
+    color: '#DC2626',
     fontSize: 12,
     fontWeight: '700',
   },
   storefrontEmptyCard: {
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#2E2E33',
+    borderColor: '#E2E8F0',
     borderRadius: 12,
     padding: 14,
   },
   storefrontUploadArea: {
     borderWidth: 1.5,
-    borderColor: '#3F3F46',
+    borderColor: '#CBD5E1',
     borderStyle: 'dashed',
     borderRadius: 10,
     padding: 20,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(255, 255, 255, 0.02)',
+    backgroundColor: '#F1F5F9',
     marginBottom: 12,
   },
   storefrontUploadTitle: {
     fontSize: 13,
     fontWeight: '800',
-    color: '#FFFFFF',
+    color: '#0F172A',
     marginBottom: 2,
   },
   storefrontUploadSub: {
     fontSize: 11,
-    color: '#A1A1AA',
+    color: '#475569',
   },
   storefrontPresetsBox: {
     borderTopWidth: 1,
-    borderTopColor: '#27272A',
+    borderTopColor: '#E2E8F0',
     paddingTop: 10,
   },
   storefrontPresetsLabel: {
     fontSize: 11,
-    color: '#A1A1AA',
+    color: '#475569',
     marginBottom: 6,
     fontWeight: '600',
   },
@@ -1527,16 +2342,81 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   presetChip: {
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
     paddingHorizontal: 8,
     paddingVertical: 5,
     borderRadius: 6,
     borderWidth: 1,
-    borderColor: '#3F3F46',
+    borderColor: '#CBD5E1',
   },
   presetChipText: {
     fontSize: 11,
-    color: '#E4E4E7',
+    color: '#0F172A',
     fontWeight: '600',
+  },
+  oauthLinkedCard: {
+    backgroundColor: '#ECFDF5',
+    borderWidth: 1,
+    borderColor: '#6EE7B7',
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 14,
+  },
+  oauthLinkedTitle: {
+    fontSize: 13.5,
+    fontWeight: '800',
+    color: '#065F46',
+    marginBottom: 4,
+  },
+  oauthLinkedSub: {
+    fontSize: 12,
+    color: '#047857',
+    lineHeight: 17,
+  },
+  oauthQuickBox: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 14,
+  },
+  oauthQuickTitle: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: '#334155',
+    marginBottom: 10,
+  },
+  oauthQuickRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  oauthQuickBtn: {
+    flex: 1,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 10,
+    paddingVertical: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  oauthQuickBtnText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#0F172A',
+  },
+  oauthQuickBtnFb: {
+    flex: 1,
+    backgroundColor: '#1877F2',
+    borderRadius: 10,
+    paddingVertical: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  oauthQuickBtnFbText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#FFFFFF',
   },
 });

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   View,
   Text,
@@ -10,43 +10,81 @@ import {
   RefreshControl,
   ActivityIndicator,
   TextInput,
-  Alert,
+  Modal,
 } from 'react-native';
-import { useAuth } from '../../src/context/AuthContext';
 import { useRouter } from 'expo-router';
+import { useAuth } from '../../src/context/AuthContext';
 import { DemoStore, type DemoReview } from '../../src/services/demoStore';
 import { supabase } from '../../src/lib/supabase';
-import { getSatisfactionTheme, getSatisfactionColor } from '../../src/utils/satisfaction';
-import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
-import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
+import { ReportIssueModal } from '../../src/components/ReportIssueModal';
+import { TabIcon } from '../../src/components/TabIcon';
+import { useMerchantStaffSession } from '../../src/hooks/useMerchantStaffSession';
+import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
+import { makeFontStyle } from '../../src/theme/typography';
+import { MERCHANT_COLORS, MERCHANT_RADIUS } from '../../src/constants/merchantTheme';
+import { showAlert } from '../../src/utils/alert';
 
-type FilterType = 'all' | '5' | '4' | 'pending';
+type ReviewTab = 'shop' | 'items';
+type DateRangeFilter = 'all' | '7d' | '30d';
+type RatingFilter = 'all' | '5' | '4' | 'low';
+type ReplyFilter = 'all' | 'pending' | 'replied';
+
+const QUICK_REPLY_TEMPLATES = [
+  'ขอบคุณมากครับ ไว้โอกาสหน้าอุดหนุนกันใหม่นะครับ 🙏',
+  'ขอบคุณสำหรับรีวิวและคำติชมครับ ทางร้านจะรักษามาตรฐานให้ดียิ่งขึ้นครับ',
+  'ขออภัยในความไม่สะดวกครับ ทางร้านรับทราบและจะปรับปรุงทันทีครับ',
+];
+
+function formatReviewDate(iso?: string): string {
+  if (!iso) return '-';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '-';
+  return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(
+    2,
+    '0'
+  )}/${d.getFullYear()} ${String(d.getHours()).padStart(2, '0')}:${String(
+    d.getMinutes()
+  ).padStart(2, '0')}`;
+}
 
 export default function MerchantReviewsScreen() {
   const router = useRouter();
-  const { profile, signOut } = useAuth();
+  const { profile } = useAuth();
+  const { can } = useMerchantStaffSession();
+  const sheetBottomPad = useSafeSheetPadding(18);
+  const merchantId = Number(profile?.id || 0);
+  const shopName = profile?.full_name || 'ร้านค้า DUMRI';
+
   const [reviews, setReviews] = useState<DemoReview[]>([]);
-  const [filter, setFilter] = useState<FilterType>('all');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [activeReplyId, setActiveReplyId] = useState<number | null>(null);
+
+  const [activeTab, setActiveTab] = useState<ReviewTab>('shop');
+  const [dateFilter, setDateFilter] = useState<DateRangeFilter>('30d');
+  const [ratingFilter, setRatingFilter] = useState<RatingFilter>('all');
+  const [replyFilter, setReplyFilter] = useState<ReplyFilter>('all');
+
+  // Filter Picker Sheet
+  const [pickerType, setPickerType] = useState<'date' | 'rating' | 'reply' | null>(null);
+
+  // Reply Modal
+  const [replyTarget, setReplyTarget] = useState<DemoReview | null>(null);
   const [replyText, setReplyText] = useState('');
   const [submittingReply, setSubmittingReply] = useState(false);
 
-  useEffect(() => {
-    loadReviewsData();
-  }, [profile]);
+  // Detail & Report Modals
+  const [detailReview, setDetailReview] = useState<DemoReview | null>(null);
+  const [reportModalVisible, setReportModalVisible] = useState(false);
+  const [reportReview, setReportReview] = useState<DemoReview | null>(null);
 
-  const loadReviewsData = async () => {
+  const loadReviewsData = useCallback(async () => {
+    if (!merchantId) {
+      setReviews([]);
+      setLoading(false);
+      setRefreshing(false);
+      return;
+    }
     try {
-      setLoading(true);
-      const merchantId = profile?.id;
-      if (!merchantId) {
-        setReviews([]);
-        return;
-      }
-
-      // Try fetching from Supabase first
       let supabaseReviews: DemoReview[] = [];
       try {
         const { data, error } = await supabase
@@ -61,55 +99,96 @@ export default function MerchantReviewsScreen() {
             id: r.id,
             order_id: r.order_id,
             customer_id: r.customer_id,
-            customer_name: r.customer_id === 7 ? 'สมชาย ทดสอบ' : r.customer_id === 8 ? 'มาลี ชอบสั่ง' : 'ลูกค้าประจำ',
+            customer_name: r.customer_id ? `ลูกค้า #${r.customer_id}` : 'ไม่เปิดเผยชื่อ',
             merchant_id: merchantId,
-            rating: r.rating,
+            rating: Number(r.rating || 5),
             comment: r.comment || '',
-            tags: r.tags || [],
+            tags: Array.isArray(r.tags) ? r.tags : [],
             created_at: r.created_at,
           }));
         }
-      } catch (err) {
-        console.warn('Supabase reviews query fallback:', err);
-      }
+      } catch {}
 
-      // Load from DemoStore
       const demoReviews = await DemoStore.getReviews(merchantId);
-
-      // Merge reviews (prefer demo reviews if they have replies)
-      if (supabaseReviews.length > 0) {
-        // combine with demoStore
-        const merged = [...demoReviews];
-        supabaseReviews.forEach((sr) => {
-          if (!merged.some((m) => m.id === sr.id || m.order_id === sr.order_id)) {
-            merged.push(sr);
-          }
-        });
-        setReviews(merged);
-      } else {
-        setReviews(demoReviews);
-      }
-    } catch (err: any) {
-      console.warn('Error loading merchant reviews:', err.message);
+      const merged = [...demoReviews];
+      supabaseReviews.forEach((sr) => {
+        if (!merged.some((m) => m.id === sr.id || (m.order_id && m.order_id === sr.order_id))) {
+          merged.push(sr);
+        }
+      });
+      merged.sort(
+        (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+      );
+      setReviews(merged);
+    } catch (e) {
+      console.warn('Error loading reviews:', e);
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  };
+  }, [merchantId]);
 
-  const handleReplySubmit = async (reviewId: number) => {
+  useEffect(() => {
+    loadReviewsData();
+  }, [loadReviewsData]);
+
+  // Summary metrics: All-Time vs Last 7 Days (Screenshot 8)
+  const summary = useMemo(() => {
+    const now = Date.now();
+    const sevenDaysAgo = now - 7 * 24 * 3600 * 1000;
+    const allCount = reviews.length;
+    const allAvg =
+      allCount > 0
+        ? reviews.reduce((s, r) => s + Number(r.rating || 0), 0) / allCount
+        : 0;
+
+    const last7 = reviews.filter((r) => new Date(r.created_at).getTime() >= sevenDaysAgo);
+    const last7Count = last7.length;
+    const last7Avg =
+      last7Count > 0
+        ? last7.reduce((s, r) => s + Number(r.rating || 0), 0) / last7Count
+        : 0;
+
+    const delta = last7Count > 0 && allCount > 0 ? Number((last7Avg - allAvg).toFixed(1)) : 0;
+    return {
+      allCount,
+      allAvg: Number(allAvg.toFixed(1)),
+      last7Count,
+      last7Avg: Number(last7Avg.toFixed(1)),
+      delta,
+    };
+  }, [reviews]);
+
+  const filteredReviews = useMemo(() => {
+    const now = Date.now();
+    return reviews.filter((r) => {
+      if (dateFilter === '7d' && new Date(r.created_at).getTime() < now - 7 * 24 * 3600 * 1000) {
+        return false;
+      }
+      if (dateFilter === '30d' && new Date(r.created_at).getTime() < now - 30 * 24 * 3600 * 1000) {
+        return false;
+      }
+      if (ratingFilter === '5' && Math.round(r.rating) !== 5) return false;
+      if (ratingFilter === '4' && Math.round(r.rating) !== 4) return false;
+      if (ratingFilter === 'low' && Math.round(r.rating) > 3) return false;
+      if (replyFilter === 'pending' && r.reply) return false;
+      if (replyFilter === 'replied' && !r.reply) return false;
+      return true;
+    });
+  }, [reviews, dateFilter, ratingFilter, replyFilter]);
+
+  const handleSubmitReply = async () => {
+    if (!replyTarget) return;
     if (!replyText.trim()) {
-      Alert.alert('กรุณากรอกข้อความ', 'กรุณาระบุข้อความตอบกลับลูกค้า');
+      showAlert('กรุณากรอกข้อความ', 'โปรดพิมพ์ข้อความตอบกลับลูกค้า');
       return;
     }
-
+    setSubmittingReply(true);
     try {
-      setSubmittingReply(true);
-      await DemoStore.addReviewReply(reviewId, replyText.trim());
-
+      await DemoStore.addReviewReply(replyTarget.id, replyText.trim());
       setReviews((prev) =>
         prev.map((r) =>
-          r.id === reviewId
+          r.id === replyTarget.id
             ? {
                 ...r,
                 reply: {
@@ -120,115 +199,94 @@ export default function MerchantReviewsScreen() {
             : r
         )
       );
-
-      setActiveReplyId(null);
+      setReplyTarget(null);
       setReplyText('');
-      Alert.alert('สำเร็จ', 'ส่งข้อความตอบกลับลูกค้าเรียบร้อยแล้ว');
-    } catch (err: any) {
-      Alert.alert('ข้อผิดพลาด', err.message || 'ไม่สามารถส่งข้อความได้');
+      showAlert('ส่งคำตอบสำเร็จ', 'ส่งข้อความตอบกลับรีวิวลูกค้าเรียบร้อยแล้ว');
+    } catch (e: any) {
+      showAlert('ส่งไม่สำเร็จ', e?.message || 'กรุณาลองใหม่อีกครั้ง');
     } finally {
       setSubmittingReply(false);
     }
   };
 
-  const QUICK_TEMPLATES = [
-    'ขอบคุณมากครับคุณลูกค้า ยินดีให้บริการเสมอนะครับ 🙏✨',
-    'ขอบคุณสำหรับคำชมครับ ดึกแค่ไหนก็พร้อมส่งความอร่อยครับผม 🛵🍗',
-    'ขอบคุณสำหรับคำติชม ทางร้านจะนำไปพัฒนาปรับปรุงให้ดียิ่งขึ้นครับ 👍',
-  ];
+  const dateFilterLabel =
+    dateFilter === '7d' ? '7 วันล่าสุด' : dateFilter === '30d' ? '30 วันล่าสุด' : 'ทั้งหมด';
+  const ratingFilterLabel =
+    ratingFilter === 'all'
+      ? 'คะแนน'
+      : ratingFilter === '5'
+      ? '5 ดาว'
+      : ratingFilter === '4'
+      ? '4 ดาว'
+      : '1–3 ดาว';
+  const replyFilterLabel =
+    replyFilter === 'all'
+      ? 'รีวิว'
+      : replyFilter === 'pending'
+      ? 'รอตอบกลับ'
+      : 'ตอบกลับแล้ว';
 
-  // Filtering
-  const filteredReviews = reviews.filter((r) => {
-    if (filter === '5') return r.rating === 5;
-    if (filter === '4') return r.rating === 4;
-    if (filter === 'pending') return !r.reply;
-    return true;
-  });
-
-  // Dynamic metrics & star breakdown
-  // Baseline Khao Man Gai Midnight reviews (128 total)
-  const baseCounts = { 5: 112, 4: 12, 3: 3, 2: 1, 1: 0 };
-
-  // Real dynamic reviews submitted in app (id > 10)
-  const additionalReviews = reviews.filter((r) => r.id > 10);
-  const starCounts = { ...baseCounts };
-  additionalReviews.forEach((r) => {
-    const star = Math.min(5, Math.max(1, Math.round(r.rating || 5))) as 1 | 2 | 3 | 4 | 5;
-    starCounts[star] = (starCounts[star] || 0) + 1;
-  });
-
-  const totalReviewsCount =
-    starCounts[5] + starCounts[4] + starCounts[3] + starCounts[2] + starCounts[1];
-
-  const totalScore =
-    starCounts[5] * 5 +
-    starCounts[4] * 4 +
-    starCounts[3] * 3 +
-    starCounts[2] * 2 +
-    starCounts[1] * 1;
-
-  const avgRating =
-    totalReviewsCount > 0 ? Number((totalScore / totalReviewsCount).toFixed(1)) : 4.9;
-
-  // Positive reviews: 4 and 5 stars
-  const satisfiedCount = starCounts[5] + starCounts[4];
-  const calculatedPercent =
-    totalReviewsCount > 0 ? Math.round((satisfiedCount / totalReviewsCount) * 100) : 98;
-
-  // Interactive test preview for the user (cycles >70% -> 40-69% -> <40% -> live)
-  const [testOverridePercent, setTestOverridePercent] = useState<number | null>(null);
-  const activePercent = testOverridePercent !== null ? testOverridePercent : calculatedPercent;
-  const satTheme = getSatisfactionTheme(activePercent);
-
-  // Width percentages for star distribution bars
-  const width5 = `${Math.round((starCounts[5] / totalReviewsCount) * 100)}%`;
-  const width4 = `${Math.round((starCounts[4] / totalReviewsCount) * 100)}%`;
-  const width3 = `${Math.round((starCounts[3] / totalReviewsCount) * 100)}%`;
-  const width2 = `${Math.round((starCounts[2] / totalReviewsCount) * 100)}%`;
-  const width1 = `${Math.round((starCounts[1] / totalReviewsCount) * 100)}%`;
+  if (!can('can_view_reply_reviews')) {
+    return (
+      <SafeAreaView style={styles.safeContainer}>
+        <View style={styles.topHeader}>
+          <TouchableOpacity
+            style={styles.backBtn}
+            onPress={() => router.push('/(merchant)' as any)}
+          >
+            <Text style={styles.backArrow}>←</Text>
+          </TouchableOpacity>
+          <Text style={styles.headerTitle}>คะแนนร้านค้าและรีวิว</Text>
+          <View style={{ width: 34 }} />
+        </View>
+        <View style={styles.emptyBox}>
+          <Text style={styles.emptyTitle}>🔒 ไม่มีสิทธิ์ดูและตอบกลับรีวิว</Text>
+          <Text style={styles.emptySub}>
+            บัญชีพนักงานของคุณไม่ได้รับอนุญาตให้เข้าถึงหน้าคะแนนรีวิวร้านค้า
+          </Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView style={styles.safeContainer}>
-      {/* Header */}
-      <View style={styles.header}>
-        <View style={styles.brandRow}>
-          <View style={styles.logoBadge}>
-            <Text style={styles.logoText}>D</Text>
-          </View>
-          <View>
-            <Text style={styles.brandTitle}>รีวิว & คะแนนร้านค้า</Text>
-            <Text style={styles.shopSubTitle}>
-              {profile?.full_name || 'Khao Man Gai Midnight'} · <Text style={{ color: '#FACC15' }}>★</Text> {avgRating}
-            </Text>
-          </View>
-        </View>
+      {/* Clean Header (Screenshot 8) */}
+      <View style={styles.topHeader}>
+        <TouchableOpacity
+          style={styles.backBtn}
+          onPress={() => router.push('/(merchant)' as any)}
+        >
+          <Text style={styles.backArrow}>←</Text>
+        </TouchableOpacity>
+        <Text style={styles.headerTitle}>คะแนนร้านค้าและรีวิว</Text>
+        <View style={{ width: 34 }} />
+      </View>
 
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <TouchableOpacity
-            style={styles.headerBtn}
-            onPress={() => router.push('/(merchant)')}
-            activeOpacity={0.8}
-            accessibilityLabel="กลับหน้าหลักร้านค้า"
-          >
-            <WhiteHomeIcon size={18} color="#FFFFFF" />
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={styles.headerBtn}
-            onPress={() => {
-              setRefreshing(true);
-              loadReviewsData();
-            }}
-            activeOpacity={0.8}
-            accessibilityLabel="รีเฟรชข้อมูล"
-          >
-            <WhiteRefreshIcon size={18} color="#FFFFFF" />
-          </TouchableOpacity>
-        </View>
+      {/* 2 Sub-Tabs: ร้านค้า | รายการ */}
+      <View style={styles.tabsBar}>
+        {[
+          { key: 'shop' as ReviewTab, label: 'ร้านค้า' },
+          { key: 'items' as ReviewTab, label: 'รายการ' },
+        ].map((t) => {
+          const active = activeTab === t.key;
+          return (
+            <TouchableOpacity
+              key={t.key}
+              style={styles.tabBtn}
+              onPress={() => setActiveTab(t.key)}
+            >
+              <Text style={[styles.tabLabel, active && styles.tabLabelActive]}>{t.label}</Text>
+              {active && <View style={styles.tabUnderline} />}
+            </TouchableOpacity>
+          );
+        })}
       </View>
 
       <ScrollView
-        style={styles.container}
-        contentContainerStyle={styles.content}
+        style={styles.scrollView}
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -236,353 +294,395 @@ export default function MerchantReviewsScreen() {
               setRefreshing(true);
               loadReviewsData();
             }}
-            tintColor="#FACC15"
+            tintColor={MERCHANT_COLORS.goldDark}
           />
         }
       >
-        {/* Rating Hero Card */}
-        <View style={styles.heroCard}>
-          <View style={styles.heroLeft}>
-            <Text style={styles.heroRatingScore}>{avgRating}</Text>
-            <Text style={styles.heroRatingStars}>★★★★★</Text>
-            <Text style={styles.heroTotalCount}>{totalReviewsCount} รีวิวทั้งหมด</Text>
-            <TouchableOpacity
-              activeOpacity={0.7}
-              onPress={() => {
-                // Cycle through test values to easily preview all 3 color states
-                if (activePercent >= 70) {
-                  setTestOverridePercent(55); // Orange (40-69%)
-                } else if (activePercent >= 40) {
-                  setTestOverridePercent(30); // Red (<40%)
-                } else {
-                  setTestOverridePercent(null); // Back to live (Green >70%)
-                }
-              }}
-              style={[
-                styles.satisfactionBadge,
-                {
-                  backgroundColor: satTheme.bgColor,
-                  borderColor: satTheme.borderColor,
-                  borderWidth: 1,
-                },
-              ]}
-            >
-              <Text style={[styles.satisfactionText, { color: satTheme.color }]}>
-                {satTheme.icon} {satTheme.percent}% {satTheme.label}
-              </Text>
-            </TouchableOpacity>
+        {/* 2-Column Rating Summary Card (Screenshot 8) */}
+        <View style={styles.summaryCard}>
+          <View style={styles.summaryCol}>
+            <Text style={styles.summaryScore}>
+              {summary.allCount > 0 ? summary.allAvg.toFixed(1) : '—'}
+            </Text>
+            <Text style={styles.starsRow}>★★★★★</Text>
+            <Text style={styles.summaryCount}>{summary.allCount} รีวิว</Text>
+            <Text style={styles.summarySub}>ทั้งหมด</Text>
           </View>
 
-          {/* Star Distribution Breakdown */}
-          <View style={styles.heroRight}>
-            <View style={styles.barRow}>
-              <Text style={styles.barStarLabel}>5 ดาว</Text>
-              <View style={styles.barTrack}>
-                <View style={[styles.barFill, { width: width5 as any }]} />
-              </View>
-              <Text style={styles.barCountLabel}>{starCounts[5]}</Text>
-            </View>
+          <View style={styles.summaryDivider} />
 
-            <View style={styles.barRow}>
-              <Text style={styles.barStarLabel}>4 ดาว</Text>
-              <View style={styles.barTrack}>
-                <View style={[styles.barFill, { width: width4 as any }]} />
+          <View style={styles.summaryCol}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <Text style={styles.summaryScore}>
+                {summary.last7Count > 0 ? summary.last7Avg.toFixed(1) : '—'}
+              </Text>
+              <View style={styles.deltaPill}>
+                <Text style={styles.deltaPillText}>
+                  {summary.delta >= 0 ? `+${summary.delta.toFixed(1)}` : summary.delta.toFixed(1)}
+                </Text>
               </View>
-              <Text style={styles.barCountLabel}>{starCounts[4]}</Text>
             </View>
-
-            <View style={styles.barRow}>
-              <Text style={styles.barStarLabel}>3 ดาว</Text>
-              <View style={styles.barTrack}>
-                <View style={[styles.barFill, { width: width3 as any }]} />
-              </View>
-              <Text style={styles.barCountLabel}>{starCounts[3]}</Text>
-            </View>
-
-            <View style={styles.barRow}>
-              <Text style={styles.barStarLabel}>2 ดาว</Text>
-              <View style={styles.barTrack}>
-                <View style={[styles.barFill, { width: width2 as any }]} />
-              </View>
-              <Text style={styles.barCountLabel}>{starCounts[2]}</Text>
-            </View>
-
-            <View style={styles.barRow}>
-              <Text style={styles.barStarLabel}>1 ดาว</Text>
-              <View style={styles.barTrack}>
-                <View style={[styles.barFill, { width: width1 as any }]} />
-              </View>
-              <Text style={styles.barCountLabel}>{starCounts[1]}</Text>
-            </View>
+            <Text style={styles.starsRow}>★★★★★</Text>
+            <Text style={styles.summaryCount}>{summary.last7Count} รีวิว</Text>
+            <Text style={styles.summarySub}>7 วันล่าสุด</Text>
           </View>
         </View>
 
-        {/* Color Threshold Rule Legend & Live Simulator */}
-        <View style={styles.thresholdLegendCard}>
-          <Text style={styles.legendHeaderTitle}>เกณฑ์คะแนนความพึงพอใจ:</Text>
-          <View style={styles.legendChipsRow}>
+        {/* Reviews Header + 3 Clean Dropdown Filters (Screenshot 8) */}
+        <View style={styles.filterSection}>
+          <Text style={styles.sectionTitle}>รีวิวของผู้ซื้อ</Text>
+          <View style={styles.dropdownRow}>
             <TouchableOpacity
-              activeOpacity={0.8}
-              onPress={() => setTestOverridePercent(98)}
               style={[
-                styles.legendChip,
-                activePercent >= 70 && styles.legendChipSelectedGreen,
+                styles.dropdownBtn,
+                dateFilter !== 'all' && styles.dropdownBtnActive,
               ]}
+              onPress={() => setPickerType('date')}
             >
-              <View style={[styles.legendDot, { backgroundColor: '#22C55E' }]} />
-              <Text style={[styles.legendChipText, activePercent >= 70 && { color: '#22C55E', fontWeight: '800' }]}>
-                &gt;70% สีเขียว (98%)
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              activeOpacity={0.8}
-              onPress={() => setTestOverridePercent(55)}
-              style={[
-                styles.legendChip,
-                activePercent >= 40 && activePercent < 70 && styles.legendChipSelectedOrange,
-              ]}
-            >
-              <View style={[styles.legendDot, { backgroundColor: '#F97316' }]} />
-              <Text style={[styles.legendChipText, activePercent >= 40 && activePercent < 70 && { color: '#F97316', fontWeight: '800' }]}>
-                40-69% สีส้ม (55%)
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              activeOpacity={0.8}
-              onPress={() => setTestOverridePercent(30)}
-              style={[
-                styles.legendChip,
-                activePercent < 40 && styles.legendChipSelectedRed,
-              ]}
-            >
-              <View style={[styles.legendDot, { backgroundColor: '#EF4444' }]} />
-              <Text style={[styles.legendChipText, activePercent < 40 && { color: '#EF4444', fontWeight: '800' }]}>
-                &lt;40% สีแดง (30%)
-              </Text>
-            </TouchableOpacity>
-
-            {testOverridePercent !== null && (
-              <TouchableOpacity
-                activeOpacity={0.8}
-                onPress={() => setTestOverridePercent(null)}
-                style={styles.legendResetBtn}
+              <Text
+                style={[
+                  styles.dropdownText,
+                  dateFilter !== 'all' && styles.dropdownTextActive,
+                ]}
+                numberOfLines={1}
               >
-                <WhiteRefreshIcon size={11} color="#FACC15" style={{ marginRight: 4 }} />
-                <Text style={styles.legendResetText}>คำนวณจริง</Text>
-              </TouchableOpacity>
-            )}
+                {dateFilterLabel}
+              </Text>
+              <Text style={styles.dropdownChevron}>⌄</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[
+                styles.dropdownBtn,
+                ratingFilter !== 'all' && styles.dropdownBtnActive,
+              ]}
+              onPress={() => setPickerType('rating')}
+            >
+              <Text
+                style={[
+                  styles.dropdownText,
+                  ratingFilter !== 'all' && styles.dropdownTextActive,
+                ]}
+                numberOfLines={1}
+              >
+                {ratingFilterLabel}
+              </Text>
+              <Text style={styles.dropdownChevron}>⌄</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[
+                styles.dropdownBtn,
+                replyFilter !== 'all' && styles.dropdownBtnActive,
+              ]}
+              onPress={() => setPickerType('reply')}
+            >
+              <Text
+                style={[
+                  styles.dropdownText,
+                  replyFilter !== 'all' && styles.dropdownTextActive,
+                ]}
+                numberOfLines={1}
+              >
+                {replyFilterLabel}
+              </Text>
+              <Text style={styles.dropdownChevron}>⌄</Text>
+            </TouchableOpacity>
           </View>
         </View>
 
-        {/* Popular Tags Highlights */}
-        <Text style={styles.sectionTitle}>จุดเด่นที่ลูกค้าประทับใจ</Text>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          style={styles.tagsScroll}
-          contentContainerStyle={styles.tagsScrollContent}
-        >
-          <View style={styles.tagHighlight}>
-            <Text style={styles.tagHighlightText}>🍗 อร่อยมาก (94)</Text>
-          </View>
-          <View style={styles.tagHighlight}>
-            <Text style={styles.tagHighlightText}>💰 คุ้มค่าคุ้มราคา (78)</Text>
-          </View>
-          <View style={styles.tagHighlight}>
-            <Text style={styles.tagHighlightText}>📦 แพ็กเกจดีไม่หก (62)</Text>
-          </View>
-          <View style={styles.tagHighlight}>
-            <Text style={styles.tagHighlightText}>⚡ ส่งไวอาหารร้อน (51)</Text>
-          </View>
-          <View style={styles.tagHighlight}>
-            <Text style={styles.tagHighlightText}>🍚 ไก่ชิ้นหนานุ่ม (43)</Text>
-          </View>
-        </ScrollView>
-
-        {/* Filter Tabs */}
-        <View style={styles.filterRow}>
-          <TouchableOpacity
-            style={[styles.filterTab, filter === 'all' && styles.filterTabActive]}
-            onPress={() => setFilter('all')}
-          >
-            <Text style={[styles.filterText, filter === 'all' && styles.filterTextActive]}>
-              ทั้งหมด ({reviews.length})
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.filterTab, filter === '5' && styles.filterTabActive]}
-            onPress={() => setFilter('5')}
-          >
-            <Text style={[styles.filterText, filter === '5' && styles.filterTextActive]}>
-              5 ดาว
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.filterTab, filter === '4' && styles.filterTabActive]}
-            onPress={() => setFilter('4')}
-          >
-            <Text style={[styles.filterText, filter === '4' && styles.filterTextActive]}>
-              4 ดาว
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.filterTab, filter === 'pending' && styles.filterTabActive]}
-            onPress={() => setFilter('pending')}
-          >
-            <Text style={[styles.filterText, filter === 'pending' && styles.filterTextActive]}>
-              รอตอบกลับ ({reviews.filter((r) => !r.reply).length})
-            </Text>
-          </TouchableOpacity>
-        </View>
-
-        {/* Reviews List */}
+        {/* Clean Review Rows */}
         {loading ? (
-          <ActivityIndicator color="#FACC15" size="large" style={{ marginVertical: 40 }} />
+          <ActivityIndicator size="large" color={MERCHANT_COLORS.goldDark} style={{ marginTop: 32 }} />
         ) : filteredReviews.length === 0 ? (
-          <View style={styles.emptyCard}>
-            <Text style={{ fontSize: 36, marginBottom: 8 }}>📝</Text>
-            <Text style={styles.emptyTitle}>ไม่มีรีวิวในหมวดหมู่นี้</Text>
-            <Text style={styles.emptySub}>คำติชมของลูกค้าจะแสดงขึ้นที่นี่</Text>
+          <View style={styles.emptyBox}>
+            <Text style={styles.emptyTitle}>ยังไม่มีรีวิวในเงื่อนไขที่เลือก</Text>
+            <Text style={styles.emptySub}>
+              เมื่อลูกค้าให้คะแนนหลังรับอาหาร รีวิวจริงจะแสดงที่นี่ทันที
+            </Text>
           </View>
         ) : (
-          filteredReviews.map((item) => (
-            <View key={item.id} style={styles.reviewCard}>
-              {/* Review Header */}
-              <View style={styles.reviewHeader}>
-                <View style={styles.customerAvatar}>
-                  <Text style={styles.avatarText}>
-                    {item.customer_name ? item.customer_name.slice(0, 1) : 'ค'}
-                  </Text>
-                </View>
-
-                <View style={{ flex: 1, marginLeft: 12 }}>
-                  <View style={styles.customerRow}>
-                    <Text style={styles.customerName}>{item.customer_name}</Text>
-                    <View style={styles.orderBadge}>
-                      <Text style={styles.orderBadgeText}>บิล #{item.order_id}</Text>
-                    </View>
+          filteredReviews.map((rev) => {
+            const starCount = Math.max(1, Math.min(5, Math.round(rev.rating || 5)));
+            const stars = '★'.repeat(starCount) + '☆'.repeat(5 - starCount);
+            return (
+              <View key={rev.id} style={styles.reviewCard}>
+                <View style={styles.reviewTopRow}>
+                  <View style={styles.reviewerAvatar}>
+                    <TabIcon name="user" size={16} color={MERCHANT_COLORS.textMuted} />
                   </View>
-
-                  <View style={styles.ratingStarsRow}>
-                    <Text style={styles.starsText}>{'★'.repeat(item.rating)}</Text>
-                    <Text style={styles.starsEmptyText}>{'★'.repeat(5 - item.rating)}</Text>
-                    <Text style={styles.reviewTime}>
-                      {new Date(item.created_at).toLocaleDateString('th-TH', {
-                        day: 'numeric',
-                        month: 'short',
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.reviewerName} numberOfLines={1}>
+                      {rev.customer_name || 'ไม่เปิดเผยชื่อ'}
+                    </Text>
+                    <Text style={styles.reviewOrderId}>
+                      #{rev.order_id || rev.id}
                     </Text>
                   </View>
+                  <View style={{ alignItems: 'flex-end' }}>
+                    <Text style={styles.reviewStarsLine}>
+                      {stars} {Number(rev.rating || 5).toFixed(1)}
+                    </Text>
+                    <Text style={styles.reviewDate}>{formatReviewDate(rev.created_at)}</Text>
+                  </View>
+                </View>
+
+                {rev.comment ? (
+                  <Text style={styles.reviewComment}>{rev.comment}</Text>
+                ) : null}
+
+                {Array.isArray(rev.tags) && rev.tags.length > 0 && (
+                  <View style={styles.tagsRow}>
+                    {rev.tags.map((tag, i) => (
+                      <View key={i} style={styles.tagPill}>
+                        <Text style={styles.tagText}>{tag}</Text>
+                      </View>
+                    ))}
+                  </View>
+                )}
+
+                {rev.reply ? (
+                  <View style={styles.replyDisplayBox}>
+                    <Text style={styles.replyDisplayLabel}>คำตอบจากร้านค้า</Text>
+                    <Text style={styles.replyDisplayText}>{rev.reply.text}</Text>
+                  </View>
+                ) : null}
+
+                {/* 3-Column Clean Action Row (Screenshot 8) */}
+                <View style={styles.reviewActionsBar}>
+                  <TouchableOpacity
+                    style={styles.reviewActionBtn}
+                    onPress={() => {
+                      setReportReview(rev);
+                      setReportModalVisible(true);
+                    }}
+                  >
+                    <TabIcon name="shield" size={14} color={MERCHANT_COLORS.textMuted} />
+                    <Text style={styles.reviewActionText}>รายงาน</Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={styles.reviewActionBtn}
+                    onPress={() => setDetailReview(rev)}
+                  >
+                    <TabIcon name="info" size={14} color={MERCHANT_COLORS.textMuted} />
+                    <Text style={styles.reviewActionText}>ดูรายละเอียด</Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={styles.reviewActionBtn}
+                    onPress={() => {
+                      setReplyTarget(rev);
+                      setReplyText(rev.reply?.text || '');
+                    }}
+                  >
+                    <TabIcon name="chat" size={14} color={MERCHANT_COLORS.navy} />
+                    <Text style={[styles.reviewActionText, { color: MERCHANT_COLORS.navy }]}>
+                      {rev.reply ? 'แก้ไขคำตอบ' : 'ตอบกลับ'}
+                    </Text>
+                  </TouchableOpacity>
                 </View>
               </View>
-
-              {/* Tags */}
-              {item.tags && item.tags.length > 0 && (
-                <View style={styles.reviewTagsRow}>
-                  {item.tags.map((tag, idx) => (
-                    <View key={idx} style={styles.reviewTagPill}>
-                      <Text style={styles.reviewTagPillText}>✓ {tag}</Text>
-                    </View>
-                  ))}
-                </View>
-              )}
-
-              {/* Customer Comment */}
-              <Text style={styles.commentText}>{item.comment}</Text>
-
-              {/* Merchant Reply Section */}
-              {item.reply ? (
-                <View style={styles.replyBox}>
-                  <View style={styles.replyHeader}>
-                    <Text style={styles.replyShopTitle}>🏪 คำตอบจากทางร้าน</Text>
-                    <Text style={styles.replyTime}>
-                      {new Date(item.reply.replied_at).toLocaleDateString('th-TH', {
-                        day: 'numeric',
-                        month: 'short',
-                      })}
-                    </Text>
-                  </View>
-                  <Text style={styles.replyContentText}>{item.reply.text}</Text>
-                </View>
-              ) : activeReplyId === item.id ? (
-                <View style={styles.replyComposer}>
-                  <Text style={styles.composerTitle}>พิมพ์ข้อความตอบกลับลูกค้า:</Text>
-
-                  {/* Quick Template Chips */}
-                  <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    style={{ marginBottom: 10 }}
-                  >
-                    {QUICK_TEMPLATES.map((tmpl, idx) => (
-                      <TouchableOpacity
-                        key={idx}
-                        style={styles.tmplChip}
-                        onPress={() => setReplyText(tmpl)}
-                      >
-                        <Text style={styles.tmplText}>{tmpl.slice(0, 28)}...</Text>
-                      </TouchableOpacity>
-                    ))}
-                  </ScrollView>
-
-                  <TextInput
-                    style={styles.replyInput}
-                    placeholder="พิมพ์ข้อความตอบกลับลูกค้าด้วยความสุภาพ..."
-                    placeholderTextColor="#71717A"
-                    value={replyText}
-                    onChangeText={setReplyText}
-                    multiline
-                    numberOfLines={3}
-                  />
-
-                  <View style={styles.composerActions}>
-                    <TouchableOpacity
-                      style={styles.cancelBtn}
-                      onPress={() => {
-                        setActiveReplyId(null);
-                        setReplyText('');
-                      }}
-                      disabled={submittingReply}
-                    >
-                      <Text style={styles.cancelBtnText}>ยกเลิก</Text>
-                    </TouchableOpacity>
-
-                    <TouchableOpacity
-                      style={[styles.submitReplyBtn, submittingReply && { opacity: 0.7 }]}
-                      onPress={() => handleReplySubmit(item.id)}
-                      disabled={submittingReply}
-                    >
-                      {submittingReply ? (
-                        <ActivityIndicator color="#000" size="small" />
-                      ) : (
-                        <Text style={styles.submitReplyBtnText}>ส่งคำตอบกลับ</Text>
-                      )}
-                    </TouchableOpacity>
-                  </View>
-                </View>
-              ) : (
-                <TouchableOpacity
-                  style={styles.openReplyBtn}
-                  onPress={() => {
-                    setActiveReplyId(item.id);
-                    setReplyText('');
-                  }}
-                  activeOpacity={0.8}
-                >
-                  <Text style={styles.openReplyBtnText}>💬 ตอบกลับรีวิวนี้</Text>
-                </TouchableOpacity>
-              )}
-            </View>
-          ))
+            );
+          })
         )}
       </ScrollView>
+
+      {/* Dropdown Picker Bottom Sheet */}
+      <Modal
+        visible={!!pickerType}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setPickerType(null)}
+      >
+        <TouchableOpacity
+          style={styles.sheetBackdrop}
+          activeOpacity={1}
+          onPress={() => setPickerType(null)}
+        >
+          <View style={[styles.sheetCard, { paddingBottom: sheetBottomPad }]}>
+            <Text style={styles.sheetTitle}>
+              {pickerType === 'date'
+                ? 'เลือกช่วงเวลา'
+                : pickerType === 'rating'
+                ? 'กรองตามคะแนนดาว'
+                : 'กรองตามสถานะการตอบกลับ'}
+            </Text>
+
+            {pickerType === 'date' &&
+              [
+                { k: '7d' as DateRangeFilter, l: '7 วันล่าสุด' },
+                { k: '30d' as DateRangeFilter, l: '30 วันล่าสุด' },
+                { k: 'all' as DateRangeFilter, l: 'ทั้งหมด' },
+              ].map((opt) => (
+                <TouchableOpacity
+                  key={opt.k}
+                  style={styles.sheetOptionRow}
+                  onPress={() => {
+                    setDateFilter(opt.k);
+                    setPickerType(null);
+                  }}
+                >
+                  <Text
+                    style={[
+                      styles.sheetOptionText,
+                      dateFilter === opt.k && styles.sheetOptionTextActive,
+                    ]}
+                  >
+                    {opt.l}
+                  </Text>
+                  {dateFilter === opt.k && <Text style={styles.sheetTick}>✓</Text>}
+                </TouchableOpacity>
+              ))}
+
+            {pickerType === 'rating' &&
+              [
+                { k: 'all' as RatingFilter, l: 'ทุกคะแนน' },
+                { k: '5' as RatingFilter, l: '5 ดาว' },
+                { k: '4' as RatingFilter, l: '4 ดาว' },
+                { k: 'low' as RatingFilter, l: '1 – 3 ดาว' },
+              ].map((opt) => (
+                <TouchableOpacity
+                  key={opt.k}
+                  style={styles.sheetOptionRow}
+                  onPress={() => {
+                    setRatingFilter(opt.k);
+                    setPickerType(null);
+                  }}
+                >
+                  <Text
+                    style={[
+                      styles.sheetOptionText,
+                      ratingFilter === opt.k && styles.sheetOptionTextActive,
+                    ]}
+                  >
+                    {opt.l}
+                  </Text>
+                  {ratingFilter === opt.k && <Text style={styles.sheetTick}>✓</Text>}
+                </TouchableOpacity>
+              ))}
+
+            {pickerType === 'reply' &&
+              [
+                { k: 'all' as ReplyFilter, l: 'รีวิวทั้งหมด' },
+                { k: 'pending' as ReplyFilter, l: 'รอตอบกลับ' },
+                { k: 'replied' as ReplyFilter, l: 'ตอบกลับแล้ว' },
+              ].map((opt) => (
+                <TouchableOpacity
+                  key={opt.k}
+                  style={styles.sheetOptionRow}
+                  onPress={() => {
+                    setReplyFilter(opt.k);
+                    setPickerType(null);
+                  }}
+                >
+                  <Text
+                    style={[
+                      styles.sheetOptionText,
+                      replyFilter === opt.k && styles.sheetOptionTextActive,
+                    ]}
+                  >
+                    {opt.l}
+                  </Text>
+                  {replyFilter === opt.k && <Text style={styles.sheetTick}>✓</Text>}
+                </TouchableOpacity>
+              ))}
+          </View>
+        </TouchableOpacity>
+      </Modal>
+
+      {/* Reply Composer Modal */}
+      <Modal
+        visible={!!replyTarget}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setReplyTarget(null)}
+      >
+        <View style={styles.sheetBackdrop}>
+          <View style={[styles.sheetCard, { paddingBottom: sheetBottomPad }]}>
+            <Text style={styles.sheetTitle}>
+              ตอบกลับคุณ {replyTarget?.customer_name || 'ลูกค้า'}
+            </Text>
+            <View style={{ gap: 6, marginVertical: 10 }}>
+              {QUICK_REPLY_TEMPLATES.map((tpl) => (
+                <TouchableOpacity
+                  key={tpl}
+                  style={styles.tplChip}
+                  onPress={() => setReplyText(tpl)}
+                >
+                  <Text style={styles.tplChipText}>{tpl}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+            <TextInput
+              style={styles.replyInput}
+              placeholder="พิมพ์ข้อความตอบกลับลูกค้า..."
+              placeholderTextColor={MERCHANT_COLORS.textSubtle}
+              multiline
+              value={replyText}
+              onChangeText={setReplyText}
+            />
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <TouchableOpacity
+                style={styles.modalCancelBtn}
+                onPress={() => setReplyTarget(null)}
+              >
+                <Text style={styles.modalCancelText}>ยกเลิก</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.modalPrimaryBtn}
+                onPress={handleSubmitReply}
+                disabled={submittingReply}
+              >
+                <Text style={styles.modalPrimaryText}>
+                  {submittingReply ? 'กำลังส่ง...' : 'ส่งคำตอบกลับ'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Review Detail Modal */}
+      <Modal
+        visible={!!detailReview}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setDetailReview(null)}
+      >
+        <View style={styles.sheetBackdrop}>
+          <View style={[styles.sheetCard, { paddingBottom: sheetBottomPad }]}>
+            <Text style={styles.sheetTitle}>รายละเอียดรีวิว #{detailReview?.order_id || detailReview?.id}</Text>
+            <Text style={styles.detailLine}>ผู้รีวิว: {detailReview?.customer_name || 'ไม่เปิดเผยชื่อ'}</Text>
+            <Text style={styles.detailLine}>คะแนน: {Number(detailReview?.rating || 5).toFixed(1)} ★</Text>
+            <Text style={styles.detailLine}>เวลา: {formatReviewDate(detailReview?.created_at)}</Text>
+            <Text style={styles.detailLine}>
+              ความคิดเห็น: {detailReview?.comment || 'ไม่มีข้อความเพิ่มเติม'}
+            </Text>
+            <TouchableOpacity
+              style={[styles.modalPrimaryBtn, { marginTop: 16 }]}
+              onPress={() => setDetailReview(null)}
+            >
+              <Text style={styles.modalPrimaryText}>ปิด</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      <ReportIssueModal
+        visible={reportModalVisible}
+        onClose={() => {
+          setReportModalVisible(false);
+          setReportReview(null);
+        }}
+        reporterRole="merchant"
+        reporterId={merchantId}
+        reporterName={shopName}
+        reporterPhone={profile?.phone || ''}
+        orderId={reportReview?.order_id ?? null}
+        merchantId={merchantId}
+        merchantName={shopName}
+      />
     </SafeAreaView>
   );
 }
@@ -590,476 +690,374 @@ export default function MerchantReviewsScreen() {
 const styles = StyleSheet.create({
   safeContainer: {
     flex: 1,
-    backgroundColor: '#050505',
+    backgroundColor: MERCHANT_COLORS.canvas,
   },
-  header: {
+  topHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingTop: Platform.OS === 'android' ? 36 : 10,
-    paddingBottom: 14,
+    backgroundColor: MERCHANT_COLORS.surface,
+    paddingHorizontal: 14,
+    paddingTop: Platform.OS === 'android' ? 38 : 10,
+    paddingBottom: 10,
     borderBottomWidth: 1,
-    borderBottomColor: '#18181B',
-    backgroundColor: '#0A0A0A',
+    borderBottomColor: MERCHANT_COLORS.divider,
   },
-  brandRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  logoBadge: {
-    width: 38,
-    height: 38,
-    borderRadius: 8,
-    backgroundColor: '#FACC15',
+  backBtn: {
+    width: 34,
+    height: 34,
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: 10,
   },
-  logoText: {
-    color: '#000000',
+  backArrow: {
     fontSize: 22,
-    fontWeight: '900',
+    color: MERCHANT_COLORS.navy,
+    ...makeFontStyle('700'),
   },
-  brandTitle: {
-    color: '#FFFFFF',
+  headerTitle: {
     fontSize: 18,
-    fontWeight: '900',
-    letterSpacing: 0.5,
+    color: MERCHANT_COLORS.textPrimary,
+    ...makeFontStyle('800'),
   },
-  shopSubTitle: {
-    color: '#A1A1AA',
-    fontSize: 12,
-    marginTop: 2,
+  tabsBar: {
+    flexDirection: 'row',
+    backgroundColor: MERCHANT_COLORS.surface,
+    borderBottomWidth: 1,
+    borderBottomColor: MERCHANT_COLORS.divider,
   },
-  headerBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 8,
-    backgroundColor: '#1E1E22',
+  tabBtn: {
+    flex: 1,
     alignItems: 'center',
-    justifyContent: 'center',
+    paddingVertical: 11,
+    position: 'relative',
   },
-  container: {
+  tabLabel: {
+    fontSize: 14,
+    color: MERCHANT_COLORS.textMuted,
+    ...makeFontStyle('700'),
+  },
+  tabLabelActive: {
+    color: MERCHANT_COLORS.navy,
+    ...makeFontStyle('800'),
+  },
+  tabUnderline: {
+    position: 'absolute',
+    bottom: 0,
+    left: '16%',
+    right: '16%',
+    height: 3,
+    backgroundColor: MERCHANT_COLORS.goldDeep,
+  },
+  scrollView: {
     flex: 1,
   },
-  content: {
-    padding: 16,
-    paddingBottom: 40,
+  scrollContent: {
+    paddingBottom: 32,
   },
-  heroCard: {
+  summaryCard: {
     flexDirection: 'row',
-    backgroundColor: '#121214',
-    borderWidth: 1,
-    borderColor: '#222225',
-    borderRadius: 16,
-    padding: 16,
-    marginBottom: 20,
+    backgroundColor: MERCHANT_COLORS.surface,
+    paddingVertical: 18,
+    marginBottom: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: MERCHANT_COLORS.divider,
+  },
+  summaryCol: {
+    flex: 1,
     alignItems: 'center',
+    gap: 3,
   },
-  heroLeft: {
-    alignItems: 'center',
-    paddingRight: 16,
-    borderRightWidth: 1,
-    borderRightColor: '#27272A',
-    width: 120,
+  summaryDivider: {
+    width: 1,
+    backgroundColor: MERCHANT_COLORS.divider,
+    marginVertical: 6,
   },
-  heroRatingScore: {
-    color: '#FACC15',
-    fontSize: 44,
-    fontWeight: '900',
-    lineHeight: 48,
+  summaryScore: {
+    fontSize: 26,
+    color: MERCHANT_COLORS.textPrimary,
+    ...makeFontStyle('900'),
   },
-  heroRatingStars: {
-    color: '#FACC15',
-    fontSize: 16,
-    marginTop: 2,
+  starsRow: {
+    fontSize: 14,
+    color: MERCHANT_COLORS.goldDeep,
+    letterSpacing: 1,
   },
-  heroTotalCount: {
-    color: '#A1A1AA',
+  summaryCount: {
     fontSize: 13,
-    marginTop: 4,
+    color: MERCHANT_COLORS.textPrimary,
+    ...makeFontStyle('700'),
   },
-  satisfactionBadge: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 8,
-    marginTop: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  satisfactionText: {
+  summarySub: {
     fontSize: 12,
-    fontWeight: '800',
+    color: MERCHANT_COLORS.textSubtle,
   },
-  thresholdLegendCard: {
-    backgroundColor: '#121214',
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#222225',
+  deltaPill: {
+    backgroundColor: MERCHANT_COLORS.emeraldBg,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  deltaPillText: {
+    fontSize: 11,
+    color: MERCHANT_COLORS.emerald,
+    ...makeFontStyle('800'),
+  },
+  filterSection: {
+    backgroundColor: MERCHANT_COLORS.surface,
     paddingHorizontal: 14,
     paddingVertical: 12,
-    marginBottom: 20,
-  },
-  legendHeaderTitle: {
-    color: '#D4D4D8',
-    fontSize: 13,
-    fontWeight: '700',
-    marginBottom: 8,
-  },
-  legendChipsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-    alignItems: 'center',
-  },
-  legendChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#1A1A1E',
-    borderWidth: 1,
-    borderColor: '#2B2B30',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 6,
-    gap: 6,
-  },
-  legendChipSelectedGreen: {
-    borderColor: '#22C55E',
-    backgroundColor: 'rgba(34, 197, 94, 0.15)',
-  },
-  legendChipSelectedOrange: {
-    borderColor: '#F97316',
-    backgroundColor: 'rgba(249, 115, 22, 0.15)',
-  },
-  legendChipSelectedRed: {
-    borderColor: '#EF4444',
-    backgroundColor: 'rgba(239, 68, 68, 0.15)',
-  },
-  legendDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 4,
-  },
-  legendChipText: {
-    color: '#D4D4D8',
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  legendResetBtn: {
-    backgroundColor: '#27272A',
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 6,
-  },
-  legendResetText: {
-    color: '#FACC15',
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  heroRight: {
-    flex: 1,
-    paddingLeft: 14,
-    gap: 6,
-  },
-  barRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  barStarLabel: {
-    color: '#A1A1AA',
-    fontSize: 13,
-    width: 36,
-  },
-  barTrack: {
-    flex: 1,
-    height: 8,
-    backgroundColor: '#27272A',
-    borderRadius: 4,
-    overflow: 'hidden',
-  },
-  barFill: {
-    height: '100%',
-    backgroundColor: '#FACC15',
-    borderRadius: 4,
-  },
-  barCountLabel: {
-    color: '#A1A1AA',
-    fontSize: 12,
-    width: 28,
-    textAlign: 'right',
+    borderBottomWidth: 1,
+    borderBottomColor: MERCHANT_COLORS.divider,
   },
   sectionTitle: {
-    color: '#FFFFFF',
-    fontSize: 16,
-    fontWeight: '800',
+    fontSize: 15,
+    color: MERCHANT_COLORS.textPrimary,
     marginBottom: 10,
+    ...makeFontStyle('800'),
   },
-  tagsScroll: {
-    marginBottom: 20,
-  },
-  tagsScrollContent: {
-    gap: 8,
-  },
-  tagHighlight: {
-    backgroundColor: '#1E1E22',
-    borderWidth: 1,
-    borderColor: '#2F2F35',
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 20,
-  },
-  tagHighlightText: {
-    color: '#E4E4E7',
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  filterRow: {
+  dropdownRow: {
     flexDirection: 'row',
     gap: 8,
-    marginBottom: 16,
   },
-  filterTab: {
+  dropdownBtn: {
     flex: 1,
-    backgroundColor: '#121214',
-    borderWidth: 1,
-    borderColor: '#27272A',
-    paddingVertical: 10,
-    alignItems: 'center',
-    borderRadius: 10,
-  },
-  filterTabActive: {
-    backgroundColor: '#FACC15',
-    borderColor: '#FACC15',
-  },
-  filterText: {
-    color: '#A1A1AA',
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  filterTextActive: {
-    color: '#000000',
-    fontWeight: '800',
-  },
-  emptyCard: {
-    backgroundColor: '#121214',
-    borderWidth: 1,
-    borderColor: '#27272A',
-    borderRadius: 16,
-    padding: 32,
-    alignItems: 'center',
-    marginTop: 10,
-  },
-  emptyTitle: {
-    color: '#FFFFFF',
-    fontSize: 17,
-    fontWeight: '800',
-    marginBottom: 4,
-  },
-  emptySub: {
-    color: '#71717A',
-    fontSize: 14,
-  },
-  reviewCard: {
-    backgroundColor: '#121214',
-    borderWidth: 1,
-    borderColor: '#222225',
-    borderRadius: 16,
-    padding: 16,
-    marginBottom: 14,
-  },
-  reviewHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 10,
-  },
-  customerAvatar: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: '#27272A',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: '#3F3F46',
-  },
-  avatarText: {
-    color: '#FACC15',
-    fontSize: 18,
-    fontWeight: '900',
-  },
-  customerRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: MERCHANT_RADIUS.sm,
+    backgroundColor: MERCHANT_COLORS.canvas,
+    borderWidth: 1,
+    borderColor: MERCHANT_COLORS.divider,
   },
-  customerName: {
-    color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: '800',
+  dropdownBtnActive: {
+    backgroundColor: MERCHANT_COLORS.goldTint,
+    borderColor: MERCHANT_COLORS.goldDeep,
   },
-  orderBadge: {
-    backgroundColor: '#27272A',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
+  dropdownText: {
+    fontSize: 12,
+    color: MERCHANT_COLORS.textSecondary,
+    flex: 1,
+    ...makeFontStyle('600'),
   },
-  orderBadgeText: {
-    color: '#D4D4D8',
-    fontSize: 13,
-    fontWeight: '600',
+  dropdownTextActive: {
+    color: MERCHANT_COLORS.navy,
+    ...makeFontStyle('800'),
   },
-  ratingStarsRow: {
+  dropdownChevron: {
+    fontSize: 12,
+    color: MERCHANT_COLORS.textMuted,
+    marginLeft: 4,
+  },
+  reviewCard: {
+    backgroundColor: MERCHANT_COLORS.surface,
+    marginTop: 8,
+    paddingHorizontal: 16,
+    paddingTop: 14,
+    borderTopWidth: 1,
+    borderBottomWidth: 1,
+    borderColor: MERCHANT_COLORS.divider,
+  },
+  reviewTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginTop: 2,
-    gap: 4,
+    gap: 10,
+    marginBottom: 8,
   },
-  starsText: {
-    color: '#FACC15',
-    fontSize: 15,
+  reviewerAvatar: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: MERCHANT_COLORS.canvas,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  starsEmptyText: {
-    color: '#3F3F46',
-    fontSize: 15,
+  reviewerName: {
+    fontSize: 14,
+    color: MERCHANT_COLORS.textPrimary,
+    ...makeFontStyle('700'),
   },
-  reviewTime: {
-    color: '#71717A',
+  reviewOrderId: {
+    fontSize: 11,
+    color: MERCHANT_COLORS.textSubtle,
+  },
+  reviewStarsLine: {
     fontSize: 13,
-    marginLeft: 6,
+    color: MERCHANT_COLORS.goldDeep,
+    ...makeFontStyle('800'),
   },
-  reviewTagsRow: {
+  reviewDate: {
+    fontSize: 11,
+    color: MERCHANT_COLORS.textSubtle,
+    marginTop: 2,
+  },
+  reviewComment: {
+    fontSize: 14,
+    color: MERCHANT_COLORS.textPrimary,
+    lineHeight: 20,
+    marginBottom: 10,
+  },
+  tagsRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 6,
-    marginBottom: 8,
-  },
-  reviewTagPill: {
-    backgroundColor: '#1E293B',
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: '#334155',
-  },
-  reviewTagPillText: {
-    color: '#38BDF8',
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  commentText: {
-    color: '#E4E4E7',
-    fontSize: 15,
-    lineHeight: 22,
-    marginBottom: 12,
-  },
-  replyBox: {
-    backgroundColor: '#18181B',
-    borderLeftWidth: 3,
-    borderLeftColor: '#FACC15',
-    padding: 12,
-    borderRadius: 8,
-    marginTop: 4,
-  },
-  replyHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 4,
-  },
-  replyShopTitle: {
-    color: '#FACC15',
-    fontSize: 14,
-    fontWeight: '800',
-  },
-  replyTime: {
-    color: '#71717A',
-    fontSize: 12,
-  },
-  replyContentText: {
-    color: '#D4D4D8',
-    fontSize: 14,
-    lineHeight: 20,
-  },
-  openReplyBtn: {
-    backgroundColor: '#1E1E22',
-    borderWidth: 1,
-    borderColor: '#2F2F35',
-    paddingVertical: 9,
-    alignItems: 'center',
-    borderRadius: 8,
-    marginTop: 4,
-  },
-  openReplyBtnText: {
-    color: '#FACC15',
-    fontSize: 14,
-    fontWeight: '800',
-  },
-  replyComposer: {
-    backgroundColor: '#18181B',
-    borderRadius: 12,
-    padding: 12,
-    marginTop: 6,
-    borderWidth: 1,
-    borderColor: '#27272A',
-  },
-  composerTitle: {
-    color: '#D4D4D8',
-    fontSize: 14,
-    fontWeight: '700',
-    marginBottom: 8,
-  },
-  tmplChip: {
-    backgroundColor: '#27272A',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 6,
-    marginRight: 6,
-  },
-  tmplText: {
-    color: '#D4D4D8',
-    fontSize: 13,
-  },
-  replyInput: {
-    backgroundColor: '#09090B',
-    borderWidth: 1,
-    borderColor: '#27272A',
-    borderRadius: 8,
-    padding: 10,
-    color: '#FFFFFF',
-    fontSize: 14,
-    minHeight: 65,
-    textAlignVertical: 'top',
     marginBottom: 10,
   },
-  composerActions: {
+  tagPill: {
+    backgroundColor: MERCHANT_COLORS.surfaceMuted,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: MERCHANT_RADIUS.pill,
+  },
+  tagText: {
+    fontSize: 11,
+    color: MERCHANT_COLORS.textSecondary,
+    ...makeFontStyle('600'),
+  },
+  replyDisplayBox: {
+    backgroundColor: MERCHANT_COLORS.goldTint,
+    borderLeftWidth: 3,
+    borderLeftColor: MERCHANT_COLORS.goldDeep,
+    padding: 10,
+    borderRadius: 6,
+    marginBottom: 10,
+  },
+  replyDisplayLabel: {
+    fontSize: 11,
+    color: MERCHANT_COLORS.goldDark,
+    ...makeFontStyle('800'),
+  },
+  replyDisplayText: {
+    fontSize: 13,
+    color: MERCHANT_COLORS.textPrimary,
+    marginTop: 2,
+  },
+  reviewActionsBar: {
     flexDirection: 'row',
+    borderTopWidth: 1,
+    borderTopColor: MERCHANT_COLORS.divider,
+    marginTop: 4,
+  },
+  reviewActionBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingVertical: 11,
+  },
+  reviewActionText: {
+    fontSize: 12,
+    color: MERCHANT_COLORS.textMuted,
+    ...makeFontStyle('700'),
+  },
+  emptyBox: {
+    alignItems: 'center',
+    paddingVertical: 54,
+    paddingHorizontal: 24,
+  },
+  emptyTitle: {
+    fontSize: 15,
+    color: MERCHANT_COLORS.textPrimary,
+    ...makeFontStyle('700'),
+  },
+  emptySub: {
+    fontSize: 13,
+    color: MERCHANT_COLORS.textMuted,
+    textAlign: 'center',
+    marginTop: 5,
+  },
+  sheetBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.5)',
     justifyContent: 'flex-end',
-    gap: 8,
   },
-  cancelBtn: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 8,
-    backgroundColor: '#27272A',
+  sheetCard: {
+    backgroundColor: MERCHANT_COLORS.surface,
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    padding: 20,
+    paddingBottom: Platform.OS === 'ios' ? 32 : 22,
   },
-  cancelBtnText: {
-    color: '#A1A1AA',
+  sheetTitle: {
+    fontSize: 16,
+    color: MERCHANT_COLORS.textPrimary,
+    marginBottom: 10,
+    ...makeFontStyle('800'),
+  },
+  sheetOptionRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 13,
+    borderBottomWidth: 1,
+    borderBottomColor: MERCHANT_COLORS.divider,
+  },
+  sheetOptionText: {
     fontSize: 14,
-    fontWeight: '700',
+    color: MERCHANT_COLORS.textPrimary,
+    ...makeFontStyle('600'),
   },
-  submitReplyBtn: {
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 8,
-    backgroundColor: '#FACC15',
+  sheetOptionTextActive: {
+    color: MERCHANT_COLORS.navy,
+    ...makeFontStyle('800'),
   },
-  submitReplyBtnText: {
-    color: '#000000',
+  sheetTick: {
+    fontSize: 15,
+    color: MERCHANT_COLORS.goldDark,
+    ...makeFontStyle('900'),
+  },
+  tplChip: {
+    backgroundColor: MERCHANT_COLORS.surfaceMuted,
+    padding: 10,
+    borderRadius: MERCHANT_RADIUS.sm,
+    borderWidth: 1,
+    borderColor: MERCHANT_COLORS.divider,
+  },
+  tplChipText: {
+    fontSize: 12,
+    color: MERCHANT_COLORS.textSecondary,
+  },
+  replyInput: {
+    borderWidth: 1,
+    borderColor: MERCHANT_COLORS.border,
+    borderRadius: MERCHANT_RADIUS.sm,
+    padding: 12,
+    minHeight: 80,
+    textAlignVertical: 'top',
     fontSize: 14,
-    fontWeight: '800',
+    color: MERCHANT_COLORS.textPrimary,
+    marginBottom: 14,
+  },
+  detailLine: {
+    fontSize: 14,
+    color: MERCHANT_COLORS.textSecondary,
+    paddingVertical: 5,
+  },
+  modalCancelBtn: {
+    flex: 1,
+    borderWidth: 1,
+    borderColor: MERCHANT_COLORS.border,
+    borderRadius: MERCHANT_RADIUS.sm,
+    paddingVertical: 12,
+    alignItems: 'center',
+  },
+  modalCancelText: {
+    fontSize: 14,
+    color: MERCHANT_COLORS.textSecondary,
+    ...makeFontStyle('700'),
+  },
+  modalPrimaryBtn: {
+    flex: 1.3,
+    backgroundColor: MERCHANT_COLORS.gold,
+    borderRadius: MERCHANT_RADIUS.sm,
+    paddingVertical: 12,
+    alignItems: 'center',
+  },
+  modalPrimaryText: {
+    fontSize: 14,
+    color: MERCHANT_COLORS.navy,
+    ...makeFontStyle('800'),
   },
 });

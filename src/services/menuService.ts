@@ -1,152 +1,73 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../lib/supabase';
+import { StorageUploadService } from './storageUploadService';
 import type { MenuItem, MenuItemOption, StoreOptionGroup } from '../types/database.types';
+import {
+  normalizeMenuStock,
+  validateOrderItemsStock,
+  applyLocalStockDeduction,
+  type StockOrderLine,
+} from '../utils/menuStock';
 
-const STORAGE_KEY_MENU = 'dumri_merchant_menu_items_v2';
-const STORAGE_KEY_OPTION_GROUPS = 'dumri_merchant_option_groups_v2';
+const STORAGE_KEY_MENU_PREFIX = 'dumri_merchant_menu_items_v3_';
+const STORAGE_KEY_OPTION_GROUPS_PREFIX = 'dumri_merchant_option_groups_v3_';
+const STORAGE_KEY_CATEGORIES_PREFIX = 'dumri_merchant_menu_categories_v1_';
 
-export const DEFAULT_STORE_OPTION_GROUPS: StoreOptionGroup[] = [
-  {
-    id: 1,
-    merchant_id: 2,
-    name: 'ท็อปปิ้ง / เครื่องเคียงข้าวมันไก่',
-    is_required: false,
-    min_select: 0,
-    max_select: 10,
-    options: [
-      { id: 301, name: 'เพิ่มตับไก่', extra_price: 15 },
-      { id: 302, name: 'เพิ่มไข่ต้มยางมะตูม', extra_price: 15 },
-      { id: 303, name: 'พิเศษเพิ่มเนื้อไก่', extra_price: 20 },
-      { id: 304, name: 'เพิ่มข้าวมัน', extra_price: 15 },
-      { id: 305, name: 'เพิ่มน้ำจิ้มเต้าเจี้ยว', extra_price: 10 },
-    ],
-  },
-  {
-    id: 2,
-    merchant_id: 2,
-    name: 'ระดับความหวาน (เครื่องดื่ม)',
-    is_required: false,
-    min_select: 0,
-    max_select: 1,
-    options: [
-      { id: 313, name: 'หวานน้อย (50%)', extra_price: 0 },
-      { id: 314, name: 'ไม่หวาน (0%)', extra_price: 0 },
-      { id: 315, name: 'หวานปกติ (100%)', extra_price: 0 },
-      { id: 316, name: 'เพิ่มไข่มุกหนึบ', extra_price: 10 },
-    ],
-  },
-  {
-    id: 3,
-    merchant_id: 2,
-    name: 'เครื่องเคียงและข้าวสวย',
-    is_required: false,
-    min_select: 0,
-    max_select: 5,
-    options: [
-      { id: 320, name: 'เพิ่มข้าวสวยหอมมะลิ', extra_price: 10 },
-      { id: 321, name: 'พิเศษเนื้อไก่', extra_price: 15 },
-      { id: 322, name: 'เพิ่มไข่เจียว', extra_price: 15 },
-    ],
-  },
-];
+export interface MerchantMenuCategory {
+  id: number;
+  merchant_id: number;
+  name: string;
+  sort_order: number;
+}
 
-export const DEFAULT_KHAO_MAN_GAI_ITEMS: MenuItem[] = [
-  {
-    id: 201,
-    merchant_id: 2,
-    category_id: 1,
-    name: 'ข้าวมันไก่ตอนเนื้อน่อง',
-    description: 'ไก่ตอนต้มเนื้อนุ่มชุ่มฉ่ำ ข้าวมันหอมกระเทียม พร้อมน้ำจิ้มเต้าเจี้ยวและน้ำซุป',
-    price: 65,
-    image_url: 'https://images.unsplash.com/photo-1569718212165-3a8278d5f624?q=80&w=400',
-    is_available: true,
-    sort_order: 1,
-    option_group_ids: [1],
-    options: [
-      { id: 301, name: 'เพิ่มตับไก่', extra_price: 15 },
-      { id: 302, name: 'เพิ่มไข่ต้มยางมะตูม', extra_price: 15 },
-      { id: 303, name: 'พิเศษเพิ่มเนื้อไก่', extra_price: 20 },
-      { id: 304, name: 'เพิ่มข้าวมัน', extra_price: 15 },
-      { id: 305, name: 'เพิ่มน้ำจิ้มเต้าเจี้ยว', extra_price: 10 },
-    ],
-  },
-  {
-    id: 202,
-    merchant_id: 2,
-    category_id: 1,
-    name: 'ข้าวมันไก่ทอดกรอบ',
-    description: 'สะโพกไก่ชุบแป้งทอดกรอบนอกนุ่มใน น้ำจิ้มไก่หวานสูตรเด็ด',
-    price: 65,
-    image_url: 'https://images.unsplash.com/photo-1541544741938-0af808871cc0?q=80&w=400',
-    is_available: true,
-    sort_order: 2,
-    option_group_ids: [1],
-    options: [
-      { id: 301, name: 'เพิ่มตับไก่', extra_price: 15 },
-      { id: 302, name: 'เพิ่มไข่ต้มยางมะตูม', extra_price: 15 },
-      { id: 303, name: 'พิเศษเพิ่มเนื้อไก่', extra_price: 20 },
-      { id: 304, name: 'เพิ่มข้าวมัน', extra_price: 15 },
-    ],
-  },
-  {
-    id: 203,
-    merchant_id: 2,
-    category_id: 1,
-    name: 'ข้าวมันไก่ผสม (ต้ม+ทอด)',
-    description: 'ครบเครื่องทั้งไก่ต้มเนื้อน่องและไก่ทอดกรอบ อิ่มจุใจ',
-    price: 75,
-    image_url: 'https://images.unsplash.com/photo-1559847844-5315695dadae?q=80&w=400',
-    is_available: true,
-    sort_order: 3,
-    option_group_ids: [1],
-    options: [
-      { id: 301, name: 'เพิ่มตับไก่', extra_price: 15 },
-      { id: 302, name: 'เพิ่มไข่ต้มยางมะตูม', extra_price: 15 },
-      { id: 303, name: 'พิเศษเพิ่มเนื้อไก่', extra_price: 20 },
-      { id: 304, name: 'เพิ่มข้าวมัน', extra_price: 15 },
-    ],
-  },
-  {
-    id: 204,
-    merchant_id: 2,
-    category_id: 2,
-    name: 'ต้มยำไก่มะนาวดอง',
-    description: 'ต้มยำน้ำใสรสจัดจ้าน หอมกลิ่นมะนาวดอง ซดคล่องคอ',
-    price: 55,
-    image_url: 'https://images.unsplash.com/photo-1544025162-d76694265947?q=80&w=400',
-    is_available: true,
-    sort_order: 4,
-    option_group_ids: [3],
-    options: [
-      { id: 320, name: 'เพิ่มข้าวสวยหอมมะลิ', extra_price: 10 },
-      { id: 321, name: 'พิเศษเนื้อไก่', extra_price: 15 },
-    ],
-  },
-  {
-    id: 205,
-    merchant_id: 2,
-    category_id: 3,
-    name: 'ชาไทยเย็น หวานมัน',
-    description: 'ชาไทยแท้ ชงสด หอมเข้มข้น หวานมันกำลังดี',
-    price: 35,
-    image_url: 'https://images.unsplash.com/photo-1517256064527-09c73fc73e38?q=80&w=400',
-    is_available: true,
-    sort_order: 5,
-    option_group_ids: [2],
-    options: [
-      { id: 313, name: 'หวานน้อย (50%)', extra_price: 0 },
-      { id: 314, name: 'ไม่หวาน (0%)', extra_price: 0 },
-      { id: 315, name: 'หวานปกติ (100%)', extra_price: 0 },
-      { id: 316, name: 'เพิ่มไข่มุกหนึบ', extra_price: 10 },
-    ],
-  },
-];
+function isValidMerchantId(merchantId: number): boolean {
+  return Number.isFinite(merchantId) && merchantId > 0;
+}
 
-type MenuListener = (items: MenuItem[]) => void;
-type OptionGroupListener = (groups: StoreOptionGroup[]) => void;
+export function getMenuStorageKey(merchantId: number): string {
+  const safeId = isValidMerchantId(merchantId) ? Math.floor(merchantId) : 0;
+  return `${STORAGE_KEY_MENU_PREFIX}${safeId}`;
+}
+
+export function getOptionGroupsStorageKey(merchantId: number): string {
+  const safeId = isValidMerchantId(merchantId) ? Math.floor(merchantId) : 0;
+  return `${STORAGE_KEY_OPTION_GROUPS_PREFIX}${safeId}`;
+}
+
+export function getCategoriesStorageKey(merchantId: number): string {
+  const safeId = isValidMerchantId(merchantId) ? Math.floor(merchantId) : 0;
+  return `${STORAGE_KEY_CATEGORIES_PREFIX}${safeId}`;
+}
+
+type MenuListener = (items: MenuItem[], merchantId?: number) => void;
+type OptionGroupListener = (groups: StoreOptionGroup[], merchantId?: number) => void;
+type CategoryListener = (categories: MerchantMenuCategory[], merchantId?: number) => void;
 
 const menuListeners = new Set<MenuListener>();
 const groupListeners = new Set<OptionGroupListener>();
+const categoryListeners = new Set<CategoryListener>();
+
+function inferCategoryMeta(item: MenuItem): MenuItem {
+  const copy = { ...item };
+  if (!copy.category_name) {
+    if (copy.category_id === 2 || copy.name.includes('ต้ม') || copy.name.includes('ซุป') || copy.name.includes('แกง')) {
+      copy.category_name = 'ต้มยำ & ซุป';
+    } else if (copy.category_id === 3 || copy.name.includes('ชา') || copy.name.includes('น้ำ') || copy.name.includes('กาแฟ')) {
+      copy.category_name = 'เครื่องดื่ม';
+    } else if (copy.category_id === 4 || copy.name.includes('ทอด') || copy.name.includes('เกี๊ยว')) {
+      copy.category_name = 'ของทานเล่น';
+    } else {
+      copy.category_name = 'อาหารจานหลัก';
+    }
+  }
+  if (!copy.category_id) {
+    if (copy.category_name === 'ต้มยำ & ซุป') copy.category_id = 2;
+    else if (copy.category_name === 'เครื่องดื่ม') copy.category_id = 3;
+    else if (copy.category_name === 'ของทานเล่น') copy.category_id = 4;
+    else copy.category_id = 1;
+  }
+  return copy;
+}
 
 export const MenuService = {
   subscribe(listener: MenuListener) {
@@ -156,10 +77,10 @@ export const MenuService = {
     };
   },
 
-  notify(items: MenuItem[]) {
+  notify(items: MenuItem[], merchantId?: number) {
     menuListeners.forEach((fn) => {
       try {
-        fn(items);
+        fn(items, merchantId);
       } catch (e) {
         console.warn('MenuService notify error:', e);
       }
@@ -173,37 +94,229 @@ export const MenuService = {
     };
   },
 
-  notifyOptionGroups(groups: StoreOptionGroup[]) {
+  notifyOptionGroups(groups: StoreOptionGroup[], merchantId?: number) {
     groupListeners.forEach((fn) => {
       try {
-        fn(groups);
+        fn(groups, merchantId);
       } catch (e) {
         console.warn('MenuService notifyOptionGroups error:', e);
       }
     });
   },
 
+  subscribeCategories(listener: CategoryListener) {
+    categoryListeners.add(listener);
+    return () => {
+      categoryListeners.delete(listener);
+    };
+  },
+
+  notifyCategories(categories: MerchantMenuCategory[], merchantId?: number) {
+    categoryListeners.forEach((fn) => {
+      try {
+        fn(categories, merchantId);
+      } catch (e) {
+        console.warn('MenuService notifyCategories error:', e);
+      }
+    });
+  },
+
   // ----------------------------------------------------
-  // Option Groups Management (แบบ Grab / LINE MAN)
+  // Menu Categories Management (Live Supabase public.menu_categories + Local Cache)
   // ----------------------------------------------------
-  async getOptionGroups(merchantId: number = 2): Promise<StoreOptionGroup[]> {
+  async getCategories(merchantId: number): Promise<MerchantMenuCategory[]> {
+    if (!isValidMerchantId(merchantId)) return [];
+    const catKey = getCategoriesStorageKey(merchantId);
+
     try {
-      const stored = await AsyncStorage.getItem(STORAGE_KEY_OPTION_GROUPS);
+      const { data, error } = await supabase
+        .from('menu_categories')
+        .select('id, merchant_id, name, sort_order')
+        .eq('merchant_id', merchantId)
+        .order('sort_order', { ascending: true })
+        .order('id', { ascending: true });
+
+      if (!error && Array.isArray(data)) {
+        const mapped: MerchantMenuCategory[] = data
+          .filter((c: any) => c?.name && String(c.name).trim())
+          .map((c: any, idx: number) => ({
+            id: Number(c.id),
+            merchant_id: Number(c.merchant_id),
+            name: String(c.name).trim(),
+            sort_order: Number(c.sort_order ?? idx + 1),
+          }));
+        await AsyncStorage.setItem(catKey, JSON.stringify(mapped)).catch(() => {});
+        return mapped;
+      }
+    } catch (e) {
+      console.warn('Supabase menu_categories fetch warning:', e);
+    }
+
+    try {
+      const stored = await AsyncStorage.getItem(catKey);
+      if (stored) {
+        const parsed = JSON.parse(stored) as MerchantMenuCategory[];
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {}
+    return [];
+  },
+
+  async createCategory(merchantId: number, name: string): Promise<MerchantMenuCategory> {
+    if (!isValidMerchantId(merchantId)) {
+      throw new Error('รหัสร้านค้าไม่ถูกต้อง');
+    }
+    const cleanName = String(name || '').trim();
+    if (!cleanName) {
+      throw new Error('กรุณากรอกชื่อหมวดหมู่');
+    }
+    const catKey = getCategoriesStorageKey(merchantId);
+    const current = await this.getCategories(merchantId);
+    const existing = current.find(
+      (c) => c.name.trim().toLowerCase() === cleanName.toLowerCase()
+    );
+    if (existing) {
+      return existing;
+    }
+
+    const nextSort =
+      current.length > 0 ? Math.max(...current.map((c) => Number(c.sort_order || 0))) + 1 : 1;
+    let created: MerchantMenuCategory = {
+      id: Date.now(),
+      merchant_id: merchantId,
+      name: cleanName,
+      sort_order: nextSort,
+    };
+
+    try {
+      const { data, error } = await supabase
+        .from('menu_categories')
+        .insert({
+          merchant_id: merchantId,
+          name: cleanName,
+          sort_order: nextSort,
+        })
+        .select('id, merchant_id, name, sort_order')
+        .single();
+
+      if (!error && data?.id) {
+        created = {
+          id: Number(data.id),
+          merchant_id: Number(data.merchant_id),
+          name: String(data.name).trim(),
+          sort_order: Number(data.sort_order ?? nextSort),
+        };
+      }
+    } catch (e) {
+      console.warn('Supabase createCategory warning:', e);
+    }
+
+    const updated = [...current, created];
+    await AsyncStorage.setItem(catKey, JSON.stringify(updated)).catch(() => {});
+    this.notifyCategories(updated, merchantId);
+    return created;
+  },
+
+  async renameCategory(
+    merchantId: number,
+    oldName: string,
+    newName: string
+  ): Promise<MerchantMenuCategory[]> {
+    if (!isValidMerchantId(merchantId)) return [];
+    const fromClean = String(oldName || '').trim();
+    const toClean = String(newName || '').trim();
+    if (!fromClean || !toClean) {
+      throw new Error('กรุณากรอกชื่อหมวดหมู่ใหม่');
+    }
+
+    const catKey = getCategoriesStorageKey(merchantId);
+    const current = await this.getCategories(merchantId);
+    const target = current.find(
+      (c) => c.name.trim().toLowerCase() === fromClean.toLowerCase()
+    );
+
+    if (target) {
+      try {
+        await supabase
+          .from('menu_categories')
+          .update({ name: toClean })
+          .eq('id', target.id)
+          .eq('merchant_id', merchantId);
+      } catch (e) {
+        console.warn('Supabase renameCategory warning:', e);
+      }
+    } else {
+      await this.createCategory(merchantId, toClean);
+    }
+
+    const updatedCats = target
+      ? current.map((c) => (c.id === target.id ? { ...c, name: toClean } : c))
+      : await this.getCategories(merchantId);
+    await AsyncStorage.setItem(catKey, JSON.stringify(updatedCats)).catch(() => {});
+    this.notifyCategories(updatedCats, merchantId);
+
+    // Update cached menu items in this category
+    const items = await this.getMenuItems(merchantId);
+    let changed = false;
+    const nextItems = items.map((it) => {
+      if ((it.category_name?.trim() || 'อาหารจานหลัก') === fromClean) {
+        changed = true;
+        return { ...it, category_name: toClean };
+      }
+      return it;
+    });
+    if (changed) {
+      await AsyncStorage.setItem(getMenuStorageKey(merchantId), JSON.stringify(nextItems)).catch(() => {});
+      this.notify(nextItems, merchantId);
+    }
+
+    return updatedCats;
+  },
+
+  async deleteCategory(merchantId: number, categoryName: string): Promise<MerchantMenuCategory[]> {
+    if (!isValidMerchantId(merchantId)) return [];
+    const clean = String(categoryName || '').trim();
+    const catKey = getCategoriesStorageKey(merchantId);
+    const current = await this.getCategories(merchantId);
+    const target = current.find((c) => c.name.trim().toLowerCase() === clean.toLowerCase());
+
+    if (target) {
+      try {
+        await supabase
+          .from('menu_categories')
+          .delete()
+          .eq('id', target.id)
+          .eq('merchant_id', merchantId);
+      } catch (e) {
+        console.warn('Supabase deleteCategory warning:', e);
+      }
+    }
+
+    const remaining = current.filter(
+      (c) => c.name.trim().toLowerCase() !== clean.toLowerCase()
+    );
+    await AsyncStorage.setItem(catKey, JSON.stringify(remaining)).catch(() => {});
+    this.notifyCategories(remaining, merchantId);
+    return remaining;
+  },
+
+  // ----------------------------------------------------
+  // Option Groups Management (Scoped per merchantId)
+  // ----------------------------------------------------
+  async getOptionGroups(merchantId: number): Promise<StoreOptionGroup[]> {
+    if (!isValidMerchantId(merchantId)) return [];
+    const key = getOptionGroupsStorageKey(merchantId);
+    try {
+      const stored = await AsyncStorage.getItem(key);
       if (stored) {
         const parsed = JSON.parse(stored) as StoreOptionGroup[];
-        if (Array.isArray(parsed) && parsed.length > 0) {
+        if (Array.isArray(parsed)) {
           return parsed;
         }
       }
-
-      // Default groups
-      await AsyncStorage.setItem(
-        STORAGE_KEY_OPTION_GROUPS,
-        JSON.stringify(DEFAULT_STORE_OPTION_GROUPS)
-      );
-      return DEFAULT_STORE_OPTION_GROUPS;
+      return [];
     } catch {
-      return DEFAULT_STORE_OPTION_GROUPS;
+      return [];
     }
   },
 
@@ -216,8 +329,12 @@ export const MenuService = {
       max_select?: number;
       options: MenuItemOption[];
     },
-    merchantId: number = 2
+    merchantId: number
   ): Promise<StoreOptionGroup> {
+    if (!isValidMerchantId(merchantId)) {
+      throw new Error('รหัสร้านค้าไม่ถูกต้อง');
+    }
+    const key = getOptionGroupsStorageKey(merchantId);
     const currentGroups = await this.getOptionGroups(merchantId);
     let updatedGroup: StoreOptionGroup;
 
@@ -260,22 +377,22 @@ export const MenuService = {
       currentGroups.push(updatedGroup);
     }
 
-    await AsyncStorage.setItem(STORAGE_KEY_OPTION_GROUPS, JSON.stringify(currentGroups));
-    this.notifyOptionGroups(currentGroups);
+    await AsyncStorage.setItem(key, JSON.stringify(currentGroups));
+    this.notifyOptionGroups(currentGroups, merchantId);
 
-    // Also update any menu items that are linked to this group
     await this.refreshMenuItemsAttachedToGroup(updatedGroup, merchantId);
-
     return updatedGroup;
   },
 
-  async deleteOptionGroup(groupId: number, merchantId: number = 2): Promise<void> {
+  async deleteOptionGroup(groupId: number, merchantId: number): Promise<void> {
+    if (!isValidMerchantId(merchantId)) return;
+    const groupKey = getOptionGroupsStorageKey(merchantId);
+    const menuKey = getMenuStorageKey(merchantId);
     const currentGroups = await this.getOptionGroups(merchantId);
     const filtered = currentGroups.filter((g) => g.id !== groupId);
-    await AsyncStorage.setItem(STORAGE_KEY_OPTION_GROUPS, JSON.stringify(filtered));
-    this.notifyOptionGroups(filtered);
+    await AsyncStorage.setItem(groupKey, JSON.stringify(filtered));
+    this.notifyOptionGroups(filtered, merchantId);
 
-    // Remove group id from any menu items
     const menuItems = await this.getMenuItems(merchantId);
     let hasChanges = false;
     const updatedItems = menuItems.map((item) => {
@@ -291,12 +408,14 @@ export const MenuService = {
     });
 
     if (hasChanges) {
-      await AsyncStorage.setItem(STORAGE_KEY_MENU, JSON.stringify(updatedItems));
-      this.notify(updatedItems);
+      await AsyncStorage.setItem(menuKey, JSON.stringify(updatedItems));
+      this.notify(updatedItems, merchantId);
     }
   },
 
   async refreshMenuItemsAttachedToGroup(group: StoreOptionGroup, merchantId: number) {
+    if (!isValidMerchantId(merchantId)) return;
+    const menuKey = getMenuStorageKey(merchantId);
     const menuItems = await this.getMenuItems(merchantId);
     const groups = await this.getOptionGroups(merchantId);
     let hasChanges = false;
@@ -304,7 +423,6 @@ export const MenuService = {
     const updatedItems = menuItems.map((item) => {
       if (item.option_group_ids && item.option_group_ids.includes(group.id)) {
         hasChanges = true;
-        // Re-compose options from all attached groups
         const attachedGroups = groups.filter((g) => item.option_group_ids?.includes(g.id));
         const mergedOptions: MenuItemOption[] = [];
         attachedGroups.forEach((g) => {
@@ -323,41 +441,45 @@ export const MenuService = {
     });
 
     if (hasChanges) {
-      await AsyncStorage.setItem(STORAGE_KEY_MENU, JSON.stringify(updatedItems));
-      this.notify(updatedItems);
+      await AsyncStorage.setItem(menuKey, JSON.stringify(updatedItems));
+      this.notify(updatedItems, merchantId);
     }
   },
 
   // ----------------------------------------------------
-  // Menu Items Management
+  // Menu Items Management (Online-First Supabase + Per-Merchant Scoped Cache)
   // ----------------------------------------------------
-  async getMenuItems(merchantId: number = 2): Promise<MenuItem[]> {
-    try {
-      const stored = await AsyncStorage.getItem(STORAGE_KEY_MENU);
-      if (stored) {
-        const parsed = JSON.parse(stored) as MenuItem[];
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed;
-        }
-      }
+  async getMenuItems(merchantId: number): Promise<MenuItem[]> {
+    if (!isValidMerchantId(merchantId)) return [];
+    const menuKey = getMenuStorageKey(merchantId);
 
-      // Try Supabase
-      try {
-        const { data, error } = await supabase
+    // 1. Online-first: Fetch real menu items, categories & options from live Supabase DB
+    try {
+      const [itemsRes, cats] = await Promise.all([
+        supabase
           .from('menu_items')
           .select('*, option_groups(*, options(*))')
           .eq('merchant_id', merchantId)
-          .order('id', { ascending: true });
+          .order('sort_order', { ascending: true })
+          .order('id', { ascending: true }),
+        this.getCategories(merchantId),
+      ]);
 
-        if (!error && data && data.length > 0) {
+      const { data, error } = itemsRes;
+      const catNameById = new Map<number, string>(cats.map((c) => [c.id, c.name]));
+
+      if (!error && Array.isArray(data)) {
+        if (data.length > 0) {
           const mapped: MenuItem[] = data.map((item: any) => {
             const opts: MenuItemOption[] = [];
-            if (item.option_groups) {
+            const groupIds: number[] = [];
+            if (Array.isArray(item.option_groups)) {
               item.option_groups.forEach((g: any) => {
-                if (g.options) {
+                if (g?.id) groupIds.push(Number(g.id));
+                if (Array.isArray(g?.options)) {
                   g.options.forEach((o: any) => {
                     opts.push({
-                      id: o.id,
+                      id: Number(o.id),
                       name: o.name,
                       extra_price: Number(o.extra_price || 0),
                     });
@@ -365,34 +487,53 @@ export const MenuService = {
                 }
               });
             }
-            return {
-              id: item.id,
-              merchant_id: item.merchant_id,
-              category_id: item.category_id,
+            const stockNorm = normalizeMenuStock(item.track_stock, item.stock_quantity);
+            const resolvedCatName =
+              (item.category_id && catNameById.get(Number(item.category_id))) ||
+              item.category_name ||
+              undefined;
+            return inferCategoryMeta({
+              id: Number(item.id),
+              merchant_id: Number(item.merchant_id),
+              category_id: item.category_id ?? 1,
+              category_name: resolvedCatName,
               name: item.name,
               description: item.description,
               price: Number(item.price),
               image_url: item.image_url,
-              is_available: item.is_available,
+              is_available: item.is_available !== false,
+              track_stock: stockNorm.track_stock,
+              stock_quantity: stockNorm.stock_quantity,
               sort_order: item.sort_order || 1,
-              option_group_ids: [1],
+              option_group_ids: groupIds,
               options: opts.length > 0 ? opts : undefined,
-            };
+            });
           });
 
-          await AsyncStorage.setItem(STORAGE_KEY_MENU, JSON.stringify(mapped));
+          await AsyncStorage.setItem(menuKey, JSON.stringify(mapped)).catch(() => {});
           return mapped;
         }
-      } catch (sbErr) {
-        console.warn('Supabase menu fetch fallback:', sbErr);
-      }
 
-      // Fallback
-      await AsyncStorage.setItem(STORAGE_KEY_MENU, JSON.stringify(DEFAULT_KHAO_MAN_GAI_ITEMS));
-      return DEFAULT_KHAO_MAN_GAI_ITEMS;
-    } catch {
-      return DEFAULT_KHAO_MAN_GAI_ITEMS;
+        // Live query succeeded with 0 rows: return [] honestly (zero mock seeding)
+        await AsyncStorage.setItem(menuKey, JSON.stringify([])).catch(() => {});
+        return [];
+      }
+    } catch (sbErr) {
+      console.warn('Supabase menu fetch warning:', sbErr);
     }
+
+    // 2. Scoped cache fallback (strictly isolated per merchantId)
+    try {
+      const stored = await AsyncStorage.getItem(menuKey);
+      if (stored) {
+        const parsed = JSON.parse(stored) as MenuItem[];
+        if (Array.isArray(parsed)) {
+          return parsed.map(inferCategoryMeta);
+        }
+      }
+    } catch {}
+
+    return [];
   },
 
   async saveMenuItem(
@@ -400,23 +541,28 @@ export const MenuService = {
       id?: number;
       name: string;
       price: number;
+      category_id?: number | null;
+      category_name?: string | null;
       description?: string | null;
       image_url?: string | null;
       is_available?: boolean;
+      track_stock?: boolean;
+      stock_quantity?: number | null;
       option_group_ids?: number[];
       options?: MenuItemOption[];
     },
-    merchantId: number = 2
+    merchantId: number
   ): Promise<MenuItem> {
+    if (!isValidMerchantId(merchantId)) {
+      throw new Error('รหัสร้านค้าไม่ถูกต้อง');
+    }
+    const menuKey = getMenuStorageKey(merchantId);
     const currentItems = await this.getMenuItems(merchantId);
     const groups = await this.getOptionGroups(merchantId);
 
-    // Resolve options from attached groups if option_group_ids are provided
     let finalOptions: MenuItemOption[] = itemData.options || [];
     if (itemData.option_group_ids && itemData.option_group_ids.length > 0) {
-      const selectedGroups = groups.filter((g) =>
-        itemData.option_group_ids?.includes(g.id)
-      );
+      const selectedGroups = groups.filter((g) => itemData.option_group_ids?.includes(g.id));
       const groupOptions: MenuItemOption[] = [];
       selectedGroups.forEach((g) => {
         g.options.forEach((opt) => {
@@ -425,43 +571,77 @@ export const MenuService = {
           }
         });
       });
-
-      // Combine group options + any custom options
       finalOptions = groupOptions;
     }
 
     let updatedItem: MenuItem;
+    const isEditing = Boolean(itemData.id);
 
-    if (itemData.id) {
+    if (isEditing && itemData.id) {
       const index = currentItems.findIndex((it) => it.id === itemData.id);
       if (index >= 0) {
+        const nextTrack =
+          itemData.track_stock !== undefined
+            ? Boolean(itemData.track_stock)
+            : Boolean(currentItems[index].track_stock);
+        const nextStockRaw =
+          itemData.stock_quantity !== undefined
+            ? itemData.stock_quantity
+            : currentItems[index].stock_quantity;
+        const stockNorm = normalizeMenuStock(nextTrack, nextStockRaw);
+        const nextAvailable =
+          itemData.is_available !== undefined
+            ? itemData.is_available
+            : stockNorm.track_stock && (stockNorm.stock_quantity ?? 0) === 0
+              ? false
+              : stockNorm.track_stock &&
+                  (currentItems[index].stock_quantity ?? 0) === 0 &&
+                  (stockNorm.stock_quantity ?? 0) > 0
+                ? true
+                : currentItems[index].is_available;
+
         updatedItem = {
           ...currentItems[index],
           name: itemData.name.trim(),
           price: itemData.price,
+          category_id:
+            itemData.category_id !== undefined
+              ? itemData.category_id
+              : currentItems[index].category_id || 1,
+          category_name:
+            itemData.category_name !== undefined
+              ? itemData.category_name
+              : currentItems[index].category_name || 'อาหารจานหลัก',
           description: itemData.description?.trim() || null,
           image_url:
             itemData.image_url !== undefined
               ? itemData.image_url
               : currentItems[index].image_url,
-          is_available:
-            itemData.is_available !== undefined
-              ? itemData.is_available
-              : currentItems[index].is_available,
+          is_available: nextAvailable,
+          track_stock: stockNorm.track_stock,
+          stock_quantity: stockNorm.stock_quantity,
           option_group_ids: itemData.option_group_ids || currentItems[index].option_group_ids,
           options: finalOptions,
         };
         currentItems[index] = updatedItem;
       } else {
+        const stockNorm = normalizeMenuStock(itemData.track_stock, itemData.stock_quantity);
+        const nextAvailable =
+          itemData.is_available !== undefined
+            ? itemData.is_available
+            : !(stockNorm.track_stock && (stockNorm.stock_quantity ?? 0) === 0);
         updatedItem = {
           id: itemData.id,
           merchant_id: merchantId,
-          category_id: 1,
+          category_id: itemData.category_id ?? 1,
+          category_name: itemData.category_name ?? 'อาหารจานหลัก',
           name: itemData.name.trim(),
           price: itemData.price,
           description: itemData.description?.trim() || null,
           image_url: itemData.image_url || null,
-          is_available: itemData.is_available !== undefined ? itemData.is_available : true,
+          is_available: nextAvailable,
+          track_stock: stockNorm.track_stock,
+          stock_quantity: stockNorm.stock_quantity,
           sort_order: currentItems.length + 1,
           option_group_ids: itemData.option_group_ids || [],
           options: finalOptions,
@@ -470,16 +650,24 @@ export const MenuService = {
       }
     } else {
       const nextId =
-        currentItems.length > 0 ? Math.max(...currentItems.map((i) => i.id)) + 1 : 201;
+        currentItems.length > 0 ? Math.max(...currentItems.map((i) => i.id)) + 1 : 1;
+      const stockNorm = normalizeMenuStock(itemData.track_stock, itemData.stock_quantity);
+      const nextAvailable =
+        itemData.is_available !== undefined
+          ? itemData.is_available
+          : !(stockNorm.track_stock && (stockNorm.stock_quantity ?? 0) === 0);
       updatedItem = {
         id: nextId,
         merchant_id: merchantId,
-        category_id: 1,
+        category_id: itemData.category_id ?? 1,
+        category_name: itemData.category_name ?? 'อาหารจานหลัก',
         name: itemData.name.trim(),
         price: itemData.price,
         description: itemData.description?.trim() || null,
         image_url: itemData.image_url || null,
-        is_available: itemData.is_available !== undefined ? itemData.is_available : true,
+        is_available: nextAvailable,
+        track_stock: stockNorm.track_stock,
+        stock_quantity: stockNorm.stock_quantity,
         sort_order: currentItems.length + 1,
         option_group_ids: itemData.option_group_ids || [],
         options: finalOptions,
@@ -487,25 +675,34 @@ export const MenuService = {
       currentItems.push(updatedItem);
     }
 
-    await AsyncStorage.setItem(STORAGE_KEY_MENU, JSON.stringify(currentItems));
-    this.notify(currentItems);
+    // Sync to Supabase and reconcile real DB-assigned ID when inserting a new menu item
+    const syncedItem = await this.syncToSupabase(updatedItem, merchantId, !isEditing);
+    if (syncedItem) {
+      const idx = currentItems.findIndex((it) => it.id === updatedItem.id);
+      if (idx >= 0) currentItems[idx] = syncedItem;
+      updatedItem = syncedItem;
+    }
 
-    // Sync to Supabase in background
-    this.syncToSupabase(updatedItem, merchantId).catch((e) =>
-      console.warn('Supabase sync skipped/failed:', e)
-    );
+    await AsyncStorage.setItem(menuKey, JSON.stringify(currentItems));
+    this.notify(currentItems, merchantId);
 
     return updatedItem;
   },
 
-  async deleteMenuItem(itemId: number, merchantId: number = 2): Promise<void> {
+  async deleteMenuItem(itemId: number, merchantId: number): Promise<void> {
+    if (!isValidMerchantId(merchantId)) return;
+    const menuKey = getMenuStorageKey(merchantId);
     const currentItems = await this.getMenuItems(merchantId);
     const filtered = currentItems.filter((it) => it.id !== itemId);
-    await AsyncStorage.setItem(STORAGE_KEY_MENU, JSON.stringify(filtered));
-    this.notify(filtered);
+    await AsyncStorage.setItem(menuKey, JSON.stringify(filtered));
+    this.notify(filtered, merchantId);
 
     try {
-      await supabase.from('menu_items').delete().eq('id', itemId);
+      await supabase
+        .from('menu_items')
+        .delete()
+        .eq('id', itemId)
+        .eq('merchant_id', merchantId);
     } catch (e) {
       console.warn('Supabase delete error:', e);
     }
@@ -514,92 +711,233 @@ export const MenuService = {
   async toggleAvailability(
     itemId: number,
     isAvailable: boolean,
-    merchantId: number = 2
+    merchantId: number
   ): Promise<void> {
+    if (!isValidMerchantId(merchantId)) return;
+    const menuKey = getMenuStorageKey(merchantId);
     const currentItems = await this.getMenuItems(merchantId);
     const updated = currentItems.map((it) =>
       it.id === itemId ? { ...it, is_available: isAvailable } : it
     );
-    await AsyncStorage.setItem(STORAGE_KEY_MENU, JSON.stringify(updated));
-    this.notify(updated);
+    await AsyncStorage.setItem(menuKey, JSON.stringify(updated));
+    this.notify(updated, merchantId);
 
     try {
       await supabase
         .from('menu_items')
         .update({ is_available: isAvailable })
-        .eq('id', itemId);
+        .eq('id', itemId)
+        .eq('merchant_id', merchantId);
     } catch (e) {
       console.warn('Supabase toggle error:', e);
     }
   },
 
-  async uploadMenuImage(fileUri: string, merchantId: number = 2): Promise<string> {
+  async adjustStock(
+    itemId: number,
+    delta: number,
+    merchantId: number
+  ): Promise<MenuItem | null> {
+    if (!isValidMerchantId(merchantId)) return null;
+    const menuKey = getMenuStorageKey(merchantId);
+    const currentItems = await this.getMenuItems(merchantId);
+    const idx = currentItems.findIndex((it) => it.id === itemId);
+    if (idx < 0) return null;
+
+    const target = currentItems[idx];
+    const prevQty = target.track_stock ? Math.max(0, Math.floor(Number(target.stock_quantity ?? 0))) : 0;
+    const nextQty = Math.max(0, prevQty + Math.trunc(delta));
+    const nextAvailable =
+      nextQty === 0 ? false : prevQty === 0 && nextQty > 0 ? true : target.is_available;
+
+    const updatedItem: MenuItem = {
+      ...target,
+      track_stock: true,
+      stock_quantity: nextQty,
+      is_available: nextAvailable,
+    };
+    const nextList = [...currentItems];
+    nextList[idx] = updatedItem;
+
+    await AsyncStorage.setItem(menuKey, JSON.stringify(nextList));
+    this.notify(nextList, merchantId);
+
     try {
-      const fileName = `menu_${Date.now()}_${Math.random().toString(36).substring(2, 8)}.jpg`;
-      const filePath = `merchant_${merchantId}/${fileName}`;
-
-      const response = await fetch(fileUri);
-      const blob = await response.blob();
-
-      const { error } = await supabase.storage
-        .from('menu-items')
-        .upload(filePath, blob, {
-          contentType: 'image/jpeg',
-          upsert: true,
-        });
-
-      if (!error) {
-        const { data: pubData } = supabase.storage
-          .from('menu-items')
-          .getPublicUrl(filePath);
-        if (pubData?.publicUrl) {
-          return pubData.publicUrl;
-        }
-      }
-    } catch (err: any) {
-      console.warn('Upload image to Supabase fallback:', err.message);
+      await supabase
+        .from('menu_items')
+        .update({
+          track_stock: true,
+          stock_quantity: nextQty,
+          is_available: nextAvailable,
+        })
+        .eq('id', itemId)
+        .eq('merchant_id', merchantId);
+    } catch (e) {
+      console.warn('Supabase adjustStock warning:', e);
     }
 
-    return fileUri;
+    return updatedItem;
   },
 
-  async syncToSupabase(item: MenuItem, merchantId: number) {
+  async reorderMenuItems(orderedIds: number[], merchantId: number): Promise<MenuItem[]> {
+    if (!isValidMerchantId(merchantId)) return [];
+    const menuKey = getMenuStorageKey(merchantId);
+    const currentItems = await this.getMenuItems(merchantId);
+    const rankMap = new Map<number, number>();
+    orderedIds.forEach((id, i) => rankMap.set(id, i + 1));
+    const nextItems = currentItems
+      .map((item) => ({
+        ...item,
+        sort_order: rankMap.get(item.id) ?? item.sort_order ?? 999,
+      }))
+      .sort((a, b) => (a.sort_order || 999) - (b.sort_order || 999));
+
+    await AsyncStorage.setItem(menuKey, JSON.stringify(nextItems));
+    this.notify(nextItems, merchantId);
+
     try {
-      const { data: upsertedItem, error: itemError } = await supabase
-        .from('menu_items')
-        .upsert(
-          {
-            id: item.id,
-            merchant_id: merchantId,
-            name: item.name,
-            description: item.description,
-            price: item.price,
-            image_url: item.image_url,
-            is_available: item.is_available,
-            sort_order: item.sort_order,
-          },
-          { onConflict: 'id' }
+      await Promise.all(
+        nextItems.map((it) =>
+          supabase
+            .from('menu_items')
+            .update({ sort_order: it.sort_order })
+            .eq('id', it.id)
+            .eq('merchant_id', merchantId)
         )
-        .select()
-        .single();
+      );
+    } catch (e) {
+      console.warn('Supabase reorderMenuItems warning:', e);
+    }
+    return nextItems;
+  },
 
-      if (itemError || !upsertedItem) return;
+  /**
+   * Validates tracked stock against live merchant menu and updates local cache optimistically.
+   * Authoritative atomic stock deduction is executed server-side inside `fn_place_food_order_v2`
+   * (`fn_deduct_menu_item_stock` is revoked from client `authenticated` role).
+   */
+  async deductStockForOrder(
+    merchantId: number,
+    items: StockOrderLine[]
+  ): Promise<{ ok: boolean; message?: string }> {
+    if (!isValidMerchantId(merchantId) || !Array.isArray(items) || items.length === 0) {
+      return { ok: true };
+    }
 
+    const currentItems = await this.getMenuItems(merchantId);
+    const localValidation = validateOrderItemsStock(currentItems, items);
+    if (!localValidation.ok) {
+      return { ok: false, message: localValidation.message };
+    }
+
+    const updatedItems = applyLocalStockDeduction(currentItems, items);
+    const menuKey = getMenuStorageKey(merchantId);
+    await AsyncStorage.setItem(menuKey, JSON.stringify(updatedItems)).catch(() => {});
+    this.notify(updatedItems, merchantId);
+    return { ok: true };
+  },
+
+  /**
+   * Refreshes local menu cache after order cancellation/rejection.
+   * Authoritative atomic stock restoration is executed server-side inside
+   * `fn_cancel_order_by_customer` and `fn_merchant_set_order_status`
+   * (`fn_restore_menu_item_stock` is revoked from client `authenticated` role).
+   */
+  async restoreStockForOrder(merchantId: number, items: StockOrderLine[]): Promise<void> {
+    if (!isValidMerchantId(merchantId) || !Array.isArray(items) || items.length === 0) return;
+
+    try {
+      const refreshedItems = await this.getMenuItems(merchantId);
+      this.notify(refreshedItems, merchantId);
+    } catch (e) {
+      console.warn('MenuService restoreStockForOrder cache refresh note:', e);
+    }
+  },
+
+  /**
+   * Uploads menu photo to live Supabase Storage bucket `menu-items/<merchantId>/menu_<ts>.jpg`
+   * matching live Storage RLS `(storage.foldername(name))[1] = fn_my_user_id()::text`.
+   */
+  async uploadMenuImage(
+    fileUri: string,
+    merchantId: number,
+    base64?: string | null
+  ): Promise<string> {
+    if (!isValidMerchantId(merchantId)) {
+      throw new Error('รหัสร้านค้าไม่ถูกต้อง');
+    }
+    const result = await StorageUploadService.uploadMerchantMedia(
+      merchantId,
+      'menu',
+      fileUri,
+      base64
+    );
+    return result.url;
+  },
+
+  async syncToSupabase(
+    item: MenuItem,
+    merchantId: number,
+    isInsert: boolean = false
+  ): Promise<MenuItem | null> {
+    if (!isValidMerchantId(merchantId)) return null;
+    try {
+      const stockNorm = normalizeMenuStock(item.track_stock, item.stock_quantity);
+
+      // Ensure real menu_categories row exists in Supabase and link its category_id
+      let resolvedCategoryId: number | null = null;
+      const desiredCatName = item.category_name?.trim();
+      if (desiredCatName) {
+        try {
+          const catRecord = await this.createCategory(merchantId, desiredCatName);
+          if (catRecord && Number.isFinite(catRecord.id) && catRecord.id < 1_000_000_000) {
+            resolvedCategoryId = catRecord.id;
+          }
+        } catch {}
+      }
+
+      const payload: Record<string, any> = {
+        merchant_id: merchantId,
+        category_id: resolvedCategoryId,
+        name: item.name,
+        description: item.description,
+        price: item.price,
+        image_url: item.image_url,
+        is_available: item.is_available,
+        track_stock: stockNorm.track_stock,
+        stock_quantity: stockNorm.stock_quantity,
+        sort_order: item.sort_order,
+      };
+      if (!isInsert && item.id) {
+        payload.id = item.id;
+      }
+
+      const query = isInsert
+        ? supabase.from('menu_items').insert(payload).select().single()
+        : supabase.from('menu_items').upsert(payload, { onConflict: 'id' }).select().single();
+
+      const { data: upsertedItem, error: itemError } = await query;
+      if (itemError || !upsertedItem) {
+        console.warn('Supabase menu_items sync error:', itemError?.message);
+        return null;
+      }
+
+      const realItemId = Number(upsertedItem.id);
       if (item.options && item.options.length > 0) {
         let groupId: number | null = null;
         const { data: existingGroups } = await supabase
           .from('option_groups')
           .select('id')
-          .eq('item_id', upsertedItem.id)
+          .eq('item_id', realItemId)
           .limit(1);
 
         if (existingGroups && existingGroups.length > 0) {
-          groupId = existingGroups[0].id;
+          groupId = Number(existingGroups[0].id);
         } else {
           const { data: newGroup } = await supabase
             .from('option_groups')
             .insert({
-              item_id: upsertedItem.id,
+              item_id: realItemId,
               name: 'ตัวเลือกเพิ่มเติม',
               is_required: false,
               min_select: 0,
@@ -607,7 +945,7 @@ export const MenuService = {
             })
             .select()
             .single();
-          if (newGroup) groupId = newGroup.id;
+          if (newGroup) groupId = Number(newGroup.id);
         }
 
         if (groupId) {
@@ -620,8 +958,15 @@ export const MenuService = {
           await supabase.from('options').insert(optionRows);
         }
       }
-    } catch (e) {
-      console.warn('Sync to Supabase error:', e);
+
+      return {
+        ...item,
+        id: realItemId,
+        merchant_id: merchantId,
+      };
+    } catch (err) {
+      console.warn('Supabase syncToSupabase error:', err);
+      return null;
     }
   },
 };

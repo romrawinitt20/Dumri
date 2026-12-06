@@ -1,0 +1,1044 @@
+import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { createClient } from "jsr:@supabase/supabase-js@2";
+
+const CORS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+
+function json(data: unknown, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { ...CORS, "Content-Type": "application/json; charset=utf-8" },
+  });
+}
+
+function getAdminClient() {
+  const url = Deno.env.get("SUPABASE_URL") || "";
+  const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+  const anonKey = Deno.env.get("SUPABASE_ANON_KEY") || "";
+  if (!url || !serviceKey || !anonKey) {
+    throw new Error("Missing Supabase environment variables");
+  }
+  return {
+    url,
+    anonKey,
+    admin: createClient(url, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } }),
+  };
+}
+
+function normalizePhone(raw: string): string {
+  return String(raw || "").trim().replace(/[^0-9]/g, "");
+}
+
+function buildRoleScopedAuthEmail(role: string, userId: number, email: string | null | undefined, phone: string): string {
+  const cleanRole = String(role || "customer").trim().toLowerCase();
+  if (cleanRole === "admin") {
+    const cleanEmail = String(email || "").trim().toLowerCase();
+    if (cleanEmail.includes("@")) return cleanEmail;
+    const digits = normalizePhone(phone);
+    return `${digits || "admin"}@phone.dumri.app`;
+  }
+  return `u${userId}.${cleanRole}@auth.dumri.app`;
+}
+
+async function updateAdminAuthSafely(
+  admin: ReturnType<typeof createClient>,
+  authUid: string,
+  targetEmail: string,
+  patch: Record<string, unknown>
+) {
+  let effectiveEmail = targetEmail;
+  try {
+    const { data: existingAuth } = await admin.auth.admin.getUserById(authUid);
+    const currentEmail = String(existingAuth?.user?.email || "").trim().toLowerCase();
+    if (currentEmail.endsWith("@auth.dumri.app")) {
+      effectiveEmail = currentEmail;
+    }
+  } catch {}
+
+  const payload = { ...patch, ...(effectiveEmail.includes("@") ? { email: effectiveEmail } : {}) };
+  let { error: authUpdErr } = await admin.auth.admin.updateUserById(authUid, payload);
+  if (authUpdErr && /already|exists|registered/i.test(authUpdErr.message || "")) {
+    // Email is held by another app's Google/role account — keep internal auth email intact and still sync password/metadata
+    const { email: _ignored, ...patchWithoutEmail } = payload;
+    const retry = await admin.auth.admin.updateUserById(authUid, patchWithoutEmail);
+    authUpdErr = retry.error;
+  }
+  return authUpdErr;
+}
+
+async function resolveOwnerCaller(
+  req: Request,
+  url: string,
+  anonKey: string,
+  admin: ReturnType<typeof createClient>
+) {
+  const authHeader = req.headers.get("Authorization") || "";
+  const jwt = authHeader.replace(/^Bearer\s+/i, "").trim();
+  if (!jwt || jwt === anonKey || jwt.startsWith("token-")) {
+    return { ok: false as const, status: 401, error: "กรุณาเข้าสู่ระบบ Super Admin ก่อนดำเนินการ" };
+  }
+
+  // Strictly verify real cryptographically-signed Supabase Auth JWT
+  const userClient = createClient(url, anonKey, {
+    global: { headers: { Authorization: `Bearer ${jwt}` } },
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+
+  const { data: authData, error: authErr } = await userClient.auth.getUser(jwt);
+  if (authErr || !authData?.user) {
+    return { ok: false as const, status: 401, error: "เซสชันหมดอายุ กรุณาเข้าสู่ระบบ Super Admin ใหม่อีกครั้ง" };
+  }
+
+  const { data: dbUser } = await admin
+    .from("users")
+    .select("id, auth_uid, full_name, phone, email, role, status")
+    .eq("auth_uid", authData.user.id)
+    .maybeSingle();
+
+  if (!dbUser || dbUser.role !== "admin" || dbUser.status !== "active") {
+    return { ok: false as const, status: 403, error: "ไม่มีสิทธิ์เข้าถึง: ต้องเป็นบัญชีผู้ดูแลระบบที่เปิดใช้งาน" };
+  }
+
+  const { data: adminProfile } = await admin
+    .from("admin_profiles")
+    .select("user_id, admin_level, is_active")
+    .eq("user_id", dbUser.id)
+    .maybeSingle();
+
+  if (!adminProfile || !adminProfile.is_active || adminProfile.admin_level !== "owner") {
+    return { ok: false as const, status: 403, error: "ไม่มีสิทธิ์เข้าถึง: สงวนสิทธิ์เฉพาะ Super Admin (Owner) เท่านั้น" };
+  }
+
+  return { ok: true as const, jwt, userClient, dbUser };
+}
+
+Deno.serve(async (req: Request) => {
+  if (req.method === "OPTIONS") {
+    return new Response("ok", { headers: CORS });
+  }
+  if (req.method !== "POST") {
+    return json({ ok: false, error: "Method not allowed" }, 405);
+  }
+
+  try {
+    const { url, anonKey, admin } = getAdminClient();
+    const body = await req.json().catch(() => ({}));
+    const action = String(body?.action || "");
+
+    // =========================================================================
+    // ACTION 1: Issue real Supabase Auth link for verified bcrypt credentials
+    // (Solves phone-only logins & new registrations so every user gets a real JWT!)
+    // =========================================================================
+    if (action === "issue_real_jwt_for_credentials") {
+      const identifier = String(body?.identifier || "").trim();
+      const password = String(body?.password || "").trim();
+      const requestedRole = String(body?.role || "").trim().toLowerCase() || null;
+      if (!identifier || !password) {
+        return json({ ok: false, error: "กรุณาระบุบัญชีและรหัสผ่าน" }, 400);
+      }
+
+      // Verify credentials strictly against role-aware rate-limited Postgres bcrypt fn_auth_login_v3 FIRST!
+      const { data: loginRes, error: loginErr } = await admin.rpc("fn_auth_login_v3", {
+        p_identifier: identifier,
+        p_password: password,
+        p_role: requestedRole,
+      });
+
+      if (loginErr || !loginRes?.ok || !loginRes?.user) {
+        return json(
+          {
+            ok: false,
+            role_mismatch: Boolean(loginRes?.role_mismatch),
+            available_roles: loginRes?.available_roles || [],
+            error: loginRes?.error || loginErr?.message || "อีเมล/เบอร์โทรศัพท์ หรือรหัสผ่านไม่ถูกต้อง",
+          },
+          401
+        );
+      }
+
+      const row = loginRes.user;
+      const userId = Number(row.id);
+      const targetRole = String(row.role || "customer");
+      let authEmail = buildRoleScopedAuthEmail(targetRole, userId, row.email, row.phone);
+      let authUid: string | null = row.auth_uid || null;
+
+      if (authUid) {
+        const { data: existingAuth, error: getErr } = await admin.auth.admin.getUserById(authUid);
+        if (!getErr && existingAuth?.user) {
+          // Preserve existing auth.users email to avoid cross-role collisions on shared real emails!
+          const existingEmail = String(existingAuth.user.email || "").trim().toLowerCase();
+          if (existingEmail.includes("@")) {
+            authEmail = existingEmail;
+          }
+          const { error: updErr } = await admin.auth.admin.updateUserById(authUid, {
+            email: authEmail,
+            password,
+            email_confirm: true,
+            user_metadata: { full_name: row.full_name, role: targetRole, phone: row.phone },
+          });
+          if (updErr) {
+            return json({ ok: false, error: `ไม่สามารถซิงก์บัญชีเข้าสู่ระบบได้: ${updErr.message}` }, 500);
+          }
+        } else {
+          authUid = null;
+        }
+      }
+
+      if (!authUid) {
+        // Create dedicated role-scoped Supabase Auth user (1:1 per public.users.id, zero cross-role collision!)
+        let { data: created, error: createErr } = await admin.auth.admin.createUser({
+          email: authEmail,
+          password,
+          email_confirm: true,
+          user_metadata: { full_name: row.full_name, role: targetRole, phone: row.phone },
+          app_metadata: { dumri_user_id: userId, dumri_role: targetRole },
+        });
+
+        // If admin shares real email with another app's account (Customer/Merchant/Rider),
+        // retry immediately with collision-free internal admin auth email u<id>.admin@auth.dumri.app
+        if (createErr && /already|exists|registered/i.test(createErr.message || "") && targetRole === "admin") {
+          authEmail = `u${userId}.admin@auth.dumri.app`;
+          const retryAdmin = await admin.auth.admin.createUser({
+            email: authEmail,
+            password,
+            email_confirm: true,
+            user_metadata: { full_name: row.full_name, role: targetRole, phone: row.phone },
+            app_metadata: { dumri_user_id: userId, dumri_role: targetRole },
+          });
+          created = retryAdmin.data;
+          createErr = retryAdmin.error;
+        }
+
+        if (!createErr && created?.user?.id) {
+          authUid = created.user.id;
+        } else {
+          const { data: listed } = await admin.auth.admin.listUsers({ page: 1, perPage: 1000 });
+          const matched = (listed?.users || []).find(
+            (u) => (u.email || "").toLowerCase() === authEmail.toLowerCase()
+          );
+          if (matched?.id) {
+            const providers = Array.isArray(matched.app_metadata?.providers)
+              ? matched.app_metadata.providers.map((p: unknown) => String(p).toLowerCase())
+              : [];
+            const hasExternalOAuth = providers.some((p: string) => p === "google" || p === "facebook" || p === "apple");
+            const { data: linkedOwner } = await admin
+              .from("users")
+              .select("id")
+              .eq("auth_uid", matched.id)
+              .maybeSingle();
+
+            if (hasExternalOAuth || (linkedOwner && Number(linkedOwner.id) !== userId)) {
+              return json(
+                { ok: false, error: "อีเมลนี้เชื่อมต่อกับบัญชีผู้ใช้อื่นแล้ว กรุณาเข้าสู่ระบบด้วยช่องทางเดิม" },
+                409
+              );
+            }
+            authUid = matched.id;
+            await admin.auth.admin.updateUserById(authUid, {
+              password,
+              email_confirm: true,
+              user_metadata: { full_name: row.full_name, role: targetRole, phone: row.phone },
+            });
+          } else {
+            return json(
+              { ok: false, error: createErr?.message || "ไม่สามารถสร้างเซสชันยืนยันตัวตนได้" },
+              500
+            );
+          }
+        }
+
+        await admin.from("users").update({ auth_uid: authUid, updated_at: new Date().toISOString() }).eq("id", userId);
+      }
+
+      return json({
+        ok: true,
+        auth_email: authEmail,
+        user_id: userId,
+        auth_uid: authUid,
+        role: targetRole,
+        available_roles: loginRes.available_roles || [targetRole],
+      });
+    }
+
+    // =========================================================================
+    // ACTION 1B: Sync & Isolate Google / Facebook / SMS OAuth Sessions Across Apps
+    // =========================================================================
+    if (action === "sync_oauth_user") {
+      const authHeader = req.headers.get("authorization") || req.headers.get("Authorization") || "";
+      const bearerToken = authHeader.replace(/^Bearer\s+/i, "").trim();
+      const token = String(body?.accessToken || bearerToken || "").trim();
+      if (!token) return json({ ok: false, error: "Missing OAuth access token" }, 401);
+
+      const { data: authData, error: authErr } = await admin.auth.getUser(token);
+      if (authErr || !authData?.user) {
+        return json({ ok: false, error: "ไม่สามารถยืนยันตัวตนจากระบบได้" }, 401);
+      }
+
+      const authUser = authData.user;
+      const authUid = authUser.id;
+      const isEmailVerified = Boolean((authUser as any).email_confirmed_at || (authUser as any).confirmed_at);
+      const isPhoneVerified = Boolean((authUser as any).phone_confirmed_at);
+      const email = (authUser.email || "").trim().toLowerCase().slice(0, 120);
+      const rawAuthPhone = String(authUser.phone || "").replace(/[^0-9+]/g, "");
+      const normalizedLocalPhone = rawAuthPhone.startsWith("+66")
+        ? `0${rawAuthPhone.slice(3)}`.slice(0, 20)
+        : rawAuthPhone.startsWith("66") && rawAuthPhone.length >= 11
+        ? `0${rawAuthPhone.slice(2)}`.slice(0, 20)
+        : rawAuthPhone.slice(0, 20);
+      const meta = (authUser.user_metadata || {}) as Record<string, any>;
+      const displayName = String(
+        meta.full_name || meta.name || email.split("@")[0] || (normalizedLocalPhone ? `ผู้ใช้ ${normalizedLocalPhone.slice(-4)}` : "ผู้ใช้ Dumri")
+      )
+        .trim()
+        .slice(0, 120);
+      const avatarUrl = String(meta.avatar_url || meta.picture || "").trim();
+      const requestedRole = String(body?.roleHint || "customer").trim().toLowerCase();
+      const isAdminRequested = requestedRole === "admin";
+      const safeNewRole: "customer" | "merchant" | "rider" =
+        requestedRole === "merchant" || requestedRole === "rider" ? requestedRole : "customer";
+      const strictRole = body?.strictRole === true;
+
+      const hasVerifiedEmail = Boolean(email && isEmailVerified && !email.includes("%") && !email.includes("_"));
+      const hasVerifiedPhone = Boolean(normalizedLocalPhone && isPhoneVerified);
+      const nowIso = new Date().toISOString();
+
+      const formatProfileResponse = (row: any) => ({
+        id: row.id,
+        auth_uid: row.auth_uid || authUid,
+        phone: row.phone || "",
+        full_name: row.full_name || displayName,
+        email: row.email || email,
+        role: row.role || safeNewRole,
+        status: row.status || (safeNewRole === "customer" ? "active" : "pending"),
+        avatar_url: row.avatar_url || avatarUrl,
+        created_at: row.created_at || nowIso,
+      });
+
+      const ensureCompanionProfile = async (userId: number) => {
+        if (safeNewRole === "customer") {
+          try {
+            await admin.from("customer_profiles").upsert({ user_id: userId });
+          } catch {}
+        } else if (safeNewRole === "rider") {
+          try {
+            await admin.from("rider_wallet_accounts").upsert({ rider_id: userId, balance: 0.0 });
+          } catch {}
+        }
+      };
+
+      const findExistingUserForRole = async (): Promise<any | null> => {
+        if (hasVerifiedPhone) {
+          const { data: byPhone } = await admin
+            .from("users")
+            .select("*")
+            .in("phone", [normalizedLocalPhone, rawAuthPhone].filter(Boolean))
+            .eq("role", safeNewRole)
+            .neq("role", "admin")
+            .maybeSingle();
+          if (byPhone) return byPhone;
+        }
+        if (hasVerifiedEmail) {
+          const { data: byEmailList } = await admin
+            .from("users")
+            .select("*")
+            .ilike("email", email)
+            .eq("role", safeNewRole)
+            .neq("role", "admin")
+            .limit(5);
+          const exactMatch = (byEmailList || []).find(
+            (row: any) => String(row?.email || "").trim().toLowerCase() === email
+          );
+          if (exactMatch) return exactMatch;
+        }
+        return null;
+      };
+
+      const mintRoleScopedSession = async (targetUser: any, isNewUser: boolean) => {
+        let roleAuthUid: string | null = targetUser.auth_uid || null;
+        let roleAuthEmail = `u${targetUser.id}.${safeNewRole}@auth.dumri.app`;
+
+        if (roleAuthUid) {
+          const { data: existingAuth, error: getAuthErr } = await admin.auth.admin.getUserById(roleAuthUid);
+          if (!getAuthErr && existingAuth?.user) {
+            const existingAuthEmail = String(existingAuth.user.email || "").trim().toLowerCase();
+            if (existingAuthEmail.includes("@")) {
+              roleAuthEmail = existingAuthEmail;
+            }
+          } else {
+            roleAuthUid = null;
+          }
+        }
+
+        if (!roleAuthUid) {
+          const randomPwd = `${crypto.randomUUID()}${crypto.randomUUID()}`;
+          const createPayload = {
+            email: roleAuthEmail,
+            password: randomPwd,
+            email_confirm: true,
+            user_metadata: {
+              full_name: targetUser.full_name || displayName,
+              role: safeNewRole,
+              phone: targetUser.phone || "",
+            },
+            app_metadata: { dumri_user_id: targetUser.id, dumri_role: safeNewRole },
+          };
+          let { data: createdAuth, error: createAuthErr } = await admin.auth.admin.createUser(createPayload);
+          if (createAuthErr && /already|exists|registered/i.test(createAuthErr.message || "")) {
+            roleAuthEmail = `u${targetUser.id}.${safeNewRole}.${Date.now().toString().slice(-4)}@auth.dumri.app`;
+            const retry = await admin.auth.admin.createUser({ ...createPayload, email: roleAuthEmail });
+            createdAuth = retry.data;
+            createAuthErr = retry.error;
+          }
+          if (createAuthErr || !createdAuth?.user?.id) {
+            return json(
+              { ok: false, error: createAuthErr?.message || "ไม่สามารถสร้างบัญชีเชื่อมต่อสำหรับแอปนี้ได้" },
+              500
+            );
+          }
+          roleAuthUid = createdAuth.user.id;
+          await admin
+            .from("users")
+            .update({ auth_uid: roleAuthUid, updated_at: nowIso })
+            .eq("id", targetUser.id);
+          targetUser = { ...targetUser, auth_uid: roleAuthUid };
+        }
+
+        const { data: linkData, error: linkErr } = await admin.auth.admin.generateLink({
+          type: "magiclink",
+          email: roleAuthEmail,
+        });
+        const tokenHash = linkData?.properties?.hashed_token || "";
+        if (linkErr || !tokenHash) {
+          return json(
+            { ok: false, error: "ไม่สามารถสร้างเซสชันสำหรับบัญชีของแอปนี้ได้ กรุณาลองใหม่อีกครั้ง" },
+            500
+          );
+        }
+
+        return json({
+          ok: true,
+          isNewUser,
+          switchedSession: true,
+          sessionExchange: { tokenHash, type: "magiclink" },
+          profile: formatProfileResponse(targetUser),
+        });
+      };
+
+      const { data: byUid } = await admin.from("users").select("*").eq("auth_uid", authUid).maybeSingle();
+
+      // Case 0: Admin portal (DUMRI BACK) — NEVER downgrade to customer and NEVER auto-create an admin!
+      if (isAdminRequested) {
+        if (byUid && String(byUid.role || "") === "admin") {
+          if (byUid.status === "banned" || byUid.status === "suspended") {
+            return json({ ok: false, error: "บัญชีผู้ดูแลระบบถูกระงับสิทธิ์การใช้งาน" }, 403);
+          }
+          const updates: Record<string, any> = { last_login_at: nowIso, updated_at: nowIso };
+          if (!byUid.avatar_url && avatarUrl) updates.avatar_url = avatarUrl;
+          const { data: updatedRow } = await admin
+            .from("users")
+            .update(updates)
+            .eq("id", byUid.id)
+            .select("*")
+            .maybeSingle();
+          return json({
+            ok: true,
+            isNewUser: false,
+            switchedSession: false,
+            profile: formatProfileResponse(updatedRow || { ...byUid, ...updates }),
+          });
+        }
+        return json(
+          {
+            ok: false,
+            code: "ROLE_MISMATCH",
+            actualRole: byUid?.role || null,
+            expectedRole: "admin",
+            error: "บัญชีนี้ไม่มีสิทธิ์ผู้ดูแลระบบ (Admin)",
+          },
+          403
+        );
+      }
+
+      // Case 1: Existing user already bound to this exact role
+      if (byUid && String(byUid.role || "") === safeNewRole) {
+        if (byUid.status === "banned") {
+          return json({ ok: false, error: "บัญชีของคุณถูกแบนถาวร" }, 403);
+        }
+        const updates: Record<string, any> = { last_login_at: nowIso, updated_at: nowIso };
+        if (!byUid.avatar_url && avatarUrl) updates.avatar_url = avatarUrl;
+        if (!byUid.full_name && displayName) updates.full_name = displayName;
+        if (!byUid.email && hasVerifiedEmail) updates.email = email;
+        if (hasVerifiedPhone && (!byUid.phone || String(byUid.phone).startsWith("g"))) {
+          updates.phone = normalizedLocalPhone;
+        }
+        const { data: updatedRow } = await admin.from("users").update(updates).eq("id", byUid.id).select("*").maybeSingle();
+        const finalRow = updatedRow || { ...byUid, ...updates };
+        return json({
+          ok: true,
+          isNewUser: false,
+          switchedSession: false,
+          profile: formatProfileResponse(finalRow),
+        });
+      }
+
+      // Case 2: OAuth uid belongs to another role -> resolve or auto-create independent account for safeNewRole
+      if (byUid && String(byUid.role || "") !== safeNewRole) {
+        if (!hasVerifiedEmail && !hasVerifiedPhone) {
+          if (strictRole) {
+            const matchedAppName =
+              byUid.role === "rider"
+                ? "Dumri Rider"
+                : byUid.role === "merchant"
+                ? "Dumri Merchant"
+                : byUid.role === "admin"
+                ? "DUMRI BACK"
+                : "Dumri (ลูกค้า)";
+            return json(
+              {
+                ok: false,
+                code: "ROLE_MISMATCH",
+                actualRole: byUid.role,
+                expectedRole: safeNewRole,
+                error: `บัญชี Google นี้ผูกกับแอป ${matchedAppName} อยู่แล้ว กรุณาเข้าใช้งานผ่านแอป ${matchedAppName}`,
+              },
+              403
+            );
+          }
+        }
+
+        let targetUser = await findExistingUserForRole();
+        let isNewRoleAccount = false;
+
+        if (targetUser) {
+          if (targetUser.status === "banned") {
+            return json({ ok: false, error: "บัญชีของคุณถูกแบนถาวร" }, 403);
+          }
+          const updates: Record<string, any> = { last_login_at: nowIso, updated_at: nowIso };
+          if (!targetUser.avatar_url && avatarUrl) updates.avatar_url = avatarUrl;
+          if (!targetUser.full_name && displayName) updates.full_name = displayName;
+          if (!targetUser.email && hasVerifiedEmail) updates.email = email;
+          if (hasVerifiedPhone && (!targetUser.phone || String(targetUser.phone).startsWith("g"))) {
+            updates.phone = normalizedLocalPhone;
+          }
+          const { data: updatedRow } = await admin
+            .from("users")
+            .update(updates)
+            .eq("id", targetUser.id)
+            .select("*")
+            .maybeSingle();
+          targetUser = updatedRow || { ...targetUser, ...updates };
+          await ensureCompanionProfile(targetUser.id);
+        } else {
+          if (safeNewRole === "customer" && hasVerifiedPhone) {
+            const { data: bannedRow } = await admin
+              .from("banned_phones")
+              .select("id")
+              .eq("normalized_phone", normalizedLocalPhone)
+              .eq("is_banned", true)
+              .maybeSingle();
+            if (bannedRow) {
+              return json(
+                { ok: false, error: "หมายเลขโทรศัพท์นี้ถูกระงับสิทธิ์การสั่งอาหารชั่วคราว กรุณาติดต่อฝ่ายสนับสนุน" },
+                403
+              );
+            }
+          }
+
+          const phoneToStore = hasVerifiedPhone
+            ? normalizedLocalPhone
+            : `g${crypto.randomUUID().replace(/-/g, "").slice(0, 11)}`;
+          const initialStatus = safeNewRole === "customer" ? "active" : "pending";
+          const { data: insertedRoleUser, error: insRoleErr } = await admin
+            .from("users")
+            .insert({
+              auth_uid: null,
+              email: hasVerifiedEmail ? email : null,
+              phone: phoneToStore,
+              password_hash: "",
+              full_name: displayName,
+              role: safeNewRole,
+              status: initialStatus,
+              avatar_url: avatarUrl || null,
+              last_login_at: nowIso,
+            })
+            .select("*")
+            .single();
+
+          if (insRoleErr || !insertedRoleUser) {
+            return json({ ok: false, error: insRoleErr?.message || "ไม่สามารถสร้างบัญชีผู้ใช้ได้" }, 500);
+          }
+          targetUser = insertedRoleUser;
+          isNewRoleAccount = true;
+          await ensureCompanionProfile(targetUser.id);
+        }
+
+        return await mintRoleScopedSession(targetUser, isNewRoleAccount);
+      }
+
+      // Case 3: Fresh OAuth uid (not yet bound to any public.users row)
+      const existingUser = await findExistingUserForRole();
+      if (existingUser) {
+        if (existingUser.status === "banned") {
+          return json({ ok: false, error: "บัญชีของคุณถูกแบนถาวร" }, 403);
+        }
+        const updates: Record<string, any> = { last_login_at: nowIso, updated_at: nowIso };
+        if (!existingUser.auth_uid) updates.auth_uid = authUid;
+        if (!existingUser.avatar_url && avatarUrl) updates.avatar_url = avatarUrl;
+        if (!existingUser.full_name && displayName) updates.full_name = displayName;
+        if (!existingUser.email && hasVerifiedEmail) updates.email = email;
+        if (hasVerifiedPhone && (!existingUser.phone || String(existingUser.phone).startsWith("g"))) {
+          updates.phone = normalizedLocalPhone;
+        }
+
+        const { data: updatedRow } = await admin.from("users").update(updates).eq("id", existingUser.id).select("*").maybeSingle();
+        const finalRow = updatedRow || { ...existingUser, ...updates };
+        await ensureCompanionProfile(finalRow.id);
+
+        if (existingUser.auth_uid && existingUser.auth_uid !== authUid) {
+          return await mintRoleScopedSession(finalRow, false);
+        }
+
+        return json({
+          ok: true,
+          isNewUser: false,
+          switchedSession: false,
+          profile: formatProfileResponse(finalRow),
+        });
+      }
+
+      if (safeNewRole === "customer" && hasVerifiedPhone) {
+        const { data: bannedRow } = await admin
+          .from("banned_phones")
+          .select("id")
+          .eq("normalized_phone", normalizedLocalPhone)
+          .eq("is_banned", true)
+          .maybeSingle();
+        if (bannedRow) {
+          return json(
+            { ok: false, error: "หมายเลขโทรศัพท์นี้ถูกระงับสิทธิ์การสั่งอาหารชั่วคราว กรุณาติดต่อฝ่ายสนับสนุน" },
+            403
+          );
+        }
+      }
+
+      const phoneToStore = hasVerifiedPhone ? normalizedLocalPhone : `g${authUid.replace(/-/g, "").slice(0, 11)}`;
+      const initialStatus = safeNewRole === "customer" ? "active" : "pending";
+      const { data: insertedUser, error: insErr } = await admin
+        .from("users")
+        .insert({
+          auth_uid: authUid,
+          email: hasVerifiedEmail ? email : null,
+          phone: phoneToStore,
+          password_hash: "",
+          full_name: displayName,
+          role: safeNewRole,
+          status: initialStatus,
+          avatar_url: avatarUrl || null,
+          last_login_at: nowIso,
+        })
+        .select("*")
+        .single();
+
+      if (insErr || !insertedUser) {
+        return json({ ok: false, error: insErr?.message || "ไม่สามารถสร้างบัญชีผู้ใช้ได้" }, 500);
+      }
+
+      await ensureCompanionProfile(insertedUser.id);
+
+      return json({
+        ok: true,
+        isNewUser: true,
+        switchedSession: false,
+        profile: formatProfileResponse(insertedUser),
+      });
+    }
+
+    // All remaining actions strictly require active Super Admin (owner) JWT!
+    const owner = await resolveOwnerCaller(req, url, anonKey, admin);
+    if (!owner.ok) {
+      return json({ ok: false, error: owner.error }, owner.status);
+    }
+
+    // =========================================================================
+    // ACTION 2: Super Admin updates own profile, email & password in BOTH auth.users & public.users
+    // =========================================================================
+    if (action === "owner_update_super_admin_credentials") {
+      const fullName = String(body?.full_name || owner.dbUser.full_name || "").trim();
+      const phone = normalizePhone(body?.phone ?? owner.dbUser.phone ?? "");
+      const email = String(body?.email || owner.dbUser.email || "").trim().toLowerCase();
+      const newPassword = String(body?.new_password || "").trim();
+      const currentPassword = String(body?.current_password || "").trim();
+
+      if (fullName.length < 2) {
+        return json({ ok: false, error: "กรุณากรอกชื่อ-นามสกุลอย่างน้อย 2 ตัวอักษร" }, 400);
+      }
+      if (phone.length < 9 || phone.length > 10) {
+        return json({ ok: false, error: "กรุณากรอกเบอร์โทรศัพท์ 9-10 หลักให้ถูกต้อง" }, 400);
+      }
+      if (!email.includes("@")) {
+        return json({ ok: false, error: "กรุณากรอกอีเมลให้ถูกต้อง" }, 400);
+      }
+      if (newPassword.length > 0 && newPassword.length < 6) {
+        return json({ ok: false, error: "รหัสผ่านใหม่ต้องมีความยาวอย่างน้อย 6 ตัวอักษร" }, 400);
+      }
+
+      // Mandatory current password verification whenever changing email or password
+      const isSensitiveChange =
+        newPassword.length > 0 || email !== String(owner.dbUser.email || "").trim().toLowerCase();
+      if (isSensitiveChange && currentPassword.length === 0) {
+        return json({ ok: false, error: "กรุณาระบุรหัสผ่านปัจจุบันเพื่อยืนยันการเปลี่ยนแปลงอีเมลหรือรหัสผ่าน" }, 400);
+      }
+      if (currentPassword.length > 0) {
+        const { data: checkRes, error: checkErr } = await admin.rpc("fn_auth_login_v3", {
+          p_identifier: owner.dbUser.email || owner.dbUser.phone,
+          p_password: currentPassword,
+          p_role: "admin",
+        });
+        if (checkErr || !checkRes?.ok) {
+          return json({ ok: false, error: "รหัสผ่านปัจจุบันไม่ถูกต้อง" }, 400);
+        }
+      }
+
+      // 1) Update public.users (including bcrypt password_hash) + admin_access_audit FIRST via JWT-scoped Owner RPC
+      const { data: rpcData, error: rpcErr } = await owner.userClient.rpc(
+        "fn_owner_update_super_admin_credentials",
+        {
+          p_full_name: fullName,
+          p_phone: phone,
+          p_email: email,
+          p_new_password: newPassword.length >= 6 ? newPassword : null,
+        }
+      );
+
+      if (rpcErr) {
+        return json({ ok: false, error: rpcErr.message }, 400);
+      }
+
+      // 2) Sync Supabase Auth (auth.users) SECOND after DB commit succeeds so JWT sign-in always matches
+      const authPatch: Record<string, unknown> = {
+        email_confirm: true,
+        user_metadata: { full_name: fullName, role: "admin", phone },
+      };
+      if (newPassword.length >= 6) {
+        authPatch.password = newPassword;
+      }
+
+      const authUpdErr = await updateAdminAuthSafely(admin, owner.dbUser.auth_uid, email, authPatch);
+      if (authUpdErr) {
+        return json(
+          { ok: false, error: `อัปเดตฐานข้อมูลแล้วแต่ไม่สามารถซิงก์บัญชี Supabase Auth ได้: ${authUpdErr.message}` },
+          400
+        );
+      }
+
+      return json({
+        ok: true,
+        profile: rpcData,
+        synced_supabase_auth: true,
+        password_changed: newPassword.length >= 6,
+      });
+    }
+
+    // =========================================================================
+    // ACTION 3: Super Admin creates a real Staff Admin (Verifier / Support) in Supabase
+    // =========================================================================
+    if (action === "owner_create_staff_admin") {
+      const fullName = String(body?.full_name || "").trim();
+      const phone = normalizePhone(body?.phone || "");
+      const email = String(body?.email || "").trim().toLowerCase();
+      const password = String(body?.password || "").trim();
+      const subRole = body?.sub_role === "support" ? "support" : "verifier";
+      const areaScope = body?.area_scope && typeof body.area_scope === "object" ? body.area_scope : { mode: "all" };
+      const permissions =
+        body?.permissions && typeof body.permissions === "object"
+          ? body.permissions
+          : subRole === "verifier"
+          ? { "users.verify": true, "payments.verify": true }
+          : { "orders.view": true, "orders.cancel": true, "refunds.view": true, "refunds.resolve": true };
+
+      if (fullName.length < 2 || phone.length < 9 || phone.length > 10 || !email.includes("@") || password.length < 6) {
+        return json({ ok: false, error: "ข้อมูลชื่อ เบอร์โทร อีเมล หรือรหัสผ่าน (อย่างน้อย 6 ตัว) ไม่ครบถ้วน" }, 400);
+      }
+
+      const [dupByPhone, dupByEmail] = await Promise.all([
+        admin.from("users").select("id, full_name").eq("phone", phone).eq("role", "admin").maybeSingle(),
+        admin.from("users").select("id, full_name").eq("email", email).eq("role", "admin").maybeSingle(),
+      ]);
+      const dupUser = dupByPhone.data || dupByEmail.data;
+
+      if (dupUser) {
+        return json({ ok: false, error: `อีเมลหรือเบอร์โทรนี้มีบัญชีแอดมินอยู่ในระบบแล้ว (${dupUser.full_name})` }, 409);
+      }
+
+      let staffAuthEmail = email;
+      let { data: authCreated, error: authCreateErr } = await admin.auth.admin.createUser({
+        email: staffAuthEmail,
+        password,
+        email_confirm: true,
+        user_metadata: { full_name: fullName, role: "admin", phone },
+      });
+      if (authCreateErr && /already|exists|registered/i.test(authCreateErr.message || "")) {
+        // Real email already used by another role (e.g., customer/merchant) — assign dedicated admin internal auth email!
+        staffAuthEmail = `admin.${phone}.${Date.now().toString().slice(-4)}@auth.dumri.app`;
+        const retry = await admin.auth.admin.createUser({
+          email: staffAuthEmail,
+          password,
+          email_confirm: true,
+          user_metadata: { full_name: fullName, role: "admin", phone },
+        });
+        authCreated = retry.data;
+        authCreateErr = retry.error;
+      }
+      if (authCreateErr || !authCreated?.user?.id) {
+        return json({ ok: false, error: authCreateErr?.message || "ไม่สามารถสร้างบัญชี Auth ได้" }, 400);
+      }
+
+      const { data: insertedUser, error: insUserErr } = await admin
+        .from("users")
+        .insert({
+          auth_uid: authCreated.user.id,
+          phone,
+          email,
+          full_name: fullName,
+          role: "admin",
+          status: "active",
+          password_hash: "",
+        })
+        .select("id, created_at, updated_at")
+        .single();
+
+      if (insUserErr || !insertedUser) {
+        await admin.auth.admin.deleteUser(authCreated.user.id).catch(() => {});
+        return json({ ok: false, error: insUserErr?.message || "ไม่สามารถสร้างบัญชีผู้ใช้ในฐานข้อมูลได้" }, 500);
+      }
+
+      await admin.rpc("fn_service_set_user_password", {
+        p_user_id: insertedUser.id,
+        p_password: password,
+      });
+
+      const allowedKeys = new Set([
+        "users.verify",
+        "payments.verify",
+        "refunds.view",
+        "refunds.resolve",
+        "orders.view",
+        "orders.cancel",
+        "finance.read",
+        "finance.expenses.manage",
+      ]);
+      const cleanPerms: Record<string, boolean> = {};
+      for (const [k, v] of Object.entries(permissions)) {
+        if (allowedKeys.has(k) && typeof v === "boolean") cleanPerms[k] = v;
+      }
+
+      const { error: apErr } = await admin.from("admin_profiles").upsert(
+        {
+          user_id: insertedUser.id,
+          admin_level: "staff",
+          sub_role: subRole,
+          permissions: cleanPerms,
+          area_scope: areaScope,
+          is_active: true,
+          created_by_id: owner.dbUser.id,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "user_id" }
+      );
+      if (apErr) {
+        return json({ ok: false, error: apErr.message }, 500);
+      }
+
+      await admin.from("admin_access_audit").insert({
+        actor_id: owner.dbUser.id,
+        actor_name: owner.dbUser.full_name,
+        target_user_id: insertedUser.id,
+        target_name: fullName,
+        action: "ADMIN_GRANTED",
+        new_permissions: cleanPerms,
+        new_summary: `${subRole === "verifier" ? "แอดมินตรวจสอบ" : "แอดมินประสานงาน"} • ${email}`,
+      });
+
+      return json({
+        ok: true,
+        user_id: insertedUser.id,
+        full_name: fullName,
+        phone,
+        email,
+        sub_role: subRole,
+        admin_level: "staff",
+        area_scope: areaScope,
+        created_at: insertedUser.created_at,
+      });
+    }
+
+    // =========================================================================
+    // ACTION 4: Super Admin updates Staff Admin profile/role/scope/password
+    // =========================================================================
+    if (action === "owner_update_staff_admin") {
+      const targetUserId = Number(body?.target_user_id);
+      if (!targetUserId || targetUserId === Number(owner.dbUser.id)) {
+        return json({ ok: false, error: "ไม่สามารถแก้ไขบัญชี Super Admin ผ่านคำสั่งนี้ได้" }, 400);
+      }
+
+      const { data: targetUser } = await admin
+        .from("users")
+        .select("id, auth_uid, full_name, phone, email, status")
+        .eq("id", targetUserId)
+        .maybeSingle();
+
+      if (!targetUser) {
+        return json({ ok: false, error: "ไม่พบบัญชีแอดมินที่ต้องการแก้ไข" }, 404);
+      }
+
+      const fullName = String(body?.full_name ?? targetUser.full_name).trim();
+      const phone = normalizePhone(body?.phone ?? targetUser.phone);
+      const email = String(body?.email ?? targetUser.email ?? "").trim().toLowerCase();
+      const password = String(body?.password || "").trim();
+      const subRole = body?.sub_role === "support" ? "support" : "verifier";
+      const areaScope = body?.area_scope && typeof body.area_scope === "object" ? body.area_scope : { mode: "all" };
+      const isActive = typeof body?.is_active === "boolean" ? body.is_active : targetUser.status === "active";
+      const cleanPerms =
+        subRole === "verifier"
+          ? { "users.verify": true, "payments.verify": true }
+          : { "orders.view": true, "orders.cancel": true, "refunds.view": true, "refunds.resolve": true };
+
+      // 1) Update public.users + admin_profiles FIRST so DB validation failures never split-brain auth.users
+      const { error: uErr } = await admin
+        .from("users")
+        .update({
+          full_name: fullName,
+          phone,
+          email,
+          status: isActive ? "active" : "suspended",
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", targetUserId);
+
+      if (uErr) return json({ ok: false, error: uErr.message }, 400);
+
+      if (password.length >= 6) {
+        await admin.rpc("fn_service_set_user_password", {
+          p_user_id: targetUserId,
+          p_password: password,
+        });
+      }
+
+      const { error: apUpdErr } = await admin
+        .from("admin_profiles")
+        .update({
+          sub_role: subRole,
+          permissions: cleanPerms,
+          area_scope: areaScope,
+          is_active: isActive,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("user_id", targetUserId);
+      if (apUpdErr) return json({ ok: false, error: apUpdErr.message }, 400);
+
+      // 2) Sync Supabase Auth (auth.users) SECOND
+      if (targetUser.auth_uid) {
+        const authPatch: Record<string, unknown> = {
+          email_confirm: true,
+          ban_duration: isActive ? "none" : "876000h",
+        };
+        if (password.length >= 6) authPatch.password = password;
+        const authUpdErr = await updateAdminAuthSafely(admin, targetUser.auth_uid, email, authPatch);
+        if (authUpdErr) {
+          return json({ ok: false, error: authUpdErr.message }, 400);
+        }
+      }
+
+      await admin.from("admin_access_audit").insert({
+        actor_id: owner.dbUser.id,
+        actor_name: owner.dbUser.full_name,
+        target_user_id: targetUserId,
+        target_name: fullName,
+        action: "ADMIN_PERMISSIONS_UPDATED",
+        old_summary: `${targetUser.email} • ${targetUser.phone}`,
+        new_summary: `${subRole === "verifier" ? "แอดมินตรวจสอบ" : "แอดมินประสานงาน"} (${isActive ? "เปิดใช้งาน" : "ระงับชั่วคราว"})`,
+      });
+
+      return json({ ok: true, user_id: targetUserId });
+    }
+
+    // =========================================================================
+    // ACTION 5: Toggle Active/Suspended OR Delete Staff Admin
+    // =========================================================================
+    if (action === "owner_toggle_staff_admin") {
+      const targetUserId = Number(body?.target_user_id);
+      if (!targetUserId || targetUserId === Number(owner.dbUser.id)) {
+        return json({ ok: false, error: "ไม่สามารถระงับบัญชี Super Admin ได้" }, 400);
+      }
+      const { data: targetUser } = await admin
+        .from("users")
+        .select("id, auth_uid, full_name, status")
+        .eq("id", targetUserId)
+        .maybeSingle();
+      const { data: ap } = await admin
+        .from("admin_profiles")
+        .select("is_active, admin_level")
+        .eq("user_id", targetUserId)
+        .maybeSingle();
+      if (!targetUser || !ap || ap.admin_level === "owner") {
+        return json({ ok: false, error: "ไม่พบบัญชีพนักงานแอดมิน" }, 404);
+      }
+
+      const nextActive = !ap.is_active;
+      await admin.from("admin_profiles").update({ is_active: nextActive, updated_at: new Date().toISOString() }).eq("user_id", targetUserId);
+      await admin.from("users").update({ status: nextActive ? "active" : "suspended", updated_at: new Date().toISOString() }).eq("id", targetUserId);
+      if (targetUser.auth_uid) {
+        await admin.auth.admin.updateUserById(targetUser.auth_uid, { ban_duration: nextActive ? "none" : "876000h" });
+      }
+      await admin.from("admin_access_audit").insert({
+        actor_id: owner.dbUser.id,
+        actor_name: owner.dbUser.full_name,
+        target_user_id: targetUserId,
+        target_name: targetUser.full_name,
+        action: nextActive ? "ADMIN_PERMISSIONS_UPDATED" : "ADMIN_REVOKED",
+        old_summary: ap.is_active ? "เปิดใช้งาน" : "ระงับชั่วคราว",
+        new_summary: nextActive ? "เปิดใช้งานอีกครั้ง" : "ระงับสิทธิ์ชั่วคราว",
+      });
+
+      return json({ ok: true, user_id: targetUserId, is_active: nextActive });
+    }
+
+    if (action === "owner_delete_staff_admin") {
+      const targetUserId = Number(body?.target_user_id);
+      if (!targetUserId || targetUserId === Number(owner.dbUser.id)) {
+        return json({ ok: false, error: "ไม่สามารถลบบัญชี Super Admin ได้" }, 400);
+      }
+      const { data: targetUser } = await admin
+        .from("users")
+        .select("id, auth_uid, full_name")
+        .eq("id", targetUserId)
+        .maybeSingle();
+      if (!targetUser) return json({ ok: false, error: "ไม่พบบัญชีแอดมิน" }, 404);
+
+      const { error: revErr } = await owner.userClient.rpc("fn_owner_revoke_admin", { p_user_id: targetUserId });
+      if (revErr) return json({ ok: false, error: revErr.message }, 400);
+
+      await admin.from("users").update({ status: "suspended", updated_at: new Date().toISOString() }).eq("id", targetUserId);
+      if (targetUser.auth_uid) {
+        await admin.auth.admin.updateUserById(targetUser.auth_uid, { ban_duration: "876000h" });
+      }
+      await admin.from("admin_access_audit").insert({
+        actor_id: owner.dbUser.id,
+        actor_name: owner.dbUser.full_name,
+        target_user_id: targetUserId,
+        target_name: targetUser.full_name,
+        action: "ADMIN_DELETED",
+        new_summary: "ถอนสิทธิ์ผู้ดูแลระบบถาวร (ไม่สามารถเข้าสู่ระบบแอดมินได้อีก)",
+      });
+
+      return json({ ok: true, user_id: targetUserId });
+    }
+
+    return json({ ok: false, error: `Unknown action: ${action}` }, 400);
+  } catch (err: any) {
+    return json({ ok: false, error: err?.message || "Internal server error" }, 500);
+  }
+});

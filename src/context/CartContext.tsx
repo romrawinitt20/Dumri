@@ -30,6 +30,8 @@ export type DBOrderItemPayload = {
 type CartContextType = {
   merchantId: number | null;
   merchantName: string | null;
+  deliveryMode: 'delivery' | 'pickup';
+  setDeliveryMode: (mode: 'delivery' | 'pickup') => void;
   items: CartItem[];
   itemCount: number;
   subtotal: number;
@@ -39,6 +41,10 @@ type CartContextType = {
   clearCart: () => void;
   setCartMerchant: (id: number, name: string) => void;
   toDBPayload: () => DBOrderItemPayload[];
+  orderNote: string;
+  setOrderNote: (note: string) => void;
+  requestCutlery: boolean;
+  setRequestCutlery: (req: boolean) => void;
 };
 
 const CartContext = createContext<CartContextType | undefined>(undefined);
@@ -46,12 +52,17 @@ const CartContext = createContext<CartContextType | undefined>(undefined);
 export function CartProvider({ children }: { children: React.ReactNode }) {
   const [merchantId, setMerchantId] = useState<number | null>(null);
   const [merchantName, setMerchantName] = useState<string | null>(null);
+  const [deliveryMode, setDeliveryMode] = useState<'delivery' | 'pickup'>('delivery');
   const [items, setItems] = useState<CartItem[]>([]);
+  const [orderNote, setOrderNote] = useState<string>('');
+  const [requestCutlery, setRequestCutlery] = useState<boolean>(false);
 
   const setCartMerchant = (id: number, name: string) => {
     if (merchantId !== id) {
       // If switching merchant, clear previous cart items to avoid mixing restaurants
       setItems([]);
+      setOrderNote('');
+      setRequestCutlery(false);
     }
     setMerchantId(id);
     setMerchantName(name);
@@ -63,38 +74,77 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     options: CartItemOption[],
     note?: string
   ) => {
-    setCartMerchant(item.merchant_id, 'ร้านอาหาร');
+    const safeQty = Number.isFinite(quantity) ? Math.min(99, Math.max(1, Math.floor(quantity))) : 1;
+    const basePrice = Number.isFinite(Number(item.price)) ? Math.max(0, Number(item.price)) : 0;
+    const extra = options.reduce((sum, opt) => {
+      const optPrice = Number(opt.extra_price);
+      return sum + (Number.isFinite(optPrice) && optPrice >= 0 ? optPrice : 0);
+    }, 0);
+    const unitPrice = Number((basePrice + extra).toFixed(2));
+    const normalizedNote = note?.trim() || undefined;
+    const sortedOptIds = options.map((o) => o.id).sort((a, b) => a - b).join(',');
 
-    const extra = options.reduce((sum, opt) => sum + Number(opt.extra_price || 0), 0);
-    const unitPrice = Number(item.price) + extra;
-    const lineTotal = unitPrice * quantity;
+    if (merchantId !== item.merchant_id) {
+      setMerchantId(item.merchant_id);
+      if (!merchantName) {
+        setMerchantName('ร้านอาหาร');
+      }
+    }
 
-    // Check if identical item with identical options already in cart
-    const sortedOptIds = options.map((o) => o.id).sort().join(',');
-    const existingIndex = items.findIndex(
-      (ci) =>
-        ci.item.id === item.id &&
-        ci.options.map((o) => o.id).sort().join(',') === sortedOptIds &&
-        ci.note === note
-    );
+    setItems((prev) => {
+      // If switching merchant, start fresh with only the new merchant's items
+      const baseList =
+        prev.length > 0 && prev[0].item.merchant_id !== item.merchant_id ? [] : prev;
 
-    if (existingIndex >= 0) {
-      const updated = [...items];
-      updated[existingIndex].quantity += quantity;
-      updated[existingIndex].lineTotal = updated[existingIndex].quantity * unitPrice;
-      setItems(updated);
-    } else {
+      const isTracked = item.track_stock === true;
+      const maxStock = isTracked
+        ? Math.max(0, Math.min(99, Math.floor(Number(item.stock_quantity ?? 0))))
+        : 99;
+      if (isTracked && maxStock <= 0) {
+        return baseList;
+      }
+
+      const existingTotalForItem = baseList
+        .filter((ci) => ci.item.id === item.id)
+        .reduce((sum, ci) => sum + ci.quantity, 0);
+      const remainingCanAdd = Math.max(0, maxStock - existingTotalForItem);
+      if (remainingCanAdd <= 0) {
+        return baseList;
+      }
+      const allowedAddQty = Math.min(safeQty, remainingCanAdd);
+
+      const existingIndex = baseList.findIndex(
+        (ci) =>
+          ci.item.id === item.id &&
+          ci.options.map((o) => o.id).sort((a, b) => a - b).join(',') === sortedOptIds &&
+          (ci.note?.trim() || undefined) === normalizedNote
+      );
+
+      if (existingIndex >= 0) {
+        return baseList.map((ci, idx) => {
+          if (idx !== existingIndex) return ci;
+          const nextQty = Math.min(99, ci.quantity + allowedAddQty);
+          return {
+            ...ci,
+            item,
+            quantity: nextQty,
+            unitPrice,
+            lineTotal: Number((unitPrice * nextQty).toFixed(2)),
+          };
+        });
+      }
+
       const newItem: CartItem = {
         id: `${item.id}-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
         item,
-        quantity,
+        quantity: allowedAddQty,
         options,
-        note,
+        note: normalizedNote,
         unitPrice,
-        lineTotal,
+        lineTotal: Number((unitPrice * allowedAddQty).toFixed(2)),
       };
-      setItems((prev) => [...prev, newItem]);
-    }
+      return [...baseList, newItem];
+    });
   };
 
   const removeItem = (cartItemId: string) => {
@@ -102,28 +152,45 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   };
 
   const updateQuantity = (cartItemId: string, newQty: number) => {
-    if (newQty <= 0) {
+    if (!Number.isFinite(newQty) || newQty <= 0) {
       removeItem(cartItemId);
       return;
     }
-    setItems((prev) =>
-      prev.map((i) => {
+    const desiredQty = Math.min(99, Math.floor(newQty));
+    setItems((prev) => {
+      const target = prev.find((i) => i.id === cartItemId);
+      if (!target) return prev;
+      let clampedQty = desiredQty;
+      if (target.item.track_stock === true) {
+        const maxStock = Math.max(0, Math.min(99, Math.floor(Number(target.item.stock_quantity ?? 0))));
+        const otherLinesQty = prev
+          .filter((i) => i.item.id === target.item.id && i.id !== cartItemId)
+          .reduce((sum, i) => sum + i.quantity, 0);
+        const maxForLine = Math.max(0, maxStock - otherLinesQty);
+        if (maxForLine <= 0) {
+          return prev.filter((i) => i.id !== cartItemId);
+        }
+        clampedQty = Math.min(desiredQty, maxForLine);
+      }
+      return prev.map((i) => {
         if (i.id === cartItemId) {
           return {
             ...i,
-            quantity: newQty,
-            lineTotal: i.unitPrice * newQty,
+            quantity: clampedQty,
+            lineTotal: Number((i.unitPrice * clampedQty).toFixed(2)),
           };
         }
         return i;
-      })
-    );
+      });
+    });
   };
 
   const clearCart = () => {
     setItems([]);
     setMerchantId(null);
     setMerchantName(null);
+    setOrderNote('');
+    setRequestCutlery(false);
   };
 
   const itemCount = useMemo(() => items.reduce((sum, i) => sum + i.quantity, 0), [items]);
@@ -151,6 +218,8 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       value={{
         merchantId,
         merchantName,
+        deliveryMode,
+        setDeliveryMode,
         items,
         itemCount,
         subtotal,
@@ -160,6 +229,10 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         clearCart,
         setCartMerchant,
         toDBPayload,
+        orderNote,
+        setOrderNote,
+        requestCutlery,
+        setRequestCutlery,
       }}
     >
       {children}

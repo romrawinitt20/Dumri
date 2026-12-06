@@ -1,0 +1,1895 @@
+import React, { useEffect, useState } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  TouchableOpacity,
+  ScrollView,
+  SafeAreaView,
+  Platform,
+  ActivityIndicator,
+  Alert,
+  Image,
+  RefreshControl,
+  Modal,
+  TextInput,
+  Linking,
+} from 'react-native';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import * as ImagePicker from 'expo-image-picker';
+import { supabase } from '../src/lib/supabase';
+import { useAuth } from '../src/context/AuthContext';
+import { useOrderRealtime } from '../src/hooks/useOrderRealtime';
+import {
+  getOrderDetail,
+  uploadPaymentSlip,
+  cancelOrderByCustomer,
+} from '../src/services/orderService';
+import { SlipAutoVerifyService } from '../src/services/slipAutoVerifyService';
+import { PromptPaySlipUploader, SlipStatusBanner } from '../src/components/PromptPaySlipUploader';
+import { pickSlipImageAsset, prepareSlipPayload } from '../src/utils/slipImageHelper';
+import { WhiteHomeIcon } from '../src/components/WhiteHomeIcon';
+import { WhiteRefreshIcon } from '../src/components/WhiteRefreshIcon';
+import { TabIcon } from '../src/components/TabIcon';
+import { makeFontStyle } from '../src/theme/typography';
+import { showAlert } from '../src/utils/alert';
+import { getOrderDisplayMeta } from '../src/utils/orderDisplayHelper';
+import { RealTimeRiderMap } from '../src/components/RealTimeRiderMap';
+import { callPhoneNumber } from '../src/utils/phoneCall';
+import { PromptPayQRCodeCard } from '../src/components/PromptPayQRCodeCard';
+import type { OrderStatus, AppRole } from '../src/types/database.types';
+
+const CANCEL_REASONS = [
+  'เปลี่ยนใจ / ไม่ต้องการสั่งแล้ว',
+  'ต้องการเปลี่ยนที่อยู่จัดส่ง',
+  'สั่งรายการอาหารผิด / สั่งซ้ำ',
+  'รอนานเกินไป',
+  'อื่นๆ',
+];
+
+export default function OrderTrackingScreen() {
+  const router = useRouter();
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const orderId = Number(id);
+  const { user, profile } = useAuth();
+
+  const [order, setOrder] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+
+  // Payment slip upload state
+  const [selectedSlipUri, setSelectedSlipUri] = useState<string | null>(null);
+  const [selectedSlipBase64, setSelectedSlipBase64] = useState<string | null>(null);
+  const [selectedSlipExt, setSelectedSlipExt] = useState<'png' | 'jpg' | 'webp'>('jpg');
+  const [uploadingSlip, setUploadingSlip] = useState(false);
+  const [slipStatusBanner, setSlipStatusBanner] = useState<SlipStatusBanner | null>(null);
+
+  // Cancel order modal
+  const [showCancelModal, setShowCancelModal] = useState(false);
+  const [cancelReason, setCancelReason] = useState('');
+  const [cancelling, setCancelling] = useState(false);
+
+  // Review modal state
+  const [showReviewModal, setShowReviewModal] = useState(false);
+  const [merchantRating, setMerchantRating] = useState(5);
+  const [merchantComment, setMerchantComment] = useState('');
+  const [riderRating, setRiderRating] = useState(5);
+  const [riderComment, setRiderComment] = useState('');
+  const [submittingReview, setSubmittingReview] = useState(false);
+
+  useEffect(() => {
+    if (Number.isFinite(orderId) && orderId > 0) {
+      loadOrder();
+    } else {
+      setLoading(false);
+    }
+  }, [orderId]);
+
+  useOrderRealtime({
+    orderId,
+    onUpdate: () => {
+      loadOrder();
+    },
+  });
+
+  const loadOrder = async () => {
+    try {
+      const data = await getOrderDetail(orderId);
+      setOrder(data);
+    } catch (err: any) {
+      console.warn('Error loading order:', err.message);
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  };
+
+  const handlePickSlip = async () => {
+    const picked = await pickSlipImageAsset();
+    if (!picked) return;
+    setSelectedSlipUri(picked.uri);
+    setSelectedSlipBase64(picked.base64);
+    setSelectedSlipExt(picked.ext);
+    setSlipStatusBanner(null);
+  };
+
+  const handleSubmitSlip = async () => {
+    if (!selectedSlipUri) {
+      showAlert('ข้อมูลไม่ครบ', 'กรุณาเลือกรูปภาพสลิปการโอนเงิน');
+      return;
+    }
+
+    if (!profile?.id) {
+      showAlert('ข้อผิดพลาด', 'กรุณาเข้าสู่ระบบก่อนทำรายการ');
+      return;
+    }
+
+    try {
+      setUploadingSlip(true);
+      setSlipStatusBanner(null);
+      const prepared = await prepareSlipPayload(selectedSlipUri, selectedSlipBase64);
+      const ext = selectedSlipExt === 'png' || prepared.ext === 'png' ? 'png' : 'jpg';
+      const uploadedPath = await uploadPaymentSlip(profile.id, orderId, selectedSlipUri, ext);
+
+      const orderObj = order?.order || order || {};
+      const expectedTotal = Number(orderObj.total_amount ?? order?.total_amount ?? 0);
+      const orderPlacedAt = orderObj.placed_at || order?.placed_at || orderObj.created_at || null;
+
+      const verifyResult = await SlipAutoVerifyService.verifyAndSubmitSlip({
+        orderId,
+        paymentMethod: orderObj.payment_method || order?.payment_method || 'promptpay',
+        uploadedSlipPath: uploadedPath,
+        slipContentHash: prepared.slipContentHash,
+        slipBase64: prepared.base64,
+        expectedAmount: expectedTotal > 0 ? expectedTotal : null,
+        placedAt: orderPlacedAt,
+      });
+
+      setSlipStatusBanner({
+        tone: verifyResult.mode === 'auto_approved' ? 'success' : 'warning',
+        title:
+          verifyResult.mode === 'auto_approved'
+            ? '✅ ยืนยันสลิปอัตโนมัติสำเร็จ!'
+            : '⏳ ส่งสลิปเรียบร้อยแล้ว',
+        detail: verifyResult.message,
+      });
+
+      showAlert(
+        verifyResult.mode === 'auto_approved'
+          ? '✅ ยืนยันสลิปอัตโนมัติสำเร็จ!'
+          : '⏳ ส่งสลิปเรียบร้อยแล้ว',
+        verifyResult.message
+      );
+      setSelectedSlipUri(null);
+      setSelectedSlipBase64(null);
+      await loadOrder();
+    } catch (err: any) {
+      const errMsg = err?.message || 'ไม่สามารถตรวจสอบสลิปได้ กรุณาแนบสลิปฉบับจริง';
+      setSlipStatusBanner({
+        tone: 'error',
+        title: '❌ สลิปไม่ผ่านการตรวจสอบ',
+        detail: errMsg,
+      });
+      showAlert('ไม่สามารถส่งสลิปได้', errMsg);
+    } finally {
+      setUploadingSlip(false);
+    }
+  };
+
+  const handleCancelOrder = async () => {
+    const finalReason = cancelReason.trim() || 'เปลี่ยนใจ / ยกเลิกก่อนร้านรับออเดอร์';
+    if (finalReason.length < 3 || finalReason.length > 500) {
+      showAlert('เหตุผลสั้นเกินไป', 'กรุณาระบุเหตุผลการยกเลิกอย่างน้อย 3 ตัวอักษร');
+      return;
+    }
+
+    try {
+      setCancelling(true);
+      await cancelOrderByCustomer(orderId, finalReason);
+      setOrder((prev: any) => ({
+        ...prev,
+        status: 'cancelled',
+        order: { ...(prev?.order || prev), status: 'cancelled', cancel_reason: finalReason },
+      }));
+      showAlert('ยกเลิกสำเร็จ', 'คำสั่งซื้อของคุณถูกยกเลิกเรียบร้อยแล้ว');
+      setShowCancelModal(false);
+      setCancelReason('');
+      await loadOrder();
+    } catch (err: any) {
+      showAlert('ไม่สามารถยกเลิกได้', err.message || 'เกิดข้อผิดพลาดในการยกเลิก');
+    } finally {
+      setCancelling(false);
+    }
+  };
+
+  const handleSubmitReview = async () => {
+    if (!profile?.id) {
+      showAlert('กรุณาเข้าสู่ระบบ', 'กรุณาเข้าสู่ระบบก่อนส่งคะแนนรีวิว');
+      return;
+    }
+    try {
+      setSubmittingReview(true);
+      const mRating = merchantRating || 5;
+      const mComment = merchantComment.trim();
+      const rRating = riderRating || 5;
+      const rComment = riderComment.trim();
+
+      const { error: reviewError } = await supabase.rpc('fn_submit_review', {
+        p_order_id: orderId,
+        p_merchant_rating: mRating,
+        p_merchant_comment: mComment,
+        p_rider_rating: rRating,
+        p_rider_comment: rComment,
+        p_tags: [],
+      });
+
+      if (reviewError) {
+        throw new Error(reviewError.message || 'ไม่สามารถบันทึกคะแนนรีวิวได้');
+      }
+
+      setOrder((prev: any) => ({
+        ...prev,
+        has_review: true,
+        order: { ...(prev?.order || prev), has_review: true },
+      }));
+
+      setShowReviewModal(false);
+      showAlert(
+        'ขอบคุณสำหรับรีวิว! ⭐',
+        'ความคิดเห็นและคะแนนของคุณถูกบันทึกเรียบร้อยแล้ว ขอบคุณที่ช่วยติชมและพัฒนาบริการครับ'
+      );
+      await loadOrder();
+    } catch (err: any) {
+      showAlert('เกิดข้อผิดพลาด', err.message || 'ไม่สามารถส่งรีวิวได้');
+    } finally {
+      setSubmittingReview(false);
+    }
+  };
+
+  const getStatusBadge = (status: OrderStatus) => {
+    switch (status) {
+      case 'pending_payment':
+        return { text: 'รอชำระเงิน / แนบสลิป', color: '#B45309', bg: '#FEF3C7', icon: '⏳' };
+      case 'placed':
+        return { text: 'ส่งคำสั่งซื้อแล้ว รอยืนยัน', color: '#1D4ED8', bg: '#EFF6FF', icon: '📩' };
+      case 'merchant_accepted':
+        return { text: 'ร้านค้ารับออเดอร์แล้ว', color: '#7C3AED', bg: '#F5F3FF', icon: '👨‍🍳' };
+      case 'preparing':
+        return { text: 'กำลังปรุงอาหารสดใหม่', color: '#C2410C', bg: '#FFF7ED', icon: '🍳' };
+      case 'ready_for_pickup':
+        return { text: 'อาหารพร้อมส่ง รอไรเดอร์', color: '#0369A1', bg: '#F0F9FF', icon: '📦' };
+      case 'rider_assigned':
+        return { text: 'ไรเดอร์กำลังเดินทางไปร้าน', color: '#0369A1', bg: '#F0F9FF', icon: '🛵' };
+      case 'picked_up':
+      case 'delivering':
+        return { text: 'ไรเดอร์กำลังนำส่งถึงคุณ', color: '#B45309', bg: '#FEF9C3', icon: '🚀' };
+      case 'delivered':
+        return { text: 'จัดส่งสำเร็จเรียบร้อยแล้ว', color: '#15803D', bg: '#DCFCE7', icon: '✅' };
+      case 'cancelled':
+      case 'merchant_rejected':
+        return { text: 'ยกเลิกคำสั่งซื้อ', color: '#B91C1C', bg: '#FEE2E2', icon: '❌' };
+      default:
+        return { text: status, color: '#475569', bg: '#F1F5F9', icon: '📋' };
+    }
+  };
+
+  if (loading) {
+    return (
+      <SafeAreaView style={styles.safeContainer}>
+        <View style={styles.centerContainer}>
+          <ActivityIndicator size="large" color="#FACC15" />
+          <Text style={styles.loadingText}>กำลังโหลดข้อมูลคำสั่งซื้อ...</Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  if (!order) {
+    return (
+      <SafeAreaView style={styles.safeContainer}>
+        <View style={styles.header}>
+          <TouchableOpacity
+            onPress={() => {
+              if (router.canGoBack()) {
+                router.back();
+              } else {
+                router.replace('/(customer)');
+              }
+            }}
+            style={styles.backButton}
+          >
+            <Text style={styles.backText}>← กลับ</Text>
+          </TouchableOpacity>
+          <Text style={styles.headerTitle}>ไม่พบคำสั่งซื้อ</Text>
+          <View style={{ width: 44 }} />
+        </View>
+        <View style={styles.centerContainer}>
+          <TabIcon name="search" size={48} color="#64748B" style={{ marginBottom: 16 }} />
+          <Text style={styles.notFoundTitle}>ไม่พบข้อมูลคำสั่งซื้อ #{orderId}</Text>
+          <TouchableOpacity
+            style={styles.retryButton}
+            onPress={() => router.replace('/(customer)/orders')}
+          >
+            <Text style={styles.retryText}>กลับไปหน้ารายการสั่งซื้อ</Text>
+          </TouchableOpacity>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  const o = order?.order || order || {};
+  const meta = getOrderDisplayMeta(o);
+  const orderNo = o.order_no || order.order_no || `DMR-${orderId}`;
+  const orderItems = Array.isArray(order.items) && order.items.length > 0
+    ? order.items
+    : Array.isArray(o.items) && o.items.length > 0
+    ? o.items
+    : [];
+
+  const calculatedSubtotal = orderItems.reduce(
+    (sum: number, it: any) => sum + (Number(it.line_total) || (Number(it.price) || 0) * (Number(it.quantity) || 1)),
+    0
+  );
+
+  const rawSubtotal = o.subtotal ?? order.subtotal;
+  const subtotal =
+    rawSubtotal !== undefined && rawSubtotal !== null && Number.isFinite(Number(rawSubtotal))
+      ? Number(rawSubtotal)
+      : calculatedSubtotal;
+  const deliveryFee = Number(o.delivery_fee ?? order.delivery_fee ?? 0);
+  const platformFee = Number(o.platform_fee ?? order.platform_fee ?? 0);
+  const rawTotal = o.total_amount ?? order.total_amount;
+  const totalAmount =
+    rawTotal !== undefined && rawTotal !== null && Number.isFinite(Number(rawTotal))
+      ? Number(rawTotal)
+      : subtotal + deliveryFee + platformFee;
+  const dropAddress = o.drop_address || order.drop_address || o.delivery_address || order.delivery_address || 'ที่อยู่จัดส่งของคุณ';
+  const dropDetail = o.drop_detail || order.drop_detail;
+  const contactPhone = o.contact_phone || order.contact_phone || '';
+  const distanceKm = Number(o.distance_km ?? order.distance_km ?? 0);
+  const orderStatus: OrderStatus = o.status || order.status || 'placed';
+  const paymentMethod = o.payment_method || order.payment_method || 'promptpay';
+  const paymentStatus = o.payment_status || order.payment_status || 'unpaid';
+  const hasReview = !!(o.has_review || order.has_review);
+  const rawPlacedAt = o.placed_at || order.placed_at || o.created_at || order.created_at;
+  const shopPhone = o.shop_phone || o.merchant_phone || order.shop_phone || order.merchant_phone || '';
+  const riderPhone = o.rider_phone || order.rider_phone || '';
+  const riderName = o.rider_name || order.rider_name || '';
+  const riderPlate = o.rider_plate || order.rider_plate || '';
+  const riderModel = o.rider_model || order.rider_model || o.vehicle_model || order.vehicle_model || '';
+
+  const formatOrderTime = (dateStr?: string) => {
+    if (!dateStr) return 'เมื่อสักครู่';
+    try {
+      const d = new Date(dateStr);
+      if (isNaN(d.getTime())) return 'เมื่อสักครู่';
+      return d.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) + ' น.';
+    } catch {
+      return 'เมื่อสักครู่';
+    }
+  };
+
+  const badge = getStatusBadge(orderStatus);
+  const canCancel =
+    paymentStatus !== 'paid' &&
+    (orderStatus === 'placed' || orderStatus === 'pending_payment');
+  const isPaymentPending =
+    orderStatus !== 'cancelled' &&
+    orderStatus !== 'merchant_rejected' &&
+    paymentStatus === 'unpaid' &&
+    (paymentMethod === 'promptpay' || paymentMethod === 'transfer');
+
+  return (
+    <SafeAreaView style={styles.safeContainer}>
+      {/* Header */}
+      <View style={styles.header}>
+        <TouchableOpacity
+          onPress={() => {
+            if (router.canGoBack()) {
+              router.back();
+            } else {
+              router.replace('/(customer)');
+            }
+          }}
+          style={styles.backButton}
+        >
+          <Text style={styles.backText}>← กลับ</Text>
+        </TouchableOpacity>
+        <Text style={styles.headerTitle}>
+          ออเดอร์ #{orderNo.replace(/^DMR-/, '')}
+        </Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <TouchableOpacity
+            onPress={() => router.push('/(customer)')}
+            style={styles.refreshBtn}
+            accessibilityLabel="กลับหน้าหลัก"
+          >
+            <WhiteHomeIcon size={16} color="#1E293B" />
+          </TouchableOpacity>
+          <TouchableOpacity onPress={loadOrder} style={styles.refreshBtn} accessibilityLabel="รีเฟรช">
+            <WhiteRefreshIcon size={16} color="#1E293B" />
+          </TouchableOpacity>
+        </View>
+      </View>
+
+      <ScrollView
+        style={styles.container}
+        contentContainerStyle={styles.content}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => {
+              setRefreshing(true);
+              loadOrder();
+            }}
+            tintColor="#FACC15"
+          />
+        }
+      >
+                {/* Status Card */}
+        <View style={[styles.statusCard, { borderColor: badge.color }]}>
+          <View style={styles.statusHeaderRow}>
+            <View style={[styles.statusBadge, { backgroundColor: badge.bg }]}>
+              <Text style={{ fontSize: 16, marginRight: 6 }}>{badge.icon}</Text>
+              <Text style={[styles.statusBadgeText, { color: badge.color }]}>
+                {badge.text}
+              </Text>
+            </View>
+            <Text style={styles.statusTime}>
+              {formatOrderTime(rawPlacedAt)}
+            </Text>
+          </View>
+
+          {o.cancel_reason && (
+            <View style={styles.cancelBox}>
+              <Text style={styles.cancelLabel}>เหตุผลที่ยกเลิก:</Text>
+              <Text style={styles.cancelVal}>{o.cancel_reason}</Text>
+            </View>
+          )}
+
+          {/* Delivery estimate note */}
+          {orderStatus !== 'delivered' && orderStatus !== 'cancelled' && (
+            <Text style={styles.statusSub}>
+              {meta.serviceType === 'parcel'
+                ? '📦 พัสดุกำลังเตรียมการจัดส่งถึงที่อยู่ของคุณอย่างปลอดภัย'
+                : meta.serviceType === 'mart'
+                ? '🛒 ไรเดอร์กำลังเลือกซื้อและจัดส่งสินค้าให้คุณ'
+                : meta.serviceType === 'car' || meta.serviceType === 'bike'
+                ? `${meta.driverLabel}กำลังเดินทางนำส่งคุณอย่างปลอดภัย`
+                : '🍲 อาหารกำลังเตรียมการจัดส่งถึงที่อยู่ของคุณอย่างปลอดภัย'}
+            </Text>
+          )}
+
+          {/* Cancel Order Notice Row before merchant accepts */}
+          {canCancel && (
+            <View style={styles.canCancelNoticeRow}>
+              <View style={{ flex: 1, marginRight: 8 }}>
+                <Text style={styles.canCancelNoticeTitle}>ร้านยังไม่ได้รับออเดอร์</Text>
+                <Text style={styles.canCancelNoticeSub}>คุณสามารถกดยกเลิกคำสั่งซื้อนี้ได้ทันที</Text>
+              </View>
+              <TouchableOpacity
+                style={styles.statusCancelBtn}
+                onPress={() => setShowCancelModal(true)}
+                activeOpacity={0.75}
+                accessibilityLabel="ยกเลิกออเดอร์ก่อนร้านรับ"
+              >
+                <Text style={styles.statusCancelBtnText}>✕ ยกเลิกออเดอร์</Text>
+              </TouchableOpacity>
+            </View>
+          )}
+          {orderStatus === 'delivered' && (
+            <Text style={[styles.statusSub, { color: '#4ADE80' }]}>
+              {meta.serviceType === 'parcel'
+                ? '✅ จัดส่งพัสดุถึงมือเรียบร้อยแล้ว ขอบคุณที่ใช้บริการครับ!'
+                : meta.serviceType === 'car' || meta.serviceType === 'bike'
+                ? '✅ เดินทางถึงจุดหมายปลายทางเรียบร้อยแล้ว ปลอดภัยทุกเส้นทาง!'
+                : '✅ จัดส่งถึงมือเรียบร้อยแล้ว ขอบคุณที่ใช้บริการครับ!'}
+            </Text>
+          )}
+        </View>
+
+        {/* 🗺️ Real-Time Rider Tracking Map (แสดงตำแหน่งสดของไรเดอร์และเส้นทางนำส่ง) */}
+        {orderStatus !== 'cancelled' && (
+          <View style={styles.riderMapContainer}>
+            <View style={styles.riderMapHeader}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <Text style={styles.riderMapTitle}>
+                  🗺️ ตำแหน่ง{meta.driverLabel}สดบนแผนที่
+                </Text>
+                <View style={styles.liveTrackingPulse}>
+                  <View style={styles.liveTrackingPulseDot} />
+                  <Text style={styles.liveTrackingPulseText}>LIVE</Text>
+                </View>
+              </View>
+              <Text style={styles.riderMapSub}>
+                {orderStatus === 'delivered'
+                  ? 'จัดส่งสำเร็จเรียบร้อยแล้ว'
+                  : orderStatus === 'delivering' || orderStatus === 'picked_up'
+                  ? `${meta.driverLabel}กำลังนำส่งถึงคุณ`
+                  : `${meta.driverLabel}กำลังเดินทางไปจุดรับ`}
+              </Text>
+            </View>
+
+            <View style={styles.mapFrame}>
+              <RealTimeRiderMap
+                status={orderStatus}
+                vehicleType={meta.vehicleTileType}
+                isRideOrder={meta.serviceType === 'bike' || meta.serviceType === 'car' || meta.serviceType === 'parcel'}
+                pickupLat={o.pickup_lat}
+                pickupLng={o.pickup_lng}
+                pickupAddress={o.shop_name || o.pickup_address}
+                dropLat={o.drop_lat}
+                dropLng={o.drop_lng}
+                dropAddress={dropAddress}
+                distanceKm={Number(o.distance_km) || 0}
+              />
+            </View>
+          </View>
+        )}
+
+        {/* Review Card - Prominently Displayed when Delivered */}
+        {orderStatus === 'delivered' ? (
+          <View style={styles.reviewBannerCard}>
+            <View style={{ flex: 1, marginRight: 10 }}>
+              <Text style={styles.reviewBannerTitle}>
+                {hasReview ? '✓ ส่งคะแนนรีวิวเรียบร้อยแล้ว' : '★ ให้คะแนนอาหารและไรเดอร์'}
+              </Text>
+              <Text style={styles.reviewBannerSub}>
+                {hasReview
+                  ? 'ขอบคุณสำหรับคะแนนและข้อเสนอแนะในการพัฒนาบริการ'
+                  : 'ช่วยติชมรสชาติอาหารและการจัดส่งเพื่อเป็นกำลังใจให้ร้านค้าและไรเดอร์'}
+              </Text>
+            </View>
+            {!hasReview ? (
+              <TouchableOpacity
+                style={styles.reviewBannerBtn}
+                onPress={() => setShowReviewModal(true)}
+              >
+                <Text style={styles.reviewBannerBtnText}>รีวิวเลย ★</Text>
+              </TouchableOpacity>
+            ) : (
+              <View style={styles.reviewedBadge}>
+                <Text style={[styles.reviewedBadgeText, { color: '#FACC15' }]}>★★★★★ 5/5</Text>
+              </View>
+            )}
+          </View>
+        ) : (
+          <>
+            {/* Prominent Cancel Card before merchant accepts */}
+            {canCancel && (
+              <View style={styles.prominentCancelCard}>
+                <View style={{ flex: 1, marginRight: 10 }}>
+                  <View style={styles.prominentCancelHeaderRow}>
+                    <View style={styles.prominentCancelBadge}>
+                      <Text style={styles.prominentCancelBadgeText}>ก่อนร้านรับออเดอร์</Text>
+                    </View>
+                    <Text style={styles.prominentCancelTitle}>กดยกเลิกคำสั่งซื้อได้ฟรี</Text>
+                  </View>
+                  <Text style={styles.prominentCancelSub}>
+                    ร้านยังไม่ได้กดรับออเดอร์ หากต้องการเปลี่ยนใจ สามารถกดยกเลิกได้ทันที
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  style={styles.prominentCancelActionBtn}
+                  onPress={() => setShowCancelModal(true)}
+                  activeOpacity={0.8}
+                  accessibilityLabel="กดยกเลิกคำสั่งซื้อ"
+                >
+                  <Text style={styles.prominentCancelActionText}>✕ ยกเลิกออเดอร์</Text>
+                </TouchableOpacity>
+              </View>
+            )}
+          </>
+        )}
+
+        {/* Payment Slip Upload Prompt (PromptPay / Transfer) */}
+        {isPaymentPending && (
+          <View style={styles.paymentSection}>
+            <View style={styles.paymentHeaderRow}>
+              <Text style={styles.paymentHeaderTitle}>📱 ชำระเงินผ่านพร้อมเพย์ (QR Code)</Text>
+              <Text style={styles.unpaidTag}>รอชำระเงิน</Text>
+            </View>
+
+            <PromptPayQRCodeCard
+              amount={totalAmount}
+              orderNo={order?.order_no || `#${orderId}`}
+              showSaveButton={true}
+            />
+
+            <PromptPaySlipUploader
+              selectedSlipUri={selectedSlipUri}
+              onPickSlip={handlePickSlip}
+              onSubmitSlip={handleSubmitSlip}
+              submitting={uploadingSlip}
+              submitLabel={`⚡ ยืนยันและตรวจสลิปอัตโนมัติ (฿${totalAmount.toFixed(0)})`}
+              disabledLabel="🔒 กรุณาแนบภาพสลิปโอนเงินก่อนยืนยันคำสั่งซื้อ"
+              statusBanner={slipStatusBanner}
+              theme="light"
+            />
+          </View>
+        )}
+
+        {/* Shop / Pickup Info Card */}
+        <View style={styles.card}>
+          <View style={styles.cardHeaderRow}>
+            <Text style={styles.cardTitle}>
+              {meta.shopEmoji} {meta.serviceType === 'parcel' ? 'จุดรับพัสดุ' : meta.serviceType === 'mart' ? 'สถานที่ซื้อของ' : meta.serviceType === 'car' || meta.serviceType === 'bike' ? 'จุดรับผู้โดยสาร' : 'ร้านอาหาร'}
+            </Text>
+            {shopPhone ? (
+              <TouchableOpacity
+                onPress={() => callPhoneNumber(shopPhone, o.shop_name || 'ร้านค้า')}
+              >
+                <Text style={styles.callLink}>📞 โทรติดต่อ</Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
+          <Text style={styles.shopNameText}>{o.shop_name || order.shop_name || 'ร้านอาหาร Dumri'}</Text>
+          <Text style={styles.shopAddrText}>{o.pickup_address || o.shop_address || 'พื้นที่บริการ อ.ศรีธาตุ / อ.ท่าคันโท'}</Text>
+        </View>
+
+        {/* Rider Info Card */}
+        <View style={styles.card}>
+          <View style={styles.cardHeaderRow}>
+            <Text style={styles.cardTitle}>
+              {meta.vehicleTileType === 'car' ? '🚗' : '🛵'} {meta.driverLabel}ผู้ให้บริการ
+            </Text>
+            <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+              <TouchableOpacity
+                onPress={() => router.push(`/(customer)/support?tab=driver&orderId=${orderId}` as any)}
+              >
+                <Text style={styles.callLink}>💬 แชท</Text>
+              </TouchableOpacity>
+              {(riderPhone || o.rider_phone || order.rider_phone) ? (
+                <TouchableOpacity
+                  onPress={() => callPhoneNumber(riderPhone || o.rider_phone || order.rider_phone, meta.driverLabel)}
+                >
+                  <Text style={styles.callLink}>📞 โทร</Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          </View>
+          <Text style={styles.riderNameText}>
+            {riderName || o.rider_name || order.rider_name || `กำลังจัดสรร${meta.driverLabel}...`}
+          </Text>
+          {(riderPlate || o.rider_plate || order.rider_plate || riderModel) ? (
+            <View style={{ marginTop: 4 }}>
+              <Text style={[styles.riderPlateText, { fontWeight: '700', color: '#1E293B', fontSize: 13 }]}>
+                {meta.vehicleTileType === 'car' ? '🚗' : '🛵'}{' '}
+                {[
+                  riderModel || null,
+                  (riderPlate || o.rider_plate || order.rider_plate)
+                    ? `ทะเบียน ${riderPlate || o.rider_plate || order.rider_plate}`
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join(' • ')}
+              </Text>
+            </View>
+          ) : null}
+        </View>
+
+        {/* Destination Card */}
+        <View style={styles.card}>
+          <Text style={styles.cardTitle}>
+            📍 {meta.serviceType === 'car' || meta.serviceType === 'bike' ? 'จุดหมายปลายทางของคุณ' : meta.serviceType === 'parcel' ? 'ที่อยู่จัดส่งพัสดุ' : 'ที่อยู่จัดส่งของคุณ'}
+          </Text>
+          <Text style={styles.dropAddrText}>{dropAddress}</Text>
+          {dropDetail && (
+            <Text style={styles.dropDetailText}>รายละเอียด: {dropDetail}</Text>
+          )}
+          {contactPhone && (
+            <Text style={styles.dropPhoneText}>เบอร์โทรติดต่อ: {contactPhone}</Text>
+          )}
+        </View>
+
+        {/* Items Card */}
+        <View style={styles.card}>
+          <Text style={styles.cardTitle}>
+            {meta.shopEmoji} {meta.serviceType === 'parcel' ? 'รายละเอียดพัสดุ' : meta.serviceType === 'car' || meta.serviceType === 'bike' ? 'รายละเอียดการเดินทาง' : meta.serviceType === 'mart' ? 'รายการสินค้าที่ฝากซื้อ' : 'รายการอาหาร'}
+          </Text>
+
+          {meta.serviceType === 'mart' && (
+            <View
+              style={{
+                marginTop: 8,
+                marginBottom: 10,
+                backgroundColor: '#FEF2F2',
+                borderWidth: 2,
+                borderColor: '#DC2626',
+                borderRadius: 12,
+                padding: 12,
+              }}
+            >
+              <Text
+                style={{
+                  fontSize: 13.5,
+                  color: '#B91C1C',
+                  marginBottom: 4,
+                  ...makeFontStyle('900', 'thai'),
+                }}
+              >
+                ⚠️ คำเตือนสำคัญเมื่อไรเดอร์แจ้งยอดสินค้าในแชท!
+              </Text>
+              <Text
+                style={{
+                  fontSize: 12.5,
+                  color: '#991B1B',
+                  lineHeight: 18,
+                  ...makeFontStyle('800', 'thai'),
+                }}
+              >
+                ไรเดอร์ต้องถ่ายรูป "สินค้าจริงคู่กับป้าย QR พร้อมเพย์หน้าร้าน" ส่งในแอปทุกครั้ง กรุณาเช็กว่า "ชื่อบัญชีพร้อมเพย์ต้องตรงกับชื่อร้าน/แม่ค้า ห้ามโอนเข้าชื่อบัญชีไรเดอร์เด็ดขาด" (ส่วนค่าส่งจ่ายไรเดอร์เมื่อของถึงมือ)
+              </Text>
+            </View>
+          )}
+          {orderItems.map((it: any, idx: number) => {
+            const lineTotal = Number(it.line_total) || (Number(it.price) || 0) * (Number(it.quantity) || 1);
+            return (
+              <View key={idx} style={styles.orderItemRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.orderItemName}>
+                    {it.quantity}x {it.item_name || it.name}
+                  </Text>
+                  {Array.isArray(it.options) && it.options.length > 0 && (
+                    <Text style={styles.orderItemOptions}>
+                      {it.options.map((opt: any) => typeof opt === 'string' ? opt : opt.name || opt).join(', ')}
+                    </Text>
+                  )}
+                  {it.note && (
+                    <Text style={styles.orderItemNote}>"{it.note}"</Text>
+                  )}
+                </View>
+                <Text style={styles.orderItemTotal}>{lineTotal} ฿</Text>
+              </View>
+            );
+          })}
+
+          <View style={styles.divider} />
+
+          {/* Pricing calculations */}
+          <View style={styles.priceRow}>
+            <Text style={styles.priceLabel}>ค่าอาหาร</Text>
+            <Text style={styles.priceVal}>{subtotal} ฿</Text>
+          </View>
+          <View style={styles.priceRow}>
+            <Text style={styles.priceLabel}>
+              ค่าจัดส่ง ({distanceKm} กม.)
+            </Text>
+            <Text style={styles.priceVal}>{deliveryFee} ฿</Text>
+          </View>
+          <View style={styles.priceRow}>
+            <Text style={styles.priceLabel}>ค่าบริการระบบ</Text>
+            <Text style={styles.priceVal}>{platformFee} ฿</Text>
+          </View>
+          <View style={styles.divider} />
+          <View style={styles.priceTotalRow}>
+            <Text style={styles.priceTotalLabel}>ยอดรวมทั้งสิ้น</Text>
+            <Text style={styles.priceTotalVal}>{totalAmount} บาท</Text>
+          </View>
+          <View style={styles.paymentMethodRow}>
+            <Text style={styles.paymentMethodText}>
+              วิธีชำระเงิน: {paymentMethod === 'cash' ? '💵 เงินสด' : '📱 พร้อมเพย์/โอนเงิน'}
+            </Text>
+            <Text
+              style={[
+                styles.paymentStatusBadge,
+                paymentStatus === 'paid' ? styles.paidBadge : styles.unpaidBadge,
+              ]}
+            >
+              {paymentStatus === 'paid' ? 'ชำระแล้ว' : 'ยังไม่ชำระ'}
+            </Text>
+          </View>
+        </View>
+
+        {/* Customer Cancel Button (if permitted by DB rules) */}
+        {canCancel && (
+          <TouchableOpacity
+            style={styles.cancelOrderBtn}
+            onPress={() => setShowCancelModal(true)}
+            activeOpacity={0.8}
+          >
+            <Text style={styles.cancelOrderBtnText}>✕ ยกเลิกคำสั่งซื้อนี้ (ก่อนร้านรับออเดอร์)</Text>
+          </TouchableOpacity>
+        )}
+      </ScrollView>
+
+      {/* Cancel Order Modal */}
+      <Modal
+        visible={showCancelModal}
+        transparent={true}
+        animationType="fade"
+        onRequestClose={() => setShowCancelModal(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalBox}>
+            <Text style={styles.modalTitle}>ยืนยันการยกเลิกคำสั่งซื้อ</Text>
+            <Text style={styles.modalSub}>
+              ร้านค้ายังไม่ได้รับออเดอร์ คุณสามารถกดยกเลิกคำสั่งซื้อได้ฟรี โปรดเลือกหรือระบุเหตุผล
+            </Text>
+
+            {/* Quick Reason Chips */}
+            <View style={styles.cancelReasonChipsWrap}>
+              {CANCEL_REASONS.map((reason, idx) => {
+                const isSelected = cancelReason === reason;
+                return (
+                  <TouchableOpacity
+                    key={idx}
+                    style={[
+                      styles.cancelReasonChip,
+                      isSelected && styles.cancelReasonChipActive,
+                    ]}
+                    onPress={() => setCancelReason(reason)}
+                    activeOpacity={0.7}
+                  >
+                    <Text
+                      style={[
+                        styles.cancelReasonChipText,
+                        isSelected && styles.cancelReasonChipTextActive,
+                      ]}
+                    >
+                      {reason}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            <TextInput
+              style={styles.reasonInput}
+              placeholder="ระบุเหตุผลเพิ่มเติม (ไม่บังคับ)..."
+              placeholderTextColor="#94A3B8"
+              multiline
+              numberOfLines={2}
+              value={cancelReason}
+              onChangeText={setCancelReason}
+              maxLength={500}
+            />
+            <View style={styles.modalActions}>
+              <TouchableOpacity
+                style={styles.modalCancelBtn}
+                onPress={() => setShowCancelModal(false)}
+              >
+                <Text style={styles.modalCancelBtnText}>ย้อนกลับ</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.modalConfirmCancelBtn}
+                disabled={cancelling}
+                onPress={handleCancelOrder}
+              >
+                {cancelling ? (
+                  <ActivityIndicator color="#FFFFFF" />
+                ) : (
+                  <Text style={styles.modalConfirmCancelBtnText}>ยืนยันยกเลิก</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Review Modal */}
+      <Modal
+        visible={showReviewModal}
+        transparent={true}
+        animationType="slide"
+        onRequestClose={() => setShowReviewModal(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalBox}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+              <Text style={styles.modalTitle}><Text style={{ color: '#FACC15' }}>★</Text> ให้คะแนนและรีวิว</Text>
+              <TouchableOpacity onPress={() => setShowReviewModal(false)}>
+                <Text style={{ color: '#A1A1AA', fontSize: 18, fontWeight: '700' }}>✕</Text>
+              </TouchableOpacity>
+            </View>
+
+            {/* Merchant Rating */}
+            <Text style={styles.reviewSectionLabel}>
+              🏪 รสชาติและคุณภาพอาหาร ({order.shop_name || o.shop_name || 'ร้านอาหาร'})
+            </Text>
+            <View style={styles.starsRow}>
+              {[1, 2, 3, 4, 5].map((star) => (
+                <TouchableOpacity key={star} onPress={() => setMerchantRating(star)}>
+                  <Text style={[styles.starIcon, star <= merchantRating && styles.starIconActive]}>
+                    ★
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            {/* Merchant Quick Tags */}
+            <View style={styles.reviewChipsRow}>
+              {['+ อาหารอร่อยมาก', '+ ร้อนๆ สดใหม่', '+ ปริมาณคุ้มค่า', '+ สะอาด ตรงปก'].map((chip, idx) => (
+                <TouchableOpacity
+                  key={idx}
+                  style={styles.reviewChipPill}
+                  onPress={() => {
+                    const textToAdd = chip.replace(/^\+ /, '');
+                    setMerchantComment((prev) => (prev ? `${prev}, ${textToAdd}` : textToAdd));
+                  }}
+                >
+                  <Text style={styles.reviewChipPillText}>{chip}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            <TextInput
+              style={styles.reviewInput}
+              placeholder="ข้อเสนอแนะถึงร้านอาหาร เช่น อาหารอร่อยมาก ร้อนๆ..."
+              placeholderTextColor="#71717A"
+              value={merchantComment}
+              onChangeText={setMerchantComment}
+              maxLength={500}
+            />
+
+            {/* Rider Rating */}
+            <Text style={[styles.reviewSectionLabel, { marginTop: 14 }]}>
+              🛵 บริการของไรเดอร์ ({order.rider_name || o.rider_name || meta.driverLabel})
+            </Text>
+            <View style={styles.starsRow}>
+              {[1, 2, 3, 4, 5].map((star) => (
+                <TouchableOpacity key={star} onPress={() => setRiderRating(star)}>
+                  <Text style={[styles.starIcon, star <= riderRating && styles.starIconActive]}>
+                    ★
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            {/* Rider Quick Tags */}
+            <View style={styles.reviewChipsRow}>
+              {['+ ส่งไว รวดเร็วทันใจ', '+ สุภาพ บริการดีมาก', '+ โทรแจ้งก่อนส่ง', '+ ขับขี่ปลอดภัย'].map((chip, idx) => (
+                <TouchableOpacity
+                  key={idx}
+                  style={styles.reviewChipPill}
+                  onPress={() => {
+                    const textToAdd = chip.replace(/^\+ /, '');
+                    setRiderComment((prev) => (prev ? `${prev}, ${textToAdd}` : textToAdd));
+                  }}
+                >
+                  <Text style={styles.reviewChipPillText}>{chip}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            <TextInput
+              style={styles.reviewInput}
+              placeholder="ข้อเสนอแนะถึงไรเดอร์ เช่น ส่งไว พูดจาสุภาพ..."
+              placeholderTextColor="#71717A"
+              value={riderComment}
+              onChangeText={setRiderComment}
+              maxLength={500}
+            />
+
+            <View style={[styles.modalActions, { marginTop: 16 }]}>
+              <TouchableOpacity
+                style={styles.modalCancelBtn}
+                onPress={() => setShowReviewModal(false)}
+              >
+                <Text style={styles.modalCancelBtnText}>ยกเลิก</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.confirmReviewBtn}
+                disabled={submittingReview}
+                onPress={handleSubmitReview}
+              >
+                {submittingReview ? (
+                  <ActivityIndicator color="#000000" />
+                ) : (
+                  <Text style={styles.confirmReviewBtnText}>ส่งคะแนนรีวิว</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safeContainer: {
+    flex: 1,
+    backgroundColor: '#F8FAFC',
+  },
+  container: {
+    flex: 1,
+    backgroundColor: '#F8FAFC',
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingTop: Platform.OS === 'android' ? 36 : 10,
+    paddingBottom: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+    backgroundColor: '#FFFFFF',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.03,
+    shadowRadius: 4,
+    elevation: 2,
+  },
+  backButton: {
+    paddingVertical: 6,
+    paddingHorizontal: 8,
+    borderRadius: 10,
+    backgroundColor: '#F1F5F9',
+  },
+  backText: {
+    color: '#1E293B',
+    fontSize: 13.5,
+    ...makeFontStyle('700', 'thai'),
+  },
+  headerTitle: {
+    color: '#0F172A',
+    fontSize: 17,
+    ...makeFontStyle('800', 'thai'),
+  },
+  refreshBtn: {
+    padding: 8,
+    borderRadius: 10,
+    backgroundColor: '#F1F5F9',
+  },
+  refreshBtnText: {
+    fontSize: 16,
+  },
+  centerContainer: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 24,
+  },
+  loadingText: {
+    color: '#64748B',
+    fontSize: 14,
+    marginTop: 12,
+    ...makeFontStyle('500', 'thai'),
+  },
+  notFoundTitle: {
+    color: '#0F172A',
+    fontSize: 16,
+    marginBottom: 16,
+    ...makeFontStyle('700', 'thai'),
+  },
+  retryButton: {
+    backgroundColor: '#FACC15',
+    paddingVertical: 12,
+    paddingHorizontal: 24,
+    borderRadius: 14,
+    shadowColor: '#FACC15',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.25,
+    shadowRadius: 6,
+    elevation: 2,
+  },
+  retryText: {
+    color: '#0F172A',
+    fontSize: 14,
+    ...makeFontStyle('800', 'thai'),
+  },
+  content: {
+    padding: 16,
+  },
+
+  /* Status Card */
+  statusCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 18,
+    padding: 16,
+    borderWidth: 1.5,
+    borderColor: '#E2E8F0',
+    marginBottom: 14,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.04,
+    shadowRadius: 8,
+    elevation: 2,
+  },
+  statusHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  statusBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 12,
+  },
+  statusBadgeText: {
+    fontSize: 13.5,
+    ...makeFontStyle('800', 'thai'),
+  },
+  statusTime: {
+    color: '#64748B',
+    fontSize: 12,
+    ...makeFontStyle('600', 'thai'),
+  },
+  statusSub: {
+    color: '#475569',
+    fontSize: 12.5,
+    marginTop: 10,
+    lineHeight: 18,
+    ...makeFontStyle('500', 'thai'),
+  },
+  cancelBox: {
+    marginTop: 10,
+    padding: 10,
+    backgroundColor: '#FEF2F2',
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#FECACA',
+  },
+  cancelLabel: {
+    color: '#DC2626',
+    fontSize: 13,
+    ...makeFontStyle('700', 'thai'),
+  },
+  cancelVal: {
+    color: '#991B1B',
+    fontSize: 13,
+    marginTop: 2,
+    ...makeFontStyle('500', 'thai'),
+  },
+
+  /* Real-Time Rider Tracking Map */
+  riderMapContainer: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 18,
+    overflow: 'hidden',
+    borderWidth: 1.5,
+    borderColor: '#FACC15',
+    marginBottom: 14,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.06,
+    shadowRadius: 10,
+    elevation: 3,
+  },
+  riderMapHeader: {
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F1F5F9',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    backgroundColor: '#FFFBEB',
+  },
+  riderMapTitle: {
+    fontSize: 14,
+    color: '#0F172A',
+    ...makeFontStyle('800', 'thai'),
+  },
+  liveTrackingPulse: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#DC2626',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 10,
+    gap: 4,
+  },
+  liveTrackingPulseDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#FFFFFF',
+  },
+  liveTrackingPulseText: {
+    fontSize: 10,
+    color: '#FFFFFF',
+    letterSpacing: 0.5,
+    ...makeFontStyle('800', 'inter'),
+  },
+  riderMapSub: {
+    fontSize: 12,
+    color: '#B45309',
+    ...makeFontStyle('600', 'thai'),
+  },
+  mapFrame: {
+    height: 330,
+    width: '100%',
+    backgroundColor: '#ECEFF4',
+  },
+
+  /* Review Banner */
+  reviewBannerCard: {
+    backgroundColor: '#FFFBEB',
+    borderRadius: 18,
+    padding: 16,
+    borderWidth: 1.5,
+    borderColor: '#FDE68A',
+    marginBottom: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    shadowColor: '#FDE68A',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.3,
+    shadowRadius: 6,
+    elevation: 2,
+  },
+  reviewBannerTitle: {
+    color: '#1E293B',
+    fontSize: 15,
+    ...makeFontStyle('800', 'thai'),
+  },
+  reviewBannerSub: {
+    color: '#78350F',
+    fontSize: 12,
+    marginTop: 2,
+    ...makeFontStyle('500', 'thai'),
+  },
+  reviewBannerBtn: {
+    backgroundColor: '#FACC15',
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    borderRadius: 12,
+    shadowColor: '#EAB308',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.3,
+    shadowRadius: 4,
+    elevation: 2,
+  },
+  reviewBannerBtnText: {
+    color: '#0F172A',
+    fontSize: 13,
+    ...makeFontStyle('800', 'thai'),
+  },
+  reviewedBadge: {
+    backgroundColor: '#FEF08A',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 10,
+  },
+  reviewedBadgeText: {
+    fontSize: 13,
+    ...makeFontStyle('800', 'thai'),
+  },
+
+  /* Payment Section */
+  paymentSection: {
+    backgroundColor: '#FFFBEB',
+    borderRadius: 18,
+    padding: 16,
+    borderWidth: 1.5,
+    borderColor: '#FCD34D',
+    marginBottom: 14,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.04,
+    shadowRadius: 6,
+    elevation: 2,
+  },
+  paymentHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  paymentHeaderTitle: {
+    color: '#B45309',
+    fontSize: 15.5,
+    ...makeFontStyle('800', 'thai'),
+  },
+  unpaidTag: {
+    backgroundColor: '#FEF3C7',
+    color: '#B45309',
+    fontSize: 11.5,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+    ...makeFontStyle('800', 'thai'),
+  },
+  qrPlaceholder: {
+    alignItems: 'center',
+    paddingVertical: 8,
+  },
+  qrFakeBox: {
+    width: 130,
+    height: 130,
+    borderRadius: 16,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 2,
+    borderColor: '#FACC15',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 8,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.06,
+    shadowRadius: 6,
+    elevation: 2,
+  },
+  qrPromptPayText: {
+    color: '#1E293B',
+    fontSize: 12,
+    marginTop: 4,
+    ...makeFontStyle('700', 'thai'),
+  },
+  qrAmountText: {
+    color: '#D97706',
+    fontSize: 14,
+    marginTop: 2,
+    ...makeFontStyle('900', 'thai'),
+  },
+  qrInstruction: {
+    color: '#78350F',
+    fontSize: 12,
+    textAlign: 'center',
+    paddingHorizontal: 16,
+    lineHeight: 18,
+    ...makeFontStyle('500', 'thai'),
+  },
+  pickSlipButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 13,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderColor: '#FACC15',
+    borderStyle: 'dashed',
+    marginTop: 8,
+  },
+  pickSlipIcon: {
+    fontSize: 16,
+    marginRight: 6,
+  },
+  pickSlipText: {
+    color: '#B45309',
+    fontSize: 13,
+    ...makeFontStyle('700', 'thai'),
+  },
+  slipPreviewBox: {
+    alignItems: 'center',
+    marginTop: 8,
+  },
+  slipThumb: {
+    width: '100%',
+    height: 180,
+    borderRadius: 12,
+    resizeMode: 'contain',
+    backgroundColor: '#F1F5F9',
+    marginBottom: 10,
+  },
+  slipActionRow: {
+    flexDirection: 'row',
+    gap: 12,
+    width: '100%',
+  },
+  repickBtn: {
+    flex: 1,
+    paddingVertical: 10,
+    borderRadius: 12,
+    backgroundColor: '#F1F5F9',
+    alignItems: 'center',
+  },
+  repickText: {
+    color: '#475569',
+    fontSize: 13,
+    ...makeFontStyle('700', 'thai'),
+  },
+  confirmSlipBtn: {
+    flex: 2,
+    paddingVertical: 10,
+    borderRadius: 12,
+    backgroundColor: '#FACC15',
+    alignItems: 'center',
+  },
+  confirmSlipText: {
+    color: '#0F172A',
+    fontSize: 13,
+    ...makeFontStyle('800', 'thai'),
+  },
+
+  /* Standard White Card Style (Aligend with orders.tsx & cart.tsx) */
+  card: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 18,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: '#F1F5F9',
+    marginBottom: 14,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.04,
+    shadowRadius: 6,
+    elevation: 2,
+  },
+  cardHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  cardTitle: {
+    color: '#64748B',
+    fontSize: 12.5,
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+    ...makeFontStyle('700', 'thai'),
+  },
+  callLink: {
+    color: '#D97706',
+    fontSize: 12.5,
+    ...makeFontStyle('800', 'thai'),
+  },
+  shopNameText: {
+    color: '#0F172A',
+    fontSize: 16,
+    ...makeFontStyle('800', 'thai'),
+  },
+  shopAddrText: {
+    color: '#64748B',
+    fontSize: 12.5,
+    marginTop: 3,
+    lineHeight: 18,
+    ...makeFontStyle('500', 'thai'),
+  },
+  riderNameText: {
+    color: '#0F172A',
+    fontSize: 15.5,
+    ...makeFontStyle('800', 'thai'),
+  },
+  riderPlateText: {
+    color: '#B45309',
+    fontSize: 12.5,
+    marginTop: 2,
+    ...makeFontStyle('700', 'thai'),
+  },
+  dropAddrText: {
+    color: '#0F172A',
+    fontSize: 14,
+    lineHeight: 20,
+    ...makeFontStyle('700', 'thai'),
+  },
+  dropDetailText: {
+    color: '#64748B',
+    fontSize: 12,
+    marginTop: 4,
+    ...makeFontStyle('500', 'thai'),
+  },
+  dropPhoneText: {
+    color: '#64748B',
+    fontSize: 12,
+    marginTop: 4,
+    ...makeFontStyle('500', 'thai'),
+  },
+  orderItemRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F8FAFC',
+  },
+  orderItemName: {
+    color: '#0F172A',
+    fontSize: 14,
+    ...makeFontStyle('700', 'thai'),
+  },
+  orderItemOptions: {
+    color: '#64748B',
+    fontSize: 12.5,
+    marginTop: 2,
+    ...makeFontStyle('500', 'thai'),
+  },
+  orderItemNote: {
+    color: '#D97706',
+    fontSize: 12.5,
+    fontStyle: 'italic',
+    marginTop: 2,
+    ...makeFontStyle('500', 'thai'),
+  },
+  orderItemTotal: {
+    color: '#0F172A',
+    fontSize: 14.5,
+    ...makeFontStyle('800', 'thai'),
+  },
+  divider: {
+    height: 1,
+    backgroundColor: '#F1F5F9',
+    marginVertical: 12,
+  },
+  priceRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+  },
+  priceLabel: {
+    color: '#64748B',
+    fontSize: 13.5,
+    ...makeFontStyle('500', 'thai'),
+  },
+  priceVal: {
+    color: '#0F172A',
+    fontSize: 14,
+    ...makeFontStyle('700', 'thai'),
+  },
+  priceTotalRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginVertical: 6,
+    paddingTop: 8,
+    borderTopWidth: 1,
+    borderTopColor: '#F1F5F9',
+  },
+  priceTotalLabel: {
+    color: '#0F172A',
+    fontSize: 16,
+    ...makeFontStyle('800', 'thai'),
+  },
+  priceTotalVal: {
+    color: '#D97706',
+    fontSize: 20,
+    ...makeFontStyle('900', 'thai'),
+  },
+  paymentMethodRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginTop: 10,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: '#F1F5F9',
+  },
+  paymentMethodText: {
+    color: '#475569',
+    fontSize: 13,
+    ...makeFontStyle('600', 'thai'),
+  },
+  paymentStatusBadge: {
+    fontSize: 12,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
+    ...makeFontStyle('800', 'thai'),
+  },
+  paidBadge: {
+    backgroundColor: '#DCFCE7',
+    color: '#15803D',
+  },
+  unpaidBadge: {
+    backgroundColor: '#FEF3C7',
+    color: '#B45309',
+  },
+  cancelOrderBtn: {
+    padding: 14,
+    borderRadius: 14,
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    alignItems: 'center',
+    marginVertical: 10,
+    ...(Platform.OS === 'web' && ({ cursor: 'pointer' } as any)),
+  },
+  cancelOrderBtnText: {
+    color: '#DC2626',
+    fontSize: 13.5,
+    ...makeFontStyle('800', 'thai'),
+  },
+
+  /* Cancel Notice inside Status Card */
+  canCancelNoticeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginTop: 12,
+  },
+  canCancelNoticeTitle: {
+    fontSize: 13,
+    color: '#991B1B',
+    ...makeFontStyle('800', 'thai'),
+  },
+  canCancelNoticeSub: {
+    fontSize: 11,
+    color: '#B91C1C',
+    marginTop: 1,
+    ...makeFontStyle('500', 'thai'),
+  },
+  statusCancelBtn: {
+    backgroundColor: '#DC2626',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 10,
+    shadowColor: '#DC2626',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.2,
+    shadowRadius: 4,
+    elevation: 2,
+    ...(Platform.OS === 'web' && ({ cursor: 'pointer' } as any)),
+  },
+  statusCancelBtnText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    ...makeFontStyle('800', 'thai'),
+  },
+
+  /* Prominent Cancel Card below map */
+  prominentCancelCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1.5,
+    borderColor: '#FCA5A5',
+    borderRadius: 16,
+    padding: 14,
+    marginBottom: 12,
+    shadowColor: '#EF4444',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.1,
+    shadowRadius: 8,
+    elevation: 3,
+  },
+  prominentCancelHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 3,
+  },
+  prominentCancelBadge: {
+    backgroundColor: '#FEE2E2',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  prominentCancelBadgeText: {
+    color: '#DC2626',
+    fontSize: 10.5,
+    ...makeFontStyle('800', 'thai'),
+  },
+  prominentCancelTitle: {
+    fontSize: 14,
+    color: '#0F172A',
+    ...makeFontStyle('800', 'thai'),
+  },
+  prominentCancelSub: {
+    fontSize: 11.5,
+    color: '#64748B',
+    ...makeFontStyle('500', 'thai'),
+  },
+  prominentCancelActionBtn: {
+    backgroundColor: '#DC2626',
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: 12,
+    shadowColor: '#DC2626',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.25,
+    shadowRadius: 4,
+    elevation: 3,
+    ...(Platform.OS === 'web' && ({ cursor: 'pointer' } as any)),
+  },
+  prominentCancelActionText: {
+    color: '#FFFFFF',
+    fontSize: 12.5,
+    ...makeFontStyle('800', 'thai'),
+  },
+
+  /* Reason Chips inside Cancel Modal */
+  cancelReasonChipsWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: 12,
+  },
+  cancelReasonChip: {
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    ...(Platform.OS === 'web' && ({ cursor: 'pointer' } as any)),
+  },
+  cancelReasonChipActive: {
+    backgroundColor: '#FEF2F2',
+    borderColor: '#FCA5A5',
+  },
+  cancelReasonChipText: {
+    color: '#475569',
+    fontSize: 11.5,
+    ...makeFontStyle('600', 'thai'),
+  },
+  cancelReasonChipTextActive: {
+    color: '#DC2626',
+    ...makeFontStyle('800', 'thai'),
+  },
+
+  /* Modals */
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.65)',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  modalBox: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 24,
+    padding: 20,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.15,
+    shadowRadius: 16,
+    elevation: 8,
+  },
+  modalTitle: {
+    color: '#0F172A',
+    fontSize: 17,
+    marginBottom: 6,
+    ...makeFontStyle('800', 'thai'),
+  },
+  modalSub: {
+    color: '#64748B',
+    fontSize: 12.5,
+    marginBottom: 12,
+    ...makeFontStyle('500', 'thai'),
+  },
+  reasonInput: {
+    backgroundColor: '#F8FAFC',
+    borderRadius: 12,
+    padding: 12,
+    color: '#0F172A',
+    fontSize: 13,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    minHeight: 80,
+    textAlignVertical: 'top',
+    marginBottom: 16,
+    ...makeFontStyle('400', 'thai'),
+  },
+  modalActions: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  modalCancelBtn: {
+    flex: 1,
+    paddingVertical: 12,
+    borderRadius: 12,
+    backgroundColor: '#F1F5F9',
+    alignItems: 'center',
+  },
+  modalCancelBtnText: {
+    color: '#475569',
+    fontSize: 13.5,
+    ...makeFontStyle('700', 'thai'),
+  },
+  modalConfirmCancelBtn: {
+    flex: 1,
+    paddingVertical: 12,
+    borderRadius: 12,
+    backgroundColor: '#DC2626',
+    alignItems: 'center',
+  },
+  modalConfirmCancelBtnText: {
+    color: '#FFFFFF',
+    fontSize: 13.5,
+    ...makeFontStyle('800', 'thai'),
+  },
+  modalBtnRow: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  cancelModalBtn: {
+    flex: 1,
+    paddingVertical: 12,
+    borderRadius: 12,
+    backgroundColor: '#F1F5F9',
+    alignItems: 'center',
+  },
+  cancelModalBtnText: {
+    color: '#475569',
+    fontSize: 13.5,
+    ...makeFontStyle('700', 'thai'),
+  },
+  confirmCancelBtn: {
+    flex: 1,
+    paddingVertical: 12,
+    borderRadius: 12,
+    backgroundColor: '#DC2626',
+    alignItems: 'center',
+  },
+  confirmCancelBtnText: {
+    color: '#FFFFFF',
+    fontSize: 13.5,
+    ...makeFontStyle('800', 'thai'),
+  },
+  reviewSectionLabel: {
+    color: '#0F172A',
+    fontSize: 15,
+    marginBottom: 6,
+    ...makeFontStyle('700', 'thai'),
+  },
+  starsRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 8,
+  },
+  starIcon: {
+    fontSize: 28,
+    color: '#CBD5E1',
+  },
+  starIconActive: {
+    color: '#FACC15',
+  },
+  reviewChipsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginBottom: 10,
+  },
+  reviewChipPill: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+  },
+  reviewChipPillText: {
+    color: '#475569',
+    fontSize: 12.5,
+    ...makeFontStyle('600', 'thai'),
+  },
+  reviewInput: {
+    backgroundColor: '#F8FAFC',
+    borderRadius: 12,
+    padding: 12,
+    color: '#0F172A',
+    fontSize: 13,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    ...makeFontStyle('400', 'thai'),
+  },
+  reviewBtnRow: {
+    flexDirection: 'row',
+    gap: 12,
+    marginTop: 16,
+  },
+  closeReviewBtn: {
+    flex: 1,
+    paddingVertical: 12,
+    borderRadius: 12,
+    backgroundColor: '#F1F5F9',
+    alignItems: 'center',
+  },
+  closeReviewBtnText: {
+    color: '#475569',
+    fontSize: 13.5,
+    ...makeFontStyle('700', 'thai'),
+  },
+  confirmReviewBtn: {
+    flex: 2,
+    paddingVertical: 12,
+    borderRadius: 12,
+    backgroundColor: '#FACC15',
+    alignItems: 'center',
+    shadowColor: '#EAB308',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.3,
+    shadowRadius: 6,
+    elevation: 2,
+  },
+  confirmReviewBtnText: {
+    color: '#0F172A',
+    fontSize: 13.5,
+    ...makeFontStyle('800', 'thai'),
+  },
+});

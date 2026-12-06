@@ -1,19 +1,45 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, SafeAreaView, Platform } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, Platform } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useRouter } from 'expo-router';
 import { useAuth } from '../src/context/AuthContext';
 import { getUserNotifications, UserNotificationItem } from '../src/services/notificationService';
+import { DumriBrandHeader } from '../src/components/DumriBrandHeader';
+import { ApplicationPrintModal, ApplicationPrintData } from '../src/components/ApplicationPrintModal';
+import { RiderProfileService } from '../src/services/riderProfileService';
+import { MerchantProfileService } from '../src/services/merchantProfileService';
+import { APP_VARIANT, isRoleAllowedInCurrentApp, isSingleRoleApp } from '../src/config/appVariant';
 
 export default function PendingApprovalScreen() {
-  const { profile, refreshProfile, signOut } = useAuth();
+  const { session, profile, loading, refreshProfile, signOut } = useAuth();
   const [refreshing, setRefreshing] = useState(false);
   const [notifications, setNotifications] = useState<UserNotificationItem[]>([]);
+  const [showPrintModal, setShowPrintModal] = useState(false);
+  const [printData, setPrintData] = useState<ApplicationPrintData | null>(null);
+  const [loadingPrint, setLoadingPrint] = useState(false);
   const router = useRouter();
 
+  const isSuspended = profile?.status === 'suspended';
   const isDisqualified = profile?.status === 'disqualified';
-  const isRejected = (profile?.status === 'rejected' || profile?.status === 'needs_revision') && !isDisqualified;
-  const roleText = profile?.role === 'merchant' ? 'ร้านอาหาร' : 'ไรเดอร์ส่งอาหาร';
+  const isRejected =
+    (profile?.status === 'rejected' || profile?.status === 'needs_revision') &&
+    !isDisqualified &&
+    !isSuspended;
+  const roleText =
+    profile?.role === 'merchant'
+      ? 'ร้านอาหาร'
+      : profile?.role === 'rider'
+      ? 'ไรเดอร์ส่งอาหาร'
+      : 'ผู้ใช้งานระบบ';
+
+  const loginFallbackRoute = APP_VARIANT === 'admin' ? ('/admin/login' as const) : ('/(auth)/login' as const);
+
+  useEffect(() => {
+    if (!loading && (!session || !profile)) {
+      router.replace(loginFallbackRoute);
+    }
+  }, [loading, session, profile, router, loginFallbackRoute]);
 
   useEffect(() => {
     if (profile?.id) {
@@ -23,37 +49,121 @@ export default function PendingApprovalScreen() {
 
   const handleCheckStatus = async () => {
     setRefreshing(true);
-    await refreshProfile();
-    if (profile?.id) {
-      const notifs = await getUserNotifications(profile.id);
-      setNotifications(notifs);
-    }
-    setRefreshing(false);
+    try {
+      const latestProfile = (await refreshProfile()) || profile;
+      if (latestProfile?.id) {
+        const notifs = await getUserNotifications(latestProfile.id);
+        setNotifications(notifs);
+      }
 
-    if (profile?.status === 'active') {
-      if (profile.role === 'merchant') router.replace('/(merchant)');
-      else if (profile.role === 'rider') router.replace('/(rider)');
+      if (latestProfile && isSingleRoleApp && !isRoleAllowedInCurrentApp(latestProfile.role)) {
+        await signOut();
+        router.replace(loginFallbackRoute);
+        return;
+      }
+
+      if (latestProfile?.status === 'active') {
+        if (latestProfile.role === 'merchant') router.replace('/(merchant)');
+        else if (latestProfile.role === 'rider') router.replace('/(rider)');
+        else if (latestProfile.role === 'admin') router.replace('/(admin)');
+        else router.replace('/(customer)');
+      }
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const handleOpenPrintModal = async () => {
+    if (!profile) return;
+    setLoadingPrint(true);
+    try {
+      if (profile.role === 'merchant') {
+        const mData = await MerchantProfileService.getMerchantProfile(profile.id);
+        const mProf = mData.profile;
+        setPrintData({
+          applicationId: `APP-M${profile.id.toString().padStart(5, '0')}`,
+          role: 'merchant',
+          fullName: profile.full_name || mData.ownerName || 'ผู้ประกอบการร้านอาหาร',
+          phone: profile.phone || mData.phone || '',
+          email: profile.email || mData.email || '',
+          nationalId: mProf?.national_id || '',
+          submittedAt: profile.created_at || new Date().toISOString(),
+          shopName: mProf?.shop_name || 'ร้านอาหารพาร์ทเนอร์ DUMRI',
+          category: mProf?.category || '-',
+          address: mProf?.address_text || '-',
+          prepTimeMinutes: mProf?.prep_time_min || 15,
+          bankName: mProf?.bank_name || '-',
+          bankAccountNo: mProf?.bank_account || '-',
+          bankAccountName: mProf?.bank_account_name || profile.full_name || '',
+          idCardPhotoUrl: mProf?.id_card_photo_url || null,
+          passbookPhotoUrl: mProf?.passbook_photo_url || null,
+          storefrontPhotoUrl: mProf?.storefront_image_url || mProf?.cover_url || null,
+          status: profile.status,
+        });
+      } else {
+        const rData = await RiderProfileService.getRiderProfile(profile.id);
+        const rProf = rData.profile;
+        setPrintData({
+          applicationId: `APP-R${profile.id.toString().padStart(5, '0')}`,
+          role: 'rider',
+          fullName: profile.full_name || rData.fullName || 'ไรเดอร์ DUMRI',
+          phone: profile.phone || rData.phone || '',
+          email: profile.email || rData.email || '',
+          nationalId: rProf?.national_id || '',
+          submittedAt: profile.created_at || new Date().toISOString(),
+          vehicleType: (rProf?.vehicle_type as any) || 'motorcycle',
+          motorcycleModel: rProf?.motorcycle_model || rProf?.vehicle_model || '',
+          motorcyclePlate: rProf?.motorcycle_plate || rProf?.vehicle_plate || '',
+          motorcycleLicenseNo: rProf?.motorcycle_license_no || rProf?.license_no || '',
+          carModel: rProf?.car_model || '',
+          carPlate: rProf?.car_plate || '',
+          carLicenseNo: rProf?.car_license_no || '',
+          bankName: rProf?.bank_name || '-',
+          bankAccountNo: rProf?.bank_account || '-',
+          bankAccountName: rProf?.bank_account_name || profile.full_name || '',
+          idCardPhotoUrl: rProf?.id_card_photo_url || null,
+          passbookPhotoUrl: rProf?.passbook_photo_url || null,
+          driverLicensePhotoUrl: null,
+          motorcycleLicensePhotoUrl: rProf?.motorcycle_license_photo_url || null,
+          carLicensePhotoUrl: rProf?.car_license_photo_url || null,
+          vehiclePhotoUrl: rProf?.vehicle_photo_url || null,
+          motorcyclePhotoUrl: rProf?.motorcycle_photo_url || null,
+          carPhotoUrl: rProf?.car_photo_url || null,
+          status: profile.status,
+        });
+      }
+      setShowPrintModal(true);
+    } catch (err: any) {
+      alert('ไม่สามารถโหลดข้อมูลใบสมัครได้: ' + (err?.message || 'เกิดข้อผิดพลาด'));
+    } finally {
+      setLoadingPrint(false);
     }
   };
 
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <SafeAreaView edges={['top', 'bottom']} style={styles.safeArea}>
+      <DumriBrandHeader
+        pageTitle="สถานะการสมัคร & ตรวจสอบ"
+        pageSubtitle={`ประเภทบัญชี: ${roleText}`}
+      />
       <View style={styles.container}>
         <View style={styles.card}>
-          <View style={[styles.iconCircle, (isRejected || isDisqualified) && styles.iconCircleRejected]}>
-            <Text style={styles.icon}>{isDisqualified ? '❌' : isRejected ? '⚠️' : '⏳'}</Text>
+          <View style={[styles.iconCircle, (isRejected || isDisqualified || isSuspended) && styles.iconCircleRejected]}>
+            <Text style={styles.icon}>{isSuspended ? '🚫' : isDisqualified ? '❌' : isRejected ? '⚠️' : '⏳'}</Text>
           </View>
 
-          <Text style={[styles.title, (isRejected || isDisqualified) && styles.titleRejected]}>
-            {isDisqualified
+          <Text style={[styles.title, (isRejected || isDisqualified || isSuspended) && styles.titleRejected]}>
+            {isSuspended
+              ? 'บัญชีของคุณถูกระงับการใช้งานชั่วคราว'
+              : isDisqualified
               ? 'ใบสมัครไม่ผ่านคุณสมบัติ (ถูกยกเลิก)'
               : isRejected
               ? 'เอกสารไม่ผ่านการอนุมัติ (รอแก้ไข)'
               : 'อยู่ระหว่างการตรวจสอบ (รอตรวจสอบ)'}
           </Text>
-          <View style={[styles.roleBadge, (isRejected || isDisqualified) && styles.roleBadgeRejected]}>
-            <Text style={[styles.roleBadgeText, (isRejected || isDisqualified) && styles.roleBadgeTextRejected]}>
-              บทบาท: {roleText} • สถานะ: {isDisqualified ? 'ไม่ผ่านคุณสมบัติ' : isRejected ? 'รอแก้ไข' : 'รอตรวจสอบ'}
+          <View style={[styles.roleBadge, (isRejected || isDisqualified || isSuspended) && styles.roleBadgeRejected]}>
+            <Text style={[styles.roleBadgeText, (isRejected || isDisqualified || isSuspended) && styles.roleBadgeTextRejected]}>
+              ประเภทบัญชี: {roleText} • สถานะ: {isSuspended ? 'ถูกระงับบัญชี' : isDisqualified ? 'ไม่ผ่านคุณสมบัติ' : isRejected ? 'รอแก้ไข' : 'รอตรวจสอบ'}
             </Text>
           </View>
 
@@ -107,7 +217,7 @@ export default function PendingApprovalScreen() {
 
           {isDisqualified && (
             <TouchableOpacity
-              style={[styles.editDocsBtn, { backgroundColor: '#3F1212', borderColor: '#EF4444' }]}
+              style={[styles.editDocsBtn, { backgroundColor: '#FEE2E2', borderWidth: 1, borderColor: '#FCA5A5' }]}
               onPress={() => {
                 if (profile?.role === 'merchant') {
                   router.replace('/(auth)/merchant-register');
@@ -117,7 +227,7 @@ export default function PendingApprovalScreen() {
               }}
               activeOpacity={0.85}
             >
-              <Text style={[styles.editDocsBtnText, { color: '#FCA5A5' }]}>🔄 ลงทะเบียนสมัครใหม่อีกครั้ง →</Text>
+              <Text style={[styles.editDocsBtnText, { color: '#DC2626' }]}>🔄 ลงทะเบียนสมัครใหม่อีกครั้ง →</Text>
             </TouchableOpacity>
           )}
 
@@ -129,13 +239,27 @@ export default function PendingApprovalScreen() {
             </View>
           )}
 
+          {/* Print A4 Application Button */}
+          <TouchableOpacity
+            style={styles.printButton}
+            onPress={handleOpenPrintModal}
+            disabled={loadingPrint}
+            activeOpacity={0.85}
+          >
+            {loadingPrint ? (
+              <ActivityIndicator color="#0F172A" size="small" />
+            ) : (
+              <Text style={styles.printButtonText}>🖨️ พิมพ์ใบสมัคร / บันทึก PDF (ขนาด A4)</Text>
+            )}
+          </TouchableOpacity>
+
           <TouchableOpacity
             style={[styles.refreshButton, isRejected && styles.refreshButtonSecondary]}
             onPress={handleCheckStatus}
             disabled={refreshing}
           >
             {refreshing ? (
-              <ActivityIndicator color={isRejected ? '#FFFFFF' : '#000000'} />
+              <ActivityIndicator color="#0F172A" />
             ) : (
               <Text style={[styles.refreshButtonText, isRejected && styles.refreshButtonTextSecondary]}>
                 ตรวจเช็กสถานะการอนุมัติ
@@ -143,11 +267,23 @@ export default function PendingApprovalScreen() {
             )}
           </TouchableOpacity>
 
-          <TouchableOpacity style={styles.logoutButton} onPress={signOut}>
+          <TouchableOpacity
+            style={styles.logoutButton}
+            onPress={async () => {
+              await signOut();
+              router.replace(loginFallbackRoute);
+            }}
+          >
             <Text style={styles.logoutText}>ออกจากระบบ</Text>
           </TouchableOpacity>
         </View>
       </View>
+
+      <ApplicationPrintModal
+        visible={showPrintModal}
+        onClose={() => setShowPrintModal(false)}
+        data={printData}
+      />
     </SafeAreaView>
   );
 }
@@ -155,36 +291,36 @@ export default function PendingApprovalScreen() {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: '#050505',
+    backgroundColor: '#FFFFFF',
   },
   container: {
     flex: 1,
-    backgroundColor: '#050505',
+    backgroundColor: '#FFFFFF',
     justifyContent: 'center',
     padding: 20,
   },
   card: {
-    backgroundColor: '#121214',
+    backgroundColor: '#F8FAFC',
     borderRadius: 20,
     padding: 26,
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: '#222225',
+    borderColor: '#E2E8F0',
   },
   iconCircle: {
     width: 68,
     height: 68,
     borderRadius: 34,
-    backgroundColor: '#1C1917',
+    backgroundColor: '#FEF9C3',
     borderWidth: 1,
-    borderColor: '#44403C',
+    borderColor: '#FDE047',
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 16,
   },
   iconCircleRejected: {
-    backgroundColor: 'rgba(239, 68, 68, 0.15)',
-    borderColor: '#EF4444',
+    backgroundColor: '#FEE2E2',
+    borderColor: '#FCA5A5',
   },
   icon: {
     fontSize: 32,
@@ -192,75 +328,78 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 20,
     fontWeight: '800',
-    color: '#FFFFFF',
+    color: '#0F172A',
     marginBottom: 8,
     textAlign: 'center',
   },
   titleRejected: {
-    color: '#EF4444',
+    color: '#DC2626',
   },
   roleBadge: {
-    backgroundColor: 'rgba(250, 204, 21, 0.15)',
+    backgroundColor: '#FEF9C3',
+    borderWidth: 1,
+    borderColor: '#FDE047',
     paddingHorizontal: 12,
     paddingVertical: 4,
     borderRadius: 12,
     marginBottom: 16,
   },
   roleBadgeRejected: {
-    backgroundColor: 'rgba(239, 68, 68, 0.15)',
+    backgroundColor: '#FEE2E2',
+    borderColor: '#FCA5A5',
   },
   roleBadgeText: {
     fontSize: 12,
     fontWeight: '800',
-    color: '#FACC15',
+    color: '#854D0E',
   },
   roleBadgeTextRejected: {
-    color: '#EF4444',
+    color: '#DC2626',
   },
   description: {
     fontSize: 13,
-    color: '#A1A1AA',
+    color: '#475569',
     textAlign: 'center',
     lineHeight: 20,
     marginBottom: 16,
   },
   notifBanner: {
-    backgroundColor: '#271710',
+    backgroundColor: '#FFF7ED',
     borderWidth: 1,
-    borderColor: '#F97316',
+    borderColor: '#FDBA74',
     borderRadius: 12,
     padding: 12,
     width: '100%',
     marginBottom: 14,
   },
   notifBannerTitle: {
-    color: '#FB923C',
+    color: '#C2410C',
     fontSize: 12,
     fontWeight: '800',
     marginBottom: 4,
   },
   notifBannerText: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 12,
     lineHeight: 18,
   },
   rejectionBox: {
-    backgroundColor: '#1E1214',
+    backgroundColor: '#FEE2E2',
     borderWidth: 1,
-    borderColor: '#EF4444',
+    borderColor: '#FCA5A5',
     borderRadius: 12,
     padding: 14,
     width: '100%',
     marginBottom: 16,
   },
   rejectionLabel: {
-    color: '#EF4444',
+    color: '#DC2626',
     fontSize: 12,
     fontWeight: '800',
     marginBottom: 4,
   },
   rejectionText: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 13,
     lineHeight: 19,
     fontWeight: '600',
@@ -280,17 +419,17 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
   tipBox: {
-    backgroundColor: '#18181B',
+    backgroundColor: '#FFFFFF',
     borderRadius: 12,
     padding: 14,
     marginBottom: 24,
     width: '100%',
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
   },
   tipText: {
     fontSize: 12,
-    color: '#D4D4D8',
+    color: '#334155',
     lineHeight: 18,
   },
   refreshButton: {
@@ -303,9 +442,9 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   refreshButtonSecondary: {
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
     borderWidth: 1,
-    borderColor: '#3F3F46',
+    borderColor: '#CBD5E1',
   },
   refreshButtonText: {
     color: '#000000',
@@ -313,13 +452,29 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
   refreshButtonTextSecondary: {
-    color: '#FFFFFF',
+    color: '#0F172A',
+  },
+  printButton: {
+    width: '100%',
+    backgroundColor: '#FEF9C3',
+    borderWidth: 1.5,
+    borderColor: '#EAB308',
+    paddingVertical: 14,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 12,
+  },
+  printButtonText: {
+    color: '#854D0E',
+    fontSize: 14,
+    fontWeight: '800',
   },
   logoutButton: {
     paddingVertical: 10,
   },
   logoutText: {
-    color: '#71717A',
+    color: '#64748B',
     fontSize: 13,
     fontWeight: '600',
   },

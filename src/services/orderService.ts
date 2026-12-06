@@ -3,16 +3,38 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { DBOrderItemPayload } from '../context/CartContext';
 import type { PaymentMethod } from '../types/database.types';
 import { DemoStore } from './demoStore';
+import { MenuService } from './menuService';
+import { MerchantProfileService } from './merchantProfileService';
+import { StorageUploadService } from './storageUploadService';
 import {
-  calculateDeliveryFee,
-  calculateDistanceKm,
+  calculateFairMerchantSettlement,
+  calculateFoodVat,
+  cleanThaiTaxIdDigits,
+} from '../utils/vat';
+import {
+  PlatformSecurityGuard,
+  hasCustomerCompletedOrder,
+} from './platformSecurityGuard';
+import {
   calculatePlatformFee,
-  SHOP_COORDINATES,
+  calculateMerchantPlatformFee,
+  getMerchantGpTier,
+  LAUNCH_HUB_COORDINATES,
+  MAX_FOOD_DELIVERY_DISTANCE_KM,
+  resolveFoodDeliveryDistanceAndFee,
 } from '../utils/pricing';
 
 export type OrderQuote = {
   distance_km: number;
   subtotal: number;
+  vat_enabled?: boolean;
+  vat_rate?: number;
+  vat_mode?: 'exclusive' | 'inclusive';
+  pre_vat_subtotal?: number;
+  vat_amount?: number;
+  merchant_tax_id?: string;
+  merchant_tax_name?: string;
+  merchant_tax_branch?: string;
   delivery_fee: number;
   platform_fee: number;
   total_amount: number;
@@ -21,8 +43,13 @@ export type OrderQuote = {
 export async function quoteOrder(
   merchantId: number,
   addressId: number,
-  items: DBOrderItemPayload[]
+  items: DBOrderItemPayload[],
+  deliveryMode: 'delivery' | 'pickup' = 'delivery',
+  customerCoords?: { lat: number; lng: number } | null
 ): Promise<OrderQuote> {
+  const isPickup = deliveryMode === 'pickup';
+  const vatCfg = await MerchantProfileService.getMerchantVatConfig(merchantId);
+
   try {
     const { data, error } = await supabase.rpc('fn_quote_order', {
       p_merchant_id: merchantId,
@@ -32,48 +59,78 @@ export async function quoteOrder(
 
     if (!error && data && data.length > 0) {
       const row = data[0];
+      const distance_km = Number(Number(row.distance_km || 0).toFixed(1));
+      const subtotal = Number(row.subtotal || 0);
+      const vat = calculateFoodVat(subtotal, vatCfg);
+      const delivery_fee = isPickup ? 0 : Number(row.delivery_fee || 0);
+      const platform_fee = Number(row.platform_fee || 0);
+      const total_amount = Number((vat.foodTotalWithVat + delivery_fee + platform_fee).toFixed(2));
       return {
-        distance_km: Number(row.distance_km || 0),
-        subtotal: Number(row.subtotal || 0),
-        delivery_fee: Number(row.delivery_fee || 0),
-        platform_fee: Number(row.platform_fee || 0),
-        total_amount: Number(row.total_amount || 0),
+        distance_km,
+        subtotal,
+        vat_enabled: vat.vatEnabled,
+        vat_rate: vat.vatRate,
+        vat_mode: vat.vatMode,
+        pre_vat_subtotal: vat.preVatAmount,
+        vat_amount: vat.vatAmount,
+        merchant_tax_id: vat.vatEnabled ? cleanThaiTaxIdDigits(vatCfg.taxId) : '',
+        merchant_tax_name: vat.vatEnabled ? vatCfg.taxRegisteredName : '',
+        merchant_tax_branch: vat.vatEnabled ? vatCfg.taxBranchCode : '',
+        delivery_fee,
+        platform_fee,
+        total_amount,
       };
     }
   } catch (err: any) {
     console.warn('Supabase quote fallback:', err.message);
   }
 
-  // 1. Calculate actual distance based on address and shop coordinates
+  // 1. Calculate REAL distance from live DB merchant coordinates & exact customer coordinates
   const addresses = await DemoStore.getAddresses();
   const addr = addresses.find((a) => a.id === addressId) || addresses[0];
-  const shopCoords = SHOP_COORDINATES[merchantId || 2] || SHOP_COORDINATES[2];
+  const shopCoords = await MerchantProfileService.getMerchantCoordinates(merchantId);
+  const resolvedCustomerCoords =
+    customerCoords && Number.isFinite(customerCoords.lat) && Number.isFinite(customerCoords.lng)
+      ? customerCoords
+      : addr && Number.isFinite(addr.lat) && Number.isFinite(addr.lng)
+        ? { lat: addr.lat, lng: addr.lng }
+        : LAUNCH_HUB_COORDINATES.siThat;
 
-  let distance_km = 1.5;
-  if (addr && shopCoords) {
-    distance_km = calculateDistanceKm(shopCoords.lat, shopCoords.lng, addr.lat, addr.lng);
-  }
+  const distQuote = resolveFoodDeliveryDistanceAndFee(shopCoords, resolvedCustomerCoords, deliveryMode);
+  const distance_km = distQuote.distanceKm;
 
-  // 2. Calculate delivery fee according to DB pricing_tiers
-  const delivery_fee = calculateDeliveryFee(distance_km);
+  // 2. Calculate delivery fee according to DB pricing_tiers (0 for pickup, real Plan A fee for delivery)
+  const delivery_fee = distQuote.deliveryFee;
 
-  // 3. Exact Dumri subtotal
+  // 3. Exact Dumri subtotal (never coerce ฿0 items to ฿60)
   const subtotal = items.reduce((sum, item) => {
     const optExtra = (item.options || []).reduce(
-      (s: number, o: { extra_price?: number }) => s + (o.extra_price || 0),
+      (s: number, o: { extra_price?: number }) => s + (Number.isFinite(Number(o.extra_price)) ? Math.max(0, Number(o.extra_price)) : 0),
       0
     );
-    const itemPrice = item.price || 60;
-    return sum + (itemPrice + optExtra) * item.quantity;
+    const itemPrice = typeof item.price === 'number' && Number.isFinite(item.price) ? Math.max(0, item.price) : 60;
+    const qty = Number.isFinite(Number(item.quantity)) ? Math.max(1, Math.floor(Number(item.quantity))) : 1;
+    return sum + (itemPrice + optExtra) * qty;
   }, 0);
 
-  // 4. Platform fee (3-tier)
-  const platform_fee = calculatePlatformFee(subtotal);
-  const total_amount = subtotal + delivery_fee + platform_fee;
+  // 4. Optional Merchant VAT (applied strictly to food subtotal only, NEVER to delivery or platform fee)
+  const vat = calculateFoodVat(subtotal, vatCfg);
+
+  // 5. Platform fee (3-tier)
+  const platform_fee = calculatePlatformFee(vat.preVatAmount);
+  const total_amount = Number((vat.foodTotalWithVat + delivery_fee + platform_fee).toFixed(2));
 
   return {
-    distance_km,
-    subtotal,
+    distance_km: isPickup ? 0 : distance_km,
+    subtotal: Number(subtotal.toFixed(2)),
+    vat_enabled: vat.vatEnabled,
+    vat_rate: vat.vatRate,
+    vat_mode: vat.vatMode,
+    pre_vat_subtotal: vat.preVatAmount,
+    vat_amount: vat.vatAmount,
+    merchant_tax_id: vat.vatEnabled ? cleanThaiTaxIdDigits(vatCfg.taxId) : '',
+    merchant_tax_name: vat.vatEnabled ? vatCfg.taxRegisteredName : '',
+    merchant_tax_branch: vat.vatEnabled ? vatCfg.taxBranchCode : '',
     delivery_fee,
     platform_fee,
     total_amount,
@@ -85,90 +142,285 @@ export async function placeOrder(
   addressId: number,
   items: DBOrderItemPayload[],
   paymentMethod: PaymentMethod,
-  note?: string
+  note?: string,
+  deliveryMode: 'delivery' | 'pickup' = 'delivery',
+  options?: {
+    discountAmount?: number;
+    merchantName?: string;
+    customerCoords?: { lat: number; lng: number } | null;
+    dropAddress?: string;
+    dropDetail?: string;
+    contactPhone?: string;
+  }
 ): Promise<number> {
-  try {
-    const { data, error } = await supabase.rpc('fn_place_order', {
-      p_merchant_id: merchantId,
-      p_address_id: addressId,
-      p_items: items,
-      p_payment_method: paymentMethod,
-      p_note: note || '',
-    });
-
-    if (!error && data) {
-      return Number(data);
-    }
-  } catch (err: any) {
-    console.warn('Supabase placeOrder fallback:', err.message);
+  if (!Array.isArray(items) || items.length === 0) {
+    throw new Error('ไม่มีรายการอาหารในตะกร้า กรุณาเลือกอาหารก่อนสั่งซื้อ');
   }
 
-  // Strict Rule: Cash cannot exceed 500 THB
-  const quote = await quoteOrder(merchantId, addressId, items);
-  if (paymentMethod === 'cash' && quote.total_amount > 500) {
-    throw new Error('ยอดรวมเกิน 500 บาท ไม่อนุญาตให้ชำระด้วยเงินสด กรุณาเลือกพร้อมเพย์หรือโอนเงิน');
+  const isPickup = deliveryMode === 'pickup';
+  const effectiveMethod: PaymentMethod = isPickup ? 'promptpay' : paymentMethod;
+
+  // Strict Rule for Pickup: Must pay via system (cannot pay cash on pickup)
+  if (isPickup && paymentMethod === 'cash') {
+    throw new Error('ออเดอร์รับเองที่ร้าน ต้องชำระเงินผ่านระบบเท่านั้น (ไม่รับชำระเงินสดที่หน้าร้าน)');
   }
 
-  // GP 7% calculation
-  const gp_percent = 7;
-  const gp_amount = Number(((quote.subtotal * gp_percent) / 100).toFixed(2));
-  const merchant_payout = Number((quote.subtotal - gp_amount).toFixed(2));
-  const rider_payout = quote.delivery_fee; // 100% of delivery fee to rider
-
-  const mappedItems = items.map((i) => ({
-    name: i.name || 'เมนูอาหาร',
-    quantity: i.quantity,
-    price: i.price || 60,
-    options: (i.options || []).map((o: { name: string }) => o.name),
-    note: i.note,
-  }));
-
-  const shopNames: Record<number, string> = {
-    1: 'Khao Man Gai Midnight',
-    2: 'Khao Man Gai Midnight',
-    3: 'Khao Man Gai Midnight',
-    4: 'Khao Man Gai Midnight',
-  };
-
-  const addresses = await DemoStore.getAddresses();
-  const addr = addresses.find((a) => a.id === addressId) || addresses[0];
-
-  // Resolve active customer profile dynamically
-  let activeCustomerId = 7;
-  let activeCustomerName = addr?.contact_name || 'ลูกค้าทั่วไป';
-  let activeCustomerPhone = addr?.contact_phone || '081-234-5678';
+  // Resolve customer identity + address BEFORE RPC/fallback so security checks cannot be bypassed
+  const addressesPreCheck = await DemoStore.getAddresses();
+  const addrPreCheck = addressesPreCheck.find((a) => a.id === addressId) || addressesPreCheck[0];
+  let resolvedCustomerId = 0;
+  let resolvedCustomerName = addrPreCheck?.contact_name || 'ลูกค้าทั่วไป';
+  let resolvedCustomerPhone = addrPreCheck?.contact_phone || '';
   try {
     const rawProfile = await AsyncStorage.getItem('dumri_active_profile');
     if (rawProfile) {
       const p = JSON.parse(rawProfile);
-      if (p.id) activeCustomerId = p.id;
-      if (p.full_name) activeCustomerName = p.full_name;
-      if (p.phone) activeCustomerPhone = p.phone;
+      if (Number(p.id) > 0) resolvedCustomerId = Number(p.id);
+      if (p.full_name) resolvedCustomerName = p.full_name;
+      if (p.phone) resolvedCustomerPhone = p.phone;
     }
   } catch {}
+  if (!resolvedCustomerId || !resolvedCustomerPhone) {
+    throw new Error('กรุณาเข้าสู่ระบบและระบุเบอร์โทรศัพท์ติดต่อก่อนทำรายการสั่งซื้อ');
+  }
+
+  // Security Check #1 (Anti-Ghost-Ban): Permanently block banned no-show phones (Rule #26)
+  await PlatformSecurityGuard.assertCustomerNotBanned(resolvedCustomerPhone);
+  if (addrPreCheck?.contact_phone && addrPreCheck.contact_phone !== resolvedCustomerPhone) {
+    await PlatformSecurityGuard.assertCustomerNotBanned(addrPreCheck.contact_phone);
+  }
+
+  // Security Check #2 (Anti-Stale-Cart): Block checkout if merchant closed their shop
+  const shopIsOpen = await PlatformSecurityGuard.isMerchantOpen(merchantId);
+  if (!shopIsOpen) {
+    throw new Error('ร้านค้าปิดรับออเดอร์ชั่วคราวแล้ว ไม่สามารถสั่งซื้อได้ในขณะนี้');
+  }
+
+  // Strict Rule #30 (No promo codes / no free delivery / no client-side discount injection)
+  const quote = await quoteOrder(merchantId, addressId, items, deliveryMode, options?.customerCoords);
+  if (!isPickup && quote.distance_km > MAX_FOOD_DELIVERY_DISTANCE_KM) {
+    throw new Error(
+      `อยู่นอกพื้นที่ให้บริการของร้าน (เกิน ${MAX_FOOD_DELIVERY_DISTANCE_KM} กม. — ระยะจริง ${quote.distance_km} กม.) กรุณาปักหมุดภายในระยะ ${MAX_FOOD_DELIVERY_DISTANCE_KM} กม. หรือเปลี่ยนเป็นรับเองที่ร้าน`
+    );
+  }
+  const safeDiscount = 0;
+  const netSubtotal = Number(Math.max(0, quote.subtotal - safeDiscount).toFixed(2));
+  const preVatSubtotal = Number(quote.pre_vat_subtotal ?? netSubtotal);
+  const vatEnabled = Boolean(quote.vat_enabled && Number(quote.vat_amount || 0) > 0);
+  const vatRate = vatEnabled ? Number(quote.vat_rate || 0) : 0;
+  const vatMode = quote.vat_mode === 'inclusive' ? 'inclusive' : 'exclusive';
+  const vatAmount = vatEnabled ? Number(quote.vat_amount || 0) : 0;
+  const foodTotalWithVat =
+    vatEnabled && vatMode === 'exclusive'
+      ? Number((preVatSubtotal + vatAmount).toFixed(2))
+      : netSubtotal;
+  const netPlatformFee = calculatePlatformFee(preVatSubtotal);
+  const netTotalAmount = Number((foodTotalWithVat + quote.delivery_fee + netPlatformFee).toFixed(2));
+
+  // Strict Rule #25: Food delivery cash cap <= 500 THB
+  if (!isPickup && effectiveMethod === 'cash' && netTotalAmount > 500) {
+    throw new Error('ยอดรวมเกิน 500 บาท ไม่อนุญาตให้ชำระด้วยเงินสด กรุณาเลือกพร้อมเพย์หรือโอนเงิน');
+  }
+
+  // Strict Rule #25 & #26 (Option C): New food customers with zero completed orders MUST pay via PromptPay QR
+  let allOrdersCache: any[] = [];
+  try {
+    allOrdersCache = await DemoStore.getOrders();
+  } catch {}
+  if (!isPickup && effectiveMethod === 'cash') {
+    const cashRestricted =
+      (await PlatformSecurityGuard.isPhoneCashRestricted(resolvedCustomerPhone)) ||
+      (addrPreCheck?.contact_phone
+        ? await PlatformSecurityGuard.isPhoneCashRestricted(addrPreCheck.contact_phone)
+        : null);
+    if (cashRestricted) {
+      throw new Error(
+        'เบอร์โทรนี้ได้รับการปลดแบนแบบบังคับชำระพร้อมเพย์ QR เท่านั้น กรุณาเลือกชำระผ่านพร้อมเพย์ QR (ป้องกันการเทงานเงินสดซ้ำ)'
+      );
+    }
+
+    if (!hasCustomerCompletedOrder(allOrdersCache, resolvedCustomerId, resolvedCustomerPhone)) {
+      throw new Error(
+        'ลูกค้าใหม่ที่ยังไม่เคยมีประวัติสั่งซื้อสำเร็จ บังคับชำระผ่านพร้อมเพย์ QR เท่านั้น (ปลดล็อกเงินสดอัตโนมัติหลังรับของสำเร็จ 1 ครั้ง)'
+      );
+    }
+  }
+
+  // Security Check #3 (Menu Stock Guard): Validate & atomically deduct tracked stock before placing order
+  const stockOrderLines = items.map((i) => ({
+    menu_item_id: Number(i.item_id),
+    qty: Math.max(1, Math.floor(Number(i.quantity) || 1)),
+    name: i.name,
+  }));
+  const stockCheck = await MenuService.deductStockForOrder(merchantId, stockOrderLines);
+  if (!stockCheck.ok) {
+    throw new Error(stockCheck.message || 'สต็อกสินค้าไม่เพียงพอ กรุณาตรวจสอบรายการอีกครั้ง');
+  }
+
+  // Invoke server-authoritative fn_place_food_order_v2 for BOTH delivery (incl. GPS id=999999) AND pickup
+  const resolvedDropLat =
+    options?.customerCoords?.lat ?? (Number.isFinite(addrPreCheck?.lat) ? addrPreCheck?.lat : null);
+  const resolvedDropLng =
+    options?.customerCoords?.lng ?? (Number.isFinite(addrPreCheck?.lng) ? addrPreCheck?.lng : null);
+  const resolvedDropAddress = options?.dropAddress || addrPreCheck?.address_text || null;
+  const resolvedDropDetail = options?.dropDetail || addrPreCheck?.detail || null;
+  const resolvedContactPhone = options?.contactPhone || addrPreCheck?.contact_phone || resolvedCustomerPhone;
+  const businessRuleRegex =
+    /แบล็คลิสต์|ถูกระงับ|ปิดอยู่|ปิดทำการ|เกิน 500|ไม่สามารถสั่ง|ปิดรับ|ลูกค้าใหม่|บังคับชำระพร้อมเพย์|อยู่นอกพื้นที่|ไม่พร้อมจำหน่าย|รับเองที่ร้าน|สต็อก|คงเหลือ/i;
+
+  try {
+    const { data: v2Id, error: v2Err } = await supabase.rpc('fn_place_food_order_v2', {
+      p_merchant_id: merchantId,
+      p_address_id: isPickup || addressId === 999999 ? null : addressId,
+      p_items: items,
+      p_payment_method: effectiveMethod,
+      p_note: note || '',
+      p_delivery_mode: deliveryMode,
+      p_drop_lat: isPickup ? null : resolvedDropLat,
+      p_drop_lng: isPickup ? null : resolvedDropLng,
+      p_drop_address: isPickup ? null : resolvedDropAddress,
+      p_drop_detail: isPickup ? null : resolvedDropDetail,
+      p_contact_phone: resolvedContactPhone || null,
+    });
+
+    if (!v2Err && v2Id) {
+      return Number(v2Id);
+    }
+    if (v2Err?.message && businessRuleRegex.test(v2Err.message)) {
+      await MenuService.restoreStockForOrder(merchantId, stockOrderLines);
+      throw new Error(v2Err.message);
+    }
+
+    // Legacy fallback RPC (delivery with saved DB address)
+    if (!isPickup && addressId !== 999999) {
+      const { data, error } = await supabase.rpc('fn_place_order', {
+        p_merchant_id: merchantId,
+        p_address_id: addressId,
+        p_items: items,
+        p_payment_method: effectiveMethod,
+        p_note: note || '',
+      });
+
+      if (!error && data) {
+        return Number(data);
+      }
+      if (error?.message && businessRuleRegex.test(error.message)) {
+        await MenuService.restoreStockForOrder(merchantId, stockOrderLines);
+        throw new Error(error.message);
+      }
+    }
+  } catch (err: any) {
+    if (err?.message && businessRuleRegex.test(err.message)) {
+      await MenuService.restoreStockForOrder(merchantId, stockOrderLines);
+      throw err;
+    }
+    console.warn('Supabase placeOrder fallback:', err.message);
+  }
+
+  // Tiered GP calculation based on merchant CURRENT MONTH order count (Rule #13)
+  let monthlyOrderCount = 0;
+  try {
+    const allOrders = await DemoStore.getOrders();
+    const now = new Date();
+    const curYear = now.getFullYear();
+    const curMonth = now.getMonth();
+    monthlyOrderCount = allOrders.filter((o) => {
+      if (o.merchant_id !== merchantId || o.status === 'cancelled' || o.status === 'merchant_rejected') {
+        return false;
+      }
+      const d = o.placed_at ? new Date(o.placed_at) : null;
+      return Boolean(d && d.getFullYear() === curYear && d.getMonth() === curMonth);
+    }).length;
+  } catch {}
+
+  const tierInfo = getMerchantGpTier(monthlyOrderCount);
+  const gp_percent = tierInfo.gpPercent;
+  const merchant_platform_fee = calculateMerchantPlatformFee(preVatSubtotal);
+  // Fair DUMRI GP Rule: GP applies strictly on pre-VAT food subtotal; 100% VAT returned to merchant
+  const fairSettlement = calculateFairMerchantSettlement({
+    foodSubtotal: netSubtotal,
+    gpPercent: gp_percent,
+    merchantPlatformFee: merchant_platform_fee,
+    deliveryFee: quote.delivery_fee,
+    customerPlatformFee: netPlatformFee,
+    vatConfig: { vatEnabled, vatRate, vatMode },
+  });
+  const gp_amount = fairSettlement.gpAmount;
+  const merchant_payout = fairSettlement.merchantPayout;
+  const rider_payout = isPickup ? 0 : quote.delivery_fee; // 0 for pickup (no rider)
+
+  const mappedItems = items.map((i) => {
+    const optExtra = (i.options || []).reduce(
+      (s: number, o: { extra_price?: number }) => s + (Number.isFinite(Number(o.extra_price)) ? Math.max(0, Number(o.extra_price)) : 0),
+      0
+    );
+    const baseP = typeof i.price === 'number' && Number.isFinite(i.price) ? Math.max(0, i.price) : 60;
+    return {
+      menu_item_id: Number(i.item_id) || undefined,
+      name: i.name || 'เมนูอาหาร',
+      quantity: Math.max(1, Math.floor(Number(i.quantity) || 1)),
+      price: Number((baseP + optExtra).toFixed(2)),
+      options: (i.options || []).map((o: { name: string }) => o.name),
+      note: i.note,
+    };
+  });
+
+  const publicMerchant = await MerchantProfileService.getPublicMerchant(merchantId);
+  const resolvedShopName =
+    options?.merchantName?.trim() ||
+    String(publicMerchant?.shop_name || '').trim() ||
+    'ร้านอาหาร Dumri';
+  const resolvedShopAddress =
+    String(publicMerchant?.address_text || '').trim() || 'ร้านอาหารพาร์ทเนอร์ Dumri';
+
+  const addr = addrPreCheck;
+  const shopCoords = await MerchantProfileService.getMerchantCoordinates(merchantId);
+
+  // Reuse already-resolved & security-checked customer profile
+  const activeCustomerId = resolvedCustomerId;
+  const activeCustomerName = resolvedCustomerName;
+  const activeCustomerPhone = resolvedCustomerPhone;
+
+  const requiresOnlinePayment = isPickup || effectiveMethod === 'promptpay' || effectiveMethod === 'transfer';
 
   const created = await DemoStore.addOrder({
     customer_id: activeCustomerId,
     merchant_id: merchantId,
     rider_id: null,
-    shop_name: shopNames[merchantId] || 'ร้านอาหาร Dumri',
-    shop_address: 'ซอยอารีย์ 2 พญาไท กรุงเทพฯ',
+    delivery_mode: deliveryMode,
+    shop_name: resolvedShopName,
+    shop_address: resolvedShopAddress,
     customer_name: activeCustomerName,
     customer_phone: activeCustomerPhone,
-    status: 'placed',
-    delivery_address: addr?.address_text || 'คอนโด ลิฟวิง อารีย์ ซอย 1, สามเสนใน, พญาไท, กรุงเทพฯ',
-    delivery_detail: addr?.detail || undefined,
+    status: requiresOnlinePayment ? 'pending_payment' : 'placed',
+    delivery_address: isPickup
+      ? `🛍️ รับเองที่ร้าน ${resolvedShopName}`
+      : (addr?.address_text || 'ที่อยู่จัดส่งลูกค้า'),
+    delivery_detail: isPickup ? 'ลูกค้ารับเองที่ร้าน • รอชำระเงินผ่านระบบ' : (addr?.detail || undefined),
+    pickup_lat: shopCoords.lat,
+    pickup_lng: shopCoords.lng,
+    drop_lat: addr?.lat,
+    drop_lng: addr?.lng,
     distance_km: quote.distance_km,
-    subtotal: quote.subtotal,
+    subtotal: netSubtotal,
+    vat_enabled: vatEnabled,
+    vat_rate: vatRate,
+    vat_mode: vatMode,
+    pre_vat_subtotal: preVatSubtotal,
+    vat_amount: vatAmount,
+    merchant_tax_id: vatEnabled ? (quote.merchant_tax_id || null) : null,
+    merchant_tax_name: vatEnabled ? (quote.merchant_tax_name || resolvedShopName) : null,
+    merchant_tax_branch: vatEnabled ? (quote.merchant_tax_branch || 'สำนักงานใหญ่') : null,
     delivery_fee: quote.delivery_fee,
-    platform_fee: quote.platform_fee,
-    total_amount: quote.total_amount,
+    platform_fee: netPlatformFee,
+    merchant_platform_fee,
+    total_amount: netTotalAmount,
     gp_percent,
     gp_amount,
     merchant_payout,
     rider_payout,
-    payment_method: paymentMethod,
-    payment_status: paymentMethod === 'cash' ? 'unpaid' : 'paid',
+    payment_method: effectiveMethod,
+    payment_status: 'unpaid',
     items: mappedItems,
     placed_at: new Date().toISOString(),
   });
@@ -179,177 +431,419 @@ export async function placeOrder(
 export async function submitPayment(
   orderId: number,
   paymentMethod: PaymentMethod,
-  slipUrl: string
+  slipUrl: string,
+  slipContentHash?: string,
+  bankTransRef?: string
 ): Promise<number> {
+  if (!slipUrl || !slipUrl.trim()) {
+    throw new Error('กรุณาแนบรูปสลิปการโอนเงินก่อนยืนยันการชำระเงิน');
+  }
+
+  const ordersPre = await DemoStore.getOrders();
+  const existingPre = ordersPre.find((o) => Number(o.id) === Number(orderId));
+  if (existingPre && ['cancelled', 'merchant_rejected', 'delivered'].includes(existingPre.status)) {
+    throw new Error('คำสั่งซื้อนี้ถูกยกเลิกหรือปิดงานแล้ว ไม่สามารถแนบสลิปได้');
+  }
+
+  // Security Check #4 (Anti-Slip-Replay): Reject reusing the same PromptPay slip image across different orders
+  const slipProof = await PlatformSecurityGuard.checkAndRegisterSlipProof({
+    orderId,
+    slipUri: slipUrl.trim(),
+    amount: existingPre?.total_amount,
+    contentHash: slipContentHash,
+    bankTransRef,
+  });
+
   try {
     const { data, error } = await supabase.rpc('fn_submit_payment', {
       p_order_id: orderId,
       p_method: paymentMethod,
-      p_slip_url: slipUrl,
+      p_slip_url: slipUrl.trim(),
+      p_slip_hash: slipProof.fingerprint,
+      p_bank_trans_ref: bankTransRef || null,
     });
 
+    if (
+      error &&
+      error.message &&
+      /สลิปซ้ำ|รหัสอ้างอิงสลิป|ชำระครบแล้ว|ไม่สามารถส่ง/i.test(error.message)
+    ) {
+      throw new Error(error.message);
+    }
+
     if (!error && data) {
+      // Keep pending_payment until SlipOK or Admin actually approves payment (prevents fake-slip kitchen cook scam!)
+      const orders = await DemoStore.getOrders();
+      const existing = orders.find((o) => Number(o.id) === Number(orderId));
+      const nextStatus = existing ? existing.status : 'pending_payment';
+      await DemoStore.updateOrderStatus(orderId, nextStatus, {
+        payment_status: 'pending_verify',
+        slip_url: slipUrl.trim(),
+      });
       return Number(data);
     }
   } catch (err: any) {
+    if (err?.message && /สลิปซ้ำ|รหัสอ้างอิงสลิป|ชำระครบแล้ว/i.test(err.message)) {
+      throw err;
+    }
     console.warn('Supabase submitPayment fallback:', err.message);
   }
 
-  await DemoStore.updateOrderStatus(orderId, 'placed', {
-    payment_status: 'paid',
-    slip_url: slipUrl,
+  // Offline/local mode: keep pending_payment until verified, mark pending_verify
+  const orders = await DemoStore.getOrders();
+  const existing = orders.find((o) => Number(o.id) === Number(orderId));
+  const nextStatus = existing ? existing.status : 'pending_payment';
+  await DemoStore.updateOrderStatus(orderId, nextStatus, {
+    payment_status: 'pending_verify',
+    slip_url: slipUrl.trim(),
   });
 
   return orderId;
 }
 
-export async function getOrderDetail(orderId: number) {
-  try {
-    const { data, error } = await supabase.rpc('fn_order_detail', {
-      p_order_id: orderId,
-    });
-
-    if (!error && data && data.length > 0) {
-      return data[0];
-    }
-  } catch (err: any) {
-    console.warn('Supabase getOrderDetail fallback:', err.message);
+export async function getOrderDetail(orderId: number | string) {
+  const numericId = Number(orderId);
+  if (!Number.isFinite(numericId) || numericId <= 0) {
+    throw new Error('รหัสคำสั่งซื้อไม่ถูกต้อง');
   }
 
+  // 1. Query DemoStore first for instantaneous load and local updates
   const orders = await DemoStore.getOrders();
-  const found = orders.find((o) => o.id === Number(orderId));
-  if (found) {
+  const demoFound = orders.find((o) => Number(o.id) === numericId);
+
+  // 2. Query Supabase RPC with short 1200ms timeout to avoid stalls
+  let dbData: any = null;
+  let timeoutId: ReturnType<typeof setTimeout> | null = null;
+  try {
+    const rpcPromise = supabase.rpc('fn_order_detail', { p_order_id: numericId });
+    const timeoutPromise = new Promise((_, reject) => {
+      timeoutId = setTimeout(() => reject(new Error('Supabase fn_order_detail timeout')), 1200);
+    });
+    const { data, error }: any = await Promise.race([rpcPromise, timeoutPromise]);
+    if (!error && data) {
+      // fn_order_detail returns a single JSONB object (or array in mock wrappers)
+      dbData = Array.isArray(data) ? data[0] : data;
+    }
+  } catch (err: any) {
+    // Supabase RPC unavailable or offline
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+  }
+
+  // 3. Normalize & reconcile fields
+  if (demoFound) {
     let hasReview = false;
     try {
-      const reviews = await DemoStore.getReviews(found.merchant_id);
-      hasReview = reviews.some((r) => r.order_id === found.id);
+      const reviews = await DemoStore.getReviews(demoFound.merchant_id);
+      hasReview = reviews.some((r) => Number(r.order_id) === numericId);
     } catch {}
 
-    const orderSubtotal = Number(found.subtotal) || found.items.reduce((s, it) => s + (it.price * it.quantity), 0);
-    const orderDeliveryFee = Number(found.delivery_fee) || 15;
-    const orderPlatformFee = Number(found.platform_fee) || 2;
-    const orderTotalAmount = Number(found.total_amount) || (orderSubtotal + orderDeliveryFee + orderPlatformFee);
-    const orderPlacedAt = found.placed_at || new Date().toISOString();
-    const orderDropAddress = found.delivery_address || 'คอนโด ลิฟวิง อารีย์ ซอย 1, สามเสนใน, พญาไท, กรุงเทพฯ';
+    const isPickup = demoFound.delivery_mode === 'pickup';
+    const isMartOrder = demoFound.order_type === 'mart';
+    const isRideOrder =
+      !isMartOrder &&
+      (demoFound.order_type === 'ride' ||
+        Boolean(demoFound.shop_name && demoFound.shop_name.includes('บริการเรียกรถ')));
+    const orderSubtotal = isRideOrder || isMartOrder
+      ? 0
+      : (Number.isFinite(Number(demoFound.subtotal))
+          ? Number(demoFound.subtotal)
+          : (demoFound.items || []).reduce((s, it) => s + it.price * it.quantity, 0));
+    const orderDeliveryFee = isPickup
+      ? 0
+      : (demoFound.delivery_fee !== null && demoFound.delivery_fee !== undefined && Number.isFinite(Number(demoFound.delivery_fee))
+          ? Number(demoFound.delivery_fee)
+          : (isRideOrder || isMartOrder || demoFound.order_type === 'parcel' ? 20 : 15));
+    const orderPlatformFee = Number.isFinite(Number(demoFound.platform_fee)) ? Number(demoFound.platform_fee) : 2;
+    const orderTotalAmount = Number.isFinite(Number(demoFound.total_amount)) && Number(demoFound.total_amount) > 0
+      ? Number(demoFound.total_amount)
+      : (isRideOrder || isMartOrder
+          ? orderDeliveryFee + orderPlatformFee
+          : orderSubtotal + orderDeliveryFee + orderPlatformFee);
+    const orderPlacedAt = demoFound.placed_at || new Date().toISOString();
+    const orderDropAddress = demoFound.delivery_address || dbData?.drop_address || '';
+
+    const currentStatus = dbData?.status || demoFound.status;
+    const currentPaymentStatus = dbData?.payment_status || demoFound.payment_status || 'unpaid';
+    const isApproaching = Boolean(demoFound.is_approaching || dbData?.is_approaching);
+
+    const pickupLat = demoFound.pickup_lat ?? dbData?.pickup_lat ?? LAUNCH_HUB_COORDINATES.siThat.lat;
+    const pickupLng = demoFound.pickup_lng ?? dbData?.pickup_lng ?? LAUNCH_HUB_COORDINATES.siThat.lng;
+    const dropLat = demoFound.drop_lat ?? dbData?.drop_lat ?? pickupLat;
+    const dropLng = demoFound.drop_lng ?? dbData?.drop_lng ?? pickupLng;
+
+    const resolvedOrderType =
+      demoFound.order_type || (isMartOrder ? 'mart' : isRideOrder ? 'ride' : 'food');
+    const resolvedShopName = dbData?.shop_name || demoFound.shop_name || 'ร้านอาหาร Dumri';
+    const resolvedShopAddress = demoFound.shop_address || dbData?.pickup_address || '';
+    const resolvedMerchantPhone = dbData?.shop_phone || dbData?.merchant_phone || '';
+    const resolvedRiderId = dbData?.rider_id ?? demoFound.rider_id;
+    const resolvedRiderName = resolvedRiderId ? (dbData?.rider_name || null) : null;
+    const resolvedRiderPhone = resolvedRiderId ? (dbData?.rider_phone || null) : null;
+    const resolvedRiderPlate = resolvedRiderId ? (dbData?.rider_plate || null) : null;
+
+    const formatTimelineTime = (iso?: string | null): string => {
+      if (!iso) return '';
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return '';
+      return d.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' });
+    };
+
+    const resolvedTimeline = Array.isArray(dbData?.timeline)
+      ? dbData.timeline
+      : [
+          { status: 'placed', title: 'สั่งซื้อสำเร็จ', time: formatTimelineTime(dbData?.placed_at || orderPlacedAt) },
+          { status: 'merchant_accepted', title: 'ร้านค้ารับออเดอร์', time: formatTimelineTime(dbData?.accepted_at) },
+          { status: 'preparing', title: 'กำลังปรุงอาหาร', time: formatTimelineTime(dbData?.accepted_at) },
+          { status: 'rider_assigned', title: 'ไรเดอร์รับงาน', time: formatTimelineTime(demoFound.rider_accepted_at || dbData?.rider_accepted_at) },
+          { status: 'delivering', title: 'กำลังนำส่ง', time: formatTimelineTime(dbData?.picked_up_at) },
+          { status: 'delivered', title: 'ส่งเรียบร้อย', time: formatTimelineTime(dbData?.delivered_at || demoFound.completed_at) },
+        ];
 
     return {
-      // Top-level normalized fields (matches Supabase fn_order_detail return shape)
-      id: found.id,
-      order_no: found.order_no || `DMR-${found.id}`,
-      status: found.status,
-      customer_id: found.customer_id,
-      merchant_id: found.merchant_id,
-      rider_id: found.rider_id,
+      id: demoFound.id,
+      order_no: demoFound.order_no || `DMR-${demoFound.id}`,
+      order_type: resolvedOrderType,
+      vehicle_type: demoFound.vehicle_type,
+      status: currentStatus,
+      customer_id: demoFound.customer_id,
+      merchant_id: demoFound.merchant_id,
+      rider_id: resolvedRiderId,
       subtotal: orderSubtotal,
       delivery_fee: orderDeliveryFee,
       platform_fee: orderPlatformFee,
+      merchant_platform_fee: isRideOrder ? 0 : (demoFound.merchant_platform_fee ?? 2),
       total_amount: orderTotalAmount,
-      payment_method: found.payment_method || 'promptpay',
-      payment_status: found.payment_status || 'unpaid',
-      slip_url: found.slip_url,
-      shop_name: found.shop_name || 'ร้านอาหาร Dumri',
-      shop_address: found.shop_address || 'ซอยอารีย์ 2 พญาไท กรุงเทพฯ',
-      pickup_address: found.shop_address || 'ซอยอารีย์ 2 พญาไท กรุงเทพฯ',
+      payment_method: demoFound.payment_method || 'promptpay',
+      payment_status: currentPaymentStatus,
+      slip_url: demoFound.slip_url || dbData?.slip_url,
+      shop_name: resolvedShopName,
+      shop_address: resolvedShopAddress,
+      pickup_address: resolvedShopAddress,
       drop_address: orderDropAddress,
       delivery_address: orderDropAddress,
-      drop_detail: found.delivery_detail,
-      contact_phone: found.customer_phone || '089-123-4567',
-      distance_km: Number(found.distance_km) || 1.8,
+      pickup_lat: pickupLat,
+      pickup_lng: pickupLng,
+      drop_lat: dropLat,
+      drop_lng: dropLng,
+      drop_detail: demoFound.delivery_detail,
+      contact_phone: demoFound.customer_phone || dbData?.contact_phone || '',
+      distance_km: Number(demoFound.distance_km) || 0,
       placed_at: orderPlacedAt,
       created_at: orderPlacedAt,
-      merchant_name: found.shop_name || 'ร้านอาหาร Dumri',
-      merchant_phone: '089-876-5432',
-      rider_name: found.rider_id ? 'กิตติพงษ์ ว่องไว' : null,
-      rider_phone: found.rider_id ? '085-555-5555' : null,
-      rider_plate: found.rider_id ? '1กข-9999 กทม.' : null,
-      has_review: hasReview,
-      items: found.items.map((item, idx) => ({
+      merchant_name: resolvedShopName,
+      merchant_phone: resolvedMerchantPhone,
+      rider_name: resolvedRiderName,
+      rider_phone: resolvedRiderPhone,
+      rider_plate: resolvedRiderPlate,
+      has_review: Boolean(dbData?.has_review || hasReview),
+      is_approaching: isApproaching,
+      approaching_at: demoFound.approaching_at,
+      cancel_reason: demoFound.cancel_reason || dbData?.cancel_reason,
+      items: (demoFound.items || []).map((item, idx) => ({
         id: idx + 1,
         item_name: item.name,
         quantity: item.quantity,
         price: item.price,
         line_total: item.price * item.quantity,
         note: item.note,
-        options: (item.options || []).map((opt) => (typeof opt === 'string' ? opt : (opt as any).name || opt)),
+        options: (item.options || []).map((opt: any) => (typeof opt === 'string' ? opt : opt?.name || String(opt))),
       })),
-      // Also provide nested .order for any legacy access
       order: {
-        id: found.id,
-        order_no: found.order_no || `DMR-${found.id}`,
-        status: found.status,
+        id: demoFound.id,
+        order_no: demoFound.order_no || `DMR-${demoFound.id}`,
+        order_type: resolvedOrderType,
+        vehicle_type: demoFound.vehicle_type,
+        status: currentStatus,
         subtotal: orderSubtotal,
         delivery_fee: orderDeliveryFee,
         platform_fee: orderPlatformFee,
+        merchant_platform_fee: isRideOrder ? 0 : (demoFound.merchant_platform_fee ?? 2),
         total_amount: orderTotalAmount,
-        payment_method: found.payment_method || 'promptpay',
-        payment_status: found.payment_status || 'unpaid',
-        slip_url: found.slip_url,
-        pickup_address: found.shop_address,
+        payment_method: demoFound.payment_method || 'promptpay',
+        payment_status: currentPaymentStatus,
+        slip_url: demoFound.slip_url,
+        pickup_address: resolvedShopAddress,
         drop_address: orderDropAddress,
         delivery_address: orderDropAddress,
-        drop_detail: found.delivery_detail,
-        distance_km: Number(found.distance_km) || 1.8,
+        pickup_lat: pickupLat,
+        pickup_lng: pickupLng,
+        drop_lat: dropLat,
+        drop_lng: dropLng,
+        drop_detail: demoFound.delivery_detail,
+        distance_km: Number(demoFound.distance_km) || 0,
         placed_at: orderPlacedAt,
         created_at: orderPlacedAt,
-        merchant_name: found.shop_name,
-        merchant_phone: '089-876-5432',
-        rider_name: found.rider_id ? 'กิตติพงษ์ ว่องไว' : null,
-        rider_phone: found.rider_id ? '085-555-5555' : null,
-        rider_plate: found.rider_id ? '1กข-9999 กทม.' : null,
+        merchant_name: resolvedShopName,
+        merchant_phone: resolvedMerchantPhone,
+        rider_name: resolvedRiderName,
+        rider_phone: resolvedRiderPhone,
+        rider_plate: resolvedRiderPlate,
+        is_approaching: isApproaching,
+        approaching_at: demoFound.approaching_at,
       },
-      timeline: [
-        { status: 'placed', title: 'สั่งซื้อสำเร็จ', time: '10:00' },
-        { status: 'merchant_accepted', title: 'ร้านค้ารับออเดอร์', time: '10:02' },
-        { status: 'preparing', title: 'กำลังปรุงอาหาร', time: '10:05' },
-        { status: 'rider_assigned', title: 'ไรเดอร์รับงาน', time: '10:10' },
-        { status: 'delivering', title: 'กำลังนำส่ง', time: '10:20' },
-        { status: 'delivered', title: 'ส่งเรียบร้อย', time: '10:35' },
-      ],
+      timeline: resolvedTimeline,
     };
   }
 
-  throw new Error('ไม่พบข้อมูลคำสั่งซื้อ');
+  if (dbData) {
+    return dbData;
+  }
+
+  throw new Error(`ไม่พบข้อมูลคำสั่งซื้อ #${orderId}`);
 }
 
-export async function cancelOrderByCustomer(orderId: number, reason: string): Promise<void> {
+export async function cancelOrderByCustomer(orderId: number | string, reason: string): Promise<void> {
+  const numericId = Number(orderId);
+  if (!Number.isFinite(numericId) || numericId <= 0) {
+    throw new Error('รหัสคำสั่งซื้อไม่ถูกต้อง');
+  }
+
+  // Strictly enforce business rules:
+  // 1. Customer can cancel ONLY before merchant accepts
+  // 2. Paid orders cannot be silently self-cancelled without refund processing
+  const orders = await DemoStore.getOrders();
+  const current = orders.find((o) => Number(o.id) === numericId);
+  if (current) {
+    if (current.status !== 'placed' && current.status !== 'pending_payment') {
+      throw new Error('ร้านค้ากดรับออเดอร์และเริ่มดำเนินการแล้ว ไม่สามารถยกเลิกคำสั่งซื้อได้');
+    }
+    if (current.payment_status === 'paid') {
+      throw new Error('คำสั่งซื้อนี้ชำระเงินแล้ว กรุณาแจ้งขอคืนเงินผ่านศูนย์ช่วยเหลือเพื่อให้แอดมินตรวจสอบและคืนเงิน');
+    }
+  }
+
   try {
     const { error } = await supabase.rpc('fn_cancel_order_by_customer', {
-      p_order_id: orderId,
+      p_order_id: numericId,
       p_reason: reason,
     });
 
-    if (!error) return;
+    if (!error) {
+      await DemoStore.updateOrderStatus(numericId, 'cancelled', { cancel_reason: reason });
+      return;
+    }
+    // Propagate explicit business-rule errors from Supabase instead of silently overriding locally
+    if (
+      error.message &&
+      /ไม่สามารถยกเลิก|ร้านค้ารับออเดอร์แล้ว|ชำระเงินแล้ว|คืนเงิน|ไม่พบ|ไม่มีสิทธิ์/i.test(error.message)
+    ) {
+      throw new Error(error.message);
+    }
   } catch (err: any) {
+    if (
+      err?.message &&
+      /ไม่สามารถยกเลิก|ร้านค้ารับออเดอร์แล้ว|ชำระเงินแล้ว|คืนเงิน|ไม่พบ|ไม่มีสิทธิ์/i.test(err.message)
+    ) {
+      throw err;
+    }
     console.warn('Supabase cancelOrder fallback:', err.message);
   }
 
-  await DemoStore.updateOrderStatus(orderId, 'cancelled');
+  await DemoStore.updateOrderStatus(numericId, 'cancelled', { cancel_reason: reason });
+}
+
+export interface PlaceServiceOrderPayload {
+  serviceType: 'ride' | 'parcel' | 'mart';
+  vehicleType: 'motorcycle' | 'car';
+  pickupLat: number;
+  pickupLng: number;
+  pickupAddress: string;
+  dropLat: number;
+  dropLng: number;
+  dropAddress: string;
+  dropDetail?: string;
+  contactPhone?: string;
+  paymentMethod: PaymentMethod;
+  distanceKm: number;
+  parcelWeightKg?: number;
+  shoppingItems?: Array<{ name: string; quantity: string | number }>;
+  note?: string;
+}
+
+export interface PlaceServiceOrderResult {
+  orderId: number;
+  orderNo: string;
+  distanceKm: number;
+  deliveryFee: number;
+  platformFee: number;
+  totalAmount: number;
+  status: string;
+}
+
+export async function placeServiceOrder(
+  payload: PlaceServiceOrderPayload
+): Promise<PlaceServiceOrderResult> {
+  const { data, error } = await supabase.rpc('fn_place_service_order', {
+    p_service_type: payload.serviceType,
+    p_vehicle_type: payload.vehicleType,
+    p_pickup_lat: payload.pickupLat,
+    p_pickup_lng: payload.pickupLng,
+    p_pickup_address: payload.pickupAddress,
+    p_drop_lat: payload.dropLat,
+    p_drop_lng: payload.dropLng,
+    p_drop_address: payload.dropAddress,
+    p_drop_detail: payload.dropDetail || null,
+    p_contact_phone: payload.contactPhone || null,
+    p_payment_method: payload.paymentMethod,
+    p_distance_km: payload.distanceKm,
+    p_parcel_weight_kg: payload.parcelWeightKg ?? 0,
+    p_shopping_items: payload.shoppingItems || [],
+    p_note: payload.note || null,
+  });
+
+  if (error) {
+    throw new Error(error.message || 'ไม่สามารถสร้างคำสั่งบริการบนฐานข้อมูลกลางได้');
+  }
+
+  const row = Array.isArray(data) ? data[0] : data;
+  if (!row || !row.order_id) {
+    throw new Error('ระบบไม่ได้ส่งคืนหมายเลขคำสั่งซื้อจากฐานข้อมูลกลาง');
+  }
+
+  return {
+    orderId: Number(row.order_id),
+    orderNo: String(row.order_no || `DMR-${row.order_id}`),
+    distanceKm: Number(row.distance_km || payload.distanceKm),
+    deliveryFee: Number(row.delivery_fee || 0),
+    platformFee: Number(row.platform_fee || 2),
+    totalAmount: Number(row.total_amount || 0),
+    status: String(row.status || 'placed'),
+  };
 }
 
 export async function uploadPaymentSlip(
   userId: number,
   orderId: number,
   fileUri: string,
-  fileExt: string = 'jpg'
+  _fileExt: string = 'jpg',
+  base64?: string | null
 ): Promise<string> {
-  const fileName = `slip_${Date.now()}.${fileExt}`;
-  const filePath = `${userId}/${orderId}/${fileName}`;
-
-  try {
-    const response = await fetch(fileUri);
-    const blob = await response.blob();
-    const { error } = await supabase.storage.from('payment-slips').upload(filePath, blob, {
-      contentType: `image/${fileExt === 'png' ? 'png' : 'jpeg'}`,
-      upsert: true,
-    });
-
-    if (!error) {
-      const { data: pubData } = supabase.storage.from('payment-slips').getPublicUrl(filePath);
-      return pubData.publicUrl;
-    }
-  } catch (e: any) {
-    console.warn('Storage upload fallback:', e.message);
+  if (!fileUri || !fileUri.trim()) {
+    throw new Error('กรุณาเลือกรูปภาพสลิปการโอนเงิน');
   }
 
-  return fileUri || `https://images.unsplash.com/photo-1554415707-9e49017aed81?q=80&w=400`;
+  const uploaded = await StorageUploadService.uploadCustomerPaymentSlip(
+    userId,
+    orderId,
+    fileUri,
+    base64
+  );
+  // Return storage object path (matches fn_submit_payment regex `^<userId>/<orderId>/[^/]+$`)
+  return uploaded.path;
 }
+
+export async function updateOrderStatus(orderId: number | string, status: any, patch?: any) {
+  return DemoStore.updateOrderStatus(orderId, status, patch);
+}
+
+export const OrderService = {
+  quoteOrder,
+  placeOrder,
+  placeServiceOrder,
+  submitPayment,
+  getOrderDetail,
+  cancelOrderByCustomer,
+  uploadPaymentSlip,
+  updateOrderStatus,
+};

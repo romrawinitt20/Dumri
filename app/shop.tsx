@@ -1,0 +1,1711 @@
+import React, { useState, useEffect } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+  Image,
+  Modal,
+  TextInput,
+  Platform,
+  Share,
+  ActivityIndicator,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { supabase } from '../src/lib/supabase';
+import { useCart, type CartItemOption } from '../src/context/CartContext';
+import type { MenuItem, MenuItemOption, StorePromotion } from '../src/types/database.types';
+import { useUserLocation } from '../src/utils/userLocation';
+import {
+  LAUNCH_HUB_COORDINATES,
+  resolveFoodDeliveryDistanceAndFee,
+} from '../src/utils/pricing';
+import { PlatformSettingsService } from '../src/services/platformSettingsService';
+import { MerchantProfileService } from '../src/services/merchantProfileService';
+import { DEFAULT_MERCHANT_VAT_CONFIG, type MerchantVatConfig } from '../src/utils/vat';
+import { showAlert } from '../src/utils/alert';
+import { MenuService } from '../src/services/menuService';
+import {
+  getMaxOrderableQuantity,
+  isMenuItemSoldOut,
+  normalizeMenuStock,
+  CRITICAL_STOCK_THRESHOLD,
+} from '../src/utils/menuStock';
+import { PromotionService } from '../src/services/promotionService';
+import { DemoStore } from '../src/services/demoStore';
+import { CleanLineIcon } from '../src/components/CustomerGrabIcons';
+import { makeFontStyle } from '../src/theme/typography';
+import { useSafeSheetPadding } from '../src/hooks/useSafeSheetPadding';
+import { SafeRemoteImage } from '../src/components/SafeRemoteImage';
+import { sanitizeRemoteImageUrl } from '../src/utils/safeImageUrl';
+
+interface LiveShopInfo {
+  id: number;
+  name: string;
+  category: string;
+  description: string;
+  address: string;
+  prepTime: string;
+  rating: string;
+  reviewCount: number;
+  isOpen: boolean;
+  isVerified: boolean;
+  coverImage: string;
+  lat?: number;
+  lng?: number;
+}
+
+interface LiveShopReview {
+  id: number;
+  customerName: string;
+  rating: number;
+  comment: string;
+  tags: string[];
+  createdAt: string;
+}
+
+function formatReviewDateThai(dateStr?: string): string {
+  if (!dateStr) return '';
+  try {
+    const d = new Date(dateStr);
+    if (isNaN(d.getTime())) return '';
+    return d.toLocaleDateString('th-TH', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    });
+  } catch {
+    return '';
+  }
+}
+
+const SPICE_OPTIONS = ['ไม่เผ็ดเลย', 'เผ็ดน้อย', 'เผ็ดปกติ', 'เผ็ดมาก (+5฿)'];
+
+export default function ShopDetailScreen() {
+  const router = useRouter();
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const numericShopId = Number(id);
+  const hasValidShopId = Number.isFinite(numericShopId) && numericShopId > 0;
+
+  const [liveMerchant, setLiveMerchant] = useState<LiveShopInfo | null>(null);
+  const [loadingShop, setLoadingShop] = useState<boolean>(true);
+  const [reviews, setReviews] = useState<LiveShopReview[]>([]);
+  const [loadingReviews, setLoadingReviews] = useState<boolean>(false);
+  const [settingsVersion, setSettingsVersion] = useState(0);
+  const [merchantVat, setMerchantVat] = useState<MerchantVatConfig>(DEFAULT_MERCHANT_VAT_CONFIG);
+  const sheetBottomPad = useSafeSheetPadding(16);
+
+  useEffect(() => {
+    const unsub = PlatformSettingsService.subscribe(() => setSettingsVersion((v) => v + 1));
+    return () => unsub();
+  }, []);
+
+  useEffect(() => {
+    let mounted = true;
+    if (!hasValidShopId) {
+      setLiveMerchant(null);
+      setLoadingShop(false);
+      return;
+    }
+
+    setLoadingShop(true);
+    (async () => {
+      try {
+        const { data, error } = await supabase.rpc('fn_get_public_merchant', {
+          p_merchant_id: numericShopId,
+        });
+
+        const row = Array.isArray(data) ? data[0] : data;
+        if (!mounted) return;
+
+        if (!error && row && row.shop_name && row.shop_name !== '[ร้านค้าถูกลบแล้ว]') {
+          const mLat = Number(row.lat);
+          const mLng = Number(row.lng);
+          const hasLatLng =
+            Number.isFinite(mLat) && mLat !== 0 && Number.isFinite(mLng) && mLng !== 0;
+          if (hasLatLng) {
+            MerchantProfileService.primeMerchantCoordinatesCache(Number(row.user_id), mLat, mLng);
+          }
+
+          const reviewCount = Number(row.rating_count ?? row.review_count ?? 0);
+          const ratingNum = Number(row.rating_avg ?? 0);
+
+          setLiveMerchant({
+            id: Number(row.user_id),
+            name: String(row.shop_name),
+            category: String(row.category || 'ร้านอาหารพาร์ทเนอร์ DUMRI'),
+            description: String(row.description || ''),
+            address: String(row.address_text || ''),
+            prepTime: `${Number(row.prep_time_min) || 15} นาที`,
+            rating: reviewCount > 0 && ratingNum > 0 ? ratingNum.toFixed(1) : 'ใหม่',
+            reviewCount,
+            isOpen: row.is_open !== false,
+            isVerified: Boolean(row.is_verified),
+            coverImage:
+              sanitizeRemoteImageUrl(row.cover_url) ||
+              sanitizeRemoteImageUrl(row.storefront_image_url) ||
+              '',
+            lat: hasLatLng ? mLat : undefined,
+            lng: hasLatLng ? mLng : undefined,
+          });
+
+          setMerchantVat({
+            vatEnabled: Boolean(row.vat_enabled),
+            vatRate: Number(row.vat_rate) || 7,
+            vatMode: row.vat_mode === 'inclusive' ? 'inclusive' : 'exclusive',
+            taxId: String(row.tax_id || ''),
+            taxRegisteredName: String(row.tax_registered_name || ''),
+            taxBranchCode: String(row.tax_branch_code || 'สำนักงานใหญ่'),
+          });
+        } else {
+          setLiveMerchant(null);
+        }
+      } catch {
+        if (mounted) setLiveMerchant(null);
+      } finally {
+        if (mounted) setLoadingShop(false);
+      }
+    })();
+
+    return () => {
+      mounted = false;
+    };
+  }, [hasValidShopId, numericShopId]);
+
+  // Load live reviews from Supabase
+  useEffect(() => {
+    let mounted = true;
+    if (!hasValidShopId) {
+      setReviews([]);
+      return;
+    }
+
+    setLoadingReviews(true);
+    (async () => {
+      try {
+        const { data: rpcRows, error: rpcErr } = await supabase.rpc('fn_reviews_list', {
+          p_target_type: 'merchant',
+          p_target_id: numericShopId,
+          p_limit: 50,
+        });
+
+        if (mounted && !rpcErr && Array.isArray(rpcRows)) {
+          setReviews(
+            rpcRows.map((r: any) => ({
+              id: Number(r.id),
+              customerName: String(r.customer_name || 'ลูกค้า DUMRI'),
+              rating: Number(r.rating || 5),
+              comment: String(r.comment || ''),
+              tags: Array.isArray(r.tags) ? r.tags : [],
+              createdAt: String(r.created_at || ''),
+            }))
+          );
+          setLoadingReviews(false);
+          return;
+        }
+
+        const { data: tableRows, error: tableErr } = await supabase
+          .from('reviews')
+          .select('id, rating, comment, tags, created_at')
+          .eq('target_type', 'merchant')
+          .eq('target_id', numericShopId)
+          .eq('is_hidden', false)
+          .order('created_at', { ascending: false })
+          .limit(50);
+
+        if (mounted && !tableErr && Array.isArray(tableRows)) {
+          setReviews(
+            tableRows.map((r: any) => ({
+              id: Number(r.id),
+              customerName: 'ลูกค้า DUMRI',
+              rating: Number(r.rating || 5),
+              comment: String(r.comment || ''),
+              tags: Array.isArray(r.tags) ? r.tags : [],
+              createdAt: String(r.created_at || ''),
+            }))
+          );
+        } else if (mounted) {
+          setReviews([]);
+        }
+      } catch {
+        if (mounted) setReviews([]);
+      } finally {
+        if (mounted) setLoadingReviews(false);
+      }
+    })();
+
+    return () => {
+      mounted = false;
+    };
+  }, [hasValidShopId, numericShopId]);
+
+  const { addItem, items: cartItems, itemCount, subtotal, merchantId: cartMerchantId, setCartMerchant, deliveryMode } = useCart();
+  const { coords } = useUserLocation();
+
+  const currentCoords = coords || LAUNCH_HUB_COORDINATES.siThat;
+  const shopCoords =
+    typeof liveMerchant?.lat === 'number' && typeof liveMerchant?.lng === 'number'
+      ? { lat: liveMerchant.lat, lng: liveMerchant.lng }
+      : (hasValidShopId ? MerchantProfileService.getCachedMerchantCoordinates(numericShopId) : null) ||
+        LAUNCH_HUB_COORDINATES.siThat;
+  const distQuote = resolveFoodDeliveryDistanceAndFee(shopCoords, currentCoords, deliveryMode);
+  const realDistanceKm = distQuote.distanceKm;
+  const realDeliveryFee = distQuote.realDeliveryFee;
+  const isOutOfRange = distQuote.isOutOfRange;
+  void settingsVersion;
+
+  const [activeTab, setActiveTab] = useState<'menu' | 'reviews' | 'about'>('menu');
+  const [isFavorite, setIsFavorite] = useState(false);
+
+  useEffect(() => {
+    if (!hasValidShopId) return;
+    AsyncStorage.getItem(`dumri_fav_shop_${numericShopId}`).then((val) => {
+      setIsFavorite(val === 'true');
+    }).catch(() => {});
+  }, [hasValidShopId, numericShopId]);
+
+  const toggleFavorite = async () => {
+    if (!liveMerchant) return;
+    const next = !isFavorite;
+    setIsFavorite(next);
+    try {
+      await AsyncStorage.setItem(`dumri_fav_shop_${liveMerchant.id}`, next ? 'true' : 'false');
+    } catch {}
+  };
+
+  const handleShareShop = async () => {
+    if (!liveMerchant) return;
+    try {
+      await Share.share({
+        message: `สั่งอาหารจาก "${liveMerchant.name}" (${liveMerchant.category}) บนแอป DUMRI ดำริ ค่าส่งเริ่มต้น 15 บาท ยุติธรรม ไม่บวกราคาเพิ่ม!`,
+        title: liveMerchant.name,
+      });
+    } catch {
+      showAlert('แชร์ร้านค้า', `ร้าน ${liveMerchant.name}${liveMerchant.address ? `\n${liveMerchant.address}` : ''}`);
+    }
+  };
+  const [selectedItem, setSelectedItem] = useState<MenuItem | null>(null);
+  const [modalVisible, setModalVisible] = useState(false);
+  const [quantity, setQuantity] = useState(1);
+  const [selectedOptions, setSelectedOptions] = useState<CartItemOption[]>([]);
+  const [itemNote, setItemNote] = useState('');
+  const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
+  const [activePromotions, setActivePromotions] = useState<StorePromotion[]>([]);
+  const [shopSearch, setShopSearch] = useState('');
+  const [menuFilter, setMenuFilter] = useState<'all' | 'recommended' | 'main' | 'drink'>('all');
+  const [selectedSpiciness, setSelectedSpiciness] = useState('เผ็ดปกติ');
+
+  useEffect(() => {
+    if (!hasValidShopId) {
+      setActivePromotions([]);
+      return;
+    }
+    let isMounted = true;
+    PromotionService.getActivePromotions(numericShopId).then((promos: StorePromotion[]) => {
+      if (isMounted) setActivePromotions(promos);
+    }).catch(() => {});
+
+    const unsub = PromotionService.subscribe((all: StorePromotion[]) => {
+      if (isMounted) {
+        setActivePromotions(
+          all.filter((p: StorePromotion) => p.is_active && p.merchant_id === numericShopId)
+        );
+      }
+    });
+
+    return () => {
+      isMounted = false;
+      unsub();
+    };
+  }, [hasValidShopId, numericShopId]);
+
+  useEffect(() => {
+    if (liveMerchant?.id) {
+      DemoStore.recordShopView(liveMerchant.id);
+    }
+  }, [liveMerchant?.id]);
+
+  // Load live menu_items directly from Supabase (zero mock catalog fallback)
+  useEffect(() => {
+    let isMounted = true;
+    if (!hasValidShopId) {
+      setMenuItems([]);
+      return;
+    }
+
+    (async () => {
+      try {
+        const { data, error } = await supabase
+          .from('menu_items')
+          .select('*, option_groups(*, options(*))')
+          .eq('merchant_id', numericShopId)
+          .order('sort_order', { ascending: true })
+          .order('id', { ascending: true });
+
+        if (!isMounted) return;
+        if (!error && Array.isArray(data)) {
+          const mapped: MenuItem[] = data.map((item: any) => {
+            const opts: MenuItemOption[] = [];
+            const groupIds: number[] = [];
+            if (Array.isArray(item.option_groups)) {
+              item.option_groups.forEach((g: any) => {
+                if (g?.id) groupIds.push(Number(g.id));
+                if (Array.isArray(g?.options)) {
+                  g.options.forEach((o: any) => {
+                    opts.push({
+                      id: Number(o.id),
+                      name: o.name,
+                      extra_price: Number(o.extra_price || 0),
+                    });
+                  });
+                }
+              });
+            }
+            const stockNorm = normalizeMenuStock(item.track_stock, item.stock_quantity);
+            return {
+              id: Number(item.id),
+              merchant_id: Number(item.merchant_id),
+              category_id: item.category_id ?? 1,
+              category_name: item.category_name || undefined,
+              name: item.name,
+              description: item.description,
+              price: Number(item.price),
+              image_url: item.image_url || null,
+              is_available: item.is_available !== false,
+              track_stock: stockNorm.track_stock,
+              stock_quantity: stockNorm.stock_quantity,
+              sort_order: item.sort_order || 1,
+              option_group_ids: groupIds,
+              options: opts.length > 0 ? opts : undefined,
+            };
+          });
+          setMenuItems(mapped);
+        } else {
+          setMenuItems([]);
+        }
+      } catch {
+        if (isMounted) setMenuItems([]);
+      }
+    })();
+
+    const unsubscribe = MenuService.subscribe((updated: MenuItem[], updatedMerchantId?: number) => {
+      if (isMounted && updated && updatedMerchantId === numericShopId) {
+        setMenuItems(updated);
+      }
+    });
+
+    return () => {
+      isMounted = false;
+      unsubscribe();
+    };
+  }, [hasValidShopId, numericShopId]);
+
+  const getQtyInCartForItem = (menuItemId: number) =>
+    cartItems.filter((ci) => ci.item.id === menuItemId).reduce((sum, ci) => sum + ci.quantity, 0);
+
+  const openItemModal = (item: MenuItem) => {
+    if (!liveMerchant) return;
+    if (isMenuItemSoldOut(item)) {
+      showAlert('สินค้าหมดชั่วคราว', `เมนู "${item.name}" หมดสต็อกแล้วในขณะนี้`);
+      return;
+    }
+    const maxCanAdd = getMaxOrderableQuantity(item, getQtyInCartForItem(item.id));
+    if (maxCanAdd <= 0) {
+      showAlert(
+        'เกินจำนวนสต็อกคงเหลือ',
+        `คุณเพิ่มเมนู "${item.name}" ครบตามสต็อกคงเหลือ (${item.stock_quantity ?? 0} ชิ้น) ในตะกร้าแล้ว`
+      );
+      return;
+    }
+
+    const itemPromo = activePromotions.find(
+      (p) =>
+        p.promo_type === 'item_special_price' &&
+        p.target_menu_ids &&
+        p.target_menu_ids.includes(item.id)
+    );
+
+    if (itemPromo) {
+      setSelectedItem({
+        ...item,
+        promotion_label: `ลด ฿${itemPromo.discount_value} ตอนเช็กเอาต์`,
+      });
+    } else {
+      setSelectedItem(item);
+    }
+
+    setQuantity(1);
+    setSelectedOptions([]);
+    setSelectedSpiciness('เผ็ดปกติ');
+    setItemNote('');
+    setModalVisible(true);
+  };
+
+  const quickAddItem = (item: MenuItem) => {
+    if (!liveMerchant) return;
+    if (isMenuItemSoldOut(item)) {
+      showAlert('สินค้าหมดชั่วคราว', `เมนู "${item.name}" หมดสต็อกแล้วในขณะนี้`);
+      return;
+    }
+    const maxCanAdd = getMaxOrderableQuantity(item, getQtyInCartForItem(item.id));
+    if (maxCanAdd <= 0) {
+      showAlert(
+        'เกินจำนวนสต็อกคงเหลือ',
+        `เมนู "${item.name}" คงเหลือเพียง ${item.stock_quantity ?? 0} ชิ้น`
+      );
+      return;
+    }
+    if (cartMerchantId !== liveMerchant.id) {
+      setCartMerchant(liveMerchant.id, liveMerchant.name);
+    }
+    addItem(item, 1, [], '');
+  };
+
+  const toggleOption = (option: CartItemOption) => {
+    setSelectedOptions((prev) => {
+      const exists = prev.find((o) => o.id === option.id);
+      if (exists) {
+        return prev.filter((o) => o.id !== option.id);
+      }
+      return [...prev, option];
+    });
+  };
+
+  const handleConfirmAddToCart = () => {
+    if (!selectedItem || !liveMerchant) return;
+    const maxCanAdd = getMaxOrderableQuantity(selectedItem, getQtyInCartForItem(selectedItem.id));
+    if (quantity > maxCanAdd) {
+      showAlert(
+        'เกินจำนวนสต็อกคงเหลือ',
+        `เมนู "${selectedItem.name}" สามารถเพิ่มได้อีกสูงสุด ${maxCanAdd} ชิ้น`
+      );
+      return;
+    }
+    const spiceIdx = Math.max(0, SPICE_OPTIONS.indexOf(selectedSpiciness));
+    const spiceExtra = selectedSpiciness.includes('5') ? 5 : 0;
+    const spiceOption: CartItemOption = {
+      id: 99001 + spiceIdx,
+      name: `ความเผ็ด: ${selectedSpiciness}`,
+      extra_price: spiceExtra,
+    };
+    const combined = [spiceOption, ...selectedOptions];
+    if (cartMerchantId !== liveMerchant.id) {
+      setCartMerchant(liveMerchant.id, liveMerchant.name);
+    }
+    addItem(selectedItem, quantity, combined, itemNote.trim());
+    setModalVisible(false);
+  };
+
+  const spiceExtra = selectedSpiciness.includes('5') ? 5 : 0;
+  const modalOptionsTotal = selectedOptions.reduce((sum, o) => sum + o.extra_price, 0) + spiceExtra;
+  const modalLineTotal = selectedItem ? (selectedItem.price + modalOptionsTotal) * quantity : 0;
+
+  const filteredMenuItems = menuItems.filter((item) => {
+    if (item.is_available === false && item.track_stock !== true) return false;
+    if (shopSearch.trim()) {
+      const q = shopSearch.toLowerCase();
+      const matchName = item.name.toLowerCase().includes(q);
+      const matchDesc = item.description ? item.description.toLowerCase().includes(q) : false;
+      if (!matchName && !matchDesc) return false;
+    }
+    if (menuFilter === 'recommended') {
+      return item.sort_order === 1 || item.price >= 100;
+    }
+    if (menuFilter === 'main') {
+      return (
+        item.category_id === 1 ||
+        item.name.includes('ข้าว') ||
+        item.name.includes('ผัด') ||
+        item.name.includes('ต้ม') ||
+        item.name.includes('แกง') ||
+        item.name.includes('ส้มตำ') ||
+        item.name.includes('พิซซ่า') ||
+        item.name.includes('เบอร์เกอร์') ||
+        item.name.includes('ซูชิ')
+      );
+    }
+    if (menuFilter === 'drink') {
+      return (
+        item.category_id === 2 ||
+        item.category_id === 3 ||
+        item.name.includes('ชา') ||
+        item.name.includes('น้ำ') ||
+        item.name.includes('หวาน') ||
+        item.name.includes('มัทฉะ') ||
+        item.name.includes('ไข่มุก') ||
+        item.name.includes('เปี๊ยะ')
+      );
+    }
+    return true;
+  });
+
+  if (loadingShop) {
+    return (
+      <SafeAreaView edges={['top']} style={styles.safeContainer}>
+        <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', gap: 12 }}>
+          <ActivityIndicator size="large" color="#FACC15" />
+          <Text style={{ fontSize: 14, color: '#6B7280', ...makeFontStyle('600') }}>
+            กำลังโหลดข้อมูลร้านค้า...
+          </Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  if (!liveMerchant) {
+    return (
+      <SafeAreaView edges={['top']} style={styles.safeContainer}>
+        <View style={{ paddingHorizontal: 18, paddingTop: 14 }}>
+          <TouchableOpacity
+            style={styles.floatingCircleBtn}
+            onPress={() => {
+              if (router.canGoBack()) router.back();
+              else router.replace('/(customer)');
+            }}
+            activeOpacity={0.8}
+          >
+            <CleanLineIcon name="arrow-left" size={20} color="#111827" />
+          </TouchableOpacity>
+        </View>
+        <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 28, gap: 10 }}>
+          <Text style={{ fontSize: 44 }}>🏪</Text>
+          <Text style={{ fontSize: 18, color: '#111827', ...makeFontStyle('800'), textAlign: 'center' }}>
+            ไม่พบข้อมูลร้านค้านี้
+          </Text>
+          <Text style={{ fontSize: 13.5, color: '#6B7280', textAlign: 'center', lineHeight: 20 }}>
+            ร้านค้านี้อาจยังไม่เปิดให้บริการ หรืออยู่ระหว่างรอการตรวจสอบอนุมัติจากระบบ DUMRI
+          </Text>
+          <TouchableOpacity
+            style={[styles.viewCartYellowBtn, { marginTop: 10, paddingHorizontal: 28 }]}
+            onPress={() => router.replace('/(customer)')}
+            activeOpacity={0.85}
+          >
+            <Text style={styles.viewCartBtnLabel}>กลับหน้าแรก</Text>
+          </TouchableOpacity>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  const shop = liveMerchant;
+  const heroCoverUri = shop.coverImage || menuItems[0]?.image_url || '';
+
+  return (
+    <SafeAreaView edges={['top']} style={styles.safeContainer}>
+      <ScrollView
+        style={styles.scrollView}
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+      >
+        {/* Top Hero Cover Image with Floating Action Buttons */}
+        <View style={styles.heroImageContainer}>
+          <SafeRemoteImage
+            uri={heroCoverUri}
+            style={styles.heroCoverImg}
+            fallbackEmoji="🍽️"
+            fallbackEmojiSize={56}
+          />
+          <View style={styles.heroOverlayTopBar}>
+            <TouchableOpacity
+              style={styles.floatingCircleBtn}
+              onPress={() => {
+                if (router.canGoBack()) router.back();
+                else router.replace('/(customer)');
+              }}
+              activeOpacity={0.8}
+            >
+              <CleanLineIcon name="arrow-left" size={20} color="#111827" />
+            </TouchableOpacity>
+
+            <View style={styles.heroTopRightGroup}>
+              <TouchableOpacity
+                style={styles.floatingCircleBtn}
+                onPress={toggleFavorite}
+                activeOpacity={0.8}
+                accessibilityLabel="บันทึกร้านโปรด"
+              >
+                <CleanLineIcon
+                  name={isFavorite ? 'heart-filled' : 'heart'}
+                  size={20}
+                  color={isFavorite ? '#EF4444' : '#111827'}
+                />
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.floatingCircleBtn}
+                onPress={handleShareShop}
+                activeOpacity={0.8}
+                accessibilityLabel="แชร์ร้านค้านี้"
+              >
+                <CleanLineIcon name="share" size={19} color="#111827" />
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+
+        {/* Overlapping White Rounded Content Sheet */}
+        <View style={styles.contentSheet}>
+          {/* Shop Name & Rating */}
+          <Text style={styles.shopTitle}>{shop.name}</Text>
+
+          <View style={styles.ratingRow}>
+            <Text style={styles.starYellow}>★</Text>
+            <Text style={styles.ratingScoreText}>{shop.rating}</Text>
+            <Text style={styles.ratingReviewsText}>
+              ({shop.reviewCount > 0 ? `${shop.reviewCount} รีวิว` : 'ยังไม่มีรีวิว'})
+            </Text>
+          </View>
+
+          {merchantVat.vatEnabled && (
+            <View
+              style={{
+                alignSelf: 'flex-start',
+                marginTop: 6,
+                marginBottom: 4,
+                paddingHorizontal: 10,
+                paddingVertical: 4,
+                borderRadius: 8,
+                backgroundColor: '#EFF6FF',
+                borderWidth: 1,
+                borderColor: '#BFDBFE',
+              }}
+            >
+              <Text style={{ fontSize: 11, fontWeight: '700', color: '#1E3A8A' }}>
+                🧾 ร้านจดทะเบียน VAT {merchantVat.vatRate}% (
+                {merchantVat.vatMode === 'inclusive'
+                  ? 'ราคารวม VAT แล้ว'
+                  : 'บวกเพิ่มในหน้าชำระเงิน'}
+                ) • ออกใบกำกับภาษีอย่างย่อ (ABB) ได้
+              </Text>
+            </View>
+          )}
+
+          {/* Crystal-Clear Customer ↔ Shop Distance & Delivery Fee Clarity Card */}
+          <View style={styles.deliveryClarityCard}>
+            <View style={{ flex: 1, paddingRight: 10 }}>
+              <Text style={styles.deliveryClarityDist}>
+                📍 ระยะห่างร้านค้าจากคุณ: {realDistanceKm} กม.
+              </Text>
+              {deliveryMode === 'pickup' && (
+                <Text style={styles.deliveryClarityRule}>
+                  🛍️ โหมดรับเองที่ร้าน • ไม่มีค่าจัดส่ง
+                </Text>
+              )}
+              <Text style={styles.deliveryClarityMeta}>
+                🕒 เตรียมอาหาร ~{shop.prepTime}
+              </Text>
+            </View>
+            <View
+              style={[
+                styles.deliveryClarityFeeBox,
+                deliveryMode === 'pickup' && { backgroundColor: '#DCFCE7', borderColor: '#86EFAC' },
+              ]}
+            >
+              <Text style={styles.deliveryClarityFeeLabel}>
+                {deliveryMode === 'pickup' ? 'รับเองที่ร้าน' : 'ค่าส่งระยะนี้'}
+              </Text>
+              <Text
+                style={[
+                  styles.deliveryClarityFeeVal,
+                  deliveryMode === 'pickup' && { color: '#15803D' },
+                ]}
+              >
+                {deliveryMode === 'pickup' ? 'ฟรี ฿0' : `฿${realDeliveryFee}`}
+              </Text>
+            </View>
+          </View>
+
+          {isOutOfRange && (
+            <View
+              style={{
+                marginTop: 8,
+                padding: 12,
+                borderRadius: 12,
+                backgroundColor: '#FEF2F2',
+                borderWidth: 1,
+                borderColor: '#FCA5A5',
+                gap: 4,
+              }}
+            >
+              <Text style={{ fontSize: 13, color: '#B91C1C', ...makeFontStyle('900') }}>
+                ⚠️ อยู่นอกพื้นที่ให้บริการของร้าน (เกิน 25 กม.)
+              </Text>
+              <Text style={{ fontSize: 12, color: '#7F1D1D', lineHeight: 17 }}>
+                ระยะทางจริงจากตำแหน่งของคุณคือ {realDistanceKm} กม. (ค่าส่งระยะนี้ ฿{realDeliveryFee}) — ปิดการสั่งจัดส่งชั่วคราว กรุณาปักหมุดภายในระยะ 25 กม. ในหน้าแรก หรือเปลี่ยนเป็นโหมดรับเองที่ร้าน
+              </Text>
+            </View>
+          )}
+
+          {/* 3 Section Tabs: เมนูอาหาร | รีวิวร้านค้า | ข้อมูลร้าน */}
+          <View style={styles.tabsBar}>
+            <TouchableOpacity
+              style={styles.tabButton}
+              onPress={() => setActiveTab('menu')}
+              activeOpacity={0.8}
+            >
+              <Text style={[styles.tabButtonText, activeTab === 'menu' && styles.tabButtonTextActive]}>
+                เมนูอาหาร
+              </Text>
+              {activeTab === 'menu' && <View style={styles.tabYellowUnderline} />}
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.tabButton}
+              onPress={() => setActiveTab('reviews')}
+              activeOpacity={0.8}
+            >
+              <Text style={[styles.tabButtonText, activeTab === 'reviews' && styles.tabButtonTextActive]}>
+                รีวิวร้านค้า
+              </Text>
+              {activeTab === 'reviews' && <View style={styles.tabYellowUnderline} />}
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.tabButton}
+              onPress={() => setActiveTab('about')}
+              activeOpacity={0.8}
+            >
+              <Text style={[styles.tabButtonText, activeTab === 'about' && styles.tabButtonTextActive]}>
+                ข้อมูลร้าน
+              </Text>
+              {activeTab === 'about' && <View style={styles.tabYellowUnderline} />}
+            </TouchableOpacity>
+          </View>
+
+          {activeTab === 'menu' && (
+            <>
+              {/* Grab-style Shop Search */}
+              <View style={styles.shopSearchWrap}>
+                <CleanLineIcon name="search" size={16} color="#9CA3AF" />
+                <TextInput
+                  style={styles.shopSearchInput}
+                  placeholder="ค้นหาเมนูในร้านนี้..."
+                  placeholderTextColor="#9CA3AF"
+                  value={shopSearch}
+                  onChangeText={setShopSearch}
+                />
+                {shopSearch ? (
+                  <TouchableOpacity onPress={() => setShopSearch('')}>
+                    <Text style={{ color: '#9CA3AF', fontSize: 13, ...makeFontStyle('700') }}>✕</Text>
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+
+              {/* Category Filter Pills */}
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.categoryPillsRow}
+              >
+                {[
+                  { key: 'all', label: 'ทั้งหมด' },
+                  { key: 'recommended', label: '⭐ เมนูแนะนำ' },
+                  { key: 'main', label: '🍲 อาหารจานหลัก' },
+                  { key: 'drink', label: '🥤 เครื่องดื่ม & ทานเล่น' },
+                ].map((cat) => (
+                  <TouchableOpacity
+                    key={cat.key}
+                    style={[styles.catPill, menuFilter === cat.key && styles.catPillActive]}
+                    onPress={() => setMenuFilter(cat.key as any)}
+                  >
+                    <Text style={[styles.catPillText, menuFilter === cat.key && styles.catPillTextActive]}>
+                      {cat.label}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+
+              {/* Menu Items List */}
+              <View style={styles.menuListWrap}>
+                {filteredMenuItems.length === 0 ? (
+                  <View style={{ paddingVertical: 28, alignItems: 'center' }}>
+                    <Text style={{ fontSize: 14, color: '#6B7280' }}>ไม่พบรายการอาหารที่ตรงกับคำค้นหา</Text>
+                  </View>
+                ) : (
+                  filteredMenuItems.map((item) => {
+                    const soldOut = isMenuItemSoldOut(item);
+                    const tracked = item.track_stock === true;
+                    const stockQty = Math.max(0, Math.floor(Number(item.stock_quantity ?? 0)));
+                    return (
+                    <TouchableOpacity
+                      key={item.id}
+                      style={[styles.menuItemRow, soldOut && { opacity: 0.52 }]}
+                      onPress={() => openItemModal(item)}
+                      activeOpacity={soldOut ? 1 : 0.85}
+                    >
+                      <SafeRemoteImage
+                        uri={item.image_url}
+                        style={styles.menuItemPhoto}
+                        fallbackEmoji="🍲"
+                        fallbackEmojiSize={24}
+                      />
+
+                      <View style={styles.menuItemCenter}>
+                        <Text style={styles.menuItemTitle} numberOfLines={1}>
+                          {item.name}
+                        </Text>
+                        {item.description ? (
+                          <Text style={styles.menuItemDesc} numberOfLines={1}>
+                            {item.description}
+                          </Text>
+                        ) : null}
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 2 }}>
+                          <Text style={styles.menuItemPrice}>฿{item.price}</Text>
+                          {soldOut ? (
+                            <Text style={{ fontSize: 11, color: '#DC2626', ...makeFontStyle('800') }}>
+                              หมดสต็อก
+                            </Text>
+                          ) : tracked ? (
+                            <Text
+                              style={{
+                                fontSize: 11,
+                                color: stockQty <= CRITICAL_STOCK_THRESHOLD ? '#DC2626' : '#64748B',
+                                ...makeFontStyle('700'),
+                              }}
+                            >
+                              คงเหลือ {stockQty}
+                            </Text>
+                          ) : null}
+                        </View>
+                      </View>
+
+                      <TouchableOpacity
+                        style={[
+                          styles.yellowPlusCircleBtn,
+                          soldOut && { backgroundColor: '#E2E8F0' },
+                        ]}
+                        onPress={() => quickAddItem(item)}
+                        activeOpacity={soldOut ? 1 : 0.8}
+                        disabled={soldOut}
+                      >
+                        <Text style={[styles.yellowPlusText, soldOut && { color: '#94A3B8', fontSize: 12 }]}>
+                          {soldOut ? 'หมด' : '+'}
+                        </Text>
+                      </TouchableOpacity>
+                    </TouchableOpacity>
+                    );
+                  })
+                )}
+              </View>
+            </>
+          )}
+
+          {activeTab === 'reviews' && (
+            <View style={styles.tabPanelBox}>
+              {loadingReviews ? (
+                <View style={{ paddingVertical: 24, alignItems: 'center', gap: 8 }}>
+                  <ActivityIndicator size="small" color="#FACC15" />
+                  <Text style={{ fontSize: 13, color: '#6B7280' }}>กำลังโหลดรีวิวจากลูกค้าจริง...</Text>
+                </View>
+              ) : reviews.length === 0 ? (
+                <View style={{ paddingVertical: 32, alignItems: 'center', gap: 6 }}>
+                  <Text style={{ fontSize: 32 }}>⭐</Text>
+                  <Text style={{ fontSize: 15, color: '#111827', ...makeFontStyle('700') }}>
+                    ยังไม่มีรีวิวสำหรับร้านนี้
+                  </Text>
+                  <Text style={{ fontSize: 13, color: '#6B7280', textAlign: 'center' }}>
+                    สั่งอาหารและรับออเดอร์สำเร็จเพื่อเป็นคนแรกที่รีวิวให้กำลังใจร้านค้า
+                  </Text>
+                </View>
+              ) : (
+                reviews.map((rev) => (
+                  <View key={rev.id} style={styles.reviewCard}>
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                      <Text style={styles.reviewUser}>{rev.customerName}</Text>
+                      <Text style={styles.reviewRating}>★ {rev.rating.toFixed(1)}</Text>
+                    </View>
+                    {rev.comment ? (
+                      <Text style={styles.reviewComment}>{rev.comment}</Text>
+                    ) : null}
+                    {rev.createdAt ? (
+                      <Text style={styles.reviewDate}>{formatReviewDateThai(rev.createdAt)}</Text>
+                    ) : null}
+                  </View>
+                ))
+              )}
+            </View>
+          )}
+
+          {activeTab === 'about' && (
+            <View style={styles.tabPanelBox}>
+              <Text style={styles.aboutText}>
+                {shop.description || 'ร้านอาหารพาร์ทเนอร์ DUMRI ราคาเท่าหน้าร้านจริง'}
+              </Text>
+              {shop.address ? (
+                <Text style={styles.aboutMeta}>🏠 ที่ตั้งร้าน: {shop.address}</Text>
+              ) : null}
+              <Text style={styles.aboutMeta}>📍 ระยะทางจากคุณ: {realDistanceKm} กม. • ค่าส่ง: ฿{realDeliveryFee}</Text>
+              <Text style={styles.aboutMeta}>🕒 เวลาเตรียมอาหารโดยประมาณ: {shop.prepTime}</Text>
+            </View>
+          )}
+        </View>
+      </ScrollView>
+
+      {/* Sticky Bottom Cart Bar */}
+      <View style={[styles.bottomCartBar, { paddingBottom: sheetBottomPad }]}>
+        <TouchableOpacity
+          style={styles.bottomCartLeft}
+          onPress={() => {
+            if (itemCount > 0) router.push('/cart');
+          }}
+          activeOpacity={0.85}
+        >
+          <View style={styles.cartIconWrap}>
+            <Text style={{ fontSize: 24 }}>🛒</Text>
+            {itemCount > 0 && (
+              <View style={styles.cartRedBadge}>
+                <Text style={styles.cartRedBadgeText}>{itemCount}</Text>
+              </View>
+            )}
+          </View>
+          <Text style={styles.bottomTotalText}>฿{subtotal}</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={[
+            styles.viewCartYellowBtn,
+            Platform.OS === 'web' &&
+              !isOutOfRange &&
+              ({
+                backgroundImage:
+                  'linear-gradient(180deg, #FDE047 0%, #FACC15 55%, #F59E0B 100%)',
+              } as any),
+            (itemCount === 0 || isOutOfRange) && styles.viewCartYellowBtnDisabled,
+          ]}
+          onPress={() => {
+            if (isOutOfRange) {
+              showAlert(
+                'อยู่นอกพื้นที่ให้บริการของร้าน (เกิน 25 กม.)',
+                `ระยะทางจริงจากตำแหน่งของคุณคือ ${realDistanceKm} กม. (ค่าส่ง ฿${realDeliveryFee}) กรุณาปักหมุดภายในระยะ 25 กม. เช่น อ.ศรีธาตุ / อ.ท่าคันโท หรือเลือกโหมดรับเองที่ร้าน`
+              );
+              return;
+            }
+            if (itemCount > 0) {
+              router.push('/cart');
+            } else {
+              showAlert('ตะกร้าสินค้าว่างเปล่า', 'กรุณาแตะปุ่ม + หรือเลือกเมนูอาหารที่ต้องการก่อนดูตะกร้า');
+            }
+          }}
+          activeOpacity={0.88}
+        >
+          <Text style={styles.viewCartBtnLabel}>
+            {isOutOfRange ? 'อยู่นอกพื้นที่ส่ง (>25 กม.)' : 'ดูตะกร้าสินค้า'}
+          </Text>
+        </TouchableOpacity>
+      </View>
+
+      {/* Dish Customization Modal */}
+      <Modal
+        visible={modalVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setModalVisible(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalSheet, { paddingBottom: sheetBottomPad }]}>
+            {selectedItem && (
+              <>
+                <View style={styles.modalHeaderRow}>
+                  <Text style={styles.modalDishTitle} numberOfLines={1}>
+                    {selectedItem.name}
+                  </Text>
+                  <TouchableOpacity onPress={() => setModalVisible(false)} style={styles.modalCloseBtn}>
+                    <Text style={styles.modalCloseText}>✕</Text>
+                  </TouchableOpacity>
+                </View>
+
+                <ScrollView style={{ maxHeight: 380 }} showsVerticalScrollIndicator={false}>
+                  <SafeRemoteImage
+                    uri={selectedItem.image_url}
+                    style={styles.modalDishImg}
+                    fallbackEmoji="🍲"
+                    fallbackEmojiSize={40}
+                  />
+                  <Text style={styles.modalDishDesc}>{selectedItem.description}</Text>
+
+                  <Text style={styles.optionsSectionHeader}>ระดับความเผ็ด / รสชาติ (บังคับเลือก 1 อย่าง)</Text>
+                  <View style={{ marginBottom: 8 }}>
+                    {SPICE_OPTIONS.map((spice) => {
+                      const isSelected = selectedSpiciness === spice;
+                      return (
+                        <TouchableOpacity
+                          key={spice}
+                          style={[styles.optionRow, isSelected && styles.optionRowActive]}
+                          onPress={() => setSelectedSpiciness(spice)}
+                          activeOpacity={0.8}
+                        >
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                            <View style={[styles.radioCircle, isSelected && styles.radioCircleActive]}>
+                              {isSelected && <View style={styles.radioDot} />}
+                            </View>
+                            <Text style={styles.optionName}>{spice}</Text>
+                          </View>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+
+                  {Array.isArray(selectedItem.options) && selectedItem.options.length > 0 && (
+                    <>
+                      <Text style={styles.optionsSectionHeader}>ท็อปปิ้งเพิ่มเติม (เลือกได้หลายอย่าง)</Text>
+                      {selectedItem.options.map((opt: CartItemOption) => {
+                        const checked = selectedOptions.some((o) => o.id === opt.id);
+                        return (
+                          <TouchableOpacity
+                            key={opt.id}
+                            style={[styles.optionRow, checked && styles.optionRowActive]}
+                            onPress={() => toggleOption(opt)}
+                            activeOpacity={0.8}
+                          >
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                              <View style={[styles.checkboxBox, checked && styles.checkboxBoxActive]}>
+                                {checked && <Text style={{ color: '#111827', fontSize: 11, ...makeFontStyle('900') }}>✓</Text>}
+                              </View>
+                              <Text style={styles.optionName}>{opt.name}</Text>
+                            </View>
+                            <Text style={styles.optionPrice}>+฿{opt.extra_price}</Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </>
+                  )}
+
+                  <Text style={styles.optionsSectionHeader}>หมายเหตุถึงร้านค้า</Text>
+                  <TextInput
+                    style={styles.noteInput}
+                    placeholder="เช่น เผ็ดน้อย, ไม่ใส่ผักชี, แยกน้ำซุป..."
+                    placeholderTextColor="#9CA3AF"
+                    value={itemNote}
+                    onChangeText={setItemNote}
+                  />
+                </ScrollView>
+
+                <View style={styles.modalBottomBar}>
+                  <View style={styles.qtyStepper}>
+                    <TouchableOpacity
+                      style={styles.qtyBtn}
+                      onPress={() => setQuantity(Math.max(1, quantity - 1))}
+                    >
+                      <Text style={styles.qtyBtnLabel}>−</Text>
+                    </TouchableOpacity>
+                    <Text style={styles.qtyValueText}>{quantity}</Text>
+                    <TouchableOpacity
+                      style={styles.qtyBtn}
+                      onPress={() => {
+                        if (!selectedItem) return;
+                        const maxCanAdd = getMaxOrderableQuantity(
+                          selectedItem,
+                          getQtyInCartForItem(selectedItem.id)
+                        );
+                        if (quantity >= maxCanAdd) {
+                          showAlert(
+                            'เกินจำนวนสต็อกคงเหลือ',
+                            `เมนู "${selectedItem.name}" สั่งได้สูงสุด ${maxCanAdd} ชิ้น`
+                          );
+                          return;
+                        }
+                        setQuantity(quantity + 1);
+                      }}
+                    >
+                      <Text style={styles.qtyBtnLabel}>+</Text>
+                    </TouchableOpacity>
+                  </View>
+
+                  <TouchableOpacity
+                    style={styles.modalAddCartBtn}
+                    onPress={handleConfirmAddToCart}
+                    activeOpacity={0.9}
+                  >
+                    <Text style={styles.modalAddCartText}>เพิ่มลงตะกร้า • ฿{modalLineTotal}</Text>
+                  </TouchableOpacity>
+                </View>
+              </>
+            )}
+          </View>
+        </View>
+      </Modal>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safeContainer: {
+    flex: 1,
+    backgroundColor: '#FFFFFF',
+  },
+  scrollView: {
+    flex: 1,
+    backgroundColor: '#FFFFFF',
+  },
+  scrollContent: {
+    paddingBottom: 110,
+  },
+  heroImageContainer: {
+    width: '100%',
+    height: 235,
+    position: 'relative',
+    backgroundColor: '#E5E7EB',
+  },
+  heroCoverImg: {
+    width: '100%',
+    height: '100%',
+  },
+  heroOverlayTopBar: {
+    position: 'absolute',
+    top: Platform.OS === 'web' ? 18 : 14,
+    left: 18,
+    right: 18,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  heroTopRightGroup: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  floatingCircleBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.15,
+    shadowRadius: 6,
+    elevation: 4,
+  },
+  floatingBtnIconText: {
+    fontSize: 19,
+    color: '#111827',
+    ...makeFontStyle('800'),
+  },
+  contentSheet: {
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: 26,
+    borderTopRightRadius: 26,
+    marginTop: -24,
+    paddingHorizontal: 20,
+    paddingTop: 22,
+  },
+  shopTitle: {
+    fontSize: 24,
+    color: '#111827',
+    marginBottom: 6,
+    ...makeFontStyle('900'),
+  },
+  ratingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 14,
+  },
+  deliveryClarityCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    marginBottom: 16,
+  },
+  deliveryClarityDist: {
+    fontSize: 13.5,
+    color: '#0F172A',
+    ...makeFontStyle('800'),
+  },
+  deliveryClarityRule: {
+    fontSize: 12,
+    color: '#92400E',
+    marginTop: 3,
+    ...makeFontStyle('700'),
+  },
+  deliveryClarityMeta: {
+    fontSize: 11.5,
+    color: '#475569',
+    marginTop: 3,
+    ...makeFontStyle('500'),
+  },
+  deliveryClarityFeeBox: {
+    backgroundColor: '#FACC15',
+    borderWidth: 1,
+    borderColor: '#EAB308',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    alignItems: 'center',
+    minWidth: 84,
+  },
+  deliveryClarityFeeLabel: {
+    fontSize: 10.5,
+    color: '#1E293B',
+    ...makeFontStyle('700'),
+  },
+  deliveryClarityFeeVal: {
+    fontSize: 20,
+    color: '#0F172A',
+    marginTop: 1,
+    ...makeFontStyle('900'),
+  },
+  starYellow: {
+    fontSize: 16,
+    color: '#FACC15',
+    marginRight: 5,
+  },
+  ratingScoreText: {
+    fontSize: 14,
+    color: '#111827',
+    marginRight: 5,
+    ...makeFontStyle('800'),
+  },
+  ratingReviewsText: {
+    fontSize: 13.5,
+    color: '#6B7280',
+    ...makeFontStyle('500'),
+  },
+  deliveryMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 16,
+    paddingBottom: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F1F5F9',
+  },
+  metaBadgeItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  metaEmoji: {
+    fontSize: 14,
+  },
+  metaLabelText: {
+    fontSize: 13,
+    color: '#374151',
+    ...makeFontStyle('600'),
+  },
+  tabsBar: {
+    flexDirection: 'row',
+    borderBottomWidth: 1,
+    borderBottomColor: '#F1F5F9',
+    marginTop: 6,
+    marginBottom: 18,
+    gap: 28,
+  },
+  tabButton: {
+    paddingVertical: 10,
+    position: 'relative',
+  },
+  tabButtonText: {
+    fontSize: 14.5,
+    color: '#6B7280',
+    ...makeFontStyle('600'),
+  },
+  tabButtonTextActive: {
+    color: '#111827',
+    ...makeFontStyle('800'),
+  },
+  tabYellowUnderline: {
+    position: 'absolute',
+    bottom: -1,
+    left: 0,
+    right: 0,
+    height: 3.5,
+    borderRadius: 2,
+    backgroundColor: '#FACC15',
+  },
+  recommendedHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 14,
+  },
+  recommendedTitle: {
+    fontSize: 18,
+    color: '#111827',
+    ...makeFontStyle('800'),
+  },
+  seeAllSmallText: {
+    fontSize: 13,
+    color: '#6B7280',
+    ...makeFontStyle('600'),
+  },
+  menuListWrap: {
+    gap: 14,
+  },
+  menuItemRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F8FAFC',
+  },
+  menuItemPhoto: {
+    width: 72,
+    height: 72,
+    borderRadius: 14,
+    backgroundColor: '#F3F4F6',
+  },
+  menuItemCenter: {
+    flex: 1,
+    marginLeft: 14,
+    marginRight: 10,
+  },
+  menuItemTitle: {
+    fontSize: 15.5,
+    color: '#111827',
+    marginBottom: 3,
+    ...makeFontStyle('700'),
+  },
+  menuItemDesc: {
+    fontSize: 12,
+    color: '#6B7280',
+    marginBottom: 5,
+    ...makeFontStyle('400'),
+  },
+  menuItemPrice: {
+    fontSize: 15,
+    color: '#111827',
+    ...makeFontStyle('800'),
+  },
+  yellowPlusCircleBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: '#FACC15',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#EAB308',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.25,
+    shadowRadius: 4,
+    elevation: 2,
+  },
+  yellowPlusText: {
+    fontSize: 20,
+    color: '#111827',
+    marginTop: -1,
+    ...makeFontStyle('800'),
+  },
+  tabPanelBox: {
+    paddingVertical: 12,
+    gap: 12,
+  },
+  reviewCard: {
+    backgroundColor: '#F9FAFB',
+    padding: 14,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#F1F5F9',
+  },
+  reviewUser: {
+    fontSize: 14,
+    color: '#111827',
+    ...makeFontStyle('700'),
+  },
+  reviewRating: {
+    fontSize: 13,
+    color: '#D97706',
+    ...makeFontStyle('800'),
+  },
+  reviewComment: {
+    fontSize: 13,
+    color: '#374151',
+    marginTop: 6,
+  },
+  reviewDate: {
+    fontSize: 11,
+    color: '#9CA3AF',
+    marginTop: 4,
+  },
+  aboutText: {
+    fontSize: 14,
+    color: '#374151',
+    lineHeight: 22,
+  },
+  aboutMeta: {
+    fontSize: 13,
+    color: '#4B5563',
+    ...makeFontStyle('600'),
+  },
+  bottomCartBar: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    backgroundColor: '#FFFFFF',
+    borderTopWidth: 1,
+    borderTopColor: '#F1F5F9',
+    paddingHorizontal: 20,
+    paddingVertical: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: -4 },
+    shadowOpacity: 0.06,
+    shadowRadius: 12,
+    elevation: 10,
+  },
+  bottomCartLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  cartIconWrap: {
+    position: 'relative',
+    padding: 4,
+  },
+  cartRedBadge: {
+    position: 'absolute',
+    top: -2,
+    right: -4,
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: '#EF4444',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 4,
+  },
+  cartRedBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 10.5,
+    ...makeFontStyle('800'),
+  },
+  bottomTotalText: {
+    fontSize: 20,
+    color: '#111827',
+    ...makeFontStyle('900'),
+  },
+  viewCartYellowBtn: {
+    backgroundColor: '#FACC15',
+    paddingHorizontal: 38,
+    paddingVertical: 14,
+    borderRadius: 28,
+    shadowColor: '#EAB308',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.25,
+    shadowRadius: 8,
+    elevation: 3,
+  },
+  viewCartYellowBtnDisabled: {
+    opacity: 0.9,
+  },
+  viewCartBtnLabel: {
+    fontSize: 15.5,
+    color: '#111827',
+    ...makeFontStyle('800'),
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    justifyContent: 'flex-end',
+  },
+  modalSheet: {
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    padding: 20,
+  },
+  modalHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  modalDishTitle: {
+    fontSize: 18,
+    color: '#111827',
+    flex: 1,
+    ...makeFontStyle('800'),
+  },
+  modalCloseBtn: {
+    padding: 6,
+  },
+  modalCloseText: {
+    fontSize: 18,
+    color: '#6B7280',
+  },
+  modalDishImg: {
+    width: '100%',
+    height: 160,
+    borderRadius: 16,
+    marginBottom: 10,
+  },
+  modalDishDesc: {
+    fontSize: 13,
+    color: '#4B5563',
+    marginBottom: 14,
+  },
+  optionsSectionHeader: {
+    fontSize: 14,
+    color: '#111827',
+    marginTop: 8,
+    marginBottom: 8,
+    ...makeFontStyle('800'),
+  },
+  optionRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    backgroundColor: '#F9FAFB',
+    marginBottom: 6,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+  },
+  optionRowActive: {
+    backgroundColor: '#FEF9C3',
+    borderColor: '#FACC15',
+  },
+  optionName: {
+    fontSize: 13.5,
+    color: '#111827',
+    ...makeFontStyle('600'),
+  },
+  optionPrice: {
+    fontSize: 13.5,
+    color: '#111827',
+    ...makeFontStyle('700'),
+  },
+  noteInput: {
+    backgroundColor: '#F9FAFB',
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    fontSize: 13.5,
+    color: '#111827',
+    marginBottom: 14,
+  },
+  modalBottomBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    marginTop: 10,
+  },
+  qtyStepper: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F3F4F6',
+    borderRadius: 24,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+  },
+  qtyBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  qtyBtnLabel: {
+    fontSize: 18,
+    color: '#111827',
+    ...makeFontStyle('800'),
+  },
+  qtyValueText: {
+    fontSize: 15,
+    color: '#111827',
+    paddingHorizontal: 12,
+    ...makeFontStyle('800'),
+  },
+  modalAddCartBtn: {
+    flex: 1,
+    backgroundColor: '#FACC15',
+    paddingVertical: 14,
+    borderRadius: 24,
+    alignItems: 'center',
+  },
+  modalAddCartText: {
+    fontSize: 15,
+    color: '#111827',
+    ...makeFontStyle('800'),
+  },
+  shopSearchWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F3F4F6',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    marginHorizontal: 18,
+    marginTop: 14,
+    marginBottom: 10,
+    gap: 8,
+  },
+  shopSearchInput: {
+    flex: 1,
+    fontSize: 13.5,
+    color: '#111827',
+    padding: 0,
+  },
+  categoryPillsRow: {
+    paddingHorizontal: 18,
+    gap: 8,
+    paddingBottom: 12,
+  },
+  catPill: {
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 20,
+    backgroundColor: '#F3F4F6',
+  },
+  catPillActive: {
+    backgroundColor: '#FDE047',
+  },
+  catPillText: {
+    fontSize: 12.5,
+    color: '#4B5563',
+    ...makeFontStyle('600'),
+  },
+  catPillTextActive: {
+    color: '#111827',
+    ...makeFontStyle('800'),
+  },
+  radioCircle: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    borderWidth: 2,
+    borderColor: '#9CA3AF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#FFFFFF',
+  },
+  radioCircleActive: {
+    borderColor: '#EAB308',
+  },
+  radioDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: '#EAB308',
+  },
+  checkboxBox: {
+    width: 20,
+    height: 20,
+    borderRadius: 5,
+    borderWidth: 1.8,
+    borderColor: '#9CA3AF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#FFFFFF',
+  },
+  checkboxBoxActive: {
+    backgroundColor: '#FDE047',
+    borderColor: '#EAB308',
+  },
+});

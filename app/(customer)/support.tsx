@@ -1,0 +1,1749 @@
+import React, { useState, useEffect } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+  TextInput,
+  Alert,
+  Platform,
+  Modal,
+  Linking,
+  ActivityIndicator,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useRouter, useLocalSearchParams } from 'expo-router';
+import { useAuth } from '../../src/context/AuthContext';
+import {
+  ComplaintService,
+  getComplaintCategoryLabel,
+  getComplaintStatusLabel,
+} from '../../src/services/complaintService';
+import { DemoStore, type DemoOrder } from '../../src/services/demoStore';
+import { OrderChatService, type OrderChatMessage } from '../../src/services/orderChatService';
+import { CleanLineIcon, ServiceTileSvgIcon } from '../../src/components/CustomerGrabIcons';
+import { getOrderDisplayMeta } from '../../src/utils/orderDisplayHelper';
+import { callPhoneNumber } from '../../src/utils/phoneCall';
+import { makeFontStyle } from '../../src/theme/typography';
+import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
+import type {
+  ComplaintCategory,
+  ComplaintTicket,
+} from '../../src/types/database.types';
+
+const CATEGORIES: ComplaintCategory[] = [
+  'food_quality',
+  'wrong_order',
+  'late_delivery',
+  'payment',
+  'rider_behavior',
+  'merchant_behavior',
+  'app_bug',
+  'other',
+];
+
+const RIDER_QUICK_REPLIES = [
+  'อยู่ที่หน้าบ้านแล้วครับ',
+  'ฝากวางไว้ที่รั้วได้เลยครับ',
+  'กำลังโอนเงินให้ครับ',
+  'โทรหาผมได้เลยนะครับ',
+  'วิดีโอคอลแจ้งยอดได้เลยครับ',
+];
+
+function getOrderStatusBadge(status: string, vehicleTileType?: 'bike' | 'car'): { label: string; bg: string; text: string } {
+  const isCar = vehicleTileType === 'car';
+  const vIcon = isCar ? '🚗' : '🛵';
+  const driverWord = isCar ? 'คนขับ' : 'ไรเดอร์';
+
+  switch (status) {
+    case 'delivering':
+    case 'picked_up':
+    case 'arriving':
+      return { label: `${vIcon} กำลังนำส่งคุณ`, bg: '#DCFCE7', text: '#15803D' };
+    case 'preparing':
+      return { label: '🍳 กำลังเตรียมสินค้า', bg: '#FEF9C3', text: '#A16207' };
+    case 'ready_for_pickup':
+      return { label: `📦 รอ${driverWord}รับของ`, bg: '#FFEDD5', text: '#C2410C' };
+    case 'rider_assigned':
+      return { label: `${vIcon} ${driverWord}รับงานแล้ว`, bg: '#E0E7FF', text: '#4338CA' };
+    case 'placed':
+      return { label: '⏳ รอร้านค้าตอบรับ', bg: '#F1F5F9', text: '#475569' };
+    default:
+      return { label: '⚡ กำลังดำเนินการ', bg: '#FEF08A', text: '#854D0E' };
+  }
+}
+
+export default function CustomerSupportScreen() {
+  const router = useRouter();
+  const { profile } = useAuth();
+  const params = useLocalSearchParams<{ orderId?: string; orderNo?: string; tab?: string }>();
+
+  // Active top navigation tab: 'rider_chat' | 'admin_chat' | 'create_ticket'
+  const [activeTab, setActiveTab] = useState<'rider_chat' | 'admin_chat' | 'create_ticket'>(
+    params.tab === 'admin' ? 'admin_chat' : 'rider_chat'
+  );
+
+  // Active orders that are still ongoing (not finished yet)
+  const [activeOrders, setActiveOrders] = useState<DemoOrder[]>([]);
+  const [userOrders, setUserOrders] = useState<DemoOrder[]>([]);
+  const [loadingOrders, setLoadingOrders] = useState(true);
+
+  // Rider Chat Modal state
+  const [selectedRiderOrder, setSelectedRiderOrder] = useState<DemoOrder | null>(null);
+  const [riderChatModalVisible, setRiderChatModalVisible] = useState(false);
+  const [riderChatMessages, setRiderChatMessages] = useState<OrderChatMessage[]>([]);
+  const [riderChatInput, setRiderChatInput] = useState('');
+  const [riderChatSending, setRiderChatSending] = useState(false);
+
+  // Admin Tickets state
+  const [tickets, setTickets] = useState<ComplaintTicket[]>([]);
+  const [selectedTicket, setSelectedTicket] = useState<ComplaintTicket | null>(null);
+  const [ticketReplyModalVisible, setTicketReplyModalVisible] = useState(false);
+  const [ticketReplyInput, setTicketReplyInput] = useState('');
+  const [ticketReplySending, setTicketReplySending] = useState(false);
+
+  // Create Ticket Form state
+  const [submitting, setSubmitting] = useState(false);
+  const [category, setCategory] = useState<ComplaintCategory>('food_quality');
+  const [subject, setSubject] = useState('');
+  const [detail, setDetail] = useState('');
+  const [contactPhone, setContactPhone] = useState(profile?.phone || '');
+
+  const initiateRiderCall = (order: any) => {
+    if (!order) return;
+    const meta = getOrderDisplayMeta(order);
+    const phone = order?.rider_phone || order?.driver_phone;
+    callPhoneNumber(phone, meta.driverLabel);
+  };
+
+  const [selectedOrderId, setSelectedOrderId] = useState<number | null>(
+    params.orderId ? Number(params.orderId) : null
+  );
+
+  const activeUserId = profile?.id ?? null;
+  const activeUserName = profile?.full_name || 'ลูกค้า DUMRI';
+  const sheetBottomPad = useSafeSheetPadding(14);
+
+  // Load orders and tickets
+  useEffect(() => {
+    loadOrders();
+    loadTickets();
+
+    const unsubOrders = DemoStore.subscribeOrders(() => {
+      loadOrders();
+    });
+
+    const unsubComplaints = ComplaintService.subscribe(() => {
+      loadTickets();
+    });
+
+    const unsubGlobalChat = OrderChatService.subscribeGlobal(() => {
+      if (selectedRiderOrder) {
+        OrderChatService.getMessages(selectedRiderOrder.id).then(setRiderChatMessages);
+      }
+    });
+
+    return () => {
+      unsubOrders();
+      unsubComplaints();
+      unsubGlobalChat();
+    };
+  }, [profile, selectedRiderOrder?.id]);
+
+  const loadOrders = async () => {
+    try {
+      setLoadingOrders(true);
+      if (!activeUserId) {
+        setUserOrders([]);
+        setActiveOrders([]);
+        return;
+      }
+      const all = await DemoStore.getOrders();
+      const myOrders = all.filter((o) => Number(o.customer_id) === Number(activeUserId));
+      setUserOrders(myOrders.slice(0, 10));
+
+      // Filter only orders that are NOT completed yet (not delivered, not cancelled)
+      const ongoing = myOrders.filter(
+        (o) =>
+          ![
+            'delivered',
+            'cancelled',
+            'merchant_rejected',
+          ].includes(o.status)
+      );
+      setActiveOrders(ongoing);
+    } catch {} finally {
+      setLoadingOrders(false);
+    }
+  };
+
+  const loadTickets = async () => {
+    if (!activeUserId) {
+      setTickets([]);
+      return;
+    }
+    try {
+      const myTickets = await ComplaintService.getComplaintsByReporter(
+        activeUserId,
+        contactPhone
+      );
+      myTickets.sort(
+        (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+      );
+      setTickets(myTickets);
+
+      if (selectedTicket) {
+        const fresh = myTickets.find((t) => t.id === selectedTicket.id);
+        if (fresh) setSelectedTicket(fresh);
+      }
+    } catch {}
+  };
+
+  // Open Rider Chat Modal
+  const openRiderChat = async (order: DemoOrder) => {
+    setSelectedRiderOrder(order);
+    const meta = getOrderDisplayMeta(order);
+    const msgs = await OrderChatService.getMessages(order.id, {
+      orderNo: order.order_no,
+      orderType: order.order_type,
+      shopName: order.shop_name,
+      riderName: (order as any).rider_name || meta.driverLabel,
+    });
+    setRiderChatMessages(msgs);
+    setRiderChatModalVisible(true);
+  };
+
+  // Send message to rider
+  const handleSendRiderMessage = async (customText?: string) => {
+    const textToSend = (customText || riderChatInput).trim();
+    if (!textToSend || !selectedRiderOrder || riderChatSending) return;
+
+    try {
+      setRiderChatSending(true);
+      if (!customText) setRiderChatInput('');
+      const meta = getOrderDisplayMeta(selectedRiderOrder);
+
+      await OrderChatService.sendMessage(
+        selectedRiderOrder.id,
+        textToSend,
+        'customer',
+        activeUserName,
+        {
+          orderNo: selectedRiderOrder.order_no,
+          orderType: selectedRiderOrder.order_type,
+          shopName: selectedRiderOrder.shop_name,
+          riderName: (selectedRiderOrder as any).rider_name || meta.driverLabel,
+        }
+      );
+
+      const refreshed = await OrderChatService.getMessages(selectedRiderOrder.id);
+      setRiderChatMessages(refreshed);
+    } catch (err: any) {
+      Alert.alert('ส่งข้อความไม่สำเร็จ', err?.message || 'กรุณาลองใหม่อีกครั้ง');
+    } finally {
+      setRiderChatSending(false);
+    }
+  };
+
+  // Open Ticket Reply Modal
+  const openTicketModal = (ticket: ComplaintTicket) => {
+    setSelectedTicket(ticket);
+    setTicketReplyModalVisible(true);
+  };
+
+  // Send reply to admin on a ticket
+  const handleSendTicketReply = async () => {
+    if (!activeUserId) {
+      Alert.alert('กรุณาเข้าสู่ระบบ', 'กรุณาเข้าสู่ระบบก่อนส่งข้อความถึงแอดมิน');
+      return;
+    }
+    if (!ticketReplyInput.trim() || !selectedTicket || ticketReplySending) return;
+
+    try {
+      setTicketReplySending(true);
+      await ComplaintService.addCustomerReply(
+        selectedTicket.id,
+        activeUserId,
+        activeUserName,
+        ticketReplyInput.trim()
+      );
+      setTicketReplyInput('');
+      await loadTickets();
+    } catch (err: any) {
+      Alert.alert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถส่งข้อความได้');
+    } finally {
+      setTicketReplySending(false);
+    }
+  };
+
+  // Submit new ticket
+  const handleSubmitTicket = async () => {
+    if (!activeUserId) {
+      Alert.alert('กรุณาเข้าสู่ระบบ', 'กรุณาเข้าสู่ระบบก่อนส่งเรื่องร้องเรียน');
+      return;
+    }
+    if (!subject.trim() || !detail.trim()) {
+      Alert.alert('ข้อมูลไม่ครบถ้วน', 'กรุณาระบุหัวข้อและรายละเอียดปัญหาที่ต้องการแจ้ง');
+      return;
+    }
+
+    try {
+      setSubmitting(true);
+      await ComplaintService.createComplaint({
+        reporterId: activeUserId,
+        reporterRole: 'customer',
+        reporterName: activeUserName,
+        reporterPhone: contactPhone,
+        orderId: selectedOrderId,
+        category,
+        subject: subject.trim(),
+        detail: detail.trim(),
+      });
+      setSubject('');
+      setDetail('');
+      Alert.alert(
+        'ส่งเรื่องเรียบร้อยแล้ว',
+        'เจ้าหน้าที่ได้รับเรื่องแล้วและจะตรวจสอบพร้อมตอบกลับในห้องแชทโดยเร็วที่สุด'
+      );
+      await loadTickets();
+      setActiveTab('admin_chat');
+    } catch (e: any) {
+      Alert.alert('เกิดข้อผิดพลาด', e.message);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <SafeAreaView edges={['top']} style={styles.safeContainer}>
+      {/* Header */}
+      <View style={styles.topHeader}>
+        <Text style={styles.headerTitle}>ข้อความ & ติดต่อ</Text>
+        <Text style={styles.headerSubtitle}>
+          แชทกับไรเดอร์ระหว่างส่งของ และติดต่อประสานงานกับแอดมิน
+        </Text>
+      </View>
+
+      {/* Modern Segmented Navigation Tabs */}
+      <View style={styles.tabsRow}>
+        <TouchableOpacity
+          style={[styles.tabPill, activeTab === 'rider_chat' && styles.tabPillActive]}
+          onPress={() => setActiveTab('rider_chat')}
+          activeOpacity={0.8}
+        >
+          <Text style={{ fontSize: 15, marginRight: 6 }}>🛵</Text>
+          <Text
+            style={[
+              styles.tabPillText,
+              activeTab === 'rider_chat' && styles.tabPillTextActive,
+            ]}
+          >
+            แชทกับไรเดอร์
+          </Text>
+          {activeOrders.length > 0 && (
+            <View style={styles.countBadge}>
+              <Text style={styles.countBadgeText}>{activeOrders.length}</Text>
+            </View>
+          )}
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={[styles.tabPill, activeTab === 'admin_chat' && styles.tabPillActive]}
+          onPress={() => setActiveTab('admin_chat')}
+          activeOpacity={0.8}
+        >
+          <Text style={{ fontSize: 15, marginRight: 6 }}>🎧</Text>
+          <Text
+            style={[
+              styles.tabPillText,
+              activeTab === 'admin_chat' && styles.tabPillTextActive,
+            ]}
+          >
+            คุยกับแอดมิน
+          </Text>
+          {tickets.length > 0 && (
+            <View style={[styles.countBadge, { backgroundColor: '#3B82F6' }]}>
+              <Text style={styles.countBadgeText}>{tickets.length}</Text>
+            </View>
+          )}
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={[styles.tabPill, activeTab === 'create_ticket' && styles.tabPillActive]}
+          onPress={() => setActiveTab('create_ticket')}
+          activeOpacity={0.8}
+        >
+          <Text
+            style={[
+              styles.tabPillText,
+              activeTab === 'create_ticket' && styles.tabPillTextActive,
+            ]}
+          >
+            + แจ้งเรื่องใหม่
+          </Text>
+        </TouchableOpacity>
+      </View>
+
+      {/* Main Content Area */}
+      <ScrollView
+        style={styles.scrollView}
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+      >
+        {/* ==================== TAB 1: แชทกับไรเดอร์ (ออเดอร์ที่ยังไม่จบงาน) ==================== */}
+        {activeTab === 'rider_chat' && (
+          <View style={{ gap: 14 }}>
+            {loadingOrders ? (
+              <View style={styles.emptyBox}>
+                <ActivityIndicator size="small" color="#FACC15" />
+                <Text style={[styles.emptySub, { marginTop: 10 }]}>กำลังโหลดข้อมูลออเดอร์...</Text>
+              </View>
+            ) : activeOrders.length === 0 ? (
+              <View style={styles.emptyBox}>
+                <View style={styles.emptyIconCircle}>
+                  <Text style={{ fontSize: 38 }}>🛵</Text>
+                </View>
+                <Text style={styles.emptyTitle}>ไม่มีออเดอร์ที่อยู่ระหว่างจัดส่งในขณะนี้</Text>
+                <Text style={styles.emptySub}>
+                  เมื่อคุณสั่งอาหาร เรียกรถ หรือฝากซื้อของมาร์ท และมีไรเดอร์รับงานแล้ว
+                  หน้าต่างแชทเพื่อพูดคุยวิดีโอคอลกับไรเดอร์จะปรากฏขึ้นที่นี่ทันที
+                </Text>
+
+                <View style={styles.emptyQuickBtns}>
+                  <TouchableOpacity
+                    style={styles.emptyActionBtn}
+                    onPress={() => router.push('/mart')}
+                    activeOpacity={0.85}
+                  >
+                    <Text style={styles.emptyActionBtnText}>🛍️ ฝากซื้อของที่มาร์ท</Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={[styles.emptyActionBtn, { backgroundColor: '#111827' }]}
+                    onPress={() => router.push('/(customer)')}
+                    activeOpacity={0.85}
+                  >
+                    <Text style={[styles.emptyActionBtnText, { color: '#FACC15' }]}>
+                      🍔 สั่งอาหารอร่อย
+                    </Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={styles.emptyActionBtn}
+                    onPress={() => router.push('/ride')}
+                    activeOpacity={0.85}
+                  >
+                    <Text style={styles.emptyActionBtnText}>🚗 เรียกรถเดินทาง</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            ) : (
+              activeOrders.map((order) => {
+                const meta = getOrderDisplayMeta(order);
+                const badge = getOrderStatusBadge(order.status, meta.vehicleTileType);
+                const riderName = (order as any).rider_name || (meta.vehicleTileType === 'car' ? 'คนขับ Dumri Car' : 'คนขับ/ไรเดอร์ ดำริ');
+                const riderPhone = (order as any).rider_phone || '';
+                const riderPlate = (order as any).rider_plate || '-';
+                const isMart = meta.serviceType === 'mart';
+
+                return (
+                  <View key={order.id} style={styles.riderOrderCard}>
+                    {/* Header info */}
+                    <View style={styles.cardHeaderRow}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        <Text style={styles.orderTypeTag}>
+                          {meta.typeTag}
+                        </Text>
+                        <Text style={styles.orderNumberText}>
+                          #{order.order_no || order.id}
+                        </Text>
+                      </View>
+                      <View style={[styles.statusBadgePill, { backgroundColor: badge.bg }]}>
+                        <Text style={[styles.statusBadgeText, { color: badge.text }]}>
+                          {badge.label}
+                        </Text>
+                      </View>
+                    </View>
+
+                    {/* Shop & Destination */}
+                    <View style={styles.routeRow}>
+                      <Text style={styles.shopNameText} numberOfLines={1}>
+                        {meta.shopEmoji} {order.shop_name || 'ร้านค้าพาร์ทเนอร์'}
+                      </Text>
+                      <Text style={styles.destText} numberOfLines={1}>
+                        📍 ส่งที่: {order.delivery_address || 'ที่อยู่ของคุณ'} ({order.distance_km ?? 0} กม.)
+                      </Text>
+                    </View>
+
+                    {/* Rider Contact Strip */}
+                    <View style={styles.riderInfoStrip}>
+                      <View style={styles.riderAvatarCircle}>
+                        <ServiceTileSvgIcon type={meta.vehicleTileType} size={24} />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                          <Text style={styles.riderNameText}>{riderName}</Text>
+                          <Text style={styles.riderPlateText}>({riderPlate})</Text>
+                        </View>
+                        <Text style={styles.riderSubText}>
+                          {isMart
+                            ? 'พร้อมส่งรูปสินค้า & ป้าย QR ร้านค้าในแชท'
+                            : `${meta.driverLabel}ประจำออเดอร์นี้ แชทหรือโทรติดต่อได้ตลอดเวลา`}
+                        </Text>
+                      </View>
+
+                      <TouchableOpacity
+                        style={styles.callCircleBtn}
+                        onPress={() => initiateRiderCall(order)}
+                        activeOpacity={0.8}
+                        accessibilityLabel="โทรหาไรเดอร์"
+                      >
+                        <CleanLineIcon name="phone" size={17} color="#475569" />
+                      </TouchableOpacity>
+                    </View>
+
+                    {/* Action Buttons */}
+                    <View style={styles.cardActionRow}>
+                      <TouchableOpacity
+                        style={styles.openChatMainBtn}
+                        onPress={() => openRiderChat(order)}
+                        activeOpacity={0.85}
+                      >
+                        <Text style={styles.openChatMainBtnText}>💬 เปิดแชทกับไรเดอร์</Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        style={styles.viewMapSubBtn}
+                        onPress={() => router.push(`/order?id=${order.id}`)}
+                        activeOpacity={0.85}
+                      >
+                        <Text style={styles.viewMapSubBtnText}>🗺️ ดูบนแมพ</Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                );
+              })
+            )}
+          </View>
+        )}
+
+        {/* ==================== TAB 2: คุยกับแอดมิน (แจ้งเรื่องต่างๆ & ดูแลลูกค้า 24 ชม.) ==================== */}
+        {activeTab === 'admin_chat' && (
+          <View style={{ gap: 14 }}>
+            {/* Admin Support Channel Banner */}
+            <View style={styles.adminBannerCard}>
+              <View style={styles.adminBannerIconCircle}>
+                <Text style={{ fontSize: 26 }}>🎧</Text>
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.adminBannerTitle}>ศูนย์ดูแลลูกค้า ดัมริ (แอดมิน 24 ชม.)</Text>
+                <Text style={styles.adminBannerDesc}>
+                  คุณสามารถปรึกษาปัญหาการสั่งซื้อ แจ้งเรื่องร้องเรียน ติดตามสถานะเงินคืน
+                  หรือคุยสอบถามกับทีมงานได้โดยตรง
+                </Text>
+              </View>
+            </View>
+
+            {/* List of Tickets / Issues */}
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 4 }}>
+              <Text style={styles.sectionHeaderTitle}>
+                เรื่องที่คุณแจ้งไว้ ({tickets.length})
+              </Text>
+              <TouchableOpacity
+                onPress={() => setActiveTab('create_ticket')}
+                activeOpacity={0.7}
+              >
+                <Text style={styles.newTicketLinkText}>+ แจ้งปัญหาใหม่</Text>
+              </TouchableOpacity>
+            </View>
+
+            {tickets.length === 0 ? (
+              <View style={styles.emptyBox}>
+                <View style={[styles.emptyIconCircle, { backgroundColor: '#EFF6FF' }]}>
+                  <Text style={{ fontSize: 34 }}>💬</Text>
+                </View>
+                <Text style={styles.emptyTitle}>ยังไม่มีประวัติการแจ้งปัญหา</Text>
+                <Text style={styles.emptySub}>
+                  หากพบปัญหาเรื่องอาหารผิด จัดส่งล่าช้า หรือต้องการความช่วยเหลือ
+                  สามารถกดปุ่ม "+ แจ้งปัญหาใหม่" เพื่อเปิดแชทกับทีมงานได้ทันที
+                </Text>
+                <TouchableOpacity
+                  style={[styles.emptyActionBtn, { backgroundColor: '#FACC15', marginTop: 14 }]}
+                  onPress={() => setActiveTab('create_ticket')}
+                  activeOpacity={0.85}
+                >
+                  <Text style={[styles.emptyActionBtnText, { color: '#111827' }]}>
+                    + แจ้งปัญหาใหม่กับแอดมิน
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            ) : (
+              tickets.map((tk) => {
+                const isResolved = tk.status === 'resolved' || tk.status === 'closed';
+                const hasAdminMessage = tk.messages && tk.messages.some((m) => m.sender_role === 'admin');
+
+                return (
+                  <TouchableOpacity
+                    key={tk.id}
+                    style={styles.ticketCard}
+                    onPress={() => openTicketModal(tk)}
+                    activeOpacity={0.85}
+                  >
+                    <View style={styles.ticketTopRow}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.ticketCodeText}>
+                          {tk.ticket_code} {tk.order_no ? `• ออเดอร์ #${tk.order_no}` : ''}
+                        </Text>
+                        <Text style={styles.ticketSubjectText}>{tk.subject}</Text>
+                      </View>
+                      <View
+                        style={[
+                          styles.ticketStatusPill,
+                          { backgroundColor: isResolved ? '#DCFCE7' : '#FEF3C7' },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.ticketStatusText,
+                            { color: isResolved ? '#15803D' : '#B45309' },
+                          ]}
+                        >
+                          {getComplaintStatusLabel(tk.status)}
+                        </Text>
+                      </View>
+                    </View>
+
+                    <Text style={styles.ticketDescText} numberOfLines={2}>
+                      {tk.detail}
+                    </Text>
+
+                    <View style={styles.ticketBottomRow}>
+                      <Text style={styles.ticketMetaText}>
+                        หมวดหมู่: {getComplaintCategoryLabel(tk.category)}
+                      </Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                        {hasAdminMessage && (
+                          <View style={styles.adminRepliedBadge}>
+                            <Text style={styles.adminRepliedBadgeText}>แอดมินตอบแล้ว</Text>
+                          </View>
+                        )}
+                        <Text style={styles.ticketActionBtnText}>แชทคุยต่อ ›</Text>
+                      </View>
+                    </View>
+                  </TouchableOpacity>
+                );
+              })
+            )}
+          </View>
+        )}
+
+        {/* ==================== TAB 3: + แจ้งเรื่องใหม่ ==================== */}
+        {activeTab === 'create_ticket' && (
+          <View style={styles.formCard}>
+            <Text style={styles.formSectionTitle}>กรอกข้อมูลแจ้งปัญหาหรือร้องเรียน</Text>
+            <Text style={styles.formSectionSub}>
+              ทีมแอดมินประจำพื้นที่ได้รับข้อมูลแล้วจะเร่งตรวจสอบและตอบกลับผ่านห้องแชททันที
+            </Text>
+
+            {/* Category selection */}
+            <Text style={styles.formLabel}>เลือกหมวดหมู่ปัญหา</Text>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ gap: 8, marginBottom: 14 }}
+            >
+              {CATEGORIES.map((cat) => (
+                <TouchableOpacity
+                  key={cat}
+                  style={[styles.catChip, category === cat && styles.catChipActive]}
+                  onPress={() => setCategory(cat)}
+                  activeOpacity={0.75}
+                >
+                  <Text
+                    style={[styles.catChipText, category === cat && styles.catChipTextActive]}
+                  >
+                    {getComplaintCategoryLabel(cat)}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+
+            {/* Order selection */}
+            {userOrders.length > 0 && (
+              <>
+                <Text style={styles.formLabel}>ออเดอร์ที่เกี่ยวข้อง (เลือกออเดอร์ที่มีปัญหา)</Text>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={{ gap: 8, marginBottom: 14 }}
+                >
+                  <TouchableOpacity
+                    style={[
+                      styles.catChip,
+                      selectedOrderId === null && styles.catChipActive,
+                    ]}
+                    onPress={() => setSelectedOrderId(null)}
+                    activeOpacity={0.75}
+                  >
+                    <Text
+                      style={[
+                        styles.catChipText,
+                        selectedOrderId === null && styles.catChipTextActive,
+                      ]}
+                    >
+                      เรื่องทั่วไป (ไม่ระบุออเดอร์)
+                    </Text>
+                  </TouchableOpacity>
+
+                  {userOrders.map((ord) => (
+                    <TouchableOpacity
+                      key={ord.id}
+                      style={[
+                        styles.catChip,
+                        selectedOrderId === ord.id && styles.catChipActive,
+                      ]}
+                      onPress={() => setSelectedOrderId(ord.id)}
+                      activeOpacity={0.75}
+                    >
+                      <Text
+                        style={[
+                          styles.catChipText,
+                          selectedOrderId === ord.id && styles.catChipTextActive,
+                        ]}
+                      >
+                        #{ord.order_no || ord.id} ({ord.shop_name})
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </ScrollView>
+              </>
+            )}
+
+            {/* Subject */}
+            <Text style={styles.formLabel}>หัวข้อเรื่อง</Text>
+            <TextInput
+              style={styles.input}
+              placeholder="เช่น อาหารไม่ครบขาด 1 กล่อง, ไรเดอร์ส่งผิดบ้าน..."
+              placeholderTextColor="#9CA3AF"
+              value={subject}
+              onChangeText={setSubject}
+            />
+
+            {/* Detail */}
+            <Text style={styles.formLabel}>รายละเอียดที่พบ</Text>
+            <TextInput
+              style={[styles.input, { height: 110, textAlignVertical: 'top' }]}
+              multiline
+              placeholder="ระบุรายละเอียดเพิ่มเติมเพื่อให้แอดมินประสานงานแก้ไขปัญหาและดำเนินการช่วยเหลือคุณได้อย่างรวดเร็ว..."
+              placeholderTextColor="#9CA3AF"
+              value={detail}
+              onChangeText={setDetail}
+            />
+
+            {/* Phone */}
+            <Text style={styles.formLabel}>เบอร์โทรศัพท์ติดต่อกลับ</Text>
+            <TextInput
+              style={styles.input}
+              keyboardType="phone-pad"
+              placeholder="ระบุเบอร์โทรศัพท์ติดต่อกลับ"
+              placeholderTextColor="#9CA3AF"
+              value={contactPhone}
+              onChangeText={setContactPhone}
+            />
+
+            <TouchableOpacity
+              style={styles.submitYellowBtn}
+              onPress={handleSubmitTicket}
+              disabled={submitting}
+              activeOpacity={0.85}
+            >
+              <Text style={styles.submitYellowText}>
+                {submitting ? 'กำลังส่งเรื่องให้แอดมิน...' : 'ส่งเรื่องให้แอดมินดำเนินการ'}
+              </Text>
+            </TouchableOpacity>
+          </View>
+        )}
+      </ScrollView>
+
+      {/* ==================== MODAL 1: LIVE RIDER CHAT MODAL ==================== */}
+      <Modal
+        visible={riderChatModalVisible}
+        animationType="slide"
+        transparent
+        onRequestClose={() => setRiderChatModalVisible(false)}
+      >
+        <View style={styles.chatModalBackdrop}>
+          <View style={styles.chatModalContainer}>
+            {/* Modal Top Bar */}
+            <View style={styles.chatModalHeader}>
+              <View style={styles.chatModalHeaderLeft}>
+                <View style={styles.chatRiderAvatar}>
+                  <ServiceTileSvgIcon
+                    type={getOrderDisplayMeta(selectedRiderOrder).vehicleTileType}
+                    size={24}
+                  />
+                </View>
+                <View>
+                  <Text style={styles.chatRiderName}>
+                    {(selectedRiderOrder as any)?.rider_name || getOrderDisplayMeta(selectedRiderOrder).driverLabel}
+                  </Text>
+                  <Text style={styles.chatRiderSub}>
+                    ออเดอร์ #{selectedRiderOrder?.order_no || selectedRiderOrder?.id}
+                    {(selectedRiderOrder as any)?.rider_plate
+                      ? ` • ${(selectedRiderOrder as any).rider_plate}`
+                      : ''}
+                  </Text>
+                </View>
+              </View>
+
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <TouchableOpacity
+                  style={styles.chatHeaderIconBtn}
+                  onPress={() => {
+                    setRiderChatModalVisible(false);
+                    router.push(`/order?id=${selectedRiderOrder?.id}`);
+                  }}
+                  activeOpacity={0.8}
+                  accessibilityLabel="ดูบนแมพ"
+                >
+                  <Text style={{ fontSize: 16 }}>🗺️</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={styles.chatHeaderIconBtn}
+                  onPress={() => initiateRiderCall(selectedRiderOrder)}
+                  activeOpacity={0.8}
+                  accessibilityLabel="โทรหาไรเดอร์"
+                >
+                  <CleanLineIcon name="phone" size={17} color="#475569" />
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={styles.chatHeaderCloseBtn}
+                  onPress={() => setRiderChatModalVisible(false)}
+                  activeOpacity={0.8}
+                >
+                  <Text style={styles.chatHeaderCloseText}>✕</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+
+            {/* Quick Order Info Pill */}
+            {selectedRiderOrder && (
+              <View style={styles.chatOrderStatusBar}>
+                <Text style={styles.chatOrderStatusText}>
+                  📍 {selectedRiderOrder.shop_name} → {selectedRiderOrder.delivery_address} (
+                  {selectedRiderOrder.distance_km ?? 0} กม.)
+                </Text>
+              </View>
+            )}
+
+            {/* Message Bubble List */}
+            <ScrollView
+              style={styles.chatMessageScroll}
+              contentContainerStyle={{ padding: 16, gap: 10 }}
+              showsVerticalScrollIndicator={false}
+            >
+              {riderChatMessages.map((msg) => {
+                if (msg.sender === 'system') {
+                  return (
+                    <View key={msg.id} style={styles.systemBubble}>
+                      <Text style={styles.systemBubbleText}>{msg.text}</Text>
+                    </View>
+                  );
+                }
+
+                const isMe = msg.sender === 'customer';
+                return (
+                  <View
+                    key={msg.id}
+                    style={[
+                      styles.chatBubbleRow,
+                      isMe ? { justifyContent: 'flex-end' } : { justifyContent: 'flex-start' },
+                    ]}
+                  >
+                    {!isMe && (
+                      <View style={styles.bubbleRiderIconCircle}>
+                        <ServiceTileSvgIcon
+                          type={getOrderDisplayMeta(selectedRiderOrder).vehicleTileType}
+                          size={16}
+                        />
+                      </View>
+                    )}
+                    <View
+                      style={[
+                        styles.chatBubble,
+                        isMe ? styles.chatBubbleMe : styles.chatBubbleOther,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.chatBubbleText,
+                          isMe ? styles.chatBubbleTextMe : styles.chatBubbleTextOther,
+                        ]}
+                      >
+                        {msg.text}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.chatBubbleTime,
+                          isMe ? styles.chatBubbleTimeMe : styles.chatBubbleTimeOther,
+                        ]}
+                      >
+                        {msg.time_label}
+                      </Text>
+                    </View>
+                  </View>
+                );
+              })}
+            </ScrollView>
+
+            {/* Quick Replies Row */}
+            <View style={styles.quickRepliesWrap}>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={{ gap: 6, paddingHorizontal: 14 }}
+              >
+                {RIDER_QUICK_REPLIES.map((qr) => (
+                  <TouchableOpacity
+                    key={qr}
+                    style={styles.quickReplyChip}
+                    onPress={() => handleSendRiderMessage(qr)}
+                    activeOpacity={0.7}
+                  >
+                    <Text style={styles.quickReplyText}>{qr}</Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+            </View>
+
+            {/* Chat Input Bar */}
+            <View style={[styles.chatInputBar, { paddingBottom: sheetBottomPad }]}>
+              <TextInput
+                style={styles.chatTextInput}
+                placeholder="พิมพ์ข้อความถึงไรเดอร์..."
+                placeholderTextColor="#9CA3AF"
+                value={riderChatInput}
+                onChangeText={setRiderChatInput}
+                onSubmitEditing={() => handleSendRiderMessage()}
+              />
+              <TouchableOpacity
+                style={[
+                  styles.chatSendBtn,
+                  !riderChatInput.trim() && { opacity: 0.5 },
+                ]}
+                onPress={() => handleSendRiderMessage()}
+                disabled={!riderChatInput.trim() || riderChatSending}
+                activeOpacity={0.8}
+              >
+                {riderChatSending ? (
+                  <ActivityIndicator size="small" color="#111827" />
+                ) : (
+                  <Text style={styles.chatSendBtnIcon}>➤</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* ==================== MODAL 2: TICKET THREAD / ADMIN CHAT MODAL ==================== */}
+      <Modal
+        visible={ticketReplyModalVisible}
+        animationType="slide"
+        transparent
+        onRequestClose={() => setTicketReplyModalVisible(false)}
+      >
+        <View style={styles.chatModalBackdrop}>
+          <View style={styles.chatModalContainer}>
+            {/* Modal Top Bar */}
+            <View style={styles.chatModalHeader}>
+              <View style={styles.chatModalHeaderLeft}>
+                <View style={[styles.chatRiderAvatar, { backgroundColor: '#DBEAFE' }]}>
+                  <Text style={{ fontSize: 20 }}>🎧</Text>
+                </View>
+                <View>
+                  <Text style={styles.chatRiderName}>
+                    {selectedTicket?.subject || 'เรื่องที่แจ้ง'}
+                  </Text>
+                  <Text style={styles.chatRiderSub}>
+                    {selectedTicket?.ticket_code} • {selectedTicket ? getComplaintStatusLabel(selectedTicket.status) : ''}
+                  </Text>
+                </View>
+              </View>
+
+              <TouchableOpacity
+                style={styles.chatHeaderCloseBtn}
+                onPress={() => setTicketReplyModalVisible(false)}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.chatHeaderCloseText}>✕</Text>
+              </TouchableOpacity>
+            </View>
+
+            {/* Ticket details summary banner */}
+            {selectedTicket && (
+              <View style={styles.ticketBannerStrip}>
+                <Text style={styles.ticketBannerText}>
+                  📋 รายละเอียด: {selectedTicket.detail}
+                </Text>
+                {selectedTicket.resolution && (
+                  <Text style={[styles.ticketBannerText, { color: '#16A34A', marginTop: 4 }]}>
+                    ✓ คำตอบจากแอดมิน: {selectedTicket.resolution}
+                  </Text>
+                )}
+              </View>
+            )}
+
+            {/* Messages Scroll */}
+            <ScrollView
+              style={styles.chatMessageScroll}
+              contentContainerStyle={{ padding: 16, gap: 10 }}
+              showsVerticalScrollIndicator={false}
+            >
+              {(selectedTicket?.messages || []).map((m) => {
+                const isMe = m.sender_role === 'customer';
+                return (
+                  <View
+                    key={m.id}
+                    style={[
+                      styles.chatBubbleRow,
+                      isMe ? { justifyContent: 'flex-end' } : { justifyContent: 'flex-start' },
+                    ]}
+                  >
+                    {!isMe && (
+                      <View style={[styles.bubbleRiderIconCircle, { backgroundColor: '#DBEAFE' }]}>
+                        <Text style={{ fontSize: 13 }}>🎧</Text>
+                      </View>
+                    )}
+                    <View
+                      style={[
+                        styles.chatBubble,
+                        isMe ? styles.chatBubbleMe : styles.chatBubbleOther,
+                      ]}
+                    >
+                      <Text style={styles.chatBubbleSenderName}>
+                        {m.sender_name || (isMe ? 'คุณ' : 'แอดมิน')}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.chatBubbleText,
+                          isMe ? styles.chatBubbleTextMe : styles.chatBubbleTextOther,
+                        ]}
+                      >
+                        {m.message}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.chatBubbleTime,
+                          isMe ? styles.chatBubbleTimeMe : styles.chatBubbleTimeOther,
+                        ]}
+                      >
+                        {m.created_at ? new Date(m.created_at).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) : ''}
+                      </Text>
+                    </View>
+                  </View>
+                );
+              })}
+            </ScrollView>
+
+            {/* Reply Input Bar */}
+            <View style={[styles.chatInputBar, { paddingBottom: sheetBottomPad }]}>
+              <TextInput
+                style={styles.chatTextInput}
+                placeholder="พิมพ์ข้อความคุยกับแอดมิน..."
+                placeholderTextColor="#9CA3AF"
+                value={ticketReplyInput}
+                onChangeText={setTicketReplyInput}
+                onSubmitEditing={handleSendTicketReply}
+              />
+              <TouchableOpacity
+                style={[
+                  styles.chatSendBtn,
+                  !ticketReplyInput.trim() && { opacity: 0.5 },
+                ]}
+                onPress={handleSendTicketReply}
+                disabled={!ticketReplyInput.trim() || ticketReplySending}
+                activeOpacity={0.8}
+              >
+                {ticketReplySending ? (
+                  <ActivityIndicator size="small" color="#111827" />
+                ) : (
+                  <Text style={styles.chatSendBtnIcon}>➤</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safeContainer: {
+    flex: 1,
+    backgroundColor: '#F8FAFC',
+  },
+  topHeader: {
+    paddingHorizontal: 20,
+    paddingTop: Platform.OS === 'web' ? 16 : 10,
+    paddingBottom: 10,
+    backgroundColor: '#FFFFFF',
+    borderBottomWidth: 1,
+    borderBottomColor: '#F1F5F9',
+  },
+  headerTitle: {
+    fontSize: 22,
+    color: '#0F172A',
+    ...makeFontStyle('900'),
+  },
+  headerSubtitle: {
+    fontSize: 12.5,
+    color: '#64748B',
+    marginTop: 2,
+    ...makeFontStyle('500'),
+  },
+  tabsRow: {
+    flexDirection: 'row',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    backgroundColor: '#FFFFFF',
+    gap: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F1F5F9',
+  },
+  tabPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: 20,
+    backgroundColor: '#F1F5F9',
+  },
+  tabPillActive: {
+    backgroundColor: '#FACC15',
+  },
+  tabPillText: {
+    fontSize: 13,
+    color: '#475569',
+    ...makeFontStyle('700'),
+  },
+  tabPillTextActive: {
+    color: '#0F172A',
+    ...makeFontStyle('900'),
+  },
+  countBadge: {
+    marginLeft: 6,
+    backgroundColor: '#EF4444',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 10,
+  },
+  countBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    ...makeFontStyle('900', 'inter'),
+  },
+  scrollView: {
+    flex: 1,
+  },
+  scrollContent: {
+    paddingHorizontal: 16,
+    paddingVertical: 16,
+    paddingBottom: 100,
+  },
+  riderOrderCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 20,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    elevation: 3,
+  },
+  cardHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  orderTypeTag: {
+    fontSize: 12.5,
+    color: '#475569',
+    backgroundColor: '#F1F5F9',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
+    ...makeFontStyle('700'),
+  },
+  orderNumberText: {
+    fontSize: 13.5,
+    color: '#0F172A',
+    ...makeFontStyle('800'),
+  },
+  statusBadgePill: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 12,
+  },
+  statusBadgeText: {
+    fontSize: 12,
+    ...makeFontStyle('800'),
+  },
+  routeRow: {
+    marginBottom: 12,
+    backgroundColor: '#F8FAFC',
+    borderRadius: 12,
+    padding: 10,
+  },
+  shopNameText: {
+    fontSize: 14,
+    color: '#0F172A',
+    ...makeFontStyle('800'),
+    marginBottom: 2,
+  },
+  destText: {
+    fontSize: 12.5,
+    color: '#64748B',
+    ...makeFontStyle('500'),
+  },
+  riderInfoStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FEF9C3',
+    borderRadius: 14,
+    padding: 10,
+    marginBottom: 12,
+    gap: 10,
+  },
+  riderAvatarCircle: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  riderNameText: {
+    fontSize: 13.5,
+    color: '#0F172A',
+    ...makeFontStyle('800'),
+  },
+  riderPlateText: {
+    fontSize: 12,
+    color: '#475569',
+    ...makeFontStyle('600'),
+  },
+  riderSubText: {
+    fontSize: 11.5,
+    color: '#713F12',
+    marginTop: 2,
+    lineHeight: 16,
+    ...makeFontStyle('500'),
+  },
+  callCircleBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.06,
+    shadowRadius: 2,
+    elevation: 1,
+  },
+  cardActionRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  openChatMainBtn: {
+    flex: 1,
+    backgroundColor: '#FACC15',
+    paddingVertical: 12,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  openChatMainBtnText: {
+    fontSize: 13.5,
+    color: '#0F172A',
+    ...makeFontStyle('800'),
+  },
+  viewMapSubBtn: {
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    backgroundColor: '#F1F5F9',
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  viewMapSubBtnText: {
+    fontSize: 13,
+    color: '#334155',
+    ...makeFontStyle('700'),
+  },
+  adminBannerCard: {
+    flexDirection: 'row',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 20,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    alignItems: 'center',
+    gap: 14,
+  },
+  adminBannerIconCircle: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: '#EFF6FF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  adminBannerTitle: {
+    fontSize: 15,
+    color: '#0F172A',
+    ...makeFontStyle('800'),
+    marginBottom: 4,
+  },
+  adminBannerDesc: {
+    fontSize: 12.5,
+    color: '#64748B',
+    lineHeight: 18,
+    ...makeFontStyle('500'),
+  },
+  sectionHeaderTitle: {
+    fontSize: 15,
+    color: '#0F172A',
+    ...makeFontStyle('800'),
+  },
+  newTicketLinkText: {
+    fontSize: 13,
+    color: '#2563EB',
+    ...makeFontStyle('700'),
+  },
+  ticketCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 18,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.04,
+    shadowRadius: 6,
+    elevation: 2,
+  },
+  ticketTopRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    marginBottom: 6,
+  },
+  ticketCodeText: {
+    fontSize: 12,
+    color: '#64748B',
+    ...makeFontStyle('700'),
+    marginBottom: 2,
+  },
+  ticketSubjectText: {
+    fontSize: 14.5,
+    color: '#0F172A',
+    ...makeFontStyle('800'),
+  },
+  ticketStatusPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 12,
+  },
+  ticketStatusText: {
+    fontSize: 11.5,
+    ...makeFontStyle('800'),
+  },
+  ticketDescText: {
+    fontSize: 13,
+    color: '#475569',
+    lineHeight: 18,
+    marginBottom: 10,
+  },
+  ticketBottomRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    borderTopWidth: 1,
+    borderTopColor: '#F1F5F9',
+    paddingTop: 8,
+  },
+  ticketMetaText: {
+    fontSize: 12,
+    color: '#94A3B8',
+    ...makeFontStyle('600'),
+  },
+  adminRepliedBadge: {
+    backgroundColor: '#DBEAFE',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 8,
+  },
+  adminRepliedBadgeText: {
+    fontSize: 11,
+    color: '#1D4ED8',
+    ...makeFontStyle('700'),
+  },
+  ticketActionBtnText: {
+    fontSize: 13,
+    color: '#2563EB',
+    ...makeFontStyle('800'),
+  },
+  emptyBox: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 20,
+    padding: 28,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  emptyIconCircle: {
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    backgroundColor: '#FEF9C3',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 14,
+  },
+  emptyTitle: {
+    fontSize: 16,
+    color: '#0F172A',
+    textAlign: 'center',
+    marginBottom: 6,
+    ...makeFontStyle('800'),
+  },
+  emptySub: {
+    fontSize: 13,
+    color: '#64748B',
+    textAlign: 'center',
+    lineHeight: 20,
+    maxWidth: 320,
+  },
+  emptyQuickBtns: {
+    width: '100%',
+    gap: 8,
+    marginTop: 20,
+  },
+  emptyActionBtn: {
+    backgroundColor: '#F1F5F9',
+    paddingVertical: 12,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  emptyActionBtnText: {
+    fontSize: 13.5,
+    color: '#1E293B',
+    ...makeFontStyle('800'),
+  },
+  formCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 20,
+    padding: 18,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  formSectionTitle: {
+    fontSize: 16,
+    color: '#0F172A',
+    ...makeFontStyle('800'),
+    marginBottom: 2,
+  },
+  formSectionSub: {
+    fontSize: 12.5,
+    color: '#64748B',
+    marginBottom: 16,
+  },
+  formLabel: {
+    fontSize: 13.5,
+    color: '#0F172A',
+    marginBottom: 8,
+    ...makeFontStyle('700'),
+  },
+  catChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 16,
+    backgroundColor: '#F1F5F9',
+  },
+  catChipActive: {
+    backgroundColor: '#FEF08A',
+    borderWidth: 1,
+    borderColor: '#FACC15',
+  },
+  catChipText: {
+    fontSize: 12.5,
+    color: '#334155',
+    ...makeFontStyle('600'),
+  },
+  catChipTextActive: {
+    color: '#0F172A',
+    ...makeFontStyle('800'),
+  },
+  input: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    fontSize: 14,
+    color: '#0F172A',
+    marginBottom: 16,
+  },
+  submitYellowBtn: {
+    backgroundColor: '#FACC15',
+    paddingVertical: 15,
+    borderRadius: 16,
+    alignItems: 'center',
+    marginTop: 6,
+  },
+  submitYellowText: {
+    fontSize: 15,
+    color: '#0F172A',
+    ...makeFontStyle('900'),
+  },
+  /* ==================== CHAT MODAL STYLES ==================== */
+  chatModalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'flex-end',
+  },
+  chatModalContainer: {
+    backgroundColor: '#F8FAFC',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    maxHeight: '90%',
+    height: 600,
+  },
+  chatModalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 18,
+    paddingVertical: 14,
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F1F5F9',
+  },
+  chatModalHeaderLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    flex: 1,
+  },
+  chatRiderAvatar: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: '#FEF9C3',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  chatRiderName: {
+    fontSize: 15,
+    color: '#0F172A',
+    ...makeFontStyle('800'),
+  },
+  chatRiderSub: {
+    fontSize: 12,
+    color: '#64748B',
+    marginTop: 1,
+    ...makeFontStyle('500'),
+  },
+  chatHeaderIconBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  chatHeaderCloseBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#F1F5F9',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  chatHeaderCloseText: {
+    fontSize: 16,
+    color: '#475569',
+    ...makeFontStyle('800'),
+  },
+  chatOrderStatusBar: {
+    backgroundColor: '#FFFBEB',
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: '#FEF08A',
+  },
+  chatOrderStatusText: {
+    fontSize: 12,
+    color: '#92400E',
+    ...makeFontStyle('600'),
+  },
+  ticketBannerStrip: {
+    backgroundColor: '#EFF6FF',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: '#DBEAFE',
+  },
+  ticketBannerText: {
+    fontSize: 12.5,
+    color: '#1E40AF',
+    lineHeight: 18,
+    ...makeFontStyle('500'),
+  },
+  chatMessageScroll: {
+    flex: 1,
+  },
+  systemBubble: {
+    alignSelf: 'center',
+    backgroundColor: '#E2E8F0',
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+    borderRadius: 12,
+    marginVertical: 4,
+  },
+  systemBubbleText: {
+    fontSize: 11,
+    color: '#475569',
+    ...makeFontStyle('600'),
+  },
+  chatBubbleRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: 8,
+  },
+  bubbleRiderIconCircle: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: '#FEF9C3',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  chatBubble: {
+    maxWidth: '75%',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 18,
+  },
+  chatBubbleMe: {
+    backgroundColor: '#FACC15',
+    borderBottomRightRadius: 4,
+  },
+  chatBubbleOther: {
+    backgroundColor: '#FFFFFF',
+    borderBottomLeftRadius: 4,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  chatBubbleSenderName: {
+    fontSize: 11,
+    color: '#2563EB',
+    marginBottom: 2,
+    ...makeFontStyle('700'),
+  },
+  chatBubbleText: {
+    fontSize: 13.5,
+    lineHeight: 19,
+  },
+  chatBubbleTextMe: {
+    color: '#0F172A',
+    ...makeFontStyle('600'),
+  },
+  chatBubbleTextOther: {
+    color: '#0F172A',
+    ...makeFontStyle('500'),
+  },
+  chatBubbleTime: {
+    fontSize: 10,
+    marginTop: 4,
+    alignSelf: 'flex-end',
+  },
+  chatBubbleTimeMe: {
+    color: 'rgba(15, 23, 42, 0.6)',
+    ...makeFontStyle('600', 'inter'),
+  },
+  chatBubbleTimeOther: {
+    color: '#94A3B8',
+    ...makeFontStyle('500', 'inter'),
+  },
+  quickRepliesWrap: {
+    paddingVertical: 8,
+    backgroundColor: '#FFFFFF',
+    borderTopWidth: 1,
+    borderTopColor: '#F1F5F9',
+  },
+  quickReplyChip: {
+    backgroundColor: '#F1F5F9',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  quickReplyText: {
+    fontSize: 12,
+    color: '#334155',
+    ...makeFontStyle('600'),
+  },
+  chatInputBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    backgroundColor: '#FFFFFF',
+    borderTopWidth: 1,
+    borderTopColor: '#E2E8F0',
+    gap: 10,
+  },
+  chatTextInput: {
+    flex: 1,
+    backgroundColor: '#F1F5F9',
+    borderRadius: 20,
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    fontSize: 14,
+    color: '#0F172A',
+  },
+  chatSendBtn: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: '#FACC15',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  chatSendBtnIcon: {
+    fontSize: 16,
+    color: '#0F172A',
+    ...makeFontStyle('900'),
+  },
+});

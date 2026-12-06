@@ -1,11 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   ScrollView,
   TouchableOpacity,
-  SafeAreaView,
   Platform,
   ActivityIndicator,
   RefreshControl,
@@ -15,12 +14,42 @@ import {
   TextInput,
   Linking,
 } from 'react-native';
-import { useLocalSearchParams } from 'expo-router';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import * as ImagePicker from 'expo-image-picker';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../../src/lib/supabase';
+import { StorageUploadService } from '../../src/services/storageUploadService';
+import { LaundryService, type LaundryOrder } from '../../src/services/laundryService';
+import { useAuth } from '../../src/context/AuthContext';
+import { showAlert } from '../../src/utils/alert';
 import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
 import { TabIcon } from '../../src/components/TabIcon';
+import { DumriHeaderLogo } from '../../src/components/DumriBrandHeader';
+import {
+  AdminManagementService,
+  getAdminSubRoleLabel,
+} from '../../src/services/adminManagementService';
+import { formatAdminAreaScope } from '../../src/constants/thaiGeography';
+import {
+  SuperAdminZoneFilterBar,
+  useSuperAdminZoneFilter,
+} from '../../src/components/SuperAdminZoneFilterBar';
+import { SuperAdminZoneFilterService } from '../../src/services/superAdminZoneFilterService';
+import {
+  AdminAttentionService,
+  type PendingPaymentItem,
+  type PendingUserItem,
+  type VerifyCategoryKey,
+  type VerifySnapshot,
+} from '../../src/services/adminAttentionService';
+import {
+  AdminNotificationService,
+  type AdminNotificationType,
+} from '../../src/services/adminNotificationService';
+import { purgeDisqualifiedUser } from '../../src/services/registrationFilter';
 import { MerchantRegistrationService } from '../../src/services/merchantRegistrationService';
+import { ApplicationPrintModal, ApplicationPrintData } from '../../src/components/ApplicationPrintModal';
 import { RiderRegistrationService } from '../../src/services/riderRegistrationService';
 import {
   WithdrawalService,
@@ -32,58 +61,74 @@ import {
 import {
   RiderProfileService,
 } from '../../src/services/riderProfileService';
+import {
+  SystemExpenseService,
+  type SystemFinancialSummary,
+  type SystemExpenseItem,
+} from '../../src/services/systemExpenseService';
+import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
 import type {
   MerchantProfileChangeRequest,
+  OwnerPersonalBankConfig,
   RiderProfileChangeRequest,
 } from '../../src/types/database.types';
 
-export type VerifyTab = 'merchants' | 'riders' | 'merchant_edits' | 'rider_edits' | 'withdrawals' | 'slips';
+export type VerifyTab = VerifyCategoryKey | 'expenses';
 
-type PendingPayment = {
-  payment_id: number;
-  order_id: number;
-  order_no: string | null;
-  customer_name: string;
-  payment_method: string;
-  amount: number;
-  slip_object_path: string;
-  submitted_at: string;
-};
+/**
+ * Guard any async admin action against hanging network/native calls so buttons
+ * can never spin indefinitely on Android/iOS/Web.
+ */
+async function withActionTimeout<T>(
+  promise: PromiseLike<T>,
+  timeoutMs = 15000,
+  timeoutMessage = 'การเชื่อมต่อเซิร์ฟเวอร์ใช้เวลานานเกินไป กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่อีกครั้ง'
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    return await Promise.race([
+      Promise.resolve(promise),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(timeoutMessage)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
-type PendingUser = {
-  user_id: number;
-  full_name: string;
-  phone: string;
-  email?: string;
-  role: string;
-  status?: string;
-  rejection_reason?: string;
-  rejected_at?: string;
-  created_at: string;
-  title: string;
-  info: string;
-  bank: string;
-  storefront_image_url?: string | null;
-  merchant_profile?: any;
-  contract?: any;
-  // Rider specific fields
-  id_card?: string;
-  vehicle_type?: string;
-  vehicle_plate?: string;
-  vehicle_model?: string;
-  zone?: string;
-  license_no?: string;
-  gps_lat?: number | null;
-  gps_lng?: number | null;
-  detected_address?: string | null;
-  id_card_photo_url?: string | null;
-  driver_license_photo_url?: string | null;
-  vehicle_photo_url?: string | null;
-  rider_profile?: any;
+type PendingPayment = PendingPaymentItem;
+
+type PendingUser = PendingUserItem;
+
+const VERIFY_TAB_TO_NOTIF_TYPE: Record<VerifyCategoryKey, AdminNotificationType> = {
+  merchants: 'merchant_registration',
+  riders: 'rider_registration',
+  merchant_edits: 'merchant_change_request',
+  rider_edits: 'rider_change_request',
+  withdrawals: 'withdrawal_request',
+  slips: 'payment_slip',
 };
 
 export default function AdminVerifyScreen() {
+  const router = useRouter();
+  const { adminAccess } = useAuth();
   const params = useLocalSearchParams<{ tab?: string }>();
+  const [zoneFilter, setZoneFilter] = useSuperAdminZoneFilter();
+  const sheetBottomPad = useSafeSheetPadding(16);
+  const zoneFilterKey =
+    zoneFilter.mode === 'all'
+      ? 'all'
+      : zoneFilter.mode === 'province'
+        ? `p:${zoneFilter.province_code}`
+        : `d:${zoneFilter.district_code}`;
+
+  const canVerifyEntities = AdminManagementService.hasCapability(adminAccess, 'verify_entities');
+  const canApproveWithdrawals = AdminManagementService.hasCapability(
+    adminAccess,
+    'approve_withdrawals'
+  );
+  const canViewLedger = AdminManagementService.hasCapability(adminAccess, 'view_ledger');
 
   // Determine initial tab from query parameter
   const resolveInitialTab = (): VerifyTab => {
@@ -91,21 +136,31 @@ export default function AdminVerifyScreen() {
     if (params.tab === 'riders') return 'riders';
     if (params.tab === 'merchant_edits') return 'merchant_edits';
     if (params.tab === 'rider_edits') return 'rider_edits';
-    if (params.tab === 'withdrawals') return 'withdrawals';
+    if (params.tab === 'withdrawals' && canApproveWithdrawals) return 'withdrawals';
     if (params.tab === 'slips') return 'slips';
     if (params.tab === 'users') return 'merchants';
-    return 'merchants';
+    return canVerifyEntities ? 'merchants' : canApproveWithdrawals ? 'withdrawals' : 'merchants';
   };
 
   const [activeTab, setActiveTab] = useState<VerifyTab>(resolveInitialTab());
   const [pendingPayments, setPendingPayments] = useState<PendingPayment[]>([]);
+  const [pendingLaundrySlips, setPendingLaundrySlips] = useState<LaundryOrder[]>([]);
   const [pendingUsers, setPendingUsers] = useState<PendingUser[]>([]);
   const [pendingWithdrawals, setPendingWithdrawals] = useState<WithdrawalRequest[]>([]);
+  const [completedWithdrawals, setCompletedWithdrawals] = useState<WithdrawalRequest[]>([]);
+  const [withdrawalSubView, setWithdrawalSubView] = useState<'pending' | 'completed'>('pending');
+  const [ownerBank, setOwnerBank] = useState<OwnerPersonalBankConfig | null>(null);
   const [pendingMerchantEdits, setPendingMerchantEdits] = useState<MerchantProfileChangeRequest[]>([]);
   const [pendingRiderEdits, setPendingRiderEdits] = useState<RiderProfileChangeRequest[]>([]);
+  const [verifySnapshot, setVerifySnapshot] = useState<VerifySnapshot | null>(null);
+  const [isScreenFocused, setIsScreenFocused] = useState(false);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [processingId, setProcessingId] = useState<string | number | null>(null);
+
+  // Transfer reference text map & uploaded transfer slip map for withdrawal approval
+  const [transferRefs, setTransferRefs] = useState<Record<string, string>>({});
+  const [transferSlips, setTransferSlips] = useState<Record<string, string>>({});
 
   // Merchant edit rejection modal state
   const [rejectModalVisible, setRejectModalVisible] = useState(false);
@@ -117,12 +172,72 @@ export default function AdminVerifyScreen() {
   const [selectedRiderEditForReject, setSelectedRiderEditForReject] = useState<RiderProfileChangeRequest | null>(null);
   const [riderRejectionReasonText, setRiderRejectionReasonText] = useState('');
 
-  // Transfer reference text map for withdrawal approval
-  const [transferRefs, setTransferRefs] = useState<Record<string, string>>({});
-
   // Detailed Audit Modal (ดูข้อมูลที่ส่งมาทั้งหมดอย่างละเอียด)
   const [selectedUserForAudit, setSelectedUserForAudit] = useState<PendingUser | null>(null);
   const [auditModalVisible, setAuditModalVisible] = useState(false);
+  const [showPrintModal, setShowPrintModal] = useState(false);
+  const [printData, setPrintData] = useState<ApplicationPrintData | null>(null);
+
+  const handleOpenPrintFromAudit = (u: PendingUser | null) => {
+    if (!u) return;
+    const isRider = u.role === 'rider';
+    const rProf = u.rider_profile || {};
+    const mProf = u.merchant_profile || {};
+    const resolvedBankName = (
+      (isRider ? rProf?.bank_name : mProf?.bank_name) ||
+      u.bank_name ||
+      u.bank ||
+      '-'
+    );
+    const resolvedBankAcc = (
+      (isRider ? rProf?.bank_account : mProf?.bank_account) ||
+      u.bank_account ||
+      '-'
+    );
+    const resolvedBankHolder = (
+      (isRider ? rProf?.bank_account_name : mProf?.bank_account_name) ||
+      u.bank_account_name ||
+      u.contract?.bank_account_holder ||
+      '-'
+    );
+    const pData: ApplicationPrintData = {
+      applicationId: `APP-${u.role === 'rider' ? 'R' : 'M'}${u.user_id.toString().padStart(5, '0')}`,
+      role: isRider ? 'rider' : 'merchant',
+      fullName: u.full_name,
+      phone: u.phone,
+      email: u.email || '',
+      nationalId: u.national_id || u.id_card || rProf?.national_id || mProf?.national_id || '',
+      submittedAt: u.created_at || new Date().toISOString(),
+      shopName: mProf?.shop_name || u.title || '',
+      category: mProf?.category || '',
+      address: mProf?.address_text || u.detected_address || '',
+      prepTimeMinutes: mProf?.prep_time_min || 15,
+      vehicleType: (u.vehicle_type as any) || (rProf?.vehicle_type as any) || 'motorcycle',
+      motorcycleModel: u.motorcycle_model || rProf?.motorcycle_model || u.vehicle_model || '',
+      motorcyclePlate: u.motorcycle_plate || rProf?.motorcycle_plate || u.vehicle_plate || '',
+      motorcycleLicenseNo: u.motorcycle_license_no || rProf?.motorcycle_license_no || u.license_no || '',
+      carModel: u.car_model || rProf?.car_model || '',
+      carPlate: u.car_plate || rProf?.car_plate || '',
+      carLicenseNo: u.car_license_no || rProf?.car_license_no || '',
+      bankName: resolvedBankName,
+      bankAccountNo: resolvedBankAcc,
+      bankAccountName: resolvedBankHolder,
+      idCardPhotoUrl: u.id_card_photo_url || rProf?.id_card_photo_url || mProf?.id_card_photo_url || null,
+      passbookPhotoUrl: u.passbook_photo_url || rProf?.passbook_photo_url || mProf?.passbook_photo_url || null,
+      driverLicensePhotoUrl: u.driver_license_photo_url || rProf?.driver_license_photo_url || null,
+      motorcycleLicensePhotoUrl: u.motorcycle_license_photo_url || rProf?.motorcycle_license_photo_url || null,
+      carLicensePhotoUrl: u.car_license_photo_url || rProf?.car_license_photo_url || null,
+      vehiclePhotoUrl: u.vehicle_photo_url || rProf?.vehicle_photo_url || null,
+      motorcyclePhotoUrl: u.motorcycle_photo_url || rProf?.motorcycle_photo_url || null,
+      carPhotoUrl: u.car_photo_url || rProf?.car_photo_url || null,
+      storefrontPhotoUrl: u.storefront_image_url || mProf?.storefront_image_url || null,
+      status: u.status,
+      approvedBy: adminAccess ? getAdminSubRoleLabel(adminAccess.sub_role) : 'เจ้าหน้าที่ตรวจสอบ DUMRI',
+      approvedAt: new Date().toISOString(),
+    };
+    setPrintData(pData);
+    setShowPrintModal(true);
+  };
 
   // User application rejection modal state (ทั้งร้านค้าและไรเดอร์)
   const [userRejectModalVisible, setUserRejectModalVisible] = useState(false);
@@ -133,6 +248,158 @@ export default function AdminVerifyScreen() {
   const [fullscreenPhotoUrl, setFullscreenPhotoUrl] = useState<string | null>(null);
   const [fullscreenPhotoTitle, setFullscreenPhotoTitle] = useState<string>('');
   const [photoModalVisible, setPhotoModalVisible] = useState(false);
+  const [expensePeriod, setExpensePeriod] = useState<'today' | '7days' | 'month' | 'all'>('all');
+  const [financialSummary, setFinancialSummary] = useState<SystemFinancialSummary | null>(null);
+  const [loadingExpenses, setLoadingExpenses] = useState(false);
+  const [showExportModal, setShowExportModal] = useState(false);
+  const [targetEmail, setTargetEmail] = useState('');
+  const [sendingEmail, setSendingEmail] = useState(false);
+
+  const generateFinancialReportText = useCallback(() => {
+    const periodLabels: Record<string, string> = {
+      today: 'วันนี้',
+      '7days': '7 วันล่าสุด',
+      month: 'เดือนนี้',
+      all: 'ทั้งหมด',
+    };
+    const pLabel = periodLabels[expensePeriod] || 'ทั้งหมด';
+    const dateStr = new Date().toLocaleDateString('th-TH', {
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+
+    const s = financialSummary;
+    const lines = [
+      `==================================================`,
+      `📄 รายงานบัญชีรายจ่ายและงบดุลระบบ (DUMRI FINANCIAL AUDIT)`,
+      `==================================================`,
+      `ช่วงเวลา: ${pLabel}`,
+      `วันที่ออกรายงาน: ${dateStr}`,
+      `ส่งถึงฝ่ายบัญชี: ${targetEmail}`,
+      ``,
+      `--- [ 1. สรุปภาพรวมทางการเงิน (Overview) ] ---`,
+      `• รวมรายได้ระบบทั้งหมด (Gross Platform Revenue): ฿${(s?.totalPlatformRevenue ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}`,
+      `  - รายได้ค่า GP ร้านค้า: ฿${(s?.totalGpRevenue ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}`,
+      `  - รายได้ค่าบริการระบบจากลูกค้า (฿2/บิล): ฿${(s?.totalCustomerPlatformFees ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}`,
+      `  - รายได้ค่าบริการระบบจากร้านค้า (ขั้นบันได): ฿${(s?.totalMerchantPlatformFees ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}`,
+      ``,
+      `--- [ 2. สรุปรายจ่ายที่ระบบต้องโอนจ่าย (Operating Expenses) ] ---`,
+      `• รวมรายจ่ายระบบทั้งหมด: ฿${(s?.totalSystemExpenses ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}`,
+      `  - ยอดโอนจ่ายค่ารอบไรเดอร์ (100% ไม่หัก GP): ฿${(s?.totalRiderPayouts ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}`,
+      `  - ยอดโอนจ่ายค่าอาหารให้ร้านค้า (หลังหัก GP): ฿${(s?.totalMerchantPayouts ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}`,
+      `  - ยอดเงินโอนจ่ายตามคำขอถอนเงิน On-Demand: ฿${(s?.totalWithdrawalsPaid ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}`,
+      `  - ต้นทุนเซิร์ฟเวอร์, Maps API, Payment Gateway: ฿${(s?.totalOperatingBilledCosts ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}`,
+      ``,
+      `--- [ 3. กำไร/งบดุลสุทธิ (Net Operating Balance) ] ---`,
+      `• ยอดคงเหลือสุทธิ (Net Balance): ฿${(s?.netOperatingBalance ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}`,
+      `• จำนวนออเดอร์ที่จัดส่งสำเร็จทั้งหมด: ${s?.totalCompletedOrders ?? 0} รายการ`,
+      `==================================================`,
+    ];
+
+    if (s?.items && s.items.length > 0) {
+      lines.push(``);
+      lines.push(`--- [ 4. รายการค่าใช้จ่ายแจกแจง (${s.items.length} รายการล่าสุด) ] ---`);
+      s.items.slice(0, 15).forEach((it, idx) => {
+        lines.push(`${idx + 1}. [${it.categoryLabel || it.category}] ${it.title}: -฿${Number(it.amount || 0).toFixed(2)} (${it.timestamp?.slice(0, 10) || '-'} • ${it.statusLabel || it.status})`);
+      });
+      if (s.items.length > 15) {
+        lines.push(`... และรายการอื่นๆ อีก ${s.items.length - 15} รายการ`);
+      }
+    }
+
+    return lines.join('\n');
+  }, [expensePeriod, financialSummary, targetEmail]);
+
+  const handleSendEmailReport = useCallback(async () => {
+    if (!targetEmail.trim() || !targetEmail.includes('@')) {
+      showAlert('อีเมลไม่ถูกต้อง', 'กรุณาระบุที่อยู่อีเมลผู้รับที่ถูกต้อง เช่น accounting@dumri.app');
+      return;
+    }
+
+    setSendingEmail(true);
+    try {
+      const reportText = generateFinancialReportText();
+      const subject = encodeURIComponent(`[DUMRI] รายงานบัญชีรายจ่ายระบบ (${expensePeriod}) - ${new Date().toLocaleDateString('th-TH')}`);
+      const body = encodeURIComponent(reportText);
+      const mailtoUrl = `mailto:${targetEmail.trim()}?subject=${subject}&body=${body}`;
+
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        window.open(mailtoUrl, '_blank', 'noopener,noreferrer');
+      } else {
+        await Linking.openURL(mailtoUrl);
+      }
+
+      showAlert(
+        'เปิดโปรแกรมส่งอีเมลเรียบร้อย 📧',
+        `ระบบได้เตรียมเนื้อหารายงานบัญชีและงบดุลของ Dumri ครบถ้วน พร้อมส่งไปยังอีเมล:\n${targetEmail.trim()}\n\nคุณสามารถตรวจสอบและกด "ส่ง (Send)" ในโปรแกรมอีเมลได้ทันทีครับ`
+      );
+      setShowExportModal(false);
+    } catch (err: any) {
+      showAlert('แจ้งเตือน', `ไม่สามารถเปิดโปรแกรมอีเมลได้โดยตรง: ${err?.message || ''}\n\nคุณสามารถใช้ปุ่ม "ดาวน์โหลดไฟล์ CSV" หรือ "คัดลอกข้อความ" แทนได้ครับ`);
+    } finally {
+      setSendingEmail(false);
+    }
+  }, [expensePeriod, generateFinancialReportText, targetEmail]);
+
+  const handleDownloadCsvReport = useCallback(() => {
+    const s = financialSummary;
+    const lines = [
+      '\uFEFF"รายงานบัญชีรายจ่ายและงบดุลระบบ (DUMRI FINANCIAL AUDIT)"',
+      `"ช่วงเวลา","${expensePeriod}"`,
+      `"วันที่ออกรายงาน","${new Date().toLocaleString('th-TH')}"`,
+      `"อีเมลผู้รับ","${targetEmail}"`,
+      '',
+      '"หมวดหมู่การเงิน","จำนวนเงิน (บาท)","รายละเอียด"',
+      `"รวมรายได้ระบบ (Gross Revenue)",${s?.totalPlatformRevenue ?? 0},"GP + ค่าบริการระบบ"`,
+      `"รายได้ GP ร้านค้า",${s?.totalGpRevenue ?? 0},"หักตามระดับ Tier ร้านค้า"`,
+      `"ค่าบริการระบบจากลูกค้า",${s?.totalCustomerPlatformFees ?? 0},"฿2 ต่อออเดอร์"`,
+      `"ค่าบริการระบบจากร้านค้า",${s?.totalMerchantPlatformFees ?? 0},"ขั้นบันไดตามยอดอาหาร"`,
+      `"รวมรายจ่ายระบบทั้งหมด",${s?.totalSystemExpenses ?? 0},"ไรเดอร์ + ร้านค้า + ต้นทุน"`,
+      `"ค่ารอบไรเดอร์ (100%)",${s?.totalRiderPayouts ?? 0},"รับเต็มไม่หัก GP"`,
+      `"เงินค่าอาหารร้านค้า",${s?.totalMerchantPayouts ?? 0},"โอนเข้ากระเป๋าร้านค้า"`,
+      `"เงินที่โอนจ่ายตามคำขอถอน",${s?.totalWithdrawalsPaid ?? 0},"โอน On-Demand"`,
+      `"ต้นทุนระบบ (Maps/Server/Gateway)",${s?.totalOperatingBilledCosts ?? 0},"ค่าบริการโครงสร้างพื้นฐาน"`,
+      `"กำไรสุทธิคงเหลือ (Net Balance)",${s?.netOperatingBalance ?? 0},"รายได้หลังหักค่าใช้จ่ายทั้งหมด"`,
+      `"จำนวนออเดอร์สำเร็จทั้งหมด",${s?.totalCompletedOrders ?? 0},"บิล"`,
+      '',
+      '"รายการแจกแจงรายจ่าย","ประเภท","จำนวนเงิน (บาท)","วันที่","สถานะ","เลขอ้างอิง"',
+    ];
+
+    if (s?.items) {
+      s.items.forEach((it) => {
+        lines.push(`"${it.title.replace(/"/g, '""')}","${it.categoryLabel || it.category}",${Number(it.amount || 0).toFixed(2)},"${it.timestamp?.slice(0, 10) || '-'}","${it.statusLabel || it.status}","${it.orderNo || it.recipientName || it.id || '-'}"`);
+      });
+    }
+
+    const csvContent = lines.join('\n');
+
+    if (Platform.OS === 'web' && typeof document !== 'undefined') {
+      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.setAttribute('href', url);
+      link.setAttribute('download', `dumri_financial_audit_${expensePeriod}_${new Date().toISOString().slice(0, 10)}.csv`);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      showAlert('ดาวน์โหลดสำเร็จ 📥', `ไฟล์ CSV รายงานบัญชีถูกดาวน์โหลดลงเครื่องเรียบร้อยแล้วครับ\n(dumri_financial_audit_${expensePeriod}.csv)`);
+    } else {
+      showAlert('รายงานการเงิน', 'ระบบสร้างข้อมูล CSV เรียบร้อยแล้ว');
+    }
+  }, [expensePeriod, financialSummary, targetEmail]);
+
+  const handleCopyReportToClipboard = useCallback(() => {
+    const reportText = generateFinancialReportText();
+    if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard) {
+      navigator.clipboard.writeText(reportText);
+      showAlert('คัดลอกสำเร็จ 📋', 'คัดลอกเนื้อหารายงานบัญชีทั้งหมดลง Clipboard เรียบร้อย สามารถนำไปวาง (Paste) ใน Line หรือ Email ได้ทันทีครับ');
+    } else {
+      showAlert('รายงานบัญชี', reportText);
+    }
+  }, [generateFinancialReportText]);
 
   useEffect(() => {
     if (params.tab) {
@@ -140,205 +407,203 @@ export default function AdminVerifyScreen() {
       else if (params.tab === 'riders') setActiveTab('riders');
       else if (params.tab === 'merchant_edits') setActiveTab('merchant_edits');
       else if (params.tab === 'rider_edits') setActiveTab('rider_edits');
-      else if (params.tab === 'withdrawals') setActiveTab('withdrawals');
-      else if (params.tab === 'slips') setActiveTab('slips');
+      else if (params.tab === 'withdrawals') {
+        setActiveTab(canApproveWithdrawals ? 'withdrawals' : 'merchants');
+      } else if (params.tab === 'slips') setActiveTab('slips');
       else if (params.tab === 'users') setActiveTab('merchants');
     }
-  }, [params.tab]);
+  }, [params.tab, canApproveWithdrawals]);
 
   useEffect(() => {
     loadData();
-  }, [activeTab]);
+  }, [
+    activeTab,
+    adminAccess?.user_id,
+    adminAccess?.sub_role,
+    adminAccess?.is_active,
+    zoneFilterKey,
+  ]);
 
-  const loadData = async () => {
-    try {
-      setLoading(true);
+  useFocusEffect(
+    useCallback(() => {
+      setIsScreenFocused(true);
+      loadData();
+      return () => {
+        setIsScreenFocused(false);
+      };
+    }, [
+      activeTab,
+      adminAccess?.user_id,
+      adminAccess?.sub_role,
+      adminAccess?.is_active,
+      (adminAccess?.area_scope?.province_codes || []).join(','),
+      (adminAccess?.area_scope?.district_codes || []).join(','),
+      zoneFilterKey,
+    ])
+  );
 
-      // 1. Load pending payment slips
-      const { data: slipsData, error: slipsErr } = await supabase.rpc('fn_admin_pending_payments', {
-        p_limit: 50,
-      });
-      if (slipsErr) {
-        console.warn('Pending payments error:', slipsErr.message);
-      } else {
-        setPendingPayments(slipsData || []);
-      }
+  useEffect(() => {
+    const unsubNotifs = AdminNotificationService.subscribe(() => {
+      loadData();
+    });
+    const unsubWithdrawals = WithdrawalService.subscribe(() => {
+      loadData();
+    });
+    return () => {
+      unsubNotifs();
+      unsubWithdrawals();
+    };
+  }, [
+    adminAccess?.user_id,
+    adminAccess?.sub_role,
+    adminAccess?.is_active,
+    (adminAccess?.area_scope?.province_codes || []).join(','),
+    (adminAccess?.area_scope?.district_codes || []).join(','),
+    zoneFilterKey,
+  ]);
 
-      // 2. Load pending users (Merchants & Riders)
-      const { data: usersData } = await supabase.rpc('fn_admin_pending');
-      let userList: PendingUser[] = usersData || [];
-      const existingIds = new Set(userList.map((u) => u.user_id));
+  useEffect(() => {
+    if (loading || !verifySnapshot || !adminAccess) return;
+    let cancelled = false;
 
-      // Merge newly registered merchants from local queue with full details
+    const markActiveTabRead = async () => {
       try {
-        const localMerchants = await MerchantRegistrationService.getPendingMerchants();
-        localMerchants.forEach((m: any) => {
-          if (!existingIds.has(m.user_id)) {
-            userList.push({
-              user_id: m.user_id,
-              full_name: m.full_name,
-              phone: m.phone,
-              email: m.email || m.merchant_profile?.email || `${m.phone}@dumri.app`,
-              role: 'merchant',
-              status: m.status || 'pending',
-              rejection_reason: m.rejection_reason,
-              rejected_at: m.rejected_at,
-              created_at: m.created_at,
-              title: m.title,
-              info: m.info,
-              bank: m.bank,
-              storefront_image_url:
-                m.storefront_image_url || m.merchant_profile?.storefront_image_url || null,
-              merchant_profile: m.merchant_profile,
-              contract: m.contract,
-            });
-            existingIds.add(m.user_id);
+        const effectiveZoneFilter =
+          adminAccess.sub_role === 'super_admin'
+            ? await SuperAdminZoneFilterService.getFilter()
+            : null;
+        if (cancelled) return;
+
+        // Auto-clear lingering unseen total if there are 0 pending items anywhere in the verify queues
+        if (verifySnapshot.totalPending === 0 && verifySnapshot.unseenTotal > 0) {
+          await AdminAttentionService.markAllVerifySeen(adminAccess, verifySnapshot);
+          if (!cancelled) {
+            setVerifySnapshot((prev) => (prev ? { ...prev, unseenTotal: 0 } : prev));
           }
-        });
-      } catch (localErr) {
-        console.warn('Error reading local pending merchants:', localErr);
-      }
+          return;
+        }
 
-      // 2.2 Load local pending riders from AsyncStorage
-      try {
-        const localPendingRiders = await RiderRegistrationService.getPendingRiders();
-        localPendingRiders.forEach((r) => {
-          if (!existingIds.has(r.user_id)) {
-            userList.push({
-              user_id: r.user_id,
-              full_name: r.full_name,
-              phone: r.phone,
-              email: r.email || `${r.phone}@dumri.app`,
-              role: 'rider',
-              status: r.status || 'pending',
-              rejection_reason: r.rejection_reason,
-              rejected_at: r.rejected_at,
-              created_at: r.created_at,
-              title: r.title,
-              info: r.info,
-              bank: r.bank,
-              id_card: r.id_card,
-              vehicle_plate: r.vehicle_plate,
-              vehicle_type: r.vehicle_type,
-              vehicle_model: r.vehicle_model,
-              zone: r.zone,
-              license_no: r.license_no,
-              gps_lat: r.gps_lat,
-              gps_lng: r.gps_lng,
-              detected_address: r.detected_address,
-              id_card_photo_url: r.id_card_photo_url,
-              driver_license_photo_url: r.driver_license_photo_url,
-              vehicle_photo_url: r.vehicle_photo_url,
-              rider_profile: r.rider_profile,
-              contract: r.contract,
+        if (activeTab === 'expenses') return;
+
+        const keys = verifySnapshot.keysByTab[activeTab] || [];
+        const unseenForTab = verifySnapshot.unseenByTab[activeTab] || 0;
+        if (keys.length > 0 && unseenForTab > 0) {
+          await AdminAttentionService.markVerifyTabSeen(adminAccess, keys);
+          if (!cancelled) {
+            setVerifySnapshot((prev) => {
+              if (!prev || prev.unseenByTab[activeTab] === 0) return prev;
+              const clearedCount = prev.unseenByTab[activeTab] || 0;
+              const nextSeen = new Set(prev.seenKeys);
+              keys.forEach((k) => nextSeen.add(k));
+              return {
+                ...prev,
+                seenKeys: nextSeen,
+                unseenByTab: { ...prev.unseenByTab, [activeTab]: 0 },
+                unseenTotal: Math.max(0, prev.unseenTotal - clearedCount),
+              };
             });
-            existingIds.add(r.user_id);
-          }
-        });
-      } catch (riderErr) {
-        console.warn('Error reading local pending riders:', riderErr);
-      }
-
-      // Load disqualified applications blacklist to permanently exclude
-      let disqualifiedIds = new Set<number>();
-      try {
-        const rawDisqualified = await AsyncStorage.getItem('dumri_disqualified_applications');
-        const disqualifiedList: any[] = rawDisqualified ? JSON.parse(rawDisqualified) : [];
-        disqualifiedIds = new Set(disqualifiedList.map((d: any) => d.user_id));
-      } catch {}
-
-      // Sample rider application for testing ONLY IF none in DB and NOT previously disqualified/deleted
-      if (!userList.some((u) => u.role === 'rider') && !disqualifiedIds.has(88881)) {
-        userList.push({
-          user_id: 88881,
-          full_name: 'นายกิตติพงษ์ ว่องไว',
-          phone: '089-112-3344',
-          email: 'kittipong.rider@gmail.com',
-          role: 'rider',
-          status: 'pending',
-          created_at: new Date(Date.now() - 3600000).toISOString(),
-          title: 'กิตติพงษ์ ว่องไว (ไรเดอร์ใหม่)',
-          info: 'บัตร 1449900123456 · มอเตอร์ไซค์ Honda Wave 125i (1กข-9999 มหาสารคาม) · โซน เมืองมหาสารคาม',
-          bank: 'ไทยพาณิชย์ (SCB) 405-2-99881-4',
-          id_card: '1-4499-00123-45-6',
-          vehicle_type: 'มอเตอร์ไซค์ (Honda Wave 125i)',
-          vehicle_plate: '1กข-9999 มหาสารคาม',
-          zone: 'เมืองมหาสารคาม',
-        });
-      }
-
-      // Filter out ANY disqualified user from userList
-      userList = userList.filter((u) => !disqualifiedIds.has(u.user_id));
-
-      // 2.3 Enrich with audit tracking / rejected applications (Status: รอแก้ไข)
-      try {
-        const rawRejected = await AsyncStorage.getItem('dumri_rejected_applications');
-        if (rawRejected) {
-          const rejectedList = JSON.parse(rawRejected);
-          const rejectedMap = new Map<number, any>(rejectedList.map((item: any) => [item.user_id, item]));
-          let needsCleanRejected = false;
-
-          userList.forEach((u) => {
-            if (!disqualifiedIds.has(u.user_id) && rejectedMap.has(u.user_id)) {
-              const rej: any = rejectedMap.get(u.user_id);
-              // If previously marked as "ไม่ผ่านคุณสมบัติ" or "ตัดสิทธิ์", treat as disqualified!
-              if (
-                rej.rejection_reason &&
-                (rej.rejection_reason.includes('ไม่ผ่านคุณสมบัติ') || rej.rejection_reason.includes('ตัดสิทธิ์'))
-              ) {
-                u.status = 'disqualified';
-                disqualifiedIds.add(u.user_id);
-                needsCleanRejected = true;
-              } else {
-                u.status = 'needs_revision';
-                u.rejection_reason = rej.rejection_reason;
-                u.rejected_at = rej.rejected_at;
-              }
-            }
-          });
-
-          // Filter out any disqualified user
-          userList = userList.filter((u) => u.status !== 'disqualified' && !disqualifiedIds.has(u.user_id));
-
-          if (needsCleanRejected) {
-            const cleaned = rejectedList.filter(
-              (item: any) =>
-                !item.rejection_reason?.includes('ไม่ผ่านคุณสมบัติ') &&
-                !item.rejection_reason?.includes('ตัดสิทธิ์') &&
-                !disqualifiedIds.has(item.user_id)
-            );
-            await AsyncStorage.setItem('dumri_rejected_applications', JSON.stringify(cleaned));
           }
         }
-      } catch (rejErr) {
-        console.warn('Error reading rejected applications for audit status:', rejErr);
+
+        await AdminNotificationService.markTypesAsReadForAdmin(
+          adminAccess,
+          [VERIFY_TAB_TO_NOTIF_TYPE[activeTab]],
+          effectiveZoneFilter
+        );
+      } catch (err) {
+        console.warn('markActiveTabRead error:', err);
       }
+    };
 
-      setPendingUsers(userList);
+    markActiveTabRead();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    isScreenFocused,
+    loading,
+    activeTab,
+    verifySnapshot,
+    adminAccess?.user_id,
+    zoneFilterKey,
+  ]);
 
-      // 3. Load pending withdrawal requests (On-demand Payouts)
-      try {
-        const allWithdrawals = await WithdrawalService.getAllRequests();
-        const pendingWd = allWithdrawals.filter((w) => w.status === 'pending');
-        setPendingWithdrawals(pendingWd);
-      } catch (wdErr) {
-        console.warn('Error reading withdrawals:', wdErr);
-      }
+  const handleMarkAllVerifySeen = async () => {
+    try {
+      if (!adminAccess || !verifySnapshot) return;
+      await AdminAttentionService.markAllVerifySeen(adminAccess, verifySnapshot);
+      const effectiveZoneFilter =
+        adminAccess?.sub_role === 'super_admin'
+          ? await SuperAdminZoneFilterService.getFilter()
+          : null;
+      await AdminNotificationService.markTypesAsReadForAdmin(
+        adminAccess,
+        Object.values(VERIFY_TAB_TO_NOTIF_TYPE),
+        effectiveZoneFilter
+      );
+      setVerifySnapshot((prev) =>
+        prev
+          ? {
+              ...prev,
+              unseenTotal: 0,
+              unseenByTab: {
+                merchants: 0,
+                riders: 0,
+                merchant_edits: 0,
+                rider_edits: 0,
+                withdrawals: 0,
+                slips: 0,
+              },
+            }
+          : prev
+      );
+      AdminAttentionService.emitChange();
+    } catch (e) {
+      console.warn('handleMarkAllVerifySeen error:', e);
+    }
+  };
 
-      // 4. Load pending merchant profile edit requests (ข้อมูลสำคัญรออนุมัติ)
-      try {
-        const edits = await MerchantProfileService.getPendingChangeRequests();
-        setPendingMerchantEdits(edits);
-      } catch (editsErr) {
-        console.warn('Error reading merchant edit requests:', editsErr);
-      }
+  const loadData = async () => {
+    if (!canVerifyEntities && !canApproveWithdrawals && !canViewLedger) {
+      setLoading(false);
+      setRefreshing(false);
+      return;
+    }
+    try {
+      setLoading(true);
+      const effectiveZoneFilter =
+        adminAccess?.sub_role === 'super_admin'
+          ? await SuperAdminZoneFilterService.getFilter()
+          : null;
 
-      // 5. Load pending rider profile edit requests (ข้อมูลสำคัญไรเดอร์รออนุมัติ)
-      try {
-        const riderEdits = await RiderProfileService.getPendingChangeRequests();
-        setPendingRiderEdits(riderEdits);
-      } catch (riderEditsErr) {
-        console.warn('Error reading rider edit requests:', riderEditsErr);
+      const [snap, bankCfg, laundrySlips] = await Promise.all([
+        AdminAttentionService.getVerifySnapshot(adminAccess, effectiveZoneFilter),
+        canApproveWithdrawals
+          ? AdminManagementService.getOwnerBankConfig()
+          : Promise.resolve(null),
+        canVerifyEntities
+          ? LaundryService.adminListPendingPayments().catch(() => [] as LaundryOrder[])
+          : Promise.resolve([] as LaundryOrder[]),
+      ]);
+
+      setVerifySnapshot(snap);
+      setPendingPayments(snap.itemsByTab.slips);
+      setPendingLaundrySlips(laundrySlips);
+      setPendingUsers(snap.allScopedUsers);
+      setPendingWithdrawals(snap.itemsByTab.withdrawals);
+      setCompletedWithdrawals(snap.completedWithdrawals);
+      setOwnerBank(bankCfg);
+      setPendingMerchantEdits(snap.itemsByTab.merchant_edits);
+      setPendingRiderEdits(snap.itemsByTab.rider_edits);
+      if (canViewLedger) {
+        try {
+          const expSummary = await SystemExpenseService.getRealSystemExpenses(expensePeriod);
+          setFinancialSummary(expSummary);
+        } catch (e) {
+          console.warn('Expense summary load note:', e);
+        }
+      } else {
+        setFinancialSummary(null);
       }
     } catch (err: any) {
       console.warn('Admin verify load error:', err.message);
@@ -371,64 +636,148 @@ export default function AdminVerifyScreen() {
   const handleVerifyPayment = async (paymentId: number, ok: boolean) => {
     try {
       setProcessingId(paymentId);
-      const { error } = await supabase.rpc('fn_admin_verify_payment', {
-        p_payment_id: paymentId,
-        p_ok: ok,
-      });
+      const { error } = await withActionTimeout(
+        supabase.rpc('fn_admin_verify_payment', {
+          p_payment_id: paymentId,
+          p_ok: ok,
+        }),
+        15000,
+        'การเชื่อมต่อเพื่อตรวจสลิปใช้เวลานานเกินไป กรุณาลองใหม่อีกครั้ง'
+      );
 
       if (error) {
-        Alert.alert('แจ้งเตือน', error.message);
+        showAlert('แจ้งเตือน', error.message);
       } else {
-        Alert.alert('สำเร็จ', ok ? 'อนุมัติการชำระเงินเรียบร้อยแล้ว' : 'ปฏิเสธสลิปเรียบร้อยแล้ว');
-        await loadData();
+        setPendingPayments((prev) => prev.filter((p) => p.payment_id !== paymentId));
+        await withActionTimeout(
+          AdminNotificationService.markEntityAsReadForAdmin(adminAccess, {
+            type: 'payment_slip',
+            paymentId,
+          }),
+          4000
+        ).catch(() => {});
+        AdminAttentionService.emitChange();
+        showAlert('สำเร็จ', ok ? 'อนุมัติการชำระเงินเรียบร้อยแล้ว' : 'ปฏิเสธสลิปเรียบร้อยแล้ว');
+        void loadData();
       }
     } catch (err: any) {
-      Alert.alert('ข้อผิดพลาด', err.message);
+      showAlert('ข้อผิดพลาด', err?.message || 'ไม่สามารถตรวจสอบสลิปได้');
     } finally {
       setProcessingId(null);
     }
   };
 
-  // Verify User (Merchant / Rider)
+  // Verify Laundry PromptPay Slip (Confirm-Before-Wash)
+  const handleVerifyLaundrySlip = async (laundryOrderId: number, approve: boolean) => {
+    try {
+      setProcessingId(`laundry-${laundryOrderId}`);
+      await withActionTimeout(
+        LaundryService.adminVerifyLaundryPayment(
+          laundryOrderId,
+          approve,
+          approve ? undefined : 'สลิปไม่ถูกต้องหรือยอดไม่ตรง กรุณาอัปโหลดสลิป PromptPay ใหม่อีกครั้ง'
+        ),
+        15000,
+        'การเชื่อมต่อเพื่อตรวจสลิปซัก-อบผ้าใช้เวลานานเกินไป'
+      );
+      setPendingLaundrySlips((prev) => prev.filter((o) => o.id !== laundryOrderId));
+      showAlert(
+        'สำเร็จ',
+        approve ? 'อนุมัติสลิปซัก-อบผ้าเรียบร้อย พาร์ทเนอร์เริ่มซักได้ทันที' : 'ปฏิเสธสลิปซัก-อบผ้าเรียบร้อยแล้ว'
+      );
+      void loadData();
+    } catch (err: any) {
+      showAlert('ข้อผิดพลาด', err?.message || 'ไม่สามารถตรวจสอบสลิปซัก-อบผ้าได้');
+    } finally {
+      setProcessingId(null);
+    }
+  };
+
+  // Verify User (Merchant / Rider) — DB-first authoritative RPC + bounded timeout + instant UI update
   const handleVerifyUser = async (userId: number, role: string, approve: boolean, rejectionReason?: string) => {
     try {
       setProcessingId(userId);
 
-      if (approve) {
-        if (role === 'merchant') {
-          await MerchantRegistrationService.approveMerchant(userId);
-        } else if (role === 'rider') {
-          await RiderRegistrationService.approveRider(userId);
-        }
-      } else {
-        const reason = rejectionReason || 'เอกสารไม่ชัดเจนหรือไม่ครบถ้วนตามเงื่อนไข กรุณาแก้ไขและส่งใหม่';
-        if (role === 'merchant') {
-          await MerchantRegistrationService.rejectMerchant(userId, reason);
-        } else if (role === 'rider') {
-          await RiderRegistrationService.rejectRider(userId, reason);
-        }
+      // 1. Authoritative Supabase RPC FIRST so we never fake success when DB fails or lacks permission
+      const { error } = await withActionTimeout(
+        supabase.rpc('fn_admin_verify_user', {
+          p_user_id: userId,
+          p_approve: approve,
+        }),
+        15000,
+        'การเชื่อมต่อเซิร์ฟเวอร์เพื่อบันทึกผลอนุมัติใช้เวลานานเกินไป กรุณาลองใหม่อีกครั้ง'
+      );
+
+      if (error) {
+        throw new Error(error.message || 'ไม่สามารถบันทึกผลการตรวจสอบลงฐานข้อมูลได้');
       }
 
-      const { error } = await supabase.rpc('fn_admin_verify_user', {
-        p_user_id: userId,
-        p_approve: approve,
-      });
+      // 2. Immediately update UI state so the verified card clears with 0 lag
+      setPendingUsers((prev) => prev.filter((u) => u.user_id !== userId));
+      setAuditModalVisible(false);
+      setSelectedUserForAudit(null);
 
-      if (error && !error.message.includes('not found') && !error.message.includes('custom_')) {
-        console.warn('Supabase verify notice:', error.message);
-      }
+      // 3. Best-effort local cache & notification sync (bounded, never blocks button completion)
+      const reason = rejectionReason || 'เอกสารไม่ชัดเจนหรือไม่ครบถ้วนตามเงื่อนไข กรุณาแก้ไขและส่งใหม่';
+      await withActionTimeout(
+        Promise.allSettled([
+          approve
+            ? role === 'merchant'
+              ? Promise.all([
+                  MerchantRegistrationService.approveMerchant(userId),
+                  (async () => {
+                    try {
+                      const { data: mpRow } = await supabase
+                        .from('merchant_profiles')
+                        .select('business_type, laundry_provider_mode, laundromat_spot_id')
+                        .eq('user_id', userId)
+                        .maybeSingle();
+                      if (
+                        mpRow?.business_type === 'laundry' &&
+                        mpRow?.laundry_provider_mode === 'owner_managed' &&
+                        mpRow?.laundromat_spot_id
+                      ) {
+                        await supabase
+                          .from('laundromat_spots')
+                          .update({
+                            management_mode: 'owner_managed',
+                            owner_merchant_id: userId,
+                            is_active: true,
+                            updated_at: new Date().toISOString(),
+                          })
+                          .eq('id', mpRow.laundromat_spot_id);
+                      }
+                    } catch {}
+                  })(),
+                ])
+              : role === 'rider'
+              ? RiderRegistrationService.approveRider(userId)
+              : Promise.resolve()
+            : role === 'merchant'
+            ? MerchantRegistrationService.rejectMerchant(userId, reason)
+            : role === 'rider'
+            ? RiderRegistrationService.rejectRider(userId, reason)
+            : Promise.resolve(),
+          AdminNotificationService.markEntityAsReadForAdmin(adminAccess, {
+            type: role === 'merchant' ? 'merchant_registration' : 'rider_registration',
+            entityId: userId,
+          }),
+        ]),
+        4000
+      ).catch(() => {});
 
-      Alert.alert(
+      AdminAttentionService.emitChange();
+      setProcessingId(null);
+
+      showAlert(
         'สำเร็จ',
         approve
           ? `อนุมัติการเปิดใช้งานบัญชี${role === 'merchant' ? 'ร้านค้า' : 'ไรเดอร์'}เรียบร้อยแล้ว`
           : 'ปฏิเสธบัญชีและแจ้งเหตุผลให้ผู้สมัครแก้ไขเรียบร้อยแล้ว'
       );
-      setAuditModalVisible(false);
-      setSelectedUserForAudit(null);
-      await loadData();
+      void loadData();
     } catch (err: any) {
-      Alert.alert('ข้อผิดพลาด', err.message);
+      showAlert('ไม่สามารถดำเนินการได้', err?.message || 'เกิดข้อผิดพลาดในการบันทึกผลอนุมัติ');
     } finally {
       setProcessingId(null);
     }
@@ -442,64 +791,69 @@ export default function AdminVerifyScreen() {
   };
 
   // Direct Disqualify user from card or modal (ตัดสิทธิ์ / ไม่ผ่านคุณสมบัติ - หายไปเลยทันที)
-  const handleDirectDisqualify = async (user: PendingUser) => {
+  const handleDirectDisqualify = async (user: PendingUser, skipConfirm = false) => {
     const doDisqualify = async () => {
       try {
         setProcessingId(user.user_id);
-        if (user.role === 'merchant') {
-          await MerchantRegistrationService.disqualifyMerchant(user.user_id);
-        } else if (user.role === 'rider') {
-          await RiderRegistrationService.disqualifyRider(user.user_id);
-        }
+        const reasonText = userRejectionReason.trim() || 'ไม่ผ่านคุณสมบัติตามเกณฑ์ที่ระบบกำหนด (ตัดสิทธิ์ถาวร)';
 
-        // Clean from dumri_rejected_applications
-        const rawRejected = await AsyncStorage.getItem('dumri_rejected_applications');
-        if (rawRejected) {
-          const rejList = JSON.parse(rawRejected);
-          const filtered = rejList.filter((item: any) => item.user_id !== user.user_id);
-          await AsyncStorage.setItem('dumri_rejected_applications', JSON.stringify(filtered));
-        }
-
-        // Add to dumri_disqualified_applications
-        const rawDisq = await AsyncStorage.getItem('dumri_disqualified_applications');
-        const disqList = rawDisq ? JSON.parse(rawDisq) : [];
-        if (!disqList.some((d: any) => d.user_id === user.user_id)) {
-          disqList.unshift({
-            user_id: user.user_id,
-            role: user.role,
-            status: 'disqualified',
-            reason: 'ไม่ผ่านคุณสมบัติตามเกณฑ์ที่ระบบกำหนด',
-            disqualified_at: new Date().toISOString(),
-          });
-          await AsyncStorage.setItem('dumri_disqualified_applications', JSON.stringify(disqList));
-        }
-
-        try {
-          await supabase.rpc('fn_admin_verify_user', {
+        // 1. Authoritative DB update FIRST with timeout guard
+        const { error } = await withActionTimeout(
+          supabase.rpc('fn_admin_verify_user', {
             p_user_id: user.user_id,
             p_approve: false,
-          });
-        } catch {}
+          }),
+          15000,
+          'การเชื่อมต่อเซิร์ฟเวอร์ใช้เวลานานเกินไป กรุณาลองใหม่อีกครั้ง'
+        );
+        if (error) {
+          throw new Error(error.message || 'ไม่สามารถยกเลิกใบสมัครบนเซิร์ฟเวอร์ได้');
+        }
 
-        // Remove from in-memory state immediately so UI updates with 0 lag
+        // 2. Remove from in-memory state immediately so UI updates with 0 lag
         setPendingUsers((prev) => prev.filter((u) => u.user_id !== user.user_id));
         setAuditModalVisible(false);
         setSelectedUserForAudit(null);
         setUserRejectModalVisible(false);
         setTargetUserForReject(null);
 
-        Alert.alert(
+        // 3. Best-effort local cleanup (bounded)
+        await withActionTimeout(
+          Promise.allSettled([
+            user.role === 'merchant'
+              ? MerchantRegistrationService.disqualifyMerchant(user.user_id, reasonText)
+              : user.role === 'rider'
+              ? RiderRegistrationService.disqualifyRider(user.user_id, reasonText)
+              : Promise.resolve(),
+            purgeDisqualifiedUser(user.user_id, user.role as any, reasonText),
+            AdminNotificationService.markEntityAsReadForAdmin(adminAccess, {
+              type: user.role === 'merchant' ? 'merchant_registration' : 'rider_registration',
+              entityId: user.user_id,
+            }),
+          ]),
+          4000
+        ).catch(() => {});
+
+        AdminAttentionService.emitChange();
+        setProcessingId(null);
+
+        showAlert(
           'ยกเลิกใบสมัครเรียบร้อยแล้ว',
           `ระบบได้ตัดสิทธิ์และยกเลิกใบสมัครของ "${user.full_name || user.title || 'ผู้สมัคร'}" แล้ว (ไม่ผ่านคุณสมบัติ และนำออกจากรายการรอตรวจสอบเรียบร้อยแล้ว)`
         );
 
-        await loadData();
+        void loadData();
       } catch (err: any) {
-        Alert.alert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถยกเลิกใบสมัครได้');
+        showAlert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถยกเลิกใบสมัครได้');
       } finally {
         setProcessingId(null);
       }
     };
+
+    if (skipConfirm) {
+      await doDisqualify();
+      return;
+    }
 
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
       const confirmed = window.confirm(
@@ -530,42 +884,64 @@ export default function AdminVerifyScreen() {
     const reasonToSave =
       userRejectionReason.trim() || 'เอกสารภาพถ่ายไม่ชัดเจน หรือข้อมูลไม่ครบถ้วนตามเงื่อนไข กรุณาแก้ไขและส่งใหม่';
 
-    // If reason is "ไม่ผ่านคุณสมบัติ" or "ตัดสิทธิ์", execute disqualify instead of sending revision!
+    // If reason is "ไม่ผ่านคุณสมบัติ", "ตัดสิทธิ์", or "ยกเลิก", execute disqualify directly without revision!
     if (
       reasonToSave.includes('ไม่ผ่านคุณสมบัติ') ||
-      reasonToSave.includes('ตัดสิทธิ์')
+      reasonToSave.includes('ตัดสิทธิ์') ||
+      reasonToSave.includes('ยกเลิก')
     ) {
-      await handleDirectDisqualify(targetUserForReject);
+      await handleDirectDisqualify(targetUserForReject, true);
       return;
     }
 
     try {
       setProcessingId(targetUserForReject.user_id);
-      if (targetUserForReject.role === 'merchant') {
-        await MerchantRegistrationService.rejectMerchant(targetUserForReject.user_id, reasonToSave);
-      } else if (targetUserForReject.role === 'rider') {
-        await RiderRegistrationService.rejectRider(targetUserForReject.user_id, reasonToSave);
-      }
 
-      try {
-        await supabase.rpc('fn_admin_verify_user', {
+      const { error } = await withActionTimeout(
+        supabase.rpc('fn_admin_verify_user', {
           p_user_id: targetUserForReject.user_id,
           p_approve: false,
-        });
-      } catch {}
-
-      Alert.alert(
-        'บันทึกสถานะรอแก้ไขเรียบร้อย',
-        `ระบบได้เปลี่ยนสถานะเป็น "รอแก้ไข" และส่งข้อความแจ้งเตือนไปยัง${targetUserForReject.role === 'merchant' ? 'ร้านค้า' : 'ไรเดอร์'}: "${reasonToSave}" เรียบร้อยแล้ว`
+        }),
+        15000,
+        'การเชื่อมต่อเซิร์ฟเวอร์ใช้เวลานานเกินไป กรุณาลองใหม่อีกครั้ง'
       );
+      if (error) {
+        throw new Error(error.message || 'ไม่สามารถส่งคำขอแก้ไขไปยังเซิร์ฟเวอร์ได้');
+      }
+
+      const targetRole = targetUserForReject.role;
+      const targetUid = targetUserForReject.user_id;
 
       setUserRejectModalVisible(false);
       setTargetUserForReject(null);
       setAuditModalVisible(false);
       setSelectedUserForAudit(null);
-      await loadData();
+
+      await withActionTimeout(
+        Promise.allSettled([
+          targetRole === 'merchant'
+            ? MerchantRegistrationService.rejectMerchant(targetUid, reasonToSave)
+            : targetRole === 'rider'
+            ? RiderRegistrationService.rejectRider(targetUid, reasonToSave)
+            : Promise.resolve(),
+          AdminNotificationService.markEntityAsReadForAdmin(adminAccess, {
+            type: targetRole === 'merchant' ? 'merchant_registration' : 'rider_registration',
+            entityId: targetUid,
+          }),
+        ]),
+        4000
+      ).catch(() => {});
+
+      AdminAttentionService.emitChange();
+      setProcessingId(null);
+
+      showAlert(
+        'บันทึกสถานะรอแก้ไขเรียบร้อย',
+        `ระบบได้เปลี่ยนสถานะเป็น "รอแก้ไข" และส่งข้อความแจ้งเตือนไปยัง${targetRole === 'merchant' ? 'ร้านค้า' : 'ไรเดอร์'}: "${reasonToSave}" เรียบร้อยแล้ว`
+      );
+      void loadData();
     } catch (err: any) {
-      Alert.alert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถปฏิเสธใบสมัครได้');
+      showAlert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถปฏิเสธใบสมัครได้');
     } finally {
       setProcessingId(null);
     }
@@ -574,30 +950,103 @@ export default function AdminVerifyScreen() {
   // Disqualify User Application from modal button
   const handleConfirmDisqualifyUser = async () => {
     if (!targetUserForReject) return;
-    await handleDirectDisqualify(targetUserForReject);
+    await handleDirectDisqualify(targetUserForReject, true);
   };
 
-  // Approve Withdrawal Payout
+  // Pick transfer slip photo for Super Admin withdrawal proof
+  const handlePickTransferSlip = async (wdId: string) => {
+    try {
+      const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (status !== 'granted' && Platform.OS !== 'web') {
+        showAlert('ต้องได้รับอนุญาต', 'กรุณาอนุญาตการเข้าถึงอัลบั้มภาพเพื่อแนบสลิปการโอนเงิน');
+        return;
+      }
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        quality: 0.75,
+        base64: true,
+      });
+      if (!result.canceled && result.assets && result.assets.length > 0) {
+        const asset = result.assets[0];
+        const uri = asset.base64
+          ? `data:${asset.mimeType || 'image/jpeg'};base64,${asset.base64}`
+          : asset.uri;
+        setTransferSlips((prev) => ({ ...prev, [wdId]: uri }));
+      }
+    } catch (e: any) {
+      showAlert('ไม่สามารถเลือกรูปได้', e?.message || 'เกิดข้อผิดพลาดในการเลือกรูปสลิป');
+    }
+  };
+
+  // Approve Withdrawal Payout (Super Admin Personal Account + Mandatory Slip/Ref Proof)
   const handleApproveWithdrawal = async (req: WithdrawalRequest) => {
+    const manualRef = transferRefs[req.id]?.trim() || '';
+    const slipUri = transferSlips[req.id]?.trim() || '';
+
+    if (!manualRef && !slipUri) {
+      showAlert(
+        'กรุณาแนบหลักฐานการโอนเงิน',
+        'คุณต้องแนบรูปสลิปการโอนเงิน หรือกรอกเลขที่อ้างอิงการโอนจากบัญชีส่วนตัว อย่างน้อย 1 อย่างก่อนกดยืนยันโอนสำเร็จ'
+      );
+      return;
+    }
+
     try {
       setProcessingId(req.id);
-      const ref =
-        transferRefs[req.id]?.trim() ||
-        `TRF-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${Math.floor(1000 + Math.random() * 9000)}`;
-
-      await WithdrawalService.approveAndTransfer(
-        req.id,
-        ref,
-        `โอนเงินสำเร็จเข้าบัญชี ${req.bank_name} (${req.account_number})`
+      let persistedSlipUrl = slipUri || undefined;
+      if (slipUri && !/^https?:\/\//i.test(slipUri)) {
+        const uploadedPayoutSlip = await withActionTimeout(
+          StorageUploadService.uploadAdminPayoutSlip(req.id, slipUri),
+          20000,
+          'การอัปโหลดรูปสลิปใช้เวลานานเกินไป กรุณาลองใหม่อีกครั้ง'
+        );
+        persistedSlipUrl = uploadedPayoutSlip.path;
+      }
+      const completed = await withActionTimeout(
+        WithdrawalService.approveAndTransfer(
+          req.id,
+          manualRef || undefined,
+          `โอนเงินจาก ${ownerBank?.bank_name || 'บัญชีส่วนตัว Super Admin'} เข้าบัญชี ${req.bank_name} (${req.account_number})`,
+          {
+            transferSlipUrl: persistedSlipUrl,
+            requireProof: true,
+            actingAdmin: adminAccess,
+            senderBank: ownerBank,
+          }
+        ),
+        15000,
+        'การบันทึกผลโอนเงินใช้เวลานานเกินไป กรุณาลองใหม่อีกครั้ง'
       );
 
-      Alert.alert(
-        'โอนเงินสำเร็จ',
-        `ยืนยันการโอนเงินจำนวน ฿${req.amount.toLocaleString()} ให้กับ ${req.requester_name} เรียบร้อยแล้ว (เลขอ้างอิง: ${ref})`
+      setTransferRefs((prev) => {
+        const next = { ...prev };
+        delete next[req.id];
+        return next;
+      });
+      setTransferSlips((prev) => {
+        const next = { ...prev };
+        delete next[req.id];
+        return next;
+      });
+      setPendingWithdrawals((prev) => prev.filter((w) => w.id !== req.id));
+      await withActionTimeout(
+        AdminNotificationService.markEntityAsReadForAdmin(adminAccess, {
+          type: 'withdrawal_request',
+          withdrawalId: req.id,
+        }),
+        4000
+      ).catch(() => {});
+      AdminAttentionService.emitChange();
+      setProcessingId(null);
+
+      showAlert(
+        'บันทึกโอนเงินสำเร็จ',
+        `ยืนยันโอนเงิน ฿${req.amount.toLocaleString()} ให้กับ ${req.requester_name} เรียบร้อยแล้ว\n• เลขอ้างอิง: ${completed.transfer_ref}\n• สถานะสลิป: ${completed.transfer_slip_url ? 'แนบสลิปแล้ว' : 'ใช้เลขอ้างอิงสลิป'}`
       );
-      await loadData();
+      void loadData();
     } catch (err: any) {
-      Alert.alert('ไม่สามารถทำรายการได้', err.message);
+      showAlert('ไม่สามารถทำรายการได้', err?.message || 'เกิดข้อผิดพลาดในการบันทึกโอนเงิน');
     } finally {
       setProcessingId(null);
     }
@@ -607,18 +1056,34 @@ export default function AdminVerifyScreen() {
   const handleRejectWithdrawal = async (req: WithdrawalRequest) => {
     try {
       setProcessingId(req.id);
-      await WithdrawalService.rejectWithdrawal(
-        req.id,
-        'ข้อมูลบัญชีไม่ถูกต้อง หรือไม่สามารถทำรายการโอนได้ กรุณาติดต่อแอดมิน'
+      await withActionTimeout(
+        WithdrawalService.rejectWithdrawal(
+          req.id,
+          'ข้อมูลบัญชีไม่ถูกต้อง หรือไม่สามารถทำรายการโอนได้ กรุณาติดต่อแอดมิน',
+          adminAccess
+        ),
+        15000,
+        'การปฏิเสธคำขอถอนเงินใช้เวลานานเกินไป กรุณาลองใหม่อีกครั้ง'
       );
 
-      Alert.alert(
+      setPendingWithdrawals((prev) => prev.filter((w) => w.id !== req.id));
+      await withActionTimeout(
+        AdminNotificationService.markEntityAsReadForAdmin(adminAccess, {
+          type: 'withdrawal_request',
+          withdrawalId: req.id,
+        }),
+        4000
+      ).catch(() => {});
+      AdminAttentionService.emitChange();
+      setProcessingId(null);
+
+      showAlert(
         'ปฏิเสธคำขอแล้ว',
         `ปฏิเสธรายการถอนเงินของ ${req.requester_name} ยอดเงิน ฿${req.amount.toLocaleString()} ได้รับการคืนกลับเข้ากระเป๋าเงินแล้ว`
       );
-      await loadData();
+      void loadData();
     } catch (err: any) {
-      Alert.alert('เกิดข้อผิดพลาด', err.message);
+      showAlert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถปฏิเสธคำขอถอนเงินได้');
     } finally {
       setProcessingId(null);
     }
@@ -628,14 +1093,29 @@ export default function AdminVerifyScreen() {
   const handleApproveMerchantEdit = async (req: MerchantProfileChangeRequest) => {
     try {
       setProcessingId(req.id);
-      await MerchantProfileService.approveChangeRequest(req.id, 1);
-      Alert.alert(
+      await withActionTimeout(
+        MerchantProfileService.approveChangeRequest(req.id, adminAccess?.user_id || 1),
+        15000,
+        'การอนุมัติคำขอแก้ไขร้านค้าใช้เวลานานเกินไป กรุณาลองใหม่อีกครั้ง'
+      );
+      setPendingMerchantEdits((prev) => prev.filter((e) => e.id !== req.id));
+      await withActionTimeout(
+        AdminNotificationService.markEntityAsReadForAdmin(adminAccess, {
+          type: 'merchant_change_request',
+          requestId: req.id,
+          entityId: req.merchant_id,
+        }),
+        4000
+      ).catch(() => {});
+      AdminAttentionService.emitChange();
+      setProcessingId(null);
+      showAlert(
         'อนุมัติสำเร็จ',
         `อนุมัติการแก้ไขข้อมูลสำคัญของร้าน "${req.shop_name}" เรียบร้อยแล้ว ข้อมูลใหม่ (เบอร์โทร/บัญชีรับเงิน/ชื่อเจ้าของ) มีผลใช้งานทันที`
       );
-      await loadData();
+      void loadData();
     } catch (err: any) {
-      Alert.alert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถอนุมัติได้');
+      showAlert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถอนุมัติได้');
     } finally {
       setProcessingId(null);
     }
@@ -653,17 +1133,34 @@ export default function AdminVerifyScreen() {
     if (!selectedEditForReject) return;
     try {
       setProcessingId(selectedEditForReject.id);
-      await MerchantProfileService.rejectChangeRequest(
-        selectedEditForReject.id,
-        rejectionReasonText || 'ข้อมูลไม่ตรงกับหลักฐานหรือเอกสารไม่ชัดเจน',
-        1
+      await withActionTimeout(
+        MerchantProfileService.rejectChangeRequest(
+          selectedEditForReject.id,
+          rejectionReasonText || 'ข้อมูลไม่ตรงกับหลักฐานหรือเอกสารไม่ชัดเจน',
+          adminAccess?.user_id || 1
+        ),
+        15000,
+        'การปฏิเสธคำขอแก้ไขใช้เวลานานเกินไป กรุณาลองใหม่อีกครั้ง'
       );
-      Alert.alert('สำเร็จ', 'ปฏิเสธคำขอแก้ไขข้อมูลสำคัญเรียบร้อยแล้ว');
+      const rejectedId = selectedEditForReject.id;
+      const rejectedMerchantId = selectedEditForReject.merchant_id;
+      setPendingMerchantEdits((prev) => prev.filter((e) => e.id !== rejectedId));
       setRejectModalVisible(false);
       setSelectedEditForReject(null);
-      await loadData();
+      await withActionTimeout(
+        AdminNotificationService.markEntityAsReadForAdmin(adminAccess, {
+          type: 'merchant_change_request',
+          requestId: rejectedId,
+          entityId: rejectedMerchantId,
+        }),
+        4000
+      ).catch(() => {});
+      AdminAttentionService.emitChange();
+      setProcessingId(null);
+      showAlert('สำเร็จ', 'ปฏิเสธคำขอแก้ไขข้อมูลสำคัญเรียบร้อยแล้ว');
+      void loadData();
     } catch (err: any) {
-      Alert.alert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถปฏิเสธคำขอได้');
+      showAlert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถปฏิเสธคำขอได้');
     } finally {
       setProcessingId(null);
     }
@@ -673,14 +1170,29 @@ export default function AdminVerifyScreen() {
   const handleApproveRiderEdit = async (req: RiderProfileChangeRequest) => {
     try {
       setProcessingId(req.id);
-      await RiderProfileService.approveChangeRequest(req.id, 1);
-      Alert.alert(
+      await withActionTimeout(
+        RiderProfileService.approveChangeRequest(req.id, adminAccess?.user_id || 1),
+        15000,
+        'การอนุมัติคำขอแก้ไขไรเดอร์ใช้เวลานานเกินไป กรุณาลองใหม่อีกครั้ง'
+      );
+      setPendingRiderEdits((prev) => prev.filter((e) => e.id !== req.id));
+      await withActionTimeout(
+        AdminNotificationService.markEntityAsReadForAdmin(adminAccess, {
+          type: 'rider_change_request',
+          requestId: req.id,
+          entityId: req.rider_id,
+        }),
+        4000
+      ).catch(() => {});
+      AdminAttentionService.emitChange();
+      setProcessingId(null);
+      showAlert(
         'อนุมัติสำเร็จ',
         `อนุมัติการแก้ไขข้อมูลสำคัญของไรเดอร์ "${req.rider_name}" เรียบร้อยแล้ว ข้อมูลใหม่ (ใบขับขี่/ทะเบียนรถ/เบอร์โทร/บัญชีรับเงิน) มีผลใช้งานทันที`
       );
-      await loadData();
+      void loadData();
     } catch (err: any) {
-      Alert.alert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถอนุมัติได้');
+      showAlert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถอนุมัติได้');
     } finally {
       setProcessingId(null);
     }
@@ -698,43 +1210,132 @@ export default function AdminVerifyScreen() {
     if (!selectedRiderEditForReject) return;
     try {
       setProcessingId(selectedRiderEditForReject.id);
-      await RiderProfileService.rejectChangeRequest(
-        selectedRiderEditForReject.id,
-        riderRejectionReasonText || 'ข้อมูลไม่ตรงกับหลักฐานหรือเอกสารไม่ชัดเจน',
-        1
+      await withActionTimeout(
+        RiderProfileService.rejectChangeRequest(
+          selectedRiderEditForReject.id,
+          riderRejectionReasonText || 'ข้อมูลไม่ตรงกับหลักฐานหรือเอกสารไม่ชัดเจน',
+          adminAccess?.user_id || 1
+        ),
+        15000,
+        'การปฏิเสธคำขอแก้ไขไรเดอร์ใช้เวลานานเกินไป กรุณาลองใหม่อีกครั้ง'
       );
-      Alert.alert('สำเร็จ', 'ปฏิเสธคำขอแก้ไขข้อมูลสำคัญของไรเดอร์เรียบร้อยแล้ว');
+      const rejectedId = selectedRiderEditForReject.id;
+      const rejectedRiderId = selectedRiderEditForReject.rider_id;
+      setPendingRiderEdits((prev) => prev.filter((e) => e.id !== rejectedId));
       setRiderRejectModalVisible(false);
       setSelectedRiderEditForReject(null);
-      await loadData();
+      await withActionTimeout(
+        AdminNotificationService.markEntityAsReadForAdmin(adminAccess, {
+          type: 'rider_change_request',
+          requestId: rejectedId,
+          entityId: rejectedRiderId,
+        }),
+        4000
+      ).catch(() => {});
+      AdminAttentionService.emitChange();
+      setProcessingId(null);
+      showAlert('สำเร็จ', 'ปฏิเสธคำขอแก้ไขข้อมูลสำคัญของไรเดอร์เรียบร้อยแล้ว');
+      void loadData();
     } catch (err: any) {
-      Alert.alert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถปฏิเสธคำขอได้');
+      showAlert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถปฏิเสธคำขอได้');
     } finally {
       setProcessingId(null);
     }
   };
 
+  const renderTabUnseenBadge = (tabKey: VerifyCategoryKey) => {
+    const count = verifySnapshot?.unseenByTab?.[tabKey] ?? 0;
+    if (count <= 0) return null;
+    return (
+      <View
+        style={{
+          backgroundColor: '#EF4444',
+          borderRadius: 9,
+          minWidth: 16,
+          height: 16,
+          paddingHorizontal: 5,
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        <Text style={{ color: '#FFFFFF', fontSize: 10, fontWeight: '900' }}>
+          {count > 99 ? '99+' : count}
+        </Text>
+      </View>
+    );
+  };
+
+  if (!canVerifyEntities && !canApproveWithdrawals) {
+    return (
+      <SafeAreaView edges={['top']} style={styles.safeContainer}>
+        <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 28, gap: 12 }}>
+          <TabIcon name="shield" size={44} color="#EF4444" />
+          <Text style={{ color: '#0F172A', fontSize: 18, fontWeight: '900', textAlign: 'center' }}>
+            จำกัดสิทธิ์เฉพาะแอดมินตรวจสอบ / Super Admin
+          </Text>
+          <Text style={{ color: '#475569', fontSize: 13, textAlign: 'center', lineHeight: 20 }}>
+            ตำแหน่งของคุณคือ "{adminAccess ? getAdminSubRoleLabel(adminAccess.sub_role) : 'Admin'}" ให้ดูแลงานด้านรับเรื่องร้องเรียนและประสานงานในโซน
+          </Text>
+          <TouchableOpacity
+            style={{ backgroundColor: '#FACC15', borderRadius: 12, paddingHorizontal: 18, paddingVertical: 11 }}
+            onPress={() => router.replace('/(admin)/complaints')}
+          >
+            <Text style={{ color: '#000000', fontWeight: '900', fontSize: 14 }}>ไปหน้าศูนย์รับเรื่องร้องเรียน →</Text>
+          </TouchableOpacity>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
   return (
-    <SafeAreaView style={styles.safeContainer}>
+    <SafeAreaView edges={['top']} style={styles.safeContainer}>
       {/* Header */}
       <View style={styles.header}>
-        <View>
-          <Text style={styles.headerTitle}>ตรวจสอบ & อนุมัติ</Text>
-          <Text style={styles.headerSubtitle}>ตรวจสอบข้อมูลละเอียด รูปภาพ และพิกัดสถานที่ตั้ง</Text>
+        <DumriHeaderLogo
+          pageTitle="ตรวจสอบ & อนุมัติ"
+          pageSubtitle={adminAccess ? `${getAdminSubRoleLabel(adminAccess.sub_role)} • ${formatAdminAreaScope(adminAccess.area_scope)}` : 'ตรวจสอบข้อมูลละเอียด'}
+          style={{ flex: 1 }}
+        />
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          {verifySnapshot && verifySnapshot.unseenTotal > 0 && (
+            <TouchableOpacity
+              onPress={handleMarkAllVerifySeen}
+              style={styles.markAllReadBtn}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.markAllReadBtnText}>✓ อ่านแล้ว ({verifySnapshot.unseenTotal})</Text>
+            </TouchableOpacity>
+          )}
+          <TouchableOpacity
+            onPress={() => {
+              setRefreshing(true);
+              loadData();
+            }}
+            style={styles.refreshBtn}
+            accessibilityLabel="รีเฟรชข้อมูล"
+          >
+            <WhiteRefreshIcon size={18} color="#0F172A" />
+          </TouchableOpacity>
         </View>
-        <TouchableOpacity
-          onPress={() => {
-            setRefreshing(true);
-            loadData();
-          }}
-          style={styles.refreshBtn}
-          accessibilityLabel="รีเฟรชข้อมูล"
-        >
-          <WhiteRefreshIcon size={18} color="#FFFFFF" />
-        </TouchableOpacity>
       </View>
 
-      {/* 4 Categorized Tabs */}
+      {adminAccess?.sub_role === 'super_admin' && (
+        <View style={{ paddingHorizontal: 16, paddingTop: 10 }}>
+          <SuperAdminZoneFilterBar
+            visible
+            filter={zoneFilter}
+            onChange={setZoneFilter}
+            compact
+            summaryText={
+              zoneFilter.mode === 'all'
+                ? `ทุกโซน • ร้านรออนุมัติ ${pendingMerchants.length} • ไรเดอร์ ${pendingRiders.length} • ถอนเงิน ${pendingWithdrawals.length}`
+                : `เฉพาะ ${zoneFilter.label} • ร้าน ${pendingMerchants.length} • ไรเดอร์ ${pendingRiders.length} • ถอนเงิน ${pendingWithdrawals.length}`
+            }
+          />
+        </View>
+      )}
+
+      {/* Categorized Tabs */}
       <View style={styles.tabsContainer}>
         <ScrollView
           horizontal
@@ -743,112 +1344,141 @@ export default function AdminVerifyScreen() {
         >
           {/* Tab 1: ร้านค้าสมัคร */}
           <TouchableOpacity
-            style={[styles.tabBtn, activeTab === 'merchants' && styles.tabBtnActiveGreen]}
+            style={[styles.tabBtn, activeTab === 'merchants' && styles.tabBtnActive]}
             onPress={() => setActiveTab('merchants')}
             activeOpacity={0.8}
           >
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <TabIcon name="shop" color="#FFFFFF" size={14} />
+              <TabIcon name="shop" color={activeTab === 'merchants' ? '#000000' : '#0F172A'} size={14} />
               <Text
                 style={[
                   styles.tabBtnText,
-                  activeTab === 'merchants' && styles.tabBtnTextActiveGreen,
+                  activeTab === 'merchants' && styles.tabBtnTextActive,
                 ]}
               >
                 สมัครร้านค้า ({pendingMerchants.length})
               </Text>
+              {renderTabUnseenBadge('merchants')}
             </View>
           </TouchableOpacity>
 
           {/* Tab 2: ไรเดอร์สมัคร */}
           <TouchableOpacity
-            style={[styles.tabBtn, activeTab === 'riders' && styles.tabBtnActiveOrange]}
+            style={[styles.tabBtn, activeTab === 'riders' && styles.tabBtnActive]}
             onPress={() => setActiveTab('riders')}
             activeOpacity={0.8}
           >
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <TabIcon name="scooter" color="#FFFFFF" size={14} />
+              <TabIcon name="scooter" color={activeTab === 'riders' ? '#000000' : '#0F172A'} size={14} />
               <Text
                 style={[
                   styles.tabBtnText,
-                  activeTab === 'riders' && styles.tabBtnTextActiveOrange,
+                  activeTab === 'riders' && styles.tabBtnTextActive,
                 ]}
               >
                 สมัครไรเดอร์ ({pendingRiders.length})
               </Text>
+              {renderTabUnseenBadge('riders')}
             </View>
           </TouchableOpacity>
 
           {/* Tab 3: ขอแก้ข้อมูลร้าน */}
           <TouchableOpacity
-            style={[styles.tabBtn, activeTab === 'merchant_edits' && styles.tabBtnActiveAmber]}
+            style={[styles.tabBtn, activeTab === 'merchant_edits' && styles.tabBtnActive]}
             onPress={() => setActiveTab('merchant_edits')}
             activeOpacity={0.8}
           >
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <TabIcon name="edit" color="#FFFFFF" size={14} />
+              <TabIcon name="edit" color={activeTab === 'merchant_edits' ? '#000000' : '#0F172A'} size={14} />
               <Text
                 style={[
                   styles.tabBtnText,
-                  activeTab === 'merchant_edits' && styles.tabBtnTextActiveAmber,
+                  activeTab === 'merchant_edits' && styles.tabBtnTextActive,
                 ]}
               >
                 ขอแก้ข้อมูลร้าน ({pendingMerchantEdits.length})
               </Text>
+              {renderTabUnseenBadge('merchant_edits')}
             </View>
           </TouchableOpacity>
 
           {/* Tab 4: ขอแก้ข้อมูลไรเดอร์ */}
           <TouchableOpacity
-            style={[styles.tabBtn, activeTab === 'rider_edits' && styles.tabBtnActiveOrange]}
+            style={[styles.tabBtn, activeTab === 'rider_edits' && styles.tabBtnActive]}
             onPress={() => setActiveTab('rider_edits')}
             activeOpacity={0.8}
           >
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <TabIcon name="scooter" color="#FFFFFF" size={14} />
+              <TabIcon name="scooter" color={activeTab === 'rider_edits' ? '#000000' : '#0F172A'} size={14} />
               <Text
                 style={[
                   styles.tabBtnText,
-                  activeTab === 'rider_edits' && styles.tabBtnTextActiveOrange,
+                  activeTab === 'rider_edits' && styles.tabBtnTextActive,
                 ]}
               >
                 ขอแก้ข้อมูลไรเดอร์ ({pendingRiderEdits.length})
               </Text>
+              {renderTabUnseenBadge('rider_edits')}
             </View>
           </TouchableOpacity>
 
-          {/* Tab 3: แจ้งถอนเงิน */}
-          <TouchableOpacity
-            style={[styles.tabBtn, activeTab === 'withdrawals' && styles.tabBtnActiveGold]}
-            onPress={() => setActiveTab('withdrawals')}
-            activeOpacity={0.8}
-          >
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <TabIcon name="bank" color="#FFFFFF" size={14} />
-              <Text
-                style={[
-                  styles.tabBtnText,
-                  activeTab === 'withdrawals' && styles.tabBtnTextActiveGold,
-                ]}
-              >
-                แจ้งถอนเงิน ({pendingWithdrawals.length})
-              </Text>
-            </View>
-          </TouchableOpacity>
+          {/* Tab 5: แจ้งถอนเงิน (Super Admin / Owner เท่านั้น) */}
+          {canApproveWithdrawals && (
+            <TouchableOpacity
+              style={[styles.tabBtn, activeTab === 'withdrawals' && styles.tabBtnActive]}
+              onPress={() => setActiveTab('withdrawals')}
+              activeOpacity={0.8}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <TabIcon name="bank" color={activeTab === 'withdrawals' ? '#000000' : '#0F172A'} size={14} />
+                <Text
+                  style={[
+                    styles.tabBtnText,
+                    activeTab === 'withdrawals' && styles.tabBtnTextActive,
+                  ]}
+                >
+                  แจ้งถอนเงิน ({pendingWithdrawals.length})
+                </Text>
+                {renderTabUnseenBadge('withdrawals')}
+              </View>
+            </TouchableOpacity>
+          )}
 
-          {/* Tab 4: สลิปโอนเงิน */}
+          {/* Tab 7: รายจ่ายระบบทั้งหมด (สงวนสิทธิ์เฉพาะ Super Admin / canViewLedger เท่านั้น) */}
+          {canViewLedger && (
+            <TouchableOpacity
+              style={[styles.tabBtn, activeTab === 'expenses' && styles.tabBtnActive]}
+              onPress={() => {
+                setActiveTab('expenses');
+                SystemExpenseService.getRealSystemExpenses(expensePeriod).then(setFinancialSummary);
+              }}
+              activeOpacity={0.8}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <TabIcon name="wallet" color={activeTab === 'expenses' ? '#000000' : '#0F172A'} size={14} />
+                <Text
+                  style={[styles.tabBtnText, activeTab === 'expenses' && styles.tabBtnTextActive]}
+                >
+                  รายจ่ายระบบ ({financialSummary?.items?.length || 0})
+                </Text>
+              </View>
+            </TouchableOpacity>
+          )}
+
+          {/* Tab 6: สลิปโอนเงิน */}
           <TouchableOpacity
-            style={[styles.tabBtn, activeTab === 'slips' && styles.tabBtnActiveBlue]}
+            style={[styles.tabBtn, activeTab === 'slips' && styles.tabBtnActive]}
             onPress={() => setActiveTab('slips')}
             activeOpacity={0.8}
           >
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <TabIcon name="card" color="#FFFFFF" size={14} />
+              <TabIcon name="card" color={activeTab === 'slips' ? '#000000' : '#0F172A'} size={14} />
               <Text
-                style={[styles.tabBtnText, activeTab === 'slips' && styles.tabBtnTextActiveBlue]}
+                style={[styles.tabBtnText, activeTab === 'slips' && styles.tabBtnTextActive]}
               >
-                สลิปโอนเงิน ({pendingPayments.length})
+                สลิปโอนเงิน ({pendingPayments.length + pendingLaundrySlips.length})
               </Text>
+              {renderTabUnseenBadge('slips')}
             </View>
           </TouchableOpacity>
         </ScrollView>
@@ -880,7 +1510,7 @@ export default function AdminVerifyScreen() {
             <>
               {pendingMerchants.length === 0 ? (
                 <View style={styles.emptyContainer}>
-                  <TabIcon name="shop" color="#FFFFFF" size={44} style={{ marginBottom: 12 }} />
+                  <TabIcon name="shop" color="#0F172A" size={44} style={{ marginBottom: 12 }} />
                   <Text style={styles.emptyTitle}>ไม่มีร้านค้ารอการตรวจสอบ</Text>
                   <Text style={styles.emptySubtitle}>
                     เมื่อมีร้านอาหารสมัครเปิดร้านใหม่ ข้อมูลพร้อมภาพถ่ายหน้าร้านจะแสดงที่นี่
@@ -889,15 +1519,36 @@ export default function AdminVerifyScreen() {
               ) : (
                 pendingMerchants.map((m) => {
                   const isProcessing = processingId === m.user_id;
-                  const lat = m.merchant_profile?.lat || 16.1914;
-                  const lng = m.merchant_profile?.lng || 103.2893;
+                  const lat = m.merchant_profile?.lat || 16.9688;
+                  const lng = m.merchant_profile?.lng || 103.2185;
+                  const mpAny = m.merchant_profile as any;
+                  const isLaundryMerchant =
+                    mpAny?.business_type === 'laundry' ||
+                    m.merchant_profile?.category === 'บริการรับซัก-อบผ้า';
+                  const isOwnerManagedLaundry = mpAny?.laundry_provider_mode === 'owner_managed';
 
                   return (
                     <View key={m.user_id} style={styles.cardMerchant}>
                       <View style={styles.cardTopRow}>
                         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                          <View style={styles.badgeMerchant}>
-                            <Text style={styles.badgeMerchantText}>ใบสมัครร้านอาหารพาร์ทเนอร์</Text>
+                          <View
+                            style={[
+                              styles.badgeMerchant,
+                              isLaundryMerchant && { backgroundColor: '#E0F2FE', borderColor: '#BAE6FD', borderWidth: 1 },
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.badgeMerchantText,
+                                isLaundryMerchant && { color: '#0369A1' },
+                              ]}
+                            >
+                              {isLaundryMerchant
+                                ? isOwnerManagedLaundry
+                                  ? '🧺 ซัก-อบผ้า • ร้านดูแลเอง (ล็อกพิกัด)'
+                                  : '🧺 ซัก-อบผ้า • พาร์ทเนอร์อิสระ @ ตู้ 24 ชม.'
+                                : 'ใบสมัครร้านอาหารพาร์ทเนอร์'}
+                            </Text>
                           </View>
                           {m.status === 'needs_revision' || m.status === 'rejected' ? (
                             <View style={styles.badgeStatusNeedsRevision}>
@@ -926,7 +1577,7 @@ export default function AdminVerifyScreen() {
                             )}
                           </View>
                           <Text style={styles.rejectionNoticeBody}>
-                            เหตุผลที่แจ้งให้ร้านค้าแก้ไข: <Text style={{ color: '#FACC15', fontWeight: '700' }}>"{m.rejection_reason}"</Text>
+                            เหตุผลที่แจ้งให้ร้านค้าแก้ไข: <Text style={{ color: '#B45309', fontWeight: '700' }}>"{m.rejection_reason}"</Text>
                           </Text>
                           <Text style={styles.rejectionNoticeSub}>
                             ระบบได้ส่งการแจ้งเตือนไปยังร้านค้าแล้ว กำลังรอผู้สมัครเปิดแอปเพื่อแก้ไขและส่งเอกสารใหม่
@@ -936,7 +1587,7 @@ export default function AdminVerifyScreen() {
 
                       <Text style={styles.merchantShopName}>{m.title}</Text>
                       <Text style={styles.merchantOwnerText}>
-                        เจ้าของ: <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>{m.full_name}</Text> · โทร: <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>{m.phone}</Text>
+                        เจ้าของ: <Text style={{ color: '#0F172A', fontWeight: 'bold' }}>{m.full_name}</Text> · โทร: <Text style={{ color: '#0F172A', fontWeight: 'bold' }}>{m.phone}</Text>
                       </Text>
 
                       {/* Storefront Photo Thumbnail */}
@@ -980,34 +1631,55 @@ export default function AdminVerifyScreen() {
                       {/* Bank & GP Summary */}
                       <View style={styles.metaBox}>
                         <Text style={styles.metaText}>
-                          บัญชีรับเงิน: <Text style={{ color: '#FFFFFF', fontWeight: '700' }}>{m.bank}</Text>
+                          บัญชีรับเงิน: <Text style={{ color: '#0F172A', fontWeight: '700' }}>{m.bank}</Text>
                         </Text>
-                        <View style={styles.gpBadge}>
-                          <Text style={styles.gpBadgeText}>
-                            สัญญา GP ขั้นบันได (5% / 7% / 10%) • ยอดสุทธิโอนตามยอดถอนจริง
+                        <View
+                          style={[
+                            styles.gpBadge,
+                            isLaundryMerchant && { backgroundColor: '#F0F9FF', borderColor: '#BAE6FD' },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.gpBadgeText,
+                              isLaundryMerchant && { color: '#0369A1' },
+                            ]}
+                          >
+                            {isLaundryMerchant
+                              ? 'บริการซัก-อบผ้า: GP 0% ค่าตู้/ซอง • ค่าบริการ 20฿/30฿ • ค่าระบบ 2฿/ฝั่ง • PromptPay QR 100%'
+                              : 'สัญญา GP ขั้นบันได (5% / 7% / 10%) • ยอดสุทธิโอนตามยอดถอนจริง'}
                           </Text>
                         </View>
                       </View>
 
-                      {/* Deep Audit Button (ตรวจสอบข้อมูลละเอียดทั้งหมด) */}
-                      <TouchableOpacity
-                        style={styles.deepAuditBtn}
-                        onPress={() => {
-                          setSelectedUserForAudit(m);
-                          setAuditModalVisible(true);
-                        }}
-                        activeOpacity={0.8}
-                      >
-                        <Text style={styles.deepAuditBtnText}>
-                          ตรวจสอบข้อมูล & สัญญาที่ส่งมาทั้งหมดอย่างละเอียด →
-                        </Text>
-                      </TouchableOpacity>
+                      {/* Deep Audit Button & Print Button */}
+                      <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
+                        <TouchableOpacity
+                          style={[styles.deepAuditBtn, { flex: 1, marginTop: 0 }]}
+                          onPress={() => {
+                            setSelectedUserForAudit(m);
+                            setAuditModalVisible(true);
+                          }}
+                          activeOpacity={0.8}
+                        >
+                          <Text style={styles.deepAuditBtnText}>
+                            ตรวจสอบข้อมูลละเอียด →
+                          </Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={styles.cardPrintBtn}
+                          onPress={() => handleOpenPrintFromAudit(m)}
+                          activeOpacity={0.8}
+                        >
+                          <Text style={styles.cardPrintBtnText}>🖨️ พิมพ์ A4</Text>
+                        </TouchableOpacity>
+                      </View>
 
                       {/* Quick Action Buttons */}
                       <View style={styles.actionsRow}>
                         <TouchableOpacity
                           style={{
-                            backgroundColor: '#271010',
+                            backgroundColor: '#FEE2E2',
                             borderWidth: 1.5,
                             borderColor: '#DC2626',
                             paddingHorizontal: 12,
@@ -1020,7 +1692,7 @@ export default function AdminVerifyScreen() {
                           onPress={() => handleDirectDisqualify(m)}
                           activeOpacity={0.8}
                         >
-                          <Text style={{ color: '#FCA5A5', fontSize: 12, fontWeight: '800' }}>
+                          <Text style={{ color: '#DC2626', fontSize: 12, fontWeight: '800' }}>
                             🚫 ไม่ผ่าน / ลบทิ้ง
                           </Text>
                         </TouchableOpacity>
@@ -1037,7 +1709,7 @@ export default function AdminVerifyScreen() {
                           <Text
                             style={[
                               styles.rejectBtnText,
-                              (m.status === 'needs_revision' || m.status === 'rejected') && { color: '#FACC15' },
+                              (m.status === 'needs_revision' || m.status === 'rejected') && { color: '#B45309' },
                             ]}
                           >
                             {m.status === 'needs_revision' || m.status === 'rejected' ? '✏️ แก้ไขเหตุผล' : 'ขอให้แก้ไข'}
@@ -1067,7 +1739,7 @@ export default function AdminVerifyScreen() {
             <>
               {pendingRiders.length === 0 ? (
                 <View style={styles.emptyContainer}>
-                  <TabIcon name="scooter" color="#FFFFFF" size={44} style={{ marginBottom: 12 }} />
+                  <TabIcon name="scooter" color="#0F172A" size={44} style={{ marginBottom: 12 }} />
                   <Text style={styles.emptyTitle}>ไม่มีไรเดอร์รอการตรวจสอบ</Text>
                   <Text style={styles.emptySubtitle}>
                     เมื่อมีผู้สมัครเป็นไรเดอร์ส่งอาหาร ข้อมูลเอกสารจะปรากฏที่นี่
@@ -1111,7 +1783,7 @@ export default function AdminVerifyScreen() {
                             )}
                           </View>
                           <Text style={styles.rejectionNoticeBody}>
-                            เหตุผลที่แจ้งให้ไรเดอร์แก้ไข: <Text style={{ color: '#FACC15', fontWeight: '700' }}>"{r.rejection_reason}"</Text>
+                            เหตุผลที่แจ้งให้ไรเดอร์แก้ไข: <Text style={{ color: '#B45309', fontWeight: '700' }}>"{r.rejection_reason}"</Text>
                           </Text>
                           <Text style={styles.rejectionNoticeSub}>
                             ระบบได้ส่งการแจ้งเตือนไปยังไรเดอร์แล้ว กำลังรอผู้สมัครเปิดแอปเพื่อแก้ไขและส่งเอกสารใหม่
@@ -1121,16 +1793,16 @@ export default function AdminVerifyScreen() {
 
                       <Text style={styles.riderName}>{r.title}</Text>
                       <Text style={styles.riderContact}>
-                        ชื่อจริง: <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>{r.full_name}</Text> · โทร: <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>{r.phone}</Text>
+                        ชื่อจริง: <Text style={{ color: '#0F172A', fontWeight: 'bold' }}>{r.full_name}</Text> · โทร: <Text style={{ color: '#0F172A', fontWeight: 'bold' }}>{r.phone}</Text>
                       </Text>
 
                       <View style={styles.metaBox}>
                         <Text style={styles.metaText}>ข้อมูล: {r.info}</Text>
-                        <Text style={styles.metaText}>ใบขับขี่: <Text style={{ color: '#FFFFFF', fontWeight: '700' }}>{r.license_no || 'มีใบขับขี่'}</Text></Text>
+                        <Text style={styles.metaText}>ใบขับขี่: <Text style={{ color: '#0F172A', fontWeight: '700' }}>{r.license_no || 'มีใบขับขี่'}</Text></Text>
                         {r.gps_lat && r.gps_lng && (
                           <Text style={styles.metaText}>พิกัด GPS: {r.gps_lat}, {r.gps_lng} (โซน: {r.zone})</Text>
                         )}
-                        <Text style={styles.metaText}>บัญชีรับเงินค่ารอบ: <Text style={{ color: '#FFFFFF', fontWeight: '700' }}>{r.bank}</Text></Text>
+                        <Text style={styles.metaText}>บัญชีรับเงินค่ารอบ: <Text style={{ color: '#0F172A', fontWeight: '700' }}>{r.bank}</Text></Text>
                         <Text style={styles.metaText}>เงื่อนไขค่ารอบ: ไรเดอร์รับ 100% ของค่าส่งตามระยะทางจริง</Text>
                       </View>
 
@@ -1153,7 +1825,7 @@ export default function AdminVerifyScreen() {
                                 style={styles.storefrontPhoto}
                                 resizeMode="cover"
                               />
-                              <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '700', marginTop: 4 }}>
+                              <Text style={{ color: '#0F172A', fontSize: 11, fontWeight: '700', marginTop: 4 }}>
                                 ใบขับขี่ (แตะเพื่อซูม)
                               </Text>
                             </TouchableOpacity>
@@ -1174,7 +1846,7 @@ export default function AdminVerifyScreen() {
                                 style={styles.storefrontPhoto}
                                 resizeMode="cover"
                               />
-                              <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '700', marginTop: 4 }}>
+                              <Text style={{ color: '#0F172A', fontSize: 11, fontWeight: '700', marginTop: 4 }}>
                                 ทะเบียนรถ (แตะเพื่อซูม)
                               </Text>
                             </TouchableOpacity>
@@ -1182,24 +1854,33 @@ export default function AdminVerifyScreen() {
                         </View>
                       )}
 
-                      {/* Deep Audit Button for Rider */}
-                      <TouchableOpacity
-                        style={styles.deepAuditBtn}
-                        onPress={() => {
-                          setSelectedUserForAudit(r);
-                          setAuditModalVisible(true);
-                        }}
-                        activeOpacity={0.8}
-                      >
-                        <Text style={styles.deepAuditBtnText}>
-                          ตรวจสอบข้อมูลไรเดอร์ & ใบขับขี่อย่างละเอียด →
-                        </Text>
-                      </TouchableOpacity>
+                      {/* Deep Audit Button & Print Button for Rider */}
+                      <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
+                        <TouchableOpacity
+                          style={[styles.deepAuditBtn, { flex: 1, marginTop: 0 }]}
+                          onPress={() => {
+                            setSelectedUserForAudit(r);
+                            setAuditModalVisible(true);
+                          }}
+                          activeOpacity={0.8}
+                        >
+                          <Text style={styles.deepAuditBtnText}>
+                            ตรวจสอบข้อมูลไรเดอร์ละเอียด →
+                          </Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={styles.cardPrintBtn}
+                          onPress={() => handleOpenPrintFromAudit(r)}
+                          activeOpacity={0.8}
+                        >
+                          <Text style={styles.cardPrintBtnText}>🖨️ พิมพ์ A4</Text>
+                        </TouchableOpacity>
+                      </View>
 
                       <View style={styles.actionsRow}>
                         <TouchableOpacity
                           style={{
-                            backgroundColor: '#271010',
+                            backgroundColor: '#FEE2E2',
                             borderWidth: 1.5,
                             borderColor: '#DC2626',
                             paddingHorizontal: 12,
@@ -1212,7 +1893,7 @@ export default function AdminVerifyScreen() {
                           onPress={() => handleDirectDisqualify(r)}
                           activeOpacity={0.8}
                         >
-                          <Text style={{ color: '#FCA5A5', fontSize: 12, fontWeight: '800' }}>
+                          <Text style={{ color: '#DC2626', fontSize: 12, fontWeight: '800' }}>
                             🚫 ไม่ผ่าน / ลบทิ้ง
                           </Text>
                         </TouchableOpacity>
@@ -1229,7 +1910,7 @@ export default function AdminVerifyScreen() {
                           <Text
                             style={[
                               styles.rejectBtnText,
-                              (r.status === 'needs_revision' || r.status === 'rejected') && { color: '#FACC15' },
+                              (r.status === 'needs_revision' || r.status === 'rejected') && { color: '#B45309' },
                             ]}
                           >
                             {r.status === 'needs_revision' || r.status === 'rejected' ? '✏️ แก้ไขเหตุผล' : 'ขอให้แก้ไข'}
@@ -1259,7 +1940,7 @@ export default function AdminVerifyScreen() {
             <>
               {pendingMerchantEdits.length === 0 ? (
                 <View style={styles.emptyContainer}>
-                  <TabIcon name="edit" color="#FFFFFF" size={44} style={{ marginBottom: 12 }} />
+                  <TabIcon name="edit" color="#0F172A" size={44} style={{ marginBottom: 12 }} />
                   <Text style={styles.emptyTitle}>ไม่มีคำขอแก้ไขข้อมูลสำคัญ</Text>
                   <Text style={styles.emptySubtitle}>
                     เมื่อร้านค้าขอเปลี่ยนเบอร์โทรศัพท์, ข้อมูลบัญชีธนาคาร หรือชื่อเจ้าของร้าน คำขอจะแสดงที่นี่เพื่อรอการอนุมัติ
@@ -1273,12 +1954,21 @@ export default function AdminVerifyScreen() {
                   const hasBankDiff =
                     req.requested_data.bank_name !== req.current_data.bank_name ||
                     req.requested_data.bank_account !== req.current_data.bank_account;
+                  const hasAddressDiff = Boolean(
+                    req.requested_data.address_text &&
+                    req.requested_data.address_text !== req.current_data.address_text
+                  );
+                  const hasLocationDiff = Boolean(
+                    req.requested_data.lat !== undefined &&
+                    (req.requested_data.lat !== req.current_data.lat ||
+                     req.requested_data.lng !== req.current_data.lng)
+                  );
 
                   return (
                     <View key={req.id} style={styles.cardMerchantEdit}>
                       <View style={styles.cardTopRow}>
                         <View style={styles.badgeAmber}>
-                          <Text style={styles.badgeAmberText}>คำขอเปลี่ยนข้อมูลสำคัญ</Text>
+                          <Text style={styles.badgeAmberText}>คำขอเปลี่ยนข้อมูลสำคัญ & ตำแหน่งร้าน</Text>
                         </View>
                         <Text style={styles.timeText}>
                           ยื่นเมื่อ: {new Date(req.created_at).toLocaleDateString('th-TH')}
@@ -1333,6 +2023,82 @@ export default function AdminVerifyScreen() {
                             </Text>
                           </View>
                         </View>
+
+                        {/* Address Diff */}
+                        {(hasAddressDiff || req.requested_data.address_text) && (
+                          <View style={[styles.diffItemBox, hasAddressDiff && styles.diffItemBoxChanged]}>
+                            <Text style={styles.diffItemTitle}>ที่อยู่ร้านค้า:</Text>
+                            <View style={styles.diffValueRow}>
+                              <Text style={styles.diffOldVal}>เดิม: {req.current_data.address_text || '-'}</Text>
+                              <Text style={styles.diffArrow}>➔</Text>
+                              <Text style={[styles.diffNewVal, hasAddressDiff && styles.diffNewValHighlight]}>
+                                ใหม่: {req.requested_data.address_text || '-'}
+                              </Text>
+                            </View>
+                          </View>
+                        )}
+
+                        {/* Location / GPS Pin Diff */}
+                        {(hasLocationDiff || req.requested_data.lat !== undefined) && (
+                          <View style={[styles.diffItemBox, hasLocationDiff && styles.diffItemBoxChanged]}>
+                            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
+                              <Text style={styles.diffItemTitle}>ตำแหน่งปักหมุดแผนที่ (GPS):</Text>
+                              <TouchableOpacity
+                                style={styles.mapLinkBtn}
+                                onPress={() => {
+                                  const targetLat = req.requested_data.lat || req.current_data.lat || 16.9688;
+                                  const targetLng = req.requested_data.lng || req.current_data.lng || 103.2185;
+                                  const url = `https://www.google.com/maps/search/?api=1&query=${targetLat},${targetLng}`;
+                                  if (Platform.OS === 'web') {
+                                    window.open(url, '_blank', 'noopener,noreferrer');
+                                  } else {
+                                    Linking.openURL(url);
+                                  }
+                                }}
+                                activeOpacity={0.8}
+                              >
+                                <Text style={styles.mapLinkBtnText}>🧭 เปิดดูหมุดใน Google Maps</Text>
+                              </TouchableOpacity>
+                            </View>
+
+                            <View style={styles.diffValueRow}>
+                              <Text style={styles.diffOldVal}>
+                                เดิม: ({req.current_data.lat?.toFixed(5) || '-'}, {req.current_data.lng?.toFixed(5) || '-'})
+                              </Text>
+                              <Text style={styles.diffArrow}>➔</Text>
+                              <Text style={[styles.diffNewVal, hasLocationDiff && styles.diffNewValHighlight]}>
+                                ใหม่: ({req.requested_data.lat?.toFixed(5) || '-'}, {req.requested_data.lng?.toFixed(5) || '-'})
+                              </Text>
+                            </View>
+
+                            {req.requested_data.location_landmark ? (
+                              <Text style={styles.diffLandmarkNote}>
+                                จุดสังเกต: {req.requested_data.location_landmark}
+                              </Text>
+                            ) : null}
+
+                            {/* Embedded Google Maps Pin Preview for Admin */}
+                            {Platform.OS === 'web' && req.requested_data.lat && req.requested_data.lng && (
+                              <View style={styles.adminMapPreviewBox}>
+                                {/* @ts-ignore */}
+                                <iframe
+                                  title={`Admin Pin Preview ${req.id}`}
+                                  src={`https://maps.google.com/maps?q=${req.requested_data.lat},${req.requested_data.lng}&z=17&output=embed`}
+                                  width="100%"
+                                  height="180"
+                                  style={{
+                                    border: 0,
+                                    width: '100%',
+                                    height: 180,
+                                    borderRadius: 8,
+                                    backgroundColor: '#FFFFFF',
+                                  }}
+                                  loading="lazy"
+                                />
+                              </View>
+                            )}
+                          </View>
+                        )}
 
                         {/* Reason */}
                         {req.requested_data.reason && (
@@ -1405,7 +2171,7 @@ export default function AdminVerifyScreen() {
             <>
               {pendingRiderEdits.length === 0 ? (
                 <View style={styles.emptyContainer}>
-                  <TabIcon name="scooter" color="#FFFFFF" size={44} style={{ marginBottom: 12 }} />
+                  <TabIcon name="scooter" color="#0F172A" size={44} style={{ marginBottom: 12 }} />
                   <Text style={styles.emptyTitle}>ไม่มีคำขอแก้ไขข้อมูลไรเดอร์รออนุมัติ</Text>
                   <Text style={styles.emptySubtitle}>
                     เมื่อไรเดอร์กดขอแก้ไขข้อมูลสำคัญ (ใบขับขี่ / ทะเบียนรถ / เบอร์โทร / บัญชีรับเงิน) ข้อมูลจะขึ้นให้ตรวจสอบที่นี่ทันที
@@ -1439,7 +2205,7 @@ export default function AdminVerifyScreen() {
                       {/* Rider Details */}
                       <Text style={styles.editShopName}>{req.rider_name}</Text>
                       <Text style={styles.merchantOwnerText}>
-                        ไรเดอร์ ID: #{req.rider_id} · ทะเบียนเดิม: <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>{req.current_data.vehicle_plate}</Text> · โทร: <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>{req.current_data.phone}</Text>
+                        ไรเดอร์ ID: #{req.rider_id} · ทะเบียนเดิม: <Text style={{ color: '#0F172A', fontWeight: 'bold' }}>{req.current_data.vehicle_plate}</Text> · โทร: <Text style={{ color: '#0F172A', fontWeight: 'bold' }}>{req.current_data.phone}</Text>
                       </Text>
 
                       {/* Before / After Comparison */}
@@ -1630,97 +2396,446 @@ export default function AdminVerifyScreen() {
             </>
           )}
 
-          {/* TAB 5: แจ้งถอนเงิน On-Demand Payout */}
-          {activeTab === 'withdrawals' && (
+          {/* TAB 5: แจ้งถอนเงิน On-Demand Payout (Super Admin Personal Bank + Mandatory Slip/Ref Proof) */}
+          {activeTab === 'withdrawals' && canApproveWithdrawals && (
             <>
-              {pendingWithdrawals.length === 0 ? (
-                <View style={styles.emptyContainer}>
-                  <TabIcon name="bank" color="#FFFFFF" size={44} style={{ marginBottom: 12 }} />
-                  <Text style={styles.emptyTitle}>ไม่มีคำขอแจ้งถอนเงินรอโอน</Text>
-                  <Text style={styles.emptySubtitle}>
-                    เมื่อร้านค้าหรือไรเดอร์กดแจ้งถอนเงินสดเข้าบัญชี รายการจะขึ้นแจ้งเตือนที่นี่ทันที
-                  </Text>
+              {/* Owner Personal Settlement Bank Banner */}
+              <View style={styles.ownerBankBanner}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    <TabIcon name="bank" color="#0F172A" size={18} />
+                    <Text style={styles.ownerBankTitle}>บัญชีส่วนตัว Super Admin สำหรับโอนจ่าย</Text>
+                  </View>
+                  <TouchableOpacity
+                    style={styles.ownerBankConfigLink}
+                    onPress={() => router.push('/(admin)/admins')}
+                  >
+                    <Text style={styles.ownerBankConfigLinkText}>ตั้งค่าบัญชี</Text>
+                  </TouchableOpacity>
                 </View>
-              ) : (
-                pendingWithdrawals.map((w) => {
-                  const isProcessing = processingId === w.id;
-                  const isRider = w.requester_type === 'rider';
+                <Text style={styles.ownerBankDetail}>
+                  {ownerBank?.bank_name || 'ธนาคารกสิกรไทย (KBank)'} • เลขบัญชี{' '}
+                  <Text style={{ color: '#0F172A', fontWeight: '900' }}>
+                    {ownerBank?.account_number || '098-8-12345-6'}
+                  </Text>{' '}
+                  ({ownerBank?.account_holder_name || 'บัญชีส่วนตัวเจ้าของระบบ'})
+                </Text>
+                <Text style={styles.ownerBankNote}>
+                  * ช่วงเริ่มต้นเงินผ่านบัญชีส่วนตัวเจ้าของระบบ กรุณาแนบสลิปการโอนหรือกรอกเลขที่อ้างอิงทุกครั้งก่อนกดโอนสำเร็จ
+                </Text>
+              </View>
 
-                  return (
-                    <View key={w.id} style={styles.cardWithdrawal}>
-                      <View style={styles.cardTopRow}>
-                        <View style={[styles.badgeWithdrawal, isRider ? styles.badgeWdRider : styles.badgeWdMerchant]}>
-                          <Text style={styles.badgeWithdrawalText}>
-                            {isRider ? 'ไรเดอร์ขอถอนเงิน' : 'ร้านค้าขอถอนเงิน'}
+              {/* Sub-view Switch: Pending vs Paid History */}
+              <View style={styles.wdSubToggleRow}>
+                <TouchableOpacity
+                  style={[styles.wdSubBtn, withdrawalSubView === 'pending' && styles.wdSubBtnActive]}
+                  onPress={() => setWithdrawalSubView('pending')}
+                >
+                  <Text style={[styles.wdSubText, withdrawalSubView === 'pending' && styles.wdSubTextActive]}>
+                    รอโอนเงิน ({pendingWithdrawals.length})
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.wdSubBtn, withdrawalSubView === 'completed' && styles.wdSubBtnActiveGreen]}
+                  onPress={() => setWithdrawalSubView('completed')}
+                >
+                  <Text style={[styles.wdSubText, withdrawalSubView === 'completed' && styles.wdSubTextActiveGreen]}>
+                    โอนแล้วพร้อมหลักฐาน ({completedWithdrawals.length})
+                  </Text>
+                </TouchableOpacity>
+              </View>
+
+              {withdrawalSubView === 'pending' ? (
+                pendingWithdrawals.length === 0 ? (
+                  <View style={styles.emptyContainer}>
+                    <TabIcon name="bank" color="#0F172A" size={44} style={{ marginBottom: 12 }} />
+                    <Text style={styles.emptyTitle}>ไม่มีคำขอแจ้งถอนเงินรอโอน</Text>
+                    <Text style={styles.emptySubtitle}>
+                      เมื่อร้านค้าหรือไรเดอร์กดแจ้งถอนเงินสดเข้าบัญชี รายการจะขึ้นแจ้งเตือนที่นี่ทันที
+                    </Text>
+                  </View>
+                ) : (
+                  pendingWithdrawals.map((w) => {
+                    const isProcessing = processingId === w.id;
+                    const isRider = w.requester_type === 'rider';
+                    const uploadedSlip = transferSlips[w.id];
+                    const hasRefOrSlip = Boolean(transferRefs[w.id]?.trim() || uploadedSlip);
+
+                    return (
+                      <View key={w.id} style={styles.cardWithdrawal}>
+                        <View style={styles.cardTopRow}>
+                          <View style={[styles.badgeWithdrawal, isRider ? styles.badgeWdRider : styles.badgeWdMerchant]}>
+                            <Text style={styles.badgeWithdrawalText}>
+                              {isRider ? 'ไรเดอร์ขอถอนเงิน' : 'ร้านค้าขอถอนเงิน'}
+                            </Text>
+                          </View>
+                          <Text style={styles.timeText}>
+                            {new Date(w.created_at).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })} น.
                           </Text>
                         </View>
-                        <Text style={styles.timeText}>
-                          {new Date(w.created_at).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })} น.
+
+                        <View style={styles.wdAmountRow}>
+                          <Text style={styles.wdAmountLabel}>ยอดเงินที่ขอถอน:</Text>
+                          <Text style={styles.wdAmountValue}>฿{w.amount.toLocaleString(undefined, { minimumFractionDigits: 2 })}</Text>
+                        </View>
+
+                        <Text style={styles.wdRequesterText}>
+                          ผู้ขอถอน: <Text style={{ color: '#0F172A', fontWeight: 'bold' }}>{w.requester_name}</Text>
+                          {w.shop_name ? ` (${w.shop_name})` : w.vehicle_plate ? ` (${w.vehicle_plate})` : ''} · โทร:{' '}
+                          <Text style={{ color: '#0F172A', fontWeight: 'bold' }}>{w.requester_phone}</Text>
+                        </Text>
+
+                        <View style={styles.wdBankBox}>
+                          <Text style={styles.wdBankTitle}>บัญชีธนาคารปลายทางสำหรับโอนเงิน:</Text>
+                          <Text style={styles.wdBankDetail}>ธนาคาร: <Text style={{ color: '#0F172A', fontWeight: 'bold' }}>{w.bank_name}</Text></Text>
+                          <Text style={styles.wdBankDetail}>เลขที่บัญชี: <Text style={{ color: '#0F172A', fontWeight: '900', fontSize: 14 }}>{w.account_number}</Text></Text>
+                          <Text style={styles.wdBankDetail}>ชื่อบัญชี: <Text style={{ color: '#0F172A', fontWeight: 'bold' }}>{w.account_holder_name}</Text></Text>
+                        </View>
+
+                        {/* Upload Transfer Slip Photo */}
+                        <View style={styles.wdSlipUploadBox}>
+                          <Text style={styles.refInputLabel}>1. แนบรูปสลิปการโอนเงิน (หรือระบุเลขที่อ้างอิงด้านล่าง):</Text>
+                          {uploadedSlip ? (
+                            <View style={styles.wdSlipPreviewRow}>
+                              <TouchableOpacity
+                                onPress={() => handleOpenFullscreenPhoto(uploadedSlip, `สลิปโอนเงินให้ ${w.requester_name}`)}
+                              >
+                                <Image source={{ uri: uploadedSlip }} style={styles.wdSlipPreviewImg} />
+                              </TouchableOpacity>
+                              <View style={{ flex: 1, gap: 6 }}>
+                                <Text style={{ color: '#15803D', fontSize: 12, fontWeight: '800' }}>
+                                  แนบรูปสลิปการโอนเรียบร้อยแล้ว (แตะรูปเพื่อดูขยาย)
+                                </Text>
+                                <View style={{ flexDirection: 'row', gap: 8 }}>
+                                  <TouchableOpacity style={styles.wdChangeSlipBtn} onPress={() => handlePickTransferSlip(w.id)}>
+                                    <Text style={styles.wdChangeSlipText}>เปลี่ยนสลิป</Text>
+                                  </TouchableOpacity>
+                                  <TouchableOpacity
+                                    style={styles.wdRemoveSlipBtn}
+                                    onPress={() =>
+                                      setTransferSlips((prev) => {
+                                        const next = { ...prev };
+                                        delete next[w.id];
+                                        return next;
+                                      })
+                                    }
+                                  >
+                                    <Text style={styles.wdRemoveSlipText}>ลบรูป</Text>
+                                  </TouchableOpacity>
+                                </View>
+                              </View>
+                            </View>
+                          ) : (
+                            <TouchableOpacity style={styles.wdPickSlipBtn} onPress={() => handlePickTransferSlip(w.id)}>
+                              <TabIcon name="camera" color="#B45309" size={16} />
+                              <Text style={styles.wdPickSlipText}>อัปโหลดรูปสลิปโอนเงินจากบัญชีส่วนตัว</Text>
+                            </TouchableOpacity>
+                          )}
+                        </View>
+
+                        {/* Transfer Reference input */}
+                        <View style={styles.refInputGroup}>
+                          <Text style={styles.refInputLabel}>2. เลขที่การโอน / เลขอ้างอิงสลิปธนาคาร (Transfer Ref):</Text>
+                          <TextInput
+                            style={styles.refInput}
+                            placeholder={`เช่น TRF-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-8842 หรือเลขที่รายการในสลิป`}
+                            placeholderTextColor="#94A3B8"
+                            value={transferRefs[w.id] || ''}
+                            onChangeText={(text) => setTransferRefs((prev) => ({ ...prev, [w.id]: text }))}
+                          />
+                        </View>
+
+                        <View style={styles.actionsRow}>
+                          <TouchableOpacity
+                            style={styles.rejectBtn}
+                            disabled={isProcessing}
+                            onPress={() => handleRejectWithdrawal(w)}
+                          >
+                            <Text style={styles.rejectBtnText}>ปฏิเสธ</Text>
+                          </TouchableOpacity>
+                          <TouchableOpacity
+                            style={[styles.approveBtnGold, !hasRefOrSlip && { opacity: 0.65 }]}
+                            disabled={isProcessing}
+                            onPress={() => handleApproveWithdrawal(w)}
+                          >
+                            {isProcessing ? (
+                              <ActivityIndicator color="#000000" />
+                            ) : (
+                              <Text style={styles.approveBtnGoldText}>แจ้งโอนเงินสำเร็จ</Text>
+                            )}
+                          </TouchableOpacity>
+                        </View>
+                      </View>
+                    );
+                  })
+                )
+              ) : completedWithdrawals.length === 0 ? (
+                <View style={styles.emptyContainer}>
+                  <Text style={styles.emptyTitle}>ยังไม่มีประวัติการโอนสำเร็จ</Text>
+                </View>
+              ) : (
+                completedWithdrawals.map((w) => (
+                  <View key={w.id} style={[styles.cardWithdrawal, { borderColor: '#86EFAC' }]}>
+                    <View style={styles.cardTopRow}>
+                      <View style={[styles.badgeWithdrawal, { backgroundColor: '#DCFCE7' }]}>
+                        <Text style={[styles.badgeWithdrawalText, { color: '#15803D' }]}>
+                          โอนสำเร็จ • {w.requester_type === 'rider' ? 'ไรเดอร์' : 'ร้านค้า'}
                         </Text>
                       </View>
-
-                      <View style={styles.wdAmountRow}>
-                        <Text style={styles.wdAmountLabel}>ยอดเงินที่ขอถอน:</Text>
-                        <Text style={styles.wdAmountValue}>฿{w.amount.toLocaleString(undefined, { minimumFractionDigits: 2 })}</Text>
-                      </View>
-
-                      <Text style={styles.wdRequesterText}>
-                        ผู้ขอถอน: <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>{w.requester_name}</Text>
-                        {w.shop_name ? ` (${w.shop_name})` : w.vehicle_plate ? ` (${w.vehicle_plate})` : ''} · โทร: <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>{w.requester_phone}</Text>
+                      <Text style={styles.timeText}>
+                        {w.completed_at ? new Date(w.completed_at).toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' }) : '-'}
                       </Text>
-
-                      <View style={styles.wdBankBox}>
-                        <Text style={styles.wdBankTitle}>บัญชีธนาคารปลายทางสำหรับโอนเงิน:</Text>
-                        <Text style={styles.wdBankDetail}>ธนาคาร: <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>{w.bank_name}</Text></Text>
-                        <Text style={styles.wdBankDetail}>เลขที่บัญชี: <Text style={{ color: '#FFFFFF', fontWeight: '900', fontSize: 14 }}>{w.account_number}</Text></Text>
-                        <Text style={styles.wdBankDetail}>ชื่อบัญชี: <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>{w.account_holder_name}</Text></Text>
-                      </View>
-
-                      {/* Transfer Reference input */}
-                      <View style={styles.refInputGroup}>
-                        <Text style={styles.refInputLabel}>เลขอ้างอิงสลิป/หลักฐานการโอน (Transfer Ref):</Text>
-                        <TextInput
-                          style={styles.refInput}
-                          placeholder={`เช่น TRF-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-8842`}
-                          placeholderTextColor="#71717A"
-                          value={transferRefs[w.id] || ''}
-                          onChangeText={(text) => setTransferRefs((prev) => ({ ...prev, [w.id]: text }))}
-                        />
-                      </View>
-
-                      <View style={styles.actionsRow}>
-                        <TouchableOpacity
-                          style={styles.rejectBtn}
-                          disabled={isProcessing}
-                          onPress={() => handleRejectWithdrawal(w)}
-                        >
-                          <Text style={styles.rejectBtnText}>ปฏิเสธ</Text>
-                        </TouchableOpacity>
-                        <TouchableOpacity
-                          style={styles.approveBtnGold}
-                          disabled={isProcessing}
-                          onPress={() => handleApproveWithdrawal(w)}
-                        >
-                          {isProcessing ? (
-                            <ActivityIndicator color="#000000" />
-                          ) : (
-                            <Text style={styles.approveBtnGoldText}>ยืนยันโอนเงินเรียบร้อย</Text>
-                          )}
-                        </TouchableOpacity>
-                      </View>
                     </View>
-                  );
-                })
+                    <View style={styles.wdAmountRow}>
+                      <Text style={styles.wdAmountLabel}>{w.requester_name} ({w.bank_name} {w.account_number})</Text>
+                      <Text style={[styles.wdAmountValue, { color: '#15803D' }]}>฿{w.amount.toLocaleString()}</Text>
+                    </View>
+                    <Text style={{ color: '#475569', fontSize: 12 }}>
+                      บัญชีต้นทาง: <Text style={{ color: '#0F172A', fontWeight: '700' }}>{w.sender_bank_name || 'บัญชีส่วนตัว Super Admin'}</Text>
+                      {w.sender_account_number ? ` (${w.sender_account_number})` : ''}
+                    </Text>
+                    <Text style={{ color: '#B45309', fontSize: 12, fontWeight: '800', marginTop: 4 }}>
+                      เลขอ้างอิงการโอน: {w.transfer_ref || '-'}
+                    </Text>
+                    {w.transfer_slip_url ? (
+                      <TouchableOpacity
+                        style={{ marginTop: 10, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: '#F8FAFC', padding: 8, borderRadius: 10 }}
+                        onPress={() => handleOpenFullscreenPhoto(w.transfer_slip_url!, `สลิปโอนเงิน ${w.transfer_ref || w.id}`)}
+                      >
+                        <Image source={{ uri: w.transfer_slip_url }} style={{ width: 52, height: 64, borderRadius: 6 }} />
+                        <Text style={{ color: '#0369A1', fontSize: 12, fontWeight: '700' }}>
+                          มีรูปสลิปการโอนแนบอยู่ — แตะเพื่อดูรูปขยาย →
+                        </Text>
+                      </TouchableOpacity>
+                    ) : null}
+                  </View>
+                ))
               )}
             </>
+          )}
+
+          {/* TAB 7: รายงานรายจ่ายเกี่ยวกับระบบทั้งหมด (เกิดจากรายการจริง 100%) */}
+          {activeTab === 'expenses' && canViewLedger && (
+            <View style={{ gap: 14 }}>
+              {/* Header Info Banner */}
+              <View style={styles.expenseHeaderBanner}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.expenseHeaderTitle}>📊 บัญชีรายจ่ายระบบทั้งหมด (System Financial Audit)</Text>
+                  <Text style={styles.expenseHeaderSub}>
+                    ตรวจสอบรายจ่ายที่แอปต้องโอนจ่าย (ไรเดอร์/ร้านค้า) และต้นทุนที่แอปโดนเรียกเก็บจริง (Maps/Server/Gateway)
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  style={styles.exportReportBtn}
+                  onPress={() => setShowExportModal(true)}
+                  activeOpacity={0.85}
+                >
+                  <Text style={styles.exportReportBtnText}>📄 ส่งออกรายงานให้ฝ่ายบัญชี</Text>
+                </TouchableOpacity>
+              </View>
+
+              {/* Period Filter Buttons */}
+              <View style={styles.periodFilterRow}>
+                <Text style={styles.periodLabel}>ช่วงเวลา:</Text>
+                {(['today', '7days', 'month', 'all'] as const).map((p) => {
+                  const labels = { today: 'วันนี้', '7days': '7 วันล่าสุด', month: 'เดือนนี้', all: 'ทั้งหมด' };
+                  const isSelected = expensePeriod === p;
+                  return (
+                    <TouchableOpacity
+                      key={p}
+                      style={[styles.periodBtn, isSelected && styles.periodBtnActive]}
+                      onPress={async () => {
+                        setExpensePeriod(p);
+                        setLoadingExpenses(true);
+                        const s = await SystemExpenseService.getRealSystemExpenses(p);
+                        setFinancialSummary(s);
+                        setLoadingExpenses(false);
+                      }}
+                      activeOpacity={0.8}
+                    >
+                      <Text style={[styles.periodBtnText, isSelected && styles.periodBtnTextActive]}>
+                        {labels[p]}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
+              {/* Real Financial KPI Cards */}
+              <View style={styles.kpiGrid}>
+                {/* Total System Outflows */}
+                <View style={[styles.kpiCard, styles.kpiCardRed]}>
+                  <Text style={styles.kpiLabel}>🔴 รวมรายจ่ายระบบทั้งหมด</Text>
+                  <Text style={styles.kpiValueRed}>
+                    ฿{financialSummary ? financialSummary.totalSystemExpenses.toLocaleString('th-TH', { minimumFractionDigits: 2 }) : '0.00'}
+                  </Text>
+                  <Text style={styles.kpiSub}>รวมค่ารอบ, ค่าอาหารร้านค้า, ถอนเงิน และต้นทุนระบบ</Text>
+                </View>
+
+                {/* Rider Payouts */}
+                <View style={styles.kpiCard}>
+                  <Text style={styles.kpiLabel}>🛵 ค่ารอบที่จ่ายให้ไรเดอร์ (100%)</Text>
+                  <Text style={styles.kpiValue}>
+                    ฿{financialSummary ? financialSummary.totalRiderPayouts.toLocaleString('th-TH', { minimumFractionDigits: 2 }) : '0.00'}
+                  </Text>
+                  <Text style={styles.kpiSub}>คำนวณตามระยะทางจริง (ไม่หัก GP ไรเดอร์)</Text>
+                </View>
+
+                {/* Merchant Payouts */}
+                <View style={styles.kpiCard}>
+                  <Text style={styles.kpiLabel}>🏪 ยอดค่าอาหารโอนให้ร้านค้า</Text>
+                  <Text style={styles.kpiValue}>
+                    ฿{financialSummary ? financialSummary.totalMerchantPayouts.toLocaleString('th-TH', { minimumFractionDigits: 2 }) : '0.00'}
+                  </Text>
+                  <Text style={styles.kpiSub}>ยอดอาหารสุทธิหลังหัก GP และ Platform Fee</Text>
+                </View>
+
+                {/* Operating Billed Costs */}
+                <View style={styles.kpiCard}>
+                  <Text style={styles.kpiLabel}>⚙️ ต้นทุนระบบที่โดนเรียกเก็บจริง</Text>
+                  <Text style={styles.kpiValueOrange}>
+                    ฿{financialSummary ? financialSummary.totalOperatingBilledCosts.toLocaleString('th-TH', { minimumFractionDigits: 2 }) : '0.00'}
+                  </Text>
+                  <Text style={styles.kpiSub}>ค่าเซิร์ฟเวอร์คลาวด์ + ค่าเกตเวย์รับชำระ + Maps API</Text>
+                </View>
+
+                {/* Platform Revenue & Net Margin */}
+                <View style={[styles.kpiCard, styles.kpiCardGreen]}>
+                  <Text style={styles.kpiLabel}>🟢 รายรับแพลตฟอร์ม (GP + ค่าธรรมเนียม)</Text>
+                  <Text style={styles.kpiValueGreen}>
+                    ฿{financialSummary ? financialSummary.totalPlatformRevenue.toLocaleString('th-TH', { minimumFractionDigits: 2 }) : '0.00'}
+                  </Text>
+                  <Text style={styles.kpiSub}>
+                    กำไรสุทธิคงเหลือระบบ: ฿{financialSummary ? financialSummary.netOperatingBalance.toLocaleString('th-TH', { minimumFractionDigits: 2 }) : '0.00'}
+                  </Text>
+                </View>
+              </View>
+
+              {/* Itemized Real Expense Ledger */}
+              <View style={styles.expenseSectionHeader}>
+                <Text style={styles.expenseSectionTitle}>
+                  📋 รายการบันทึกรายจ่ายระบบจริง ({financialSummary?.items?.length || 0} รายการ)
+                </Text>
+                <Text style={styles.expenseSectionSub}>
+                  ข้อมูลอิงจากออเดอร์และการใช้งานจริงในฐานข้อมูล ไม่มีการจำลองข้อมูลหลอก
+                </Text>
+              </View>
+
+              {loadingExpenses ? (
+                <View style={{ padding: 40, alignItems: 'center' }}>
+                  <ActivityIndicator size="large" color="#FACC15" />
+                  <Text style={{ color: '#475569', marginTop: 10 }}>กำลังคำนวณรายจ่ายระบบจากข้อมูลจริง...</Text>
+                </View>
+              ) : financialSummary?.items?.length === 0 ? (
+                <View style={styles.emptyContainer}>
+                  <Text style={{ fontSize: 40, marginBottom: 10 }}>🧾</Text>
+                  <Text style={styles.emptyTitle}>ไม่พบรายการรายจ่ายในช่วงเวลานี้</Text>
+                </View>
+              ) : (
+                financialSummary?.items?.map((item: SystemExpenseItem) => (
+                  <View key={item.id} style={styles.expenseCard}>
+                    <View style={styles.expenseCardTopRow}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                        <Text style={{ fontSize: 20 }}>{item.categoryIcon}</Text>
+                        <View>
+                          <Text style={styles.expenseItemTitle}>{item.title}</Text>
+                          <Text style={styles.expenseCategoryBadge}>{item.categoryLabel}</Text>
+                        </View>
+                      </View>
+                      <View style={{ alignItems: 'flex-end' }}>
+                        <Text style={styles.expenseAmountText}>-฿{Number(item.amount || 0).toFixed(2)}</Text>
+                        <View style={[
+                          styles.expenseStatusBadge,
+                          item.status === 'paid' ? styles.expenseStatusBadgePaid : styles.expenseStatusBadgeBilled
+                        ]}>
+                          <Text style={styles.expenseStatusBadgeText}>{item.statusLabel}</Text>
+                        </View>
+                      </View>
+                    </View>
+
+                    <Text style={styles.expenseDetailText}>{item.detail}</Text>
+                    <View style={styles.expenseMetaRow}>
+                      <Text style={styles.expenseTimeText}>
+                        🕒 {new Date(item.timestamp).toLocaleString('th-TH')}
+                      </Text>
+                      {item.orderNo && (
+                        <Text style={styles.expenseOrderTag}>บิล: {item.orderNo}</Text>
+                      )}
+                    </View>
+                  </View>
+                ))
+              )}
+            </View>
           )}
 
           {/* TAB 6: สลิปโอนเงิน */}
           {activeTab === 'slips' && (
             <>
-              {pendingPayments.length === 0 ? (
+              {pendingLaundrySlips.length > 0 && (
+                <View style={{ marginBottom: 12 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 8 }}>
+                    <View style={{ backgroundColor: '#E0F2FE', borderWidth: 1, borderColor: '#BAE6FD', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8 }}>
+                      <Text style={{ fontSize: 12, fontWeight: '800', color: '#0369A1' }}>
+                        🧺 สลิปบริการซัก-อบผ้ารอตรวจสอบ ({pendingLaundrySlips.length})
+                      </Text>
+                    </View>
+                  </View>
+                  {pendingLaundrySlips.map((lo) => {
+                    const isProcessing = processingId === `laundry-${lo.id}`;
+                    return (
+                      <View key={`laundry-slip-${lo.id}`} style={[styles.cardSlip, { borderColor: '#BAE6FD' }]}>
+                        <View style={styles.cardTopRow}>
+                          <Text style={styles.orderNo}>ซัก-อบ #{lo.order_no}</Text>
+                          <Text style={styles.amountText}>฿{Number(lo.total_amount || 0).toFixed(2)}</Text>
+                        </View>
+                        <Text style={styles.customerName}>ลูกค้า: {lo.customer_name} • ร้าน: {lo.shop_name}</Text>
+                        <Text style={styles.methodText}>
+                          ถังจริง {lo.actual_tier_code || lo.estimated_tier_code} ({lo.actual_weight_kg || lo.estimated_weight_kg} กก.) • PromptPay QR 100%
+                        </Text>
+                        {lo.payment_slip_url && (
+                          <TouchableOpacity
+                            style={styles.viewSlipBtn}
+                            onPress={async () => {
+                              const slipUrl = await StorageUploadService.resolvePrivateSlipUrl(
+                                String(lo.payment_slip_url || '').trim(),
+                                300
+                              );
+                              handleOpenFullscreenPhoto(slipUrl, `สลิปซัก-อบผ้า #${lo.order_no}`);
+                            }}
+                            activeOpacity={0.8}
+                          >
+                            <Text style={styles.viewSlipBtnText}>แตะเพื่อดูภาพสลิปขนาดเต็ม</Text>
+                          </TouchableOpacity>
+                        )}
+                        <View style={styles.actionsRow}>
+                          <TouchableOpacity
+                            style={styles.rejectBtn}
+                            disabled={isProcessing}
+                            onPress={() => handleVerifyLaundrySlip(lo.id, false)}
+                          >
+                            <Text style={styles.rejectBtnText}>ปฏิเสธสลิป</Text>
+                          </TouchableOpacity>
+                          <TouchableOpacity
+                            style={styles.approveBtnBlue}
+                            disabled={isProcessing}
+                            onPress={() => handleVerifyLaundrySlip(lo.id, true)}
+                          >
+                            {isProcessing ? (
+                              <ActivityIndicator color="#000000" />
+                            ) : (
+                              <Text style={styles.approveBtnBlueText}>ยืนยันยอด &amp; เริ่มซัก</Text>
+                            )}
+                          </TouchableOpacity>
+                        </View>
+                      </View>
+                    );
+                  })}
+                </View>
+              )}
+
+              {pendingPayments.length === 0 && pendingLaundrySlips.length === 0 ? (
                 <View style={styles.emptyContainer}>
-                  <TabIcon name="card" color="#FFFFFF" size={44} style={{ marginBottom: 12 }} />
+                  <TabIcon name="card" color="#0F172A" size={44} style={{ marginBottom: 12 }} />
                   <Text style={styles.emptyTitle}>ไม่มีสลิปที่รอตรวจสอบในขณะนี้</Text>
                   <Text style={styles.emptySubtitle}>
                     เมื่อลูกค้าสั่งอาหารและแนบสลิปการโอนเงิน รายการจะแสดงขึ้นที่นี่ทันที
@@ -1734,7 +2849,7 @@ export default function AdminVerifyScreen() {
                     <View key={p.payment_id} style={styles.cardSlip}>
                       <View style={styles.cardTopRow}>
                         <Text style={styles.orderNo}>ออเดอร์ #{p.order_no || p.order_id}</Text>
-                        <Text style={styles.amountText}>฿{p.amount.toFixed(2)}</Text>
+                        <Text style={styles.amountText}>฿{Number(p.amount || 0).toFixed(2)}</Text>
                       </View>
 
                       <Text style={styles.customerName}>ลูกค้า: {p.customer_name}</Text>
@@ -1746,10 +2861,17 @@ export default function AdminVerifyScreen() {
                       {p.slip_object_path && (
                         <TouchableOpacity
                           style={styles.viewSlipBtn}
-                          onPress={() => handleOpenFullscreenPhoto(
-                            supabase.storage.from('payment-slips').getPublicUrl(p.slip_object_path).data.publicUrl,
-                            `สลิปโอนเงิน ออเดอร์ #${p.order_no || p.order_id}`
-                          )}
+                          onPress={async () => {
+                            const rawPath = String(p.slip_object_path || '').trim();
+                            const slipUrl = await StorageUploadService.resolvePrivateSlipUrl(
+                              rawPath,
+                              300
+                            );
+                            handleOpenFullscreenPhoto(
+                              slipUrl,
+                              `สลิปโอนเงิน ออเดอร์ #${p.order_no || p.order_id}`
+                            );
+                          }}
                           activeOpacity={0.8}
                         >
                           <Text style={styles.viewSlipBtnText}>แตะเพื่อดูภาพสลิปขนาดเต็ม</Text>
@@ -1795,7 +2917,7 @@ export default function AdminVerifyScreen() {
         onRequestClose={() => setAuditModalVisible(false)}
       >
         <View style={styles.auditModalOverlay}>
-          <SafeAreaView style={styles.auditModalContainer}>
+          <SafeAreaView edges={['top', 'bottom']} style={styles.auditModalContainer}>
             {/* Modal Header */}
             <View style={styles.auditModalHeader}>
               <View style={{ flex: 1 }}>
@@ -1811,12 +2933,21 @@ export default function AdminVerifyScreen() {
                     : '⏳ รอตรวจสอบ (Pending)'}
                 </Text>
               </View>
-              <TouchableOpacity
-                style={styles.auditCloseBtn}
-                onPress={() => setAuditModalVisible(false)}
-              >
-                <Text style={styles.auditCloseBtnText}>ปิด</Text>
-              </TouchableOpacity>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <TouchableOpacity
+                  style={styles.auditPrintBtn}
+                  onPress={() => handleOpenPrintFromAudit(selectedUserForAudit)}
+                  activeOpacity={0.85}
+                >
+                  <Text style={styles.auditPrintBtnText}>🖨️ พิมพ์ใบสมัคร A4</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.auditCloseBtn}
+                  onPress={() => setAuditModalVisible(false)}
+                >
+                  <Text style={styles.auditCloseBtnText}>ปิด</Text>
+                </TouchableOpacity>
+              </View>
             </View>
 
             {/* Scrollable Audit Contents */}
@@ -1825,6 +2956,66 @@ export default function AdminVerifyScreen() {
               contentContainerStyle={styles.auditModalScrollContent}
               showsVerticalScrollIndicator={false}
             >
+              {/* Guard #3: Red Security Alert when applicant phone was previously banned (no-show / fraud) */}
+              {selectedUserForAudit?.is_phone_banned && (
+                <View
+                  style={{
+                    backgroundColor: '#FEF2F2',
+                    borderWidth: 1.5,
+                    borderColor: '#DC2626',
+                    borderRadius: 12,
+                    padding: 12,
+                    marginBottom: 12,
+                  }}
+                >
+                  <Text style={{ color: '#991B1B', fontSize: 13, fontWeight: '900', marginBottom: 4 }}>
+                    🚨 แจ้งเตือนความปลอดภัย: เบอร์โทรนี้เคยถูกแบนในระบบ
+                    {selectedUserForAudit.phone_ban_count
+                      ? ` (${selectedUserForAudit.phone_ban_count} ครั้ง)`
+                      : ''}
+                  </Text>
+                  <Text style={{ color: '#B91C1C', fontSize: 12, fontWeight: '700', lineHeight: 18 }}>
+                    เหตุผลที่ถูกแบน: {selectedUserForAudit.phone_ban_reason || 'ประวัติเทงาน/ไม่รับออเดอร์'}
+                  </Text>
+                  <Text style={{ color: '#7F1D1D', fontSize: 11.5, marginTop: 4 }}>
+                    กรุณาตรวจสอบตัวตนและพิจารณาอย่างรอบคอบก่อนกดอนุมัติบัญชีพาร์ทเนอร์นี้
+                  </Text>
+                </View>
+              )}
+
+              {/* Multi-Role Info Badge when applicant shares phone across roles */}
+              {Array.isArray(selectedUserForAudit?.other_roles) &&
+                selectedUserForAudit.other_roles.length > 0 && (
+                  <View
+                    style={{
+                      backgroundColor: '#EFF6FF',
+                      borderWidth: 1,
+                      borderColor: '#BFDBFE',
+                      borderRadius: 10,
+                      paddingHorizontal: 12,
+                      paddingVertical: 8,
+                      marginBottom: 12,
+                    }}
+                  >
+                    <Text style={{ color: '#1E40AF', fontSize: 12, fontWeight: '700' }}>
+                      ℹ️ เบอร์โทรนี้มีบัญชีประเภทอื่นในระบบแล้ว:{' '}
+                      {selectedUserForAudit.other_roles
+                        .map((r) =>
+                          r === 'admin'
+                            ? 'แอดมิน'
+                            : r === 'customer'
+                            ? 'ลูกค้า'
+                            : r === 'merchant'
+                            ? 'ร้านค้า'
+                            : r === 'rider'
+                            ? 'ไรเดอร์'
+                            : r
+                        )
+                        .join(', ')}
+                    </Text>
+                  </View>
+                )}
+
               {/* Notice Banner if status is needs_revision */}
               {(selectedUserForAudit?.status === 'needs_revision' || selectedUserForAudit?.status === 'rejected') && (
                 <View style={styles.rejectionNoticeCard}>
@@ -1837,7 +3028,7 @@ export default function AdminVerifyScreen() {
                     )}
                   </View>
                   <Text style={styles.rejectionNoticeBody}>
-                    เหตุผลที่แจ้งให้แก้ไข: <Text style={{ color: '#FACC15', fontWeight: '700' }}>"{selectedUserForAudit?.rejection_reason}"</Text>
+                    เหตุผลที่แจ้งให้แก้ไข: <Text style={{ color: '#B45309', fontWeight: '700' }}>"{selectedUserForAudit?.rejection_reason}"</Text>
                   </Text>
                   <Text style={styles.rejectionNoticeSub}>
                     ระบบได้ส่งการแจ้งเตือนไปยังผู้สมัครแล้ว กำลังรอผู้สมัครเปิดแอปเพื่อแก้ไขและส่งเอกสารใหม่
@@ -1861,7 +3052,7 @@ export default function AdminVerifyScreen() {
                     <View style={styles.auditRowItem}>
                       <Text style={styles.auditLabel}>เบอร์โทรศัพท์มือถือ:</Text>
                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                        <Text style={[styles.auditValueBold, { color: '#FFFFFF' }]}>
+                        <Text style={[styles.auditValueBold, { color: '#0F172A' }]}>
                           {selectedUserForAudit.phone}
                         </Text>
                         <TouchableOpacity
@@ -1881,10 +3072,56 @@ export default function AdminVerifyScreen() {
                     </View>
 
                     <View style={styles.auditRowItem}>
+                      <Text style={styles.auditLabel}>เลขประจำตัวประชาชน (13 หลัก):</Text>
+                      <Text style={styles.auditValueBold}>
+                        {selectedUserForAudit.national_id ||
+                          selectedUserForAudit.merchant_profile?.national_id ||
+                          selectedUserForAudit.id_card ||
+                          '-'}
+                      </Text>
+                    </View>
+
+                    <View style={styles.auditRowItem}>
                       <Text style={styles.auditLabel}>วันที่ส่งใบสมัคร:</Text>
                       <Text style={styles.auditValue}>
                         {new Date(selectedUserForAudit.created_at).toLocaleString('th-TH')}
                       </Text>
+                    </View>
+
+                    {/* รูปถ่ายบัตรประจำตัวประชาชนเจ้าของร้าน */}
+                    <View style={{ marginTop: 10 }}>
+                      <Text style={[styles.auditLabel, { marginBottom: 6 }]}>
+                        รูปถ่ายบัตรประจำตัวประชาชนเจ้าของร้าน:
+                      </Text>
+                      {selectedUserForAudit.id_card_photo_url ||
+                      selectedUserForAudit.merchant_profile?.id_card_photo_url ? (
+                        <TouchableOpacity
+                          onPress={() =>
+                            handleOpenFullscreenPhoto(
+                              (selectedUserForAudit.id_card_photo_url ||
+                                selectedUserForAudit.merchant_profile?.id_card_photo_url)!,
+                              `บัตรประชาชนเจ้าของร้าน: ${selectedUserForAudit.full_name}`
+                            )
+                          }
+                          activeOpacity={0.85}
+                        >
+                          <Image
+                            source={{
+                              uri: (selectedUserForAudit.id_card_photo_url ||
+                                selectedUserForAudit.merchant_profile?.id_card_photo_url)!,
+                            }}
+                            style={styles.auditStorefrontImage}
+                            resizeMode="cover"
+                          />
+                          <View style={styles.auditZoomBadge}>
+                            <Text style={styles.auditZoomBadgeText}>แตะเพื่อดูภาพบัตรประชาชนขนาดเต็ม</Text>
+                          </View>
+                        </TouchableOpacity>
+                      ) : (
+                        <Text style={{ color: '#64748B', fontSize: 13, paddingVertical: 6 }}>
+                          ไม่มีการแนบรูปถ่ายบัตรประชาชน
+                        </Text>
+                      )}
                     </View>
                   </View>
 
@@ -1897,7 +3134,7 @@ export default function AdminVerifyScreen() {
 
                     <View style={styles.auditRowItem}>
                       <Text style={styles.auditLabel}>ชื่อร้านค้า (Shop Name):</Text>
-                      <Text style={[styles.auditValueBold, { fontSize: 16, color: '#FFFFFF' }]}>
+                      <Text style={[styles.auditValueBold, { fontSize: 16, color: '#0F172A' }]}>
                         {selectedUserForAudit.merchant_profile?.shop_name || selectedUserForAudit.title}
                       </Text>
                     </View>
@@ -1942,9 +3179,9 @@ export default function AdminVerifyScreen() {
 
                     <View style={styles.auditRowItem}>
                       <Text style={styles.auditLabel}>พิกัดแผนที่ (Latitude, Longitude):</Text>
-                      <Text style={[styles.auditValueBold, { color: '#FFFFFF' }]}>
-                        {selectedUserForAudit.merchant_profile?.lat || 16.1914},{' '}
-                        {selectedUserForAudit.merchant_profile?.lng || 103.2893}
+                      <Text style={[styles.auditValueBold, { color: '#0F172A' }]}>
+                        {selectedUserForAudit.merchant_profile?.lat || 16.9688},{' '}
+                        {selectedUserForAudit.merchant_profile?.lng || 103.2185}
                       </Text>
                     </View>
 
@@ -1953,8 +3190,8 @@ export default function AdminVerifyScreen() {
                       style={styles.openMapLargeBtn}
                       onPress={() =>
                         handleOpenGoogleMaps(
-                          selectedUserForAudit.merchant_profile?.lat || 16.1914,
-                          selectedUserForAudit.merchant_profile?.lng || 103.2893
+                          selectedUserForAudit.merchant_profile?.lat || 16.9688,
+                          selectedUserForAudit.merchant_profile?.lng || 103.2185
                         )
                       }
                       activeOpacity={0.8}
@@ -2000,46 +3237,131 @@ export default function AdminVerifyScreen() {
                         </TouchableOpacity>
                       </View>
                     ) : (
-                      <Text style={{ color: '#71717A', fontSize: 13, paddingVertical: 10 }}>
+                      <Text style={{ color: '#64748B', fontSize: 13, paddingVertical: 10 }}>
                         ไม่มีการแนบรูปถ่ายหน้าร้าน
                       </Text>
                     )}
                   </View>
 
                   {/* Section 5: บัญชีธนาคารสำหรับโอนเงินค่าอาหาร */}
-                  <View style={styles.auditSectionCard}>
-                    <View style={styles.auditSectionTitleRow}>
-                      <Text style={styles.auditSectionNumber}>5</Text>
-                      <Text style={styles.auditSectionTitle}>บัญชีธนาคารสำหรับรับเงินโอนค่าอาหาร</Text>
-                    </View>
+                  {(() => {
+                    const mBankName =
+                      selectedUserForAudit.merchant_profile?.bank_name ||
+                      selectedUserForAudit.bank_name ||
+                      '-';
+                    const mBankAcc =
+                      selectedUserForAudit.merchant_profile?.bank_account ||
+                      selectedUserForAudit.bank_account ||
+                      '-';
+                    const mBankHolder = (
+                      selectedUserForAudit.merchant_profile?.bank_account_name ||
+                      selectedUserForAudit.bank_account_name ||
+                      selectedUserForAudit.contract?.bank_account_holder ||
+                      ''
+                    ).trim();
+                    const normApplicant = (selectedUserForAudit.full_name || '').trim().replace(/\s+/g, ' ').toLowerCase();
+                    const normHolder = mBankHolder.replace(/\s+/g, ' ').toLowerCase();
+                    const isHolderMatch = Boolean(normHolder && normApplicant && normHolder === normApplicant);
+                    const passbookUri =
+                      selectedUserForAudit.passbook_photo_url ||
+                      selectedUserForAudit.merchant_profile?.passbook_photo_url ||
+                      null;
+                    return (
+                      <View style={styles.auditSectionCard}>
+                        <View style={styles.auditSectionTitleRow}>
+                          <Text style={styles.auditSectionNumber}>5</Text>
+                          <Text style={styles.auditSectionTitle}>บัญชีธนาคารสำหรับรับเงินโอนค่าอาหาร</Text>
+                        </View>
 
-                    <View style={styles.auditRowItem}>
-                      <Text style={styles.auditLabel}>ธนาคารที่เลือก:</Text>
-                      <Text style={[styles.auditValueBold, { color: '#FFFFFF' }]}>
-                        {selectedUserForAudit.merchant_profile?.bank_name || selectedUserForAudit.bank}
-                      </Text>
-                    </View>
+                        <View style={styles.auditRowItem}>
+                          <Text style={styles.auditLabel}>ธนาคารที่เลือก:</Text>
+                          <Text style={[styles.auditValueBold, { color: '#0F172A' }]}>
+                            {mBankName}
+                          </Text>
+                        </View>
 
-                    <View style={styles.auditRowItem}>
-                      <Text style={styles.auditLabel}>เลขที่บัญชีธนาคาร:</Text>
-                      <Text style={[styles.auditValueBold, { color: '#FFFFFF', fontSize: 16 }]}>
-                        {selectedUserForAudit.merchant_profile?.bank_account || '-'}
-                      </Text>
-                    </View>
+                        <View style={styles.auditRowItem}>
+                          <Text style={styles.auditLabel}>เลขที่บัญชีธนาคาร:</Text>
+                          <Text style={[styles.auditValueBold, { color: '#0F172A', fontSize: 16 }]}>
+                            {mBankAcc}
+                          </Text>
+                        </View>
 
-                    <View style={styles.auditRowItem}>
-                      <Text style={styles.auditLabel}>ชื่อบัญชีธนาคาร:</Text>
-                      <Text style={styles.auditValueBold}>
-                        {selectedUserForAudit.contract?.bank_account_holder || selectedUserForAudit.full_name}
-                      </Text>
-                    </View>
+                        <View style={styles.auditRowItem}>
+                          <Text style={styles.auditLabel}>ชื่อบัญชีธนาคาร (ผู้รับโอน):</Text>
+                          <Text style={styles.auditValueBold}>
+                            {mBankHolder || 'ยังไม่ได้ระบุชื่อเจ้าของบัญชี'}
+                          </Text>
+                        </View>
 
-                    <View style={styles.bankVerifyCheckRow}>
-                      <Text style={styles.bankVerifyCheckText}>
-                        ตรวจสอบแล้ว: ชื่อบัญชีธนาคารตรงกับชื่อผู้สมัครเปิดร้านค้า
-                      </Text>
-                    </View>
-                  </View>
+                        {!mBankHolder ? (
+                          <View
+                            style={[
+                              styles.bankVerifyCheckRow,
+                              { backgroundColor: '#FEF3C7', borderColor: '#F59E0B', borderWidth: 1 },
+                            ]}
+                          >
+                            <Text style={[styles.bankVerifyCheckText, { color: '#92400E' }]}>
+                              ⚠️ ผู้สมัครยังไม่ได้ระบุชื่อเจ้าของบัญชีธนาคาร กรุณาตรวจสอบกับหน้าสมุดบัญชีหรือขอให้แก้ไข
+                            </Text>
+                          </View>
+                        ) : isHolderMatch ? (
+                          <View
+                            style={[
+                              styles.bankVerifyCheckRow,
+                              { backgroundColor: '#ECFDF5', borderColor: '#34D399', borderWidth: 1 },
+                            ]}
+                          >
+                            <Text style={[styles.bankVerifyCheckText, { color: '#065F46' }]}>
+                              ✓ ชื่อบัญชีธนาคารตรงกับชื่อผู้สมัครเปิดร้านค้า
+                            </Text>
+                          </View>
+                        ) : (
+                          <View
+                            style={[
+                              styles.bankVerifyCheckRow,
+                              { backgroundColor: '#FFFBEB', borderColor: '#F59E0B', borderWidth: 1 },
+                            ]}
+                          >
+                            <Text style={[styles.bankVerifyCheckText, { color: '#B45309' }]}>
+                              ⚠️ ชื่อบัญชีธนาคาร ("{mBankHolder}") ต่างจากชื่อผู้สมัคร ("{selectedUserForAudit.full_name}") — กรุณาตรวจสอบรูปหน้าสมุดบัญชีและยืนยันสิทธิ์รับเงินโอนก่อนอนุมัติ
+                            </Text>
+                          </View>
+                        )}
+
+                        {/* รูปถ่ายหน้าสมุดบัญชีธนาคาร */}
+                        <View style={{ marginTop: 12 }}>
+                          <Text style={[styles.auditLabel, { marginBottom: 6 }]}>
+                            รูปถ่ายหน้าสมุดบัญชีธนาคาร (Passbook):
+                          </Text>
+                          {passbookUri ? (
+                            <TouchableOpacity
+                              onPress={() =>
+                                handleOpenFullscreenPhoto(
+                                  passbookUri,
+                                  `หน้าสมุดบัญชี: ${mBankName} ${mBankAcc} (${mBankHolder || selectedUserForAudit.full_name})`
+                                )
+                              }
+                              activeOpacity={0.85}
+                            >
+                              <Image
+                                source={{ uri: passbookUri }}
+                                style={styles.auditStorefrontImage}
+                                resizeMode="cover"
+                              />
+                              <View style={styles.auditZoomBadge}>
+                                <Text style={styles.auditZoomBadgeText}>แตะเพื่อดูภาพหน้าสมุดบัญชีขนาดเต็ม</Text>
+                              </View>
+                            </TouchableOpacity>
+                          ) : (
+                            <Text style={{ color: '#64748B', fontSize: 13, paddingVertical: 6 }}>
+                              ไม่มีการแนบรูปถ่ายหน้าสมุดบัญชี
+                            </Text>
+                          )}
+                        </View>
+                      </View>
+                    );
+                  })()}
 
                   {/* Section 6: สัญญาค่าบริการ GP แบบขั้นบันได */}
                   <View style={styles.auditSectionCard}>
@@ -2056,16 +3378,16 @@ export default function AdminVerifyScreen() {
 
                     <View style={styles.gpTierMiniTable}>
                       <View style={styles.gpTierMiniRow}>
-                        <Text style={{ color: '#FFFFFF', fontWeight: 'bold', fontSize: 12 }}>ขั้น 1 (0 – 499 ออเดอร์/ด.)</Text>
-                        <Text style={{ color: '#FFFFFF', fontWeight: 'bold', fontSize: 12 }}>GP 5.0% (ร้านรับ 95%)</Text>
+                        <Text style={{ color: '#0F172A', fontWeight: 'bold', fontSize: 12 }}>ขั้น 1 (0 – 499 ออเดอร์/ด.)</Text>
+                        <Text style={{ color: '#0F172A', fontWeight: 'bold', fontSize: 12 }}>GP 5.0% (ร้านรับ 95%)</Text>
                       </View>
                       <View style={styles.gpTierMiniRow}>
-                        <Text style={{ color: '#FFFFFF', fontWeight: 'bold', fontSize: 12 }}>ขั้น 2 (500 – 999 ออเดอร์/ด.)</Text>
-                        <Text style={{ color: '#FFFFFF', fontWeight: 'bold', fontSize: 12 }}>GP 7.0% (ร้านรับ 93%)</Text>
+                        <Text style={{ color: '#0F172A', fontWeight: 'bold', fontSize: 12 }}>ขั้น 2 (500 – 999 ออเดอร์/ด.)</Text>
+                        <Text style={{ color: '#0F172A', fontWeight: 'bold', fontSize: 12 }}>GP ขั้นกลาง (ตามตารางระบบ)</Text>
                       </View>
                       <View style={styles.gpTierMiniRow}>
-                        <Text style={{ color: '#FFFFFF', fontWeight: 'bold', fontSize: 12 }}>ขั้น 3 (1,000+ ออเดอร์/ด.)</Text>
-                        <Text style={{ color: '#FFFFFF', fontWeight: 'bold', fontSize: 12 }}>GP 10.0% (ร้านรับ 90%)</Text>
+                        <Text style={{ color: '#0F172A', fontWeight: 'bold', fontSize: 12 }}>ขั้น 3 (1,000+ ออเดอร์/ด.)</Text>
+                        <Text style={{ color: '#0F172A', fontWeight: 'bold', fontSize: 12 }}>GP 10.0% (ร้านรับ 90%)</Text>
                       </View>
                     </View>
 
@@ -2095,7 +3417,7 @@ export default function AdminVerifyScreen() {
                     <View style={styles.auditRowItem}>
                       <Text style={styles.auditLabel}>เบอร์โทรศัพท์:</Text>
                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                        <Text style={[styles.auditValueBold, { color: '#FFFFFF' }]}>{selectedUserForAudit.phone}</Text>
+                        <Text style={[styles.auditValueBold, { color: '#0F172A' }]}>{selectedUserForAudit.phone}</Text>
                         <TouchableOpacity
                           style={styles.callSmallBtn}
                           onPress={() => Linking.openURL(`tel:${selectedUserForAudit.phone}`)}
@@ -2139,7 +3461,7 @@ export default function AdminVerifyScreen() {
                       <Text style={styles.auditLabel}>
                         เลขที่ใบอนุญาตขับขี่ <Text style={{ color: '#EF4444' }}>(บังคับ)</Text>:
                       </Text>
-                      <Text style={[styles.auditValueBold, { color: '#FFFFFF', fontSize: 15 }]}>
+                      <Text style={[styles.auditValueBold, { color: '#0F172A', fontSize: 15 }]}>
                         {selectedUserForAudit.license_no || '-'}
                       </Text>
                     </View>
@@ -2149,19 +3471,19 @@ export default function AdminVerifyScreen() {
                       <Text style={[styles.auditLabel, { marginBottom: 6 }]}>
                         รูปถ่ายใบอนุญาตขับขี่ (ตรวจสอบวันหมดอายุ & ความถูกต้อง): <Text style={{ color: '#EF4444' }}>*</Text>
                       </Text>
-                      {selectedUserForAudit.driver_license_photo_url || selectedUserForAudit.id_card_photo_url ? (
+                      {selectedUserForAudit.driver_license_photo_url ? (
                         <View style={{ marginTop: 6 }}>
                           <TouchableOpacity
                             onPress={() =>
                               handleOpenFullscreenPhoto(
-                                (selectedUserForAudit.driver_license_photo_url || selectedUserForAudit.id_card_photo_url)!,
+                                selectedUserForAudit.driver_license_photo_url!,
                                 `รูปใบขับขี่: ${selectedUserForAudit.full_name} (เลขที่: ${selectedUserForAudit.license_no || '-'})`
                               )
                             }
                             activeOpacity={0.85}
                           >
                             <Image
-                              source={{ uri: (selectedUserForAudit.driver_license_photo_url || selectedUserForAudit.id_card_photo_url)! }}
+                              source={{ uri: selectedUserForAudit.driver_license_photo_url }}
                               style={styles.auditStorefrontImage}
                               resizeMode="cover"
                             />
@@ -2181,6 +3503,37 @@ export default function AdminVerifyScreen() {
                         </Text>
                       )}
                     </View>
+
+                    {/* Rider ID Card Photo (แยกแสดงชัดเจนจากใบขับขี่) */}
+                    <View style={{ marginTop: 12 }}>
+                      <Text style={[styles.auditLabel, { marginBottom: 6 }]}>
+                        รูปถ่ายบัตรประจำตัวประชาชน:
+                      </Text>
+                      {selectedUserForAudit.id_card_photo_url ? (
+                        <TouchableOpacity
+                          onPress={() =>
+                            handleOpenFullscreenPhoto(
+                              selectedUserForAudit.id_card_photo_url!,
+                              `รูปบัตรประชาชนไรเดอร์: ${selectedUserForAudit.full_name}`
+                            )
+                          }
+                          activeOpacity={0.85}
+                        >
+                          <Image
+                            source={{ uri: selectedUserForAudit.id_card_photo_url }}
+                            style={styles.auditStorefrontImage}
+                            resizeMode="cover"
+                          />
+                          <View style={styles.auditZoomBadge}>
+                            <Text style={styles.auditZoomBadgeText}>แตะเพื่อดูภาพบัตรประชาชนขนาดเต็ม</Text>
+                          </View>
+                        </TouchableOpacity>
+                      ) : (
+                        <Text style={{ color: '#64748B', fontSize: 13, paddingVertical: 6 }}>
+                          ไม่มีการแนบรูปถ่ายบัตรประชาชน
+                        </Text>
+                      )}
+                    </View>
                   </View>
 
                   {/* SECTION 3: Vehicle & Delivery Zone (ตรวจจับพิกัด GPS ก่อน) */}
@@ -2192,10 +3545,10 @@ export default function AdminVerifyScreen() {
 
                     <View style={styles.auditRowItem}>
                       <Text style={styles.auditLabel}>ตำแหน่งพิกัด GPS ที่จับได้:</Text>
-                      <Text style={[styles.auditValueBold, { color: '#FFFFFF' }]}>
+                      <Text style={[styles.auditValueBold, { color: '#0F172A' }]}>
                         {selectedUserForAudit.gps_lat && selectedUserForAudit.gps_lng
                           ? `${selectedUserForAudit.gps_lat}, ${selectedUserForAudit.gps_lng}`
-                          : '16.1914, 103.2893'}
+                          : 'ยังไม่มีพิกัด GPS'}
                       </Text>
                     </View>
 
@@ -2212,8 +3565,8 @@ export default function AdminVerifyScreen() {
                         style={styles.openMapLargeBtn}
                         onPress={() =>
                           handleOpenGoogleMaps(
-                            selectedUserForAudit.gps_lat || 16.1914,
-                            selectedUserForAudit.gps_lng || 103.2893
+                            selectedUserForAudit.gps_lat || 16.9688,
+                            selectedUserForAudit.gps_lng || 103.2185
                           )
                         }
                         activeOpacity={0.8}
@@ -2226,8 +3579,8 @@ export default function AdminVerifyScreen() {
 
                     <View style={styles.auditRowItem}>
                       <Text style={styles.auditLabel}>โซนพื้นที่วิ่งงาน:</Text>
-                      <Text style={[styles.auditValueBold, { color: '#FFFFFF', fontSize: 15 }]}>
-                        {selectedUserForAudit.zone || 'เมืองมหาสารคาม'}
+                      <Text style={[styles.auditValueBold, { color: '#0F172A', fontSize: 15 }]}>
+                        {selectedUserForAudit.zone || 'ยังไม่ได้ระบุโซน'}
                       </Text>
                     </View>
 
@@ -2245,7 +3598,7 @@ export default function AdminVerifyScreen() {
 
                     <View style={styles.auditRowItem}>
                       <Text style={styles.auditLabel}>หมายเลขทะเบียนรถ:</Text>
-                      <Text style={[styles.auditValueBold, { color: '#FFFFFF' }]}>
+                      <Text style={[styles.auditValueBold, { color: '#0F172A' }]}>
                         {selectedUserForAudit.vehicle_plate || '-'}
                       </Text>
                     </View>
@@ -2275,7 +3628,7 @@ export default function AdminVerifyScreen() {
                           </TouchableOpacity>
                         </View>
                       ) : (
-                        <Text style={{ color: '#71717A', fontSize: 13, paddingVertical: 6 }}>
+                        <Text style={{ color: '#64748B', fontSize: 13, paddingVertical: 6 }}>
                           ไม่มีรูปถ่ายยานพาหนะแนบมา
                         </Text>
                       )}
@@ -2283,45 +3636,144 @@ export default function AdminVerifyScreen() {
                   </View>
 
                   {/* SECTION 4: Bank Account for Payouts */}
-                  <View style={styles.auditSectionCard}>
-                    <View style={styles.auditSectionTitleRow}>
-                      <Text style={styles.auditSectionNumber}>4</Text>
-                      <Text style={styles.auditSectionTitle}>บัญชีธนาคารสำหรับโอนเงินค่ารอบ (Payout)</Text>
-                    </View>
+                  {(() => {
+                    const rBankName =
+                      selectedUserForAudit.rider_profile?.bank_name ||
+                      selectedUserForAudit.bank_name ||
+                      '-';
+                    const rBankAcc =
+                      selectedUserForAudit.rider_profile?.bank_account ||
+                      selectedUserForAudit.bank_account ||
+                      '-';
+                    const rBankHolder = (
+                      selectedUserForAudit.rider_profile?.bank_account_name ||
+                      selectedUserForAudit.bank_account_name ||
+                      selectedUserForAudit.contract?.bank_account_holder ||
+                      ''
+                    ).trim();
+                    const normApplicant = (selectedUserForAudit.full_name || '').trim().replace(/\s+/g, ' ').toLowerCase();
+                    const normHolder = rBankHolder.replace(/\s+/g, ' ').toLowerCase();
+                    const isHolderMatch = Boolean(normHolder && normApplicant && normHolder === normApplicant);
+                    const rPassbookUri =
+                      selectedUserForAudit.passbook_photo_url ||
+                      selectedUserForAudit.rider_profile?.passbook_photo_url ||
+                      null;
+                    return (
+                      <View style={styles.auditSectionCard}>
+                        <View style={styles.auditSectionTitleRow}>
+                          <Text style={styles.auditSectionNumber}>4</Text>
+                          <Text style={styles.auditSectionTitle}>บัญชีธนาคารสำหรับโอนเงินค่ารอบ (Payout)</Text>
+                        </View>
 
-                    <View style={styles.auditRowItem}>
-                      <Text style={styles.auditLabel}>ข้อมูลบัญชี:</Text>
-                      <Text style={[styles.auditValueBold, { color: '#FFFFFF' }]}>
-                        {selectedUserForAudit.bank}
-                      </Text>
-                    </View>
+                        <View style={styles.auditRowItem}>
+                          <Text style={styles.auditLabel}>ธนาคารที่เลือก:</Text>
+                          <Text style={[styles.auditValueBold, { color: '#0F172A' }]}>
+                            {rBankName}
+                          </Text>
+                        </View>
 
-                    <View style={styles.bankVerifyCheckRow}>
-                      <Text style={styles.bankVerifyCheckText}>
-                        ระบบรองรับการโอน On-Demand Payout เข้าบัญชีนี้โดยตรง
-                      </Text>
-                    </View>
-                  </View>
+                        <View style={styles.auditRowItem}>
+                          <Text style={styles.auditLabel}>เลขที่บัญชีธนาคาร:</Text>
+                          <Text style={[styles.auditValueBold, { color: '#0F172A', fontSize: 16 }]}>
+                            {rBankAcc}
+                          </Text>
+                        </View>
+
+                        <View style={styles.auditRowItem}>
+                          <Text style={styles.auditLabel}>ชื่อบัญชีธนาคาร (ผู้รับโอน):</Text>
+                          <Text style={styles.auditValueBold}>
+                            {rBankHolder || 'ยังไม่ได้ระบุชื่อเจ้าของบัญชี'}
+                          </Text>
+                        </View>
+
+                        {!rBankHolder ? (
+                          <View
+                            style={[
+                              styles.bankVerifyCheckRow,
+                              { backgroundColor: '#FEF3C7', borderColor: '#F59E0B', borderWidth: 1 },
+                            ]}
+                          >
+                            <Text style={[styles.bankVerifyCheckText, { color: '#92400E' }]}>
+                              ⚠️ ผู้สมัครยังไม่ได้ระบุชื่อเจ้าของบัญชีธนาคาร กรุณาตรวจสอบกับหน้าสมุดบัญชีหรือขอให้แก้ไข
+                            </Text>
+                          </View>
+                        ) : isHolderMatch ? (
+                          <View
+                            style={[
+                              styles.bankVerifyCheckRow,
+                              { backgroundColor: '#ECFDF5', borderColor: '#34D399', borderWidth: 1 },
+                            ]}
+                          >
+                            <Text style={[styles.bankVerifyCheckText, { color: '#065F46' }]}>
+                              ✓ ชื่อบัญชีธนาคารตรงกับชื่อผู้สมัครไรเดอร์
+                            </Text>
+                          </View>
+                        ) : (
+                          <View
+                            style={[
+                              styles.bankVerifyCheckRow,
+                              { backgroundColor: '#FFFBEB', borderColor: '#F59E0B', borderWidth: 1 },
+                            ]}
+                          >
+                            <Text style={[styles.bankVerifyCheckText, { color: '#B45309' }]}>
+                              ⚠️ ชื่อบัญชีธนาคาร ("{rBankHolder}") ต่างจากชื่อผู้สมัคร ("{selectedUserForAudit.full_name}") — กรุณาตรวจสอบรูปหน้าสมุดบัญชีและยืนยันสิทธิ์รับเงินโอนก่อนอนุมัติ
+                            </Text>
+                          </View>
+                        )}
+
+                        {/* รูปถ่ายหน้าสมุดบัญชีไรเดอร์ */}
+                        <View style={{ marginTop: 12 }}>
+                          <Text style={[styles.auditLabel, { marginBottom: 6 }]}>
+                            รูปถ่ายหน้าสมุดบัญชีธนาคาร (Passbook):
+                          </Text>
+                          {rPassbookUri ? (
+                            <TouchableOpacity
+                              onPress={() =>
+                                handleOpenFullscreenPhoto(
+                                  rPassbookUri,
+                                  `หน้าสมุดบัญชีไรเดอร์: ${rBankName} ${rBankAcc} (${rBankHolder || selectedUserForAudit.full_name})`
+                                )
+                              }
+                              activeOpacity={0.85}
+                            >
+                              <Image
+                                source={{ uri: rPassbookUri }}
+                                style={styles.auditStorefrontImage}
+                                resizeMode="cover"
+                              />
+                              <View style={styles.auditZoomBadge}>
+                                <Text style={styles.auditZoomBadgeText}>แตะเพื่อดูภาพหน้าสมุดบัญชีขนาดเต็ม</Text>
+                              </View>
+                            </TouchableOpacity>
+                          ) : (
+                            <Text style={{ color: '#64748B', fontSize: 13, paddingVertical: 6 }}>
+                              ไม่มีการแนบรูปถ่ายหน้าสมุดบัญชี
+                            </Text>
+                          )}
+                        </View>
+                      </View>
+                    );
+                  })()}
 
                   {/* SECTION 5: Rider Agreement */}
                   <View style={styles.auditSectionCard}>
                     <View style={styles.auditSectionTitleRow}>
                       <Text style={styles.auditSectionNumber}>5</Text>
-                      <Text style={styles.auditSectionTitle}>สัญญาและข้อตกลงไรเดอร์ <Text style={{ color: '#FACC15' }}>Dumri Delivery</Text></Text>
+                      <Text style={styles.auditSectionTitle}>สัญญาและข้อตกลงไรเดอร์ <Text style={{ color: '#B45309' }}>Dumri Delivery</Text></Text>
                     </View>
 
                     <View style={styles.gpTierMiniTable}>
                       <View style={styles.gpTierMiniRow}>
-                        <Text style={{ color: '#FFFFFF', fontWeight: 'bold', fontSize: 12 }}>100% ค่าจัดส่ง</Text>
-                        <Text style={{ color: '#FFFFFF', fontWeight: 'bold', fontSize: 12 }}>ไรเดอร์รับค่าส่งเต็ม ไม่หัก GP</Text>
+                        <Text style={{ color: '#0F172A', fontWeight: 'bold', fontSize: 12 }}>100% ค่าจัดส่ง</Text>
+                        <Text style={{ color: '#0F172A', fontWeight: 'bold', fontSize: 12 }}>ไรเดอร์รับค่าส่งเต็ม ไม่หัก GP</Text>
                       </View>
                       <View style={styles.gpTierMiniRow}>
-                        <Text style={{ color: '#FFFFFF', fontWeight: 'bold', fontSize: 12 }}>โบนัสพิเศษ</Text>
-                        <Text style={{ color: '#FFFFFF', fontWeight: 'bold', fontSize: 12 }}>+1 บาท ต่อทุก 2 ออเดอร์สำเร็จ</Text>
+                        <Text style={{ color: '#0F172A', fontWeight: 'bold', fontSize: 12 }}>โบนัสพิเศษ</Text>
+                        <Text style={{ color: '#0F172A', fontWeight: 'bold', fontSize: 12 }}>+1 บาท ต่อทุก 2 ออเดอร์สำเร็จ</Text>
                       </View>
                       <View style={styles.gpTierMiniRow}>
-                        <Text style={{ color: '#FFFFFF', fontWeight: 'bold', fontSize: 12 }}>On-Demand Payout</Text>
-                        <Text style={{ color: '#FFFFFF', fontWeight: 'bold', fontSize: 12 }}>เบิกเงินรายวันตามยอดจริง</Text>
+                        <Text style={{ color: '#0F172A', fontWeight: 'bold', fontSize: 12 }}>On-Demand Payout</Text>
+                        <Text style={{ color: '#0F172A', fontWeight: 'bold', fontSize: 12 }}>เบิกเงินรายวันตามยอดจริง</Text>
                       </View>
                     </View>
 
@@ -2335,10 +3787,10 @@ export default function AdminVerifyScreen() {
             </ScrollView>
 
             {/* Sticky Action Footer */}
-            <View style={styles.auditModalFooter}>
+            <View style={[styles.auditModalFooter, { paddingBottom: sheetBottomPad }]}>
               <TouchableOpacity
                 style={{
-                  backgroundColor: '#271010',
+                  backgroundColor: '#FEE2E2',
                   borderWidth: 1.5,
                   borderColor: '#DC2626',
                   paddingHorizontal: 12,
@@ -2354,7 +3806,7 @@ export default function AdminVerifyScreen() {
                 }}
                 activeOpacity={0.8}
               >
-                <Text style={{ color: '#FCA5A5', fontSize: 13, fontWeight: '800' }}>
+                <Text style={{ color: '#DC2626', fontSize: 13, fontWeight: '800' }}>
                   🚫 ไม่ผ่าน / ลบทิ้ง
                 </Text>
               </TouchableOpacity>
@@ -2362,7 +3814,7 @@ export default function AdminVerifyScreen() {
                 style={[
                   styles.modalRejectBtn,
                   (selectedUserForAudit?.status === 'needs_revision' || selectedUserForAudit?.status === 'rejected') && {
-                    backgroundColor: '#27272A',
+                    backgroundColor: '#F1F5F9',
                     borderColor: '#FACC15',
                   },
                   { flex: 1 },
@@ -2377,7 +3829,7 @@ export default function AdminVerifyScreen() {
                   style={[
                     styles.modalRejectBtnText,
                     (selectedUserForAudit?.status === 'needs_revision' || selectedUserForAudit?.status === 'rejected') && {
-                      color: '#FACC15',
+                      color: '#B45309',
                     },
                   ]}
                 >
@@ -2400,6 +3852,13 @@ export default function AdminVerifyScreen() {
           </SafeAreaView>
         </View>
       </Modal>
+
+      {/* Official A4 Application Print Modal */}
+      <ApplicationPrintModal
+        visible={showPrintModal}
+        onClose={() => setShowPrintModal(false)}
+        data={printData}
+      />
 
       {/* ========================================================================= */}
       {/* FULLSCREEN PHOTO PREVIEW MODAL (ดูภาพขนาดเต็ม)                             */}
@@ -2450,7 +3909,7 @@ export default function AdminVerifyScreen() {
             <TextInput
               style={styles.rejectInput}
               placeholder="เช่น เลขบัญชีไม่ตรงกับชื่อผู้ถือ, เอกสารภาพถ่ายสมุดบัญชีไม่ชัดเจน"
-              placeholderTextColor="#71717A"
+              placeholderTextColor="#94A3B8"
               multiline
               numberOfLines={3}
               value={rejectionReasonText}
@@ -2492,7 +3951,7 @@ export default function AdminVerifyScreen() {
             <TextInput
               style={styles.rejectInput}
               placeholder="เช่น ภาพถ่ายใบขับขี่ไม่ชัดเจน/หมดอายุ, เลขบัญชีไม่ตรงกับชื่อไรเดอร์"
-              placeholderTextColor="#71717A"
+              placeholderTextColor="#94A3B8"
               multiline
               numberOfLines={3}
               value={riderRejectionReasonText}
@@ -2560,17 +4019,17 @@ export default function AdminVerifyScreen() {
                   <TouchableOpacity
                     key={preset}
                     style={{
-                      backgroundColor: isSelected ? '#3F3F46' : '#27272A',
+                      backgroundColor: isSelected ? '#F1F5F9' : '#F1F5F9',
                       paddingHorizontal: 8,
                       paddingVertical: 6,
                       borderRadius: 6,
                       borderWidth: 1,
-                      borderColor: isSelected ? '#FACC15' : '#3F3F46',
+                      borderColor: isSelected ? '#FACC15' : '#CBD5E1',
                     }}
                     onPress={() => setUserRejectionReason(textOnly)}
                     activeOpacity={0.7}
                   >
-                    <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '700' }}>{preset}</Text>
+                    <Text style={{ color: '#0F172A', fontSize: 11, fontWeight: '700' }}>{preset}</Text>
                   </TouchableOpacity>
                 );
               })}
@@ -2579,7 +4038,7 @@ export default function AdminVerifyScreen() {
             <TextInput
               style={styles.rejectInput}
               placeholder="พิมพ์ระบุเหตุผล หรือคำแนะนำในการแก้ไขเอกสาร..."
-              placeholderTextColor="#71717A"
+              placeholderTextColor="#94A3B8"
               multiline
               numberOfLines={3}
               value={userRejectionReason}
@@ -2593,15 +4052,15 @@ export default function AdminVerifyScreen() {
                 marginBottom: 12,
                 paddingTop: 12,
                 borderTopWidth: 1,
-                borderTopColor: '#27272A',
+                borderTopColor: '#E2E8F0',
               }}
             >
-              <Text style={{ color: '#A1A1AA', fontSize: 11, marginBottom: 8, fontWeight: '600' }}>
+              <Text style={{ color: '#475569', fontSize: 11, marginBottom: 8, fontWeight: '600' }}>
                 หรือ หากผู้สมัครขาดคุณสมบัติ / ไม่ผ่านเกณฑ์ (ยกเลิกถาวร):
               </Text>
               <TouchableOpacity
                 style={{
-                  backgroundColor: '#2A0E0E',
+                  backgroundColor: '#FEE2E2',
                   borderWidth: 1.5,
                   borderColor: '#DC2626',
                   borderRadius: 8,
@@ -2617,10 +4076,10 @@ export default function AdminVerifyScreen() {
               >
                 <Text style={{ fontSize: 16 }}>🚫</Text>
                 <View style={{ alignItems: 'center' }}>
-                  <Text style={{ color: '#FCA5A5', fontSize: 13, fontWeight: '800' }}>
+                  <Text style={{ color: '#DC2626', fontSize: 13, fontWeight: '800' }}>
                     ไม่ผ่านคุณสมบัติ (ยกเลิกแล้วนำออกจากรายการทันที)
                   </Text>
-                  <Text style={{ color: '#9CA3AF', fontSize: 10, marginTop: 1 }}>
+                  <Text style={{ color: '#475569', fontSize: 10, marginTop: 1 }}>
                     ไม่ต้องระบุเหตุผล • ตัดสิทธิ์และลบใบสมัครออกจากหน้านี้ทันที
                   </Text>
                 </View>
@@ -2649,14 +4108,350 @@ export default function AdminVerifyScreen() {
           </View>
         </View>
       </Modal>
+
+      {/* ========================================================================= */}
+      {/* EXPORT FINANCIAL AUDIT REPORT & EMAIL DISPATCH MODAL                       */}
+      {/* ========================================================================= */}
+      <Modal
+        visible={showExportModal}
+        transparent={true}
+        animationType="fade"
+        onRequestClose={() => setShowExportModal(false)}
+      >
+        <View style={styles.exportModalOverlay}>
+          <View style={[styles.exportModalCard, { paddingBottom: sheetBottomPad }]}>
+            {/* Header */}
+            <View style={styles.exportModalHeader}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.exportModalTitle}>📄 ส่งออกรายงานบัญชีรายจ่าย & งบดุล</Text>
+                <Text style={styles.exportModalSub}>
+                  DUMRI Financial Audit • ข้อมูลช่วงเวลา: {expensePeriod === 'today' ? 'วันนี้' : expensePeriod === '7days' ? '7 วันล่าสุด' : expensePeriod === 'month' ? 'เดือนนี้' : 'ทั้งหมด'}
+                </Text>
+              </View>
+              <TouchableOpacity
+                style={styles.exportModalCloseBtn}
+                onPress={() => setShowExportModal(false)}
+              >
+                <TabIcon name="close" size={18} color="#475569" />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView style={{ maxHeight: 420 }} showsVerticalScrollIndicator={false}>
+              {/* Recipient Email Input */}
+              <View style={styles.exportInputGroup}>
+                <Text style={styles.exportInputLabel}>
+                  อีเมลฝ่ายบัญชี / ผู้รับรายงาน (Destination Email) *
+                </Text>
+                <TextInput
+                  style={styles.exportTextInput}
+                  value={targetEmail}
+                  onChangeText={setTargetEmail}
+                  placeholder="เช่น accounting@dumri.app"
+                  placeholderTextColor="#94A3B8"
+                  keyboardType="email-address"
+                  autoCapitalize="none"
+                />
+                <Text style={styles.exportInputHint}>
+                  ระบบจะสร้างเนื้อหารายงานครบทุกหมวดหมู่ และส่งต่อไปยังอีเมลนี้
+                </Text>
+              </View>
+
+              {/* Financial Snapshot Box */}
+              <View style={styles.exportSnapshotBox}>
+                <Text style={styles.exportSnapshotTitle}>📊 ข้อมูลการเงินที่จะถูกส่งออก:</Text>
+                <View style={styles.exportSnapshotRow}>
+                  <Text style={styles.exportSnapshotKey}>• รายได้ระบบ (Gross Revenue):</Text>
+                  <Text style={[styles.exportSnapshotVal, { color: '#B45309' }]}>
+                    ฿{(financialSummary?.totalPlatformRevenue ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                  </Text>
+                </View>
+                <View style={styles.exportSnapshotRow}>
+                  <Text style={styles.exportSnapshotKey}>• ยอดโอนจ่ายไรเดอร์ (100% ไม่หัก GP):</Text>
+                  <Text style={[styles.exportSnapshotVal, { color: '#DC2626' }]}>
+                    -฿{(financialSummary?.totalRiderPayouts ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                  </Text>
+                </View>
+                <View style={styles.exportSnapshotRow}>
+                  <Text style={styles.exportSnapshotKey}>• ยอดโอนค่าอาหารให้ร้านค้า:</Text>
+                  <Text style={[styles.exportSnapshotVal, { color: '#DC2626' }]}>
+                    -฿{(financialSummary?.totalMerchantPayouts ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                  </Text>
+                </View>
+                <View style={styles.exportSnapshotRow}>
+                  <Text style={styles.exportSnapshotKey}>• ยอดเงินโอนจ่ายตามคำขอถอน:</Text>
+                  <Text style={[styles.exportSnapshotVal, { color: '#DC2626' }]}>
+                    -฿{(financialSummary?.totalWithdrawalsPaid ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                  </Text>
+                </View>
+                <View style={styles.exportSnapshotRow}>
+                  <Text style={styles.exportSnapshotKey}>• ต้นทุนระบบ (Maps / Cloud / Gateway):</Text>
+                  <Text style={[styles.exportSnapshotVal, { color: '#DC2626' }]}>
+                    -฿{(financialSummary?.totalOperatingBilledCosts ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                  </Text>
+                </View>
+                <View style={[styles.exportSnapshotRow, { borderTopWidth: 1, borderTopColor: '#E2E8F0', paddingTop: 6, marginTop: 4 }]}>
+                  <Text style={[styles.exportSnapshotKey, { fontWeight: '800', color: '#0F172A' }]}>• กำไรสุทธิคงเหลือ (Net Balance):</Text>
+                  <Text style={[styles.exportSnapshotVal, { color: '#15803D', fontWeight: '900', fontSize: 14 }]}>
+                    ฿{(financialSummary?.netOperatingBalance ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                  </Text>
+                </View>
+                <Text style={styles.exportSnapshotCount}>
+                  จำนวนออเดอร์ที่คำนวณ: {financialSummary?.totalCompletedOrders ?? 0} รายการ • รายการแจกแจง: {financialSummary?.items?.length ?? 0} บิล
+                </Text>
+              </View>
+
+              {/* Automated Mail Server Notice */}
+              <View style={styles.exportMailerNotice}>
+                <Text style={styles.exportMailerNoticeTitle}>💡 ข้อมูลการจัดส่งรายงาน:</Text>
+                <Text style={styles.exportMailerNoticeText}>
+                  เมื่อกดปุ่ม "ส่งอีเมลทันที" ระบบจะเปิดหน้าต่างเขียนจดหมายของ Gmail / โปรแกรมเมลพร้อมกรอกข้อมูลตารางบัญชีครบทุกตัวเลข หรือสามารถกดดาวน์โหลดไฟล์ CSV สำหรับเปิดใน Microsoft Excel ได้ทันทีครับ
+                </Text>
+              </View>
+            </ScrollView>
+
+            {/* Action Buttons */}
+            <View style={styles.exportActionColumn}>
+              <TouchableOpacity
+                style={styles.exportEmailActionBtn}
+                onPress={handleSendEmailReport}
+                disabled={sendingEmail}
+                activeOpacity={0.85}
+              >
+                {sendingEmail ? (
+                  <ActivityIndicator size="small" color="#000000" />
+                ) : (
+                  <Text style={styles.exportEmailActionBtnText}>
+                    📧 ส่งอีเมลทันทีไปยัง {targetEmail || 'อีเมลฝ่ายบัญชี'}
+                  </Text>
+                )}
+              </TouchableOpacity>
+
+              <View style={styles.exportSecondaryRow}>
+                <TouchableOpacity
+                  style={styles.exportCsvBtn}
+                  onPress={handleDownloadCsvReport}
+                  activeOpacity={0.8}
+                >
+                  <Text style={styles.exportCsvBtnText}>📥 ดาวน์โหลดไฟล์ CSV/Excel</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={styles.exportCopyBtn}
+                  onPress={handleCopyReportToClipboard}
+                  activeOpacity={0.8}
+                >
+                  <Text style={styles.exportCopyBtnText}>📋 คัดลอกข้อความสรุป</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
+
+  /* FINANCIAL & EXPENSES TAB STYLES */
+  expenseHeaderBanner: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1.5,
+    borderColor: '#FACC15',
+    borderRadius: 14,
+    padding: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  expenseHeaderTitle: {
+    color: '#0F172A',
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  expenseHeaderSub: {
+    color: '#475569',
+    fontSize: 12,
+    marginTop: 4,
+  },
+  exportReportBtn: {
+    backgroundColor: '#FACC15',
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    borderRadius: 10,
+  },
+  exportReportBtnText: {
+    color: '#000000',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  periodFilterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#FFFFFF',
+    padding: 10,
+    borderRadius: 10,
+  },
+  periodLabel: {
+    color: '#475569',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  periodBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  periodBtnActive: {
+    backgroundColor: '#FACC15',
+    borderColor: '#FACC15',
+  },
+  periodBtnText: {
+    color: '#0F172A',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  periodBtnTextActive: {
+    color: '#000000',
+    fontWeight: '900',
+  },
+  kpiGrid: {
+    gap: 10,
+  },
+  kpiCard: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 12,
+    padding: 14,
+    gap: 4,
+  },
+  kpiCardRed: {
+    backgroundColor: '#FEE2E2',
+    borderColor: '#EF4444',
+  },
+  kpiCardGreen: {
+    backgroundColor: '#DCFCE7',
+    borderColor: '#22C55E',
+  },
+  kpiLabel: {
+    color: '#475569',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  kpiValue: {
+    color: '#0F172A',
+    fontSize: 22,
+    fontWeight: '900',
+  },
+  kpiValueRed: {
+    color: '#DC2626',
+    fontSize: 24,
+    fontWeight: '900',
+  },
+  kpiValueOrange: {
+    color: '#B45309',
+    fontSize: 22,
+    fontWeight: '900',
+  },
+  kpiValueGreen: {
+    color: '#15803D',
+    fontSize: 22,
+    fontWeight: '900',
+  },
+  kpiSub: {
+    color: '#64748B',
+    fontSize: 11,
+  },
+  expenseSectionHeader: {
+    marginTop: 8,
+    gap: 2,
+  },
+  expenseSectionTitle: {
+    color: '#0F172A',
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  expenseSectionSub: {
+    color: '#64748B',
+    fontSize: 11,
+  },
+  expenseCard: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 12,
+    padding: 14,
+    gap: 8,
+  },
+  expenseCardTopRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  expenseItemTitle: {
+    color: '#0F172A',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  expenseCategoryBadge: {
+    color: '#B45309',
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  expenseAmountText: {
+    color: '#DC2626',
+    fontSize: 16,
+    fontWeight: '900',
+  },
+  expenseStatusBadge: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+    marginTop: 3,
+  },
+  expenseStatusBadgePaid: {
+    backgroundColor: '#DCFCE7',
+  },
+  expenseStatusBadgeBilled: {
+    backgroundColor: '#FEF9C3',
+  },
+  expenseStatusBadgeText: {
+    color: '#0F172A',
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  expenseDetailText: {
+    color: '#334155',
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  expenseMetaRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    borderTopWidth: 1,
+    borderTopColor: '#E2E8F0',
+    paddingTop: 6,
+  },
+  expenseTimeText: {
+    color: '#64748B',
+    fontSize: 11,
+  },
+  expenseOrderTag: {
+    color: '#475569',
+    fontSize: 11,
+    fontWeight: '600',
+  },
+
   safeContainer: {
     flex: 1,
-    backgroundColor: '#050505',
+    backgroundColor: '#FFFFFF',
   },
   header: {
     flexDirection: 'row',
@@ -2666,28 +4461,41 @@ const styles = StyleSheet.create({
     paddingTop: Platform.OS === 'android' ? 36 : 10,
     paddingBottom: 12,
     borderBottomWidth: 1,
-    borderBottomColor: '#18181B',
-    backgroundColor: '#0A0A0A',
+    borderBottomColor: '#E2E8F0',
+    backgroundColor: '#FFFFFF',
   },
   headerTitle: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 18,
     fontWeight: '900',
   },
   headerSubtitle: {
-    color: '#A1A1AA',
+    color: '#475569',
     fontSize: 11,
     marginTop: 2,
   },
   refreshBtn: {
     padding: 8,
-    backgroundColor: '#1E1E22',
+    backgroundColor: '#F8FAFC',
     borderRadius: 8,
   },
+  markAllReadBtn: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#F59E0B',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  markAllReadBtnText: {
+    color: '#B45309',
+    fontSize: 11,
+    fontWeight: '800',
+  },
   tabsContainer: {
-    backgroundColor: '#0D0D10',
+    backgroundColor: '#FFFFFF',
     borderBottomWidth: 1,
-    borderBottomColor: '#1E1E24',
+    borderBottomColor: '#E2E8F0',
   },
   tabsScrollContent: {
     paddingHorizontal: 14,
@@ -2698,54 +4506,62 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: 10,
-    backgroundColor: '#16161A',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#2A2A30',
+    borderColor: '#E2E8F0',
     alignItems: 'center',
     justifyContent: 'center',
   },
+  tabBtnActive: {
+    backgroundColor: '#FACC15',
+    borderColor: '#FACC15',
+  },
+  tabBtnTextActive: {
+    color: '#000000',
+    fontWeight: '900',
+  },
   tabBtnActiveGreen: {
-    backgroundColor: '#27272A',
-    borderColor: '#FFFFFF',
+    backgroundColor: '#FACC15',
+    borderColor: '#FACC15',
   },
   tabBtnTextActiveGreen: {
-    color: '#FFFFFF',
-    fontWeight: '800',
+    color: '#000000',
+    fontWeight: '900',
   },
   tabBtnActiveOrange: {
-    backgroundColor: '#27272A',
-    borderColor: '#FFFFFF',
+    backgroundColor: '#FACC15',
+    borderColor: '#FACC15',
   },
   tabBtnTextActiveOrange: {
-    color: '#FFFFFF',
-    fontWeight: '800',
+    color: '#000000',
+    fontWeight: '900',
   },
   tabBtnActiveAmber: {
-    backgroundColor: '#27272A',
-    borderColor: '#FFFFFF',
+    backgroundColor: '#FACC15',
+    borderColor: '#FACC15',
   },
   tabBtnTextActiveAmber: {
-    color: '#FFFFFF',
-    fontWeight: '800',
+    color: '#000000',
+    fontWeight: '900',
   },
   tabBtnActiveGold: {
-    backgroundColor: '#27272A',
-    borderColor: '#FFFFFF',
+    backgroundColor: '#FACC15',
+    borderColor: '#FACC15',
   },
   tabBtnTextActiveGold: {
-    color: '#FFFFFF',
-    fontWeight: '800',
+    color: '#000000',
+    fontWeight: '900',
   },
   tabBtnActiveBlue: {
-    backgroundColor: '#27272A',
-    borderColor: '#FFFFFF',
+    backgroundColor: '#FACC15',
+    borderColor: '#FACC15',
   },
   tabBtnTextActiveBlue: {
-    color: '#FFFFFF',
-    fontWeight: '800',
+    color: '#000000',
+    fontWeight: '900',
   },
   tabBtnText: {
-    color: '#A1A1AA',
+    color: '#475569',
     fontSize: 12,
     fontWeight: '700',
   },
@@ -2763,7 +4579,7 @@ const styles = StyleSheet.create({
     padding: 32,
   },
   loadingText: {
-    color: '#A1A1AA',
+    color: '#475569',
     fontSize: 13,
     marginTop: 10,
   },
@@ -2774,13 +4590,13 @@ const styles = StyleSheet.create({
     padding: 40,
   },
   emptyTitle: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 16,
     fontWeight: '800',
     marginBottom: 6,
   },
   emptySubtitle: {
-    color: '#71717A',
+    color: '#64748B',
     fontSize: 12,
     textAlign: 'center',
     lineHeight: 18,
@@ -2788,15 +4604,15 @@ const styles = StyleSheet.create({
 
   // Merchant card
   cardMerchant: {
-    backgroundColor: '#121215',
+    backgroundColor: '#F8FAFC',
     borderRadius: 16,
     padding: 16,
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     marginBottom: 14,
   },
   badgeMerchant: {
-    backgroundColor: 'rgba(250, 204, 21, 0.15)',
+    backgroundColor: '#FEF9C3',
     borderWidth: 1,
     borderColor: '#FACC15',
     paddingHorizontal: 8,
@@ -2804,7 +4620,7 @@ const styles = StyleSheet.create({
     borderRadius: 6,
   },
   badgeMerchantText: {
-    color: '#FACC15',
+    color: '#B45309',
     fontSize: 11,
     fontWeight: '800',
   },
@@ -2817,12 +4633,12 @@ const styles = StyleSheet.create({
     borderRadius: 6,
   },
   badgeStatusNeedsRevisionText: {
-    color: '#FB923C',
+    color: '#C2410C',
     fontSize: 11,
     fontWeight: '800',
   },
   badgeStatusPending: {
-    backgroundColor: 'rgba(250, 204, 21, 0.15)',
+    backgroundColor: '#FEF9C3',
     borderWidth: 1,
     borderColor: '#FACC15',
     paddingHorizontal: 8,
@@ -2830,12 +4646,12 @@ const styles = StyleSheet.create({
     borderRadius: 6,
   },
   badgeStatusPendingText: {
-    color: '#FACC15',
+    color: '#B45309',
     fontSize: 11,
     fontWeight: '800',
   },
   rejectionNoticeCard: {
-    backgroundColor: '#1E1410',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
     borderColor: '#F97316',
     borderRadius: 10,
@@ -2850,33 +4666,33 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   rejectionNoticeTitle: {
-    color: '#FB923C',
+    color: '#C2410C',
     fontSize: 12,
     fontWeight: '800',
   },
   rejectionNoticeTime: {
-    color: '#A1A1AA',
+    color: '#475569',
     fontSize: 11,
   },
   rejectionNoticeBody: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 12,
     lineHeight: 18,
     marginBottom: 4,
   },
   rejectionNoticeSub: {
-    color: '#9CA3AF',
+    color: '#475569',
     fontSize: 11,
   },
   merchantShopName: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 17,
     fontWeight: '900',
     marginTop: 8,
     marginBottom: 4,
   },
   merchantOwnerText: {
-    color: '#A1A1AA',
+    color: '#475569',
     fontSize: 13,
     marginBottom: 8,
   },
@@ -2890,21 +4706,21 @@ const styles = StyleSheet.create({
   storefrontPhoto: {
     width: '100%',
     height: 160,
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
   },
   zoomOverlayBadge: {
     position: 'absolute',
     bottom: 8,
     right: 8,
-    backgroundColor: 'rgba(0, 0, 0, 0.75)',
+    backgroundColor: 'rgba(15, 23, 42, 0.55)',
     borderRadius: 6,
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderWidth: 1,
-    borderColor: '#3F3F46',
+    borderColor: '#CBD5E1',
   },
   zoomOverlayText: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 10,
     fontWeight: '700',
   },
@@ -2912,49 +4728,49 @@ const styles = StyleSheet.create({
   locationSummaryBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#18181C',
+    backgroundColor: '#F8FAFC',
     borderRadius: 10,
     padding: 10,
     borderWidth: 1,
-    borderColor: '#2E2E38',
+    borderColor: '#CBD5E1',
     marginVertical: 8,
     gap: 8,
   },
   locSummaryLabel: {
     fontSize: 11,
     fontWeight: '700',
-    color: '#FFFFFF',
+    color: '#0F172A',
     marginBottom: 2,
   },
   locSummaryText: {
     fontSize: 12,
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontWeight: '600',
   },
   locGpsText: {
     fontSize: 10,
-    color: '#FFFFFF',
+    color: '#0F172A',
     marginTop: 2,
     fontWeight: '600',
   },
   mapPinBtn: {
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
     borderWidth: 1,
-    borderColor: '#3F3F46',
+    borderColor: '#CBD5E1',
     paddingHorizontal: 10,
     paddingVertical: 8,
     borderRadius: 8,
   },
   mapPinBtnText: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 11,
     fontWeight: '800',
   },
 
   deepAuditBtn: {
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
     borderWidth: 1,
-    borderColor: '#3F3F46',
+    borderColor: '#CBD5E1',
     borderRadius: 10,
     paddingVertical: 10,
     paddingHorizontal: 12,
@@ -2962,22 +4778,22 @@ const styles = StyleSheet.create({
     marginVertical: 8,
   },
   deepAuditBtnText: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 12,
     fontWeight: '800',
   },
 
   // Rider card
   cardRider: {
-    backgroundColor: '#121215',
+    backgroundColor: '#F8FAFC',
     borderRadius: 16,
     padding: 16,
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     marginBottom: 14,
   },
   badgeRider: {
-    backgroundColor: 'rgba(250, 204, 21, 0.15)',
+    backgroundColor: '#FEF9C3',
     borderWidth: 1,
     borderColor: '#FACC15',
     paddingHorizontal: 8,
@@ -2985,30 +4801,30 @@ const styles = StyleSheet.create({
     borderRadius: 6,
   },
   badgeRiderText: {
-    color: '#FACC15',
+    color: '#B45309',
     fontSize: 11,
     fontWeight: '800',
   },
   riderName: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 17,
     fontWeight: '900',
     marginTop: 8,
     marginBottom: 4,
   },
   riderContact: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 13,
     marginBottom: 8,
   },
 
   // Withdrawal card
   cardWithdrawal: {
-    backgroundColor: '#141310',
+    backgroundColor: '#FFFFFF',
     borderRadius: 16,
     padding: 16,
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     marginBottom: 14,
   },
   badgeWithdrawal: {
@@ -3017,17 +4833,17 @@ const styles = StyleSheet.create({
     borderRadius: 6,
   },
   badgeWdRider: {
-    backgroundColor: 'rgba(250, 204, 21, 0.15)',
+    backgroundColor: '#FEF9C3',
     borderWidth: 1,
     borderColor: '#FACC15',
   },
   badgeWdMerchant: {
-    backgroundColor: 'rgba(250, 204, 21, 0.15)',
+    backgroundColor: '#FEF9C3',
     borderWidth: 1,
     borderColor: '#FACC15',
   },
   badgeWithdrawalText: {
-    color: '#FACC15',
+    color: '#B45309',
     fontSize: 11,
     fontWeight: '800',
   },
@@ -3038,57 +4854,57 @@ const styles = StyleSheet.create({
     marginVertical: 8,
     paddingVertical: 6,
     borderBottomWidth: 1,
-    borderBottomColor: '#25231C',
+    borderBottomColor: '#E2E8F0',
   },
   wdAmountLabel: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 13,
     fontWeight: '700',
   },
   wdAmountValue: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 20,
     fontWeight: '900',
   },
   wdRequesterText: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 13,
     marginBottom: 10,
   },
   wdBankBox: {
-    backgroundColor: '#1A1813',
+    backgroundColor: '#F8FAFC',
     borderRadius: 10,
     padding: 10,
     borderWidth: 1,
-    borderColor: '#302B1D',
+    borderColor: '#E2E8F0',
     gap: 3,
     marginBottom: 10,
   },
   wdBankTitle: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 11,
     fontWeight: '800',
     marginBottom: 2,
   },
   wdBankDetail: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 12,
   },
   refInputGroup: {
     marginBottom: 12,
   },
   refInputLabel: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 11,
     fontWeight: '700',
     marginBottom: 4,
   },
   refInput: {
-    backgroundColor: '#1E1E24',
+    backgroundColor: '#F1F5F9',
     borderWidth: 1,
-    borderColor: '#33333D',
+    borderColor: '#CBD5E1',
     borderRadius: 8,
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 12,
     paddingHorizontal: 10,
     paddingVertical: 6,
@@ -3096,11 +4912,11 @@ const styles = StyleSheet.create({
 
   // Slip card
   cardSlip: {
-    backgroundColor: '#111114',
+    backgroundColor: '#FFFFFF',
     borderRadius: 16,
     padding: 16,
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     marginBottom: 14,
   },
 
@@ -3111,41 +4927,41 @@ const styles = StyleSheet.create({
     marginBottom: 6,
   },
   orderNo: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 15,
     fontWeight: '800',
   },
   amountText: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 16,
     fontWeight: '900',
   },
   customerName: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 13,
     fontWeight: '700',
     marginBottom: 2,
   },
   methodText: {
-    color: '#E4E4E7',
+    color: '#0F172A',
     fontSize: 12,
     marginBottom: 2,
   },
   timeText: {
-    color: '#A1A1AA',
+    color: '#475569',
     fontSize: 11,
   },
   metaBox: {
-    backgroundColor: '#16161A',
+    backgroundColor: '#F8FAFC',
     borderRadius: 10,
     padding: 10,
     marginVertical: 8,
     gap: 4,
     borderWidth: 1,
-    borderColor: '#24242A',
+    borderColor: '#E2E8F0',
   },
   metaText: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 12,
     lineHeight: 16,
   },
@@ -3153,26 +4969,26 @@ const styles = StyleSheet.create({
     marginTop: 4,
     paddingHorizontal: 6,
     paddingVertical: 3,
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
     borderRadius: 6,
     alignSelf: 'flex-start',
   },
   gpBadgeText: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 11,
     fontWeight: '700',
   },
   viewSlipBtn: {
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
     borderWidth: 1,
-    borderColor: '#3F3F46',
+    borderColor: '#CBD5E1',
     paddingVertical: 8,
     borderRadius: 8,
     alignItems: 'center',
     marginVertical: 10,
   },
   viewSlipBtnText: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 12,
     fontWeight: '700',
   },
@@ -3184,7 +5000,7 @@ const styles = StyleSheet.create({
   },
   rejectBtn: {
     flex: 1,
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
     paddingVertical: 10,
     borderRadius: 10,
     alignItems: 'center',
@@ -3200,7 +5016,7 @@ const styles = StyleSheet.create({
   },
   approveBtnGreen: {
     flex: 2,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#FACC15',
     paddingVertical: 10,
     borderRadius: 10,
     alignItems: 'center',
@@ -3212,7 +5028,7 @@ const styles = StyleSheet.create({
   },
   approveBtnOrange: {
     flex: 2,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#FACC15',
     paddingVertical: 10,
     borderRadius: 10,
     alignItems: 'center',
@@ -3224,7 +5040,7 @@ const styles = StyleSheet.create({
   },
   approveBtnGold: {
     flex: 2,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#FACC15',
     paddingVertical: 10,
     borderRadius: 10,
     alignItems: 'center',
@@ -3236,7 +5052,7 @@ const styles = StyleSheet.create({
   },
   approveBtnBlue: {
     flex: 2,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#FACC15',
     paddingVertical: 10,
     borderRadius: 10,
     alignItems: 'center',
@@ -3250,11 +5066,11 @@ const styles = StyleSheet.create({
   // Comprehensive Audit Modal Styles
   auditModalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.85)',
+    backgroundColor: 'rgba(15, 23, 42, 0.55)',
   },
   auditModalContainer: {
     flex: 1,
-    backgroundColor: '#09090B',
+    backgroundColor: '#FFFFFF',
   },
   auditModalHeader: {
     flexDirection: 'row',
@@ -3263,29 +5079,57 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 12,
     borderBottomWidth: 1,
-    borderBottomColor: '#27272A',
-    backgroundColor: '#121214',
+    borderBottomColor: '#E2E8F0',
+    backgroundColor: '#FFFFFF',
   },
   auditModalTitle: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 15,
     fontWeight: '900',
   },
   auditModalSub: {
-    color: '#A1A1AA',
+    color: '#475569',
     fontSize: 11,
     marginTop: 2,
   },
   auditCloseBtn: {
     paddingHorizontal: 10,
     paddingVertical: 6,
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
     borderRadius: 8,
   },
   auditCloseBtnText: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 12,
     fontWeight: '700',
+  },
+  auditPrintBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    backgroundColor: '#FEF9C3',
+    borderWidth: 1,
+    borderColor: '#EAB308',
+    borderRadius: 8,
+  },
+  auditPrintBtnText: {
+    color: '#854D0E',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  cardPrintBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    backgroundColor: '#FEF9C3',
+    borderWidth: 1.5,
+    borderColor: '#EAB308',
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cardPrintBtnText: {
+    color: '#854D0E',
+    fontSize: 12,
+    fontWeight: '800',
   },
   auditModalScrollContent: {
     padding: 16,
@@ -3293,11 +5137,11 @@ const styles = StyleSheet.create({
     paddingBottom: 30,
   },
   auditSectionCard: {
-    backgroundColor: '#121215',
+    backgroundColor: '#F8FAFC',
     borderRadius: 14,
     padding: 14,
     borderWidth: 1,
-    borderColor: '#24242A',
+    borderColor: '#E2E8F0',
     gap: 8,
   },
   auditSectionTitleRow: {
@@ -3307,23 +5151,23 @@ const styles = StyleSheet.create({
     marginBottom: 6,
     paddingBottom: 8,
     borderBottomWidth: 1,
-    borderBottomColor: '#1E1E24',
+    borderBottomColor: '#E2E8F0',
   },
   auditSectionNumber: {
     width: 22,
     height: 22,
     borderRadius: 11,
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
     borderWidth: 1,
-    borderColor: '#3F3F46',
-    color: '#FFFFFF',
+    borderColor: '#CBD5E1',
+    color: '#0F172A',
     fontSize: 12,
     fontWeight: '800',
     textAlign: 'center',
     lineHeight: 20,
   },
   auditSectionTitle: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 14,
     fontWeight: '800',
   },
@@ -3334,55 +5178,55 @@ const styles = StyleSheet.create({
     paddingVertical: 3,
   },
   auditLabel: {
-    color: '#A1A1AA',
+    color: '#475569',
     fontSize: 12,
     fontWeight: '600',
     flex: 1,
   },
   auditValue: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 12,
     fontWeight: '500',
     flex: 1.4,
     textAlign: 'right',
   },
   auditValueBold: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 13,
     fontWeight: '700',
     flex: 1.4,
     textAlign: 'right',
   },
   callSmallBtn: {
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
     borderWidth: 1,
-    borderColor: '#3F3F46',
+    borderColor: '#CBD5E1',
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 6,
   },
   callSmallBtnText: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 10,
     fontWeight: '800',
   },
   auditChipPill: {
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
     borderWidth: 1,
-    borderColor: '#3F3F46',
+    borderColor: '#CBD5E1',
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 6,
   },
   auditChipPillText: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 11,
     fontWeight: '700',
   },
   openMapLargeBtn: {
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
     borderWidth: 1,
-    borderColor: '#3F3F46',
+    borderColor: '#CBD5E1',
     borderRadius: 10,
     paddingVertical: 10,
     paddingHorizontal: 12,
@@ -3390,19 +5234,19 @@ const styles = StyleSheet.create({
     marginTop: 6,
   },
   openMapLargeBtnText: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 12,
     fontWeight: '800',
   },
   storefrontNoteBox: {
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderRadius: 8,
     padding: 8,
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
   },
   storefrontNoteText: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 11,
     lineHeight: 16,
   },
@@ -3410,23 +5254,23 @@ const styles = StyleSheet.create({
     width: '100%',
     height: 200,
     borderRadius: 10,
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#3F3F46',
+    borderColor: '#CBD5E1',
   },
   auditZoomBadge: {
     position: 'absolute',
     bottom: 10,
     right: 10,
-    backgroundColor: 'rgba(0, 0, 0, 0.8)',
+    backgroundColor: 'rgba(15, 23, 42, 0.55)',
     borderRadius: 6,
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderWidth: 1,
-    borderColor: '#52525B',
+    borderColor: '#CBD5E1',
   },
   auditZoomBadgeText: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 11,
     fontWeight: '700',
   },
@@ -3434,39 +5278,39 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
     borderRadius: 8,
     padding: 8,
     borderWidth: 1,
-    borderColor: '#3F3F46',
+    borderColor: '#CBD5E1',
     marginTop: 4,
   },
   bankVerifyCheckText: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 11,
     fontWeight: '700',
   },
   gpContractVerifiedBadge: {
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
     borderWidth: 1,
-    borderColor: '#3F3F46',
+    borderColor: '#CBD5E1',
     borderRadius: 8,
     padding: 8,
     alignItems: 'center',
     marginBottom: 6,
   },
   gpContractVerifiedText: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 12,
     fontWeight: '800',
   },
   gpTierMiniTable: {
-    backgroundColor: '#17171C',
+    backgroundColor: '#F8FAFC',
     borderRadius: 8,
     padding: 10,
     gap: 6,
     borderWidth: 1,
-    borderColor: '#26262E',
+    borderColor: '#E2E8F0',
   },
   gpTierMiniRow: {
     flexDirection: 'row',
@@ -3474,7 +5318,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   gpRuleNote: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 12,
     lineHeight: 18,
     marginTop: 6,
@@ -3484,13 +5328,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     padding: 14,
     gap: 12,
-    backgroundColor: '#121214',
+    backgroundColor: '#FFFFFF',
     borderTopWidth: 1,
-    borderTopColor: '#27272A',
+    borderTopColor: '#E2E8F0',
   },
   modalRejectBtn: {
     flex: 1,
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
     paddingVertical: 12,
     borderRadius: 10,
     alignItems: 'center',
@@ -3502,7 +5346,7 @@ const styles = StyleSheet.create({
   },
   modalApproveBtn: {
     flex: 2,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#FACC15',
     paddingVertical: 12,
     borderRadius: 10,
     alignItems: 'center',
@@ -3516,7 +5360,7 @@ const styles = StyleSheet.create({
   // Fullscreen Photo Modal
   photoModalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.95)',
+    backgroundColor: 'rgba(15, 23, 42, 0.55)',
   },
   photoModalHeader: {
     flexDirection: 'row',
@@ -3526,10 +5370,10 @@ const styles = StyleSheet.create({
     paddingTop: Platform.OS === 'android' ? 40 : 16,
     paddingBottom: 14,
     borderBottomWidth: 1,
-    borderBottomColor: '#27272A',
+    borderBottomColor: '#E2E8F0',
   },
   photoModalTitle: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 14,
     fontWeight: '700',
     flex: 1,
@@ -3537,11 +5381,11 @@ const styles = StyleSheet.create({
   photoCloseBtn: {
     paddingHorizontal: 10,
     paddingVertical: 6,
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
     borderRadius: 8,
   },
   photoCloseBtnText: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 12,
     fontWeight: '700',
   },
@@ -3557,15 +5401,15 @@ const styles = StyleSheet.create({
 
   // Merchant Edit Card & Diff Styles
   cardMerchantEdit: {
-    backgroundColor: '#121215',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#2E2E38',
+    borderColor: '#CBD5E1',
     borderRadius: 14,
     padding: 16,
     marginBottom: 16,
   },
   badgeAmber: {
-    backgroundColor: 'rgba(250, 204, 21, 0.15)',
+    backgroundColor: '#FEF9C3',
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 6,
@@ -3573,49 +5417,49 @@ const styles = StyleSheet.create({
     borderColor: '#FACC15',
   },
   badgeAmberText: {
-    color: '#FACC15',
+    color: '#B45309',
     fontSize: 11,
     fontWeight: '800',
   },
   editShopName: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 17,
     fontWeight: '900',
     marginTop: 6,
     marginBottom: 2,
   },
   editIdText: {
-    color: '#71717A',
+    color: '#64748B',
     fontSize: 11,
     marginBottom: 12,
   },
   diffComparisonBox: {
-    backgroundColor: '#09090B',
+    backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     borderRadius: 10,
     padding: 12,
     gap: 10,
   },
   diffComparisonHeader: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 12,
     fontWeight: '800',
     marginBottom: 2,
   },
   diffItemBox: {
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     borderRadius: 8,
     padding: 10,
   },
   diffItemBoxChanged: {
-    borderColor: '#FFFFFF',
-    backgroundColor: '#1E1E24',
+    borderColor: '#E2E8F0',
+    backgroundColor: '#F1F5F9',
   },
   diffItemTitle: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 12,
     fontWeight: '700',
     marginBottom: 4,
@@ -3627,43 +5471,43 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   diffOldVal: {
-    color: '#71717A',
+    color: '#64748B',
     fontSize: 12,
     textDecorationLine: 'line-through',
   },
   diffArrow: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 12,
     fontWeight: '800',
   },
   diffNewVal: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 12,
   },
   diffNewValHighlight: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontWeight: '800',
   },
   reasonBox: {
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     borderRadius: 6,
     padding: 8,
     marginTop: 4,
   },
   reasonLabel: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 11,
     fontWeight: '700',
   },
   reasonText: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 12,
     marginTop: 2,
   },
   docLabel: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 12,
     fontWeight: '800',
     marginBottom: 6,
@@ -3673,7 +5517,7 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     overflow: 'hidden',
     borderWidth: 1,
-    borderColor: '#3F3F46',
+    borderColor: '#CBD5E1',
     position: 'relative',
   },
   docThumbImage: {
@@ -3687,7 +5531,7 @@ const styles = StyleSheet.create({
   },
   approveEditBtn: {
     flex: 1,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#FACC15',
     paddingVertical: 12,
     borderRadius: 8,
     alignItems: 'center',
@@ -3711,11 +5555,35 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '800',
   },
+  mapLinkBtn: {
+    backgroundColor: '#FACC15',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+  },
+  mapLinkBtnText: {
+    color: '#000000',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  diffLandmarkNote: {
+    color: '#B45309',
+    fontSize: 11,
+    fontWeight: '700',
+    marginTop: 4,
+  },
+  adminMapPreviewBox: {
+    marginTop: 8,
+    borderRadius: 8,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
 
   // Reject Modal Styles
   rejectModalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.85)',
+    backgroundColor: 'rgba(15, 23, 42, 0.55)',
     justifyContent: 'center',
     alignItems: 'center',
     padding: 20,
@@ -3723,10 +5591,10 @@ const styles = StyleSheet.create({
   rejectModalContent: {
     width: '100%',
     maxWidth: 440,
-    backgroundColor: '#18181B',
+    backgroundColor: '#FFFFFF',
     borderRadius: 14,
     borderWidth: 1,
-    borderColor: '#3F3F46',
+    borderColor: '#CBD5E1',
     padding: 20,
   },
   rejectModalTitle: {
@@ -3736,24 +5604,24 @@ const styles = StyleSheet.create({
     marginBottom: 6,
   },
   rejectModalShop: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 14,
     fontWeight: '700',
     marginBottom: 6,
   },
   rejectModalSub: {
-    color: '#A1A1AA',
+    color: '#475569',
     fontSize: 12,
     lineHeight: 18,
     marginBottom: 12,
   },
   rejectInput: {
-    backgroundColor: '#09090B',
+    backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#3F3F46',
+    borderColor: '#CBD5E1',
     borderRadius: 8,
     padding: 12,
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 13,
     height: 80,
     textAlignVertical: 'top',
@@ -3765,13 +5633,13 @@ const styles = StyleSheet.create({
   },
   cancelRejectBtn: {
     flex: 1,
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
     paddingVertical: 10,
     borderRadius: 8,
     alignItems: 'center',
   },
   cancelRejectText: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 13,
     fontWeight: '700',
   },
@@ -3786,5 +5654,300 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 13,
     fontWeight: '800',
+  },
+  ownerBankBanner: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#86EFAC',
+    borderRadius: 14,
+    padding: 14,
+    marginBottom: 12,
+  },
+  ownerBankTitle: {
+    color: '#15803D',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  ownerBankConfigLink: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#22C55E',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  ownerBankConfigLinkText: {
+    color: '#15803D',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  ownerBankDetail: {
+    color: '#334155',
+    fontSize: 12,
+    lineHeight: 18,
+  },
+  ownerBankNote: {
+    color: '#15803D',
+    fontSize: 11,
+    marginTop: 4,
+  },
+  wdSubToggleRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 12,
+  },
+  wdSubBtn: {
+    flex: 1,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 10,
+    paddingVertical: 9,
+    alignItems: 'center',
+  },
+  wdSubBtnActive: {
+    backgroundColor: '#FACC15',
+    borderColor: '#FACC15',
+  },
+  wdSubBtnActiveGreen: {
+    backgroundColor: '#FACC15',
+    borderColor: '#FACC15',
+  },
+  wdSubText: {
+    color: '#475569',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  wdSubTextActive: {
+    color: '#000000',
+    fontWeight: '900',
+  },
+  wdSubTextActiveGreen: {
+    color: '#000000',
+    fontWeight: '900',
+  },
+  wdSlipUploadBox: {
+    marginBottom: 10,
+  },
+  wdPickSlipBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: '#FACC15',
+    borderRadius: 10,
+    paddingVertical: 12,
+    marginTop: 6,
+  },
+  wdPickSlipText: {
+    color: '#B45309',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  wdSlipPreviewRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: '#F8FAFC',
+    borderRadius: 10,
+    padding: 10,
+    marginTop: 6,
+    borderWidth: 1,
+    borderColor: '#22C55E',
+  },
+  wdSlipPreviewImg: {
+    width: 64,
+    height: 80,
+    borderRadius: 8,
+    backgroundColor: '#FFFFFF',
+  },
+  wdChangeSlipBtn: {
+    backgroundColor: '#F1F5F9',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  wdChangeSlipText: {
+    color: '#0F172A',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  wdRemoveSlipBtn: {
+    backgroundColor: '#FEE2E2',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  wdRemoveSlipText: {
+    color: '#DC2626',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  exportModalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.55)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 16,
+  },
+  exportModalCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    width: '100%',
+    maxWidth: 540,
+    padding: 18,
+  },
+  exportModalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+    paddingBottom: 12,
+    marginBottom: 14,
+  },
+  exportModalTitle: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: '#0F172A',
+  },
+  exportModalSub: {
+    fontSize: 12,
+    color: '#475569',
+    marginTop: 2,
+  },
+  exportModalCloseBtn: {
+    padding: 4,
+  },
+  exportInputGroup: {
+    marginBottom: 14,
+  },
+  exportInputLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#0F172A',
+    marginBottom: 6,
+  },
+  exportTextInput: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 8,
+    color: '#0F172A',
+    fontSize: 13,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+  },
+  exportInputHint: {
+    fontSize: 11,
+    color: '#64748B',
+    marginTop: 4,
+  },
+  exportSnapshotBox: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 10,
+    padding: 12,
+    marginBottom: 14,
+    gap: 6,
+  },
+  exportSnapshotTitle: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#0F172A',
+    marginBottom: 4,
+  },
+  exportSnapshotRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  exportSnapshotKey: {
+    fontSize: 12,
+    color: '#475569',
+  },
+  exportSnapshotVal: {
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  exportSnapshotCount: {
+    fontSize: 11,
+    color: '#64748B',
+    marginTop: 4,
+  },
+  exportMailerNotice: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 8,
+    padding: 10,
+    marginBottom: 14,
+  },
+  exportMailerNoticeTitle: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#B45309',
+    marginBottom: 4,
+  },
+  exportMailerNoticeText: {
+    fontSize: 11,
+    color: '#334155',
+    lineHeight: 16,
+  },
+  exportActionColumn: {
+    marginTop: 6,
+    gap: 8,
+  },
+  exportEmailActionBtn: {
+    backgroundColor: '#FACC15',
+    borderRadius: 10,
+    paddingVertical: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  exportEmailActionBtnText: {
+    color: '#000000',
+    fontSize: 13,
+    fontWeight: '900',
+  },
+  exportSecondaryRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  exportCsvBtn: {
+    flex: 1,
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 8,
+    paddingVertical: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  exportCsvBtnText: {
+    color: '#0F172A',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  exportCopyBtn: {
+    flex: 1,
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 8,
+    paddingVertical: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  exportCopyBtnText: {
+    color: '#0F172A',
+    fontSize: 12,
+    fontWeight: '700',
   },
 });

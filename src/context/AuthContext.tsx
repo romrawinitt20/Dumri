@@ -1,136 +1,376 @@
-import React, { createContext, useContext, useEffect, useState, useMemo } from 'react';
+import React, { createContext, useContext, useEffect, useState, useMemo, useRef, useCallback } from 'react';
+import { Platform } from 'react-native';
+import * as Linking from 'expo-linking';
+import * as WebBrowser from 'expo-web-browser';
 import type { Session, User } from '@supabase/supabase-js';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { supabase } from '../lib/supabase';
-import type { UserProfile, AppRole } from '../types/database.types';
+import { supabase, SUPABASE_URL, SUPABASE_ANON_KEY } from '../lib/supabase';
+import type { UserProfile, AppRole, AdminAccountRecord } from '../types/database.types';
+import { AdminManagementService } from '../services/adminManagementService';
 import {
   registerForPushNotificationsAsync,
   subscribeToUserNotifications,
 } from '../services/notificationService';
+import { normalizeThaiPhone } from '../services/platformSecurityGuard';
+import {
+  isValidThaiPhone as isValidThaiProfilePhone,
+  normalizeThaiPhone as normalizeProfilePhone,
+} from '../utils/phoneUtils';
+import {
+  APP_VARIANT,
+  APP_VARIANT_META,
+  getAppNameForRole,
+  getDefaultRoleForCurrentApp,
+  isRoleAllowedInCurrentApp,
+  isSingleRoleApp,
+} from '../config/appVariant';
+import { formatAuthErrorMessage } from '../utils/authCopy';
 
-export const TEST_PASSWORD = 'Dumri#Test2026xQ';
+export type OAuthProviderKey = 'google' | 'facebook';
 
-export const DEMO_PROFILES: Record<AppRole, UserProfile> = {
-  customer: {
-    id: 7,
-    auth_uid: 'test-customer-uid',
-    phone: '0812345678',
-    full_name: 'สมชาย รักดี (ลูกค้า)',
-    email: 'test.customer@dumri.app',
-    role: 'customer',
-    status: 'active',
-    avatar_url: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?q=80&w=200',
-    created_at: new Date().toISOString(),
-  },
-  merchant: {
-    id: 2,
-    auth_uid: 'test-merchant-uid',
-    phone: '0898765432',
-    full_name: 'Khao Man Gai Midnight',
-    email: 'test.merchant@dumri.app',
-    role: 'merchant',
-    status: 'active',
-    avatar_url: 'https://images.unsplash.com/photo-1569718212165-3a8278d5f624?q=80&w=200',
-    created_at: new Date().toISOString(),
-  },
-  rider: {
-    id: 3,
-    auth_uid: 'test-rider-uid',
-    phone: '0855555555',
-    full_name: 'กิตติพงษ์ ว่องไว (ไรเดอร์)',
-    email: 'test.rider@dumri.app',
-    role: 'rider',
-    status: 'active',
-    avatar_url: 'https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?q=80&w=200',
-    created_at: new Date().toISOString(),
-  },
-  admin: {
-    id: 1,
-    auth_uid: 'test-admin-uid',
-    phone: '0800000000',
-    full_name: 'ผู้ดูแลระบบ ดำริ (Admin)',
-    email: 'test.admin@dumri.app',
-    role: 'admin',
-    status: 'active',
-    avatar_url: 'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?q=80&w=200',
-    created_at: new Date().toISOString(),
-  },
-};
+try {
+  WebBrowser.maybeCompleteAuthSession();
+} catch {}
+
+const OAUTH_PROVIDERS: string[] = ['google', 'facebook', 'phone'];
+
+export function formatThaiPhoneToE164(raw: string): { e164: string; local: string } | null {
+  const digits = normalizeThaiPhone(raw);
+  if (digits.length < 9 || digits.length > 10 || !digits.startsWith('0')) {
+    return null;
+  }
+  return {
+    local: digits,
+    e164: `+66${digits.slice(1)}`,
+  };
+}
+
+function isExternalOAuthUser(authUser: User | null | undefined): boolean {
+  if (!authUser) return false;
+  const primary = String(authUser.app_metadata?.provider || '').toLowerCase();
+  if (OAUTH_PROVIDERS.includes(primary)) return true;
+  const list = authUser.app_metadata?.providers;
+  if (Array.isArray(list)) {
+    return list.some((p) => OAUTH_PROVIDERS.includes(String(p).toLowerCase()));
+  }
+  return false;
+}
+
+const STORAGE_KEY_PENDING_OAUTH_ROLE = 'dumri_pending_oauth_role';
+
+function getOAuthRedirectUrl(): string {
+  if (Platform.OS === 'web') {
+    if (typeof window !== 'undefined' && window.location?.origin) {
+      return `${window.location.origin}/auth/callback`;
+    }
+    return 'http://localhost:8081/auth/callback';
+  }
+  return Linking.createURL('auth/callback', { scheme: APP_VARIANT_META.scheme });
+}
+
+function parseOAuthUrlParams(urlStr: string): Record<string, string> {
+  const result: Record<string, string> = {};
+  if (!urlStr) return result;
+  const parsePart = (part: string) => {
+    if (!part) return;
+    for (const pair of part.split('&')) {
+      if (!pair) continue;
+      const eqIdx = pair.indexOf('=');
+      if (eqIdx === -1) continue;
+      const key = decodeURIComponent(pair.slice(0, eqIdx).replace(/\+/g, ' '));
+      const val = decodeURIComponent(pair.slice(eqIdx + 1).replace(/\+/g, ' '));
+      if (key) result[key] = val;
+    }
+  };
+  const hashIdx = urlStr.indexOf('#');
+  const beforeHash = hashIdx >= 0 ? urlStr.slice(0, hashIdx) : urlStr;
+  const hashPart = hashIdx >= 0 ? urlStr.slice(hashIdx + 1) : '';
+  const queryIdx = beforeHash.indexOf('?');
+  const queryPart = queryIdx >= 0 ? beforeHash.slice(queryIdx + 1) : '';
+  parsePart(queryPart);
+  parsePart(hashPart);
+  return result;
+}
+
+// Production security: Never embed plaintext credentials or demo accounts in client bundles.
 
 type AuthContextType = {
   session: Session | null;
   user: User | null;
   profile: UserProfile | null;
+  adminAccess: AdminAccountRecord | null;
+  adminAccessLoading: boolean;
   loading: boolean;
-  refreshProfile: () => Promise<void>;
+  refreshProfile: () => Promise<UserProfile | null>;
+  refreshAdminAccess: () => Promise<void>;
   signOut: () => Promise<void>;
-  loginAsDemo: (role: AppRole) => Promise<void>;
   signInWithCredentials: (data: {
     identifier: string;
     password: string;
     roleHint?: AppRole;
   }) => Promise<UserProfile>;
+  signInWithGoogle: (roleHint?: AppRole) => Promise<UserProfile | null>;
+  signInWithFacebook: (roleHint?: AppRole) => Promise<UserProfile | null>;
+  signInWithOAuthProvider: (provider: OAuthProviderKey, roleHint?: AppRole) => Promise<UserProfile | null>;
+  requestPhoneOtp: (
+    phone: string,
+    roleHint?: AppRole
+  ) => Promise<{ e164Phone: string; localPhone: string }>;
+  verifyPhoneOtp: (params: {
+    phone: string;
+    token: string;
+    roleHint?: AppRole;
+  }) => Promise<UserProfile>;
+  completeOAuthCallback: (incomingUrl?: string) => Promise<UserProfile | null>;
   registerCustomUser: (data: {
     fullName: string;
-    phone: string;
+    phone?: string;
     role: AppRole;
     email?: string;
+    password?: string;
     shopName?: string;
   }) => Promise<UserProfile>;
+  resetPassword: (
+    identifier: string,
+    newPassword: string
+  ) => Promise<{ success: boolean; message: string }>;
+  updateProfile: (updates: Partial<UserProfile>) => Promise<UserProfile | null>;
 };
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
+
+function getDefaultAvatar(_role: AppRole): string {
+  return '';
+}
+
+function isDefinitiveAuthRejection(err: any): boolean {
+  if (!err) return false;
+  const status = Number(err?.status || err?.statusCode || 0);
+  if (status === 401 || status === 403) return true;
+  const msg = String(err?.message || err?.code || '').toLowerCase();
+  return (
+    msg.includes('invalid_jwt') ||
+    msg.includes('invalid refresh token') ||
+    msg.includes('refresh_token_not_found') ||
+    msg.includes('user_not_found') ||
+    msg.includes('invalid_grant') ||
+    msg.includes('session_not_found')
+  );
+}
+
+const SAFE_USER_COLUMNS = 'id, auth_uid, phone, full_name, email, role, status, avatar_url, created_at';
+
+/**
+ * Hydrate any columns omitted by an older fn_my_profile() RPC definition (e.g. phone, email, avatar_url).
+ */
+async function hydrateMissingRpcFields(rpcRow: Record<string, any>): Promise<Record<string, any>> {
+  if (rpcRow.phone !== undefined && rpcRow.email !== undefined) {
+    return rpcRow;
+  }
+  const { data: fullRow } = await supabase
+    .from('users')
+    .select(SAFE_USER_COLUMNS)
+    .eq('id', rpcRow.id)
+    .maybeSingle();
+  return fullRow ? { ...rpcRow, ...fullRow } : rpcRow;
+}
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [adminAccess, setAdminAccess] = useState<AdminAccountRecord | null>(null);
+  const [adminAccessLoading, setAdminAccessLoading] = useState(false);
   const [loading, setLoading] = useState(true);
+  const oauthSyncInFlightRef = useRef<Map<string, Promise<UserProfile | null>>>(new Map());
+  const oauthCallbackInFlightRef = useRef<Promise<UserProfile | null> | null>(null);
+  const lastHandledOAuthCodeRef = useRef<string | null>(null);
+  const switchingOAuthSessionRef = useRef(false);
+  const credentialAuthInFlightRef = useRef(false);
+  const adminAccessResolvedForRef = useRef<number | null>(null);
 
-  const fetchProfile = async () => {
-    try {
-      const { data, error } = await supabase.rpc('fn_my_profile');
-      if (error) {
-        console.warn('Profile fetch warning:', error.message);
-        return;
-      }
-      if (data && Array.isArray(data) && data.length > 0) {
-        setProfile(data[0] as UserProfile);
-      }
-    } catch (err) {
-      console.error('Error fetching profile:', err);
+  const refreshAdminAccess = async () => {
+    if (profile?.role === 'admin') {
+      const resolved = await AdminManagementService.resolveAdminByUserProfile(profile);
+      adminAccessResolvedForRef.current = resolved?.user_id ?? null;
+      setAdminAccess(resolved);
+      setAdminAccessLoading(false);
+    } else {
+      adminAccessResolvedForRef.current = null;
+      setAdminAccess(null);
+      setAdminAccessLoading(false);
     }
   };
 
-  const loginAsDemo = async (role: AppRole) => {
-    const demoProfile = DEMO_PROFILES[role];
-    const mockUser = {
-      id: demoProfile.auth_uid || 'demo-uid',
-      app_metadata: { role },
-      user_metadata: { role, full_name: demoProfile.full_name },
-      aud: 'authenticated',
-      created_at: new Date().toISOString(),
-      phone: demoProfile.phone,
-    } as unknown as User;
-
-    const mockSession = {
-      access_token: 'demo-token-' + role,
-      refresh_token: 'demo-refresh-' + role,
-      expires_in: 86400,
-      token_type: 'bearer',
-      user: mockUser,
-    } as unknown as Session;
-
+  const fetchProfile = useCallback(async (expectedAuthUid?: string | null): Promise<UserProfile | null> => {
     try {
-      await AsyncStorage.setItem('dumri_demo_role', role);
-    } catch (e) {
-      console.warn('Failed to save demo role:', e);
+      let authUid = expectedAuthUid || null;
+      if (!authUid) {
+        const { data: sessData } = await supabase.auth.getSession();
+        const liveToken = sessData?.session?.access_token;
+        if (!liveToken || liveToken.startsWith('token-')) {
+          return null;
+        }
+        authUid = sessData?.session?.user?.id || null;
+      }
+      if (!authUid) return null;
+
+      // Primary: derive profile strictly from JWT-bound PostgreSQL RPC fn_my_profile()
+      const { data: rpcData, error: rpcErr } = await supabase.rpc('fn_my_profile');
+      const rawRpcRow = !rpcErr && Array.isArray(rpcData) && rpcData.length > 0 ? rpcData[0] : null;
+      const rpcRow =
+        rawRpcRow && (!rawRpcRow.auth_uid || rawRpcRow.auth_uid === authUid)
+          ? await hydrateMissingRpcFields(rawRpcRow)
+          : null;
+      if (rpcRow && (!rpcRow.auth_uid || rpcRow.auth_uid === authUid)) {
+        const verifiedProfile: UserProfile = {
+          id: Number(rpcRow.id),
+          auth_uid: String(rpcRow.auth_uid || authUid),
+          phone: String(rpcRow.phone || ''),
+          full_name: String(rpcRow.full_name || ''),
+          email: String(rpcRow.email || ''),
+          role: rpcRow.role as AppRole,
+          status: rpcRow.status || 'active',
+          avatar_url: String(rpcRow.avatar_url || ''),
+          created_at: String(rpcRow.created_at || new Date().toISOString()),
+        };
+        if (isSingleRoleApp && !isRoleAllowedInCurrentApp(verifiedProfile.role)) {
+          await supabase.auth.signOut().catch(() => {});
+          await AsyncStorage.removeItem('dumri_active_profile').catch(() => {});
+          adminAccessResolvedForRef.current = null;
+          setSession(null);
+          setUser(null);
+          setProfile(null);
+          setAdminAccess(null);
+          setAdminAccessLoading(false);
+          return null;
+        }
+        if (verifiedProfile.role === 'admin') {
+          const resolved = await AdminManagementService.resolveAdminByUserProfile(verifiedProfile);
+          adminAccessResolvedForRef.current = resolved?.user_id ?? null;
+          setAdminAccess(resolved);
+          setAdminAccessLoading(false);
+        } else {
+          adminAccessResolvedForRef.current = null;
+          setAdminAccess(null);
+          setAdminAccessLoading(false);
+        }
+        setProfile(verifiedProfile);
+        await AsyncStorage.setItem('dumri_active_profile', JSON.stringify(verifiedProfile)).catch(() => {});
+        return verifiedProfile;
+      }
+
+      // Secondary: direct lookup strictly keyed by verified Supabase Auth UUID (NEVER AsyncStorage ID!)
+      const { data: dbRow } = await supabase
+        .from('users')
+        .select(SAFE_USER_COLUMNS)
+        .eq('auth_uid', authUid)
+        .maybeSingle();
+
+      if (dbRow) {
+        const verifiedProfile: UserProfile = {
+          id: Number(dbRow.id),
+          auth_uid: String(dbRow.auth_uid || authUid),
+          phone: String(dbRow.phone || ''),
+          full_name: String(dbRow.full_name || ''),
+          email: String(dbRow.email || ''),
+          role: dbRow.role as AppRole,
+          status: dbRow.status || 'active',
+          avatar_url: String(dbRow.avatar_url || ''),
+          created_at: String(dbRow.created_at || new Date().toISOString()),
+        };
+        if (isSingleRoleApp && !isRoleAllowedInCurrentApp(verifiedProfile.role)) {
+          await supabase.auth.signOut().catch(() => {});
+          await AsyncStorage.removeItem('dumri_active_profile').catch(() => {});
+          adminAccessResolvedForRef.current = null;
+          setSession(null);
+          setUser(null);
+          setProfile(null);
+          setAdminAccess(null);
+          setAdminAccessLoading(false);
+          return null;
+        }
+        if (verifiedProfile.role === 'admin') {
+          const resolved = await AdminManagementService.resolveAdminByUserProfile(verifiedProfile);
+          adminAccessResolvedForRef.current = resolved?.user_id ?? null;
+          setAdminAccess(resolved);
+          setAdminAccessLoading(false);
+        } else {
+          adminAccessResolvedForRef.current = null;
+          setAdminAccess(null);
+          setAdminAccessLoading(false);
+        }
+        setProfile(verifiedProfile);
+        await AsyncStorage.setItem('dumri_active_profile', JSON.stringify(verifiedProfile)).catch(() => {});
+        return verifiedProfile;
+      }
+    } catch (err) {
+      console.warn('Error fetching profile:', err);
+    }
+    return null;
+  }, []);
+
+  const establishRealSupabaseJwt = async (
+    identifier: string,
+    password: string,
+    emailHint?: string | null,
+    roleHint?: AppRole | null,
+    expectedAuthUid?: string | null
+  ): Promise<{ session: Session | null; authUid: string | null }> => {
+    // Primary for multi-role accounts: ask dumri-admin-auth to resolve the EXACT role-scoped auth.users email & UUID
+    // so two roles sharing a phone or real email NEVER cross-authenticate into the wrong role!
+    try {
+      const { data: syncRes, error: syncErr } = await supabase.functions.invoke('dumri-admin-auth', {
+        body: {
+          action: 'issue_real_jwt_for_credentials',
+          identifier,
+          password,
+          role: roleHint || null,
+        },
+      });
+      if (!syncErr && (syncRes?.ok || syncRes?.success) && syncRes?.auth_email) {
+        const { data: syncedAuth } = await supabase.auth.signInWithPassword({
+          email: String(syncRes.auth_email),
+          password,
+        });
+        if (syncedAuth?.session) {
+          const signedUid = syncedAuth.session.user?.id || syncRes.auth_uid || null;
+          if (!expectedAuthUid || signedUid === expectedAuthUid) {
+            return {
+              session: syncedAuth.session,
+              authUid: signedUid,
+            };
+          }
+        }
+      }
+    } catch (err) {
+      console.warn('establishRealSupabaseJwt sync warning:', err);
     }
 
-    setProfile(demoProfile);
-    setUser(mockUser);
-    setSession(mockSession);
-    setLoading(false);
+    // Fallback direct email login ONLY when it matches expectedAuthUid (prevents cross-role hijack!)
+    const cleanEmail =
+      (emailHint || '').trim().toLowerCase() ||
+      (identifier.includes('@') ? identifier.trim().toLowerCase() : '');
+
+    if (cleanEmail && (!roleHint || roleHint === 'admin')) {
+      try {
+        const { data: directAuth } = await supabase.auth.signInWithPassword({
+          email: cleanEmail,
+          password,
+        });
+        if (
+          directAuth?.session &&
+          (!expectedAuthUid || directAuth.session.user?.id === expectedAuthUid)
+        ) {
+          return {
+            session: directAuth.session,
+            authUid: directAuth.session.user?.id || null,
+          };
+        }
+      } catch {}
+    }
+
+    return { session: null, authUid: null };
   };
 
   const signInWithCredentials = async (data: {
@@ -148,259 +388,1144 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       throw new Error('กรุณาระบุรหัสผ่านเพื่อเข้าสู่ระบบ');
     }
 
-    if (cleanPass !== TEST_PASSWORD) {
-      throw new Error(`รหัสผ่านไม่ถูกต้อง (รหัสผ่านสำหรับทดสอบคือ: ${TEST_PASSWORD})`);
-    }
-
-    const idLower = cleanId.toLowerCase();
-    const phoneDigits = cleanId.replace(/[^0-9]/g, '');
-
-    // 1. Check against predefined test accounts from user specification
     let targetProfile: UserProfile | null = null;
-    let targetRole: AppRole = 'customer';
+    let resolvedAdminAccess: AdminAccountRecord | null = null;
 
-    if (idLower === 'test.customer@dumri.app' || phoneDigits === '0812345678') {
-      targetProfile = DEMO_PROFILES.customer;
-      targetRole = 'customer';
-    } else if (idLower === 'test.merchant@dumri.app' || phoneDigits === '0898765432') {
-      targetProfile = DEMO_PROFILES.merchant;
-      targetRole = 'merchant';
-    } else if (idLower === 'test.rider@dumri.app' || phoneDigits === '0855555555') {
-      targetProfile = DEMO_PROFILES.rider;
-      targetRole = 'rider';
-    } else if (idLower === 'test.admin@dumri.app' || phoneDigits === '0800000000') {
-      targetProfile = DEMO_PROFILES.admin;
-      targetRole = 'admin';
+    // 1. Authenticate strictly against role-aware rate-limited PostgreSQL RPC (fn_auth_login_v3)
+    const { data: v3Res, error: v3Err } = await supabase.rpc('fn_auth_login_v3', {
+      p_identifier: cleanId,
+      p_password: cleanPass,
+      p_role: data.roleHint || null,
+    });
+
+    if (v3Err) {
+      throw new Error(
+        formatAuthErrorMessage(
+          v3Err.message || 'ไม่สามารถตรวจสอบบัญชีได้ในขณะนี้ กรุณาลองใหม่อีกครั้ง',
+          { expectedRole: data.roleHint, isSingleRoleApp }
+        )
+      );
     }
-
-    // 2. Check if matches saved custom user in AsyncStorage
-    if (!targetProfile) {
-      try {
-        const savedCustomProfile = await AsyncStorage.getItem('dumri_active_profile');
-        if (savedCustomProfile) {
-          const p = JSON.parse(savedCustomProfile) as UserProfile;
-          if (
-            (p.email && p.email.toLowerCase() === idLower) ||
-            (p.phone && p.phone === phoneDigits)
-          ) {
-            targetProfile = p;
-            targetRole = p.role;
+    if (!v3Res?.ok || !v3Res?.user) {
+      const authErr = new Error(
+        formatAuthErrorMessage(
+          v3Res?.error || 'อีเมล/เบอร์โทรศัพท์ หรือรหัสผ่านไม่ถูกต้อง',
+          {
+            expectedRole: data.roleHint,
+            isSingleRoleApp,
+            roleMismatch: Boolean(v3Res?.role_mismatch),
+            availableRoles: Array.isArray(v3Res?.available_roles) ? v3Res.available_roles : null,
           }
-        }
-      } catch {}
+        )
+      ) as Error & { code?: string; availableRoles?: string[] };
+      if (v3Res?.role_mismatch) {
+        authErr.code = 'ROLE_MISMATCH';
+        authErr.availableRoles = Array.isArray(v3Res?.available_roles) ? v3Res.available_roles : [];
+      }
+      throw authErr;
     }
 
-    // 3. Fallback based on roleHint
-    if (!targetProfile && data.roleHint) {
-      targetProfile = DEMO_PROFILES[data.roleHint];
-      targetRole = data.roleHint;
+    const row = v3Res.user;
+    if (row) {
+      const role = (row.role as AppRole) || 'customer';
+      targetProfile = {
+        id: row.id,
+        auth_uid: row.auth_uid || '',
+        phone: row.phone,
+        full_name: row.full_name,
+        email: row.email,
+        role,
+        status: row.status || 'active',
+        avatar_url: row.avatar_url || getDefaultAvatar(role),
+        created_at: row.created_at,
+      };
     }
 
     if (!targetProfile) {
-      throw new Error('ไม่พบบัญชีผู้ใช้นี้ กรุณาตรวจสอบอีเมลหรือเบอร์โทรศัพท์ หรือลงทะเบียนสมัครสมาชิก');
+      throw new Error('ไม่พบบัญชีผู้ใช้นี้ กรุณาตรวจสอบอีเมลหรือเบอร์โทรศัพท์ หรือลงทะเบียนสมัครสมาชิกใหม่');
     }
 
-    const mockUser = {
-      id: targetProfile.auth_uid || `uid-${targetRole}`,
-      app_metadata: { role: targetRole },
-      user_metadata: { role: targetRole, full_name: targetProfile.full_name },
-      aud: 'authenticated',
-      created_at: new Date().toISOString(),
-      phone: targetProfile.phone,
-    } as unknown as User;
-
-    const mockSession = {
-      access_token: 'token-' + targetProfile.id,
-      refresh_token: 'refresh-' + targetProfile.id,
-      expires_in: 86400,
-      token_type: 'bearer',
-      user: mockUser,
-    } as unknown as Session;
-
+    // 2. Establish a REAL role-scoped Supabase Auth JWT session matching targetProfile.role & auth_uid
+    credentialAuthInFlightRef.current = true;
     try {
-      await AsyncStorage.setItem('dumri_active_profile', JSON.stringify(targetProfile));
-      await AsyncStorage.setItem('dumri_demo_role', targetRole);
-    } catch {}
+      const jwtResult = await establishRealSupabaseJwt(
+        cleanId,
+        cleanPass,
+        targetProfile.email,
+        targetProfile.role,
+        targetProfile.auth_uid || null
+      );
+      const liveSession = jwtResult.session;
+      if (jwtResult.authUid) {
+        targetProfile = { ...targetProfile, auth_uid: jwtResult.authUid };
+      }
 
-    setProfile(targetProfile);
-    setUser(mockUser);
-    setSession(mockSession);
-    setLoading(false);
+      if (!liveSession?.access_token || liveSession.access_token.startsWith('token-')) {
+        setLoading(false);
+        throw new Error('ไม่สามารถสร้างเซสชันยืนยันตัวตนกับ Supabase Auth ได้ กรุณาลองใหม่อีกครั้ง');
+      }
 
-    return targetProfile;
+      // 3. Resolve live Admin role & zone permissions from Supabase AFTER real JWT is active
+      if (targetProfile.role === 'admin') {
+        resolvedAdminAccess = await AdminManagementService.resolveAdminByUserProfile(targetProfile);
+        if (!resolvedAdminAccess || !resolvedAdminAccess.is_active) {
+          await supabase.auth.signOut().catch(() => {});
+          adminAccessResolvedForRef.current = null;
+          setAdminAccess(null);
+          setAdminAccessLoading(false);
+          throw new Error('บัญชีแอดมินนี้ถูกระงับสิทธิ์หรือยังไม่ได้รับอนุญาตในฐานข้อมูล');
+        }
+        adminAccessResolvedForRef.current = resolvedAdminAccess.user_id;
+      } else {
+        adminAccessResolvedForRef.current = null;
+      }
+
+      try {
+        await AsyncStorage.setItem('dumri_active_profile', JSON.stringify(targetProfile));
+        await AsyncStorage.removeItem('dumri_demo_role');
+      } catch {}
+
+      setAdminAccessLoading(false);
+      setProfile(targetProfile);
+      setAdminAccess(resolvedAdminAccess);
+      setUser(liveSession.user);
+      setSession(liveSession);
+      setLoading(false);
+
+      return targetProfile;
+    } finally {
+      credentialAuthInFlightRef.current = false;
+    }
   };
 
   const registerCustomUser = async (data: {
     fullName: string;
-    phone: string;
+    phone?: string;
     role: AppRole;
     email?: string;
+    password?: string;
     shopName?: string;
   }): Promise<UserProfile> => {
-    const id = Date.now() % 100000;
-    const newProfile: UserProfile = {
-      id,
-      auth_uid: `custom_${id}`,
-      phone: data.phone,
-      full_name: data.fullName,
-      email: data.email || `${data.phone}@dumri.app`,
-      role: data.role,
-      status: 'active',
-      avatar_url:
-        data.role === 'merchant'
-          ? 'https://images.unsplash.com/photo-1555396273-367ea4eb4db5?q=80&w=200'
-          : data.role === 'rider'
-          ? 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=200'
-          : 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?q=80&w=200',
-      created_at: new Date().toISOString(),
-    };
+    AdminManagementService.assertPublicRegistrationBlocked(data.role);
 
-    const mockUser = {
-      id: newProfile.auth_uid || 'custom-uid',
-      app_metadata: { role: data.role },
-      user_metadata: { role: data.role, full_name: newProfile.full_name },
-      aud: 'authenticated',
-      created_at: new Date().toISOString(),
-      phone: newProfile.phone,
-    } as unknown as User;
+    const cleanPhone = (data.phone || '').trim().replace(/[^0-9]/g, '');
+    const cleanEmail = (data.email || '').trim().toLowerCase();
+    const hasValidEmail =
+      cleanEmail.includes('@') && (cleanEmail.split('@')[1] || '').includes('.');
 
-    const mockSession = {
-      access_token: 'custom-token-' + id,
-      refresh_token: 'custom-refresh-' + id,
-      expires_in: 86400,
-      token_type: 'bearer',
-      user: mockUser,
-    } as unknown as Session;
-
-    // Try Supabase in background if real session exists
-    try {
-      await supabase.rpc('fn_register_profile', {
-        p_full_name: data.fullName.trim(),
-        p_phone: data.phone,
-        p_role: data.role,
-        p_email: data.email?.trim() || undefined,
-      });
-    } catch {}
-
-    try {
-      await AsyncStorage.setItem('dumri_active_profile', JSON.stringify(newProfile));
-      await AsyncStorage.removeItem('dumri_demo_role');
-    } catch (e) {
-      console.warn('Failed to save custom profile:', e);
+    if (!data.fullName.trim()) {
+      throw new Error('กรุณาระบุชื่อ-นามสกุล');
+    }
+    if (!cleanPhone && !hasValidEmail) {
+      throw new Error('กรุณาระบุอีเมลหรือเบอร์โทรศัพท์ที่ถูกต้องอย่างน้อย 1 ช่องทาง');
+    }
+    if (cleanPhone && (cleanPhone.length < 9 || cleanPhone.length > 15)) {
+      throw new Error('กรุณาระบุเบอร์โทรศัพท์มือถือ 9-10 หลักให้ถูกต้อง');
+    }
+    if (cleanEmail && !hasValidEmail) {
+      throw new Error('รูปแบบอีเมลไม่ถูกต้อง กรุณาตรวจสอบอีกครั้ง');
     }
 
-    setProfile(newProfile);
-    setUser(mockUser);
-    setSession(mockSession);
-    setLoading(false);
+    const cleanPassword = data.password?.trim() || '';
+    if (cleanPassword.length < 6) {
+      throw new Error('รหัสผ่านต้องมีความยาวอย่างน้อย 6 ตัวอักษร');
+    }
 
-    return newProfile;
+    // Register directly on live Supabase PostgreSQL via fn_auth_register
+    const { data: regRows, error: regError } = await supabase.rpc('fn_auth_register', {
+      p_phone: cleanPhone || '',
+      p_full_name: data.fullName.trim(),
+      p_role: data.role,
+      p_password: cleanPassword,
+      p_email: cleanEmail || null,
+      p_shop_name: data.shopName?.trim() || null,
+    });
+
+    if (regError) {
+      throw new Error(
+        formatAuthErrorMessage(
+          regError.message || 'ไม่สามารถสมัครสมาชิกได้ กรุณาตรวจสอบข้อมูลอีกครั้ง',
+          { expectedRole: data.role, isSingleRoleApp }
+        )
+      );
+    }
+
+    if (!regRows || !Array.isArray(regRows) || regRows.length === 0) {
+      throw new Error('ระบบไม่สามารถสร้างบัญชีได้ในขณะนี้ กรุณาลองใหม่อีกครั้ง');
+    }
+
+    const row = regRows[0];
+    let newProfile: UserProfile = {
+      id: row.id,
+      auth_uid: row.auth_uid || '',
+      phone: row.phone,
+      full_name: row.full_name,
+      email: row.email,
+      role: (row.role as AppRole) || data.role,
+      status: row.status || 'active',
+      avatar_url: getDefaultAvatar(data.role),
+      created_at: row.created_at || new Date().toISOString(),
+    };
+
+    // Immediately provision & sign in a real role-scoped Supabase Auth JWT so newly registered users pass RLS!
+    credentialAuthInFlightRef.current = true;
+    try {
+      const jwtResult = await establishRealSupabaseJwt(
+        cleanPhone || cleanEmail,
+        cleanPassword,
+        newProfile.email,
+        data.role,
+        newProfile.auth_uid || null
+      );
+      if (jwtResult.authUid) {
+        newProfile = { ...newProfile, auth_uid: jwtResult.authUid };
+      }
+
+      if (!jwtResult.session?.access_token || jwtResult.session.access_token.startsWith('token-')) {
+        setLoading(false);
+        throw new Error(
+          'สมัครสมาชิกสำเร็จแล้ว แต่ไม่สามารถสร้างเซสชันยืนยันตัวตนอัตโนมัติได้ กรุณาเข้าสู่ระบบด้วยอีเมลหรือเบอร์โทรศัพท์และรหัสผ่าน'
+        );
+      }
+
+      const liveSession = jwtResult.session;
+
+      try {
+        await AsyncStorage.setItem('dumri_active_profile', JSON.stringify(newProfile));
+        await AsyncStorage.removeItem('dumri_demo_role');
+      } catch (e) {
+        console.warn('Failed to save active profile:', e);
+      }
+
+      adminAccessResolvedForRef.current = null;
+      setAdminAccess(null);
+      setAdminAccessLoading(false);
+      setProfile(newProfile);
+      setUser(liveSession.user);
+      setSession(liveSession);
+      setLoading(false);
+
+      return newProfile;
+    } finally {
+      credentialAuthInFlightRef.current = false;
+    }
   };
+
+  const resetPassword = async (
+    identifier: string,
+    newPassword: string
+  ): Promise<{ success: boolean; message: string }> => {
+    const cleanId = identifier.trim();
+    const cleanPass = newPassword.trim();
+
+    if (!cleanId) {
+      throw new Error('กรุณาระบุเบอร์โทรศัพท์หรืออีเมลที่ใช้ลงทะเบียน');
+    }
+    if (!cleanPass || cleanPass.length < 6) {
+      throw new Error('กรุณากำหนดรหัสผ่านใหม่อย่างน้อย 6 ตัวอักษร');
+    }
+
+    const { data, error } = await supabase.rpc('fn_auth_reset_password', {
+      p_identifier: cleanId,
+      p_new_password: cleanPass,
+    });
+
+    if (error) {
+      throw new Error(error.message || 'ไม่พบบัญชีผู้ใช้นี้ในระบบ หรือไม่สามารถเปลี่ยนรหัสผ่านได้');
+    }
+
+    const row = Array.isArray(data) ? data[0] : data;
+    if (!row || !row.success) {
+      throw new Error(row?.message || 'ไม่สามารถเปลี่ยนรหัสผ่านได้ กรุณาตรวจสอบข้อมูลอีกครั้ง');
+    }
+
+    return {
+      success: true,
+      message: row.message || 'เปลี่ยนรหัสผ่านสำเร็จ สามารถเข้าสู่ระบบด้วยรหัสผ่านใหม่ได้ทันที',
+    };
+  };
+
+  const syncOAuthSession = useCallback(
+    async (oauthSession: Session, roleHint?: AppRole): Promise<UserProfile | null> => {
+      const authUser = oauthSession?.user;
+      if (!authUser || !oauthSession.access_token) return null;
+
+      const existingPromise = oauthSyncInFlightRef.current.get(authUser.id);
+      if (existingPromise) {
+        return existingPromise;
+      }
+
+      const task = (async (): Promise<UserProfile | null> => {
+        let effectiveRole: AppRole = isSingleRoleApp
+          ? getDefaultRoleForCurrentApp()
+          : roleHint || 'customer';
+        if (!isSingleRoleApp && !roleHint) {
+          try {
+            const savedRole = await AsyncStorage.getItem(STORAGE_KEY_PENDING_OAUTH_ROLE);
+            if (savedRole === 'merchant' || savedRole === 'rider' || savedRole === 'customer') {
+              effectiveRole = savedRole;
+            }
+          } catch {}
+        }
+        if (effectiveRole === 'admin') {
+          if (isSingleRoleApp) {
+            return await fetchProfile(authUser.id);
+          }
+          effectiveRole = 'customer';
+        }
+
+        let resolvedProfile: UserProfile | null = null;
+        let strictRoleMismatchError: string | null = null;
+        let switchSessionError: string | null = null;
+        let activeOAuthSession: Session = oauthSession;
+        let activeAuthUser: User = authUser;
+
+        try {
+          const controller = new AbortController();
+          const timeoutId = setTimeout(() => controller.abort(), 10000);
+          try {
+            const resp = await fetch(`${SUPABASE_URL}/functions/v1/dumri-admin-auth`, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                apikey: SUPABASE_ANON_KEY,
+                Authorization: `Bearer ${oauthSession.access_token}`,
+              },
+              body: JSON.stringify({
+                action: 'sync_oauth_user',
+                accessToken: oauthSession.access_token,
+                roleHint: effectiveRole,
+                strictRole: isSingleRoleApp,
+              }),
+              signal: controller.signal,
+            });
+            const payload = await resp.json().catch(() => null);
+            if (!resp.ok && payload?.code === 'ROLE_MISMATCH') {
+              strictRoleMismatchError = payload.actualRole
+                ? `บัญชี Google นี้ผูกกับแอป ${getAppNameForRole(payload.actualRole)} อยู่แล้ว กรุณาเข้าใช้งานผ่านแอป ${getAppNameForRole(payload.actualRole)}`
+                : formatAuthErrorMessage(payload.error, {
+                    expectedRole: effectiveRole,
+                    isSingleRoleApp,
+                  });
+            } else if (!resp.ok && payload?.error && !isSingleRoleApp) {
+              switchSessionError = formatAuthErrorMessage(payload.error, {
+                expectedRole: effectiveRole,
+                isSingleRoleApp,
+              });
+            } else if (!resp.ok && payload?.error && payload?.code !== 'ROLE_MISMATCH') {
+              switchSessionError = formatAuthErrorMessage(payload.error, {
+                expectedRole: effectiveRole,
+                isSingleRoleApp,
+              });
+            } else if (resp.ok && payload?.ok && payload?.profile) {
+              if (payload.switchedSession && payload.sessionExchange?.tokenHash) {
+                switchingOAuthSessionRef.current = true;
+                try {
+                  const { data: exchanged, error: exErr } = await supabase.auth.verifyOtp({
+                    token_hash: String(payload.sessionExchange.tokenHash),
+                    type: 'magiclink',
+                  });
+                  if (exErr || !exchanged?.session?.user) {
+                    switchSessionError = 'ไม่สามารถเชื่อมต่อเซสชันสำหรับบัญชีของแอปนี้ได้ กรุณาลองใหม่อีกครั้ง';
+                  } else {
+                    activeOAuthSession = exchanged.session;
+                    activeAuthUser = exchanged.session.user;
+                  }
+                } catch {
+                  switchSessionError = 'ไม่สามารถเชื่อมต่อเซสชันสำหรับบัญชีของแอปนี้ได้ กรุณาลองใหม่อีกครั้ง';
+                } finally {
+                  switchingOAuthSessionRef.current = false;
+                }
+              }
+
+              if (!switchSessionError) {
+                const p = payload.profile;
+                const role = (p.role as AppRole) || effectiveRole;
+                resolvedProfile = {
+                  id: Number(p.id),
+                  auth_uid: String(p.auth_uid || activeAuthUser.id),
+                  phone: String(p.phone || ''),
+                  full_name: String(
+                    p.full_name ||
+                      activeAuthUser.user_metadata?.full_name ||
+                      activeAuthUser.user_metadata?.name ||
+                      activeAuthUser.email?.split('@')[0] ||
+                      'ผู้ใช้ Dumri'
+                  ),
+                  email: String(p.email || activeAuthUser.email || ''),
+                  role,
+                  status: p.status || (role === 'customer' ? 'active' : 'pending'),
+                  avatar_url: String(
+                    p.avatar_url ||
+                      activeAuthUser.user_metadata?.avatar_url ||
+                      activeAuthUser.user_metadata?.picture ||
+                      getDefaultAvatar(role)
+                  ),
+                  created_at: String(p.created_at || activeAuthUser.created_at || new Date().toISOString()),
+                };
+              }
+            }
+          } finally {
+            clearTimeout(timeoutId);
+          }
+        } catch (syncErr) {
+          console.warn('sync_oauth_user edge call fallback:', syncErr);
+        }
+
+        if (switchSessionError) {
+          await supabase.auth.signOut().catch(() => {});
+          await AsyncStorage.removeItem('dumri_active_profile').catch(() => {});
+          await AsyncStorage.removeItem(STORAGE_KEY_PENDING_OAUTH_ROLE).catch(() => {});
+          adminAccessResolvedForRef.current = null;
+          setSession(null);
+          setUser(null);
+          setProfile(null);
+          setAdminAccess(null);
+          setAdminAccessLoading(false);
+          setLoading(false);
+          throw new Error(switchSessionError);
+        }
+
+        if (strictRoleMismatchError) {
+          await supabase.auth.signOut().catch(() => {});
+          await AsyncStorage.removeItem('dumri_active_profile').catch(() => {});
+          await AsyncStorage.removeItem(STORAGE_KEY_PENDING_OAUTH_ROLE).catch(() => {});
+          adminAccessResolvedForRef.current = null;
+          setSession(null);
+          setUser(null);
+          setProfile(null);
+          setAdminAccess(null);
+          setAdminAccessLoading(false);
+          setLoading(false);
+          throw new Error(strictRoleMismatchError);
+        }
+
+        if (!resolvedProfile) {
+          try {
+            const { data: rpcData, error: rpcErr } = await supabase.rpc('fn_my_profile');
+            const rawRpcRow = !rpcErr && Array.isArray(rpcData) && rpcData.length > 0 ? rpcData[0] : null;
+            const rpcRow =
+              rawRpcRow && (!rawRpcRow.auth_uid || rawRpcRow.auth_uid === authUser.id)
+                ? await hydrateMissingRpcFields(rawRpcRow)
+                : null;
+            if (rpcRow && (!rpcRow.auth_uid || rpcRow.auth_uid === authUser.id)) {
+              const role = (rpcRow.role as AppRole) || 'customer';
+              resolvedProfile = {
+                id: Number(rpcRow.id),
+                auth_uid: String(rpcRow.auth_uid || authUser.id),
+                phone: String(rpcRow.phone || ''),
+                full_name:
+                  String(rpcRow.full_name || '') ||
+                  String(authUser.user_metadata?.full_name || authUser.user_metadata?.name || 'ผู้ใช้ Dumri'),
+                email: String(rpcRow.email || authUser.email || ''),
+                role,
+                status: rpcRow.status || 'active',
+                avatar_url:
+                  String(rpcRow.avatar_url || '') ||
+                  String(authUser.user_metadata?.avatar_url || authUser.user_metadata?.picture || '') ||
+                  getDefaultAvatar(role),
+                created_at: String(rpcRow.created_at || new Date().toISOString()),
+              };
+            }
+          } catch {}
+        }
+
+        if (strictRoleMismatchError) {
+          await supabase.auth.signOut().catch(() => {});
+          await AsyncStorage.removeItem('dumri_active_profile').catch(() => {});
+          await AsyncStorage.removeItem(STORAGE_KEY_PENDING_OAUTH_ROLE).catch(() => {});
+          setSession(null);
+          setUser(null);
+          setProfile(null);
+          setAdminAccess(null);
+          setLoading(false);
+          throw new Error(strictRoleMismatchError);
+        }
+
+        if (!resolvedProfile) {
+          try {
+            const { data: dbRow } = await supabase
+              .from('users')
+              .select(SAFE_USER_COLUMNS)
+              .eq('auth_uid', authUser.id)
+              .maybeSingle();
+            if (dbRow) {
+              const role = (dbRow.role as AppRole) || 'customer';
+              resolvedProfile = {
+                id: dbRow.id,
+                auth_uid: dbRow.auth_uid || authUser.id,
+                phone: dbRow.phone || '',
+                full_name:
+                  dbRow.full_name ||
+                  String(authUser.user_metadata?.full_name || authUser.user_metadata?.name || 'ผู้ใช้ Dumri'),
+                email: dbRow.email || authUser.email || '',
+                role,
+                status: dbRow.status || 'active',
+                avatar_url:
+                  dbRow.avatar_url ||
+                  String(authUser.user_metadata?.avatar_url || authUser.user_metadata?.picture || '') ||
+                  getDefaultAvatar(role),
+                created_at: dbRow.created_at || new Date().toISOString(),
+              };
+            }
+          } catch {}
+        }
+
+        if (!resolvedProfile) {
+          const fallbackMeta = (authUser.user_metadata || {}) as Record<string, any>;
+          resolvedProfile = {
+            id: 0,
+            auth_uid: authUser.id,
+            phone: '',
+            full_name: String(
+              fallbackMeta.full_name || fallbackMeta.name || authUser.email?.split('@')[0] || 'ผู้ใช้ Google'
+            ),
+            email: authUser.email || '',
+            role: effectiveRole,
+            status: effectiveRole === 'customer' ? 'active' : 'pending',
+            avatar_url: String(fallbackMeta.avatar_url || fallbackMeta.picture || ''),
+            created_at: authUser.created_at || new Date().toISOString(),
+          };
+        }
+
+        if (isSingleRoleApp && !isRoleAllowedInCurrentApp(resolvedProfile.role)) {
+          const mismatchRole = resolvedProfile.role;
+          await supabase.auth.signOut().catch(() => {});
+          await AsyncStorage.removeItem('dumri_active_profile').catch(() => {});
+          await AsyncStorage.removeItem(STORAGE_KEY_PENDING_OAUTH_ROLE).catch(() => {});
+          adminAccessResolvedForRef.current = null;
+          setSession(null);
+          setUser(null);
+          setProfile(null);
+          setAdminAccess(null);
+          setAdminAccessLoading(false);
+          setLoading(false);
+          throw new Error(
+            `บัญชี Google/โซเชียลนี้ผูกกับแอป ${getAppNameForRole(mismatchRole)} อยู่แล้ว กรุณาเข้าใช้งานผ่านแอป ${getAppNameForRole(mismatchRole)} ครับ`
+          );
+        }
+
+        let resolvedAdmin: AdminAccountRecord | null = null;
+        if (resolvedProfile.role === 'admin') {
+          resolvedAdmin = await AdminManagementService.resolveAdminByUserProfile(resolvedProfile);
+          adminAccessResolvedForRef.current = resolvedAdmin?.user_id ?? null;
+        } else {
+          adminAccessResolvedForRef.current = null;
+        }
+
+        try {
+          await AsyncStorage.setItem('dumri_active_profile', JSON.stringify(resolvedProfile));
+          await AsyncStorage.removeItem(STORAGE_KEY_PENDING_OAUTH_ROLE);
+          await AsyncStorage.removeItem('dumri_demo_role');
+        } catch {}
+
+        setProfile(resolvedProfile);
+        setAdminAccess(resolvedAdmin);
+        setAdminAccessLoading(false);
+        setUser(activeAuthUser);
+        setSession(activeOAuthSession);
+        setLoading(false);
+
+        return resolvedProfile;
+      })();
+
+      oauthSyncInFlightRef.current.set(authUser.id, task);
+      try {
+        return await task;
+      } finally {
+        oauthSyncInFlightRef.current.delete(authUser.id);
+      }
+    },
+    [fetchProfile]
+  );
+
+  const completeOAuthCallback = useCallback(
+    async (incomingUrl?: string): Promise<UserProfile | null> => {
+      if (oauthCallbackInFlightRef.current) {
+        return oauthCallbackInFlightRef.current;
+      }
+
+      const runner = (async (): Promise<UserProfile | null> => {
+        const urlStr =
+          incomingUrl ||
+          (Platform.OS === 'web' && typeof window !== 'undefined' ? window.location.href : '');
+
+        // Ignore incoming deep links targeting a different Dumri app variant's scheme
+        if (Platform.OS !== 'web' && isSingleRoleApp && urlStr && urlStr.includes('://')) {
+          const expectedPrefix = `${APP_VARIANT_META.scheme}://`;
+          if (
+            !urlStr.startsWith(expectedPrefix) &&
+            !urlStr.startsWith('exp://') &&
+            !urlStr.startsWith('exps://')
+          ) {
+            return null;
+          }
+        }
+
+        const params = parseOAuthUrlParams(urlStr);
+
+        if (params.error || params.error_description) {
+          const rawErr = params.error_description || params.error;
+          if (/access_denied|cancel/i.test(rawErr)) {
+            throw new Error('คุณได้ยกเลิกการเข้าสู่ระบบ');
+          }
+          throw new Error(`การยืนยันตัวตนไม่สำเร็จ: ${rawErr}`);
+        }
+
+        if (params.code && lastHandledOAuthCodeRef.current === params.code) {
+          return await fetchProfile();
+        }
+
+        let activeSession: Session | null = null;
+
+        // 1. On Native (Chrome Custom Tabs / Deep Link), exchange new PKCE code FIRST so account switching never reuses a stale session
+        if (Platform.OS !== 'web' && params.code) {
+          lastHandledOAuthCodeRef.current = params.code;
+          const { data: exchanged, error: exErr } = await supabase.auth.exchangeCodeForSession(
+            params.code
+          );
+          if (exchanged?.session?.user) {
+            activeSession = exchanged.session;
+          } else if (exErr) {
+            const { data: retryData } = await supabase.auth.getSession();
+            if (retryData?.session?.user) {
+              activeSession = retryData.session;
+            } else {
+              throw new Error(
+                exErr.message || 'รหัสยืนยัน Google OAuth หมดอายุหรือไม่ถูกต้อง กรุณาลองใหม่อีกครั้ง'
+              );
+            }
+          }
+        }
+
+        // 2. Check if Supabase JS detectSessionInUrl already exchanged the PKCE code on Web (or no-code resume)
+        if (!activeSession) {
+          const { data: initialData } = await supabase.auth.getSession();
+          if (initialData?.session?.user) {
+            activeSession = initialData.session;
+          }
+        }
+
+        // 3. Fallback PKCE exchange (Web fallback when code was not yet consumed)
+        if (!activeSession && params.code) {
+          lastHandledOAuthCodeRef.current = params.code;
+          const { data: exchanged, error: exErr } = await supabase.auth.exchangeCodeForSession(
+            params.code
+          );
+          if (exchanged?.session?.user) {
+            activeSession = exchanged.session;
+          } else if (exErr) {
+            const { data: retryData } = await supabase.auth.getSession();
+            if (retryData?.session?.user) {
+              activeSession = retryData.session;
+            } else {
+              throw new Error(
+                exErr.message || 'รหัสยืนยัน Google OAuth หมดอายุหรือไม่ถูกต้อง กรุณาลองใหม่อีกครั้ง'
+              );
+            }
+          }
+        }
+
+        // 3b. Implicit hash token fallback (#access_token=...&refresh_token=...)
+        if (!activeSession && params.access_token && params.refresh_token) {
+          const { data: setSessData } = await supabase.auth.setSession({
+            access_token: params.access_token,
+            refresh_token: params.refresh_token,
+          });
+          if (setSessData?.session?.user) {
+            activeSession = setSessData.session;
+          }
+        }
+
+        // 4. Short wait fallback in case Web PKCE URL exchange is completing asynchronously
+        if (!activeSession) {
+          await new Promise((r) => setTimeout(r, 450));
+          const { data: lateData } = await supabase.auth.getSession();
+          activeSession = lateData?.session ?? null;
+        }
+
+        if (
+          Platform.OS === 'web' &&
+          typeof window !== 'undefined' &&
+          window.history?.replaceState &&
+          (window.location.search || window.location.hash)
+        ) {
+          try {
+            window.history.replaceState({}, document.title, window.location.pathname);
+          } catch {}
+        }
+
+        if (!activeSession?.user) {
+          return null;
+        }
+
+        return await syncOAuthSession(activeSession);
+      })();
+
+      oauthCallbackInFlightRef.current = runner;
+      try {
+        return await runner;
+      } finally {
+        oauthCallbackInFlightRef.current = null;
+      }
+    },
+    [syncOAuthSession, fetchProfile]
+  );
+
+  const signInWithOAuthProvider = useCallback(
+    async (provider: OAuthProviderKey, roleHint?: AppRole): Promise<UserProfile | null> => {
+      if (isSingleRoleApp && getDefaultRoleForCurrentApp() === 'admin') {
+        throw new Error('บัญชีผู้ดูแลระบบกรุณาเข้าสู่ระบบด้วยอีเมลหรือเบอร์โทรศัพท์และรหัสผ่าน');
+      }
+
+      const safeRole: AppRole = isSingleRoleApp
+        ? getDefaultRoleForCurrentApp() === 'admin'
+          ? 'customer'
+          : getDefaultRoleForCurrentApp()
+        : roleHint === 'merchant' || roleHint === 'rider'
+          ? roleHint
+          : 'customer';
+
+      const providerLabel = provider === 'facebook' ? 'Facebook' : 'Google';
+
+      const setupGuide =
+        provider === 'facebook'
+          ? 'ระบบแอปพร้อมเชื่อม Facebook แล้ว แต่ยังไม่ได้เปิดสวิตช์ Facebook ใน Supabase Dashboard\n\nวิธีเปิดใช้งาน (ฟรี):\n1) สร้างแอปที่ Meta for Developers (developers.facebook.com) → เพิ่ม Facebook Login\n2) ใส่ Valid OAuth Redirect URI:\n' +
+            `${SUPABASE_URL}/auth/v1/callback\n` +
+            '3) นำ App ID และ App Secret ไปเปิดใช้งานที่ Supabase → Sign In / Providers → Facebook'
+          : 'ระบบแอปพร้อมเชื่อมต่อบัญชี Google แล้ว แต่ยังไม่ได้เปิดสวิตช์ Google Provider ใน Supabase Dashboard\n\nขั้นตอนเปิดใช้งาน:\n1) สร้าง OAuth Client ID ที่ Google Cloud Console โดยใส่ Redirect URI:\n' +
+            `${SUPABASE_URL}/auth/v1/callback\n` +
+            '2) เปิดใช้งาน Google ที่ Supabase → Sign In / Providers → Google แล้ววาง Client ID และ Client Secret';
+
+      try {
+        await AsyncStorage.setItem(STORAGE_KEY_PENDING_OAUTH_ROLE, safeRole);
+      } catch {}
+
+      // Pre-check whether the selected OAuth Provider is enabled in Supabase Auth
+      try {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 4500);
+        const settingsResp = await fetch(`${SUPABASE_URL}/auth/v1/settings`, {
+          headers: { apikey: SUPABASE_ANON_KEY },
+          signal: controller.signal,
+        });
+        clearTimeout(timeoutId);
+        if (settingsResp.ok) {
+          const settingsJson = await settingsResp.json().catch(() => null);
+          if (settingsJson?.external && settingsJson.external[provider] === false) {
+            throw new Error(setupGuide);
+          }
+        }
+      } catch (preCheckErr: any) {
+        if (preCheckErr?.message?.includes('Supabase Dashboard')) {
+          throw preCheckErr;
+        }
+      }
+
+      const redirectTo = getOAuthRedirectUrl();
+      const providerOptions: {
+        redirectTo: string;
+        skipBrowserRedirect: boolean;
+        scopes?: string;
+        queryParams?: Record<string, string>;
+      } = {
+        redirectTo,
+        skipBrowserRedirect: Platform.OS !== 'web',
+      };
+
+      if (provider === 'google') {
+        providerOptions.queryParams = {
+          prompt: 'select_account',
+          access_type: 'offline',
+        };
+      } else if (provider === 'facebook') {
+        providerOptions.scopes = 'public_profile email';
+      }
+
+      const { data, error } = await supabase.auth.signInWithOAuth({
+        provider,
+        options: providerOptions,
+      });
+
+      if (error) {
+        const msg = String(error.message || '');
+        if (/provider is not enabled|unsupported provider/i.test(msg)) {
+          throw new Error(setupGuide);
+        }
+        throw new Error(msg || `ไม่สามารถเริ่มต้นการเข้าสู่ระบบด้วยบัญชี ${providerLabel} ได้`);
+      }
+
+      if (Platform.OS !== 'web') {
+        if (!data?.url) {
+          throw new Error(`ไม่ได้รับลิงก์ยืนยันตัวตนจาก ${providerLabel} กรุณาลองใหม่อีกครั้ง`);
+        }
+        const authResult = await WebBrowser.openAuthSessionAsync(data.url, redirectTo);
+        if (authResult.type === 'success' && authResult.url) {
+          return await completeOAuthCallback(authResult.url);
+        }
+        return null;
+      } else if (data?.url && typeof window !== 'undefined') {
+        if (window.location.href !== data.url) {
+          window.location.assign(data.url);
+        }
+      }
+      return null;
+    },
+    [completeOAuthCallback]
+  );
+
+  const signInWithGoogle = useCallback(
+    async (roleHint?: AppRole): Promise<UserProfile | null> => signInWithOAuthProvider('google', roleHint),
+    [signInWithOAuthProvider]
+  );
+
+  const signInWithFacebook = useCallback(
+    async (roleHint?: AppRole): Promise<UserProfile | null> => signInWithOAuthProvider('facebook', roleHint),
+    [signInWithOAuthProvider]
+  );
+
+  const requestPhoneOtp = useCallback(
+    async (
+      phone: string,
+      roleHint?: AppRole
+    ): Promise<{ e164Phone: string; localPhone: string }> => {
+      const formatted = formatThaiPhoneToE164(phone);
+      if (!formatted) {
+        throw new Error('กรุณากรอกเบอร์โทรศัพท์มือถือไทย 9-10 หลักให้ถูกต้อง เช่น 0812345678');
+      }
+
+      const safeRole: AppRole =
+        roleHint === 'merchant' || roleHint === 'rider' ? roleHint : 'customer';
+      try {
+        await AsyncStorage.setItem(STORAGE_KEY_PENDING_OAUTH_ROLE, safeRole);
+      } catch {}
+
+      let phoneProviderEnabled = true;
+      try {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 4500);
+        const settingsResp = await fetch(`${SUPABASE_URL}/auth/v1/settings`, {
+          headers: { apikey: SUPABASE_ANON_KEY },
+          signal: controller.signal,
+        });
+        clearTimeout(timeoutId);
+        if (settingsResp.ok) {
+          const settingsJson = await settingsResp.json().catch(() => null);
+          if (settingsJson?.external && settingsJson.external.phone === false) {
+            phoneProviderEnabled = false;
+          }
+        }
+      } catch {}
+
+      if (!phoneProviderEnabled) {
+        throw new Error(
+          'ยังไม่ได้เปิดใช้งาน Phone SMS OTP ใน Supabase Dashboard (Sign In / Providers → Phone) กรุณาผูกผู้ให้บริการ SMS (เช่น Twilio / Vonage / MessageBird) ก่อนใช้งานจริง'
+        );
+      }
+
+      const { error } = await supabase.auth.signInWithOtp({
+        phone: formatted.e164,
+        options: {
+          shouldCreateUser: true,
+          data: { role: safeRole },
+        },
+      });
+
+      if (error) {
+        throw new Error(error.message || 'ไม่สามารถส่งรหัส SMS OTP ได้ในขณะนี้ กรุณาลองใหม่อีกครั้ง');
+      }
+
+      return {
+        e164Phone: formatted.e164,
+        localPhone: formatted.local,
+      };
+    },
+    []
+  );
+
+  const verifyPhoneOtp = useCallback(
+    async (params: {
+      phone: string;
+      token: string;
+      roleHint?: AppRole;
+    }): Promise<UserProfile> => {
+      const formatted = formatThaiPhoneToE164(params.phone);
+      if (!formatted) {
+        throw new Error('หมายเลขโทรศัพท์ไม่ถูกต้อง');
+      }
+      const cleanToken = String(params.token || '').trim().replace(/[^0-9]/g, '');
+      if (cleanToken.length !== 6) {
+        throw new Error('กรุณากรอกรหัส OTP 6 หลักให้ครบถ้วน');
+      }
+
+      const safeRole: AppRole =
+        params.roleHint === 'merchant' || params.roleHint === 'rider' ? params.roleHint : 'customer';
+
+      const { data, error } = await supabase.auth.verifyOtp({
+        phone: formatted.e164,
+        token: cleanToken,
+        type: 'sms',
+      });
+
+      if (error || !data?.session) {
+        throw new Error(error?.message || 'รหัส OTP ไม่ถูกต้องหรือหมดอายุแล้ว กรุณาตรวจสอบและลองใหม่');
+      }
+
+      const synced = await syncOAuthSession(data.session, safeRole);
+      if (!synced) {
+        throw new Error('ยืนยันรหัส OTP สำเร็จ แต่ไม่สามารถเชื่อมต่อข้อมูลบัญชีได้ กรุณาลองใหม่');
+      }
+      return synced;
+    },
+    [syncOAuthSession]
+  );
 
   useEffect(() => {
     let isMounted = true;
 
     const initialize = async () => {
-      // 0. Check if custom registered profile was previously saved
-      try {
-        const savedCustomProfile = await AsyncStorage.getItem('dumri_active_profile');
-        if (savedCustomProfile) {
-          const p = JSON.parse(savedCustomProfile) as UserProfile;
-          const u = {
-            id: p.auth_uid || 'custom-uid',
-            app_metadata: { role: p.role },
-            user_metadata: { role: p.role, full_name: p.full_name },
-            aud: 'authenticated',
-            created_at: p.created_at,
-            phone: p.phone,
-          } as unknown as User;
-          const s = {
-            access_token: 'custom-token-' + p.id,
-            refresh_token: 'custom-refresh-' + p.id,
-            expires_in: 86400,
-            token_type: 'bearer',
-            user: u,
-          } as unknown as Session;
+      const isWebOAuthCallback =
+        Platform.OS === 'web' &&
+        typeof window !== 'undefined' &&
+        window.location.pathname.includes('/auth/callback');
 
-          if (isMounted) {
-            setProfile(p);
-            setUser(u);
-            setSession(s);
+      try {
+        await AsyncStorage.removeItem('dumri_demo_role');
+      } catch {}
+
+      if (isWebOAuthCallback) {
+        supabase.auth.getSession().then(async ({ data: { session: liveSession } }) => {
+          if (!isMounted) return;
+          setSession(liveSession);
+          setUser(liveSession?.user ?? null);
+          if (liveSession?.user) {
+            try {
+              await syncOAuthSession(liveSession);
+            } finally {
+              if (isMounted) setLoading(false);
+            }
+          } else {
             setLoading(false);
           }
-          return;
-        }
-      } catch (err) {
-        console.warn('Error reading saved custom profile:', err);
+        });
+        return;
       }
 
-      // 1. Check if demo role was previously saved
+      // Strictly derive session & profile from verified Supabase Auth JWT (NEVER trust AsyncStorage role/id!)
+      // Preserve persisted session across transient offline/network drops so users stay signed in until explicit logout.
+      let liveSession: Session | null = null;
+      let isTransientNetworkOffline = false;
       try {
-        const savedDemoRole = await AsyncStorage.getItem('dumri_demo_role');
-        if (savedDemoRole && DEMO_PROFILES[savedDemoRole as AppRole]) {
-          const role = savedDemoRole as AppRole;
-          const p = DEMO_PROFILES[role];
-          const u = {
-            id: p.auth_uid || 'demo-uid',
-            app_metadata: { role },
-            user_metadata: { role, full_name: p.full_name },
-            aud: 'authenticated',
-            created_at: new Date().toISOString(),
-            phone: p.phone,
-          } as unknown as User;
-          const s = {
-            access_token: 'demo-token-' + role,
-            refresh_token: 'demo-refresh-' + role,
-            expires_in: 86400,
-            token_type: 'bearer',
-            user: u,
-          } as unknown as Session;
-
-          if (isMounted) {
-            setProfile(p);
-            setUser(u);
-            setSession(s);
-            setLoading(false);
+        const { data: sessData } = await supabase.auth.getSession();
+        liveSession = sessData?.session ?? null;
+        if (liveSession?.access_token && !liveSession.access_token.startsWith('token-')) {
+          const { data: uData, error: uErr } = await supabase.auth.getUser(liveSession.access_token);
+          if (uErr || !uData?.user) {
+            const { data: refData, error: refErr } = await supabase.auth.refreshSession();
+            if (refData?.session) {
+              liveSession = refData.session;
+            } else if (isDefinitiveAuthRejection(uErr) || isDefinitiveAuthRejection(refErr)) {
+              liveSession = null;
+            } else {
+              // Network hiccup / offline startup: keep persisted session instead of kicking user to login
+              isTransientNetworkOffline = true;
+            }
           }
-          return;
-        }
-      } catch (err) {
-        console.warn('Error reading saved demo role:', err);
-      }
-
-      // 2. Real Supabase auth check
-      supabase.auth.getSession().then(({ data: { session } }) => {
-        if (!isMounted) return;
-        setSession(session);
-        setUser(session?.user ?? null);
-        if (session?.user) {
-          fetchProfile().finally(() => {
-            if (isMounted) setLoading(false);
-          });
         } else {
+          liveSession = null;
+        }
+      } catch (initErr) {
+        if (isDefinitiveAuthRejection(initErr)) {
+          liveSession = null;
+        } else if (liveSession) {
+          isTransientNetworkOffline = true;
+        }
+      }
+
+      if (!liveSession?.user || !liveSession.access_token || liveSession.access_token.startsWith('token-')) {
+        await AsyncStorage.removeItem('dumri_active_profile').catch(() => {});
+        if (isMounted) {
+          adminAccessResolvedForRef.current = null;
+          setSession(null);
+          setUser(null);
+          setProfile(null);
+          setAdminAccess(null);
+          setAdminAccessLoading(false);
           setLoading(false);
         }
-      });
+        return;
+      }
+
+      if (!isMounted) return;
+      setSession(liveSession);
+      setUser(liveSession.user);
+      try {
+        const isOAuthUser = APP_VARIANT !== 'admin' && isExternalOAuthUser(liveSession.user);
+        let verifiedProfile = isOAuthUser
+          ? await syncOAuthSession(liveSession)
+          : await fetchProfile(liveSession.user.id);
+
+        // If offline startup prevented RPC/DB fetch, restore cached profile matching this exact verified auth_uid
+        if (!verifiedProfile && isTransientNetworkOffline) {
+          try {
+            const cachedRaw = await AsyncStorage.getItem('dumri_active_profile');
+            if (cachedRaw) {
+              const parsed = JSON.parse(cachedRaw) as UserProfile;
+              if (parsed && parsed.auth_uid === liveSession.user.id && parsed.id > 0) {
+                verifiedProfile = parsed;
+                if (isMounted) setProfile(parsed);
+              }
+            }
+          } catch {}
+        }
+
+        if (!verifiedProfile && isMounted) {
+          await AsyncStorage.removeItem('dumri_active_profile').catch(() => {});
+          setProfile(null);
+        }
+      } finally {
+        if (isMounted) setLoading(false);
+      }
     };
 
     initialize();
 
-    // Listen for auth state changes
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(async (_event, session) => {
-      if (!isMounted) return;
-      if (session) {
-        setSession(session);
-        setUser(session.user ?? null);
-        await fetchProfile();
+    // Keep onAuthStateChange callback synchronous so Supabase GoTrue releases navigator.locks
+    // before any supabase.rpc / supabase.from / Edge Function calls run (prevents Web deadlock!).
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, liveSession) => {
+      if (
+        !isMounted ||
+        switchingOAuthSessionRef.current ||
+        credentialAuthInFlightRef.current ||
+        oauthCallbackInFlightRef.current
+      ) {
+        return;
+      }
+      if (event === 'SIGNED_OUT') {
+        adminAccessResolvedForRef.current = null;
+        setSession(null);
+        setUser(null);
+        setProfile(null);
+        setAdminAccess(null);
+        setAdminAccessLoading(false);
         setLoading(false);
+        setTimeout(() => {
+          AsyncStorage.removeItem('dumri_active_profile').catch(() => {});
+          AsyncStorage.removeItem(STORAGE_KEY_PENDING_OAUTH_ROLE).catch(() => {});
+        }, 0);
+        return;
+      }
+      if (liveSession?.user) {
+        setSession(liveSession);
+        setUser(liveSession.user);
+        const isOAuthUser = APP_VARIANT !== 'admin' && isExternalOAuthUser(liveSession.user);
+        setTimeout(() => {
+          if (
+            !isMounted ||
+            switchingOAuthSessionRef.current ||
+            credentialAuthInFlightRef.current ||
+            oauthCallbackInFlightRef.current
+          ) {
+            return;
+          }
+          void (async () => {
+            try {
+              if (
+                isOAuthUser &&
+                (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'INITIAL_SESSION')
+              ) {
+                await syncOAuthSession(liveSession);
+              } else {
+                await fetchProfile(liveSession.user.id);
+              }
+            } catch (err) {
+              console.warn('onAuthStateChange deferred sync warning:', err);
+            } finally {
+              if (isMounted) setLoading(false);
+            }
+          })();
+        }, 0);
       }
     });
+
+    // Listen for Native Deep Link OAuth callback (strictly scoped to current app's custom scheme)
+    let linkingSub: { remove: () => void } | null = null;
+    if (Platform.OS !== 'web') {
+      linkingSub = Linking.addEventListener('url', ({ url }) => {
+        if (!url) return;
+        if (
+          isSingleRoleApp &&
+          url.startsWith('dumri') &&
+          !url.startsWith(`${APP_VARIANT_META.scheme}://`)
+        ) {
+          return;
+        }
+        if (url.includes('auth/callback') || url.includes('code=') || url.includes('access_token=')) {
+          completeOAuthCallback(url).catch((err) => {
+            console.warn('Native OAuth callback error:', err);
+          });
+        }
+      });
+    }
 
     return () => {
       isMounted = false;
       subscription.unsubscribe();
+      linkingSub?.remove();
     };
-  }, []);
+  }, [completeOAuthCallback, syncOAuthSession, fetchProfile]);
+
+  useEffect(() => {
+    let active = true;
+    const syncAdmin = async () => {
+      if (profile?.role === 'admin') {
+        if (adminAccessResolvedForRef.current !== profile.id) {
+          setAdminAccessLoading(true);
+        }
+        try {
+          const resolved = await AdminManagementService.resolveAdminByUserProfile(profile);
+          if (!active) return;
+          adminAccessResolvedForRef.current = resolved?.user_id ?? null;
+          setAdminAccess(resolved);
+          if (
+            resolved &&
+            (resolved.full_name !== profile.full_name ||
+              resolved.phone !== profile.phone ||
+              (resolved.email || '') !== (profile.email || '') ||
+              resolved.account_status !== profile.status)
+          ) {
+            setProfile((prev) =>
+              prev && prev.id === resolved.user_id
+                ? {
+                    ...prev,
+                    full_name: resolved.full_name,
+                    phone: resolved.phone,
+                    email: resolved.email,
+                    status: resolved.account_status,
+                  }
+                : prev
+            );
+          }
+        } finally {
+          if (active) setAdminAccessLoading(false);
+        }
+      } else {
+        adminAccessResolvedForRef.current = null;
+        if (active) {
+          setAdminAccess(null);
+          setAdminAccessLoading(false);
+        }
+      }
+    };
+    syncAdmin();
+    const unsubAdmins = AdminManagementService.subscribe(() => {
+      syncAdmin();
+    });
+    return () => {
+      active = false;
+      unsubAdmins();
+    };
+  }, [profile]);
 
   useEffect(() => {
     if (profile?.id) {
@@ -412,17 +1537,113 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [profile?.id]);
 
+  const updateProfile = async (updates: Partial<UserProfile>): Promise<UserProfile | null> => {
+    if (!profile) {
+      throw new Error('ไม่พบข้อมูลบัญชีผู้ใช้งาน กรุณาเข้าสู่ระบบใหม่อีกครั้ง');
+    }
+
+    // Strict allowlist: never allow client code to mutate role, status, id, or auth_uid
+    const safeUpdates: Record<string, string | null> = {};
+    if (typeof updates.full_name === 'string') {
+      const cleanName = updates.full_name.trim().slice(0, 120);
+      if (!cleanName) {
+        throw new Error('กรุณาระบุชื่อ-นามสกุล');
+      }
+      safeUpdates.full_name = cleanName;
+    }
+
+    if (typeof updates.email === 'string') {
+      const cleanEmail = updates.email.trim().toLowerCase().slice(0, 120);
+      if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+        throw new Error('รูปแบบอีเมลไม่ถูกต้อง');
+      }
+      safeUpdates.email = cleanEmail || null;
+    }
+
+    if (typeof updates.phone === 'string') {
+      const cleanPhone = normalizeProfilePhone(updates.phone);
+      if (!cleanPhone) {
+        throw new Error('กรุณาระบุเบอร์โทรศัพท์ให้ครบถ้วน (9-10 หลัก)');
+      }
+      if (!isValidThaiProfilePhone(cleanPhone)) {
+        throw new Error('กรุณาระบุเบอร์โทรศัพท์ไทยให้ถูกต้อง (9-10 หลัก เช่น 0812345678)');
+      }
+      const { data: bannedRow } = await supabase
+        .from('banned_phones')
+        .select('id, reason')
+        .eq('phone', cleanPhone)
+        .eq('status', 'active')
+        .maybeSingle();
+      if (bannedRow) {
+        throw new Error('เบอร์โทรศัพท์นี้ถูกระงับการใช้งานในระบบ DUMRI กรุณาติดต่อฝ่ายสนับสนุน');
+      }
+      safeUpdates.phone = cleanPhone;
+    }
+
+    if (typeof updates.avatar_url === 'string') {
+      safeUpdates.avatar_url = updates.avatar_url.trim();
+    }
+
+    let persistedFields: Partial<UserProfile> = safeUpdates as Partial<UserProfile>;
+    if (profile.id > 0 && Object.keys(safeUpdates).length > 0) {
+      const { data: dbUpdated, error: dbErr } = await supabase
+        .from('users')
+        .update(safeUpdates)
+        .eq('id', profile.id)
+        .select(SAFE_USER_COLUMNS)
+        .maybeSingle();
+
+      if (dbErr) {
+        if (dbErr.code === '23505') {
+          const msg = String(dbErr.message || '').toLowerCase();
+          if (msg.includes('email')) {
+            throw new Error('อีเมลนี้ถูกใช้งานในบัญชีประเภทนี้อยู่แล้ว กรุณาใช้อีเมลอื่น');
+          }
+          throw new Error('เบอร์โทรศัพท์นี้ถูกใช้งานในบัญชีประเภทนี้อยู่แล้ว กรุณาใช้เบอร์อื่น');
+        }
+        throw new Error(dbErr.message || 'ไม่สามารถบันทึกข้อมูลลงฐานข้อมูลได้');
+      }
+
+      if (dbUpdated) {
+        persistedFields = {
+          phone: String(dbUpdated.phone || ''),
+          full_name: String(dbUpdated.full_name || ''),
+          email: String(dbUpdated.email || ''),
+          avatar_url: String(dbUpdated.avatar_url || ''),
+        };
+      }
+    }
+
+    const updated: UserProfile = {
+      ...profile,
+      ...persistedFields,
+    };
+    setProfile(updated);
+    await AsyncStorage.setItem('dumri_active_profile', JSON.stringify(updated)).catch(() => {});
+
+    if (typeof window !== 'undefined' && window.dispatchEvent) {
+      try {
+        window.dispatchEvent(new CustomEvent('dumri_profile_updated', { detail: updated }));
+      } catch {}
+    }
+    return updated;
+  };
+
   const signOut = async () => {
     try {
       await AsyncStorage.removeItem('dumri_active_profile');
       await AsyncStorage.removeItem('dumri_demo_role');
+      await AsyncStorage.removeItem(STORAGE_KEY_PENDING_OAUTH_ROLE);
       await supabase.auth.signOut();
     } catch (err) {
       console.warn('SignOut error:', err);
     } finally {
+      adminAccessResolvedForRef.current = null;
       setSession(null);
       setUser(null);
       setProfile(null);
+      setAdminAccess(null);
+      setAdminAccessLoading(false);
     }
   };
 
@@ -431,14 +1652,38 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       session,
       user,
       profile,
+      adminAccess,
+      adminAccessLoading,
       loading,
-      refreshProfile: fetchProfile,
+      refreshProfile: () => fetchProfile(),
+      refreshAdminAccess,
       signOut,
-      loginAsDemo,
       signInWithCredentials,
+      signInWithGoogle,
+      signInWithFacebook,
+      signInWithOAuthProvider,
+      requestPhoneOtp,
+      verifyPhoneOtp,
+      completeOAuthCallback,
       registerCustomUser,
+      resetPassword,
+      updateProfile,
     }),
-    [session, user, profile, loading]
+    [
+      session,
+      user,
+      profile,
+      adminAccess,
+      adminAccessLoading,
+      loading,
+      fetchProfile,
+      signInWithGoogle,
+      signInWithFacebook,
+      signInWithOAuthProvider,
+      requestPhoneOtp,
+      verifyPhoneOtp,
+      completeOAuthCallback,
+    ]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

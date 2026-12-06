@@ -1,0 +1,220 @@
+import { supabase, SUPABASE_ANON_KEY, SUPABASE_URL } from '../lib/supabase';
+import { StorageUploadService } from './storageUploadService';
+
+const ACCOUNT_WALLET_ENDPOINT = `${SUPABASE_URL}/functions/v1/dumri-account-wallet`;
+
+export interface RiderCreditTransaction {
+  id: number;
+  order_id: number | null;
+  transaction_type: string;
+  amount: number;
+  balance_after: number;
+  description: string;
+  external_reference: string | null;
+  created_at: string;
+}
+
+export interface RiderCreditTopupRequest {
+  id: number;
+  request_code: string;
+  rider_id: number;
+  rider_name?: string;
+  rider_phone?: string;
+  amount: number;
+  slip_url: string;
+  slip_hash?: string;
+  bank_trans_ref?: string | null;
+  status: 'pending' | 'approved' | 'rejected';
+  reject_reason?: string | null;
+  reviewed_by?: number | null;
+  reviewed_at?: string | null;
+  wallet_tx_id?: number | null;
+  created_at: string;
+}
+
+export interface PlatformPromptPayTarget {
+  bankName: string;
+  promptPayId: string;
+  accountName: string;
+}
+
+export interface RiderCreditWalletSnapshot {
+  riderId: number;
+  creditBalance: number;
+  updatedAt: string;
+  transactions: RiderCreditTransaction[];
+  topupRequests: RiderCreditTopupRequest[];
+  platformPromptPay: PlatformPromptPayTarget;
+}
+
+async function getRealJwtOrThrow(): Promise<string> {
+  const { data } = await supabase.auth.getSession();
+  const token = data?.session?.access_token || '';
+  if (!token || token.startsWith('token-')) {
+    throw new Error('กรุณาเข้าสู่ระบบด้วยบัญชีจริงของคุณก่อนทำรายการกระเป๋าเครดิตครับ');
+  }
+  return token;
+}
+
+async function callAccountWalletApi<T = any>(payload: Record<string, any>): Promise<T> {
+  const jwt = await getRealJwtOrThrow();
+  const res = await fetch(ACCOUNT_WALLET_ENDPOINT, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      apikey: SUPABASE_ANON_KEY,
+      Authorization: `Bearer ${jwt}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data?.ok) {
+    throw new Error(data?.error || `เชื่อมต่อระบบกระเป๋าเครดิตไม่สำเร็จ (HTTP ${res.status})`);
+  }
+  return data as T;
+}
+
+export class RiderCreditWalletService {
+  /**
+   * Grab / LINE MAN Dual-Wallet Credit Rule:
+   * - PromptPay / online orders -> 0฿ credit required
+   * - Food / Express CASH orders -> subtotal + customer platform_fee (default 2฿)
+   *   (Rider picks up food cashless at store; platform settles merchant T+1 after GP 5%+2฿;
+   *    rider collects full cash from customer and keeps 100% delivery fee!)
+   * - Ride / Mart CASH orders -> customer platform_fee only (default 2฿)
+   *   (Preserves Rule #25 Ride unlimited cash & Rule #29 Mart direct-to-shop QR payment)
+   */
+  static calculateRequiredCashCredit(params: {
+    paymentMethod?: string | null;
+    serviceType?: string | null;
+    subtotal?: number | null;
+    platformFee?: number | null;
+  }): number {
+    const pm = String(params.paymentMethod || 'promptpay').toLowerCase();
+    if (pm !== 'cash') return 0;
+
+    const svc = String(params.serviceType || 'food').toLowerCase();
+    const fee = Math.max(0, Math.round(Number(params.platformFee ?? 2) * 100) / 100);
+    if (svc === 'ride' || svc === 'mart') {
+      return fee;
+    }
+    const sub = Math.max(0, Math.round(Number(params.subtotal ?? 0) * 100) / 100);
+    return Math.round((sub + fee) * 100) / 100;
+  }
+
+  /**
+   * Generates a strong SHA-256 fingerprint of the uploaded slip content to prevent duplicate slip reuse.
+   */
+  static async computeSlipHash(slipDataOrUri: string, amount: number): Promise<string> {
+    const normalized = `${slipDataOrUri.slice(0, 65536)}|${Math.round(amount * 100)}`;
+    try {
+      if (typeof crypto !== 'undefined' && crypto.subtle && typeof TextEncoder !== 'undefined') {
+        const bytes = new TextEncoder().encode(normalized);
+        const digest = await crypto.subtle.digest('SHA-256', bytes);
+        return Array.from(new Uint8Array(digest))
+          .map((b) => b.toString(16).padStart(2, '0'))
+          .join('');
+      }
+    } catch {}
+
+    // Deterministic 64-bit FNV-1a dual-lane fallback for RN environments without crypto.subtle
+    let h1 = 0x811c9dc5;
+    let h2 = 0x01000193;
+    for (let i = 0; i < normalized.length; i++) {
+      const ch = normalized.charCodeAt(i);
+      h1 ^= ch;
+      h1 = Math.imul(h1, 0x01000193) >>> 0;
+      h2 ^= ch ^ (i & 0xff);
+      h2 = Math.imul(h2, 0x85ebca6b) >>> 0;
+    }
+    return `slip_${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}_${normalized.length.toString(16)}`;
+  }
+
+  static async getCreditWallet(riderId?: number): Promise<RiderCreditWalletSnapshot> {
+    return callAccountWalletApi<RiderCreditWalletSnapshot>({
+      action: 'get_rider_credit_wallet',
+      ...(riderId ? { riderId } : {}),
+    });
+  }
+
+  static async submitTopupRequest(params: {
+    riderId: number;
+    riderName?: string;
+    riderPhone?: string;
+    amount: number;
+    slipUri: string;
+    slipBase64?: string | null;
+    slipFingerprintSource?: string;
+    bankTransRef?: string;
+  }): Promise<RiderCreditTopupRequest> {
+    let finalSlipUrl = params.slipUri;
+    if (finalSlipUrl && !/^https?:\/\//i.test(finalSlipUrl)) {
+      try {
+        const uploaded = await StorageUploadService.uploadKycDocument(
+          params.riderId,
+          'credit_topup_slip',
+          finalSlipUrl,
+          params.slipBase64
+        );
+        if (uploaded?.url) {
+          finalSlipUrl = uploaded.url;
+        }
+      } catch (uploadErr) {
+        console.warn('Credit topup slip upload fallback warning:', uploadErr);
+      }
+    }
+
+    const slipHash = await this.computeSlipHash(
+      params.slipFingerprintSource || params.slipBase64 || params.slipUri,
+      params.amount
+    );
+
+    const res = await callAccountWalletApi<{ ok: true; request: RiderCreditTopupRequest }>({
+      action: 'submit_rider_credit_topup',
+      riderId: params.riderId,
+      riderName: params.riderName,
+      riderPhone: params.riderPhone,
+      amount: params.amount,
+      slipUrl: finalSlipUrl,
+      slipHash,
+      bankTransRef: params.bankTransRef || '',
+    });
+
+    return res.request;
+  }
+
+  static async transferEarningsToCredit(amount: number): Promise<{
+    transferRef: string;
+    transferredAmount: number;
+    newCreditBalance: number;
+    remainingEarnings: number;
+  }> {
+    return callAccountWalletApi({
+      action: 'transfer_rider_earnings_to_credit',
+      amount,
+    });
+  }
+
+  static async listTopupRequests(status?: 'pending' | 'approved' | 'rejected'): Promise<RiderCreditTopupRequest[]> {
+    const res = await callAccountWalletApi<{ ok: true; items: RiderCreditTopupRequest[] }>({
+      action: 'list_rider_credit_topups',
+      ...(status ? { status } : {}),
+    });
+    return res.items || [];
+  }
+
+  static async reviewTopupRequest(params: {
+    id: number;
+    decision: 'approved' | 'rejected';
+    rejectReason?: string;
+    bankTransRef?: string;
+  }): Promise<{ ok: true; id: number; status: string; newCreditBalance?: number }> {
+    return callAccountWalletApi({
+      action: 'review_rider_credit_topup',
+      id: params.id,
+      decision: params.decision,
+      rejectReason: params.rejectReason || '',
+      bankTransRef: params.bankTransRef || '',
+    });
+  }
+}

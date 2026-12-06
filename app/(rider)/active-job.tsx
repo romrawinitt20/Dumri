@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef, useMemo } from 'react';
 import {
   View,
   Text,
@@ -11,63 +11,408 @@ import {
   Alert,
   Linking,
   RefreshControl,
+  Image,
+  Modal,
+  TextInput,
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import * as ImagePicker from 'expo-image-picker';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useRouter, useLocalSearchParams, useFocusEffect } from 'expo-router';
 import { useAuth } from '../../src/context/AuthContext';
 import { supabase } from '../../src/lib/supabase';
-import { DemoStore } from '../../src/services/demoStore';
-import { FleetService, DispatchMessage } from '../../src/services/fleetService';
+import { StorageUploadService } from '../../src/services/storageUploadService';
+import { DemoStore, DemoOrder } from '../../src/services/demoStore';
+import { FleetService, DispatchMessage, FleetRider } from '../../src/services/fleetService';
+import { RiderSlaService, DEFAULT_RIDER_SLA_CONFIG } from '../../src/services/riderSlaService';
 import { useOrderRealtime } from '../../src/hooks/useOrderRealtime';
 import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
 import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
-import type { OrderStatus, AppRole } from '../../src/types/database.types';
+import { DumriHeaderLogo } from '../../src/components/DumriBrandHeader';
+import {
+  InAppNavigationMap,
+  openGoogleMapsAppNavigation,
+  resolveSmartCoords,
+} from '../../src/components/InAppNavigationMap';
+import { LiveCameraModal } from '../../src/components/LiveCameraModal';
+import { callPhoneNumber } from '../../src/utils/phoneCall';
+import { appPermissionsService } from '../../src/services/appPermissionsService';
+import { useRiderLocation } from '../../src/utils/riderLocation';
+import { CustomerNotificationService } from '../../src/services/customerNotificationService';
+import {
+  PlatformSecurityGuard,
+  verifyStrictGpsProximity,
+} from '../../src/services/platformSecurityGuard';
+import { ReportIssueModal } from '../../src/components/ReportIssueModal';
+import type { OrderStatus } from '../../src/types/database.types';
+import { calculateDeliveryFee } from '../../src/utils/pricing';
+import { showAlert } from '../../src/utils/alert';
+import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
+
+function calculateOrderFallbackFee(order: any): number {
+  const dist = Number(order?.distance_km) || 1.0;
+  const serviceType: 'food' | 'ride' | 'mart' | 'parcel' =
+    order?.order_type === 'ride' || order?.order_type === 'mart' || order?.order_type === 'parcel'
+      ? order.order_type
+      : 'food';
+  const vehicleType: 'bike' | 'car' = order?.vehicle_type === 'car' ? 'car' : 'bike';
+  return calculateDeliveryFee(dist, vehicleType, 0, serviceType);
+}
 
 export default function RiderActiveJobScreen() {
   const router = useRouter();
-  const { profile, signOut } = useAuth();
+  const params = useLocalSearchParams<{ orderId?: string; view?: string; acceptedAt?: string }>();
+  const { profile } = useAuth();
+  const sheetBottomPad = useSafeSheetPadding(16);
+  const riderId = Number(profile?.id || 0);
+  const scrollRef = useRef<any>(null);
+  const [mapY, setMapY] = useState(0);
+  const [actionCardY, setActionCardY] = useState(0);
+  const [navTarget, setNavTarget] = useState<'shop' | 'customer'>('shop');
+  
+  // Multi-job queue states
+  const [activeOrders, setActiveOrders] = useState<any[]>([]);
+  const [selectedOrderId, setSelectedOrderId] = useState<number | null>(null);
+  const selectedOrderIdRef = useRef<number | null>(null);
+  selectedOrderIdRef.current = selectedOrderId;
   const [activeOrder, setActiveOrder] = useState<any>(null);
+  const [viewMode, setViewMode] = useState<'queue' | 'detail'>('queue');
+  const [userToggledView, setUserToggledView] = useState(false);
+  const userToggledViewRef = useRef(false);
+
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [updating, setUpdating] = useState(false);
   const [adminMessage, setAdminMessage] = useState<DispatchMessage | null>(null);
+  const [pickupPhotoUri, setPickupPhotoUri] = useState<string | null>(null);
+  const [deliveryPhotoUri, setDeliveryPhotoUri] = useState<string | null>(null);
+  const [returnShopPhotoUri, setReturnShopPhotoUri] = useState<string | null>(null);
+  const [cameraModalVisible, setCameraModalVisible] = useState<boolean>(false);
+  const [cameraModalTarget, setCameraModalTarget] = useState<'pickup' | 'delivery' | 'return_shop'>('pickup');
+  const [isNavigating, setIsNavigating] = useState(false);
+  const [reportModalVisible, setReportModalVisible] = useState(false);
+
+  // Rule #26: Customer No-Show / Cannot Contact at Drop-off (3 Calls + 10-Minute GPS Wait + Return to Shop GPS & Photo)
+  const [customerCallCount, setCustomerCallCount] = useState<number>(0);
+  const [dropWaitSeconds, setDropWaitSeconds] = useState<number>(0);
+  const [isWaitingAtDropoff, setIsWaitingAtDropoff] = useState<boolean>(false);
+
+  // Rule #26: Rider Cancel Job with Mandatory Reason & Auto-Reassign
+  const [showRiderCancelModal, setShowRiderCancelModal] = useState<boolean>(false);
+  const [riderCancelReason, setRiderCancelReason] = useState<string>('');
+  const [cancellingJob, setCancellingJob] = useState<boolean>(false);
 
   useEffect(() => {
-    loadActiveJob();
-  }, [profile]);
+    setCustomerCallCount(0);
+    setDropWaitSeconds(0);
+    setIsWaitingAtDropoff(false);
+    setReturnShopPhotoUri(null);
+  }, [activeOrder?.id]);
 
   useEffect(() => {
-    FleetService.getDispatchMessages(profile?.id || 1).then((msgs) => {
+    if (!isWaitingAtDropoff) return;
+    const waitTimer = setInterval(() => {
+      setDropWaitSeconds((prev) => prev + 1);
+    }, 1000);
+    return () => clearInterval(waitTimer);
+  }, [isWaitingAtDropoff]);
+
+  // SLA & Pickup Latency Monitoring (Major Platform Reference with Dumri Business Rules)
+  const [slaTimeElapsedMinutes, setSlaTimeElapsedMinutes] = useState<number>(2.5);
+  const [slaStationary, setSlaStationary] = useState<boolean>(true);
+  const [showSlaPolicyModal, setShowSlaPolicyModal] = useState<boolean>(false);
+  const [isReassigning, setIsReassigning] = useState<boolean>(false);
+
+  // Evaluate SLA Status Dynamically
+  const slaEvaluation = useMemo(() => {
+    if (!activeOrder || activeOrder.status !== 'rider_assigned') return null;
+    return RiderSlaService.evaluatePickupLatency(
+      slaTimeElapsedMinutes,
+      slaStationary ? 10 : 350,
+      DEFAULT_RIDER_SLA_CONFIG
+    );
+  }, [activeOrder?.status, slaTimeElapsedMinutes, slaStationary]);
+
+  const handleAutoReassignOrder = async () => {
+    if (!activeOrder || !riderId) return;
+    try {
+      setIsReassigning(true);
+      const shopLat = activeOrder.pickup_lat || 16.9688;
+      const shopLng = activeOrder.pickup_lng || 103.2185;
+
+      const result = await FleetService.autoReassignOrder(
+        activeOrder.order_no || activeOrder.id,
+        riderId,
+        { lat: shopLat, lng: shopLng },
+        'ไรเดอร์ไม่เคลื่อนที่เข้าหาร้านเกินกำหนด SLA 5 นาที'
+      );
+
+      if (result.success) {
+        Alert.alert(
+          '⚡ ตัดงานและส่งต่อให้ไรเดอร์ที่ใกล้ที่สุดแล้ว',
+          `${result.message}\n\nระบบจัดส่งงานให้อัตโนมัติตามระยะทางที่ใกล้ร้านที่สุด เพื่อรักษาความสดใหม่ของอาหาร`,
+          [{ text: 'ตกลง', onPress: () => loadActiveJobs() }]
+        );
+      } else {
+        Alert.alert('แจ้งเตือน SLA', result.message);
+      }
+    } catch (err: any) {
+      Alert.alert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถตัดงานได้');
+    } finally {
+      setIsReassigning(false);
+    }
+  };
+
+  // Request camera and media permissions when loading rider active job screen
+  useEffect(() => {
+    appPermissionsService.requestAllPermissions().catch((e) => {
+      console.warn('Rider camera and file permissions startup request:', e);
+    });
+  }, []);
+
+  // Auto-track rider location via high-frequency 1-second GPS ONLY when rider actually has active jobs
+  const {
+    coords: riderCoords,
+    locationName: riderLocationName,
+    speedKmh: riderSpeedKmh,
+    heading: riderHeading,
+    hasLiveGpsFix,
+    isMockLocation,
+    isGpsSuspicious,
+    gpsSuspicionReason,
+    detecting: isGpsDetecting,
+    refreshLocation: refreshRiderGps,
+  } = useRiderLocation(activeOrders.length > 0, true);
+
+  useEffect(() => {
+    const requestedOrderId = params.orderId ? Number(params.orderId) : undefined;
+    const forceDetail = params.view === 'detail' || Boolean(params.acceptedAt);
+    loadActiveJobs(false, { requestedOrderId, forceDetail });
+    refreshRiderGps(); // Activate GPS immediately when opening active jobs
+  }, [profile, params.orderId, params.view, params.acceptedAt]);
+
+  useFocusEffect(
+    React.useCallback(() => {
+      const requestedOrderId = params.orderId ? Number(params.orderId) : undefined;
+      const forceDetail = params.view === 'detail' || Boolean(params.acceptedAt);
+      loadActiveJobs(Boolean(forceDetail ? false : activeOrders.length > 0), {
+        requestedOrderId,
+        forceDetail,
+      });
+    }, [profile?.id, params.orderId, params.view, params.acceptedAt])
+  );
+
+  useEffect(() => {
+    if (!riderId) return;
+    FleetService.getDispatchMessages(riderId).then((msgs) => {
       if (msgs.length > 0 && !msgs[0].read) {
         setAdminMessage(msgs[0]);
       }
     });
 
     const unsubscribe = FleetService.subscribeToMessages((msg) => {
-      if (msg.rider_id === 1 || msg.rider_id === (profile?.id || 1) || !msg.rider_id) {
+      if (Number(msg.rider_id) === riderId || !msg.rider_id) {
         setAdminMessage(msg);
       }
     });
     return () => unsubscribe();
-  }, [profile]);
+  }, [riderId]);
 
   useOrderRealtime({
-    orderId: activeOrder?.id,
-    riderId: profile?.id,
     onUpdate: () => {
-      loadActiveJob();
+      loadActiveJobs(true);
+    },
+    onInsert: () => {
+      loadActiveJobs(true);
     },
   });
 
-  const loadActiveJob = async () => {
+  // Gentle fallback heartbeat every 20 seconds (Instant real-time is driven by useOrderRealtime)
+  useEffect(() => {
+    const timer = setInterval(() => {
+      loadActiveJobs(true);
+    }, 20000);
+    return () => clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    if (activeOrder) {
+      if (activeOrder.status === 'rider_assigned') {
+        setNavTarget('shop');
+      } else if (activeOrder.status === 'picked_up' || activeOrder.status === 'delivering') {
+        setNavTarget('customer');
+      }
+    }
+  }, [activeOrder?.status]);
+
+  const autoApproachingSentRef = useRef<Record<number, boolean>>({});
+
+  // Compute live distance between rider GPS and customer drop-off location
+  const distanceToCustomerKm = useMemo(() => {
+    if (!activeOrder || !riderCoords?.lat || !riderCoords?.lng) return null;
+    const rawDropLat = activeOrder.drop_lat ?? activeOrder.customer_lat;
+    const rawDropLng = activeOrder.drop_lng ?? activeOrder.customer_lng;
+    if (!rawDropLat || !rawDropLng) return null;
+    const customerTarget = resolveSmartCoords(
+      {
+        title: 'ลูกค้า',
+        name: activeOrder.customer_name || 'ลูกค้า',
+        address: activeOrder.drop_address || '',
+        lat: rawDropLat,
+        lng: rawDropLng,
+      },
+      riderCoords,
+      { lat: 0.0135, lng: 0.0110 }
+    );
+    const R = 6371;
+    const dLat = ((customerTarget.lat - riderCoords.lat) * Math.PI) / 180;
+    const dLon = ((customerTarget.lng - riderCoords.lng) * Math.PI) / 180;
+    const a =
+      Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.cos((riderCoords.lat * Math.PI) / 180) *
+        Math.cos((customerTarget.lat * Math.PI) / 180) *
+        Math.sin(dLon / 2) *
+        Math.sin(dLon / 2);
+    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    return Math.round(R * c * 100) / 100;
+  }, [activeOrder, riderCoords]);
+
+  // Compute live distance between rider GPS and shop location (for Rule #26 Option A: verify GPS return to shop)
+  const distanceToShopKm = useMemo(() => {
+    if (!activeOrder || !riderCoords?.lat || !riderCoords?.lng) return null;
+    if (!activeOrder.pickup_lat || !activeOrder.pickup_lng) return null;
+    const shopTarget = resolveSmartCoords(
+      {
+        title: 'ร้านค้า',
+        name: activeOrder.merchant_profiles?.shop_name || activeOrder.shop_name || 'ร้านค้า',
+        address: activeOrder.pickup_address || activeOrder.shop_address || '',
+        lat: activeOrder.pickup_lat,
+        lng: activeOrder.pickup_lng,
+      },
+      riderCoords,
+      { lat: -0.0085, lng: -0.0075 }
+    );
+    const R = 6371;
+    const dLat = ((shopTarget.lat - riderCoords.lat) * Math.PI) / 180;
+    const dLon = ((shopTarget.lng - riderCoords.lng) * Math.PI) / 180;
+    const a =
+      Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.cos((riderCoords.lat * Math.PI) / 180) *
+        Math.cos((shopTarget.lat * Math.PI) / 180) *
+        Math.sin(dLon / 2) *
+        Math.sin(dLon / 2);
+    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    return Math.round(R * c * 100) / 100;
+  }, [activeOrder, riderCoords]);
+
+  // Strict Anti-Fraud GPS Verification (NEVER allows null/GPS-off or Fake GPS / Mock Location)
+  const customerGpsCheck = useMemo(
+    () =>
+      verifyStrictGpsProximity({
+        hasLiveGpsFix,
+        distanceKm: distanceToCustomerKm,
+        maxRadiusKm: 0.15,
+        isGpsSuspicious: isGpsSuspicious || isMockLocation,
+        gpsSuspicionReason,
+      }),
+    [hasLiveGpsFix, distanceToCustomerKm, isGpsSuspicious, isMockLocation, gpsSuspicionReason]
+  );
+
+  const shopGpsCheck = useMemo(
+    () =>
+      verifyStrictGpsProximity({
+        hasLiveGpsFix,
+        distanceKm: distanceToShopKm,
+        maxRadiusKm: 0.15,
+        isGpsSuspicious: isGpsSuspicious || isMockLocation,
+        gpsSuspicionReason,
+      }),
+    [hasLiveGpsFix, distanceToShopKm, isGpsSuspicious, isMockLocation, gpsSuspicionReason]
+  );
+
+  const isCustomerGpsArrived = customerGpsCheck.ok;
+  const isShopGpsArrived = shopGpsCheck.ok;
+
+  const triggerAutoApproachingNotification = async (orderId: number) => {
     try {
-      setLoading(true);
-      const riderId = profile?.id;
-      if (!riderId) {
-        setActiveOrder(null);
+      if (
+        activeOrder &&
+        activeOrder.id === orderId &&
+        ['delivered', 'cancelled', 'merchant_rejected'].includes(activeOrder.status)
+      ) {
         return;
       }
-      let orderData: any = null;
+      await DemoStore.updateOrderStatus(orderId, 'delivering', {
+        is_approaching: true,
+        approaching_at: new Date().toISOString(),
+      });
 
+      CustomerNotificationService.notify('rider_approaching', {
+        id: activeOrder?.id,
+        order_no: activeOrder?.order_no,
+        shop_name: activeOrder?.merchant_profiles?.shop_name || activeOrder?.shop_name,
+      });
+
+      setActiveOrder((prev: any) =>
+        prev && prev.id === orderId
+          ? { ...prev, is_approaching: true, approaching_at: new Date().toISOString() }
+          : prev
+      );
+      setActiveOrders((prevList: any[]) =>
+        prevList.map((o) =>
+          o.id === orderId
+            ? { ...o, is_approaching: true, approaching_at: new Date().toISOString() }
+            : o
+        )
+      );
+    } catch (err) {
+      console.warn('Auto approaching notification error:', err);
+    }
+  };
+
+  // Auto-detect GPS proximity and notify customer when approaching within ~500m (2 minutes)
+  useEffect(() => {
+    if (!activeOrder) return;
+    const isEnRouteToCustomer = activeOrder.status === 'delivering' || activeOrder.status === 'picked_up';
+    if (!isEnRouteToCustomer) return;
+    if (activeOrder.is_approaching) return;
+    if (autoApproachingSentRef.current[activeOrder.id]) return;
+
+    // Check if within 500-600 meters (0.6 km) or ~2 minutes arrival window
+    if (distanceToCustomerKm !== null && distanceToCustomerKm <= 0.6) {
+      autoApproachingSentRef.current[activeOrder.id] = true;
+      triggerAutoApproachingNotification(activeOrder.id);
+    }
+  }, [activeOrder?.id, activeOrder?.status, activeOrder?.is_approaching, distanceToCustomerKm]);
+
+  const handleNavigateTo = (target: 'shop' | 'customer') => {
+    setNavTarget(target);
+    setIsNavigating(true);
+
+    // Scroll smoothly to In-App Navigation Map (runs 100% inside this app, never sends outside)
+    if (scrollRef.current && mapY > 0) {
+      scrollRef.current.scrollTo({ y: Math.max(0, mapY - 20), animated: true });
+    }
+  };
+
+  const loadActiveJobs = async (
+    silent: boolean = false,
+    options?: { requestedOrderId?: number; forceDetail?: boolean }
+  ) => {
+    if (!riderId) {
+      setActiveOrders([]);
+      setActiveOrder(null);
+      setLoading(false);
+      setRefreshing(false);
+      return;
+    }
+    try {
+      if (!silent && activeOrders.length === 0) {
+        setLoading(true);
+      }
+      const requestedOrderId = options?.requestedOrderId ?? (params.orderId ? Number(params.orderId) : undefined);
+      const forceDetail = Boolean(options?.forceDetail || params.view === 'detail' || params.acceptedAt);
+
+      let supabaseList: any[] = [];
       try {
         const { data, error } = await supabase
           .from('orders')
@@ -87,93 +432,396 @@ export default function RiderActiveJobScreen() {
           `)
           .eq('rider_id', riderId)
           .in('status', ['rider_assigned', 'picked_up', 'delivering'])
-          .single();
+          .order('placed_at', { ascending: true });
 
-        if (!error && data) {
-          orderData = data;
+        if (!error && data && data.length > 0) {
+          supabaseList = data.map((d: any) => ({
+            ...d,
+            pickup_lat: d.pickup_lat ?? null,
+            pickup_lng: d.pickup_lng ?? null,
+            drop_lat: d.drop_lat ?? null,
+            drop_lng: d.drop_lng ?? null,
+            is_approaching: Boolean(d.is_approaching),
+            approaching_at: d.approaching_at || null,
+          }));
         }
       } catch (e) {
-        console.warn('Active job Supabase fallback:', e);
+        console.warn('Active jobs Supabase fallback:', e);
       }
 
-      if (!orderData) {
-        const orders = await DemoStore.getOrders();
-        const found = orders.find(
-          (o) =>
-            o.rider_id === riderId &&
-            ['rider_assigned', 'picked_up', 'delivering'].includes(o.status)
-        );
-        if (found) {
-          orderData = {
-            id: found.id,
-            order_no: found.order_no,
-            status: found.status,
-            customer_name: found.customer_name,
-            contact_phone: found.customer_phone,
-            drop_address: found.delivery_address,
-            drop_detail: found.delivery_detail,
-            distance_km: found.distance_km,
-            rider_payout: found.rider_payout,
-            total_amount: found.total_amount,
-            subtotal: found.subtotal,
-            payment_method: found.payment_method,
-            merchant_profiles: {
-              shop_name: found.shop_name,
-              phone: '089-876-5432',
-              address_text: found.shop_address,
-            },
-            order_items: found.items.map((it, idx) => ({
-              id: idx + 1,
-              item_name: it.name,
-              quantity: it.quantity,
-              note: it.note,
-            })),
-          };
+      // Always read DemoStore and merge so newly accepted DemoStore / Express jobs appear immediately
+      const orders = await DemoStore.getOrders();
+      let foundDemoOrders = orders.filter(
+        (o) =>
+          o.delivery_mode !== 'pickup' &&
+          ['rider_assigned', 'picked_up', 'delivering'].includes(o.status) &&
+          Number(o.rider_id) === riderId
+      );
+
+      // Fallback for initial demo state removed: 100% real orders only
+      // (Zero Mock)
+
+      const mappedDemoOrders = foundDemoOrders.map((found) => ({
+        id: found.id,
+        order_no: found.order_no,
+        order_type: found.order_type || 'food',
+        vehicle_type: found.vehicle_type || 'bike',
+        status: found.status,
+        customer_name: found.customer_name,
+        contact_phone: found.customer_phone,
+        drop_address: found.delivery_address,
+        drop_detail: found.delivery_detail,
+        drop_lat: (found as any).drop_lat ?? null,
+        drop_lng: (found as any).drop_lng ?? null,
+        pickup_lat: (found as any).pickup_lat ?? null,
+        pickup_lng: (found as any).pickup_lng ?? null,
+        distance_km: found.distance_km,
+        rider_payout: found.rider_payout ?? calculateOrderFallbackFee(found),
+        delivery_fee: found.delivery_fee ?? calculateOrderFallbackFee(found),
+        total_amount: found.total_amount,
+        subtotal: found.subtotal,
+        payment_method: found.payment_method,
+        pickup_photo_url: found.pickup_photo_url,
+        delivery_photo_url: found.delivery_photo_url,
+        is_approaching: Boolean((found as any).is_approaching),
+        approaching_at: (found as any).approaching_at || null,
+        merchant_profiles: {
+          shop_name: found.shop_name,
+          phone: (found as any).shop_phone || '',
+          address_text: found.shop_address,
+        },
+        order_items: (found.items || []).map((it, idx) => ({
+          id: idx + 1,
+          item_name: it.name,
+          quantity: it.quantity,
+          note: it.note,
+        })),
+      }));
+
+      // Deduplicate by id (DemoStore latest updates take priority over stale remote rows)
+      const mergedMap = new Map<number, any>();
+      supabaseList.forEach((s) => mergedMap.set(Number(s.id), s));
+      mappedDemoOrders.forEach((d) => mergedMap.set(Number(d.id), d));
+      let mergedList = Array.from(mergedMap.values());
+
+      // Strict hard cap: Maximum 3 active jobs per rider; guarantee requestedOrderId is kept if present
+      if (requestedOrderId) {
+        const reqIdx = mergedList.findIndex((o) => Number(o.id) === requestedOrderId);
+        if (reqIdx > 2) {
+          const [reqItem] = mergedList.splice(reqIdx, 1);
+          mergedList = [reqItem, ...mergedList];
         }
       }
+      const activeList = mergedList.slice(0, 3);
 
-      setActiveOrder(orderData);
+      // Reactive state bail-out: If queue list has not changed, do not trigger re-render
+      setActiveOrders((prevList) => {
+        if (
+          prevList.length === activeList.length &&
+          prevList.every(
+            (p, i) =>
+              p.id === activeList[i].id &&
+              p.status === activeList[i].status &&
+              p.pickup_photo_url === activeList[i].pickup_photo_url &&
+              p.delivery_photo_url === activeList[i].delivery_photo_url &&
+              p.is_approaching === activeList[i].is_approaching
+          )
+        ) {
+          return prevList;
+        }
+        return activeList;
+      });
+
+      if (activeList.length === 0) {
+        setActiveOrder(null);
+        setSelectedOrderId(null);
+        selectedOrderIdRef.current = null;
+      } else {
+        // Resolve target order based on explicit requestedOrderId, URL params, or current selection
+        let currentTarget = null;
+        if (requestedOrderId) {
+          currentTarget = activeList.find((o) => Number(o.id) === requestedOrderId);
+        }
+        if (!currentTarget && selectedOrderIdRef.current) {
+          currentTarget = activeList.find((o) => Number(o.id) === selectedOrderIdRef.current);
+        }
+        if (!currentTarget) {
+          currentTarget = activeList[0];
+        }
+
+        setActiveOrder((prev: any) => {
+          if (
+            prev &&
+            prev.id === currentTarget.id &&
+            prev.status === currentTarget.status &&
+            prev.pickup_photo_url === currentTarget.pickup_photo_url &&
+            prev.delivery_photo_url === currentTarget.delivery_photo_url &&
+            prev.is_approaching === currentTarget.is_approaching
+          ) {
+            return prev;
+          }
+          return currentTarget;
+        });
+
+        if (selectedOrderIdRef.current !== currentTarget.id || forceDetail) {
+          selectedOrderIdRef.current = currentTarget.id;
+          setSelectedOrderId(currentTarget.id);
+          setPickupPhotoUri(currentTarget.pickup_photo_url || null);
+          setDeliveryPhotoUri(currentTarget.delivery_photo_url || null);
+          setNavTarget(currentTarget.status === 'rider_assigned' ? 'shop' : 'customer');
+        }
+
+        // View mode determination:
+        // If explicitly redirected to a newly accepted order (orderId / view=detail / acceptedAt), ALWAYS enter detail navigation view!
+        if (forceDetail && requestedOrderId) {
+          setViewMode('detail');
+          setUserToggledView(true);
+          userToggledViewRef.current = true;
+          setTimeout(() => {
+            scrollRef.current?.scrollTo({ y: 0, animated: true });
+          }, 50);
+        } else if (!silent && !userToggledViewRef.current) {
+          if (params.orderId || params.view === 'detail') {
+            setViewMode('detail');
+          } else if (activeList.length > 1) {
+            setViewMode('queue');
+          } else {
+            setViewMode('detail');
+          }
+        }
+      }
     } catch (err: any) {
-      console.warn('Error loading active job:', err.message);
+      console.warn('Error loading active jobs:', err.message);
     } finally {
-      setLoading(false);
+      if (!silent) {
+        setLoading(false);
+      }
       setRefreshing(false);
+    }
+  };
+
+  const handleSelectOrder = (orderId: number) => {
+    const target = activeOrders.find((o) => o.id === orderId);
+    if (target) {
+      selectedOrderIdRef.current = target.id;
+      setSelectedOrderId(target.id);
+      setActiveOrder(target);
+      setPickupPhotoUri(target.pickup_photo_url || null);
+      setDeliveryPhotoUri(target.delivery_photo_url || null);
+      setNavTarget(target.status === 'rider_assigned' ? 'shop' : 'customer');
+      setViewMode('detail');
+      setUserToggledView(true);
+      userToggledViewRef.current = true;
+      scrollRef.current?.scrollTo({ y: 0, animated: true });
+    }
+  };
+
+  const handleTakePickupPhoto = () => {
+    setCameraModalTarget('pickup');
+    setCameraModalVisible(true);
+  };
+
+  const handleTakeDeliveryPhoto = () => {
+    setCameraModalTarget('delivery');
+    setCameraModalVisible(true);
+  };
+
+  const handleTakeReturnShopPhoto = () => {
+    setCameraModalTarget('return_shop');
+    setCameraModalVisible(true);
+  };
+
+  const handleCameraCaptured = (photoUri: string) => {
+    if (cameraModalTarget === 'pickup') {
+      setPickupPhotoUri(photoUri);
+    } else if (cameraModalTarget === 'return_shop') {
+      setReturnShopPhotoUri(photoUri);
+    } else {
+      setDeliveryPhotoUri(photoUri);
+    }
+    setCameraModalVisible(false);
+  };
+
+  // Direct live-camera capture ONLY (no gallery/library fallback to prevent old-photo reuse fraud)
+  const handleNativeCameraFallback = async (target: 'pickup' | 'delivery') => {
+    try {
+      const camPerm = await ImagePicker.requestCameraPermissionsAsync();
+      if (!camPerm.granted) {
+        Alert.alert(
+          'จำเป็นต้องเปิดสิทธิ์กล้องถ่ายภาพ 📸',
+          'เพื่อป้องกันการใช้ภาพเก่า ระบบอนุญาตเฉพาะการถ่ายภาพสดจากกล้องเท่านั้น กรุณาอนุญาตสิทธิ์กล้องในการตั้งค่าเครื่อง'
+        );
+        return;
+      }
+
+      const res = await ImagePicker.launchCameraAsync({
+        allowsEditing: false,
+        quality: 0.7,
+      });
+
+      if (res && !res.canceled && res.assets && res.assets.length > 0) {
+        if (target === 'pickup') {
+          setPickupPhotoUri(res.assets[0].uri);
+        } else {
+          setDeliveryPhotoUri(res.assets[0].uri);
+        }
+      }
+    } catch (err: any) {
+      Alert.alert('ข้อผิดพลาด', err.message || 'ไม่สามารถเปิดกล้องถ่ายภาพสดได้');
     }
   };
 
   const handleUpdateStatus = async (newStatus: OrderStatus) => {
     if (!activeOrder) return;
+    const isParcelJob = activeOrder?.order_type === 'parcel' || Boolean(activeOrder?.shop_name && activeOrder.shop_name.includes('ส่งพัสดุ'));
+    const isMartJob = activeOrder?.order_type === 'mart' || Boolean(activeOrder?.shop_name && (activeOrder.shop_name.includes('ฝากซื้อ') || activeOrder.shop_name.includes('ตลาดสด')));
+    const isRideJob = !isParcelJob && !isMartJob && (activeOrder?.order_type === 'ride' || Boolean(activeOrder?.shop_name && activeOrder.shop_name.includes('บริการเรียกรถ')));
+
+    // 1. Mandatory Photo Check: When picking up from shop/sender (Rule #29 & #36: required for Food, Mart, Express/Parcel)
+    if (!isRideJob &&
+      (newStatus === 'picked_up' || newStatus === 'delivering') &&
+      !pickupPhotoUri &&
+      !activeOrder.pickup_photo_url
+    ) {
+      Alert.alert(
+        isMartJob
+          ? 'ต้องถ่ายรูปสินค้าคู่กับป้าย QR พร้อมเพย์หน้าร้านก่อน 📸'
+          : isParcelJob
+          ? 'ต้องถ่ายรูปรับพัสดุก่อน 📸'
+          : 'ต้องถ่ายรูปรับอาหารก่อน 📸',
+        isMartJob
+          ? 'กรุณาถ่ายรูป "สินค้าจริงคู่กับป้าย QR พร้อมเพย์หน้าร้าน" เพื่อส่งในแอปให้ลูกค้าตรวจสอบก่อนออกนำส่งครับ'
+          : isParcelJob
+          ? 'กรุณาถ่ายรูปพัสดุที่รับจากต้นทาง เพื่อเป็นหลักฐานก่อนออกนำส่งครับ'
+          : 'กรุณาถ่ายรูปอาหารที่รับจากร้านค้า เพื่อเป็นหลักฐานยืนยันความถูกต้องก่อนออกนำส่งครับ'
+      );
+      return;
+    }
+
+    // 2. Mandatory Photo Check: When delivering to customer before closing job (Mandatory photo for every order)
+    if (newStatus === 'delivered' && !deliveryPhotoUri && !activeOrder.delivery_photo_url) {
+      Alert.alert(
+        'ต้องถ่ายรูปยืนยันจบงานก่อนปิดงาน 📸',
+        'กรุณาถ่ายรูปส่งมอบอาหาร/สินค้า/พัสดุ หรือจุดส่งปลายทาง เพื่อเป็นหลักฐานยืนยันก่อนปิดงานทุกออเดอร์ครับ'
+      );
+      return;
+    }
+
     try {
       setUpdating(true);
+      const riderUserId = Number(profile?.id || 0);
+      const patch: any = {};
+      if (pickupPhotoUri) {
+        if (riderUserId > 0 && !/^https?:\/\//i.test(pickupPhotoUri)) {
+          const uploadedPickup = await StorageUploadService.uploadDeliveryProof(
+            riderUserId,
+            Number(activeOrder.id),
+            'pickup',
+            pickupPhotoUri
+          );
+          patch.pickup_photo_url = uploadedPickup.url;
+        } else {
+          patch.pickup_photo_url = pickupPhotoUri;
+        }
+      }
+      if (deliveryPhotoUri) {
+        if (riderUserId > 0 && !/^https?:\/\//i.test(deliveryPhotoUri)) {
+          const uploadedDelivery = await StorageUploadService.uploadDeliveryProof(
+            riderUserId,
+            Number(activeOrder.id),
+            'delivery',
+            deliveryPhotoUri
+          );
+          patch.delivery_photo_url = uploadedDelivery.url;
+        } else {
+          patch.delivery_photo_url = deliveryPhotoUri;
+        }
+      }
+
       try {
-        await supabase.rpc('fn_rider_set_status', {
+        const { error: rpcError } = await supabase.rpc('fn_rider_set_status', {
           p_order_id: activeOrder.id,
           p_new: newStatus,
         });
+        if (rpcError) {
+          console.warn('Update rider status RPC error:', rpcError.message);
+        }
+        if (patch.pickup_photo_url || patch.delivery_photo_url) {
+          await supabase
+            .from('orders')
+            .update({
+              ...(patch.pickup_photo_url ? { pickup_photo_url: patch.pickup_photo_url } : {}),
+              ...(patch.delivery_photo_url ? { delivery_photo_url: patch.delivery_photo_url } : {}),
+            })
+            .eq('id', activeOrder.id);
+        }
       } catch (e) {
         console.warn('Update rider status fallback:', e);
       }
 
       // Update in DemoStore
-      await DemoStore.updateOrderStatus(activeOrder.id, newStatus);
+      await DemoStore.updateOrderStatus(activeOrder.id, newStatus, patch);
 
-      if (newStatus === 'delivered') {
-        const payout = activeOrder.rider_payout || 25;
-        Alert.alert(
-          '🎉 จัดส่งอาหารสำเร็จ!',
-          `คุณได้รับค่ารอบ ฿${payout} เข้ากระเป๋าเงินเรียบร้อยแล้ว (100% เต็มจำนวน)`,
-          [
-            {
-              text: 'ดูกระเป๋าเงิน & สรุปผลงาน',
-              onPress: () => router.push('/(rider)/wallet'),
-            },
-          ]
-        );
-      } else {
-        Alert.alert('สำเร็จ', 'อัปเดตสถานะการจัดส่งเรียบร้อยแล้ว');
+      if (newStatus === 'picked_up' || newStatus === 'delivering') {
+        setNavTarget('customer');
+        CustomerNotificationService.notify('rider_assigned', {
+          id: activeOrder.id,
+          order_no: activeOrder.order_no,
+          shop_name: activeOrder.merchant_profiles?.shop_name,
+        });
+        Alert.alert('บันทึกรูปรับอาหารสำเร็จ! 📦', 'บันทึกรูปถ่ายรับของแล้ว กำลังนำทางไปส่งลูกค้า');
       }
 
-      await loadActiveJob();
+      if (newStatus === 'delivered') {
+        CustomerNotificationService.notify('delivered', {
+          id: activeOrder.id,
+          order_no: activeOrder.order_no,
+          shop_name: activeOrder.merchant_profiles?.shop_name,
+        });
+
+        const payout = activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder);
+        const remaining = activeOrders.filter((o) => o.id !== activeOrder.id);
+
+        if (remaining.length > 0) {
+          Alert.alert(
+            '🎉 จัดส่งคิวนี้สำเร็จและปิดงานเรียบร้อย!',
+            `บันทึกรูปส่งของแล้ว คุณได้รับค่ารอบ ฿${payout} เข้ากระเป๋าเงินเรียบร้อยแล้ว (100% เต็มจำนวน)
+
+📌 คุณยังมีงานคงค้างในคิวอีก ${remaining.length} งาน`,
+            [
+              {
+                text: `ทำคิวถัดไป (${remaining.length} งาน) →`,
+                onPress: () => {
+                  setSelectedOrderId(remaining[0].id);
+                  setActiveOrder(remaining[0]);
+                  setViewMode('detail');
+                },
+              },
+              {
+                text: 'กลับไปหน้ารวมคิวงาน',
+                onPress: () => {
+                  setSelectedOrderId(remaining[0].id);
+                  setViewMode('queue');
+                },
+              },
+            ]
+          );
+        } else {
+          Alert.alert(
+            '🎉 จัดส่งอาหารสำเร็จและปิดงานเรียบร้อย!',
+            `บันทึกรูปส่งของแล้ว คุณได้รับค่ารอบ ฿${payout} เข้ากระเป๋าเงินเรียบร้อยแล้ว (100% เต็มจำนวน)
+คุณได้จัดส่งครบทุกคิวงานแล้วครับ`,
+            [
+              {
+                text: 'ดูกระเป๋าเงิน & สรุปผลงาน',
+                onPress: () => router.push('/(rider)/wallet'),
+              },
+            ]
+          );
+        }
+      }
+
+      await loadActiveJobs();
     } catch (err: any) {
       Alert.alert('ข้อผิดพลาด', err.message);
     } finally {
@@ -181,21 +829,195 @@ export default function RiderActiveJobScreen() {
     }
   };
 
-  const makePhoneCall = (phoneNumber: string) => {
-    Linking.openURL(`tel:${phoneNumber}`).catch(() => {
-      Alert.alert('เบอร์ติดต่อ', `สามารถโทรติดต่อได้ที่หมายเลข: ${phoneNumber}`);
-    });
+  const handleNotifyApproachingCustomer = async () => {
+    if (!activeOrder) return;
+    if (['delivered', 'cancelled', 'merchant_rejected'].includes(activeOrder.status)) return;
+    try {
+      setUpdating(true);
+      await DemoStore.updateOrderStatus(activeOrder.id, 'delivering', {
+        is_approaching: true,
+        approaching_at: new Date().toISOString(),
+      });
+
+      CustomerNotificationService.notify('rider_approaching', {
+        id: activeOrder.id,
+        order_no: activeOrder.order_no,
+        shop_name: activeOrder.merchant_profiles?.shop_name,
+      });
+
+      Alert.alert(
+        '🔔 ส่งแจ้งเตือนเรียบร้อยแล้ว!',
+        'ระบบส่งสัญญาณแจ้งเตือน "ไรเดอร์ใกล้ถึงแล้วในอีก 2 นาที" ไปยังหน้าจอของลูกค้าพร้อมเสียงเตือนแล้ว'
+      );
+      await loadActiveJobs();
+    } catch (err: any) {
+      Alert.alert('ข้อผิดพลาด', err.message);
+    } finally {
+      setUpdating(false);
+    }
   };
 
-  const openNavigation = (address: string) => {
-    const url = Platform.select({
-      ios: `maps:0,0?q=${encodeURIComponent(address)}`,
-      android: `geo:0,0?q=${encodeURIComponent(address)}`,
-      default: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`,
-    });
-    Linking.openURL(url!).catch(() => {
-      Alert.alert('พิกัดจัดส่ง', address);
-    });
+  const makePhoneCall = (phoneNumber: string, isCustomerCall: boolean = false) => {
+    if (isCustomerCall) {
+      setCustomerCallCount((prev) => prev + 1);
+      if (!isWaitingAtDropoff && isCustomerGpsArrived) {
+        setIsWaitingAtDropoff(true);
+      }
+    }
+    callPhoneNumber(phoneNumber, isCustomerCall ? 'ลูกค้า' : 'ร้านค้า');
+  };
+
+  // Rule #26: Rider cancels an active job with mandatory reason (zero compensation & auto-requeues to next rider)
+  const handleConfirmRiderCancelJob = async () => {
+    if (!activeOrder || !riderId) return;
+    const cleanReason = riderCancelReason.trim();
+    if (cleanReason.length < 3) {
+      Alert.alert('กรุณาระบุเหตุผล', 'ไรเดอร์ต้องระบุเหตุผลการยกเลิกงานอย่างน้อย 3 ตัวอักษร เช่น รถยางรั่ว หรือเหตุฉุกเฉิน');
+      return;
+    }
+
+    try {
+      setCancellingJob(true);
+      await DemoStore.riderCancelOrderWithReason(activeOrder.id, riderId, cleanReason);
+      setShowRiderCancelModal(false);
+      setRiderCancelReason('');
+      Alert.alert(
+        'ส่งต่องานให้ไรเดอร์ท่านอื่นเรียบร้อยแล้ว 🛵',
+        'ระบบบันทึกเหตุผลและคืนงานเข้าคิวกลางเพื่อให้ไรเดอร์ที่ว่างรับช่วงต่อทันที (ไม่ได้รับค่ารอบสำหรับงานที่ยกเลิก)'
+      );
+      await loadActiveJobs();
+    } catch (err: any) {
+      Alert.alert('ไม่สามารถยกเลิกงานได้', err?.message || 'เกิดข้อผิดพลาด');
+    } finally {
+      setCancellingJob(false);
+    }
+  };
+
+  const formatWaitTimer = (sec: number) => {
+    const mins = Math.floor(sec / 60);
+    const remSec = sec % 60;
+    return `${mins < 10 ? '0' : ''}${mins}:${remSec < 10 ? '0' : ''}${remSec}`;
+  };
+
+  // Rule #26 (Option A): Handle Customer Unreachable after 3 Calls + 10-Min GPS Wait at Drop-off + Return to Shop GPS & Photo
+  const handleReturnUnclaimedOrderToShop = async () => {
+    if (!activeOrder) return;
+
+    if (isGpsSuspicious || isMockLocation) {
+      Alert.alert(
+        'ตรวจพบสัญญาณ GPS ผิดปกติ 🚨',
+        gpsSuspicionReason || 'ระบบตรวจพบโปรแกรมจำลองพิกัด (Fake GPS) ไม่อนุญาตให้ทำรายการคืนสินค้าและเบิกคืนเงิน'
+      );
+      return;
+    }
+
+    if (customerCallCount < 3 || dropWaitSeconds < 600) {
+      Alert.alert(
+        'ยังไม่ครบเงื่อนไขหน้าบ้านลูกค้า ⏳',
+        `ต้องกดโทรหาลูกค้าอย่างน้อย 3 สาย (ปัจจุบัน ${customerCallCount}/3 สาย) และรอ ณ จุดส่งครบ 10 นาที (ปัจจุบัน ${formatWaitTimer(dropWaitSeconds)} / 10:00 นาที) ก่อนนำของกลับไปคืนร้านครับ`
+      );
+      return;
+    }
+
+    if (!isShopGpsArrived) {
+      Alert.alert(
+        'พิกัด GPS ยังไม่ยืนยันว่ากลับถึงร้านค้า 🏪',
+        shopGpsCheck.errorMessage ||
+          `กรุณาเปิด GPS จริงและนำอาหารกลับไปที่ร้านค้า (รัศมีไม่เกิน 150 เมตร) ก่อนถ่ายรูปคืนอาหารให้ร้านครับ`
+      );
+      return;
+    }
+
+    if (!returnShopPhotoUri) {
+      Alert.alert(
+        'ต้องถ่ายรูปคืนอาหารให้ร้านค้าก่อน 📸',
+        'กรุณาถ่ายรูปขณะส่งคืนอาหารให้ร้านค้า เพื่อเป็นหลักฐานให้แพลตฟอร์มโอนคืนเงินต้นทุนค่าอาหารและจ่ายค่ารอบให้คุณครับ'
+      );
+      return;
+    }
+
+    const payout = activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder);
+    const isCashAdvance = activeOrder.payment_method === 'cash';
+    const rawFoodSubtotal = Number(activeOrder.subtotal) || Math.max(0, Number(activeOrder.total_amount || 0) - payout);
+    const foodCostReimbursed = isCashAdvance ? Math.min(500, Math.max(0, rawFoodSubtotal)) : 0;
+    const totalCreditedToRider = foodCostReimbursed + payout;
+    const customerPhone = activeOrder.contact_phone || activeOrder.customer_phone || '';
+    if (!customerPhone) {
+      Alert.alert('ไม่พบเบอร์โทรลูกค้า', 'ไม่พบข้อมูลเบอร์โทรลูกค้าในออเดอร์นี้ กรุณาติดต่อแอดมินเพื่อตรวจสอบ');
+      return;
+    }
+
+    try {
+      setUpdating(true);
+      // 1. Permanently ban normalized customer phone via PlatformSecurityGuard (passes actual orderId for server IDOR guard)
+      try {
+        await PlatformSecurityGuard.banCustomerPhone({
+          phone: customerPhone,
+          orderNo: String(activeOrder.order_no || activeOrder.id),
+          orderId: Number(activeOrder.id) || null,
+          reason: 'ไม่รับสายครบ 3 สาย และไม่มารับสินค้าภายใน 10 นาที ณ จุดส่ง',
+        });
+      } catch (e) {
+        console.warn('Save banned customer phone warning:', e);
+      }
+
+      // 1.5 Upload return-to-shop proof photo to Supabase Storage `delivery-proofs` bucket
+      let persistedReturnPhotoUrl = returnShopPhotoUri;
+      const riderUserId = Number(profile?.id || 0);
+      if (returnShopPhotoUri && riderUserId > 0 && !/^https?:\/\//i.test(returnShopPhotoUri)) {
+        const uploadedReturn = await StorageUploadService.uploadDeliveryProof(
+          riderUserId,
+          Number(activeOrder.id),
+          'return_shop',
+          returnShopPhotoUri
+        );
+        persistedReturnPhotoUrl = uploadedReturn.url;
+      }
+
+      // 2. Mark order returned to shop & reimburse rider food advance + delivery round fee
+      try {
+        await supabase
+          .from('orders')
+          .update({
+            status: 'cancelled',
+            return_shop_photo_url: persistedReturnPhotoUrl,
+            returned_to_shop: true,
+          })
+          .eq('id', activeOrder.id);
+      } catch (e) {
+        console.warn('Supabase return_shop_photo_url sync warning:', e);
+      }
+
+      await DemoStore.updateOrderStatus(activeOrder.id, 'cancelled', {
+        cancel_reason: isCashAdvance
+          ? `ลูกค้าไม่รับสายครบ ${customerCallCount} สายและรอครบ 10 นาที (พิกัด GPS กลับถึงร้าน + ถ่ายรูปคืนอาหารแล้ว • แบนเบอร์ ${customerPhone} • แพลตฟอร์มคืนทุนค่าอาหาร ฿${foodCostReimbursed} + จ่ายค่ารอบ ฿${payout} รวม ฿${totalCreditedToRider})`
+          : `ลูกค้าไม่รับสายครบ ${customerCallCount} สายและรอครบ 10 นาที (พิกัด GPS กลับถึงร้าน + ถ่ายรูปคืนอาหารแล้ว • แบนเบอร์ ${customerPhone} • ระบบจ่ายค่ารอบให้ไรเดอร์ ฿${payout})`,
+        returned_to_shop: true,
+        return_shop_photo_url: persistedReturnPhotoUrl,
+        banned_customer_phone: customerPhone,
+        rider_payout_paid: payout,
+        rider_food_cost_reimbursed: foodCostReimbursed,
+      } as any);
+
+      Alert.alert(
+        '↩️ คืนอาหารให้ร้านสำเร็จ & โอนเงินคืนไรเดอร์เรียบร้อย!',
+        isCashAdvance
+          ? `• แบนเบอร์ลูกค้า (${customerPhone}) ถาวรเรียบร้อยแล้ว\n• ตรวจพิกัด GPS กลับถึงร้าน + บันทึกรูปถ่ายคืนอาหารให้ร้านแล้ว\n• แพลตฟอร์มโอนคืนเงินต้นทุนค่าอาหารที่คุณสำรองจ่าย ฿${foodCostReimbursed} + จ่ายค่ารอบวิ่งงาน ฿${payout} (รวมทั้งสิ้น ฿${totalCreditedToRider}) เข้ากระเป๋าเงินของคุณทันทีครับ`
+          : `• แบนเบอร์ลูกค้า (${customerPhone}) ถาวรเรียบร้อยแล้ว\n• ตรวจพิกัด GPS กลับถึงร้าน + บันทึกรูปถ่ายคืนอาหารให้ร้านแล้ว\n• ระบบจ่ายค่ารอบวิ่งงาน ฿${payout} เข้ากระเป๋าเงินของคุณเรียบร้อยแล้วครับ`,
+        [
+          {
+            text: 'ตกลง',
+            onPress: () => {
+              loadActiveJobs();
+            },
+          },
+        ]
+      );
+    } catch (err: any) {
+      Alert.alert('เกิดข้อผิดพลาด', err.message || 'ไม่สามารถบันทึกการคืนสินค้าได้');
+    } finally {
+      setUpdating(false);
+    }
   };
 
   const getStatusText = (status: OrderStatus) => {
@@ -211,18 +1033,47 @@ export default function RiderActiveJobScreen() {
     }
   };
 
+  const currentOrderIndex = activeOrders.findIndex((o) => o.id === activeOrder?.id);
+  const totalQueuePayout = activeOrders.reduce((sum, o) => sum + (o.rider_payout || 0), 0);
+  const isParcelJob = activeOrder?.order_type === 'parcel' || Boolean(activeOrder?.shop_name && activeOrder.shop_name.includes('ส่งพัสดุ'));
+  const isMartJob = activeOrder?.order_type === 'mart' || Boolean(activeOrder?.shop_name && (activeOrder.shop_name.includes('ฝากซื้อ') || activeOrder.shop_name.includes('ตลาดสด')));
+  const isRideJob = !isParcelJob && !isMartJob && (activeOrder?.order_type === 'ride' || Boolean(activeOrder?.shop_name && activeOrder.shop_name.includes('บริการเรียกรถ')));
+
   return (
     <SafeAreaView style={styles.safeContainer}>
       {/* Header */}
       <View style={styles.header}>
-        <View style={styles.brandRow}>
-          <View style={styles.logoBadge}>
-            <Text style={styles.logoText}>D</Text>
-          </View>
-          <Text style={styles.headerTitle}>งานจัดส่งปัจจุบัน</Text>
-        </View>
+        <DumriHeaderLogo
+          pageTitle="นำทางงานจัดส่ง"
+          pageSubtitle={activeOrders.length > 0 ? (viewMode === 'queue' ? `คิวงานทั้งหมด (${activeOrders.length} งาน)` : `คิวที่ ${currentOrderIndex + 1} จาก ${activeOrders.length} งาน`) : undefined}
+        />
 
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <TouchableOpacity
+            style={[styles.refreshBtn, { backgroundColor: '#FEF2F2', borderColor: '#FECACA' }]}
+            onPress={() => setReportModalVisible(true)}
+            activeOpacity={0.8}
+            accessibilityLabel="แจ้งปัญหาฉุกเฉิน / ประสานงานแอดมิน"
+          >
+            <Text style={{ fontSize: 13 }}>⚠️</Text>
+          </TouchableOpacity>
+
+          {activeOrders.length > 0 && (
+            <TouchableOpacity
+              style={[styles.toggleModeBtn, viewMode === 'queue' && styles.toggleModeBtnActive]}
+              onPress={() => {
+                setViewMode(viewMode === 'queue' ? 'detail' : 'queue');
+                setUserToggledView(true);
+                userToggledViewRef.current = true;
+              }}
+              activeOpacity={0.8}
+            >
+              <Text style={[styles.toggleModeText, viewMode === 'queue' && styles.toggleModeTextActive]}>
+                {viewMode === 'queue' ? '🔍 ดูงานที่เลือก' : `📋 ดูคิวงาน (${activeOrders.length})`}
+              </Text>
+            </TouchableOpacity>
+          )}
+
           <TouchableOpacity
             style={styles.refreshBtn}
             onPress={() => router.push('/(rider)')}
@@ -235,7 +1086,7 @@ export default function RiderActiveJobScreen() {
             style={styles.refreshBtn}
             onPress={() => {
               setRefreshing(true);
-              loadActiveJob();
+              loadActiveJobs();
             }}
             activeOpacity={0.8}
             accessibilityLabel="รีเฟรชข้อมูล"
@@ -248,9 +1099,9 @@ export default function RiderActiveJobScreen() {
       {loading ? (
         <View style={styles.centerContainer}>
           <ActivityIndicator size="large" color="#FACC15" />
-          <Text style={styles.loadingText}>กำลังตรวจสอบงานจัดส่งปัจจุบัน...</Text>
+          <Text style={styles.loadingText}>กำลังตรวจสอบคิวงานจัดส่ง...</Text>
         </View>
-      ) : !activeOrder ? (
+      ) : activeOrders.length === 0 ? (
         <View style={styles.emptyContainer}>
           <Text style={styles.emptyIcon}>🧭</Text>
           <Text style={styles.emptyTitle}>ไม่มีงานที่กำลังจัดส่งในขณะนี้</Text>
@@ -265,8 +1116,12 @@ export default function RiderActiveJobScreen() {
             <Text style={styles.browseJobsText}>ไปที่หน้ารับงาน →</Text>
           </TouchableOpacity>
         </View>
-      ) : (
+      ) : viewMode === 'queue' ? (
+        /* ============================================================ */
+        /* VIEW MODE 1: QUEUE LIST VIEW (แยกเป็นงานๆ แสดงเป็นคิวงาน) */
+        /* ============================================================ */
         <ScrollView
+          ref={scrollRef}
           style={styles.container}
           contentContainerStyle={styles.content}
           refreshControl={
@@ -274,7 +1129,7 @@ export default function RiderActiveJobScreen() {
               refreshing={refreshing}
               onRefresh={() => {
                 setRefreshing(true);
-                loadActiveJob();
+                loadActiveJobs();
               }}
               tintColor="#FACC15"
             />
@@ -303,11 +1158,262 @@ export default function RiderActiveJobScreen() {
             </View>
           )}
 
+          {/* Queue Summary Header Card */}
+          <View style={styles.queueSummaryCard}>
+            <View style={styles.queueSummaryTopRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.queueSummaryTitle}>
+                  📋 คิวงานจัดส่งปัจจุบัน ({activeOrders.length}/3 งาน)
+                </Text>
+                <Text style={styles.queueSummarySub}>
+                  {activeOrders.length >= 3
+                    ? '⚠️ คิวงานเต็ม 3/3 งาน (ระบบจะข้ามไปส่งให้ไรเดอร์คนอื่นที่ว่างแทน แม้คุณจะอยู่ใกล้กว่า)'
+                    : 'ระบบจัดลำดับคิวให้อัตโนมัติ (รับงานได้สูงสุด 3 งานพร้อมกัน)'}
+                </Text>
+              </View>
+              <View style={styles.queuePayoutBadge}>
+                <Text style={styles.queuePayoutLabel}>รวมค่ารอบในคิว</Text>
+                <Text style={styles.queuePayoutAmount}>฿{totalQueuePayout}</Text>
+                <Text style={styles.queuePayoutTag}>รับเต็ม 100%</Text>
+              </View>
+            </View>
+          </View>
+
+          {/* List of Separated Queued Jobs */}
+          <View style={{ gap: 14 }}>
+            {activeOrders.map((orderItem, idx) => {
+              const isSelected = orderItem.id === activeOrder?.id;
+              const isDelivering = orderItem.status === 'delivering';
+              const isPickedUp = orderItem.status === 'picked_up';
+
+              return (
+                <View
+                  key={orderItem.id}
+                  style={[styles.queueJobCard, isSelected && styles.queueJobCardActive]}
+                >
+                  {/* Card Header Row */}
+                  <View style={styles.queueCardHeaderRow}>
+                    <View style={styles.queueNumberBadge}>
+                      <Text style={styles.queueNumberText}>คิวที่ {idx + 1}</Text>
+                    </View>
+
+                    <View
+                      style={[
+                        styles.queueStatusBadge,
+                        isDelivering
+                          ? styles.queueStatusDelivering
+                          : isPickedUp
+                          ? styles.queueStatusPickedUp
+                          : styles.queueStatusAssigned,
+                      ]}
+                    >
+                      <Text style={styles.queueStatusText}>
+                        {isDelivering
+                          ? '🚀 กำลังนำส่งลูกค้า'
+                          : isPickedUp
+                          ? '📦 รับของแล้ว พร้อมส่ง'
+                          : '🏪 กำลังไปรับอาหารที่ร้าน'}
+                      </Text>
+                    </View>
+
+                    <View style={styles.queueCardPayoutBox}>
+                      <Text style={styles.queueCardPayoutVal}>฿{orderItem.rider_payout || calculateOrderFallbackFee(orderItem)}</Text>
+                      <Text style={styles.queueCardPayoutSub}>ค่ารอบ</Text>
+                    </View>
+                  </View>
+
+                  {/* Order Number */}
+                  <Text style={styles.queueOrderNoText}>
+                    #{orderItem.order_no || orderItem.id}
+                  </Text>
+
+                  {/* Stops (Shop & Customer) */}
+                  <View style={styles.queueStopsContainer}>
+                    {/* Stop 1: Shop */}
+                    <View style={styles.queueStopRow}>
+                      <Text style={{ fontSize: 16 }}>🏪</Text>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.queueStopTitle} numberOfLines={1}>
+                          จุดรับ 1: {orderItem.merchant_profiles?.shop_name || orderItem.shop_name}
+                        </Text>
+                        <Text style={styles.queueStopAddr} numberOfLines={1}>
+                          📍 {orderItem.merchant_profiles?.address_text || orderItem.shop_address}
+                        </Text>
+                      </View>
+                    </View>
+
+                    <View style={styles.queueStopDivider} />
+
+                    {/* Stop 2: Customer */}
+                    <View style={styles.queueStopRow}>
+                      <Text style={{ fontSize: 16 }}>🏠</Text>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.queueStopTitle} numberOfLines={1}>
+                          จุดส่ง 2: {orderItem.customer_name}
+                        </Text>
+                        <Text style={styles.queueStopAddr} numberOfLines={1}>
+                          📍 {orderItem.drop_address}
+                        </Text>
+                      </View>
+                    </View>
+                  </View>
+
+                  {/* Meta Details Row */}
+                  <View style={styles.queueMetaRow}>
+                    <Text style={styles.queueMetaText}>
+                      🍔 {orderItem.order_items?.length || 0} รายการ • รวม ฿{orderItem.total_amount}
+                    </Text>
+                    <Text style={styles.queueMetaDistance}>
+                      🛵 ~{orderItem.distance_km ?? 0} กม.
+                    </Text>
+                    <View style={styles.queuePhotoTagsRow}>
+                      <Text
+                        style={[
+                          styles.queuePhotoTag,
+                          orderItem.pickup_photo_url && styles.queuePhotoTagDone,
+                        ]}
+                      >
+                        {orderItem.pickup_photo_url ? '✓ รับของแล้ว' : '📷 รอรูปรับ'}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.queuePhotoTag,
+                          orderItem.delivery_photo_url && styles.queuePhotoTagDone,
+                        ]}
+                      >
+                        {orderItem.delivery_photo_url ? '✓ ส่งแล้ว' : '📷 รอรูปส่ง'}
+                      </Text>
+                    </View>
+                  </View>
+
+                  {/* Tap into this job CTA Button */}
+                  <TouchableOpacity
+                    style={styles.queueEnterJobBtn}
+                    onPress={() => handleSelectOrder(orderItem.id)}
+                    activeOpacity={0.85}
+                  >
+                    <Text style={styles.queueEnterJobText}>
+                      👉 กดดูรายละเอียด & นำทางงานนี้ (คิวที่ {idx + 1}) →
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              );
+            })}
+          </View>
+        </ScrollView>
+      ) : (
+        /* ============================================================ */
+        /* VIEW MODE 2: JOB DETAIL & IN-APP NAVIGATION (ดูรายละเอียดแต่ละงาน) */
+        /* ============================================================ */
+        <ScrollView
+          ref={scrollRef}
+          style={styles.container}
+          contentContainerStyle={styles.content}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => {
+                setRefreshing(true);
+                loadActiveJobs();
+              }}
+              tintColor="#FACC15"
+            />
+          }
+        >
+          {/* Top Return to Queue Bar & Multi-Job Switcher */}
+          <View style={styles.detailNavTopBox}>
+            <View style={styles.detailNavTopRow}>
+              <TouchableOpacity
+                style={styles.backToQueueBtn}
+                onPress={() => {
+                  setViewMode('queue');
+                  setUserToggledView(true);
+                  userToggledViewRef.current = true;
+                }}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.backToQueueText}>
+                  ◀ ดูรายการคิวงานทั้งหมด ({activeOrders.length} งาน)
+                </Text>
+              </TouchableOpacity>
+
+              <View style={styles.currentQueueBadge}>
+                <Text style={styles.currentQueueBadgeText}>
+                  คิวที่ {currentOrderIndex + 1}/{activeOrders.length}
+                </Text>
+              </View>
+            </View>
+
+            {/* Quick Queue Switcher Pills (If multiple jobs exist) */}
+            {activeOrders.length > 1 && (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                style={styles.queueSwitcherScrollView}
+                contentContainerStyle={{ gap: 8, paddingVertical: 2 }}
+              >
+                {activeOrders.map((o, idx) => {
+                  const isCurrent = o.id === activeOrder?.id;
+                  return (
+                    <TouchableOpacity
+                      key={o.id}
+                      style={[
+                        styles.queueSwitcherPill,
+                        isCurrent && styles.queueSwitcherPillActive,
+                      ]}
+                      onPress={() => handleSelectOrder(o.id)}
+                      activeOpacity={0.8}
+                    >
+                      <Text
+                        style={[
+                          styles.queueSwitcherPillText,
+                          isCurrent && styles.queueSwitcherPillTextActive,
+                        ]}
+                      >
+                        คิว {idx + 1}: #{o.order_no || o.id} (
+                        {o.status === 'delivering'
+                          ? 'กำลังส่ง'
+                          : o.status === 'picked_up'
+                          ? 'รับแล้ว'
+                          : 'ไปรับ'})
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+            )}
+          </View>
+
+          {/* Admin Dispatch Broadcast Message Banner */}
+          {adminMessage && (
+            <View style={styles.adminMessageBanner}>
+              <View style={styles.adminMessageHeader}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
+                  <Text style={{ fontSize: 18 }}>📢</Text>
+                  <Text style={styles.adminMessageTitle}>ข้อความจากศูนย์ควบคุมแอดมิน</Text>
+                </View>
+                <TouchableOpacity
+                  style={styles.adminDismissBtn}
+                  onPress={() => setAdminMessage(null)}
+                  activeOpacity={0.8}
+                >
+                  <Text style={styles.adminDismissText}>รับทราบแล้ว ✓</Text>
+                </TouchableOpacity>
+              </View>
+              <Text style={styles.adminMessageBody}>{adminMessage.message}</Text>
+              <Text style={styles.adminMessageMeta}>
+                ส่งเมื่อ {new Date(adminMessage.created_at).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })} น. • {adminMessage.sender}
+              </Text>
+            </View>
+          )}
+
           {/* Status Tracker Banner */}
           <View style={styles.statusBanner}>
-            <Text style={styles.statusBannerSub}>สถานะปัจจุบัน:</Text>
-            <Text style={styles.statusBannerTitle}>{getStatusText(activeOrder.status)}</Text>
-            <Text style={styles.statusOrderNo}>#{activeOrder.order_no || activeOrder.id}</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+              <Text style={styles.statusBannerSub}>สถานะปัจจุบัน (คิวที่ {currentOrderIndex + 1}):</Text>
+              <Text style={styles.statusOrderNo}>#{activeOrder?.order_no || activeOrder?.id}</Text>
+            </View>
+            <Text style={styles.statusBannerTitle}>{getStatusText(activeOrder?.status)}</Text>
           </View>
 
           {/* Guaranteed Compensation Box */}
@@ -316,8 +1422,91 @@ export default function RiderActiveJobScreen() {
               <Text style={styles.payoutCardLabel}>ค่ารอบที่ได้รับเมื่อส่งสำเร็จ (100%):</Text>
               <Text style={styles.payoutCardSub}>ไม่มีการหักค่าบริการแพลตฟอร์ม</Text>
             </View>
-            <Text style={styles.payoutCardValue}>฿{activeOrder.rider_payout || 25}</Text>
+            <Text style={styles.payoutCardValue}>฿{activeOrder?.rider_payout || calculateOrderFallbackFee(activeOrder)}</Text>
           </View>
+
+          {/* In-App Google Maps Turn-by-Turn Navigation Card */}
+          {activeOrder && (
+            <View
+              onLayout={(e) => {
+                setMapY(e.nativeEvent.layout.y);
+              }}
+            >
+              <InAppNavigationMap
+                orderStatus={activeOrder.status}
+                serviceType={
+                  isRideJob ? 'ride' : isParcelJob ? 'parcel' : isMartJob ? 'mart' : 'food'
+                }
+                vehicleType={
+                  activeOrder.vehicle_type === 'car' ||
+                  String(activeOrder.shop_name || '').includes('รถยนต์')
+                    ? 'car'
+                    : 'bike'
+                }
+                riderCoords={riderCoords}
+                riderLocationName={riderLocationName}
+                riderSpeedKmh={riderSpeedKmh}
+                riderHeading={riderHeading}
+                shopPoint={{
+                  title: isRideJob
+                    ? 'จุดรับผู้โดยสาร'
+                    : isParcelJob
+                    ? 'จุดรับพัสดุ'
+                    : isMartJob
+                    ? 'ร้านฝากซื้อ'
+                    : 'จุดรับ 1',
+                  name: isRideJob
+                    ? activeOrder.customer_name || 'ผู้โดยสาร Dumri'
+                    : activeOrder.merchant_profiles?.shop_name ||
+                      activeOrder.shop_name ||
+                      (isParcelJob ? 'จุดรับพัสดุ' : isMartJob ? 'ร้านฝากซื้อ' : 'ร้านอาหาร'),
+                  address: activeOrder.pickup_address || activeOrder.shop_address || 'พิกัดจุดรับ',
+                  lat: activeOrder.pickup_lat || undefined,
+                  lng: activeOrder.pickup_lng || undefined,
+                  phone: isRideJob
+                    ? activeOrder.contact_phone || ''
+                    : activeOrder.merchant_profiles?.phone || activeOrder.shop_phone || '',
+                }}
+                customerPoint={{
+                  title: isRideJob
+                    ? 'จุดส่งผู้โดยสาร'
+                    : isParcelJob
+                    ? 'จุดส่งพัสดุ'
+                    : 'จุดส่ง 2',
+                  name: isRideJob
+                    ? activeOrder.drop_address || 'จุดหมายปลายทาง'
+                    : activeOrder.customer_name || 'ลูกค้า Dumri',
+                  address: activeOrder.drop_address || activeOrder.delivery_address || 'พิกัดจุดส่ง',
+                  lat: activeOrder.drop_lat || undefined,
+                  lng: activeOrder.drop_lng || undefined,
+                  phone: activeOrder.contact_phone || '',
+                }}
+                activeTarget={navTarget}
+                onSelectTarget={(target) => setNavTarget(target)}
+                onRefreshGps={refreshRiderGps}
+                isGpsDetecting={isGpsDetecting}
+                distanceKm={activeOrder.distance_km ?? 0}
+                orderNo={activeOrder.order_no || activeOrder.id}
+                isNavigating={isNavigating}
+                onToggleNavigation={setIsNavigating}
+                onArrived={(target) => {
+                  // Grab-style "I've arrived": bring the rider straight to the next required action
+                  if (target === 'customer' && activeOrder) {
+                    CustomerNotificationService.notify('rider_approaching', {
+                      id: activeOrder.id,
+                      order_no: activeOrder.order_no,
+                      shop_name: activeOrder.merchant_profiles?.shop_name || activeOrder.shop_name,
+                    });
+                  }
+                  setTimeout(() => {
+                    if (scrollRef.current && actionCardY > 0) {
+                      scrollRef.current.scrollTo({ y: Math.max(0, actionCardY - 16), animated: true });
+                    }
+                  }, 150);
+                }}
+              />
+            </View>
+          )}
 
           {/* Shop Information Card */}
           <View style={styles.pointCard}>
@@ -326,36 +1515,42 @@ export default function RiderActiveJobScreen() {
                 <Text style={styles.pointBadgeText}>จุดรับ 1</Text>
               </View>
               <Text style={styles.pointTitle}>
-                {activeOrder.merchant_profiles?.shop_name || 'ร้านอาหาร'}
+                {activeOrder?.merchant_profiles?.shop_name || activeOrder?.shop_name || 'ร้านอาหาร'}
               </Text>
             </View>
 
             <Text style={styles.pointAddress}>
-              📍 {activeOrder.merchant_profiles?.address_text || 'ซอยอารีย์ 2 พญาไท กทม.'}
+              📍 {activeOrder?.merchant_profiles?.address_text || activeOrder?.shop_address || 'ที่อยู่ร้านค้า'}
             </Text>
 
             <View style={styles.actionBtnRow}>
               <TouchableOpacity
                 style={styles.callBtn}
                 onPress={() =>
-                  makePhoneCall(activeOrder.merchant_profiles?.phone || '0898765432')
+                  makePhoneCall(activeOrder?.merchant_profiles?.phone || activeOrder?.shop_phone || '')
                 }
               >
                 <Text style={styles.callBtnText}>📞 โทรหาร้านค้า</Text>
               </TouchableOpacity>
 
-              <TouchableOpacity
-                style={styles.navBtn}
-                onPress={() =>
-                  openNavigation(
-                    activeOrder.merchant_profiles?.address_text ||
-                      activeOrder.merchant_profiles?.shop_name ||
-                      'อารีย์'
-                  )
-                }
-              >
-                <Text style={styles.navBtnText}>🧭 นำทางไปร้าน</Text>
-              </TouchableOpacity>
+              {/* Sequential Flow: Always navigate to shop first */}
+              {activeOrder?.status === 'rider_assigned' ? (
+                <TouchableOpacity
+                  style={[styles.navBtn, styles.navBtnActiveShop]}
+                  onPress={() => handleNavigateTo('shop')}
+                  activeOpacity={0.85}
+                >
+                  <Text style={styles.navBtnActiveShopText}>
+                    🧭 นำทางไปร้าน (เริ่มนำทางสดทันที)
+                  </Text>
+                </TouchableOpacity>
+              ) : (
+                <View style={[styles.navBtn, { backgroundColor: '#DCFCE7', borderColor: '#86EFAC' }]}>
+                  <Text style={{ color: '#15803D', fontSize: 13, fontWeight: '800' }}>
+                    ✓ รับอาหารที่ร้านแล้ว
+                  </Text>
+                </View>
+              )}
             </View>
           </View>
 
@@ -366,85 +1561,828 @@ export default function RiderActiveJobScreen() {
                 <Text style={styles.pointBadgeText}>จุดส่ง 2</Text>
               </View>
               <Text style={styles.pointTitle}>
-                {activeOrder.customer_name || 'ลูกค้า Dumri'}
+                {activeOrder?.customer_name || 'ลูกค้า Dumri'}
               </Text>
             </View>
 
             <Text style={styles.pointAddress}>
-              📍 {activeOrder.drop_address || 'คอนโด ลิฟวิง อารีย์ ซอย 1, พญาไท, กทม.'}
+              📍 {activeOrder?.drop_address || activeOrder?.delivery_address || 'พื้นที่บริการ อ.ศรีธาตุ / อ.ท่าคันโท'}
             </Text>
-            {activeOrder.drop_detail && (
+            {activeOrder?.drop_detail && (
               <Text style={styles.pointDetail}>รายละเอียด: {activeOrder.drop_detail}</Text>
             )}
 
             <View style={styles.actionBtnRow}>
               <TouchableOpacity
                 style={styles.callBtn}
-                onPress={() => makePhoneCall(activeOrder.contact_phone || '0812345678')}
+                onPress={() => makePhoneCall(activeOrder?.contact_phone || '', true)}
               >
-                <Text style={styles.callBtnText}>📞 โทรหาลูกค้า</Text>
+                <Text style={styles.callBtnText}>📞 โทรหาลูกค้า ({customerCallCount}/3 สาย)</Text>
               </TouchableOpacity>
 
-              <TouchableOpacity
-                style={styles.navBtn}
-                onPress={() => openNavigation(activeOrder.drop_address || 'อารีย์')}
-              >
-                <Text style={styles.navBtnText}>🧭 นำทางไปส่งลูกค้า</Text>
-              </TouchableOpacity>
+              {isMartJob && (
+                <TouchableOpacity
+                  style={[styles.callBtn, { backgroundColor: '#F59E0B', borderColor: '#D97706' }]}
+                  onPress={() => {
+                    showAlert(
+                      'ฝากซื้อของ Mart',
+                      'เมื่อถึงร้านค้า ให้ถ่ายรูป "สินค้าจริงคู่กับป้าย QR พร้อมเพย์หน้าร้าน" แล้วส่งในแชทให้ลูกค้าตรวจชื่อบัญชีก่อนโอนตรงเข้าร้านค้า'
+                    );
+                  }}
+                  activeOpacity={0.85}
+                >
+                  <Text style={[styles.callBtnText, { color: '#FFFFFF' }]}>📸 ถ่ายรูปส่งแชท</Text>
+                </TouchableOpacity>
+              )}
+
+              {/* Sequential Flow: Only show navigate to customer AFTER food is received from shop */}
+              {activeOrder?.status === 'rider_assigned' ? (
+                <View
+                  style={[
+                    styles.navBtn,
+                    {
+                      backgroundColor: '#F1F5F9',
+                      borderColor: '#E2E8F0',
+                      opacity: 0.65,
+                    },
+                  ]}
+                >
+                  <Text style={{ color: '#475569', fontSize: 12, fontWeight: '700' }}>
+                    🔒 รอรับอาหารจากร้านก่อน
+                  </Text>
+                </View>
+              ) : (
+                <TouchableOpacity
+                  style={[styles.navBtn, styles.navBtnActiveCustomer]}
+                  onPress={() => handleNavigateTo('customer')}
+                  activeOpacity={0.85}
+                >
+                  <Text style={styles.navBtnActiveCustomerText}>
+                    🧭 นำทางไปส่งลูกค้า (เริ่มนำทางสดทันที)
+                  </Text>
+                </TouchableOpacity>
+              )}
             </View>
           </View>
 
-          {/* Food Items Checklist */}
-          <View style={styles.itemsCard}>
-            <Text style={styles.itemsTitle}>
-              รายการอาหารที่ต้องรับ ({activeOrder.order_items?.length || 0} อย่าง)
-            </Text>
-            {(activeOrder.order_items || []).map((it: any) => (
-              <View key={it.id} style={styles.itemRow}>
-                <Text style={styles.itemDot}>✓</Text>
-                <Text style={styles.itemName}>
-                  {it.item_name} x {it.quantity}
-                </Text>
-              </View>
-            ))}
-          </View>
-
-          {/* Step Progression Buttons */}
-          <View style={styles.stepBtnContainer}>
-            {activeOrder.status === 'rider_assigned' && (
-              <TouchableOpacity
-                style={[styles.mainStepBtn, { backgroundColor: '#FACC15' }]}
-                onPress={() => handleUpdateStatus('picked_up')}
-                disabled={updating}
-              >
-                {updating ? (
-                  <ActivityIndicator color="#000000" />
-                ) : (
-                  <Text style={styles.mainStepText}>
-                    📦 รับอาหารแล้ว (กำลังออกเดินทางไปส่ง)
+          {/* Food Items Checklist / Ride Trip Info */}
+          {activeOrder && (
+            <View style={styles.itemsCard}>
+              <Text style={styles.itemsTitle}>
+                {isRideJob
+                  ? 'ข้อมูลเที่ยววิ่งและผู้โดยสาร'
+                  : `รายการอาหารที่ต้องรับ (${activeOrder.order_items?.length || 0} อย่าง)`}
+              </Text>
+              {(activeOrder.order_items || []).map((it: any) => (
+                <View key={it.id} style={styles.itemRow}>
+                  <Text style={styles.itemDot}>✓</Text>
+                  <Text style={styles.itemName}>
+                    {it.item_name} x {it.quantity}
                   </Text>
-                )}
-              </TouchableOpacity>
-            )}
+                  {it.note ? <Text style={styles.itemNote}>({it.note})</Text> : null}
+                </View>
+              ))}
+            </View>
+          )}
 
-            {(activeOrder.status === 'picked_up' || activeOrder.status === 'delivering') && (
-              <TouchableOpacity
-                style={[styles.mainStepBtn, { backgroundColor: '#22C55E' }]}
-                onPress={() => handleUpdateStatus('delivered')}
-                disabled={updating}
-              >
-                {updating ? (
-                  <ActivityIndicator color="#000000" />
-                ) : (
-                  <Text style={styles.mainStepText}>
-                    ✨ ส่งอาหารถึงลูกค้าเรียบร้อยแล้ว (รับ ฿{activeOrder.rider_payout || 25})
-                  </Text>
-                )}
-              </TouchableOpacity>
-            )}
-          </View>
+          {/* Delivery Progression Actions & Photo Confirmations */}
+          {activeOrder && (
+            <View
+              style={styles.actionCard}
+              onLayout={(e) => setActionCardY(e.nativeEvent.layout.y)}
+            >
+              {activeOrder.status === 'rider_assigned' && (
+                <View style={{ gap: 12 }}>
+                  {isRideJob ? (
+                    <View style={styles.photoCaptureCard}>
+                      <View style={styles.photoHeaderRow}>
+                        <Text style={styles.photoHeaderTitle}>📍 กำลังเดินทางไปรับผู้โดยสาร (ช่วงที่ 1/2)</Text>
+                        <View style={[styles.photoStatusBadge, styles.photoStatusBadgeDone]}>
+                          <Text style={[styles.photoStatusText, styles.photoStatusTextDone]}>
+                            ✓ รับงานแล้ว
+                          </Text>
+                        </View>
+                      </View>
+                      <Text style={styles.photoHeaderSub}>
+                        จุดรับ: {activeOrder.pickup_address || activeOrder.shop_address || 'พิกัดลูกค้า'}
+                      </Text>
+                    </View>
+                  ) : (
+                    /* Photo Capture Card for Food / Mart Pickup at Shop */
+                    <View style={styles.photoCaptureCard}>
+                      <View style={styles.photoHeaderRow}>
+                        <Text style={styles.photoHeaderTitle}>
+                          {isMartJob
+                            ? '📸 ถ่ายรูป "สินค้าจริงคู่กับป้าย QR พร้อมเพย์หน้าร้าน"'
+                            : '📸 ถ่ายรูปยืนยันการรับอาหารที่ร้าน'}
+                        </Text>
+                        <View
+                          style={[
+                            styles.photoStatusBadge,
+                            pickupPhotoUri ? styles.photoStatusBadgeDone : styles.photoStatusBadgeRequired,
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.photoStatusText,
+                              pickupPhotoUri ? styles.photoStatusTextDone : styles.photoStatusTextRequired,
+                            ]}
+                          >
+                            {pickupPhotoUri ? '✓ ถ่ายรูปแล้ว' : '* จำเป็นต้องถ่าย'}
+                          </Text>
+                        </View>
+                      </View>
+                      <Text style={styles.photoHeaderSub}>
+                        {isMartJob
+                          ? 'บังคับถ่ายรูปสินค้าจริงคู่กับป้าย QR พร้อมเพย์หน้าร้าน/แม่ค้า ส่งในแอปเพื่อให้ลูกค้าตรวจสอบชื่อบัญชีและโอนตรงเข้าร้าน'
+                          : 'กรุณาถ่ายรูปอาหารและถุงบรรจุภัณฑ์ที่ได้รับจากร้านค้าก่อนออกนำส่ง'}
+                      </Text>
+
+                      {pickupPhotoUri ? (
+                        <View style={styles.photoPreviewBox}>
+                          <Image source={{ uri: pickupPhotoUri }} style={styles.photoThumb} resizeMode="cover" />
+                          <TouchableOpacity style={styles.retakeBtn} onPress={handleTakePickupPhoto}>
+                            <Text style={styles.retakeBtnText}>🔄 ถ่ายรูปใหม่</Text>
+                          </TouchableOpacity>
+                        </View>
+                      ) : (
+                        <TouchableOpacity
+                          style={styles.cameraActionBtn}
+                          onPress={handleTakePickupPhoto}
+                          activeOpacity={0.85}
+                        >
+                          <Text style={{ fontSize: 26 }}>📷</Text>
+                          <Text style={styles.cameraActionText}>
+                            {isMartJob
+                              ? 'แตะที่นี่เพื่อถ่ายรูปสินค้าคู่ป้าย QR พร้อมเพย์หน้าร้าน'
+                              : 'แตะที่นี่เพื่อถ่ายรูปอาหารที่ร้าน'}
+                          </Text>
+                          <Text style={styles.cameraActionSub}>เปิดกล้องถ่ายภาพสดทันที (เชื่อมต่อกล้องเรียบร้อย)</Text>
+                        </TouchableOpacity>
+                      )}
+                    </View>
+                  )}
+
+                  {/* Payment Collection Info Card for Rider */}
+                  <View style={styles.riderPaymentCollectCard}>
+                    {activeOrder.payment_method === 'cash' ? (
+                      <View>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                          <Text style={styles.riderPaymentCollectTitle}>💵 เก็บเงินสดลูกค้าหน้างาน</Text>
+                          <Text style={styles.riderPaymentCollectAmount}>฿{activeOrder.total_amount}</Text>
+                        </View>
+                        {isRideJob || isMartJob ? (
+                          <Text style={styles.riderPaymentCollectSub}>
+                            • เก็บเงินสด ฿{activeOrder.total_amount} จากลูกค้าโดยตรง (ระบบหักเครดิตเฉพาะค่าระบบลูกค้า ฿{activeOrder.platform_fee ?? 2})
+                          </Text>
+                        ) : (
+                          <Text style={styles.riderPaymentCollectSub}>
+                            • ไม่ต้องควักเงินสดจ่ายร้านค้า! ระบบหักเครดิต ฿{Math.round(((Number(activeOrder.subtotal) || 0) + Number(activeOrder.platform_fee ?? 2)) * 100) / 100} (ค่าอาหาร+ค่าระบบลูกค้า) และโอนให้ร้านตามรอบ T+1
+                          </Text>
+                        )}
+                        <Text style={styles.riderPaymentCollectFee}>
+                          • เก็บเงินสดลูกค้า ฿{activeOrder.total_amount} เต็มมือ — สุทธิรับค่ารอบเต็ม 100% (฿{activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder)} • ไม่มีหักค่าระบบไรเดอร์ 0฿)
+                        </Text>
+                      </View>
+                    ) : (
+                      <View>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                          <Text style={styles.riderPaymentCollectTitle}>👛 ลูกค้าชำระผ่านระบบแล้ว</Text>
+                          <Text style={styles.riderPaymentCollectAmount}>+฿{activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder)}</Text>
+                        </View>
+                        <Text style={styles.riderPaymentCollectSub}>
+                          • ไม่ต้องเก็บเงินจากลูกค้า ค่ารอบ ฿{activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder)} จะเข้ากระเป๋าเงินรอถอนอัตโนมัติ
+                        </Text>
+                      </View>
+                    )}
+                  </View>
+
+                  <TouchableOpacity
+                    style={[
+                      styles.mainStepBtn,
+                      { backgroundColor: isRideJob || pickupPhotoUri ? '#FACC15' : '#E2E8F0' },
+                    ]}
+                    onPress={() => handleUpdateStatus('delivering')}
+                    disabled={updating}
+                  >
+                    {updating ? (
+                      <ActivityIndicator color="#000000" />
+                    ) : (
+                      <Text style={[styles.mainStepText, !isRideJob && !pickupPhotoUri && { color: '#475569' }]}>
+                        {isRideJob
+                          ? '🚗 ผู้โดยสารขึ้นรถแล้ว (ออกเดินทางไปส่งปลายทาง)'
+                          : isMartJob
+                          ? pickupPhotoUri
+                            ? '🛒 ถ่ายรูปสินค้าคู่ QR ร้านแล้ว (ออกเดินทางไปส่งลูกค้า)'
+                            : '📷 ต้องถ่ายรูปสินค้าคู่ป้าย QR หน้าร้านก่อนเริ่มนำส่ง'
+                          : pickupPhotoUri
+                          ? '🛵 รับอาหารแล้ว ออกเดินทางไปส่งลูกค้า'
+                          : '📷 ต้องถ่ายรูปอาหารก่อนเริ่มนำส่ง'}
+                      </Text>
+                    )}
+                  </TouchableOpacity>
+                </View>
+              )}
+
+              {(activeOrder.status === 'picked_up' || activeOrder.status === 'delivering') && (
+                <View style={{ gap: 12 }}>
+                  {activeOrder.is_approaching ? (
+                    <View style={styles.autoGpsNoticeCardActive}>
+                      <View style={styles.autoGpsNoticeHeader}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+                          <Text style={{ fontSize: 20 }}>🔔</Text>
+                          <View style={{ flex: 1 }}>
+                            <Text style={styles.autoGpsNoticeTitleActive}>
+                              ระบบส่งสัญญาณแจ้งลูกค้าอัตโนมัติแล้ว
+                            </Text>
+                            <Text style={styles.autoGpsNoticeSubActive}>
+                              ตรวจจับพิกัด GPS เข้าใกล้ลูกค้าในระยะ 2 นาทีเรียบร้อย ส่งเสียงเตือนลูกค้าให้เตรียมรับอาหารอัตโนมัติ (ไม่ต้องกดปุ่มเอง)
+                            </Text>
+                          </View>
+                        </View>
+                        <View style={styles.autoGpsNoticeTag}>
+                          <Text style={styles.autoGpsNoticeTagText}>✓ แจ้งออโต้แล้ว</Text>
+                        </View>
+                      </View>
+                    </View>
+                  ) : (
+                    <View style={styles.autoGpsNoticeCard}>
+                      <View style={styles.autoGpsNoticeHeader}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+                          <View style={styles.autoGpsPulsingDot} />
+                          <View style={{ flex: 1 }}>
+                            <Text style={styles.autoGpsNoticeTitle}>
+                              🛰️ ตรวจจับตำแหน่ง GPS อัตโนมัติ (ไม่ต้องกดเอง)
+                            </Text>
+                            <Text style={styles.autoGpsNoticeSub}>
+                              เมื่อไรเดอร์เข้าใกล้ลูกค้าในระยะ 500 ม. (~2 นาที) ระบบจะส่งสัญญาณเตือนลูกค้าให้อัตโนมัติทันที
+                              {distanceToCustomerKm !== null ? ` • ปัจจุบันห่าง ~${distanceToCustomerKm} กม.` : ''}
+                            </Text>
+                          </View>
+                        </View>
+                      </View>
+                    </View>
+                  )}
+
+                  {/* Photo Capture Card for Every Order Delivery / Drop-off (Rule #36: Every Order) */}
+                  <View style={styles.photoCaptureCard}>
+                    <View style={styles.photoHeaderRow}>
+                      <Text style={styles.photoHeaderTitle}>
+                        {isMartJob
+                          ? '📸 ถ่ายรูปยืนยันการส่งมอบของฝากซื้อ (Mart) ให้ลูกค้า'
+                          : isParcelJob
+                          ? '📸 ถ่ายรูปยืนยันการส่งมอบพัสดุด่วนให้ผู้รับ'
+                          : isRideJob
+                          ? '📸 ถ่ายรูปยืนยันจุดส่งผู้โดยสารปลายทาง'
+                          : '📸 ถ่ายรูปยืนยันการส่งมอบอาหารให้ลูกค้า'}
+                      </Text>
+                      <View
+                        style={[
+                          styles.photoStatusBadge,
+                          deliveryPhotoUri ? styles.photoStatusBadgeDone : styles.photoStatusBadgeRequired,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.photoStatusText,
+                            deliveryPhotoUri ? styles.photoStatusTextDone : styles.photoStatusTextRequired,
+                          ]}
+                        >
+                          {deliveryPhotoUri ? '✓ ถ่ายรูปแล้ว' : '* จำเป็นก่อนปิดงาน'}
+                        </Text>
+                      </View>
+                    </View>
+                    <Text style={styles.photoHeaderSub}>
+                      ถ่ายรูปส่งมอบถึงมือลูกค้า หรือวางไว้ ณ จุดที่ลูกค้าแจ้งในแชท เพื่อเป็นหลักฐานปิดงาน (บังคับทุกออเดอร์)
+                    </Text>
+
+                    {deliveryPhotoUri ? (
+                      <View style={styles.photoPreviewBox}>
+                        <Image source={{ uri: deliveryPhotoUri }} style={styles.photoThumb} resizeMode="cover" />
+                        <TouchableOpacity style={styles.retakeBtn} onPress={handleTakeDeliveryPhoto}>
+                          <Text style={styles.retakeBtnText}>🔄 ถ่ายรูปใหม่</Text>
+                        </TouchableOpacity>
+                      </View>
+                    ) : (
+                      <TouchableOpacity
+                        style={styles.cameraActionBtn}
+                        onPress={handleTakeDeliveryPhoto}
+                        activeOpacity={0.85}
+                      >
+                        <Text style={{ fontSize: 26 }}>📷</Text>
+                        <Text style={styles.cameraActionText}>แตะที่นี่เพื่อถ่ายรูปยืนยันส่งงาน</Text>
+                        <Text style={styles.cameraActionSub}>เปิดกล้องถ่ายภาพส่งมอบสดทันที (เชื่อมต่อกล้องเรียบร้อย)</Text>
+                      </TouchableOpacity>
+                    )}
+                  </View>
+
+                  {/* Customer No-Show / Cannot Contact at Drop-off (3 Calls + 10-Min GPS Wait) */}
+                  {!isRideJob && (
+                    <View style={styles.noShowRuleCard}>
+                      <View style={styles.noShowRuleHeaderRow}>
+                        <Text style={styles.noShowRuleTitle}>
+                          🛡️ กรณีติดต่อลูกค้าไม่ได้ / ลูกค้าไม่มารับของ
+                        </Text>
+                      </View>
+
+                      <Text style={styles.noShowRuleDesc}>
+                        • <Text style={{ fontWeight: '800', color: '#15803D' }}>ถ้ารับสาย หรือแจ้งในแชทให้วางไว้จุดใดจุดหนึ่ง:</Text> ให้ถ่ายรูปจุดวางของด้านบน แล้วกดปิดงานรับค่ารอบได้เลยทันที{'\n'}
+                        • <Text style={{ fontWeight: '800', color: '#B91C1C' }}>ถ้าไม่รับสายและไม่แจ้งในแชท:</Text> (1) กดโทรอย่างน้อย 3 สาย + รอหน้าบ้านลูกค้าครบ 10 นาที (เช็ก GPS จริง) ➔ (2) นำอาหารกลับไปที่ร้าน (เช็ก GPS กลับถึงร้าน + ถ่ายรูปคืนอาหารให้ร้าน) แบนเบอร์ลูกค้าทันที และแพลตฟอร์มคืนเงินต้นทุนค่าอาหารที่ไรเดอร์สำรองจ่าย + จ่ายค่ารอบให้ไรเดอร์ครบ
+                      </Text>
+
+                      {/* Anti-Fake-GPS Warning Banner */}
+                      {(isGpsSuspicious || isMockLocation) && (
+                        <View
+                          style={{
+                            backgroundColor: '#FEF2F2',
+                            borderWidth: 1.5,
+                            borderColor: '#DC2626',
+                            borderRadius: 10,
+                            padding: 10,
+                            marginBottom: 10,
+                          }}
+                        >
+                          <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#B91C1C' }}>
+                            🚨 ตรวจพบความผิดปกติของสัญญาณ GPS: {gpsSuspicionReason || 'อาจมีการใช้แอปปลอมพิกัด (Fake GPS)'}
+                          </Text>
+                        </View>
+                      )}
+
+                      {/* 5 Requirements Checklist Status Pills (Strict Real GPS: Customer GPS + 3 Calls + 10 Min Wait + Return Shop GPS + Return Shop Photo) */}
+                      <View style={styles.noShowCheckRow}>
+                        <View
+                          style={[
+                            styles.noShowCheckPill,
+                            isCustomerGpsArrived
+                              ? styles.noShowCheckPillOk
+                              : styles.noShowCheckPillPending,
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.noShowCheckPillText,
+                              isCustomerGpsArrived
+                                ? styles.noShowCheckPillTextOk
+                                : styles.noShowCheckPillTextPending,
+                            ]}
+                          >
+                            📍 1. GPS หน้าบ้าน:{' '}
+                            {isCustomerGpsArrived
+                              ? 'ถึงจุดส่งจริง ✓'
+                              : !hasLiveGpsFix || distanceToCustomerKm === null
+                              ? 'รอสัญญาณ GPS จริง'
+                              : `ห่าง ${distanceToCustomerKm} กม.`}
+                          </Text>
+                        </View>
+
+                        <View
+                          style={[
+                            styles.noShowCheckPill,
+                            customerCallCount >= 3 ? styles.noShowCheckPillOk : styles.noShowCheckPillPending,
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.noShowCheckPillText,
+                              customerCallCount >= 3
+                                ? styles.noShowCheckPillTextOk
+                                : styles.noShowCheckPillTextPending,
+                            ]}
+                          >
+                            📞 2. โทรหาลูกค้า: {customerCallCount}/3 สาย {customerCallCount >= 3 ? '✓' : ''}
+                          </Text>
+                        </View>
+
+                        <View
+                          style={[
+                            styles.noShowCheckPill,
+                            dropWaitSeconds >= 600 ? styles.noShowCheckPillOk : styles.noShowCheckPillPending,
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.noShowCheckPillText,
+                              dropWaitSeconds >= 600
+                                ? styles.noShowCheckPillTextOk
+                                : styles.noShowCheckPillTextPending,
+                            ]}
+                          >
+                            ⏱️ 3. รอหน้าบ้าน: {formatWaitTimer(dropWaitSeconds)} / 10:00 น. {dropWaitSeconds >= 600 ? '✓' : ''}
+                          </Text>
+                        </View>
+
+                        <View
+                          style={[
+                            styles.noShowCheckPill,
+                            isShopGpsArrived
+                              ? styles.noShowCheckPillOk
+                              : styles.noShowCheckPillPending,
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.noShowCheckPillText,
+                              isShopGpsArrived
+                                ? styles.noShowCheckPillTextOk
+                                : styles.noShowCheckPillTextPending,
+                            ]}
+                          >
+                            🏪 4. GPS กลับถึงร้าน:{' '}
+                            {isShopGpsArrived
+                              ? 'ถึงร้านจริงแล้ว ✓'
+                              : !hasLiveGpsFix || distanceToShopKm === null
+                              ? 'รอสัญญาณ GPS จริง'
+                              : `ห่างร้าน ${distanceToShopKm} กม.`}
+                          </Text>
+                        </View>
+
+                        <View
+                          style={[
+                            styles.noShowCheckPill,
+                            returnShopPhotoUri ? styles.noShowCheckPillOk : styles.noShowCheckPillPending,
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.noShowCheckPillText,
+                              returnShopPhotoUri ? styles.noShowCheckPillTextOk : styles.noShowCheckPillTextPending,
+                            ]}
+                          >
+                            📸 5. รูปคืนอาหารให้ร้าน: {returnShopPhotoUri ? 'ถ่ายรูปแล้ว ✓' : 'รอถ่ายรูป'}
+                          </Text>
+                        </View>
+                      </View>
+
+                      {/* Step 1 Action Buttons: Call Customer & Start 10-Min GPS Timer at Drop-off */}
+                      <View style={styles.noShowBtnRow}>
+                        <TouchableOpacity
+                          style={styles.noShowCallActionBtn}
+                          onPress={() => makePhoneCall(activeOrder?.contact_phone || '', true)}
+                          activeOpacity={0.85}
+                        >
+                          <Text style={styles.noShowCallActionBtnText}>
+                            📞 กดโทรหาลูกค้า (สายที่ {customerCallCount + 1})
+                          </Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                          style={[
+                            styles.noShowTimerBtn,
+                            isWaitingAtDropoff && styles.noShowTimerBtnRunning,
+                          ]}
+                          onPress={() => {
+                            if (!isCustomerGpsArrived) {
+                              Alert.alert(
+                                'ยังไม่สามารถเริ่มจับเวลารอได้ 📍',
+                                customerGpsCheck.errorMessage ||
+                                  'ต้องเปิด GPS จริงและอยู่หน้าบ้านลูกค้า (ไม่เกิน 150 เมตร) จึงจะเริ่มจับเวลารอ 10 นาทีได้'
+                              );
+                              return;
+                            }
+                            setIsWaitingAtDropoff(true);
+                          }}
+                          activeOpacity={0.85}
+                        >
+                          <Text style={styles.noShowTimerBtnText}>
+                            {isWaitingAtDropoff
+                              ? `⏳ กำลังนับเวลารอ (${formatWaitTimer(dropWaitSeconds)})`
+                              : '⏱️ เริ่มจับเวลารอ 10 นาที (เช็ก GPS)'}
+                          </Text>
+                        </TouchableOpacity>
+                      </View>
+
+                      {/* Step 2 Action Buttons: Navigate Back to Shop & Take Photo Returning Food to Shop */}
+                      <View style={styles.noShowBtnRow}>
+                        <TouchableOpacity
+                          style={styles.noShowCallActionBtn}
+                          onPress={() => handleNavigateTo('shop')}
+                          activeOpacity={0.85}
+                        >
+                          <Text style={styles.noShowCallActionBtnText}>
+                            🧭 นำทางกลับไปที่ร้านค้า
+                          </Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                          style={[
+                            styles.noShowTimerBtn,
+                            returnShopPhotoUri ? styles.noShowTimerBtnRunning : null,
+                          ]}
+                          onPress={handleTakeReturnShopPhoto}
+                          activeOpacity={0.85}
+                        >
+                          <Text style={styles.noShowTimerBtnText}>
+                            {returnShopPhotoUri ? '✓ ถ่ายรูปคืนอาหารแล้ว (ถ่ายใหม่)' : '📸 ถ่ายรูปคืนอาหารให้ร้าน'}
+                          </Text>
+                        </TouchableOpacity>
+                      </View>
+
+                      {returnShopPhotoUri && (
+                        <View style={styles.photoPreviewBox}>
+                          <Image source={{ uri: returnShopPhotoUri }} style={[styles.photoThumb, { height: 120 }]} resizeMode="cover" />
+                        </View>
+                      )}
+
+                      <TouchableOpacity
+                        style={[
+                          styles.returnToShopBtn,
+                          (customerCallCount < 3 ||
+                            dropWaitSeconds < 600 ||
+                            !returnShopPhotoUri ||
+                            !isShopGpsArrived ||
+                            isGpsSuspicious ||
+                            isMockLocation) &&
+                            styles.returnToShopBtnDisabled,
+                        ]}
+                        onPress={handleReturnUnclaimedOrderToShop}
+                        disabled={updating}
+                        activeOpacity={0.85}
+                      >
+                        <Text style={styles.returnToShopBtnText}>
+                          {customerCallCount >= 3 &&
+                          dropWaitSeconds >= 600 &&
+                          Boolean(returnShopPhotoUri) &&
+                          isShopGpsArrived &&
+                          !isGpsSuspicious &&
+                          !isMockLocation
+                            ? activeOrder.payment_method === 'cash'
+                              ? `↩️ ยืนยันคืนอาหารให้ร้าน (แบนลูกค้า + คืนทุนค่าอาหาร ฿${Math.min(500, Math.max(0, Number(activeOrder.subtotal) || Math.max(0, Number(activeOrder.total_amount || 0) - (activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder)))))} + รับค่ารอบ ฿${activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder)})`
+                              : `↩️ ยืนยันคืนอาหารให้ร้าน (แบนเบอร์ลูกค้า + รับค่ารอบ ฿${activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder)})`
+                            : `🔒 ยืนยันคืนอาหารให้ร้าน (ต้องครบ: GPS จริง + โทร 3 สาย + รอ 10 นาที + GPS กลับถึงร้าน + ถ่ายรูปคืนอาหาร)`}
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  )}
+
+                  {/* Payment Collection Info Card for Rider */}
+                  <View style={styles.riderPaymentCollectCard}>
+                    {activeOrder.payment_method === 'cash' ? (
+                      <View>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                          <Text style={styles.riderPaymentCollectTitle}>💵 เก็บเงินสดลูกค้าหน้างาน</Text>
+                          <Text style={styles.riderPaymentCollectAmount}>฿{activeOrder.total_amount}</Text>
+                        </View>
+                        {isRideJob || isMartJob ? (
+                          <Text style={styles.riderPaymentCollectSub}>
+                            • เก็บเงินสด ฿{activeOrder.total_amount} จากลูกค้าโดยตรง (ระบบหักเครดิตเฉพาะค่าระบบลูกค้า ฿{activeOrder.platform_fee ?? 2})
+                          </Text>
+                        ) : (
+                          <Text style={styles.riderPaymentCollectSub}>
+                            • ไม่ต้องควักเงินสดจ่ายร้านค้า! ระบบหักเครดิต ฿{Math.round(((Number(activeOrder.subtotal) || 0) + Number(activeOrder.platform_fee ?? 2)) * 100) / 100} (ค่าอาหาร+ค่าระบบลูกค้า) และโอนให้ร้านตามรอบ T+1
+                          </Text>
+                        )}
+                        <Text style={styles.riderPaymentCollectFee}>
+                          • เก็บเงินสดลูกค้า ฿{activeOrder.total_amount} เต็มมือ — สุทธิรับค่ารอบเต็ม 100% (฿{activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder)} • ไม่มีหักค่าระบบไรเดอร์ 0฿)
+                        </Text>
+                      </View>
+                    ) : (
+                      <View>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                          <Text style={styles.riderPaymentCollectTitle}>👛 ลูกค้าชำระผ่านระบบแล้ว</Text>
+                          <Text style={styles.riderPaymentCollectAmount}>+฿{activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder)}</Text>
+                        </View>
+                        <Text style={styles.riderPaymentCollectSub}>
+                          • ไม่ต้องเก็บเงินจากลูกค้า ค่ารอบ ฿{activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder)} จะเข้ากระเป๋าเงินรอถอนอัตโนมัติ
+                        </Text>
+                      </View>
+                    )}
+                  </View>
+
+                  <TouchableOpacity
+                    style={[
+                      styles.mainStepBtn,
+                      { backgroundColor: deliveryPhotoUri ? '#FACC15' : '#E2E8F0', marginTop: 10 },
+                    ]}
+                    onPress={() => handleUpdateStatus('delivered')}
+                    disabled={updating}
+                  >
+                    {updating ? (
+                      <ActivityIndicator color="#000000" />
+                    ) : (
+                      <Text style={[styles.mainStepText, !deliveryPhotoUri && { color: '#475569' }]}>
+                        {deliveryPhotoUri
+                          ? isRideJob
+                            ? '🏁 ส่งผู้โดยสารถึงจุดหมายแล้ว (ปิดงาน รับ ฿' + (activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder)) + ')'
+                            : isMartJob
+                            ? '✨ ส่งของฝากซื้อถึงลูกค้าเรียบร้อยแล้ว (ปิดงาน รับ ฿' + (activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder)) + ')'
+                            : isParcelJob
+                            ? '📦 ส่งพัสดุด่วนถึงผู้รับเรียบร้อยแล้ว (ปิดงาน รับ ฿' + (activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder)) + ')'
+                            : '✨ ส่งอาหารถึงลูกค้าเรียบร้อยแล้ว (ปิดงาน รับ ฿' + (activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder)) + ')'
+                          : '📷 ถ่ายรูปส่งงานก่อนจึงจะปิดงานได้ (บังคับทุกออเดอร์)'}
+                      </Text>
+                    )}
+                  </TouchableOpacity>
+                </View>
+              )}
+            </View>
+          )}
+
+          {/* Rule #26: Rider Cancel & Re-Queue Job with Mandatory Reason */}
+          {activeOrder && activeOrder.status === 'rider_assigned' && (
+            <TouchableOpacity
+              style={{
+                marginTop: 14,
+                backgroundColor: '#FFF7ED',
+                borderWidth: 1.5,
+                borderColor: '#FDBA74',
+                borderRadius: 12,
+                paddingVertical: 12,
+                paddingHorizontal: 16,
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 8,
+              }}
+              onPress={() => setShowRiderCancelModal(true)}
+              activeOpacity={0.85}
+            >
+              <Text style={{ fontSize: 16 }}>🔄</Text>
+              <Text style={{ color: '#C2410C', fontSize: 13.5, fontWeight: '800' }}>
+                ขอยกเลิกงาน (ระบุเหตุผลเพื่อส่งต่อไรเดอร์ท่านอื่น)
+              </Text>
+            </TouchableOpacity>
+          )}
+
+          {/* Emergency / Report Issue for this delivery job */}
+          {activeOrder && (
+            <TouchableOpacity
+              style={{
+                marginTop: 10,
+                marginBottom: 20,
+                backgroundColor: '#FEF2F2',
+                borderWidth: 1.5,
+                borderColor: '#FECACA',
+                borderRadius: 12,
+                paddingVertical: 12,
+                paddingHorizontal: 16,
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 8,
+              }}
+              onPress={() => setReportModalVisible(true)}
+              activeOpacity={0.8}
+            >
+              <Text style={{ fontSize: 16 }}>⚠️</Text>
+              <Text style={{ color: '#DC2626', fontSize: 14, fontWeight: '800' }}>
+                แจ้งปัญหา / ประสานงานด่วน (ออเดอร์ #{activeOrder.order_no || activeOrder.id})
+              </Text>
+            </TouchableOpacity>
+          )}
+          <View style={{ height: sheetBottomPad }} />
         </ScrollView>
       )}
+
+      {/* Rider Cancel Job Modal (Mandatory Reason + Auto-Requeue to Next Rider) */}
+      <Modal
+        visible={showRiderCancelModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowRiderCancelModal(false)}
+      >
+        <View
+          style={{
+            flex: 1,
+            backgroundColor: 'rgba(15, 23, 42, 0.65)',
+            justifyContent: 'center',
+            alignItems: 'center',
+            padding: 20,
+          }}
+        >
+          <View
+            style={{
+              width: '100%',
+              maxWidth: 420,
+              backgroundColor: '#FFFFFF',
+              borderRadius: 16,
+              padding: 20,
+            }}
+          >
+            <Text style={{ fontSize: 17, fontWeight: '800', color: '#0F172A' }}>
+              🔄 ขอยกเลิกงานและส่งต่อให้ไรเดอร์อื่น
+            </Text>
+            <Text style={{ fontSize: 12.5, color: '#475569', marginTop: 6, lineHeight: 18 }}>
+              • ไรเดอร์ต้องระบุเหตุผลตามความจริงทุกครั้ง (ไม่ได้รับค่ารอบสำหรับงานที่ยกเลิก){'\n'}
+              • หากร้านค้าทำอาหารแล้ว ระบบจะส่งงานนี้ให้ไรเดอร์ท่านอื่นรับช่วงต่อทันทีโดยไม่ยกเลิกออเดอร์ร้านค้า
+            </Text>
+
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 12 }}>
+              {['รถเสีย / ยางรั่ว', 'เหตุฉุกเฉินส่วนตัว', 'ฝนตกหนัก/ถนนขาด', 'ร้านค้ารอนานเกินไป'].map((preset) => (
+                <TouchableOpacity
+                  key={preset}
+                  onPress={() => setRiderCancelReason(preset)}
+                  style={{
+                    backgroundColor: riderCancelReason === preset ? '#FEF3C7' : '#F1F5F9',
+                    borderWidth: 1,
+                    borderColor: riderCancelReason === preset ? '#F59E0B' : '#CBD5E1',
+                    borderRadius: 999,
+                    paddingHorizontal: 10,
+                    paddingVertical: 6,
+                  }}
+                >
+                  <Text style={{ fontSize: 12, fontWeight: '700', color: '#0F172A' }}>{preset}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            <TextInput
+              style={{
+                borderWidth: 1.5,
+                borderColor: '#CBD5E1',
+                borderRadius: 10,
+                padding: 12,
+                marginTop: 12,
+                fontSize: 14,
+                color: '#0F172A',
+                minHeight: 72,
+                textAlignVertical: 'top',
+              }}
+              placeholder="พิมพ์เหตุผลที่ขอยกเลิกงาน (บังคับอย่างน้อย 3 ตัวอักษร)..."
+              placeholderTextColor="#94A3B8"
+              multiline
+              value={riderCancelReason}
+              onChangeText={setRiderCancelReason}
+            />
+
+            <View style={{ flexDirection: 'row', gap: 10, marginTop: 16 }}>
+              <TouchableOpacity
+                style={{
+                  flex: 1,
+                  backgroundColor: '#F1F5F9',
+                  borderRadius: 10,
+                  paddingVertical: 12,
+                  alignItems: 'center',
+                }}
+                onPress={() => setShowRiderCancelModal(false)}
+                disabled={cancellingJob}
+              >
+                <Text style={{ fontWeight: '800', color: '#475569' }}>ปิดหน้าต่าง</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={{
+                  flex: 1.3,
+                  backgroundColor: '#EA580C',
+                  borderRadius: 10,
+                  paddingVertical: 12,
+                  alignItems: 'center',
+                }}
+                onPress={handleConfirmRiderCancelJob}
+                disabled={cancellingJob}
+              >
+                {cancellingJob ? (
+                  <ActivityIndicator color="#FFFFFF" size="small" />
+                ) : (
+                  <Text style={{ fontWeight: '800', color: '#FFFFFF' }}>ยืนยันส่งต่องาน</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Direct In-App Live Camera Modal for Instant Photo Capture */}
+      <LiveCameraModal
+        visible={cameraModalVisible}
+        onClose={() => setCameraModalVisible(false)}
+        onCapture={handleCameraCaptured}
+        title={
+          cameraModalTarget === 'pickup'
+            ? isMartJob
+              ? '📸 ถ่ายรูป "สินค้าจริงคู่กับป้าย QR พร้อมเพย์หน้าร้าน"'
+              : '📸 ถ่ายรูปยืนยันการรับอาหารที่ร้าน'
+            : cameraModalTarget === 'return_shop'
+            ? '📸 ถ่ายรูปยืนยันการนำอาหารกลับไปคืนร้านค้า'
+            : '📸 ถ่ายรูปยืนยันการส่งมอบของให้ลูกค้า'
+        }
+        subtitle={
+          cameraModalTarget === 'pickup'
+            ? isMartJob
+              ? 'วางสินค้าที่ซื้อคู่กับป้าย QR พร้อมเพย์หน้าร้าน/แม่ค้าให้อยู่ในภาพเดียวกันเพื่อส่งให้ลูกค้าโอนตรง'
+              : 'จัดวางถุงอาหารหรืออาหารที่ได้รับจากร้านค้าให้อยู่ในกรอบภาพ'
+            : cameraModalTarget === 'return_shop'
+            ? 'ถ่ายภาพขณะส่งมอบอาหารคืนให้ร้านค้า เพื่อเป็นหลักฐานให้แพลตฟอร์มโอนคืนทุนค่าอาหารที่สำรองจ่ายและจ่ายค่ารอบ'
+            : 'ถ่ายภาพอาหารหรือสินค้าที่ส่งมอบถึงมือลูกค้า หรือวางไว้ ณ จุดที่ลูกค้าแจ้งในแชท เพื่อเป็นหลักฐานปิดงาน'
+        }
+      />
+
+      {/* Report Issue Modal */}
+      <ReportIssueModal
+        visible={reportModalVisible}
+        onClose={() => setReportModalVisible(false)}
+        reporterRole="rider"
+        reporterId={riderId}
+        reporterName={profile?.full_name || 'ไรเดอร์ DUMRI'}
+        reporterPhone={profile?.phone || ''}
+        orderId={activeOrder?.id ?? null}
+        orderNo={activeOrder?.order_no ?? null}
+        merchantId={activeOrder?.merchant_id ?? null}
+        merchantName={activeOrder?.merchant_profiles?.shop_name || activeOrder?.shop_name || null}
+        riderId={riderId}
+        riderName={profile?.full_name || 'ไรเดอร์ DUMRI'}
+        addressText={activeOrder?.drop_address || activeOrder?.shop_address || null}
+        lat={activeOrder?.drop_lat || activeOrder?.pickup_lat || undefined}
+        lng={activeOrder?.drop_lng || activeOrder?.pickup_lng || undefined}
+      />
     </SafeAreaView>
   );
 }
@@ -452,7 +2390,7 @@ export default function RiderActiveJobScreen() {
 const styles = StyleSheet.create({
   safeContainer: {
     flex: 1,
-    backgroundColor: '#050505',
+    backgroundColor: '#FFFFFF',
   },
   header: {
     flexDirection: 'row',
@@ -462,8 +2400,8 @@ const styles = StyleSheet.create({
     paddingTop: Platform.OS === 'android' ? 36 : 10,
     paddingBottom: 14,
     borderBottomWidth: 1,
-    borderBottomColor: '#18181B',
-    backgroundColor: '#0A0A0A',
+    borderBottomColor: '#F1F5F9',
+    backgroundColor: '#FFFFFF',
   },
   brandRow: {
     flexDirection: 'row',
@@ -484,15 +2422,43 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
   headerTitle: {
-    color: '#FFFFFF',
-    fontSize: 18,
+    color: '#0F172A',
+    fontSize: 17,
     fontWeight: '900',
+  },
+  headerQueueBadge: {
+    color: '#B45309',
+    fontSize: 11,
+    fontWeight: '700',
+    marginTop: 1,
+  },
+  toggleModeBtn: {
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1.5,
+    borderColor: '#E2E8F0',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+  },
+  toggleModeBtnActive: {
+    backgroundColor: '#FACC15',
+    borderColor: '#FACC15',
+  },
+  toggleModeText: {
+    color: '#0F172A',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  toggleModeTextActive: {
+    color: '#000000',
   },
   refreshBtn: {
     width: 36,
     height: 36,
     borderRadius: 8,
-    backgroundColor: '#1E1E22',
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -500,9 +2466,10 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    backgroundColor: '#FFFFFF',
   },
   loadingText: {
-    color: '#A1A1AA',
+    color: '#64748B',
     fontSize: 13,
     marginTop: 10,
   },
@@ -511,6 +2478,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     padding: 30,
+    backgroundColor: '#FFFFFF',
   },
   emptyIcon: {
     fontSize: 54,
@@ -519,12 +2487,12 @@ const styles = StyleSheet.create({
   emptyTitle: {
     fontSize: 18,
     fontWeight: '800',
-    color: '#FFFFFF',
+    color: '#0F172A',
     marginBottom: 8,
   },
   emptySubtitle: {
     fontSize: 13,
-    color: '#71717A',
+    color: '#64748B',
     textAlign: 'center',
     lineHeight: 20,
     marginBottom: 24,
@@ -542,261 +2510,890 @@ const styles = StyleSheet.create({
   },
   container: {
     flex: 1,
+    backgroundColor: '#FFFFFF',
   },
   content: {
     padding: 16,
     paddingBottom: 40,
   },
-  statusBanner: {
-    backgroundColor: '#1C1917',
+
+  /* QUEUE MODE STYLES */
+  queueSummaryCard: {
+    backgroundColor: '#F8FAFC',
     borderWidth: 1.5,
-    borderColor: '#FACC15',
+    borderColor: '#E2E8F0',
     borderRadius: 16,
     padding: 16,
-    alignItems: 'center',
-    marginBottom: 14,
+    marginBottom: 16,
+    gap: 12,
   },
-  statusBannerSub: {
-    fontSize: 13,
-    color: '#A1A1AA',
+  queueSummaryTopRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  queueSummaryTitle: {
+    color: '#0F172A',
+    fontSize: 16,
+    fontWeight: '900',
+  },
+  queueSummarySub: {
+    color: '#64748B',
+    fontSize: 12,
+    marginTop: 3,
+    lineHeight: 16,
+  },
+  queuePayoutBadge: {
+    backgroundColor: '#F0FDF4',
+    borderWidth: 1,
+    borderColor: '#BBF7D0',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    alignItems: 'center',
+  },
+  queuePayoutLabel: {
+    color: '#16A34A',
+    fontSize: 10,
     fontWeight: '700',
   },
-  statusBannerTitle: {
-    fontSize: 20,
+  queuePayoutAmount: {
+    color: '#15803D',
+    fontSize: 18,
     fontWeight: '900',
-    color: '#FACC15',
+    marginVertical: 1,
+  },
+  queuePayoutTag: {
+    color: '#B45309',
+    fontSize: 9,
+    fontWeight: '800',
+  },
+
+  /* QUEUE JOB CARD STYLES */
+  queueJobCard: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1.5,
+    borderColor: '#E2E8F0',
+    borderRadius: 16,
+    padding: 16,
+    gap: 10,
+  },
+  queueJobCardActive: {
+    borderColor: '#FACC15',
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 6,
+    elevation: 3,
+  },
+  queueCardHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  queueNumberBadge: {
+    backgroundColor: '#FACC15',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+  },
+  queueNumberText: {
+    color: '#000000',
+    fontSize: 12,
+    fontWeight: '900',
+  },
+  queueStatusBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+    flex: 1,
+  },
+  queueStatusAssigned: {
+    backgroundColor: '#FEF9C3',
+    borderWidth: 1,
+    borderColor: '#FDE047',
+  },
+  queueStatusPickedUp: {
+    backgroundColor: '#FEF3C7',
+    borderWidth: 1,
+    borderColor: '#F59E0B',
+  },
+  queueStatusDelivering: {
+    backgroundColor: '#DCFCE7',
+    borderWidth: 1,
+    borderColor: '#86EFAC',
+  },
+  queueStatusText: {
+    fontSize: 11,
+    fontWeight: '800',
+    textAlign: 'center',
+  },
+  queueCardPayoutBox: {
+    alignItems: 'flex-end',
+  },
+  queueCardPayoutVal: {
+    color: '#15803D',
+    fontSize: 16,
+    fontWeight: '900',
+  },
+  queueCardPayoutSub: {
+    color: '#64748B',
+    fontSize: 10,
+  },
+  queueOrderNoText: {
+    color: '#64748B',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  queueStopsContainer: {
+    backgroundColor: '#F8FAFC',
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    padding: 10,
+    gap: 6,
+  },
+  queueStopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  queueStopTitle: {
+    color: '#0F172A',
+    fontSize: 13,
+    fontWeight: '700',
+    flex: 1,
+  },
+  queueStopAddr: {
+    color: '#64748B',
+    fontSize: 11,
+    flex: 1,
+  },
+  queueStopDivider: {
+    height: 1,
+    backgroundColor: '#E2E8F0',
+    marginVertical: 2,
+  },
+  queueMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  queueMetaText: {
+    color: '#64748B',
+    fontSize: 11,
+  },
+  queueMetaDistance: {
+    color: '#B45309',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  queuePhotoTagsRow: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  queuePhotoTag: {
+    backgroundColor: '#F1F5F9',
+    borderRadius: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  queuePhotoTagDone: {
+    backgroundColor: '#DCFCE7',
+    borderColor: '#86EFAC',
+  },
+  queueEnterJobBtn: {
+    backgroundColor: '#FACC15',
+    borderRadius: 10,
+    paddingVertical: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  queueEnterJobText: {
+    color: '#000000',
+    fontSize: 13,
+    fontWeight: '900',
+  },
+
+  /* DETAIL MODE TOP NAV */
+  detailNavTopBox: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 14,
+    padding: 12,
+    marginBottom: 14,
+    gap: 10,
+  },
+  detailNavTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  backToQueueBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    gap: 4,
+  },
+  backToQueueText: {
+    color: '#0F172A',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  currentQueueBadge: {
+    backgroundColor: '#F0FDF4',
+    borderWidth: 1,
+    borderColor: '#BBF7D0',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+  },
+  currentQueueBadgeText: {
+    color: '#15803D',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  queueSwitcherScrollView: {
+    flexDirection: 'row',
+  },
+  queueSwitcherPill: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+    marginRight: 8,
+  },
+  queueSwitcherPillActive: {
+    backgroundColor: '#FACC15',
+    borderColor: '#FACC15',
+  },
+  queueSwitcherPillText: {
+    color: '#64748B',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  queueSwitcherPillTextActive: {
+    color: '#000000',
+    fontWeight: '900',
+  },
+
+  /* SINGLE JOB DETAIL STYLES */
+  statusBanner: {
+    backgroundColor: '#FEF9C3',
+    borderWidth: 1,
+    borderColor: '#FACC15',
+    borderRadius: 14,
+    padding: 16,
+    marginBottom: 14,
+    alignItems: 'center',
+  },
+  statusBannerSub: {
+    color: '#854D0E',
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 1,
+    textTransform: 'uppercase',
+  },
+  statusBannerTitle: {
+    color: '#713F12',
+    fontSize: 18,
+    fontWeight: '900',
     marginVertical: 4,
   },
   statusOrderNo: {
-    fontSize: 14,
-    color: '#D4D4D8',
+    color: '#854D0E',
+    fontSize: 13,
     fontWeight: '600',
   },
   payoutCard: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    backgroundColor: '#0F3019',
+    backgroundColor: '#F0FDF4',
     borderWidth: 1,
-    borderColor: '#22C55E',
+    borderColor: '#BBF7D0',
     borderRadius: 14,
-    padding: 14,
-    marginBottom: 14,
-  },
-  payoutCardLabel: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: '#86EFAC',
-  },
-  payoutCardSub: {
-    fontSize: 13,
-    color: '#BBF7D0',
-    fontWeight: '600',
-  },
-  payoutCardValue: {
-    fontSize: 28,
-    fontWeight: '900',
-    color: '#4ADE80',
-  },
-  pointCard: {
-    backgroundColor: '#121214',
-    borderWidth: 1,
-    borderColor: '#222225',
-    borderRadius: 16,
     padding: 16,
     marginBottom: 14,
+    alignItems: 'center',
+  },
+  payoutCardLabel: {
+    color: '#16A34A',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  payoutCardValue: {
+    color: '#15803D',
+    fontSize: 32,
+    fontWeight: '900',
+    marginVertical: 4,
+  },
+  payoutCardSub: {
+    color: '#166534',
+    fontSize: 11,
+  },
+  pointCard: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 14,
+    padding: 16,
+    marginBottom: 12,
   },
   pointHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     marginBottom: 8,
+    gap: 8,
   },
   pointBadgeGreen: {
-    backgroundColor: '#15803D',
-    paddingVertical: 4,
-    paddingHorizontal: 8,
+    backgroundColor: '#DCFCE7',
+    borderWidth: 1,
+    borderColor: '#86EFAC',
     borderRadius: 6,
-    marginRight: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
   },
   pointBadgeRed: {
-    backgroundColor: '#B91C1C',
-    paddingVertical: 4,
-    paddingHorizontal: 8,
+    backgroundColor: '#FEE2E2',
+    borderWidth: 1,
+    borderColor: '#FCA5A5',
     borderRadius: 6,
-    marginRight: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
   },
   pointBadgeText: {
-    color: '#FFFFFF',
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '800',
   },
   pointTitle: {
-    fontSize: 17,
+    color: '#0F172A',
+    fontSize: 16,
     fontWeight: '800',
-    color: '#FFFFFF',
+    marginBottom: 4,
   },
   pointAddress: {
-    fontSize: 15,
-    color: '#D4D4D8',
-    marginBottom: 4,
-    lineHeight: 20,
-    fontWeight: '500',
+    color: '#334155',
+    fontSize: 13,
+    lineHeight: 18,
+    marginBottom: 6,
   },
   pointDetail: {
-    fontSize: 13,
-    color: '#FACC15',
-    marginBottom: 10,
-    fontWeight: '600',
+    color: '#64748B',
+    fontSize: 12,
   },
   actionBtnRow: {
     flexDirection: 'row',
-    gap: 8,
-    marginTop: 8,
+    gap: 10,
+    marginTop: 10,
   },
   callBtn: {
     flex: 1,
-    height: 40,
-    backgroundColor: '#1F1F24',
-    borderRadius: 10,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    backgroundColor: '#F1F5F9',
     borderWidth: 1,
-    borderColor: '#2E2E34',
+    borderColor: '#E2E8F0',
+    borderRadius: 10,
+    paddingVertical: 10,
+    gap: 6,
   },
   callBtnText: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 13,
     fontWeight: '700',
   },
   navBtn: {
-    flex: 1,
-    height: 40,
-    backgroundColor: '#1E293B',
-    borderRadius: 10,
+    flex: 1.5,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    backgroundColor: '#F1F5F9',
     borderWidth: 1,
-    borderColor: '#38BDF8',
+    borderColor: '#E2E8F0',
+    borderRadius: 10,
+    paddingVertical: 10,
+    gap: 6,
+  },
+  navBtnActiveShop: {
+    backgroundColor: '#FACC15',
+    borderColor: '#FACC15',
+  },
+  navBtnActiveShopText: {
+    color: '#000000',
+    fontWeight: '900',
+  },
+  navBtnActiveCustomer: {
+    backgroundColor: '#16A34A',
+    borderColor: '#16A34A',
+  },
+  navBtnActiveCustomerText: {
+    color: '#FFFFFF',
+    fontWeight: '900',
   },
   navBtnText: {
-    color: '#38BDF8',
+    color: '#0F172A',
     fontSize: 13,
     fontWeight: '700',
   },
   itemsCard: {
-    backgroundColor: '#121214',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#222225',
+    borderColor: '#E2E8F0',
     borderRadius: 14,
     padding: 14,
-    marginBottom: 20,
+    marginBottom: 14,
   },
   itemsTitle: {
-    fontSize: 13,
+    color: '#0F172A',
+    fontSize: 14,
     fontWeight: '800',
-    color: '#A1A1AA',
-    marginBottom: 8,
+    marginBottom: 10,
   },
   itemRow: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingVertical: 4,
+    gap: 8,
   },
   itemDot: {
-    color: '#22C55E',
-    fontWeight: '900',
-    marginRight: 8,
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#FACC15',
   },
   itemName: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 13,
-    fontWeight: '600',
+    flex: 1,
   },
-  stepBtnContainer: {
-    marginBottom: 20,
-  },
-  mainStepBtn: {
-    height: 52,
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  mainStepText: {
-    color: '#000000',
-    fontSize: 15,
-    fontWeight: '900',
-  },
-  testRoleBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: '#18181B',
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: '#27272A',
-  },
-  testRoleLabel: {
-    color: '#A1A1AA',
+  itemQty: {
+    color: '#64748B',
     fontSize: 13,
     fontWeight: '700',
   },
-  testRoleButtons: {
-    flexDirection: 'row',
-    gap: 8,
+  itemNote: {
+    color: '#64748B',
+    fontSize: 12,
+    fontStyle: 'italic',
+    marginLeft: 4,
   },
-  rolePill: {
-    backgroundColor: '#27272A',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 8,
+  actionCard: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 16,
+    padding: 16,
+    marginBottom: 16,
   },
-  rolePillText: {
-    color: '#E4E4E7',
+  mainStepBtn: {
+    backgroundColor: '#FACC15',
+    borderRadius: 14,
+    paddingVertical: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 12,
+  },
+  mainStepText: {
+    color: '#000000',
+    fontSize: 16,
+    fontWeight: '900',
+  },
+  mainActionBtn: {
+    backgroundColor: '#FACC15',
+    borderRadius: 14,
+    paddingVertical: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 12,
+  },
+  mainActionText: {
+    color: '#000000',
+    fontSize: 16,
+    fontWeight: '900',
+  },
+  secondaryActionBtn: {
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 12,
+    paddingVertical: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  secondaryActionText: {
+    color: '#64748B',
     fontSize: 13,
     fontWeight: '700',
   },
   adminMessageBanner: {
-    backgroundColor: '#1E1B4B',
-    borderWidth: 1.5,
-    borderColor: '#6366F1',
-    borderRadius: 14,
-    padding: 14,
-    marginBottom: 16,
+    backgroundColor: '#FEF9C3',
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 14,
+    borderWidth: 1,
+    borderColor: '#FACC15',
+    gap: 6,
   },
   adminMessageHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 6,
   },
   adminMessageTitle: {
-    fontSize: 14,
-    fontWeight: '900',
-    color: '#A5B4FC',
+    color: '#854D0E',
+    fontSize: 12,
+    fontWeight: '800',
   },
   adminDismissBtn: {
-    backgroundColor: '#312E81',
+    backgroundColor: '#FDE047',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  adminDismissText: {
+    color: '#713F12',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  adminMessageBody: {
+    color: '#713F12',
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: '600',
+  },
+  adminMessageMeta: {
+    color: '#854D0E',
+    fontSize: 11,
+  },
+  notifyApproachingBtn: {
+    backgroundColor: '#F1F5F9',
+    borderRadius: 12,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    alignItems: 'center',
+    borderWidth: 1.5,
+    borderColor: '#FACC15',
+  },
+  notifyApproachingBtnActive: {
+    backgroundColor: '#DCFCE7',
+    borderColor: '#16A34A',
+  },
+  notifyApproachingText: {
+    color: '#854D0E',
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  notifyApproachingTextActive: {
+    color: '#15803D',
+  },
+  autoGpsNoticeCard: {
+    backgroundColor: '#F0FDF4',
+    borderRadius: 14,
+    padding: 14,
+    borderWidth: 1.5,
+    borderColor: '#BBF7D0',
+  },
+  autoGpsNoticeCardActive: {
+    backgroundColor: '#DCFCE7',
+    borderRadius: 14,
+    padding: 14,
+    borderWidth: 1.5,
+    borderColor: '#86EFAC',
+  },
+  autoGpsNoticeHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  autoGpsPulsingDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: '#0284C7',
+  },
+  autoGpsNoticeTitle: {
+    color: '#0369A1',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  autoGpsNoticeTitleActive: {
+    color: '#15803D',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  autoGpsNoticeSub: {
+    color: '#64748B',
+    fontSize: 11,
+    marginTop: 2,
+    lineHeight: 16,
+  },
+  autoGpsNoticeSubActive: {
+    color: '#166534',
+    fontSize: 11,
+    marginTop: 2,
+    lineHeight: 16,
+  },
+  autoGpsNoticeTag: {
+    backgroundColor: '#DCFCE7',
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 6,
     borderWidth: 1,
-    borderColor: '#818CF8',
+    borderColor: '#86EFAC',
   },
-  adminDismissText: {
+  autoGpsNoticeTagText: {
+    color: '#15803D',
     fontSize: 11,
     fontWeight: '800',
-    color: '#E0E7FF',
   },
-  adminMessageBody: {
+
+  /* PHOTO CAPTURE STYLES */
+  photoCaptureCard: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 14,
+    padding: 12,
+    gap: 8,
+  },
+  photoHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  photoHeaderTitle: {
+    color: '#0F172A',
     fontSize: 14,
-    fontWeight: '600',
-    color: '#FFFFFF',
-    lineHeight: 20,
+    fontWeight: '800',
+  },
+  photoStatusBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  photoStatusText: {
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  photoStatusBadgeRequired: {
+    backgroundColor: '#FEE2E2',
+    borderWidth: 1,
+    borderColor: '#FCA5A5',
+  },
+  photoStatusTextRequired: {
+    color: '#DC2626',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  photoStatusBadgeDone: {
+    backgroundColor: '#DCFCE7',
+    borderWidth: 1,
+    borderColor: '#86EFAC',
+  },
+  photoStatusTextDone: {
+    color: '#15803D',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  photoHeaderSub: {
+    color: '#64748B',
+    fontSize: 12,
     marginBottom: 6,
   },
-  adminMessageMeta: {
+  cameraActionBtn: {
+    borderWidth: 2,
+    borderColor: '#FACC15',
+    borderStyle: 'dashed',
+    borderRadius: 12,
+    paddingVertical: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#FFFFFF',
+    gap: 4,
+  },
+  cameraActionText: {
+    color: '#854D0E',
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  cameraActionSub: {
+    color: '#64748B',
     fontSize: 11,
-    color: '#94A3B8',
+  },
+  photoPreviewBox: {
+    borderRadius: 12,
+    overflow: 'hidden',
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#86EFAC',
+    padding: 8,
+    gap: 8,
+    alignItems: 'center',
+  },
+  photoThumb: {
+    width: '100%',
+    height: 190,
+    borderRadius: 8,
+  },
+  retakeBtn: {
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 8,
+  },
+  retakeBtnText: {
+    color: '#0F172A',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  riderPaymentCollectCard: {
+    backgroundColor: '#FEF9C3',
+    borderRadius: 12,
+    padding: 12,
+    borderWidth: 1.5,
+    borderColor: '#FACC15',
+    gap: 4,
+  },
+  riderPaymentCollectTitle: {
+    fontSize: 13.5,
+    color: '#854D0E',
+    fontWeight: '800',
+  },
+  riderPaymentCollectAmount: {
+    fontSize: 16,
+    color: '#15803D',
+    fontWeight: '900',
+  },
+  riderPaymentCollectSub: {
+    fontSize: 11.5,
+    color: '#713F12',
+    marginTop: 2,
+  },
+  riderPaymentCollectFee: {
+    fontSize: 11,
+    color: '#854D0E',
+    marginTop: 1,
+    fontWeight: '600',
+  },
+  noShowRuleCard: {
+    backgroundColor: '#FFFBEB',
+    borderRadius: 12,
+    padding: 12,
+    borderWidth: 1.5,
+    borderColor: '#F59E0B',
+    gap: 8,
+  },
+  noShowRuleHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  noShowRuleTitle: {
+    fontSize: 13.5,
+    color: '#92400E',
+    fontWeight: '900',
+  },
+  noShowRuleDesc: {
+    fontSize: 12,
+    color: '#78350F',
+    lineHeight: 18,
+  },
+  noShowCheckRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  noShowCheckPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  noShowCheckPillOk: {
+    backgroundColor: '#DCFCE7',
+    borderColor: '#86EFAC',
+  },
+  noShowCheckPillPending: {
+    backgroundColor: '#FFFFFF',
+    borderColor: '#FCD34D',
+  },
+  noShowCheckPillText: {
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  noShowCheckPillTextOk: {
+    color: '#15803D',
+  },
+  noShowCheckPillTextPending: {
+    color: '#B45309',
+  },
+  noShowBtnRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  noShowCallActionBtn: {
+    flex: 1,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1.5,
+    borderColor: '#F59E0B',
+    borderRadius: 10,
+    paddingVertical: 9,
+    paddingHorizontal: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  noShowCallActionBtnText: {
+    fontSize: 12,
+    color: '#92400E',
+    fontWeight: '800',
+  },
+  noShowTimerBtn: {
+    flex: 1,
+    backgroundColor: '#FEF3C7',
+    borderWidth: 1.5,
+    borderColor: '#D97706',
+    borderRadius: 10,
+    paddingVertical: 9,
+    paddingHorizontal: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  noShowTimerBtnRunning: {
+    backgroundColor: '#DCFCE7',
+    borderColor: '#16A34A',
+  },
+  noShowTimerBtnText: {
+    fontSize: 12,
+    color: '#78350F',
+    fontWeight: '800',
+  },
+  returnToShopBtn: {
+    backgroundColor: '#DC2626',
+    borderRadius: 10,
+    paddingVertical: 11,
+    paddingHorizontal: 12,
+    alignItems: 'center',
+  },
+  returnToShopBtnDisabled: {
+    backgroundColor: '#94A3B8',
+  },
+  returnToShopBtnText: {
+    fontSize: 12.5,
+    color: '#FFFFFF',
+    fontWeight: '900',
+    textAlign: 'center',
   },
 });

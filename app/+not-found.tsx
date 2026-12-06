@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import { View, ActivityIndicator, StyleSheet } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useAuth } from '../src/context/AuthContext';
+import { APP_VARIANT, isRoleAllowedInCurrentApp } from '../src/config/appVariant';
 
 /**
  * Global Not-Found / Unmatched Route Handler
@@ -14,8 +15,8 @@ export default function NotFoundScreen() {
   useEffect(() => {
     if (loading) return;
 
-    if (!session || !profile) {
-      router.replace('/(auth)/login');
+    if (!session || !profile || !isRoleAllowedInCurrentApp(profile.role)) {
+      router.replace(APP_VARIANT === 'admin' ? '/admin/login' : '/(auth)/login');
       return;
     }
 
@@ -54,7 +55,7 @@ export default function NotFoundScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#0B0B0B',
+    backgroundColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
   },

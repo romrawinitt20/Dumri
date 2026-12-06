@@ -10,6 +10,8 @@ export interface DirectRiderUpdateInput {
   vehicleModel?: string | null;
   zone?: string | null;
   isOnline?: boolean;
+  reportEmail?: string | null;
+  dailyEmailEnabled?: boolean;
 }
 
 export interface SensitiveRiderUpdateInput {
@@ -30,6 +32,45 @@ export interface SensitiveRiderUpdateInput {
 }
 
 export class RiderProfileService {
+  private static createEmptyProfile(riderId: number): RiderProfile {
+    return {
+      user_id: Number.isFinite(riderId) && riderId > 0 ? riderId : 0,
+      national_id: '',
+      license_no: null,
+      vehicle_plate: '',
+      vehicle_type: '',
+      vehicle_model: null,
+      active_vehicle_type: 'motorcycle',
+      motorcycle_plate: null,
+      motorcycle_model: null,
+      motorcycle_photo_url: null,
+      motorcycle_license_no: null,
+      motorcycle_license_photo_url: null,
+      car_plate: null,
+      car_model: null,
+      car_photo_url: null,
+      car_license_no: null,
+      car_license_photo_url: null,
+      passbook_photo_url: null,
+      bank_name: null,
+      bank_account: null,
+      bank_account_name: null,
+      zone_id: null,
+      zone: null,
+      is_online: false,
+      is_verified: false,
+      rating_avg: 0,
+      rating_count: 0,
+      completed_jobs: 0,
+      total_earned: 0,
+      vehicle_photo_url: null,
+      driver_license_photo_url: null,
+      id_card_photo_url: null,
+      report_email: null,
+      daily_email_enabled: true,
+    };
+  }
+
   /**
    * Get full rider profile (visuals, vehicle info, and sensitive info)
    */
@@ -40,107 +81,127 @@ export class RiderProfileService {
     email: string;
     avatarUrl: string | null;
   }> {
-    // 1. Check local AsyncStorage
+    const rId = Number(riderId);
+    if (!Number.isFinite(rId) || rId <= 0) {
+      return {
+        profile: this.createEmptyProfile(0),
+        fullName: '',
+        phone: '',
+        email: '',
+        avatarUrl: null,
+      };
+    }
+
+    // 1. Online-first: Fetch authoritative rider profile & user info from Supabase
     try {
-      const cached = await AsyncStorage.getItem(`dumri_rider_profile_${riderId}`);
-      const cachedUser = await AsyncStorage.getItem(`dumri_rider_user_${riderId}`);
+      const { data: rpData } = await supabase
+        .from('rider_profiles')
+        .select('*')
+        .eq('user_id', rId)
+        .maybeSingle();
+
+      if (rpData) {
+        const { data: uData } = await supabase
+          .from('users')
+          .select('full_name, phone, email, avatar_url')
+          .eq('id', rId)
+          .maybeSingle();
+
+        const profile: RiderProfile = {
+          user_id: Number(rpData.user_id) || rId,
+          national_id: rpData.national_id || '',
+          license_no: rpData.license_no || null,
+          vehicle_plate: rpData.vehicle_plate || '',
+          vehicle_type: rpData.vehicle_type || '',
+          vehicle_model: rpData.vehicle_model || null,
+          active_vehicle_type:
+            rpData.active_vehicle_type === 'car' ? 'car' : 'motorcycle',
+          motorcycle_plate: rpData.motorcycle_plate || null,
+          motorcycle_model: rpData.motorcycle_model || null,
+          motorcycle_photo_url: rpData.motorcycle_photo_url || null,
+          motorcycle_license_no: rpData.motorcycle_license_no || null,
+          motorcycle_license_photo_url: rpData.motorcycle_license_photo_url || null,
+          car_plate: rpData.car_plate || null,
+          car_model: rpData.car_model || null,
+          car_photo_url: rpData.car_photo_url || null,
+          car_license_no: rpData.car_license_no || null,
+          car_license_photo_url: rpData.car_license_photo_url || null,
+          passbook_photo_url: rpData.passbook_photo_url || null,
+          bank_name: rpData.bank_name || null,
+          bank_account: rpData.bank_account || null,
+          bank_account_name: rpData.bank_account_name || uData?.full_name || null,
+          zone_id: rpData.zone_id ?? null,
+          zone: rpData.zone || null,
+          is_online: Boolean(rpData.is_online),
+          is_verified: Boolean(rpData.is_verified),
+          rating_avg: Number(rpData.rating_avg ?? 0),
+          rating_count: Number(rpData.rating_count ?? 0),
+          completed_jobs: Number(rpData.completed_jobs ?? 0),
+          total_earned: Number(rpData.total_earned ?? 0),
+          vehicle_photo_url: rpData.vehicle_photo_url || null,
+          driver_license_photo_url: rpData.driver_license_photo_url || null,
+          id_card_photo_url: rpData.id_card_photo_url || null,
+          report_email: rpData.report_email || uData?.email || null,
+          daily_email_enabled: rpData.daily_email_enabled ?? true,
+        };
+
+        const result = {
+          profile,
+          fullName: uData?.full_name || '',
+          phone: uData?.phone || '',
+          email: uData?.email || '',
+          avatarUrl: uData?.avatar_url || null,
+        };
+
+        await AsyncStorage.setItem(`dumri_rider_profile_${rId}`, JSON.stringify(profile)).catch(() => {});
+        await AsyncStorage.setItem(
+          `dumri_rider_user_${rId}`,
+          JSON.stringify({
+            full_name: result.fullName,
+            phone: result.phone,
+            email: result.email,
+            avatar_url: result.avatarUrl,
+          })
+        ).catch(() => {});
+
+        return result;
+      }
+    } catch (e) {
+      console.warn('Rider Supabase fetch error:', e);
+    }
+
+    // 2. Offline cache fallback (strictly scoped to rId, zero mock fallbacks)
+    try {
+      const cached = await AsyncStorage.getItem(`dumri_rider_profile_${rId}`);
+      const cachedUser = await AsyncStorage.getItem(`dumri_rider_user_${rId}`);
 
       if (cached) {
         const parsedProfile = JSON.parse(cached) as RiderProfile;
         const parsedUser = cachedUser ? JSON.parse(cachedUser) : null;
 
         return {
-          profile: parsedProfile,
-          fullName: parsedUser?.full_name || 'นายกิตติพงษ์ ว่องไว',
-          phone: parsedUser?.phone || '0855555555',
-          email: parsedUser?.email || 'test.rider@dumri.app',
-          avatarUrl: parsedUser?.avatar_url || 'https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?q=80&w=200',
+          profile: {
+            ...this.createEmptyProfile(rId),
+            ...parsedProfile,
+            user_id: rId,
+          },
+          fullName: parsedUser?.full_name || '',
+          phone: parsedUser?.phone || '',
+          email: parsedUser?.email || '',
+          avatarUrl: parsedUser?.avatar_url || null,
         };
       }
     } catch (e) {
       console.warn('Rider cache read error:', e);
     }
 
-    // 2. Try Supabase
-    try {
-      const { data: rpData } = await supabase
-        .from('rider_profiles')
-        .select('*')
-        .eq('user_id', riderId)
-        .single();
-
-      if (rpData) {
-        const { data: uData } = await supabase
-          .from('users')
-          .select('full_name, phone, email, avatar_url')
-          .eq('id', riderId)
-          .single();
-
-        const profile: RiderProfile = {
-          user_id: rpData.user_id,
-          national_id: rpData.national_id || '1449900123456',
-          license_no: rpData.license_no || '64000123',
-          vehicle_plate: rpData.vehicle_plate || '1กข-9999 มหาสารคาม',
-          vehicle_type: rpData.vehicle_type || 'มอเตอร์ไซค์',
-          vehicle_model: rpData.vehicle_model || 'Honda Wave 125i (สีน้ำเงิน-ดำ)',
-          bank_name: rpData.bank_name || 'ไทยพาณิชย์ (SCB)',
-          bank_account: rpData.bank_account || '405-2-99881-4',
-          bank_account_name: rpData.bank_account_name || uData?.full_name || 'นายกิตติพงษ์ ว่องไว',
-          zone_id: rpData.zone_id || 1,
-          zone: rpData.zone || 'โซนหลัก (อำเภอเมืองมหาสารคาม)',
-          is_online: rpData.is_online ?? true,
-          is_verified: rpData.is_verified ?? true,
-          rating_avg: rpData.rating_avg || 5.0,
-          rating_count: rpData.rating_count || 86,
-          completed_jobs: rpData.completed_jobs || 142,
-          total_earned: rpData.total_earned || 4260,
-          vehicle_photo_url: rpData.vehicle_photo_url || 'https://images.unsplash.com/photo-1558981403-c5f9899a28bc?q=80&w=600',
-          driver_license_photo_url: rpData.driver_license_photo_url || 'https://images.unsplash.com/photo-1589829545856-d10d557cf95f?q=80&w=600',
-          id_card_photo_url: rpData.id_card_photo_url || null,
-        };
-
-        return {
-          profile,
-          fullName: uData?.full_name || 'นายกิตติพงษ์ ว่องไว (ไรเดอร์)',
-          phone: uData?.phone || '0855555555',
-          email: uData?.email || 'test.rider@dumri.app',
-          avatarUrl: uData?.avatar_url || 'https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?q=80&w=200',
-        };
-      }
-    } catch (e) {
-      console.warn('Rider Supabase fetch error, using default mock:', e);
-    }
-
-    // 3. Fallback default rider profile
-    const defaultProfile: RiderProfile = {
-      user_id: riderId,
-      national_id: '1449900123456',
-      license_no: '64000123',
-      vehicle_plate: '1กข-9999 มหาสารคาม',
-      vehicle_type: 'มอเตอร์ไซค์',
-      vehicle_model: 'Honda Wave 125i (สีน้ำเงิน-ดำ)',
-      bank_name: 'ไทยพาณิชย์ (SCB)',
-      bank_account: '405-2-99881-4',
-      bank_account_name: 'นายกิตติพงษ์ ว่องไว',
-      zone_id: 1,
-      zone: 'โซนหลัก (อำเภอเมืองมหาสารคาม)',
-      is_online: true,
-      is_verified: true,
-      rating_avg: 5.0,
-      rating_count: 86,
-      completed_jobs: 142,
-      total_earned: 4260,
-      vehicle_photo_url: 'https://images.unsplash.com/photo-1558981403-c5f9899a28bc?q=80&w=600',
-      driver_license_photo_url: 'https://images.unsplash.com/photo-1589829545856-d10d557cf95f?q=80&w=600',
-      id_card_photo_url: null,
-    };
-
+    // 3. Clean empty state when no profile exists in DB or cache
     return {
-      profile: defaultProfile,
-      fullName: 'นายกิตติพงษ์ ว่องไว (ไรเดอร์)',
-      phone: '0855555555',
-      email: 'test.rider@dumri.app',
-      avatarUrl: 'https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?q=80&w=200',
+      profile: this.createEmptyProfile(rId),
+      fullName: '',
+      phone: '',
+      email: '',
+      avatarUrl: null,
     };
   }
 
@@ -159,6 +220,14 @@ export class RiderProfileService {
       vehicle_model: input.vehicleModel !== undefined ? input.vehicleModel?.trim() : profile.vehicle_model,
       zone: input.zone !== undefined ? input.zone : profile.zone,
       is_online: input.isOnline !== undefined ? input.isOnline : profile.is_online,
+      report_email:
+        input.reportEmail !== undefined
+          ? (input.reportEmail || '').trim().toLowerCase() || null
+          : profile.report_email || null,
+      daily_email_enabled:
+        input.dailyEmailEnabled !== undefined
+          ? Boolean(input.dailyEmailEnabled)
+          : profile.daily_email_enabled ?? true,
     };
 
     const updatedUser = {
@@ -180,6 +249,8 @@ export class RiderProfileService {
           vehicle_model: updatedProfile.vehicle_model,
           zone: updatedProfile.zone,
           is_online: updatedProfile.is_online,
+          report_email: updatedProfile.report_email ?? null,
+          daily_email_enabled: updatedProfile.daily_email_enabled ?? true,
         })
         .eq('user_id', riderId);
 
@@ -239,16 +310,18 @@ export class RiderProfileService {
       id: requestId,
       rider_id: riderId,
       rider_name: fullName,
+      zone_id: profile.zone_id ?? null,
+      zone: profile.zone ?? null,
       current_data: {
         full_name: fullName,
         phone,
         national_id: profile.national_id,
-        license_no: profile.license_no || '64000123',
-        vehicle_plate: profile.vehicle_plate || '1กข-9999 มหาสารคาม',
-        vehicle_type: profile.vehicle_type || 'มอเตอร์ไซค์',
+        license_no: profile.license_no || '',
+        vehicle_plate: profile.vehicle_plate || '',
+        vehicle_type: profile.vehicle_type || '',
         vehicle_model: profile.vehicle_model || '',
-        bank_name: profile.bank_name || 'ไทยพาณิชย์ (SCB)',
-        bank_account: profile.bank_account || '405-2-99881-4',
+        bank_name: profile.bank_name || '',
+        bank_account: profile.bank_account || '',
         bank_account_name: profile.bank_account_name || fullName,
       },
       requested_data: {
@@ -280,7 +353,7 @@ export class RiderProfileService {
     filtered.unshift(request);
     await AsyncStorage.setItem(STORAGE_KEY_RIDER_CHANGE_REQUESTS, JSON.stringify(filtered));
 
-    // 2. Dispatch real-time alert and push notification to Admin
+    // 2. Dispatch real-time alert and push notification to targeted zone Verifiers + Super Admin
     await AdminNotificationService.notifyRiderChangeRequest({
       requestId,
       riderId,
@@ -291,6 +364,8 @@ export class RiderProfileService {
       bankName: cleanBankName,
       bankAccount: cleanBankAccount,
       changedFields,
+      zoneId: profile.zone_id ?? null,
+      zone: profile.zone ?? null,
     });
 
     return request;
@@ -460,5 +535,59 @@ export class RiderProfileService {
     } catch (e) {
       console.warn('Reject rider change request Supabase sync note:', e);
     }
+  }
+
+  /**
+   * Switch active vehicle for dual-vehicle riders (1-second switcher)
+   * Safety rule: Cannot switch vehicle if rider currently has an active delivery!
+   */
+  static async switchActiveVehicle(
+    userId: number,
+    targetType: 'motorcycle' | 'car',
+    activeOrderCount: number = 0
+  ): Promise<RiderProfile> {
+    if (activeOrderCount > 0) {
+      throw new Error('ไม่สามารถสลับคันขับระหว่างกำลังจัดส่งออเดอร์ได้ กรุณาส่งมอบงานให้เสร็จสิ้นก่อนครับ');
+    }
+
+    const rData = await this.getRiderProfile(userId);
+    const profile = rData.profile;
+
+    const isMotorcycle = targetType === 'motorcycle';
+    const newPlate = isMotorcycle
+      ? (profile.motorcycle_plate || profile.vehicle_plate)
+      : (profile.car_plate || profile.vehicle_plate);
+    const newModel = isMotorcycle
+      ? (profile.motorcycle_model || profile.vehicle_model)
+      : (profile.car_model || profile.vehicle_model);
+    const newPhoto = isMotorcycle
+      ? (profile.motorcycle_photo_url || profile.vehicle_photo_url)
+      : (profile.car_photo_url || profile.vehicle_photo_url);
+
+    const updatedProfile: RiderProfile = {
+      ...profile,
+      active_vehicle_type: targetType,
+      vehicle_type: targetType,
+      vehicle_plate: newPlate,
+      vehicle_model: newModel,
+      vehicle_photo_url: newPhoto,
+    };
+
+    await AsyncStorage.setItem(`dumri_rider_profile_${userId}`, JSON.stringify(updatedProfile));
+
+    try {
+      await supabase
+        .from('rider_profiles')
+        .update({
+          active_vehicle_type: targetType,
+          vehicle_plate: newPlate,
+          vehicle_model: newModel,
+        })
+        .eq('user_id', userId);
+    } catch (e) {
+      console.warn('Switch vehicle Supabase update note:', e);
+    }
+
+    return updatedProfile;
   }
 }

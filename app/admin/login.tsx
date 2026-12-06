@@ -1,19 +1,35 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
+  Image,
   TextInput,
   TouchableOpacity,
   StyleSheet,
   ActivityIndicator,
   ScrollView,
-  SafeAreaView,
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { useAuth } from '../../src/context/AuthContext';
 import { showAlert } from '../../src/utils/alert';
+import {
+  AdminManagementService,
+  getAdminSubRoleLabel,
+} from '../../src/services/adminManagementService';
+import { formatAdminAreaScope } from '../../src/constants/thaiGeography';
+import { TabIcon } from '../../src/components/TabIcon';
+import { DumriHeaderLogo } from '../../src/components/DumriBrandHeader';
+import type { AdminAccountRecord } from '../../src/types/database.types';
+import { isRoleAllowedInCurrentApp, isSingleRoleApp } from '../../src/config/appVariant';
+import { formatAuthErrorMessage } from '../../src/utils/authCopy';
+
+const ADMIN_LOGIN_ICONS = {
+  mail: require('../../assets/images/icons/login-icon-mail.png'),
+  phone: require('../../assets/images/icons/login-icon-phone.png'),
+} as const;
 
 export default function AdminLoginScreen() {
   const router = useRouter();
@@ -21,37 +37,21 @@ export default function AdminLoginScreen() {
 
   // Login method: email or phone
   const [loginMethod, setLoginMethod] = useState<'email' | 'phone'>('email');
-  const [loginEmail, setLoginEmail] = useState('test.admin@dumri.app');
-  const [loginPhone, setLoginPhone] = useState('0800000000');
-  const [loginPassword, setLoginPassword] = useState('Dumri#Test2026xQ');
+  const [loginEmail, setLoginEmail] = useState('');
+  const [loginPhone, setLoginPhone] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
 
-  // Quick 1-click test login
-  const handleQuickTestLogin = async () => {
-    setLoading(true);
-    try {
-      const authedProfile = await signInWithCredentials({
-        identifier: 'test.admin@dumri.app',
-        password: 'Dumri#Test2026xQ',
-        roleHint: 'admin',
-      });
-
-      showAlert(
-        '⚡ เข้าสู่ระบบแอดมินสำเร็จ',
-        `ยินดีต้อนรับ ${authedProfile.full_name} เข้าสู่ระบบจัดการส่วนกลาง Dumri Admin Portal`,
-        [
-          {
-            text: 'ไปยังแดชบอร์ด →',
-            onPress: () => router.replace('/(admin)'),
-          },
-        ]
-      );
-    } catch (err: any) {
-      showAlert('เข้าสู่ระบบไม่สำเร็จ', err.message || 'เกิดข้อผิดพลาดในการเข้าสู่ระบบ');
-    } finally {
-      setLoading(false);
+  useEffect(() => {
+    if (!isRoleAllowedInCurrentApp('admin')) {
+      router.replace('/(auth)/login');
     }
-  };
+  }, [router]);
+
+  if (!isRoleAllowedInCurrentApp('admin')) {
+    return null;
+  }
 
   const handleCustomLogin = async () => {
     const identifier = loginMethod === 'email' ? loginEmail.trim() : loginPhone.trim();
@@ -65,7 +65,7 @@ export default function AdminLoginScreen() {
     if (!loginPassword.trim()) {
       showAlert(
         'กรุณาระบุรหัสผ่าน',
-        'กรุณากรอกรหัสผ่านเพื่อเข้าสู่ระบบ (รหัสผ่านทดสอบคือ: Dumri#Test2026xQ)'
+        'กรุณากรอกรหัสผ่านผู้ดูแลระบบเพื่อเข้าสู่ระบบ'
       );
       return;
     }
@@ -85,37 +85,37 @@ export default function AdminLoginScreen() {
 
       router.replace('/(admin)');
     } catch (err: any) {
-      showAlert('เข้าสู่ระบบไม่สำเร็จ', err.message || 'อีเมล/เบอร์โทร หรือรหัสผ่านไม่ถูกต้อง');
+      showAlert(
+        'เข้าสู่ระบบไม่สำเร็จ',
+        formatAuthErrorMessage(err?.message || 'อีเมล/เบอร์โทรศัพท์ หรือรหัสผ่านไม่ถูกต้อง', {
+          expectedRole: 'admin',
+          isSingleRoleApp: true,
+        })
+      );
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <SafeAreaView edges={['top', 'bottom']} style={styles.safeArea}>
       {/* Top Navbar */}
       <View style={styles.navbar}>
-        <TouchableOpacity
-          style={styles.navBrand}
-          onPress={() => router.replace('/(customer)')}
-          activeOpacity={0.8}
-        >
-          <View style={styles.navLogoSquare}>
-            <Text style={styles.navLogoText}>D</Text>
-          </View>
-          <Text style={styles.navBrandName}>DUM—RI</Text>
-          <View style={styles.adminBadge}>
-            <Text style={styles.adminBadgeText}>🛡️ ADMIN PORTAL</Text>
-          </View>
-        </TouchableOpacity>
+        <DumriHeaderLogo
+          pageTitle={isSingleRoleApp ? 'DUMRI BACK' : 'ระบบผู้ดูแลระบบ'}
+          pageSubtitle="Admin Portal"
+          onPress={isSingleRoleApp ? undefined : () => router.replace('/(customer)')}
+        />
 
-        <TouchableOpacity
-          onPress={() => router.replace('/(auth)/login')}
-          style={styles.switchAppBtn}
-          activeOpacity={0.7}
-        >
-          <Text style={styles.switchAppText}>← เข้าสู่ระบบทั่วไป</Text>
-        </TouchableOpacity>
+        {!isSingleRoleApp && (
+          <TouchableOpacity
+            onPress={() => router.replace('/(auth)/login')}
+            style={styles.switchAppBtn}
+            activeOpacity={0.7}
+          >
+            <Text style={styles.switchAppText}>← เข้าสู่ระบบทั่วไป</Text>
+          </TouchableOpacity>
+        )}
       </View>
 
       <KeyboardAvoidingView
@@ -126,65 +126,10 @@ export default function AdminLoginScreen() {
           <View style={styles.card}>
             {/* Header Title */}
             <View style={styles.headerTitleBox}>
-              <Text style={styles.title}>ระบบจัดการส่วนกลาง</Text>
+              <Text style={styles.title}>ระบบจัดการส่วนกลาง (Admin Portal)</Text>
               <Text style={styles.subtitle}>
-                เข้าสู่ระบบผู้ดูแลระบบ (Admin) สำหรับตรวจสอบคำสั่งซื้อ อนุมัติร้านค้า/ไรเดอร์ และดูบัญชีภาษี 7%
+                เข้าสู่ระบบตามตำแหน่งและพื้นที่ดูแล (บัญชีผู้ดูแลระบบสร้างโดย Super Admin เท่านั้น ไม่สามารถสมัครเองได้)
               </Text>
-            </View>
-
-            {/* Test Credentials Feature Card */}
-            <View style={styles.testCard}>
-              <View style={styles.testHeaderRow}>
-                <Text style={styles.testIcon}>⚡</Text>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.testTitle}>ข้อมูลทดสอบระบบผู้ดูแลระบบ</Text>
-                  <Text style={styles.testSubtitle}>
-                    ระบบเตรียมบัญชี Admin สำหรับทดสอบให้เรียบร้อยแล้ว
-                  </Text>
-                </View>
-              </View>
-
-              <View style={styles.credentialsGrid}>
-                <View style={styles.credRow}>
-                  <Text style={styles.credLabel}>อีเมลทดสอบ:</Text>
-                  <Text style={styles.credValue}>test.admin@dumri.app</Text>
-                </View>
-                <View style={styles.credRow}>
-                  <Text style={styles.credLabel}>เบอร์โทรศัพท์:</Text>
-                  <Text style={styles.credValue}>0800000000</Text>
-                </View>
-                <View style={styles.credRow}>
-                  <Text style={styles.credLabel}>รหัสผ่านทดสอบ:</Text>
-                  <Text style={styles.credValue}>Dumri#Test2026xQ</Text>
-                </View>
-                <View style={styles.credRow}>
-                  <Text style={styles.credLabel}>ระดับสิทธิ์:</Text>
-                  <Text style={[styles.credValue, { color: '#FACC15' }]}>Super Admin (เข้าถึงทุกเมนู)</Text>
-                </View>
-              </View>
-
-              {/* Big 1-Click Test Login Action */}
-              <TouchableOpacity
-                style={styles.quickLoginButton}
-                onPress={handleQuickTestLogin}
-                disabled={loading}
-                activeOpacity={0.85}
-              >
-                {loading ? (
-                  <ActivityIndicator color="#000000" />
-                ) : (
-                  <Text style={styles.quickLoginButtonText}>
-                    ⚡ นำข้อมูลทดสอบเข้าสู่ระบบทันที (1-Click Login) →
-                  </Text>
-                )}
-              </TouchableOpacity>
-            </View>
-
-            {/* Divider */}
-            <View style={styles.dividerRow}>
-              <View style={styles.dividerLine} />
-              <Text style={styles.dividerText}>หรือเข้าสู่ระบบด้วยตนเอง</Text>
-              <View style={styles.dividerLine} />
             </View>
 
             {/* Form Section */}
@@ -196,8 +141,14 @@ export default function AdminLoginScreen() {
                   onPress={() => setLoginMethod('email')}
                   activeOpacity={0.8}
                 >
+                  <Image
+                    source={ADMIN_LOGIN_ICONS.mail}
+                    style={{ width: 18, height: 18 }}
+                    resizeMode="contain"
+                    fadeDuration={0}
+                  />
                   <Text style={[styles.methodTabText, loginMethod === 'email' && styles.methodTabTextActive]}>
-                    ✉️ ใช้อีเมล
+                    ใช้อีเมล
                   </Text>
                 </TouchableOpacity>
 
@@ -206,8 +157,14 @@ export default function AdminLoginScreen() {
                   onPress={() => setLoginMethod('phone')}
                   activeOpacity={0.8}
                 >
+                  <Image
+                    source={ADMIN_LOGIN_ICONS.phone}
+                    style={{ width: 18, height: 18 }}
+                    resizeMode="contain"
+                    fadeDuration={0}
+                  />
                   <Text style={[styles.methodTabText, loginMethod === 'phone' && styles.methodTabTextActive]}>
-                    📱 ใช้เบอร์โทร
+                    ใช้เบอร์โทร
                   </Text>
                 </TouchableOpacity>
               </View>
@@ -215,44 +172,84 @@ export default function AdminLoginScreen() {
               {loginMethod === 'email' ? (
                 <View style={styles.inputGroup}>
                   <Text style={styles.label}>อีเมลผู้ดูแลระบบ</Text>
-                  <TextInput
-                    style={styles.input}
-                    placeholder="test.admin@dumri.app"
-                    placeholderTextColor="#52525B"
-                    keyboardType="email-address"
-                    autoCapitalize="none"
-                    value={loginEmail}
-                    onChangeText={setLoginEmail}
-                    editable={!loading}
-                  />
+                  <View style={styles.inputWrap}>
+                    <TextInput
+                      style={styles.inputInner}
+                      placeholder="กรอกอีเมลผู้ดูแลระบบของคุณ"
+                      placeholderTextColor="#94A3B8"
+                      keyboardType="email-address"
+                      autoCapitalize="none"
+                      value={loginEmail}
+                      onChangeText={setLoginEmail}
+                      editable={!loading}
+                    />
+                    {loginEmail.length > 0 && !loading && (
+                      <TouchableOpacity
+                        onPress={() => setLoginEmail('')}
+                        style={styles.clearBtn}
+                        activeOpacity={0.7}
+                      >
+                        <Text style={styles.clearBtnText}>✕</Text>
+                      </TouchableOpacity>
+                    )}
+                  </View>
                 </View>
               ) : (
                 <View style={styles.inputGroup}>
                   <Text style={styles.label}>เบอร์โทรศัพท์ผู้ดูแลระบบ</Text>
-                  <TextInput
-                    style={styles.input}
-                    placeholder="0800000000"
-                    placeholderTextColor="#52525B"
-                    keyboardType="phone-pad"
-                    maxLength={10}
-                    value={loginPhone}
-                    onChangeText={setLoginPhone}
-                    editable={!loading}
-                  />
+                  <View style={styles.inputWrap}>
+                    <TextInput
+                      style={styles.inputInner}
+                      placeholder="กรอกเบอร์โทรศัพท์ 10 หลัก"
+                      placeholderTextColor="#94A3B8"
+                      keyboardType="phone-pad"
+                      maxLength={10}
+                      value={loginPhone}
+                      onChangeText={setLoginPhone}
+                      editable={!loading}
+                    />
+                    {loginPhone.length > 0 && !loading && (
+                      <TouchableOpacity
+                        onPress={() => setLoginPhone('')}
+                        style={styles.clearBtn}
+                        activeOpacity={0.7}
+                      >
+                        <Text style={styles.clearBtnText}>✕</Text>
+                      </TouchableOpacity>
+                    )}
+                  </View>
                 </View>
               )}
 
               <View style={styles.inputGroup}>
                 <Text style={styles.label}>รหัสผ่าน</Text>
-                <TextInput
-                  style={styles.input}
-                  placeholder="Dumri#Test2026xQ"
-                  placeholderTextColor="#52525B"
-                  secureTextEntry
-                  value={loginPassword}
-                  onChangeText={setLoginPassword}
-                  editable={!loading}
-                />
+                <View style={styles.inputWrap}>
+                  <TextInput
+                    style={styles.inputInner}
+                    placeholder="กรอกรหัสผ่านผู้ดูแลระบบ"
+                    placeholderTextColor="#94A3B8"
+                    secureTextEntry={!showPassword}
+                    value={loginPassword}
+                    onChangeText={setLoginPassword}
+                    editable={!loading}
+                  />
+                  {loginPassword.length > 0 && !loading && (
+                    <TouchableOpacity
+                      onPress={() => setLoginPassword('')}
+                      style={styles.clearBtn}
+                      activeOpacity={0.7}
+                    >
+                      <Text style={styles.clearBtnText}>✕</Text>
+                    </TouchableOpacity>
+                  )}
+                  <TouchableOpacity
+                    onPress={() => setShowPassword(!showPassword)}
+                    style={styles.eyeBtn}
+                    activeOpacity={0.7}
+                  >
+                    <Text style={styles.eyeBtnText}>{showPassword ? '👁️' : '🔒'}</Text>
+                  </TouchableOpacity>
+                </View>
               </View>
 
               <TouchableOpacity
@@ -270,28 +267,30 @@ export default function AdminLoginScreen() {
             </View>
 
             {/* Back options */}
-            <View style={styles.backLinksRow}>
-              <TouchableOpacity
-                onPress={() => router.replace('/(customer)')}
-                activeOpacity={0.7}
-              >
-                <Text style={styles.backLinkText}>🍽️ หน้าลูกค้า</Text>
-              </TouchableOpacity>
-              <Text style={{ color: '#3F3F46' }}>•</Text>
-              <TouchableOpacity
-                onPress={() => router.replace('/(merchant)')}
-                activeOpacity={0.7}
-              >
-                <Text style={styles.backLinkText}>🏪 หน้าร้านค้า</Text>
-              </TouchableOpacity>
-              <Text style={{ color: '#3F3F46' }}>•</Text>
-              <TouchableOpacity
-                onPress={() => router.replace('/(rider)')}
-                activeOpacity={0.7}
-              >
-                <Text style={styles.backLinkText}>🛵 หน้าไรเดอร์</Text>
-              </TouchableOpacity>
-            </View>
+            {!isSingleRoleApp && (
+              <View style={styles.backLinksRow}>
+                <TouchableOpacity
+                  onPress={() => router.replace('/(customer)')}
+                  activeOpacity={0.7}
+                >
+                  <Text style={styles.backLinkText}>🍽️ หน้าลูกค้า</Text>
+                </TouchableOpacity>
+                <Text style={{ color: '#CBD5E1' }}>•</Text>
+                <TouchableOpacity
+                  onPress={() => router.replace('/(merchant)')}
+                  activeOpacity={0.7}
+                >
+                  <Text style={styles.backLinkText}>🏪 หน้าร้านค้า</Text>
+                </TouchableOpacity>
+                <Text style={{ color: '#CBD5E1' }}>•</Text>
+                <TouchableOpacity
+                  onPress={() => router.replace('/(rider)')}
+                  activeOpacity={0.7}
+                >
+                  <Text style={styles.backLinkText}>🛵 หน้าไรเดอร์</Text>
+                </TouchableOpacity>
+              </View>
+            )}
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -302,13 +301,13 @@ export default function AdminLoginScreen() {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: '#050505',
+    backgroundColor: '#F8FAFC',
   },
   navbar: {
     height: 60,
-    backgroundColor: '#0A0A0C',
+    backgroundColor: '#FFFFFF',
     borderBottomWidth: 1,
-    borderBottomColor: '#1F1F24',
+    borderBottomColor: '#E2E8F0',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -333,22 +332,22 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
   navBrandName: {
-    color: '#FACC15',
+    color: '#0F172A',
     fontSize: 16,
     fontWeight: '900',
     letterSpacing: 1,
   },
   adminBadge: {
-    backgroundColor: '#1E1B10',
+    backgroundColor: '#FEF9C3',
     borderWidth: 1,
-    borderColor: '#854D0E',
+    borderColor: '#FDE047',
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 6,
     marginLeft: 4,
   },
   adminBadgeText: {
-    color: '#FACC15',
+    color: '#854D0E',
     fontSize: 11,
     fontWeight: '800',
   },
@@ -356,12 +355,12 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     paddingHorizontal: 12,
     borderRadius: 8,
-    backgroundColor: '#18181B',
+    backgroundColor: '#F1F5F9',
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
   },
   switchAppText: {
-    color: '#D4D4D8',
+    color: '#334155',
     fontSize: 13,
     fontWeight: '700',
   },
@@ -378,10 +377,10 @@ const styles = StyleSheet.create({
   card: {
     width: '100%',
     maxWidth: 520,
-    backgroundColor: '#101014',
+    backgroundColor: '#FFFFFF',
     borderRadius: 20,
     borderWidth: 1,
-    borderColor: '#222228',
+    borderColor: '#E2E8F0',
     padding: 24,
   },
   headerTitleBox: {
@@ -390,19 +389,19 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 24,
     fontWeight: '900',
-    color: '#FFFFFF',
+    color: '#0F172A',
     marginBottom: 6,
   },
   subtitle: {
     fontSize: 14,
-    color: '#A1A1AA',
+    color: '#64748B',
     lineHeight: 20,
   },
   testCard: {
-    backgroundColor: '#18150B',
+    backgroundColor: '#FFFBEB',
     borderRadius: 16,
     borderWidth: 1.5,
-    borderColor: '#EAB308',
+    borderColor: '#FACC15',
     padding: 18,
     marginBottom: 22,
   },
@@ -416,22 +415,57 @@ const styles = StyleSheet.create({
     fontSize: 28,
   },
   testTitle: {
-    color: '#FACC15',
+    color: '#854D0E',
     fontSize: 17,
     fontWeight: '900',
   },
   testSubtitle: {
-    color: '#D4D4D8',
+    color: '#475569',
     fontSize: 13,
     marginTop: 2,
   },
+  roleSwitcherCol: {
+    gap: 8,
+    marginBottom: 14,
+  },
+  rolePresetPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 8,
+  },
+  rolePresetPillActive: {
+    backgroundColor: '#FEF9C3',
+    borderColor: '#FACC15',
+  },
+  rolePresetTitle: {
+    color: '#0F172A',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  rolePresetScope: {
+    color: '#64748B',
+    fontSize: 11,
+    marginTop: 2,
+  },
+  rolePresetSelect: {
+    color: '#B45309',
+    fontSize: 11,
+    fontWeight: '800',
+  },
   credentialsGrid: {
-    backgroundColor: '#0F0D06',
+    backgroundColor: '#FFFFFF',
     borderRadius: 10,
     padding: 12,
     gap: 8,
     borderWidth: 1,
-    borderColor: '#2E2207',
+    borderColor: '#FDE68A',
     marginBottom: 14,
   },
   credRow: {
@@ -440,12 +474,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   credLabel: {
-    color: '#A1A1AA',
+    color: '#64748B',
     fontSize: 13,
     fontWeight: '600',
   },
   credValue: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 14,
     fontWeight: '800',
     fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
@@ -471,10 +505,10 @@ const styles = StyleSheet.create({
   dividerLine: {
     flex: 1,
     height: 1,
-    backgroundColor: '#27272A',
+    backgroundColor: '#E2E8F0',
   },
   dividerText: {
-    color: '#71717A',
+    color: '#64748B',
     fontSize: 12,
     fontWeight: '600',
   },
@@ -488,47 +522,83 @@ const styles = StyleSheet.create({
   },
   methodTab: {
     flex: 1,
-    backgroundColor: '#18181B',
+    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: '#F1F5F9',
     paddingVertical: 10,
     alignItems: 'center',
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
   },
   methodTabActive: {
-    backgroundColor: '#27272A',
+    backgroundColor: '#FEF9C3',
     borderColor: '#FACC15',
   },
   methodTabText: {
-    color: '#71717A',
+    color: '#64748B',
     fontSize: 13,
     fontWeight: '700',
   },
   methodTabTextActive: {
-    color: '#FACC15',
+    color: '#854D0E',
   },
   inputGroup: {
     gap: 6,
   },
   label: {
-    color: '#D4D4D8',
+    color: '#334155',
     fontSize: 14,
     fontWeight: '700',
   },
-  input: {
-    backgroundColor: '#18181B',
+  inputWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#CBD5E1',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+  },
+  inputInner: {
+    flex: 1,
+    paddingVertical: 12,
+    color: '#0F172A',
+    fontSize: 15,
+  },
+  clearBtn: {
+    padding: 6,
+    borderRadius: 12,
+    backgroundColor: '#E2E8F0',
+    marginLeft: 6,
+  },
+  clearBtnText: {
+    fontSize: 11,
+    color: '#64748B',
+    fontWeight: '800',
+  },
+  eyeBtn: {
+    padding: 6,
+    marginLeft: 6,
+  },
+  eyeBtnText: {
+    fontSize: 15,
+  },
+  input: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
     borderRadius: 12,
     paddingHorizontal: 14,
     paddingVertical: 12,
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 15,
   },
   submitButton: {
-    backgroundColor: '#27272A',
+    backgroundColor: '#FACC15',
     borderWidth: 1,
-    borderColor: '#3F3F46',
+    borderColor: '#EAB308',
     borderRadius: 12,
     paddingVertical: 13,
     alignItems: 'center',
@@ -539,9 +609,9 @@ const styles = StyleSheet.create({
     opacity: 0.6,
   },
   submitButtonText: {
-    color: '#FFFFFF',
+    color: '#000000',
     fontSize: 15,
-    fontWeight: '800',
+    fontWeight: '900',
   },
   backLinksRow: {
     flexDirection: 'row',
@@ -551,10 +621,10 @@ const styles = StyleSheet.create({
     marginTop: 24,
     paddingTop: 16,
     borderTopWidth: 1,
-    borderTopColor: '#1F1F24',
+    borderTopColor: '#E2E8F0',
   },
   backLinkText: {
-    color: '#A1A1AA',
+    color: '#475569',
     fontSize: 13,
     fontWeight: '600',
   },

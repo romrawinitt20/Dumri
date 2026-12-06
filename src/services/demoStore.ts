@@ -1,11 +1,47 @@
+export interface ShopViewPeriodData {
+  views: number;
+  orders: number;
+  conversionRate: number;
+  revenue: number;
+  priorViews: number;
+  growthPercent: number;
+}
+
+export interface ShopViewStats {
+  today: number;
+  yesterday: number;
+  last7Days: number;
+  days30: number;
+  days90: number;
+  month: number;
+  lastUpdated: string;
+  breakdown: {
+    yesterday: ShopViewPeriodData;
+    days7: ShopViewPeriodData;
+    days30: ShopViewPeriodData;
+    days90: ShopViewPeriodData;
+  };
+}
+
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 import { supabase } from '../lib/supabase';
+import { MenuService } from './menuService';
 import type { OrderStatus, PaymentMethod, PaymentStatus } from '../types/database.types';
+import { calculateMerchantPlatformFee, calculateCustomerPlatformFee, getMerchantGpTier, calculateDeliveryFee } from '../utils/pricing';
+import { calculateRideFare } from '../utils/ridePricing';
 
 export type DemoOrder = {
   id: number;
   order_no: string;
+  shop_order_seq?: number;
+  shop_month_year?: string;
+  delivery_mode?: 'delivery' | 'pickup';
+  order_type?: 'food' | 'ride' | 'mart' | 'parcel';
+  vehicle_type?: 'bike' | 'car';
+  order_note?: string;
+  store_landmark?: string;
+  shopping_items?: Array<{ name: string; quantity: string; price?: number; checked?: boolean }>;
   customer_id: number;
   merchant_id: number;
   rider_id: number | null;
@@ -16,10 +52,23 @@ export type DemoOrder = {
   status: OrderStatus;
   delivery_address: string;
   delivery_detail?: string;
+  pickup_lat?: number;
+  pickup_lng?: number;
+  drop_lat?: number;
+  drop_lng?: number;
   distance_km: number;
   subtotal: number;
+  vat_enabled?: boolean;
+  vat_rate?: number;
+  vat_mode?: 'exclusive' | 'inclusive';
+  pre_vat_subtotal?: number;
+  vat_amount?: number;
+  merchant_tax_id?: string | null;
+  merchant_tax_name?: string | null;
+  merchant_tax_branch?: string | null;
   delivery_fee: number;
-  platform_fee: number;
+  platform_fee: number; // Customer platform fee: 2 THB
+  merchant_platform_fee?: number; // Tiered platform fee paid by merchant (<200: 2, 200-499: 5, >=500: 7)
   total_amount: number;
   gp_percent: number;
   gp_amount: number;
@@ -29,14 +78,32 @@ export type DemoOrder = {
   payment_status: PaymentStatus;
   slip_url?: string;
   items: {
+    menu_item_id?: number;
     name: string;
     quantity: number;
     price: number;
     options?: string[];
     note?: string;
   }[];
+  stock_restored?: boolean;
   placed_at: string;
+  rider_accepted_at?: string;
   completed_at?: string;
+  is_approaching?: boolean;
+  approaching_at?: string;
+  cancel_reason?: string;
+  pickup_photo_url?: string;
+  delivery_photo_url?: string;
+  returned_to_shop?: boolean;
+  return_shop_photo_url?: string;
+  banned_customer_phone?: string;
+  rider_payout_paid?: number;
+  rider_food_cost_reimbursed?: number;
+  rider_cancel_history?: Array<{
+    rider_id: number;
+    reason: string;
+    cancelled_at: string;
+  }>;
 };
 
 export type OrderEventListener = (
@@ -65,6 +132,10 @@ export type DemoReview = {
   rating: number; // 1-5
   comment: string;
   tags: string[];
+  // Customer review of the rider for the same order (optional)
+  rider_id?: number | null;
+  rider_rating?: number; // 1-5
+  rider_comment?: string;
   reply?: {
     text: string;
     replied_at: string;
@@ -72,984 +143,110 @@ export type DemoReview = {
   created_at: string;
 };
 
-const STORAGE_KEY_ORDERS = 'dumri_demo_orders_v4';
-const STORAGE_KEY_ADDRESSES = 'dumri_demo_addresses_v3';
-const STORAGE_KEY_WALLET = 'dumri_demo_wallet_v3';
-const STORAGE_KEY_REVIEWS = 'dumri_demo_reviews_v3';
+export const STORAGE_KEY_ORDERS = 'dumri_orders_prod_v1';
+export const STORAGE_KEY_ADDRESSES = 'dumri_addresses_prod_v1';
+export const STORAGE_KEY_WALLET = 'dumri_wallet_prod_v1';
+export const STORAGE_KEY_REVIEWS = 'dumri_reviews_prod_v1';
 
-const INITIAL_REVIEWS: DemoReview[] = [
-  {
-    id: 1,
-    order_id: 1001,
-    customer_id: 7,
-    customer_name: 'สมชาย รักดี',
-    merchant_id: 2,
-    rating: 5,
-    comment: 'ไก่นุ่ม ข้าวมันหอมมาก น้ำจิ้มเต้าเจี้ยวเด็ดสุดๆ สั่งประจำตอนดึกๆ ประทับใจมากครับ ให้เยอะคุ้มราคา 50 บาท',
-    tags: ['อร่อยมาก', 'คุ้มค่าคุ้มราคา', 'อาหารตรงปก'],
-    reply: {
-      text: 'ขอบคุณมากครับคุณสมชาย ยินดีให้บริการเสมอนะครับ ดึกแค่ไหนก็แวะมาได้ครับ 🙏✨',
-      replied_at: new Date(Date.now() - 3600 * 1000).toISOString(),
-    },
-    created_at: new Date(Date.now() - 7200 * 1000).toISOString(),
-  },
-  {
-    id: 2,
-    order_id: 1002,
-    customer_id: 8,
-    customer_name: 'มาลี สดใส',
-    merchant_id: 2,
-    rating: 5,
-    comment: 'ต้มยำแซ่บถึงใจ ซดคล่องคอมาก แพ็กเกจห่อมาดีไม่มีหกเลย ไรเดอร์ส่งไวมาก แนะนำเลยค่ะ!',
-    tags: ['แพ็กเกจดีไม่หก', 'อร่อยมาก', 'ส่งไวอาหารร้อน'],
-    created_at: new Date(Date.now() - 18000 * 1000).toISOString(),
-  },
-  {
-    id: 3,
-    order_id: 1003,
-    customer_id: 7,
-    customer_name: 'สมชาย รักดี',
-    merchant_id: 2,
-    rating: 4,
-    comment: 'ข้าวมันไก่ทอดกรอบดีมาก เนื้อแน่น แต่น้ำจิ้มหวานไปนิดนึง โดยรวมชอบมากครับ ปริมาณเยอะจุกๆ',
-    tags: ['ปริมาณเยอะ', 'คุ้มค่าคุ้มราคา'],
-    reply: {
-      text: 'ขอบคุณสำหรับคำติชมเรื่องรสชาติน้ำจิ้มนะครับ ทางร้านจะปรับให้กลมกล่อมยิ่งขึ้นครับผม 🙏',
-      replied_at: new Date(Date.now() - 40000 * 1000).toISOString(),
-    },
-    created_at: new Date(Date.now() - 86400 * 1000).toISOString(),
-  },
-  {
-    id: 4,
-    order_id: 1004,
-    customer_id: 8,
-    customer_name: 'มาลี สดใส',
-    merchant_id: 2,
-    rating: 5,
-    comment: 'ให้เยอะมาก คุ้มราคา อิ่มจุกๆ เลย ไก่ชิ้นหนาไม่มีตบแบน ขอบคุณร้านค้ามากค่ะ ขอให้ขายดีๆ',
-    tags: ['คุ้มค่าคุ้มราคา', 'ปริมาณเยอะ', 'ไก่ชิ้นหนานุ่ม'],
-    created_at: new Date(Date.now() - 172800 * 1000).toISOString(),
-  },
-  {
-    id: 5,
-    order_id: 1005,
-    customer_id: 44,
-    customer_name: 'Romrawin ITT',
-    merchant_id: 2,
-    rating: 5,
-    comment: 'รสชาติติดใจ สั่งเบิ้ล 2 กล่องตลอด น้ำซุปมะนาวดองกลมกล่อมมาก ส่งไวถึงคอนโดอาหารยังร้อนฉ่า',
-    tags: ['อร่อยมาก', 'ส่งไวอาหารร้อน'],
-    created_at: new Date(Date.now() - 259200 * 1000).toISOString(),
-  },
+export const LEGACY_DEMO_STORAGE_KEYS = [
+  'dumri_demo_orders_v6',
+  'dumri_demo_orders_v5',
+  'dumri_demo_orders_v4',
+  'dumri_demo_orders_v3',
+  'dumri_demo_orders_v2',
+  'dumri_demo_orders',
+  'dumri_demo_reviews_v3',
+  'dumri_demo_reviews_v2',
+  'dumri_demo_reviews',
+  'dumri_demo_addresses_v3',
+  'dumri_demo_addresses_v2',
+  'dumri_demo_addresses',
+  'dumri_demo_wallet_v3',
+  'dumri_demo_wallet_v2',
+  'dumri_demo_wallet',
+  'dumri_monthly_analytics_1year',
+  'dumri_sample_rider_seeded',
+  'dumri_sample_rider_dismissed',
+  'dumri_withdrawal_requests_v1',
+  'dumri_merchant_wallet_v1',
+  'dumri_merchant_wallet_1',
+  'dumri_merchant_wallet_2',
 ];
 
-const INITIAL_ADDRESSES: DemoAddress[] = [
-  {
-    id: 1,
-    label: 'คอนโด (บ้าน)',
-    address_text: 'คอนโด ลิฟวิง อารีย์ ซอย 1, แขวงสามเสนใน, เขตพญาไท, กรุงเทพฯ 10400',
-    detail: 'อาคาร A ชั้น 8 ห้อง 804 (ฝากไว้ที่ล็อบบี้ได้)',
-    contact_name: 'สมชาย รักดี',
-    contact_phone: '081-234-5678',
-    lat: 13.7797,
-    lng: 100.5447,
-    is_default: true,
-  },
-  {
-    id: 2,
-    label: 'ที่ทำงาน (ออฟฟิศ)',
-    address_text: 'อาคารเอสพี ทาวเวอร์ ถ.พหลโยธิน แขวงสามเสนใน เขตพญาไท กรุงเทพฯ',
-    detail: 'ชั้น 12 แผนกพัฒนาธุรกิจ',
-    contact_name: 'สมชาย รักดี',
-    contact_phone: '081-234-5678',
-    lat: 13.7845,
-    lng: 100.5480,
-    is_default: false,
-  },
-];
+const LEGACY_PURGE_DONE_KEY = 'dumri_legacy_demo_purged_v2';
+let hasPurgedLegacy = false;
+export async function purgeLegacyDemoData(): Promise<void> {
+  if (hasPurgedLegacy) return;
+  hasPurgedLegacy = true;
+  try {
+    const alreadyDone = await AsyncStorage.getItem(LEGACY_PURGE_DONE_KEY);
+    if (alreadyDone === '1') return;
+    await AsyncStorage.multiRemove(LEGACY_DEMO_STORAGE_KEYS);
+    if (Platform.OS === 'web' && typeof window !== 'undefined' && window.localStorage) {
+      LEGACY_DEMO_STORAGE_KEYS.forEach((k) => {
+        try {
+          window.localStorage.removeItem(k);
+        } catch {}
+      });
+    }
+    await AsyncStorage.setItem(LEGACY_PURGE_DONE_KEY, '1');
+  } catch {}
+}
 
-const INITIAL_ORDERS: DemoOrder[] = [
-  {
-    id: 1001,
-    order_no: 'DMR-2026-001001',
-    customer_id: 7,
-    merchant_id: 2,
-    rider_id: 3,
-    shop_name: 'Khao Man Gai Midnight',
-    shop_address: 'ซอยอารีย์ 2 พญาไท กรุงเทพฯ',
-    customer_name: 'สมชาย รักดี',
-    customer_phone: '081-234-5678',
-    status: 'delivering',
-    delivery_address: 'คอนโด ลิฟวิง อารีย์ ซอย 1, สามเสนใน, พญาไท, กทม.',
-    delivery_detail: 'ห้อง 804',
-    distance_km: 1.2,
-    subtotal: 170,
-    delivery_fee: 15,
-    platform_fee: 2,
-    total_amount: 187,
-    gp_percent: 7,
-    gp_amount: 11.9,
-    merchant_payout: 158.1,
-    rider_payout: 15,
-    payment_method: 'promptpay',
-    payment_status: 'paid',
-    slip_url: 'https://images.unsplash.com/photo-1554415707-9e49017aed81?q=80&w=400',
-    items: [
-      { name: 'บะหมี่ต้มยำหมูกรอบพิเศษ', quantity: 1, price: 80, options: ['เพิ่มหมูกรอบพิเศษ (+25฿)'] },
-      { name: 'เกี๊ยวหมูทอดกรอบ (6 ชิ้น)', quantity: 1, price: 55 },
-      { name: 'ชาไทยเย็น หวานมัน', quantity: 1, price: 35 },
-    ],
-    placed_at: new Date(Date.now() - 25 * 60 * 1000).toISOString(),
-  },
-  {
-    id: 1002,
-    order_no: 'DMR-2026-001002',
-    customer_id: 7,
-    merchant_id: 2,
-    rider_id: null,
-    shop_name: 'Khao Man Gai Midnight',
-    shop_address: 'ซอยอารีย์ 2 พญาไท กรุงเทพฯ',
-    customer_name: 'คุณวิภาวรรณ',
-    customer_phone: '089-999-8888',
-    status: 'placed',
-    delivery_address: 'ซอยราชครู ถ.พหลโยธิน 5 สามเสนใน พญาไท กทม.',
-    distance_km: 1.8,
-    subtotal: 120,
-    delivery_fee: 15,
-    platform_fee: 2,
-    total_amount: 137,
-    gp_percent: 7,
-    gp_amount: 8.4,
-    merchant_payout: 111.6,
-    rider_payout: 15,
-    payment_method: 'promptpay',
-    payment_status: 'paid',
-    items: [
-      { name: 'ก๋วยเตี๋ยวเส้นเล็กน้ำใสหมูเด้ง', quantity: 1, price: 65 },
-      { name: 'เกี๊ยวหมูทอดกรอบ (6 ชิ้น)', quantity: 1, price: 55 },
-    ],
-    placed_at: new Date(Date.now() - 8 * 60 * 1000).toISOString(),
-  },
-  {
-    id: 1003,
-    order_no: 'DMR-2026-001003',
-    customer_id: 7,
-    merchant_id: 2,
-    rider_id: 1,
-    shop_name: 'Khao Man Gai Midnight',
-    shop_address: 'ซอยอารีย์ 2 พญาไท กรุงเทพฯ',
-    customer_name: 'สมชาย รักดี',
-    customer_phone: '081-234-5678',
-    status: 'delivered',
-    delivery_address: 'คอนโด ลิฟวิง อารีย์ ซอย 1, สามเสนใน, พญาไท, กทม.',
-    distance_km: 0.8,
-    subtotal: 195,
-    delivery_fee: 15,
-    platform_fee: 2,
-    total_amount: 212,
-    gp_percent: 7,
-    gp_amount: 13.65,
-    merchant_payout: 181.35,
-    rider_payout: 15,
-    payment_method: 'promptpay',
-    payment_status: 'paid',
-    items: [
-      { name: 'บะหมี่ต้มยำหมูกรอบพิเศษ', quantity: 2, price: 160 },
-      { name: 'ชาไทยเย็น หวานมัน', quantity: 1, price: 35 },
-    ],
-    placed_at: '2026-11-11T11:20:00.000Z',
-    completed_at: '2026-11-11T11:45:00.000Z',
-  },
-  {
-    id: 1004,
-    order_no: 'DMR-2026-001004',
-    customer_id: 9,
-    merchant_id: 3,
-    rider_id: 2,
-    shop_name: 'ส้มตำแซ่บเวอร์ สาขา มมส',
-    shop_address: 'ถนนหน้าป้าย มมส ใหม่ ต.ขามเรียง อ.กันทรวิชัย',
-    customer_name: 'คุณชัยวัฒน์',
-    customer_phone: '082-111-2222',
-    status: 'delivered',
-    delivery_address: 'หอพักซิตี้ปาร์ค ถ.มหาชัยโคกศรี มหาสารคาม',
-    distance_km: 2.1,
-    subtotal: 320,
-    delivery_fee: 25,
-    platform_fee: 5,
-    total_amount: 350,
-    gp_percent: 7,
-    gp_amount: 22.4,
-    merchant_payout: 297.6,
-    rider_payout: 25,
-    payment_method: 'promptpay',
-    payment_status: 'paid',
-    items: [
-      { name: 'ส้มตำปูปลาร้าแซ่บนัว', quantity: 2, price: 140 },
-      { name: 'ไก่ย่างสมุนไพรเขาสวนกวาง', quantity: 1, price: 120 },
-      { name: 'ข้าวเหนียวเขี้ยวงู', quantity: 3, price: 60 },
-    ],
-    placed_at: '2026-11-11T10:05:00.000Z',
-    completed_at: '2026-11-11T10:30:00.000Z',
-  },
-  {
-    id: 1005,
-    order_no: 'DMR-2026-001005',
-    customer_id: 10,
-    merchant_id: 4,
-    rider_id: 3,
-    shop_name: 'ชานมไข่มุกเสือพ่นไฟ',
-    shop_address: 'อาคารเอสพี ทาวเวอร์ แขวงสามเสนใน พญาไท',
-    customer_name: 'คุณสุชาดา',
-    customer_phone: '085-333-4444',
-    status: 'delivered',
-    delivery_address: 'ซอยสายลม ถ.พหลโยธิน 8 กทม.',
-    distance_km: 2.5,
-    subtotal: 450,
-    delivery_fee: 25,
-    platform_fee: 5,
-    total_amount: 480,
-    gp_percent: 7,
-    gp_amount: 31.5,
-    merchant_payout: 418.5,
-    rider_payout: 25,
-    payment_method: 'promptpay',
-    payment_status: 'paid',
-    items: [
-      { name: 'ชานมไต้หวันพ่นไฟ บราวน์ชูการ์', quantity: 3, price: 270 },
-      { name: 'ชาเขียวมัทฉะลาเต้เย็น', quantity: 2, price: 180 },
-    ],
-    placed_at: '2026-11-10T17:40:00.000Z',
-    completed_at: '2026-11-10T18:15:00.000Z',
-  },
-  {
-    id: 1006,
-    order_no: 'DMR-2026-001006',
-    customer_id: 11,
-    merchant_id: 5,
-    rider_id: 4,
-    shop_name: 'ครัวคุณต้อย อาหารตามสั่ง',
-    shop_address: 'ซอยพหลโยธิน 7 แขวงพญาไท กทม.',
-    customer_name: 'คุณอนันต์',
-    customer_phone: '086-444-5555',
-    status: 'delivered',
-    delivery_address: 'พหลโยธินเพลส ซอยพหลโยธิน 8 กทม.',
-    distance_km: 1.5,
-    subtotal: 280,
-    delivery_fee: 20,
-    platform_fee: 5,
-    total_amount: 305,
-    gp_percent: 7,
-    gp_amount: 19.6,
-    merchant_payout: 260.4,
-    rider_payout: 20,
-    payment_method: 'promptpay',
-    payment_status: 'paid',
-    items: [
-      { name: 'กะเพราหมูกรอบไข่ดาวคู่', quantity: 2, price: 180 },
-      { name: 'ต้มยำกุ้งน้ำข้นชามใหญ่', quantity: 1, price: 100 },
-    ],
-    placed_at: '2026-11-10T11:25:00.000Z',
-    completed_at: '2026-11-10T12:00:00.000Z',
-  },
-  {
-    id: 1007,
-    order_no: 'DMR-2026-001007',
-    customer_id: 12,
-    merchant_id: 6,
-    rider_id: 5,
-    shop_name: 'ข้าวหมูกรอบนายฮุย',
-    shop_address: 'ถนนราชดำเนิน แขวงบวรนิเวศ พระนคร',
-    customer_name: 'คุณพิมพ์ใจ',
-    customer_phone: '087-555-6666',
-    status: 'delivered',
-    delivery_address: 'ซอยอารีย์สัมพันธ์ 1 แขวงสามเสนใน กทม.',
-    distance_km: 3.2,
-    subtotal: 560,
-    delivery_fee: 30,
-    platform_fee: 7,
-    total_amount: 597,
-    gp_percent: 7,
-    gp_amount: 39.2,
-    merchant_payout: 520.8,
-    rider_payout: 30,
-    payment_method: 'promptpay',
-    payment_status: 'paid',
-    items: [
-      { name: 'ข้าวหมูกรอบกุนเชียงจัมโบ้', quantity: 4, price: 440 },
-      { name: 'ซุปกระดูกหมูตุ๋นยาจีน', quantity: 2, price: 120 },
-    ],
-    placed_at: '2026-11-09T17:00:00.000Z',
-    completed_at: '2026-11-09T17:30:00.000Z',
-  },
-  {
-    id: 1008,
-    order_no: 'DMR-2026-001008',
-    customer_id: 13,
-    merchant_id: 7,
-    rider_id: 6,
-    shop_name: 'เตี๋ยวเรืออยุธยารสเด็ด',
-    shop_address: 'ซอยอารีย์ 1 แขวงสามเสนใน พญาไท',
-    customer_name: 'คุณภาณุพงศ์',
-    customer_phone: '088-666-7777',
-    status: 'delivered',
-    delivery_address: 'อาคารโนเบิลรีเฟล็กซ์ พญาไท กทม.',
-    distance_km: 1.1,
-    subtotal: 240,
-    delivery_fee: 15,
-    platform_fee: 5,
-    total_amount: 260,
-    gp_percent: 7,
-    gp_amount: 16.8,
-    merchant_payout: 223.2,
-    rider_payout: 15,
-    payment_method: 'promptpay',
-    payment_status: 'paid',
-    items: [
-      { name: 'ก๋วยเตี๋ยวเรือเนื้อริบอายน้ำตก', quantity: 3, price: 210 },
-      { name: 'กากหมูเจียวโบราณ', quantity: 1, price: 30 },
-    ],
-    placed_at: '2026-11-08T11:20:00.000Z',
-    completed_at: '2026-11-08T11:50:00.000Z',
-  },
-  {
-    id: 1009,
-    order_no: 'DMR-2026-001009',
-    customer_id: 14,
-    merchant_id: 2,
-    rider_id: 1,
-    shop_name: 'Khao Man Gai Midnight',
-    shop_address: 'ซอยอารีย์ 2 พญาไท กรุงเทพฯ',
-    customer_name: 'คุณกัญญารัตน์',
-    customer_phone: '089-777-8888',
-    status: 'delivered',
-    delivery_address: 'คอนโดเซ็นทริค อารีย์ สเตชั่น กทม.',
-    distance_km: 2.8,
-    subtotal: 620,
-    delivery_fee: 30,
-    platform_fee: 7,
-    total_amount: 657,
-    gp_percent: 7,
-    gp_amount: 43.4,
-    merchant_payout: 576.6,
-    rider_payout: 30,
-    payment_method: 'promptpay',
-    payment_status: 'paid',
-    items: [
-      { name: 'ข้าวมันไก่ผสมรวมไก่ตอน+ไก่ทอด', quantity: 5, price: 500 },
-      { name: 'ซุปมะนาวดองโครงไก่', quantity: 2, price: 120 },
-    ],
-    placed_at: '2026-10-31T11:40:00.000Z',
-    completed_at: '2026-10-31T12:10:00.000Z',
-  },
-  {
-    id: 1010,
-    order_no: 'DMR-2026-001010',
-    customer_id: 15,
-    merchant_id: 3,
-    rider_id: 2,
-    shop_name: 'ส้มตำแซ่บเวอร์ สาขา มมส',
-    shop_address: 'ถนนหน้าป้าย มมส ใหม่ ต.ขามเรียง',
-    customer_name: 'คุณธวัชชัย',
-    customer_phone: '080-888-9999',
-    status: 'delivered',
-    delivery_address: 'หอพักวรรณภา ใกล้ ม.มหาสารคาม',
-    distance_km: 1.9,
-    subtotal: 380,
-    delivery_fee: 20,
-    platform_fee: 5,
-    total_amount: 405,
-    gp_percent: 7,
-    gp_amount: 26.6,
-    merchant_payout: 353.4,
-    rider_payout: 20,
-    payment_method: 'promptpay',
-    payment_status: 'paid',
-    items: [
-      { name: 'ตำข้าวโพดไข่เค็ม', quantity: 2, price: 160 },
-      { name: 'คอหมูย่างน้ำผึ้งแท้', quantity: 1, price: 140 },
-      { name: 'ต้มแซ่บกระดูกอ่อน', quantity: 1, price: 80 },
-    ],
-    placed_at: '2026-10-20T18:10:00.000Z',
-    completed_at: '2026-10-20T18:40:00.000Z',
-  },
-  {
-    id: 1011,
-    order_no: 'DMR-2026-001011',
-    customer_id: 16,
-    merchant_id: 5,
-    rider_id: 3,
-    shop_name: 'ครัวคุณต้อย อาหารตามสั่ง',
-    shop_address: 'ซอยพหลโยธิน 7 แขวงพญาไท กทม.',
-    customer_name: 'คุณวรัญญา',
-    customer_phone: '081-999-0000',
-    status: 'delivered',
-    delivery_address: 'อาคารชินวัตรทาวเวอร์ 2 ถ.พหลโยธิน กทม.',
-    distance_km: 2.2,
-    subtotal: 490,
-    delivery_fee: 25,
-    platform_fee: 5,
-    total_amount: 520,
-    gp_percent: 7,
-    gp_amount: 34.3,
-    merchant_payout: 455.7,
-    rider_payout: 25,
-    payment_method: 'promptpay',
-    payment_status: 'paid',
-    items: [
-      { name: 'ข้าวผัดต้มยำกุ้งแม่น้ำ', quantity: 3, price: 330 },
-      { name: 'แกงส้มชะอมกุ้งสด', quantity: 1, price: 160 },
-    ],
-    placed_at: '2026-10-12T11:00:00.000Z',
-    completed_at: '2026-10-12T11:30:00.000Z',
-  },
-  {
-    id: 1012,
-    order_no: 'DMR-2026-001012',
-    customer_id: 17,
-    merchant_id: 4,
-    rider_id: 4,
-    shop_name: 'ชานมไข่มุกเสือพ่นไฟ',
-    shop_address: 'อาคารเอสพี ทาวเวอร์ แขวงสามเสนใน พญาไท',
-    customer_name: 'คุณณัฐนนท์',
-    customer_phone: '082-000-1111',
-    status: 'delivered',
-    delivery_address: 'ซอยอารีย์สัมพันธ์ 5 แขวงสามเสนใน กทม.',
-    distance_km: 2.9,
-    subtotal: 510,
-    delivery_fee: 30,
-    platform_fee: 7,
-    total_amount: 547,
-    gp_percent: 7,
-    gp_amount: 35.7,
-    merchant_payout: 474.3,
-    rider_payout: 30,
-    payment_method: 'promptpay',
-    payment_status: 'paid',
-    items: [
-      { name: 'ชานมบราวน์ชูการ์ชีสเค้ก', quantity: 3, price: 360 },
-      { name: 'ชาอู่หลงพีชเจลลี่', quantity: 1, price: 150 },
-    ],
-    placed_at: '2026-09-28T11:30:00.000Z',
-    completed_at: '2026-09-28T12:00:00.000Z',
-  },
-  {
-    id: 1013,
-    order_no: 'DMR-2026-001013',
-    customer_id: 18,
-    merchant_id: 6,
-    rider_id: 5,
-    shop_name: 'ข้าวหมูกรอบนายฮุย',
-    shop_address: 'ถนนราชดำเนิน แขวงบวรนิเวศ พระนคร',
-    customer_name: 'คุณศิริพร',
-    customer_phone: '083-111-2222',
-    status: 'delivered',
-    delivery_address: 'ซอยศาสนา ถ.พระราม 6 กทม.',
-    distance_km: 1.4,
-    subtotal: 260,
-    delivery_fee: 15,
-    platform_fee: 5,
-    total_amount: 280,
-    gp_percent: 7,
-    gp_amount: 18.2,
-    merchant_payout: 241.8,
-    rider_payout: 15,
-    payment_method: 'promptpay',
-    payment_status: 'paid',
-    items: [
-      { name: 'ข้าวหมูกรอบล้วนพิเศษ', quantity: 2, price: 200 },
-      { name: 'น้ำกระเจี๊ยบพุทราจีน', quantity: 2, price: 60 },
-    ],
-    placed_at: '2026-09-14T16:50:00.000Z',
-    completed_at: '2026-09-14T17:20:00.000Z',
-  },
-  {
-    id: 1014,
-    order_no: 'DMR-2026-001014',
-    customer_id: 19,
-    merchant_id: 7,
-    rider_id: 6,
-    shop_name: 'เตี๋ยวเรืออยุธยารสเด็ด',
-    shop_address: 'ซอยอารีย์ 1 แขวงสามเสนใน พญาไท',
-    customer_name: 'คุณศรัณย์',
-    customer_phone: '084-222-3333',
-    status: 'delivered',
-    delivery_address: 'คอนโด ดิ เออเบิร์น พญาไท กทม.',
-    distance_km: 3.5,
-    subtotal: 680,
-    delivery_fee: 35,
-    platform_fee: 7,
-    total_amount: 722,
-    gp_percent: 7,
-    gp_amount: 47.6,
-    merchant_payout: 632.4,
-    rider_payout: 35,
-    payment_method: 'promptpay',
-    payment_status: 'paid',
-    items: [
-      { name: 'หม้อไฟเตี๋ยวเรือรวมเนื้อวากิว', quantity: 1, price: 490 },
-      { name: 'ลวกจิ้มลูกชิ้นเอ็นเนื้อ', quantity: 1, price: 120 },
-      { name: 'แคบหมูโบราณ', quantity: 2, price: 70 },
-    ],
-    placed_at: '2026-08-30T11:55:00.000Z',
-    completed_at: '2026-08-30T12:30:00.000Z',
-  },
-  {
-    id: 1015,
-    order_no: 'DMR-2026-001015',
-    customer_id: 20,
-    merchant_id: 2,
-    rider_id: 1,
-    shop_name: 'Khao Man Gai Midnight',
-    shop_address: 'ซอยอารีย์ 2 พญาไท กรุงเทพฯ',
-    customer_name: 'คุณพงศกร',
-    customer_phone: '085-333-4444',
-    status: 'delivered',
-    delivery_address: 'ซอยอินทามระ 4 ถ.สุทธิสารวินิจฉัย กทม.',
-    distance_km: 1.8,
-    subtotal: 340,
-    delivery_fee: 20,
-    platform_fee: 5,
-    total_amount: 365,
-    gp_percent: 7,
-    gp_amount: 23.8,
-    merchant_payout: 316.2,
-    rider_payout: 20,
-    payment_method: 'promptpay',
-    payment_status: 'paid',
-    items: [
-      { name: 'ข้าวมันไก่ตอนเนื้อน่องพิเศษ', quantity: 3, price: 270 },
-      { name: 'ตับไก่ลวกจิ้มน้ำส้มพริกดอง', quantity: 1, price: 70 },
-    ],
-    placed_at: '2026-08-16T17:40:00.000Z',
-    completed_at: '2026-08-16T18:10:00.000Z',
-  },
-  {
-    id: 1016,
-    order_no: 'DMR-2026-001016',
-    customer_id: 21,
-    merchant_id: 3,
-    rider_id: 2,
-    shop_name: 'ส้มตำแซ่บเวอร์ สาขา มมส',
-    shop_address: 'ถนนหน้าป้าย มมส ใหม่ ต.ขามเรียง',
-    customer_name: 'คุณกิตติศักดิ์',
-    customer_phone: '086-444-5555',
-    status: 'delivered',
-    delivery_address: 'หอพักเสริมไทยคอมเพล็กซ์ มหาสารคาม',
-    distance_km: 2.3,
-    subtotal: 420,
-    delivery_fee: 25,
-    platform_fee: 5,
-    total_amount: 450,
-    gp_percent: 7,
-    gp_amount: 29.4,
-    merchant_payout: 390.6,
-    rider_payout: 25,
-    payment_method: 'promptpay',
-    payment_status: 'paid',
-    items: [
-      { name: 'ตำถาดแซ่บเวอร์เครื่องแน่น', quantity: 1, price: 250 },
-      { name: 'หมูยอทอดพริกไทยดำ', quantity: 1, price: 120 },
-      { name: 'แคบหมูไร้มัน', quantity: 1, price: 50 },
-    ],
-    placed_at: '2026-07-29T11:15:00.000Z',
-    completed_at: '2026-07-29T11:45:00.000Z',
-  },
-  {
-    id: 1017,
-    order_no: 'DMR-2026-001017',
-    customer_id: 22,
-    merchant_id: 5,
-    rider_id: 3,
-    shop_name: 'ครัวคุณต้อย อาหารตามสั่ง',
-    shop_address: 'ซอยพหลโยธิน 7 แขวงพญาไท กทม.',
-    customer_name: 'คุณจิราภรณ์',
-    customer_phone: '087-555-6666',
-    status: 'delivered',
-    delivery_address: 'อาคารพหลโยธินเพลส กทม.',
-    distance_km: 2.7,
-    subtotal: 590,
-    delivery_fee: 30,
-    platform_fee: 7,
-    total_amount: 627,
-    gp_percent: 7,
-    gp_amount: 41.3,
-    merchant_payout: 548.7,
-    rider_payout: 30,
-    payment_method: 'promptpay',
-    payment_status: 'paid',
-    items: [
-      { name: 'ปลากะพงทอดน้ำปลาจานใหญ่', quantity: 1, price: 380 },
-      { name: 'ต้มยำโป๊ะแตกทะเลรวม', quantity: 1, price: 210 },
-    ],
-    placed_at: '2026-07-12T17:15:00.000Z',
-    completed_at: '2026-07-12T17:50:00.000Z',
-  },
-  {
-    id: 1018,
-    order_no: 'DMR-2026-001018',
-    customer_id: 23,
-    merchant_id: 4,
-    rider_id: 4,
-    shop_name: 'ชานมไข่มุกเสือพ่นไฟ',
-    shop_address: 'อาคารเอสพี ทาวเวอร์ แขวงสามเสนใน พญาไท',
-    customer_name: 'คุณธิดารัตน์',
-    customer_phone: '088-666-7777',
-    status: 'delivered',
-    delivery_address: 'ซอยสายลม 1 ถ.พหลโยธิน 8 กทม.',
-    distance_km: 1.6,
-    subtotal: 310,
-    delivery_fee: 20,
-    platform_fee: 5,
-    total_amount: 335,
-    gp_percent: 7,
-    gp_amount: 21.7,
-    merchant_payout: 288.3,
-    rider_payout: 20,
-    payment_method: 'promptpay',
-    payment_status: 'paid',
-    items: [
-      { name: 'ดาร์กโกโก้ลาวานมสด', quantity: 2, price: 190 },
-      { name: 'ชามะนาวฮันนี่เลมอน', quantity: 1, price: 120 },
-    ],
-    placed_at: '2026-06-28T11:45:00.000Z',
-    completed_at: '2026-06-28T12:15:00.000Z',
-  },
-  {
-    id: 1019,
-    order_no: 'DMR-2026-001019',
-    customer_id: 24,
-    merchant_id: 6,
-    rider_id: 5,
-    shop_name: 'ข้าวหมูกรอบนายฮุย',
-    shop_address: 'ถนนราชดำเนิน แขวงบวรนิเวศ พระนคร',
-    customer_name: 'คุณอรรถพล',
-    customer_phone: '089-777-8888',
-    status: 'delivered',
-    delivery_address: 'ซอยอารีย์ 4 แขวงสามเสนใน กทม.',
-    distance_km: 2.4,
-    subtotal: 480,
-    delivery_fee: 25,
-    platform_fee: 5,
-    total_amount: 510,
-    gp_percent: 7,
-    gp_amount: 33.6,
-    merchant_payout: 446.4,
-    rider_payout: 25,
-    payment_method: 'promptpay',
-    payment_status: 'paid',
-    items: [
-      { name: 'ข้าวเฉโป (หมูกรอบ หมูดำ เป็ด)', quantity: 3, price: 390 },
-      { name: 'เกี๊ยวน้ำกุ้งหมูสับ', quantity: 1, price: 90 },
-    ],
-    placed_at: '2026-06-14T18:00:00.000Z',
-    completed_at: '2026-06-14T18:30:00.000Z',
-  },
-  {
-    id: 1020,
-    order_no: 'DMR-2026-001020',
-    customer_id: 25,
-    merchant_id: 7,
-    rider_id: 6,
-    shop_name: 'เตี๋ยวเรืออยุธยารสเด็ด',
-    shop_address: 'ซอยอารีย์ 1 แขวงสามเสนใน พญาไท',
-    customer_name: 'คุณสุรชัย',
-    customer_phone: '080-888-9999',
-    status: 'delivered',
-    delivery_address: 'ซอยเสนารวม ถ.พหลโยธิน 11 กทม.',
-    distance_km: 3.1,
-    subtotal: 550,
-    delivery_fee: 30,
-    platform_fee: 7,
-    total_amount: 587,
-    gp_percent: 7,
-    gp_amount: 38.5,
-    merchant_payout: 511.5,
-    rider_payout: 30,
-    payment_method: 'promptpay',
-    payment_status: 'paid',
-    items: [
-      { name: 'บะหมี่เป๊าะเรือแห้งต้มยำ', quantity: 4, price: 360 },
-      { name: 'ลูกชิ้นปิ้งน้ำจิ้มมะขาม', quantity: 2, price: 140 },
-      { name: 'น้ำเก๊กฮวยโบราณ', quantity: 1, price: 50 },
-    ],
-    placed_at: '2026-05-27T11:25:00.000Z',
-    completed_at: '2026-05-27T12:00:00.000Z',
-  },
-  {
-    id: 1021,
-    order_no: 'DMR-2026-001021',
-    customer_id: 26,
-    merchant_id: 2,
-    rider_id: 1,
-    shop_name: 'Khao Man Gai Midnight',
-    shop_address: 'ซอยอารีย์ 2 พญาไท กรุงเทพฯ',
-    customer_name: 'คุณดารินทร์',
-    customer_phone: '081-999-0000',
-    status: 'delivered',
-    delivery_address: 'คอนโด โนเบิล รีวอลฟ์ อารีย์ กทม.',
-    distance_km: 1.3,
-    subtotal: 290,
-    delivery_fee: 15,
-    platform_fee: 5,
-    total_amount: 310,
-    gp_percent: 7,
-    gp_amount: 20.3,
-    merchant_payout: 269.7,
-    rider_payout: 15,
-    payment_method: 'promptpay',
-    payment_status: 'paid',
-    items: [
-      { name: 'ข้าวมันไก่ต้มพิเศษเนื้อสะโพก', quantity: 2, price: 200 },
-      { name: 'ซุปเยื่อไผ่ตุ๋นยาจีน', quantity: 1, price: 90 },
-    ],
-    placed_at: '2026-05-15T16:45:00.000Z',
-    completed_at: '2026-05-15T17:15:00.000Z',
-  },
-  {
-    id: 1022,
-    order_no: 'DMR-2026-001022',
-    customer_id: 27,
-    merchant_id: 3,
-    rider_id: 2,
-    shop_name: 'ส้มตำแซ่บเวอร์ สาขา มมส',
-    shop_address: 'ถนนหน้าป้าย มมส ใหม่ ต.ขามเรียง',
-    customer_name: 'คุณพัชราภา',
-    customer_phone: '082-000-1111',
-    status: 'delivered',
-    delivery_address: 'หอพักสุขสมบูรณ์ มหาสารคาม',
-    distance_km: 2.0,
-    subtotal: 410,
-    delivery_fee: 20,
-    platform_fee: 5,
-    total_amount: 435,
-    gp_percent: 7,
-    gp_amount: 28.7,
-    merchant_payout: 381.3,
-    rider_payout: 20,
-    payment_method: 'promptpay',
-    payment_status: 'paid',
-    items: [
-      { name: 'ตำหลวงพระบางกะปิหอม', quantity: 2, price: 160 },
-      { name: 'ไส้กรอกอีสานย่างเตาถ่าน', quantity: 2, price: 160 },
-      { name: 'แคบหมูโบราณ', quantity: 1, price: 90 },
-    ],
-    placed_at: '2026-04-26T11:50:00.000Z',
-    completed_at: '2026-04-26T12:20:00.000Z',
-  },
-  {
-    id: 1023,
-    order_no: 'DMR-2026-001023',
-    customer_id: 28,
-    merchant_id: 5,
-    rider_id: 3,
-    shop_name: 'ครัวคุณต้อย อาหารตามสั่ง',
-    shop_address: 'ซอยพหลโยธิน 7 แขวงพญาไท กทม.',
-    customer_name: 'คุณวีรยุทธ',
-    customer_phone: '083-111-2222',
-    status: 'delivered',
-    delivery_address: 'อาคารเอสเอ็มทาวเวอร์ สนามเป้า กทม.',
-    distance_km: 3.4,
-    subtotal: 640,
-    delivery_fee: 35,
-    platform_fee: 7,
-    total_amount: 682,
-    gp_percent: 7,
-    gp_amount: 44.8,
-    merchant_payout: 595.2,
-    rider_payout: 35,
-    payment_method: 'promptpay',
-    payment_status: 'paid',
-    items: [
-      { name: 'กุ้งแม่น้ำทอดกระเทียมพริกไทย', quantity: 1, price: 420 },
-      { name: 'แกงจืดเต้าหู้หมูสับสาหร่าย', quantity: 1, price: 120 },
-      { name: 'ข้าวหอมมะลิ', quantity: 4, price: 100 },
-    ],
-    placed_at: '2026-04-10T17:20:00.000Z',
-    completed_at: '2026-04-10T18:00:00.000Z',
-  },
-  {
-    id: 1024,
-    order_no: 'DMR-2026-001024',
-    customer_id: 29,
-    merchant_id: 4,
-    rider_id: 4,
-    shop_name: 'ชานมไข่มุกเสือพ่นไฟ',
-    shop_address: 'อาคารเอสพี ทาวเวอร์ แขวงสามเสนใน พญาไท',
-    customer_name: 'คุณลลิตา',
-    customer_phone: '084-222-3333',
-    status: 'delivered',
-    delivery_address: 'ซอยราชครู ถ.พหลโยธิน 5 กทม.',
-    distance_km: 1.7,
-    subtotal: 360,
-    delivery_fee: 20,
-    platform_fee: 5,
-    total_amount: 385,
-    gp_percent: 7,
-    gp_amount: 25.2,
-    merchant_payout: 334.8,
-    rider_payout: 20,
-    payment_method: 'promptpay',
-    payment_status: 'paid',
-    items: [
-      { name: 'ชานมเอิร์ลเกรย์พ่นไฟ', quantity: 2, price: 240 },
-      { name: 'ชามะลิชีสครีมโฟม', quantity: 1, price: 120 },
-    ],
-    placed_at: '2026-03-27T11:10:00.000Z',
-    completed_at: '2026-03-27T11:40:00.000Z',
-  },
-  {
-    id: 1025,
-    order_no: 'DMR-2026-001025',
-    customer_id: 30,
-    merchant_id: 6,
-    rider_id: 5,
-    shop_name: 'ข้าวหมูกรอบนายฮุย',
-    shop_address: 'ถนนราชดำเนิน แขวงบวรนิเวศ พระนคร',
-    customer_name: 'คุณวชิรวิทย์',
-    customer_phone: '085-333-4444',
-    status: 'delivered',
-    delivery_address: 'ซอยอารีย์ 5 ใกล้ รร.สวนบัว กทม.',
-    distance_km: 2.6,
-    subtotal: 500,
-    delivery_fee: 25,
-    platform_fee: 7,
-    total_amount: 532,
-    gp_percent: 7,
-    gp_amount: 35.0,
-    merchant_payout: 465.0,
-    rider_payout: 25,
-    payment_method: 'promptpay',
-    payment_status: 'paid',
-    items: [
-      { name: 'ข้าวหมูแดงหมูกรอบพรีเมียม', quantity: 4, price: 440 },
-      { name: 'ซุปเยื่อไผ่กระดูกหมู', quantity: 1, price: 60 },
-    ],
-    placed_at: '2026-03-12T17:10:00.000Z',
-    completed_at: '2026-03-12T17:45:00.000Z',
-  },
-  {
-    id: 1026,
-    order_no: 'DMR-2026-001026',
-    customer_id: 31,
-    merchant_id: 7,
-    rider_id: 6,
-    shop_name: 'เตี๋ยวเรืออยุธยารสเด็ด',
-    shop_address: 'ซอยอารีย์ 1 แขวงสามเสนใน พญาไท',
-    customer_name: 'คุณอัญชลี',
-    customer_phone: '086-444-5555',
-    status: 'delivered',
-    delivery_address: 'ซอยศาสนา 1 ถ.พระราม 6 กทม.',
-    distance_km: 2.3,
-    subtotal: 440,
-    delivery_fee: 25,
-    platform_fee: 5,
-    total_amount: 470,
-    gp_percent: 7,
-    gp_amount: 30.8,
-    merchant_payout: 409.2,
-    rider_payout: 25,
-    payment_method: 'promptpay',
-    payment_status: 'paid',
-    items: [
-      { name: 'เกาเหลาหม้อไฟหมูคุโรบูตะ', quantity: 1, price: 320 },
-      { name: 'กากหมูเจียวโบราณ', quantity: 2, price: 60 },
-      { name: 'ข้าวสวยหอมมะลิ', quantity: 3, price: 60 },
-    ],
-    placed_at: '2026-02-25T11:40:00.000Z',
-    completed_at: '2026-02-25T12:10:00.000Z',
-  },
-  {
-    id: 1027,
-    order_no: 'DMR-2026-001027',
-    customer_id: 32,
-    merchant_id: 2,
-    rider_id: 1,
-    shop_name: 'Khao Man Gai Midnight',
-    shop_address: 'ซอยอารีย์ 2 พญาไท กรุงเทพฯ',
-    customer_name: 'คุณกมลวรรณ',
-    customer_phone: '087-555-6666',
-    status: 'delivered',
-    delivery_address: 'ซอยอารีย์สัมพันธ์ 2 กทม.',
-    distance_km: 1.2,
-    subtotal: 270,
-    delivery_fee: 15,
-    platform_fee: 5,
-    total_amount: 290,
-    gp_percent: 7,
-    gp_amount: 18.9,
-    merchant_payout: 251.1,
-    rider_payout: 15,
-    payment_method: 'promptpay',
-    payment_status: 'paid',
-    items: [
-      { name: 'ข้าวมันไก่ทอดกรอบซอสน้ำจิ้มแจ่ว', quantity: 2, price: 180 },
-      { name: 'ซุปสาหร่ายเต้าหู้ไข่', quantity: 1, price: 90 },
-    ],
-    placed_at: '2026-02-11T17:50:00.000Z',
-    completed_at: '2026-02-11T18:20:00.000Z',
-  },
-  {
-    id: 1028,
-    order_no: 'DMR-2026-001028',
-    customer_id: 33,
-    merchant_id: 3,
-    rider_id: 2,
-    shop_name: 'ส้มตำแซ่บเวอร์ สาขา มมส',
-    shop_address: 'ถนนหน้าป้าย มมส ใหม่ ต.ขามเรียง',
-    customer_name: 'คุณเฉลิมชัย',
-    customer_phone: '088-666-7777',
-    status: 'delivered',
-    delivery_address: 'คอนโดกัลปพฤกษ์ มหาสารคาม',
-    distance_km: 3.0,
-    subtotal: 530,
-    delivery_fee: 30,
-    platform_fee: 7,
-    total_amount: 567,
-    gp_percent: 7,
-    gp_amount: 37.1,
-    merchant_payout: 492.9,
-    rider_payout: 30,
-    payment_method: 'promptpay',
-    payment_status: 'paid',
-    items: [
-      { name: 'ตำป่าหมูยอปลาร้าเข้มข้น', quantity: 2, price: 200 },
-      { name: 'ลาบเป็ดอุดรหนังกรอบ', quantity: 1, price: 180 },
-      { name: 'ต้มแซ่บกระดูกอ่อนหม้อไฟ', quantity: 1, price: 150 },
-    ],
-    placed_at: '2026-01-28T11:20:00.000Z',
-    completed_at: '2026-01-28T12:00:00.000Z',
-  },
-  {
-    id: 1029,
-    order_no: 'DMR-2026-001029',
-    customer_id: 34,
-    merchant_id: 5,
-    rider_id: 3,
-    shop_name: 'ครัวคุณต้อย อาหารตามสั่ง',
-    shop_address: 'ซอยพหลโยธิน 7 แขวงพญาไท กทม.',
-    customer_name: 'คุณจิรเดช',
-    customer_phone: '089-777-8888',
-    status: 'delivered',
-    delivery_address: 'อาคารชินวัตร 1 ถ.พหลโยธิน กทม.',
-    distance_km: 1.8,
-    subtotal: 350,
-    delivery_fee: 20,
-    platform_fee: 5,
-    total_amount: 375,
-    gp_percent: 7,
-    gp_amount: 24.5,
-    merchant_payout: 325.5,
-    rider_payout: 20,
-    payment_method: 'promptpay',
-    payment_status: 'paid',
-    items: [
-      { name: 'ข้าวราดกะเพราทะเลรวมไข่ดาว', quantity: 2, price: 220 },
-      { name: 'ต้มข่าไก่กะทิสด', quantity: 1, price: 130 },
-    ],
-    placed_at: '2026-01-14T17:00:00.000Z',
-    completed_at: '2026-01-14T17:30:00.000Z',
-  },
-];
+const INITIAL_REVIEWS: DemoReview[] = [];
+
+const INITIAL_ADDRESSES: DemoAddress[] = [];
+
+/**
+ * Normalizes order numbers for every shop to count sequentially from 001
+ * and automatically resets to 001 when a new month begins.
+ */
+export function normalizeMonthlyOrderNumbers(orders: DemoOrder[]): DemoOrder[] {
+  const byShopMonth = new Map<string, DemoOrder[]>();
+
+  orders.forEach((o) => {
+    const d = o.placed_at ? new Date(o.placed_at) : new Date();
+    const mKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    const groupKey = `${o.merchant_id || 0}_${mKey}`;
+    if (!byShopMonth.has(groupKey)) byShopMonth.set(groupKey, []);
+    byShopMonth.get(groupKey)!.push(o);
+  });
+
+  const seqMap = new Map<number, { seq: number; orderNo: string; monthKey: string }>();
+  byShopMonth.forEach((groupOrders) => {
+    // Sort chronologically ascending so oldest order of the month gets 001
+    const sorted = [...groupOrders].sort((a, b) => {
+      const timeA = new Date(a.placed_at || 0).getTime();
+      const timeB = new Date(b.placed_at || 0).getTime();
+      if (timeA !== timeB) return timeA - timeB;
+      return a.id - b.id;
+    });
+
+    sorted.forEach((ord, index) => {
+      const seq = index + 1;
+      const orderNo = String(seq).padStart(3, '0');
+      const d = ord.placed_at ? new Date(ord.placed_at) : new Date();
+      const monthKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      seqMap.set(ord.id, { seq, orderNo, monthKey });
+    });
+  });
+
+  return orders.map((o) => {
+    const assigned = seqMap.get(o.id);
+    if (assigned) {
+      return {
+        ...o,
+        order_no: assigned.orderNo,
+        shop_order_seq: assigned.seq,
+        shop_month_year: assigned.monthKey,
+      };
+    }
+    return o;
+  });
+}
+
+const INITIAL_ORDERS_RAW: DemoOrder[] = [];
+const INITIAL_ORDERS: DemoOrder[] = [];
 
 export class DemoStore {
   private static orderListeners = new Set<OrderEventListener>();
@@ -1058,8 +255,9 @@ export class DemoStore {
     this.orderListeners.add(listener);
 
     let handleStorage: any = null;
-    let handleCustom: any = null;
+    let bc: any = null;
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      // Cross-tab only (in-tab subscribers are already notified directly via orderListeners)
       handleStorage = (e: StorageEvent) => {
         if (e.key === 'dumri_cross_tab_sync' && e.newValue) {
           try {
@@ -1068,20 +266,29 @@ export class DemoStore {
           } catch {}
         }
       };
-      handleCustom = (e: any) => {
-        if (e.detail?.order) {
-          listener(e.detail.order, e.detail.action);
-        }
-      };
       window.addEventListener('storage', handleStorage);
-      window.addEventListener('dumri_order_event' as any, handleCustom);
+
+      if (typeof BroadcastChannel !== 'undefined') {
+        try {
+          bc = new BroadcastChannel('dumri_sync_channel');
+          bc.onmessage = (ev: MessageEvent) => {
+            if (ev.data?.order) {
+              listener(ev.data.order, ev.data.action);
+            }
+          };
+        } catch {}
+      }
     }
 
     return () => {
       this.orderListeners.delete(listener);
       if (Platform.OS === 'web' && typeof window !== 'undefined') {
         if (handleStorage) window.removeEventListener('storage', handleStorage);
-        if (handleCustom) window.removeEventListener('dumri_order_event' as any, handleCustom);
+        if (bc) {
+          try {
+            bc.close();
+          } catch {}
+        }
       }
     };
   }
@@ -1107,67 +314,75 @@ export class DemoStore {
           'dumri_cross_tab_sync',
           JSON.stringify({ order, action, timestamp: Date.now() })
         );
+        if (typeof BroadcastChannel !== 'undefined') {
+          const channel = new BroadcastChannel('dumri_sync_channel');
+          channel.postMessage({ order, action, timestamp: Date.now() });
+          channel.close();
+        }
       } catch {}
     }
   }
 
+  static async purgeLegacyDemoStorage(): Promise<void> {
+    await purgeLegacyDemoData();
+  }
+
   static async getOrders(): Promise<DemoOrder[]> {
     try {
+      await purgeLegacyDemoData();
       const raw = await AsyncStorage.getItem(STORAGE_KEY_ORDERS);
-      let orders: DemoOrder[] = raw ? JSON.parse(raw) : INITIAL_ORDERS;
-      if (!raw || !Array.isArray(orders) || orders.length < INITIAL_ORDERS.length) {
-        orders = INITIAL_ORDERS;
-        await AsyncStorage.setItem(STORAGE_KEY_ORDERS, JSON.stringify(INITIAL_ORDERS));
-      }
-
-      // Check if any order is from today; if not, ensure active demo orders have fresh timestamps for today
-      const now = new Date();
-      const hasToday = orders.some((o) => new Date(o.placed_at).toDateString() === now.toDateString());
-      if (!hasToday && orders.length >= 3) {
-        orders[0].placed_at = new Date(Date.now() - 25 * 60 * 1000).toISOString();
-        orders[1].placed_at = new Date(Date.now() - 45 * 60 * 1000).toISOString();
-        orders[2].placed_at = new Date(Date.now() - 2 * 3600 * 1000).toISOString();
-        if (orders[2].status === 'delivered') {
-          orders[2].completed_at = new Date(Date.now() - 1.5 * 3600 * 1000).toISOString();
-        }
-        await this.saveOrders(orders);
+      let orders: DemoOrder[] = raw ? JSON.parse(raw) : [];
+      if (!Array.isArray(orders)) {
+        orders = [];
       }
 
       // Sync any orders from Supabase cloud database
+      let timeoutId: ReturnType<typeof setTimeout> | null = null;
       try {
-        const { data: dbOrders } = await supabase.from('orders').select('*').order('placed_at', { ascending: false });
+        const fetchOrdersPromise = supabase.from('orders').select('*').order('placed_at', { ascending: false });
+        const ordersTimeout = new Promise((_, reject) => {
+          timeoutId = setTimeout(() => reject(new Error('Supabase orders timeout')), 1200);
+        });
+        const { data: dbOrders }: any = await Promise.race([fetchOrdersPromise, ordersTimeout]);
         if (dbOrders && dbOrders.length > 0) {
+          const dbIdSet = new Set(dbOrders.map((d: any) => d.id));
+          // Rule #52: Purge all ghost mock orders not in Supabase database
+          const preCount = orders.length;
+          orders = orders.filter((o) => dbIdSet.has(o.id));
+          let hasChange = orders.length !== preCount;
           const localMap = new Map(orders.map((o) => [o.id, o]));
-          let hasChange = false;
           dbOrders.forEach((dbo: any) => {
             if (!localMap.has(dbo.id)) {
               hasChange = true;
               orders.unshift({
                 id: dbo.id,
-                order_no: dbo.order_no || `DMR-2026-${dbo.id}`,
+                order_no: dbo.order_no || `DMR-${new Date().getFullYear()}-${dbo.id}`,
+                order_type: dbo.service_type || 'food',
                 customer_id: dbo.customer_id,
                 merchant_id: dbo.merchant_id,
                 rider_id: dbo.rider_id,
+                delivery_mode: dbo.delivery_mode === 'pickup' ? 'pickup' : 'delivery',
                 shop_name: dbo.pickup_address || 'ร้านอาหารพาร์ทเนอร์',
                 shop_address: dbo.pickup_address || 'ที่อยู่ร้านค้า',
                 customer_name: dbo.drop_detail || 'ลูกค้า Dumri',
                 customer_phone: dbo.contact_phone || '-',
                 status: dbo.status,
                 delivery_address: dbo.drop_address || 'ที่อยู่จัดส่งลูกค้า',
-                distance_km: Number(dbo.distance_km) || 1.5,
-                subtotal: Number(dbo.subtotal) || 0,
-                delivery_fee: Number(dbo.delivery_fee) || 15,
-                platform_fee: Number(dbo.platform_fee) || 2,
-                total_amount: Number(dbo.total_amount) || 0,
-                gp_percent: Number(dbo.gp_percent) || 7,
-                gp_amount: Number(dbo.gp_amount) || 0,
-                merchant_payout: Number(dbo.merchant_payout) || 0,
-                rider_payout: Number(dbo.rider_payout) || 15,
+                distance_km: Number.isFinite(Number(dbo.distance_km)) ? Number(dbo.distance_km) : 0,
+                subtotal: Number.isFinite(Number(dbo.subtotal)) ? Number(dbo.subtotal) : 0,
+                delivery_fee: dbo.delivery_fee !== null && dbo.delivery_fee !== undefined && Number.isFinite(Number(dbo.delivery_fee)) ? Number(dbo.delivery_fee) : 0,
+                platform_fee: dbo.platform_fee !== null && dbo.platform_fee !== undefined && Number.isFinite(Number(dbo.platform_fee)) ? Number(dbo.platform_fee) : 2,
+                merchant_platform_fee: dbo.merchant_platform_fee !== null && dbo.merchant_platform_fee !== undefined && Number.isFinite(Number(dbo.merchant_platform_fee)) ? Number(dbo.merchant_platform_fee) : 2,
+                total_amount: Number.isFinite(Number(dbo.total_amount)) ? Number(dbo.total_amount) : 0,
+                gp_percent: dbo.gp_percent !== null && dbo.gp_percent !== undefined && Number.isFinite(Number(dbo.gp_percent)) ? Number(dbo.gp_percent) : 5,
+                gp_amount: Number.isFinite(Number(dbo.gp_amount)) ? Number(dbo.gp_amount) : 0,
+                merchant_payout: Number.isFinite(Number(dbo.merchant_payout)) ? Number(dbo.merchant_payout) : 0,
+                rider_payout: dbo.rider_payout !== null && dbo.rider_payout !== undefined && Number.isFinite(Number(dbo.rider_payout)) ? Number(dbo.rider_payout) : 0,
                 payment_method: dbo.payment_method || 'promptpay',
                 payment_status: dbo.payment_status || 'paid',
                 items: [],
-                placed_at: dbo.placed_at || new Date().toISOString(),
-                completed_at: dbo.delivered_at || null,
+                placed_at: dbo.placed_at || dbo.created_at || new Date().toISOString(),
+                completed_at: dbo.delivered_at || undefined,
               });
             } else {
               const local = localMap.get(dbo.id)!;
@@ -1184,6 +399,17 @@ export class DemoStore {
         }
       } catch (cloudErr) {
         // Fallback silently if offline
+      } finally {
+        if (timeoutId) clearTimeout(timeoutId);
+      }
+
+      // Ensure all loaded orders have normalized monthly sequential order numbers per shop (001, 002... resetting monthly)
+      const needsSeqMigration = orders.some(
+        (o) => !o.shop_order_seq || (o.order_no && /^DMR-\d{4}-/.test(o.order_no))
+      );
+      if (needsSeqMigration) {
+        orders = normalizeMonthlyOrderNumbers(orders);
+        await this.saveOrders(orders);
       }
 
       return orders;
@@ -1200,80 +426,333 @@ export class DemoStore {
     }
   }
 
+  /**
+   * Retrieves total monthly orders and latest order sequence for a shop.
+   */
+  static async getShopMonthlyOrderStats(
+    merchantId: number,
+    targetDate: Date = new Date()
+  ): Promise<{ count: number; monthKey: string; latestOrderNo: string }> {
+    const orders = await this.getOrders();
+    const year = targetDate.getFullYear();
+    const month = targetDate.getMonth() + 1;
+    const monthKey = `${year}-${String(month).padStart(2, '0')}`;
+
+    const shopOrdersThisMonth = orders.filter((o) => {
+      if ((o.merchant_id || 0) !== merchantId) return false;
+      const od = o.placed_at ? new Date(o.placed_at) : new Date();
+      const oMonthKey = `${od.getFullYear()}-${String(od.getMonth() + 1).padStart(2, '0')}`;
+      return oMonthKey === monthKey;
+    });
+
+    const count = shopOrdersThisMonth.length;
+    return {
+      count,
+      monthKey,
+      latestOrderNo: count > 0 ? String(count).padStart(3, '0') : '000',
+    };
+  }
+
   static async addOrder(newOrder: Omit<DemoOrder, 'id' | 'order_no'>): Promise<DemoOrder> {
     const orders = await this.getOrders();
-    const id = Date.now() % 100000;
-    const order_no = `DMR-2026-${String(id).padStart(6, '0')}`;
+    const existingIds = new Set(orders.map((o) => Number(o.id)));
+    let id = (Math.floor(Date.now() / 10) % 1900000000) + 100000 + Math.floor(Math.random() * 999);
+    while (existingIds.has(id)) {
+      id += 1;
+    }
+
+    // Calculate shop order sequence for current month (counts from 1 and resets when month ends)
+    const placedDate = newOrder.placed_at ? new Date(newOrder.placed_at) : new Date();
+    const targetMonthKey = `${placedDate.getFullYear()}-${String(placedDate.getMonth() + 1).padStart(2, '0')}`;
+    const targetMerchantId = newOrder.merchant_id || 0;
+
+    const existingMonthOrders = orders.filter((o) => {
+      if ((o.merchant_id || 0) !== targetMerchantId) return false;
+      const od = o.placed_at ? new Date(o.placed_at) : new Date();
+      const oMonthKey = `${od.getFullYear()}-${String(od.getMonth() + 1).padStart(2, '0')}`;
+      return oMonthKey === targetMonthKey;
+    });
+
+    const shop_order_seq = existingMonthOrders.length + 1;
+    const order_no = String(shop_order_seq).padStart(3, '0');
+
+    const isPickup = newOrder.delivery_mode === 'pickup';
+    const subtotal = Number.isFinite(Number(newOrder.subtotal)) ? Math.max(0, Number(newOrder.subtotal)) : 0;
+    const isRide = newOrder.order_type === 'ride';
+    const isMart = newOrder.order_type === 'mart';
+    const customerPlatformFee = newOrder.platform_fee ?? (isRide ? 2 : calculateCustomerPlatformFee(subtotal));
+    const merchantPlatformFee = (isRide || isMart) ? 0 : (newOrder.merchant_platform_fee ?? calculateMerchantPlatformFee(subtotal));
+    const monthlyCount = existingMonthOrders.filter(
+      (o) => o.status !== 'cancelled' && o.status !== 'merchant_rejected'
+    ).length;
+    const tierInfo = getMerchantGpTier(monthlyCount);
+    const gpPercent = (isRide || isMart) ? 0 : (newOrder.gp_percent ?? tierInfo.gpPercent);
+    const gpAmount = (isRide || isMart) ? 0 : (newOrder.gp_amount ?? Number(((subtotal * gpPercent) / 100).toFixed(2)));
+    const merchantPayout = (isRide || isMart) ? 0 : (newOrder.merchant_payout ?? Number(Math.max(0, subtotal - gpAmount - merchantPlatformFee).toFixed(2)));
+    const deliveryFee = isPickup ? 0 : (Number.isFinite(Number(newOrder.delivery_fee)) ? Math.max(0, Number(newOrder.delivery_fee)) : 0);
+    const riderPayout = isPickup ? 0 : (newOrder.rider_payout ?? deliveryFee);
+    const totalAmount = isPickup
+      ? (newOrder.total_amount ?? Number((subtotal + customerPlatformFee).toFixed(2)))
+      : (newOrder.total_amount ?? Number((subtotal + deliveryFee + customerPlatformFee).toFixed(2)));
+    const paymentMethod = isPickup ? 'promptpay' : (newOrder.payment_method || 'cash');
+    const paymentStatus = newOrder.payment_status || 'unpaid';
+
     const fullOrder: DemoOrder = {
       ...newOrder,
       id,
       order_no,
+      shop_order_seq,
+      shop_month_year: targetMonthKey,
+      delivery_mode: newOrder.delivery_mode || 'delivery',
+      rider_id: isPickup ? null : newOrder.rider_id,
+      delivery_fee: deliveryFee,
+      rider_payout: riderPayout,
+      total_amount: totalAmount,
+      payment_status: paymentStatus,
+      payment_method: paymentMethod,
+      platform_fee: customerPlatformFee,
+      merchant_platform_fee: merchantPlatformFee,
+      gp_percent: gpPercent,
+      gp_amount: gpAmount,
+      merchant_payout: merchantPayout,
     };
     const updated = [fullOrder, ...orders];
     await this.saveOrders(updated);
     this.notifyOrderChange(fullOrder, 'created');
 
-    // Sync order creation to Supabase Cloud Database
-    try {
-      supabase
-        .from('orders')
-        .insert({
-          id,
-          order_no,
-          customer_id: fullOrder.customer_id || 7,
-          merchant_id: fullOrder.merchant_id || 2,
-          rider_id: fullOrder.rider_id || null,
-          status: fullOrder.status || 'placed',
-          pickup_lat: 16.1914,
-          pickup_lng: 103.2893,
-          pickup_address: fullOrder.shop_address || 'ที่อยู่ร้านค้า',
-          drop_lat: 16.195,
-          drop_lng: 103.292,
-          drop_address: fullOrder.delivery_address || 'ที่อยู่จัดส่งลูกค้า',
-          distance_km: fullOrder.distance_km || 1.5,
-          pricing_version: 1,
-          delivery_fee: fullOrder.delivery_fee || 15,
-          subtotal: fullOrder.subtotal || 0,
-          platform_fee: fullOrder.platform_fee || 2,
-          total_amount: fullOrder.total_amount || 0,
-          gp_percent: fullOrder.gp_percent || 7,
-          gp_amount: fullOrder.gp_amount || 0,
-          merchant_payout: fullOrder.merchant_payout || 0,
-          rider_payout: fullOrder.rider_payout || 15,
-          payment_method: fullOrder.payment_method || 'promptpay',
-          payment_status: fullOrder.payment_status || 'paid',
-          placed_at: fullOrder.placed_at || new Date().toISOString(),
-          payment_plan: 'full',
-          gp_excluded: false,
-        })
-        .then(({ error }: any) => {
-          if (error) console.warn('Supabase order insert sync note:', error.message);
-        });
-    } catch (e) {
-      console.warn('Supabase cloud insert error:', e);
+    // Sync order creation to Supabase Cloud Database (only for valid merchant_id > 0)
+    if (fullOrder.merchant_id > 0) {
+      try {
+        supabase
+          .from('orders')
+          .insert({
+            id,
+            order_no,
+            customer_id: fullOrder.customer_id,
+            merchant_id: fullOrder.merchant_id,
+            rider_id: fullOrder.rider_id ?? null,
+            status: fullOrder.status || 'placed',
+            pickup_lat: fullOrder.pickup_lat ?? 16.9688,
+            pickup_lng: fullOrder.pickup_lng ?? 103.2185,
+            pickup_address: fullOrder.shop_address || 'ที่อยู่ร้านค้า',
+            drop_lat: fullOrder.drop_lat ?? 16.971,
+            drop_lng: fullOrder.drop_lng ?? 103.221,
+            drop_address: fullOrder.delivery_address || 'ที่อยู่จัดส่งลูกค้า',
+            distance_km: fullOrder.distance_km ?? 0,
+            pricing_version: 1,
+            delivery_fee: fullOrder.delivery_fee ?? 0,
+            subtotal: fullOrder.subtotal ?? 0,
+            platform_fee: fullOrder.platform_fee ?? 0,
+            merchant_platform_fee: fullOrder.merchant_platform_fee ?? 0,
+            delivery_mode: fullOrder.delivery_mode || 'delivery',
+            total_amount: fullOrder.total_amount ?? 0,
+            gp_percent: fullOrder.gp_percent ?? gpPercent,
+            gp_amount: fullOrder.gp_amount ?? 0,
+            merchant_payout: fullOrder.merchant_payout ?? 0,
+            rider_payout: fullOrder.rider_payout ?? 0,
+            payment_method: fullOrder.payment_method || 'promptpay',
+            payment_status: fullOrder.payment_status || 'unpaid',
+            placed_at: fullOrder.placed_at || new Date().toISOString(),
+            payment_plan: 'full',
+            gp_excluded: false,
+          })
+          .then(({ error }: any) => {
+            if (error) console.warn('Supabase order insert sync note:', error.message);
+          });
+      } catch (e) {
+        console.warn('Supabase cloud insert error:', e);
+      }
     }
 
     return fullOrder;
   }
 
+  private static acceptLocks: Set<string> = new Set();
+
+  /**
+   * Atomically claim an order for a rider (prevents double-accept race conditions & >3 active jobs).
+   */
+  static async acceptOrderAtomically(
+    orderId: number | string,
+    riderId: number
+  ): Promise<DemoOrder> {
+    const numericId = Number(orderId);
+    if (!Number.isFinite(numericId) || numericId <= 0) {
+      throw new Error('รหัสคำสั่งซื้อไม่ถูกต้อง');
+    }
+    const orderLockKey = `order:${numericId}`;
+    const riderLockKey = `rider:${Number(riderId)}`;
+    if (this.acceptLocks.has(orderLockKey) || this.acceptLocks.has(riderLockKey)) {
+      throw new Error('กำลังดำเนินการรับงานอยู่ กรุณารอสักครู่');
+    }
+    this.acceptLocks.add(orderLockKey);
+    this.acceptLocks.add(riderLockKey);
+
+    try {
+      const orders = await this.getOrders();
+      const idx = orders.findIndex((o) => Number(o.id) === numericId);
+      if (idx === -1) {
+        throw new Error('ไม่พบคำสั่งซื้อนี้ในระบบ');
+      }
+
+      const target = orders[idx];
+      if (['delivered', 'cancelled', 'merchant_rejected'].includes(target.status)) {
+        throw new Error('คำสั่งซื้อนี้ถูกยกเลิกหรือปิดงานไปแล้ว ไม่สามารถรับงานได้');
+      }
+      if (target.delivery_mode === 'pickup') {
+        throw new Error('คำสั่งซื้อนี้เป็นแบบลูกค้ารับเองที่ร้าน ไม่ต้องใช้ไรเดอร์');
+      }
+      if (target.rider_id && Number(target.rider_id) !== Number(riderId)) {
+        throw new Error('งานนี้มีไรเดอร์ท่านอื่นกดรับไปแล้วครับ');
+      }
+
+      const otherActiveJobs = orders.filter(
+        (o) =>
+          Number(o.id) !== numericId &&
+          o.delivery_mode !== 'pickup' &&
+          ['rider_assigned', 'picked_up', 'delivering'].includes(o.status) &&
+          Number(o.rider_id) === Number(riderId)
+      );
+      if (otherActiveJobs.length >= 3) {
+        throw new Error('คุณมีงานค้างในคิวครบสูงสุด 3 งานแล้ว กรุณาปิดงานเดิมก่อนรับงานใหม่');
+      }
+
+      const updated = await this.updateOrderStatus(numericId, 'rider_assigned', {
+        rider_id: riderId,
+        rider_accepted_at: new Date().toISOString(),
+      });
+      if (!updated) {
+        throw new Error('ไม่สามารถบันทึกการรับงานได้');
+      }
+      return updated;
+    } finally {
+      this.acceptLocks.delete(orderLockKey);
+      this.acceptLocks.delete(riderLockKey);
+    }
+  }
+
+  /**
+   * Rule #26: Rider cancels an assigned job with mandatory reason (zero compensation).
+   * If the merchant already accepted/is cooking, re-queues the order with rider_id = null so another rider can pick it up.
+   */
+  static async riderCancelOrderWithReason(
+    orderId: number | string,
+    riderId: number,
+    reason: string
+  ): Promise<{ order: DemoOrder; requeuedForNextRider: boolean }> {
+    const cleanReason = String(reason || '').trim();
+    if (cleanReason.length < 3) {
+      throw new Error('กรุณาระบุเหตุผลการยกเลิกงานอย่างน้อย 3 ตัวอักษร');
+    }
+
+    const numericId = Number(orderId);
+    const orders = await this.getOrders();
+    const idx = orders.findIndex((o) => Number(o.id) === numericId);
+    if (idx === -1) {
+      throw new Error('ไม่พบคำสั่งซื้อนี้ในระบบ');
+    }
+
+    const existing = orders[idx];
+    if (['delivered', 'cancelled', 'merchant_rejected'].includes(existing.status)) {
+      throw new Error('ออเดอร์นี้ปิดงานหรือยกเลิกไปแล้ว');
+    }
+    if (['picked_up', 'delivering'].includes(existing.status)) {
+      throw new Error(
+        'ไม่สามารถยกเลิกงานหลังรับอาหารจากร้านแล้วได้ (หากติดต่อลูกค้าไม่ได้ กรุณาโทร 3 สาย + รอ 10 นาที และนำอาหารส่งคืนร้าน)'
+      );
+    }
+
+    const prevHistory = Array.isArray(existing.rider_cancel_history)
+      ? existing.rider_cancel_history
+      : [];
+    const nextHistory = [
+      ...prevHistory,
+      {
+        rider_id: riderId,
+        reason: cleanReason,
+        cancelled_at: new Date().toISOString(),
+      },
+    ];
+
+    const shopAlreadyWorking =
+      existing.merchant_id > 0 &&
+      ['merchant_accepted', 'preparing', 'ready_for_pickup', 'rider_assigned', 'picked_up', 'delivering'].includes(
+        existing.status
+      );
+
+    // Re-queue to 'preparing' (or 'placed' for ride/mart) with rider_id = null so system dispatches another rider
+    const nextStatus: OrderStatus = shopAlreadyWorking ? 'preparing' : 'placed';
+    try {
+      await supabase.rpc('fn_rider_cancel_job_with_reason', {
+        p_order_id: numericId,
+        p_reason: cleanReason,
+      });
+    } catch {}
+
+    const updated = await this.updateOrderStatus(numericId, nextStatus, {
+      rider_id: null,
+      rider_accepted_at: undefined,
+      rider_cancel_history: nextHistory,
+      cancel_reason: `ไรเดอร์ขอยกเลิกงานและส่งต่อให้ไรเดอร์ท่านอื่น: ${cleanReason}`,
+    });
+
+    if (!updated) {
+      throw new Error('ไม่สามารถบันทึกการยกเลิกและส่งต่องานได้');
+    }
+
+    return { order: updated, requeuedForNextRider: true };
+  }
+
   static async updateOrderStatus(
-    orderId: number,
+    orderId: number | string,
     status: OrderStatus,
     patch?: Partial<DemoOrder>
   ): Promise<DemoOrder | null> {
+    const numericId = Number(orderId);
     const orders = await this.getOrders();
-    const idx = orders.findIndex((o) => o.id === orderId);
+    const idx = orders.findIndex((o) => Number(o.id) === numericId);
     if (idx === -1) return null;
 
     const previousStatus = orders[idx].status;
+    // Prevent reverting terminal states (stops double-payouts and post-cancellation resurrection)
+    const terminalStatuses: OrderStatus[] = ['delivered', 'cancelled', 'merchant_rejected'];
+    if (terminalStatuses.includes(previousStatus) && status !== previousStatus) {
+      console.warn(`[DemoStore] Blocked illegal transition from terminal status ${previousStatus} -> ${status}`);
+      return orders[idx];
+    }
+
+    const shouldRestoreStock =
+      (status === 'cancelled' || status === 'merchant_rejected') &&
+      !terminalStatuses.includes(previousStatus) &&
+      !orders[idx].stock_restored &&
+      orders[idx].merchant_id > 0 &&
+      Array.isArray(orders[idx].items) &&
+      orders[idx].items.length > 0;
+
     orders[idx] = {
       ...orders[idx],
       status,
       ...patch,
-      ...(status === 'delivered' ? { completed_at: new Date().toISOString() } : {}),
+      ...(shouldRestoreStock ? { stock_restored: true } : {}),
+      ...(status === 'delivered' && previousStatus !== 'delivered' ? { completed_at: new Date().toISOString() } : {}),
     };
     await this.saveOrders(orders);
     this.notifyOrderChange(orders[idx], 'status_changed');
+
+    if (shouldRestoreStock) {
+      const restoreLines = orders[idx].items
+        .filter((it) => Number(it.menu_item_id) > 0 && Number(it.quantity) > 0)
+        .map((it) => ({
+          menu_item_id: Number(it.menu_item_id),
+          qty: Math.max(1, Math.floor(Number(it.quantity))),
+          name: it.name,
+        }));
+      if (restoreLines.length > 0) {
+        MenuService.restoreStockForOrder(orders[idx].merchant_id, restoreLines).catch((e) =>
+          console.warn('Stock restore warning:', e)
+        );
+      }
+    }
 
     // Sync order update to Supabase Cloud Database
     try {
@@ -1282,7 +761,10 @@ export class DemoStore {
         ...(status === 'delivered' ? { delivered_at: new Date().toISOString() } : {}),
       };
       if (patch?.payment_status) updatePayload.payment_status = patch.payment_status;
-      if (patch?.rider_id) updatePayload.rider_id = patch.rider_id;
+      if (patch?.rider_id !== undefined) updatePayload.rider_id = patch.rider_id;
+      if (patch?.pickup_photo_url) updatePayload.pickup_photo_url = patch.pickup_photo_url;
+      if (patch?.delivery_photo_url) updatePayload.delivery_photo_url = patch.delivery_photo_url;
+      if (patch?.cancel_reason) updatePayload.cancel_reason = patch.cancel_reason;
 
       supabase
         .from('orders')
@@ -1295,20 +777,23 @@ export class DemoStore {
       console.warn('Supabase cloud update error:', e);
     }
 
-    // Automatically deposit delivery payout to rider wallet & merchant payout to merchant wallet when delivered
+    // Automatically deposit delivery payout to rider wallet & merchant payout to canonical merchant wallet when delivered
     if (status === 'delivered' && previousStatus !== 'delivered') {
       const riderId = orders[idx].rider_id;
       const payout = orders[idx].rider_payout || 0;
-      if (riderId && payout > 0) {
+      if (riderId && payout > 0 && orders[idx].delivery_mode !== 'pickup') {
         await this.addRiderEarnings(payout, riderId);
       }
 
       const merchantId = orders[idx].merchant_id;
       const merchantPayout = orders[idx].merchant_payout || 0;
-      if (merchantId && merchantPayout > 0) {
-        const key = `dumri_merchant_wallet_v1_${merchantId}`;
+      const isOnlinePaidOrder =
+        orders[idx].payment_method !== 'cash' && orders[idx].payment_status === 'paid';
+      // Credit merchant online wallet ONLY for non-cash PromptPay/transfer paid orders (prevents double-pay on cash orders!)
+      if (merchantId > 0 && merchantPayout > 0 && isOnlinePaidOrder) {
+        const key = `dumri_merchant_wallet_prod_v1_${merchantId}`;
         const raw = await AsyncStorage.getItem(key);
-        const cur = raw !== null ? Number(raw) : 3450;
+        const cur = raw !== null && Number.isFinite(Number(raw)) ? Number(raw) : 0;
         const updated = Number((cur + merchantPayout).toFixed(2));
         await AsyncStorage.setItem(key, String(updated));
         if (Platform.OS === 'web' && typeof window !== 'undefined') {
@@ -1334,10 +819,9 @@ export class DemoStore {
     try {
       const raw = await AsyncStorage.getItem(STORAGE_KEY_ADDRESSES);
       if (raw) return JSON.parse(raw);
-      await AsyncStorage.setItem(STORAGE_KEY_ADDRESSES, JSON.stringify(INITIAL_ADDRESSES));
-      return INITIAL_ADDRESSES;
+      return [];
     } catch {
-      return INITIAL_ADDRESSES;
+      return [];
     }
   }
 
@@ -1345,7 +829,11 @@ export class DemoStore {
     addr: Omit<DemoAddress, 'id' | 'is_default'> & { is_default?: boolean }
   ): Promise<DemoAddress> {
     const list = await this.getAddresses();
-    const id = Date.now() % 10000;
+    const existingIds = new Set(list.map((a) => Number(a.id)));
+    let id = (Math.floor(Date.now() / 10) % 1900000000) + 10000 + Math.floor(Math.random() * 999);
+    while (existingIds.has(id)) {
+      id += 1;
+    }
     const shouldBeDefault = addr.is_default !== undefined ? addr.is_default : (list.length === 0);
     if (shouldBeDefault) {
       list.forEach((a) => {
@@ -1360,6 +848,20 @@ export class DemoStore {
     const updated = [newAddress, ...list];
     await AsyncStorage.setItem(STORAGE_KEY_ADDRESSES, JSON.stringify(updated));
     return newAddress;
+  }
+
+  static async upsertSpecialAddress(address: DemoAddress): Promise<DemoAddress> {
+    const list = await this.getAddresses();
+    const idx = list.findIndex((a) => a.id === address.id);
+    let updated: DemoAddress[];
+    if (idx >= 0) {
+      list[idx] = { ...list[idx], ...address };
+      updated = [...list];
+    } else {
+      updated = [address, ...list];
+    }
+    await AsyncStorage.setItem(STORAGE_KEY_ADDRESSES, JSON.stringify(updated));
+    return address;
   }
 
   static async updateAddress(
@@ -1401,28 +903,106 @@ export class DemoStore {
 
   static async getRiderWalletBalance(riderId?: number): Promise<number> {
     try {
-      const key = riderId ? `${STORAGE_KEY_WALLET}_${riderId}` : STORAGE_KEY_WALLET;
-      const raw = await AsyncStorage.getItem(key);
-      if (raw !== null) return Number(raw);
-      // Default to 0 for any custom or new rider
-      return 0;
+      const targetRiderId = Number(riderId || 0);
+      if (!Number.isFinite(targetRiderId) || targetRiderId <= 0) return 0;
+      const key = `${STORAGE_KEY_WALLET}_${targetRiderId}`;
+      const orders = await this.getOrders();
+
+      // Rule: เงินค่ารอบจะเข้ากระเป๋าเมื่อส่งสำเร็จจบขั้นตอน (status === 'delivered') — ไม่มีการหักค่าระบบจากไรเดอร์
+      const deliveredOrders = orders.filter(
+        (o) =>
+          o.delivery_mode !== 'pickup' &&
+          Number(o.rider_id) === targetRiderId &&
+          o.status === 'delivered'
+      );
+
+      // Clean slate for rider wallet: starts at 0฿ (strictly linked to verified PromptPay job payouts & Rule #26 reimbursements)
+      let promptpayEarnings = 0;
+
+      deliveredOrders.forEach((o) => {
+        if (o.payment_method !== 'cash' && o.payment_status === 'paid') {
+          promptpayEarnings += Number(o.rider_payout) || 0;
+        }
+      });
+
+      // Rule #26 (Option A): Include verified returned-to-shop reimbursements (food advance + round fee)
+      let rule26Reimbursements = 0;
+      orders
+        .filter(
+          (o) =>
+            o.delivery_mode !== 'pickup' &&
+            Number(o.rider_id) === targetRiderId &&
+            o.status === 'cancelled' &&
+            o.returned_to_shop === true
+        )
+        .forEach((o) => {
+          rule26Reimbursements +=
+            (Number(o.rider_payout_paid) || 0) +
+            (Number(o.rider_food_cost_reimbursed) || 0);
+        });
+
+      // Bonus: 1 THB per 2 qualifying delivered orders (subtotal >= 100 THB)
+      const qualifyingOrders = deliveredOrders.filter((o) => (o.subtotal || 0) >= 100).length;
+      const bonusEarnings = Math.floor(qualifyingOrders / 2);
+
+      // Deduct withdrawals (pending or completed, excluding rejected) from canonical WithdrawalService storage key
+      let totalWithdrawn = 0;
+      try {
+        const rawW = await AsyncStorage.getItem('dumri_withdrawal_requests_prod_v1');
+        if (rawW) {
+          const wList = JSON.parse(rawW);
+          if (Array.isArray(wList)) {
+            totalWithdrawn = wList
+              .filter(
+                (w: any) =>
+                  w.requester_type === 'rider' &&
+                  Number(w.requester_id) === targetRiderId &&
+                  w.status !== 'rejected'
+              )
+              .reduce((sum: number, w: any) => {
+                const amt = Number(w.amount);
+                return sum + (Number.isFinite(amt) && amt > 0 ? amt : 0);
+              }, 0);
+          }
+        }
+      } catch {}
+
+      const computedBalance = Math.max(
+        0,
+        Number(
+          (
+            promptpayEarnings +
+            rule26Reimbursements +
+            bonusEarnings -
+            totalWithdrawn
+          ).toFixed(2)
+        )
+      );
+      await AsyncStorage.setItem(key, String(computedBalance));
+      return computedBalance;
     } catch {
       return 0;
     }
   }
 
+  static async topUpRiderWallet(_amount: number, _riderId?: number): Promise<number> {
+    throw new Error('ระบบไม่อนุญาตให้เติมเครดิตเองโดยไม่มีการยืนยันยอดโอนผ่านธนาคาร (ป้องกันการสร้างยอดเงินเท็จ)');
+  }
+
   static async addRiderEarnings(amount: number, riderId?: number): Promise<number> {
-    const key = riderId ? `${STORAGE_KEY_WALLET}_${riderId}` : STORAGE_KEY_WALLET;
-    const current = await this.getRiderWalletBalance(riderId);
-    const updated = current + amount;
-    await AsyncStorage.setItem(key, String(updated));
-    return updated;
+    return this.getRiderWalletBalance(riderId);
   }
 
   static async withdrawRiderWallet(amount: number, riderId?: number): Promise<number> {
+    if (!Number.isFinite(amount) || amount <= 0) {
+      throw new Error('จำนวนเงินที่ถอนต้องมากกว่า 0 บาท');
+    }
     const key = riderId ? `${STORAGE_KEY_WALLET}_${riderId}` : STORAGE_KEY_WALLET;
     const current = await this.getRiderWalletBalance(riderId);
-    const updated = Math.max(0, current - amount);
+    if (amount > current) {
+      throw new Error(`ยอดเงินในกระเป๋าไม่เพียงพอ (คงเหลือ ฿${current.toLocaleString()})`);
+    }
+    const updated = Math.max(0, Number((current - amount).toFixed(2)));
     await AsyncStorage.setItem(key, String(updated));
     return updated;
   }
@@ -1462,9 +1042,24 @@ export class DemoStore {
     review: Omit<DemoReview, 'id' | 'created_at'>
   ): Promise<DemoReview> {
     const list = await this.getReviews();
+    const existingIdx = list.findIndex((r) => Number(r.order_id) === Number(review.order_id));
+    if (existingIdx >= 0) {
+      const updatedReview: DemoReview = {
+        ...list[existingIdx],
+        ...review,
+      };
+      list[existingIdx] = updatedReview;
+      await AsyncStorage.setItem(STORAGE_KEY_REVIEWS, JSON.stringify(list));
+      return updatedReview;
+    }
+    const existingIds = new Set(list.map((r) => Number(r.id)));
+    let id = (Math.floor(Date.now() / 10) % 1900000000) + 100000 + Math.floor(Math.random() * 999);
+    while (existingIds.has(id)) {
+      id += 1;
+    }
     const newReview: DemoReview = {
       ...review,
-      id: Date.now() % 100000,
+      id,
       created_at: new Date().toISOString(),
     };
     const updated = [newReview, ...list];
@@ -1472,16 +1067,89 @@ export class DemoStore {
     return newReview;
   }
 
+  /**
+   * Rider review summary from customers (live reviews only, zero fake baseline).
+   */
+  static async getRiderReviewSummary(riderId?: number): Promise<{
+    average: number;
+    count: number;
+    newCount: number;
+    latestComment: string | null;
+  }> {
+    try {
+      const targetRiderId = Number(riderId || 0);
+      if (!Number.isFinite(targetRiderId) || targetRiderId <= 0) {
+        return { average: 0, count: 0, newCount: 0, latestComment: null };
+      }
+      const list = await this.getReviews();
+      const riderReviews = list.filter(
+        (r) =>
+          typeof r.rider_rating === 'number' &&
+          r.rider_rating > 0 &&
+          Number(r.rider_id) === targetRiderId
+      );
+      if (riderReviews.length === 0) {
+        return {
+          average: 0,
+          count: 0,
+          newCount: 0,
+          latestComment: null,
+        };
+      }
+      const newSum = riderReviews.reduce((s, r) => s + (r.rider_rating || 0), 0);
+      const count = riderReviews.length;
+      const rawAvg = newSum / count;
+      return {
+        average: Math.floor(rawAvg * 10) / 10,
+        count,
+        newCount: riderReviews.length,
+        latestComment: riderReviews[0]?.rider_comment || null,
+      };
+    } catch {
+      return {
+        average: 0,
+        count: 0,
+        newCount: 0,
+        latestComment: null,
+      };
+    }
+  }
+
   static async clearAllData(): Promise<void> {
+    await this.resetToCleanProduction();
+  }
+
+  /**
+   * Reset the store to 100% clean production slate (Zero Mock Data)
+   * Wipes all demo orders, mock reviews, dummy addresses, and simulated wallet balance.
+   */
+  static async resetToCleanProduction(): Promise<void> {
+    await purgeLegacyDemoData();
     await AsyncStorage.setItem(STORAGE_KEY_ORDERS, JSON.stringify([]));
     await AsyncStorage.setItem(STORAGE_KEY_REVIEWS, JSON.stringify([]));
+    await AsyncStorage.setItem(STORAGE_KEY_ADDRESSES, JSON.stringify([]));
     await AsyncStorage.setItem(STORAGE_KEY_WALLET, '0');
+    this.shopViews = {};
+
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
       try {
-        window.localStorage.setItem('dumri_cross_tab_sync', JSON.stringify({ action: 'reset', timestamp: Date.now() }));
+        LEGACY_DEMO_STORAGE_KEYS.forEach((k) => {
+          try {
+            window.localStorage.removeItem(k);
+          } catch {}
+        });
+        window.localStorage.removeItem(STORAGE_KEY_ORDERS);
+        window.localStorage.removeItem(STORAGE_KEY_REVIEWS);
+        window.localStorage.removeItem(STORAGE_KEY_ADDRESSES);
+        window.localStorage.removeItem(STORAGE_KEY_WALLET);
+        window.localStorage.setItem(
+          'dumri_cross_tab_sync',
+          JSON.stringify({ action: 'reset', timestamp: Date.now() })
+        );
         window.dispatchEvent(new CustomEvent('dumri_order_event', { detail: { action: 'reset' } }));
       } catch {}
     }
+
     this.orderListeners.forEach((fn) => {
       try {
         fn({} as any, 'status_changed');
@@ -1489,73 +1157,93 @@ export class DemoStore {
     });
   }
 
-  static async runFullSimulation(): Promise<{ order: DemoOrder; review: DemoReview }> {
-    // 1. Reset all data to clean slate (0 data)
-    await this.clearAllData();
+  private static createDefaultShopViews(todayViews: number = 0, last7: number = 0, monthViews: number = 0): ShopViewStats {
+    const yesterdayViews = 0;
+    const days30Views = monthViews;
+    const days90Views = monthViews;
 
-    // 2. Customer places order:
-    // 1x บะหมี่ต้มยำหมูกรอบพิเศษ (80฿), 1x เกี๊ยวหมูทอดกรอบ (55฿), 1x ชาไทยเย็น (35฿)
-    // Distance: 2.2 km -> Delivery fee: 20฿ (Tier 2.0-2.9 km = 20฿)
-    // Subtotal: 170฿ -> Platform fee: 2฿ (< 200฿ = 2฿)
-    // Total: 192฿
-    // GP 7%: 11.90฿ -> Merchant payout: 158.10฿
-    // Rider payout: 20฿ (100% of delivery fee)
-    const newOrder = await this.addOrder({
-      customer_id: 7,
-      merchant_id: 2,
-      rider_id: null,
-      shop_name: 'Khao Man Gai Midnight',
-      shop_address: 'ซอยอารีย์ 2 พญาไท กรุงเทพฯ',
-      customer_name: 'สมชาย รักดี',
-      customer_phone: '081-234-5678',
-      status: 'placed',
-      delivery_address: 'คอนโด ลิฟวิง อารีย์ ซอย 1, แขวงสามเสนใน, พญาไท, กรุงเทพฯ 10400',
-      delivery_detail: 'อาคาร A ชั้น 8 ห้อง 804',
-      distance_km: 2.2,
-      subtotal: 170,
-      delivery_fee: 20,
-      platform_fee: 2,
-      total_amount: 192,
-      gp_percent: 7,
-      gp_amount: 11.9,
-      merchant_payout: 158.1,
-      rider_payout: 20,
-      payment_method: 'promptpay',
-      payment_status: 'paid',
-      items: [
-        { name: 'บะหมี่ต้มยำหมูกรอบพิเศษ', quantity: 1, price: 80, options: ['เพิ่มหมูกรอบพิเศษ (+25฿)'] },
-        { name: 'เกี๊ยวหมูทอดกรอบ (6 ชิ้น)', quantity: 1, price: 55 },
-        { name: 'ชาไทยเย็น หวานมัน', quantity: 1, price: 35 },
-      ],
-      placed_at: new Date().toISOString(),
+    return {
+      today: todayViews,
+      yesterday: yesterdayViews,
+      last7Days: last7,
+      days30: days30Views,
+      days90: days90Views,
+      month: monthViews,
+      lastUpdated: new Date().toISOString(),
+      breakdown: {
+        yesterday: {
+          views: 0,
+          orders: 0,
+          conversionRate: 0,
+          revenue: 0,
+          priorViews: 0,
+          growthPercent: 0,
+        },
+        days7: {
+          views: last7,
+          orders: 0,
+          conversionRate: 0,
+          revenue: 0,
+          priorViews: 0,
+          growthPercent: 0,
+        },
+        days30: {
+          views: days30Views,
+          orders: 0,
+          conversionRate: 0,
+          revenue: 0,
+          priorViews: 0,
+          growthPercent: 0,
+        },
+        days90: {
+          views: days90Views,
+          orders: 0,
+          conversionRate: 0,
+          revenue: 0,
+          priorViews: 0,
+          growthPercent: 0,
+        },
+      },
+    };
+  }
+
+  private static shopViews: Record<number, ShopViewStats> = {};
+
+  private static viewListeners = new Set<(merchantId: number, stats: ShopViewStats) => void>();
+
+  static subscribeShopViews(listener: (merchantId: number, stats: ShopViewStats) => void): () => void {
+    this.viewListeners.add(listener);
+    return () => {
+      this.viewListeners.delete(listener);
+    };
+  }
+
+  static async recordShopView(merchantId: number): Promise<ShopViewStats> {
+    if (!this.shopViews[merchantId]) {
+      this.shopViews[merchantId] = this.createDefaultShopViews(1, 1, 1);
+    } else {
+      const s = this.shopViews[merchantId];
+      s.today += 1;
+      s.last7Days += 1;
+      s.days30 += 1;
+      s.days90 += 1;
+      s.month += 1;
+      s.breakdown.days7.views += 1;
+      s.breakdown.days30.views += 1;
+      s.breakdown.days90.views += 1;
+      s.lastUpdated = new Date().toISOString();
+    }
+    const updated = { ...this.shopViews[merchantId] };
+    this.viewListeners.forEach((fn) => {
+      try { fn(merchantId, updated); } catch {}
     });
+    return updated;
+  }
 
-    // 3. Merchant receives & accepts order, starts cooking
-    await this.updateOrderStatus(newOrder.id, 'preparing');
-
-    // 4. Merchant finishes cooking, marks ready for pickup
-    await this.updateOrderStatus(newOrder.id, 'ready_for_pickup');
-
-    // 5. Rider receives job, accepts
-    await this.updateOrderStatus(newOrder.id, 'rider_assigned', { rider_id: 3 });
-
-    // 6. Rider picks up from shop, delivers
-    await this.updateOrderStatus(newOrder.id, 'delivering');
-
-    // 7. Rider delivers successfully, gets 100% of delivery fee into wallet automatically
-    const completed = await this.updateOrderStatus(newOrder.id, 'delivered');
-
-    // 8. Customer reviews
-    const review = await this.submitReview({
-      order_id: newOrder.id,
-      customer_id: 7,
-      customer_name: 'สมชาย รักดี',
-      merchant_id: 2,
-      rating: 5,
-      comment: 'อาหารอร่อยมาก ร้อนๆ เลย เกี๊ยวทอดกรอบสุดๆ ไรเดอร์ส่งไวมากครับ ประทับใจ!',
-      tags: ['อร่อยมาก', 'ส่งไวอาหารร้อน', 'อาหารตรงปก'],
-    });
-
-    return { order: completed || newOrder, review };
+  static getShopViewStats(merchantId: number): ShopViewStats {
+    if (!this.shopViews[merchantId]) {
+      this.shopViews[merchantId] = this.createDefaultShopViews(0, 0, 0);
+    }
+    return { ...this.shopViews[merchantId] };
   }
 }

@@ -2,16 +2,16 @@
   "expo": {
     "name": "Dumri",
     "slug": "dumri",
+    "owner": "dumris-team",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "scheme": "dumri",
     "userInterfaceStyle": "light",
-    "newArchEnabled": true,
     "splash": {
       "image": "./assets/splash-icon.png",
       "resizeMode": "contain",
-      "backgroundColor": "#ffffff"
+      "backgroundColor": "#FACC15"
     },
     "ios": {
       "supportsTablet": false,
@@ -19,26 +19,52 @@
       "infoPlist": {
         "NSCameraUsageDescription": "Dumri ต้องการเข้าถึงกล้องเพื่อถ่ายภาพสลิปการโอนเงิน บัตรประชาชน และใบขับขี่",
         "NSPhotoLibraryUsageDescription": "Dumri ต้องการเข้าถึงรูปภาพเพื่ออัปโหลดหลักฐานการชำระเงินและเอกสารยืนยันตัวตน",
-        "NSLocationWhenInUseUsageDescription": "Dumri ใช้ตำแหน่งของคุณเพื่อค้นหาร้านอาหารใกล้เคียงและระบุตำแหน่งจัดส่ง"
+        "NSLocationWhenInUseUsageDescription": "Dumri ใช้ตำแหน่งของคุณเพื่อค้นหาร้านอาหารใกล้เคียงและระบุตำแหน่งจัดส่ง",
+        "NSMicrophoneUsageDescription": "Dumri ต้องการเข้าถึงไมโครโฟนเพื่อพูดสั่งงานและสนทนาด้วยเสียงภาษาไทยกับทีมงานและฝ่ายบริการ",
+        "NSSpeechRecognitionUsageDescription": "Dumri ใช้ระบบจดจำเสียงภาษาไทยเพื่อแปลงคำพูดของคุณเป็นคำสั่งงานอัตโนมัติ",
+        "NSBluetoothAlwaysUsageDescription": "Dumri ใช้ Bluetooth เฉพาะกรณีร้านค้าเชื่อมต่อเครื่องปริ้นใบเสร็จ (ตัวเลือกเสริม)",
+        "NSBluetoothPeripheralUsageDescription": "Dumri ใช้ Bluetooth เพื่อเชื่อมต่อเครื่องปริ้นใบเสร็จหน้าร้าน (ตัวเลือกเสริม)",
+        "NSLocalNetworkUsageDescription": "Dumri ใช้เครือข่าย Wi-Fi ภายในร้านเพื่อค้นหาและพิมพ์บิลออกเครื่องปริ้นหรือเครื่อง POS ของร้าน (ตัวเลือกเสริม)",
+        "NSBonjourServices": [
+          "_ipp._tcp",
+          "_ipps._tcp",
+          "_pdl-datastream._tcp",
+          "_printer._tcp",
+          "_http._tcp"
+        ],
+        "UISupportedExternalAccessoryProtocols": [
+          "com.epson.escpos",
+          "jp.star-m.starpro",
+          "com.sunmi.printer"
+        ]
       }
     },
     "android": {
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#ffffff"
+        "backgroundColor": "#FACC15"
       },
       "package": "com.dumri.app",
+      "versionCode": 2,
+      "allowBackup": false,
       "permissions": [
         "CAMERA",
-        "READ_EXTERNAL_STORAGE",
-        "WRITE_EXTERNAL_STORAGE",
+        "RECORD_AUDIO",
         "ACCESS_FINE_LOCATION",
         "ACCESS_COARSE_LOCATION",
-        "POST_NOTIFICATIONS"
+        "POST_NOTIFICATIONS",
+        "WAKE_LOCK",
+        "BLUETOOTH_SCAN",
+        "BLUETOOTH_CONNECT",
+        "NEARBY_WIFI_DEVICES",
+        "ACCESS_WIFI_STATE",
+        "ACCESS_NETWORK_STATE",
+        "CHANGE_WIFI_MULTICAST_STATE"
       ]
     },
     "plugins": [
       "expo-router",
+      "./plugins/withDumriPrinterPermissions",
       [
         "expo-location",
         {
@@ -51,6 +77,11 @@
           "cameraPermission": "Dumri ต้องการเข้าถึงกล้องเพื่อถ่ายภาพสลิปและเอกสารยืนยันตัวตน"
         }
       ]
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "9afbeb83-b530-4abb-9ea3-c221d06dbe2d"
+      }
+    }
   }
 }

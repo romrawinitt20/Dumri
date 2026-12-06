@@ -1,21 +1,22 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   TouchableOpacity,
-  SafeAreaView,
   Platform,
   ScrollView,
   Modal,
   Alert,
   TextInput,
   ActivityIndicator,
+  Image,
+  KeyboardAvoidingView,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import * as ImagePicker from 'expo-image-picker';
 import { useRouter } from 'expo-router';
 import { useAuth } from '../../src/context/AuthContext';
-import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
-import type { AppRole } from '../../src/types/database.types';
 import {
   getUserAddresses,
   saveAddress,
@@ -24,68 +25,155 @@ import {
   setDefaultUserAddress,
   type Address,
 } from '../../src/services/addressService';
+import { GiftBox3DSvg, CleanLineIcon, DumriCoin3DSvg } from '../../src/components/CustomerGrabIcons';
+import { CustomerGoogleMapPinPicker } from '../../src/components/CustomerGoogleMapPinPicker';
+import { DumriCoinService, type DumriCoinSummary } from '../../src/services/dumriCoinService';
+import { useUserLocation, getFreshDeviceGps, reverseGeocodeThai } from '../../src/utils/userLocation';
+import { showAlert } from '../../src/utils/alert';
+import { StorageUploadService } from '../../src/services/storageUploadService';
+import { AccountDeletionService } from '../../src/services/accountDeletionService';
+import { AccountDeletionModal } from '../../src/components/AccountDeletionModal';
+import { makeFontStyle } from '../../src/theme/typography';
+import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
+import { formatThaiPhoneDisplay, isValidThaiPhone, normalizeThaiPhone } from '../../src/utils/phoneUtils';
 
 export default function CustomerProfileScreen() {
   const router = useRouter();
-  const { profile, signOut } = useAuth();
-  const [activeModal, setActiveModal] = useState<string | null>(null);
+  const { profile, signOut, updateProfile } = useAuth();
+  const {
+    coords: userCoords,
+    locationName: userLocationName,
+    accuracy: userGpsAccuracy,
+    isPinnedManually,
+    refreshLocation,
+    setManualLocation,
+  } = useUserLocation();
+  const [activeModal, setActiveModal] = useState<'addresses' | 'payments' | 'settings' | 'rewards' | null>(null);
 
-  // Address Management States
+  const [avatarPickerVisible, setAvatarPickerVisible] = useState(false);
+  const [nameInput, setNameInput] = useState(profile?.full_name || '');
+  const [phoneInput, setPhoneInput] = useState(
+    isValidThaiPhone(profile?.phone) ? normalizeThaiPhone(profile?.phone) : ''
+  );
+  const [emailInput, setEmailInput] = useState(profile?.email || '');
+  const [savingProfile, setSavingProfile] = useState(false);
+  const sheetBottomPadding = useSafeSheetPadding(24);
+
+  useEffect(() => {
+    if (profile?.full_name) {
+      setNameInput(profile.full_name);
+    }
+    setPhoneInput(isValidThaiPhone(profile?.phone) ? normalizeThaiPhone(profile?.phone) : '');
+    setEmailInput(profile?.email || '');
+  }, [profile?.full_name, profile?.phone, profile?.email]);
+
+  const openSettingsModal = () => {
+    setNameInput(profile?.full_name || '');
+    setPhoneInput(isValidThaiPhone(profile?.phone) ? normalizeThaiPhone(profile?.phone) : '');
+    setEmailInput(profile?.email || '');
+    setActiveModal('settings');
+  };
+
   const [addresses, setAddresses] = useState<Address[]>([]);
   const [loadingAddresses, setLoadingAddresses] = useState(false);
 
-  // Form Modal States (Add / Edit)
   const [formModalVisible, setFormModalVisible] = useState(false);
   const [editingAddr, setEditingAddr] = useState<Address | null>(null);
-  const [formLabel, setFormLabel] = useState('บ้าน');
+  const [formLabel, setFormLabel] = useState('บ้าน / ที่พัก');
   const [formAddressText, setFormAddressText] = useState('');
   const [formDetail, setFormDetail] = useState('');
-  const [formContactName, setFormContactName] = useState('');
-  const [formContactPhone, setFormContactPhone] = useState('');
-  const [formIsDefault, setFormIsDefault] = useState(false);
+  const [formLat, setFormLat] = useState<number>(userCoords.lat);
+  const [formLng, setFormLng] = useState<number>(userCoords.lng);
+  const [formPinConfirmed, setFormPinConfirmed] = useState<boolean>(false);
+  const [formIsDefault, setFormIsDefault] = useState<boolean>(true);
+  const [formMapSyncVersion, setFormMapSyncVersion] = useState<number>(0);
+  const [refreshingFormGps, setRefreshingFormGps] = useState<boolean>(false);
+  const [formGpsAccuracy, setFormGpsAccuracy] = useState<number | null>(userGpsAccuracy);
   const [savingAddress, setSavingAddress] = useState(false);
+  const formPinTouchedRef = useRef<boolean>(false);
+  const formAddressManuallyEditedRef = useRef<boolean>(false);
+
+  const [coinSummary, setCoinSummary] = useState<DumriCoinSummary>({
+    coins: 0,
+    maxSystemCoins: 1_000_000,
+    totalEligibleOrders: 0,
+    currentCycleOrders: 0,
+    ordersNeededForNextCoin: 10,
+    progressPercent: 0,
+    minOrderAmount: 200,
+    ordersPerCoin: 10,
+    policyNotice: '',
+  });
 
   useEffect(() => {
     loadAddresses();
-  }, []);
+    DumriCoinService.getCoinSummary(profile?.id).then(setCoinSummary);
+  }, [profile?.id]);
 
   const loadAddresses = async () => {
     try {
       setLoadingAddresses(true);
       const list = await getUserAddresses();
       setAddresses(list);
-    } catch (err: any) {
-      console.warn('Error loading addresses:', err?.message);
-    } finally {
+    } catch {} finally {
       setLoadingAddresses(false);
     }
   };
 
   const handleOpenAdd = () => {
     setEditingAddr(null);
-    setFormLabel('บ้าน');
-    setFormAddressText('');
+    setFormLabel('บ้าน / ที่พัก');
+    setFormAddressText(userLocationName && !userLocationName.includes('กำลังจับ') ? userLocationName : '');
     setFormDetail('');
-    setFormContactName(profile?.full_name || 'สมชาย รักดี');
-    setFormContactPhone(profile?.phone || '081-234-5678');
-    setFormIsDefault(addresses.length === 0);
+    setFormLat(userCoords.lat);
+    setFormLng(userCoords.lng);
+    setFormPinConfirmed(false);
+    setFormMapSyncVersion((v) => v + 1);
+    formPinTouchedRef.current = false;
+    formAddressManuallyEditedRef.current = false;
     setFormModalVisible(true);
   };
 
   const handleOpenEdit = (addr: Address) => {
     setEditingAddr(addr);
-    setFormLabel(addr.label || 'บ้าน');
+    setFormLabel(addr.label || 'บ้าน / ที่พัก');
     setFormAddressText(addr.address_text || '');
     setFormDetail(addr.detail || '');
-    setFormContactName(addr.contact_name || profile?.full_name || '');
-    setFormContactPhone(addr.contact_phone || profile?.phone || '');
-    setFormIsDefault(addr.is_default);
+    setFormLat(Number(addr.lat) || userCoords.lat);
+    setFormLng(Number(addr.lng) || userCoords.lng);
+    setFormPinConfirmed(true);
+    setFormMapSyncVersion((v) => v + 1);
+    formPinTouchedRef.current = false;
+    formAddressManuallyEditedRef.current = false;
     setFormModalVisible(true);
+  };
+
+  const handleRefreshFormGps = async () => {
+    try {
+      setRefreshingFormGps(true);
+      const fresh = await getFreshDeviceGps();
+      if (fresh) {
+        setFormLat(fresh.coords.lat);
+        setFormLng(fresh.coords.lng);
+        setFormPinConfirmed(false);
+        setFormGpsAccuracy(fresh.accuracy ?? null);
+        setFormMapSyncVersion((v) => v + 1);
+        formPinTouchedRef.current = false;
+        const addrName = await reverseGeocodeThai(fresh.coords.lat, fresh.coords.lng);
+        if (!formAddressManuallyEditedRef.current) {
+          setFormAddressText(addrName);
+        }
+      }
+    } catch {
+      showAlert('แจ้งเตือน', 'ไม่สามารถเชื่อมต่อสัญญาณ GPS ได้ในขณะนี้');
+    } finally {
+      setRefreshingFormGps(false);
+    }
   };
 
   const handleSaveForm = async () => {
     if (!formAddressText.trim()) {
-      Alert.alert('ข้อมูลไม่ครบถ้วน', 'กรุณาระบุที่อยู่จัดส่ง');
+      showAlert('ข้อมูลไม่ครบถ้วน', 'กรุณาระบุที่อยู่สำหรับจัดส่ง');
       return;
     }
 
@@ -93,446 +181,870 @@ export default function CustomerProfileScreen() {
       setSavingAddress(true);
       if (editingAddr) {
         await updateUserAddress(editingAddr.id, {
-          label: formLabel.trim() || 'ที่อยู่จัดส่ง',
+          label: formLabel.trim() || 'บ้าน / ที่พัก',
           address_text: formAddressText.trim(),
           detail: formDetail.trim() || null,
-          contact_name: formContactName.trim() || null,
-          contact_phone: formContactPhone.trim() || null,
-          is_default: formIsDefault,
+          contact_name: profile?.full_name || 'ลูกค้า Dumri',
+          contact_phone: profile?.phone || '',
+          lat: formLat,
+          lng: formLng,
+          is_default: editingAddr.is_default,
         });
       } else {
         await saveAddress({
-          label: formLabel.trim() || 'ที่อยู่จัดส่ง',
+          label: formLabel.trim() || 'บ้าน / ที่พัก',
           address_text: formAddressText.trim(),
           detail: formDetail.trim() || null,
-          contact_name: formContactName.trim() || null,
-          contact_phone: formContactPhone.trim() || null,
-          lat: 13.7801,
-          lng: 100.5451,
-          is_default: formIsDefault,
+          contact_name: profile?.full_name || 'ลูกค้า Dumri',
+          contact_phone: profile?.phone || '',
+          lat: formLat,
+          lng: formLng,
+          is_default: addresses.length === 0,
         });
       }
-
       setFormModalVisible(false);
       await loadAddresses();
-      Alert.alert(
-        'สำเร็จ',
-        editingAddr ? 'แก้ไขที่อยู่จัดส่งเรียบร้อยแล้ว' : 'เพิ่มที่อยู่จัดส่งใหม่เรียบร้อยแล้ว'
-      );
     } catch (err: any) {
-      Alert.alert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถบันทึกที่อยู่ได้');
+      showAlert('เกิดข้อผิดพลาด', err.message);
     } finally {
       setSavingAddress(false);
     }
   };
 
-  const handleDelete = (addr: Address) => {
-    const doDelete = async () => {
-      try {
-        await deleteUserAddress(addr.id);
-        await loadAddresses();
-        Alert.alert('สำเร็จ', 'ลบที่อยู่จัดส่งเรียบร้อยแล้ว');
-      } catch (err: any) {
-        Alert.alert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถลบที่อยู่ได้');
-      }
-    };
-
-    if (Platform.OS === 'web') {
-      if (typeof window !== 'undefined' && window.confirm(`ยืนยันการลบที่อยู่ "${addr.label || addr.address_text}" หรือไม่?`)) {
-        doDelete();
-      }
-    } else {
-      Alert.alert(
-        'ยืนยันการลบที่อยู่',
-        `คุณต้องการลบที่อยู่ "${addr.label || addr.address_text}" หรือไม่?`,
-        [
-          { text: 'ยกเลิก', style: 'cancel' },
-          { text: 'ลบที่อยู่', style: 'destructive', onPress: doDelete },
-        ]
-      );
-    }
-  };
-
-  const handleSetDefault = async (addr: Address) => {
+  const handleDeleteAddress = async (id: number) => {
     try {
-      await setDefaultUserAddress(addr.id);
+      await deleteUserAddress(id);
       await loadAddresses();
+    } catch {}
+  };
+
+  const handleSignOut = async () => {
+    await signOut();
+    router.replace('/(auth)/login');
+  };
+
+  const handlePickFromGallery = async () => {
+    try {
+      if (Platform.OS !== 'web') {
+        const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+        if (status !== 'granted') {
+          showAlert('แจ้งเตือน', 'กรุณาอนุญาตการเข้าถึงรูปภาพเพื่อเลือกรูปโปรไฟล์');
+          return;
+        }
+      }
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.85,
+        base64: true,
+      });
+      if (!result.canceled && result.assets && result.assets.length > 0) {
+        const asset = result.assets[0];
+        let finalAvatarUrl = asset.uri;
+        if (profile?.id) {
+          const uploaded = await StorageUploadService.uploadAvatar(
+            profile.id,
+            asset.uri,
+            asset.base64
+          );
+          finalAvatarUrl = uploaded.url;
+        }
+        await updateProfile({ avatar_url: finalAvatarUrl });
+        setAvatarPickerVisible(false);
+        showAlert('สำเร็จ', 'อัปโหลดและอัปเดตรูปภาพโปรไฟล์ขึ้นระบบเรียบร้อยแล้ว');
+      }
     } catch (err: any) {
-      Alert.alert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถตั้งเป็นค่าเริ่มต้นได้');
+      showAlert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถเลือกรูปภาพได้');
     }
   };
+
+  const handleTakePhoto = async () => {
+    try {
+      if (Platform.OS !== 'web') {
+        const { status } = await ImagePicker.requestCameraPermissionsAsync();
+        if (status !== 'granted') {
+          showAlert('แจ้งเตือน', 'กรุณาอนุญาตการเข้าถึงกล้องเพื่อถ่ายรูปโปรไฟล์');
+          return;
+        }
+      }
+      const result = await ImagePicker.launchCameraAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.85,
+        base64: true,
+      });
+      if (!result.canceled && result.assets && result.assets.length > 0) {
+        const asset = result.assets[0];
+        let finalAvatarUrl = asset.uri;
+        if (profile?.id) {
+          const uploaded = await StorageUploadService.uploadAvatar(
+            profile.id,
+            asset.uri,
+            asset.base64
+          );
+          finalAvatarUrl = uploaded.url;
+        }
+        await updateProfile({ avatar_url: finalAvatarUrl });
+        setAvatarPickerVisible(false);
+        showAlert('สำเร็จ', 'อัปโหลดและอัปเดตรูปภาพโปรไฟล์ขึ้นระบบเรียบร้อยแล้ว');
+      }
+    } catch (err: any) {
+      showAlert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถถ่ายรูปได้');
+    }
+  };
+
+  const handleRemoveAvatar = async () => {
+    try {
+      await updateProfile({ avatar_url: '' });
+      setAvatarPickerVisible(false);
+      showAlert('สำเร็จ', 'เปลี่ยนกลับเป็นรูปไอคอนคนเรียบร้อยแล้ว');
+    } catch (err: any) {
+      showAlert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถลบรูปภาพได้');
+    }
+  };
+
+  const handleSaveProfileSettings = async () => {
+    const cleanName = nameInput.trim();
+    const rawPhone = phoneInput.trim();
+    const cleanEmail = emailInput.trim().toLowerCase();
+
+    if (!cleanName) {
+      showAlert('แจ้งเตือน', 'กรุณาระบุชื่อ-นามสกุล');
+      return;
+    }
+
+    if (rawPhone || isValidThaiPhone(profile?.phone)) {
+      if (!isValidThaiPhone(rawPhone)) {
+        showAlert('ข้อมูลไม่ถูกต้อง', 'กรุณาระบุเบอร์โทรศัพท์ไทยให้ถูกต้อง (9-10 หลัก เช่น 0812345678)');
+        return;
+      }
+    }
+
+    if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      showAlert('ข้อมูลไม่ถูกต้อง', 'รูปแบบอีเมลไม่ถูกต้อง');
+      return;
+    }
+
+    try {
+      setSavingProfile(true);
+      await updateProfile({
+        full_name: cleanName,
+        ...(rawPhone ? { phone: normalizeThaiPhone(rawPhone) } : {}),
+        email: cleanEmail,
+      });
+      showAlert('สำเร็จ', 'บันทึกข้อมูลส่วนตัวเรียบร้อยแล้ว');
+      setActiveModal(null);
+    } catch (err: any) {
+      showAlert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถบันทึกข้อมูลได้');
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const hasValidPhone = isValidThaiPhone(profile?.phone);
+  const displayPhone = formatThaiPhoneDisplay(profile?.phone);
 
   return (
-    <SafeAreaView style={styles.safeContainer}>
-      <View style={styles.header}>
-        <View style={styles.brandRow}>
-          <View style={styles.logoBadge}>
-            <Text style={styles.logoText}>D</Text>
-          </View>
-          <Text style={styles.headerTitle}>โปรไฟล์ & ข้อมูลบัญชี</Text>
-        </View>
-        <TouchableOpacity
-          style={styles.headerLogoutBtn}
-          onPress={() => router.push('/(customer)')}
-          accessibilityLabel="กลับหน้าหลัก"
-        >
-          <WhiteHomeIcon size={18} color="#FFFFFF" />
-        </TouchableOpacity>
-      </View>
-
-      <ScrollView style={styles.container} contentContainerStyle={styles.content}>
-        {/* Avatar Card */}
-        <View style={styles.avatarCard}>
-          <View style={styles.avatarCircle}>
-            <Text style={styles.avatarText}>
-              {profile?.full_name?.charAt(0) || 'ด'}
-            </Text>
-          </View>
-          <Text style={styles.name}>{profile?.full_name || 'สมชาย รักดี'}</Text>
-          <Text style={styles.phone}>📞 {profile?.phone || '081-234-5678'}</Text>
-          <View style={styles.roleTag}>
-            <Text style={styles.roleTagText}>
-              {profile?.role === 'customer'
-                ? '🍽️ ลูกค้าทั่วไป (Customer)'
-                : profile?.role === 'merchant'
-                ? '🏪 ร้านค้า (Merchant)'
-                : profile?.role === 'rider'
-                ? '🛵 ไรเดอร์ (Rider)'
-                : '👑 ผู้ดูแลระบบ (Admin)'}
-            </Text>
-          </View>
-        </View>
-
-        {/* Menu Links */}
-        <View style={styles.menuCard}>
+    <SafeAreaView edges={['top']} style={styles.safeContainer}>
+      <ScrollView
+        style={styles.scrollView}
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+      >
+        {/* Top Profile Header */}
+        <View style={styles.profileHeaderRow}>
           <TouchableOpacity
-            style={styles.menuRow}
-            onPress={() => setActiveModal('address')}
+            style={styles.avatarWrapper}
+            onPress={() => setAvatarPickerVisible(true)}
+            activeOpacity={0.8}
           >
-            <Text style={styles.menuText}>📍 ที่อยู่จัดส่งของฉัน ({addresses.length} แห่ง)</Text>
-            <Text style={styles.chevron}>›</Text>
+            {profile?.avatar_url ? (
+              <Image source={{ uri: profile.avatar_url }} style={styles.avatarImage} />
+            ) : (
+              <View style={styles.avatarCircle}>
+                <CleanLineIcon name="user" size={32} color="#9CA3AF" />
+              </View>
+            )}
+            <View style={styles.avatarCameraBadge}>
+              <CleanLineIcon name="camera" size={12} color="#FFFFFF" />
+            </View>
           </TouchableOpacity>
 
-          <View style={styles.divider} />
+          <View style={styles.userInfoMiddle}>
+            <Text style={styles.userNameText} numberOfLines={1}>
+              {profile?.full_name || 'ผู้ใช้งาน DUMRI'}
+            </Text>
+            {hasValidPhone ? (
+              <Text style={styles.userPhoneText}>{displayPhone}</Text>
+            ) : (
+              <TouchableOpacity
+                style={styles.missingPhonePill}
+                onPress={openSettingsModal}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.missingPhonePillText}>⚠️ ยังไม่ได้ระบุเบอร์โทร • แตะเพื่อเพิ่ม</Text>
+              </TouchableOpacity>
+            )}
+            <TouchableOpacity
+              onPress={() => setAvatarPickerVisible(true)}
+              style={styles.changePhotoTextBtn}
+            >
+              <Text style={styles.changePhotoText}>📷 เพิ่ม/เปลี่ยนรูปภาพ</Text>
+            </TouchableOpacity>
+          </View>
 
+          <TouchableOpacity
+            style={styles.gearBtn}
+            onPress={openSettingsModal}
+            activeOpacity={0.75}
+          >
+            <CleanLineIcon name="settings" size={22} color="#111827" />
+          </TouchableOpacity>
+        </View>
+
+        {/* Dumri Coins Dark Luxury Card with 3D Coin SVG */}
+        <TouchableOpacity
+          style={[
+            styles.rewardsCard,
+            Platform.OS === 'web' &&
+              ({
+                backgroundImage:
+                  'linear-gradient(125deg, #27272A 0%, #18181B 60%, #09090B 100%)',
+              } as any),
+          ]}
+          onPress={() => setActiveModal('rewards')}
+          activeOpacity={0.9}
+        >
+          <View style={styles.rewardsLeft}>
+            <View style={styles.rewardsBadgeRow}>
+              <View style={styles.crownCircle}>
+                <Text style={{ fontSize: 11 }}>🪙</Text>
+              </View>
+              <Text style={styles.rewardsBrandLabel}>เหรียญดำริ (Dumri Coin)</Text>
+            </View>
+            <View style={styles.pointsRow}>
+              <Text style={styles.pointsBigNumber}>{coinSummary.coins}</Text>
+              <Text style={styles.pointsUnitText}>เหรียญ</Text>
+            </View>
+            <Text style={styles.coinHintText}>
+              10 ออเดอร์ (ยอด 200฿+) = 1 เหรียญ • รอบนี้ {coinSummary.currentCycleOrders}/10
+            </Text>
+          </View>
+
+          <View style={styles.rewardsRight}>
+            <DumriCoin3DSvg size={56} />
+            <CleanLineIcon name="chevron-right" size={18} color="#64748B" />
+          </View>
+        </TouchableOpacity>
+
+        {/* Menu List Items */}
+        <View style={styles.menuListContainer}>
           <TouchableOpacity
             style={styles.menuRow}
             onPress={() => router.push('/(customer)/orders')}
+            activeOpacity={0.75}
           >
-            <Text style={styles.menuText}>📋 ประวัติคำสั่งซื้อทั้งหมด</Text>
-            <Text style={styles.chevron}>›</Text>
+            <View style={styles.menuIconWrap}>
+              <CleanLineIcon name="orders" size={20} color="#111827" />
+            </View>
+            <Text style={styles.menuLabel}>ประวัติคำสั่งซื้อของฉัน</Text>
+            <CleanLineIcon name="chevron-right" size={18} color="#374151" />
           </TouchableOpacity>
-
-          <View style={styles.divider} />
 
           <TouchableOpacity
             style={styles.menuRow}
-            onPress={() => setActiveModal('support')}
+            onPress={() => setActiveModal('addresses')}
+            activeOpacity={0.75}
           >
-            <Text style={styles.menuText}>💬 ติดต่อศูนย์ช่วยเหลือ & แจ้งปัญหา</Text>
-            <Text style={styles.chevron}>›</Text>
+            <View style={styles.menuIconWrap}>
+              <CleanLineIcon name="pin" size={20} color="#111827" />
+            </View>
+            <Text style={styles.menuLabel}>ที่อยู่จัดส่งของฉัน</Text>
+            <CleanLineIcon name="chevron-right" size={18} color="#374151" />
           </TouchableOpacity>
-
-          <View style={styles.divider} />
 
           <TouchableOpacity
             style={styles.menuRow}
-            onPress={() => setActiveModal('fairness')}
+            onPress={() => setActiveModal('payments')}
+            activeOpacity={0.75}
           >
-            <Text style={styles.menuText}>📜 กฎบัตรความเป็นธรรม DUMRI Fair Policy</Text>
-            <Text style={styles.chevron}>›</Text>
+            <View style={styles.menuIconWrap}>
+              <CleanLineIcon name="card" size={20} color="#111827" />
+            </View>
+            <Text style={styles.menuLabel}>ช่องทางการชำระเงิน</Text>
+            <CleanLineIcon name="chevron-right" size={18} color="#374151" />
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.menuRow}
+            onPress={() => router.push('/(customer)/support')}
+            activeOpacity={0.75}
+          >
+            <View style={styles.menuIconWrap}>
+              <CleanLineIcon name="help" size={20} color="#111827" />
+            </View>
+            <Text style={styles.menuLabel}>ศูนย์ช่วยเหลือและติดต่อเรา</Text>
+            <CleanLineIcon name="chevron-right" size={18} color="#374151" />
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.menuRow}
+            onPress={openSettingsModal}
+            activeOpacity={0.75}
+          >
+            <View style={styles.menuIconWrap}>
+              <CleanLineIcon name="settings" size={20} color="#111827" />
+            </View>
+            <Text style={styles.menuLabel}>ตั้งค่าบัญชีผู้ใช้งาน</Text>
+            <CleanLineIcon name="chevron-right" size={18} color="#374151" />
           </TouchableOpacity>
         </View>
 
-        <TouchableOpacity style={styles.logoutButton} onPress={signOut}>
-          <Text style={styles.logoutText}>ออกจากระบบ</Text>
+        {/* Sign Out Button */}
+        <TouchableOpacity
+          style={styles.signOutButton}
+          onPress={handleSignOut}
+          activeOpacity={0.85}
+        >
+          <Text style={styles.signOutButtonText}>ออกจากระบบ</Text>
+        </TouchableOpacity>
+
+        {/* Danger Zone: Permanently Delete Customer Account (PDPA & Google Play) */}
+        <TouchableOpacity
+          style={{
+            marginTop: 10,
+            marginBottom: 20,
+            backgroundColor: '#FFF5F5',
+            borderWidth: 1,
+            borderColor: '#FECACA',
+            borderRadius: 12,
+            paddingVertical: 12,
+            alignItems: 'center',
+          }}
+          onPress={() => setActiveModal('delete_account' as any)}
+          activeOpacity={0.8}
+        >
+          <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#DC2626' }}>
+            🗑️ ลบบัญชีผู้ใช้ถาวร
+          </Text>
         </TouchableOpacity>
       </ScrollView>
 
-      {/* Address Modal */}
-      <Modal visible={activeModal === 'address'} transparent animationType="slide">
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
+      {/* My Addresses Modal */}
+      <Modal
+        visible={activeModal === 'addresses'}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setActiveModal(null)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.modalSheet, { paddingBottom: sheetBottomPadding }]}>
             <View style={styles.modalHeaderRow}>
-              <View>
-                <Text style={styles.modalTitle}>📍 ที่อยู่จัดส่งของฉัน</Text>
-                <Text style={styles.modalSubTitle}>
-                  {addresses.length > 0 ? `บันทึกไว้ทั้งหมด ${addresses.length} แห่ง` : 'ยังไม่มีที่อยู่'}
-                </Text>
-              </View>
-              <TouchableOpacity
-                style={styles.addAddrTopBtn}
-                onPress={handleOpenAdd}
-              >
-                <Text style={styles.addAddrTopBtnText}>+ เพิ่มที่อยู่ใหม่</Text>
+              <Text style={styles.modalTitle}>ที่อยู่จัดส่งของฉัน</Text>
+              <TouchableOpacity onPress={() => setActiveModal(null)}>
+                <Text style={styles.modalCloseText}>✕</Text>
               </TouchableOpacity>
             </View>
 
-            <ScrollView style={styles.addrListScroll} showsVerticalScrollIndicator={false}>
-              {loadingAddresses ? (
-                <View style={styles.emptyAddrBox}>
-                  <ActivityIndicator color="#FACC15" size="large" />
-                  <Text style={[styles.emptyAddrText, { marginTop: 8 }]}>กำลังโหลดที่อยู่...</Text>
-                </View>
-              ) : addresses.length === 0 ? (
-                <View style={styles.emptyAddrBox}>
-                  <Text style={styles.emptyAddrText}>ยังไม่มีที่อยู่จัดส่งที่บันทึกไว้</Text>
-                  <TouchableOpacity style={styles.emptyAddBtn} onPress={handleOpenAdd}>
-                    <Text style={styles.emptyAddBtnText}>+ เพิ่มที่อยู่แรกของคุณ</Text>
-                  </TouchableOpacity>
-                </View>
-              ) : (
-                addresses.map((item) => (
-                  <View key={item.id} style={styles.addrCard}>
-                    <View style={styles.addrCardHeader}>
-                      <View style={styles.addrLabelBadge}>
-                        <Text style={styles.addrLabelText}>
-                          {item.label?.includes('คอนโด')
-                            ? '🏬 '
-                            : item.label?.includes('งาน') || item.label?.includes('ออฟฟิศ')
-                            ? '🏢 '
-                            : item.label?.includes('บ้าน')
-                            ? '🏠 '
-                            : '📍 '}
-                          {item.label || 'ที่อยู่จัดส่ง'}
-                        </Text>
-                      </View>
-                      {item.is_default ? (
-                        <View style={styles.defaultBadge}>
-                          <Text style={styles.defaultBadgeText}>⭐ ค่าเริ่มต้น</Text>
-                        </View>
-                      ) : null}
+            {loadingAddresses ? (
+              <ActivityIndicator color="#FACC15" style={{ marginVertical: 20 }} />
+            ) : (
+              <ScrollView style={{ maxHeight: 320 }}>
+                {addresses.map((addr) => (
+                  <View key={addr.id} style={styles.addressCard}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.addressLabel}>{addr.label}</Text>
+                      <Text style={styles.addressText}>{addr.address_text}</Text>
                     </View>
-
-                    <Text style={styles.addrCardText}>{item.address_text}</Text>
-                    {item.detail ? (
-                      <Text style={styles.addrCardDetail}>📝 {item.detail}</Text>
-                    ) : null}
-
-                    <View style={styles.addrContactRow}>
-                      <Text style={styles.addrContactText}>
-                        👤 {item.contact_name || profile?.full_name || 'ลูกค้า'} | 📞 {item.contact_phone || profile?.phone || '-'}
-                      </Text>
-                    </View>
-
-                    {/* Action buttons: Set Default, Edit, Delete */}
-                    <View style={styles.addrActionRow}>
-                      {!item.is_default && (
-                        <TouchableOpacity
-                          style={styles.actionBtnOutline}
-                          onPress={() => handleSetDefault(item)}
-                        >
-                          <Text style={styles.actionBtnOutlineText}>⭐ ตั้งเป็นค่าเริ่มต้น</Text>
-                        </TouchableOpacity>
-                      )}
-                      <TouchableOpacity
-                        style={styles.actionBtnEdit}
-                        onPress={() => handleOpenEdit(item)}
-                      >
-                        <Text style={styles.actionBtnEditText}>✏️ แก้ไข</Text>
+                    <View style={{ flexDirection: 'row', gap: 10 }}>
+                      <TouchableOpacity onPress={() => handleOpenEdit(addr)}>
+                        <Text style={styles.editText}>แก้ไข</Text>
                       </TouchableOpacity>
-                      <TouchableOpacity
-                        style={styles.actionBtnDelete}
-                        onPress={() => handleDelete(item)}
-                      >
-                        <Text style={styles.actionBtnDeleteText}>🗑️ ลบ</Text>
+                      <TouchableOpacity onPress={() => handleDeleteAddress(addr.id)}>
+                        <Text style={styles.deleteText}>ลบ</Text>
                       </TouchableOpacity>
                     </View>
                   </View>
-                ))
-              )}
-            </ScrollView>
+                ))}
+              </ScrollView>
+            )}
 
-            <TouchableOpacity
-              style={styles.modalCloseBtn}
-              onPress={() => setActiveModal(null)}
-            >
-              <Text style={styles.modalCloseText}>ปิดหน้าต่าง</Text>
+            <TouchableOpacity style={styles.yellowModalBtn} onPress={handleOpenAdd}>
+              <Text style={styles.yellowModalBtnText}>+ เพิ่มที่อยู่จัดส่งใหม่</Text>
             </TouchableOpacity>
           </View>
         </View>
       </Modal>
 
-      {/* Add / Edit Address Form Modal */}
-      <Modal visible={formModalVisible} transparent animationType="slide">
-        <View style={styles.modalOverlay}>
-          <View style={[styles.modalCard, { maxHeight: '90%' }]}>
+      {/* Add/Edit Address Form Modal */}
+      <Modal
+        visible={formModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setFormModalVisible(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.modalSheet, { maxHeight: '92%', paddingBottom: sheetBottomPadding }]}>
             <View style={styles.modalHeaderRow}>
               <Text style={styles.modalTitle}>
-                {editingAddr ? '✏️ แก้ไขที่อยู่จัดส่ง' : '➕ เพิ่มที่อยู่จัดส่งใหม่'}
+                {editingAddr ? 'แก้ไขที่อยู่จัดส่ง' : 'เพิ่มที่อยู่จัดส่งใหม่'}
               </Text>
-              <TouchableOpacity
-                onPress={() => setFormModalVisible(false)}
-                style={styles.formCloseBtn}
-              >
-                <Text style={styles.formCloseX}>✕</Text>
+              <TouchableOpacity onPress={() => setFormModalVisible(false)}>
+                <Text style={styles.modalCloseText}>✕</Text>
               </TouchableOpacity>
             </View>
 
-            <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: 420 }}>
-              {/* Preset Labels */}
-              <Text style={styles.formLabel}>ประเภทที่อยู่</Text>
-              <View style={styles.chipRow}>
-                {['บ้าน', 'ที่ทำงาน', 'คอนโด', 'อื่นๆ'].map((preset) => {
-                  const isSelected = formLabel === preset;
-                  return (
-                    <TouchableOpacity
-                      key={preset}
-                      style={[styles.chipBtn, isSelected && styles.chipBtnActive]}
-                      onPress={() => setFormLabel(preset)}
-                    >
-                      <Text style={[styles.chipBtnText, isSelected && styles.chipBtnTextActive]}>
-                        {preset === 'บ้าน' ? '🏠 ' : preset === 'ที่ทำงาน' ? '🏢 ' : preset === 'คอนโด' ? '🏬 ' : '📍 '}
-                        {preset}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-
-              <Text style={styles.formLabel}>ชื่อเรียกที่อยู่</Text>
+            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
               <TextInput
-                style={styles.formInput}
-                placeholder="เช่น บ้าน, คอนโด, ออฟฟิศ"
-                placeholderTextColor="#71717A"
+                style={styles.modalInput}
+                placeholder="ชื่อสถานที่ (เช่น บ้าน, ที่ทำงาน)"
                 value={formLabel}
                 onChangeText={setFormLabel}
               />
 
-              <Text style={styles.formLabel}>ที่อยู่จัดส่ง (บ้านเลขที่, ถนน, แขวง/ตำบล, เขต/อำเภอ, จังหวัด) *</Text>
-              <TextInput
-                style={[styles.formInput, { minHeight: 64, textAlignVertical: 'top' }]}
-                multiline
-                numberOfLines={3}
-                placeholder="เช่น 123/45 ถนนพหลโยธิน แขวงสามเสนใน เขตพญาไท กทม."
-                placeholderTextColor="#71717A"
-                value={formAddressText}
-                onChangeText={setFormAddressText}
-              />
+              {/* Embedded Live Map Pin Picker */}
+              <View style={{ borderRadius: 14, marginVertical: 8 }}>
+                <CustomerGoogleMapPinPicker
+                  lat={formLat}
+                  lng={formLng}
+                  addressLabel={formLabel || 'หมุดจัดส่ง'}
+                  height={210}
+                  isPinConfirmed={formPinConfirmed}
+                  syncVersion={formMapSyncVersion}
+                  gpsAccuracy={formGpsAccuracy}
+                  showConfirmBar={true}
+                  isRefreshingGps={refreshingFormGps}
+                  confirmButtonLabel="✓ ยืนยันหมุดจัดส่งนี้"
+                  refreshGpsLabel="🔄 พิกัด GPS เครื่อง"
+                  onPinChange={(coords) => {
+                    formPinTouchedRef.current = true;
+                    setFormLat(coords.lat);
+                    setFormLng(coords.lng);
+                    if (coords.addressText && !formAddressManuallyEditedRef.current) {
+                      setFormAddressText(coords.addressText);
+                    }
+                  }}
+                  onConfirmPin={(confirmed) => {
+                    setFormLat(confirmed.lat);
+                    setFormLng(confirmed.lng);
+                    setFormPinConfirmed(true);
+                    if (confirmed.addressText && !formAddressManuallyEditedRef.current) {
+                      setFormAddressText(confirmed.addressText);
+                    }
+                  }}
+                  onRequestGpsRefresh={handleRefreshFormGps}
+                />
+              </View>
 
-              <Text style={styles.formLabel}>รายละเอียดเพิ่มเติม (ห้อง/ชั้น/จุดสังเกต)</Text>
               <TextInput
-                style={styles.formInput}
-                placeholder="เช่น ห้อง 804 ชั้น 8 ตึก A หรือ ป้อมยามหน้าหมู่บ้าน"
-                placeholderTextColor="#71717A"
+                style={styles.modalInput}
+                placeholder="ที่อยู่โดยละเอียด (บ้านเลขที่, ซอย, ถนน)"
+                value={formAddressText}
+                onChangeText={(t) => {
+                  formAddressManuallyEditedRef.current = true;
+                  setFormAddressText(t);
+                }}
+              />
+              <TextInput
+                style={styles.modalInput}
+                placeholder="จุดสังเกต / อาคาร / ชั้น"
                 value={formDetail}
                 onChangeText={setFormDetail}
               />
 
-              <Text style={styles.formLabel}>ชื่อผู้รับอาหาร</Text>
-              <TextInput
-                style={styles.formInput}
-                placeholder="ชื่อ-นามสกุล ผู้รับ"
-                placeholderTextColor="#71717A"
-                value={formContactName}
-                onChangeText={setFormContactName}
-              />
-
-              <Text style={styles.formLabel}>เบอร์โทรศัพท์ติดต่อ</Text>
-              <TextInput
-                style={styles.formInput}
-                placeholder="08X-XXX-XXXX"
-                placeholderTextColor="#71717A"
-                keyboardType="phone-pad"
-                value={formContactPhone}
-                onChangeText={setFormContactPhone}
-              />
-
-              {/* Default checkbox */}
               <TouchableOpacity
-                style={styles.checkboxRow}
-                onPress={() => setFormIsDefault(!formIsDefault)}
+                style={[styles.yellowModalBtn, { marginTop: 8 }]}
+                onPress={handleSaveForm}
+                disabled={savingAddress}
               >
-                <View style={[styles.checkboxBox, formIsDefault && styles.checkboxBoxChecked]}>
-                  {formIsDefault && <Text style={styles.checkboxCheckText}>✓</Text>}
-                </View>
-                <Text style={styles.checkboxLabel}>ตั้งเป็นที่อยู่จัดส่งค่าเริ่มต้น (Default)</Text>
+                <Text style={styles.yellowModalBtnText}>
+                  {savingAddress ? 'กำลังบันทึก...' : 'บันทึกที่อยู่'}
+                </Text>
               </TouchableOpacity>
-
-              {/* Form Buttons */}
-              <View style={styles.formBtnRow}>
-                <TouchableOpacity
-                  style={styles.formCancelBtn}
-                  onPress={() => setFormModalVisible(false)}
-                  disabled={savingAddress}
-                >
-                  <Text style={styles.formCancelText}>ยกเลิก</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={styles.formSaveBtn}
-                  onPress={handleSaveForm}
-                  disabled={savingAddress}
-                >
-                  {savingAddress ? (
-                    <ActivityIndicator color="#000000" size="small" />
-                  ) : (
-                    <Text style={styles.formSaveText}>
-                      {editingAddr ? '💾 บันทึกการแก้ไข' : '💾 บันทึกที่อยู่ใหม่'}
-                    </Text>
-                  )}
-                </TouchableOpacity>
-              </View>
             </ScrollView>
           </View>
         </View>
       </Modal>
 
-      {/* Support Modal */}
-      <Modal visible={activeModal === 'support'} transparent animationType="slide">
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>💬 ศูนย์ช่วยเหลือ Dumri Support</Text>
-            <Text style={styles.modalDesc}>
-              หากพบปัญหาในการสั่งอาหาร การส่งของ หรือต้องการสอบถามเรื่องการคิดเงิน
-            </Text>
-            <View style={styles.supportBox}>
-              <Text style={styles.supportLine}>📞 สายด่วนบริการลูกค้า: 02-123-4567</Text>
-              <Text style={styles.supportLine}>💬 LINE Official: @dumri_delivery</Text>
-              <Text style={styles.supportLine}>📧 อีเมล: support@dumri.app</Text>
-              <Text style={styles.supportLine}>⏱ ให้บริการทุกวัน: 08:00 – 24:00 น.</Text>
+      {/* Payment Methods Modal */}
+      <Modal
+        visible={activeModal === 'payments'}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setActiveModal(null)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.modalSheet, { paddingBottom: sheetBottomPadding }]}>
+            <View style={styles.modalHeaderRow}>
+              <Text style={styles.modalTitle}>ช่องทางการชำระเงิน</Text>
+              <TouchableOpacity onPress={() => setActiveModal(null)}>
+                <Text style={styles.modalCloseText}>✕</Text>
+              </TouchableOpacity>
             </View>
+
+            <View style={styles.addressCard}>
+              <View style={{ marginRight: 12 }}>
+                <CleanLineIcon name="wallet" size={24} color="#111827" />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.addressLabel}>พร้อมเพย์ QR (PromptPay อัตโนมัติ)</Text>
+                <Text style={styles.addressText}>โอนตรงตามยอดบิล ตรวจสลิปอัตโนมัติใน 1–3 วินาที • ช่องทางหลัก</Text>
+              </View>
+            </View>
+
+            <View style={styles.addressCard}>
+              <View style={{ marginRight: 12 }}>
+                <CleanLineIcon name="card" size={24} color="#111827" />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.addressLabel}>ชำระเงินสดปลายทาง</Text>
+                <Text style={styles.addressText}>งานรับ-ส่งผู้โดยสารไม่จำกัดยอด • ส่งอาหารและส่งของไม่เกิน ฿500</Text>
+              </View>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Dumri Coins Concept Modal */}
+      <Modal
+        visible={activeModal === 'rewards'}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setActiveModal(null)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.modalSheet, { maxHeight: '90%', paddingBottom: sheetBottomPadding }]}>
+            <View style={styles.modalHeaderRow}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <DumriCoin3DSvg size={26} />
+                <Text style={styles.modalTitle}>แนวคิดเหรียญดำริ (Dumri Coin)</Text>
+              </View>
+              <TouchableOpacity onPress={() => setActiveModal(null)}>
+                <Text style={styles.modalCloseText}>✕</Text>
+              </TouchableOpacity>
+            </View>
+
+            {/* Current Balance & 3D Coin Card */}
+            <View style={styles.coinBalanceCard}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                <View>
+                  <Text style={styles.coinBalanceLabel}>เหรียญดำริสะสมของคุณ</Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6, marginTop: 2 }}>
+                    <Text style={styles.coinBalanceNumber}>{coinSummary.coins}</Text>
+                    <Text style={styles.coinBalanceUnit}>เหรียญ</Text>
+                  </View>
+                </View>
+                <DumriCoin3DSvg size={52} />
+              </View>
+
+              {/* Progress towards next coin */}
+              <View style={styles.coinProgressSection}>
+                <View style={styles.coinProgressRow}>
+                  <Text style={styles.coinProgressText}>
+                    สะสมรอบนี้:{' '}
+                    <Text style={{ color: '#FACC15', ...makeFontStyle('800') }}>
+                      {coinSummary.currentCycleOrders}/10 ออเดอร์
+                    </Text>
+                  </Text>
+                  <Text style={styles.coinProgressSub}>
+                    อีก {coinSummary.ordersNeededForNextCoin} ออเดอร์ รับ 1 เหรียญ
+                  </Text>
+                </View>
+                <View style={styles.coinProgressBarTrack}>
+                  <View
+                    style={[
+                      styles.coinProgressBarFill,
+                      { width: `${coinSummary.progressPercent}%` },
+                    ]}
+                  />
+                </View>
+              </View>
+            </View>
+
+            {/* Dumri Coin Accumulation Rules */}
+            <View style={styles.coinRulesBox}>
+              <Text style={styles.coinRulesTitle}>📋 แนวคิดและเงื่อนไขการสะสมเหรียญดำริ</Text>
+              <Text style={styles.coinRuleBullet}>
+                • จำกัดจำนวนสูงสุดเพียง <Text style={styles.boldHighlight}>1,000,000 เหรียญ</Text> ทั้งระบบเท่านั้น
+              </Text>
+              <Text style={styles.coinRuleBullet}>
+                • ทุกๆ <Text style={styles.boldHighlight}>10 ออเดอร์</Text> ที่มียอดซื้อตั้งแต่ <Text style={styles.boldHighlight}>200 บาทขึ้นไป</Text> จะได้รับ <Text style={styles.boldHighlight}>1 เหรียญดำริ</Text>
+              </Text>
+              <Text style={styles.coinRuleBullet}>
+                • รวมการใช้งานทุกบริการ ทั้ง <Text style={styles.boldHighlight}>สั่งอาหาร (Food)</Text>, <Text style={styles.boldHighlight}>เรียกรถ (Ride)</Text>, <Text style={styles.boldHighlight}>ซื้อของตลาดสด (Mart)</Text> และ <Text style={styles.boldHighlight}>ส่งพัสดุด่วน (Express)</Text>
+              </Text>
+            </View>
+
+            {/* Policy Status Notice */}
+            <View style={styles.coinPolicyNoticeBox}>
+              <Text style={styles.coinPolicyNoticeTitle}>🪙 สิทธิพิเศษของผู้ถือเหรียญดำริ</Text>
+              <Text style={styles.coinPolicyNoticeText}>
+                ใช้เป็นส่วนลดแลกเปลี่ยนค่าส่งและค่าอาหาร พร้อมรับสิทธิพิเศษสำหรับสมาชิกผู้ถือเหรียญตามที่แพลตฟอร์มกำหนด และเมื่อเหรียญออกครบ 1,000,000 เหรียญทั้งระบบ จะมีการประกาศสิทธิประโยชน์เพิ่มเติมอีกครั้ง
+              </Text>
+            </View>
+
             <TouchableOpacity
-              style={styles.modalCloseBtn}
+              style={[styles.yellowModalBtn, { marginTop: 14 }]}
               onPress={() => setActiveModal(null)}
+              activeOpacity={0.85}
             >
-              <Text style={styles.modalCloseText}>ปิดหน้าต่าง</Text>
+              <Text style={styles.yellowModalBtnText}>รับทราบแนวคิดเหรียญดำริ</Text>
             </TouchableOpacity>
           </View>
         </View>
       </Modal>
 
-      {/* Fairness Modal */}
-      <Modal visible={activeModal === 'fairness'} transparent animationType="slide">
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>📜 กฎบัตรความเป็นธรรม ดำริ (Dumri)</Text>
-            <ScrollView style={{ maxHeight: 280 }}>
-              <Text style={styles.policyTitle}>1. ค่า GP ร้านค้าเพียง 7% มาตรฐาน</Text>
-              <Text style={styles.policyText}>
-                ช่วยลดต้นทุนให้ร้านอาหาร ไม่เก็บ GP สูงเกินจริง และตัดรอบโอนเงินทุกวัน 10:00–12:00 น.
-              </Text>
+      {/* Settings Modal */}
+      <Modal
+        visible={activeModal === 'settings'}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setActiveModal(null)}
+      >
+        <KeyboardAvoidingView
+          style={styles.modalBackdrop}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        >
+          <View style={[styles.modalSheet, { maxHeight: '90%', paddingBottom: sheetBottomPadding }]}>
+            <View style={styles.modalHeaderRow}>
+              <Text style={styles.modalTitle}>ตั้งค่าบัญชีผู้ใช้งาน</Text>
+              <TouchableOpacity onPress={() => setActiveModal(null)}>
+                <Text style={styles.modalCloseText}>✕</Text>
+              </TouchableOpacity>
+            </View>
 
-              <Text style={styles.policyTitle}>2. ค่าจัดส่ง 100% เป็นของไรเดอร์</Text>
-              <Text style={styles.policyText}>
-                แพลตฟอร์มไม่หักค่ารอบจากไรเดอร์แม้แต่บาทเดียว พร้อมโบนัส 1 บาทต่อทุก 2 ออเดอร์
-              </Text>
+            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+              {/* Profile Avatar Edit Section */}
+              <View style={styles.settingsAvatarSection}>
+                <TouchableOpacity
+                  style={styles.settingsAvatarWrapper}
+                  onPress={() => setAvatarPickerVisible(true)}
+                  activeOpacity={0.8}
+                >
+                  {profile?.avatar_url ? (
+                    <Image source={{ uri: profile.avatar_url }} style={styles.settingsAvatarImg} />
+                  ) : (
+                    <View style={[styles.avatarCircle, { width: 84, height: 84, borderRadius: 42, marginRight: 0 }]}>
+                      <CleanLineIcon name="user" size={44} color="#9CA3AF" />
+                    </View>
+                  )}
+                  <View style={styles.settingsCameraBadge}>
+                    <CleanLineIcon name="camera" size={15} color="#FFFFFF" />
+                  </View>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.settingsUploadBtn}
+                  onPress={() => setAvatarPickerVisible(true)}
+                  activeOpacity={0.8}
+                >
+                  <Text style={styles.settingsUploadBtnText}>📷 เปลี่ยนรูปภาพโปรไฟล์</Text>
+                </TouchableOpacity>
+              </View>
 
-              <Text style={styles.policyTitle}>3. ค่าธรรมเนียมระบบ 3 ขั้นอย่างโปร่งใส</Text>
-              <Text style={styles.policyText}>
-                ยอดต่ำกว่า 200บ. คิด 2บ. | 200–499บ. คิด 5บ. | 500บ. ขึ้นไปคิด 7บ.
-              </Text>
+              <View style={styles.addressCard}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.addressLabel}>ชื่อ-นามสกุล *</Text>
+                  <TextInput
+                    style={styles.nameTextInput}
+                    value={nameInput}
+                    onChangeText={setNameInput}
+                    placeholder="ระบุชื่อ-นามสกุลของคุณ"
+                    placeholderTextColor="#9CA3AF"
+                  />
+                </View>
+              </View>
 
-              <Text style={styles.policyTitle}>4. นโยบายความปลอดภัยการชำระเงิน</Text>
-              <Text style={styles.policyText}>
-                ยอดสั่งซื้อเกิน 500 บาทขึ้นไป ต้องชำระผ่าน PromptPay QR หรือโอนเงิน เพื่อความปลอดภัยของไรเดอร์
-              </Text>
+              <View style={styles.addressCard}>
+                <View style={{ flex: 1 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+                    <Text style={[styles.addressLabel, { marginBottom: 0 }]}>เบอร์โทรศัพท์</Text>
+                    <View style={hasValidPhone ? styles.phoneStatusBadgeOk : styles.phoneStatusBadgeWarn}>
+                      <Text style={hasValidPhone ? styles.phoneStatusBadgeTextOk : styles.phoneStatusBadgeTextWarn}>
+                        {hasValidPhone ? '✓ บันทึกแล้ว' : 'ยังไม่ได้ระบุ'}
+                      </Text>
+                    </View>
+                  </View>
+                  <TextInput
+                    style={styles.nameTextInput}
+                    value={phoneInput}
+                    onChangeText={setPhoneInput}
+                    keyboardType="phone-pad"
+                    maxLength={12}
+                    placeholder="กรอกเบอร์มือถือ 10 หลัก (เช่น 0812345678)"
+                    placeholderTextColor="#9CA3AF"
+                  />
+                </View>
+              </View>
+
+              <View style={styles.addressCard}>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.addressLabel, { marginBottom: 6 }]}>อีเมล (ไม่บังคับ)</Text>
+                  <TextInput
+                    style={styles.nameTextInput}
+                    value={emailInput}
+                    onChangeText={setEmailInput}
+                    keyboardType="email-address"
+                    autoCapitalize="none"
+                    placeholder="เช่น example@gmail.com"
+                    placeholderTextColor="#9CA3AF"
+                  />
+                </View>
+              </View>
+
+              <TouchableOpacity
+                style={[styles.yellowModalBtn, { marginBottom: 10 }]}
+                onPress={handleSaveProfileSettings}
+                disabled={savingProfile}
+                activeOpacity={0.85}
+              >
+                {savingProfile ? (
+                  <ActivityIndicator size="small" color="#111827" />
+                ) : (
+                  <Text style={styles.yellowModalBtnText}>💾 บันทึกข้อมูลส่วนตัว</Text>
+                )}
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.yellowModalBtn, { backgroundColor: '#FEE2E2', marginBottom: 8 }]}
+                onPress={() => {
+                  setActiveModal(null);
+                  handleSignOut();
+                }}
+              >
+                <Text style={[styles.yellowModalBtnText, { color: '#991B1B' }]}>
+                  ออกจากระบบ
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[
+                  styles.yellowModalBtn,
+                  { backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#FCA5A5' },
+                ]}
+                onPress={() => setActiveModal('delete_account' as any)}
+              >
+                <Text style={[styles.yellowModalBtnText, { color: '#DC2626' }]}>
+                  🗑️ ลบบัญชีผู้ใช้ถาวร
+                </Text>
+              </TouchableOpacity>
             </ScrollView>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* Unified PDPA Account Deletion Modal */}
+      <AccountDeletionModal
+        visible={(activeModal as string) === 'delete_account'}
+        role="customer"
+        accountLabel={profile?.full_name || profile?.phone || 'บัญชีลูกค้าของคุณ'}
+        onClose={() => setActiveModal(null)}
+        onConfirmDelete={async (reason) => {
+          if (!profile?.id) {
+            showAlert('ไม่พบข้อมูลบัญชี', 'กรุณาเข้าสู่ระบบใหม่อีกครั้ง');
+            return;
+          }
+          try {
+            await AccountDeletionService.deleteCurrentAccount({
+              userId: profile.id,
+              role: 'customer',
+              reason,
+            });
+            setActiveModal(null);
+            await signOut();
+            showAlert(
+              'ลบบัญชีเรียบร้อยแล้ว',
+              'ข้อมูลส่วนตัว ที่อยู่ และบัญชีลูกค้าของคุณถูกลบออกจากระบบ Dumri ถาวรเรียบร้อยแล้วครับ'
+            );
+            router.replace('/(auth)/login');
+          } catch (err: any) {
+            showAlert('ไม่สามารถลบบัญชีได้', err?.message || 'เกิดข้อผิดพลาด กรุณาลองใหม่อีกครั้ง');
+          }
+        }}
+      />
+
+      {/* Modal: เลือกรูปภาพ / ถ่ายรูปโปรไฟล์ */}
+      <Modal
+        visible={avatarPickerVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setAvatarPickerVisible(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.modalSheet, { maxHeight: '88%', paddingBottom: sheetBottomPadding }]}>
+            <View style={styles.modalHeaderRow}>
+              <Text style={styles.modalTitle}>เลือกรูปภาพโปรไฟล์</Text>
+              <TouchableOpacity onPress={() => setAvatarPickerVisible(false)}>
+                <Text style={styles.modalCloseText}>✕</Text>
+              </TouchableOpacity>
+            </View>
+
+            {/* Current avatar preview */}
+            <View style={{ alignItems: 'center', marginVertical: 14 }}>
+              {profile?.avatar_url ? (
+                <Image source={{ uri: profile.avatar_url }} style={styles.previewAvatarLarge} />
+              ) : (
+                <View style={[styles.avatarCircle, { width: 90, height: 90, borderRadius: 45, marginRight: 0 }]}>
+                  <CleanLineIcon name="user" size={48} color="#9CA3AF" />
+                </View>
+              )}
+              <Text style={{ fontSize: 13, color: '#6B7280', marginTop: 8, ...makeFontStyle('500') }}>
+                รูปภาพที่ใช้แสดงในระบบ Dumri
+              </Text>
+            </View>
+
+            {/* Action Buttons: Camera & Gallery */}
+            <View style={{ gap: 10, marginVertical: 6 }}>
+              <TouchableOpacity
+                style={styles.pickerActionBtn}
+                onPress={handleTakePhoto}
+                activeOpacity={0.8}
+              >
+                <Text style={{ fontSize: 24 }}>📸</Text>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.pickerActionTitle}>ถ่ายรูปด้วยกล้อง</Text>
+                  <Text style={styles.pickerActionSub}>เปิดกล้องเพื่อถ่ายภาพหน้าตรงของคุณทันที</Text>
+                </View>
+                <CleanLineIcon name="chevron-right" size={18} color="#9CA3AF" />
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.pickerActionBtn}
+                onPress={handlePickFromGallery}
+                activeOpacity={0.8}
+              >
+                <Text style={{ fontSize: 24 }}>🖼️</Text>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.pickerActionTitle}>เลือกจากคลังรูปภาพ</Text>
+                  <Text style={styles.pickerActionSub}>เลือกรูปถ่ายจากอัลบั้มในอุปกรณ์ของคุณ</Text>
+                </View>
+                <CleanLineIcon name="chevron-right" size={18} color="#9CA3AF" />
+              </TouchableOpacity>
+
+              {Boolean(profile?.avatar_url) && (
+                <TouchableOpacity
+                  style={[styles.pickerActionBtn, { borderColor: '#FEE2E2', backgroundColor: '#FEF2F2' }]}
+                  onPress={handleRemoveAvatar}
+                  activeOpacity={0.8}
+                >
+                  <Text style={{ fontSize: 24 }}>👤</Text>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.pickerActionTitle, { color: '#DC2626' }]}>ใช้รูปไอคอนคนเริ่มต้น</Text>
+                    <Text style={styles.pickerActionSub}>นำรูปภาพออก และเปลี่ยนกลับเป็นไอคอนคน</Text>
+                  </View>
+                  <CleanLineIcon name="trash" size={18} color="#DC2626" />
+                </TouchableOpacity>
+              )}
+            </View>
+
             <TouchableOpacity
-              style={[styles.modalCloseBtn, { marginTop: 14 }]}
-              onPress={() => setActiveModal(null)}
+              style={[styles.yellowModalBtn, { backgroundColor: '#F3F4F6', marginTop: 16 }]}
+              onPress={() => setAvatarPickerVisible(false)}
             >
-              <Text style={styles.modalCloseText}>เข้าใจและยอมรับ</Text>
+              <Text style={[styles.yellowModalBtnText, { color: '#4B5563' }]}>
+                ปิดหน้าต่าง
+              </Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -544,521 +1056,492 @@ export default function CustomerProfileScreen() {
 const styles = StyleSheet.create({
   safeContainer: {
     flex: 1,
-    backgroundColor: '#050505',
+    backgroundColor: '#FFFFFF',
   },
-  header: {
+  scrollView: {
+    flex: 1,
+  },
+  scrollContent: {
+    paddingHorizontal: 22,
+    paddingTop: Platform.OS === 'web' ? 20 : 14,
+    paddingBottom: 100,
+  },
+  profileHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 22,
+  },
+  avatarWrapper: {
+    position: 'relative',
+    marginRight: 16,
+  },
+  avatarImage: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    borderWidth: 2,
+    borderColor: '#FACC15',
+    backgroundColor: '#F3F4F6',
+  },
+  avatarCameraBadge: {
+    position: 'absolute',
+    bottom: -2,
+    right: -2,
+    backgroundColor: '#F59E0B',
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    borderWidth: 2,
+    borderColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    elevation: 2,
+  },
+  changePhotoTextBtn: {
+    marginTop: 3,
+  },
+  changePhotoText: {
+    fontSize: 12,
+    color: '#D97706',
+    ...makeFontStyle('700'),
+  },
+  settingsAvatarSection: {
+    alignItems: 'center',
+    marginBottom: 16,
+    paddingVertical: 4,
+  },
+  settingsAvatarWrapper: {
+    position: 'relative',
+    marginBottom: 10,
+  },
+  settingsAvatarImg: {
+    width: 84,
+    height: 84,
+    borderRadius: 42,
+    borderWidth: 2.5,
+    borderColor: '#FACC15',
+    backgroundColor: '#F3F4F6',
+  },
+  settingsCameraBadge: {
+    position: 'absolute',
+    bottom: 0,
+    right: 0,
+    backgroundColor: '#F59E0B',
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    borderWidth: 2.5,
+    borderColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    elevation: 3,
+  },
+  settingsUploadBtn: {
+    backgroundColor: '#FEF3C7',
+    paddingHorizontal: 16,
+    paddingVertical: 7,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+  },
+  settingsUploadBtnText: {
+    fontSize: 13,
+    color: '#B45309',
+    ...makeFontStyle('700'),
+  },
+  nameTextInput: {
+    fontSize: 15,
+    color: '#111827',
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#D1D5DB',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginTop: 4,
+    ...makeFontStyle('600'),
+  },
+  missingPhonePill: {
+    alignSelf: 'flex-start',
+    backgroundColor: '#FEF3C7',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    marginTop: 2,
+    marginBottom: 4,
+  },
+  missingPhonePillText: {
+    fontSize: 12,
+    color: '#B45309',
+    ...makeFontStyle('700'),
+  },
+  phoneStatusBadgeOk: {
+    backgroundColor: '#DCFCE7',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 999,
+  },
+  phoneStatusBadgeTextOk: {
+    fontSize: 11.5,
+    color: '#15803D',
+    ...makeFontStyle('700'),
+  },
+  phoneStatusBadgeWarn: {
+    backgroundColor: '#FEF3C7',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 999,
+  },
+  phoneStatusBadgeTextWarn: {
+    fontSize: 11.5,
+    color: '#B45309',
+    ...makeFontStyle('700'),
+  },
+  previewAvatarLarge: {
+    width: 90,
+    height: 90,
+    borderRadius: 45,
+    borderWidth: 3,
+    borderColor: '#FACC15',
+    backgroundColor: '#F3F4F6',
+  },
+  pickerActionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 14,
+    borderRadius: 14,
+    backgroundColor: '#F9FAFB',
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    gap: 12,
+  },
+  pickerActionTitle: {
+    fontSize: 14.5,
+    color: '#111827',
+    ...makeFontStyle('700'),
+  },
+  pickerActionSub: {
+    fontSize: 12,
+    color: '#6B7280',
+    marginTop: 2,
+    ...makeFontStyle('400'),
+  },
+  modalSectionTitle: {
+    fontSize: 13.5,
+    color: '#374151',
+    marginBottom: 10,
+    ...makeFontStyle('700'),
+  },
+
+  avatarCircle: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: '#E5E7EB',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 16,
+  },
+  userInfoMiddle: {
+    flex: 1,
+  },
+  userNameText: {
+    fontSize: 20,
+    color: '#111827',
+    marginBottom: 3,
+    ...makeFontStyle('800'),
+  },
+  userPhoneText: {
+    fontSize: 13.5,
+    color: '#6B7280',
+    ...makeFontStyle('500'),
+  },
+  gearBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  rewardsCard: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingTop: Platform.OS === 'android' ? 36 : 10,
-    paddingBottom: 14,
-    borderBottomWidth: 1,
-    borderBottomColor: '#18181B',
-    backgroundColor: '#0A0A0A',
-  },
-  brandRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  logoBadge: {
-    width: 38,
-    height: 38,
-    borderRadius: 8,
-    backgroundColor: '#FACC15',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 10,
-  },
-  logoText: {
-    color: '#000000',
-    fontSize: 22,
-    fontWeight: '900',
-  },
-  headerTitle: {
-    color: '#FFFFFF',
-    fontSize: 18,
-    fontWeight: '900',
-  },
-  headerLogoutBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 8,
-    backgroundColor: '#1E1E22',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  container: {
-    flex: 1,
-  },
-  content: {
-    padding: 16,
-    paddingBottom: 40,
-  },
-  avatarCard: {
-    alignItems: 'center',
-    paddingVertical: 20,
-    backgroundColor: '#121214',
-    borderRadius: 18,
-    marginBottom: 16,
-    borderWidth: 1,
-    borderColor: '#222225',
-  },
-  avatarCircle: {
-    width: 68,
-    height: 68,
+    backgroundColor: '#27272A',
     borderRadius: 20,
+    paddingHorizontal: 22,
+    paddingVertical: 18,
+    marginBottom: 24,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.16,
+    shadowRadius: 12,
+    elevation: 5,
+  },
+  rewardsLeft: {
+    flex: 1,
+  },
+  rewardsBadgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 8,
+    gap: 7,
+  },
+  crownCircle: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
     backgroundColor: '#FACC15',
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 10,
   },
-  avatarText: {
-    color: '#000000',
-    fontSize: 32,
-    fontWeight: '900',
+  rewardsBrandLabel: {
+    fontSize: 13.5,
+    color: '#FDE047',
+    ...makeFontStyle('700'),
   },
-  name: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: '#FFFFFF',
-    marginBottom: 2,
-  },
-  phone: {
-    fontSize: 13,
-    color: '#A1A1AA',
-    marginBottom: 8,
-  },
-  roleTag: {
-    backgroundColor: '#1E1E22',
-    paddingHorizontal: 12,
-    paddingVertical: 4,
-    borderRadius: 100,
-    borderWidth: 1,
-    borderColor: '#2E2E34',
-  },
-  roleTagText: {
-    color: '#FACC15',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  switchRoleCard: {
-    backgroundColor: '#141417',
-    borderWidth: 1,
-    borderColor: '#2B2B30',
-    borderRadius: 16,
-    padding: 14,
-    marginBottom: 16,
-  },
-  switchRoleTitle: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: '#FACC15',
-    marginBottom: 2,
-  },
-  switchRoleSub: {
-    fontSize: 11,
-    color: '#9CA3AF',
-    marginBottom: 12,
-  },
-  roleGrid: {
+  pointsRow: {
     flexDirection: 'row',
-    gap: 10,
+    alignItems: 'baseline',
+    gap: 6,
   },
-  roleBtn: {
-    flex: 1,
-    backgroundColor: '#1E1E22',
-    paddingVertical: 10,
-    borderRadius: 10,
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: '#2E2E34',
-  },
-  roleBtnIcon: {
-    fontSize: 20,
-    marginBottom: 4,
-  },
-  roleBtnText: {
+  pointsBigNumber: {
+    fontSize: 30,
     color: '#FFFFFF',
-    fontSize: 12,
-    fontWeight: '800',
+    ...makeFontStyle('900'),
   },
-  menuCard: {
-    backgroundColor: '#121214',
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: '#222225',
-    marginBottom: 20,
+  pointsUnitText: {
+    fontSize: 16,
+    color: '#D4D4D8',
+    ...makeFontStyle('600'),
+  },
+  coinHintText: {
+    fontSize: 12,
+    color: '#A1A1AA',
+    marginTop: 4,
+    ...makeFontStyle('500'),
+  },
+  rewardsRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  menuListContainer: {
+    marginTop: 4,
   },
   menuRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
     paddingVertical: 16,
-    paddingHorizontal: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F8FAFC',
   },
-  menuText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#E4E4E7',
+  menuIconWrap: {
+    width: 36,
+    alignItems: 'flex-start',
+    justifyContent: 'center',
   },
-  chevron: {
-    fontSize: 20,
-    color: '#71717A',
+  menuLabel: {
+    flex: 1,
+    fontSize: 15.5,
+    color: '#111827',
+    ...makeFontStyle('600'),
   },
-  divider: {
-    height: 1,
-    backgroundColor: '#1C1C1F',
-    marginHorizontal: 16,
-  },
-  logoutButton: {
-    backgroundColor: '#271212',
-    borderWidth: 1,
-    borderColor: '#7F1D1D',
-    borderRadius: 14,
+  signOutButton: {
+    marginTop: 28,
     paddingVertical: 14,
+    borderRadius: 16,
+    backgroundColor: '#F9FAFB',
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
     alignItems: 'center',
   },
-  logoutText: {
-    color: '#F87171',
-    fontSize: 15,
-    fontWeight: '800',
+  signOutButtonText: {
+    fontSize: 14,
+    color: '#EF4444',
+    ...makeFontStyle('700'),
   },
-  modalOverlay: {
+  modalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.85)',
-    justifyContent: 'center',
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    justifyContent: 'flex-end',
+  },
+  modalSheet: {
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
     padding: 20,
-  },
-  modalCard: {
-    backgroundColor: '#121214',
-    borderWidth: 1,
-    borderColor: '#2A2A2E',
-    borderRadius: 18,
-    padding: 20,
-  },
-  modalTitle: {
-    fontSize: 17,
-    fontWeight: '800',
-    color: '#FACC15',
-  },
-  modalSubTitle: {
-    fontSize: 12,
-    color: '#A1A1AA',
-    marginTop: 2,
   },
   modalHeaderRow: {
     flexDirection: 'row',
-    alignItems: 'center',
     justifyContent: 'space-between',
+    alignItems: 'center',
     marginBottom: 14,
   },
-  addAddrTopBtn: {
-    backgroundColor: '#FACC15',
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 8,
-  },
-  addAddrTopBtnText: {
-    color: '#000000',
-    fontSize: 12,
-    fontWeight: '800',
-  },
-  addrListScroll: {
-    maxHeight: 380,
-    marginBottom: 12,
-  },
-  addrCard: {
-    backgroundColor: '#18181B',
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#27272A',
-    padding: 14,
-    marginBottom: 10,
-  },
-  addrCardHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 8,
-  },
-  addrLabelBadge: {
-    backgroundColor: '#27272A',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 6,
-  },
-  addrLabelText: {
-    color: '#FFFFFF',
-    fontSize: 13,
-    fontWeight: '800',
-  },
-  defaultBadge: {
-    backgroundColor: '#FACC15',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-  },
-  defaultBadgeText: {
-    color: '#000000',
-    fontSize: 11,
-    fontWeight: '800',
-  },
-  addrCardText: {
-    color: '#FFFFFF',
-    fontSize: 13,
-    fontWeight: '600',
-    lineHeight: 19,
-    marginBottom: 4,
-  },
-  addrCardDetail: {
-    color: '#A1A1AA',
-    fontSize: 12,
-    marginBottom: 6,
-  },
-  addrContactRow: {
-    borderTopWidth: 1,
-    borderTopColor: '#27272A',
-    paddingTop: 8,
-    marginBottom: 10,
-  },
-  addrContactText: {
-    color: '#9CA3AF',
-    fontSize: 11,
-  },
-  addrActionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'flex-end',
-    gap: 8,
-    flexWrap: 'wrap',
-  },
-  actionBtnOutline: {
-    borderWidth: 1,
-    borderColor: '#FACC15',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 6,
-  },
-  actionBtnOutlineText: {
-    color: '#FACC15',
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  actionBtnEdit: {
-    backgroundColor: '#27272A',
-    borderWidth: 1,
-    borderColor: '#3F3F46',
-    paddingHorizontal: 12,
-    paddingVertical: 5,
-    borderRadius: 6,
-  },
-  actionBtnEditText: {
-    color: '#FFFFFF',
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  actionBtnDelete: {
-    backgroundColor: '#2D1515',
-    borderWidth: 1,
-    borderColor: '#7F1D1D',
-    paddingHorizontal: 12,
-    paddingVertical: 5,
-    borderRadius: 6,
-  },
-  actionBtnDeleteText: {
-    color: '#EF4444',
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  emptyAddrBox: {
-    padding: 24,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  emptyAddrText: {
-    color: '#71717A',
-    fontSize: 13,
-    marginBottom: 12,
-  },
-  emptyAddBtn: {
-    backgroundColor: '#FACC15',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 10,
-  },
-  emptyAddBtnText: {
-    color: '#000000',
-    fontSize: 13,
-    fontWeight: '800',
-  },
-  formCloseBtn: {
-    padding: 4,
-  },
-  formCloseX: {
-    color: '#A1A1AA',
+  modalTitle: {
     fontSize: 18,
-    fontWeight: '700',
-  },
-  formLabel: {
-    color: '#D4D4D8',
-    fontSize: 12,
-    fontWeight: '700',
-    marginTop: 10,
-    marginBottom: 6,
-  },
-  chipRow: {
-    flexDirection: 'row',
-    gap: 8,
-    marginBottom: 8,
-    flexWrap: 'wrap',
-  },
-  chipBtn: {
-    backgroundColor: '#1E1E22',
-    borderWidth: 1,
-    borderColor: '#333338',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 8,
-  },
-  chipBtnActive: {
-    backgroundColor: '#FACC15',
-    borderColor: '#FACC15',
-  },
-  chipBtnText: {
-    color: '#D4D4D8',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  chipBtnTextActive: {
-    color: '#000000',
-    fontWeight: '800',
-  },
-  formInput: {
-    backgroundColor: '#18181B',
-    borderWidth: 1,
-    borderColor: '#2E2E34',
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    color: '#FFFFFF',
-    fontSize: 13,
-  },
-  checkboxRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginTop: 14,
-    marginBottom: 14,
-    gap: 10,
-  },
-  checkboxBox: {
-    width: 22,
-    height: 22,
-    borderRadius: 6,
-    borderWidth: 2,
-    borderColor: '#71717A',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  checkboxBoxChecked: {
-    borderColor: '#FACC15',
-    backgroundColor: '#FACC15',
-  },
-  checkboxCheckText: {
-    color: '#000000',
-    fontSize: 13,
-    fontWeight: '900',
-  },
-  checkboxLabel: {
-    color: '#FFFFFF',
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  formBtnRow: {
-    flexDirection: 'row',
-    gap: 10,
-    marginTop: 8,
-    marginBottom: 10,
-  },
-  formCancelBtn: {
-    flex: 1,
-    backgroundColor: '#27272A',
-    paddingVertical: 12,
-    borderRadius: 10,
-    alignItems: 'center',
-  },
-  formCancelText: {
-    color: '#D4D4D8',
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  formSaveBtn: {
-    flex: 1,
-    backgroundColor: '#FACC15',
-    paddingVertical: 12,
-    borderRadius: 10,
-    alignItems: 'center',
-  },
-  formSaveText: {
-    color: '#000000',
-    fontSize: 13,
-    fontWeight: '900',
-  },
-  modalDesc: {
-    fontSize: 12,
-    color: '#A1A1AA',
-    marginBottom: 12,
-    lineHeight: 18,
-  },
-  addrItem: {
-    backgroundColor: '#18181B',
-    padding: 12,
-    borderRadius: 10,
-    marginBottom: 10,
-    gap: 4,
-  },
-  addrLabel: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: '#FFFFFF',
-  },
-  addrText: {
-    fontSize: 12,
-    color: '#A1A1AA',
-  },
-  supportBox: {
-    backgroundColor: '#18181B',
-    padding: 12,
-    borderRadius: 10,
-    gap: 6,
-    marginBottom: 14,
-  },
-  supportLine: {
-    fontSize: 13,
-    color: '#E4E4E7',
-  },
-  policyTitle: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: '#FFFFFF',
-    marginTop: 8,
-    marginBottom: 2,
-  },
-  policyText: {
-    fontSize: 12,
-    color: '#A1A1AA',
-    lineHeight: 17,
-    marginBottom: 6,
-  },
-  modalCloseBtn: {
-    backgroundColor: '#FACC15',
-    paddingVertical: 12,
-    borderRadius: 10,
-    alignItems: 'center',
+    color: '#111827',
+    ...makeFontStyle('800'),
   },
   modalCloseText: {
-    color: '#000000',
+    fontSize: 18,
+    color: '#6B7280',
+    padding: 4,
+  },
+  addressCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 14,
+    borderRadius: 14,
+    backgroundColor: '#F9FAFB',
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    marginBottom: 10,
+  },
+  addressLabel: {
+    fontSize: 14.5,
+    color: '#111827',
+    marginBottom: 2,
+    ...makeFontStyle('800'),
+  },
+  addressText: {
+    fontSize: 13,
+    color: '#6B7280',
+  },
+  editText: {
+    fontSize: 13,
+    color: '#D97706',
+    ...makeFontStyle('700'),
+  },
+  deleteText: {
+    fontSize: 13,
+    color: '#EF4444',
+    ...makeFontStyle('700'),
+  },
+  yellowModalBtn: {
+    backgroundColor: '#FACC15',
+    paddingVertical: 14,
+    borderRadius: 24,
+    alignItems: 'center',
+    marginTop: 8,
+  },
+  yellowModalBtnText: {
+    fontSize: 15,
+    color: '#111827',
+    ...makeFontStyle('800'),
+  },
+  modalInput: {
+    backgroundColor: '#F9FAFB',
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
     fontSize: 14,
-    fontWeight: '900',
+    color: '#111827',
+    marginBottom: 10,
+  },
+  // Dumri Coin Modal Styles
+  coinBalanceCard: {
+    backgroundColor: '#18181B',
+    borderRadius: 16,
+    padding: 16,
+    marginBottom: 14,
+    borderWidth: 1,
+    borderColor: '#27272A',
+  },
+  coinBalanceLabel: {
+    fontSize: 12.5,
+    color: '#A1A1AA',
+    ...makeFontStyle('600'),
+  },
+  coinBalanceNumber: {
+    fontSize: 32,
+    color: '#FACC15',
+    ...makeFontStyle('900'),
+  },
+  coinBalanceUnit: {
+    fontSize: 15,
+    color: '#E4E4E7',
+    ...makeFontStyle('600'),
+  },
+  coinProgressSection: {
+    marginTop: 12,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: '#27272A',
+  },
+  coinProgressRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 6,
+  },
+  coinProgressText: {
+    fontSize: 12.5,
+    color: '#E4E4E7',
+    ...makeFontStyle('500'),
+  },
+  coinProgressSub: {
+    fontSize: 11.5,
+    color: '#FACC15',
+    ...makeFontStyle('700'),
+  },
+  coinProgressBarTrack: {
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#27272A',
+    overflow: 'hidden',
+  },
+  coinProgressBarFill: {
+    height: '100%',
+    backgroundColor: '#FACC15',
+    borderRadius: 4,
+  },
+  coinRulesBox: {
+    backgroundColor: '#FEF9C3',
+    borderRadius: 14,
+    padding: 14,
+    marginBottom: 12,
+    borderWidth: 1,
+    borderColor: '#FDE047',
+  },
+  coinRulesTitle: {
+    fontSize: 13.5,
+    color: '#854D0E',
+    marginBottom: 6,
+    ...makeFontStyle('800'),
+  },
+  coinRuleBullet: {
+    fontSize: 12.5,
+    color: '#713F12',
+    lineHeight: 18,
+    marginBottom: 4,
+    ...makeFontStyle('500'),
+  },
+  coinPolicyNoticeBox: {
+    backgroundColor: '#F3F4F6',
+    borderRadius: 14,
+    padding: 14,
+    marginBottom: 8,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+  },
+  coinPolicyNoticeTitle: {
+    fontSize: 13.5,
+    color: '#374151',
+    marginBottom: 4,
+    ...makeFontStyle('800'),
+  },
+  coinPolicyNoticeText: {
+    fontSize: 12,
+    color: '#4B5563',
+    lineHeight: 18,
+    ...makeFontStyle('400'),
+  },
+  boldHighlight: {
+    ...makeFontStyle('800'),
   },
 });

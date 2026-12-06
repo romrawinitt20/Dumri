@@ -154,23 +154,31 @@ export function applyNativeTypographyPatch(): void {
   nativePatched = true;
 
   const patchForwardRef = (Component: any, isInput: boolean) => {
-    const originalRender = Component?.render;
-    if (typeof originalRender !== 'function') return;
+    try {
+      const originalRender = Component?.render;
+      if (typeof originalRender !== 'function') return;
 
-    Component.render = function dumriTypographyRender(props: any, ref: any) {
-      const flat = StyleSheet.flatten(props?.style);
-      if (flat?.fontFamily) {
-        return originalRender.call(this, props, ref);
-      }
-      // TextInput accepts Thai user typing dynamically, so always bind Noto Sans Thai (which includes Latin + Thai).
-      const preferThai = isInput || containsThaiGlyphs(props?.children);
-      const mappedFamily = resolveNativeFontFamily(flat?.fontWeight, preferThai);
-      const nextProps = {
-        ...props,
-        style: [props?.style, { fontFamily: mappedFamily, fontWeight: undefined }],
+      Component.render = function dumriTypographyRender(props: any, ref: any) {
+        try {
+          const flat = StyleSheet.flatten(props?.style);
+          if (flat?.fontFamily) {
+            return originalRender.call(this, props, ref);
+          }
+          // TextInput accepts Thai user typing dynamically, so always bind Noto Sans Thai (which includes Latin + Thai).
+          const preferThai = isInput || containsThaiGlyphs(props?.children);
+          const mappedFamily = resolveNativeFontFamily(flat?.fontWeight, preferThai);
+          const nextProps = {
+            ...props,
+            style: [props?.style, { fontFamily: mappedFamily }],
+          };
+          return originalRender.call(this, nextProps, ref);
+        } catch {
+          return originalRender.call(this, props, ref);
+        }
       };
-      return originalRender.call(this, nextProps, ref);
-    };
+    } catch (err) {
+      // Hermes / React 19 component objects may be frozen or non-extensible; safely ignore
+    }
   };
 
   patchForwardRef(Text, false);

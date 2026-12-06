@@ -1,0 +1,40 @@
+-- =============================================================================
+-- DUMRI Full-System Security, Lifecycle, Pricing & Index Hardening Migration
+-- Applied live to Supabase project yenzeJmpdxbocgqpvogu on 2026-11-25 via 3 migrations:
+--   1. add_orders_fee_and_photo_columns
+--   2. hardening_auth_triggers_rls_storage_20261125
+--   3. fix_lifecycle_wallet_pricing_indexes_20261125
+-- =============================================================================
+-- Summary of live DB changes mirrored here for repo parity:
+--  1. public.orders: added merchant_platform_fee, delivery_mode, pickup_photo_url,
+--     delivery_photo_url, return_shop_photo_url.
+--  2. Sequences repaired across 9 tables + seq_order_no + notifications.order_id.
+--  3. Auth & Privilege Hardening:
+--     - Removed master backdoor password from fn_auth_login (strict bcrypt only).
+--     - Disabled & revoked fn_auth_reset_password (unauthenticated account takeover)
+--       and legacy 3-arg fn_submit_payment (slip replay bypass).
+--     - Hardened fn_my_role() (requires active status + active admin_profiles)
+--       and fn_link_auth_user() (verified email, never links admin accounts).
+--     - Added 4 SECURITY INVOKER column-guard triggers on users, merchant_profiles,
+--       rider_profiles, customer_profiles (blocks self-admin, self-KYC, bank tampering,
+--       unverified shop open / rider online).
+--     - Revoked PUBLIC/anon/authenticated on internal helpers & revoked anon on all
+--       post-login SECURITY DEFINER RPCs (keeping only fn_auth_login, fn_auth_register,
+--       fn_phone_exists callable pre-login).
+--  4. RLS & Storage Hardening:
+--     - Removed ready_for_pickup PII leak on orders/order_items/order_item_options.
+--     - Hardened rider_locations, merchant_hours, option_groups, options, app_settings
+--       (owner_personal_bank_v1 authenticated-only), hq_project_knowledge.
+--     - Locked down storage.objects buckets (menu-items, delivery-proofs, kyc-documents)
+--       to authenticated folder-scoped owners/admins only.
+--  5. Lifecycle, Wallet, Pricing & Performance:
+--     - Fixed fn_ban_customer_phone IDOR (riders can only ban phone on their assigned order).
+--     - Fixed fn_merchant_set_order_status (placed->preparing & ready_for_pickup->delivered pickup).
+--     - Fixed fn_rider_set_status (rider_assigned->delivering, removed cash_order_gp_debit,
+--       added idempotent PromptPay rider_payout credit into rider_wallet_accounts).
+--     - Fixed fn_rider_available_jobs to include status IN ('preparing','ready_for_pickup').
+--     - Aligned pricing_tiers (0-1.0km = 20 THB, +5 THB/km), platform_fee_rules (2 THB flat),
+--       fn_delivery_fee, fn_platform_fee, trg_set_order_gp (with merchant_platform_fee),
+--       and pinned search_path = pg_catalog, public, pg_temp across helper functions.
+--     - Added 7 missing foreign-key covering indexes from Supabase Performance Advisor.
+SELECT 1;

@@ -1,6 +1,11 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Linking, Platform } from 'react-native';
 import { GOOGLE_FONTS_STYLESHEET_URL, WEB_FONT_STACK } from '../theme/fontTokens';
+import { supabase } from '../lib/supabase';
+
+// Neutral launch-area center fallback (อ.ศรีธาตุ, จ.อุดรธานี) used only when map receives no finite center coords
+const DEFAULT_LAUNCH_CENTER_LAT = 17.1856;
+const DEFAULT_LAUNCH_CENTER_LNG = 103.0234;
 
 export interface FleetRider {
   id: number;
@@ -106,302 +111,275 @@ export const FleetService = {
     }
   },
   /**
-   * Get all live riders in fleet, combining real device GPS coordinates with active fleet
+   * Fetch live riders directly from Supabase `rider_profiles` joined with `users`.
+   * Returns `[]` if empty or on error — NEVER synthesizes fake riders.
    */
-  async getOnlineRiders(): Promise<FleetRider[]> {
-    let currentRiderLat = 16.1914;
-    let currentRiderLng = 103.2893;
-    let currentRiderLoc = 'มหาสารคาม';
-
+  async getRiders(): Promise<FleetRider[]> {
     try {
-      const savedCoordsRaw = await AsyncStorage.getItem(STORAGE_KEY_RIDER_COORDS);
-      const savedName = await AsyncStorage.getItem(STORAGE_KEY_RIDER_LOCATION);
-      if (savedCoordsRaw) {
-        const c = JSON.parse(savedCoordsRaw);
-        if (c.lat && c.lng) {
-          currentRiderLat = c.lat;
-          currentRiderLng = c.lng;
+      let rows: Array<{
+        user_id: number;
+        vehicle_plate?: string | null;
+        vehicle_type?: string | null;
+        zone?: string | null;
+        is_online?: boolean | null;
+        is_verified?: boolean | null;
+        users?: { id?: number; full_name?: string | null; phone?: string | null } | Array<{ id?: number; full_name?: string | null; phone?: string | null }> | null;
+      }> = [];
+
+      const joinRes = await supabase
+        .from('rider_profiles')
+        .select('user_id, vehicle_plate, vehicle_type, zone, is_online, is_verified, users!rider_profiles_user_id_fkey(id, full_name, phone)')
+        .limit(200);
+
+      if (!joinRes.error && Array.isArray(joinRes.data)) {
+        rows = joinRes.data as any[];
+      } else {
+        const rpRes = await supabase
+          .from('rider_profiles')
+          .select('user_id, vehicle_plate, vehicle_type, zone, is_online, is_verified')
+          .limit(200);
+        if (rpRes.error || !Array.isArray(rpRes.data) || rpRes.data.length === 0) {
+          return [];
         }
-      }
-      if (savedName) currentRiderLoc = savedName;
-    } catch {}
-
-    let customRiders: Record<number, { lat: number; lng: number; location_name?: string }> = {};
-    try {
-      const customRaw = await AsyncStorage.getItem(STORAGE_KEY_CUSTOM_RIDER_LOCS);
-      if (customRaw) customRiders = JSON.parse(customRaw);
-    } catch {}
-
-    let isRider1Online = true;
-    try {
-      const isOnlineRaw = await AsyncStorage.getItem('dumri_rider_is_online');
-      const isTrackingRaw = await AsyncStorage.getItem('dumri_rider_tracking_active');
-      if (isOnlineRaw !== null) {
-        isRider1Online = isOnlineRaw === 'true' && isTrackingRaw !== 'false';
-      }
-    } catch {}
-
-    const nowStr = new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) + ' น.';
-
-    const defaultRiders: FleetRider[] = [
-      {
-        id: 1,
-        name: 'กิตติพงษ์ ว่องไว (Rider เครื่องนี้)',
-        phone: '0855555555',
-        plate: '1กข-9999 กทม.',
-        lat: currentRiderLat,
-        lng: currentRiderLng,
-        location_name: isRider1Online
-          ? currentRiderLoc + ' (จุดประจำการสด GPS)'
-          : currentRiderLoc + ' (ปิดรับงาน - ปิดแชร์ตำแหน่ง)',
-        status: isRider1Online ? 'available' : 'offline',
-        status_text: isRider1Online
-          ? 'ว่างพร้อมรับงาน (ส่งพิกัดสดทุก 1 ชม.)'
-          : 'ปิดรับงาน (ปิดการแชร์ตำแหน่ง)',
-        current_order: null,
-        battery: isRider1Online ? 94 : 0,
-        speed_kmh: 0,
-        last_updated: nowStr,
-      },
-      {
-        id: 2,
-        name: 'สมชาย ใจมั่น (Dumri Rider 02)',
-        phone: '0812341234',
-        plate: '3ขพ-5678 กทม.',
-        lat: Number((currentRiderLat + 0.0075).toFixed(4)),
-        lng: Number((currentRiderLng - 0.0062).toFixed(4)),
-        location_name: currentRiderLoc + ' (โซนตะวันตก / เสริมไทย)',
-        status: 'delivering',
-        status_text: 'กำลังนำส่งอาหาร',
-        current_order: '#DMR-2026-002957',
-        battery: 78,
-        speed_kmh: 32,
-        last_updated: nowStr,
-      },
-      {
-        id: 3,
-        name: 'อนุชา สิงห์ทอง (Dumri Rider 03)',
-        phone: '0867778899',
-        plate: '4กล-8899 กทม.',
-        lat: Number((currentRiderLat - 0.0084).toFixed(4)),
-        lng: Number((currentRiderLng + 0.0091).toFixed(4)),
-        location_name: currentRiderLoc + ' (โซนตะวันออก / หน้า มมส.)',
-        status: 'available',
-        status_text: 'ว่างพร้อมรับงาน',
-        current_order: null,
-        battery: 85,
-        speed_kmh: 15,
-        last_updated: nowStr,
-      },
-      {
-        id: 4,
-        name: 'ธนากร มุ่งเจริญ (Dumri Rider 04)',
-        phone: '0823334444',
-        plate: '9ผค-1122 กทม.',
-        lat: Number((currentRiderLat + 0.0115).toFixed(4)),
-        lng: Number((currentRiderLng + 0.0042).toFixed(4)),
-        location_name: currentRiderLoc + ' (โซนเหนือ / หอนาฬิกา)',
-        status: 'available',
-        status_text: 'ว่างพร้อมรับงาน (Hub หอนาฬิกา)',
-        current_order: null,
-        battery: 91,
-        speed_kmh: 0,
-        last_updated: nowStr,
-      },
-      {
-        id: 5,
-        name: 'ธีรเดช คล่องแคล่ว (Dumri Rider 05)',
-        phone: '0891239876',
-        plate: '7กย-4321 กทม.',
-        lat: Number((currentRiderLat - 0.0068).toFixed(4)),
-        lng: Number((currentRiderLng - 0.0075).toFixed(4)),
-        location_name: currentRiderLoc + ' (โซนใต้ / รพ.ศูนย์)',
-        status: 'delivering',
-        status_text: 'กำลังไปรับอาหารที่ร้าน',
-        current_order: '#DMR-2026-001001',
-        battery: 64,
-        speed_kmh: 40,
-        last_updated: nowStr,
-      },
-      {
-        id: 6,
-        name: 'ประสิทธิ์ รวดเร็ว (Dumri Rider 06)',
-        phone: '0875551212',
-        plate: '2ฬภ-7766 กทม.',
-        lat: Number((currentRiderLat + 0.0035).toFixed(4)),
-        lng: Number((currentRiderLng + 0.0108).toFixed(4)),
-        location_name: currentRiderLoc + ' (โซน มรภ.มหาสารคาม)',
-        status: 'available',
-        status_text: 'ว่างพร้อมรับงาน',
-        current_order: null,
-        battery: 89,
-        speed_kmh: 12,
-        last_updated: nowStr,
-      },
-      {
-        id: 7,
-        name: 'วรวิทย์ ว่องไว (Dumri Rider 07)',
-        phone: '0834449911',
-        plate: '5วว-3344 กทม.',
-        lat: Number((currentRiderLat - 0.0112).toFixed(4)),
-        lng: Number((currentRiderLng - 0.0035).toFixed(4)),
-        location_name: currentRiderLoc + ' (โซนแก่งเลิงจาน)',
-        status: 'delivering',
-        status_text: 'กำลังนำส่งให้ลูกค้า',
-        current_order: '#DMR-2026-001002',
-        battery: 72,
-        speed_kmh: 28,
-        last_updated: nowStr,
-      },
-      {
-        id: 8,
-        name: 'เกรียงไกร ชัยชนะ (Dumri Rider 08)',
-        phone: '0859990022',
-        plate: '8กง-9988 กทม.',
-        lat: Number((currentRiderLat + 0.0082).toFixed(4)),
-        lng: Number((currentRiderLng + 0.0086).toFixed(4)),
-        location_name: currentRiderLoc + ' (โซน บขส. มหาสารคาม)',
-        status: 'available',
-        status_text: 'ว่างพร้อมรับงาน',
-        current_order: null,
-        battery: 98,
-        speed_kmh: 0,
-        last_updated: nowStr,
-      },
-    ];
-
-    // Apply any customized locations
-    return defaultRiders.map((r) => {
-      if (customRiders[r.id]) {
-        return {
+        const userIds = rpRes.data.map((r: any) => Number(r.user_id)).filter((id) => Number.isFinite(id) && id > 0);
+        const userMap = new Map<number, { id: number; full_name?: string | null; phone?: string | null }>();
+        if (userIds.length > 0) {
+          const uRes = await supabase
+            .from('users')
+            .select('id, full_name, phone')
+            .in('id', userIds);
+          if (!uRes.error && Array.isArray(uRes.data)) {
+            uRes.data.forEach((u: any) => userMap.set(Number(u.id), u));
+          }
+        }
+        rows = rpRes.data.map((r: any) => ({
           ...r,
-          lat: customRiders[r.id].lat,
-          lng: customRiders[r.id].lng,
-          location_name: customRiders[r.id].location_name || r.location_name,
-        };
+          users: userMap.get(Number(r.user_id)) || null,
+        }));
       }
-      return r;
-    });
+
+      if (rows.length === 0) {
+        return [];
+      }
+
+      const riderIds = rows.map((r) => Number(r.user_id)).filter((id) => Number.isFinite(id) && id > 0);
+
+      // Load latest live GPS coordinates and active orders for these riders from Supabase
+      const latestLocMap = new Map<number, { lat: number; lng: number; recorded_at?: string | null }>();
+      const activeOrderMap = new Map<number, string>();
+
+      try {
+        const [locRes, ordRes] = await Promise.all([
+          riderIds.length > 0
+            ? supabase
+                .from('rider_locations')
+                .select('rider_id, lat, lng, recorded_at')
+                .in('rider_id', riderIds)
+                .order('recorded_at', { ascending: false })
+                .limit(300)
+            : Promise.resolve({ data: [], error: null }),
+          riderIds.length > 0
+            ? supabase
+                .from('orders')
+                .select('id, order_no, rider_id, status')
+                .in('rider_id', riderIds)
+                .not('status', 'in', '(delivered,cancelled,merchant_rejected)')
+                .limit(200)
+            : Promise.resolve({ data: [], error: null }),
+        ]);
+
+        if (!locRes.error && Array.isArray(locRes.data)) {
+          for (const loc of locRes.data as any[]) {
+            const rid = Number(loc.rider_id);
+            if (!latestLocMap.has(rid) && Number.isFinite(Number(loc.lat)) && Number.isFinite(Number(loc.lng))) {
+              latestLocMap.set(rid, {
+                lat: Number(loc.lat),
+                lng: Number(loc.lng),
+                recorded_at: loc.recorded_at || null,
+              });
+            }
+          }
+        }
+
+        if (!ordRes.error && Array.isArray(ordRes.data)) {
+          for (const ord of ordRes.data as any[]) {
+            const rid = Number(ord.rider_id);
+            if (rid && !activeOrderMap.has(rid)) {
+              activeOrderMap.set(rid, `Order #${ord.order_no || ord.id}`);
+            }
+          }
+        }
+      } catch {}
+
+      let customRiders: Record<number, { lat: number; lng: number; location_name?: string }> = {};
+      try {
+        const customRaw = await AsyncStorage.getItem(STORAGE_KEY_CUSTOM_RIDER_LOCS);
+        if (customRaw) customRiders = JSON.parse(customRaw);
+      } catch {}
+
+      return rows.map((row) => {
+        const id = Number(row.user_id);
+        const userObj = Array.isArray(row.users) ? row.users[0] : row.users;
+        const latestLoc = latestLocMap.get(id);
+        const customLoc = customRiders[id];
+        const isOnline = Boolean(row.is_online);
+        const activeOrder = activeOrderMap.get(id) || null;
+        const status: FleetRider['status'] = !isOnline
+          ? 'offline'
+          : activeOrder
+          ? 'delivering'
+          : 'available';
+
+        const lat = customLoc && Number.isFinite(Number(customLoc.lat))
+          ? Number(customLoc.lat)
+          : latestLoc
+          ? latestLoc.lat
+          : 0;
+        const lng = customLoc && Number.isFinite(Number(customLoc.lng))
+          ? Number(customLoc.lng)
+          : latestLoc
+          ? latestLoc.lng
+          : 0;
+
+        const lastUpdated = latestLoc?.recorded_at
+          ? new Date(latestLoc.recorded_at).toLocaleTimeString('th-TH', {
+              hour: '2-digit',
+              minute: '2-digit',
+              second: '2-digit',
+            }) + ' น.'
+          : '-';
+
+        return {
+          id,
+          name: String(userObj?.full_name || `ไรเดอร์ #${id}`),
+          phone: String(userObj?.phone || ''),
+          plate: String(row.vehicle_plate || '-'),
+          lat,
+          lng,
+          location_name:
+            customLoc?.location_name ||
+            String(row.zone || '').trim() ||
+            (isOnline ? 'ออนไลน์ (รอพิกัด GPS)' : 'ปิดรับงาน'),
+          status,
+          status_text: !isOnline
+            ? 'ปิดรับงาน'
+            : activeOrder
+            ? 'กำลังส่งงาน'
+            : 'ว่างพร้อมรับงาน',
+          current_order: activeOrder,
+          battery: isOnline ? 100 : 0,
+          speed_kmh: 0,
+          last_updated: lastUpdated,
+        };
+      });
+    } catch {
+      return [];
+    }
   },
 
   /**
-   * Get partner shops with real locations
+   * Get live fleet riders from Supabase (never synthesizes mock riders)
+   */
+  async getOnlineRiders(): Promise<FleetRider[]> {
+    return this.getRiders();
+  },
+
+  /**
+   * Get live partner shops from Supabase via `fn_list_public_merchants`.
+   * Returns `[]` if empty or on error.
    */
   async getPartnerShops(): Promise<FleetShop[]> {
-    let currentRiderLat = 16.1914;
-    let currentRiderLng = 103.2893;
-    let currentRiderLoc = 'มหาสารคาม';
     try {
-      const savedCoordsRaw = await AsyncStorage.getItem(STORAGE_KEY_RIDER_COORDS);
-      const savedName = await AsyncStorage.getItem(STORAGE_KEY_RIDER_LOCATION);
-      if (savedCoordsRaw) {
-        const c = JSON.parse(savedCoordsRaw);
-        if (c.lat && c.lng) {
-          currentRiderLat = c.lat;
-          currentRiderLng = c.lng;
+      const { data, error } = await supabase.rpc('fn_list_public_merchants', {
+        p_limit: 100,
+        p_only_open: false,
+      });
+
+      if (error || !Array.isArray(data) || data.length === 0) {
+        return [];
+      }
+
+      const activeCounts = new Map<number, number>();
+      try {
+        const { data: orderRows } = await supabase
+          .from('orders')
+          .select('merchant_id, status')
+          .not('status', 'in', '(delivered,cancelled,merchant_rejected)')
+          .limit(300);
+        if (Array.isArray(orderRows)) {
+          for (const ord of orderRows as any[]) {
+            const mid = Number(ord.merchant_id);
+            if (mid) activeCounts.set(mid, (activeCounts.get(mid) || 0) + 1);
+          }
         }
-      }
-      if (savedName) currentRiderLoc = savedName;
-    } catch {}
+      } catch {}
 
-    let customShops: Record<number, { lat: number; lng: number; address?: string }> = {};
-    try {
-      const customRaw = await AsyncStorage.getItem(STORAGE_KEY_CUSTOM_SHOP_LOCS);
-      if (customRaw) customShops = JSON.parse(customRaw);
-    } catch {}
+      let customShops: Record<number, { lat: number; lng: number; address?: string }> = {};
+      try {
+        const customRaw = await AsyncStorage.getItem(STORAGE_KEY_CUSTOM_SHOP_LOCS);
+        if (customRaw) customShops = JSON.parse(customRaw);
+      } catch {}
 
-    const defaultShops: FleetShop[] = [
-      {
-        id: 1,
-        name: 'Khao Man Gai Midnight (ข้าวมันไก่โต้รุ่ง)',
-        category: 'ข้าวมันไก่ • อาหารจานด่วน',
-        phone: '0898765432',
-        address: currentRiderLoc + ' (หน้าตลาดโต้รุ่งเทศบาล)',
-        lat: Number((currentRiderLat + 0.0032).toFixed(4)),
-        lng: Number((currentRiderLng - 0.0028).toFixed(4)),
-        is_open: true,
-        active_orders: 4,
-        rating: 4.9,
-      },
-      {
-        id: 2,
-        name: 'Dumri Bistro & Cafe (สาขาเสริมไทย)',
-        category: 'เครื่องดื่ม • กาแฟสด • เบเกอรี่',
-        phone: '0819998822',
-        address: currentRiderLoc + ' (เสริมไทยคอมเพล็กซ์ ชั้น 1)',
-        lat: Number((currentRiderLat + 0.0042).toFixed(4)),
-        lng: Number((currentRiderLng + 0.0038).toFixed(4)),
-        is_open: true,
-        active_orders: 2,
-        rating: 4.8,
-      },
-      {
-        id: 3,
-        name: 'ก๋วยเตี๋ยวเรืออยุธยารสเด็ด ชามละ 25',
-        category: 'ก๋วยเตี๋ยว • ลูกชิ้นปิ้ง',
-        phone: '0821112233',
-        address: currentRiderLoc + ' (โซนหน้ามหาวิทยาลัย)',
-        lat: Number((currentRiderLat - 0.0045).toFixed(4)),
-        lng: Number((currentRiderLng + 0.0052).toFixed(4)),
-        is_open: true,
-        active_orders: 3,
-        rating: 4.7,
-      },
-      {
-        id: 4,
-        name: 'ข้าวหมูกรอบเตาถ่าน นายฮุย',
-        category: 'ข้าวหมูแดง • หมูกรอบ • เกี๊ยวกุ้ง',
-        phone: '0834445566',
-        address: currentRiderLoc + ' (ใกล้ศูนย์ราชการ / รพ.)',
-        lat: Number((currentRiderLat + 0.0065).toFixed(4)),
-        lng: Number((currentRiderLng - 0.0048).toFixed(4)),
-        is_open: true,
-        active_orders: 1,
-        rating: 4.9,
-      },
-      {
-        id: 5,
-        name: 'ชาไทยต้นตำรับ ชงสด 100% (Dumri Tea)',
-        category: 'ชาไทย • ชานมไข่มุก • ขนมหวาน',
-        phone: '0845556677',
-        address: currentRiderLoc + ' (ซอยหอนาฬิกาเก่า)',
-        lat: Number((currentRiderLat - 0.0025).toFixed(4)),
-        lng: Number((currentRiderLng - 0.0062).toFixed(4)),
-        is_open: true,
-        active_orders: 2,
-        rating: 4.9,
-      },
-    ];
+      return (data as any[]).map((row) => {
+        const id = Number(row.user_id);
+        const custom = customShops[id];
+        const rawLat = Number(row.lat);
+        const rawLng = Number(row.lng);
+        const lat = custom && Number.isFinite(Number(custom.lat))
+          ? Number(custom.lat)
+          : Number.isFinite(rawLat)
+          ? rawLat
+          : 0;
+        const lng = custom && Number.isFinite(Number(custom.lng))
+          ? Number(custom.lng)
+          : Number.isFinite(rawLng)
+          ? rawLng
+          : 0;
 
-    return defaultShops.map((s) => {
-      if (customShops[s.id]) {
         return {
-          ...s,
-          lat: customShops[s.id].lat,
-          lng: customShops[s.id].lng,
-          address: customShops[s.id].address || s.address,
+          id,
+          name: String(row.shop_name || `ร้านค้า #${id}`),
+          category: String(row.category || 'ร้านอาหาร'),
+          phone: String(row.phone || ''),
+          address: custom?.address || String(row.address_text || ''),
+          lat,
+          lng,
+          is_open: Boolean(row.is_open),
+          active_orders: activeCounts.get(id) || 0,
+          rating: Number.isFinite(Number(row.rating_avg)) ? Number(row.rating_avg) : 0,
         };
-      }
-      return s;
-    });
+      });
+    } catch {
+      return [];
+    }
   },
 
   /**
    * Set and persist a rider's online status (opening or closing job acceptance)
    */
   async setRiderOnlineStatus(riderId: number, isOnline: boolean) {
-    if (riderId === 1) {
+    if (Number.isFinite(riderId) && riderId > 0) {
+      try {
+        await supabase
+          .from('rider_profiles')
+          .update({ is_online: isOnline })
+          .eq('user_id', riderId);
+      } catch {}
+    }
+
+    try {
       await AsyncStorage.setItem('dumri_rider_is_online', isOnline ? 'true' : 'false');
       await AsyncStorage.setItem('dumri_rider_tracking_active', isOnline ? 'true' : 'false');
       if (!isOnline) {
         await AsyncStorage.removeItem('dumri_rider_next_gps_sync');
       }
-    }
+    } catch {}
+
     this.notifyFleetChange({ type: 'RIDER_STATUS_CHANGED', payload: { riderId, isOnline } });
   },
 
   /**
-   * Update and persist a rider's designated location
+   * Update and persist a rider's live location
    */
   async updateRiderLocation(riderId: number, lat: number, lng: number, locationName?: string) {
     let customRiders: Record<number, any> = {};
@@ -409,14 +387,29 @@ export const FleetService = {
       const raw = await AsyncStorage.getItem(STORAGE_KEY_CUSTOM_RIDER_LOCS);
       if (raw) customRiders = JSON.parse(raw);
     } catch {}
-    customRiders[riderId] = { lat: Number(lat.toFixed(4)), lng: Number(lng.toFixed(4)), location_name: locationName };
+    customRiders[riderId] = { lat: Number(lat.toFixed(5)), lng: Number(lng.toFixed(5)), location_name: locationName };
     await AsyncStorage.setItem(STORAGE_KEY_CUSTOM_RIDER_LOCS, JSON.stringify(customRiders));
 
-    // If updating rider 1 (device rider), also sync with device coords
-    if (riderId === 1) {
-      await AsyncStorage.setItem(STORAGE_KEY_RIDER_COORDS, JSON.stringify({ lat, lng }));
-      if (locationName) await AsyncStorage.setItem(STORAGE_KEY_RIDER_LOCATION, locationName);
+    if (Number.isFinite(riderId) && riderId > 0 && Number.isFinite(lat) && Number.isFinite(lng)) {
+      try {
+        await supabase.from('rider_locations').insert({
+          rider_id: riderId,
+          lat,
+          lng,
+        });
+      } catch {}
     }
+
+    // Sync local device coords only if this rider matches the currently signed-in device profile
+    try {
+      const activeRaw = await AsyncStorage.getItem('dumri_active_profile');
+      const activeProfile = activeRaw ? JSON.parse(activeRaw) : null;
+      if (activeProfile && Number(activeProfile.id) === Number(riderId)) {
+        await AsyncStorage.setItem(STORAGE_KEY_RIDER_COORDS, JSON.stringify({ lat, lng }));
+        if (locationName) await AsyncStorage.setItem(STORAGE_KEY_RIDER_LOCATION, locationName);
+      }
+    } catch {}
+
     this.notifyFleetChange({ type: 'RIDER_LOCATION_CHANGED', payload: { riderId, lat, lng, locationName } });
   },
 
@@ -429,56 +422,13 @@ export const FleetService = {
       const raw = await AsyncStorage.getItem(STORAGE_KEY_CUSTOM_SHOP_LOCS);
       if (raw) customShops = JSON.parse(raw);
     } catch {}
-    customShops[shopId] = { lat: Number(lat.toFixed(4)), lng: Number(lng.toFixed(4)), address };
+    customShops[shopId] = { lat: Number(lat.toFixed(5)), lng: Number(lng.toFixed(5)), address };
     await AsyncStorage.setItem(STORAGE_KEY_CUSTOM_SHOP_LOCS, JSON.stringify(customShops));
     this.notifyFleetChange({ type: 'SHOP_LOCATION_CHANGED', payload: { shopId, lat, lng, address } });
   },
 
   /**
-   * Smart auto-distribution of ALL riders and shops around the active GPS center
-   */
-  async autoDistributeAllLocations(centerLat?: number, centerLng?: number, baseName?: string) {
-    let lat = centerLat || 16.1914;
-    let lng = centerLng || 103.2893;
-    let loc = baseName || 'มหาสารคาม';
-    try {
-      const savedCoordsRaw = await AsyncStorage.getItem(STORAGE_KEY_RIDER_COORDS);
-      const savedName = await AsyncStorage.getItem(STORAGE_KEY_RIDER_LOCATION);
-      if (savedCoordsRaw) {
-        const c = JSON.parse(savedCoordsRaw);
-        if (c.lat && c.lng) {
-          lat = c.lat;
-          lng = c.lng;
-        }
-      }
-      if (savedName) loc = savedName;
-    } catch {}
-
-    const customRiders: Record<number, any> = {
-      1: { lat: Number(lat.toFixed(4)), lng: Number(lng.toFixed(4)), location_name: `${loc} (จุดประจำการสด GPS)` },
-      2: { lat: Number((lat + 0.0075).toFixed(4)), lng: Number((lng - 0.0062).toFixed(4)), location_name: `${loc} (โซนตะวันตก / เสริมไทย)` },
-      3: { lat: Number((lat - 0.0084).toFixed(4)), lng: Number((lng + 0.0091).toFixed(4)), location_name: `${loc} (โซนตะวันออก / หน้า มมส.)` },
-      4: { lat: Number((lat + 0.0115).toFixed(4)), lng: Number((lng + 0.0042).toFixed(4)), location_name: `${loc} (โซนเหนือ / หอนาฬิกา)` },
-      5: { lat: Number((lat - 0.0068).toFixed(4)), lng: Number((lng - 0.0075).toFixed(4)), location_name: `${loc} (โซนใต้ / รพ.ศูนย์)` },
-      6: { lat: Number((lat + 0.0035).toFixed(4)), lng: Number((lng + 0.0108).toFixed(4)), location_name: `${loc} (โซน มรภ.มหาสารคาม)` },
-      7: { lat: Number((lat - 0.0112).toFixed(4)), lng: Number((lng - 0.0035).toFixed(4)), location_name: `${loc} (โซนแก่งเลิงจาน)` },
-      8: { lat: Number((lat + 0.0082).toFixed(4)), lng: Number((lng + 0.0086).toFixed(4)), location_name: `${loc} (โซน บขส. มหาสารคาม)` },
-    };
-
-    const customShops: Record<number, any> = {
-      1: { lat: Number((lat + 0.0032).toFixed(4)), lng: Number((lng - 0.0028).toFixed(4)), address: `${loc} (หน้าตลาดโต้รุ่งเทศบาล)` },
-      2: { lat: Number((lat + 0.0042).toFixed(4)), lng: Number((lng + 0.0038).toFixed(4)), address: `${loc} (สาขาเสริมไทยคอมเพล็กซ์)` },
-      3: { lat: Number((lat - 0.0045).toFixed(4)), lng: Number((lng + 0.0052).toFixed(4)), address: `${loc} (โซนหน้ามหาวิทยาลัย)` },
-      4: { lat: Number((lat + 0.0065).toFixed(4)), lng: Number((lng - 0.0048).toFixed(4)), address: `${loc} (โซนศูนย์ราชการ / รพ.)` },
-      5: { lat: Number((lat - 0.0025).toFixed(4)), lng: Number((lng - 0.0062).toFixed(4)), address: `${loc} (ซอยหอนาฬิกาเก่า)` },
-    };
-
-    await AsyncStorage.setItem(STORAGE_KEY_CUSTOM_RIDER_LOCS, JSON.stringify(customRiders));
-    await AsyncStorage.setItem(STORAGE_KEY_CUSTOM_SHOP_LOCS, JSON.stringify(customShops));
-  },
-
-  /**
-   * Reset all custom locations back to default
+   * Reset all custom location overrides
    */
   async resetAllLocations() {
     await AsyncStorage.removeItem(STORAGE_KEY_CUSTOM_RIDER_LOCS);
@@ -496,10 +446,18 @@ export const FleetService = {
     focusTarget?: { type: 'rider' | 'shop'; id: number; zoom?: number } | null,
     initialTab: 'all' | 'riders' | 'shops' = 'riders'
   ): string {
-    const ridersJson = JSON.stringify(riders);
-    const shopsJson = JSON.stringify(shops);
-    const focusTargetJson = JSON.stringify(focusTarget || null);
-    const initialTabJson = JSON.stringify(initialTab || 'riders');
+    const safeJson = (v: unknown) =>
+      JSON.stringify(v)
+        .replace(/</g, '\\u003c')
+        .replace(/>/g, '\\u003e')
+        .replace(/\u2028/g, '\\u2028')
+        .replace(/\u2029/g, '\\u2029');
+    const ridersJson = safeJson(riders);
+    const shopsJson = safeJson(shops);
+    const focusTargetJson = safeJson(focusTarget || null);
+    const initialTabJson = safeJson(initialTab || 'riders');
+    const safeCenterLat = Number.isFinite(centerLat) ? centerLat : DEFAULT_LAUNCH_CENTER_LAT;
+    const safeCenterLng = Number.isFinite(centerLng) ? centerLng : DEFAULT_LAUNCH_CENTER_LNG;
 
     return `<!DOCTYPE html>
 <html>
@@ -784,10 +742,22 @@ export const FleetService = {
   </div>
 
   <script>
+    function escapeHtml(val) {
+      return String(val == null ? '' : val)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+    function safeTel(val) {
+      return String(val == null ? '' : val).replace(/[^0-9+]/g, '');
+    }
+
     var riders = ${ridersJson};
     var shops = ${shopsJson};
-    var centerLat = ${centerLat};
-    var centerLng = ${centerLng};
+    var centerLat = ${safeCenterLat};
+    var centerLng = ${safeCenterLng};
     var initialFocus = ${focusTargetJson};
     var initialTab = ${initialTabJson};
 
@@ -841,15 +811,24 @@ export const FleetService = {
 
     // Build Live Online Rider Markers
     riders.forEach(function(r) {
-      var isDevice = r.id === 1;
+      var rLat = Number(r.lat);
+      var rLng = Number(r.lng);
+      if (!isFinite(rLat) || !isFinite(rLng) || (rLat === 0 && rLng === 0)) return;
+      var rId = Number(r.id) || 0;
       var isOffline = r.status === 'offline';
       var isDelivering = r.status === 'delivering';
-      var radarCls = isOffline ? '' : (isDevice ? 'radar-red' : isDelivering ? 'radar-yellow' : 'radar-green');
-      var pinCls = isOffline ? 'pin-rider-offline' : (isDevice ? 'pin-rider-device' : isDelivering ? 'pin-rider-delivering' : 'pin-rider-avail');
-      var shortName = r.name.split(' ')[0];
+      var radarCls = isOffline ? '' : (isDelivering ? 'radar-yellow' : 'radar-green');
+      var pinCls = isOffline ? 'pin-rider-offline' : (isDelivering ? 'pin-rider-delivering' : 'pin-rider-avail');
+      var safeName = escapeHtml(r.name || 'ไรเดอร์');
+      var shortName = escapeHtml(String(r.name || 'ไรเดอร์').split(' ')[0]);
+      var safeLoc = escapeHtml(r.location_name || '-');
+      var safePlate = escapeHtml(r.plate || '-');
+      var safePhone = escapeHtml(r.phone || '-');
+      var safeBatt = Number.isFinite(Number(r.battery)) ? Math.round(Number(r.battery)) : 0;
+      var safeSpeed = Number.isFinite(Number(r.speed_kmh)) ? Math.round(Number(r.speed_kmh)) : 0;
 
       var iconHtml =
-        '<div class="custom-marker-wrapper" id="marker-wrapper-rider-' + r.id + '">' +
+        '<div class="custom-marker-wrapper" id="marker-wrapper-rider-' + rId + '">' +
           (!isOffline ? '<div class="radar-pulse ' + radarCls + '"></div>' : '') +
           '<div class="pin-circle ' + pinCls + '">🛵</div>' +
           '<div class="pin-label-pill">' +
@@ -865,43 +844,56 @@ export const FleetService = {
         iconAnchor: [30, 20]
       });
 
-      var m = L.marker([r.lat, r.lng], { icon: icon });
+      var m = L.marker([rLat, rLng], { icon: icon });
 
       var popupHtml =
         '<div class="popup-container">' +
           '<div class="popup-header">' +
-            '<span class="popup-title">🛵 ' + r.name + '</span>' +
+            '<span class="popup-title">🛵 ' + safeName + '</span>' +
             '<span class="popup-badge ' + (isOffline ? 'badge-grey' : r.status === 'available' ? 'badge-green' : 'badge-yellow') + '">' +
               (isOffline ? '🔴 ปิดรับงาน (ปิดแชร์พิกัด)' : r.status === 'available' ? '🟢 ออนไลน์พร้อมวิ่ง' : '⚡ กำลังส่ง') +
             '</span>' +
           '</div>' +
-          '<div class="popup-row">📍 <b>จุดประจำการ:</b> ' + r.location_name + '</div>' +
-          '<div class="popup-row">🌐 <b>พิกัด Google:</b> ' + (isOffline ? 'ปิดการแชร์พิกัด' : r.lat.toFixed(4) + ', ' + r.lng.toFixed(4)) + '</div>' +
+          '<div class="popup-row">📍 <b>จุดประจำการ:</b> ' + safeLoc + '</div>' +
+          '<div class="popup-row">🌐 <b>พิกัด Google:</b> ' + (isOffline ? 'ปิดการแชร์พิกัด' : rLat.toFixed(4) + ', ' + rLng.toFixed(4)) + '</div>' +
           (isOffline
             ? '<div class="popup-sub" style="color: #F87171; margin-top: 6px;">🛑 ไรเดอร์ปิดรับงานแล้ว ระบบหยุดการติดตามตำแหน่งเรียลไทม์</div>'
-            : '<div class="popup-row">🔋 <b>แบตเตอรี่:</b> ' + r.battery + '% | ⚡ <b>ความเร็ว:</b> ' + r.speed_kmh + ' กม./ชม.</div>' +
-              '<div class="popup-sub">ทะเบียน: ' + r.plate + ' • โทร: ' + r.phone + ' • อัปเดตพิกัดสดทุก 1 ชม.</div>') +
-          '<button type="button" class="popup-action-btn popup-msg-btn" data-rider-id="' + r.id + '">' +
+            : '<div class="popup-row">🔋 <b>แบตเตอรี่:</b> ' + safeBatt + '% | ⚡ <b>ความเร็ว:</b> ' + safeSpeed + ' กม./ชม.</div>' +
+              '<div class="popup-sub">ทะเบียน: ' + safePlate + ' • โทร: ' + safePhone + ' • อัปเดตพิกัดสดทุก 5 นาที</div>') +
+          '<button type="button" class="popup-action-btn popup-msg-btn" data-rider-id="' + rId + '">' +
             '💬 ส่งข้อความวิทยุสื่อสารหาไรเดอร์' +
           '</button>' +
-          '<a href="https://www.google.com/maps/search/?api=1&query=' + r.lat + ',' + r.lng + '" target="_blank" class="popup-gmap-btn">' +
+          '<a href="https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(rLat + ',' + rLng) + '" target="_blank" rel="noopener noreferrer" class="popup-gmap-btn">' +
             '🗺️ เปิดดูบน Google Maps เต็มจอ ↗' +
           '</a>' +
         '</div>';
 
       m.bindPopup(popupHtml, { minWidth: 230 });
       riderMarkers.push(m);
-      markerMap['rider_' + r.id] = m;
-      coordMap['rider_' + r.id] = [r.lat, r.lng];
+      markerMap['rider_' + rId] = m;
+      coordMap['rider_' + rId] = [rLat, rLng];
     });
 
     // Build Live Partner Shop Markers
     shops.forEach(function(s) {
+      var sLat = Number(s.lat);
+      var sLng = Number(s.lng);
+      if (!isFinite(sLat) || !isFinite(sLng) || (sLat === 0 && sLng === 0)) return;
+      var sId = Number(s.id) || 0;
+      var safeShopName = escapeHtml(s.name || 'ร้านค้า');
+      var safeShopShort = escapeHtml(String(s.name || 'ร้านค้า').split(' ')[0]);
+      var safeCategory = escapeHtml(s.category || 'ร้านอาหาร');
+      var safeRating = escapeHtml(s.rating != null ? s.rating : '-');
+      var safeAddress = escapeHtml(s.address || '-');
+      var safeActiveOrders = Number.isFinite(Number(s.active_orders)) ? Math.round(Number(s.active_orders)) : 0;
+      var safeShopPhoneText = escapeHtml(s.phone || '-');
+      var telHref = safeTel(s.phone);
+
       var iconHtml =
-        '<div class="custom-marker-wrapper" id="marker-wrapper-shop-' + s.id + '">' +
+        '<div class="custom-marker-wrapper" id="marker-wrapper-shop-' + sId + '">' +
           '<div class="pin-circle pin-shop">🏪</div>' +
           '<div class="pin-label-pill">' +
-            '<span>' + s.name.split(' ')[0] + '</span>' +
+            '<span>' + safeShopShort + '</span>' +
           '</div>' +
         '</div>';
 
@@ -912,30 +904,32 @@ export const FleetService = {
         iconAnchor: [30, 20]
       });
 
-      var m = L.marker([s.lat, s.lng], { icon: icon });
+      var m = L.marker([sLat, sLng], { icon: icon });
 
       var popupHtml =
         '<div class="popup-container">' +
           '<div class="popup-header">' +
-            '<span class="popup-title">🏪 ' + s.name + '</span>' +
+            '<span class="popup-title">🏪 ' + safeShopName + '</span>' +
             '<span class="popup-badge badge-blue">เปิดร้านค้า</span>' +
           '</div>' +
-          '<div class="popup-row">🍽️ <b>หมวดหมู่:</b> ' + s.category + ' | <span style="color: #FACC15;">★</span> ' + s.rating + '</div>' +
-          '<div class="popup-row">📍 <b>ที่อยู่:</b> ' + s.address + '</div>' +
-          '<div class="popup-row">🌐 <b>พิกัด Google:</b> ' + s.lat.toFixed(4) + ', ' + s.lng.toFixed(4) + '</div>' +
-          '<div class="popup-sub">📦 ออเดอร์กำลังทำ: ' + s.active_orders + ' รายการ • โทร: ' + s.phone + '</div>' +
-          '<a href="tel:' + s.phone + '" class="popup-action-btn popup-call-btn">' +
-            '📞 โทรหาร้านค้า (' + s.phone + ')' +
-          '</a>' +
-          '<a href="https://www.google.com/maps/search/?api=1&query=' + s.lat + ',' + s.lng + '" target="_blank" class="popup-gmap-btn">' +
+          '<div class="popup-row">🍽️ <b>หมวดหมู่:</b> ' + safeCategory + ' | <span style="color: #FACC15;">★</span> ' + safeRating + '</div>' +
+          '<div class="popup-row">📍 <b>ที่อยู่:</b> ' + safeAddress + '</div>' +
+          '<div class="popup-row">🌐 <b>พิกัด Google:</b> ' + sLat.toFixed(4) + ', ' + sLng.toFixed(4) + '</div>' +
+          '<div class="popup-sub">📦 ออเดอร์กำลังทำ: ' + safeActiveOrders + ' รายการ • โทร: ' + safeShopPhoneText + '</div>' +
+          (telHref
+            ? '<a href="tel:' + telHref + '" class="popup-action-btn popup-call-btn">' +
+                '📞 โทรหาร้านค้า (' + safeShopPhoneText + ')' +
+              '</a>'
+            : '') +
+          '<a href="https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(sLat + ',' + sLng) + '" target="_blank" rel="noopener noreferrer" class="popup-gmap-btn">' +
             '🗺️ เปิดดูบน Google Maps เต็มจอ ↗' +
           '</a>' +
         '</div>';
 
       m.bindPopup(popupHtml, { minWidth: 230 });
       shopMarkers.push(m);
-      markerMap['shop_' + s.id] = m;
-      coordMap['shop_' + s.id] = [s.lat, s.lng];
+      markerMap['shop_' + sId] = m;
+      coordMap['shop_' + sId] = [sLat, sLng];
     });
 
     var riderLayerGroup = L.featureGroup(riderMarkers);
@@ -1070,7 +1064,7 @@ export const FleetService = {
 
     Linking.openURL(url as string).catch(() => {
       // Fallback to web Google Maps link
-      Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${lat},${lng}`);
+      Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${lat},${lng}`).catch(() => {});
     });
   },
 
@@ -1079,7 +1073,7 @@ export const FleetService = {
    */
   openDirections(originLat: number, originLng: number, destLat: number, destLng: number) {
     const url = `https://www.google.com/maps/dir/?api=1&origin=${originLat},${originLng}&destination=${destLat},${destLng}&travelmode=two_wheeler`;
-    Linking.openURL(url);
+    Linking.openURL(url).catch(() => {});
   },
 
   /**
@@ -1128,18 +1122,8 @@ export const FleetService = {
       if (raw) return JSON.parse(raw);
     } catch {}
 
-    // Default mock history for realism
-    return [
-      {
-        id: Date.now() - 3600000,
-        rider_id: riderId,
-        rider_name: '',
-        sender: 'ศูนย์ควบคุม Dumri Admin',
-        message: 'ยินดีต้อนรับเข้าสู่กะวิ่งงาน Dumri วันนี้ สัญญาณดาวเทียม GPS เชื่อมต่อเรียบร้อย',
-        created_at: new Date(Date.now() - 3600000).toISOString(),
-        read: true,
-      },
-    ];
+    // Clean initial slate: No fake messages
+    return [];
   },
 
   /**
@@ -1149,6 +1133,134 @@ export const FleetService = {
     messageListeners.add(callback);
     return () => {
       messageListeners.delete(callback);
+    };
+  },
+
+  /**
+   * Major Platform Dispatch Algorithm:
+   * Finds online and available riders sorted by distance from the shop (closest first).
+   * Strict Rule: Max 3 concurrent unclosed jobs per rider.
+   * If a rider already has 3 unclosed jobs, the system automatically skips them
+   * and assigns to the next available rider, even if the busy rider is closer.
+   */
+  async findNearestAvailableRiders(
+    shopLat: number,
+    shopLng: number,
+    excludeRiderId?: number
+  ): Promise<Array<FleetRider & { distanceKm: number }>> {
+    const onlineRiders = await this.getOnlineRiders();
+    let maxRiderJobs = 3;
+    let allOrders: any[] = [];
+
+    // 1. Read authoritative active orders & max_rider_jobs from Supabase Cloud
+    try {
+      const [ordersRes, maxJobsRes] = await Promise.all([
+        supabase
+          .from('orders')
+          .select('id, rider_id, status')
+          .not('status', 'in', '(delivered,cancelled,merchant_rejected)')
+          .limit(200),
+        supabase
+          .from('app_settings')
+          .select('value')
+          .eq('key', 'max_rider_jobs')
+          .maybeSingle(),
+      ]);
+      if (ordersRes.data) {
+        allOrders = ordersRes.data;
+      }
+      if (maxJobsRes.data?.value) {
+        const parsedMax = parseInt(maxJobsRes.data.value, 10);
+        if (!isNaN(parsedMax) && parsedMax >= 1 && parsedMax <= 3) {
+          maxRiderJobs = parsedMax;
+        }
+      }
+    } catch {}
+
+    const availableRiders = onlineRiders.filter((r) => {
+      // Must be online/available or delivering with spare capacity and valid live coordinates
+      if (r.status === 'offline') return false;
+      if (excludeRiderId && r.id === excludeRiderId) return false;
+      if (r.battery <= 5) return false;
+      if (!Number.isFinite(r.lat) || !Number.isFinite(r.lng) || (r.lat === 0 && r.lng === 0)) return false;
+
+      // Count unclosed active jobs for this rider
+      const activeJobs = allOrders.filter(
+        (o) =>
+          o.rider_id === r.id &&
+          !['delivered', 'completed', 'cancelled'].includes(o.status)
+      );
+
+      // Strict Rule: Skip any rider who already has maxRiderJobs (default 3) or more active/unclosed jobs!
+      if (activeJobs.length >= maxRiderJobs) {
+        return false;
+      }
+      return true;
+    });
+
+    const ridersWithDistance = availableRiders.map((r) => {
+      const R = 6371; // km
+      const dLat = ((r.lat - shopLat) * Math.PI) / 180;
+      const dLon = ((r.lng - shopLng) * Math.PI) / 180;
+      const a =
+        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos((shopLat * Math.PI) / 180) *
+          Math.cos((r.lat * Math.PI) / 180) *
+          Math.sin(dLon / 2) *
+          Math.sin(dLon / 2);
+      const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+      const distanceKm = Number((R * c).toFixed(2));
+      return { ...r, distanceKm };
+    });
+
+    return ridersWithDistance.sort((a, b) => a.distanceKm - b.distanceKm);
+  },
+
+  /**
+   * Major Platform SLA Reassignment Engine:
+   * Drops order from delayed rider and fast-dispatches to the nearest available rider.
+   */
+  async autoReassignOrder(
+    orderId: number | string,
+    currentRiderId: number,
+    shopCoords: { lat: number; lng: number },
+    reason: string = 'ไรเดอร์ไม่เคลื่อนที่เข้าหาร้านเกินกำหนด SLA 5 นาที'
+  ): Promise<{ success: boolean; newRider: (FleetRider & { distanceKm: number }) | null; message: string }> {
+    const candidates = await this.findNearestAvailableRiders(shopCoords.lat, shopCoords.lng, currentRiderId);
+
+    if (candidates.length === 0) {
+      await this.sendDispatchMessage(
+        currentRiderId,
+        'ระบบ SLA Dumri',
+        `⚠️ แจ้งเตือนฉุกเฉิน: ตรวจพบความล่าช้า แต่ยังไม่พบไรเดอร์สำรองในพื้นที่ กรุณารีบเดินทางไปรับอาหารทันที`
+      );
+      return {
+        success: false,
+        newRider: null,
+        message: 'ไม่พบไรเดอร์สำรองที่ว่างในบริเวณใกล้เคียง',
+      };
+    }
+
+    const nextBestRider = candidates[0];
+
+    // Send dispatch notice to old rider
+    await this.sendDispatchMessage(
+      currentRiderId,
+      'ศูนย์กระจายงาน Dumri SLA',
+      `🛑 ระบบได้ทำการตัดออเดอร์ #${orderId} ออกจากท่านอัตโนมัติ เนื่องจาก: ${reason} (พักการยิงงาน 15 นาที)`
+    );
+
+    // Send high-priority dispatch to new rider
+    await this.sendDispatchMessage(
+      nextBestRider.id,
+      'ศูนย์กระจายงาน Dumri SLA (ด่วน)',
+      `🚀 ออเดอร์เร่งด่วน #${orderId}: มอบหมายให้ท่านแทนเนื่องจากท่านอยู่ใกล้ร้านที่สุด (${nextBestRider.distanceKm} กม.) อาหารพร้อมส่งแล้ว กรุณาเริ่มนำทางทันที`
+    );
+
+    return {
+      success: true,
+      newRider: nextBestRider,
+      message: `โอนย้ายออเดอร์ #${orderId} ให้ไรเดอร์ ${nextBestRider.name} เรียบร้อย (ห่างจากร้าน ${nextBestRider.distanceKm} กม.)`,
     };
   },
 };

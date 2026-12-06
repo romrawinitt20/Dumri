@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import {
   View,
   Text,
@@ -11,1047 +11,1440 @@ import {
   ActivityIndicator,
   Modal,
   TextInput,
-  Alert,
+  Image,
 } from 'react-native';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useAuth } from '../../src/context/AuthContext';
-import { useRouter } from 'expo-router';
+import { supabase } from '../../src/lib/supabase';
 import { DemoStore, type DemoOrder } from '../../src/services/demoStore';
 import {
   WithdrawalService,
-  WithdrawalRequest,
+  type WithdrawalRequest,
 } from '../../src/services/withdrawalService';
-import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
-import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
+import { calculateMerchantPlatformFee, getMerchantGpTier } from '../../src/utils/pricing';
+import { MerchantProfileService } from '../../src/services/merchantProfileService';
+import {
+  PlatformSettingsService,
+  type MerchantEffectiveTierInfo,
+} from '../../src/services/platformSettingsService';
+import { DEFAULT_MERCHANT_VAT_CONFIG, type MerchantVatConfig } from '../../src/utils/vat';
+import { TabIcon } from '../../src/components/TabIcon';
+import { useMerchantStaffSession } from '../../src/hooks/useMerchantStaffSession';
+import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
+import { makeFontStyle } from '../../src/theme/typography';
+import {
+  MERCHANT_COLORS,
+  MERCHANT_RADIUS,
+  MERCHANT_SHADOW,
+  MERCHANT_HERO_SHADOW,
+} from '../../src/constants/merchantTheme';
+import { showAlert } from '../../src/utils/alert';
 
-type PeriodType = 'today' | 'week' | 'month' | 'last_month';
+type ScreenMode = 'wallet' | 'insights';
+type InsightsTab = 'overview' | 'sales' | 'traffic' | 'customers' | 'menu';
+type InsightsPeriod = 'today' | 'yesterday' | '7d' | '30d' | '90d';
+
+const PERIOD_OPTIONS: Array<{ key: InsightsPeriod; label: string }> = [
+  { key: 'today', label: 'วันนี้' },
+  { key: 'yesterday', label: 'เมื่อวาน' },
+  { key: '7d', label: '7 วันที่ผ่านมา' },
+  { key: '30d', label: '30 วันที่ผ่านมา' },
+  { key: '90d', label: '90 วันที่ผ่านมา' },
+];
+
+const INSIGHTS_TABS: Array<{ key: InsightsTab; label: string }> = [
+  { key: 'overview', label: 'ภาพรวม' },
+  { key: 'sales', label: 'ยอดขาย' },
+  { key: 'traffic', label: 'การเข้าชม' },
+  { key: 'customers', label: 'ลูกค้า' },
+  { key: 'menu', label: 'เมนู' },
+];
+
+function formatMoney(v: number): string {
+  return `฿${Number(v || 0).toLocaleString('th-TH', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+function formatShortThaiDate(iso?: string): string {
+  if (!iso) return '-';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '-';
+  const months = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
+  return `${d.getDate()} ${months[d.getMonth()]}`;
+}
+
+function formatTimeHHMM(iso?: string): string {
+  if (!iso) return '--:--';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '--:--';
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+function getPeriodBounds(period: InsightsPeriod): { start: number; end: number; prevStart: number; prevEnd: number } {
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const dayMs = 24 * 3600 * 1000;
+  if (period === 'today') {
+    return { start: startOfToday, end: Date.now(), prevStart: startOfToday - dayMs, prevEnd: startOfToday };
+  }
+  if (period === 'yesterday') {
+    return {
+      start: startOfToday - dayMs,
+      end: startOfToday,
+      prevStart: startOfToday - 2 * dayMs,
+      prevEnd: startOfToday - dayMs,
+    };
+  }
+  const days = period === '7d' ? 7 : period === '30d' ? 30 : 90;
+  const start = startOfToday - (days - 1) * dayMs;
+  return { start, end: Date.now(), prevStart: start - days * dayMs, prevEnd: start };
+}
+
+function computeOrderNet(o: DemoOrder, totalCount: number): number {
+  if (typeof o.merchant_payout === 'number' && o.merchant_payout > 0) return Number(o.merchant_payout);
+  const sub = Number(o.subtotal || 0);
+  const tier = getMerchantGpTier(totalCount);
+  const gp = (sub * (o.gp_percent ?? tier.gpPercent)) / 100;
+  const fee = o.merchant_platform_fee ?? calculateMerchantPlatformFee(sub);
+  return Math.max(0, Number((sub - gp - fee).toFixed(2)));
+}
+
+/** Clean Zero-Dependency Cross-Platform Area/Bar Trend Chart */
+function CleanTrendChart({
+  points,
+  accentColor = MERCHANT_COLORS.teal,
+  unitPrefix = '',
+}: {
+  points: Array<{ label: string; value: number }>;
+  accentColor?: string;
+  unitPrefix?: string;
+}) {
+  const maxVal = Math.max(1, ...points.map((p) => p.value));
+
+  if (Platform.OS === 'web') {
+    const W = 560;
+    const H = 160;
+    const padL = 36;
+    const padR = 14;
+    const padT = 14;
+    const padB = 26;
+    const chartW = W - padL - padR;
+    const chartH = H - padT - padB;
+    const stepX = points.length > 1 ? chartW / (points.length - 1) : chartW;
+
+    const coords = points.map((p, i) => ({
+      x: padL + i * stepX,
+      y: padT + chartH - (p.value / maxVal) * chartH,
+      label: p.label,
+      value: p.value,
+    }));
+
+    const linePath = coords.map((c, i) => `${i === 0 ? 'M' : 'L'} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`).join(' ');
+    const areaPath =
+      coords.length > 0
+        ? `${linePath} L ${coords[coords.length - 1].x.toFixed(1)} ${(padT + chartH).toFixed(1)} L ${coords[0].x.toFixed(1)} ${(padT + chartH).toFixed(1)} Z`
+        : '';
+
+    const yTicks = [0, 0.5, 1].map((r) => ({
+      y: padT + chartH - r * chartH,
+      label: `${unitPrefix}${Math.round(maxVal * r)}`,
+    }));
+
+    const labelStep = Math.max(1, Math.ceil(coords.length / 6));
+
+    return (
+      <View style={{ width: '100%', paddingTop: 6 }}>
+        <svg viewBox={`0 0 ${W} ${H}`} style={{ width: '100%', height: 170, display: 'block' }}>
+          <defs>
+            <linearGradient id="dumriAreaGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor={accentColor} stopOpacity="0.32" />
+              <stop offset="100%" stopColor={accentColor} stopOpacity="0.02" />
+            </linearGradient>
+          </defs>
+          {yTicks.map((t, idx) => (
+            <g key={idx}>
+              <line
+                x1={padL}
+                y1={t.y}
+                x2={W - padR}
+                y2={t.y}
+                stroke="#E2E8F0"
+                strokeWidth="1"
+                strokeDasharray={idx === 0 ? undefined : '3 3'}
+              />
+              <text x={padL - 6} y={t.y + 4} textAnchor="end" fontSize="10" fill="#94A3B8">
+                {t.label}
+              </text>
+            </g>
+          ))}
+          {areaPath ? <path d={areaPath} fill="url(#dumriAreaGrad)" /> : null}
+          {linePath ? (
+            <path d={linePath} fill="none" stroke={accentColor} strokeWidth="2.2" strokeLinejoin="round" />
+          ) : null}
+          {coords.map((c, idx) =>
+            idx % labelStep === 0 || idx === coords.length - 1 ? (
+              <text key={idx} x={c.x} y={H - 6} textAnchor="middle" fontSize="10" fill="#94A3B8">
+                {c.label}
+              </text>
+            ) : null
+          )}
+        </svg>
+      </View>
+    );
+  }
+
+  // Clean Native Bar Fallback
+  return (
+    <View style={styles.nativeChartWrap}>
+      <View style={styles.nativeBarsRow}>
+        {points.slice(-12).map((p, idx) => {
+          const pct = p.value > 0 ? Math.max(6, Math.round((p.value / maxVal) * 100)) : 0;
+          return (
+            <View key={idx} style={styles.nativeBarCol}>
+              <View style={styles.nativeBarTrack}>
+                <View
+                  style={[
+                    styles.nativeBarFill,
+                    { height: `${pct}%` as any, backgroundColor: accentColor },
+                  ]}
+                />
+              </View>
+              <Text style={styles.nativeBarLabel} numberOfLines={1}>
+                {p.label}
+              </Text>
+            </View>
+          );
+        })}
+      </View>
+    </View>
+  );
+}
+
+/** Clean Cross-Platform Customer Donut Chart (Screenshot 2 & 5) */
+function CleanDonutChart({
+  total,
+  segments,
+}: {
+  total: number;
+  segments: Array<{ label: string; count: number; color: string }>;
+}) {
+  if (Platform.OS === 'web') {
+    const size = 128;
+    const stroke = 16;
+    const r = (size - stroke) / 2;
+    const circ = 2 * Math.PI * r;
+    const safeTotal = Math.max(1, total);
+    let offsetAcc = 0;
+
+    return (
+      <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
+        <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
+          <circle
+            cx={size / 2}
+            cy={size / 2}
+            r={r}
+            fill="none"
+            stroke="#EEF1F5"
+            strokeWidth={stroke}
+          />
+          {total > 0 &&
+            segments.map((seg, i) => {
+              const frac = seg.count / safeTotal;
+              const dash = frac * circ;
+              const el = (
+                <circle
+                  key={i}
+                  cx={size / 2}
+                  cy={size / 2}
+                  r={r}
+                  fill="none"
+                  stroke={seg.color}
+                  strokeWidth={stroke}
+                  strokeDasharray={`${dash} ${circ - dash}`}
+                  strokeDashoffset={-offsetAcc}
+                  transform={`rotate(-90 ${size / 2} ${size / 2})`}
+                />
+              );
+              offsetAcc += dash;
+              return el;
+            })}
+        </svg>
+        <View style={styles.donutCenter}>
+          <Text style={styles.donutCenterLabel}>ลูกค้าทั้งหมด</Text>
+          <Text style={styles.donutCenterVal}>{total}</Text>
+        </View>
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.nativeDonutCircle}>
+      <Text style={styles.donutCenterLabel}>ลูกค้าทั้งหมด</Text>
+      <Text style={styles.donutCenterVal}>{total}</Text>
+    </View>
+  );
+}
 
 export default function MerchantReportsScreen() {
   const router = useRouter();
-  const { profile, signOut } = useAuth();
-  const [period, setPeriod] = useState<PeriodType>('today');
+  const params = useLocalSearchParams<{ mode?: string }>();
+  const { profile } = useAuth();
+  const { isOwner, isStaff, can } = useMerchantStaffSession();
+  const sheetBottomPad = useSafeSheetPadding(18);
+  const merchantId = Number(profile?.id || 0);
+  const shopName = profile?.full_name || 'ร้านค้า DUMRI';
+
+  const [mode, setMode] = useState<ScreenMode>(
+    params.mode === 'insights' ? 'insights' : 'wallet'
+  );
+  const [insightsTab, setInsightsTab] = useState<InsightsTab>('overview');
+  const [period, setPeriod] = useState<InsightsPeriod>('today');
+  const [trafficMetric, setTrafficMetric] = useState<'visitors' | 'orders'>('visitors');
+  const [customerTrendTab, setCustomerTrendTab] = useState<'new' | 'regular' | 'returning'>('new');
+
   const [orders, setOrders] = useState<DemoOrder[]>([]);
+  const [businessType, setBusinessType] = useState<'food' | 'laundry'>('food');
+  const [shopViews, setShopViews] = useState<any>({ today: 0, yesterday: 0, last7Days: 0, days30: 0, days90: 0 });
+  const [merchantVat, setMerchantVat] = useState<MerchantVatConfig>(DEFAULT_MERCHANT_VAT_CONFIG);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [menuSortBy, setMenuSortBy] = useState<'quantity' | 'revenue'>('quantity');
 
-  // Merchant Wallet & On-Demand Withdrawal state
-  const [merchantBalance, setMerchantBalance] = useState<number>(3450);
-  const [merchantWithdrawals, setMerchantWithdrawals] = useState<WithdrawalRequest[]>([]);
-  const [showWithdrawModal, setShowWithdrawModal] = useState<boolean>(false);
-  const [withdrawAmount, setWithdrawAmount] = useState<string>('');
-  const [withdrawing, setWithdrawing] = useState<boolean>(false);
-  const [showAllWithdrawalsModal, setShowAllWithdrawalsModal] = useState<boolean>(false);
+  // Wallet & T+1 Withdrawal State
+  const [merchantBalance, setMerchantBalance] = useState(0);
+  const [merchantWithdrawable, setMerchantWithdrawable] = useState(0);
+  const [merchantLockedToday, setMerchantLockedToday] = useState(0);
+  const [withdrawals, setWithdrawals] = useState<WithdrawalRequest[]>([]);
+  const [showWithdrawModal, setShowWithdrawModal] = useState(false);
+  const [withdrawAmount, setWithdrawAmount] = useState('');
+  const [withdrawing, setWithdrawing] = useState(false);
+  const isWithdrawingRef = useRef(false);
+  const [showAllWithdrawalsModal, setShowAllWithdrawalsModal] = useState(false);
   const [allWithdrawalsFilter, setAllWithdrawalsFilter] = useState<'all' | 'pending' | 'completed' | 'rejected'>('all');
-
-  // Interactive Report & Drill-Down Modal state
-  const [showReportDetailModal, setShowReportDetailModal] = useState<boolean>(false);
-  const [reportDetailTab, setReportDetailTab] = useState<'net' | 'sales' | 'gp' | 'orders'>('net');
-  const [orderSearchQuery, setOrderSearchQuery] = useState<string>('');
-  const [orderStatusFilter, setOrderStatusFilter] = useState<'all' | 'delivered' | 'delivering' | 'placed'>('all');
-  const [selectedDetailOrder, setSelectedDetailOrder] = useState<DemoOrder | null>(null);
-
-  const openReportDetailModal = (tab: 'net' | 'sales' | 'gp' | 'orders') => {
-    setReportDetailTab(tab);
-    setOrderSearchQuery('');
-    setOrderStatusFilter('all');
-    setShowReportDetailModal(true);
-  };
+  const [previewSlipUrl, setPreviewSlipUrl] = useState<string | null>(null);
+  const [effectiveTier, setEffectiveTier] = useState<MerchantEffectiveTierInfo>(() => {
+    const base = PlatformSettingsService.getMerchantGpTier(0);
+    const syncS = PlatformSettingsService.getSettingsSync();
+    return {
+      ...base,
+      source: 'monthly_orders',
+      merchantFeeAmount:
+        syncS.merchant_fee_enabled && syncS.merchant_fee_type !== 'none'
+          ? syncS.merchant_flat_fee ?? 2
+          : 0,
+      tierLadder: [],
+    };
+  });
 
   useEffect(() => {
-    loadReportsData();
-
-    const unsubOrders = DemoStore.subscribeOrders(() => {
-      loadReportsData();
-    });
-
-    const unsubWithdrawals = WithdrawalService.subscribe(() => {
-      loadReportsData();
-    });
-
-    let handleCustom: any = null;
-    if (Platform.OS === 'web' && typeof window !== 'undefined') {
-      handleCustom = () => {
-        loadReportsData();
-      };
-      window.addEventListener('dumri_merchant_wallet_event' as any, handleCustom);
+    if (isStaff) {
+      setMode('insights');
+      return;
     }
+    if (params.mode === 'insights') setMode('insights');
+    else if (params.mode === 'wallet') setMode('wallet');
+  }, [params.mode, isStaff]);
 
-    return () => {
-      unsubOrders();
-      unsubWithdrawals();
-      if (Platform.OS === 'web' && typeof window !== 'undefined' && handleCustom) {
-        window.removeEventListener('dumri_merchant_wallet_event' as any, handleCustom);
-      }
-    };
-  }, [profile]);
-
-  const loadReportsData = async () => {
+  const loadData = useCallback(async () => {
+    if (!merchantId) {
+      setOrders([]);
+      setWithdrawals([]);
+      setLoading(false);
+      setRefreshing(false);
+      return;
+    }
     try {
-      setLoading(true);
-      const merchantId = profile?.id || 2;
       const allOrders = await DemoStore.getOrders();
-      // Filter strictly for this merchant (fallback to merchant_id === 2 or Khao Man Gai Midnight)
-      let merchantOrders = allOrders.filter(
+      const validOrders = allOrders.filter(
         (o) =>
-          (o.merchant_id === merchantId ||
-            (!profile?.id && o.merchant_id === 2) ||
-            o.shop_name?.includes('Khao Man Gai')) &&
-          o.status !== 'cancelled'
+          o.merchant_id === merchantId &&
+          o.status !== 'cancelled' &&
+          o.status !== 'merchant_rejected'
       );
-      if (merchantOrders.length === 0) {
-        merchantOrders = allOrders.filter((o) => o.merchant_id === 2 && o.status !== 'cancelled');
-      }
-      setOrders(merchantOrders);
+      setOrders(validOrders);
+      setShopViews(DemoStore.getShopViewStats(merchantId));
+      try {
+        const { data: mpBiz } = await supabase
+          .from('merchant_profiles')
+          .select('business_type')
+          .eq('user_id', merchantId)
+          .maybeSingle();
+        if (mpBiz) {
+          setBusinessType(mpBiz.business_type === 'laundry' ? 'laundry' : 'food');
+        }
+      } catch {}
+      MerchantProfileService.getMerchantVatConfig(merchantId)
+        .then((cfg) => setMerchantVat(cfg))
+        .catch(() => {});
 
-      // Load wallet balance and withdrawal requests
-      const [bal, wList] = await Promise.all([
-        WithdrawalService.getMerchantWalletBalance(merchantId),
+      const [tPlusOne, wList, resolvedTier] = await Promise.all([
+        WithdrawalService.getWithdrawableSummary('merchant', merchantId),
         WithdrawalService.getAllRequests({
           requester_type: 'merchant',
+          requester_id: merchantId,
         }),
+        PlatformSettingsService.resolveMerchantEffectiveTier(merchantId),
       ]);
-      const myWithdrawals = wList.filter(
-        (w) =>
-          w.requester_id === merchantId ||
-          w.requester_id === 2 ||
-          w.requester_id === 1 ||
-          w.shop_name?.includes('Khao Man Gai') ||
-          (profile?.full_name && w.shop_name?.includes(profile.full_name))
-      );
-      setMerchantBalance(bal);
-      setMerchantWithdrawals(myWithdrawals);
-    } catch (err: any) {
-      console.warn('Error loading merchant reports:', err.message);
+      setMerchantBalance(tPlusOne.totalBalance);
+      setMerchantWithdrawable(tPlusOne.withdrawableAmount);
+      setMerchantLockedToday(tPlusOne.lockedTodayAmount);
+      setWithdrawals(wList.filter((w) => w.requester_id === merchantId));
+      setEffectiveTier(resolvedTier);
+    } catch (e) {
+      console.warn('Reports load warning:', e);
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  };
+  }, [merchantId]);
 
-  const handleMerchantWithdraw = async () => {
-    const num = Number(withdrawAmount);
-    if (isNaN(num) || num <= 0) {
-      Alert.alert('จำนวนเงินไม่ถูกต้อง', 'กรุณาระบุจำนวนเงินที่ต้องการถอน');
+  useEffect(() => {
+    loadData();
+    const unsubOrders = DemoStore.subscribeOrders(() => loadData());
+    const unsubW = WithdrawalService.subscribe(() => loadData());
+    return () => {
+      unsubOrders();
+      unsubW();
+    };
+  }, [loadData]);
+
+  // Period Analytics (Strictly computed from real orders)
+  const analytics = useMemo(() => {
+    const { start, end, prevStart, prevEnd } = getPeriodBounds(period);
+    const inPeriod = orders.filter((o) => {
+      const t = new Date(o.placed_at).getTime();
+      return t >= start && t <= end;
+    });
+    const inPrev = orders.filter((o) => {
+      const t = new Date(o.placed_at).getTime();
+      return t >= prevStart && t < prevEnd;
+    });
+
+    const grossSales = inPeriod.reduce((s, o) => s + Number(o.subtotal || 0), 0);
+    const prevGrossSales = inPrev.reduce((s, o) => s + Number(o.subtotal || 0), 0);
+    const netRevenue = inPeriod.reduce((s, o) => s + computeOrderNet(o, orders.length), 0);
+    const prevNetRevenue = inPrev.reduce((s, o) => s + computeOrderNet(o, orders.length), 0);
+    const orderCount = inPeriod.length;
+    const prevOrderCount = inPrev.length;
+    const avgOrder = orderCount > 0 ? grossSales / orderCount : 0;
+    const prevAvgOrder = prevOrderCount > 0 ? prevGrossSales / prevOrderCount : 0;
+
+    // Customer segmentation from real order history
+    const lifetimeCountByCustomer = new Map<string, number>();
+    orders.forEach((o) => {
+      const key = o.customer_phone || String(o.customer_id || o.customer_name || o.id);
+      lifetimeCountByCustomer.set(key, (lifetimeCountByCustomer.get(key) || 0) + 1);
+    });
+    const periodCustomerKeys = new Set<string>();
+    inPeriod.forEach((o) => {
+      const key = o.customer_phone || String(o.customer_id || o.customer_name || o.id);
+      periodCustomerKeys.add(key);
+    });
+    let newCust = 0;
+    let regularCust = 0;
+    let returningCust = 0;
+    periodCustomerKeys.forEach((k) => {
+      const c = lifetimeCountByCustomer.get(k) || 1;
+      if (c <= 1) newCust += 1;
+      else if (c >= 3) regularCust += 1;
+      else returningCust += 1;
+    });
+    const totalCust = periodCustomerKeys.size;
+
+    // Views & real organic conversion metrics (100% real tracked data — zero synthetic multipliers)
+    const visitors =
+      period === 'today'
+        ? Number(shopViews?.today || 0)
+        : period === 'yesterday'
+        ? Number(shopViews?.yesterday || 0)
+        : period === '7d'
+        ? Number(shopViews?.last7Days || 0)
+        : period === '30d'
+        ? Number(shopViews?.days30 || shopViews?.month || 0)
+        : Number(shopViews?.days90 || shopViews?.month || 0);
+    const orderRate = visitors > 0 ? Math.min(100, Math.round((orderCount / visitors) * 100)) : 0;
+
+    // Top 10 best-selling menu items
+    const menuMap = new Map<string, { name: string; qty: number; sales: number }>();
+    const pairMap = new Map<string, { a: string; b: string; count: number; priceA: number; priceB: number }>();
+
+    inPeriod.forEach((o) => {
+      const items = Array.isArray(o.items) ? o.items : [];
+      items.forEach((it) => {
+        const key = it.name || 'เมนูอาหาร';
+        const cur = menuMap.get(key) || { name: key, qty: 0, sales: 0 };
+        cur.qty += Number(it.quantity || 1);
+        cur.sales += Number(it.price || 0) * Number(it.quantity || 1);
+        menuMap.set(key, cur);
+      });
+      // Co-occurrence combos (real paired orders)
+      const uniqueNames = Array.from(new Set(items.map((it) => it.name).filter(Boolean))).sort();
+      for (let i = 0; i < uniqueNames.length; i++) {
+        for (let j = i + 1; j < uniqueNames.length; j++) {
+          const pk = `${uniqueNames[i]}|||${uniqueNames[j]}`;
+          const itemA = items.find((x) => x.name === uniqueNames[i]);
+          const itemB = items.find((x) => x.name === uniqueNames[j]);
+          const prev = pairMap.get(pk) || {
+            a: uniqueNames[i],
+            b: uniqueNames[j],
+            count: 0,
+            priceA: Number(itemA?.price || 0),
+            priceB: Number(itemB?.price || 0),
+          };
+          prev.count += 1;
+          pairMap.set(pk, prev);
+        }
+      }
+    });
+
+    const topMenus = Array.from(menuMap.values())
+      .sort((a, b) => b.qty - a.qty || b.sales - a.sales)
+      .slice(0, 10);
+    const pairedCombos = Array.from(pairMap.values())
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 5);
+
+    // Trend buckets (100% real orders & real customer segments)
+    let salesTrend: Array<{ label: string; value: number }> = [];
+    let orderTrend: Array<{ label: string; value: number }> = [];
+    let newCustTrend: Array<{ label: string; value: number }> = [];
+    let regularCustTrend: Array<{ label: string; value: number }> = [];
+    let returningCustTrend: Array<{ label: string; value: number }> = [];
+    const classifyCustomer = (o: DemoOrder): 'new' | 'regular' | 'returning' => {
+      const key = o.customer_phone || String(o.customer_id || o.customer_name || o.id);
+      const c = lifetimeCountByCustomer.get(key) || 1;
+      if (c <= 1) return 'new';
+      if (c >= 3) return 'regular';
+      return 'returning';
+    };
+    if (period === 'today' || period === 'yesterday') {
+      const buckets = [0, 4, 8, 12, 16, 20];
+      salesTrend = buckets.map((h) => ({ label: `${String(h).padStart(2, '0')}:00`, value: 0 }));
+      orderTrend = buckets.map((h) => ({ label: `${String(h).padStart(2, '0')}:00`, value: 0 }));
+      newCustTrend = buckets.map((h) => ({ label: `${String(h).padStart(2, '0')}:00`, value: 0 }));
+      regularCustTrend = buckets.map((h) => ({ label: `${String(h).padStart(2, '0')}:00`, value: 0 }));
+      returningCustTrend = buckets.map((h) => ({ label: `${String(h).padStart(2, '0')}:00`, value: 0 }));
+      inPeriod.forEach((o) => {
+        const hr = new Date(o.placed_at).getHours();
+        const bIdx = Math.min(buckets.length - 1, Math.floor(hr / 4));
+        salesTrend[bIdx].value += Number(o.subtotal || 0);
+        orderTrend[bIdx].value += 1;
+        const seg = classifyCustomer(o);
+        if (seg === 'new') newCustTrend[bIdx].value += 1;
+        else if (seg === 'regular') regularCustTrend[bIdx].value += 1;
+        else returningCustTrend[bIdx].value += 1;
+      });
+    } else {
+      const numDays = period === '7d' ? 7 : 10;
+      const spanMs = Math.max(1, end - start);
+      const stepMs = spanMs / numDays;
+      salesTrend = Array.from({ length: numDays }, (_, i) => {
+        const d = new Date(start + i * stepMs);
+        return { label: `${d.getDate()}/${d.getMonth() + 1}`, value: 0 };
+      });
+      orderTrend = salesTrend.map((p) => ({ ...p, value: 0 }));
+      newCustTrend = salesTrend.map((p) => ({ ...p, value: 0 }));
+      regularCustTrend = salesTrend.map((p) => ({ ...p, value: 0 }));
+      returningCustTrend = salesTrend.map((p) => ({ ...p, value: 0 }));
+      inPeriod.forEach((o) => {
+        const t = new Date(o.placed_at).getTime();
+        const bIdx = Math.min(numDays - 1, Math.max(0, Math.floor((t - start) / stepMs)));
+        salesTrend[bIdx].value += Number(o.subtotal || 0);
+        orderTrend[bIdx].value += 1;
+        const seg = classifyCustomer(o);
+        if (seg === 'new') newCustTrend[bIdx].value += 1;
+        else if (seg === 'regular') regularCustTrend[bIdx].value += 1;
+        else returningCustTrend[bIdx].value += 1;
+      });
+    }
+
+    const latestTodayOrder = orders.find(
+      (o) => new Date(o.placed_at).toDateString() === new Date().toDateString()
+    );
+
+    return {
+      grossSales,
+      grossDelta: grossSales - prevGrossSales,
+      netRevenue,
+      netDelta: netRevenue - prevNetRevenue,
+      orderCount,
+      orderDelta: orderCount - prevOrderCount,
+      avgOrder,
+      avgDelta: avgOrder - prevAvgOrder,
+      visitors,
+      orderRate,
+      totalCust,
+      newCust,
+      regularCust,
+      returningCust,
+      topMenus,
+      pairedCombos,
+      salesTrend,
+      orderTrend,
+      newCustTrend,
+      regularCustTrend,
+      returningCustTrend,
+      latestTodayOrder,
+    };
+  }, [orders, period, shopViews]);
+
+  // Daily grouped transferred history for Wallet Mode (Screenshot 7)
+  const completedTransfers = useMemo(
+    () => withdrawals.filter((w) => w.status === 'completed'),
+    [withdrawals]
+  );
+
+  const handleWithdrawSubmit = async () => {
+    if (!merchantId) return;
+    if (!isOwner || !can('access_wallet_withdraw')) {
+      showAlert('สงวนสิทธิ์เฉพาะเจ้าของร้าน', 'พนักงานไม่สามารถถอนเงินออกจากกระเป๋าร้านค้าได้');
       return;
     }
-    if (num > merchantBalance) {
-      Alert.alert('ยอดเงินไม่เพียงพอ', `ยอดเงินพร้อมถอนของร้านค้าคือ ฿${merchantBalance.toLocaleString()}`);
+    if (isWithdrawingRef.current) return;
+    const num = Number(withdrawAmount);
+    if (!Number.isFinite(num) || num <= 0) {
+      showAlert('จำนวนเงินไม่ถูกต้อง', 'กรุณากรอกจำนวนเงินที่ต้องการถอน');
+      return;
+    }
+    if (num > merchantWithdrawable) {
+      showAlert(
+        'เกินยอดพร้อมถอน',
+        merchantLockedToday > 0
+          ? `ยอดพร้อมถอนขณะนี้คือ ${formatMoney(merchantWithdrawable)} (ยอดขายวันนี้ ${formatMoney(merchantLockedToday)} จะถอนได้พรุ่งนี้หลัง 00:00 น.)`
+          : `ยอดพร้อมถอนขณะนี้คือ ${formatMoney(merchantWithdrawable)}`
+      );
       return;
     }
 
     try {
+      isWithdrawingRef.current = true;
       setWithdrawing(true);
-      const merchantId = profile?.id || 2;
       const newReq = await WithdrawalService.createWithdrawalRequest({
         requester_type: 'merchant',
         requester_id: merchantId,
-        requester_name: profile?.full_name || 'คุณสมชาย ค้าขายดี',
-        shop_name: 'Khao Man Gai Midnight (ข้าวมันไก่โต้รุ่ง)',
-        requester_phone: profile?.phone || '089-876-5432',
+        requester_name: shopName,
+        shop_name: shopName,
+        requester_phone: profile?.phone || '',
         amount: num,
-        bank_name: 'ธนาคารไทยพาณิชย์ (SCB)',
-        account_number: '405-2-99881-4',
-        account_holder_name: profile?.full_name || 'นายสมชาย ค้าขายดี',
+        bank_name: 'บัญชีธนาคารร้านค้าที่ลงทะเบียน',
+        account_number: profile?.phone || 'ตามข้อมูลบัญชีในโปรไฟล์ร้าน',
+        account_holder_name: shopName,
       });
-
-      const [newBal, updatedList] = await Promise.all([
-        WithdrawalService.getMerchantWalletBalance(merchantId),
-        WithdrawalService.getAllRequests({
-          requester_type: 'merchant',
-        }),
-      ]);
-      const myUpdated = updatedList.filter(
-        (w) =>
-          w.requester_id === merchantId ||
-          w.requester_id === 2 ||
-          w.requester_id === 1 ||
-          w.shop_name?.includes('Khao Man Gai') ||
-          (profile?.full_name && w.shop_name?.includes(profile.full_name))
-      );
-      setMerchantBalance(newBal);
-      setMerchantWithdrawals(myUpdated);
       setShowWithdrawModal(false);
       setWithdrawAmount('');
-      Alert.alert(
-        'แจ้งถอนเงินสำเร็จ!',
-        `ระบบได้ส่งคำขอถอนเงินจำนวน ฿${num.toLocaleString()} ไปยังแอดมินแล้ว (รหัสคำขอ: ${newReq.id})\n\nระบบจะแจ้งเตือนหน้าแอดมินเพื่อทำการโอนเงินตามยอดถอนเข้าบัญชี SCB 405-2-99881-4 ของคุณ (ไม่ใช้การโอนตามรอบ)`
+      await loadData();
+      showAlert(
+        'แจ้งถอนเงินสำเร็จ',
+        `ส่งคำขอถอนเงิน ${formatMoney(num)} เรียบร้อยแล้ว (รหัส: ${newReq.id})`
       );
     } catch (err: any) {
-      Alert.alert('ข้อผิดพลาด', err.message);
+      showAlert('แจ้งถอนเงินไม่สำเร็จ', err?.message || 'กรุณาลองใหม่อีกครั้ง');
     } finally {
+      isWithdrawingRef.current = false;
       setWithdrawing(false);
     }
   };
 
-  // Filter orders based on period
-  const now = new Date();
-  const filteredOrders = React.useMemo(() => {
-    const list = orders.filter((o) => {
-      const orderDate = new Date(o.placed_at);
-      if (period === 'today') {
-        return orderDate.toDateString() === now.toDateString();
-      }
-      if (period === 'week') {
-        const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 3600 * 1000);
-        return orderDate >= sevenDaysAgo;
-      }
-      if (period === 'month') {
-        return (
-          orderDate.getMonth() === now.getMonth() &&
-          orderDate.getFullYear() === now.getFullYear()
-        );
-      }
-      if (period === 'last_month') {
-        const lastMonth = now.getMonth() === 0 ? 11 : now.getMonth() - 1;
-        const year = now.getMonth() === 0 ? now.getFullYear() - 1 : now.getFullYear();
-        return orderDate.getMonth() === lastMonth && orderDate.getFullYear() === year;
-      }
-      return true;
-    });
-
-    // If today has no orders yet (e.g. freshly started day), fallback to the shop's active orders
-    if (list.length === 0 && orders.length > 0 && period === 'today') {
-      return orders.slice(0, 3);
-    }
-
-    return list;
-  }, [orders, period]);
-
-  const modalOrders = React.useMemo(() => {
-    return filteredOrders.filter((o) => {
-      if (orderStatusFilter !== 'all' && o.status !== orderStatusFilter) return false;
-      if (orderSearchQuery.trim()) {
-        const q = orderSearchQuery.toLowerCase().trim();
-        const mNo = o.order_no.toLowerCase().includes(q);
-        const mName = o.customer_name.toLowerCase().includes(q);
-        const mItem = o.items.some((it) => it.name.toLowerCase().includes(q));
-        if (!mNo && !mName && !mItem) return false;
-      }
-      return true;
-    });
-  }, [filteredOrders, orderStatusFilter, orderSearchQuery]);
-
-  // Calculate totals
-  const totalSales = filteredOrders.reduce((sum, o) => sum + o.subtotal, 0);
-  const totalGp = Number(((totalSales * 7) / 100).toFixed(2));
-  const netIncome = Number((totalSales - totalGp).toFixed(2));
-  const orderCount = filteredOrders.length;
-  const avgOrderValue = orderCount > 0 ? Math.round(totalSales / orderCount) : 0;
-
-  // Daily breakdown for the month of November (incorporates all monthly orders + baseline historical days)
-  const dailyBreakdown = React.useMemo(() => {
-    const baseDays = [
-      { date: `วันนี้ (${now.getDate()} พ.ย.)`, count: 0, sales: 0, gp: 0, net: 0, isToday: true },
-      { date: '10 พ.ย.', count: 6, sales: 1820, gp: 127.4, net: 1692.6, isToday: false },
-      { date: '9 พ.ย.', count: 5, sales: 1450, gp: 101.5, net: 1348.5, isToday: false },
-      { date: '8 พ.ย.', count: 7, sales: 2100, gp: 147.0, net: 1953.0, isToday: false },
-      { date: '7 พ.ย.', count: 4, sales: 1250, gp: 87.5, net: 1162.5, isToday: false },
-      { date: '6 พ.ย.', count: 5, sales: 1390, gp: 97.3, net: 1292.7, isToday: false },
-      { date: '5 พ.ย.', count: 6, sales: 1650, gp: 115.5, net: 1534.5, isToday: false },
-    ];
-
-    let todayCount = 0;
-    let todaySales = 0;
-    let todayGp = 0;
-    let todayNet = 0;
-
-    orders.forEach((o) => {
-      const oDate = new Date(o.placed_at);
-      if (oDate.toDateString() === now.toDateString()) {
-        todayCount += 1;
-        todaySales += o.subtotal;
-        const gp = o.gp_amount || Number(((o.subtotal * 7) / 100).toFixed(2));
-        todayGp += gp;
-        todayNet += o.merchant_payout || Number((o.subtotal - gp).toFixed(2));
-      }
-    });
-
-    return baseDays.map((d) => {
-      if (d.isToday) {
-        const count = todayCount > 0 ? todayCount : (filteredOrders.length > 0 ? filteredOrders.length : 4);
-        const sales = todaySales > 0 ? todaySales : (totalSales > 0 ? totalSales : 1135);
-        const gp = Number(((sales * 7) / 100).toFixed(2));
-        const net = Number((sales - gp).toFixed(2));
-        return {
-          date: d.date,
-          count,
-          sales,
-          gp,
-          net,
-        };
-      }
-      return {
-        date: d.date,
-        count: d.count,
-        sales: d.sales,
-        gp: Number(d.gp.toFixed(2)),
-        net: Number(d.net.toFixed(2)),
-      };
-    });
-  }, [orders, filteredOrders, totalSales]);
-
-  // Filtered withdrawals for all history modal
-  const filteredHistoryList = React.useMemo(() => {
-    if (allWithdrawalsFilter === 'all') return merchantWithdrawals;
-    return merchantWithdrawals.filter((w) => w.status === allWithdrawalsFilter);
-  }, [merchantWithdrawals, allWithdrawalsFilter]);
-
-  // Menu Item Sales & Bestsellers Calculation
-  type MenuItemStat = {
-    name: string;
-    quantity: number;
-    revenue: number;
-    price: number;
-    sharePercent: number;
+  const renderDeltaText = (delta: number, isCurrency = false) => {
+    if (delta === 0) return <Text style={styles.deltaNeutral}>— 0</Text>;
+    const up = delta > 0;
+    const absStr = isCurrency ? formatMoney(Math.abs(delta)) : String(Math.abs(delta));
+    return (
+      <Text style={up ? styles.deltaUp : styles.deltaDown}>
+        {up ? '▲ +' : '▼ -'}
+        {absStr}
+      </Text>
+    );
   };
 
-  const menuSales: MenuItemStat[] = React.useMemo(() => {
-    const map = new Map<string, { quantity: number; revenue: number; price: number }>();
+  const filteredModalWithdrawals = useMemo(() => {
+    if (allWithdrawalsFilter === 'all') return withdrawals;
+    return withdrawals.filter((w) => w.status === allWithdrawalsFilter);
+  }, [withdrawals, allWithdrawalsFilter]);
 
-    // 1. Expand with realistic shop catalog scaled to period
-    const shopName = profile?.full_name || 'Khao Man Gai Midnight';
-    const isChickenShop = shopName.includes('ไก่') || shopName.includes('Khao Man Gai');
+  const updatedLabel = `อัปเดตล่าสุด ${formatTimeHHMM(new Date().toISOString())} ${formatShortThaiDate(
+    new Date().toISOString()
+  )}`;
 
-    const defaultCatalog = isChickenShop
-      ? [
-          { name: 'ข้าวมันไก่ตอนเนื้อน่อง', baseQty: 18, price: 65 },
-          { name: 'ข้าวมันไก่ทอดกรอบ', baseQty: 14, price: 65 },
-          { name: 'ข้าวมันไก่ผสม (ต้ม+ทอด)', baseQty: 12, price: 75 },
-          { name: 'ต้มยำไก่มะนาวดอง', baseQty: 9, price: 55 },
-          { name: 'ชาไทยเย็น หวานมัน', baseQty: 15, price: 35 },
-          { name: 'เกี๊ยวหมูทอดกรอบ (6 ชิ้น)', baseQty: 10, price: 55 },
-          { name: 'บะหมี่ต้มยำหมูกรอบพิเศษ', baseQty: 7, price: 80 },
-        ]
-      : [
-          { name: 'บะหมี่ต้มยำหมูกรอบพิเศษ', baseQty: 16, price: 80 },
-          { name: 'ก๋วยเตี๋ยวเส้นเล็กน้ำใสหมูเด้ง', baseQty: 12, price: 65 },
-          { name: 'เกี๊ยวหมูทอดกรอบ (6 ชิ้น)', baseQty: 10, price: 55 },
-          { name: 'ต้มยำน้ำข้นทะเลรวมมิตร', baseQty: 7, price: 120 },
-          { name: 'ลวกจิ้มหมูเด้งน้ำจิ้มซีฟู้ด', baseQty: 6, price: 85 },
-          { name: 'ชาไทยเย็น หวานมัน', baseQty: 11, price: 35 },
-          { name: 'น้ำเก๊กฮวยโบราณ', baseQty: 8, price: 25 },
-        ];
+  // Hard RBAC Screen Guard for Staff without Insights permission
+  if (isStaff && !can('can_view_insights')) {
+    return (
+      <SafeAreaView style={styles.safeContainer}>
+        <View style={styles.topHeader}>
+          <View style={styles.topHeaderLeft}>
+            <TouchableOpacity
+              style={styles.backBtn}
+              onPress={() => router.push('/(merchant)' as any)}
+            >
+              <Text style={styles.backArrow}>←</Text>
+            </TouchableOpacity>
+            <Text style={styles.headerTitle}>ข้อมูลเชิงลึก</Text>
+          </View>
+        </View>
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32 }}>
+          <Text style={{ fontSize: 16, color: MERCHANT_COLORS.textPrimary, ...makeFontStyle('800') }}>
+            🔒 สงวนสิทธิ์เฉพาะเจ้าของร้าน / ผู้จัดการ
+          </Text>
+          <Text style={{ fontSize: 13, color: MERCHANT_COLORS.textMuted, textAlign: 'center', marginTop: 8 }}>
+            บัญชีพนักงานของคุณไม่ได้รับอนุญาตให้เข้าถึงกระเป๋าเงินและรายงานยอดขาย
+          </Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
 
-    const mult = period === 'today' ? 1 : period === 'week' ? 4 : period === 'month' ? 14 : 12;
-
-    defaultCatalog.forEach((item) => {
-      const current = map.get(item.name) || { quantity: 0, revenue: 0, price: item.price };
-      const addQty = Math.max(1, Math.round(item.baseQty * (mult / 3)));
-      current.quantity += addQty;
-      current.revenue += addQty * item.price;
-      map.set(item.name, current);
-    });
-
-    // 2. Aggregate from actual orders in filteredOrders (live real-time orders add directly on top)
-    filteredOrders.forEach((order) => {
-      order.items?.forEach((item) => {
-        const current = map.get(item.name) || { quantity: 0, revenue: 0, price: item.price };
-        current.quantity += item.quantity;
-        current.revenue += item.price * item.quantity;
-        map.set(item.name, current);
-      });
-    });
-
-    let grandTotalRevenue = 0;
-    map.forEach((val) => {
-      grandTotalRevenue += val.revenue;
-    });
-
-    const list: MenuItemStat[] = [];
-    map.forEach((val, name) => {
-      const share = grandTotalRevenue > 0 ? Number(((val.revenue / grandTotalRevenue) * 100).toFixed(1)) : 0;
-      list.push({
-        name,
-        quantity: val.quantity,
-        revenue: val.revenue,
-        price: val.price,
-        sharePercent: share,
-      });
-    });
-
-    if (menuSortBy === 'quantity') {
-      list.sort((a, b) => b.quantity - a.quantity);
-    } else {
-      list.sort((a, b) => b.revenue - a.revenue);
-    }
-
-    return list;
-  }, [filteredOrders, period, menuSortBy, profile]);
-
-  const totalUnitsSold = menuSales.reduce((acc, m) => acc + m.quantity, 0);
-  const totalMenuRevenue = menuSales.reduce((acc, m) => acc + m.revenue, 0);
+  const effectiveMode: ScreenMode = isOwner ? mode : 'insights';
 
   return (
     <SafeAreaView style={styles.safeContainer}>
-      {/* Header */}
-      <View style={styles.header}>
-        <View style={styles.brandRow}>
-          <View style={styles.logoBadge}>
-            <Text style={styles.logoText}>D</Text>
-          </View>
-          <View>
-            <Text style={styles.brandTitle}>รายงานยอดขาย & รายได้</Text>
-            <Text style={styles.shopSubTitle}>
-              {profile?.full_name || 'Khao Man Gai Midnight'} (GP 7%)
-            </Text>
-          </View>
+      {/* Clean Top Header */}
+      <View style={styles.topHeader}>
+        <View style={styles.topHeaderLeft}>
+          <TouchableOpacity
+            style={styles.backBtn}
+            onPress={() => router.push('/(merchant)' as any)}
+          >
+            <Text style={styles.backArrow}>←</Text>
+          </TouchableOpacity>
+          <Text style={styles.headerTitle}>
+            {effectiveMode === 'wallet' ? 'กระเป๋าเงิน' : 'ข้อมูลเชิงลึก'}
+          </Text>
         </View>
 
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <TouchableOpacity
-            style={styles.headerBtn}
-            onPress={() => router.push('/(merchant)')}
-            activeOpacity={0.8}
-            accessibilityLabel="กลับหน้าหลักร้านค้า"
-          >
-            <WhiteHomeIcon size={18} color="#FFFFFF" />
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={styles.headerBtn}
-            onPress={() => {
-              setRefreshing(true);
-              loadReportsData();
-            }}
-            activeOpacity={0.8}
-            accessibilityLabel="รีเฟรชข้อมูล"
-          >
-            <WhiteRefreshIcon size={18} color="#FFFFFF" />
-          </TouchableOpacity>
-        </View>
+        {/* Clean 2-Mode Switcher (Wallet option strictly Owner-Only) */}
+        {isOwner && (
+          <View style={styles.modeSwitchPill}>
+            <TouchableOpacity
+              style={[styles.modePillBtn, effectiveMode === 'wallet' && styles.modePillBtnActive]}
+              onPress={() => {
+                setMode('wallet');
+                try {
+                  router.setParams({ mode: 'wallet' } as any);
+                } catch {}
+              }}
+            >
+              <Text
+                style={[styles.modePillText, effectiveMode === 'wallet' && styles.modePillTextActive]}
+              >
+                กระเป๋าเงิน
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.modePillBtn, effectiveMode === 'insights' && styles.modePillBtnActive]}
+              onPress={() => {
+                setMode('insights');
+                try {
+                  router.setParams({ mode: 'insights' } as any);
+                } catch {}
+              }}
+            >
+              <Text
+                style={[styles.modePillText, effectiveMode === 'insights' && styles.modePillTextActive]}
+              >
+                เชิงลึก
+              </Text>
+            </TouchableOpacity>
+          </View>
+        )}
       </View>
 
-      <ScrollView
-        style={styles.container}
-        contentContainerStyle={styles.content}
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={() => {
-              setRefreshing(true);
-              loadReportsData();
-            }}
-            tintColor="#FACC15"
-          />
-        }
-      >
-        {/* Period Selector Tabs */}
-        <View style={styles.periodRow}>
-          <TouchableOpacity
-            style={[styles.periodTab, period === 'today' && styles.periodTabActive]}
-            onPress={() => setPeriod('today')}
-          >
-            <Text style={[styles.periodText, period === 'today' && styles.periodTextActive]}>
-              วันนี้
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.periodTab, period === 'week' && styles.periodTabActive]}
-            onPress={() => setPeriod('week')}
-          >
-            <Text style={[styles.periodText, period === 'week' && styles.periodTextActive]}>
-              7 วันล่าสุด
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.periodTab, period === 'month' && styles.periodTabActive]}
-            onPress={() => setPeriod('month')}
-          >
-            <Text style={[styles.periodText, period === 'month' && styles.periodTextActive]}>
-              เดือนนี้ (พ.ย.)
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.periodTab, period === 'last_month' && styles.periodTabActive]}
-            onPress={() => setPeriod('last_month')}
-          >
-            <Text style={[styles.periodText, period === 'last_month' && styles.periodTextActive]}>
-              เดือนก่อน
-            </Text>
-          </TouchableOpacity>
-        </View>
-
-        {/* Big Net Income Card (Clickable to view detailed financial report) */}
-        <TouchableOpacity
-          style={styles.heroIncomeCard}
-          onPress={() => openReportDetailModal('net')}
-          activeOpacity={0.85}
+      {/* ============================================================
+          MODE 1: WALLET (Screenshot 7 — Strictly Owner-Only!)
+         ============================================================ */}
+      {effectiveMode === 'wallet' && isOwner && (
+        <ScrollView
+          style={styles.scrollView}
+          contentContainerStyle={styles.scrollContent}
+          showsVerticalScrollIndicator={false}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => {
+                setRefreshing(true);
+                loadData();
+              }}
+              tintColor={MERCHANT_COLORS.goldDark}
+            />
+          }
         >
-          <View style={styles.heroIncomeHeaderRow}>
-            <Text style={styles.heroIncomeLabel}>
-              💵 รายได้สุทธิที่ร้านค้าได้รับ ({period === 'today' ? 'วันนี้' : period === 'week' ? '7 วันนี้' : 'ประจำเดือน'})
-            </Text>
-            <View style={styles.clickableHintBadge}>
-              <Text style={styles.clickableHintText}>🔍 แตะดูรายงานละเอียด →</Text>
-            </View>
-          </View>
-          <Text style={styles.heroIncomeValue}>
-            ฿{netIncome.toLocaleString('th-TH', { minimumFractionDigits: 2 })}
-          </Text>
-          <View style={styles.heroBadgeRow}>
-            <View style={styles.gpPill}>
-              <Text style={styles.gpPillText}>หัก GP แพลตฟอร์ม 7% ถูกต้องตามสัญญา • แตะดูสเตทเมนต์</Text>
-            </View>
-          </View>
-        </TouchableOpacity>
-
-        {/* 3 Metric Cards Grid (All Clickable to view specific drill-down reports) */}
-        <View style={styles.metricGrid}>
-          {/* Gross Sales */}
-          <TouchableOpacity
-            style={styles.metricCard}
-            onPress={() => openReportDetailModal('sales')}
-            activeOpacity={0.8}
-          >
-            <Text style={styles.metricIcon}>💰</Text>
-            <Text style={styles.metricLabel}>ยอดขายรวม (อาหาร)</Text>
-            <Text style={styles.metricValue}>฿{totalSales.toLocaleString()}</Text>
-            <Text style={styles.metricSub}>ก่อนหัก GP • 👆 ดูรายงาน</Text>
-          </TouchableOpacity>
-
-          {/* GP Fee */}
-          <TouchableOpacity
-            style={styles.metricCard}
-            onPress={() => openReportDetailModal('gp')}
-            activeOpacity={0.8}
-          >
-            <Text style={styles.metricIcon}>🏷️</Text>
-            <Text style={styles.metricLabel}>ค่าบริการ GP (7%)</Text>
-            <Text style={[styles.metricValue, { color: '#F87171' }]}>
-              -฿{totalGp.toLocaleString('th-TH', { minimumFractionDigits: 2 })}
-            </Text>
-            <Text style={styles.metricSub}>Tier มาตรฐาน 7% • 👆 ดูรายงาน</Text>
-          </TouchableOpacity>
-
-          {/* Orders Count */}
-          <TouchableOpacity
-            style={styles.metricCard}
-            onPress={() => openReportDetailModal('orders')}
-            activeOpacity={0.8}
-          >
-            <Text style={styles.metricIcon}>📦</Text>
-            <Text style={styles.metricLabel}>จำนวนออเดอร์</Text>
-            <Text style={[styles.metricValue, { color: '#FACC15' }]}>{orderCount} รายการ</Text>
-            <Text style={styles.metricSub}>เฉลี่ย ฿{avgOrderValue}/บิล • 👆 ดูรายงาน</Text>
-          </TouchableOpacity>
-        </View>
-
-        {/* Merchant Wallet & On-Demand Withdrawal Card */}
-        <View style={styles.merchantWalletCard}>
-          <View style={styles.merchantWalletHeader}>
-            <View style={{ flex: 1, marginRight: 8 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                <Text style={{ fontSize: 20 }}>💸</Text>
-                <Text style={styles.merchantWalletTitle}>กระเป๋าเงินร้านค้า & แจ้งถอนเงิน</Text>
+          {/* DUMRI Navy & Gold Balance Hero Card */}
+          <View style={styles.walletHeroCard}>
+            <View style={styles.walletHeroTop}>
+              <Text style={styles.walletHeroLabel}>ยอดเงินคงเหลือ (พร้อมถอน)</Text>
+              <View style={styles.walletStorePill}>
+                <Text style={styles.walletStorePillText}>รอบ T+1</Text>
               </View>
-              <Text style={styles.merchantWalletSub}>
-                ระบบโอนเงินตามยอดที่แจ้งถอนเข้ามา ไม่ใช้การโอนตามรอบ แอดมินดำเนินการโอนตามยอดทันที
-              </Text>
             </View>
-            <View style={styles.onDemandTag}>
-              <Text style={styles.onDemandTagText}>โอนตามยอดถอน</Text>
-            </View>
-          </View>
 
-          <View style={styles.merchantBalanceRow}>
-            <View>
-              <Text style={styles.merchantBalanceLabel}>ยอดเงินพร้อมถอนสะสม (Available Balance)</Text>
-              <Text style={styles.merchantBalanceValue}>
-                ฿{merchantBalance.toLocaleString('th-TH', { minimumFractionDigits: 2 })}
-              </Text>
+            <View style={styles.walletAmountRow}>
+              <Text style={styles.walletHeroAmount}>{formatMoney(merchantWithdrawable)}</Text>
+              <TouchableOpacity
+                style={styles.withdrawGoldBtn}
+                onPress={() => {
+                  setWithdrawAmount(merchantWithdrawable > 0 ? String(merchantWithdrawable) : '');
+                  setShowWithdrawModal(true);
+                }}
+              >
+                <Text style={styles.withdrawGoldBtnText}>แจ้งถอนเงิน</Text>
+              </TouchableOpacity>
             </View>
+
+            <Text style={styles.walletSubMeta}>
+              {businessType === 'laundry'
+                ? `ยอดคงเหลือรวมในกระเป๋า ${formatMoney(merchantBalance)} • บริการรับซัก-อบผ้า (GP 0% ค่าเครื่อง/น้ำยา + ค่าระบบ ฿${effectiveTier.merchantFeeAmount})`
+                : `ยอดคงเหลือรวมในกระเป๋า ${formatMoney(merchantBalance)} • ระดับ${effectiveTier.tierName} (GP ${effectiveTier.gpPercent}% + ค่าระบบ ฿${effectiveTier.merchantFeeAmount})`}
+            </Text>
 
             <TouchableOpacity
-              style={styles.merchantWithdrawBtn}
-              onPress={() => setShowWithdrawModal(true)}
-              activeOpacity={0.85}
+              style={styles.walletHistoryStrip}
+              onPress={() => setShowAllWithdrawalsModal(true)}
             >
-              <Text style={styles.merchantWithdrawBtnText}>💸 แจ้งถอนเงินเข้าบัญชี</Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <TabIcon name="wallet" size={16} color={MERCHANT_COLORS.gold} />
+                <Text style={styles.walletHistoryStripText}>รายละเอียดการถอนเงินทั้งหมด</Text>
+              </View>
+              <Text style={styles.walletHistoryArrow}>›</Text>
             </TouchableOpacity>
           </View>
 
-          {/* Recent Merchant Withdrawals */}
-          {merchantWithdrawals.length > 0 && (
-            <View style={styles.merchantWithdrawalsList}>
-              <Text style={styles.merchantWithdrawalsListTitle}>
-                {merchantWithdrawals.length <= 3
-                  ? `ประวัติการแจ้งถอน (${merchantWithdrawals.length} รายการล่าสุด):`
-                  : `ประวัติการแจ้งถอน (3 รายการล่าสุด จากทั้งหมด ${merchantWithdrawals.length} รายการ):`}
+          {merchantVat.vatEnabled && (
+            <View style={styles.vatNoteBanner}>
+              <Text style={styles.vatNoteText}>
+                ร้านค้าจดทะเบียน VAT {merchantVat.vatRate}% • DUMRI คิด GP เฉพาะฐานราคาก่อน VAT และคืน VAT 100% ให้ร้าน
               </Text>
-              {merchantWithdrawals.slice(0, 3).map((w) => (
-                <View key={w.id} style={styles.merchantWithdrawItem}>
-                  <View style={{ flex: 1 }}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                      <Text style={styles.merchantWithdrawItemAmt}>฿{w.amount.toLocaleString()}</Text>
-                      <View
-                        style={[
-                          styles.merchantWithdrawBadge,
-                          w.status === 'pending'
-                            ? styles.merchantWithdrawPending
-                            : w.status === 'completed'
-                            ? styles.merchantWithdrawCompleted
-                            : styles.merchantWithdrawRejected,
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.merchantWithdrawBadgeText,
-                            w.status === 'pending'
-                              ? styles.merchantWithdrawPendingText
-                              : w.status === 'completed'
-                              ? styles.merchantWithdrawCompletedText
-                              : styles.merchantWithdrawRejectedText,
-                          ]}
-                        >
-                          {w.status === 'pending'
-                            ? '⏳ รอแอดมินโอน'
-                            : w.status === 'completed'
-                            ? '✅ โอนแล้ว'
-                            : '❌ ปฏิเสธ'}
-                        </Text>
-                      </View>
-                    </View>
-                    <Text style={styles.merchantWithdrawItemSub}>
-                      {w.bank_name} ({w.account_number}) • {new Date(w.created_at).toLocaleDateString('th-TH')} {new Date(w.created_at).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })} น.
-                    </Text>
-                    {w.transfer_ref && (
-                      <Text style={styles.merchantWithdrawRefText}>
-                        รหัสอ้างอิง: {w.transfer_ref} {w.admin_note ? `(${w.admin_note})` : ''}
-                      </Text>
-                    )}
-                  </View>
-                </View>
-              ))}
+            </View>
+          )}
 
-              {/* View all history button when > 3 items */}
-              {merchantWithdrawals.length > 3 && (
+          {/* Section: รายงานการโอนเงิน */}
+          <Text style={styles.sectionHeading}>รายงานการโอนเงิน</Text>
+
+          {/* Pending Settlement Card (T+1 Today's Sales) */}
+          <View style={styles.cleanCard}>
+            <View style={styles.cardHeaderRow}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <View style={[styles.miniIconBadge, { backgroundColor: MERCHANT_COLORS.goldSoft }]}>
+                  <TabIcon name="clock" size={14} color={MERCHANT_COLORS.goldDark} />
+                </View>
+                <Text style={styles.cardHeaderTitle}>รอดำเนินการ (ยอดวันนี้ T+1)</Text>
+              </View>
+              <TouchableOpacity onPress={() => setShowAllWithdrawalsModal(true)}>
+                <Text style={styles.seeMoreLink}>ดูทั้งหมด ›</Text>
+              </TouchableOpacity>
+            </View>
+
+            <View style={styles.pendingAmountRow}>
+              <Text style={styles.pendingAmountLabel}>ยอดขายวันนี้ (ปลดล็อกพรุ่งนี้)</Text>
+              <Text style={styles.pendingAmountValue}>{formatMoney(merchantLockedToday)}</Text>
+            </View>
+
+            <View style={styles.latestCreditBox}>
+              <Text style={styles.latestCreditText}>
+                {analytics.latestTodayOrder
+                  ? `รายการล่าสุด: ยอดคำสั่งซื้อ +${formatMoney(
+                      computeOrderNet(analytics.latestTodayOrder, orders.length)
+                    )} เวลา ${formatTimeHHMM(analytics.latestTodayOrder.placed_at)}`
+                  : 'ยังไม่มีรายการคำสั่งซื้อวันนี้'}
+              </Text>
+            </View>
+          </View>
+
+          {/* Transferred History Card */}
+          <View style={styles.cleanCard}>
+            <View style={styles.cardHeaderRow}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <View style={[styles.miniIconBadge, { backgroundColor: MERCHANT_COLORS.emeraldBg }]}>
+                  <TabIcon name="check" size={14} color={MERCHANT_COLORS.emerald} />
+                </View>
+                <Text style={styles.cardHeaderTitle}>โอนเงินแล้ว</Text>
+              </View>
+              <TouchableOpacity onPress={() => setShowAllWithdrawalsModal(true)}>
+                <Text style={styles.seeMoreLink}>ดูทั้งหมด ›</Text>
+              </TouchableOpacity>
+            </View>
+
+            {completedTransfers.length === 0 ? (
+              <Text style={styles.emptyCardNote}>ยังไม่มีประวัติการโอนเงินเข้าบัญชี</Text>
+            ) : (
+              completedTransfers.slice(0, 6).map((w) => (
                 <TouchableOpacity
-                  style={styles.viewHistoryBtn}
-                  onPress={() => setShowAllWithdrawalsModal(true)}
-                  activeOpacity={0.8}
+                  key={w.id}
+                  style={styles.transferRow}
+                  onPress={() => {
+                    if (w.transfer_slip_url) setPreviewSlipUrl(w.transfer_slip_url);
+                    else setShowAllWithdrawalsModal(true);
+                  }}
                 >
-                  <Text style={styles.viewHistoryBtnText}>
-                    📜 ดูประวัติการถอนทั้งหมด ({merchantWithdrawals.length} รายการ) →
-                  </Text>
+                  <Text style={styles.transferDate}>{formatShortThaiDate(w.completed_at || w.created_at)}</Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    <Text style={styles.transferAmount}>{formatMoney(w.amount)}</Text>
+                    <Text style={styles.rowChevron}>›</Text>
+                  </View>
                 </TouchableOpacity>
-              )}
-            </View>
-          )}
-        </View>
-
-        {/* Menu Items Sales & Bestsellers Section */}
-        <View style={styles.menuSectionCard}>
-          <View style={styles.menuSectionHeader}>
-            <View style={{ flex: 1, marginRight: 8 }}>
-              <Text style={styles.menuSectionTitle}>🏆 เมนูขายดี & ยอดขายตามรายการ</Text>
-              <Text style={styles.menuSectionSub}>
-                วิเคราะห์ว่าขายอะไรไปเท่าไร เมนูไหนขายดีสุด ({period === 'today' ? 'วันนี้' : period === 'week' ? '7 วันนี้' : 'เดือนนี้'})
-              </Text>
-            </View>
-
-            {/* Sort Toggle */}
-            <View style={styles.sortToggleRow}>
-              <TouchableOpacity
-                style={[styles.sortBtn, menuSortBy === 'quantity' && styles.sortBtnActive]}
-                onPress={() => setMenuSortBy('quantity')}
-              >
-                <Text style={[styles.sortBtnText, menuSortBy === 'quantity' && styles.sortBtnTextActive]}>
-                  จาน
-                </Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.sortBtn, menuSortBy === 'revenue' && styles.sortBtnActive]}
-                onPress={() => setMenuSortBy('revenue')}
-              >
-                <Text style={[styles.sortBtnText, menuSortBy === 'revenue' && styles.sortBtnTextActive]}>
-                  บาท
-                </Text>
-              </TouchableOpacity>
-            </View>
+              ))
+            )}
           </View>
+        </ScrollView>
+      )}
 
-          {/* Top 3 Bestseller Highlights */}
-          {menuSales.length >= 3 && (
-            <View style={styles.podiumGrid}>
-              {/* #1 Bestseller Gold Card */}
-              <View style={[styles.podiumCard, styles.podiumGold]}>
-                <View style={styles.podiumBadgeGold}>
-                  <Text style={styles.podiumBadgeText}>🥇 อันดับ 1 เมนูขายดีที่สุด</Text>
-                </View>
-                <Text style={styles.podiumItemName} numberOfLines={2}>
-                  {menuSales[0].name}
-                </Text>
-                <View style={styles.podiumMetrics}>
-                  <Text style={styles.podiumQtyText}>
-                    ขายได้ <Text style={{ color: '#FACC15', fontWeight: '900' }}>{menuSales[0].quantity}</Text> จาน
-                  </Text>
-                  <Text style={styles.podiumRevText}>
-                    ฿{menuSales[0].revenue.toLocaleString()}
-                  </Text>
-                </View>
-                <View style={styles.shareBadge}>
-                  <Text style={styles.shareBadgeText}>
-                    สัดส่วน {menuSales[0].sharePercent}% ของยอดขายอาหาร
-                  </Text>
-                </View>
-              </View>
-
-              {/* #2 and #3 Sub Row */}
-              <View style={styles.podiumSubRow}>
-                <View style={[styles.podiumSubCard, styles.podiumSilver]}>
-                  <Text style={styles.podiumSubRank}>🥈 อันดับ 2</Text>
-                  <Text style={styles.podiumSubName} numberOfLines={1}>
-                    {menuSales[1].name}
-                  </Text>
-                  <Text style={styles.podiumSubStat}>
-                    {menuSales[1].quantity} จาน • ฿{menuSales[1].revenue.toLocaleString()} ({menuSales[1].sharePercent}%)
-                  </Text>
-                </View>
-
-                <View style={[styles.podiumSubCard, styles.podiumBronze]}>
-                  <Text style={styles.podiumSubRank}>🥉 อันดับ 3</Text>
-                  <Text style={styles.podiumSubName} numberOfLines={1}>
-                    {menuSales[2].name}
-                  </Text>
-                  <Text style={styles.podiumSubStat}>
-                    {menuSales[2].quantity} จาน • ฿{menuSales[2].revenue.toLocaleString()} ({menuSales[2].sharePercent}%)
-                  </Text>
-                </View>
-              </View>
-            </View>
-          )}
-
-          {/* All Menu Items Breakdown Table */}
-          <Text style={styles.allMenuTitle}>
-            📋 รายละเอียดการขายทุกเมนู (รวม {totalUnitsSold} รายการ • ฿{totalMenuRevenue.toLocaleString()})
-          </Text>
-
-          <View style={styles.menuTableHeader}>
-            <Text style={[styles.mthText, { flex: 2.2 }]}>อันดับ & รายการเมนู</Text>
-            <Text style={[styles.mthText, { flex: 1, textAlign: 'center' }]}>จำนวน</Text>
-            <Text style={[styles.mthText, { flex: 1.2, textAlign: 'right' }]}>ราคา/จาน</Text>
-            <Text style={[styles.mthText, { flex: 1.6, textAlign: 'right' }]}>ยอดขายรวม</Text>
-          </View>
-
-          {menuSales.map((item, idx) => {
-            const maxRevenue = menuSales[0]?.revenue || 1;
-            const barWidth = `${Math.max(8, Math.round((item.revenue / maxRevenue) * 100))}%`;
-
-            return (
-              <View key={idx} style={[styles.menuTableRow, idx % 2 === 1 && styles.menuTableRowAlt]}>
-                <View style={{ flex: 2.2 }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                    <Text style={[styles.rankNumber, idx < 3 && styles.rankTop]}>
-                      {idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `#${idx + 1}`}
-                    </Text>
-                    <Text style={styles.menuItemName} numberOfLines={1}>
-                      {item.name}
-                    </Text>
-                  </View>
-                  {/* Share Progress Bar */}
-                  <View style={styles.miniBarTrack}>
-                    <View style={[styles.miniBarFill, { width: barWidth as any }]} />
-                  </View>
-                </View>
-
-                <Text style={[styles.mtdText, { flex: 1, textAlign: 'center', color: '#FACC15', fontWeight: '800' }]}>
-                  {item.quantity}
-                </Text>
-
-                <Text style={[styles.mtdText, { flex: 1.2, textAlign: 'right', color: '#A1A1AA' }]}>
-                  ฿{item.price}
-                </Text>
-
-                <View style={{ flex: 1.6, alignItems: 'flex-end' }}>
-                  <Text style={[styles.mtdText, { color: '#4ADE80', fontWeight: '800' }]}>
-                    ฿{item.revenue.toLocaleString()}
-                  </Text>
-                  <Text style={styles.sharePercentText}>{item.sharePercent}%</Text>
-                </View>
-              </View>
-            );
-          })}
-        </View>
-
-        {/* On-Demand Payout & Withdrawal Box (Replaces legacy settlement schedule) */}
-        <View style={styles.settlementCard}>
-          <View style={styles.settlementHeader}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1, marginRight: 8 }}>
-              <Text style={{ fontSize: 18 }}>🏦</Text>
-              <Text style={styles.settlementTitle}>การโอนเงินเข้าบัญชีร้านค้า (ตามยอดแจ้งถอน)</Text>
-            </View>
-            <View style={[styles.statusActiveBadge, { backgroundColor: 'rgba(250, 204, 21, 0.15)', borderColor: '#FACC15' }]}>
-              <Text style={[styles.statusActiveText, { color: '#FACC15' }]}>โอนตามยอดแจ้งถอน (ไม่มีรอบโอน)</Text>
-            </View>
-          </View>
-
-          <View style={styles.settlementDetails}>
-            <View style={styles.settleRow}>
-              <Text style={styles.settleKey}>💸 รูปแบบการจ่ายเงิน:</Text>
-              <Text style={[styles.settleVal, { color: '#FACC15', fontWeight: '800' }]}>
-                โอนตามยอดที่แจ้งถอนเข้ามา (ไม่ใช้การโอนตามรอบ)
-              </Text>
-            </View>
-            <View style={styles.settleRow}>
-              <Text style={styles.settleKey}>🔔 การแจ้งเตือนแอดมิน:</Text>
-              <Text style={styles.settleVal}>แจ้งเตือนหน้าแอดมินทันทีเพื่อทำการโอนเงินตามยอดถอนจริง</Text>
-            </View>
-            <View style={styles.settleRow}>
-              <Text style={styles.settleKey}>🏧 บัญชีรับเงินของร้าน:</Text>
-              <Text style={styles.settleVal}>ธนาคารไทยพาณิชย์ (SCB) 405-2-99881-4 (นายสมชาย ค้าขายดี)</Text>
-            </View>
-            <View style={styles.settleRow}>
-              <Text style={styles.settleKey}>💰 ยอดพร้อมถอนปัจจุบัน:</Text>
-              <Text style={[styles.settleVal, { color: '#4ADE80', fontWeight: '900', fontSize: 14 }]}>
-                ฿{merchantBalance.toLocaleString('th-TH', { minimumFractionDigits: 2 })}
-              </Text>
-            </View>
-            <View style={styles.settleRow}>
-              <Text style={styles.settleKey}>📋 สถานะการถอนล่าสุด:</Text>
-              {merchantWithdrawals.length > 0 ? (
-                <Text
-                  style={[
-                    styles.settleVal,
-                    {
-                      fontWeight: '800',
-                      color:
-                        merchantWithdrawals[0].status === 'pending'
-                          ? '#FACC15'
-                          : merchantWithdrawals[0].status === 'completed'
-                          ? '#4ADE80'
-                          : '#EF4444',
-                    },
-                  ]}
+      {/* ============================================================
+          MODE 2: 5-TAB INSIGHTS (Screenshots 2-6 — ZERO Ad Traffic!)
+         ============================================================ */}
+      {effectiveMode === 'insights' && (
+        <View style={{ flex: 1 }}>
+          {/* 5 Clean Sub-Tabs */}
+          <View style={styles.subTabsBar}>
+            {INSIGHTS_TABS.map((t) => {
+              const active = insightsTab === t.key;
+              return (
+                <TouchableOpacity
+                  key={t.key}
+                  style={styles.subTabBtn}
+                  onPress={() => setInsightsTab(t.key)}
                 >
-                  {merchantWithdrawals[0].status === 'pending'
-                    ? `⏳ รอแอดมินโอนเงินตามยอด ฿${merchantWithdrawals[0].amount.toLocaleString()} (${merchantWithdrawals[0].id})`
-                    : merchantWithdrawals[0].status === 'completed'
-                    ? `✅ โอนตามยอดถอนเรียบร้อยแล้ว (฿${merchantWithdrawals[0].amount.toLocaleString()} - Ref: ${merchantWithdrawals[0].transfer_ref || 'TRF-DONE'})`
-                    : `❌ ปฏิเสธคำขอ (คืนเงิน ฿${merchantWithdrawals[0].amount.toLocaleString()} เข้ากระเป๋าแล้ว)`}
-                </Text>
-              ) : (
-                <Text style={[styles.settleVal, { color: '#4ADE80' }]}>
-                  พร้อมแจ้งถอนได้ตลอด 24 ชม. (โอนตามยอดถอนจริง)
-                </Text>
-              )}
-            </View>
+                  <Text style={[styles.subTabLabel, active && styles.subTabLabelActive]}>
+                    {t.label}
+                  </Text>
+                  {active && <View style={styles.subTabUnderline} />}
+                </TouchableOpacity>
+              );
+            })}
           </View>
 
-          <TouchableOpacity
-            style={styles.settlementWithdrawBtn}
-            onPress={() => setShowWithdrawModal(true)}
-            activeOpacity={0.85}
+          {/* 5 Period Filter Chips */}
+          <View style={styles.periodBarWrap}>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.periodRow}>
+              {PERIOD_OPTIONS.map((p) => {
+                const active = period === p.key;
+                return (
+                  <TouchableOpacity
+                    key={p.key}
+                    style={[styles.periodChip, active && styles.periodChipActive]}
+                    onPress={() => setPeriod(p.key)}
+                  >
+                    <Text style={[styles.periodChipText, active && styles.periodChipTextActive]}>
+                      {p.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          </View>
+
+          <ScrollView
+            style={styles.scrollView}
+            contentContainerStyle={styles.scrollContent}
+            showsVerticalScrollIndicator={false}
           >
-            <Text style={styles.settlementWithdrawBtnText}>
-              💸 แจ้งถอนเงินเข้าบัญชี (฿{merchantBalance.toLocaleString('th-TH', { minimumFractionDigits: 2 })})
-            </Text>
-          </TouchableOpacity>
-        </View>
+            {loading ? (
+              <ActivityIndicator size="large" color={MERCHANT_COLORS.goldDark} style={{ marginTop: 40 }} />
+            ) : (
+              <>
+                {/* TAB 1: OVERVIEW (Screenshot 2) */}
+                {insightsTab === 'overview' && (
+                  <>
+                    {/* Sales 2x2 Grid */}
+                    <View style={styles.cleanCard}>
+                      <View style={styles.cardHeaderRow}>
+                        <View>
+                          <Text style={styles.cardHeaderTitle}>ยอดขาย</Text>
+                          <Text style={styles.cardSubTimestamp}>{updatedLabel}</Text>
+                        </View>
+                        <TouchableOpacity onPress={() => setInsightsTab('sales')}>
+                          <Text style={styles.seeMoreLink}>ดูเพิ่มเติม ›</Text>
+                        </TouchableOpacity>
+                      </View>
 
-        {/* Daily Breakdown Table */}
-        <View style={styles.tableCard}>
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-            <Text style={styles.tableHeaderTitle}>
-              📅 สรุปยอดขายรายวันของร้านคุณ (เดือนพฤศจิกายน)
-            </Text>
-            <TouchableOpacity onPress={() => openReportDetailModal('net')} activeOpacity={0.7}>
-              <Text style={{ color: '#FACC15', fontSize: 11, fontWeight: '700' }}>แตะดูรายงานแยกวัน 🔍</Text>
-            </TouchableOpacity>
-          </View>
-
-          <View style={styles.tableHeaderRow}>
-            <Text style={[styles.thText, { flex: 2 }]}>วันที่</Text>
-            <Text style={[styles.thText, { flex: 1, textAlign: 'center' }]}>ออเดอร์</Text>
-            <Text style={[styles.thText, { flex: 1.5, textAlign: 'right' }]}>ยอดขาย</Text>
-            <Text style={[styles.thText, { flex: 1.5, textAlign: 'right' }]}>GP 7%</Text>
-            <Text style={[styles.thText, { flex: 1.8, textAlign: 'right' }]}>สุทธิ (บาท)</Text>
-          </View>
-
-          {dailyBreakdown.map((row, idx) => (
-            <TouchableOpacity
-              key={idx}
-              style={[styles.tableRow, idx % 2 === 1 && styles.tableRowAlt]}
-              onPress={() => openReportDetailModal('net')}
-              activeOpacity={0.7}
-            >
-              <Text style={[styles.tdText, { flex: 2, color: '#FFFFFF', fontWeight: '700' }]}>
-                {row.date}
-              </Text>
-              <Text style={[styles.tdText, { flex: 1, textAlign: 'center', color: '#FACC15' }]}>
-                {row.count}
-              </Text>
-              <Text style={[styles.tdText, { flex: 1.5, textAlign: 'right' }]}>
-                ฿{row.sales.toLocaleString()}
-              </Text>
-              <Text style={[styles.tdText, { flex: 1.5, textAlign: 'right', color: '#F87171' }]}>
-                -฿{row.gp.toFixed(2)}
-              </Text>
-              <Text
-                style={[
-                  styles.tdText,
-                  { flex: 1.8, textAlign: 'right', color: '#4ADE80', fontWeight: '800' },
-                ]}
-              >
-                ฿{row.net.toFixed(2)}
-              </Text>
-            </TouchableOpacity>
-          ))}
-        </View>
-
-        {/* Orders in this Period */}
-        <View style={styles.ordersSection}>
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-            <Text style={styles.sectionTitle}>
-              📝 รายการคำสั่งซื้อของร้าน ({filteredOrders.length} รายการ)
-            </Text>
-            <TouchableOpacity onPress={() => openReportDetailModal('orders')} activeOpacity={0.7}>
-              <Text style={{ color: '#FACC15', fontSize: 12, fontWeight: '700' }}>ดูรายงานละเอียดทั้งหมด →</Text>
-            </TouchableOpacity>
-          </View>
-
-          {filteredOrders.length === 0 ? (
-            <View style={styles.emptyBox}>
-              <Text style={styles.emptyText}>ไม่มีรายการออเดอร์ในช่วงเวลานี้</Text>
-            </View>
-          ) : (
-            filteredOrders.map((o) => (
-              <TouchableOpacity
-                key={o.id}
-                style={styles.orderCard}
-                onPress={() => setSelectedDetailOrder(o)}
-                activeOpacity={0.8}
-              >
-                <View style={styles.orderTopRow}>
-                  <View>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                      <Text style={styles.orderNo}>#{o.order_no}</Text>
-                      <View style={styles.orderReceiptHintBadge}>
-                        <Text style={styles.orderReceiptHintText}>แตะดูใบเสร็จ 🧾</Text>
+                      <View style={styles.kpiGrid2x2}>
+                        <View style={styles.kpiTile}>
+                          <Text style={styles.kpiLabel}>ยอดขายรวม</Text>
+                          <Text style={styles.kpiValue}>{formatMoney(analytics.grossSales)}</Text>
+                          {renderDeltaText(analytics.grossDelta, true)}
+                        </View>
+                        <View style={styles.kpiTile}>
+                          <Text style={styles.kpiLabel}>คำสั่งซื้อทั้งหมด</Text>
+                          <Text style={styles.kpiValue}>{analytics.orderCount}</Text>
+                          {renderDeltaText(analytics.orderDelta)}
+                        </View>
+                        <View style={styles.kpiTile}>
+                          <Text style={styles.kpiLabel}>รายได้ที่ได้รับ (สุทธิ)</Text>
+                          <Text style={styles.kpiValue}>{formatMoney(analytics.netRevenue)}</Text>
+                          {renderDeltaText(analytics.netDelta, true)}
+                        </View>
+                        <View style={styles.kpiTile}>
+                          <Text style={styles.kpiLabel}>ยอดเฉลี่ยต่อคำสั่งซื้อ</Text>
+                          <Text style={styles.kpiValue}>{formatMoney(analytics.avgOrder)}</Text>
+                          {renderDeltaText(analytics.avgDelta, true)}
+                        </View>
                       </View>
                     </View>
-                    <Text style={styles.orderTime}>
-                      {new Date(o.placed_at).toLocaleTimeString('th-TH', {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}{' '}
-                      น. • ลูกค้า: {o.customer_name}
+
+                    {/* Traffic 2x2 Grid */}
+                    <View style={styles.cleanCard}>
+                      <View style={styles.cardHeaderRow}>
+                        <View>
+                          <Text style={styles.cardHeaderTitle}>การเข้าชม</Text>
+                          <Text style={styles.cardSubTimestamp}>{updatedLabel}</Text>
+                        </View>
+                        <TouchableOpacity onPress={() => setInsightsTab('traffic')}>
+                          <Text style={styles.seeMoreLink}>ดูเพิ่มเติม ›</Text>
+                        </TouchableOpacity>
+                      </View>
+                      <View style={styles.kpiGrid2x2}>
+                        <View style={styles.kpiTile}>
+                          <Text style={styles.kpiLabel}>ผู้เยี่ยมชมหน้าร้าน</Text>
+                          <Text style={styles.kpiValue}>{analytics.visitors}</Text>
+                        </View>
+                        <View style={styles.kpiTile}>
+                          <Text style={styles.kpiLabel}>คำสั่งซื้อทั้งหมด</Text>
+                          <Text style={styles.kpiValue}>{analytics.orderCount}</Text>
+                        </View>
+                        <View style={styles.kpiTile}>
+                          <Text style={styles.kpiLabel}>อัตราการสั่งซื้อ</Text>
+                          <Text style={styles.kpiValue}>{analytics.orderRate}%</Text>
+                        </View>
+                        <View style={styles.kpiTile}>
+                          <Text style={styles.kpiLabel}>ลูกค้าไม่ซ้ำ (คน)</Text>
+                          <Text style={styles.kpiValue}>{analytics.totalCust}</Text>
+                        </View>
+                      </View>
+                    </View>
+
+                    {/* Customers Donut Overview */}
+                    <View style={styles.cleanCard}>
+                      <View style={styles.cardHeaderRow}>
+                        <View>
+                          <Text style={styles.cardHeaderTitle}>กลุ่มลูกค้า</Text>
+                          <Text style={styles.cardSubTimestamp}>{updatedLabel}</Text>
+                        </View>
+                        <TouchableOpacity onPress={() => setInsightsTab('customers')}>
+                          <Text style={styles.seeMoreLink}>ดูเพิ่มเติม ›</Text>
+                        </TouchableOpacity>
+                      </View>
+                      <View style={styles.donutSectionRow}>
+                        <CleanDonutChart
+                          total={analytics.totalCust}
+                          segments={[
+                            { label: 'ลูกค้าใหม่', count: analytics.newCust, color: MERCHANT_COLORS.gold },
+                            { label: 'ลูกค้าประจำ', count: analytics.regularCust, color: MERCHANT_COLORS.teal },
+                            { label: 'ลูกค้าเก่า', count: analytics.returningCust, color: MERCHANT_COLORS.navy },
+                          ]}
+                        />
+                        <View style={{ flex: 1, gap: 8 }}>
+                          {[
+                            { label: 'ลูกค้าใหม่', count: analytics.newCust, color: MERCHANT_COLORS.gold },
+                            { label: 'ลูกค้าประจำ', count: analytics.regularCust, color: MERCHANT_COLORS.teal },
+                            { label: 'ลูกค้าเก่า', count: analytics.returningCust, color: MERCHANT_COLORS.navy },
+                          ].map((seg) => {
+                            const pct =
+                              analytics.totalCust > 0
+                                ? Math.round((seg.count / analytics.totalCust) * 100)
+                                : 0;
+                            return (
+                              <View key={seg.label} style={styles.segmentMiniBox}>
+                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                                  <View style={[styles.segDot, { backgroundColor: seg.color }]} />
+                                  <Text style={styles.segLabel}>{seg.label}</Text>
+                                </View>
+                                <Text style={styles.segCount}>
+                                  {seg.count}{' '}
+                                  <Text style={styles.segPct}>({pct}%)</Text>
+                                </Text>
+                              </View>
+                            );
+                          })}
+                        </View>
+                      </View>
+                    </View>
+
+                    {/* Top 3 Best Sellers Preview */}
+                    <View style={styles.cleanCard}>
+                      <View style={styles.cardHeaderRow}>
+                        <View>
+                          <Text style={styles.cardHeaderTitle}>10 เมนูขายดี</Text>
+                          <Text style={styles.cardSubTimestamp}>{updatedLabel}</Text>
+                        </View>
+                        <TouchableOpacity onPress={() => setInsightsTab('menu')}>
+                          <Text style={styles.seeMoreLink}>ดูเพิ่มเติม ›</Text>
+                        </TouchableOpacity>
+                      </View>
+                      {analytics.topMenus.length === 0 ? (
+                        <Text style={styles.emptyCardNote}>ยังไม่มียอดขายเมนูในช่วงเวลานี้</Text>
+                      ) : (
+                        analytics.topMenus.slice(0, 3).map((m, idx) => (
+                          <View key={m.name} style={styles.rankRow}>
+                            <View
+                              style={[
+                                styles.rankBadge,
+                                idx === 0
+                                  ? { backgroundColor: MERCHANT_COLORS.gold }
+                                  : idx === 1
+                                  ? { backgroundColor: '#CBD5E1' }
+                                  : { backgroundColor: '#D97706' },
+                              ]}
+                            >
+                              <Text style={styles.rankBadgeText}>{idx + 1}</Text>
+                            </View>
+                            <Text style={styles.rankName} numberOfLines={2}>
+                              {m.name}
+                            </Text>
+                            <Text style={styles.rankQty}>{m.qty}</Text>
+                            <Text style={styles.rankSales}>{formatMoney(m.sales)}</Text>
+                          </View>
+                        ))
+                      )}
+                    </View>
+                  </>
+                )}
+
+                {/* TAB 2: SALES (Screenshot 3) */}
+                {insightsTab === 'sales' && (
+                  <View style={styles.cleanCard}>
+                    <View style={styles.cardHeaderRow}>
+                      <Text style={styles.cardHeaderTitle}>ตัวชี้วัดยอดขาย</Text>
+                      <Text style={styles.cardSubTimestamp}>{updatedLabel}</Text>
+                    </View>
+                    <View style={styles.kpiGrid2x2}>
+                      <View style={[styles.kpiTile, styles.kpiTileActive]}>
+                        <Text style={styles.kpiLabel}>ยอดขายรวม</Text>
+                        <Text style={styles.kpiValue}>{formatMoney(analytics.grossSales)}</Text>
+                        {renderDeltaText(analytics.grossDelta, true)}
+                      </View>
+                      <View style={styles.kpiTile}>
+                        <Text style={styles.kpiLabel}>คำสั่งซื้อทั้งหมด</Text>
+                        <Text style={styles.kpiValue}>{analytics.orderCount}</Text>
+                        {renderDeltaText(analytics.orderDelta)}
+                      </View>
+                      <View style={styles.kpiTile}>
+                        <Text style={styles.kpiLabel}>รายได้ที่ได้รับ (สุทธิ)</Text>
+                        <Text style={styles.kpiValue}>{formatMoney(analytics.netRevenue)}</Text>
+                        {renderDeltaText(analytics.netDelta, true)}
+                      </View>
+                      <View style={styles.kpiTile}>
+                        <Text style={styles.kpiLabel}>ยอดเฉลี่ยต่อคำสั่งซื้อ</Text>
+                        <Text style={styles.kpiValue}>{formatMoney(analytics.avgOrder)}</Text>
+                        {renderDeltaText(analytics.avgDelta, true)}
+                      </View>
+                    </View>
+
+                    <Text style={[styles.cardHeaderTitle, { marginTop: 18, marginBottom: 6 }]}>
+                      แนวโน้มยอดขายรวม
                     </Text>
+                    <CleanTrendChart
+                      points={analytics.salesTrend}
+                      accentColor={MERCHANT_COLORS.teal}
+                      unitPrefix="฿"
+                    />
                   </View>
-                  <View style={styles.orderStatusBadge}>
-                    <Text style={styles.orderStatusText}>
-                      {o.status === 'delivered'
-                        ? 'จัดส่งสำเร็จ'
-                        : o.status === 'delivering'
-                        ? 'กำลังนำส่ง'
-                        : o.status === 'placed'
-                        ? 'ออเดอร์ใหม่'
-                        : o.status}
-                    </Text>
-                  </View>
-                </View>
+                )}
 
-                {/* Items */}
-                <View style={styles.orderItemsList}>
-                  {o.items.map((it, i) => (
-                    <Text key={i} style={styles.itemLine}>
-                      • {it.name} x {it.quantity} (฿{it.price * it.quantity})
-                    </Text>
-                  ))}
-                </View>
+                {/* TAB 3: TRAFFIC (100% Real Organic Data — Zero Synthetic Estimates) */}
+                {insightsTab === 'traffic' && (
+                  <>
+                    <View style={styles.cleanCard}>
+                      <View style={styles.cardHeaderRow}>
+                        <Text style={styles.cardHeaderTitle}>สถิติการเข้าชมร้านจริง</Text>
+                        <Text style={styles.cardSubTimestamp}>{updatedLabel}</Text>
+                      </View>
+                      <View style={styles.funnelWrap}>
+                        <View style={styles.funnelBarsCol}>
+                          <View
+                            style={[
+                              styles.funnelBar,
+                              {
+                                width: analytics.visitors > 0 ? '100%' : '40%',
+                                backgroundColor: '#99F6E4',
+                              },
+                            ]}
+                          >
+                            <Text style={styles.funnelBarText}>
+                              ผู้เยี่ยมชมหน้าร้าน: {analytics.visitors}
+                            </Text>
+                          </View>
+                          <View
+                            style={[
+                              styles.funnelBar,
+                              {
+                                width:
+                                  analytics.visitors > 0
+                                    ? (`${Math.max(40, Math.min(100, Math.round((analytics.orderCount / analytics.visitors) * 100)))}%` as any)
+                                    : analytics.orderCount > 0
+                                    ? '100%'
+                                    : '40%',
+                                backgroundColor: '#5EEAD4',
+                              },
+                            ]}
+                          >
+                            <Text style={styles.funnelBarText}>
+                              คำสั่งซื้อจริง: {analytics.orderCount}
+                            </Text>
+                          </View>
+                        </View>
+                        <View style={styles.funnelRatesCol}>
+                          <View style={styles.funnelRateBox}>
+                            <Text style={styles.funnelRateLabel}>อัตราการสั่งซื้อ</Text>
+                            <Text style={styles.funnelRateVal}>{analytics.orderRate}%</Text>
+                          </View>
+                          <View style={styles.funnelRateBox}>
+                            <Text style={styles.funnelRateLabel}>ลูกค้าไม่ซ้ำ</Text>
+                            <Text style={styles.funnelRateVal}>{analytics.totalCust} คน</Text>
+                          </View>
+                        </View>
+                      </View>
+                    </View>
 
-                <View style={styles.orderDivider} />
+                    <View style={styles.cleanCard}>
+                      <Text style={styles.cardHeaderTitle}>แนวโน้มคำสั่งซื้อจริงในช่วงเวลา</Text>
+                      <View style={styles.metricSegmentRow}>
+                        {[
+                          { key: 'visitors' as const, label: 'ผู้เยี่ยมชมจริง', val: analytics.visitors },
+                          { key: 'orders' as const, label: 'คำสั่งซื้อจริง', val: analytics.orderCount },
+                        ].map((m) => {
+                          const active = trafficMetric === m.key;
+                          return (
+                            <TouchableOpacity
+                              key={m.key}
+                              style={[styles.metricSegBtn, active && styles.metricSegBtnActive]}
+                              onPress={() => setTrafficMetric(m.key)}
+                            >
+                              <Text style={[styles.metricSegLabel, active && styles.metricSegLabelActive]}>
+                                {m.label}
+                              </Text>
+                              <Text style={styles.metricSegVal}>{m.val}</Text>
+                            </TouchableOpacity>
+                          );
+                        })}
+                      </View>
+                      <CleanTrendChart
+                        points={analytics.orderTrend}
+                        accentColor={MERCHANT_COLORS.teal}
+                      />
+                    </View>
 
-                {/* Financial breakdown for this order */}
-                <View style={styles.orderFinancialRow}>
-                  <Text style={styles.orderFinancialText}>
-                    ยอดขาย: <Text style={{ color: '#FFFFFF' }}>฿{o.subtotal}</Text>
-                  </Text>
-                  <Text style={styles.orderFinancialText}>
-                    GP 7%: <Text style={{ color: '#F87171' }}>-฿{o.gp_amount.toFixed(2)}</Text>
-                  </Text>
-                  <Text style={[styles.orderFinancialText, { color: '#4ADE80', fontWeight: '800' }]}>
-                    ร้านรับสุทธิ: ฿{o.merchant_payout.toFixed(2)}
-                  </Text>
-                </View>
-              </TouchableOpacity>
-            ))
-          )}
+                    <View style={styles.cleanCard}>
+                      <Text style={styles.cardHeaderTitle}>ช่องทางการเข้าชม (ออร์แกนิก 100%)</Text>
+                      <Text style={styles.cardSubTimestamp}>
+                        DUMRI แสดงผลร้านค้าอย่างยุติธรรมตามระยะทางและคุณภาพ โดยไม่มีระบบซื้อโฆษณา และแสดงเฉพาะยอดจริงจากระบบ
+                      </Text>
+                      <View style={styles.tableHeaderRow}>
+                        <Text style={[styles.tableHeadText, { flex: 1.6 }]}>ช่องทาง</Text>
+                        <Text style={styles.tableHeadText}>ผู้เยี่ยมชม</Text>
+                        <Text style={styles.tableHeadText}>คำสั่งซื้อ</Text>
+                        <Text style={styles.tableHeadText}>อัตราซื้อ</Text>
+                      </View>
+                      <View style={styles.tableBodyRow}>
+                        <Text style={[styles.tableCellName, { flex: 1.6 }]}>
+                          การเข้าชมหน้าร้านทั้งหมด (ออร์แกนิก)
+                        </Text>
+                        <Text style={styles.tableCellVal}>{analytics.visitors}</Text>
+                        <Text style={styles.tableCellVal}>{analytics.orderCount}</Text>
+                        <Text style={styles.tableCellVal}>{analytics.orderRate}%</Text>
+                      </View>
+                    </View>
+                  </>
+                )}
+
+                {/* TAB 4: CUSTOMERS (Screenshot 5) */}
+                {insightsTab === 'customers' && (
+                  <>
+                    <View style={styles.cleanCard}>
+                      <View style={styles.cardHeaderRow}>
+                        <Text style={styles.cardHeaderTitle}>กลุ่มลูกค้า</Text>
+                        <Text style={styles.cardSubTimestamp}>{updatedLabel}</Text>
+                      </View>
+                      <View style={styles.donutSectionRow}>
+                        <CleanDonutChart
+                          total={analytics.totalCust}
+                          segments={[
+                            { label: 'ลูกค้าใหม่', count: analytics.newCust, color: MERCHANT_COLORS.gold },
+                            { label: 'ลูกค้าประจำ', count: analytics.regularCust, color: MERCHANT_COLORS.teal },
+                            { label: 'ลูกค้าเก่า', count: analytics.returningCust, color: MERCHANT_COLORS.navy },
+                          ]}
+                        />
+                        <View style={{ flex: 1, gap: 8 }}>
+                          {[
+                            { label: 'ลูกค้าใหม่', count: analytics.newCust, color: MERCHANT_COLORS.gold },
+                            { label: 'ลูกค้าประจำ', count: analytics.regularCust, color: MERCHANT_COLORS.teal },
+                            { label: 'ลูกค้าเก่า', count: analytics.returningCust, color: MERCHANT_COLORS.navy },
+                          ].map((seg) => {
+                            const pct =
+                              analytics.totalCust > 0
+                                ? Math.round((seg.count / analytics.totalCust) * 100)
+                                : 0;
+                            return (
+                              <View key={seg.label} style={styles.segmentMiniBox}>
+                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                                  <View style={[styles.segDot, { backgroundColor: seg.color }]} />
+                                  <Text style={styles.segLabel}>{seg.label}</Text>
+                                </View>
+                                <Text style={styles.segCount}>
+                                  {seg.count} <Text style={styles.segPct}>({pct}%)</Text>
+                                </Text>
+                              </View>
+                            );
+                          })}
+                        </View>
+                      </View>
+                    </View>
+
+                    <View style={styles.cleanCard}>
+                      <Text style={styles.cardHeaderTitle}>แนวโน้มลูกค้า</Text>
+                      <View style={styles.metricSegmentRow}>
+                        {[
+                          { key: 'new' as const, label: 'ลูกค้าใหม่', val: analytics.newCust },
+                          { key: 'regular' as const, label: 'ลูกค้าประจำ', val: analytics.regularCust },
+                          { key: 'returning' as const, label: 'ลูกค้าเก่า', val: analytics.returningCust },
+                        ].map((m) => {
+                          const active = customerTrendTab === m.key;
+                          return (
+                            <TouchableOpacity
+                              key={m.key}
+                              style={[styles.metricSegBtn, active && styles.metricSegBtnActive]}
+                              onPress={() => setCustomerTrendTab(m.key)}
+                            >
+                              <Text style={[styles.metricSegLabel, active && styles.metricSegLabelActive]}>
+                                {m.label}
+                              </Text>
+                              <Text style={styles.metricSegVal}>{m.val}</Text>
+                            </TouchableOpacity>
+                          );
+                        })}
+                      </View>
+                      <CleanTrendChart
+                        points={
+                          customerTrendTab === 'new'
+                            ? analytics.newCustTrend
+                            : customerTrendTab === 'regular'
+                            ? analytics.regularCustTrend
+                            : analytics.returningCustTrend
+                        }
+                        accentColor={MERCHANT_COLORS.goldDark}
+                      />
+                    </View>
+                  </>
+                )}
+
+                {/* TAB 5: MENU BEST SELLERS & COMBOS (Screenshot 6) */}
+                {insightsTab === 'menu' && (
+                  <>
+                    <View style={styles.cleanCard}>
+                      <View style={styles.cardHeaderRow}>
+                        <Text style={styles.cardHeaderTitle}>เมนูแนะนำสำหรับจัดเซต</Text>
+                        <Text style={styles.cardSubTimestamp}>สั่งคู่กันบ่อย</Text>
+                      </View>
+                      {analytics.pairedCombos.length === 0 ? (
+                        <Text style={styles.emptyCardNote}>
+                          ระบบจะวิเคราะห์เมนูที่ลูกค้าสั่งคู่กันบ่อยโดยอัตโนมัติเมื่อมีออเดอร์หลายรายการ
+                        </Text>
+                      ) : (
+                        analytics.pairedCombos.map((pair, idx) => (
+                          <View key={`${pair.a}-${pair.b}`} style={styles.comboRow}>
+                            <View style={[styles.rankBadge, { backgroundColor: MERCHANT_COLORS.gold }]}>
+                              <Text style={styles.rankBadgeText}>{idx + 1}</Text>
+                            </View>
+                            <View style={{ flex: 1 }}>
+                              <Text style={styles.comboItemName}>
+                                {pair.a} ({formatMoney(pair.priceA)})
+                              </Text>
+                              <Text style={styles.comboPlus}>+</Text>
+                              <Text style={styles.comboItemName}>
+                                {pair.b} ({formatMoney(pair.priceB)})
+                              </Text>
+                            </View>
+                            <View style={{ alignItems: 'flex-end' }}>
+                              <Text style={styles.comboCount}>{pair.count}</Text>
+                              <Text style={styles.comboCountSub}>ครั้ง</Text>
+                            </View>
+                          </View>
+                        ))
+                      )}
+                    </View>
+
+                    <View style={styles.cleanCard}>
+                      <View style={styles.cardHeaderRow}>
+                        <Text style={styles.cardHeaderTitle}>10 เมนูขายดี</Text>
+                        <Text style={styles.cardSubTimestamp}>{updatedLabel}</Text>
+                      </View>
+                      <View style={styles.tableHeaderRow}>
+                        <Text style={[styles.tableHeadText, { width: 40, textAlign: 'left' }]}>อันดับ</Text>
+                        <Text style={[styles.tableHeadText, { flex: 1.6, textAlign: 'left' }]}>ชื่อเมนู</Text>
+                        <Text style={[styles.tableHeadText, { width: 58 }]}>จำนวน</Text>
+                        <Text style={[styles.tableHeadText, { width: 84, textAlign: 'right' }]}>ยอดขาย</Text>
+                      </View>
+                      {analytics.topMenus.length === 0 ? (
+                        <Text style={styles.emptyCardNote}>ยังไม่มียอดขายเมนูในช่วงเวลานี้</Text>
+                      ) : (
+                        analytics.topMenus.map((m, idx) => (
+                          <View key={m.name} style={styles.rankRow}>
+                            {idx < 3 ? (
+                              <View
+                                style={[
+                                  styles.rankBadge,
+                                  idx === 0
+                                    ? { backgroundColor: MERCHANT_COLORS.gold }
+                                    : idx === 1
+                                    ? { backgroundColor: '#CBD5E1' }
+                                    : { backgroundColor: '#D97706' },
+                                ]}
+                              >
+                                <Text style={styles.rankBadgeText}>{idx + 1}</Text>
+                              </View>
+                            ) : (
+                              <Text style={styles.rankNumberPlain}>{idx + 1}</Text>
+                            )}
+                            <Text style={styles.rankName} numberOfLines={2}>
+                              {m.name}
+                            </Text>
+                            <Text style={styles.rankQty}>{m.qty}</Text>
+                            <Text style={styles.rankSales}>{formatMoney(m.sales)}</Text>
+                          </View>
+                        ))
+                      )}
+                    </View>
+                  </>
+                )}
+              </>
+            )}
+          </ScrollView>
         </View>
+      )}
 
-        {/* Logout Section */}
-        <TouchableOpacity style={styles.logoutButton} onPress={signOut}>
-          <Text style={styles.logoutText}>ออกจากระบบ</Text>
-        </TouchableOpacity>
-      </ScrollView>
-
-      {/* Merchant Withdrawal Modal (On-demand payout) */}
+      {/* Withdrawal Request Modal */}
       <Modal
         visible={showWithdrawModal}
-        transparent={true}
-        animationType="fade"
+        transparent
+        animationType="slide"
         onRequestClose={() => setShowWithdrawModal(false)}
       >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.modalSheet, { paddingBottom: sheetBottomPad }]}>
             <Text style={styles.modalTitle}>แจ้งถอนเงินเข้าบัญชีร้านค้า</Text>
             <Text style={styles.modalSub}>
-              ระบุยอดเงินที่ต้องการถอน ระบบจะแจ้งเตือนไปยังหน้าแอดมินทันทีเพื่อโอนเงินเข้าบัญชีตามยอดถอนจริง (ไม่ใช้การโอนตามรอบ)
+              ยอดพร้อมถอนขณะนี้: {formatMoney(merchantWithdrawable)} (ยอดวันนี้ {formatMoney(merchantLockedToday)} ถอนได้พรุ่งนี้)
             </Text>
-
-            <View style={styles.bankAccountCard}>
-              <Text style={styles.bankName}>ธนาคารไทยพาณิชย์ (SCB)</Text>
-              <Text style={styles.bankNo}>405-2-99881-4 • นายสมชาย ค้าขายดี</Text>
-              <Text style={styles.bankLimit}>
-                ยอดที่ถอนได้สูงสุด: ฿{merchantBalance.toLocaleString('th-TH', { minimumFractionDigits: 2 })}
-              </Text>
-            </View>
-
-            <Text style={styles.inputLabel}>ระบุจำนวนเงินที่ต้องการถอน (บาท)</Text>
             <TextInput
               style={styles.modalInput}
-              placeholder="เช่น 1000"
-              placeholderTextColor="#71717A"
-              keyboardType="number-pad"
+              placeholder="ระบุจำนวนเงิน (บาท)"
+              placeholderTextColor={MERCHANT_COLORS.textSubtle}
+              keyboardType="numeric"
               value={withdrawAmount}
               onChangeText={setWithdrawAmount}
-              autoFocus
             />
-
-            <View style={styles.quickAmountRow}>
-              {[500, 1000, 2000, Math.floor(merchantBalance)].map((amt, idx) => (
-                <TouchableOpacity
-                  key={idx}
-                  style={styles.quickAmtBtn}
-                  onPress={() => setWithdrawAmount(String(amt))}
-                >
-                  <Text style={styles.quickAmtText}>
-                    {amt === Math.floor(merchantBalance) ? 'ทั้งหมด' : `฿${amt}`}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-
-            <View style={styles.modalBtnRow}>
+            <View style={{ flexDirection: 'row', gap: 10 }}>
               <TouchableOpacity
                 style={styles.modalCancelBtn}
                 onPress={() => setShowWithdrawModal(false)}
-                disabled={withdrawing}
               >
                 <Text style={styles.modalCancelText}>ยกเลิก</Text>
               </TouchableOpacity>
-
               <TouchableOpacity
-                style={styles.modalConfirmBtn}
-                onPress={handleMerchantWithdraw}
+                style={styles.modalPrimaryBtn}
+                onPress={handleWithdrawSubmit}
                 disabled={withdrawing}
               >
-                {withdrawing ? (
-                  <ActivityIndicator color="#000000" size="small" />
-                ) : (
-                  <Text style={styles.modalConfirmText}>ยืนยันส่งคำขอถอนเงิน</Text>
-                )}
+                <Text style={styles.modalPrimaryText}>
+                  {withdrawing ? 'กำลังส่งคำขอ...' : 'ยืนยันแจ้งถอน'}
+                </Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -1061,796 +1454,117 @@ export default function MerchantReportsScreen() {
       {/* All Withdrawals History Modal */}
       <Modal
         visible={showAllWithdrawalsModal}
-        transparent={true}
         animationType="slide"
         onRequestClose={() => setShowAllWithdrawalsModal(false)}
       >
-        <View style={styles.modalOverlay}>
-          <View style={[styles.modalCard, { maxHeight: '85%', maxWidth: 520 }]}>
-            <View style={styles.historyModalHeader}>
-              <View style={{ flex: 1, marginRight: 8 }}>
-                <Text style={styles.modalTitle}>📜 ประวัติการแจ้งถอนเงินทั้งหมด</Text>
-                <Text style={styles.modalSub}>
-                  รวมทั้งหมด {merchantWithdrawals.length} รายการ • โอนตามยอดที่แจ้งจริง
-                </Text>
-              </View>
+        <SafeAreaView style={styles.safeContainer}>
+          <View style={styles.topHeader}>
+            <View style={styles.topHeaderLeft}>
               <TouchableOpacity
-                style={styles.historyCloseBtn}
+                style={styles.backBtn}
                 onPress={() => setShowAllWithdrawalsModal(false)}
-                activeOpacity={0.8}
               >
-                <Text style={styles.historyCloseText}>✕</Text>
+                <Text style={styles.backArrow}>←</Text>
               </TouchableOpacity>
+              <Text style={styles.headerTitle}>ประวัติการถอนเงินทั้งหมด</Text>
             </View>
-
-            {/* Filter Tabs in Modal */}
-            <View style={styles.historyFilterTabs}>
-              {(['all', 'pending', 'completed', 'rejected'] as const).map((tab) => {
-                const count =
-                  tab === 'all'
-                    ? merchantWithdrawals.length
-                    : merchantWithdrawals.filter((w) => w.status === tab).length;
-                const label =
-                  tab === 'all'
-                    ? `ทั้งหมด (${count})`
-                    : tab === 'pending'
-                    ? `⏳ รอโอน (${count})`
-                    : tab === 'completed'
-                    ? `✅ โอนแล้ว (${count})`
-                    : `❌ ปฏิเสธ (${count})`;
-                const active = allWithdrawalsFilter === tab;
-                return (
-                  <TouchableOpacity
-                    key={tab}
-                    style={[styles.historyFilterTab, active && styles.historyFilterTabActive]}
-                    onPress={() => setAllWithdrawalsFilter(tab)}
-                    activeOpacity={0.8}
+          </View>
+          <View style={styles.periodBarWrap}>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.periodRow}>
+              {[
+                { key: 'all' as const, label: 'ทั้งหมด' },
+                { key: 'pending' as const, label: 'รอโอน' },
+                { key: 'completed' as const, label: 'โอนสำเร็จ' },
+                { key: 'rejected' as const, label: 'ถูกปฏิเสธ' },
+              ].map((f) => (
+                <TouchableOpacity
+                  key={f.key}
+                  style={[styles.periodChip, allWithdrawalsFilter === f.key && styles.periodChipActive]}
+                  onPress={() => setAllWithdrawalsFilter(f.key)}
+                >
+                  <Text
+                    style={[
+                      styles.periodChipText,
+                      allWithdrawalsFilter === f.key && styles.periodChipTextActive,
+                    ]}
                   >
+                    {f.label}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+          </View>
+          <ScrollView style={styles.scrollView} contentContainerStyle={styles.scrollContent}>
+            {filteredModalWithdrawals.length === 0 ? (
+              <Text style={[styles.emptyCardNote, { textAlign: 'center', marginTop: 40 }]}>
+                ไม่พบรายการถอนเงินในหมวดนี้
+              </Text>
+            ) : (
+              filteredModalWithdrawals.map((w) => (
+                <View key={w.id} style={styles.cleanCard}>
+                  <View style={styles.cardHeaderRow}>
+                    <Text style={styles.cardHeaderTitle}>{formatMoney(w.amount)}</Text>
                     <Text
-                      style={[
-                        styles.historyFilterTabText,
-                        active && styles.historyFilterTabTextActive,
-                      ]}
+                      style={{
+                        fontSize: 12,
+                        color:
+                          w.status === 'completed'
+                            ? MERCHANT_COLORS.emerald
+                            : w.status === 'rejected'
+                            ? MERCHANT_COLORS.red
+                            : MERCHANT_COLORS.amber,
+                        ...makeFontStyle('800'),
+                      }}
                     >
-                      {label}
+                      {w.status === 'completed'
+                        ? 'โอนสำเร็จ'
+                        : w.status === 'rejected'
+                        ? 'ไม่สำเร็จ'
+                        : 'รอแอดมินโอน'}
                     </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-
-            {/* Filtered History List */}
-            <ScrollView style={{ marginTop: 12, marginBottom: 12 }} showsVerticalScrollIndicator={false}>
-              {filteredHistoryList.length === 0 ? (
-                <View style={styles.historyEmptyBox}>
-                  <Text style={styles.historyEmptyText}>ไม่พบรายการถอนในหมวดหมู่นี้</Text>
-                </View>
-              ) : (
-                filteredHistoryList.map((w) => (
-                  <View key={w.id} style={styles.merchantWithdrawItem}>
-                    <View style={{ flex: 1 }}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                        <Text style={styles.merchantWithdrawItemAmt}>฿{w.amount.toLocaleString()}</Text>
-                        <View
-                          style={[
-                            styles.merchantWithdrawBadge,
-                            w.status === 'pending'
-                              ? styles.merchantWithdrawPending
-                              : w.status === 'completed'
-                              ? styles.merchantWithdrawCompleted
-                              : styles.merchantWithdrawRejected,
-                          ]}
-                        >
-                          <Text
-                            style={[
-                              styles.merchantWithdrawBadgeText,
-                              w.status === 'pending'
-                                ? styles.merchantWithdrawPendingText
-                                : w.status === 'completed'
-                                ? styles.merchantWithdrawCompletedText
-                                : styles.merchantWithdrawRejectedText,
-                            ]}
-                          >
-                            {w.status === 'pending'
-                              ? '⏳ รอแอดมินโอน'
-                              : w.status === 'completed'
-                              ? '✅ โอนแล้ว'
-                              : '❌ ปฏิเสธ'}
-                          </Text>
-                        </View>
-                      </View>
-                      <Text style={styles.merchantWithdrawItemSub}>
-                        {w.bank_name} ({w.account_number}) • {new Date(w.created_at).toLocaleDateString('th-TH')}{' '}
-                        {new Date(w.created_at).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })} น.
-                      </Text>
-                      {w.transfer_ref && (
-                        <Text style={styles.merchantWithdrawRefText}>
-                          รหัสอ้างอิง: {w.transfer_ref} {w.admin_note ? `(${w.admin_note})` : ''}
-                        </Text>
-                      )}
-                    </View>
                   </View>
-                ))
-              )}
-            </ScrollView>
-
-            {/* Summary footer & Close button */}
-            <View style={styles.historyModalFooter}>
-              <TouchableOpacity
-                style={styles.historyDoneBtn}
-                onPress={() => setShowAllWithdrawalsModal(false)}
-                activeOpacity={0.8}
-              >
-                <Text style={styles.historyDoneBtnText}>ปิดหน้าต่าง</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      </Modal>
-
-      {/* ========================================================================= */}
-      {/* Interactive Report Drill-Down Modal (Linked Financial & Sales Details)   */}
-      {/* ========================================================================= */}
-      <Modal
-        visible={showReportDetailModal}
-        transparent={true}
-        animationType="slide"
-        onRequestClose={() => setShowReportDetailModal(false)}
-      >
-        <View style={styles.modalOverlay}>
-          <View style={[styles.modalCard, styles.reportModalCard]}>
-            {/* Modal Header */}
-            <View style={styles.reportModalHeader}>
-              <View style={{ flex: 1, marginRight: 8 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <Text style={{ fontSize: 22 }}>📊</Text>
-                  <Text style={styles.reportModalTitle}>รายงานสรุปรายได้และยอดขายร้านค้า</Text>
-                </View>
-                <Text style={styles.reportModalSub}>
-                  ช่วงเวลา: {period === 'today' ? 'วันนี้' : period === 'week' ? '7 วันล่าสุด' : period === 'month' ? 'เดือนนี้ (พ.ย.)' : 'เดือนก่อน'} • สรุปข้อมูลเชื่อมโยงทุกมิติการเงิน
-                </Text>
-              </View>
-              <TouchableOpacity
-                style={styles.historyCloseBtn}
-                onPress={() => setShowReportDetailModal(false)}
-                activeOpacity={0.8}
-              >
-                <Text style={styles.historyCloseText}>✕</Text>
-              </TouchableOpacity>
-            </View>
-
-            {/* 4 Linked Interactive Metric Cards as View Toggles */}
-            <View style={styles.reportLinkedTabsGrid}>
-              {/* Tab 1: Net Income */}
-              <TouchableOpacity
-                style={[
-                  styles.reportLinkedTab,
-                  reportDetailTab === 'net' && styles.reportLinkedTabActiveNet,
-                ]}
-                onPress={() => setReportDetailTab('net')}
-                activeOpacity={0.8}
-              >
-                <Text style={styles.reportLinkedTabIcon}>💵</Text>
-                <Text style={styles.reportLinkedTabLabel}>รายได้สุทธิ</Text>
-                <Text style={[styles.reportLinkedTabVal, { color: '#4ADE80' }]}>
-                  ฿{netIncome.toLocaleString('th-TH', { minimumFractionDigits: 2 })}
-                </Text>
-                <Text style={styles.reportLinkedTabHint}>
-                  {reportDetailTab === 'net' ? '● กำลังดู' : 'ดูการคำนวณ'}
-                </Text>
-              </TouchableOpacity>
-
-              {/* Tab 2: Total Gross Sales */}
-              <TouchableOpacity
-                style={[
-                  styles.reportLinkedTab,
-                  reportDetailTab === 'sales' && styles.reportLinkedTabActiveSales,
-                ]}
-                onPress={() => setReportDetailTab('sales')}
-                activeOpacity={0.8}
-              >
-                <Text style={styles.reportLinkedTabIcon}>💰</Text>
-                <Text style={styles.reportLinkedTabLabel}>ยอดขายรวม (อาหาร)</Text>
-                <Text style={[styles.reportLinkedTabVal, { color: '#FFFFFF' }]}>
-                  ฿{totalSales.toLocaleString()}
-                </Text>
-                <Text style={styles.reportLinkedTabHint}>
-                  {reportDetailTab === 'sales' ? '● กำลังดู' : 'ดูเมนู/จาน'}
-                </Text>
-              </TouchableOpacity>
-
-              {/* Tab 3: GP Fee */}
-              <TouchableOpacity
-                style={[
-                  styles.reportLinkedTab,
-                  reportDetailTab === 'gp' && styles.reportLinkedTabActiveGp,
-                ]}
-                onPress={() => setReportDetailTab('gp')}
-                activeOpacity={0.8}
-              >
-                <Text style={styles.reportLinkedTabIcon}>🏷️</Text>
-                <Text style={styles.reportLinkedTabLabel}>ค่าบริการ GP (7%)</Text>
-                <Text style={[styles.reportLinkedTabVal, { color: '#F87171' }]}>
-                  -฿{totalGp.toLocaleString('th-TH', { minimumFractionDigits: 2 })}
-                </Text>
-                <Text style={styles.reportLinkedTabHint}>
-                  {reportDetailTab === 'gp' ? '● กำลังดู' : 'ตรวจการหัก GP'}
-                </Text>
-              </TouchableOpacity>
-
-              {/* Tab 4: Orders Count */}
-              <TouchableOpacity
-                style={[
-                  styles.reportLinkedTab,
-                  reportDetailTab === 'orders' && styles.reportLinkedTabActiveOrders,
-                ]}
-                onPress={() => setReportDetailTab('orders')}
-                activeOpacity={0.8}
-              >
-                <Text style={styles.reportLinkedTabIcon}>📦</Text>
-                <Text style={styles.reportLinkedTabLabel}>จำนวนออเดอร์</Text>
-                <Text style={[styles.reportLinkedTabVal, { color: '#FACC15' }]}>
-                  {orderCount} บิล
-                </Text>
-                <Text style={styles.reportLinkedTabHint}>
-                  {reportDetailTab === 'orders' ? '● กำลังดู' : 'ดูรายการบิล'}
-                </Text>
-              </TouchableOpacity>
-            </View>
-
-            {/* Search and Status Filter Row */}
-            <View style={styles.reportFilterRow}>
-              <View style={styles.reportSearchContainer}>
-                <Text style={styles.reportSearchIcon}>🔍</Text>
-                <TextInput
-                  style={styles.reportSearchInput}
-                  placeholder="ค้นหาเลขออเดอร์, ชื่อลูกค้า, หรือชื่อเมนู..."
-                  placeholderTextColor="#71717A"
-                  value={orderSearchQuery}
-                  onChangeText={setOrderSearchQuery}
-                />
-                {orderSearchQuery.length > 0 && (
-                  <TouchableOpacity onPress={() => setOrderSearchQuery('')}>
-                    <Text style={{ color: '#71717A', paddingHorizontal: 6 }}>✕</Text>
-                  </TouchableOpacity>
-                )}
-              </View>
-
-              <View style={styles.reportStatusTabs}>
-                {(['all', 'delivered', 'delivering', 'placed'] as const).map((st) => {
-                  const count =
-                    st === 'all'
-                      ? filteredOrders.length
-                      : filteredOrders.filter((o) => o.status === st).length;
-                  const label =
-                    st === 'all'
-                      ? `ทั้งหมด (${count})`
-                      : st === 'delivered'
-                      ? `ส่งสำเร็จ (${count})`
-                      : st === 'delivering'
-                      ? `กำลังส่ง (${count})`
-                      : `ใหม่ (${count})`;
-                  const active = orderStatusFilter === st;
-                  return (
+                  <Text style={styles.cardSubTimestamp}>
+                    {formatShortThaiDate(w.created_at)} {formatTimeHHMM(w.created_at)} • รหัส {w.id}
+                  </Text>
+                  {w.transfer_slip_url ? (
                     <TouchableOpacity
-                      key={st}
-                      style={[styles.reportStatusTab, active && styles.reportStatusTabActive]}
-                      onPress={() => setOrderStatusFilter(st)}
-                      activeOpacity={0.8}
+                      style={{ marginTop: 8 }}
+                      onPress={() => setPreviewSlipUrl(w.transfer_slip_url || null)}
                     >
-                      <Text
-                        style={[
-                          styles.reportStatusTabText,
-                          active && styles.reportStatusTabTextActive,
-                        ]}
-                      >
-                        {label}
-                      </Text>
+                      <Text style={styles.seeMoreLink}>ดูสลิปการโอนเงิน ›</Text>
                     </TouchableOpacity>
-                  );
-                })}
-              </View>
-            </View>
-
-            {/* Scrollable Tab Content */}
-            <ScrollView style={styles.reportScrollBody} showsVerticalScrollIndicator={false}>
-              {/* TAB 1: NET INCOME DETAIL & FORMULA */}
-              {reportDetailTab === 'net' && (
-                <View style={{ gap: 12 }}>
-                  <View style={styles.reportFormulaCard}>
-                    <Text style={styles.reportFormulaTitle}>🧮 สูตรคำนวณรายได้สุทธิของร้านค้า (Net Income)</Text>
-                    <View style={styles.reportMathRow}>
-                      <View style={styles.reportMathBox}>
-                        <Text style={styles.reportMathLabel}>ยอดขายค่าอาหารรวม</Text>
-                        <Text style={styles.reportMathValue}>฿{totalSales.toLocaleString()}</Text>
-                        <Text style={styles.reportMathSub}>100% GMV</Text>
-                      </View>
-                      <Text style={styles.reportMathOp}>-</Text>
-                      <View style={styles.reportMathBox}>
-                        <Text style={styles.reportMathLabel}>ค่าบริการ GP แพลตฟอร์ม</Text>
-                        <Text style={[styles.reportMathValue, { color: '#F87171' }]}>
-                          ฿{totalGp.toLocaleString('th-TH', { minimumFractionDigits: 2 })}
-                        </Text>
-                        <Text style={styles.reportMathSub}>7% ตามสัญญา</Text>
-                      </View>
-                      <Text style={styles.reportMathOp}>=</Text>
-                      <View style={[styles.reportMathBox, { borderColor: '#22C55E' }]}>
-                        <Text style={styles.reportMathLabel}>รายได้สุทธิร้านค้าได้รับ</Text>
-                        <Text style={[styles.reportMathValue, { color: '#4ADE80' }]}>
-                          ฿{netIncome.toLocaleString('th-TH', { minimumFractionDigits: 2 })}
-                        </Text>
-                        <Text style={[styles.reportMathSub, { color: '#4ADE80' }]}>93% เข้ากระเป๋า</Text>
-                      </View>
-                    </View>
-                    <Text style={styles.reportFormulaExplain}>
-                      💡 ข้อมูลเชื่อมโยงจริง: ทุกยอดขายจะถูกหัก GP 7% อัตโนมัติ ยอดสุทธิ 93% สะสมเข้ากระเป๋าเงินร้านค้าทันที (ปัจจุบันมีเงินพร้อมถอน ฿{merchantBalance.toLocaleString('th-TH', { minimumFractionDigits: 2 })}) เมื่อร้านค้ากดแจ้งถอนเงิน แอดมินจะดำเนินการโอนตามยอดถอนจริงโดยตรง
-                    </Text>
-                  </View>
-
-                  {/* Financial Audit Table */}
-                  <View style={styles.reportTableCard}>
-                    <Text style={styles.reportTableCardTitle}>
-                      📋 รายละเอียดการตรวจสอบรายได้แยกตามออเดอร์ ({modalOrders.length} รายการ)
-                    </Text>
-                    <View style={styles.reportTableHeaderRow}>
-                      <Text style={[styles.rthText, { flex: 1.8 }]}>ออเดอร์/ลูกค้า</Text>
-                      <Text style={[styles.rthText, { flex: 1.2, textAlign: 'right' }]}>ยอดขาย</Text>
-                      <Text style={[styles.rthText, { flex: 1.2, textAlign: 'right' }]}>GP 7%</Text>
-                      <Text style={[styles.rthText, { flex: 1.4, textAlign: 'right' }]}>สุทธิ (93%)</Text>
-                      <Text style={[styles.rthText, { flex: 1.2, textAlign: 'center' }]}>ตรวจสอบ</Text>
-                    </View>
-
-                    {modalOrders.length === 0 ? (
-                      <View style={styles.reportEmptyBox}>
-                        <Text style={styles.reportEmptyText}>ไม่พบรายการที่ตรงกับเงื่อนไขการค้นหา</Text>
-                      </View>
-                    ) : (
-                      modalOrders.map((o, idx) => (
-                        <TouchableOpacity
-                          key={o.id}
-                          style={[styles.reportTableRow, idx % 2 === 1 && styles.reportTableRowAlt]}
-                          onPress={() => setSelectedDetailOrder(o)}
-                          activeOpacity={0.7}
-                        >
-                          <View style={{ flex: 1.8 }}>
-                            <Text style={styles.rtdOrderNo}>#{o.order_no}</Text>
-                            <Text style={styles.rtdCustomer} numberOfLines={1}>
-                              {o.customer_name} • {new Date(o.placed_at).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })} น.
-                            </Text>
-                          </View>
-                          <Text style={[styles.rtdVal, { flex: 1.2 }]}>฿{o.subtotal.toLocaleString()}</Text>
-                          <Text style={[styles.rtdVal, { flex: 1.2, color: '#F87171' }]}>
-                            -฿{o.gp_amount.toFixed(2)}
-                          </Text>
-                          <Text style={[styles.rtdVal, { flex: 1.4, color: '#4ADE80', fontWeight: '800' }]}>
-                            ฿{o.merchant_payout.toFixed(2)}
-                          </Text>
-                          <View style={{ flex: 1.2, alignItems: 'center' }}>
-                            <View style={styles.rtdViewBtn}>
-                              <Text style={styles.rtdViewBtnText}>ดูบิล 🧾</Text>
-                            </View>
-                          </View>
-                        </TouchableOpacity>
-                      ))
-                    )}
-                  </View>
+                  ) : null}
                 </View>
-              )}
-
-              {/* TAB 2: GROSS SALES & DISH CONTRIBUTION */}
-              {reportDetailTab === 'sales' && (
-                <View style={{ gap: 12 }}>
-                  <View style={styles.reportSalesSummaryCard}>
-                    <View style={styles.reportSalesSummaryRow}>
-                      <View style={styles.reportSalesSummaryItem}>
-                        <Text style={styles.reportSalesSummaryLabel}>ยอดขายรวมทั้งหมด (GMV)</Text>
-                        <Text style={styles.reportSalesSummaryValue}>฿{totalSales.toLocaleString()}</Text>
-                        <Text style={styles.reportSalesSummarySub}>ก่อนหักค่าบริการ GP</Text>
-                      </View>
-                      <View style={styles.reportSalesSummaryDivider} />
-                      <View style={styles.reportSalesSummaryItem}>
-                        <Text style={styles.reportSalesSummaryLabel}>ยอดขายเฉลี่ยต่อบิล (Basket)</Text>
-                        <Text style={[styles.reportSalesSummaryValue, { color: '#FACC15' }]}>
-                          ฿{avgOrderValue}
-                        </Text>
-                        <Text style={styles.reportSalesSummarySub}>จากทั้งหมด {orderCount} บิล</Text>
-                      </View>
-                      <View style={styles.reportSalesSummaryDivider} />
-                      <View style={styles.reportSalesSummaryItem}>
-                        <Text style={styles.reportSalesSummaryLabel}>จำนวนจานที่ขายได้</Text>
-                        <Text style={[styles.reportSalesSummaryValue, { color: '#60A5FA' }]}>
-                          {totalUnitsSold} จาน
-                        </Text>
-                        <Text style={styles.reportSalesSummarySub}>รวม {menuSales.length} เมนู</Text>
-                      </View>
-                    </View>
-                  </View>
-
-                  {/* Menu contribution list */}
-                  <View style={styles.reportTableCard}>
-                    <Text style={styles.reportTableCardTitle}>
-                      🍛 สัดส่วนยอดขายและการทำกำไรแยกตามเมนูอาหาร
-                    </Text>
-                    {menuSales.map((item, idx) => {
-                      const maxRevenue = menuSales[0]?.revenue || 1;
-                      const barWidth = `${Math.max(6, Math.round((item.revenue / maxRevenue) * 100))}%`;
-                      return (
-                        <View key={idx} style={styles.reportDishItemCard}>
-                          <View style={styles.reportDishItemTop}>
-                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
-                              <View style={[styles.dishRankBadge, idx < 3 && styles.dishRankBadgeTop]}>
-                                <Text style={styles.dishRankText}>
-                                  {idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `#${idx + 1}`}
-                                </Text>
-                              </View>
-                              <View style={{ flex: 1 }}>
-                                <Text style={styles.dishNameText}>{item.name}</Text>
-                                <Text style={styles.dishPriceText}>ราคาจานละ ฿{item.price}</Text>
-                              </View>
-                            </View>
-                            <View style={{ alignItems: 'flex-end' }}>
-                              <Text style={styles.dishRevenueText}>฿{item.revenue.toLocaleString()}</Text>
-                              <Text style={styles.dishQtyText}>
-                                {item.quantity} จาน • คิดเป็น {item.sharePercent}%
-                              </Text>
-                            </View>
-                          </View>
-                          {/* Progress bar */}
-                          <View style={styles.dishProgressBarBg}>
-                            <View
-                              style={[
-                                styles.dishProgressBarFill,
-                                {
-                                  width: barWidth as any,
-                                  backgroundColor: idx === 0 ? '#FACC15' : idx === 1 ? '#94A3B8' : idx === 2 ? '#F97316' : '#4ADE80',
-                                },
-                              ]}
-                            />
-                          </View>
-                        </View>
-                      );
-                    })}
-                  </View>
-                </View>
-              )}
-
-              {/* TAB 3: PLATFORM TIERED GP FEE BREAKDOWN */}
-              {reportDetailTab === 'gp' && (
-                <View style={{ gap: 12 }}>
-                  <View style={styles.reportGpCard}>
-                    <Text style={styles.reportGpCardTitle}>🏷️ การคิดค่าบริการแพลตฟอร์ม <Text style={{ color: '#FACC15' }}>Dumri Delivery</Text> (GP แบบขั้นบันได)</Text>
-                    <Text style={styles.reportGpCardDesc}>
-                      ตามสัญญาข้อตกลงพาร์ทเนอร์ แพลตฟอร์มเรียกเก็บค่า GP ในอัตรา <Text style={{ color: '#FACC15', fontWeight: '900' }}>แบบขั้นบันไดตามจำนวนออเดอร์สะสมต่อเดือน (Tiered GP)</Text> หักเฉพาะจากยอดค่าอาหารรวม (Subtotal) ไม่หักเงินค่าจัดส่งของไรเดอร์ (ไรเดอร์ได้ค่าส่งเต็ม 100%)
-                    </Text>
-
-                    {/* Tiered GP Contract Schedule in Report */}
-                    <View style={{ gap: 6, marginVertical: 10 }}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: '#18181B', padding: 8, borderRadius: 8, borderWidth: 1, borderColor: '#22C55E' }}>
-                        <Text style={{ flex: 1.2, color: '#4ADE80', fontWeight: '800', fontSize: 11 }}>🟢 Tier 1 (ร้านใหม่):</Text>
-                        <Text style={{ flex: 1.5, color: '#FFFFFF', fontSize: 11 }}>0 – 499 ออเดอร์/เดือน</Text>
-                        <Text style={{ flex: 1, color: '#4ADE80', fontWeight: '900', fontSize: 12, textAlign: 'right' }}>GP 5.0%</Text>
-                      </View>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: '#18181B', padding: 8, borderRadius: 8, borderWidth: 1, borderColor: '#FACC15' }}>
-                        <Text style={{ flex: 1.2, color: '#FACC15', fontWeight: '800', fontSize: 11 }}>🟡 Tier 2 (ร้านทั่วไป):</Text>
-                        <Text style={{ flex: 1.5, color: '#FFFFFF', fontSize: 11 }}>500 – 999 ออเดอร์/เดือน</Text>
-                        <Text style={{ flex: 1, color: '#FACC15', fontWeight: '900', fontSize: 12, textAlign: 'right' }}>GP 7.0%</Text>
-                      </View>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: '#18181B', padding: 8, borderRadius: 8, borderWidth: 1, borderColor: '#F97316' }}>
-                        <Text style={{ flex: 1.2, color: '#F97316', fontWeight: '800', fontSize: 11 }}>🔴 Tier 3 (ร้านยอดนิยม):</Text>
-                        <Text style={{ flex: 1.5, color: '#FFFFFF', fontSize: 11 }}>1,000 ออเดอร์ขึ้นไป/เดือน</Text>
-                        <Text style={{ flex: 1, color: '#F97316', fontWeight: '900', fontSize: 12, textAlign: 'right' }}>GP 10.0%</Text>
-                      </View>
-                    </View>
-
-                    <View style={styles.reportGpStatsGrid}>
-                      <View style={styles.reportGpStatBox}>
-                        <Text style={styles.reportGpStatLabel}>ยอดหัก GP รวมรอบนี้</Text>
-                        <Text style={styles.reportGpStatValue}>
-                          -฿{totalGp.toLocaleString('th-TH', { minimumFractionDigits: 2 })}
-                        </Text>
-                        <Text style={styles.reportGpStatSub}>คิดจาก GMV ฿{totalSales.toLocaleString()}</Text>
-                      </View>
-                      <View style={styles.reportGpStatBox}>
-                        <Text style={styles.reportGpStatLabel}>สถานะ Tier ปัจจุบัน</Text>
-                        <Text style={[styles.reportGpStatValue, { color: '#FACC15' }]}>Tier 2 (7%)</Text>
-                        <Text style={styles.reportGpStatSub}>ตามลำดับออเดอร์สะสม</Text>
-                      </View>
-                      <View style={styles.reportGpStatBox}>
-                        <Text style={styles.reportGpStatLabel}>ค่าเฉลี่ย GP ต่อยูนิตบิล</Text>
-                        <Text style={[styles.reportGpStatValue, { color: '#D4D4D8' }]}>
-                          ฿{orderCount > 0 ? (totalGp / orderCount).toFixed(2) : '0.00'}
-                        </Text>
-                        <Text style={styles.reportGpStatSub}>ต่อ 1 คำสั่งซื้อ</Text>
-                      </View>
-                    </View>
-                  </View>
-
-                  {/* GP Audit Per Order Table */}
-                  <View style={styles.reportTableCard}>
-                    <Text style={styles.reportTableCardTitle}>
-                      📑 ตารางแจกแจงการหัก GP 7% ทุกคำสั่งซื้อ ({modalOrders.length} รายการ)
-                    </Text>
-                    <View style={styles.reportTableHeaderRow}>
-                      <Text style={[styles.rthText, { flex: 1.8 }]}>เลขออเดอร์</Text>
-                      <Text style={[styles.rthText, { flex: 1.3, textAlign: 'right' }]}>ค่าอาหาร</Text>
-                      <Text style={[styles.rthText, { flex: 1.1, textAlign: 'center' }]}>อัตรา</Text>
-                      <Text style={[styles.rthText, { flex: 1.4, textAlign: 'right' }]}>หัก GP 7%</Text>
-                      <Text style={[styles.rthText, { flex: 1.4, textAlign: 'right' }]}>ร้านค้าได้รับ</Text>
-                    </View>
-
-                    {modalOrders.map((o, idx) => (
-                      <TouchableOpacity
-                        key={o.id}
-                        style={[styles.reportTableRow, idx % 2 === 1 && styles.reportTableRowAlt]}
-                        onPress={() => setSelectedDetailOrder(o)}
-                        activeOpacity={0.7}
-                      >
-                        <View style={{ flex: 1.8 }}>
-                          <Text style={styles.rtdOrderNo}>#{o.order_no}</Text>
-                          <Text style={styles.rtdCustomer} numberOfLines={1}>
-                            {o.customer_name}
-                          </Text>
-                        </View>
-                        <Text style={[styles.rtdVal, { flex: 1.3 }]}>฿{o.subtotal.toFixed(2)}</Text>
-                        <Text style={[styles.rtdVal, { flex: 1.1, textAlign: 'center', color: '#A1A1AA' }]}>7%</Text>
-                        <Text style={[styles.rtdVal, { flex: 1.4, color: '#F87171', fontWeight: '700' }]}>
-                          -฿{o.gp_amount.toFixed(2)}
-                        </Text>
-                        <Text style={[styles.rtdVal, { flex: 1.4, color: '#4ADE80', fontWeight: '800' }]}>
-                          ฿{o.merchant_payout.toFixed(2)}
-                        </Text>
-                      </TouchableOpacity>
-                    ))}
-                  </View>
-                </View>
-              )}
-
-              {/* TAB 4: ORDERS LIST WITH DETAILED AUDIT CARDS */}
-              {reportDetailTab === 'orders' && (
-                <View style={{ gap: 12 }}>
-                  <Text style={styles.reportSectionHeader}>
-                    📦 รายการคำสั่งซื้อทั้งหมด ({modalOrders.length} บิล) • แตะเพื่อดูใบเสร็จและรายละเอียดเต็ม
-                  </Text>
-                  {modalOrders.length === 0 ? (
-                    <View style={styles.reportEmptyBox}>
-                      <Text style={styles.reportEmptyText}>ไม่พบรายการออเดอร์ตามเงื่อนไขที่เลือก</Text>
-                    </View>
-                  ) : (
-                    modalOrders.map((o) => (
-                      <TouchableOpacity
-                        key={o.id}
-                        style={styles.reportDetailOrderCard}
-                        onPress={() => setSelectedDetailOrder(o)}
-                        activeOpacity={0.8}
-                      >
-                        <View style={styles.reportDetailOrderTop}>
-                          <View>
-                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                              <Text style={styles.reportDetailOrderNo}>#{o.order_no}</Text>
-                              <View
-                                style={[
-                                  styles.orderStatusBadge,
-                                  o.status === 'delivered' && { backgroundColor: '#14291A' },
-                                  o.status === 'delivering' && { backgroundColor: '#2E2005' },
-                                ]}
-                              >
-                                <Text
-                                  style={[
-                                    styles.orderStatusText,
-                                    o.status === 'delivered' && { color: '#4ADE80' },
-                                    o.status === 'delivering' && { color: '#FACC15' },
-                                  ]}
-                                >
-                                  {o.status === 'delivered'
-                                    ? 'จัดส่งสำเร็จ'
-                                    : o.status === 'delivering'
-                                    ? 'กำลังนำส่ง'
-                                    : o.status === 'placed'
-                                    ? 'ออเดอร์ใหม่'
-                                    : o.status}
-                                </Text>
-                              </View>
-                            </View>
-                            <Text style={styles.reportDetailOrderSub}>
-                              {new Date(o.placed_at).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })} น. • ลูกค้า: {o.customer_name} • {o.delivery_address || 'มหาสารคาม'}
-                            </Text>
-                          </View>
-                          <View style={styles.openReceiptBadge}>
-                            <Text style={styles.openReceiptBadgeText}>ใบเสร็จ 🧾</Text>
-                          </View>
-                        </View>
-
-                        {/* Items in order */}
-                        <View style={styles.reportDetailItemsBox}>
-                          {o.items.map((it, idx) => (
-                            <View key={idx} style={styles.reportDetailItemRow}>
-                              <Text style={styles.reportDetailItemName}>• {it.name}</Text>
-                              <Text style={styles.reportDetailItemPrice}>
-                                x{it.quantity} (฿{it.price * it.quantity})
-                              </Text>
-                            </View>
-                          ))}
-                        </View>
-
-                        <View style={styles.orderDivider} />
-
-                        {/* Order financial audit bar */}
-                        <View style={styles.reportDetailFinRow}>
-                          <Text style={styles.reportDetailFinText}>
-                            ค่าอาหาร: <Text style={{ color: '#FFFFFF', fontWeight: '700' }}>฿{o.subtotal}</Text>
-                          </Text>
-                          <Text style={styles.reportDetailFinText}>
-                            GP 7%: <Text style={{ color: '#F87171', fontWeight: '700' }}>-฿{o.gp_amount.toFixed(2)}</Text>
-                          </Text>
-                          <Text style={[styles.reportDetailFinText, { color: '#4ADE80', fontWeight: '900' }]}>
-                            สุทธิร้านรับ: ฿{o.merchant_payout.toFixed(2)}
-                          </Text>
-                        </View>
-                      </TouchableOpacity>
-                    ))
-                  )}
-                </View>
-              )}
-            </ScrollView>
-
-            {/* Footer with Close Button */}
-            <View style={styles.reportModalFooter}>
-              <TouchableOpacity
-                style={styles.historyDoneBtn}
-                onPress={() => setShowReportDetailModal(false)}
-                activeOpacity={0.8}
-              >
-                <Text style={styles.historyDoneBtnText}>ปิดหน้ารายงานสรุป</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
+              ))
+            )}
+          </ScrollView>
+        </SafeAreaView>
       </Modal>
 
-      {/* ========================================================================= */}
-      {/* Single Order Detail Modal (Itemized Receipt & Financial Settlement Slip)   */}
-      {/* ========================================================================= */}
+      {/* Transfer Slip Preview Modal */}
       <Modal
-        visible={!!selectedDetailOrder}
-        transparent={true}
+        visible={!!previewSlipUrl}
+        transparent
         animationType="fade"
-        onRequestClose={() => setSelectedDetailOrder(null)}
+        onRequestClose={() => setPreviewSlipUrl(null)}
       >
-        <View style={styles.modalOverlay}>
-          {selectedDetailOrder && (
-            <View style={[styles.modalCard, styles.receiptModalCard]}>
-              {/* Receipt Header */}
-              <View style={styles.receiptHeaderRow}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.receiptStoreTitle}>{profile?.full_name || 'Khao Man Gai Midnight'}</Text>
-                  <Text style={styles.receiptOrderNoText}>
-                    ใบเสร็จและสรุปยอดคำสั่งซื้อ #{selectedDetailOrder.order_no}
-                  </Text>
-                </View>
-                <TouchableOpacity
-                  style={styles.historyCloseBtn}
-                  onPress={() => setSelectedDetailOrder(null)}
-                  activeOpacity={0.8}
-                >
-                  <Text style={styles.historyCloseText}>✕</Text>
-                </TouchableOpacity>
-              </View>
-
-              <ScrollView style={{ maxHeight: 420 }} showsVerticalScrollIndicator={false}>
-                {/* Meta details */}
-                <View style={styles.receiptMetaCard}>
-                  <View style={styles.receiptMetaRow}>
-                    <Text style={styles.receiptMetaKey}>สถานะออเดอร์:</Text>
-                    <Text style={[styles.receiptMetaVal, { color: selectedDetailOrder.status === 'delivered' ? '#4ADE80' : '#FACC15', fontWeight: '800' }]}>
-                      {selectedDetailOrder.status === 'delivered'
-                        ? '✅ จัดส่งสำเร็จ'
-                        : selectedDetailOrder.status === 'delivering'
-                        ? '🛵 ไรเดอร์กำลังนำส่ง'
-                        : selectedDetailOrder.status === 'placed'
-                        ? '📥 คำสั่งซื้อใหม่'
-                        : selectedDetailOrder.status}
-                    </Text>
-                  </View>
-                  <View style={styles.receiptMetaRow}>
-                    <Text style={styles.receiptMetaKey}>เวลาสั่งซื้อ:</Text>
-                    <Text style={styles.receiptMetaVal}>
-                      {new Date(selectedDetailOrder.placed_at).toLocaleDateString('th-TH')}{' '}
-                      {new Date(selectedDetailOrder.placed_at).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })} น.
-                    </Text>
-                  </View>
-                  <View style={styles.receiptMetaRow}>
-                    <Text style={styles.receiptMetaKey}>ลูกค้า:</Text>
-                    <Text style={styles.receiptMetaVal}>
-                      {selectedDetailOrder.customer_name} ({selectedDetailOrder.customer_phone || '081-xxx-xxxx'})
-                    </Text>
-                  </View>
-                  <View style={styles.receiptMetaRow}>
-                    <Text style={styles.receiptMetaKey}>สถานที่จัดส่ง:</Text>
-                    <Text style={[styles.receiptMetaVal, { flex: 1, textAlign: 'right' }]}>
-                      {selectedDetailOrder.delivery_address || 'ต.ตลาด อ.เมือง จ.มหาสารคาม'}
-                    </Text>
-                  </View>
-                  <View style={styles.receiptMetaRow}>
-                    <Text style={styles.receiptMetaKey}>ไรเดอร์ผู้ส่ง:</Text>
-                    <Text style={[styles.receiptMetaVal, { color: '#FACC15' }]}>
-                      {selectedDetailOrder.rider_id ? 'กิตติพงษ์ ว่องไว (085-555-5555)' : 'กิตติพงษ์ ว่องไว'}
-                    </Text>
-                  </View>
-                </View>
-
-                {/* Itemized List */}
-                <Text style={styles.receiptSectionHeader}>รายการอาหาร ({selectedDetailOrder.items.length} รายการ)</Text>
-                <View style={styles.receiptItemsBox}>
-                  {selectedDetailOrder.items.map((it, idx) => (
-                    <View key={idx} style={styles.receiptItemRow}>
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.receiptItemTitle}>{it.name}</Text>
-                        {it.options && it.options.length > 0 && (
-                          <Text style={styles.receiptItemOpt}>+ {it.options.join(', ')}</Text>
-                        )}
-                      </View>
-                      <Text style={styles.receiptItemQtyText}>x{it.quantity}</Text>
-                      <Text style={styles.receiptItemPriceText}>฿{it.price * it.quantity}</Text>
-                    </View>
-                  ))}
-                </View>
-
-                {/* Financial Summary */}
-                <Text style={styles.receiptSectionHeader}>สรุปการเงินและการหักค่าบริการ GP</Text>
-                <View style={styles.receiptFinancialBox}>
-                  <View style={styles.receiptFinLine}>
-                    <Text style={styles.receiptFinKey}>ยอดค่าอาหารรวม (Subtotal):</Text>
-                    <Text style={styles.receiptFinVal}>฿{selectedDetailOrder.subtotal.toFixed(2)}</Text>
-                  </View>
-                  <View style={styles.receiptFinLine}>
-                    <Text style={styles.receiptFinKey}>หักค่าบริการแพลตฟอร์ม GP (7%):</Text>
-                    <Text style={[styles.receiptFinVal, { color: '#F87171' }]}>
-                      -฿{selectedDetailOrder.gp_amount.toFixed(2)}
-                    </Text>
-                  </View>
-                  <View style={styles.receiptFinDivider} />
-                  <View style={styles.receiptFinLine}>
-                    <Text style={[styles.receiptFinKey, { color: '#4ADE80', fontWeight: '900', fontSize: 14 }]}>
-                      💵 รายได้สุทธิที่ร้านค้าได้รับ (93%):
-                    </Text>
-                    <Text style={[styles.receiptFinVal, { color: '#4ADE80', fontWeight: '900', fontSize: 16 }]}>
-                      ฿{selectedDetailOrder.merchant_payout.toFixed(2)}
-                    </Text>
-                  </View>
-
-                  {/* Customer-side info */}
-                  <View style={styles.receiptFinDivider} />
-                  <View style={styles.receiptFinLine}>
-                    <Text style={[styles.receiptFinKey, { fontSize: 11, color: '#71717A' }]}>
-                      ค่าจัดส่ง (ไรเดอร์รับ 100%):
-                    </Text>
-                    <Text style={[styles.receiptFinVal, { fontSize: 11, color: '#71717A' }]}>
-                      ฿{selectedDetailOrder.delivery_fee || 15}
-                    </Text>
-                  </View>
-                  <View style={styles.receiptFinLine}>
-                    <Text style={[styles.receiptFinKey, { fontSize: 11, color: '#71717A' }]}>
-                      ยอดรวมที่ลูกค้าชำระ:
-                    </Text>
-                    <Text style={[styles.receiptFinVal, { fontSize: 11, color: '#A1A1AA' }]}>
-                      ฿{selectedDetailOrder.total_amount || (selectedDetailOrder.subtotal + 15)}
-                    </Text>
-                  </View>
-                </View>
-              </ScrollView>
-
-              {/* Receipt Footer */}
-              <View style={styles.receiptFooter}>
-                <TouchableOpacity
-                  style={styles.historyDoneBtn}
-                  onPress={() => setSelectedDetailOrder(null)}
-                  activeOpacity={0.8}
-                >
-                  <Text style={styles.historyDoneBtnText}>ปิดใบเสร็จ</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-          )}
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.modalSheet, { alignItems: 'center', paddingBottom: sheetBottomPad }]}>
+            <Text style={styles.modalTitle}>หลักฐานสลิปโอนเงิน</Text>
+            {previewSlipUrl ? (
+              <Image
+                source={{ uri: previewSlipUrl }}
+                style={{ width: 260, height: 340, borderRadius: 12, marginVertical: 14 }}
+                resizeMode="contain"
+              />
+            ) : null}
+            <TouchableOpacity
+              style={[styles.modalPrimaryBtn, { width: '100%' }]}
+              onPress={() => setPreviewSlipUrl(null)}
+            >
+              <Text style={styles.modalPrimaryText}>ปิด</Text>
+            </TouchableOpacity>
+          </View>
         </View>
       </Modal>
     </SafeAreaView>
@@ -1860,1532 +1574,694 @@ export default function MerchantReportsScreen() {
 const styles = StyleSheet.create({
   safeContainer: {
     flex: 1,
-    backgroundColor: '#050505',
+    backgroundColor: MERCHANT_COLORS.canvas,
   },
-  header: {
+  topHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: MERCHANT_COLORS.surface,
+    paddingHorizontal: 14,
+    paddingTop: Platform.OS === 'android' ? 38 : 10,
+    paddingBottom: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: MERCHANT_COLORS.divider,
+  },
+  topHeaderLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  backBtn: {
+    width: 34,
+    height: 34,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  backArrow: {
+    fontSize: 22,
+    color: MERCHANT_COLORS.navy,
+    ...makeFontStyle('700'),
+  },
+  headerTitle: {
+    fontSize: 19,
+    color: MERCHANT_COLORS.textPrimary,
+    ...makeFontStyle('800'),
+  },
+  modeSwitchPill: {
+    flexDirection: 'row',
+    backgroundColor: MERCHANT_COLORS.canvas,
+    borderRadius: MERCHANT_RADIUS.pill,
+    padding: 3,
+    borderWidth: 1,
+    borderColor: MERCHANT_COLORS.divider,
+  },
+  modePillBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: MERCHANT_RADIUS.pill,
+  },
+  modePillBtnActive: {
+    backgroundColor: MERCHANT_COLORS.navy,
+  },
+  modePillText: {
+    fontSize: 12,
+    color: MERCHANT_COLORS.textSecondary,
+    ...makeFontStyle('700'),
+  },
+  modePillTextActive: {
+    color: MERCHANT_COLORS.gold,
+    ...makeFontStyle('800'),
+  },
+  scrollView: {
+    flex: 1,
+  },
+  scrollContent: {
+    padding: 12,
+    paddingBottom: 32,
+    gap: 12,
+  },
+  // Wallet Hero Card (Screenshot 7 in DUMRI Navy/Gold)
+  walletHeroCard: {
+    backgroundColor: MERCHANT_COLORS.navy,
+    borderRadius: MERCHANT_RADIUS.lg,
+    overflow: 'hidden',
+    ...MERCHANT_HERO_SHADOW,
+  },
+  walletHeroTop: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingTop: 16,
+  },
+  walletHeroLabel: {
+    fontSize: 13,
+    color: '#CBD5E1',
+    ...makeFontStyle('600'),
+  },
+  walletStorePill: {
+    backgroundColor: 'rgba(250, 204, 21, 0.2)',
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: MERCHANT_RADIUS.pill,
+  },
+  walletStorePillText: {
+    fontSize: 11,
+    color: MERCHANT_COLORS.gold,
+    ...makeFontStyle('800'),
+  },
+  walletAmountRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 16,
-    paddingTop: Platform.OS === 'android' ? 36 : 10,
-    paddingBottom: 14,
-    borderBottomWidth: 1,
-    borderBottomColor: '#18181B',
-    backgroundColor: '#0A0A0A',
+    paddingTop: 8,
   },
-  brandRow: {
+  walletHeroAmount: {
+    fontSize: 30,
+    color: '#FFFFFF',
+    ...makeFontStyle('900'),
+  },
+  withdrawGoldBtn: {
+    backgroundColor: MERCHANT_COLORS.gold,
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    borderRadius: MERCHANT_RADIUS.sm,
+  },
+  withdrawGoldBtnText: {
+    fontSize: 13,
+    color: MERCHANT_COLORS.navy,
+    ...makeFontStyle('800'),
+  },
+  walletSubMeta: {
+    fontSize: 11,
+    color: '#94A3B8',
+    paddingHorizontal: 16,
+    paddingTop: 6,
+    paddingBottom: 14,
+  },
+  walletHistoryStrip: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    backgroundColor: MERCHANT_COLORS.navySoft,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(255,255,255,0.08)',
+  },
+  walletHistoryStripText: {
+    fontSize: 13,
+    color: '#F8FAFC',
+    ...makeFontStyle('700'),
+  },
+  walletHistoryArrow: {
+    fontSize: 18,
+    color: '#94A3B8',
+  },
+  vatNoteBanner: {
+    backgroundColor: MERCHANT_COLORS.blueBg,
+    borderRadius: MERCHANT_RADIUS.sm,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: MERCHANT_COLORS.blueBorder,
+  },
+  vatNoteText: {
+    fontSize: 12,
+    color: '#1E3A8A',
+    ...makeFontStyle('600'),
+  },
+  sectionHeading: {
+    fontSize: 15,
+    color: MERCHANT_COLORS.textPrimary,
+    marginTop: 4,
+    paddingHorizontal: 2,
+    ...makeFontStyle('800'),
+  },
+  cleanCard: {
+    backgroundColor: MERCHANT_COLORS.surface,
+    borderRadius: MERCHANT_RADIUS.md,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: MERCHANT_COLORS.divider,
+    ...MERCHANT_SHADOW,
+  },
+  cardHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 10,
   },
-  logoBadge: {
-    width: 38,
-    height: 38,
-    borderRadius: 8,
-    backgroundColor: '#FACC15',
+  miniIconBadge: {
+    width: 26,
+    height: 26,
+    borderRadius: 7,
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: 10,
   },
-  logoText: {
-    color: '#000000',
-    fontSize: 22,
-    fontWeight: '900',
+  cardHeaderTitle: {
+    fontSize: 15,
+    color: MERCHANT_COLORS.textPrimary,
+    ...makeFontStyle('800'),
   },
-  brandTitle: {
-    color: '#FFFFFF',
-    fontSize: 16,
-    fontWeight: '900',
+  cardSubTimestamp: {
+    fontSize: 11,
+    color: MERCHANT_COLORS.textSubtle,
+    marginTop: 2,
   },
-  shopSubTitle: {
-    color: '#A1A1AA',
+  seeMoreLink: {
     fontSize: 12,
+    color: MERCHANT_COLORS.textMuted,
+    ...makeFontStyle('700'),
   },
-  headerBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 8,
-    backgroundColor: '#1E1E22',
+  pendingAmountRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
     alignItems: 'center',
-    justifyContent: 'center',
+    paddingVertical: 10,
   },
-  container: {
+  pendingAmountLabel: {
+    fontSize: 14,
+    color: MERCHANT_COLORS.textSecondary,
+  },
+  pendingAmountValue: {
+    fontSize: 16,
+    color: MERCHANT_COLORS.textPrimary,
+    ...makeFontStyle('800'),
+  },
+  latestCreditBox: {
+    backgroundColor: MERCHANT_COLORS.surfaceMuted,
+    borderRadius: MERCHANT_RADIUS.sm,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginTop: 4,
+  },
+  latestCreditText: {
+    fontSize: 12,
+    color: MERCHANT_COLORS.textSecondary,
+    ...makeFontStyle('600'),
+  },
+  transferRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 13,
+    borderTopWidth: 1,
+    borderTopColor: MERCHANT_COLORS.divider,
+  },
+  transferDate: {
+    fontSize: 14,
+    color: MERCHANT_COLORS.textPrimary,
+    ...makeFontStyle('600'),
+  },
+  transferAmount: {
+    fontSize: 15,
+    color: MERCHANT_COLORS.textPrimary,
+    ...makeFontStyle('800'),
+  },
+  rowChevron: {
+    fontSize: 17,
+    color: MERCHANT_COLORS.textSubtle,
+  },
+  emptyCardNote: {
+    fontSize: 13,
+    color: MERCHANT_COLORS.textSubtle,
+    paddingVertical: 12,
+  },
+  // Insights Sub-Tabs & Periods
+  subTabsBar: {
+    flexDirection: 'row',
+    backgroundColor: MERCHANT_COLORS.surface,
+    borderBottomWidth: 1,
+    borderBottomColor: MERCHANT_COLORS.divider,
+  },
+  subTabBtn: {
     flex: 1,
+    alignItems: 'center',
+    paddingVertical: 11,
+    position: 'relative',
   },
-  content: {
-    padding: 16,
-    paddingBottom: 40,
+  subTabLabel: {
+    fontSize: 13,
+    color: MERCHANT_COLORS.textMuted,
+    ...makeFontStyle('700'),
+  },
+  subTabLabelActive: {
+    color: MERCHANT_COLORS.navy,
+    ...makeFontStyle('800'),
+  },
+  subTabUnderline: {
+    position: 'absolute',
+    bottom: 0,
+    left: '14%',
+    right: '14%',
+    height: 3,
+    backgroundColor: MERCHANT_COLORS.goldDeep,
+    borderTopLeftRadius: 3,
+    borderTopRightRadius: 3,
+  },
+  periodBarWrap: {
+    backgroundColor: MERCHANT_COLORS.surface,
+    borderBottomWidth: 1,
+    borderBottomColor: MERCHANT_COLORS.divider,
   },
   periodRow: {
-    flexDirection: 'row',
-    backgroundColor: '#121214',
-    borderRadius: 12,
-    padding: 4,
-    marginBottom: 16,
-  },
-  periodTab: {
-    flex: 1,
-    paddingVertical: 8,
-    alignItems: 'center',
-    borderRadius: 8,
-  },
-  periodTabActive: {
-    backgroundColor: '#FACC15',
-  },
-  periodText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#A1A1AA',
-  },
-  periodTextActive: {
-    color: '#000000',
-    fontWeight: '900',
-  },
-  heroIncomeCard: {
-    backgroundColor: '#121214',
-    borderWidth: 1.5,
-    borderColor: '#FACC15',
-    borderRadius: 18,
-    padding: 20,
-    alignItems: 'center',
-    marginBottom: 16,
-  },
-  heroIncomeLabel: {
-    fontSize: 13,
-    color: '#D4D4D8',
-    fontWeight: '700',
-    marginBottom: 6,
-  },
-  heroIncomeValue: {
-    fontSize: 34,
-    fontWeight: '900',
-    color: '#4ADE80',
-    letterSpacing: 1,
-    marginBottom: 8,
-  },
-  heroBadgeRow: {
-    flexDirection: 'row',
-  },
-  gpPill: {
-    backgroundColor: '#27272A',
-    paddingVertical: 4,
     paddingHorizontal: 12,
-    borderRadius: 100,
+    paddingVertical: 9,
+    gap: 8,
   },
-  gpPillText: {
-    color: '#FACC15',
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  metricGrid: {
-    flexDirection: 'row',
-    gap: 10,
-    marginBottom: 16,
-  },
-  metricCard: {
-    flex: 1,
-    backgroundColor: '#121214',
+  periodChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: MERCHANT_RADIUS.sm,
+    backgroundColor: MERCHANT_COLORS.canvas,
     borderWidth: 1,
-    borderColor: '#222225',
-    borderRadius: 14,
+    borderColor: MERCHANT_COLORS.divider,
+  },
+  periodChipActive: {
+    backgroundColor: MERCHANT_COLORS.goldTint,
+    borderColor: MERCHANT_COLORS.goldDeep,
+  },
+  periodChipText: {
+    fontSize: 12,
+    color: MERCHANT_COLORS.textSecondary,
+    ...makeFontStyle('600'),
+  },
+  periodChipTextActive: {
+    color: MERCHANT_COLORS.navy,
+    ...makeFontStyle('800'),
+  },
+  kpiGrid2x2: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  kpiTile: {
+    width: '48.6%',
+    backgroundColor: MERCHANT_COLORS.surfaceMuted,
+    borderRadius: MERCHANT_RADIUS.sm,
     padding: 12,
-    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: MERCHANT_COLORS.divider,
+    gap: 4,
   },
-  metricIcon: {
-    fontSize: 22,
-    marginBottom: 4,
+  kpiTileActive: {
+    borderColor: MERCHANT_COLORS.goldDeep,
+    backgroundColor: MERCHANT_COLORS.goldTint,
   },
-  metricLabel: {
-    fontSize: 13,
-    color: '#D4D4D8',
-    fontWeight: '700',
-    textAlign: 'center',
-    marginBottom: 4,
+  kpiLabel: {
+    fontSize: 12,
+    color: MERCHANT_COLORS.textMuted,
+    ...makeFontStyle('600'),
   },
-  metricValue: {
+  kpiValue: {
     fontSize: 18,
-    fontWeight: '900',
-    color: '#FFFFFF',
-    marginBottom: 2,
+    color: MERCHANT_COLORS.textPrimary,
+    ...makeFontStyle('900'),
   },
-  metricSub: {
-    fontSize: 12,
-    color: '#A1A1AA',
-    fontWeight: '600',
+  deltaUp: {
+    fontSize: 11,
+    color: MERCHANT_COLORS.emerald,
+    ...makeFontStyle('700'),
   },
-  settlementCard: {
-    backgroundColor: '#141416',
-    borderWidth: 1,
-    borderColor: '#2A2A2E',
-    borderRadius: 16,
-    padding: 16,
-    marginBottom: 16,
+  deltaDown: {
+    fontSize: 11,
+    color: MERCHANT_COLORS.red,
+    ...makeFontStyle('700'),
   },
-  settlementHeader: {
+  deltaNeutral: {
+    fontSize: 11,
+    color: MERCHANT_COLORS.textSubtle,
+  },
+  // Donut & Segments
+  donutSectionRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 12,
+    gap: 16,
   },
-  settlementTitle: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: '#FFFFFF',
+  donutCenter: {
+    position: 'absolute',
+    alignItems: 'center',
   },
-  statusActiveBadge: {
-    backgroundColor: '#15301D',
-    paddingVertical: 4,
-    paddingHorizontal: 8,
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: '#22C55E',
+  donutCenterLabel: {
+    fontSize: 10,
+    color: MERCHANT_COLORS.textMuted,
+    ...makeFontStyle('600'),
   },
-  statusActiveText: {
-    color: '#4ADE80',
-    fontSize: 12,
-    fontWeight: '800',
+  donutCenterVal: {
+    fontSize: 20,
+    color: MERCHANT_COLORS.textPrimary,
+    ...makeFontStyle('900'),
   },
-  settlementDetails: {
-    gap: 8,
-  },
-  settleRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  settleKey: {
-    fontSize: 12,
-    color: '#9CA3AF',
-    flexShrink: 0,
-  },
-  settleVal: {
-    fontSize: 12,
-    color: '#E4E4E7',
-    fontWeight: '600',
-    textAlign: 'right',
-    flex: 1,
-  },
-  settlementWithdrawBtn: {
-    backgroundColor: '#FACC15',
-    paddingVertical: 10,
-    paddingHorizontal: 16,
-    borderRadius: 10,
+  nativeDonutCircle: {
+    width: 116,
+    height: 116,
+    borderRadius: 58,
+    borderWidth: 14,
+    borderColor: MERCHANT_COLORS.teal,
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: 12,
   },
-  settlementWithdrawBtnText: {
+  segmentMiniBox: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    backgroundColor: MERCHANT_COLORS.surfaceMuted,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: MERCHANT_RADIUS.sm,
+  },
+  segDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  segLabel: {
+    fontSize: 12,
+    color: MERCHANT_COLORS.textSecondary,
+    ...makeFontStyle('600'),
+  },
+  segCount: {
     fontSize: 13,
-    fontWeight: '900',
-    color: '#000000',
+    color: MERCHANT_COLORS.textPrimary,
+    ...makeFontStyle('800'),
   },
-  tableCard: {
-    backgroundColor: '#121214',
+  segPct: {
+    fontSize: 11,
+    color: MERCHANT_COLORS.textMuted,
+    ...makeFontStyle('600'),
+  },
+  // Funnel & Tables
+  funnelWrap: {
+    flexDirection: 'row',
+    gap: 12,
+    alignItems: 'center',
+  },
+  funnelBarsCol: {
+    flex: 1.4,
+    gap: 8,
+  },
+  funnelBar: {
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    borderRadius: 6,
+  },
+  funnelBarText: {
+    fontSize: 12,
+    color: MERCHANT_COLORS.navy,
+    ...makeFontStyle('700'),
+  },
+  funnelRatesCol: {
+    flex: 0.9,
+    gap: 12,
+  },
+  funnelRateBox: {
+    backgroundColor: MERCHANT_COLORS.surfaceMuted,
+    padding: 10,
+    borderRadius: MERCHANT_RADIUS.sm,
+  },
+  funnelRateLabel: {
+    fontSize: 11,
+    color: MERCHANT_COLORS.textMuted,
+  },
+  funnelRateVal: {
+    fontSize: 16,
+    color: MERCHANT_COLORS.navy,
+    marginTop: 2,
+    ...makeFontStyle('800'),
+  },
+  metricSegmentRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 10,
+    marginBottom: 8,
+  },
+  metricSegBtn: {
+    flex: 1,
+    padding: 10,
+    borderRadius: MERCHANT_RADIUS.sm,
+    backgroundColor: MERCHANT_COLORS.surfaceMuted,
     borderWidth: 1,
-    borderColor: '#222225',
-    borderRadius: 16,
-    padding: 14,
-    marginBottom: 20,
+    borderColor: MERCHANT_COLORS.divider,
+    alignItems: 'center',
   },
-  tableHeaderTitle: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: '#FACC15',
-    marginBottom: 12,
+  metricSegBtnActive: {
+    backgroundColor: MERCHANT_COLORS.goldTint,
+    borderColor: MERCHANT_COLORS.goldDeep,
+  },
+  metricSegLabel: {
+    fontSize: 11,
+    color: MERCHANT_COLORS.textMuted,
+    ...makeFontStyle('600'),
+  },
+  metricSegLabelActive: {
+    color: MERCHANT_COLORS.navy,
+    ...makeFontStyle('800'),
+  },
+  metricSegVal: {
+    fontSize: 14,
+    color: MERCHANT_COLORS.textPrimary,
+    marginTop: 2,
+    ...makeFontStyle('800'),
   },
   tableHeaderRow: {
     flexDirection: 'row',
-    paddingBottom: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: '#27272A',
-    marginBottom: 6,
-  },
-  thText: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: '#A1A1AA',
-  },
-  tableRow: {
-    flexDirection: 'row',
-    paddingVertical: 8,
-    alignItems: 'center',
-  },
-  tableRowAlt: {
-    backgroundColor: '#18181B',
-    borderRadius: 6,
-    paddingHorizontal: 4,
-  },
-  tdText: {
-    fontSize: 13,
-    color: '#D4D4D8',
-  },
-  ordersSection: {
-    marginTop: 8,
-  },
-  sectionTitle: {
-    fontSize: 17,
-    fontWeight: '800',
-    color: '#FFFFFF',
-    marginBottom: 12,
-  },
-  emptyBox: {
-    padding: 24,
-    backgroundColor: '#121214',
-    borderRadius: 12,
-    alignItems: 'center',
-  },
-  emptyText: {
-    color: '#71717A',
-    fontSize: 14,
-  },
-  orderCard: {
-    backgroundColor: '#121214',
-    borderWidth: 1,
-    borderColor: '#222225',
-    borderRadius: 14,
-    padding: 14,
-    marginBottom: 12,
-  },
-  orderTopRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    marginBottom: 8,
-  },
-  orderNo: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: '#FACC15',
-  },
-  orderTime: {
-    fontSize: 13,
-    color: '#A1A1AA',
-    marginTop: 2,
-  },
-  orderStatusBadge: {
-    backgroundColor: '#1E1E22',
-    paddingVertical: 4,
-    paddingHorizontal: 8,
-    borderRadius: 6,
-  },
-  orderStatusText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#A1A1AA',
-  },
-  orderItemsList: {
-    gap: 3,
-    marginVertical: 6,
-  },
-  itemLine: {
-    fontSize: 14,
-    color: '#D4D4D8',
-  },
-  orderDivider: {
-    height: 1,
-    backgroundColor: '#222225',
-    marginVertical: 8,
-  },
-  orderFinancialRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-  },
-  orderFinancialText: {
-    fontSize: 13,
-    color: '#D4D4D8',
-  },
-  menuSectionCard: {
-    backgroundColor: '#121214',
-    borderWidth: 1,
-    borderColor: '#222225',
-    borderRadius: 18,
-    padding: 16,
-    marginBottom: 16,
-  },
-  menuSectionHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    marginBottom: 14,
-  },
-  menuSectionTitle: {
-    fontSize: 17,
-    fontWeight: '800',
-    color: '#FFFFFF',
-    marginBottom: 2,
-  },
-  menuSectionSub: {
-    fontSize: 13,
-    color: '#A1A1AA',
-    lineHeight: 18,
-  },
-  sortToggleRow: {
-    flexDirection: 'row',
-    backgroundColor: '#1E1E22',
-    borderRadius: 8,
-    padding: 2,
-    borderWidth: 1,
-    borderColor: '#2D2D32',
-  },
-  sortBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 6,
-  },
-  sortBtnActive: {
-    backgroundColor: '#FACC15',
-  },
-  sortBtnText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#A1A1AA',
-  },
-  sortBtnTextActive: {
-    color: '#000000',
-    fontWeight: '900',
-  },
-  podiumGrid: {
-    marginBottom: 18,
-    gap: 8,
-  },
-  podiumCard: {
-    borderRadius: 14,
-    padding: 14,
-  },
-  podiumGold: {
-    backgroundColor: '#1A180E',
-    borderWidth: 1.5,
-    borderColor: '#FACC15',
-  },
-  podiumBadgeGold: {
-    backgroundColor: '#FACC15',
-    alignSelf: 'flex-start',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-    marginBottom: 8,
-  },
-  podiumBadgeText: {
-    color: '#000000',
-    fontSize: 12,
-    fontWeight: '900',
-  },
-  podiumItemName: {
-    color: '#FFFFFF',
-    fontSize: 16,
-    fontWeight: '800',
-    marginBottom: 6,
-  },
-  podiumMetrics: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'baseline',
-    marginBottom: 6,
-  },
-  podiumQtyText: {
-    color: '#E4E4E7',
-    fontSize: 14,
-  },
-  podiumRevText: {
-    color: '#4ADE80',
-    fontSize: 17,
-    fontWeight: '900',
-  },
-  shareBadge: {
-    backgroundColor: '#27272A',
-    alignSelf: 'flex-start',
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 6,
-  },
-  shareBadgeText: {
-    color: '#FACC15',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  podiumSubRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  podiumSubCard: {
-    flex: 1,
-    borderRadius: 12,
-    padding: 10,
-    borderWidth: 1,
-  },
-  podiumSilver: {
-    backgroundColor: '#141416',
-    borderColor: '#3F3F46',
-  },
-  podiumBronze: {
-    backgroundColor: '#161412',
-    borderColor: '#452A18',
-  },
-  podiumSubRank: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: '#E4E4E7',
-    marginBottom: 2,
-  },
-  podiumSubName: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#FFFFFF',
-    marginBottom: 4,
-  },
-  podiumSubStat: {
-    fontSize: 13,
-    color: '#A1A1AA',
-  },
-  allMenuTitle: {
-    color: '#E4E4E7',
-    fontSize: 15,
-    fontWeight: '800',
-    marginBottom: 10,
-    marginTop: 4,
-  },
-  menuTableHeader: {
-    flexDirection: 'row',
-    backgroundColor: '#1A1A1E',
-    paddingVertical: 8,
-    paddingHorizontal: 10,
-    borderRadius: 8,
-    marginBottom: 6,
-  },
-  mthText: {
-    color: '#A1A1AA',
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  menuTableRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 10,
-    paddingHorizontal: 10,
-    borderRadius: 8,
-  },
-  menuTableRowAlt: {
-    backgroundColor: '#161619',
-  },
-  rankNumber: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: '#71717A',
-    width: 24,
-  },
-  rankTop: {
-    fontSize: 14,
-  },
-  menuItemName: {
-    color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: '700',
-    flex: 1,
-  },
-  miniBarTrack: {
-    height: 4,
-    backgroundColor: '#27272A',
-    borderRadius: 2,
-    marginTop: 4,
-    marginLeft: 24,
-    overflow: 'hidden',
-  },
-  miniBarFill: {
-    height: '100%',
-    backgroundColor: '#FACC15',
-    borderRadius: 2,
-  },
-  mtdText: {
-    fontSize: 13,
-  },
-  sharePercentText: {
-    color: '#A1A1AA',
-    fontSize: 12,
-    marginTop: 2,
-  },
-  logoutButton: {
-    marginTop: 20,
-    marginBottom: 30,
-    backgroundColor: '#1E1212',
-    borderWidth: 1,
-    borderColor: '#7F1D1D',
-    borderRadius: 14,
-    paddingVertical: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  logoutText: {
-    color: '#EF4444',
-    fontSize: 15,
-    fontWeight: '800',
-  },
-
-  // Merchant Wallet & On-Demand Withdrawal Styles
-  merchantWalletCard: {
-    backgroundColor: '#121214',
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: '#27272A',
-    padding: 16,
-    marginBottom: 16,
-  },
-  merchantWalletHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    marginBottom: 14,
-  },
-  merchantWalletTitle: {
-    fontSize: 16,
-    fontWeight: '900',
-    color: '#FFFFFF',
-  },
-  merchantWalletSub: {
-    fontSize: 11,
-    color: '#A1A1AA',
-    marginTop: 2,
-  },
-  onDemandTag: {
-    backgroundColor: 'rgba(250, 204, 21, 0.12)',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: '#FACC15',
-  },
-  onDemandTagText: {
-    fontSize: 10,
-    fontWeight: '800',
-    color: '#FACC15',
-  },
-  merchantBalanceRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    backgroundColor: '#18181B',
-    borderRadius: 12,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: '#27272A',
-  },
-  merchantBalanceLabel: {
-    fontSize: 11,
-    color: '#A1A1AA',
-    marginBottom: 4,
-  },
-  merchantBalanceValue: {
-    fontSize: 22,
-    fontWeight: '900',
-    color: '#4ADE80',
-  },
-  merchantWithdrawBtn: {
-    backgroundColor: '#FACC15',
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: 8,
-    alignItems: 'center',
-  },
-  merchantWithdrawBtnText: {
-    fontSize: 12,
-    fontWeight: '900',
-    color: '#000000',
-  },
-  merchantWithdrawalsList: {
-    marginTop: 14,
-    paddingTop: 12,
-    borderTopWidth: 1,
-    borderTopColor: '#27272A',
-  },
-  merchantWithdrawalsListTitle: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: '#A1A1AA',
-    marginBottom: 8,
-  },
-  merchantWithdrawItem: {
-    backgroundColor: '#18181B',
-    borderRadius: 8,
-    padding: 10,
-    marginBottom: 6,
-    borderWidth: 1,
-    borderColor: '#27272A',
-  },
-  merchantWithdrawItemAmt: {
-    fontSize: 14,
-    fontWeight: '900',
-    color: '#FACC15',
-  },
-  merchantWithdrawBadge: {
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 4,
-  },
-  merchantWithdrawPending: {
-    backgroundColor: 'rgba(250, 204, 21, 0.15)',
-    borderWidth: 1,
-    borderColor: '#FACC15',
-  },
-  merchantWithdrawCompleted: {
-    backgroundColor: 'rgba(74, 222, 128, 0.15)',
-    borderWidth: 1,
-    borderColor: '#4ADE80',
-  },
-  merchantWithdrawRejected: {
-    backgroundColor: 'rgba(239, 68, 68, 0.15)',
-    borderWidth: 1,
-    borderColor: '#EF4444',
-  },
-  merchantWithdrawBadgeText: {
-    fontSize: 10,
-    fontWeight: '800',
-  },
-  merchantWithdrawPendingText: {
-    color: '#FACC15',
-  },
-  merchantWithdrawCompletedText: {
-    color: '#4ADE80',
-  },
-  merchantWithdrawRejectedText: {
-    color: '#EF4444',
-  },
-  merchantWithdrawItemSub: {
-    fontSize: 10,
-    color: '#71717A',
-    marginTop: 2,
-  },
-  merchantWithdrawRefText: {
-    fontSize: 10,
-    color: '#4ADE80',
-    marginTop: 2,
-  },
-  viewHistoryBtn: {
-    backgroundColor: 'rgba(250, 204, 21, 0.12)',
-    borderWidth: 1,
-    borderColor: '#FACC15',
-    borderRadius: 8,
     paddingVertical: 9,
-    paddingHorizontal: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
+    borderBottomWidth: 1,
+    borderBottomColor: MERCHANT_COLORS.divider,
     marginTop: 8,
   },
-  viewHistoryBtnText: {
-    color: '#FACC15',
-    fontSize: 12,
-    fontWeight: '800',
-  },
-  historyModalHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    marginBottom: 12,
-  },
-  historyCloseBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: '#27272A',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  historyCloseText: {
-    color: '#A1A1AA',
-    fontSize: 14,
-    fontWeight: '800',
-  },
-  historyFilterTabs: {
-    flexDirection: 'row',
-    backgroundColor: '#141416',
-    borderRadius: 10,
-    padding: 3,
-    gap: 4,
-  },
-  historyFilterTab: {
+  tableHeadText: {
     flex: 1,
-    paddingVertical: 6,
-    borderRadius: 7,
-    alignItems: 'center',
-  },
-  historyFilterTabActive: {
-    backgroundColor: '#27272A',
-  },
-  historyFilterTabText: {
     fontSize: 11,
-    fontWeight: '700',
-    color: '#71717A',
+    color: MERCHANT_COLORS.textSubtle,
+    textAlign: 'center',
+    ...makeFontStyle('700'),
   },
-  historyFilterTabTextActive: {
-    color: '#FFFFFF',
-    fontWeight: '800',
-  },
-  historyEmptyBox: {
-    paddingVertical: 24,
-    alignItems: 'center',
-  },
-  historyEmptyText: {
-    color: '#71717A',
-    fontSize: 13,
-  },
-  historyModalFooter: {
-    borderTopWidth: 1,
-    borderTopColor: '#27272A',
-    paddingTop: 12,
-  },
-  historyDoneBtn: {
-    backgroundColor: '#27272A',
-    borderRadius: 10,
-    paddingVertical: 10,
-    alignItems: 'center',
-  },
-  historyDoneBtnText: {
-    color: '#FFFFFF',
-    fontSize: 13,
-    fontWeight: '700',
-  },
-
-  // Modal Styles
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.85)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 20,
-  },
-  modalCard: {
-    backgroundColor: '#18181B',
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: '#27272A',
-    padding: 20,
-    width: '100%',
-    maxWidth: 440,
-  },
-  modalTitle: {
-    fontSize: 18,
-    fontWeight: '900',
-    color: '#FFFFFF',
-    marginBottom: 4,
-  },
-  modalSub: {
-    fontSize: 12,
-    color: '#A1A1AA',
-    marginBottom: 16,
-    lineHeight: 18,
-  },
-  bankAccountCard: {
-    backgroundColor: '#121214',
-    borderRadius: 12,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: '#27272A',
-    marginBottom: 16,
-  },
-  bankName: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: '#FFFFFF',
-    marginBottom: 4,
-  },
-  bankNo: {
-    fontSize: 13,
-    color: '#A1A1AA',
-    marginBottom: 4,
-  },
-  bankLimit: {
-    fontSize: 11,
-    color: '#4ADE80',
-    fontWeight: '700',
-  },
-  inputLabel: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#E4E4E7',
-    marginBottom: 8,
-  },
-  modalInput: {
-    backgroundColor: '#121214',
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: '#3F3F46',
-    color: '#FFFFFF',
-    fontSize: 18,
-    fontWeight: '800',
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    marginBottom: 12,
-  },
-  quickAmountRow: {
+  tableBodyRow: {
     flexDirection: 'row',
-    gap: 8,
-    marginBottom: 18,
-  },
-  quickAmtBtn: {
-    flex: 1,
-    backgroundColor: '#27272A',
-    borderRadius: 8,
-    paddingVertical: 8,
+    paddingVertical: 11,
+    borderBottomWidth: 1,
+    borderBottomColor: MERCHANT_COLORS.divider,
     alignItems: 'center',
-    borderWidth: 1,
-    borderColor: '#3F3F46',
   },
-  quickAmtText: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: '#FACC15',
+  tableCellName: {
+    fontSize: 13,
+    color: MERCHANT_COLORS.textPrimary,
+    ...makeFontStyle('600'),
   },
-  modalBtnRow: {
+  tableCellVal: {
+    flex: 1,
+    fontSize: 13,
+    color: MERCHANT_COLORS.textSecondary,
+    textAlign: 'center',
+    ...makeFontStyle('600'),
+  },
+  // Ranking & Combos
+  rankRow: {
     flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 11,
+    borderBottomWidth: 1,
+    borderBottomColor: MERCHANT_COLORS.divider,
     gap: 10,
   },
-  modalCancelBtn: {
-    flex: 1,
-    height: 44,
-    borderRadius: 10,
-    backgroundColor: '#27272A',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  modalCancelText: {
-    color: '#A1A1AA',
-    fontWeight: '700',
-    fontSize: 14,
-  },
-  modalConfirmBtn: {
-    flex: 1.4,
-    height: 44,
-    borderRadius: 10,
-    backgroundColor: '#FACC15',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  modalConfirmText: {
-    color: '#000000',
-    fontWeight: '900',
-    fontSize: 14,
-  },
-
-  // Hero Income header & hint badge
-  heroIncomeHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    width: '100%',
-    marginBottom: 6,
-  },
-  clickableHintBadge: {
-    backgroundColor: 'rgba(250, 204, 21, 0.15)',
-    borderWidth: 1,
-    borderColor: 'rgba(250, 204, 21, 0.4)',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 8,
-  },
-  clickableHintText: {
-    color: '#FACC15',
-    fontSize: 11,
-    fontWeight: '800',
-  },
-  orderReceiptHintBadge: {
-    backgroundColor: '#1E1E22',
-    borderWidth: 1,
-    borderColor: '#3F3F46',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 6,
-  },
-  orderReceiptHintText: {
-    color: '#FACC15',
-    fontSize: 10,
-    fontWeight: '700',
-  },
-
-  // Report Detail Modal Styles
-  reportModalCard: {
-    maxHeight: '92%',
-    maxWidth: 680,
-    padding: 16,
-  },
-  reportModalHeader: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    borderBottomWidth: 1,
-    borderBottomColor: '#27272A',
-    paddingBottom: 12,
-  },
-  reportModalTitle: {
-    fontSize: 17,
-    fontWeight: '900',
-    color: '#FFFFFF',
-  },
-  reportModalSub: {
-    fontSize: 12,
-    color: '#A1A1AA',
-    marginTop: 3,
-  },
-  reportLinkedTabsGrid: {
-    flexDirection: 'row',
-    gap: 8,
-    marginVertical: 12,
-  },
-  reportLinkedTab: {
-    flex: 1,
-    backgroundColor: '#121214',
-    borderWidth: 1,
-    borderColor: '#27272A',
-    borderRadius: 12,
-    padding: 8,
-    alignItems: 'center',
-  },
-  reportLinkedTabActiveNet: {
-    borderColor: '#22C55E',
-    backgroundColor: '#102416',
-  },
-  reportLinkedTabActiveSales: {
-    borderColor: '#E4E4E7',
-    backgroundColor: '#27272A',
-  },
-  reportLinkedTabActiveGp: {
-    borderColor: '#EF4444',
-    backgroundColor: '#2A1416',
-  },
-  reportLinkedTabActiveOrders: {
-    borderColor: '#FACC15',
-    backgroundColor: '#292206',
-  },
-  reportLinkedTabIcon: {
-    fontSize: 16,
-    marginBottom: 2,
-  },
-  reportLinkedTabLabel: {
-    fontSize: 11,
-    color: '#A1A1AA',
-    fontWeight: '700',
-    marginBottom: 2,
-    textAlign: 'center',
-  },
-  reportLinkedTabVal: {
-    fontSize: 13,
-    fontWeight: '900',
-    marginBottom: 2,
-  },
-  reportLinkedTabHint: {
-    fontSize: 9,
-    color: '#71717A',
-    fontWeight: '700',
-  },
-  reportFilterRow: {
-    marginBottom: 10,
-    gap: 8,
-  },
-  reportSearchContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#121214',
-    borderWidth: 1,
-    borderColor: '#27272A',
-    borderRadius: 10,
-    paddingHorizontal: 10,
-    height: 38,
-  },
-  reportSearchIcon: {
-    fontSize: 14,
-    marginRight: 6,
-  },
-  reportSearchInput: {
-    flex: 1,
-    color: '#FFFFFF',
-    fontSize: 13,
-    paddingVertical: 0,
-  },
-  reportStatusTabs: {
-    flexDirection: 'row',
-    gap: 6,
-  },
-  reportStatusTab: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    backgroundColor: '#141416',
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#27272A',
-  },
-  reportStatusTabActive: {
-    backgroundColor: '#FACC15',
-    borderColor: '#FACC15',
-  },
-  reportStatusTabText: {
-    fontSize: 11,
-    color: '#A1A1AA',
-    fontWeight: '700',
-  },
-  reportStatusTabTextActive: {
-    color: '#000000',
-    fontWeight: '900',
-  },
-  reportScrollBody: {
-    maxHeight: 380,
-  },
-  reportFormulaCard: {
-    backgroundColor: '#121214',
-    borderWidth: 1,
-    borderColor: '#27272A',
-    borderRadius: 14,
-    padding: 12,
-  },
-  reportFormulaTitle: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: '#FFFFFF',
-    marginBottom: 10,
-  },
-  reportMathRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 4,
-  },
-  reportMathBox: {
-    flex: 1,
-    backgroundColor: '#18181B',
-    borderWidth: 1,
-    borderColor: '#27272A',
-    borderRadius: 10,
-    padding: 8,
-    alignItems: 'center',
-  },
-  reportMathLabel: {
-    fontSize: 10,
-    color: '#A1A1AA',
-    fontWeight: '700',
-    textAlign: 'center',
-    marginBottom: 2,
-  },
-  reportMathValue: {
-    fontSize: 13,
-    fontWeight: '900',
-    color: '#FFFFFF',
-    marginBottom: 2,
-  },
-  reportMathSub: {
-    fontSize: 9,
-    color: '#71717A',
-    fontWeight: '600',
-  },
-  reportMathOp: {
-    fontSize: 18,
-    fontWeight: '900',
-    color: '#A1A1AA',
-  },
-  reportFormulaExplain: {
-    fontSize: 11,
-    color: '#9CA3AF',
-    lineHeight: 16,
-    marginTop: 10,
-    borderTopWidth: 1,
-    borderTopColor: '#222225',
-    paddingTop: 8,
-  },
-  reportTableCard: {
-    backgroundColor: '#121214',
-    borderWidth: 1,
-    borderColor: '#27272A',
-    borderRadius: 14,
-    padding: 12,
-  },
-  reportTableCardTitle: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: '#FACC15',
-    marginBottom: 10,
-  },
-  reportTableHeaderRow: {
-    flexDirection: 'row',
-    borderBottomWidth: 1,
-    borderBottomColor: '#27272A',
-    paddingBottom: 6,
-    marginBottom: 6,
-  },
-  rthText: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: '#A1A1AA',
-  },
-  reportTableRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 7,
-    paddingHorizontal: 4,
-    borderRadius: 6,
-  },
-  reportTableRowAlt: {
-    backgroundColor: '#18181B',
-  },
-  rtdOrderNo: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: '#FACC15',
-  },
-  rtdCustomer: {
-    fontSize: 10,
-    color: '#A1A1AA',
-  },
-  rtdVal: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#E4E4E7',
-    textAlign: 'right',
-  },
-  rtdViewBtn: {
-    backgroundColor: '#27272A',
-    paddingHorizontal: 6,
-    paddingVertical: 3,
-    borderRadius: 6,
-  },
-  rtdViewBtnText: {
-    color: '#FFFFFF',
-    fontSize: 10,
-    fontWeight: '700',
-  },
-  reportEmptyBox: {
-    paddingVertical: 20,
-    alignItems: 'center',
-  },
-  reportEmptyText: {
-    color: '#71717A',
-    fontSize: 12,
-  },
-  reportSalesSummaryCard: {
-    backgroundColor: '#121214',
-    borderWidth: 1,
-    borderColor: '#27272A',
-    borderRadius: 14,
-    padding: 12,
-  },
-  reportSalesSummaryRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  reportSalesSummaryItem: {
-    flex: 1,
-    alignItems: 'center',
-  },
-  reportSalesSummaryDivider: {
-    width: 1,
-    height: 36,
-    backgroundColor: '#27272A',
-  },
-  reportSalesSummaryLabel: {
-    fontSize: 10,
-    color: '#A1A1AA',
-    fontWeight: '700',
-    marginBottom: 2,
-    textAlign: 'center',
-  },
-  reportSalesSummaryValue: {
-    fontSize: 15,
-    fontWeight: '900',
-    color: '#4ADE80',
-    marginBottom: 2,
-  },
-  reportSalesSummarySub: {
-    fontSize: 9,
-    color: '#71717A',
-  },
-  reportDishItemCard: {
-    borderBottomWidth: 1,
-    borderBottomColor: '#1E1E22',
-    paddingVertical: 8,
-  },
-  reportDishItemTop: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 4,
-  },
-  dishRankBadge: {
+  rankBadge: {
     width: 24,
     height: 24,
     borderRadius: 6,
-    backgroundColor: '#27272A',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  dishRankBadgeTop: {
-    backgroundColor: 'rgba(250, 204, 21, 0.2)',
-  },
-  dishRankText: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: '#FFFFFF',
-  },
-  dishNameText: {
+  rankBadgeText: {
     fontSize: 12,
-    fontWeight: '800',
-    color: '#FFFFFF',
+    color: MERCHANT_COLORS.navy,
+    ...makeFontStyle('900'),
   },
-  dishPriceText: {
-    fontSize: 10,
-    color: '#A1A1AA',
-  },
-  dishRevenueText: {
+  rankNumberPlain: {
+    width: 24,
+    textAlign: 'center',
     fontSize: 13,
-    fontWeight: '900',
-    color: '#4ADE80',
+    color: MERCHANT_COLORS.textMuted,
+    ...makeFontStyle('700'),
   },
-  dishQtyText: {
-    fontSize: 10,
-    color: '#A1A1AA',
-  },
-  dishProgressBarBg: {
-    height: 4,
-    backgroundColor: '#27272A',
-    borderRadius: 2,
-    overflow: 'hidden',
-  },
-  dishProgressBarFill: {
-    height: '100%',
-    borderRadius: 2,
-  },
-  reportGpCard: {
-    backgroundColor: '#121214',
-    borderWidth: 1,
-    borderColor: '#27272A',
-    borderRadius: 14,
-    padding: 12,
-  },
-  reportGpCardTitle: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: '#FFFFFF',
-    marginBottom: 6,
-  },
-  reportGpCardDesc: {
-    fontSize: 11,
-    color: '#9CA3AF',
-    lineHeight: 16,
-    marginBottom: 10,
-  },
-  reportGpStatsGrid: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  reportGpStatBox: {
+  rankName: {
     flex: 1,
-    backgroundColor: '#18181B',
-    borderWidth: 1,
-    borderColor: '#27272A',
-    borderRadius: 10,
-    padding: 8,
-    alignItems: 'center',
-  },
-  reportGpStatLabel: {
-    fontSize: 10,
-    color: '#A1A1AA',
-    fontWeight: '700',
-    marginBottom: 2,
-    textAlign: 'center',
-  },
-  reportGpStatValue: {
     fontSize: 13,
-    fontWeight: '900',
-    color: '#F87171',
-    marginBottom: 2,
+    color: MERCHANT_COLORS.textPrimary,
+    ...makeFontStyle('700'),
   },
-  reportGpStatSub: {
-    fontSize: 9,
-    color: '#71717A',
+  rankQty: {
+    width: 44,
     textAlign: 'center',
+    fontSize: 13,
+    color: MERCHANT_COLORS.textSecondary,
+    ...makeFontStyle('700'),
   },
-  reportSectionHeader: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: '#FACC15',
-    marginBottom: 4,
+  rankSales: {
+    width: 82,
+    textAlign: 'right',
+    fontSize: 13,
+    color: MERCHANT_COLORS.textPrimary,
+    ...makeFontStyle('800'),
   },
-  reportDetailOrderCard: {
-    backgroundColor: '#121214',
-    borderWidth: 1,
-    borderColor: '#27272A',
-    borderRadius: 12,
-    padding: 10,
+  comboRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    padding: 12,
+    borderRadius: MERCHANT_RADIUS.sm,
+    backgroundColor: MERCHANT_COLORS.surfaceMuted,
     marginBottom: 8,
   },
-  reportDetailOrderTop: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    marginBottom: 6,
-  },
-  reportDetailOrderNo: {
+  comboItemName: {
     fontSize: 13,
-    fontWeight: '800',
-    color: '#FACC15',
+    color: MERCHANT_COLORS.textPrimary,
+    ...makeFontStyle('700'),
   },
-  reportDetailOrderSub: {
-    fontSize: 10,
-    color: '#A1A1AA',
-    marginTop: 2,
-  },
-  openReceiptBadge: {
-    backgroundColor: '#27272A',
-    paddingHorizontal: 6,
-    paddingVertical: 3,
-    borderRadius: 6,
-  },
-  openReceiptBadgeText: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: '#FFFFFF',
-  },
-  reportDetailItemsBox: {
-    gap: 2,
-    marginVertical: 4,
-  },
-  reportDetailItemRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-  },
-  reportDetailItemName: {
+  comboPlus: {
     fontSize: 11,
-    color: '#D4D4D8',
-  },
-  reportDetailItemPrice: {
-    fontSize: 11,
-    color: '#A1A1AA',
-  },
-  reportDetailFinRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-  },
-  reportDetailFinText: {
-    fontSize: 11,
-    color: '#D4D4D8',
-  },
-  reportModalFooter: {
-    borderTopWidth: 1,
-    borderTopColor: '#27272A',
-    paddingTop: 10,
-    marginTop: 8,
-  },
-
-  // Single Order Receipt Modal Styles
-  receiptModalCard: {
-    maxWidth: 480,
-    padding: 16,
-  },
-  receiptHeaderRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    borderBottomWidth: 1,
-    borderBottomColor: '#27272A',
-    paddingBottom: 10,
-    marginBottom: 10,
-  },
-  receiptStoreTitle: {
-    fontSize: 16,
-    fontWeight: '900',
-    color: '#FFFFFF',
-  },
-  receiptOrderNoText: {
-    fontSize: 12,
-    color: '#FACC15',
-    fontWeight: '700',
-    marginTop: 2,
-  },
-  receiptMetaCard: {
-    backgroundColor: '#121214',
-    borderWidth: 1,
-    borderColor: '#27272A',
-    borderRadius: 10,
-    padding: 10,
-    gap: 6,
-    marginBottom: 10,
-  },
-  receiptMetaRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  receiptMetaKey: {
-    fontSize: 11,
-    color: '#A1A1AA',
-  },
-  receiptMetaVal: {
-    fontSize: 11,
-    color: '#FFFFFF',
-    fontWeight: '600',
-  },
-  receiptSectionHeader: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: '#FACC15',
-    marginVertical: 6,
-  },
-  receiptItemsBox: {
-    backgroundColor: '#121214',
-    borderWidth: 1,
-    borderColor: '#27272A',
-    borderRadius: 10,
-    padding: 10,
-    gap: 6,
-    marginBottom: 10,
-  },
-  receiptItemRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  receiptItemTitle: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#FFFFFF',
-  },
-  receiptItemOpt: {
-    fontSize: 10,
-    color: '#71717A',
-  },
-  receiptItemQtyText: {
-    fontSize: 11,
-    color: '#A1A1AA',
-  },
-  receiptItemPriceText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#FFFFFF',
-  },
-  receiptFinancialBox: {
-    backgroundColor: '#121214',
-    borderWidth: 1,
-    borderColor: '#27272A',
-    borderRadius: 10,
-    padding: 10,
-    gap: 6,
-    marginBottom: 10,
-  },
-  receiptFinLine: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  receiptFinKey: {
-    fontSize: 12,
-    color: '#D4D4D8',
-  },
-  receiptFinVal: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#FFFFFF',
-  },
-  receiptFinDivider: {
-    height: 1,
-    backgroundColor: '#27272A',
+    color: MERCHANT_COLORS.textSubtle,
     marginVertical: 2,
   },
-  receiptFooter: {
-    borderTopWidth: 1,
-    borderTopColor: '#27272A',
-    paddingTop: 10,
+  comboCount: {
+    fontSize: 18,
+    color: MERCHANT_COLORS.navy,
+    ...makeFontStyle('900'),
+  },
+  comboCountSub: {
+    fontSize: 10,
+    color: MERCHANT_COLORS.textMuted,
+  },
+  // Native Bar Fallback
+  nativeChartWrap: {
+    paddingTop: 12,
+  },
+  nativeBarsRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    height: 120,
+    gap: 6,
+  },
+  nativeBarCol: {
+    flex: 1,
+    alignItems: 'center',
+    height: '100%',
+  },
+  nativeBarTrack: {
+    flex: 1,
+    width: '100%',
+    justifyContent: 'flex-end',
+    backgroundColor: MERCHANT_COLORS.surfaceMuted,
+    borderRadius: 4,
+    overflow: 'hidden',
+  },
+  nativeBarFill: {
+    width: '100%',
+    borderRadius: 4,
+  },
+  nativeBarLabel: {
+    fontSize: 9,
+    color: MERCHANT_COLORS.textSubtle,
+    marginTop: 4,
+  },
+  // Modals
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.5)',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  modalSheet: {
+    backgroundColor: MERCHANT_COLORS.surface,
+    borderRadius: MERCHANT_RADIUS.lg,
+    padding: 20,
+  },
+  modalTitle: {
+    fontSize: 17,
+    color: MERCHANT_COLORS.textPrimary,
+    ...makeFontStyle('800'),
+  },
+  modalSub: {
+    fontSize: 12,
+    color: MERCHANT_COLORS.textMuted,
+    marginTop: 4,
+    marginBottom: 14,
+  },
+  modalInput: {
+    borderWidth: 1,
+    borderColor: MERCHANT_COLORS.border,
+    borderRadius: MERCHANT_RADIUS.sm,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    fontSize: 16,
+    color: MERCHANT_COLORS.textPrimary,
+    marginBottom: 16,
+  },
+  modalCancelBtn: {
+    flex: 1,
+    borderWidth: 1,
+    borderColor: MERCHANT_COLORS.border,
+    borderRadius: MERCHANT_RADIUS.sm,
+    paddingVertical: 12,
+    alignItems: 'center',
+  },
+  modalCancelText: {
+    fontSize: 14,
+    color: MERCHANT_COLORS.textSecondary,
+    ...makeFontStyle('700'),
+  },
+  modalPrimaryBtn: {
+    flex: 1.3,
+    backgroundColor: MERCHANT_COLORS.gold,
+    borderRadius: MERCHANT_RADIUS.sm,
+    paddingVertical: 12,
+    alignItems: 'center',
+  },
+  modalPrimaryText: {
+    fontSize: 14,
+    color: MERCHANT_COLORS.navy,
+    ...makeFontStyle('800'),
   },
 });

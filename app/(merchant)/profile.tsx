@@ -1,52 +1,59 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   ScrollView,
   TouchableOpacity,
+  Pressable,
   SafeAreaView,
   TextInput,
   Image,
   ActivityIndicator,
-  Alert,
   Platform,
+  Modal,
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { useAuth } from '../../src/context/AuthContext';
-import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
+import { StorageUploadService } from '../../src/services/storageUploadService';
 import { TabIcon } from '../../src/components/TabIcon';
-import { BankLogo } from '../../src/components/BankLogo';
+import { DumriSwitch } from '../../src/components/DumriSwitch';
+import { BankSelectDropdown } from '../../src/components/BankSelectDropdown';
+import { CompactSelectDropdown } from '../../src/components/CompactSelectDropdown';
+import { PrepTimeSelectDropdown } from '../../src/components/PrepTimeSelectDropdown';
+import { TimeSelectDropdown } from '../../src/components/TimeSelectDropdown';
+import { parseCustomTimeHHMM } from '../../src/utils/timeFormat';
+import { ReportIssueModal } from '../../src/components/ReportIssueModal';
+import { AccountDeletionModal } from '../../src/components/AccountDeletionModal';
+import { AccountDeletionService } from '../../src/services/accountDeletionService';
+import { MerchantPrinterPosModal } from '../../src/components/MerchantPrinterPosModal';
+import { MerchantPrinterPosService } from '../../src/services/merchantPrinterPosService';
 import {
-  MerchantProfileService,
-  DirectProfileUpdateInput,
-  SensitiveProfileUpdateInput,
-} from '../../src/services/merchantProfileService';
-import type { MerchantProfile, MerchantProfileChangeRequest } from '../../src/types/database.types';
+  MerchantHoursService,
+  getDefaultMerchantHours,
+  getTodaySchedule,
+  type MerchantDaySchedule,
+} from '../../src/services/merchantHoursService';
+import { MerchantScheduleService } from '../../src/services/merchantScheduleService';
+import type { PrinterLiveStatus } from '../../src/utils/thermalReceipt';
+import {
+  cleanThaiTaxIdDigits,
+  formatThaiTaxId,
+  sanitizeVatRate,
+  validateMerchantVatConfig,
+  type VatMode,
+} from '../../src/utils/vat';
+import { isValidEmailAddress } from '../../src/utils/dailyEarningsEmail';
+import { MerchantProfileService } from '../../src/services/merchantProfileService';
+import { useMerchantStaffSession } from '../../src/hooks/useMerchantStaffSession';
+import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
+import { makeFontStyle } from '../../src/theme/typography';
+import { MERCHANT_COLORS, MERCHANT_RADIUS } from '../../src/constants/merchantTheme';
+import { showAlert } from '../../src/utils/alert';
+import type { MerchantProfile } from '../../src/types/database.types';
 
-type BankOption = {
-  id: string;
-  name: string;
-  shortName: string;
-};
-
-const BANK_OPTIONS: BankOption[] = [
-  { id: 'KBANK', name: 'กสิกรไทย (KBANK)', shortName: 'กสิกร' },
-  { id: 'SCB', name: 'ไทยพาณิชย์ (SCB)', shortName: 'ไทยพาณิชย์' },
-  { id: 'KTB', name: 'กรุงไทย (KTB)', shortName: 'กรุงไทย' },
-  { id: 'BBL', name: 'กรุงเทพ (BBL)', shortName: 'กรุงเทพ' },
-  { id: 'BAY', name: 'กรุงศรีอยุธยา (BAY)', shortName: 'กรุงศรี' },
-  { id: 'TTB', name: 'ทีเอ็มบีธนชาต (TTB)', shortName: 'ทีทีบี ทหารไทย ธนชาต' },
-  { id: 'GSB', name: 'ออมสิน (GSB)', shortName: 'ออมสิน' },
-  { id: 'BAAC', name: 'ธ.ก.ส. (BAAC)', shortName: 'ธกส เพื่อการเกษตร' },
-  { id: 'GHB', name: 'ธอส. (GHB)', shortName: 'ธอส อาคารสงเคราะห์' },
-  { id: 'UOB', name: 'ยูโอบี (UOB)', shortName: 'ยูโอบี' },
-  { id: 'CIMBT', name: 'ซีไอเอ็มบี ไทย (CIMBT)', shortName: 'ซีไอเอ็มบี' },
-  { id: 'KKP', name: 'เกียรตินาคินภัทร (KKP)', shortName: 'เกียรตินาคิน' },
-  { id: 'IBANK', name: 'อิสลามแห่งประเทศไทย (iBank)', shortName: 'อิสลาม' },
-  { id: 'PROMPTPAY', name: 'พร้อมเพย์ (PromptPay)', shortName: 'พร้อมเพย์' },
-];
+type ProfileSection = 'hub' | 'info' | 'photos' | 'hours';
 
 const FOOD_CATEGORIES = [
   'อาหารจานเดียว',
@@ -57,229 +64,158 @@ const FOOD_CATEGORIES = [
   'ของหวาน & เบเกอรี่',
   'อาหารตามสั่ง',
   'ฟาสต์ฟู้ด / เบอร์เกอร์',
-  'อาหารญี่ปุ่น / เกาหลี',
   'ของทานเล่น & ปิ้งย่าง',
 ];
 
 export default function MerchantProfileScreen() {
   const router = useRouter();
-  const { profile: authProfile } = useAuth();
-  const merchantId = authProfile?.id || 2;
+  const params = useLocalSearchParams<{ section?: string }>();
+  const { profile: authProfile, signOut, updateProfile } = useAuth();
+  const { isOwner, can } = useMerchantStaffSession();
+  const sheetBottomPad = useSafeSheetPadding(18);
+  const merchantId = Number(authProfile?.id || 0);
 
+  const [section, setSection] = useState<ProfileSection>(
+    params.section === 'hours'
+      ? 'hours'
+      : params.section === 'photos'
+      ? 'photos'
+      : params.section === 'info'
+      ? 'info'
+      : 'hub'
+  );
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
-  // Original data from server/storage
+  // Store Data
   const [originalProfile, setOriginalProfile] = useState<MerchantProfile | null>(null);
-  const [originalOwnerName, setOriginalOwnerName] = useState('');
-  const [originalPhone, setOriginalPhone] = useState('');
-
-  // 1. Visual & Branding Fields (Direct Update)
-  const [coverUrl, setCoverUrl] = useState<string | null>(null);
-  const [bannerUrl, setBannerUrl] = useState<string | null>(null);
-  const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
-
-  // 2. General Store Fields (Direct Update)
   const [shopName, setShopName] = useState('');
   const [category, setCategory] = useState(FOOD_CATEGORIES[0]);
   const [description, setDescription] = useState('');
   const [prepTimeMin, setPrepTimeMin] = useState(15);
   const [addressText, setAddressText] = useState('');
+  const [coverUrl, setCoverUrl] = useState<string | null>(null);
+  const [bannerUrl, setBannerUrl] = useState<string | null>(null);
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
 
-  // 3. Sensitive Fields (Require Admin Approval)
+  // Bank & Owner
   const [ownerName, setOwnerName] = useState('');
   const [phone, setPhone] = useState('');
   const [bankName, setBankName] = useState('ไทยพาณิชย์ (SCB)');
   const [bankAccount, setBankAccount] = useState('');
-  const [bankAccountName, setBankAccountName] = useState('');
-  const [changeReason, setChangeReason] = useState('');
-  const [supportingPhoto, setSupportingPhoto] = useState<string | null>(null);
 
-  // 4. Pending / Latest Change Request
-  const [activeRequest, setActiveRequest] = useState<MerchantProfileChangeRequest | null>(null);
-  const [latestRequest, setLatestRequest] = useState<MerchantProfileChangeRequest | null>(null);
+  // Optional VAT & Daily Email
+  const [vatEnabled, setVatEnabled] = useState(false);
+  const [vatRate, setVatRate] = useState('7');
+  const [vatMode, setVatMode] = useState<VatMode>('exclusive');
+  const [taxId, setTaxId] = useState('');
+  const [taxRegisteredName, setTaxRegisteredName] = useState('');
+  const [taxBranchCode, setTaxBranchCode] = useState('สำนักงานใหญ่');
+  const [reportEmail, setReportEmail] = useState('');
+  const [dailyEmailEnabled, setDailyEmailEnabled] = useState(true);
 
-  // 5. Sensitive Edit Mode Toggle
-  const [isEditingSensitive, setIsEditingSensitive] = useState(false);
-  const [submittingSensitive, setSubmittingSensitive] = useState(false);
+  // 7-Day Operating Hours (Screenshots 13 & 14)
+  const [weekHours, setWeekHours] = useState<MerchantDaySchedule[]>(getDefaultMerchantHours());
+  const [editingDay, setEditingDay] = useState<MerchantDaySchedule | null>(null);
+  const [editDayOpen, setEditDayOpen] = useState(true);
+  const [editOpenTime, setEditOpenTime] = useState('08:00');
+  const [editCloseTime, setEditCloseTime] = useState('17:00');
+  const [savingDay, setSavingDay] = useState(false);
+
+  // Modals
+  const [reportModalVisible, setReportModalVisible] = useState(false);
+  const [printerPosModalVisible, setPrinterPosModalVisible] = useState(false);
+  const [printerStatus, setPrinterStatus] = useState<PrinterLiveStatus | null>(null);
+  const [deleteModalVisible, setDeleteModalVisible] = useState(false);
+  const [deletingStore, setDeletingStore] = useState(false);
 
   useEffect(() => {
-    loadData();
-  }, [merchantId]);
+    if (params.section === 'hours') setSection('hours');
+    else if (params.section === 'photos') setSection('photos');
+    else if (params.section === 'info') setSection('info');
+    else setSection('hub');
+  }, [params.section]);
 
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
+    if (!merchantId) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
     try {
-      setLoading(true);
-      const data = await MerchantProfileService.getMerchantProfile(merchantId);
-      const mProfile = data.profile;
+      const [res, hours, detected] = await Promise.all([
+        MerchantProfileService.getMerchantProfile(merchantId),
+        MerchantHoursService.getHours(merchantId),
+        MerchantPrinterPosService.autoDetectAndConnectPrinter(merchantId).catch(() => null),
+      ]);
 
-      setOriginalProfile(mProfile);
-      setOriginalOwnerName(data.ownerName);
-      setOriginalPhone(data.phone);
+      setOriginalProfile(res.profile);
+      setShopName(res.profile.shop_name || authProfile?.full_name || '');
+      setCategory(res.profile.category || FOOD_CATEGORIES[0]);
+      setDescription(res.profile.description || '');
+      setPrepTimeMin(Number(res.profile.prep_time_min || 15));
+      setAddressText(res.profile.address_text || '');
+      setCoverUrl(res.profile.cover_url || null);
+      setBannerUrl(res.profile.storefront_image_url || null);
+      setAvatarUrl(res.avatarUrl || null);
+      setOwnerName(res.ownerName || '');
+      setPhone(res.phone || authProfile?.phone || '');
+      setBankName(res.profile.bank_name || 'ไทยพาณิชย์ (SCB)');
+      setBankAccount(res.profile.bank_account || '');
 
-      // Visuals
-      setCoverUrl(mProfile.cover_url || null);
-      setBannerUrl(mProfile.banner_url || null);
-      setAvatarUrl(data.avatarUrl);
+      setVatEnabled(Boolean(res.profile.vat_enabled));
+      setVatRate(String(res.profile.vat_rate ?? 7));
+      setVatMode(res.profile.vat_mode === 'inclusive' ? 'inclusive' : 'exclusive');
+      setTaxId(res.profile.tax_id || '');
+      setTaxRegisteredName(res.profile.tax_registered_name || res.profile.shop_name || '');
+      setTaxBranchCode(res.profile.tax_branch_code || 'สำนักงานใหญ่');
+      setReportEmail(res.profile.report_email || res.email || '');
+      setDailyEmailEnabled(res.profile.daily_email_enabled !== false);
 
-      // General
-      setShopName(mProfile.shop_name || '');
-      setCategory(mProfile.category || FOOD_CATEGORIES[0]);
-      setDescription(mProfile.description || '');
-      setPrepTimeMin(mProfile.prep_time_min || 15);
-      setAddressText(mProfile.address_text || '');
-
-      // Sensitive
-      setOwnerName(data.ownerName || '');
-      setPhone(data.phone || '');
-      setBankName(mProfile.bank_name || 'ไทยพาณิชย์ (SCB)');
-      setBankAccount(mProfile.bank_account || '');
-      setBankAccountName(mProfile.bank_account_name || data.ownerName || '');
-
-      // Check change requests
-      const actReq = await MerchantProfileService.getActiveChangeRequest(merchantId);
-      setActiveRequest(actReq);
-
-      const latReq = await MerchantProfileService.getLatestChangeRequest(merchantId);
-      setLatestRequest(latReq);
-    } catch (err: any) {
-      console.warn('Error loading profile:', err?.message);
+      setWeekHours(hours);
+      if (detected?.status) setPrinterStatus(detected.status);
+    } catch (e) {
+      console.warn('MerchantProfile load warning:', e);
     } finally {
       setLoading(false);
     }
-  };
+  }, [merchantId, authProfile?.full_name, authProfile?.phone]);
 
-  const showAlert = (title: string, message: string) => {
-    if (Platform.OS === 'web') {
-      window.alert(`${title}\n${message}`);
-    } else {
-      Alert.alert(title, message);
-    }
-  };
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
 
-  // Image Pickers
-  const handlePickCoverImage = async () => {
-    try {
-      if (Platform.OS !== 'web') {
-        const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
-        if (status !== 'granted') {
-          showAlert('แจ้งเตือน', 'กรุณาอนุญาตการเข้าถึงรูปภาพเพื่อเลือกรูปภาพหน้าปก');
-          return;
-        }
-      }
-      const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
-        allowsEditing: true,
-        aspect: [16, 9],
-        quality: 0.85,
-      });
-      if (!result.canceled && result.assets && result.assets.length > 0) {
-        setCoverUrl(result.assets[0].uri);
-      }
-    } catch (err: any) {
-      showAlert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถเลือกรูปภาพหน้าปกได้');
-    }
-  };
-
-  const handlePickBannerImage = async () => {
-    try {
-      if (Platform.OS !== 'web') {
-        const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
-        if (status !== 'granted') {
-          showAlert('แจ้งเตือน', 'กรุณาอนุญาตการเข้าถึงรูปภาพเพื่อเลือกรูปภาพแบนเนอร์');
-          return;
-        }
-      }
-      const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
-        allowsEditing: true,
-        aspect: [21, 9],
-        quality: 0.85,
-      });
-      if (!result.canceled && result.assets && result.assets.length > 0) {
-        setBannerUrl(result.assets[0].uri);
-      }
-    } catch (err: any) {
-      showAlert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถเลือกรูปภาพแบนเนอร์ได้');
-    }
-  };
-
-  const handlePickAvatar = async () => {
-    try {
-      if (Platform.OS !== 'web') {
-        const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
-        if (status !== 'granted') {
-          showAlert('แจ้งเตือน', 'กรุณาอนุญาตการเข้าถึงรูปภาพเพื่อเลือกรูปโลโก้ร้าน');
-          return;
-        }
-      }
-      const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
-        allowsEditing: true,
-        aspect: [1, 1],
-        quality: 0.8,
-      });
-      if (!result.canceled && result.assets && result.assets.length > 0) {
-        setAvatarUrl(result.assets[0].uri);
-      }
-    } catch (err: any) {
-      showAlert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถเลือกรูปโลโก้ร้านได้');
-    }
-  };
-
-  const handlePickSupportingPhoto = async () => {
-    try {
-      if (Platform.OS !== 'web') {
-        const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
-        if (status !== 'granted') {
-          showAlert('แจ้งเตือน', 'กรุณาอนุญาตการเข้าถึงรูปภาพเพื่อแนบหลักฐานสมุดบัญชี');
-          return;
-        }
-      }
-      const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
-        allowsEditing: true,
-        quality: 0.85,
-      });
-      if (!result.canceled && result.assets && result.assets.length > 0) {
-        setSupportingPhoto(result.assets[0].uri);
-      }
-    } catch (err: any) {
-      showAlert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถเลือกรูปเอกสารได้');
-    }
-  };
-
-  // Check if sensitive fields changed
-  const hasSensitiveChanges = () => {
-    if (!originalProfile) return false;
-    const cleanPhone = phone.trim().replace(/[^0-9]/g, '');
-    const cleanOrigPhone = originalPhone.trim().replace(/[^0-9]/g, '');
-    const cleanOwner = ownerName.trim();
-    const cleanOrigOwner = originalOwnerName.trim();
-    const cleanBankName = bankName.trim();
-    const cleanOrigBankName = (originalProfile.bank_name || '').trim();
-    const cleanAccount = bankAccount.trim().replace(/[^0-9-]/g, '');
-    const cleanOrigAccount = (originalProfile.bank_account || '').trim().replace(/[^0-9-]/g, '');
-
-    return (
-      cleanPhone !== cleanOrigPhone ||
-      cleanOwner !== cleanOrigOwner ||
-      cleanBankName !== cleanOrigBankName ||
-      cleanAccount !== cleanOrigAccount
-    );
-  };
-
-  // 1. Save direct branding and general store information (มีผลทันที)
   const handleSaveGeneralInfo = async () => {
-    try {
-      setSaving(true);
-
-      if (!shopName.trim()) {
-        showAlert('ข้อมูลไม่ครบถ้วน', 'กรุณาระบุชื่อร้านค้า');
+    if (!merchantId) return;
+    if (!shopName.trim()) {
+      showAlert('กรุณากรอกชื่อร้าน', 'โปรดระบุชื่อร้านค้าของคุณ');
+      return;
+    }
+    if (vatEnabled) {
+      const check = validateMerchantVatConfig(
+        {
+          vatEnabled: true,
+          vatRate: sanitizeVatRate(vatRate),
+          vatMode,
+          taxId: cleanThaiTaxIdDigits(taxId),
+          taxRegisteredName: taxRegisteredName.trim() || shopName.trim(),
+          taxBranchCode: taxBranchCode.trim() || 'สำนักงานใหญ่',
+        },
+        true
+      );
+      if (!check.ok) {
+        showAlert('ข้อมูล VAT ไม่ครบถ้วน', check.error || 'กรุณาตรวจสอบเลขประจำตัวผู้เสียภาษี 13 หลัก');
         return;
       }
+    }
+    if (reportEmail.trim() && !isValidEmailAddress(reportEmail.trim())) {
+      showAlert('อีเมลไม่ถูกต้อง', 'กรุณากรอกรูปแบบอีเมลให้ถูกต้อง เช่น shop@gmail.com');
+      return;
+    }
 
-      const directInput: DirectProfileUpdateInput = {
+    setSaving(true);
+    try {
+      await MerchantProfileService.updateDirectProfile(merchantId, {
         shopName: shopName.trim(),
         category,
         description: description.trim(),
@@ -288,741 +224,691 @@ export default function MerchantProfileScreen() {
         coverUrl,
         bannerUrl,
         avatarUrl,
-      };
-
-      await MerchantProfileService.updateDirectProfile(merchantId, directInput);
-      showAlert('บันทึกสำเร็จ', 'อัปเดตข้อมูลร้านค้า รูปภาพหน้าปก และรูปภาพแบนเนอร์เรียบร้อยแล้ว (มีผลทันที)');
-      await loadData();
-    } catch (err: any) {
-      showAlert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถบันทึกข้อมูลได้');
+        vatEnabled,
+        vatRate: sanitizeVatRate(vatRate),
+        vatMode,
+        taxId: vatEnabled ? cleanThaiTaxIdDigits(taxId) : null,
+        taxRegisteredName: vatEnabled ? taxRegisteredName.trim() || shopName.trim() : null,
+        taxBranchCode: vatEnabled ? taxBranchCode.trim() || 'สำนักงานใหญ่' : null,
+        reportEmail: reportEmail.trim() || null,
+        dailyEmailEnabled,
+      });
+      showAlert('บันทึกสำเร็จ', 'อัปเดตข้อมูลร้านค้าเรียบร้อยแล้ว (มีผลทันที)');
+    } catch (e: any) {
+      showAlert('บันทึกไม่สำเร็จ', e?.message || 'กรุณาลองใหม่อีกครั้ง');
     } finally {
       setSaving(false);
     }
   };
 
-  // 2. Submit sensitive profile update request to Admin (ส่งให้แอดมินอนุมัติ)
-  const handleSubmitSensitiveRequest = async () => {
+  const handlePickMedia = async (kind: 'avatar' | 'cover' | 'banner') => {
+    if (!merchantId) return;
     try {
-      setSubmittingSensitive(true);
-
-      const cleanPhone = phone.trim().replace(/[^0-9]/g, '');
-      if (!cleanPhone || cleanPhone.length < 9) {
-        showAlert('ข้อมูลไม่ถูกต้อง', 'กรุณาระบุเบอร์โทรศัพท์ที่ถูกต้อง (9-10 หลัก)');
-        return;
+      if (Platform.OS !== 'web') {
+        const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+        if (!perm.granted) {
+          showAlert('ต้องอนุญาตการเข้าถึงรูปภาพ', 'กรุณาเปิดสิทธิ์คลังรูปภาพก่อนอัปโหลด');
+          return;
+        }
       }
-      if (!bankAccount.trim()) {
-        showAlert('ข้อมูลไม่ถูกต้อง', 'กรุณาระบุเลขที่บัญชีธนาคาร');
-        return;
+      const res = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: kind === 'avatar' ? [1, 1] : [16, 9],
+        quality: 0.82,
+        base64: true,
+      });
+      if (res.canceled || !res.assets?.[0]) return;
+      const asset = res.assets[0];
+      setSaving(true);
+      if (kind === 'avatar') {
+        const up = await StorageUploadService.uploadAvatar(merchantId, asset.uri, asset.base64);
+        setAvatarUrl(up.url);
+        await MerchantProfileService.updateDirectProfile(merchantId, { avatarUrl: up.url });
+        if (authProfile?.id === merchantId) {
+          await updateProfile({ avatar_url: up.url });
+        }
+      } else if (kind === 'cover') {
+        const up = await StorageUploadService.uploadMerchantMedia(
+          merchantId,
+          'cover',
+          asset.uri,
+          asset.base64
+        );
+        setCoverUrl(up.url);
+        await MerchantProfileService.updateDirectProfile(merchantId, { coverUrl: up.url });
+      } else {
+        const up = await StorageUploadService.uploadMerchantMedia(
+          merchantId,
+          'storefront',
+          asset.uri,
+          asset.base64
+        );
+        setBannerUrl(up.url);
+        await MerchantProfileService.updateDirectProfile(merchantId, {
+          storefrontImageUrl: up.url,
+          bannerUrl: up.url,
+        });
       }
-      if (!ownerName.trim()) {
-        showAlert('ข้อมูลไม่ถูกต้อง', 'กรุณาระบุชื่อเจ้าของร้าน');
-        return;
-      }
-
-      const cleanOwner = ownerName.trim();
-      const cleanBankName = bankName.trim();
-      const cleanBankAccount = bankAccount.trim().replace(/[^0-9-]/g, '');
-
-      // Check if anything actually changed compared to current approved data
-      const hasChange =
-        cleanPhone !== originalPhone.trim().replace(/[^0-9]/g, '') ||
-        cleanOwner !== originalOwnerName.trim() ||
-        cleanBankName !== (originalProfile?.bank_name || '').trim() ||
-        cleanBankAccount !== (originalProfile?.bank_account || '').trim().replace(/[^0-9-]/g, '');
-
-      if (!hasChange) {
-        showAlert('ไม่พบการเปลี่ยนแปลง', 'ข้อมูลที่ระบุตรงกับข้อมูลที่อนุมัติแล้วในปัจจุบัน ไม่จำเป็นต้องยื่นคำขอใหม่ครับ');
-        setIsEditingSensitive(false);
-        return;
-      }
-
-      const sensitiveInput: SensitiveProfileUpdateInput = {
-        ownerName: cleanOwner,
-        phone: cleanPhone,
-        bankName: cleanBankName,
-        bankAccount: cleanBankAccount,
-        bankAccountName: bankAccountName.trim() || cleanOwner,
-        reason: changeReason.trim(),
-        supportingPhotoUri: supportingPhoto,
-      };
-
-      const newRequest = await MerchantProfileService.requestSensitiveProfileUpdate(
-        merchantId,
-        sensitiveInput
-      );
-      setActiveRequest(newRequest);
-      setLatestRequest(newRequest);
-      setIsEditingSensitive(false);
-
-      showAlert(
-        'ส่งคำขอสำเร็จ',
-        'ระบบได้ส่งข้อมูลที่ขอเปลี่ยนแปลงไปยังแอดมินเพื่อตรวจสอบและอนุมัติเรียบร้อยแล้วครับ!\n\nข้อมูลเดิมจะยังคงถูกใช้งานต่อไป จนกว่าแอดมินจะดำเนินการอนุมัติ'
-      );
-
-      await loadData();
-    } catch (err: any) {
-      showAlert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถส่งคำขอได้');
+      showAlert('อัปโหลดสำเร็จ', 'บันทึกรูปภาพร้านค้าใหม่เรียบร้อยแล้ว');
+    } catch (e: any) {
+      showAlert('อัปโหลดไม่สำเร็จ', e?.message || 'กรุณาลองใหม่อีกครั้ง');
     } finally {
-      setSubmittingSensitive(false);
+      setSaving(false);
     }
   };
 
+  const openDayEditor = (day: MerchantDaySchedule) => {
+    if (!can('can_toggle_open_hours')) {
+      showAlert('ไม่มีสิทธิ์แก้เวลาทำการ', 'บัญชีพนักงานของคุณไม่ได้รับอนุญาตให้ปรับเวลาเปิด-ปิดร้าน');
+      return;
+    }
+    setEditingDay(day);
+    setEditDayOpen(day.is_open);
+    setEditOpenTime(day.open_time);
+    setEditCloseTime(day.close_time);
+  };
+
+  const handleSaveDayHours = async () => {
+    if (!editingDay || !merchantId) return;
+    const validOpen = parseCustomTimeHHMM(editOpenTime);
+    const validClose = parseCustomTimeHHMM(editCloseTime);
+    if (editDayOpen && (!validOpen || !validClose)) {
+      showAlert(
+        'รูปแบบเวลาไม่ถูกต้อง',
+        'กรุณาเลือกจากดรอปดาวน์หรือพิมพ์เวลาในรูปแบบ 00:00 – 23:59 เช่น 07:35'
+      );
+      return;
+    }
+    setSavingDay(true);
+    try {
+      const updated = await MerchantHoursService.saveDaySchedule(merchantId, {
+        weekday: editingDay.weekday,
+        is_open: editDayOpen,
+        open_time: validOpen || '08:00',
+        close_time: validClose || '17:00',
+      });
+      setWeekHours(updated);
+
+      // Sync MerchantScheduleService & clear temporary manual override so new hours take effect immediately from device clock
+      try {
+        await MerchantScheduleService.clearManualOverride(merchantId);
+        const curSched = await MerchantScheduleService.getSchedule(merchantId);
+        const syncedDays = curSched.days.map((d) => {
+          const match = updated.find((u) => u.weekday === d.dayOfWeek);
+          if (!match) return d;
+          return {
+            ...d,
+            isEnabled: match.is_open,
+            openTime: match.open_time,
+            closeTime: match.close_time,
+          };
+        });
+        await MerchantScheduleService.saveSchedule(merchantId, {
+          ...curSched,
+          isScheduleEnabled: true,
+          manualOverride: 'none',
+          manualOverrideWindowKey: null,
+          days: syncedDays,
+        });
+      } catch {}
+
+      setEditingDay(null);
+      showAlert('บันทึกเวลาทำการแล้ว', `อัปเดตเวลาเปิด-ปิดวัน${editingDay.label}เรียบร้อยแล้ว`);
+    } catch (e: any) {
+      showAlert('บันทึกไม่สำเร็จ', e?.message || 'กรุณาลองใหม่อีกครั้ง');
+    } finally {
+      setSavingDay(false);
+    }
+  };
+
+  const handleUnifiedDeleteMerchant = async (reason: string) => {
+    if (!merchantId) return;
+    try {
+      setDeletingStore(true);
+      await AccountDeletionService.deleteCurrentAccount({
+        userId: merchantId,
+        role: 'merchant',
+        reason,
+      });
+      setDeleteModalVisible(false);
+      await signOut();
+      showAlert(
+        'ลบร้านค้าและบัญชีเรียบร้อยแล้ว',
+        'ข้อมูลร้านค้า เมนูอาหาร และบัญชีร้านค้าของคุณถูกลบออกจากระบบ Dumri ถาวรเรียบร้อยแล้ว'
+      );
+      router.replace('/(auth)/login');
+    } catch (err: any) {
+      showAlert(
+        'ไม่สามารถลบร้านค้าได้',
+        err?.message || 'เกิดข้อผิดพลาดระหว่างการลบร้านค้า กรุณาลองใหม่อีกครั้ง'
+      );
+    } finally {
+      setDeletingStore(false);
+    }
+  };
+
+  const handleHeaderBack = () => {
+    if (section !== 'hub') {
+      setSection('hub');
+      try {
+        router.setParams({ section: 'hub' } as any);
+      } catch {}
+      return;
+    }
+    router.push('/(merchant)' as any);
+  };
+
+  const todaySched = getTodaySchedule(weekHours);
+  const headerTitle =
+    section === 'hub'
+      ? 'ข้อมูลร้านค้า/สาขา'
+      : section === 'info'
+      ? 'ข้อมูลร้าน'
+      : section === 'photos'
+      ? 'รูปภาพประจำร้านและรูปหน้าปก'
+      : 'เวลาเปิด-ปิดร้านค้า';
+
   if (loading) {
     return (
-      <View style={styles.centerContainer}>
-        <ActivityIndicator size="large" color="#FACC15" />
-        <Text style={styles.loadingText}>กำลังโหลดโปรไฟล์ร้านค้า...</Text>
-      </View>
+      <SafeAreaView style={styles.safeContainer}>
+        <View style={styles.centerBox}>
+          <ActivityIndicator size="large" color={MERCHANT_COLORS.goldDark} />
+        </View>
+      </SafeAreaView>
     );
   }
 
-  const sensitiveChanged = hasSensitiveChanges();
-
   return (
     <SafeAreaView style={styles.safeContainer}>
-      {/* Header */}
-      <View style={styles.header}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-          <TouchableOpacity
-            style={styles.backBtn}
-            onPress={() => {
-              if (router.canGoBack()) {
-                router.back();
-              } else {
-                router.replace('/(merchant)');
-              }
-            }}
-            activeOpacity={0.8}
-            accessibilityLabel="ย้อนกลับ"
-          >
-            <Text style={styles.backBtnText}>←</Text>
-          </TouchableOpacity>
-          <View>
-            <Text style={styles.headerTitle}>โปรไฟล์ร้านค้า</Text>
-            <Text style={styles.headerSub}>แก้ไขข้อมูล, รูปปก, รูปแบนเนอร์ และข้อมูลบัญชี</Text>
-          </View>
-        </View>
-
-        <TouchableOpacity
-          style={styles.refreshBtn}
-          onPress={loadData}
-          activeOpacity={0.8}
-          accessibilityLabel="รีเฟรชข้อมูล"
-        >
-          <WhiteRefreshIcon size={18} color="#FFFFFF" />
+      {/* Clean Header (Screenshots 12 & 13) */}
+      <View style={styles.topHeader}>
+        <TouchableOpacity style={styles.backBtn} onPress={handleHeaderBack}>
+          <Text style={styles.backArrow}>←</Text>
         </TouchableOpacity>
+        <Text style={styles.headerTitle}>{headerTitle}</Text>
+        <View style={{ width: 34 }} />
       </View>
 
-      <ScrollView style={styles.container} contentContainerStyle={styles.content}>
-        {/* ========================================================================= */}
-        {/* SECTION 1: VISUAL BRANDING (รูปหน้าปก, แบนเนอร์, โลโก้)                  */}
-        {/* ========================================================================= */}
-        <View style={styles.sectionCard}>
-          <View style={styles.sectionHeader}>
-            <View style={styles.badgeNeutral}>
-              <Text style={styles.badgeText}>1</Text>
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.sectionTitle}>รูปภาพร้านค้าและแบนเนอร์</Text>
-              <Text style={styles.sectionSub}>เปลี่ยนรูปปก รูปแบนเนอร์โปรโมท และโลโก้ร้าน (มีผลทันที)</Text>
-            </View>
+      {/* ============================================================
+          SECTION 1: CLEAN 3-ROW HUB (Screenshot 12)
+         ============================================================ */}
+      {section === 'hub' && (
+        <ScrollView style={styles.scrollView} contentContainerStyle={styles.scrollContent}>
+          {/* Primary 3-Row Card matching Screenshot 12 */}
+          <View style={styles.listGroup}>
+            <TouchableOpacity
+              style={styles.listRow}
+              onPress={() => setSection('info')}
+              activeOpacity={0.75}
+            >
+              <Text style={styles.listRowTitle}>ข้อมูลร้าน</Text>
+              <View style={styles.listRowRight}>
+                <Text style={styles.listRowHint} numberOfLines={1}>
+                  {shopName || 'ชื่อร้าน/ที่อยู่ร้าน...'}
+                </Text>
+                <Text style={styles.rowChevron}>›</Text>
+              </View>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.listRow}
+              onPress={() => setSection('photos')}
+              activeOpacity={0.75}
+            >
+              <Text style={styles.listRowTitle}>รูปภาพประจำร้านและรูปหน้าปก</Text>
+              <View style={styles.listRowRight}>
+                <Text style={styles.listRowAccent}>ตรวจสอบ</Text>
+                <Text style={styles.rowChevron}>›</Text>
+              </View>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.listRow, { borderBottomWidth: 0 }]}
+              onPress={() => setSection('hours')}
+              activeOpacity={0.75}
+            >
+              <Text style={styles.listRowTitle}>เวลาทำการ</Text>
+              <View style={styles.listRowRight}>
+                <Text style={styles.listRowHint}>
+                  {todaySched.is_open
+                    ? `${todaySched.open_time} - ${todaySched.close_time}`
+                    : 'ปิดวันนี้'}
+                </Text>
+                <Text style={styles.rowChevron}>›</Text>
+              </View>
+            </TouchableOpacity>
           </View>
 
-          {/* 1.1 Shop Cover Image */}
-          <View style={styles.imageGroup}>
-            <View style={styles.imageLabelRow}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                <TabIcon name="camera" color="#FFFFFF" size={14} />
-                <Text style={styles.imageLabel}>รูปภาพหน้าปกหลัก (Shop Cover - 16:9)</Text>
-              </View>
-              <Text style={styles.instantTag}>มีผลทันที</Text>
-            </View>
-            <View style={styles.coverBox}>
-              {coverUrl ? (
-                <Image source={{ uri: coverUrl }} style={styles.coverImage} resizeMode="cover" />
-              ) : (
-                <View style={styles.emptyImageBox}>
-                  <TabIcon name="shop" color="#FFFFFF" size={32} style={{ marginBottom: 4 }} />
-                  <Text style={styles.emptyImageText}>ยังไม่มีรูปภาพหน้าปก</Text>
-                </View>
-              )}
-              <View style={styles.imageOverlayButtons}>
-                <TouchableOpacity
-                  style={styles.imageActionBtn}
-                  onPress={handlePickCoverImage}
-                  activeOpacity={0.8}
+          {/* Secondary Clean Operations & Account Group */}
+          <Text style={styles.groupSectionLabel}>อุปกรณ์และการตั้งค่าบัญชี</Text>
+          <View style={styles.listGroup}>
+            <TouchableOpacity
+              style={styles.listRow}
+              onPress={() => setPrinterPosModalVisible(true)}
+              activeOpacity={0.75}
+            >
+              <Text style={styles.listRowTitle}>เครื่องปริ้นใบเสร็จ & POS</Text>
+              <View style={styles.listRowRight}>
+                <Text
+                  style={[
+                    styles.listRowHint,
+                    printerStatus?.status === 'connected' && { color: MERCHANT_COLORS.emerald },
+                  ]}
                 >
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                    <TabIcon name="camera" color="#FFFFFF" size={14} />
-                    <Text style={styles.imageActionText}>เปลี่ยนรูปหน้าปก</Text>
-                  </View>
-                </TouchableOpacity>
-                {coverUrl && (
-                  <TouchableOpacity
-                    style={[styles.imageActionBtn, styles.deleteBtn]}
-                    onPress={() => setCoverUrl(null)}
-                    activeOpacity={0.8}
-                  >
-                    <Text style={styles.deleteBtnText}>ลบรูป</Text>
-                  </TouchableOpacity>
-                )}
+                  {printerStatus?.status === 'connected' ? 'เชื่อมต่อแล้ว' : 'ตั้งค่า'}
+                </Text>
+                <Text style={styles.rowChevron}>›</Text>
               </View>
-            </View>
-          </View>
+            </TouchableOpacity>
 
-          {/* 1.2 Shop Banner Image */}
-          <View style={styles.imageGroup}>
-            <View style={styles.imageLabelRow}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                <TabIcon name="camera" color="#FFFFFF" size={14} />
-                <Text style={styles.imageLabel}>รูปภาพแบนเนอร์โปรโมท (Shop Banner - Wide)</Text>
-              </View>
-              <Text style={styles.instantTag}>มีผลทันที</Text>
-            </View>
-            <View style={styles.bannerBox}>
-              {bannerUrl ? (
-                <Image source={{ uri: bannerUrl }} style={styles.bannerImage} resizeMode="cover" />
-              ) : (
-                <View style={styles.emptyImageBox}>
-                  <TabIcon name="shop" color="#FFFFFF" size={32} style={{ marginBottom: 4 }} />
-                  <Text style={styles.emptyImageText}>ยังไม่มีรูปแบนเนอร์โปรโมท</Text>
-                </View>
-              )}
-              <View style={styles.imageOverlayButtons}>
-                <TouchableOpacity
-                  style={styles.imageActionBtn}
-                  onPress={handlePickBannerImage}
-                  activeOpacity={0.8}
-                >
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                    <TabIcon name="camera" color="#FFFFFF" size={14} />
-                    <Text style={styles.imageActionText}>เปลี่ยนรูปแบนเนอร์</Text>
-                  </View>
-                </TouchableOpacity>
-                {bannerUrl && (
-                  <TouchableOpacity
-                    style={[styles.imageActionBtn, styles.deleteBtn]}
-                    onPress={() => setBannerUrl(null)}
-                    activeOpacity={0.8}
-                  >
-                    <Text style={styles.deleteBtnText}>ลบรูป</Text>
-                  </TouchableOpacity>
-                )}
-              </View>
-            </View>
-          </View>
+            <TouchableOpacity
+              style={styles.listRow}
+              onPress={() => setReportModalVisible(true)}
+              activeOpacity={0.75}
+            >
+              <Text style={styles.listRowTitle}>ศูนย์ช่วยเหลือ / แจ้งปัญหา</Text>
+              <Text style={styles.rowChevron}>›</Text>
+            </TouchableOpacity>
 
-          {/* 1.3 Shop Avatar / Logo */}
-          <View style={styles.avatarRow}>
-            <View style={styles.avatarBox}>
-              {avatarUrl ? (
-                <Image source={{ uri: avatarUrl }} style={styles.avatarImage} />
-              ) : (
-                <View style={[styles.avatarImage, styles.emptyAvatar]}>
-                  <TabIcon name="shop" color="#FFFFFF" size={24} />
-                </View>
-              )}
-            </View>
-            <View style={{ flex: 1, marginLeft: 14 }}>
-              <Text style={styles.imageLabel}>โลโก้ / รูปโปรไฟล์ร้านค้า</Text>
-              <Text style={styles.hintText}>แสดงเป็นไอคอนร้านค้าบนหน้ารายการร้านและออเดอร์</Text>
+            <TouchableOpacity
+              style={[styles.listRow, !isOwner && { borderBottomWidth: 0 }]}
+              onPress={async () => {
+                await signOut();
+                router.replace('/(auth)/login');
+              }}
+              activeOpacity={0.75}
+            >
+              <Text style={styles.listRowTitle}>ออกจากระบบ</Text>
+              <Text style={styles.rowChevron}>›</Text>
+            </TouchableOpacity>
+
+            {/* STRICT OWNER-ONLY: Staff NEVER see or access store deletion */}
+            {isOwner && (
               <TouchableOpacity
-                style={styles.smallActionBtn}
-                onPress={handlePickAvatar}
-                activeOpacity={0.8}
+                style={[styles.listRow, { borderBottomWidth: 0 }]}
+                onPress={() => setDeleteModalVisible(true)}
+                activeOpacity={0.75}
               >
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <TabIcon name="camera" color="#FFFFFF" size={14} />
-                  <Text style={styles.smallActionBtnText}>เลือกรูปโลโก้ใหม่</Text>
-                </View>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-
-        {/* ========================================================================= */}
-        {/* SECTION 2: GENERAL STORE INFO (ข้อมูลทั่วไป - บันทึกได้ทันที)             */}
-        {/* ========================================================================= */}
-        <View style={styles.sectionCard}>
-          <View style={styles.sectionHeader}>
-            <View style={styles.badgeNeutral}>
-              <Text style={styles.badgeText}>2</Text>
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.sectionTitle}>ข้อมูลร้านค้าทั่วไป</Text>
-              <Text style={styles.sectionSub}>ชื่อร้าน, หมวดหมู่ และเวลาเตรียมอาหาร (แก้ไขมีผลทันที)</Text>
-            </View>
-          </View>
-
-          {/* Shop Name */}
-          <View style={styles.inputGroup}>
-            <Text style={styles.label}>
-              ชื่อร้านค้า <Text style={styles.instantNote}>(มีผลทันที)</Text>
-            </Text>
-            <TextInput
-              style={styles.input}
-              placeholder="เช่น ข้าวมันไก่ตอน มิดไนท์"
-              placeholderTextColor="#71717A"
-              value={shopName}
-              onChangeText={setShopName}
-            />
-          </View>
-
-          {/* Category Chips */}
-          <View style={styles.inputGroup}>
-            <Text style={styles.label}>หมวดหมู่อาหารหลัก</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipsScroll}>
-              {FOOD_CATEGORIES.map((cat) => {
-                const isSelected = category === cat;
-                return (
-                  <TouchableOpacity
-                    key={cat}
-                    style={[styles.catChip, isSelected && styles.catChipActive]}
-                    onPress={() => setCategory(cat)}
-                    activeOpacity={0.8}
-                  >
-                    <Text style={[styles.catChipText, isSelected && styles.catChipTextActive]}>
-                      {cat}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
-          </View>
-
-          {/* Description */}
-          <View style={styles.inputGroup}>
-            <Text style={styles.label}>สโลแกน / คำอธิบายร้านค้า</Text>
-            <TextInput
-              style={[styles.input, { height: 75, textAlignVertical: 'top' }]}
-              placeholder="แนะนำเมนูเด่น จุดเด่น หรือความอร่อยของร้าน"
-              placeholderTextColor="#71717A"
-              multiline
-              numberOfLines={3}
-              value={description}
-              onChangeText={setDescription}
-            />
-          </View>
-
-          {/* Prep Time */}
-          <View style={styles.inputGroup}>
-            <Text style={styles.label}>เวลาเตรียมอาหารโดยประมาณ (นาที)</Text>
-            <View style={styles.prepTimeRow}>
-              {[10, 15, 20, 30].map((t) => (
-                <TouchableOpacity
-                  key={t}
-                  style={[styles.prepTimeBtn, prepTimeMin === t && styles.prepTimeBtnActive]}
-                  onPress={() => setPrepTimeMin(t)}
-                  activeOpacity={0.8}
-                >
-                  <Text style={[styles.prepTimeBtnText, prepTimeMin === t && styles.prepTimeBtnTextActive]}>
-                    {t} นาที
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-          </View>
-
-          {/* Address */}
-          <View style={styles.inputGroup}>
-            <Text style={styles.label}>ที่อยู่และตำแหน่งร้านค้า</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="ระบุที่อยู่ร้านค้า จุดสังเกต หรือพิกัด"
-              placeholderTextColor="#71717A"
-              value={addressText}
-              onChangeText={setAddressText}
-            />
-          </View>
-        </View>
-
-        {/* ========================================================================= */}
-        {/* PENDING APPROVAL NOTICE BANNER (ถ้ามีคำขอรออนุมัติ)                      */}
-        {/* ========================================================================= */}
-        {activeRequest && activeRequest.status === 'pending' && (
-          <View style={styles.pendingRequestCard}>
-            <View style={styles.pendingHeaderRow}>
-              <View style={styles.pendingBadge}>
-                <Text style={styles.pendingBadgeText}>อยู่ระหว่างรอแอดมินอนุมัติ</Text>
-              </View>
-              <Text style={styles.pendingDate}>
-                ส่งคำขอเมื่อ: {new Date(activeRequest.created_at).toLocaleDateString('th-TH')}
-              </Text>
-            </View>
-
-            <Text style={styles.pendingTitle}>
-              มีคำขอแก้ไขข้อมูลสำคัญ (เบอร์โทร / บัญชีรับเงิน / เจ้าของร้าน)
-            </Text>
-            <Text style={styles.pendingSub}>
-              เพื่อความปลอดภัยทางการเงิน ข้อมูลเดิมยังคงมีผลใช้งานอยู่ จนกว่าแอดมินจะตรวจสอบและอนุมัติคำขอ
-            </Text>
-
-            <View style={styles.diffTable}>
-              {activeRequest.requested_data.owner_name !== activeRequest.current_data.owner_name && (
-                <View style={styles.diffRow}>
-                  <Text style={styles.diffLabel}>เจ้าของร้าน:</Text>
-                  <Text style={styles.diffCurrent}>{activeRequest.current_data.owner_name}</Text>
-                  <Text style={styles.diffArrow}>➔</Text>
-                  <Text style={styles.diffRequested}>{activeRequest.requested_data.owner_name}</Text>
-                </View>
-              )}
-
-              {activeRequest.requested_data.phone !== activeRequest.current_data.phone && (
-                <View style={styles.diffRow}>
-                  <Text style={styles.diffLabel}>เบอร์โทร:</Text>
-                  <Text style={styles.diffCurrent}>{activeRequest.current_data.phone}</Text>
-                  <Text style={styles.diffArrow}>➔</Text>
-                  <Text style={styles.diffRequested}>{activeRequest.requested_data.phone}</Text>
-                </View>
-              )}
-
-              {(activeRequest.requested_data.bank_name !== activeRequest.current_data.bank_name ||
-                activeRequest.requested_data.bank_account !== activeRequest.current_data.bank_account) && (
-                <View style={styles.diffRow}>
-                  <Text style={styles.diffLabel}>บัญชีธนาคาร:</Text>
-                  <Text style={styles.diffCurrent}>
-                    {activeRequest.current_data.bank_name} {activeRequest.current_data.bank_account}
-                  </Text>
-                  <Text style={styles.diffArrow}>➔</Text>
-                  <Text style={styles.diffRequested}>
-                    {activeRequest.requested_data.bank_name} {activeRequest.requested_data.bank_account}
-                  </Text>
-                </View>
-              )}
-            </View>
-          </View>
-        )}
-
-        {/* Latest Rejection Notice */}
-        {latestRequest && latestRequest.status === 'rejected' && !activeRequest && (
-          <View style={styles.rejectedRequestCard}>
-            <Text style={styles.rejectedTitle}>คำขอแก้ไขข้อมูลสำคัญล่าสุดไม่ผ่านการอนุมัติ</Text>
-            <Text style={styles.rejectedReason}>
-              เหตุผล: {latestRequest.rejection_reason || 'ข้อมูลไม่ตรงกับหลักฐานที่แนบ'}
-            </Text>
-            <Text style={styles.rejectedHint}>
-              ท่านสามารถแก้ไขข้อมูลให้ถูกต้องและแนบรูปภาพสมุดบัญชีเพื่อยื่นคำขอใหม่ได้ด้านล่าง
-            </Text>
-          </View>
-        )}
-
-        {/* ========================================================================= */}
-        {/* SECTION 3: SENSITIVE INFO (ข้อมูลสำคัญประจำร้านค้า - โชว์อย่างเดียว)       */}
-        {/* ========================================================================= */}
-        {!isEditingSensitive ? (
-          <View style={styles.sectionCard}>
-            <View style={styles.sectionHeader}>
-              <View style={styles.badgeNeutral}>
-                <Text style={styles.badgeText}>3</Text>
-              </View>
-              <View style={{ flex: 1 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                  <Text style={styles.sectionTitle}>ข้อมูลสำคัญประจำร้านค้า</Text>
-                  <View style={styles.verifiedBadge}>
-                    <TabIcon name="check" color="#4ADE80" size={12} />
-                    <Text style={styles.verifiedBadgeText}>อนุมัติแล้ว</Text>
-                  </View>
-                </View>
-                <Text style={styles.sectionSub}>เบอร์โทรศัพท์, ข้อมูลบัญชีรับเงินโอน และชื่อเจ้าของร้าน</Text>
-              </View>
-            </View>
-
-            {/* Read-Only Information Display Cards (โชว์อย่างเดียว) */}
-            <View style={styles.readOnlyContainer}>
-              {/* 3.1 Owner Name */}
-              <View style={styles.readOnlyRow}>
-                <View style={styles.readOnlyIconBox}>
-                  <TabIcon name="user" color="#FFFFFF" size={16} />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.readOnlyLabel}>ชื่อ-นามสกุลจริงเจ้าของร้าน</Text>
-                  <Text style={styles.readOnlyValue}>{originalOwnerName || 'นายสมชาย ค้าขายดี'}</Text>
-                </View>
-              </View>
-
-              <View style={styles.readOnlyDivider} />
-
-              {/* 3.2 Phone */}
-              <View style={styles.readOnlyRow}>
-                <View style={styles.readOnlyIconBox}>
-                  <TabIcon name="phone" color="#FFFFFF" size={16} />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.readOnlyLabel}>เบอร์โทรศัพท์มือถือติดต่อร้านค้า</Text>
-                  <Text style={styles.readOnlyValue}>{originalPhone || '0898765432'}</Text>
-                </View>
-              </View>
-
-              <View style={styles.readOnlyDivider} />
-
-              {/* 3.3 Bank Name & Account */}
-              <View style={styles.readOnlyRow}>
-                <View style={styles.readOnlyIconBox}>
-                  <TabIcon name="bank" color="#FFFFFF" size={16} />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.readOnlyLabel}>ธนาคารและเลขที่บัญชีรับเงินโอนค่าอาหาร</Text>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginVertical: 2 }}>
-                    <BankLogo bankName={originalProfile?.bank_name} size={16} />
-                    <Text style={styles.readOnlyBankValue}>
-                      {originalProfile?.bank_name || 'ไทยพาณิชย์ (SCB)'}
-                    </Text>
-                  </View>
-                  <Text style={styles.readOnlyAccountNo}>
-                    เลขที่บัญชี: <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>{originalProfile?.bank_account || '405-2-99881-4'}</Text>
-                  </Text>
-                  <Text style={styles.readOnlyAccountHolder}>
-                    ชื่อบัญชี: {originalProfile?.bank_account_name || originalOwnerName || 'นายสมชาย ค้าขายดี'}
-                  </Text>
-                </View>
-              </View>
-            </View>
-
-            {/* Action Button: ขอแก้ไขข้อมูลสำคัญ */}
-            {activeRequest && activeRequest.status === 'pending' ? (
-              <View style={styles.pendingNoticeInline}>
-                <Text style={styles.pendingNoticeInlineTitle}>
-                  มีคำขอแก้ไขข้อมูลสำคัญอยู่ระหว่างรอแอดมินอนุมัติ
+                <Text style={[styles.listRowTitle, { color: MERCHANT_COLORS.red }]}>
+                  ลบร้านค้าและบัญชีถาวร
                 </Text>
-                <Text style={styles.pendingNoticeInlineSub}>
-                  ยื่นคำขอเมื่อ {new Date(activeRequest.created_at).toLocaleDateString('th-TH')} ข้อมูลเดิมข้างต้นยังคงใช้งานตามปกติ จนกว่าแอดมินจะดำเนินการอนุมัติ
-                </Text>
-              </View>
-            ) : (
-              <TouchableOpacity
-                style={styles.openEditBtn}
-                onPress={() => {
-                  setOwnerName(originalOwnerName);
-                  setPhone(originalPhone);
-                  setBankName(originalProfile?.bank_name || 'ไทยพาณิชย์ (SCB)');
-                  setBankAccount(originalProfile?.bank_account || '');
-                  setBankAccountName(originalProfile?.bank_account_name || originalOwnerName);
-                  setChangeReason('');
-                  setSupportingPhoto(null);
-                  setIsEditingSensitive(true);
-                }}
-                activeOpacity={0.8}
-              >
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 2 }}>
-                  <TabIcon name="edit" color="#FFFFFF" size={16} />
-                  <Text style={styles.openEditBtnText}>ขอแก้ไขข้อมูลสำคัญ (เบอร์โทร / บัญชี / เจ้าของ)</Text>
-                </View>
-                <Text style={styles.openEditBtnSub}>
-                  หากต้องการเปลี่ยนแปลง ระบบจะส่งเรื่องไปที่แอดมินเพื่อตรวจสอบและอนุมัติ
-                </Text>
+                <Text style={[styles.rowChevron, { color: MERCHANT_COLORS.red }]}>›</Text>
               </TouchableOpacity>
             )}
           </View>
-        ) : (
-          /* ========================================================================= */
-          /* SECTION 3 (EDIT MODE): SENSITIVE INFO EDIT FORM (ฟอร์มขอแก้ไขข้อมูลสำคัญ)  */
-          /* ========================================================================= */
-          <View style={[styles.sectionCard, { borderColor: '#3F3F46' }]}>
-            <View style={styles.sectionHeader}>
-              <View style={styles.badgeNeutral}>
-                <Text style={styles.badgeText}>3</Text>
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.sectionTitle}>
-                  ยื่นคำขอแก้ไขข้อมูลสำคัญ <Text style={{ color: '#EF4444' }}>(ต้องผ่านการอนุมัติ)</Text>
-                </Text>
-                <Text style={styles.sectionSub}>กรอกข้อมูลใหม่ที่ต้องการเปลี่ยน ระบบจะส่งเรื่องไปที่แอดมินทันที</Text>
-              </View>
-            </View>
+        </ScrollView>
+      )}
 
-            {/* Security Alert Banner */}
-            <View style={styles.securityBanner}>
-              <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
-                <TabIcon name="shield" color="#FFFFFF" size={16} style={{ marginTop: 2 }} />
-                <Text style={[styles.securityBannerText, { flex: 1 }]}>
-                  <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>ข้อกำหนดความปลอดภัย:</Text>{' '}
-                  เมื่อกดส่งคำขอ ระบบจะส่งการแจ้งเตือนไปยังหน้าแอดมินเพื่อตรวจสอบความถูกต้องทันที โดยข้อมูลเดิมจะยังคงถูกใช้งานต่อไปจนกว่าแอดมินจะอนุมัติ
-                </Text>
-              </View>
-            </View>
+      {/* ============================================================
+          SECTION 2: 7-DAY OPERATING HOURS (Screenshots 13 & 14)
+         ============================================================ */}
+      {section === 'hours' && (
+        <ScrollView style={styles.scrollView} contentContainerStyle={{ paddingBottom: 32 }}>
+          <View style={styles.immediateNoticeBar}>
+            <Text style={styles.immediateNoticeIcon}>ⓘ</Text>
+            <Text style={styles.immediateNoticeText}>การเปลี่ยนแปลงใดๆ จะมีผลทันที</Text>
+          </View>
 
-            {/* Owner Name */}
-            <View style={styles.inputGroup}>
-              <Text style={styles.label}>
-                ชื่อ-นามสกุลจริงเจ้าของร้าน <Text style={{ color: '#EF4444' }}>(ต้องผ่านการอนุมัติ)</Text>
-              </Text>
+          <View style={styles.listGroup}>
+            {weekHours.map((day, idx) => (
+              <TouchableOpacity
+                key={day.weekday}
+                style={[
+                  styles.dayRow,
+                  idx === weekHours.length - 1 && { borderBottomWidth: 0 },
+                ]}
+                onPress={() => openDayEditor(day)}
+                activeOpacity={0.75}
+              >
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.dayName}>{day.label}</Text>
+                  <Text
+                    style={[
+                      styles.dayTimeRange,
+                      !day.is_open && { color: MERCHANT_COLORS.red },
+                    ]}
+                  >
+                    {day.is_open ? `${day.open_time} - ${day.close_time}` : 'ปิดทำการ'}
+                  </Text>
+                </View>
+                <Text style={styles.rowChevron}>›</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        </ScrollView>
+      )}
+
+      {/* ============================================================
+          SECTION 3: STORE INFO, BANK, VAT & DAILY EMAIL
+         ============================================================ */}
+      {section === 'info' && (
+        <ScrollView style={styles.scrollView} contentContainerStyle={styles.formScrollContent}>
+          <View style={styles.formCard}>
+            <Text style={styles.formSectionTitle}>ข้อมูลร้านค้าทั่วไป</Text>
+
+            <Text style={styles.fieldLabel}>ชื่อร้านค้า *</Text>
+            <TextInput
+              style={styles.textInput}
+              value={shopName}
+              onChangeText={setShopName}
+              placeholder="ชื่อร้านค้าของคุณ"
+              placeholderTextColor={MERCHANT_COLORS.textSubtle}
+            />
+
+            <Text style={styles.fieldLabel}>หมวดหมู่ร้านอาหาร</Text>
+            <CompactSelectDropdown
+              label="เลือกหมวดหมู่"
+              value={category}
+              options={FOOD_CATEGORIES.map((c) => ({ label: c, value: c }))}
+              onSelect={setCategory}
+            />
+
+            <Text style={styles.fieldLabel}>เวลาเตรียมอาหารโดยประมาณ</Text>
+            <PrepTimeSelectDropdown value={prepTimeMin} onChange={setPrepTimeMin} />
+
+            <Text style={styles.fieldLabel}>รายละเอียดร้าน</Text>
+            <TextInput
+              style={[styles.textInput, { minHeight: 72, textAlignVertical: 'top' }]}
+              multiline
+              value={description}
+              onChangeText={setDescription}
+              placeholder="แนะนำจุดเด่นร้านค้าของคุณ..."
+              placeholderTextColor={MERCHANT_COLORS.textSubtle}
+            />
+
+            <Text style={styles.fieldLabel}>ที่อยู่ร้านค้า</Text>
+            <TextInput
+              style={styles.textInput}
+              value={addressText}
+              onChangeText={setAddressText}
+              placeholder="บ้านเลขที่ ถนน ตำบล อำเภอ..."
+              placeholderTextColor={MERCHANT_COLORS.textSubtle}
+            />
+          </View>
+
+          {isOwner && (
+            <View style={styles.formCard}>
+              <Text style={styles.formSectionTitle}>บัญชีรับเงินโอน (T+1)</Text>
+              <Text style={styles.fieldLabel}>ชื่อเจ้าของร้าน / ผู้ติดต่อ</Text>
               <TextInput
-                style={styles.input}
-                placeholder="เช่น นายสมชาย ค้าขายดี"
-                placeholderTextColor="#71717A"
+                style={[styles.textInput, styles.readOnlyInput]}
                 value={ownerName}
-                onChangeText={setOwnerName}
+                editable={false}
               />
-            </View>
-
-            {/* Phone */}
-            <View style={styles.inputGroup}>
-              <Text style={styles.label}>
-                เบอร์โทรศัพท์ติดต่อ <Text style={{ color: '#EF4444' }}>(9-10 หลัก) * (ต้องผ่านการอนุมัติ)</Text>
-              </Text>
+              <Text style={styles.fieldLabel}>เบอร์โทรศัพท์</Text>
               <TextInput
-                style={styles.input}
-                placeholder="เช่น 0898765432"
-                placeholderTextColor="#71717A"
-                keyboardType="phone-pad"
-                maxLength={10}
+                style={[styles.textInput, styles.readOnlyInput]}
                 value={phone}
-                onChangeText={setPhone}
+                editable={false}
+              />
+              <Text style={styles.fieldLabel}>ธนาคารรับโอน</Text>
+              <BankSelectDropdown value={bankName} onSelect={(b) => setBankName(b.name)} />
+              <Text style={styles.fieldLabel}>เลขที่บัญชี</Text>
+              <TextInput
+                style={[styles.textInput, styles.readOnlyInput]}
+                value={bankAccount || 'ตามข้อมูลที่ยืนยัน KYC'}
+                editable={false}
               />
             </View>
+          )}
 
-            {/* Bank Selector */}
-            <View style={styles.inputGroup}>
-              <Text style={styles.label}>
-                ธนาคารสำหรับรับเงินโอนค่าอาหาร <Text style={{ color: '#EF4444' }}>(ต้องผ่านการอนุมัติ)</Text>
-              </Text>
-              <View style={styles.bankGrid}>
-                {BANK_OPTIONS.slice(0, 8).map((b) => {
-                  const isSelected = bankName.includes(b.id) || bankName.includes(b.shortName);
-                  return (
+          <View style={styles.formCard}>
+            <View style={styles.switchHeaderRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.formSectionTitle}>ภาษีมูลค่าเพิ่ม (VAT ภ.พ.20 — ไม่บังคับ)</Text>
+                <Text style={styles.helperText}>
+                  เปิดใช้งานเฉพาะร้านที่จดทะเบียน VAT (DUMRI คิด GP จากฐานราคาก่อน VAT)
+                </Text>
+              </View>
+              <DumriSwitch value={vatEnabled} onValueChange={setVatEnabled} />
+            </View>
+
+            {vatEnabled && (
+              <View style={{ marginTop: 10 }}>
+                <Text style={styles.fieldLabel}>เลขประจำตัวผู้เสียภาษี 13 หลัก</Text>
+                <TextInput
+                  style={styles.textInput}
+                  value={formatThaiTaxId(taxId)}
+                  onChangeText={(t) => setTaxId(cleanThaiTaxIdDigits(t))}
+                  keyboardType="number-pad"
+                  placeholder="0-0000-00000-00-0"
+                />
+                <Text style={styles.fieldLabel}>ชื่อจดทะเบียนภาษี</Text>
+                <TextInput
+                  style={styles.textInput}
+                  value={taxRegisteredName}
+                  onChangeText={setTaxRegisteredName}
+                />
+                <Text style={styles.fieldLabel}>อัตรา VAT (%)</Text>
+                <TextInput
+                  style={styles.textInput}
+                  value={vatRate}
+                  onChangeText={setVatRate}
+                  keyboardType="numeric"
+                />
+                <View style={{ flexDirection: 'row', gap: 8, marginTop: 4 }}>
+                  {[
+                    { k: 'exclusive' as VatMode, l: 'ยังไม่รวม VAT (บวกเพิ่ม)' },
+                    { k: 'inclusive' as VatMode, l: 'ราคารวม VAT แล้ว' },
+                  ].map((m) => (
                     <TouchableOpacity
-                      key={b.id}
-                      style={[styles.bankChip, isSelected && styles.bankChipActive]}
-                      onPress={() => setBankName(b.name)}
-                      activeOpacity={0.8}
+                      key={m.k}
+                      style={[styles.modeChip, vatMode === m.k && styles.modeChipActive]}
+                      onPress={() => setVatMode(m.k)}
                     >
-                      <BankLogo bankId={b.id} size={18} />
-                      <Text style={[styles.bankChipText, isSelected && styles.bankChipTextActive]}>
-                        {b.name}
+                      <Text
+                        style={[
+                          styles.modeChipText,
+                          vatMode === m.k && styles.modeChipTextActive,
+                        ]}
+                      >
+                        {m.l}
                       </Text>
                     </TouchableOpacity>
-                  );
-                })}
-              </View>
-            </View>
-
-            {/* Bank Account */}
-            <View style={styles.inputGroup}>
-              <Text style={styles.label}>
-                เลขที่บัญชีธนาคาร <Text style={{ color: '#EF4444' }}>(ตัวเลขเท่านั้น) * (ต้องผ่านการอนุมัติ)</Text>
-              </Text>
-              <TextInput
-                style={styles.input}
-                placeholder="เช่น 405-2-99881-4 หรือ 4052998814"
-                placeholderTextColor="#71717A"
-                keyboardType="number-pad"
-                value={bankAccount}
-                onChangeText={setBankAccount}
-              />
-            </View>
-
-            {/* Account Holder Name */}
-            <View style={styles.inputGroup}>
-              <Text style={styles.label}>
-                ชื่อบัญชีธนาคาร <Text style={{ color: '#EF4444' }}>(ต้องตรงกับชื่อผู้รับเงิน)</Text>
-              </Text>
-              <TextInput
-                style={styles.input}
-                placeholder="เช่น นายสมชาย ค้าขายดี"
-                placeholderTextColor="#71717A"
-                value={bankAccountName}
-                onChangeText={setBankAccountName}
-              />
-            </View>
-
-            {/* Supporting Photo */}
-            <View style={styles.inputGroup}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 6 }}>
-                <TabIcon name="camera" color="#FFFFFF" size={14} />
-                <Text style={styles.label}>
-                  รูปถ่ายหน้าสมุดบัญชีธนาคาร (Bookbank) <Text style={styles.hintTag}>(แนะนำแนบเพื่ออนุมัติไว)</Text>
-                </Text>
-              </View>
-              {supportingPhoto ? (
-                <View style={styles.supportingPreviewBox}>
-                  <Image source={{ uri: supportingPhoto }} style={styles.supportingImage} resizeMode="cover" />
-                  <View style={styles.supportingActionRow}>
-                    <TouchableOpacity
-                      style={styles.imageActionBtn}
-                      onPress={handlePickSupportingPhoto}
-                      activeOpacity={0.8}
-                    >
-                      <Text style={styles.imageActionText}>เปลี่ยนรูปเอกสาร</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      style={[styles.imageActionBtn, styles.deleteBtn]}
-                      onPress={() => setSupportingPhoto(null)}
-                      activeOpacity={0.8}
-                    >
-                      <Text style={styles.deleteBtnText}>ลบรูป</Text>
-                    </TouchableOpacity>
-                  </View>
+                  ))}
                 </View>
-              ) : (
-                <TouchableOpacity
-                  style={styles.uploadDocBox}
-                  onPress={handlePickSupportingPhoto}
-                  activeOpacity={0.8}
-                >
-                  <TabIcon name="book" color="#FFFFFF" size={32} style={{ marginBottom: 6 }} />
-                  <Text style={styles.uploadDocTitle}>แตะเพื่อเลือกรูปหน้าสมุดบัญชีธนาคาร</Text>
-                  <Text style={styles.uploadDocSub}>
-                    รองรับไฟล์ภาพ JPG, PNG (ถ่ายหน้าแรกของสมุดบัญชีให้เห็นชื่อ-เลขที่ชัดเจน)
-                  </Text>
-                </TouchableOpacity>
-              )}
-            </View>
+              </View>
+            )}
+          </View>
 
-            {/* Reason */}
-            <View style={styles.inputGroup}>
-              <Text style={styles.label}>เหตุผลในการขอแก้ไขข้อมูลสำคัญ</Text>
-              <TextInput
-                style={styles.input}
-                placeholder="เช่น อัปเดตเบอร์ติดต่อใหม่ของร้าน, เปลี่ยนบัญชีรับเงิน"
-                placeholderTextColor="#71717A"
-                value={changeReason}
-                onChangeText={setChangeReason}
+          <View style={styles.formCard}>
+            <View style={styles.switchHeaderRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.formSectionTitle}>อีเมลรับรายงานสรุปยอดรายวัน</Text>
+                <Text style={styles.helperText}>ส่งสรุปยอดขายและยอดโอน T+1 ทุกเช้า 06:00 น.</Text>
+              </View>
+              <DumriSwitch value={dailyEmailEnabled} onValueChange={setDailyEmailEnabled} />
+            </View>
+            <TextInput
+              style={[styles.textInput, { marginTop: 10 }]}
+              value={reportEmail}
+              onChangeText={setReportEmail}
+              keyboardType="email-address"
+              autoCapitalize="none"
+              placeholder="shop@example.com"
+              placeholderTextColor={MERCHANT_COLORS.textSubtle}
+            />
+          </View>
+
+          <TouchableOpacity
+            style={styles.primarySaveBtn}
+            onPress={handleSaveGeneralInfo}
+            disabled={saving}
+          >
+            <Text style={styles.primarySaveBtnText}>
+              {saving ? 'กำลังบันทึก...' : 'บันทึกข้อมูลร้านค้า (มีผลทันที)'}
+            </Text>
+          </TouchableOpacity>
+        </ScrollView>
+      )}
+
+      {/* ============================================================
+          SECTION 4: STORE LOGO & COVER PHOTOS
+         ============================================================ */}
+      {section === 'photos' && (
+        <ScrollView style={styles.scrollView} contentContainerStyle={styles.formScrollContent}>
+          <View style={styles.formCard}>
+            <Text style={styles.formSectionTitle}>รูปโลโก้ประจำร้าน (1:1)</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14, marginTop: 10 }}>
+              <Image
+                source={{
+                  uri:
+                    avatarUrl ||
+                    'https://images.unsplash.com/photo-1517256064527-09c73fc73e38?q=80&w=300',
+                }}
+                style={styles.avatarPreview}
               />
-            </View>
-
-            {/* Action Buttons for Sensitive Edit */}
-            <View style={{ flexDirection: 'row', gap: 10, marginTop: 8 }}>
               <TouchableOpacity
-                style={styles.cancelEditBtn}
-                onPress={() => setIsEditingSensitive(false)}
-                disabled={submittingSensitive}
-                activeOpacity={0.8}
+                style={styles.uploadBtn}
+                onPress={() => handlePickMedia('avatar')}
+                disabled={saving}
               >
-                <Text style={styles.cancelEditBtnText}>ยกเลิก</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[styles.submitSensitiveBtn, submittingSensitive && { opacity: 0.7 }]}
-                onPress={handleSubmitSensitiveRequest}
-                disabled={submittingSensitive}
-                activeOpacity={0.8}
-              >
-                {submittingSensitive ? (
-                  <ActivityIndicator color="#000000" />
-                ) : (
-                  <Text style={styles.submitSensitiveBtnText}>ส่งคำขอให้แอดมินอนุมัติ</Text>
-                )}
+                <Text style={styles.uploadBtnText}>เปลี่ยนโลโก้ร้าน</Text>
               </TouchableOpacity>
             </View>
           </View>
-        )}
 
-        {/* Main Save Button for General Store Info & Visuals */}
-        <TouchableOpacity
-          style={[styles.saveBtn, saving && { opacity: 0.7 }]}
-          onPress={handleSaveGeneralInfo}
-          disabled={saving}
-          activeOpacity={0.8}
-        >
-          {saving ? (
-            <ActivityIndicator color="#000000" />
-          ) : (
-            <Text style={styles.saveBtnText}>บันทึกรูปภาพและข้อมูลร้านค้า (มีผลทันที)</Text>
-          )}
-        </TouchableOpacity>
+          <View style={styles.formCard}>
+            <Text style={styles.formSectionTitle}>รูปหน้าปกร้านค้า (16:9)</Text>
+            <TouchableOpacity
+              style={styles.coverBox}
+              onPress={() => handlePickMedia('cover')}
+              disabled={saving}
+            >
+              {coverUrl ? (
+                <Image source={{ uri: coverUrl }} style={styles.coverImg} />
+              ) : (
+                <Text style={styles.emptyPhotoText}>แตะเพื่ออัปโหลดรูปหน้าปกร้าน</Text>
+              )}
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.uploadBtn, { marginTop: 10, alignSelf: 'flex-start' }]}
+              onPress={() => handlePickMedia('cover')}
+              disabled={saving}
+            >
+              <Text style={styles.uploadBtnText}>เปลี่ยนรูปหน้าปก</Text>
+            </TouchableOpacity>
+          </View>
 
-        <View style={{ height: 40 }} />
-      </ScrollView>
+          <View style={styles.formCard}>
+            <Text style={styles.formSectionTitle}>รูปถ่ายหน้าร้านจริง</Text>
+            <TouchableOpacity
+              style={styles.coverBox}
+              onPress={() => handlePickMedia('banner')}
+              disabled={saving}
+            >
+              {bannerUrl ? (
+                <Image source={{ uri: bannerUrl }} style={styles.coverImg} />
+              ) : (
+                <Text style={styles.emptyPhotoText}>แตะเพื่ออัปโหลดรูปหน้าร้านจริง</Text>
+              )}
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.uploadBtn, { marginTop: 10, alignSelf: 'flex-start' }]}
+              onPress={() => handlePickMedia('banner')}
+              disabled={saving}
+            >
+              <Text style={styles.uploadBtnText}>เปลี่ยนรูปหน้าร้าน</Text>
+            </TouchableOpacity>
+          </View>
+        </ScrollView>
+      )}
+
+      {/* ============================================================
+          BOTTOM SHEET: EDIT OPERATING HOURS (Screenshot 14)
+         ============================================================ */}
+      <Modal
+        visible={!!editingDay}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setEditingDay(null)}
+      >
+        <View style={styles.sheetBackdrop}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setEditingDay(null)} />
+          <View style={[styles.sheetCard, { paddingBottom: sheetBottomPad }]}>
+            <View style={styles.sheetTopBar}>
+              <View style={{ width: 28 }} />
+              <Text style={styles.sheetTitle}>แก้ไขเวลาให้บริการ</Text>
+              <TouchableOpacity onPress={() => setEditingDay(null)} style={styles.sheetCloseBtn}>
+                <Text style={styles.sheetCloseText}>✕</Text>
+              </TouchableOpacity>
+            </View>
+
+            <Text style={styles.sheetDayHeading}>{editingDay?.label}</Text>
+
+            <View style={styles.sheetToggleBox}>
+              <Text style={styles.sheetToggleLabel}>ตั้งเวลาเปิด-ปิด</Text>
+              <DumriSwitch value={editDayOpen} onValueChange={setEditDayOpen} />
+            </View>
+
+            {editDayOpen && (
+              <View style={styles.timeFieldsStack}>
+                <TimeSelectDropdown
+                  label="เวลาเปิด (เลือกจากดรอปดาวน์ หรือพิมพ์เอง เช่น 07:35)"
+                  title="เลือกเวลาเปิด"
+                  value={editOpenTime}
+                  onChange={setEditOpenTime}
+                />
+                <TimeSelectDropdown
+                  label="เวลาปิด (เลือกจากดรอปดาวน์ หรือพิมพ์เอง เช่น 17:00)"
+                  title="เลือกเวลาปิด"
+                  value={editCloseTime}
+                  onChange={setEditCloseTime}
+                />
+              </View>
+            )}
+
+            <TouchableOpacity
+              style={styles.sheetSaveBtn}
+              onPress={handleSaveDayHours}
+              disabled={savingDay}
+            >
+              <Text style={styles.sheetSaveBtnText}>
+                {savingDay ? 'กำลังบันทึก...' : 'บันทึก'}
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Preserved Modals */}
+      <ReportIssueModal
+        visible={reportModalVisible}
+        onClose={() => setReportModalVisible(false)}
+        reporterRole="merchant"
+        reporterId={merchantId}
+        reporterName={shopName || authProfile?.full_name || 'ร้านค้า DUMRI'}
+        reporterPhone={phone || authProfile?.phone || ''}
+        merchantId={merchantId}
+        merchantName={shopName || authProfile?.full_name || 'ร้านค้า DUMRI'}
+        addressText={addressText}
+      />
+
+      <MerchantPrinterPosModal
+        visible={printerPosModalVisible}
+        onClose={() => setPrinterPosModalVisible(false)}
+        merchantId={merchantId}
+        shopName={shopName || originalProfile?.shop_name || 'ร้านค้า DUMRI'}
+        onSaved={async (nextCfg) => {
+          if (!merchantId) return;
+          const liveSt = await MerchantPrinterPosService.checkPrinterConnectionStatus(
+            merchantId,
+            nextCfg
+          );
+          setPrinterStatus(liveSt);
+        }}
+      />
+
+      <AccountDeletionModal
+        visible={deleteModalVisible}
+        role="merchant"
+        accountLabel={shopName || originalProfile?.shop_name || 'ร้านค้าของคุณ'}
+        onClose={() => {
+          if (!deletingStore) setDeleteModalVisible(false);
+        }}
+        onConfirmDelete={handleUnifiedDeleteMerchant}
+      />
     </SafeAreaView>
   );
 }
@@ -1030,675 +916,323 @@ export default function MerchantProfileScreen() {
 const styles = StyleSheet.create({
   safeContainer: {
     flex: 1,
-    backgroundColor: '#050505',
+    backgroundColor: MERCHANT_COLORS.canvas,
   },
-  centerContainer: {
+  centerBox: {
     flex: 1,
-    backgroundColor: '#050505',
-    justifyContent: 'center',
     alignItems: 'center',
+    justifyContent: 'center',
   },
-  loadingText: {
-    color: '#A1A1AA',
-    marginTop: 12,
-    fontSize: 14,
-  },
-  header: {
+  topHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingTop: Platform.OS === 'android' ? 36 : 12,
-    paddingBottom: 14,
+    backgroundColor: MERCHANT_COLORS.surface,
+    paddingHorizontal: 14,
+    paddingTop: Platform.OS === 'android' ? 38 : 10,
+    paddingBottom: 12,
     borderBottomWidth: 1,
-    borderBottomColor: '#18181B',
-    backgroundColor: '#0A0A0A',
+    borderBottomColor: MERCHANT_COLORS.divider,
   },
   backBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 8,
-    backgroundColor: '#18181B',
-    borderWidth: 1,
-    borderColor: '#27272A',
-    justifyContent: 'center',
+    width: 34,
+    height: 34,
     alignItems: 'center',
+    justifyContent: 'center',
   },
-  backBtnText: {
-    color: '#FFFFFF',
-    fontSize: 20,
-    fontWeight: '700',
+  backArrow: {
+    fontSize: 22,
+    color: MERCHANT_COLORS.navy,
+    ...makeFontStyle('700'),
   },
   headerTitle: {
-    color: '#FFFFFF',
     fontSize: 18,
-    fontWeight: '800',
+    color: MERCHANT_COLORS.textPrimary,
+    ...makeFontStyle('800'),
   },
-  headerSub: {
-    color: '#71717A',
-    fontSize: 11,
-    marginTop: 2,
-  },
-  refreshBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 8,
-    backgroundColor: '#18181B',
-    borderWidth: 1,
-    borderColor: '#27272A',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  container: {
+  scrollView: {
     flex: 1,
   },
-  content: {
-    padding: 16,
+  scrollContent: {
+    paddingTop: 10,
+    paddingBottom: 32,
   },
-  sectionCard: {
-    backgroundColor: '#0F0F12',
-    borderWidth: 1,
-    borderColor: '#222227',
-    borderRadius: 14,
-    padding: 16,
-    marginBottom: 16,
+  listGroup: {
+    backgroundColor: MERCHANT_COLORS.surface,
+    borderTopWidth: 1,
+    borderBottomWidth: 1,
+    borderColor: MERCHANT_COLORS.divider,
   },
-  sectionHeader: {
+  listRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 16,
-    gap: 12,
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: MERCHANT_COLORS.divider,
   },
-  badgeNeutral: {
+  listRowTitle: {
+    fontSize: 15,
+    color: MERCHANT_COLORS.textPrimary,
+    ...makeFontStyle('600'),
+  },
+  listRowRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    maxWidth: '52%',
+  },
+  listRowHint: {
+    fontSize: 13,
+    color: MERCHANT_COLORS.textSubtle,
+  },
+  listRowAccent: {
+    fontSize: 13,
+    color: MERCHANT_COLORS.goldDark,
+    ...makeFontStyle('700'),
+  },
+  rowChevron: {
+    fontSize: 18,
+    color: MERCHANT_COLORS.textSubtle,
+  },
+  groupSectionLabel: {
+    fontSize: 12,
+    color: MERCHANT_COLORS.textMuted,
+    paddingHorizontal: 16,
+    paddingTop: 18,
+    paddingBottom: 8,
+    ...makeFontStyle('700'),
+  },
+  // 7-Day Hours (Screenshot 13)
+  immediateNoticeBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: MERCHANT_COLORS.amberBg,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: MERCHANT_COLORS.amberBorder,
+  },
+  immediateNoticeIcon: {
+    fontSize: 14,
+    color: MERCHANT_COLORS.amber,
+    ...makeFontStyle('800'),
+  },
+  immediateNoticeText: {
+    fontSize: 12,
+    color: '#92400E',
+    ...makeFontStyle('600'),
+  },
+  dayRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 15,
+    borderBottomWidth: 1,
+    borderBottomColor: MERCHANT_COLORS.divider,
+  },
+  dayName: {
+    fontSize: 15,
+    color: MERCHANT_COLORS.textPrimary,
+    ...makeFontStyle('700'),
+  },
+  dayTimeRange: {
+    fontSize: 13,
+    color: MERCHANT_COLORS.textMuted,
+    marginTop: 4,
+    ...makeFontStyle('600'),
+  },
+  // Bottom Sheet Day Editor (Screenshot 14)
+  sheetBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.5)',
+    justifyContent: 'flex-end',
+  },
+  sheetCard: {
+    backgroundColor: MERCHANT_COLORS.surface,
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    padding: 18,
+    paddingBottom: Platform.OS === 'ios' ? 32 : 22,
+  },
+  sheetTopBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 14,
+  },
+  sheetTitle: {
+    fontSize: 16,
+    color: MERCHANT_COLORS.textPrimary,
+    ...makeFontStyle('800'),
+  },
+  sheetCloseBtn: {
     width: 28,
     height: 28,
-    borderRadius: 14,
-    backgroundColor: '#27272A',
-    borderWidth: 1,
-    borderColor: '#3F3F46',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  badgeText: {
-    color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: '800',
-  },
-  sectionTitle: {
-    color: '#FFFFFF',
+  sheetCloseText: {
     fontSize: 16,
-    fontWeight: '800',
+    color: MERCHANT_COLORS.textMuted,
   },
-  sectionSub: {
-    color: '#E4E4E7',
-    fontSize: 12,
-    marginTop: 2,
-  },
-  imageGroup: {
-    marginBottom: 16,
-  },
-  imageLabelRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 8,
-  },
-  imageLabel: {
-    color: '#D4D4D8',
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  instantTag: {
-    color: '#4ADE80',
-    fontSize: 11,
-    fontWeight: '700',
-    backgroundColor: 'rgba(74, 222, 128, 0.1)',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 4,
-  },
-  coverBox: {
-    width: '100%',
-    height: 180,
-    backgroundColor: '#18181B',
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#27272A',
-    overflow: 'hidden',
-    position: 'relative',
-  },
-  coverImage: {
-    width: '100%',
-    height: '100%',
-  },
-  bannerBox: {
-    width: '100%',
-    height: 130,
-    backgroundColor: '#18181B',
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#27272A',
-    overflow: 'hidden',
-    position: 'relative',
-  },
-  bannerImage: {
-    width: '100%',
-    height: '100%',
-  },
-  emptyImageBox: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  emptyImageIcon: {
-    fontSize: 32,
-    marginBottom: 4,
-  },
-  emptyImageText: {
-    color: '#71717A',
-    fontSize: 12,
-  },
-  imageOverlayButtons: {
-    position: 'absolute',
-    bottom: 10,
-    right: 10,
-    flexDirection: 'row',
-    gap: 8,
-  },
-  imageActionBtn: {
-    backgroundColor: 'rgba(0, 0, 0, 0.75)',
-    borderWidth: 1,
-    borderColor: '#52525B',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 8,
-  },
-  imageActionText: {
-    color: '#FFFFFF',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  deleteBtn: {
-    backgroundColor: 'rgba(239, 68, 68, 0.8)',
-    borderColor: '#EF4444',
-  },
-  deleteBtnText: {
-    color: '#FFFFFF',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  avatarRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingTop: 8,
-    borderTopWidth: 1,
-    borderTopColor: '#27272A',
-  },
-  avatarBox: {
-    width: 68,
-    height: 68,
-    borderRadius: 34,
-    borderWidth: 1,
-    borderColor: '#3F3F46',
-    overflow: 'hidden',
-  },
-  avatarImage: {
-    width: '100%',
-    height: '100%',
-  },
-  emptyAvatar: {
-    backgroundColor: '#27272A',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  hintText: {
-    color: '#71717A',
-    fontSize: 11,
-    marginTop: 2,
-    marginBottom: 8,
-  },
-  smallActionBtn: {
-    alignSelf: 'flex-start',
-    backgroundColor: '#27272A',
-    borderWidth: 1,
-    borderColor: '#3F3F46',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 6,
-  },
-  smallActionBtnText: {
-    color: '#FFFFFF',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  inputGroup: {
-    marginBottom: 14,
-  },
-  label: {
-    color: '#FFFFFF',
-    fontSize: 13,
-    fontWeight: '700',
-    marginBottom: 6,
-  },
-  instantNote: {
-    color: '#4ADE80',
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  hintTag: {
-    color: '#E4E4E7',
-    fontSize: 11,
-    fontWeight: '500',
-  },
-  input: {
-    backgroundColor: '#09090B',
-    borderWidth: 1,
-    borderColor: '#27272A',
-    borderRadius: 10,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    color: '#FFFFFF',
-    fontSize: 14,
-  },
-  chipsScroll: {
-    flexDirection: 'row',
-    marginTop: 2,
-  },
-  catChip: {
-    backgroundColor: '#18181B',
-    borderWidth: 1,
-    borderColor: '#27272A',
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    marginRight: 8,
-  },
-  catChipActive: {
-    backgroundColor: '#27272A',
-    borderColor: '#FFFFFF',
-  },
-  catChipText: {
-    color: '#FFFFFF',
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  catChipTextActive: {
-    color: '#FFFFFF',
-    fontWeight: '800',
-  },
-  prepTimeRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  prepTimeBtn: {
-    flex: 1,
-    backgroundColor: '#18181B',
-    borderWidth: 1,
-    borderColor: '#27272A',
-    borderRadius: 8,
-    paddingVertical: 8,
-    alignItems: 'center',
-  },
-  prepTimeBtnActive: {
-    backgroundColor: '#27272A',
-    borderColor: '#FFFFFF',
-  },
-  prepTimeBtnText: {
-    color: '#FFFFFF',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  prepTimeBtnTextActive: {
-    color: '#FFFFFF',
-    fontWeight: '800',
-  },
-  securityBanner: {
-    backgroundColor: '#18181B',
-    borderWidth: 1,
-    borderColor: '#27272A',
-    borderRadius: 10,
-    padding: 12,
-    marginBottom: 14,
-  },
-  securityBannerText: {
-    color: '#FFFFFF',
-    fontSize: 12,
-    lineHeight: 18,
-  },
-  bankGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-  },
-  bankChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-    backgroundColor: '#18181B',
-    borderWidth: 1,
-    borderColor: '#27272A',
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-  },
-  bankChipActive: {
-    backgroundColor: '#27272A',
-    borderColor: '#FFFFFF',
-  },
-  bankChipText: {
-    color: '#FFFFFF',
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  bankChipTextActive: {
-    color: '#FFFFFF',
-    fontWeight: '800',
-  },
-  uploadDocBox: {
-    backgroundColor: '#09090B',
-    borderWidth: 1.5,
-    borderStyle: 'dashed',
-    borderColor: '#3F3F46',
-    borderRadius: 10,
-    padding: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  uploadDocTitle: {
-    color: '#FFFFFF',
-    fontSize: 13,
-    fontWeight: '700',
-    marginBottom: 4,
-  },
-  uploadDocSub: {
-    color: '#71717A',
-    fontSize: 11,
-    textAlign: 'center',
-  },
-  supportingPreviewBox: {
-    backgroundColor: '#09090B',
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: '#4ADE80',
-    padding: 10,
-  },
-  supportingImage: {
-    width: '100%',
-    height: 160,
-    borderRadius: 8,
-    marginBottom: 8,
-  },
-  supportingActionRow: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    gap: 8,
-  },
-  pendingRequestCard: {
-    backgroundColor: '#18181B',
-    borderWidth: 1,
-    borderColor: '#FACC15',
-    borderRadius: 12,
-    padding: 14,
-    marginBottom: 16,
-  },
-  pendingHeaderRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 6,
-  },
-  pendingBadge: {
-    backgroundColor: 'rgba(250, 204, 21, 0.15)',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: '#FACC15',
-  },
-  pendingBadgeText: {
-    color: '#FACC15',
-    fontSize: 12,
-    fontWeight: '800',
-  },
-  pendingDate: {
-    color: '#A1A1AA',
-    fontSize: 11,
-  },
-  pendingTitle: {
-    color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: '800',
-    marginBottom: 4,
-  },
-  pendingSub: {
-    color: '#D4D4D8',
-    fontSize: 12,
-    lineHeight: 17,
+  sheetDayHeading: {
+    fontSize: 15,
+    color: MERCHANT_COLORS.textPrimary,
     marginBottom: 10,
+    ...makeFontStyle('800'),
   },
-  diffTable: {
-    backgroundColor: '#09090B',
-    borderRadius: 8,
-    padding: 10,
-    borderWidth: 1,
-    borderColor: '#27272A',
-    gap: 6,
-  },
-  diffRow: {
+  sheetToggleBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: 6,
-  },
-  diffLabel: {
-    color: '#A1A1AA',
-    fontSize: 12,
-    fontWeight: '700',
-    minWidth: 90,
-  },
-  diffCurrent: {
-    color: '#71717A',
-    fontSize: 12,
-    textDecorationLine: 'line-through',
-  },
-  diffArrow: {
-    color: '#FFFFFF',
-    fontSize: 12,
-    fontWeight: '800',
-  },
-  diffRequested: {
-    color: '#FFFFFF',
-    fontSize: 12,
-    fontWeight: '800',
-  },
-  rejectedRequestCard: {
-    backgroundColor: 'rgba(239, 68, 68, 0.12)',
+    justifyContent: 'space-between',
     borderWidth: 1,
-    borderColor: '#EF4444',
-    borderRadius: 12,
-    padding: 14,
-    marginBottom: 16,
-  },
-  rejectedTitle: {
-    color: '#EF4444',
-    fontSize: 13,
-    fontWeight: '800',
-    marginBottom: 4,
-  },
-  rejectedReason: {
-    color: '#FFFFFF',
-    fontSize: 12,
-    marginBottom: 4,
-  },
-  rejectedHint: {
-    color: '#A1A1AA',
-    fontSize: 11,
-  },
-  sensitiveAlertBox: {
-    backgroundColor: '#18181B',
-    borderWidth: 1,
-    borderColor: '#3F3F46',
-    borderRadius: 10,
-    padding: 12,
+    borderColor: MERCHANT_COLORS.divider,
+    borderRadius: MERCHANT_RADIUS.sm,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
     marginBottom: 14,
   },
-  sensitiveAlertTitle: {
-    color: '#FFFFFF',
-    fontSize: 13,
-    fontWeight: '800',
-    marginBottom: 2,
+  sheetToggleLabel: {
+    fontSize: 14,
+    color: MERCHANT_COLORS.textPrimary,
+    ...makeFontStyle('700'),
   },
-  sensitiveAlertText: {
-    color: '#D4D4D8',
-    fontSize: 12,
-    lineHeight: 17,
+  timeFieldsStack: {
+    marginBottom: 8,
   },
-  saveBtn: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 12,
+  sheetSaveBtn: {
+    marginTop: 8,
+    backgroundColor: MERCHANT_COLORS.gold,
+    borderRadius: MERCHANT_RADIUS.sm,
     paddingVertical: 14,
     alignItems: 'center',
-    justifyContent: 'center',
   },
-  saveBtnText: {
-    color: '#000000',
+  sheetSaveBtnText: {
     fontSize: 15,
-    fontWeight: '800',
+    color: MERCHANT_COLORS.navy,
+    ...makeFontStyle('800'),
   },
-
-  // Read-Only Display Styles
-  verifiedBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: 'rgba(34, 197, 94, 0.15)',
-    borderWidth: 1,
-    borderColor: '#22C55E',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-  },
-  verifiedBadgeText: {
-    color: '#4ADE80',
-    fontSize: 11,
-    fontWeight: '800',
-  },
-  readOnlyContainer: {
-    backgroundColor: '#09090B',
-    borderWidth: 1,
-    borderColor: '#27272A',
-    borderRadius: 12,
-    padding: 14,
-    marginBottom: 14,
-  },
-  readOnlyRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
+  // Form & Photos Sections
+  formScrollContent: {
+    padding: 12,
+    paddingBottom: 36,
     gap: 12,
   },
-  readOnlyIconBox: {
-    width: 36,
-    height: 36,
-    borderRadius: 8,
-    backgroundColor: '#18181B',
+  formCard: {
+    backgroundColor: MERCHANT_COLORS.surface,
+    borderRadius: MERCHANT_RADIUS.md,
+    padding: 16,
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: MERCHANT_COLORS.divider,
+  },
+  formSectionTitle: {
+    fontSize: 15,
+    color: MERCHANT_COLORS.textPrimary,
+    ...makeFontStyle('800'),
+  },
+  helperText: {
+    fontSize: 12,
+    color: MERCHANT_COLORS.textMuted,
+    marginTop: 2,
+  },
+  fieldLabel: {
+    fontSize: 12,
+    color: MERCHANT_COLORS.textSecondary,
+    marginTop: 12,
+    marginBottom: 6,
+    ...makeFontStyle('700'),
+  },
+  textInput: {
+    borderWidth: 1,
+    borderColor: MERCHANT_COLORS.border,
+    borderRadius: MERCHANT_RADIUS.sm,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 14,
+    color: MERCHANT_COLORS.textPrimary,
+    backgroundColor: MERCHANT_COLORS.surface,
+  },
+  readOnlyInput: {
+    backgroundColor: MERCHANT_COLORS.surfaceMuted,
+    color: MERCHANT_COLORS.textMuted,
+  },
+  switchHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  modeChip: {
+    flex: 1,
+    paddingVertical: 9,
+    borderRadius: MERCHANT_RADIUS.sm,
+    borderWidth: 1,
+    borderColor: MERCHANT_COLORS.border,
+    alignItems: 'center',
+  },
+  modeChipActive: {
+    backgroundColor: MERCHANT_COLORS.goldTint,
+    borderColor: MERCHANT_COLORS.goldDeep,
+  },
+  modeChipText: {
+    fontSize: 12,
+    color: MERCHANT_COLORS.textSecondary,
+    ...makeFontStyle('600'),
+  },
+  modeChipTextActive: {
+    color: MERCHANT_COLORS.navy,
+    ...makeFontStyle('800'),
+  },
+  primarySaveBtn: {
+    backgroundColor: MERCHANT_COLORS.gold,
+    borderRadius: MERCHANT_RADIUS.md,
+    paddingVertical: 14,
+    alignItems: 'center',
+  },
+  primarySaveBtnText: {
+    fontSize: 15,
+    color: MERCHANT_COLORS.navy,
+    ...makeFontStyle('800'),
+  },
+  avatarPreview: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    backgroundColor: MERCHANT_COLORS.canvas,
+  },
+  coverBox: {
+    marginTop: 10,
+    width: '100%',
+    height: 165,
+    borderRadius: MERCHANT_RADIUS.md,
+    backgroundColor: MERCHANT_COLORS.surfaceMuted,
+    borderWidth: 1,
+    borderColor: MERCHANT_COLORS.border,
+    overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  readOnlyLabel: {
-    color: '#FFFFFF',
-    fontSize: 12,
-    fontWeight: '700',
-    marginBottom: 2,
+  coverImg: {
+    width: '100%',
+    height: '100%',
   },
-  readOnlyValue: {
-    color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  readOnlyBankValue: {
-    color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: '800',
-  },
-  readOnlyAccountNo: {
-    color: '#FFFFFF',
+  emptyPhotoText: {
     fontSize: 13,
-    marginTop: 2,
+    color: MERCHANT_COLORS.textMuted,
   },
-  readOnlyAccountHolder: {
-    color: '#FFFFFF',
-    fontSize: 12,
-    marginTop: 2,
+  uploadBtn: {
+    backgroundColor: MERCHANT_COLORS.navy,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: MERCHANT_RADIUS.sm,
   },
-  readOnlyDivider: {
-    height: 1,
-    backgroundColor: '#18181B',
-    marginVertical: 12,
-  },
-  openEditBtn: {
-    backgroundColor: '#18181B',
-    borderWidth: 1,
-    borderColor: '#3F3F46',
-    borderRadius: 10,
-    paddingVertical: 13,
-    paddingHorizontal: 16,
-    alignItems: 'center',
-  },
-  openEditBtnText: {
-    color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: '800',
-  },
-  openEditBtnSub: {
-    color: '#A1A1AA',
-    fontSize: 11,
-    marginTop: 3,
-    textAlign: 'center',
-  },
-  pendingNoticeInline: {
-    backgroundColor: '#18181B',
-    borderWidth: 1,
-    borderColor: '#3F3F46',
-    borderRadius: 10,
-    padding: 12,
-  },
-  pendingNoticeInlineTitle: {
-    color: '#FFFFFF',
+  uploadBtnText: {
     fontSize: 13,
-    fontWeight: '800',
-    marginBottom: 4,
-  },
-  pendingNoticeInlineSub: {
-    color: '#D4D4D8',
-    fontSize: 12,
-    lineHeight: 17,
-  },
-  cancelEditBtn: {
-    flex: 1,
-    backgroundColor: '#27272A',
-    borderWidth: 1,
-    borderColor: '#3F3F46',
-    paddingVertical: 12,
-    borderRadius: 10,
-    alignItems: 'center',
-  },
-  cancelEditBtnText: {
-    color: '#FFFFFF',
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  submitSensitiveBtn: {
-    flex: 2,
-    backgroundColor: '#FFFFFF',
-    paddingVertical: 12,
-    borderRadius: 10,
-    alignItems: 'center',
-  },
-  submitSensitiveBtnText: {
-    color: '#000000',
-    fontSize: 13,
-    fontWeight: '800',
+    color: MERCHANT_COLORS.gold,
+    ...makeFontStyle('800'),
   },
 });

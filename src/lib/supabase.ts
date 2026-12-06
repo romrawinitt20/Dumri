@@ -1,6 +1,87 @@
 import { createClient } from '@supabase/supabase-js';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
+
+const CHUNK_SIZE = 1800;
+
+async function readNativeSecureValue(key: string): Promise<string | null> {
+  try {
+    const chunkCountRaw = await SecureStore.getItemAsync(`${key}__chunks`);
+    if (chunkCountRaw) {
+      const count = Number(chunkCountRaw);
+      if (Number.isInteger(count) && count > 0) {
+        const parts: string[] = [];
+        for (let i = 0; i < count; i++) {
+          const part = await SecureStore.getItemAsync(`${key}__chunk_${i}`);
+          if (part === null) {
+            parts.length = 0;
+            break;
+          }
+          parts.push(part);
+        }
+        if (parts.length === count) {
+          return parts.join('');
+        }
+      }
+    }
+    const single = await SecureStore.getItemAsync(key);
+    if (single !== null) return single;
+  } catch {}
+
+  try {
+    return await AsyncStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+async function writeNativeSecureValue(key: string, value: string): Promise<void> {
+  // Always clear stale chunks first
+  await removeNativeSecureValue(key);
+
+  try {
+    if (value.length <= CHUNK_SIZE) {
+      await SecureStore.setItemAsync(key, value);
+    } else {
+      const chunks: string[] = [];
+      for (let i = 0; i < value.length; i += CHUNK_SIZE) {
+        chunks.push(value.slice(i, i + CHUNK_SIZE));
+      }
+      await SecureStore.setItemAsync(`${key}__chunks`, String(chunks.length));
+      for (let i = 0; i < chunks.length; i++) {
+        await SecureStore.setItemAsync(`${key}__chunk_${i}`, chunks[i]);
+      }
+    }
+  } catch {
+    // Fallback cleanly to AsyncStorage if Android Keystore / SecureStore throws
+  }
+
+  // Keep AsyncStorage copy as durable fallback for large OAuth sessions across Android reboots
+  try {
+    await AsyncStorage.setItem(key, value);
+  } catch {}
+}
+
+async function removeNativeSecureValue(key: string): Promise<void> {
+  try {
+    const chunkCountRaw = await SecureStore.getItemAsync(`${key}__chunks`);
+    if (chunkCountRaw) {
+      const count = Number(chunkCountRaw);
+      if (Number.isInteger(count) && count > 0) {
+        for (let i = 0; i < count; i++) {
+          await SecureStore.deleteItemAsync(`${key}__chunk_${i}`).catch(() => {});
+        }
+      }
+      await SecureStore.deleteItemAsync(`${key}__chunks`).catch(() => {});
+    }
+    await SecureStore.deleteItemAsync(key).catch(() => {});
+  } catch {}
+
+  try {
+    await AsyncStorage.removeItem(key);
+  } catch {}
+}
 
 const ExpoSecureStoreAdapter = {
   getItem: (key: string) => {
@@ -14,7 +95,7 @@ const ExpoSecureStoreAdapter = {
       }
       return Promise.resolve(null);
     }
-    return SecureStore.getItemAsync(key);
+    return readNativeSecureValue(key);
   },
   setItem: (key: string, value: string) => {
     if (Platform.OS === 'web') {
@@ -25,7 +106,7 @@ const ExpoSecureStoreAdapter = {
       } catch {}
       return Promise.resolve();
     }
-    return SecureStore.setItemAsync(key, value);
+    return writeNativeSecureValue(key, value);
   },
   removeItem: (key: string) => {
     if (Platform.OS === 'web') {
@@ -36,18 +117,22 @@ const ExpoSecureStoreAdapter = {
       } catch {}
       return Promise.resolve();
     }
-    return SecureStore.deleteItemAsync(key);
+    return removeNativeSecureValue(key);
   },
 };
 
-const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL || 'https://vdmqhgdcfsswinlilwyn.supabase.co';
-const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || 'sb_publishable_pq7Dn_-wRQuPAJokQtJwlQ_n9q8r6Dp';
+export const SUPABASE_URL =
+  process.env.EXPO_PUBLIC_SUPABASE_URL || 'https://yenzejmpdxbocgqpvogu.supabase.co';
+export const SUPABASE_ANON_KEY =
+  process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ||
+  'sb_publishable_SgkI9eW5A5VxcR4BrG9Wwg_oCaccrNi';
 
-export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
+export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   auth: {
     storage: ExpoSecureStoreAdapter,
     autoRefreshToken: true,
     persistSession: true,
-    detectSessionInUrl: false,
+    detectSessionInUrl: Platform.OS === 'web',
+    flowType: 'pkce',
   },
 });

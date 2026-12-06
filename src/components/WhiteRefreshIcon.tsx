@@ -14,7 +14,7 @@ export interface WhiteRefreshIconProps {
  */
 export function WhiteRefreshIcon({
   size = 16,
-  color = '#FFFFFF',
+  color = '#0F172A',
   style,
 }: WhiteRefreshIconProps) {
   return <TabIcon name="refresh" size={size} color={color} style={style} />;

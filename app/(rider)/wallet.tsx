@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import {
   View,
   Text,
@@ -12,35 +12,90 @@ import {
   Alert,
   Modal,
   TextInput,
+  Image,
 } from 'react-native';
 import { useAuth } from '../../src/context/AuthContext';
 import { useRouter } from 'expo-router';
+import * as ImagePicker from 'expo-image-picker';
 import { supabase } from '../../src/lib/supabase';
 import { DemoStore, type DemoOrder } from '../../src/services/demoStore';
 import {
   WithdrawalService,
   WithdrawalRequest,
 } from '../../src/services/withdrawalService';
+import {
+  RiderCreditWalletService,
+  type PlatformPromptPayTarget,
+  type RiderCreditTopupRequest,
+  type RiderCreditTransaction,
+} from '../../src/services/riderCreditWalletService';
+import { PromptPayQRCodeCard } from '../../src/components/PromptPayQRCodeCard';
 import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
+import { DumriHeaderLogo } from '../../src/components/DumriBrandHeader';
 import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
 import { TabIcon } from '../../src/components/TabIcon';
+import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
 
 type PeriodType = 'today' | 'month' | 'all';
 
 export default function RiderWalletScreen() {
   const router = useRouter();
   const { profile, signOut } = useAuth();
+  const sheetBottomPad = useSafeSheetPadding(16);
+  const riderId = Number(profile?.id || 0);
   const [period, setPeriod] = useState<PeriodType>('today');
-  const [balance, setBalance] = useState(1480);
+  const [riderProfileMeta, setRiderProfileMeta] = useState<{
+    vehiclePlate: string;
+    bankName: string;
+    bankAccount: string;
+    bankAccountName: string;
+  }>({
+    vehiclePlate: '',
+    bankName: 'พร้อมเพย์ (PromptPay)',
+    bankAccount: '',
+    bankAccountName: '',
+  });
+  const [balance, setBalance] = useState(0);
+  const [withdrawableBalance, setWithdrawableBalance] = useState(0);
+  const [lockedTodayBalance, setLockedTodayBalance] = useState(0);
   const [completedJobs, setCompletedJobs] = useState<DemoOrder[]>([]);
+  const [activeJobs, setActiveJobs] = useState<DemoOrder[]>([]);
   const [riderWithdrawals, setRiderWithdrawals] = useState<WithdrawalRequest[]>([]);
+  const [riderReview, setRiderReview] = useState<{ average: number; count: number; newCount: number }>({
+    average: 0,
+    count: 0,
+    newCount: 0,
+  });
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
-  // Withdraw modal
+  // Withdraw & Top-up modal state
   const [showWithdrawModal, setShowWithdrawModal] = useState(false);
   const [withdrawAmount, setWithdrawAmount] = useState('');
   const [withdrawing, setWithdrawing] = useState(false);
+  const [previewSlipUrl, setPreviewSlipUrl] = useState<string | null>(null);
+
+  const [showTopUpModal, setShowTopUpModal] = useState(false);
+  const [topUpAmount, setTopUpAmount] = useState('300');
+  const [topUpSlipUri, setTopUpSlipUri] = useState<string | null>(null);
+  const [topUpSlipBase64, setTopUpSlipBase64] = useState<string | null>(null);
+  const [topUpRefNote, setTopUpRefNote] = useState('');
+  const [submittingTopUp, setSubmittingTopUp] = useState(false);
+
+  // Dual-Wallet State (Grab / LINE MAN Credit Wallet)
+  const [creditBalance, setCreditBalance] = useState(0);
+  const [creditTransactions, setCreditTransactions] = useState<RiderCreditTransaction[]>([]);
+  const [topupRequests, setTopupRequests] = useState<RiderCreditTopupRequest[]>([]);
+  const [platformPromptPay, setPlatformPromptPay] = useState<PlatformPromptPayTarget>({
+    bankName: 'พร้อมเพย์บัญชีกลาง DUMRI',
+    promptPayId: '0637249191',
+    accountName: 'บริษัท ดำริ เดลิเวอรี (DUMRI Platform)',
+  });
+
+  // Instant 0฿ Earnings -> Credit Transfer Modal
+  const [showTransferModal, setShowTransferModal] = useState(false);
+  const [transferAmount, setTransferAmount] = useState('');
+  const [transferring, setTransferring] = useState(false);
 
   useEffect(() => {
     loadWalletData();
@@ -60,20 +115,57 @@ export default function RiderWalletScreen() {
   }, [profile]);
 
   const loadWalletData = async () => {
+    if (!riderId) {
+      setBalance(0);
+      setWithdrawableBalance(0);
+      setLockedTodayBalance(0);
+      setCompletedJobs([]);
+      setActiveJobs([]);
+      setRiderWithdrawals([]);
+      setLoading(false);
+      setRefreshing(false);
+      return;
+    }
     try {
       setLoading(true);
-      const riderId = profile?.id || 1;
 
-      // 1. Load Balance for THIS Rider
-      const bal = await DemoStore.getRiderWalletBalance(riderId);
-      setBalance(bal);
+      // 0. Load real rider plate & bank profile from Supabase
+      try {
+        const { data: rp } = await supabase
+          .from('rider_profiles')
+          .select('vehicle_plate, bank_name, bank_account, bank_account_name')
+          .eq('user_id', riderId)
+          .maybeSingle();
+        if (rp) {
+          setRiderProfileMeta({
+            vehiclePlate: rp.vehicle_plate || '',
+            bankName: rp.bank_name || 'พร้อมเพย์ (PromptPay)',
+            bankAccount: rp.bank_account || '',
+            bankAccountName: rp.bank_account_name || '',
+          });
+        }
+      } catch {}
 
-      // 2. Load Completed Jobs for ONLY this Rider
+      // 1. Load Balance & T+1 Settlement Breakdown (Rule #24) for THIS Rider
+      const tPlusOne = await WithdrawalService.getWithdrawableSummary('rider', riderId);
+      setBalance(tPlusOne.totalBalance);
+      setWithdrawableBalance(tPlusOne.withdrawableAmount);
+      setLockedTodayBalance(tPlusOne.lockedTodayAmount);
+
+      // 2. Load Completed Jobs for ONLY this Rider (Strictly status === 'delivered')
       const allOrders = await DemoStore.getOrders();
       const riderJobs = allOrders.filter(
-        (o) => o.rider_id === riderId && o.status === 'delivered'
+        (o) => Number(o.rider_id) === Number(riderId) && o.status === 'delivered'
       );
       setCompletedJobs(riderJobs);
+
+      // 3. Load Active In-Progress Jobs for THIS Rider
+      const inProgress = allOrders.filter(
+        (o) =>
+          Number(o.rider_id) === Number(riderId) &&
+          ['rider_assigned', 'picked_up', 'delivering'].includes(o.status)
+      );
+      setActiveJobs(inProgress);
 
       // 3. Load Withdrawal Requests for THIS Rider
       const wList = await WithdrawalService.getAllRequests({
@@ -81,6 +173,23 @@ export default function RiderWalletScreen() {
         requester_id: riderId,
       });
       setRiderWithdrawals(wList);
+
+      // 4. Load customer review score for THIS Rider
+      const reviewSummary = await DemoStore.getRiderReviewSummary(riderId);
+      setRiderReview(reviewSummary);
+
+      // 5. Load Dual-Wallet Credit Balance, Transactions & Top-Up Requests from Supabase Cloud
+      try {
+        const creditSnap = await RiderCreditWalletService.getCreditWallet(riderId);
+        setCreditBalance(creditSnap.creditBalance || 0);
+        setCreditTransactions(creditSnap.transactions || []);
+        setTopupRequests(creditSnap.topupRequests || []);
+        if (creditSnap.platformPromptPay) {
+          setPlatformPromptPay(creditSnap.platformPromptPay);
+        }
+      } catch (creditErr: any) {
+        console.warn('Credit wallet cloud sync warning:', creditErr?.message || creditErr);
+      }
     } catch (err: any) {
       console.warn('Error loading rider wallet:', err.message);
     } finally {
@@ -89,10 +198,11 @@ export default function RiderWalletScreen() {
     }
   };
 
-  // Filter completed jobs by period
+  // Filter completed jobs by period (guard invalid dates cleanly)
   const now = new Date();
   const filteredJobs = completedJobs.filter((job) => {
     const jobDate = new Date(job.completed_at || job.placed_at);
+    if (Number.isNaN(jobDate.getTime())) return false;
     if (period === 'today') {
       return jobDate.toDateString() === now.toDateString();
     }
@@ -105,56 +215,174 @@ export default function RiderWalletScreen() {
     return true;
   });
 
-  // Calculate earnings
-  const deliveryEarnings = filteredJobs.reduce((sum, j) => sum + j.rider_payout, 0);
+  // Calculate earnings and cash vs online breakdown
+  const deliveryEarnings = filteredJobs.reduce((sum, j) => sum + (j.rider_payout || 0), 0);
+  const cashJobs = filteredJobs.filter((j) => j.payment_method === 'cash');
+  const cashCollectedTotal = cashJobs.reduce((sum, j) => sum + (j.total_amount || j.rider_payout || 0), 0);
+  const promptpayJobs = filteredJobs.filter((j) => j.payment_method !== 'cash');
+  const promptpayCredited = promptpayJobs.reduce((sum, j) => sum + (j.rider_payout || 0), 0);
+
   // Bonus: 1 THB per 2 qualifying orders (subtotal >= 100 THB)
-  const qualifyingOrders = filteredJobs.filter((j) => j.subtotal >= 100).length;
+  const qualifyingOrders = filteredJobs.filter((j) => (j.subtotal || 0) >= 100).length;
   const bonusEarnings = Math.floor(qualifyingOrders / 2);
   const totalEarnings = deliveryEarnings + bonusEarnings;
+  const pendingEarnings = activeJobs.reduce((sum, j) => sum + (j.rider_payout || 0), 0);
+
+  const isWithdrawingRef = useRef(false);
 
   const handleWithdraw = async () => {
+    if (!riderId || isWithdrawingRef.current) return;
     const num = Number(withdrawAmount);
-    if (isNaN(num) || num <= 0) {
+    if (!Number.isFinite(num) || num <= 0) {
       Alert.alert('จำนวนเงินไม่ถูกต้อง', 'กรุณาระบุจำนวนเงินที่ต้องการถอน');
       return;
     }
-    if (num > balance) {
-      Alert.alert('ยอดเงินไม่เพียงพอ', `ยอดเงินพร้อมถอนของคุณคือ ฿${balance.toLocaleString()}`);
+    if (num > withdrawableBalance) {
+      Alert.alert(
+        'เกินยอดพร้อมถอนก่อนสรุปรายวัน',
+        lockedTodayBalance > 0
+          ? `ยอดพร้อมถอนขณะนี้คือ ฿${withdrawableBalance.toLocaleString()}\n(ยอดของวันนี้ ฿${lockedTodayBalance.toLocaleString()} จะถอนได้ในวันพรุ่งนี้หลัง 00:00 น.)`
+          : `ยอดเงินพร้อมถอนของคุณคือ ฿${withdrawableBalance.toLocaleString()}`
+      );
+      return;
+    }
+
+    const riderPhone = profile?.phone || '';
+    const payoutAccount = riderProfileMeta.bankAccount || riderPhone;
+    if (!payoutAccount) {
+      Alert.alert('ไม่พบข้อมูลบัญชีรับเงิน', 'กรุณาระบุเบอร์โทรศัพท์หรือบัญชีธนาคารในหน้าโปรไฟล์ไรเดอร์ก่อนแจ้งถอนเงิน');
       return;
     }
 
     try {
+      isWithdrawingRef.current = true;
       setWithdrawing(true);
-      const riderId = profile?.id || 1;
+      const riderName = profile?.full_name || 'ไรเดอร์ DUMRI';
       const newReq = await WithdrawalService.createWithdrawalRequest({
         requester_type: 'rider',
         requester_id: riderId,
-        requester_name: profile?.full_name || 'กิตติพงษ์ ว่องไว',
-        requester_phone: profile?.phone || '085-555-5555',
-        vehicle_plate: '1กข-9999 กทม.',
+        requester_name: riderName,
+        requester_phone: riderPhone,
+        vehicle_plate: riderProfileMeta.vehiclePlate || '',
         amount: num,
-        bank_name: 'พร้อมเพย์ (PromptPay)',
-        account_number: '085-555-5555',
-        account_holder_name: profile?.full_name || 'นายกิตติพงษ์ ว่องไว',
+        bank_name: riderProfileMeta.bankName || 'พร้อมเพย์ (PromptPay)',
+        account_number: payoutAccount,
+        account_holder_name: riderProfileMeta.bankAccountName || riderName,
       });
 
-      const newBal = await DemoStore.getRiderWalletBalance(riderId);
+      const updatedSummary = await WithdrawalService.getWithdrawableSummary('rider', riderId);
       const updatedList = await WithdrawalService.getAllRequests({
         requester_type: 'rider',
         requester_id: riderId,
       });
-      setBalance(newBal);
+      setBalance(updatedSummary.totalBalance);
+      setWithdrawableBalance(updatedSummary.withdrawableAmount);
+      setLockedTodayBalance(updatedSummary.lockedTodayAmount);
       setRiderWithdrawals(updatedList);
       setShowWithdrawModal(false);
       setWithdrawAmount('');
       Alert.alert(
         'แจ้งถอนเงินสำเร็จ!',
-        `ระบบส่งคำขอถอนเงินจำนวน ฿${num.toLocaleString()} ไปยังแอดมินแล้ว (รหัสคำขอ: ${newReq.id})\n\nระบบจะแจ้งเตือนหน้าแอดมินเพื่อทำการโอนเงินตามยอดถอนเข้าบัญชีของคุณ (ไม่ใช้การโอนตามรอบ)`
+        `ระบบส่งคำขอถอนเงินจำนวน ฿${num.toLocaleString()} ไปยังแอดมินแล้ว (รหัสคำขอ: ${newReq.id})\n\nระบบโอนเงินตามคำขอถอนในยอดก่อนสรุปรายวัน (ยอดของวันนี้จะปลดล็อกให้ถอนได้ในวันพรุ่งนี้หลัง 00:00 น.)`
       );
     } catch (err: any) {
       Alert.alert('ข้อผิดพลาด', err.message);
     } finally {
+      isWithdrawingRef.current = false;
       setWithdrawing(false);
+    }
+  };
+
+  const handlePickTopUpSlip = async () => {
+    try {
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) {
+        Alert.alert('ต้องการสิทธิ์เข้าถึงรูปภาพ', 'กรุณาอนุญาตการเข้าถึงคลังภาพเพื่อแนบสลิปโอนเงินครับ');
+        return;
+      }
+      const picked = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        quality: 0.75,
+        base64: true,
+      });
+      if (!picked.canceled && picked.assets?.[0]?.uri) {
+        setTopUpSlipUri(picked.assets[0].uri);
+        setTopUpSlipBase64(
+          picked.assets[0].base64
+            ? `data:image/jpeg;base64,${picked.assets[0].base64}`
+            : null
+        );
+      }
+    } catch (err: any) {
+      Alert.alert('เลือกรูปสลิปไม่สำเร็จ', err?.message || 'กรุณาลองใหม่อีกครั้ง');
+    }
+  };
+
+  const handleSubmitTopUp = async () => {
+    if (!riderId) return;
+    const num = Number(topUpAmount);
+    if (!Number.isFinite(num) || num < 20 || num > 50000) {
+      Alert.alert('จำนวนเงินไม่ถูกต้อง', 'กรุณาระบุยอดเติมเครดิตตั้งแต่ ฿20 ถึง ฿50,000 บาทครับ');
+      return;
+    }
+    if (!topUpSlipUri) {
+      Alert.alert('กรุณาแนบสลิปโอนเงิน', 'กรุณาโอนผ่านพร้อมเพย์ QR และแนบภาพสลิปเพื่อป้องกันการสร้างยอดเงินเท็จครับ');
+      return;
+    }
+    try {
+      setSubmittingTopUp(true);
+      const created = await RiderCreditWalletService.submitTopupRequest({
+        riderId,
+        riderName: profile?.full_name || 'ไรเดอร์ DUMRI',
+        riderPhone: profile?.phone || '',
+        amount: num,
+        slipUri: topUpSlipUri,
+        slipBase64: topUpSlipBase64,
+        bankTransRef: topUpRefNote.trim(),
+      });
+      setShowTopUpModal(false);
+      setTopUpSlipUri(null);
+      setTopUpSlipBase64(null);
+      setTopUpRefNote('');
+      await loadWalletData();
+      Alert.alert(
+        'ส่งคำขอเติมเครดิตสำเร็จ! 💳',
+        `รหัสคำขอ: ${created.request_code}\nยอดเติม: ฿${num.toLocaleString()}\n\nระบบตรวจสอบลายนิ้วมือสลิปกันซ้ำเรียบร้อยแล้ว แอดมินจะอนุมัติเติมเข้ากระเป๋าเครดิตให้ทันทีที่ตรวจยอดครับ`
+      );
+    } catch (err: any) {
+      Alert.alert('ส่งคำขอเติมเครดิตไม่สำเร็จ', err?.message || 'กรุณาลองใหม่อีกครั้ง');
+    } finally {
+      setSubmittingTopUp(false);
+    }
+  };
+
+  const handleTransferEarningsToCredit = async () => {
+    const num = Number(transferAmount);
+    if (!Number.isFinite(num) || num <= 0) {
+      Alert.alert('จำนวนเงินไม่ถูกต้อง', 'กรุณาระบุจำนวนเงินที่ต้องการโยกเข้ากระเป๋าเครดิต');
+      return;
+    }
+    if (num > balance) {
+      Alert.alert(
+        'ยอดกระเป๋ารายได้ไม่เพียงพอ',
+        `กระเป๋ารายได้คงเหลือของคุณคือ ฿${balance.toLocaleString()}`
+      );
+      return;
+    }
+    try {
+      setTransferring(true);
+      const res = await RiderCreditWalletService.transferEarningsToCredit(num);
+      setShowTransferModal(false);
+      setTransferAmount('');
+      await loadWalletData();
+      Alert.alert(
+        'โยกเงินเข้ากระเป๋าเครดิตสำเร็จ! ⚡',
+        `โยกเงิน ฿${res.transferredAmount.toLocaleString()} จากกระเป๋ารายได้ → กระเป๋าเครดิตรับงานเรียบร้อยแล้ว (ค่าธรรมเนียม 0฿)\nยอดเครดิตใหม่: ฿${res.newCreditBalance.toLocaleString()}`
+      );
+    } catch (err: any) {
+      Alert.alert('โยกเงินไม่สำเร็จ', err?.message || 'กรุณาลองใหม่อีกครั้ง');
+    } finally {
+      setTransferring(false);
     }
   };
 
@@ -162,17 +390,10 @@ export default function RiderWalletScreen() {
     <SafeAreaView style={styles.safeContainer}>
       {/* Header */}
       <View style={styles.header}>
-        <View style={styles.brandRow}>
-          <View style={styles.logoBadge}>
-            <Text style={styles.logoText}>D</Text>
-          </View>
-          <View>
-            <Text style={styles.headerTitle}>สรุปผลงาน & กระเป๋าเงิน</Text>
-            <Text style={styles.riderSub}>
-              {profile?.full_name || 'กิตติพงษ์ ว่องไว'} (ไรเดอร์)
-            </Text>
-          </View>
-        </View>
+        <DumriHeaderLogo
+          pageTitle="กระเป๋าเงินไรเดอร์"
+          pageSubtitle={`${profile?.full_name || 'ไรเดอร์ DUMRI'} (ไรเดอร์)`}
+        />
 
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <TouchableOpacity
@@ -181,7 +402,7 @@ export default function RiderWalletScreen() {
             activeOpacity={0.8}
             accessibilityLabel="กลับหน้าหลักไรเดอร์"
           >
-            <WhiteHomeIcon size={18} color="#FFFFFF" />
+            <WhiteHomeIcon size={18} color="#0F172A" />
           </TouchableOpacity>
           <TouchableOpacity
             onPress={() => {
@@ -192,7 +413,7 @@ export default function RiderWalletScreen() {
             activeOpacity={0.8}
             accessibilityLabel="รีเฟรชข้อมูล"
           >
-            <WhiteRefreshIcon size={18} color="#FFFFFF" />
+            <WhiteRefreshIcon size={18} color="#0F172A" />
           </TouchableOpacity>
         </View>
       </View>
@@ -211,25 +432,229 @@ export default function RiderWalletScreen() {
           />
         }
       >
-        {/* Available Balance Hero Card */}
+        {/* DUAL WALLET 1: Credit Wallet for Cash Orders (Grab / LINE MAN Standard) */}
+        <View
+          style={[
+            styles.balanceCard,
+            {
+              backgroundColor: '#0F172A',
+              borderColor: '#1E293B',
+              marginBottom: 14,
+            },
+          ]}
+        >
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', width: '100%', marginBottom: 6 }}>
+            <Text style={{ fontSize: 13, fontWeight: '800', color: '#FDE047' }}>
+              💳 กระเป๋าเครดิตรับงาน (Credit Wallet)
+            </Text>
+            <View style={{ backgroundColor: 'rgba(250, 204, 21, 0.16)', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 99 }}>
+              <Text style={{ fontSize: 10.5, fontWeight: '800', color: '#FACC15' }}>
+                สำหรับงานเงินสด
+              </Text>
+            </View>
+          </View>
+
+          <Text style={{ fontSize: 34, fontWeight: '900', color: '#FFFFFF', marginVertical: 4 }}>
+            ฿{creditBalance.toLocaleString()}
+          </Text>
+
+          <Text style={{ fontSize: 11.5, color: '#CBD5E1', textAlign: 'center', lineHeight: 17, marginBottom: 12 }}>
+            ไม่ต้องควักเงินสดจ่ายหน้าร้าน • ระบบหักค่าอาหาร+ค่าระบบลูกค้าจากเครดิตเมื่อปิดงานเงินสด แล้วโอนให้ร้านรอบ T+1 (ไรเดอร์เก็บเงินสดลูกค้าเต็มมือ รับค่ารอบ 100%)
+          </Text>
+
+          <View style={{ flexDirection: 'row', gap: 10, width: '100%' }}>
+            <TouchableOpacity
+              style={{
+                flex: 1.15,
+                backgroundColor: '#FACC15',
+                paddingVertical: 12,
+                borderRadius: 10,
+                alignItems: 'center',
+              }}
+              onPress={() => setShowTopUpModal(true)}
+              activeOpacity={0.85}
+            >
+              <Text style={{ color: '#0F172A', fontWeight: '900', fontSize: 13 }} numberOfLines={1}>
+                ➕ เติมเครดิต (พร้อมเพย์)
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={{
+                flex: 1,
+                backgroundColor: '#1E293B',
+                borderWidth: 1,
+                borderColor: '#475569',
+                paddingVertical: 12,
+                borderRadius: 10,
+                alignItems: 'center',
+              }}
+              onPress={() => {
+                setTransferAmount(balance > 0 ? String(Math.min(balance, 300)) : '');
+                setShowTransferModal(true);
+              }}
+              activeOpacity={0.85}
+            >
+              <Text style={{ color: '#F8FAFC', fontWeight: '800', fontSize: 12.5 }} numberOfLines={1}>
+                🔄 โยกจากรายได้ (0฿)
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          {/* Pending / Recent Top-Up Requests Status */}
+          {topupRequests.length > 0 && (
+            <View style={{ width: '100%', marginTop: 12, backgroundColor: '#1E293B', borderRadius: 10, padding: 10, gap: 6 }}>
+              <Text style={{ fontSize: 11.5, fontWeight: '800', color: '#E2E8F0' }}>
+                🧾 สถานะคำขอเติมเครดิตล่าสุด ({topupRequests.slice(0, 3).length} รายการ)
+              </Text>
+              {topupRequests.slice(0, 3).map((req) => (
+                <View
+                  key={req.id}
+                  style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', borderTopWidth: 1, borderTopColor: '#334155', paddingTop: 6 }}
+                >
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ fontSize: 12, fontWeight: '700', color: '#FFFFFF' }}>
+                      {req.request_code} • +฿{Number(req.amount).toLocaleString()}
+                    </Text>
+                    <Text style={{ fontSize: 10.5, color: '#94A3B8' }}>
+                      {req.status === 'pending'
+                        ? '⏳ รอแอดมินตรวจสลิปอนุมัติ'
+                        : req.status === 'approved'
+                        ? '✅ อนุมัติเข้าเครดิตแล้ว'
+                        : `❌ ปฏิเสธ: ${req.reject_reason || 'สลิปไม่ผ่าน'}`}
+                    </Text>
+                  </View>
+                  <TouchableOpacity
+                    onPress={() => setPreviewSlipUrl(req.slip_url)}
+                    style={{ paddingHorizontal: 8, paddingVertical: 4, backgroundColor: '#334155', borderRadius: 6 }}
+                  >
+                    <Text style={{ fontSize: 10.5, fontWeight: '700', color: '#FDE047' }}>ดูสลิป</Text>
+                  </TouchableOpacity>
+                </View>
+              ))}
+            </View>
+          )}
+          {/* Credit Wallet Transaction History (Top-Ups, 0฿ Transfers, Cash Settlements) */}
+          {creditTransactions.length > 0 && (
+            <View style={{ width: '100%', marginTop: 10, backgroundColor: '#1E293B', borderRadius: 10, padding: 10, gap: 6 }}>
+              <Text style={{ fontSize: 11.5, fontWeight: '800', color: '#E2E8F0' }}>
+                📜 รายการเคลื่อนไหวเครดิตล่าสุด ({creditTransactions.slice(0, 5).length} รายการ)
+              </Text>
+              {creditTransactions.slice(0, 5).map((tx) => {
+                const isPlus = Number(tx.amount) >= 0;
+                return (
+                  <View
+                    key={tx.id}
+                    style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', borderTopWidth: 1, borderTopColor: '#334155', paddingTop: 6, gap: 8 }}
+                  >
+                    <View style={{ flex: 1 }}>
+                      <Text style={{ fontSize: 11.5, fontWeight: '700', color: '#F8FAFC' }} numberOfLines={2}>
+                        {tx.description}
+                      </Text>
+                      <Text style={{ fontSize: 10, color: '#94A3B8' }}>
+                        คงเหลือหลังรายการ: ฿{Number(tx.balance_after).toLocaleString()}
+                      </Text>
+                    </View>
+                    <Text style={{ fontSize: 13, fontWeight: '900', color: isPlus ? '#4ADE80' : '#F87171' }}>
+                      {isPlus ? '+' : ''}฿{Number(tx.amount).toLocaleString()}
+                    </Text>
+                  </View>
+                );
+              })}
+            </View>
+          )}
+        </View>
+
+        {/* DUAL WALLET 2: Earnings Wallet (PromptPay Payouts + Bonus + T+1 Withdrawal) */}
         <View style={styles.balanceCard}>
-          <Text style={styles.balanceLabel}>ยอดเงินพร้อมถอนในกระเป๋า (Wallet Balance)</Text>
+          <Text style={styles.balanceLabel}>💰 กระเป๋ารายได้รอถอน (Earnings Wallet)</Text>
           <Text style={styles.balanceAmount}>฿{balance.toLocaleString()}</Text>
+
+          <View
+            style={{
+              flexDirection: 'row',
+              justifyContent: 'space-between',
+              backgroundColor: '#FFFFFF',
+              borderWidth: 1,
+              borderColor: '#E2E8F0',
+              borderRadius: 10,
+              paddingHorizontal: 12,
+              paddingVertical: 8,
+              marginBottom: 10,
+              width: '100%',
+            }}
+          >
+            <View>
+              <Text style={{ fontSize: 11, color: '#475569' }}>✅ พร้อมถอน (ก่อนสรุปรายวัน)</Text>
+              <Text style={{ fontSize: 15, fontWeight: '800', color: '#15803D' }}>
+                ฿{withdrawableBalance.toLocaleString()}
+              </Text>
+            </View>
+            <View style={{ alignItems: 'flex-end' }}>
+              <Text style={{ fontSize: 11, color: '#475569' }}>⏳ ยอดวันนี้ (ถอนได้พรุ่งนี้)</Text>
+              <Text style={{ fontSize: 15, fontWeight: '800', color: '#0F172A' }}>
+                ฿{lockedTodayBalance.toLocaleString()}
+              </Text>
+            </View>
+          </View>
 
           <View style={styles.guaranteeBadge}>
             <Text style={styles.guaranteeText}>
-              🛡️ ค่ารอบ 100% เป็นของไรเดอร์เต็มจำนวน ไม่หักค่าหัวคิว
+              🛡️ รับค่ารอบเต็ม 100% ทุกงาน • ไรเดอร์ไม่มีหักค่าบริการระบบ (0฿) ทั้งงานเงินสดและพร้อมเพย์
             </Text>
           </View>
 
-          <TouchableOpacity
-            style={styles.withdrawBtn}
-            onPress={() => setShowWithdrawModal(true)}
-            activeOpacity={0.85}
-          >
-            <Text style={styles.withdrawBtnText}>💸 แจ้งถอนเงินเข้าบัญชี (ตามยอดถอนจริง)</Text>
-          </TouchableOpacity>
+          <View style={{ flexDirection: 'row', gap: 10, marginTop: 14 }}>
+            <TouchableOpacity
+              style={[styles.withdrawBtn, { flex: 1 }]}
+              onPress={() => setShowWithdrawModal(true)}
+              activeOpacity={0.85}
+            >
+              <Text style={styles.withdrawBtnText} numberOfLines={1}>💸 แจ้งถอนเงิน (พร้อมเพย์)</Text>
+            </TouchableOpacity>
+          </View>
         </View>
+
+        {/* In-Progress Deliveries (Waiting for Completion) */}
+        {activeJobs.length > 0 && (
+          <View style={styles.pendingCard}>
+            <View style={styles.pendingHeader}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <TabIcon name="navigation" size={18} color="#854D0E" />
+                <Text style={styles.pendingTitle}>
+                  งานที่อยู่ระหว่างนำส่ง ({activeJobs.length} งาน)
+                </Text>
+              </View>
+              <Text style={styles.pendingAmount}>รอรับ ฿{pendingEarnings.toLocaleString()}</Text>
+            </View>
+            <Text style={styles.pendingSubtitle}>
+              ⏳ เงินค่ารอบจะเข้ากระเป๋าทันทีที่ส่งมอบอาหารให้ลูกค้าและถ่ายรูปปิดงานครบขั้นตอน
+            </Text>
+            {activeJobs.map((job) => (
+              <View key={job.id} style={styles.pendingJobItem}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.pendingJobNo}>#{job.order_no} • {job.shop_name}</Text>
+                  <Text style={styles.pendingJobCust} numberOfLines={1}>
+                    ส่ง: {job.customer_name} ({job.distance_km} กม.)
+                  </Text>
+                </View>
+                <View style={{ alignItems: 'flex-end' }}>
+                  <Text style={styles.pendingJobPayout}>+฿{job.rider_payout}</Text>
+                  <Text style={styles.pendingJobStatus}>
+                    {job.status === 'delivering' ? 'กำลังนำส่งลูกค้า' : 'กำลังไปรับที่ร้าน'}
+                  </Text>
+                </View>
+              </View>
+            ))}
+            <TouchableOpacity
+              style={styles.goToActiveJobBtn}
+              onPress={() => router.push('/(rider)/active-job')}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.goToActiveJobText}>🛵 ไปที่หน้านำทางและปิดงาน →</Text>
+            </TouchableOpacity>
+          </View>
+        )}
 
         {/* Period Selector Tabs */}
         <View style={styles.periodRow}>
@@ -247,7 +672,7 @@ export default function RiderWalletScreen() {
             onPress={() => setPeriod('month')}
           >
             <Text style={[styles.periodText, period === 'month' && styles.periodTextActive]}>
-              เดือนนี้ (พ.ย.)
+              เดือนนี้ ({['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'][now.getMonth()]})
             </Text>
           </TouchableOpacity>
 
@@ -266,40 +691,51 @@ export default function RiderWalletScreen() {
           {/* Deliveries Count */}
           <View style={styles.statCard}>
             <View style={{ marginBottom: 6 }}>
-              <TabIcon name="scooter" size={24} color="#FFFFFF" />
+              <TabIcon name="scooter" size={24} color="#0F172A" />
             </View>
             <Text style={styles.statLabel}>รอบวิ่งส่งสำเร็จ</Text>
             <Text style={styles.statVal}>{filteredJobs.length} รอบ</Text>
             <Text style={styles.statSub}>100% สำเร็จ</Text>
           </View>
 
-          {/* Delivery Fee Earnings */}
+          {/* Cash Collected Directly */}
           <View style={styles.statCard}>
             <View style={{ marginBottom: 6 }}>
               <TabIcon name="wallet" size={24} color="#4ADE80" />
             </View>
-            <Text style={styles.statLabel}>รายได้ค่ารอบ (100%)</Text>
+            <Text style={styles.statLabel}>เงินสดรับตรงลูกค้า</Text>
             <Text style={[styles.statVal, { color: '#4ADE80' }]}>
-              ฿{deliveryEarnings.toLocaleString()}
+              ฿{cashCollectedTotal.toLocaleString()}
             </Text>
-            <Text style={styles.statSub}>รับเต็มไม่มีหัก</Text>
+            <Text style={styles.statSub}>{cashJobs.length} งานรับสดเข้ามือ</Text>
           </View>
 
-          {/* Bonus Earnings */}
-          <View style={styles.statCard}>
+          {/* Rider Customer Review Score */}
+          <TouchableOpacity
+            style={styles.statCard}
+            onPress={() => router.push('/(rider)/profile')}
+            activeOpacity={0.85}
+            accessibilityLabel="รีวิวไรเดอร์"
+          >
             <View style={{ marginBottom: 6 }}>
-              <TabIcon name="star" size={24} color="#FACC15" />
+              <TabIcon name="star" size={24} color="#FACC15" fill="#FACC15" />
             </View>
-            <Text style={styles.statLabel}>โบนัสสะสม</Text>
-            <Text style={[styles.statVal, { color: '#4ADE80' }]}>+฿{bonusEarnings}</Text>
-            <Text style={styles.statSub}>1฿ ต่อ 2 งาน</Text>
-          </View>
+            <Text style={styles.statLabel}>รีวิวไรเดอร์</Text>
+            <Text style={[styles.statVal, { color: '#CA8A04' }]}>
+              ⭐ {riderReview.count > 0 ? riderReview.average.toFixed(1) : '0.0'}
+            </Text>
+            <Text style={styles.statSub}>
+              {riderReview.count > 0
+                ? `จาก ${riderReview.count} รีวิวลูกค้า${riderReview.newCount > 0 ? ` • ใหม่ ${riderReview.newCount}` : ''}`
+                : 'ยังไม่มีรีวิวลูกค้า'}
+            </Text>
+          </TouchableOpacity>
         </View>
 
         {/* Job History List */}
         <View style={styles.historySection}>
           <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 14 }}>
-            <TabIcon name="orders" size={18} color="#FFFFFF" style={{ marginRight: 8 }} />
+            <TabIcon name="orders" size={18} color="#0F172A" style={{ marginRight: 8 }} />
             <Text style={styles.sectionTitle}>
               ประวัติการรับงาน ({filteredJobs.length} งาน)
             </Text>
@@ -324,20 +760,34 @@ export default function RiderWalletScreen() {
                       น.
                     </Text>
                   </View>
-                  <View style={styles.payoutBadge}>
-                    <Text style={styles.payoutText}>+฿{job.rider_payout}</Text>
+                  <View
+                    style={[
+                      styles.payoutBadge,
+                      job.payment_method === 'cash' ? styles.payoutBadgeCash : styles.payoutBadgeOnline,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.payoutText,
+                        job.payment_method === 'cash' && { color: '#22C55E' },
+                      ]}
+                    >
+                      {job.payment_method === 'cash'
+                        ? `💵 รับสด ฿${job.total_amount || job.rider_payout}`
+                        : `👛 เข้ากระเป๋า +฿${job.rider_payout}`}
+                    </Text>
                   </View>
                 </View>
 
                 <View style={styles.jobRouteBox}>
                   <View style={styles.routeItem}>
-                    <TabIcon name="shop" size={16} color="#FFFFFF" style={{ marginRight: 8 }} />
+                    <TabIcon name="shop" size={16} color="#0F172A" style={{ marginRight: 8 }} />
                     <Text style={styles.routeText} numberOfLines={1}>
                       {job.shop_name} ({job.shop_address})
                     </Text>
                   </View>
                   <View style={styles.routeItem}>
-                    <TabIcon name="navigation" size={16} color="#FFFFFF" style={{ marginRight: 8 }} />
+                    <TabIcon name="navigation" size={16} color="#0F172A" style={{ marginRight: 8 }} />
                     <Text style={styles.routeText} numberOfLines={1}>
                       {job.delivery_address}
                     </Text>
@@ -347,7 +797,9 @@ export default function RiderWalletScreen() {
                 <View style={styles.jobMetaRow}>
                   <Text style={styles.metaLabel}>ระยะทาง: {job.distance_km} กม.</Text>
                   <Text style={styles.metaLabel}>
-                    ยอดอาหาร: ฿{job.subtotal} ({job.payment_method === 'cash' ? 'เงินสด' : 'พร้อมเพย์'})
+                    {job.payment_method === 'cash'
+                      ? `ชำระ: เงินสดรับตรง (ค่ารอบเต็ม ฿${job.rider_payout} • ไม่หักค่าระบบ)`
+                      : `ชำระ: พร้อมเพย์ระบบ (+฿${job.rider_payout})`}
                   </Text>
                   <Text style={[styles.metaLabel, { color: '#4ADE80', fontWeight: '800' }]}>
                     สถานะ: ส่งสำเร็จ
@@ -433,8 +885,26 @@ export default function RiderWalletScreen() {
                     <Text style={styles.completedRefBannerText}>
                       🧾 รหัสอ้างอิง: {req.transfer_ref || 'TRF-SUCCESS'}
                     </Text>
+                    {req.sender_bank_name && (
+                      <Text style={[styles.completedRefNoteText, { color: '#93C5FD' }]}>
+                        โอนจากบัญชีเจ้าของระบบ: {req.sender_bank_name} {req.sender_account_number || ''}
+                      </Text>
+                    )}
                     {req.admin_note && (
                       <Text style={styles.completedRefNoteText}>{req.admin_note}</Text>
+                    )}
+                    {req.transfer_slip_url && (
+                      <TouchableOpacity
+                        style={styles.riderSlipThumbRow}
+                        onPress={() => setPreviewSlipUrl(req.transfer_slip_url || null)}
+                        activeOpacity={0.8}
+                      >
+                        <Image
+                          source={{ uri: req.transfer_slip_url }}
+                          style={styles.riderSlipThumbImg}
+                        />
+                        <Text style={styles.riderSlipThumbLabel}>🖼️ ดูภาพสลิปโอนเงินจาก Super Admin ↗</Text>
+                      </TouchableOpacity>
                     )}
                   </View>
                 )}
@@ -461,15 +931,20 @@ export default function RiderWalletScreen() {
       <Modal visible={showWithdrawModal} transparent animationType="fade">
         <View style={styles.modalOverlay}>
           <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>แจ้งถอนเงินเข้าบัญชี (ตามยอดถอนจริง)</Text>
+            <Text style={styles.modalTitle}>แจ้งถอนเงินเข้าบัญชี (กฎสรุปรายวัน T+1)</Text>
             <Text style={styles.modalSub}>
-              แจ้งถอนตามยอดที่ต้องการ ระบบจะแจ้งเตือนแอดมินทันทีเพื่อทำการโอนเงินตามยอดถอนเข้าบัญชีของคุณ (ไม่ใช้การโอนตามรอบ)
+              แจ้งถอนได้ตลอดเวลาในยอดก่อนสรุปรายวัน (ยอดของวันนี้จะปลดล็อกให้ถอนได้ในวันพรุ่งนี้หลัง 00:00 น.)
             </Text>
 
             <View style={styles.bankAccountCard}>
-              <Text style={styles.bankName}>พร้อมเพย์ (PromptPay)</Text>
-              <Text style={styles.bankNo}>085-555-5555 • นายกิตติพงษ์ ว่องไว</Text>
-              <Text style={styles.bankLimit}>ยอดที่ถอนได้สูงสุด: ฿{balance.toLocaleString()}</Text>
+              <Text style={styles.bankName}>{riderProfileMeta.bankName || 'พร้อมเพย์ (PromptPay)'}</Text>
+              <Text style={styles.bankNo}>
+                {riderProfileMeta.bankAccount || profile?.phone || 'ยังไม่ระบุบัญชีรับเงิน'} • {riderProfileMeta.bankAccountName || profile?.full_name || 'ไรเดอร์ DUMRI'}
+              </Text>
+              <Text style={styles.bankLimit}>
+                ยอดพร้อมถอนสูงสุดขณะนี้: ฿{withdrawableBalance.toLocaleString()}
+                {lockedTodayBalance > 0 ? ` (รอสรุปวันนี้ ฿${lockedTodayBalance.toLocaleString()})` : ''}
+              </Text>
             </View>
 
             <Text style={styles.inputLabel}>ระบุจำนวนเงินที่ต้องการถอน (บาท)</Text>
@@ -484,14 +959,14 @@ export default function RiderWalletScreen() {
             />
 
             <View style={styles.quickAmountRow}>
-              {[300, 500, 1000, balance].map((amt, idx) => (
+              {[300, 500, 1000, withdrawableBalance].map((amt, idx) => (
                 <TouchableOpacity
                   key={idx}
                   style={styles.quickAmtBtn}
                   onPress={() => setWithdrawAmount(String(amt))}
                 >
                   <Text style={styles.quickAmtText}>
-                    {amt === balance ? 'ทั้งหมด' : `฿${amt}`}
+                    {idx === 3 ? 'ทั้งหมด' : `฿${amt}`}
                   </Text>
                 </TouchableOpacity>
               ))}
@@ -521,6 +996,229 @@ export default function RiderWalletScreen() {
           </View>
         </View>
       </Modal>
+
+      {/* Top-Up Credit Wallet Modal (PromptPay QR + Slip Upload + Anti-Duplicate Hash) */}
+      <Modal
+        visible={showTopUpModal}
+        transparent
+        animationType="slide"
+        onRequestClose={() => {
+          if (!submittingTopUp) setShowTopUpModal(false);
+        }}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalCard, { maxHeight: '92%', paddingBottom: sheetBottomPad }]}>
+            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+              <Text style={styles.modalTitle}>➕ เติมเครดิตรับงาน (พร้อมเพย์ QR)</Text>
+              <Text style={styles.modalSubtitle}>
+                สแกนโอนเข้าบัญชีกลาง DUMRI แล้วแนบสลิปจริง ระบบเช็กสลิปซ้ำอัตโนมัติ (ห้ามใช้สลิปเดิมซ้ำ)
+              </Text>
+
+              <Text style={styles.inputLabel}>เลือกหรือระบุยอดเงินที่ต้องการเติม (฿20 – ฿50,000)</Text>
+              <TextInput
+                style={styles.modalInput}
+                placeholder="เช่น 300"
+                placeholderTextColor="#71717A"
+                keyboardType="number-pad"
+                value={topUpAmount}
+                onChangeText={setTopUpAmount}
+              />
+
+              <View style={styles.quickAmountRow}>
+                {[100, 300, 500, 1000].map((amt) => (
+                  <TouchableOpacity
+                    key={amt}
+                    style={[
+                      styles.quickAmtBtn,
+                      Number(topUpAmount) === amt && { backgroundColor: '#FACC15', borderColor: '#CA8A04' },
+                    ]}
+                    onPress={() => setTopUpAmount(String(amt))}
+                  >
+                    <Text
+                      style={[
+                        styles.quickAmtText,
+                        Number(topUpAmount) === amt && { color: '#0F172A', fontWeight: '900' },
+                      ]}
+                    >
+                      ฿{amt}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+
+              {Number(topUpAmount) >= 20 && (
+                <View style={{ marginVertical: 10 }}>
+                  <PromptPayQRCodeCard
+                    amount={Number(topUpAmount)}
+                    promptpayId={platformPromptPay.promptPayId}
+                    recipientName={platformPromptPay.accountName}
+                    bankName={platformPromptPay.bankName}
+                    orderNo={`TOPUP-RIDER-${riderId}`}
+                    showSaveButton={true}
+                  />
+                </View>
+              )}
+
+              <Text style={styles.inputLabel}>แนบภาพสลิปโอนเงิน (บังคับ)</Text>
+              <TouchableOpacity
+                style={{
+                  borderWidth: 1.5,
+                  borderStyle: 'dashed',
+                  borderColor: topUpSlipUri ? '#16A34A' : '#94A3B8',
+                  backgroundColor: topUpSlipUri ? '#F0FDF4' : '#F8FAFC',
+                  borderRadius: 12,
+                  padding: 14,
+                  alignItems: 'center',
+                  marginBottom: 10,
+                }}
+                onPress={handlePickTopUpSlip}
+                activeOpacity={0.8}
+              >
+                {topUpSlipUri ? (
+                  <>
+                    <Image
+                      source={{ uri: topUpSlipUri }}
+                      style={{ width: 150, height: 180, borderRadius: 8, marginBottom: 8 }}
+                      resizeMode="contain"
+                    />
+                    <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#15803D' }}>
+                      ✅ แนบสลิปแล้ว (แตะเพื่อเปลี่ยนภาพ)
+                    </Text>
+                  </>
+                ) : (
+                  <Text style={{ fontSize: 13, fontWeight: '800', color: '#1E293B' }}>
+                    📷 แตะเพื่ออัปโหลดรูปสลิปโอนเงินพร้อมเพย์
+                  </Text>
+                )}
+              </TouchableOpacity>
+
+              <Text style={styles.inputLabel}>เลขที่อ้างอิงสลิป / หมายเหตุ (ไม่บังคับ)</Text>
+              <TextInput
+                style={styles.modalInput}
+                placeholder="เช่น เวลาโอน หรือเลขที่รายการ 6 หลักท้าย"
+                placeholderTextColor="#71717A"
+                value={topUpRefNote}
+                onChangeText={setTopUpRefNote}
+              />
+
+              <View style={styles.modalBtnRow}>
+                <TouchableOpacity
+                  style={styles.modalCancelBtn}
+                  onPress={() => setShowTopUpModal(false)}
+                  disabled={submittingTopUp}
+                >
+                  <Text style={styles.modalCancelText}>ยกเลิก</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[
+                    styles.modalConfirmBtn,
+                    (!topUpSlipUri || submittingTopUp) && { opacity: 0.55 },
+                  ]}
+                  onPress={handleSubmitTopUp}
+                  disabled={!topUpSlipUri || submittingTopUp}
+                >
+                  {submittingTopUp ? (
+                    <ActivityIndicator color="#000000" size="small" />
+                  ) : (
+                    <Text style={styles.modalConfirmText}>ส่งสลิปเติมเครดิต</Text>
+                  )}
+                </TouchableOpacity>
+              </View>
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Instant 0฿ Earnings -> Credit Transfer Modal */}
+      <Modal
+        visible={showTransferModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          if (!transferring) setShowTransferModal(false);
+        }}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>🔄 โยกเงินจากรายได้ → กระเป๋าเครดิต</Text>
+            <Text style={styles.modalSubtitle}>
+              โอนย้ายทันที ฟรีค่าธรรมเนียม 0฿ ใช้รับงานเงินสดได้ทันที (ยอดรายได้คงเหลือ: ฿{balance.toLocaleString()})
+            </Text>
+
+            <Text style={styles.inputLabel}>จำนวนเงินที่ต้องการโยก (บาท)</Text>
+            <TextInput
+              style={styles.modalInput}
+              placeholder="เช่น 200"
+              placeholderTextColor="#71717A"
+              keyboardType="number-pad"
+              value={transferAmount}
+              onChangeText={setTransferAmount}
+            />
+
+            <View style={styles.quickAmountRow}>
+              {[100, 200, 500, balance].map((amt, i) => (
+                <TouchableOpacity
+                  key={i}
+                  style={styles.quickAmtBtn}
+                  onPress={() => setTransferAmount(String(amt))}
+                >
+                  <Text style={styles.quickAmtText}>
+                    {i === 3 ? 'ทั้งหมด' : `฿${amt}`}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            <View style={styles.modalBtnRow}>
+              <TouchableOpacity
+                style={styles.modalCancelBtn}
+                onPress={() => setShowTransferModal(false)}
+                disabled={transferring}
+              >
+                <Text style={styles.modalCancelText}>ยกเลิก</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.modalConfirmBtn}
+                onPress={handleTransferEarningsToCredit}
+                disabled={transferring || balance <= 0}
+              >
+                {transferring ? (
+                  <ActivityIndicator color="#000000" size="small" />
+                ) : (
+                  <Text style={styles.modalConfirmText}>ยืนยันโยกเครดิต (0฿)</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Slip Proof Fullscreen Viewer Modal */}
+      <Modal
+        visible={!!previewSlipUrl}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setPreviewSlipUrl(null)}
+      >
+        <View style={styles.riderSlipModalOverlay}>
+          <View style={styles.riderSlipModalCard}>
+            <Text style={styles.riderSlipModalTitle}>🖼️ หลักฐานสลิปโอนเงินจาก Super Admin</Text>
+            {previewSlipUrl ? (
+              <Image
+                source={{ uri: previewSlipUrl }}
+                style={styles.riderSlipModalImage}
+                resizeMode="contain"
+              />
+            ) : null}
+            <TouchableOpacity
+              style={styles.riderSlipModalCloseBtn}
+              onPress={() => setPreviewSlipUrl(null)}
+            >
+              <Text style={styles.riderSlipModalCloseText}>ปิดภาพสลิป</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -528,7 +1226,7 @@ export default function RiderWalletScreen() {
 const styles = StyleSheet.create({
   safeContainer: {
     flex: 1,
-    backgroundColor: '#050505',
+    backgroundColor: '#FFFFFF',
   },
   header: {
     flexDirection: 'row',
@@ -538,8 +1236,8 @@ const styles = StyleSheet.create({
     paddingTop: Platform.OS === 'android' ? 36 : 10,
     paddingBottom: 14,
     borderBottomWidth: 1,
-    borderBottomColor: '#18181B',
-    backgroundColor: '#0A0A0A',
+    borderBottomColor: '#F1F5F9',
+    backgroundColor: '#FFFFFF',
   },
   brandRow: {
     flexDirection: 'row',
@@ -560,33 +1258,36 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
   headerTitle: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 16,
     fontWeight: '900',
   },
   riderSub: {
-    color: '#A1A1AA',
+    color: '#64748B',
     fontSize: 12,
   },
   refreshBtn: {
     width: 36,
     height: 36,
     borderRadius: 8,
-    backgroundColor: '#1E1E22',
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
     alignItems: 'center',
     justifyContent: 'center',
   },
   container: {
     flex: 1,
+    backgroundColor: '#FFFFFF',
   },
   content: {
     padding: 16,
     paddingBottom: 40,
   },
   balanceCard: {
-    backgroundColor: '#121214',
-    borderWidth: 1.5,
-    borderColor: '#FACC15',
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
     borderRadius: 18,
     padding: 20,
     alignItems: 'center',
@@ -594,47 +1295,72 @@ const styles = StyleSheet.create({
   },
   balanceLabel: {
     fontSize: 14,
-    color: '#E4E4E7',
+    color: '#0F172A',
     fontWeight: '700',
     marginBottom: 6,
   },
   balanceAmount: {
     fontSize: 38,
     fontWeight: '900',
-    color: '#4ADE80',
+    color: '#16A34A',
     letterSpacing: 1,
     marginBottom: 10,
   },
   guaranteeBadge: {
-    backgroundColor: '#1C1917',
+    backgroundColor: '#FEF9C3',
     paddingVertical: 6,
     paddingHorizontal: 14,
     borderRadius: 100,
     borderWidth: 1,
-    borderColor: '#78350F',
+    borderColor: '#FACC15',
     marginBottom: 16,
   },
   guaranteeText: {
-    color: '#FACC15',
+    color: '#854D0E',
     fontSize: 13,
     fontWeight: '800',
   },
   withdrawBtn: {
-    width: '100%',
     height: 50,
     backgroundColor: '#FACC15',
     borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
+    paddingHorizontal: 8,
   },
   withdrawBtnText: {
     color: '#000000',
-    fontSize: 16,
+    fontSize: 14,
     fontWeight: '900',
+  },
+  topUpBtn: {
+    height: 50,
+    backgroundColor: '#F1F5F9',
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1.5,
+    borderColor: '#E2E8F0',
+    paddingHorizontal: 8,
+  },
+  topUpBtnText: {
+    color: '#0F172A',
+    fontSize: 13.5,
+    fontWeight: '800',
+  },
+  payoutBadgeCash: {
+    backgroundColor: '#F0FDF4',
+    borderWidth: 1,
+    borderColor: '#BBF7D0',
+  },
+  payoutBadgeOnline: {
+    backgroundColor: '#FEF9C3',
+    borderWidth: 1,
+    borderColor: '#FACC15',
   },
   periodRow: {
     flexDirection: 'row',
-    backgroundColor: '#121214',
+    backgroundColor: '#F1F5F9',
     borderRadius: 12,
     padding: 4,
     marginBottom: 16,
@@ -651,7 +1377,7 @@ const styles = StyleSheet.create({
   periodText: {
     fontSize: 14,
     fontWeight: '700',
-    color: '#A1A1AA',
+    color: '#64748B',
   },
   periodTextActive: {
     color: '#000000',
@@ -664,9 +1390,9 @@ const styles = StyleSheet.create({
   },
   statCard: {
     flex: 1,
-    backgroundColor: '#121214',
+    backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#222225',
+    borderColor: '#E2E8F0',
     borderRadius: 14,
     padding: 14,
     alignItems: 'center',
@@ -677,7 +1403,7 @@ const styles = StyleSheet.create({
   },
   statLabel: {
     fontSize: 13,
-    color: '#E4E4E7',
+    color: '#334155',
     fontWeight: '700',
     textAlign: 'center',
     marginBottom: 6,
@@ -685,12 +1411,12 @@ const styles = StyleSheet.create({
   statVal: {
     fontSize: 20,
     fontWeight: '900',
-    color: '#FFFFFF',
+    color: '#0F172A',
     marginBottom: 4,
   },
   statSub: {
     fontSize: 12,
-    color: '#A1A1AA',
+    color: '#475569',
     fontWeight: '600',
   },
   historySection: {
@@ -699,24 +1425,26 @@ const styles = StyleSheet.create({
   sectionTitle: {
     fontSize: 17,
     fontWeight: '800',
-    color: '#FFFFFF',
+    color: '#0F172A',
     marginBottom: 0,
   },
   emptyBox: {
     padding: 28,
-    backgroundColor: '#121214',
+    backgroundColor: '#F8FAFC',
     borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
     alignItems: 'center',
   },
   emptyText: {
-    color: '#A1A1AA',
+    color: '#64748B',
     fontSize: 14,
     fontWeight: '600',
   },
   jobCard: {
-    backgroundColor: '#121214',
+    backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#222225',
+    borderColor: '#E2E8F0',
     borderRadius: 16,
     padding: 16,
     marginBottom: 12,
@@ -730,31 +1458,33 @@ const styles = StyleSheet.create({
   jobOrderNo: {
     fontSize: 16,
     fontWeight: '800',
-    color: '#FACC15',
+    color: '#B45309',
   },
   jobTime: {
     fontSize: 13,
-    color: '#A1A1AA',
+    color: '#64748B',
     marginTop: 3,
     fontWeight: '500',
   },
   payoutBadge: {
-    backgroundColor: '#0F3019',
+    backgroundColor: '#F0FDF4',
     paddingVertical: 6,
     paddingHorizontal: 12,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#22C55E',
+    borderColor: '#BBF7D0',
   },
   payoutText: {
-    color: '#4ADE80',
+    color: '#16A34A',
     fontSize: 16,
     fontWeight: '900',
   },
   jobRouteBox: {
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     padding: 12,
     borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
     gap: 8,
     marginBottom: 12,
   },
@@ -769,7 +1499,7 @@ const styles = StyleSheet.create({
   routeText: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#F4F4F5',
+    color: '#0F172A',
     flex: 1,
   },
   jobMetaRow: {
@@ -778,73 +1508,79 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingTop: 10,
     borderTopWidth: 1,
-    borderTopColor: '#222225',
+    borderTopColor: '#E2E8F0',
   },
   metaLabel: {
     fontSize: 13,
-    color: '#D4D4D8',
+    color: '#64748B',
     fontWeight: '600',
   },
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.85)',
+    backgroundColor: 'rgba(0,0,0,0.5)',
     justifyContent: 'center',
     padding: 20,
   },
   modalCard: {
-    backgroundColor: '#121214',
+    backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#2A2A2E',
+    borderColor: '#E2E8F0',
     borderRadius: 18,
     padding: 20,
   },
   modalTitle: {
     fontSize: 17,
     fontWeight: '800',
-    color: '#FFFFFF',
+    color: '#0F172A',
     marginBottom: 4,
   },
   modalSub: {
     fontSize: 12,
-    color: '#71717A',
+    color: '#64748B',
     marginBottom: 14,
   },
+  modalSubtitle: {
+    fontSize: 12.5,
+    color: '#475569',
+    lineHeight: 18,
+    marginBottom: 12,
+  },
   bankAccountCard: {
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     padding: 12,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     marginBottom: 14,
     gap: 3,
   },
   bankName: {
     fontSize: 13,
     fontWeight: '800',
-    color: '#22C55E',
+    color: '#16A34A',
   },
   bankNo: {
     fontSize: 12,
-    color: '#D4D4D8',
+    color: '#64748B',
   },
   bankLimit: {
     fontSize: 11,
-    color: '#FACC15',
+    color: '#B45309',
     marginTop: 2,
   },
   inputLabel: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#D4D4D8',
+    color: '#334155',
     marginBottom: 6,
   },
   modalInput: {
-    backgroundColor: '#1A1A1D',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#2E2E34',
+    borderColor: '#CBD5E1',
     borderRadius: 12,
     padding: 12,
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 18,
     fontWeight: '800',
     marginBottom: 12,
@@ -856,17 +1592,17 @@ const styles = StyleSheet.create({
   },
   quickAmtBtn: {
     flex: 1,
-    backgroundColor: '#1F1F24',
+    backgroundColor: '#F1F5F9',
     paddingVertical: 8,
     borderRadius: 8,
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: '#2E2E34',
+    borderColor: '#E2E8F0',
   },
   quickAmtText: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#E4E4E7',
+    color: '#0F172A',
   },
   modalBtnRow: {
     flexDirection: 'row',
@@ -876,12 +1612,14 @@ const styles = StyleSheet.create({
     flex: 1,
     height: 44,
     borderRadius: 10,
-    backgroundColor: '#1E1E22',
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
     alignItems: 'center',
     justifyContent: 'center',
   },
   modalCancelText: {
-    color: '#A1A1AA',
+    color: '#64748B',
     fontWeight: '700',
     fontSize: 14,
   },
@@ -901,9 +1639,9 @@ const styles = StyleSheet.create({
   logoutButton: {
     marginTop: 24,
     marginBottom: 20,
-    backgroundColor: '#1E1212',
+    backgroundColor: '#FEF2F2',
     borderWidth: 1,
-    borderColor: '#7F1D1D',
+    borderColor: '#FECACA',
     borderRadius: 14,
     paddingVertical: 14,
     alignItems: 'center',
@@ -915,7 +1653,7 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   onDemandPill: {
-    backgroundColor: 'rgba(250, 204, 21, 0.12)',
+    backgroundColor: '#FEF9C3',
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 6,
@@ -925,13 +1663,13 @@ const styles = StyleSheet.create({
   onDemandPillText: {
     fontSize: 10,
     fontWeight: '800',
-    color: '#FACC15',
+    color: '#854D0E',
   },
   withdrawalCard: {
-    backgroundColor: '#18181B',
+    backgroundColor: '#FFFFFF',
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     padding: 14,
     marginBottom: 10,
   },
@@ -944,11 +1682,11 @@ const styles = StyleSheet.create({
   withdrawalIdText: {
     fontSize: 12,
     fontWeight: '800',
-    color: '#FFFFFF',
+    color: '#0F172A',
   },
   withdrawalDateText: {
     fontSize: 10,
-    color: '#71717A',
+    color: '#64748B',
     marginTop: 2,
   },
   riderStatusBadge: {
@@ -957,29 +1695,29 @@ const styles = StyleSheet.create({
     borderRadius: 6,
   },
   riderStatusPending: {
-    backgroundColor: 'rgba(250, 204, 21, 0.15)',
+    backgroundColor: '#FEF9C3',
     borderWidth: 1,
     borderColor: '#FACC15',
   },
   riderStatusCompleted: {
-    backgroundColor: 'rgba(74, 222, 128, 0.15)',
+    backgroundColor: '#F0FDF4',
     borderWidth: 1,
-    borderColor: '#4ADE80',
+    borderColor: '#BBF7D0',
   },
   riderStatusRejected: {
-    backgroundColor: 'rgba(239, 68, 68, 0.15)',
+    backgroundColor: '#FEF2F2',
     borderWidth: 1,
-    borderColor: '#EF4444',
+    borderColor: '#FECACA',
   },
   riderStatusBadgeText: {
     fontSize: 10,
     fontWeight: '800',
   },
   riderStatusTextPending: {
-    color: '#FACC15',
+    color: '#854D0E',
   },
   riderStatusTextCompleted: {
-    color: '#4ADE80',
+    color: '#16A34A',
   },
   riderStatusTextRejected: {
     color: '#EF4444',
@@ -988,7 +1726,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'baseline',
     justifyContent: 'space-between',
-    backgroundColor: '#121214',
+    backgroundColor: '#F8FAFC',
     borderRadius: 8,
     paddingHorizontal: 12,
     paddingVertical: 8,
@@ -996,41 +1734,208 @@ const styles = StyleSheet.create({
   withdrawalAmtText: {
     fontSize: 18,
     fontWeight: '900',
-    color: '#FACC15',
+    color: '#0F172A',
   },
   withdrawalAccountText: {
     fontSize: 11,
-    color: '#A1A1AA',
+    color: '#64748B',
   },
   completedRefBanner: {
     marginTop: 8,
-    backgroundColor: 'rgba(74, 222, 128, 0.08)',
+    backgroundColor: '#F0FDF4',
     borderRadius: 6,
     padding: 8,
     borderWidth: 1,
-    borderColor: 'rgba(74, 222, 128, 0.25)',
+    borderColor: '#BBF7D0',
   },
   completedRefBannerText: {
     fontSize: 11,
     fontWeight: '700',
-    color: '#4ADE80',
+    color: '#16A34A',
   },
   completedRefNoteText: {
     fontSize: 10,
-    color: '#A1A1AA',
+    color: '#64748B',
     marginTop: 2,
   },
   rejectedBanner: {
     marginTop: 8,
-    backgroundColor: 'rgba(239, 68, 68, 0.08)',
+    backgroundColor: '#FEF2F2',
     borderRadius: 6,
     padding: 8,
     borderWidth: 1,
-    borderColor: 'rgba(239, 68, 68, 0.25)',
+    borderColor: '#FECACA',
   },
   rejectedBannerText: {
     fontSize: 11,
     color: '#EF4444',
     fontWeight: '700',
+  },
+  riderSlipThumbRow: {
+    marginTop: 6,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#F0FDF4',
+    borderWidth: 1,
+    borderColor: '#BBF7D0',
+    borderRadius: 8,
+    padding: 6,
+  },
+  riderSlipThumbImg: {
+    width: 34,
+    height: 34,
+    borderRadius: 6,
+    backgroundColor: '#F1F5F9',
+  },
+  riderSlipThumbLabel: {
+    color: '#16A34A',
+    fontSize: 11,
+    fontWeight: '700',
+    flex: 1,
+  },
+  riderSlipModalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20,
+  },
+  riderSlipModalCard: {
+    width: '100%',
+    maxWidth: 420,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    padding: 16,
+    gap: 12,
+  },
+  riderSlipModalTitle: {
+    color: '#0F172A',
+    fontSize: 15,
+    fontWeight: '800',
+    textAlign: 'center',
+  },
+  riderSlipModalImage: {
+    width: '100%',
+    height: 320,
+    borderRadius: 10,
+    backgroundColor: '#F1F5F9',
+  },
+  riderSlipModalCloseBtn: {
+    backgroundColor: '#FACC15',
+    paddingVertical: 12,
+    borderRadius: 10,
+    alignItems: 'center',
+  },
+  riderSlipModalCloseText: {
+    color: '#000000',
+    fontWeight: '900',
+    fontSize: 13,
+  },
+
+  heroMiniSummaryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-around',
+    backgroundColor: '#F8FAFC',
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    marginBottom: 14,
+  },
+  heroMiniSummaryItem: {
+    alignItems: 'center',
+    flex: 1,
+  },
+  heroMiniSummaryDivider: {
+    width: 1,
+    height: 24,
+    backgroundColor: '#E2E8F0',
+  },
+  heroMiniSummaryLabel: {
+    color: '#64748B',
+    fontSize: 11,
+    marginBottom: 2,
+  },
+  heroMiniSummaryVal: {
+    color: '#16A34A',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+
+  pendingCard: {
+    backgroundColor: '#FEF9C3',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#FACC15',
+    padding: 16,
+    marginBottom: 20,
+    gap: 10,
+  },
+  pendingHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  pendingTitle: {
+    color: '#854D0E',
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  pendingAmount: {
+    color: '#854D0E',
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  pendingSubtitle: {
+    color: '#713F12',
+    fontSize: 12,
+    marginBottom: 4,
+  },
+  pendingJobItem: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#FEF08A',
+    borderRadius: 10,
+    padding: 10,
+  },
+  pendingJobNo: {
+    color: '#0F172A',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  pendingJobCust: {
+    color: '#64748B',
+    fontSize: 11,
+    marginTop: 2,
+  },
+  pendingJobPayout: {
+    color: '#16A34A',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  pendingJobStatus: {
+    color: '#B45309',
+    fontSize: 10,
+    marginTop: 2,
+  },
+  goToActiveJobBtn: {
+    backgroundColor: '#FACC15',
+    borderRadius: 10,
+    paddingVertical: 10,
+    alignItems: 'center',
+    marginTop: 4,
+  },
+  goToActiveJobText: {
+    color: '#000000',
+    fontSize: 13,
+    fontWeight: '800',
   },
 });

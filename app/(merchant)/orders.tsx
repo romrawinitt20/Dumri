@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import {
   View,
   Text,
@@ -9,7 +9,6 @@ import {
   Platform,
   ActivityIndicator,
   RefreshControl,
-  Alert,
   Modal,
   TextInput,
 } from 'react-native';
@@ -18,57 +17,180 @@ import { useAuth } from '../../src/context/AuthContext';
 import { supabase } from '../../src/lib/supabase';
 import { DemoStore } from '../../src/services/demoStore';
 import { useOrderRealtime } from '../../src/hooks/useOrderRealtime';
-import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
-import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
-import type { OrderStatus, AppRole } from '../../src/types/database.types';
+import { OrderVoiceAlertService } from '../../src/services/orderVoiceAlertService';
+import { calculateMerchantPlatformFee, getMerchantGpTier } from '../../src/utils/pricing';
+import { CustomerNotificationService } from '../../src/services/customerNotificationService';
+import { ReportIssueModal } from '../../src/components/ReportIssueModal';
+import { callPhoneNumber } from '../../src/utils/phoneCall';
+import { MerchantReceiptModal } from '../../src/components/MerchantReceiptModal';
+import { MerchantPrinterPosModal } from '../../src/components/MerchantPrinterPosModal';
+import { MerchantPrinterPosService } from '../../src/services/merchantPrinterPosService';
+import {
+  DEFAULT_PRINTER_CONFIG,
+  type MerchantPrinterConfig,
+  type PrinterLiveStatus,
+} from '../../src/utils/thermalReceipt';
+import { MerchantScheduleService } from '../../src/services/merchantScheduleService';
+import {
+  MerchantHoursService,
+  getTodaySchedule,
+  type MerchantDaySchedule,
+} from '../../src/services/merchantHoursService';
+import { TabIcon } from '../../src/components/TabIcon';
+import { useMerchantStaffSession } from '../../src/hooks/useMerchantStaffSession';
+import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
+import { makeFontStyle } from '../../src/theme/typography';
+import {
+  MERCHANT_COLORS,
+  MERCHANT_RADIUS,
+  MERCHANT_SHADOW,
+} from '../../src/constants/merchantTheme';
+import { showAlert } from '../../src/utils/alert';
+import type { OrderStatus } from '../../src/types/database.types';
+
+type OrderTab = 'preparing' | 'ready' | 'history';
+
+const REJECT_REASONS = [
+  'วัตถุดิบหมดชั่วคราว',
+  'คิวอาหารหน้าร้านเต็ม ไม่สามารถทำทันเวลา',
+  'ร้านกำลังจะปิดทำการ',
+  'ลูกค้าขอยกเลิกออเดอร์',
+];
+
+function formatTimeHHMM(iso?: string): string {
+  if (!iso) return '--:--';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '--:--';
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+function formatDateLabel(iso?: string): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const now = new Date();
+  const isToday =
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate();
+  if (isToday) return `วันนี้ ${formatTimeHHMM(iso)}`;
+  return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()} ${formatTimeHHMM(iso)}`;
+}
+
+function getOrderStatusMeta(status: string, deliveryMode?: string) {
+  switch (status) {
+    case 'placed':
+      return { label: 'ออเดอร์ใหม่ รอรับ', color: MERCHANT_COLORS.red, bg: MERCHANT_COLORS.redBg };
+    case 'merchant_confirmed':
+    case 'merchant_accepted':
+    case 'preparing':
+      return { label: 'กำลังจัดเตรียม', color: MERCHANT_COLORS.amber, bg: MERCHANT_COLORS.amberBg };
+    case 'ready_for_pickup':
+      return {
+        label: deliveryMode === 'pickup' ? 'พร้อมให้ลูกค้ารับเอง' : 'คนขับกำลังมา',
+        color: MERCHANT_COLORS.emerald,
+        bg: MERCHANT_COLORS.emeraldBg,
+      };
+    case 'rider_assigned':
+      return { label: 'คนขับกำลังมารับ', color: MERCHANT_COLORS.blue, bg: MERCHANT_COLORS.blueBg };
+    case 'picked_up':
+    case 'delivering':
+      return { label: 'กำลังจัดส่งให้ลูกค้า', color: MERCHANT_COLORS.blue, bg: MERCHANT_COLORS.blueBg };
+    case 'delivered':
+      return { label: 'ส่งสำเร็จแล้ว', color: MERCHANT_COLORS.emerald, bg: MERCHANT_COLORS.emeraldBg };
+    case 'cancelled':
+      return { label: 'ยกเลิกแล้ว', color: MERCHANT_COLORS.textMuted, bg: MERCHANT_COLORS.surfaceMuted };
+    case 'merchant_rejected':
+      return { label: 'ร้านปฏิเสธออเดอร์', color: MERCHANT_COLORS.red, bg: MERCHANT_COLORS.redBg };
+    default:
+      return { label: status, color: MERCHANT_COLORS.textSecondary, bg: MERCHANT_COLORS.surfaceMuted };
+  }
+}
 
 export default function MerchantOrdersScreen() {
   const router = useRouter();
-  const { profile, signOut } = useAuth();
+  const { profile } = useAuth();
+  const { can } = useMerchantStaffSession();
+  const sheetBottomPad = useSafeSheetPadding(16);
+  const merchantId = Number(profile?.id || 0);
+  const shopDisplayName = profile?.full_name || 'ร้านค้า DUMRI';
+
   const [orders, setOrders] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [activeTab, setActiveTab] = useState<'pending' | 'in_progress' | 'history'>('pending');
+  const [activeTab, setActiveTab] = useState<OrderTab>('preparing');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
 
-  // Incoming order alert popup
+  // Store open status + today hours pill (strictly evaluated from device local clock)
+  const [isOpen, setIsOpen] = useState(false);
+  const [statusPillText, setStatusPillText] = useState('กำลังตรวจเวลาทำการ...');
+  const [todayHours, setTodayHours] = useState<MerchantDaySchedule | null>(null);
+  const [prepTimeMin, setPrepTimeMin] = useState<number>(15);
+
+  // Selected Order Detail Modal + live countdown tick
+  const [detailOrderId, setDetailOrderId] = useState<number | null>(null);
+  const [nowTick, setNowTick] = useState<number>(Date.now());
+  const [copiedOrderNo, setCopiedOrderNo] = useState(false);
+
+  // Modals & Printer
   const [incomingOrder, setIncomingOrder] = useState<any | null>(null);
-
-  // Reject order modal
   const [showRejectModal, setShowRejectModal] = useState(false);
-  const [selectedOrderId, setSelectedOrderId] = useState<number | null>(null);
+  const [rejectOrderId, setRejectOrderId] = useState<number | null>(null);
   const [rejectReason, setRejectReason] = useState('');
   const [processingId, setProcessingId] = useState<number | null>(null);
 
-  useEffect(() => {
-    loadOrders();
-  }, [profile]);
+  const [reportModalVisible, setReportModalVisible] = useState(false);
+  const [selectedReportOrder, setSelectedReportOrder] = useState<any | null>(null);
+  const [receiptModalOrder, setReceiptModalOrder] = useState<any | null>(null);
+  const [printerModalVisible, setPrinterModalVisible] = useState(false);
+  const [, setPrinterCfg] = useState<MerchantPrinterConfig>(DEFAULT_PRINTER_CONFIG);
+  const [printerStatus, setPrinterStatus] = useState<PrinterLiveStatus | null>(null);
 
-  // Realtime hook listening to both Supabase and DemoStore events
-  useOrderRealtime({
-    merchantId: profile?.id || 2,
-    onInsert: (newOrder) => {
-      setIncomingOrder(newOrder);
-      setActiveTab('pending');
-      loadOrders();
+  const refreshPrinterLiveStatus = useCallback(
+    async (cfgOverride?: MerchantPrinterConfig) => {
+      if (!merchantId) return;
+      try {
+        const detected = await MerchantPrinterPosService.autoDetectAndConnectPrinter(
+          merchantId,
+          cfgOverride
+        );
+        setPrinterCfg(detected.config);
+        setPrinterStatus(detected.status);
+      } catch {}
     },
-    onUpdate: (updatedOrder) => {
-      if (updatedOrder && updatedOrder.status === 'placed') {
-        setIncomingOrder(updatedOrder);
-        setActiveTab('pending');
-      }
-      loadOrders();
-    },
-  });
+    [merchantId]
+  );
 
-  const loadOrders = async () => {
+  const loadOrders = useCallback(async () => {
+    if (!merchantId) {
+      setOrders([]);
+      setLoading(false);
+      setRefreshing(false);
+      return;
+    }
     try {
-      const merchantId = profile?.id || 2;
-      let fetched: any[] = [];
+      const hours = await MerchantHoursService.getHours(merchantId);
+      const evalStatus = await MerchantScheduleService.evaluateStatus(merchantId, undefined, hours);
+      setIsOpen(evalStatus.isOpen);
+      setStatusPillText(evalStatus.statusLabel);
+      setTodayHours(getTodaySchedule(hours));
 
+      try {
+        const { data: mp } = await supabase
+          .from('merchant_profiles')
+          .select('prep_time_min')
+          .eq('user_id', merchantId)
+          .maybeSingle();
+        if (mp && Number(mp.prep_time_min) > 0) setPrepTimeMin(Number(mp.prep_time_min));
+      } catch {}
+
+      let fetched: any[] = [];
       try {
         const { data, error } = await supabase
           .from('orders')
-          .select(`
+          .select(
+            `
             *,
             order_items (
               id,
@@ -81,18 +203,16 @@ export default function MerchantOrdersScreen() {
                 extra_price
               )
             )
-          `)
+          `
+          )
           .eq('merchant_id', merchantId)
-          .order('created_at', { ascending: false });
+          .order('placed_at', { ascending: false });
 
         if (!error && data && data.length > 0) {
           fetched = data;
         }
-      } catch (e) {
-        console.warn('Supabase merchant orders query fallback:', e);
-      }
+      } catch {}
 
-      // Filter strictly for this merchant's shop orders
       const demoOrders = await DemoStore.getOrders();
       const mapped = demoOrders
         .filter((o) => o.merchant_id === merchantId)
@@ -100,20 +220,37 @@ export default function MerchantOrdersScreen() {
           id: o.id,
           order_no: o.order_no,
           status: o.status,
+          delivery_mode: o.delivery_mode || 'delivery',
           customer_name: o.customer_name,
           contact_phone: o.customer_phone,
+          rider_id: o.rider_id,
+          rider_name: o.rider_id ? `ไรเดอร์ #${o.rider_id}` : null,
           drop_address: o.delivery_address,
           drop_detail: o.delivery_detail,
+          payment_method: o.payment_method,
+          payment_status: o.payment_status,
           subtotal: o.subtotal,
+          vat_enabled: o.vat_enabled,
+          vat_rate: o.vat_rate,
+          vat_mode: o.vat_mode,
+          pre_vat_subtotal: o.pre_vat_subtotal,
+          vat_amount: o.vat_amount,
+          delivery_fee: o.delivery_fee,
+          platform_fee: o.platform_fee,
+          gp_percent: o.gp_percent,
           gp_amount: o.gp_amount,
+          merchant_platform_fee: o.merchant_platform_fee,
           merchant_payout: o.merchant_payout,
           total_amount: o.total_amount,
           created_at: o.placed_at,
-          order_items: o.items.map((it, idx) => ({
+          completed_at: o.completed_at,
+          order_note: o.order_note,
+          cancel_reason: o.cancel_reason,
+          order_items: (Array.isArray(o.items) ? o.items : []).map((it, idx) => ({
             id: idx + 1,
             item_name: it.name,
             quantity: it.quantity,
-            line_total: it.price * it.quantity,
+            line_total: Number(it.price || 0) * Number(it.quantity || 1),
             note: it.note,
             order_item_options: (it.options || []).map((opt) => ({
               option_name: opt,
@@ -133,19 +270,65 @@ export default function MerchantOrdersScreen() {
 
       setOrders(fetched);
     } catch (err: any) {
-      console.warn('Error loading merchant orders:', err.message);
+      console.warn('Error loading merchant orders:', err?.message);
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  };
+  }, [merchantId]);
+
+  useEffect(() => {
+    loadOrders();
+    refreshPrinterLiveStatus();
+    const unsubUsb = MerchantPrinterPosService.subscribePrinterAutoEvents(() => {
+      refreshPrinterLiveStatus();
+    });
+    const timer = setInterval(loadOrders, 25000);
+    return () => {
+      clearInterval(timer);
+      unsubUsb();
+    };
+  }, [loadOrders, refreshPrinterLiveStatus]);
+
+  // 1-second timer only while detail modal is open for an active order
+  useEffect(() => {
+    if (!detailOrderId) return;
+    const t = setInterval(() => setNowTick(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [detailOrderId]);
+
+  useOrderRealtime({
+    merchantId: merchantId || undefined,
+    onInsert: async (newOrder) => {
+      if (!merchantId) return;
+      setIncomingOrder(newOrder);
+      setActiveTab('preparing');
+      try {
+        await OrderVoiceAlertService.triggerMerchantOrderAlert(newOrder);
+      } catch {}
+      try {
+        await MerchantPrinterPosService.handleAutoPrintAndPosDispatch(
+          merchantId,
+          newOrder,
+          'on_incoming',
+          shopDisplayName
+        );
+      } catch {}
+      loadOrders();
+    },
+    onUpdate: () => {
+      loadOrders();
+    },
+  });
 
   const handleUpdateStatus = async (
     orderId: number,
     newStatus: OrderStatus,
     reason?: string
   ) => {
+    if (!merchantId) return;
     try {
+      OrderVoiceAlertService.stopAlert();
       setProcessingId(orderId);
       try {
         await supabase.rpc('fn_merchant_set_order_status', {
@@ -153,415 +336,818 @@ export default function MerchantOrdersScreen() {
           p_new: newStatus,
           p_reason: reason || null,
         });
-      } catch (e) {
-        console.warn('Supabase status RPC fallback:', e);
-      }
+      } catch {}
 
-      // Update in DemoStore
-      await DemoStore.updateOrderStatus(orderId, newStatus);
+      await DemoStore.updateOrderStatus(orderId, newStatus, reason ? { cancel_reason: reason } : undefined);
       await loadOrders();
 
-      const statusLabels: Record<string, string> = {
-        merchant_accepted: 'รับออเดอร์เรียบร้อยแล้ว',
-        preparing: 'เริ่มปรุงอาหารแล้ว',
-        ready_for_pickup: '📦 อาหารปรุงเสร็จแล้ว!\nระบบได้ส่งต่อใบงานให้ไรเดอร์ในพื้นที่ทันที',
-        merchant_rejected: 'ปฏิเสธออเดอร์เรียบร้อยแล้ว',
+      const targetOrder = orders.find((o) => o.id === orderId);
+      if (newStatus === 'merchant_accepted' || newStatus === 'preparing') {
+        try {
+          CustomerNotificationService.notify('merchant_accepted', {
+            id: orderId,
+            order_no: targetOrder?.order_no || `#${orderId}`,
+            shop_name: shopDisplayName,
+          });
+        } catch {}
+        if (targetOrder) {
+          try {
+            await MerchantPrinterPosService.handleAutoPrintAndPosDispatch(
+              merchantId,
+              targetOrder,
+              'on_accept',
+              shopDisplayName
+            );
+          } catch {}
+        }
+      }
+
+      if (newStatus === 'ready_for_pickup') {
+        try {
+          await OrderVoiceAlertService.triggerRiderFoodReadyAlert({
+            id: orderId,
+            order_no: targetOrder?.order_no || `#${orderId}`,
+            shop_name: shopDisplayName,
+          });
+        } catch {}
+      }
+
+      const labels: Record<string, string> = {
+        preparing: 'รับออเดอร์และเริ่มจัดเตรียมเรียบร้อยแล้ว',
+        ready_for_pickup: 'เตรียมอาหารเสร็จแล้ว ระบบแจ้งไรเดอร์เข้ามารับทันที',
+        delivered: 'ส่งมอบออเดอร์เรียบร้อยแล้ว',
+        merchant_rejected: 'ยกเลิกออเดอร์และคืนสต็อกเมนูเรียบร้อยแล้ว',
+        cancelled: 'ยกเลิกออเดอร์และคืนสต็อกเมนูเรียบร้อยแล้ว',
       };
-      Alert.alert('สำเร็จ', statusLabels[newStatus] || 'อัปเดตสถานะเรียบร้อยแล้ว');
+      showAlert('อัปเดตสำเร็จ', labels[newStatus] || 'อัปเดตสถานะคำสั่งซื้อแล้ว');
     } catch (err: any) {
-      Alert.alert('ข้อผิดพลาด', err.message);
+      showAlert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถอัปเดตสถานะได้');
     } finally {
       setProcessingId(null);
     }
   };
 
   const openRejectModal = (orderId: number) => {
-    setSelectedOrderId(orderId);
+    if (!can('can_cancel_orders')) {
+      showAlert(
+        'ไม่มีสิทธิ์ยกเลิกคำสั่งซื้อ',
+        'บัญชีพนักงานของคุณไม่ได้รับอนุญาตให้ยกเลิกหรือปฏิเสธออเดอร์ กรุณาแจ้งหัวหน้าหรือเจ้าของร้าน'
+      );
+      return;
+    }
+    setRejectOrderId(orderId);
     setRejectReason('');
     setShowRejectModal(true);
   };
 
   const confirmReject = async () => {
-    if (!selectedOrderId) return;
+    if (!rejectOrderId) return;
     if (!rejectReason.trim()) {
-      Alert.alert('กรุณาระบุเหตุผล', 'โปรดระบุเหตุผลในการปฏิเสธออเดอร์');
+      showAlert('กรุณาระบุเหตุผล', 'โปรดเลือกหรือพิมพ์เหตุผลในการยกเลิกคำสั่งซื้อ');
       return;
     }
     setShowRejectModal(false);
-    await handleUpdateStatus(selectedOrderId, 'merchant_rejected', rejectReason.trim());
+    await handleUpdateStatus(rejectOrderId, 'merchant_rejected', rejectReason.trim());
+    setDetailOrderId(null);
   };
 
-  // Filter orders by tab
-  const pendingOrders = orders.filter((o) => o.status === 'placed');
-  const inProgressOrders = orders.filter((o) =>
-    ['merchant_accepted', 'preparing', 'ready_for_pickup', 'rider_assigned', 'picked_up', 'delivering'].includes(
-      o.status
-    )
+  const handleCopyOrderNo = (text: string) => {
+    if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard) {
+      navigator.clipboard.writeText(text).catch(() => {});
+    }
+    setCopiedOrderNo(true);
+    setTimeout(() => setCopiedOrderNo(false), 1800);
+  };
+
+  const computeNetPayout = (o: any) => {
+    if (typeof o.merchant_payout === 'number' && o.merchant_payout > 0) {
+      return Number(o.merchant_payout);
+    }
+    const sub = Number(o.subtotal || 0);
+    const tier = getMerchantGpTier(orders.length);
+    const gp = Number(((sub * (o.gp_percent ?? tier.gpPercent)) / 100).toFixed(2));
+    const fee = o.merchant_platform_fee ?? calculateMerchantPlatformFee(sub);
+    return Math.max(0, Number((sub - gp - fee).toFixed(2)));
+  };
+
+  const preparingOrders = useMemo(
+    () =>
+      orders.filter((o) =>
+        ['placed', 'merchant_confirmed', 'merchant_accepted', 'preparing'].includes(o.status)
+      ),
+    [orders]
   );
-  const historyOrders = orders.filter((o) =>
-    ['delivered', 'cancelled', 'merchant_rejected'].includes(o.status)
+  const readyOrders = useMemo(
+    () =>
+      orders.filter((o) =>
+        ['ready_for_pickup', 'rider_assigned', 'picked_up', 'delivering'].includes(o.status)
+      ),
+    [orders]
+  );
+  const historyOrders = useMemo(
+    () =>
+      orders.filter((o) => ['delivered', 'cancelled', 'merchant_rejected'].includes(o.status)),
+    [orders]
   );
 
-  const currentList =
-    activeTab === 'pending'
-      ? pendingOrders
-      : activeTab === 'in_progress'
-      ? inProgressOrders
-      : historyOrders;
+  const visibleOrders = useMemo(() => {
+    const base =
+      activeTab === 'preparing'
+        ? preparingOrders
+        : activeTab === 'ready'
+        ? readyOrders
+        : historyOrders;
+    if (!searchQuery.trim()) return base;
+    const q = searchQuery.trim().toLowerCase();
+    return base.filter(
+      (o) =>
+        String(o.order_no || o.id).toLowerCase().includes(q) ||
+        String(o.customer_name || '').toLowerCase().includes(q)
+    );
+  }, [activeTab, preparingOrders, readyOrders, historyOrders, searchQuery]);
+
+  const detailOrder = useMemo(
+    () => orders.find((o) => o.id === detailOrderId) || null,
+    [orders, detailOrderId]
+  );
+
+  const getPrepCountdown = (createdAt?: string) => {
+    const startMs = createdAt ? new Date(createdAt).getTime() : nowTick;
+    const deadlineMs = startMs + prepTimeMin * 60 * 1000;
+    const remainSec = Math.max(0, Math.floor((deadlineMs - nowTick) / 1000));
+    const hh = Math.floor(remainSec / 3600);
+    const mm = Math.floor((remainSec % 3600) / 60);
+    const ss = remainSec % 60;
+    return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
+  };
+
+  const hoursLabel = todayHours?.is_open
+    ? `เปิด ${todayHours.open_time} - ${todayHours.close_time}`
+    : 'ปิดประจำวัน';
 
   return (
     <SafeAreaView style={styles.safeContainer}>
-      {/* Top Header */}
-      <View style={styles.header}>
-        <View style={styles.brandRow}>
-          <View style={styles.logoBadge}>
-            <Text style={styles.logoText}>D</Text>
-          </View>
-          <View>
-            <Text style={styles.brandTitle}>รายการออเดอร์ร้านค้า</Text>
-            <Text style={styles.shopSub}>
-              {profile?.full_name || 'Khao Man Gai Midnight'}
+      {/* Clean Header matching Screenshot 11 */}
+      <View style={styles.topHeader}>
+        <View style={styles.topHeaderLeft}>
+          <Text style={styles.headerTitle}>คำสั่งซื้อ</Text>
+          <TouchableOpacity
+            style={styles.hoursPill}
+            onPress={() => router.push('/(merchant)/profile?section=hours' as any)}
+            activeOpacity={0.8}
+          >
+            <View
+              style={[
+                styles.hoursDot,
+                { backgroundColor: isOpen ? MERCHANT_COLORS.emerald : MERCHANT_COLORS.red },
+              ]}
+            />
+            <Text style={styles.hoursPillText}>
+              {statusPillText || (isOpen ? hoursLabel : 'ปิดร้านชั่วคราว')} ›
             </Text>
-          </View>
+          </TouchableOpacity>
         </View>
 
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <View style={styles.topHeaderRight}>
           <TouchableOpacity
-            style={styles.refreshBtn}
-            onPress={() => router.push('/(merchant)')}
-            activeOpacity={0.8}
-            accessibilityLabel="กลับหน้าหลักร้านค้า"
+            style={styles.iconBtn}
+            onPress={() => {
+              setSearchOpen((v) => !v);
+              if (searchOpen) setSearchQuery('');
+            }}
+            accessibilityLabel="ค้นหาคำสั่งซื้อ"
           >
-            <WhiteHomeIcon size={18} color="#FFFFFF" />
+            <TabIcon name="search" size={20} color={MERCHANT_COLORS.navy} />
           </TouchableOpacity>
           <TouchableOpacity
-            style={styles.refreshBtn}
-            onPress={() => {
+            style={[
+              styles.iconBtn,
+              printerStatus?.status === 'connected' && {
+                backgroundColor: MERCHANT_COLORS.emeraldBg,
+                borderColor: MERCHANT_COLORS.emeraldBorder,
+              },
+            ]}
+            onPress={() => setPrinterModalVisible(true)}
+            accessibilityLabel="ตั้งค่าเครื่องปริ้นและ POS"
+          >
+            <TabIcon
+              name="settings"
+              size={20}
+              color={
+                printerStatus?.status === 'connected'
+                  ? MERCHANT_COLORS.emerald
+                  : MERCHANT_COLORS.navy
+              }
+            />
+          </TouchableOpacity>
+        </View>
+      </View>
+
+      {searchOpen && (
+        <View style={styles.searchBarWrap}>
+          <TabIcon name="search" size={16} color={MERCHANT_COLORS.textSubtle} />
+          <TextInput
+            style={styles.searchInput}
+            placeholder="ค้นหาเลขคำสั่งซื้อ หรือชื่อลูกค้า..."
+            placeholderTextColor={MERCHANT_COLORS.textSubtle}
+            value={searchQuery}
+            onChangeText={setSearchQuery}
+            autoFocus
+          />
+          {searchQuery ? (
+            <TouchableOpacity onPress={() => setSearchQuery('')}>
+              <Text style={styles.searchClear}>✕</Text>
+            </TouchableOpacity>
+          ) : null}
+        </View>
+      )}
+
+      {/* Clean 3-Tab Underline Bar */}
+      <View style={styles.tabsBar}>
+        {[
+          { key: 'preparing' as OrderTab, label: 'กำลังเตรียม', count: preparingOrders.length },
+          { key: 'ready' as OrderTab, label: 'พร้อมส่ง', count: readyOrders.length },
+          { key: 'history' as OrderTab, label: 'ประวัติ', count: 0 },
+        ].map((t) => {
+          const active = activeTab === t.key;
+          return (
+            <TouchableOpacity
+              key={t.key}
+              style={styles.tabBtn}
+              onPress={() => setActiveTab(t.key)}
+              activeOpacity={0.8}
+            >
+              <View style={styles.tabLabelRow}>
+                <Text style={[styles.tabLabel, active && styles.tabLabelActive]}>
+                  {t.label}
+                </Text>
+                {t.count > 0 && (
+                  <View style={[styles.tabCountBadge, active && styles.tabCountBadgeActive]}>
+                    <Text style={[styles.tabCountText, active && styles.tabCountTextActive]}>
+                      {t.count}
+                    </Text>
+                  </View>
+                )}
+              </View>
+              {active && <View style={styles.tabUnderline} />}
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+
+      {/* Clean Order Cards List */}
+      <ScrollView
+        style={styles.scrollView}
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => {
               setRefreshing(true);
               loadOrders();
             }}
-            activeOpacity={0.8}
-            accessibilityLabel="รีเฟรชข้อมูล"
-          >
-            <WhiteRefreshIcon size={18} color="#FFFFFF" />
-          </TouchableOpacity>
-        </View>
-      </View>
-
-      {/* Filter Tabs */}
-      <View style={styles.tabContainer}>
-        <TouchableOpacity
-          style={[styles.tabBtn, activeTab === 'pending' && styles.tabBtnActive]}
-          onPress={() => setActiveTab('pending')}
-        >
-          <Text style={[styles.tabText, activeTab === 'pending' && styles.tabTextActive]}>
-            🔔 รอยืนยัน ({pendingOrders.length})
-          </Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={[styles.tabBtn, activeTab === 'in_progress' && styles.tabBtnActive]}
-          onPress={() => setActiveTab('in_progress')}
-        >
-          <Text style={[styles.tabText, activeTab === 'in_progress' && styles.tabTextActive]}>
-            🍳 กำลังปรุง/ส่ง ({inProgressOrders.length})
-          </Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={[styles.tabBtn, activeTab === 'history' && styles.tabBtnActive]}
-          onPress={() => setActiveTab('history')}
-        >
-          <Text style={[styles.tabText, activeTab === 'history' && styles.tabTextActive]}>
-            📋 ประวัติ ({historyOrders.length})
-          </Text>
-        </TouchableOpacity>
-      </View>
-
-      {loading ? (
-        <View style={styles.centerContainer}>
-          <ActivityIndicator size="large" color="#FACC15" />
-          <Text style={styles.loadingText}>กำลังโหลดรายการคำสั่งซื้อ...</Text>
-        </View>
-      ) : (
-        <ScrollView
-          style={styles.container}
-          contentContainerStyle={styles.content}
-          refreshControl={
-            <RefreshControl
-              refreshing={refreshing}
-              onRefresh={() => {
-                setRefreshing(true);
-                loadOrders();
-              }}
-              tintColor="#FACC15"
-            />
-          }
-        >
-          {currentList.length === 0 ? (
-            <View style={styles.emptyContainer}>
-              <Text style={styles.emptyIcon}>
-                {activeTab === 'pending' ? '🔔' : activeTab === 'in_progress' ? '🍳' : '📜'}
-              </Text>
-              <Text style={styles.emptyTitle}>ไม่มีรายการออเดอร์ในหมวดหมู่นี้</Text>
-              <Text style={styles.emptySubtitle}>
-                {activeTab === 'pending'
-                  ? 'เมื่อมีลูกค้าสั่งอาหารเข้ามา รายการจะแสดงขึ้นที่นี่ทันทีพร้อมเสียงเตือน'
-                  : 'รายการออเดอร์จะย้ายมาที่นี่เมื่อเริ่มปรุงอาหาร'}
-              </Text>
+            tintColor={MERCHANT_COLORS.goldDark}
+          />
+        }
+      >
+        {loading ? (
+          <View style={styles.emptyBox}>
+            <ActivityIndicator size="large" color={MERCHANT_COLORS.goldDark} />
+            <Text style={styles.emptySub}>กำลังโหลดคำสั่งซื้อ...</Text>
+          </View>
+        ) : visibleOrders.length === 0 ? (
+          <View style={styles.emptyBox}>
+            <View style={styles.emptyIconCircle}>
+              <TabIcon name="orders" size={28} color={MERCHANT_COLORS.textSubtle} />
             </View>
-          ) : (
-            currentList.map((order) => {
-              const isProcessing = processingId === order.id;
+            <Text style={styles.emptyTitle}>ไม่มีคำสั่งซื้อในหมวดนี้</Text>
+            <Text style={styles.emptySub}>
+              {activeTab === 'preparing'
+                ? 'เมื่อมีออเดอร์เข้า ระบบจะแจ้งเตือนด้วยเสียงและแสดงที่นี่ทันที'
+                : 'คำสั่งซื้อหมดแล้ว'}
+            </Text>
+          </View>
+        ) : (
+          <>
+            {visibleOrders.map((order) => {
+              const statusMeta = getOrderStatusMeta(order.status, order.delivery_mode);
+              const items = Array.isArray(order.order_items) ? order.order_items : [];
+              const totalQty = items.reduce((s: number, it: any) => s + Number(it.quantity || 1), 0);
+              const netPayout = computeNetPayout(order);
+              const isNew = order.status === 'placed';
+              const isPreparing = ['merchant_confirmed', 'merchant_accepted', 'preparing'].includes(
+                order.status
+              );
 
               return (
-                <View key={order.id} style={styles.orderCard}>
-                  {/* Order Top Bar */}
-                  <View style={styles.orderHeader}>
-                    <View>
-                      <Text style={styles.orderIdText}>#{order.order_no || order.id}</Text>
-                      <Text style={styles.timeText}>
-                        {new Date(order.created_at).toLocaleTimeString('th-TH', {
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}{' '}
-                        น.
-                      </Text>
-                    </View>
-                    <View
-                      style={[
-                        styles.statusBadge,
-                        order.status === 'delivered' && styles.statusBadgeDelivered,
-                        (order.status === 'cancelled' || order.status === 'merchant_rejected') && styles.statusBadgeRejected,
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.statusBadgeText,
-                          order.status === 'delivered' && styles.statusBadgeTextDelivered,
-                          (order.status === 'cancelled' || order.status === 'merchant_rejected') && styles.statusBadgeTextRejected,
-                        ]}
-                      >
-                        {order.status === 'placed'
-                          ? '🔔 ออเดอร์ใหม่'
-                          : order.status === 'merchant_accepted'
-                          ? '✅ รับแล้ว'
-                          : order.status === 'preparing'
-                          ? '🍳 กำลังปรุง'
-                          : order.status === 'ready_for_pickup'
-                          ? '📦 รอไรเดอร์มารับ'
-                          : order.status === 'delivering'
-                          ? '🛵 ไรเดอร์กำลังส่ง'
-                          : order.status === 'delivered'
-                          ? '✨ สำเร็จแล้ว'
-                          : order.status === 'merchant_rejected'
-                          ? '❌ ปฏิเสธออเดอร์'
-                          : order.status === 'cancelled'
-                          ? '❌ ยกเลิกแล้ว'
-                          : order.status}
+                <TouchableOpacity
+                  key={order.id}
+                  style={[styles.orderCard, isNew && styles.orderCardNew]}
+                  onPress={() => setDetailOrderId(order.id)}
+                  activeOpacity={0.85}
+                >
+                  <View style={styles.orderCardTopRow}>
+                    <Text style={styles.orderNoText}>#{order.order_no || order.id}</Text>
+                    <View style={[styles.statusPill, { backgroundColor: statusMeta.bg }]}>
+                      <Text style={[styles.statusPillText, { color: statusMeta.color }]}>
+                        {statusMeta.label}
                       </Text>
                     </View>
                   </View>
 
-                  {/* Customer Info */}
-                  <View style={styles.customerBox}>
-                    <Text style={styles.customerName}>
-                      👤 ลูกค้า: {order.customer_name || 'ลูกค้า Dumri'}
+                  <Text style={styles.orderTimeSub}>
+                    {order.delivery_mode === 'pickup' ? 'รับเองที่ร้าน' : 'จัดส่ง'} •{' '}
+                    {formatDateLabel(order.created_at)}
+                  </Text>
+
+                  <Text style={styles.orderCustomerLine} numberOfLines={1}>
+                    {totalQty || items.length || 1} รายการ | {order.customer_name || 'ลูกค้า DUMRI'}
+                  </Text>
+
+                  {items.length > 0 && (
+                    <Text style={styles.orderItemsPreview} numberOfLines={1}>
+                      {items.map((it: any) => `${it.quantity}× ${it.item_name}`).join(', ')}
                     </Text>
-                    {order.contact_phone && (
-                      <Text style={styles.customerPhone}>📞 {order.contact_phone}</Text>
-                    )}
-                    {order.drop_address && (
-                      <Text style={styles.customerAddress} numberOfLines={1}>
-                        📍 ส่งที่: {order.drop_address}
-                      </Text>
-                    )}
-                  </View>
+                  )}
 
-                  {/* Items List */}
-                  <View style={styles.itemsBox}>
-                    <Text style={styles.itemsHeader}>รายการอาหารที่สั่ง:</Text>
-                    {(order.order_items || []).map((it: any) => (
-                      <View key={it.id} style={styles.itemRow}>
-                        <View style={{ flex: 1 }}>
-                          <Text style={styles.itemName}>
-                            {it.item_name} x {it.quantity}
-                          </Text>
-                          {it.order_item_options && it.order_item_options.length > 0 && (
-                            <Text style={styles.itemOptions}>
-                              {it.order_item_options.map((o: any) => `+ ${o.option_name}`).join(', ')}
-                            </Text>
-                          )}
-                          {it.note && <Text style={styles.itemNote}>"{it.note}"</Text>}
-                        </View>
-                        <Text style={styles.itemPrice}>฿{it.line_total}</Text>
-                      </View>
-                    ))}
-                  </View>
-
-                  {/* Financial Breakdown */}
-                  <View style={styles.financialRow}>
+                  <View style={styles.orderCardBottomRow}>
                     <View>
-                      <Text style={styles.financialLabel}>ยอดขายค่าอาหาร: ฿{order.subtotal}</Text>
-                      <Text style={[styles.financialLabel, { color: '#F87171' }]}>
-                        หัก GP 7%: -฿{order.gp_amount || Number(((order.subtotal * 7) / 100).toFixed(2))}
+                      <Text style={styles.orderNetText}>
+                        ยอดเงินสุทธิ ฿
+                        {netPayout.toLocaleString('th-TH', {
+                          minimumFractionDigits: 2,
+                          maximumFractionDigits: 2,
+                        })}
                       </Text>
                     </View>
-                    <View style={{ alignItems: 'flex-end' }}>
-                      <Text style={styles.netLabel}>ร้านรับสุทธิ</Text>
-                      <Text style={styles.netAmount}>
-                        ฿{order.merchant_payout || Number(((order.subtotal * 93) / 100).toFixed(2))}
-                      </Text>
-                    </View>
-                  </View>
 
-                  {/* Action Buttons */}
-                  <View style={styles.actionRow}>
-                    {order.status === 'placed' && (
-                      <>
-                        <TouchableOpacity
-                          style={[styles.btnAction, styles.btnReject]}
-                          onPress={() => openRejectModal(order.id)}
-                          disabled={isProcessing}
-                        >
-                          <Text style={styles.btnRejectText}>ปฏิเสธ</Text>
-                        </TouchableOpacity>
-
-                        <TouchableOpacity
-                          style={[styles.btnAction, styles.btnAccept]}
-                          onPress={() => handleUpdateStatus(order.id, 'preparing')}
-                          disabled={isProcessing}
-                        >
-                          {isProcessing ? (
-                            <ActivityIndicator color="#000000" size="small" />
-                          ) : (
-                            <Text style={styles.btnAcceptText}>รับออเดอร์ & เริ่มปรุง</Text>
-                          )}
-                        </TouchableOpacity>
-                      </>
-                    )}
-
-                    {order.status === 'preparing' && (
+                    {isNew && (
                       <TouchableOpacity
-                        style={[styles.btnAction, styles.btnReady]}
-                        onPress={() => handleUpdateStatus(order.id, 'ready_for_pickup')}
-                        disabled={isProcessing}
+                        style={styles.quickAcceptBtn}
+                        onPress={() => handleUpdateStatus(order.id, 'preparing')}
+                        disabled={processingId === order.id}
                       >
-                        {isProcessing ? (
-                          <ActivityIndicator color="#000000" size="small" />
-                        ) : (
-                          <Text style={styles.btnReadyText}>📦 ปรุงเสร็จแล้ว (พร้อมส่ง)</Text>
-                        )}
+                        <Text style={styles.quickAcceptText}>
+                          {processingId === order.id ? 'กำลังรับ...' : 'รับออเดอร์'}
+                        </Text>
                       </TouchableOpacity>
                     )}
 
-                    {order.status === 'ready_for_pickup' && (
-                      <View style={styles.waitingRiderBox}>
-                        <ActivityIndicator color="#FACC15" size="small" style={{ marginRight: 8 }} />
-                        <Text style={styles.waitingRiderText}>
-                          กำลังรอไรเดอร์มารับอาหารที่ร้าน...
-                        </Text>
-                      </View>
+                    {isPreparing && (
+                      <TouchableOpacity
+                        style={styles.quickReadyBtn}
+                        onPress={() => handleUpdateStatus(order.id, 'ready_for_pickup')}
+                        disabled={processingId === order.id}
+                      >
+                        <Text style={styles.quickReadyText}>เตรียมเสร็จแล้ว</Text>
+                      </TouchableOpacity>
                     )}
                   </View>
-                </View>
+                </TouchableOpacity>
               );
-            })
-          )}
-        </ScrollView>
-      )}
+            })}
 
-      {/* Reject Modal */}
-      <Modal visible={showRejectModal} transparent animationType="fade">
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>ระบุเหตุผลในการปฏิเสธออเดอร์</Text>
-            <Text style={styles.modalSub}>
-              กรุณาระบุเหตุผล เช่น วัตถุดิบหมด หรือร้านมีคิวหนาแน่น
-            </Text>
+            <Text style={styles.endOfListText}>คำสั่งซื้อหมดแล้ว</Text>
+          </>
+        )}
+      </ScrollView>
 
-            <TextInput
-              style={styles.modalInput}
-              placeholder="เช่น วัตถุดิบหมดชั่วคราว..."
-              placeholderTextColor="#71717A"
-              value={rejectReason}
-              onChangeText={setRejectReason}
-              multiline
-              numberOfLines={3}
-            />
-
-            <View style={styles.modalBtnRow}>
+      {/* Full Order Detail Modal (Screenshots 9 & 10 in DUMRI Theme) */}
+      <Modal
+        visible={!!detailOrder}
+        animationType="slide"
+        onRequestClose={() => setDetailOrderId(null)}
+      >
+        {detailOrder && (
+          <SafeAreaView style={styles.detailSafe}>
+            {/* Detail Top Bar */}
+            <View style={styles.detailTopBar}>
               <TouchableOpacity
-                style={styles.modalCancelBtn}
-                onPress={() => setShowRejectModal(false)}
+                style={styles.detailBackBtn}
+                onPress={() => setDetailOrderId(null)}
               >
-                <Text style={styles.modalCancelText}>ยกเลิก</Text>
+                <Text style={styles.detailBackArrow}>←</Text>
               </TouchableOpacity>
-
-              <TouchableOpacity style={styles.modalConfirmBtn} onPress={confirmReject}>
-                <Text style={styles.modalConfirmText}>ยืนยันปฏิเสธ</Text>
+              <Text style={styles.detailTopTitle}>รายละเอียดคำสั่งซื้อ</Text>
+              <TouchableOpacity
+                style={styles.detailPrintBtn}
+                onPress={() => setReceiptModalOrder(detailOrder)}
+                accessibilityLabel="พิมพ์ใบเสร็จความร้อน"
+              >
+                <Text style={styles.detailPrintIcon}>🖨️</Text>
               </TouchableOpacity>
             </View>
-          </View>
-        </View>
+
+            <ScrollView
+              style={styles.detailScroll}
+              contentContainerStyle={styles.detailScrollContent}
+              showsVerticalScrollIndicator={false}
+            >
+              {/* Order # + Status + Prep Countdown Card */}
+              <View style={styles.detailCard}>
+                <View style={styles.orderCardTopRow}>
+                  <Text style={styles.detailOrderNo}>
+                    #{detailOrder.order_no || detailOrder.id}
+                  </Text>
+                  <Text
+                    style={[
+                      styles.detailStatusRight,
+                      {
+                        color: getOrderStatusMeta(detailOrder.status, detailOrder.delivery_mode)
+                          .color,
+                      },
+                    ]}
+                  >
+                    {getOrderStatusMeta(detailOrder.status, detailOrder.delivery_mode).label}
+                  </Text>
+                </View>
+                <Text style={styles.detailTimestamp}>
+                  {detailOrder.delivery_mode === 'pickup' ? 'ลูกค้ารับเองที่ร้าน' : 'จัดส่ง'} •{' '}
+                  {formatDateLabel(detailOrder.created_at)}
+                </Text>
+
+                {['placed', 'merchant_confirmed', 'merchant_accepted', 'preparing'].includes(
+                  detailOrder.status
+                ) && (
+                  <View style={styles.countdownBox}>
+                    <Text style={styles.countdownMain}>
+                      จัดเตรียมภายใน {getPrepCountdown(detailOrder.created_at)}
+                    </Text>
+                    <Text style={styles.countdownSub}>
+                      เวลาเตรียมอาหารแนะนำ {prepTimeMin} นาที
+                    </Text>
+                  </View>
+                )}
+              </View>
+
+              {/* Rider Info Card (only for delivery mode) */}
+              {detailOrder.delivery_mode !== 'pickup' && (
+                <View style={styles.detailCard}>
+                  <View style={styles.personRow}>
+                    <View style={[styles.personAvatar, { backgroundColor: MERCHANT_COLORS.goldSoft }]}>
+                      <TabIcon name="scooter" size={20} color={MERCHANT_COLORS.navy} />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.personName}>
+                        ไรเดอร์ - {detailOrder.rider_name || 'กำลังจับคู่ไรเดอร์ในพื้นที่'}
+                      </Text>
+                      <Text style={styles.personSub}>
+                        {detailOrder.rider_id ? 'กำลังเดินทางมารับอาหารที่ร้าน' : 'ระบบส่งงานให้ไรเดอร์ใกล้ร้านแล้ว'}
+                      </Text>
+                    </View>
+                    {detailOrder.rider_phone ? (
+                      <TouchableOpacity
+                        style={styles.circleActionBtn}
+                        onPress={() => callPhoneNumber(detailOrder.rider_phone)}
+                      >
+                        <TabIcon name="phone" size={18} color={MERCHANT_COLORS.navy} />
+                      </TouchableOpacity>
+                    ) : null}
+                  </View>
+                </View>
+              )}
+
+              {/* Customer & Itemized Order Card */}
+              <View style={styles.detailCard}>
+                <View style={styles.personRow}>
+                  <View style={[styles.personAvatar, { backgroundColor: MERCHANT_COLORS.blueBg }]}>
+                    <TabIcon name="user" size={19} color={MERCHANT_COLORS.blue} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.personName}>
+                      ผู้ซื้อ - {detailOrder.customer_name || 'ลูกค้า DUMRI'}
+                    </Text>
+                    {detailOrder.drop_address ? (
+                      <Text style={styles.personSub} numberOfLines={1}>
+                        {detailOrder.drop_address}
+                      </Text>
+                    ) : null}
+                  </View>
+                  <View style={{ flexDirection: 'row', gap: 8 }}>
+                    <TouchableOpacity
+                      style={styles.circleActionBtn}
+                      onPress={() => {
+                        setDetailOrderId(null);
+                        router.push(`/chat?orderId=${detailOrder.id}` as any);
+                      }}
+                    >
+                      <TabIcon name="chat" size={18} color={MERCHANT_COLORS.navy} />
+                    </TouchableOpacity>
+                    {detailOrder.contact_phone ? (
+                      <TouchableOpacity
+                        style={styles.circleActionBtn}
+                        onPress={() => callPhoneNumber(detailOrder.contact_phone)}
+                      >
+                        <TabIcon name="phone" size={18} color={MERCHANT_COLORS.navy} />
+                      </TouchableOpacity>
+                    ) : null}
+                  </View>
+                </View>
+
+                <View style={styles.detailDivider} />
+
+                {/* Itemized Lines */}
+                {(Array.isArray(detailOrder.order_items) ? detailOrder.order_items : []).map(
+                  (it: any, idx: number) => (
+                    <View key={it.id || idx} style={styles.receiptItemRow}>
+                      <View style={{ flex: 1, paddingRight: 10 }}>
+                        <Text style={styles.receiptItemName}>
+                          {it.quantity} x {it.item_name}
+                        </Text>
+                        {Array.isArray(it.order_item_options) &&
+                          it.order_item_options.map((opt: any, oIdx: number) => (
+                            <Text key={oIdx} style={styles.receiptOptionText}>
+                              - {opt.option_name}
+                            </Text>
+                          ))}
+                        {it.note ? (
+                          <Text style={styles.receiptNoteText}>- หมายเหตุ: {it.note}</Text>
+                        ) : null}
+                      </View>
+                      <Text style={styles.receiptItemPrice}>
+                        ฿{Number(it.line_total || 0).toFixed(2)}
+                      </Text>
+                    </View>
+                  )
+                )}
+
+                <View style={styles.detailDivider} />
+
+                {/* Transparent DUMRI Financial Breakdown */}
+                <View style={styles.summaryRow}>
+                  <Text style={styles.summaryLabel}>ยอดรวมค่าอาหาร</Text>
+                  <Text style={styles.summaryValue}>
+                    ฿{Number(detailOrder.subtotal || 0).toFixed(2)}
+                  </Text>
+                </View>
+                <View style={styles.summaryRow}>
+                  <Text style={styles.summaryLabel}>
+                    หัก GP ({detailOrder.gp_percent ?? 5}%) + ค่าระบบ (฿
+                    {detailOrder.merchant_platform_fee ?? 2})
+                  </Text>
+                  <Text style={styles.summaryDeduction}>
+                    -฿
+                    {Math.max(
+                      0,
+                      Number(detailOrder.subtotal || 0) - computeNetPayout(detailOrder)
+                    ).toFixed(2)}
+                  </Text>
+                </View>
+                <View style={[styles.summaryRow, { marginTop: 8 }]}>
+                  <Text style={styles.summaryNetLabel}>
+                    ยอดรับสุทธิร้านค้า (
+                    {(detailOrder.order_items || []).reduce(
+                      (s: number, it: any) => s + Number(it.quantity || 1),
+                      0
+                    ) || 1}{' '}
+                    รายการ)
+                  </Text>
+                  <Text style={styles.summaryNetValue}>
+                    ฿{computeNetPayout(detailOrder).toFixed(2)}
+                  </Text>
+                </View>
+              </View>
+
+              {/* Other Info Card (Screenshot 9 & 10) */}
+              <View style={styles.detailCard}>
+                <Text style={styles.otherInfoHeader}>ข้อมูลอื่นๆ</Text>
+                <View style={styles.infoMetaRow}>
+                  <Text style={styles.infoMetaLabel}>เลขที่คำสั่งซื้อ</Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    <Text style={styles.infoMetaValue}>
+                      #{detailOrder.order_no || detailOrder.id}
+                    </Text>
+                    <TouchableOpacity
+                      onPress={() => handleCopyOrderNo(String(detailOrder.order_no || detailOrder.id))}
+                    >
+                      <Text style={styles.copyBtnText}>
+                        {copiedOrderNo ? 'คัดลอกแล้ว' : 'คัดลอก'}
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+                <View style={styles.infoMetaRow}>
+                  <Text style={styles.infoMetaLabel}>เวลาที่ทำรายการ</Text>
+                  <Text style={styles.infoMetaValue}>{formatDateLabel(detailOrder.created_at)}</Text>
+                </View>
+                <View style={styles.infoMetaRow}>
+                  <Text style={styles.infoMetaLabel}>วิธีชำระเงิน</Text>
+                  <Text style={styles.infoMetaValue}>
+                    {detailOrder.payment_method === 'cash' ? 'เงินสดปลายทาง' : 'พร้อมเพย์ QR'}
+                  </Text>
+                </View>
+                <View style={styles.infoMetaRow}>
+                  <Text style={styles.infoMetaLabel}>เวลาเตรียมอาหารที่แนะนำ</Text>
+                  <Text style={styles.infoMetaValue}>{prepTimeMin} นาที</Text>
+                </View>
+                {detailOrder.completed_at ? (
+                  <View style={styles.infoMetaRow}>
+                    <Text style={styles.infoMetaLabel}>เวลาที่เสร็จสิ้น</Text>
+                    <Text style={styles.infoMetaValue}>{formatDateLabel(detailOrder.completed_at)}</Text>
+                  </View>
+                ) : null}
+
+                <TouchableOpacity
+                  style={styles.reportOrderLink}
+                  onPress={() => {
+                    setSelectedReportOrder(detailOrder);
+                    setReportModalVisible(true);
+                  }}
+                >
+                  <Text style={styles.reportOrderLinkText}>แจ้งปัญหาเกี่ยวกับคำสั่งซื้อนี้</Text>
+                </TouchableOpacity>
+              </View>
+            </ScrollView>
+
+            {/* Sticky Bottom Action Bar (Screenshots 9 & 10) */}
+            {!['delivered', 'cancelled', 'merchant_rejected'].includes(detailOrder.status) && (
+              <View style={[styles.detailStickyBar, { paddingBottom: sheetBottomPad }]}>
+                <TouchableOpacity
+                  style={styles.stickyCancelBtn}
+                  onPress={() => openRejectModal(detailOrder.id)}
+                  disabled={processingId === detailOrder.id}
+                >
+                  <Text style={styles.stickyCancelText}>ยกเลิก</Text>
+                </TouchableOpacity>
+
+                {detailOrder.status === 'placed' && (
+                  <TouchableOpacity
+                    style={styles.stickyPrimaryBtn}
+                    onPress={() => handleUpdateStatus(detailOrder.id, 'preparing')}
+                    disabled={processingId === detailOrder.id}
+                  >
+                    <Text style={styles.stickyPrimaryText}>รับออเดอร์ & เริ่มปรุง</Text>
+                  </TouchableOpacity>
+                )}
+
+                {['merchant_confirmed', 'merchant_accepted', 'preparing'].includes(
+                  detailOrder.status
+                ) && (
+                  <TouchableOpacity
+                    style={styles.stickyPrimaryBtn}
+                    onPress={() => handleUpdateStatus(detailOrder.id, 'ready_for_pickup')}
+                    disabled={processingId === detailOrder.id}
+                  >
+                    <Text style={styles.stickyPrimaryText}>เตรียมเสร็จแล้ว</Text>
+                  </TouchableOpacity>
+                )}
+
+                {detailOrder.status === 'ready_for_pickup' &&
+                  detailOrder.delivery_mode === 'pickup' && (
+                    <TouchableOpacity
+                      style={styles.stickyPrimaryBtn}
+                      onPress={() => handleUpdateStatus(detailOrder.id, 'delivered')}
+                      disabled={processingId === detailOrder.id}
+                    >
+                      <Text style={styles.stickyPrimaryText}>ส่งมอบให้ลูกค้าแล้ว</Text>
+                    </TouchableOpacity>
+                  )}
+              </View>
+            )}
+          </SafeAreaView>
+        )}
       </Modal>
 
-      {/* Incoming Order Alert Modal (เด้งเตือนออเดอร์ใหม่) */}
-      <Modal visible={!!incomingOrder} transparent animationType="slide">
-        <View style={styles.modalOverlay}>
+      {/* Incoming New Order Alert Modal */}
+      <Modal
+        visible={!!incomingOrder}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setIncomingOrder(null)}
+      >
+        <View style={styles.modalBackdrop}>
           <View style={styles.incomingCard}>
             <View style={styles.incomingBadge}>
-              <Text style={styles.incomingBadgeText}>🔔 มีออเดอร์ใหม่เข้ามาแล้ว!</Text>
+              <Text style={styles.incomingBadgeText}>ออเดอร์ใหม่เข้า!</Text>
             </View>
-
             <Text style={styles.incomingOrderNo}>
-              บิล #{incomingOrder?.order_no || incomingOrder?.id}
+              #{incomingOrder?.order_no || incomingOrder?.id}
             </Text>
-            <Text style={styles.incomingCustomer}>
-              ลูกค้า: {incomingOrder?.customer_name || 'ลูกค้า Dum-Ri'}
+            <Text style={styles.incomingAmount}>
+              ยอดอาหาร ฿{Number(incomingOrder?.subtotal || 0).toFixed(2)}
             </Text>
-            <Text style={styles.incomingAddress} numberOfLines={1}>
-              📍 จัดส่ง: {incomingOrder?.delivery_address || incomingOrder?.drop_address || 'ที่อยู่จัดส่ง'}
-            </Text>
-
-            <View style={styles.incomingItemsList}>
-              <Text style={styles.incomingItemsHeader}>รายการอาหารที่สั่ง:</Text>
-              {(incomingOrder?.items || incomingOrder?.order_items || []).map((it: any, idx: number) => (
-                <Text key={idx} style={styles.incomingItemText}>
-                  • {it.name || it.item_name} x {it.quantity}
-                </Text>
-              ))}
-            </View>
-
-            <View style={styles.incomingPriceRow}>
-              <Text style={styles.incomingPriceLabel}>ยอดร้านค้ารับสุทธิ (หัก GP 7%):</Text>
-              <Text style={styles.incomingPriceVal}>
-                ฿{incomingOrder?.merchant_payout || Number(((Number(incomingOrder?.subtotal || 0) * 93) / 100).toFixed(2))}
-              </Text>
-            </View>
-
-            <View style={styles.incomingActions}>
+            <View style={styles.incomingBtnRow}>
               <TouchableOpacity
-                style={styles.incomingDismissBtn}
-                onPress={() => setIncomingOrder(null)}
-              >
-                <Text style={styles.incomingDismissText}>ดูในรายการ</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.incomingAcceptBtn}
-                onPress={async () => {
-                  const targetId = incomingOrder.id;
+                style={styles.stickyCancelBtn}
+                onPress={() => {
+                  const id = incomingOrder?.id;
                   setIncomingOrder(null);
-                  await handleUpdateStatus(targetId, 'preparing');
+                  if (id) openRejectModal(id);
                 }}
               >
-                <Text style={styles.incomingAcceptText}>✅ รับออเดอร์ & เริ่มปรุง</Text>
+                <Text style={styles.stickyCancelText}>ปฏิเสธ</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.stickyPrimaryBtn}
+                onPress={async () => {
+                  const id = incomingOrder?.id;
+                  setIncomingOrder(null);
+                  if (id) await handleUpdateStatus(id, 'preparing');
+                }}
+              >
+                <Text style={styles.stickyPrimaryText}>รับออเดอร์เลย</Text>
               </TouchableOpacity>
             </View>
           </View>
         </View>
       </Modal>
+
+      {/* Reject / Cancel Reason Modal */}
+      <Modal
+        visible={showRejectModal}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setShowRejectModal(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.rejectSheet, { paddingBottom: sheetBottomPad }]}>
+            <Text style={styles.rejectTitle}>ระบุเหตุผลการยกเลิกคำสั่งซื้อ</Text>
+            <Text style={styles.rejectSub}>
+              หากเมนูมีการตั้งสต็อก ระบบจะคืนจำนวนสต็อกให้อัตโนมัติทันที
+            </Text>
+            <View style={styles.reasonChipsWrap}>
+              {REJECT_REASONS.map((r) => (
+                <TouchableOpacity
+                  key={r}
+                  style={[styles.reasonChip, rejectReason === r && styles.reasonChipActive]}
+                  onPress={() => setRejectReason(r)}
+                >
+                  <Text
+                    style={[
+                      styles.reasonChipText,
+                      rejectReason === r && styles.reasonChipTextActive,
+                    ]}
+                  >
+                    {r}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+            <TextInput
+              style={styles.rejectInput}
+              placeholder="หรือพิมพ์เหตุผลเพิ่มเติม..."
+              placeholderTextColor={MERCHANT_COLORS.textSubtle}
+              value={rejectReason}
+              onChangeText={setRejectReason}
+            />
+            <View style={styles.incomingBtnRow}>
+              <TouchableOpacity
+                style={styles.stickyCancelBtn}
+                onPress={() => setShowRejectModal(false)}
+              >
+                <Text style={styles.stickyCancelText}>ย้อนกลับ</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.stickyPrimaryBtn, { backgroundColor: MERCHANT_COLORS.red }]}
+                onPress={confirmReject}
+              >
+                <Text style={[styles.stickyPrimaryText, { color: '#FFFFFF' }]}>ยืนยันการยกเลิก</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Preserved Modals */}
+      <ReportIssueModal
+        visible={reportModalVisible}
+        onClose={() => {
+          setReportModalVisible(false);
+          setSelectedReportOrder(null);
+        }}
+        reporterRole="merchant"
+        reporterId={merchantId}
+        reporterName={shopDisplayName}
+        reporterPhone={profile?.phone || ''}
+        orderId={selectedReportOrder?.id ?? null}
+        orderNo={selectedReportOrder?.order_no ?? null}
+        merchantId={merchantId}
+        merchantName={shopDisplayName}
+        riderId={selectedReportOrder?.rider_id ?? null}
+        riderName={selectedReportOrder?.rider_name ?? null}
+        addressText={selectedReportOrder?.drop_address ?? null}
+      />
+
+      <MerchantReceiptModal
+        visible={!!receiptModalOrder}
+        onClose={() => setReceiptModalOrder(null)}
+        order={receiptModalOrder}
+        merchantId={merchantId}
+        shopName={shopDisplayName}
+        onOpenPrinterSettings={() => setPrinterModalVisible(true)}
+      />
+
+      <MerchantPrinterPosModal
+        visible={printerModalVisible}
+        onClose={() => setPrinterModalVisible(false)}
+        merchantId={merchantId}
+        shopName={shopDisplayName}
+        onSaved={(nextCfg) => {
+          setPrinterCfg(nextCfg);
+          refreshPrinterLiveStatus(nextCfg);
+        }}
+      />
     </SafeAreaView>
   );
 }
@@ -569,499 +1155,614 @@ export default function MerchantOrdersScreen() {
 const styles = StyleSheet.create({
   safeContainer: {
     flex: 1,
-    backgroundColor: '#050505',
+    backgroundColor: MERCHANT_COLORS.canvas,
   },
-  header: {
+  topHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    backgroundColor: MERCHANT_COLORS.surface,
     paddingHorizontal: 16,
-    paddingTop: Platform.OS === 'android' ? 36 : 10,
-    paddingBottom: 14,
-    borderBottomWidth: 1,
-    borderBottomColor: '#18181B',
-    backgroundColor: '#0A0A0A',
+    paddingTop: Platform.OS === 'android' ? 38 : 12,
+    paddingBottom: 12,
   },
-  brandRow: {
+  topHeaderLeft: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 10,
+    flex: 1,
   },
-  logoBadge: {
+  headerTitle: {
+    fontSize: 20,
+    color: MERCHANT_COLORS.textPrimary,
+    ...makeFontStyle('800'),
+  },
+  hoursPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: MERCHANT_RADIUS.pill,
+    borderWidth: 1,
+    borderColor: MERCHANT_COLORS.border,
+    backgroundColor: MERCHANT_COLORS.surface,
+  },
+  hoursDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+  },
+  hoursPillText: {
+    fontSize: 12,
+    color: MERCHANT_COLORS.textSecondary,
+    ...makeFontStyle('600'),
+  },
+  topHeaderRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  iconBtn: {
     width: 38,
     height: 38,
-    borderRadius: 8,
-    backgroundColor: '#FACC15',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 10,
-  },
-  logoText: {
-    color: '#000000',
-    fontSize: 22,
-    fontWeight: '900',
-  },
-  brandTitle: {
-    color: '#FFFFFF',
-    fontSize: 16,
-    fontWeight: '900',
-  },
-  shopSub: {
-    color: '#A1A1AA',
-    fontSize: 12,
-  },
-  refreshBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 8,
-    backgroundColor: '#1E1E22',
+    borderRadius: MERCHANT_RADIUS.pill,
+    backgroundColor: MERCHANT_COLORS.surfaceMuted,
+    borderWidth: 1,
+    borderColor: MERCHANT_COLORS.divider,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  tabContainer: {
+  searchBarWrap: {
     flexDirection: 'row',
-    backgroundColor: '#121214',
-    padding: 6,
+    alignItems: 'center',
+    backgroundColor: MERCHANT_COLORS.surface,
+    paddingHorizontal: 16,
+    paddingBottom: 10,
+    gap: 8,
+  },
+  searchInput: {
+    flex: 1,
+    backgroundColor: MERCHANT_COLORS.canvas,
+    borderRadius: MERCHANT_RADIUS.md,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    fontSize: 14,
+    color: MERCHANT_COLORS.textPrimary,
+  },
+  searchClear: {
+    fontSize: 14,
+    color: MERCHANT_COLORS.textMuted,
+    paddingHorizontal: 6,
+  },
+  tabsBar: {
+    flexDirection: 'row',
+    backgroundColor: MERCHANT_COLORS.surface,
     borderBottomWidth: 1,
-    borderBottomColor: '#1F1F23',
+    borderBottomColor: MERCHANT_COLORS.divider,
   },
   tabBtn: {
     flex: 1,
-    paddingVertical: 10,
     alignItems: 'center',
-    borderRadius: 10,
+    paddingVertical: 12,
+    position: 'relative',
   },
-  tabBtnActive: {
-    backgroundColor: '#FACC15',
-  },
-  tabText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#A1A1AA',
-  },
-  tabTextActive: {
-    color: '#000000',
-    fontWeight: '900',
-  },
-  centerContainer: {
-    flex: 1,
-    justifyContent: 'center',
+  tabLabelRow: {
+    flexDirection: 'row',
     alignItems: 'center',
+    gap: 5,
   },
-  loadingText: {
-    color: '#A1A1AA',
-    fontSize: 13,
-    marginTop: 12,
+  tabLabel: {
+    fontSize: 14,
+    color: MERCHANT_COLORS.textMuted,
+    ...makeFontStyle('700'),
   },
-  container: {
+  tabLabelActive: {
+    color: MERCHANT_COLORS.navy,
+    ...makeFontStyle('800'),
+  },
+  tabCountBadge: {
+    backgroundColor: MERCHANT_COLORS.surfaceMuted,
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: MERCHANT_RADIUS.pill,
+  },
+  tabCountBadgeActive: {
+    backgroundColor: MERCHANT_COLORS.gold,
+  },
+  tabCountText: {
+    fontSize: 11,
+    color: MERCHANT_COLORS.textSecondary,
+    ...makeFontStyle('800'),
+  },
+  tabCountTextActive: {
+    color: MERCHANT_COLORS.navy,
+  },
+  tabUnderline: {
+    position: 'absolute',
+    bottom: 0,
+    left: '16%',
+    right: '16%',
+    height: 3,
+    borderTopLeftRadius: 3,
+    borderTopRightRadius: 3,
+    backgroundColor: MERCHANT_COLORS.goldDeep,
+  },
+  scrollView: {
     flex: 1,
   },
-  content: {
+  scrollContent: {
+    padding: 12,
+    paddingBottom: 32,
+    gap: 10,
+  },
+  orderCard: {
+    backgroundColor: MERCHANT_COLORS.surface,
+    borderRadius: MERCHANT_RADIUS.md,
     padding: 16,
-    paddingBottom: 40,
+    borderWidth: 1,
+    borderColor: MERCHANT_COLORS.divider,
+    ...MERCHANT_SHADOW,
   },
-  emptyContainer: {
-    padding: 40,
+  orderCardNew: {
+    borderColor: MERCHANT_COLORS.goldDeep,
+    borderWidth: 1.5,
+  },
+  orderCardTopRow: {
+    flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
   },
-  emptyIcon: {
-    fontSize: 48,
-    marginBottom: 12,
+  orderNoText: {
+    fontSize: 20,
+    color: MERCHANT_COLORS.textPrimary,
+    ...makeFontStyle('900'),
+  },
+  statusPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: MERCHANT_RADIUS.pill,
+  },
+  statusPillText: {
+    fontSize: 12,
+    ...makeFontStyle('700'),
+  },
+  orderTimeSub: {
+    fontSize: 12,
+    color: MERCHANT_COLORS.textSubtle,
+    marginTop: 4,
+    ...makeFontStyle('500'),
+  },
+  orderCustomerLine: {
+    fontSize: 14,
+    color: MERCHANT_COLORS.textPrimary,
+    marginTop: 10,
+    ...makeFontStyle('700'),
+  },
+  orderItemsPreview: {
+    fontSize: 13,
+    color: MERCHANT_COLORS.textMuted,
+    marginTop: 3,
+  },
+  orderCardBottomRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 12,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: MERCHANT_COLORS.divider,
+  },
+  orderNetText: {
+    fontSize: 14,
+    color: MERCHANT_COLORS.textPrimary,
+    ...makeFontStyle('800'),
+  },
+  quickAcceptBtn: {
+    backgroundColor: MERCHANT_COLORS.gold,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: MERCHANT_RADIUS.sm,
+  },
+  quickAcceptText: {
+    fontSize: 13,
+    color: MERCHANT_COLORS.navy,
+    ...makeFontStyle('800'),
+  },
+  quickReadyBtn: {
+    backgroundColor: MERCHANT_COLORS.navy,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: MERCHANT_RADIUS.sm,
+  },
+  quickReadyText: {
+    fontSize: 13,
+    color: MERCHANT_COLORS.gold,
+    ...makeFontStyle('800'),
+  },
+  endOfListText: {
+    textAlign: 'center',
+    fontSize: 13,
+    color: MERCHANT_COLORS.textSubtle,
+    paddingVertical: 14,
+  },
+  emptyBox: {
+    alignItems: 'center',
+    paddingVertical: 64,
+    paddingHorizontal: 24,
+  },
+  emptyIconCircle: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    backgroundColor: MERCHANT_COLORS.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 14,
+    borderWidth: 1,
+    borderColor: MERCHANT_COLORS.divider,
   },
   emptyTitle: {
     fontSize: 16,
-    fontWeight: '800',
-    color: '#FFFFFF',
-    marginBottom: 6,
+    color: MERCHANT_COLORS.textPrimary,
+    ...makeFontStyle('700'),
   },
-  emptySubtitle: {
+  emptySub: {
     fontSize: 13,
-    color: '#71717A',
+    color: MERCHANT_COLORS.textMuted,
     textAlign: 'center',
-    lineHeight: 18,
+    marginTop: 6,
+    lineHeight: 19,
   },
-  orderCard: {
-    backgroundColor: '#121214',
-    borderWidth: 1,
-    borderColor: '#242428',
-    borderRadius: 16,
-    padding: 16,
-    marginBottom: 14,
+  // Full Detail Modal
+  detailSafe: {
+    flex: 1,
+    backgroundColor: MERCHANT_COLORS.canvas,
   },
-  orderHeader: {
+  detailTopBar: {
     flexDirection: 'row',
+    alignItems: 'center',
     justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    marginBottom: 12,
+    backgroundColor: MERCHANT_COLORS.surface,
+    paddingHorizontal: 14,
+    paddingTop: Platform.OS === 'android' ? 36 : 10,
+    paddingBottom: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: MERCHANT_COLORS.divider,
   },
-  orderIdText: {
+  detailBackBtn: {
+    width: 38,
+    height: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  detailBackArrow: {
+    fontSize: 22,
+    color: MERCHANT_COLORS.navy,
+    ...makeFontStyle('700'),
+  },
+  detailTopTitle: {
     fontSize: 17,
-    fontWeight: '900',
-    color: '#FACC15',
+    color: MERCHANT_COLORS.textPrimary,
+    ...makeFontStyle('800'),
   },
-  timeText: {
+  detailPrintBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: MERCHANT_RADIUS.pill,
+    backgroundColor: MERCHANT_COLORS.goldTint,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  detailPrintIcon: {
+    fontSize: 18,
+  },
+  detailScroll: {
+    flex: 1,
+  },
+  detailScrollContent: {
+    padding: 12,
+    paddingBottom: 28,
+    gap: 10,
+  },
+  detailCard: {
+    backgroundColor: MERCHANT_COLORS.surface,
+    borderRadius: MERCHANT_RADIUS.md,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: MERCHANT_COLORS.divider,
+  },
+  detailOrderNo: {
+    fontSize: 22,
+    color: MERCHANT_COLORS.textPrimary,
+    ...makeFontStyle('900'),
+  },
+  detailStatusRight: {
+    fontSize: 14,
+    ...makeFontStyle('700'),
+  },
+  detailTimestamp: {
     fontSize: 13,
-    color: '#A1A1AA',
+    color: MERCHANT_COLORS.textSubtle,
+    marginTop: 4,
+  },
+  countdownBox: {
+    marginTop: 14,
+    backgroundColor: MERCHANT_COLORS.goldTint,
+    borderWidth: 1,
+    borderColor: MERCHANT_COLORS.goldBorder,
+    borderRadius: MERCHANT_RADIUS.sm,
+    padding: 12,
+  },
+  countdownMain: {
+    fontSize: 15,
+    color: MERCHANT_COLORS.navy,
+    ...makeFontStyle('800'),
+  },
+  countdownSub: {
+    fontSize: 12,
+    color: MERCHANT_COLORS.textMuted,
+    marginTop: 3,
+  },
+  personRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  personAvatar: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  personName: {
+    fontSize: 15,
+    color: MERCHANT_COLORS.textPrimary,
+    ...makeFontStyle('700'),
+  },
+  personSub: {
+    fontSize: 12,
+    color: MERCHANT_COLORS.textMuted,
     marginTop: 2,
   },
-  statusBadge: {
-    backgroundColor: 'rgba(250, 204, 21, 0.15)',
-    paddingVertical: 5,
-    paddingHorizontal: 10,
-    borderRadius: 8,
+  circleActionBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: MERCHANT_COLORS.surfaceMuted,
     borderWidth: 1,
-    borderColor: '#FACC15',
+    borderColor: MERCHANT_COLORS.border,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  statusBadgeText: {
-    color: '#FACC15',
-    fontSize: 12,
-    fontWeight: '800',
+  detailDivider: {
+    height: 1,
+    backgroundColor: MERCHANT_COLORS.divider,
+    marginVertical: 14,
   },
-  statusBadgeDelivered: {
-    backgroundColor: 'rgba(34, 197, 94, 0.15)',
-    borderColor: '#22C55E',
-  },
-  statusBadgeTextDelivered: {
-    color: '#4ADE80',
-  },
-  statusBadgeRejected: {
-    backgroundColor: 'rgba(239, 68, 68, 0.15)',
-    borderColor: '#EF4444',
-  },
-  statusBadgeTextRejected: {
-    color: '#EF4444',
-  },
-  customerBox: {
-    backgroundColor: '#18181B',
-    padding: 12,
-    borderRadius: 10,
-    marginBottom: 12,
-    gap: 4,
-  },
-  customerName: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: '#FFFFFF',
-  },
-  customerPhone: {
-    fontSize: 14,
-    color: '#A1A1AA',
-  },
-  customerAddress: {
-    fontSize: 14,
-    color: '#D4D4D8',
-    lineHeight: 18,
-  },
-  itemsBox: {
-    marginBottom: 12,
-  },
-  itemsHeader: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: '#A1A1AA',
-    marginBottom: 6,
-  },
-  itemRow: {
+  receiptItemRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'flex-start',
-    paddingVertical: 4,
-  },
-  itemName: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: '#FFFFFF',
-  },
-  itemOptions: {
-    fontSize: 13,
-    color: '#FACC15',
-    fontWeight: '600',
-  },
-  itemNote: {
-    fontSize: 13,
-    color: '#FB923C',
-    fontStyle: 'italic',
-  },
-  itemPrice: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: '#FFFFFF',
-  },
-  financialRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    backgroundColor: '#19191D',
-    padding: 12,
-    borderRadius: 10,
-    marginBottom: 12,
-  },
-  financialLabel: {
-    fontSize: 13,
-    color: '#A1A1AA',
-  },
-  netLabel: {
-    fontSize: 12,
-    color: '#9CA3AF',
-    textTransform: 'uppercase',
-  },
-  netAmount: {
-    fontSize: 19,
-    fontWeight: '900',
-    color: '#4ADE80',
-  },
-  actionRow: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  btnAction: {
-    flex: 1,
-    height: 44,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  btnReject: {
-    backgroundColor: '#271212',
-    borderWidth: 1,
-    borderColor: '#7F1D1D',
-    flex: 0.4,
-  },
-  btnRejectText: {
-    color: '#F87171',
-    fontWeight: '800',
-    fontSize: 13,
-  },
-  btnAccept: {
-    backgroundColor: '#FACC15',
-    flex: 0.6,
-  },
-  btnAcceptText: {
-    color: '#000000',
-    fontWeight: '900',
-    fontSize: 13,
-  },
-  btnReady: {
-    backgroundColor: '#22C55E',
-  },
-  btnReadyText: {
-    color: '#000000',
-    fontWeight: '900',
-    fontSize: 14,
-  },
-  waitingRiderBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#1C1917',
-    padding: 12,
-    borderRadius: 10,
-    width: '100%',
-  },
-  waitingRiderText: {
-    color: '#FACC15',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.85)',
-    justifyContent: 'center',
-    padding: 20,
-  },
-  modalCard: {
-    backgroundColor: '#121214',
-    borderWidth: 1,
-    borderColor: '#2A2A2E',
-    borderRadius: 18,
-    padding: 20,
-  },
-  modalTitle: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: '#FFFFFF',
-    marginBottom: 4,
-  },
-  modalSub: {
-    fontSize: 12,
-    color: '#71717A',
-    marginBottom: 14,
-  },
-  modalInput: {
-    backgroundColor: '#1A1A1D',
-    borderWidth: 1,
-    borderColor: '#2E2E34',
-    borderRadius: 12,
-    padding: 12,
-    color: '#FFFFFF',
-    fontSize: 14,
-    textAlignVertical: 'top',
-    height: 80,
-    marginBottom: 16,
-  },
-  modalBtnRow: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  modalCancelBtn: {
-    flex: 1,
-    height: 44,
-    borderRadius: 10,
-    backgroundColor: '#1E1E22',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  modalCancelText: {
-    color: '#A1A1AA',
-    fontWeight: '700',
-    fontSize: 14,
-  },
-  modalConfirmBtn: {
-    flex: 1,
-    height: 44,
-    borderRadius: 10,
-    backgroundColor: '#EF4444',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  modalConfirmText: {
-    color: '#FFFFFF',
-    fontWeight: '800',
-    fontSize: 14,
-  },
-  testRoleBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: '#18181B',
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: '#27272A',
-  },
-  testRoleLabel: {
-    color: '#A1A1AA',
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  testRoleButtons: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  rolePill: {
-    backgroundColor: '#27272A',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 8,
-  },
-  rolePillText: {
-    color: '#E4E4E7',
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  incomingCard: {
-    backgroundColor: '#121214',
-    borderWidth: 2,
-    borderColor: '#FACC15',
-    borderRadius: 20,
-    padding: 20,
-    width: '90%',
-    maxWidth: 420,
-    shadowColor: '#FACC15',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.35,
-    shadowRadius: 16,
-    elevation: 10,
-  },
-  incomingBadge: {
-    backgroundColor: '#FACC15',
-    alignSelf: 'flex-start',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 6,
     marginBottom: 10,
   },
-  incomingBadgeText: {
-    color: '#000000',
-    fontWeight: '900',
-    fontSize: 13,
-  },
-  incomingOrderNo: {
-    color: '#FFFFFF',
-    fontSize: 20,
-    fontWeight: '900',
-    marginBottom: 4,
-  },
-  incomingCustomer: {
-    color: '#E4E4E7',
-    fontSize: 15,
-    marginBottom: 2,
-    fontWeight: '700',
-  },
-  incomingAddress: {
-    color: '#D4D4D8',
+  receiptItemName: {
     fontSize: 14,
-    marginBottom: 12,
+    color: MERCHANT_COLORS.textPrimary,
+    ...makeFontStyle('700'),
   },
-  incomingItemsList: {
-    backgroundColor: '#18181B',
-    borderRadius: 10,
-    padding: 10,
-    marginBottom: 12,
+  receiptOptionText: {
+    fontSize: 12,
+    color: MERCHANT_COLORS.textMuted,
+    marginLeft: 14,
+    marginTop: 2,
   },
-  incomingItemsHeader: {
-    color: '#A1A1AA',
-    fontSize: 13,
-    fontWeight: '700',
-    marginBottom: 4,
+  receiptNoteText: {
+    fontSize: 12,
+    color: MERCHANT_COLORS.amber,
+    marginLeft: 14,
+    marginTop: 2,
   },
-  incomingItemText: {
-    color: '#FFFFFF',
+  receiptItemPrice: {
     fontSize: 14,
-    lineHeight: 20,
+    color: MERCHANT_COLORS.textPrimary,
+    ...makeFontStyle('700'),
   },
-  incomingPriceRow: {
+  summaryRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'baseline',
-    marginBottom: 16,
+    alignItems: 'center',
+    marginBottom: 6,
   },
-  incomingPriceLabel: {
-    color: '#A1A1AA',
-    fontSize: 14,
+  summaryLabel: {
+    fontSize: 13,
+    color: MERCHANT_COLORS.textSecondary,
   },
-  incomingPriceVal: {
-    color: '#4ADE80',
-    fontSize: 22,
-    fontWeight: '900',
+  summaryValue: {
+    fontSize: 13,
+    color: MERCHANT_COLORS.textPrimary,
+    ...makeFontStyle('700'),
   },
-  incomingActions: {
+  summaryDeduction: {
+    fontSize: 13,
+    color: MERCHANT_COLORS.red,
+    ...makeFontStyle('700'),
+  },
+  summaryNetLabel: {
+    fontSize: 15,
+    color: MERCHANT_COLORS.textPrimary,
+    ...makeFontStyle('800'),
+  },
+  summaryNetValue: {
+    fontSize: 17,
+    color: MERCHANT_COLORS.goldDark,
+    ...makeFontStyle('900'),
+  },
+  otherInfoHeader: {
+    fontSize: 15,
+    color: MERCHANT_COLORS.textPrimary,
+    marginBottom: 10,
+    ...makeFontStyle('800'),
+  },
+  infoMetaRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 7,
+  },
+  infoMetaLabel: {
+    fontSize: 13,
+    color: MERCHANT_COLORS.textMuted,
+  },
+  infoMetaValue: {
+    fontSize: 13,
+    color: MERCHANT_COLORS.textPrimary,
+    ...makeFontStyle('600'),
+  },
+  copyBtnText: {
+    fontSize: 12,
+    color: MERCHANT_COLORS.goldDark,
+    ...makeFontStyle('800'),
+  },
+  reportOrderLink: {
+    marginTop: 12,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: MERCHANT_COLORS.divider,
+    alignItems: 'center',
+  },
+  reportOrderLinkText: {
+    fontSize: 13,
+    color: MERCHANT_COLORS.red,
+    ...makeFontStyle('700'),
+  },
+  detailStickyBar: {
     flexDirection: 'row',
     gap: 10,
+    backgroundColor: MERCHANT_COLORS.surface,
+    paddingHorizontal: 14,
+    paddingTop: 12,
+    paddingBottom: Platform.OS === 'ios' ? 28 : 14,
+    borderTopWidth: 1,
+    borderTopColor: MERCHANT_COLORS.divider,
   },
-  incomingDismissBtn: {
+  stickyCancelBtn: {
     flex: 1,
-    backgroundColor: '#27272A',
-    height: 46,
-    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: MERCHANT_COLORS.borderStrong,
+    borderRadius: MERCHANT_RADIUS.sm,
+    paddingVertical: 13,
     alignItems: 'center',
-    justifyContent: 'center',
+    backgroundColor: MERCHANT_COLORS.surface,
   },
-  incomingDismissText: {
-    color: '#A1A1AA',
-    fontSize: 13,
-    fontWeight: '700',
+  stickyCancelText: {
+    fontSize: 14,
+    color: MERCHANT_COLORS.textPrimary,
+    ...makeFontStyle('700'),
   },
-  incomingAcceptBtn: {
-    flex: 1.8,
-    backgroundColor: '#FACC15',
-    height: 46,
-    borderRadius: 10,
+  stickyPrimaryBtn: {
+    flex: 1.3,
+    backgroundColor: MERCHANT_COLORS.gold,
+    borderRadius: MERCHANT_RADIUS.sm,
+    paddingVertical: 13,
     alignItems: 'center',
-    justifyContent: 'center',
   },
-  incomingAcceptText: {
-    color: '#000000',
+  stickyPrimaryText: {
+    fontSize: 14,
+    color: MERCHANT_COLORS.navy,
+    ...makeFontStyle('800'),
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.55)',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  incomingCard: {
+    backgroundColor: MERCHANT_COLORS.surface,
+    borderRadius: MERCHANT_RADIUS.lg,
+    padding: 22,
+    alignItems: 'center',
+  },
+  incomingBadge: {
+    backgroundColor: MERCHANT_COLORS.gold,
+    paddingHorizontal: 14,
+    paddingVertical: 5,
+    borderRadius: MERCHANT_RADIUS.pill,
+  },
+  incomingBadgeText: {
     fontSize: 13,
-    fontWeight: '900',
+    color: MERCHANT_COLORS.navy,
+    ...makeFontStyle('900'),
+  },
+  incomingOrderNo: {
+    fontSize: 28,
+    color: MERCHANT_COLORS.textPrimary,
+    marginTop: 12,
+    ...makeFontStyle('900'),
+  },
+  incomingAmount: {
+    fontSize: 16,
+    color: MERCHANT_COLORS.emerald,
+    marginTop: 4,
+    marginBottom: 18,
+    ...makeFontStyle('800'),
+  },
+  incomingBtnRow: {
+    flexDirection: 'row',
+    gap: 10,
+    width: '100%',
+  },
+  rejectSheet: {
+    backgroundColor: MERCHANT_COLORS.surface,
+    borderRadius: MERCHANT_RADIUS.lg,
+    padding: 20,
+  },
+  rejectTitle: {
+    fontSize: 17,
+    color: MERCHANT_COLORS.textPrimary,
+    ...makeFontStyle('800'),
+  },
+  rejectSub: {
+    fontSize: 12,
+    color: MERCHANT_COLORS.textMuted,
+    marginTop: 4,
+    marginBottom: 14,
+  },
+  reasonChipsWrap: {
+    gap: 8,
+    marginBottom: 12,
+  },
+  reasonChip: {
+    borderWidth: 1,
+    borderColor: MERCHANT_COLORS.border,
+    borderRadius: MERCHANT_RADIUS.sm,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    backgroundColor: MERCHANT_COLORS.surfaceMuted,
+  },
+  reasonChipActive: {
+    borderColor: MERCHANT_COLORS.goldDeep,
+    backgroundColor: MERCHANT_COLORS.goldSoft,
+  },
+  reasonChipText: {
+    fontSize: 13,
+    color: MERCHANT_COLORS.textPrimary,
+    ...makeFontStyle('600'),
+  },
+  reasonChipTextActive: {
+    color: MERCHANT_COLORS.navy,
+    ...makeFontStyle('800'),
+  },
+  rejectInput: {
+    borderWidth: 1,
+    borderColor: MERCHANT_COLORS.border,
+    borderRadius: MERCHANT_RADIUS.sm,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 14,
+    color: MERCHANT_COLORS.textPrimary,
+    marginBottom: 16,
   },
 });

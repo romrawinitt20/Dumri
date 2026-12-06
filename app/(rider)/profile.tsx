@@ -12,54 +12,48 @@ import {
   Alert,
   Platform,
   Modal,
+  Switch,
 } from 'react-native';
 import { useRouter } from 'expo-router';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as ImagePicker from 'expo-image-picker';
 import { useAuth } from '../../src/context/AuthContext';
+import { StorageUploadService } from '../../src/services/storageUploadService';
+import { FleetService } from '../../src/services/fleetService';
 import { DumriSwitch } from '../../src/components/DumriSwitch';
 import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
 import { TabIcon } from '../../src/components/TabIcon';
+import { DumriHeaderLogo } from '../../src/components/DumriBrandHeader';
 import { BankLogo } from '../../src/components/BankLogo';
+import { BankSelectDropdown } from '../../src/components/BankSelectDropdown';
+import { CompactSelectDropdown } from '../../src/components/CompactSelectDropdown';
+import { ReportIssueModal } from '../../src/components/ReportIssueModal';
+import { AccountDeletionModal } from '../../src/components/AccountDeletionModal';
+import { AccountDeletionService } from '../../src/services/accountDeletionService';
+import { VehicleSelectAutocomplete } from '../../src/components/VehicleSelectAutocomplete';
 import {
   RiderProfileService,
   DirectRiderUpdateInput,
   SensitiveRiderUpdateInput,
 } from '../../src/services/riderProfileService';
+import { DemoStore } from '../../src/services/demoStore';
+import { isValidEmailAddress } from '../../src/utils/dailyEarningsEmail';
 import type { RiderProfile, RiderProfileChangeRequest } from '../../src/types/database.types';
 
-type BankOption = {
-  id: string;
-  name: string;
-  shortName: string;
-};
-
-const BANK_OPTIONS: BankOption[] = [
-  { id: 'KBANK', name: 'กสิกรไทย (KBANK)', shortName: 'กสิกร' },
-  { id: 'SCB', name: 'ไทยพาณิชย์ (SCB)', shortName: 'ไทยพาณิชย์' },
-  { id: 'KTB', name: 'กรุงไทย (KTB)', shortName: 'กรุงไทย' },
-  { id: 'BBL', name: 'กรุงเทพ (BBL)', shortName: 'กรุงเทพ' },
-  { id: 'BAY', name: 'กรุงศรีอยุธยา (BAY)', shortName: 'กรุงศรี' },
-  { id: 'TTB', name: 'ทีเอ็มบีธนชาต (TTB)', shortName: 'ทีทีบี ทหารไทย ธนชาต' },
-  { id: 'GSB', name: 'ออมสิน (GSB)', shortName: 'ออมสิน' },
-  { id: 'BAAC', name: 'ธ.ก.ส. (BAAC)', shortName: 'ธกส เพื่อการเกษตร' },
-  { id: 'GHB', name: 'ธอส. (GHB)', shortName: 'ธอส อาคารสงเคราะห์' },
-  { id: 'UOB', name: 'ยูโอบี (UOB)', shortName: 'ยูโอบี' },
-  { id: 'CIMBT', name: 'ซีไอเอ็มบี ไทย (CIMBT)', shortName: 'ซีไอเอ็มบี' },
-  { id: 'KKP', name: 'เกียรตินาคินภัทร (KKP)', shortName: 'เกียรตินาคิน' },
-  { id: 'IBANK', name: 'อิสลามแห่งประเทศไทย (iBank)', shortName: 'อิสลาม' },
-  { id: 'PROMPTPAY', name: 'พร้อมเพย์ (PromptPay)', shortName: 'พร้อมเพย์' },
-];
+import { BANK_OPTIONS, BankOption } from '../../src/constants/banks';
+import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
 
 const ZONE_OPTIONS = [
-  { id: 1, name: 'โซนหลัก (อำเภอเมืองมหาสารคาม)', desc: 'พื้นที่รอบมหาวิทยาลัยและตัวเมือง' },
   { id: 2, name: 'โซนท่าคันโท', desc: 'พื้นที่เขตอำเภอท่าคันโทและชุมชนใกล้เคียง' },
   { id: 3, name: 'โซนศรีธาตุ', desc: 'พื้นที่เขตอำเภอศรีธาตุและตลาดชุมชน' },
 ];
 
 export default function RiderProfileScreen() {
   const router = useRouter();
-  const { profile: authProfile } = useAuth();
-  const riderId = authProfile?.id || 3;
+  const { profile: authProfile, signOut } = useAuth();
+  const sheetBottomPad = useSafeSheetPadding(16);
+  const [deleteAccountModalVisible, setDeleteAccountModalVisible] = useState(false);
+  const riderId = Number(authProfile?.id || 0);
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -74,8 +68,10 @@ export default function RiderProfileScreen() {
 
   // 2. General Service Fields (Direct Update)
   const [vehicleModel, setVehicleModel] = useState('');
-  const [zone, setZone] = useState(ZONE_OPTIONS[0].name);
+  const [zone, setZone] = useState('ทุกโซนทั่วประเทศ (ไม่จำกัดพื้นที่)');
   const [isOnline, setIsOnline] = useState(true);
+  const [reportEmail, setReportEmail] = useState('');
+  const [dailyEmailEnabled, setDailyEmailEnabled] = useState(true);
 
   // 3. Sensitive Fields (Require Admin Approval)
   const [fullName, setFullName] = useState('');
@@ -108,12 +104,27 @@ export default function RiderProfileScreen() {
 
   // 6. Interactive Stat & Vehicle Detail Modals (กดดูข้อมูลรายละเอียดได้)
   const [activeDetailModal, setActiveDetailModal] = useState<'rating' | 'orders' | 'payout' | 'vehicle' | null>(null);
+  const [riderReview, setRiderReview] = useState<{ average: number; count: number; newCount: number }>({
+    average: 0,
+    count: 0,
+    newCount: 0,
+  });
+  const [completedOrdersCount, setCompletedOrdersCount] = useState(0);
+  const [totalDistanceKm, setTotalDistanceKm] = useState(0);
+  const [totalEarnedPayout, setTotalEarnedPayout] = useState(0);
+
+  // 7. Report Issue Modal
+  const [reportModalVisible, setReportModalVisible] = useState(false);
 
   useEffect(() => {
     loadData();
   }, [riderId]);
 
   const loadData = async () => {
+    if (!riderId) {
+      setLoading(false);
+      return;
+    }
     try {
       setLoading(true);
       const data = await RiderProfileService.getRiderProfile(riderId);
@@ -127,9 +138,18 @@ export default function RiderProfileScreen() {
       setAvatarUrl(data.avatarUrl);
 
       // General
-      setVehicleModel(rProfile.vehicle_model || 'Honda Wave 125i (สีน้ำเงิน-ดำ)');
-      setZone(rProfile.zone || ZONE_OPTIONS[0].name);
-      setIsOnline(rProfile.is_online ?? true);
+      setVehicleModel(rProfile.vehicle_model || '');
+      setZone(rProfile.zone || 'ทุกโซนทั่วประเทศ (ไม่จำกัดพื้นที่)');
+      const initialEmail = (rProfile.report_email || data.email || '').trim();
+      setReportEmail(isValidEmailAddress(initialEmail) ? initialEmail : '');
+      setDailyEmailEnabled(rProfile.daily_email_enabled ?? true);
+
+      const storedOnline = await AsyncStorage.getItem('dumri_rider_is_online');
+      if (storedOnline !== null) {
+        setIsOnline(storedOnline === 'true');
+      } else {
+        setIsOnline(rProfile.is_online ?? false);
+      }
 
       // Sensitive
       setFullName(data.fullName || '');
@@ -150,6 +170,24 @@ export default function RiderProfileScreen() {
 
       const latReq = await RiderProfileService.getLatestChangeRequest(riderId);
       setLatestRequest(latReq);
+
+      // Load dynamic reviews & jobs for this rider
+      try {
+        const revSummary = await DemoStore.getRiderReviewSummary(riderId);
+        setRiderReview(revSummary);
+
+        const allOrders = await DemoStore.getOrders();
+        const deliveredJobs = allOrders.filter(
+          (o) => Number(o.rider_id) === riderId && o.status === 'delivered'
+        );
+        setCompletedOrdersCount(deliveredJobs.length);
+        const totalDist = deliveredJobs.reduce((sum, o) => sum + (o.distance_km || 0), 0);
+        setTotalDistanceKm(Number(totalDist.toFixed(1)));
+        const earned = deliveredJobs.reduce((sum, o) => sum + Number(o.rider_payout || 0), 0);
+        setTotalEarnedPayout(Number(earned.toFixed(2)));
+      } catch (statErr) {
+        console.warn('Error loading rider stats:', statErr);
+      }
     } catch (err: any) {
       console.warn('Error loading rider profile:', err?.message);
     } finally {
@@ -167,6 +205,7 @@ export default function RiderProfileScreen() {
 
   // Image Pickers
   const handlePickAvatar = async () => {
+    if (!riderId) return;
     try {
       if (Platform.OS !== 'web') {
         const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -180,9 +219,16 @@ export default function RiderProfileScreen() {
         allowsEditing: true,
         aspect: [1, 1],
         quality: 0.8,
+        base64: true,
       });
       if (!result.canceled && result.assets && result.assets.length > 0) {
-        setAvatarUrl(result.assets[0].uri);
+        const asset = result.assets[0];
+        const uploaded = await StorageUploadService.uploadAvatar(
+          riderId,
+          asset.uri,
+          asset.base64
+        );
+        setAvatarUrl(uploaded.url);
       }
     } catch (err: any) {
       showAlert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถเลือกรูปโปรไฟล์ได้');
@@ -190,6 +236,7 @@ export default function RiderProfileScreen() {
   };
 
   const handlePickLicensePhoto = async () => {
+    if (!riderId) return;
     try {
       if (Platform.OS !== 'web') {
         const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -202,9 +249,17 @@ export default function RiderProfileScreen() {
         mediaTypes: ['images'],
         allowsEditing: true,
         quality: 0.85,
+        base64: true,
       });
       if (!result.canceled && result.assets && result.assets.length > 0) {
-        setDriverLicensePhoto(result.assets[0].uri);
+        const asset = result.assets[0];
+        const uploaded = await StorageUploadService.uploadKycDocument(
+          riderId,
+          'driver_license',
+          asset.uri,
+          asset.base64
+        );
+        setDriverLicensePhoto(uploaded.url);
       }
     } catch (err: any) {
       showAlert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถเลือกรูปใบขับขี่ได้');
@@ -212,6 +267,7 @@ export default function RiderProfileScreen() {
   };
 
   const handlePickVehiclePhoto = async () => {
+    if (!riderId) return;
     try {
       if (Platform.OS !== 'web') {
         const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -224,9 +280,17 @@ export default function RiderProfileScreen() {
         mediaTypes: ['images'],
         allowsEditing: true,
         quality: 0.85,
+        base64: true,
       });
       if (!result.canceled && result.assets && result.assets.length > 0) {
-        setVehiclePhoto(result.assets[0].uri);
+        const asset = result.assets[0];
+        const uploaded = await StorageUploadService.uploadKycDocument(
+          riderId,
+          'vehicle_photo',
+          asset.uri,
+          asset.base64
+        );
+        setVehiclePhoto(uploaded.url);
       }
     } catch (err: any) {
       showAlert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถเลือกรูปยานพาหนะได้');
@@ -234,6 +298,7 @@ export default function RiderProfileScreen() {
   };
 
   const handlePickSupportingPhoto = async () => {
+    if (!riderId) return;
     try {
       if (Platform.OS !== 'web') {
         const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -246,9 +311,17 @@ export default function RiderProfileScreen() {
         mediaTypes: ['images'],
         allowsEditing: true,
         quality: 0.85,
+        base64: true,
       });
       if (!result.canceled && result.assets && result.assets.length > 0) {
-        setSupportingPhoto(result.assets[0].uri);
+        const asset = result.assets[0];
+        const uploaded = await StorageUploadService.uploadKycDocument(
+          riderId,
+          'rider_bankbook',
+          asset.uri,
+          asset.base64
+        );
+        setSupportingPhoto(uploaded.url);
       }
     } catch (err: any) {
       showAlert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถเลือกรูปหน้าสมุดบัญชีได้');
@@ -257,17 +330,33 @@ export default function RiderProfileScreen() {
 
   // 1. Save direct general store/rider info (มีผลทันที)
   const handleSaveGeneralInfo = async () => {
+    if (!riderId) return;
     try {
       setSaving(true);
+
+      const trimmedReportEmail = reportEmail.trim();
+      if (trimmedReportEmail && !isValidEmailAddress(trimmedReportEmail)) {
+        showAlert('รูปแบบอีเมลไม่ถูกต้อง', 'กรุณากรอกอีเมลให้ถูกต้อง เช่น rider@gmail.com หรือเว้นว่างไว้หากไม่ต้องการรับทางอีเมล');
+        return;
+      }
 
       const directInput: DirectRiderUpdateInput = {
         avatarUrl,
         vehicleModel: vehicleModel.trim(),
         zone,
         isOnline,
+        reportEmail: trimmedReportEmail || null,
+        dailyEmailEnabled,
       };
 
       await RiderProfileService.updateDirectProfile(riderId, directInput);
+      await AsyncStorage.setItem('dumri_rider_is_online', isOnline ? 'true' : 'false');
+      await AsyncStorage.setItem('dumri_rider_tracking_active', isOnline ? 'true' : 'false');
+      if (Platform.OS === 'web' && typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.setItem('dumri_rider_is_online', isOnline ? 'true' : 'false');
+        window.localStorage.setItem('dumri_rider_tracking_active', isOnline ? 'true' : 'false');
+      }
+      await FleetService.setRiderOnlineStatus(riderId, isOnline);
       showAlert('บันทึกสำเร็จ', 'อัปเดตข้อมูลทั่วไป รูปโปรไฟล์ และสถานะรับงานเรียบร้อยแล้ว (มีผลทันที)');
       await loadData();
     } catch (err: any) {
@@ -279,6 +368,7 @@ export default function RiderProfileScreen() {
 
   // 2. Submit sensitive profile update request to Admin (ส่งให้แอดมินอนุมัติ)
   const handleSubmitSensitiveRequest = async () => {
+    if (!riderId) return;
     try {
       setSubmittingSensitive(true);
 
@@ -394,10 +484,10 @@ export default function RiderProfileScreen() {
           >
             <Text style={styles.backBtnText}>←</Text>
           </TouchableOpacity>
-          <View>
-            <Text style={styles.headerTitle}>โปรไฟล์ไรเดอร์</Text>
-            <Text style={styles.headerSub}>ข้อมูลผู้ขับขี่, ยานพาหนะ และบัญชีรับเงินค่ารอบ</Text>
-          </View>
+          <DumriHeaderLogo
+            pageTitle="โปรไฟล์ไรเดอร์"
+            pageSubtitle="ข้อมูลผู้ขับขี่, ยานพาหนะ และบัญชีรับเงิน"
+          />
         </View>
 
         <TouchableOpacity
@@ -432,14 +522,14 @@ export default function RiderProfileScreen() {
                 <Image source={{ uri: avatarUrl }} style={styles.avatarImage} />
               ) : (
                 <View style={[styles.avatarImage, styles.emptyAvatar]}>
-                  <TabIcon name="scooter" color="#FFFFFF" size={28} />
+                  <TabIcon name="scooter" color="#0F172A" size={28} />
                 </View>
               )}
             </View>
             <View style={{ flex: 1, marginLeft: 16 }}>
-              <Text style={styles.avatarNameText}>{originalFullName || 'นายกิตติพงษ์ ว่องไว'}</Text>
+              <Text style={styles.avatarNameText}>{originalFullName || authProfile?.full_name || 'ไรเดอร์ DUMRI'}</Text>
               <Text style={styles.avatarSubText}>
-                <Text style={{ color: '#FACC15', fontWeight: '800' }}>Dumri</Text> Rider Partner · {vehicleModel || 'Honda Wave 125i'}
+                <Text style={{ color: '#0F172A', fontWeight: '800' }}>Dumri</Text> Rider Partner · {vehicleModel || 'ยังไม่ระบุรุ่นรถ'}
               </Text>
               <TouchableOpacity
                 style={styles.changeAvatarBtn}
@@ -447,7 +537,7 @@ export default function RiderProfileScreen() {
                 activeOpacity={0.8}
               >
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <TabIcon name="camera" color="#FFFFFF" size={14} />
+                  <TabIcon name="camera" color="#0F172A" size={14} />
                   <Text style={styles.changeAvatarBtnText}>เปลี่ยนรูปโปรไฟล์</Text>
                 </View>
               </TouchableOpacity>
@@ -488,59 +578,104 @@ export default function RiderProfileScreen() {
             <DumriSwitch value={isOnline} onValueChange={setIsOnline} />
           </View>
 
-          {/* Preferred Delivery Zone Selection */}
+          {/* ขอบเขตการวิ่งงาน: ขับได้ทุกโซนทั่วประเทศ ไม่จำกัดพื้นที่ */}
           <View style={styles.inputGroup}>
-            <Text style={styles.label}>
-              โซนพื้นที่ประจำที่ต้องการวิ่งงาน <Text style={styles.instantTag}>(มีผลทันที)</Text>
-            </Text>
-            {ZONE_OPTIONS.map((z) => {
-              const cleanZoneName = z.name.replace('📍 ', '');
-              const isSelected = zone.includes(cleanZoneName) || zone.includes(z.name) || zone.includes(z.id.toString());
-              return (
-                <TouchableOpacity
-                  key={z.id}
-                  style={[styles.zoneRadioOption, isSelected && styles.zoneRadioOptionActive]}
-                  onPress={() => setZone(cleanZoneName)}
-                  activeOpacity={0.8}
-                >
-                  <View style={[styles.radioCircle, isSelected && styles.radioCircleActive]}>
-                    {isSelected && <View style={styles.radioDot} />}
+            <View style={styles.nationwideProfileCard}>
+              <View style={styles.nationwideHeaderRow}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+                  <View style={styles.nationwideIconCircle}>
+                    <TabIcon name="scooter" color="#B45309" size={16} />
                   </View>
-                  <View style={{ flex: 1, marginLeft: 10 }}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                      <TabIcon name="mapPin" color="#FFFFFF" size={14} />
-                      <Text style={[styles.zoneTitle, isSelected && styles.zoneTitleActive]}>
-                        {cleanZoneName}
-                      </Text>
-                    </View>
-                    <Text style={styles.zoneDesc}>{z.desc}</Text>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.nationwideTitle}>สิทธิ์การวิ่งงาน: ทุกโซนทั่วประเทศ</Text>
+                    <Text style={styles.nationwideSub}>ไม่จำกัดพื้นที่ · ขับรับงานข้ามอำเภอและข้ามจังหวัดได้อิสระ</Text>
                   </View>
-                </TouchableOpacity>
-              );
-            })}
+                </View>
+                <View style={styles.nationwideBadgePill}>
+                  <Text style={styles.nationwideBadgePillText}>อิสระ 100%</Text>
+                </View>
+              </View>
+
+              <Text style={styles.nationwideBodyText}>
+                คุณสามารถเปิดออนไลน์รับงานได้ทุกที่ทั่วประเทศ ระบบจะค้นหาและจ่ายงานอัตโนมัติตามพิกัด GPS จริงแบบ Real-time ณ ตำแหน่งที่คุณอยู่
+              </Text>
+
+              {/* ป้ายแจ้งระบบการดูแลปัญหาประจำโซน */}
+              <View style={styles.problemRoutingBox}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 }}>
+                  <TabIcon name="shield" color="#059669" size={15} />
+                  <Text style={styles.problemRoutingTitle}>การดูแลเมื่อเกิดปัญหา / มีเหตุฉุกเฉิน</Text>
+                </View>
+                <Text style={styles.problemRoutingText}>
+                  หากเกิดปัญหาในออเดอร์ (เช่น ลูกค้าไม่รับสาย, ขอยกเลิกงาน, หรือเกิดเหตุฉุกเฉิน) ระบบจะตรวจสอบพิกัด GPS จริงของออเดอร์นั้น และส่งเรื่องแจ้งเตือนตรงไปยัง <Text style={{ fontWeight: '800', color: '#065F46' }}>แอดมินประจำโซนที่รับผิดชอบพื้นที่เกิดเหตุ</Text> ทันที
+                </Text>
+              </View>
+            </View>
           </View>
 
-          {/* Vehicle Model Input */}
-          <View style={styles.inputGroup}>
+          {/* Vehicle Model Input with Instant Autocomplete */}
+          <View style={[styles.inputGroup, { marginBottom: 18 }]}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-              <Text style={styles.label}>ยี่ห้อและรุ่นรถจักรยานยนต์ / รถยนต์</Text>
+              <Text style={styles.label}>ยี่ห้อ รุ่น และสีรถที่ใช้ขับขี่จริง</Text>
               <TouchableOpacity
                 onPress={() => setActiveDetailModal('vehicle')}
                 activeOpacity={0.8}
               >
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-                  <TabIcon name={isCar ? 'car' : 'scooter'} color="#FFFFFF" size={14} />
+                  <TabIcon name={isCar ? 'car' : 'scooter'} color="#0F172A" size={14} />
                   <Text style={styles.inspectVehicleLink}>ดูรายละเอียดรถ ↗</Text>
                 </View>
               </TouchableOpacity>
             </View>
-            <TextInput
-              style={styles.input}
-              placeholder="เช่น Honda Wave 125i (สีน้ำเงิน-ดำ)"
-              placeholderTextColor="#71717A"
+            <VehicleSelectAutocomplete
+              vehicleType={isCar ? 'car' : 'motorcycle'}
               value={vehicleModel}
-              onChangeText={setVehicleModel}
+              onChange={(fullTitle) => setVehicleModel(fullTitle)}
+              label=""
+              placeholder={isCar ? 'พิมพ์ตัวแรก เช่น Yaris, City, D-Max หรือพิมพ์ยี่ห้ออื่นเอง...' : 'พิมพ์ตัวแรก เช่น Wave, Click, Scoopy หรือพิมพ์ยี่ห้ออื่นเอง...'}
             />
+          </View>
+
+          {/* Optional Daily Earnings Email Report (CFO AI Agent 06:00 BKK) */}
+          <View
+            style={{
+              marginBottom: 16,
+              padding: 14,
+              borderRadius: 14,
+              backgroundColor: '#F8FAFC',
+              borderWidth: 1,
+              borderColor: '#E2E8F0',
+              gap: 10,
+            }}
+          >
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+              <View style={{ flex: 1 }}>
+                <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#0F172A' }}>
+                  📧 อีเมลรับสรุปรายได้รายวัน (ไม่บังคับ)
+                </Text>
+                <Text style={{ fontSize: 11.5, color: '#64748B', marginTop: 2 }}>
+                  ทีมการเงิน AI (CFO พิมพ์ใจ) ส่งสรุปค่ารอบรับเต็ม 100% + พร้อมเพย์ T+1 ทุกเช้า 06:00 น. (หากไม่กรอก รับแจ้งเตือนในแอปแทนได้)
+                </Text>
+              </View>
+              <Switch
+                value={dailyEmailEnabled}
+                onValueChange={setDailyEmailEnabled}
+                trackColor={{ false: '#CBD5E1', true: '#FACC15' }}
+                thumbColor={dailyEmailEnabled ? '#0F172A' : '#FFFFFF'}
+              />
+            </View>
+
+            {dailyEmailEnabled && (
+              <TextInput
+                style={styles.input}
+                placeholder="เช่น rider.dumri@gmail.com (เว้นว่างได้ถ้าไม่มีอีเมล)"
+                placeholderTextColor="#71717A"
+                keyboardType="email-address"
+                autoCapitalize="none"
+                value={reportEmail}
+                onChangeText={setReportEmail}
+              />
+            )}
           </View>
 
           {/* Performance & Contract Highlights (กดดูข้อมูลรายละเอียดได้) */}
@@ -560,9 +695,13 @@ export default function RiderProfileScreen() {
               </View>
               <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4 }}>
                 <TabIcon name="star" color="#FACC15" size={15} />
-                <Text style={styles.statBoxValue}>5.0</Text>
+                <Text style={styles.statBoxValue}>
+                  {riderReview.count > 0 ? riderReview.average.toFixed(1) : '0.0'}
+                </Text>
               </View>
-              <Text style={styles.statBoxSub}>86 รีวิว · แตะดู</Text>
+              <Text style={styles.statBoxSub}>
+                {riderReview.count > 0 ? `${riderReview.count} รีวิว · แตะดู` : 'ยังไม่มีรีวิว · แตะดู'}
+              </Text>
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -574,7 +713,7 @@ export default function RiderProfileScreen() {
                 <Text style={styles.statBoxLabel}>ส่งสำเร็จแล้ว</Text>
                 <Text style={styles.statChevron}>↗</Text>
               </View>
-              <Text style={styles.statBoxValue}>142</Text>
+              <Text style={styles.statBoxValue}>{completedOrdersCount}</Text>
               <Text style={styles.statBoxSub}>ออเดอร์ · แตะดู</Text>
             </TouchableOpacity>
 
@@ -707,11 +846,11 @@ export default function RiderProfileScreen() {
               {/* 3.1 Full Name */}
               <View style={styles.readOnlyRow}>
                 <View style={styles.readOnlyIconBox}>
-                  <TabIcon name="user" color="#FFFFFF" size={16} />
+                  <TabIcon name="user" color="#0F172A" size={16} />
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.readOnlyLabel}>ชื่อ-นามสกุลจริงไรเดอร์</Text>
-                  <Text style={styles.readOnlyValue}>{originalFullName || 'นายกิตติพงษ์ ว่องไว'}</Text>
+                  <Text style={styles.readOnlyValue}>{originalFullName || authProfile?.full_name || 'ยังไม่ระบุ'}</Text>
                 </View>
               </View>
 
@@ -720,11 +859,11 @@ export default function RiderProfileScreen() {
               {/* 3.2 Phone */}
               <View style={styles.readOnlyRow}>
                 <View style={styles.readOnlyIconBox}>
-                  <TabIcon name="phone" color="#FFFFFF" size={16} />
+                  <TabIcon name="phone" color="#0F172A" size={16} />
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.readOnlyLabel}>เบอร์โทรศัพท์มือถือติดต่อ</Text>
-                  <Text style={styles.readOnlyValue}>{originalPhone || '0855555555'}</Text>
+                  <Text style={styles.readOnlyValue}>{originalPhone || authProfile?.phone || 'ยังไม่ระบุ'}</Text>
                 </View>
               </View>
 
@@ -733,13 +872,13 @@ export default function RiderProfileScreen() {
               {/* 3.3 National ID */}
               <View style={styles.readOnlyRow}>
                 <View style={styles.readOnlyIconBox}>
-                  <TabIcon name="card" color="#FFFFFF" size={16} />
+                  <TabIcon name="card" color="#0F172A" size={16} />
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.readOnlyLabel}>
                     เลขประจำตัวประชาชน <Text style={{ color: '#EF4444' }}>(13 หลัก)</Text>
                   </Text>
-                  <Text style={styles.readOnlyValue}>{originalProfile?.national_id || '1449900123456'}</Text>
+                  <Text style={styles.readOnlyValue}>{originalProfile?.national_id || 'ยังไม่ระบุ'}</Text>
                 </View>
               </View>
 
@@ -748,12 +887,14 @@ export default function RiderProfileScreen() {
               {/* 3.4 Driver License No */}
               <View style={styles.readOnlyRow}>
                 <View style={styles.readOnlyIconBox}>
-                  <TabIcon name="license" color="#FFFFFF" size={16} />
+                  <TabIcon name="license" color="#0F172A" size={16} />
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.readOnlyLabel}>เลขที่ใบอนุญาตขับขี่รถจักรยานยนต์ / รถยนต์</Text>
                   <Text style={styles.readOnlyValue}>
-                    {originalProfile?.license_no || '64000123'} (มีใบขับขี่ถูกต้อง)
+                    {originalProfile?.license_no
+                      ? `${originalProfile.license_no} (มีใบขับขี่ถูกต้อง)`
+                      : 'ยังไม่ระบุเลขที่ใบขับขี่'}
                   </Text>
                 </View>
               </View>
@@ -763,14 +904,14 @@ export default function RiderProfileScreen() {
               {/* 3.5 Vehicle Plate */}
               <View style={styles.readOnlyRow}>
                 <View style={styles.readOnlyIconBox}>
-                  <TabIcon name={isCar ? 'car' : 'scooter'} color="#FFFFFF" size={16} />
+                  <TabIcon name={isCar ? 'car' : 'scooter'} color="#0F172A" size={16} />
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.readOnlyLabel}>ประเภทยานพาหนะ & หมายเลขทะเบียนรถ</Text>
                   <Text style={styles.readOnlyValue}>
-                    {originalProfile?.vehicle_type || 'มอเตอร์ไซค์'} · {originalProfile?.vehicle_plate || '1กข-9999 มหาสารคาม'}
+                    {originalProfile?.vehicle_type || 'มอเตอร์ไซค์'} · {originalProfile?.vehicle_plate || 'ยังไม่ระบุทะเบียน'}
                   </Text>
-                  <Text style={styles.readOnlySubValue}>{originalProfile?.vehicle_model || 'Honda Wave 125i'}</Text>
+                  <Text style={styles.readOnlySubValue}>{originalProfile?.vehicle_model || 'ยังไม่ระบุรุ่นรถ'}</Text>
                 </View>
               </View>
 
@@ -779,21 +920,21 @@ export default function RiderProfileScreen() {
               {/* 3.6 Bank Details */}
               <View style={styles.readOnlyRow}>
                 <View style={styles.readOnlyIconBox}>
-                  <TabIcon name="bank" color="#FFFFFF" size={16} />
+                  <TabIcon name="bank" color="#0F172A" size={16} />
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.readOnlyLabel}>ธนาคารและเลขบัญชีรับเงินโอนค่ารอบและโบนัส</Text>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginVertical: 2 }}>
                     <BankLogo bankName={originalProfile?.bank_name} size={16} />
                     <Text style={styles.readOnlyBankValue}>
-                      {originalProfile?.bank_name || 'ไทยพาณิชย์ (SCB)'}
+                      {originalProfile?.bank_name || 'ยังไม่ระบุธนาคาร'}
                     </Text>
                   </View>
                   <Text style={styles.readOnlyAccountNo}>
-                    เลขที่บัญชี: <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>{originalProfile?.bank_account || '405-2-99881-4'}</Text>
+                    เลขที่บัญชี: <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>{originalProfile?.bank_account || 'ยังไม่ระบุเลขที่บัญชี'}</Text>
                   </Text>
                   <Text style={styles.readOnlyAccountHolder}>
-                    ชื่อบัญชี: {originalProfile?.bank_account_name || originalFullName || 'นายกิตติพงษ์ ว่องไว'}
+                    ชื่อบัญชี: {originalProfile?.bank_account_name || originalFullName || 'ยังไม่ระบุชื่อบัญชี'}
                   </Text>
                 </View>
               </View>
@@ -830,7 +971,7 @@ export default function RiderProfileScreen() {
                 activeOpacity={0.8}
               >
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 2 }}>
-                  <TabIcon name="edit" color="#FFFFFF" size={16} />
+                  <TabIcon name="edit" color="#0F172A" size={16} />
                   <Text style={styles.openEditBtnText}>ขอแก้ไขข้อมูลสำคัญ (ใบขับขี่ / ทะเบียน / เบอร์ / บัญชี)</Text>
                 </View>
                 <Text style={styles.openEditBtnSub}>
@@ -843,7 +984,7 @@ export default function RiderProfileScreen() {
           /* ========================================================================= */
           /* SECTION 3 (EDIT MODE): SENSITIVE INFO EDIT FORM (ฟอร์มขอแก้ไขข้อมูลสำคัญ)  */
           /* ========================================================================= */
-          <View style={[styles.sectionCard, { borderColor: '#3F3F46' }]}>
+          <View style={[styles.sectionCard, { borderColor: '#E2E8F0' }]}>
             <View style={styles.sectionHeader}>
               <View style={styles.badgeNeutral}>
                 <Text style={styles.badgeText}>3</Text>
@@ -859,7 +1000,7 @@ export default function RiderProfileScreen() {
             {/* Security Alert Banner */}
             <View style={styles.securityBanner}>
               <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
-                <TabIcon name="shield" color="#FFFFFF" size={16} style={{ marginTop: 2 }} />
+                <TabIcon name="shield" color="#0F172A" size={16} style={{ marginTop: 2 }} />
                 <Text style={[styles.securityBannerText, { flex: 1 }]}>
                   <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>ข้อกำหนดความปลอดภัย:</Text>{' '}
                   การแก้ไขเบอร์โทรศัพท์, ข้อมูลใบขับขี่, ทะเบียนรถ หรือ บัญชีธนาคารรับเงินโอน ต้องผ่านการตรวจสอบและอนุมัติจากแอดมิน เพื่อความถูกต้องในการทำธุรกรรมทางการเงินและความปลอดภัย
@@ -874,7 +1015,7 @@ export default function RiderProfileScreen() {
               </Text>
               <TextInput
                 style={styles.input}
-                placeholder="เช่น นายกิตติพงษ์ ว่องไว"
+                placeholder="กรอกชื่อ-นามสกุลจริง"
                 placeholderTextColor="#71717A"
                 value={fullName}
                 onChangeText={setFullName}
@@ -888,7 +1029,7 @@ export default function RiderProfileScreen() {
               </Text>
               <TextInput
                 style={styles.input}
-                placeholder="เช่น 0855555555"
+                placeholder="กรอกเบอร์โทรศัพท์ 10 หลัก"
                 placeholderTextColor="#71717A"
                 keyboardType="phone-pad"
                 maxLength={10}
@@ -904,7 +1045,7 @@ export default function RiderProfileScreen() {
               </Text>
               <TextInput
                 style={styles.input}
-                placeholder="เช่น 64000123 หรือ กท.12345"
+                placeholder="กรอกเลขที่ใบอนุญาตขับขี่"
                 placeholderTextColor="#71717A"
                 value={licenseNo}
                 onChangeText={setLicenseNo}
@@ -914,7 +1055,7 @@ export default function RiderProfileScreen() {
             {/* Driver License Photo Upload */}
             <View style={styles.inputGroup}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 6 }}>
-                <TabIcon name="camera" color="#FFFFFF" size={14} />
+                <TabIcon name="camera" color="#0F172A" size={14} />
                 <Text style={styles.label}>
                   รูปถ่ายใบอนุญาตขับขี่ <Text style={{ color: '#EF4444' }}>(เห็นรายละเอียดชัดเจนและไม่หมดอายุ) * (บังคับอัปโหลด)</Text>
                 </Text>
@@ -945,7 +1086,7 @@ export default function RiderProfileScreen() {
                   onPress={handlePickLicensePhoto}
                   activeOpacity={0.8}
                 >
-                  <TabIcon name="license" color="#FFFFFF" size={32} style={{ marginBottom: 6 }} />
+                  <TabIcon name="license" color="#0F172A" size={32} style={{ marginBottom: 6 }} />
                   <Text style={styles.uploadDocTitle}>
                     แตะเพื่อเลือกรูปถ่ายใบอนุญาตขับขี่ <Text style={{ color: '#EF4444' }}>(บังคับต้องมีทุกครั้ง) *</Text>
                   </Text>
@@ -963,7 +1104,7 @@ export default function RiderProfileScreen() {
               </Text>
               <TextInput
                 style={styles.input}
-                placeholder="เช่น 1กข-9999 มหาสารคาม"
+                placeholder="กรอกหมายเลขทะเบียนรถและจังหวัด"
                 placeholderTextColor="#71717A"
                 value={vehiclePlate}
                 onChangeText={setVehiclePlate}
@@ -973,7 +1114,7 @@ export default function RiderProfileScreen() {
             {/* Vehicle Photo Upload */}
             <View style={styles.inputGroup}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 6 }}>
-                <TabIcon name="camera" color="#FFFFFF" size={14} />
+                <TabIcon name="camera" color="#0F172A" size={14} />
                 <Text style={styles.label}>
                   รูปถ่ายยานพาหนะพร้อมป้ายทะเบียน <Text style={styles.hintTag}>(แนะนำแนบเพื่ออนุมัติไว)</Text>
                 </Text>
@@ -1004,7 +1145,7 @@ export default function RiderProfileScreen() {
                   onPress={handlePickVehiclePhoto}
                   activeOpacity={0.8}
                 >
-                  <TabIcon name={isCar ? 'car' : 'scooter'} color="#FFFFFF" size={32} style={{ marginBottom: 6 }} />
+                  <TabIcon name={isCar ? 'car' : 'scooter'} color="#0F172A" size={32} style={{ marginBottom: 6 }} />
                   <Text style={styles.uploadDocTitle}>แตะเพื่อเลือกรูปถ่ายยานพาหนะพร้อมป้ายทะเบียน</Text>
                   <Text style={styles.uploadDocSub}>
                     ถ่ายให้เห็นตัวรถและป้ายทะเบียนชัดเจน
@@ -1013,29 +1154,13 @@ export default function RiderProfileScreen() {
               )}
             </View>
 
-            {/* Bank Selector */}
+            {/* Bank Select Dropdown */}
             <View style={styles.inputGroup}>
-              <Text style={styles.label}>
-                ธนาคารสำหรับรับเงินโอนค่ารอบ <Text style={{ color: '#EF4444' }}>(ต้องผ่านการอนุมัติ)</Text>
-              </Text>
-              <View style={styles.bankGrid}>
-                {BANK_OPTIONS.slice(0, 8).map((b) => {
-                  const isSelected = bankName.includes(b.id) || bankName.includes(b.shortName);
-                  return (
-                    <TouchableOpacity
-                      key={b.id}
-                      style={[styles.bankChip, isSelected && styles.bankChipActive]}
-                      onPress={() => setBankName(b.name)}
-                      activeOpacity={0.8}
-                    >
-                      <BankLogo bankId={b.id} size={18} />
-                      <Text style={[styles.bankChipText, isSelected && styles.bankChipTextActive]}>
-                        {b.name}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
+              <BankSelectDropdown
+                label="ธนาคารสำหรับรับเงินโอนค่ารอบ (ต้องผ่านการอนุมัติ) *"
+                value={bankName}
+                onSelect={(bank) => setBankName(bank.name)}
+              />
             </View>
 
             {/* Bank Account */}
@@ -1045,7 +1170,7 @@ export default function RiderProfileScreen() {
               </Text>
               <TextInput
                 style={styles.input}
-                placeholder="เช่น 405-2-99881-4 หรือ 4052998814"
+                placeholder="กรอกเลขที่บัญชีธนาคาร"
                 placeholderTextColor="#71717A"
                 keyboardType="number-pad"
                 value={bankAccount}
@@ -1060,7 +1185,7 @@ export default function RiderProfileScreen() {
               </Text>
               <TextInput
                 style={styles.input}
-                placeholder="เช่น นายกิตติพงษ์ ว่องไว"
+                placeholder="กรอกชื่อบัญชีให้ตรงกับชื่อจริง"
                 placeholderTextColor="#71717A"
                 value={bankAccountName}
                 onChangeText={setBankAccountName}
@@ -1070,7 +1195,7 @@ export default function RiderProfileScreen() {
             {/* Bookbank Photo Upload */}
             <View style={styles.inputGroup}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 6 }}>
-                <TabIcon name="camera" color="#FFFFFF" size={14} />
+                <TabIcon name="camera" color="#0F172A" size={14} />
                 <Text style={styles.label}>
                   รูปถ่ายหน้าสมุดบัญชีธนาคาร (Bookbank) <Text style={styles.hintTag}>(แนะนำแนบเพื่ออนุมัติไว)</Text>
                 </Text>
@@ -1101,7 +1226,7 @@ export default function RiderProfileScreen() {
                   onPress={handlePickSupportingPhoto}
                   activeOpacity={0.8}
                 >
-                  <TabIcon name="book" color="#FFFFFF" size={32} style={{ marginBottom: 6 }} />
+                  <TabIcon name="book" color="#0F172A" size={32} style={{ marginBottom: 6 }} />
                   <Text style={styles.uploadDocTitle}>แตะเพื่อเลือกรูปหน้าสมุดบัญชีธนาคาร</Text>
                   <Text style={styles.uploadDocSub}>
                     รองรับไฟล์ภาพ JPG, PNG (ถ่ายหน้าแรกของสมุดบัญชีให้เห็นชื่อ-เลขที่ชัดเจน)
@@ -1163,7 +1288,67 @@ export default function RiderProfileScreen() {
           )}
         </TouchableOpacity>
 
-        <View style={{ height: 40 }} />
+        {/* Support & Admin Help Card */}
+        <View style={styles.supportHelpCard}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8 }}>
+            <Text style={{ fontSize: 22 }}>🛡️</Text>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.supportHelpTitle}>ศูนย์ช่วยเหลือ & แจ้งปัญหาแอดมิน</Text>
+              <Text style={styles.supportHelpSub}>
+                พบปัญหาการวิ่งงาน, ร้านค้าทำอาหารช้ามาก/ร้านปิด, ลูกค้าไม่รับสาย, พิกัด GPS คลาดเคลื่อน หรือเกิดอุบัติเหตุ/รถเสีย สามารถแจ้งแอดมินได้ทันที
+              </Text>
+            </View>
+          </View>
+          <TouchableOpacity
+            style={styles.supportHelpBtn}
+            onPress={() => setReportModalVisible(true)}
+            activeOpacity={0.8}
+          >
+            <Text style={{ fontSize: 14 }}>⚠️</Text>
+            <Text style={styles.supportHelpBtnText}>แจ้งปัญหา / ร้องเรียนส่งตรงถึงแอดมิน</Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* Danger Zone: Permanently Delete Rider Account (PDPA & Google Play) */}
+        <View
+          style={{
+            backgroundColor: '#FFF5F5',
+            borderWidth: 1,
+            borderColor: '#FECACA',
+            borderRadius: 14,
+            padding: 16,
+            marginTop: 14,
+            marginHorizontal: 16,
+          }}
+        >
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8 }}>
+            <Text style={{ fontSize: 22 }}>🗑️</Text>
+            <View style={{ flex: 1 }}>
+              <Text style={{ fontSize: 15, fontWeight: '800', color: '#991B1B' }}>
+                ลบบัญชีไรเดอร์ออกจากระบบ
+              </Text>
+              <Text style={{ fontSize: 12, color: '#7F1D1D', lineHeight: 18, marginTop: 2 }}>
+                ยุติการวิ่งงานและลบ/ปิดทับข้อมูลส่วนบุคคล เอกสารใบขับขี่ และบัญชีรับเงินถาวร (ต้องไม่มีงานค้าง/ถอนเงินค้าง/เครดิตคงเหลือ)
+              </Text>
+            </View>
+          </View>
+          <TouchableOpacity
+            style={{
+              backgroundColor: '#DC2626',
+              borderRadius: 10,
+              paddingVertical: 11,
+              alignItems: 'center',
+            }}
+            onPress={() => setDeleteAccountModalVisible(true)}
+            activeOpacity={0.85}
+          >
+            <Text style={{ color: '#FFFFFF', fontSize: 13.5, fontWeight: '800' }}>
+              ลบบัญชีไรเดอร์ถาวร
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        <View style={{ height: sheetBottomPad }} />
       </ScrollView>
 
       {/* ========================================================================= */}
@@ -1176,7 +1361,7 @@ export default function RiderProfileScreen() {
         onRequestClose={() => setActiveDetailModal(null)}
       >
         <View style={styles.detailModalOverlay}>
-          <View style={styles.detailModalCard}>
+          <View style={[styles.detailModalCard, { paddingBottom: sheetBottomPad }]}>
             {/* Modal Header */}
             <View style={styles.detailModalHeader}>
               <View style={{ flex: 1, paddingRight: 8 }}>
@@ -1207,72 +1392,39 @@ export default function RiderProfileScreen() {
               {activeDetailModal === 'rating' && (
                 <View>
                   <View style={styles.detailScoreBox}>
-                    <Text style={styles.detailBigScore}>5.0</Text>
+                    <Text style={styles.detailBigScore}>
+                      {riderReview.count > 0 ? riderReview.average.toFixed(1) : '0.0'}
+                    </Text>
                     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, marginVertical: 4 }}>
-                      <TabIcon name="star" color="#FACC15" size={16} />
-                      <TabIcon name="star" color="#FACC15" size={16} />
-                      <TabIcon name="star" color="#FACC15" size={16} />
-                      <TabIcon name="star" color="#FACC15" size={16} />
-                      <TabIcon name="star" color="#FACC15" size={16} />
+                      <TabIcon name="star" color={riderReview.count > 0 ? '#FACC15' : '#64748B'} size={16} />
+                      <TabIcon name="star" color={riderReview.count > 0 ? '#FACC15' : '#64748B'} size={16} />
+                      <TabIcon name="star" color={riderReview.count > 0 ? '#FACC15' : '#64748B'} size={16} />
+                      <TabIcon name="star" color={riderReview.count > 0 ? '#FACC15' : '#64748B'} size={16} />
+                      <TabIcon name="star" color={riderReview.count > 0 ? '#FACC15' : '#64748B'} size={16} />
                     </View>
-                    <Text style={styles.detailScoreDesc}>คะแนนเฉลี่ยระดับดีเยี่ยม จากลูกค้า 86 รีวิว</Text>
+                    <Text style={styles.detailScoreDesc}>
+                      {riderReview.count > 0
+                        ? `คะแนนเฉลี่ยจากลูกค้า ${riderReview.count} รีวิว`
+                        : 'ยังไม่มีประวัติการรีวิวจากลูกค้า (ระบบจะประมวลผลอัตโนมัติเมื่อลูกค้าให้คะแนน)'}
+                    </Text>
                   </View>
 
-                  <Text style={styles.detailSectionTitle}>การกระจายคะแนนดาวรีวิว:</Text>
-                  <View style={styles.ratingBarRow}>
-                    <Text style={styles.ratingBarLabel}>5 ดาว</Text>
-                    <View style={styles.ratingBarTrack}>
-                      <View style={[styles.ratingBarFill, { width: '95%' }]} />
+                  {riderReview.count > 0 ? (
+                    <>
+                      <Text style={styles.detailSectionTitle}>การกระจายคะแนนดาวรีวิว:</Text>
+                      <View style={styles.ratingBarRow}>
+                        <Text style={styles.ratingBarLabel}>5 ดาว</Text>
+                        <View style={styles.ratingBarTrack}>
+                          <View style={[styles.ratingBarFill, { width: '100%' }]} />
+                        </View>
+                        <Text style={styles.ratingBarCount}>{riderReview.count} ครั้ง</Text>
+                      </View>
+                    </>
+                  ) : (
+                    <View style={{ paddingVertical: 20, alignItems: 'center' }}>
+                      <Text style={{ color: '#94A3B8', fontSize: 13 }}>⭐ ยังไม่มีข้อมูลรีวิวและคำชมจากลูกค้าในระบบ</Text>
                     </View>
-                    <Text style={styles.ratingBarCount}>82 ครั้ง (95%)</Text>
-                  </View>
-                  <View style={styles.ratingBarRow}>
-                    <Text style={styles.ratingBarLabel}>4 ดาว</Text>
-                    <View style={styles.ratingBarTrack}>
-                      <View style={[styles.ratingBarFill, { width: '5%', backgroundColor: '#FFFFFF' }]} />
-                    </View>
-                    <Text style={styles.ratingBarCount}>4 ครั้ง (5%)</Text>
-                  </View>
-                  <View style={styles.ratingBarRow}>
-                    <Text style={styles.ratingBarLabel}>3 ดาว</Text>
-                    <View style={styles.ratingBarTrack}>
-                      <View style={[styles.ratingBarFill, { width: '0%' }]} />
-                    </View>
-                    <Text style={styles.ratingBarCount}>0 ครั้ง</Text>
-                  </View>
-
-                  <Text style={[styles.detailSectionTitle, { marginTop: 16 }]}>ตัวชี้วัดคุณภาพการบริการ:</Text>
-                  <View style={styles.metricGrid}>
-                    <View style={styles.metricItem}>
-                      <Text style={styles.metricLabel}>ส่งตรงเวลา</Text>
-                      <Text style={styles.metricVal}>99.4%</Text>
-                    </View>
-                    <View style={styles.metricItem}>
-                      <Text style={styles.metricLabel}>ดูแลอาหารสมบูรณ์</Text>
-                      <Text style={styles.metricVal}>100%</Text>
-                    </View>
-                    <View style={styles.metricItem}>
-                      <Text style={styles.metricLabel}>ตอบรับงานเร็ว</Text>
-                      <Text style={styles.metricVal}>98.2%</Text>
-                    </View>
-                  </View>
-
-                  <Text style={[styles.detailSectionTitle, { marginTop: 16 }]}>คำชมล่าสุดจากลูกค้าจริง:</Text>
-                  <View style={styles.commentCard}>
-                    <Text style={styles.commentHeader}>5.0 ดาว · ออเดอร์ #ORD-1092</Text>
-                    <Text style={styles.commentText}>"อาหารส่งไวมาก ยังร้อนอยู่เลย พูดจาสุภาพมากครับ"</Text>
-                    <Text style={styles.commentTime}>ส่งสำเร็จ 20 นาทีที่แล้ว</Text>
-                  </View>
-                  <View style={styles.commentCard}>
-                    <Text style={styles.commentHeader}>5.0 ดาว · ออเดอร์ #ORD-1088</Text>
-                    <Text style={styles.commentText}>"โทรแจ้งก่อนถึง วางอาหารในจุดที่แจ้งไว้เรียบร้อยดีมากค่ะ"</Text>
-                    <Text style={styles.commentTime}>วันนี้ 11:20 น.</Text>
-                  </View>
-                  <View style={styles.commentCard}>
-                    <Text style={styles.commentHeader}>5.0 ดาว · ออเดอร์ #ORD-1075</Text>
-                    <Text style={styles.commentText}>"ขับขี่ระมัดระวัง น้ำไม่หกเลย ขอบคุณมากครับ"</Text>
-                    <Text style={styles.commentTime}>เมื่อวานนี้ 19:40 น.</Text>
-                  </View>
+                  )}
                 </View>
               )}
 
@@ -1280,58 +1432,18 @@ export default function RiderProfileScreen() {
               {activeDetailModal === 'orders' && (
                 <View>
                   <View style={styles.detailScoreBox}>
-                    <Text style={[styles.detailBigScore, { color: '#FFFFFF' }]}>142</Text>
+                    <Text style={[styles.detailBigScore, { color: '#FFFFFF' }]}>{completedOrdersCount}</Text>
                     <Text style={styles.detailScoreDesc}>ออเดอร์ที่วิ่งส่งสำเร็จทั้งหมด</Text>
-                    <Text style={styles.detailDistanceText}>ระยะทางรวมสะสม: 486.5 กิโลเมตร</Text>
+                    <Text style={styles.detailDistanceText}>ระยะทางรวมสะสม: {totalDistanceKm} กิโลเมตร</Text>
                   </View>
 
-                  <Text style={styles.detailSectionTitle}>ยอดงานแยกตามโซนพื้นที่:</Text>
-                  <View style={styles.zoneStatRow}>
-                    <Text style={styles.zoneStatName}>โซนหลัก (อำเภอเมืองมหาสารคาม):</Text>
-                    <Text style={styles.zoneStatVal}>118 งาน (83%)</Text>
-                  </View>
-                  <View style={styles.zoneStatRow}>
-                    <Text style={styles.zoneStatName}>โซนท่าคันโท:</Text>
-                    <Text style={styles.zoneStatVal}>16 งาน (11%)</Text>
-                  </View>
-                  <View style={styles.zoneStatRow}>
-                    <Text style={styles.zoneStatName}>โซนศรีธาตุ:</Text>
-                    <Text style={styles.zoneStatVal}>8 งาน (6%)</Text>
-                  </View>
-
-                  <Text style={[styles.detailSectionTitle, { marginTop: 16 }]}>ออเดอร์ล่าสุดที่ส่งสำเร็จ:</Text>
-                  <View style={styles.orderHistoryItem}>
-                    <View style={styles.orderHistoryTop}>
-                      <Text style={styles.orderHistoryNo}>#ORD-1092</Text>
-                      <Text style={styles.orderHistoryPayout}>+฿20.00</Text>
+                  {completedOrdersCount === 0 ? (
+                    <View style={{ paddingVertical: 24, alignItems: 'center' }}>
+                      <Text style={{ color: '#94A3B8', fontSize: 13 }}>🛵 ยังไม่มีประวัติออเดอร์ที่วิ่งส่งสำเร็จ (ระบบจะบันทึกอัตโนมัติเมื่อจบงาน)</Text>
                     </View>
-                    <Text style={styles.orderHistoryRoute}>ข้าวมันไก่ตอนสูตรเด็ด ➔ หอพัก มมส.อินเตอร์</Text>
-                    <Text style={styles.orderHistoryMeta}>ระยะทาง 2.4 กม. · วันนี้ 12:35 น.</Text>
-                  </View>
-                  <View style={styles.orderHistoryItem}>
-                    <View style={styles.orderHistoryTop}>
-                      <Text style={styles.orderHistoryNo}>#ORD-1088</Text>
-                      <Text style={styles.orderHistoryPayout}>+฿30.00</Text>
-                    </View>
-                    <Text style={styles.orderHistoryRoute}>ส้มตำแซ่บนัว ➔ ตลาดชุมชนท่าคันโท</Text>
-                    <Text style={styles.orderHistoryMeta}>ระยะทาง 4.1 กม. · วันนี้ 11:15 น.</Text>
-                  </View>
-                  <View style={styles.orderHistoryItem}>
-                    <View style={styles.orderHistoryTop}>
-                      <Text style={styles.orderHistoryNo}>#ORD-1075</Text>
-                      <Text style={styles.orderHistoryPayout}>+฿25.00</Text>
-                    </View>
-                    <Text style={styles.orderHistoryRoute}>กะเพราถาดเจ๊ณี ➔ ศูนย์ราชการมหาสารคาม</Text>
-                    <Text style={styles.orderHistoryMeta}>ระยะทาง 3.2 กม. · เมื่อวานนี้</Text>
-                  </View>
-                  <View style={styles.orderHistoryItem}>
-                    <View style={styles.orderHistoryTop}>
-                      <Text style={styles.orderHistoryNo}>#ORD-1064</Text>
-                      <Text style={styles.orderHistoryPayout}>+฿15.00</Text>
-                    </View>
-                    <Text style={styles.orderHistoryRoute}>ก๋วยเตี๋ยวเรืออยุธยา ➔ ซอยสุขสมบูรณ์ 4</Text>
-                    <Text style={styles.orderHistoryMeta}>ระยะทาง 1.8 กม. · เมื่อวานนี้</Text>
-                  </View>
+                  ) : (
+                    <Text style={[styles.detailSectionTitle, { marginTop: 16 }]}>ออเดอร์ล่าสุดที่ส่งสำเร็จ:</Text>
+                  )}
                 </View>
               )}
 
@@ -1341,7 +1453,12 @@ export default function RiderProfileScreen() {
                   <View style={styles.detailScoreBox}>
                     <Text style={[styles.detailBigScore, { color: '#4ADE80' }]}>100%</Text>
                     <Text style={styles.detailScoreDesc}>ส่วนแบ่งค่ารอบเต็มทุกบิล (0% GP ไม่หักค่าบริการ)</Text>
-                    <Text style={styles.detailDistanceText}>ยอดค่ารอบสะสมรวม: <Text style={{ color: '#4ADE80', fontWeight: 'bold' }}>+฿5,280.00</Text></Text>
+                    <Text style={styles.detailDistanceText}>
+                      ยอดค่ารอบสะสมรวม:{' '}
+                      <Text style={{ color: '#4ADE80', fontWeight: 'bold' }}>
+                        +฿{totalEarnedPayout.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                      </Text>
+                    </Text>
                   </View>
 
                   <Text style={styles.detailSectionTitle}>คำมั่นสัญญาธรรมภิบาลของ ดำริ Delivery:</Text>
@@ -1357,13 +1474,22 @@ export default function RiderProfileScreen() {
                     </Text>
                   </View>
 
-                  <Text style={[styles.detailSectionTitle, { marginTop: 16 }]}>ตารางอัตราค่ารอบมาตรฐานตามระยะทาง:</Text>
+                  <Text style={[styles.detailSectionTitle, { marginTop: 16 }]}>ตารางอัตราค่ารอบส่งอาหารตามระยะทาง (Food — แบบ A ไหลลื่น):</Text>
                   <View style={styles.rateTable}>
-                    <View style={styles.rateRow}><Text style={styles.rateCol1}>0 - 1.9 กม.</Text><Text style={styles.rateCol2}>฿15.00 เต็ม</Text></View>
-                    <View style={styles.rateRow}><Text style={styles.rateCol1}>1.91 - 2.9 กม.</Text><Text style={styles.rateCol2}>฿20.00 เต็ม</Text></View>
-                    <View style={styles.rateRow}><Text style={styles.rateCol1}>2.91 - 3.9 กม.</Text><Text style={styles.rateCol2}>฿25.00 เต็ม</Text></View>
-                    <View style={styles.rateRow}><Text style={styles.rateCol1}>3.91 - 5.8 กม.</Text><Text style={styles.rateCol2}>฿30.00 เต็ม</Text></View>
-                    <View style={styles.rateRow}><Text style={styles.rateCol1}>มากกว่า 5.8 กม.</Text><Text style={styles.rateCol2}>คำนวณตามจริง</Text></View>
+                    <View style={styles.rateRow}><Text style={styles.rateCol1}>0 - 1.0 กม.</Text><Text style={styles.rateCol2}>฿15.00 เต็ม</Text></View>
+                    <View style={styles.rateRow}><Text style={styles.rateCol1}>1.01 - 1.5 กม.</Text><Text style={styles.rateCol2}>฿15 + 1฿/100 ม. (ถึง ฿20)</Text></View>
+                    <View style={styles.rateRow}><Text style={styles.rateCol1}>1.51 - 2.5 กม.</Text><Text style={styles.rateCol2}>฿20 + 1฿/200 ม. (ถึง ฿25)</Text></View>
+                    <View style={styles.rateRow}><Text style={styles.rateCol1}>2.51 - 5.0 กม.</Text><Text style={styles.rateCol2}>฿25 + 1฿/500 ม. (ถึง ฿30)</Text></View>
+                    <View style={styles.rateRow}><Text style={styles.rateCol1}>5.01 - 10.0 กม.</Text><Text style={styles.rateCol2}>฿30 + 5฿/กม. (ถึง ฿55)</Text></View>
+                    <View style={styles.rateRow}><Text style={styles.rateCol1}>10.01 - 15.0 กม.</Text><Text style={styles.rateCol2}>฿55 + 7฿/กม. (ถึง ฿90)</Text></View>
+                    <View style={styles.rateRow}><Text style={styles.rateCol1}>มากกว่า 15.0 กม.</Text><Text style={styles.rateCol2}>฿90 + 10฿/กม.</Text></View>
+                  </View>
+
+                  <Text style={[styles.detailSectionTitle, { marginTop: 14 }]}>อัตราค่ารอบเรียกรถ / ฝากซื้อของ / ส่งพัสดุ:</Text>
+                  <View style={styles.rateTable}>
+                    <View style={styles.rateRow}><Text style={styles.rateCol1}>🛵 มอเตอร์ไซค์ (0 - 1 กม.)</Text><Text style={styles.rateCol2}>เริ่ม ฿20 + 5฿/กม.</Text></View>
+                    <View style={styles.rateRow}><Text style={styles.rateCol1}>🚗 รถยนต์ (0 - 1 กม.)</Text><Text style={styles.rateCol2}>เริ่ม ฿35 + 10฿/กม.</Text></View>
+                    <View style={styles.rateRow}><Text style={styles.rateCol1}>📦 พัสดุ/ฝากซื้อเกิน 20 กก.</Text><Text style={styles.rateCol2}>+5฿/กก. (ให้ไรเดอร์เต็ม)</Text></View>
                   </View>
 
                   <TouchableOpacity
@@ -1383,35 +1509,62 @@ export default function RiderProfileScreen() {
               {activeDetailModal === 'vehicle' && (
                 <View>
                   <View style={styles.detailScoreBox}>
-                    <TabIcon name={isCar ? 'car' : 'scooter'} color="#FFFFFF" size={40} style={{ marginBottom: 8 }} />
-                    <Text style={[styles.detailBigScore, { fontSize: 20 }]}>{vehicleModel || 'Honda Wave 125i (สีน้ำเงิน-ดำ)'}</Text>
+                    <TabIcon name={isCar ? 'car' : 'scooter'} color="#0F172A" size={40} style={{ marginBottom: 8 }} />
+                    <Text style={[styles.detailBigScore, { fontSize: 20 }]}>{vehicleModel || 'ยังไม่ระบุรุ่นรถ'}</Text>
                     <Text style={styles.detailScoreDesc}>ยานพาหนะที่ลงทะเบียนวิ่งงาน</Text>
                   </View>
 
                   <View style={styles.vehicleInfoList}>
-                    <View style={styles.vehicleInfoRow}>
-                      <Text style={styles.vehicleInfoLabel}>ประเภทยานพาหนะ:</Text>
-                      <Text style={styles.vehicleInfoVal}>{originalProfile?.vehicle_type || 'รถจักรยานยนต์'}</Text>
-                    </View>
-                    <View style={styles.vehicleInfoRow}>
-                      <Text style={styles.vehicleInfoLabel}>หมายเลขทะเบียนรถ:</Text>
-                      <Text style={[styles.vehicleInfoVal, { color: '#FFFFFF', fontWeight: 'bold' }]}>
-                        {originalProfile?.vehicle_plate || '1กข-9999 มหาสารคาม'}
-                      </Text>
-                    </View>
-                    <View style={styles.vehicleInfoRow}>
-                      <Text style={styles.vehicleInfoLabel}>เลขที่ใบอนุญาตขับขี่:</Text>
-                      <Text style={[styles.vehicleInfoVal, { color: '#FFFFFF', fontWeight: 'bold' }]}>
-                        {originalProfile?.license_no || '64000123'} (อนุมัติแล้ว)
-                      </Text>
-                    </View>
+                    {originalProfile?.vehicle_type === 'dual' ? (
+                      <>
+                        <View style={styles.vehicleInfoRow}>
+                          <Text style={styles.vehicleInfoLabel}>ประเภทยานพาหนะ:</Text>
+                          <Text style={[styles.vehicleInfoVal, { color: '#FACC15', fontWeight: 'bold' }]}>🛵+🚗 มีรถ 2 คัน (มอไซค์ + รถยนต์)</Text>
+                        </View>
+                        <View style={styles.vehicleInfoRow}>
+                          <Text style={styles.vehicleInfoLabel}>🛵 มอเตอร์ไซค์:</Text>
+                          <Text style={styles.vehicleInfoVal}>{originalProfile?.motorcycle_model || vehicleModel || '—'}</Text>
+                        </View>
+                        <View style={styles.vehicleInfoRow}>
+                          <Text style={styles.vehicleInfoLabel}>ทะเบียน จยย.:</Text>
+                          <Text style={[styles.vehicleInfoVal, { color: '#FFFFFF', fontWeight: 'bold' }]}>{originalProfile?.motorcycle_plate || originalProfile?.vehicle_plate || '—'}</Text>
+                        </View>
+                        <View style={styles.vehicleInfoRow}>
+                          <Text style={styles.vehicleInfoLabel}>🚗 รถยนต์:</Text>
+                          <Text style={styles.vehicleInfoVal}>{originalProfile?.car_model || '—'}</Text>
+                        </View>
+                        <View style={styles.vehicleInfoRow}>
+                          <Text style={styles.vehicleInfoLabel}>ทะเบียน รถยนต์:</Text>
+                          <Text style={[styles.vehicleInfoVal, { color: '#FFFFFF', fontWeight: 'bold' }]}>{originalProfile?.car_plate || '—'}</Text>
+                        </View>
+                      </>
+                    ) : (
+                      <>
+                        <View style={styles.vehicleInfoRow}>
+                          <Text style={styles.vehicleInfoLabel}>ประเภทยานพาหนะ:</Text>
+                          <Text style={styles.vehicleInfoVal}>{originalProfile?.vehicle_type || 'รถจักรยานยนต์'}</Text>
+                        </View>
+                        <View style={styles.vehicleInfoRow}>
+                          <Text style={styles.vehicleInfoLabel}>หมายเลขทะเบียนรถ:</Text>
+                          <Text style={[styles.vehicleInfoVal, { color: '#FFFFFF', fontWeight: 'bold' }]}>
+                            {originalProfile?.vehicle_plate || 'ยังไม่ระบุทะเบียน'}
+                          </Text>
+                        </View>
+                        <View style={styles.vehicleInfoRow}>
+                          <Text style={styles.vehicleInfoLabel}>เลขที่ใบอนุญาตขับขี่:</Text>
+                          <Text style={[styles.vehicleInfoVal, { color: '#FFFFFF', fontWeight: 'bold' }]}>
+                            {originalProfile?.license_no ? `${originalProfile.license_no} (อนุมัติแล้ว)` : 'ยังไม่ระบุ'}
+                          </Text>
+                        </View>
+                      </>
+                    )}
                     <View style={styles.vehicleInfoRow}>
                       <Text style={styles.vehicleInfoLabel}>สถานะความปลอดภัย:</Text>
-                      <Text style={[styles.vehicleInfoVal, { color: '#FFFFFF' }]}>พร้อมวิ่งงานถูกกฎหมาย</Text>
+                      <Text style={[styles.vehicleInfoVal, { color: '#22C55E' }]}>✓ ผ่านการตรวจสอบอนุมัติแล้ว</Text>
                     </View>
                     <View style={styles.vehicleInfoRow}>
-                      <Text style={styles.vehicleInfoLabel}>โซนพื้นที่ประจำ:</Text>
-                      <Text style={styles.vehicleInfoVal}>{zone}</Text>
+                      <Text style={styles.vehicleInfoLabel}>สิทธิ์พื้นที่วิ่งงาน:</Text>
+                      <Text style={[styles.vehicleInfoVal, { color: '#FFFFFF' }]}>ทุกโซนทั่วประเทศ (ไม่จำกัดพื้นที่)</Text>
                     </View>
                   </View>
                 </View>
@@ -1428,23 +1581,101 @@ export default function RiderProfileScreen() {
           </View>
         </View>
       </Modal>
+      {/* Report Issue Modal */}
+      <ReportIssueModal
+        visible={reportModalVisible}
+        onClose={() => setReportModalVisible(false)}
+        reporterRole="rider"
+        reporterId={riderId}
+        reporterName={fullName || originalFullName || authProfile?.full_name || 'ไรเดอร์ Dum-Ri'}
+        reporterPhone={phone || originalPhone || authProfile?.phone || ''}
+        riderId={riderId}
+        riderName={fullName || originalFullName || authProfile?.full_name || 'ไรเดอร์ Dum-Ri'}
+      />
+
+      {/* Unified PDPA Rider Account Deletion Modal */}
+      <AccountDeletionModal
+        visible={deleteAccountModalVisible}
+        role="rider"
+        accountLabel={fullName || originalFullName || authProfile?.full_name || `ไรเดอร์ #${riderId}`}
+        onClose={() => setDeleteAccountModalVisible(false)}
+        onConfirmDelete={async (reason) => {
+          if (!riderId) return;
+          try {
+            await AccountDeletionService.deleteCurrentAccount({
+              userId: riderId,
+              role: 'rider',
+              reason,
+            });
+            setDeleteAccountModalVisible(false);
+            await signOut();
+            Alert.alert(
+              'ลบบัญชีไรเดอร์เรียบร้อยแล้ว',
+              'ข้อมูลส่วนบุคคลและบัญชีไรเดอร์ของคุณถูกลบออกจากระบบ Dumri ถาวรเรียบร้อยแล้วครับ'
+            );
+            router.replace('/(auth)/login');
+          } catch (err: any) {
+            Alert.alert(
+              'ไม่สามารถลบบัญชีได้',
+              err?.message || 'เกิดข้อผิดพลาดระหว่างการลบบัญชี กรุณาลองใหม่อีกครั้ง'
+            );
+          }
+        }}
+      />
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
+  supportHelpCard: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 14,
+    padding: 16,
+    marginTop: 16,
+    marginHorizontal: 16,
+  },
+  supportHelpTitle: {
+    color: '#991B1B',
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  supportHelpSub: {
+    color: '#7F1D1D',
+    fontSize: 12,
+    lineHeight: 18,
+    marginTop: 4,
+  },
+  supportHelpBtn: {
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1.5,
+    borderColor: '#FECACA',
+    borderRadius: 10,
+    paddingVertical: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    marginTop: 12,
+  },
+  supportHelpBtnText: {
+    color: '#DC2626',
+    fontSize: 14,
+    fontWeight: '800',
+  },
   safeContainer: {
     flex: 1,
-    backgroundColor: '#050505',
+    backgroundColor: '#FFFFFF',
   },
   centerContainer: {
     flex: 1,
-    backgroundColor: '#050505',
+    backgroundColor: '#FFFFFF',
     justifyContent: 'center',
     alignItems: 'center',
   },
   loadingText: {
-    color: '#A1A1AA',
+    color: '#475569',
     marginTop: 12,
     fontSize: 14,
   },
@@ -1456,26 +1687,26 @@ const styles = StyleSheet.create({
     paddingTop: Platform.OS === 'android' ? 36 : 12,
     paddingBottom: 14,
     borderBottomWidth: 1,
-    borderBottomColor: '#18181B',
-    backgroundColor: '#0A0A0A',
+    borderBottomColor: '#F1F5F9',
+    backgroundColor: '#FFFFFF',
   },
   backBtn: {
     width: 36,
     height: 36,
     borderRadius: 8,
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     justifyContent: 'center',
     alignItems: 'center',
   },
   backBtnText: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 20,
     fontWeight: '700',
   },
   headerTitle: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 18,
     fontWeight: '800',
   },
@@ -1488,9 +1719,9 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 8,
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -1501,9 +1732,9 @@ const styles = StyleSheet.create({
     padding: 16,
   },
   sectionCard: {
-    backgroundColor: '#0F0F12',
+    backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#222227',
+    borderColor: '#E2E8F0',
     borderRadius: 14,
     padding: 16,
     marginBottom: 16,
@@ -1518,24 +1749,24 @@ const styles = StyleSheet.create({
     width: 28,
     height: 28,
     borderRadius: 14,
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
     borderWidth: 1,
-    borderColor: '#3F3F46',
+    borderColor: '#CBD5E1',
     alignItems: 'center',
     justifyContent: 'center',
   },
   badgeText: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 14,
     fontWeight: '800',
   },
   sectionTitle: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 16,
     fontWeight: '800',
   },
   sectionSub: {
-    color: '#E4E4E7',
+    color: '#64748B',
     fontSize: 12,
     marginTop: 2,
   },
@@ -1549,7 +1780,7 @@ const styles = StyleSheet.create({
     height: 76,
     borderRadius: 38,
     borderWidth: 1,
-    borderColor: '#3F3F46',
+    borderColor: '#CBD5E1',
     overflow: 'hidden',
   },
   avatarImage: {
@@ -1557,57 +1788,57 @@ const styles = StyleSheet.create({
     height: '100%',
   },
   emptyAvatar: {
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
     justifyContent: 'center',
     alignItems: 'center',
   },
   avatarNameText: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 16,
     fontWeight: '800',
   },
   avatarSubText: {
-    color: '#71717A',
+    color: '#64748B',
     fontSize: 12,
     marginTop: 2,
     marginBottom: 8,
   },
   changeAvatarBtn: {
     alignSelf: 'flex-start',
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
     borderWidth: 1,
-    borderColor: '#3F3F46',
+    borderColor: '#CBD5E1',
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 6,
   },
   changeAvatarBtnText: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 12,
     fontWeight: '700',
   },
   vehiclePhotoCard: {
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     padding: 12,
   },
   vehiclePhotoTitle: {
-    color: '#D4D4D8',
+    color: '#0F172A',
     fontSize: 13,
     fontWeight: '700',
   },
   vehiclePlateBadge: {
-    backgroundColor: '#27272A',
-    color: '#FFFFFF',
+    backgroundColor: '#F1F5F9',
+    color: '#0F172A',
     fontSize: 11,
     fontWeight: '800',
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: 6,
     borderWidth: 1,
-    borderColor: '#3F3F46',
+    borderColor: '#CBD5E1',
   },
   vehicleThumbBox: {
     width: '100%',
@@ -1628,15 +1859,15 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     padding: 12,
     marginBottom: 14,
   },
   statusToggleTitle: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 14,
     fontWeight: '700',
     marginBottom: 4,
@@ -1652,7 +1883,7 @@ const styles = StyleSheet.create({
     borderRadius: 4,
   },
   statusText: {
-    color: '#A1A1AA',
+    color: '#475569',
     fontSize: 12,
     fontWeight: '600',
   },
@@ -1660,7 +1891,7 @@ const styles = StyleSheet.create({
     marginBottom: 14,
   },
   label: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 13,
     fontWeight: '700',
     marginBottom: 6,
@@ -1671,78 +1902,145 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   hintTag: {
-    color: '#E4E4E7',
+    color: '#334155',
     fontSize: 11,
     fontWeight: '500',
   },
   input: {
-    backgroundColor: '#09090B',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     borderRadius: 10,
     paddingHorizontal: 14,
     paddingVertical: 10,
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 14,
+  },
+  nationwideProfileCard: {
+    backgroundColor: '#FEF3C7',
+    borderWidth: 1.5,
+    borderColor: '#F59E0B',
+    borderRadius: 12,
+    padding: 14,
+  },
+  nationwideHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+  },
+  nationwideIconCircle: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: '#FDE68A',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: '#F59E0B',
+  },
+  nationwideTitle: {
+    color: '#92400E',
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  nationwideSub: {
+    color: '#B45309',
+    fontSize: 11,
+    marginTop: 1,
+  },
+  nationwideBadgePill: {
+    backgroundColor: '#D97706',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  nationwideBadgePillText: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  nationwideBodyText: {
+    color: '#78350F',
+    fontSize: 12,
+    lineHeight: 17,
+    marginBottom: 10,
+  },
+  problemRoutingBox: {
+    backgroundColor: '#ECFDF5',
+    borderWidth: 1,
+    borderColor: '#A7F3D0',
+    borderRadius: 8,
+    padding: 10,
+  },
+  problemRoutingTitle: {
+    color: '#065F46',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  problemRoutingText: {
+    color: '#047857',
+    fontSize: 11,
+    lineHeight: 16,
   },
   zoneRadioOption: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#09090B',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     borderRadius: 10,
     padding: 10,
     marginBottom: 8,
   },
   zoneRadioOptionActive: {
-    borderColor: '#FFFFFF',
-    backgroundColor: '#1E1E24',
+    borderColor: '#FACC15',
+    backgroundColor: '#FACC15',
   },
   radioCircle: {
     width: 20,
     height: 20,
     borderRadius: 10,
     borderWidth: 2,
-    borderColor: '#52525B',
+    borderColor: '#475569',
     alignItems: 'center',
     justifyContent: 'center',
   },
   radioCircleActive: {
-    borderColor: '#FFFFFF',
+    borderColor: '#000000',
   },
   radioDot: {
     width: 10,
     height: 10,
     borderRadius: 5,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#000000',
   },
   zoneTitle: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 13,
     fontWeight: '700',
   },
   zoneTitleActive: {
-    color: '#FFFFFF',
-    fontWeight: '800',
+    color: '#000000',
+    fontWeight: '900',
   },
   zoneDesc: {
-    color: '#E4E4E7',
+    color: '#64748B',
     fontSize: 11,
     marginTop: 2,
   },
   inspectVehicleLink: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 12,
     fontWeight: '700',
   },
   statsSectionHeading: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 13,
     fontWeight: '800',
   },
   statsSectionHint: {
-    color: '#A1A1AA',
+    color: '#475569',
     fontSize: 11,
     fontWeight: '600',
   },
@@ -1753,9 +2051,9 @@ const styles = StyleSheet.create({
   },
   statBox: {
     flex: 1,
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     borderRadius: 10,
     padding: 10,
     alignItems: 'center',
@@ -1767,22 +2065,22 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   statChevron: {
-    color: '#A1A1AA',
+    color: '#475569',
     fontSize: 11,
     fontWeight: '800',
   },
   statBoxLabel: {
-    color: '#FFFFFF',
+    color: '#334155',
     fontSize: 12,
     fontWeight: '700',
   },
   statBoxValue: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 16,
     fontWeight: '900',
   },
   statBoxSub: {
-    color: '#E4E4E7',
+    color: '#334155',
     fontSize: 10,
     marginTop: 2,
   },
@@ -1803,9 +2101,9 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   readOnlyContainer: {
-    backgroundColor: '#09090B',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     borderRadius: 12,
     padding: 14,
     marginBottom: 14,
@@ -1819,96 +2117,96 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 8,
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     alignItems: 'center',
     justifyContent: 'center',
   },
   readOnlyLabel: {
-    color: '#FFFFFF',
+    color: '#475569',
     fontSize: 12,
     fontWeight: '700',
     marginBottom: 2,
   },
   readOnlyValue: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 14,
     fontWeight: '700',
   },
   readOnlyBankValue: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 14,
     fontWeight: '800',
   },
   readOnlyAccountNo: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 13,
     marginTop: 2,
   },
   readOnlyAccountHolder: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 12,
     marginTop: 2,
   },
   readOnlySubValue: {
-    color: '#FFFFFF',
+    color: '#334155',
     fontSize: 12,
     marginTop: 2,
   },
   readOnlyDivider: {
     height: 1,
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     marginVertical: 12,
   },
   openEditBtn: {
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#3F3F46',
+    borderColor: '#CBD5E1',
     borderRadius: 10,
     paddingVertical: 13,
     paddingHorizontal: 16,
     alignItems: 'center',
   },
   openEditBtnText: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 14,
     fontWeight: '800',
   },
   openEditBtnSub: {
-    color: '#A1A1AA',
+    color: '#64748B',
     fontSize: 11,
     marginTop: 3,
     textAlign: 'center',
   },
   pendingNoticeInline: {
-    backgroundColor: '#1C1917',
+    backgroundColor: '#FEF9C3',
     borderWidth: 1,
     borderColor: '#F59E0B',
     borderRadius: 10,
     padding: 12,
   },
   pendingNoticeInlineTitle: {
-    color: '#FBBF24',
+    color: '#0F172A',
     fontSize: 13,
     fontWeight: '800',
     marginBottom: 4,
   },
   pendingNoticeInlineSub: {
-    color: '#D4D4D8',
+    color: '#475569',
     fontSize: 12,
     lineHeight: 17,
   },
   securityBanner: {
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     borderRadius: 10,
     padding: 12,
     marginBottom: 14,
   },
   securityBannerText: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 12,
     lineHeight: 18,
   },
@@ -1921,38 +2219,38 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 7,
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     borderRadius: 8,
     paddingHorizontal: 10,
     paddingVertical: 7,
   },
   bankChipActive: {
-    backgroundColor: '#27272A',
-    borderColor: '#FFFFFF',
+    backgroundColor: '#FACC15',
+    borderColor: '#FACC15',
   },
   bankChipText: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 11,
     fontWeight: '600',
   },
   bankChipTextActive: {
-    color: '#FFFFFF',
-    fontWeight: '800',
+    color: '#000000',
+    fontWeight: '900',
   },
   uploadDocBox: {
-    backgroundColor: '#09090B',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1.5,
     borderStyle: 'dashed',
-    borderColor: '#3F3F46',
+    borderColor: '#CBD5E1',
     borderRadius: 10,
     padding: 16,
     alignItems: 'center',
     justifyContent: 'center',
   },
   uploadDocTitle: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 13,
     fontWeight: '700',
     marginBottom: 4,
@@ -1963,7 +2261,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   supportingPreviewBox: {
-    backgroundColor: '#09090B',
+    backgroundColor: '#F8FAFC',
     borderRadius: 10,
     borderWidth: 1,
     borderColor: '#4ADE80',
@@ -1981,15 +2279,15 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   imageActionBtn: {
-    backgroundColor: 'rgba(0, 0, 0, 0.75)',
+    backgroundColor: 'rgba(0, 0, 0, 0.5)',
     borderWidth: 1,
-    borderColor: '#52525B',
+    borderColor: '#475569',
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 8,
   },
   imageActionText: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 12,
     fontWeight: '700',
   },
@@ -1998,27 +2296,27 @@ const styles = StyleSheet.create({
     borderColor: '#EF4444',
   },
   deleteBtnText: {
-    color: '#FFFFFF',
+    color: '#EF4444',
     fontSize: 12,
     fontWeight: '700',
   },
   cancelEditBtn: {
     flex: 1,
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
     borderWidth: 1,
-    borderColor: '#3F3F46',
+    borderColor: '#CBD5E1',
     paddingVertical: 12,
     borderRadius: 10,
     alignItems: 'center',
   },
   cancelEditBtnText: {
-    color: '#FFFFFF',
+    color: '#334155',
     fontSize: 13,
     fontWeight: '700',
   },
   submitSensitiveBtn: {
     flex: 2,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#FACC15',
     paddingVertical: 12,
     borderRadius: 10,
     alignItems: 'center',
@@ -2026,10 +2324,10 @@ const styles = StyleSheet.create({
   submitSensitiveBtnText: {
     color: '#000000',
     fontSize: 13,
-    fontWeight: '800',
+    fontWeight: '900',
   },
   pendingRequestCard: {
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
     borderColor: '#FACC15',
     borderRadius: 12,
@@ -2043,7 +2341,7 @@ const styles = StyleSheet.create({
     marginBottom: 6,
   },
   pendingBadge: {
-    backgroundColor: 'rgba(250, 204, 21, 0.15)',
+    backgroundColor: '#FEF9C3',
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 6,
@@ -2051,32 +2349,32 @@ const styles = StyleSheet.create({
     borderColor: '#FACC15',
   },
   pendingBadgeText: {
-    color: '#FACC15',
+    color: '#0F172A',
     fontSize: 12,
     fontWeight: '800',
   },
   pendingDate: {
-    color: '#A1A1AA',
+    color: '#64748B',
     fontSize: 11,
   },
   pendingTitle: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 14,
     fontWeight: '800',
     marginBottom: 4,
   },
   pendingSub: {
-    color: '#D4D4D8',
+    color: '#475569',
     fontSize: 12,
     lineHeight: 17,
     marginBottom: 10,
   },
   diffTable: {
-    backgroundColor: '#09090B',
+    backgroundColor: '#F8FAFC',
     borderRadius: 8,
     padding: 10,
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     gap: 6,
   },
   diffRow: {
@@ -2086,7 +2384,7 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   diffLabel: {
-    color: '#A1A1AA',
+    color: '#64748B',
     fontSize: 12,
     fontWeight: '700',
     minWidth: 90,
@@ -2097,12 +2395,12 @@ const styles = StyleSheet.create({
     textDecorationLine: 'line-through',
   },
   diffArrow: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 12,
     fontWeight: '800',
   },
   diffRequested: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 12,
     fontWeight: '800',
   },
@@ -2121,16 +2419,16 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   rejectedReason: {
-    color: '#FFFFFF',
+    color: '#EF4444',
     fontSize: 12,
     marginBottom: 4,
   },
   rejectedHint: {
-    color: '#A1A1AA',
+    color: '#475569',
     fontSize: 11,
   },
   saveBtn: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#FACC15',
     borderRadius: 12,
     paddingVertical: 14,
     alignItems: 'center',
@@ -2139,12 +2437,12 @@ const styles = StyleSheet.create({
   saveBtnText: {
     color: '#000000',
     fontSize: 15,
-    fontWeight: '800',
+    fontWeight: '900',
   },
   // Detail Modal Styles
   detailModalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.85)',
+    backgroundColor: 'rgba(0, 0, 0, 0.5)',
     justifyContent: 'center',
     alignItems: 'center',
     padding: 16,
@@ -2152,10 +2450,10 @@ const styles = StyleSheet.create({
   detailModalCard: {
     width: '100%',
     maxHeight: '85%',
-    backgroundColor: '#121214',
+    backgroundColor: '#FFFFFF',
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     overflow: 'hidden',
   },
   detailModalHeader: {
@@ -2165,16 +2463,16 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 14,
     borderBottomWidth: 1,
-    borderBottomColor: '#27272A',
-    backgroundColor: '#18181B',
+    borderBottomColor: '#E2E8F0',
+    backgroundColor: '#F8FAFC',
   },
   detailModalTitle: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 15,
     fontWeight: '800',
   },
   detailModalSub: {
-    color: '#A1A1AA',
+    color: '#475569',
     fontSize: 11,
     marginTop: 2,
   },
@@ -2182,12 +2480,12 @@ const styles = StyleSheet.create({
     width: 32,
     height: 32,
     borderRadius: 16,
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
     alignItems: 'center',
     justifyContent: 'center',
   },
   detailModalCloseText: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 15,
     fontWeight: '700',
   },
@@ -2195,16 +2493,16 @@ const styles = StyleSheet.create({
     padding: 16,
   },
   detailScoreBox: {
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     padding: 14,
     alignItems: 'center',
     marginBottom: 16,
   },
   detailBigScore: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 36,
     fontWeight: '900',
   },
@@ -2213,18 +2511,18 @@ const styles = StyleSheet.create({
     marginVertical: 4,
   },
   detailScoreDesc: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 13,
     fontWeight: '700',
     marginTop: 2,
   },
   detailDistanceText: {
-    color: '#A1A1AA',
+    color: '#475569',
     fontSize: 12,
     marginTop: 4,
   },
   detailSectionTitle: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 13,
     fontWeight: '800',
     marginBottom: 8,
@@ -2236,7 +2534,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   ratingBarLabel: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 12,
     width: 44,
   },
@@ -2244,7 +2542,7 @@ const styles = StyleSheet.create({
     flex: 1,
     height: 8,
     borderRadius: 4,
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
     overflow: 'hidden',
   },
   ratingBarFill: {
@@ -2253,7 +2551,7 @@ const styles = StyleSheet.create({
     borderRadius: 4,
   },
   ratingBarCount: {
-    color: '#FFFFFF',
+    color: '#64748B',
     fontSize: 11,
     minWidth: 80,
     textAlign: 'right',
@@ -2265,46 +2563,46 @@ const styles = StyleSheet.create({
   },
   metricItem: {
     flex: 1,
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     padding: 10,
     alignItems: 'center',
   },
   metricLabel: {
-    color: '#FFFFFF',
+    color: '#64748B',
     fontSize: 11,
     marginBottom: 4,
     textAlign: 'center',
   },
   metricVal: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 15,
     fontWeight: '800',
   },
   commentCard: {
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     padding: 10,
     marginBottom: 8,
   },
   commentHeader: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 11,
     fontWeight: '700',
     marginBottom: 4,
   },
   commentText: {
-    color: '#FFFFFF',
+    color: '#334155',
     fontSize: 12,
     lineHeight: 18,
     marginBottom: 4,
   },
   commentTime: {
-    color: '#E4E4E7',
+    color: '#334155',
     fontSize: 10,
   },
   zoneStatRow: {
@@ -2312,22 +2610,22 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingVertical: 8,
     borderBottomWidth: 1,
-    borderBottomColor: '#1F1F23',
+    borderBottomColor: '#F1F5F9',
   },
   zoneStatName: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 12,
   },
   zoneStatVal: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 12,
     fontWeight: '700',
   },
   orderHistoryItem: {
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     padding: 10,
     marginBottom: 8,
   },
@@ -2337,7 +2635,7 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   orderHistoryNo: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 12,
     fontWeight: '800',
   },
@@ -2347,33 +2645,33 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   orderHistoryRoute: {
-    color: '#FFFFFF',
+    color: '#334155',
     fontSize: 12,
     fontWeight: '600',
     marginBottom: 2,
   },
   orderHistoryMeta: {
-    color: '#E4E4E7',
+    color: '#334155',
     fontSize: 11,
   },
   policyBox: {
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     padding: 12,
     gap: 8,
   },
   policyItem: {
-    color: '#FFFFFF',
+    color: '#334155',
     fontSize: 12,
     lineHeight: 18,
   },
   rateTable: {
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     overflow: 'hidden',
   },
   rateRow: {
@@ -2382,36 +2680,36 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderBottomWidth: 1,
-    borderBottomColor: '#222227',
+    borderBottomColor: '#F1F5F9',
   },
   rateCol1: {
-    color: '#FFFFFF',
+    color: '#334155',
     fontSize: 12,
   },
   rateCol2: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 12,
     fontWeight: '800',
   },
   gotoWalletBtn: {
     marginTop: 14,
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
     borderWidth: 1,
-    borderColor: '#3F3F46',
+    borderColor: '#CBD5E1',
     borderRadius: 10,
     paddingVertical: 12,
     alignItems: 'center',
   },
   gotoWalletBtnText: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 13,
     fontWeight: '800',
   },
   vehicleInfoList: {
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     padding: 12,
     gap: 8,
   },
@@ -2420,26 +2718,26 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingVertical: 4,
     borderBottomWidth: 1,
-    borderBottomColor: '#222227',
+    borderBottomColor: '#F1F5F9',
   },
   vehicleInfoLabel: {
-    color: '#FFFFFF',
+    color: '#64748B',
     fontSize: 12,
   },
   vehicleInfoVal: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 12,
     fontWeight: '600',
   },
   detailModalBottomCloseBtn: {
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderTopWidth: 1,
-    borderTopColor: '#27272A',
+    borderTopColor: '#E2E8F0',
     paddingVertical: 13,
     alignItems: 'center',
   },
   detailModalBottomCloseText: {
-    color: '#A1A1AA',
+    color: '#475569',
     fontSize: 13,
     fontWeight: '700',
   },

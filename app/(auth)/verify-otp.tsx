@@ -1,208 +1,339 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
   TextInput,
   TouchableOpacity,
   StyleSheet,
-  Alert,
   ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
-  SafeAreaView,
   ScrollView,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
-import { supabase } from '../../src/lib/supabase';
-import { useAuth } from '../../src/context/AuthContext';
+import { StatusBar } from 'expo-status-bar';
+import { useAuth, formatThaiPhoneToE164 } from '../../src/context/AuthContext';
 import { showAlert } from '../../src/utils/alert';
+import { DumriLogoWordmark } from '../../src/components/CustomerGrabIcons';
+import { makeFontStyle } from '../../src/theme/typography';
 import type { AppRole } from '../../src/types/database.types';
+import {
+  getAppNameForRole,
+  getDefaultRoleForCurrentApp,
+  isRoleAllowedInCurrentApp,
+  isSingleRoleApp,
+} from '../../src/config/appVariant';
+
+function ThaiFlagIcon() {
+  return (
+    <View style={styles.flagBox}>
+      <View style={[styles.flagStripe, { flex: 1, backgroundColor: '#DA2128' }]} />
+      <View style={[styles.flagStripe, { flex: 1, backgroundColor: '#FFFFFF' }]} />
+      <View style={[styles.flagStripe, { flex: 2, backgroundColor: '#241D4F' }]} />
+      <View style={[styles.flagStripe, { flex: 1, backgroundColor: '#FFFFFF' }]} />
+      <View style={[styles.flagStripe, { flex: 1, backgroundColor: '#DA2128' }]} />
+    </View>
+  );
+}
+
+function BackArrowIcon() {
+  if (Platform.OS === 'web') {
+    return (
+      <svg
+        width={22}
+        height={22}
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="#000000"
+        strokeWidth="2.3"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        style={{ display: 'block' }}
+      >
+        <line x1="19" y1="12" x2="5" y2="12" />
+        <polyline points="12 19 5 12 12 5" />
+      </svg>
+    );
+  }
+  return <Text style={styles.backArrowNative}>←</Text>;
+}
 
 export default function VerifyOtpScreen() {
-  const { phone, mock } = useLocalSearchParams<{ phone: string; mock?: string }>();
-  const [token, setToken] = useState(mock === 'true' ? '123456' : '');
-  const [loading, setLoading] = useState(false);
+  const params = useLocalSearchParams<{
+    phone?: string;
+    e164?: string;
+    role?: string;
+    sent?: string;
+  }>();
   const router = useRouter();
-  const { refreshProfile, loginAsDemo } = useAuth();
+  const { requestPhoneOtp, verifyPhoneOtp, signOut } = useAuth();
 
-  const handleVerify = async (codeToVerify?: string, roleOverride?: AppRole) => {
-    const code = (codeToVerify || token).trim();
-    if (code.length < 6) {
-      showAlert('ข้อมูลไม่ถูกต้อง', 'กรุณากรอกรหัส OTP 6 หลัก');
+  const initialRole: AppRole = isSingleRoleApp
+    ? getDefaultRoleForCurrentApp() === 'admin'
+      ? 'customer'
+      : getDefaultRoleForCurrentApp()
+    : params.role === 'merchant' || params.role === 'rider'
+      ? params.role
+      : 'customer';
+
+  const [phoneInput, setPhoneInput] = useState(params.phone || '');
+  const [step, setStep] = useState<'phone' | 'otp'>('phone');
+  const [otpCode, setOtpCode] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [countdown, setCountdown] = useState(0);
+  const [focusedField, setFocusedField] = useState<'phone' | 'otp' | null>(null);
+
+  useEffect(() => {
+    if (countdown <= 0) return;
+    const timer = setInterval(() => {
+      setCountdown((prev) => (prev > 1 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [countdown]);
+
+  const handleSendOtp = async () => {
+    const formatted = formatThaiPhoneToE164(phoneInput);
+    if (!formatted) {
+      showAlert('หมายเลขโทรศัพท์ไม่ถูกต้อง', 'กรุณากรอกเบอร์โทรศัพท์มือถือไทย 9-10 หลัก (ขึ้นต้นด้วย 0)');
       return;
     }
 
     setLoading(true);
-
-    const targetRole: AppRole = roleOverride || 'customer';
-
-    // If mock code or mock flag is active
-    if (code === '123456' || mock === 'true') {
-      try {
-        await loginAsDemo(targetRole);
-        if (targetRole === 'merchant') router.replace('/(merchant)');
-        else if (targetRole === 'rider') router.replace('/(rider)');
-        else router.replace('/(customer)');
-        return;
-      } catch (err: any) {
-        console.warn('Demo login error:', err);
-      } finally {
-        setLoading(false);
-      }
-    }
-
     try {
-      const { data, error } = await supabase.auth.verifyOtp({
-        phone: phone || '',
-        token: code,
-        type: 'sms',
-      });
-
-      if (error) {
-        console.warn('Supabase verifyOtp failed, falling back to demo session:', error.message);
-        // Fallback to customer demo so testing is never blocked
-        await loginAsDemo('customer');
-        router.replace('/(customer)');
-        return;
-      }
-
-      if (data.session) {
-        const { data: profiles, error: profileErr } = await supabase.rpc('fn_my_profile');
-        if (!profileErr && profiles && profiles.length > 0) {
-          await refreshProfile();
-          const p = profiles[0];
-          if ((p.status === 'pending' || p.status === 'rejected') && (p.role === 'merchant' || p.role === 'rider')) {
-            router.replace('/pending-approval');
-          } else {
-            router.replace(
-              p.role === 'merchant'
-                ? '/(merchant)'
-                : p.role === 'rider'
-                ? '/(rider)'
-                : p.role === 'admin'
-                ? '/(admin)'
-                : '/(customer)'
-            );
-          }
-        } else {
-          router.replace({
-            pathname: '/(auth)/register',
-            params: { phone: phone || '' },
-          });
-        }
-      }
+      const res = await requestPhoneOtp(formatted.local, initialRole);
+      setPhoneInput(res.localPhone);
+      setStep('otp');
+      setOtpCode('');
+      setCountdown(60);
     } catch (err: any) {
-      console.warn('Verify error:', err);
-      // Fallback
-      await loginAsDemo('customer');
-      router.replace('/(customer)');
+      showAlert(
+        'ส่งรหัส OTP ไม่สำเร็จ',
+        err?.message || 'ไม่สามารถส่งรหัส SMS OTP ได้ในขณะนี้ กรุณาลองใหม่อีกครั้ง'
+      );
     } finally {
       setLoading(false);
     }
   };
 
+  const handleVerify = async (codeOverride?: string) => {
+    const code = (codeOverride ?? otpCode).trim().replace(/[^0-9]/g, '');
+    if (code.length !== 6) {
+      showAlert('รหัส OTP ไม่ครบถ้วน', 'กรุณากรอกรหัส OTP 6 หลัก');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const authedProfile = await verifyPhoneOtp({
+        phone: phoneInput,
+        token: code,
+        roleHint: initialRole,
+      });
+
+      if (!isRoleAllowedInCurrentApp(authedProfile.role)) {
+        await signOut();
+        showAlert(
+          'แอปไม่ตรงกับประเภทบัญชี',
+          `บัญชีนี้เป็นบัญชีของ ${getAppNameForRole(authedProfile.role)} กรุณาเข้าใช้งานผ่านแอป ${getAppNameForRole(authedProfile.role)} ครับ`
+        );
+        return;
+      }
+
+      if (
+        authedProfile.status === 'suspended' ||
+        (['pending', 'rejected', 'needs_revision', 'disqualified'].includes(authedProfile.status) &&
+          (authedProfile.role === 'merchant' || authedProfile.role === 'rider'))
+      ) {
+        router.replace('/pending-approval');
+        return;
+      }
+
+      if (authedProfile.role === 'merchant') {
+        router.replace('/(merchant)');
+      } else if (authedProfile.role === 'rider') {
+        router.replace('/(rider)');
+      } else if (authedProfile.role === 'admin') {
+        router.replace('/(admin)');
+      } else {
+        router.replace('/(customer)');
+      }
+    } catch (err: any) {
+      showAlert('ยืนยันรหัส OTP ไม่สำเร็จ', err?.message || 'รหัส OTP ไม่ถูกต้องหรือหมดอายุ');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const formattedDisplay = formatThaiPhoneToE164(phoneInput)?.local || phoneInput;
+  const webInputReset = Platform.OS === 'web' ? ({ outlineStyle: 'none' } as any) : null;
+
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <SafeAreaView edges={['top', 'bottom']} style={styles.safeArea}>
+      <StatusBar style="dark" />
       <KeyboardAvoidingView
-        style={styles.container}
+        style={styles.flex}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
-        <ScrollView contentContainerStyle={styles.scrollContent}>
-          <View style={styles.content}>
-            <View style={styles.logoSquare}>
-              <Text style={styles.logoText}>D</Text>
-            </View>
-
-            <Text style={styles.title}>กรอกรหัสยืนยัน OTP</Text>
-            <Text style={styles.subtitle}>
-              ระบบส่งรหัส 6 หลักไปยังหมายเลข {phone || 'ของคุณ'}
-            </Text>
-
-            {/* Test Mode Helper Card */}
-            <View style={styles.testHintBox}>
-              <Text style={styles.testHintTitle}>💡 รหัส OTP สำหรับทดสอบ</Text>
-              <Text style={styles.testHintCode}>123456</Text>
-              <TouchableOpacity
-                style={styles.quickFillBtn}
-                onPress={() => {
-                  setToken('123456');
-                  handleVerify('123456');
-                }}
-              >
-                <Text style={styles.quickFillText}>⚡ กดเพื่อเข้าใช้งานทันที (123456)</Text>
-              </TouchableOpacity>
-            </View>
-
-            <TextInput
-              style={styles.otpInput}
-              placeholder="••••••"
-              placeholderTextColor="#52525B"
-              keyboardType="number-pad"
-              maxLength={6}
-              value={token}
-              onChangeText={setToken}
-              textAlign="center"
-              editable={!loading}
-            />
-
-            <TouchableOpacity
-              style={[styles.button, loading && styles.buttonDisabled]}
-              onPress={() => handleVerify()}
-              disabled={loading}
-              activeOpacity={0.85}
-            >
-              {loading ? (
-                <ActivityIndicator color="#000000" />
-              ) : (
-                <Text style={styles.buttonText}>ยืนยันและเข้าใช้งาน</Text>
-              )}
-            </TouchableOpacity>
-
-            {/* Quick 1-tap entry as specific role */}
-            <View style={styles.roleBypassRow}>
-              <Text style={styles.roleBypassLabel}>หรือเลือกเข้าใช้งานทันทีในบทบาท:</Text>
-              <View style={styles.roleBypassButtons}>
-                <TouchableOpacity
-                  style={styles.roleBypassPill}
-                  onPress={() => handleVerify('123456', 'customer')}
-                >
-                  <Text style={styles.roleBypassPillText}>🍽️ ลูกค้า</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={[styles.roleBypassPill, { backgroundColor: '#FACC15' }]}
-                  onPress={() => handleVerify('123456', 'merchant')}
-                >
-                  <Text style={[styles.roleBypassPillText, { color: '#000000', fontWeight: '900' }]}>
-                    🏪 ร้านค้า
-                  </Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={[styles.roleBypassPill, { backgroundColor: '#FACC15' }]}
-                  onPress={() => handleVerify('123456', 'rider')}
-                >
-                  <Text style={[styles.roleBypassPillText, { color: '#000000', fontWeight: '900' }]}>
-                    🛵 ไรเดอร์
-                  </Text>
-                </TouchableOpacity>
+        <ScrollView
+          contentContainerStyle={styles.scrollContent}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
+          <View style={styles.shell}>
+            <View style={styles.topBrandRow}>
+              <DumriLogoWordmark size={26} />
+              <View style={styles.badge}>
+                <Text style={styles.badgeText}>SMS OTP</Text>
               </View>
             </View>
 
-            {/* Direct Register Link */}
-            <TouchableOpacity
-              style={styles.registerLinkBtn}
-              onPress={() => router.replace({ pathname: '/(auth)/register', params: { phone } })}
-            >
-              <Text style={styles.registerLinkBtnText}>📝 ยังไม่มีบัญชี? ไปหน้าสมัครสมาชิกใหม่ →</Text>
-            </TouchableOpacity>
+            {step === 'phone' ? (
+              <View>
+                <Text style={styles.heading}>เข้าสู่ระบบด้วยเบอร์โทร OTP</Text>
+                <Text style={styles.subheading}>
+                  กรอกหมายเลขโทรศัพท์มือถือไทยเพื่อรับรหัสยืนยัน 6 หลักทางข้อความ SMS
+                </Text>
 
-            <TouchableOpacity
-              style={styles.backBtn}
-              onPress={() => router.replace('/(auth)/login')}
-            >
-              <Text style={styles.backBtnText}>← กลับไปหน้าเลือกบทบาท / กรอกเบอร์ใหม่</Text>
-            </TouchableOpacity>
+                <View style={styles.phoneRow}>
+                  <View style={styles.countryPill}>
+                    <ThaiFlagIcon />
+                    <Text style={styles.countryChevron}>▾</Text>
+                  </View>
+                  <View
+                    style={[
+                      styles.phoneInputBox,
+                      focusedField === 'phone' && styles.inputFocused,
+                    ]}
+                  >
+                    <Text style={styles.prefixText}>+66</Text>
+                    <TextInput
+                      style={[styles.inlineInput, webInputReset]}
+                      placeholder="หมายเลขโทรศัพท์ (08xxxxxxxx)"
+                      placeholderTextColor="#71717A"
+                      keyboardType="phone-pad"
+                      maxLength={10}
+                      value={phoneInput}
+                      onChangeText={(txt) => setPhoneInput(txt.replace(/[^0-9]/g, '').slice(0, 10))}
+                      onFocus={() => setFocusedField('phone')}
+                      onBlur={() => setFocusedField(null)}
+                      onSubmitEditing={handleSendOtp}
+                      editable={!loading}
+                      autoFocus
+                    />
+                  </View>
+                </View>
+
+                <TouchableOpacity
+                  style={[styles.primaryCta, loading && styles.primaryCtaDisabled]}
+                  onPress={handleSendOtp}
+                  disabled={loading}
+                  activeOpacity={0.85}
+                >
+                  {loading ? (
+                    <ActivityIndicator color="#0B192C" />
+                  ) : (
+                    <Text style={styles.primaryCtaText}>รับรหัส OTP</Text>
+                  )}
+                </TouchableOpacity>
+              </View>
+            ) : (
+              <View>
+                <Text style={styles.heading}>กรอกรหัสยืนยัน OTP 6 หลัก</Text>
+                <Text style={styles.subheading}>
+                  ส่งรหัสไปยังหมายเลข <Text style={styles.phoneStrong}>{formattedDisplay}</Text>
+                </Text>
+
+                <View
+                  style={[
+                    styles.otpInputBox,
+                    focusedField === 'otp' && styles.inputFocused,
+                  ]}
+                >
+                  <TextInput
+                    style={[styles.otpInput, webInputReset]}
+                    placeholder="••••••"
+                    placeholderTextColor="#A1A1AA"
+                    keyboardType="number-pad"
+                    maxLength={6}
+                    value={otpCode}
+                    onChangeText={(txt) => setOtpCode(txt.replace(/[^0-9]/g, '').slice(0, 6))}
+                    onFocus={() => setFocusedField('otp')}
+                    onBlur={() => setFocusedField(null)}
+                    onSubmitEditing={() => handleVerify()}
+                    textAlign="center"
+                    editable={!loading}
+                    autoFocus
+                  />
+                </View>
+
+                <TouchableOpacity
+                  style={[styles.primaryCta, loading && styles.primaryCtaDisabled]}
+                  onPress={() => handleVerify()}
+                  disabled={loading}
+                  activeOpacity={0.85}
+                >
+                  {loading ? (
+                    <ActivityIndicator color="#0B192C" />
+                  ) : (
+                    <Text style={styles.primaryCtaText}>ยืนยันรหัส OTP และเข้าใช้งาน</Text>
+                  )}
+                </TouchableOpacity>
+
+                <View style={styles.resendRow}>
+                  <TouchableOpacity
+                    onPress={handleSendOtp}
+                    disabled={loading || countdown > 0}
+                    activeOpacity={0.7}
+                  >
+                    <Text
+                      style={[
+                        styles.resendText,
+                        (loading || countdown > 0) && styles.resendTextMuted,
+                      ]}
+                    >
+                      {countdown > 0 ? `ขอรหัส OTP ใหม่ได้ใน ${countdown} วินาที` : 'ส่งรหัส OTP อีกครั้ง'}
+                    </Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    onPress={() => {
+                      setStep('phone');
+                      setOtpCode('');
+                    }}
+                    disabled={loading}
+                    activeOpacity={0.7}
+                  >
+                    <Text style={styles.changePhoneText}>เปลี่ยนเบอร์โทร</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            )}
+
+            <View style={styles.bottomRow}>
+              <TouchableOpacity
+                style={styles.circleBackBtn}
+                onPress={() => {
+                  if (step === 'otp') {
+                    setStep('phone');
+                    setOtpCode('');
+                  } else {
+                    router.replace('/(auth)/login');
+                  }
+                }}
+                activeOpacity={0.75}
+                accessibilityLabel="ย้อนกลับ"
+              >
+                <BackArrowIcon />
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={() => router.replace('/(auth)/login')}
+                activeOpacity={0.7}
+              >
+                <Text style={styles.backToLoginLink}>กลับไปหน้าเข้าสู่ระบบ</Text>
+              </TouchableOpacity>
+            </View>
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -213,164 +344,197 @@ export default function VerifyOtpScreen() {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: '#050505',
+    backgroundColor: '#FFFFFF',
   },
-  container: {
+  flex: {
     flex: 1,
-    backgroundColor: '#050505',
   },
   scrollContent: {
     flexGrow: 1,
-    padding: 24,
-    justifyContent: 'center',
-    maxWidth: 500,
-    width: '100%',
-    alignSelf: 'center',
-  },
-  content: {
+    backgroundColor: '#FFFFFF',
     alignItems: 'center',
+    paddingHorizontal: 20,
+    paddingTop: Platform.OS === 'web' ? 32 : 20,
+    paddingBottom: 32,
   },
-  logoSquare: {
-    width: 60,
-    height: 60,
-    borderRadius: 14,
-    backgroundColor: '#FACC15',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 20,
-  },
-  logoText: {
-    color: '#000000',
-    fontSize: 36,
-    fontWeight: '900',
-  },
-  title: {
-    fontSize: 22,
-    fontWeight: '800',
-    color: '#FFFFFF',
-    marginBottom: 8,
-  },
-  subtitle: {
-    fontSize: 14,
-    color: '#A1A1AA',
-    textAlign: 'center',
-    marginBottom: 20,
-    lineHeight: 20,
-  },
-  testHintBox: {
+  shell: {
     width: '100%',
-    backgroundColor: '#1C1917',
+    maxWidth: 430,
+    flex: 1,
+  },
+  topBrandRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 28,
+  },
+  badge: {
+    backgroundColor: '#FEF9C3',
     borderWidth: 1,
-    borderColor: '#78350F',
-    borderRadius: 12,
-    padding: 14,
-    alignItems: 'center',
-    marginBottom: 20,
+    borderColor: '#FDE047',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 14,
   },
-  testHintTitle: {
+  badgeText: {
     fontSize: 12,
-    fontWeight: '700',
-    color: '#FBBF24',
-    marginBottom: 4,
+    color: '#0B192C',
+    ...makeFontStyle('700', 'thai'),
   },
-  testHintCode: {
-    fontSize: 24,
-    fontWeight: '900',
-    color: '#FACC15',
-    letterSpacing: 4,
-    marginBottom: 10,
-  },
-  quickFillBtn: {
-    backgroundColor: '#FACC15',
-    paddingVertical: 8,
-    paddingHorizontal: 16,
-    borderRadius: 8,
-  },
-  quickFillText: {
-    fontSize: 13,
-    fontWeight: '800',
+  heading: {
+    fontSize: 22,
+    lineHeight: 30,
     color: '#000000',
+    marginBottom: 8,
+    ...makeFontStyle('700', 'thai'),
+  },
+  subheading: {
+    fontSize: 14,
+    lineHeight: 21,
+    color: '#52525B',
+    marginBottom: 20,
+    ...makeFontStyle('400', 'thai'),
+  },
+  phoneStrong: {
+    color: '#0B192C',
+    ...makeFontStyle('700', 'thai'),
+  },
+  phoneRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  countryPill: {
+    height: 52,
+    paddingHorizontal: 14,
+    borderRadius: 10,
+    backgroundColor: '#EEEEEE',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  flagBox: {
+    width: 24,
+    height: 16,
+    borderRadius: 2,
+    overflow: 'hidden',
+    borderWidth: 0.5,
+    borderColor: '#D4D4D8',
+  },
+  flagStripe: {
+    width: '100%',
+  },
+  countryChevron: {
+    fontSize: 12,
+    color: '#000000',
+  },
+  phoneInputBox: {
+    flex: 1,
+    height: 52,
+    borderRadius: 10,
+    backgroundColor: '#EEEEEE',
+    borderWidth: 1.5,
+    borderColor: 'transparent',
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 14,
+    gap: 8,
+  },
+  otpInputBox: {
+    height: 60,
+    borderRadius: 12,
+    backgroundColor: '#EEEEEE',
+    borderWidth: 1.5,
+    borderColor: 'transparent',
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+  },
+  inputFocused: {
+    backgroundColor: '#FFFFFF',
+    borderColor: '#EAB308',
+  },
+  prefixText: {
+    fontSize: 15.5,
+    color: '#000000',
+    ...makeFontStyle('500', 'thai'),
+  },
+  inlineInput: {
+    flex: 1,
+    height: '100%',
+    fontSize: 15.5,
+    color: '#000000',
+    ...makeFontStyle('400', 'thai'),
   },
   otpInput: {
     width: '100%',
-    height: 60,
-    borderWidth: 1.5,
-    borderColor: '#3F3F46',
-    borderRadius: 14,
-    fontSize: 28,
-    fontWeight: '800',
-    color: '#FACC15',
-    letterSpacing: 8,
-    backgroundColor: '#121214',
-    marginBottom: 20,
+    height: '100%',
+    fontSize: 26,
+    letterSpacing: 10,
+    color: '#0B192C',
+    ...makeFontStyle('800', 'thai'),
   },
-  button: {
-    width: '100%',
+  primaryCta: {
+    marginTop: 18,
     height: 52,
+    borderRadius: 10,
     backgroundColor: '#FACC15',
-    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 16,
   },
-  buttonDisabled: {
-    backgroundColor: '#786510',
+  primaryCtaDisabled: {
+    backgroundColor: '#FEF08A',
   },
-  buttonText: {
-    color: '#000000',
+  primaryCtaText: {
+    color: '#0B192C',
     fontSize: 16,
-    fontWeight: '900',
+    ...makeFontStyle('800', 'thai'),
   },
-  backBtn: {
-    paddingVertical: 10,
-    paddingHorizontal: 16,
-  },
-  backBtnText: {
-    color: '#A1A1AA',
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  roleBypassRow: {
-    width: '100%',
-    backgroundColor: '#121214',
-    padding: 14,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#27272A',
-    marginBottom: 16,
-    alignItems: 'center',
-  },
-  roleBypassLabel: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#D4D4D8',
-    marginBottom: 10,
-  },
-  roleBypassButtons: {
+  resendRow: {
+    marginTop: 16,
     flexDirection: 'row',
-    gap: 8,
-    width: '100%',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  resendText: {
+    fontSize: 13.5,
+    color: '#0B192C',
+    textDecorationLine: 'underline',
+    ...makeFontStyle('600', 'thai'),
+  },
+  resendTextMuted: {
+    color: '#71717A',
+    textDecorationLine: 'none',
+  },
+  changePhoneText: {
+    fontSize: 13.5,
+    color: '#52525B',
+    textDecorationLine: 'underline',
+    ...makeFontStyle('500', 'thai'),
+  },
+  bottomRow: {
+    marginTop: 32,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  circleBackBtn: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: '#EEEEEE',
+    alignItems: 'center',
     justifyContent: 'center',
   },
-  roleBypassPill: {
-    paddingVertical: 8,
-    paddingHorizontal: 14,
-    borderRadius: 8,
-    backgroundColor: '#27272A',
+  backArrowNative: {
+    fontSize: 22,
+    color: '#000000',
+    fontWeight: '700',
   },
-  roleBypassPillText: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: '#FFFFFF',
-  },
-  registerLinkBtn: {
-    paddingVertical: 8,
-    marginBottom: 12,
-  },
-  registerLinkBtnText: {
-    color: '#FACC15',
-    fontSize: 13,
-    fontWeight: '800',
+  backToLoginLink: {
+    fontSize: 13.5,
+    color: '#52525B',
     textDecorationLine: 'underline',
+    ...makeFontStyle('500', 'thai'),
   },
 });

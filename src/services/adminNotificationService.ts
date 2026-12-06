@@ -1,20 +1,52 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import * as Notifications from 'expo-notifications';
+import { Platform } from 'react-native';
 import { supabase } from '../lib/supabase';
+import { scheduleLocalNotificationSafe } from './notificationService';
+import { AdminManagementService } from './adminManagementService';
+import {
+  doesLocationMatchZoneFilter,
+  isLocationInAdminScope,
+  resolveGeographyFromInput,
+} from '../constants/thaiGeography';
+import type {
+  AdminAccountRecord,
+  AdminCapability,
+  SuperAdminZoneFilter,
+} from '../types/database.types';
+
+export type AdminNotificationType =
+  | 'merchant_registration'
+  | 'rider_registration'
+  | 'merchant_change_request'
+  | 'rider_change_request'
+  | 'payment_slip'
+  | 'withdrawal_request'
+  | 'complaint_ticket'
+  | 'rider_document_expired'
+  | 'general';
+
+export interface AdminNotificationGeo {
+  zone_id?: number | null;
+  zone_name?: string | null;
+  province_code?: string | null;
+  province_name?: string | null;
+  district_code?: string | null;
+  district_name?: string | null;
+  address?: string | null;
+  lat?: number | null;
+  lng?: number | null;
+}
 
 export interface AdminNotification {
   id: string;
-  type:
-    | 'merchant_registration'
-    | 'rider_registration'
-    | 'merchant_change_request'
-    | 'rider_change_request'
-    | 'payment_slip'
-    | 'withdrawal_request'
-    | 'general';
+  type: AdminNotificationType;
+  required_capability?: AdminCapability;
   title: string;
   body: string;
   data?: any;
+  geo?: AdminNotificationGeo;
+  target_admin_ids?: number[];
+  read_by_admin_ids?: number[];
   created_at: string;
   is_read: boolean;
   action_url?: string;
@@ -22,9 +54,156 @@ export interface AdminNotification {
 
 export const STORAGE_KEY_ADMIN_NOTIFS = 'dumri_admin_notifications';
 
+export type AdminNotifListener = () => void;
+const notifListeners: Set<AdminNotifListener> = new Set();
+
+export function getRequiredCapabilityForNotificationType(
+  type: AdminNotificationType
+): AdminCapability {
+  switch (type) {
+    case 'withdrawal_request':
+      return 'approve_withdrawals';
+    case 'complaint_ticket':
+      return 'handle_complaints';
+    case 'general':
+      return 'view_overview';
+    case 'merchant_registration':
+    case 'rider_registration':
+    case 'merchant_change_request':
+    case 'rider_change_request':
+    case 'payment_slip':
+    default:
+      return 'verify_entities';
+  }
+}
+
+function buildEffectiveGeo(notif: Partial<AdminNotification>): AdminNotificationGeo {
+  const rawGeo = notif.geo || {};
+  const d = notif.data || {};
+  const input = {
+    zone_id: rawGeo.zone_id ?? d.zone_id ?? d.zoneId ?? null,
+    zone_name: rawGeo.zone_name ?? d.zone_name ?? d.zone ?? null,
+    province_name: rawGeo.province_name ?? d.province_name ?? d.provinceName ?? null,
+    district_name: rawGeo.district_name ?? d.district_name ?? d.districtName ?? null,
+    address:
+      rawGeo.address ??
+      d.addressText ??
+      d.address_text ??
+      d.detectedAddress ??
+      d.locationText ??
+      d.address ??
+      null,
+    lat: rawGeo.lat ?? d.lat ?? d.gpsLat ?? null,
+    lng: rawGeo.lng ?? d.lng ?? d.gpsLng ?? null,
+  };
+  const resolved = resolveGeographyFromInput(input);
+  return {
+    zone_id: rawGeo.zone_id ?? resolved.zone_id,
+    zone_name: rawGeo.zone_name ?? resolved.zone_name,
+    province_code: rawGeo.province_code ?? resolved.province_code,
+    province_name: rawGeo.province_name ?? resolved.province_name,
+    district_code: rawGeo.district_code ?? resolved.district_code,
+    district_name: rawGeo.district_name ?? resolved.district_name,
+    address: input.address,
+    lat: input.lat,
+    lng: input.lng,
+  };
+}
+
+export function isNotificationVisibleToAdmin(
+  admin: AdminAccountRecord | null | undefined,
+  notif: AdminNotification
+): boolean {
+  if (!admin || !admin.is_active || admin.account_status !== 'active') {
+    return false;
+  }
+
+  // Super Admin strictly sees EVERY notification across all roles & zones
+  if (admin.sub_role === 'super_admin') {
+    return true;
+  }
+
+  const reqCap =
+    notif.required_capability || getRequiredCapabilityForNotificationType(notif.type);
+
+  // Enforce strict role separation (e.g. payout only Super Admin, complaint only Support, verify only Verifier)
+  if (!AdminManagementService.hasCapability(admin, reqCap)) {
+    return false;
+  }
+
+  // Enforce strict geographic zone isolation (default-deny for unlocated or other-zone notifications)
+  const effectiveGeo = buildEffectiveGeo(notif);
+  return isLocationInAdminScope(admin, effectiveGeo);
+}
+
+export function isNotificationReadForAdmin(
+  admin: AdminAccountRecord | null | undefined,
+  notif: AdminNotification
+): boolean {
+  if (!admin) return notif.is_read;
+  if (Array.isArray(notif.read_by_admin_ids)) {
+    return notif.read_by_admin_ids.includes(admin.user_id);
+  }
+  return admin.sub_role === 'super_admin' ? Boolean(notif.is_read) : false;
+}
+
 export class AdminNotificationService {
+  static subscribe(listener: AdminNotifListener): () => void {
+    notifListeners.add(listener);
+    let handleStorage: any = null;
+    let handleCustom: any = null;
+
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      handleStorage = (e: StorageEvent) => {
+        if (e.key === 'dumri_cross_tab_sync_admin_notifs') listener();
+      };
+      handleCustom = () => listener();
+      window.addEventListener('storage', handleStorage);
+      window.addEventListener('dumri_admin_notifs_event' as any, handleCustom);
+    }
+
+    return () => {
+      notifListeners.delete(listener);
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        if (handleStorage) window.removeEventListener('storage', handleStorage);
+        if (handleCustom) window.removeEventListener('dumri_admin_notifs_event' as any, handleCustom);
+      }
+    };
+  }
+
+  private static emitChange() {
+    notifListeners.forEach((fn) => {
+      try {
+        fn();
+      } catch (e) {
+        console.warn('AdminNotif listener error:', e);
+      }
+    });
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      try {
+        window.dispatchEvent(new CustomEvent('dumri_admin_notifs_event'));
+        window.localStorage.setItem('dumri_cross_tab_sync_admin_notifs', String(Date.now()));
+      } catch {}
+    }
+  }
+
   /**
-   * Send notification to admin when a new merchant completes registration
+   * Resolve exact recipient admin user IDs matching this notification's role + geography (+ Super Admin).
+   */
+  static async resolveTargetAdminIds(notif: AdminNotification): Promise<number[]> {
+    try {
+      const admins = await AdminManagementService.getAllAdmins();
+      const matched = admins
+        .filter((adm) => isNotificationVisibleToAdmin(adm, notif))
+        .map((adm) => adm.user_id);
+      return matched;
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * Send notification when a new merchant completes registration (routes to zone Verifiers + Super Admin)
    */
   static async notifyNewMerchant(params: {
     userId: number;
@@ -35,12 +214,31 @@ export class AdminNotificationService {
     bankName: string;
     bankAccount: string;
     storefrontPhotoUri?: string;
+    addressText?: string | null;
+    zoneId?: number | null;
+    provinceName?: string | null;
+    districtName?: string | null;
+    lat?: number | null;
+    lng?: number | null;
   }): Promise<AdminNotification> {
     const nowIso = new Date().toISOString();
+    const geo = buildEffectiveGeo({
+      geo: {
+        zone_id: params.zoneId,
+        province_name: params.provinceName,
+        district_name: params.districtName,
+        address: params.addressText || params.shopName,
+        lat: params.lat,
+        lng: params.lng,
+      },
+    });
+    const zoneTag = geo.district_name || geo.province_name || 'รอระบุโซน';
+
     const notif: AdminNotification = {
       id: `notif_m_${Date.now()}_${params.userId}`,
       type: 'merchant_registration',
-      title: `🚨 ร้านค้าใหม่รออนุมัติ: ${params.shopName}`,
+      required_capability: 'verify_entities',
+      title: `🚨 ร้านค้าใหม่รออนุมัติ (${zoneTag}): ${params.shopName}`,
       body: `ร้าน "${params.shopName}" (${params.fullName}, โทร: ${params.phone}) ส่งใบสมัครพร้อมภาพถ่ายหน้าร้านและสัญญารับ GP ขั้นบันได (5%-10%) รอตรวจสอบและอนุมัติ`,
       data: {
         userId: params.userId,
@@ -50,19 +248,21 @@ export class AdminNotificationService {
         category: params.category,
         bank: `${params.bankName} (${params.bankAccount})`,
         storefrontPhotoUri: params.storefrontPhotoUri,
+        addressText: params.addressText || null,
+        zoneId: geo.zone_id,
         created_at: nowIso,
       },
+      geo,
       created_at: nowIso,
       is_read: false,
       action_url: '/(admin)/verify?tab=merchants',
     };
 
-    await this.saveAndDispatch(notif);
-    return notif;
+    return await this.saveAndDispatch(notif);
   }
 
   /**
-   * Send notification to admin when a new rider registers
+   * Send notification when a new rider registers (routes to zone Verifiers + Super Admin)
    */
   static async notifyNewRider(params: {
     userId: number;
@@ -73,6 +273,8 @@ export class AdminNotificationService {
     vehicleType?: string;
     vehicleModel?: string;
     zone?: string;
+    zoneId?: number | null;
+    detectedAddress?: string | null;
     gpsLat?: number;
     gpsLng?: number;
     driverLicensePhotoUri?: string;
@@ -80,11 +282,23 @@ export class AdminNotificationService {
     vehiclePhotoUri?: string;
   }): Promise<AdminNotification> {
     const nowIso = new Date().toISOString();
+    const geo = buildEffectiveGeo({
+      geo: {
+        zone_id: params.zoneId,
+        zone_name: params.zone,
+        address: params.detectedAddress || params.zone,
+        lat: params.gpsLat,
+        lng: params.gpsLng,
+      },
+    });
+    const zoneTag = geo.district_name || geo.province_name || params.zone || 'รอระบุโซน';
+
     const notif: AdminNotification = {
       id: `notif_r_${Date.now()}_${params.userId}`,
       type: 'rider_registration',
-      title: `🛵 ไรเดอร์ใหม่รออนุมัติ: ${params.fullName}`,
-      body: `ไรเดอร์ ${params.fullName} (${params.phone}, ทะเบียน ${params.vehiclePlate}) แนบรูปถ่ายใบขับขี่ (เลขที่ ${params.licenseNo || '-'}) และพิกัดโซน ${params.zone || 'เมืองมหาสารคาม'} รอแอดมินตรวจสอบเอกสารและอนุมัติ`,
+      required_capability: 'verify_entities',
+      title: `🛵 ไรเดอร์ใหม่รออนุมัติ (${zoneTag}): ${params.fullName}`,
+      body: `ไรเดอร์ ${params.fullName} (${params.phone}, ทะเบียน ${params.vehiclePlate}) แนบรูปถ่ายใบขับขี่ (เลขที่ ${params.licenseNo || '-'}) โซน ${zoneTag} รอตรวจสอบและอนุมัติ`,
       data: {
         userId: params.userId,
         fullName: params.fullName,
@@ -94,6 +308,7 @@ export class AdminNotificationService {
         vehicleType: params.vehicleType,
         vehicleModel: params.vehicleModel,
         zone: params.zone,
+        detectedAddress: params.detectedAddress || null,
         gpsLat: params.gpsLat,
         gpsLng: params.gpsLng,
         driverLicensePhotoUri: params.driverLicensePhotoUri,
@@ -101,17 +316,17 @@ export class AdminNotificationService {
         vehiclePhotoUri: params.vehiclePhotoUri,
         created_at: nowIso,
       },
+      geo,
       created_at: nowIso,
       is_read: false,
       action_url: '/(admin)/verify?tab=riders',
     };
 
-    await this.saveAndDispatch(notif);
-    return notif;
+    return await this.saveAndDispatch(notif);
   }
 
   /**
-   * Send notification to admin when a merchant requests critical profile updates (phone, bank, owner name)
+   * Send notification when a merchant requests critical profile updates (routes to zone Verifiers + Super Admin)
    */
   static async notifyMerchantChangeRequest(params: {
     requestId: string;
@@ -122,13 +337,32 @@ export class AdminNotificationService {
     bankName: string;
     bankAccount: string;
     changedFields: string[];
+    zoneId?: number | null;
+    addressText?: string | null;
+    provinceName?: string | null;
+    districtName?: string | null;
+    lat?: number | null;
+    lng?: number | null;
   }): Promise<AdminNotification> {
     const nowIso = new Date().toISOString();
+    const geo = buildEffectiveGeo({
+      geo: {
+        zone_id: params.zoneId,
+        province_name: params.provinceName,
+        district_name: params.districtName,
+        address: params.addressText || params.shopName,
+        lat: params.lat,
+        lng: params.lng,
+      },
+    });
+    const zoneTag = geo.district_name || geo.province_name || 'เฉพาะโซน';
+
     const notif: AdminNotification = {
       id: `notif_chg_${Date.now()}_${params.merchantId}`,
       type: 'merchant_change_request',
-      title: `📝 ร้านค้าขอแก้ข้อมูลสำคัญ: ${params.shopName}`,
-      body: `ร้าน "${params.shopName}" ขอแก้ไข ${params.changedFields.join(', ')} (โทร: ${params.phone}, บัญชี: ${params.bankName} ${params.bankAccount}) รอแอดมินตรวจสอบและอนุมัติ`,
+      required_capability: 'verify_entities',
+      title: `📝 ร้านค้าขอแก้ข้อมูลสำคัญ (${zoneTag}): ${params.shopName}`,
+      body: `ร้าน "${params.shopName}" ขอแก้ไข ${params.changedFields.join(', ')} (โทร: ${params.phone}, บัญชี: ${params.bankName} ${params.bankAccount}) รอตรวจสอบและอนุมัติ`,
       data: {
         requestId: params.requestId,
         merchantId: params.merchantId,
@@ -138,19 +372,21 @@ export class AdminNotificationService {
         bankName: params.bankName,
         bankAccount: params.bankAccount,
         changedFields: params.changedFields,
+        addressText: params.addressText || null,
+        zoneId: geo.zone_id,
         created_at: nowIso,
       },
+      geo,
       created_at: nowIso,
       is_read: false,
       action_url: '/(admin)/verify?tab=merchant_edits',
     };
 
-    await this.saveAndDispatch(notif);
-    return notif;
+    return await this.saveAndDispatch(notif);
   }
 
   /**
-   * Send notification to admin when a rider requests critical profile updates (license, vehicle plate, phone, bank, name)
+   * Send notification when a rider requests critical profile updates (routes to zone Verifiers + Super Admin)
    */
   static async notifyRiderChangeRequest(params: {
     requestId: string;
@@ -162,13 +398,26 @@ export class AdminNotificationService {
     bankName: string;
     bankAccount: string;
     changedFields: string[];
+    zoneId?: number | null;
+    zone?: string | null;
+    addressText?: string | null;
   }): Promise<AdminNotification> {
     const nowIso = new Date().toISOString();
+    const geo = buildEffectiveGeo({
+      geo: {
+        zone_id: params.zoneId,
+        zone_name: params.zone,
+        address: params.addressText || params.zone || params.vehiclePlate,
+      },
+    });
+    const zoneTag = geo.district_name || geo.province_name || 'เฉพาะโซน';
+
     const notif: AdminNotification = {
       id: `notif_rchg_${Date.now()}_${params.riderId}`,
       type: 'rider_change_request',
-      title: `🛵 ไรเดอร์ขอแก้ข้อมูลสำคัญ: ${params.riderName}`,
-      body: `ไรเดอร์ "${params.riderName}" ขอแก้ไข ${params.changedFields.join(', ')} (โทร: ${params.phone}, ทะเบียน: ${params.vehiclePlate}, บัญชี: ${params.bankName} ${params.bankAccount}) รอแอดมินตรวจสอบและอนุมัติ`,
+      required_capability: 'verify_entities',
+      title: `🛵 ไรเดอร์ขอแก้ข้อมูลสำคัญ (${zoneTag}): ${params.riderName}`,
+      body: `ไรเดอร์ "${params.riderName}" ขอแก้ไข ${params.changedFields.join(', ')} (โทร: ${params.phone}, ทะเบียน: ${params.vehiclePlate}, บัญชี: ${params.bankName} ${params.bankAccount}) รอตรวจสอบและอนุมัติ`,
       data: {
         requestId: params.requestId,
         riderId: params.riderId,
@@ -179,19 +428,21 @@ export class AdminNotificationService {
         bankName: params.bankName,
         bankAccount: params.bankAccount,
         changedFields: params.changedFields,
+        zone: params.zone || null,
+        zoneId: geo.zone_id,
         created_at: nowIso,
       },
+      geo,
       created_at: nowIso,
       is_read: false,
       action_url: '/(admin)/verify?tab=rider_edits',
     };
 
-    await this.saveAndDispatch(notif);
-    return notif;
+    return await this.saveAndDispatch(notif);
   }
 
   /**
-   * Send notification to admin when a withdrawal request is submitted
+   * Send notification when a withdrawal request is submitted (STRICTLY Super Admin only)
    */
   static async notifyNewWithdrawal(params: {
     withdrawalId: string;
@@ -200,14 +451,26 @@ export class AdminNotificationService {
     amount: number;
     bankName: string;
     accountNumber: string;
+    zoneId?: number | null;
+    zoneName?: string | null;
+    locationText?: string | null;
   }): Promise<AdminNotification> {
     const nowIso = new Date().toISOString();
     const typeLabel = params.requesterType === 'rider' ? '🛵 ไรเดอร์' : '🏪 ร้านค้า';
+    const geo = buildEffectiveGeo({
+      geo: {
+        zone_id: params.zoneId,
+        zone_name: params.zoneName,
+        address: params.locationText || params.zoneName,
+      },
+    });
+
     const notif: AdminNotification = {
       id: `notif_w_${Date.now()}_${params.withdrawalId}`,
       type: 'withdrawal_request',
+      required_capability: 'approve_withdrawals',
       title: `💸 ${typeLabel} แจ้งถอนเงิน: ฿${params.amount.toLocaleString()}`,
-      body: `${params.requesterName} แจ้งถอนเงิน ฿${params.amount.toLocaleString()} โอนเข้า ${params.bankName} (${params.accountNumber}) รอแอดมินดำเนินการโอนเงิน`,
+      body: `${params.requesterName} แจ้งถอนเงิน ฿${params.amount.toLocaleString()} โอนเข้า ${params.bankName} (${params.accountNumber}) · เฉพาะ Super Admin`,
       data: {
         withdrawalId: params.withdrawalId,
         requesterType: params.requesterType,
@@ -215,63 +478,374 @@ export class AdminNotificationService {
         amount: params.amount,
         bankName: params.bankName,
         accountNumber: params.accountNumber,
+        zone_name: geo.zone_name,
         created_at: nowIso,
       },
+      geo,
       created_at: nowIso,
       is_read: false,
       action_url: '/(admin)/verify?tab=withdrawals',
     };
 
-    await this.saveAndDispatch(notif);
-    return notif;
+    return await this.saveAndDispatch(notif);
   }
 
-  private static async saveAndDispatch(notif: AdminNotification) {
-    // 1. Save locally in AsyncStorage
+  /**
+   * Send notification when a complaint/dispute ticket is created (routes strictly to zone Support + Super Admin)
+   */
+  static async notifyNewComplaint(params: {
+    complaintId: number;
+    ticketCode: string;
+    subject: string;
+    categoryLabel: string;
+    reporterName: string;
+    orderNo?: string | null;
+    zoneId?: number | null;
+    zoneName?: string | null;
+    provinceName?: string | null;
+    districtName?: string | null;
+    addressText?: string | null;
+    lat?: number | null;
+    lng?: number | null;
+  }): Promise<AdminNotification> {
+    const nowIso = new Date().toISOString();
+    const geo = buildEffectiveGeo({
+      geo: {
+        zone_id: params.zoneId,
+        zone_name: params.zoneName,
+        province_name: params.provinceName,
+        district_name: params.districtName,
+        address: params.addressText || params.zoneName,
+        lat: params.lat ?? null,
+        lng: params.lng ?? null,
+      },
+    });
+    const zoneTag = geo.district_name || geo.province_name || params.zoneName || 'ในโซน';
+
+    const notif: AdminNotification = {
+      id: `notif_cmp_${params.complaintId}_${Date.now()}`,
+      type: 'complaint_ticket',
+      required_capability: 'handle_complaints',
+      title: `📣 เรื่องร้องเรียนใหม่ (${zoneTag}): ${params.subject}`,
+      body: `${params.reporterName} แจ้งเรื่อง${params.categoryLabel}${params.orderNo ? ` · ออเดอร์ ${params.orderNo}` : ''}`,
+      data: {
+        complaint_id: params.complaintId,
+        ticket_code: params.ticketCode,
+        zone_name: geo.zone_name,
+        province_name: geo.province_name,
+        district_name: geo.district_name,
+        created_at: nowIso,
+      },
+      geo,
+      created_at: nowIso,
+      is_read: false,
+      action_url: '/(admin)/complaints',
+    };
+
+    return await this.saveAndDispatch(notif);
+  }
+
+  /**
+   * Send notification when a rider's document (ID card or Driving License) has expired
+   * "เมื่อบัตรหมดอายุถึงแจ้งเตือนที่แอดมินว่าบัตรของไรเดอคนนี้หมดอายุแล้ว"
+   */
+  static async notifyRiderDocumentExpired(params: {
+    riderId: number;
+    fullName: string;
+    phone: string;
+    vehiclePlate: string;
+    documentType: 'driving_license' | 'id_card';
+    documentNumber: string;
+    expiryDate: string;
+    zoneId?: number | null;
+    zoneName?: string | null;
+  }): Promise<AdminNotification> {
+    const nowIso = new Date().toISOString();
+    const docName = params.documentType === 'driving_license' ? 'ใบอนุญาตขับขี่' : 'บัตรประจำตัวประชาชน';
+    const notifId = `notif_exp_${params.riderId}_${params.documentType}_${params.expiryDate}`;
+
+    // Prevent duplicate alert spam
+    try {
+      const raw = await AsyncStorage.getItem(STORAGE_KEY_ADMIN_NOTIFS);
+      const existing: AdminNotification[] = raw ? JSON.parse(raw) : [];
+      const alreadyNotified = existing.some(
+        (n) =>
+          n.id === notifId ||
+          (n.data?.riderId === params.riderId &&
+            n.data?.documentType === params.documentType &&
+            n.type === 'rider_document_expired')
+      );
+      if (alreadyNotified) {
+        return existing.find(
+          (n) => n.data?.riderId === params.riderId && n.type === 'rider_document_expired'
+        )!;
+      }
+    } catch {}
+
+    const geo = buildEffectiveGeo({
+      geo: {
+        zone_id: params.zoneId,
+        zone_name: params.zoneName,
+        address: params.zoneName || 'ไม่ระบุโซน',
+      },
+    });
+
+    const notif: AdminNotification = {
+      id: notifId,
+      type: 'rider_document_expired',
+      required_capability: 'verify_entities',
+      title: `⚠️ บัตรของไรเดอร์หมดอายุแล้ว (${params.fullName})`,
+      body: `บัตร${docName} ของไรเดอร์ ${params.fullName} (เบอร์: ${params.phone}, ทะเบียน: ${params.vehiclePlate}) เลขที่ ${params.documentNumber} หมดอายุแล้วเมื่อ ${params.expiryDate} กรุณาตรวจสอบหรือระงับการรับงานชั่วคราวเพื่อความปลอดภัย`,
+      data: {
+        riderId: params.riderId,
+        fullName: params.fullName,
+        phone: params.phone,
+        vehiclePlate: params.vehiclePlate,
+        documentType: params.documentType,
+        documentNumber: params.documentNumber,
+        expiryDate: params.expiryDate,
+        created_at: nowIso,
+      },
+      geo,
+      created_at: nowIso,
+      is_read: false,
+      action_url: `/(admin)/verify?category=riders&riderId=${params.riderId}`,
+    };
+
+    return await this.saveAndDispatch(notif);
+  }
+
+  /**
+   * Scan live Supabase `rider_profiles` for expired documents and notify admins automatically.
+   * Returns cleanly with 0 alerts when there are no expired documents or no riders yet.
+   */
+  static async checkAndNotifyExpiredRiderDocuments(): Promise<{
+    expiredCount: number;
+    expiredRiders: Array<{
+      riderId: number;
+      fullName: string;
+      docType: 'driving_license' | 'id_card';
+      expiryDate: string;
+    }>;
+  }> {
+    const today = new Date().toISOString().split('T')[0];
+    const expiredList: Array<{
+      riderId: number;
+      fullName: string;
+      docType: 'driving_license' | 'id_card';
+      expiryDate: string;
+    }> = [];
+
+    try {
+      const { data: riderRows, error } = await supabase
+        .from('rider_profiles')
+        .select('*')
+        .limit(500);
+
+      if (error || !Array.isArray(riderRows) || riderRows.length === 0) {
+        return { expiredCount: 0, expiredRiders: [] };
+      }
+
+      const candidates = (riderRows as any[]).filter((row) => {
+        const licExp = typeof row.license_expiry_date === 'string' ? row.license_expiry_date.slice(0, 10) : '';
+        const idExp = typeof row.id_card_expiry_date === 'string' ? row.id_card_expiry_date.slice(0, 10) : '';
+        return (licExp && licExp < today) || (idExp && idExp < today);
+      });
+
+      if (candidates.length === 0) {
+        return { expiredCount: 0, expiredRiders: [] };
+      }
+
+      const userIds = candidates.map((r) => Number(r.user_id)).filter((id) => Number.isFinite(id) && id > 0);
+      const userMap = new Map<number, { full_name?: string | null; phone?: string | null }>();
+      if (userIds.length > 0) {
+        const { data: usersData } = await supabase
+          .from('users')
+          .select('id, full_name, phone')
+          .in('id', userIds);
+        if (Array.isArray(usersData)) {
+          usersData.forEach((u: any) => userMap.set(Number(u.id), u));
+        }
+      }
+
+      for (const r of candidates) {
+        const riderId = Number(r.user_id);
+        const userInfo = userMap.get(riderId);
+        const fullName = String(userInfo?.full_name || `ไรเดอร์ #${riderId}`);
+        const phone = String(userInfo?.phone || '');
+        const vehiclePlate = String(r.vehicle_plate || '-');
+        const zoneId = r.zone_id != null ? Number(r.zone_id) : null;
+        const zoneName = r.zone ? String(r.zone) : null;
+
+        const licExp = typeof r.license_expiry_date === 'string' ? r.license_expiry_date.slice(0, 10) : '';
+        if (licExp && licExp < today) {
+          expiredList.push({
+            riderId,
+            fullName,
+            docType: 'driving_license',
+            expiryDate: licExp,
+          });
+          await this.notifyRiderDocumentExpired({
+            riderId,
+            fullName,
+            phone,
+            vehiclePlate,
+            documentType: 'driving_license',
+            documentNumber: String(r.license_no || '-'),
+            expiryDate: licExp,
+            zoneId,
+            zoneName,
+          });
+        }
+
+        const idExp = typeof r.id_card_expiry_date === 'string' ? r.id_card_expiry_date.slice(0, 10) : '';
+        if (idExp && idExp < today) {
+          expiredList.push({
+            riderId,
+            fullName,
+            docType: 'id_card',
+            expiryDate: idExp,
+          });
+          await this.notifyRiderDocumentExpired({
+            riderId,
+            fullName,
+            phone,
+            vehiclePlate,
+            documentType: 'id_card',
+            documentNumber: String(r.national_id || r.id_card || '-'),
+            expiryDate: idExp,
+            zoneId,
+            zoneName,
+          });
+        }
+      }
+    } catch {
+      return { expiredCount: 0, expiredRiders: [] };
+    }
+
+    return {
+      expiredCount: expiredList.length,
+      expiredRiders: expiredList,
+    };
+  }
+
+  static async saveAndDispatch(notif: AdminNotification): Promise<AdminNotification> {
+    const resolvedCap =
+      notif.required_capability || getRequiredCapabilityForNotificationType(notif.type);
+    const effectiveGeo = buildEffectiveGeo(notif);
+
+    const enrichedDraft: AdminNotification = {
+      ...notif,
+      required_capability: resolvedCap,
+      geo: effectiveGeo,
+      read_by_admin_ids: Array.isArray(notif.read_by_admin_ids) ? notif.read_by_admin_ids : [],
+    };
+
+    const targetIds = await this.resolveTargetAdminIds(enrichedDraft);
+    const enriched: AdminNotification = {
+      ...enrichedDraft,
+      target_admin_ids: targetIds,
+    };
+
+    // 1. Save in shared AsyncStorage feed (with target metadata for strict per-admin filtering)
     try {
       const raw = await AsyncStorage.getItem(STORAGE_KEY_ADMIN_NOTIFS);
       const list: AdminNotification[] = raw ? JSON.parse(raw) : [];
-      list.unshift(notif);
-      await AsyncStorage.setItem(STORAGE_KEY_ADMIN_NOTIFS, JSON.stringify(list.slice(0, 50)));
+      list.unshift(enriched);
+      await AsyncStorage.setItem(STORAGE_KEY_ADMIN_NOTIFS, JSON.stringify(list.slice(0, 100)));
     } catch (e) {
       console.warn('AsyncStorage admin notif save error:', e);
     }
 
-    // 2. Insert into Supabase notifications table for admin
+    // 2. Fan out Supabase DB notification rows strictly to targeted zone admins + Super Admin
     try {
-      await supabase.from('notifications').insert({
-        user_id: 1, // Admin account
+      const rows = targetIds.map((targetUserId) => ({
+        user_id: targetUserId,
         type: 'approval',
-        title: notif.title,
-        body: notif.body,
-        data: notif.data,
+        title: enriched.title,
+        body: enriched.body,
+        data: {
+          ...enriched.data,
+          notif_type: enriched.type,
+          required_capability: enriched.required_capability,
+          geo: enriched.geo,
+          action_url: enriched.action_url,
+          target_admin_ids: targetIds,
+        },
         is_read: false,
-        created_at: notif.created_at,
-      });
+        created_at: enriched.created_at,
+      }));
+      if (rows.length > 0) {
+        await supabase.from('notifications').insert(rows);
+      }
     } catch (supabaseErr: any) {
       console.warn('Supabase admin notification insert note:', supabaseErr?.message);
     }
 
-    // 3. Trigger local device notification
+    // 3. Fire local device popup ONLY if the currently signed-in viewer is an admin in this notification's target audience
     try {
-      await Notifications.scheduleNotificationAsync({
-        content: {
-          title: notif.title,
-          body: notif.body,
-          data: {
-            url: notif.action_url,
-            ...notif.data,
+      let viewerMatches = false;
+      const rawProfile = await AsyncStorage.getItem('dumri_active_profile');
+      if (rawProfile) {
+        const viewerProfile = JSON.parse(rawProfile);
+        if (viewerProfile?.role === 'admin') {
+          const viewerAdmin = await AdminManagementService.resolveAdminByUserProfile(viewerProfile);
+          viewerMatches = isNotificationVisibleToAdmin(viewerAdmin, enriched);
+        }
+      }
+      if (viewerMatches) {
+        void scheduleLocalNotificationSafe({
+          content: {
+            title: enriched.title,
+            body: enriched.body,
+            data: {
+              url: enriched.action_url,
+              ...enriched.data,
+            },
           },
-        },
-        trigger: null,
-      });
+          trigger: null,
+        });
+      }
     } catch (pushErr: any) {
       console.warn('Expo scheduleNotification note:', pushErr?.message);
     }
+
+    this.emitChange();
+    return enriched;
   }
 
   /**
-   * Retrieve all admin notifications
+   * Retrieve notifications strictly scoped to a specific signed-in admin (Super Admin sees all).
+   */
+  static async getNotificationsForAdmin(
+    admin: AdminAccountRecord | null | undefined,
+    zoneFilter?: SuperAdminZoneFilter | null
+  ): Promise<AdminNotification[]> {
+    if (!admin || !admin.is_active || admin.account_status !== 'active') {
+      return [];
+    }
+    const useSuperAdminZoneFilter =
+      admin.sub_role === 'super_admin' && Boolean(zoneFilter && zoneFilter.mode !== 'all');
+    const all = await this.getNotifications();
+    return all
+      .filter((n) => {
+        if (!isNotificationVisibleToAdmin(admin, n)) return false;
+        if (
+          useSuperAdminZoneFilter &&
+          !doesLocationMatchZoneFilter(zoneFilter, buildEffectiveGeo(n))
+        ) {
+          return false;
+        }
+        return true;
+      })
+      .map((n) => ({
+        ...n,
+        is_read: isNotificationReadForAdmin(admin, n),
+      }));
+  }
+
+  /**
+   * Raw retrieve (prefer getNotificationsForAdmin for scoped UI display)
    */
   static async getNotifications(): Promise<AdminNotification[]> {
     try {
@@ -283,25 +857,30 @@ export class AdminNotificationService {
   }
 
   /**
-   * Get unread notification counts separated by categories
+   * Get unread notification counts separated by categories for a specific admin
    */
-  static async getCategorizedCounts(): Promise<{
+  static async getCategorizedCountsForAdmin(
+    admin: AdminAccountRecord | null | undefined,
+    zoneFilter?: SuperAdminZoneFilter | null
+  ): Promise<{
     merchants: number;
     riders: number;
     merchant_edits: number;
     rider_edits: number;
     withdrawals: number;
     slips: number;
+    complaints: number;
     total: number;
   }> {
-    const list = await this.getNotifications();
-    const unread = list.filter((n) => !n.is_read);
+    const list = await this.getNotificationsForAdmin(admin, zoneFilter);
+    const unread = list.filter((n) => !isNotificationReadForAdmin(admin, n));
     const merchants = unread.filter((n) => n.type === 'merchant_registration').length;
     const riders = unread.filter((n) => n.type === 'rider_registration').length;
     const merchant_edits = unread.filter((n) => n.type === 'merchant_change_request').length;
     const rider_edits = unread.filter((n) => n.type === 'rider_change_request').length;
     const withdrawals = unread.filter((n) => n.type === 'withdrawal_request').length;
     const slips = unread.filter((n) => n.type === 'payment_slip').length;
+    const complaints = unread.filter((n) => n.type === 'complaint_ticket').length;
 
     return {
       merchants,
@@ -310,31 +889,205 @@ export class AdminNotificationService {
       rider_edits,
       withdrawals,
       slips,
+      complaints,
+      total: unread.length,
+    };
+  }
+
+  static async getCategorizedCounts(): Promise<{
+    merchants: number;
+    riders: number;
+    merchant_edits: number;
+    rider_edits: number;
+    withdrawals: number;
+    slips: number;
+    complaints: number;
+    total: number;
+  }> {
+    const list = await this.getNotifications();
+    const unread = list.filter((n) => !n.is_read);
+    return {
+      merchants: unread.filter((n) => n.type === 'merchant_registration').length,
+      riders: unread.filter((n) => n.type === 'rider_registration').length,
+      merchant_edits: unread.filter((n) => n.type === 'merchant_change_request').length,
+      rider_edits: unread.filter((n) => n.type === 'rider_change_request').length,
+      withdrawals: unread.filter((n) => n.type === 'withdrawal_request').length,
+      slips: unread.filter((n) => n.type === 'payment_slip').length,
+      complaints: unread.filter((n) => n.type === 'complaint_ticket').length,
       total: unread.length,
     };
   }
 
   /**
-   * Mark all notifications as read
+   * Internal helper to mark all notifications matching a predicate as read for one admin
+   * without duplicate storage writes or spurious change events.
    */
+  private static async markMatchingAsReadForAdmin(
+    admin: AdminAccountRecord | null | undefined,
+    predicate: (n: AdminNotification) => boolean
+  ): Promise<number> {
+    if (!admin) return 0;
+    try {
+      const list = await this.getNotifications();
+      let changedCount = 0;
+      const updated = list.map((n) => {
+        if (!predicate(n)) return n;
+        if (isNotificationReadForAdmin(admin, n)) return n;
+        changedCount += 1;
+        const readSet = Array.from(new Set([...(n.read_by_admin_ids || []), admin.user_id]));
+        return {
+          ...n,
+          read_by_admin_ids: readSet,
+          is_read: admin.sub_role === 'super_admin' ? true : n.is_read,
+        };
+      });
+      if (changedCount > 0) {
+        await AsyncStorage.setItem(STORAGE_KEY_ADMIN_NOTIFS, JSON.stringify(updated));
+        this.emitChange();
+      }
+      return changedCount;
+    } catch (e) {
+      console.warn('markMatchingAsReadForAdmin error:', e);
+      return 0;
+    }
+  }
+
+  /**
+   * Mark all notifications visible to this admin as read (independent per-admin read state)
+   */
+  static async markAllAsReadForAdmin(admin: AdminAccountRecord | null | undefined): Promise<void> {
+    if (!admin) return;
+    await this.markMatchingAsReadForAdmin(admin, (n) => isNotificationVisibleToAdmin(admin, n));
+  }
+
+  /**
+   * Mark specific notification IDs as read for a specific admin
+   */
+  static async markNotificationIdsAsReadForAdmin(
+    admin: AdminAccountRecord | null | undefined,
+    ids: string[]
+  ): Promise<number> {
+    if (!admin || !Array.isArray(ids) || ids.length === 0) return 0;
+    const idSet = new Set(ids.filter(Boolean));
+    if (idSet.size === 0) return 0;
+    return await this.markMatchingAsReadForAdmin(admin, (n) => idSet.has(n.id));
+  }
+
+  /**
+   * Mark notifications of given types (optionally scoped by Super Admin zone filter) as read for a specific admin
+   */
+  static async markTypesAsReadForAdmin(
+    admin: AdminAccountRecord | null | undefined,
+    types: AdminNotificationType[],
+    zoneFilter?: SuperAdminZoneFilter | null
+  ): Promise<number> {
+    if (!admin || !Array.isArray(types) || types.length === 0) return 0;
+    const typeSet = new Set(types);
+    const useSuperAdminZoneFilter =
+      admin.sub_role === 'super_admin' && Boolean(zoneFilter && zoneFilter.mode !== 'all');
+    return await this.markMatchingAsReadForAdmin(admin, (n) => {
+      if (!typeSet.has(n.type)) return false;
+      if (!isNotificationVisibleToAdmin(admin, n)) return false;
+      if (
+        useSuperAdminZoneFilter &&
+        !doesLocationMatchZoneFilter(zoneFilter, buildEffectiveGeo(n))
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }
+
+  /**
+   * Mark notifications linked to a specific entity/record (registration, change request, withdrawal, slip, or complaint) as read for one admin
+   */
+  static async markEntityAsReadForAdmin(
+    admin: AdminAccountRecord | null | undefined,
+    matcher: {
+      type?: AdminNotificationType;
+      entityId?: number | string | null;
+      requestId?: string | null;
+      ticketCode?: string | null;
+      complaintId?: number | string | null;
+      withdrawalId?: string | null;
+      paymentId?: number | string | null;
+    }
+  ): Promise<number> {
+    if (!admin) return 0;
+    return await this.markMatchingAsReadForAdmin(admin, (n) => {
+      if (!isNotificationVisibleToAdmin(admin, n)) return false;
+      if (matcher.type && n.type !== matcher.type) return false;
+      const d = n.data || {};
+      if (matcher.complaintId !== undefined && matcher.complaintId !== null) {
+        if (String(d.complaint_id ?? d.complaintId ?? '') === String(matcher.complaintId)) {
+          return true;
+        }
+      }
+      if (matcher.ticketCode && String(d.ticket_code ?? d.ticketCode ?? '') === String(matcher.ticketCode)) {
+        return true;
+      }
+      if (matcher.withdrawalId && String(d.withdrawalId ?? d.withdrawal_id ?? '') === String(matcher.withdrawalId)) {
+        return true;
+      }
+      if (matcher.requestId && String(d.requestId ?? d.request_id ?? '') === String(matcher.requestId)) {
+        return true;
+      }
+      if (matcher.paymentId !== undefined && matcher.paymentId !== null) {
+        if (String(d.payment_id ?? d.paymentId ?? '') === String(matcher.paymentId)) {
+          return true;
+        }
+      }
+      if (matcher.entityId !== undefined && matcher.entityId !== null) {
+        const target = String(matcher.entityId);
+        const candidates = [d.userId, d.user_id, d.merchantId, d.merchant_id, d.riderId, d.rider_id, d.id]
+          .filter((v) => v !== undefined && v !== null)
+          .map((v) => String(v));
+        if (candidates.includes(target)) return true;
+      }
+      return false;
+    });
+  }
+
+  /**
+   * Mark single notification as read for a specific admin
+   */
+  static async markAsReadForAdmin(
+    admin: AdminAccountRecord | null | undefined,
+    id: string
+  ): Promise<void> {
+    if (!admin || !id) return;
+    await this.markMatchingAsReadForAdmin(admin, (n) => n.id === id);
+  }
+
   static async markAllAsRead(): Promise<void> {
     try {
       const list = await this.getNotifications();
-      const updated = list.map((n) => ({ ...n, is_read: true }));
+      const updated = list.map((n) => ({
+        ...n,
+        is_read: true,
+        read_by_admin_ids: Array.from(new Set([...(n.read_by_admin_ids || []), 1])),
+      }));
       await AsyncStorage.setItem(STORAGE_KEY_ADMIN_NOTIFS, JSON.stringify(updated));
+      this.emitChange();
     } catch (e) {
       console.warn('markAllAsRead error:', e);
     }
   }
 
-  /**
-   * Mark single notification as read
-   */
   static async markAsRead(id: string): Promise<void> {
     try {
       const list = await this.getNotifications();
-      const updated = list.map((n) => (n.id === id ? { ...n, is_read: true } : n));
+      const updated = list.map((n) =>
+        n.id === id
+          ? {
+              ...n,
+              is_read: true,
+              read_by_admin_ids: Array.from(new Set([...(n.read_by_admin_ids || []), 1])),
+            }
+          : n
+      );
       await AsyncStorage.setItem(STORAGE_KEY_ADMIN_NOTIFS, JSON.stringify(updated));
+      this.emitChange();
     } catch (e) {
       console.warn('markAsRead error:', e);
     }

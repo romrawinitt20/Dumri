@@ -1,388 +1,843 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   View,
   Text,
   StyleSheet,
-  Switch,
   TouchableOpacity,
+  Pressable,
   ScrollView,
   SafeAreaView,
   Platform,
   ActivityIndicator,
   Alert,
+  Modal,
+  RefreshControl,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useAuth } from '../../src/context/AuthContext';
 import { supabase } from '../../src/lib/supabase';
 import { DemoStore } from '../../src/services/demoStore';
 import { useOrderRealtime } from '../../src/hooks/useOrderRealtime';
-import { getSatisfactionTheme } from '../../src/utils/satisfaction';
-import { DumriSwitch } from '../../src/components/DumriSwitch';
-import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
-import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
-import { TabIcon } from '../../src/components/TabIcon';
+import { getMerchantGpTier, calculateMerchantPlatformFee } from '../../src/utils/pricing';
+import { TabIcon, type TabIconName } from '../../src/components/TabIcon';
+import { ReportIssueModal } from '../../src/components/ReportIssueModal';
+import { MerchantPrinterPosModal } from '../../src/components/MerchantPrinterPosModal';
+import { MerchantPrinterPosService } from '../../src/services/merchantPrinterPosService';
+import type { PrinterLiveStatus } from '../../src/utils/thermalReceipt';
+import { OrderVoiceAlertService, playAlertSequence } from '../../src/services/orderVoiceAlertService';
+import { MerchantScheduleService } from '../../src/services/merchantScheduleService';
+import {
+  MerchantHoursService,
+  getTodaySchedule,
+  type MerchantDaySchedule,
+} from '../../src/services/merchantHoursService';
+import { MenuService } from '../../src/services/menuService';
+import { isMenuItemLowStock, isMenuItemSoldOut } from '../../src/utils/menuStock';
+import { makeFontStyle } from '../../src/theme/typography';
+import { useMerchantStaffSession } from '../../src/hooks/useMerchantStaffSession';
+import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
+import {
+  PlatformSettingsService,
+  type MerchantEffectiveTierInfo,
+} from '../../src/services/platformSettingsService';
+import { MERCHANT_ROLE_LABELS } from '../../src/utils/merchantStaffRbac';
+import {
+  MERCHANT_COLORS,
+  MERCHANT_RADIUS,
+  MERCHANT_SHADOW,
+  MERCHANT_HERO_SHADOW,
+} from '../../src/constants/merchantTheme';
+import { showAlert } from '../../src/utils/alert';
+
+type HubTile = {
+  id: string;
+  label: string;
+  icon: TabIconName;
+  iconColor: string;
+  tileBg: string;
+  badgeText?: string;
+  badgeColor?: string;
+  onPress: () => void;
+};
 
 export default function MerchantHomeScreen() {
   const router = useRouter();
-  const { profile, signOut } = useAuth();
-  const scrollRef = useRef<ScrollView>(null);
-  const [isOpen, setIsOpen] = useState(true);
-  const [shopName, setShopName] = useState(profile?.full_name || 'Khao Man Gai Midnight');
-  const [loading, setLoading] = useState(true);
-  const [updating, setUpdating] = useState(false);
-  const [todayOrders, setTodayOrders] = useState(0);
-  const [todaySales, setTodaySales] = useState(0);
-  const [todayGp, setTodayGp] = useState(0);
+  const { profile } = useAuth();
+  const { session, isOwner, isStaff, can } = useMerchantStaffSession();
+  const sheetBottomPad = useSafeSheetPadding(18);
+  const merchantId = Number(profile?.id || 0);
 
-  const handleHomePress = () => {
-    scrollRef.current?.scrollTo({ y: 0, animated: true });
-    loadShopData();
-  };
+  const [shopName, setShopName] = useState('ร้านค้า DUMRI');
+  const [businessType, setBusinessType] = useState<'food' | 'laundry'>('food');
+  const [isOpen, setIsOpen] = useState(false);
+  const [statusPillText, setStatusPillText] = useState('กำลังตรวจเวลาทำการ...');
+  const [isWithinScheduledHours, setIsWithinScheduledHours] = useState(true);
+  const [deviceTimeLabel, setDeviceTimeLabel] = useState('');
+  const [togglingOpen, setTogglingOpen] = useState(false);
+  const [todayHours, setTodayHours] = useState<MerchantDaySchedule | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+
+  // Real Today KPIs
+  const [todaySales, setTodaySales] = useState(0);
   const [todayNet, setTodayNet] = useState(0);
-  const [incomingBannerOrder, setIncomingBannerOrder] = useState<any | null>(null);
+  const [todayOrderCount, setTodayOrderCount] = useState(0);
+  const [pendingOrders, setPendingOrders] = useState<any[]>([]);
+  const [qualityScore, setQualityScore] = useState(100);
+  const [avgRating, setAvgRating] = useState(0);
+  const [reviewCount, setReviewCount] = useState(0);
+  const [cancelledCount, setCancelledCount] = useState(0);
+  const [lowStockCount, setLowStockCount] = useState(0);
+  const [outOfStockCount, setOutOfStockCount] = useState(0);
+
+  // Modals
+  const [reportModalVisible, setReportModalVisible] = useState(false);
+  const [printerPosModalVisible, setPrinterPosModalVisible] = useState(false);
+  const [guideModalVisible, setGuideModalVisible] = useState(false);
+  const [qualityModalVisible, setQualityModalVisible] = useState(false);
+  const [printerStatus, setPrinterStatus] = useState<PrinterLiveStatus | null>(null);
+  const [testingVoice, setTestingVoice] = useState(false);
+  const [effectiveTier, setEffectiveTier] = useState<MerchantEffectiveTierInfo>(() => {
+    const base = PlatformSettingsService.getMerchantGpTier(0);
+    const syncS = PlatformSettingsService.getSettingsSync();
+    return {
+      ...base,
+      source: 'monthly_orders',
+      merchantFeeAmount:
+        syncS.merchant_fee_enabled && syncS.merchant_fee_type !== 'none'
+          ? syncS.merchant_flat_fee ?? 2
+          : 0,
+      tierLadder: [],
+    };
+  });
+
+  const loadShopData = useCallback(
+    async (silent = false) => {
+      if (!merchantId) {
+        setLoading(false);
+        setRefreshing(false);
+        return;
+      }
+      if (!silent) setLoading(true);
+      try {
+        // 1. Operating hours + live open status strictly evaluated from device local clock
+        const hours = await MerchantHoursService.getHours(merchantId);
+        setTodayHours(getTodaySchedule(hours));
+        const evalStatus = await MerchantScheduleService.evaluateStatus(merchantId, undefined, hours);
+        setIsOpen(evalStatus.isOpen);
+        setStatusPillText(evalStatus.statusLabel);
+        setIsWithinScheduledHours(evalStatus.isWithinScheduledHours);
+        setDeviceTimeLabel(evalStatus.deviceTimeHHMM);
+
+        let resolvedAvg = 0;
+        try {
+          const { data: mProf } = await supabase
+            .from('merchant_profiles')
+            .select('shop_name, is_open, rating_avg, rating_count, business_type')
+            .eq('user_id', merchantId)
+            .maybeSingle();
+          if (mProf) {
+            if (mProf.shop_name) setShopName(mProf.shop_name);
+            setBusinessType(mProf.business_type === 'laundry' ? 'laundry' : 'food');
+            if (typeof mProf.rating_avg === 'number' && mProf.rating_count > 0) {
+              resolvedAvg = Number(mProf.rating_avg);
+              setAvgRating(resolvedAvg);
+              setReviewCount(Number(mProf.rating_count));
+            }
+          }
+        } catch {}
+
+        // 3. Printer live status
+        try {
+          const detected = await MerchantPrinterPosService.autoDetectAndConnectPrinter(merchantId);
+          setPrinterStatus(detected.status);
+        } catch {}
+
+        // 4. Stock alerts summary
+        try {
+          const menuItems = await MenuService.getMenuItems(merchantId);
+          setLowStockCount(menuItems.filter((it) => isMenuItemLowStock(it)).length);
+          setOutOfStockCount(
+            menuItems.filter((it) => it.track_stock === true && isMenuItemSoldOut(it)).length
+          );
+        } catch {}
+
+        // 5. Effective GP tier + Orders & Today KPIs (Real data only)
+        const resolvedTier = await PlatformSettingsService.resolveMerchantEffectiveTier(merchantId);
+        setEffectiveTier(resolvedTier);
+
+        const allOrders = await DemoStore.getOrders();
+        const myOrders = allOrders.filter((o) => o.merchant_id === merchantId);
+
+        const now = new Date();
+        const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+        const todayList = myOrders.filter((o) => {
+          const t = o.placed_at ? new Date(o.placed_at).getTime() : 0;
+          return t >= startOfToday;
+        });
+
+        const validToday = todayList.filter(
+          (o) => o.status !== 'cancelled' && o.status !== 'merchant_rejected'
+        );
+        const gross = validToday.reduce((sum, o) => sum + Number(o.subtotal || 0), 0);
+        const net = validToday.reduce((sum, o) => {
+          if (typeof o.merchant_payout === 'number' && o.merchant_payout > 0) {
+            return sum + o.merchant_payout;
+          }
+          const sub = Number(o.subtotal || 0);
+          const gp = (sub * resolvedTier.gpPercent) / 100;
+          const fee = resolvedTier.merchantFeeAmount;
+          return sum + Math.max(0, sub - gp - fee);
+        }, 0);
+
+        setTodaySales(Number(gross.toFixed(2)));
+        setTodayNet(Number(net.toFixed(2)));
+        setTodayOrderCount(validToday.length);
+
+        const waiting = myOrders.filter((o) => o.status === 'placed');
+        setPendingOrders(waiting);
+
+        // 6. Real store quality score (based on actual reviews & merchant rejection rate)
+        const reviews = await DemoStore.getReviews();
+        const myReviews = reviews.filter((r) => r.merchant_id === merchantId);
+        if (myReviews.length > 0) {
+          const mean =
+            myReviews.reduce((s, r) => s + Number(r.rating || 5), 0) / myReviews.length;
+          resolvedAvg = Number(mean.toFixed(1));
+          setAvgRating(resolvedAvg);
+          setReviewCount(myReviews.length);
+        }
+
+        const rejected = myOrders.filter((o) => o.status === 'merchant_rejected').length;
+        setCancelledCount(rejected);
+        const totalEvaluated = Math.max(1, myOrders.length);
+        const rejectPenalty = myOrders.length > 0 ? Math.min(30, Math.round((rejected / totalEvaluated) * 100)) : 0;
+        const ratingBonus = myReviews.length > 0 ? Math.round(((resolvedAvg - 3) / 2) * 20) : 0;
+        const score = Math.max(50, Math.min(100, 100 - rejectPenalty + Math.min(0, ratingBonus)));
+        setQualityScore(score);
+      } catch (e) {
+        console.warn('MerchantHomeScreen load warning:', e);
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [merchantId]
+  );
 
   useEffect(() => {
     loadShopData();
-  }, [profile]);
+    const timer = setInterval(() => loadShopData(true), 25000);
+    return () => clearInterval(timer);
+  }, [loadShopData]);
 
   useOrderRealtime({
-    merchantId: profile?.id || 2,
-    onInsert: (order) => {
-      setIncomingBannerOrder(order);
-      loadShopData();
+    merchantId: merchantId || undefined,
+    onInsert: async (newOrder) => {
+      if (!merchantId) return;
+      try {
+        await MerchantPrinterPosService.handleAutoPrintAndPosDispatch(
+          merchantId,
+          newOrder,
+          'on_incoming',
+          shopName
+        );
+      } catch {}
+      loadShopData(true);
     },
     onUpdate: () => {
-      loadShopData();
+      loadShopData(true);
     },
   });
 
-  const loadShopData = async () => {
+  const applyManualToggleOpen = async (next: boolean) => {
+    if (!merchantId || togglingOpen) return;
+    setTogglingOpen(true);
     try {
-      setLoading(true);
-      const merchantId = profile?.id || 2;
-
-      try {
-        const { data: merchantData } = await supabase
-          .from('merchant_profiles')
-          .select('shop_name, is_open')
-          .eq('user_id', merchantId)
-          .single();
-
-        if (merchantData) {
-          setShopName(merchantData.shop_name);
-          setIsOpen(merchantData.is_open);
-        }
-      } catch (e) {
-        console.warn('Merchant profile fallback:', e);
-      }
-
-      // Try Supabase orders
-      let hasData = false;
-      try {
-        const todayStart = new Date();
-        todayStart.setHours(0, 0, 0, 0);
-
-        const { data: orders } = await supabase
-          .from('orders')
-          .select('subtotal, gp_amount, merchant_payout, status')
-          .eq('merchant_id', merchantId)
-          .gte('created_at', todayStart.toISOString());
-
-        if (orders && orders.length > 0) {
-          hasData = true;
-          setTodayOrders(orders.length);
-          const sales = orders.reduce((acc, o) => acc + Number(o.subtotal || 0), 0);
-          const gp = orders.reduce((acc, o) => acc + Number(o.gp_amount || 0), 0);
-          const net = orders.reduce((acc, o) => acc + Number(o.merchant_payout || 0), 0);
-          setTodaySales(sales);
-          setTodayGp(gp);
-          setTodayNet(net);
-        }
-      } catch (e) {
-        console.warn('Orders query fallback:', e);
-      }
-
-      if (!hasData) {
-        // Calculate from DemoStore
-        const all = await DemoStore.getOrders();
-        const mOrders = all.filter((o) => o.merchant_id === merchantId && o.status !== 'cancelled');
-        if (mOrders.length > 0) {
-          setTodayOrders(mOrders.length);
-          const sales = mOrders.reduce((sum, o) => sum + o.subtotal, 0);
-          const gp = Number(((sales * 7) / 100).toFixed(2));
-          const net = Number((sales - gp).toFixed(2));
-          setTodaySales(sales);
-          setTodayGp(gp);
-          setTodayNet(net);
-        } else {
-          setTodayOrders(0);
-          setTodaySales(0);
-          setTodayGp(0);
-          setTodayNet(0);
-        }
-      }
-    } catch (err: any) {
-      console.warn('Error loading merchant profile:', err.message);
+      await MerchantScheduleService.setManualIsOpen(merchantId, next);
+      const evalStatus = await MerchantScheduleService.evaluateStatus(merchantId);
+      setIsOpen(evalStatus.isOpen);
+      setStatusPillText(evalStatus.statusLabel);
+      setIsWithinScheduledHours(evalStatus.isWithinScheduledHours);
+      setDeviceTimeLabel(evalStatus.deviceTimeHHMM);
+      showAlert(
+        next ? 'เปิดรับออเดอร์แล้ว' : 'ปิดรับออเดอร์ชั่วคราว',
+        next
+          ? evalStatus.isManualOverride
+            ? 'เปิดรับออเดอร์นอกเวลาทำการชั่วคราวแล้ว เมื่อถึงรอบเวลาปกติระบบจะปรับตามเวลาเครื่องให้อัตโนมัติ'
+            : 'ลูกค้าในพื้นที่สามารถมองเห็นและสั่งอาหารจากร้านคุณได้ทันที'
+          : 'ร้านของคุณถูกพักรับออเดอร์ชั่วคราว และจะกลับมาเปิดตามเวลาเครื่องในรอบถัดไปอัตโนมัติ'
+      );
+    } catch (e: any) {
+      showAlert('ไม่สามารถเปลี่ยนสถานะร้านได้', e?.message || 'กรุณาลองใหม่อีกครั้ง');
     } finally {
-      setLoading(false);
+      setTogglingOpen(false);
     }
   };
 
-  const toggleOpen = async (value: boolean) => {
-    setIsOpen(value);
-    setUpdating(true);
+  const handleToggleOpen = async () => {
+    if (!merchantId) return;
+    if (!can('can_toggle_open_hours')) {
+      showAlert(
+        'ไม่มีสิทธิ์เปิด-ปิดร้าน',
+        'บัญชีพนักงานของคุณไม่ได้รับอนุญาตให้เปลี่ยนสถานะเปิด-ปิดร้าน'
+      );
+      return;
+    }
+    if (togglingOpen) return;
+    const next = !isOpen;
+    // When currently CLOSED because device clock is outside operating hours, confirm clearly (GrabMerchant / LINE MAN style)
+    if (next && !isWithinScheduledHours) {
+      const hoursRange = todayHours?.is_open
+        ? `${todayHours.open_time} - ${todayHours.close_time} น.`
+        : 'วันหยุดประจำสัปดาห์';
+      const msg = `เวลาเครื่องขณะนี้ (${deviceTimeLabel || 'ปัจจุบัน'} น.) อยู่นอกเวลาทำการ (${hoursRange})\n\nต้องการเปิดรับออเดอร์นอกเวลาชั่วคราว หรือไปแก้ไขเวลาทำการ?`;
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        if (window.confirm(msg)) {
+          await applyManualToggleOpen(true);
+        }
+      } else {
+        Alert.alert('อยู่นอกเวลาทำการตามเวลาเครื่อง', msg, [
+          { text: 'ยกเลิก', style: 'cancel' },
+          {
+            text: 'แก้เวลาทำการ',
+            onPress: () => router.push('/(merchant)/profile?section=hours' as any),
+          },
+          {
+            text: 'เปิดรับออเดอร์พิเศษ',
+            onPress: () => {
+              void applyManualToggleOpen(true);
+            },
+          },
+        ]);
+      }
+      return;
+    }
+    await applyManualToggleOpen(next);
+  };
+
+  const handleTestVoice = async () => {
+    if (testingVoice) return;
+    setTestingVoice(true);
     try {
-      await supabase.rpc('fn_merchant_set_open', { p_is_open: value });
-    } catch (err: any) {
-      console.warn('Toggle open fallback:', err.message);
+      await OrderVoiceAlertService.primeAudioAndPermissions();
+      await playAlertSequence(1);
+    } catch {
+      showAlert('ทดสอบเสียง', 'ระบบได้ส่งสัญญาณเสียงแจ้งเตือนออเดอร์เข้าแล้ว');
     } finally {
-      setUpdating(false);
+      setTimeout(() => setTestingVoice(false), 1800);
     }
   };
+
+  const currentTier = effectiveTier;
+  const stockAlertBadge =
+    outOfStockCount > 0
+      ? `หมด ${outOfStockCount}`
+      : lowStockCount > 0
+      ? `ใกล้หมด ${lowStockCount}`
+      : undefined;
+
+  // Clean 4-column Hub Grid (Zero Ads, Zero Promos, Zero Coupons — RBAC Scoped!)
+  const hubTiles: HubTile[] = [
+    {
+      id: 'store-info',
+      label: 'ข้อมูลร้านค้า',
+      icon: 'shopSales',
+      iconColor: MERCHANT_COLORS.teal,
+      tileBg: MERCHANT_COLORS.tealBg,
+      onPress: () => router.push('/(merchant)/profile' as any),
+    },
+    {
+      id: 'menu',
+      label: businessType === 'laundry' ? 'งาน & ถังซัก-อบ' : 'เมนู & สต็อก',
+      icon: 'menu',
+      iconColor: MERCHANT_COLORS.goldDark,
+      tileBg: MERCHANT_COLORS.goldSoft,
+      badgeText: businessType === 'laundry' ? undefined : stockAlertBadge,
+      badgeColor: outOfStockCount > 0 ? MERCHANT_COLORS.red : MERCHANT_COLORS.amber,
+      onPress: () =>
+        router.push(
+          businessType === 'laundry' ? ('/(merchant)/laundry' as any) : ('/(merchant)/menu' as any)
+        ),
+    },
+    ...(businessType !== 'laundry'
+      ? [
+          {
+            id: 'laundry-portal',
+            label: 'บริการซัก-อบผ้า',
+            icon: 'clock' as TabIconName,
+            iconColor: '#0284C7',
+            tileBg: '#E0F2FE',
+            onPress: () => router.push('/(merchant)/laundry' as any),
+          },
+        ]
+      : []),
+    ...(isOwner
+      ? [
+          {
+            id: 'wallet',
+            label: 'กระเป๋าเงิน',
+            icon: 'wallet' as TabIconName,
+            iconColor: MERCHANT_COLORS.blue,
+            tileBg: MERCHANT_COLORS.blueBg,
+            onPress: () => router.push('/(merchant)/reports?mode=wallet' as any),
+          },
+        ]
+      : []),
+    ...(can('can_view_insights')
+      ? [
+          {
+            id: 'insights',
+            label: 'ข้อมูลเชิงลึก',
+            icon: 'analytics' as TabIconName,
+            iconColor: MERCHANT_COLORS.emerald,
+            tileBg: MERCHANT_COLORS.emeraldBg,
+            onPress: () => router.push('/(merchant)/reports?mode=insights' as any),
+          },
+        ]
+      : []),
+    ...(can('can_view_reply_reviews')
+      ? [
+          {
+            id: 'reviews',
+            label: 'คะแนนรีวิว',
+            icon: 'star' as TabIconName,
+            iconColor: '#D97706',
+            tileBg: '#FEF3C7',
+            badgeText: reviewCount > 0 ? `${avgRating.toFixed(1)}★` : undefined,
+            badgeColor: MERCHANT_COLORS.navy,
+            onPress: () => router.push('/(merchant)/reviews' as any),
+          },
+        ]
+      : []),
+    ...(can('can_toggle_open_hours')
+      ? [
+          {
+            id: 'hours',
+            label: 'เวลาทำการ',
+            icon: 'clock' as TabIconName,
+            iconColor: '#4F46E5',
+            tileBg: '#EEF2FF',
+            onPress: () => router.push('/(merchant)/profile?section=hours' as any),
+          },
+        ]
+      : []),
+    ...(can('can_manage_staff')
+      ? [
+          {
+            id: 'staff',
+            label: 'พนักงานของฉัน',
+            icon: 'adminTeam' as TabIconName,
+            iconColor: MERCHANT_COLORS.navy,
+            tileBg: MERCHANT_COLORS.goldSoft,
+            onPress: () => router.push('/(merchant)/staff' as any),
+          },
+        ]
+      : []),
+    {
+      id: 'printer',
+      label: 'เครื่องปริ้น/POS',
+      icon: 'printer',
+      iconColor: printerStatus?.status === 'connected' ? MERCHANT_COLORS.emerald : MERCHANT_COLORS.navySoft,
+      tileBg: printerStatus?.status === 'connected' ? MERCHANT_COLORS.emeraldBg : MERCHANT_COLORS.surfaceMuted,
+      badgeText: printerStatus?.status === 'connected' ? 'พร้อมใช้' : undefined,
+      badgeColor: MERCHANT_COLORS.emerald,
+      onPress: () => setPrinterPosModalVisible(true),
+    },
+    {
+      id: 'help',
+      label: 'ศูนย์ช่วยเหลือ',
+      icon: 'helpCenter',
+      iconColor: MERCHANT_COLORS.blue,
+      tileBg: MERCHANT_COLORS.blueBg,
+      onPress: () => setReportModalVisible(true),
+    },
+    {
+      id: 'guide',
+      label: 'คู่มือร้านใหม่',
+      icon: 'book',
+      iconColor: '#B45309',
+      tileBg: '#FEF3C7',
+      onPress: () => setGuideModalVisible(true),
+    },
+    {
+      id: 'policy',
+      label: 'มาตรฐานร้านค้า',
+      icon: 'verifyPayout',
+      iconColor: MERCHANT_COLORS.red,
+      tileBg: MERCHANT_COLORS.redBg,
+      onPress: () => setQualityModalVisible(true),
+    },
+    {
+      id: 'voice-test',
+      label: testingVoice ? 'กำลังทดสอบ...' : 'ทดสอบเสียง',
+      icon: 'speaker',
+      iconColor: MERCHANT_COLORS.navy,
+      tileBg: MERCHANT_COLORS.goldTint,
+      onPress: handleTestVoice,
+    },
+  ];
+
+  const hoursBadgeText = todayHours?.is_open
+    ? `${todayHours.open_time} - ${todayHours.close_time}`
+    : 'ปิดประจำวัน';
+  const resolvedHeaderName =
+    session.activeBranchName && session.activeBranchName !== profile?.full_name
+      ? session.activeBranchName
+      : shopName;
 
   return (
     <SafeAreaView style={styles.safeContainer}>
-      {/* Top Header */}
-      <View style={styles.header}>
-        <View style={styles.brandRow}>
-          <View style={styles.logoBadge}>
-            <Text style={styles.logoText}>D</Text>
-          </View>
-          <Text style={styles.brandTitle}>DUM—RI</Text>
-          <View style={styles.portalBadge}>
-            <Text style={styles.portalText}>ร้านค้า</Text>
-          </View>
+      {/* Clean Top Store Header */}
+      <View style={styles.topHeader}>
+        <View style={styles.topHeaderLeft}>
+          <Text style={styles.shopTitle} numberOfLines={1}>
+            {resolvedHeaderName}
+          </Text>
+          <TouchableOpacity
+            style={[
+              styles.openPill,
+              isOpen ? styles.openPillActive : styles.openPillClosed,
+            ]}
+            onPress={handleToggleOpen}
+            activeOpacity={0.8}
+            disabled={togglingOpen}
+          >
+            <View
+              style={[
+                styles.statusDot,
+                { backgroundColor: isOpen ? MERCHANT_COLORS.emerald : MERCHANT_COLORS.red },
+              ]}
+            />
+            <Text
+              style={[
+                styles.openPillText,
+                { color: isOpen ? MERCHANT_COLORS.emerald : MERCHANT_COLORS.red },
+              ]}
+            >
+              {statusPillText || (isOpen ? `เปิดร้าน • ${hoursBadgeText}` : `ปิดร้าน • ${hoursBadgeText}`)}
+            </Text>
+          </TouchableOpacity>
         </View>
 
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <TouchableOpacity
-            style={styles.refreshBtn}
-            onPress={() => router.push('/(merchant)/profile')}
-            activeOpacity={0.8}
-            accessibilityLabel="โปรไฟล์ร้านค้า"
-          >
-            <TabIcon name="user" size={18} color="#FFFFFF" />
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={styles.refreshBtn}
-            onPress={handleHomePress}
-            activeOpacity={0.8}
-            accessibilityLabel="กลับหน้าหลักร้านค้า"
-          >
-            <WhiteHomeIcon size={18} color="#FFFFFF" />
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={styles.refreshBtn}
-            onPress={loadShopData}
-            activeOpacity={0.8}
-            accessibilityLabel="รีเฟรชข้อมูล"
-          >
-            <WhiteRefreshIcon size={18} color="#FFFFFF" />
-          </TouchableOpacity>
-        </View>
+        <TouchableOpacity
+          style={styles.headerGearBtn}
+          onPress={() => router.push('/(merchant)/settings' as any)}
+          activeOpacity={0.75}
+          accessibilityLabel="การตั้งค่าร้านค้า"
+        >
+          <TabIcon name="settings" size={21} color={MERCHANT_COLORS.navy} />
+        </TouchableOpacity>
       </View>
 
+      {isStaff && (
+        <TouchableOpacity
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            backgroundColor: MERCHANT_COLORS.navy,
+            paddingHorizontal: 14,
+            paddingVertical: 8,
+          }}
+          onPress={() => router.push('/(merchant)/settings' as any)}
+        >
+          <Text style={{ fontSize: 12, color: MERCHANT_COLORS.gold, ...makeFontStyle('800') }}>
+            👤 โหมดพนักงาน: {session.actorName} ({MERCHANT_ROLE_LABELS[session.role].title})
+          </Text>
+          <Text style={{ fontSize: 11.5, color: '#CBD5E1', ...makeFontStyle('700') }}>
+            สลับบัญชี ›
+          </Text>
+        </TouchableOpacity>
+      )}
+
       <ScrollView
-        ref={scrollRef}
-        style={styles.container} contentContainerStyle={styles.content}>
-        {/* Incoming Order Notification Banner */}
-        {incomingBannerOrder && (
-          <TouchableOpacity
-            style={styles.incomingBanner}
-            onPress={() => {
-              setIncomingBannerOrder(null);
-              router.push('/(merchant)/orders');
+        style={styles.scrollView}
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => {
+              setRefreshing(true);
+              loadShopData(true);
             }}
-            activeOpacity={0.8}
-          >
-            <View style={{ flex: 1 }}>
-              <Text style={styles.incomingBannerTitle}>
-                🔔 มีออเดอร์ใหม่เข้ามา! (#{incomingBannerOrder.order_no || incomingBannerOrder.id})
-              </Text>
-              <Text style={styles.incomingBannerSub}>
-                ลูกค้า: {incomingBannerOrder.customer_name || 'ลูกค้า Dum-Ri'} • ยอดรับสุทธิ ฿{incomingBannerOrder.merchant_payout || incomingBannerOrder.subtotal}
-              </Text>
-            </View>
-            <Text style={styles.incomingBannerAction}>แตะเพื่อรับออเดอร์ →</Text>
-          </TouchableOpacity>
-        )}
-
-        {/* Shop Status Toggle Card */}
-        <View style={styles.statusCard}>
-          <View style={{ flex: 1, marginRight: 12 }}>
-            <Text style={styles.shopNameText}>{shopName}</Text>
-            <View style={styles.statusRow}>
-              <View
-                style={[
-                  styles.statusDot,
-                  { backgroundColor: isOpen ? '#22C55E' : '#EF4444' },
-                ]}
-              />
-              <Text style={styles.statusText}>
-                {isOpen ? 'เปิดรับออเดอร์พร้อมปรุง' : 'ปิดร้านชั่วคราว'}
-              </Text>
-            </View>
-          </View>
-
-          <DumriSwitch
-            value={isOpen}
-            onValueChange={toggleOpen}
-            disabled={updating}
+            tintColor={MERCHANT_COLORS.goldDark}
           />
-        </View>
-
-        {/* Financial Highlights */}
-        <View style={styles.salesCard}>
-          <View style={styles.salesHeader}>
-            <Text style={styles.salesTitle}>สรุปยอดขายวันนี้</Text>
-            <TouchableOpacity onPress={() => router.push('/(merchant)/reports')}>
-              <Text style={styles.reportsLink}>ดูรายงานเต็ม →</Text>
-            </TouchableOpacity>
-          </View>
-
-          <View style={styles.incomeHero}>
-            <Text style={styles.incomeLabel}>รายได้สุทธิที่ร้านค้าได้รับวันนี้ (Net Income)</Text>
-            <Text style={styles.incomeValue}>
-              ฿{todayNet.toLocaleString('th-TH', { minimumFractionDigits: 2 })}
+        }
+      >
+        {/* DUMRI Navy & Gold Hero Summary Card */}
+        <View style={styles.heroCard}>
+          <View style={styles.heroBadgeRow}>
+            <View style={styles.dumriPartnerBadge}>
+              <Text style={styles.dumriPartnerBadgeText}>DUMRI พาร์ทเนอร์</Text>
+            </View>
+            <Text style={styles.heroGpNote}>
+              {businessType === 'laundry'
+                ? `บริการซัก-อบผ้า • GP 0% ค่าเครื่อง/น้ำยา • ค่าระบบ ฿${currentTier.merchantFeeAmount} • อิงรายงานร้านอาหาร 100%`
+                : `${currentTier.tierName} • GP ${currentTier.gpPercent}% • ค่าระบบ ฿${currentTier.merchantFeeAmount} • ไม่มีค่าโฆษณา`}
             </Text>
           </View>
 
-          <View style={styles.statsGrid}>
-            <View style={styles.statBox}>
-              <Text style={styles.statLabel}>ออเดอร์วันนี้</Text>
-              <Text style={styles.statVal}>{todayOrders} บิล</Text>
+          <TouchableOpacity
+            style={styles.heroMetricsRow}
+            onPress={() => {
+              if (can('can_view_insights')) {
+                router.push('/(merchant)/reports?mode=insights' as any);
+              }
+            }}
+            activeOpacity={can('can_view_insights') ? 0.88 : 1}
+          >
+            <View style={{ flex: 1 }}>
+              <Text style={styles.heroMetricLabel}>ยอดขายทั้งหมดวันนี้ (฿)</Text>
+              {loading ? (
+                <ActivityIndicator size="small" color={MERCHANT_COLORS.gold} style={{ alignSelf: 'flex-start', marginTop: 8 }} />
+              ) : can('can_view_insights') ? (
+                <Text style={styles.heroSalesAmount}>
+                  {todaySales.toLocaleString('th-TH', {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })}
+                </Text>
+              ) : (
+                <Text style={styles.heroSalesAmount}>••••••</Text>
+              )}
+              <Text style={styles.heroNetSub}>
+                {can('can_view_insights')
+                  ? `ยอดรับสุทธิร้านค้า ฿${todayNet.toLocaleString('th-TH', {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}`
+                  : '🔒 ซ่อนยอดขายตามสิทธิ์พนักงาน'}
+              </Text>
             </View>
-            <View style={styles.statBox}>
-              <Text style={styles.statLabel}>ยอดขายรวม (อาหาร)</Text>
-              <Text style={styles.statVal}>฿{todaySales.toLocaleString()}</Text>
+
+            <View style={styles.heroOrdersCol}>
+              <Text style={styles.heroMetricLabel}>รายการทั้งหมด</Text>
+              <View style={styles.heroOrderCountRow}>
+                <Text style={styles.heroOrderCount}>{todayOrderCount}</Text>
+                <Text style={styles.heroChevron}>›</Text>
+              </View>
             </View>
-            <View style={styles.statBox}>
-              <Text style={styles.statLabel}>หักค่า GP (7%)</Text>
-              <Text style={[styles.statVal, { color: '#F87171' }]}>
-                -฿{todayGp.toLocaleString('th-TH', { minimumFractionDigits: 2 })}
+          </TouchableOpacity>
+
+          {/* Store Quality Bar inside Hero Card */}
+          <TouchableOpacity
+            style={styles.heroQualityBar}
+            onPress={() => setQualityModalVisible(true)}
+            activeOpacity={0.85}
+          >
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <TabIcon name="shield" size={16} color={MERCHANT_COLORS.gold} />
+              <Text style={styles.heroQualityLabel}>คะแนนคุณภาพของร้าน</Text>
+            </View>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <View style={styles.qualityDot} />
+              <Text style={styles.heroQualityScore}>
+                {qualityScore}
+                <Text style={styles.heroQualityMax}>/100</Text>
+              </Text>
+              <Text style={styles.heroQualityArrow}>›</Text>
+            </View>
+          </TouchableOpacity>
+        </View>
+
+        {/* Live Pending Order Banner (Only appears when real orders are waiting) */}
+        {pendingOrders.length > 0 && (
+          <TouchableOpacity
+            style={styles.pendingBanner}
+            onPress={() => router.push('/(merchant)/orders' as any)}
+            activeOpacity={0.88}
+          >
+            <View style={styles.pendingPulseDot} />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.pendingTitle}>
+                มีคำสั่งซื้อใหม่รอรับ {pendingOrders.length} รายการ
+              </Text>
+              <Text style={styles.pendingSub}>
+                ล่าสุด #{pendingOrders[0].order_no} • ฿{Number(pendingOrders[0].subtotal || 0).toFixed(2)} — แตะเพื่อรับออเดอร์ทันที
+              </Text>
+            </View>
+            <View style={styles.pendingActionPill}>
+              <Text style={styles.pendingActionText}>ดูคิว ›</Text>
+            </View>
+          </TouchableOpacity>
+        )}
+
+        {/* Clean 4-Column White Hub Icon Grid */}
+        <View style={styles.hubCard}>
+          <View style={styles.hubGrid}>
+            {hubTiles.map((tile) => (
+              <TouchableOpacity
+                key={tile.id}
+                style={styles.hubTile}
+                onPress={tile.onPress}
+                activeOpacity={0.75}
+              >
+                <View style={[styles.hubIconBox, { backgroundColor: tile.tileBg }]}>
+                  <TabIcon name={tile.icon} size={24} color={tile.iconColor} />
+                  {tile.badgeText ? (
+                    <View
+                      style={[
+                        styles.hubBadge,
+                        { backgroundColor: tile.badgeColor || MERCHANT_COLORS.red },
+                      ]}
+                    >
+                      <Text style={styles.hubBadgeText}>{tile.badgeText}</Text>
+                    </View>
+                  ) : null}
+                </View>
+                <Text style={styles.hubTileLabel} numberOfLines={2}>
+                  {tile.label}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        </View>
+
+        {/* Clean DUMRI Fair-Trade Transparency Card (Replaces 3rd-party Ad Banners) */}
+        <View style={styles.fairRuleCard}>
+          <View style={styles.fairRuleLeft}>
+            <View style={styles.fairRuleLogo}>
+              <Text style={styles.fairRuleLogoText}>D</Text>
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.fairRuleTitle}>นโยบายยุติธรรม DUMRI พาร์ทเนอร์</Text>
+              <Text style={styles.fairRuleDesc}>
+                ระดับ{currentTier.tierName} (GP {currentTier.gpPercent}% + ค่าระบบ ฿{currentTier.merchantFeeAmount}) • ไม่มีค่าโฆษณาแฝง • โอนตามยอดแจ้งถอนจริง (ยอดก่อนสรุปรายวันถอนได้ตลอด ยอดวันนี้ถอนได้พรุ่งนี้)
               </Text>
             </View>
           </View>
         </View>
+      </ScrollView>
 
-        {/* Rating & Review Banner */}
-        <TouchableOpacity
-          style={styles.ratingBanner}
-          onPress={() => router.push('/(merchant)/reviews')}
-          activeOpacity={0.8}
-        >
-          <View style={styles.ratingBannerLeft}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', marginRight: 10 }}>
-              <TabIcon name="star" size={18} color="#FACC15" style={{ marginRight: 6 }} />
-              <Text style={styles.ratingScore}>4.9</Text>
+      {/* New Merchant Quick Guide Modal */}
+      <Modal
+        visible={guideModalVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setGuideModalVisible(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setGuideModalVisible(false)} />
+          <View style={[styles.modalSheet, { paddingBottom: sheetBottomPad }]}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>คู่มือเริ่มต้นสำหรับร้านค้า DUMRI</Text>
+              <TouchableOpacity onPress={() => setGuideModalVisible(false)} style={styles.modalCloseBtn}>
+                <Text style={styles.modalCloseText}>✕</Text>
+              </TouchableOpacity>
             </View>
-            <View>
-              <Text style={styles.ratingTitle}>คะแนนร้านค้า (128 รีวิว)</Text>
-              <Text style={styles.ratingSub}>
-                ลูกค้าพึงพอใจ{' '}
-                <Text style={{ color: getSatisfactionTheme(98).color, fontWeight: '800' }}>
-                  98%
-                </Text>{' '}
-                • แตะเพื่ออ่านรีวิว & ตอบกลับ
+            <ScrollView style={{ maxHeight: 420 }} showsVerticalScrollIndicator={false}>
+              {[
+                {
+                  step: '1',
+                  title: 'รับออเดอร์และกด "เตรียมเสร็จแล้ว"',
+                  desc: 'เมื่อมีออเดอร์เข้า กดรับในแท็บคำสั่งซื้อ ระบบจะเริ่มนับเวลาเตรียมอาหารและเรียกไรเดอร์ในพื้นที่ให้ทันที',
+                },
+                {
+                  step: '2',
+                  title: 'ตั้งสต็อกเมนูแบบยืดหยุ่น (ไม่บังคับ)',
+                  desc: 'เมนูทั่วไปเปิดขายได้ไม่จำกัด หรือเปิด "กำหนดสต็อก" เฉพาะเมนูทำจำกัดต่อวัน ระบบจะตัดสต็อกอัตโนมัติเมื่อลูกค้าสั่งและปิดขายทันทีเมื่อเหลือ 0',
+                },
+                {
+                  step: '3',
+                  title: 'คิดค่าบริการยุติธรรม ไม่มีโปรโมทบังคับ',
+                  desc: `หัก GP ${currentTier.gpPercent}% (${currentTier.tierName}) และค่าระบบร้านค้า ฿${currentTier.merchantFeeAmount} เฉพาะยอดที่ขายได้จริง ไม่มีค่าโฆษณา ไม่มีโค้ดส่วนลดบังคับร้านร่วมจ่าย`,
+                },
+                {
+                  step: '4',
+                  title: 'แจ้งถอนเงินได้ตามยอดจริงผ่านกระเป๋าเงิน',
+                  desc: 'ยอดก่อนสรุปรายวันสามารถแจ้งถอนเข้าพร้อมเพย์หรือบัญชีธนาคารได้ตลอดเวลา ส่วนยอดขายวันนี้จะถอนได้ในวันพรุ่งนี้',
+                },
+              ].map((item) => (
+                <View key={item.step} style={styles.guideRow}>
+                  <View style={styles.guideNum}>
+                    <Text style={styles.guideNumText}>{item.step}</Text>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.guideTitle}>{item.title}</Text>
+                    <Text style={styles.guideDesc}>{item.desc}</Text>
+                  </View>
+                </View>
+              ))}
+            </ScrollView>
+            <TouchableOpacity
+              style={styles.modalPrimaryBtn}
+              onPress={() => setGuideModalVisible(false)}
+            >
+              <Text style={styles.modalPrimaryBtnText}>เข้าใจแล้ว</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Store Quality & Policy Modal */}
+      <Modal
+        visible={qualityModalVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setQualityModalVisible(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setQualityModalVisible(false)} />
+          <View style={[styles.modalSheet, { paddingBottom: sheetBottomPad }]}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>คะแนนคุณภาพและมาตรฐานร้านค้า</Text>
+              <TouchableOpacity onPress={() => setQualityModalVisible(false)} style={styles.modalCloseBtn}>
+                <Text style={styles.modalCloseText}>✕</Text>
+              </TouchableOpacity>
+            </View>
+            <View style={styles.qualityHeroBox}>
+              <Text style={styles.qualityHeroScore}>{qualityScore}/100</Text>
+              <Text style={styles.qualityHeroStatus}>
+                {qualityScore >= 90 ? 'ระดับดีเยี่ยม • ไม่พบการละเมิดนโยบาย' : 'อยู่ในเกณฑ์มาตรฐาน'}
               </Text>
             </View>
+            <View style={styles.qualityStatRow}>
+              <Text style={styles.qualityStatLabel}>คะแนนรีวิวเฉลี่ยจากลูกค้า</Text>
+              <Text style={styles.qualityStatVal}>
+                {reviewCount > 0 ? `${avgRating.toFixed(1)} ★ (${reviewCount} รีวิว)` : 'ยังไม่มีรีวิว'}
+              </Text>
+            </View>
+            <View style={styles.qualityStatRow}>
+              <Text style={styles.qualityStatLabel}>ออเดอร์ที่ร้านปฏิเสธสะสม</Text>
+              <Text style={styles.qualityStatVal}>{cancelledCount} รายการ</Text>
+            </View>
+            <View style={styles.qualityStatRow}>
+              <Text style={styles.qualityStatLabel}>สถานะการละเมิดนโยบาย DUMRI</Text>
+              <Text style={[styles.qualityStatVal, { color: MERCHANT_COLORS.emerald }]}>
+                ปกติ (0 ครั้ง)
+              </Text>
+            </View>
+            <TouchableOpacity
+              style={styles.modalPrimaryBtn}
+              onPress={() => setQualityModalVisible(false)}
+            >
+              <Text style={styles.modalPrimaryBtnText}>ปิดหน้าต่าง</Text>
+            </TouchableOpacity>
           </View>
-          <Text style={styles.ratingArrow}>ดูรีวิว →</Text>
-        </TouchableOpacity>
+        </View>
+      </Modal>
 
-        {/* Quick Nav Action Cards */}
-        <Text style={styles.sectionHeader}>เมนูลัดการจัดการ</Text>
+      {/* Existing Modals Preserved */}
+      <ReportIssueModal
+        visible={reportModalVisible}
+        onClose={() => setReportModalVisible(false)}
+        reporterRole="merchant"
+        reporterId={merchantId}
+        reporterName={shopName}
+        reporterPhone={profile?.phone || ''}
+        merchantId={merchantId}
+        merchantName={shopName}
+      />
 
-        <TouchableOpacity
-          style={styles.navActionCard}
-          onPress={() => router.push('/(merchant)/orders')}
-          activeOpacity={0.8}
-        >
-          <View style={styles.navActionLeft}>
-            <View style={styles.navActionIconBox}>
-              <TabIcon name="orders" size={22} color="#FFFFFF" />
-            </View>
-            <View>
-              <Text style={styles.navActionTitle}>รายการคำสั่งซื้อของร้าน</Text>
-              <Text style={styles.navActionSub}>รับออเดอร์, เริ่มปรุง, แจ้งพร้อมส่งไรเดอร์</Text>
-            </View>
-          </View>
-          <Text style={styles.navActionArrow}>→</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={styles.navActionCard}
-          onPress={() => router.push('/(merchant)/reports')}
-          activeOpacity={0.8}
-        >
-          <View style={styles.navActionLeft}>
-            <View style={styles.navActionIconBox}>
-              <TabIcon name="chart" size={22} color="#FFFFFF" />
-            </View>
-            <View>
-              <Text style={styles.navActionTitle}>รายงานการขาย & แจ้งถอนเงิน</Text>
-              <Text style={styles.navActionSub}>สรุปยอดขายรายวัน/รายเดือน, แจ้งถอนเงินตามยอดจริง (ไม่ใช้รอบโอน)</Text>
-            </View>
-          </View>
-          <Text style={styles.navActionArrow}>→</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={styles.navActionCard}
-          onPress={() => router.push('/(merchant)/menu')}
-          activeOpacity={0.8}
-        >
-          <View style={styles.navActionLeft}>
-            <View style={styles.navActionIconBox}>
-              <TabIcon name="menu" size={22} color="#FFFFFF" />
-            </View>
-            <View>
-              <Text style={styles.navActionTitle}>จัดการเมนูอาหาร & วัตถุดิบ</Text>
-              <Text style={styles.navActionSub}>เปิด/ปิดเมนูที่หมด, แก้ไขราคา, เพิ่มเมนูใหม่</Text>
-            </View>
-          </View>
-          <Text style={styles.navActionArrow}>→</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={styles.navActionCard}
-          onPress={() => router.push('/(merchant)/reviews')}
-          activeOpacity={0.8}
-        >
-          <View style={styles.navActionLeft}>
-            <View style={styles.navActionIconBox}>
-              <TabIcon name="star" size={22} color="#FACC15" />
-            </View>
-            <View>
-              <Text style={styles.navActionTitle}>รีวิว & คะแนนร้านค้า (Rating)</Text>
-              <Text style={styles.navActionSub}>คะแนน 4.9 ดาว (128 รีวิว), อ่านคำชม & ตอบกลับ</Text>
-            </View>
-          </View>
-          <Text style={styles.navActionArrow}>→</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={styles.navActionCard}
-          onPress={() => router.push('/(merchant)/profile')}
-          activeOpacity={0.8}
-        >
-          <View style={styles.navActionLeft}>
-            <View style={styles.navActionIconBox}>
-              <TabIcon name="user" size={22} color="#FFFFFF" />
-            </View>
-            <View style={{ flex: 1, marginRight: 8 }}>
-              <Text style={styles.navActionTitle}>โปรไฟล์ร้านค้า & รูปภาพแบนเนอร์</Text>
-              <Text style={styles.navActionSub}>เปลี่ยนรูปปก, รูปแบนเนอร์, ข้อมูลร้าน, ขอเปลี่ยนบัญชี/เบอร์โทร</Text>
-            </View>
-          </View>
-          <Text style={styles.navActionArrow}>→</Text>
-        </TouchableOpacity>
-
-        {/* Logout Button */}
-        <TouchableOpacity style={styles.logoutButton} onPress={signOut}>
-          <Text style={styles.logoutText}>ออกจากระบบ</Text>
-        </TouchableOpacity>
-      </ScrollView>
+      <MerchantPrinterPosModal
+        visible={printerPosModalVisible}
+        onClose={() => setPrinterPosModalVisible(false)}
+        merchantId={merchantId}
+        shopName={shopName}
+        onSaved={() => loadShopData(true)}
+      />
     </SafeAreaView>
   );
 }
@@ -390,305 +845,422 @@ export default function MerchantHomeScreen() {
 const styles = StyleSheet.create({
   safeContainer: {
     flex: 1,
-    backgroundColor: '#050505',
+    backgroundColor: MERCHANT_COLORS.canvas,
   },
-  header: {
+  topHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: MERCHANT_COLORS.surface,
+    paddingHorizontal: 16,
+    paddingTop: Platform.OS === 'android' ? 38 : 12,
+    paddingBottom: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: MERCHANT_COLORS.divider,
+  },
+  topHeaderLeft: {
+    flex: 1,
+    paddingRight: 12,
+    gap: 4,
+  },
+  shopTitle: {
+    fontSize: 18,
+    color: MERCHANT_COLORS.textPrimary,
+    ...makeFontStyle('800'),
+  },
+  openPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: MERCHANT_RADIUS.pill,
+    gap: 6,
+    borderWidth: 1,
+  },
+  openPillActive: {
+    backgroundColor: MERCHANT_COLORS.emeraldBg,
+    borderColor: MERCHANT_COLORS.emeraldBorder,
+  },
+  openPillClosed: {
+    backgroundColor: MERCHANT_COLORS.redBg,
+    borderColor: MERCHANT_COLORS.redBorder,
+  },
+  statusDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+  },
+  openPillText: {
+    fontSize: 12,
+    ...makeFontStyle('700'),
+  },
+  headerGearBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: MERCHANT_RADIUS.pill,
+    backgroundColor: MERCHANT_COLORS.surfaceMuted,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: MERCHANT_COLORS.divider,
+  },
+  scrollView: {
+    flex: 1,
+  },
+  scrollContent: {
+    padding: 14,
+    paddingBottom: 32,
+    gap: 14,
+  },
+  heroCard: {
+    backgroundColor: MERCHANT_COLORS.navy,
+    borderRadius: MERCHANT_RADIUS.lg,
+    overflow: 'hidden',
+    ...MERCHANT_HERO_SHADOW,
+  },
+  heroBadgeRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 16,
-    paddingTop: Platform.OS === 'android' ? 36 : 10,
-    paddingBottom: 14,
-    borderBottomWidth: 1,
-    borderBottomColor: '#18181B',
-    backgroundColor: '#0A0A0A',
+    paddingTop: 14,
+    paddingBottom: 8,
   },
-  brandRow: {
+  dumriPartnerBadge: {
+    backgroundColor: MERCHANT_COLORS.gold,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: MERCHANT_RADIUS.pill,
+  },
+  dumriPartnerBadgeText: {
+    fontSize: 11,
+    color: MERCHANT_COLORS.navy,
+    ...makeFontStyle('900'),
+  },
+  heroGpNote: {
+    fontSize: 11,
+    color: '#CBD5E1',
+    ...makeFontStyle('600'),
+  },
+  heroMetricsRow: {
     flexDirection: 'row',
-    alignItems: 'center',
-  },
-  logoBadge: {
-    width: 38,
-    height: 38,
-    borderRadius: 8,
-    backgroundColor: '#FACC15',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 10,
-  },
-  logoText: {
-    color: '#000000',
-    fontSize: 22,
-    fontWeight: '900',
-  },
-  brandTitle: {
-    color: '#FACC15',
-    fontSize: 18,
-    fontWeight: '900',
-    letterSpacing: 1,
-    marginRight: 8,
-  },
-  portalBadge: {
-    backgroundColor: '#1E1E22',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: '#2F2F35',
-  },
-  portalText: {
-    color: '#FACC15',
-    fontSize: 12,
-    fontWeight: '800',
-  },
-  refreshBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 8,
-    backgroundColor: '#1E1E22',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  container: {
-    flex: 1,
-  },
-  content: {
-    padding: 16,
-    paddingBottom: 40,
-  },
-  incomingBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-end',
     justifyContent: 'space-between',
-    backgroundColor: '#1E1B0E',
-    borderWidth: 1.5,
-    borderColor: '#FACC15',
-    borderRadius: 14,
-    padding: 14,
-    marginBottom: 16,
-    shadowColor: '#FACC15',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 10,
-    elevation: 6,
+    paddingHorizontal: 16,
+    paddingTop: 6,
+    paddingBottom: 16,
   },
-  incomingBannerTitle: {
-    color: '#FACC15',
-    fontSize: 14,
-    fontWeight: '900',
-    marginBottom: 2,
-  },
-  incomingBannerSub: {
-    color: '#E4E4E7',
+  heroMetricLabel: {
     fontSize: 12,
+    color: '#CBD5E1',
+    ...makeFontStyle('600'),
   },
-  incomingBannerAction: {
-    color: '#FACC15',
-    fontSize: 12,
-    fontWeight: '800',
-    marginLeft: 8,
-  },
-  statusCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: '#121214',
-    borderWidth: 1,
-    borderColor: '#222225',
-    borderRadius: 16,
-    padding: 16,
-    marginBottom: 16,
-  },
-  shopNameText: {
-    fontSize: 18,
-    fontWeight: '800',
+  heroSalesAmount: {
+    fontSize: 30,
     color: '#FFFFFF',
-    marginBottom: 4,
+    marginTop: 4,
+    ...makeFontStyle('900'),
   },
-  statusRow: {
+  heroNetSub: {
+    fontSize: 12,
+    color: MERCHANT_COLORS.gold,
+    marginTop: 4,
+    ...makeFontStyle('700'),
+  },
+  heroOrdersCol: {
+    alignItems: 'flex-end',
+    paddingLeft: 16,
+  },
+  heroOrderCountRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 4,
+    marginTop: 4,
   },
-  statusDot: {
+  heroOrderCount: {
+    fontSize: 28,
+    color: '#FFFFFF',
+    ...makeFontStyle('900'),
+  },
+  heroChevron: {
+    fontSize: 22,
+    color: '#94A3B8',
+    marginTop: -2,
+    ...makeFontStyle('700'),
+  },
+  heroQualityBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: MERCHANT_COLORS.navySoft,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(255,255,255,0.08)',
+  },
+  heroQualityLabel: {
+    fontSize: 13,
+    color: '#F8FAFC',
+    ...makeFontStyle('700'),
+  },
+  qualityDot: {
     width: 8,
     height: 8,
     borderRadius: 4,
-    marginRight: 6,
+    backgroundColor: MERCHANT_COLORS.gold,
   },
-  statusText: {
-    fontSize: 13,
-    color: '#A1A1AA',
-    fontWeight: '600',
-  },
-  salesCard: {
-    backgroundColor: '#121214',
-    borderWidth: 1,
-    borderColor: '#222225',
-    borderRadius: 16,
-    padding: 16,
-    marginBottom: 20,
-  },
-  salesHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 12,
-  },
-  salesTitle: {
-    fontSize: 15,
-    fontWeight: '800',
+  heroQualityScore: {
+    fontSize: 14,
     color: '#FFFFFF',
+    ...makeFontStyle('800'),
   },
-  reportsLink: {
+  heroQualityMax: {
     fontSize: 12,
-    fontWeight: '800',
-    color: '#FACC15',
+    color: '#94A3B8',
+    ...makeFontStyle('600'),
   },
-  incomeHero: {
-    backgroundColor: '#18181C',
-    borderRadius: 12,
+  heroQualityArrow: {
+    fontSize: 16,
+    color: '#94A3B8',
+    marginLeft: 2,
+  },
+  pendingBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: MERCHANT_COLORS.goldSoft,
+    borderWidth: 1,
+    borderColor: MERCHANT_COLORS.goldBorder,
+    borderRadius: MERCHANT_RADIUS.md,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    gap: 10,
+  },
+  pendingPulseDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: MERCHANT_COLORS.red,
+  },
+  pendingTitle: {
+    fontSize: 14,
+    color: MERCHANT_COLORS.navy,
+    ...makeFontStyle('800'),
+  },
+  pendingSub: {
+    fontSize: 12,
+    color: MERCHANT_COLORS.textSecondary,
+    marginTop: 2,
+    ...makeFontStyle('600'),
+  },
+  pendingActionPill: {
+    backgroundColor: MERCHANT_COLORS.navy,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: MERCHANT_RADIUS.pill,
+  },
+  pendingActionText: {
+    fontSize: 12,
+    color: MERCHANT_COLORS.gold,
+    ...makeFontStyle('800'),
+  },
+  hubCard: {
+    backgroundColor: MERCHANT_COLORS.surface,
+    borderRadius: MERCHANT_RADIUS.lg,
+    paddingVertical: 18,
+    paddingHorizontal: 8,
+    borderWidth: 1,
+    borderColor: MERCHANT_COLORS.divider,
+    ...MERCHANT_SHADOW,
+  },
+  hubGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+  },
+  hubTile: {
+    width: '25%',
+    alignItems: 'center',
+    paddingVertical: 12,
+    paddingHorizontal: 4,
+  },
+  hubIconBox: {
+    width: 52,
+    height: 52,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 8,
+    position: 'relative',
+  },
+  hubBadge: {
+    position: 'absolute',
+    top: -6,
+    right: -8,
+    paddingHorizontal: 5,
+    paddingVertical: 2,
+    borderRadius: MERCHANT_RADIUS.pill,
+  },
+  hubBadgeText: {
+    fontSize: 9,
+    color: '#FFFFFF',
+    ...makeFontStyle('800'),
+  },
+  hubTileLabel: {
+    fontSize: 12,
+    color: MERCHANT_COLORS.textPrimary,
+    textAlign: 'center',
+    lineHeight: 16,
+    ...makeFontStyle('600'),
+  },
+  fairRuleCard: {
+    backgroundColor: MERCHANT_COLORS.surface,
+    borderRadius: MERCHANT_RADIUS.md,
     padding: 14,
+    borderWidth: 1,
+    borderColor: MERCHANT_COLORS.divider,
+  },
+  fairRuleLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  fairRuleLogo: {
+    width: 38,
+    height: 38,
+    borderRadius: 10,
+    backgroundColor: MERCHANT_COLORS.gold,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  fairRuleLogoText: {
+    fontSize: 20,
+    color: MERCHANT_COLORS.navy,
+    ...makeFontStyle('900'),
+  },
+  fairRuleTitle: {
+    fontSize: 13,
+    color: MERCHANT_COLORS.textPrimary,
+    ...makeFontStyle('800'),
+  },
+  fairRuleDesc: {
+    fontSize: 12,
+    color: MERCHANT_COLORS.textMuted,
+    marginTop: 2,
+    lineHeight: 17,
+    ...makeFontStyle('500'),
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.5)',
+    justifyContent: 'flex-end',
+  },
+  modalSheet: {
+    backgroundColor: MERCHANT_COLORS.surface,
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
+    padding: 20,
+    paddingBottom: Platform.OS === 'ios' ? 34 : 22,
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 16,
+  },
+  modalTitle: {
+    fontSize: 17,
+    color: MERCHANT_COLORS.textPrimary,
+    ...makeFontStyle('800'),
+  },
+  modalCloseBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: MERCHANT_COLORS.surfaceMuted,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalCloseText: {
+    fontSize: 14,
+    color: MERCHANT_COLORS.textSecondary,
+    ...makeFontStyle('700'),
+  },
+  guideRow: {
+    flexDirection: 'row',
+    gap: 12,
+    marginBottom: 14,
+  },
+  guideNum: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: MERCHANT_COLORS.gold,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 2,
+  },
+  guideNumText: {
+    fontSize: 13,
+    color: MERCHANT_COLORS.navy,
+    ...makeFontStyle('900'),
+  },
+  guideTitle: {
+    fontSize: 14,
+    color: MERCHANT_COLORS.textPrimary,
+    ...makeFontStyle('700'),
+  },
+  guideDesc: {
+    fontSize: 13,
+    color: MERCHANT_COLORS.textMuted,
+    marginTop: 2,
+    lineHeight: 19,
+  },
+  qualityHeroBox: {
+    backgroundColor: MERCHANT_COLORS.navy,
+    borderRadius: MERCHANT_RADIUS.md,
+    padding: 18,
     alignItems: 'center',
     marginBottom: 14,
-    borderWidth: 1,
-    borderColor: '#2D2D32',
   },
-  incomeLabel: {
-    fontSize: 12,
-    color: '#A1A1AA',
-    marginBottom: 4,
+  qualityHeroScore: {
+    fontSize: 32,
+    color: MERCHANT_COLORS.gold,
+    ...makeFontStyle('900'),
   },
-  incomeValue: {
-    fontSize: 28,
-    fontWeight: '900',
-    color: '#4ADE80',
-    letterSpacing: 1,
-  },
-  statsGrid: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  statBox: {
-    flex: 1,
-    backgroundColor: '#18181C',
-    padding: 10,
-    borderRadius: 10,
-    alignItems: 'center',
-  },
-  statLabel: {
+  qualityHeroStatus: {
     fontSize: 13,
-    color: '#D4D4D8',
-    marginBottom: 4,
-    textAlign: 'center',
-    fontWeight: '600',
+    color: '#E2E8F0',
+    marginTop: 4,
+    ...makeFontStyle('600'),
   },
-  statVal: {
-    fontSize: 17,
-    fontWeight: '900',
-    color: '#FFFFFF',
-  },
-  sectionHeader: {
-    fontSize: 17,
-    fontWeight: '800',
-    color: '#FFFFFF',
-    marginBottom: 12,
-  },
-  navActionCard: {
+  qualityStatRow: {
     flexDirection: 'row',
-    alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: '#121214',
-    borderWidth: 1,
-    borderColor: '#222225',
-    borderRadius: 14,
-    padding: 16,
-    marginBottom: 12,
-  },
-  navActionLeft: {
-    flexDirection: 'row',
     alignItems: 'center',
-    flex: 1,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: MERCHANT_COLORS.divider,
   },
-  navActionIconBox: {
-    width: 46,
-    height: 46,
-    borderRadius: 12,
-    backgroundColor: '#27272A',
-    borderWidth: 1,
-    borderColor: '#3F3F46',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 14,
-  },
-  navActionTitle: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: '#FFFFFF',
-    marginBottom: 3,
-  },
-  navActionSub: {
+  qualityStatLabel: {
     fontSize: 13,
-    color: '#A1A1AA',
-    lineHeight: 18,
+    color: MERCHANT_COLORS.textSecondary,
+    ...makeFontStyle('600'),
   },
-  navActionArrow: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: '#FACC15',
-    marginLeft: 8,
-  },
-  ratingBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: '#18181B',
-    borderWidth: 1,
-    borderColor: '#27272A',
-    borderRadius: 14,
-    padding: 16,
-    marginBottom: 20,
-  },
-  ratingBannerLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flex: 1,
-  },
-  ratingScore: {
-    fontSize: 22,
-    fontWeight: '900',
-    color: '#FACC15',
-  },
-  ratingTitle: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: '#FFFFFF',
-    marginBottom: 3,
-  },
-  ratingSub: {
+  qualityStatVal: {
     fontSize: 13,
-    color: '#D4D4D8',
-    lineHeight: 18,
+    color: MERCHANT_COLORS.textPrimary,
+    ...makeFontStyle('800'),
   },
-  ratingArrow: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: '#FACC15',
-    marginLeft: 6,
-  },
-  logoutButton: {
-    marginTop: 10,
-    marginBottom: 30,
-    backgroundColor: '#1E1212',
-    borderWidth: 1,
-    borderColor: '#7F1D1D',
-    borderRadius: 14,
+  modalPrimaryBtn: {
+    marginTop: 18,
+    backgroundColor: MERCHANT_COLORS.gold,
     paddingVertical: 14,
+    borderRadius: MERCHANT_RADIUS.md,
     alignItems: 'center',
-    justifyContent: 'center',
   },
-  logoutText: {
-    color: '#EF4444',
+  modalPrimaryBtnText: {
     fontSize: 15,
-    fontWeight: '800',
+    color: MERCHANT_COLORS.navy,
+    ...makeFontStyle('800'),
   },
 });

@@ -1,0 +1,2898 @@
+import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  TouchableOpacity,
+  Platform,
+  ActivityIndicator,
+  Linking,
+} from 'react-native';
+import { DumriMapWebView } from './DumriMapWebView';
+import { showAlert } from '../utils/alert';
+import {
+  speakGoogleMapsNav,
+  stopGoogleMapsNav,
+  primeGoogleMapsAudio,
+  buildTargetIntroSpeech,
+  buildTurnStageSpeech,
+  buildArrivalSpeech,
+  buildConfirmArrivedSpeech,
+  buildReroutingSpeech,
+  buildRerouteReadySpeech,
+  buildGoogleMapsLaunchSpeech,
+  NavServiceType,
+  NavVehicleType,
+} from '../services/googleMapsVoiceService';
+import { launchGoogleMapsGpsNavigation } from '../utils/navigationHelper';
+import {
+  activateNavigationWakeLock,
+  deactivateNavigationWakeLock,
+} from '../utils/navigationWakeLock';
+
+function safeInlineJson(val: unknown): string {
+  return JSON.stringify(val)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+}
+
+export interface NavigationPoint {
+  title: string;
+  name: string;
+  address: string;
+  lat?: number;
+  lng?: number;
+  phone?: string;
+}
+
+export interface InAppNavigationMapProps {
+  riderCoords?: { lat: number; lng: number } | null;
+  riderLocationName?: string;
+  riderSpeedKmh?: number | null;
+  riderHeading?: number | null;
+  shopPoint: NavigationPoint;
+  customerPoint: NavigationPoint;
+  activeTarget: 'shop' | 'customer';
+  onSelectTarget: (target: 'shop' | 'customer') => void;
+  onRefreshGps?: () => void;
+  isGpsDetecting?: boolean;
+  distanceKm?: number;
+  orderNo?: string;
+  isNavigating?: boolean;
+  onToggleNavigation?: (navigating: boolean) => void;
+  orderStatus?: string;
+  /** Service category so Thai voice announcements match Food / Ride / Parcel / Mart */
+  serviceType?: NavServiceType;
+  /** Vehicle mode so Google Maps launches Motorcycle (mode=l) vs Car (mode=d) accurately */
+  vehicleType?: NavVehicleType;
+  /** Called when the rider taps "ถึงแล้ว" (Grab-style "I've arrived") near or at the current target */
+  onArrived?: (target: 'shop' | 'customer') => void;
+}
+
+export interface NavStep {
+  maneuver: string; // 'depart' | 'turn' | 'new name' | 'arrive'
+  modifier?: string; // 'left' | 'right' | 'slight left' | 'slight right' | 'straight' | 'uturn'
+  name: string;
+  distanceM: number;
+  durationS: number;
+  location: [number, number]; // [lat, lng]
+}
+
+/**
+ * Opens Google Maps Navigation directly like major delivery/ride apps (Grab, LINE MAN)
+ * Automatically triggers Turn-by-Turn GPS Navigation in Thai with Motorcycle (mode=l) vs Car (mode=d).
+ */
+export function openGoogleMapsAppNavigation(
+  destLat: number,
+  destLng: number,
+  destName: string,
+  originCoords?: { lat: number; lng: number } | null,
+  vehicleType: NavVehicleType = 'bike'
+) {
+  launchGoogleMapsGpsNavigation(
+    { lat: destLat, lng: destLng, name: destName },
+    originCoords ? { lat: originCoords.lat, lng: originCoords.lng } : null,
+    vehicleType
+  ).catch(() => {});
+}
+
+/**
+ * Resolves real pickup/dropoff coordinates safely:
+ * - ALWAYS preserves real Thailand coordinates (even 40–150 km inter-district trips across อ.ศรีธาตุ / อ.ท่าคันโท / อุดรธานี!)
+ * - Only adapts legacy mock Bangkok Ari demo coords (13.77-13.79, 100.54-100.55) when the rider is > 300 km away,
+ *   or when point coordinates are completely missing.
+ */
+export function resolveSmartCoords(
+  point: NavigationPoint,
+  riderCoords: { lat: number; lng: number } | null | undefined,
+  offset: { lat: number; lng: number }
+): { lat: number; lng: number; isAdapted: boolean } {
+  const hasPointCoords =
+    typeof point.lat === 'number' &&
+    typeof point.lng === 'number' &&
+    Number.isFinite(point.lat) &&
+    Number.isFinite(point.lng) &&
+    (point.lat !== 0 || point.lng !== 0);
+
+  if (hasPointCoords) {
+    const isLegacyMockBangkok =
+      point.lat! >= 13.76 &&
+      point.lat! <= 13.80 &&
+      point.lng! >= 100.53 &&
+      point.lng! <= 100.56;
+
+    if (
+      isLegacyMockBangkok &&
+      riderCoords &&
+      Number.isFinite(riderCoords.lat) &&
+      Number.isFinite(riderCoords.lng)
+    ) {
+      const dLat = Math.abs(point.lat! - riderCoords.lat);
+      const dLng = Math.abs(point.lng! - riderCoords.lng);
+      if (dLat > 2.5 || dLng > 2.5) {
+        return {
+          lat: Number((riderCoords.lat + offset.lat).toFixed(6)),
+          lng: Number((riderCoords.lng + offset.lng).toFixed(6)),
+          isAdapted: true,
+        };
+      }
+    }
+    return { lat: point.lat!, lng: point.lng!, isAdapted: false };
+  }
+
+  if (riderCoords && Number.isFinite(riderCoords.lat) && Number.isFinite(riderCoords.lng)) {
+    return {
+      lat: Number((riderCoords.lat + offset.lat).toFixed(6)),
+      lng: Number((riderCoords.lng + offset.lng).toFixed(6)),
+      isAdapted: true,
+    };
+  }
+
+  // Fallback center: อ.ศรีธาตุ จ.อุดรธานี
+  return {
+    lat: 16.9685,
+    lng: 103.2089,
+    isAdapted: false,
+  };
+}
+
+export function InAppNavigationMap({
+  riderCoords,
+  riderLocationName,
+  riderSpeedKmh = null,
+  riderHeading = null,
+  shopPoint,
+  customerPoint,
+  activeTarget,
+  onSelectTarget,
+  onRefreshGps,
+  isGpsDetecting = false,
+  distanceKm = 1.2,
+  orderNo,
+  isNavigating = false,
+  onToggleNavigation,
+  orderStatus,
+  serviceType = 'food',
+  vehicleType = 'bike',
+  onArrived,
+}: InAppNavigationMapProps) {
+  const [isDrivingMode, setIsDrivingMode] = useState(false);
+  const [isRerouting, setIsRerouting] = useState(false);
+  const [isExpanded, setIsExpanded] = useState(false);
+  const [headingUp, setHeadingUp] = useState(true);
+  const [arrivalConfirmed, setArrivalConfirmed] = useState(false);
+  const [lastLiveSyncTime, setLastLiveSyncTime] = useState<string>(() => {
+    const now = new Date();
+    return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(
+      now.getSeconds()
+    ).padStart(2, '0')}`;
+  });
+  const [voiceEnabled, setVoiceEnabled] = useState(true);
+  const [mapEngine, setMapEngine] = useState<'interactive' | 'google_embed'>('interactive');
+  const mapWebViewRef = useRef<any>(null);
+
+  // Live Navigation State synced every second from REAL hardware GPS
+  const [liveNavState, setLiveNavState] = useState<{
+    stepIndex: number;
+    totalSteps: number;
+    maneuverIcon: string;
+    maneuverArrow: string;
+    maneuverDesc: string;
+    nextManeuverText: string | null;
+    distanceM: number;
+    totalRemainingM: number;
+    totalRemainingS: number;
+    speedKmh: number;
+    lanes: { arrow: string; valid: boolean }[] | null;
+    approaching: boolean;
+    hasArrived: boolean;
+    destinationSide: 'left' | 'right' | null;
+  }>({
+    stepIndex: 0,
+    totalSteps: 1,
+    maneuverIcon: '⬆️',
+    maneuverArrow: 'กำลังคำนวณเส้นทาง GPS จริง...',
+    maneuverDesc: `มุ่งหน้าไปยัง ${shopPoint.name || 'จุดรับงาน'}`,
+    nextManeuverText: null,
+    distanceM: 0,
+    totalRemainingM: Math.round((distanceKm || 1.2) * 1000),
+    totalRemainingS: Math.max(60, Math.round((distanceKm || 1.2) * 150)),
+    speedKmh: 0,
+    lanes: null,
+    approaching: false,
+    hasArrived: false,
+    destinationSide: null,
+  });
+
+  // Track 3-stage major-platform voice alerts per maneuver (500m -> 150m -> 40m)
+  const spokenStagesRef = useRef<Record<string, { far: boolean; medium: boolean; immediate: boolean }>>({});
+
+  // Status check: Has pickup completed (food picked up / passenger on board / parcel collected)?
+  const isFoodPickedUp = orderStatus === 'picked_up' || orderStatus === 'delivering' || orderStatus === 'delivered';
+  const effectiveTarget = isFoodPickedUp ? activeTarget : 'shop';
+  const currentTargetPoint = effectiveTarget === 'shop' ? shopPoint : customerPoint;
+
+  const serviceLabels = useMemo(() => {
+    if (serviceType === 'ride') {
+      return {
+        pickupTitle: 'จุดรับผู้โดยสาร',
+        dropoffTitle: 'จุดส่งผู้โดยสาร',
+        pickupDoneLabel: 'รับผู้โดยสารแล้ว',
+        pickupWaitAlert: 'กรุณารับผู้โดยสารขึ้นรถก่อน จึงจะเปิดการนำทางไปส่งปลายทางได้',
+        pickupHint: 'กรุณาตรวจชื่อผู้โดยสารและยืนยันรับขึ้นรถ',
+        dropoffHint: 'ถึงจุดหมายผู้โดยสารแล้ว กรุณาตรวจสอบสัมภาระก่อนจบงาน',
+      };
+    }
+    if (serviceType === 'parcel') {
+      return {
+        pickupTitle: 'จุดรับพัสดุ',
+        dropoffTitle: 'จุดส่งพัสดุ',
+        pickupDoneLabel: 'รับพัสดุแล้ว',
+        pickupWaitAlert: 'กรุณารับพัสดุและถ่ายรูปยืนยันก่อน จึงจะเปิดการนำทางไปส่งผู้รับได้',
+        pickupHint: 'กรุณาตรวจสอบสภาพพัสดุและถ่ายรูปยืนยันการรับ',
+        dropoffHint: 'กรุณาติดต่อผู้รับและถ่ายรูปยืนยันการส่งมอบพัสดุ',
+      };
+    }
+    if (serviceType === 'mart') {
+      return {
+        pickupTitle: 'ร้านฝากซื้อ',
+        dropoffTitle: 'จุดส่งลูกค้า',
+        pickupDoneLabel: 'ซื้อของครบแล้ว',
+        pickupWaitAlert: 'กรุณาซื้อของและยืนยันที่ร้านก่อน จึงจะเปิดการนำทางไปส่งลูกค้าได้',
+        pickupHint: 'กรุณาถ่ายรูปสินค้าคู่ป้ายพร้อมเพย์หน้าร้านส่งให้ลูกค้าในแชท',
+        dropoffHint: 'กรุณาโทรติดต่อลูกค้าเพื่อส่งมอบสินค้าฝากซื้อ',
+      };
+    }
+    return {
+      pickupTitle: 'ร้านอาหาร',
+      dropoffTitle: 'ลูกค้า',
+      pickupDoneLabel: 'รับอาหารแล้ว',
+      pickupWaitAlert: 'กรุณารับอาหารจากร้านค้าและถ่ายรูปยืนยันก่อน จึงจะเปิดการนำทางไปส่งลูกค้าได้',
+      pickupHint: 'กรุณาแจ้งหมายเลขคำสั่งซื้อและตรวจรับอาหารครบถ้วน',
+      dropoffHint: 'กรุณาโทรติดต่อลูกค้าเพื่อส่งมอบอาหาร',
+    };
+  }, [serviceType]);
+
+  // Anchor target coords per order+target so they remain completely rock solid during 1-second live GPS tracking
+  const anchoredTargetsRef = useRef<Record<string, { lat: number; lng: number }>>({});
+
+  // 1. Resolve Shop Coordinates (Pickup Point 1)
+  const resolvedShopCoords = useMemo(() => {
+    const anchorKey = `${orderNo || 'default'}|shop|${shopPoint.lat || ''}|${shopPoint.lng || ''}|${shopPoint.name || ''}`;
+    if (anchoredTargetsRef.current[anchorKey]) {
+      return anchoredTargetsRef.current[anchorKey];
+    }
+    const offset = { lat: 0.0075, lng: 0.0065 };
+    const res = resolveSmartCoords(shopPoint, riderCoords, offset);
+    anchoredTargetsRef.current[anchorKey] = res;
+    return res;
+  }, [orderNo, shopPoint.name, shopPoint.lat, shopPoint.lng, riderCoords]);
+
+  // 2. Resolve Customer Coordinates (Dropoff Point 2)
+  const resolvedCustomerCoords = useMemo(() => {
+    const anchorKey = `${orderNo || 'default'}|customer|${customerPoint.lat || ''}|${customerPoint.lng || ''}|${customerPoint.name || ''}`;
+    if (anchoredTargetsRef.current[anchorKey]) {
+      return anchoredTargetsRef.current[anchorKey];
+    }
+    const offset = { lat: 0.0125, lng: 0.011 };
+    const baseCoords = resolvedShopCoords || riderCoords;
+    const res = resolveSmartCoords(customerPoint, baseCoords, offset);
+    anchoredTargetsRef.current[anchorKey] = res;
+    return res;
+  }, [orderNo, customerPoint.name, customerPoint.lat, customerPoint.lng, resolvedShopCoords, riderCoords]);
+
+  // Initial rider coords snapshot for Leaflet map bootstrap
+  const initialRiderCoordsRef = useRef<{ lat: number; lng: number } | null>(null);
+  if (!initialRiderCoordsRef.current && riderCoords?.lat && riderCoords?.lng) {
+    initialRiderCoordsRef.current = { lat: riderCoords.lat, lng: riderCoords.lng };
+  }
+
+  // 3. Current Delivery Leg Start (Origin):
+  // Always prefer LIVE rider hardware GPS when available; fall back to shop coords on customer leg or อ.ศรีธาตุ
+  const resolvedStartCoords = useMemo(() => {
+    if (riderCoords?.lat && riderCoords?.lng) {
+      return { lat: riderCoords.lat, lng: riderCoords.lng };
+    }
+    if (effectiveTarget === 'customer') {
+      return {
+        lat: resolvedShopCoords.lat,
+        lng: resolvedShopCoords.lng,
+      };
+    }
+    return {
+      lat: initialRiderCoordsRef.current?.lat || 16.9685,
+      lng: initialRiderCoordsRef.current?.lng || 103.2089,
+    };
+  }, [effectiveTarget, resolvedShopCoords, riderCoords?.lat, riderCoords?.lng]);
+
+  // 4. Current Delivery Leg Destination (Target)
+  const resolvedTargetCoords = useMemo(() => {
+    if (effectiveTarget === 'customer') {
+      return resolvedCustomerCoords;
+    }
+    return resolvedShopCoords;
+  }, [effectiveTarget, resolvedCustomerCoords, resolvedShopCoords]);
+
+  // Keep latest rider telemetry in ref for 1-second push loop without recreating timers
+  const latestRiderRef = useRef<{
+    lat?: number;
+    lng?: number;
+    speedKmh: number | null;
+    heading: number | null;
+  }>({
+    lat: riderCoords?.lat,
+    lng: riderCoords?.lng,
+    speedKmh: riderSpeedKmh,
+    heading: riderHeading,
+  });
+  latestRiderRef.current = {
+    lat: riderCoords?.lat,
+    lng: riderCoords?.lng,
+    speedKmh: riderSpeedKmh,
+    heading: riderHeading,
+  };
+
+  const originStr = useMemo(() => {
+    return `${resolvedStartCoords.lat.toFixed(5)},${resolvedStartCoords.lng.toFixed(5)}`;
+  }, [resolvedStartCoords.lat, resolvedStartCoords.lng]);
+
+  const destStr = useMemo(() => {
+    return `${resolvedTargetCoords.lat.toFixed(5)},${resolvedTargetCoords.lng.toFixed(5)}`;
+  }, [resolvedTargetCoords.lat, resolvedTargetCoords.lng]);
+
+  // Real Haversine distance from current live origin to destination
+  const realDistanceKm = useMemo(() => {
+    const origin = resolvedStartCoords;
+    const dest = resolvedTargetCoords;
+    if (origin?.lat && origin?.lng && dest?.lat && dest?.lng) {
+      const R = 6371;
+      const dLat = ((dest.lat - origin.lat) * Math.PI) / 180;
+      const dLon = ((dest.lng - origin.lng) * Math.PI) / 180;
+      const a =
+        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos((origin.lat * Math.PI) / 180) *
+          Math.cos((dest.lat * Math.PI) / 180) *
+          Math.sin(dLon / 2) *
+          Math.sin(dLon / 2);
+      const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+      return Math.max(0.1, Math.round(R * c * 10) / 10);
+    }
+    return distanceKm || (effectiveTarget === 'shop' ? 1.1 : 1.8);
+  }, [resolvedStartCoords, resolvedTargetCoords, distanceKm, effectiveTarget]);
+
+  const realDistanceKmRef = useRef<number>(realDistanceKm);
+  realDistanceKmRef.current = realDistanceKm;
+
+  // Keep screen awake whenever live in-app driving mode is active (like Grab / Google Maps)
+  useEffect(() => {
+    if (isDrivingMode) {
+      activateNavigationWakeLock().catch(() => {});
+    } else {
+      deactivateNavigationWakeLock().catch(() => {});
+    }
+  }, [isDrivingMode]);
+
+  // 1-Second Live GPS Pulser & Position Sync (100% real hardware GPS, never mocked)
+  useEffect(() => {
+    const gpsInterval = setInterval(() => {
+      const now = new Date();
+      setLastLiveSyncTime(
+        `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(
+          now.getSeconds()
+        ).padStart(2, '0')}`
+      );
+
+      const latest = latestRiderRef.current;
+      if (latest.lat && latest.lng && mapWebViewRef.current) {
+        try {
+          mapWebViewRef.current.postMessage({
+            type: 'UPDATE_RIDER_COORDS',
+            lat: latest.lat,
+            lng: latest.lng,
+            speedKmh: latest.speedKmh,
+            heading: latest.heading,
+            timestamp: now.getTime(),
+          });
+        } catch {}
+      }
+    }, 1000);
+
+    return () => clearInterval(gpsInterval);
+  }, [effectiveTarget]);
+
+  // Immediate Live GPS transmitter whenever fresh sensor coordinates arrive
+  useEffect(() => {
+    if (riderCoords?.lat && riderCoords?.lng && mapWebViewRef.current) {
+      try {
+        mapWebViewRef.current.postMessage({
+          type: 'UPDATE_RIDER_COORDS',
+          lat: riderCoords.lat,
+          lng: riderCoords.lng,
+          speedKmh: riderSpeedKmh,
+          heading: riderHeading,
+          timestamp: Date.now(),
+        });
+      } catch {}
+    }
+  }, [riderCoords?.lat, riderCoords?.lng, riderSpeedKmh, riderHeading, effectiveTarget]);
+
+  // Official Google-Style Thai Navigation Voice helper with Priority Queue
+  const speakNav = useCallback(
+    (text: string, priority: 'normal' | 'urgent' | 'override' = 'normal', allowRepeat = false) => {
+      if (!voiceEnabled) return;
+      try {
+        speakGoogleMapsNav(text, { priority, allowRepeat });
+      } catch (err) {
+        console.warn('Thai Nav Voice error:', err);
+      }
+    },
+    [voiceEnabled]
+  );
+
+  const voiceEnabledRef = useRef<boolean>(voiceEnabled);
+  voiceEnabledRef.current = voiceEnabled;
+  const speakNavRef = useRef(speakNav);
+  speakNavRef.current = speakNav;
+  const targetNameRef = useRef<string>(currentTargetPoint.name || 'จุดรับส่ง');
+  targetNameRef.current = currentTargetPoint.name || 'จุดรับส่ง';
+  const serviceTypeRef = useRef<NavServiceType>(serviceType);
+  serviceTypeRef.current = serviceType;
+  const effectiveTargetRef = useRef<'shop' | 'customer'>(effectiveTarget);
+  effectiveTargetRef.current = effectiveTarget;
+
+  // Announce once when target or order changes using accurate service-type Thai phrasing
+  useEffect(() => {
+    spokenStagesRef.current = {};
+    if (voiceEnabledRef.current) {
+      const distKm = realDistanceKmRef.current;
+      const intro = buildTargetIntroSpeech(
+        serviceType,
+        effectiveTarget,
+        currentTargetPoint.name || '',
+        distKm
+      );
+      speakNavRef.current(intro, 'normal');
+    }
+  }, [effectiveTarget, orderNo, serviceType, shopPoint.name, customerPoint.name]);
+
+  // Handle messages from interactive map WebView (3-Stage Voice Alerts + Reroute + Arrival Side)
+  const handleMapMessage = useCallback((msg: any) => {
+    if (!msg || typeof msg !== 'object') return;
+
+    if (msg.type === 'NAV_REROUTING') {
+      setIsRerouting(true);
+      spokenStagesRef.current = {};
+      if (voiceEnabledRef.current) {
+        speakNavRef.current(buildReroutingSpeech(), 'urgent', true);
+      }
+      return;
+    }
+
+    if (msg.type === 'NAV_REROUTE_READY') {
+      setIsRerouting(false);
+      if (voiceEnabledRef.current) {
+        speakNavRef.current(buildRerouteReadySpeech(), 'normal');
+      }
+      return;
+    }
+
+    if (msg.type === 'NAV_PROGRESS') {
+      setIsRerouting(false);
+      setLiveNavState((prev) => {
+        const nextDistanceM = Math.round(msg.distanceM || 0);
+        const nextTotalRemainingM = Math.round(msg.totalRemainingM || 0);
+        const nextTotalRemainingS = Math.round(msg.totalRemainingS || 0);
+        const nextSpeedKmh = Math.round(msg.speedKmh || 0);
+        const nextHasArrived = Boolean(msg.hasArrived);
+        const nextApproaching = Boolean(msg.approaching) || nextHasArrived;
+        const nextDestSide: 'left' | 'right' | null =
+          msg.destinationSide === 'left' || msg.destinationSide === 'right'
+            ? msg.destinationSide
+            : prev.destinationSide;
+        const nextLanes: { arrow: string; valid: boolean }[] | null = Array.isArray(msg.lanes) ? msg.lanes : null;
+        const lanesKey = nextLanes ? nextLanes.map((l) => l.arrow + (l.valid ? '1' : '0')).join('') : '';
+        const prevLanesKey = prev.lanes ? prev.lanes.map((l) => l.arrow + (l.valid ? '1' : '0')).join('') : '';
+        if (
+          prev.stepIndex === (msg.stepIndex || 0) &&
+          prev.maneuverArrow === (msg.maneuverArrow || 'ตรงไป') &&
+          prev.maneuverDesc === (msg.maneuverDesc || '') &&
+          prev.distanceM === nextDistanceM &&
+          prev.totalRemainingM === nextTotalRemainingM &&
+          prev.totalRemainingS === nextTotalRemainingS &&
+          prev.hasArrived === nextHasArrived &&
+          prev.approaching === nextApproaching &&
+          prev.destinationSide === nextDestSide &&
+          prevLanesKey === lanesKey
+        ) {
+          return prev;
+        }
+        return {
+          stepIndex: msg.stepIndex || 0,
+          totalSteps: msg.totalSteps || 1,
+          maneuverIcon: msg.maneuverIcon || '⬆️',
+          maneuverArrow: msg.maneuverArrow || 'ตรงไป',
+          maneuverDesc: msg.maneuverDesc || '',
+          nextManeuverText: msg.nextManeuverText || null,
+          distanceM: nextDistanceM,
+          totalRemainingM: nextTotalRemainingM,
+          totalRemainingS: nextTotalRemainingS,
+          speedKmh: nextSpeedKmh,
+          lanes: nextLanes,
+          approaching: nextApproaching,
+          hasArrived: nextHasArrived,
+          destinationSide: nextDestSide,
+        };
+      });
+
+      // Major-Platform 3-Stage Thai Voice Alerts (500m -> 150m -> 40m + Roundabout exit + Chained turn)
+      const maneuverKey = msg.maneuverId || `${msg.maneuverIcon}|${msg.maneuverDesc}`;
+      const turnDistM = Math.round(msg.distanceM || 0);
+      if (
+        voiceEnabledRef.current &&
+        !msg.hasArrived &&
+        !msg.isDirectFallback &&
+        maneuverKey &&
+        msg.shortAction &&
+        msg.shortAction !== 'ถึงจุดหมาย'
+      ) {
+        if (!spokenStagesRef.current[maneuverKey]) {
+          spokenStagesRef.current[maneuverKey] = { far: false, medium: false, immediate: false };
+        }
+        const st = spokenStagesRef.current[maneuverKey];
+
+        // Stage 3 (Urgent Immediate Turn <= 55m): "เลี้ยวขวา เข้าสู่ ... จากนั้น เลี้ยวซ้าย"
+        if (turnDistM <= 55 && turnDistM > 6 && !st.immediate) {
+          st.immediate = true;
+          st.medium = true;
+          st.far = true;
+          const phrase = buildTurnStageSpeech({
+            stage: 'immediate',
+            distanceM: turnDistM,
+            shortAction: msg.shortAction,
+            roadName: msg.roadName,
+            roundaboutExit: msg.roundaboutExit,
+            nextShortAction: msg.nextShortAction,
+            nextDistanceM: msg.nextDistanceM,
+          });
+          speakNavRef.current(phrase, 'urgent');
+        }
+        // Stage 2 (Medium Prep 65m–180m): "อีก 150 เมตร เตรียมเลี้ยวขวา เข้าสู่ ..."
+        else if (turnDistM <= 180 && turnDistM > 65 && !st.medium) {
+          st.medium = true;
+          st.far = true;
+          const phrase = buildTurnStageSpeech({
+            stage: 'medium',
+            distanceM: turnDistM,
+            shortAction: msg.shortAction,
+            roadName: msg.roadName,
+            roundaboutExit: msg.roundaboutExit,
+          });
+          speakNavRef.current(phrase, 'normal');
+        }
+        // Stage 1 (Far Preview 220m–550m): "อีก 500 เมตร เลี้ยวขวา เข้าสู่ ..."
+        else if (turnDistM <= 550 && turnDistM > 220 && !st.far) {
+          st.far = true;
+          const phrase = buildTurnStageSpeech({
+            stage: 'far',
+            distanceM: turnDistM,
+            shortAction: msg.shortAction,
+            roadName: msg.roadName,
+            roundaboutExit: msg.roundaboutExit,
+          });
+          speakNavRef.current(phrase, 'normal');
+        }
+      }
+    } else if (msg.type === 'NAV_ARRIVED') {
+      const destSide: 'left' | 'right' | null =
+        msg.destinationSide === 'left' || msg.destinationSide === 'right' ? msg.destinationSide : null;
+      const sideBadge =
+        destSide === 'left' ? ' (อยู่ทางซ้ายมือ)' : destSide === 'right' ? ' (อยู่ทางขวามือ)' : '';
+      setLiveNavState((prev) => ({
+        ...prev,
+        maneuverIcon: '🎯',
+        maneuverArrow: `ถึงจุดหมายแล้ว: ${targetNameRef.current}`,
+        maneuverDesc: `ถึง ${targetNameRef.current} เรียบร้อยแล้ว${sideBadge}`,
+        nextManeuverText: null,
+        distanceM: 0,
+        totalRemainingM: 0,
+        totalRemainingS: 0,
+        lanes: null,
+        approaching: true,
+        hasArrived: true,
+        destinationSide: destSide,
+      }));
+      setIsDrivingMode(false);
+      onToggleNavigation?.(false);
+      if (voiceEnabledRef.current) {
+        speakNavRef.current(
+          buildArrivalSpeech(
+            serviceTypeRef.current,
+            effectiveTargetRef.current,
+            targetNameRef.current,
+            destSide
+          ),
+          'urgent',
+          true
+        );
+      }
+    }
+  }, [onToggleNavigation]);
+
+  // Reset arrival confirmation & voice stages whenever the destination / order changes
+  useEffect(() => {
+    setArrivalConfirmed(false);
+    spokenStagesRef.current = {};
+  }, [effectiveTarget, orderNo]);
+
+  // Stop voice TTS and release wake lock cleanly when unmounting navigation view
+  useEffect(() => {
+    return () => {
+      try {
+        stopGoogleMapsNav();
+        deactivateNavigationWakeLock().catch(() => {});
+      } catch {}
+    };
+  }, []);
+
+  // Grab-style "ถึงแล้ว" (I've arrived) confirmation with service-type-accurate Thai speech
+  const handleConfirmArrived = () => {
+    setArrivalConfirmed(true);
+    setIsDrivingMode(false);
+    onToggleNavigation?.(false);
+    speakNav(buildConfirmArrivedSpeech(serviceType, effectiveTarget), 'override', true);
+    onArrived?.(effectiveTarget);
+  };
+
+  // Grab-style route overview (whole remaining route, north-up)
+  const handleRouteOverview = () => {
+    try {
+      mapWebViewRef.current?.postMessage({ type: 'OVERVIEW' });
+    } catch {}
+  };
+
+  // Toggle heading-up (direction of travel) vs north-up map orientation
+  const handleToggleOrientation = () => {
+    const next = !headingUp;
+    setHeadingUp(next);
+    try {
+      mapWebViewRef.current?.postMessage({ type: 'SET_ORIENTATION', headingUp: next });
+    } catch {}
+  };
+
+  // Estimated arrival clock time (Grab shows "ถึงประมาณ HH:MM")
+  const etaClockText = useMemo(() => {
+    const eta = new Date(Date.now() + Math.max(0, liveNavState.totalRemainingS) * 1000);
+    return `${String(eta.getHours()).padStart(2, '0')}:${String(eta.getMinutes()).padStart(2, '0')}`;
+  }, [liveNavState.totalRemainingS]);
+
+  // Start 100% REAL GPS Live In-App Navigation (NO fake simulation; locks screen awake!)
+  const handleStartInAppNavigation = () => {
+    primeGoogleMapsAudio();
+    setIsDrivingMode(true);
+    onToggleNavigation?.(true);
+    setLiveNavState((prev) => ({ ...prev, hasArrived: false, approaching: false }));
+    setArrivalConfirmed(false);
+    spokenStagesRef.current = {};
+    speakNav(
+      `เริ่มการนำทางด้วยจีพีเอสจริง ${buildTargetIntroSpeech(
+        serviceType,
+        effectiveTarget,
+        currentTargetPoint.name || 'จุดหมาย',
+        realDistanceKmRef.current
+      )}`,
+      'override',
+      true
+    );
+    if (mapWebViewRef.current) {
+      try {
+        mapWebViewRef.current.postMessage({ type: 'START_LIVE_GPS_NAV' });
+      } catch {}
+    }
+    onRefreshGps?.();
+  };
+
+  const handleStopDriving = () => {
+    setIsDrivingMode(false);
+    onToggleNavigation?.(false);
+    stopGoogleMapsNav();
+    if (mapWebViewRef.current) {
+      try {
+        mapWebViewRef.current.postMessage({ type: 'STOP_LIVE_GPS_NAV' });
+      } catch {}
+    }
+  };
+
+  const handleRepeatVoice = () => {
+    primeGoogleMapsAudio();
+    const spoken = `${liveNavState.maneuverArrow} ${liveNavState.maneuverDesc || ''}`.trim();
+    speakNav(spoken, 'override', true);
+  };
+
+  // Launch Native Google Maps App directly with Motorcycle (mode=l) vs Car (mode=d)
+  const handleLaunchGoogleMapsApp = () => {
+    primeGoogleMapsAudio();
+    speakNav(buildGoogleMapsLaunchSpeech(serviceType, effectiveTarget, vehicleType), 'override', true);
+    openGoogleMapsAppNavigation(
+      resolvedTargetCoords.lat,
+      resolvedTargetCoords.lng,
+      currentTargetPoint.name,
+      resolvedStartCoords,
+      vehicleType
+    );
+  };
+
+  const handleCall = () => {
+    const rawPhone = String(currentTargetPoint.phone || '').replace(/[^0-9+]/g, '');
+    if (!rawPhone) {
+      showAlert('ไม่พบเบอร์โทรศัพท์', 'ไม่มีข้อมูลเบอร์โทรศัพท์ติดต่อสำหรับจุดหมายนี้');
+      return;
+    }
+    Linking.openURL(`tel:${rawPhone}`).catch(() => {
+      showAlert('ไม่สามารถโทรออกได้', `เบอร์โทรศัพท์: ${rawPhone}`);
+    });
+  };
+
+  const handleRecenter = () => {
+    if (mapWebViewRef.current) {
+      try {
+        mapWebViewRef.current.postMessage({ type: 'RECENTER' });
+      } catch {}
+    }
+  };
+
+  // Fallback Google Maps Directions Embed URL
+  const embedUrl = useMemo(() => {
+    const encodedOrigin = encodeURIComponent(originStr);
+    const encodedDest = encodeURIComponent(destStr);
+    return `https://maps.google.com/maps?saddr=${encodedOrigin}&daddr=${encodedDest}&dirflg=d&output=embed&hl=th`;
+  }, [originStr, destStr]);
+
+  // High-performance Real-GPS Interactive Leaflet Map HTML (Play Store-Safe OSM Tiles + Thai Turn-by-Turn)
+  const interactiveMapHtml = useMemo(() => {
+    const startLat = Number.isFinite(resolvedStartCoords.lat) ? resolvedStartCoords.lat : 16.9685;
+    const startLng = Number.isFinite(resolvedStartCoords.lng) ? resolvedStartCoords.lng : 103.2089;
+    const targetLat = Number.isFinite(resolvedTargetCoords.lat) ? resolvedTargetCoords.lat : 16.9685;
+    const targetLng = Number.isFinite(resolvedTargetCoords.lng) ? resolvedTargetCoords.lng : 103.2089;
+    const isShop = effectiveTarget === 'shop';
+    const targetTitle = isShop
+      ? shopPoint.name || serviceLabels.pickupTitle
+      : customerPoint.name || serviceLabels.dropoffTitle;
+    const targetIcon = isShop
+      ? serviceType === 'ride'
+        ? '🙋'
+        : serviceType === 'parcel'
+        ? '📦'
+        : serviceType === 'mart'
+        ? '🛒'
+        : '🏪'
+      : '📍';
+    const targetColor = isShop ? '#F59E0B' : '#EF4444';
+    const vehicleIcon = vehicleType === 'car' ? '🚗' : '🛵';
+    const shopLat = Number.isFinite(resolvedShopCoords.lat) ? resolvedShopCoords.lat : 16.9685;
+    const shopLng = Number.isFinite(resolvedShopCoords.lng) ? resolvedShopCoords.lng : 103.2089;
+    const initialOriginLat = Number.isFinite(initialRiderCoordsRef.current?.lat)
+      ? initialRiderCoordsRef.current!.lat
+      : 16.9685;
+    const initialOriginLng = Number.isFinite(initialRiderCoordsRef.current?.lng)
+      ? initialRiderCoordsRef.current!.lng
+      : 103.2089;
+    const targetTitleJson = safeInlineJson(targetTitle);
+
+    return `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/leaflet-rotate@0.2.8/dist/leaflet-rotate-src.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body, #map { width: 100%; height: 100%; background: #F8FAFC; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    
+    /* Rider Animated Marker with 3D Heading Rotation */
+    .rider-container {
+      position: relative;
+      width: 48px;
+      height: 48px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .rider-pulse {
+      position: absolute;
+      width: 48px;
+      height: 48px;
+      border-radius: 50%;
+      background: rgba(22, 163, 74, 0.25);
+      border: 2px solid #16A34A;
+      animation: riderPulseAnim 2s infinite ease-out;
+    }
+    .rider-badge {
+      width: 36px;
+      height: 36px;
+      border-radius: 18px;
+      background: #16A34A;
+      border: 2.5px solid #FFFFFF;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+      font-size: 18px;
+      position: relative;
+      z-index: 2;
+      transition: transform 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+    }
+    @keyframes riderPulseAnim {
+      0% { transform: scale(0.6); opacity: 1; }
+      100% { transform: scale(1.4); opacity: 0; }
+    }
+
+    /* Target Pin Marker */
+    .target-container {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      transform: translate(-50%, -100%);
+    }
+    .target-bubble {
+      background: #0F172A;
+      color: #FFFFFF;
+      font-size: 11px;
+      font-weight: 800;
+      padding: 4px 8px;
+      border-radius: 8px;
+      white-space: nowrap;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.25);
+      margin-bottom: 4px;
+      border: 1.5px solid #FFFFFF;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .target-pin {
+      width: 34px;
+      height: 34px;
+      border-radius: 17px;
+      background: ${targetColor};
+      border: 2.5px solid #FFFFFF;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 16px;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.25);
+    }
+
+    /* Upcoming Turn Point Marker (Highlights exact turn intersection ahead) */
+    .next-turn-marker {
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: #FACC15;
+      border: 3px solid #0F172A;
+      box-shadow: 0 0 0 5px rgba(250, 204, 21, 0.45), 0 2px 8px rgba(0, 0, 0, 0.35);
+      animation: turnPulseAnim 1.5s infinite ease-in-out;
+    }
+    @keyframes turnPulseAnim {
+      0% { transform: scale(0.92); box-shadow: 0 0 0 3px rgba(250, 204, 21, 0.55); }
+      50% { transform: scale(1.12); box-shadow: 0 0 0 8px rgba(250, 204, 21, 0.15); }
+      100% { transform: scale(0.92); box-shadow: 0 0 0 3px rgba(250, 204, 21, 0.55); }
+    }
+
+    /* Grab Speedometer & 1s GPS Floating Overlay */
+    .speedometer-badge {
+      position: absolute;
+      bottom: 12px;
+      left: 12px;
+      background: rgba(15, 23, 42, 0.92);
+      backdrop-filter: blur(8px);
+      color: #FFFFFF;
+      padding: 6px 12px;
+      border-radius: 12px;
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      font-size: 13px;
+      font-weight: 900;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.25);
+      z-index: 1000;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .speedometer-pulse {
+      width: 8px;
+      height: 8px;
+      border-radius: 4px;
+      background: #22C55E;
+      animation: gpsBlink 1s infinite;
+    }
+    @keyframes gpsBlink {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.8); }
+    }
+    .live-gps-pill-map {
+      position: absolute;
+      bottom: 12px;
+      right: 12px;
+      background: rgba(15, 23, 42, 0.88);
+      backdrop-filter: blur(6px);
+      color: #FFFFFF;
+      padding: 5px 10px;
+      border-radius: 10px;
+      border: 1px solid rgba(34, 197, 94, 0.45);
+      font-size: 11px;
+      font-weight: 800;
+      box-shadow: 0 3px 10px rgba(0,0,0,0.22);
+      z-index: 1000;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .leaflet-control-zoom {
+      border: none !important;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.12) !important;
+      border-radius: 10px !important;
+      overflow: hidden;
+    }
+    .leaflet-control-zoom a {
+      background: #FFFFFF !important;
+      color: #0F172A !important;
+      border: 1px solid #E2E8F0 !important;
+    }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+  <div id="speedometer" class="speedometer-badge" style="display: none;">
+    <div class="speedometer-pulse"></div>
+    <span id="speed-val">35</span> กม./ชม.
+  </div>
+  <div id="live-gps-chip" class="live-gps-pill-map">
+    <div class="speedometer-pulse"></div>
+    <span id="gps-chip-text">GPS สดทุก 1 วิ</span>
+  </div>
+
+  <script>
+    var riderLat = ${startLat};
+    var riderLng = ${startLng};
+    var initialStartLat = ${startLat};
+    var initialStartLng = ${startLng};
+    var targetLat = ${targetLat};
+    var targetLng = ${targetLng};
+    var targetTitle = ${targetTitleJson};
+    var isCustomerStage = ${!isShop};
+    var shopLat = ${shopLat};
+    var shopLng = ${shopLng};
+    var initialRiderDeskLat = ${initialOriginLat};
+    var initialRiderDeskLng = ${initialOriginLng};
+
+    var map = L.map('map', {
+      zoomControl: true,
+      attributionControl: false,
+      rotate: true,
+      bearing: 0,
+      touchRotate: false,
+      rotateControl: false,
+      shiftKeyRotate: false
+    });
+    var canRotateMap = typeof map.setBearing === 'function';
+
+    // Play Store-compliant OpenStreetMap standard tiles (0 THB/month, clean Thai road labels)
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19
+    }).addTo(map);
+
+    // Pause autoFollow if rider drags the map manually; Recenter button re-enables it
+    map.on('dragstart', function() {
+      autoFollow = false;
+    });
+
+    // Rider Marker with custom animated vehicle badge matching bike/car
+    var riderIcon = L.divIcon({
+      className: '',
+      html: '<div class="rider-container"><div class="rider-pulse"></div><div id="rider-badge" class="rider-badge">${vehicleIcon}</div></div>',
+      iconSize: [48, 48],
+      iconAnchor: [24, 24]
+    });
+    var riderMarker = L.marker([riderLat, riderLng], { icon: riderIcon, zIndexOffset: 1000 }).addTo(map);
+
+    // Target Custom Icon (Clean pin without text bubble)
+    var targetIcon = L.divIcon({
+      className: '',
+      html: '<div class="target-container"><div class="target-pin">${targetIcon}</div></div>',
+      iconSize: [0, 0],
+      iconAnchor: [0, 0]
+    });
+    var targetMarker = L.marker([targetLat, targetLng], { icon: targetIcon }).addTo(map);
+
+    // In customer stage (pickup completed): also display the pickup pin
+    if (isCustomerStage) {
+      var shopIcon = L.divIcon({
+        className: '',
+        html: '<div class="target-container"><div class="target-pin" style="background:#059669;">🏪</div></div>',
+        iconSize: [0, 0],
+        iconAnchor: [0, 0]
+      });
+      L.marker([shopLat, shopLng], { icon: shopIcon, zIndexOffset: 500 }).addTo(map);
+    }
+
+    // Upcoming Turn Highlight Marker
+    var nextTurnIcon = L.divIcon({
+      className: '',
+      html: '<div class="next-turn-marker"></div>',
+      iconSize: [18, 18],
+      iconAnchor: [9, 9]
+    });
+    var nextTurnMarker = null;
+
+    // Route polyline layers & cumulative geometry metadata
+    var borderLine = null;
+    var routeLine = null;
+    var fullRouteCoords = [];
+    var cumDistAtVertex = [];
+    var totalRouteDistM = 0;
+    var routeSteps = [];
+    var totalDistanceM = 1100;
+    var totalDurationS = 180;
+    var arriveModifier = '';
+    var isDirectFallback = false;
+    var routeRetryTimer = null;
+
+    // 100% Real-GPS Live Tracking Engine State (NO fake simulation)
+    var isLiveNavActive = false;
+    var lastSnappedSegIndex = 0;
+    var currentDisplayPos = [riderLat, riderLng];
+    var autoFollow = true;
+    var hasSentArrived = false;
+
+    // Grab-style driving camera: heading-up rotation + look-ahead + speed-adaptive zoom
+    var headingUpEnabled = true;
+    var mapHeadingDeg = 0;        // geographic heading currently shown at the top of the screen
+    var lastVehicleHeading = 0;   // latest vehicle heading (deg clockwise from north)
+    var isOverviewMode = false;
+
+    // Live GPS history for speed/bearing & off-route detection
+    var lastProcessedGpsLat = riderLat;
+    var lastProcessedGpsLng = riderLng;
+    var lastProcessedGpsTime = Date.now();
+    var lastRerouteAt = 0;
+    var isFetchingRoute = false;
+
+    function sendToParent(data) {
+      try {
+        if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+          window.ReactNativeWebView.postMessage(JSON.stringify(data));
+        } else if (window.parent && window.parent.postMessage) {
+          window.parent.postMessage(data, '*');
+        }
+      } catch (e) {}
+    }
+
+    function calculateBearing(lat1, lon1, lat2, lon2) {
+      var dLon = ((lon2 - lon1) * Math.PI) / 180;
+      var y = Math.sin(dLon) * Math.cos((lat2 * Math.PI) / 180);
+      var x =
+        Math.cos((lat1 * Math.PI) / 180) * Math.sin((lat2 * Math.PI) / 180) -
+        Math.sin((lat1 * Math.PI) / 180) * Math.cos((lat2 * Math.PI) / 180) * Math.cos(dLon);
+      var brng = (Math.atan2(y, x) * 180) / Math.PI;
+      return (brng + 360) % 360;
+    }
+
+    function calculateDistanceM(lat1, lon1, lat2, lon2) {
+      var R = 6371e3;
+      var phi1 = (lat1 * Math.PI) / 180;
+      var phi2 = (lat2 * Math.PI) / 180;
+      var dPhi = ((lat2 - lat1) * Math.PI) / 180;
+      var dLam = ((lon2 - lon1) * Math.PI) / 180;
+      var a = Math.sin(dPhi/2)*Math.sin(dPhi/2) + Math.cos(phi1)*Math.cos(phi2)*Math.sin(dLam/2)*Math.sin(dLam/2);
+      var c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+      return R * c;
+    }
+
+    function formatDistThai(meters) {
+      var m = Math.max(0, Math.round(meters));
+      if (m >= 1000) {
+        return (m / 1000).toFixed(1) + ' กม.';
+      }
+      if (m >= 100) {
+        return (Math.round(m / 10) * 10) + ' ม.';
+      }
+      if (m > 0) {
+        return Math.max(5, Math.round(m / 5) * 5) + ' ม.';
+      }
+      return '0 ม.';
+    }
+
+    function rotateRiderBadge(bearingDeg) {
+      if (typeof bearingDeg === 'number' && !isNaN(bearingDeg)) {
+        lastVehicleHeading = bearingDeg;
+      }
+      var badge = document.getElementById('rider-badge');
+      if (badge && typeof bearingDeg === 'number' && !isNaN(bearingDeg)) {
+        // Screen-relative heading: when the map is rotated heading-up the scooter points straight up
+        var screenHeading = bearingDeg - mapHeadingDeg;
+        badge.style.transform = 'rotate(' + Math.round(screenHeading - 45) + 'deg)';
+      }
+    }
+
+    function shortestAngleDelta(fromDeg, toDeg) {
+      return ((toDeg - fromDeg + 540) % 360) - 180;
+    }
+
+    function zoomForSpeed(speedKmh) {
+      if (speedKmh >= 45) return 16;
+      if (speedKmh >= 20) return 17;
+      return 18;
+    }
+
+    // Grab-style follow camera: rotate map so travel direction faces up, keep the vehicle in the
+    // lower third of the screen (look-ahead), and zoom out as speed rises
+    function applyDrivingCamera(pos, headingDeg, speedKmh, durationSec) {
+      if (!autoFollow || isOverviewMode || !pos) return;
+      var heading = typeof headingDeg === 'number' && !isNaN(headingDeg) ? headingDeg : lastVehicleHeading;
+      var zoom = zoomForSpeed(speedKmh || 0);
+
+      if (canRotateMap && headingUpEnabled) {
+        // Smoothly turn at most 25° per update to avoid jarring jumps at intersections
+        var delta = shortestAngleDelta(mapHeadingDeg, heading);
+        var step = Math.max(-25, Math.min(25, delta));
+        mapHeadingDeg = (mapHeadingDeg + step + 360) % 360;
+        try { map.setBearing(-mapHeadingDeg); } catch (e) {}
+      } else if (mapHeadingDeg !== 0) {
+        mapHeadingDeg = 0;
+        try { if (canRotateMap) map.setBearing(0); } catch (e) {}
+      }
+      rotateRiderBadge(heading);
+
+      // Look-ahead: centre the camera ahead of the vehicle so ~65% of the view shows the road ahead
+      var mapSize = map.getSize();
+      var metersPerPixel = (40075016.686 * Math.cos((pos[0] * Math.PI) / 180)) / Math.pow(2, zoom + 8);
+      var aheadM = metersPerPixel * mapSize.y * 0.22;
+      var hRad = (heading * Math.PI) / 180;
+      var aheadLat = pos[0] + (aheadM * Math.cos(hRad)) / 111320;
+      var aheadLng = pos[1] + (aheadM * Math.sin(hRad)) / (111320 * Math.cos((pos[0] * Math.PI) / 180));
+
+      map.setView([aheadLat, aheadLng], zoom, {
+        animate: true,
+        duration: typeof durationSec === 'number' ? durationSec : 0.6
+      });
+    }
+
+    function resetCameraNorthUp() {
+      mapHeadingDeg = 0;
+      try { if (canRotateMap) map.setBearing(0); } catch (e) {}
+      rotateRiderBadge(lastVehicleHeading);
+    }
+
+    // Map OSRM lane indications to compact arrows for the lane-guidance strip
+    function laneArrow(indications) {
+      var ind = (indications && indications[0]) || 'straight';
+      switch (ind) {
+        case 'left': return '←';
+        case 'slight left': return '↖';
+        case 'sharp left': return '↙';
+        case 'right': return '→';
+        case 'slight right': return '↗';
+        case 'sharp right': return '↘';
+        case 'uturn': return '↶';
+        default: return '↑';
+      }
+    }
+
+    function parseManeuver(type, modifier, roadName, exitNum) {
+      var arrow = '⬆️';
+      var shortAction = 'ตรงไป';
+      var mod = (modifier || '').toLowerCase();
+      var t = (type || '').toLowerCase();
+
+      if (t === 'arrive') {
+        arrow = '🎯';
+        shortAction = 'ถึงจุดหมาย';
+      } else if (t === 'roundabout' || t === 'rotary' || t === 'roundabout turn') {
+        arrow = '🔄';
+        shortAction = (exitNum && exitNum > 0)
+          ? ('เข้าวงเวียน ใช้ทางออกที่ ' + exitNum)
+          : 'เข้าวงเวียน';
+      } else if (t === 'exit roundabout' || t === 'exit rotary') {
+        arrow = '↗️';
+        shortAction = 'ออกจากวงเวียน';
+      } else if (t === 'fork') {
+        if (mod.indexOf('left') !== -1) {
+          arrow = '↖️';
+          shortAction = 'เบี่ยงซ้ายที่ทางแยก';
+        } else if (mod.indexOf('right') !== -1) {
+          arrow = '↗️';
+          shortAction = 'เบี่ยงขวาที่ทางแยก';
+        } else {
+          arrow = '⬆️';
+          shortAction = 'ตรงไปตามทางแยก';
+        }
+      } else if (t === 'merge') {
+        arrow = mod.indexOf('left') !== -1 ? '↖️' : mod.indexOf('right') !== -1 ? '↗️' : '⬆️';
+        shortAction = 'เชื่อมเข้าสู่ถนน';
+      } else if (t === 'off ramp' || t === 'on ramp') {
+        arrow = mod.indexOf('left') !== -1 ? '↖️' : '↗️';
+        shortAction = t === 'off ramp' ? 'ออกทางลาด' : 'ขึ้นทางลาด';
+      } else if (mod.indexOf('uturn') !== -1) {
+        arrow = '↩️';
+        shortAction = 'กลับรถ';
+      } else if (mod.indexOf('sharp left') !== -1) {
+        arrow = '↙️';
+        shortAction = 'เลี้ยวซ้ายหักศอก';
+      } else if (mod.indexOf('slight left') !== -1) {
+        arrow = '↖️';
+        shortAction = 'เบี่ยงซ้าย';
+      } else if (mod.indexOf('left') !== -1) {
+        arrow = '⬅️';
+        shortAction = 'เลี้ยวซ้าย';
+      } else if (mod.indexOf('sharp right') !== -1) {
+        arrow = '↘️';
+        shortAction = 'เลี้ยวขวาหักศอก';
+      } else if (mod.indexOf('slight right') !== -1) {
+        arrow = '↗️';
+        shortAction = 'เบี่ยงขวา';
+      } else if (mod.indexOf('right') !== -1) {
+        arrow = '➡️';
+        shortAction = 'เลี้ยวขวา';
+      }
+
+      var text = shortAction + (roadName ? ' เข้าสู่ ' + roadName : '');
+      if (t === 'arrive') {
+        text = 'ถึงจุดหมายแล้ว: ' + targetTitle;
+      }
+      return { arrow: arrow, shortAction: shortAction, text: text };
+    }
+
+    // Determine whether destination pin lies on the rider's left or right side on approach
+    function computeDestinationSide() {
+      var mod = (arriveModifier || '').toLowerCase();
+      if (mod.indexOf('left') !== -1) return 'left';
+      if (mod.indexOf('right') !== -1) return 'right';
+      if (isDirectFallback || fullRouteCoords.length < 2) return null;
+
+      var endPt = fullRouteCoords[fullRouteCoords.length - 1];
+      var prevIdx = fullRouteCoords.length - 2;
+      // Walk back until we have at least an 8-meter final approach vector
+      while (prevIdx > 0 && calculateDistanceM(fullRouteCoords[prevIdx][0], fullRouteCoords[prevIdx][1], endPt[0], endPt[1]) < 8) {
+        prevIdx--;
+      }
+      var prevPt = fullRouteCoords[prevIdx];
+      var cosLat = Math.cos((endPt[0] * Math.PI) / 180);
+      var kx = 111320 * cosLat;
+      var ky = 110540;
+      var fx = (endPt[1] - prevPt[1]) * kx;
+      var fy = (endPt[0] - prevPt[0]) * ky;
+      var segLen = Math.sqrt(fx * fx + fy * fy);
+      if (segLen < 3) return null;
+
+      var tx = (targetLng - prevPt[1]) * kx;
+      var ty = (targetLat - prevPt[0]) * ky;
+      var cross = fx * ty - fy * tx;
+      var perpOffsetM = cross / segLen;
+      if (perpOffsetM >= 4) return 'left';
+      if (perpOffsetM <= -4) return 'right';
+      return null;
+    }
+
+    // Precompute exact cumulative distances for vertices and map every turn step monotonically along the route
+    function prepareRouteMetadata() {
+      cumDistAtVertex = [0];
+      var acc = 0;
+      for (var i = 1; i < fullRouteCoords.length; i++) {
+        acc += calculateDistanceM(
+          fullRouteCoords[i - 1][0],
+          fullRouteCoords[i - 1][1],
+          fullRouteCoords[i][0],
+          fullRouteCoords[i][1]
+        );
+        cumDistAtVertex.push(acc);
+      }
+      totalRouteDistM = acc;
+
+      var searchStart = 0;
+      for (var s = 0; s < routeSteps.length; s++) {
+        var step = routeSteps[s];
+        if (step.maneuverType === 'arrive' || s === routeSteps.length - 1) {
+          step.vertexIndex = Math.max(0, fullRouteCoords.length - 1);
+          step.cumDistM = totalRouteDistM;
+          continue;
+        }
+        var bestIdx = searchStart;
+        var bestDist = Infinity;
+        for (var v = searchStart; v < fullRouteCoords.length; v++) {
+          var d = calculateDistanceM(
+            fullRouteCoords[v][0],
+            fullRouteCoords[v][1],
+            step.location[0],
+            step.location[1]
+          );
+          if (d < bestDist) {
+            bestDist = d;
+            bestIdx = v;
+          }
+          // Stop scanning far past an exact match (< 15m)
+          if (bestDist < 15 && d > 60) {
+            break;
+          }
+        }
+        step.vertexIndex = bestIdx;
+        step.cumDistM = cumDistAtVertex[bestIdx] || 0;
+        searchStart = bestIdx;
+      }
+
+      lastSnappedSegIndex = 0;
+      hasSentArrived = false;
+    }
+
+    // Exact perpendicular point-to-segment projection onto fullRouteCoords (smooth meter-by-meter road snapping)
+    function projectPointOntoRoute(lat, lng) {
+      if (fullRouteCoords.length < 2) {
+        var directRem = calculateDistanceM(lat, lng, targetLat, targetLng);
+        return {
+          segIndex: 0,
+          t: 0,
+          snappedLat: lat,
+          snappedLng: lng,
+          perpDistM: 0,
+          traveledM: 0,
+          remainingM: directRem,
+          bearing: calculateBearing(lat, lng, targetLat, targetLng)
+        };
+      }
+
+      var cosLat = Math.cos((lat * Math.PI) / 180);
+      var kx = 111320 * cosLat;
+      var ky = 110540;
+
+      var bestScore = Infinity;
+      var bestResult = null;
+
+      for (var i = 0; i < fullRouteCoords.length - 1; i++) {
+        var a = fullRouteCoords[i];
+        var b = fullRouteCoords[i + 1];
+
+        var ax = a[1] * kx;
+        var ay = a[0] * ky;
+        var bx = b[1] * kx;
+        var by = b[0] * ky;
+        var px = lng * kx;
+        var py = lat * ky;
+
+        var abx = bx - ax;
+        var aby = by - ay;
+        var abLenSq = abx * abx + aby * aby;
+        var t = 0;
+        if (abLenSq > 0.0001) {
+          t = ((px - ax) * abx + (py - ay) * aby) / abLenSq;
+          if (t < 0) t = 0;
+          if (t > 1) t = 1;
+        }
+
+        var projLat = a[0] + t * (b[0] - a[0]);
+        var projLng = a[1] + t * (b[1] - a[1]);
+        var perpDistM = calculateDistanceM(lat, lng, projLat, projLng);
+
+        // Mild forward preference around lastSnappedSegIndex so overlapping intersections don't jump backward
+        var forwardBias = 0;
+        if (i < lastSnappedSegIndex - 1) {
+          forwardBias = 12;
+        } else if (i > lastSnappedSegIndex + 15) {
+          forwardBias = 8;
+        }
+        var score = perpDistM + forwardBias;
+
+        if (score < bestScore) {
+          bestScore = score;
+          var segLen = (cumDistAtVertex[i + 1] || 0) - (cumDistAtVertex[i] || 0);
+          var traveledM = (cumDistAtVertex[i] || 0) + t * segLen;
+          var remainingM = Math.max(0, totalRouteDistM - traveledM);
+          bestResult = {
+            segIndex: i,
+            t: t,
+            snappedLat: projLat,
+            snappedLng: projLng,
+            perpDistM: perpDistM,
+            traveledM: traveledM,
+            remainingM: remainingM,
+            bearing: calculateBearing(a[0], a[1], b[0], b[1])
+          };
+        }
+      }
+
+      return bestResult;
+    }
+
+    // CORE FEATURE: Dynamically trim/erase the route polyline behind the rider's vehicle in real time
+    // Only the remaining route IN FRONT of the vehicle is displayed; passed route disappears completely!
+    function updateRouteTrail(posLat, posLng, segIndex, remainingM) {
+      if (!fullRouteCoords.length) return;
+
+      if (remainingM <= 20 || segIndex >= fullRouteCoords.length - 1) {
+        if (borderLine) borderLine.setLatLngs([]);
+        if (routeLine) routeLine.setLatLngs([]);
+        if (nextTurnMarker) {
+          map.removeLayer(nextTurnMarker);
+          nextTurnMarker = null;
+        }
+        return;
+      }
+
+      var remainingCoords = [[posLat, posLng]].concat(fullRouteCoords.slice(segIndex + 1));
+      if (borderLine) borderLine.setLatLngs(remainingCoords);
+      if (routeLine) routeLine.setLatLngs(remainingCoords);
+    }
+
+    // Compute exact upcoming turn instruction, roundabout exit, chained next turn, ETA, and notify React Native
+    function updateProgressAtDistance(traveledM, remainingM, segIndex, speedKmh) {
+      if (!fullRouteCoords.length) return;
+      var remM = Math.max(0, Math.round(remainingM));
+      var effectiveMps = speedKmh > 5 ? (speedKmh / 3.6) : 8.5; // ~30 km/h local road avg
+      var timeRem = remM <= 25 ? 0 : Math.max(15, Math.round(remM / effectiveMps));
+      var destSide = computeDestinationSide();
+
+      // Update live GPS chip on map
+      var chipEl = document.getElementById('gps-chip-text');
+      if (chipEl) {
+        chipEl.innerText = remM <= 25
+          ? 'ถึงจุดหมายแล้ว (0 ม.)'
+          : (isDirectFallback ? 'GPS ตรง • เหลือ ' : 'GPS จริง • เหลือ ') + formatDistThai(remM);
+      }
+
+      if (remM <= 25) {
+        if (nextTurnMarker) {
+          map.removeLayer(nextTurnMarker);
+          nextTurnMarker = null;
+        }
+        sendToParent({
+          type: 'NAV_PROGRESS',
+          stepIndex: fullRouteCoords.length - 1,
+          totalSteps: fullRouteCoords.length,
+          maneuverId: 'arrive',
+          shortAction: 'ถึงจุดหมาย',
+          roadName: '',
+          roundaboutExit: null,
+          nextShortAction: null,
+          nextDistanceM: null,
+          destinationSide: destSide,
+          isDirectFallback: isDirectFallback,
+          maneuverIcon: '🎯',
+          maneuverArrow: 'ถึงจุดหมายแล้ว: ' + targetTitle,
+          maneuverDesc: 'ถึงจุดหมายปลายทางเรียบร้อยแล้ว',
+          nextManeuverText: null,
+          distanceM: 0,
+          totalRemainingM: 0,
+          totalRemainingS: 0,
+          speedKmh: 0,
+          hasArrived: true
+        });
+        return;
+      }
+
+      // Honest direct-line GPS guidance when OSRM is temporarily unreachable (never announces fake streets!)
+      if (isDirectFallback) {
+        if (nextTurnMarker) {
+          map.removeLayer(nextTurnMarker);
+          nextTurnMarker = null;
+        }
+        sendToParent({
+          type: 'NAV_PROGRESS',
+          stepIndex: segIndex,
+          totalSteps: fullRouteCoords.length,
+          maneuverId: 'direct-gps',
+          shortAction: 'ตรงไป',
+          roadName: '',
+          roundaboutExit: null,
+          nextShortAction: null,
+          nextDistanceM: null,
+          destinationSide: null,
+          isDirectFallback: true,
+          maneuverIcon: '🧭',
+          maneuverArrow: 'มุ่งหน้าสู่จุดหมาย อีก ' + formatDistThai(remM),
+          maneuverDesc: 'กำลังเชื่อมแผนที่ถนนจริงอัตโนมัติ • นำทางตามพิกัด GPS สด',
+          nextManeuverText: null,
+          distanceM: remM,
+          totalRemainingM: remM,
+          totalRemainingS: timeRem,
+          speedKmh: Math.round(speedKmh || 0),
+          lanes: null,
+          approaching: remM <= 150,
+          hasArrived: false
+        });
+        return;
+      }
+
+      // Find the strictly upcoming turn step ahead of current traveledM
+      var upcomingIdx = -1;
+      for (var s = 0; s < routeSteps.length; s++) {
+        var st = routeSteps[s];
+        if (s === 0 && st.maneuverType === 'depart' && routeSteps.length > 1) continue;
+        if (st.cumDistM > traveledM + 12) {
+          upcomingIdx = s;
+          break;
+        }
+      }
+      if (upcomingIdx === -1) {
+        upcomingIdx = Math.max(0, routeSteps.length - 1);
+      }
+
+      var upcomingStep = routeSteps[upcomingIdx] || {
+        maneuverIcon: '⬆️',
+        shortAction: 'ตรงไป',
+        roadName: '',
+        roundaboutExit: null,
+        maneuverType: 'arrive',
+        cumDistM: totalRouteDistM,
+        location: [targetLat, targetLng]
+      };
+      var afterStep = routeSteps[upcomingIdx + 1] || null;
+
+      var distToTurnM = Math.max(0, Math.round(upcomingStep.cumDistM - traveledM));
+      var distTurnText = formatDistThai(distToTurnM);
+      var nextDistM = afterStep
+        ? Math.max(0, Math.round((afterStep.cumDistM || 0) - (upcomingStep.cumDistM || 0)))
+        : null;
+
+      var hudIcon = upcomingStep.maneuverIcon || '⬆️';
+      var hudArrow = upcomingStep.maneuverType === 'arrive'
+        ? 'ตรงไปอีก ' + distTurnText + ' ถึงจุดหมาย'
+        : 'อีก ' + distTurnText + ' ' + upcomingStep.shortAction;
+      var hudDesc = upcomingStep.roadName
+        ? 'เข้าสู่ ' + upcomingStep.roadName
+        : 'มุ่งหน้าสู่ ' + targetTitle;
+      var nextPreview = afterStep
+        ? afterStep.maneuverIcon + ' ' + afterStep.shortAction + (afterStep.roadName ? ' ' + afterStep.roadName : '')
+        : null;
+
+      // Place glowing turn indicator dot at upcoming intersection (skip for final arrive pin)
+      if (upcomingStep.maneuverType !== 'arrive' && upcomingStep.location) {
+        if (!nextTurnMarker) {
+          nextTurnMarker = L.marker(upcomingStep.location, { icon: nextTurnIcon, zIndexOffset: 600 }).addTo(map);
+        } else {
+          nextTurnMarker.setLatLng(upcomingStep.location);
+        }
+      } else if (nextTurnMarker) {
+        map.removeLayer(nextTurnMarker);
+        nextTurnMarker = null;
+      }
+
+      sendToParent({
+        type: 'NAV_PROGRESS',
+        stepIndex: segIndex,
+        totalSteps: fullRouteCoords.length,
+        maneuverId: upcomingIdx + ':' + upcomingStep.shortAction + ':' + (upcomingStep.roadName || ''),
+        shortAction: upcomingStep.shortAction,
+        roadName: upcomingStep.roadName || '',
+        roundaboutExit: upcomingStep.roundaboutExit || null,
+        nextShortAction: afterStep && afterStep.maneuverType !== 'arrive' ? afterStep.shortAction : null,
+        nextDistanceM: nextDistM,
+        destinationSide: destSide,
+        isDirectFallback: false,
+        maneuverIcon: hudIcon,
+        maneuverArrow: hudArrow,
+        maneuverDesc: hudDesc,
+        nextManeuverText: nextPreview,
+        distanceM: distToTurnM,
+        totalRemainingM: remM,
+        totalRemainingS: timeRem,
+        speedKmh: Math.round(speedKmh || 0),
+        lanes: distToTurnM <= 300 && upcomingStep.lanes ? upcomingStep.lanes : null,
+        approaching: remM <= 150,
+        hasArrived: false
+      });
+    }
+
+    // Fetch real street road routing from OSRM (with roundabout exit + arrival side + auto-reroute signal)
+    function fetchAndDrawRoute(isReroute) {
+      if (isFetchingRoute) return;
+      isFetchingRoute = true;
+      var osrmUrl = 'https://router.project-osrm.org/route/v1/driving/' + riderLng + ',' + riderLat + ';' + targetLng + ',' + targetLat + '?overview=full&geometries=geojson&steps=true';
+      var controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      var timeoutId = setTimeout(function() {
+        try { if (controller) controller.abort(); } catch (e) {}
+      }, 8000);
+
+      fetch(osrmUrl, controller ? { signal: controller.signal } : undefined)
+        .then(function(res) { return res.json(); })
+        .then(function(json) {
+          clearTimeout(timeoutId);
+          isFetchingRoute = false;
+          if (json && json.code === 'Ok' && json.routes && json.routes[0]) {
+            if (routeRetryTimer) {
+              clearTimeout(routeRetryTimer);
+              routeRetryTimer = null;
+            }
+            isDirectFallback = false;
+            arriveModifier = '';
+
+            var route = json.routes[0];
+            totalDistanceM = route.distance;
+            totalDurationS = route.duration;
+            var coords = route.geometry.coordinates.map(function(c) {
+              return [c[1], c[0]]; // OSRM gives [lng, lat], Leaflet wants [lat, lng]
+            });
+            fullRouteCoords = coords;
+
+            // Extract real road steps with Thai maneuvers + roundabout exit numbers
+            if (route.legs && route.legs[0] && route.legs[0].steps) {
+              routeSteps = route.legs[0].steps.map(function(s) {
+                var rawName = (s.name || '').trim();
+                var roadName = '';
+                if (rawName) {
+                  var hasRoadPrefix = /^(ถนน|ถ\.|ซอย|ซ\.|ทางหลวง|ทล\.|สะพาน)/.test(rawName);
+                  roadName = hasRoadPrefix ? rawName : ('ถนน ' + rawName);
+                }
+                var exitNum = s.maneuver && typeof s.maneuver.exit === 'number' ? s.maneuver.exit : null;
+                if (s.maneuver && s.maneuver.type === 'arrive' && s.maneuver.modifier) {
+                  arriveModifier = String(s.maneuver.modifier);
+                }
+                var p = parseManeuver(s.maneuver.type, s.maneuver.modifier, roadName, exitNum);
+                var maneuverIntersection = (s.intersections && s.intersections[0]) || null;
+                var lanes = maneuverIntersection && Array.isArray(maneuverIntersection.lanes) && maneuverIntersection.lanes.length > 1
+                  ? maneuverIntersection.lanes.map(function(ln) {
+                      return { arrow: laneArrow(ln.indications), valid: Boolean(ln.valid) };
+                    })
+                  : null;
+                return {
+                  maneuverType: s.maneuver.type || '',
+                  maneuverModifier: s.maneuver.modifier || '',
+                  roundaboutExit: exitNum,
+                  maneuverIcon: p.arrow,
+                  shortAction: p.shortAction,
+                  maneuverArrow: p.text,
+                  roadName: roadName,
+                  maneuverDesc: roadName || ('มุ่งหน้าสู่ ' + targetTitle),
+                  distanceM: s.distance,
+                  durationS: s.duration,
+                  lanes: lanes,
+                  location: [s.maneuver.location[1], s.maneuver.location[0]]
+                };
+              });
+            }
+            renderPolylines(fullRouteCoords, Boolean(isReroute));
+            if (isReroute) {
+              sendToParent({ type: 'NAV_REROUTE_READY' });
+            }
+          } else {
+            fallbackRoute(Boolean(isReroute));
+          }
+        })
+        .catch(function() {
+          clearTimeout(timeoutId);
+          isFetchingRoute = false;
+          fallbackRoute(Boolean(isReroute));
+        });
+    }
+
+    // Honest direct GPS fallback when OSRM is temporarily unreachable (ZERO fake streets/turns; auto-retries every 8s)
+    function fallbackRoute(isReroute) {
+      isDirectFallback = true;
+      arriveModifier = '';
+      var directDist = Math.max(10, Math.round(calculateDistanceM(riderLat, riderLng, targetLat, targetLng)));
+      totalDistanceM = directDist;
+      totalDurationS = Math.max(30, Math.round(directDist / 8.5));
+      fullRouteCoords = [
+        [riderLat, riderLng],
+        [targetLat, targetLng]
+      ];
+      routeSteps = [
+        {
+          maneuverType: 'arrive',
+          maneuverModifier: '',
+          roundaboutExit: null,
+          maneuverIcon: '🧭',
+          shortAction: 'ตรงไป',
+          roadName: '',
+          maneuverArrow: 'มุ่งหน้าสู่ ' + targetTitle,
+          maneuverDesc: 'กำลังเชื่อมแผนที่ถนนจริงอัตโนมัติ',
+          distanceM: directDist,
+          durationS: totalDurationS,
+          lanes: null,
+          location: [targetLat, targetLng]
+        }
+      ];
+      renderPolylines(fullRouteCoords, Boolean(isReroute));
+      if (routeRetryTimer) clearTimeout(routeRetryTimer);
+      routeRetryTimer = setTimeout(function() {
+        routeRetryTimer = null;
+        if (isDirectFallback && !hasSentArrived) {
+          fetchAndDrawRoute(Boolean(isReroute));
+        }
+      }, 8000);
+    }
+
+    function renderPolylines(coords, isReroute) {
+      if (borderLine) map.removeLayer(borderLine);
+      if (routeLine) map.removeLayer(routeLine);
+
+      prepareRouteMetadata();
+
+      // White outline border
+      borderLine = L.polyline(coords, {
+        color: '#FFFFFF',
+        weight: 8,
+        opacity: 0.95,
+        lineCap: 'round',
+        lineJoin: 'round',
+        dashArray: isDirectFallback ? '10, 8' : undefined
+      }).addTo(map);
+
+      // Emerald green real road polyline (or amber dashed line if direct GPS fallback)
+      routeLine = L.polyline(coords, {
+        color: isDirectFallback ? '#F59E0B' : '#16A34A',
+        weight: 5,
+        opacity: 0.95,
+        lineCap: 'round',
+        lineJoin: 'round',
+        dashArray: isDirectFallback ? '10, 8' : undefined
+      }).addTo(map);
+
+      if (!isReroute) {
+        var bounds = L.latLngBounds(coords);
+        bounds.extend([riderLat, riderLng]);
+        bounds.extend([targetLat, targetLng]);
+        map.fitBounds(bounds, { padding: [50, 50] });
+      }
+
+      // Project initial/current rider coordinates immediately
+      var proj = projectPointOntoRoute(riderLat, riderLng);
+      if (!proj) return;
+      currentDisplayPos = [proj.snappedLat, proj.snappedLng];
+      riderMarker.setLatLng(currentDisplayPos);
+      rotateRiderBadge(proj.bearing);
+      updateRouteTrail(proj.snappedLat, proj.snappedLng, proj.segIndex, proj.remainingM);
+      updateProgressAtDistance(proj.traveledM, proj.remainingM, proj.segIndex, 0);
+    }
+
+    // 100% Real-Time 1-Second Live GPS Handler:
+    // Reads live GPS hardware position, snaps smoothly onto road, trims passed line behind vehicle,
+    // triggers 3-stage Thai turn alerts, detects arrival (with left/right side), and auto-reroutes if off-route (> 55m)
+    function handleLiveGpsUpdate(lat, lng, sensorSpeedKmh, sensorHeading) {
+      // In customer stage: avoid jumping backward to stale pre-order desktop GPS if device is stationary
+      if (isCustomerStage) {
+        var distToDesk = calculateDistanceM(initialRiderDeskLat, initialRiderDeskLng, lat, lng);
+        var distToShop = calculateDistanceM(shopLat, shopLng, lat, lng);
+        if (distToDesk < 120 && distToShop > 150 && (!sensorSpeedKmh || sensorSpeedKmh < 3)) {
+          return;
+        }
+      }
+
+      var movedM = calculateDistanceM(lastProcessedGpsLat, lastProcessedGpsLng, lat, lng);
+      var nowMs = Date.now();
+      var dtSec = Math.max(0.5, (nowMs - lastProcessedGpsTime) / 1000);
+      var computedSpeedKmh = (typeof sensorSpeedKmh === 'number' && !isNaN(sensorSpeedKmh) && sensorSpeedKmh >= 0)
+        ? sensorSpeedKmh
+        : (movedM > 1.5 ? Math.min(110, Math.round((movedM / dtSec) * 3.6)) : 0);
+
+      var computedBearing = (typeof sensorHeading === 'number' && !isNaN(sensorHeading) && sensorHeading >= 0)
+        ? sensorHeading
+        : (movedM > 2 ? calculateBearing(lastProcessedGpsLat, lastProcessedGpsLng, lat, lng) : null);
+
+      lastProcessedGpsLat = lat;
+      lastProcessedGpsLng = lng;
+      lastProcessedGpsTime = nowMs;
+      riderLat = lat;
+      riderLng = lng;
+
+      if (fullRouteCoords.length < 2) {
+        currentDisplayPos = [lat, lng];
+        riderMarker.setLatLng(currentDisplayPos);
+        if (computedBearing !== null) rotateRiderBadge(computedBearing);
+        return;
+      }
+
+      var proj = projectPointOntoRoute(lat, lng);
+      if (!proj) return;
+
+      // Off-route detection (> 55 meters from road): Emit Thai rerouting voice & auto-reroute via OSRM
+      if (!isDirectFallback && proj.perpDistM > 55 && nowMs - lastRerouteAt > 6000 && !isFetchingRoute) {
+        lastRerouteAt = nowMs;
+        sendToParent({ type: 'NAV_REROUTING' });
+        fetchAndDrawRoute(true);
+        return;
+      }
+
+      // Snap vehicle smoothly onto the road polyline when within 35m (like Google Maps / Grab)
+      var dispLat = !isDirectFallback && proj.perpDistM <= 35 ? proj.snappedLat : lat;
+      var dispLng = !isDirectFallback && proj.perpDistM <= 35 ? proj.snappedLng : lng;
+      currentDisplayPos = [dispLat, dispLng];
+      lastSnappedSegIndex = proj.segIndex;
+
+      riderMarker.setLatLng(currentDisplayPos);
+      var liveHeading = computedBearing !== null ? computedBearing : proj.bearing;
+      rotateRiderBadge(liveHeading);
+
+      // Erase passed route line behind the vehicle immediately
+      updateRouteTrail(dispLat, dispLng, proj.segIndex, proj.remainingM);
+
+      // Show speedometer when moving
+      var spdEl = document.getElementById('speedometer');
+      if (spdEl) {
+        if (computedSpeedKmh >= 3) {
+          spdEl.style.display = 'flex';
+          document.getElementById('speed-val').innerText = Math.round(computedSpeedKmh);
+        } else {
+          spdEl.style.display = 'none';
+        }
+      }
+
+      // Grab-style follow camera (heading-up + look-ahead + speed zoom) while driving
+      if (autoFollow && (isLiveNavActive || movedM >= 1.5)) {
+        applyDrivingCamera(currentDisplayPos, liveHeading, computedSpeedKmh, 0.8);
+      }
+
+      // Update turn-by-turn HUD & 3-stage Thai voice alerts
+      updateProgressAtDistance(proj.traveledM, proj.remainingM, proj.segIndex, computedSpeedKmh);
+
+      // Arrival check (<= 25 meters from target)
+      if (proj.remainingM <= 25 && !hasSentArrived) {
+        hasSentArrived = true;
+        updateRouteTrail(targetLat, targetLng, fullRouteCoords.length - 1, 0);
+        sendToParent({
+          type: 'NAV_ARRIVED',
+          destinationSide: computeDestinationSide()
+        });
+      }
+    }
+
+    // Listen for real-GPS navigation commands from React Native
+    window.addEventListener('message', function(e) {
+      if (!e.data) return;
+      var msg = e.data;
+      if (typeof msg === 'string') {
+        try { msg = JSON.parse(msg); } catch(err) { return; }
+      }
+      if (!msg || typeof msg !== 'object') return;
+
+      if (msg.type === 'START_LIVE_GPS_NAV') {
+        isLiveNavActive = true;
+        isOverviewMode = false;
+        autoFollow = true;
+        headingUpEnabled = true;
+        hasSentArrived = false;
+        applyDrivingCamera(currentDisplayPos, lastVehicleHeading, 25, 0.5);
+        if (isDirectFallback && !isFetchingRoute) {
+          fetchAndDrawRoute(false);
+        }
+      } else if (msg.type === 'STOP_LIVE_GPS_NAV') {
+        isLiveNavActive = false;
+        isOverviewMode = true;
+        autoFollow = false;
+        resetCameraNorthUp();
+        var remStop = routeLine ? routeLine.getLatLngs() : [];
+        var stopBounds = L.latLngBounds(remStop.length ? remStop : [currentDisplayPos]);
+        stopBounds.extend(currentDisplayPos);
+        stopBounds.extend([targetLat, targetLng]);
+        map.fitBounds(stopBounds, { padding: [50, 50], animate: true });
+      } else if (msg.type === 'RECENTER') {
+        isOverviewMode = false;
+        autoFollow = true;
+        applyDrivingCamera(currentDisplayPos, lastVehicleHeading, 0, 0.5);
+      } else if (msg.type === 'OVERVIEW') {
+        isOverviewMode = true;
+        autoFollow = false;
+        resetCameraNorthUp();
+        var remaining = routeLine ? routeLine.getLatLngs() : [];
+        var ovBounds = L.latLngBounds(remaining.length ? remaining : [currentDisplayPos]);
+        ovBounds.extend(currentDisplayPos);
+        ovBounds.extend([targetLat, targetLng]);
+        map.fitBounds(ovBounds, { padding: [50, 50], animate: true });
+      } else if (msg.type === 'SET_ORIENTATION') {
+        headingUpEnabled = Boolean(msg.headingUp);
+        if (!headingUpEnabled) {
+          resetCameraNorthUp();
+        } else {
+          isOverviewMode = false;
+          autoFollow = true;
+          applyDrivingCamera(currentDisplayPos, lastVehicleHeading, 0, 0.5);
+        }
+      } else if (msg.type === 'UPDATE_RIDER_COORDS') {
+        if (msg.lat && msg.lng) {
+          handleLiveGpsUpdate(msg.lat, msg.lng, msg.speedKmh, msg.heading);
+        }
+      }
+    });
+
+    // Expose read-only inspection helper for diagnostics
+    window.__dumriNavState = function() {
+      var remainingPts = routeLine ? routeLine.getLatLngs().length : 0;
+      return {
+        fullPoints: fullRouteCoords.length,
+        remainingPoints: remainingPts,
+        totalRouteDistM: Math.round(totalRouteDistM),
+        isLiveNavActive: isLiveNavActive,
+        isDirectFallback: isDirectFallback,
+        hasSentArrived: hasSentArrived,
+        destinationSide: computeDestinationSide(),
+        mapHeadingDeg: Math.round(mapHeadingDeg),
+        vehicleHeadingDeg: Math.round(lastVehicleHeading),
+        canRotateMap: canRotateMap,
+        headingUpEnabled: headingUpEnabled,
+        zoom: map.getZoom(),
+        currentPos: currentDisplayPos
+      };
+    };
+
+    // Start loading real road route
+    fetchAndDrawRoute(false);
+  </script>
+</body>
+</html>`;
+  }, [
+    effectiveTarget,
+    resolvedTargetCoords.lat,
+    resolvedTargetCoords.lng,
+    shopPoint.name,
+    customerPoint.name,
+    serviceType,
+    vehicleType,
+    serviceLabels.pickupTitle,
+    serviceLabels.dropoffTitle,
+  ]);
+
+  return (
+    <View style={styles.container}>
+      {/* 1. TOP BAR: LIVE GPS SATELLITE STATUS */}
+      <View style={styles.headerBar}>
+        <View style={styles.headerLeft}>
+          <View style={styles.liveGpsBadge}>
+            <View style={styles.gpsPulseDot} />
+            <Text style={styles.gpsPulseText}>GPS คนขับเรียลไทม์ (จับตำแหน่งทุก 1 วินาที)</Text>
+          </View>
+          <Text style={styles.headerSubtitle} numberOfLines={1}>
+            {riderLocationName || 'พิกัดดาวเทียมแม่นยำ'} ({originStr}) • ซิงก์ล่าสุด {lastLiveSyncTime}
+          </Text>
+        </View>
+
+        <View style={styles.headerRight}>
+          <TouchableOpacity
+            style={[styles.refreshGpsBtn, isGpsDetecting && styles.refreshGpsBtnDisabled]}
+            onPress={onRefreshGps}
+            disabled={isGpsDetecting}
+            activeOpacity={0.8}
+            accessibilityLabel="รีเฟรชพิกัดดาวเทียม"
+          >
+            {isGpsDetecting ? (
+              <ActivityIndicator size="small" color="#16A34A" />
+            ) : (
+              <Text style={styles.refreshGpsText}>🔄 รีเฟรชพิกัด</Text>
+            )}
+          </TouchableOpacity>
+        </View>
+      </View>
+
+      {/* 2. SEQUENTIAL DESTINATION TABS (PICKUP -> DROPOFF) */}
+      <View style={styles.targetTabsRow}>
+        <TouchableOpacity
+          style={[styles.tabBtn, effectiveTarget === 'shop' && styles.tabBtnActiveShop]}
+          onPress={() => onSelectTarget('shop')}
+          activeOpacity={0.85}
+        >
+          <Text style={{ fontSize: 18, marginRight: 8 }}>
+            {serviceType === 'ride' ? '🙋' : serviceType === 'parcel' ? '📦' : serviceType === 'mart' ? '🛒' : '🏪'}
+          </Text>
+          <View style={{ flexShrink: 1 }}>
+            <Text style={[styles.tabBtnLabel, effectiveTarget === 'shop' && styles.tabBtnLabelActive]}>
+              จุดรับ 1: {serviceLabels.pickupTitle}{' '}
+              {!isFoodPickedUp ? '(กำลังนำทาง)' : `(✓ ${serviceLabels.pickupDoneLabel})`}
+            </Text>
+            <Text
+              style={[styles.tabBtnSub, effectiveTarget === 'shop' && styles.tabBtnSubActive]}
+              numberOfLines={1}
+            >
+              {shopPoint.name || serviceLabels.pickupTitle}
+            </Text>
+          </View>
+          {effectiveTarget === 'shop' && <View style={styles.activeDot} />}
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={[
+            styles.tabBtn,
+            effectiveTarget === 'customer' && styles.tabBtnActiveCustomer,
+            !isFoodPickedUp && styles.tabBtnDisabled,
+          ]}
+          onPress={() => {
+            if (!isFoodPickedUp) {
+              showAlert(`กรุณา${serviceLabels.pickupDoneLabel}ก่อน`, `⚠️ ${serviceLabels.pickupWaitAlert}`);
+              return;
+            }
+            onSelectTarget('customer');
+          }}
+          activeOpacity={isFoodPickedUp ? 0.85 : 1}
+        >
+          <Text style={{ fontSize: 18, marginRight: 8 }}>{isFoodPickedUp ? '📍' : '🔒'}</Text>
+          <View style={{ flexShrink: 1 }}>
+            <Text
+              style={[
+                styles.tabBtnLabel,
+                effectiveTarget === 'customer' && styles.tabBtnLabelActive,
+                !isFoodPickedUp && { color: '#94A3B8' },
+              ]}
+            >
+              {!isFoodPickedUp ? 'จุดส่ง 2: รอยืนยันจุดรับก่อน' : `จุดส่ง 2: ${serviceLabels.dropoffTitle}`}
+            </Text>
+            <Text
+              style={[styles.tabBtnSub, effectiveTarget === 'customer' && styles.tabBtnSubActive]}
+              numberOfLines={1}
+            >
+              {!isFoodPickedUp
+                ? `นำทางไป${serviceLabels.pickupTitle}ก่อน`
+                : customerPoint.name || serviceLabels.dropoffTitle}
+            </Text>
+          </View>
+          {effectiveTarget === 'customer' && <View style={styles.activeDot} />}
+        </TouchableOpacity>
+      </View>
+
+      {/* 3. GRAB DRIVER TURN-BY-TURN TOP INSTRUCTION BANNER (HUD - แตะเพื่อฟังเสียงนำทางภาษาไทยซ้ำ) */}
+      <TouchableOpacity
+        style={styles.turnByTurnBanner}
+        activeOpacity={0.9}
+        onPress={handleRepeatVoice}
+        accessibilityLabel="แตะเพื่อฟังเสียงนำทางภาษาไทยซ้ำ"
+      >
+        <View style={styles.maneuverIconBox}>
+          <Text style={styles.maneuverArrow}>{liveNavState.maneuverIcon}</Text>
+        </View>
+        <View style={{ flex: 1, paddingRight: 8 }}>
+          <Text style={styles.maneuverDistance}>{liveNavState.maneuverArrow}</Text>
+          <Text style={styles.maneuverDesc} numberOfLines={1}>
+            {liveNavState.maneuverDesc}
+          </Text>
+          {liveNavState.nextManeuverText && (
+            <View style={styles.nextManeuverRow}>
+              <Text style={styles.nextManeuverTag}>ถัดไป:</Text>
+              <Text style={styles.nextManeuverText} numberOfLines={1}>
+                {liveNavState.nextManeuverText}
+              </Text>
+            </View>
+          )}
+          {/* Lane guidance (shown within 300 m of a turn when road data has lane info) */}
+          {liveNavState.lanes && liveNavState.lanes.length > 1 && !liveNavState.hasArrived && (
+            <View style={styles.laneStrip} accessibilityLabel="ช่องจราจรที่แนะนำ">
+              {liveNavState.lanes.map((lane, idx) => (
+                <View key={idx} style={[styles.laneBox, lane.valid && styles.laneBoxActive]}>
+                  <Text style={[styles.laneArrow, lane.valid && styles.laneArrowActive]}>{lane.arrow}</Text>
+                </View>
+              ))}
+            </View>
+          )}
+        </View>
+        <View style={styles.etaBox}>
+          <Text style={styles.etaText}>
+            {liveNavState.hasArrived || liveNavState.totalRemainingM <= 25
+              ? 'ถึงแล้ว'
+              : `${Math.max(1, Math.round(liveNavState.totalRemainingS / 60))} นาที`}
+          </Text>
+          <Text style={styles.distanceText}>
+            {liveNavState.totalRemainingM >= 1000
+              ? `${(liveNavState.totalRemainingM / 1000).toFixed(1)} กม.`
+              : `${liveNavState.totalRemainingM} ม.`}
+          </Text>
+          {!liveNavState.hasArrived && liveNavState.totalRemainingM > 25 && (
+            <Text style={styles.etaClockText}>ถึง ~{etaClockText} น.</Text>
+          )}
+        </View>
+      </TouchableOpacity>
+
+      {/* Rerouting Alert Strip */}
+      {isRerouting && (
+        <View style={styles.reroutingBanner}>
+          <ActivityIndicator size="small" color="#92400E" />
+          <Text style={styles.reroutingText}>ออกนอกเส้นทาง — กำลังคำนวณเส้นทางใหม่...</Text>
+        </View>
+      )}
+
+      {/* 4. MAP VIEW CONTAINER (Interactive Leaflet or Google Embed) */}
+      <View style={[styles.mapWrapper, { height: isExpanded ? 580 : 380 }]}>
+        {mapEngine === 'interactive' ? (
+          <DumriMapWebView
+            ref={mapWebViewRef}
+            key={`interactive-${effectiveTarget}-${vehicleType}`}
+            title="Live Real-GPS Driver Map"
+            html={interactiveMapHtml}
+            style={{ width: '100%', height: '100%' }}
+            onMessage={handleMapMessage}
+          />
+        ) : (
+          <DumriMapWebView
+            key={`embed-${effectiveTarget}`}
+            title="Google Maps Route Embed"
+            uri={embedUrl}
+            style={{ width: '100%', height: '100%' }}
+          />
+        )}
+
+        {/* FLOATING ACTION OVERLAYS (Grab Style Quick Controls) */}
+        <View style={styles.floatingControlsColumn}>
+          {/* Recenter GPS Button */}
+          <TouchableOpacity
+            style={styles.floatingBtn}
+            onPress={handleRecenter}
+            activeOpacity={0.8}
+            accessibilityLabel="จับพิกัดกึ่งกลางคนขับ"
+          >
+            <Text style={{ fontSize: 16 }}>📍</Text>
+          </TouchableOpacity>
+
+          {/* Voice Guidance Toggle (Thai Voice Navigation) */}
+          <TouchableOpacity
+            style={[styles.floatingBtn, voiceEnabled && styles.floatingBtnActive]}
+            onPress={() => {
+              const next = !voiceEnabled;
+              setVoiceEnabled(next);
+              if (next) {
+                primeGoogleMapsAudio();
+                speakNav('เปิดเสียงนำทางภาษาไทยแล้วค่ะ', 'override', true);
+              } else {
+                stopGoogleMapsNav();
+              }
+            }}
+            activeOpacity={0.8}
+            accessibilityLabel="เปิด/ปิดเสียงนำทางภาษาไทย"
+          >
+            <Text style={{ fontSize: 16 }}>{voiceEnabled ? '🔊' : '🔇'}</Text>
+          </TouchableOpacity>
+
+          {/* Heading-up / North-up Compass Toggle */}
+          {mapEngine === 'interactive' && (
+            <TouchableOpacity
+              style={[styles.floatingBtn, headingUp && styles.floatingBtnActive]}
+              onPress={handleToggleOrientation}
+              activeOpacity={0.8}
+              accessibilityLabel={headingUp ? 'มุมมองตามทิศทางรถ (แตะเพื่อหันทิศเหนือ)' : 'มุมมองทิศเหนือ (แตะเพื่อหมุนตามทิศรถ)'}
+            >
+              <Text style={{ fontSize: 12, fontWeight: '900', color: '#0F172A' }}>
+                {headingUp ? '🧭' : 'N'}
+              </Text>
+            </TouchableOpacity>
+          )}
+
+          {/* Route Overview */}
+          {mapEngine === 'interactive' && (
+            <TouchableOpacity
+              style={styles.floatingBtn}
+              onPress={handleRouteOverview}
+              activeOpacity={0.8}
+              accessibilityLabel="ดูภาพรวมเส้นทาง"
+            >
+              <Text style={{ fontSize: 15 }}>🛣️</Text>
+            </TouchableOpacity>
+          )}
+
+          {/* Map Engine Toggle */}
+          <TouchableOpacity
+            style={styles.floatingBtn}
+            onPress={() => setMapEngine(mapEngine === 'interactive' ? 'google_embed' : 'interactive')}
+            activeOpacity={0.8}
+            accessibilityLabel="สลับโหมดแผนที่"
+          >
+            <Text style={{ fontSize: 13, fontWeight: '900', color: '#0F172A' }}>
+              {mapEngine === 'interactive' ? '🗺️' : vehicleType === 'car' ? '🚗' : '🛵'}
+            </Text>
+          </TouchableOpacity>
+
+          {/* Fullscreen Expand Toggle */}
+          <TouchableOpacity
+            style={styles.floatingBtn}
+            onPress={() => setIsExpanded(!isExpanded)}
+            activeOpacity={0.8}
+            accessibilityLabel="ขยายแผนที่"
+          >
+            <Text style={{ fontSize: 14 }}>{isExpanded ? '⇲' : '⛶'}</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+
+      {/* 5. GRAB DRIVER TARGET SUMMARY & ACTIONS CARD */}
+      <View style={styles.driverBottomCard}>
+        {/* Target Info Row */}
+        <View style={styles.targetInfoRow}>
+          <View style={styles.targetIconCircle}>
+            <Text style={{ fontSize: 20 }}>
+              {effectiveTarget === 'shop'
+                ? serviceType === 'ride'
+                  ? '🙋'
+                  : serviceType === 'parcel'
+                  ? '📦'
+                  : serviceType === 'mart'
+                  ? '🛒'
+                  : '🏪'
+                : '📍'}
+            </Text>
+          </View>
+          <View style={{ flex: 1, marginRight: 10 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 2 }}>
+              <Text style={styles.targetRoleTag}>
+                {effectiveTarget === 'shop'
+                  ? `จุดรับ: ${serviceLabels.pickupTitle}`
+                  : `จุดส่ง: ${serviceLabels.dropoffTitle}`}
+              </Text>
+              <View style={styles.livePulsePill}>
+                <View style={styles.miniGreenDot} />
+                <Text style={styles.livePulsePillText}>
+                  {isDrivingMode ? '☀️ จอติดตลอด • GPS จริง' : 'GPS จริง 1s'}
+                </Text>
+              </View>
+            </View>
+            <Text style={styles.targetMainName} numberOfLines={1}>
+              {currentTargetPoint.name}
+            </Text>
+            <Text style={styles.targetMainAddress} numberOfLines={1}>
+              {currentTargetPoint.address}
+            </Text>
+          </View>
+
+          {/* Quick Call Action */}
+          <TouchableOpacity
+            style={styles.quickCallBtn}
+            onPress={handleCall}
+            activeOpacity={0.85}
+            accessibilityLabel="โทรติดต่อ"
+          >
+            <Text style={{ fontSize: 18 }}>📞</Text>
+            <Text style={styles.quickCallText}>โทร</Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* 6. GRAB-STYLE ARRIVAL: approaching geofence (≤150 m) + "ถึงแล้ว" confirmation */}
+        {(liveNavState.approaching || liveNavState.hasArrived) && (
+          <View style={[styles.arrivalCard, !liveNavState.hasArrived && styles.approachingCard]}>
+            <Text style={{ fontSize: 22, marginRight: 10 }}>
+              {arrivalConfirmed ? '✅' : liveNavState.hasArrived ? '🎉' : '📍'}
+            </Text>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.arrivalTitle}>
+                {arrivalConfirmed
+                  ? effectiveTarget === 'shop'
+                    ? `ยืนยันถึง${serviceLabels.pickupTitle}แล้ว`
+                    : `ยืนยันถึง${serviceLabels.dropoffTitle}แล้ว`
+                  : liveNavState.hasArrived
+                  ? effectiveTarget === 'shop'
+                    ? `✓ ถึง${serviceLabels.pickupTitle}แล้ว!${
+                        liveNavState.destinationSide === 'left'
+                          ? ' (ซ้ายมือ)'
+                          : liveNavState.destinationSide === 'right'
+                          ? ' (ขวามือ)'
+                          : ''
+                      }`
+                    : `✓ ถึง${serviceLabels.dropoffTitle}แล้ว!${
+                        liveNavState.destinationSide === 'left'
+                          ? ' (ซ้ายมือ)'
+                          : liveNavState.destinationSide === 'right'
+                          ? ' (ขวามือ)'
+                          : ''
+                      }`
+                  : `ใกล้ถึงแล้ว • อีก ${liveNavState.totalRemainingM} ม.${
+                      liveNavState.destinationSide === 'left'
+                        ? ' • ซ้ายมือ'
+                        : liveNavState.destinationSide === 'right'
+                        ? ' • ขวามือ'
+                        : ''
+                    }`}
+              </Text>
+              <Text style={styles.arrivalDesc}>
+                {effectiveTarget === 'shop' ? serviceLabels.pickupHint : serviceLabels.dropoffHint}
+              </Text>
+            </View>
+            {!arrivalConfirmed && (
+              <TouchableOpacity
+                style={styles.arrivedBtn}
+                onPress={handleConfirmArrived}
+                activeOpacity={0.85}
+                accessibilityLabel="ยืนยันว่าถึงแล้ว"
+              >
+                <Text style={styles.arrivedBtnText}>ถึงแล้ว</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        )}
+
+        {/* 7. DUAL ACTION BUTTONS: REAL-GPS IN-APP NAVIGATION VS GOOGLE MAPS APP (BIKE/CAR) */}
+        <View style={{ gap: 10 }}>
+          {/* Action A: 100% Real-GPS In-App Navigation with 3-Stage Thai Voice + Keep Awake */}
+          {!isDrivingMode ? (
+            <TouchableOpacity
+              style={styles.inAppCockpitBtn}
+              onPress={handleStartInAppNavigation}
+              activeOpacity={0.85}
+              accessibilityLabel="เริ่มการนำทางด้วย GPS จริงในแอป"
+            >
+              <Text style={{ fontSize: 22, marginRight: 10 }}>{vehicleType === 'car' ? '🚗' : '🛵'}</Text>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.inAppCockpitBtnTitle}>
+                  เริ่มนำทางด้วย GPS จริงในแอป (เสียงภาษาไทย)
+                </Text>
+                <Text style={styles.inAppCockpitBtnSub}>
+                  เตือน 3 จังหวะ (500 ม. • 150 ม. • 40 ม.) • บอกทางออกวงเวียน • คำนวณเส้นทางใหม่ • จอติดตลอด
+                </Text>
+              </View>
+              <View style={styles.cockpitPlayBadge}>
+                <Text style={styles.cockpitPlayText}>▶</Text>
+              </View>
+            </TouchableOpacity>
+          ) : (
+            <View style={styles.cockpitControlsRow}>
+              <TouchableOpacity
+                style={[styles.cockpitControlBtn, { backgroundColor: '#16A34A' }]}
+                onPress={handleRepeatVoice}
+                activeOpacity={0.85}
+              >
+                <Text style={styles.cockpitControlText}>🔊 ฟังซ้ำ</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.cockpitControlBtn, { backgroundColor: '#0F172A' }]}
+                onPress={handleToggleOrientation}
+                activeOpacity={0.85}
+              >
+                <Text style={styles.cockpitControlText}>
+                  {headingUp ? '🧭 ตามทิศรถ' : '🧭 ทิศเหนือ'}
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.cockpitControlBtn, { backgroundColor: '#EF4444' }]}
+                onPress={handleStopDriving}
+                activeOpacity={0.85}
+              >
+                <Text style={styles.cockpitControlText}>⏹️ หยุดนำทาง</Text>
+              </TouchableOpacity>
+            </View>
+          )}
+
+          {/* Action B: Direct Google Maps App Launch Button (Vehicle-Matched: Motorcycle mode=l vs Car mode=d) */}
+          <TouchableOpacity
+            style={styles.launchGoogleMapsBtn}
+            onPress={handleLaunchGoogleMapsApp}
+            activeOpacity={0.85}
+            accessibilityLabel="เปิด Google Maps นำทางต่อ"
+          >
+            <Text style={{ fontSize: 24, marginRight: 12 }}>{vehicleType === 'car' ? '🚗' : '🛵'}</Text>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.launchGoogleMapsBtnTitle}>
+                {vehicleType === 'car'
+                  ? 'นำทางด้วย Google Maps (โหมดรถยนต์ • เสียงไทยสด)'
+                  : 'นำทางด้วย Google Maps (โหมดมอเตอร์ไซค์ • เสียงไทยสด)'}
+              </Text>
+              <Text style={styles.launchGoogleMapsBtnSub}>
+                {effectiveTarget === 'customer'
+                  ? `เปิด Google Maps แท้ไป${serviceLabels.dropoffTitle} (${customerPoint.name || serviceLabels.dropoffTitle}) พร้อมเสียงไทย สภาพจราจรสด และนำทางเบื้องหลังฟรี`
+                  : `เปิด Google Maps แท้โหมด${vehicleType === 'car' ? 'รถยนต์' : 'มอเตอร์ไซค์'} พร้อมเสียงไทย สภาพจราจรสด และนำทางเบื้องหลังฟรี`}
+              </Text>
+            </View>
+            <View style={styles.launchArrowBadge}>
+              <Text style={styles.launchArrowText}>↗</Text>
+            </View>
+          </TouchableOpacity>
+        </View>
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    overflow: 'hidden',
+    marginTop: 14,
+    marginBottom: 16,
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.06,
+    shadowRadius: 10,
+    elevation: 3,
+  },
+
+  /* 1. Header Bar */
+  headerBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    backgroundColor: '#FFFFFF',
+    borderBottomWidth: 1,
+    borderBottomColor: '#F1F5F9',
+  },
+  headerLeft: {
+    flex: 1,
+    marginRight: 10,
+  },
+  liveGpsBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginBottom: 3,
+  },
+  gpsPulseDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#16A34A',
+  },
+  gpsPulseText: {
+    color: '#15803D',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  headerSubtitle: {
+    color: '#64748B',
+    fontSize: 12,
+  },
+  headerRight: {},
+  refreshGpsBtn: {
+    backgroundColor: '#F1F5F9',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  refreshGpsBtnDisabled: {
+    opacity: 0.6,
+  },
+  refreshGpsText: {
+    color: '#0F172A',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+
+  /* 2. Destination Tabs */
+  targetTabsRow: {
+    flexDirection: 'row',
+    backgroundColor: '#F8FAFC',
+    padding: 8,
+    gap: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+  },
+  tabBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    padding: 10,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    position: 'relative',
+  },
+  tabBtnActiveShop: {
+    borderColor: '#FACC15',
+    backgroundColor: '#FEF9C3',
+  },
+  tabBtnActiveCustomer: {
+    borderColor: '#16A34A',
+    backgroundColor: '#F0FDF4',
+  },
+  tabBtnDisabled: {
+    opacity: 0.65,
+    backgroundColor: '#F1F5F9',
+  },
+  tabBtnLabel: {
+    color: '#64748B',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  tabBtnLabelActive: {
+    color: '#0F172A',
+    fontWeight: '900',
+  },
+  tabBtnSub: {
+    color: '#64748B',
+    fontSize: 12,
+    marginTop: 2,
+  },
+  tabBtnSubActive: {
+    color: '#0F172A',
+    fontWeight: '700',
+  },
+  activeDot: {
+    position: 'absolute',
+    top: 8,
+    right: 8,
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+    backgroundColor: '#16A34A',
+  },
+
+  /* 3. Grab Driver Turn-by-Turn Banner (HUD) */
+  turnByTurnBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#16A34A',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    gap: 12,
+  },
+  reroutingBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#FEF3C7',
+    borderBottomWidth: 1,
+    borderBottomColor: '#F59E0B',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    gap: 8,
+  },
+  reroutingText: {
+    color: '#92400E',
+    fontSize: 12.5,
+    fontWeight: '800',
+  },
+  maneuverIconBox: {
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    backgroundColor: 'rgba(255, 255, 255, 0.2)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  maneuverArrow: {
+    fontSize: 24,
+  },
+  maneuverDistance: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '900',
+  },
+  maneuverDesc: {
+    color: '#DCFCE7',
+    fontSize: 12,
+    fontWeight: '600',
+    marginTop: 1,
+  },
+  nextManeuverRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginTop: 3,
+    backgroundColor: 'rgba(0, 0, 0, 0.12)',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+    alignSelf: 'flex-start',
+  },
+  nextManeuverTag: {
+    color: '#FEF08A',
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  nextManeuverText: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  etaBox: {
+    alignItems: 'flex-end',
+    backgroundColor: 'rgba(0, 0, 0, 0.15)',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+  etaText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '900',
+  },
+  distanceText: {
+    color: '#DCFCE7',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  etaClockText: {
+    color: '#FEF08A',
+    fontSize: 10,
+    fontWeight: '800',
+    marginTop: 1,
+  },
+  laneStrip: {
+    flexDirection: 'row',
+    gap: 3,
+    marginTop: 5,
+    alignSelf: 'flex-start',
+    backgroundColor: 'rgba(0, 0, 0, 0.18)',
+    padding: 3,
+    borderRadius: 6,
+  },
+  laneBox: {
+    width: 22,
+    height: 22,
+    borderRadius: 4,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+  },
+  laneBoxActive: {
+    backgroundColor: '#FFFFFF',
+  },
+  laneArrow: {
+    color: 'rgba(255, 255, 255, 0.45)',
+    fontSize: 13,
+    fontWeight: '900',
+  },
+  laneArrowActive: {
+    color: '#15803D',
+  },
+
+  /* 4. Map Container */
+  mapWrapper: {
+    width: '100%',
+    position: 'relative',
+    backgroundColor: '#F8FAFC',
+  },
+  floatingControlsColumn: {
+    position: 'absolute',
+    right: 12,
+    top: 12,
+    gap: 8,
+    zIndex: 10,
+  },
+  floatingBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.15,
+    shadowRadius: 4,
+    elevation: 4,
+  },
+  floatingBtnActive: {
+    backgroundColor: '#DCFCE7',
+    borderColor: '#86EFAC',
+  },
+
+  /* 5. Driver Bottom Card */
+  driverBottomCard: {
+    padding: 16,
+    backgroundColor: '#FFFFFF',
+    gap: 14,
+  },
+  targetInfoRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  targetIconCircle: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 12,
+  },
+  targetRoleTag: {
+    color: '#64748B',
+    fontSize: 11,
+    fontWeight: '800',
+    textTransform: 'uppercase',
+  },
+  livePulsePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F0FDF4',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: '#BBF7D0',
+    gap: 4,
+  },
+  miniGreenDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#16A34A',
+  },
+  livePulsePillText: {
+    color: '#15803D',
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  targetMainName: {
+    color: '#0F172A',
+    fontSize: 16,
+    fontWeight: '900',
+    marginBottom: 2,
+  },
+  targetMainAddress: {
+    color: '#64748B',
+    fontSize: 12,
+  },
+  quickCallBtn: {
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 2,
+  },
+  quickCallText: {
+    color: '#0F172A',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+
+  /* 6. Arrival Card */
+  arrivalCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F0FDF4',
+    borderWidth: 1.5,
+    borderColor: '#22C55E',
+    borderRadius: 14,
+    padding: 12,
+  },
+  arrivalTitle: {
+    color: '#15803D',
+    fontSize: 14,
+    fontWeight: '900',
+    marginBottom: 2,
+  },
+  arrivalDesc: {
+    color: '#166534',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  approachingCard: {
+    backgroundColor: '#FEFCE8',
+    borderColor: '#FACC15',
+  },
+  arrivedBtn: {
+    backgroundColor: '#16A34A',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 12,
+    marginLeft: 10,
+  },
+  arrivedBtnText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '900',
+  },
+
+  /* 7. Action Buttons */
+  inAppCockpitBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#16A34A',
+    borderRadius: 14,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    shadowColor: '#16A34A',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.25,
+    shadowRadius: 6,
+    elevation: 3,
+  },
+  inAppCockpitBtnTitle: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '900',
+    marginBottom: 2,
+  },
+  inAppCockpitBtnSub: {
+    color: '#DCFCE7',
+    fontSize: 11.5,
+    fontWeight: '600',
+    lineHeight: 16,
+  },
+  cockpitPlayBadge: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: 'rgba(255, 255, 255, 0.2)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginLeft: 8,
+  },
+  cockpitPlayText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '900',
+  },
+
+  cockpitControlsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  cockpitControlBtn: {
+    flex: 1,
+    paddingVertical: 12,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.12,
+    shadowRadius: 4,
+    elevation: 2,
+  },
+  cockpitControlText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '900',
+  },
+
+  launchGoogleMapsBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FACC15',
+    borderRadius: 14,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    borderWidth: 1,
+    borderColor: '#EAB308',
+    shadowColor: '#CA8A04',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.25,
+    shadowRadius: 6,
+    elevation: 3,
+  },
+  launchGoogleMapsBtnTitle: {
+    color: '#000000',
+    fontSize: 15,
+    fontWeight: '900',
+    marginBottom: 2,
+  },
+  launchGoogleMapsBtnSub: {
+    color: '#713F12',
+    fontSize: 11.5,
+    fontWeight: '600',
+    lineHeight: 16,
+  },
+  launchArrowBadge: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: 'rgba(0, 0, 0, 0.08)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginLeft: 8,
+  },
+  launchArrowText: {
+    color: '#000000',
+    fontSize: 18,
+    fontWeight: '900',
+  },
+});

@@ -22,8 +22,17 @@ import { DemoStore } from '../../src/services/demoStore';
 import { FleetService, FleetRider, FleetShop, DispatchMessage } from '../../src/services/fleetService';
 import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
 import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
-import { TabIcon } from '../../src/components/TabIcon';
+import { TabIcon, type TabIconName } from '../../src/components/TabIcon';
+import { GrabVehicleIcon } from '../../src/components/GrabVehicleIcon';
+import { DumriHeaderLogo } from '../../src/components/DumriBrandHeader';
+import { DumriMapWebView } from '../../src/components/DumriMapWebView';
+import { ZoneUnlockModal } from '../../src/components/ZoneUnlockModal';
+import { SuperAdminFeeSettingsModal } from '../../src/components/SuperAdminFeeSettingsModal';
+import { PlatformSettingsService } from '../../src/services/platformSettingsService';
+import { MERCHANT_COLORS, MERCHANT_RADIUS } from '../../src/constants/merchantTheme';
+import { makeFontStyle } from '../../src/theme/typography';
 import { showAlert } from '../../src/utils/alert';
+import { callPhoneNumber } from '../../src/utils/phoneCall';
 import {
   MerchantBreakdownService,
   ShopBreakdown,
@@ -39,16 +48,43 @@ import {
   WithdrawalStatus,
   WithdrawalRequesterType,
 } from '../../src/services/withdrawalService';
-import { MerchantRegistrationService } from '../../src/services/merchantRegistrationService';
-import { RiderRegistrationService } from '../../src/services/riderRegistrationService';
-import { MerchantProfileService } from '../../src/services/merchantProfileService';
-import { RiderProfileService } from '../../src/services/riderProfileService';
+import { AdminAttentionService } from '../../src/services/adminAttentionService';
+import {
+  AdminManagementService,
+  getAdminSubRoleLabel,
+} from '../../src/services/adminManagementService';
+import {
+  AdminNotification,
+  AdminNotificationService,
+} from '../../src/services/adminNotificationService';
+import { ComplaintService } from '../../src/services/complaintService';
+import type { ComplaintTicket } from '../../src/types/database.types';
+import {
+  doesLocationMatchZoneFilter,
+  doesOrderMatchZoneFilter,
+  formatAdminAreaScope,
+  isLocationInAdminScope,
+} from '../../src/constants/thaiGeography';
+import {
+  SuperAdminZoneFilterBar,
+  useSuperAdminZoneFilter,
+} from '../../src/components/SuperAdminZoneFilterBar';
+import {
+  calculatePlatformRevenueBreakdown,
+  type RevenueOrderInput,
+  type RevenuePeriodFilter,
+} from '../../src/utils/platformRevenueBreakdown';
+import { SuperAdminZoneFilterService } from '../../src/services/superAdminZoneFilterService';
+import { CompactSelectDropdown } from '../../src/components/CompactSelectDropdown';
+import { getMerchantGpTier } from '../../src/utils/pricing';
+import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
 
 export default function AdminDashboardScreen() {
   const router = useRouter();
-  const { signOut } = useAuth();
-  const scrollRef = useRef<ScrollView>(null);
-  const modalScrollRef = useRef<ScrollView>(null);
+  const { signOut, profile, adminAccess } = useAuth();
+  const sheetBottomPad = useSafeSheetPadding(16);
+  const scrollRef = useRef<any>(null);
+  const modalScrollRef = useRef<any>(null);
   const [latestPendingMerchant, setLatestPendingMerchant] = useState<any | null>(null);
   const [latestPendingRider, setLatestPendingRider] = useState<any | null>(null);
   const [latestPendingMerchantEdit, setLatestPendingMerchantEdit] = useState<any | null>(null);
@@ -57,6 +93,37 @@ export default function AdminDashboardScreen() {
   const [pendingRidersCount, setPendingRidersCount] = useState<number>(0);
   const [pendingMerchantEditsCount, setPendingMerchantEditsCount] = useState<number>(0);
   const [pendingRiderEditsCount, setPendingRiderEditsCount] = useState<number>(0);
+  const [openComplaintsCount, setOpenComplaintsCount] = useState<number>(0);
+  const [latestOpenComplaint, setLatestOpenComplaint] = useState<ComplaintTicket | null>(null);
+  const [scopedNotifications, setScopedNotifications] = useState<AdminNotification[]>([]);
+  const [notifModalVisible, setNotifModalVisible] = useState(false);
+
+  const unreadNotifsCount = useMemo(
+    () => scopedNotifications.filter((n) => !n.is_read).length,
+    [scopedNotifications]
+  );
+
+  const closeNotifModal = async () => {
+    setNotifModalVisible(false);
+    const unreadIds = scopedNotifications.filter((n) => !n.is_read).map((n) => n.id);
+    if (unreadIds.length > 0 && adminAccess) {
+      await AdminNotificationService.markNotificationIdsAsReadForAdmin(adminAccess, unreadIds);
+      await loadDashboard();
+    }
+  };
+
+  const [zoneFilter, setZoneFilter] = useSuperAdminZoneFilter();
+  const zoneFilterKey =
+    zoneFilter.mode === 'all'
+      ? 'all'
+      : zoneFilter.mode === 'province'
+        ? `p:${zoneFilter.province_code}`
+        : `d:${zoneFilter.district_code}`;
+  const canVerify = AdminManagementService.hasCapability(adminAccess, 'verify_entities');
+  const canWithdraw = AdminManagementService.hasCapability(adminAccess, 'approve_withdrawals');
+  const canComplaints = AdminManagementService.hasCapability(adminAccess, 'handle_complaints');
+  const canLedger = AdminManagementService.hasCapability(adminAccess, 'view_ledger');
+  const canManageAdmins = AdminManagementService.hasCapability(adminAccess, 'manage_admins');
   const [stats, setStats] = useState({
     today_orders: 0,
     today_gmv: 0,
@@ -69,13 +136,26 @@ export default function AdminDashboardScreen() {
     year_gross_revenue: 0,
     year_tax: 0,
     year_net: 0,
-    online_riders: 8,
-    open_merchants: 5,
+    online_riders: 0,
+    open_merchants: 0,
     pending_approvals: 0,
     problem_orders: 0,
     unpaid_slips: 0,
   });
   const [recentOrders, setRecentOrders] = useState<any[]>([]);
+  const [revenueOrders, setRevenueOrders] = useState<RevenueOrderInput[]>([]);
+  const [showRevenueDetailModal, setShowRevenueDetailModal] = useState(false);
+  const [showZoneUnlockModal, setShowZoneUnlockModal] = useState(false);
+  const [showFeeSettingsModal, setShowFeeSettingsModal] = useState(false);
+  const [revenueModalPeriod, setRevenueModalPeriod] = useState<RevenuePeriodFilter>('today');
+  const todayRevenueReport = useMemo(
+    () => calculatePlatformRevenueBreakdown(revenueOrders, 'today'),
+    [revenueOrders]
+  );
+  const selectedRevenueReport = useMemo(
+    () => calculatePlatformRevenueBreakdown(revenueOrders, revenueModalPeriod),
+    [revenueOrders, revenueModalPeriod]
+  );
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -98,8 +178,8 @@ export default function AdminDashboardScreen() {
   const [showSetLocModal, setShowSetLocModal] = useState(false);
   const [targetType, setTargetType] = useState<'rider' | 'shop'>('rider');
   const [targetItem, setTargetItem] = useState<FleetRider | FleetShop | null>(null);
-  const [customLat, setCustomLat] = useState('16.1914');
-  const [customLng, setCustomLng] = useState('103.2893');
+  const [customLat, setCustomLat] = useState('16.9688');
+  const [customLng, setCustomLng] = useState('103.2185');
   const [customLocName, setCustomLocName] = useState('');
   const [savingLoc, setSavingLoc] = useState(false);
 
@@ -119,16 +199,19 @@ export default function AdminDashboardScreen() {
   // Monthly & 1-Year Historical Analytics state
   const [showMonthlyModal, setShowMonthlyModal] = useState(false);
   const [annualSummary, setAnnualSummary] = useState<AnnualAnalyticsSummary | null>(null);
-  const [selectedMonthId, setSelectedMonthId] = useState<string>('2026-11');
+  const [selectedMonthId, setSelectedMonthId] = useState<string>(() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  });
 
   // Withdrawal & Payout Management state (On-demand payout, no periodic batching)
   const [showWithdrawalModal, setShowWithdrawalModal] = useState(false);
   const [withdrawalList, setWithdrawalList] = useState<WithdrawalRequest[]>([]);
   const [pendingWithdrawalSummary, setPendingWithdrawalSummary] = useState({
-    count: 2,
-    totalAmount: 1700,
-    riderCount: 1,
-    merchantCount: 1,
+    count: 0,
+    totalAmount: 0,
+    riderCount: 0,
+    merchantCount: 0,
   });
   const [withdrawalStatusFilter, setWithdrawalStatusFilter] = useState<'all' | 'pending' | 'completed' | 'rejected'>('pending');
   const [withdrawalTypeFilter, setWithdrawalTypeFilter] = useState<'all' | 'rider' | 'merchant'>('all');
@@ -227,161 +310,264 @@ export default function AdminDashboardScreen() {
       loadDashboard();
     });
 
+    const unsubComplaints = ComplaintService.subscribe(() => {
+      loadDashboard();
+    });
+
+    const unsubAdmins = AdminManagementService.subscribe(() => {
+      loadDashboard();
+    });
+
+    const unsubNotifs = AdminNotificationService.subscribe(() => {
+      loadDashboard();
+    });
+
+    const unsubAttention = AdminAttentionService.subscribe(() => {
+      loadDashboard();
+    });
+
     return () => {
       unsubOrders();
       unsubFleet();
       unsubWithdrawals();
+      unsubComplaints();
+      unsubAdmins();
+      unsubNotifs();
+      unsubAttention();
     };
-  }, []);
+  }, [
+    adminAccess?.user_id,
+    adminAccess?.sub_role,
+    adminAccess?.is_active,
+    (adminAccess?.area_scope?.province_codes || []).join(','),
+    (adminAccess?.area_scope?.district_codes || []).join(','),
+    zoneFilterKey,
+  ]);
 
   const loadDashboard = async () => {
     try {
       setLoading(true);
 
-      // 1. Load actual orders from DemoStore and calculate dynamic platform stats
-      const demoOrders = await DemoStore.getOrders();
-      const now = new Date();
-      const todayStr = now.toDateString();
-      const todayOrders = demoOrders.filter(
-        (o) => new Date(o.placed_at).toDateString() === todayStr
+      // 0. Resolve active admin role, geographic scope, and Super Admin zone filter
+      const activeAdmin =
+        adminAccess || (await AdminManagementService.resolveAdminByUserProfile(profile));
+      const adminCanVerify = AdminManagementService.hasCapability(activeAdmin, 'verify_entities');
+      const adminCanWithdraw = AdminManagementService.hasCapability(
+        activeAdmin,
+        'approve_withdrawals'
       );
-      const todayGmv = Number(todayOrders.reduce((sum, o) => sum + (o.subtotal || 0), 0).toFixed(2));
-      const todayRevenue = Number(
-        todayOrders.reduce(
-          (sum, o) => sum + (o.gp_amount || Number(((o.subtotal * 7) / 100).toFixed(2))),
-          0
-        ).toFixed(2)
+      const adminCanComplaints = AdminManagementService.hasCapability(
+        activeAdmin,
+        'handle_complaints'
       );
+      const effectiveZoneFilter =
+        activeAdmin?.sub_role === 'super_admin'
+          ? await SuperAdminZoneFilterService.getFilter()
+          : null;
+      const hasZoneFilter = Boolean(effectiveZoneFilter && effectiveZoneFilter.mode !== 'all');
 
-      const thisMonth = now.getMonth();
-      const thisYear = now.getFullYear();
-      const monthOrders = demoOrders.filter((o) => {
-        const d = new Date(o.placed_at);
-        return d.getMonth() === thisMonth && d.getFullYear() === thisYear;
-      });
-      const monthGmv = Number(monthOrders.reduce((sum, o) => sum + (o.subtotal || 0), 0).toFixed(2));
-      const monthRevenue = Number(
-        monthOrders.reduce(
-          (sum, o) => sum + (o.gp_amount || Number(((o.subtotal * 7) / 100).toFixed(2))),
-          0
-        ).toFixed(2)
-      );
+      const matchesAdminAndZoneScope = (loc: {
+        province_code?: string | null;
+        province_name?: string | null;
+        district_code?: string | null;
+        district_name?: string | null;
+        zone_id?: number | string | null;
+        zone_name?: string | null;
+        address?: string | null;
+        lat?: number | null;
+        lng?: number | null;
+      }) => {
+        const normalizedZoneId =
+          typeof loc.zone_id === 'string'
+            ? Number.isFinite(Number(loc.zone_id))
+              ? Number(loc.zone_id)
+              : null
+            : (loc.zone_id ?? null);
+        const normalizedLoc = { ...loc, zone_id: normalizedZoneId };
+        return (
+          isLocationInAdminScope(activeAdmin, normalizedLoc) &&
+          (!hasZoneFilter || doesLocationMatchZoneFilter(effectiveZoneFilter, normalizedLoc))
+        );
+      };
 
-      // Annual 2026 totals (100% linked with Ledger)
-      const yearOrders = demoOrders.filter((o) => {
-        const d = new Date(o.placed_at);
-        return d.getFullYear() === thisYear;
-      });
-      const yearCompleted = yearOrders.filter(
-        (o) => o.status === 'delivered' || o.payment_status === 'paid'
-      );
-      const yearGmv = Number(yearCompleted.reduce((sum, o) => sum + (o.subtotal || 0), 0).toFixed(2));
-      const yearGp = Number(
-        yearCompleted.reduce(
-          (sum, o) => sum + (o.gp_amount || Number(((o.subtotal * 7) / 100).toFixed(2))),
-          0
-        ).toFixed(2)
-      );
-      const yearFee = Number(yearCompleted.reduce((sum, o) => sum + (o.platform_fee || 2), 0).toFixed(2));
-      const yearGross = Number((yearGp + yearFee).toFixed(2));
+      // 1. Load real orders from DemoStore + live Supabase `orders` (deduped by id, scoped by admin/zone)
+      const allDemoOrders = await DemoStore.getOrders();
+      const mergedOrdersMap = new Map<number, any>();
+      allDemoOrders.forEach((o) => mergedOrdersMap.set(Number(o.id), o));
+      try {
+        const { data: liveDbOrders } = await supabase
+          .from('orders')
+          .select(
+            'id, order_no, merchant_id, customer_id, rider_id, status, payment_method, payment_status, subtotal, delivery_fee, platform_fee, merchant_platform_fee, gp_percent, gp_amount, merchant_payout, rider_payout, total_amount, placed_at, pickup_lat, pickup_lng, pickup_address, drop_address'
+          )
+          .order('placed_at', { ascending: false })
+          .limit(500);
+        if (Array.isArray(liveDbOrders)) {
+          liveDbOrders.forEach((dbo: any) => {
+            const existing = mergedOrdersMap.get(Number(dbo.id));
+            if (!existing) {
+              mergedOrdersMap.set(Number(dbo.id), {
+                ...dbo,
+                shop_name: dbo.shop_name || (dbo.merchant_id ? `ร้านค้า #${dbo.merchant_id}` : 'บริการเรียกรถ/ฝากซื้อ'),
+                shop_address: dbo.pickup_address || '',
+                delivery_address: dbo.drop_address || '',
+                placed_at: dbo.placed_at || dbo.created_at || new Date().toISOString(),
+              });
+            }
+          });
+        }
+      } catch (dbOrdErr: any) {
+        console.warn('Admin live orders fetch note:', dbOrdErr?.message);
+      }
+
+      const combinedOrders = Array.from(mergedOrdersMap.values());
+      const demoOrders = hasZoneFilter
+        ? combinedOrders.filter((o) => doesOrderMatchZoneFilter(effectiveZoneFilter, o))
+        : combinedOrders;
+      setRevenueOrders(demoOrders);
+
+      const filterWithdrawalsByZone = (list: WithdrawalRequest[]) => {
+        if (!hasZoneFilter) return list;
+        return list.filter((w) => {
+          const matchedOrder = combinedOrders.find(
+            (o) =>
+              (w.shop_name && o.shop_name === w.shop_name) ||
+              (w.requester_type === 'merchant' && String(o.merchant_id) === String(w.requester_id))
+          );
+          return doesLocationMatchZoneFilter(effectiveZoneFilter, {
+            zone_id: w.requester_zone_id,
+            zone_name: w.requester_zone_name,
+            address: [w.requester_zone_name, w.shop_name, matchedOrder?.shop_address]
+              .filter(Boolean)
+              .join(' '),
+          });
+        });
+      };
+
+      // Authoritative Platform Revenue Breakdown (GP by % + Customer & Merchant System Fees — NO hardcoded 7%!)
+      const todayRevBreakdown = calculatePlatformRevenueBreakdown(demoOrders, 'today');
+      const monthRevBreakdown = calculatePlatformRevenueBreakdown(demoOrders, 'month');
+      const yearRevBreakdown = calculatePlatformRevenueBreakdown(demoOrders, 'year');
+
+      const todayOrders = { length: todayRevBreakdown.totalOrders };
+      const todayGmv = todayRevBreakdown.totalGmv;
+      const todayRevenue = todayRevBreakdown.totalPlatformRevenue;
+
+      const monthOrders = { length: monthRevBreakdown.totalOrders };
+      const monthGmv = monthRevBreakdown.totalGmv;
+      const monthRevenue = monthRevBreakdown.totalPlatformRevenue;
+
+      const yearCompleted = { length: yearRevBreakdown.totalOrders };
+      const yearGmv = yearRevBreakdown.totalGmv;
+      const yearGross = yearRevBreakdown.totalPlatformRevenue;
       const yearTax = Number(((yearGross * 7) / 100).toFixed(2));
       const yearNet = Number((yearGross - yearTax).toFixed(2));
 
-      // 2. Load live fleet riders and partner shops
-      const [ridersList, shopsList] = await Promise.all([
+      // 2. Load live fleet riders and partner shops (enforces admin area scope + Super Admin zone filter)
+      const [rawRidersList, rawShopsList] = await Promise.all([
         FleetService.getOnlineRiders(),
         FleetService.getPartnerShops(),
       ]);
+      const ridersList = rawRidersList.filter((r) =>
+        matchesAdminAndZoneScope({
+          address: r.location_name,
+          lat: r.lat,
+          lng: r.lng,
+        })
+      );
+      const shopsList = rawShopsList.filter((s) =>
+        matchesAdminAndZoneScope({
+          address: s.address,
+          lat: s.lat,
+          lng: s.lng,
+        })
+      );
       setRiders(ridersList);
       setShops(shopsList);
-      if (ridersList.length > 0 && !selectedRider) setSelectedRider(ridersList[0]);
-      if (shopsList.length > 0 && !selectedShop) setSelectedShop(shopsList[0]);
+      setSelectedRider((prev) => ridersList.find((r) => prev && r.id === prev.id) || ridersList[0] || null);
+      setSelectedShop((prev) => shopsList.find((s) => prev && s.id === prev.id) || shopsList[0] || null);
 
       const onlineCount = ridersList.filter((r) => r.status !== 'offline').length;
 
-      // Load real-time pending merchants & riders for approval alerts
+      // Load real-time pending merchants & riders for approval alerts (scoped by role & zone)
       let mCount = 0;
       let rCount = 0;
-      try {
-        const [localMerchants, localRiders] = await Promise.all([
-          MerchantRegistrationService.getPendingMerchants(),
-          RiderRegistrationService.getPendingRiders(),
-        ]);
-
-        mCount = localMerchants.length;
-        setPendingMerchantsCount(localMerchants.length);
-        if (localMerchants.length > 0) {
-          setLatestPendingMerchant(localMerchants[0]);
-        } else {
-          setLatestPendingMerchant(null);
-        }
-
-        rCount = localRiders.length;
-        setPendingRidersCount(localRiders.length);
-        if (localRiders.length > 0) {
-          setLatestPendingRider(localRiders[0]);
-        } else {
-          setLatestPendingRider(null);
-        }
-
-        let disqualifiedSet = new Set<number>();
-        try {
-          const rawDisq = await AsyncStorage.getItem('dumri_disqualified_applications');
-          if (rawDisq) {
-            disqualifiedSet = new Set(JSON.parse(rawDisq).map((d: any) => d.user_id));
-          }
-        } catch {}
-
-        const { data: usersData } = await supabase.rpc('fn_admin_pending');
-        if (usersData) {
-          const validRiders = usersData.filter(
-            (u: any) => u.role === 'rider' && !disqualifiedSet.has(u.user_id)
-          );
-          if (validRiders.length > 0) {
-            rCount = Math.max(rCount, validRiders.length);
-            setPendingRidersCount(rCount);
-          }
-        }
-      } catch (err) {
-        console.warn('Error reading pending merchants/riders in admin:', err);
-      }
-
-      // Load pending withdrawal summary
-      try {
-        const wdSummary = await WithdrawalService.getPendingSummary();
-        setPendingWithdrawalSummary(wdSummary);
-      } catch (wdErr) {
-        console.warn('Error loading withdrawal summary in admin:', wdErr);
-      }
-
-      // Load pending merchant profile edit requests
       let localEditsCount = 0;
-      try {
-        const localEdits = await MerchantProfileService.getPendingChangeRequests();
-        localEditsCount = localEdits.length;
-        setPendingMerchantEditsCount(localEdits.length);
-        if (localEdits.length > 0) {
-          setLatestPendingMerchantEdit(localEdits[0]);
-        } else {
-          setLatestPendingMerchantEdit(null);
-        }
-      } catch (editErr) {
-        console.warn('Error loading merchant edits in admin:', editErr);
-      }
-
-      // Load pending rider profile edit requests
       let localRiderEditsCount = 0;
+      let unpaidSlipsCount = 0;
       try {
-        const localRiderEdits = await RiderProfileService.getPendingChangeRequests();
-        localRiderEditsCount = localRiderEdits.length;
-        setPendingRiderEditsCount(localRiderEdits.length);
-        if (localRiderEdits.length > 0) {
-          setLatestPendingRiderEdit(localRiderEdits[0]);
+        if (adminCanVerify) {
+          const verifySnap = await AdminAttentionService.getVerifySnapshot(
+            activeAdmin,
+            effectiveZoneFilter
+          );
+          mCount = verifySnap.countsByTab.merchants;
+          rCount = verifySnap.countsByTab.riders;
+          localEditsCount = verifySnap.countsByTab.merchant_edits;
+          localRiderEditsCount = verifySnap.countsByTab.rider_edits;
+          unpaidSlipsCount = verifySnap.countsByTab.slips;
+
+          setPendingMerchantsCount(mCount);
+          setLatestPendingMerchant(verifySnap.itemsByTab.merchants[0] || null);
+          setPendingRidersCount(rCount);
+          setLatestPendingRider(verifySnap.itemsByTab.riders[0] || null);
+          setPendingMerchantEditsCount(localEditsCount);
+          setLatestPendingMerchantEdit(verifySnap.itemsByTab.merchant_edits[0] || null);
+          setPendingRiderEditsCount(localRiderEditsCount);
+          setLatestPendingRiderEdit(verifySnap.itemsByTab.rider_edits[0] || null);
         } else {
+          setPendingMerchantsCount(0);
+          setLatestPendingMerchant(null);
+          setPendingRidersCount(0);
+          setLatestPendingRider(null);
+          setPendingMerchantEditsCount(0);
+          setLatestPendingMerchantEdit(null);
+          setPendingRiderEditsCount(0);
           setLatestPendingRiderEdit(null);
         }
-      } catch (rEditErr) {
-        console.warn('Error loading rider edits in admin:', rEditErr);
+      } catch (err) {
+        console.warn('Error loading unified verify snapshot in admin:', err);
+      }
+
+      // Load complaints & disputes scoped by role + zone (+ Super Admin zone filter)
+      let openComplaintTicketsCount = 0;
+      try {
+        if (adminCanComplaints) {
+          const scopedComplaints = await ComplaintService.getComplaintsForAdmin(
+            activeAdmin,
+            'all',
+            effectiveZoneFilter
+          );
+          const openList = scopedComplaints.filter(
+            (c) => c.status === 'open' || c.status === 'in_progress'
+          );
+          openComplaintTicketsCount = openList.length;
+          setOpenComplaintsCount(openList.length);
+          setLatestOpenComplaint(openList[0] || null);
+        } else {
+          setOpenComplaintsCount(0);
+          setLatestOpenComplaint(null);
+        }
+      } catch (compErr) {
+        console.warn('Error loading scoped complaints in admin:', compErr);
+      }
+
+      // Check and trigger notifications for expired rider documents
+      try {
+        await AdminNotificationService.checkAndNotifyExpiredRiderDocuments();
+      } catch (expErr) {
+        console.warn('Error checking expired rider documents:', expErr);
+      }
+
+      // Load zone-targeted notifications for this signed-in admin (+ Super Admin zone filter when active)
+      try {
+        const myNotifs = await AdminNotificationService.getNotificationsForAdmin(
+          activeAdmin,
+          effectiveZoneFilter
+        );
+        setScopedNotifications(myNotifs);
+      } catch (notifErr) {
+        console.warn('Error loading scoped notifications in admin:', notifErr);
       }
 
       setStats({
@@ -396,51 +582,72 @@ export default function AdminDashboardScreen() {
         year_gross_revenue: yearGross,
         year_tax: yearTax,
         year_net: yearNet,
-        online_riders: onlineCount > 0 ? onlineCount : 8,
-        open_merchants: shopsList.length > 0 ? shopsList.length : 5,
+        online_riders: onlineCount,
+        open_merchants: shopsList.length,
         pending_approvals: mCount + rCount + localEditsCount + localRiderEditsCount,
-        problem_orders: 0,
-        unpaid_slips: 0,
+        problem_orders: openComplaintTicketsCount,
+        unpaid_slips: unpaidSlipsCount,
       });
 
-      // 3. Recent orders list
-      let ordersList = demoOrders.map((o) => ({
-        id: o.id,
-        order_no: o.order_no,
-        shop_name: o.shop_name,
-        customer_name: o.customer_name,
-        rider_name: o.rider_id ? 'กิตติพงษ์ ว่องไว' : 'รอไรเดอร์',
-        total_amount: o.total_amount,
-        gp_amount: o.gp_amount,
-        status: o.status,
-        created_at: o.placed_at,
-      }));
+      // 3. Recent orders list (filtered by active Super Admin zone)
+      let ordersList = demoOrders.map((o) => {
+        const matchedRider = o.rider_id
+          ? ridersList.find((r) => Number(r.id) === Number(o.rider_id))
+          : null;
+        return {
+          id: o.id,
+          order_no: o.order_no,
+          shop_name: o.shop_name,
+          customer_name: o.customer_name,
+          rider_name: o.rider_id ? matchedRider?.name || `ไรเดอร์ #${o.rider_id}` : 'รอไรเดอร์',
+          total_amount: o.total_amount,
+          gp_amount: o.gp_amount,
+          status: o.status,
+          created_at: o.placed_at,
+        };
+      });
       setRecentOrders(ordersList.slice(0, 10));
 
-      // 4. Load merchant breakdown data dynamically from actual orders
+      // 4. Load merchant breakdown data dynamically from actual orders (filtered by Zone Filter)
       try {
-        const bd = await MerchantBreakdownService.getBreakdowns();
+        const bd = await MerchantBreakdownService.getBreakdowns(effectiveZoneFilter);
         setBreakdownData(bd);
       } catch (e) {
         console.warn('Breakdown data fallback:', e);
       }
 
-      // 5. Load Monthly & 1-Year Historical Analytics
+      // 5. Load Monthly & 1-Year Historical Analytics (filtered by Zone Filter)
       try {
-        const annualData = await MonthlyAnalyticsService.getAnnualData();
+        const annualData = await MonthlyAnalyticsService.getAnnualData(effectiveZoneFilter);
         setAnnualSummary(annualData);
       } catch (e) {
         console.warn('Annual analytics fallback:', e);
       }
 
-      // 6. Load Withdrawal Requests & Pending Summary (On-demand payout)
+      // 6. Load Withdrawal Requests & Pending Summary (Strictly Super Admin only, filtered by Zone)
       try {
-        const [wList, wSumm] = await Promise.all([
-          WithdrawalService.getAllRequests(),
-          WithdrawalService.getPendingSummary(),
-        ]);
-        setWithdrawalList(wList);
-        setPendingWithdrawalSummary(wSumm);
+        if (adminCanWithdraw) {
+          const [rawWList, rawWSumm] = await Promise.all([
+            WithdrawalService.getAllRequests(),
+            WithdrawalService.getPendingSummary(),
+          ]);
+          const filteredWList = filterWithdrawalsByZone(rawWList);
+          setWithdrawalList(filteredWList);
+          if (!hasZoneFilter) {
+            setPendingWithdrawalSummary(rawWSumm);
+          } else {
+            const pendingZone = filteredWList.filter((w) => w.status === 'pending');
+            setPendingWithdrawalSummary({
+              count: pendingZone.length,
+              totalAmount: Number(pendingZone.reduce((s, w) => s + (w.amount || 0), 0).toFixed(2)),
+              riderCount: pendingZone.filter((w) => w.requester_type === 'rider').length,
+              merchantCount: pendingZone.filter((w) => w.requester_type === 'merchant').length,
+            });
+          }
+        } else {
+          setWithdrawalList([]);
+          setPendingWithdrawalSummary({ count: 0, totalAmount: 0, riderCount: 0, merchantCount: 0 });
+        }
       } catch (e) {
         console.warn('Withdrawals fallback:', e);
       }
@@ -454,28 +661,29 @@ export default function AdminDashboardScreen() {
 
   const handleOpenTransferModal = (req: WithdrawalRequest) => {
     setSelectedWithdrawal(req);
-    const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-    const rand = Math.floor(1000 + Math.random() * 9000);
-    setTransferRefInput(`TRF-${dateStr}-${rand}`);
+    setTransferRefInput('');
     setAdminNoteInput(`โอนเงินตามยอดถอน ฿${req.amount.toLocaleString()} เรียบร้อยแล้ว`);
     setShowTransferConfirmModal(true);
   };
 
   const handleConfirmTransfer = async () => {
     if (!selectedWithdrawal) return;
+    if (!AdminManagementService.hasCapability(adminAccess, 'approve_withdrawals')) {
+      showAlert('จำกัดสิทธิ์เฉพาะ Super Admin', 'การอนุมัติโอนเงินสงวนสิทธิ์เฉพาะ Super Admin เท่านั้น');
+      return;
+    }
     try {
       setProcessingWithdrawal(true);
       await WithdrawalService.approveAndTransfer(
         selectedWithdrawal.id,
         transferRefInput.trim(),
-        adminNoteInput.trim()
+        adminNoteInput.trim(),
+        {
+          requireProof: true,
+          actingAdmin: adminAccess,
+        }
       );
-      const [wList, wSumm] = await Promise.all([
-        WithdrawalService.getAllRequests(),
-        WithdrawalService.getPendingSummary(),
-      ]);
-      setWithdrawalList(wList);
-      setPendingWithdrawalSummary(wSumm);
+      await loadDashboard();
       setShowTransferConfirmModal(false);
       const transferredName = selectedWithdrawal.requester_name;
       const transferredAmt = selectedWithdrawal.amount;
@@ -503,7 +711,8 @@ export default function AdminDashboardScreen() {
       setProcessingWithdrawal(true);
       await WithdrawalService.rejectWithdrawal(
         selectedWithdrawal.id,
-        rejectReasonInput.trim() || 'คำขอไม่ถูกต้อง คืนเงินเข้ากระเป๋าเรียบร้อย'
+        rejectReasonInput.trim() || 'คำขอไม่ถูกต้อง คืนเงินเข้ากระเป๋าเรียบร้อย',
+        adminAccess
       );
       const [wList, wSumm] = await Promise.all([
         WithdrawalService.getAllRequests(),
@@ -718,8 +927,10 @@ export default function AdminDashboardScreen() {
         }
       }
     };
-    window.addEventListener('message', handleWindowMessage);
-    return () => window.removeEventListener('message', handleWindowMessage);
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      window.addEventListener('message', handleWindowMessage);
+      return () => window.removeEventListener('message', handleWindowMessage);
+    }
   }, [riders, focusTarget, mapTab]);
 
   const activeLat =
@@ -731,7 +942,7 @@ export default function AdminDashboardScreen() {
       ? selectedShop.lat
       : selectedRider
       ? selectedRider.lat
-      : riders[0]?.lat || 16.1914;
+      : riders[0]?.lat || 16.9688;
 
   const activeLng =
     focusTarget?.type === 'shop' && selectedShop
@@ -742,7 +953,7 @@ export default function AdminDashboardScreen() {
       ? selectedShop.lng
       : selectedRider
       ? selectedRider.lng
-      : riders[0]?.lng || 103.2893;
+      : riders[0]?.lng || 103.2185;
 
   const activeTitle =
     focusTarget?.type === 'shop' && selectedShop
@@ -756,8 +967,8 @@ export default function AdminDashboardScreen() {
       : 'ตำแหน่งกองยานพาหนะ Dumri';
 
   const multiMarkerHtml = useMemo(() => {
-    const centerLat = riders[0]?.lat || 16.1914;
-    const centerLng = riders[0]?.lng || 103.2893;
+    const centerLat = riders[0]?.lat || 16.9688;
+    const centerLng = riders[0]?.lng || 103.2185;
     return FleetService.generateMultiMarkerMapHtml(
       riders,
       shops,
@@ -766,9 +977,13 @@ export default function AdminDashboardScreen() {
       null,
       mapTab
     );
-  }, [riders, shops]);
+  }, [riders, shops, mapTab]);
 
   const handleOpenSetLocation = (item: FleetRider | FleetShop, type: 'rider' | 'shop') => {
+    if (!canManageAdmins) {
+      showAlert('จำกัดสิทธิ์เฉพาะ Super Admin', 'การปรับแก้ไขพิกัดกองยานพาหนะและร้านค้าสงวนสิทธิ์เฉพาะ Super Admin เท่านั้น');
+      return;
+    }
     setTargetItem(item);
     setTargetType(type);
     setCustomLat(item.lat.toString());
@@ -778,6 +993,10 @@ export default function AdminDashboardScreen() {
   };
 
   const handleSaveLocation = async () => {
+    if (!canManageAdmins) {
+      showAlert('จำกัดสิทธิ์เฉพาะ Super Admin', 'ไม่มีสิทธิ์แก้ไขพิกัด');
+      return;
+    }
     if (!targetItem) return;
     const latNum = parseFloat(customLat);
     const lngNum = parseFloat(customLng);
@@ -820,101 +1039,260 @@ export default function AdminDashboardScreen() {
     }
   };
 
-  const handleAutoDistributeAll = async () => {
-    showAlert(
-      '⚡ กำหนดจุดทุกคนอัตโนมัติ',
-      'ต้องการจัดสรรพิกัดให้ไรเดอร์ทั้ง 8 คัน และร้านค้า 5 ร้าน กระจายตัวรอบพิกัดปัจจุบันหรือไม่?',
-      [
-        { text: 'ยกเลิก', style: 'cancel' },
-        {
-          text: 'ยืนยันกำหนดจุดทุกคน',
-          onPress: async () => {
-            setLoading(true);
-            try {
-              await FleetService.autoDistributeAllLocations();
-              const [newRiders, newShops] = await Promise.all([
-                FleetService.getOnlineRiders(),
-                FleetService.getPartnerShops(),
-              ]);
-              setRiders(newRiders);
-              setShops(newShops);
-              setFocusTarget(null);
-              showAlert('สำเร็จ 🎯', 'กำหนดจุดพิกัดกระจายตัวของไรเดอร์และร้านค้าทุกคนรอบพื้นที่เรียบร้อยแล้ว!');
-            } catch (err: any) {
-              showAlert('ข้อผิดพลาด', err.message);
-            } finally {
-              setLoading(false);
-            }
-          },
-        },
-      ]
-    );
-  };
-
-  const handleQuickPreset = (latOffset: number, lngOffset: number, nameLabel: string) => {
-    const baseLat = riders[0]?.lat || 16.1914;
-    const baseLng = riders[0]?.lng || 103.2893;
-    const newLat = (baseLat + latOffset).toFixed(4);
-    const newLng = (baseLng + lngOffset).toFixed(4);
-    setCustomLat(newLat);
-    setCustomLng(newLng);
+  const handleQuickPreset = (lat: number, lng: number, nameLabel: string) => {
+    setCustomLat(lat.toFixed(4));
+    setCustomLng(lng.toFixed(4));
     setCustomLocName(nameLabel);
   };
 
   const handleStepAdjust = (latDelta: number, lngDelta: number) => {
-    const curLat = parseFloat(customLat) || riders[0]?.lat || 16.1914;
-    const curLng = parseFloat(customLng) || riders[0]?.lng || 103.2893;
+    const curLat = parseFloat(customLat) || riders[0]?.lat || 16.9688;
+    const curLng = parseFloat(customLng) || riders[0]?.lng || 103.2185;
     setCustomLat((curLat + latDelta).toFixed(4));
     setCustomLng((curLng + lngDelta).toFixed(4));
   };
 
+  const livePlatformSettings = PlatformSettingsService.getSettingsSync();
+  const isSuperAdmin = adminAccess?.sub_role === 'super_admin';
+  const totalVerifyPending =
+    (canVerify
+      ? pendingMerchantsCount +
+        pendingRidersCount +
+        pendingMerchantEditsCount +
+        pendingRiderEditsCount +
+        stats.unpaid_slips
+      : 0) + (canWithdraw ? pendingWithdrawalSummary.count : 0);
+
+  const adminHubTiles: Array<{
+    id: string;
+    label: string;
+    icon: TabIconName;
+    iconColor: string;
+    tileBg: string;
+    badgeText?: string;
+    badgeColor?: string;
+    onPress: () => void;
+  }> = [
+    ...(isSuperAdmin
+      ? [
+          {
+            id: 'hq',
+            label: 'Dumri HQ',
+            icon: 'hq' as TabIconName,
+            iconColor: '#B45309',
+            tileBg: '#FEF9C3',
+            onPress: () => router.push('/(admin)/hq' as any),
+          },
+        ]
+      : []),
+    ...(canVerify || canWithdraw
+      ? [
+          {
+            id: 'verify',
+            label: canWithdraw ? 'ตรวจ & โอนเงิน' : 'ตรวจอนุมัติ',
+            icon: 'verifyPayout' as TabIconName,
+            iconColor: '#047857',
+            tileBg: '#DCFCE7',
+            badgeText: totalVerifyPending > 0 ? String(totalVerifyPending) : undefined,
+            badgeColor: MERCHANT_COLORS.red,
+            onPress: () => router.push('/(admin)/verify' as any),
+          },
+        ]
+      : []),
+    ...(canLedger
+      ? [
+          {
+            id: 'ledger',
+            label: 'บัญชี & ภาษี',
+            icon: 'ledgerTax' as TabIconName,
+            iconColor: '#1D4ED8',
+            tileBg: '#DBEAFE',
+            onPress: () => router.push('/(admin)/ledger' as any),
+          },
+        ]
+      : []),
+    ...(canComplaints
+      ? [
+          {
+            id: 'complaints',
+            label: 'เรื่องร้องเรียน',
+            icon: 'complaint' as TabIconName,
+            iconColor: '#B91C1C',
+            tileBg: '#FEE2E2',
+            badgeText: openComplaintsCount > 0 ? String(openComplaintsCount) : undefined,
+            badgeColor: MERCHANT_COLORS.red,
+            onPress: () => router.push('/(admin)/complaints' as any),
+          },
+        ]
+      : []),
+    ...(canLedger || canComplaints
+      ? [
+          {
+            id: 'fleet-map',
+            label: 'แผนที่ฟลีทสด',
+            icon: 'fleetMap' as TabIconName,
+            iconColor: '#0F766E',
+            tileBg: '#CCFBF1',
+            badgeText: onlineRidersCount > 0 ? `${onlineRidersCount} คัน` : undefined,
+            badgeColor: MERCHANT_COLORS.emerald,
+            onPress: () => {
+              setMapTab('all');
+              setShowMapModal(true);
+            },
+          },
+        ]
+      : []),
+    ...(canLedger
+      ? [
+          {
+            id: 'shop-breakdown',
+            label: 'ยอดขายรายร้าน',
+            icon: 'shopSales' as TabIconName,
+            iconColor: '#B45309',
+            tileBg: '#FEF3C7',
+            onPress: () => setShowBreakdownModal(true),
+          },
+          {
+            id: 'monthly-analytics',
+            label: 'วิเคราะห์รายเดือน',
+            icon: 'analytics' as TabIconName,
+            iconColor: '#4338CA',
+            tileBg: '#E0E7FF',
+            onPress: () => setShowMonthlyModal(true),
+          },
+        ]
+      : []),
+    ...(canManageAdmins
+      ? [
+          {
+            id: 'admins',
+            label: 'ทีมแอดมิน & โซน',
+            icon: 'adminTeam' as TabIconName,
+            iconColor: MERCHANT_COLORS.navy,
+            tileBg: '#FEF9C3',
+            onPress: () => router.push('/(admin)/admins' as any),
+          },
+          {
+            id: 'zone-unlock',
+            label: 'ปลดล็อกพื้นที่',
+            icon: 'zoneUnlock' as TabIconName,
+            iconColor: '#1E40AF',
+            tileBg: '#DBEAFE',
+            onPress: () => setShowZoneUnlockModal(true),
+          },
+          {
+            id: 'gp-settings',
+            label: 'ตั้งค่า GP/ค่าระบบ',
+            icon: 'feePercent' as TabIconName,
+            iconColor: '#BE123C',
+            tileBg: '#FEE2E2',
+            onPress: () => setShowFeeSettingsModal(true),
+          },
+        ]
+      : []),
+    ...(canLedger
+      ? [
+          {
+            id: 'compliance',
+            label: 'หลักฐานหน่วยงานรัฐ',
+            icon: 'govCompliance' as TabIconName,
+            iconColor: '#065F46',
+            tileBg: '#DCFCE7',
+            onPress: () => router.push('/(admin)/compliance' as any),
+          },
+        ]
+      : []),
+    {
+      id: 'notifications',
+      label: 'กล่องแจ้งเตือน',
+      icon: 'inboxBell' as TabIconName,
+      iconColor: MERCHANT_COLORS.navy,
+      tileBg: '#FEF3C7',
+      badgeText: unreadNotifsCount > 0 ? String(unreadNotifsCount) : undefined,
+      badgeColor: MERCHANT_COLORS.amber,
+      onPress: () => setNotifModalVisible(true),
+    },
+  ];
+
+  const activeZonePillLabel = isSuperAdmin
+    ? zoneFilter.mode === 'all'
+      ? 'ทุกโซนที่เปิดให้บริการ'
+      : zoneFilter.label
+    : formatAdminAreaScope(adminAccess?.area_scope);
+
   return (
-    <SafeAreaView style={styles.safeContainer}>
-      {/* Header */}
-      <View style={styles.header}>
-        <View style={styles.brandRow}>
-          <View style={styles.logoBadge}>
-            <Text style={styles.logoText}>D</Text>
-          </View>
-          <Text style={styles.brandTitle}>DUM—RI</Text>
-          <View style={styles.portalBadge}>
-            <Text style={styles.portalText}>แอดมิน</Text>
-          </View>
+    <SafeAreaView style={[styles.safeContainer, styles.hubSafeContainer]}>
+      {/* Clean Executive Top Bar (Exact Match to DUMRI Merchant Store Hub) */}
+      <View style={styles.hubTopHeader}>
+        <View style={styles.hubTopHeaderLeft}>
+          <Text style={styles.hubAdminTitle} numberOfLines={1}>
+            {adminAccess?.full_name || 'Super Admin'}
+          </Text>
+          <TouchableOpacity
+            style={styles.hubZonePill}
+            onPress={() => {
+              if (isSuperAdmin) setShowZoneUnlockModal(true);
+            }}
+            activeOpacity={isSuperAdmin ? 0.78 : 1}
+          >
+            <View style={styles.hubZoneDot} />
+            <Text style={styles.hubZonePillText} numberOfLines={1}>
+              {activeZonePillLabel}
+            </Text>
+          </TouchableOpacity>
         </View>
 
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <View style={styles.hubHeaderActions}>
           <TouchableOpacity
-            style={styles.refreshBtn}
-            onPress={handleHomePress}
-            activeOpacity={0.8}
-            accessibilityLabel="กลับหน้าหลักแอดมิน"
+            style={styles.hubCircleBtn}
+            onPress={() => setNotifModalVisible(true)}
+            activeOpacity={0.75}
+            accessibilityLabel="กล่องแจ้งเตือนแอดมิน"
           >
-            <WhiteHomeIcon size={18} color="#FFFFFF" />
+            <TabIcon name="bell" size={18} color={MERCHANT_COLORS.navy} />
+            {unreadNotifsCount > 0 && (
+              <View style={styles.hubCircleBadge}>
+                <Text style={styles.hubCircleBadgeText}>
+                  {unreadNotifsCount > 99 ? '99+' : unreadNotifsCount}
+                </Text>
+              </View>
+            )}
           </TouchableOpacity>
+
           <TouchableOpacity
-            style={styles.refreshBtn}
+            style={styles.hubCircleBtn}
             onPress={() => {
               setRefreshing(true);
               loadDashboard();
             }}
-            activeOpacity={0.8}
+            activeOpacity={0.75}
             accessibilityLabel="รีเฟรชข้อมูล"
           >
-            <WhiteRefreshIcon size={18} color="#FFFFFF" />
+            <WhiteRefreshIcon size={17} color={MERCHANT_COLORS.navy} />
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.hubCircleBtn}
+            onPress={() => router.push('/(admin)/settings' as any)}
+            activeOpacity={0.75}
+            accessibilityLabel="การตั้งค่าระบบแอดมิน"
+          >
+            <TabIcon name="settings" size={19} color={MERCHANT_COLORS.navy} />
           </TouchableOpacity>
         </View>
       </View>
 
       {loading ? (
         <View style={styles.centerContainer}>
-          <ActivityIndicator size="large" color="#FACC15" />
-          <Text style={styles.loadingText}>กำลังโหลดข้อมูลสถิติระบบ...</Text>
+          <ActivityIndicator size="large" color={MERCHANT_COLORS.goldDark} />
+          <Text style={styles.loadingText}>กำลังโหลดข้อมูลจริงจากระบบ...</Text>
         </View>
       ) : (
         <ScrollView
           ref={scrollRef}
-          style={styles.container}
-          contentContainerStyle={styles.content}
+          style={styles.hubScroll}
+          contentContainerStyle={styles.hubScrollContent}
+          showsVerticalScrollIndicator={false}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
@@ -922,457 +1300,163 @@ export default function AdminDashboardScreen() {
                 setRefreshing(true);
                 loadDashboard();
               }}
-              tintColor="#FACC15"
+              tintColor={MERCHANT_COLORS.goldDark}
             />
           }
         >
-          {/* Categorized Notification & Action Center */}
-          <View style={styles.alertCard}>
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                <TabIcon name="bell" color="#FFFFFF" size={16} />
-                <Text style={styles.alertHeader}>ศูนย์แจ้งเตือนงานเร่งด่วน (แยกหมวดหมู่งาน)</Text>
-              </View>
-              <Text style={{ fontSize: 11, color: '#A1A1AA' }}>อัปเดต Real-time</Text>
-            </View>
+          {/* Compact Zone Filter Dropdown for Super Admin */}
+          {isSuperAdmin && (
+            <SuperAdminZoneFilterBar
+              visible={true}
+              compact={true}
+              filter={zoneFilter}
+              onChange={setZoneFilter}
+            />
+          )}
 
-            {/* 1. แจ้งสมัครร้านค้าใหม่ (Merchants) */}
-            <TouchableOpacity
-              style={styles.categoryAlertRow}
-              onPress={() => router.push('/(admin)/verify?tab=merchants')}
-              activeOpacity={0.8}
-            >
-              <View style={styles.categoryIconBox}>
-                <TabIcon name="shop" color="#FFFFFF" size={16} />
-              </View>
-              <View style={{ flex: 1, paddingHorizontal: 10 }}>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <Text style={styles.categoryAlertTitle}>
-                    แจ้งสมัครร้านค้าใหม่ (รอตรวจหน้าร้าน & GP)
-                  </Text>
-                  <View style={[styles.categoryAlertBadge, pendingMerchantsCount > 0 && styles.categoryAlertBadgeActive]}>
-                    <Text style={[styles.categoryAlertBadgeText, pendingMerchantsCount > 0 && styles.categoryAlertBadgeTextActive]}>
-                      {pendingMerchantsCount} ร้าน
-                    </Text>
-                  </View>
-                </View>
-                {latestPendingMerchant ? (
-                  <Text style={styles.categoryAlertSub} numberOfLines={1}>
-                    ล่าสุด: ร้าน "{latestPendingMerchant.title || 'ร้านค้าใหม่'}"{latestPendingMerchant.phone ? ` (${latestPendingMerchant.phone})` : ''}
-                  </Text>
-                ) : (
-                  <Text style={styles.categoryAlertSubMuted}>ไม่มีร้านค้ารอการตรวจสอบในขณะนี้</Text>
-                )}
-              </View>
-              <Text style={{ color: '#71717A', fontSize: 14 }}>→</Text>
-            </TouchableOpacity>
-
-            <View style={styles.alertDivider} />
-
-            {/* 2. แจ้งสมัครไรเดอร์ใหม่ (Riders) */}
-            <TouchableOpacity
-              style={styles.categoryAlertRow}
-              onPress={() => router.push('/(admin)/verify?tab=riders')}
-              activeOpacity={0.8}
-            >
-              <View style={styles.categoryIconBox}>
-                <TabIcon name="scooter" color="#FFFFFF" size={16} />
-              </View>
-              <View style={{ flex: 1, paddingHorizontal: 10 }}>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <Text style={styles.categoryAlertTitle}>
-                    แจ้งสมัครไรเดอร์ใหม่ (รอตรวจใบขับขี่ & รถ)
-                  </Text>
-                  <View style={[styles.categoryAlertBadge, pendingRidersCount > 0 && styles.categoryAlertBadgeActive]}>
-                    <Text style={[styles.categoryAlertBadgeText, pendingRidersCount > 0 && styles.categoryAlertBadgeTextActive]}>
-                      {pendingRidersCount} คน
-                    </Text>
-                  </View>
-                </View>
-                {latestPendingRider ? (
-                  <Text style={styles.categoryAlertSub} numberOfLines={1}>
-                    ล่าสุด: {latestPendingRider.full_name || 'ผู้สมัครไรเดอร์'}{latestPendingRider.vehicle_plate || latestPendingRider.phone ? ` (${latestPendingRider.vehicle_plate || latestPendingRider.phone})` : ''} · มีใบขับขี่พร้อมตรวจ
-                  </Text>
-                ) : (
-                  <Text style={styles.categoryAlertSubMuted}>ไม่มีไรเดอร์รอการตรวจสอบในขณะนี้</Text>
-                )}
-              </View>
-              <Text style={{ color: '#71717A', fontSize: 14 }}>→</Text>
-            </TouchableOpacity>
-
-            <View style={styles.alertDivider} />
-
-            {/* 3. ขอแก้ข้อมูลสำคัญร้านค้า (Merchant Profile Edits) */}
-            <TouchableOpacity
-              style={styles.categoryAlertRow}
-              onPress={() => router.push('/(admin)/verify?tab=merchant_edits')}
-              activeOpacity={0.8}
-            >
-              <View style={styles.categoryIconBox}>
-                <TabIcon name="edit" color="#FFFFFF" size={16} />
-              </View>
-              <View style={{ flex: 1, paddingHorizontal: 10 }}>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <Text style={styles.categoryAlertTitle}>
-                    ขอแก้ข้อมูลสำคัญร้านค้า (เบอร์/บัญชี/เจ้าของ)
-                  </Text>
-                  <View style={[styles.categoryAlertBadge, pendingMerchantEditsCount > 0 && styles.categoryAlertBadgeActive]}>
-                    <Text style={[styles.categoryAlertBadgeText, pendingMerchantEditsCount > 0 && styles.categoryAlertBadgeTextActive]}>
-                      {pendingMerchantEditsCount} คำขอ
-                    </Text>
-                  </View>
-                </View>
-                {latestPendingMerchantEdit ? (
-                  <Text style={styles.categoryAlertSub} numberOfLines={1}>
-                    ล่าสุด: ร้าน "{latestPendingMerchantEdit.shop_name}" (ยื่นขอแก้ {latestPendingMerchantEdit.requested_data.bank_name ? 'บัญชี' : 'ข้อมูล'})
-                  </Text>
-                ) : (
-                  <Text style={styles.categoryAlertSubMuted}>ไม่มีคำขอแก้ไขข้อมูลสำคัญในขณะนี้</Text>
-                )}
-              </View>
-              <Text style={{ color: '#71717A', fontSize: 14 }}>→</Text>
-            </TouchableOpacity>
-
-            <View style={styles.alertDivider} />
-
-            {/* 4. ขอแก้ข้อมูลสำคัญไรเดอร์ (Rider Profile Edits) */}
-            <TouchableOpacity
-              style={styles.categoryAlertRow}
-              onPress={() => router.push('/(admin)/verify?tab=rider_edits')}
-              activeOpacity={0.8}
-            >
-              <View style={styles.categoryIconBox}>
-                <TabIcon name="scooter" color="#FFFFFF" size={16} />
-              </View>
-              <View style={{ flex: 1, paddingHorizontal: 10 }}>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <Text style={styles.categoryAlertTitle}>
-                    ขอแก้ข้อมูลสำคัญไรเดอร์ (ใบขับขี่/รถ/บัญชี)
-                  </Text>
-                  <View style={[styles.categoryAlertBadge, pendingRiderEditsCount > 0 && styles.categoryAlertBadgeActive]}>
-                    <Text style={[styles.categoryAlertBadgeText, pendingRiderEditsCount > 0 && styles.categoryAlertBadgeTextActive]}>
-                      {pendingRiderEditsCount} คำขอ
-                    </Text>
-                  </View>
-                </View>
-                {latestPendingRiderEdit ? (
-                  <Text style={styles.categoryAlertSub} numberOfLines={1}>
-                    ล่าสุด: {latestPendingRiderEdit.rider_name} (ยื่นขอแก้ {latestPendingRiderEdit.requested_data.license_no ? 'ใบขับขี่' : 'ข้อมูล'})
-                  </Text>
-                ) : (
-                  <Text style={styles.categoryAlertSubMuted}>ไม่มีคำขอแก้ไขข้อมูลไรเดอร์ในขณะนี้</Text>
-                )}
-              </View>
-              <Text style={{ color: '#71717A', fontSize: 14 }}>→</Text>
-            </TouchableOpacity>
-
-            <View style={styles.alertDivider} />
-
-            {/* 5. แจ้งถอนเงิน On-Demand Payout (Withdrawals) */}
-            <TouchableOpacity
-              style={styles.categoryAlertRow}
-              onPress={() => router.push('/(admin)/verify?tab=withdrawals')}
-              activeOpacity={0.8}
-            >
-              <View style={styles.categoryIconBox}>
-                <TabIcon name="bank" color="#FFFFFF" size={16} />
-              </View>
-              <View style={{ flex: 1, paddingHorizontal: 10 }}>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <Text style={styles.categoryAlertTitle}>
-                    แจ้งถอนเงิน On-Demand (รอแอดมินโอนเงิน)
-                  </Text>
-                  <View style={[styles.categoryAlertBadge, pendingWithdrawalSummary.count > 0 && styles.categoryAlertBadgeActive]}>
-                    <Text style={[styles.categoryAlertBadgeText, pendingWithdrawalSummary.count > 0 && styles.categoryAlertBadgeTextActive]}>
-                      {pendingWithdrawalSummary.count} รายการ
-                    </Text>
-                  </View>
-                </View>
-                {pendingWithdrawalSummary.count > 0 ? (
-                  <Text style={styles.categoryAlertSub} numberOfLines={1}>
-                    ยอดรอโอนรวม <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>฿{pendingWithdrawalSummary.totalAmount.toLocaleString()}</Text> (ไรเดอร์ {pendingWithdrawalSummary.riderCount} รายการ • ร้านค้า {pendingWithdrawalSummary.merchantCount} รายการ)
-                  </Text>
-                ) : (
-                  <Text style={styles.categoryAlertSubMuted}>ไม่มีคำขอแจ้งถอนเงินตกค้างในระบบ</Text>
-                )}
-              </View>
-              <Text style={{ color: '#71717A', fontSize: 14 }}>→</Text>
-            </TouchableOpacity>
-
-            <View style={styles.alertDivider} />
-
-            {/* 6. สลิปโอนเงินค่าอาหาร (Slips) */}
-            <TouchableOpacity
-              style={styles.categoryAlertRow}
-              onPress={() => router.push('/(admin)/verify?tab=slips')}
-              activeOpacity={0.8}
-            >
-              <View style={styles.categoryIconBox}>
-                <TabIcon name="card" color="#FFFFFF" size={16} />
-              </View>
-              <View style={{ flex: 1, paddingHorizontal: 10 }}>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <Text style={styles.categoryAlertTitle}>
-                    สลิปโอนเงินค่าอาหาร (รอยืนยันยอดเงิน)
-                  </Text>
-                  <View style={[styles.categoryAlertBadge, stats.unpaid_slips > 0 && styles.categoryAlertBadgeActive]}>
-                    <Text style={[styles.categoryAlertBadgeText, stats.unpaid_slips > 0 && styles.categoryAlertBadgeTextActive]}>
-                      {stats.unpaid_slips} สลิป
-                    </Text>
-                  </View>
-                </View>
-                <Text style={styles.categoryAlertSubMuted}>
-                  {stats.unpaid_slips > 0 ? 'มีสลิปชำระเงินค่าอาหารรอแอดมินตรวจสอบ' : 'ไม่มีสลิปรอตรวจสอบในขณะนี้'}
+          {/* DUMRI Navy & Gold Executive Hero Card — Morning 3 Key Numbers (Rule #38) */}
+          <View style={styles.hubHeroCard}>
+            <View style={styles.hubHeroBadgeRow}>
+              <View style={styles.hubHeroGoldPill}>
+                <Text style={styles.hubHeroGoldPillText}>
+                  {isSuperAdmin
+                    ? 'DUMRI SUPER ADMIN'
+                    : adminAccess
+                    ? getAdminSubRoleLabel(adminAccess.sub_role)
+                    : 'DUMRI ADMIN'}
                 </Text>
               </View>
-              <Text style={{ color: '#71717A', fontSize: 14 }}>→</Text>
-            </TouchableOpacity>
-          </View>
-
-          {/* Today Overview Grid */}
-          <View style={styles.todayHeaderRow}>
-            <Text style={styles.sectionTitle}>ภาพรวมประจำวัน (Today)</Text>
-            <TouchableOpacity
-              style={styles.viewBreakdownHeaderBtn}
-              onPress={() => setShowBreakdownModal(true)}
-              activeOpacity={0.8}
-            >
-              <Text style={styles.viewBreakdownHeaderText}>📊 ดูแยกรายร้าน & ค่า GP ↗</Text>
-            </TouchableOpacity>
-          </View>
-
-          <View style={styles.statsGrid}>
-            <TouchableOpacity
-              style={styles.statCardClickable}
-              onPress={() => setShowBreakdownModal(true)}
-              activeOpacity={0.8}
-            >
-              <Text style={styles.statIcon}>📦</Text>
-              <Text style={styles.statLabel}>ออเดอร์วันนี้</Text>
-              <Text style={styles.statVal}>{stats.today_orders} ออเดอร์</Text>
-              <Text style={styles.statClickHint}>แตะดูแยกรายร้าน ↗</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.statCardClickable}
-              onPress={() => setShowBreakdownModal(true)}
-              activeOpacity={0.8}
-            >
-              <Text style={styles.statIcon}>💰</Text>
-              <Text style={styles.statLabel}>ยอดขายรวม (GMV)</Text>
-              <Text style={styles.statVal}>฿{Number(stats.today_gmv).toLocaleString()}</Text>
-              <Text style={styles.statClickHint}>แตะดูแยกรายร้าน ↗</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.statCardClickable}
-              onPress={() => setShowBreakdownModal(true)}
-              activeOpacity={0.8}
-            >
-              <Text style={styles.statIcon}>🏷️</Text>
-              <Text style={styles.statLabel}>รายได้แพลตฟอร์ม (GP 7%)</Text>
-              <Text style={[styles.statVal, { color: '#4ADE80' }]}>
-                ฿{Number(stats.today_revenue).toLocaleString()}
+              <Text style={styles.hubHeroMetaText}>
+                GP {livePlatformSettings.gp_tier_1_percent}% • ค่าระบบ ฿
+                {livePlatformSettings.customer_fee_amount} • ข้อมูลจริง 100%
               </Text>
-              <Text style={styles.statClickHint}>แตะดูแยกรายร้าน ↗</Text>
+            </View>
+
+            {/* 3 Morning Numbers: (1) ยอดเข้าใช้งาน (2) ยอดจบงาน (3) ตัวเลขจำนวนเงิน */}
+            <View style={styles.hubMorningRow}>
+              <TouchableOpacity
+                style={styles.hubMorningCol}
+                onPress={() => {
+                  setMapTab('all');
+                  setShowMapModal(true);
+                }}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.hubMorningLabel}>ยอดเข้าใช้งาน</Text>
+                <Text style={styles.hubMorningVal}>
+                  {shops.length} <Text style={styles.hubMorningUnit}>ร้าน</Text> •{' '}
+                  {onlineRidersCount} <Text style={styles.hubMorningUnit}>ไรเดอร์</Text>
+                </Text>
+                <Text style={styles.hubMorningHint}>เปิดแผนที่ฟลีทสด ›</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.hubMorningCol}
+                onPress={() => canLedger && setShowBreakdownModal(true)}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.hubMorningLabel}>ยอดจบงานวันนี้</Text>
+                <Text style={styles.hubMorningVal}>
+                  {stats.today_orders} <Text style={styles.hubMorningUnit}>ออเดอร์</Text>
+                </Text>
+                <Text style={styles.hubMorningHint}>
+                  เดือนนี้ {stats.month_orders} รายการ
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.hubMorningCol, { alignItems: 'flex-end' }]}
+                onPress={() => {
+                  if (!canLedger) return;
+                  setRevenueModalPeriod('today');
+                  setShowRevenueDetailModal(true);
+                }}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.hubMorningLabel}>รายได้แพลตฟอร์มวันนี้</Text>
+                <Text style={[styles.hubMorningVal, { color: MERCHANT_COLORS.gold }]}>
+                  ฿
+                  {Number(todayRevenueReport.totalPlatformRevenue).toLocaleString(undefined, {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })}
+                </Text>
+                <Text style={styles.hubMorningHint}>
+                  หมุนเวียน ฿{Number(stats.today_gmv).toLocaleString()}
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            <TouchableOpacity
+              style={styles.hubHeroBottomBar}
+              onPress={() => router.push('/(admin)/verify' as any)}
+              activeOpacity={0.8}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
+                <TabIcon name="shield" size={14} color={MERCHANT_COLORS.gold} />
+                <Text style={styles.hubHeroBottomText} numberOfLines={1}>
+                  สถานะระบบปกติ • {activeZonePillLabel}
+                </Text>
+              </View>
+              <Text style={styles.hubHeroBottomAction}>
+                งานรอตรวจ {totalVerifyPending} รายการ ›
+              </Text>
             </TouchableOpacity>
           </View>
 
-          {/* Active Fleet & Operations */}
-          <View style={styles.fleetRow}>
-            <TouchableOpacity
-              style={styles.fleetCard}
-              activeOpacity={0.8}
-              onPress={openMapForRiders}
-            >
-              <Text style={styles.fleetIcon}>🛵</Text>
-              <View style={{ flex: 1 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                  <Text style={styles.fleetVal}>{onlineRidersCount} คัน</Text>
-                  <View style={styles.mapPillBadge}>
-                    <Text style={styles.mapPillText}>🗺️ แผนที่</Text>
+          {/* Clean 4×3 12-Icon Executive Control Grid (Option A — Exact Match to Merchant Hub) */}
+          <View style={styles.hubGridCard}>
+            <View style={styles.hubGridWrap}>
+              {adminHubTiles.map((tile) => (
+                <TouchableOpacity
+                  key={tile.id}
+                  style={styles.hubGridItem}
+                  onPress={tile.onPress}
+                  activeOpacity={0.75}
+                >
+                  <View style={[styles.hubTileBox, { backgroundColor: tile.tileBg }]}>
+                    <TabIcon name={tile.icon} size={22} color={tile.iconColor} />
+                    {tile.badgeText ? (
+                      <View
+                        style={[
+                          styles.hubTileBadge,
+                          { backgroundColor: tile.badgeColor || MERCHANT_COLORS.red },
+                        ]}
+                      >
+                        <Text style={styles.hubTileBadgeText}>{tile.badgeText}</Text>
+                      </View>
+                    ) : null}
                   </View>
-                </View>
-                <Text style={styles.fleetLabel}>ไรเดอร์ออนไลน์พร้อมวิ่ง (คลิกดูสด)</Text>
-              </View>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.fleetCard}
-              activeOpacity={0.8}
-              onPress={openMapForShops}
-            >
-              <Text style={styles.fleetIcon}>🏪</Text>
-              <View style={{ flex: 1 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                  <Text style={styles.fleetVal}>{shops.length > 0 ? shops.length : stats.open_merchants} ร้าน</Text>
-                  <View style={styles.mapPillBadge}>
-                    <Text style={styles.mapPillText}>🗺️ พิกัด</Text>
-                  </View>
-                </View>
-                <Text style={styles.fleetLabel}>ร้านค้าเปิดให้บริการ</Text>
-              </View>
-            </TouchableOpacity>
+                  <Text style={styles.hubTileLabel} numberOfLines={2}>
+                    {tile.label}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
           </View>
 
-          {/* Live GPS Fleet Tracking Banner */}
+          {/* Clean 1-Row Governance & Regulatory Evidence Footer Strip */}
           <TouchableOpacity
-            style={styles.liveTrackingBanner}
-            activeOpacity={0.85}
-            onPress={() => {
-              setMapTab('all');
-              setShowMapModal(true);
-            }}
+            style={styles.hubFooterStrip}
+            onPress={() =>
+              canLedger
+                ? router.push('/(admin)/compliance' as any)
+                : router.push('/(admin)/settings' as any)
+            }
+            activeOpacity={0.8}
           >
-            <View style={styles.liveTrackingLeft}>
-              <View style={styles.livePulseDot} />
-              <View style={{ flex: 1 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                  <Text style={styles.liveTrackingTitle}>🛰️ ติดตาม Google Maps เรียลไทม์</Text>
-                  <View style={styles.liveBadgeOnline}>
-                    <Text style={styles.liveBadgeOnlineText}>LIVE GPS</Text>
-                  </View>
-                </View>
-                <Text style={styles.liveTrackingSubtitle}>
-                  ดูตำแหน่งไรเดอร์ทุกคันและร้านค้าพาร์ทเนอร์บนแผนที่ พร้อมวิทยุสื่อสารส่งข้อความหาไรเดอร์
-                </Text>
-              </View>
+            <View style={styles.hubFooterLogoD}>
+              <Text style={styles.hubFooterLogoDText}>D</Text>
             </View>
-            <View style={styles.liveTrackingActionBtn}>
-              <Text style={styles.liveTrackingActionText}>เปิดแผนที่สด 🗺️</Text>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.hubFooterTitle}>
+                ธรรมาภิบาล &amp; หลักฐานหน่วยงานรัฐ DUMRI
+              </Text>
+              <Text style={styles.hubFooterSub}>
+                แยกเงินผ่านมือร้านค้า/ไรเดอร์ 100% • ส่งออกงบสรรพากร &amp; สัญญาตัวแทน • ข้อมูลจริงไร้การจำลอง
+              </Text>
             </View>
-          </TouchableOpacity>
-
-          {/* Monthly Performance Hero */}
-          <TouchableOpacity
-            style={styles.monthlyCardClickable}
-            onPress={() => setShowMonthlyModal(true)}
-            activeOpacity={0.85}
-          >
-            <View style={styles.monthlyHeaderRow}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                <Text style={styles.monthlyTitle}>📈 ยอดรวมสะสมเดือนนี้ (MTD)</Text>
-                <View style={styles.monthlyLiveTag}>
-                  <Text style={styles.monthlyLiveTagText}>พ.ย. 69</Text>
-                </View>
-              </View>
-              <View style={styles.monthlyClickBadge}>
-                <Text style={styles.monthlyClickBadgeText}>แตะดูสรุปยอด & ย้อนหลัง 1 ปี ↗</Text>
-              </View>
-            </View>
-
-            <View style={styles.monthlyGrid}>
-              <View>
-                <Text style={styles.monthlySub}>ยอดขายหมุนเวียนรวม</Text>
-                <Text style={styles.monthlyAmount}>
-                  ฿{Number(stats.month_gmv).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 })}
-                </Text>
-                <Text style={styles.monthlySubNote}>คำสั่งซื้อ {stats.month_orders} รายการ</Text>
-              </View>
-              <View style={{ alignItems: 'flex-end' }}>
-                <Text style={styles.monthlySub}>รายได้ค่าคอมมิชชั่น GP</Text>
-                <Text style={[styles.monthlyAmount, { color: '#4ADE80' }]}>
-                  ฿{Number(stats.month_revenue).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                </Text>
-                <Text style={[styles.monthlySubNote, { color: '#4ADE80' }]}>ส่วนแบ่งแพลตฟอร์ม 7%</Text>
-              </View>
-            </View>
-          </TouchableOpacity>
-
-          {/* Annual Performance Card (Year 2026) Linking to Ledger */}
-          <TouchableOpacity
-            style={styles.annualOverviewCard}
-            onPress={() => router.push('/(admin)/ledger')}
-            activeOpacity={0.85}
-          >
-            <View style={styles.monthlyHeaderRow}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                <Text style={styles.monthlyTitle}>📅 บัญชีสะสมประจำปี 2026 (พ.ศ. 2569)</Text>
-                <View style={styles.annualStatusPill}>
-                  <Text style={styles.annualStatusPillText}>กำลังสะสม (Active)</Text>
-                </View>
-              </View>
-              <View style={styles.monthlyClickBadge}>
-                <Text style={styles.monthlyClickBadgeText}>ไปที่ระบบบัญชี & ภาษี 7% ➔</Text>
-              </View>
-            </View>
-
-            <View style={styles.annualOverviewGrid}>
-              <View style={styles.annualOverviewCol}>
-                <Text style={styles.annualOverviewLabel}>ยอดขายรวม (GMV)</Text>
-                <Text style={styles.annualOverviewVal}>฿{stats.year_gmv.toLocaleString(undefined, { minimumFractionDigits: 2 })}</Text>
-                <Text style={styles.annualOverviewSub}>{stats.year_orders} ออเดอร์สำเร็จ</Text>
-              </View>
-              <View style={styles.annualOverviewCol}>
-                <Text style={styles.annualOverviewLabel}>รวมรายได้แอป</Text>
-                <Text style={[styles.annualOverviewVal, { color: '#FACC15' }]}>
-                  ฿{stats.year_gross_revenue.toLocaleString(undefined, { minimumFractionDigits: 2 })}
-                </Text>
-                <Text style={styles.annualOverviewSub}>GP + ค่าธรรมเนียม</Text>
-              </View>
-              <View style={styles.annualOverviewCol}>
-                <Text style={styles.annualOverviewLabel}>เงินสำรองภาษี 7%</Text>
-                <Text style={[styles.annualOverviewVal, { color: '#EF4444' }]}>
-                  -฿{stats.year_tax.toLocaleString(undefined, { minimumFractionDigits: 2 })}
-                </Text>
-                <Text style={styles.annualOverviewSub}>คำนวณอัตโนมัติ</Text>
-              </View>
-              <View style={styles.annualOverviewCol}>
-                <Text style={styles.annualOverviewLabel}>รายได้บริษัทสุทธิ</Text>
-                <Text style={[styles.annualOverviewVal, { color: '#22C55E' }]}>
-                  +฿{stats.year_net.toLocaleString(undefined, { minimumFractionDigits: 2 })}
-                </Text>
-                <Text style={styles.annualOverviewSub}>Platform Net</Text>
-              </View>
-            </View>
-          </TouchableOpacity>
-
-          {/* Withdrawal & Payout Banner (On-demand payout, no periodic batching) */}
-          <TouchableOpacity
-            style={[
-              styles.withdrawalBanner,
-              pendingWithdrawalSummary.count > 0 && styles.withdrawalBannerActive,
-            ]}
-            onPress={() => {
-              setWithdrawalStatusFilter('pending');
-              setShowWithdrawalModal(true);
-            }}
-            activeOpacity={0.85}
-          >
-            <View style={styles.withdrawalBannerLeft}>
-              <View style={styles.withdrawalIconBox}>
-                <Text style={{ fontSize: 24 }}>💸</Text>
-              </View>
-              <View style={{ flex: 1 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                  <Text style={styles.withdrawalBannerTitle}>ระบบแจ้งถอนเงิน & โอนตามยอด</Text>
-                  {pendingWithdrawalSummary.count > 0 ? (
-                    <View style={styles.withdrawalPendingBadge}>
-                      <Text style={styles.withdrawalPendingBadgeText}>
-                        รอโอน {pendingWithdrawalSummary.count} รายการ
-                      </Text>
-                    </View>
-                  ) : (
-                    <View style={styles.withdrawalCompletedBadge}>
-                      <Text style={styles.withdrawalCompletedBadgeText}>ไม่มีคำขอค้าง</Text>
-                    </View>
-                  )}
-                </View>
-                <Text style={styles.withdrawalBannerSubtitle}>
-                  {pendingWithdrawalSummary.count > 0
-                    ? `มียอดรอโอน ฿${pendingWithdrawalSummary.totalAmount.toLocaleString()} (ไรเดอร์ ${pendingWithdrawalSummary.riderCount} • ร้าน ${pendingWithdrawalSummary.merchantCount}) แตะเพื่อโอนตามยอด`
-                    : 'โอนเงินตามคำขอถอนจริงของไรเดอร์และร้านค้า ไม่ใช้การโอนตามรอบ'}
-                </Text>
-              </View>
-            </View>
-            <View style={styles.withdrawalBannerRightBtn}>
-              <Text style={styles.withdrawalBannerRightBtnText}>จัดการยอดถอน ↗</Text>
-            </View>
-          </TouchableOpacity>
-
-          {/* Logout Button */}
-          <TouchableOpacity style={styles.logoutButton} onPress={signOut}>
-            <Text style={styles.logoutText}>ออกจากระบบ</Text>
+            <Text style={styles.hubFooterChevron}>›</Text>
           </TouchableOpacity>
         </ScrollView>
       )}
@@ -1399,13 +1483,6 @@ export default function AdminDashboardScreen() {
               </Text>
             </View>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <TouchableOpacity
-                style={styles.autoDistributeHeaderBtn}
-                onPress={handleAutoDistributeAll}
-                activeOpacity={0.8}
-              >
-                <Text style={styles.autoDistributeHeaderText}>⚡ กำหนดจุดทุกคน</Text>
-              </TouchableOpacity>
               <TouchableOpacity
                 style={styles.modalCloseBtn}
                 onPress={() => setShowMapModal(false)}
@@ -1519,21 +1596,12 @@ export default function AdminDashboardScreen() {
                       <Text style={styles.resetFocusText}>🌐 รวมทุกคน</Text>
                     </TouchableOpacity>
                   )}
-                  {mapViewMode === 'multi' && (
-                    <TouchableOpacity
-                      style={styles.autoDistributeQuickBtn}
-                      onPress={handleAutoDistributeAll}
-                      activeOpacity={0.8}
-                    >
-                      <Text style={styles.autoDistributeQuickText}>⚡ กระจายจุดทุกคน</Text>
-                    </TouchableOpacity>
-                  )}
                   <TouchableOpacity
                     style={styles.openExternalMapBtn}
                     onPress={() =>
                       FleetService.openInGoogleMaps(
-                        focusTarget ? activeLat : (mapViewMode === 'multi' ? (riders[0]?.lat || 16.1914) : activeLat),
-                        focusTarget ? activeLng : (mapViewMode === 'multi' ? (riders[0]?.lng || 103.2893) : activeLng),
+                        focusTarget ? activeLat : (mapViewMode === 'multi' ? (riders[0]?.lat || 16.9688) : activeLat),
+                        focusTarget ? activeLng : (mapViewMode === 'multi' ? (riders[0]?.lng || 103.2185) : activeLng),
                         focusTarget ? activeTitle : (mapViewMode === 'multi' ? 'Dumri Live Fleet Center' : activeTitle)
                       )
                     }
@@ -1544,46 +1612,19 @@ export default function AdminDashboardScreen() {
                 </View>
               </View>
 
-              {/* Embedded Web Map or Native Fallback */}
-              {Platform.OS === 'web' ? (
-                mapViewMode === 'multi' ? (
-                  // @ts-ignore
-                  <iframe
-                    id="fleet-map-iframe"
-                    title="All Fleet Markers Map"
-                    srcDoc={multiMarkerHtml}
-                    width="100%"
-                    height="340"
-                    style={{ border: 0, borderRadius: 12 }}
-                  />
-                ) : (
-                  // @ts-ignore
-                  <iframe
-                    id="fleet-map-iframe"
-                    title="Google Maps Fleet View"
-                    src={`https://maps.google.com/maps?q=${activeLat},${activeLng}&z=16&output=embed`}
-                    width="100%"
-                    height="340"
-                    style={{ border: 0, borderRadius: 12 }}
-                    loading="lazy"
-                  />
-                )
+              {/* Embedded Web Map or Native WebView */}
+              {mapViewMode === 'multi' ? (
+                <DumriMapWebView
+                  title="All Fleet Markers Map"
+                  html={multiMarkerHtml}
+                  style={{ width: '100%', height: 340, borderRadius: 12, overflow: 'hidden' }}
+                />
               ) : (
-                <View style={styles.nativeMapPlaceholder}>
-                  <Text style={{ fontSize: 36, marginBottom: 8 }}>🗺️</Text>
-                  <Text style={styles.nativeMapTitle}>Google Maps Real-time Tracking</Text>
-                  <Text style={styles.nativeMapDesc}>
-                    พิกัด GPS: {activeLat.toFixed(4)}, {activeLng.toFixed(4)}
-                  </Text>
-                  <TouchableOpacity
-                    style={styles.openExternalMapBtnLarge}
-                    onPress={() => FleetService.openInGoogleMaps(activeLat, activeLng, activeTitle)}
-                  >
-                    <Text style={styles.openExternalMapTextLarge}>
-                      คลิกเปิดนำทางบน Google Maps App
-                    </Text>
-                  </TouchableOpacity>
-                </View>
+                <DumriMapWebView
+                  title="Google Maps Fleet View"
+                  uri={`https://maps.google.com/maps?q=${activeLat},${activeLng}&z=16&output=embed`}
+                  style={{ width: '100%', height: 340, borderRadius: 12, overflow: 'hidden' }}
+                />
               )}
             </View>
 
@@ -1605,18 +1646,24 @@ export default function AdminDashboardScreen() {
                       style={[
                         styles.itemCard,
                         (isFocused || isSelected) && styles.itemCardSelected,
-                        isOffline && { borderColor: '#27272A', opacity: 0.8 },
+                        isOffline && { borderColor: '#E2E8F0', opacity: 0.8 },
                       ]}
                     >
                       <View style={styles.itemHeader}>
                         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
-                          <View style={[styles.riderAvatarBadge, isOffline && { backgroundColor: '#27272A' }]}>
+                          <View style={[styles.riderAvatarBadge, isOffline && { backgroundColor: '#F1F5F9' }]}>
                             <Text style={styles.riderAvatarText}>🛵</Text>
                           </View>
                           <View style={{ flex: 1 }}>
-                            <Text style={[styles.itemTitle, isOffline && { color: '#9CA3AF' }]}>{r.name}</Text>
+                            <Text style={[styles.itemTitle, isOffline && { color: '#475569' }]}>{r.name}</Text>
                             <Text style={styles.itemMeta}>
-                              ทะเบียน: {r.plate} • โทร: {r.phone}
+                              ทะเบียน: {r.plate} •{' '}
+                              <Text
+                                style={{ color: '#2563EB', textDecorationLine: 'underline' }}
+                                onPress={() => callPhoneNumber(r.phone, `ไรเดอร์ ${r.name}`)}
+                              >
+                                โทร: {r.phone}
+                              </Text>
                             </Text>
                           </View>
                         </View>
@@ -1731,7 +1778,7 @@ export default function AdminDashboardScreen() {
                           <View style={{ flex: 1 }}>
                             <Text style={styles.itemTitle}>{s.name}</Text>
                             <Text style={styles.itemMeta}>
-                              หมวดหมู่: {s.category} • <Text style={{ color: '#FACC15' }}>★</Text> {s.rating}
+                              หมวดหมู่: {s.category} • <Text style={{ color: '#B45309' }}>★</Text> {s.rating}
                             </Text>
                           </View>
                         </View>
@@ -1869,7 +1916,7 @@ export default function AdminDashboardScreen() {
             <TextInput
               style={styles.messageTextInput}
               placeholder="พิมพ์ข้อความวิทยุสื่อสารส่งหาไรเดอร์..."
-              placeholderTextColor="#71717A"
+              placeholderTextColor="#94A3B8"
               multiline
               numberOfLines={3}
               value={messageText}
@@ -1959,23 +2006,17 @@ export default function AdminDashboardScreen() {
             )}
 
             <ScrollView style={{ maxHeight: 380 }} nestedScrollEnabled>
-              {/* Quick Presets */}
-              <Text style={styles.quickChipTitle}>⚡ เลือกจุดพิกัดตามแลนด์มาร์กสำคัญในพื้นที่:</Text>
+              {/* Quick Presets (Real Launch Zones: Si That & Tha Khantho) */}
+              <Text style={styles.quickChipTitle}>⚡ เลือกจุดศูนย์กลางโซนให้บริการจริง:</Text>
               <View style={styles.chipRow}>
                 {[
-                  { label: '📍 จุดศูนย์กลาง (GPS สด)', dLat: 0, dLng: 0, name: 'จุดศูนย์กลางพื้นที่ (GPS สด)' },
-                  { label: '📍 โซนใจกลางเมือง / หอนาฬิกา', dLat: 0.0115, dLng: 0.0042, name: 'โซนเหนือ (หอนาฬิกา)' },
-                  { label: '📍 โซนเสริมไทยคอมเพล็กซ์', dLat: 0.0075, dLng: -0.0062, name: 'โซนตะวันตก (เสริมไทยคอมเพล็กซ์)' },
-                  { label: '📍 โซนหน้า ม.มหาสารคาม', dLat: -0.0084, dLng: 0.0091, name: 'โซนตะวันออก (หน้า มมส.)' },
-                  { label: '📍 โซน รพ.ศูนย์ / ศูนย์ราชการ', dLat: -0.0068, dLng: -0.0075, name: 'โซนใต้ (รพ.มหาสารคาม)' },
-                  { label: '📍 โซน มรภ.มหาสารคาม', dLat: 0.0035, dLng: 0.0108, name: 'โซน มรภ.มหาสารคาม' },
-                  { label: '📍 โซน บขส. มหาสารคาม', dLat: 0.0082, dLng: 0.0086, name: 'โซน บขส. มหาสารคาม' },
-                  { label: '📍 โซนอ่างเก็บน้ำแก่งเลิงจาน', dLat: -0.0112, dLng: -0.0035, name: 'โซนแก่งเลิงจาน' },
+                  { label: '📍 อ.ศรีธาตุ (จ.อุดรธานี)', lat: 16.9688, lng: 103.2185, name: 'อ.ศรีธาตุ จ.อุดรธานี' },
+                  { label: '📍 อ.ท่าคันโท (จ.กาฬสินธุ์)', lat: 16.9480, lng: 103.2490, name: 'อ.ท่าคันโท จ.กาฬสินธุ์' },
                 ].map((preset, idx) => (
                   <TouchableOpacity
                     key={idx}
                     style={styles.presetChip}
-                    onPress={() => handleQuickPreset(preset.dLat, preset.dLng, preset.name)}
+                    onPress={() => handleQuickPreset(preset.lat, preset.lng, preset.name)}
                   >
                     <Text style={styles.presetChipText}>{preset.label}</Text>
                   </TouchableOpacity>
@@ -2020,8 +2061,8 @@ export default function AdminDashboardScreen() {
                     value={customLat}
                     onChangeText={setCustomLat}
                     keyboardType="numeric"
-                    placeholder="16.1914"
-                    placeholderTextColor="#71717A"
+                    placeholder="16.9688"
+                    placeholderTextColor="#94A3B8"
                   />
                 </View>
                 <View style={{ flex: 1 }}>
@@ -2031,8 +2072,8 @@ export default function AdminDashboardScreen() {
                     value={customLng}
                     onChangeText={setCustomLng}
                     keyboardType="numeric"
-                    placeholder="103.2893"
-                    placeholderTextColor="#71717A"
+                    placeholder="103.2185"
+                    placeholderTextColor="#94A3B8"
                   />
                 </View>
               </View>
@@ -2042,8 +2083,8 @@ export default function AdminDashboardScreen() {
                 style={styles.coordTextInput}
                 value={customLocName}
                 onChangeText={setCustomLocName}
-                placeholder="เช่น หน้าห้างเสริมไทยคอมเพล็กซ์"
-                placeholderTextColor="#71717A"
+                placeholder="เช่น ตลาดสด อ.ศรีธาตุ หรือ อ.ท่าคันโท"
+                placeholderTextColor="#94A3B8"
               />
             </ScrollView>
 
@@ -2080,7 +2121,7 @@ export default function AdminDashboardScreen() {
                   <Text style={styles.breakdownTitle}>ยอดขาย & ค่า GP แยกรายร้านค้า</Text>
                 </View>
                 <Text style={styles.breakdownSub}>
-                  สรุปคำสั่งซื้อและส่วนแบ่งรายได้แพลตฟอร์ม (GP 7%) ของแต่ละร้านประจำวันนี้
+                  สรุปคำสั่งซื้อ ส่วนแบ่ง GP ตามอัตราจริง และรายได้ระบบของแต่ละร้านประจำวันนี้
                 </Text>
               </View>
               <TouchableOpacity
@@ -2110,15 +2151,17 @@ export default function AdminDashboardScreen() {
               </View>
               <View style={styles.breakdownKpiDivider} />
               <View style={styles.breakdownKpiItem}>
-                <Text style={[styles.breakdownKpiLabel, { color: '#4ADE80' }]}>🏷️ รายได้ GP 7% รวม</Text>
-                <Text style={[styles.breakdownKpiVal, { color: '#4ADE80' }]}>฿{breakdownTotals.total_gp.toFixed(2)}</Text>
+                <Text style={[styles.breakdownKpiLabel, { color: '#15803D' }]}>🏷️ รายได้ GP + ค่าระบบ</Text>
+                <Text style={[styles.breakdownKpiVal, { color: '#15803D' }]}>
+                  ฿{(breakdownTotals.total_gp + todayRevenueReport.totalSystemFee).toFixed(2)}
+                </Text>
               </View>
             </View>
 
             {/* Net Payout Callout */}
             <View style={styles.netPayoutCallout}>
               <Text style={styles.netPayoutCalloutText}>
-                💵 ยอดที่ต้องโอนให้ร้านค้าสุทธิ (93%): <Text style={{ color: '#4ADE80', fontWeight: '900' }}>฿{breakdownTotals.total_payout.toFixed(2)} บาท</Text> • โอนตามยอดที่ร้านค้าแจ้งถอนเข้ามา (ไม่ใช้รอบโอน)
+                💵 ยอดที่ต้องโอนให้ร้านค้าสุทธิ (หลังหัก GP & ค่าระบบตามจริง): <Text style={{ color: '#15803D', fontWeight: '900' }}>฿{breakdownTotals.total_payout.toFixed(2)} บาท</Text> • โอนตามยอดที่ร้านค้าแจ้งถอนเข้ามา (ไม่ใช้รอบโอน)
               </Text>
             </View>
 
@@ -2129,13 +2172,13 @@ export default function AdminDashboardScreen() {
                 <TextInput
                   style={styles.breakdownSearchInput}
                   placeholder="ค้นหาชื่อร้านค้า หรือเลขออเดอร์..."
-                  placeholderTextColor="#71717A"
+                  placeholderTextColor="#94A3B8"
                   value={breakdownSearch}
                   onChangeText={setBreakdownSearch}
                 />
                 {breakdownSearch ? (
                   <TouchableOpacity onPress={() => setBreakdownSearch('')}>
-                    <Text style={{ color: '#A1A1AA', fontSize: 14 }}>✕</Text>
+                    <Text style={{ color: '#475569', fontSize: 14 }}>✕</Text>
                   </TouchableOpacity>
                 ) : null}
               </View>
@@ -2189,7 +2232,10 @@ export default function AdminDashboardScreen() {
               ) : (
                 filteredBreakdown.map((shop) => {
                   const isExpanded = !!expandedShopIds[shop.shop_id];
-                  const percentOfGmv = ((shop.gmv / breakdownTotals.total_gmv) * 100).toFixed(1);
+                  const percentOfGmv =
+                    breakdownTotals.total_gmv > 0
+                      ? ((shop.gmv / breakdownTotals.total_gmv) * 100).toFixed(1)
+                      : '0.0';
 
                   return (
                     <View key={`shop-bd-${shop.shop_id}`} style={styles.shopBreakdownCard}>
@@ -2227,14 +2273,14 @@ export default function AdminDashboardScreen() {
                           <Text style={styles.shopMetricVal}>฿{shop.gmv.toLocaleString()} ({percentOfGmv}%)</Text>
                         </View>
                         <View style={styles.shopMetricCol}>
-                          <Text style={[styles.shopMetricLabel, { color: '#FACC15' }]}>🏷️ GP 7% (แพลตฟอร์ม)</Text>
-                          <Text style={[styles.shopMetricVal, { color: '#FACC15', fontWeight: '900' }]}>
+                          <Text style={[styles.shopMetricLabel, { color: '#B45309' }]}>🏷️ GP {shop.gp_percent}% (แพลตฟอร์ม)</Text>
+                          <Text style={[styles.shopMetricVal, { color: '#B45309', fontWeight: '900' }]}>
                             ฿{shop.gp_amount.toFixed(2)}
                           </Text>
                         </View>
                         <View style={styles.shopMetricCol}>
-                          <Text style={[styles.shopMetricLabel, { color: '#4ADE80' }]}>💵 ยอดโอนร้านสุทธิ (93%)</Text>
-                          <Text style={[styles.shopMetricVal, { color: '#4ADE80', fontWeight: '900' }]}>
+                          <Text style={[styles.shopMetricLabel, { color: '#15803D' }]}>💵 ยอดโอนร้านสุทธิ</Text>
+                          <Text style={[styles.shopMetricVal, { color: '#15803D', fontWeight: '900' }]}>
                             ฿{shop.merchant_payout.toFixed(2)}
                           </Text>
                         </View>
@@ -2294,7 +2340,7 @@ export default function AdminDashboardScreen() {
                                   👤 {o.customer_name} ({o.customer_phone})
                                 </Text>
                                 <Text style={styles.orderRiderText}>
-                                  🛵 ไรเดอร์: <Text style={{ color: '#FFFFFF', fontWeight: '700' }}>{o.rider_name}</Text>
+                                  🛵 ไรเดอร์: <Text style={{ color: '#0F172A', fontWeight: '700' }}>{o.rider_name}</Text>
                                 </Text>
                               </View>
                               <Text style={styles.orderAddressText} numberOfLines={1}>
@@ -2328,11 +2374,14 @@ export default function AdminDashboardScreen() {
                                   </Text>
                                 </View>
                                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-                                  <Text style={[styles.orderFinText, { color: '#4ADE80' }]}>
-                                    GP 7%: <Text style={[styles.orderFinBold, { color: '#4ADE80' }]}>฿{o.gp_amount.toFixed(2)}</Text>
+                                  <Text style={[styles.orderFinText, { color: '#15803D' }]}>
+                                    GP ({o.gp_percent || 5}%): <Text style={[styles.orderFinBold, { color: '#15803D' }]}>฿{o.gp_amount.toFixed(2)}</Text>
+                                    </Text>
+                                    <Text style={[styles.orderFinText, { color: '#EF4444' }]}>
+                                      ค่าระบบ: <Text style={[styles.orderFinBold, { color: '#EF4444' }]}>-฿{Number((o as any).merchant_platform_fee ?? 2).toFixed(2)}</Text>
                                   </Text>
-                                  <Text style={[styles.orderFinText, { color: '#4ADE80' }]}>
-                                    ร้านรับสุทธิ: <Text style={[styles.orderFinBold, { color: '#4ADE80' }]}>฿{o.merchant_payout.toFixed(2)}</Text>
+                                  <Text style={[styles.orderFinText, { color: '#15803D' }]}>
+                                    ร้านรับสุทธิ: <Text style={[styles.orderFinBold, { color: '#15803D' }]}>฿{o.merchant_payout.toFixed(2)}</Text>
                                   </Text>
                                 </View>
                               </View>
@@ -2380,7 +2429,7 @@ export default function AdminDashboardScreen() {
                   </View>
                 </View>
                 <Text style={styles.monthlyModalSub}>
-                  วิเคราะห์ยอดขายรวม (GMV) ค่าคอมมิชชั่น GP 7% และคำสั่งซื้อย้อนหลัง 12 เดือนเต็ม
+                  วิเคราะห์ยอดขายรวม (GMV) รายได้ GP ตามขั้นบันไดจริง รายได้ระบบ และคำสั่งซื้อย้อนหลัง 12 เดือน
                 </Text>
               </View>
               <TouchableOpacity
@@ -2414,8 +2463,8 @@ export default function AdminDashboardScreen() {
                     </View>
                     <View style={styles.annualStatDivider} />
                     <View style={styles.annualStatBox}>
-                      <Text style={styles.annualStatLabel}>รายได้ GP แพลตฟอร์ม (7%)</Text>
-                      <Text style={[styles.annualStatVal, { color: '#4ADE80' }]}>
+                      <Text style={styles.annualStatLabel}>รายได้ GP แพลตฟอร์มรวม</Text>
+                      <Text style={[styles.annualStatVal, { color: '#15803D' }]}>
                         ฿{annualSummary.annual_gp.toLocaleString()}
                       </Text>
                       <Text style={styles.annualStatHint}>คอมมิชชั่นสะสม</Text>
@@ -2423,7 +2472,7 @@ export default function AdminDashboardScreen() {
                     <View style={styles.annualStatDivider} />
                     <View style={styles.annualStatBox}>
                       <Text style={styles.annualStatLabel}>ออเดอร์สำเร็จทั้งปี</Text>
-                      <Text style={[styles.annualStatVal, { color: '#38BDF8' }]}>
+                      <Text style={[styles.annualStatVal, { color: '#0369A1' }]}>
                         {annualSummary.annual_orders.toLocaleString()}
                       </Text>
                       <Text style={styles.annualStatHint}>รายการอาหาร</Text>
@@ -2475,26 +2524,19 @@ export default function AdminDashboardScreen() {
                 </View>
               )}
 
-              {/* Month Selector Pills (Horizontal Scroll) */}
+              {/* Month Selector Dropdown */}
               <View style={styles.monthPillsSection}>
-                <Text style={styles.monthPillsTitle}>🗓️ เลือกเดือนที่ต้องการดูรายละเอียด (ย้อนหลัง 12 เดือน):</Text>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.monthPillsScroll}>
-                  {annualSummary?.months.map((m) => {
-                    const isSelected = m.month_id === selectedMonthId;
-                    return (
-                      <TouchableOpacity
-                        key={`pill-${m.month_id}`}
-                        style={[styles.monthPill, isSelected && styles.monthPillActive]}
-                        onPress={() => setSelectedMonthId(m.month_id)}
-                        activeOpacity={0.8}
-                      >
-                        <Text style={[styles.monthPillText, isSelected && styles.monthPillTextActive]}>
-                          {m.month_short_th} {m.is_current ? '(เดือนนี้)' : ''}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </ScrollView>
+                <CompactSelectDropdown
+                  label="🗓️ เลือกเดือนที่ต้องการดูรายละเอียด (ย้อนหลัง 12 เดือน):"
+                  title="เลือกเดือนที่ต้องการดูรายละเอียด"
+                  prefixIcon="🗓️"
+                  options={(annualSummary?.months || []).map((m) => ({
+                    label: `${m.month_short_th} ${m.is_current ? '(เดือนนี้)' : ''}`,
+                    value: m.month_id,
+                  }))}
+                  value={selectedMonthId}
+                  onSelect={(val) => setSelectedMonthId(String(val))}
+                />
               </View>
 
               {/* Selected Month Deep-Dive Details */}
@@ -2512,7 +2554,7 @@ export default function AdminDashboardScreen() {
                         )}
                       </View>
                       <Text style={styles.monthDetailsSub}>
-                        สรุปยอดจำหน่าย ค่าคอมมิชชั่น GP 7% และสถิติตลอดทั้งเดือน
+                        สรุปยอดจำหน่าย รายได้ GP ตามอัตราจริง รายได้ระบบ และสถิติตลอดทั้งเดือน
                       </Text>
                     </View>
                     {selectedMonthData.growth_mom_percent > 0 && (
@@ -2535,8 +2577,8 @@ export default function AdminDashboardScreen() {
 
                     <View style={styles.monthKpiBox}>
                       <Text style={styles.monthKpiIcon}>🏷️</Text>
-                      <Text style={styles.monthKpiLabel}>รายได้แพลตฟอร์ม (GP 7%)</Text>
-                      <Text style={[styles.monthKpiVal, { color: '#4ADE80' }]}>
+                      <Text style={styles.monthKpiLabel}>รายได้แพลตฟอร์ม (GP)</Text>
+                      <Text style={[styles.monthKpiVal, { color: '#15803D' }]}>
                         ฿{selectedMonthData.total_gp.toLocaleString()}
                       </Text>
                       <Text style={styles.monthKpiSub}>ค่าคอมมิชชั่นสุทธิ</Text>
@@ -2552,7 +2594,7 @@ export default function AdminDashboardScreen() {
                     <View style={styles.monthKpiBox}>
                       <Text style={styles.monthKpiIcon}>🤝</Text>
                       <Text style={styles.monthKpiLabel}>ยอดจ่ายร้านค้าพาร์ทเนอร์</Text>
-                      <Text style={[styles.monthKpiVal, { color: '#FACC15' }]}>
+                      <Text style={[styles.monthKpiVal, { color: '#B45309' }]}>
                         ฿{selectedMonthData.merchant_payout.toLocaleString()}
                       </Text>
                       <Text style={styles.monthKpiSub}>{selectedMonthData.active_shops} ร้านค้า • {selectedMonthData.active_riders} ไรเดอร์</Text>
@@ -2575,8 +2617,8 @@ export default function AdminDashboardScreen() {
                               <Text style={styles.weekMetricVal}>฿{w.gmv.toLocaleString()}</Text>
                             </View>
                             <View style={styles.weekRow}>
-                              <Text style={styles.weekMetricLabel}>ค่า GP 7%:</Text>
-                              <Text style={[styles.weekMetricVal, { color: '#4ADE80' }]}>฿{w.gp_amount.toLocaleString()}</Text>
+                              <Text style={styles.weekMetricLabel}>รายได้ GP:</Text>
+                              <Text style={[styles.weekMetricVal, { color: '#15803D' }]}>฿{w.gp_amount.toLocaleString()}</Text>
                             </View>
                             <View style={styles.weekRow}>
                               <Text style={styles.weekMetricLabel}>ออเดอร์:</Text>
@@ -2624,12 +2666,12 @@ export default function AdminDashboardScreen() {
                               <Text style={styles.financeVal}>฿{shop.gmv.toLocaleString()}</Text>
                             </View>
                             <View style={styles.financeCol}>
-                              <Text style={styles.financeLabel}>ค่า GP 7%</Text>
-                              <Text style={[styles.financeVal, { color: '#4ADE80' }]}>฿{shop.gp_amount.toLocaleString()}</Text>
+                              <Text style={styles.financeLabel}>รายได้ GP</Text>
+                              <Text style={[styles.financeVal, { color: '#15803D' }]}>฿{shop.gp_amount.toLocaleString()}</Text>
                             </View>
                             <View style={[styles.financeCol, { alignItems: 'flex-end' }]}>
                               <Text style={styles.financeLabel}>จ่ายให้ร้านค้า</Text>
-                              <Text style={[styles.financeVal, { color: '#FACC15' }]}>฿{shop.merchant_payout.toLocaleString()}</Text>
+                              <Text style={[styles.financeVal, { color: '#B45309' }]}>฿{shop.merchant_payout.toLocaleString()}</Text>
                             </View>
                           </View>
                         </View>
@@ -2641,7 +2683,7 @@ export default function AdminDashboardScreen() {
             </ScrollView>
 
             {/* Modal Footer */}
-            <View style={styles.monthlyModalFooter}>
+            <View style={[styles.monthlyModalFooter, { paddingBottom: sheetBottomPad }]}>
               <TouchableOpacity
                 style={styles.monthlyCloseBtn}
                 onPress={() => setShowMonthlyModal(false)}
@@ -2690,7 +2732,7 @@ export default function AdminDashboardScreen() {
             <View style={styles.withdrawalSummaryGrid}>
               <View style={[styles.withdrawalSummaryCard, { borderColor: '#FACC15' }]}>
                 <Text style={styles.withdrawalSummaryLabel}>⏳ รอโอนตามยอดถอน</Text>
-                <Text style={[styles.withdrawalSummaryVal, { color: '#FACC15' }]}>
+                <Text style={[styles.withdrawalSummaryVal, { color: '#B45309' }]}>
                   ฿{pendingWithdrawalSummary.totalAmount.toLocaleString()}
                 </Text>
                 <Text style={styles.withdrawalSummarySub}>
@@ -2711,7 +2753,7 @@ export default function AdminDashboardScreen() {
                 <Text style={styles.withdrawalSummaryVal}>
                   {pendingWithdrawalSummary.merchantCount} รายการ
                 </Text>
-                <Text style={styles.withdrawalSummarySub}>ยอดขายหลังหัก GP 7%</Text>
+                <Text style={styles.withdrawalSummarySub}>ยอดขายหลังหัก GP & ค่าระบบ</Text>
               </View>
             </View>
 
@@ -2947,7 +2989,7 @@ export default function AdminDashboardScreen() {
                     {item.status === 'completed' && (
                       <View style={styles.completedDetailBox}>
                         <Text style={styles.completedRefText}>
-                          🧾 รหัสอ้างอิงโอนเงิน: <Text style={{ color: '#4ADE80', fontWeight: 'bold' }}>{item.transfer_ref}</Text>
+                          🧾 รหัสอ้างอิงโอนเงิน: <Text style={{ color: '#15803D', fontWeight: 'bold' }}>{item.transfer_ref}</Text>
                         </Text>
                         {item.completed_at && (
                           <Text style={styles.completedTimeText}>
@@ -3004,7 +3046,7 @@ export default function AdminDashboardScreen() {
             </ScrollView>
 
             {/* Modal Footer */}
-            <View style={styles.monthlyModalFooter}>
+            <View style={[styles.monthlyModalFooter, { paddingBottom: sheetBottomPad }]}>
               <TouchableOpacity
                 style={styles.monthlyCloseBtn}
                 onPress={() => setShowWithdrawalModal(false)}
@@ -3054,7 +3096,7 @@ export default function AdminDashboardScreen() {
 
                 <View style={styles.subModalDetailRow}>
                   <Text style={styles.subModalDetailLabel}>เลขบัญชี/พร้อมเพย์:</Text>
-                  <Text style={[styles.subModalDetailVal, { color: '#FACC15', fontWeight: 'bold' }]}>
+                  <Text style={[styles.subModalDetailVal, { color: '#B45309', fontWeight: 'bold' }]}>
                     {selectedWithdrawal.account_number}
                   </Text>
                 </View>
@@ -3079,7 +3121,7 @@ export default function AdminDashboardScreen() {
                   value={transferRefInput}
                   onChangeText={setTransferRefInput}
                   placeholder="เช่น TRF-20261110-8842"
-                  placeholderTextColor="#71717A"
+                  placeholderTextColor="#94A3B8"
                 />
 
                 <Text style={styles.inputFieldLabel}>บันทึกช่วยจำแอดมิน (ไม่บังคับ):</Text>
@@ -3088,7 +3130,7 @@ export default function AdminDashboardScreen() {
                   value={adminNoteInput}
                   onChangeText={setAdminNoteInput}
                   placeholder="เช่น โอนผ่าน K-Biz เรียบร้อย"
-                  placeholderTextColor="#71717A"
+                  placeholderTextColor="#94A3B8"
                 />
               </View>
             )}
@@ -3150,7 +3192,7 @@ export default function AdminDashboardScreen() {
 
                 <View style={styles.subModalDetailRow}>
                   <Text style={styles.subModalDetailLabel}>ยอดเงินที่ขอถอน:</Text>
-                  <Text style={[styles.subModalDetailVal, { color: '#F87171', fontWeight: 'bold' }]}>
+                  <Text style={[styles.subModalDetailVal, { color: '#DC2626', fontWeight: 'bold' }]}>
                     ฿{selectedWithdrawal.amount.toLocaleString()}
                   </Text>
                 </View>
@@ -3162,7 +3204,7 @@ export default function AdminDashboardScreen() {
                   value={rejectReasonInput}
                   onChangeText={setRejectReasonInput}
                   placeholder="ระบุเหตุผล เช่น ข้อมูลบัญชีไม่ถูกต้อง หรือชื่อบัญชีไม่ตรง"
-                  placeholderTextColor="#71717A"
+                  placeholderTextColor="#94A3B8"
                 />
               </View>
             )}
@@ -3193,6 +3235,535 @@ export default function AdminDashboardScreen() {
           </View>
         </View>
       </Modal>
+
+      {/* Modal: Platform Revenue Deep-Dive Breakdown (GP by Exact % + System Fee Customer vs Merchant) */}
+      <Modal
+        visible={showRevenueDetailModal}
+        animationType="slide"
+        transparent={true}
+        onRequestClose={() => setShowRevenueDetailModal(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.breakdownModalContent}>
+            <View style={styles.breakdownHeader}>
+              <View style={{ flex: 1, marginRight: 10 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  <Text style={{ fontSize: 22 }}>💎</Text>
+                  <Text style={styles.breakdownTitle}>เจาะลึกรายได้แพลตฟอร์ม</Text>
+                </View>
+                <Text style={styles.breakdownSub}>
+                  แยกรายได้ตามอัตรา GP แต่ละ % และรายได้ระบบจากลูกค้า vs ร้านค้า (ข้อมูลจริง 100%)
+                </Text>
+              </View>
+              <TouchableOpacity
+                style={styles.modalCloseBtn}
+                onPress={() => setShowRevenueDetailModal(false)}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.modalCloseText}>✕</Text>
+              </TouchableOpacity>
+            </View>
+
+            {/* Period Filter Tabs */}
+            <View style={{ flexDirection: 'row', gap: 8, paddingHorizontal: 16, paddingBottom: 12 }}>
+              {(
+                [
+                  { id: 'today', label: 'วันนี้' },
+                  { id: 'month', label: 'เดือนนี้' },
+                  { id: 'year', label: 'ปีนี้' },
+                  { id: 'all', label: 'ทั้งหมด' },
+                ] as Array<{ id: RevenuePeriodFilter; label: string }>
+              ).map((tab) => {
+                const active = revenueModalPeriod === tab.id;
+                return (
+                  <TouchableOpacity
+                    key={tab.id}
+                    onPress={() => setRevenueModalPeriod(tab.id)}
+                    style={{
+                      flex: 1,
+                      paddingVertical: 8,
+                      borderRadius: 10,
+                      alignItems: 'center',
+                      backgroundColor: active ? '#FACC15' : '#F8FAFC',
+                      borderWidth: 1,
+                      borderColor: active ? '#FACC15' : '#E2E8F0',
+                    }}
+                    activeOpacity={0.8}
+                  >
+                    <Text
+                      style={{
+                        color: active ? '#000000' : '#334155',
+                        fontSize: 12,
+                        fontWeight: '800',
+                      }}
+                    >
+                      {tab.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            <ScrollView style={styles.breakdownListScroll} contentContainerStyle={{ paddingBottom: 32, paddingHorizontal: 16 }}>
+              {/* Total Revenue Summary Hero Card */}
+              <View
+                style={{
+                  backgroundColor: '#F8FAFC',
+                  borderRadius: 16,
+                  padding: 16,
+                  borderWidth: 1,
+                  borderColor: '#E2E8F0',
+                  marginBottom: 14,
+                }}
+              >
+                <Text style={{ color: '#475569', fontSize: 12, fontWeight: '700' }}>
+                  💎 รายได้แพลตฟอร์มรวมทั้งหมด ({selectedRevenueReport.totalOrders} ออเดอร์ • GMV ฿{selectedRevenueReport.totalGmv.toLocaleString()})
+                </Text>
+                <Text style={{ color: '#15803D', fontSize: 30, fontWeight: '900', marginTop: 4 }}>
+                  ฿{selectedRevenueReport.totalPlatformRevenue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                </Text>
+
+                {/* Stacked Share Bar */}
+                <View
+                  style={{
+                    height: 10,
+                    borderRadius: 999,
+                    backgroundColor: '#F1F5F9',
+                    overflow: 'hidden',
+                    flexDirection: 'row',
+                    marginTop: 12,
+                    marginBottom: 12,
+                  }}
+                >
+                  <View
+                    style={{
+                      width: `${selectedRevenueReport.gpSharePercent}%`,
+                      backgroundColor: '#4ADE80',
+                      height: '100%',
+                    }}
+                  />
+                  <View
+                    style={{
+                      width: `${selectedRevenueReport.systemFeeSharePercent}%`,
+                      backgroundColor: '#FACC15',
+                      height: '100%',
+                    }}
+                  />
+                </View>
+
+                <View style={{ flexDirection: 'row', gap: 10 }}>
+                  <View
+                    style={{
+                      flex: 1,
+                      backgroundColor: '#DCFCE7',
+                      borderRadius: 12,
+                      padding: 12,
+                      borderWidth: 1,
+                      borderColor: '#86EFAC',
+                    }}
+                  >
+                    <Text style={{ color: '#15803D', fontSize: 11, fontWeight: '700' }}>
+                      🏷️ รายได้จาก GP รวม
+                    </Text>
+                    <Text style={{ color: '#15803D', fontSize: 18, fontWeight: '900', marginTop: 2 }}>
+                      ฿{selectedRevenueReport.totalGp.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </Text>
+                    <Text style={{ color: '#166534', fontSize: 11, marginTop: 2 }}>
+                      สัดส่วน {selectedRevenueReport.gpSharePercent}% ของรายได้รวม
+                    </Text>
+                  </View>
+
+                  <View
+                    style={{
+                      flex: 1,
+                      backgroundColor: '#FEF9C3',
+                      borderRadius: 12,
+                      padding: 12,
+                      borderWidth: 1,
+                      borderColor: '#FDE047',
+                    }}
+                  >
+                    <Text style={{ color: '#B45309', fontSize: 11, fontWeight: '700' }}>
+                      ⚙️ รายได้ระบบรวม (System Fee)
+                    </Text>
+                    <Text style={{ color: '#B45309', fontSize: 18, fontWeight: '900', marginTop: 2 }}>
+                      ฿{selectedRevenueReport.totalSystemFee.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </Text>
+                    <Text style={{ color: '#92400E', fontSize: 11, marginTop: 2 }}>
+                      สัดส่วน {selectedRevenueReport.systemFeeSharePercent}% ของรายได้รวม
+                    </Text>
+                  </View>
+                </View>
+              </View>
+
+              {/* Section 1: GP Breakdown by Exact Percentage Rate */}
+              <View
+                style={{
+                  backgroundColor: '#F8FAFC',
+                  borderRadius: 16,
+                  padding: 14,
+                  borderWidth: 1,
+                  borderColor: '#E2E8F0',
+                  marginBottom: 14,
+                }}
+              >
+                <Text style={{ color: '#0F172A', fontSize: 15, fontWeight: '900', marginBottom: 4 }}>
+                  🏷️ 1. รายได้จาก GP แยกตามแต่ละอัตรา %
+                </Text>
+                <Text style={{ color: '#475569', fontSize: 12, marginBottom: 10 }}>
+                  แสดงยอดเงินจริงที่เก็บได้จากแต่ละระดับ GP (เช่น 5%, 7%, 10% หรืออัตราที่ปรับเอง)
+                </Text>
+
+                {selectedRevenueReport.gpByRate.length === 0 ? (
+                  <View style={{ paddingVertical: 14, alignItems: 'center' }}>
+                    <Text style={{ color: '#64748B', fontSize: 13 }}>
+                      ยังไม่มีออเดอร์จริงในช่วงเวลานี้
+                    </Text>
+                  </View>
+                ) : (
+                  selectedRevenueReport.gpByRate.map((bucket) => (
+                    <View
+                      key={`gp-rate-${bucket.gpPercent}`}
+                      style={{
+                        backgroundColor: '#FFFFFF',
+                        borderRadius: 12,
+                        padding: 12,
+                        marginBottom: 8,
+                        borderWidth: 1,
+                        borderColor: '#E2E8F0',
+                      }}
+                    >
+                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                          <View
+                            style={{
+                              backgroundColor: bucket.gpPercent > 0 ? '#DCFCE7' : '#F1F5F9',
+                              paddingHorizontal: 10,
+                              paddingVertical: 4,
+                              borderRadius: 8,
+                            }}
+                          >
+                            <Text style={{ color: bucket.gpPercent > 0 ? '#15803D' : '#334155', fontWeight: '900', fontSize: 12 }}>
+                              {bucket.label}
+                            </Text>
+                          </View>
+                          <Text style={{ color: '#475569', fontSize: 12 }}>
+                            {bucket.ordersCount} ออเดอร์{bucket.shopCount > 0 ? ` • ${bucket.shopCount} ร้าน` : ''}
+                          </Text>
+                        </View>
+                        <Text style={{ color: '#15803D', fontSize: 16, fontWeight: '900' }}>
+                          ฿{bucket.gpAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        </Text>
+                      </View>
+
+                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 6 }}>
+                        <Text style={{ color: '#64748B', fontSize: 11 }}>
+                          ยอดอาหารฐานคำนวณ: ฿{bucket.foodSales.toLocaleString()} (GMV ฿{bucket.gmv.toLocaleString()})
+                        </Text>
+                        <Text style={{ color: '#15803D', fontSize: 11, fontWeight: '700' }}>
+                          {bucket.shareOfGpPercent}% ของ GP • {bucket.shareOfTotalPercent}% ของรวม
+                        </Text>
+                      </View>
+                    </View>
+                  ))
+                )}
+              </View>
+
+              {/* Section 2: System Fee Breakdown (Customer vs Merchant) */}
+              <View
+                style={{
+                  backgroundColor: '#F8FAFC',
+                  borderRadius: 16,
+                  padding: 14,
+                  borderWidth: 1,
+                  borderColor: '#E2E8F0',
+                  marginBottom: 14,
+                }}
+              >
+                <Text style={{ color: '#0F172A', fontSize: 15, fontWeight: '900', marginBottom: 4 }}>
+                  ⚙️ 2. รายได้ของระบบแยกตามผู้ชำระ (ลูกค้า vs ร้านค้า)
+                </Text>
+                <Text style={{ color: '#475569', fontSize: 12, marginBottom: 12 }}>
+                  ค่าบริการระบบที่จัดเก็บแยกฝั่งชัดเจน (ไรเดอร์รับค่ารอบ 100% ไม่เก็บค่าระบบ 0฿)
+                </Text>
+
+                <View style={{ flexDirection: 'row', gap: 10 }}>
+                  {/* Customer System Fee Card */}
+                  <View
+                    style={{
+                      flex: 1,
+                      backgroundColor: '#FFFFFF',
+                      borderRadius: 12,
+                      padding: 12,
+                      borderWidth: 1,
+                      borderColor: '#93C5FD',
+                    }}
+                  >
+                    <Text style={{ color: '#1D4ED8', fontSize: 12, fontWeight: '800' }}>
+                      👤 จากฝั่งลูกค้า
+                    </Text>
+                    <Text style={{ color: '#1D4ED8', fontSize: 22, fontWeight: '900', marginTop: 4 }}>
+                      ฿{selectedRevenueReport.systemFeeByPayer.customer.totalAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </Text>
+                    <Text style={{ color: '#475569', fontSize: 11, marginTop: 2 }}>
+                      {selectedRevenueReport.systemFeeByPayer.customer.ordersCount} ออเดอร์ ({selectedRevenueReport.systemFeeByPayer.customer.shareOfSystemFeePercent}% ของค่าระบบ)
+                    </Text>
+
+                    <View style={{ marginTop: 8, paddingTop: 8, borderTopWidth: 1, borderTopColor: '#E2E8F0', gap: 4 }}>
+                      <Text style={{ color: '#334155', fontSize: 11 }}>
+                        🍽️ สั่งอาหาร: ฿{selectedRevenueReport.systemFeeByPayer.customer.byOrderType.food.amount.toLocaleString()} ({selectedRevenueReport.systemFeeByPayer.customer.byOrderType.food.ordersCount})
+                      </Text>
+                      <Text style={{ color: '#334155', fontSize: 11 }}>
+                        🛵 เรียกรถ: ฿{selectedRevenueReport.systemFeeByPayer.customer.byOrderType.ride.amount.toLocaleString()} ({selectedRevenueReport.systemFeeByPayer.customer.byOrderType.ride.ordersCount})
+                      </Text>
+                      {selectedRevenueReport.systemFeeByPayer.customer.byOrderType.other.ordersCount > 0 && (
+                        <Text style={{ color: '#334155', fontSize: 11 }}>
+                          📦 อื่นๆ: ฿{selectedRevenueReport.systemFeeByPayer.customer.byOrderType.other.amount.toLocaleString()} ({selectedRevenueReport.systemFeeByPayer.customer.byOrderType.other.ordersCount})
+                        </Text>
+                      )}
+                      {selectedRevenueReport.systemFeeByPayer.customer.byFeeAmount.map((fb) => (
+                        <Text key={`cf-${fb.feePerOrder}`} style={{ color: '#1D4ED8', fontSize: 11 }}>
+                          • อัตรา ฿{fb.feePerOrder}/บิล × {fb.ordersCount} = ฿{fb.totalAmount.toLocaleString()}
+                        </Text>
+                      ))}
+                    </View>
+                  </View>
+
+                  {/* Merchant System Fee Card */}
+                  <View
+                    style={{
+                      flex: 1,
+                      backgroundColor: '#FFFFFF',
+                      borderRadius: 12,
+                      padding: 12,
+                      borderWidth: 1,
+                      borderColor: '#FDE047',
+                    }}
+                  >
+                    <Text style={{ color: '#B45309', fontSize: 12, fontWeight: '800' }}>
+                      🏪 จากฝั่งร้านค้า
+                    </Text>
+                    <Text style={{ color: '#B45309', fontSize: 22, fontWeight: '900', marginTop: 4 }}>
+                      ฿{selectedRevenueReport.systemFeeByPayer.merchant.totalAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </Text>
+                    <Text style={{ color: '#475569', fontSize: 11, marginTop: 2 }}>
+                      {selectedRevenueReport.systemFeeByPayer.merchant.ordersCount} ออเดอร์ ({selectedRevenueReport.systemFeeByPayer.merchant.shareOfSystemFeePercent}% ของค่าระบบ)
+                    </Text>
+
+                    <View style={{ marginTop: 8, paddingTop: 8, borderTopWidth: 1, borderTopColor: '#E2E8F0', gap: 4 }}>
+                      {selectedRevenueReport.systemFeeByPayer.merchant.byFeeAmount.length === 0 ? (
+                        <Text style={{ color: '#64748B', fontSize: 11 }}>ยังไม่มีรายการเก็บค่าระบบร้านค้า</Text>
+                      ) : (
+                        selectedRevenueReport.systemFeeByPayer.merchant.byFeeAmount.map((fb) => (
+                          <Text key={`mf-${fb.feePerOrder}`} style={{ color: '#92400E', fontSize: 11 }}>
+                            • อัตรา ฿{fb.feePerOrder}/บิล × {fb.ordersCount} = ฿{fb.totalAmount.toLocaleString()}
+                          </Text>
+                        ))
+                      )}
+                    </View>
+                  </View>
+                </View>
+              </View>
+
+              {/* Section 3: Per-Shop / Per-Service Platform Revenue Detail */}
+              <View
+                style={{
+                  backgroundColor: '#F8FAFC',
+                  borderRadius: 16,
+                  padding: 14,
+                  borderWidth: 1,
+                  borderColor: '#E2E8F0',
+                }}
+              >
+                <Text style={{ color: '#0F172A', fontSize: 15, fontWeight: '900', marginBottom: 4 }}>
+                  🏪 3. รายละเอียดรายได้แพลตฟอร์มแยกรายร้าน / บริการ
+                </Text>
+                <Text style={{ color: '#475569', fontSize: 12, marginBottom: 10 }}>
+                  ดูครบทั้ง GP, ค่าระบบจากลูกค้า และค่าระบบจากร้านค้าของแต่ละร้าน
+                </Text>
+
+                {selectedRevenueReport.byShop.length === 0 ? (
+                  <View style={{ paddingVertical: 14, alignItems: 'center' }}>
+                    <Text style={{ color: '#64748B', fontSize: 13 }}>
+                      ยังไม่มีข้อมูลร้านค้าในช่วงเวลานี้
+                    </Text>
+                  </View>
+                ) : (
+                  selectedRevenueReport.byShop.map((shop) => (
+                    <View
+                      key={`rev-shop-${shop.merchantId}-${shop.shopName}`}
+                      style={{
+                        backgroundColor: '#FFFFFF',
+                        borderRadius: 12,
+                        padding: 12,
+                        marginBottom: 8,
+                        borderWidth: 1,
+                        borderColor: '#E2E8F0',
+                      }}
+                    >
+                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <View style={{ flex: 1, marginRight: 8 }}>
+                          <Text style={{ color: '#0F172A', fontSize: 14, fontWeight: '800' }} numberOfLines={1}>
+                            {shop.shopName}
+                          </Text>
+                          <Text style={{ color: '#475569', fontSize: 11, marginTop: 2 }}>
+                            {shop.ordersCount} ออเดอร์ • GMV ฿{shop.gmv.toLocaleString()} • อัตรา GP: {shop.gpRatesUsed.map((r) => `${r}%`).join(', ')}
+                          </Text>
+                        </View>
+                        <View style={{ alignItems: 'flex-end' }}>
+                          <Text style={{ color: '#475569', fontSize: 10 }}>รายได้แพลตฟอร์ม</Text>
+                          <Text style={{ color: '#15803D', fontSize: 15, fontWeight: '900' }}>
+                            ฿{shop.totalPlatformRevenue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          </Text>
+                        </View>
+                      </View>
+
+                      <View style={{ flexDirection: 'row', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
+                        <View style={{ backgroundColor: '#DCFCE7', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 }}>
+                          <Text style={{ color: '#15803D', fontSize: 11, fontWeight: '700' }}>
+                            GP: ฿{shop.gpAmount.toFixed(2)}
+                          </Text>
+                        </View>
+                        <View style={{ backgroundColor: '#DBEAFE', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 }}>
+                          <Text style={{ color: '#1D4ED8', fontSize: 11, fontWeight: '700' }}>
+                            ค่าระบบลูกค้า: ฿{shop.customerSystemFee.toFixed(2)}
+                          </Text>
+                        </View>
+                        <View style={{ backgroundColor: '#FEF9C3', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 }}>
+                          <Text style={{ color: '#B45309', fontSize: 11, fontWeight: '700' }}>
+                            ค่าระบบร้านค้า: ฿{shop.merchantSystemFee.toFixed(2)}
+                          </Text>
+                        </View>
+                      </View>
+                    </View>
+                  ))
+                )}
+              </View>
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Modal: Zone-Targeted Notification Inbox */}
+      <Modal
+        visible={notifModalVisible}
+        transparent={true}
+        animationType="slide"
+        onRequestClose={closeNotifModal}
+      >
+        <View style={styles.subModalBackdrop}>
+          <View style={styles.notifInboxCard}>
+            <View style={styles.notifInboxHeader}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.notifInboxTitle}>กล่องแจ้งเตือนตามสิทธิ์ & โซน</Text>
+                <Text style={styles.notifInboxSub}>
+                  {adminAccess?.sub_role === 'super_admin'
+                    ? zoneFilter.mode === 'all'
+                      ? 'Super Admin • แสดงทุกแจ้งเตือนจากทุกโซนและคำขอถอนเงินทั้งหมด'
+                      : `Super Admin • กรองเฉพาะ: ${zoneFilter.label}`
+                    : `แสดงเฉพาะแจ้งเตือนในขอบเขต: ${formatAdminAreaScope(adminAccess?.area_scope)}`}
+                </Text>
+                <Text style={[styles.notifInboxSub, { color: '#64748B', marginTop: 2 }]}>
+                  เมื่อเปิดดูและปิดหน้าต่างนี้ ระบบจะล้างสถานะ "ยังไม่อ่าน" ในมุมมองนี้ให้อัตโนมัติ
+                </Text>
+              </View>
+              <TouchableOpacity
+                onPress={closeNotifModal}
+                style={styles.notifCloseBtn}
+              >
+                <TabIcon name="close" size={18} color="#475569" />
+              </TouchableOpacity>
+            </View>
+
+            {unreadNotifsCount > 0 && (
+              <TouchableOpacity
+                style={styles.markAllReadBtn}
+                onPress={async () => {
+                  await AdminNotificationService.markAllAsReadForAdmin(adminAccess);
+                  await loadDashboard();
+                }}
+              >
+                <Text style={styles.markAllReadText}>
+                  ✓ ทำเครื่องหมายว่าอ่านแล้วทั้งหมด ({unreadNotifsCount})
+                </Text>
+              </TouchableOpacity>
+            )}
+
+            <ScrollView style={{ maxHeight: 460 }}>
+              {scopedNotifications.length === 0 ? (
+                <View style={styles.notifEmptyBox}>
+                  <TabIcon name="bell" size={32} color="#52525B" />
+                  <Text style={styles.notifEmptyTitle}>ไม่มีแจ้งเตือนสำหรับโซนของคุณในขณะนี้</Text>
+                  <Text style={styles.notifEmptySub}>
+                    ระบบจะแจ้งเตือนเฉพาะรายการที่เกิดขึ้นในโซนที่คุณรับผิดชอบเท่านั้น
+                  </Text>
+                </View>
+              ) : (
+                scopedNotifications.map((item) => {
+                  const zoneTag =
+                    item.geo?.district_name ||
+                    item.geo?.province_name ||
+                    item.geo?.zone_name ||
+                    'ทั่วไป';
+                  return (
+                    <TouchableOpacity
+                      key={item.id}
+                      style={[styles.notifItemRow, !item.is_read && styles.notifItemUnread]}
+                      onPress={async () => {
+                        await AdminNotificationService.markAsReadForAdmin(adminAccess, item.id);
+                        setNotifModalVisible(false);
+                        await loadDashboard();
+                        if (item.action_url) {
+                          router.push(item.action_url as any);
+                        }
+                      }}
+                      activeOpacity={0.85}
+                    >
+                      <View style={styles.notifItemTop}>
+                        <View style={styles.notifZonePill}>
+                          <Text style={styles.notifZonePillText}>📍 {zoneTag}</Text>
+                        </View>
+                        <Text style={styles.notifItemTime}>
+                          {new Date(item.created_at).toLocaleString('th-TH', {
+                            day: '2-digit',
+                            month: 'short',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </Text>
+                      </View>
+                      <Text style={styles.notifItemTitle}>{item.title}</Text>
+                      <Text style={styles.notifItemBody}>{item.body}</Text>
+                      {!item.is_read && (
+                        <Text style={styles.notifItemUnreadBadge}>● ยังไม่อ่าน • แตะเพื่อดำเนินการ</Text>
+                      )}
+                    </TouchableOpacity>
+                  );
+                })
+              )}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Zone Unlock Modal (6 Regions, 77 Provinces, 930 Districts) */}
+      <ZoneUnlockModal
+        visible={showZoneUnlockModal}
+        onClose={() => {
+          setShowZoneUnlockModal(false);
+          loadDashboard();
+        }}
+      />
+
+      {/* Super Admin GP & Platform Fee Settings Modal */}
+      <SuperAdminFeeSettingsModal
+        visible={showFeeSettingsModal}
+        onClose={() => {
+          setShowFeeSettingsModal(false);
+          loadDashboard();
+        }}
+        adminAccess={adminAccess}
+      />
     </SafeAreaView>
   );
 }
@@ -3200,7 +3771,7 @@ export default function AdminDashboardScreen() {
 const styles = StyleSheet.create({
   safeContainer: {
     flex: 1,
-    backgroundColor: '#050505',
+    backgroundColor: '#FFFFFF',
   },
   header: {
     flexDirection: 'row',
@@ -3210,8 +3781,8 @@ const styles = StyleSheet.create({
     paddingTop: Platform.OS === 'android' ? 36 : 10,
     paddingBottom: 14,
     borderBottomWidth: 1,
-    borderBottomColor: '#18181B',
-    backgroundColor: '#0A0A0A',
+    borderBottomColor: '#E2E8F0',
+    backgroundColor: '#FFFFFF',
   },
   brandRow: {
     flexDirection: 'row',
@@ -3232,22 +3803,22 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
   brandTitle: {
-    color: '#FACC15',
+    color: '#B45309',
     fontSize: 18,
     fontWeight: '900',
     letterSpacing: 1,
     marginRight: 8,
   },
   portalBadge: {
-    backgroundColor: '#1E1E22',
+    backgroundColor: '#F8FAFC',
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 6,
     borderWidth: 1,
-    borderColor: '#2F2F35',
+    borderColor: '#E2E8F0',
   },
   portalText: {
-    color: '#FACC15',
+    color: '#B45309',
     fontSize: 13,
     fontWeight: '800',
   },
@@ -3255,7 +3826,7 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 8,
-    backgroundColor: '#1E1E22',
+    backgroundColor: '#F8FAFC',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -3265,7 +3836,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   loadingText: {
-    color: '#A1A1AA',
+    color: '#475569',
     fontSize: 13,
     marginTop: 12,
   },
@@ -3277,7 +3848,7 @@ const styles = StyleSheet.create({
     paddingBottom: 40,
   },
   newMerchantNotificationBanner: {
-    backgroundColor: '#1E1B13',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1.5,
     borderColor: '#FACC15',
     borderRadius: 16,
@@ -3302,24 +3873,24 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
   newMerchantNotifTime: {
-    color: '#A1A1AA',
+    color: '#475569',
     fontSize: 11,
     fontWeight: '600',
   },
   newMerchantNotifTitle: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 16,
     fontWeight: '900',
     marginBottom: 4,
   },
   newMerchantNotifSub: {
-    color: '#FACC15',
+    color: '#B45309',
     fontSize: 13,
     fontWeight: '700',
     marginBottom: 4,
   },
   newMerchantNotifInfo: {
-    color: '#A1A1AA',
+    color: '#475569',
     fontSize: 12,
     lineHeight: 16,
     marginBottom: 10,
@@ -3332,15 +3903,15 @@ const styles = StyleSheet.create({
   },
   newMerchantNotifPill: {
     flex: 1,
-    backgroundColor: '#141416',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#2E2E33',
+    borderColor: '#E2E8F0',
     borderRadius: 8,
     paddingHorizontal: 8,
     paddingVertical: 6,
   },
   newMerchantNotifPillText: {
-    color: '#D4D4D8',
+    color: '#334155',
     fontSize: 11,
   },
   newMerchantNotifBtn: {
@@ -3355,9 +3926,9 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
   alertCard: {
-    backgroundColor: '#0E0E12',
+    backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     borderRadius: 16,
     padding: 16,
     marginBottom: 20,
@@ -3365,7 +3936,7 @@ const styles = StyleSheet.create({
   alertHeader: {
     fontSize: 14,
     fontWeight: '800',
-    color: '#FFFFFF',
+    color: '#0F172A',
   },
   categoryAlertRow: {
     flexDirection: 'row',
@@ -3375,95 +3946,95 @@ const styles = StyleSheet.create({
     borderRadius: 12,
   },
   categoryAlertRowGreen: {
-    backgroundColor: 'rgba(255, 255, 255, 0.03)',
+    backgroundColor: '#F1F5F9',
   },
   categoryAlertRowOrange: {
-    backgroundColor: 'rgba(255, 255, 255, 0.03)',
+    backgroundColor: '#F1F5F9',
   },
   categoryAlertRowAmber: {
-    backgroundColor: 'rgba(255, 255, 255, 0.03)',
+    backgroundColor: '#F1F5F9',
   },
   categoryAlertRowGold: {
-    backgroundColor: 'rgba(255, 255, 255, 0.03)',
+    backgroundColor: '#F1F5F9',
   },
   categoryAlertRowBlue: {
-    backgroundColor: 'rgba(255, 255, 255, 0.03)',
+    backgroundColor: '#F1F5F9',
   },
   categoryIconBox: {
     width: 38,
     height: 38,
     borderRadius: 10,
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#2A2A30',
+    borderColor: '#E2E8F0',
     alignItems: 'center',
     justifyContent: 'center',
   },
   categoryAlertTitle: {
     fontSize: 13,
     fontWeight: '700',
-    color: '#FFFFFF',
+    color: '#0F172A',
   },
   categoryAlertSub: {
     fontSize: 11,
-    color: '#D4D4D8',
+    color: '#334155',
     marginTop: 3,
   },
   categoryAlertSubMuted: {
     fontSize: 11,
-    color: '#71717A',
+    color: '#64748B',
     marginTop: 3,
   },
   categoryAlertBadge: {
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 8,
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#2A2A30',
+    borderColor: '#E2E8F0',
   },
   categoryAlertBadgeActive: {
-    backgroundColor: '#27272A',
-    borderColor: '#FFFFFF',
+    backgroundColor: '#F1F5F9',
+    borderColor: '#E2E8F0',
     borderWidth: 1.5,
   },
   categoryAlertBadgeText: {
     fontSize: 11,
     fontWeight: '700',
-    color: '#A1A1AA',
+    color: '#475569',
   },
   categoryAlertBadgeTextActive: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontWeight: '800',
   },
   badgeGreen: {
-    backgroundColor: '#27272A',
-    borderColor: '#FFFFFF',
+    backgroundColor: '#F1F5F9',
+    borderColor: '#E2E8F0',
     borderWidth: 1.5,
   },
   badgeOrange: {
-    backgroundColor: '#27272A',
-    borderColor: '#FFFFFF',
+    backgroundColor: '#F1F5F9',
+    borderColor: '#E2E8F0',
     borderWidth: 1.5,
   },
   badgeAmber: {
-    backgroundColor: '#27272A',
-    borderColor: '#FFFFFF',
+    backgroundColor: '#F1F5F9',
+    borderColor: '#E2E8F0',
     borderWidth: 1.5,
   },
   badgeGold: {
-    backgroundColor: '#27272A',
-    borderColor: '#FFFFFF',
+    backgroundColor: '#F1F5F9',
+    borderColor: '#E2E8F0',
     borderWidth: 1.5,
   },
   badgeBlue: {
-    backgroundColor: '#27272A',
-    borderColor: '#FFFFFF',
+    backgroundColor: '#F1F5F9',
+    borderColor: '#E2E8F0',
     borderWidth: 1.5,
   },
   badgeInactive: {
-    backgroundColor: '#18181B',
-    borderColor: '#2A2A30',
+    backgroundColor: '#F8FAFC',
+    borderColor: '#E2E8F0',
     borderWidth: 1,
   },
   alertRow: {
@@ -3474,12 +4045,12 @@ const styles = StyleSheet.create({
   },
   alertLabel: {
     fontSize: 13,
-    color: '#E4E4E7',
+    color: '#0F172A',
     fontWeight: '600',
     flex: 1,
   },
   alertBadge: {
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
     paddingVertical: 4,
     paddingHorizontal: 10,
     borderRadius: 8,
@@ -3490,7 +4061,7 @@ const styles = StyleSheet.create({
   alertBadgeText: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#A1A1AA',
+    color: '#475569',
   },
   alertBadgeTextHighlight: {
     color: '#FFFFFF',
@@ -3498,13 +4069,13 @@ const styles = StyleSheet.create({
   },
   alertDivider: {
     height: 1,
-    backgroundColor: '#24242A',
+    backgroundColor: '#F1F5F9',
     marginVertical: 8,
   },
   sectionTitle: {
     fontSize: 15,
     fontWeight: '800',
-    color: '#FFFFFF',
+    color: '#0F172A',
     marginBottom: 12,
   },
   todayHeaderRow: {
@@ -3514,7 +4085,7 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   viewBreakdownHeaderBtn: {
-    backgroundColor: '#1E1E22',
+    backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: '#FACC15',
     paddingVertical: 5,
@@ -3522,7 +4093,7 @@ const styles = StyleSheet.create({
     borderRadius: 8,
   },
   viewBreakdownHeaderText: {
-    color: '#FACC15',
+    color: '#B45309',
     fontSize: 12,
     fontWeight: '800',
   },
@@ -3533,18 +4104,18 @@ const styles = StyleSheet.create({
   },
   statCard: {
     flex: 1,
-    backgroundColor: '#121214',
+    backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#222225',
+    borderColor: '#E2E8F0',
     borderRadius: 14,
     padding: 12,
     alignItems: 'center',
   },
   statCardClickable: {
     flex: 1,
-    backgroundColor: '#121214',
+    backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#2F2F36',
+    borderColor: '#E2E8F0',
     borderRadius: 14,
     padding: 12,
     alignItems: 'center',
@@ -3552,7 +4123,7 @@ const styles = StyleSheet.create({
   statClickHint: {
     fontSize: 10,
     fontWeight: '700',
-    color: '#FACC15',
+    color: '#B45309',
     marginTop: 6,
   },
   statIcon: {
@@ -3561,14 +4132,14 @@ const styles = StyleSheet.create({
   },
   statLabel: {
     fontSize: 12,
-    color: '#A1A1AA',
+    color: '#475569',
     marginBottom: 4,
     textAlign: 'center',
   },
   statVal: {
     fontSize: 16,
     fontWeight: '900',
-    color: '#FFFFFF',
+    color: '#0F172A',
     textAlign: 'center',
   },
   fleetRow: {
@@ -3580,9 +4151,9 @@ const styles = StyleSheet.create({
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#121214',
+    backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#222225',
+    borderColor: '#E2E8F0',
     borderRadius: 14,
     padding: 14,
   },
@@ -3593,16 +4164,16 @@ const styles = StyleSheet.create({
   fleetVal: {
     fontSize: 18,
     fontWeight: '800',
-    color: '#FFFFFF',
+    color: '#0F172A',
   },
   fleetLabel: {
     fontSize: 13,
-    color: '#71717A',
+    color: '#64748B',
   },
   monthlyCard: {
-    backgroundColor: '#121214',
+    backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#222225',
+    borderColor: '#E2E8F0',
     borderRadius: 16,
     padding: 16,
     marginBottom: 20,
@@ -3610,7 +4181,7 @@ const styles = StyleSheet.create({
   monthlyTitle: {
     fontSize: 16,
     fontWeight: '800',
-    color: '#FFFFFF',
+    color: '#0F172A',
     marginBottom: 12,
   },
   monthlyGrid: {
@@ -3619,13 +4190,13 @@ const styles = StyleSheet.create({
   },
   monthlySub: {
     fontSize: 13,
-    color: '#A1A1AA',
+    color: '#475569',
     marginBottom: 4,
   },
   monthlyAmount: {
     fontSize: 22,
     fontWeight: '900',
-    color: '#FFFFFF',
+    color: '#0F172A',
   },
   ordersSection: {
     marginTop: 6,
@@ -3633,26 +4204,26 @@ const styles = StyleSheet.create({
   searchBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#121214',
+    backgroundColor: '#FFFFFF',
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#222225',
+    borderColor: '#E2E8F0',
     paddingHorizontal: 12,
     height: 46,
     marginBottom: 14,
   },
   searchInput: {
     flex: 1,
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 14,
   },
   searchBtn: {
     padding: 6,
   },
   orderItemCard: {
-    backgroundColor: '#121214',
+    backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#222225',
+    borderColor: '#E2E8F0',
     borderRadius: 14,
     padding: 14,
     marginBottom: 10,
@@ -3665,32 +4236,32 @@ const styles = StyleSheet.create({
   orderItemNo: {
     fontSize: 15,
     fontWeight: '800',
-    color: '#FACC15',
+    color: '#B45309',
   },
   orderStatusBadge: {
-    backgroundColor: '#1E1E22',
+    backgroundColor: '#F8FAFC',
     paddingVertical: 3,
     paddingHorizontal: 8,
     borderRadius: 6,
   },
   orderStatusText: {
     fontSize: 13,
-    color: '#D4D4D8',
+    color: '#334155',
     fontWeight: '700',
   },
   orderItemShop: {
     fontSize: 15,
     fontWeight: '700',
-    color: '#FFFFFF',
+    color: '#0F172A',
     marginBottom: 2,
   },
   orderItemCust: {
     fontSize: 13,
-    color: '#71717A',
+    color: '#64748B',
   },
   orderItemDivider: {
     height: 1,
-    backgroundColor: '#1F1F23',
+    backgroundColor: '#F1F5F9',
     marginVertical: 10,
   },
   orderItemFooter: {
@@ -3699,20 +4270,20 @@ const styles = StyleSheet.create({
   },
   orderItemAmount: {
     fontSize: 12,
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontWeight: '700',
   },
   orderItemGp: {
     fontSize: 12,
-    color: '#4ADE80',
+    color: '#15803D',
     fontWeight: '700',
   },
   logoutButton: {
     marginTop: 20,
     marginBottom: 30,
-    backgroundColor: '#1E1212',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#7F1D1D',
+    borderColor: '#FCA5A5',
     borderRadius: 14,
     paddingVertical: 14,
     alignItems: 'center',
@@ -3724,13 +4295,13 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   mapPillBadge: {
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: 6,
   },
   mapPillText: {
-    color: '#FACC15',
+    color: '#B45309',
     fontSize: 11,
     fontWeight: '700',
   },
@@ -3738,9 +4309,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: '#0F172A',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#1E3A8A',
+    borderColor: '#93C5FD',
     borderRadius: 14,
     padding: 14,
     marginBottom: 16,
@@ -3761,7 +4332,7 @@ const styles = StyleSheet.create({
   liveTrackingTitle: {
     fontSize: 14,
     fontWeight: '800',
-    color: '#FFFFFF',
+    color: '#0F172A',
   },
   liveBadgeOnline: {
     backgroundColor: '#15803D',
@@ -3777,7 +4348,7 @@ const styles = StyleSheet.create({
   },
   liveTrackingSubtitle: {
     fontSize: 12,
-    color: '#94A3B8',
+    color: '#475569',
     marginTop: 2,
   },
   liveTrackingActionBtn: {
@@ -3794,7 +4365,7 @@ const styles = StyleSheet.create({
   },
   modalSafeContainer: {
     flex: 1,
-    backgroundColor: '#09090B',
+    backgroundColor: '#FFFFFF',
   },
   modalHeader: {
     flexDirection: 'row',
@@ -3804,46 +4375,46 @@ const styles = StyleSheet.create({
     paddingTop: Platform.OS === 'android' ? 36 : 14,
     paddingBottom: 14,
     borderBottomWidth: 1,
-    borderBottomColor: '#27272A',
-    backgroundColor: '#121214',
+    borderBottomColor: '#E2E8F0',
+    backgroundColor: '#FFFFFF',
   },
   modalTitle: {
     fontSize: 17,
     fontWeight: '900',
-    color: '#FFFFFF',
+    color: '#0F172A',
   },
   modalSubtitle: {
     fontSize: 12,
-    color: '#A1A1AA',
+    color: '#475569',
     marginTop: 2,
   },
   modalCloseBtn: {
     width: 34,
     height: 34,
     borderRadius: 17,
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
     alignItems: 'center',
     justifyContent: 'center',
   },
   modalCloseText: {
     fontSize: 16,
-    color: '#E4E4E7',
+    color: '#0F172A',
     fontWeight: '700',
   },
   tabContainer: {
     flexDirection: 'row',
-    backgroundColor: '#121214',
+    backgroundColor: '#FFFFFF',
     paddingHorizontal: 16,
     paddingVertical: 8,
     borderBottomWidth: 1,
-    borderBottomColor: '#27272A',
+    borderBottomColor: '#E2E8F0',
     gap: 8,
   },
   tabBtn: {
     flex: 1,
     paddingVertical: 8,
     borderRadius: 8,
-    backgroundColor: '#1E1E22',
+    backgroundColor: '#F8FAFC',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -3853,7 +4424,7 @@ const styles = StyleSheet.create({
   tabText: {
     fontSize: 13,
     fontWeight: '700',
-    color: '#A1A1AA',
+    color: '#475569',
   },
   tabTextActive: {
     color: '#000000',
@@ -3864,10 +4435,10 @@ const styles = StyleSheet.create({
     padding: 16,
   },
   mapFrameCard: {
-    backgroundColor: '#121214',
+    backgroundColor: '#FFFFFF',
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     padding: 12,
     marginBottom: 16,
   },
@@ -3883,15 +4454,15 @@ const styles = StyleSheet.create({
   mapTargetTitle: {
     fontSize: 14,
     fontWeight: '800',
-    color: '#FFFFFF',
+    color: '#0F172A',
   },
   mapCoordsText: {
     fontSize: 11,
-    color: '#71717A',
+    color: '#64748B',
     marginTop: 1,
   },
   openExternalMapBtn: {
-    backgroundColor: '#1E293B',
+    backgroundColor: '#F1F5F9',
     borderWidth: 1,
     borderColor: '#38BDF8',
     paddingHorizontal: 10,
@@ -3899,25 +4470,25 @@ const styles = StyleSheet.create({
     borderRadius: 8,
   },
   openExternalMapText: {
-    color: '#38BDF8',
+    color: '#0369A1',
     fontSize: 12,
     fontWeight: '800',
   },
   nativeMapPlaceholder: {
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderRadius: 12,
     padding: 24,
     alignItems: 'center',
     justifyContent: 'center',
   },
   nativeMapTitle: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 15,
     fontWeight: '800',
     marginBottom: 4,
   },
   nativeMapDesc: {
-    color: '#A1A1AA',
+    color: '#475569',
     fontSize: 12,
     marginBottom: 14,
   },
@@ -3941,24 +4512,24 @@ const styles = StyleSheet.create({
   listSectionTitle: {
     fontSize: 15,
     fontWeight: '800',
-    color: '#FFFFFF',
+    color: '#0F172A',
   },
   listSectionHint: {
     fontSize: 12,
-    color: '#71717A',
+    color: '#64748B',
     marginTop: 2,
   },
   itemCard: {
-    backgroundColor: '#121214',
+    backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#222225',
+    borderColor: '#E2E8F0',
     borderRadius: 14,
     padding: 14,
     marginBottom: 10,
   },
   itemCardSelected: {
     borderColor: '#FACC15',
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
   },
   itemHeader: {
     flexDirection: 'row',
@@ -3970,7 +4541,7 @@ const styles = StyleSheet.create({
     width: 38,
     height: 38,
     borderRadius: 19,
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -3978,7 +4549,7 @@ const styles = StyleSheet.create({
     width: 38,
     height: 38,
     borderRadius: 19,
-    backgroundColor: '#1E293B',
+    backgroundColor: '#F1F5F9',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -3988,11 +4559,11 @@ const styles = StyleSheet.create({
   itemTitle: {
     fontSize: 14,
     fontWeight: '800',
-    color: '#FFFFFF',
+    color: '#0F172A',
   },
   itemMeta: {
     fontSize: 12,
-    color: '#A1A1AA',
+    color: '#475569',
     marginTop: 1,
   },
   statusPill: {
@@ -4001,32 +4572,32 @@ const styles = StyleSheet.create({
     borderRadius: 6,
   },
   statusPillGreen: {
-    backgroundColor: '#052E16',
+    backgroundColor: '#DCFCE7',
     borderWidth: 1,
-    borderColor: '#15803D',
+    borderColor: '#86EFAC',
   },
   statusPillYellow: {
-    backgroundColor: '#422006',
+    backgroundColor: '#FEF9C3',
     borderWidth: 1,
-    borderColor: '#A16207',
+    borderColor: '#FDE047',
   },
   statusPillRed: {
-    backgroundColor: '#450A0A',
+    backgroundColor: '#FEE2E2',
     borderWidth: 1,
-    borderColor: '#B91C1C',
+    borderColor: '#FCA5A5',
   },
   statusPillText: {
     fontSize: 11,
     fontWeight: '800',
   },
   statusPillTextGreen: {
-    color: '#4ADE80',
+    color: '#15803D',
   },
   statusPillTextYellow: {
-    color: '#FDE047',
+    color: '#B45309',
   },
   statusPillTextRed: {
-    color: '#F87171',
+    color: '#DC2626',
   },
   itemTelemetryRow: {
     flexDirection: 'row',
@@ -4036,7 +4607,7 @@ const styles = StyleSheet.create({
   },
   itemTelemetryText: {
     fontSize: 12,
-    color: '#D4D4D8',
+    color: '#334155',
     flex: 1,
   },
   telemetryBadges: {
@@ -4045,15 +4616,15 @@ const styles = StyleSheet.create({
   },
   telemetryTag: {
     fontSize: 11,
-    color: '#A1A1AA',
-    backgroundColor: '#1E1E22',
+    color: '#475569',
+    backgroundColor: '#F8FAFC',
     paddingHorizontal: 6,
     paddingVertical: 2,
     borderRadius: 4,
   },
   itemDivider: {
     height: 1,
-    backgroundColor: '#1F1F23',
+    backgroundColor: '#F1F5F9',
     marginVertical: 10,
   },
   itemActionRow: {
@@ -4069,72 +4640,72 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   actionBtnMap: {
-    backgroundColor: '#1E1E22',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#3F3F46',
+    borderColor: '#CBD5E1',
   },
   actionBtnActive: {
     borderColor: '#FACC15',
-    backgroundColor: '#372E08',
+    backgroundColor: '#FEF9C3',
   },
   actionBtnTextActive: {
-    color: '#FACC15',
+    color: '#B45309',
     fontWeight: '800',
   },
   resetFocusBtn: {
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 6,
     borderWidth: 1,
-    borderColor: '#52525B',
+    borderColor: '#CBD5E1',
   },
   resetFocusText: {
-    color: '#FACC15',
+    color: '#B45309',
     fontSize: 11,
     fontWeight: '800',
   },
   actionBtnExternal: {
-    backgroundColor: '#1E293B',
+    backgroundColor: '#F1F5F9',
     borderWidth: 1,
     borderColor: '#38BDF8',
   },
   actionBtnMessage: {
-    backgroundColor: '#14532D',
+    backgroundColor: '#DCFCE7',
     borderWidth: 1,
     borderColor: '#22C55E',
   },
   actionBtnCall: {
-    backgroundColor: '#312E81',
+    backgroundColor: '#EDE9FE',
     borderWidth: 1,
     borderColor: '#6366F1',
   },
   actionBtnText: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#FFFFFF',
+    color: '#0F172A',
   },
   actionBtnTextMessage: {
     fontSize: 12,
     fontWeight: '800',
-    color: '#86EFAC',
+    color: '#15803D',
   },
   actionBtnTextCall: {
     fontSize: 12,
     fontWeight: '800',
-    color: '#C7D2FE',
+    color: '#4338CA',
   },
   modalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.75)',
+    backgroundColor: 'rgba(15, 23, 42, 0.55)',
     justifyContent: 'flex-end',
   },
   dispatchModalContent: {
-    backgroundColor: '#121214',
+    backgroundColor: '#FFFFFF',
     borderTopLeftRadius: 20,
     borderTopRightRadius: 20,
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     padding: 18,
     maxHeight: '90%',
   },
@@ -4147,41 +4718,41 @@ const styles = StyleSheet.create({
   dispatchModalTitle: {
     fontSize: 17,
     fontWeight: '900',
-    color: '#FFFFFF',
+    color: '#0F172A',
   },
   dispatchModalSub: {
     fontSize: 12,
-    color: '#A1A1AA',
+    color: '#475569',
     marginTop: 2,
   },
   targetRiderCard: {
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderRadius: 12,
     padding: 12,
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     marginBottom: 14,
   },
   targetRiderName: {
     fontSize: 15,
     fontWeight: '800',
-    color: '#FFFFFF',
+    color: '#0F172A',
   },
   targetRiderMeta: {
     fontSize: 12,
-    color: '#A1A1AA',
+    color: '#475569',
     marginTop: 1,
   },
   targetRiderLocation: {
     fontSize: 12,
-    color: '#4ADE80',
+    color: '#15803D',
     marginTop: 2,
     fontWeight: '600',
   },
   quickChipTitle: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#E4E4E7',
+    color: '#0F172A',
     marginBottom: 6,
   },
   chipRow: {
@@ -4191,30 +4762,30 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   quickChip: {
-    backgroundColor: '#1E1E22',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#3F3F46',
+    borderColor: '#CBD5E1',
     borderRadius: 8,
     paddingHorizontal: 10,
     paddingVertical: 6,
   },
   quickChipText: {
     fontSize: 12,
-    color: '#D4D4D8',
+    color: '#334155',
   },
   inputLabel: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#E4E4E7',
+    color: '#0F172A',
     marginBottom: 6,
   },
   messageTextInput: {
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#3F3F46',
+    borderColor: '#CBD5E1',
     padding: 12,
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 14,
     minHeight: 70,
     textAlignVertical: 'top',
@@ -4239,7 +4810,7 @@ const styles = StyleSheet.create({
   historyTitle: {
     fontSize: 13,
     fontWeight: '800',
-    color: '#FFFFFF',
+    color: '#0F172A',
     marginBottom: 8,
   },
   historyList: {
@@ -4247,13 +4818,13 @@ const styles = StyleSheet.create({
   },
   emptyHistoryText: {
     fontSize: 12,
-    color: '#71717A',
+    color: '#64748B',
     fontStyle: 'italic',
     textAlign: 'center',
     paddingVertical: 12,
   },
   historyItem: {
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderRadius: 8,
     padding: 10,
     marginBottom: 6,
@@ -4268,49 +4839,23 @@ const styles = StyleSheet.create({
   historySender: {
     fontSize: 11,
     fontWeight: '700',
-    color: '#FACC15',
+    color: '#B45309',
   },
   historyTime: {
     fontSize: 10,
-    color: '#71717A',
+    color: '#64748B',
   },
   historyText: {
     fontSize: 12,
-    color: '#E4E4E7',
-  },
-  autoDistributeHeaderBtn: {
-    backgroundColor: '#78350F',
-    borderWidth: 1,
-    borderColor: '#FACC15',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
-  },
-  autoDistributeHeaderText: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: '#FEF08A',
-  },
-  autoDistributeQuickBtn: {
-    backgroundColor: '#1E1E22',
-    borderWidth: 1,
-    borderColor: '#EAB308',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
-  },
-  autoDistributeQuickText: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: '#FACC15',
+    color: '#0F172A',
   },
   viewModeRow: {
     flexDirection: 'row',
-    backgroundColor: '#121214',
+    backgroundColor: '#FFFFFF',
     paddingHorizontal: 16,
     paddingBottom: 10,
     borderBottomWidth: 1,
-    borderBottomColor: '#27272A',
+    borderBottomColor: '#E2E8F0',
     gap: 8,
   },
   viewModeBtn: {
@@ -4318,55 +4863,55 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     paddingHorizontal: 8,
     borderRadius: 6,
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#3F3F46',
+    borderColor: '#CBD5E1',
     alignItems: 'center',
     justifyContent: 'center',
   },
   viewModeBtnActive: {
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
     borderColor: '#FACC15',
   },
   viewModeText: {
     fontSize: 11,
     fontWeight: '700',
-    color: '#A1A1AA',
+    color: '#475569',
   },
   viewModeTextActive: {
-    color: '#FACC15',
+    color: '#B45309',
     fontWeight: '800',
   },
   actionBtnSetLoc: {
-    backgroundColor: '#3730A3',
+    backgroundColor: '#DBEAFE',
     borderWidth: 1,
     borderColor: '#818CF8',
   },
   actionBtnTextSetLoc: {
     fontSize: 12,
     fontWeight: '800',
-    color: '#E0E7FF',
+    color: '#4338CA',
   },
   setLocModalContent: {
-    backgroundColor: '#121214',
+    backgroundColor: '#FFFFFF',
     borderTopLeftRadius: 20,
     borderTopRightRadius: 20,
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     padding: 18,
     maxHeight: '92%',
   },
   presetChip: {
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#3F3F46',
+    borderColor: '#CBD5E1',
     borderRadius: 8,
     paddingHorizontal: 10,
     paddingVertical: 6,
   },
   presetChipText: {
     fontSize: 12,
-    color: '#E4E4E7',
+    color: '#0F172A',
     fontWeight: '600',
   },
   stepGrid: {
@@ -4378,9 +4923,9 @@ const styles = StyleSheet.create({
   stepBtn: {
     flex: 1,
     minWidth: '45%',
-    backgroundColor: '#1E1E22',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#3F3F46',
+    borderColor: '#CBD5E1',
     borderRadius: 8,
     paddingVertical: 8,
     alignItems: 'center',
@@ -4389,7 +4934,7 @@ const styles = StyleSheet.create({
   stepBtnText: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#D4D4D8',
+    color: '#334155',
   },
   inputsRow: {
     flexDirection: 'row',
@@ -4397,13 +4942,13 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   coordTextInput: {
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#3F3F46',
+    borderColor: '#CBD5E1',
     paddingHorizontal: 12,
     paddingVertical: 10,
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 14,
     marginBottom: 10,
   },
@@ -4422,10 +4967,10 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
   breakdownModalContent: {
-    backgroundColor: '#121214',
+    backgroundColor: '#FFFFFF',
     borderRadius: 20,
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     width: '95%',
     maxWidth: 820,
     maxHeight: '90%',
@@ -4437,25 +4982,25 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingBottom: 14,
     borderBottomWidth: 1,
-    borderBottomColor: '#222225',
+    borderBottomColor: '#E2E8F0',
   },
   breakdownTitle: {
     fontSize: 18,
     fontWeight: '900',
-    color: '#FFFFFF',
+    color: '#0F172A',
   },
   breakdownSub: {
     fontSize: 12,
-    color: '#A1A1AA',
+    color: '#475569',
     marginTop: 3,
   },
   breakdownKpiBanner: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     padding: 12,
     marginVertical: 10,
     justifyContent: 'space-around',
@@ -4468,22 +5013,22 @@ const styles = StyleSheet.create({
   },
   breakdownKpiLabel: {
     fontSize: 11,
-    color: '#A1A1AA',
+    color: '#475569',
   },
   breakdownKpiVal: {
     fontSize: 16,
     fontWeight: '900',
-    color: '#FFFFFF',
+    color: '#0F172A',
     marginTop: 2,
   },
   breakdownKpiDivider: {
     width: 1,
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
   },
   netPayoutCallout: {
-    backgroundColor: '#052E16',
+    backgroundColor: '#DCFCE7',
     borderWidth: 1,
-    borderColor: '#15803D',
+    borderColor: '#86EFAC',
     borderRadius: 8,
     paddingVertical: 7,
     paddingHorizontal: 12,
@@ -4491,7 +5036,7 @@ const styles = StyleSheet.create({
   },
   netPayoutCalloutText: {
     fontSize: 12,
-    color: '#D4D4D8',
+    color: '#334155',
     textAlign: 'center',
   },
   breakdownControlsRow: {
@@ -4501,9 +5046,9 @@ const styles = StyleSheet.create({
   breakdownSearchBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     borderRadius: 10,
     paddingHorizontal: 10,
     height: 38,
@@ -4511,7 +5056,7 @@ const styles = StyleSheet.create({
   breakdownSearchInput: {
     flex: 1,
     fontSize: 13,
-    color: '#FFFFFF',
+    color: '#0F172A',
   },
   breakdownFilterTabs: {
     flexDirection: 'row',
@@ -4519,9 +5064,9 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   filterChip: {
-    backgroundColor: '#1E1E22',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#3F3F46',
+    borderColor: '#CBD5E1',
     borderRadius: 8,
     paddingVertical: 5,
     paddingHorizontal: 10,
@@ -4533,7 +5078,7 @@ const styles = StyleSheet.create({
   filterChipText: {
     fontSize: 11,
     fontWeight: '700',
-    color: '#D4D4D8',
+    color: '#334155',
   },
   filterChipTextActive: {
     color: '#000000',
@@ -4548,12 +5093,12 @@ const styles = StyleSheet.create({
   },
   emptyBreakdownText: {
     fontSize: 14,
-    color: '#A1A1AA',
+    color: '#475569',
   },
   shopBreakdownCard: {
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     borderRadius: 14,
     padding: 14,
     marginBottom: 12,
@@ -4567,42 +5112,42 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 12,
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
     alignItems: 'center',
     justifyContent: 'center',
   },
   shopBreakdownName: {
     fontSize: 15,
     fontWeight: '800',
-    color: '#FFFFFF',
+    color: '#0F172A',
   },
   shopBreakdownMeta: {
     fontSize: 12,
-    color: '#A1A1AA',
+    color: '#475569',
     marginTop: 1,
   },
   shopBreakdownAddress: {
     fontSize: 11,
-    color: '#71717A',
+    color: '#64748B',
     marginTop: 2,
   },
   gpRateBadge: {
-    backgroundColor: '#422006',
+    backgroundColor: '#FEF9C3',
     borderWidth: 1,
-    borderColor: '#A16207',
+    borderColor: '#FDE047',
     borderRadius: 4,
     paddingHorizontal: 6,
     paddingVertical: 1,
   },
   gpRateText: {
-    color: '#FDE047',
+    color: '#B45309',
     fontSize: 10,
     fontWeight: '800',
   },
   shopMetricsStrip: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    backgroundColor: '#121214',
+    backgroundColor: '#FFFFFF',
     borderRadius: 10,
     padding: 10,
     marginVertical: 10,
@@ -4615,24 +5160,24 @@ const styles = StyleSheet.create({
   },
   shopMetricLabel: {
     fontSize: 11,
-    color: '#A1A1AA',
+    color: '#475569',
   },
   shopMetricVal: {
     fontSize: 13,
     fontWeight: '800',
-    color: '#FFFFFF',
+    color: '#0F172A',
     marginTop: 2,
   },
   toggleOrdersBtn: {
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
     borderWidth: 1,
-    borderColor: '#3F3F46',
+    borderColor: '#CBD5E1',
     borderRadius: 8,
     paddingVertical: 7,
     alignItems: 'center',
   },
   toggleOrdersText: {
-    color: '#FACC15',
+    color: '#B45309',
     fontSize: 12,
     fontWeight: '800',
   },
@@ -4641,9 +5186,9 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   orderDetailCard: {
-    backgroundColor: '#121214',
+    backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     borderRadius: 10,
     padding: 10,
   },
@@ -4656,11 +5201,11 @@ const styles = StyleSheet.create({
   orderNoBold: {
     fontSize: 13,
     fontWeight: '800',
-    color: '#FACC15',
+    color: '#B45309',
   },
   orderPlacedTime: {
     fontSize: 11,
-    color: '#A1A1AA',
+    color: '#475569',
   },
   bdOrderStatusBadge: {
     paddingHorizontal: 6,
@@ -4668,17 +5213,17 @@ const styles = StyleSheet.create({
     borderRadius: 4,
   },
   bdOrderStatusBadgeGreen: {
-    backgroundColor: '#052E16',
+    backgroundColor: '#DCFCE7',
     borderWidth: 1,
-    borderColor: '#15803D',
+    borderColor: '#86EFAC',
   },
   bdOrderStatusBadgeYellow: {
-    backgroundColor: '#422006',
+    backgroundColor: '#FEF9C3',
     borderWidth: 1,
-    borderColor: '#A16207',
+    borderColor: '#FDE047',
   },
   bdOrderStatusBadgeBlue: {
-    backgroundColor: '#082F49',
+    backgroundColor: '#E0F2FE',
     borderWidth: 1,
     borderColor: '#0284C7',
   },
@@ -4687,13 +5232,13 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   bdOrderStatusBadgeTextGreen: {
-    color: '#4ADE80',
+    color: '#15803D',
   },
   bdOrderStatusBadgeTextYellow: {
-    color: '#FDE047',
+    color: '#B45309',
   },
   bdOrderStatusBadgeTextBlue: {
-    color: '#38BDF8',
+    color: '#0369A1',
   },
   orderCustomerRow: {
     flexDirection: 'row',
@@ -4703,21 +5248,21 @@ const styles = StyleSheet.create({
   },
   orderCustomerText: {
     fontSize: 11,
-    color: '#D4D4D8',
+    color: '#334155',
   },
   orderRiderText: {
     fontSize: 11,
-    color: '#A1A1AA',
+    color: '#475569',
   },
   orderAddressText: {
     fontSize: 11,
-    color: '#71717A',
+    color: '#64748B',
     marginBottom: 6,
   },
   orderItemsList: {
     borderTopWidth: 1,
     borderBottomWidth: 1,
-    borderColor: '#222225',
+    borderColor: '#E2E8F0',
     paddingVertical: 6,
     marginVertical: 4,
   },
@@ -4728,21 +5273,21 @@ const styles = StyleSheet.create({
     marginVertical: 1,
   },
   orderItemBullet: {
-    color: '#FACC15',
+    color: '#B45309',
     fontWeight: '900',
   },
   orderItemName: {
     fontSize: 12,
-    color: '#E4E4E7',
+    color: '#0F172A',
   },
   orderItemOptions: {
     fontSize: 11,
-    color: '#A1A1AA',
+    color: '#475569',
   },
   orderItemPrice: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#FFFFFF',
+    color: '#0F172A',
   },
   orderFinRow: {
     flexDirection: 'row',
@@ -4752,36 +5297,36 @@ const styles = StyleSheet.create({
   },
   orderFinText: {
     fontSize: 11,
-    color: '#A1A1AA',
+    color: '#475569',
   },
   orderFinBold: {
     fontWeight: '800',
-    color: '#FFFFFF',
+    color: '#0F172A',
   },
   breakdownFooter: {
     flexDirection: 'row',
     justifyContent: 'flex-end',
     paddingTop: 12,
     borderTopWidth: 1,
-    borderTopColor: '#222225',
+    borderTopColor: '#E2E8F0',
   },
   breakdownCloseBtn: {
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
     borderWidth: 1,
-    borderColor: '#3F3F46',
+    borderColor: '#CBD5E1',
     borderRadius: 10,
     paddingVertical: 10,
     paddingHorizontal: 22,
   },
   breakdownCloseBtnText: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 13,
     fontWeight: '700',
   },
 
   // Monthly Performance Hero & 1-Year History Modal Styles
   annualOverviewCard: {
-    backgroundColor: '#0F172A',
+    backgroundColor: '#F8FAFC',
     borderRadius: 14,
     padding: 16,
     borderWidth: 1.5,
@@ -4789,7 +5334,7 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   annualStatusPill: {
-    backgroundColor: '#064E3B',
+    backgroundColor: '#DCFCE7',
     paddingHorizontal: 6,
     paddingVertical: 2,
     borderRadius: 4,
@@ -4797,7 +5342,7 @@ const styles = StyleSheet.create({
     borderColor: '#059669',
   },
   annualStatusPillText: {
-    color: '#34D399',
+    color: '#047857',
     fontSize: 10,
     fontWeight: '800',
   },
@@ -4812,13 +5357,13 @@ const styles = StyleSheet.create({
     minWidth: 70,
   },
   annualOverviewLabel: {
-    color: '#94A3B8',
+    color: '#475569',
     fontSize: 11,
     fontWeight: '600',
     marginBottom: 2,
   },
   annualOverviewVal: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 14,
     fontWeight: '800',
     marginBottom: 2,
@@ -4829,11 +5374,11 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
   monthlyCardClickable: {
-    backgroundColor: '#121214',
+    backgroundColor: '#FFFFFF',
     borderRadius: 14,
     padding: 16,
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     marginBottom: 16,
   },
   monthlyHeaderRow: {
@@ -4845,45 +5390,47 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   monthlyLiveTag: {
-    backgroundColor: '#372E08',
+    backgroundColor: '#FEF9C3',
     paddingHorizontal: 6,
     paddingVertical: 2,
     borderRadius: 4,
     borderWidth: 1,
-    borderColor: '#A16207',
+    borderColor: '#FDE047',
   },
   monthlyLiveTagText: {
-    color: '#FACC15',
+    color: '#B45309',
     fontSize: 10,
     fontWeight: '800',
   },
   monthlyClickBadge: {
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 6,
     borderWidth: 1,
-    borderColor: '#3F3F46',
+    borderColor: '#CBD5E1',
   },
   monthlyClickBadgeText: {
-    color: '#FACC15',
+    color: '#B45309',
     fontSize: 11,
     fontWeight: '800',
   },
   monthlySubNote: {
     fontSize: 11,
-    color: '#71717A',
+    color: '#64748B',
     marginTop: 2,
   },
   monthlyModalContent: {
-    backgroundColor: '#121214',
+    backgroundColor: '#FFFFFF',
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     width: '100%',
     maxWidth: 840,
+    height: '88%',
     maxHeight: '92%',
     padding: 20,
+    overflow: 'hidden',
   },
   monthlyModalHeader: {
     flexDirection: 'row',
@@ -4892,29 +5439,29 @@ const styles = StyleSheet.create({
     marginBottom: 16,
     paddingBottom: 12,
     borderBottomWidth: 1,
-    borderBottomColor: '#27272A',
+    borderBottomColor: '#E2E8F0',
   },
   monthlyModalTitle: {
     fontSize: 18,
     fontWeight: '900',
-    color: '#FFFFFF',
+    color: '#0F172A',
   },
   monthlyModalSub: {
     fontSize: 12,
-    color: '#A1A1AA',
+    color: '#475569',
     marginTop: 4,
-    lineHeight: 1.4,
+    lineHeight: 18,
   },
   annualBadge: {
-    backgroundColor: '#422006',
+    backgroundColor: '#FEF9C3',
     borderWidth: 1,
-    borderColor: '#CA8A04',
+    borderColor: '#EAB308',
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: 12,
   },
   annualBadgeText: {
-    color: '#FDE047',
+    color: '#B45309',
     fontSize: 11,
     fontWeight: '800',
   },
@@ -4922,10 +5469,10 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   annualHeroCard: {
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     padding: 14,
     marginBottom: 16,
   },
@@ -4938,18 +5485,18 @@ const styles = StyleSheet.create({
   annualHeroTitle: {
     fontSize: 14,
     fontWeight: '800',
-    color: '#FFFFFF',
+    color: '#0F172A',
   },
   annualGrowthPill: {
-    backgroundColor: '#052E16',
+    backgroundColor: '#DCFCE7',
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: '#15803D',
+    borderColor: '#86EFAC',
   },
   annualGrowthText: {
-    color: '#4ADE80',
+    color: '#15803D',
     fontSize: 11,
     fontWeight: '800',
   },
@@ -4957,7 +5504,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    backgroundColor: '#0E0E10',
+    backgroundColor: '#FFFFFF',
     borderRadius: 10,
     padding: 12,
     marginBottom: 14,
@@ -4969,29 +5516,29 @@ const styles = StyleSheet.create({
   annualStatDivider: {
     width: 1,
     height: 36,
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
   },
   annualStatLabel: {
     fontSize: 11,
-    color: '#94A3B8',
+    color: '#475569',
     marginBottom: 2,
   },
   annualStatVal: {
     fontSize: 15,
     fontWeight: '900',
-    color: '#FFFFFF',
+    color: '#0F172A',
   },
   annualStatHint: {
     fontSize: 10,
-    color: '#71717A',
+    color: '#64748B',
     marginTop: 2,
   },
   chartContainer: {
-    backgroundColor: '#0E0E10',
+    backgroundColor: '#FFFFFF',
     borderRadius: 10,
     padding: 12,
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
   },
   chartHeaderRow: {
     flexDirection: 'row',
@@ -5004,47 +5551,46 @@ const styles = StyleSheet.create({
   chartTitle: {
     fontSize: 11,
     fontWeight: '800',
-    color: '#D4D4D8',
+    color: '#334155',
   },
   chartPeakHint: {
     fontSize: 11,
-    color: '#FACC15',
+    color: '#B45309',
     fontWeight: '700',
   },
   chartBarsRow: {
     flexDirection: 'row',
     alignItems: 'flex-end',
     justifyContent: 'space-between',
-    height: 120,
+    minHeight: 128,
     paddingTop: 8,
-    paddingBottom: 4,
+    paddingBottom: 6,
     gap: 4,
   },
   chartBarCol: {
     flex: 1,
     alignItems: 'center',
-    height: '100%',
     justifyContent: 'flex-end',
   },
   barValText: {
     fontSize: 9,
-    color: '#71717A',
+    color: '#64748B',
     marginBottom: 2,
   },
   barValTextActive: {
-    color: '#FACC15',
+    color: '#B45309',
     fontWeight: '800',
   },
   barTrack: {
     width: '100%',
     maxWidth: 24,
     height: 70,
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderRadius: 4,
     justifyContent: 'flex-end',
     overflow: 'hidden',
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
   },
   barFill: {
     width: '100%',
@@ -5060,11 +5606,11 @@ const styles = StyleSheet.create({
   },
   barMonthLabel: {
     fontSize: 10,
-    color: '#94A3B8',
+    color: '#475569',
     marginTop: 4,
   },
   barMonthLabelActive: {
-    color: '#FACC15',
+    color: '#B45309',
     fontWeight: '800',
   },
   barYearLabel: {
@@ -5077,7 +5623,7 @@ const styles = StyleSheet.create({
   monthPillsTitle: {
     fontSize: 12,
     fontWeight: '800',
-    color: '#A1A1AA',
+    color: '#475569',
     marginBottom: 8,
   },
   monthPillsScroll: {
@@ -5089,9 +5635,9 @@ const styles = StyleSheet.create({
     paddingVertical: 7,
     paddingHorizontal: 12,
     borderRadius: 8,
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
   },
   monthPillActive: {
     backgroundColor: '#FACC15',
@@ -5100,17 +5646,17 @@ const styles = StyleSheet.create({
   monthPillText: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#A1A1AA',
+    color: '#475569',
   },
   monthPillTextActive: {
     color: '#000000',
     fontWeight: '900',
   },
   monthDetailsCard: {
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     padding: 16,
     marginBottom: 16,
   },
@@ -5121,43 +5667,43 @@ const styles = StyleSheet.create({
     marginBottom: 14,
     paddingBottom: 10,
     borderBottomWidth: 1,
-    borderBottomColor: '#27272A',
+    borderBottomColor: '#E2E8F0',
     flexWrap: 'wrap',
     gap: 8,
   },
   monthDetailsTitle: {
     fontSize: 16,
     fontWeight: '900',
-    color: '#FFFFFF',
+    color: '#0F172A',
   },
   monthDetailsSub: {
     fontSize: 11,
-    color: '#A1A1AA',
+    color: '#475569',
     marginTop: 2,
   },
   currentMonthBadge: {
-    backgroundColor: '#372E08',
+    backgroundColor: '#FEF9C3',
     borderWidth: 1,
-    borderColor: '#CA8A04',
+    borderColor: '#EAB308',
     paddingHorizontal: 6,
     paddingVertical: 2,
     borderRadius: 4,
   },
   currentMonthBadgeText: {
-    color: '#FACC15',
+    color: '#B45309',
     fontSize: 10,
     fontWeight: '800',
   },
   momBadge: {
-    backgroundColor: '#052E16',
+    backgroundColor: '#DCFCE7',
     borderWidth: 1,
-    borderColor: '#15803D',
+    borderColor: '#86EFAC',
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 6,
   },
   momBadgeText: {
-    color: '#4ADE80',
+    color: '#15803D',
     fontSize: 11,
     fontWeight: '800',
   },
@@ -5170,10 +5716,10 @@ const styles = StyleSheet.create({
   monthKpiBox: {
     flex: 1,
     minWidth: 150,
-    backgroundColor: '#121214',
+    backgroundColor: '#FFFFFF',
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     padding: 12,
   },
   monthKpiIcon: {
@@ -5182,17 +5728,17 @@ const styles = StyleSheet.create({
   },
   monthKpiLabel: {
     fontSize: 11,
-    color: '#94A3B8',
+    color: '#475569',
     marginBottom: 4,
   },
   monthKpiVal: {
     fontSize: 16,
     fontWeight: '900',
-    color: '#FFFFFF',
+    color: '#0F172A',
   },
   monthKpiSub: {
     fontSize: 10,
-    color: '#71717A',
+    color: '#64748B',
     marginTop: 2,
   },
   weeklySection: {
@@ -5200,7 +5746,7 @@ const styles = StyleSheet.create({
     marginBottom: 16,
     paddingTop: 12,
     borderTopWidth: 1,
-    borderTopColor: '#27272A',
+    borderTopColor: '#E2E8F0',
   },
   subSectionHeader: {
     flexDirection: 'row',
@@ -5211,12 +5757,12 @@ const styles = StyleSheet.create({
   subSectionTitle: {
     fontSize: 13,
     fontWeight: '800',
-    color: '#FFFFFF',
+    color: '#0F172A',
     marginBottom: 8,
   },
   subSectionHint: {
     fontSize: 11,
-    color: '#71717A',
+    color: '#64748B',
   },
   weeklyGrid: {
     flexDirection: 'row',
@@ -5226,26 +5772,26 @@ const styles = StyleSheet.create({
   weekCard: {
     flex: 1,
     minWidth: 140,
-    backgroundColor: '#121214',
+    backgroundColor: '#FFFFFF',
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     padding: 10,
   },
   weekHeader: {
     marginBottom: 6,
     paddingBottom: 4,
     borderBottomWidth: 1,
-    borderBottomColor: '#1E1E22',
+    borderBottomColor: '#E2E8F0',
   },
   weekName: {
     fontSize: 11,
     fontWeight: '800',
-    color: '#FACC15',
+    color: '#B45309',
   },
   weekDates: {
     fontSize: 9,
-    color: '#71717A',
+    color: '#64748B',
   },
   weekRow: {
     flexDirection: 'row',
@@ -5254,24 +5800,24 @@ const styles = StyleSheet.create({
   },
   weekMetricLabel: {
     fontSize: 10,
-    color: '#A1A1AA',
+    color: '#475569',
   },
   weekMetricVal: {
     fontSize: 11,
     fontWeight: '800',
-    color: '#FFFFFF',
+    color: '#0F172A',
   },
   shopsMonthlySection: {
     marginTop: 8,
     paddingTop: 12,
     borderTopWidth: 1,
-    borderTopColor: '#27272A',
+    borderTopColor: '#E2E8F0',
   },
   monthlyShopCard: {
-    backgroundColor: '#121214',
+    backgroundColor: '#FFFFFF',
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     padding: 12,
     marginBottom: 10,
   },
@@ -5291,37 +5837,37 @@ const styles = StyleSheet.create({
     width: 32,
     height: 32,
     borderRadius: 8,
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     alignItems: 'center',
     justifyContent: 'center',
   },
   monthlyShopName: {
     fontSize: 13,
     fontWeight: '800',
-    color: '#FFFFFF',
+    color: '#0F172A',
   },
   monthlyShopCat: {
     fontSize: 10,
-    color: '#71717A',
+    color: '#64748B',
   },
   monthlyShopSharePill: {
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     paddingHorizontal: 6,
     paddingVertical: 2,
     borderRadius: 4,
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
   },
   monthlyShopShareText: {
     fontSize: 10,
     fontWeight: '800',
-    color: '#FACC15',
+    color: '#B45309',
   },
   shareTrack: {
     height: 4,
-    backgroundColor: '#1E1E22',
+    backgroundColor: '#F8FAFC',
     borderRadius: 2,
     marginBottom: 8,
     overflow: 'hidden',
@@ -5336,47 +5882,47 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingTop: 6,
     borderTopWidth: 1,
-    borderTopColor: '#1A1A1E',
+    borderTopColor: '#E2E8F0',
   },
   financeCol: {
     flex: 1,
   },
   financeLabel: {
     fontSize: 10,
-    color: '#71717A',
+    color: '#64748B',
     marginBottom: 2,
   },
   financeVal: {
     fontSize: 12,
     fontWeight: '800',
-    color: '#FFFFFF',
+    color: '#0F172A',
   },
   monthlyModalFooter: {
     paddingTop: 12,
     borderTopWidth: 1,
-    borderTopColor: '#27272A',
+    borderTopColor: '#E2E8F0',
     marginTop: 8,
   },
   monthlyCloseBtn: {
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
     paddingVertical: 10,
     borderRadius: 8,
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: '#3F3F46',
+    borderColor: '#CBD5E1',
   },
   monthlyCloseBtnText: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontWeight: '800',
     fontSize: 13,
   },
 
   // Withdrawal Banner & Modal Styles
   withdrawalBanner: {
-    backgroundColor: '#121214',
+    backgroundColor: '#FFFFFF',
     borderRadius: 14,
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     padding: 14,
     marginBottom: 16,
     flexDirection: 'row',
@@ -5386,7 +5932,7 @@ const styles = StyleSheet.create({
   },
   withdrawalBannerActive: {
     borderColor: '#FACC15',
-    backgroundColor: '#181815',
+    backgroundColor: '#F8FAFC',
   },
   withdrawalBannerLeft: {
     flexDirection: 'row',
@@ -5398,14 +5944,14 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 12,
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
     alignItems: 'center',
     justifyContent: 'center',
   },
   withdrawalBannerTitle: {
     fontSize: 15,
     fontWeight: '900',
-    color: '#FFFFFF',
+    color: '#0F172A',
   },
   withdrawalPendingBadge: {
     backgroundColor: '#FACC15',
@@ -5419,47 +5965,48 @@ const styles = StyleSheet.create({
     color: '#000000',
   },
   withdrawalCompletedBadge: {
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: 10,
   },
   withdrawalCompletedBadgeText: {
     fontSize: 10,
-    color: '#A1A1AA',
+    color: '#475569',
   },
   withdrawalBannerSubtitle: {
     fontSize: 11,
-    color: '#A1A1AA',
+    color: '#475569',
     marginTop: 2,
   },
   withdrawalBannerRightBtn: {
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
     paddingHorizontal: 10,
     paddingVertical: 8,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: '#3F3F46',
+    borderColor: '#CBD5E1',
   },
   withdrawalBannerRightBtnText: {
     fontSize: 11,
     fontWeight: '800',
-    color: '#FACC15',
+    color: '#B45309',
   },
   withdrawalModalContent: {
-    backgroundColor: '#121214',
+    backgroundColor: '#FFFFFF',
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
+    height: '88%',
     maxHeight: '92%',
     padding: 16,
     width: '100%',
     maxWidth: Platform.OS === 'web' ? 760 : undefined,
     alignSelf: 'center',
-    flex: 1,
+    overflow: 'hidden',
   },
   onDemandTag: {
-    backgroundColor: 'rgba(250, 204, 21, 0.15)',
+    backgroundColor: '#FEF9C3',
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: 6,
@@ -5469,7 +6016,7 @@ const styles = StyleSheet.create({
   onDemandTagText: {
     fontSize: 11,
     fontWeight: '800',
-    color: '#FACC15',
+    color: '#B45309',
   },
   withdrawalSummaryGrid: {
     flexDirection: 'row',
@@ -5478,30 +6025,30 @@ const styles = StyleSheet.create({
   },
   withdrawalSummaryCard: {
     flex: 1,
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderRadius: 10,
     padding: 10,
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
   },
   withdrawalSummaryLabel: {
     fontSize: 11,
-    color: '#A1A1AA',
+    color: '#475569',
     marginBottom: 4,
   },
   withdrawalSummaryVal: {
     fontSize: 16,
     fontWeight: '900',
-    color: '#FFFFFF',
+    color: '#0F172A',
   },
   withdrawalSummarySub: {
     fontSize: 10,
-    color: '#71717A',
+    color: '#64748B',
     marginTop: 2,
   },
   withdrawalFilterTabs: {
     flexDirection: 'row',
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderRadius: 10,
     padding: 3,
     marginBottom: 10,
@@ -5513,15 +6060,15 @@ const styles = StyleSheet.create({
     borderRadius: 7,
   },
   withdrawalFilterTabActive: {
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
   },
   withdrawalFilterTabText: {
     fontSize: 11,
-    color: '#71717A',
+    color: '#64748B',
     fontWeight: '600',
   },
   withdrawalFilterTabTextActive: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontWeight: '800',
   },
   withdrawalTypeRow: {
@@ -5532,28 +6079,28 @@ const styles = StyleSheet.create({
   },
   withdrawalTypeLabel: {
     fontSize: 11,
-    color: '#71717A',
+    color: '#64748B',
   },
   withdrawalTypePill: {
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 14,
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
   },
   withdrawalTypePillActive: {
-    backgroundColor: 'rgba(250, 204, 21, 0.15)',
+    backgroundColor: '#FACC15',
     borderColor: '#FACC15',
   },
   withdrawalTypePillText: {
     fontSize: 11,
-    color: '#A1A1AA',
+    color: '#475569',
     fontWeight: '600',
   },
   withdrawalTypePillTextActive: {
-    color: '#FACC15',
-    fontWeight: '800',
+    color: '#000000',
+    fontWeight: '900',
   },
   emptyWithdrawalBox: {
     alignItems: 'center',
@@ -5564,19 +6111,19 @@ const styles = StyleSheet.create({
   emptyWithdrawalText: {
     fontSize: 14,
     fontWeight: '700',
-    color: '#A1A1AA',
+    color: '#475569',
     marginBottom: 4,
   },
   emptyWithdrawalSub: {
     fontSize: 11,
-    color: '#71717A',
+    color: '#64748B',
     textAlign: 'center',
   },
   withdrawalItemCard: {
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     padding: 14,
     marginBottom: 12,
   },
@@ -5593,11 +6140,11 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   rolePillRider: {
-    backgroundColor: 'rgba(6, 182, 212, 0.15)',
+    backgroundColor: '#DBEAFE',
     borderColor: '#06B6D4',
   },
   rolePillMerchant: {
-    backgroundColor: 'rgba(245, 158, 11, 0.15)',
+    backgroundColor: '#FEF9C3',
     borderColor: '#F59E0B',
   },
   rolePillText: {
@@ -5605,19 +6152,19 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   rolePillTextRider: {
-    color: '#06B6D4',
+    color: '#0E7490',
   },
   rolePillTextMerchant: {
-    color: '#F59E0B',
+    color: '#B45309',
   },
   withdrawalRequesterName: {
     fontSize: 14,
     fontWeight: '800',
-    color: '#FFFFFF',
+    color: '#0F172A',
   },
   withdrawalRequesterSub: {
     fontSize: 11,
-    color: '#A1A1AA',
+    color: '#475569',
     marginTop: 1,
   },
   withdrawalStatusBadge: {
@@ -5626,17 +6173,17 @@ const styles = StyleSheet.create({
     borderRadius: 6,
   },
   withdrawalStatusPending: {
-    backgroundColor: 'rgba(250, 204, 21, 0.15)',
+    backgroundColor: '#FEF9C3',
     borderWidth: 1,
     borderColor: '#FACC15',
   },
   withdrawalStatusCompleted: {
-    backgroundColor: 'rgba(74, 222, 128, 0.15)',
+    backgroundColor: '#DCFCE7',
     borderWidth: 1,
     borderColor: '#4ADE80',
   },
   withdrawalStatusRejected: {
-    backgroundColor: 'rgba(239, 68, 68, 0.15)',
+    backgroundColor: '#FEE2E2',
     borderWidth: 1,
     borderColor: '#EF4444',
   },
@@ -5645,10 +6192,10 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   withdrawalStatusTextPending: {
-    color: '#FACC15',
+    color: '#B45309',
   },
   withdrawalStatusTextCompleted: {
-    color: '#4ADE80',
+    color: '#15803D',
   },
   withdrawalStatusTextRejected: {
     color: '#EF4444',
@@ -5656,7 +6203,7 @@ const styles = StyleSheet.create({
   withdrawalCardBody: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    backgroundColor: '#121214',
+    backgroundColor: '#FFFFFF',
     borderRadius: 10,
     padding: 12,
     marginBottom: 10,
@@ -5667,75 +6214,75 @@ const styles = StyleSheet.create({
   },
   withdrawalAmountLabel: {
     fontSize: 10,
-    color: '#71717A',
+    color: '#64748B',
     marginBottom: 2,
   },
   withdrawalAmountValue: {
     fontSize: 20,
     fontWeight: '900',
-    color: '#FACC15',
+    color: '#B45309',
   },
   withdrawalDateText: {
     fontSize: 10,
-    color: '#71717A',
+    color: '#64748B',
     marginTop: 4,
   },
   withdrawalBankCol: {
     flex: 1.2,
     borderLeftWidth: 1,
-    borderLeftColor: '#27272A',
+    borderLeftColor: '#E2E8F0',
     paddingLeft: 12,
   },
   withdrawalBankLabel: {
     fontSize: 10,
-    color: '#71717A',
+    color: '#64748B',
     marginBottom: 2,
   },
   withdrawalBankName: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#FFFFFF',
+    color: '#0F172A',
   },
   withdrawalAccountNo: {
     fontSize: 13,
     fontWeight: '900',
-    color: '#4ADE80',
+    color: '#15803D',
     letterSpacing: 0.5,
     marginTop: 2,
   },
   withdrawalAccountHolder: {
     fontSize: 11,
-    color: '#A1A1AA',
+    color: '#475569',
     marginTop: 2,
   },
   completedDetailBox: {
-    backgroundColor: 'rgba(74, 222, 128, 0.08)',
+    backgroundColor: '#DCFCE7',
     borderRadius: 8,
     padding: 10,
     borderWidth: 1,
-    borderColor: 'rgba(74, 222, 128, 0.25)',
+    borderColor: '#86EFAC',
     marginBottom: 8,
   },
   completedRefText: {
     fontSize: 12,
-    color: '#FFFFFF',
+    color: '#0F172A',
   },
   completedTimeText: {
     fontSize: 10,
-    color: '#A1A1AA',
+    color: '#475569',
     marginTop: 2,
   },
   adminNoteText: {
     fontSize: 11,
-    color: '#71717A',
+    color: '#64748B',
     marginTop: 2,
   },
   rejectedDetailBox: {
-    backgroundColor: 'rgba(239, 68, 68, 0.08)',
+    backgroundColor: '#FEE2E2',
     borderRadius: 8,
     padding: 10,
     borderWidth: 1,
-    borderColor: 'rgba(239, 68, 68, 0.25)',
+    borderColor: '#FCA5A5',
     marginBottom: 8,
   },
   rejectedReasonText: {
@@ -5745,7 +6292,7 @@ const styles = StyleSheet.create({
   },
   rejectedRefundNotice: {
     fontSize: 10,
-    color: '#A1A1AA',
+    color: '#475569',
     marginTop: 2,
   },
   withdrawalActionRow: {
@@ -5769,7 +6316,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 10,
     borderRadius: 8,
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
     borderWidth: 1,
     borderColor: '#EF4444',
     alignItems: 'center',
@@ -5781,16 +6328,16 @@ const styles = StyleSheet.create({
   },
   subModalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.85)',
+    backgroundColor: 'rgba(15, 23, 42, 0.55)',
     justifyContent: 'center',
     alignItems: 'center',
     padding: 20,
   },
   subModalCard: {
-    backgroundColor: '#121214',
+    backgroundColor: '#FFFFFF',
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     padding: 18,
     width: '100%',
     maxWidth: 480,
@@ -5803,15 +6350,15 @@ const styles = StyleSheet.create({
   subModalTitle: {
     fontSize: 17,
     fontWeight: '900',
-    color: '#FFFFFF',
+    color: '#0F172A',
   },
   subModalSubtitle: {
     fontSize: 11,
-    color: '#A1A1AA',
+    color: '#475569',
     marginTop: 2,
   },
   subModalContentBox: {
-    backgroundColor: '#18181B',
+    backgroundColor: '#FFFFFF',
     borderRadius: 10,
     padding: 12,
     marginBottom: 14,
@@ -5821,48 +6368,48 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingVertical: 4,
     borderBottomWidth: 1,
-    borderBottomColor: '#27272A',
+    borderBottomColor: '#E2E8F0',
   },
   subModalDetailLabel: {
     fontSize: 12,
-    color: '#71717A',
+    color: '#64748B',
   },
   subModalDetailVal: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#FFFFFF',
+    color: '#0F172A',
   },
   subModalAmountHero: {
     alignItems: 'center',
     paddingVertical: 12,
     marginVertical: 8,
-    backgroundColor: '#121214',
+    backgroundColor: '#FFFFFF',
     borderRadius: 8,
     borderWidth: 1,
     borderColor: '#FACC15',
   },
   subModalAmountHeroLabel: {
     fontSize: 11,
-    color: '#A1A1AA',
+    color: '#475569',
     marginBottom: 2,
   },
   subModalAmountHeroVal: {
     fontSize: 26,
     fontWeight: '900',
-    color: '#FACC15',
+    color: '#B45309',
   },
   inputFieldLabel: {
     fontSize: 11,
-    color: '#A1A1AA',
+    color: '#475569',
     marginTop: 8,
     marginBottom: 4,
   },
   subModalInput: {
-    backgroundColor: '#121214',
+    backgroundColor: '#FFFFFF',
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: '#3F3F46',
-    color: '#FFFFFF',
+    borderColor: '#CBD5E1',
+    color: '#0F172A',
     paddingHorizontal: 12,
     paddingVertical: 8,
     fontSize: 13,
@@ -5875,11 +6422,11 @@ const styles = StyleSheet.create({
     flex: 1,
     paddingVertical: 11,
     borderRadius: 8,
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
     alignItems: 'center',
   },
   subModalCancelText: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontWeight: '700',
     fontSize: 13,
   },
@@ -5887,12 +6434,532 @@ const styles = StyleSheet.create({
     flex: 1.5,
     paddingVertical: 11,
     borderRadius: 8,
-    backgroundColor: '#4ADE80',
+    backgroundColor: '#FACC15',
     alignItems: 'center',
   },
   subModalConfirmText: {
     color: '#000000',
     fontWeight: '900',
     fontSize: 13,
+  },
+  roleZoneBanner: {
+    backgroundColor: '#F8FAFC',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    padding: 14,
+    marginBottom: 16,
+  },
+  roleZoneHeader: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  roleBadgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flexWrap: 'wrap',
+    marginBottom: 6,
+  },
+  roleSubPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 8,
+  },
+  roleSubPillOwner: {
+    backgroundColor: '#FACC15',
+  },
+  roleSubPillVerifier: {
+    backgroundColor: '#0284C7',
+  },
+  roleSubPillSupport: {
+    backgroundColor: '#059669',
+  },
+  roleSubPillText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '900',
+  },
+  roleZoneName: {
+    color: '#0F172A',
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  roleZoneScopeText: {
+    color: '#B45309',
+    fontSize: 12,
+    fontWeight: '700',
+    marginBottom: 4,
+  },
+  roleZoneSubHint: {
+    color: '#475569',
+    fontSize: 11,
+    lineHeight: 16,
+  },
+  roleQuickActionsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 12,
+  },
+  roleQuickBtnPrimary: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#FACC15',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
+  },
+  roleQuickBtnPrimaryText: {
+    color: '#000000',
+    fontSize: 12,
+    fontWeight: '900',
+  },
+  roleQuickBtnDark: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
+  },
+  roleQuickBtnDarkText: {
+    color: '#0F172A',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  notifBellBtn: {
+    position: 'relative',
+    width: 38,
+    height: 38,
+    borderRadius: 11,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  notifBellBadge: {
+    position: 'absolute',
+    top: -4,
+    right: -4,
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: '#EF4444',
+    paddingHorizontal: 4,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1.5,
+    borderColor: '#E2E8F0',
+  },
+  notifBellBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    fontWeight: '900',
+  },
+  zoneUnreadToastCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: '#FEF9C3',
+    borderWidth: 1,
+    borderColor: '#D97706',
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    marginBottom: 14,
+  },
+  zoneUnreadDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: '#FACC15',
+  },
+  zoneUnreadTitle: {
+    color: '#B45309',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  zoneUnreadSub: {
+    color: '#0F172A',
+    fontSize: 11,
+    marginTop: 2,
+  },
+  zoneUnreadAction: {
+    color: '#B45309',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  notifInboxCard: {
+    width: '92%',
+    maxWidth: 540,
+    backgroundColor: '#F8FAFC',
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    padding: 18,
+    gap: 12,
+  },
+  notifInboxHeader: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+  },
+  notifInboxTitle: {
+    color: '#0F172A',
+    fontSize: 17,
+    fontWeight: '900',
+  },
+  notifInboxSub: {
+    color: '#475569',
+    fontSize: 12,
+    marginTop: 3,
+  },
+  notifCloseBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    backgroundColor: '#F8FAFC',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  markAllReadBtn: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 10,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    alignItems: 'center',
+  },
+  markAllReadText: {
+    color: '#15803D',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  notifEmptyBox: {
+    alignItems: 'center',
+    paddingVertical: 32,
+    gap: 8,
+  },
+  notifEmptyTitle: {
+    color: '#334155',
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  notifEmptySub: {
+    color: '#64748B',
+    fontSize: 12,
+    textAlign: 'center',
+  },
+  notifItemRow: {
+    backgroundColor: '#F8FAFC',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    padding: 12,
+    marginBottom: 8,
+    gap: 4,
+  },
+  notifItemUnread: {
+    backgroundColor: '#F8FAFC',
+    borderColor: '#FDE047',
+  },
+  notifItemTop: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  notifZonePill: {
+    backgroundColor: '#F1F5F9',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  notifZonePillText: {
+    color: '#B45309',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  notifItemTime: {
+    color: '#64748B',
+    fontSize: 11,
+  },
+  notifItemTitle: {
+    color: '#0F172A',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  notifItemBody: {
+    color: '#334155',
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  notifItemUnreadBadge: {
+    color: '#B45309',
+    fontSize: 11,
+    fontWeight: '800',
+    marginTop: 2,
+  },
+  // Clean Option A Admin Control Hub Styles (Exact sibling of Merchant Store Hub)
+  hubSafeContainer: {
+    backgroundColor: MERCHANT_COLORS.canvas,
+  },
+  hubTopHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    backgroundColor: MERCHANT_COLORS.surface,
+    borderBottomWidth: 1,
+    borderBottomColor: MERCHANT_COLORS.divider,
+  },
+  hubTopHeaderLeft: {
+    flex: 1,
+    paddingRight: 10,
+  },
+  hubAdminTitle: {
+    fontSize: 16,
+    color: MERCHANT_COLORS.navy,
+    ...makeFontStyle('800'),
+  },
+  hubZonePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 6,
+    marginTop: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: MERCHANT_COLORS.emeraldBg,
+  },
+  hubZoneDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: MERCHANT_COLORS.emeraldLight,
+  },
+  hubZonePillText: {
+    fontSize: 11.5,
+    color: MERCHANT_COLORS.emerald,
+    ...makeFontStyle('700'),
+  },
+  hubHeaderActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  hubCircleBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: MERCHANT_COLORS.surfaceMuted,
+    borderWidth: 1,
+    borderColor: MERCHANT_COLORS.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+  },
+  hubCircleBadge: {
+    position: 'absolute',
+    top: -4,
+    right: -4,
+    minWidth: 17,
+    height: 17,
+    borderRadius: 9,
+    paddingHorizontal: 4,
+    backgroundColor: MERCHANT_COLORS.red,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  hubCircleBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 9.5,
+    ...makeFontStyle('800'),
+  },
+  hubScroll: {
+    flex: 1,
+  },
+  hubScrollContent: {
+    padding: 16,
+    paddingBottom: 40,
+    gap: 14,
+  },
+  hubHeroCard: {
+    backgroundColor: MERCHANT_COLORS.navy,
+    borderRadius: MERCHANT_RADIUS.xl,
+    padding: 18,
+  },
+  hubHeroBadgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    marginBottom: 14,
+  },
+  hubHeroGoldPill: {
+    backgroundColor: MERCHANT_COLORS.gold,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  hubHeroGoldPillText: {
+    fontSize: 11,
+    color: MERCHANT_COLORS.navy,
+    ...makeFontStyle('800'),
+  },
+  hubHeroMetaText: {
+    fontSize: 11,
+    color: '#94A3B8',
+    ...makeFontStyle('600'),
+  },
+  hubMorningRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: 10,
+    paddingBottom: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255,255,255,0.1)',
+  },
+  hubMorningCol: {
+    flex: 1,
+  },
+  hubMorningLabel: {
+    fontSize: 11.5,
+    color: '#94A3B8',
+    ...makeFontStyle('600'),
+  },
+  hubMorningVal: {
+    fontSize: 18,
+    color: '#FFFFFF',
+    marginTop: 4,
+    ...makeFontStyle('900'),
+  },
+  hubMorningUnit: {
+    fontSize: 12,
+    color: '#CBD5E1',
+    ...makeFontStyle('600'),
+  },
+  hubMorningHint: {
+    fontSize: 11,
+    color: '#94A3B8',
+    marginTop: 3,
+    ...makeFontStyle('500'),
+  },
+  hubHeroBottomBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: 12,
+    gap: 8,
+  },
+  hubHeroBottomText: {
+    fontSize: 12,
+    color: '#CBD5E1',
+    ...makeFontStyle('600'),
+  },
+  hubHeroBottomAction: {
+    fontSize: 12,
+    color: MERCHANT_COLORS.gold,
+    ...makeFontStyle('800'),
+  },
+  hubGridCard: {
+    backgroundColor: MERCHANT_COLORS.surface,
+    borderRadius: MERCHANT_RADIUS.xl,
+    borderWidth: 1,
+    borderColor: MERCHANT_COLORS.divider,
+    paddingVertical: 18,
+    paddingHorizontal: 8,
+  },
+  hubGridWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+  },
+  hubGridItem: {
+    width: '25%',
+    alignItems: 'center',
+    paddingVertical: 11,
+    paddingHorizontal: 4,
+  },
+  hubTileBox: {
+    width: 48,
+    height: 48,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 7,
+    position: 'relative',
+  },
+  hubTileBadge: {
+    position: 'absolute',
+    top: -6,
+    right: -8,
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
+    paddingHorizontal: 5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  hubTileBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    ...makeFontStyle('800'),
+  },
+  hubTileLabel: {
+    fontSize: 11.5,
+    color: MERCHANT_COLORS.textPrimary,
+    textAlign: 'center',
+    lineHeight: 15,
+    ...makeFontStyle('700'),
+  },
+  hubFooterStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: MERCHANT_COLORS.surface,
+    borderRadius: MERCHANT_RADIUS.lg,
+    borderWidth: 1,
+    borderColor: MERCHANT_COLORS.divider,
+    paddingHorizontal: 14,
+    paddingVertical: 13,
+  },
+  hubFooterLogoD: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    backgroundColor: MERCHANT_COLORS.gold,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  hubFooterLogoDText: {
+    fontSize: 16,
+    color: MERCHANT_COLORS.navy,
+    ...makeFontStyle('900'),
+  },
+  hubFooterTitle: {
+    fontSize: 13,
+    color: MERCHANT_COLORS.navy,
+    ...makeFontStyle('800'),
+  },
+  hubFooterSub: {
+    fontSize: 11.5,
+    color: MERCHANT_COLORS.textMuted,
+    marginTop: 2,
+    ...makeFontStyle('500'),
+  },
+  hubFooterChevron: {
+    fontSize: 18,
+    color: MERCHANT_COLORS.textSubtle,
+    ...makeFontStyle('700'),
   },
 });

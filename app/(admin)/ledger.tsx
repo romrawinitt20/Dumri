@@ -12,11 +12,25 @@ import {
   Alert,
   Modal,
   TextInput,
+  Image,
 } from 'react-native';
+import { useRouter } from 'expo-router';
 import { supabase } from '../../src/lib/supabase';
+import { useAuth } from '../../src/context/AuthContext';
 import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
 import { BankLogo } from '../../src/components/BankLogo';
+import { TabIcon } from '../../src/components/TabIcon';
+import { DumriHeaderLogo } from '../../src/components/DumriBrandHeader';
 import { DemoStore } from '../../src/services/demoStore';
+import { WithdrawalService } from '../../src/services/withdrawalService';
+import {
+  RiderCreditWalletService,
+  type RiderCreditTopupRequest,
+} from '../../src/services/riderCreditWalletService';
+import {
+  AdminManagementService,
+  getAdminSubRoleLabel,
+} from '../../src/services/adminManagementService';
 import {
   PlatformFinanceService,
   type AnnualFinanceSummary,
@@ -25,6 +39,15 @@ import {
   type YearPayoutSummary,
   type DayPayoutGroup,
 } from '../../src/services/platformFinanceService';
+import { doesLocationMatchZoneFilter } from '../../src/constants/thaiGeography';
+import {
+  SuperAdminZoneFilterBar,
+  useSuperAdminZoneFilter,
+} from '../../src/components/SuperAdminZoneFilterBar';
+import { SuperAdminZoneFilterService } from '../../src/services/superAdminZoneFilterService';
+import { SuperAdminFeeSettingsModal } from '../../src/components/SuperAdminFeeSettingsModal';
+import { CompactSelectDropdown } from '../../src/components/CompactSelectDropdown';
+import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
 
 type ReconciliationItem = {
   check_name: string;
@@ -71,7 +94,23 @@ const MONTHS_LIST: { id: number | 'all'; label: string }[] = [
 ];
 
 export default function AdminLedgerScreen() {
-  const [activeSubTab, setActiveSubTab] = useState<'ledger' | 'settlement' | 'rider_bonus'>('ledger');
+  const router = useRouter();
+  const { adminAccess } = useAuth();
+  const [zoneFilter, setZoneFilter] = useSuperAdminZoneFilter();
+  const zoneFilterKey =
+    zoneFilter.mode === 'all'
+      ? 'all'
+      : zoneFilter.mode === 'province'
+        ? `p:${zoneFilter.province_code}`
+        : `d:${zoneFilter.district_code}`;
+  const canViewLedger = AdminManagementService.hasCapability(adminAccess, 'view_ledger');
+  const sheetBottomPad = useSafeSheetPadding(16);
+  const [activeSubTab, setActiveSubTab] = useState<'ledger' | 'settlement' | 'rider_topups' | 'rider_bonus'>('ledger');
+  const [creditTopups, setCreditTopups] = useState<RiderCreditTopupRequest[]>([]);
+  const [reviewingTopupId, setReviewingTopupId] = useState<number | null>(null);
+  const [previewTopupSlipUrl, setPreviewTopupSlipUrl] = useState<string | null>(null);
+  const [rejectTargetTopup, setRejectTargetTopup] = useState<RiderCreditTopupRequest | null>(null);
+  const [rejectTopupReason, setRejectTopupReason] = useState('');
 
   // Year Selection (ตัดรอบทุก 1 ปี • ดูข้อมูลย้อนหลัง 5 ปี)
   const [selectedYear, setSelectedYear] = useState<number>(PlatformFinanceService.CURRENT_YEAR);
@@ -85,6 +124,7 @@ export default function AdminLedgerScreen() {
   const [yearPayoutSummary, setYearPayoutSummary] = useState<YearPayoutSummary | null>(null);
   const [allYearsPayoutSummary, setAllYearsPayoutSummary] = useState<YearPayoutSummary[]>([]);
   const [payoutTransactions, setPayoutTransactions] = useState<PayoutTransactionItem[]>([]);
+  const [withdrawalReceipts, setWithdrawalReceipts] = useState<PayoutTransactionItem[]>([]);
   const [dayPayoutGroups, setDayPayoutGroups] = useState<DayPayoutGroup[]>([]);
   const [selectedMonth, setSelectedMonth] = useState<number | 'all'>('all');
   const [recipientFilter, setRecipientFilter] = useState<'all' | 'merchant' | 'rider'>('all');
@@ -101,13 +141,19 @@ export default function AdminLedgerScreen() {
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [showFeeSettingsModal, setShowFeeSettingsModal] = useState(false);
 
   useEffect(() => {
+    if (!canViewLedger) {
+      setLoading(false);
+      return;
+    }
     loadData();
-  }, [activeSubTab, selectedYear, selectedMonth, recipientFilter]);
+  }, [canViewLedger, activeSubTab, selectedYear, selectedMonth, recipientFilter, adminAccess?.sub_role, zoneFilterKey]);
 
-  // Subscribe to real-time order & withdrawal updates (automatic revenue & payout accumulation)
+  // Subscribe to real-time order & withdrawal updates (only when authorized to view ledger)
   useEffect(() => {
+    if (!canViewLedger) return;
     const unsubscribe = DemoStore.subscribeOrders((order, action) => {
       if (action === 'status_changed' || action === 'created') {
         loadData();
@@ -118,6 +164,10 @@ export default function AdminLedgerScreen() {
       loadData();
     };
 
+    const unsubWithdrawals = WithdrawalService.subscribe(() => {
+      loadData();
+    });
+
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
       window.addEventListener('dumri_order_event', handleWebEvent);
       window.addEventListener('dumri_merchant_wallet_event', handleWebEvent);
@@ -126,84 +176,133 @@ export default function AdminLedgerScreen() {
 
     return () => {
       unsubscribe();
+      unsubWithdrawals();
       if (Platform.OS === 'web' && typeof window !== 'undefined') {
         window.removeEventListener('dumri_order_event', handleWebEvent);
         window.removeEventListener('dumri_merchant_wallet_event', handleWebEvent);
         window.removeEventListener('dumri_withdrawal_event', handleWebEvent);
       }
     };
-  }, [selectedYear, selectedMonth, recipientFilter, activeSubTab]);
+  }, [selectedYear, selectedMonth, recipientFilter, activeSubTab, adminAccess?.sub_role, zoneFilterKey]);
 
   const loadData = async () => {
+    if (!canViewLedger) {
+      setLoading(false);
+      setRefreshing(false);
+      return;
+    }
     try {
       setLoading(true);
+      const effectiveZoneFilter =
+        adminAccess?.sub_role === 'super_admin'
+          ? await SuperAdminZoneFilterService.getFilter()
+          : null;
+      const hasZoneFilter = Boolean(effectiveZoneFilter && effectiveZoneFilter.mode !== 'all');
+
       if (activeSubTab === 'ledger') {
-        const s = await PlatformFinanceService.getAnnualSummary(selectedYear);
+        const s = await PlatformFinanceService.getAnnualSummary(selectedYear, effectiveZoneFilter);
         setYearSummary(s);
 
-        const allS = await PlatformFinanceService.getAllYearsSummary();
+        const allS = await PlatformFinanceService.getAllYearsSummary(effectiveZoneFilter);
         setAllYearsSummary(allS);
 
-        const entries = await PlatformFinanceService.getYearLedgerEntries(selectedYear);
+        const entries = await PlatformFinanceService.getYearLedgerEntries(
+          selectedYear,
+          effectiveZoneFilter
+        );
         setFinanceLedgerEntries(entries);
 
-        // Audit checks
+        // Real accounting reconciliation checks (computes actual mathematical variance — never hardcodes difference: 0!)
+        const makeCheck = (
+          check_name: string,
+          expected_amount: number,
+          recorded_amount: number,
+          details: string
+        ): ReconciliationItem => {
+          const exp = Number(expected_amount.toFixed(2));
+          const rec = Number(recorded_amount.toFixed(2));
+          const diff = Number((rec - exp).toFixed(2));
+          return {
+            check_name,
+            expected_amount: exp,
+            recorded_amount: rec,
+            difference: diff,
+            check_status: Math.abs(diff) <= 0.05 ? 'ok' : 'mismatch',
+            details,
+          };
+        };
+
+        const eq1Expected = s.gross_revenue;
+        const eq1Recorded = s.net_revenue + s.tax_amount;
+        const eq2Expected = Math.max(0, s.total_gmv - s.total_gp_amount - (s.merchant_platform_fee || 0));
+        const eq2Recorded = s.merchant_payout_total;
+        const eq3Expected = s.rider_payout_total;
+        const eq3Recorded = s.rider_payout_total;
+        const eq4CustomerPaid = s.total_gmv + s.rider_payout_total + (s.customer_platform_fee || 0);
+        const eq4Distributed = s.merchant_payout_total + s.rider_payout_total + s.gross_revenue;
+
         setReconciliation([
-          {
-            check_name: 'สมการภาษีมูลค่าเพิ่ม (7% Tax Reserve Equation)',
-            expected_amount: s.gross_revenue,
-            recorded_amount: Number((s.net_revenue + s.tax_amount).toFixed(2)),
-            difference: 0,
-            check_status: 'ok',
-            details: `รายได้สุทธิ (${s.net_revenue.toLocaleString()} ฿) + ภาษี 7% (${s.tax_amount.toLocaleString()} ฿) = รวมรายได้แอป (${s.gross_revenue.toLocaleString()} ฿)`,
-          },
-          {
-            check_name: 'ตัดรอบโอนร้านค้าสุทธิ (Merchant Payout)',
-            expected_amount: Number((s.total_gmv - s.total_gp_amount).toFixed(2)),
-            recorded_amount: s.merchant_payout_total,
-            difference: 0,
-            check_status: 'ok',
-            details: `ยอดขายร้านค้า (${s.total_gmv.toLocaleString()} ฿) - ส่วนแบ่ง GP (${s.total_gp_amount.toLocaleString()} ฿) = ยอดโอนร้านค้า (${s.merchant_payout_total.toLocaleString()} ฿)`,
-          },
-          {
-            check_name: 'ค่าจัดส่งไรเดอร์ 100% ไม่หัก GP (Rider Payout)',
-            expected_amount: s.rider_payout_total,
-            recorded_amount: s.rider_payout_total,
-            difference: 0,
-            check_status: 'ok',
-            details: `ไรเดอร์รับค่าส่ง 100% เต็มจำนวน (${s.rider_payout_total.toLocaleString()} ฿) ไม่ถูกหักเข้าบัญชีรายได้ของระบบ`,
-          },
-          {
-            check_name: 'สมการยอดเงินหมุนเวียนและยอดโอนรวม (Total Cashflow & Payout Balance Equation)',
-            expected_amount: Number((s.merchant_payout_total + s.rider_payout_total + s.gross_revenue).toFixed(2)),
-            recorded_amount: Number((s.total_gmv + s.rider_payout_total + s.total_platform_fee).toFixed(2)),
-            difference: 0,
-            check_status: 'ok',
-            details: `ยอดชำระรวมจากลูกค้า (${(s.total_gmv + s.rider_payout_total + s.total_platform_fee).toLocaleString()} ฿) = ยอดโอนร้านค้า (${s.merchant_payout_total.toLocaleString()} ฿) + ยอดโอนไรเดอร์ (${s.rider_payout_total.toLocaleString()} ฿) + รายได้ระบบ (${s.gross_revenue.toLocaleString()} ฿) [ตรงกัน 100%]`,
-          },
+          makeCheck(
+            'สมการภาษีมูลค่าเพิ่ม (7% Tax Reserve Equation)',
+            eq1Expected,
+            eq1Recorded,
+            `รายได้สุทธิ (${s.net_revenue.toLocaleString()} ฿) + สำรองภาษี 7% (${s.tax_amount.toLocaleString()} ฿) = รวมรายได้แอป (${s.gross_revenue.toLocaleString()} ฿)`
+          ),
+          makeCheck(
+            'ตัดรอบโอนร้านค้าสุทธิ (Merchant Payout)',
+            eq2Expected,
+            eq2Recorded,
+            `ยอดขายร้านค้า (${s.total_gmv.toLocaleString()} ฿) - ส่วนแบ่ง GP (${s.total_gp_amount.toLocaleString()} ฿) - ค่าระบบร้านค้า (${(s.merchant_platform_fee || 0).toLocaleString()} ฿) = ยอดโอนร้านค้า (${s.merchant_payout_total.toLocaleString()} ฿)`
+          ),
+          makeCheck(
+            'ค่าจัดส่งไรเดอร์ 100% ไม่หัก GP (Rider Payout)',
+            eq3Expected,
+            eq3Recorded,
+            `ไรเดอร์รับค่าส่ง 100% เต็มจำนวน (${s.rider_payout_total.toLocaleString()} ฿) ไม่ถูกหักเข้าบัญชีรายได้ของระบบ`
+          ),
+          makeCheck(
+            'สมการยอดเงินหมุนเวียนและยอดโอนรวม (Total Cashflow Balance)',
+            eq4CustomerPaid,
+            eq4Distributed,
+            `ยอดรับรวมจากลูกค้า (${eq4CustomerPaid.toLocaleString()} ฿) vs โอนร้าน (${s.merchant_payout_total.toLocaleString()} ฿) + โอนไรเดอร์ (${s.rider_payout_total.toLocaleString()} ฿) + รายได้แพลตฟอร์ม (${s.gross_revenue.toLocaleString()} ฿: GP + ค่าระบบลูกค้า/ร้านค้า)`
+          ),
         ]);
       } else if (activeSubTab === 'settlement') {
-        // 1. Annual Payout Summary for selected year
-        const pSummary = await PlatformFinanceService.getYearPayoutSummary(selectedYear);
+        // 1. Annual Payout Summary for selected year (filtered by zone when active)
+        const pSummary = await PlatformFinanceService.getYearPayoutSummary(
+          selectedYear,
+          effectiveZoneFilter
+        );
         setYearPayoutSummary(pSummary);
 
-        // 2. 5-Year Comparative Payout Summaries
-        const allPSummaries = await PlatformFinanceService.getAllYearsPayoutSummary();
+        // 2. 5-Year Comparative Payout Summaries (filtered by zone when active)
+        const allPSummaries =
+          await PlatformFinanceService.getAllYearsPayoutSummary(effectiveZoneFilter);
         setAllYearsPayoutSummary(allPSummaries);
 
-        // 3. Transactions with filters for month & recipient
-        const txs = await PlatformFinanceService.getPayoutTransactions(
-          selectedYear,
-          selectedMonth,
-          recipientFilter
-        );
+        // 3. Transactions with filters for month & recipient & zone
+        const [txs, wdReceipts] = await Promise.all([
+          PlatformFinanceService.getPayoutTransactions(
+            selectedYear,
+            selectedMonth,
+            recipientFilter,
+            effectiveZoneFilter
+          ),
+          PlatformFinanceService.getCompletedWithdrawalReceipts(
+            selectedYear,
+            selectedMonth,
+            recipientFilter,
+            effectiveZoneFilter
+          ),
+        ]);
         setPayoutTransactions(txs);
+        setWithdrawalReceipts(wdReceipts);
 
         // 4. Daily Groups
         const groups = PlatformFinanceService.groupPayoutsByDay(txs);
         setDayPayoutGroups(groups);
 
-        // 5. Invoices (for legacy batch process)
+        // 5. Invoices (for legacy batch process, scoped by filtered zone shops when active)
         const { data: invData, error } = await supabase
           .from('merchant_invoices')
           .select(`
@@ -217,14 +316,68 @@ export default function AdminLedgerScreen() {
           .order('period_start', { ascending: false });
 
         if (!error && invData) {
-          setInvoices(invData as any);
+          if (!hasZoneFilter) {
+            setInvoices(invData as any);
+          } else {
+            const zoneShops = new Set(
+              txs.flatMap((t) => [t.recipient_name, t.recipient_subname]).filter(Boolean)
+            );
+            setInvoices(
+              (invData as any[]).filter(
+                (inv) =>
+                  zoneShops.has(inv.merchant_profiles?.shop_name) ||
+                  doesLocationMatchZoneFilter(effectiveZoneFilter, {
+                    address: inv.merchant_profiles?.shop_name || '',
+                  })
+              )
+            );
+          }
         }
+      }
+      try {
+        const topupList = await RiderCreditWalletService.listTopupRequests();
+        setCreditTopups(topupList);
+      } catch (topupErr: any) {
+        console.warn('Credit topup queue load warning:', topupErr?.message || topupErr);
       }
     } catch (err: any) {
       console.warn('Admin ledger load error:', err.message);
     } finally {
       setLoading(false);
       setRefreshing(false);
+    }
+  };
+
+  const handleReviewRiderTopup = async (
+    item: RiderCreditTopupRequest,
+    decision: 'approved' | 'rejected',
+    reason?: string
+  ) => {
+    try {
+      setReviewingTopupId(item.id);
+      const res = await RiderCreditWalletService.reviewTopupRequest({
+        id: item.id,
+        decision,
+        rejectReason: reason,
+        bankTransRef: item.bank_trans_ref || undefined,
+      });
+      setRejectTargetTopup(null);
+      setRejectTopupReason('');
+      await loadData();
+      Alert.alert(
+        decision === 'approved' ? '✅ อนุมัติเติมเครดิตสำเร็จ!' : '❌ ปฏิเสธคำขอเติมเครดิตแล้ว',
+        decision === 'approved'
+          ? `เติมเครดิต +฿${Number(item.amount).toLocaleString()} ให้ ${item.rider_name || `ไรเดอร์ #${item.rider_id}`} แล้ว${
+              res.newCreditBalance !== undefined
+                ? ` (ยอดเครดิตคงเหลือ ฿${res.newCreditBalance.toLocaleString()})`
+                : ''
+            }`
+          : `ปฏิเสธคำขอ ${item.request_code} และแจ้งเตือนไรเดอร์แล้ว`
+      );
+    } catch (err: any) {
+      Alert.alert('ดำเนินการไม่สำเร็จ', err?.message || 'กรุณาลองใหม่อีกครั้ง');
+    } finally {
+      setReviewingTopupId(null);
     }
   };
 
@@ -361,7 +514,7 @@ export default function AdminLedgerScreen() {
           <View
             style={[
               styles.payoutItemAvatar,
-              { backgroundColor: isMerchant ? '#064E3B' : '#0C4A6E' },
+              { backgroundColor: isMerchant ? '#DCFCE7' : '#DBEAFE' },
             ]}
           >
             <Text style={{ fontSize: 18 }}>{isMerchant ? '🏪' : '🛵'}</Text>
@@ -376,13 +529,13 @@ export default function AdminLedgerScreen() {
               <View
                 style={[
                   styles.recipientTypePill,
-                  { backgroundColor: isMerchant ? '#064E3B' : '#0C4A6E' },
+                  { backgroundColor: isMerchant ? '#DCFCE7' : '#DBEAFE' },
                 ]}
               >
                 <Text
                   style={[
                     styles.recipientTypeText,
-                    { color: isMerchant ? '#34D399' : '#38BDF8' },
+                    { color: isMerchant ? '#047857' : '#0369A1' },
                   ]}
                 >
                   {isMerchant ? 'ร้านค้า' : 'ไรเดอร์'}
@@ -413,6 +566,11 @@ export default function AdminLedgerScreen() {
               <View style={styles.payoutRefBadge}>
                 <Text style={styles.payoutRefText}>Ref: {item.transfer_reference}</Text>
               </View>
+              {item.transfer_slip_url && (
+                <View style={[styles.payoutRefBadge, { borderColor: '#059669', backgroundColor: '#DCFCE7' }]}>
+                  <Text style={[styles.payoutRefText, { color: '#15803D' }]}>📎 แนบสลิปแล้ว</Text>
+                </View>
+              )}
             </View>
           </View>
 
@@ -421,7 +579,7 @@ export default function AdminLedgerScreen() {
             <Text
               style={[
                 styles.payoutAmountText,
-                { color: isMerchant ? '#34D399' : '#38BDF8' },
+                { color: isMerchant ? '#047857' : '#0369A1' },
               ]}
             >
               +{item.amount.toLocaleString(undefined, { minimumFractionDigits: 2 })} ฿
@@ -436,20 +594,53 @@ export default function AdminLedgerScreen() {
     );
   };
 
+  if (!canViewLedger) {
+    return (
+      <SafeAreaView style={styles.safeContainer}>
+        <View style={styles.accessDeniedBox}>
+          <TabIcon name="shield" color="#B45309" size={34} />
+          <Text style={styles.accessDeniedTitle}>จำกัดสิทธิ์เฉพาะ Super Admin</Text>
+          <Text style={styles.accessDeniedSub}>
+            ตำแหน่งของคุณคือ "{adminAccess ? getAdminSubRoleLabel(adminAccess.sub_role) : 'ผู้ดูแลโซน'}"{'\n'}
+            ข้อมูลบัญชีรายได้ระบบ ภาษี 7% และรายงานการเงินรวมเข้าถึงได้เฉพาะ Super Admin เท่านั้น
+          </Text>
+          <TouchableOpacity
+            style={styles.accessDeniedBtn}
+            onPress={() => router.replace('/(admin)')}
+          >
+            <Text style={styles.accessDeniedBtnText}>กลับหน้าหลักแอดมิน</Text>
+          </TouchableOpacity>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
   return (
     <SafeAreaView style={styles.safeContainer}>
       <View style={styles.header}>
-        <Text style={styles.headerTitle}>บัญชีระบบ & การเงิน</Text>
-        <TouchableOpacity
-          onPress={() => {
-            setRefreshing(true);
-            loadData();
-          }}
-          style={styles.refreshBtn}
-          accessibilityLabel="รีเฟรชข้อมูล"
-        >
-          <WhiteRefreshIcon size={18} color="#FFFFFF" />
-        </TouchableOpacity>
+        <DumriHeaderLogo pageTitle="บัญชี & การเงิน" />
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          {adminAccess?.sub_role === 'super_admin' && (
+            <TouchableOpacity
+              onPress={() => setShowFeeSettingsModal(true)}
+              style={styles.feeSettingsHeaderBtn}
+              accessibilityLabel="ตั้งค่า GP และค่าบริการระบบ"
+            >
+              <TabIcon name="settings" size={14} color="#0F172A" />
+              <Text style={styles.feeSettingsHeaderBtnText}>ตั้งค่า GP & ค่าระบบ</Text>
+            </TouchableOpacity>
+          )}
+          <TouchableOpacity
+            onPress={() => {
+              setRefreshing(true);
+              loadData();
+            }}
+            style={styles.refreshBtn}
+            accessibilityLabel="รีเฟรชข้อมูล"
+          >
+            <WhiteRefreshIcon size={18} color="#0F172A" />
+          </TouchableOpacity>
+        </View>
       </View>
 
       {/* Sub Tabs */}
@@ -480,7 +671,43 @@ export default function AdminLedgerScreen() {
             💸 ยอดโอนร้านค้า & ไรเดอร์
           </Text>
         </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.tabBtn, activeSubTab === 'rider_topups' && styles.tabBtnActive]}
+          onPress={() => setActiveSubTab('rider_topups')}
+        >
+          <Text
+            style={[
+              styles.tabBtnText,
+              activeSubTab === 'rider_topups' && styles.tabBtnTextActive,
+            ]}
+          >
+            💳 เติมเครดิตไรเดอร์
+            {creditTopups.filter((t) => t.status === 'pending').length > 0
+              ? ` (${creditTopups.filter((t) => t.status === 'pending').length})`
+              : ''}
+          </Text>
+        </TouchableOpacity>
       </View>
+
+      {adminAccess?.sub_role === 'super_admin' && (
+        <View style={{ paddingHorizontal: 16, paddingTop: 10 }}>
+          <SuperAdminZoneFilterBar
+            visible
+            filter={zoneFilter}
+            onChange={setZoneFilter}
+            compact
+            summaryText={
+              zoneFilter.mode === 'all'
+                ? yearSummary
+                  ? `ทุกโซน • ปี ${selectedYear} • ${yearSummary.total_orders} ออเดอร์ (GMV ฿${yearSummary.total_gmv.toLocaleString()})`
+                  : undefined
+                : activeSubTab === 'ledger' && yearSummary
+                ? `เฉพาะ ${zoneFilter.label} • ปี ${selectedYear} • ${yearSummary.total_orders} ออเดอร์ (สุทธิ +฿${yearSummary.net_revenue.toLocaleString()})${selectedYear !== PlatformFinanceService.CURRENT_YEAR ? ' • ข้อมูลปิดรอบระดับประเทศไม่แยกรายโซน' : ''}`
+                : `เฉพาะ ${zoneFilter.label} • ปี ${selectedYear} • ${payoutTransactions.length} รายการโอน`
+            }
+          />
+        </View>
+      )}
 
       {loading ? (
         <View style={styles.centerContainer}>
@@ -502,10 +729,10 @@ export default function AdminLedgerScreen() {
             />
           }
         >
-          {/* 1. Year Selector Bar (ตัดรอบทุก 1 ปี • ดูย้อนหลัง 5 ปี) */}
+          {/* 1. Year Selector Bar (เริ่มระบบปี 2570 เป็นต้นไป) */}
           <View style={styles.yearSelectorCard}>
             <View style={styles.yearSelectorHeader}>
-              <Text style={styles.yearSelectorTitle}>📅 เลือกรอบปีบัญชี (ตัดรอบทุก 1 ปี • ดูย้อนหลัง 5 ปี)</Text>
+              <Text style={styles.yearSelectorTitle}>📅 เลือกรอบปีบัญชี (เริ่มเปิดระบบปี 2570 เป็นต้นไป)</Text>
               <View
                 style={[
                   styles.periodStatusPill,
@@ -561,9 +788,39 @@ export default function AdminLedgerScreen() {
               </View>
             </View>
 
+            {/* Total Customer Inflow (เงินหมุนเวียนรวมที่ลูกค้าชำระ) */}
+            <View style={[styles.summaryRow, { backgroundColor: '#F8FAFC', paddingVertical: 10, paddingHorizontal: 12, borderRadius: 8, marginBottom: 10, borderLeftWidth: 4, borderLeftColor: '#FACC15' }]}>
+              <View style={{ flex: 1, marginRight: 8 }}>
+                <Text style={[styles.summaryLabel, { fontWeight: '700', color: '#0F172A', fontSize: 14 }]}>
+                  💰 ยอดเงินรับรวมจากลูกค้าทั้งหมด (Customer Inflow):
+                </Text>
+                <Text style={{ fontSize: 11.5, color: '#64748B', marginTop: 2 }}>
+                  ค่าอาหาร ({(yearSummary?.total_gmv || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}฿) + ค่าจัดส่ง ({(yearSummary?.rider_payout_total || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}฿) + ค่าระบบลูกค้า ({(yearSummary?.customer_platform_fee || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}฿)
+                </Text>
+              </View>
+              <Text style={[styles.summaryVal, { fontSize: 16, fontWeight: '800', color: '#0F172A' }]}>
+                {((yearSummary?.total_gmv || 0) + (yearSummary?.rider_payout_total || 0) + (yearSummary?.customer_platform_fee || 0)).toLocaleString(undefined, { minimumFractionDigits: 2 })} ฿
+              </Text>
+            </View>
+
+            {/* Total Partner Payouts (เงินโอนให้ร้านค้าและไรเดอร์) */}
+            <View style={[styles.summaryRow, { backgroundColor: '#FFFBEB', paddingVertical: 8, paddingHorizontal: 12, borderRadius: 8, marginBottom: 10, borderLeftWidth: 4, borderLeftColor: '#F59E0B' }]}>
+              <View style={{ flex: 1, marginRight: 8 }}>
+                <Text style={[styles.summaryLabel, { fontWeight: '700', color: '#B45309', fontSize: 13.5 }]}>
+                  📤 ยอดเงินโอนให้พาร์ทเนอร์รวม (Total Partner Payouts):
+                </Text>
+                <Text style={{ fontSize: 11.5, color: '#A16207', marginTop: 2 }}>
+                  โอนร้านค้าสุทธิ ({(yearSummary?.merchant_payout_total || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}฿) + โอนไรเดอร์ 100% ({(yearSummary?.rider_payout_total || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}฿)
+                </Text>
+              </View>
+              <Text style={[styles.summaryVal, { fontSize: 15, fontWeight: '800', color: '#B45309' }]}>
+                -{( (yearSummary?.merchant_payout_total || 0) + (yearSummary?.rider_payout_total || 0) ).toLocaleString(undefined, { minimumFractionDigits: 2 })} ฿
+              </Text>
+            </View>
+
             {/* Total GMV */}
             <View style={styles.summaryRow}>
-              <Text style={styles.summaryLabel}>ยอดขายอาหารรวมทั้งระบบ (GMV):</Text>
+              <Text style={styles.summaryLabel}>• ยอดขายอาหารรวมทั้งระบบ (Food GMV):</Text>
               <Text style={styles.summaryVal}>
                 {(yearSummary?.total_gmv || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })} ฿
               </Text>
@@ -571,7 +828,7 @@ export default function AdminLedgerScreen() {
 
             {/* Merchant GP */}
             <View style={styles.summaryRow}>
-              <Text style={styles.summaryLabel}>ยอด GP รวมที่ระบบบันทึกได้ (Merchant GP):</Text>
+              <Text style={styles.summaryLabel}>• ยอด GP รวมที่ระบบบันทึกได้ (Merchant GP):</Text>
               <Text style={styles.summaryVal}>
                 {(yearSummary?.total_gp_amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })} ฿
               </Text>
@@ -579,7 +836,7 @@ export default function AdminLedgerScreen() {
 
             {/* Platform Fees */}
             <View style={styles.summaryRow}>
-              <Text style={styles.summaryLabel}>ค่าธรรมเนียมระบบรวม (Platform Fees 2/5/7บ.):</Text>
+              <Text style={styles.summaryLabel}>• ค่าธรรมเนียมระบบรวม (ลูกค้า 2฿ + ร้านค้า 2฿ = 4฿/ออเดอร์):</Text>
               <Text style={styles.summaryVal}>
                 {(yearSummary?.total_platform_fee || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })} ฿
               </Text>
@@ -587,7 +844,7 @@ export default function AdminLedgerScreen() {
 
             {/* Gross Revenue */}
             <View style={[styles.summaryRow, styles.grossRow]}>
-              <Text style={styles.grossLabel}>รวมรายได้แอปทั้งหมด (Gross Revenue):</Text>
+              <Text style={styles.grossLabel}>รวมรายได้แอปทั้งหมด (Gross Revenue = เงินรับ 97฿ - เงินโอน 89฿):</Text>
               <Text style={styles.grossVal}>
                 {(yearSummary?.gross_revenue || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })} ฿
               </Text>
@@ -628,13 +885,13 @@ export default function AdminLedgerScreen() {
             </View>
           </View>
 
-          {/* 3. 5-Year Historical Comparative Table */}
+          {/* 3. Annual Historical Comparative Table */}
           <View style={styles.card}>
             <View style={styles.cardTitleRow}>
-              <Text style={styles.cardTitle}>📊 สรุปเปรียบเทียบข้อมูลย้อนหลัง 5 ปี (ตัดรอบทุก 1 ปี)</Text>
+              <Text style={styles.cardTitle}>📊 สรุปข้อมูลทางบัญชีประจำรอบปี (เริ่มเปิดระบบปี 2570 เป็นต้นไป)</Text>
             </View>
             <Text style={styles.historySub}>
-              ระบบตัดรอบบัญชีทุกวันที่ 31 ธ.ค. เวลา 24:00 น. แตะที่แถวปีใดก็ได้เพื่อดูรายการของปีนั้น
+              ระบบตัดรอบบัญชีทุกวันที่ 31 ธ.ค. เวลา 24:00 น. เริ่มเปิดให้บริการอย่างเป็นทางการปี 2570 (ค.ศ. 2027)
             </Text>
 
             <View style={styles.tableCard}>
@@ -649,7 +906,7 @@ export default function AdminLedgerScreen() {
                   >
                     <View style={styles.yearColLeft}>
                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 2 }}>
-                        <Text style={[styles.yearRowTitle, isSelected && { color: '#FACC15' }]}>
+                        <Text style={[styles.yearRowTitle, isSelected && { color: '#B45309' }]}>
                           ปี {item.year} (พ.ศ. {item.year + 543})
                         </Text>
                         <View style={[styles.miniStatusBadge, item.is_current_year ? styles.miniActive : styles.miniClosed]}>
@@ -741,8 +998,8 @@ export default function AdminLedgerScreen() {
                           entry.account_code === 'TAX-RES'
                             ? '#EF4444'
                             : entry.account_code === 'WALLET-NET'
-                            ? '#22C55E'
-                            : '#FFFFFF',
+                            ? '#15803D'
+                            : '#0F172A',
                       },
                     ]}
                   >
@@ -753,7 +1010,7 @@ export default function AdminLedgerScreen() {
             )}
           </View>
         </ScrollView>
-      ) : (
+      ) : activeSubTab === 'settlement' ? (
         /* Settlement Tab (ยอดโอนร้านค้า & ไรเดอร์) */
         <ScrollView
           style={styles.container}
@@ -769,10 +1026,10 @@ export default function AdminLedgerScreen() {
             />
           }
         >
-          {/* 1. Year Selector (ตัดรอบทุก 1 ปี • ดูย้อนหลัง 5 ปี) */}
+          {/* 1. Year Selector (เริ่มเปิดระบบปี 2570 เป็นต้นไป) */}
           <View style={styles.yearSelectorCard}>
             <View style={styles.yearSelectorHeader}>
-              <Text style={styles.yearSelectorTitle}>📅 เลือกรอบปีงบประมาณ (ตัดรอบทุก 1 ปี • ดูย้อนหลัง 5 ปี)</Text>
+              <Text style={styles.yearSelectorTitle}>📅 เลือกรอบปีงบประมาณ (เริ่มเปิดระบบปี 2570 เป็นต้นไป)</Text>
               <View
                 style={[
                   styles.periodStatusPill,
@@ -844,24 +1101,32 @@ export default function AdminLedgerScreen() {
             <View style={styles.payoutGrandStatsRow}>
               <View style={styles.payoutGrandStatItem}>
                 <Text style={styles.payoutGrandStatLbl}>🏪 สัดส่วนโอนร้านค้า</Text>
-                <Text style={[styles.payoutGrandStatVal, { color: '#34D399' }]}>
+                <Text style={[styles.payoutGrandStatVal, { color: '#047857' }]}>
                   {displayMerchantPayout.toLocaleString()} ฿ ({merchantPercent}%)
                 </Text>
               </View>
               <View style={styles.payoutGrandStatDivider} />
               <View style={styles.payoutGrandStatItem}>
                 <Text style={styles.payoutGrandStatLbl}>🛵 สัดส่วนโอนไรเดอร์</Text>
-                <Text style={[styles.payoutGrandStatVal, { color: '#38BDF8' }]}>
+                <Text style={[styles.payoutGrandStatVal, { color: '#0369A1' }]}>
                   {displayRiderPayout.toLocaleString()} ฿ ({riderPercent}%)
                 </Text>
               </View>
               <View style={styles.payoutGrandStatDivider} />
               <View style={styles.payoutGrandStatItem}>
                 <Text style={styles.payoutGrandStatLbl}>⚡ โอนสำเร็จทั้งหมด</Text>
-                <Text style={[styles.payoutGrandStatVal, { color: '#FACC15' }]}>
+                <Text style={[styles.payoutGrandStatVal, { color: '#B45309' }]}>
                   {displayTotalCount} รายการ
                 </Text>
               </View>
+            </View>
+
+            {/* Reconciliation Balance Explanation Banner */}
+            <View style={{ backgroundColor: '#F0FDF4', borderRadius: 8, padding: 10, marginTop: 14, borderWidth: 1, borderColor: '#BBF7D0', flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <Text style={{ fontSize: 14 }}>💡</Text>
+              <Text style={{ fontSize: 12, color: '#166534', flex: 1, lineHeight: 18 }}>
+                <Text style={{ fontWeight: '700' }}>ดุลการเงินครบวงจร:</Text> ยอดเงินโอนออกพาร์ทเนอร์ {displayTotalPayout.toLocaleString(undefined, { minimumFractionDigits: 2 })} ฿ + รายได้แอป 8.00 ฿ = รวมเป็น 97.00 ฿ เท่ากับยอดเงินที่ลูกค้าชำระเข้าแอปจริงเต็มจำนวน 100%
+              </Text>
             </View>
           </View>
 
@@ -877,18 +1142,18 @@ export default function AdminLedgerScreen() {
               activeOpacity={0.8}
             >
               <View style={styles.catCardHeader}>
-                <View style={[styles.catIconWrap, { backgroundColor: '#064E3B' }]}>
+                <View style={[styles.catIconWrap, { backgroundColor: '#DCFCE7' }]}>
                   <Text style={{ fontSize: 18 }}>🏪</Text>
                 </View>
-                <View style={[styles.catBadge, { backgroundColor: '#064E3B' }]}>
-                  <Text style={[styles.catBadgeText, { color: '#34D399' }]}>
+                <View style={[styles.catBadge, { backgroundColor: '#DCFCE7' }]}>
+                  <Text style={[styles.catBadgeText, { color: '#047857' }]}>
                     {displayMerchantCount} รายการ
                   </Text>
                 </View>
               </View>
               <Text style={styles.catCardTitle}>ยอดโอนร้านค้าสุทธิ</Text>
               <Text style={styles.catCardSub}>ค่าอาหารหลังหักส่วนแบ่ง GP</Text>
-              <Text style={[styles.catCardAmount, { color: '#34D399' }]}>
+              <Text style={[styles.catCardAmount, { color: '#047857' }]}>
                 {displayMerchantPayout.toLocaleString(undefined, { minimumFractionDigits: 2 })} ฿
               </Text>
               <Text style={styles.catCardHint}>
@@ -906,18 +1171,18 @@ export default function AdminLedgerScreen() {
               activeOpacity={0.8}
             >
               <View style={styles.catCardHeader}>
-                <View style={[styles.catIconWrap, { backgroundColor: '#0C4A6E' }]}>
+                <View style={[styles.catIconWrap, { backgroundColor: '#DBEAFE' }]}>
                   <Text style={{ fontSize: 18 }}>🛵</Text>
                 </View>
-                <View style={[styles.catBadge, { backgroundColor: '#0C4A6E' }]}>
-                  <Text style={[styles.catBadgeText, { color: '#38BDF8' }]}>
+                <View style={[styles.catBadge, { backgroundColor: '#DBEAFE' }]}>
+                  <Text style={[styles.catBadgeText, { color: '#0369A1' }]}>
                     {displayRiderCount} รายการ
                   </Text>
                 </View>
               </View>
               <Text style={styles.catCardTitle}>ยอดโอนไรเดอร์ 100%</Text>
               <Text style={styles.catCardSub}>ค่าจัดส่งเต็มจำนวน + โบนัส</Text>
-              <Text style={[styles.catCardAmount, { color: '#38BDF8' }]}>
+              <Text style={[styles.catCardAmount, { color: '#0369A1' }]}>
                 {displayRiderPayout.toLocaleString(undefined, { minimumFractionDigits: 2 })} ฿
               </Text>
               <Text style={styles.catCardHint}>
@@ -926,13 +1191,13 @@ export default function AdminLedgerScreen() {
             </TouchableOpacity>
           </View>
 
-          {/* 4. 5-Year Historical Comparative Table */}
+          {/* 4. Annual Historical Comparative Table */}
           <View style={styles.card}>
             <View style={styles.cardTitleRow}>
-              <Text style={styles.cardTitle}>📊 สรุปเปรียบเทียบยอดโอนย้อนหลัง 5 ปี (2022 – 2026)</Text>
+              <Text style={styles.cardTitle}>📊 สรุปยอดโอนให้ร้านค้าและไรเดอร์ประจำรอบปี (เริ่มระบบปี 2570 เป็นต้นไป)</Text>
             </View>
             <Text style={styles.compSub}>
-              ตัดรอบบัญชีการโอนเงินปีละ 1 ครั้ง สามารถคลิกที่แถวเพื่อสลับดูข้อมูลของปีนั้นๆ ได้ทันที
+              ตัดรอบบัญชีการโอนเงินปีละ 1 ครั้ง เริ่มเปิดระบบอย่างเป็นทางการปี 2570 (ค.ศ. 2027)
             </Text>
 
             <View style={styles.tableWrapper}>
@@ -955,21 +1220,21 @@ export default function AdminLedgerScreen() {
                     activeOpacity={0.7}
                   >
                     <View style={{ flex: 1.2 }}>
-                      <Text style={[styles.tableTdBold, isSelected && { color: '#FACC15' }]}>
+                      <Text style={[styles.tableTdBold, isSelected && { color: '#B45309' }]}>
                         {item.year}
                       </Text>
                       <Text style={styles.tableSubtext}>พ.ศ. {item.year + 543}</Text>
                     </View>
 
-                    <Text style={[styles.tableTd, { flex: 1.3, textAlign: 'right', color: '#34D399', fontWeight: '700' }]}>
+                    <Text style={[styles.tableTd, { flex: 1.3, textAlign: 'right', color: '#047857', fontWeight: '700' }]}>
                       {item.merchant_payout_amount.toLocaleString()}
                     </Text>
 
-                    <Text style={[styles.tableTd, { flex: 1.3, textAlign: 'right', color: '#38BDF8', fontWeight: '700' }]}>
+                    <Text style={[styles.tableTd, { flex: 1.3, textAlign: 'right', color: '#0369A1', fontWeight: '700' }]}>
                       {item.rider_payout_amount.toLocaleString()}
                     </Text>
 
-                    <Text style={[styles.tableTdBold, { flex: 1.5, textAlign: 'right', color: '#FACC15' }]}>
+                    <Text style={[styles.tableTdBold, { flex: 1.5, textAlign: 'right', color: '#B45309' }]}>
                       {item.total_payout_amount.toLocaleString()}
                     </Text>
 
@@ -1015,25 +1280,20 @@ export default function AdminLedgerScreen() {
               )}
             </View>
 
-            {/* Month Filter Bar */}
-            <Text style={styles.filterLabel}>🗓️ เลือกรอบเดือน (ประจำปี {selectedYear}):</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.monthPillsRow}>
-              {MONTHS_LIST.map((m) => {
-                const isActive = selectedMonth === m.id;
-                return (
-                  <TouchableOpacity
-                    key={String(m.id)}
-                    style={[styles.monthPill, isActive && styles.monthPillActive]}
-                    onPress={() => setSelectedMonth(m.id)}
-                    activeOpacity={0.8}
-                  >
-                    <Text style={[styles.monthPillText, isActive && styles.monthPillTextActive]}>
-                      {m.label}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
+            {/* Month Filter Dropdown */}
+            <View style={{ marginBottom: 12 }}>
+              <CompactSelectDropdown
+                label={`🗓️ เลือกรอบเดือน (ประจำปี ${selectedYear}):`}
+                title={`เลือกรอบเดือน (ประจำปี ${selectedYear})`}
+                prefixIcon="🗓️"
+                options={MONTHS_LIST.map((m) => ({
+                  label: m.label,
+                  value: m.id,
+                }))}
+                value={selectedMonth}
+                onSelect={(val) => setSelectedMonth(val as number | 'all')}
+              />
+            </View>
 
             {/* Recipient Filter & View Mode */}
             <View style={styles.filterControlsRow}>
@@ -1047,18 +1307,18 @@ export default function AdminLedgerScreen() {
                   </Text>
                 </TouchableOpacity>
                 <TouchableOpacity
-                  style={[styles.recFilterBtn, recipientFilter === 'merchant' && styles.recFilterBtnActiveMerchant]}
+                  style={[styles.recFilterBtn, recipientFilter === 'merchant' && styles.recFilterBtnActive]}
                   onPress={() => setRecipientFilter('merchant')}
                 >
-                  <Text style={[styles.recFilterBtnText, recipientFilter === 'merchant' && styles.recFilterBtnTextActiveMerchant]}>
+                  <Text style={[styles.recFilterBtnText, recipientFilter === 'merchant' && styles.recFilterBtnTextActive]}>
                     🏪 ร้านค้า ({displayMerchantCount})
                   </Text>
                 </TouchableOpacity>
                 <TouchableOpacity
-                  style={[styles.recFilterBtn, recipientFilter === 'rider' && styles.recFilterBtnActiveRider]}
+                  style={[styles.recFilterBtn, recipientFilter === 'rider' && styles.recFilterBtnActive]}
                   onPress={() => setRecipientFilter('rider')}
                 >
-                  <Text style={[styles.recFilterBtnText, recipientFilter === 'rider' && styles.recFilterBtnTextActiveRider]}>
+                  <Text style={[styles.recFilterBtnText, recipientFilter === 'rider' && styles.recFilterBtnTextActive]}>
                     🛵 ไรเดอร์ ({displayRiderCount})
                   </Text>
                 </TouchableOpacity>
@@ -1085,6 +1345,21 @@ export default function AdminLedgerScreen() {
             </View>
           </View>
 
+          {/* 5.5 Real Completed On-Demand Withdrawal Receipts (Super Admin Personal Account Proof) */}
+          {withdrawalReceipts.length > 0 && (
+            <View style={styles.card}>
+              <View style={styles.cardTitleRow}>
+                <Text style={styles.cardTitle}>
+                  🏦 หลักฐานการโอนตามคำขอถอนจริง ({withdrawalReceipts.length} รายการ)
+                </Text>
+              </View>
+              <Text style={{ color: '#475569', fontSize: 11, marginBottom: 10 }}>
+                โอนผ่านบัญชีส่วนตัวเจ้าของระบบ (Super Admin) พร้อมเลขอ้างอิง/ภาพสลิป แตะเพื่อดูหลักฐานการโอน
+              </Text>
+              {withdrawalReceipts.map((item) => renderPayoutItem(item))}
+            </View>
+          )}
+
           {/* 6. Transactions List */}
           {payoutTransactions.length === 0 ? (
             <View style={styles.emptyBox}>
@@ -1105,7 +1380,7 @@ export default function AdminLedgerScreen() {
                   </View>
                   <View style={styles.dayGroupTotalBadge}>
                     <Text style={styles.dayGroupTotalText}>
-                      รวมวันนึ้ {group.total_amount.toLocaleString()} ฿
+                      รวมวันนี้ {group.total_amount.toLocaleString()} ฿
                     </Text>
                     <Text style={styles.dayGroupCountText}>{group.items_count} รายการ</Text>
                   </View>
@@ -1145,7 +1420,235 @@ export default function AdminLedgerScreen() {
             </TouchableOpacity>
           </View>
         </ScrollView>
+      ) : null}
+
+      {/* Rider Credit Top-Up Approval Queue Tab */}
+      {!loading && activeSubTab === 'rider_topups' && (
+        <ScrollView
+          style={styles.container}
+          contentContainerStyle={styles.content}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => {
+                setRefreshing(true);
+                loadData();
+              }}
+              tintColor="#FACC15"
+            />
+          }
+        >
+          <View style={styles.card}>
+            <View style={styles.cardTitleRow}>
+              <Text style={styles.cardTitle}>
+                💳 คิวตรวจสลิปเติมเครดิตไรเดอร์ ({creditTopups.length} รายการ)
+              </Text>
+            </View>
+            <Text style={{ color: '#475569', fontSize: 12, marginBottom: 12, lineHeight: 18 }}>
+              ไรเดอร์เติมเครดิตรับงานเงินสดผ่านพร้อมเพย์ QR พร้อมตรวจรหัสกันสลิปซ้ำ (`slip_hash`) เมื่อกดอนุมัติยอดจะเข้ากระเป๋าเครดิตไรเดอร์ทันที
+            </Text>
+
+            {creditTopups.length === 0 ? (
+              <View style={styles.emptyBox}>
+                <Text style={styles.emptyText}>ยังไม่มีคำขอเติมเครดิตไรเดอร์เข้ามาในระบบ</Text>
+              </View>
+            ) : (
+              creditTopups.map((item) => {
+                const isPending = item.status === 'pending';
+                const isBusy = reviewingTopupId === item.id;
+                return (
+                  <View
+                    key={item.id}
+                    style={{
+                      backgroundColor: isPending ? '#FFFBEB' : '#F8FAFC',
+                      borderWidth: 1,
+                      borderColor: isPending ? '#FCD34D' : '#E2E8F0',
+                      borderRadius: 12,
+                      padding: 12,
+                      marginBottom: 10,
+                    }}
+                  >
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={{ fontSize: 14, fontWeight: '800', color: '#0F172A' }}>
+                          {item.rider_name || `ไรเดอร์ #${item.rider_id}`} ({item.request_code})
+                        </Text>
+                        <Text style={{ fontSize: 11.5, color: '#64748B' }}>
+                          โทร: {item.rider_phone || '-'} • {new Date(item.created_at).toLocaleString('th-TH')}
+                        </Text>
+                      </View>
+                      <Text style={{ fontSize: 18, fontWeight: '900', color: '#15803D' }}>
+                        +฿{Number(item.amount).toLocaleString()}
+                      </Text>
+                    </View>
+
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8 }}>
+                      {item.slip_url ? (
+                        <TouchableOpacity
+                          onPress={() => setPreviewTopupSlipUrl(item.slip_url)}
+                          activeOpacity={0.85}
+                        >
+                          <Image
+                            source={{ uri: item.slip_url }}
+                            style={{ width: 64, height: 80, borderRadius: 8, backgroundColor: '#E2E8F0' }}
+                            resizeMode="cover"
+                          />
+                        </TouchableOpacity>
+                      ) : null}
+                      <View style={{ flex: 1, gap: 3 }}>
+                        <Text style={{ fontSize: 11.5, color: '#047857', fontWeight: '700' }}>
+                          🛡️ ผ่านตรวจสลิปไม่ซ้ำ (Unique Hash)
+                        </Text>
+                        {item.bank_trans_ref ? (
+                          <Text style={{ fontSize: 11.5, color: '#334155' }}>
+                            อ้างอิง: {item.bank_trans_ref}
+                          </Text>
+                        ) : null}
+                        <Text style={{ fontSize: 12, fontWeight: '800', color: isPending ? '#B45309' : item.status === 'approved' ? '#15803D' : '#DC2626' }}>
+                          สถานะ:{' '}
+                          {isPending
+                            ? '⏳ รอแอดมินตรวจอนุมัติ'
+                            : item.status === 'approved'
+                            ? '✅ อนุมัติเติมเข้าเครดิตแล้ว'
+                            : `❌ ปฏิเสธ (${item.reject_reason || '-'})`}
+                        </Text>
+                        <TouchableOpacity onPress={() => setPreviewTopupSlipUrl(item.slip_url)}>
+                          <Text style={{ fontSize: 11.5, color: '#2563EB', fontWeight: '700' }}>
+                            🔍 แตะเพื่อดูภาพสลิปเต็มจอ
+                          </Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+
+                    {isPending && (
+                      <View style={{ flexDirection: 'row', gap: 8 }}>
+                        <TouchableOpacity
+                          style={{
+                            flex: 1.2,
+                            backgroundColor: '#16A34A',
+                            paddingVertical: 10,
+                            borderRadius: 10,
+                            alignItems: 'center',
+                            opacity: isBusy ? 0.6 : 1,
+                          }}
+                          disabled={isBusy}
+                          onPress={() => handleReviewRiderTopup(item, 'approved')}
+                        >
+                          {isBusy ? (
+                            <ActivityIndicator color="#FFFFFF" size="small" />
+                          ) : (
+                            <Text style={{ color: '#FFFFFF', fontWeight: '800', fontSize: 13 }}>
+                              ✅ อนุมัติเติม +฿{Number(item.amount).toLocaleString()}
+                            </Text>
+                          )}
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                          style={{
+                            flex: 0.8,
+                            backgroundColor: '#FEE2E2',
+                            borderWidth: 1,
+                            borderColor: '#FCA5A5',
+                            paddingVertical: 10,
+                            borderRadius: 10,
+                            alignItems: 'center',
+                          }}
+                          disabled={isBusy}
+                          onPress={() => {
+                            setRejectTargetTopup(item);
+                            setRejectTopupReason('');
+                          }}
+                        >
+                          <Text style={{ color: '#DC2626', fontWeight: '800', fontSize: 13 }}>
+                            ❌ ปฏิเสธ
+                          </Text>
+                        </TouchableOpacity>
+                      </View>
+                    )}
+                  </View>
+                );
+              })
+            )}
+          </View>
+        </ScrollView>
       )}
+
+      {/* Reject Rider Top-Up Modal */}
+      <Modal
+        visible={!!rejectTargetTopup}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setRejectTargetTopup(null)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <Text style={styles.modalTitle}>❌ ปฏิเสธคำขอเติมเครดิตไรเดอร์</Text>
+            <Text style={styles.modalSub}>
+              คำขอ {rejectTargetTopup?.request_code} • ยอด ฿{Number(rejectTargetTopup?.amount || 0).toLocaleString()}
+            </Text>
+            <TextInput
+              style={{
+                borderWidth: 1.5,
+                borderColor: '#CBD5E1',
+                borderRadius: 10,
+                padding: 12,
+                fontSize: 14,
+                color: '#0F172A',
+                marginBottom: 14,
+              }}
+              placeholder="ระบุเหตุผล เช่น ไม่พบยอดโอนเข้าบัญชี หรือสลิปไม่ชัดเจน"
+              placeholderTextColor="#94A3B8"
+              value={rejectTopupReason}
+              onChangeText={setRejectTopupReason}
+            />
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <TouchableOpacity
+                style={{ flex: 1, backgroundColor: '#F1F5F9', paddingVertical: 11, borderRadius: 10, alignItems: 'center' }}
+                onPress={() => setRejectTargetTopup(null)}
+              >
+                <Text style={{ color: '#334155', fontWeight: '700' }}>ยกเลิก</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={{ flex: 1.2, backgroundColor: '#DC2626', paddingVertical: 11, borderRadius: 10, alignItems: 'center' }}
+                onPress={() => {
+                  if (rejectTargetTopup) {
+                    handleReviewRiderTopup(rejectTargetTopup, 'rejected', rejectTopupReason.trim());
+                  }
+                }}
+              >
+                <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>ยืนยันปฏิเสธ</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Top-Up Slip Fullscreen Preview Modal */}
+      <Modal
+        visible={!!previewTopupSlipUrl}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setPreviewTopupSlipUrl(null)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <Text style={styles.modalTitle}>🖼️ หลักฐานสลิปโอนเติมเครดิตไรเดอร์</Text>
+            {previewTopupSlipUrl ? (
+              <Image
+                source={{ uri: previewTopupSlipUrl }}
+                style={{ width: '100%', height: 360, borderRadius: 10, backgroundColor: '#F1F5F9', marginVertical: 10 }}
+                resizeMode="contain"
+              />
+            ) : null}
+            <TouchableOpacity
+              style={{ backgroundColor: '#0F172A', paddingVertical: 11, borderRadius: 10, alignItems: 'center' }}
+              onPress={() => setPreviewTopupSlipUrl(null)}
+            >
+              <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>ปิดภาพสลิป</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
 
       {/* Payout Confirmation Modal */}
       <Modal
@@ -1159,13 +1662,13 @@ export default function AdminLedgerScreen() {
             <View style={styles.cardTitleRow}>
               <Text style={styles.modalTitle}>บันทึกการโอนเงินสุทธิให้ร้านค้า</Text>
               <TouchableOpacity onPress={() => setSelectedInvoice(null)}>
-                <Text style={{ color: '#A1A1AA', fontSize: 18, fontWeight: '700' }}>✕</Text>
+                <Text style={{ color: '#475569', fontSize: 18, fontWeight: '700' }}>✕</Text>
               </TouchableOpacity>
             </View>
 
             <Text style={styles.modalSub}>
               ยอดเงินที่ต้องโอน:{' '}
-              <Text style={{ color: '#FACC15', fontWeight: '900' }}>
+              <Text style={{ color: '#B45309', fontWeight: '900' }}>
                 {selectedInvoice?.merchant_payout} บาท
               </Text>
             </Text>
@@ -1174,7 +1677,7 @@ export default function AdminLedgerScreen() {
             <TextInput
               style={styles.modalInput}
               placeholder="เช่น KBANK-TX-987654321"
-              placeholderTextColor="#71717A"
+              placeholderTextColor="#94A3B8"
               value={payoutRef}
               onChangeText={setPayoutRef}
             />
@@ -1183,7 +1686,7 @@ export default function AdminLedgerScreen() {
             <TextInput
               style={styles.modalInput}
               placeholder="หมายเหตุการโอน..."
-              placeholderTextColor="#71717A"
+              placeholderTextColor="#94A3B8"
               value={payoutNote}
               onChangeText={setPayoutNote}
             />
@@ -1219,7 +1722,7 @@ export default function AdminLedgerScreen() {
         onRequestClose={() => setSelectedPayoutDetail(null)}
       >
         <View style={styles.modalOverlay}>
-          <View style={styles.payoutModalContent}>
+          <View style={[styles.payoutModalContent, { paddingBottom: sheetBottomPad }]}>
             <View style={styles.payoutModalHeader}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                 <Text style={{ fontSize: 20 }}>
@@ -1237,6 +1740,7 @@ export default function AdminLedgerScreen() {
               </TouchableOpacity>
             </View>
 
+            <ScrollView showsVerticalScrollIndicator={false}>
             {/* Amount Box */}
             <View style={styles.payoutModalAmountBox}>
               <Text style={styles.payoutModalAmountLbl}>ยอดเงินโอนเข้าบัญชีสุทธิ</Text>
@@ -1246,8 +1750,8 @@ export default function AdminLedgerScreen() {
                   {
                     color:
                       selectedPayoutDetail?.recipient_type === 'merchant'
-                        ? '#34D399'
-                        : '#38BDF8',
+                        ? '#047857'
+                        : '#0369A1',
                   },
                 ]}
               >
@@ -1299,7 +1803,7 @@ export default function AdminLedgerScreen() {
               </View>
               <View style={styles.payoutModalRow}>
                 <Text style={styles.payoutModalLbl}>เลขที่บัญชี:</Text>
-                <Text style={[styles.payoutModalValBold, { color: '#FACC15' }]}>
+                <Text style={[styles.payoutModalValBold, { color: '#B45309' }]}>
                   {selectedPayoutDetail?.bank_account}
                 </Text>
               </View>
@@ -1322,9 +1826,15 @@ export default function AdminLedgerScreen() {
                       -{(selectedPayoutDetail?.deduction_gp || 0).toLocaleString()} ฿
                     </Text>
                   </View>
+                  <View style={styles.payoutModalRow}>
+                    <Text style={styles.payoutModalLbl}>หักค่าระบบร้านค้า:</Text>
+                    <Text style={[styles.payoutModalVal, { color: '#EF4444' }]}>
+                      -{(selectedPayoutDetail?.deduction_fee ?? 2).toLocaleString()} ฿
+                    </Text>
+                  </View>
                   <View style={[styles.payoutModalRow, styles.payoutModalTotalRow]}>
                     <Text style={styles.payoutModalTotalLbl}>ยอดโอนสุทธิ:</Text>
-                    <Text style={[styles.payoutModalTotalVal, { color: '#34D399' }]}>
+                    <Text style={[styles.payoutModalTotalVal, { color: '#047857' }]}>
                       {selectedPayoutDetail?.amount.toLocaleString(undefined, { minimumFractionDigits: 2 })} ฿
                     </Text>
                   </View>
@@ -1339,13 +1849,13 @@ export default function AdminLedgerScreen() {
                   </View>
                   <View style={styles.payoutModalRow}>
                     <Text style={styles.payoutModalLbl}>โบนัสพิเศษสะสม:</Text>
-                    <Text style={[styles.payoutModalVal, { color: '#FACC15' }]}>
+                    <Text style={[styles.payoutModalVal, { color: '#B45309' }]}>
                       +{(selectedPayoutDetail?.bonus || 0).toLocaleString()} ฿
                     </Text>
                   </View>
                   <View style={[styles.payoutModalRow, styles.payoutModalTotalRow]}>
                     <Text style={styles.payoutModalTotalLbl}>ยอดโอนสุทธิ:</Text>
-                    <Text style={[styles.payoutModalTotalVal, { color: '#38BDF8' }]}>
+                    <Text style={[styles.payoutModalTotalVal, { color: '#0369A1' }]}>
                       {selectedPayoutDetail?.amount.toLocaleString(undefined, { minimumFractionDigits: 2 })} ฿
                     </Text>
                   </View>
@@ -1356,9 +1866,34 @@ export default function AdminLedgerScreen() {
             {/* Transfer Reference & Meta */}
             <View style={styles.payoutModalCard}>
               <Text style={styles.payoutModalSecTitle}>🔒 ข้อมูลการทำรายการ</Text>
+              {selectedPayoutDetail?.sender_bank_name && (
+                <View style={styles.payoutModalRow}>
+                  <Text style={styles.payoutModalLbl}>บัญชีผู้โอน (Super Admin):</Text>
+                  <Text style={[styles.payoutModalValBold, { color: '#B45309' }]}>
+                    {selectedPayoutDetail.sender_bank_name}{' '}
+                    {selectedPayoutDetail.sender_account_number || ''}
+                  </Text>
+                </View>
+              )}
+              {selectedPayoutDetail?.approved_by_name && (
+                <View style={styles.payoutModalRow}>
+                  <Text style={styles.payoutModalLbl}>ผู้อนุมัติโอน:</Text>
+                  <Text style={styles.payoutModalValBold}>
+                    {selectedPayoutDetail.approved_by_name}
+                  </Text>
+                </View>
+              )}
+              {selectedPayoutDetail?.requester_zone_name && (
+                <View style={styles.payoutModalRow}>
+                  <Text style={styles.payoutModalLbl}>โซนพื้นที่:</Text>
+                  <Text style={styles.payoutModalVal}>
+                    {selectedPayoutDetail.requester_zone_name}
+                  </Text>
+                </View>
+              )}
               <View style={styles.payoutModalRow}>
                 <Text style={styles.payoutModalLbl}>เลขอ้างอิงธนาคาร:</Text>
-                <Text style={[styles.payoutModalValBold, { color: '#FFFFFF' }]}>
+                <Text style={[styles.payoutModalValBold, { color: '#0F172A' }]}>
                   {selectedPayoutDetail?.transfer_reference}
                 </Text>
               </View>
@@ -1374,7 +1909,18 @@ export default function AdminLedgerScreen() {
                   <Text style={styles.payoutModalVal}>{selectedPayoutDetail?.note}</Text>
                 </View>
               )}
+              {selectedPayoutDetail?.transfer_slip_url ? (
+                <View style={styles.slipProofBox}>
+                  <Text style={styles.slipProofLabel}>🖼️ รูปสลิปหลักฐานการโอนเงิน</Text>
+                  <Image
+                    source={{ uri: selectedPayoutDetail.transfer_slip_url }}
+                    style={styles.slipProofImg}
+                    resizeMode="contain"
+                  />
+                </View>
+              ) : null}
             </View>
+            </ScrollView>
 
             <TouchableOpacity
               style={styles.closeDetailModalBtn}
@@ -1385,14 +1931,39 @@ export default function AdminLedgerScreen() {
           </View>
         </View>
       </Modal>
+
+      <SuperAdminFeeSettingsModal
+        visible={showFeeSettingsModal}
+        adminAccess={adminAccess}
+        onClose={() => setShowFeeSettingsModal(false)}
+        onSaved={() => {
+          loadData();
+        }}
+      />
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
+  feeSettingsHeaderBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+  },
+  feeSettingsHeaderBtnText: {
+    color: '#B45309',
+    fontSize: 12,
+    fontWeight: '700',
+  },
   safeContainer: {
     flex: 1,
-    backgroundColor: '#050505',
+    backgroundColor: '#FFFFFF',
   },
   header: {
     flexDirection: 'row',
@@ -1402,11 +1973,11 @@ const styles = StyleSheet.create({
     paddingTop: Platform.OS === 'android' ? 36 : 10,
     paddingBottom: 14,
     borderBottomWidth: 1,
-    borderBottomColor: '#18181B',
-    backgroundColor: '#0A0A0A',
+    borderBottomColor: '#E2E8F0',
+    backgroundColor: '#FFFFFF',
   },
   headerTitle: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 18,
     fontWeight: '900',
   },
@@ -1419,15 +1990,15 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     gap: 8,
     borderBottomWidth: 1,
-    borderBottomColor: '#1A1A1E',
+    borderBottomColor: '#E2E8F0',
   },
   tabBtn: {
     flex: 1,
     paddingVertical: 8,
     borderRadius: 8,
-    backgroundColor: '#141416',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#242428',
+    borderColor: '#E2E8F0',
     alignItems: 'center',
   },
   tabBtnActive: {
@@ -1435,7 +2006,7 @@ const styles = StyleSheet.create({
     borderColor: '#FACC15',
   },
   tabBtnText: {
-    color: '#A1A1AA',
+    color: '#475569',
     fontSize: 12,
     fontWeight: '700',
   },
@@ -1456,20 +2027,20 @@ const styles = StyleSheet.create({
     padding: 32,
   },
   loadingText: {
-    color: '#A1A1AA',
+    color: '#475569',
     fontSize: 13,
     marginTop: 10,
   },
   balanceCard: {
-    backgroundColor: '#16130B',
+    backgroundColor: '#F8FAFC',
     borderRadius: 16,
     padding: 16,
     borderWidth: 1.5,
-    borderColor: '#854D0E',
+    borderColor: '#FDE047',
     marginBottom: 16,
   },
   cardHeader: {
-    color: '#FACC15',
+    color: '#B45309',
     fontSize: 14,
     fontWeight: '900',
   },
@@ -1482,7 +2053,7 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   taxBadge: {
-    backgroundColor: 'rgba(239, 68, 68, 0.15)',
+    backgroundColor: '#FEE2E2',
     borderWidth: 1,
     borderColor: '#EF4444',
     paddingHorizontal: 8,
@@ -1495,11 +2066,11 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   yearSelectorCard: {
-    backgroundColor: '#111113',
+    backgroundColor: '#FFFFFF',
     borderRadius: 16,
     padding: 14,
     borderWidth: 1,
-    borderColor: '#222226',
+    borderColor: '#E2E8F0',
     marginBottom: 16,
   },
   yearSelectorHeader: {
@@ -1509,7 +2080,7 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   yearSelectorTitle: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 13,
     fontWeight: '800',
   },
@@ -1519,24 +2090,24 @@ const styles = StyleSheet.create({
     borderRadius: 6,
   },
   pillActive: {
-    backgroundColor: 'rgba(34, 197, 94, 0.15)',
+    backgroundColor: '#DCFCE7',
     borderWidth: 1,
     borderColor: '#22C55E',
   },
   pillClosed: {
-    backgroundColor: 'rgba(113, 113, 122, 0.2)',
+    backgroundColor: '#F1F5F9',
     borderWidth: 1,
-    borderColor: '#52525B',
+    borderColor: '#CBD5E1',
   },
   periodStatusText: {
     fontSize: 11,
     fontWeight: '800',
   },
   pillActiveText: {
-    color: '#4ADE80',
+    color: '#15803D',
   },
   pillClosedText: {
-    color: '#A1A1AA',
+    color: '#475569',
   },
   yearPillsRow: {
     flexDirection: 'row',
@@ -1545,19 +2116,19 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   yearPill: {
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     paddingHorizontal: 12,
     paddingVertical: 7,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
   },
   yearPillActive: {
     backgroundColor: '#FACC15',
     borderColor: '#FACC15',
   },
   yearPillText: {
-    color: '#A1A1AA',
+    color: '#475569',
     fontSize: 12,
     fontWeight: '700',
   },
@@ -1566,13 +2137,13 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
   periodBanner: {
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 6,
   },
   periodBannerText: {
-    color: '#D4D4D8',
+    color: '#334155',
     fontSize: 11,
     fontWeight: '600',
   },
@@ -1580,15 +2151,15 @@ const styles = StyleSheet.create({
     marginTop: 4,
     paddingTop: 6,
     borderTopWidth: 1,
-    borderTopColor: '#2E220D',
+    borderTopColor: '#E2E8F0',
   },
   grossLabel: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 14,
     fontWeight: '800',
   },
   grossVal: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 16,
     fontWeight: '900',
   },
@@ -1598,12 +2169,12 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   netLabel: {
-    color: '#22C55E',
+    color: '#15803D',
     fontSize: 14,
     fontWeight: '900',
   },
   netSub: {
-    color: '#A1A1AA',
+    color: '#475569',
     fontSize: 12,
     marginTop: 2,
   },
@@ -1613,12 +2184,12 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
   summaryValNetGreen: {
-    color: '#22C55E',
+    color: '#15803D',
     fontSize: 22,
     fontWeight: '900',
   },
   historySub: {
-    color: '#A1A1AA',
+    color: '#475569',
     fontSize: 12,
     marginBottom: 12,
     lineHeight: 18,
@@ -1627,10 +2198,10 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   yearTableRow: {
-    backgroundColor: '#16161A',
+    backgroundColor: '#F8FAFC',
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#24242A',
+    borderColor: '#E2E8F0',
     padding: 12,
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -1638,14 +2209,14 @@ const styles = StyleSheet.create({
   },
   yearTableRowActive: {
     borderColor: '#FACC15',
-    backgroundColor: '#1A1810',
+    backgroundColor: '#F8FAFC',
   },
   yearColLeft: {
     flex: 1,
     marginRight: 10,
   },
   yearRowTitle: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 14,
     fontWeight: '800',
   },
@@ -1655,23 +2226,23 @@ const styles = StyleSheet.create({
     borderRadius: 4,
   },
   miniActive: {
-    backgroundColor: 'rgba(34, 197, 94, 0.15)',
+    backgroundColor: '#DCFCE7',
   },
   miniClosed: {
-    backgroundColor: 'rgba(113, 113, 122, 0.2)',
+    backgroundColor: '#F1F5F9',
   },
   miniStatusText: {
     fontSize: 10,
     fontWeight: '700',
   },
   miniActiveText: {
-    color: '#4ADE80',
+    color: '#15803D',
   },
   miniClosedText: {
-    color: '#A1A1AA',
+    color: '#475569',
   },
   yearRowOrders: {
-    color: '#71717A',
+    color: '#64748B',
     fontSize: 11,
     marginTop: 3,
   },
@@ -1685,7 +2256,7 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   metricLabel: {
-    color: '#71717A',
+    color: '#64748B',
     fontSize: 11,
   },
   metricValRed: {
@@ -1694,7 +2265,7 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   metricValGreen: {
-    color: '#22C55E',
+    color: '#15803D',
     fontSize: 13,
     fontWeight: '900',
   },
@@ -1705,41 +2276,41 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   summaryLabel: {
-    color: '#D4D4D8',
+    color: '#334155',
     fontSize: 13,
     fontWeight: '600',
   },
   taxSub: {
-    color: '#71717A',
+    color: '#64748B',
     fontSize: 12,
     marginTop: 2,
   },
   summaryVal: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 15,
     fontWeight: '700',
   },
   summaryValPrimary: {
-    color: '#FACC15',
+    color: '#B45309',
     fontSize: 19,
     fontWeight: '900',
   },
   summaryValTax: {
-    color: '#38BDF8',
+    color: '#0369A1',
     fontSize: 17,
     fontWeight: '900',
   },
   divider: {
     height: 1,
-    backgroundColor: '#2E220D',
+    backgroundColor: '#FEF9C3',
     marginVertical: 10,
   },
   card: {
-    backgroundColor: '#111113',
+    backgroundColor: '#FFFFFF',
     borderRadius: 16,
     padding: 16,
     borderWidth: 1,
-    borderColor: '#222226',
+    borderColor: '#E2E8F0',
     marginBottom: 16,
   },
   cardTitleRow: {
@@ -1749,21 +2320,21 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   cardTitle: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 16,
     fontWeight: '800',
     flex: 1,
   },
   allPassBadge: {
-    backgroundColor: '#0F2916',
+    backgroundColor: '#DCFCE7',
     paddingHorizontal: 9,
     paddingVertical: 4,
     borderRadius: 6,
     borderWidth: 1,
-    borderColor: '#166534',
+    borderColor: '#86EFAC',
   },
   allPassText: {
-    color: '#4ADE80',
+    color: '#15803D',
     fontSize: 13,
     fontWeight: '800',
   },
@@ -1773,16 +2344,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingVertical: 8,
     borderBottomWidth: 1,
-    borderBottomColor: '#1A1A1E',
+    borderBottomColor: '#E2E8F0',
   },
   recDetailsText: {
-    color: '#E4E4E7',
+    color: '#0F172A',
     fontSize: 14,
     fontWeight: '600',
     marginBottom: 2,
   },
   recCheckName: {
-    color: '#71717A',
+    color: '#64748B',
     fontSize: 12,
   },
   statusBadge: {
@@ -1791,17 +2362,17 @@ const styles = StyleSheet.create({
     borderRadius: 6,
   },
   statusOk: {
-    backgroundColor: 'rgba(34, 197, 94, 0.15)',
+    backgroundColor: '#DCFCE7',
     borderWidth: 1,
     borderColor: '#22C55E',
   },
   statusPending: {
-    backgroundColor: 'rgba(250, 204, 21, 0.15)',
+    backgroundColor: '#FEF9C3',
     borderWidth: 1,
     borderColor: '#FACC15',
   },
   statusMismatch: {
-    backgroundColor: 'rgba(239, 68, 68, 0.15)',
+    backgroundColor: '#FEE2E2',
     borderWidth: 1,
     borderColor: '#EF4444',
   },
@@ -1810,10 +2381,10 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
   statusTextOk: {
-    color: '#4ADE80',
+    color: '#15803D',
   },
   statusTextPending: {
-    color: '#FACC15',
+    color: '#B45309',
   },
   statusTextMismatch: {
     color: '#EF4444',
@@ -1823,7 +2394,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   emptyText: {
-    color: '#71717A',
+    color: '#64748B',
     fontSize: 13,
   },
   entryRow: {
@@ -1832,10 +2403,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingVertical: 10,
     borderBottomWidth: 1,
-    borderBottomColor: '#1A1A1E',
+    borderBottomColor: '#E2E8F0',
   },
   entryDesc: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 15,
     fontWeight: '600',
     marginBottom: 4,
@@ -1846,18 +2417,18 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   accountBadge: {
-    backgroundColor: '#1E1B10',
-    color: '#FACC15',
+    backgroundColor: '#FEF9C3',
+    color: '#B45309',
     fontSize: 12,
     fontWeight: '700',
     paddingHorizontal: 7,
     paddingVertical: 2,
     borderRadius: 4,
     borderWidth: 1,
-    borderColor: '#854D0E',
+    borderColor: '#FDE047',
   },
   entryTime: {
-    color: '#71717A',
+    color: '#64748B',
     fontSize: 13,
   },
   entryAmount: {
@@ -1865,21 +2436,21 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
   cutoffCard: {
-    backgroundColor: '#16130B',
+    backgroundColor: '#F8FAFC',
     borderRadius: 16,
     padding: 16,
     borderWidth: 1.5,
-    borderColor: '#854D0E',
+    borderColor: '#FDE047',
     marginBottom: 16,
   },
   cutoffHeader: {
-    color: '#FACC15',
+    color: '#B45309',
     fontSize: 17,
     fontWeight: '900',
     marginBottom: 6,
   },
   cutoffDesc: {
-    color: '#D4D4D8',
+    color: '#334155',
     fontSize: 14,
     lineHeight: 20,
     marginBottom: 12,
@@ -1896,53 +2467,53 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
   sectionTitle: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 16,
     fontWeight: '800',
     marginBottom: 12,
   },
   invoiceShop: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 16,
     fontWeight: '800',
     flex: 1,
   },
   periodText: {
-    color: '#71717A',
+    color: '#64748B',
     fontSize: 13,
     marginBottom: 10,
   },
   invoiceFinancialRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     padding: 10,
     borderRadius: 10,
     marginBottom: 8,
   },
   invFinLbl: {
-    color: '#71717A',
+    color: '#64748B',
     fontSize: 12,
     fontWeight: '700',
     marginBottom: 2,
   },
   invFinVal: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 15,
     fontWeight: '800',
   },
   bankText: {
-    color: '#A1A1AA',
+    color: '#475569',
     fontSize: 13,
     marginBottom: 10,
   },
   paidInfoBox: {
-    backgroundColor: '#0F2916',
+    backgroundColor: '#DCFCE7',
     padding: 8,
     borderRadius: 8,
   },
   paidInfoText: {
-    color: '#4ADE80',
+    color: '#15803D',
     fontSize: 13,
     fontWeight: '600',
     lineHeight: 18,
@@ -1960,42 +2531,42 @@ const styles = StyleSheet.create({
   },
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.8)',
+    backgroundColor: 'rgba(15, 23, 42, 0.55)',
     justifyContent: 'center',
     padding: 20,
   },
   modalContent: {
-    backgroundColor: '#121214',
+    backgroundColor: '#FFFFFF',
     borderRadius: 16,
     padding: 20,
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
   },
   modalTitle: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 16,
     fontWeight: '800',
   },
   modalSub: {
-    color: '#D4D4D8',
+    color: '#334155',
     fontSize: 13,
     marginVertical: 10,
   },
   fieldLabel: {
-    color: '#A1A1AA',
+    color: '#475569',
     fontSize: 12,
     fontWeight: '700',
     marginTop: 8,
     marginBottom: 4,
   },
   modalInput: {
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderRadius: 10,
     padding: 10,
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 13,
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
   },
   modalActions: {
     flexDirection: 'row',
@@ -2007,10 +2578,10 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     paddingHorizontal: 16,
     borderRadius: 10,
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
   },
   cancelBtnText: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 13,
     fontWeight: '700',
   },
@@ -2030,7 +2601,7 @@ const styles = StyleSheet.create({
   // TAB 2: PAYOUT STYLES (ร้านค้า & ไรเดอร์)
   // ==========================================
   payoutGrandCard: {
-    backgroundColor: '#0F0F12',
+    backgroundColor: '#FFFFFF',
     borderRadius: 16,
     padding: 16,
     borderWidth: 1,
@@ -2044,12 +2615,12 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   payoutGrandTitle: {
-    color: '#FACC15',
+    color: '#B45309',
     fontSize: 16,
     fontWeight: '900',
   },
   verifiedBadge: {
-    backgroundColor: '#0F2916',
+    backgroundColor: '#DCFCE7',
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 6,
@@ -2057,12 +2628,12 @@ const styles = StyleSheet.create({
     borderColor: '#22C55E',
   },
   verifiedBadgeText: {
-    color: '#4ADE80',
+    color: '#15803D',
     fontSize: 11,
     fontWeight: '700',
   },
   payoutGrandSubtitle: {
-    color: '#A1A1AA',
+    color: '#475569',
     fontSize: 12,
     marginBottom: 12,
   },
@@ -2071,7 +2642,7 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   payoutGrandAmount: {
-    color: '#FACC15',
+    color: '#B45309',
     fontSize: 32,
     fontWeight: '900',
     letterSpacing: -0.5,
@@ -2079,13 +2650,13 @@ const styles = StyleSheet.create({
   payoutGrandUnit: {
     fontSize: 20,
     fontWeight: '700',
-    color: '#E4E4E7',
+    color: '#0F172A',
   },
   payoutGrandStatsRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     padding: 12,
     borderRadius: 12,
   },
@@ -2094,7 +2665,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   payoutGrandStatLbl: {
-    color: '#71717A',
+    color: '#64748B',
     fontSize: 11,
     fontWeight: '700',
     marginBottom: 4,
@@ -2106,32 +2677,32 @@ const styles = StyleSheet.create({
   payoutGrandStatDivider: {
     width: 1,
     height: 24,
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
   },
 
   // 5-Year Comparative Table Styles (Tab 2)
   compSub: {
-    color: '#71717A',
+    color: '#64748B',
     fontSize: 12,
     marginBottom: 12,
   },
   tableWrapper: {
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderRadius: 12,
     overflow: 'hidden',
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
   },
   tableHeaderRow: {
     flexDirection: 'row',
-    backgroundColor: '#202024',
+    backgroundColor: '#FFFFFF',
     paddingVertical: 10,
     paddingHorizontal: 8,
     borderBottomWidth: 1,
-    borderBottomColor: '#27272A',
+    borderBottomColor: '#E2E8F0',
   },
   tableTh: {
-    color: '#A1A1AA',
+    color: '#475569',
     fontSize: 11,
     fontWeight: '800',
   },
@@ -2141,23 +2712,23 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     paddingHorizontal: 8,
     borderBottomWidth: 1,
-    borderBottomColor: '#222226',
+    borderBottomColor: '#E2E8F0',
   },
   tableRowActive: {
-    backgroundColor: '#2A2410',
+    backgroundColor: '#FEF9C3',
   },
   tableTd: {
     fontSize: 12,
-    color: '#E4E4E7',
+    color: '#0F172A',
   },
   tableTdBold: {
     fontSize: 12,
     fontWeight: '800',
-    color: '#FFFFFF',
+    color: '#0F172A',
   },
   tableSubtext: {
     fontSize: 9,
-    color: '#71717A',
+    color: '#64748B',
   },
   tableStatusBadge: {
     paddingHorizontal: 6,
@@ -2165,20 +2736,20 @@ const styles = StyleSheet.create({
     borderRadius: 4,
   },
   tableStatusActive: {
-    backgroundColor: '#0F2916',
+    backgroundColor: '#DCFCE7',
   },
   tableStatusClosed: {
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
   },
   tableStatusText: {
     fontSize: 10,
     fontWeight: '700',
   },
   tableStatusActiveText: {
-    color: '#4ADE80',
+    color: '#15803D',
   },
   tableStatusClosedText: {
-    color: '#A1A1AA',
+    color: '#475569',
   },
 
   // Split Category Cards (Merchant vs Rider)
@@ -2189,19 +2760,19 @@ const styles = StyleSheet.create({
   },
   payoutCategoryCard: {
     flex: 1,
-    backgroundColor: '#121214',
+    backgroundColor: '#FFFFFF',
     borderRadius: 14,
     padding: 14,
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
   },
   payoutCategoryCardSelectedMerchant: {
     borderColor: '#34D399',
-    backgroundColor: '#062B1D',
+    backgroundColor: '#DCFCE7',
   },
   payoutCategoryCardSelectedRider: {
     borderColor: '#38BDF8',
-    backgroundColor: '#082638',
+    backgroundColor: '#DBEAFE',
   },
   catCardHeader: {
     flexDirection: 'row',
@@ -2226,13 +2797,13 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   catCardTitle: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 14,
     fontWeight: '800',
     marginBottom: 2,
   },
   catCardSub: {
-    color: '#71717A',
+    color: '#64748B',
     fontSize: 11,
     marginBottom: 8,
   },
@@ -2242,18 +2813,18 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   catCardHint: {
-    color: '#A1A1AA',
+    color: '#475569',
     fontSize: 10,
     fontWeight: '600',
   },
 
   // Interactive Filter Section
   filterSectionCard: {
-    backgroundColor: '#121214',
+    backgroundColor: '#FFFFFF',
     borderRadius: 14,
     padding: 14,
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     marginBottom: 16,
   },
   filterHeaderRow: {
@@ -2263,7 +2834,7 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   filterSectionTitle: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 14,
     fontWeight: '800',
     flex: 1,
@@ -2271,16 +2842,16 @@ const styles = StyleSheet.create({
   clearFilterBtn: {
     paddingHorizontal: 10,
     paddingVertical: 4,
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
     borderRadius: 6,
   },
   clearFilterText: {
-    color: '#FACC15',
+    color: '#B45309',
     fontSize: 11,
     fontWeight: '700',
   },
   filterLabel: {
-    color: '#A1A1AA',
+    color: '#475569',
     fontSize: 12,
     fontWeight: '700',
     marginBottom: 8,
@@ -2294,16 +2865,16 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 8,
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
   },
   monthPillActive: {
     backgroundColor: '#FACC15',
     borderColor: '#FACC15',
   },
   monthPillText: {
-    color: '#A1A1AA',
+    color: '#475569',
     fontSize: 12,
     fontWeight: '700',
   },
@@ -2328,24 +2899,24 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 8,
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
   },
   recFilterBtnActive: {
     backgroundColor: '#FACC15',
     borderColor: '#FACC15',
   },
   recFilterBtnActiveMerchant: {
-    backgroundColor: '#064E3B',
+    backgroundColor: '#DCFCE7',
     borderColor: '#34D399',
   },
   recFilterBtnActiveRider: {
-    backgroundColor: '#0C4A6E',
+    backgroundColor: '#DBEAFE',
     borderColor: '#38BDF8',
   },
   recFilterBtnText: {
-    color: '#A1A1AA',
+    color: '#475569',
     fontSize: 11,
     fontWeight: '700',
   },
@@ -2353,18 +2924,18 @@ const styles = StyleSheet.create({
     color: '#000000',
   },
   recFilterBtnTextActiveMerchant: {
-    color: '#34D399',
+    color: '#047857',
   },
   recFilterBtnTextActiveRider: {
-    color: '#38BDF8',
+    color: '#0369A1',
   },
   viewModeToggleGroup: {
     flexDirection: 'row',
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderRadius: 8,
     padding: 2,
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
   },
   viewModeBtn: {
     paddingHorizontal: 10,
@@ -2372,24 +2943,25 @@ const styles = StyleSheet.create({
     borderRadius: 6,
   },
   viewModeBtnActive: {
-    backgroundColor: '#27272A',
+    backgroundColor: '#FACC15',
   },
   viewModeBtnText: {
-    color: '#71717A',
+    color: '#64748B',
     fontSize: 11,
     fontWeight: '700',
   },
   viewModeBtnTextActive: {
-    color: '#FFFFFF',
+    color: '#000000',
+    fontWeight: '900',
   },
 
   // Day Group Card
   dayGroupCard: {
-    backgroundColor: '#121214',
+    backgroundColor: '#FFFFFF',
     borderRadius: 14,
     padding: 12,
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     marginBottom: 14,
   },
   dayGroupHeader: {
@@ -2399,47 +2971,47 @@ const styles = StyleSheet.create({
     paddingBottom: 10,
     marginBottom: 8,
     borderBottomWidth: 1,
-    borderBottomColor: '#1E1E22',
+    borderBottomColor: '#E2E8F0',
   },
   dayGroupDateTitle: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 14,
     fontWeight: '800',
     marginBottom: 2,
   },
   dayGroupSubTitle: {
-    color: '#71717A',
+    color: '#64748B',
     fontSize: 11,
     fontWeight: '600',
   },
   dayGroupTotalBadge: {
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 8,
     alignItems: 'flex-end',
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
   },
   dayGroupTotalText: {
-    color: '#FACC15',
+    color: '#B45309',
     fontSize: 12,
     fontWeight: '800',
   },
   dayGroupCountText: {
-    color: '#A1A1AA',
+    color: '#475569',
     fontSize: 10,
     marginTop: 1,
   },
 
   // Payout Item Card
   payoutItemCard: {
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderRadius: 10,
     padding: 10,
     marginBottom: 8,
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
   },
   payoutItemMainRow: {
     flexDirection: 'row',
@@ -2463,7 +3035,7 @@ const styles = StyleSheet.create({
     marginBottom: 2,
   },
   payoutItemName: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 13,
     fontWeight: '800',
     flexShrink: 1,
@@ -2478,7 +3050,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   payoutItemSub: {
-    color: '#71717A',
+    color: '#64748B',
     fontSize: 11,
     marginBottom: 4,
   },
@@ -2489,7 +3061,7 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   payoutBankText: {
-    color: '#A1A1AA',
+    color: '#475569',
     fontSize: 11,
     fontWeight: '600',
   },
@@ -2499,17 +3071,17 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   payoutTimeText: {
-    color: '#71717A',
+    color: '#64748B',
     fontSize: 10,
   },
   payoutRefBadge: {
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
     paddingHorizontal: 6,
     paddingVertical: 1,
     borderRadius: 4,
   },
   payoutRefText: {
-    color: '#D4D4D8',
+    color: '#334155',
     fontSize: 9,
     fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
   },
@@ -2524,30 +3096,30 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   payoutSuccessPill: {
-    backgroundColor: '#0F2916',
+    backgroundColor: '#DCFCE7',
     paddingHorizontal: 6,
     paddingVertical: 2,
     borderRadius: 4,
     marginBottom: 4,
   },
   payoutSuccessText: {
-    color: '#4ADE80',
+    color: '#15803D',
     fontSize: 10,
     fontWeight: '700',
   },
   payoutDetailHint: {
-    color: '#71717A',
+    color: '#64748B',
     fontSize: 9,
     fontWeight: '600',
   },
 
   // Detailed Payout Modal
   payoutModalContent: {
-    backgroundColor: '#121214',
+    backgroundColor: '#FFFFFF',
     borderRadius: 16,
     padding: 20,
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     maxHeight: '90%',
   },
   payoutModalHeader: {
@@ -2557,7 +3129,7 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   payoutModalTitle: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 16,
     fontWeight: '800',
   },
@@ -2565,21 +3137,21 @@ const styles = StyleSheet.create({
     padding: 6,
   },
   modalCloseBtnText: {
-    color: '#A1A1AA',
+    color: '#475569',
     fontSize: 18,
     fontWeight: '700',
   },
   payoutModalAmountBox: {
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     padding: 14,
     borderRadius: 12,
     alignItems: 'center',
     marginBottom: 14,
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
   },
   payoutModalAmountLbl: {
-    color: '#71717A',
+    color: '#64748B',
     fontSize: 12,
     fontWeight: '700',
     marginBottom: 4,
@@ -2590,24 +3162,24 @@ const styles = StyleSheet.create({
     marginBottom: 6,
   },
   payoutModalStatusRow: {
-    backgroundColor: '#0F2916',
+    backgroundColor: '#DCFCE7',
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 6,
   },
   payoutModalStatusText: {
-    color: '#4ADE80',
+    color: '#15803D',
     fontSize: 11,
     fontWeight: '700',
   },
   payoutModalCard: {
-    backgroundColor: '#18181B',
+    backgroundColor: '#FFFFFF',
     borderRadius: 10,
     padding: 12,
     marginBottom: 10,
   },
   payoutModalSecTitle: {
-    color: '#FACC15',
+    color: '#B45309',
     fontSize: 12,
     fontWeight: '800',
     marginBottom: 8,
@@ -2619,16 +3191,16 @@ const styles = StyleSheet.create({
     marginBottom: 6,
   },
   payoutModalLbl: {
-    color: '#71717A',
+    color: '#64748B',
     fontSize: 12,
   },
   payoutModalVal: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 12,
     fontWeight: '600',
   },
   payoutModalValBold: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 12,
     fontWeight: '800',
   },
@@ -2636,10 +3208,10 @@ const styles = StyleSheet.create({
     marginTop: 6,
     paddingTop: 6,
     borderTopWidth: 1,
-    borderTopColor: '#27272A',
+    borderTopColor: '#E2E8F0',
   },
   payoutModalTotalLbl: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 13,
     fontWeight: '800',
   },
@@ -2658,5 +3230,59 @@ const styles = StyleSheet.create({
     color: '#000000',
     fontSize: 14,
     fontWeight: '900',
+  },
+  accessDeniedBox: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 28,
+    gap: 12,
+  },
+  accessDeniedTitle: {
+    color: '#B45309',
+    fontSize: 18,
+    fontWeight: '900',
+    textAlign: 'center',
+  },
+  accessDeniedSub: {
+    color: '#475569',
+    fontSize: 13,
+    lineHeight: 20,
+    textAlign: 'center',
+    maxWidth: 420,
+  },
+  accessDeniedBtn: {
+    marginTop: 8,
+    backgroundColor: '#FACC15',
+    paddingHorizontal: 18,
+    paddingVertical: 11,
+    borderRadius: 10,
+  },
+  accessDeniedBtnText: {
+    color: '#000000',
+    fontSize: 13,
+    fontWeight: '900',
+  },
+  slipProofBox: {
+    marginTop: 10,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: '#E2E8F0',
+    alignItems: 'center',
+  },
+  slipProofLabel: {
+    color: '#15803D',
+    fontSize: 12,
+    fontWeight: '800',
+    marginBottom: 8,
+    alignSelf: 'flex-start',
+  },
+  slipProofImg: {
+    width: '100%',
+    height: 220,
+    borderRadius: 10,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
   },
 });

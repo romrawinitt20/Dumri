@@ -33,4 +33,7 @@ body select:not([class*="r-fontFamily-"]) {
   font-family: var(--dumri-font-stack) !important;
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
 }
+[class*="css-text-"][class*="r-textOverflow-"]:not([class*="r-lineHeight-"]) {
+  line-height: 1.48 !important;
+}
 `;

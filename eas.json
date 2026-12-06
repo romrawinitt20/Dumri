@@ -1,19 +1,84 @@
 {
   "cli": {
-    "version": ">= 12.0.0"
+    "version": ">= 12.0.0",
+    "appVersionSource": "local"
   },
   "build": {
     "development": {
       "developmentClient": true,
-      "distribution": "internal"
+      "distribution": "internal",
+      "channel": "development"
     },
     "preview": {
       "distribution": "internal",
+      "channel": "preview-customer",
+      "env": {
+        "APP_VARIANT": "customer",
+        "EXPO_PUBLIC_APP_VARIANT": "customer"
+      },
+      "android": {
+        "buildType": "apk"
+      }
+    },
+    "preview-rider": {
+      "distribution": "internal",
+      "channel": "preview-rider",
+      "env": {
+        "APP_VARIANT": "rider",
+        "EXPO_PUBLIC_APP_VARIANT": "rider"
+      },
+      "android": {
+        "buildType": "apk"
+      }
+    },
+    "preview-merchant": {
+      "distribution": "internal",
+      "channel": "preview-merchant",
+      "env": {
+        "APP_VARIANT": "merchant",
+        "EXPO_PUBLIC_APP_VARIANT": "merchant"
+      },
+      "android": {
+        "buildType": "apk"
+      }
+    },
+    "preview-admin": {
+      "distribution": "internal",
+      "channel": "preview-admin",
+      "env": {
+        "APP_VARIANT": "admin",
+        "EXPO_PUBLIC_APP_VARIANT": "admin"
+      },
       "android": {
         "buildType": "apk"
       }
     },
     "production": {
+      "channel": "production-customer",
+      "env": {
+        "APP_VARIANT": "customer",
+        "EXPO_PUBLIC_APP_VARIANT": "customer"
+      },
+      "android": {
+        "buildType": "app-bundle"
+      }
+    },
+    "production-rider": {
+      "channel": "production-rider",
+      "env": {
+        "APP_VARIANT": "rider",
+        "EXPO_PUBLIC_APP_VARIANT": "rider"
+      },
+      "android": {
+        "buildType": "app-bundle"
+      }
+    },
+    "production-merchant": {
+      "channel": "production-merchant",
+      "env": {
+        "APP_VARIANT": "merchant",
+        "EXPO_PUBLIC_APP_VARIANT": "merchant"
+      },
       "android": {
         "buildType": "app-bundle"
       }

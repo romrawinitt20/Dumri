@@ -1,0 +1,1119 @@
+import React, { useEffect, useState, useMemo } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  TouchableOpacity,
+  ScrollView,
+  Image,
+  Switch,
+  TextInput,
+  Platform,
+  Alert,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useRouter } from 'expo-router';
+import { useCart } from '../src/context/CartContext';
+import {
+  calculatePlatformFee,
+  getShopCoordinates,
+  LAUNCH_HUB_COORDINATES,
+  resolveFoodDeliveryDistanceAndFee,
+} from '../src/utils/pricing';
+import { useUserLocation } from '../src/utils/userLocation';
+import { CleanLineIcon, ServiceTileSvgIcon } from '../src/components/CustomerGrabIcons';
+import { makeFontStyle } from '../src/theme/typography';
+import { useSafeSheetPadding } from '../src/hooks/useSafeSheetPadding';
+import { MerchantProfileService } from '../src/services/merchantProfileService';
+import {
+  calculateFoodVat,
+  DEFAULT_MERCHANT_VAT_CONFIG,
+  type MerchantVatConfig,
+} from '../src/utils/vat';
+import { MenuService } from '../src/services/menuService';
+import { getMaxOrderableQuantity, isMenuItemSoldOut } from '../src/utils/menuStock';
+import type { MenuItem } from '../src/types/database.types';
+
+export default function CustomerCartScreen() {
+  const router = useRouter();
+  const {
+    items,
+    subtotal,
+    updateQuantity,
+    removeItem,
+    clearCart,
+    addItem,
+    merchantName,
+    merchantId,
+    deliveryMode,
+    setDeliveryMode,
+    orderNote,
+    setOrderNote,
+    requestCutlery,
+    setRequestCutlery,
+  } = useCart();
+  const { locationName, coords } = useUserLocation();
+  const sheetBottomPad = useSafeSheetPadding(16);
+
+  const [storeMenu, setStoreMenu] = useState<MenuItem[]>([]);
+
+  useEffect(() => {
+    if (!merchantId || merchantId <= 0) {
+      setStoreMenu([]);
+      return;
+    }
+    MenuService.getMenuItems(merchantId)
+      .then((m) => {
+        setStoreMenu(Array.isArray(m) ? m : []);
+      })
+      .catch(() => setStoreMenu([]));
+  }, [merchantId]);
+
+  const recommendedItems = useMemo(() => {
+    const inCartIds = new Set(items.map((i) => i.item.id));
+    return storeMenu
+      .filter((m: MenuItem) => !isMenuItemSoldOut(m) && !inCartIds.has(m.id))
+      .slice(0, 6);
+  }, [storeMenu, items]);
+  const [merchantVat, setMerchantVat] = useState<MerchantVatConfig>(DEFAULT_MERCHANT_VAT_CONFIG);
+  const [shopCoords, setShopCoords] = useState<{ lat: number; lng: number }>(
+    () =>
+      (merchantId && merchantId > 0
+        ? MerchantProfileService.getCachedMerchantCoordinates(merchantId)
+        : null) || LAUNCH_HUB_COORDINATES.siThat
+  );
+
+  useEffect(() => {
+    if (!merchantId || merchantId <= 0) return;
+    let active = true;
+    MerchantProfileService.getMerchantVatConfig(merchantId)
+      .then((cfg) => {
+        if (active) setMerchantVat(cfg);
+      })
+      .catch(() => {});
+    MerchantProfileService.getMerchantCoordinates(merchantId)
+      .then((c) => {
+        if (active) setShopCoords(c);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [merchantId]);
+
+  const isPickup = deliveryMode === 'pickup';
+  const userLat = coords?.lat ?? LAUNCH_HUB_COORDINATES.siThat.lat;
+  const userLng = coords?.lng ?? LAUNCH_HUB_COORDINATES.siThat.lng;
+  const distQuote = resolveFoodDeliveryDistanceAndFee(
+    shopCoords,
+    { lat: userLat, lng: userLng },
+    deliveryMode
+  );
+  const estimatedDistance = distQuote.distanceKm;
+  const deliveryFee = distQuote.deliveryFee;
+  const isOutOfRange = distQuote.isOutOfRange;
+  const vatCalc = calculateFoodVat(subtotal, merchantVat);
+  const platformFee = calculatePlatformFee(vatCalc.preVatAmount);
+  const totalAmount =
+    subtotal > 0 ? Number((vatCalc.foodTotalWithVat + deliveryFee + platformFee).toFixed(2)) : 0;
+
+  if (items.length === 0) {
+    return (
+      <SafeAreaView edges={['top']} style={styles.safeContainer}>
+        <View style={styles.topHeader}>
+          <TouchableOpacity
+            onPress={() => {
+              if (router.canGoBack()) router.back();
+              else router.replace('/(customer)');
+            }}
+            style={styles.headerIconBtn}
+          >
+            <CleanLineIcon name="arrow-left" size={22} color="#111827" />
+          </TouchableOpacity>
+          <Text style={styles.headerTitle}>ตะกร้าอาหาร</Text>
+          <View style={styles.headerIconBtn} />
+        </View>
+
+        <View style={styles.emptyWrap}>
+          <View style={styles.emptyCircle}>
+            <Text style={{ fontSize: 44 }}>🛒</Text>
+          </View>
+          <Text style={styles.emptyTitle}>ยังไม่มีสินค้าในตะกร้า</Text>
+          <Text style={styles.emptySub}>
+            เลือกร้านอาหารอร่อยใกล้ตัวคุณและเพิ่มเมนูโปรดลงในตะกร้าได้เลย
+          </Text>
+          <TouchableOpacity
+            style={styles.browseYellowBtn}
+            onPress={() => router.replace('/(customer)')}
+            activeOpacity={0.88}
+          >
+            <Text style={styles.browseYellowBtnText}>เลือกดูร้านอาหาร</Text>
+          </TouchableOpacity>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  return (
+    <SafeAreaView edges={['top']} style={styles.safeContainer}>
+      {/* Top Header */}
+      <View style={styles.topHeader}>
+        <TouchableOpacity
+          onPress={() => {
+            if (router.canGoBack()) router.back();
+            else router.replace('/(customer)');
+          }}
+          style={styles.headerIconBtn}
+          activeOpacity={0.75}
+        >
+          <CleanLineIcon name="arrow-left" size={22} color="#111827" />
+        </TouchableOpacity>
+
+        <View style={{ alignItems: 'center' }}>
+          <Text style={styles.headerTitle}>ตะกร้าอาหาร</Text>
+          <Text style={styles.headerShopSubtitle} numberOfLines={1}>
+            {merchantName || 'ร้านอาหารพาร์ทเนอร์'}
+          </Text>
+        </View>
+
+        <TouchableOpacity
+          onPress={clearCart}
+          style={styles.headerIconBtn}
+          activeOpacity={0.75}
+        >
+          <CleanLineIcon name="trash" size={20} color="#EF4444" />
+        </TouchableOpacity>
+      </View>
+
+      <ScrollView
+        style={styles.scrollView}
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+      >
+        {/* Grab-style Merchant Header & Add More Button */}
+        <View style={styles.shopHeaderCard}>
+          <View style={styles.shopHeaderLeft}>
+            <View style={styles.shopAvatarCircle}>
+              <Text style={{ fontSize: 20 }}>🍽️</Text>
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.shopNameBold} numberOfLines={1}>
+                {merchantName || 'ร้านอาหารพาร์ทเนอร์'}
+              </Text>
+              <Text style={styles.shopMetaRow}>
+                🕒 25-30 นาที • 📍 {estimatedDistance} กม.
+              </Text>
+            </View>
+          </View>
+
+          <TouchableOpacity
+            style={styles.addMoreBtn}
+            onPress={() => {
+              if (merchantId) {
+                router.push(`/shop?id=${merchantId}`);
+              } else {
+                router.push('/(customer)');
+              }
+            }}
+            activeOpacity={0.8}
+          >
+            <Text style={styles.addMoreBtnText}>+ สั่งเพิ่ม</Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* Delivery Mode Toggle: Delivery vs Pick-up */}
+        <View style={styles.deliveryModeToggleRow}>
+          <TouchableOpacity
+            style={[styles.deliveryModeBtn, deliveryMode === 'delivery' && styles.deliveryModeBtnActive]}
+            onPress={() => setDeliveryMode('delivery')}
+            activeOpacity={0.85}
+          >
+            <Text style={[styles.deliveryModeBtnText, deliveryMode === 'delivery' && styles.deliveryModeBtnTextActive]}>
+              🛵 เดลิเวอรี (ส่งถึงที่)
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.deliveryModeBtn, deliveryMode === 'pickup' && styles.deliveryModeBtnActive]}
+            onPress={() => setDeliveryMode('pickup')}
+            activeOpacity={0.85}
+          >
+            <Text style={[styles.deliveryModeBtnText, deliveryMode === 'pickup' && styles.deliveryModeBtnTextActive]}>
+              🛍️ รับเองที่ร้าน (Pick-up)
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* Delivery Address Preview Bar OR Pickup Banner */}
+        {isPickup ? (
+          <View style={styles.pickupBannerCard}>
+            <View style={styles.pickupBannerIconCircle}>
+              <Text style={{ fontSize: 20 }}>🛍️</Text>
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.pickupBannerTitle}>รับอาหารเองที่ร้าน (ไม่มีค่าจัดส่ง ฿0)</Text>
+              <Text style={styles.pickupBannerSub}>
+                บังคับชำระเงินผ่านระบบ • ไม่เกี่ยวกับไรเดอร์ • ไปรับที่ร้านได้ทันทีเมื่อปรุงเสร็จ
+              </Text>
+            </View>
+          </View>
+        ) : (
+          <TouchableOpacity
+            style={styles.deliveryLocationCard}
+            onPress={() => router.push('/checkout')}
+            activeOpacity={0.85}
+          >
+            <View style={styles.locIconWrap}>
+              <CleanLineIcon name="pin" size={18} color="#111827" />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.locLabel}>จัดส่งไปที่</Text>
+              <Text style={styles.locAddress} numberOfLines={1}>
+                {locationName || 'ตำแหน่งปัจจุบันของคุณ'}
+              </Text>
+            </View>
+            <Text style={styles.locChangeText}>ตรวจสอบหมุด ›</Text>
+          </TouchableOpacity>
+        )}
+
+        {/* Cart Items Section */}
+        <View style={styles.cartItemsSection}>
+          <Text style={styles.sectionHeaderTitle}>รายการอาหารที่เลือก ({items.length} รายการ)</Text>
+          {items.map((cartItem) => (
+            <View key={cartItem.id} style={styles.cartItemCard}>
+              {cartItem.item.image_url ? (
+                <Image
+                  source={{ uri: cartItem.item.image_url }}
+                  style={styles.itemPhoto}
+                />
+              ) : (
+                <View style={[styles.itemPhoto, { alignItems: 'center', justifyContent: 'center', backgroundColor: '#FEF9C3' }]}>
+                  <Text style={{ fontSize: 24 }}>🍲</Text>
+                </View>
+              )}
+
+              <View style={styles.itemMiddle}>
+                <Text style={styles.itemTitle} numberOfLines={1}>
+                  {cartItem.item.name}
+                </Text>
+                {cartItem.options.length > 0 && (
+                  <Text style={styles.itemOptionsText} numberOfLines={2}>
+                    {cartItem.options.map((o) => `+ ${o.name}`).join(', ')}
+                  </Text>
+                )}
+                {cartItem.note ? (
+                  <Text style={styles.itemNoteText} numberOfLines={1}>
+                    📝 {cartItem.note}
+                  </Text>
+                ) : null}
+                <Text style={styles.itemPriceText}>฿{cartItem.lineTotal}</Text>
+                {cartItem.item.track_stock === true && (
+                  <Text
+                    style={{
+                      fontSize: 11,
+                      color: (cartItem.item.stock_quantity ?? 0) <= 2 ? '#DC2626' : '#64748B',
+                      marginBottom: 4,
+                      ...makeFontStyle('700'),
+                    }}
+                  >
+                    สต็อกคงเหลือ {Math.max(0, Number(cartItem.item.stock_quantity ?? 0))} ชิ้น
+                  </Text>
+                )}
+
+                {/* Quantity Stepper Pill */}
+                <View style={styles.stepperPill}>
+                  <TouchableOpacity
+                    style={styles.stepperBtn}
+                    onPress={() => updateQuantity(cartItem.id, cartItem.quantity - 1)}
+                  >
+                    <Text style={styles.stepperBtnText}>−</Text>
+                  </TouchableOpacity>
+                  <Text style={styles.stepperCount}>{cartItem.quantity}</Text>
+                  <TouchableOpacity
+                    style={[
+                      styles.stepperBtn,
+                      (() => {
+                        const liveMenu = storeMenu.find((m) => m.id === cartItem.item.id) || cartItem.item;
+                        const totalSameItem = items
+                          .filter((ci) => ci.item.id === cartItem.item.id)
+                          .reduce((s, ci) => s + ci.quantity, 0);
+                        return getMaxOrderableQuantity(liveMenu, totalSameItem) <= 0
+                          ? { opacity: 0.35 }
+                          : null;
+                      })(),
+                    ]}
+                    onPress={() => {
+                      const liveMenu = storeMenu.find((m) => m.id === cartItem.item.id) || cartItem.item;
+                      const totalSameItem = items
+                        .filter((ci) => ci.item.id === cartItem.item.id)
+                        .reduce((s, ci) => s + ci.quantity, 0);
+                      if (getMaxOrderableQuantity(liveMenu, totalSameItem) <= 0) {
+                        Alert.alert(
+                          'เกินจำนวนสต็อกคงเหลือ',
+                          `เมนู "${liveMenu.name}" คงเหลือเพียง ${liveMenu.stock_quantity ?? 0} ชิ้น`
+                        );
+                        return;
+                      }
+                      updateQuantity(cartItem.id, cartItem.quantity + 1);
+                    }}
+                  >
+                    <Text style={styles.stepperBtnText}>+</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+
+              <TouchableOpacity
+                style={styles.itemTrashCircle}
+                onPress={() => removeItem(cartItem.id)}
+                activeOpacity={0.75}
+              >
+                <CleanLineIcon name="trash" size={16} color="#6B7280" />
+              </TouchableOpacity>
+            </View>
+          ))}
+        </View>
+
+        {/* Grab-Style Cutlery Request Toggle */}
+        <View style={styles.cutleryCard}>
+          <View style={styles.cutleryLeft}>
+            <View style={styles.cutleryIconCircle}>
+              <Text style={{ fontSize: 18 }}>🌱</Text>
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.cutleryTitle}>ขอรับช้อนส้อมพลาสติก</Text>
+              <Text style={styles.cutlerySub}>
+                ร่วมมือลดขยะพลาสติก ร้านค้าจะไม่จัดส่งช้อนส้อมหากปิดตัวเลือกนี้
+              </Text>
+            </View>
+          </View>
+          <Switch
+            value={requestCutlery}
+            onValueChange={setRequestCutlery}
+            trackColor={{ false: '#E5E7EB', true: '#FDE047' }}
+            thumbColor={requestCutlery ? '#CA8A04' : '#FFFFFF'}
+          />
+        </View>
+
+        {/* Special Instructions Note */}
+        <View style={styles.noteSection}>
+          <Text style={styles.noteLabel}>ข้อความหรือคำแนะนำเพิ่มเติมถึงร้านค้า</Text>
+          <TextInput
+            style={styles.noteInput}
+            placeholder="เช่น แยกพริก, ขอจานกระดาษ, วางไว้ที่โต๊ะ..."
+            placeholderTextColor="#9CA3AF"
+            value={orderNote}
+            onChangeText={setOrderNote}
+          />
+        </View>
+
+        {/* Rule #30: Fair Price Policy Notice (No promo codes / no free delivery distortion) */}
+        <View style={styles.promoSection}>
+          <View style={[styles.promoInputRow, { paddingVertical: 10, paddingHorizontal: 12 }]}>
+            <View style={{ marginRight: 10 }}>
+              <Text style={{ fontSize: 18 }}>🤝</Text>
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={{ fontSize: 13, color: '#111827', ...makeFontStyle('800') }}>
+                นโยบายราคายุติธรรม DUMRI (ไม่มีโค้ดส่วนลด / ไม่มีส่งฟรี)
+              </Text>
+              <Text style={{ fontSize: 11.5, color: '#4B5563', marginTop: 2, lineHeight: 16 }}>
+                ราคาอาหารเท่าหน้าร้านจริง คิดค่าส่งตามระยะทางจริง และร้านค้าไม่ต้องบวกราคาเพิ่ม
+              </Text>
+            </View>
+          </View>
+        </View>
+
+        {/* Upsell Recommendations Carousel from current merchant */}
+        {recommendedItems.length > 0 && (
+          <>
+            <View style={styles.upsellHeaderRow}>
+              <Text style={styles.upsellTitle}>เมนูแนะนำเพิ่มเติมจากร้านนี้</Text>
+              <TouchableOpacity
+                onPress={() => router.push(merchantId ? `/shop?id=${merchantId}` : '/(customer)')}
+                activeOpacity={0.7}
+              >
+                <Text style={styles.seeAllText}>ดูทั้งหมด ›</Text>
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.upsellScrollRow}
+            >
+              {recommendedItems.map((rec: MenuItem) => (
+                <TouchableOpacity
+                  key={rec.id}
+                  style={styles.upsellCard}
+                  onPress={() => addItem(rec, 1, [], '')}
+                  activeOpacity={0.85}
+                >
+                  <Image source={{ uri: rec.image_url || undefined }} style={styles.upsellImg} />
+                  <Text style={styles.upsellName} numberOfLines={1}>
+                    {rec.name}
+                  </Text>
+                  <Text style={styles.upsellPrice}>฿{rec.price}</Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+          </>
+        )}
+
+        {/* Price Breakdown Summary */}
+        <View style={styles.summarySection}>
+          <Text style={styles.summaryHeading}>สรุปยอดคำสั่งซื้อ</Text>
+
+          <View style={styles.summaryRow}>
+            <Text style={styles.summaryLabel}>
+              {vatCalc.vatEnabled ? 'ค่าอาหาร (ก่อน VAT)' : 'ค่าอาหารรวม'}
+            </Text>
+            <Text style={styles.summaryValue}>
+              ฿{vatCalc.vatEnabled ? vatCalc.preVatAmount.toFixed(2) : subtotal}
+            </Text>
+          </View>
+
+          {vatCalc.vatEnabled && vatCalc.vatAmount > 0 && (
+            <View style={styles.summaryRow}>
+              <Text style={styles.summaryLabel}>
+                ภาษีมูลค่าเพิ่มร้านค้า (VAT {vatCalc.vatRate}%)
+              </Text>
+              <Text style={styles.summaryValue}>฿{vatCalc.vatAmount.toFixed(2)}</Text>
+            </View>
+          )}
+
+          <View style={styles.summaryRow}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1, paddingRight: 8 }}>
+              {isPickup ? (
+                <Text style={{ fontSize: 16 }}>🛍️</Text>
+              ) : (
+                <ServiceTileSvgIcon type="bike" size={20} />
+              )}
+              <View style={{ flex: 1 }}>
+                <Text style={styles.summaryLabel}>
+                  {isPickup
+                    ? 'ค่าจัดส่ง (รับเองที่ร้าน)'
+                    : `ค่าจัดส่งตามระยะทาง (${estimatedDistance} กม.)`}
+                </Text>
+              </View>
+            </View>
+            <Text
+              style={[
+                styles.summaryValue,
+                isPickup && { color: '#16A34A', ...makeFontStyle('800') },
+              ]}
+            >
+              {isPickup ? 'ฟรี ฿0' : `฿${deliveryFee}`}
+            </Text>
+          </View>
+
+          {platformFee > 0 && (
+            <View style={styles.summaryRow}>
+              <Text style={styles.summaryLabel}>ค่าบริการระบบ (2฿/ออเดอร์)</Text>
+              <Text style={styles.summaryValue}>฿{platformFee}</Text>
+            </View>
+          )}
+
+          <View style={styles.summaryDivider} />
+
+          <View style={styles.totalRow}>
+            <Text style={styles.totalLabel}>ยอดชำระสุทธิรวมทั้งสิ้น</Text>
+            <Text style={styles.totalValue}>฿{totalAmount}</Text>
+          </View>
+        </View>
+      </ScrollView>
+
+      {/* Bottom Sticky Checkout Button */}
+      <View style={[styles.bottomBar, { paddingBottom: sheetBottomPad }]}>
+        {isOutOfRange && (
+          <View
+            style={{
+              marginBottom: 8,
+              padding: 10,
+              borderRadius: 10,
+              backgroundColor: '#FEF2F2',
+              borderWidth: 1,
+              borderColor: '#FCA5A5',
+            }}
+          >
+            <Text style={{ fontSize: 12.5, color: '#B91C1C', ...makeFontStyle('800') }}>
+              ⚠️ อยู่นอกพื้นที่ให้บริการของร้าน (เกิน 25 กม.) — ระยะจริง {estimatedDistance} กม. (ค่าส่ง ฿{distQuote.realDeliveryFee})
+            </Text>
+            <Text style={{ fontSize: 11.5, color: '#7F1D1D', marginTop: 2 }}>
+              กรุณาขยับหมุดมาภายใน 25 กม. ในหน้าแรก หรือเปลี่ยนเป็นโหมดรับเองที่ร้านด้านบน
+            </Text>
+          </View>
+        )}
+        <TouchableOpacity
+          style={[
+            styles.checkoutYellowPill,
+            Platform.OS === 'web' &&
+              !isOutOfRange &&
+              ({
+                backgroundImage:
+                  'linear-gradient(180deg, #FDE047 0%, #FACC15 55%, #F59E0B 100%)',
+              } as any),
+            isOutOfRange && { backgroundColor: '#E2E8F0', opacity: 0.75 },
+          ]}
+          disabled={isOutOfRange}
+          onPress={() => {
+            if (!isOutOfRange) router.push('/checkout');
+          }}
+          activeOpacity={0.9}
+        >
+          <Text style={[styles.checkoutYellowText, isOutOfRange && { color: '#64748B' }]}>
+            {isOutOfRange
+              ? `อยู่นอกพื้นที่ส่ง (เกิน 25 กม.) • ฿${totalAmount}`
+              : isPickup
+                ? `ชำระผ่านระบบ & ยืนยันรับที่ร้าน • ฿${totalAmount}`
+                : `ยืนยันการจัดส่ง • ฿${totalAmount}`}
+          </Text>
+        </TouchableOpacity>
+      </View>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safeContainer: {
+    flex: 1,
+    backgroundColor: '#FFFFFF',
+  },
+  topHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 18,
+    paddingVertical: 14,
+    backgroundColor: '#FFFFFF',
+    borderBottomWidth: 1,
+    borderBottomColor: '#F3F4F6',
+  },
+  headerIconBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerTitle: {
+    fontSize: 18,
+    color: '#111827',
+    ...makeFontStyle('800'),
+  },
+  headerShopSubtitle: {
+    fontSize: 12,
+    color: '#6B7280',
+    marginTop: 1,
+    ...makeFontStyle('500'),
+  },
+  emptyWrap: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 32,
+  },
+  emptyCircle: {
+    width: 96,
+    height: 96,
+    borderRadius: 48,
+    backgroundColor: '#FEF9C3',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 18,
+  },
+  emptyTitle: {
+    fontSize: 20,
+    color: '#111827',
+    marginBottom: 8,
+    ...makeFontStyle('800'),
+  },
+  emptySub: {
+    fontSize: 14,
+    color: '#6B7280',
+    textAlign: 'center',
+    lineHeight: 20,
+    marginBottom: 24,
+  },
+  browseYellowBtn: {
+    backgroundColor: '#FACC15',
+    paddingHorizontal: 32,
+    paddingVertical: 14,
+    borderRadius: 28,
+  },
+  browseYellowBtnText: {
+    fontSize: 15,
+    color: '#111827',
+    ...makeFontStyle('800'),
+  },
+  scrollView: {
+    flex: 1,
+    backgroundColor: '#F9FAFB',
+  },
+  scrollContent: {
+    paddingHorizontal: 16,
+    paddingTop: 14,
+    paddingBottom: 120,
+  },
+  shopHeaderCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    padding: 14,
+    marginBottom: 12,
+    borderWidth: 1,
+    borderColor: '#F3F4F6',
+  },
+  shopHeaderLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+    marginRight: 10,
+  },
+  shopAvatarCircle: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: '#FEF9C3',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 12,
+  },
+  shopNameBold: {
+    fontSize: 15.5,
+    color: '#111827',
+    marginBottom: 2,
+    ...makeFontStyle('800'),
+  },
+  shopMetaRow: {
+    fontSize: 12,
+    color: '#6B7280',
+  },
+  addMoreBtn: {
+    backgroundColor: '#FEF9C3',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: '#FDE047',
+  },
+  addMoreBtnText: {
+    fontSize: 13,
+    color: '#92400E',
+    ...makeFontStyle('700'),
+  },
+  deliveryLocationCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 14,
+    padding: 12,
+    marginBottom: 14,
+    borderWidth: 1,
+    borderColor: '#F3F4F6',
+  },
+  locIconWrap: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: '#FEF08A',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 10,
+  },
+  locLabel: {
+    fontSize: 11,
+    color: '#6B7280',
+    ...makeFontStyle('600'),
+  },
+  locAddress: {
+    fontSize: 13,
+    color: '#111827',
+    ...makeFontStyle('700'),
+  },
+  locChangeText: {
+    fontSize: 12,
+    color: '#B45309',
+    ...makeFontStyle('700'),
+    marginLeft: 8,
+  },
+  cartItemsSection: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    padding: 14,
+    marginBottom: 14,
+    borderWidth: 1,
+    borderColor: '#F3F4F6',
+  },
+  sectionHeaderTitle: {
+    fontSize: 15,
+    color: '#111827',
+    marginBottom: 12,
+    ...makeFontStyle('800'),
+  },
+  cartItemCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F3F4F6',
+  },
+  itemPhoto: {
+    width: 72,
+    height: 72,
+    borderRadius: 12,
+    backgroundColor: '#F3F4F6',
+  },
+  itemMiddle: {
+    flex: 1,
+    marginLeft: 12,
+  },
+  itemTitle: {
+    fontSize: 15,
+    color: '#111827',
+    marginBottom: 2,
+    ...makeFontStyle('800'),
+  },
+  itemOptionsText: {
+    fontSize: 11.5,
+    color: '#6B7280',
+    marginBottom: 2,
+  },
+  itemNoteText: {
+    fontSize: 11,
+    color: '#B45309',
+    marginBottom: 3,
+  },
+  itemPriceText: {
+    fontSize: 14.5,
+    color: '#111827',
+    marginBottom: 6,
+    ...makeFontStyle('800'),
+  },
+  stepperPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    backgroundColor: '#F3F4F6',
+    borderRadius: 18,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    gap: 10,
+  },
+  stepperBtn: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stepperBtnText: {
+    fontSize: 15,
+    color: '#111827',
+    ...makeFontStyle('800'),
+  },
+  stepperCount: {
+    fontSize: 13,
+    color: '#111827',
+    ...makeFontStyle('800'),
+  },
+  itemTrashCircle: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: '#F3F4F6',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginLeft: 8,
+  },
+  cutleryCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    padding: 14,
+    marginBottom: 14,
+    borderWidth: 1,
+    borderColor: '#F3F4F6',
+  },
+  cutleryLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+    marginRight: 12,
+  },
+  cutleryIconCircle: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#FEF9C3',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 10,
+  },
+  cutleryTitle: {
+    fontSize: 14,
+    color: '#111827',
+    marginBottom: 2,
+    ...makeFontStyle('700'),
+  },
+  cutlerySub: {
+    fontSize: 11.5,
+    color: '#6B7280',
+    lineHeight: 16,
+  },
+  noteSection: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    padding: 14,
+    marginBottom: 14,
+    borderWidth: 1,
+    borderColor: '#F3F4F6',
+  },
+  noteLabel: {
+    fontSize: 13.5,
+    color: '#374151',
+    marginBottom: 8,
+    ...makeFontStyle('700'),
+  },
+  noteInput: {
+    backgroundColor: '#F9FAFB',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 13,
+    color: '#111827',
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+  },
+  promoSection: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    padding: 12,
+    marginBottom: 14,
+    borderWidth: 1,
+    borderColor: '#F3F4F6',
+  },
+  promoInputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  promoInput: {
+    flex: 1,
+    backgroundColor: '#F9FAFB',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    fontSize: 13,
+    color: '#111827',
+    marginRight: 8,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+  },
+  promoApplyBtn: {
+    backgroundColor: '#FACC15',
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    borderRadius: 10,
+  },
+  promoApplyBtnText: {
+    fontSize: 13,
+    color: '#111827',
+    ...makeFontStyle('700'),
+  },
+  upsellHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 12,
+    marginTop: 4,
+  },
+  upsellTitle: {
+    fontSize: 16,
+    color: '#111827',
+    ...makeFontStyle('800'),
+  },
+  seeAllText: {
+    fontSize: 13,
+    color: '#6B7280',
+    ...makeFontStyle('600'),
+  },
+  upsellScrollRow: {
+    gap: 12,
+    paddingBottom: 18,
+  },
+  upsellCard: {
+    width: 116,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 14,
+    padding: 8,
+    borderWidth: 1,
+    borderColor: '#F3F4F6',
+  },
+  upsellImg: {
+    width: 100,
+    height: 76,
+    borderRadius: 10,
+    backgroundColor: '#F3F4F6',
+    marginBottom: 6,
+  },
+  upsellName: {
+    fontSize: 12.5,
+    color: '#111827',
+    ...makeFontStyle('700'),
+  },
+  upsellPrice: {
+    fontSize: 12.5,
+    color: '#111827',
+    marginTop: 2,
+    ...makeFontStyle('800'),
+  },
+  summarySection: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    padding: 16,
+    gap: 10,
+    borderWidth: 1,
+    borderColor: '#F3F4F6',
+  },
+  summaryHeading: {
+    fontSize: 15,
+    color: '#111827',
+    marginBottom: 4,
+    ...makeFontStyle('800'),
+  },
+  summaryRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  summaryLabel: {
+    fontSize: 13.5,
+    color: '#4B5563',
+    ...makeFontStyle('500'),
+  },
+  summaryValue: {
+    fontSize: 14.5,
+    color: '#111827',
+    ...makeFontStyle('700'),
+  },
+  summaryDivider: {
+    height: 1,
+    backgroundColor: '#F3F4F6',
+    marginVertical: 4,
+  },
+  totalRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingTop: 4,
+  },
+  totalLabel: {
+    fontSize: 15.5,
+    color: '#111827',
+    ...makeFontStyle('800'),
+  },
+  totalValue: {
+    fontSize: 20,
+    color: '#111827',
+    ...makeFontStyle('900'),
+  },
+  bottomBar: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderTopWidth: 1,
+    borderTopColor: '#F3F4F6',
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: -3 },
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    elevation: 8,
+  },
+  checkoutYellowPill: {
+    backgroundColor: '#FACC15',
+    borderRadius: 28,
+    paddingVertical: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#EAB308',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.28,
+    shadowRadius: 8,
+    elevation: 4,
+  },
+  checkoutYellowText: {
+    fontSize: 16,
+    color: '#111827',
+    ...makeFontStyle('800'),
+  },
+  deliveryModeToggleRow: {
+    flexDirection: 'row',
+    backgroundColor: '#F3F4F6',
+    borderRadius: 24,
+    padding: 4,
+    marginHorizontal: 16,
+    marginBottom: 12,
+  },
+  deliveryModeBtn: {
+    flex: 1,
+    paddingVertical: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 20,
+  },
+  deliveryModeBtnActive: {
+    backgroundColor: '#FACC15',
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.08,
+    shadowRadius: 4,
+    elevation: 2,
+  },
+  deliveryModeBtnText: {
+    fontSize: 13,
+    color: '#6B7280',
+    ...makeFontStyle('700'),
+  },
+  deliveryModeBtnTextActive: {
+    color: '#111827',
+    ...makeFontStyle('800'),
+  },
+  pickupBannerCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1.5,
+    borderColor: '#FACC15',
+    borderRadius: 14,
+    padding: 12,
+    marginHorizontal: 16,
+    marginBottom: 14,
+    gap: 10,
+  },
+  pickupBannerIconCircle: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: '#FEF08A',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pickupBannerTitle: {
+    fontSize: 14,
+    color: '#111827',
+    ...makeFontStyle('800'),
+  },
+  pickupBannerSub: {
+    fontSize: 11.5,
+    color: '#78350F',
+    marginTop: 2,
+    ...makeFontStyle('500'),
+  },
+});

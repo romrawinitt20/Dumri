@@ -12,24 +12,43 @@ import {
   RefreshControl,
   Alert,
   Modal,
+  Image,
+  Linking,
 } from 'react-native';
+import * as ImagePicker from 'expo-image-picker';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useRouter } from 'expo-router';
 import { useAuth } from '../../src/context/AuthContext';
 import { useOrderRealtime } from '../../src/hooks/useOrderRealtime';
 import { supabase } from '../../src/lib/supabase';
-import { DemoStore } from '../../src/services/demoStore';
+import { DemoStore, type DemoOrder } from '../../src/services/demoStore';
 import { FleetService, DispatchMessage } from '../../src/services/fleetService';
 import { DumriSwitch } from '../../src/components/DumriSwitch';
 import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
 import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
 import { TabIcon } from '../../src/components/TabIcon';
+import { GrabVehicleIcon } from '../../src/components/GrabVehicleIcon';
+import { ServiceTileSvgIcon } from '../../src/components/CustomerGrabIcons';
+import { DumriHeaderLogo } from '../../src/components/DumriBrandHeader';
+import { LaundryService, type LaundryOrder } from '../../src/services/laundryService';
 import { useRiderLocation } from '../../src/utils/riderLocation';
 import { calculateDistanceKm } from '../../src/utils/pricing';
-import type { AppRole } from '../../src/types/database.types';
+import { showAlert } from '../../src/utils/alert';
+import { ReportIssueModal } from '../../src/components/ReportIssueModal';
+import {
+  OrderVoiceAlertService,
+  ALERT_VOICE_TEXT,
+  ALERT_RIDER_READY_VOICE_TEXT,
+} from '../../src/services/orderVoiceAlertService';
+import { RiderProfileService } from '../../src/services/riderProfileService';
+import { RiderCreditWalletService } from '../../src/services/riderCreditWalletService';
+import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
+import type { AppRole, RiderProfile } from '../../src/types/database.types';
 
 type AvailableJob = {
   id: number;
+  order_type?: 'food' | 'ride' | string;
+  vehicle_type?: 'bike' | 'car' | string;
   order_no: string | null;
   shop_name: string;
   shop_address: string;
@@ -48,14 +67,139 @@ type AvailableJob = {
 export default function RiderHomeScreen() {
   const router = useRouter();
   const { profile, signOut } = useAuth();
-  const scrollRef = useRef<ScrollView>(null);
-  const [isOnline, setIsOnline] = useState(true);
+  const sheetBottomPad = useSafeSheetPadding(16);
+  const riderId = Number(profile?.id || 0);
+  const scrollRef = useRef<any>(null);
+
+  // Initialize from synchronous localStorage on web if available, otherwise start as false (offline)
+  // to guarantee it NEVER forcibly opens jobs upon page reload or refresh
+  const [isOnline, setIsOnline] = useState<boolean>(() => {
+    if (Platform.OS === 'web' && typeof window !== 'undefined' && window.localStorage) {
+      const stored = window.localStorage.getItem('dumri_rider_is_online');
+      if (stored !== null) {
+        return stored === 'true';
+      }
+    }
+    return false;
+  });
+
   const [loading, setLoading] = useState(true);
   const [updating, setUpdating] = useState(false);
   const [jobs, setJobs] = useState<AvailableJob[]>([]);
   const [refreshing, setRefreshing] = useState(false);
   const [acceptingId, setAcceptingId] = useState<number | null>(null);
   const [incomingJobAlert, setIncomingJobAlert] = useState<AvailableJob | null>(null);
+  const [foodReadyAlert, setFoodReadyAlert] = useState<{
+    id: number;
+    order_no: string;
+    shop_name: string;
+  } | null>(null);
+  const [testingReadyVoice, setTestingReadyVoice] = useState(false);
+  const [activeOngoingJob, setActiveOngoingJob] = useState<DemoOrder | null>(null);
+  const [activeJobsCount, setActiveJobsCount] = useState<number>(0);
+  const activeJobsCountRef = useRef<number>(0);
+  const dismissedJobIds = useRef<Set<number>>(new Set());
+  const acceptedJobIdsRef = useRef<Set<number>>(new Set());
+  const incomingJobAlertRef = useRef<AvailableJob | null>(null);
+
+  // Dual Vehicle Quick Switcher states
+  const [riderProfile, setRiderProfile] = useState<RiderProfile | null>(null);
+  const [activeVehicle, setActiveVehicle] = useState<'motorcycle' | 'car'>('motorcycle');
+  const [showVehicleSwitcherModal, setShowVehicleSwitcherModal] = useState(false);
+  const [switchingVehicle, setSwitchingVehicle] = useState(false);
+
+  // DUMRI Laundry 2-Leg Independent Jobs
+  const [laundryOpenJobs, setLaundryOpenJobs] = useState<Array<{ order: LaundryOrder; leg: 'leg1' | 'leg2' }>>([]);
+  const [laundryActiveLegs, setLaundryActiveLegs] = useState<Array<{ order: LaundryOrder; leg: 'leg1' | 'leg2' }>>([]);
+  const [laundryBusyKey, setLaundryBusyKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    const fetchProfile = async () => {
+      if (!riderId) return;
+      try {
+        const res = await RiderProfileService.getRiderProfile(riderId);
+        const p = res.profile;
+        setRiderProfile(p);
+        if (p?.active_vehicle_type) {
+          setActiveVehicle(p.active_vehicle_type);
+        } else if (p?.vehicle_type === 'car') {
+          setActiveVehicle('car');
+        } else {
+          setActiveVehicle('motorcycle');
+        }
+      } catch (err) {
+        console.warn('Load rider profile in index note:', err);
+      }
+    };
+    fetchProfile();
+  }, [riderId]);
+
+  const handleOpenVehicleSwitcher = () => {
+    if (activeJobsCount > 0 || activeOngoingJob) {
+      showAlert(
+        '🔒 ไม่สามารถสลับคันขับได้',
+        'ระบบล็อกเพื่อความปลอดภัยระหว่างจัดส่งออเดอร์ กรุณาส่งมอบงานปัจจุบันให้เสร็จสิ้นก่อนสลับคันขับครับ'
+      );
+      return;
+    }
+    setShowVehicleSwitcherModal(true);
+  };
+
+  const handleSwitchVehicle = async (targetType: 'motorcycle' | 'car') => {
+    if (!riderId) return;
+    if (targetType === activeVehicle) {
+      setShowVehicleSwitcherModal(false);
+      return;
+    }
+    if (activeJobsCount > 0 || activeOngoingJob) {
+      showAlert(
+        '🔒 ไม่สามารถสลับคันขับได้',
+        'ระบบล็อกเพื่อความปลอดภัยระหว่างจัดส่งออเดอร์ กรุณาส่งมอบงานปัจจุบันให้เสร็จสิ้นก่อนสลับคันขับครับ'
+      );
+      return;
+    }
+
+    try {
+      setSwitchingVehicle(true);
+      const updated = await RiderProfileService.switchActiveVehicle(
+        riderId,
+        targetType,
+        activeJobsCount
+      );
+      setRiderProfile(updated);
+      setActiveVehicle(targetType);
+      setShowVehicleSwitcherModal(false);
+      await loadAvailableJobs();
+      showAlert(
+        'สลับคันขับสำเร็จ ⚡',
+        targetType === 'car'
+          ? `🚗 สลับเป็น "รถยนต์: ${updated.car_model || updated.vehicle_model} (${updated.car_plate || updated.vehicle_plate})"\nพร้อมรับงานเรียกรถยนต์ และพัสดุกล่องใหญ่ เริ่มต้น 35 บาท`
+          : `🛵 สลับเป็น "รถจักรยานยนต์: ${updated.motorcycle_model || updated.vehicle_model} (${updated.motorcycle_plate || updated.vehicle_plate})"\nพร้อมรับงานส่งอาหารและพัสดุคล่องตัว เริ่มต้น 15 บาท`
+      );
+    } catch (err: any) {
+      showAlert('แจ้งเตือน', err.message || 'ไม่สามารถสลับคันขับได้');
+    } finally {
+      setSwitchingVehicle(false);
+    }
+  };
+
+  useEffect(() => {
+    // Read sovereign persistent online status from AsyncStorage on mount
+    AsyncStorage.getItem('dumri_rider_is_online').then((val) => {
+      if (val !== null) {
+        setIsOnline(val === 'true');
+      }
+    });
+  }, []);
+
+  useEffect(() => {
+    incomingJobAlertRef.current = incomingJobAlert;
+  }, [incomingJobAlert]);
+
+  useEffect(() => {
+    activeJobsCountRef.current = activeJobsCount;
+  }, [activeJobsCount]);
+
   const {
     locationName,
     coords,
@@ -70,10 +214,77 @@ export default function RiderHomeScreen() {
   } = useRiderLocation(isOnline);
   const [showLocationModal, setShowLocationModal] = useState(false);
   const [adminMessage, setAdminMessage] = useState<DispatchMessage | null>(null);
+  const [reportModalVisible, setReportModalVisible] = useState(false);
+  const [selectedJobForReport, setSelectedJobForReport] = useState<AvailableJob | null>(null);
+
+  const isJobForMe = (order: any) => {
+    if (!order) return false;
+    if (order.delivery_mode === 'pickup') return false;
+    if (order.status === 'delivered' || order.status === 'completed' || order.status === 'cancelled') {
+      return false;
+    }
+
+    // Never show or re-popup an order that the rider already accepted or dismissed
+    if (acceptedJobIdsRef.current.has(order.id) || dismissedJobIds.current.has(order.id)) {
+      return false;
+    }
+    if (order.rider_accepted_at) {
+      return false;
+    }
+
+    // Match rider: unassigned or specifically assigned to the logged-in rider ID
+    if (!riderId) return false;
+    const isRiderMatched = !order.rider_id || Number(order.rider_id) === riderId;
+
+    if (!isRiderMatched) return false;
+
+    // Vehicle compatibility check based on active vehicle
+    const oType = order.order_type || 'food';
+    const oVehicle = order.vehicle_type || 'bike';
+    if (activeVehicle === 'motorcycle' && oType === 'ride' && oVehicle === 'car') {
+      return false;
+    }
+
+    if (['ride', 'mart', 'parcel'].includes(oType)) {
+      // Offered ride/express/mart order (either 'placed' or unaccepted pre-matched 'rider_assigned')
+      return ['placed', 'rider_assigned'].includes(order.status);
+    }
+    return ['placed', 'merchant_accepted', 'preparing', 'ready_for_pickup'].includes(order.status);
+  };
+
+  const toAvailableJob = (o: any): AvailableJob => {
+    const shopLat = (o as any).shop_lat || (o as any).pickup_lat || 16.9688;
+    const shopLng = (o as any).shop_lng || (o as any).pickup_lng || 103.2185;
+    const distFromRider = calculateDistanceKm(
+      coords.lat,
+      coords.lng,
+      shopLat,
+      shopLng
+    );
+    return {
+      id: o.id,
+      order_type: o.order_type || 'food',
+      vehicle_type: o.vehicle_type || 'bike',
+      order_no: o.order_no,
+      shop_name: o.shop_name,
+      shop_address: o.shop_address || (o as any).pickup_address || 'ที่อยู่จุดรับ',
+      shop_lat: shopLat,
+      shop_lng: shopLng,
+      drop_zone: o.delivery_address || (o as any).drop_address || 'ที่อยู่จัดส่ง',
+      distance_km: o.distance_km,
+      rider_to_shop_km: Number(distFromRider.toFixed(1)),
+      rider_payout: o.rider_payout || (o.order_type && o.order_type !== 'food' ? 20 : 15),
+      total_amount: o.total_amount,
+      payment_method: o.payment_method,
+      item_count: (o.items || []).reduce((s: number, it: any) => s + (it.quantity || 1), 0),
+      ready_at: o.placed_at,
+    };
+  };
 
   useEffect(() => {
+    if (!riderId) return;
     // Check initial dispatch messages
-    FleetService.getDispatchMessages(profile?.id || 1).then((msgs) => {
+    FleetService.getDispatchMessages(riderId).then((msgs) => {
       if (msgs.length > 0 && !msgs[0].read) {
         setAdminMessage(msgs[0]);
       }
@@ -81,98 +292,147 @@ export default function RiderHomeScreen() {
 
     // Real-time listener for incoming dispatch messages
     const unsubscribe = FleetService.subscribeToMessages((msg) => {
-      if (msg.rider_id === 1 || msg.rider_id === (profile?.id || 1) || !msg.rider_id) {
+      if (Number(msg.rider_id) === riderId || !msg.rider_id) {
         setAdminMessage(msg);
       }
     });
     return () => unsubscribe();
-  }, [profile]);
+  }, [riderId]);
 
-  const handleHomePress = () => {
+  const handleHomePress = async () => {
     scrollRef.current?.scrollTo({ y: 0, animated: true });
     setRefreshing(true);
-    loadRiderStatus();
+    const stored = await AsyncStorage.getItem('dumri_rider_is_online');
+    const isCurrentlyOnline = stored !== 'false' && isOnline;
+    if (isCurrentlyOnline) {
+      await refreshLocation();
+    }
+    await loadRiderStatus();
   };
 
   useEffect(() => {
     loadRiderStatus();
   }, [profile]);
 
+  // Gentle fallback heartbeat every 20 seconds (Instant job arrivals handled via useOrderRealtime)
+  useEffect(() => {
+    if (!isOnline) return;
+    const timer = setInterval(() => {
+      loadAvailableJobs();
+    }, 20000);
+    return () => clearInterval(timer);
+  }, [isOnline]);
+
+  // Real-time listener for 2-leg laundry jobs
+  useEffect(() => {
+    if (!riderId) return;
+    const unsubLaundry = LaundryService.subscribeLaundryOrders(() => {
+      void loadAvailableJobs();
+    });
+    return () => unsubLaundry();
+  }, [riderId, isOnline]);
+
   useOrderRealtime({
     onUpdate: (updatedOrder) => {
-      if (isOnline) {
+      if (isOnline && updatedOrder) {
         loadAvailableJobs();
-        if (
-          updatedOrder &&
-          ['ready_for_pickup', 'preparing', 'placed'].includes(updatedOrder.status) &&
-          !updatedOrder.rider_id
-        ) {
-          setIncomingJobAlert({
+        if (updatedOrder.status === 'ready_for_pickup') {
+          setFoodReadyAlert({
             id: updatedOrder.id,
-            order_no: updatedOrder.order_no,
-            shop_name: updatedOrder.shop_name,
-            shop_address: updatedOrder.shop_address,
-            shop_lat: 13.7797,
-            shop_lng: 100.5447,
-            drop_zone: updatedOrder.delivery_address,
-            distance_km: updatedOrder.distance_km,
-            rider_payout: updatedOrder.rider_payout || 20,
-            total_amount: updatedOrder.total_amount,
-            payment_method: updatedOrder.payment_method,
-            item_count: (updatedOrder.items || []).reduce(
-              (s: number, it: any) => s + (it.quantity || 1),
-              0
-            ),
-            ready_at: updatedOrder.placed_at,
+            order_no: updatedOrder.order_no || `#${updatedOrder.id}`,
+            shop_name: updatedOrder.shop_name || 'ร้านค้า',
           });
+          OrderVoiceAlertService.triggerRiderFoodReadyAlert(updatedOrder).catch(() => {});
+        } else if (isJobForMe(updatedOrder) && activeJobsCountRef.current < 3) {
+          const jobData = toAvailableJob(updatedOrder);
+          setIncomingJobAlert(jobData);
+          OrderVoiceAlertService.triggerRiderJobAlert(updatedOrder).catch(() => {});
         }
       }
     },
     onInsert: (newOrder) => {
-      if (isOnline) {
+      if (isOnline && newOrder) {
         loadAvailableJobs();
-        setIncomingJobAlert({
-          id: newOrder.id,
-          order_no: newOrder.order_no,
-          shop_name: newOrder.shop_name,
-          shop_address: newOrder.shop_address,
-          shop_lat: 13.7797,
-          shop_lng: 100.5447,
-          drop_zone: newOrder.delivery_address,
-          distance_km: newOrder.distance_km,
-          rider_payout: newOrder.rider_payout || 20,
-          total_amount: newOrder.total_amount,
-          payment_method: newOrder.payment_method,
-          item_count: (newOrder.items || []).reduce(
-            (s: number, it: any) => s + (it.quantity || 1),
-            0
-          ),
-          ready_at: newOrder.placed_at,
-        });
+        if (isJobForMe(newOrder) && activeJobsCountRef.current < 3) {
+          const jobData = toAvailableJob(newOrder);
+          setIncomingJobAlert(jobData);
+          OrderVoiceAlertService.triggerRiderJobAlert(newOrder).catch(() => {});
+        }
       }
     },
   });
 
   const loadRiderStatus = async () => {
+    if (!riderId) {
+      setJobs([]);
+      setLoading(false);
+      setRefreshing(false);
+      return;
+    }
     try {
       setLoading(true);
-      const riderId = profile?.id || 3;
+
+      // 1. Read rider's manual persistent choice first (Rider Sovereign Override)
+      let currentOnlineState = false;
+      let hasExplicitLocalChoice = false;
 
       try {
-        const { data: rp } = await supabase
-          .from('rider_profiles')
-          .select('is_online')
-          .eq('user_id', riderId)
-          .single();
-
-        if (rp) {
-          setIsOnline(rp.is_online);
+        const stored = await AsyncStorage.getItem('dumri_rider_is_online');
+        if (stored !== null) {
+          currentOnlineState = stored === 'true';
+          hasExplicitLocalChoice = true;
         }
-      } catch (e) {
-        console.warn('Rider profile query fallback:', e);
+      } catch (errLocal) {
+        console.warn('AsyncStorage rider online read error:', errLocal);
       }
 
-      await loadAvailableJobs();
+      // 2. If no local preference was ever recorded, fetch initial state from Supabase
+      if (!hasExplicitLocalChoice) {
+        try {
+          const { data: rp } = await supabase
+            .from('rider_profiles')
+            .select('is_online')
+            .eq('user_id', riderId)
+            .single();
+
+          if (rp && rp.is_online !== undefined) {
+            currentOnlineState = rp.is_online;
+            await AsyncStorage.setItem('dumri_rider_is_online', currentOnlineState ? 'true' : 'false');
+            if (Platform.OS === 'web' && typeof window !== 'undefined' && window.localStorage) {
+              window.localStorage.setItem('dumri_rider_is_online', currentOnlineState ? 'true' : 'false');
+            }
+          }
+        } catch (e) {
+          console.warn('Rider profile query fallback:', e);
+        }
+      }
+
+      // 3. Apply state and notify services
+      setIsOnline(currentOnlineState);
+      await OrderVoiceAlertService.setRiderOnline(currentOnlineState);
+      await FleetService.setRiderOnlineStatus(riderId, currentOnlineState);
+
+      // 4. Keep Supabase in sync with rider's sovereign choice
+      try {
+        await supabase
+          .from('rider_profiles')
+          .update({ is_online: currentOnlineState })
+          .eq('user_id', riderId);
+      } catch (dbErr) {
+        console.warn('Supabase rider_profiles sync note:', dbErr);
+      }
+
+      if (currentOnlineState) {
+        await loadAvailableJobs();
+      } else {
+        setJobs([]);
+        setLaundryOpenJobs([]);
+        setIncomingJobAlert(null);
+        try {
+          const activeLegs = await LaundryService.listRiderActiveLegs(riderId);
+          setLaundryActiveLegs(activeLegs);
+        } catch {}
+      }
     } catch (err: any) {
       console.warn('Rider status error:', err.message);
     } finally {
@@ -182,6 +442,7 @@ export default function RiderHomeScreen() {
   };
 
   const loadAvailableJobs = async () => {
+    if (!riderId) return;
     try {
       let available: AvailableJob[] = [];
       try {
@@ -195,45 +456,31 @@ export default function RiderHomeScreen() {
 
       // Merge available jobs from DemoStore
       const orders = await DemoStore.getOrders();
-      const demoAvailable = orders
-        .filter(
-          (o) =>
-            o.rider_id === null &&
-            ['placed', 'merchant_accepted', 'preparing', 'ready_for_pickup'].includes(o.status)
-        )
-        .map((o) => {
-          const shopLat = (o as any).shop_lat || 13.7797;
-          const shopLng = (o as any).shop_lng || 100.5447;
-          const distFromRider = calculateDistanceKm(
-            coords.lat,
-            coords.lng,
-            shopLat,
-            shopLng
-          );
-          return {
-            id: o.id,
-            order_no: o.order_no,
-            shop_name: o.shop_name,
-            shop_address: o.shop_address,
-            shop_lat: shopLat,
-            shop_lng: shopLng,
-            drop_zone: o.delivery_address,
-            distance_km: o.distance_km,
-            rider_to_shop_km: Number(distFromRider.toFixed(1)),
-            rider_payout: o.rider_payout,
-            total_amount: o.total_amount,
-            payment_method: o.payment_method,
-            item_count: o.items.reduce((s, it) => s + it.quantity, 0),
-            ready_at: o.placed_at,
-          };
-        });
 
-      available = available.map((j) => ({
-        ...j,
-        rider_to_shop_km: Number(
-          calculateDistanceKm(coords.lat, coords.lng, j.shop_lat || 13.7797, j.shop_lng || 100.5447).toFixed(1)
-        ),
-      }));
+      // Check active unclosed jobs for this rider (Strict: max 3 concurrent jobs)
+      const riderActiveOrders = orders.filter(
+        (o) =>
+          o.delivery_mode !== 'pickup' &&
+          ['rider_assigned', 'picked_up', 'delivering'].includes(o.status) &&
+          Number(o.rider_id) === riderId
+      );
+      activeJobsCountRef.current = riderActiveOrders.length;
+      setActiveJobsCount(riderActiveOrders.length);
+      setActiveOngoingJob(riderActiveOrders[0] || null);
+      const isRiderAtCapacity = riderActiveOrders.length >= 3;
+
+      const demoAvailable = orders
+        .filter((o) => isJobForMe(o))
+        .map((o) => toAvailableJob(o));
+
+      available = available
+        .filter((j) => !acceptedJobIdsRef.current.has(j.id) && !dismissedJobIds.current.has(j.id))
+        .map((j) => ({
+          ...j,
+          rider_to_shop_km: Number(
+            calculateDistanceKm(coords.lat, coords.lng, j.shop_lat || 16.9688, j.shop_lng || 103.2185).toFixed(1)
+          ),
+        }));
 
       const seenIds = new Set(available.map((j) => j.id));
       demoAvailable.forEach((dj) => {
@@ -242,20 +489,77 @@ export default function RiderHomeScreen() {
         }
       });
 
-      setJobs(available);
+      // Reactive bail-out: Do not trigger component re-render if available jobs list is unchanged
+      setJobs((prevJobs) => {
+        if (
+          prevJobs.length === available.length &&
+          prevJobs.every((pj, i) => pj.id === available[i].id && pj.total_amount === available[i].total_amount)
+        ) {
+          return prevJobs;
+        }
+        return available;
+      });
+
+      // Instant Pop-up: Only offer to rider if online and NOT at capacity (< 3 jobs)
+      if (isOnline && available.length > 0 && !isRiderAtCapacity) {
+        const topJob = available.find(
+          (j) => !dismissedJobIds.current.has(j.id) && !acceptedJobIdsRef.current.has(j.id)
+        );
+        if (topJob && !incomingJobAlertRef.current && !foodReadyAlert) {
+          setIncomingJobAlert(topJob);
+          OrderVoiceAlertService.triggerRiderJobAlert(topJob).catch(() => {});
+        }
+      }
+      // Fetch 2-leg independent laundry jobs (best-effort)
+      try {
+        const [openLegs, myActiveLegs] = await Promise.all([
+          isOnline ? LaundryService.listOpenRiderLegJobs() : Promise.resolve([]),
+          LaundryService.listRiderActiveLegs(riderId),
+        ]);
+        setLaundryOpenJobs(openLegs);
+        setLaundryActiveLegs(myActiveLegs);
+      } catch (laundryErr) {
+        console.warn('Laundry leg jobs load note:', laundryErr);
+      }
     } catch (err: any) {
       console.warn('Error loading jobs:', err.message);
     }
   };
 
   const toggleOnline = async (val: boolean) => {
+    if (!riderId) return;
     setIsOnline(val);
     setUpdating(true);
     try {
+      // 1. Persist rider's sovereign choice to local storage
       await AsyncStorage.setItem('dumri_rider_is_online', val ? 'true' : 'false');
       await AsyncStorage.setItem('dumri_rider_tracking_active', val ? 'true' : 'false');
-      await FleetService.setRiderOnlineStatus(1, val);
-      await supabase.rpc('fn_rider_set_online', { p_is_online: val });
+      if (Platform.OS === 'web' && typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.setItem('dumri_rider_is_online', val ? 'true' : 'false');
+        window.localStorage.setItem('dumri_rider_tracking_active', val ? 'true' : 'false');
+      }
+
+      // 2. Audio & Fleet service updates
+      await OrderVoiceAlertService.setRiderOnline(val);
+      if (val) {
+        await OrderVoiceAlertService.primeAudioAndPermissions();
+      }
+      await FleetService.setRiderOnlineStatus(riderId, val);
+
+      // 3. Direct persistence to Supabase rider_profiles table
+      try {
+        await supabase
+          .from('rider_profiles')
+          .update({ is_online: val })
+          .eq('user_id', riderId);
+      } catch (errDb) {
+        console.warn('Direct Supabase rider_profiles update note:', errDb);
+      }
+
+      // 4. Secondary sync via RPC (if authenticated)
+      try {
+        await supabase.rpc('fn_rider_set_online', { p_is_online: val });
+      } catch {}
     } catch (err: any) {
       console.warn('Toggle online fallback:', err.message);
     } finally {
@@ -263,47 +567,242 @@ export default function RiderHomeScreen() {
       if (val) {
         await refreshLocation();
         await loadAvailableJobs();
-        Alert.alert(
+        showAlert(
           '🟢 เปิดรับงานแล้ว',
-          'ระบบเริ่มต้นจับตำแหน่ง GPS เรียลไทม์ และจะส่งพิกัดให้อัตโนมัติทุก 1 ชั่วโมง'
+          'ระบบเริ่มต้นจับตำแหน่ง GPS เรียลไทม์ และพร้อมรับงานใหม่'
         );
       } else {
         setJobs([]);
-        Alert.alert(
-          '🔴 ปิดรับงานแล้ว',
-          'ระบบปิดการติดตามและหยุดการส่งตำแหน่ง GPS เรียบร้อยแล้ว'
+        setLaundryOpenJobs([]);
+        setIncomingJobAlert(null);
+        showAlert(
+          '🔴 ปิดรับงานแล้ว (พักการทำงาน)',
+          'ระบบปิดรับงานและหยุดการส่งตำแหน่ง GPS เรียบร้อยแล้ว ท่านจะไม่ได้รับงานใหม่จนกว่าจะกดเปิดรับงานด้วยตนเอง'
         );
       }
     }
   };
 
   const handleAcceptJob = async (orderId: number) => {
+    if (!riderId) return;
     try {
+
+      // Immediately silence alerts, dismiss popup, and mark order accepted in-memory
+      // BEFORE updating DemoStore so synchronous listeners never re-pop the same modal
+      OrderVoiceAlertService.stopAlert();
+      setFoodReadyAlert(null);
+      setIncomingJobAlert(null);
+      dismissedJobIds.current.add(orderId);
+
+      // Re-verify live active queue count (strict max 3 concurrent jobs excluding target order)
+      const latestOrders = await DemoStore.getOrders();
+      const otherActiveJobs = latestOrders.filter(
+        (o) =>
+          o.id !== orderId &&
+          o.delivery_mode !== 'pickup' &&
+          ['rider_assigned', 'picked_up', 'delivering'].includes(o.status) &&
+          o.rider_id === riderId
+      );
+
+      if (otherActiveJobs.length >= 3) {
+        showAlert(
+          'ไม่สามารถรับงานได้ (จำกัดสูงสุด 3 งาน)',
+          'คุณมีงานที่ยังไม่ปิดงานครบ 3 งานแล้ว ระบบจะข้ามไปส่งให้ไรเดอร์คนอื่นที่ว่างแทน กรุณาจัดส่งและปิดงานปัจจุบันให้เรียบร้อยก่อนรับงานใหม่'
+        );
+        return;
+      }
+
+      // Grab/LINE MAN Dual-Wallet Guard: Verify Credit Wallet balance before accepting Cash orders
+      const targetOrderObj = latestOrders.find((o) => o.id === orderId);
+      if (targetOrderObj && targetOrderObj.payment_method === 'cash') {
+        const requiredCredit = RiderCreditWalletService.calculateRequiredCashCredit({
+          paymentMethod: targetOrderObj.payment_method,
+          serviceType: (targetOrderObj as any).service_type || (targetOrderObj as any).order_type || 'food',
+          subtotal: targetOrderObj.subtotal,
+          platformFee: targetOrderObj.platform_fee,
+        });
+        if (requiredCredit > 0) {
+          try {
+            const cw = await RiderCreditWalletService.getCreditWallet(riderId);
+            if (cw.creditBalance < requiredCredit) {
+              Alert.alert(
+                'เครดิตในกระเป๋ารับงานไม่เพียงพอ 💳',
+                `งานเงินสดนี้ต้องใช้เครดิตอย่างน้อย ฿${requiredCredit.toLocaleString()} (ยอดเครดิตคงเหลือของคุณ ฿${cw.creditBalance.toLocaleString()})\n\nกรุณาเติมเครดิตผ่านพร้อมเพย์ หรือโยกเงินจากกระเป๋ารายได้ (ฟรี 0฿) ก่อนรับงานเงินสดครับ`,
+                [
+                  { text: 'ปิด', style: 'cancel' },
+                  {
+                    text: 'ไปหน้าเติมเครดิต →',
+                    onPress: () => router.push('/(rider)/wallet'),
+                  },
+                ]
+              );
+              return;
+            }
+          } catch (creditErr) {
+            console.warn('Credit wallet pre-check skipped (server RPC will enforce):', creditErr);
+          }
+        }
+      }
+
+      acceptedJobIdsRef.current.add(orderId);
       setAcceptingId(orderId);
-      const riderId = profile?.id || 3;
+
+      // Remove immediately from local available jobs list so UI updates instantaneously
+      setJobs((prev) => prev.filter((j) => j.id !== orderId));
 
       try {
-        await supabase.rpc('fn_rider_accept_job', { p_order_id: orderId });
-      } catch (e) {
+        const { error: rpcErr } = await supabase.rpc('fn_rider_accept_job', { p_order_id: orderId });
+        if (rpcErr) {
+          const msg = String(rpcErr.message || '');
+          if (/already|assigned|taken|limit|quota|สูงสุด|มีไรเดอร์|เครดิต|ไม่เพียงพอ/i.test(msg)) {
+            throw new Error(msg);
+          }
+          console.warn('Accept job RPC fallback:', msg);
+        }
+      } catch (e: any) {
+        if (/already|assigned|taken|limit|quota|สูงสุด|มีไรเดอร์|เครดิต|ไม่เพียงพอ/i.test(String(e?.message || ''))) {
+          throw e;
+        }
         console.warn('Accept job RPC fallback:', e);
       }
 
-      // Update in DemoStore
-      await DemoStore.updateOrderStatus(orderId, 'rider_assigned', {
-        rider_id: riderId,
-      });
+      // Persist assignment atomically (prevents double-accept race conditions, cancelled jobs, and >3 jobs)
+      await DemoStore.acceptOrderAtomically(orderId, riderId);
 
-      Alert.alert('รับงานสำเร็จ!', 'กรุณาเดินทางไปยังร้านอาหารเพื่อรับอาหาร', [
-        {
-          text: 'ไปที่หน้างานปัจจุบันทันที →',
-          onPress: () => router.push('/(rider)/active-job'),
+      // Navigate directly into THAT accepted order's Grab-style navigation screen
+      router.push({
+        pathname: '/(rider)/active-job',
+        params: {
+          orderId: String(orderId),
+          view: 'detail',
+          acceptedAt: String(Date.now()),
         },
-      ]);
+      });
       await loadAvailableJobs();
     } catch (err: any) {
-      Alert.alert('ข้อผิดพลาด', err.message);
+      acceptedJobIdsRef.current.delete(orderId);
+      dismissedJobIds.current.delete(orderId);
+      showAlert('ข้อผิดพลาด', err.message);
     } finally {
       setAcceptingId(null);
+    }
+  };
+
+  const pickLaundryProofPhoto = async (): Promise<{ uri: string; base64?: string | null } | null> => {
+    try {
+      if (Platform.OS !== 'web') {
+        const perm = await ImagePicker.requestCameraPermissionsAsync();
+        if (perm.granted) {
+          const camRes = await ImagePicker.launchCameraAsync({
+            mediaTypes: ImagePicker.MediaTypeOptions.Images,
+            quality: 0.7,
+            base64: true,
+          });
+          if (!camRes.canceled && camRes.assets?.[0]) {
+            return { uri: camRes.assets[0].uri, base64: camRes.assets[0].base64 || null };
+          }
+          return null;
+        }
+      }
+      const libPerm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!libPerm.granted) {
+        showAlert('ต้องการสิทธิ์เข้าถึงรูปภาพ', 'กรุณาอนุญาตการเข้าถึงกล้องหรือคลังรูปภาพเพื่อถ่ายหลักฐานการรับ-ส่งผ้า');
+        return null;
+      }
+      const libRes = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        quality: 0.7,
+        base64: true,
+      });
+      if (!libRes.canceled && libRes.assets?.[0]) {
+        return { uri: libRes.assets[0].uri, base64: libRes.assets[0].base64 || null };
+      }
+      return null;
+    } catch (e: any) {
+      showAlert('ถ่ายรูปไม่สำเร็จ', e?.message || 'ไม่สามารถเปิดกล้องได้ กรุณาลองใหม่อีกครั้ง');
+      return null;
+    }
+  };
+
+  const handleAcceptLaundryLeg = async (order: LaundryOrder, leg: 'leg1' | 'leg2') => {
+    if (!riderId) return;
+    if (activeJobsCount + laundryActiveLegs.length >= 3) {
+      showAlert('คิวงานเต็ม 3/3 งาน', 'กรุณาปิดงานปัจจุบันให้เรียบร้อยก่อนรับงานซัก-อบผ้าเพิ่มครับ');
+      return;
+    }
+    const busyKey = `accept-${leg}-${order.id}`;
+    try {
+      setLaundryBusyKey(busyKey);
+      await LaundryService.riderAcceptLeg(order.id, riderId, leg);
+      await loadAvailableJobs();
+      const fee = leg === 'leg1' ? order.leg1_delivery_fee : order.leg2_delivery_fee;
+      showAlert(
+        leg === 'leg1' ? 'รับงานซัก-อบผ้า ขาที่ 1 สำเร็จ 🧺' : 'รับงานซัก-อบผ้า ขาที่ 2 สำเร็จ 🧺',
+        leg === 'leg1'
+          ? `ไปรับตะกร้าผ้าจาก "${order.customer_name}" ส่งที่ "${order.shop_name}" (ไม่ต้องรอซัก ค่ารอบ ฿${fee})`
+          : `ไปรับผ้าสะอาดจาก "${order.shop_name}" ส่งคืนลูกค้า "${order.customer_name}" (ค่ารอบ ฿${fee})`
+      );
+    } catch (err: any) {
+      showAlert('รับงานไม่สำเร็จ', err?.message || 'งานนี้อาจถูกรับไปแล้ว');
+    } finally {
+      setLaundryBusyKey(null);
+    }
+  };
+
+  const handleLaundryLeg1Pickup = async (order: LaundryOrder) => {
+    if (!riderId) return;
+    const photo = await pickLaundryProofPhoto();
+    if (!photo) return;
+    const busyKey = `pickup-leg1-${order.id}`;
+    try {
+      setLaundryBusyKey(busyKey);
+      await LaundryService.riderCompleteLeg1Pickup(order.id, riderId, photo.uri, photo.base64);
+      await loadAvailableJobs();
+      showAlert('บันทึกรูปรับผ้าแล้ว 📸', 'กรุณานำตะกร้าผ้าไปส่งมอบที่จุดซัก-อบผ้าตามหมุดได้เลย');
+    } catch (err: any) {
+      showAlert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถอัปโหลดรูปรับผ้าได้');
+    } finally {
+      setLaundryBusyKey(null);
+    }
+  };
+
+  const handleLaundryLeg1Dropoff = async (order: LaundryOrder) => {
+    if (!riderId) return;
+    const photo = await pickLaundryProofPhoto();
+    if (!photo) return;
+    const busyKey = `dropoff-leg1-${order.id}`;
+    try {
+      setLaundryBusyKey(busyKey);
+      await LaundryService.riderCompleteLeg1Dropoff(order.id, riderId, photo.uri, photo.base64);
+      await loadAvailableJobs();
+      showAlert(
+        'ส่งผ้าถึงจุดซักเรียบร้อย ✅',
+        `พาร์ทเนอร์จะชั่ง/ตรวจขนาดถังจริงและแจ้งลูกค้าชำระ PromptPay QR ระบบจะโอนค่ารอบขา 1 (฿${order.leg1_delivery_fee}) เข้ากระเป๋าคุณทันทีเมื่อชำระสำเร็จ`
+      );
+    } catch (err: any) {
+      showAlert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถบันทึกการส่งถึงจุดซักได้');
+    } finally {
+      setLaundryBusyKey(null);
+    }
+  };
+
+  const handleLaundryLeg2Delivery = async (order: LaundryOrder) => {
+    if (!riderId) return;
+    const photo = await pickLaundryProofPhoto();
+    if (!photo) return;
+    const busyKey = `deliver-leg2-${order.id}`;
+    try {
+      setLaundryBusyKey(busyKey);
+      await LaundryService.riderCompleteLeg2Delivery(order.id, riderId, photo.uri, photo.base64);
+      await loadAvailableJobs();
+      showAlert(
+        'ปิดงานส่งผ้าคืนสำเร็จ 🎉',
+        `ส่งมอบผ้าสะอาดให้ลูกค้า "${order.customer_name}" เรียบร้อย ระบบโอนค่ารอบขา 2 (฿${order.leg2_delivery_fee}) ให้คุณครบ 100% แล้ว`
+      );
+    } catch (err: any) {
+      showAlert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถปิดงานส่งผ้าคืนได้');
+    } finally {
+      setLaundryBusyKey(null);
     }
   };
 
@@ -311,15 +810,7 @@ export default function RiderHomeScreen() {
     <SafeAreaView style={styles.safeContainer}>
       {/* Header */}
       <View style={styles.header}>
-        <View style={styles.brandRow}>
-          <View style={styles.logoBadge}>
-            <Text style={styles.logoText}>D</Text>
-          </View>
-          <Text style={styles.brandTitle}>DUM—RI</Text>
-          <View style={styles.portalBadge}>
-            <Text style={styles.portalText}>ไรเดอร์</Text>
-          </View>
-        </View>
+        <DumriHeaderLogo pageTitle="รับงานไรเดอร์" />
 
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
           {/* Rider Auto-detected Location Button */}
@@ -330,31 +821,46 @@ export default function RiderHomeScreen() {
             accessibilityLabel="ตำแหน่งของไรเดอร์ (จับออโต้)"
           >
             <View style={styles.gpsPulseDot} />
-            <TabIcon name="navigation" size={12} color="#FFFFFF" style={{ marginRight: 4 }} />
+            <TabIcon name="navigation" size={12} color="#0F172A" style={{ marginRight: 4 }} />
             <Text style={styles.locationText} numberOfLines={1}>
               {gpsDetecting ? 'กำลังจับพิกัด...' : locationName}
             </Text>
           </TouchableOpacity>
 
           <TouchableOpacity
+            style={[styles.refreshBtn, { backgroundColor: '#FEF2F2', borderColor: '#FCA5A5' }]}
+            onPress={() => {
+              setSelectedJobForReport(null);
+              setReportModalVisible(true);
+            }}
+            activeOpacity={0.8}
+            accessibilityLabel="แจ้งปัญหาไปยังแอดมิน"
+          >
+            <Text style={{ fontSize: 13 }}>⚠️</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
             style={styles.refreshBtn}
             onPress={handleHomePress}
             activeOpacity={0.8}
             accessibilityLabel="กลับหน้าหลักไรเดอร์"
           >
-            <WhiteHomeIcon size={18} color="#FFFFFF" />
+            <WhiteHomeIcon size={18} color="#0F172A" />
           </TouchableOpacity>
           <TouchableOpacity
             style={styles.refreshBtn}
-            onPress={() => {
+            onPress={async () => {
               setRefreshing(true);
-              refreshLocation();
-              loadRiderStatus();
+              const stored = await AsyncStorage.getItem('dumri_rider_is_online');
+              const isCurrentlyOnline = stored !== 'false' && isOnline;
+              if (isCurrentlyOnline) {
+                await refreshLocation();
+              }
+              await loadRiderStatus();
             }}
             activeOpacity={0.8}
             accessibilityLabel="รีเฟรชข้อมูล"
           >
-            <WhiteRefreshIcon size={18} color="#FFFFFF" />
+            <WhiteRefreshIcon size={18} color="#0F172A" />
           </TouchableOpacity>
           <TouchableOpacity
             style={styles.refreshBtn}
@@ -362,7 +868,7 @@ export default function RiderHomeScreen() {
             activeOpacity={0.8}
             accessibilityLabel="โปรไฟล์ไรเดอร์"
           >
-            <TabIcon name="user" size={18} color="#FFFFFF" />
+            <TabIcon name="user" size={18} color="#0F172A" />
           </TouchableOpacity>
         </View>
       </View>
@@ -374,10 +880,14 @@ export default function RiderHomeScreen() {
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
-            onRefresh={() => {
+            onRefresh={async () => {
               setRefreshing(true);
-              refreshLocation();
-              loadRiderStatus();
+              const stored = await AsyncStorage.getItem('dumri_rider_is_online');
+              const isCurrentlyOnline = stored !== 'false' && isOnline;
+              if (isCurrentlyOnline) {
+                await refreshLocation();
+              }
+              await loadRiderStatus();
             }}
             tintColor="#FACC15"
           />
@@ -387,7 +897,7 @@ export default function RiderHomeScreen() {
         <View style={styles.statusCard}>
           <View style={{ flex: 1, marginRight: 12 }}>
             <Text style={styles.riderNameText}>
-              {profile?.full_name || 'กิตติพงษ์ ว่องไว'}
+              {profile?.full_name || 'ไรเดอร์ DUMRI'}
             </Text>
             <View style={styles.statusRow}>
               <View
@@ -402,12 +912,70 @@ export default function RiderHomeScreen() {
             </View>
           </View>
 
-          <DumriSwitch
-            value={isOnline}
-            onValueChange={toggleOnline}
-            disabled={updating}
-          />
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            {/* Quick Switcher for Dual Riders */}
+            {riderProfile?.vehicle_type === 'dual' && (
+              <TouchableOpacity
+                style={styles.vehicleQuickSwitcherBtn}
+                onPress={handleOpenVehicleSwitcher}
+                activeOpacity={0.8}
+              >
+                <Text style={{ fontSize: 16 }}>{activeVehicle === 'car' ? '🚗' : '🛵'}</Text>
+                <View style={{ maxWidth: 100 }}>
+                  <Text style={styles.vehicleSwitcherType}>
+                    {activeVehicle === 'car' ? 'รถยนต์' : 'มอไซค์'}
+                  </Text>
+                  <Text style={styles.vehicleSwitcherPlate} numberOfLines={1}>
+                    {activeVehicle === 'car'
+                      ? (riderProfile.car_plate || '-')
+                      : (riderProfile.motorcycle_plate || riderProfile.vehicle_plate || '-')}
+                  </Text>
+                </View>
+                <Text style={styles.vehicleSwitcherArrow}>▾</Text>
+              </TouchableOpacity>
+            )}
+
+            <DumriSwitch
+              value={isOnline}
+              onValueChange={toggleOnline}
+              disabled={updating}
+            />
+          </View>
         </View>
+
+        {/* Active Ongoing Job Quick-Access Banner */}
+        {activeOngoingJob && (
+          <TouchableOpacity
+            style={{
+              backgroundColor: '#FEF08A',
+              borderColor: '#FACC15',
+              borderWidth: 1.5,
+              borderRadius: 14,
+              padding: 12,
+              marginBottom: 12,
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+            }}
+            onPress={() => router.push('/(rider)/active-job')}
+            activeOpacity={0.88}
+          >
+            <View style={{ flex: 1, marginRight: 10 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 }}>
+                <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: '#16A34A' }} />
+                <Text style={{ fontSize: 13, fontWeight: '800', color: '#854D0E' }}>
+                  🛵 มีงานกำลังดำเนินการ ({activeJobsCount}/3 งาน) • #{activeOngoingJob.order_no || activeOngoingJob.id}
+                </Text>
+              </View>
+              <Text style={{ fontSize: 12, color: '#713F12' }} numberOfLines={1}>
+                📍 รับที่: {activeOngoingJob.shop_name} ➔ 🏁 ส่ง: {activeOngoingJob.delivery_address}
+              </Text>
+            </View>
+            <View style={{ backgroundColor: '#FACC15', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8 }}>
+              <Text style={{ fontSize: 12, fontWeight: '800', color: '#0F172A' }}>เปิดนำทางต่อ ›</Text>
+            </View>
+          </TouchableOpacity>
+        )}
 
         {/* 100% Payout Guarantee Banner */}
         <View style={styles.guaranteeBanner}>
@@ -419,6 +987,97 @@ export default function RiderHomeScreen() {
             </Text>
           </View>
         </View>
+
+        {/* Voice Alert Card for Rider */}
+        <View style={styles.voiceAlertCard}>
+          <View style={styles.voiceAlertHeader}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <Text style={{ fontSize: 18 }}>🔊</Text>
+              <Text style={styles.voiceAlertTitle}>เสียงแจ้งเตือนออเดอร์ใหม่</Text>
+            </View>
+            <View
+              style={[
+                styles.voiceAlertPill,
+                isOnline ? styles.voiceAlertPillActive : styles.voiceAlertPillInactive,
+              ]}
+            >
+              <Text
+                style={[
+                  styles.voiceAlertPillText,
+                  isOnline ? styles.voiceAlertPillTextActive : styles.voiceAlertPillTextInactive,
+                ]}
+              >
+                {isOnline ? '🟢 พร้อมส่งเสียง' : '🔴 ปิดเสียง (ออฟไลน์)'}
+              </Text>
+            </View>
+          </View>
+          <Text style={styles.voiceAlertBody}>
+            เมื่อมีลูกค้าสั่งอาหารใหม่ ระบบจะส่งเสียงผู้ชายขี้เล่นพูดว่า{' '}
+            <Text style={{ color: '#0F172A', fontWeight: '800' }}>
+              "{ALERT_VOICE_TEXT}"
+            </Text>{' '}
+            แม้ปิดหน้าจอ เพื่อไม่ให้ไรเดอร์พลาดรับงาน
+          </Text>
+          <TouchableOpacity
+            style={styles.voiceTestBtn}
+            onPress={async () => {
+              await OrderVoiceAlertService.testVoiceAlert();
+            }}
+            activeOpacity={0.8}
+          >
+            <Text style={styles.voiceTestBtnText}>
+              🔊 ทดสอบเสียงงานใหม่: "{ALERT_VOICE_TEXT}"
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.voiceTestBtn, styles.voiceTestReadyBtn]}
+            onPress={async () => {
+              setTestingReadyVoice(true);
+              try {
+                await OrderVoiceAlertService.testRiderReadyAlert();
+              } finally {
+                setTimeout(() => setTestingReadyVoice(false), 2500);
+              }
+            }}
+            activeOpacity={0.8}
+          >
+            <Text style={styles.voiceTestReadyBtnText}>
+              {testingReadyVoice ? '🔊 กำลังส่งเสียง: ' : '📦 ทดสอบเสียงพร้อมส่ง: '}
+              "{ALERT_RIDER_READY_VOICE_TEXT}"
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* Food Ready Alert Banner */}
+        {foodReadyAlert && (
+          <View style={styles.foodReadyAlertBanner}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
+              <Text style={{ fontSize: 26 }}>📦</Text>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.foodReadyAlertTitle}>
+                  🔔 ร้านค้าทำกับข้าวเสร็จแล้ว พร้อมส่ง!
+                </Text>
+                <Text style={styles.foodReadyAlertSubtitle}>
+                  {foodReadyAlert.shop_name} • ออเดอร์ {foodReadyAlert.order_no}
+                </Text>
+                <Text style={styles.foodReadyAlertNote}>
+                  เสียงแจ้งเตือน: "{ALERT_RIDER_READY_VOICE_TEXT}"
+                </Text>
+              </View>
+            </View>
+            <TouchableOpacity
+              style={styles.foodReadyAlertStopBtn}
+              onPress={() => {
+                OrderVoiceAlertService.stopAlert();
+                setFoodReadyAlert(null);
+              }}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.foodReadyAlertStopBtnText}>ปิดเสียง ✓</Text>
+            </TouchableOpacity>
+          </View>
+        )}
 
         {/* Admin Dispatch Broadcast Message Banner */}
         {adminMessage && (
@@ -443,10 +1102,186 @@ export default function RiderHomeScreen() {
           </View>
         )}
 
+        {/* Active Laundry Legs Section (ขา 1 รับผ้า / ขา 2 ส่งผ้าสะอาดคืน) */}
+        {laundryActiveLegs.length > 0 && (
+          <View style={styles.laundryActiveWrap}>
+            <Text style={styles.laundryActiveHeading}>
+              🧺 งานซัก-อบผ้าที่คุณกำลังรับผิดชอบ ({laundryActiveLegs.length} ขา)
+            </Text>
+            {laundryActiveLegs.map(({ order, leg }) => {
+              const fee = leg === 'leg1' ? order.leg1_delivery_fee : order.leg2_delivery_fee;
+              const weightKg = Number(order.actual_weight_kg || order.estimated_weight_kg || 0);
+              const busy =
+                laundryBusyKey === `pickup-leg1-${order.id}` ||
+                laundryBusyKey === `dropoff-leg1-${order.id}` ||
+                laundryBusyKey === `deliver-leg2-${order.id}`;
+              const previewUri = leg === 'leg1' ? order.basket_photo_url : order.washer_ready_photo_url || order.basket_photo_url;
+
+              return (
+                <View key={`active-laundry-${leg}-${order.id}`} style={styles.laundryActiveCard}>
+                  <View style={styles.laundryCardTopRow}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+                      <ServiceTileSvgIcon type="laundry" size={28} />
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.laundryOrderNo}>#{order.order_no}</Text>
+                        <View style={styles.laundrySkyPill}>
+                          <Text style={styles.laundrySkyPillText}>
+                            {leg === 'leg1'
+                              ? 'ขา 1: รับตะกร้าผ้าไปจุดซัก (ไม่ต้องรอ)'
+                              : 'ขา 2: ส่งผ้าสะอาดคืนลูกค้า'}
+                          </Text>
+                        </View>
+                      </View>
+                    </View>
+                    <View style={styles.laundryPayoutPill}>
+                      <Text style={styles.laundryPayoutLabel}>รับ 100%</Text>
+                      <Text style={styles.laundryPayoutVal}>฿{fee}</Text>
+                    </View>
+                  </View>
+
+                  <View style={styles.laundryRouteSummaryRow}>
+                    {previewUri ? (
+                      <Image source={{ uri: previewUri }} style={styles.laundryThumb} resizeMode="cover" />
+                    ) : null}
+                    <View style={{ flex: 1, gap: 4 }}>
+                      <Text style={styles.laundryRouteText} numberOfLines={2}>
+                        📍 รับที่: {leg === 'leg1' ? `${order.customer_name} (${order.pickup_address})` : `${order.shop_name} (${order.shop_address})`}
+                      </Text>
+                      <Text style={styles.laundryRouteText} numberOfLines={2}>
+                        🏁 ส่งที่: {leg === 'leg1' ? `${order.shop_name} (${order.shop_address})` : `${order.customer_name} (${order.pickup_address})`}
+                      </Text>
+                      <Text style={styles.laundryWeightMeta}>
+                        ⚖️ น้ำหนัก ~{weightKg} กก. • ระยะทาง {order.distance_km} กม.
+                      </Text>
+                    </View>
+                  </View>
+
+                  {weightKg > 20 && (
+                    <View style={styles.laundryOverweightAlert}>
+                      <Text style={styles.laundryOverweightText}>
+                        ⚠️ น้ำหนักเกิน 20 กก. (+5฿/กก. รวมในค่ารอบแล้ว) แนะนำใช้รถยนต์หรือแยกถุงให้ปลอดภัย
+                      </Text>
+                    </View>
+                  )}
+
+                  {/* Quick Navigation & Call Buttons */}
+                  <View style={styles.laundryActionUtilityRow}>
+                    <TouchableOpacity
+                      style={styles.laundryUtilityBtn}
+                      onPress={() => {
+                        const goPickupPoint =
+                          (leg === 'leg1' && order.leg1_status === 'assigned') ||
+                          (leg === 'leg2' && order.leg2_status === 'assigned');
+                        const targetLat = goPickupPoint
+                          ? leg === 'leg1'
+                            ? order.pickup_lat
+                            : order.shop_lat
+                          : leg === 'leg1'
+                          ? order.shop_lat
+                          : order.pickup_lat;
+                        const targetLng = goPickupPoint
+                          ? leg === 'leg1'
+                            ? order.pickup_lng
+                            : order.shop_lng
+                          : leg === 'leg1'
+                          ? order.shop_lng
+                          : order.pickup_lng;
+                        const targetAddr = goPickupPoint
+                          ? leg === 'leg1'
+                            ? order.pickup_address
+                            : order.shop_address
+                          : leg === 'leg1'
+                          ? order.shop_address
+                          : order.pickup_address;
+                        const query =
+                          targetLat && targetLng
+                            ? `${targetLat},${targetLng}`
+                            : encodeURIComponent(targetAddr || 'DUMRI');
+                        const mapUrl = `https://www.google.com/maps/search/?api=1&query=${query}`;
+                        if (Platform.OS === 'web' && typeof window !== 'undefined') {
+                          window.open(mapUrl, '_blank', 'noopener,noreferrer');
+                        } else {
+                          Linking.openURL(mapUrl).catch(() => {});
+                        }
+                      }}
+                      activeOpacity={0.8}
+                    >
+                      <Text style={styles.laundryUtilityBtnText}>🗺️ นำทาง Maps</Text>
+                    </TouchableOpacity>
+
+                    {order.customer_phone ? (
+                      <TouchableOpacity
+                        style={[styles.laundryUtilityBtn, styles.laundryUtilityCallBtn]}
+                        onPress={() => Linking.openURL(`tel:${order.customer_phone}`).catch(() => {})}
+                        activeOpacity={0.8}
+                      >
+                        <Text style={[styles.laundryUtilityBtnText, { color: '#0369A1' }]}>
+                          📞 โทรลูกค้า ({order.customer_phone})
+                        </Text>
+                      </TouchableOpacity>
+                    ) : null}
+                  </View>
+
+                  {leg === 'leg1' && order.leg1_status === 'assigned' && (
+                    <TouchableOpacity
+                      style={styles.laundryPrimaryBtn}
+                      onPress={() => handleLaundryLeg1Pickup(order)}
+                      disabled={busy}
+                      activeOpacity={0.85}
+                    >
+                      {busy ? (
+                        <ActivityIndicator color="#FFFFFF" size="small" />
+                      ) : (
+                        <Text style={styles.laundryPrimaryBtnText}>
+                          📸 ถ่ายรูปรับตะกร้าผ้าจากลูกค้า (จุดที่ 2)
+                        </Text>
+                      )}
+                    </TouchableOpacity>
+                  )}
+
+                  {leg === 'leg1' && order.leg1_status === 'picked_up' && (
+                    <TouchableOpacity
+                      style={[styles.laundryPrimaryBtn, { backgroundColor: '#0F172A' }]}
+                      onPress={() => handleLaundryLeg1Dropoff(order)}
+                      disabled={busy}
+                      activeOpacity={0.85}
+                    >
+                      {busy ? (
+                        <ActivityIndicator color="#FACC15" size="small" />
+                      ) : (
+                        <Text style={[styles.laundryPrimaryBtnText, { color: '#FACC15' }]}>
+                          📸 ถ่ายรูปส่งมอบถึงจุดซัก (จบขาที่ 1)
+                        </Text>
+                      )}
+                    </TouchableOpacity>
+                  )}
+
+                  {leg === 'leg2' && (
+                    <TouchableOpacity
+                      style={[styles.laundryPrimaryBtn, { backgroundColor: '#15803D' }]}
+                      onPress={() => handleLaundryLeg2Delivery(order)}
+                      disabled={busy}
+                      activeOpacity={0.85}
+                    >
+                      {busy ? (
+                        <ActivityIndicator color="#FFFFFF" size="small" />
+                      ) : (
+                        <Text style={styles.laundryPrimaryBtnText}>
+                          📸 ถ่ายรูปส่งผ้าสะอาดถึงมือลูกค้า (จุดที่ 4 • ปิดงาน)
+                        </Text>
+                      )}
+                    </TouchableOpacity>
+                  )}
+                </View>
+              );
+            })}
+          </View>
+        )}
+
         {/* Available Jobs Section */}
         <View style={styles.sectionHeader}>
           <Text style={styles.sectionTitle}>
-            รายการงานที่เปิดรับ ({jobs.length})
+            รายการงานที่เปิดรับ ({jobs.length + laundryOpenJobs.length})
           </Text>
           <TouchableOpacity onPress={loadAvailableJobs}>
             <Text style={styles.refreshLink}>รีเฟรชงาน</Text>
@@ -466,42 +1301,146 @@ export default function RiderHomeScreen() {
             <ActivityIndicator size="large" color="#FACC15" />
             <Text style={styles.loadingText}>กำลังค้นหางานใกล้คุณ...</Text>
           </View>
-        ) : jobs.length === 0 ? (
+        ) : jobs.length === 0 && laundryOpenJobs.length === 0 ? (
           <View style={styles.emptyContainer}>
-            <Text style={styles.emptyIcon}>🛵</Text>
+            <GrabVehicleIcon type="bike" size={56} badgeBg="#F1F5F9" style={{ marginBottom: 12 }} />
             <Text style={styles.emptyTitle}>ยังไม่มีงานใหม่ในขณะนี้</Text>
             <Text style={styles.emptySubtitle}>
               ระบบจะแสดงงานทันทีที่มีออเดอร์จากร้านค้าในพื้นที่ของคุณ
             </Text>
           </View>
         ) : (
-          jobs.map((job) => {
+          <>
+            {laundryOpenJobs.map(({ order, leg }) => {
+              const fee = leg === 'leg1' ? order.leg1_delivery_fee : order.leg2_delivery_fee;
+              const weightKg = Number(order.actual_weight_kg || order.estimated_weight_kg || 0);
+              const thumbUrl = leg === 'leg1' ? order.basket_photo_url : order.washer_ready_photo_url || order.basket_photo_url;
+              const isBusy = laundryBusyKey === `accept-${leg}-${order.id}`;
+              const atCapacity = activeJobsCount + laundryActiveLegs.length >= 3;
+
+              return (
+                <View key={`open-laundry-${leg}-${order.id}`} style={styles.laundryOpenCard}>
+                  <View style={styles.laundryCardTopRow}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+                      <ServiceTileSvgIcon type="laundry" size={26} />
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.laundryOrderNo}>#{order.order_no}</Text>
+                        <View style={styles.laundrySkyPill}>
+                          <Text style={styles.laundrySkyPillText}>
+                            {leg === 'leg1'
+                              ? '🧺 ซัก-อบผ้า • ขา 1 รับผ้า (ไม่ต้องรอซัก)'
+                              : '🧺 ซัก-อบผ้า • ขา 2 ส่งผ้าสะอาดคืน'}
+                          </Text>
+                        </View>
+                      </View>
+                    </View>
+                    <View style={styles.laundryPayoutPill}>
+                      <Text style={styles.laundryPayoutLabel}>ค่ารอบรับ 100%</Text>
+                      <Text style={styles.laundryPayoutVal}>฿{fee}</Text>
+                    </View>
+                  </View>
+
+                  <View style={styles.laundryRouteSummaryRow}>
+                    {thumbUrl ? (
+                      <Image source={{ uri: thumbUrl }} style={styles.laundryThumb} resizeMode="cover" />
+                    ) : null}
+                    <View style={{ flex: 1, gap: 4 }}>
+                      <Text style={styles.laundryRouteText} numberOfLines={2}>
+                        ● จุดรับ: {leg === 'leg1' ? `${order.customer_name} • ${order.pickup_address}` : `${order.shop_name} • ${order.shop_address}`}
+                      </Text>
+                      <Text style={styles.laundryRouteText} numberOfLines={2}>
+                        🏁 จุดส่ง: {leg === 'leg1' ? `${order.shop_name} • ${order.shop_address}` : `${order.customer_name} • ${order.pickup_address}`}
+                      </Text>
+                      <Text style={styles.laundryWeightMeta}>
+                        ⚖️ น้ำหนักประมาณ {weightKg} กก. • ระยะทาง ~{order.distance_km} กม.
+                      </Text>
+                    </View>
+                  </View>
+
+                  {weightKg > 20 && (
+                    <View style={styles.laundryOverweightAlert}>
+                      <Text style={styles.laundryOverweightText}>
+                        ⚠️ น้ำหนักเกิน 20 กก. (คำนวณ +5฿/กก. ในค่ารอบแล้ว) โปรดตรวจความพร้อมของรถ
+                      </Text>
+                    </View>
+                  )}
+
+                  <TouchableOpacity
+                    style={[
+                      styles.acceptBtn,
+                      { backgroundColor: '#FACC15', borderColor: '#EAB308', marginTop: 10 },
+                      (isBusy || atCapacity) && styles.acceptBtnDisabled,
+                    ]}
+                    onPress={() => handleAcceptLaundryLeg(order, leg)}
+                    disabled={isBusy || atCapacity}
+                    activeOpacity={0.85}
+                  >
+                    {isBusy ? (
+                      <ActivityIndicator color="#0F172A" size="small" />
+                    ) : atCapacity ? (
+                      <Text style={[styles.acceptBtnText, { color: '#64748B' }]}>
+                        ⛔ คิวงานเต็ม 3/3 งาน
+                      </Text>
+                    ) : (
+                      <Text style={styles.acceptBtnText}>
+                        {leg === 'leg1'
+                          ? `⚡ กดรับงานซักผ้า ขาที่ 1 (รับ ฿${fee})`
+                          : `⚡ กดรับงานซักผ้า ขาที่ 2 (รับ ฿${fee})`}
+                      </Text>
+                    )}
+                  </TouchableOpacity>
+                </View>
+              );
+            })}
+            {jobs.map((job) => {
             const isAccepting = acceptingId === job.id;
+            const isRide = job.order_type === 'ride';
 
             return (
               <View key={job.id} style={styles.jobCard}>
                 {/* Top Job Header */}
                 <View style={styles.jobTopRow}>
                   <View>
-                    <Text style={styles.jobNo}>#{job.order_no || job.id}</Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 2 }}>
+                      <Text style={styles.jobNo}>#{job.order_no || job.id}</Text>
+                      <View style={{
+                        backgroundColor: isRide ? '#2563EB' : '#15803D',
+                        paddingHorizontal: 8,
+                        paddingVertical: 2,
+                        borderRadius: 6,
+                      }}>
+                        <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '800' }}>
+                          {isRide
+                            ? job.vehicle_type === 'car'
+                              ? '🚗 เรียกรถ • รถยนต์'
+                              : '🛵 เรียกรถ • รถจักรยานยนต์'
+                            : '🍔 ส่งอาหาร'}
+                        </Text>
+                      </View>
+                    </View>
                     <Text style={styles.jobItemsCount}>
-                      จำนวน {job.item_count} รายการ • รวม ฿{job.total_amount} (
-                      {job.payment_method === 'cash' ? '💵 รับเงินสด' : '📱 จ่ายแล้ว'})
+                      {isRide
+                        ? `ผู้โดยสาร 1 ท่าน • รวม ฿${job.total_amount} (📱 จ่ายแล้ว)`
+                        : `จำนวน ${job.item_count} รายการ • รวม ฿${job.total_amount} (${job.payment_method === 'cash' ? '💵 รับเงินสด' : '📱 จ่ายแล้ว'})`}
                     </Text>
                   </View>
                   <View style={styles.payoutBadge}>
-                    <Text style={styles.payoutLabel}>ค่ารอบที่คุณได้รับ (100%)</Text>
+                    <Text style={styles.payoutLabel}>
+                      {isRide ? 'ค่าโดยสารที่คุณได้รับ (100%)' : 'ค่ารอบที่คุณได้รับ (100%)'}
+                    </Text>
                     <Text style={styles.payoutAmount}>฿{job.rider_payout}</Text>
                   </View>
                 </View>
 
                 {/* Route Box */}
                 <View style={styles.routeBox}>
-                  {/* Shop */}
+                  {/* Shop / Pickup */}
                   <View style={styles.routeRow}>
                     <Text style={styles.routeDotGreen}>●</Text>
                     <View style={{ flex: 1 }}>
-                      <Text style={styles.routePointTitle}>ร้านค้า (จุดรับ):</Text>
+                      <Text style={styles.routePointTitle}>
+                        {isRide ? 'จุดรับผู้โดยสาร (จุดรับ):' : 'ร้านค้า (จุดรับ):'}
+                      </Text>
                       <Text style={styles.routeShopName}>{job.shop_name}</Text>
                       <Text style={styles.routeShopAddress} numberOfLines={1}>
                         {job.shop_address}
@@ -511,11 +1450,13 @@ export default function RiderHomeScreen() {
 
                   <View style={styles.routeLine} />
 
-                  {/* Customer Drop */}
+                  {/* Customer Drop / Destination */}
                   <View style={styles.routeRow}>
                     <Text style={styles.routeDotRed}>●</Text>
                     <View style={{ flex: 1 }}>
-                      <Text style={styles.routePointTitle}>ลูกค้า (จุดส่ง):</Text>
+                      <Text style={styles.routePointTitle}>
+                        {isRide ? 'จุดส่งปลายทาง (จุดส่ง):' : 'ลูกค้า (จุดส่ง):'}
+                      </Text>
                       <Text style={styles.routeDropAddress} numberOfLines={2}>
                         {job.drop_zone}
                       </Text>
@@ -526,57 +1467,90 @@ export default function RiderHomeScreen() {
                 {/* Distance & Time Meta */}
                 <View style={styles.jobMetaRow}>
                   <Text style={styles.metaText}>
-                    📍 ห่างจากคุณ ~{job.rider_to_shop_km || '0.8'} กม. • ส่ง ~{job.distance_km} กม.
+                    📍 ห่างจากคุณ ~{job.rider_to_shop_km ?? '-'} กม. • {isRide ? 'เดินทาง' : 'ส่ง'} ~{job.distance_km} กม.
                   </Text>
                   <Text style={styles.metaText}>⏱ ~15-20 นาที</Text>
                 </View>
 
                 {/* Accept Job Button */}
                 <TouchableOpacity
-                  style={[styles.acceptBtn, isAccepting && styles.acceptBtnDisabled]}
+                  style={[
+                    styles.acceptBtn,
+                    (isAccepting || activeJobsCount >= 3) && styles.acceptBtnDisabled,
+                    activeJobsCount >= 3 && { backgroundColor: '#F1F5F9', borderColor: '#CBD5E1' },
+                  ]}
                   onPress={() => handleAcceptJob(job.id)}
-                  disabled={isAccepting}
+                  disabled={isAccepting || activeJobsCount >= 3}
                   activeOpacity={0.85}
                 >
                   {isAccepting ? (
                     <ActivityIndicator color="#000000" size="small" />
+                  ) : activeJobsCount >= 3 ? (
+                    <Text style={[styles.acceptBtnText, { color: '#64748B' }]}>
+                      ⛔ คิวงานเต็ม 3/3 งาน (ข้ามไปส่งไรเดอร์คนอื่น)
+                    </Text>
                   ) : (
                     <Text style={styles.acceptBtnText}>
-                      ⚡ กดรับงานนี้ (รับ ฿{job.rider_payout})
+                      {isRide
+                        ? `⚡ กดรับงานเรียกรถนี้ (รับ ฿${job.rider_payout})`
+                        : `⚡ กดรับงานส่งอาหารนี้ (รับ ฿${job.rider_payout})`}
                     </Text>
                   )}
                 </TouchableOpacity>
               </View>
             );
-          })
+          })}
+          </>
         )}
       </ScrollView>
 
       {/* Incoming Job Modal (เด้งเตือนงานใหม่) */}
       <Modal visible={!!incomingJobAlert} transparent animationType="slide">
         <View style={styles.modalOverlay}>
-          <View style={styles.incomingJobCard}>
+          <View style={[styles.incomingJobCard, { paddingBottom: sheetBottomPad }]}>
             <View style={styles.jobAlertBadge}>
-              <Text style={styles.jobAlertBadgeText}>🛵 มีงานส่งอาหารใหม่เข้ามา!</Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <GrabVehicleIcon
+                  type={incomingJobAlert?.vehicle_type === 'car' ? 'sports_car' : 'bike'}
+                  size={24}
+                  noBorder
+                  badgeBg="transparent"
+                />
+                <Text style={styles.jobAlertBadgeText}>
+                  {incomingJobAlert?.order_type === 'ride'
+                    ? incomingJobAlert?.vehicle_type === 'car'
+                      ? 'มีงานเรียกรถรับ-ส่งใหม่เข้ามา! (รถยนต์)'
+                      : 'มีงานเรียกรถรับ-ส่งใหม่เข้ามา! (รถจักรยานยนต์)'
+                    : 'มีงานส่งอาหารใหม่เข้ามา!'}
+                </Text>
+              </View>
             </View>
 
             <Text style={styles.incomingJobShop}>
-              {incomingJobAlert?.shop_name || 'ร้านอาหาร Dum-Ri'}
+              {incomingJobAlert?.shop_name || (incomingJobAlert?.order_type === 'ride' ? 'บริการเรียกรถ Dumri Ride' : 'ร้านอาหาร Dum-Ri')}
             </Text>
             <Text style={styles.incomingJobPickup} numberOfLines={1}>
-              📍 รับที่: {incomingJobAlert?.shop_address || 'ที่อยู่ร้านค้า'}
+              {incomingJobAlert?.order_type === 'ride'
+                ? `📍 จุดรับผู้โดยสาร: ${incomingJobAlert?.shop_address || 'จุดรับผู้โดยสาร'}`
+                : `📍 รับที่: ${incomingJobAlert?.shop_address || 'ที่อยู่ร้านค้า'}`}
             </Text>
             <Text style={styles.incomingJobDrop} numberOfLines={1}>
-              🏁 ไปส่งที่: {incomingJobAlert?.drop_zone || 'ที่อยู่ลูกค้า'}
+              {incomingJobAlert?.order_type === 'ride'
+                ? `🏁 จุดส่งปลายทาง: ${incomingJobAlert?.drop_zone || 'จุดส่งปลายทาง'}`
+                : `🏁 ไปส่งที่: ${incomingJobAlert?.drop_zone || 'ที่อยู่ลูกค้า'}`}
             </Text>
 
             <View style={styles.incomingMetricsRow}>
               <View>
-                <Text style={styles.incomingMetricLabel}>ระยะทางจัดส่ง</Text>
+                <Text style={styles.incomingMetricLabel}>
+                  {incomingJobAlert?.order_type === 'ride' ? 'ระยะทางเดินทาง' : 'ระยะทางจัดส่ง'}
+                </Text>
                 <Text style={styles.incomingMetricVal}>{incomingJobAlert?.distance_km} กม.</Text>
               </View>
               <View style={{ alignItems: 'flex-end' }}>
-                <Text style={styles.incomingMetricLabel}>ค่ารอบที่ได้รับ (100% เต็ม)</Text>
+                <Text style={styles.incomingMetricLabel}>
+                  {incomingJobAlert?.order_type === 'ride' ? 'ค่าโดยสารที่ได้รับ (100% เต็ม)' : 'ค่ารอบที่ได้รับ (100% เต็ม)'}
+                </Text>
                 <Text style={styles.incomingPayoutVal}>฿{incomingJobAlert?.rider_payout}</Text>
               </View>
             </View>
@@ -584,7 +1558,13 @@ export default function RiderHomeScreen() {
             <View style={styles.incomingJobActions}>
               <TouchableOpacity
                 style={styles.jobDismissBtn}
-                onPress={() => setIncomingJobAlert(null)}
+                onPress={() => {
+                  if (incomingJobAlert) {
+                    dismissedJobIds.current.add(incomingJobAlert.id);
+                  }
+                  OrderVoiceAlertService.stopAlert();
+                  setIncomingJobAlert(null);
+                }}
               >
                 <Text style={styles.jobDismissText}>ข้ามงานนี้</Text>
               </TouchableOpacity>
@@ -592,12 +1572,15 @@ export default function RiderHomeScreen() {
               <TouchableOpacity
                 style={styles.jobAcceptBtn}
                 onPress={async () => {
-                  const targetId = incomingJobAlert!.id;
+                  if (!incomingJobAlert) return;
+                  const targetId = incomingJobAlert.id;
                   setIncomingJobAlert(null);
                   await handleAcceptJob(targetId);
                 }}
               >
-                <Text style={styles.jobAcceptText}>⚡ รับงานส่งทันที</Text>
+                <Text style={styles.jobAcceptText}>
+                  {incomingJobAlert?.order_type === 'ride' ? '⚡ รับงานรับ-ส่งทันที' : '⚡ รับงานส่งทันที'}
+                </Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -606,11 +1589,11 @@ export default function RiderHomeScreen() {
       {/* Rider GPS Location Modal */}
       <Modal visible={showLocationModal} transparent animationType="slide">
         <View style={styles.modalOverlay}>
-          <View style={styles.locationModalContent}>
+          <View style={[styles.locationModalContent, { paddingBottom: sheetBottomPad }]}>
             <View style={styles.modalHeader}>
               <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                 <View style={styles.modalGpsIconBox}>
-                  <TabIcon name="navigation" size={18} color="#FFFFFF" />
+                  <TabIcon name="navigation" size={18} color="#0F172A" />
                 </View>
                 <View>
                   <Text style={styles.modalTitle}>ตำแหน่งดาวเทียมเรียลไทม์ (Live GPS)</Text>
@@ -628,14 +1611,14 @@ export default function RiderHomeScreen() {
             {/* Current Active Location Card */}
             <View style={styles.activeGpsCard}>
               <View style={styles.activeGpsRow}>
-                <View style={[styles.gpsLiveIndicator, !isOnline && { backgroundColor: '#7F1D1D' }]}>
+                <View style={[styles.gpsLiveIndicator, !isOnline && { backgroundColor: '#FEE2E2' }]}>
                   <View style={[styles.gpsInnerCircle, !isOnline && { backgroundColor: '#EF4444' }]} />
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.activeGpsLabel}>สถานะสัญญาณ GPS เรียลไทม์:</Text>
-                  <Text style={[styles.activeGpsStatus, !isOnline && { color: '#F87171' }]}>
+                  <Text style={[styles.activeGpsStatus, !isOnline && { color: '#DC2626' }]}>
                     {isOnline
-                      ? `🟢 เปิดรับงาน: ติดตามและส่งตำแหน่งเรียลไทม์ทุก 1 ชั่วโมง (ความแม่นยำ ±${accuracy || 10} ม.)`
+                      ? `🟢 เปิดรับงาน: ติดตามและส่งตำแหน่งเรียลไทม์ทุก 5 นาที (ความแม่นยำ ±${accuracy || 10} ม.)`
                       : `🔴 ปิดรับงาน: ปิดระบบติดตามและหยุดการส่งตำแหน่ง GPS แล้ว`}
                   </Text>
                 </View>
@@ -658,7 +1641,7 @@ export default function RiderHomeScreen() {
                   <Text style={styles.gpsDetailLabel}>รอบการส่งตำแหน่ง:</Text>
                   <Text style={[styles.gpsDetailValue, { color: isOnline ? '#FACC15' : '#71717A' }]}>
                     {isOnline
-                      ? `ส่งอัตโนมัติทุก 1 ชั่วโมง (รอบถัดไป: อีก ${gpsCountdownMinutes} นาที)`
+                      ? `ส่งอัตโนมัติทุก 5 นาที (รอบถัดไป: อีก ${gpsCountdownMinutes} นาที)`
                       : 'ปิดการทำงานตามการปิดรับงาน'}
                   </Text>
                 </View>
@@ -676,7 +1659,7 @@ export default function RiderHomeScreen() {
                   style={styles.refreshGpsBtn}
                   onPress={async () => {
                     await forceSyncLocation();
-                    Alert.alert('📡 ส่งตำแหน่งเรียลไทม์สำเร็จ', `อัปเดตพิกัด (${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)}) ไปยังระบบแล้ว (เริ่มนับ 1 ชั่วโมงรอบใหม่)`);
+                    Alert.alert('📡 ส่งตำแหน่งเรียลไทม์สำเร็จ', `อัปเดตพิกัด (${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)}) ไปยังระบบแล้ว (เริ่มนับ 5 นาทีรอบใหม่)`);
                   }}
                   disabled={gpsDetecting}
                   activeOpacity={0.8}
@@ -687,7 +1670,7 @@ export default function RiderHomeScreen() {
                     <WhiteRefreshIcon size={16} color="#050505" style={{ marginRight: 8 }} />
                   )}
                   <Text style={styles.refreshGpsBtnText}>
-                    {gpsDetecting ? 'กำลังส่งพิกัดดาวเทียม...' : '🔄 ส่งพิกัดเดี๋ยวนี้ (ทดสอบส่งก่อน 1 ชม.)'}
+                    {gpsDetecting ? 'กำลังส่งพิกัดดาวเทียม...' : '🔄 ส่งพิกัดเดี๋ยวนี้ (ทดสอบส่งก่อน 5 นาที)'}
                   </Text>
                 </TouchableOpacity>
               )}
@@ -700,7 +1683,7 @@ export default function RiderHomeScreen() {
                 <Text style={styles.gpsEnforcedTitle}>เงื่อนไขการแชร์ตำแหน่งตามการรับงาน</Text>
               </View>
               <Text style={styles.gpsEnforcedDesc}>
-                • เมื่อเปิดรับงาน: ระบบจะจับพิกัดดาวเทียม GPS ทันที และส่งตำแหน่งเรียลไทม์ทุก 1 ชั่วโมงโดยอัตโนมัติ{'\n'}
+                • เมื่อเปิดรับงาน: ระบบจะจับพิกัดดาวเทียม GPS ทันที และส่งตำแหน่งเรียลไทม์ทุก 5 นาทีโดยอัตโนมัติ{'\n'}
                 • เมื่อปิดรับงาน: ระบบจะปิดการติดตามและหยุดส่งตำแหน่งทันที เพื่อความเป็นส่วนตัวสูงสุดของไรเดอร์
               </Text>
             </View>
@@ -714,6 +1697,122 @@ export default function RiderHomeScreen() {
           </View>
         </View>
       </Modal>
+      {/* Report Issue Modal */}
+      <ReportIssueModal
+        visible={reportModalVisible}
+        onClose={() => {
+          setReportModalVisible(false);
+          setSelectedJobForReport(null);
+        }}
+        reporterRole="rider"
+        reporterId={riderId}
+        reporterName={profile?.full_name || 'ไรเดอร์ DUMRI'}
+        reporterPhone={profile?.phone || ''}
+        orderId={selectedJobForReport?.id ?? null}
+        orderNo={selectedJobForReport?.order_no ?? null}
+        merchantName={selectedJobForReport?.shop_name ?? null}
+        addressText={selectedJobForReport?.shop_address ?? null}
+      />
+
+      {/* QUICK VEHICLE SWITCHER MODAL (1-SECOND DUAL VEHICLE SWITCH) */}
+      <Modal
+        visible={showVehicleSwitcherModal}
+        transparent={true}
+        animationType="fade"
+        onRequestClose={() => setShowVehicleSwitcherModal(false)}
+      >
+        <View style={styles.switcherModalOverlay}>
+          <View style={[styles.switcherModalContent, { paddingBottom: sheetBottomPad }]}>
+            <View style={styles.switcherModalHeader}>
+              <View>
+                <Text style={styles.switcherModalTitle}>สลับคันขับขี่รับงานด่วน (1 วินาที)</Text>
+                <Text style={styles.switcherModalSub}>เลือกรถที่กำลังใช้ขับจริงเพื่อระบบจ่ายงานและคิดราคาถูกต้อง</Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => setShowVehicleSwitcherModal(false)}
+                style={styles.switcherModalCloseBtn}
+              >
+                <TabIcon name="close" color="#64748B" size={20} />
+              </TouchableOpacity>
+            </View>
+
+            {/* Option 1: Motorcycle */}
+            <TouchableOpacity
+              style={[
+                styles.switcherOptionCard,
+                activeVehicle === 'motorcycle' && styles.switcherOptionCardActive,
+              ]}
+              onPress={() => handleSwitchVehicle('motorcycle')}
+              disabled={switchingVehicle}
+              activeOpacity={0.85}
+            >
+              <View style={styles.switcherOptionIconCircle}>
+                <Text style={{ fontSize: 28 }}>🛵</Text>
+              </View>
+              <View style={{ flex: 1 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 2 }}>
+                  <Text style={styles.switcherOptionName}>รถจักรยานยนต์</Text>
+                  {activeVehicle === 'motorcycle' && (
+                    <View style={styles.switcherActiveBadge}>
+                      <Text style={styles.switcherActiveBadgeText}>กำลังใช้งาน 🟢</Text>
+                    </View>
+                  )}
+                </View>
+                <Text style={styles.switcherOptionModel}>
+                  {riderProfile?.motorcycle_model || riderProfile?.vehicle_model || 'ยังไม่ระบุรุ่นรถจักรยานยนต์'}
+                </Text>
+                <Text style={styles.switcherOptionPlate}>
+                  ทะเบียน: {riderProfile?.motorcycle_plate || riderProfile?.vehicle_plate || '-'}
+                </Text>
+                <Text style={styles.switcherOptionBenefit}>
+                  ⚡ สิทธิ์งาน: ส่งอาหาร / ส่งพัสดุคล่องตัว (เริ่มต้น 15฿)
+                </Text>
+              </View>
+            </TouchableOpacity>
+
+            {/* Option 2: Car */}
+            <TouchableOpacity
+              style={[
+                styles.switcherOptionCard,
+                activeVehicle === 'car' && styles.switcherOptionCardActive,
+              ]}
+              onPress={() => handleSwitchVehicle('car')}
+              disabled={switchingVehicle}
+              activeOpacity={0.85}
+            >
+              <View style={styles.switcherOptionIconCircle}>
+                <Text style={{ fontSize: 28 }}>🚗</Text>
+              </View>
+              <View style={{ flex: 1 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 2 }}>
+                  <Text style={styles.switcherOptionName}>รถยนต์</Text>
+                  {activeVehicle === 'car' && (
+                    <View style={styles.switcherActiveBadge}>
+                      <Text style={styles.switcherActiveBadgeText}>กำลังใช้งาน 🟢</Text>
+                    </View>
+                  )}
+                </View>
+                <Text style={styles.switcherOptionModel}>
+                  {riderProfile?.car_model || 'ยังไม่ระบุรุ่นรถยนต์'}
+                </Text>
+                <Text style={styles.switcherOptionPlate}>
+                  ทะเบียน: {riderProfile?.car_plate || '-'}
+                </Text>
+                <Text style={styles.switcherOptionBenefit}>
+                  💼 สิทธิ์งาน: อาหารกล่องใหญ่ / พัสดุชิ้นใหญ่ / เรียกรถยนต์ (เริ่มต้น 35฿)
+                </Text>
+              </View>
+            </TouchableOpacity>
+
+            <View style={styles.safetyLockNote}>
+              <TabIcon name="shield" color="#059669" size={16} />
+              <Text style={styles.safetyLockNoteText}>
+                กฎความปลอดภัย: ระหว่างจัดส่งออเดอร์ระบบจะล็อกไม่ให้สลับคันขับกลางทาง ต้องส่งมอบงานให้เสร็จสิ้นก่อน
+              </Text>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -721,7 +1820,7 @@ export default function RiderHomeScreen() {
 const styles = StyleSheet.create({
   safeContainer: {
     flex: 1,
-    backgroundColor: '#050505',
+    backgroundColor: '#FFFFFF',
   },
   header: {
     flexDirection: 'row',
@@ -731,8 +1830,8 @@ const styles = StyleSheet.create({
     paddingTop: Platform.OS === 'android' ? 36 : 10,
     paddingBottom: 14,
     borderBottomWidth: 1,
-    borderBottomColor: '#18181B',
-    backgroundColor: '#0A0A0A',
+    borderBottomColor: '#F1F5F9',
+    backgroundColor: '#FFFFFF',
   },
   brandRow: {
     flexDirection: 'row',
@@ -753,22 +1852,22 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
   brandTitle: {
-    color: '#FACC15',
+    color: '#0F172A',
     fontSize: 18,
     fontWeight: '900',
     letterSpacing: 1,
     marginRight: 8,
   },
   portalBadge: {
-    backgroundColor: '#1E1E22',
+    backgroundColor: '#FEF9C3',
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 6,
     borderWidth: 1,
-    borderColor: '#2F2F35',
+    borderColor: '#FDE047',
   },
   portalText: {
-    color: '#FACC15',
+    color: '#854D0E',
     fontSize: 12,
     fontWeight: '800',
   },
@@ -776,7 +1875,9 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 8,
-    backgroundColor: '#1E1E22',
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -791,9 +1892,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: '#121214',
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#222225',
+    borderColor: '#E2E8F0',
     borderRadius: 16,
     padding: 16,
     marginBottom: 14,
@@ -801,7 +1902,7 @@ const styles = StyleSheet.create({
   riderNameText: {
     fontSize: 17,
     fontWeight: '800',
-    color: '#FFFFFF',
+    color: '#0F172A',
     marginBottom: 4,
   },
   statusRow: {
@@ -816,18 +1917,131 @@ const styles = StyleSheet.create({
   },
   statusText: {
     fontSize: 13,
-    color: '#A1A1AA',
+    color: '#64748B',
     fontWeight: '600',
   },
   guaranteeBanner: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#1C1917',
+    backgroundColor: '#FEF9C3',
     borderWidth: 1,
-    borderColor: '#78350F',
+    borderColor: '#FACC15',
     borderRadius: 14,
     padding: 12,
     marginBottom: 16,
+  },
+  voiceAlertCard: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 14,
+    padding: 14,
+    marginBottom: 16,
+    gap: 10,
+  },
+  voiceAlertHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  voiceAlertTitle: {
+    color: '#0F172A',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  voiceAlertPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  voiceAlertPillActive: {
+    backgroundColor: '#DCFCE7',
+    borderColor: '#86EFAC',
+  },
+  voiceAlertPillInactive: {
+    backgroundColor: '#FEE2E2',
+    borderColor: '#FCA5A5',
+  },
+  voiceAlertPillText: {
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  voiceAlertPillTextActive: {
+    color: '#15803D',
+  },
+  voiceAlertPillTextInactive: {
+    color: '#DC2626',
+  },
+  voiceAlertBody: {
+    color: '#475569',
+    fontSize: 12,
+    lineHeight: 18,
+  },
+  voiceTestBtn: {
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 10,
+    paddingVertical: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  voiceTestBtnText: {
+    color: '#0F172A',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  voiceTestReadyBtn: {
+    marginTop: 8,
+    backgroundColor: '#FACC15',
+    borderColor: '#FACC15',
+  },
+  voiceTestReadyBtnText: {
+    color: '#000000',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  foodReadyAlertBanner: {
+    backgroundColor: '#FEF9C3',
+    borderWidth: 1,
+    borderColor: '#FACC15',
+    borderRadius: 14,
+    padding: 14,
+    marginBottom: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  foodReadyAlertTitle: {
+    color: '#854D0E',
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  foodReadyAlertSubtitle: {
+    color: '#713F12',
+    fontSize: 12,
+    marginTop: 2,
+    fontWeight: '600',
+  },
+  foodReadyAlertNote: {
+    color: '#854D0E',
+    fontSize: 11,
+    marginTop: 3,
+  },
+  foodReadyAlertStopBtn: {
+    backgroundColor: '#FACC15',
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  foodReadyAlertStopBtnText: {
+    color: '#000000',
+    fontSize: 12,
+    fontWeight: '800',
   },
   guaranteeIcon: {
     fontSize: 24,
@@ -836,12 +2050,12 @@ const styles = StyleSheet.create({
   guaranteeTitle: {
     fontSize: 15,
     fontWeight: '800',
-    color: '#FACC15',
+    color: '#854D0E',
     marginBottom: 2,
   },
   guaranteeSub: {
     fontSize: 13,
-    color: '#D4D4D8',
+    color: '#713F12',
   },
   sectionHeader: {
     flexDirection: 'row',
@@ -852,16 +2066,18 @@ const styles = StyleSheet.create({
   sectionTitle: {
     fontSize: 17,
     fontWeight: '800',
-    color: '#FFFFFF',
+    color: '#0F172A',
   },
   refreshLink: {
     fontSize: 13,
     fontWeight: '700',
-    color: '#FACC15',
+    color: '#D97706',
   },
   offlineBox: {
     padding: 36,
-    backgroundColor: '#121214',
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
     borderRadius: 16,
     alignItems: 'center',
   },
@@ -872,12 +2088,12 @@ const styles = StyleSheet.create({
   offlineTitle: {
     fontSize: 17,
     fontWeight: '800',
-    color: '#FFFFFF',
+    color: '#0F172A',
     marginBottom: 6,
   },
   offlineSub: {
     fontSize: 14,
-    color: '#71717A',
+    color: '#64748B',
     textAlign: 'center',
   },
   centerContainer: {
@@ -885,7 +2101,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   loadingText: {
-    color: '#A1A1AA',
+    color: '#475569',
     fontSize: 14,
     marginTop: 10,
   },
@@ -900,18 +2116,23 @@ const styles = StyleSheet.create({
   emptyTitle: {
     fontSize: 17,
     fontWeight: '800',
-    color: '#FFFFFF',
+    color: '#0F172A',
     marginBottom: 6,
   },
   emptySubtitle: {
     fontSize: 14,
-    color: '#71717A',
+    color: '#64748B',
     textAlign: 'center',
   },
   jobCard: {
-    backgroundColor: '#121214',
+    backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#242428',
+    borderColor: '#E2E8F0',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    elevation: 2,
     borderRadius: 16,
     padding: 16,
     marginBottom: 14,
@@ -925,34 +2146,36 @@ const styles = StyleSheet.create({
   jobNo: {
     fontSize: 16,
     fontWeight: '800',
-    color: '#FFFFFF',
+    color: '#0F172A',
   },
   jobItemsCount: {
     fontSize: 13,
-    color: '#A1A1AA',
+    color: '#64748B',
     marginTop: 2,
   },
   payoutBadge: {
-    backgroundColor: '#0F3019',
+    backgroundColor: '#F0FDF4',
     paddingVertical: 5,
     paddingHorizontal: 10,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: '#22C55E',
+    borderColor: '#BBF7D0',
     alignItems: 'flex-end',
   },
   payoutLabel: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#86EFAC',
+    color: '#166534',
   },
   payoutAmount: {
     fontSize: 20,
     fontWeight: '900',
-    color: '#4ADE80',
+    color: '#15803D',
   },
   routeBox: {
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
     padding: 12,
     borderRadius: 12,
     marginBottom: 12,
@@ -976,27 +2199,27 @@ const styles = StyleSheet.create({
   routePointTitle: {
     fontSize: 12,
     fontWeight: '800',
-    color: '#71717A',
+    color: '#64748B',
     textTransform: 'uppercase',
   },
   routeShopName: {
     fontSize: 15,
     fontWeight: '800',
-    color: '#FFFFFF',
+    color: '#0F172A',
   },
   routeShopAddress: {
     fontSize: 13,
-    color: '#A1A1AA',
+    color: '#64748B',
   },
   routeDropAddress: {
     fontSize: 14,
     fontWeight: '700',
-    color: '#FFFFFF',
+    color: '#0F172A',
   },
   routeLine: {
     width: 2,
     height: 16,
-    backgroundColor: '#3F3F46',
+    backgroundColor: '#CBD5E1',
     marginLeft: 4,
     marginVertical: 2,
   },
@@ -1007,7 +2230,7 @@ const styles = StyleSheet.create({
   },
   metaText: {
     fontSize: 13,
-    color: '#D4D4D8',
+    color: '#475569',
     fontWeight: '600',
   },
   acceptBtn: {
@@ -1018,10 +2241,10 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   acceptBtnDisabled: {
-    backgroundColor: '#786510',
+    backgroundColor: '#E2E8F0',
   },
   acceptBtnText: {
-    color: '#000000',
+    color: '#0F172A',
     fontSize: 16,
     fontWeight: '900',
   },
@@ -1029,14 +2252,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     paddingHorizontal: 16,
     paddingVertical: 8,
     borderBottomWidth: 1,
-    borderBottomColor: '#27272A',
+    borderBottomColor: '#E2E8F0',
   },
   testRoleLabel: {
-    color: '#A1A1AA',
+    color: '#64748B',
     fontSize: 11,
     fontWeight: '700',
   },
@@ -1045,13 +2268,15 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   rolePill: {
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 8,
   },
   rolePillText: {
-    color: '#E4E4E7',
+    color: '#0F172A',
     fontSize: 11,
     fontWeight: '700',
   },
@@ -1063,16 +2288,16 @@ const styles = StyleSheet.create({
     padding: 16,
   },
   incomingJobCard: {
-    backgroundColor: '#121214',
+    backgroundColor: '#FFFFFF',
     borderWidth: 2,
     borderColor: '#FACC15',
     borderRadius: 20,
     padding: 20,
     width: '90%',
     maxWidth: 420,
-    shadowColor: '#FACC15',
+    shadowColor: '#000000',
     shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.35,
+    shadowOpacity: 0.15,
     shadowRadius: 16,
     elevation: 10,
   },
@@ -1090,18 +2315,18 @@ const styles = StyleSheet.create({
     fontSize: 13,
   },
   incomingJobShop: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 18,
     fontWeight: '900',
     marginBottom: 6,
   },
   incomingJobPickup: {
-    color: '#E4E4E7',
+    color: '#334155',
     fontSize: 13,
     marginBottom: 4,
   },
   incomingJobDrop: {
-    color: '#71717A',
+    color: '#64748B',
     fontSize: 12,
     marginBottom: 14,
   },
@@ -1109,23 +2334,25 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
     padding: 12,
     borderRadius: 10,
     marginBottom: 16,
   },
   incomingMetricLabel: {
-    color: '#A1A1AA',
+    color: '#64748B',
     fontSize: 13,
     marginBottom: 2,
   },
   incomingMetricVal: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 16,
     fontWeight: '800',
   },
   incomingPayoutVal: {
-    color: '#4ADE80',
+    color: '#16A34A',
     fontSize: 24,
     fontWeight: '900',
   },
@@ -1135,14 +2362,16 @@ const styles = StyleSheet.create({
   },
   jobDismissBtn: {
     flex: 1,
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
     height: 48,
     borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
   jobDismissText: {
-    color: '#A1A1AA',
+    color: '#64748B',
     fontSize: 14,
     fontWeight: '700',
   },
@@ -1162,12 +2391,12 @@ const styles = StyleSheet.create({
   locationButton: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#1E1E22',
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
     paddingVertical: 7,
     paddingHorizontal: 10,
     borderRadius: 18,
-    borderWidth: 1,
-    borderColor: '#2F2F35',
     maxWidth: 165,
   },
   gpsPulseDot: {
@@ -1180,18 +2409,18 @@ const styles = StyleSheet.create({
   locationText: {
     fontSize: 13,
     fontWeight: '700',
-    color: '#E4E4E7',
+    color: '#0F172A',
   },
   locationStrip: {
     flexDirection: 'row',
     alignItems: 'center',
     marginTop: 8,
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     paddingVertical: 6,
     paddingHorizontal: 10,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
   },
   gpsDot: {
     width: 6,
@@ -1201,11 +2430,11 @@ const styles = StyleSheet.create({
   },
   locationStripText: {
     fontSize: 13,
-    color: '#A1A1AA',
+    color: '#64748B',
     flex: 1,
   },
   locationStripBold: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontWeight: '800',
   },
   gpsAutoBadge: {
@@ -1219,13 +2448,13 @@ const styles = StyleSheet.create({
     marginLeft: 6,
   },
   locationModalContent: {
-    backgroundColor: '#121214',
+    backgroundColor: '#FFFFFF',
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     padding: 20,
     maxHeight: '85%',
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
   },
   modalHeader: {
     flexDirection: 'row',
@@ -1237,9 +2466,9 @@ const styles = StyleSheet.create({
     width: 42,
     height: 42,
     borderRadius: 10,
-    backgroundColor: '#1E1E22',
+    backgroundColor: '#F1F5F9',
     borderWidth: 1,
-    borderColor: '#2F2F35',
+    borderColor: '#E2E8F0',
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 10,
@@ -1247,32 +2476,34 @@ const styles = StyleSheet.create({
   modalTitle: {
     fontSize: 18,
     fontWeight: '800',
-    color: '#FFFFFF',
+    color: '#0F172A',
   },
   modalSub: {
     fontSize: 13,
-    color: '#9CA3AF',
+    color: '#64748B',
     marginTop: 2,
   },
   modalCloseBtn: {
     width: 32,
     height: 32,
     borderRadius: 16,
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
     alignItems: 'center',
     justifyContent: 'center',
   },
   modalCloseText: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 14,
     fontWeight: '700',
   },
   activeGpsCard: {
-    backgroundColor: '#18181B',
+    backgroundColor: '#F8FAFC',
     borderRadius: 16,
     padding: 16,
     borderWidth: 1,
-    borderColor: '#27272A',
+    borderColor: '#E2E8F0',
     marginBottom: 16,
   },
   activeGpsRow: {
@@ -1297,17 +2528,19 @@ const styles = StyleSheet.create({
   },
   activeGpsLabel: {
     fontSize: 12,
-    color: '#71717A',
+    color: '#64748B',
     fontWeight: '600',
   },
   activeGpsStatus: {
     fontSize: 14,
     fontWeight: '800',
-    color: '#4ADE80',
+    color: '#16A34A',
     marginTop: 1,
   },
   activeGpsDetailBox: {
-    backgroundColor: '#121214',
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
     borderRadius: 10,
     padding: 12,
     gap: 8,
@@ -1320,22 +2553,22 @@ const styles = StyleSheet.create({
   },
   gpsDetailLabel: {
     fontSize: 13,
-    color: '#A1A1AA',
+    color: '#64748B',
   },
   gpsDetailValue: {
     fontSize: 14,
     fontWeight: '800',
-    color: '#FFFFFF',
+    color: '#0F172A',
   },
   gpsDetailCoords: {
     fontSize: 13,
     fontWeight: '700',
-    color: '#FACC15',
+    color: '#B45309',
     fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
   },
   gpsDetailTime: {
     fontSize: 13,
-    color: '#9CA3AF',
+    color: '#64748B',
   },
   refreshGpsBtn: {
     flexDirection: 'row',
@@ -1348,13 +2581,13 @@ const styles = StyleSheet.create({
   refreshGpsBtnText: {
     fontSize: 15,
     fontWeight: '900',
-    color: '#050505',
+    color: '#0F172A',
   },
   gpsEnforcedBanner: {
-    backgroundColor: '#16140A',
+    backgroundColor: '#FEF9C3',
     borderRadius: 14,
     borderWidth: 1,
-    borderColor: '#785A0D',
+    borderColor: '#FACC15',
     padding: 16,
     marginBottom: 6,
   },
@@ -1368,31 +2601,33 @@ const styles = StyleSheet.create({
     fontSize: 20,
   },
   gpsEnforcedTitle: {
-    color: '#FACC15',
+    color: '#854D0E',
     fontSize: 15,
     fontWeight: '800',
   },
   gpsEnforcedDesc: {
-    color: '#D4D4D8',
+    color: '#713F12',
     fontSize: 13,
     lineHeight: 18,
   },
   modalDoneBtn: {
-    backgroundColor: '#27272A',
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
     paddingVertical: 12,
     borderRadius: 12,
     alignItems: 'center',
     marginTop: 12,
   },
   modalDoneText: {
-    color: '#FFFFFF',
+    color: '#0F172A',
     fontSize: 14,
     fontWeight: '700',
   },
   adminMessageBanner: {
-    backgroundColor: '#1E1B4B',
+    backgroundColor: '#EEF2FF',
     borderWidth: 1.5,
-    borderColor: '#6366F1',
+    borderColor: '#C7D2FE',
     borderRadius: 14,
     padding: 14,
     marginBottom: 16,
@@ -1406,30 +2641,345 @@ const styles = StyleSheet.create({
   adminMessageTitle: {
     fontSize: 14,
     fontWeight: '900',
-    color: '#A5B4FC',
+    color: '#4338CA',
   },
   adminDismissBtn: {
-    backgroundColor: '#312E81',
+    backgroundColor: '#E0E7FF',
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 6,
     borderWidth: 1,
-    borderColor: '#818CF8',
+    borderColor: '#A5B4FC',
   },
   adminDismissText: {
     fontSize: 11,
     fontWeight: '800',
-    color: '#E0E7FF',
+    color: '#3730A3',
   },
   adminMessageBody: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#FFFFFF',
+    color: '#1E1B4B',
     lineHeight: 20,
     marginBottom: 6,
   },
   adminMessageMeta: {
     fontSize: 11,
-    color: '#94A3B8',
+    color: '#6366F1',
+  },
+  // 1-Second Quick Vehicle Switcher Styles
+  vehicleQuickSwitcherBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FEF9C3',
+    borderWidth: 1.5,
+    borderColor: '#EAB308',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 12,
+    gap: 6,
+  },
+  vehicleSwitcherType: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#854D0E',
+  },
+  vehicleSwitcherPlate: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#A16207',
+  },
+  vehicleSwitcherArrow: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#854D0E',
+    marginLeft: 2,
+  },
+  switcherModalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.65)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 16,
+  },
+  switcherModalContent: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 20,
+    padding: 20,
+    width: '100%',
+    maxWidth: 480,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.15,
+    shadowRadius: 24,
+    elevation: 10,
+  },
+  switcherModalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    marginBottom: 16,
+    paddingBottom: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F1F5F9',
+  },
+  switcherModalTitle: {
+    fontSize: 17,
+    fontWeight: '900',
+    color: '#0F172A',
+  },
+  switcherModalSub: {
+    fontSize: 12,
+    color: '#64748B',
+    marginTop: 2,
+  },
+  switcherModalCloseBtn: {
+    padding: 6,
+    borderRadius: 8,
+    backgroundColor: '#F8FAFC',
+  },
+  switcherOptionCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1.5,
+    borderColor: '#E2E8F0',
+    borderRadius: 16,
+    padding: 14,
+    marginBottom: 12,
+    gap: 12,
+  },
+  switcherOptionCardActive: {
+    backgroundColor: '#FEFCE8',
+    borderColor: '#EAB308',
+    borderWidth: 2,
+    shadowColor: '#EAB308',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.2,
+    shadowRadius: 6,
+    elevation: 2,
+  },
+  switcherOptionIconCircle: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  switcherOptionName: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#0F172A',
+  },
+  switcherActiveBadge: {
+    backgroundColor: '#DCFCE7',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#86EFAC',
+  },
+  switcherActiveBadgeText: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#15803D',
+  },
+  switcherOptionModel: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#1E293B',
+    marginTop: 1,
+  },
+  switcherOptionPlate: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#64748B',
+    marginTop: 1,
+  },
+  switcherOptionBenefit: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#B45309',
+    marginTop: 4,
+  },
+  safetyLockNote: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F0FDF4',
+    borderWidth: 1,
+    borderColor: '#BBF7D0',
+    borderRadius: 12,
+    padding: 10,
+    marginTop: 4,
+    gap: 8,
+  },
+  safetyLockNoteText: {
+    flex: 1,
+    fontSize: 11,
+    color: '#166534',
+    fontWeight: '600',
+    lineHeight: 16,
+  },
+  laundryActiveWrap: {
+    marginBottom: 14,
+    gap: 10,
+  },
+  laundryActiveHeading: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#0F172A',
+  },
+  laundryActiveCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    padding: 14,
+    borderWidth: 1.5,
+    borderColor: '#0284C7',
+    shadowColor: '#0284C7',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 6,
+    elevation: 2,
+  },
+  laundryOpenCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    padding: 14,
+    marginBottom: 12,
+    borderWidth: 1.5,
+    borderColor: '#BAE6FD',
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 5,
+    elevation: 2,
+  },
+  laundryCardTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    marginBottom: 10,
+  },
+  laundryOrderNo: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#0F172A',
+    marginBottom: 3,
+  },
+  laundrySkyPill: {
+    alignSelf: 'flex-start',
+    backgroundColor: '#E0F2FE',
+    borderWidth: 1,
+    borderColor: '#BAE6FD',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  laundrySkyPillText: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#0369A1',
+  },
+  laundryPayoutPill: {
+    backgroundColor: '#FEF9C3',
+    borderWidth: 1,
+    borderColor: '#FACC15',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    alignItems: 'flex-end',
+  },
+  laundryPayoutLabel: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#854D0E',
+  },
+  laundryPayoutVal: {
+    fontSize: 16,
+    fontWeight: '900',
+    color: '#0F172A',
+  },
+  laundryRouteSummaryRow: {
+    flexDirection: 'row',
+    gap: 10,
+    alignItems: 'center',
+    backgroundColor: '#F8FAFC',
+    borderRadius: 12,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  laundryThumb: {
+    width: 60,
+    height: 60,
+    borderRadius: 10,
+    backgroundColor: '#E2E8F0',
+  },
+  laundryRouteText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#334155',
+    lineHeight: 17,
+  },
+  laundryWeightMeta: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#0369A1',
+  },
+  laundryOverweightAlert: {
+    marginTop: 8,
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    borderRadius: 10,
+    padding: 8,
+  },
+  laundryOverweightText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#B91C1C',
+    lineHeight: 16,
+  },
+  laundryPrimaryBtn: {
+    marginTop: 10,
+    backgroundColor: '#0284C7',
+    borderRadius: 12,
+    paddingVertical: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  laundryPrimaryBtnText: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  laundryActionUtilityRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 8,
+  },
+  laundryUtilityBtn: {
+    flex: 1,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    backgroundColor: '#F8FAFC',
+    borderRadius: 10,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  laundryUtilityCallBtn: {
+    borderColor: '#BAE6FD',
+    backgroundColor: '#F0F9FF',
+  },
+  laundryUtilityBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#0F172A',
   },
 });

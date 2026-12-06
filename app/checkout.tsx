@@ -1,0 +1,1348 @@
+import React, { useState, useEffect, useRef } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  TouchableOpacity,
+  ScrollView,
+  ActivityIndicator,
+  TextInput,
+  Modal,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useRouter } from 'expo-router';
+import { showAlert } from '../src/utils/alert';
+import { useCart } from '../src/context/CartContext';
+import { useAuth } from '../src/context/AuthContext';
+import { useSafeSheetPadding } from '../src/hooks/useSafeSheetPadding';
+import {
+  getUserAddresses,
+  saveAddress,
+  upsertSpecialAddress,
+  type Address,
+} from '../src/services/addressService';
+import { quoteOrder, placeOrder, type OrderQuote } from '../src/services/orderService';
+import { supabase } from '../src/lib/supabase';
+import {
+  PlatformSecurityGuard,
+} from '../src/services/platformSecurityGuard';
+import {
+  calculatePlatformFee,
+  getShopCoordinates,
+  LAUNCH_HUB_COORDINATES,
+  MAX_FOOD_DELIVERY_DISTANCE_KM,
+  resolveFoodDeliveryDistanceAndFee,
+} from '../src/utils/pricing';
+import {
+  detectCurrentLocation,
+  approximateDistrict,
+  reverseGeocodeThai,
+  useUserLocation,
+} from '../src/utils/userLocation';
+import { PromotionService } from '../src/services/promotionService';
+import { MerchantProfileService } from '../src/services/merchantProfileService';
+import {
+  calculateFoodVat,
+  DEFAULT_MERCHANT_VAT_CONFIG,
+  type MerchantVatConfig,
+} from '../src/utils/vat';
+import { CleanLineIcon, ServiceTileSvgIcon } from '../src/components/CustomerGrabIcons';
+import { CustomerGoogleMapPinPicker } from '../src/components/CustomerGoogleMapPinPicker';
+import { makeFontStyle } from '../src/theme/typography';
+import { Platform } from 'react-native';
+import type { PaymentMethod, StorePromotion } from '../src/types/database.types';
+
+export default function CustomerCheckoutScreen() {
+  const router = useRouter();
+  const { user, profile } = useAuth();
+  const {
+    items,
+    subtotal,
+    merchantId,
+    merchantName,
+    toDBPayload,
+    clearCart,
+    deliveryMode,
+    setDeliveryMode,
+    orderNote,
+    setOrderNote,
+    requestCutlery,
+  } = useCart();
+  const { coords: liveUserCoords, locationName: liveUserLocName, setManualLocation } = useUserLocation();
+  const sheetBottomPad = useSafeSheetPadding(18);
+
+  const [addresses, setAddresses] = useState<Address[]>([]);
+  const [selectedAddress, setSelectedAddress] = useState<Address | null>(null);
+  const [loadingAddresses, setLoadingAddresses] = useState(true);
+
+  const [showAddressModal, setShowAddressModal] = useState(false);
+  const [showPaymentModal, setShowPaymentModal] = useState(false);
+
+  const [newLabel, setNewLabel] = useState('บ้าน / ที่พัก');
+  const [newAddressText, setNewAddressText] = useState('');
+  const [newDetail, setNewDetail] = useState('');
+  const [newPinCoords, setNewPinCoords] = useState<{ lat: number; lng: number }>({
+    lat: LAUNCH_HUB_COORDINATES.siThat.lat,
+    lng: LAUNCH_HUB_COORDINATES.siThat.lng,
+  });
+  const [roadDistanceKm, setRoadDistanceKm] = useState<number | null>(null);
+  const [savingAddress, setSavingAddress] = useState(false);
+
+  const [quote, setQuote] = useState<OrderQuote | null>(null);
+  const [hasCompletedOrderHistory, setHasCompletedOrderHistory] = useState<boolean>(false);
+  const [isCashRestrictedAfterUnban, setIsCashRestrictedAfterUnban] = useState<boolean>(false);
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('promptpay');
+  const [submittingOrder, setSubmittingOrder] = useState(false);
+  const isSubmittingOrderRef = useRef(false);
+  const quoteReqIdRef = useRef(0);
+  const [shopPromos, setShopPromos] = useState<StorePromotion[]>([]);
+  const [appliedPromoCode, setAppliedPromoCode] = useState('');
+  const [merchantVat, setMerchantVat] = useState<MerchantVatConfig>(DEFAULT_MERCHANT_VAT_CONFIG);
+  const [shopCoords, setShopCoords] = useState<{ lat: number; lng: number }>(
+    () =>
+      (merchantId && merchantId > 0
+        ? MerchantProfileService.getCachedMerchantCoordinates(merchantId)
+        : null) || LAUNCH_HUB_COORDINATES.siThat
+  );
+
+  useEffect(() => {
+    if (!merchantId || merchantId <= 0) return;
+    let active = true;
+    MerchantProfileService.getMerchantVatConfig(merchantId)
+      .then((cfg) => {
+        if (active) setMerchantVat(cfg);
+      })
+      .catch(() => {});
+    MerchantProfileService.getMerchantCoordinates(merchantId)
+      .then((c) => {
+        if (active) setShopCoords(c);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [merchantId]);
+
+  // Rule #25 & #26 (Option C + Unban Probation): Check live completed order history & PromptPay-only probation
+  useEffect(() => {
+    let active = true;
+    const customerPhoneRaw = profile?.phone || user?.phone || selectedAddress?.contact_phone || '';
+    const fetchLiveCompletedCount = async (): Promise<number> => {
+      if (!profile?.id) return 0;
+      const { count, error } = await supabase
+        .from('orders')
+        .select('id', { count: 'exact', head: true })
+        .eq('customer_id', profile.id)
+        .in('status', ['delivered', 'completed']);
+      if (error) return 0;
+      return Number(count || 0);
+    };
+
+    Promise.all([
+      fetchLiveCompletedCount(),
+      PlatformSecurityGuard.isPhoneCashRestricted(customerPhoneRaw),
+    ])
+      .then(([completedCount, cashRestricted]) => {
+        if (!active) return;
+        setHasCompletedOrderHistory(completedCount > 0);
+        setIsCashRestrictedAfterUnban(Boolean(cashRestricted));
+      })
+      .catch(() => {
+        if (active) {
+          setHasCompletedOrderHistory(false);
+          setIsCashRestrictedAfterUnban(false);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [profile?.id, profile?.phone, user?.phone, selectedAddress?.contact_phone]);
+
+  useEffect(() => {
+    if (merchantId) {
+      PromotionService.getActivePromotions(merchantId).then((promos) => {
+        setShopPromos(promos);
+      });
+    }
+  }, [merchantId]);
+
+  // Rule #30: DUMRI has no promo codes and no free delivery — strictly zero client-side discount
+  const discountAmount = 0;
+  const netSubtotal = Math.max(0, subtotal);
+
+  const safeLiveLat = Number.isFinite(liveUserCoords?.lat) ? liveUserCoords.lat : LAUNCH_HUB_COORDINATES.siThat.lat;
+  const safeLiveLng = Number.isFinite(liveUserCoords?.lng) ? liveUserCoords.lng : LAUNCH_HUB_COORDINATES.siThat.lng;
+  const userLat = typeof selectedAddress?.lat === 'number' && Number.isFinite(selectedAddress.lat) ? selectedAddress.lat : safeLiveLat;
+  const userLng = typeof selectedAddress?.lng === 'number' && Number.isFinite(selectedAddress.lng) ? selectedAddress.lng : safeLiveLng;
+
+  const isPickup = deliveryMode === 'pickup';
+  const distQuote = resolveFoodDeliveryDistanceAndFee(
+    shopCoords,
+    { lat: userLat, lng: userLng },
+    deliveryMode
+  );
+  const distanceKm = distQuote.distanceKm;
+  const deliveryFee = distQuote.deliveryFee;
+  void roadDistanceKm;
+  const vatBreakdown = calculateFoodVat(netSubtotal, merchantVat);
+  const displayVatEnabled = Boolean(
+    (quote?.vat_enabled ?? vatBreakdown.vatEnabled) &&
+      Number(quote?.vat_amount ?? vatBreakdown.vatAmount) > 0
+  );
+  const displayVatRate = quote?.vat_rate ?? vatBreakdown.vatRate;
+  const displayVatAmount = displayVatEnabled
+    ? Number(quote?.vat_amount ?? vatBreakdown.vatAmount)
+    : 0;
+  const displayFoodTotalWithVat =
+    displayVatEnabled && (quote?.vat_mode ?? vatBreakdown.vatMode) === 'exclusive'
+      ? Number((netSubtotal + displayVatAmount).toFixed(2))
+      : netSubtotal;
+  const platformFee = calculatePlatformFee(vatBreakdown.preVatAmount);
+  const displayDistanceKm = isPickup ? 0 : (quote ? quote.distance_km : distanceKm);
+  const displayDeliveryFee = isPickup ? 0 : (quote ? quote.delivery_fee : deliveryFee);
+  const isOutOfRange = !isPickup && displayDistanceKm > MAX_FOOD_DELIVERY_DISTANCE_KM;
+  const displayPlatformFee = quote ? quote.platform_fee : platformFee;
+  const estimatedTotal = Number((displayFoodTotalWithVat + displayDeliveryFee + displayPlatformFee).toFixed(2));
+  const isOverCashLimit = estimatedTotal > 500;
+  const isNewCustomerNoHistory = !hasCompletedOrderHistory;
+  const isCashDisabled = isPickup || isOverCashLimit || isNewCustomerNoHistory || isCashRestrictedAfterUnban;
+
+  // Enforce online system payment (PromptPay QR) when in pickup mode, total > 500 THB, or new customer with no completed order history
+  useEffect(() => {
+    if (isCashDisabled && paymentMethod === 'cash') {
+      setPaymentMethod('promptpay');
+    }
+  }, [isCashDisabled, paymentMethod]);
+
+  useEffect(() => {
+    loadAddresses();
+  }, []);
+
+  const loadAddresses = async () => {
+    try {
+      setLoadingAddresses(true);
+      let detectedGpsAddr: Address | null = null;
+      try {
+        const detectedLoc = await detectCurrentLocation();
+        let cleanAreaName = detectedLoc.locationName;
+        if (!cleanAreaName || cleanAreaName.includes('กำลังจับพิกัด')) {
+          cleanAreaName = await reverseGeocodeThai(detectedLoc.coords.lat, detectedLoc.coords.lng);
+        }
+        if (!cleanAreaName || cleanAreaName.includes('กำลังจับพิกัด')) {
+          cleanAreaName = approximateDistrict(detectedLoc.coords.lat, detectedLoc.coords.lng);
+        }
+        detectedGpsAddr = {
+          id: 999999,
+          label: 'บ้าน / ที่พัก (หมุด GPS)',
+          address_text: cleanAreaName,
+          detail: `พิกัด Google Maps (${detectedLoc.coords.lat.toFixed(5)}, ${detectedLoc.coords.lng.toFixed(5)})`,
+          contact_name: profile?.full_name || 'ลูกค้า DUMRI',
+          contact_phone: profile?.phone || user?.phone || '',
+          lat: detectedLoc.coords.lat,
+          lng: detectedLoc.coords.lng,
+          is_default: true,
+        };
+        setNewPinCoords({ lat: detectedLoc.coords.lat, lng: detectedLoc.coords.lng });
+        setNewAddressText(cleanAreaName);
+        await upsertSpecialAddress(detectedGpsAddr);
+      } catch {}
+
+      const list = await getUserAddresses();
+      const cleanedList = list.map((a) => ({
+        ...a,
+        address_text:
+          a.address_text && a.address_text.includes('กำลังจับพิกัด')
+            ? approximateDistrict(
+                a.lat || LAUNCH_HUB_COORDINATES.siThat.lat,
+                a.lng || LAUNCH_HUB_COORDINATES.siThat.lng
+              )
+            : a.address_text,
+      }));
+      const mergedList = detectedGpsAddr
+        ? [detectedGpsAddr, ...cleanedList.filter((a) => a.id !== 999999)]
+        : cleanedList;
+
+      setAddresses(mergedList);
+      if (mergedList.length > 0) {
+        setSelectedAddress(mergedList[0]);
+      }
+    } catch {
+      const fallback: Address = {
+        id: 999999,
+        label: 'บ้าน / ที่พัก',
+        address_text: liveUserLocName || 'อ.ศรีธาตุ, จ.อุดรธานี',
+        detail: '',
+        contact_name: profile?.full_name || 'ลูกค้า DUMRI',
+        contact_phone: profile?.phone || user?.phone || '',
+        lat: liveUserCoords.lat,
+        lng: liveUserCoords.lng,
+        is_default: true,
+      };
+      setAddresses([fallback]);
+      setSelectedAddress(fallback);
+    } finally {
+      setLoadingAddresses(false);
+    }
+  };
+
+  const handleGoogleMapPinMoved = async (pin: {
+    lat: number;
+    lng: number;
+    addressText: string;
+    roadDistanceKm?: number;
+  }) => {
+    if (typeof pin.roadDistanceKm === 'number' && !isNaN(pin.roadDistanceKm)) {
+      setRoadDistanceKm(pin.roadDistanceKm);
+    }
+    setNewPinCoords({ lat: pin.lat, lng: pin.lng });
+    setNewAddressText(pin.addressText);
+    await setManualLocation(pin.addressText, { lat: pin.lat, lng: pin.lng });
+
+    const updatedPinAddr: Address = {
+      id: selectedAddress?.id || 999999,
+      label: selectedAddress?.label || 'บ้าน / ที่พัก (หมุด Google Maps)',
+      address_text: pin.addressText,
+      detail: `พิกัด (${pin.lat.toFixed(5)}, ${pin.lng.toFixed(5)})`,
+      contact_name: profile?.full_name || 'ลูกค้า DUMRI',
+      contact_phone: profile?.phone || user?.phone || '',
+      lat: pin.lat,
+      lng: pin.lng,
+      is_default: true,
+    };
+    setSelectedAddress(updatedPinAddr);
+    setAddresses((prev) => {
+      const exists = prev.some((a) => a.id === updatedPinAddr.id);
+      if (exists) {
+        return prev.map((a) => (a.id === updatedPinAddr.id ? updatedPinAddr : a));
+      }
+      return [updatedPinAddr, ...prev];
+    });
+    await upsertSpecialAddress(updatedPinAddr);
+  };
+
+  useEffect(() => {
+    if (selectedAddress && merchantId && items.length > 0) {
+      const reqId = ++quoteReqIdRef.current;
+      quoteOrder(merchantId, selectedAddress.id, toDBPayload(), deliveryMode, {
+        lat: userLat,
+        lng: userLng,
+      })
+        .then((q) => {
+          if (reqId === quoteReqIdRef.current) {
+            setQuote(q);
+          }
+        })
+        .catch(() => {
+          if (reqId === quoteReqIdRef.current) {
+            setQuote(null);
+          }
+        });
+    } else {
+      setQuote(null);
+    }
+  }, [selectedAddress, merchantId, items, deliveryMode, userLat, userLng]);
+
+  const handleSaveAddress = async () => {
+    if (!newAddressText.trim()) {
+      showAlert('ข้อมูลไม่ครบถ้วน', 'กรุณาระบุที่อยู่สำหรับจัดส่ง');
+      return;
+    }
+
+    try {
+      setSavingAddress(true);
+      const created = await saveAddress({
+        label: newLabel || 'บ้าน / ที่พัก',
+        address_text: newAddressText.trim(),
+        detail: newDetail.trim() || `พิกัด (${newPinCoords.lat.toFixed(5)}, ${newPinCoords.lng.toFixed(5)})`,
+        contact_name: profile?.full_name || 'ลูกค้า DUMRI',
+        contact_phone: profile?.phone || user?.phone || '',
+        lat: newPinCoords.lat,
+        lng: newPinCoords.lng,
+        is_default: addresses.length === 0,
+      });
+
+      if (created) {
+        setAddresses([created, ...addresses]);
+        setSelectedAddress(created);
+        setNewAddressText('');
+        setNewDetail('');
+        setShowAddressModal(false);
+      }
+    } catch (err: any) {
+      showAlert('เกิดข้อผิดพลาด', err.message);
+    } finally {
+      setSavingAddress(false);
+    }
+  };
+
+  const handleConfirmOrder = async () => {
+    if (isSubmittingOrderRef.current) return;
+    if (items.length === 0) {
+      showAlert('ตะกร้าสินค้าว่างเปล่า', 'กรุณาเลือกอาหารหรือสินค้าก่อนยืนยันคำสั่งซื้อ');
+      return;
+    }
+    const activeAddress = selectedAddress || addresses[0];
+    if (!isPickup && !activeAddress) {
+      showAlert('กรุณาเลือกที่อยู่', 'กรุณาเลือกที่อยู่สำหรับจัดส่งก่อนยืนยันคำสั่งซื้อ');
+      return;
+    }
+    if (isOutOfRange) {
+      showAlert(
+        'อยู่นอกพื้นที่ให้บริการของร้าน (เกิน 25 กม.)',
+        `ระยะทางจริงจากร้านคือ ${displayDistanceKm} กม. (ค่าส่ง ฿${displayDeliveryFee}) กรุณาปักหมุดภายในระยะ 25 กม. หรือเปลี่ยนเป็นโหมดรับเองที่ร้าน`
+      );
+      return;
+    }
+
+    if (!profile?.id) {
+      showAlert('กรุณาเข้าสู่ระบบ', 'กรุณาเข้าสู่ระบบก่อนยืนยันคำสั่งซื้อ');
+      return;
+    }
+    if (!merchantId || merchantId <= 0) {
+      showAlert('ไม่พบข้อมูลร้านค้า', 'กรุณาเลือกร้านอาหารใหม่อีกครั้ง');
+      return;
+    }
+
+    const activeMerchantId = merchantId;
+    const effectivePaymentMethod: PaymentMethod = isCashDisabled ? 'promptpay' : paymentMethod;
+
+    try {
+      isSubmittingOrderRef.current = true;
+      setSubmittingOrder(true);
+      const orderId = await placeOrder(
+        activeMerchantId,
+        activeAddress?.id ?? 999999,
+        toDBPayload(),
+        effectivePaymentMethod,
+        orderNote.trim() || undefined,
+        deliveryMode,
+        {
+          discountAmount,
+          merchantName: merchantName || undefined,
+          customerCoords: { lat: userLat, lng: userLng },
+          dropAddress: activeAddress?.address_text || liveUserLocName || undefined,
+          dropDetail: activeAddress?.detail || undefined,
+          contactPhone: activeAddress?.contact_phone || profile?.phone || user?.phone || undefined,
+        }
+      );
+
+      clearCart();
+      router.replace(`/order?id=${orderId}` as any);
+    } catch (err: any) {
+      showAlert('สั่งซื้อไม่สำเร็จ', err.message || 'ไม่สามารถสร้างคำสั่งซื้อได้');
+    } finally {
+      isSubmittingOrderRef.current = false;
+      setSubmittingOrder(false);
+    }
+  };
+
+  const finalTotal = estimatedTotal;
+
+  return (
+    <SafeAreaView edges={['top']} style={styles.safeContainer}>
+      {/* Top Header */}
+      <View style={styles.topHeader}>
+        <TouchableOpacity
+          onPress={() => {
+            if (router.canGoBack()) router.back();
+            else router.replace('/cart');
+          }}
+          style={styles.headerIconBtn}
+          activeOpacity={0.75}
+        >
+          <CleanLineIcon name="arrow-left" size={22} color="#111827" />
+        </TouchableOpacity>
+        <Text style={styles.headerTitle}>ยืนยันคำสั่งซื้อ</Text>
+        <View style={styles.headerIconBtn} />
+      </View>
+
+      <ScrollView
+        style={styles.scrollView}
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+      >
+        {/* Delivery Mode Toggle: Delivery vs Pick-up */}
+        <View style={styles.deliveryModeToggleRow}>
+          <TouchableOpacity
+            style={[styles.deliveryModeBtn, deliveryMode === 'delivery' && styles.deliveryModeBtnActive]}
+            onPress={() => setDeliveryMode('delivery')}
+            activeOpacity={0.85}
+          >
+            <Text style={[styles.deliveryModeBtnText, deliveryMode === 'delivery' && styles.deliveryModeBtnTextActive]}>
+              🛵 เดลิเวอรี (ส่งถึงที่)
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.deliveryModeBtn, deliveryMode === 'pickup' && styles.deliveryModeBtnActive]}
+            onPress={() => {
+              setDeliveryMode('pickup');
+              setPaymentMethod('promptpay');
+            }}
+            activeOpacity={0.85}
+          >
+            <Text style={[styles.deliveryModeBtnText, deliveryMode === 'pickup' && styles.deliveryModeBtnTextActive]}>
+              🛍️ รับเองที่ร้าน (Pick-up)
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* 1. Address Section OR Restaurant Pickup Highlight Card */}
+        {isPickup ? (
+          <View style={styles.pickupHighlightCard}>
+            <View style={styles.pickupHighlightHeader}>
+              <View style={styles.pickupHighlightIconBox}>
+                <Text style={{ fontSize: 24 }}>🛍️</Text>
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.pickupHighlightTitle}>
+                  รับอาหารเองที่ร้าน: {merchantName || 'ร้านอาหารพาร์ทเนอร์'}
+                </Text>
+                <Text style={styles.pickupHighlightSub}>
+                  📍 พิกัดร้าน: {shopCoords.lat.toFixed(5)}, {shopCoords.lng.toFixed(5)} • ระยะห่าง ~{distanceKm} กม.
+                </Text>
+              </View>
+              <View style={styles.freeFeeBadge}>
+                <Text style={styles.freeFeeBadgeText}>ฟรีค่าส่ง ฿0</Text>
+              </View>
+            </View>
+
+            <View style={styles.pickupNoticeBox}>
+              <Text style={styles.pickupNoticeTitle}>⚡ กฎการรับเองที่ร้าน (Grab Standard):</Text>
+              <Text style={styles.pickupNoticeItem}>
+                • บังคับชำระเงินผ่านระบบเท่านั้น (ไม่มีจ่ายเงินสดที่ร้าน)
+              </Text>
+              <Text style={styles.pickupNoticeItem}>
+                • ข้อมูลและยอดเงินจะบันทึกเข้าระบบร้านค้าทันที (ขั้นตอนนี้ไม่เกี่ยวกับไรเดอร์)
+              </Text>
+              <Text style={styles.pickupNoticeItem}>
+                • เมื่อร้านปรุงเสร็จแล้ว สามารถเดินทางเข้ารับอาหารที่ร้านได้ทันที
+              </Text>
+            </View>
+          </View>
+        ) : (
+          <>
+            <Text style={styles.sectionHeading}>ที่อยู่จัดส่ง (ตรวจสอบและเลื่อนหมุดบน Google Maps ได้)</Text>
+            <TouchableOpacity
+              style={styles.optionCardRow}
+              onPress={() => setShowAddressModal(true)}
+              activeOpacity={0.85}
+            >
+              <View style={styles.leftIconCircle}>
+                <CleanLineIcon name="pin" size={20} color="#111827" />
+              </View>
+              <View style={styles.optionMiddle}>
+                <Text style={styles.optionPrimaryTitle}>
+                  {selectedAddress?.label || 'บ้าน / ที่พัก'}
+                </Text>
+                <Text style={styles.optionSubText} numberOfLines={2}>
+                  {selectedAddress?.address_text || liveUserLocName || 'อ.ศรีธาตุ, จ.อุดรธานี'}
+                </Text>
+                <Text style={{ fontSize: 11, color: '#B45309', marginTop: 2, ...makeFontStyle('700') }}>
+                  📍 พิกัด: {userLat.toFixed(5)}, {userLng.toFixed(5)}
+                </Text>
+              </View>
+              <Text style={styles.changeLinkText}>ขยายแมพ / เปลี่ยน ›</Text>
+            </TouchableOpacity>
+
+            <View style={{ marginTop: 10, marginBottom: 4 }}>
+              <CustomerGoogleMapPinPicker
+                lat={selectedAddress?.lat || liveUserCoords.lat}
+                lng={selectedAddress?.lng || liveUserCoords.lng}
+                addressLabel={selectedAddress?.address_text || liveUserLocName}
+                height={215}
+                shopLat={shopCoords.lat}
+                shopLng={shopCoords.lng}
+                shopName={merchantName || 'ร้านอาหารพาร์ทเนอร์'}
+                onPinChange={handleGoogleMapPinMoved}
+              />
+            </View>
+          </>
+        )}
+
+        <View style={styles.sectionDivider} />
+
+        {/* 2. Delivery Option Section (Only for standard delivery) */}
+        {!isPickup && (
+          <>
+            <Text style={styles.sectionHeading}>รูปแบบการจัดส่ง (คิดตามระยะทาง)</Text>
+            <View style={styles.optionCardRow}>
+              <View style={[styles.leftIconCircle, { backgroundColor: '#FEF9C3' }]}>
+                <ServiceTileSvgIcon type="bike" size={26} />
+              </View>
+              <View style={styles.optionMiddle}>
+                <Text style={styles.optionPrimaryTitle}>จัดส่งตามระยะทาง ({displayDistanceKm} กม. = ฿{displayDeliveryFee})</Text>
+                <Text style={styles.optionSubText}>
+                  จัดส่งถึงที่อยู่ของคุณตามระยะทางจริง
+                </Text>
+              </View>
+              <View style={styles.singleDeliveryBadge}>
+                <Text style={styles.singleDeliveryBadgeText}>คิดตามระยะ</Text>
+              </View>
+            </View>
+
+            <View style={styles.sectionDivider} />
+          </>
+        )}
+
+        {/* 3. Payment Method Section */}
+        <Text style={styles.sectionHeading}>ช่องทางการชำระเงิน</Text>
+        <TouchableOpacity
+          style={[styles.optionCardRow, isPickup && { borderColor: '#FACC15', backgroundColor: '#FEFCE8' }]}
+          onPress={() => {
+            if (isPickup) {
+              showAlert(
+                'บังคับชำระผ่านระบบ',
+                'ออเดอร์รับเองที่ร้าน บังคับชำระเงินผ่านระบบเท่านั้น (ไม่มีการจ่ายที่ร้าน เมื่อส่งเสร็จสามารถเข้ารับที่ร้านได้ทันที)'
+              );
+            } else {
+              setShowPaymentModal(true);
+            }
+          }}
+          activeOpacity={0.85}
+        >
+          <View style={[styles.leftIconCircle, { backgroundColor: '#FEF08A' }]}>
+            <CleanLineIcon name="wallet" size={22} color="#111827" />
+          </View>
+          <View style={styles.optionMiddle}>
+            <Text style={styles.optionPrimaryTitle}>
+              {isPickup
+                ? '👛 ชำระผ่านระบบ (พร้อมเพย์ QR / วอลเล็ท) • บังคับรับที่ร้าน'
+                : paymentMethod === 'cash'
+                ? '💵 จ่ายตรงที่ไรเดอร์ (เงินสด / สแกนคนขับ)'
+                : '👛 ชำระผ่านระบบ (พร้อมเพย์ QR / วอลเล็ท)'}
+            </Text>
+            <Text style={styles.optionSubText}>
+              {isPickup
+                ? 'ชำระผ่านระบบเพื่อส่งยอดเข้าร้านค้าทันที (ไม่มีการจ่ายที่ร้าน เมื่ออาหารเสร็จเข้ารับได้ทันที)'
+                : paymentMethod === 'cash'
+                ? 'จ่ายตรงกับไรเดอร์เมื่อได้รับสินค้า (เฉพาะลูกค้าที่มีประวัติรับของดีแล้ว และยอดไม่เกิน ฿500)'
+                : isCashRestrictedAfterUnban
+                ? '🔒 เบอร์นี้ได้รับการปลดแบนแบบบังคับชำระพร้อมเพย์ QR เท่านั้น (ป้องกันการเทงานเงินสดซ้ำ)'
+                : isNewCustomerNoHistory
+                ? '🔒 ลูกค้าใหม่ที่ยังไม่เคยมีประวัติสั่งสำเร็จ บังคับชำระผ่านพร้อมเพย์ QR (ปลดล็อกเงินสดอัตโนมัติหลังรับของสำเร็จ 1 ครั้ง)'
+                : 'สแกน QR Code และแนบสลิปผ่านระบบกลาง'}
+            </Text>
+          </View>
+          <Text style={styles.changeLinkText}>
+            {isPickup ? 'ชำระผ่านระบบ ✓' : 'เปลี่ยน ›'}
+          </Text>
+        </TouchableOpacity>
+
+        {!isPickup && (
+          <TouchableOpacity
+            style={styles.addPaymentRow}
+            onPress={() => setShowPaymentModal(true)}
+            activeOpacity={0.75}
+          >
+            <View style={styles.addPaymentIconBox}>
+              <Text style={{ fontSize: 13, color: '#374151', fontWeight: '800' }}>＋</Text>
+            </View>
+            <Text style={styles.addPaymentLabel}>เปลี่ยนช่องทางการชำระเงิน</Text>
+          </TouchableOpacity>
+        )}
+
+        {/* Note for Rider / Restaurant */}
+        <View style={styles.noteInputWrap}>
+          <TextInput
+            style={styles.noteInput}
+            placeholder={
+              isPickup
+                ? 'ฝากข้อความถึงร้านค้า (เช่น ขอซอสเพิ่ม, ไม่ใส่ผัก)...'
+                : 'ฝากข้อความถึงร้านค้าหรือไรเดอร์ (เช่น ฝากไว้ที่ล็อบบี้)...'
+            }
+            placeholderTextColor="#9CA3AF"
+            value={orderNote}
+            onChangeText={setOrderNote}
+          />
+        </View>
+
+        <View style={styles.sectionDivider} />
+
+        {/* 4. Order Summary Breakdown */}
+        <View style={styles.summaryBlock}>
+          <View style={styles.summaryRow}>
+            <Text style={styles.summaryLabel}>
+              {displayVatEnabled
+                ? `ค่าอาหาร (${(quote?.vat_mode ?? merchantVat.vatMode) === 'inclusive' ? 'รวม VAT แล้ว' : 'ก่อน VAT'})`
+                : 'ค่าอาหารรวม'}
+            </Text>
+            <Text style={styles.summaryVal}>
+              ฿{displayVatEnabled && (quote?.vat_mode ?? merchantVat.vatMode) === 'inclusive'
+                ? Number(quote?.pre_vat_subtotal ?? vatBreakdown.preVatAmount).toFixed(2)
+                : subtotal}
+            </Text>
+          </View>
+
+          {displayVatEnabled && (
+            <View style={styles.summaryRow}>
+              <Text style={styles.summaryLabel}>
+                ภาษีมูลค่าเพิ่มร้านค้า (VAT {displayVatRate}%)
+              </Text>
+              <Text style={styles.summaryVal}>฿{displayVatAmount.toFixed(2)}</Text>
+            </View>
+          )}
+
+          {discountAmount > 0 && (
+            <View style={styles.summaryRow}>
+              <Text style={[styles.summaryLabel, { color: '#16A34A' }]}>ส่วนลดโปรโมชั่น</Text>
+              <Text style={[styles.summaryVal, { color: '#16A34A' }]}>-฿{discountAmount}</Text>
+            </View>
+          )}
+
+          <View style={styles.summaryRow}>
+            <Text style={styles.summaryLabel}>
+              {isPickup
+                ? 'ค่าจัดส่ง (รับเองที่ร้าน ฟรีค่าส่ง)'
+                : `ค่าจัดส่ง (${displayDistanceKm} กม.)`}
+            </Text>
+            <Text
+              style={[
+                styles.summaryVal,
+                isPickup && { color: '#16A34A', ...makeFontStyle('800') },
+              ]}
+            >
+              {isPickup ? 'ฟรี ฿0' : `฿${displayDeliveryFee}`}
+            </Text>
+          </View>
+
+          {displayPlatformFee > 0 && (
+            <View style={styles.summaryRow}>
+              <Text style={styles.summaryLabel}>ค่าบริการระบบ ({displayPlatformFee}฿/ออเดอร์)</Text>
+              <Text style={styles.summaryVal}>฿{displayPlatformFee}</Text>
+            </View>
+          )}
+
+          <View style={[styles.summaryRow, { marginTop: 10 }]}>
+            <Text style={styles.totalLabel}>ยอดชำระสุทธิรวมทั้งสิ้น</Text>
+            <Text style={styles.totalVal}>฿{finalTotal}</Text>
+          </View>
+        </View>
+      </ScrollView>
+
+      {/* Bottom Sticky Place Order Button */}
+      <View style={[styles.bottomBar, { paddingBottom: sheetBottomPad }]}>
+        {isOutOfRange && (
+          <View
+            style={{
+              marginBottom: 8,
+              padding: 10,
+              borderRadius: 10,
+              backgroundColor: '#FEF2F2',
+              borderWidth: 1,
+              borderColor: '#FCA5A5',
+            }}
+          >
+            <Text style={{ fontSize: 12.5, color: '#B91C1C', ...makeFontStyle('800') }}>
+              ⚠️ อยู่นอกพื้นที่ให้บริการของร้าน (เกิน 25 กม.) — ระยะจริง {displayDistanceKm} กม. (ค่าส่ง ฿{displayDeliveryFee})
+            </Text>
+            <Text style={{ fontSize: 11.5, color: '#7F1D1D', marginTop: 2 }}>
+              แตะเปลี่ยนที่อยู่เพื่อปักหมุดภายในระยะ 25 กม. หรือสลับเป็นโหมดรับเองที่ร้านด้านบน
+            </Text>
+          </View>
+        )}
+        <TouchableOpacity
+          style={[
+            styles.placeOrderBtn,
+            Platform.OS === 'web' &&
+              !isOutOfRange &&
+              ({
+                backgroundImage:
+                  'linear-gradient(180deg, #FDE047 0%, #FACC15 55%, #F59E0B 100%)',
+              } as any),
+            (submittingOrder || isOutOfRange) && { opacity: 0.65, backgroundColor: '#E2E8F0' },
+          ]}
+          onPress={handleConfirmOrder}
+          disabled={submittingOrder || isOutOfRange}
+          activeOpacity={0.9}
+        >
+          {submittingOrder ? (
+            <ActivityIndicator color="#111827" />
+          ) : (
+            <Text style={[styles.placeOrderBtnText, isOutOfRange && { color: '#64748B' }]}>
+              {isOutOfRange
+                ? `อยู่นอกพื้นที่ส่ง (เกิน 25 กม.) • ฿${finalTotal}`
+                : isPickup
+                  ? `ชำระผ่านระบบ & ยืนยันรับที่ร้าน • ฿${finalTotal}`
+                  : `ยืนยันการสั่งซื้อ • ฿${finalTotal}`}
+            </Text>
+          )}
+        </TouchableOpacity>
+      </View>
+
+      {/* Address Selection & Pin Modal */}
+      <Modal
+        visible={showAddressModal}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setShowAddressModal(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.modalSheet, { paddingBottom: sheetBottomPad }]}>
+            <View style={styles.modalHeaderRow}>
+              <Text style={styles.modalTitle}>เลือกที่อยู่จัดส่ง</Text>
+              <TouchableOpacity onPress={() => setShowAddressModal(false)}>
+                <Text style={styles.modalCloseText}>✕</Text>
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView style={{ maxHeight: 480 }} showsVerticalScrollIndicator={false}>
+              <Text style={[styles.subSectionLabel, { marginTop: 0, marginBottom: 8 }]}>
+                🗺️ เลื่อนหมุดหรือแตะบน Google Maps เพื่อระบุตำแหน่งจัดส่งให้ตรงจุด
+              </Text>
+              <View style={{ marginBottom: 12 }}>
+                <CustomerGoogleMapPinPicker
+                  lat={selectedAddress?.lat || liveUserCoords.lat}
+                  lng={selectedAddress?.lng || liveUserCoords.lng}
+                  addressLabel={selectedAddress?.address_text || liveUserLocName}
+                  height={250}
+                  shopLat={shopCoords.lat}
+                  shopLng={shopCoords.lng}
+                  shopName={merchantName || 'ร้านอาหารพาร์ทเนอร์'}
+                  onPinChange={handleGoogleMapPinMoved}
+                />
+              </View>
+
+              {addresses.map((addr) => {
+                const isSelected = selectedAddress?.id === addr.id;
+                return (
+                  <TouchableOpacity
+                    key={addr.id}
+                    style={[styles.modalOptionCard, isSelected && styles.modalOptionCardActive]}
+                    onPress={() => {
+                      setSelectedAddress(addr);
+                      setShowAddressModal(false);
+                    }}
+                  >
+                    <Text style={styles.modalOptionTitle}>📍 {addr.label}</Text>
+                    <Text style={styles.modalOptionSub}>{addr.address_text}</Text>
+                    <Text style={{ fontSize: 11, color: '#6B7280', marginTop: 2 }}>
+                      พิกัด: {Number(addr.lat ?? safeLiveLat).toFixed(5)}, {Number(addr.lng ?? safeLiveLng).toFixed(5)}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+
+              <Text style={styles.subSectionLabel}>รายละเอียดที่อยู่จากหมุด Google Maps / เพิ่มจุดสังเกต</Text>
+              <TextInput
+                style={styles.modalInput}
+                placeholder="ชื่อสถานที่ (เช่น บ้าน, ที่ทำงาน)"
+                placeholderTextColor="#9CA3AF"
+                value={newLabel}
+                onChangeText={setNewLabel}
+              />
+              <TextInput
+                style={styles.modalInput}
+                placeholder="ที่อยู่ตามหมุด Google Maps (แก้ไขหรือเพิ่มเติมบ้านเลขที่ได้)..."
+                placeholderTextColor="#9CA3AF"
+                value={newAddressText}
+                onChangeText={setNewAddressText}
+              />
+              <TextInput
+                style={styles.modalInput}
+                placeholder="จุดสังเกตเพิ่มเติม (เช่น รั้วสีขาว, ฝากไว้ที่ป้อมยาม)..."
+                placeholderTextColor="#9CA3AF"
+                value={newDetail}
+                onChangeText={setNewDetail}
+              />
+              <TouchableOpacity
+                style={styles.modalSaveYellowBtn}
+                onPress={handleSaveAddress}
+                disabled={savingAddress}
+              >
+                <Text style={styles.modalSaveYellowText}>
+                  {savingAddress ? 'กำลังบันทึก...' : 'ยืนยันใช้ตำแหน่งหมุดนี้'}
+                </Text>
+              </TouchableOpacity>
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+
+
+
+      {/* Payment Method Modal */}
+      <Modal
+        visible={showPaymentModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowPaymentModal(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.modalSheet, { paddingBottom: sheetBottomPad }]}>
+            <View style={styles.modalHeaderRow}>
+              <Text style={styles.modalTitle}>เลือกช่องทางการชำระเงิน</Text>
+              <TouchableOpacity onPress={() => setShowPaymentModal(false)}>
+                <Text style={styles.modalCloseText}>✕</Text>
+              </TouchableOpacity>
+            </View>
+
+            {/* Primary Payment: Pay Direct to Rider (Disabled when in Pick-up Mode OR total > 500 THB OR New Customer with no completed history) */}
+            <TouchableOpacity
+              style={[
+                styles.modalOptionCard,
+                paymentMethod === 'cash' && !isCashDisabled && styles.modalOptionCardActive,
+                isCashDisabled && { opacity: 0.45, backgroundColor: '#F3F4F6', borderColor: '#E5E7EB' },
+              ]}
+              onPress={() => {
+                if (isCashDisabled) {
+                  showAlert(
+                    'ไม่สามารถเลือกเงินสดได้',
+                    isPickup
+                      ? 'ออเดอร์รับเองที่ร้าน บังคับชำระเงินผ่านระบบเท่านั้น'
+                      : isNewCustomerNoHistory
+                      ? 'สำหรับลูกค้าใหม่หรือลูกค้าที่ยังไม่เคยมีประวัติสั่งสำเร็จ บังคับชำระด้วยพร้อมเพย์ QR เท่านั้น (ระบบจะเปิดให้ใช้เงินสดได้อัตโนมัติเมื่อมีประวัติรับของสำเร็จแล้ว)'
+                      : 'ออเดอร์ยอดเกิน ฿500 บังคับชำระผ่านระบบพร้อมเพย์ QR เพื่อความปลอดภัยของไรเดอร์'
+                  );
+                  return;
+                }
+                setPaymentMethod('cash');
+                setShowPaymentModal(false);
+              }}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                <Text style={styles.modalOptionTitle}>
+                  💵 จ่ายตรงที่ไรเดอร์ (เงินสด / สแกนคนขับ)
+                  {isCashDisabled ? ' [ปิดใช้งาน]' : ''}
+                </Text>
+                {!isCashDisabled && (
+                  <View style={styles.recommendedBadge}>
+                    <Text style={styles.recommendedBadgeText}>ปลดล็อกแล้ว (ประวัติรับของดี)</Text>
+                  </View>
+                )}
+              </View>
+              <Text style={styles.modalOptionSub}>
+                {isPickup
+                  ? '⚠️ ออเดอร์รับเองที่ร้านไม่สามารถจ่ายเงินสดได้ บังคับชำระผ่านระบบเท่านั้น'
+                  : isNewCustomerNoHistory
+                  ? '🔒 สำหรับลูกค้าใหม่ที่ยังไม่เคยมีประวัติสั่งสำเร็จ บังคับจ่ายพร้อมเพย์ QR เท่านั้น (เปิดให้ใช้เงินสดเมื่อมีประวัติรับของดีแล้ว)'
+                  : isOverCashLimit
+                  ? '⚠️ ยอดรวมเกิน ฿500 บังคับชำระผ่านระบบพร้อมเพย์ QR เท่านั้น'
+                  : 'จ่ายตรงกับไรเดอร์เมื่อได้รับสินค้า • จำกัดยอดไม่เกิน ฿500'}
+              </Text>
+            </TouchableOpacity>
+
+            {/* Secondary Payment: Pay via Platform */}
+            <TouchableOpacity
+              style={[
+                styles.modalOptionCard,
+                paymentMethod === 'promptpay' && styles.modalOptionCardActive,
+                isPickup && { borderColor: '#FACC15', backgroundColor: '#FEFCE8' },
+              ]}
+              onPress={() => {
+                setPaymentMethod('promptpay');
+                setShowPaymentModal(false);
+              }}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                <Text style={styles.modalOptionTitle}>👛 ชำระผ่านระบบ (พร้อมเพย์ QR / วอลเล็ท)</Text>
+                {isPickup && (
+                  <View style={[styles.recommendedBadge, { backgroundColor: '#FACC15' }]}>
+                    <Text style={[styles.recommendedBadgeText, { color: '#111827' }]}>บังคับสำหรับรับที่ร้าน</Text>
+                  </View>
+                )}
+              </View>
+              <Text style={styles.modalOptionSub}>
+                สแกน QR Code และส่งยอดเงินเข้าระบบร้านค้าทันที (ลูกค้ารับที่ร้านได้โดยตรง)
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safeContainer: {
+    flex: 1,
+    backgroundColor: '#FFFFFF',
+  },
+  topHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 18,
+    paddingVertical: 14,
+    backgroundColor: '#FFFFFF',
+    borderBottomWidth: 1,
+    borderBottomColor: '#F8FAFC',
+  },
+  headerIconBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerBackArrow: {
+    fontSize: 22,
+    color: '#111827',
+    ...makeFontStyle('700'),
+  },
+  headerTitle: {
+    fontSize: 19,
+    color: '#111827',
+    ...makeFontStyle('800'),
+  },
+  scrollView: {
+    flex: 1,
+  },
+  scrollContent: {
+    paddingHorizontal: 20,
+    paddingTop: 14,
+    paddingBottom: 120,
+  },
+  sectionHeading: {
+    fontSize: 15.5,
+    color: '#111827',
+    marginBottom: 12,
+    ...makeFontStyle('800'),
+  },
+  optionCardRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 8,
+  },
+  leftIconCircle: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: '#F3F4F6',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 14,
+  },
+  optionMiddle: {
+    flex: 1,
+    marginRight: 10,
+  },
+  optionPrimaryTitle: {
+    fontSize: 15,
+    color: '#111827',
+    marginBottom: 2,
+    ...makeFontStyle('800'),
+  },
+  optionSubText: {
+    fontSize: 12.5,
+    color: '#6B7280',
+    lineHeight: 18,
+    ...makeFontStyle('500'),
+  },
+  changeLinkText: {
+    fontSize: 13.5,
+    color: '#374151',
+    ...makeFontStyle('700'),
+  },
+  singleDeliveryBadge: {
+    backgroundColor: '#FEF08A',
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#FACC15',
+  },
+  singleDeliveryBadgeText: {
+    fontSize: 11,
+    color: '#854D0E',
+    ...makeFontStyle('800'),
+  },
+  sectionDivider: {
+    height: 1,
+    backgroundColor: '#F1F5F9',
+    marginVertical: 18,
+  },
+  addPaymentRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 12,
+    paddingVertical: 6,
+  },
+  addPaymentIconBox: {
+    width: 28,
+    height: 28,
+    borderRadius: 8,
+    borderWidth: 1.5,
+    borderColor: '#D1D5DB',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 12,
+    marginLeft: 8,
+  },
+  addPaymentLabel: {
+    fontSize: 13.5,
+    color: '#374151',
+    ...makeFontStyle('600'),
+  },
+  noteInputWrap: {
+    marginTop: 14,
+  },
+  noteInput: {
+    backgroundColor: '#F9FAFB',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    fontSize: 13.5,
+    color: '#111827',
+  },
+  summaryBlock: {
+    gap: 10,
+  },
+  summaryRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  summaryLabel: {
+    fontSize: 14.5,
+    color: '#4B5563',
+    ...makeFontStyle('500'),
+  },
+  summaryVal: {
+    fontSize: 15,
+    color: '#111827',
+    ...makeFontStyle('700'),
+  },
+  totalLabel: {
+    fontSize: 16,
+    color: '#111827',
+    ...makeFontStyle('800'),
+  },
+  totalVal: {
+    fontSize: 22,
+    color: '#111827',
+    ...makeFontStyle('900'),
+  },
+  bottomBar: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 20,
+    paddingVertical: 14,
+    borderTopWidth: 1,
+    borderTopColor: '#F1F5F9',
+  },
+  placeOrderBtn: {
+    backgroundColor: '#FACC15',
+    borderRadius: 28,
+    paddingVertical: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#EAB308',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.28,
+    shadowRadius: 10,
+    elevation: 4,
+  },
+  placeOrderBtnText: {
+    fontSize: 16.5,
+    color: '#111827',
+    ...makeFontStyle('800'),
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    justifyContent: 'flex-end',
+  },
+  modalSheet: {
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    padding: 20,
+  },
+  modalHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 14,
+  },
+  modalTitle: {
+    fontSize: 18,
+    color: '#111827',
+    ...makeFontStyle('800'),
+  },
+  modalCloseText: {
+    fontSize: 18,
+    color: '#6B7280',
+    padding: 4,
+  },
+  modalOptionCard: {
+    padding: 14,
+    borderRadius: 14,
+    backgroundColor: '#F9FAFB',
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    marginBottom: 10,
+  },
+  modalOptionCardActive: {
+    backgroundColor: '#FEF9C3',
+    borderColor: '#FACC15',
+  },
+  modalOptionTitle: {
+    fontSize: 15,
+    color: '#111827',
+    marginBottom: 3,
+    ...makeFontStyle('800'),
+  },
+  modalOptionSub: {
+    fontSize: 12.5,
+    color: '#4B5563',
+    ...makeFontStyle('500'),
+  },
+  subSectionLabel: {
+    fontSize: 13.5,
+    color: '#6B7280',
+    marginTop: 12,
+    marginBottom: 8,
+    ...makeFontStyle('700'),
+  },
+  presetRow: {
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    backgroundColor: '#F3F4F6',
+    borderRadius: 10,
+    marginBottom: 6,
+  },
+  presetRowText: {
+    fontSize: 13.5,
+    color: '#111827',
+    ...makeFontStyle('600'),
+  },
+  modalInput: {
+    backgroundColor: '#F9FAFB',
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    fontSize: 14,
+    color: '#111827',
+    marginBottom: 8,
+  },
+  modalSaveYellowBtn: {
+    backgroundColor: '#FACC15',
+    paddingVertical: 13,
+    borderRadius: 14,
+    alignItems: 'center',
+    marginTop: 4,
+    marginBottom: 12,
+  },
+  modalSaveYellowText: {
+    fontSize: 14.5,
+    color: '#111827',
+    ...makeFontStyle('800'),
+  },
+  recommendedBadge: {
+    backgroundColor: '#FEF9C3',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#FACC15',
+  },
+  recommendedBadgeText: {
+    fontSize: 11,
+    color: '#854D0E',
+    ...makeFontStyle('800'),
+  },
+  deliveryModeToggleRow: {
+    flexDirection: 'row',
+    backgroundColor: '#F3F4F6',
+    borderRadius: 24,
+    padding: 4,
+    marginBottom: 16,
+  },
+  deliveryModeBtn: {
+    flex: 1,
+    paddingVertical: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 20,
+  },
+  deliveryModeBtnActive: {
+    backgroundColor: '#FACC15',
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.08,
+    shadowRadius: 4,
+    elevation: 2,
+  },
+  deliveryModeBtnText: {
+    fontSize: 13.5,
+    color: '#6B7280',
+    ...makeFontStyle('700'),
+  },
+  deliveryModeBtnTextActive: {
+    color: '#111827',
+    ...makeFontStyle('800'),
+  },
+  pickupHighlightCard: {
+    backgroundColor: '#FFFBEB',
+    borderRadius: 16,
+    borderWidth: 1.5,
+    borderColor: '#FACC15',
+    padding: 14,
+    marginBottom: 6,
+  },
+  pickupHighlightHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  pickupHighlightIconBox: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: '#FEF08A',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 10,
+  },
+  pickupHighlightTitle: {
+    fontSize: 15,
+    color: '#111827',
+    ...makeFontStyle('800'),
+  },
+  pickupHighlightSub: {
+    fontSize: 12,
+    color: '#78350F',
+    marginTop: 2,
+    ...makeFontStyle('500'),
+  },
+  freeFeeBadge: {
+    backgroundColor: '#DCFCE7',
+    borderWidth: 1,
+    borderColor: '#86EFAC',
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  freeFeeBadgeText: {
+    fontSize: 11.5,
+    color: '#15803D',
+    ...makeFontStyle('800'),
+  },
+  pickupNoticeBox: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 12,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+  },
+  pickupNoticeTitle: {
+    fontSize: 12.5,
+    color: '#92400E',
+    marginBottom: 4,
+    ...makeFontStyle('800'),
+  },
+  pickupNoticeItem: {
+    fontSize: 12,
+    color: '#4B5563',
+    lineHeight: 18,
+    ...makeFontStyle('500'),
+  },
+});

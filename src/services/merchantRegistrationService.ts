@@ -1,16 +1,33 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../lib/supabase';
+import { resolveGeographyFromInput } from '../constants/thaiGeography';
 import type { UserProfile, MerchantProfile } from '../types/database.types';
 import { AdminNotificationService } from './adminNotificationService';
+import { StorageUploadService } from './storageUploadService';
 import { sendUserNotification } from './notificationService';
+import {
+  filterOutDisqualifiedPending,
+  isDisqualificationReason,
+  purgeDisqualifiedUser,
+} from './registrationFilter';
+import { isSingleRoleApp } from '../config/appVariant';
+import { formatAuthErrorMessage } from '../utils/authCopy';
+import { LaundryService } from './laundryService';
+import { DEFAULT_LAUNDRY_TIERS, type LaundryProviderMode } from '../utils/laundryPricing';
 
 export interface MerchantRegisterInput {
+  existingUserId?: number;
+  existingAuthUid?: string;
   fullName: string;
   phone: string;
   email?: string;
   password?: string;
   shopName: string;
   category: string;
+  businessType?: 'food' | 'laundry';
+  laundryProviderMode?: LaundryProviderMode;
+  detergentSachetPrice?: number;
+  softenerSachetPrice?: number;
   description?: string;
   prepTimeMin?: number;
   addressText: string;
@@ -21,6 +38,15 @@ export interface MerchantRegisterInput {
   bankAccountName: string;
   agreedGpTier: boolean;
   storefrontPhotoUri?: string;
+  nationalId?: string;
+  idCardPhotoUri?: string;
+  passbookPhotoUri?: string;
+  vatEnabled?: boolean;
+  vatRate?: number;
+  vatMode?: 'exclusive' | 'inclusive';
+  taxId?: string;
+  taxRegisteredName?: string;
+  taxBranchCode?: string;
 }
 
 export const STORAGE_KEY_PENDING_MERCHANTS = 'dumri_pending_merchants';
@@ -54,18 +80,56 @@ export class MerchantRegistrationService {
       throw new Error('กรุณาระบุข้อมูลธนาคารและเลขบัญชีสำหรับรับเงินโอนค่าอาหาร');
     }
 
-    const userId = (Date.now() % 90000) + 10000;
+    let userId = input.existingUserId && input.existingUserId > 0
+      ? input.existingUserId
+      : (Date.now() % 90000) + 10000;
+    let authUid = input.existingAuthUid || `merchant_uid_${userId}`;
+    let hasAuthenticatedSession = false;
+
+    // 1. If authenticated with a real Supabase Auth JWT (OAuth or freshly registered user),
+    //    link their real public.users row via fn_link_partner_application so user_id matches RLS!
+    const { data: sessData } = await supabase.auth.getSession();
+    const liveSession = sessData?.session;
+    if (
+      liveSession?.user &&
+      liveSession.access_token &&
+      !liveSession.access_token.startsWith('token-')
+    ) {
+      hasAuthenticatedSession = true;
+      authUid = liveSession.user.id;
+      const { data: linkedUserId, error: linkErr } = await supabase.rpc(
+        'fn_link_partner_application',
+        {
+          p_role: 'merchant',
+          p_full_name: input.fullName.trim(),
+          p_phone: cleanPhone,
+          p_email: input.email?.trim() || null,
+        }
+      );
+      if (linkErr) {
+        throw new Error(
+          formatAuthErrorMessage(
+            linkErr.message || 'ไม่สามารถเชื่อมต่อข้อมูลบัญชีร้านค้ากับระบบได้',
+            { expectedRole: 'merchant', isSingleRoleApp }
+          )
+        );
+      }
+      if (linkedUserId && Number(linkedUserId) > 0) {
+        userId = Number(linkedUserId);
+      }
+    }
+
     const nowIso = new Date().toISOString();
 
     const userProfile: UserProfile = {
       id: userId,
-      auth_uid: `merchant_uid_${userId}`,
+      auth_uid: authUid,
       phone: cleanPhone,
       full_name: input.fullName.trim(),
       email: input.email?.trim() || `${cleanPhone}@dumri.app`,
       role: 'merchant',
       status: 'pending', // Pending admin approval
-      avatar_url: 'https://images.unsplash.com/photo-1555396273-367ea4eb4db5?q=80&w=200',
+      avatar_url: null,
       created_at: nowIso,
     };
 
@@ -75,6 +139,93 @@ export class MerchantRegistrationService {
       .replace(/[^a-z0-9]/g, '-')
       .replace(/-+/g, '-') || `shop-${userId}`;
 
+    const resolvedGeo = resolveGeographyFromInput({
+      address: input.addressText.trim(),
+      lat: input.lat || 16.9688,
+      lng: input.lng || 103.2185,
+    });
+
+    let persistedStorefrontUrl: string | null = null;
+    if (input.storefrontPhotoUri) {
+      if (/^https?:\/\//i.test(input.storefrontPhotoUri)) {
+        persistedStorefrontUrl = input.storefrontPhotoUri;
+      } else {
+        try {
+          const uploadedStorefront = await StorageUploadService.uploadMerchantMedia(
+            userId,
+            'storefront',
+            input.storefrontPhotoUri
+          );
+          persistedStorefrontUrl = uploadedStorefront.url;
+        } catch (storefrontErr: any) {
+          // Fallback to private kyc-documents bucket (always writable by own user_id)
+          try {
+            const uploadedFallback = await StorageUploadService.uploadKycDocument(
+              userId,
+              'storefront',
+              input.storefrontPhotoUri
+            );
+            persistedStorefrontUrl = uploadedFallback.path;
+          } catch (fallbackErr: any) {
+            if (hasAuthenticatedSession) {
+              throw new Error(
+                fallbackErr?.message ||
+                  storefrontErr?.message ||
+                  'อัปโหลดรูปถ่ายหน้าร้านไม่สำเร็จ กรุณาลองเลือกรูปใหม่อีกครั้ง'
+              );
+            }
+          }
+        }
+      }
+    }
+
+    let persistedIdCardPath: string | null = null;
+    if (input.idCardPhotoUri) {
+      if (/^https?:\/\//i.test(input.idCardPhotoUri)) {
+        persistedIdCardPath = input.idCardPhotoUri;
+      } else {
+        try {
+          const uploadedId = await StorageUploadService.uploadKycDocument(
+            userId,
+            'id_card',
+            input.idCardPhotoUri
+          );
+          persistedIdCardPath = uploadedId.path;
+        } catch (idErr: any) {
+          if (hasAuthenticatedSession) {
+            throw new Error(
+              idErr?.message || 'อัปโหลดรูปถ่ายบัตรประชาชนไม่สำเร็จ กรุณาลองเลือกรูปใหม่อีกครั้ง'
+            );
+          }
+        }
+      }
+    }
+
+    let persistedPassbookPath: string | null = null;
+    if (input.passbookPhotoUri) {
+      if (/^https?:\/\//i.test(input.passbookPhotoUri)) {
+        persistedPassbookPath = input.passbookPhotoUri;
+      } else {
+        try {
+          const uploadedPassbook = await StorageUploadService.uploadKycDocument(
+            userId,
+            'passbook',
+            input.passbookPhotoUri
+          );
+          persistedPassbookPath = uploadedPassbook.path;
+        } catch (pbErr: any) {
+          if (hasAuthenticatedSession) {
+            throw new Error(
+              pbErr?.message || 'อัปโหลดรูปถ่ายหน้าสมุดบัญชีไม่สำเร็จ กรุณาลองเลือกรูปใหม่อีกครั้ง'
+            );
+          }
+        }
+      }
+    }
+
+    const cleanBankAccountName = input.bankAccountName.trim();
+    const cleanNationalId = input.nationalId ? input.nationalId.replace(/[^0-9]/g, '') : null;
+
     const merchantProfile: MerchantProfile = {
       user_id: userId,
       shop_name: input.shopName.trim(),
@@ -83,19 +234,29 @@ export class MerchantRegistrationService {
       description: input.description?.trim() || 'ร้านอาหารพาร์ทเนอร์ Dumri Delivery',
       phone: cleanPhone,
       address_text: input.addressText.trim(),
-      lat: input.lat || 16.1914,
-      lng: input.lng || 103.2893,
-      zone_id: 1,
-      gp_tier_id: 4, // Tier 1 (ร้านใหม่ 5% min_monthly_orders: 0)
-      cover_url: 'https://images.unsplash.com/photo-1555396273-367ea4eb4db5?q=80&w=600',
-      is_open: true,
+      lat: input.lat || 16.9688,
+      lng: input.lng || 103.2185,
+      zone_id: resolvedGeo.zone_id ?? null,
+      gp_tier_id: null,
+      cover_url: persistedStorefrontUrl,
+      is_open: false,
       is_verified: false,
       prep_time_min: input.prepTimeMin || 15,
-      rating_avg: 5.0,
+      rating_avg: 0,
       rating_count: 0,
       bank_name: input.bankName.trim(),
       bank_account: input.bankAccount.trim(),
-      storefront_image_url: input.storefrontPhotoUri || null,
+      bank_account_name: cleanBankAccountName || null,
+      national_id: cleanNationalId,
+      storefront_image_url: persistedStorefrontUrl,
+      id_card_photo_url: persistedIdCardPath,
+      passbook_photo_url: persistedPassbookPath,
+      vat_enabled: Boolean(input.vatEnabled),
+      vat_rate: input.vatEnabled ? Number(input.vatRate ?? 7) : 7,
+      vat_mode: input.vatMode === 'inclusive' ? 'inclusive' : 'exclusive',
+      tax_id: input.taxId ? input.taxId.replace(/[^0-9]/g, '') : null,
+      tax_registered_name: input.taxRegisteredName?.trim() || null,
+      tax_branch_code: input.taxBranchCode?.trim() || 'สำนักงานใหญ่',
     };
 
     // Contract agreement record metadata
@@ -110,43 +271,89 @@ export class MerchantRegistrationService {
       ],
       initial_tier: 1,
       initial_gp_percent: 5.0,
-      bank_account_holder: input.bankAccountName.trim() || input.fullName.trim(),
+      bank_account_holder: cleanBankAccountName,
       bank_name: input.bankName.trim(),
       bank_account: input.bankAccount.trim(),
       payout_rule: 'On-demand withdrawal transfer by Admin (โอนตามยอดถอนจริง)',
     };
 
-    // 1. Try Supabase registration in background
+    // 1b. Persist real merchant_profiles row in Supabase under authenticated user_id
     try {
-      await supabase.rpc('fn_register_profile', {
-        p_full_name: input.fullName.trim(),
-        p_phone: cleanPhone,
-        p_role: 'merchant',
-        p_email: input.email?.trim() || undefined,
-      });
+      if (!hasAuthenticatedSession) {
+        await supabase.rpc('fn_register_profile', {
+          p_full_name: input.fullName.trim(),
+          p_phone: cleanPhone,
+          p_role: 'merchant',
+          p_email: input.email?.trim() || undefined,
+        });
+      }
 
-      await supabase.from('merchant_profiles').upsert({
-        user_id: userId,
-        shop_name: merchantProfile.shop_name,
-        shop_slug: merchantProfile.shop_slug,
-        category: merchantProfile.category,
-        description: merchantProfile.description,
-        phone: cleanPhone,
-        address_text: merchantProfile.address_text,
-        lat: merchantProfile.lat,
-        lng: merchantProfile.lng,
-        bank_name: merchantProfile.bank_name,
-        bank_account: merchantProfile.bank_account,
-        gp_tier_id: 4,
-        is_verified: false,
-        prep_time_min: merchantProfile.prep_time_min,
-        storefront_image_url: merchantProfile.storefront_image_url,
-      });
+      const { error: mpErr } = await supabase.from('merchant_profiles').upsert(
+        {
+          user_id: userId,
+          shop_name: merchantProfile.shop_name,
+          shop_slug: merchantProfile.shop_slug,
+          category: merchantProfile.category,
+          description: merchantProfile.description,
+          phone: cleanPhone,
+          address_text: merchantProfile.address_text,
+          lat: merchantProfile.lat,
+          lng: merchantProfile.lng,
+          zone_id: merchantProfile.zone_id,
+          bank_name: merchantProfile.bank_name,
+          bank_account: merchantProfile.bank_account,
+          bank_account_name: merchantProfile.bank_account_name ?? null,
+          national_id: merchantProfile.national_id ?? null,
+          is_verified: false,
+          is_open: false,
+          prep_time_min: merchantProfile.prep_time_min,
+          cover_url: merchantProfile.cover_url,
+          storefront_image_url: merchantProfile.storefront_image_url,
+          id_card_photo_url: merchantProfile.id_card_photo_url ?? null,
+          passbook_photo_url: merchantProfile.passbook_photo_url ?? null,
+          vat_enabled: merchantProfile.vat_enabled ?? false,
+          vat_rate: merchantProfile.vat_rate ?? 7,
+          vat_mode: merchantProfile.vat_mode ?? 'exclusive',
+          tax_id: merchantProfile.tax_id ?? null,
+          tax_registered_name: merchantProfile.tax_registered_name ?? null,
+          tax_branch_code: merchantProfile.tax_branch_code ?? 'สำนักงานใหญ่',
+          business_type: input.businessType === 'laundry' ? 'laundry' : 'food',
+          laundry_provider_mode:
+            input.businessType === 'laundry'
+              ? input.laundryProviderMode || 'open_self_service'
+              : null,
+          detergent_sachet_price:
+            input.businessType === 'laundry' ? Number(input.detergentSachetPrice ?? 5) : 5,
+          softener_sachet_price:
+            input.businessType === 'laundry' ? Number(input.softenerSachetPrice ?? 5) : 5,
+        },
+        { onConflict: 'user_id' }
+      );
+      if (mpErr && hasAuthenticatedSession) {
+        throw new Error(`บันทึกข้อมูลร้านค้าไม่สำเร็จ: ${mpErr.message}`);
+      }
+
+      if (input.businessType === 'laundry' && hasAuthenticatedSession) {
+        await LaundryService.saveMerchantLaundryConfig(userId, {
+          providerMode: input.laundryProviderMode || 'open_self_service',
+          spotName: input.shopName.trim(),
+          addressText: input.addressText.trim(),
+          lat: input.lat || 16.9688,
+          lng: input.lng || 103.2185,
+          detergentSachetPrice: Number(input.detergentSachetPrice ?? 5),
+          softenerSachetPrice: Number(input.softenerSachetPrice ?? 5),
+          supportsFold: true,
+          tiers: DEFAULT_LAUNDRY_TIERS.map((t) => ({ ...t, merchant_id: userId })),
+        });
+      }
     } catch (err: any) {
+      if (hasAuthenticatedSession) {
+        throw err;
+      }
       console.warn('Supabase merchant registration background note:', err?.message);
     }
 
-    // 2. Save to pending admin queue in AsyncStorage
+    // 2. Save to pending admin queue in AsyncStorage (never store plaintext password!)
     const pendingItem = {
       user_id: userId,
       full_name: input.fullName.trim(),
@@ -156,8 +363,14 @@ export class MerchantRegistrationService {
       created_at: nowIso,
       title: input.shopName.trim(),
       info: `หมวด: ${input.category} · ${input.addressText.trim()} (GP ขั้นบันได 5%-10%)`,
-      bank: `${input.bankName.trim()} (${input.bankAccount.trim()}) · ${input.bankAccountName || input.fullName}`,
-      storefront_image_url: input.storefrontPhotoUri || null,
+      bank_name: input.bankName.trim(),
+      bank_account: input.bankAccount.trim(),
+      bank_account_name: cleanBankAccountName || null,
+      bank: `${input.bankName.trim()} (${input.bankAccount.trim()})${cleanBankAccountName ? ` · ${cleanBankAccountName}` : ''}`,
+      storefront_image_url: persistedStorefrontUrl,
+      id_card_photo_url: persistedIdCardPath,
+      passbook_photo_url: persistedPassbookPath,
+      national_id: cleanNationalId,
       merchant_profile: merchantProfile,
       contract: contractAgreement,
     };
@@ -165,7 +378,7 @@ export class MerchantRegistrationService {
     try {
       const rawPending = await AsyncStorage.getItem(STORAGE_KEY_PENDING_MERCHANTS);
       const list = rawPending ? JSON.parse(rawPending) : [];
-      const idx = list.findIndex((m: any) => m.user_id === userId);
+      const idx = list.findIndex((m: any) => m.user_id === userId || m.phone === cleanPhone);
       const pendingData = {
         ...pendingItem,
         status: 'pending',
@@ -183,7 +396,7 @@ export class MerchantRegistrationService {
       const rawRejected = await AsyncStorage.getItem('dumri_rejected_applications');
       if (rawRejected) {
         const rejList = JSON.parse(rawRejected);
-        const filtered = rejList.filter((item: any) => item.user_id !== userId);
+        const filtered = rejList.filter((item: any) => item.user_id !== userId && item.phone !== cleanPhone);
         await AsyncStorage.setItem('dumri_rejected_applications', JSON.stringify(filtered));
       }
 
@@ -192,7 +405,14 @@ export class MerchantRegistrationService {
       await AsyncStorage.setItem('dumri_merchant_contract', JSON.stringify(contractAgreement));
       await AsyncStorage.setItem(`dumri_merchant_profile_${userId}`, JSON.stringify(merchantProfile));
 
-      // 3. Dispatch real-time alert and notification to Admin screen
+      // Save to registered users registry for authentication
+      const rawReg = await AsyncStorage.getItem('dumri_registered_users_v1');
+      const regList = rawReg ? JSON.parse(rawReg) : [];
+      const filteredUsers = Array.isArray(regList) ? regList.filter((u: any) => u.phone !== cleanPhone) : [];
+      filteredUsers.push(userProfile);
+      await AsyncStorage.setItem('dumri_registered_users_v1', JSON.stringify(filteredUsers));
+
+      // 3. Dispatch real-time alert and notification to targeted zone Verifiers + Super Admin
       await AdminNotificationService.notifyNewMerchant({
         userId,
         fullName: input.fullName.trim(),
@@ -201,7 +421,13 @@ export class MerchantRegistrationService {
         category: input.category,
         bankName: input.bankName.trim(),
         bankAccount: input.bankAccount.trim(),
-        storefrontPhotoUri: input.storefrontPhotoUri,
+        storefrontPhotoUri: persistedStorefrontUrl || undefined,
+        addressText: merchantProfile.address_text,
+        zoneId: merchantProfile.zone_id,
+        provinceName: resolvedGeo.province_name,
+        districtName: resolvedGeo.district_name,
+        lat: merchantProfile.lat,
+        lng: merchantProfile.lng,
       });
     } catch (err: any) {
       console.warn('AsyncStorage pending save error:', err);
@@ -219,7 +445,8 @@ export class MerchantRegistrationService {
   static async getPendingMerchants(): Promise<any[]> {
     try {
       const raw = await AsyncStorage.getItem(STORAGE_KEY_PENDING_MERCHANTS);
-      return raw ? JSON.parse(raw) : [];
+      const parsed = raw ? JSON.parse(raw) : [];
+      return await filterOutDisqualifiedPending(Array.isArray(parsed) ? parsed : [], 'merchant');
     } catch {
       return [];
     }
@@ -263,12 +490,13 @@ export class MerchantRegistrationService {
         await AsyncStorage.setItem(`dumri_merchant_profile_${userId}`, JSON.stringify(prof));
       }
 
-      // Notify merchant that account is approved
+      // Notify merchant locally (authoritative DB notification is inserted by fn_admin_verify_user)
       await sendUserNotification(userId, {
         type: 'approval',
         title: '🎉 บัญชีร้านค้าของคุณได้รับการอนุมัติแล้ว!',
         body: 'ยินดีต้อนรับสู่ Dumri Delivery ร้านอาหารของคุณเปิดให้บริการและพร้อมรับออเดอร์แล้วครับ',
         data: { status: 'active', is_verified: true, role: 'merchant' },
+        skipDbInsert: true,
       });
     } catch (err) {
       console.warn('Error approving merchant locally:', err);
@@ -281,6 +509,13 @@ export class MerchantRegistrationService {
   static async rejectMerchant(userId: number, reason: string): Promise<void> {
     try {
       const cleanReason = reason.trim() || 'เอกสารไม่ชัดเจนหรือไม่ครบถ้วนตามเงื่อนไข กรุณาแก้ไขและส่งใหม่';
+
+      // If reason indicates disqualification/cancellation, purge completely instead of setting needs_revision!
+      if (isDisqualificationReason(cleanReason)) {
+        await this.disqualifyMerchant(userId, cleanReason);
+        return;
+      }
+
       const nowIso = new Date().toISOString();
 
       // 1. Update status in pending merchants to 'needs_revision' (keep visible in Admin verify)
@@ -341,12 +576,13 @@ export class MerchantRegistrationService {
         await AsyncStorage.setItem(`dumri_merchant_profile_${userId}`, JSON.stringify(prof));
       }
 
-      // 5. Send notification to merchant applicant (Push + In-app + Supabase)
+      // 5. Send notification to merchant applicant (local cache; DB notification inserted by RPC)
       await sendUserNotification(userId, {
         type: 'rejection',
         title: '⚠️ ใบสมัครร้านอาหารไม่ผ่านการอนุมัติ / ขอให้แก้ไขเอกสาร',
         body: `เหตุผล: ${cleanReason} กรุณาเข้าสู่ระบบเพื่อแก้ไขและส่งเอกสารใหม่`,
         data: { status: 'needs_revision', rejection_reason: cleanReason, role: 'merchant' },
+        skipDbInsert: true,
       });
     } catch (err) {
       console.warn('Error rejecting merchant locally:', err);
@@ -362,39 +598,8 @@ export class MerchantRegistrationService {
       const disqualificationReason = reason?.trim() || 'ไม่ผ่านคุณสมบัติตามเกณฑ์ที่ระบบกำหนด';
       const nowIso = new Date().toISOString();
 
-      // 1. Remove completely from pending merchants so it disappears from Admin verification
-      const raw = await AsyncStorage.getItem(STORAGE_KEY_PENDING_MERCHANTS);
-      if (raw) {
-        const list = JSON.parse(raw);
-        const filtered = list.filter((m: any) => m.user_id !== userId);
-        await AsyncStorage.setItem(STORAGE_KEY_PENDING_MERCHANTS, JSON.stringify(filtered));
-      }
-
-      // 2. Record in disqualified applications archive
-      const rawArchived = await AsyncStorage.getItem('dumri_disqualified_applications');
-      const archivedList = rawArchived ? JSON.parse(rawArchived) : [];
-      const archIdx = archivedList.findIndex((item: any) => item.user_id === userId);
-      const archItem = {
-        user_id: userId,
-        role: 'merchant',
-        status: 'disqualified',
-        reason: disqualificationReason,
-        disqualified_at: nowIso,
-      };
-      if (archIdx !== -1) {
-        archivedList[archIdx] = archItem;
-      } else {
-        archivedList.unshift(archItem);
-      }
-      await AsyncStorage.setItem('dumri_disqualified_applications', JSON.stringify(archivedList));
-
-      // 3. Remove from rejected applications if present
-      const rawRejected = await AsyncStorage.getItem('dumri_rejected_applications');
-      if (rawRejected) {
-        const rejList = JSON.parse(rawRejected);
-        const filtered = rejList.filter((item: any) => item.user_id !== userId);
-        await AsyncStorage.setItem('dumri_rejected_applications', JSON.stringify(filtered));
-      }
+      // Purge completely from pending & rejected queues and record in disqualified archive
+      await purgeDisqualifiedUser(userId, 'merchant', disqualificationReason);
 
       // 4. Update active profile if currently logged in
       const activeRaw = await AsyncStorage.getItem('dumri_active_profile');
@@ -423,6 +628,7 @@ export class MerchantRegistrationService {
         title: '❌ ใบสมัครไม่ผ่านคุณสมบัติ',
         body: `ใบสมัครเปิดร้านอาหารของคุณไม่ผ่านการพิจารณา (${disqualificationReason})`,
         data: { status: 'disqualified', role: 'merchant' },
+        skipDbInsert: true,
       });
     } catch (err) {
       console.warn('Error disqualifying merchant locally:', err);

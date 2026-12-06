@@ -1,0 +1,204 @@
+name: Build Dumri Android APKs (Free Local EAS)
+
+on:
+  workflow_dispatch:
+    inputs:
+      variants:
+        description: 'เลือกแอปที่จะบิลด์ (all = ทั้ง 4 แอปพร้อมกัน)'
+        required: true
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - customer
+          - rider
+          - merchant
+          - admin
+      publish_release:
+        description: 'สร้าง GitHub Release เพื่อให้กดโหลดไฟล์ .apk จากมือถือได้ทันที (ไม่ต้องแตก .zip)'
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    name: Select App Matrix
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      matrix: ${{ steps.set-matrix.outputs.matrix }}
+    steps:
+      - name: Compute build matrix
+        id: set-matrix
+        env:
+          SELECTED_VARIANT: ${{ inputs.variants }}
+        run: |
+          node -e '
+            const allApps = [
+              { variant: "customer", profile: "preview", display_name: "Dumri (Customer)", apk_prefix: "dumri-customer" },
+              { variant: "rider", profile: "preview-rider", display_name: "Dumri Rider", apk_prefix: "dumri-rider" },
+              { variant: "merchant", profile: "preview-merchant", display_name: "Dumri Merchant", apk_prefix: "dumri-merchant" },
+              { variant: "admin", profile: "preview-admin", display_name: "DUMRI BACK (Admin)", apk_prefix: "dumri-admin" }
+            ];
+            const selected = (process.env.SELECTED_VARIANT || "all").trim();
+            const filtered = selected === "all" ? allApps : allApps.filter((a) => a.variant === selected);
+            if (filtered.length === 0) {
+              console.error("Invalid variant selection:", selected);
+              process.exit(1);
+            }
+            const fs = require("node:fs");
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `matrix=${JSON.stringify(filtered)}\n`);
+          '
+
+  build:
+    name: Build APK (${{ matrix.app.display_name }})
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        app: ${{ fromJson(needs.prepare.outputs.matrix) }}
+
+    steps:
+      - name: Verify EXPO_TOKEN secret is configured
+        env:
+          HAS_EXPO_TOKEN: ${{ secrets.EXPO_TOKEN != '' }}
+        run: |
+          if [ "$HAS_EXPO_TOKEN" != "true" ]; then
+            echo "::error::ยังไม่ได้ตั้งค่า EXPO_TOKEN ใน GitHub Repository Secrets!"
+            echo "วิธีตั้งค่า (ทำครั้งเดียว):"
+            echo "1. สร้าง Access Token ที่ https://expo.dev/accounts/dumris-team/settings/access-tokens"
+            echo "2. ไปที่ GitHub Repo -> Settings -> Secrets and variables -> Actions -> New repository secret"
+            echo "3. ตั้งชื่อ Secret ว่า EXPO_TOKEN แล้ววาง Token ลงไป"
+            exit 1
+          fi
+
+      - name: Free disk space on runner for Android NDK + Gradle
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost || true
+
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Set up Temurin JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Android SDK & accept licenses
+        uses: android-actions/setup-android@v3
+
+      - name: Accept Android SDK licenses
+        run: |
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+
+      - name: Set up Expo and EAS CLI
+        uses: expo/expo-github-action@v8
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
+
+      - name: Install dependencies (includes postinstall router patch)
+        run: npm install --no-audit --no-fund
+
+      - name: Read Expo app config & versionCode
+        id: meta
+        env:
+          APP_VARIANT: ${{ matrix.app.variant }}
+          EXPO_PUBLIC_APP_VARIANT: ${{ matrix.app.variant }}
+        run: |
+          npx expo config --json > /tmp/expo-config.json
+          node -e '
+            const fs = require("node:fs");
+            const cfg = JSON.parse(fs.readFileSync("/tmp/expo-config.json", "utf8"));
+            const exp = cfg.expo || cfg;
+            const vc = exp?.android?.versionCode;
+            const pkg = exp?.android?.package;
+            const rt = exp?.runtimeVersion;
+            const expectedVariant = "${{ matrix.app.variant }}";
+            if (!vc || !pkg || rt !== `1.0.0-${expectedVariant}`) {
+              console.error("Invalid Expo config:", { vc, pkg, rt, expectedVariant });
+              process.exit(1);
+            }
+            console.log(`Building ${exp.name} (${pkg}) versionCode=${vc} runtimeVersion=${rt}`);
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `version_code=${vc}\n`);
+          '
+
+      - name: Build Android APK locally (uses 0 EAS cloud quota & preserves EAS Keystores)
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          APP_VARIANT: ${{ matrix.app.variant }}
+          EXPO_PUBLIC_APP_VARIANT: ${{ matrix.app.variant }}
+          EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
+          EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
+        run: |
+          eas build \
+            --platform android \
+            --profile "${{ matrix.app.profile }}" \
+            --local \
+            --non-interactive \
+            --output "${{ github.workspace }}/${{ matrix.app.apk_prefix }}-v${{ steps.meta.outputs.version_code }}.apk"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.app.apk_prefix }}-v${{ steps.meta.outputs.version_code }}-apk
+          path: ${{ github.workspace }}/${{ matrix.app.apk_prefix }}-v${{ steps.meta.outputs.version_code }}.apk
+          retention-days: 30
+          if-no-files-found: error
+
+  release:
+    name: Publish Direct-Download GitHub Release
+    needs: build
+    if: ${{ inputs.publish_release }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download built APKs
+        uses: actions/download-artifact@v4
+        with:
+          path: ./apks
+          merge-multiple: true
+
+      - name: Create GitHub Release with APK assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ls -lh ./apks/*.apk
+          FIRST_APK=$(ls ./apks/*.apk | head -n 1)
+          VC=$(basename "$FIRST_APK" | sed -n 's/.*-v\([0-9][0-9]*\)\.apk/\1/p')
+          VC=${VC:-6}
+          TAG="apk-v${VC}-run${{ github.run_number }}"
+          node -e '
+            const fs = require("node:fs");
+            const vc = process.argv[1];
+            const notes = [
+              `บิลด์ APK ฟรีผ่าน GitHub Actions (\`eas build --local\`) โดยใช้ EAS Keystore เดิมครบทั้ง 4 แอป (ติดตั้งทับเวอร์ชัน v5 ได้เลยไม่ต้องถอนการติดตั้ง)`,
+              "",
+              `- **Dumri (ลูกค้า):** \`dumri-customer-v${vc}.apk\` | OTA channel: \`preview-customer\``,
+              `- **Dumri Rider (ไรเดอร์):** \`dumri-rider-v${vc}.apk\` | OTA channel: \`preview-rider\``,
+              `- **Dumri Merchant (ร้านค้า/รับซัก):** \`dumri-merchant-v${vc}.apk\` | OTA channel: \`preview-merchant\``,
+              `- **DUMRI BACK (แอดมิน):** \`dumri-admin-v${vc}.apk\` | OTA channel: \`preview-admin\``,
+            ].join("\n");
+            fs.writeFileSync("/tmp/release-notes.md", notes, "utf8");
+          ' "$VC"
+          gh release create "$TAG" ./apks/*.apk \
+            --repo "${{ github.repository }}" \
+            --target "${{ github.sha }}" \
+            --title "DUMRI Android APKs v${VC} (Build #${{ github.run_number }})" \
+            --notes-file /tmp/release-notes.md \
+            --prerelease

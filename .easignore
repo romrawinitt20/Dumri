@@ -1,0 +1,32 @@
+# Dependencies & Build Caches
+.git/
+node_modules/
+package-lock.json
+.expo/
+dist/
+web-build/
+
+# Non-Mobile Workspace Folders (keep EAS Cloud Build archive tiny & clean)
+.agents/
+.planning/
+.github/
+docs/
+founder/
+founder-mindset/
+legacy-web/
+legal-web/
+play-store-assets/
+scratch/
+scripts/*
+!scripts/patch-expo-router.js
+supabase/
+
+# Local Environment & OS Noise
+.env
+.env.local
+.env*.local
+.DS_Store
+Thumbs.db
+start.bat
+AGENTS.md
+README.md

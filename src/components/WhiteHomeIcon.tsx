@@ -8,7 +8,7 @@ export interface WhiteHomeIconProps {
   style?: StyleProp<ViewStyle | ImageStyle>;
 }
 
-export function WhiteHomeIcon({ size = 18, color = '#FFFFFF', style }: WhiteHomeIconProps) {
+export function WhiteHomeIcon({ size = 18, color = '#0F172A', style }: WhiteHomeIconProps) {
   return <TabIcon name="home" size={size} color={color} style={style} />;
 }
 

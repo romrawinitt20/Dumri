@@ -1,132 +1,149 @@
-import React, { useEffect } from 'react';
-import { View, Text, StyleSheet, ActivityIndicator, TouchableOpacity } from 'react-native';
+import React, { useEffect, useRef, useState, useCallback } from 'react';
+import {
+  StyleSheet,
+  Pressable,
+  View,
+  Animated,
+  Easing,
+  Platform,
+  useWindowDimensions,
+} from 'react-native';
 import { useRouter } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
 import { useAuth } from '../src/context/AuthContext';
-import { makeFontStyle } from '../src/theme/typography';
+import {
+  DumriOrbitSplashWordmark,
+  SPLASH_HOLD_END_MS,
+  SPLASH_FADE_OUT_MS,
+} from '../src/components/DumriOrbitSplashWordmark';
+import { APP_VARIANT, APP_VARIANT_META, isRoleAllowedInCurrentApp } from '../src/config/appVariant';
+
+const DUMRI_BRAND_YELLOW = '#FACC15';
 
 export default function IndexScreen() {
   const { session, profile, loading } = useAuth();
   const router = useRouter();
+  const { width } = useWindowDimensions();
+
+  const [splashReadyToExit, setSplashReadyToExit] = useState(false);
+  const hasNavigatedRef = useRef(false);
+  const containerOpacity = useRef(new Animated.Value(1)).current;
+
+  const useNativeDriver = Platform.OS !== 'web';
+  const logoWidth = Math.max(196, Math.min(Math.round(width * 0.62), 280));
+  const glowSize = Math.round(logoWidth * 1.45);
 
   useEffect(() => {
-    if (loading) return;
+    // 0.00s – 1.80s: Letters orbit into "Dumri" + 24K gold dot lands over 'i'
+    // 1.80s – 3.80s: Holds completely still for 2.00 full seconds
+    // 3.80s – 4.00s: Smooth 200ms fade into Login (total = 4.00 seconds exact)
+    const timer = setTimeout(() => {
+      setSplashReadyToExit(true);
+    }, SPLASH_HOLD_END_MS);
 
-    if (!session || !profile) {
-      router.replace('/(auth)/login');
-      return;
+    return () => clearTimeout(timer);
+  }, []);
+
+  const resolveDestination = useCallback(() => {
+    if (!session || !profile || !isRoleAllowedInCurrentApp(profile.role)) {
+      return APP_VARIANT === 'admin' ? ('/admin/login' as const) : ('/(auth)/login' as const);
     }
 
-    // Role-based routing
     if (
-      (profile.status === 'pending' || profile.status === 'rejected') &&
-      (profile.role === 'merchant' || profile.role === 'rider')
+      profile.status === 'suspended' ||
+      (['pending', 'rejected', 'needs_revision', 'disqualified'].includes(profile.status) &&
+        (profile.role === 'merchant' || profile.role === 'rider'))
     ) {
-      router.replace('/pending-approval');
-      return;
+      return '/pending-approval' as const;
     }
 
     switch (profile.role) {
       case 'merchant':
-        router.replace('/(merchant)');
-        break;
+        return '/(merchant)' as const;
       case 'rider':
-        router.replace('/(rider)');
-        break;
+        return '/(rider)' as const;
       case 'admin':
-        router.replace('/(admin)');
-        break;
+        return '/(admin)' as const;
       case 'customer':
       default:
-        router.replace('/(customer)');
-        break;
+        return '/(customer)' as const;
     }
-  }, [session, profile, loading, router]);
+  }, [session, profile]);
+
+  const navigateAway = useCallback(() => {
+    if (hasNavigatedRef.current || loading) return;
+    hasNavigatedRef.current = true;
+    const destination = resolveDestination();
+
+    Animated.timing(containerOpacity, {
+      toValue: 0,
+      duration: SPLASH_FADE_OUT_MS,
+      easing: Easing.in(Easing.quad),
+      useNativeDriver,
+    }).start(() => {
+      router.replace(destination);
+    });
+  }, [containerOpacity, loading, resolveDestination, router, useNativeDriver]);
+
+  useEffect(() => {
+    if (loading || !splashReadyToExit) return;
+    navigateAway();
+  }, [loading, splashReadyToExit, navigateAway]);
 
   return (
-    <View style={styles.container}>
-      <View style={styles.brandBox}>
-        <View style={styles.logoSquare}>
-          <Text style={styles.logoText}>D</Text>
-        </View>
-        <Text style={styles.brandName}>DUM—RI</Text>
-        <Text style={styles.brandSlogan}>แอปส่งอาหารที่เป็นธรรมสำหรับทุกคน</Text>
-      </View>
-      <ActivityIndicator size="large" color="#FACC15" style={styles.spinner} />
-      <Text style={styles.loadingText}>กำลังเตรียมระบบ...</Text>
+    <Pressable
+      style={[styles.container, { backgroundColor: APP_VARIANT_META.splashBg }]}
+      onPress={navigateAway}
+      accessible
+      accessibilityRole="button"
+      accessibilityLabel={APP_VARIANT_META.displayName}
+    >
+      <StatusBar style={APP_VARIANT_META.statusBarStyle} />
 
-      <TouchableOpacity
-        style={styles.manualLoginBtn}
-        onPress={() => router.replace('/(auth)/login')}
-        activeOpacity={0.8}
+      {/* Subtle warm golden center glow behind the orbiting letters */}
+      <View
+        pointerEvents="none"
+        style={[
+          styles.centerGlow,
+          {
+            width: glowSize,
+            height: glowSize,
+            borderRadius: glowSize / 2,
+          },
+        ]}
+      />
+
+      <Animated.View
+        style={[
+          styles.logoWrap,
+          {
+            opacity: containerOpacity,
+          },
+        ]}
       >
-        <Text style={styles.manualLoginText}>แตะที่นี่เพื่อเข้าสู่ระบบ / ทดสอบบทบาท →</Text>
-      </TouchableOpacity>
-    </View>
+        <DumriOrbitSplashWordmark width={logoWidth} />
+      </Animated.View>
+    </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#0B0B0B',
+    width: '100%',
+    height: '100%',
+    backgroundColor: DUMRI_BRAND_YELLOW,
     alignItems: 'center',
     justifyContent: 'center',
-    padding: 24,
+    overflow: 'hidden',
   },
-  brandBox: {
-    alignItems: 'center',
-    marginBottom: 40,
+  centerGlow: {
+    position: 'absolute',
+    backgroundColor: 'rgba(254, 240, 138, 0.42)',
   },
-  logoSquare: {
-    width: 76,
-    height: 76,
-    borderRadius: 16,
-    backgroundColor: '#FACC15',
+  logoWrap: {
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 16,
-    elevation: 10,
-    shadowColor: '#FACC15',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.35,
-    shadowRadius: 14,
-  },
-  logoText: {
-    color: '#000000',
-    fontSize: 48,
-    ...makeFontStyle('900', 'display'),
-  },
-  brandName: {
-    fontSize: 30,
-    ...makeFontStyle('900', 'display'),
-    color: '#FACC15',
-    letterSpacing: 2,
-    marginBottom: 6,
-  },
-  brandSlogan: {
-    fontSize: 14,
-    color: '#A1A1AA',
-  },
-  spinner: {
-    marginTop: 20,
-  },
-  loadingText: {
-    marginTop: 12,
-    fontSize: 13,
-    color: '#71717A',
-  },
-  manualLoginBtn: {
-    marginTop: 24,
-    backgroundColor: '#1E1E22',
-    borderWidth: 1,
-    borderColor: '#3F3F46',
-    paddingHorizontal: 20,
-    paddingVertical: 12,
-    borderRadius: 12,
-  },
-  manualLoginText: {
-    color: '#FACC15',
-    fontWeight: '800',
-    fontSize: 14,
+    marginTop: -12,
   },
 });

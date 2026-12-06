@@ -18,10 +18,11 @@ export type OrderStatus =
   | 'rider_assigned'
   | 'picked_up'
   | 'delivering'
+  | 'arriving'
   | 'delivered'
   | 'cancelled';
 export type PaymentMethod = 'cash' | 'transfer' | 'promptpay' | 'card';
-export type PaymentStatus = 'unpaid' | 'paid' | 'refunded' | 'failed';
+export type PaymentStatus = 'unpaid' | 'pending_verify' | 'paid' | 'refunded' | 'failed';
 
 export type UserProfile = {
   id: number;
@@ -59,18 +60,37 @@ export type MerchantProfile = {
   bank_account: string | null;
   bank_account_name?: string | null;
   storefront_image_url?: string | null;
+  id_card_photo_url?: string | null;
+  passbook_photo_url?: string | null;
+  national_id?: string | null;
+  vat_enabled?: boolean;
+  vat_rate?: number;
+  vat_mode?: 'exclusive' | 'inclusive';
+  tax_id?: string | null;
+  tax_registered_name?: string | null;
+  tax_branch_code?: string | null;
+  report_email?: string | null;
+  daily_email_enabled?: boolean;
 };
 
 export type MerchantProfileChangeRequest = {
   id: string;
   merchant_id: number;
   shop_name: string;
+  zone_id?: number | null;
+  address_text?: string | null;
+  province_name?: string | null;
+  district_name?: string | null;
   current_data: {
     owner_name: string;
     phone: string;
     bank_name: string;
     bank_account: string;
     bank_account_name?: string;
+    address_text?: string;
+    lat?: number;
+    lng?: number;
+    location_landmark?: string;
   };
   requested_data: {
     owner_name: string;
@@ -78,6 +98,10 @@ export type MerchantProfileChangeRequest = {
     bank_name: string;
     bank_account: string;
     bank_account_name?: string;
+    address_text?: string;
+    lat?: number;
+    lng?: number;
+    location_landmark?: string;
     reason?: string;
     supporting_photo_url?: string | null;
   };
@@ -95,6 +119,17 @@ export type RiderProfile = {
   vehicle_plate: string;
   vehicle_type: string;
   vehicle_model?: string | null;
+  active_vehicle_type?: 'motorcycle' | 'car';
+  motorcycle_plate?: string | null;
+  motorcycle_model?: string | null;
+  motorcycle_photo_url?: string | null;
+  motorcycle_license_no?: string | null;
+  motorcycle_license_photo_url?: string | null;
+  car_plate?: string | null;
+  car_model?: string | null;
+  car_photo_url?: string | null;
+  car_license_no?: string | null;
+  car_license_photo_url?: string | null;
   bank_name: string | null;
   bank_account: string | null;
   bank_account_name?: string | null;
@@ -109,12 +144,21 @@ export type RiderProfile = {
   vehicle_photo_url?: string | null;
   id_card_photo_url?: string | null;
   driver_license_photo_url?: string | null;
+  passbook_photo_url?: string | null;
+  id_card_token?: string | null;
+  driver_license_token?: string | null;
+  license_expiry_date?: string | null;
+  id_card_expiry_date?: string | null;
+  report_email?: string | null;
+  daily_email_enabled?: boolean;
 };
 
 export type RiderProfileChangeRequest = {
   id: string;
   rider_id: number;
   rider_name: string;
+  zone_id?: number | null;
+  zone?: string | null;
   current_data: {
     full_name: string;
     phone: string;
@@ -172,14 +216,42 @@ export type MenuItem = {
   id: number;
   merchant_id: number;
   category_id: number | null;
+  category_name?: string | null;
   name: string;
   description: string | null;
   price: number;
   image_url: string | null;
   is_available: boolean;
+  track_stock?: boolean;
+  stock_quantity?: number | null;
   sort_order: number;
   option_group_ids?: number[];
   options?: MenuItemOption[];
+  original_price?: number;
+  discounted_price?: number;
+  promotion_label?: string;
+};
+
+export type PromotionType =
+  | 'min_spend_discount'
+  | 'item_special_price'
+  | 'percent_discount'
+  | 'fixed_discount'
+  | 'buy_x_get_free';
+
+export type StorePromotion = {
+  id: number;
+  merchant_id: number;
+  title: string;
+  description: string;
+  promo_type: PromotionType;
+  discount_value: number;
+  min_order_amount: number;
+  promo_code?: string;
+  target_menu_ids?: number[];
+  free_item_name?: string;
+  is_active: boolean;
+  created_at: string;
 };
 
 export type OptionGroup = {
@@ -234,4 +306,180 @@ export type Order = {
   payment_status: PaymentStatus;
   placed_at: string;
   note: string | null;
+  delivery_mode?: 'delivery' | 'pickup' | null;
+  pickup_photo_url?: string | null;
+  delivery_photo_url?: string | null;
+};
+
+export type AdminSubRole = 'super_admin' | 'verifier' | 'support';
+
+export type AdminScopeMode = 'all' | 'province' | 'districts';
+
+export type AdminCapability =
+  | 'view_overview'
+  | 'verify_entities'
+  | 'handle_complaints'
+  | 'approve_withdrawals'
+  | 'view_ledger'
+  | 'manage_admins';
+
+export type AdminAreaScope = {
+  mode: AdminScopeMode;
+  province_code: string | null;
+  province_name: string | null;
+  province_codes: string[];
+  province_names: string[];
+  district_codes: string[];
+  district_names: string[];
+  zone_ids: number[];
+};
+
+export type SuperAdminZoneFilter =
+  | {
+      mode: 'all';
+      label: string;
+    }
+  | {
+      mode: 'province';
+      province_code: string;
+      province_name: string;
+      label: string;
+    }
+  | {
+      mode: 'district';
+      province_code: string;
+      province_name: string;
+      district_code: string;
+      district_name: string;
+      zone_id?: number | null;
+      label: string;
+    };
+
+export type AdminPermissionFlags = {
+  all?: boolean;
+  'users.verify'?: boolean;
+  'payments.verify'?: boolean;
+  'complaints.manage'?: boolean;
+  'orders.view'?: boolean;
+  'orders.cancel'?: boolean;
+  'refunds.view'?: boolean;
+  'refunds.resolve'?: boolean;
+  'finance.read'?: boolean;
+  'withdrawals.approve'?: boolean;
+  'admins.manage'?: boolean;
+};
+
+export type AdminAccountRecord = {
+  user_id: number;
+  full_name: string;
+  phone: string;
+  email: string;
+  password?: string;
+  sub_role: AdminSubRole;
+  admin_level: 'owner' | 'staff';
+  permissions: AdminPermissionFlags;
+  area_scope: AdminAreaScope;
+  is_active: boolean;
+  account_status: UserStatus;
+  created_by_id?: number;
+  created_by_name?: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type AdminAccessAuditAction =
+  | 'ADMIN_GRANTED'
+  | 'ADMIN_PERMISSIONS_UPDATED'
+  | 'ADMIN_REVOKED'
+  | 'ADMIN_DELETED'
+  | 'PAYOUT_BANK_UPDATED';
+
+export type AdminAccessAuditEntry = {
+  id: string;
+  actor_id: number;
+  actor_name: string;
+  target_user_id: number;
+  target_name: string;
+  action: AdminAccessAuditAction;
+  old_summary?: string | null;
+  new_summary?: string | null;
+  created_at: string;
+};
+
+export type OwnerPersonalBankConfig = {
+  bank_name: string;
+  account_number: string;
+  account_holder_name: string;
+  promptpay_id?: string;
+  note?: string;
+  updated_at: string;
+  updated_by_name: string;
+};
+
+export type ComplaintCategory =
+  | 'food_quality'
+  | 'late_delivery'
+  | 'wrong_order'
+  | 'rider_behavior'
+  | 'merchant_behavior'
+  | 'payment'
+  | 'app_bug'
+  | 'other';
+
+export type ComplaintStatus =
+  | 'open'
+  | 'in_progress'
+  | 'resolved'
+  | 'rejected'
+  | 'closed';
+
+export type ComplaintMessage = {
+  id: string;
+  complaint_id: number;
+  sender_id: number;
+  sender_name: string;
+  sender_role: 'customer' | 'merchant' | 'rider' | 'admin';
+  message: string;
+  images?: string[];
+  is_internal: boolean;
+  created_at: string;
+};
+
+export type ComplaintTicket = {
+  id: number;
+  ticket_code: string;
+  order_id?: number | null;
+  order_no?: string | null;
+  reporter_id: number;
+  reporter_name: string;
+  reporter_phone: string;
+  reporter_role: 'customer' | 'merchant' | 'rider';
+  against_id?: number | null;
+  against_name?: string | null;
+  against_phone?: string | null;
+  against_role?: 'merchant' | 'rider' | 'customer' | null;
+  merchant_id?: number | null;
+  merchant_name?: string | null;
+  merchant_phone?: string | null;
+  rider_id?: number | null;
+  rider_name?: string | null;
+  rider_phone?: string | null;
+  zone_id?: number | null;
+  zone_name?: string | null;
+  province_name?: string | null;
+  district_name?: string | null;
+  category: ComplaintCategory;
+  subject: string;
+  detail: string;
+  images: string[];
+  status: ComplaintStatus;
+  priority: 1 | 2 | 3;
+  assigned_to?: number | null;
+  assigned_to_name?: string | null;
+  resolution?: string | null;
+  refund_amount: number;
+  resolved_at?: string | null;
+  created_at: string;
+  updated_at: string;
+  messages: ComplaintMessage[];
 };

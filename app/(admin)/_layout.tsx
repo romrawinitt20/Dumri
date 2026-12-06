@@ -1,50 +1,62 @@
 import React, { useEffect, useState } from 'react';
 import { Tabs, useRouter } from 'expo-router';
-import { Platform, View, ActivityIndicator } from 'react-native';
+import {
+  Platform,
+  View,
+  ActivityIndicator,
+  Text,
+  TouchableOpacity,
+  StyleSheet,
+} from 'react-native';
 import { useAuth } from '../../src/context/AuthContext';
-import { TabIcon } from '../../src/components/TabIcon';
+import { TabIcon, type TabIconName } from '../../src/components/TabIcon';
+import { MERCHANT_COLORS } from '../../src/constants/merchantTheme';
 import { makeFontStyle } from '../../src/theme/typography';
-import { MerchantRegistrationService } from '../../src/services/merchantRegistrationService';
-import { RiderRegistrationService } from '../../src/services/riderRegistrationService';
+import { AdminAttentionService } from '../../src/services/adminAttentionService';
+import { SuperAdminZoneFilterService } from '../../src/services/superAdminZoneFilterService';
 import { WithdrawalService } from '../../src/services/withdrawalService';
-import { MerchantProfileService } from '../../src/services/merchantProfileService';
-import { RiderProfileService } from '../../src/services/riderProfileService';
+import { AdminManagementService } from '../../src/services/adminManagementService';
+import { AdminNotificationService } from '../../src/services/adminNotificationService';
+import { ComplaintService } from '../../src/services/complaintService';
+import { ProductionAutonomousEnterpriseDaemon } from '../../src/services/productionAutonomousEnterpriseDaemon';
+import { getSafeTabBarPaddingBottom } from '../../src/hooks/useSafeSheetPadding';
+import { isRoleAllowedInCurrentApp, isSingleRoleApp } from '../../src/config/appVariant';
+
+const FULLSCREEN_SUB_ROUTES = new Set(['settings', 'compliance', 'admins']);
 
 export default function AdminTabsLayout() {
-  const { session, profile, loading } = useAuth();
+  const { session, profile, adminAccess, adminAccessLoading, loading, signOut } = useAuth();
   const router = useRouter();
-  const [pendingCount, setPendingCount] = useState<number>(0);
+  const [pendingVerifyCount, setPendingVerifyCount] = useState<number>(0);
+  const [openComplaintsCount, setOpenComplaintsCount] = useState<number>(0);
 
-  useEffect(() => {
-    const checkPending = async () => {
-      try {
-        const [merchants, riders, withdrawals, merchantEdits, riderEdits] = await Promise.all([
-          MerchantRegistrationService.getPendingMerchants(),
-          RiderRegistrationService.getPendingRiders(),
-          WithdrawalService.getAllRequests(),
-          MerchantProfileService.getPendingChangeRequests(),
-          RiderProfileService.getPendingChangeRequests(),
-        ]);
-        const pendingWd = withdrawals.filter((w) => w.status === 'pending');
-        setPendingCount(
-          merchants.length + riders.length + pendingWd.length + merchantEdits.length + riderEdits.length
-        );
-      } catch {}
-    };
-    checkPending();
-    const interval = setInterval(checkPending, 4000);
-    return () => clearInterval(interval);
-  }, []);
+  const canVerify = AdminManagementService.hasCapability(adminAccess, 'verify_entities');
+  const canWithdraw = AdminManagementService.hasCapability(adminAccess, 'approve_withdrawals');
+  const canComplaints = AdminManagementService.hasCapability(adminAccess, 'handle_complaints');
+  const canLedger = AdminManagementService.hasCapability(adminAccess, 'view_ledger');
+  const canAdmins = AdminManagementService.hasCapability(adminAccess, 'manage_admins');
 
   useEffect(() => {
     if (loading) return;
 
-    if (!session || !profile) {
+    if (!isRoleAllowedInCurrentApp('admin')) {
       router.replace('/(auth)/login');
       return;
     }
 
+    const hasRealJwt = Boolean(session?.access_token && !session.access_token.startsWith('token-'));
+    if (!session || !profile || !hasRealJwt) {
+      router.replace('/admin/login');
+      return;
+    }
+
     if (profile.role !== 'admin') {
+      if (isSingleRoleApp) {
+        void signOut().finally(() => {
+          router.replace('/admin/login');
+        });
+        return;
+      }
       switch (profile.role) {
         case 'merchant':
           router.replace('/(merchant)');
@@ -58,70 +70,309 @@ export default function AdminTabsLayout() {
           break;
       }
     }
-  }, [session, profile, loading, router]);
+  }, [loading, session, profile, router, signOut]);
 
-  if (loading || !profile || profile.role !== 'admin') {
+  useEffect(() => {
+    if (loading || !session || !profile || profile.role !== 'admin' || !adminAccess?.is_active) {
+      return;
+    }
+    let active = true;
+    const checkPending = async () => {
+      try {
+        const effectiveZoneFilter =
+          adminAccess?.sub_role === 'super_admin'
+            ? await SuperAdminZoneFilterService.getFilter()
+            : null;
+        const [verifySnap, compSnap] = await Promise.all([
+          canVerify || canWithdraw
+            ? AdminAttentionService.getVerifySnapshot(adminAccess, effectiveZoneFilter)
+            : Promise.resolve(null),
+          canComplaints
+            ? AdminAttentionService.getComplaintsSnapshot(adminAccess, effectiveZoneFilter)
+            : Promise.resolve(null),
+        ]);
+        if (!active) return;
+        const effectiveVerifyUnseen =
+          verifySnap && verifySnap.totalPending > 0 ? verifySnap.unseenTotal : 0;
+        const effectiveComplaintsUnseen =
+          compSnap && compSnap.openCount + compSnap.inProgressCount > 0
+            ? compSnap.unseenOpenCount
+            : 0;
+        setPendingVerifyCount(effectiveVerifyUnseen);
+        setOpenComplaintsCount(effectiveComplaintsUnseen);
+      } catch {}
+    };
+    checkPending();
+    const unsubAttention = AdminAttentionService.subscribe(checkPending);
+    const unsubZoneFilter = SuperAdminZoneFilterService.subscribe(() => {
+      checkPending();
+    });
+    const unsubComplaints = ComplaintService.subscribe(checkPending);
+    const unsubWithdrawals = WithdrawalService.subscribe(checkPending);
+    const unsubNotifs = AdminNotificationService.subscribe(checkPending);
+    const interval = setInterval(checkPending, 30000);
+    return () => {
+      active = false;
+      unsubAttention();
+      unsubZoneFilter();
+      unsubComplaints();
+      unsubWithdrawals();
+      unsubNotifs();
+      clearInterval(interval);
+    };
+  }, [
+    loading,
+    session,
+    profile?.role,
+    adminAccess?.user_id,
+    adminAccess?.sub_role,
+    adminAccess?.is_active,
+    (adminAccess?.area_scope?.province_codes || []).join(','),
+    (adminAccess?.area_scope?.district_codes || []).join(','),
+    canVerify,
+    canWithdraw,
+    canComplaints,
+  ]);
+
+  // Start Autonomous Enterprise HQ Daemon ONLY for active Super Admin sessions (with cleanup on sign-out/unmount)
+  useEffect(() => {
+    const isActiveSuperAdmin = Boolean(
+      !loading &&
+      session &&
+      profile?.role === 'admin' &&
+      adminAccess?.is_active &&
+      adminAccess?.sub_role === 'super_admin'
+    );
+    if (!isActiveSuperAdmin) {
+      ProductionAutonomousEnterpriseDaemon.stop();
+      return;
+    }
+    ProductionAutonomousEnterpriseDaemon.start().catch((err) => {
+      console.warn('Autonomous daemon startup warning:', err);
+    });
+    return () => {
+      ProductionAutonomousEnterpriseDaemon.stop();
+    };
+  }, [loading, session, profile?.role, adminAccess?.is_active, adminAccess?.sub_role]);
+
+  const hasRealJwt = Boolean(session?.access_token && !session.access_token.startsWith('token-'));
+
+  if (loading || adminAccessLoading || !isRoleAllowedInCurrentApp('admin') || !session || !profile || !hasRealJwt || profile.role !== 'admin') {
     return (
-      <View style={{ flex: 1, backgroundColor: '#0B0B0B', justifyContent: 'center', alignItems: 'center' }}>
+      <View style={{ flex: 1, backgroundColor: '#FFFFFF', justifyContent: 'center', alignItems: 'center' }}>
         <ActivityIndicator size="large" color="#FACC15" />
       </View>
     );
   }
 
+  if (!adminAccess || !adminAccess.is_active) {
+    return (
+      <View style={{ flex: 1, backgroundColor: '#FFFFFF', justifyContent: 'center', alignItems: 'center', padding: 28, gap: 12 }}>
+        <TabIcon name="shield" size={44} color="#EF4444" />
+        <Text style={{ color: '#0F172A', fontSize: 18, ...makeFontStyle('900'), textAlign: 'center' }}>
+          บัญชีผู้ดูแลระบบถูกระงับหรือเพิกถอนสิทธิ์แล้ว
+        </Text>
+        <Text style={{ color: '#64748B', fontSize: 13, textAlign: 'center' }}>
+          กรุณาติดต่อ Super Admin เจ้าของระบบหากต้องการเปิดสิทธิ์การใช้งานใหม่
+        </Text>
+        <TouchableOpacity
+          style={{ backgroundColor: '#FACC15', paddingHorizontal: 18, paddingVertical: 11, borderRadius: 10, marginTop: 6 }}
+          onPress={async () => {
+            await signOut();
+            router.replace('/admin/login');
+          }}
+        >
+          <Text style={{ color: '#000000', fontSize: 14, ...makeFontStyle('900') }}>กลับหน้าเข้าสู่ระบบ</Text>
+        </TouchableOpacity>
+      </View>
+    );
+  }
+
+  // Clean 4-Tab Bottom Bar matching Merchant Portal (Zero hidden-tab redirects!)
+  const visibleBottomTabs: Array<{
+    name: string;
+    label: string;
+    icon: TabIconName;
+    badge?: number;
+  }> = [
+    {
+      name: 'index',
+      label: canAdmins ? 'ศูนย์ควบคุม' : 'ภาพรวมโซน',
+      icon: 'dashboard',
+    },
+    ...(canAdmins
+      ? [
+          {
+            name: 'hq',
+            label: 'Dumri HQ',
+            icon: 'hq' as TabIconName,
+          },
+        ]
+      : []),
+    ...(canVerify || canWithdraw
+      ? [
+          {
+            name: 'verify',
+            label: canWithdraw ? 'ตรวจ & โอน' : 'ตรวจอนุมัติ',
+            icon: 'verifyPayout' as TabIconName,
+            badge: pendingVerifyCount > 0 ? pendingVerifyCount : undefined,
+          },
+        ]
+      : []),
+    ...(canLedger
+      ? [
+          {
+            name: 'ledger',
+            label: 'บัญชี & ภาษี',
+            icon: 'ledgerTax' as TabIconName,
+          },
+        ]
+      : canComplaints
+      ? [
+          {
+            name: 'complaints',
+            label: 'ร้องเรียน',
+            icon: 'complaint' as TabIconName,
+            badge: openComplaintsCount > 0 ? openComplaintsCount : undefined,
+          },
+        ]
+      : []),
+  ];
+
+  const visibleTabNames = new Set(visibleBottomTabs.map((t) => t.name));
+
   return (
     <Tabs
       screenOptions={{
         headerShown: false,
-        tabBarActiveTintColor: '#FFFFFF',
-        tabBarInactiveTintColor: '#71717A',
-        tabBarStyle: {
-          backgroundColor: '#0E0E0E',
-          borderTopColor: '#1F1F1F',
-          borderTopWidth: 1,
-          height: Platform.OS === 'ios' ? 88 : 68,
-          paddingBottom: Platform.OS === 'ios' ? 24 : 10,
-          paddingTop: 8,
-        },
-        tabBarLabelStyle: {
-          fontSize: 13,
-          ...makeFontStyle('800'),
-        },
+      }}
+      tabBar={({ state, navigateToTab, insets }) => {
+        const focusedRoute = state.routes[state.index];
+        const focusedName = focusedRoute?.name || 'index';
+
+        // Hide bottom bar on dedicated full-screen sub-pages while keeping every route reachable
+        if (FULLSCREEN_SUB_ROUTES.has(focusedName) || !visibleTabNames.has(focusedName)) {
+          return null;
+        }
+
+        const bottomPad = getSafeTabBarPaddingBottom(insets?.bottom || 0);
+
+        return (
+          <View style={[styles.tabBarContainer, { paddingBottom: bottomPad }]}>
+            {visibleBottomTabs.map((tab) => {
+              const targetRoute = state.routes.find((r) => r.name === tab.name);
+              const focused = focusedName === tab.name;
+              return (
+                <TouchableOpacity
+                  key={tab.name}
+                  style={styles.tabItem}
+                  activeOpacity={0.78}
+                  onPress={() => {
+                    if (targetRoute) {
+                      navigateToTab(targetRoute.key);
+                    } else {
+                      router.push(
+                        tab.name === 'index'
+                          ? ('/(admin)' as any)
+                          : (`/(admin)/${tab.name}` as any)
+                      );
+                    }
+                  }}
+                >
+                  <View style={styles.iconWrap}>
+                    <TabIcon
+                      name={tab.icon}
+                      size={22}
+                      color={focused ? MERCHANT_COLORS.navy : MERCHANT_COLORS.textSubtle}
+                      duotoneFill={focused ? '#FACC15' : undefined}
+                      focused={focused}
+                    />
+                    {tab.badge ? (
+                      <View style={styles.badgePill}>
+                        <Text style={styles.badgeText}>
+                          {tab.badge > 99 ? '99+' : tab.badge}
+                        </Text>
+                      </View>
+                    ) : null}
+                  </View>
+                  <Text
+                    style={[
+                      styles.tabLabel,
+                      focused ? styles.tabLabelActive : styles.tabLabelInactive,
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {tab.label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        );
       }}
     >
-      <Tabs.Screen
-        name="index"
-        options={{
-          title: 'ภาพรวม',
-          tabBarIcon: ({ color, focused }) => (
-            <TabIcon name="chart" size={24} color={color} focused={focused} />
-          ),
-        }}
-      />
-      <Tabs.Screen
-        name="verify"
-        options={{
-          title: 'ตรวจอนุมัติ & สลิป',
-          tabBarBadge: pendingCount > 0 ? pendingCount : undefined,
-          tabBarBadgeStyle: {
-            backgroundColor: '#EF4444',
-            color: '#FFFFFF',
-            fontSize: 10,
-            ...makeFontStyle('900', 'inter'),
-          },
-          tabBarIcon: ({ color, focused }) => (
-            <TabIcon name="search" size={24} color={color} focused={focused} />
-          ),
-        }}
-      />
-      <Tabs.Screen
-        name="ledger"
-        options={{
-          title: 'บัญชี & ภาษี 7%',
-          tabBarIcon: ({ color, focused }) => (
-            <TabIcon name="orders" size={24} color={color} focused={focused} />
-          ),
-        }}
-      />
+      {/* All 8 admin routes declared cleanly without hidden-tab redirects */}
+      <Tabs.Screen name="index" options={{ title: 'ศูนย์ควบคุม' }} />
+      <Tabs.Screen name="hq" options={{ title: 'Dumri HQ' }} />
+      <Tabs.Screen name="verify" options={{ title: 'ตรวจ & โอน' }} />
+      <Tabs.Screen name="ledger" options={{ title: 'บัญชี & ภาษี' }} />
+      <Tabs.Screen name="complaints" options={{ title: 'เรื่องร้องเรียน' }} />
+      <Tabs.Screen name="admins" options={{ title: 'ทีมแอดมิน & โซน' }} />
+      <Tabs.Screen name="settings" options={{ title: 'การตั้งค่าระบบแอดมิน' }} />
+      <Tabs.Screen name="compliance" options={{ title: 'หลักฐานหน่วยงานรัฐ' }} />
     </Tabs>
   );
 }
+
+const styles = StyleSheet.create({
+  tabBarContainer: {
+    flexDirection: 'row',
+    backgroundColor: MERCHANT_COLORS.surface,
+    borderTopWidth: 1,
+    borderTopColor: MERCHANT_COLORS.divider,
+    paddingTop: 8,
+  },
+  tabItem: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 4,
+  },
+  iconWrap: {
+    position: 'relative',
+    alignItems: 'center',
+    justifyContent: 'center',
+    height: 26,
+  },
+  badgePill: {
+    position: 'absolute',
+    top: -5,
+    right: -12,
+    minWidth: 17,
+    height: 17,
+    paddingHorizontal: 4,
+    borderRadius: 9,
+    backgroundColor: MERCHANT_COLORS.red,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  badgeText: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    ...makeFontStyle('800'),
+  },
+  tabLabel: {
+    fontSize: 11.5,
+    lineHeight: 18,
+    marginTop: 3,
+    includeFontPadding: false,
+  },
+  tabLabelActive: {
+    color: MERCHANT_COLORS.navy,
+    ...makeFontStyle('800'),
+  },
+  tabLabelInactive: {
+    color: MERCHANT_COLORS.textSubtle,
+    ...makeFontStyle('600'),
+  },
+});
