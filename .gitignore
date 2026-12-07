@@ -31,5 +31,6 @@ Thumbs.db
 local-vault-backups/
 *.keystore
 credentials.json
+credentials/
 *.tar.gz.enc
 
