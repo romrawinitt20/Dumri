@@ -82,7 +82,11 @@ jobs:
 
       - name: Free disk space on runner for Android NDK + Gradle
         run: |
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost || true
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL || true
+          if [ -d /usr/local/lib/android/sdk/ndk ]; then
+            find /usr/local/lib/android/sdk/ndk -mindepth 1 -maxdepth 1 ! -name '27.1.12297006' -exec sudo rm -rf {} + || true
+          fi
+          df -h /
 
       - name: Check out repository
         uses: actions/checkout@v5
@@ -113,6 +117,25 @@ jobs:
           SDKMANAGER="$ANDROID_DIR/cmdline-tools/latest/bin/sdkmanager"
           if [ -x "$SDKMANAGER" ]; then
             yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+            if [ ! -f "$ANDROID_DIR/ndk/27.1.12297006/source.properties" ]; then
+              NDK_OK=false
+              for attempt in 1 2 3; do
+                echo "Installing ndk;27.1.12297006 (attempt $attempt/3)..."
+                if yes | "$SDKMANAGER" "ndk;27.1.12297006"; then
+                  if [ -f "$ANDROID_DIR/ndk/27.1.12297006/source.properties" ]; then
+                    NDK_OK=true
+                    break
+                  fi
+                fi
+                echo "NDK download attempt $attempt failed; clearing partial cache before retry..."
+                rm -rf "$ANDROID_DIR/.downloadIntermediates" "$ANDROID_DIR/ndk/27.1.12297006" || true
+                sleep 5
+              done
+              if [ "$NDK_OK" != "true" ]; then
+                echo "::error::Failed to install ndk;27.1.12297006 after 3 attempts"
+                exit 1
+              fi
+            fi
           fi
           echo "Android SDK ready at $ANDROID_DIR"
 
@@ -167,7 +190,7 @@ jobs:
             --output "${{ github.workspace }}/${{ matrix.app.apk_prefix }}-v${{ steps.meta.outputs.version_code }}.apk"
 
       - name: Upload APK artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.app.apk_prefix }}-v${{ steps.meta.outputs.version_code }}-apk
           path: ${{ github.workspace }}/${{ matrix.app.apk_prefix }}-v${{ steps.meta.outputs.version_code }}.apk
@@ -183,7 +206,7 @@ jobs:
       contents: write
     steps:
       - name: Download built APKs
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: ./apks
           merge-multiple: true
