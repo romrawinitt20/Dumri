@@ -16,6 +16,8 @@
     "ota:merchant": "node scripts/ota-update.mjs merchant",
     "ota:admin": "node scripts/ota-update.mjs admin",
     "ota:all": "node scripts/ota-update.mjs all",
+    "backup:vault": "node scripts/backup-local-private-vault.mjs",
+    "backup:keystores": "powershell -ExecutionPolicy Bypass -File scripts/backup-4-keystores.ps1",
     "typecheck": "tsc --noEmit",
     "postinstall": "node scripts/patch-expo-router.js"
   },

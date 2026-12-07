@@ -26,3 +26,10 @@ web-build/
 # macOS / Windows
 .DS_Store
 Thumbs.db
+
+# Local Private Backups & Signing Credentials
+local-vault-backups/
+*.keystore
+credentials.json
+*.tar.gz.enc
+
