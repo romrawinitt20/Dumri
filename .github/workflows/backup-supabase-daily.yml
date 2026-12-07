@@ -1,0 +1,169 @@
+name: Daily Encrypted Supabase DB Backup (Free $0)
+
+on:
+  schedule:
+    # Runs daily at 20:00 UTC = 03:00 AM ICT (also keeps Supabase Free project active against 7-day auto-pause)
+    - cron: '0 20 * * *'
+  workflow_dispatch:
+    inputs:
+      label:
+        description: 'ป้ายกำกับรอบสำรองข้อมูล (เช่น manual, before-migration)'
+        required: false
+        default: 'manual'
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: supabase-db-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    name: Encrypted pg_dump Backup
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+
+    steps:
+      - name: Verify Secrets & Session Pooler URI (IPv4-compatible)
+        env:
+          HAS_DB_URL: ${{ secrets.SUPABASE_DB_URL != '' }}
+          HAS_ENC_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY != '' }}
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+        run: |
+          if [ "$HAS_DB_URL" != "true" ] || [ "$HAS_ENC_KEY" != "true" ]; then
+            echo "::error::ยังไม่ได้ตั้งค่า SUPABASE_DB_URL หรือ BACKUP_ENCRYPTION_KEY ใน GitHub Repository Secrets"
+            echo "ดูคู่มือตั้งค่า 2 นาทีใน docs/DATABASE_BACKUP_AND_RESTORE_GUIDE.md"
+            exit 1
+          fi
+          node -e '
+            const rawUrl = (process.env.SUPABASE_DB_URL || "").trim();
+            const encKey = process.env.BACKUP_ENCRYPTION_KEY || "";
+            if (encKey.length < 16) {
+              console.error("::error::BACKUP_ENCRYPTION_KEY ต้องยาวอย่างน้อย 16 ตัวอักษร (แนะนำ 24+ ตัว)");
+              process.exit(1);
+            }
+            let parsed;
+            try {
+              parsed = new URL(rawUrl);
+            } catch {
+              console.error("::error::รูปแบบ SUPABASE_DB_URL ไม่ถูกต้อง (หากรหัสผ่านมี @ หรือ # ให้แทนด้วย %40 หรือ %23)");
+              process.exit(1);
+            }
+            if (!/^postgres(ql)?:$/.test(parsed.protocol)) {
+              console.error("::error::SUPABASE_DB_URL ต้องขึ้นต้นด้วย postgresql://");
+              process.exit(1);
+            }
+            if (/^db\.[^.]+\.supabase\.co$/i.test(parsed.hostname)) {
+              console.error("::error::ห้ามใช้ Direct IPv6 host (db.*.supabase.co) บน GitHub Actions — กรุณาเลือก Session pooler (พอร์ต 5432, *.pooler.supabase.com)");
+              process.exit(1);
+            }
+            if (String(parsed.port || "5432") === "6543") {
+              console.error("::error::ห้ามใช้ Transaction pooler พอร์ต 6543 สำหรับ pg_dump — กรุณาเปลี่ยนเป็น Session pooler พอร์ต 5432");
+              process.exit(1);
+            }
+            console.log(`Validated Session Pooler host=${parsed.hostname} port=${parsed.port || "5432"} keyLen=${encKey.length}`);
+          '
+
+      - name: Run Postgres 17 pg_dump into isolated temp workspace
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          mkdir -p /tmp/dumri-backup /tmp/dumri-backup-out
+          chmod 700 /tmp/dumri-backup /tmp/dumri-backup-out
+          docker run --rm \
+            --user "$(id -u):$(id -g)" \
+            -e SUPABASE_DB_URL \
+            -v /tmp/dumri-backup:/out \
+            postgres:17-alpine \
+            sh -eu -c '
+              PG_VER=$(pg_dump --version)
+              echo "Using: $PG_VER"
+              pg_dump "$SUPABASE_DB_URL" \
+                --schema=public \
+                --no-owner \
+                --no-privileges \
+                --clean \
+                --if-exists \
+                --file=/out/public_full.sql
+              pg_dump "$SUPABASE_DB_URL" \
+                --schema=auth \
+                --schema=storage \
+                --schema=supabase_migrations \
+                --data-only \
+                --disable-triggers \
+                --no-owner \
+                --no-privileges \
+                --file=/out/auth_storage_data.sql
+              PUB_BYTES=$(wc -c < /out/public_full.sql)
+              AUTH_BYTES=$(wc -c < /out/auth_storage_data.sql)
+              printf '{"project":"yenzejmpdxbocgqpvogu","pg_dump_version":"%s","created_utc":"%s","public_full_bytes":%s,"auth_storage_data_bytes":%s}\n' \
+                "$PG_VER" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$PUB_BYTES" "$AUTH_BYTES" > /out/backup_manifest.json
+            '
+          if [ ! -s /tmp/dumri-backup/public_full.sql ] || [ "$(wc -c < /tmp/dumri-backup/public_full.sql)" -lt 10240 ]; then
+            echo "::error::public_full.sql ขนาดเล็กผิดปกติหรือไม่พบข้อมูล PostgreSQL dump"
+            exit 1
+          fi
+          grep -q "PostgreSQL database dump" /tmp/dumri-backup/public_full.sql
+          cat /tmp/dumri-backup/backup_manifest.json
+
+      - name: Compress, Encrypt (AES-256-CBC PBKDF2), Verify Round-Trip & Wipe Plaintext
+        id: pack
+        env:
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+          RAW_LABEL: ${{ inputs.label || 'daily' }}
+        run: |
+          SAFE_LABEL=$(printf '%s' "$RAW_LABEL" | tr -cd 'a-zA-Z0-9_-' | cut -c1-24)
+          SAFE_LABEL=${SAFE_LABEL:-daily}
+          STAMP=$(date -u +%Y%m%d-%H%M%SZ)
+          BASENAME="dumri-db-${STAMP}-${SAFE_LABEL}.tar.gz.enc"
+          TAR_PATH="/tmp/dumri-backup/archive.tar.gz"
+          ENC_PATH="/tmp/dumri-backup-out/${BASENAME}"
+
+          tar -C /tmp/dumri-backup -czf "$TAR_PATH" public_full.sql auth_storage_data.sql backup_manifest.json
+          openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt \
+            -in "$TAR_PATH" \
+            -out "$ENC_PATH" \
+            -pass env:BACKUP_ENCRYPTION_KEY
+
+          (cd /tmp/dumri-backup-out && sha256sum "$BASENAME" > SHA256SUMS.txt)
+
+          DECRYPT_LIST=$(openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 \
+            -in "$ENC_PATH" \
+            -pass env:BACKUP_ENCRYPTION_KEY | tar -tzf -)
+
+          case "$DECRYPT_LIST" in
+            *public_full.sql*) ;;
+            *) echo "::error::Round-trip decrypt failed: public_full.sql missing"; exit 1 ;;
+          esac
+          case "$DECRYPT_LIST" in
+            *auth_storage_data.sql*) ;;
+            *) echo "::error::Round-trip decrypt failed: auth_storage_data.sql missing"; exit 1 ;;
+          esac
+          case "$DECRYPT_LIST" in
+            *backup_manifest.json*) ;;
+            *) echo "::error::Round-trip decrypt failed: backup_manifest.json missing"; exit 1 ;;
+          esac
+
+          # Destroy all unencrypted SQL files immediately before artifact upload
+          rm -rf /tmp/dumri-backup
+          ls -lh /tmp/dumri-backup-out
+          echo "stamp=${STAMP}-${SAFE_LABEL}" >> "$GITHUB_OUTPUT"
+          echo "Round-trip AES-256 encryption verification passed."
+
+      - name: Upload Encrypted DB Backup Artifact (60-day retention)
+        uses: actions/upload-artifact@v7
+        with:
+          name: dumri-db-backup-${{ steps.pack.outputs.stamp }}
+          path: /tmp/dumri-backup-out
+          retention-days: 60
+          if-no-files-found: error
+
+      - name: Cleanup temp files on runner
+        if: always()
+        run: |
+          rm -rf /tmp/dumri-backup /tmp/dumri-backup-out || true
