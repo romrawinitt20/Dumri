@@ -23,6 +23,7 @@ Write-Host "=========================================================="
 Write-Host "DUMRI 4-App Android Keystore Backup Helper"
 Write-Host "Expo Web Credentials URL:"
 Write-Host "  https://expo.dev/accounts/dumris-team/projects/dumri/credentials?platform=android"
+Write-Host "Per-app isolation: moves credentials.json + keystorePath into keystores\<variant>\"
 Write-Host "=========================================================="
 
 foreach ($v in $Variants) {
@@ -31,7 +32,7 @@ foreach ($v in $Variants) {
 }
 
 if ($DryRun) {
-  Write-Host "`n[DRY-RUN] Verified all 4 Android variants and keystore directories cleanly."
+  Write-Host "`n[DRY-RUN] Verified all 4 Android variants and per-app credentials.json isolation cleanly."
   exit 0
 }
 
@@ -42,11 +43,15 @@ try {
   Write-Host "`nChecking EAS authentication (eas whoami)..."
   & eas whoami
   if ($LASTEXITCODE -ne 0) {
-    throw "EAS CLI is not logged in. Run 'eas login' first or download all 4 keystores from Expo Web Dashboard."
+    throw "EAS CLI is not logged in. Run 'eas login' first."
   }
+
+  $androidDir = Join-Path $RepoRoot "android"
+  $androidKeystoresDir = Join-Path $androidDir "keystores"
 
   foreach ($v in $Variants) {
     $variantDir = Join-Path $KeystoresBase $v.Variant
+    $hadAndroidDir = Test-Path $androidDir
     $beforeFiles = Get-ChildItem -Path $RepoRoot -File -ErrorAction SilentlyContinue |
       Where-Object { $_.Extension -in @(".jks", ".keystore") } |
       Select-Object -ExpandProperty FullName
@@ -55,9 +60,10 @@ try {
     Write-Host ("[{0}] {1} ({2}) | Expected Keystore ID: {3}" -f $v.Variant.ToUpper(), $v.AppName, $v.PackageId, $v.KeystoreId)
     Write-Host "In the interactive EAS menu, choose:"
     Write-Host ("  1) Build profile -> {0} (or production)" -f $v.Profile)
-    Write-Host "  2) Keystore: Manage everything needed to build your project"
-    Write-Host "  3) Download existing keystore"
-    Write-Host "  4) Also write down Keystore password, Key alias, and Key password into 2FA Google Drive"
+    Write-Host "  2) credentials.json: Upload/Download credentials between EAS servers and your local json"
+    Write-Host "  3) Download credentials from EAS to credentials.json"
+    Write-Host "     (automatically downloads both .jks/.keystore + keystorePassword / keyAlias / keyPassword)"
+    Write-Host "  4) Choose Go back / exit menu to move to the next app"
     Write-Host ("     Target folder: {0}" -f $variantDir)
     Write-Host "----------------------------------------------------------"
 
@@ -69,6 +75,31 @@ try {
       Write-Warning ("eas credentials exited with code {0} for {1}." -f $LASTEXITCODE, $v.Variant)
     }
 
+    $credPath = Join-Path $RepoRoot "credentials.json"
+    if (Test-Path $credPath) {
+      try {
+        $cred = Get-Content -Raw -Path $credPath | ConvertFrom-Json
+        $relKsPath = $null
+        if ($null -ne $cred -and $null -ne $cred.android -and $null -ne $cred.android.keystore) {
+          $relKsPath = [string]$cred.android.keystore.keystorePath
+        }
+        if (-not [string]::IsNullOrWhiteSpace($relKsPath)) {
+          $srcKs = if ([System.IO.Path]::IsPathRooted($relKsPath)) { $relKsPath } else { Join-Path $RepoRoot $relKsPath }
+          if (Test-Path $srcKs) {
+            $destKs = Join-Path $variantDir (Split-Path -Leaf $srcKs)
+            Move-Item -Path $srcKs -Destination $destKs -Force
+            Write-Host ("Moved keystore -> {0}" -f $destKs)
+          }
+        }
+      } catch {
+        Write-Warning ("Could not parse credentials.json for {0}; still isolating credentials.json into {1}." -f $v.Variant, $variantDir)
+      }
+
+      $destCred = Join-Path $variantDir "credentials.json"
+      Move-Item -Path $credPath -Destination $destCred -Force
+      Write-Host ("Moved credentials.json -> {0}" -f $destCred)
+    }
+
     $afterFiles = Get-ChildItem -Path $RepoRoot -File -ErrorAction SilentlyContinue |
       Where-Object { $_.Extension -in @(".jks", ".keystore") }
     foreach ($file in $afterFiles) {
@@ -77,6 +108,13 @@ try {
         Move-Item -Path $file.FullName -Destination $destPath -Force
         Write-Host ("Moved downloaded keystore -> {0}" -f $destPath)
       }
+    }
+
+    if ((Test-Path $androidKeystoresDir) -and ((Get-ChildItem -Force -ErrorAction SilentlyContinue $androidKeystoresDir).Count -eq 0)) {
+      Remove-Item -Path $androidKeystoresDir -Force -ErrorAction SilentlyContinue
+    }
+    if ((-not $hadAndroidDir) -and (Test-Path $androidDir) -and ((Get-ChildItem -Force -ErrorAction SilentlyContinue $androidDir).Count -eq 0)) {
+      Remove-Item -Path $androidDir -Force -ErrorAction SilentlyContinue
     }
   }
 } finally {
