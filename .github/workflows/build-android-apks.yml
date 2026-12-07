@@ -116,19 +116,18 @@ jobs:
           echo "$ANDROID_DIR/platform-tools" >> "$GITHUB_PATH"
           SDKMANAGER="$ANDROID_DIR/cmdline-tools/latest/bin/sdkmanager"
           if [ -x "$SDKMANAGER" ]; then
-            yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+            (yes || true) | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
             if [ ! -f "$ANDROID_DIR/ndk/27.1.12297006/source.properties" ]; then
               NDK_OK=false
               for attempt in 1 2 3; do
                 echo "Installing ndk;27.1.12297006 (attempt $attempt/3)..."
-                if yes | "$SDKMANAGER" "ndk;27.1.12297006"; then
-                  if [ -f "$ANDROID_DIR/ndk/27.1.12297006/source.properties" ]; then
-                    NDK_OK=true
-                    break
-                  fi
+                "$SDKMANAGER" --install "ndk;27.1.12297006" || true
+                if [ -f "$ANDROID_DIR/ndk/27.1.12297006/source.properties" ]; then
+                  NDK_OK=true
+                  break
                 fi
                 echo "NDK download attempt $attempt failed; clearing partial cache before retry..."
-                rm -rf "$ANDROID_DIR/.downloadIntermediates" "$ANDROID_DIR/ndk/27.1.12297006" || true
+                sudo rm -rf "$ANDROID_DIR/.downloadIntermediates" "$ANDROID_DIR/ndk/27.1.12297006" || true
                 sleep 5
               done
               if [ "$NDK_OK" != "true" ]; then
