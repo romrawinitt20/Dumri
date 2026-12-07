@@ -83,6 +83,7 @@ jobs:
             sh -eu -c '
               PG_VER=$(pg_dump --version)
               echo "Using: $PG_VER"
+              printf "%s\n" "$PG_VER" > /out/pg_dump_version.txt
               pg_dump "$SUPABASE_DB_URL" \
                 --schema=public \
                 --no-owner \
@@ -99,17 +100,35 @@ jobs:
                 --no-owner \
                 --no-privileges \
                 --file=/out/auth_storage_data.sql
-              PUB_BYTES=$(wc -c < /out/public_full.sql)
-              AUTH_BYTES=$(wc -c < /out/auth_storage_data.sql)
-              printf '{"project":"yenzejmpdxbocgqpvogu","pg_dump_version":"%s","created_utc":"%s","public_full_bytes":%s,"auth_storage_data_bytes":%s}\n' \
-                "$PG_VER" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$PUB_BYTES" "$AUTH_BYTES" > /out/backup_manifest.json
             '
           if [ ! -s /tmp/dumri-backup/public_full.sql ] || [ "$(wc -c < /tmp/dumri-backup/public_full.sql)" -lt 10240 ]; then
             echo "::error::public_full.sql ขนาดเล็กผิดปกติหรือไม่พบข้อมูล PostgreSQL dump"
             exit 1
           fi
+          if [ ! -s /tmp/dumri-backup/auth_storage_data.sql ] || [ "$(wc -c < /tmp/dumri-backup/auth_storage_data.sql)" -lt 1024 ]; then
+            echo "::error::auth_storage_data.sql ขนาดเล็กผิดปกติหรือไม่พบข้อมูล PostgreSQL dump"
+            exit 1
+          fi
           grep -q "PostgreSQL database dump" /tmp/dumri-backup/public_full.sql
-          cat /tmp/dumri-backup/backup_manifest.json
+          grep -q "PostgreSQL database dump" /tmp/dumri-backup/auth_storage_data.sql
+          node -e '
+            const fs = require("node:fs");
+            const manifest = {
+              project: "yenzejmpdxbocgqpvogu",
+              pg_dump_version: fs.readFileSync("/tmp/dumri-backup/pg_dump_version.txt", "utf8").trim(),
+              created_utc: new Date().toISOString(),
+              public_full_bytes: fs.statSync("/tmp/dumri-backup/public_full.sql").size,
+              auth_storage_data_bytes: fs.statSync("/tmp/dumri-backup/auth_storage_data.sql").size,
+            };
+            const outPath = "/tmp/dumri-backup/backup_manifest.json";
+            fs.writeFileSync(outPath, JSON.stringify(manifest, null, 2) + "\n", "utf8");
+            fs.rmSync("/tmp/dumri-backup/pg_dump_version.txt", { force: true });
+            const parsed = JSON.parse(fs.readFileSync(outPath, "utf8"));
+            if (!parsed.project || !parsed.public_full_bytes || !parsed.auth_storage_data_bytes) {
+              throw new Error("Invalid backup_manifest.json");
+            }
+            console.log(JSON.stringify(parsed));
+          '
 
       - name: Compress, Encrypt (AES-256-CBC PBKDF2), Verify Round-Trip & Wipe Plaintext
         id: pack
