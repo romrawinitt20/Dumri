@@ -83,9 +83,6 @@ jobs:
       - name: Free disk space on runner for Android NDK + Gradle
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL || true
-          if [ -d /usr/local/lib/android/sdk/ndk ]; then
-            find /usr/local/lib/android/sdk/ndk -mindepth 1 -maxdepth 1 ! -name '27.1.12297006' -exec sudo rm -rf {} + || true
-          fi
           df -h /
 
       - name: Check out repository
@@ -136,7 +133,15 @@ jobs:
               fi
             fi
           fi
-          echo "Android SDK ready at $ANDROID_DIR"
+          NDK_DIR="$ANDROID_DIR/ndk/27.1.12297006"
+          if [ -f "$NDK_DIR/source.properties" ]; then
+            echo "ANDROID_NDK=$NDK_DIR" >> "$GITHUB_ENV"
+            echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+            echo "ANDROID_NDK_ROOT=$NDK_DIR" >> "$GITHUB_ENV"
+            echo "ANDROID_NDK_LATEST_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+            find "$ANDROID_DIR/ndk" -mindepth 1 -maxdepth 1 ! -name '27.1.12297006' -exec sudo rm -rf {} + || true
+          fi
+          echo "Android SDK ready at $ANDROID_DIR (NDK=$NDK_DIR)"
 
       - name: Install EAS CLI & verify Expo auth
         env:
