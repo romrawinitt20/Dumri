@@ -58,6 +58,8 @@ import {
   formatClockHHMM,
   formatScheduledTimeThai,
 } from '../src/utils/scheduledOrder';
+import { useLanguage } from '../src/context/LanguageContext';
+import type { AppLanguage } from '../src/i18n/customerTranslations';
 
 interface LiveShopInfo {
   id: number;
@@ -84,12 +86,12 @@ interface LiveShopReview {
   createdAt: string;
 }
 
-function formatReviewDateThai(dateStr?: string): string {
+function formatReviewDateThai(dateStr?: string, lang: AppLanguage = 'th'): string {
   if (!dateStr) return '';
   try {
     const d = new Date(dateStr);
     if (isNaN(d.getTime())) return '';
-    return d.toLocaleDateString('th-TH', {
+    return d.toLocaleDateString(lang === 'en' ? 'en-US' : 'th-TH', {
       day: 'numeric',
       month: 'short',
       year: 'numeric',
@@ -264,6 +266,7 @@ export default function ShopDetailScreen() {
     };
   }, [hasValidShopId, numericShopId]);
 
+  const { language, tr } = useLanguage();
   const {
     addItem,
     items: cartItems,
@@ -291,6 +294,7 @@ export default function ShopDetailScreen() {
   const scheduleSlotOptions = buildScheduledTimeSlots({
     dayOffset: scheduleDayOffset,
     schedules: merchantHours,
+    lang: language,
   });
   const selectedScheduleMeta = scheduledForIso ? computeScheduledOrderTimestamps(scheduledForIso) : null;
 
@@ -299,7 +303,7 @@ export default function ShopDetailScreen() {
       setOrderSchedule('now', null);
       return;
     }
-    const todaySlots = buildScheduledTimeSlots({ dayOffset: 0, schedules: merchantHours });
+    const todaySlots = buildScheduledTimeSlots({ dayOffset: 0, schedules: merchantHours, lang: language });
     if (todaySlots.length > 0) {
       setScheduleDayOffset(0);
       const keep =
@@ -309,14 +313,14 @@ export default function ShopDetailScreen() {
       setOrderSchedule('scheduled', keep);
       return;
     }
-    const tomorrowSlots = buildScheduledTimeSlots({ dayOffset: 1, schedules: merchantHours });
+    const tomorrowSlots = buildScheduledTimeSlots({ dayOffset: 1, schedules: merchantHours, lang: language });
     setScheduleDayOffset(1);
     setOrderSchedule('scheduled', tomorrowSlots[0]?.value || null);
   };
 
   const handleChangeScheduleDay = (nextDay: 0 | 1) => {
     setScheduleDayOffset(nextDay);
-    const nextSlots = buildScheduledTimeSlots({ dayOffset: nextDay, schedules: merchantHours });
+    const nextSlots = buildScheduledTimeSlots({ dayOffset: nextDay, schedules: merchantHours, lang: language });
     setOrderSchedule('scheduled', nextSlots[0]?.value || null);
   };
   const isOutOfRange = distQuote.isOutOfRange;
@@ -345,11 +349,17 @@ export default function ShopDetailScreen() {
     if (!liveMerchant) return;
     try {
       await Share.share({
-        message: `สั่งอาหารจาก "${liveMerchant.name}" (${liveMerchant.category}) บนแอป DUMRI ดำริ ค่าส่งเริ่มต้น 15 บาท ยุติธรรม ไม่บวกราคาเพิ่ม!`,
+        message: tr(
+          `สั่งอาหารจาก "${liveMerchant.name}" (${liveMerchant.category}) บนแอป DUMRI ดำริ ค่าส่งเริ่มต้น 15 บาท ยุติธรรม ไม่บวกราคาเพิ่ม!`,
+          `Order food from "${liveMerchant.name}" (${liveMerchant.category}) on DUMRI! Fair delivery starting at ฿15 with zero menu markup.`
+        ),
         title: liveMerchant.name,
       });
     } catch {
-      showAlert('แชร์ร้านค้า', `ร้าน ${liveMerchant.name}${liveMerchant.address ? `\n${liveMerchant.address}` : ''}`);
+      showAlert(
+        tr('แชร์ร้านค้า', 'Share Restaurant'),
+        `${tr('ร้าน', 'Store')} ${liveMerchant.name}${liveMerchant.address ? `\n${liveMerchant.address}` : ''}`
+      );
     }
   };
   const [selectedItem, setSelectedItem] = useState<MenuItem | null>(null);
@@ -468,14 +478,20 @@ export default function ShopDetailScreen() {
   const openItemModal = (item: MenuItem) => {
     if (!liveMerchant) return;
     if (isMenuItemSoldOut(item)) {
-      showAlert('สินค้าหมดชั่วคราว', `เมนู "${item.name}" หมดสต็อกแล้วในขณะนี้`);
+      showAlert(
+        tr('สินค้าหมดชั่วคราว', 'Temporarily Out of Stock'),
+        tr(`เมนู "${item.name}" หมดสต็อกแล้วในขณะนี้`, `"${item.name}" is currently sold out.`)
+      );
       return;
     }
     const maxCanAdd = getMaxOrderableQuantity(item, getQtyInCartForItem(item.id));
     if (maxCanAdd <= 0) {
       showAlert(
-        'เกินจำนวนสต็อกคงเหลือ',
-        `คุณเพิ่มเมนู "${item.name}" ครบตามสต็อกคงเหลือ (${item.stock_quantity ?? 0} ชิ้น) ในตะกร้าแล้ว`
+        tr('เกินจำนวนสต็อกคงเหลือ', 'Stock Limit Reached'),
+        tr(
+          `คุณเพิ่มเมนู "${item.name}" ครบตามสต็อกคงเหลือ (${item.stock_quantity ?? 0} ชิ้น) ในตะกร้าแล้ว`,
+          `You already have the maximum available stock (${item.stock_quantity ?? 0}) for "${item.name}" in your cart.`
+        )
       );
       return;
     }
@@ -490,7 +506,10 @@ export default function ShopDetailScreen() {
     if (itemPromo) {
       setSelectedItem({
         ...item,
-        promotion_label: `ลด ฿${itemPromo.discount_value} ตอนเช็กเอาต์`,
+        promotion_label: tr(
+          `ลด ฿${itemPromo.discount_value} ตอนเช็กเอาต์`,
+          `฿${itemPromo.discount_value} off at checkout`
+        ),
       });
     } else {
       setSelectedItem(item);
@@ -506,14 +525,17 @@ export default function ShopDetailScreen() {
   const quickAddItem = (item: MenuItem) => {
     if (!liveMerchant) return;
     if (isMenuItemSoldOut(item)) {
-      showAlert('สินค้าหมดชั่วคราว', `เมนู "${item.name}" หมดสต็อกแล้วในขณะนี้`);
+      showAlert(
+        tr('สินค้าหมดชั่วคราว', 'Temporarily Out of Stock'),
+        tr(`เมนู "${item.name}" หมดสต็อกแล้วในขณะนี้`, `"${item.name}" is currently sold out.`)
+      );
       return;
     }
     const maxCanAdd = getMaxOrderableQuantity(item, getQtyInCartForItem(item.id));
     if (maxCanAdd <= 0) {
       showAlert(
-        'เกินจำนวนสต็อกคงเหลือ',
-        `เมนู "${item.name}" คงเหลือเพียง ${item.stock_quantity ?? 0} ชิ้น`
+        tr('เกินจำนวนสต็อกคงเหลือ', 'Stock Limit Reached'),
+        tr(`เมนู "${item.name}" คงเหลือเพียง ${item.stock_quantity ?? 0} ชิ้น`, `Only ${item.stock_quantity ?? 0} left for "${item.name}".`)
       );
       return;
     }
@@ -548,15 +570,21 @@ export default function ShopDetailScreen() {
     const maxCanAdd = getMaxOrderableQuantity(selectedItem, getQtyInCartForItem(selectedItem.id));
     if (quantity > maxCanAdd) {
       showAlert(
-        'เกินจำนวนสต็อกคงเหลือ',
-        `เมนู "${selectedItem.name}" สามารถเพิ่มได้อีกสูงสุด ${maxCanAdd} ชิ้น`
+        tr('เกินจำนวนสต็อกคงเหลือ', 'Stock Limit Reached'),
+        tr(
+          `เมนู "${selectedItem.name}" สามารถเพิ่มได้อีกสูงสุด ${maxCanAdd} ชิ้น`,
+          `You can add at most ${maxCanAdd} more of "${selectedItem.name}".`
+        )
       );
       return;
     }
     if (selectedGroupsList.length > 0) {
       const validation = validateRequiredOptionGroups(selectedGroupsList, selectedOptionsByGroup);
       if (!validation.ok) {
-        showAlert('กรุณาเลือกตัวเลือกบังคับ', `กรุณาเลือก: ${validation.missingGroupNames.join(', ')}`);
+        showAlert(
+          tr('กรุณาเลือกตัวเลือกบังคับ', 'Required Options Missing'),
+          tr(`กรุณาเลือก: ${validation.missingGroupNames.join(', ')}`, `Please select: ${validation.missingGroupNames.join(', ')}`)
+        );
         return;
       }
     }
@@ -615,7 +643,7 @@ export default function ShopDetailScreen() {
         <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', gap: 12 }}>
           <ActivityIndicator size="large" color="#FACC15" />
           <Text style={{ fontSize: 14, color: '#6B7280', ...makeFontStyle('600') }}>
-            กำลังโหลดข้อมูลร้านค้า...
+            {tr('กำลังโหลดข้อมูลร้านค้า...', 'Loading store details...')}
           </Text>
         </View>
       </SafeAreaView>
@@ -640,17 +668,20 @@ export default function ShopDetailScreen() {
         <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 28, gap: 10 }}>
           <Text style={{ fontSize: 44 }}>🏪</Text>
           <Text style={{ fontSize: 18, color: '#111827', ...makeFontStyle('800'), textAlign: 'center' }}>
-            ไม่พบข้อมูลร้านค้านี้
+            {tr('ไม่พบข้อมูลร้านค้านี้', 'Store Not Found')}
           </Text>
           <Text style={{ fontSize: 13.5, color: '#6B7280', textAlign: 'center', lineHeight: 20 }}>
-            ร้านค้านี้อาจยังไม่เปิดให้บริการ หรืออยู่ระหว่างรอการตรวจสอบอนุมัติจากระบบ DUMRI
+            {tr(
+              'ร้านค้านี้อาจยังไม่เปิดให้บริการ หรืออยู่ระหว่างรอการตรวจสอบอนุมัติจากระบบ DUMRI',
+              'This store may not be open yet or is pending approval on DUMRI.'
+            )}
           </Text>
           <TouchableOpacity
             style={[styles.viewCartYellowBtn, { marginTop: 10, paddingHorizontal: 28 }]}
             onPress={() => router.replace('/(customer)')}
             activeOpacity={0.85}
           >
-            <Text style={styles.viewCartBtnLabel}>กลับหน้าแรก</Text>
+            <Text style={styles.viewCartBtnLabel}>{tr('กลับหน้าแรก', 'Back to Home')}</Text>
           </TouchableOpacity>
         </View>
       </SafeAreaView>
@@ -692,7 +723,7 @@ export default function ShopDetailScreen() {
                 style={styles.floatingCircleBtn}
                 onPress={toggleFavorite}
                 activeOpacity={0.8}
-                accessibilityLabel="บันทึกร้านโปรด"
+                accessibilityLabel={tr('บันทึกร้านโปรด', 'Save favourite restaurant')}
               >
                 <CleanLineIcon
                   name={isFavorite ? 'heart-filled' : 'heart'}
@@ -705,7 +736,7 @@ export default function ShopDetailScreen() {
                 style={styles.floatingCircleBtn}
                 onPress={handleShareShop}
                 activeOpacity={0.8}
-                accessibilityLabel="แชร์ร้านค้านี้"
+                accessibilityLabel={tr('แชร์ร้านค้านี้', 'Share restaurant')}
               >
                 <CleanLineIcon name="share" size={19} color="#111827" />
               </TouchableOpacity>
@@ -720,9 +751,9 @@ export default function ShopDetailScreen() {
 
           <View style={styles.ratingRow}>
             <Text style={styles.starYellow}>★</Text>
-            <Text style={styles.ratingScoreText}>{shop.rating}</Text>
+            <Text style={styles.ratingScoreText}>{shop.rating === 'ใหม่' ? tr('ใหม่', 'New') : shop.rating}</Text>
             <Text style={styles.ratingReviewsText}>
-              ({shop.reviewCount > 0 ? `${shop.reviewCount} รีวิว` : 'ยังไม่มีรีวิว'})
+              ({shop.reviewCount > 0 ? tr(`${shop.reviewCount} รีวิว`, `${shop.reviewCount} reviews`) : tr('ยังไม่มีรีวิว', 'No reviews yet')})
             </Text>
           </View>
 
@@ -741,11 +772,11 @@ export default function ShopDetailScreen() {
               }}
             >
               <Text style={{ fontSize: 11, fontWeight: '700', color: '#1E3A8A' }}>
-                🧾 ร้านจดทะเบียน VAT {merchantVat.vatRate}% (
+                {tr(`🧾 ร้านจดทะเบียน VAT ${merchantVat.vatRate}% (`, `🧾 VAT Registered (${merchantVat.vatRate}% • `)}
                 {merchantVat.vatMode === 'inclusive'
-                  ? 'ราคารวม VAT แล้ว'
-                  : 'บวกเพิ่มในหน้าชำระเงิน'}
-                ) • ออกใบกำกับภาษีอย่างย่อ (ABB) ได้
+                  ? tr('ราคารวม VAT แล้ว', 'VAT inclusive')
+                  : tr('บวกเพิ่มในหน้าชำระเงิน', 'added at checkout')}
+                {tr(') • ออกใบกำกับภาษีอย่างย่อ (ABB) ได้', ') • Abbreviated tax invoice (ABB) available')}
               </Text>
             </View>
           )}
@@ -754,15 +785,16 @@ export default function ShopDetailScreen() {
           <View style={styles.deliveryClarityCard}>
             <View style={{ flex: 1, paddingRight: 10 }}>
               <Text style={styles.deliveryClarityDist}>
-                📍 ระยะห่างร้านค้าจากคุณ: {realDistanceKm} กม.
+                {tr(`📍 ระยะห่างร้านค้าจากคุณ: ${realDistanceKm} กม.`, `📍 Distance from you: ${realDistanceKm} km`)}
               </Text>
               {deliveryMode === 'pickup' && (
                 <Text style={styles.deliveryClarityRule}>
-                  🛍️ โหมดรับเองที่ร้าน • ไม่มีค่าจัดส่ง
+                  {tr('🛍️ โหมดรับเองที่ร้าน • ไม่มีค่าจัดส่ง', '🛍️ Self Pick-up mode • No delivery fee')}
                 </Text>
               )}
               <Text style={styles.deliveryClarityMeta}>
-                🕒 เตรียมอาหาร ~{shop.prepTime}
+                {tr('🕒 เตรียมอาหาร ~', '🕒 Prep time ~')}
+                {language === 'en' ? shop.prepTime.replace('นาที', 'min') : shop.prepTime}
               </Text>
             </View>
             <View
@@ -772,7 +804,7 @@ export default function ShopDetailScreen() {
               ]}
             >
               <Text style={styles.deliveryClarityFeeLabel}>
-                {deliveryMode === 'pickup' ? 'รับเองที่ร้าน' : 'ค่าส่งระยะนี้'}
+                {deliveryMode === 'pickup' ? tr('รับเองที่ร้าน', 'Self Pick-up') : tr('ค่าส่งระยะนี้', 'Delivery Fee')}
               </Text>
               <Text
                 style={[
@@ -780,7 +812,7 @@ export default function ShopDetailScreen() {
                   deliveryMode === 'pickup' && { color: '#15803D' },
                 ]}
               >
-                {deliveryMode === 'pickup' ? 'ฟรี ฿0' : `฿${realDeliveryFee}`}
+                {deliveryMode === 'pickup' ? tr('ฟรี ฿0', 'Free ฿0') : `฿${realDeliveryFee}`}
               </Text>
             </View>
           </View>
@@ -802,7 +834,7 @@ export default function ShopDetailScreen() {
                     orderScheduleMode === 'now' && styles.scheduleModeTextActive,
                   ]}
                 >
-                  ⚡ สั่งทันที
+                  {tr('⚡ สั่งทันที', '⚡ Order Now')}
                 </Text>
               </TouchableOpacity>
               <TouchableOpacity
@@ -819,7 +851,7 @@ export default function ShopDetailScreen() {
                     orderScheduleMode === 'scheduled' && styles.scheduleModeTextActive,
                   ]}
                 >
-                  📅 สั่งล่วงหน้า
+                  {tr('📅 สั่งล่วงหน้า', '📅 Pre-order')}
                 </Text>
               </TouchableOpacity>
             </View>
@@ -828,8 +860,8 @@ export default function ShopDetailScreen() {
               <View style={styles.scheduleDetailWrap}>
                 <View style={styles.scheduleDayRow}>
                   {([
-                    { day: 0 as const, label: 'วันนี้' },
-                    { day: 1 as const, label: 'พรุ่งนี้' },
+                    { day: 0 as const, label: tr('วันนี้', 'Today') },
+                    { day: 1 as const, label: tr('พรุ่งนี้', 'Tomorrow') },
                   ]).map((d) => {
                     const active = scheduleDayOffset === d.day;
                     return (
@@ -853,12 +885,12 @@ export default function ShopDetailScreen() {
                 </View>
 
                 <CompactSelectDropdown
-                  label="เลือกเวลาที่ต้องการรับอาหาร"
-                  title="เลือกเวลานัดรับล่วงหน้า"
+                  label={tr('เลือกเวลาที่ต้องการรับอาหาร', 'Select target receive time')}
+                  title={tr('เลือกเวลานัดรับล่วงหน้า', 'Choose Pre-order Time')}
                   placeholder={
                     scheduleSlotOptions.length > 0
-                      ? 'เลือกเวลานัดรับ...'
-                      : 'ไม่มีรอบเวลาวันนี้ (ลองเลือกพรุ่งนี้)'
+                      ? tr('เลือกเวลานัดรับ...', 'Select time slot...')
+                      : tr('ไม่มีรอบเวลาวันนี้ (ลองเลือกพรุ่งนี้)', 'No slots left today (try Tomorrow)')
                   }
                   options={scheduleSlotOptions.map((s) => ({
                     value: s.value,
@@ -872,13 +904,17 @@ export default function ShopDetailScreen() {
 
                 {selectedScheduleMeta ? (
                   <Text style={styles.scheduleTimelineNote}>
-                    📅 นัดรับ {formatScheduledTimeThai(selectedScheduleMeta.scheduledForIso)} • แจ้งร้านทำอาหาร{' '}
-                    {formatClockHHMM(selectedScheduleMeta.merchantAlertAtIso)} น. • ไรเดอร์เข้ารับ{' '}
-                    {formatClockHHMM(selectedScheduleMeta.riderDispatchAtIso)} น. (ก่อน 40 นาที)
+                    {tr(
+                      `📅 นัดรับ ${formatScheduledTimeThai(selectedScheduleMeta.scheduledForIso, new Date(), 'th')} • แจ้งร้านทำอาหาร ${formatClockHHMM(selectedScheduleMeta.merchantAlertAtIso)} น. • ไรเดอร์เข้ารับ ${formatClockHHMM(selectedScheduleMeta.riderDispatchAtIso)} น. (ก่อน 40 นาที)`,
+                      `📅 Scheduled ${formatScheduledTimeThai(selectedScheduleMeta.scheduledForIso, new Date(), 'en')} • Store alert ${formatClockHHMM(selectedScheduleMeta.merchantAlertAtIso)} • Rider pickup ${formatClockHHMM(selectedScheduleMeta.riderDispatchAtIso)} (40 min prior)`
+                    )}
                   </Text>
                 ) : (
                   <Text style={styles.scheduleTimelineNote}>
-                    ⏰ ระบบจะแจ้งเตือนร้านค้าก่อนเวลาไรเดอร์เข้ารับ (40 นาทีก่อนเวลานัดรับ)
+                    {tr(
+                      '⏰ ระบบจะแจ้งเตือนร้านค้าก่อนเวลาไรเดอร์เข้ารับ (40 นาทีก่อนเวลานัดรับ)',
+                      '⏰ Store is alerted right before rider dispatch (40 min before receive time).'
+                    )}
                   </Text>
                 )}
               </View>
@@ -898,10 +934,13 @@ export default function ShopDetailScreen() {
               }}
             >
               <Text style={{ fontSize: 13, color: '#B91C1C', ...makeFontStyle('900') }}>
-                ⚠️ อยู่นอกพื้นที่ให้บริการของร้าน (เกิน 25 กม.)
+                {tr('⚠️ อยู่นอกพื้นที่ให้บริการของร้าน (เกิน 25 กม.)', '⚠️ Out of store delivery range (> 25 km)')}
               </Text>
               <Text style={{ fontSize: 12, color: '#7F1D1D', lineHeight: 17 }}>
-                ระยะทางจริงจากตำแหน่งของคุณคือ {realDistanceKm} กม. (ค่าส่งระยะนี้ ฿{realDeliveryFee}) — ปิดการสั่งจัดส่งชั่วคราว กรุณาปักหมุดภายในระยะ 25 กม. ในหน้าแรก หรือเปลี่ยนเป็นโหมดรับเองที่ร้าน
+                {tr(
+                  `ระยะทางจริงจากตำแหน่งของคุณคือ ${realDistanceKm} กม. (ค่าส่งระยะนี้ ฿${realDeliveryFee}) — ปิดการสั่งจัดส่งชั่วคราว กรุณาปักหมุดภายในระยะ 25 กม. ในหน้าแรก หรือเปลี่ยนเป็นโหมดรับเองที่ร้าน`,
+                  `Distance from your pin is ${realDistanceKm} km (fee ฿${realDeliveryFee}). Move your pin within 25 km on Home or switch to Self Pick-up.`
+                )}
               </Text>
             </View>
           )}
@@ -914,7 +953,7 @@ export default function ShopDetailScreen() {
               activeOpacity={0.8}
             >
               <Text style={[styles.tabButtonText, activeTab === 'menu' && styles.tabButtonTextActive]}>
-                เมนูอาหาร
+                {tr('เมนูอาหาร', 'Menu')}
               </Text>
               {activeTab === 'menu' && <View style={styles.tabYellowUnderline} />}
             </TouchableOpacity>
@@ -925,7 +964,7 @@ export default function ShopDetailScreen() {
               activeOpacity={0.8}
             >
               <Text style={[styles.tabButtonText, activeTab === 'reviews' && styles.tabButtonTextActive]}>
-                รีวิวร้านค้า
+                {tr('รีวิวร้านค้า', 'Reviews')}
               </Text>
               {activeTab === 'reviews' && <View style={styles.tabYellowUnderline} />}
             </TouchableOpacity>
@@ -936,7 +975,7 @@ export default function ShopDetailScreen() {
               activeOpacity={0.8}
             >
               <Text style={[styles.tabButtonText, activeTab === 'about' && styles.tabButtonTextActive]}>
-                ข้อมูลร้าน
+                {tr('ข้อมูลร้าน', 'Info')}
               </Text>
               {activeTab === 'about' && <View style={styles.tabYellowUnderline} />}
             </TouchableOpacity>
@@ -949,7 +988,7 @@ export default function ShopDetailScreen() {
                 <CleanLineIcon name="search" size={16} color="#9CA3AF" />
                 <TextInput
                   style={styles.shopSearchInput}
-                  placeholder="ค้นหาเมนูในร้านนี้..."
+                  placeholder={tr('ค้นหาเมนูในร้านนี้...', 'Search menu in this store...')}
                   placeholderTextColor="#9CA3AF"
                   value={shopSearch}
                   onChangeText={setShopSearch}
@@ -968,10 +1007,10 @@ export default function ShopDetailScreen() {
                 contentContainerStyle={styles.categoryPillsRow}
               >
                 {[
-                  { key: 'all', label: 'ทั้งหมด' },
-                  { key: 'recommended', label: '⭐ เมนูแนะนำ' },
-                  { key: 'main', label: '🍲 อาหารจานหลัก' },
-                  { key: 'drink', label: '🥤 เครื่องดื่ม & ทานเล่น' },
+                  { key: 'all', label: tr('ทั้งหมด', 'All') },
+                  { key: 'recommended', label: tr('⭐ เมนูแนะนำ', '⭐ Recommended') },
+                  { key: 'main', label: tr('🍲 อาหารจานหลัก', '🍲 Main Dishes') },
+                  { key: 'drink', label: tr('🥤 เครื่องดื่ม & ทานเล่น', '🥤 Drinks & Snacks') },
                 ].map((cat) => (
                   <TouchableOpacity
                     key={cat.key}
@@ -989,7 +1028,9 @@ export default function ShopDetailScreen() {
               <View style={styles.menuListWrap}>
                 {filteredMenuItems.length === 0 ? (
                   <View style={{ paddingVertical: 28, alignItems: 'center' }}>
-                    <Text style={{ fontSize: 14, color: '#6B7280' }}>ไม่พบรายการอาหารที่ตรงกับคำค้นหา</Text>
+                    <Text style={{ fontSize: 14, color: '#6B7280' }}>
+                      {tr('ไม่พบรายการอาหารที่ตรงกับคำค้นหา', 'No matching menu items found')}
+                    </Text>
                   </View>
                 ) : (
                   filteredMenuItems.map((item) => {
@@ -1023,7 +1064,7 @@ export default function ShopDetailScreen() {
                           <Text style={styles.menuItemPrice}>฿{item.price}</Text>
                           {soldOut ? (
                             <Text style={{ fontSize: 11, color: '#DC2626', ...makeFontStyle('800') }}>
-                              หมดสต็อก
+                              {tr('หมดสต็อก', 'Sold out')}
                             </Text>
                           ) : tracked ? (
                             <Text
@@ -1033,7 +1074,7 @@ export default function ShopDetailScreen() {
                                 ...makeFontStyle('700'),
                               }}
                             >
-                              คงเหลือ {stockQty}
+                              {tr(`คงเหลือ ${stockQty}`, `${stockQty} left`)}
                             </Text>
                           ) : null}
                         </View>
@@ -1049,7 +1090,7 @@ export default function ShopDetailScreen() {
                         disabled={soldOut}
                       >
                         <Text style={[styles.yellowPlusText, soldOut && { color: '#94A3B8', fontSize: 12 }]}>
-                          {soldOut ? 'หมด' : '+'}
+                          {soldOut ? tr('หมด', 'Out') : '+'}
                         </Text>
                       </TouchableOpacity>
                     </TouchableOpacity>
@@ -1065,16 +1106,21 @@ export default function ShopDetailScreen() {
               {loadingReviews ? (
                 <View style={{ paddingVertical: 24, alignItems: 'center', gap: 8 }}>
                   <ActivityIndicator size="small" color="#FACC15" />
-                  <Text style={{ fontSize: 13, color: '#6B7280' }}>กำลังโหลดรีวิวจากลูกค้าจริง...</Text>
+                  <Text style={{ fontSize: 13, color: '#6B7280' }}>
+                    {tr('กำลังโหลดรีวิวจากลูกค้าจริง...', 'Loading verified reviews...')}
+                  </Text>
                 </View>
               ) : reviews.length === 0 ? (
                 <View style={{ paddingVertical: 32, alignItems: 'center', gap: 6 }}>
                   <Text style={{ fontSize: 32 }}>⭐</Text>
                   <Text style={{ fontSize: 15, color: '#111827', ...makeFontStyle('700') }}>
-                    ยังไม่มีรีวิวสำหรับร้านนี้
+                    {tr('ยังไม่มีรีวิวสำหรับร้านนี้', 'No reviews yet')}
                   </Text>
                   <Text style={{ fontSize: 13, color: '#6B7280', textAlign: 'center' }}>
-                    สั่งอาหารและรับออเดอร์สำเร็จเพื่อเป็นคนแรกที่รีวิวให้กำลังใจร้านค้า
+                    {tr(
+                      'สั่งอาหารและรับออเดอร์สำเร็จเพื่อเป็นคนแรกที่รีวิวให้กำลังใจร้านค้า',
+                      'Complete an order to be the first to review this restaurant!'
+                    )}
                   </Text>
                 </View>
               ) : (
@@ -1088,7 +1134,7 @@ export default function ShopDetailScreen() {
                       <Text style={styles.reviewComment}>{rev.comment}</Text>
                     ) : null}
                     {rev.createdAt ? (
-                      <Text style={styles.reviewDate}>{formatReviewDateThai(rev.createdAt)}</Text>
+                      <Text style={styles.reviewDate}>{formatReviewDateThai(rev.createdAt, language)}</Text>
                     ) : null}
                   </View>
                 ))
@@ -1099,13 +1145,21 @@ export default function ShopDetailScreen() {
           {activeTab === 'about' && (
             <View style={styles.tabPanelBox}>
               <Text style={styles.aboutText}>
-                {shop.description || 'ร้านอาหารพาร์ทเนอร์ DUMRI ราคาเท่าหน้าร้านจริง'}
+                {shop.description || tr('ร้านอาหารพาร์ทเนอร์ DUMRI ราคาเท่าหน้าร้านจริง', 'DUMRI partner restaurant with true dine-in menu pricing.')}
               </Text>
               {shop.address ? (
-                <Text style={styles.aboutMeta}>🏠 ที่ตั้งร้าน: {shop.address}</Text>
+                <Text style={styles.aboutMeta}>{tr(`🏠 ที่ตั้งร้าน: ${shop.address}`, `🏠 Address: ${shop.address}`)}</Text>
               ) : null}
-              <Text style={styles.aboutMeta}>📍 ระยะทางจากคุณ: {realDistanceKm} กม. • ค่าส่ง: ฿{realDeliveryFee}</Text>
-              <Text style={styles.aboutMeta}>🕒 เวลาเตรียมอาหารโดยประมาณ: {shop.prepTime}</Text>
+              <Text style={styles.aboutMeta}>
+                {tr(
+                  `📍 ระยะทางจากคุณ: ${realDistanceKm} กม. • ค่าส่ง: ฿${realDeliveryFee}`,
+                  `📍 Distance: ${realDistanceKm} km • Delivery fee: ฿${realDeliveryFee}`
+                )}
+              </Text>
+              <Text style={styles.aboutMeta}>
+                {tr('🕒 เวลาเตรียมอาหารโดยประมาณ: ', '🕒 Estimated prep time: ')}
+                {language === 'en' ? shop.prepTime.replace('นาที', 'min') : shop.prepTime}
+              </Text>
             </View>
           )}
         </View>
@@ -1145,21 +1199,27 @@ export default function ShopDetailScreen() {
           onPress={() => {
             if (isOutOfRange) {
               showAlert(
-                'อยู่นอกพื้นที่ให้บริการของร้าน (เกิน 25 กม.)',
-                `ระยะทางจริงจากตำแหน่งของคุณคือ ${realDistanceKm} กม. (ค่าส่ง ฿${realDeliveryFee}) กรุณาปักหมุดภายในระยะ 25 กม. จากร้าน หรือเลือกโหมดรับเองที่ร้าน`
+                tr('อยู่นอกพื้นที่ให้บริการของร้าน (เกิน 25 กม.)', 'Outside Delivery Range (> 25 km)'),
+                tr(
+                  `ระยะทางจริงจากตำแหน่งของคุณคือ ${realDistanceKm} กม. (ค่าส่ง ฿${realDeliveryFee}) กรุณาปักหมุดภายในระยะ 25 กม. จากร้าน หรือเลือกโหมดรับเองที่ร้าน`,
+                  `Distance is ${realDistanceKm} km (fee ฿${realDeliveryFee}). Move your pin within 25 km or choose Self Pick-up.`
+                )
               );
               return;
             }
             if (itemCount > 0) {
               router.push('/cart');
             } else {
-              showAlert('ตะกร้าสินค้าว่างเปล่า', 'กรุณาแตะปุ่ม + หรือเลือกเมนูอาหารที่ต้องการก่อนดูตะกร้า');
+              showAlert(
+                tr('ตะกร้าสินค้าว่างเปล่า', 'Cart is Empty'),
+                tr('กรุณาแตะปุ่ม + หรือเลือกเมนูอาหารที่ต้องการก่อนดูตะกร้า', 'Please select dishes using + before viewing your cart.')
+              );
             }
           }}
           activeOpacity={0.88}
         >
           <Text style={styles.viewCartBtnLabel}>
-            {isOutOfRange ? 'อยู่นอกพื้นที่ส่ง (>25 กม.)' : 'ดูตะกร้าสินค้า'}
+            {isOutOfRange ? tr('อยู่นอกพื้นที่ส่ง (>25 กม.)', 'Out of range (>25 km)') : tr('ดูตะกร้าสินค้า', 'View Cart')}
           </Text>
         </TouchableOpacity>
       </View>
@@ -1200,11 +1260,11 @@ export default function ShopDetailScreen() {
                       const currentGroupSelected = selectedOptionsByGroup[group.id] || [];
                       const ruleText = isReq
                         ? isSingle
-                          ? 'บังคับเลือก 1 อย่าง'
-                          : `บังคับเลือกอย่างน้อย ${Math.max(1, group.min_select)} อย่าง`
+                          ? tr('บังคับเลือก 1 อย่าง', 'Required • Pick 1')
+                          : tr(`บังคับเลือกอย่างน้อย ${Math.max(1, group.min_select)} อย่าง`, `Required • Pick at least ${Math.max(1, group.min_select)}`)
                         : isSingle
-                          ? 'เลือกได้ 1 อย่าง • ไม่บังคับ'
-                          : `เลือกได้สูงสุด ${group.max_select} อย่าง • ไม่บังคับ`;
+                          ? tr('เลือกได้ 1 อย่าง • ไม่บังคับ', 'Optional • Pick 1')
+                          : tr(`เลือกได้สูงสุด ${group.max_select} อย่าง • ไม่บังคับ`, `Optional • Up to ${group.max_select}`);
 
                       return (
                         <View key={group.id} style={{ marginBottom: 8 }}>
@@ -1249,7 +1309,7 @@ export default function ShopDetailScreen() {
                     })
                   ) : Array.isArray(selectedItem.options) && selectedItem.options.length > 0 ? (
                     <>
-                      <Text style={styles.optionsSectionHeader}>ตัวเลือกเสริม (ไม่บังคับ)</Text>
+                      <Text style={styles.optionsSectionHeader}>{tr('ตัวเลือกเสริม (ไม่บังคับ)', 'Add-ons (Optional)')}</Text>
                       {selectedItem.options.map((opt: CartItemOption) => {
                         const checked = selectedOptions.some((o) => o.id === opt.id);
                         return (
@@ -1272,10 +1332,10 @@ export default function ShopDetailScreen() {
                     </>
                   ) : null}
 
-                  <Text style={styles.optionsSectionHeader}>หมายเหตุถึงร้านค้า</Text>
+                  <Text style={styles.optionsSectionHeader}>{tr('หมายเหตุถึงร้านค้า', 'Note to Restaurant')}</Text>
                   <TextInput
                     style={styles.noteInput}
-                    placeholder="เช่น แยกน้ำแข็ง, ไม่ใส่ผักชี, แยกน้ำซุป..."
+                    placeholder={tr('เช่น แยกน้ำแข็ง, ไม่ใส่ผักชี, แยกน้ำซุป...', 'e.g. Separate ice, no coriander...')}
                     placeholderTextColor="#9CA3AF"
                     value={itemNote}
                     onChangeText={setItemNote}
@@ -1301,8 +1361,8 @@ export default function ShopDetailScreen() {
                         );
                         if (quantity >= maxCanAdd) {
                           showAlert(
-                            'เกินจำนวนสต็อกคงเหลือ',
-                            `เมนู "${selectedItem.name}" สั่งได้สูงสุด ${maxCanAdd} ชิ้น`
+                            tr('เกินจำนวนสต็อกคงเหลือ', 'Stock Limit Reached'),
+                            tr(`เมนู "${selectedItem.name}" สั่งได้สูงสุด ${maxCanAdd} ชิ้น`, `Max ${maxCanAdd} available for "${selectedItem.name}".`)
                           );
                           return;
                         }
@@ -1318,7 +1378,7 @@ export default function ShopDetailScreen() {
                     onPress={handleConfirmAddToCart}
                     activeOpacity={0.9}
                   >
-                    <Text style={styles.modalAddCartText}>เพิ่มลงตะกร้า • ฿{modalLineTotal}</Text>
+                    <Text style={styles.modalAddCartText}>{tr(`เพิ่มลงตะกร้า • ฿${modalLineTotal}`, `Add to Cart • ฿${modalLineTotal}`)}</Text>
                   </TouchableOpacity>
                 </View>
               </>

@@ -18,6 +18,7 @@ import { showAlert } from '../../src/utils/alert';
 import { DumriLogoWordmark } from '../../src/components/CustomerGrabIcons';
 import { makeFontStyle } from '../../src/theme/typography';
 import type { AppRole } from '../../src/types/database.types';
+import { useLanguage } from '../../src/context/LanguageContext';
 import {
   getAppNameForRole,
   getDefaultRoleForCurrentApp,
@@ -67,6 +68,7 @@ export default function VerifyOtpScreen() {
     sent?: string;
   }>();
   const router = useRouter();
+  const { tr } = useLanguage();
   const { requestPhoneOtp, verifyPhoneOtp, signOut } = useAuth();
 
   const initialRole: AppRole = isSingleRoleApp
@@ -95,7 +97,10 @@ export default function VerifyOtpScreen() {
   const handleSendOtp = async () => {
     const formatted = formatThaiPhoneToE164(phoneInput);
     if (!formatted) {
-      showAlert('หมายเลขโทรศัพท์ไม่ถูกต้อง', 'กรุณากรอกเบอร์โทรศัพท์มือถือไทย 9-10 หลัก (ขึ้นต้นด้วย 0)');
+      showAlert(
+        tr('หมายเลขโทรศัพท์ไม่ถูกต้อง', 'Invalid phone number'),
+        tr('กรุณากรอกเบอร์โทรศัพท์มือถือไทย 9-10 หลัก (ขึ้นต้นด้วย 0)', 'Please enter a valid 9-10 digit Thai mobile number (starting with 0)')
+      );
       return;
     }
 
@@ -108,8 +113,8 @@ export default function VerifyOtpScreen() {
       setCountdown(60);
     } catch (err: any) {
       showAlert(
-        'ส่งรหัส OTP ไม่สำเร็จ',
-        err?.message || 'ไม่สามารถส่งรหัส SMS OTP ได้ในขณะนี้ กรุณาลองใหม่อีกครั้ง'
+        tr('ส่งรหัส OTP ไม่สำเร็จ', 'Failed to send OTP'),
+        err?.message || tr('ไม่สามารถส่งรหัส SMS OTP ได้ในขณะนี้ กรุณาลองใหม่อีกครั้ง', 'Unable to send SMS OTP right now. Please try again.')
       );
     } finally {
       setLoading(false);
@@ -119,7 +124,10 @@ export default function VerifyOtpScreen() {
   const handleVerify = async (codeOverride?: string) => {
     const code = (codeOverride ?? otpCode).trim().replace(/[^0-9]/g, '');
     if (code.length !== 6) {
-      showAlert('รหัส OTP ไม่ครบถ้วน', 'กรุณากรอกรหัส OTP 6 หลัก');
+      showAlert(
+        tr('รหัส OTP ไม่ครบถ้วน', 'Incomplete OTP'),
+        tr('กรุณากรอกรหัส OTP 6 หลัก', 'Please enter the 6-digit OTP code')
+      );
       return;
     }
 
@@ -134,8 +142,11 @@ export default function VerifyOtpScreen() {
       if (!isRoleAllowedInCurrentApp(authedProfile.role)) {
         await signOut();
         showAlert(
-          'แอปไม่ตรงกับประเภทบัญชี',
-          `บัญชีนี้เป็นบัญชีของ ${getAppNameForRole(authedProfile.role)} กรุณาเข้าใช้งานผ่านแอป ${getAppNameForRole(authedProfile.role)} ครับ`
+          tr('แอปไม่ตรงกับประเภทบัญชี', 'Account type mismatch'),
+          tr(
+            `บัญชีนี้เป็นบัญชีของ ${getAppNameForRole(authedProfile.role)} กรุณาเข้าใช้งานผ่านแอป ${getAppNameForRole(authedProfile.role)} ครับ`,
+            `This account belongs to ${getAppNameForRole(authedProfile.role)}. Please sign in using ${getAppNameForRole(authedProfile.role)}.`
+          )
         );
         return;
       }
@@ -159,7 +170,10 @@ export default function VerifyOtpScreen() {
         router.replace('/(customer)');
       }
     } catch (err: any) {
-      showAlert('ยืนยันรหัส OTP ไม่สำเร็จ', err?.message || 'รหัส OTP ไม่ถูกต้องหรือหมดอายุ');
+      showAlert(
+        tr('ยืนยันรหัส OTP ไม่สำเร็จ', 'OTP verification failed'),
+        err?.message || tr('รหัส OTP ไม่ถูกต้องหรือหมดอายุ', 'Invalid or expired OTP code')
+      );
     } finally {
       setLoading(false);
     }
@@ -190,9 +204,12 @@ export default function VerifyOtpScreen() {
 
             {step === 'phone' ? (
               <View>
-                <Text style={styles.heading}>เข้าสู่ระบบด้วยเบอร์โทร OTP</Text>
+                <Text style={styles.heading}>{tr('เข้าสู่ระบบด้วยเบอร์โทร OTP', 'Sign in with Phone OTP')}</Text>
                 <Text style={styles.subheading}>
-                  กรอกหมายเลขโทรศัพท์มือถือไทยเพื่อรับรหัสยืนยัน 6 หลักทางข้อความ SMS
+                  {tr(
+                    'กรอกหมายเลขโทรศัพท์มือถือไทยเพื่อรับรหัสยืนยัน 6 หลักทางข้อความ SMS',
+                    'Enter your Thai mobile number to receive a 6-digit SMS verification code'
+                  )}
                 </Text>
 
                 <View style={styles.phoneRow}>
@@ -209,7 +226,7 @@ export default function VerifyOtpScreen() {
                     <Text style={styles.prefixText}>+66</Text>
                     <TextInput
                       style={[styles.inlineInput, webInputReset]}
-                      placeholder="หมายเลขโทรศัพท์ (08xxxxxxxx)"
+                      placeholder={tr('หมายเลขโทรศัพท์ (08xxxxxxxx)', 'Phone number (08xxxxxxxx)')}
                       placeholderTextColor="#71717A"
                       keyboardType="phone-pad"
                       maxLength={10}
@@ -233,15 +250,16 @@ export default function VerifyOtpScreen() {
                   {loading ? (
                     <ActivityIndicator color="#0B192C" />
                   ) : (
-                    <Text style={styles.primaryCtaText}>รับรหัส OTP</Text>
+                    <Text style={styles.primaryCtaText}>{tr('รับรหัส OTP', 'Get OTP')}</Text>
                   )}
                 </TouchableOpacity>
               </View>
             ) : (
               <View>
-                <Text style={styles.heading}>กรอกรหัสยืนยัน OTP 6 หลัก</Text>
+                <Text style={styles.heading}>{tr('กรอกรหัสยืนยัน OTP 6 หลัก', 'Enter 6-digit OTP code')}</Text>
                 <Text style={styles.subheading}>
-                  ส่งรหัสไปยังหมายเลข <Text style={styles.phoneStrong}>{formattedDisplay}</Text>
+                  {tr('ส่งรหัสไปยังหมายเลข ', 'Verification code sent to ')}
+                  <Text style={styles.phoneStrong}>{formattedDisplay}</Text>
                 </Text>
 
                 <View
@@ -276,7 +294,9 @@ export default function VerifyOtpScreen() {
                   {loading ? (
                     <ActivityIndicator color="#0B192C" />
                   ) : (
-                    <Text style={styles.primaryCtaText}>ยืนยันรหัส OTP และเข้าใช้งาน</Text>
+                    <Text style={styles.primaryCtaText}>
+                      {tr('ยืนยันรหัส OTP และเข้าใช้งาน', 'Verify OTP & Sign In')}
+                    </Text>
                   )}
                 </TouchableOpacity>
 
@@ -292,7 +312,9 @@ export default function VerifyOtpScreen() {
                         (loading || countdown > 0) && styles.resendTextMuted,
                       ]}
                     >
-                      {countdown > 0 ? `ขอรหัส OTP ใหม่ได้ใน ${countdown} วินาที` : 'ส่งรหัส OTP อีกครั้ง'}
+                      {countdown > 0
+                        ? tr(`ขอรหัส OTP ใหม่ได้ใน ${countdown} วินาที`, `Resend OTP in ${countdown}s`)
+                        : tr('ส่งรหัส OTP อีกครั้ง', 'Resend OTP')}
                     </Text>
                   </TouchableOpacity>
 
@@ -304,7 +326,7 @@ export default function VerifyOtpScreen() {
                     disabled={loading}
                     activeOpacity={0.7}
                   >
-                    <Text style={styles.changePhoneText}>เปลี่ยนเบอร์โทร</Text>
+                    <Text style={styles.changePhoneText}>{tr('เปลี่ยนเบอร์โทร', 'Change phone number')}</Text>
                   </TouchableOpacity>
                 </View>
               </View>
@@ -322,7 +344,7 @@ export default function VerifyOtpScreen() {
                   }
                 }}
                 activeOpacity={0.75}
-                accessibilityLabel="ย้อนกลับ"
+                accessibilityLabel={tr('ย้อนกลับ', 'Back')}
               >
                 <BackArrowIcon />
               </TouchableOpacity>
@@ -331,7 +353,7 @@ export default function VerifyOtpScreen() {
                 onPress={() => router.replace('/(auth)/login')}
                 activeOpacity={0.7}
               >
-                <Text style={styles.backToLoginLink}>กลับไปหน้าเข้าสู่ระบบ</Text>
+                <Text style={styles.backToLoginLink}>{tr('กลับไปหน้าเข้าสู่ระบบ', 'Back to sign in')}</Text>
               </TouchableOpacity>
             </View>
           </View>

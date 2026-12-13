@@ -15,7 +15,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useAuth, type OAuthProviderKey } from '../../src/context/AuthContext';
-import { useUserLocation } from '../../src/utils/userLocation';
+import { useUserLocation, isLocatingPlaceholder } from '../../src/utils/userLocation';
 import { showAlert } from '../../src/utils/alert';
 import { TabIcon } from '../../src/components/TabIcon';
 import { DumriLogoWordmark } from '../../src/components/CustomerGrabIcons';
@@ -32,6 +32,8 @@ import {
 } from '../../src/config/appVariant';
 import { formatAuthErrorMessage, getAccountTypeLabel } from '../../src/utils/authCopy';
 import { checkPartnerProfileSubmitted } from '../../src/utils/partnerOnboardingHelper';
+import { useLanguage } from '../../src/context/LanguageContext';
+import { LanguageTogglePill } from '../../src/components/LanguageTogglePill';
 
 /** Crisp cross-platform Thai flag (renders identically on Web, iOS, Android without emoji glitches) */
 function ThaiFlagIcon() {
@@ -184,6 +186,7 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
   const [oauthLoadingProvider, setOauthLoadingProvider] = useState<OAuthProviderKey | null>(null);
   const [policyModalVisible, setPolicyModalVisible] = useState(false);
   const [policyTab, setPolicyTab] = useState<PolicyTab>('terms');
+  const { tr, isEn } = useLanguage();
   const { signInWithCredentials, signInWithOAuthProvider, registerCustomUser, signOut } = useAuth();
   const pendingRegisterPrefillRef = useRef<{ method: 'phone' | 'email'; value: string } | null>(null);
   const effectiveRole = isSingleRoleApp ? getDefaultRoleForCurrentApp() : selectedRole;
@@ -226,15 +229,17 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
     const identifier = loginMethod === 'email' ? loginEmail.trim() : loginPhone.trim();
     if (!identifier) {
       showAlert(
-        'กรุณาระบุข้อมูล',
-        loginMethod === 'email' ? 'กรุณาระบุอีเมลเพื่อเข้าสู่ระบบ' : 'กรุณาระบุเบอร์โทรศัพท์เพื่อเข้าสู่ระบบ'
+        tr('กรุณาระบุข้อมูล', 'Missing Information'),
+        loginMethod === 'email'
+          ? tr('กรุณาระบุอีเมลเพื่อเข้าสู่ระบบ', 'Please enter your email to sign in')
+          : tr('กรุณาระบุเบอร์โทรศัพท์เพื่อเข้าสู่ระบบ', 'Please enter your phone number to sign in')
       );
       return;
     }
     if (!loginPassword.trim()) {
       showAlert(
-        'กรุณาระบุรหัสผ่าน',
-        'กรุณากรอกรหัสผ่านเพื่อเข้าสู่ระบบ'
+        tr('กรุณาระบุรหัสผ่าน', 'Password Required'),
+        tr('กรุณากรอกรหัสผ่านเพื่อเข้าสู่ระบบ', 'Please enter your password to sign in')
       );
       return;
     }
@@ -250,8 +255,11 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
       if (!isRoleAllowedInCurrentApp(authedProfile.role)) {
         await signOut();
         showAlert(
-          'แอปไม่ตรงกับประเภทบัญชี',
-          `บัญชีนี้เป็นบัญชีของ ${getAppNameForRole(authedProfile.role)} กรุณาเข้าใช้งานผ่านแอป ${getAppNameForRole(authedProfile.role)} ครับ`
+          tr('แอปไม่ตรงกับประเภทบัญชี', 'Account Type Mismatch'),
+          tr(
+            `บัญชีนี้เป็นบัญชีของ ${getAppNameForRole(authedProfile.role)} กรุณาเข้าใช้งานผ่านแอป ${getAppNameForRole(authedProfile.role)} ครับ`,
+            `This account belongs to ${getAppNameForRole(authedProfile.role)}. Please sign in via the ${getAppNameForRole(authedProfile.role)} app.`
+          )
         );
         return;
       }
@@ -276,7 +284,7 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
       }
     } catch (err: any) {
       const cleanedMsg = formatAuthErrorMessage(
-        err?.message || 'อีเมล/เบอร์โทรศัพท์ หรือรหัสผ่านไม่ถูกต้อง',
+        err?.message || tr('อีเมล/เบอร์โทรศัพท์ หรือรหัสผ่านไม่ถูกต้อง', 'Incorrect email/phone number or password'),
         {
           expectedRole: effectiveRole,
           isSingleRoleApp,
@@ -286,12 +294,14 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
       );
       if (err?.code === 'ROLE_MISMATCH' && effectiveRole !== 'admin') {
         showAlert(
-          `ยังไม่มี${getAccountTypeLabel(effectiveRole)}`,
-          cleanedMsg,
+          tr(`ยังไม่มี${getAccountTypeLabel(effectiveRole)}`, 'Account Not Found for This App'),
+          isEn
+            ? 'No matching account found for these credentials. Check your details or tap "Create New Account" to sign up.'
+            : cleanedMsg,
           [
-            { text: 'ยกเลิก', style: 'cancel' },
+            { text: tr('ยกเลิก', 'Cancel'), style: 'cancel' },
             {
-              text: 'สมัครสมาชิกใหม่',
+              text: tr('สมัครสมาชิกใหม่', 'Create New Account'),
               onPress: () => {
                 pendingRegisterPrefillRef.current = {
                   method: loginMethod,
@@ -304,7 +314,7 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
           ]
         );
       } else {
-        showAlert('เข้าสู่ระบบไม่สำเร็จ', cleanedMsg);
+        showAlert(tr('เข้าสู่ระบบไม่สำเร็จ', 'Sign In Failed'), cleanedMsg);
       }
     } finally {
       setLoading(false);
@@ -315,8 +325,8 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
     if (loading || oauthLoadingProvider) return;
     if (effectiveRole === 'admin') {
       showAlert(
-        'บัญชีผู้ดูแลระบบ',
-        'กรุณาเข้าสู่ระบบผู้ดูแลระบบด้วยอีเมลหรือเบอร์โทรศัพท์และรหัสผ่าน'
+        tr('บัญชีผู้ดูแลระบบ', 'Admin Account'),
+        tr('กรุณาเข้าสู่ระบบผู้ดูแลระบบด้วยอีเมลหรือเบอร์โทรศัพท์และรหัสผ่าน', 'Please sign in as an admin using email/phone and password')
       );
       return;
     }
@@ -328,8 +338,11 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
         if (!isRoleAllowedInCurrentApp(authedProfile.role)) {
           await signOut();
           showAlert(
-            'บัญชีไม่ตรงกับแอปนี้',
-            `บัญชี Google/โซเชียลนี้ผูกกับแอป ${getAppNameForRole(authedProfile.role)} อยู่แล้ว กรุณาเข้าใช้งานผ่านแอป ${getAppNameForRole(authedProfile.role)} ครับ`
+            tr('บัญชีไม่ตรงกับแอปนี้', 'Account App Mismatch'),
+            tr(
+              `บัญชี Google/โซเชียลนี้ผูกกับแอป ${getAppNameForRole(authedProfile.role)} อยู่แล้ว กรุณาเข้าใช้งานผ่านแอป ${getAppNameForRole(authedProfile.role)} ครับ`,
+              `This Google/social account is linked to ${getAppNameForRole(authedProfile.role)}. Please sign in using ${getAppNameForRole(authedProfile.role)}.`
+            )
           );
           return;
         }
@@ -365,13 +378,17 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
       }
     } catch (err: any) {
       const cleanedMsg = formatAuthErrorMessage(
-        err?.message || `ไม่สามารถเชื่อมต่อกับบัญชี ${providerTitle} ได้ในขณะนี้ กรุณาลองใหม่อีกครั้ง`,
+        err?.message ||
+          tr(
+            `ไม่สามารถเชื่อมต่อกับบัญชี ${providerTitle} ได้ในขณะนี้ กรุณาลองใหม่อีกครั้ง`,
+            `Unable to connect with ${providerTitle} right now. Please try again.`
+          ),
         {
           expectedRole: effectiveRole,
           isSingleRoleApp,
         }
       );
-      showAlert(`เชื่อมต่อบัญชี ${providerTitle}`, cleanedMsg);
+      showAlert(tr(`เชื่อมต่อบัญชี ${providerTitle}`, `Connect ${providerTitle}`), cleanedMsg);
     } finally {
       setOauthLoadingProvider(null);
     }
@@ -391,13 +408,16 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
   const handleRegister = async () => {
     if (effectiveRole === 'admin') {
       showAlert(
-        'ไม่สามารถสมัครแอดมินด้วยตนเองได้',
-        'บัญชีผู้ดูแลระบบต้องถูกสร้างและกำหนดสิทธิ์/พื้นที่ดูแลโดย Super Admin เท่านั้น'
+        tr('ไม่สามารถสมัครแอดมินด้วยตนเองได้', 'Admin Self-Registration Disabled'),
+        tr(
+          'บัญชีผู้ดูแลระบบต้องถูกสร้างและกำหนดสิทธิ์/พื้นที่ดูแลโดย Super Admin เท่านั้น',
+          'Admin accounts must be created and assigned by a Super Admin.'
+        )
       );
       return;
     }
     if (!fullName.trim()) {
-      showAlert('ข้อมูลไม่ครบถ้วน', 'กรุณาระบุชื่อ-นามสกุล');
+      showAlert(tr('ข้อมูลไม่ครบถ้วน', 'Incomplete Details'), tr('กรุณาระบุชื่อ-นามสกุล', 'Please enter your full name'));
       return;
     }
 
@@ -408,26 +428,26 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
 
     if (regMethod === 'email') {
       if (!hasValidEmail) {
-        showAlert('ข้อมูลไม่ถูกต้อง', 'กรุณาระบุอีเมลที่ถูกต้อง เช่น name@gmail.com');
+        showAlert(tr('ข้อมูลไม่ถูกต้อง', 'Invalid Details'), tr('กรุณาระบุอีเมลที่ถูกต้อง เช่น name@gmail.com', 'Please enter a valid email address, e.g. name@gmail.com'));
         return;
       }
       if (cleanPhone && cleanPhone.length < 9) {
-        showAlert('ข้อมูลไม่ถูกต้อง', 'หากระบุเบอร์โทรศัพท์ กรุณากรอกให้ครบ 9-10 หลัก');
+        showAlert(tr('ข้อมูลไม่ถูกต้อง', 'Invalid Details'), tr('หากระบุเบอร์โทรศัพท์ กรุณากรอกให้ครบ 9-10 หลัก', 'If providing a phone number, please enter 9-10 digits'));
         return;
       }
     } else {
       if (!cleanPhone || cleanPhone.length < 9) {
-        showAlert('ข้อมูลไม่ถูกต้อง', 'กรุณาระบุเบอร์โทรศัพท์มือถือ 9-10 หลัก เช่น 08xxxxxxxx');
+        showAlert(tr('ข้อมูลไม่ถูกต้อง', 'Invalid Details'), tr('กรุณาระบุเบอร์โทรศัพท์มือถือ 9-10 หลัก เช่น 08xxxxxxxx', 'Please enter a 9-10 digit mobile number, e.g. 08xxxxxxxx'));
         return;
       }
       if (cleanEmail && !hasValidEmail) {
-        showAlert('ข้อมูลไม่ถูกต้อง', 'รูปแบบอีเมลไม่ถูกต้อง กรุณาตรวจสอบอีกครั้ง');
+        showAlert(tr('ข้อมูลไม่ถูกต้อง', 'Invalid Details'), tr('รูปแบบอีเมลไม่ถูกต้อง กรุณาตรวจสอบอีกครั้ง', 'Invalid email format. Please check and try again.'));
         return;
       }
     }
 
     if (!regPassword.trim() || regPassword.trim().length < 6) {
-      showAlert('รหัสผ่านไม่ถูกต้อง', 'กรุณากำหนดรหัสผ่านอย่างน้อย 6 ตัวอักษร');
+      showAlert(tr('รหัสผ่านไม่ถูกต้อง', 'Invalid Password'), tr('กรุณากำหนดรหัสผ่านอย่างน้อย 6 ตัวอักษร', 'Password must be at least 6 characters long'));
       return;
     }
 
@@ -444,15 +464,23 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
 
       const isPartnerRole = effectiveRole === 'merchant' || effectiveRole === 'rider';
       showAlert(
-        'สมัครสมาชิกสำเร็จ',
+        tr('สมัครสมาชิกสำเร็จ', 'Registration Successful'),
         isPartnerRole
-          ? `สร้างบัญชีคุณ ${newProf.full_name} เรียบร้อยแล้ว ขั้นตอนต่อไปกรุณากรอกข้อมูล${
-              effectiveRole === 'merchant' ? 'ร้านค้าและบัญชีรับเงิน' : 'ใบขับขี่และยานพาหนะ'
-            }เพื่อส่งให้ทีมงานอนุมัติครับ`
-          : `ยินดีต้อนรับคุณ ${newProf.full_name} เข้าสู่ Dumri Delivery ในฐานะลูกค้า`,
+          ? tr(
+              `สร้างบัญชีคุณ ${newProf.full_name} เรียบร้อยแล้ว ขั้นตอนต่อไปกรุณากรอกข้อมูล${
+                effectiveRole === 'merchant' ? 'ร้านค้าและบัญชีรับเงิน' : 'ใบขับขี่และยานพาหนะ'
+              }เพื่อส่งให้ทีมงานอนุมัติครับ`,
+              `Account created for ${newProf.full_name}. Next, please submit your partner verification details for admin review.`
+            )
+          : tr(
+              `ยินดีต้อนรับคุณ ${newProf.full_name} เข้าสู่ Dumri Delivery ในฐานะลูกค้า`,
+              `Welcome ${newProf.full_name} to Dumri Delivery!`
+            ),
         [
           {
-            text: isPartnerRole ? 'กรอกข้อมูลพาร์ทเนอร์ต่อ →' : 'เข้าใช้งานทันที',
+            text: isPartnerRole
+              ? tr('กรอกข้อมูลพาร์ทเนอร์ต่อ →', 'Continue Partner Setup →')
+              : tr('เข้าใช้งานทันที', 'Start Using Dumri'),
             onPress: () => {
               if (effectiveRole === 'merchant') {
                 router.replace('/(auth)/merchant-register');
@@ -467,13 +495,13 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
       );
     } catch (err: any) {
       const cleanedMsg = formatAuthErrorMessage(
-        err?.message || 'ไม่สามารถลงทะเบียนได้',
+        err?.message || tr('ไม่สามารถลงทะเบียนได้', 'Registration failed'),
         {
           expectedRole: effectiveRole,
           isSingleRoleApp,
         }
       );
-      showAlert('ไม่สามารถสมัครสมาชิกได้', cleanedMsg);
+      showAlert(tr('ไม่สามารถสมัครสมาชิกได้', 'Registration Failed'), cleanedMsg);
     } finally {
       setLoading(false);
     }
@@ -507,22 +535,27 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                   }
                 }}
                 activeOpacity={isRoleAllowedInCurrentApp('customer') ? 0.8 : 1}
-                accessibilityLabel="โลโก้ Dumri"
+                accessibilityLabel={tr('โลโก้ Dumri', 'Dumri logo')}
               >
                 <DumriLogoWordmark size={26} />
               </TouchableOpacity>
 
-              {effectiveRole === 'customer' && (
-                <View style={styles.topRightRow}>
-                  <TouchableOpacity
-                    style={styles.locationChip}
-                    onPress={() => refreshLocation(true)}
-                    activeOpacity={0.7}
-                  >
-                    <Text style={styles.locationChipText} numberOfLines={1}>
-                      📍 {locationName}
-                    </Text>
-                  </TouchableOpacity>
+              {(effectiveRole === 'customer' || !isSingleRoleApp) && (
+                <View style={[styles.topRightRow, { gap: 6 }]}>
+                  {effectiveRole === 'customer' && (
+                    <TouchableOpacity
+                      style={styles.locationChip}
+                      onPress={() => refreshLocation(true)}
+                      activeOpacity={0.7}
+                    >
+                      <Text style={styles.locationChipText} numberOfLines={1}>
+                        📍 {isLocatingPlaceholder(locationName)
+                          ? tr('กำลังจับพิกัด...', 'Locating GPS...')
+                          : locationName}
+                      </Text>
+                    </TouchableOpacity>
+                  )}
+                  <LanguageTogglePill compact />
                 </View>
               )}
             </View>
@@ -534,9 +567,9 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
             <Text style={styles.heading}>
               {mode === 'login'
                 ? loginMethod === 'phone'
-                  ? 'กรอกหมายเลขโทรศัพท์ของคุณ'
-                  : 'กรอกอีเมลของคุณ'
-                : 'เริ่มต้นสร้างบัญชีใหม่'}
+                  ? tr('กรอกหมายเลขโทรศัพท์ของคุณ', 'Enter your phone number')
+                  : tr('กรอกอีเมลของคุณ', 'Enter your email address')
+                : tr('เริ่มต้นสร้างบัญชีใหม่', 'Create a new account')}
             </Text>
 
             {/* Minimalist role pills (only shown in unified dev/web mode; dedicated builds lock to their app role) */}
@@ -545,10 +578,10 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                 <View style={styles.roleRow}>
                   {(
                     [
-                      { key: 'customer', label: 'ลูกค้า' },
-                      { key: 'merchant', label: 'ร้านค้า' },
-                      { key: 'rider', label: 'ไรเดอร์' },
-                      ...(mode === 'login' ? [{ key: 'admin', label: 'แอดมิน' }] : []),
+                      { key: 'customer', label: tr('ลูกค้า', 'Customer') },
+                      { key: 'merchant', label: tr('ร้านค้า', 'Merchant') },
+                      { key: 'rider', label: tr('ไรเดอร์', 'Rider') },
+                      ...(mode === 'login' ? [{ key: 'admin', label: tr('แอดมิน', 'Admin') }] : []),
                     ] as Array<{ key: 'customer' | 'merchant' | 'rider' | 'admin'; label: string }>
                   ).map((item) => {
                     const active = selectedRole === item.key;
@@ -570,7 +603,10 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                   })}
                 </View>
                 <Text style={{ fontSize: 11.5, color: '#64748B', marginBottom: 12, marginTop: -4 }}>
-                  1 เบอร์โทรใช้สมัครและเข้าใช้งานได้ทุกประเภทบัญชี (ลูกค้า / ร้านค้า / ไรเดอร์ / ผู้ดูแลระบบ) เลือกประเภทบัญชีที่ต้องการด้านบน
+                  {tr(
+                    '1 เบอร์โทรใช้สมัครและเข้าใช้งานได้ทุกประเภทบัญชี (ลูกค้า / ร้านค้า / ไรเดอร์ / ผู้ดูแลระบบ) เลือกประเภทบัญชีที่ต้องการด้านบน',
+                    'One phone number can sign up and access any account type (Customer / Merchant / Rider / Admin). Select your account type above.'
+                  )}
                 </Text>
               </>
             ) : APP_VARIANT_META.badgeText ? (
@@ -612,7 +648,7 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                         setLoginPhone('');
                       }}
                       activeOpacity={0.75}
-                      accessibilityLabel="รหัสประเทศ +66 หรือสลับใช้อีเมล"
+                      accessibilityLabel={tr('รหัสประเทศ +66 หรือสลับใช้อีเมล', 'Country code +66 or switch to email')}
                     >
                       <ThaiFlagIcon />
                       <Text style={styles.countryChevron}>▾</Text>
@@ -627,7 +663,7 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                       <Text style={styles.prefixText}>+66</Text>
                       <TextInput
                         style={[styles.inlineInput, webInputReset]}
-                        placeholder="หมายเลขโทรศัพท์"
+                        placeholder={tr('หมายเลขโทรศัพท์', 'Phone number')}
                         placeholderTextColor="#71717A"
                         keyboardType="phone-pad"
                         maxLength={10}
@@ -653,7 +689,7 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                           style={styles.clearBtn}
                           onPress={() => setLoginPhone('')}
                           activeOpacity={0.7}
-                          accessibilityLabel="ล้างหมายเลขโทรศัพท์"
+                          accessibilityLabel={tr('ล้างหมายเลขโทรศัพท์', 'Clear phone number')}
                         >
                           <TabIcon name="close" size={14} color="#71717A" />
                         </TouchableOpacity>
@@ -669,7 +705,7 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                   >
                     <TextInput
                       style={[styles.inlineInput, webInputReset]}
-                      placeholder="อีเมล เช่น name@example.com"
+                      placeholder={tr('อีเมล เช่น name@example.com', 'Email e.g. name@example.com')}
                       placeholderTextColor="#71717A"
                       keyboardType="email-address"
                       autoCapitalize="none"
@@ -695,7 +731,7 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                         style={styles.clearBtn}
                         onPress={() => setLoginEmail('')}
                         activeOpacity={0.7}
-                        accessibilityLabel="ล้างอีเมล"
+                        accessibilityLabel={tr('ล้างอีเมล', 'Clear email')}
                       >
                         <TabIcon name="close" size={14} color="#71717A" />
                       </TouchableOpacity>
@@ -713,7 +749,7 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                 >
                   <TextInput
                     style={[styles.inlineInput, webInputReset]}
-                    placeholder="รหัสผ่าน"
+                    placeholder={tr('รหัสผ่าน', 'Password')}
                     placeholderTextColor="#71717A"
                     secureTextEntry={!showPassword}
                     value={loginPassword}
@@ -739,7 +775,7 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                       style={styles.clearBtn}
                       onPress={() => setLoginPassword('')}
                       activeOpacity={0.7}
-                      accessibilityLabel="ล้างรหัสผ่าน"
+                      accessibilityLabel={tr('ล้างรหัสผ่าน', 'Clear password')}
                     >
                       <TabIcon name="close" size={14} color="#71717A" />
                     </TouchableOpacity>
@@ -748,7 +784,7 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                     style={styles.eyeToggleBtn}
                     onPress={() => setShowPassword(!showPassword)}
                     activeOpacity={0.7}
-                    accessibilityLabel={showPassword ? 'ซ่อนรหัสผ่าน' : 'แสดงรหัสผ่าน'}
+                    accessibilityLabel={showPassword ? tr('ซ่อนรหัสผ่าน', 'Hide password') : tr('แสดงรหัสผ่าน', 'Show password')}
                   >
                     <EyeIcon visible={showPassword} />
                   </TouchableOpacity>
@@ -764,14 +800,14 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                   {loading ? (
                     <ActivityIndicator color="#0B192C" />
                   ) : (
-                    <Text style={styles.primaryCtaText}>ดำเนินการต่อ</Text>
+                    <Text style={styles.primaryCtaText}>{tr('ดำเนินการต่อ', 'Continue')}</Text>
                   )}
                 </TouchableOpacity>
 
                 {/* First Divider: ────── หรือ ────── */}
                 <View style={styles.dividerRow}>
                   <View style={styles.dividerHairline} />
-                  <Text style={styles.dividerLabel}>หรือ</Text>
+                  <Text style={styles.dividerLabel}>{tr('หรือ', 'or')}</Text>
                   <View style={styles.dividerHairline} />
                 </View>
 
@@ -789,7 +825,7 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                         activeOpacity={0.75}
                       >
                         <PhoneSmsIcon />
-                        <Text style={styles.grayActionText}>ดำเนินการต่อด้วยเบอร์โทร OTP</Text>
+                        <Text style={styles.grayActionText}>{tr('ดำเนินการต่อด้วยเบอร์โทร OTP', 'Continue with Phone OTP')}</Text>
                       </TouchableOpacity>
 
                       <TouchableOpacity
@@ -808,8 +844,8 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                         )}
                         <Text style={styles.grayActionText}>
                           {oauthLoadingProvider === 'facebook'
-                            ? 'กำลังเชื่อมต่อบัญชี Facebook...'
-                            : 'ดำเนินการต่อด้วย Facebook'}
+                            ? tr('กำลังเชื่อมต่อบัญชี Facebook...', 'Connecting Facebook...')
+                            : tr('ดำเนินการต่อด้วย Facebook', 'Continue with Facebook')}
                         </Text>
                       </TouchableOpacity>
 
@@ -829,8 +865,8 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                         )}
                         <Text style={styles.grayActionText}>
                           {oauthLoadingProvider === 'google'
-                            ? 'กำลังเชื่อมต่อบัญชี Google...'
-                            : 'ดำเนินการต่อด้วย Google'}
+                            ? tr('กำลังเชื่อมต่อบัญชี Google...', 'Connecting Google...')
+                            : tr('ดำเนินการต่อด้วย Google', 'Continue with Google')}
                         </Text>
                       </TouchableOpacity>
                     </>
@@ -845,8 +881,8 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                     {loginMethod === 'phone' ? <MailIcon /> : <PhoneSmsIcon />}
                     <Text style={styles.grayActionText}>
                       {loginMethod === 'phone'
-                        ? 'ดำเนินการต่อด้วยอีเมล'
-                        : 'ดำเนินการต่อด้วยเบอร์โทรศัพท์'}
+                        ? tr('ดำเนินการต่อด้วยอีเมล', 'Continue with Email')
+                        : tr('ดำเนินการต่อด้วยเบอร์โทรศัพท์', 'Continue with Phone')}
                     </Text>
                   </TouchableOpacity>
                 </View>
@@ -854,7 +890,7 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                 {/* Second Divider: ────── หรือ ────── */}
                 <View style={styles.dividerRow}>
                   <View style={styles.dividerHairline} />
-                  <Text style={styles.dividerLabel}>หรือ</Text>
+                  <Text style={styles.dividerLabel}>{tr('หรือ', 'or')}</Text>
                   <View style={styles.dividerHairline} />
                 </View>
 
@@ -865,7 +901,7 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                   activeOpacity={0.7}
                 >
                   <SearchIcon />
-                  <Text style={styles.findAccountText}>ค้นหาบัญชีของฉัน / ลืมรหัสผ่าน</Text>
+                  <Text style={styles.findAccountText}>{tr('ค้นหาบัญชีของฉัน / ลืมรหัสผ่าน', 'Find my account / Forgot password')}</Text>
                 </TouchableOpacity>
 
                 {/* Switch to Register Mode */}
@@ -879,8 +915,8 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                     activeOpacity={0.7}
                   >
                     <Text style={styles.secondaryLinkMuted}>
-                      ยังไม่มีบัญชี Dumri?{' '}
-                      <Text style={styles.secondaryLinkStrong}>สมัครสมาชิกใหม่</Text>
+                      {tr('ยังไม่มีบัญชี Dumri? ', "Don't have a Dumri account? ")}
+                      <Text style={styles.secondaryLinkStrong}>{tr('สมัครสมาชิกใหม่', 'Sign up')}</Text>
                     </Text>
                   </TouchableOpacity>
                 )}
@@ -892,11 +928,18 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                     onPress={() => router.push('/(auth)/merchant-register')}
                     activeOpacity={0.8}
                   >
-                    <Text style={styles.partnerBoxTitle}>ต้องการเปิดร้านอาหารกับ Dumri?</Text>
-                    <Text style={styles.partnerBoxSub}>
-                      สัญญา GP แบบขั้นบันได (5% / 7% / 10%) • ยอดสุทธิโอนตามยอดถอนจริง
+                    <Text style={styles.partnerBoxTitle}>
+                      {tr('ต้องการเปิดร้านอาหารกับ Dumri?', 'Want to open a restaurant on Dumri?')}
                     </Text>
-                    <Text style={styles.partnerBoxLink}>สมัครเปิดร้านค้าใหม่ & ดูสัญญา GP →</Text>
+                    <Text style={styles.partnerBoxSub}>
+                      {tr(
+                        'สัญญา GP แบบขั้นบันได (5% / 7% / 10%) • ยอดสุทธิโอนตามยอดถอนจริง',
+                        'Fair tiered GP (5% / 7% / 10%) • Net payouts on your schedule'
+                      )}
+                    </Text>
+                    <Text style={styles.partnerBoxLink}>
+                      {tr('สมัครเปิดร้านค้าใหม่ & ดูสัญญา GP →', 'Apply as Merchant & View GP Terms →')}
+                    </Text>
                   </TouchableOpacity>
                 )}
 
@@ -906,11 +949,18 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                     onPress={() => router.push('/(auth)/rider-register')}
                     activeOpacity={0.8}
                   >
-                    <Text style={styles.partnerBoxTitle}>ต้องการเป็นไรเดอร์ส่งอาหารกับ Dumri?</Text>
-                    <Text style={styles.partnerBoxSub}>
-                      รับค่าส่ง 100% เต็มจำนวน ไม่หัก GP • โบนัสทุก 2 เที่ยว • เบิกถอนได้ทุกวัน
+                    <Text style={styles.partnerBoxTitle}>
+                      {tr('ต้องการเป็นไรเดอร์ส่งอาหารกับ Dumri?', 'Want to deliver with Dumri?')}
                     </Text>
-                    <Text style={styles.partnerBoxLink}>สมัครเป็นไรเดอร์พาร์ทเนอร์ & ดูสัญญา →</Text>
+                    <Text style={styles.partnerBoxSub}>
+                      {tr(
+                        'รับค่าส่ง 100% เต็มจำนวน ไม่หัก GP • โบนัสทุก 2 เที่ยว • เบิกถอนได้ทุกวัน',
+                        'Keep 100% of delivery fees • Daily withdrawals'
+                      )}
+                    </Text>
+                    <Text style={styles.partnerBoxLink}>
+                      {tr('สมัครเป็นไรเดอร์พาร์ทเนอร์ & ดูสัญญา →', 'Apply as Rider Partner →')}
+                    </Text>
                   </TouchableOpacity>
                 )}
 
@@ -920,8 +970,12 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                     onPress={() => router.push('/admin/login')}
                     activeOpacity={0.8}
                   >
-                    <Text style={styles.partnerBoxTitle}>เข้าสู่ระบบผู้ดูแลระบบ (Admin Portal)</Text>
-                    <Text style={styles.partnerBoxLink}>ไปยังหน้าเข้าสู่ระบบแอดมิน (/admin/login) →</Text>
+                    <Text style={styles.partnerBoxTitle}>
+                      {tr('เข้าสู่ระบบผู้ดูแลระบบ (Admin Portal)', 'Admin Portal Sign In')}
+                    </Text>
+                    <Text style={styles.partnerBoxLink}>
+                      {tr('ไปยังหน้าเข้าสู่ระบบแอดมิน (/admin/login) →', 'Go to Admin Sign In (/admin/login) →')}
+                    </Text>
                   </TouchableOpacity>
                 )}
               </View>
@@ -929,7 +983,10 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
               /* ==================== UBER-STYLE REGISTER FLOW ==================== */
               <View style={styles.formBlock}>
                 <Text style={styles.registerNote}>
-                  เลือกผูกบัญชีด่วนด้วย Google / Facebook แบบ 1 แตะ หรือสมัครด้วยอีเมล/เบอร์โทรด้านล่าง
+                  {tr(
+                    'เลือกผูกบัญชีด่วนด้วย Google / Facebook แบบ 1 แตะ หรือสมัครด้วยอีเมล/เบอร์โทรด้านล่าง',
+                    'Sign up in 1 tap with Google / Facebook, or register below with email or phone.'
+                  )}
                 </Text>
 
                 {/* Grab / LINE MAN 1-Tap Quick Social Signup */}
@@ -950,8 +1007,8 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                     )}
                     <Text style={styles.grayActionText}>
                       {oauthLoadingProvider === 'google'
-                        ? 'กำลังเชื่อมต่อบัญชี Google...'
-                        : 'สมัครด่วนด้วย Google (Gmail)'}
+                        ? tr('กำลังเชื่อมต่อบัญชี Google...', 'Connecting Google...')
+                        : tr('สมัครด่วนด้วย Google (Gmail)', 'Quick Sign Up with Google')}
                     </Text>
                   </TouchableOpacity>
 
@@ -971,15 +1028,15 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                     )}
                     <Text style={styles.grayActionText}>
                       {oauthLoadingProvider === 'facebook'
-                        ? 'กำลังเชื่อมต่อบัญชี Facebook...'
-                        : 'สมัครด่วนด้วย Facebook'}
+                        ? tr('กำลังเชื่อมต่อบัญชี Facebook...', 'Connecting Facebook...')
+                        : tr('สมัครด่วนด้วย Facebook', 'Quick Sign Up with Facebook')}
                     </Text>
                   </TouchableOpacity>
                 </View>
 
                 <View style={styles.dividerRow}>
                   <View style={styles.dividerHairline} />
-                  <Text style={styles.dividerLabel}>หรือสมัครด้วยอีเมล / เบอร์โทร</Text>
+                  <Text style={styles.dividerLabel}>{tr('หรือสมัครด้วยอีเมล / เบอร์โทร', 'Or sign up with email / phone')}</Text>
                   <View style={styles.dividerHairline} />
                 </View>
 
@@ -999,7 +1056,7 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                         regMethod === 'email' && styles.regMethodTextActive,
                       ]}
                     >
-                      ใช้อีเมล (ไม่ต้องใส่เบอร์)
+                      {tr('ใช้อีเมล (ไม่ต้องใส่เบอร์)', 'Use Email (phone optional)')}
                     </Text>
                   </TouchableOpacity>
                   <TouchableOpacity
@@ -1016,7 +1073,7 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                         regMethod === 'phone' && styles.regMethodTextActive,
                       ]}
                     >
-                      ใช้เบอร์โทรศัพท์
+                      {tr('ใช้เบอร์โทรศัพท์', 'Use Phone Number')}
                     </Text>
                   </TouchableOpacity>
                 </View>
@@ -1027,11 +1084,18 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                     onPress={() => router.push('/(auth)/merchant-register')}
                     activeOpacity={0.8}
                   >
-                    <Text style={styles.partnerBoxTitle}>เปิดร้านอาหารพาร์ทเนอร์กับ Dumri</Text>
-                    <Text style={styles.partnerBoxSub}>
-                      GP แบบขั้นบันได (5% / 7% / 10%) พร้อมระบุพิกัดร้านและบัญชีรับเงินโอน
+                    <Text style={styles.partnerBoxTitle}>
+                      {tr('เปิดร้านอาหารพาร์ทเนอร์กับ Dumri', 'Become a Dumri Merchant Partner')}
                     </Text>
-                    <Text style={styles.partnerBoxLink}>กรอกใบสมัครเปิดร้านค้า & ดูสัญญา GP →</Text>
+                    <Text style={styles.partnerBoxSub}>
+                      {tr(
+                        'GP แบบขั้นบันได (5% / 7% / 10%) พร้อมระบุพิกัดร้านและบัญชีรับเงินโอน',
+                        'Tiered GP (5% / 7% / 10%) with store location & payout setup'
+                      )}
+                    </Text>
+                    <Text style={styles.partnerBoxLink}>
+                      {tr('กรอกใบสมัครเปิดร้านค้า & ดูสัญญา GP →', 'Apply as Merchant & View GP Terms →')}
+                    </Text>
                   </TouchableOpacity>
                 )}
 
@@ -1041,11 +1105,18 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                     onPress={() => router.push('/(auth)/rider-register')}
                     activeOpacity={0.8}
                   >
-                    <Text style={styles.partnerBoxTitle}>สมัครเป็นไรเดอร์พาร์ทเนอร์ Dumri</Text>
-                    <Text style={styles.partnerBoxSub}>
-                      รับค่าส่ง 100% ไม่หัก GP สะสมโบนัสพิเศษ และเบิกถอนเงิน On-Demand ได้ทุกวัน
+                    <Text style={styles.partnerBoxTitle}>
+                      {tr('สมัครเป็นไรเดอร์พาร์ทเนอร์ Dumri', 'Become a Dumri Rider Partner')}
                     </Text>
-                    <Text style={styles.partnerBoxLink}>กรอกใบสมัครไรเดอร์ & ดูสัญญาไรเดอร์ →</Text>
+                    <Text style={styles.partnerBoxSub}>
+                      {tr(
+                        'รับค่าส่ง 100% ไม่หัก GP สะสมโบนัสพิเศษ และเบิกถอนเงิน On-Demand ได้ทุกวัน',
+                        'Earn 100% of delivery fees with daily on-demand withdrawals'
+                      )}
+                    </Text>
+                    <Text style={styles.partnerBoxLink}>
+                      {tr('กรอกใบสมัครไรเดอร์ & ดูสัญญาไรเดอร์ →', 'Apply as Rider & View Terms →')}
+                    </Text>
                   </TouchableOpacity>
                 )}
 
@@ -1076,7 +1147,7 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                 >
                   <TextInput
                     style={[styles.inlineInput, webInputReset]}
-                    placeholder="ชื่อ-นามสกุลจริง"
+                    placeholder={tr('ชื่อ-นามสกุลจริง', 'Full name')}
                     placeholderTextColor="#71717A"
                     value={fullName}
                     onChangeText={setFullName}
@@ -1100,7 +1171,7 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                       style={styles.clearBtn}
                       onPress={() => setFullName('')}
                       activeOpacity={0.7}
-                      accessibilityLabel="ล้างชื่อ-นามสกุล"
+                      accessibilityLabel={tr('ล้างชื่อ-นามสกุล', 'Clear full name')}
                     >
                       <TabIcon name="close" size={14} color="#71717A" />
                     </TouchableOpacity>
@@ -1118,7 +1189,7 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                   >
                     <TextInput
                       style={[styles.inlineInput, webInputReset]}
-                      placeholder="อีเมล เช่น name@gmail.com *"
+                      placeholder={tr('อีเมล เช่น name@gmail.com *', 'Email e.g. name@gmail.com *')}
                       placeholderTextColor="#71717A"
                       keyboardType="email-address"
                       autoCapitalize="none"
@@ -1145,7 +1216,7 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                         style={styles.clearBtn}
                         onPress={() => setRegEmail('')}
                         activeOpacity={0.7}
-                        accessibilityLabel="ล้างอีเมล"
+                        accessibilityLabel={tr('ล้างอีเมล', 'Clear email')}
                       >
                         <TabIcon name="close" size={14} color="#71717A" />
                       </TouchableOpacity>
@@ -1170,8 +1241,8 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                       style={[styles.inlineInput, webInputReset]}
                       placeholder={
                         regMethod === 'email'
-                          ? 'เบอร์โทรศัพท์ (ไม่บังคับ)'
-                          : 'เบอร์โทรศัพท์มือถือ (08xxxxxxxx) *'
+                          ? tr('เบอร์โทรศัพท์ (ไม่บังคับ)', 'Phone number (optional)')
+                          : tr('เบอร์โทรศัพท์มือถือ (08xxxxxxxx) *', 'Mobile number (08xxxxxxxx) *')
                       }
                       placeholderTextColor="#71717A"
                       keyboardType="phone-pad"
@@ -1196,7 +1267,7 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                         style={styles.clearBtn}
                         onPress={() => setRegPhone('')}
                         activeOpacity={0.7}
-                        accessibilityLabel="ล้างเบอร์โทรศัพท์"
+                        accessibilityLabel={tr('ล้างเบอร์โทรศัพท์', 'Clear phone number')}
                       >
                         <TabIcon name="close" size={14} color="#71717A" />
                       </TouchableOpacity>
@@ -1215,7 +1286,7 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                   >
                     <TextInput
                       style={[styles.inlineInput, webInputReset]}
-                      placeholder="อีเมล (ไม่บังคับ)"
+                      placeholder={tr('อีเมล (ไม่บังคับ)', 'Email (optional)')}
                       placeholderTextColor="#71717A"
                       keyboardType="email-address"
                       autoCapitalize="none"
@@ -1243,7 +1314,7 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                         style={styles.clearBtn}
                         onPress={() => setRegEmail('')}
                         activeOpacity={0.7}
-                        accessibilityLabel="ล้างอีเมล"
+                        accessibilityLabel={tr('ล้างอีเมล', 'Clear email')}
                       >
                         <TabIcon name="close" size={14} color="#71717A" />
                       </TouchableOpacity>
@@ -1261,7 +1332,7 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                 >
                   <TextInput
                     style={[styles.inlineInput, webInputReset]}
-                    placeholder="กำหนดรหัสผ่าน (อย่างน้อย 6 ตัวอักษร)"
+                    placeholder={tr('กำหนดรหัสผ่าน (อย่างน้อย 6 ตัวอักษร)', 'Create password (at least 6 characters)')}
                     placeholderTextColor="#71717A"
                     secureTextEntry={!showRegPassword}
                     autoCapitalize="none"
@@ -1301,7 +1372,7 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                   {loading ? (
                     <ActivityIndicator color="#0B192C" />
                   ) : (
-                    <Text style={styles.primaryCtaText}>สร้างบัญชีผู้ใช้</Text>
+                    <Text style={styles.primaryCtaText}>{tr('สร้างบัญชีผู้ใช้', 'Create Account')}</Text>
                   )}
                 </TouchableOpacity>
 
@@ -1311,8 +1382,8 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                   activeOpacity={0.7}
                 >
                   <Text style={styles.secondaryLinkMuted}>
-                    มีบัญชีอยู่แล้ว?{' '}
-                    <Text style={styles.secondaryLinkStrong}>เข้าสู่ระบบที่นี่</Text>
+                    {tr('มีบัญชีอยู่แล้ว? ', 'Already have an account? ')}
+                    <Text style={styles.secondaryLinkStrong}>{tr('เข้าสู่ระบบที่นี่', 'Sign in here')}</Text>
                   </Text>
                 </TouchableOpacity>
               </View>
@@ -1320,7 +1391,10 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
 
             {/* Uber-style SMS & Notification Consent Paragraph */}
             <Text style={styles.consentParagraph}>
-              การดำเนินการต่อ แสดงว่าคุณยินยอมให้ Dumri และพาร์ทเนอร์ติดต่อผ่านการโทร ข้อความ SMS หรือการแจ้งเตือนในแอปไปยังหมายเลขหรืออีเมลที่ระบุ เพื่อยืนยันตัวตนและอัปเดตสถานะการให้บริการ
+              {tr(
+                'การดำเนินการต่อ แสดงว่าคุณยินยอมให้ Dumri และพาร์ทเนอร์ติดต่อผ่านการโทร ข้อความ SMS หรือการแจ้งเตือนในแอปไปยังหมายเลขหรืออีเมลที่ระบุ เพื่อยืนยันตัวตนและอัปเดตสถานะการให้บริการ',
+                'By continuing, you consent to receive calls, SMS messages, or in-app notifications from Dumri and its partners for verification and service status updates.'
+              )}
             </Text>
 
             {/* Uber Signature Bottom-Left Circular Back Button + Subtle Admin Shortcut */}
@@ -1336,7 +1410,7 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                     }
                   }}
                   activeOpacity={0.75}
-                  accessibilityLabel="ย้อนกลับ"
+                  accessibilityLabel={tr('ย้อนกลับ', 'Back')}
                 >
                   <BackArrowIcon />
                 </TouchableOpacity>
@@ -1350,14 +1424,16 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                   activeOpacity={0.7}
                   style={styles.adminTextLink}
                 >
-                  <Text style={styles.adminTextLinkLabel}>สำหรับผู้ดูแลระบบ (Admin) →</Text>
+                  <Text style={styles.adminTextLinkLabel}>
+                    {tr('สำหรับผู้ดูแลระบบ (Admin) →', 'For Admins →')}
+                  </Text>
                 </TouchableOpacity>
               )}
             </View>
 
             {/* Uber-style Bottom Legal & PDPA Terms Footer */}
             <Text style={styles.legalFooter}>
-              ระบบนี้คุ้มครองข้อมูลตามมาตรฐาน PDPA โดยอยู่ภายใต้{' '}
+              {tr('ระบบนี้คุ้มครองข้อมูลตามมาตรฐาน PDPA โดยอยู่ภายใต้ ', 'Protected under PDPA standards, subject to ')}{' '}
               <Text
                 style={styles.legalLink}
                 onPress={() => {
@@ -1365,9 +1441,9 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                   setPolicyModalVisible(true);
                 }}
               >
-                นโยบายความเป็นส่วนตัว
+                {tr('นโยบายความเป็นส่วนตัว', 'Privacy Policy')}
               </Text>{' '}
-              และ{' '}
+              {tr('และ', 'and')}{' '}
               <Text
                 style={styles.legalLink}
                 onPress={() => {
@@ -1375,9 +1451,9 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                   setPolicyModalVisible(true);
                 }}
               >
-                ข้อกำหนดการให้บริการ
+                {tr('ข้อกำหนดการให้บริการ', 'Terms of Service')}
               </Text>{' '}
-              ของ Dumri
+              {tr('ของ Dumri', 'of Dumri')}
             </Text>
           </View>
         </ScrollView>

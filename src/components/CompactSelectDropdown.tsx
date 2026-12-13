@@ -13,6 +13,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { TabIcon } from './TabIcon';
+import { useLanguage } from '../context/LanguageContext';
 
 export interface SelectOption<T = string | number> {
   label: string;
@@ -39,13 +40,16 @@ export function CompactSelectDropdown<T = string | number>({
   value,
   onSelect,
   label,
-  title = 'เลือกรายการ',
-  placeholder = 'แตะเพื่อเลือก...',
+  title,
+  placeholder,
   prefixIcon,
   disabled = false,
   style,
   buttonStyle,
 }: Props<T>) {
+  const { tr } = useLanguage();
+  const resolvedTitle = title ?? tr('เลือกรายการ', 'Select an option');
+  const resolvedPlaceholder = placeholder ?? tr('แตะเพื่อเลือก...', 'Tap to select...');
   const { height: winHeight } = useWindowDimensions();
   const modalCardMaxHeight = Math.max(320, Math.round(winHeight * 0.78));
   const listMaxHeight = Math.max(220, Math.round(winHeight * 0.52));
@@ -91,7 +95,7 @@ export function CompactSelectDropdown<T = string | number>({
             <Text style={styles.prefixIcon}>{selectedOption.icon}</Text>
           ) : null}
           <Text style={styles.triggerText} numberOfLines={1}>
-            {selectedOption ? selectedOption.label : placeholder}
+            {selectedOption ? selectedOption.label : resolvedPlaceholder}
           </Text>
         </View>
         <Text style={styles.chevron}>▾</Text>
@@ -113,8 +117,13 @@ export function CompactSelectDropdown<T = string | number>({
             {/* Header */}
             <View style={styles.modalHeader}>
               <View style={{ flex: 1 }}>
-                <Text style={styles.modalTitle}>{title}</Text>
-                <Text style={styles.modalSub}>เลือก 1 รายการจากตัวเลือกทั้งหมด ({options.length} รายการ)</Text>
+                <Text style={styles.modalTitle}>{resolvedTitle}</Text>
+                <Text style={styles.modalSub}>
+                  {tr(
+                    `เลือก 1 รายการจากตัวเลือกทั้งหมด (${options.length} รายการ)`,
+                    `Choose 1 of ${options.length} options`
+                  )}
+                </Text>
               </View>
               <TouchableOpacity
                 style={styles.closeBtn}
@@ -133,7 +142,7 @@ export function CompactSelectDropdown<T = string | number>({
                   style={styles.searchInput}
                   value={searchText}
                   onChangeText={setSearchText}
-                  placeholder="ค้นหาตัวเลือก..."
+                  placeholder={tr('ค้นหาตัวเลือก...', 'Search options...')}
                   placeholderTextColor="#94A3B8"
                 />
                 {searchText.length > 0 && (
@@ -183,7 +192,9 @@ export function CompactSelectDropdown<T = string | number>({
 
               {filteredOptions.length === 0 && (
                 <View style={styles.emptyBox}>
-                  <Text style={styles.emptyText}>ไม่พบตัวเลือกที่ตรงกับการค้นหา</Text>
+                  <Text style={styles.emptyText}>
+                    {tr('ไม่พบตัวเลือกที่ตรงกับการค้นหา', 'No matching options found')}
+                  </Text>
                 </View>
               )}
             </ScrollView>

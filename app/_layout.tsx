@@ -6,6 +6,7 @@ import { useFonts } from 'expo-font';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthProvider } from '../src/context/AuthContext';
 import { CartProvider } from '../src/context/CartContext';
+import { LanguageProvider } from '../src/context/LanguageContext';
 import {
   APP_FONT_ASSETS,
   applyNativeTypographyPatch,
@@ -76,17 +77,18 @@ export default function RootLayout() {
 
   return (
     <SafeAreaProvider>
-      <AuthProvider>
-        <CartProvider>
-          <DumriNativeAudioHost />
-          <StatusBar style={APP_VARIANT_META.statusBarStyle} />
-          <Stack
-            screenOptions={{
-              headerShown: false,
-              contentStyle: { backgroundColor: '#FFFFFF' },
-              animation: 'slide_from_right',
-            }}
-          >
+      <LanguageProvider>
+        <AuthProvider>
+          <CartProvider>
+            <DumriNativeAudioHost />
+            <StatusBar style={APP_VARIANT_META.statusBarStyle} />
+            <Stack
+              screenOptions={{
+                headerShown: false,
+                contentStyle: { backgroundColor: '#FFFFFF' },
+                animation: 'slide_from_right',
+              }}
+            >
             <Stack.Screen
               name="index"
               options={{
@@ -137,9 +139,10 @@ export default function RootLayout() {
                 },
               }}
             />
-          </Stack>
-        </CartProvider>
-      </AuthProvider>
+            </Stack>
+          </CartProvider>
+        </AuthProvider>
+      </LanguageProvider>
     </SafeAreaProvider>
   );
 }

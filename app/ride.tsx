@@ -18,6 +18,7 @@ import { DumriMapWebView } from '../src/components/DumriMapWebView';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { supabase } from '../src/lib/supabase';
 import { useAuth } from '../src/context/AuthContext';
+import { useLanguage } from '../src/context/LanguageContext';
 import { useUserLocation, getFreshDeviceGps } from '../src/utils/userLocation';
 import {
   calculateRideFare,
@@ -50,6 +51,7 @@ export default function CustomerRideScreen() {
   const params = useLocalSearchParams<{ vehicle?: 'bike' | 'car'; service?: 'ride' | 'parcel' }>();
   const isParcel = params.service === 'parcel';
   const { profile } = useAuth();
+  const { language, tr } = useLanguage();
   const sheetBottomPad = useSafeSheetPadding(16);
   const {
     locationName: userGpsName,
@@ -81,10 +83,10 @@ export default function CustomerRideScreen() {
     lng: userCoords?.lng || LAUNCH_HUB_COORDINATES.siThat.lng,
     heading: 0,
     accuracy: null,
-    updatedAt: 'กำลังจับสัญญาณ GPS เครื่องจริง...',
+    updatedAt: tr('กำลังจับสัญญาณ GPS เครื่องจริง...', 'Acquiring device GPS...'),
   });
 
-  const [pickupText, setPickupText] = useState('พิกัด GPS เครื่องของคุณ');
+  const [pickupText, setPickupText] = useState(tr('พิกัด GPS เครื่องของคุณ', 'Your device GPS location'));
   const [customPickupCoords, setCustomPickupCoords] = useState<{ lat: number; lng: number } | null>(null);
 
   const [customDestCoords, setCustomDestCoords] = useState<{ lat: number; lng: number } | null>(null);
@@ -144,7 +146,7 @@ export default function CustomerRideScreen() {
         .then((fresh) => {
           if (isUnmounted || !fresh) return;
           lastAppliedGpsRef.current = fresh.coords;
-          const nowTime = new Date().toLocaleTimeString('th-TH', {
+          const nowTime = new Date().toLocaleTimeString(language === 'en' ? 'en-US' : 'th-TH', {
             hour: '2-digit',
             minute: '2-digit',
             second: '2-digit',
@@ -179,6 +181,14 @@ export default function CustomerRideScreen() {
       }));
     }
   }, [userCoords]);
+
+  useEffect(() => {
+    setPickupText((prev) => {
+      if (language === 'en' && prev === 'พิกัด GPS เครื่องของคุณ') return 'Your device GPS location';
+      if (language === 'th' && prev === 'Your device GPS location') return 'พิกัด GPS เครื่องของคุณ';
+      return prev;
+    });
+  }, [language]);
 
   useEffect(() => {
     if (userGpsName && userGpsName !== 'กำลังตรวจจับพิกัด...' && !customPickupCoords) {
@@ -241,7 +251,7 @@ export default function CustomerRideScreen() {
             )
             .map((m: any) => ({
               name: String(m.shop_name).trim(),
-              sub: String(m.address_text || m.category || 'ร้านค้าพาร์ทเนอร์ Dumri').trim(),
+              sub: String(m.address_text || m.category || tr('ร้านค้าพาร์ทเนอร์ Dumri', 'Dumri Partner Store')).trim(),
               lat: Number(m.lat),
               lng: Number(m.lng),
               icon: '🏪',
@@ -353,14 +363,14 @@ export default function CustomerRideScreen() {
         ? refreshed.locationName
         : userGpsName && !userGpsName.includes('กำลัง')
         ? userGpsName
-        : 'พิกัด GPS เครื่องของคุณ';
+        : tr('พิกัด GPS เครื่องของคุณ', 'Your device GPS location');
     if (refreshed?.coords) {
       setDeviceGps({
         lat: refreshed.coords.lat,
         lng: refreshed.coords.lng,
         heading: 0,
         accuracy: refreshed.accuracy ?? null,
-        updatedAt: new Date().toLocaleTimeString('th-TH', {
+        updatedAt: new Date().toLocaleTimeString(language === 'en' ? 'en-US' : 'th-TH', {
           hour: '2-digit',
           minute: '2-digit',
           second: '2-digit',
@@ -451,7 +461,7 @@ export default function CustomerRideScreen() {
         }
         lastAppliedGpsRef.current = { lat, lng };
 
-        const nowTime = new Date().toLocaleTimeString('th-TH', {
+        const nowTime = new Date().toLocaleTimeString(language === 'en' ? 'en-US' : 'th-TH', {
           hour: '2-digit',
           minute: '2-digit',
           second: '2-digit',
@@ -2418,10 +2428,10 @@ export default function CustomerRideScreen() {
     placedAt: string;
   }> => {
     if (!profile?.id) {
-      throw new Error('กรุณาเข้าสู่ระบบก่อนเรียกรถหรือส่งพัสดุ');
+      throw new Error(tr('กรุณาเข้าสู่ระบบก่อนเรียกรถหรือส่งพัสดุ', 'Please sign in before booking a ride or Express delivery'));
     }
     if (!destCoords || !hasSelectedDestination) {
-      throw new Error('กรุณาเลือกจุดส่งปลายทางก่อนดำเนินการ');
+      throw new Error(tr('กรุณาเลือกจุดส่งปลายทางก่อนดำเนินการ', 'Please select a drop-off destination first'));
     }
 
     if (profile.phone) {
@@ -2430,7 +2440,10 @@ export default function CustomerRideScreen() {
         const cashRestricted = await PlatformSecurityGuard.isPhoneCashRestricted(profile.phone);
         if (cashRestricted) {
           throw new Error(
-            'เบอร์โทรนี้ได้รับการปลดแบนแบบบังคับชำระพร้อมเพย์ QR เท่านั้นสำหรับงานส่งของ กรุณาเลือกพร้อมเพย์ QR'
+            tr(
+              'เบอร์โทรนี้ได้รับการปลดแบนแบบบังคับชำระพร้อมเพย์ QR เท่านั้นสำหรับงานส่งของ กรุณาเลือกพร้อมเพย์ QR',
+              'This phone number is restricted to PromptPay QR payment only for Express parcel orders. Please choose PromptPay QR.'
+            )
           );
         }
       }
@@ -2463,13 +2476,13 @@ export default function CustomerRideScreen() {
     });
 
     if (rpcError) {
-      throw new Error(rpcError.message || 'ไม่สามารถสร้างคำสั่งบริการบนฐานข้อมูลกลางได้');
+      throw new Error(rpcError.message || tr('ไม่สามารถสร้างคำสั่งบริการบนฐานข้อมูลกลางได้', 'Unable to create service order on server'));
     }
 
     const row = Array.isArray(rpcData) ? rpcData[0] : rpcData;
     const serverOrderId = Number(row?.order_id || 0);
     if (!Number.isFinite(serverOrderId) || serverOrderId <= 0) {
-      throw new Error('ระบบไม่ได้ส่งคืนหมายเลขคำสั่งซื้อจากฐานข้อมูลกลาง');
+      throw new Error(tr('ระบบไม่ได้ส่งคืนหมายเลขคำสั่งซื้อจากฐานข้อมูลกลาง', 'Order ID was not returned by server'));
     }
 
     return {
@@ -2484,15 +2497,24 @@ export default function CustomerRideScreen() {
   const handleVerifyAndConfirmRideSlip = async () => {
     if (verifyingRideSlip || isSearchingDriver) return;
     if (!profile?.id) {
-      showAlert('กรุณาเข้าสู่ระบบ', 'กรุณาเข้าสู่ระบบก่อนตรวจสอบสลิปการโอนเงิน');
+      showAlert(
+        tr('กรุณาเข้าสู่ระบบ', 'Please sign in'),
+        tr('กรุณาเข้าสู่ระบบก่อนตรวจสอบสลิปการโอนเงิน', 'Please sign in before verifying your transfer slip')
+      );
       return;
     }
     if (!pendingPromptPayOrder) {
-      showAlert('ไม่พบคำสั่งซื้อ', 'กรุณากดยืนยันการเรียกรถใหม่เพื่อสร้างคำสั่งซื้อ');
+      showAlert(
+        tr('ไม่พบคำสั่งซื้อ', 'Order not found'),
+        tr('กรุณากดยืนยันการเรียกรถใหม่เพื่อสร้างคำสั่งซื้อ', 'Please tap book again to create a new order')
+      );
       return;
     }
     if (!rideSlipUri) {
-      showAlert('กรุณาแนบสลิปโอนเงิน', 'กรุณาแนบภาพสลิปโอนเงินจริงก่อนกดยืนยันการเรียกรถ');
+      showAlert(
+        tr('กรุณาแนบสลิปโอนเงิน', 'Please attach slip'),
+        tr('กรุณาแนบภาพสลิปโอนเงินจริงก่อนกดยืนยันการเรียกรถ', 'Please attach a valid transfer slip image before confirming')
+      );
       return;
     }
 
@@ -2524,8 +2546,8 @@ export default function CustomerRideScreen() {
       setRideSlipStatus({
         tone: isAutoApproved ? 'success' : 'warning',
         title: isAutoApproved
-          ? '✅ ยืนยันสลิปกับธนาคารอัตโนมัติสำเร็จ!'
-          : '⏳ แนบสลิปแล้ว (ส่งให้แอดมินยืนยัน)',
+          ? tr('✅ ยืนยันสลิปกับธนาคารอัตโนมัติสำเร็จ!', '✅ Bank slip auto-verified!')
+          : tr('⏳ แนบสลิปแล้ว (ส่งให้แอดมินยืนยัน)', '⏳ Slip attached (awaiting admin review)'),
         detail: verifyRes.message,
       });
 
@@ -2543,19 +2565,21 @@ export default function CustomerRideScreen() {
       setBookingConfirmed(true);
 
       showAlert(
-        isAutoApproved ? '✅ ยืนยันสลิปอัตโนมัติสำเร็จ!' : '⏳ ส่งสลิปเรียบร้อยแล้ว',
+        isAutoApproved
+          ? tr('✅ ยืนยันสลิปอัตโนมัติสำเร็จ!', '✅ Slip auto-verified!')
+          : tr('⏳ ส่งสลิปเรียบร้อยแล้ว', '⏳ Slip submitted'),
         verifyRes.message
       );
       setRideSlipUri(null);
       setRideSlipBase64(null);
     } catch (err: any) {
-      const errMsg = err?.message || 'สลิปไม่ผ่านการตรวจสอบ กรุณาตรวจสอบยอดโอนและแนบสลิปฉบับจริง';
+      const errMsg = err?.message || tr('สลิปไม่ผ่านการตรวจสอบ กรุณาตรวจสอบยอดโอนและแนบสลิปฉบับจริง', 'Slip verification failed. Please check the transfer amount and upload a genuine slip');
       setRideSlipStatus({
         tone: 'error',
-        title: '❌ สลิปไม่ผ่านการตรวจสอบ',
+        title: tr('❌ สลิปไม่ผ่านการตรวจสอบ', '❌ Slip verification failed'),
         detail: errMsg,
       });
-      showAlert('สลิปไม่ผ่านการตรวจสอบ', errMsg);
+      showAlert(tr('สลิปไม่ผ่านการตรวจสอบ', 'Slip verification failed'), errMsg);
     } finally {
       setVerifyingRideSlip(false);
     }
@@ -2565,20 +2589,29 @@ export default function CustomerRideScreen() {
     if (isSubmittingRideRef.current) return;
     if (!isParcel && !rideEnabled) {
       showAlert(
-        'บริการเรียกรถยังไม่เปิดให้บริการ',
-        'บริการเรียกรถรับ-ส่งผู้โดยสารกำลังอยู่ระหว่างขั้นตอนขออนุญาตจากกรมการขนส่งทางบกครับ สามารถใช้บริการส่งพัสดุ (Express) ได้ตามปกติ'
+        tr('บริการเรียกรถยังไม่เปิดให้บริการ', 'Ride service unavailable'),
+        tr(
+          'บริการเรียกรถรับ-ส่งผู้โดยสารกำลังอยู่ระหว่างขั้นตอนขออนุญาตจากกรมการขนส่งทางบกครับ สามารถใช้บริการส่งพัสดุ (Express) ได้ตามปกติ',
+          'Passenger rides are pending Department of Land Transport (DLT) licensing. Express parcel delivery is available as usual.'
+        )
       );
       return;
     }
     if (!destCoords || !hasSelectedDestination) {
-      showAlert('กรุณาเลือกจุดส่งปลายทาง', 'แตะบนแผนที่หรือพิมพ์ค้นหาสถานที่ปลายทางที่ต้องการไปก่อนเรียกรถ');
+      showAlert(
+        tr('กรุณาเลือกจุดส่งปลายทาง', 'Select a destination'),
+        tr('แตะบนแผนที่หรือพิมพ์ค้นหาสถานที่ปลายทางที่ต้องการไปก่อนเรียกรถ', 'Tap the map or search for your destination before booking')
+      );
       postToMap({ type: 'DUMRI_HOST_SET_MODE', mode: 'destination' });
       postToMap({ type: 'DUMRI_HOST_TRIGGER_SEARCH' });
       return;
     }
 
     if (!profile?.id) {
-      showAlert('กรุณาเข้าสู่ระบบ', 'กรุณาเข้าสู่ระบบก่อนเรียกรถหรือส่งพัสดุ');
+      showAlert(
+        tr('กรุณาเข้าสู่ระบบ', 'Please sign in'),
+        tr('กรุณาเข้าสู่ระบบก่อนเรียกรถหรือส่งพัสดุ', 'Please sign in before booking a ride or Express delivery')
+      );
       return;
     }
 
@@ -2621,11 +2654,17 @@ export default function CustomerRideScreen() {
       setMatchedDriver(null);
       setBookingConfirmed(true);
       showAlert(
-        'สร้างคำสั่งเรียกรถเรียบร้อย',
-        `ส่งคำสั่ง #${created.orderNo} ขึ้นฐานข้อมูลกลางแล้ว กำลังค้นหาไรเดอร์ที่ออนไลน์ใกล้คุณในพื้นที่`
+        tr('สร้างคำสั่งเรียกรถเรียบร้อย', 'Booking created'),
+        tr(
+          `ส่งคำสั่ง #${created.orderNo} ขึ้นฐานข้อมูลกลางแล้ว กำลังค้นหาไรเดอร์ที่ออนไลน์ใกล้คุณในพื้นที่`,
+          `Order #${created.orderNo} has been submitted. Searching for online riders nearby.`
+        )
       );
     } catch (err: any) {
-      showAlert('ไม่สามารถเรียกรถได้', err?.message || 'ไม่สามารถเชื่อมต่อศูนย์เรียกรถได้ กรุณาลองใหม่อีกครั้ง');
+      showAlert(
+        tr('ไม่สามารถเรียกรถได้', 'Booking failed'),
+        err?.message || tr('ไม่สามารถเชื่อมต่อศูนย์เรียกรถได้ กรุณาลองใหม่อีกครั้ง', 'Unable to connect to dispatch server. Please try again.')
+      );
     } finally {
       isSubmittingRideRef.current = false;
       setIsSearchingDriver(false);
@@ -2637,7 +2676,7 @@ export default function CustomerRideScreen() {
     const msg = chatMessageInput.trim();
     setChatHistory((prev) => [
       ...prev,
-      { sender: 'me', text: msg, time: 'เมื่อสักครู่' },
+      { sender: 'me', text: msg, time: tr('เมื่อสักครู่', 'Just now') },
     ]);
     setChatMessageInput('');
   };
@@ -2647,27 +2686,30 @@ export default function CustomerRideScreen() {
       <SafeAreaView edges={['top', 'bottom']} style={styles.rideGateSafe}>
         <View style={styles.rideGateCard}>
           <View style={styles.rideGateBadgeBox}>
-            <Text style={styles.rideGateBadge}>รอใบอนุญาตกรมการขนส่งทางบก (DLT)</Text>
+            <Text style={styles.rideGateBadge}>{tr('รอใบอนุญาตกรมการขนส่งทางบก (DLT)', 'Pending DLT Operating License')}</Text>
           </View>
-          <Text style={styles.rideGateTitle}>บริการเรียกรถรับ-ส่งผู้โดยสารยังไม่เปิดให้บริการ</Text>
+          <Text style={styles.rideGateTitle}>{tr('บริการเรียกรถรับ-ส่งผู้โดยสารยังไม่เปิดให้บริการ', 'Passenger Ride Service Not Yet Available')}</Text>
           <Text style={styles.rideGateBody}>
             {rideFlagLoading
-              ? 'กำลังตรวจสอบสถานะการเปิดให้บริการในพื้นที่ของคุณ...'
-              : 'เพื่อความปลอดภัยและถูกต้องตามกฎหมาย ดำริขอปิดเมนูเรียกรถชั่วคราวระหว่างดำเนินการขออนุญาตขนส่ง คุณยังสามารถสั่งอาหาร ฝากซื้อของ ส่งพัสดุ (Express) และซัก-อบผ้าได้ครบตามปกติครับ'}
+              ? tr('กำลังตรวจสอบสถานะการเปิดให้บริการในพื้นที่ของคุณ...', 'Checking service availability in your area...')
+              : tr(
+                  'เพื่อความปลอดภัยและถูกต้องตามกฎหมาย ดำริขอปิดเมนูเรียกรถชั่วคราวระหว่างดำเนินการขออนุญาตขนส่ง คุณยังสามารถสั่งอาหาร ฝากซื้อของ ส่งพัสดุ (Express) และซัก-อบผ้าได้ครบตามปกติครับ',
+                  'For regulatory compliance, passenger ride booking is temporarily paused while DLT licensing is processed. You can still use Food Delivery, Mart, Express Parcel, and Laundry services as usual.'
+                )}
           </Text>
           <TouchableOpacity
             style={styles.rideGatePrimaryBtn}
             onPress={() => router.replace('/ride?service=parcel')}
             activeOpacity={0.85}
           >
-            <Text style={styles.rideGatePrimaryBtnText}>ส่งพัสดุ (Express) แทน</Text>
+            <Text style={styles.rideGatePrimaryBtnText}>{tr('ส่งพัสดุ (Express) แทน', 'Use Express Parcel Instead')}</Text>
           </TouchableOpacity>
           <TouchableOpacity
             style={styles.rideGateSecondaryBtn}
             onPress={() => router.replace('/(customer)')}
             activeOpacity={0.8}
           >
-            <Text style={styles.rideGateSecondaryBtnText}>กลับหน้าหลัก</Text>
+            <Text style={styles.rideGateSecondaryBtnText}>{tr('กลับหน้าหลัก', 'Back to Home')}</Text>
           </TouchableOpacity>
         </View>
       </SafeAreaView>
@@ -2717,7 +2759,7 @@ export default function CustomerRideScreen() {
               activeOpacity={0.85}
             >
               <CleanLineIcon name="search" size={15} color="#111827" />
-              <Text style={styles.floatingSearchPillText}>ค้นหาตำแหน่ง</Text>
+              <Text style={styles.floatingSearchPillText}>{tr('ค้นหาตำแหน่ง', 'Search')}</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -2725,7 +2767,7 @@ export default function CustomerRideScreen() {
               onPress={recenterToDeviceGps}
               activeOpacity={0.85}
             >
-              <Text style={styles.youPillText}>GPS เครื่องนี้</Text>
+              <Text style={styles.youPillText}>{tr('GPS เครื่องนี้', 'My GPS')}</Text>
               <CleanLineIcon name="target" size={14} color="#111827" />
             </TouchableOpacity>
           </View>
@@ -2740,7 +2782,7 @@ export default function CustomerRideScreen() {
           >
             <View style={styles.greenLiveDot} />
             <Text style={styles.safetyCenterText}>
-              GPS เครื่องจริง: {deviceGps.lat.toFixed(5)}, {deviceGps.lng.toFixed(5)}
+              {tr('GPS เครื่องจริง:', 'Live GPS:')} {deviceGps.lat.toFixed(5)}, {deviceGps.lng.toFixed(5)}
               {deviceGps.accuracy ? ` (±${deviceGps.accuracy}m)` : ''}
             </Text>
           </TouchableOpacity>
@@ -2769,12 +2811,12 @@ export default function CustomerRideScreen() {
           >
             <View style={styles.driverOnWayHeaderRow}>
               <View style={{ flex: 1, marginRight: 12 }}>
-                <Text style={styles.driverOnWayTitle}>คนขับกำลังเดินทางมารับคุณ</Text>
+                <Text style={styles.driverOnWayTitle}>{tr('คนขับกำลังเดินทางมารับคุณ', 'Driver is on the way')}</Text>
                 <Text style={styles.driverOnWaySub} numberOfLines={1}>
-                  พิกัดคนขับสดจากระบบ ({deviceGps.lat.toFixed(4)}, {deviceGps.lng.toFixed(4)})
+                  {tr('พิกัดคนขับสดจากระบบ', 'Live driver GPS')} ({deviceGps.lat.toFixed(4)}, {deviceGps.lng.toFixed(4)})
                 </Text>
               </View>
-              <Text style={styles.driverEtaBigText}>{nearestRiderMin} นาที</Text>
+              <Text style={styles.driverEtaBigText}>{nearestRiderMin} {tr('นาที', 'min')}</Text>
             </View>
 
             <View style={styles.driverProfileCard}>
@@ -2804,7 +2846,7 @@ export default function CustomerRideScreen() {
                   {matchedDriver.plate ? (
                     <View style={styles.plateHighlightBox}>
                       <Text style={styles.plateNumberText}>
-                        ทะเบียน {matchedDriver.plate}
+                        {tr('ทะเบียน', 'Plate')} {matchedDriver.plate}
                       </Text>
                     </View>
                   ) : null}
@@ -2812,7 +2854,7 @@ export default function CustomerRideScreen() {
                     {selectedVehicle === 'car' ? '🚗' : '🛵'}{' '}
                     {matchedDriver.vehicle_model ||
                       matchedDriver.model ||
-                      (selectedVehicle === 'car' ? 'รถยนต์' : 'รถจักรยานยนต์')}
+                      (selectedVehicle === 'car' ? tr('รถยนต์', 'Car') : tr('รถจักรยานยนต์', 'Motorcycle'))}
                   </Text>
                   <View style={styles.driverNameRatingRow}>
                     <Text style={styles.driverNameBold} numberOfLines={1}>
@@ -2835,12 +2877,12 @@ export default function CustomerRideScreen() {
                   activeOpacity={0.85}
                 >
                   <CleanLineIcon name="chat" size={18} color="#4B5563" />
-                  <Text style={styles.chatPlaceholderText}>แชทพูดคุยกับคนขับ...</Text>
+                  <Text style={styles.chatPlaceholderText}>{tr('แชทพูดคุยกับคนขับ...', 'Chat with driver...')}</Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity
                   style={styles.callDriverCircleBtn}
-                  onPress={() => callPhoneNumber(matchedDriver.phone, 'คนขับ')}
+                  onPress={() => callPhoneNumber(matchedDriver.phone, tr('คนขับ', 'Driver'))}
                   activeOpacity={0.85}
                 >
                   <CleanLineIcon name="phone" size={19} color="#111827" />
@@ -2851,15 +2893,18 @@ export default function CustomerRideScreen() {
             <View style={styles.tripSummaryCard}>
               <View style={styles.tripSummaryHeader}>
                 <Text style={styles.tripSummaryTitle}>
-                  รายละเอียดการเดินทาง ({effectiveDistanceKm} กม.)
+                  {tr(`รายละเอียดการเดินทาง (${effectiveDistanceKm} กม.)`, `Trip Details (${effectiveDistanceKm} km)`)}
                 </Text>
                 <Text style={styles.tripSummaryPrice}>฿{fare.totalAmountToPay}</Text>
               </View>
               <Text style={styles.tripSummarySub}>
-                • ค่าเดินทาง ฿{fare.rideFare} • ค่าบริการระบบ ฿{fare.customerPlatformFee}
+                {tr(
+                  `• ค่าเดินทาง ฿${fare.rideFare} • ค่าบริการระบบ ฿${fare.customerPlatformFee}`,
+                  `• Trip fare ฿${fare.rideFare} • Platform fee ฿${fare.customerPlatformFee}`
+                )}
               </Text>
               <Text style={styles.tripSummarySub}>
-                • ต้นทาง: {pickupText} ➔ ปลายทาง: {customDestName}
+                • {tr('ต้นทาง:', 'Pickup:')} {pickupText} ➔ {tr('ปลายทาง:', 'Drop-off:')} {customDestName}
               </Text>
 
               <View style={{ flexDirection: 'row', gap: 10, marginTop: 12 }}>
@@ -2870,7 +2915,7 @@ export default function CustomerRideScreen() {
                     setMatchedDriver(null);
                   }}
                 >
-                  <Text style={styles.switchRideBtnText}>← เปลี่ยนประเภทรถ / เส้นทาง</Text>
+                  <Text style={styles.switchRideBtnText}>{tr('← เปลี่ยนประเภทรถ / เส้นทาง', '← Change Vehicle / Route')}</Text>
                 </TouchableOpacity>
 
                 {currentRideOrder && (
@@ -2878,7 +2923,7 @@ export default function CustomerRideScreen() {
                     style={styles.fullOrderTrackBtn}
                     onPress={() => router.push(`/order?id=${currentRideOrder.id}`)}
                   >
-                    <Text style={styles.fullOrderTrackText}>ดูใบเสร็จ / สถานะ ›</Text>
+                    <Text style={styles.fullOrderTrackText}>{tr('ดูใบเสร็จ / สถานะ ›', 'Receipt / Status ›')}</Text>
                   </TouchableOpacity>
                 )}
               </View>
@@ -2892,10 +2937,13 @@ export default function CustomerRideScreen() {
             <View style={{ padding: 24, alignItems: 'center' }}>
               <ActivityIndicator size="large" color="#EAB308" style={{ marginBottom: 14 }} />
               <Text style={{ fontSize: 17, fontWeight: '800', color: '#111827', marginBottom: 6 }}>
-                กำลังจัดสรรคนขับที่ใกล้คุณที่สุด...
+                {tr('กำลังจัดสรรคนขับที่ใกล้คุณที่สุด...', 'Matching nearest available driver...')}
               </Text>
               <Text style={{ fontSize: 13, color: '#6B7280', textAlign: 'center', marginBottom: 18 }}>
-                ระบบส่งคำสั่งซื้อ{currentRideOrder?.orderNo ? ` #${currentRideOrder.orderNo}` : ''} ขึ้นระบบกลางแล้ว กำลังแจ้งเตือนคนขับ{selectedVehicle === 'car' ? 'รถยนต์' : 'มอเตอร์ไซค์'}ใกล้คุณ
+                {tr(
+                  `ระบบส่งคำสั่งซื้อ${currentRideOrder?.orderNo ? ` #${currentRideOrder.orderNo}` : ''} ขึ้นระบบกลางแล้ว กำลังแจ้งเตือนคนขับ${selectedVehicle === 'car' ? 'รถยนต์' : 'มอเตอร์ไซค์'}ใกล้คุณ`,
+                  `Order${currentRideOrder?.orderNo ? ` #${currentRideOrder.orderNo}` : ''} has been submitted. Notifying nearby ${selectedVehicle === 'car' ? 'car' : 'motorcycle'} riders.`
+                )}
               </Text>
               <View style={{ flexDirection: 'row', gap: 10 }}>
                 {currentRideOrder?.id && (
@@ -2903,7 +2951,7 @@ export default function CustomerRideScreen() {
                     style={{ paddingVertical: 10, paddingHorizontal: 18, backgroundColor: '#FACC15', borderRadius: 12 }}
                     onPress={() => router.push(`/order?id=${currentRideOrder.id}`)}
                   >
-                    <Text style={{ color: '#111827', fontWeight: '800', fontSize: 14 }}>ดูสถานะออเดอร์ ›</Text>
+                    <Text style={{ color: '#111827', fontWeight: '800', fontSize: 14 }}>{tr('ดูสถานะออเดอร์ ›', 'Track Order ›')}</Text>
                   </TouchableOpacity>
                 )}
                 <TouchableOpacity
@@ -2913,7 +2961,7 @@ export default function CustomerRideScreen() {
                     setMatchedDriver(null);
                   }}
                 >
-                  <Text style={{ color: '#DC2626', fontWeight: '700', fontSize: 14 }}>ปิดหน้านี้</Text>
+                  <Text style={{ color: '#DC2626', fontWeight: '700', fontSize: 14 }}>{tr('ปิดหน้านี้', 'Close')}</Text>
                 </TouchableOpacity>
               </View>
             </View>
@@ -2941,12 +2989,12 @@ export default function CustomerRideScreen() {
               >
                 <View style={styles.routeDotBlue} />
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.routePointLabel}>จุดรับต้นทาง (แตะเพื่อพิมพ์ค้นหา)</Text>
+                  <Text style={styles.routePointLabel}>{tr('จุดรับต้นทาง (แตะเพื่อพิมพ์ค้นหา)', 'Pickup point (tap to search)')}</Text>
                   <Text style={styles.routePointText} numberOfLines={1}>{pickupText}</Text>
                 </View>
                 <View style={styles.searchPillMini}>
                   <CleanLineIcon name="search" size={13} color="#D97706" />
-                  <Text style={styles.searchPillMiniText}>ค้นหา</Text>
+                  <Text style={styles.searchPillMiniText}>{tr('ค้นหา', 'Search')}</Text>
                 </View>
               </TouchableOpacity>
 
@@ -2963,7 +3011,10 @@ export default function CustomerRideScreen() {
                 <View style={styles.routeDotRed} />
                 <View style={{ flex: 1 }}>
                   <Text style={styles.routePointLabel}>
-                    จุดส่งปลายทาง {hasSelectedDestination ? '(แตะเพื่อพิมพ์ค้นหา)' : '(ยังไม่ได้เลือกจุดส่ง)'}
+                    {tr('จุดส่งปลายทาง', 'Drop-off point')}{' '}
+                    {hasSelectedDestination
+                      ? tr('(แตะเพื่อพิมพ์ค้นหา)', '(tap to search)')
+                      : tr('(ยังไม่ได้เลือกจุดส่ง)', '(not selected yet)')}
                   </Text>
                   <Text
                     style={[
@@ -2974,7 +3025,7 @@ export default function CustomerRideScreen() {
                   >
                     {hasSelectedDestination
                       ? customDestName
-                      : '🔴 แตะเพื่อเลือกหรือค้นหาจุดส่งปลายทาง'}
+                      : tr('🔴 แตะเพื่อเลือกหรือค้นหาจุดส่งปลายทาง', '🔴 Tap to choose or search destination')}
                   </Text>
                 </View>
                 <View
@@ -2994,7 +3045,7 @@ export default function CustomerRideScreen() {
                       !hasSelectedDestination && { color: '#DC2626', fontWeight: '700' },
                     ]}
                   >
-                    {hasSelectedDestination ? 'ค้นหา' : 'เลือกจุดส่ง'}
+                    {hasSelectedDestination ? tr('ค้นหา', 'Search') : tr('เลือกจุดส่ง', 'Set drop-off')}
                   </Text>
                 </View>
               </TouchableOpacity>
@@ -3015,14 +3066,14 @@ export default function CustomerRideScreen() {
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.chooseDestHeroTitle}>
-                    {isParcel ? 'ส่งพัสดุไปที่ไหนดี?' : 'คุณจะเดินทางไปที่ไหน?'}
+                    {isParcel ? tr('ส่งพัสดุไปที่ไหนดี?', 'Where is the parcel going?') : tr('คุณจะเดินทางไปที่ไหน?', 'Where would you like to go?')}
                   </Text>
                   <Text style={styles.chooseDestHeroSub}>
-                    แตะที่นี่เพื่อพิมพ์ค้นหาสถานที่ หรือจิ้มเลือกหมุดแดงบนแผนที่
+                    {tr('แตะที่นี่เพื่อพิมพ์ค้นหาสถานที่ หรือจิ้มเลือกหมุดแดงบนแผนที่', 'Tap here to search or place the red pin on the map')}
                   </Text>
                 </View>
                 <View style={styles.chooseDestHeroBtn}>
-                  <Text style={styles.chooseDestHeroBtnText}>เลือกจุดส่ง</Text>
+                  <Text style={styles.chooseDestHeroBtnText}>{tr('เลือกจุดส่ง', 'Select')}</Text>
                 </View>
               </TouchableOpacity>
             )}
@@ -3032,7 +3083,7 @@ export default function CustomerRideScreen() {
               <View style={styles.nearbyRidersBadge}>
                 <View style={styles.greenPulseDot} />
                 <Text style={styles.nearbyRidersBadgeText}>
-                  กำลังจับคู่คนขับออนไลน์จริงใกล้พิกัดของคุณ
+                  {tr('กำลังจับคู่คนขับออนไลน์จริงใกล้พิกัดของคุณ', 'Matching live online riders near your pin')}
                 </Text>
               </View>
             </View>
@@ -3043,7 +3094,7 @@ export default function CustomerRideScreen() {
                 <View style={styles.parcelWeightHeader}>
                   <View style={styles.parcelWeightTitleRow}>
                     <Text style={styles.parcelWeightIcon}>📦</Text>
-                    <Text style={styles.parcelWeightTitle}>น้ำหนักพัสดุ (ส่งของ)</Text>
+                    <Text style={styles.parcelWeightTitle}>{tr('น้ำหนักพัสดุ (ส่งของ)', 'Parcel Weight')}</Text>
                   </View>
                   <View
                     style={[
@@ -3058,14 +3109,17 @@ export default function CustomerRideScreen() {
                       ]}
                     >
                       {parcelWeightKg > 20
-                        ? `เกิน 20 กก. (+${Math.ceil(parcelWeightKg - 20) * 5}฿)`
-                        : 'ฟรีค่าน้ำหนัก (≤20 กก.)'}
+                        ? tr(`เกิน 20 กก. (+${Math.ceil(parcelWeightKg - 20) * 5}฿)`, `Over 20 kg (+฿${Math.ceil(parcelWeightKg - 20) * 5})`)
+                        : tr('ฟรีค่าน้ำหนัก (≤20 กก.)', 'Free weight (≤20 kg)')}
                     </Text>
                   </View>
                 </View>
 
                 <Text style={styles.parcelWeightSub}>
-                  พัสดุไม่เกิน 20 กก. ฟรีค่าน้ำหนัก • ถ้าเกิน 20 กก. คิดเพิ่มกิโลละ 5 บาท
+                  {tr(
+                    'พัสดุไม่เกิน 20 กก. ฟรีค่าน้ำหนัก • ถ้าเกิน 20 กก. คิดเพิ่มกิโลละ 5 บาท',
+                    'Free up to 20 kg • +฿5 per kg over 20 kg'
+                  )}
                 </Text>
 
                 {/* Quick Weight Chips */}
@@ -3097,7 +3151,7 @@ export default function CustomerRideScreen() {
                             w > 20 && styles.weightChipTextOverweight,
                           ]}
                         >
-                          {w} กก.{w > 20 ? ` (+${(w - 20) * 5}฿)` : ''}
+                          {w} {tr('กก.', 'kg')}{w > 20 ? ` (+${(w - 20) * 5}฿)` : ''}
                         </Text>
                       </TouchableOpacity>
                     );
@@ -3106,7 +3160,7 @@ export default function CustomerRideScreen() {
 
                 {/* Custom Weight Input */}
                 <View style={styles.customWeightInputRow}>
-                  <Text style={styles.customWeightLabel}>หรือระบุน้ำหนักพัสดุเอง:</Text>
+                  <Text style={styles.customWeightLabel}>{tr('หรือระบุน้ำหนักพัสดุเอง:', 'Or enter custom weight:')}</Text>
                   <View style={styles.customWeightInputBox}>
                     <TextInput
                       style={styles.customWeightInput}
@@ -3130,7 +3184,7 @@ export default function CustomerRideScreen() {
                       placeholder="5"
                       placeholderTextColor="#9CA3AF"
                     />
-                    <Text style={styles.customWeightUnit}>กก.</Text>
+                    <Text style={styles.customWeightUnit}>{tr('กก.', 'kg')}</Text>
                   </View>
                 </View>
               </View>
@@ -3144,9 +3198,12 @@ export default function CustomerRideScreen() {
                     <Text style={{ fontSize: 24 }}>🚗</Text>
                   </View>
                   <View style={{ flex: 1 }}>
-                    <Text style={styles.recommendCarTitle}>แนะนำให้ใช้บริการรถยนต์</Text>
+                    <Text style={styles.recommendCarTitle}>{tr('แนะนำให้ใช้บริการรถยนต์', 'Car Delivery Recommended')}</Text>
                     <Text style={styles.recommendCarText}>
-                      พัสดุของคุณหนัก {parcelWeightKg} กก. (เกิน 20 กก. • คิดเพิ่มกิโลละ 5 บาท = +{Math.ceil(parcelWeightKg - 20) * 5}฿) แนะนำเลือกรถยนต์เพื่อความปลอดภัยในการขับขี่และมีพื้นที่บรรทุกพัสดุชิ้นใหญ่ได้เต็มที่
+                      {tr(
+                        `พัสดุของคุณหนัก ${parcelWeightKg} กก. (เกิน 20 กก. • คิดเพิ่มกิโลละ 5 บาท = +${Math.ceil(parcelWeightKg - 20) * 5}฿) แนะนำเลือกรถยนต์เพื่อความปลอดภัยในการขับขี่และมีพื้นที่บรรทุกพัสดุชิ้นใหญ่ได้เต็มที่`,
+                        `Your parcel weighs ${parcelWeightKg} kg (Over 20 kg • +฿5/kg = +฿${Math.ceil(parcelWeightKg - 20) * 5}). We recommend a Car for safe transport and spacious cargo.`
+                      )}
                     </Text>
                   </View>
                 </View>
@@ -3156,7 +3213,7 @@ export default function CustomerRideScreen() {
                     onPress={() => setSelectedVehicle('car')}
                     activeOpacity={0.85}
                   >
-                    <Text style={styles.switchCarBtnText}>🚗 แตะเพื่อเปลี่ยนเป็นรถยนต์ (แนะนำ)</Text>
+                    <Text style={styles.switchCarBtnText}>{tr('🚗 แตะเพื่อเปลี่ยนเป็นรถยนต์ (แนะนำ)', '🚗 Tap to switch to Car (Recommended)')}</Text>
                   </TouchableOpacity>
                 )}
               </View>
@@ -3177,21 +3234,21 @@ export default function CustomerRideScreen() {
 
               <View style={styles.vehicleCardMiddle}>
                 <Text style={styles.vehicleCardTitle}>
-                  {isParcel ? 'มอเตอร์ไซค์ส่งพัสดุด่วน (Bike Express)' : 'มอเตอร์ไซค์รับ-ส่ง (Bike)'}
+                  {isParcel ? tr('มอเตอร์ไซค์ส่งพัสดุด่วน (Bike Express)', 'Motorcycle Express') : tr('มอเตอร์ไซค์รับ-ส่ง (Bike)', 'Motorcycle Ride (Bike)')}
                 </Text>
                 <Text style={styles.vehicleEtaRow}>
                   {hasSelectedDestination
-                    ? `⚡ ${effectiveDistanceKm} กม. (~${effectiveDurationMin} นาที)`
-                    : '🟢 เลือกจุดส่งปลายทางเพื่อคำนวณระยะทางและค่าบริการจริง'}
+                    ? `⚡ ${effectiveDistanceKm} ${tr('กม.', 'km')} (~${effectiveDurationMin} ${tr('นาที', 'min')})`
+                    : tr('🟢 เลือกจุดส่งปลายทางเพื่อคำนวณระยะทางและค่าบริการจริง', '🟢 Select drop-off to calculate distance & fare')}
                 </Text>
                 <View style={styles.vehicleTagsRow}>
                   <View style={styles.yellowSeaterPill}>
-                    <Text style={styles.yellowSeaterText}>{isParcel ? 'กล่องเล็ก/เอกสาร' : '1 ที่นั่ง'}</Text>
+                    <Text style={styles.yellowSeaterText}>{isParcel ? tr('กล่องเล็ก/เอกสาร', 'Small box / Docs') : tr('1 ที่นั่ง', '1 Seat')}</Text>
                   </View>
                   {isParcel && parcelWeightKg > 20 && (
                     <View style={styles.overweightWarningPill}>
                       <Text style={styles.overweightWarningText}>
-                        ⚠️ เกิน 20 กก. (+{Math.ceil(parcelWeightKg - 20) * 5}฿)
+                        ⚠️ {tr(`เกิน 20 กก. (+${Math.ceil(parcelWeightKg - 20) * 5}฿)`, `Over 20 kg (+฿${Math.ceil(parcelWeightKg - 20) * 5})`)}
                       </Text>
                     </View>
                   )}
@@ -3203,12 +3260,12 @@ export default function CustomerRideScreen() {
                   <Text style={styles.priceMainText}>
                     {hasSelectedDestination
                       ? `฿${bikeFare.totalAmountToPay}`
-                      : `เริ่ม ฿${bikeOption.baseFare}`}
+                      : tr(`เริ่ม ฿${bikeOption.baseFare}`, `From ฿${bikeOption.baseFare}`)}
                   </Text>
                   <Text style={styles.priceChevron}>⌄</Text>
                 </View>
                 {!hasSelectedDestination && (
-                  <Text style={styles.priceSubHint}>แตะเลือกจุดส่ง</Text>
+                  <Text style={styles.priceSubHint}>{tr('แตะเลือกจุดส่ง', 'Set drop-off')}</Text>
                 )}
               </View>
             </TouchableOpacity>
@@ -3228,21 +3285,21 @@ export default function CustomerRideScreen() {
 
               <View style={styles.vehicleCardMiddle}>
                 <Text style={styles.vehicleCardTitle}>
-                  {isParcel ? 'รถยนต์ส่งพัสดุชิ้นใหญ่ (Car Express)' : 'รถยนต์รับ-ส่ง (4 ที่นั่ง)'}
+                  {isParcel ? tr('รถยนต์ส่งพัสดุชิ้นใหญ่ (Car Express)', 'Car Express (Large Parcel)') : tr('รถยนต์รับ-ส่ง (4 ที่นั่ง)', 'Car Ride (4 Seats)')}
                 </Text>
                 <Text style={styles.vehicleEtaRow}>
                   {hasSelectedDestination
-                    ? `⚡ ${effectiveDistanceKm} กม. (~${effectiveDurationMin} นาที)`
-                    : '🟢 เลือกจุดส่งปลายทางเพื่อคำนวณระยะทางและค่าบริการจริง'}
+                    ? `⚡ ${effectiveDistanceKm} ${tr('กม.', 'km')} (~${effectiveDurationMin} ${tr('นาที', 'min')})`
+                    : tr('🟢 เลือกจุดส่งปลายทางเพื่อคำนวณระยะทางและค่าบริการจริง', '🟢 Select drop-off to calculate distance & fare')}
                 </Text>
                 <View style={styles.vehicleTagsRow}>
                   <View style={styles.yellowSeaterPill}>
-                    <Text style={styles.yellowSeaterText}>{isParcel ? 'กล่องใหญ่/ของเยอะ' : '4 ที่นั่ง'}</Text>
+                    <Text style={styles.yellowSeaterText}>{isParcel ? tr('กล่องใหญ่/ของเยอะ', 'Large box / Bulk') : tr('4 ที่นั่ง', '4 Seats')}</Text>
                   </View>
                   {isParcel && parcelWeightKg > 20 && (
                     <View style={styles.recommendedCarPill}>
                       <Text style={styles.recommendedCarPillText}>
-                        ★ แนะนำสำหรับพัสดุเกิน 20 กก.
+                        ★ {tr('แนะนำสำหรับพัสดุเกิน 20 กก.', 'Recommended over 20 kg')}
                       </Text>
                     </View>
                   )}
@@ -3254,12 +3311,12 @@ export default function CustomerRideScreen() {
                   <Text style={styles.priceMainText}>
                     {hasSelectedDestination
                       ? `฿${carFare.totalAmountToPay}`
-                      : `เริ่ม ฿${carOption.baseFare}`}
+                      : tr(`เริ่ม ฿${carOption.baseFare}`, `From ฿${carOption.baseFare}`)}
                   </Text>
                   <Text style={styles.priceChevron}>⌄</Text>
                 </View>
                 {!hasSelectedDestination && (
-                  <Text style={styles.priceSubHint}>แตะเลือกจุดส่ง</Text>
+                  <Text style={styles.priceSubHint}>{tr('แตะเลือกจุดส่ง', 'Set drop-off')}</Text>
                 )}
               </View>
             </TouchableOpacity>
@@ -3272,8 +3329,8 @@ export default function CustomerRideScreen() {
             >
               <Text style={styles.quietRideText}>
                 {quietRide
-                  ? '✓ เปิดโหมดงดสนทนาแล้ว (แจ้งคนขับว่าต้องการความเงียบสงบ)'
-                  : 'ต้องการความเงียบสงบระหว่างเดินทาง? แตะเพื่อเลือกโหมดงดสนทนา'}
+                  ? tr('✓ เปิดโหมดงดสนทนาแล้ว (แจ้งคนขับว่าต้องการความเงียบสงบ)', '✓ Quiet mode ON (driver notified)')
+                  : tr('ต้องการความเงียบสงบระหว่างเดินทาง? แตะเพื่อเลือกโหมดงดสนทนา', 'Prefer a quiet ride? Tap to enable Quiet Mode')}
               </Text>
               <Text style={styles.quietRideArrow}>→</Text>
             </TouchableOpacity>
@@ -3301,8 +3358,8 @@ export default function CustomerRideScreen() {
                 </View>
                 <Text style={styles.tripDistanceText}>
                   {hasSelectedDestination
-                    ? `${effectiveDistanceKm} กม. (~${effectiveDurationMin} นาที)`
-                    : 'เลือกจุดส่งปลายทางเพื่อเริ่มคำนวณค่าบริการ'}
+                    ? `${effectiveDistanceKm} ${tr('กม.', 'km')} (~${effectiveDurationMin} ${tr('นาที', 'min')})`
+                    : tr('เลือกจุดส่งปลายทางเพื่อเริ่มคำนวณค่าบริการ', 'Select drop-off to calculate fare')}
                 </Text>
               </View>
 
@@ -3317,14 +3374,14 @@ export default function CustomerRideScreen() {
               >
                 <CleanLineIcon name="pin" size={13} color="#111827" />
                 <Text style={styles.tripPinSwitchText}>
-                  {mapClickMode === 'pickup' ? 'ปักจุดรับ' : 'ปักจุดส่ง'}
+                  {mapClickMode === 'pickup' ? tr('ปักจุดรับ', 'Pin Pickup') : tr('ปักจุดส่ง', 'Pin Drop-off')}
                 </Text>
               </TouchableOpacity>
             </View>
 
             {/* Payment Method Selector (2 Clear Options: Cash vs System QR) */}
             <View style={styles.paymentMethodSelectorWrap}>
-              <Text style={styles.paymentMethodLabel}>💳 เลือกวิธีชำระเงิน:</Text>
+              <Text style={styles.paymentMethodLabel}>{tr('💳 เลือกวิธีชำระเงิน:', '💳 Payment Method:')}</Text>
               <View style={styles.paymentMethodRow}>
                 {/* Option 1: จ่ายตรงที่ไรเดอร์ */}
                 <TouchableOpacity
@@ -3335,7 +3392,10 @@ export default function CustomerRideScreen() {
                   ]}
                   onPress={() => {
                     if (isCashDisabled) {
-                      showAlert('จำกัดการจ่ายเงินสด', 'ยอดรวมเกิน ฿500 กรุณาชำระผ่านระบบพร้อมเพย์ QR');
+                      showAlert(
+                        tr('จำกัดการจ่ายเงินสด', 'Cash Limit Exceeded'),
+                        tr('ยอดรวมเกิน ฿500 กรุณาชำระผ่านระบบพร้อมเพย์ QR', 'Total exceeds ฿500. Please pay via PromptPay QR.')
+                      );
                       return;
                     }
                     setPaymentMethod('cash');
@@ -3351,7 +3411,7 @@ export default function CustomerRideScreen() {
                       ]}
                       numberOfLines={1}
                     >
-                      จ่ายตรงที่ไรเดอร์
+                      {tr('จ่ายตรงที่ไรเดอร์', 'Cash to Rider')}
                     </Text>
                     <View
                       style={[
@@ -3384,7 +3444,7 @@ export default function CustomerRideScreen() {
                       ]}
                       numberOfLines={1}
                     >
-                      จ่ายผ่านระบบ (QR)
+                      {tr('จ่ายผ่านระบบ (QR)', 'PromptPay (QR)')}
                     </Text>
                     <View
                       style={[
@@ -3447,10 +3507,16 @@ export default function CustomerRideScreen() {
                     ]}
                   >
                     {!hasSelectedDestination
-                      ? '🔴 กรุณาเลือกจุดส่งปลายทางก่อน'
+                      ? tr('🔴 กรุณาเลือกจุดส่งปลายทางก่อน', '🔴 Select drop-off destination first')
                       : paymentMethod === 'cash'
-                      ? `เรียก${selectedVehicle === 'car' ? 'รถยนต์' : 'ไรเดอร์'}ทันที (จ่ายตรงคนขับ) • ฿${fare.totalAmountToPay}`
-                      : `📱 สแกนจ่าย QR เพื่อเรียกรถ • ฿${fare.totalAmountToPay}`}
+                      ? tr(
+                          `เรียก${selectedVehicle === 'car' ? 'รถยนต์' : 'ไรเดอร์'}ทันที (จ่ายตรงคนขับ) • ฿${fare.totalAmountToPay}`,
+                          `Book ${selectedVehicle === 'car' ? 'Car' : 'Rider'} Now (Cash) • ฿${fare.totalAmountToPay}`
+                        )
+                      : tr(
+                          `📱 สแกนจ่าย QR เพื่อเรียกรถ • ฿${fare.totalAmountToPay}`,
+                          `📱 Pay with PromptPay QR • ฿${fare.totalAmountToPay}`
+                        )}
                   </Text>
                 )}
               </TouchableOpacity>
@@ -3470,7 +3536,7 @@ export default function CustomerRideScreen() {
           <View style={[styles.modalCard, { paddingBottom: sheetBottomPad }]}>
             <View style={styles.modalHeaderRow}>
               <Text style={styles.modalTitle}>
-                💬 แชทกับคนขับ ({matchedDriver?.name || 'คนขับ DUMRI'})
+                {tr(`💬 แชทกับคนขับ (${matchedDriver?.name || 'คนขับ DUMRI'})`, `💬 Chat with ${matchedDriver?.name || 'DUMRI Rider'}`)}
               </Text>
               <TouchableOpacity onPress={() => setDriverChatModal(false)}>
                 <Text style={styles.modalCloseText}>✕</Text>
@@ -3494,7 +3560,7 @@ export default function CustomerRideScreen() {
             <View style={{ flexDirection: 'row', gap: 8 }}>
               <TextInput
                 style={[styles.modalInput, { flex: 1, marginBottom: 0 }]}
-                placeholder="พิมพ์ข้อความถึงคนขับ..."
+                placeholder={tr('พิมพ์ข้อความถึงคนขับ...', 'Message driver...')}
                 value={chatMessageInput}
                 onChangeText={setChatMessageInput}
               />
@@ -3502,7 +3568,7 @@ export default function CustomerRideScreen() {
                 style={[styles.bookYellowPillBtn, { flex: 0, paddingHorizontal: 20 }]}
                 onPress={handleSendDriverChat}
               >
-                <Text style={styles.bookYellowPillText}>ส่ง</Text>
+                <Text style={styles.bookYellowPillText}>{tr('ส่ง', 'Send')}</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -3526,9 +3592,9 @@ export default function CustomerRideScreen() {
           <View style={[styles.modalCard, { maxHeight: '90%', paddingBottom: sheetBottomPad }]}>
             <View style={styles.modalHeaderRow}>
               <View style={{ flex: 1 }}>
-                <Text style={styles.modalTitle}>📱 ชำระผ่านระบบ (พร้อมเพย์ QR)</Text>
+                <Text style={styles.modalTitle}>{tr('📱 ชำระผ่านระบบ (พร้อมเพย์ QR)', '📱 Pay via PromptPay QR')}</Text>
                 <Text style={{ fontSize: 12, color: '#6B7280', marginTop: 2 }}>
-                  กรุณาสแกนชำระเงินและแนบสลิปเพื่อให้ระบบตรวจอัตโนมัติและยืนยันคำสั่งซื้อ
+                  {tr('กรุณาสแกนชำระเงินและแนบสลิปเพื่อให้ระบบตรวจอัตโนมัติและยืนยันคำสั่งซื้อ', 'Scan QR and attach your transfer slip for automatic verification')}
                 </Text>
               </View>
               <TouchableOpacity
@@ -3559,8 +3625,14 @@ export default function CustomerRideScreen() {
                     onPickSlip={handlePickRideSlip}
                     onSubmitSlip={handleVerifyAndConfirmRideSlip}
                     submitting={verifyingRideSlip || isSearchingDriver}
-                    submitLabel={`⚡ ตรวจสลิปอัตโนมัติ & ยืนยันเรียก${selectedVehicle === 'car' ? 'รถยนต์' : 'ไรเดอร์'}ทันที (฿${pendingPromptPayOrder.totalAmount})`}
-                    disabledLabel={`🔒 กรุณาแนบสลิปโอนเงิน ฿${pendingPromptPayOrder.totalAmount} ก่อนยืนยัน`}
+                    submitLabel={tr(
+                      `⚡ ตรวจสลิปอัตโนมัติ & ยืนยันเรียก${selectedVehicle === 'car' ? 'รถยนต์' : 'ไรเดอร์'}ทันที (฿${pendingPromptPayOrder.totalAmount})`,
+                      `⚡ Verify Slip & Confirm ${selectedVehicle === 'car' ? 'Car' : 'Rider'} (฿${pendingPromptPayOrder.totalAmount})`
+                    )}
+                    disabledLabel={tr(
+                      `🔒 กรุณาแนบสลิปโอนเงิน ฿${pendingPromptPayOrder.totalAmount} ก่อนยืนยัน`,
+                      `🔒 Attach ฿${pendingPromptPayOrder.totalAmount} transfer slip before confirming`
+                    )}
                     statusBanner={rideSlipStatus}
                     theme="light"
                   />
@@ -3581,7 +3653,7 @@ export default function CustomerRideScreen() {
                     activeOpacity={0.8}
                   >
                     <Text style={{ fontSize: 13, color: '#4B5563', fontWeight: '700' }}>
-                      ไปหน้าติดตามคำสั่งซื้อ (แนบสลิปภายหลัง) ›
+                      {tr('ไปหน้าติดตามคำสั่งซื้อ (แนบสลิปภายหลัง) ›', 'Go to order tracking (upload slip later) ›')}
                     </Text>
                   </TouchableOpacity>
                 </>

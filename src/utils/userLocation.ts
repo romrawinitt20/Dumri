@@ -23,12 +23,25 @@ export interface UseUserLocationOptions {
   autoDetect?: boolean;
 }
 
-// Default initial state anchored to DUMRI Launch Hub (อ.ศรีธาตุ, จ.อุดรธานี) while waiting for 1-shot GPS lock
+// Default initial state anchored to DUMRI Launch Hub (อ.ศรีธาตุ, จ.อุดรธานี) used only when GPS & saved location are unavailable
 export const DEFAULT_LOCATION: UserLocationState = {
   locationName: 'อ.ศรีธาตุ, จ.อุดรธานี',
   coords: { lat: 16.9688, lng: 103.2185 },
   accuracy: null,
 };
+
+export const LOCATING_LOCATION_LABEL = 'กำลังจับพิกัด...';
+
+export const LOCATING_LOCATION_STATE: UserLocationState = {
+  locationName: LOCATING_LOCATION_LABEL,
+  coords: DEFAULT_LOCATION.coords,
+  accuracy: null,
+};
+
+export function isLocatingPlaceholder(name?: string | null): boolean {
+  if (!name) return true;
+  return name.includes('กำลังจับพิกัด') || name.includes('กำลังตรวจจับพิกัด');
+}
 
 // Monotonic lock version prevents any in-flight GPS or reverse-geocode call
 // from ever overwriting a manually confirmed customer pin.
@@ -109,15 +122,62 @@ export async function getSavedManualLocation(): Promise<UserLocationState | null
   return null;
 }
 
-/**
- * Reverse geocode real GPS coordinates into Thai subdistrict / district / province name
- */
-export async function reverseGeocodeThai(latitude: number, longitude: number): Promise<string> {
+async function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
   try {
-    const res = await fetch(
-      `https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}&zoom=18&accept-language=th`
+    const timeoutPromise = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), timeoutMs);
+    });
+    return await Promise.race([promise.catch(() => null), timeoutPromise]);
+  } finally {
+    if (timer !== null) {
+      clearTimeout(timer);
+    }
+  }
+}
+
+async function fetchWithTimeout(url: string, timeoutMs: number): Promise<Response | null> {
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    if (controller) {
+      timer = setTimeout(() => controller.abort(), timeoutMs);
+    }
+    return await fetch(url, controller ? { signal: controller.signal } : undefined);
+  } catch {
+    return null;
+  } finally {
+    if (timer !== null) {
+      clearTimeout(timer);
+    }
+  }
+}
+
+async function reverseGeocodeViaNative(latitude: number, longitude: number): Promise<string | null> {
+  try {
+    const rev = await withTimeout(Location.reverseGeocodeAsync({ latitude, longitude }), 2000);
+    if (rev && rev[0]) {
+      const item = rev[0];
+      const parts = [
+        item.street,
+        item.subregion || item.district,
+        item.city || item.region,
+      ].filter(Boolean);
+      if (parts.length > 0) {
+        return parts.join(', ');
+      }
+    }
+  } catch {}
+  return null;
+}
+
+async function reverseGeocodeViaNominatim(latitude: number, longitude: number): Promise<string | null> {
+  try {
+    const res = await fetchWithTimeout(
+      `https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}&zoom=18&accept-language=th`,
+      2500
     );
-    if (res.ok) {
+    if (res && res.ok) {
       const data = await res.json();
       const addr = data?.address || {};
       const locality =
@@ -139,7 +199,6 @@ export async function reverseGeocodeThai(latitude: number, longitude: number): P
         '';
       const province = addr.state || addr.province || '';
       const parts = [locality, district, province].filter(Boolean);
-      // Deduplicate adjacent identical names
       const uniqueParts = parts.filter((item, idx) => parts.indexOf(item) === idx);
       if (uniqueParts.length > 0) {
         return uniqueParts.slice(0, 3).join(', ');
@@ -149,21 +208,20 @@ export async function reverseGeocodeThai(latitude: number, longitude: number): P
       }
     }
   } catch {}
+  return null;
+}
 
-  try {
-    const rev = await Location.reverseGeocodeAsync({ latitude, longitude });
-    if (rev && rev[0]) {
-      const item = rev[0];
-      const parts = [
-        item.street,
-        item.subregion || item.district,
-        item.city || item.region,
-      ].filter(Boolean);
-      if (parts.length > 0) {
-        return parts.join(', ');
-      }
-    }
-  } catch {}
+/**
+ * Reverse geocode real GPS coordinates into Thai subdistrict / district / province name
+ */
+export async function reverseGeocodeThai(latitude: number, longitude: number): Promise<string> {
+  if (Platform.OS !== 'web') {
+    const nativeName = await reverseGeocodeViaNative(latitude, longitude);
+    if (nativeName) return nativeName;
+  }
+
+  const osmName = await reverseGeocodeViaNominatim(latitude, longitude);
+  if (osmName) return osmName;
 
   return approximateDistrict(latitude, longitude);
 }
@@ -230,32 +288,93 @@ export function approximateDistrict(lat: number, lng: number): string {
   return `ตำแหน่ง GPS (${lat.toFixed(5)}, ${lng.toFixed(5)})`;
 }
 
+async function getWebCurrentPosition(options: PositionOptions): Promise<GeolocationPosition | null> {
+  if (typeof navigator === 'undefined' || !navigator.geolocation) return null;
+  return new Promise<GeolocationPosition | null>((resolve) => {
+    navigator.geolocation.getCurrentPosition(
+      (pos) => resolve(pos),
+      () => resolve(null),
+      options
+    );
+  });
+}
+
+async function fetchFastNativePosition(
+  preferFresh: boolean,
+  onInterimFix?: (coords: LocationCoords, accuracy: number | null) => void
+): Promise<Location.LocationObject | null> {
+  // Stage 1 (< 50ms): reuse fresh OS last-known fix or immediately display it while Balanced locks
+  let lastKnown: Location.LocationObject | null = null;
+  if (!preferFresh) {
+    lastKnown = await withTimeout(
+      Location.getLastKnownPositionAsync({ maxAge: 180000, requiredAccuracy: 300 }),
+      1200
+    );
+    if (lastKnown?.coords) {
+      const ageMs = typeof lastKnown.timestamp === 'number' ? Date.now() - lastKnown.timestamp : Infinity;
+      const acc = typeof lastKnown.coords.accuracy === 'number' ? lastKnown.coords.accuracy : Infinity;
+      if (ageMs <= 60000 && acc <= 100) {
+        return lastKnown;
+      }
+      if (onInterimFix) {
+        onInterimFix(
+          { lat: roundCoord(lastKnown.coords.latitude), lng: roundCoord(lastKnown.coords.longitude) },
+          Number.isFinite(acc) ? Math.round(acc) : null
+        );
+      }
+    }
+  }
+
+  // Stage 2 (~0.5-2s indoors/outdoors): fast balanced Wi-Fi/Cell + GPS lock with hard 5s bound
+  const balanced = await withTimeout(
+    Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }),
+    5000
+  );
+  if (balanced?.coords) {
+    return balanced;
+  }
+
+  // Stage 3: quick low-accuracy or older cached OS fix fallback (never stalls 20s indoors)
+  const low = await withTimeout(
+    Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Low }),
+    3000
+  );
+  if (low?.coords) {
+    return low;
+  }
+
+  const olderKnown = await withTimeout(
+    Location.getLastKnownPositionAsync({ maxAge: 600000 }),
+    1000
+  );
+  if (olderKnown?.coords) {
+    return olderKnown;
+  }
+
+  return lastKnown;
+}
+
 /**
- * Fetches a fresh 1-shot high-accuracy hardware/browser GPS position WITHOUT modifying
+ * Fetches a fresh 1-shot fast hardware/browser GPS position WITHOUT modifying
  * the user's global manual-pin lock state or session cache. Ideal for Checkout "Current Location",
  * Merchant registration/shop relocate, or Address forms.
  */
 export async function getFreshDeviceGps(): Promise<UserLocationState | null> {
   try {
     if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.geolocation) {
-      let position: GeolocationPosition;
-      try {
-        position = await new Promise<GeolocationPosition>((resolve, reject) => {
-          navigator.geolocation.getCurrentPosition(resolve, reject, {
-            timeout: 12000,
-            enableHighAccuracy: true,
-            maximumAge: 0,
-          });
-        });
-      } catch {
-        position = await new Promise<GeolocationPosition>((resolve, reject) => {
-          navigator.geolocation.getCurrentPosition(resolve, reject, {
-            timeout: 8000,
-            enableHighAccuracy: false,
-            maximumAge: 30000,
-          });
-        });
-      }
+      const position =
+        (await getWebCurrentPosition({
+          timeout: 6000,
+          enableHighAccuracy: true,
+          maximumAge: 0,
+        })) ||
+        (await getWebCurrentPosition({
+          timeout: 4000,
+          enableHighAccuracy: false,
+          maximumAge: 30000,
+        }));
+
+      if (!position) return null;
 
       const lat = roundCoord(position.coords.latitude);
       const lng = roundCoord(position.coords.longitude);
@@ -269,9 +388,8 @@ export async function getFreshDeviceGps(): Promise<UserLocationState | null> {
 
     const { status } = await Location.requestForegroundPermissionsAsync();
     if (status === 'granted') {
-      const loc = await Location.getCurrentPositionAsync({
-        accuracy: Location.Accuracy.Highest,
-      });
+      const loc = await fetchFastNativePosition(true);
+      if (!loc?.coords) return null;
       const lat = roundCoord(loc.coords.latitude);
       const lng = roundCoord(loc.coords.longitude);
       const accuracy =
@@ -285,10 +403,10 @@ export async function getFreshDeviceGps(): Promise<UserLocationState | null> {
   return null;
 }
 
-async function readStoredFallbackLocation(): Promise<{
+async function readStoredRealLocation(): Promise<{
   state: UserLocationState;
   isManual: boolean;
-}> {
+} | null> {
   try {
     const [savedName, savedCoordsRaw, savedAccRaw, isManualRaw] = await Promise.all([
       AsyncStorage.getItem(STORAGE_KEY_LOCATION),
@@ -296,7 +414,7 @@ async function readStoredFallbackLocation(): Promise<{
       AsyncStorage.getItem(STORAGE_KEY_ACCURACY),
       AsyncStorage.getItem(STORAGE_KEY_IS_MANUAL),
     ]);
-    if (savedName && !savedName.includes('กำลังจับพิกัด') && savedCoordsRaw) {
+    if (savedName && !isLocatingPlaceholder(savedName) && savedCoordsRaw) {
       const parsed = JSON.parse(savedCoordsRaw);
       if (typeof parsed?.lat === 'number' && typeof parsed?.lng === 'number') {
         return {
@@ -310,6 +428,15 @@ async function readStoredFallbackLocation(): Promise<{
       }
     }
   } catch {}
+  return null;
+}
+
+async function readStoredFallbackLocation(): Promise<{
+  state: UserLocationState;
+  isManual: boolean;
+}> {
+  const saved = await readStoredRealLocation();
+  if (saved) return saved;
   return { state: DEFAULT_LOCATION, isManual: false };
 }
 
@@ -317,7 +444,7 @@ async function readStoredFallbackLocation(): Promise<{
  * 1-shot location resolver with session-level cache (Option 1):
  * - Reuses sessionLocationCache across screens without re-polling GPS
  * - Deduplicates simultaneous mount calls via inFlightSessionDetect
- * - Only pulls fresh hardware GPS on first cold-start open or explicit force = true
+ * - Uses instant OS last-known fix + fast Balanced lock so location snaps in rapidly
  */
 export async function detectCurrentLocation(force = false): Promise<UserLocationState> {
   if (!force) {
@@ -347,124 +474,142 @@ export async function detectCurrentLocation(force = false): Promise<UserLocation
     try {
       // 1. Browser navigator.geolocation on Web (1-shot only)
       if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.geolocation) {
-        let position: GeolocationPosition;
-        try {
-          position = await new Promise<GeolocationPosition>((resolve, reject) => {
-            navigator.geolocation.getCurrentPosition(resolve, reject, {
-              timeout: 12000,
+        const position = !force
+          ? (await getWebCurrentPosition({
+              timeout: 4500,
+              enableHighAccuracy: false,
+              maximumAge: 60000,
+            })) ||
+            (await getWebCurrentPosition({
+              timeout: 6000,
               enableHighAccuracy: true,
               maximumAge: 0,
-            });
-          });
-        } catch {
-          position = await new Promise<GeolocationPosition>((resolve, reject) => {
-            navigator.geolocation.getCurrentPosition(resolve, reject, {
+            }))
+          : (await getWebCurrentPosition({
               timeout: 8000,
+              enableHighAccuracy: true,
+              maximumAge: 0,
+            })) ||
+            (await getWebCurrentPosition({
+              timeout: 4500,
               enableHighAccuracy: false,
               maximumAge: 30000,
-            });
-          });
-        }
+            }));
 
-        if (manualLockVersion !== fetchVersion || (!force && (await isLocationManuallyLocked()))) {
-          const lockedNow = await getSavedManualLocation();
-          if (lockedNow) {
-            sessionLocationCache = { state: lockedNow, isManual: true, capturedAtMs: Date.now() };
-            return lockedNow;
+        if (position?.coords) {
+          if (manualLockVersion !== fetchVersion || (!force && (await isLocationManuallyLocked()))) {
+            const lockedNow = await getSavedManualLocation();
+            if (lockedNow) {
+              sessionLocationCache = { state: lockedNow, isManual: true, capturedAtMs: Date.now() };
+              return lockedNow;
+            }
           }
-        }
 
-        const { latitude, longitude, accuracy } = position.coords;
-        const detectedName = await reverseGeocodeThai(latitude, longitude);
+          const { latitude, longitude, accuracy } = position.coords;
+          const detectedName = await reverseGeocodeThai(latitude, longitude);
 
-        if (manualLockVersion !== fetchVersion || (!force && (await isLocationManuallyLocked()))) {
-          const lockedNow = await getSavedManualLocation();
-          if (lockedNow) {
-            sessionLocationCache = { state: lockedNow, isManual: true, capturedAtMs: Date.now() };
-            return lockedNow;
+          if (manualLockVersion !== fetchVersion || (!force && (await isLocationManuallyLocked()))) {
+            const lockedNow = await getSavedManualLocation();
+            if (lockedNow) {
+              sessionLocationCache = { state: lockedNow, isManual: true, capturedAtMs: Date.now() };
+              return lockedNow;
+            }
           }
+
+          const coords: LocationCoords = {
+            lat: roundCoord(latitude),
+            lng: roundCoord(longitude),
+          };
+          const roundedAcc =
+            typeof accuracy === 'number' && !isNaN(accuracy) ? Math.round(accuracy) : null;
+          const resultState: UserLocationState = {
+            locationName: detectedName,
+            coords,
+            accuracy: roundedAcc,
+          };
+
+          await AsyncStorage.setItem(STORAGE_KEY_LOCATION, detectedName);
+          await AsyncStorage.setItem(STORAGE_KEY_COORDS, JSON.stringify(coords));
+          await AsyncStorage.setItem(STORAGE_KEY_IS_MANUAL, 'false');
+          if (roundedAcc !== null) {
+            await AsyncStorage.setItem(STORAGE_KEY_ACCURACY, String(roundedAcc));
+          }
+
+          sessionLocationCache = {
+            state: resultState,
+            isManual: false,
+            capturedAtMs: Date.now(),
+          };
+          notifySessionListeners(resultState, false, fetchVersion);
+          return resultState;
         }
-
-        const coords: LocationCoords = {
-          lat: roundCoord(latitude),
-          lng: roundCoord(longitude),
-        };
-        const roundedAcc =
-          typeof accuracy === 'number' && !isNaN(accuracy) ? Math.round(accuracy) : null;
-        const resultState: UserLocationState = {
-          locationName: detectedName,
-          coords,
-          accuracy: roundedAcc,
-        };
-
-        await AsyncStorage.setItem(STORAGE_KEY_LOCATION, detectedName);
-        await AsyncStorage.setItem(STORAGE_KEY_COORDS, JSON.stringify(coords));
-        await AsyncStorage.setItem(STORAGE_KEY_IS_MANUAL, 'false');
-        if (roundedAcc !== null) {
-          await AsyncStorage.setItem(STORAGE_KEY_ACCURACY, String(roundedAcc));
-        }
-
-        sessionLocationCache = {
-          state: resultState,
-          isManual: false,
-          capturedAtMs: Date.now(),
-        };
-        notifySessionListeners(resultState, false, fetchVersion);
-        return resultState;
       }
 
-      // 2. Native expo-location with Highest accuracy (1-shot only, foreground permission)
+      // 2. Native expo-location fast-lock (LastKnown + Balanced + fallback, 1-shot foreground)
       const { status } = await Location.requestForegroundPermissionsAsync();
       if (status === 'granted') {
-        const loc = await Location.getCurrentPositionAsync({
-          accuracy: Location.Accuracy.Highest,
-        });
+        const onInterimFix = (interimCoords: LocationCoords, interimAcc: number | null) => {
+          void (async () => {
+            if (manualLockVersion !== fetchVersion || (!force && (await isLocationManuallyLocked()))) {
+              return;
+            }
+            const interimState: UserLocationState = {
+              locationName: approximateDistrict(interimCoords.lat, interimCoords.lng),
+              coords: interimCoords,
+              accuracy: interimAcc,
+            };
+            notifySessionListeners(interimState, false, fetchVersion);
+          })();
+        };
 
-        if (manualLockVersion !== fetchVersion || (!force && (await isLocationManuallyLocked()))) {
-          const lockedNow = await getSavedManualLocation();
-          if (lockedNow) {
-            sessionLocationCache = { state: lockedNow, isManual: true, capturedAtMs: Date.now() };
-            return lockedNow;
+        const loc = await fetchFastNativePosition(force, onInterimFix);
+        if (loc?.coords) {
+          if (manualLockVersion !== fetchVersion || (!force && (await isLocationManuallyLocked()))) {
+            const lockedNow = await getSavedManualLocation();
+            if (lockedNow) {
+              sessionLocationCache = { state: lockedNow, isManual: true, capturedAtMs: Date.now() };
+              return lockedNow;
+            }
           }
-        }
 
-        const { latitude, longitude, accuracy } = loc.coords;
-        const detectedName = await reverseGeocodeThai(latitude, longitude);
+          const { latitude, longitude, accuracy } = loc.coords;
+          const detectedName = await reverseGeocodeThai(latitude, longitude);
 
-        if (manualLockVersion !== fetchVersion || (!force && (await isLocationManuallyLocked()))) {
-          const lockedNow = await getSavedManualLocation();
-          if (lockedNow) {
-            sessionLocationCache = { state: lockedNow, isManual: true, capturedAtMs: Date.now() };
-            return lockedNow;
+          if (manualLockVersion !== fetchVersion || (!force && (await isLocationManuallyLocked()))) {
+            const lockedNow = await getSavedManualLocation();
+            if (lockedNow) {
+              sessionLocationCache = { state: lockedNow, isManual: true, capturedAtMs: Date.now() };
+              return lockedNow;
+            }
           }
+
+          const coords: LocationCoords = {
+            lat: roundCoord(latitude),
+            lng: roundCoord(longitude),
+          };
+          const roundedAcc =
+            typeof accuracy === 'number' && !isNaN(accuracy) ? Math.round(accuracy) : null;
+          const resultState: UserLocationState = {
+            locationName: detectedName,
+            coords,
+            accuracy: roundedAcc,
+          };
+
+          await AsyncStorage.setItem(STORAGE_KEY_LOCATION, detectedName);
+          await AsyncStorage.setItem(STORAGE_KEY_COORDS, JSON.stringify(coords));
+          await AsyncStorage.setItem(STORAGE_KEY_IS_MANUAL, 'false');
+          if (roundedAcc !== null) {
+            await AsyncStorage.setItem(STORAGE_KEY_ACCURACY, String(roundedAcc));
+          }
+
+          sessionLocationCache = {
+            state: resultState,
+            isManual: false,
+            capturedAtMs: Date.now(),
+          };
+          notifySessionListeners(resultState, false, fetchVersion);
+          return resultState;
         }
-
-        const coords: LocationCoords = {
-          lat: roundCoord(latitude),
-          lng: roundCoord(longitude),
-        };
-        const roundedAcc =
-          typeof accuracy === 'number' && !isNaN(accuracy) ? Math.round(accuracy) : null;
-        const resultState: UserLocationState = {
-          locationName: detectedName,
-          coords,
-          accuracy: roundedAcc,
-        };
-
-        await AsyncStorage.setItem(STORAGE_KEY_LOCATION, detectedName);
-        await AsyncStorage.setItem(STORAGE_KEY_COORDS, JSON.stringify(coords));
-        await AsyncStorage.setItem(STORAGE_KEY_IS_MANUAL, 'false');
-        if (roundedAcc !== null) {
-          await AsyncStorage.setItem(STORAGE_KEY_ACCURACY, String(roundedAcc));
-        }
-
-        sessionLocationCache = {
-          state: resultState,
-          isManual: false,
-          capturedAtMs: Date.now(),
-        };
-        notifySessionListeners(resultState, false, fetchVersion);
-        return resultState;
       }
     } catch {
       // Fallback if permission dismissed or GPS unavailable
@@ -496,7 +641,7 @@ export async function detectCurrentLocation(force = false): Promise<UserLocation
 export function useUserLocation(options?: UseUserLocationOptions) {
   const autoDetect = options?.autoDetect !== false;
   const [locationState, setLocationState] = useState<UserLocationState>(
-    () => sessionLocationCache?.state ?? DEFAULT_LOCATION
+    () => sessionLocationCache?.state ?? (autoDetect ? LOCATING_LOCATION_STATE : DEFAULT_LOCATION)
   );
   const [loading, setLoading] = useState(() => (sessionLocationCache ? false : autoDetect));
   const [isPinnedManually, setIsPinnedManually] = useState(
@@ -545,7 +690,7 @@ export function useUserLocation(options?: UseUserLocationOptions) {
       lng: roundCoord(coords.lng),
     };
     const cleanName =
-      name && !name.includes('กำลังจับพิกัด')
+      name && !isLocatingPlaceholder(name)
         ? name.trim()
         : approximateDistrict(cleanCoords.lat, cleanCoords.lng);
     const newState: UserLocationState = {
@@ -607,6 +752,23 @@ export function useUserLocation(options?: UseUserLocationOptions) {
         setLocationState(fallback.state);
         setLoading(false);
         return;
+      }
+
+      // Hydrate last known real location immediately (zero Si That flash!)
+      const savedReal = await readStoredRealLocation();
+      if (savedReal && isMounted) {
+        isPinnedManuallyRef.current = savedReal.isManual;
+        setIsPinnedManually(savedReal.isManual);
+        setLocationState(savedReal.state);
+        if (savedReal.isManual) {
+          sessionLocationCache = {
+            state: savedReal.state,
+            isManual: true,
+            capturedAtMs: Date.now(),
+          };
+          setLoading(false);
+          return;
+        }
       }
 
       // Single 1-shot GPS capture on cold start (zero continuous watchPosition!)

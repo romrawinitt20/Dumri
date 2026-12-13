@@ -64,9 +64,11 @@ import {
 import { makeFontStyle } from '../src/theme/typography';
 import { Platform } from 'react-native';
 import type { PaymentMethod, StorePromotion } from '../src/types/database.types';
+import { useLanguage } from '../src/context/LanguageContext';
 
 export default function CustomerCheckoutScreen() {
   const router = useRouter();
+  const { language, tr } = useLanguage();
   const { user, profile } = useAuth();
   const {
     items,
@@ -271,10 +273,13 @@ export default function CustomerCheckoutScreen() {
         }
         detectedGpsAddr = {
           id: 999999,
-          label: 'บ้าน / ที่พัก (หมุด GPS)',
+          label: tr('บ้าน / ที่พัก (หมุด GPS)', 'Home / Place (GPS Pin)'),
           address_text: cleanAreaName,
-          detail: `พิกัด Google Maps (${detectedLoc.coords.lat.toFixed(5)}, ${detectedLoc.coords.lng.toFixed(5)})`,
-          contact_name: profile?.full_name || 'ลูกค้า DUMRI',
+          detail: tr(
+            `พิกัด Google Maps (${detectedLoc.coords.lat.toFixed(5)}, ${detectedLoc.coords.lng.toFixed(5)})`,
+            `Google Maps (${detectedLoc.coords.lat.toFixed(5)}, ${detectedLoc.coords.lng.toFixed(5)})`
+          ),
+          contact_name: profile?.full_name || tr('ลูกค้า DUMRI', 'DUMRI Customer'),
           contact_phone: profile?.phone || user?.phone || '',
           lat: detectedLoc.coords.lat,
           lng: detectedLoc.coords.lng,
@@ -307,10 +312,10 @@ export default function CustomerCheckoutScreen() {
     } catch {
       const fallback: Address = {
         id: 999999,
-        label: 'บ้าน / ที่พัก',
+        label: tr('บ้าน / ที่พัก', 'Home / Place'),
         address_text: liveUserLocName || 'อ.ศรีธาตุ, จ.อุดรธานี',
         detail: '',
-        contact_name: profile?.full_name || 'ลูกค้า DUMRI',
+        contact_name: profile?.full_name || tr('ลูกค้า DUMRI', 'DUMRI Customer'),
         contact_phone: profile?.phone || user?.phone || '',
         lat: liveUserCoords.lat,
         lng: liveUserCoords.lng,
@@ -336,10 +341,13 @@ export default function CustomerCheckoutScreen() {
           : approximateDistrict(targetCoords.lat, targetCoords.lng));
       const gpsAddr: Address = {
         id: 999999,
-        label: 'ตำแหน่งปัจจุบันของฉัน (GPS)',
+        label: tr('ตำแหน่งปัจจุบันของฉัน (GPS)', 'My Current Location (GPS)'),
         address_text: targetName,
-        detail: `พิกัด (${targetCoords.lat.toFixed(5)}, ${targetCoords.lng.toFixed(5)})`,
-        contact_name: profile?.full_name || 'ลูกค้า DUMRI',
+        detail: tr(
+          `พิกัด (${targetCoords.lat.toFixed(5)}, ${targetCoords.lng.toFixed(5)})`,
+          `Coords (${targetCoords.lat.toFixed(5)}, ${targetCoords.lng.toFixed(5)})`
+        ),
+        contact_name: profile?.full_name || tr('ลูกค้า DUMRI', 'DUMRI Customer'),
         contact_phone: profile?.phone || user?.phone || '',
         lat: targetCoords.lat,
         lng: targetCoords.lng,
@@ -358,7 +366,10 @@ export default function CustomerCheckoutScreen() {
       setCheckoutMapSyncVersion((v) => v + 1);
       await upsertSpecialAddress(gpsAddr);
     } catch {
-      showAlert('ไม่สามารถจับพิกัดใหม่ได้', 'กรุณาเปิด GPS หรือเลือกปักหมุดจุดส่งเองบนแผนที่');
+      showAlert(
+        tr('ไม่สามารถจับพิกัดใหม่ได้', 'Unable to refresh GPS'),
+        tr('กรุณาเปิด GPS หรือเลือกปักหมุดจุดส่งเองบนแผนที่', 'Please enable GPS or pick your drop-off pin manually on the map.')
+      );
     } finally {
       setRefreshingDropoffGps(false);
     }
@@ -381,11 +392,14 @@ export default function CustomerCheckoutScreen() {
       id: selectedAddress?.id || 999999,
       label:
         dropoffMode === 'custom_recipient' && recipientName.trim()
-          ? `จุดส่ง: ${recipientName.trim()}`
-          : 'จุดส่งที่ปักหมุดเอง (Google Maps)',
+          ? tr(`จุดส่ง: ${recipientName.trim()}`, `Drop-off: ${recipientName.trim()}`)
+          : tr('จุดส่งที่ปักหมุดเอง (Google Maps)', 'Custom Map Pin (Google Maps)'),
       address_text: pin.addressText,
-      detail: `พิกัด (${pin.lat.toFixed(5)}, ${pin.lng.toFixed(5)})`,
-      contact_name: recipientName.trim() || profile?.full_name || 'ลูกค้า DUMRI',
+      detail: tr(
+        `พิกัด (${pin.lat.toFixed(5)}, ${pin.lng.toFixed(5)})`,
+        `Coords (${pin.lat.toFixed(5)}, ${pin.lng.toFixed(5)})`
+      ),
+      contact_name: recipientName.trim() || profile?.full_name || tr('ลูกค้า DUMRI', 'DUMRI Customer'),
       contact_phone: recipientPhone.trim() || profile?.phone || user?.phone || '',
       lat: pin.lat,
       lng: pin.lng,
@@ -426,17 +440,25 @@ export default function CustomerCheckoutScreen() {
 
   const handleSaveAddress = async () => {
     if (!newAddressText.trim()) {
-      showAlert('ข้อมูลไม่ครบถ้วน', 'กรุณาระบุที่อยู่สำหรับจัดส่ง');
+      showAlert(
+        tr('ข้อมูลไม่ครบถ้วน', 'Missing Information'),
+        tr('กรุณาระบุที่อยู่สำหรับจัดส่ง', 'Please enter a delivery address')
+      );
       return;
     }
 
     try {
       setSavingAddress(true);
       const created = await saveAddress({
-        label: newLabel || 'บ้าน / ที่พัก',
+        label: newLabel || tr('บ้าน / ที่พัก', 'Home / Place'),
         address_text: newAddressText.trim(),
-        detail: newDetail.trim() || `พิกัด (${newPinCoords.lat.toFixed(5)}, ${newPinCoords.lng.toFixed(5)})`,
-        contact_name: profile?.full_name || 'ลูกค้า DUMRI',
+        detail:
+          newDetail.trim() ||
+          tr(
+            `พิกัด (${newPinCoords.lat.toFixed(5)}, ${newPinCoords.lng.toFixed(5)})`,
+            `Coords (${newPinCoords.lat.toFixed(5)}, ${newPinCoords.lng.toFixed(5)})`
+          ),
+        contact_name: profile?.full_name || tr('ลูกค้า DUMRI', 'DUMRI Customer'),
         contact_phone: profile?.phone || user?.phone || '',
         lat: newPinCoords.lat,
         lng: newPinCoords.lng,
@@ -451,7 +473,7 @@ export default function CustomerCheckoutScreen() {
         setShowAddressModal(false);
       }
     } catch (err: any) {
-      showAlert('เกิดข้อผิดพลาด', err.message);
+      showAlert(tr('เกิดข้อผิดพลาด', 'Error'), err.message);
     } finally {
       setSavingAddress(false);
     }
@@ -460,28 +482,43 @@ export default function CustomerCheckoutScreen() {
   const handleConfirmOrder = async () => {
     if (isSubmittingOrderRef.current) return;
     if (items.length === 0) {
-      showAlert('ตะกร้าสินค้าว่างเปล่า', 'กรุณาเลือกอาหารหรือสินค้าก่อนยืนยันคำสั่งซื้อ');
+      showAlert(
+        tr('ตะกร้าสินค้าว่างเปล่า', 'Cart is Empty'),
+        tr('กรุณาเลือกอาหารหรือสินค้าก่อนยืนยันคำสั่งซื้อ', 'Please add items before placing an order.')
+      );
       return;
     }
     const activeAddress = selectedAddress || addresses[0];
     if (!isPickup && !activeAddress) {
-      showAlert('กรุณาเลือกที่อยู่', 'กรุณาเลือกที่อยู่สำหรับจัดส่งก่อนยืนยันคำสั่งซื้อ');
+      showAlert(
+        tr('กรุณาเลือกที่อยู่', 'Address Required'),
+        tr('กรุณาเลือกที่อยู่สำหรับจัดส่งก่อนยืนยันคำสั่งซื้อ', 'Please select a delivery address before placing your order.')
+      );
       return;
     }
     if (isOutOfRange) {
       showAlert(
-        'อยู่นอกพื้นที่ให้บริการของร้าน (เกิน 25 กม.)',
-        `ระยะทางจริงจากร้านคือ ${displayDistanceKm} กม. (ค่าส่ง ฿${displayDeliveryFee}) กรุณาปักหมุดภายในระยะ 25 กม. หรือเปลี่ยนเป็นโหมดรับเองที่ร้าน`
+        tr('อยู่นอกพื้นที่ให้บริการของร้าน (เกิน 25 กม.)', 'Outside Delivery Range (> 25 km)'),
+        tr(
+          `ระยะทางจริงจากร้านคือ ${displayDistanceKm} กม. (ค่าส่ง ฿${displayDeliveryFee}) กรุณาปักหมุดภายในระยะ 25 กม. หรือเปลี่ยนเป็นโหมดรับเองที่ร้าน`,
+          `Distance from the store is ${displayDistanceKm} km (fee ฿${displayDeliveryFee}). Move your pin within 25 km or switch to Self Pick-up.`
+        )
       );
       return;
     }
 
     if (!profile?.id) {
-      showAlert('กรุณาเข้าสู่ระบบ', 'กรุณาเข้าสู่ระบบก่อนยืนยันคำสั่งซื้อ');
+      showAlert(
+        tr('กรุณาเข้าสู่ระบบ', 'Sign In Required'),
+        tr('กรุณาเข้าสู่ระบบก่อนยืนยันคำสั่งซื้อ', 'Please sign in before placing your order.')
+      );
       return;
     }
     if (!merchantId || merchantId <= 0) {
-      showAlert('ไม่พบข้อมูลร้านค้า', 'กรุณาเลือกร้านอาหารใหม่อีกครั้ง');
+      showAlert(
+        tr('ไม่พบข้อมูลร้านค้า', 'Store Not Found'),
+        tr('กรุณาเลือกร้านอาหารใหม่อีกครั้ง', 'Please select the restaurant again.')
+      );
       return;
     }
 
@@ -489,8 +526,9 @@ export default function CustomerCheckoutScreen() {
       const schedValidation = validateScheduledOrderTime(scheduledForIso);
       if (!schedValidation.valid) {
         showAlert(
-          'กรุณาเลือกเวลาสั่งล่วงหน้า',
-          schedValidation.error || 'กรุณาเลือกเวลารับอาหารล่วงหน้าอย่างน้อย 60 นาที'
+          tr('กรุณาเลือกเวลาสั่งล่วงหน้า', 'Select Scheduled Time'),
+          schedValidation.error ||
+            tr('กรุณาเลือกเวลารับอาหารล่วงหน้าอย่างน้อย 60 นาที', 'Please choose a receive time at least 60 minutes from now.')
         );
         return;
       }
@@ -533,7 +571,10 @@ export default function CustomerCheckoutScreen() {
       clearCart();
       router.replace(`/order?id=${orderId}` as any);
     } catch (err: any) {
-      showAlert('สั่งซื้อไม่สำเร็จ', err.message || 'ไม่สามารถสร้างคำสั่งซื้อได้');
+      showAlert(
+        tr('สั่งซื้อไม่สำเร็จ', 'Order Failed'),
+        err.message || tr('ไม่สามารถสร้างคำสั่งซื้อได้', 'Could not create order')
+      );
     } finally {
       isSubmittingOrderRef.current = false;
       setSubmittingOrder(false);
@@ -556,7 +597,7 @@ export default function CustomerCheckoutScreen() {
         >
           <CleanLineIcon name="arrow-left" size={22} color="#111827" />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>ยืนยันคำสั่งซื้อ</Text>
+        <Text style={styles.headerTitle}>{tr('ยืนยันคำสั่งซื้อ', 'Checkout')}</Text>
         <View style={styles.headerIconBtn} />
       </View>
 
@@ -573,7 +614,7 @@ export default function CustomerCheckoutScreen() {
             activeOpacity={0.85}
           >
             <Text style={[styles.deliveryModeBtnText, deliveryMode === 'delivery' && styles.deliveryModeBtnTextActive]}>
-              🛵 เดลิเวอรี (ส่งถึงที่)
+              {tr('🛵 เดลิเวอรี (ส่งถึงที่)', '🛵 Delivery')}
             </Text>
           </TouchableOpacity>
 
@@ -586,7 +627,7 @@ export default function CustomerCheckoutScreen() {
             activeOpacity={0.85}
           >
             <Text style={[styles.deliveryModeBtnText, deliveryMode === 'pickup' && styles.deliveryModeBtnTextActive]}>
-              🛍️ รับเองที่ร้าน (Pick-up)
+              {tr('🛍️ รับเองที่ร้าน (Pick-up)', '🛍️ Self Pick-up')}
             </Text>
           </TouchableOpacity>
         </View>
@@ -596,6 +637,7 @@ export default function CustomerCheckoutScreen() {
           const slotOptions = buildScheduledTimeSlots({
             dayOffset: scheduleDayOffset,
             schedules: merchantHours,
+            lang: language,
           });
           const schedMeta = scheduledForIso ? computeScheduledOrderTimestamps(scheduledForIso) : null;
           const toggleMode = (nextMode: 'now' | 'scheduled') => {
@@ -603,7 +645,7 @@ export default function CustomerCheckoutScreen() {
               setOrderSchedule('now', null);
               return;
             }
-            const todaySlots = buildScheduledTimeSlots({ dayOffset: 0, schedules: merchantHours });
+            const todaySlots = buildScheduledTimeSlots({ dayOffset: 0, schedules: merchantHours, lang: language });
             if (todaySlots.length > 0) {
               setScheduleDayOffset(0);
               const keep =
@@ -612,7 +654,7 @@ export default function CustomerCheckoutScreen() {
                   : todaySlots[0].value;
               setOrderSchedule('scheduled', keep);
             } else {
-              const tomorrowSlots = buildScheduledTimeSlots({ dayOffset: 1, schedules: merchantHours });
+              const tomorrowSlots = buildScheduledTimeSlots({ dayOffset: 1, schedules: merchantHours, lang: language });
               setScheduleDayOffset(1);
               setOrderSchedule('scheduled', tomorrowSlots[0]?.value || null);
             }
@@ -620,7 +662,7 @@ export default function CustomerCheckoutScreen() {
 
           return (
             <View style={styles.scheduleCard}>
-              <Text style={styles.scheduleCardTitle}>⏰ เวลารับอาหาร</Text>
+              <Text style={styles.scheduleCardTitle}>{tr('⏰ เวลารับอาหาร', '⏰ Receive Time')}</Text>
               <View style={styles.scheduleModeRow}>
                 <TouchableOpacity
                   style={[
@@ -636,7 +678,7 @@ export default function CustomerCheckoutScreen() {
                       orderScheduleMode === 'now' && styles.scheduleModeTextActive,
                     ]}
                   >
-                    ⚡ สั่งทันที
+                    {tr('⚡ สั่งทันที', '⚡ Order Now')}
                   </Text>
                 </TouchableOpacity>
                 <TouchableOpacity
@@ -653,7 +695,7 @@ export default function CustomerCheckoutScreen() {
                       orderScheduleMode === 'scheduled' && styles.scheduleModeTextActive,
                     ]}
                   >
-                    📅 สั่งล่วงหน้า
+                    {tr('📅 สั่งล่วงหน้า', '📅 Pre-order')}
                   </Text>
                 </TouchableOpacity>
               </View>
@@ -662,8 +704,8 @@ export default function CustomerCheckoutScreen() {
                 <View style={styles.scheduleBody}>
                   <View style={styles.scheduleDayRow}>
                     {([
-                      { day: 0 as const, label: 'วันนี้' },
-                      { day: 1 as const, label: 'พรุ่งนี้' },
+                      { day: 0 as const, label: tr('วันนี้', 'Today') },
+                      { day: 1 as const, label: tr('พรุ่งนี้', 'Tomorrow') },
                     ]).map((d) => {
                       const active = scheduleDayOffset === d.day;
                       return (
@@ -675,6 +717,7 @@ export default function CustomerCheckoutScreen() {
                             const nextSlots = buildScheduledTimeSlots({
                               dayOffset: d.day,
                               schedules: merchantHours,
+                              lang: language,
                             });
                             setOrderSchedule('scheduled', nextSlots[0]?.value || null);
                           }}
@@ -694,12 +737,12 @@ export default function CustomerCheckoutScreen() {
                   </View>
 
                   <CompactSelectDropdown
-                    label="เลือกเวลานัดรับ *"
-                    title="เลือกเวลานัดรับล่วงหน้า"
+                    label={tr('เลือกเวลานัดรับ *', 'Select Scheduled Time *')}
+                    title={tr('เลือกเวลานัดรับล่วงหน้า', 'Choose Pre-order Time')}
                     placeholder={
                       slotOptions.length > 0
-                        ? 'เลือกเวลานัดรับ...'
-                        : 'ไม่มีรอบเวลาวันนี้ (ลองเลือกพรุ่งนี้)'
+                        ? tr('เลือกเวลานัดรับ...', 'Select time slot...')
+                        : tr('ไม่มีรอบเวลาวันนี้ (ลองเลือกพรุ่งนี้)', 'No slots left today (try Tomorrow)')
                     }
                     options={slotOptions.map((s) => ({
                       value: s.value,
@@ -714,14 +757,23 @@ export default function CustomerCheckoutScreen() {
                   {schedMeta ? (
                     <View style={styles.scheduleTimelineBox}>
                       <Text style={styles.scheduleTimelineLine}>
-                        📅 เวลานัดรับของลูกค้า: {formatScheduledTimeThai(schedMeta.scheduledForIso)}
+                        {tr(
+                          `📅 เวลานัดรับของลูกค้า: ${formatScheduledTimeThai(schedMeta.scheduledForIso, new Date(), 'th')}`,
+                          `📅 Customer Receive Time: ${formatScheduledTimeThai(schedMeta.scheduledForIso, new Date(), 'en')}`
+                        )}
                       </Text>
                       <Text style={styles.scheduleTimelineSub}>
-                        • แจ้งเข้าระบบร้านล่วงหน้า: {formatClockHHMM(schedMeta.merchantAlertAtIso)} น. (ก่อนไรเดอร์เข้ารับ 15 นาที)
+                        {tr(
+                          `• แจ้งเข้าระบบร้านล่วงหน้า: ${formatClockHHMM(schedMeta.merchantAlertAtIso)} น. (ก่อนไรเดอร์เข้ารับ 15 นาที)`,
+                          `• Store prep alert: ${formatClockHHMM(schedMeta.merchantAlertAtIso)} (15 min before rider dispatch)`
+                        )}
                       </Text>
                       {!isPickup && (
                         <Text style={styles.scheduleTimelineSub}>
-                          • เรียกไรเดอร์เข้ารับที่ร้าน: {formatClockHHMM(schedMeta.riderDispatchAtIso)} น. (ก่อนเวลานัดรับ 40 นาที)
+                          {tr(
+                            `• เรียกไรเดอร์เข้ารับที่ร้าน: ${formatClockHHMM(schedMeta.riderDispatchAtIso)} น. (ก่อนเวลานัดรับ 40 นาที)`,
+                            `• Rider pickup at store: ${formatClockHHMM(schedMeta.riderDispatchAtIso)} (40 min before receive time)`
+                          )}
                         </Text>
                       )}
                     </View>
@@ -741,33 +793,41 @@ export default function CustomerCheckoutScreen() {
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={styles.pickupHighlightTitle}>
-                  รับอาหารเองที่ร้าน: {merchantName || 'ร้านอาหารพาร์ทเนอร์'}
+                  {tr('รับอาหารเองที่ร้าน: ', 'Self Pick-up at: ')}
+                  {merchantName || tr('ร้านอาหารพาร์ทเนอร์', 'Partner Restaurant')}
                 </Text>
                 <Text style={styles.pickupHighlightSub}>
-                  📍 พิกัดร้าน: {shopCoords.lat.toFixed(5)}, {shopCoords.lng.toFixed(5)} • ระยะห่าง ~{distanceKm} กม.
+                  {tr(
+                    `📍 พิกัดร้าน: ${shopCoords.lat.toFixed(5)}, ${shopCoords.lng.toFixed(5)} • ระยะห่าง ~${distanceKm} กม.`,
+                    `📍 Store coords: ${shopCoords.lat.toFixed(5)}, ${shopCoords.lng.toFixed(5)} • ~${distanceKm} km away`
+                  )}
                 </Text>
               </View>
               <View style={styles.freeFeeBadge}>
-                <Text style={styles.freeFeeBadgeText}>ฟรีค่าส่ง ฿0</Text>
+                <Text style={styles.freeFeeBadgeText}>{tr('ฟรีค่าส่ง ฿0', 'Free ฿0')}</Text>
               </View>
             </View>
 
             <View style={styles.pickupNoticeBox}>
-              <Text style={styles.pickupNoticeTitle}>⚡ กฎการรับเองที่ร้าน (Grab Standard):</Text>
-              <Text style={styles.pickupNoticeItem}>
-                • บังคับชำระเงินผ่านระบบเท่านั้น (ไม่มีจ่ายเงินสดที่ร้าน)
+              <Text style={styles.pickupNoticeTitle}>
+                {tr('⚡ กฎการรับเองที่ร้าน (Grab Standard):', '⚡ Self Pick-up Policy:')}
               </Text>
               <Text style={styles.pickupNoticeItem}>
-                • ข้อมูลและยอดเงินจะบันทึกเข้าระบบร้านค้าทันที (ขั้นตอนนี้ไม่เกี่ยวกับไรเดอร์)
+                {tr('• บังคับชำระเงินผ่านระบบเท่านั้น (ไม่มีจ่ายเงินสดที่ร้าน)', '• In-app PromptPay payment required (no cash at counter)')}
               </Text>
               <Text style={styles.pickupNoticeItem}>
-                • เมื่อร้านปรุงเสร็จแล้ว สามารถเดินทางเข้ารับอาหารที่ร้านได้ทันที
+                {tr('• ข้อมูลและยอดเงินจะบันทึกเข้าระบบร้านค้าทันที (ขั้นตอนนี้ไม่เกี่ยวกับไรเดอร์)', '• Sent directly to the store (no rider needed)')}
+              </Text>
+              <Text style={styles.pickupNoticeItem}>
+                {tr('• เมื่อร้านปรุงเสร็จแล้ว สามารถเดินทางเข้ารับอาหารที่ร้านได้ทันที', '• Collect your food directly when ready')}
               </Text>
             </View>
           </View>
         ) : (
           <>
-            <Text style={styles.sectionHeading}>ที่อยู่จัดส่ง (เลือกตำแหน่งปัจจุบัน หรือสั่งแทนคนรับ)</Text>
+            <Text style={styles.sectionHeading}>
+              {tr('ที่อยู่จัดส่ง (เลือกตำแหน่งปัจจุบัน หรือสั่งแทนคนรับ)', 'Delivery Address (Current location or order for someone else)')}
+            </Text>
             <View style={styles.dropoffModeRow}>
               <TouchableOpacity
                 style={[
@@ -784,7 +844,9 @@ export default function CustomerCheckoutScreen() {
                     dropoffMode === 'current_gps' && styles.dropoffModeTextActive,
                   ]}
                 >
-                  {refreshingDropoffGps ? '⏳ กำลังจับตำแหน่ง...' : '📍 ตำแหน่งปัจจุบันของฉัน'}
+                  {refreshingDropoffGps
+                    ? tr('⏳ กำลังจับตำแหน่ง...', '⏳ Locating GPS...')
+                    : tr('📍 ตำแหน่งปัจจุบันของฉัน', '📍 My Current GPS')}
                 </Text>
               </TouchableOpacity>
 
@@ -802,7 +864,7 @@ export default function CustomerCheckoutScreen() {
                     dropoffMode === 'custom_recipient' && styles.dropoffModeTextActive,
                   ]}
                 >
-                  🎁 เลือกจุดส่งเอง / สั่งแทนคนรับ
+                  {tr('🎁 เลือกจุดส่งเอง / สั่งแทนคนรับ', '🎁 Custom Pin / Order for Others')}
                 </Text>
               </TouchableOpacity>
             </View>
@@ -810,18 +872,27 @@ export default function CustomerCheckoutScreen() {
             {dropoffMode === 'custom_recipient' && (
               <View style={styles.recipientCard}>
                 <Text style={styles.recipientCardTitle}>
-                  ข้อมูลผู้รับปลายทาง (กรณีสั่งแทนเพื่อน/ครอบครัว — ไม่บังคับ)
+                  {tr(
+                    'ข้อมูลผู้รับปลายทาง (กรณีสั่งแทนเพื่อน/ครอบครัว — ไม่บังคับ)',
+                    'Recipient Info (optional if ordering for someone else)'
+                  )}
                 </Text>
                 <TextInput
                   style={styles.recipientInput}
-                  placeholder="ชื่อผู้รับ (เช่น คุณแม่, ป้าพร — ถ้าเว้นว่างใช้ชื่อผู้สั่ง)"
+                  placeholder={tr(
+                    'ชื่อผู้รับ (เช่น คุณแม่, ป้าพร — ถ้าเว้นว่างใช้ชื่อผู้สั่ง)',
+                    'Recipient name (leave blank to use your name)'
+                  )}
                   placeholderTextColor="#9CA3AF"
                   value={recipientName}
                   onChangeText={setRecipientName}
                 />
                 <TextInput
                   style={[styles.recipientInput, { marginBottom: 0 }]}
-                  placeholder="เบอร์โทรผู้รับให้ไรเดอร์ติดต่อเมื่อถึงจุดส่ง (ไม่บังคับ)"
+                  placeholder={tr(
+                    'เบอร์โทรผู้รับให้ไรเดอร์ติดต่อเมื่อถึงจุดส่ง (ไม่บังคับ)',
+                    'Recipient phone for rider upon arrival (optional)'
+                  )}
                   placeholderTextColor="#9CA3AF"
                   keyboardType="phone-pad"
                   value={recipientPhone}
@@ -840,16 +911,19 @@ export default function CustomerCheckoutScreen() {
               </View>
               <View style={styles.optionMiddle}>
                 <Text style={styles.optionPrimaryTitle}>
-                  {selectedAddress?.label || 'บ้าน / ที่พัก'}
+                  {selectedAddress?.label || tr('บ้าน / ที่พัก', 'Home / Place')}
                 </Text>
                 <Text style={styles.optionSubText} numberOfLines={2}>
                   {selectedAddress?.address_text || liveUserLocName || 'อ.ศรีธาตุ, จ.อุดรธานี'}
                 </Text>
                 <Text style={{ fontSize: 11, color: '#B45309', marginTop: 2, ...makeFontStyle('700') }}>
-                  📍 พิกัด: {userLat.toFixed(5)}, {userLng.toFixed(5)}
+                  {tr(
+                    `📍 พิกัด: ${userLat.toFixed(5)}, ${userLng.toFixed(5)}`,
+                    `📍 Coords: ${userLat.toFixed(5)}, ${userLng.toFixed(5)}`
+                  )}
                 </Text>
               </View>
-              <Text style={styles.changeLinkText}>ขยายแมพ / เปลี่ยน ›</Text>
+              <Text style={styles.changeLinkText}>{tr('ขยายแมพ / เปลี่ยน ›', 'Map / Change ›')}</Text>
             </TouchableOpacity>
 
             <View style={{ marginTop: 10, marginBottom: 4 }}>
@@ -860,7 +934,7 @@ export default function CustomerCheckoutScreen() {
                 height={215}
                 shopLat={shopCoords.lat}
                 shopLng={shopCoords.lng}
-                shopName={merchantName || 'ร้านอาหารพาร์ทเนอร์'}
+                shopName={merchantName || tr('ร้านอาหารพาร์ทเนอร์', 'Partner Restaurant')}
                 syncVersion={checkoutMapSyncVersion}
                 isRefreshingGps={refreshingDropoffGps}
                 onRequestGpsRefresh={handleSnapDropoffToCurrentGps}
@@ -875,19 +949,24 @@ export default function CustomerCheckoutScreen() {
         {/* 2. Delivery Option Section (Only for standard delivery) */}
         {!isPickup && (
           <>
-            <Text style={styles.sectionHeading}>รูปแบบการจัดส่ง (คิดตามระยะทาง)</Text>
+            <Text style={styles.sectionHeading}>{tr('รูปแบบการจัดส่ง (คิดตามระยะทาง)', 'Delivery Method (Distance-based)')}</Text>
             <View style={styles.optionCardRow}>
               <View style={[styles.leftIconCircle, { backgroundColor: '#FEF9C3' }]}>
                 <ServiceTileSvgIcon type="bike" size={26} />
               </View>
               <View style={styles.optionMiddle}>
-                <Text style={styles.optionPrimaryTitle}>จัดส่งตามระยะทาง ({displayDistanceKm} กม. = ฿{displayDeliveryFee})</Text>
+                <Text style={styles.optionPrimaryTitle}>
+                  {tr(
+                    `จัดส่งตามระยะทาง (${displayDistanceKm} กม. = ฿${displayDeliveryFee})`,
+                    `Standard Delivery (${displayDistanceKm} km = ฿${displayDeliveryFee})`
+                  )}
+                </Text>
                 <Text style={styles.optionSubText}>
-                  จัดส่งถึงที่อยู่ของคุณตามระยะทางจริง
+                  {tr('จัดส่งถึงที่อยู่ของคุณตามระยะทางจริง', 'Delivered straight to your pin based on real distance')}
                 </Text>
               </View>
               <View style={styles.singleDeliveryBadge}>
-                <Text style={styles.singleDeliveryBadgeText}>คิดตามระยะ</Text>
+                <Text style={styles.singleDeliveryBadgeText}>{tr('คิดตามระยะ', 'Distance rate')}</Text>
               </View>
             </View>
 
@@ -896,14 +975,17 @@ export default function CustomerCheckoutScreen() {
         )}
 
         {/* 3. Payment Method Section */}
-        <Text style={styles.sectionHeading}>ช่องทางการชำระเงิน</Text>
+        <Text style={styles.sectionHeading}>{tr('ช่องทางการชำระเงิน', 'Payment Method')}</Text>
         <TouchableOpacity
           style={[styles.optionCardRow, isPickup && { borderColor: '#FACC15', backgroundColor: '#FEFCE8' }]}
           onPress={() => {
             if (isPickup) {
               showAlert(
-                'บังคับชำระผ่านระบบ',
-                'ออเดอร์รับเองที่ร้าน บังคับชำระเงินผ่านระบบเท่านั้น (ไม่มีการจ่ายที่ร้าน เมื่อส่งเสร็จสามารถเข้ารับที่ร้านได้ทันที)'
+                tr('บังคับชำระผ่านระบบ', 'In-App Payment Required'),
+                tr(
+                  'ออเดอร์รับเองที่ร้าน บังคับชำระเงินผ่านระบบเท่านั้น (ไม่มีการจ่ายที่ร้าน เมื่อส่งเสร็จสามารถเข้ารับที่ร้านได้ทันที)',
+                  'Self Pick-up orders require in-app PromptPay payment. You can collect directly once ready.'
+                )
               );
             } else {
               setShowPaymentModal(true);
@@ -917,25 +999,25 @@ export default function CustomerCheckoutScreen() {
           <View style={styles.optionMiddle}>
             <Text style={styles.optionPrimaryTitle}>
               {isPickup
-                ? '👛 ชำระผ่านระบบ (พร้อมเพย์ QR / วอลเล็ท) • บังคับรับที่ร้าน'
+                ? tr('👛 ชำระผ่านระบบ (พร้อมเพย์ QR / วอลเล็ท) • บังคับรับที่ร้าน', '👛 PromptPay QR (In-app) • Required for Pick-up')
                 : paymentMethod === 'cash'
-                ? '💵 จ่ายตรงที่ไรเดอร์ (เงินสด / สแกนคนขับ)'
-                : '👛 ชำระผ่านระบบ (พร้อมเพย์ QR / วอลเล็ท)'}
+                ? tr('💵 จ่ายตรงที่ไรเดอร์ (เงินสด / สแกนคนขับ)', '💵 Cash on Delivery (Pay Rider)')
+                : tr('👛 ชำระผ่านระบบ (พร้อมเพย์ QR / วอลเล็ท)', '👛 PromptPay QR (In-app Transfer)')}
             </Text>
             <Text style={styles.optionSubText}>
               {isPickup
-                ? 'ชำระผ่านระบบเพื่อส่งยอดเข้าร้านค้าทันที (ไม่มีการจ่ายที่ร้าน เมื่ออาหารเสร็จเข้ารับได้ทันที)'
+                ? tr('ชำระผ่านระบบเพื่อส่งยอดเข้าร้านค้าทันที (ไม่มีการจ่ายที่ร้าน เมื่ออาหารเสร็จเข้ารับได้ทันที)', 'Pay via app directly to confirm store preparation.')
                 : paymentMethod === 'cash'
-                ? 'จ่ายตรงกับไรเดอร์เมื่อได้รับสินค้า (เฉพาะลูกค้าที่มีประวัติรับของดีแล้ว และยอดไม่เกิน ฿500)'
+                ? tr('จ่ายตรงกับไรเดอร์เมื่อได้รับสินค้า (เฉพาะลูกค้าที่มีประวัติรับของดีแล้ว และยอดไม่เกิน ฿500)', 'Pay cash to rider on arrival (verified order history, up to ฿500)')
                 : isCashRestrictedAfterUnban
-                ? '🔒 เบอร์นี้ได้รับการปลดแบนแบบบังคับชำระพร้อมเพย์ QR เท่านั้น (ป้องกันการเทงานเงินสดซ้ำ)'
+                ? tr('🔒 เบอร์นี้ได้รับการปลดแบนแบบบังคับชำระพร้อมเพย์ QR เท่านั้น (ป้องกันการเทงานเงินสดซ้ำ)', '🔒 PromptPay QR is required for this phone number.')
                 : isNewCustomerNoHistory
-                ? '🔒 ลูกค้าใหม่ที่ยังไม่เคยมีประวัติสั่งสำเร็จ บังคับชำระผ่านพร้อมเพย์ QR (ปลดล็อกเงินสดอัตโนมัติหลังรับของสำเร็จ 1 ครั้ง)'
-                : 'สแกน QR Code และแนบสลิปผ่านระบบกลาง'}
+                ? tr('🔒 ลูกค้าใหม่ที่ยังไม่เคยมีประวัติสั่งสำเร็จ บังคับชำระผ่านพร้อมเพย์ QR (ปลดล็อกเงินสดอัตโนมัติหลังรับของสำเร็จ 1 ครั้ง)', '🔒 First-time customers pay via PromptPay QR (Cash unlocks after 1 completed order).')
+                : tr('สแกน QR Code และแนบสลิปผ่านระบบกลาง', 'Scan QR code & upload slip for instant verification')}
             </Text>
           </View>
           <Text style={styles.changeLinkText}>
-            {isPickup ? 'ชำระผ่านระบบ ✓' : 'เปลี่ยน ›'}
+            {isPickup ? tr('ชำระผ่านระบบ ✓', 'In-app ✓') : tr('เปลี่ยน ›', 'Change ›')}
           </Text>
         </TouchableOpacity>
 
@@ -948,7 +1030,7 @@ export default function CustomerCheckoutScreen() {
             <View style={styles.addPaymentIconBox}>
               <Text style={{ fontSize: 13, color: '#374151', fontWeight: '800' }}>＋</Text>
             </View>
-            <Text style={styles.addPaymentLabel}>เปลี่ยนช่องทางการชำระเงิน</Text>
+            <Text style={styles.addPaymentLabel}>{tr('เปลี่ยนช่องทางการชำระเงิน', 'Switch payment method')}</Text>
           </TouchableOpacity>
         )}
 
@@ -958,8 +1040,8 @@ export default function CustomerCheckoutScreen() {
             style={styles.noteInput}
             placeholder={
               isPickup
-                ? 'ฝากข้อความถึงร้านค้า (เช่น ขอซอสเพิ่ม, ไม่ใส่ผัก)...'
-                : 'ฝากข้อความถึงร้านค้าหรือไรเดอร์ (เช่น ฝากไว้ที่ล็อบบี้)...'
+                ? tr('ฝากข้อความถึงร้านค้า (เช่น ขอซอสเพิ่ม, ไม่ใส่ผัก)...', 'Note to restaurant (e.g. extra sauce, no veggies)...')
+                : tr('ฝากข้อความถึงร้านค้าหรือไรเดอร์ (เช่น ฝากไว้ที่ล็อบบี้)...', 'Note to restaurant or rider (e.g. leave at lobby)...')
             }
             placeholderTextColor="#9CA3AF"
             value={orderNote}
@@ -974,8 +1056,10 @@ export default function CustomerCheckoutScreen() {
           <View style={styles.summaryRow}>
             <Text style={styles.summaryLabel}>
               {displayVatEnabled
-                ? `ค่าอาหาร (${(quote?.vat_mode ?? merchantVat.vatMode) === 'inclusive' ? 'รวม VAT แล้ว' : 'ก่อน VAT'})`
-                : 'ค่าอาหารรวม'}
+                ? (quote?.vat_mode ?? merchantVat.vatMode) === 'inclusive'
+                  ? tr('ค่าอาหาร (รวม VAT แล้ว)', 'Subtotal (incl. VAT)')
+                  : tr('ค่าอาหาร (ก่อน VAT)', 'Subtotal (excl. VAT)')
+                : tr('ค่าอาหารรวม', 'Subtotal')}
             </Text>
             <Text style={styles.summaryVal}>
               ฿{displayVatEnabled && (quote?.vat_mode ?? merchantVat.vatMode) === 'inclusive'
@@ -987,7 +1071,7 @@ export default function CustomerCheckoutScreen() {
           {displayVatEnabled && (
             <View style={styles.summaryRow}>
               <Text style={styles.summaryLabel}>
-                ภาษีมูลค่าเพิ่มร้านค้า (VAT {displayVatRate}%)
+                {tr(`ภาษีมูลค่าเพิ่มร้านค้า (VAT ${displayVatRate}%)`, `Merchant VAT (${displayVatRate}%)`)}
               </Text>
               <Text style={styles.summaryVal}>฿{displayVatAmount.toFixed(2)}</Text>
             </View>
@@ -995,7 +1079,7 @@ export default function CustomerCheckoutScreen() {
 
           {discountAmount > 0 && (
             <View style={styles.summaryRow}>
-              <Text style={[styles.summaryLabel, { color: '#16A34A' }]}>ส่วนลดโปรโมชั่น</Text>
+              <Text style={[styles.summaryLabel, { color: '#16A34A' }]}>{tr('ส่วนลดโปรโมชั่น', 'Discount')}</Text>
               <Text style={[styles.summaryVal, { color: '#16A34A' }]}>-฿{discountAmount}</Text>
             </View>
           )}
@@ -1003,8 +1087,8 @@ export default function CustomerCheckoutScreen() {
           <View style={styles.summaryRow}>
             <Text style={styles.summaryLabel}>
               {isPickup
-                ? 'ค่าจัดส่ง (รับเองที่ร้าน ฟรีค่าส่ง)'
-                : `ค่าจัดส่ง (${displayDistanceKm} กม.)`}
+                ? tr('ค่าจัดส่ง (รับเองที่ร้าน ฟรีค่าส่ง)', 'Delivery Fee (Self Pick-up Free)')
+                : tr(`ค่าจัดส่ง (${displayDistanceKm} กม.)`, `Delivery Fee (${displayDistanceKm} km)`)}
             </Text>
             <Text
               style={[
@@ -1012,19 +1096,21 @@ export default function CustomerCheckoutScreen() {
                 isPickup && { color: '#16A34A', ...makeFontStyle('800') },
               ]}
             >
-              {isPickup ? 'ฟรี ฿0' : `฿${displayDeliveryFee}`}
+              {isPickup ? tr('ฟรี ฿0', 'Free ฿0') : `฿${displayDeliveryFee}`}
             </Text>
           </View>
 
           {displayPlatformFee > 0 && (
             <View style={styles.summaryRow}>
-              <Text style={styles.summaryLabel}>ค่าบริการระบบ ({displayPlatformFee}฿/ออเดอร์)</Text>
+              <Text style={styles.summaryLabel}>
+                {tr(`ค่าบริการระบบ (${displayPlatformFee}฿/ออเดอร์)`, `Platform Fee (฿${displayPlatformFee}/order)`)}
+              </Text>
               <Text style={styles.summaryVal}>฿{displayPlatformFee}</Text>
             </View>
           )}
 
           <View style={[styles.summaryRow, { marginTop: 10 }]}>
-            <Text style={styles.totalLabel}>ยอดชำระสุทธิรวมทั้งสิ้น</Text>
+            <Text style={styles.totalLabel}>{tr('ยอดชำระสุทธิรวมทั้งสิ้น', 'Total Amount')}</Text>
             <Text style={styles.totalVal}>฿{finalTotal}</Text>
           </View>
         </View>
@@ -1044,10 +1130,16 @@ export default function CustomerCheckoutScreen() {
             }}
           >
             <Text style={{ fontSize: 12.5, color: '#B91C1C', ...makeFontStyle('800') }}>
-              ⚠️ อยู่นอกพื้นที่ให้บริการของร้าน (เกิน 25 กม.) — ระยะจริง {displayDistanceKm} กม. (ค่าส่ง ฿{displayDeliveryFee})
+              {tr(
+                `⚠️ อยู่นอกพื้นที่ให้บริการของร้าน (เกิน 25 กม.) — ระยะจริง ${displayDistanceKm} กม. (ค่าส่ง ฿${displayDeliveryFee})`,
+                `⚠️ Out of range (>25 km) — distance ${displayDistanceKm} km (fee ฿${displayDeliveryFee})`
+              )}
             </Text>
             <Text style={{ fontSize: 11.5, color: '#7F1D1D', marginTop: 2 }}>
-              แตะเปลี่ยนที่อยู่เพื่อปักหมุดภายในระยะ 25 กม. หรือสลับเป็นโหมดรับเองที่ร้านด้านบน
+              {tr(
+                'แตะเปลี่ยนที่อยู่เพื่อปักหมุดภายในระยะ 25 กม. หรือสลับเป็นโหมดรับเองที่ร้านด้านบน',
+                'Tap address to move pin within 25 km or switch to Self Pick-up above.'
+              )}
             </Text>
           </View>
         )}
@@ -1071,10 +1163,10 @@ export default function CustomerCheckoutScreen() {
           ) : (
             <Text style={[styles.placeOrderBtnText, isOutOfRange && { color: '#64748B' }]}>
               {isOutOfRange
-                ? `อยู่นอกพื้นที่ส่ง (เกิน 25 กม.) • ฿${finalTotal}`
+                ? tr(`อยู่นอกพื้นที่ส่ง (เกิน 25 กม.) • ฿${finalTotal}`, `Out of range (>25 km) • ฿${finalTotal}`)
                 : isPickup
-                  ? `ชำระผ่านระบบ & ยืนยันรับที่ร้าน • ฿${finalTotal}`
-                  : `ยืนยันการสั่งซื้อ • ฿${finalTotal}`}
+                  ? tr(`ชำระผ่านระบบ & ยืนยันรับที่ร้าน • ฿${finalTotal}`, `Pay & Confirm Pick-up • ฿${finalTotal}`)
+                  : tr(`ยืนยันการสั่งซื้อ • ฿${finalTotal}`, `Place Order • ฿${finalTotal}`)}
             </Text>
           )}
         </TouchableOpacity>
@@ -1090,7 +1182,7 @@ export default function CustomerCheckoutScreen() {
         <View style={styles.modalBackdrop}>
           <View style={[styles.modalSheet, { paddingBottom: sheetBottomPad }]}>
             <View style={styles.modalHeaderRow}>
-              <Text style={styles.modalTitle}>เลือกที่อยู่จัดส่ง</Text>
+              <Text style={styles.modalTitle}>{tr('เลือกที่อยู่จัดส่ง', 'Select Delivery Address')}</Text>
               <TouchableOpacity onPress={() => setShowAddressModal(false)}>
                 <Text style={styles.modalCloseText}>✕</Text>
               </TouchableOpacity>
@@ -1098,7 +1190,10 @@ export default function CustomerCheckoutScreen() {
 
             <ScrollView style={{ maxHeight: 480 }} showsVerticalScrollIndicator={false}>
               <Text style={[styles.subSectionLabel, { marginTop: 0, marginBottom: 8 }]}>
-                🗺️ เลื่อนหมุดหรือแตะบน Google Maps เพื่อระบุตำแหน่งจัดส่งให้ตรงจุด
+                {tr(
+                  '🗺️ เลื่อนหมุดหรือแตะบน Google Maps เพื่อระบุตำแหน่งจัดส่งให้ตรงจุด',
+                  '🗺️ Drag pin or tap on Google Maps to set your exact drop-off point'
+                )}
               </Text>
               <View style={{ marginBottom: 12 }}>
                 <CustomerGoogleMapPinPicker
@@ -1108,7 +1203,7 @@ export default function CustomerCheckoutScreen() {
                   height={250}
                   shopLat={shopCoords.lat}
                   shopLng={shopCoords.lng}
-                  shopName={merchantName || 'ร้านอาหารพาร์ทเนอร์'}
+                  shopName={merchantName || tr('ร้านอาหารพาร์ทเนอร์', 'Partner Restaurant')}
                   syncVersion={checkoutMapSyncVersion}
                   isRefreshingGps={refreshingDropoffGps}
                   onRequestGpsRefresh={handleSnapDropoffToCurrentGps}
@@ -1132,30 +1227,35 @@ export default function CustomerCheckoutScreen() {
                     <Text style={styles.modalOptionTitle}>📍 {addr.label}</Text>
                     <Text style={styles.modalOptionSub}>{addr.address_text}</Text>
                     <Text style={{ fontSize: 11, color: '#6B7280', marginTop: 2 }}>
-                      พิกัด: {Number(addr.lat ?? safeLiveLat).toFixed(5)}, {Number(addr.lng ?? safeLiveLng).toFixed(5)}
+                      {tr(
+                        `พิกัด: ${Number(addr.lat ?? safeLiveLat).toFixed(5)}, ${Number(addr.lng ?? safeLiveLng).toFixed(5)}`,
+                        `Coords: ${Number(addr.lat ?? safeLiveLat).toFixed(5)}, ${Number(addr.lng ?? safeLiveLng).toFixed(5)}`
+                      )}
                     </Text>
                   </TouchableOpacity>
                 );
               })}
 
-              <Text style={styles.subSectionLabel}>รายละเอียดที่อยู่จากหมุด Google Maps / เพิ่มจุดสังเกต</Text>
+              <Text style={styles.subSectionLabel}>
+                {tr('รายละเอียดที่อยู่จากหมุด Google Maps / เพิ่มจุดสังเกต', 'Address details & landmark')}
+              </Text>
               <TextInput
                 style={styles.modalInput}
-                placeholder="ชื่อสถานที่ (เช่น บ้าน, ที่ทำงาน)"
+                placeholder={tr('ชื่อสถานที่ (เช่น บ้าน, ที่ทำงาน)', 'Label (e.g. Home, Office)')}
                 placeholderTextColor="#9CA3AF"
                 value={newLabel}
                 onChangeText={setNewLabel}
               />
               <TextInput
                 style={styles.modalInput}
-                placeholder="ที่อยู่ตามหมุด Google Maps (แก้ไขหรือเพิ่มเติมบ้านเลขที่ได้)..."
+                placeholder={tr('ที่อยู่ตามหมุด Google Maps (แก้ไขหรือเพิ่มเติมบ้านเลขที่ได้)...', 'Street address / house no...')}
                 placeholderTextColor="#9CA3AF"
                 value={newAddressText}
                 onChangeText={setNewAddressText}
               />
               <TextInput
                 style={styles.modalInput}
-                placeholder="จุดสังเกตเพิ่มเติม (เช่น รั้วสีขาว, ฝากไว้ที่ป้อมยาม)..."
+                placeholder={tr('จุดสังเกตเพิ่มเติม (เช่น รั้วสีขาว, ฝากไว้ที่ป้อมยาม)...', 'Landmark / instructions (e.g. white gate)...')}
                 placeholderTextColor="#9CA3AF"
                 value={newDetail}
                 onChangeText={setNewDetail}
@@ -1166,7 +1266,7 @@ export default function CustomerCheckoutScreen() {
                 disabled={savingAddress}
               >
                 <Text style={styles.modalSaveYellowText}>
-                  {savingAddress ? 'กำลังบันทึก...' : 'ยืนยันใช้ตำแหน่งหมุดนี้'}
+                  {savingAddress ? tr('กำลังบันทึก...', 'Saving...') : tr('ยืนยันใช้ตำแหน่งหมุดนี้', 'Confirm This Pin')}
                 </Text>
               </TouchableOpacity>
             </ScrollView>
@@ -1186,7 +1286,7 @@ export default function CustomerCheckoutScreen() {
         <View style={styles.modalBackdrop}>
           <View style={[styles.modalSheet, { paddingBottom: sheetBottomPad }]}>
             <View style={styles.modalHeaderRow}>
-              <Text style={styles.modalTitle}>เลือกช่องทางการชำระเงิน</Text>
+              <Text style={styles.modalTitle}>{tr('เลือกช่องทางการชำระเงิน', 'Select Payment Method')}</Text>
               <TouchableOpacity onPress={() => setShowPaymentModal(false)}>
                 <Text style={styles.modalCloseText}>✕</Text>
               </TouchableOpacity>
@@ -1202,12 +1302,18 @@ export default function CustomerCheckoutScreen() {
               onPress={() => {
                 if (isCashDisabled) {
                   showAlert(
-                    'ไม่สามารถเลือกเงินสดได้',
+                    tr('ไม่สามารถเลือกเงินสดได้', 'Cash Unavailable'),
                     isPickup
-                      ? 'ออเดอร์รับเองที่ร้าน บังคับชำระเงินผ่านระบบเท่านั้น'
+                      ? tr('ออเดอร์รับเองที่ร้าน บังคับชำระเงินผ่านระบบเท่านั้น', 'Self Pick-up requires in-app PromptPay payment.')
                       : isNewCustomerNoHistory
-                      ? 'สำหรับลูกค้าใหม่หรือลูกค้าที่ยังไม่เคยมีประวัติสั่งสำเร็จ บังคับชำระด้วยพร้อมเพย์ QR เท่านั้น (ระบบจะเปิดให้ใช้เงินสดได้อัตโนมัติเมื่อมีประวัติรับของสำเร็จแล้ว)'
-                      : 'ออเดอร์ยอดเกิน ฿500 บังคับชำระผ่านระบบพร้อมเพย์ QR เพื่อความปลอดภัยของไรเดอร์'
+                      ? tr(
+                          'สำหรับลูกค้าใหม่หรือลูกค้าที่ยังไม่เคยมีประวัติสั่งสำเร็จ บังคับชำระด้วยพร้อมเพย์ QR เท่านั้น (ระบบจะเปิดให้ใช้เงินสดได้อัตโนมัติเมื่อมีประวัติรับของสำเร็จแล้ว)',
+                          'First-time customers pay via PromptPay QR. Cash unlocks after 1 completed order.'
+                        )
+                      : tr(
+                          'ออเดอร์ยอดเกิน ฿500 บังคับชำระผ่านระบบพร้อมเพย์ QR เพื่อความปลอดภัยของไรเดอร์',
+                          'Orders over ฿500 require PromptPay QR payment.'
+                        )
                   );
                   return;
                 }
@@ -1217,23 +1323,26 @@ export default function CustomerCheckoutScreen() {
             >
               <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
                 <Text style={styles.modalOptionTitle}>
-                  💵 จ่ายตรงที่ไรเดอร์ (เงินสด / สแกนคนขับ)
-                  {isCashDisabled ? ' [ปิดใช้งาน]' : ''}
+                  {tr('💵 จ่ายตรงที่ไรเดอร์ (เงินสด / สแกนคนขับ)', '💵 Cash on Delivery (Pay Rider)')}
+                  {isCashDisabled ? tr(' [ปิดใช้งาน]', ' [Disabled]') : ''}
                 </Text>
                 {!isCashDisabled && (
                   <View style={styles.recommendedBadge}>
-                    <Text style={styles.recommendedBadgeText}>ปลดล็อกแล้ว (ประวัติรับของดี)</Text>
+                    <Text style={styles.recommendedBadgeText}>{tr('ปลดล็อกแล้ว (ประวัติรับของดี)', 'Unlocked')}</Text>
                   </View>
                 )}
               </View>
               <Text style={styles.modalOptionSub}>
                 {isPickup
-                  ? '⚠️ ออเดอร์รับเองที่ร้านไม่สามารถจ่ายเงินสดได้ บังคับชำระผ่านระบบเท่านั้น'
+                  ? tr('⚠️ ออเดอร์รับเองที่ร้านไม่สามารถจ่ายเงินสดได้ บังคับชำระผ่านระบบเท่านั้น', '⚠️ Self Pick-up orders cannot pay cash.')
                   : isNewCustomerNoHistory
-                  ? '🔒 สำหรับลูกค้าใหม่ที่ยังไม่เคยมีประวัติสั่งสำเร็จ บังคับจ่ายพร้อมเพย์ QR เท่านั้น (เปิดให้ใช้เงินสดเมื่อมีประวัติรับของดีแล้ว)'
+                  ? tr(
+                      '🔒 สำหรับลูกค้าใหม่ที่ยังไม่เคยมีประวัติสั่งสำเร็จ บังคับจ่ายพร้อมเพย์ QR เท่านั้น (เปิดให้ใช้เงินสดเมื่อมีประวัติรับของดีแล้ว)',
+                      '🔒 PromptPay QR required for first order (Cash unlocks after 1 completed order).'
+                    )
                   : isOverCashLimit
-                  ? '⚠️ ยอดรวมเกิน ฿500 บังคับชำระผ่านระบบพร้อมเพย์ QR เท่านั้น'
-                  : 'จ่ายตรงกับไรเดอร์เมื่อได้รับสินค้า • จำกัดยอดไม่เกิน ฿500'}
+                  ? tr('⚠️ ยอดรวมเกิน ฿500 บังคับชำระผ่านระบบพร้อมเพย์ QR เท่านั้น', '⚠️ Orders over ฿500 require PromptPay QR.')
+                  : tr('จ่ายตรงกับไรเดอร์เมื่อได้รับสินค้า • จำกัดยอดไม่เกิน ฿500', 'Pay cash directly to rider on delivery (max ฿500).')}
               </Text>
             </TouchableOpacity>
 
@@ -1250,15 +1359,22 @@ export default function CustomerCheckoutScreen() {
               }}
             >
               <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                <Text style={styles.modalOptionTitle}>👛 ชำระผ่านระบบ (พร้อมเพย์ QR / วอลเล็ท)</Text>
+                <Text style={styles.modalOptionTitle}>
+                  {tr('👛 ชำระผ่านระบบ (พร้อมเพย์ QR / วอลเล็ท)', '👛 PromptPay QR (In-app Transfer)')}
+                </Text>
                 {isPickup && (
                   <View style={[styles.recommendedBadge, { backgroundColor: '#FACC15' }]}>
-                    <Text style={[styles.recommendedBadgeText, { color: '#111827' }]}>บังคับสำหรับรับที่ร้าน</Text>
+                    <Text style={[styles.recommendedBadgeText, { color: '#111827' }]}>
+                      {tr('บังคับสำหรับรับที่ร้าน', 'Required for Pick-up')}
+                    </Text>
                   </View>
                 )}
               </View>
               <Text style={styles.modalOptionSub}>
-                สแกน QR Code และส่งยอดเงินเข้าระบบร้านค้าทันที (ลูกค้ารับที่ร้านได้โดยตรง)
+                {tr(
+                  'สแกน QR Code และส่งยอดเงินเข้าระบบร้านค้าทันที (ลูกค้ารับที่ร้านได้โดยตรง)',
+                  'Scan PromptPay QR and upload slip for instant confirmation.'
+                )}
               </Text>
             </TouchableOpacity>
           </View>

@@ -33,6 +33,8 @@ import type {
   ComplaintCategory,
   ComplaintTicket,
 } from '../../src/types/database.types';
+import { useLanguage } from '../../src/context/LanguageContext';
+import type { AppLanguage } from '../../src/i18n/customerTranslations';
 
 const CATEGORIES: ComplaintCategory[] = [
   'food_quality',
@@ -53,31 +55,86 @@ const RIDER_QUICK_REPLIES = [
   'วิดีโอคอลแจ้งยอดได้เลยครับ',
 ];
 
-function getOrderStatusBadge(status: string, vehicleTileType?: 'bike' | 'car'): { label: string; bg: string; text: string } {
+const RIDER_QUICK_REPLIES_EN: Record<string, string> = {
+  'อยู่ที่หน้าบ้านแล้วครับ': "I'm outside the house now",
+  'ฝากวางไว้ที่รั้วได้เลยครับ': 'Please leave it at the gate',
+  'กำลังโอนเงินให้ครับ': 'Transferring payment now',
+  'โทรหาผมได้เลยนะครับ': 'Feel free to call me',
+  'วิดีโอคอลแจ้งยอดได้เลยครับ': 'Video call me for the total',
+};
+
+const COMPLAINT_CATEGORY_EN: Record<string, string> = {
+  food_quality: 'Food Quality',
+  wrong_order: 'Wrong / Missing Items',
+  late_delivery: 'Late Delivery',
+  payment: 'Payment Issue',
+  rider_behavior: 'Rider Conduct',
+  merchant_behavior: 'Store Conduct',
+  app_bug: 'App Bug',
+  other: 'Other',
+};
+
+const COMPLAINT_STATUS_EN: Record<string, string> = {
+  open: 'Open',
+  in_progress: 'In Progress',
+  resolved: 'Resolved',
+  closed: 'Closed',
+};
+
+function getOrderStatusBadge(
+  status: string,
+  vehicleTileType?: 'bike' | 'car',
+  lang: AppLanguage = 'th'
+): { label: string; bg: string; text: string } {
   const isCar = vehicleTileType === 'car';
   const vIcon = isCar ? '🚗' : '🛵';
-  const driverWord = isCar ? 'คนขับ' : 'ไรเดอร์';
+  const driverWord = lang === 'en' ? (isCar ? 'Driver' : 'Rider') : isCar ? 'คนขับ' : 'ไรเดอร์';
 
   switch (status) {
     case 'delivering':
     case 'picked_up':
     case 'arriving':
-      return { label: `${vIcon} กำลังนำส่งคุณ`, bg: '#DCFCE7', text: '#15803D' };
+      return {
+        label: lang === 'en' ? `${vIcon} On the way to you` : `${vIcon} กำลังนำส่งคุณ`,
+        bg: '#DCFCE7',
+        text: '#15803D',
+      };
     case 'preparing':
-      return { label: '🍳 กำลังเตรียมสินค้า', bg: '#FEF9C3', text: '#A16207' };
+      return {
+        label: lang === 'en' ? '🍳 Preparing order' : '🍳 กำลังเตรียมสินค้า',
+        bg: '#FEF9C3',
+        text: '#A16207',
+      };
     case 'ready_for_pickup':
-      return { label: `📦 รอ${driverWord}รับของ`, bg: '#FFEDD5', text: '#C2410C' };
+      return {
+        label: lang === 'en' ? `📦 Waiting for ${driverWord}` : `📦 รอ${driverWord}รับของ`,
+        bg: '#FFEDD5',
+        text: '#C2410C',
+      };
     case 'rider_assigned':
-      return { label: `${vIcon} ${driverWord}รับงานแล้ว`, bg: '#E0E7FF', text: '#4338CA' };
+      return {
+        label: lang === 'en' ? `${vIcon} ${driverWord} assigned` : `${vIcon} ${driverWord}รับงานแล้ว`,
+        bg: '#E0E7FF',
+        text: '#4338CA',
+      };
     case 'placed':
-      return { label: '⏳ รอร้านค้าตอบรับ', bg: '#F1F5F9', text: '#475569' };
+      return {
+        label: lang === 'en' ? '⏳ Awaiting store confirmation' : '⏳ รอร้านค้าตอบรับ',
+        bg: '#F1F5F9',
+        text: '#475569',
+      };
     default:
-      return { label: '⚡ กำลังดำเนินการ', bg: '#FEF08A', text: '#854D0E' };
+      return {
+        label: lang === 'en' ? '⚡ In progress' : '⚡ กำลังดำเนินการ',
+        bg: '#FEF08A',
+        text: '#854D0E',
+      };
   }
 }
 
 export default function CustomerSupportScreen() {
   const router = useRouter();
+  const { language, tr } = useLanguage();
   const { profile } = useAuth();
   const { enabled: rideEnabled } = useFeatureFlag('RIDE_SERVICE_ENABLED');
   const params = useLocalSearchParams<{ orderId?: string; orderNo?: string; tab?: string }>();
@@ -115,7 +172,7 @@ export default function CustomerSupportScreen() {
 
   const initiateRiderCall = (order: any) => {
     if (!order) return;
-    const meta = getOrderDisplayMeta(order);
+    const meta = getOrderDisplayMeta(order, language);
     const phone = order?.rider_phone || order?.driver_phone;
     callPhoneNumber(phone, meta.driverLabel);
   };
@@ -125,7 +182,7 @@ export default function CustomerSupportScreen() {
   );
 
   const activeUserId = profile?.id ?? null;
-  const activeUserName = profile?.full_name || 'ลูกค้า DUMRI';
+  const activeUserName = profile?.full_name || tr('ลูกค้า DUMRI', 'DUMRI Customer');
   const sheetBottomPad = useSafeSheetPadding(14);
 
   // Load orders and tickets
@@ -243,7 +300,10 @@ export default function CustomerSupportScreen() {
       const refreshed = await OrderChatService.getMessages(selectedRiderOrder.id);
       setRiderChatMessages(refreshed);
     } catch (err: any) {
-      Alert.alert('ส่งข้อความไม่สำเร็จ', err?.message || 'กรุณาลองใหม่อีกครั้ง');
+      Alert.alert(
+        tr('ส่งข้อความไม่สำเร็จ', 'Message Failed'),
+        err?.message || tr('กรุณาลองใหม่อีกครั้ง', 'Please try again')
+      );
     } finally {
       setRiderChatSending(false);
     }
@@ -258,7 +318,10 @@ export default function CustomerSupportScreen() {
   // Send reply to admin on a ticket
   const handleSendTicketReply = async () => {
     if (!activeUserId) {
-      Alert.alert('กรุณาเข้าสู่ระบบ', 'กรุณาเข้าสู่ระบบก่อนส่งข้อความถึงแอดมิน');
+      Alert.alert(
+        tr('กรุณาเข้าสู่ระบบ', 'Sign In Required'),
+        tr('กรุณาเข้าสู่ระบบก่อนส่งข้อความถึงแอดมิน', 'Please sign in before messaging support.')
+      );
       return;
     }
     if (!ticketReplyInput.trim() || !selectedTicket || ticketReplySending) return;
@@ -274,7 +337,10 @@ export default function CustomerSupportScreen() {
       setTicketReplyInput('');
       await loadTickets();
     } catch (err: any) {
-      Alert.alert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถส่งข้อความได้');
+      Alert.alert(
+        tr('เกิดข้อผิดพลาด', 'Error'),
+        err?.message || tr('ไม่สามารถส่งข้อความได้', 'Could not send message')
+      );
     } finally {
       setTicketReplySending(false);
     }
@@ -283,11 +349,17 @@ export default function CustomerSupportScreen() {
   // Submit new ticket
   const handleSubmitTicket = async () => {
     if (!activeUserId) {
-      Alert.alert('กรุณาเข้าสู่ระบบ', 'กรุณาเข้าสู่ระบบก่อนส่งเรื่องร้องเรียน');
+      Alert.alert(
+        tr('กรุณาเข้าสู่ระบบ', 'Sign In Required'),
+        tr('กรุณาเข้าสู่ระบบก่อนส่งเรื่องร้องเรียน', 'Please sign in before submitting a ticket.')
+      );
       return;
     }
     if (!subject.trim() || !detail.trim()) {
-      Alert.alert('ข้อมูลไม่ครบถ้วน', 'กรุณาระบุหัวข้อและรายละเอียดปัญหาที่ต้องการแจ้ง');
+      Alert.alert(
+        tr('ข้อมูลไม่ครบถ้วน', 'Missing Information'),
+        tr('กรุณาระบุหัวข้อและรายละเอียดปัญหาที่ต้องการแจ้ง', 'Please enter a subject and issue description.')
+      );
       return;
     }
 
@@ -306,13 +378,16 @@ export default function CustomerSupportScreen() {
       setSubject('');
       setDetail('');
       Alert.alert(
-        'ส่งเรื่องเรียบร้อยแล้ว',
-        'เจ้าหน้าที่ได้รับเรื่องแล้วและจะตรวจสอบพร้อมตอบกลับในห้องแชทโดยเร็วที่สุด'
+        tr('ส่งเรื่องเรียบร้อยแล้ว', 'Ticket Submitted'),
+        tr(
+          'เจ้าหน้าที่ได้รับเรื่องแล้วและจะตรวจสอบพร้อมตอบกลับในห้องแชทโดยเร็วที่สุด',
+          'Our team received your report and will respond in chat shortly.'
+        )
       );
       await loadTickets();
       setActiveTab('admin_chat');
     } catch (e: any) {
-      Alert.alert('เกิดข้อผิดพลาด', e.message);
+      Alert.alert(tr('เกิดข้อผิดพลาด', 'Error'), e.message);
     } finally {
       setSubmitting(false);
     }
@@ -328,9 +403,12 @@ export default function CustomerSupportScreen() {
         ]}
       >
         <View style={{ flex: 1 }}>
-          <Text style={styles.headerTitle}>ข้อความ & ติดต่อ</Text>
+          <Text style={styles.headerTitle}>{tr('ข้อความ & ติดต่อ', 'Messages & Support')}</Text>
           <Text style={styles.headerSubtitle}>
-            แชทกับไรเดอร์ระหว่างส่งของ และติดต่อประสานงานกับแอดมิน
+            {tr(
+              'แชทกับไรเดอร์ระหว่างส่งของ และติดต่อประสานงานกับแอดมิน',
+              'Chat with your active rider or contact DUMRI support 24/7'
+            )}
           </Text>
         </View>
         <SosHeaderButton compact />
@@ -350,7 +428,7 @@ export default function CustomerSupportScreen() {
               activeTab === 'rider_chat' && styles.tabPillTextActive,
             ]}
           >
-            แชทกับไรเดอร์
+            {tr('แชทกับไรเดอร์', 'Rider Chat')}
           </Text>
           {activeOrders.length > 0 && (
             <View style={styles.countBadge}>
@@ -371,7 +449,7 @@ export default function CustomerSupportScreen() {
               activeTab === 'admin_chat' && styles.tabPillTextActive,
             ]}
           >
-            คุยกับแอดมิน
+            {tr('คุยกับแอดมิน', 'Support Chat')}
           </Text>
           {tickets.length > 0 && (
             <View style={[styles.countBadge, { backgroundColor: '#3B82F6' }]}>
@@ -391,7 +469,7 @@ export default function CustomerSupportScreen() {
               activeTab === 'create_ticket' && styles.tabPillTextActive,
             ]}
           >
-            + แจ้งเรื่องใหม่
+            {tr('+ แจ้งเรื่องใหม่', '+ New Issue')}
           </Text>
         </TouchableOpacity>
       </View>
@@ -408,18 +486,28 @@ export default function CustomerSupportScreen() {
             {loadingOrders ? (
               <View style={styles.emptyBox}>
                 <ActivityIndicator size="small" color="#FACC15" />
-                <Text style={[styles.emptySub, { marginTop: 10 }]}>กำลังโหลดข้อมูลออเดอร์...</Text>
+                <Text style={[styles.emptySub, { marginTop: 10 }]}>
+                  {tr('กำลังโหลดข้อมูลออเดอร์...', 'Loading active orders...')}
+                </Text>
               </View>
             ) : activeOrders.length === 0 ? (
               <View style={styles.emptyBox}>
                 <View style={styles.emptyIconCircle}>
                   <Text style={{ fontSize: 38 }}>🛵</Text>
                 </View>
-                <Text style={styles.emptyTitle}>ไม่มีออเดอร์ที่อยู่ระหว่างจัดส่งในขณะนี้</Text>
+                <Text style={styles.emptyTitle}>
+                  {tr('ไม่มีออเดอร์ที่อยู่ระหว่างจัดส่งในขณะนี้', 'No active deliveries right now')}
+                </Text>
                 <Text style={styles.emptySub}>
                   {rideEnabled
-                    ? 'เมื่อคุณสั่งอาหาร เรียกรถ หรือฝากซื้อของมาร์ท และมีไรเดอร์รับงานแล้ว หน้าต่างแชทเพื่อพูดคุยวิดีโอคอลกับไรเดอร์จะปรากฏขึ้นที่นี่ทันที'
-                    : 'เมื่อคุณสั่งอาหาร ฝากซื้อของ หรือส่งพัสดุ และมีไรเดอร์รับงานแล้ว หน้าต่างแชทเพื่อพูดคุยวิดีโอคอลกับไรเดอร์จะปรากฏขึ้นที่นี่ทันที'}
+                    ? tr(
+                        'เมื่อคุณสั่งอาหาร เรียกรถ หรือฝากซื้อของมาร์ท และมีไรเดอร์รับงานแล้ว หน้าต่างแชทเพื่อพูดคุยวิดีโอคอลกับไรเดอร์จะปรากฏขึ้นที่นี่ทันที',
+                        'Once you place an order or ride and a rider accepts, live chat will appear right here.'
+                      )
+                    : tr(
+                        'เมื่อคุณสั่งอาหาร ฝากซื้อของ หรือส่งพัสดุ และมีไรเดอร์รับงานแล้ว หน้าต่างแชทเพื่อพูดคุยวิดีโอคอลกับไรเดอร์จะปรากฏขึ้นที่นี่ทันที',
+                        'Once you order food, mart items, or express parcel and a rider accepts, live chat appears here.'
+                      )}
                 </Text>
 
                 <View style={styles.emptyQuickBtns}>
@@ -428,7 +516,7 @@ export default function CustomerSupportScreen() {
                     onPress={() => router.push('/mart')}
                     activeOpacity={0.85}
                   >
-                    <Text style={styles.emptyActionBtnText}>🛍️ ฝากซื้อของที่มาร์ท</Text>
+                    <Text style={styles.emptyActionBtnText}>{tr('🛍️ ฝากซื้อของที่มาร์ท', '🛍️ Shop Fresh Mart')}</Text>
                   </TouchableOpacity>
 
                   <TouchableOpacity
@@ -437,7 +525,7 @@ export default function CustomerSupportScreen() {
                     activeOpacity={0.85}
                   >
                     <Text style={[styles.emptyActionBtnText, { color: '#FACC15' }]}>
-                      🍔 สั่งอาหารอร่อย
+                      {tr('🍔 สั่งอาหารอร่อย', '🍔 Order Food')}
                     </Text>
                   </TouchableOpacity>
 
@@ -447,16 +535,20 @@ export default function CustomerSupportScreen() {
                       onPress={() => router.push('/ride')}
                       activeOpacity={0.85}
                     >
-                      <Text style={styles.emptyActionBtnText}>🚗 เรียกรถเดินทาง</Text>
+                      <Text style={styles.emptyActionBtnText}>{tr('🚗 เรียกรถเดินทาง', '🚗 Book a Ride')}</Text>
                     </TouchableOpacity>
                   )}
                 </View>
               </View>
             ) : (
               activeOrders.map((order) => {
-                const meta = getOrderDisplayMeta(order);
-                const badge = getOrderStatusBadge(order.status, meta.vehicleTileType);
-                const riderName = (order as any).rider_name || (meta.vehicleTileType === 'car' ? 'คนขับ Dumri Car' : 'คนขับ/ไรเดอร์ ดำริ');
+                const meta = getOrderDisplayMeta(order, language);
+                const badge = getOrderStatusBadge(order.status, meta.vehicleTileType, language);
+                const riderName =
+                  (order as any).rider_name ||
+                  (meta.vehicleTileType === 'car'
+                    ? tr('คนขับ Dumri Car', 'Dumri Car Driver')
+                    : tr('คนขับ/ไรเดอร์ ดำริ', 'DUMRI Rider'));
                 const riderPhone = (order as any).rider_phone || '';
                 const riderPlate = (order as any).rider_plate || '-';
                 const isMart = meta.serviceType === 'mart';
@@ -483,10 +575,13 @@ export default function CustomerSupportScreen() {
                     {/* Shop & Destination */}
                     <View style={styles.routeRow}>
                       <Text style={styles.shopNameText} numberOfLines={1}>
-                        {meta.shopEmoji} {order.shop_name || 'ร้านค้าพาร์ทเนอร์'}
+                        {meta.shopEmoji} {order.shop_name || tr('ร้านค้าพาร์ทเนอร์', 'Partner Store')}
                       </Text>
                       <Text style={styles.destText} numberOfLines={1}>
-                        📍 ส่งที่: {order.delivery_address || 'ที่อยู่ของคุณ'} ({order.distance_km ?? 0} กม.)
+                        {tr(
+                          `📍 ส่งที่: ${order.delivery_address || 'ที่อยู่ของคุณ'} (${order.distance_km ?? 0} กม.)`,
+                          `📍 Deliver to: ${order.delivery_address || 'Your address'} (${order.distance_km ?? 0} km)`
+                        )}
                       </Text>
                     </View>
 
@@ -502,8 +597,8 @@ export default function CustomerSupportScreen() {
                         </View>
                         <Text style={styles.riderSubText}>
                           {isMart
-                            ? 'พร้อมส่งรูปสินค้า & ป้าย QR ร้านค้าในแชท'
-                            : `${meta.driverLabel}ประจำออเดอร์นี้ แชทหรือโทรติดต่อได้ตลอดเวลา`}
+                            ? tr('พร้อมส่งรูปสินค้า & ป้าย QR ร้านค้าในแชท', 'Ready to send item photos & store QR code in chat')
+                            : tr(`${meta.driverLabel}ประจำออเดอร์นี้ แชทหรือโทรติดต่อได้ตลอดเวลา`, `Assigned ${meta.driverLabel} — chat or call anytime`)}
                         </Text>
                       </View>
 
@@ -511,7 +606,7 @@ export default function CustomerSupportScreen() {
                         style={styles.callCircleBtn}
                         onPress={() => initiateRiderCall(order)}
                         activeOpacity={0.8}
-                        accessibilityLabel="โทรหาไรเดอร์"
+                        accessibilityLabel={tr('โทรหาไรเดอร์', 'Call rider')}
                       >
                         <CleanLineIcon name="phone" size={17} color="#475569" />
                       </TouchableOpacity>
@@ -524,7 +619,7 @@ export default function CustomerSupportScreen() {
                         onPress={() => openRiderChat(order)}
                         activeOpacity={0.85}
                       >
-                        <Text style={styles.openChatMainBtnText}>💬 เปิดแชทกับไรเดอร์</Text>
+                        <Text style={styles.openChatMainBtnText}>{tr('💬 เปิดแชทกับไรเดอร์', '💬 Chat with Rider')}</Text>
                       </TouchableOpacity>
 
                       <TouchableOpacity
@@ -532,7 +627,7 @@ export default function CustomerSupportScreen() {
                         onPress={() => router.push(`/order?id=${order.id}`)}
                         activeOpacity={0.85}
                       >
-                        <Text style={styles.viewMapSubBtnText}>🗺️ ดูบนแมพ</Text>
+                        <Text style={styles.viewMapSubBtnText}>{tr('🗺️ ดูบนแมพ', '🗺️ Track Map')}</Text>
                       </TouchableOpacity>
                     </View>
                   </View>
@@ -551,10 +646,14 @@ export default function CustomerSupportScreen() {
                 <Text style={{ fontSize: 26 }}>🎧</Text>
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={styles.adminBannerTitle}>ศูนย์ดูแลลูกค้า ดัมริ (แอดมิน 24 ชม.)</Text>
+                <Text style={styles.adminBannerTitle}>
+                  {tr('ศูนย์ดูแลลูกค้า ดัมริ (แอดมิน 24 ชม.)', 'DUMRI Customer Support (24/7)')}
+                </Text>
                 <Text style={styles.adminBannerDesc}>
-                  คุณสามารถปรึกษาปัญหาการสั่งซื้อ แจ้งเรื่องร้องเรียน ติดตามสถานะเงินคืน
-                  หรือคุยสอบถามกับทีมงานได้โดยตรง
+                  {tr(
+                    'คุณสามารถปรึกษาปัญหาการสั่งซื้อ แจ้งเรื่องร้องเรียน ติดตามสถานะเงินคืน หรือคุยสอบถามกับทีมงานได้โดยตรง',
+                    'Get help with orders, submit feedback, track refunds, or chat directly with our team.'
+                  )}
                 </Text>
               </View>
             </View>
@@ -562,13 +661,13 @@ export default function CustomerSupportScreen() {
             {/* List of Tickets / Issues */}
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 4 }}>
               <Text style={styles.sectionHeaderTitle}>
-                เรื่องที่คุณแจ้งไว้ ({tickets.length})
+                {tr(`เรื่องที่คุณแจ้งไว้ (${tickets.length})`, `Your Support Tickets (${tickets.length})`)}
               </Text>
               <TouchableOpacity
                 onPress={() => setActiveTab('create_ticket')}
                 activeOpacity={0.7}
               >
-                <Text style={styles.newTicketLinkText}>+ แจ้งปัญหาใหม่</Text>
+                <Text style={styles.newTicketLinkText}>{tr('+ แจ้งปัญหาใหม่', '+ New Ticket')}</Text>
               </TouchableOpacity>
             </View>
 
@@ -577,10 +676,12 @@ export default function CustomerSupportScreen() {
                 <View style={[styles.emptyIconCircle, { backgroundColor: '#EFF6FF' }]}>
                   <Text style={{ fontSize: 34 }}>💬</Text>
                 </View>
-                <Text style={styles.emptyTitle}>ยังไม่มีประวัติการแจ้งปัญหา</Text>
+                <Text style={styles.emptyTitle}>{tr('ยังไม่มีประวัติการแจ้งปัญหา', 'No support tickets yet')}</Text>
                 <Text style={styles.emptySub}>
-                  หากพบปัญหาเรื่องอาหารผิด จัดส่งล่าช้า หรือต้องการความช่วยเหลือ
-                  สามารถกดปุ่ม "+ แจ้งปัญหาใหม่" เพื่อเปิดแชทกับทีมงานได้ทันที
+                  {tr(
+                    'หากพบปัญหาเรื่องอาหารผิด จัดส่งล่าช้า หรือต้องการความช่วยเหลือ สามารถกดปุ่ม "+ แจ้งปัญหาใหม่" เพื่อเปิดแชทกับทีมงานได้ทันที',
+                    'If you have an issue with an order or delivery, tap "+ New Issue" to start a chat with our support team.'
+                  )}
                 </Text>
                 <TouchableOpacity
                   style={[styles.emptyActionBtn, { backgroundColor: '#FACC15', marginTop: 14 }]}
@@ -588,7 +689,7 @@ export default function CustomerSupportScreen() {
                   activeOpacity={0.85}
                 >
                   <Text style={[styles.emptyActionBtnText, { color: '#111827' }]}>
-                    + แจ้งปัญหาใหม่กับแอดมิน
+                    {tr('+ แจ้งปัญหาใหม่กับแอดมิน', '+ Contact Support')}
                   </Text>
                 </TouchableOpacity>
               </View>
@@ -607,7 +708,7 @@ export default function CustomerSupportScreen() {
                     <View style={styles.ticketTopRow}>
                       <View style={{ flex: 1 }}>
                         <Text style={styles.ticketCodeText}>
-                          {tk.ticket_code} {tk.order_no ? `• ออเดอร์ #${tk.order_no}` : ''}
+                          {tk.ticket_code} {tk.order_no ? `• ${tr('ออเดอร์', 'Order')} #${tk.order_no}` : ''}
                         </Text>
                         <Text style={styles.ticketSubjectText}>{tk.subject}</Text>
                       </View>
@@ -623,7 +724,9 @@ export default function CustomerSupportScreen() {
                             { color: isResolved ? '#15803D' : '#B45309' },
                           ]}
                         >
-                          {getComplaintStatusLabel(tk.status)}
+                          {language === 'en'
+                            ? COMPLAINT_STATUS_EN[tk.status] || getComplaintStatusLabel(tk.status)
+                            : getComplaintStatusLabel(tk.status)}
                         </Text>
                       </View>
                     </View>
@@ -634,15 +737,18 @@ export default function CustomerSupportScreen() {
 
                     <View style={styles.ticketBottomRow}>
                       <Text style={styles.ticketMetaText}>
-                        หมวดหมู่: {getComplaintCategoryLabel(tk.category)}
+                        {tr('หมวดหมู่: ', 'Category: ')}
+                        {language === 'en'
+                          ? COMPLAINT_CATEGORY_EN[tk.category] || getComplaintCategoryLabel(tk.category)
+                          : getComplaintCategoryLabel(tk.category)}
                       </Text>
                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
                         {hasAdminMessage && (
                           <View style={styles.adminRepliedBadge}>
-                            <Text style={styles.adminRepliedBadgeText}>แอดมินตอบแล้ว</Text>
+                            <Text style={styles.adminRepliedBadgeText}>{tr('แอดมินตอบแล้ว', 'Replied')}</Text>
                           </View>
                         )}
-                        <Text style={styles.ticketActionBtnText}>แชทคุยต่อ ›</Text>
+                        <Text style={styles.ticketActionBtnText}>{tr('แชทคุยต่อ ›', 'Open Chat ›')}</Text>
                       </View>
                     </View>
                   </TouchableOpacity>
@@ -655,13 +761,16 @@ export default function CustomerSupportScreen() {
         {/* ==================== TAB 3: + แจ้งเรื่องใหม่ ==================== */}
         {activeTab === 'create_ticket' && (
           <View style={styles.formCard}>
-            <Text style={styles.formSectionTitle}>กรอกข้อมูลแจ้งปัญหาหรือร้องเรียน</Text>
+            <Text style={styles.formSectionTitle}>{tr('กรอกข้อมูลแจ้งปัญหาหรือร้องเรียน', 'Report an Issue')}</Text>
             <Text style={styles.formSectionSub}>
-              ทีมแอดมินประจำพื้นที่ได้รับข้อมูลแล้วจะเร่งตรวจสอบและตอบกลับผ่านห้องแชททันที
+              {tr(
+                'ทีมแอดมินประจำพื้นที่ได้รับข้อมูลแล้วจะเร่งตรวจสอบและตอบกลับผ่านห้องแชททันที',
+                'Our local support team will review your report and reply in chat right away.'
+              )}
             </Text>
 
             {/* Category selection */}
-            <Text style={styles.formLabel}>เลือกหมวดหมู่ปัญหา</Text>
+            <Text style={styles.formLabel}>{tr('เลือกหมวดหมู่ปัญหา', 'Select Issue Category')}</Text>
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
@@ -677,7 +786,9 @@ export default function CustomerSupportScreen() {
                   <Text
                     style={[styles.catChipText, category === cat && styles.catChipTextActive]}
                   >
-                    {getComplaintCategoryLabel(cat)}
+                    {language === 'en'
+                      ? COMPLAINT_CATEGORY_EN[cat] || getComplaintCategoryLabel(cat)
+                      : getComplaintCategoryLabel(cat)}
                   </Text>
                 </TouchableOpacity>
               ))}
@@ -686,7 +797,9 @@ export default function CustomerSupportScreen() {
             {/* Order selection */}
             {userOrders.length > 0 && (
               <>
-                <Text style={styles.formLabel}>ออเดอร์ที่เกี่ยวข้อง (เลือกออเดอร์ที่มีปัญหา)</Text>
+                <Text style={styles.formLabel}>
+                  {tr('ออเดอร์ที่เกี่ยวข้อง (เลือกออเดอร์ที่มีปัญหา)', 'Related Order (optional)')}
+                </Text>
                 <ScrollView
                   horizontal
                   showsHorizontalScrollIndicator={false}
@@ -706,7 +819,7 @@ export default function CustomerSupportScreen() {
                         selectedOrderId === null && styles.catChipTextActive,
                       ]}
                     >
-                      เรื่องทั่วไป (ไม่ระบุออเดอร์)
+                      {tr('เรื่องทั่วไป (ไม่ระบุออเดอร์)', 'General Inquiry')}
                     </Text>
                   </TouchableOpacity>
 
@@ -735,32 +848,35 @@ export default function CustomerSupportScreen() {
             )}
 
             {/* Subject */}
-            <Text style={styles.formLabel}>หัวข้อเรื่อง</Text>
+            <Text style={styles.formLabel}>{tr('หัวข้อเรื่อง', 'Subject')}</Text>
             <TextInput
               style={styles.input}
-              placeholder="เช่น อาหารไม่ครบขาด 1 กล่อง, ไรเดอร์ส่งผิดบ้าน..."
+              placeholder={tr('เช่น อาหารไม่ครบขาด 1 กล่อง, ไรเดอร์ส่งผิดบ้าน...', 'e.g. Missing item, wrong drop-off location...')}
               placeholderTextColor="#9CA3AF"
               value={subject}
               onChangeText={setSubject}
             />
 
             {/* Detail */}
-            <Text style={styles.formLabel}>รายละเอียดที่พบ</Text>
+            <Text style={styles.formLabel}>{tr('รายละเอียดที่พบ', 'Details')}</Text>
             <TextInput
               style={[styles.input, { height: 110, textAlignVertical: 'top' }]}
               multiline
-              placeholder="ระบุรายละเอียดเพิ่มเติมเพื่อให้แอดมินประสานงานแก้ไขปัญหาและดำเนินการช่วยเหลือคุณได้อย่างรวดเร็ว..."
+              placeholder={tr(
+                'ระบุรายละเอียดเพิ่มเติมเพื่อให้แอดมินประสานงานแก้ไขปัญหาและดำเนินการช่วยเหลือคุณได้อย่างรวดเร็ว...',
+                'Describe the issue so our support team can resolve it quickly...'
+              )}
               placeholderTextColor="#9CA3AF"
               value={detail}
               onChangeText={setDetail}
             />
 
             {/* Phone */}
-            <Text style={styles.formLabel}>เบอร์โทรศัพท์ติดต่อกลับ</Text>
+            <Text style={styles.formLabel}>{tr('เบอร์โทรศัพท์ติดต่อกลับ', 'Callback Phone Number')}</Text>
             <TextInput
               style={styles.input}
               keyboardType="phone-pad"
-              placeholder="ระบุเบอร์โทรศัพท์ติดต่อกลับ"
+              placeholder={tr('ระบุเบอร์โทรศัพท์ติดต่อกลับ', 'Enter contact phone number')}
               placeholderTextColor="#9CA3AF"
               value={contactPhone}
               onChangeText={setContactPhone}
@@ -773,7 +889,9 @@ export default function CustomerSupportScreen() {
               activeOpacity={0.85}
             >
               <Text style={styles.submitYellowText}>
-                {submitting ? 'กำลังส่งเรื่องให้แอดมิน...' : 'ส่งเรื่องให้แอดมินดำเนินการ'}
+                {submitting
+                  ? tr('กำลังส่งเรื่องให้แอดมิน...', 'Submitting ticket...')
+                  : tr('ส่งเรื่องให้แอดมินดำเนินการ', 'Submit Support Ticket')}
               </Text>
             </TouchableOpacity>
           </View>
@@ -794,16 +912,17 @@ export default function CustomerSupportScreen() {
               <View style={styles.chatModalHeaderLeft}>
                 <View style={styles.chatRiderAvatar}>
                   <ServiceTileSvgIcon
-                    type={getOrderDisplayMeta(selectedRiderOrder).vehicleTileType}
+                    type={getOrderDisplayMeta(selectedRiderOrder, language).vehicleTileType}
                     size={24}
                   />
                 </View>
                 <View>
                   <Text style={styles.chatRiderName}>
-                    {(selectedRiderOrder as any)?.rider_name || getOrderDisplayMeta(selectedRiderOrder).driverLabel}
+                    {(selectedRiderOrder as any)?.rider_name ||
+                      getOrderDisplayMeta(selectedRiderOrder, language).driverLabel}
                   </Text>
                   <Text style={styles.chatRiderSub}>
-                    ออเดอร์ #{selectedRiderOrder?.order_no || selectedRiderOrder?.id}
+                    {tr('ออเดอร์', 'Order')} #{selectedRiderOrder?.order_no || selectedRiderOrder?.id}
                     {(selectedRiderOrder as any)?.rider_plate
                       ? ` • ${(selectedRiderOrder as any).rider_plate}`
                       : ''}
@@ -819,7 +938,7 @@ export default function CustomerSupportScreen() {
                     router.push(`/order?id=${selectedRiderOrder?.id}`);
                   }}
                   activeOpacity={0.8}
-                  accessibilityLabel="ดูบนแมพ"
+                  accessibilityLabel={tr('ดูบนแมพ', 'View on map')}
                 >
                   <Text style={{ fontSize: 16 }}>🗺️</Text>
                 </TouchableOpacity>
@@ -828,7 +947,7 @@ export default function CustomerSupportScreen() {
                   style={styles.chatHeaderIconBtn}
                   onPress={() => initiateRiderCall(selectedRiderOrder)}
                   activeOpacity={0.8}
-                  accessibilityLabel="โทรหาไรเดอร์"
+                  accessibilityLabel={tr('โทรหาไรเดอร์', 'Call rider')}
                 >
                   <CleanLineIcon name="phone" size={17} color="#475569" />
                 </TouchableOpacity>
@@ -848,7 +967,7 @@ export default function CustomerSupportScreen() {
               <View style={styles.chatOrderStatusBar}>
                 <Text style={styles.chatOrderStatusText}>
                   📍 {selectedRiderOrder.shop_name} → {selectedRiderOrder.delivery_address} (
-                  {selectedRiderOrder.distance_km ?? 0} กม.)
+                  {selectedRiderOrder.distance_km ?? 0} {tr('กม.', 'km')})
                 </Text>
               </View>
             )}
@@ -880,7 +999,7 @@ export default function CustomerSupportScreen() {
                     {!isMe && (
                       <View style={styles.bubbleRiderIconCircle}>
                         <ServiceTileSvgIcon
-                          type={getOrderDisplayMeta(selectedRiderOrder).vehicleTileType}
+                          type={getOrderDisplayMeta(selectedRiderOrder, language).vehicleTileType}
                           size={16}
                         />
                       </View>
@@ -920,16 +1039,19 @@ export default function CustomerSupportScreen() {
                 showsHorizontalScrollIndicator={false}
                 contentContainerStyle={{ gap: 6, paddingHorizontal: 14 }}
               >
-                {RIDER_QUICK_REPLIES.map((qr) => (
+                {RIDER_QUICK_REPLIES.map((qr) => {
+                  const label = tr(qr, RIDER_QUICK_REPLIES_EN[qr] || qr);
+                  return (
                   <TouchableOpacity
                     key={qr}
                     style={styles.quickReplyChip}
-                    onPress={() => handleSendRiderMessage(qr)}
+                    onPress={() => handleSendRiderMessage(label)}
                     activeOpacity={0.7}
                   >
-                    <Text style={styles.quickReplyText}>{qr}</Text>
+                    <Text style={styles.quickReplyText}>{label}</Text>
                   </TouchableOpacity>
-                ))}
+                  );
+                })}
               </ScrollView>
             </View>
 
@@ -937,7 +1059,7 @@ export default function CustomerSupportScreen() {
             <View style={[styles.chatInputBar, { paddingBottom: sheetBottomPad }]}>
               <TextInput
                 style={styles.chatTextInput}
-                placeholder="พิมพ์ข้อความถึงไรเดอร์..."
+                placeholder={tr('พิมพ์ข้อความถึงไรเดอร์...', 'Type a message to your rider...')}
                 placeholderTextColor="#9CA3AF"
                 value={riderChatInput}
                 onChangeText={setRiderChatInput}
@@ -980,10 +1102,16 @@ export default function CustomerSupportScreen() {
                 </View>
                 <View>
                   <Text style={styles.chatRiderName}>
-                    {selectedTicket?.subject || 'เรื่องที่แจ้ง'}
+                    {selectedTicket?.subject || tr('เรื่องที่แจ้ง', 'Support Ticket')}
                   </Text>
                   <Text style={styles.chatRiderSub}>
-                    {selectedTicket?.ticket_code} • {selectedTicket ? getComplaintStatusLabel(selectedTicket.status) : ''}
+                    {selectedTicket?.ticket_code} •{' '}
+                    {selectedTicket
+                      ? language === 'en'
+                        ? COMPLAINT_STATUS_EN[selectedTicket.status] ||
+                          getComplaintStatusLabel(selectedTicket.status)
+                        : getComplaintStatusLabel(selectedTicket.status)
+                      : ''}
                   </Text>
                 </View>
               </View>
@@ -1001,11 +1129,11 @@ export default function CustomerSupportScreen() {
             {selectedTicket && (
               <View style={styles.ticketBannerStrip}>
                 <Text style={styles.ticketBannerText}>
-                  📋 รายละเอียด: {selectedTicket.detail}
+                  {tr('📋 รายละเอียด: ', '📋 Details: ')}{selectedTicket.detail}
                 </Text>
                 {selectedTicket.resolution && (
                   <Text style={[styles.ticketBannerText, { color: '#16A34A', marginTop: 4 }]}>
-                    ✓ คำตอบจากแอดมิน: {selectedTicket.resolution}
+                    {tr('✓ คำตอบจากแอดมิน: ', '✓ Support Reply: ')}{selectedTicket.resolution}
                   </Text>
                 )}
               </View>
@@ -1039,7 +1167,7 @@ export default function CustomerSupportScreen() {
                       ]}
                     >
                       <Text style={styles.chatBubbleSenderName}>
-                        {m.sender_name || (isMe ? 'คุณ' : 'แอดมิน')}
+                        {m.sender_name || (isMe ? tr('คุณ', 'You') : tr('แอดมิน', 'Support'))}
                       </Text>
                       <Text
                         style={[
@@ -1055,7 +1183,12 @@ export default function CustomerSupportScreen() {
                           isMe ? styles.chatBubbleTimeMe : styles.chatBubbleTimeOther,
                         ]}
                       >
-                        {m.created_at ? new Date(m.created_at).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) : ''}
+                        {m.created_at
+                          ? new Date(m.created_at).toLocaleTimeString(
+                              language === 'en' ? 'en-US' : 'th-TH',
+                              { hour: '2-digit', minute: '2-digit' }
+                            )
+                          : ''}
                       </Text>
                     </View>
                   </View>
@@ -1067,7 +1200,7 @@ export default function CustomerSupportScreen() {
             <View style={[styles.chatInputBar, { paddingBottom: sheetBottomPad }]}>
               <TextInput
                 style={styles.chatTextInput}
-                placeholder="พิมพ์ข้อความคุยกับแอดมิน..."
+                placeholder={tr('พิมพ์ข้อความคุยกับแอดมิน...', 'Type a message to support...')}
                 placeholderTextColor="#9CA3AF"
                 value={ticketReplyInput}
                 onChangeText={setTicketReplyInput}

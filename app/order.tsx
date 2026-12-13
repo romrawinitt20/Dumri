@@ -52,6 +52,7 @@ import {
   isScheduledOrderReadyForRiderDispatch,
 } from '../src/utils/scheduledOrder';
 import type { OrderStatus, AppRole } from '../src/types/database.types';
+import { useLanguage } from '../src/context/LanguageContext';
 
 const CANCEL_REASONS = [
   'เปลี่ยนใจ / ไม่ต้องการสั่งแล้ว',
@@ -61,8 +62,31 @@ const CANCEL_REASONS = [
   'อื่นๆ',
 ];
 
+const CANCEL_REASONS_EN: Record<string, string> = {
+  'เปลี่ยนใจ / ไม่ต้องการสั่งแล้ว': 'Changed my mind',
+  'ต้องการเปลี่ยนที่อยู่จัดส่ง': 'Need to change delivery address',
+  'สั่งรายการอาหารผิด / สั่งซ้ำ': 'Ordered wrong items / duplicate order',
+  'รอนานเกินไป': 'Waiting too long',
+  'อื่นๆ': 'Other',
+};
+
+const MERCHANT_REVIEW_CHIPS = [
+  { th: '+ อาหารอร่อยมาก', en: '+ Very delicious' },
+  { th: '+ ร้อนๆ สดใหม่', en: '+ Hot & fresh' },
+  { th: '+ ปริมาณคุ้มค่า', en: '+ Great portion' },
+  { th: '+ สะอาด ตรงปก', en: '+ Clean & accurate' },
+];
+
+const RIDER_REVIEW_CHIPS = [
+  { th: '+ ส่งไว รวดเร็วทันใจ', en: '+ Super fast delivery' },
+  { th: '+ สุภาพ บริการดีมาก', en: '+ Polite & helpful' },
+  { th: '+ โทรแจ้งก่อนส่ง', en: '+ Called before arrival' },
+  { th: '+ ขับขี่ปลอดภัย', en: '+ Safe driving' },
+];
+
 export default function OrderTrackingScreen() {
   const router = useRouter();
+  const { language, tr } = useLanguage();
   const { id } = useLocalSearchParams<{ id: string }>();
   const orderId = Number(id);
   const { user, profile } = useAuth();
@@ -160,12 +184,18 @@ export default function OrderTrackingScreen() {
 
   const handleSubmitSlip = async () => {
     if (!selectedSlipUri) {
-      showAlert('ข้อมูลไม่ครบ', 'กรุณาเลือกรูปภาพสลิปการโอนเงิน');
+      showAlert(
+        tr('ข้อมูลไม่ครบ', 'Missing Transfer Slip'),
+        tr('กรุณาเลือกรูปภาพสลิปการโอนเงิน', 'Please upload your bank transfer slip photo.')
+      );
       return;
     }
 
     if (!profile?.id) {
-      showAlert('ข้อผิดพลาด', 'กรุณาเข้าสู่ระบบก่อนทำรายการ');
+      showAlert(
+        tr('ข้อผิดพลาด', 'Error'),
+        tr('กรุณาเข้าสู่ระบบก่อนทำรายการ', 'Please sign in before continuing.')
+      );
       return;
     }
 
@@ -194,37 +224,40 @@ export default function OrderTrackingScreen() {
         tone: verifyResult.mode === 'auto_approved' ? 'success' : 'warning',
         title:
           verifyResult.mode === 'auto_approved'
-            ? '✅ ยืนยันสลิปอัตโนมัติสำเร็จ!'
-            : '⏳ ส่งสลิปเรียบร้อยแล้ว',
+            ? tr('✅ ยืนยันสลิปอัตโนมัติสำเร็จ!', '✅ Slip Automatically Verified!')
+            : tr('⏳ ส่งสลิปเรียบร้อยแล้ว', '⏳ Slip Submitted Successfully'),
         detail: verifyResult.message,
       });
 
       showAlert(
         verifyResult.mode === 'auto_approved'
-          ? '✅ ยืนยันสลิปอัตโนมัติสำเร็จ!'
-          : '⏳ ส่งสลิปเรียบร้อยแล้ว',
+          ? tr('✅ ยืนยันสลิปอัตโนมัติสำเร็จ!', '✅ Slip Automatically Verified!')
+          : tr('⏳ ส่งสลิปเรียบร้อยแล้ว', '⏳ Slip Submitted Successfully'),
         verifyResult.message
       );
       setSelectedSlipUri(null);
       setSelectedSlipBase64(null);
       await loadOrder();
     } catch (err: any) {
-      const errMsg = err?.message || 'ไม่สามารถตรวจสอบสลิปได้ กรุณาแนบสลิปฉบับจริง';
+      const errMsg = err?.message || tr('ไม่สามารถตรวจสอบสลิปได้ กรุณาแนบสลิปฉบับจริง', 'Unable to verify slip. Please attach a real transfer receipt.');
       setSlipStatusBanner({
         tone: 'error',
-        title: '❌ สลิปไม่ผ่านการตรวจสอบ',
+        title: tr('❌ สลิปไม่ผ่านการตรวจสอบ', '❌ Slip Verification Failed'),
         detail: errMsg,
       });
-      showAlert('ไม่สามารถส่งสลิปได้', errMsg);
+      showAlert(tr('ไม่สามารถส่งสลิปได้', 'Slip Submission Failed'), errMsg);
     } finally {
       setUploadingSlip(false);
     }
   };
 
   const handleCancelOrder = async () => {
-    const finalReason = cancelReason.trim() || 'เปลี่ยนใจ / ยกเลิกก่อนร้านรับออเดอร์';
+    const finalReason = cancelReason.trim() || tr('เปลี่ยนใจ / ยกเลิกก่อนร้านรับออเดอร์', 'Cancelled before merchant accepted');
     if (finalReason.length < 3 || finalReason.length > 500) {
-      showAlert('เหตุผลสั้นเกินไป', 'กรุณาระบุเหตุผลการยกเลิกอย่างน้อย 3 ตัวอักษร');
+      showAlert(
+        tr('เหตุผลสั้นเกินไป', 'Reason Too Short'),
+        tr('กรุณาระบุเหตุผลการยกเลิกอย่างน้อย 3 ตัวอักษร', 'Please enter at least 3 characters for your cancellation reason.')
+      );
       return;
     }
 
@@ -236,12 +269,18 @@ export default function OrderTrackingScreen() {
         status: 'cancelled',
         order: { ...(prev?.order || prev), status: 'cancelled', cancel_reason: finalReason },
       }));
-      showAlert('ยกเลิกสำเร็จ', 'คำสั่งซื้อของคุณถูกยกเลิกเรียบร้อยแล้ว');
+      showAlert(
+        tr('ยกเลิกสำเร็จ', 'Order Cancelled'),
+        tr('คำสั่งซื้อของคุณถูกยกเลิกเรียบร้อยแล้ว', 'Your order has been cancelled.')
+      );
       setShowCancelModal(false);
       setCancelReason('');
       await loadOrder();
     } catch (err: any) {
-      showAlert('ไม่สามารถยกเลิกได้', err.message || 'เกิดข้อผิดพลาดในการยกเลิก');
+      showAlert(
+        tr('ไม่สามารถยกเลิกได้', 'Cancellation Failed'),
+        err.message || tr('เกิดข้อผิดพลาดในการยกเลิก', 'Could not cancel order.')
+      );
     } finally {
       setCancelling(false);
     }
@@ -249,7 +288,10 @@ export default function OrderTrackingScreen() {
 
   const handleSubmitReview = async () => {
     if (!profile?.id) {
-      showAlert('กรุณาเข้าสู่ระบบ', 'กรุณาเข้าสู่ระบบก่อนส่งคะแนนรีวิว');
+      showAlert(
+        tr('กรุณาเข้าสู่ระบบ', 'Sign In Required'),
+        tr('กรุณาเข้าสู่ระบบก่อนส่งคะแนนรีวิว', 'Please sign in before submitting a review.')
+      );
       return;
     }
     try {
@@ -269,7 +311,7 @@ export default function OrderTrackingScreen() {
       });
 
       if (reviewError) {
-        throw new Error(reviewError.message || 'ไม่สามารถบันทึกคะแนนรีวิวได้');
+        throw new Error(reviewError.message || tr('ไม่สามารถบันทึกคะแนนรีวิวได้', 'Could not submit review'));
       }
 
       setOrder((prev: any) => ({
@@ -280,12 +322,18 @@ export default function OrderTrackingScreen() {
 
       setShowReviewModal(false);
       showAlert(
-        'ขอบคุณสำหรับรีวิว! ⭐',
-        'ความคิดเห็นและคะแนนของคุณถูกบันทึกเรียบร้อยแล้ว ขอบคุณที่ช่วยติชมและพัฒนาบริการครับ'
+        tr('ขอบคุณสำหรับรีวิว! ⭐', 'Thank you for your review! ⭐'),
+        tr(
+          'ความคิดเห็นและคะแนนของคุณถูกบันทึกเรียบร้อยแล้ว ขอบคุณที่ช่วยติชมและพัฒนาบริการครับ',
+          'Your ratings and feedback have been saved. Thank you for helping us improve!'
+        )
       );
       await loadOrder();
     } catch (err: any) {
-      showAlert('เกิดข้อผิดพลาด', err.message || 'ไม่สามารถส่งรีวิวได้');
+      showAlert(
+        tr('เกิดข้อผิดพลาด', 'Error'),
+        err.message || tr('ไม่สามารถส่งรีวิวได้', 'Could not submit review')
+      );
     } finally {
       setSubmittingReview(false);
     }
@@ -294,25 +342,25 @@ export default function OrderTrackingScreen() {
   const getStatusBadge = (status: OrderStatus) => {
     switch (status) {
       case 'pending_payment':
-        return { text: 'รอชำระเงิน / แนบสลิป', color: '#B45309', bg: '#FEF3C7', icon: '⏳' };
+        return { text: tr('รอชำระเงิน / แนบสลิป', 'Awaiting Payment / Slip'), color: '#B45309', bg: '#FEF3C7', icon: '⏳' };
       case 'placed':
-        return { text: 'ส่งคำสั่งซื้อแล้ว รอยืนยัน', color: '#1D4ED8', bg: '#EFF6FF', icon: '📩' };
+        return { text: tr('ส่งคำสั่งซื้อแล้ว รอยืนยัน', 'Order Placed • Awaiting Store'), color: '#1D4ED8', bg: '#EFF6FF', icon: '📩' };
       case 'merchant_accepted':
-        return { text: 'ร้านค้ารับออเดอร์แล้ว', color: '#7C3AED', bg: '#F5F3FF', icon: '👨‍🍳' };
+        return { text: tr('ร้านค้ารับออเดอร์แล้ว', 'Store Accepted Order'), color: '#7C3AED', bg: '#F5F3FF', icon: '👨‍🍳' };
       case 'preparing':
-        return { text: 'กำลังปรุงอาหารสดใหม่', color: '#C2410C', bg: '#FFF7ED', icon: '🍳' };
+        return { text: tr('กำลังปรุงอาหารสดใหม่', 'Preparing Fresh Food'), color: '#C2410C', bg: '#FFF7ED', icon: '🍳' };
       case 'ready_for_pickup':
-        return { text: 'อาหารพร้อมส่ง รอไรเดอร์', color: '#0369A1', bg: '#F0F9FF', icon: '📦' };
+        return { text: tr('อาหารพร้อมส่ง รอไรเดอร์', 'Ready for Rider Pick-up'), color: '#0369A1', bg: '#F0F9FF', icon: '📦' };
       case 'rider_assigned':
-        return { text: 'ไรเดอร์กำลังเดินทางไปร้าน', color: '#0369A1', bg: '#F0F9FF', icon: '🛵' };
+        return { text: tr('ไรเดอร์กำลังเดินทางไปร้าน', 'Rider Heading to Store'), color: '#0369A1', bg: '#F0F9FF', icon: '🛵' };
       case 'picked_up':
       case 'delivering':
-        return { text: 'ไรเดอร์กำลังนำส่งถึงคุณ', color: '#B45309', bg: '#FEF9C3', icon: '🚀' };
+        return { text: tr('ไรเดอร์กำลังนำส่งถึงคุณ', 'Rider On the Way to You'), color: '#B45309', bg: '#FEF9C3', icon: '🚀' };
       case 'delivered':
-        return { text: 'จัดส่งสำเร็จเรียบร้อยแล้ว', color: '#15803D', bg: '#DCFCE7', icon: '✅' };
+        return { text: tr('จัดส่งสำเร็จเรียบร้อยแล้ว', 'Delivered Successfully'), color: '#15803D', bg: '#DCFCE7', icon: '✅' };
       case 'cancelled':
       case 'merchant_rejected':
-        return { text: 'ยกเลิกคำสั่งซื้อ', color: '#B91C1C', bg: '#FEE2E2', icon: '❌' };
+        return { text: tr('ยกเลิกคำสั่งซื้อ', 'Order Cancelled'), color: '#B91C1C', bg: '#FEE2E2', icon: '❌' };
       default:
         return { text: status, color: '#475569', bg: '#F1F5F9', icon: '📋' };
     }
@@ -323,7 +371,7 @@ export default function OrderTrackingScreen() {
       <SafeAreaView style={styles.safeContainer}>
         <View style={styles.centerContainer}>
           <ActivityIndicator size="large" color="#FACC15" />
-          <Text style={styles.loadingText}>กำลังโหลดข้อมูลคำสั่งซื้อ...</Text>
+          <Text style={styles.loadingText}>{tr('กำลังโหลดข้อมูลคำสั่งซื้อ...', 'Loading order details...')}</Text>
         </View>
       </SafeAreaView>
     );
@@ -343,19 +391,19 @@ export default function OrderTrackingScreen() {
             }}
             style={styles.backButton}
           >
-            <Text style={styles.backText}>← กลับ</Text>
+            <Text style={styles.backText}>{tr('← กลับ', '← Back')}</Text>
           </TouchableOpacity>
-          <Text style={styles.headerTitle}>ไม่พบคำสั่งซื้อ</Text>
+          <Text style={styles.headerTitle}>{tr('ไม่พบคำสั่งซื้อ', 'Order Not Found')}</Text>
           <View style={{ width: 44 }} />
         </View>
         <View style={styles.centerContainer}>
           <TabIcon name="search" size={48} color="#64748B" style={{ marginBottom: 16 }} />
-          <Text style={styles.notFoundTitle}>ไม่พบข้อมูลคำสั่งซื้อ #{orderId}</Text>
+          <Text style={styles.notFoundTitle}>{tr(`ไม่พบข้อมูลคำสั่งซื้อ #${orderId}`, `Order #${orderId} not found`)}</Text>
           <TouchableOpacity
             style={styles.retryButton}
             onPress={() => router.replace('/(customer)/orders')}
           >
-            <Text style={styles.retryText}>กลับไปหน้ารายการสั่งซื้อ</Text>
+            <Text style={styles.retryText}>{tr('กลับไปหน้ารายการสั่งซื้อ', 'Back to Orders')}</Text>
           </TouchableOpacity>
         </View>
       </SafeAreaView>
@@ -363,7 +411,7 @@ export default function OrderTrackingScreen() {
   }
 
   const o = order?.order || order || {};
-  const meta = getOrderDisplayMeta(o);
+  const meta = getOrderDisplayMeta(o, language);
   const orderNo = o.order_no || order.order_no || `DMR-${orderId}`;
   const orderItems = Array.isArray(order.items) && order.items.length > 0
     ? order.items
@@ -388,7 +436,7 @@ export default function OrderTrackingScreen() {
     rawTotal !== undefined && rawTotal !== null && Number.isFinite(Number(rawTotal))
       ? Number(rawTotal)
       : subtotal + deliveryFee + platformFee;
-  const dropAddress = o.drop_address || order.drop_address || o.delivery_address || order.delivery_address || 'ที่อยู่จัดส่งของคุณ';
+  const dropAddress = o.drop_address || order.drop_address || o.delivery_address || order.delivery_address || tr('ที่อยู่จัดส่งของคุณ', 'Your delivery address');
   const dropDetail = o.drop_detail || order.drop_detail;
   const contactPhone = o.contact_phone || order.contact_phone || '';
   const distanceKm = Number(o.distance_km ?? order.distance_km ?? 0);
@@ -404,13 +452,15 @@ export default function OrderTrackingScreen() {
   const riderModel = o.rider_model || order.rider_model || o.vehicle_model || order.vehicle_model || '';
 
   const formatOrderTime = (dateStr?: string) => {
-    if (!dateStr) return 'เมื่อสักครู่';
+    if (!dateStr) return tr('เมื่อสักครู่', 'Just now');
     try {
       const d = new Date(dateStr);
-      if (isNaN(d.getTime())) return 'เมื่อสักครู่';
-      return d.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) + ' น.';
+      if (isNaN(d.getTime())) return tr('เมื่อสักครู่', 'Just now');
+      return language === 'en'
+        ? d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })
+        : d.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) + ' น.';
     } catch {
-      return 'เมื่อสักครู่';
+      return tr('เมื่อสักครู่', 'Just now');
     }
   };
 
@@ -438,20 +488,20 @@ export default function OrderTrackingScreen() {
           }}
           style={styles.backButton}
         >
-          <Text style={styles.backText}>← กลับ</Text>
+          <Text style={styles.backText}>{tr('← กลับ', '← Back')}</Text>
         </TouchableOpacity>
         <Text style={styles.headerTitle}>
-          ออเดอร์ #{orderNo.replace(/^DMR-/, '')}
+          {tr(`ออเดอร์ #${orderNo.replace(/^DMR-/, '')}`, `Order #${orderNo.replace(/^DMR-/, '')}`)}
         </Text>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <TouchableOpacity
             onPress={() => router.push('/(customer)')}
             style={styles.refreshBtn}
-            accessibilityLabel="กลับหน้าหลัก"
+            accessibilityLabel={tr('กลับหน้าหลัก', 'Home')}
           >
             <WhiteHomeIcon size={16} color="#1E293B" />
           </TouchableOpacity>
-          <TouchableOpacity onPress={loadOrder} style={styles.refreshBtn} accessibilityLabel="รีเฟรช">
+          <TouchableOpacity onPress={loadOrder} style={styles.refreshBtn} accessibilityLabel={tr('รีเฟรช', 'Refresh')}>
             <WhiteRefreshIcon size={16} color="#1E293B" />
           </TouchableOpacity>
         </View>
@@ -487,7 +537,7 @@ export default function OrderTrackingScreen() {
 
           {o.cancel_reason && (
             <View style={styles.cancelBox}>
-              <Text style={styles.cancelLabel}>เหตุผลที่ยกเลิก:</Text>
+              <Text style={styles.cancelLabel}>{tr('เหตุผลที่ยกเลิก:', 'Cancellation Reason:')}</Text>
               <Text style={styles.cancelVal}>{o.cancel_reason}</Text>
             </View>
           )}
@@ -496,12 +546,12 @@ export default function OrderTrackingScreen() {
           {orderStatus !== 'delivered' && orderStatus !== 'cancelled' && (
             <Text style={styles.statusSub}>
               {meta.serviceType === 'parcel'
-                ? '📦 พัสดุกำลังเตรียมการจัดส่งถึงที่อยู่ของคุณอย่างปลอดภัย'
+                ? tr('📦 พัสดุกำลังเตรียมการจัดส่งถึงที่อยู่ของคุณอย่างปลอดภัย', '📦 Your parcel is being prepared for safe delivery')
                 : meta.serviceType === 'mart'
-                ? '🛒 ไรเดอร์กำลังเลือกซื้อและจัดส่งสินค้าให้คุณ'
+                ? tr('🛒 ไรเดอร์กำลังเลือกซื้อและจัดส่งสินค้าให้คุณ', '🛒 Your rider is shopping and delivering your items')
                 : meta.serviceType === 'car' || meta.serviceType === 'bike'
-                ? `${meta.driverLabel}กำลังเดินทางนำส่งคุณอย่างปลอดภัย`
-                : '🍲 อาหารกำลังเตรียมการจัดส่งถึงที่อยู่ของคุณอย่างปลอดภัย'}
+                ? tr(`${meta.driverLabel}กำลังเดินทางนำส่งคุณอย่างปลอดภัย`, `${meta.driverLabel} is on the way safely`)
+                : tr('🍲 อาหารกำลังเตรียมการจัดส่งถึงที่อยู่ของคุณอย่างปลอดภัย', '🍲 Your food is being prepared for safe delivery')}
             </Text>
           )}
 
@@ -518,16 +568,29 @@ export default function OrderTrackingScreen() {
               return (
                 <View style={styles.scheduledBannerCard}>
                   <Text style={styles.scheduledBannerTitle}>
-                    📅 ออเดอร์สั่งล่วงหน้า • นัดรับ {formatScheduledTimeThai(schedIso)}
+                    {tr(
+                      `📅 ออเดอร์สั่งล่วงหน้า • นัดรับ ${formatScheduledTimeThai(schedIso, new Date(), 'th')}`,
+                      `📅 Pre-order • Receive at ${formatScheduledTimeThai(schedIso, new Date(), 'en')}`
+                    )}
                   </Text>
                   <Text style={styles.scheduledBannerRow}>
-                    🏪 แจ้งร้านค้าเตรียมอาหาร: {formatClockHHMM(alertIso)} น. •{' '}
-                    {merchantNotified ? 'แจ้งร้านแล้ว ✅' : 'รอถึงเวลาแจ้งร้าน ⏳'}
+                    {tr(
+                      `🏪 แจ้งร้านค้าเตรียมอาหาร: ${formatClockHHMM(alertIso)} น. • `,
+                      `🏪 Store prep alert: ${formatClockHHMM(alertIso)} • `
+                    )}
+                    {merchantNotified
+                      ? tr('แจ้งร้านแล้ว ✅', 'Alerted ✅')
+                      : tr('รอถึงเวลาแจ้งร้าน ⏳', 'Waiting for alert time ⏳')}
                   </Text>
                   {!isPickupMode && (
                     <Text style={styles.scheduledBannerRow}>
-                      🛵 เรียกไรเดอร์เข้ารับ (ก่อน 40 นาที): {formatClockHHMM(dispatchIso)} น. •{' '}
-                      {riderDispatched ? 'เปิดรับไรเดอร์แล้ว ✅' : 'รอถึงเวลาเรียกไรเดอร์ ⏳'}
+                      {tr(
+                        `🛵 เรียกไรเดอร์เข้ารับ (ก่อน 40 นาที): ${formatClockHHMM(dispatchIso)} น. • `,
+                        `🛵 Rider pickup (40 min prior): ${formatClockHHMM(dispatchIso)} • `
+                      )}
+                      {riderDispatched
+                        ? tr('เปิดรับไรเดอร์แล้ว ✅', 'Dispatched ✅')
+                        : tr('รอถึงเวลาเรียกไรเดอร์ ⏳', 'Waiting for dispatch ⏳')}
                     </Text>
                   )}
                 </View>
@@ -550,7 +613,10 @@ export default function OrderTrackingScreen() {
                 return (
                   <View style={styles.prepSyncPill}>
                     <Text style={styles.prepSyncText}>
-                      ⏱️ เวลาเตรียมอาหารโดยประมาณ {targetMin} นาที ({totalPieces} ชิ้น)
+                      {tr(
+                        `⏱️ เวลาเตรียมอาหารโดยประมาณ ${targetMin} นาที (${totalPieces} ชิ้น)`,
+                        `⏱️ Est. prep time ~${targetMin} min (${totalPieces} pcs)`
+                      )}
                     </Text>
                   </View>
                 );
@@ -560,7 +626,10 @@ export default function OrderTrackingScreen() {
                 return (
                   <View style={styles.prepSyncPill}>
                     <Text style={styles.prepSyncText}>
-                      👨‍🍳 ร้านกำลังเตรียมอาหาร • ประมาณ {targetMin} นาที ({totalPieces} ชิ้น)
+                      {tr(
+                        `👨‍🍳 ร้านกำลังเตรียมอาหาร • ประมาณ ${targetMin} นาที (${totalPieces} ชิ้น)`,
+                        `👨‍🍳 Kitchen preparing • ~${targetMin} min (${totalPieces} pcs)`
+                      )}
                     </Text>
                   </View>
                 );
@@ -569,7 +638,10 @@ export default function OrderTrackingScreen() {
                 return (
                   <View style={[styles.prepSyncPill, styles.prepSyncPillWarm]}>
                     <Text style={[styles.prepSyncText, styles.prepSyncTextWarm]}>
-                      ⏰ ร้านกำลังเร่งปรุงอาหารให้คุณ (เป้า {targetMin} นาที • เกิน {cd.formattedClock})
+                      {tr(
+                        `⏰ ร้านกำลังเร่งปรุงอาหารให้คุณ (เป้า ${targetMin} นาที • เกิน ${cd.formattedClock})`,
+                        `⏰ Kitchen finishing your order (${targetMin} min target • +${cd.formattedClock})`
+                      )}
                     </Text>
                   </View>
                 );
@@ -577,8 +649,10 @@ export default function OrderTrackingScreen() {
               return (
                 <View style={styles.prepSyncPill}>
                   <Text style={styles.prepSyncText}>
-                    ⏳ เตรียมอาหารเหลือ ~{cd.formattedClock} / เป้า {targetMin} นาที ({totalPieces}{' '}
-                    ชิ้น)
+                    {tr(
+                      `⏳ เตรียมอาหารเหลือ ~${cd.formattedClock} / เป้า ${targetMin} นาที (${totalPieces} ชิ้น)`,
+                      `⏳ Prep countdown ~${cd.formattedClock} / ${targetMin} min (${totalPieces} pcs)`
+                    )}
                   </Text>
                 </View>
               );
@@ -588,26 +662,26 @@ export default function OrderTrackingScreen() {
           {canCancel && (
             <View style={styles.canCancelNoticeRow}>
               <View style={{ flex: 1, marginRight: 8 }}>
-                <Text style={styles.canCancelNoticeTitle}>ร้านยังไม่ได้รับออเดอร์</Text>
-                <Text style={styles.canCancelNoticeSub}>คุณสามารถกดยกเลิกคำสั่งซื้อนี้ได้ทันที</Text>
+                <Text style={styles.canCancelNoticeTitle}>{tr('ร้านยังไม่ได้รับออเดอร์', 'Awaiting store confirmation')}</Text>
+                <Text style={styles.canCancelNoticeSub}>{tr('คุณสามารถกดยกเลิกคำสั่งซื้อนี้ได้ทันที', 'You can cancel this order right away for free.')}</Text>
               </View>
               <TouchableOpacity
                 style={styles.statusCancelBtn}
                 onPress={() => setShowCancelModal(true)}
                 activeOpacity={0.75}
-                accessibilityLabel="ยกเลิกออเดอร์ก่อนร้านรับ"
+                accessibilityLabel={tr('ยกเลิกออเดอร์ก่อนร้านรับ', 'Cancel order before acceptance')}
               >
-                <Text style={styles.statusCancelBtnText}>✕ ยกเลิกออเดอร์</Text>
+                <Text style={styles.statusCancelBtnText}>{tr('✕ ยกเลิกออเดอร์', '✕ Cancel')}</Text>
               </TouchableOpacity>
             </View>
           )}
           {orderStatus === 'delivered' && (
             <Text style={[styles.statusSub, { color: '#4ADE80' }]}>
               {meta.serviceType === 'parcel'
-                ? '✅ จัดส่งพัสดุถึงมือเรียบร้อยแล้ว ขอบคุณที่ใช้บริการครับ!'
+                ? tr('✅ จัดส่งพัสดุถึงมือเรียบร้อยแล้ว ขอบคุณที่ใช้บริการครับ!', '✅ Parcel delivered! Thank you for using DUMRI.')
                 : meta.serviceType === 'car' || meta.serviceType === 'bike'
-                ? '✅ เดินทางถึงจุดหมายปลายทางเรียบร้อยแล้ว ปลอดภัยทุกเส้นทาง!'
-                : '✅ จัดส่งถึงมือเรียบร้อยแล้ว ขอบคุณที่ใช้บริการครับ!'}
+                ? tr('✅ เดินทางถึงจุดหมายปลายทางเรียบร้อยแล้ว ปลอดภัยทุกเส้นทาง!', '✅ Arrived safely at your destination!')
+                : tr('✅ จัดส่งถึงมือเรียบร้อยแล้ว ขอบคุณที่ใช้บริการครับ!', '✅ Delivered! Enjoy your order & thank you.')}
             </Text>
           )}
         </View>
@@ -618,7 +692,7 @@ export default function OrderTrackingScreen() {
             <View style={styles.riderMapHeader}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                 <Text style={styles.riderMapTitle}>
-                  🗺️ ตำแหน่ง{meta.driverLabel}สดบนแผนที่
+                  {tr(`🗺️ ตำแหน่ง${meta.driverLabel}สดบนแผนที่`, `🗺️ Live ${meta.driverLabel} Location`)}
                 </Text>
                 <View style={styles.liveTrackingPulse}>
                   <View style={styles.liveTrackingPulseDot} />
@@ -627,10 +701,10 @@ export default function OrderTrackingScreen() {
               </View>
               <Text style={styles.riderMapSub}>
                 {orderStatus === 'delivered'
-                  ? 'จัดส่งสำเร็จเรียบร้อยแล้ว'
+                  ? tr('จัดส่งสำเร็จเรียบร้อยแล้ว', 'Delivered')
                   : orderStatus === 'delivering' || orderStatus === 'picked_up'
-                  ? `${meta.driverLabel}กำลังนำส่งถึงคุณ`
-                  : `${meta.driverLabel}กำลังเดินทางไปจุดรับ`}
+                  ? tr(`${meta.driverLabel}กำลังนำส่งถึงคุณ`, `${meta.driverLabel} is on the way to you`)
+                  : tr(`${meta.driverLabel}กำลังเดินทางไปจุดรับ`, `${meta.driverLabel} is heading to pickup`)}
               </Text>
             </View>
 
@@ -656,12 +730,12 @@ export default function OrderTrackingScreen() {
           <View style={styles.reviewBannerCard}>
             <View style={{ flex: 1, marginRight: 10 }}>
               <Text style={styles.reviewBannerTitle}>
-                {hasReview ? '✓ ส่งคะแนนรีวิวเรียบร้อยแล้ว' : '★ ให้คะแนนอาหารและไรเดอร์'}
+                {hasReview ? tr('✓ ส่งคะแนนรีวิวเรียบร้อยแล้ว', '✓ Review Submitted') : tr('★ ให้คะแนนอาหารและไรเดอร์', '★ Rate Food & Rider')}
               </Text>
               <Text style={styles.reviewBannerSub}>
                 {hasReview
-                  ? 'ขอบคุณสำหรับคะแนนและข้อเสนอแนะในการพัฒนาบริการ'
-                  : 'ช่วยติชมรสชาติอาหารและการจัดส่งเพื่อเป็นกำลังใจให้ร้านค้าและไรเดอร์'}
+                  ? tr('ขอบคุณสำหรับคะแนนและข้อเสนอแนะในการพัฒนาบริการ', 'Thank you for rating and helping us improve!')
+                  : tr('ช่วยติชมรสชาติอาหารและการจัดส่งเพื่อเป็นกำลังใจให้ร้านค้าและไรเดอร์', 'Share your feedback to support the restaurant and rider.')}
               </Text>
             </View>
             {!hasReview ? (
@@ -669,7 +743,7 @@ export default function OrderTrackingScreen() {
                 style={styles.reviewBannerBtn}
                 onPress={() => setShowReviewModal(true)}
               >
-                <Text style={styles.reviewBannerBtnText}>รีวิวเลย ★</Text>
+                <Text style={styles.reviewBannerBtnText}>{tr('รีวิวเลย ★', 'Rate Now ★')}</Text>
               </TouchableOpacity>
             ) : (
               <View style={styles.reviewedBadge}>
@@ -685,21 +759,21 @@ export default function OrderTrackingScreen() {
                 <View style={{ flex: 1, marginRight: 10 }}>
                   <View style={styles.prominentCancelHeaderRow}>
                     <View style={styles.prominentCancelBadge}>
-                      <Text style={styles.prominentCancelBadgeText}>ก่อนร้านรับออเดอร์</Text>
+                      <Text style={styles.prominentCancelBadgeText}>{tr('ก่อนร้านรับออเดอร์', 'Before Store Accepts')}</Text>
                     </View>
-                    <Text style={styles.prominentCancelTitle}>กดยกเลิกคำสั่งซื้อได้ฟรี</Text>
+                    <Text style={styles.prominentCancelTitle}>{tr('กดยกเลิกคำสั่งซื้อได้ฟรี', 'Free Cancellation')}</Text>
                   </View>
                   <Text style={styles.prominentCancelSub}>
-                    ร้านยังไม่ได้กดรับออเดอร์ หากต้องการเปลี่ยนใจ สามารถกดยกเลิกได้ทันที
+                    {tr('ร้านยังไม่ได้กดรับออเดอร์ หากต้องการเปลี่ยนใจ สามารถกดยกเลิกได้ทันที', 'The store has not accepted yet. You can cancel anytime.')}
                   </Text>
                 </View>
                 <TouchableOpacity
                   style={styles.prominentCancelActionBtn}
                   onPress={() => setShowCancelModal(true)}
                   activeOpacity={0.8}
-                  accessibilityLabel="กดยกเลิกคำสั่งซื้อ"
+                  accessibilityLabel={tr('กดยกเลิกคำสั่งซื้อ', 'Cancel order')}
                 >
-                  <Text style={styles.prominentCancelActionText}>✕ ยกเลิกออเดอร์</Text>
+                  <Text style={styles.prominentCancelActionText}>{tr('✕ ยกเลิกออเดอร์', '✕ Cancel Order')}</Text>
                 </TouchableOpacity>
               </View>
             )}
@@ -710,8 +784,8 @@ export default function OrderTrackingScreen() {
         {isPaymentPending && (
           <View style={styles.paymentSection}>
             <View style={styles.paymentHeaderRow}>
-              <Text style={styles.paymentHeaderTitle}>📱 ชำระเงินผ่านพร้อมเพย์ (QR Code)</Text>
-              <Text style={styles.unpaidTag}>รอชำระเงิน</Text>
+              <Text style={styles.paymentHeaderTitle}>{tr('📱 ชำระเงินผ่านพร้อมเพย์ (QR Code)', '📱 PromptPay QR Payment')}</Text>
+              <Text style={styles.unpaidTag}>{tr('รอชำระเงิน', 'Awaiting Payment')}</Text>
             </View>
 
             <PromptPayQRCodeCard
@@ -725,8 +799,8 @@ export default function OrderTrackingScreen() {
               onPickSlip={handlePickSlip}
               onSubmitSlip={handleSubmitSlip}
               submitting={uploadingSlip}
-              submitLabel={`⚡ ยืนยันและตรวจสลิปอัตโนมัติ (฿${totalAmount.toFixed(0)})`}
-              disabledLabel="🔒 กรุณาแนบภาพสลิปโอนเงินก่อนยืนยันคำสั่งซื้อ"
+              submitLabel={tr(`⚡ ยืนยันและตรวจสลิปอัตโนมัติ (฿${totalAmount.toFixed(0)})`, `⚡ Verify Payment Slip (฿${totalAmount.toFixed(0)})`)}
+              disabledLabel={tr('🔒 กรุณาแนบภาพสลิปโอนเงินก่อนยืนยันคำสั่งซื้อ', '🔒 Please attach your bank slip first')}
               statusBanner={slipStatusBanner}
               theme="light"
             />
@@ -737,43 +811,50 @@ export default function OrderTrackingScreen() {
         <View style={styles.card}>
           <View style={styles.cardHeaderRow}>
             <Text style={styles.cardTitle}>
-              {meta.shopEmoji} {meta.serviceType === 'parcel' ? 'จุดรับพัสดุ' : meta.serviceType === 'mart' ? 'สถานที่ซื้อของ' : meta.serviceType === 'car' || meta.serviceType === 'bike' ? 'จุดรับผู้โดยสาร' : 'ร้านอาหาร'}
+              {meta.shopEmoji}{' '}
+              {meta.serviceType === 'parcel'
+                ? tr('จุดรับพัสดุ', 'Pickup Point')
+                : meta.serviceType === 'mart'
+                ? tr('สถานที่ซื้อของ', 'Store / Market')
+                : meta.serviceType === 'car' || meta.serviceType === 'bike'
+                ? tr('จุดรับผู้โดยสาร', 'Pickup Point')
+                : tr('ร้านอาหาร', 'Restaurant')}
             </Text>
             {shopPhone ? (
               <TouchableOpacity
-                onPress={() => callPhoneNumber(shopPhone, o.shop_name || 'ร้านค้า')}
+                onPress={() => callPhoneNumber(shopPhone, o.shop_name || tr('ร้านค้า', 'Store'))}
               >
-                <Text style={styles.callLink}>📞 โทรติดต่อ</Text>
+                <Text style={styles.callLink}>{tr('📞 โทรติดต่อ', '📞 Call')}</Text>
               </TouchableOpacity>
             ) : null}
           </View>
-          <Text style={styles.shopNameText}>{o.shop_name || order.shop_name || 'ร้านอาหาร Dumri'}</Text>
-          <Text style={styles.shopAddrText}>{o.pickup_address || o.shop_address || 'ที่อยู่ร้านค้าตามพิกัด'}</Text>
+          <Text style={styles.shopNameText}>{o.shop_name || order.shop_name || tr('ร้านอาหาร Dumri', 'Dumri Restaurant')}</Text>
+          <Text style={styles.shopAddrText}>{o.pickup_address || o.shop_address || tr('ที่อยู่ร้านค้าตามพิกัด', 'Store location on map')}</Text>
         </View>
 
         {/* Rider Info Card */}
         <View style={styles.card}>
           <View style={styles.cardHeaderRow}>
             <Text style={styles.cardTitle}>
-              {meta.vehicleTileType === 'car' ? '🚗' : '🛵'} {meta.driverLabel}ผู้ให้บริการ
+              {meta.vehicleTileType === 'car' ? '🚗' : '🛵'} {meta.driverLabel}{tr('ผู้ให้บริการ', '')}
             </Text>
             <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
               <TouchableOpacity
                 onPress={() => router.push(`/(customer)/support?tab=driver&orderId=${orderId}` as any)}
               >
-                <Text style={styles.callLink}>💬 แชท</Text>
+                <Text style={styles.callLink}>{tr('💬 แชท', '💬 Chat')}</Text>
               </TouchableOpacity>
               {(riderPhone || o.rider_phone || order.rider_phone) ? (
                 <TouchableOpacity
                   onPress={() => callPhoneNumber(riderPhone || o.rider_phone || order.rider_phone, meta.driverLabel)}
                 >
-                  <Text style={styles.callLink}>📞 โทร</Text>
+                  <Text style={styles.callLink}>{tr('📞 โทร', '📞 Call')}</Text>
                 </TouchableOpacity>
               ) : null}
             </View>
           </View>
           <Text style={styles.riderNameText}>
-            {riderName || o.rider_name || order.rider_name || `กำลังจัดสรร${meta.driverLabel}...`}
+            {riderName || o.rider_name || order.rider_name || tr(`กำลังจัดสรร${meta.driverLabel}...`, `Assigning ${meta.driverLabel}...`)}
           </Text>
           {(riderPlate || o.rider_plate || order.rider_plate || riderModel) ? (
             <View style={{ marginTop: 4 }}>
@@ -782,7 +863,7 @@ export default function OrderTrackingScreen() {
                 {[
                   riderModel || null,
                   (riderPlate || o.rider_plate || order.rider_plate)
-                    ? `ทะเบียน ${riderPlate || o.rider_plate || order.rider_plate}`
+                    ? `${tr('ทะเบียน', 'Plate')} ${riderPlate || o.rider_plate || order.rider_plate}`
                     : null,
                 ]
                   .filter(Boolean)
@@ -795,21 +876,33 @@ export default function OrderTrackingScreen() {
         {/* Destination Card */}
         <View style={styles.card}>
           <Text style={styles.cardTitle}>
-            📍 {meta.serviceType === 'car' || meta.serviceType === 'bike' ? 'จุดหมายปลายทางของคุณ' : meta.serviceType === 'parcel' ? 'ที่อยู่จัดส่งพัสดุ' : 'ที่อยู่จัดส่งของคุณ'}
+            📍{' '}
+            {meta.serviceType === 'car' || meta.serviceType === 'bike'
+              ? tr('จุดหมายปลายทางของคุณ', 'Your Destination')
+              : meta.serviceType === 'parcel'
+              ? tr('ที่อยู่จัดส่งพัสดุ', 'Parcel Delivery Address')
+              : tr('ที่อยู่จัดส่งของคุณ', 'Delivery Address')}
           </Text>
           <Text style={styles.dropAddrText}>{dropAddress}</Text>
           {dropDetail && (
-            <Text style={styles.dropDetailText}>รายละเอียด: {dropDetail}</Text>
+            <Text style={styles.dropDetailText}>{tr('รายละเอียด: ', 'Details: ')}{dropDetail}</Text>
           )}
           {contactPhone && (
-            <Text style={styles.dropPhoneText}>เบอร์โทรติดต่อ: {contactPhone}</Text>
+            <Text style={styles.dropPhoneText}>{tr('เบอร์โทรติดต่อ: ', 'Contact Phone: ')}{contactPhone}</Text>
           )}
         </View>
 
         {/* Items Card */}
         <View style={styles.card}>
           <Text style={styles.cardTitle}>
-            {meta.shopEmoji} {meta.serviceType === 'parcel' ? 'รายละเอียดพัสดุ' : meta.serviceType === 'car' || meta.serviceType === 'bike' ? 'รายละเอียดการเดินทาง' : meta.serviceType === 'mart' ? 'รายการสินค้าที่ฝากซื้อ' : 'รายการอาหาร'}
+            {meta.shopEmoji}{' '}
+            {meta.serviceType === 'parcel'
+              ? tr('รายละเอียดพัสดุ', 'Parcel Details')
+              : meta.serviceType === 'car' || meta.serviceType === 'bike'
+              ? tr('รายละเอียดการเดินทาง', 'Trip Details')
+              : meta.serviceType === 'mart'
+              ? tr('รายการสินค้าที่ฝากซื้อ', 'Shopping List')
+              : tr('รายการอาหาร', 'Order Items')}
           </Text>
 
           {meta.serviceType === 'mart' && (
@@ -832,7 +925,10 @@ export default function OrderTrackingScreen() {
                   ...makeFontStyle('900', 'thai'),
                 }}
               >
-                ⚠️ คำเตือนสำคัญเมื่อไรเดอร์แจ้งยอดสินค้าในแชท!
+                {tr(
+                  '⚠️ คำเตือนสำคัญเมื่อไรเดอร์แจ้งยอดสินค้าในแชท!',
+                  '⚠️ Important Safety Warning When Rider Sends Price in Chat!'
+                )}
               </Text>
               <Text
                 style={{
@@ -842,7 +938,10 @@ export default function OrderTrackingScreen() {
                   ...makeFontStyle('800', 'thai'),
                 }}
               >
-                ไรเดอร์ต้องถ่ายรูป "สินค้าจริงคู่กับป้าย QR พร้อมเพย์หน้าร้าน" ส่งในแอปทุกครั้ง กรุณาเช็กว่า "ชื่อบัญชีพร้อมเพย์ต้องตรงกับชื่อร้าน/แม่ค้า ห้ามโอนเข้าชื่อบัญชีไรเดอร์เด็ดขาด" (ส่วนค่าส่งจ่ายไรเดอร์เมื่อของถึงมือ)
+                {tr(
+                  'ไรเดอร์ต้องถ่ายรูป "สินค้าจริงคู่กับป้าย QR พร้อมเพย์หน้าร้าน" ส่งในแอปทุกครั้ง กรุณาเช็กว่า "ชื่อบัญชีพร้อมเพย์ต้องตรงกับชื่อร้าน/แม่ค้า ห้ามโอนเข้าชื่อบัญชีไรเดอร์เด็ดขาด" (ส่วนค่าส่งจ่ายไรเดอร์เมื่อของถึงมือ)',
+                  'Rider must photo the items next to the store QR sign. Verify the PromptPay name matches the shop owner — NEVER transfer item money to the rider\'s account (pay delivery fee on arrival).'
+                )}
               </Text>
             </View>
           )}
@@ -872,27 +971,28 @@ export default function OrderTrackingScreen() {
 
           {/* Pricing calculations */}
           <View style={styles.priceRow}>
-            <Text style={styles.priceLabel}>ค่าอาหาร</Text>
+            <Text style={styles.priceLabel}>{tr('ค่าอาหาร', 'Subtotal')}</Text>
             <Text style={styles.priceVal}>{subtotal} ฿</Text>
           </View>
           <View style={styles.priceRow}>
             <Text style={styles.priceLabel}>
-              ค่าจัดส่ง ({distanceKm} กม.)
+              {tr(`ค่าจัดส่ง (${distanceKm} กม.)`, `Delivery Fee (${distanceKm} km)`)}
             </Text>
             <Text style={styles.priceVal}>{deliveryFee} ฿</Text>
           </View>
           <View style={styles.priceRow}>
-            <Text style={styles.priceLabel}>ค่าบริการระบบ</Text>
+            <Text style={styles.priceLabel}>{tr('ค่าบริการระบบ', 'Platform Fee')}</Text>
             <Text style={styles.priceVal}>{platformFee} ฿</Text>
           </View>
           <View style={styles.divider} />
           <View style={styles.priceTotalRow}>
-            <Text style={styles.priceTotalLabel}>ยอดรวมทั้งสิ้น</Text>
-            <Text style={styles.priceTotalVal}>{totalAmount} บาท</Text>
+            <Text style={styles.priceTotalLabel}>{tr('ยอดรวมทั้งสิ้น', 'Total Amount')}</Text>
+            <Text style={styles.priceTotalVal}>{tr(`${totalAmount} บาท`, `฿${totalAmount}`)}</Text>
           </View>
           <View style={styles.paymentMethodRow}>
             <Text style={styles.paymentMethodText}>
-              วิธีชำระเงิน: {paymentMethod === 'cash' ? '💵 เงินสด' : '📱 พร้อมเพย์/โอนเงิน'}
+              {tr('วิธีชำระเงิน: ', 'Payment: ')}
+              {paymentMethod === 'cash' ? tr('💵 เงินสด', '💵 Cash') : tr('📱 พร้อมเพย์/โอนเงิน', '📱 PromptPay QR')}
             </Text>
             <Text
               style={[
@@ -900,7 +1000,7 @@ export default function OrderTrackingScreen() {
                 paymentStatus === 'paid' ? styles.paidBadge : styles.unpaidBadge,
               ]}
             >
-              {paymentStatus === 'paid' ? 'ชำระแล้ว' : 'ยังไม่ชำระ'}
+              {paymentStatus === 'paid' ? tr('ชำระแล้ว', 'Paid') : tr('ยังไม่ชำระ', 'Unpaid')}
             </Text>
           </View>
         </View>
@@ -912,7 +1012,9 @@ export default function OrderTrackingScreen() {
             onPress={() => setShowCancelModal(true)}
             activeOpacity={0.8}
           >
-            <Text style={styles.cancelOrderBtnText}>✕ ยกเลิกคำสั่งซื้อนี้ (ก่อนร้านรับออเดอร์)</Text>
+            <Text style={styles.cancelOrderBtnText}>
+              {tr('✕ ยกเลิกคำสั่งซื้อนี้ (ก่อนร้านรับออเดอร์)', '✕ Cancel Order (Before Store Accepts)')}
+            </Text>
           </TouchableOpacity>
         )}
       </ScrollView>
@@ -926,15 +1028,19 @@ export default function OrderTrackingScreen() {
       >
         <View style={styles.modalOverlay}>
           <View style={styles.modalBox}>
-            <Text style={styles.modalTitle}>ยืนยันการยกเลิกคำสั่งซื้อ</Text>
+            <Text style={styles.modalTitle}>{tr('ยืนยันการยกเลิกคำสั่งซื้อ', 'Confirm Order Cancellation')}</Text>
             <Text style={styles.modalSub}>
-              ร้านค้ายังไม่ได้รับออเดอร์ คุณสามารถกดยกเลิกคำสั่งซื้อได้ฟรี โปรดเลือกหรือระบุเหตุผล
+              {tr(
+                'ร้านค้ายังไม่ได้รับออเดอร์ คุณสามารถกดยกเลิกคำสั่งซื้อได้ฟรี โปรดเลือกหรือระบุเหตุผล',
+                'The store has not accepted yet. Please select or provide a reason to cancel for free.'
+              )}
             </Text>
 
             {/* Quick Reason Chips */}
             <View style={styles.cancelReasonChipsWrap}>
               {CANCEL_REASONS.map((reason, idx) => {
-                const isSelected = cancelReason === reason;
+                const isSelected = cancelReason === reason || cancelReason === CANCEL_REASONS_EN[reason];
+                const displayReason = tr(reason, CANCEL_REASONS_EN[reason] || reason);
                 return (
                   <TouchableOpacity
                     key={idx}
@@ -942,7 +1048,7 @@ export default function OrderTrackingScreen() {
                       styles.cancelReasonChip,
                       isSelected && styles.cancelReasonChipActive,
                     ]}
-                    onPress={() => setCancelReason(reason)}
+                    onPress={() => setCancelReason(displayReason)}
                     activeOpacity={0.7}
                   >
                     <Text
@@ -951,7 +1057,7 @@ export default function OrderTrackingScreen() {
                         isSelected && styles.cancelReasonChipTextActive,
                       ]}
                     >
-                      {reason}
+                      {displayReason}
                     </Text>
                   </TouchableOpacity>
                 );
@@ -960,7 +1066,7 @@ export default function OrderTrackingScreen() {
 
             <TextInput
               style={styles.reasonInput}
-              placeholder="ระบุเหตุผลเพิ่มเติม (ไม่บังคับ)..."
+              placeholder={tr('ระบุเหตุผลเพิ่มเติม (ไม่บังคับ)...', 'Additional reason (optional)...')}
               placeholderTextColor="#94A3B8"
               multiline
               numberOfLines={2}
@@ -973,7 +1079,7 @@ export default function OrderTrackingScreen() {
                 style={styles.modalCancelBtn}
                 onPress={() => setShowCancelModal(false)}
               >
-                <Text style={styles.modalCancelBtnText}>ย้อนกลับ</Text>
+                <Text style={styles.modalCancelBtnText}>{tr('ย้อนกลับ', 'Back')}</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={styles.modalConfirmCancelBtn}
@@ -983,7 +1089,7 @@ export default function OrderTrackingScreen() {
                 {cancelling ? (
                   <ActivityIndicator color="#FFFFFF" />
                 ) : (
-                  <Text style={styles.modalConfirmCancelBtnText}>ยืนยันยกเลิก</Text>
+                  <Text style={styles.modalConfirmCancelBtnText}>{tr('ยืนยันยกเลิก', 'Confirm Cancel')}</Text>
                 )}
               </TouchableOpacity>
             </View>
@@ -1001,7 +1107,9 @@ export default function OrderTrackingScreen() {
         <View style={styles.modalOverlay}>
           <View style={styles.modalBox}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-              <Text style={styles.modalTitle}><Text style={{ color: '#FACC15' }}>★</Text> ให้คะแนนและรีวิว</Text>
+              <Text style={styles.modalTitle}>
+                <Text style={{ color: '#FACC15' }}>★</Text> {tr('ให้คะแนนและรีวิว', 'Rate & Review')}
+              </Text>
               <TouchableOpacity onPress={() => setShowReviewModal(false)}>
                 <Text style={{ color: '#A1A1AA', fontSize: 18, fontWeight: '700' }}>✕</Text>
               </TouchableOpacity>
@@ -1009,7 +1117,10 @@ export default function OrderTrackingScreen() {
 
             {/* Merchant Rating */}
             <Text style={styles.reviewSectionLabel}>
-              🏪 รสชาติและคุณภาพอาหาร ({order.shop_name || o.shop_name || 'ร้านอาหาร'})
+              {tr(
+                `🏪 รสชาติและคุณภาพอาหาร (${order.shop_name || o.shop_name || 'ร้านอาหาร'})`,
+                `🏪 Food Taste & Quality (${order.shop_name || o.shop_name || 'Restaurant'})`
+              )}
             </Text>
             <View style={styles.starsRow}>
               {[1, 2, 3, 4, 5].map((star) => (
@@ -1023,7 +1134,9 @@ export default function OrderTrackingScreen() {
 
             {/* Merchant Quick Tags */}
             <View style={styles.reviewChipsRow}>
-              {['+ อาหารอร่อยมาก', '+ ร้อนๆ สดใหม่', '+ ปริมาณคุ้มค่า', '+ สะอาด ตรงปก'].map((chip, idx) => (
+              {MERCHANT_REVIEW_CHIPS.map((chipObj, idx) => {
+                const chip = tr(chipObj.th, chipObj.en);
+                return (
                 <TouchableOpacity
                   key={idx}
                   style={styles.reviewChipPill}
@@ -1034,12 +1147,13 @@ export default function OrderTrackingScreen() {
                 >
                   <Text style={styles.reviewChipPillText}>{chip}</Text>
                 </TouchableOpacity>
-              ))}
+                );
+              })}
             </View>
 
             <TextInput
               style={styles.reviewInput}
-              placeholder="ข้อเสนอแนะถึงร้านอาหาร เช่น อาหารอร่อยมาก ร้อนๆ..."
+              placeholder={tr('ข้อเสนอแนะถึงร้านอาหาร เช่น อาหารอร่อยมาก ร้อนๆ...', 'Feedback for restaurant...')}
               placeholderTextColor="#71717A"
               value={merchantComment}
               onChangeText={setMerchantComment}
@@ -1048,7 +1162,10 @@ export default function OrderTrackingScreen() {
 
             {/* Rider Rating */}
             <Text style={[styles.reviewSectionLabel, { marginTop: 14 }]}>
-              🛵 บริการของไรเดอร์ ({order.rider_name || o.rider_name || meta.driverLabel})
+              {tr(
+                `🛵 บริการของไรเดอร์ (${order.rider_name || o.rider_name || meta.driverLabel})`,
+                `🛵 Rider Service (${order.rider_name || o.rider_name || meta.driverLabel})`
+              )}
             </Text>
             <View style={styles.starsRow}>
               {[1, 2, 3, 4, 5].map((star) => (
@@ -1062,7 +1179,9 @@ export default function OrderTrackingScreen() {
 
             {/* Rider Quick Tags */}
             <View style={styles.reviewChipsRow}>
-              {['+ ส่งไว รวดเร็วทันใจ', '+ สุภาพ บริการดีมาก', '+ โทรแจ้งก่อนส่ง', '+ ขับขี่ปลอดภัย'].map((chip, idx) => (
+              {RIDER_REVIEW_CHIPS.map((chipObj, idx) => {
+                const chip = tr(chipObj.th, chipObj.en);
+                return (
                 <TouchableOpacity
                   key={idx}
                   style={styles.reviewChipPill}
@@ -1073,12 +1192,13 @@ export default function OrderTrackingScreen() {
                 >
                   <Text style={styles.reviewChipPillText}>{chip}</Text>
                 </TouchableOpacity>
-              ))}
+                );
+              })}
             </View>
 
             <TextInput
               style={styles.reviewInput}
-              placeholder="ข้อเสนอแนะถึงไรเดอร์ เช่น ส่งไว พูดจาสุภาพ..."
+              placeholder={tr('ข้อเสนอแนะถึงไรเดอร์ เช่น ส่งไว พูดจาสุภาพ...', 'Feedback for rider...')}
               placeholderTextColor="#71717A"
               value={riderComment}
               onChangeText={setRiderComment}
@@ -1090,7 +1210,7 @@ export default function OrderTrackingScreen() {
                 style={styles.modalCancelBtn}
                 onPress={() => setShowReviewModal(false)}
               >
-                <Text style={styles.modalCancelBtnText}>ยกเลิก</Text>
+                <Text style={styles.modalCancelBtnText}>{tr('ยกเลิก', 'Cancel')}</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={styles.confirmReviewBtn}
@@ -1100,7 +1220,7 @@ export default function OrderTrackingScreen() {
                 {submittingReview ? (
                   <ActivityIndicator color="#000000" />
                 ) : (
-                  <Text style={styles.confirmReviewBtnText}>ส่งคะแนนรีวิว</Text>
+                  <Text style={styles.confirmReviewBtnText}>{tr('ส่งคะแนนรีวิว', 'Submit Review')}</Text>
                 )}
               </TouchableOpacity>
             </View>

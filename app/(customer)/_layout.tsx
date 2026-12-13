@@ -10,6 +10,7 @@ import { ComplaintService } from '../../src/services/complaintService';
 import { OrderChatService } from '../../src/services/orderChatService';
 import { getSafeTabBarPaddingBottom } from '../../src/hooks/useSafeSheetPadding';
 import { isRoleAllowedInCurrentApp, isSingleRoleApp } from '../../src/config/appVariant';
+import { useLanguage } from '../../src/context/LanguageContext';
 
 function CustomerTabBarIcon({
   name,
@@ -123,6 +124,7 @@ function CustomerTabBarIcon({
 }
 
 export default function CustomerTabsLayout() {
+  const { t } = useLanguage();
   const { session, profile, loading, signOut } = useAuth();
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -264,28 +266,28 @@ export default function CustomerTabsLayout() {
       <Tabs.Screen
         name="index"
         options={{
-          title: 'หน้าแรก',
+          title: t('nav.home'),
           tabBarIcon: ({ focused }) => <CustomerTabBarIcon name="home" focused={focused} />,
         }}
       />
       <Tabs.Screen
         name="orders"
         options={{
-          title: 'รายการสั่งซื้อ',
+          title: t('nav.orders'),
           tabBarIcon: ({ focused }) => <CustomerTabBarIcon name="orders" focused={focused} />,
         }}
       />
       <Tabs.Screen
         name="support"
         options={{
-          title: 'ข้อความ',
+          title: t('nav.messages'),
           tabBarIcon: ({ focused }) => <CustomerTabBarIcon name="chat" focused={focused} showBadge={hasUnreadMessages} />,
         }}
       />
       <Tabs.Screen
         name="profile"
         options={{
-          title: 'บัญชีของฉัน',
+          title: t('nav.account'),
           tabBarIcon: ({ focused }) => <CustomerTabBarIcon name="user" focused={focused} />,
         }}
       />

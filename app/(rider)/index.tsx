@@ -38,7 +38,6 @@ import { showAlert } from '../../src/utils/alert';
 import { ReportIssueModal } from '../../src/components/ReportIssueModal';
 import {
   OrderVoiceAlertService,
-  ALERT_VOICE_TEXT,
   ALERT_RIDER_READY_VOICE_TEXT,
 } from '../../src/services/orderVoiceAlertService';
 import { RiderProfileService } from '../../src/services/riderProfileService';
@@ -103,7 +102,6 @@ export default function RiderHomeScreen() {
     order_no: string;
     shop_name: string;
   } | null>(null);
-  const [testingReadyVoice, setTestingReadyVoice] = useState(false);
   const [activeOngoingJob, setActiveOngoingJob] = useState<DemoOrder | null>(null);
   const [activeRiderOrders, setActiveRiderOrders] = useState<DemoOrder[]>([]);
   const [activeJobsCount, setActiveJobsCount] = useState<number>(0);
@@ -1015,78 +1013,6 @@ export default function RiderHomeScreen() {
           </TouchableOpacity>
         )}
 
-        {/* 100% Payout Guarantee Banner */}
-        <View style={styles.guaranteeBanner}>
-          <Text style={styles.guaranteeIcon}>🛡️</Text>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.guaranteeTitle}>รับค่ารอบเต็ม 100% ทุกออเดอร์</Text>
-            <Text style={styles.guaranteeSub}>
-              ค่าจัดส่งเป็นของไรเดอร์ทั้งหมด + รับโบนัส 1 บาท ทุก 2 ออเดอร์
-            </Text>
-          </View>
-        </View>
-
-        {/* Voice Alert Card for Rider */}
-        <View style={styles.voiceAlertCard}>
-          <View style={styles.voiceAlertHeader}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <Text style={{ fontSize: 18 }}>🔊</Text>
-              <Text style={styles.voiceAlertTitle}>เสียงแจ้งเตือนออเดอร์ใหม่</Text>
-            </View>
-            <View
-              style={[
-                styles.voiceAlertPill,
-                isOnline ? styles.voiceAlertPillActive : styles.voiceAlertPillInactive,
-              ]}
-            >
-              <Text
-                style={[
-                  styles.voiceAlertPillText,
-                  isOnline ? styles.voiceAlertPillTextActive : styles.voiceAlertPillTextInactive,
-                ]}
-              >
-                {isOnline ? '🟢 พร้อมส่งเสียง' : '🔴 ปิดเสียง (ออฟไลน์)'}
-              </Text>
-            </View>
-          </View>
-          <Text style={styles.voiceAlertBody}>
-            เมื่อมีลูกค้าสั่งอาหารใหม่ ระบบจะส่งเสียงผู้ชายขี้เล่นพูดว่า{' '}
-            <Text style={{ color: '#0F172A', fontWeight: '800' }}>
-              "{ALERT_VOICE_TEXT}"
-            </Text>{' '}
-            แม้ปิดหน้าจอ เพื่อไม่ให้ไรเดอร์พลาดรับงาน
-          </Text>
-          <TouchableOpacity
-            style={styles.voiceTestBtn}
-            onPress={async () => {
-              await OrderVoiceAlertService.testVoiceAlert();
-            }}
-            activeOpacity={0.8}
-          >
-            <Text style={styles.voiceTestBtnText}>
-              🔊 ทดสอบเสียงงานใหม่: "{ALERT_VOICE_TEXT}"
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.voiceTestBtn, styles.voiceTestReadyBtn]}
-            onPress={async () => {
-              setTestingReadyVoice(true);
-              try {
-                await OrderVoiceAlertService.testRiderReadyAlert();
-              } finally {
-                setTimeout(() => setTestingReadyVoice(false), 2500);
-              }
-            }}
-            activeOpacity={0.8}
-          >
-            <Text style={styles.voiceTestReadyBtnText}>
-              {testingReadyVoice ? '🔊 กำลังส่งเสียง: ' : '📦 ทดสอบเสียงพร้อมส่ง: '}
-              "{ALERT_RIDER_READY_VOICE_TEXT}"
-            </Text>
-          </TouchableOpacity>
-        </View>
-
         {/* Food Ready Alert Banner */}
         {foodReadyAlert && (
           <View style={styles.foodReadyAlertBanner}>
@@ -1979,88 +1905,6 @@ const styles = StyleSheet.create({
     color: '#64748B',
     fontWeight: '600',
   },
-  guaranteeBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#FEF9C3',
-    borderWidth: 1,
-    borderColor: '#FACC15',
-    borderRadius: 14,
-    padding: 12,
-    marginBottom: 16,
-  },
-  voiceAlertCard: {
-    backgroundColor: '#F8FAFC',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    borderRadius: 14,
-    padding: 14,
-    marginBottom: 16,
-    gap: 10,
-  },
-  voiceAlertHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  voiceAlertTitle: {
-    color: '#0F172A',
-    fontSize: 13,
-    fontWeight: '800',
-  },
-  voiceAlertPill: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 8,
-    borderWidth: 1,
-  },
-  voiceAlertPillActive: {
-    backgroundColor: '#DCFCE7',
-    borderColor: '#86EFAC',
-  },
-  voiceAlertPillInactive: {
-    backgroundColor: '#FEE2E2',
-    borderColor: '#FCA5A5',
-  },
-  voiceAlertPillText: {
-    fontSize: 10,
-    fontWeight: '800',
-  },
-  voiceAlertPillTextActive: {
-    color: '#15803D',
-  },
-  voiceAlertPillTextInactive: {
-    color: '#DC2626',
-  },
-  voiceAlertBody: {
-    color: '#475569',
-    fontSize: 12,
-    lineHeight: 18,
-  },
-  voiceTestBtn: {
-    backgroundColor: '#F1F5F9',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    borderRadius: 10,
-    paddingVertical: 9,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  voiceTestBtnText: {
-    color: '#0F172A',
-    fontSize: 12,
-    fontWeight: '800',
-  },
-  voiceTestReadyBtn: {
-    marginTop: 8,
-    backgroundColor: '#FACC15',
-    borderColor: '#FACC15',
-  },
-  voiceTestReadyBtnText: {
-    color: '#000000',
-    fontSize: 12,
-    fontWeight: '800',
-  },
   foodReadyAlertBanner: {
     backgroundColor: '#FEF9C3',
     borderWidth: 1,
@@ -2101,20 +1945,6 @@ const styles = StyleSheet.create({
     color: '#000000',
     fontSize: 12,
     fontWeight: '800',
-  },
-  guaranteeIcon: {
-    fontSize: 24,
-    marginRight: 10,
-  },
-  guaranteeTitle: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: '#854D0E',
-    marginBottom: 2,
-  },
-  guaranteeSub: {
-    fontSize: 13,
-    color: '#713F12',
   },
   sectionHeader: {
     flexDirection: 'row',
@@ -2457,6 +2287,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     borderRadius: 18,
     maxWidth: 165,
+    overflow: 'hidden',
   },
   gpsPulseDot: {
     width: 6,
@@ -2469,6 +2300,7 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
     color: '#0F172A',
+    flexShrink: 1,
   },
   locationStrip: {
     flexDirection: 'row',

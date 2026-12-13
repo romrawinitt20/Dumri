@@ -14,7 +14,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
 import { useRouter } from 'expo-router';
 import { useAuth } from '../src/context/AuthContext';
-import { useUserLocation } from '../src/utils/userLocation';
+import { useUserLocation, isLocatingPlaceholder } from '../src/utils/userLocation';
 import { calculateDistanceKm, LAUNCH_HUB_COORDINATES } from '../src/utils/pricing';
 import { PlatformSettingsService } from '../src/services/platformSettingsService';
 import { LaundryService, type PublicLaundryProvider } from '../src/services/laundryService';
@@ -31,9 +31,11 @@ import { TabIcon } from '../src/components/TabIcon';
 import { useSafeSheetPadding } from '../src/hooks/useSafeSheetPadding';
 import { showAlert } from '../src/utils/alert';
 import { makeFontStyle } from '../src/theme/typography';
+import { useLanguage } from '../src/context/LanguageContext';
 
 export default function LaundryOrderCreateScreen() {
   const router = useRouter();
+  const { language, tr } = useLanguage();
   const { profile } = useAuth();
   const { coords, locationName, refreshLocation } = useUserLocation();
   const sheetBottomPad = useSafeSheetPadding(24);
@@ -56,7 +58,7 @@ export default function LaundryOrderCreateScreen() {
   const [feeSettings, setFeeSettings] = useState(() => PlatformSettingsService.getSettingsSync());
 
   useEffect(() => {
-    if (locationName && !pickupAddress) {
+    if (locationName && !isLocatingPlaceholder(locationName) && !pickupAddress) {
       setPickupAddress(locationName);
     }
   }, [locationName, pickupAddress]);
@@ -139,20 +141,36 @@ export default function LaundryOrderCreateScreen() {
         label: p.shop_name,
         sublabel:
           p.laundry_provider_mode === 'owner_managed'
-            ? `ร้านซักผ้าดูแลเอง • ${p.is_open ? 'เปิดรับงาน' : 'ปิดชั่วคราว'}`
-            : `พาร์ทเนอร์ KYC @ ตู้ซัก 24 ชม. • ${p.is_open ? 'เปิดรับงาน' : 'ปิดชั่วคราว'}`,
+            ? tr(
+                `ร้านซักผ้าดูแลเอง • ${p.is_open ? 'เปิดรับงาน' : 'ปิดชั่วคราว'}`,
+                `Store-managed laundry • ${p.is_open ? 'Open' : 'Temporarily closed'}`
+              )
+            : tr(
+                `พาร์ทเนอร์ KYC @ ตู้ซัก 24 ชม. • ${p.is_open ? 'เปิดรับงาน' : 'ปิดชั่วคราว'}`,
+                `KYC Washer @ 24h Laundromat • ${p.is_open ? 'Open' : 'Temporarily closed'}`
+              ),
       })),
-    [providers]
+    [providers, language]
   );
 
   const weightOptions: SelectOption<number>[] = useMemo(
     () =>
       LAUNDRY_WEIGHT_OPTIONS.map((w) => ({
         value: w.value,
-        label: w.label,
-        sublabel: w.sublabel,
+        label:
+          language === 'en'
+            ? w.value <= 20
+              ? `Up to ${w.value} kg`
+              : `${w.value} kg (+฿5/kg over 20 kg)`
+            : w.label,
+        sublabel:
+          language === 'en'
+            ? w.value > 20
+              ? 'Split drum / car recommended'
+              : `Recommended ${w.tierCode} drum`
+            : w.sublabel,
       })),
-    []
+    [language]
   );
 
   const detergentOptions: SelectOption<number>[] = useMemo(
@@ -161,10 +179,13 @@ export default function LaundryOrderCreateScreen() {
         value: o.value,
         label:
           o.value === 0
-            ? o.label
-            : `${o.label} (${o.value * (selectedProvider?.detergent_sachet_price ?? 5)}฿)`,
+            ? tr(o.label, '0 sachets (bring my own)')
+            : tr(
+                `${o.label} (${o.value * (selectedProvider?.detergent_sachet_price ?? 5)}฿)`,
+                `${o.value} ${o.value === 1 ? 'sachet' : 'sachets'} (฿${o.value * (selectedProvider?.detergent_sachet_price ?? 5)})`
+              ),
       })),
-    [selectedProvider]
+    [selectedProvider, language]
   );
 
   const softenerOptions: SelectOption<number>[] = useMemo(
@@ -173,10 +194,13 @@ export default function LaundryOrderCreateScreen() {
         value: o.value,
         label:
           o.value === 0
-            ? o.label
-            : `${o.label} (${o.value * (selectedProvider?.softener_sachet_price ?? 5)}฿)`,
+            ? tr(o.label, '0 sachets (bring my own)')
+            : tr(
+                `${o.label} (${o.value * (selectedProvider?.softener_sachet_price ?? 5)}฿)`,
+                `${o.value} ${o.value === 1 ? 'sachet' : 'sachets'} (฿${o.value * (selectedProvider?.softener_sachet_price ?? 5)})`
+              ),
       })),
-    [selectedProvider]
+    [selectedProvider, language]
   );
 
   const handlePickBasketPhoto = async (useCamera: boolean) => {
@@ -184,7 +208,10 @@ export default function LaundryOrderCreateScreen() {
       if (useCamera && Platform.OS !== 'web') {
         const perm = await ImagePicker.requestCameraPermissionsAsync();
         if (perm.status !== 'granted') {
-          showAlert('ต้องการสิทธิ์กล้อง', 'กรุณาอนุญาตการใช้กล้องเพื่อถ่ายรูปตะกร้าผ้า');
+          showAlert(
+            tr('ต้องการสิทธิ์กล้อง', 'Camera Permission Required'),
+            tr('กรุณาอนุญาตการใช้กล้องเพื่อถ่ายรูปตะกร้าผ้า', 'Please allow camera access to photograph your laundry basket.')
+          );
           return;
         }
       }
@@ -205,29 +232,47 @@ export default function LaundryOrderCreateScreen() {
         setBasketPhotoBase64(asset.base64 ? `data:image/jpeg;base64,${asset.base64}` : null);
       }
     } catch (err: any) {
-      showAlert('เลือกรูปไม่สำเร็จ', err?.message || 'กรุณาลองใหม่อีกครั้ง');
+      showAlert(
+        tr('เลือกรูปไม่สำเร็จ', 'Failed to Select Image'),
+        err?.message || tr('กรุณาลองใหม่อีกครั้ง', 'Please try again')
+      );
     }
   };
 
   const handleSubmit = async () => {
     if (!profile?.id) {
-      showAlert('กรุณาเข้าสู่ระบบ', 'เข้าสู่ระบบด้วยบัญชีลูกค้าก่อนเรียกบริการซัก-อบผ้า');
+      showAlert(
+        tr('กรุณาเข้าสู่ระบบ', 'Sign In Required'),
+        tr('เข้าสู่ระบบด้วยบัญชีลูกค้าก่อนเรียกบริการซัก-อบผ้า', 'Please sign in with a customer account before booking laundry.')
+      );
       return;
     }
     if (!selectedProvider) {
-      showAlert('ยังไม่มีร้านซัก-อบผ้าเปิดให้บริการ', 'โปรดรอร้านซักผ้าหรือพาร์ทเนอร์ผ่าน KYC ในพื้นที่ของคุณ');
+      showAlert(
+        tr('ยังไม่มีร้านซัก-อบผ้าเปิดให้บริการ', 'No Laundry Providers Available'),
+        tr('โปรดรอร้านซักผ้าหรือพาร์ทเนอร์ผ่าน KYC ในพื้นที่ของคุณ', 'Please wait for verified laundry partners to open in your area.')
+      );
       return;
     }
     if (!selectedProvider.is_open) {
-      showAlert('ร้านปิดรับงานชั่วคราว', 'กรุณาเลือกร้านซักผ้าหรือพาร์ทเนอร์รายอื่นที่กำลังเปิดรับงาน');
+      showAlert(
+        tr('ร้านปิดรับงานชั่วคราว', 'Provider Temporarily Closed'),
+        tr('กรุณาเลือกร้านซักผ้าหรือพาร์ทเนอร์รายอื่นที่กำลังเปิดรับงาน', 'Please select another open laundry provider.')
+      );
       return;
     }
     if (!basketPhotoUri && !basketPhotoBase64) {
-      showAlert('กรุณาถ่ายรูปตะกร้าผ้า', 'ระบบต้องแนบรูปตะกร้าผ้าจริงให้ร้านและไรเดอร์ดูก่อนเริ่มรับงาน');
+      showAlert(
+        tr('กรุณาถ่ายรูปตะกร้าผ้า', 'Basket Photo Required'),
+        tr('ระบบต้องแนบรูปตะกร้าผ้าจริงให้ร้านและไรเดอร์ดูก่อนเริ่มรับงาน', 'Please attach a photo of your laundry basket for the rider and washer.')
+      );
       return;
     }
     if (!pocketChecked) {
-      showAlert('กรุณายืนยันการตรวจกระเป๋าผ้า', 'โปรดติ๊กยืนยันว่าได้ตรวจกระเป๋าเสื้อกางเกงและแยกผ้าสีตกเรียบร้อยแล้ว');
+      showAlert(
+        tr('กรุณายืนยันการตรวจกระเป๋าผ้า', 'Safety Check Required'),
+        tr('โปรดติ๊กยืนยันว่าได้ตรวจกระเป๋าเสื้อกางเกงและแยกผ้าสีตกเรียบร้อยแล้ว', 'Please confirm pockets are checked and color-bleed items are separated.')
+      );
       return;
     }
 
@@ -235,9 +280,9 @@ export default function LaundryOrderCreateScreen() {
       setSubmitting(true);
       const created = await LaundryService.createLaundryOrder({
         customerId: Number(profile.id),
-        customerName: profile.full_name || 'ลูกค้า DUMRI',
+        customerName: profile.full_name || tr('ลูกค้า DUMRI', 'DUMRI Customer'),
         customerPhone: profile.phone || '',
-        pickupAddress: pickupAddress.trim() || locationName || 'จุดรับผ้าตามพิกัด GPS',
+        pickupAddress: pickupAddress.trim() || locationName || tr('จุดรับผ้าตามพิกัด GPS', 'GPS pickup pin'),
         pickupLat: userLat,
         pickupLng: userLng,
         provider: selectedProvider,
@@ -253,7 +298,10 @@ export default function LaundryOrderCreateScreen() {
       });
       router.replace(`/laundry-order?id=${created.id}` as any);
     } catch (err: any) {
-      showAlert('ส่งคำสั่งซักไม่สำเร็จ', err?.message || 'กรุณาลองใหม่อีกครั้ง');
+      showAlert(
+        tr('ส่งคำสั่งซักไม่สำเร็จ', 'Failed to Create Order'),
+        err?.message || tr('กรุณาลองใหม่อีกครั้ง', 'Please try again')
+      );
     } finally {
       setSubmitting(false);
     }
@@ -269,12 +317,14 @@ export default function LaundryOrderCreateScreen() {
         <View style={styles.headerTitleWrap}>
           <ServiceTileSvgIcon type="laundry" size={30} />
           <View style={{ flex: 1 }}>
-            <Text style={styles.headerTitle}>บริการซัก-อบผ้า DUMRI</Text>
-            <Text style={styles.headerSub}>ค่าส่ง 2 ขาตามเรตส่งอาหาร · จ่าย QR หลังเช็กถังจริง</Text>
+            <Text style={styles.headerTitle}>{tr('บริการซัก-อบผ้า DUMRI', 'DUMRI Wash & Dry')}</Text>
+            <Text style={styles.headerSub}>
+              {tr('ค่าส่ง 2 ขาตามเรตส่งอาหาร · จ่าย QR หลังเช็กถังจริง', 'Standard 2-way delivery rate · Pay QR after drum check')}
+            </Text>
           </View>
         </View>
         <View style={styles.skyPill}>
-          <Text style={styles.skyPillText}>GP 0% ค่าตู้</Text>
+          <Text style={styles.skyPillText}>{tr('GP 0% ค่าตู้', '0% Machine GP')}</Text>
         </View>
       </View>
 
@@ -286,16 +336,22 @@ export default function LaundryOrderCreateScreen() {
         {loadingProviders ? (
           <View style={styles.centerBox}>
             <ActivityIndicator size="large" color="#0284C7" />
-            <Text style={styles.mutedText}>กำลังค้นหาร้านซักผ้าและพาร์ทเนอร์ที่ผ่าน KYC...</Text>
+            <Text style={styles.mutedText}>
+              {tr('กำลังค้นหาร้านซักผ้าและพาร์ทเนอร์ที่ผ่าน KYC...', 'Finding KYC-verified laundry providers...')}
+            </Text>
           </View>
         ) : providers.length === 0 ? (
           <View style={styles.card}>
             <View style={{ alignItems: 'center', paddingVertical: 18, gap: 10 }}>
               <ServiceTileSvgIcon type="laundry" size={48} />
-              <Text style={styles.cardTitle}>ยังไม่มีร้านซัก-อบผ้าเปิดให้บริการในพื้นที่</Text>
+              <Text style={styles.cardTitle}>
+                {tr('ยังไม่มีร้านซัก-อบผ้าเปิดให้บริการในพื้นที่', 'No Laundry Providers Open Nearby')}
+              </Text>
               <Text style={[styles.mutedText, { textAlign: 'center', lineHeight: 20 }]}>
-                ระบบเปิดรับเฉพาะร้านซักผ้าและพาร์ทเนอร์ที่ผ่านการยืนยันตัวตน (KYC) จริงเท่านั้น
-                สามารถสมัครเป็นผู้รับซักผ้าหารายได้เสริมได้ที่แอป Dumri Merchant
+                {tr(
+                  'ระบบเปิดรับเฉพาะร้านซักผ้าและพาร์ทเนอร์ที่ผ่านการยืนยันตัวตน (KYC) จริงเท่านั้น สามารถสมัครเป็นผู้รับซักผ้าหารายได้เสริมได้ที่แอป Dumri Merchant',
+                  'Only KYC-verified laundry shops & partners are listed. Partner sign-ups are available on the Dumri Merchant app.'
+                )}
               </Text>
             </View>
           </View>
@@ -303,23 +359,26 @@ export default function LaundryOrderCreateScreen() {
           <>
             {/* 1. Provider Picker (Dropdown) */}
             <View style={styles.card}>
-              <Text style={styles.sectionTitle}>1. เลือกร้านซักผ้า / พาร์ทเนอร์รับซัก</Text>
+              <Text style={styles.sectionTitle}>{tr('1. เลือกร้านซักผ้า / พาร์ทเนอร์รับซัก', '1. Select Laundry Shop / Partner')}</Text>
               <CompactSelectDropdown
                 options={providerOptions}
                 value={selectedProvider?.user_id ?? 0}
                 onSelect={(v) => setSelectedProviderId(Number(v))}
-                title="เลือกร้านซักผ้าหรือพาร์ทเนอร์"
-                placeholder="เลือกร้านใกล้บ้าน"
+                title={tr('เลือกร้านซักผ้าหรือพาร์ทเนอร์', 'Choose Laundry Provider')}
+                placeholder={tr('เลือกร้านใกล้บ้าน', 'Select nearby store')}
               />
               {selectedProvider && (
                 <View style={styles.infoBannerSky}>
                   <Text style={styles.infoBannerSkyTitle}>
                     {selectedProvider.laundry_provider_mode === 'owner_managed'
-                      ? 'ร้านซักผ้าดูแลโดยเจ้าของร้าน (ล็อกพิกัดร้าน)'
-                      : 'พาร์ทเนอร์รับซักอิสระ (ผ่าน KYC) @ ตู้สะดวกซัก 24 ชม.'}
+                      ? tr('ร้านซักผ้าดูแลโดยเจ้าของร้าน (ล็อกพิกัดร้าน)', 'Owner-managed laundry shop (verified store pin)')
+                      : tr('พาร์ทเนอร์รับซักอิสระ (ผ่าน KYC) @ ตู้สะดวกซัก 24 ชม.', 'KYC Freelance Partner @ 24h Coin Laundromat')}
                   </Text>
                   <Text style={styles.infoBannerSkySub}>
-                    ระยะทาง {distanceKm} กม. • ขาไปรับ ฿{quote.baseLegFee} + ขาส่งคืน ฿{quote.baseLegFee}
+                    {tr(
+                      `ระยะทาง ${distanceKm} กม. • ขาไปรับ ฿${quote.baseLegFee} + ขาส่งคืน ฿${quote.baseLegFee}`,
+                      `Distance ${distanceKm} km • Pickup leg ฿${quote.baseLegFee} + Return leg ฿${quote.baseLegFee}`
+                    )}
                   </Text>
                 </View>
               )}
@@ -328,49 +387,52 @@ export default function LaundryOrderCreateScreen() {
             {/* 2. Pickup Location */}
             <View style={styles.card}>
               <View style={styles.rowBetween}>
-                <Text style={styles.sectionTitle}>2. จุดรับและส่งคืนตะกร้าผ้า</Text>
+                <Text style={styles.sectionTitle}>{tr('2. จุดรับและส่งคืนตะกร้าผ้า', '2. Pickup & Return Address')}</Text>
                 <TouchableOpacity onPress={() => refreshLocation()}>
-                  <Text style={styles.linkText}>อัปเดต GPS</Text>
+                  <Text style={styles.linkText}>{tr('อัปเดต GPS', 'Refresh GPS')}</Text>
                 </TouchableOpacity>
               </View>
               <TextInput
                 style={styles.input}
                 value={pickupAddress}
                 onChangeText={setPickupAddress}
-                placeholder="ระบุบ้านเลขที่ / ซอย / จุดสังเกต"
+                placeholder={tr('ระบุบ้านเลขที่ / ซอย / จุดสังเกต', 'House no. / street / landmark')}
                 placeholderTextColor="#94A3B8"
               />
             </View>
 
             {/* 3. Weight Estimate, Service Mode, Sachets */}
             <View style={styles.card}>
-              <Text style={styles.sectionTitle}>3. น้ำหนักผ้าคร่าวๆ · โหมดบริการ · ซองน้ำยา</Text>
+              <Text style={styles.sectionTitle}>{tr('3. น้ำหนักผ้าคร่าวๆ · โหมดบริการ · ซองน้ำยา', '3. Weight Estimate · Service · Sachets')}</Text>
               <CompactSelectDropdown
-                label="ประมาณน้ำหนักผ้า (เพื่อเลือกขนาดถังและรถไรเดอร์)"
+                label={tr('ประมาณน้ำหนักผ้า (เพื่อเลือกขนาดถังและรถไรเดอร์)', 'Estimated Laundry Weight')}
                 options={weightOptions}
                 value={estimatedWeightKg}
                 onSelect={(v) => setEstimatedWeightKg(Number(v))}
-                title="เลือกช่วงน้ำหนักผ้าคร่าวๆ"
+                title={tr('เลือกช่วงน้ำหนักผ้าคร่าวๆ', 'Select Estimated Weight')}
               />
               {quote.overweightKg > 0 && (
                 <View style={styles.warnBanner}>
                   <Text style={styles.warnText}>
-                    น้ำหนักเกิน 20 กก. ({quote.overweightKg} กก. × ฿{feeSettings.laundry_overweight_per_kg ?? 5}/กก./ขา) — แนะนำแยกเป็น 2 ถังหรือให้รถยนต์รับงาน
+                    {tr(
+                      `น้ำหนักเกิน 20 กก. (${quote.overweightKg} กก. × ฿${feeSettings.laundry_overweight_per_kg ?? 5}/กก./ขา) — แนะนำแยกเป็น 2 ถังหรือให้รถยนต์รับงาน`,
+                      `Overweight > 20 kg (${quote.overweightKg} kg × ฿${feeSettings.laundry_overweight_per_kg ?? 5}/kg/leg) — splitting drums or car delivery recommended.`
+                    )}
                   </Text>
                 </View>
               )}
 
-              <Text style={styles.fieldLabel}>รูปแบบบริการคนซัก</Text>
+              <Text style={styles.fieldLabel}>{tr('รูปแบบบริการคนซัก', 'Washer Service Option')}</Text>
               <View style={styles.modeGrid}>
                 <TouchableOpacity
                   style={[styles.modeBtn, serviceMode === 'wash_dry' && styles.modeBtnActive]}
                   onPress={() => setServiceMode('wash_dry')}
                 >
                   <Text style={[styles.modeTitle, serviceMode === 'wash_dry' && styles.modeTitleActive]}>
-                    ซัก-อบ
+                    {tr('ซัก-อบ', 'Wash & Dry')}
                   </Text>
                   <Text style={[styles.modePrice, serviceMode === 'wash_dry' && styles.modeTitleActive]}>
-                    ค่าบริการ ฿{feeSettings.laundry_wash_dry_fee ?? 20}
+                    {tr(`ค่าบริการ ฿${feeSettings.laundry_wash_dry_fee ?? 20}`, `Service fee ฿${feeSettings.laundry_wash_dry_fee ?? 20}`)}
                   </Text>
                 </TouchableOpacity>
                 <TouchableOpacity
@@ -388,7 +450,7 @@ export default function LaundryOrderCreateScreen() {
                       serviceMode === 'wash_dry_fold' && styles.modeTitleActive,
                     ]}
                   >
-                    ซัก-อบ-พับ
+                    {tr('ซัก-อบ-พับ', 'Wash, Dry & Fold')}
                   </Text>
                   <Text
                     style={[
@@ -396,7 +458,7 @@ export default function LaundryOrderCreateScreen() {
                       serviceMode === 'wash_dry_fold' && styles.modeTitleActive,
                     ]}
                   >
-                    ค่าบริการ ฿{feeSettings.laundry_wash_dry_fold_fee ?? 30}
+                    {tr(`ค่าบริการ ฿${feeSettings.laundry_wash_dry_fold_fee ?? 30}`, `Service fee ฿${feeSettings.laundry_wash_dry_fold_fee ?? 30}`)}
                   </Text>
                 </TouchableOpacity>
               </View>
@@ -404,20 +466,26 @@ export default function LaundryOrderCreateScreen() {
               <View style={styles.twoCol}>
                 <View style={{ flex: 1 }}>
                   <CompactSelectDropdown
-                    label={`น้ำยาซัก (ซองละ ฿${selectedProvider?.detergent_sachet_price ?? 5})`}
+                    label={tr(
+                      `น้ำยาซัก (ซองละ ฿${selectedProvider?.detergent_sachet_price ?? 5})`,
+                      `Detergent (฿${selectedProvider?.detergent_sachet_price ?? 5}/pack)`
+                    )}
                     options={detergentOptions}
                     value={detergentQty}
                     onSelect={(v) => setDetergentQty(Number(v))}
-                    title="จำนวนซองน้ำยาซักผ้า"
+                    title={tr('จำนวนซองน้ำยาซักผ้า', 'Detergent Sachets')}
                   />
                 </View>
                 <View style={{ flex: 1 }}>
                   <CompactSelectDropdown
-                    label={`ปรับผ้านุ่ม (ซองละ ฿${selectedProvider?.softener_sachet_price ?? 5})`}
+                    label={tr(
+                      `ปรับผ้านุ่ม (ซองละ ฿${selectedProvider?.softener_sachet_price ?? 5})`,
+                      `Softener (฿${selectedProvider?.softener_sachet_price ?? 5}/pack)`
+                    )}
                     options={softenerOptions}
                     value={softenerQty}
                     onSelect={(v) => setSoftenerQty(Number(v))}
-                    title="จำนวนซองน้ำยาปรับผ้านุ่ม"
+                    title={tr('จำนวนซองน้ำยาปรับผ้านุ่ม', 'Softener Sachets')}
                   />
                 </View>
               </View>
@@ -425,16 +493,21 @@ export default function LaundryOrderCreateScreen() {
 
             {/* 4. Mandatory Photo #1 + Safety Checkbox */}
             <View style={styles.card}>
-              <Text style={styles.sectionTitle}>4. ถ่ายรูปตะกร้าผ้าจริง (หลักฐานจุดที่ 1 — บังคับ)</Text>
+              <Text style={styles.sectionTitle}>
+                {tr('4. ถ่ายรูปตะกร้าผ้าจริง (หลักฐานจุดที่ 1 — บังคับ)', '4. Basket Photo (Mandatory Step 1 Proof)')}
+              </Text>
               <Text style={styles.mutedText}>
-                ถ่ายเห็นปริมาณผ้าในตะกร้าเพื่อให้ร้านและไรเดอร์ประเมินขนาดถังและรถรับส่งได้ตรงกัน
+                {tr(
+                  'ถ่ายเห็นปริมาณผ้าในตะกร้าเพื่อให้ร้านและไรเดอร์ประเมินขนาดถังและรถรับส่งได้ตรงกัน',
+                  'Take a clear photo of your laundry basket so washer and rider agree on drum size and vehicle.'
+                )}
               </Text>
               {basketPhotoUri ? (
                 <Image source={{ uri: basketPhotoUri }} style={styles.previewImg} resizeMode="cover" />
               ) : (
                 <View style={styles.emptyPhotoBox}>
                   <TabIcon name="camera" size={26} color="#0284C7" />
-                  <Text style={styles.emptyPhotoText}>ยังไม่มีรูปตะกร้าผ้า</Text>
+                  <Text style={styles.emptyPhotoText}>{tr('ยังไม่มีรูปตะกร้าผ้า', 'No basket photo yet')}</Text>
                 </View>
               )}
               <View style={styles.twoCol}>
@@ -442,13 +515,13 @@ export default function LaundryOrderCreateScreen() {
                   style={styles.photoBtnOutline}
                   onPress={() => handlePickBasketPhoto(true)}
                 >
-                  <Text style={styles.photoBtnOutlineText}>ถ่ายรูปกล้อง</Text>
+                  <Text style={styles.photoBtnOutlineText}>{tr('ถ่ายรูปกล้อง', 'Take Photo')}</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={styles.photoBtnOutline}
                   onPress={() => handlePickBasketPhoto(false)}
                 >
-                  <Text style={styles.photoBtnOutlineText}>เลือกจากคลังภาพ</Text>
+                  <Text style={styles.photoBtnOutlineText}>{tr('เลือกจากคลังภาพ', 'Choose from Library')}</Text>
                 </TouchableOpacity>
               </View>
 
@@ -461,7 +534,10 @@ export default function LaundryOrderCreateScreen() {
                   {pocketChecked ? <Text style={styles.checkboxTick}>✓</Text> : null}
                 </View>
                 <Text style={styles.checkboxLabel}>
-                  ยืนยันว่าตรวจกระเป๋าเสื้อกางเกงแล้ว ไม่มีของมีค่า/เอกสารสำคัญ และแยกผ้าสีตกด้วยตนเอง
+                  {tr(
+                    'ยืนยันว่าตรวจกระเป๋าเสื้อกางเกงแล้ว ไม่มีของมีค่า/เอกสารสำคัญ และแยกผ้าสีตกด้วยตนเอง',
+                    'I confirm all pockets are empty, no valuables inside, and color-bleed clothes are separated.'
+                  )}
                 </Text>
               </TouchableOpacity>
 
@@ -469,7 +545,7 @@ export default function LaundryOrderCreateScreen() {
                 style={[styles.input, { marginTop: 10 }]}
                 value={customerNote}
                 onChangeText={setCustomerNote}
-                placeholder="หมายเหตุถึงคนซัก (เช่น แยกถังผ้าขาว / อบร้อนปานกลาง)"
+                placeholder={tr('หมายเหตุถึงคนซัก (เช่น แยกถังผ้าขาว / อบร้อนปานกลาง)', 'Note to washer (e.g. separate whites / medium heat)')}
                 placeholderTextColor="#94A3B8"
               />
             </View>
@@ -477,47 +553,62 @@ export default function LaundryOrderCreateScreen() {
             {/* 5. Transparent Price Summary Card (Style A) */}
             <View style={styles.card}>
               <View style={styles.rowBetween}>
-                <Text style={styles.sectionTitle}>สรุปยอดประเมินเบื้องต้น</Text>
+                <Text style={styles.sectionTitle}>{tr('สรุปยอดประเมินเบื้องต้น', 'Estimated Cost Summary')}</Text>
                 <View style={styles.emeraldPill}>
-                  <Text style={styles.emeraldPillText}>GP 0% ค่าตู้ &amp; ซอง</Text>
+                  <Text style={styles.emeraldPillText}>{tr('GP 0% ค่าตู้ & ซอง', '0% Machine GP')}</Text>
                 </View>
               </View>
 
               <View style={styles.billRow}>
                 <Text style={styles.billLabel}>
-                  ค่าหยอดตู้จริง ({selectedTier?.label} · ซัก {quote.washCoinFee}฿ + อบ {quote.dryCoinFee}฿)
+                  {tr(
+                    `ค่าหยอดตู้จริง (${selectedTier?.label} · ซัก ${quote.washCoinFee}฿ + อบ ${quote.dryCoinFee}฿)`,
+                    `Machine coins (${selectedTier?.tier_code || ''} · Wash ฿${quote.washCoinFee} + Dry ฿${quote.dryCoinFee})`
+                  )}
                 </Text>
                 <Text style={styles.billVal}>฿{quote.coinTotal.toFixed(2)}</Text>
               </View>
               <View style={styles.billRow}>
                 <Text style={styles.billLabel}>
-                  ซองน้ำยาซัก {detergentQty} + ปรับผ้านุ่ม {softenerQty} ซอง
+                  {tr(
+                    `ซองน้ำยาซัก ${detergentQty} + ปรับผ้านุ่ม ${softenerQty} ซอง`,
+                    `Detergent ${detergentQty} + Softener ${softenerQty} sachets`
+                  )}
                 </Text>
                 <Text style={styles.billVal}>฿{quote.sachetTotal.toFixed(2)}</Text>
               </View>
               <View style={styles.billRow}>
                 <Text style={styles.billLabel}>
-                  ค่าบริการคนซัก ({serviceMode === 'wash_dry_fold' ? 'ซัก-อบ-พับ' : 'ซัก-อบ'})
+                  {tr(
+                    `ค่าบริการคนซัก (${serviceMode === 'wash_dry_fold' ? 'ซัก-อบ-พับ' : 'ซัก-อบ'})`,
+                    `Washer service (${serviceMode === 'wash_dry_fold' ? 'Wash, Dry & Fold' : 'Wash & Dry'})`
+                  )}
                 </Text>
                 <Text style={styles.billVal}>฿{quote.serviceFee.toFixed(2)}</Text>
               </View>
               <View style={styles.billRow}>
                 <Text style={styles.billLabel}>
-                  ค่าส่งไรเดอร์ 2 ขา ({distanceKm} กม. · ขาละ ฿{quote.leg1DeliveryFee})
+                  {tr(
+                    `ค่าส่งไรเดอร์ 2 ขา (${distanceKm} กม. · ขาละ ฿${quote.leg1DeliveryFee})`,
+                    `2-Way Rider Delivery (${distanceKm} km · ฿${quote.leg1DeliveryFee}/leg)`
+                  )}
                 </Text>
                 <Text style={styles.billVal}>฿{quote.deliveryTotal.toFixed(2)}</Text>
               </View>
               <View style={styles.billRow}>
-                <Text style={styles.billLabel}>ค่าระบบ DUMRI</Text>
+                <Text style={styles.billLabel}>{tr('ค่าระบบ DUMRI', 'DUMRI Platform Fee')}</Text>
                 <Text style={styles.billVal}>฿{quote.customerPlatformFee.toFixed(2)}</Text>
               </View>
 
               <View style={styles.billDivider} />
               <View style={styles.rowBetween}>
                 <View>
-                  <Text style={styles.totalLabel}>ยอดประเมินรวม</Text>
+                  <Text style={styles.totalLabel}>{tr('ยอดประเมินรวม', 'Estimated Total')}</Text>
                   <Text style={styles.mutedSmall}>
-                    ยังไม่จ่ายตอนนี้ • ชำระ PromptPay QR 100% หลังคนซักเช็กถังจริง
+                    {tr(
+                      'ยังไม่จ่ายตอนนี้ • ชำระ PromptPay QR 100% หลังคนซักเช็กถังจริง',
+                      'Pay ฿0 now • PromptPay QR after washer verifies actual weight'
+                    )}
                   </Text>
                 </View>
                 <Text style={styles.totalVal}>฿{quote.totalAmount.toFixed(2)}</Text>
@@ -532,7 +623,9 @@ export default function LaundryOrderCreateScreen() {
               {submitting ? (
                 <ActivityIndicator color="#FFFFFF" />
               ) : (
-                <Text style={styles.submitBtnText}>ส่งคำสั่งซัก-อบผ้า (เรียกไรเดอร์ไปรับ)</Text>
+                <Text style={styles.submitBtnText}>
+                  {tr('ส่งคำสั่งซัก-อบผ้า (เรียกไรเดอร์ไปรับ)', 'Submit Laundry Order (Call Rider)')}
+                </Text>
               )}
             </TouchableOpacity>
           </>

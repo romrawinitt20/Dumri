@@ -20,7 +20,7 @@ import {
   LAUNCH_HUB_COORDINATES,
   resolveFoodDeliveryDistanceAndFee,
 } from '../src/utils/pricing';
-import { useUserLocation } from '../src/utils/userLocation';
+import { useUserLocation, isLocatingPlaceholder } from '../src/utils/userLocation';
 import { CleanLineIcon, ServiceTileSvgIcon } from '../src/components/CustomerGrabIcons';
 import { makeFontStyle } from '../src/theme/typography';
 import { useSafeSheetPadding } from '../src/hooks/useSafeSheetPadding';
@@ -33,9 +33,11 @@ import {
 import { MenuService } from '../src/services/menuService';
 import { getMaxOrderableQuantity, isMenuItemSoldOut } from '../src/utils/menuStock';
 import type { MenuItem } from '../src/types/database.types';
+import { useLanguage } from '../src/context/LanguageContext';
 
 export default function CustomerCartScreen() {
   const router = useRouter();
+  const { tr } = useLanguage();
   const {
     items,
     subtotal,
@@ -130,7 +132,7 @@ export default function CustomerCartScreen() {
           >
             <CleanLineIcon name="arrow-left" size={22} color="#111827" />
           </TouchableOpacity>
-          <Text style={styles.headerTitle}>ตะกร้าอาหาร</Text>
+          <Text style={styles.headerTitle}>{tr('ตะกร้าอาหาร', 'Your Cart')}</Text>
           <View style={styles.headerIconBtn} />
         </View>
 
@@ -138,16 +140,19 @@ export default function CustomerCartScreen() {
           <View style={styles.emptyCircle}>
             <Text style={{ fontSize: 44 }}>🛒</Text>
           </View>
-          <Text style={styles.emptyTitle}>ยังไม่มีสินค้าในตะกร้า</Text>
+          <Text style={styles.emptyTitle}>{tr('ยังไม่มีสินค้าในตะกร้า', 'Your cart is empty')}</Text>
           <Text style={styles.emptySub}>
-            เลือกร้านอาหารอร่อยใกล้ตัวคุณและเพิ่มเมนูโปรดลงในตะกร้าได้เลย
+            {tr(
+              'เลือกร้านอาหารอร่อยใกล้ตัวคุณและเพิ่มเมนูโปรดลงในตะกร้าได้เลย',
+              'Browse delicious restaurants nearby and add your favourite dishes.'
+            )}
           </Text>
           <TouchableOpacity
             style={styles.browseYellowBtn}
             onPress={() => router.replace('/(customer)')}
             activeOpacity={0.88}
           >
-            <Text style={styles.browseYellowBtnText}>เลือกดูร้านอาหาร</Text>
+            <Text style={styles.browseYellowBtnText}>{tr('เลือกดูร้านอาหาร', 'Browse Restaurants')}</Text>
           </TouchableOpacity>
         </View>
       </SafeAreaView>
@@ -170,9 +175,9 @@ export default function CustomerCartScreen() {
         </TouchableOpacity>
 
         <View style={{ alignItems: 'center' }}>
-          <Text style={styles.headerTitle}>ตะกร้าอาหาร</Text>
+          <Text style={styles.headerTitle}>{tr('ตะกร้าอาหาร', 'Your Cart')}</Text>
           <Text style={styles.headerShopSubtitle} numberOfLines={1}>
-            {merchantName || 'ร้านอาหารพาร์ทเนอร์'}
+            {merchantName || tr('ร้านอาหารพาร์ทเนอร์', 'Partner Restaurant')}
           </Text>
         </View>
 
@@ -198,10 +203,10 @@ export default function CustomerCartScreen() {
             </View>
             <View style={{ flex: 1 }}>
               <Text style={styles.shopNameBold} numberOfLines={1}>
-                {merchantName || 'ร้านอาหารพาร์ทเนอร์'}
+                {merchantName || tr('ร้านอาหารพาร์ทเนอร์', 'Partner Restaurant')}
               </Text>
               <Text style={styles.shopMetaRow}>
-                🕒 25-30 นาที • 📍 {estimatedDistance} กม.
+                {tr(`🕒 25-30 นาที • 📍 ${estimatedDistance} กม.`, `🕒 25-30 min • 📍 ${estimatedDistance} km`)}
               </Text>
             </View>
           </View>
@@ -217,7 +222,7 @@ export default function CustomerCartScreen() {
             }}
             activeOpacity={0.8}
           >
-            <Text style={styles.addMoreBtnText}>+ สั่งเพิ่ม</Text>
+            <Text style={styles.addMoreBtnText}>{tr('+ สั่งเพิ่ม', '+ Add items')}</Text>
           </TouchableOpacity>
         </View>
 
@@ -229,7 +234,7 @@ export default function CustomerCartScreen() {
             activeOpacity={0.85}
           >
             <Text style={[styles.deliveryModeBtnText, deliveryMode === 'delivery' && styles.deliveryModeBtnTextActive]}>
-              🛵 เดลิเวอรี (ส่งถึงที่)
+              {tr('🛵 เดลิเวอรี (ส่งถึงที่)', '🛵 Delivery')}
             </Text>
           </TouchableOpacity>
 
@@ -239,7 +244,7 @@ export default function CustomerCartScreen() {
             activeOpacity={0.85}
           >
             <Text style={[styles.deliveryModeBtnText, deliveryMode === 'pickup' && styles.deliveryModeBtnTextActive]}>
-              🛍️ รับเองที่ร้าน (Pick-up)
+              {tr('🛍️ รับเองที่ร้าน (Pick-up)', '🛍️ Self Pick-up')}
             </Text>
           </TouchableOpacity>
         </View>
@@ -251,9 +256,14 @@ export default function CustomerCartScreen() {
               <Text style={{ fontSize: 20 }}>🛍️</Text>
             </View>
             <View style={{ flex: 1 }}>
-              <Text style={styles.pickupBannerTitle}>รับอาหารเองที่ร้าน (ไม่มีค่าจัดส่ง ฿0)</Text>
+              <Text style={styles.pickupBannerTitle}>
+                {tr('รับอาหารเองที่ร้าน (ไม่มีค่าจัดส่ง ฿0)', 'Self Pick-up (฿0 delivery fee)')}
+              </Text>
               <Text style={styles.pickupBannerSub}>
-                บังคับชำระเงินผ่านระบบ • ไม่เกี่ยวกับไรเดอร์ • ไปรับที่ร้านได้ทันทีเมื่อปรุงเสร็จ
+                {tr(
+                  'บังคับชำระเงินผ่านระบบ • ไม่เกี่ยวกับไรเดอร์ • ไปรับที่ร้านได้ทันทีเมื่อปรุงเสร็จ',
+                  'In-app payment required • Pick up directly at the store once ready'
+                )}
               </Text>
             </View>
           </View>
@@ -267,18 +277,22 @@ export default function CustomerCartScreen() {
               <CleanLineIcon name="pin" size={18} color="#111827" />
             </View>
             <View style={{ flex: 1 }}>
-              <Text style={styles.locLabel}>จัดส่งไปที่</Text>
+              <Text style={styles.locLabel}>{tr('จัดส่งไปที่', 'Deliver to')}</Text>
               <Text style={styles.locAddress} numberOfLines={1}>
-                {locationName || 'ตำแหน่งปัจจุบันของคุณ'}
+                {locationName && !isLocatingPlaceholder(locationName)
+                  ? locationName
+                  : tr('กำลังจับพิกัดตำแหน่งปัจจุบัน...', 'Locating your current GPS...')}
               </Text>
             </View>
-            <Text style={styles.locChangeText}>ตรวจสอบหมุด ›</Text>
+            <Text style={styles.locChangeText}>{tr('ตรวจสอบหมุด ›', 'Check pin ›')}</Text>
           </TouchableOpacity>
         )}
 
         {/* Cart Items Section */}
         <View style={styles.cartItemsSection}>
-          <Text style={styles.sectionHeaderTitle}>รายการอาหารที่เลือก ({items.length} รายการ)</Text>
+          <Text style={styles.sectionHeaderTitle}>
+            {tr(`รายการอาหารที่เลือก (${items.length} รายการ)`, `Selected Items (${items.length})`)}
+          </Text>
           {items.map((cartItem) => (
             <View key={cartItem.id} style={styles.cartItemCard}>
               {cartItem.item.image_url ? (
@@ -316,7 +330,7 @@ export default function CustomerCartScreen() {
                       ...makeFontStyle('700'),
                     }}
                   >
-                    สต็อกคงเหลือ {Math.max(0, Number(cartItem.item.stock_quantity ?? 0))} ชิ้น
+                    {tr(`สต็อกคงเหลือ ${Math.max(0, Number(cartItem.item.stock_quantity ?? 0))} ชิ้น`, `Stock left: ${Math.max(0, Number(cartItem.item.stock_quantity ?? 0))}`)}
                   </Text>
                 )}
 
@@ -349,8 +363,11 @@ export default function CustomerCartScreen() {
                         .reduce((s, ci) => s + ci.quantity, 0);
                       if (getMaxOrderableQuantity(liveMenu, totalSameItem) <= 0) {
                         Alert.alert(
-                          'เกินจำนวนสต็อกคงเหลือ',
-                          `เมนู "${liveMenu.name}" คงเหลือเพียง ${liveMenu.stock_quantity ?? 0} ชิ้น`
+                          tr('เกินจำนวนสต็อกคงเหลือ', 'Stock Limit Reached'),
+                          tr(
+                            `เมนู "${liveMenu.name}" คงเหลือเพียง ${liveMenu.stock_quantity ?? 0} ชิ้น`,
+                            `Only ${liveMenu.stock_quantity ?? 0} left for "${liveMenu.name}".`
+                          )
                         );
                         return;
                       }
@@ -380,9 +397,12 @@ export default function CustomerCartScreen() {
               <Text style={{ fontSize: 18 }}>🌱</Text>
             </View>
             <View style={{ flex: 1 }}>
-              <Text style={styles.cutleryTitle}>ขอรับช้อนส้อมพลาสติก</Text>
+              <Text style={styles.cutleryTitle}>{tr('ขอรับช้อนส้อมพลาสติก', 'Request plastic cutlery')}</Text>
               <Text style={styles.cutlerySub}>
-                ร่วมมือลดขยะพลาสติก ร้านค้าจะไม่จัดส่งช้อนส้อมหากปิดตัวเลือกนี้
+                {tr(
+                  'ร่วมมือลดขยะพลาสติก ร้านค้าจะไม่จัดส่งช้อนส้อมหากปิดตัวเลือกนี้',
+                  'Help reduce plastic waste. Turn off if you do not need cutlery.'
+                )}
               </Text>
             </View>
           </View>
@@ -396,10 +416,10 @@ export default function CustomerCartScreen() {
 
         {/* Special Instructions Note */}
         <View style={styles.noteSection}>
-          <Text style={styles.noteLabel}>ข้อความหรือคำแนะนำเพิ่มเติมถึงร้านค้า</Text>
+          <Text style={styles.noteLabel}>{tr('ข้อความหรือคำแนะนำเพิ่มเติมถึงร้านค้า', 'Special instructions for restaurant')}</Text>
           <TextInput
             style={styles.noteInput}
-            placeholder="เช่น แยกพริก, ขอจานกระดาษ, วางไว้ที่โต๊ะ..."
+            placeholder={tr('เช่น แยกพริก, ขอจานกระดาษ, วางไว้ที่โต๊ะ...', 'e.g. Chili on the side, paper plates...')}
             placeholderTextColor="#9CA3AF"
             value={orderNote}
             onChangeText={setOrderNote}
@@ -414,10 +434,16 @@ export default function CustomerCartScreen() {
             </View>
             <View style={{ flex: 1 }}>
               <Text style={{ fontSize: 13, color: '#111827', ...makeFontStyle('800') }}>
-                นโยบายราคายุติธรรม DUMRI (ไม่มีโค้ดส่วนลด / ไม่มีส่งฟรี)
+                {tr(
+                  'นโยบายราคายุติธรรม DUMRI (ไม่มีโค้ดส่วนลด / ไม่มีส่งฟรี)',
+                  'DUMRI Fair Price Policy (No promo markups)'
+                )}
               </Text>
               <Text style={{ fontSize: 11.5, color: '#4B5563', marginTop: 2, lineHeight: 16 }}>
-                ราคาอาหารเท่าหน้าร้านจริง คิดค่าส่งตามระยะทางจริง และร้านค้าไม่ต้องบวกราคาเพิ่ม
+                {tr(
+                  'ราคาอาหารเท่าหน้าร้านจริง คิดค่าส่งตามระยะทางจริง และร้านค้าไม่ต้องบวกราคาเพิ่ม',
+                  'Same price as dine-in menu, transparent distance-based delivery fee.'
+                )}
               </Text>
             </View>
           </View>
@@ -427,12 +453,12 @@ export default function CustomerCartScreen() {
         {recommendedItems.length > 0 && (
           <>
             <View style={styles.upsellHeaderRow}>
-              <Text style={styles.upsellTitle}>เมนูแนะนำเพิ่มเติมจากร้านนี้</Text>
+              <Text style={styles.upsellTitle}>{tr('เมนูแนะนำเพิ่มเติมจากร้านนี้', 'Recommended from this store')}</Text>
               <TouchableOpacity
                 onPress={() => router.push(merchantId ? `/shop?id=${merchantId}` : '/(customer)')}
                 activeOpacity={0.7}
               >
-                <Text style={styles.seeAllText}>ดูทั้งหมด ›</Text>
+                <Text style={styles.seeAllText}>{tr('ดูทั้งหมด ›', 'See all ›')}</Text>
               </TouchableOpacity>
             </View>
 
@@ -461,11 +487,13 @@ export default function CustomerCartScreen() {
 
         {/* Price Breakdown Summary */}
         <View style={styles.summarySection}>
-          <Text style={styles.summaryHeading}>สรุปยอดคำสั่งซื้อ</Text>
+          <Text style={styles.summaryHeading}>{tr('สรุปยอดคำสั่งซื้อ', 'Order Summary')}</Text>
 
           <View style={styles.summaryRow}>
             <Text style={styles.summaryLabel}>
-              {vatCalc.vatEnabled ? 'ค่าอาหาร (ก่อน VAT)' : 'ค่าอาหารรวม'}
+              {vatCalc.vatEnabled
+                ? tr('ค่าอาหาร (ก่อน VAT)', 'Subtotal (excl. VAT)')
+                : tr('ค่าอาหารรวม', 'Subtotal')}
             </Text>
             <Text style={styles.summaryValue}>
               ฿{vatCalc.vatEnabled ? vatCalc.preVatAmount.toFixed(2) : subtotal}
@@ -475,7 +503,7 @@ export default function CustomerCartScreen() {
           {vatCalc.vatEnabled && vatCalc.vatAmount > 0 && (
             <View style={styles.summaryRow}>
               <Text style={styles.summaryLabel}>
-                ภาษีมูลค่าเพิ่มร้านค้า (VAT {vatCalc.vatRate}%)
+                {tr(`ภาษีมูลค่าเพิ่มร้านค้า (VAT ${vatCalc.vatRate}%)`, `Merchant VAT (${vatCalc.vatRate}%)`)}
               </Text>
               <Text style={styles.summaryValue}>฿{vatCalc.vatAmount.toFixed(2)}</Text>
             </View>
@@ -491,8 +519,8 @@ export default function CustomerCartScreen() {
               <View style={{ flex: 1 }}>
                 <Text style={styles.summaryLabel}>
                   {isPickup
-                    ? 'ค่าจัดส่ง (รับเองที่ร้าน)'
-                    : `ค่าจัดส่งตามระยะทาง (${estimatedDistance} กม.)`}
+                    ? tr('ค่าจัดส่ง (รับเองที่ร้าน)', 'Delivery Fee (Self Pick-up)')
+                    : tr(`ค่าจัดส่งตามระยะทาง (${estimatedDistance} กม.)`, `Delivery Fee (${estimatedDistance} km)`)}
                 </Text>
               </View>
             </View>
@@ -502,13 +530,13 @@ export default function CustomerCartScreen() {
                 isPickup && { color: '#16A34A', ...makeFontStyle('800') },
               ]}
             >
-              {isPickup ? 'ฟรี ฿0' : `฿${deliveryFee}`}
+              {isPickup ? tr('ฟรี ฿0', 'Free ฿0') : `฿${deliveryFee}`}
             </Text>
           </View>
 
           {platformFee > 0 && (
             <View style={styles.summaryRow}>
-              <Text style={styles.summaryLabel}>ค่าบริการระบบ (2฿/ออเดอร์)</Text>
+              <Text style={styles.summaryLabel}>{tr('ค่าบริการระบบ (2฿/ออเดอร์)', 'Platform Fee (฿2/order)')}</Text>
               <Text style={styles.summaryValue}>฿{platformFee}</Text>
             </View>
           )}
@@ -516,7 +544,7 @@ export default function CustomerCartScreen() {
           <View style={styles.summaryDivider} />
 
           <View style={styles.totalRow}>
-            <Text style={styles.totalLabel}>ยอดชำระสุทธิรวมทั้งสิ้น</Text>
+            <Text style={styles.totalLabel}>{tr('ยอดชำระสุทธิรวมทั้งสิ้น', 'Total Amount')}</Text>
             <Text style={styles.totalValue}>฿{totalAmount}</Text>
           </View>
         </View>
@@ -536,10 +564,16 @@ export default function CustomerCartScreen() {
             }}
           >
             <Text style={{ fontSize: 12.5, color: '#B91C1C', ...makeFontStyle('800') }}>
-              ⚠️ อยู่นอกพื้นที่ให้บริการของร้าน (เกิน 25 กม.) — ระยะจริง {estimatedDistance} กม. (ค่าส่ง ฿{distQuote.realDeliveryFee})
+              {tr(
+                `⚠️ อยู่นอกพื้นที่ให้บริการของร้าน (เกิน 25 กม.) — ระยะจริง ${estimatedDistance} กม. (ค่าส่ง ฿${distQuote.realDeliveryFee})`,
+                `⚠️ Out of delivery range (>25 km) — actual distance ${estimatedDistance} km (fee ฿${distQuote.realDeliveryFee})`
+              )}
             </Text>
             <Text style={{ fontSize: 11.5, color: '#7F1D1D', marginTop: 2 }}>
-              กรุณาขยับหมุดมาภายใน 25 กม. ในหน้าแรก หรือเปลี่ยนเป็นโหมดรับเองที่ร้านด้านบน
+              {tr(
+                'กรุณาขยับหมุดมาภายใน 25 กม. ในหน้าแรก หรือเปลี่ยนเป็นโหมดรับเองที่ร้านด้านบน',
+                'Please move your pin within 25 km on the home screen or switch to Self Pick-up above.'
+              )}
             </Text>
           </View>
         )}
@@ -562,10 +596,10 @@ export default function CustomerCartScreen() {
         >
           <Text style={[styles.checkoutYellowText, isOutOfRange && { color: '#64748B' }]}>
             {isOutOfRange
-              ? `อยู่นอกพื้นที่ส่ง (เกิน 25 กม.) • ฿${totalAmount}`
+              ? tr(`อยู่นอกพื้นที่ส่ง (เกิน 25 กม.) • ฿${totalAmount}`, `Out of range (>25 km) • ฿${totalAmount}`)
               : isPickup
-                ? `ชำระผ่านระบบ & ยืนยันรับที่ร้าน • ฿${totalAmount}`
-                : `ยืนยันการจัดส่ง • ฿${totalAmount}`}
+                ? tr(`ชำระผ่านระบบ & ยืนยันรับที่ร้าน • ฿${totalAmount}`, `Pay in-app & Confirm Pick-up • ฿${totalAmount}`)
+                : tr(`ยืนยันการจัดส่ง • ฿${totalAmount}`, `Checkout • ฿${totalAmount}`)}
           </Text>
         </TouchableOpacity>
       </View>

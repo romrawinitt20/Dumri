@@ -15,6 +15,7 @@ import { useRouter } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../src/lib/supabase';
 import { useAuth } from '../src/context/AuthContext';
+import { useLanguage } from '../src/context/LanguageContext';
 import { useUserLocation } from '../src/utils/userLocation';
 import { calculateDistanceKm, LAUNCH_HUB_COORDINATES } from '../src/utils/pricing';
 import { calculateRideFare, getRideVehicleOptions } from '../src/utils/ridePricing';
@@ -55,20 +56,20 @@ interface MarketOption {
 const MART_SAVED_DELIVERY_PIN_KEY = 'dumri_mart_saved_delivery_pin_v1';
 
 const PRESET_CHIPS = [
-  { name: 'ผักสดหอม', quantity: '1 กิโล' },
-  { name: 'มะนาวแป้นสด', quantity: '1 กิโล' },
-  { name: 'พริกขี้หนูสด', quantity: '5 ขีด' },
-  { name: 'ไข่ไก่เบอร์ 2', quantity: '1 แผง' },
-  { name: 'เนื้อหมูสันใน', quantity: '1 กิโล' },
-  { name: 'น้ำมันพืช', quantity: '1 ขวด' },
+  { name: 'ผักสดหอม', nameEn: 'Fresh Herbs & Veggies', quantity: '1 กิโล', quantityEn: '1 kg' },
+  { name: 'มะนาวแป้นสด', nameEn: 'Fresh Limes', quantity: '1 กิโล', quantityEn: '1 kg' },
+  { name: 'พริกขี้หนูสด', nameEn: 'Bird Eye Chilies', quantity: '5 ขีด', quantityEn: '500 g' },
+  { name: 'ไข่ไก่เบอร์ 2', nameEn: 'Chicken Eggs (#2)', quantity: '1 แผง', quantityEn: '1 tray' },
+  { name: 'เนื้อหมูสันใน', nameEn: 'Pork Tenderloin', quantity: '1 กิโล', quantityEn: '1 kg' },
+  { name: 'น้ำมันพืช', nameEn: 'Cooking Oil', quantity: '1 ขวด', quantityEn: '1 bottle' },
 ];
 
 const LANDMARK_QUICK_TAGS = [
-  'แผงผักสดในตลาด',
-  'แผงเนื้อหมู/ไก่',
-  'โซนของสดท้ายตลาด',
-  'หน้าทางเข้าตลาด',
-  'ตรงข้ามที่จอดรถ',
+  { th: 'แผงผักสดในตลาด', en: 'Fresh veggie stall in market' },
+  { th: 'แผงเนื้อหมู/ไก่', en: 'Pork / chicken stall' },
+  { th: 'โซนของสดท้ายตลาด', en: 'Fresh produce zone (back)' },
+  { th: 'หน้าทางเข้าตลาด', en: 'Market front entrance' },
+  { th: 'ตรงข้ามที่จอดรถ', en: 'Opposite parking lot' },
 ];
 
 const WEIGHT_PRESETS = [5, 10, 15, 20, 25, 30];
@@ -76,6 +77,7 @@ const WEIGHT_PRESETS = [5, 10, 15, 20, 25, 30];
 export default function CustomerMartScreen() {
   const router = useRouter();
   const { profile } = useAuth();
+  const { language, tr } = useLanguage();
   const { coords: userCoords, locationName: userLocName } = useUserLocation();
   const sheetBottomPad = useSafeSheetPadding(16);
 
@@ -92,7 +94,7 @@ export default function CustomerMartScreen() {
 
   const [shoppingItems, setShoppingItems] = useState<Array<{ id: number; name: string; quantity: string }>>([]);
   const [newItemName, setNewItemName] = useState('');
-  const [newItemQty, setNewItemQty] = useState('1 กิโล');
+  const [newItemQty, setNewItemQty] = useState(tr('1 กิโล', '1 kg'));
   const [orderNote, setOrderNote] = useState('');
   const [parcelWeightKg, setParcelWeightKg] = useState<number>(5);
   const [customWeightInput, setCustomWeightInput] = useState<string>('5');
@@ -124,6 +126,14 @@ export default function CustomerMartScreen() {
       if (searchDebounceRef.current) clearTimeout(searchDebounceRef.current);
     };
   }, []);
+
+  useEffect(() => {
+    setNewItemQty((prev) => {
+      if (language === 'en' && prev === '1 กิโล') return '1 kg';
+      if (language === 'th' && prev === '1 kg') return '1 กิโล';
+      return prev;
+    });
+  }, [language]);
 
   useEffect(() => {
     if (profile?.phone) {
@@ -161,7 +171,7 @@ export default function CustomerMartScreen() {
             return {
               id: String(row.place_key || `ordered-${idx}`),
               name: parsed.name || String(row.name).trim(),
-              address: String(row.address || parsed.address || 'พื้นที่ให้บริการ DUMRI').trim(),
+              address: String(row.address || parsed.address || tr('พื้นที่ให้บริการ DUMRI', 'DUMRI service area')).trim(),
               lat: Number(row.lat),
               lng: Number(row.lng),
               orderCount: Math.max(1, Number(row.order_count || 1)),
@@ -213,9 +223,9 @@ export default function CustomerMartScreen() {
     () => ({
       lat: LAUNCH_HUB_COORDINATES.siThat.lat,
       lng: LAUNCH_HUB_COORDINATES.siThat.lng,
-      addressText: 'อ.ศรีธาตุ จ.อุดรธานี',
+      addressText: tr('อ.ศรีธาตุ จ.อุดรธานี', 'Si That, Udon Thani'),
     }),
-    []
+    [tr]
   );
 
   const refOriginForCustomer = selectedMarket ?? defaultDistrictCoords;
@@ -233,7 +243,7 @@ export default function CustomerMartScreen() {
 
   const customerAddress = deliveryPin?.addressText ?? (
     userCoords && calculateDistanceKm(refOriginForCustomer.lat, refOriginForCustomer.lng, userCoords.lat, userCoords.lng) <= 45
-      ? (userLocName || 'บ้านของคุณ (พิกัด GPS)')
+      ? (userLocName || tr('บ้านของคุณ (พิกัด GPS)', 'Your home (GPS pin)'))
       : defaultDistrictCoords.addressText
   );
 
@@ -307,30 +317,37 @@ export default function CustomerMartScreen() {
 
   const landmarkDropdownOptions = useMemo<SelectOption<string>[]>(
     () => [
-      { value: '', label: 'เลือกจุดสังเกตด่วน (ไม่บังคับ)...', icon: '🏷️' },
-      ...LANDMARK_QUICK_TAGS.map((tag) => ({ value: tag, label: tag, icon: '📌' })),
+      { value: '', label: tr('เลือกจุดสังเกตด่วน (ไม่บังคับ)...', 'Quick landmark tag (optional)...'), icon: '🏷️' },
+      ...LANDMARK_QUICK_TAGS.map((tag) => ({
+        value: tr(tag.th, tag.en),
+        label: tr(tag.th, tag.en),
+        icon: '📌',
+      })),
     ],
-    []
+    [tr]
   );
 
   const presetItemDropdownOptions = useMemo<SelectOption<string>[]>(
     () => [
-      { value: '', label: '+ เลือกของสดยอดนิยม...', icon: '🥬' },
+      { value: '', label: tr('+ เลือกของสดยอดนิยม...', '+ Popular fresh items...'), icon: '🥬' },
       ...PRESET_CHIPS.map((c) => ({
         value: c.name,
-        label: c.name,
-        sublabel: c.quantity,
+        label: tr(c.name, c.nameEn),
+        sublabel: tr(c.quantity, c.quantityEn),
         icon: '🛒',
       })),
     ],
-    []
+    [tr]
   );
 
   const weightDropdownOptions = useMemo<SelectOption<number>[]>(() => {
+    const kgUnit = tr('กก.', 'kg');
     const base = WEIGHT_PRESETS.map((w) => ({
       value: w,
-      label: w > 20 ? `${w} กก. (+${Math.ceil(w - 20) * 5}฿)` : `${w} กก.`,
-      sublabel: w > 20 ? 'น้ำหนักเกิน 20 กก. (แนะนำรถยนต์)' : 'ฟรีค่าน้ำหนัก',
+      label: w > 20 ? `${w} ${kgUnit} (+${Math.ceil(w - 20) * 5}฿)` : `${w} ${kgUnit}`,
+      sublabel: w > 20
+        ? tr('น้ำหนักเกิน 20 กก. (แนะนำรถยนต์)', 'Over 20 kg (Car recommended)')
+        : tr('ฟรีค่าน้ำหนัก', 'Free weight allowance'),
       icon: w > 20 ? '🚗' : '📦',
     }));
     if (parcelWeightKg >= 0 && !WEIGHT_PRESETS.includes(parcelWeightKg)) {
@@ -339,15 +356,15 @@ export default function CustomerMartScreen() {
           value: parcelWeightKg,
           label:
             parcelWeightKg > 20
-              ? `${parcelWeightKg} กก. (+${Math.ceil(parcelWeightKg - 20) * 5}฿)`
-              : `${parcelWeightKg} กก. (กำหนดเอง)`,
+              ? `${parcelWeightKg} ${kgUnit} (+${Math.ceil(parcelWeightKg - 20) * 5}฿)`
+              : `${parcelWeightKg} ${kgUnit} (${tr('กำหนดเอง', 'custom')})`,
           icon: '⚖️',
         },
         ...base,
       ];
     }
     return base;
-  }, [parcelWeightKg]);
+  }, [parcelWeightKg, tr]);
 
   const handleSearchShopPlace = (queryText: string) => {
     setSearchShopQuery(queryText);
@@ -373,7 +390,7 @@ export default function CustomerMartScreen() {
         setShopSearchResults([
           {
             name: `${pLat.toFixed(5)}, ${pLng.toFixed(5)}`,
-            address: 'พิกัดที่พิมพ์ตรง (แตะเพื่อปักหมุดร้านที่จุดนี้)',
+            address: tr('พิกัดที่พิมพ์ตรง (แตะเพื่อปักหมุดร้านที่จุดนี้)', 'Direct coordinates (tap to pin store here)'),
             lat: pLat,
             lng: pLng,
             source: 'ordered',
@@ -422,7 +439,7 @@ export default function CustomerMartScreen() {
     const nextMarket: MarketOption = {
       id: `place-${Date.now()}`,
       name: place.name,
-      category: 'ร้านค้าจากการค้นหาแผนที่',
+      category: tr('ร้านค้าจากการค้นหาแผนที่', 'Map search store'),
       address: place.address,
       lat: place.lat,
       lng: place.lng,
@@ -453,25 +470,33 @@ export default function CustomerMartScreen() {
 
   const handleAddItem = () => {
     if (!newItemName.trim()) {
-      showAlert('กรุณาระบุชื่อสินค้า', 'พิมพ์ชื่อสินค้าที่ต้องการให้ไรเดอร์ซื้อ');
+      showAlert(
+        tr('กรุณาระบุชื่อสินค้า', 'Enter item name'),
+        tr('พิมพ์ชื่อสินค้าที่ต้องการให้ไรเดอร์ซื้อ', 'Please enter the item you want the rider to buy')
+      );
       return;
     }
     const newId = Date.now() + Math.random();
     setShoppingItems((prev) => [
       ...prev,
-      { id: newId, name: newItemName.trim(), quantity: newItemQty.trim() || '1 หน่วย' },
+      { id: newId, name: newItemName.trim(), quantity: newItemQty.trim() || tr('1 หน่วย', '1 unit') },
     ]);
     setNewItemName('');
-    setNewItemQty('1 กิโล');
+    setNewItemQty(tr('1 กิโล', '1 kg'));
   };
 
-  const handleAddPreset = (preset: { name: string; quantity: string }) => {
-    const exists = shoppingItems.some((it) => it.name === preset.name);
+  const handleAddPreset = (preset: { name: string; nameEn?: string; quantity: string; quantityEn?: string }) => {
+    const displayName = preset.nameEn ? tr(preset.name, preset.nameEn) : preset.name;
+    const displayQty = preset.quantityEn ? tr(preset.quantity, preset.quantityEn) : preset.quantity;
+    const exists = shoppingItems.some((it) => it.name === displayName || it.name === preset.name);
     if (exists) {
-      showAlert('มีรายการนี้แล้ว', `"${preset.name}" อยู่ในรายการซื้อแล้ว`);
+      showAlert(
+        tr('มีรายการนี้แล้ว', 'Already added'),
+        tr(`"${displayName}" อยู่ในรายการซื้อแล้ว`, `"${displayName}" is already in your shopping list`)
+      );
       return;
     }
-    setShoppingItems((prev) => [...prev, { id: Date.now() + Math.random(), name: preset.name, quantity: preset.quantity }]);
+    setShoppingItems((prev) => [...prev, { id: Date.now() + Math.random(), name: displayName, quantity: displayQty }]);
   };
 
   const handleRemoveItem = (id: number) => {
@@ -490,11 +515,17 @@ export default function CustomerMartScreen() {
   const handleVerifyMartSlip = async () => {
     if (!pendingMartOrder || verifyingMartSlip) return;
     if (!profile?.id) {
-      showAlert('กรุณาเข้าสู่ระบบ', 'กรุณาเข้าสู่ระบบก่อนตรวจสอบสลิปการโอนเงิน');
+      showAlert(
+        tr('กรุณาเข้าสู่ระบบ', 'Please sign in'),
+        tr('กรุณาเข้าสู่ระบบก่อนตรวจสอบสลิปการโอนเงิน', 'Please sign in before verifying your transfer slip')
+      );
       return;
     }
     if (!martSlipUri) {
-      showAlert('กรุณาแนบสลิปโอนเงิน', 'กรุณาแนบภาพสลิปโอนเงินจริงก่อนกดยืนยัน');
+      showAlert(
+        tr('กรุณาแนบสลิปโอนเงิน', 'Please attach slip'),
+        tr('กรุณาแนบภาพสลิปโอนเงินจริงก่อนกดยืนยัน', 'Please attach a valid transfer slip image before confirming')
+      );
       return;
     }
 
@@ -525,8 +556,8 @@ export default function CustomerMartScreen() {
       setMartSlipStatus({
         tone: isAutoApproved ? 'success' : 'warning',
         title: isAutoApproved
-          ? '✅ ยืนยันสลิปอัตโนมัติสำเร็จ!'
-          : '⏳ ส่งสลิปเรียบร้อยแล้ว (รอแอดมินตรวจสอบ)',
+          ? tr('✅ ยืนยันสลิปอัตโนมัติสำเร็จ!', '✅ Slip auto-verified!')
+          : tr('⏳ ส่งสลิปเรียบร้อยแล้ว (รอแอดมินตรวจสอบ)', '⏳ Slip submitted (awaiting admin review)'),
         detail: verifyResult.message,
       });
 
@@ -537,18 +568,20 @@ export default function CustomerMartScreen() {
       setMartSlipBase64(null);
 
       showAlert(
-        isAutoApproved ? '✅ ยืนยันสลิปอัตโนมัติสำเร็จ!' : '⏳ ส่งสลิปเรียบร้อยแล้ว',
+        isAutoApproved
+          ? tr('✅ ยืนยันสลิปอัตโนมัติสำเร็จ!', '✅ Slip auto-verified!')
+          : tr('⏳ ส่งสลิปเรียบร้อยแล้ว', '⏳ Slip submitted'),
         verifyResult.message
       );
       router.replace(`/order?id=${targetOrderId}`);
     } catch (err: any) {
-      const errMsg = err?.message || 'สลิปไม่ผ่านการตรวจสอบ กรุณาแนบสลิปฉบับจริง';
+      const errMsg = err?.message || tr('สลิปไม่ผ่านการตรวจสอบ กรุณาแนบสลิปฉบับจริง', 'Slip verification failed. Please attach a genuine transfer slip');
       setMartSlipStatus({
         tone: 'error',
-        title: '❌ สลิปไม่ผ่านการตรวจสอบ',
+        title: tr('❌ สลิปไม่ผ่านการตรวจสอบ', '❌ Slip verification failed'),
         detail: errMsg,
       });
-      showAlert('ไม่สามารถยืนยันสลิปได้', errMsg);
+      showAlert(tr('ไม่สามารถยืนยันสลิปได้', 'Unable to verify slip'), errMsg);
     } finally {
       setVerifyingMartSlip(false);
     }
@@ -557,18 +590,27 @@ export default function CustomerMartScreen() {
   const handleConfirmMartOrder = async () => {
     if (isSubmittingRef.current) return;
     if (!profile?.id) {
-      showAlert('กรุณาเข้าสู่ระบบ', 'กรุณาเข้าสู่ระบบก่อนใช้บริการฝากซื้อของ');
+      showAlert(
+        tr('กรุณาเข้าสู่ระบบ', 'Please sign in'),
+        tr('กรุณาเข้าสู่ระบบก่อนใช้บริการฝากซื้อของ', 'Please sign in before placing a Mart order')
+      );
       return;
     }
     if (!selectedMarket || !deliveryFare || distanceKm === null) {
       showAlert(
-        'กรุณาเลือกร้านค้าหรือตลาด',
-        'พิมพ์ค้นหาชื่อร้าน พิมพ์ชื่อร้านเอง หรือแตะปักหมุดตำแหน่งร้านบนแผนที่ก่อนสั่งซื้อ'
+        tr('กรุณาเลือกร้านค้าหรือตลาด', 'Select a store or market'),
+        tr(
+          'พิมพ์ค้นหาชื่อร้าน พิมพ์ชื่อร้านเอง หรือแตะปักหมุดตำแหน่งร้านบนแผนที่ก่อนสั่งซื้อ',
+          'Search for a store, enter a custom store name, or pin the store on the map before ordering'
+        )
       );
       return;
     }
     if (shoppingItems.length === 0) {
-      showAlert('ไม่มีรายการสินค้า', 'กรุณาระบุสินค้าที่ต้องการให้ไรเดอร์ไปซื้ออย่างน้อย 1 รายการ');
+      showAlert(
+        tr('ไม่มีรายการสินค้า', 'Shopping list is empty'),
+        tr('กรุณาระบุสินค้าที่ต้องการให้ไรเดอร์ไปซื้ออย่างน้อย 1 รายการ', 'Please add at least 1 item for the rider to purchase')
+      );
       return;
     }
 
@@ -589,7 +631,7 @@ export default function CustomerMartScreen() {
         : selectedMarket.address;
 
       const resolvedDropAddress =
-        customerAddress || userLocName || 'พิกัด GPS ปัจจุบัน';
+        customerAddress || userLocName || tr('พิกัด GPS ปัจจุบัน', 'Current GPS location');
 
       // Always create service order FIRST via server-authoritative RPC `fn_place_service_order`
       // (For PromptPay, order starts in `pending_payment` / unpaid; server Edge Function `auto-verify-slip` marks paid atomically)
@@ -615,13 +657,13 @@ export default function CustomerMartScreen() {
       });
 
       if (rpcError) {
-        throw new Error(rpcError.message || 'ไม่สามารถสร้างรายการฝากซื้อของบนฐานข้อมูลกลางได้');
+        throw new Error(rpcError.message || tr('ไม่สามารถสร้างรายการฝากซื้อของบนฐานข้อมูลกลางได้', 'Unable to create mart order on server'));
       }
 
       const row = Array.isArray(rpcData) ? rpcData[0] : rpcData;
       const serverOrderId = Number(row?.order_id || 0);
       if (!Number.isFinite(serverOrderId) || serverOrderId <= 0) {
-        throw new Error('ระบบไม่ได้ส่งคืนหมายเลขคำสั่งซื้อจากฐานข้อมูลกลาง');
+        throw new Error(tr('ระบบไม่ได้ส่งคืนหมายเลขคำสั่งซื้อจากฐานข้อมูลกลาง', 'Order ID was not returned by server'));
       }
       const serverOrderNo = String(row?.order_no || `DMR-${serverOrderId}`);
       const serverTotalAmount = Number(row?.total_amount ?? deliveryFare.totalAmountToPay);
@@ -645,7 +687,10 @@ export default function CustomerMartScreen() {
       // Cash order is placed cleanly on server (rider_id starts null until a real rider accepts)
       router.replace(`/order?id=${serverOrderId}`);
     } catch (err: any) {
-      showAlert('เกิดข้อผิดพลาด', err.message || 'ไม่สามารถสร้างรายการฝากซื้อของได้');
+      showAlert(
+        tr('เกิดข้อผิดพลาด', 'Error'),
+        err.message || tr('ไม่สามารถสร้างรายการฝากซื้อของได้', 'Unable to create mart order')
+      );
     } finally {
       isSubmittingRef.current = false;
       setIsSubmitting(false);
@@ -667,8 +712,8 @@ export default function CustomerMartScreen() {
           <CleanLineIcon name="arrow-left" size={20} color="#111827" />
         </TouchableOpacity>
         <View style={styles.headerTitleWrap}>
-          <Text style={styles.headerTitle}>ฝากซื้อของสด (มาร์ท)</Text>
-          <Text style={styles.headerSubtitle}>ฝากซื้อ • จ่ายตามจริง</Text>
+          <Text style={styles.headerTitle}>{tr('ฝากซื้อของสด (มาร์ท)', 'Fresh Market & Errands (Mart)')}</Text>
+          <Text style={styles.headerSubtitle}>{tr('ฝากซื้อ • จ่ายตามจริง', 'Personal Shopper • Pay Actual Cost')}</Text>
         </View>
         <View style={styles.headerBackBtn} />
       </View>
@@ -677,14 +722,17 @@ export default function CustomerMartScreen() {
         {/* Compact Rule #29 Notice Strip */}
         <View style={styles.infoBannerCard}>
           <Text style={styles.infoBannerCompactText}>
-            📹 วิดีโอคอลเช็คของจริง • โอนค่าของตรงร้าน • จ่ายค่าส่งไรเดอร์
+            {tr(
+              '📹 วิดีโอคอลเช็คของจริง • โอนค่าของตรงร้าน • จ่ายค่าส่งไรเดอร์',
+              '📹 Video call item check • Pay store directly • Pay rider delivery fee'
+            )}
           </Text>
         </View>
 
         {/* 1. Step 1: Select Market / Store */}
         <View style={styles.sectionHeaderRow}>
-          <Text style={styles.sectionHeading}>1. ร้านค้า / ตลาด</Text>
-          <Text style={styles.anchorBadgeText}>📍 ใกล้{searchAnchor.anchorLabel}</Text>
+          <Text style={styles.sectionHeading}>{tr('1. ร้านค้า / ตลาด', '1. Store / Market')}</Text>
+          <Text style={styles.anchorBadgeText}>📍 {tr('ใกล้', 'Near ')}{searchAnchor.anchorLabel}</Text>
         </View>
 
         {/* Pin-Scoped Google Maps & Nearby Place Search Bar */}
@@ -693,7 +741,7 @@ export default function CustomerMartScreen() {
             <CleanLineIcon name="search" size={18} color="#D97706" />
             <TextInput
               style={styles.shopSearchInput}
-              placeholder="ค้นหาร้าน / ตลาดใกล้หมุด..."
+              placeholder={tr('ค้นหาร้าน / ตลาดใกล้หมุด...', 'Search stores / markets near pin...')}
               placeholderTextColor="#9CA3AF"
               value={searchShopQuery}
               onChangeText={handleSearchShopPlace}
@@ -711,7 +759,7 @@ export default function CustomerMartScreen() {
               }}
             />
             {isSearchingShop && (
-              <Text style={{ fontSize: 12, color: '#D97706', marginRight: 4 }}>ค้นหา...</Text>
+              <Text style={{ fontSize: 12, color: '#D97706', marginRight: 4 }}>{tr('ค้นหา...', 'Searching...')}</Text>
             )}
             {searchShopQuery.length > 0 && (
               <TouchableOpacity
@@ -732,11 +780,11 @@ export default function CustomerMartScreen() {
             <View style={styles.shopSearchResultsDropdown}>
               <View style={styles.searchDropdownMetaRow}>
                 <Text style={styles.searchDropdownMetaText}>
-                  📍 ใกล้{searchAnchor.anchorLabel} (35 กม.)
+                  📍 {tr(`ใกล้${searchAnchor.anchorLabel} (35 กม.)`, `Near ${searchAnchor.anchorLabel} (35 km)`)}
                 </Text>
                 <View style={styles.searchEngineBadge}>
                   <Text style={styles.searchEngineBadgeText}>
-                    {searchEngineUsed === 'google_maps' ? 'Google Maps' : 'ชื่อใกล้เคียง'}
+                    {searchEngineUsed === 'google_maps' ? 'Google Maps' : tr('ชื่อใกล้เคียง', 'Similar names')}
                   </Text>
                 </View>
               </View>
@@ -748,7 +796,7 @@ export default function CustomerMartScreen() {
               >
                 <Text style={{ fontSize: 16, marginRight: 8 }}>✏️</Text>
                 <Text style={[styles.shopResultName, { color: '#854D0E', flex: 1, marginBottom: 0 }]} numberOfLines={1}>
-                  ใช้ชื่อที่พิมพ์เอง: "{searchShopQuery.trim()}"
+                  {tr(`ใช้ชื่อที่พิมพ์เอง: "${searchShopQuery.trim()}"`, `Use typed name: "${searchShopQuery.trim()}"`)}
                 </Text>
               </TouchableOpacity>
 
@@ -769,7 +817,7 @@ export default function CustomerMartScreen() {
                       <View style={styles.shopResultRightTags}>
                         {place.matchKind === 'similar' && (
                           <View style={styles.similarTag}>
-                            <Text style={styles.similarTagText}>ใกล้เคียง</Text>
+                            <Text style={styles.similarTagText}>{tr('ใกล้เคียง', 'Similar')}</Text>
                           </View>
                         )}
                         <View style={styles.distBadgePill}>
@@ -790,7 +838,7 @@ export default function CustomerMartScreen() {
               {!isSearchingShop && shopSearchResults.length === 0 && searchShopQuery.trim().length >= 2 && (
                 <View style={styles.emptySearchFallbackBox}>
                   <Text style={styles.emptySearchFallbackText}>
-                    ไม่พบใน 35 กม. — กดใช้ชื่อที่พิมพ์ หรือปักหมุดบนแผนที่
+                    {tr('ไม่พบใน 35 กม. — กดใช้ชื่อที่พิมพ์ หรือปักหมุดบนแผนที่', 'Not found within 35 km — use typed name or pin on the map')}
                   </Text>
                   <TouchableOpacity
                     style={styles.googleMapsFallbackBtn}
@@ -800,7 +848,7 @@ export default function CustomerMartScreen() {
                     }}
                     activeOpacity={0.8}
                   >
-                    <Text style={styles.googleMapsFallbackBtnText}>เปิดค้นหาใน Google Maps ↗</Text>
+                    <Text style={styles.googleMapsFallbackBtnText}>{tr('เปิดค้นหาใน Google Maps ↗', 'Search on Google Maps ↗')}</Text>
                   </TouchableOpacity>
                 </View>
               )}
@@ -837,7 +885,7 @@ export default function CustomerMartScreen() {
                 backgroundColor: '#FEE2E2',
               }}
             >
-              <Text style={{ fontSize: 11, color: '#B91C1C', ...makeFontStyle('800') }}>ล้าง</Text>
+              <Text style={{ fontSize: 11, color: '#B91C1C', ...makeFontStyle('800') }}>{tr('ล้าง', 'Clear')}</Text>
             </TouchableOpacity>
           </View>
         )}
@@ -845,7 +893,7 @@ export default function CustomerMartScreen() {
         {/* Organic Ordered Mart Places Strip (Only visible once real orders exist in DB) */}
         {orderedMarkets.length > 0 && (
           <>
-            <Text style={styles.subSectionTitle}>ร้านที่เคยสั่งในพื้นที่:</Text>
+            <Text style={styles.subSectionTitle}>{tr('ร้านที่เคยสั่งในพื้นที่:', 'Previously ordered stores nearby:')}</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.marketScrollRow}>
               {orderedMarkets.map((market) => {
                 const isSelected = selectedMarket?.id === market.id;
@@ -857,7 +905,7 @@ export default function CustomerMartScreen() {
                       const nextOpt: MarketOption = {
                         id: market.id,
                         name: market.name,
-                        category: 'ร้านที่เคยมีคำสั่งซื้อจริงในพื้นที่',
+                        category: tr('ร้านที่เคยมีคำสั่งซื้อจริงในพื้นที่', 'Verified local store'),
                         address: market.address,
                         lat: market.lat,
                         lng: market.lng,
@@ -882,7 +930,7 @@ export default function CustomerMartScreen() {
                     <Text style={styles.marketCardSub} numberOfLines={1}>
                       📍 {market.address}
                     </Text>
-                    <Text style={styles.marketCardDist}>สั่งแล้ว {market.orderCount} ครั้ง</Text>
+                    <Text style={styles.marketCardDist}>{tr(`สั่งแล้ว ${market.orderCount} ครั้ง`, `Ordered ${market.orderCount}x`)}</Text>
                   </TouchableOpacity>
                 );
               })}
@@ -892,10 +940,10 @@ export default function CustomerMartScreen() {
 
         {/* Compact Optional Landmark / Stall Input + Rule #53 Dropdown */}
         <View style={styles.storeLandmarkCard}>
-          <Text style={styles.compactCardLabel}>จุดสังเกต / ชื่อแผง (ไม่บังคับ)</Text>
+          <Text style={styles.compactCardLabel}>{tr('จุดสังเกต / ชื่อแผง (ไม่บังคับ)', 'Landmark / Stall Name (optional)')}</Text>
           <TextInput
             style={styles.storeLandmarkInput}
-            placeholder="เช่น แผงผักป้าแดง ซอย 2"
+            placeholder={tr('เช่น แผงผักป้าแดง ซอย 2', 'e.g. Stall #4 near entrance')}
             placeholderTextColor="#9CA3AF"
             value={storeLandmark}
             onChangeText={setStoreLandmark}
@@ -904,7 +952,7 @@ export default function CustomerMartScreen() {
             <CompactSelectDropdown
               options={landmarkDropdownOptions}
               value=""
-              title="เลือกจุดสังเกตด่วน"
+              title={tr('เลือกจุดสังเกตด่วน', 'Select quick landmark')}
               onSelect={(tag) => {
                 if (tag) {
                   setStoreLandmark((prev) => (prev ? `${prev}, ${tag}` : tag));
@@ -916,14 +964,14 @@ export default function CustomerMartScreen() {
 
         {/* 2. Step 2: Shopping List (Items to Buy) */}
         <View style={styles.sectionHeaderRow}>
-          <Text style={styles.sectionHeading}>2. รายการสินค้า ({shoppingItems.length})</Text>
+          <Text style={styles.sectionHeading}>{tr(`2. รายการสินค้า (${shoppingItems.length})`, `2. Shopping List (${shoppingItems.length})`)}</Text>
         </View>
 
         <View style={{ marginBottom: 10 }}>
           <CompactSelectDropdown
             options={presetItemDropdownOptions}
             value=""
-            title="เลือกของสดยอดนิยม"
+            title={tr('เลือกของสดยอดนิยม', 'Popular fresh items')}
             onSelect={(pickedName) => {
               if (!pickedName) return;
               const match = PRESET_CHIPS.find((c) => c.name === pickedName);
@@ -948,7 +996,7 @@ export default function CustomerMartScreen() {
                 onPress={() => handleRemoveItem(item.id)}
                 activeOpacity={0.6}
                 hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-                accessibilityLabel={`ลบรายการ ${item.name}`}
+                accessibilityLabel={tr(`ลบรายการ ${item.name}`, `Remove item ${item.name}`)}
               >
                 <Text style={styles.itemDeleteText}>✕</Text>
               </TouchableOpacity>
@@ -958,20 +1006,20 @@ export default function CustomerMartScreen() {
           <View style={[styles.addItemInputRow, shoppingItems.length === 0 && { marginTop: 0 }]}>
             <TextInput
               style={styles.addItemNameInput}
-              placeholder="พิมพ์ชื่อสินค้า เช่น มะนาวแป้น..."
+              placeholder={tr('พิมพ์ชื่อสินค้า เช่น มะนาวแป้น...', 'Item name e.g. fresh limes...')}
               placeholderTextColor="#9CA3AF"
               value={newItemName}
               onChangeText={setNewItemName}
             />
             <TextInput
               style={styles.addItemQtyInput}
-              placeholder="1 กิโล"
+              placeholder={tr('1 กิโล', '1 kg')}
               placeholderTextColor="#9CA3AF"
               value={newItemQty}
               onChangeText={setNewItemQty}
             />
             <TouchableOpacity style={styles.addItemBtn} onPress={handleAddItem} activeOpacity={0.85}>
-              <Text style={styles.addItemBtnText}>＋ เพิ่ม</Text>
+              <Text style={styles.addItemBtnText}>{tr('＋ เพิ่ม', '+ Add')}</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -980,7 +1028,7 @@ export default function CustomerMartScreen() {
         <View style={styles.noteBox}>
           <TextInput
             style={styles.noteTextInput}
-            placeholder="หมายเหตุถึงไรเดอร์ (ไม่บังคับ)"
+            placeholder={tr('หมายเหตุถึงไรเดอร์ (ไม่บังคับ)', 'Note for rider (optional)')}
             placeholderTextColor="#9CA3AF"
             value={orderNote}
             onChangeText={setOrderNote}
@@ -992,7 +1040,7 @@ export default function CustomerMartScreen() {
           <View style={styles.parcelWeightHeader}>
             <View style={styles.parcelWeightTitleRow}>
               <Text style={styles.parcelWeightIcon}>📦</Text>
-              <Text style={styles.parcelWeightTitle}>น้ำหนักโดยประมาณ</Text>
+              <Text style={styles.parcelWeightTitle}>{tr('น้ำหนักโดยประมาณ', 'Estimated weight')}</Text>
             </View>
             <View
               style={[
@@ -1007,8 +1055,8 @@ export default function CustomerMartScreen() {
                 ]}
               >
                 {parcelWeightKg > 20
-                  ? `เกิน 20 กก. (+${Math.ceil(parcelWeightKg - 20) * 5}฿)`
-                  : 'ฟรีค่าน้ำหนัก (≤20 กก.)'}
+                  ? tr(`เกิน 20 กก. (+${Math.ceil(parcelWeightKg - 20) * 5}฿)`, `Over 20 kg (+฿${Math.ceil(parcelWeightKg - 20) * 5})`)
+                  : tr('ฟรีค่าน้ำหนัก (≤20 กก.)', 'Free weight (≤20 kg)')}
               </Text>
             </View>
           </View>
@@ -1018,7 +1066,7 @@ export default function CustomerMartScreen() {
               <CompactSelectDropdown
                 options={weightDropdownOptions}
                 value={parcelWeightKg}
-                title="เลือกน้ำหนักโดยประมาณ"
+                title={tr('เลือกน้ำหนักโดยประมาณ', 'Select estimated weight')}
                 onSelect={(w) => {
                   setParcelWeightKg(w);
                   setCustomWeightInput(String(w));
@@ -1051,18 +1099,22 @@ export default function CustomerMartScreen() {
                 placeholder="5"
                 placeholderTextColor="#9CA3AF"
               />
-              <Text style={styles.customWeightUnit}>กก.</Text>
+              <Text style={styles.customWeightUnit}>{tr('กก.', 'kg')}</Text>
             </View>
           </View>
         </View>
 
         {/* 3. Step 3: Vehicle Selection */}
-        <Text style={styles.sectionHeading}>3. รถขนส่ง</Text>
+        <Text style={styles.sectionHeading}>{tr('3. รถขนส่ง', '3. Vehicle Type')}</Text>
 
         {parcelWeightKg > 20 && (
           <View style={styles.recommendCarBanner}>
             <Text style={styles.recommendCarCompactText}>
-              🚗 น้ำหนัก {parcelWeightKg} กก. (เกิน 20 กก.{deliveryFare?.weightFare ? ` +${deliveryFare.weightFare}฿` : ''}) แนะนำรถยนต์
+              🚗{' '}
+              {tr(
+                `น้ำหนัก ${parcelWeightKg} กก. (เกิน 20 กก.${deliveryFare?.weightFare ? ` +${deliveryFare.weightFare}฿` : ''}) แนะนำรถยนต์`,
+                `Weight ${parcelWeightKg} kg (Over 20 kg${deliveryFare?.weightFare ? ` +฿${deliveryFare.weightFare}` : ''}) — Car recommended`
+              )}
             </Text>
           </View>
         )}
@@ -1074,14 +1126,14 @@ export default function CustomerMartScreen() {
             activeOpacity={0.85}
           >
             <ServiceTileSvgIcon type="bike" size={30} />
-            <Text style={styles.vehicleOptionTitle}>มอเตอร์ไซค์</Text>
+            <Text style={styles.vehicleOptionTitle}>{tr('มอเตอร์ไซค์', 'Motorcycle')}</Text>
             <Text style={styles.vehicleOptionSub}>
-              {parcelWeightKg > 20 ? '⚠️ ของหนักเกิน 20 กก.' : 'ของสดทั่วไป'}
+              {parcelWeightKg > 20 ? tr('⚠️ ของหนักเกิน 20 กก.', '⚠️ Over 20 kg') : tr('ของสดทั่วไป', 'Standard groceries')}
             </Text>
             <Text style={styles.vehicleOptionPrice}>
               {distanceKm !== null
                 ? `฿${calculateRideFare(distanceKm, 'bike', parcelWeightKg).totalAmountToPay}`
-                : `เริ่ม ฿${bikeRateOpt.baseFare}`}
+                : tr(`เริ่ม ฿${bikeRateOpt.baseFare}`, `From ฿${bikeRateOpt.baseFare}`)}
             </Text>
           </TouchableOpacity>
 
@@ -1091,14 +1143,14 @@ export default function CustomerMartScreen() {
             activeOpacity={0.85}
           >
             <ServiceTileSvgIcon type="car" size={30} />
-            <Text style={styles.vehicleOptionTitle}>รถยนต์ 4 ที่นั่ง</Text>
+            <Text style={styles.vehicleOptionTitle}>{tr('รถยนต์ 4 ที่นั่ง', '4-Seat Car')}</Text>
             <Text style={styles.vehicleOptionSub}>
-              {parcelWeightKg > 20 ? '✅ เหมาะกับของหนัก' : 'ของเยอะ / ของใหญ่'}
+              {parcelWeightKg > 20 ? tr('✅ เหมาะกับของหนัก', '✅ Best for heavy items') : tr('ของเยอะ / ของใหญ่', 'Bulk / large items')}
             </Text>
             <Text style={styles.vehicleOptionPrice}>
               {distanceKm !== null
                 ? `฿${calculateRideFare(distanceKm, 'car', parcelWeightKg).totalAmountToPay}`
-                : `เริ่ม ฿${carRateOpt.baseFare}`}
+                : tr(`เริ่ม ฿${carRateOpt.baseFare}`, `From ฿${carRateOpt.baseFare}`)}
             </Text>
           </TouchableOpacity>
         </View>
@@ -1106,10 +1158,10 @@ export default function CustomerMartScreen() {
         {/* 4. Step 4: Map Pin & Real Distance */}
         <View style={styles.mapSectionCard}>
           <View style={styles.mapHeaderRow}>
-            <Text style={styles.mapHeaderTitle}>4. ปักหมุดร้าน & จุดส่ง</Text>
+            <Text style={styles.mapHeaderTitle}>{tr('4. ปักหมุดร้าน & จุดส่ง', '4. Pin Store & Drop-off')}</Text>
             <View style={styles.mapDistPill}>
               <Text style={styles.mapDistPillText}>
-                {distanceKm !== null ? `🚗 ${distanceKm} กม.` : '📍 รอปักหมุด'}
+                {distanceKm !== null ? `🚗 ${distanceKm} ${tr('กม.', 'km')}` : tr('📍 รอปักหมุด', '📍 Pin store')}
               </Text>
             </View>
           </View>
@@ -1129,7 +1181,7 @@ export default function CustomerMartScreen() {
                   activePinTarget === 'shop' && styles.pinTargetToggleTextActive,
                 ]}
               >
-                🏪 หมุดร้าน{isShopPinned ? ' ✓' : ''}
+                🏪 {tr('หมุดร้าน', 'Store pin')}{isShopPinned ? ' ✓' : ''}
               </Text>
             </TouchableOpacity>
 
@@ -1147,7 +1199,7 @@ export default function CustomerMartScreen() {
                   activePinTarget === 'customer' && styles.pinTargetToggleTextActive,
                 ]}
               >
-                📍 หมุดส่ง{deliveryPin ? ' ✓' : ''}
+                📍 {tr('หมุดส่ง', 'Drop-off')}{deliveryPin ? ' ✓' : ''}
               </Text>
             </TouchableOpacity>
           </View>
@@ -1161,11 +1213,11 @@ export default function CustomerMartScreen() {
               onPress={() => setActivePinTarget('shop')}
               activeOpacity={0.8}
             >
-              <Text style={styles.savedPinLabel}>🏪 ร้าน:</Text>
+              <Text style={styles.savedPinLabel}>🏪 {tr('ร้าน:', 'Store:')}</Text>
               <Text style={styles.savedPinValue} numberOfLines={1}>
-                {selectedMarket ? customMarketName || selectedMarket.name : 'แตะบนแผนที่เพื่อปักหมุดร้าน'}
+                {selectedMarket ? customMarketName || selectedMarket.name : tr('แตะบนแผนที่เพื่อปักหมุดร้าน', 'Tap map to pin store')}
               </Text>
-              {isShopPinned && selectedMarket && <Text style={styles.savedPinLockedBadge}>ปักแล้ว</Text>}
+              {isShopPinned && selectedMarket && <Text style={styles.savedPinLockedBadge}>{tr('ปักแล้ว', 'Pinned')}</Text>}
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -1176,11 +1228,11 @@ export default function CustomerMartScreen() {
               onPress={() => setActivePinTarget('customer')}
               activeOpacity={0.8}
             >
-              <Text style={styles.savedPinLabel}>📍 ส่ง:</Text>
+              <Text style={styles.savedPinLabel}>📍 {tr('ส่ง:', 'To:')}</Text>
               <Text style={styles.savedPinValue} numberOfLines={1}>
                 {customerAddress.split('(')[0].trim()}
               </Text>
-              {deliveryPin && <Text style={styles.savedPinLockedBadge}>จำหมุด</Text>}
+              {deliveryPin && <Text style={styles.savedPinLockedBadge}>{tr('จำหมุด', 'Saved')}</Text>}
             </TouchableOpacity>
           </View>
 
@@ -1199,8 +1251,8 @@ export default function CustomerMartScreen() {
                 setSelectedMarket((prev) => {
                   const nextMarket: MarketOption = {
                     id: prev?.id?.startsWith('custom-') ? prev.id : `custom-${Date.now()}`,
-                    name: prev?.name || shortTitle || 'ร้านที่ปักหมุดบนแผนที่',
-                    category: prev?.category || 'ร้านค้าที่ลูกค้าปักหมุดบนแผนที่',
+                    name: prev?.name || shortTitle || tr('ร้านที่ปักหมุดบนแผนที่', 'Pinned map store'),
+                    category: prev?.category || tr('ร้านค้าที่ลูกค้าปักหมุดบนแผนที่', 'Customer pinned store'),
                     address: pin.addressText,
                     lat: pin.lat,
                     lng: pin.lng,
@@ -1233,11 +1285,11 @@ export default function CustomerMartScreen() {
 
         {/* 5. Fare Summary Card */}
         <View style={styles.fareSummaryCard}>
-          <Text style={styles.fareSummaryTitle}>สรุปค่าจัดส่ง</Text>
+          <Text style={styles.fareSummaryTitle}>{tr('สรุปค่าจัดส่ง', 'Delivery Summary')}</Text>
 
           <View style={styles.routeTraceRow}>
             <Text style={[styles.routePointText, { flex: 1 }]} numberOfLines={1}>
-              🏪 {selectedMarket ? customMarketName || selectedMarket.name : 'เลือกร้าน'}
+              🏪 {selectedMarket ? customMarketName || selectedMarket.name : tr('เลือกร้าน', 'Select store')}
             </Text>
             <Text style={styles.routeArrowText}> ➔ </Text>
             <Text style={[styles.routePointText, { flex: 1, textAlign: 'right' }]} numberOfLines={1}>
@@ -1247,16 +1299,18 @@ export default function CustomerMartScreen() {
 
           <View style={styles.fareRow}>
             <Text style={styles.fareLabel}>
-              {distanceKm !== null ? `ค่าจัดส่ง (${distanceKm} กม.):` : 'ค่าจัดส่ง:'}
+              {distanceKm !== null
+                ? tr(`ค่าจัดส่ง (${distanceKm} กม.):`, `Delivery fee (${distanceKm} km):`)
+                : tr('ค่าจัดส่ง:', 'Delivery fee:')}
             </Text>
             <Text style={styles.fareVal}>
-              {deliveryFare ? `฿${deliveryFare.rideFare - (deliveryFare.weightFare ?? 0)}` : 'รอปักหมุด'}
+              {deliveryFare ? `฿${deliveryFare.rideFare - (deliveryFare.weightFare ?? 0)}` : tr('รอปักหมุด', 'Pin store')}
             </Text>
           </View>
           {Boolean(deliveryFare?.weightFare && deliveryFare.weightFare > 0) && (
             <View style={styles.fareRow}>
               <Text style={[styles.fareLabel, { color: '#B45309' }]}>
-                น้ำหนักเกิน 20 กก. ({parcelWeightKg} กก.):
+                {tr(`น้ำหนักเกิน 20 กก. (${parcelWeightKg} กก.):`, `Over 20 kg (${parcelWeightKg} kg):`)}
               </Text>
               <Text style={[styles.fareVal, { color: '#B45309', ...makeFontStyle('700') }]}>
                 +฿{deliveryFare?.weightFare ?? 0}
@@ -1264,7 +1318,7 @@ export default function CustomerMartScreen() {
             </View>
           )}
           <View style={styles.fareRow}>
-            <Text style={styles.fareLabel}>ค่าบริการระบบ:</Text>
+            <Text style={styles.fareLabel}>{tr('ค่าบริการระบบ:', 'Platform Fee:')}</Text>
             <Text style={styles.fareVal}>
               ฿{deliveryFare ? deliveryFare.customerPlatformFee : 2}
             </Text>
@@ -1274,8 +1328,8 @@ export default function CustomerMartScreen() {
 
           <View style={styles.fareTotalRow}>
             <View>
-              <Text style={styles.fareTotalLabel}>รวมค่าจัดส่ง</Text>
-              <Text style={styles.fareTotalNote}>จ่ายค่าส่งตรงกับไรเดอร์</Text>
+              <Text style={styles.fareTotalLabel}>{tr('รวมค่าจัดส่ง', 'Total Delivery Fee')}</Text>
+              <Text style={styles.fareTotalNote}>{tr('จ่ายค่าส่งตรงกับไรเดอร์', 'Pay delivery fee to rider')}</Text>
             </View>
             <Text style={styles.fareTotalVal}>
               {deliveryFare ? `฿${deliveryFare.totalAmountToPay}` : '--'}
@@ -1294,7 +1348,7 @@ export default function CustomerMartScreen() {
             }}
           >
             <Text style={{ fontSize: 14, color: '#111827', marginBottom: 8, ...makeFontStyle('800') }}>
-              💳 วิธีชำระค่าจัดส่ง{deliveryFare ? ` (฿${deliveryFare.totalAmountToPay})` : ''}
+              {tr('💳 วิธีชำระค่าจัดส่ง', '💳 Delivery Payment Method')}{deliveryFare ? ` (฿${deliveryFare.totalAmountToPay})` : ''}
             </Text>
 
             <View style={{ flexDirection: 'row', gap: 10 }}>
@@ -1312,10 +1366,10 @@ export default function CustomerMartScreen() {
                 onPress={() => setPaymentMethod('cash')}
               >
                 <Text style={{ fontSize: 13.5, fontWeight: '700', color: isCashDisabled ? '#9CA3AF' : '#111827' }}>
-                  💵 เงินสด
+                  {tr('💵 เงินสด', '💵 Cash')}
                 </Text>
                 <Text style={{ fontSize: 11, color: '#6B7280', marginTop: 2 }}>
-                  จ่ายเมื่อถึงบ้าน
+                  {tr('จ่ายเมื่อถึงบ้าน', 'Pay on arrival')}
                 </Text>
               </TouchableOpacity>
 
@@ -1331,10 +1385,10 @@ export default function CustomerMartScreen() {
                 onPress={() => setPaymentMethod('promptpay')}
               >
                 <Text style={{ fontSize: 13.5, fontWeight: '700', color: '#111827' }}>
-                  📱 พร้อมเพย์ QR
+                  {tr('📱 พร้อมเพย์ QR', '📱 PromptPay QR')}
                 </Text>
                 <Text style={{ fontSize: 11, color: '#6B7280', marginTop: 2 }}>
-                  สแกนจ่ายในแอป
+                  {tr('สแกนจ่ายในแอป', 'Scan QR in app')}
                 </Text>
               </TouchableOpacity>
             </View>
@@ -1342,8 +1396,8 @@ export default function CustomerMartScreen() {
             {isCashDisabled && (
               <Text style={{ fontSize: 11.5, color: '#DC2626', marginTop: 8, ...makeFontStyle('700') }}>
                 {isOverCashLimit
-                  ? '⚠️ ค่าส่งเกิน ฿500 ใช้พร้อมเพย์ QR เท่านั้น'
-                  : '🔒 บัญชีนี้ใช้พร้อมเพย์ QR เท่านั้น'}
+                  ? tr('⚠️ ค่าส่งเกิน ฿500 ใช้พร้อมเพย์ QR เท่านั้น', '⚠️ Delivery over ฿500 requires PromptPay QR')
+                  : tr('🔒 บัญชีนี้ใช้พร้อมเพย์ QR เท่านั้น', '🔒 Account restricted to PromptPay QR')}
               </Text>
             )}
 
@@ -1359,7 +1413,7 @@ export default function CustomerMartScreen() {
                 }}
               >
                 <Text style={{ fontSize: 11.5, color: '#92400E', ...makeFontStyle('700') }}>
-                  📱 กดยืนยันด้านล่างเพื่อรับ QR พร้อมเพย์และแนบสลิป
+                  {tr('📱 กดยืนยันด้านล่างเพื่อรับ QR พร้อมเพย์และแนบสลิป', '📱 Tap confirm below to get PromptPay QR and upload slip')}
                 </Text>
               </View>
             )}
@@ -1383,7 +1437,7 @@ export default function CustomerMartScreen() {
                 ...makeFontStyle('900'),
               }}
             >
-              ⚠️ ค่าสินค้าโอนตรงร้านค้าเท่านั้น
+              {tr('⚠️ ค่าสินค้าโอนตรงร้านค้าเท่านั้น', '⚠️ Transfer item payment directly to store ONLY')}
             </Text>
             <Text
               style={{
@@ -1393,7 +1447,10 @@ export default function CustomerMartScreen() {
                 ...makeFontStyle('700'),
               }}
             >
-              เช็กรูปสินค้าคู่ป้าย QR ในแชท ชื่อบัญชีพร้อมเพย์ต้องตรงกับชื่อร้าน ห้ามโอนเข้าบัญชีไรเดอร์ (ค่าส่งจ่ายตอนรับของ)
+              {tr(
+                'เช็กรูปสินค้าคู่ป้าย QR ในแชท ชื่อบัญชีพร้อมเพย์ต้องตรงกับชื่อร้าน ห้ามโอนเข้าบัญชีไรเดอร์ (ค่าส่งจ่ายตอนรับของ)',
+                'Check the photo of items & store QR in chat. Account name MUST match the store — NEVER transfer item cost to rider (pay delivery fee on arrival).'
+              )}
             </Text>
           </View>
         </View>
@@ -1416,12 +1473,18 @@ export default function CustomerMartScreen() {
         >
           <Text style={styles.confirmOrderText}>
             {isSubmitting
-              ? 'กำลังส่งงานให้ไรเดอร์...'
+              ? tr('กำลังส่งงานให้ไรเดอร์...', 'Dispatching to rider...')
               : !selectedMarket || !deliveryFare || distanceKm === null
-              ? '📍 ค้นหาหรือปักหมุดร้านค้าก่อน'
+              ? tr('📍 ค้นหาหรือปักหมุดร้านค้าก่อน', '📍 Search or pin store first')
               : effectivePaymentMethod === 'promptpay'
-              ? `📱 สั่งฝากซื้อ & พร้อมเพย์ (${distanceKm} กม.) • ฿${deliveryFare.totalAmountToPay}`
-              : `🛒 สั่งฝากซื้อ (${distanceKm} กม.) • ค่าส่ง ฿${deliveryFare.totalAmountToPay}`}
+              ? tr(
+                  `📱 สั่งฝากซื้อ & พร้อมเพย์ (${distanceKm} กม.) • ฿${deliveryFare.totalAmountToPay}`,
+                  `📱 Place Mart & PromptPay (${distanceKm} km) • ฿${deliveryFare.totalAmountToPay}`
+                )
+              : tr(
+                  `🛒 สั่งฝากซื้อ (${distanceKm} กม.) • ค่าส่ง ฿${deliveryFare.totalAmountToPay}`,
+                  `🛒 Place Mart Order (${distanceKm} km) • Delivery ฿${deliveryFare.totalAmountToPay}`
+                )}
           </Text>
         </TouchableOpacity>
       </View>
@@ -1466,10 +1529,10 @@ export default function CustomerMartScreen() {
             >
               <View style={{ flex: 1 }}>
                 <Text style={{ fontSize: 16, color: '#111827', ...makeFontStyle('900') }}>
-                  📱 ชำระค่าจัดส่งพร้อมเพย์ ({pendingMartOrder?.orderNo})
+                  {tr(`📱 ชำระค่าจัดส่งพร้อมเพย์ (${pendingMartOrder?.orderNo})`, `📱 PromptPay Delivery Fee (${pendingMartOrder?.orderNo})`)}
                 </Text>
                 <Text style={{ fontSize: 12, color: '#6B7280', marginTop: 2 }}>
-                  สแกนโอนและแนบสลิปเพื่อให้ระบบตรวจอัตโนมัติและยืนยันออเดอร์
+                  {tr('สแกนโอนและแนบสลิปเพื่อให้ระบบตรวจอัตโนมัติและยืนยันออเดอร์', 'Scan QR and attach transfer slip for automatic order verification')}
                 </Text>
               </View>
               <TouchableOpacity
@@ -1500,8 +1563,14 @@ export default function CustomerMartScreen() {
                     onPickSlip={handlePickMartSlip}
                     onSubmitSlip={handleVerifyMartSlip}
                     submitting={verifyingMartSlip}
-                    submitLabel={`⚡ ตรวจสลิปอัตโนมัติ & ยืนยันงานฝากซื้อ (฿${pendingMartOrder.totalAmount})`}
-                    disabledLabel={`🔒 กรุณาแนบสลิปโอนเงิน ฿${pendingMartOrder.totalAmount} ก่อนยืนยัน`}
+                    submitLabel={tr(
+                      `⚡ ตรวจสลิปอัตโนมัติ & ยืนยันงานฝากซื้อ (฿${pendingMartOrder.totalAmount})`,
+                      `⚡ Verify Slip & Confirm Mart Order (฿${pendingMartOrder.totalAmount})`
+                    )}
+                    disabledLabel={tr(
+                      `🔒 กรุณาแนบสลิปโอนเงิน ฿${pendingMartOrder.totalAmount} ก่อนยืนยัน`,
+                      `🔒 Attach ฿${pendingMartOrder.totalAmount} transfer slip before confirming`
+                    )}
                     statusBanner={martSlipStatus}
                     theme="light"
                   />
@@ -1521,7 +1590,7 @@ export default function CustomerMartScreen() {
                     }}
                   >
                     <Text style={{ fontSize: 13, color: '#4B5563', ...makeFontStyle('700') }}>
-                      ไปหน้าติดตามคำสั่งซื้อ (แนบสลิปภายหลัง) ›
+                      {tr('ไปหน้าติดตามคำสั่งซื้อ (แนบสลิปภายหลัง) ›', 'Go to order tracking (upload slip later) ›')}
                     </Text>
                   </TouchableOpacity>
                 </>

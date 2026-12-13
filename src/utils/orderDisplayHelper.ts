@@ -1,3 +1,5 @@
+import type { AppLanguage } from '../i18n/customerTranslations';
+
 export interface OrderDisplayMeta {
   typeTag: string;
   shopEmoji: string;
@@ -6,14 +8,15 @@ export interface OrderDisplayMeta {
   driverLabel: string;
 }
 
-export function getOrderDisplayMeta(order: any): OrderDisplayMeta {
+export function getOrderDisplayMeta(order: any, lang: AppLanguage = 'th'): OrderDisplayMeta {
+  const isEn = lang === 'en';
   if (!order) {
     return {
-      typeTag: '🍲 อาหารเดลิเวอรี',
+      typeTag: isEn ? '🍲 Food Delivery' : '🍲 อาหารเดลิเวอรี',
       shopEmoji: '🍲',
       vehicleTileType: 'bike',
       serviceType: 'food',
-      driverLabel: 'ไรเดอร์',
+      driverLabel: isEn ? 'Rider' : 'ไรเดอร์',
     };
   }
 
@@ -30,11 +33,11 @@ export function getOrderDisplayMeta(order: any): OrderDisplayMeta {
     shopName.includes('ซัก-อบ')
   ) {
     return {
-      typeTag: 'ซัก-อบผ้า DUMRI',
+      typeTag: isEn ? '🧺 DUMRI Wash & Dry' : 'ซัก-อบผ้า DUMRI',
       shopEmoji: '🧺',
       vehicleTileType: vehicle === 'car' ? 'car' : 'bike',
       serviceType: 'laundry',
-      driverLabel: vehicle === 'car' ? 'คนขับ' : 'ไรเดอร์',
+      driverLabel: vehicle === 'car' ? (isEn ? 'Driver' : 'คนขับ') : (isEn ? 'Rider' : 'ไรเดอร์'),
     };
   }
 
@@ -63,48 +66,54 @@ export function getOrderDisplayMeta(order: any): OrderDisplayMeta {
 
   if (isParcel) {
     return {
-      typeTag: isCar ? '📦 ส่งพัสดุด่วน (รถยนต์)' : '📦 ส่งพัสดุด่วน (มอเตอร์ไซค์)',
+      typeTag: isCar
+        ? isEn
+          ? '📦 Express Parcel (Car)'
+          : '📦 ส่งพัสดุด่วน (รถยนต์)'
+        : isEn
+        ? '📦 Express Parcel (Bike)'
+        : '📦 ส่งพัสดุด่วน (มอเตอร์ไซค์)',
       shopEmoji: '📦',
       vehicleTileType: isCar ? 'car' : 'bike',
       serviceType: 'parcel',
-      driverLabel: isCar ? 'คนขับ' : 'ไรเดอร์',
+      driverLabel: isCar ? (isEn ? 'Driver' : 'คนขับ') : (isEn ? 'Rider' : 'ไรเดอร์'),
     };
   }
 
   if (isRide) {
     if (isCar) {
       return {
-        typeTag: '🚗 บริการเรียกรถยนต์ (4 ที่นั่ง)',
+        typeTag: isEn ? '🚗 Car Ride (4 Seats)' : '🚗 บริการเรียกรถยนต์ (4 ที่นั่ง)',
         shopEmoji: '🚗',
         vehicleTileType: 'car',
         serviceType: 'car',
-        driverLabel: 'คนขับ',
+        driverLabel: isEn ? 'Driver' : 'คนขับ',
       };
     }
     return {
-      typeTag: '🛵 บริการเรียกวิน (มอเตอร์ไซค์)',
+      typeTag: isEn ? '🛵 Motorbike Ride' : '🛵 บริการเรียกวิน (มอเตอร์ไซค์)',
       shopEmoji: '🛵',
       vehicleTileType: 'bike',
       serviceType: 'bike',
-      driverLabel: 'ไรเดอร์',
+      driverLabel: isEn ? 'Rider' : 'ไรเดอร์',
     };
   }
 
   if (isMart) {
     return {
-      typeTag: '🛍️ ฝากซื้อของมาร์ท',
+      typeTag: isEn ? '🛍️ Fresh Mart Shopping' : '🛍️ ฝากซื้อของมาร์ท',
       shopEmoji: '🛒',
       vehicleTileType: isCar ? 'car' : 'bike',
       serviceType: 'mart',
-      driverLabel: isCar ? 'คนขับ' : 'ไรเดอร์',
+      driverLabel: isCar ? (isEn ? 'Driver' : 'คนขับ') : (isEn ? 'Rider' : 'ไรเดอร์'),
     };
   }
 
   return {
-    typeTag: '🍲 อาหารเดลิเวอรี',
+    typeTag: isEn ? '🍲 Food Delivery' : '🍲 อาหารเดลิเวอรี',
     shopEmoji: '🍲',
     vehicleTileType: 'bike',
     serviceType: 'food',
-    driverLabel: 'ไรเดอร์',
+    driverLabel: isEn ? 'Rider' : 'ไรเดอร์',
   };
 }

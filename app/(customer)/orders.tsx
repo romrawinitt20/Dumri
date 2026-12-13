@@ -22,6 +22,7 @@ import { ServiceTileSvgIcon } from '../../src/components/CustomerGrabIcons';
 import { SosHeaderButton } from '../../src/components/SosHeaderButton';
 import { useFeatureFlag } from '../../src/hooks/useFeatureFlag';
 import type { OrderStatus } from '../../src/types/database.types';
+import { useLanguage } from '../../src/context/LanguageContext';
 
 type OrderListItem = {
   id: number;
@@ -46,6 +47,7 @@ type OrderListItem = {
 
 export default function CustomerOrdersScreen() {
   const router = useRouter();
+  const { language, tr } = useLanguage();
   const { profile } = useAuth();
   const { enabled: rideEnabled } = useFeatureFlag('RIDE_SERVICE_ENABLED');
   const [orders, setOrders] = useState<OrderListItem[]>([]);
@@ -109,14 +111,14 @@ export default function CustomerOrdersScreen() {
             const resolvedName =
               (mId > 0 ? merchantNameById.get(mId) : null) ||
               (svcType === 'mart'
-                ? row.pickup_address || 'บริการฝากซื้อของ Dumri Mart'
+                ? row.pickup_address || tr('บริการฝากซื้อของ Dumri Mart', 'Dumri Fresh Mart')
                 : svcType === 'parcel'
-                ? 'บริการส่งพัสดุด่วน Dumri Express'
+                ? tr('บริการส่งพัสดุด่วน Dumri Express', 'Dumri Express Parcel')
                 : svcType === 'ride'
                 ? row.vehicle_type === 'car'
-                  ? 'บริการเรียกรถยนต์ Dumri Car'
-                  : 'บริการเรียกวิน Dumri Bike'
-                : row.pickup_address || 'ร้านอาหารพาร์ทเนอร์');
+                  ? tr('บริการเรียกรถยนต์ Dumri Car', 'Dumri Car Ride')
+                  : tr('บริการเรียกวิน Dumri Bike', 'Dumri Bike Ride')
+                : row.pickup_address || tr('ร้านอาหารพาร์ทเนอร์', 'Partner Restaurant'));
             return {
               id: Number(row.id),
               order_no: row.order_no,
@@ -209,15 +211,15 @@ export default function CustomerOrdersScreen() {
 
   const getStatusChip = (status: OrderStatus) => {
     if (['delivered', 'completed'].includes(status)) {
-      return { label: 'สำเร็จแล้ว', bg: '#DCFCE7', text: '#166534' };
+      return { label: tr('สำเร็จแล้ว', 'Completed'), bg: '#DCFCE7', text: '#166534' };
     }
     if (['cancelled', 'rejected', 'merchant_rejected'].includes(status)) {
-      return { label: 'ยกเลิกแล้ว', bg: '#FEE2E2', text: '#991B1B' };
+      return { label: tr('ยกเลิกแล้ว', 'Cancelled'), bg: '#FEE2E2', text: '#991B1B' };
     }
     if (['picked_up', 'delivering', 'arriving'].includes(status)) {
-      return { label: 'กำลังเดินทาง', bg: '#FEF08A', text: '#854D0E' };
+      return { label: tr('กำลังเดินทาง', 'On the way'), bg: '#FEF08A', text: '#854D0E' };
     }
-    return { label: 'กำลังเตรียม', bg: '#FEF9C3', text: '#92400E' };
+    return { label: tr('กำลังเตรียม', 'Preparing'), bg: '#FEF9C3', text: '#92400E' };
   };
 
   const filteredOrders = orders.filter((o) => {
@@ -236,7 +238,7 @@ export default function CustomerOrdersScreen() {
   return (
     <SafeAreaView edges={['top']} style={styles.safeContainer}>
       <View style={styles.topHeader}>
-        <Text style={styles.headerTitle}>รายการคำสั่งซื้อ</Text>
+        <Text style={styles.headerTitle}>{tr('รายการคำสั่งซื้อ', 'Your Orders')}</Text>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <SosHeaderButton compact />
           <TouchableOpacity
@@ -246,7 +248,7 @@ export default function CustomerOrdersScreen() {
               fetchOrders();
             }}
           >
-            <Text style={styles.refreshText}>↻ รีเฟรช</Text>
+            <Text style={styles.refreshText}>{tr('↻ รีเฟรช', '↻ Refresh')}</Text>
           </TouchableOpacity>
         </View>
       </View>
@@ -254,10 +256,10 @@ export default function CustomerOrdersScreen() {
       {/* Filter Pills */}
       <View style={styles.tabsRow}>
         {[
-          { key: 'all', label: 'ทั้งหมด' },
-          { key: 'active', label: 'กำลังดำเนินการ' },
-          { key: 'completed', label: 'สำเร็จแล้ว' },
-          { key: 'cancelled', label: 'ยกเลิกแล้ว' },
+          { key: 'all', label: tr('ทั้งหมด', 'All') },
+          { key: 'active', label: tr('กำลังดำเนินการ', 'Active') },
+          { key: 'completed', label: tr('สำเร็จแล้ว', 'Completed') },
+          { key: 'cancelled', label: tr('ยกเลิกแล้ว', 'Cancelled') },
         ].map((tab) => {
           const isActive = activeTab === tab.key;
           return (
@@ -283,17 +285,17 @@ export default function CustomerOrdersScreen() {
           <View style={styles.emptyCircle}>
             <Text style={{ fontSize: 38 }}>📋</Text>
           </View>
-          <Text style={styles.emptyTitle}>ยังไม่มีรายการคำสั่งซื้อ</Text>
+          <Text style={styles.emptyTitle}>{tr('ยังไม่มีรายการคำสั่งซื้อ', 'No orders yet')}</Text>
           <Text style={styles.emptySub}>
             {rideEnabled
-              ? 'ประวัติการสั่งอาหารและการเรียกรถของคุณจะแสดงที่นี่'
-              : 'ประวัติการสั่งอาหาร ฝากซื้อของ ส่งพัสดุ และซัก-อบผ้าของคุณจะแสดงที่นี่'}
+              ? tr('ประวัติการสั่งอาหารและการเรียกรถของคุณจะแสดงที่นี่', 'Your food delivery and ride history will appear here.')
+              : tr('ประวัติการสั่งอาหาร ฝากซื้อของ ส่งพัสดุ และซัก-อบผ้าของคุณจะแสดงที่นี่', 'Your food, mart, express, and laundry order history will appear here.')}
           </Text>
           <TouchableOpacity
             style={styles.orderNowBtn}
             onPress={() => router.push('/(customer)')}
           >
-            <Text style={styles.orderNowBtnText}>สั่งอาหารเลย</Text>
+            <Text style={styles.orderNowBtnText}>{tr('สั่งอาหารเลย', 'Order Food Now')}</Text>
           </TouchableOpacity>
         </View>
       ) : (
@@ -314,14 +316,14 @@ export default function CustomerOrdersScreen() {
           {filteredOrders.map((item) => {
             const chip = item.isLaundry
               ? {
-                  label: item.laundryStatusLabel || 'ซัก-อบผ้า',
+                  label: item.laundryStatusLabel || tr('ซัก-อบผ้า', 'Laundry'),
                   bg: item.laundryBadgeBg || '#E0F2FE',
                   text: item.laundryBadgeText || '#0369A1',
                 }
               : getStatusChip(item.status);
-            const meta = getOrderDisplayMeta(item);
+            const meta = getOrderDisplayMeta(item, language);
             const title =
-              item.merchant_profiles?.shop_name || item.shop_name || 'ร้านอาหารพาร์ทเนอร์';
+              item.merchant_profiles?.shop_name || item.shop_name || tr('ร้านอาหารพาร์ทเนอร์', 'Partner Restaurant');
 
             return (
               <TouchableOpacity
@@ -352,8 +354,8 @@ export default function CustomerOrdersScreen() {
                   </View>
 
                   <Text style={styles.cardOrderNo}>
-                    ออเดอร์ #{item.order_no || item.id} •{' '}
-                    {new Date(item.created_at).toLocaleTimeString('th-TH', {
+                    {tr('ออเดอร์', 'Order')} #{item.order_no || item.id} •{' '}
+                    {new Date(item.created_at).toLocaleTimeString(language === 'en' ? 'en-US' : 'th-TH', {
                       hour: '2-digit',
                       minute: '2-digit',
                     })}
@@ -365,7 +367,7 @@ export default function CustomerOrdersScreen() {
                         {chip.label}
                       </Text>
                     </View>
-                    <Text style={styles.trackLinkText}>ดูสถานะ ›</Text>
+                    <Text style={styles.trackLinkText}>{tr('ดูสถานะ ›', 'Track ›')}</Text>
                   </View>
                 </View>
               </TouchableOpacity>

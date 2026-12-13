@@ -17,7 +17,7 @@ import { useRouter } from 'expo-router';
 import { supabase } from '../../src/lib/supabase';
 import { useAuth } from '../../src/context/AuthContext';
 import { useCart } from '../../src/context/CartContext';
-import { useUserLocation } from '../../src/utils/userLocation';
+import { useUserLocation, isLocatingPlaceholder } from '../../src/utils/userLocation';
 import { LAUNCH_HUB_COORDINATES, resolveFoodDeliveryDistanceAndFee } from '../../src/utils/pricing';
 import { PlatformSettingsService } from '../../src/services/platformSettingsService';
 import { MerchantProfileService } from '../../src/services/merchantProfileService';
@@ -39,6 +39,8 @@ import { makeFontStyle } from '../../src/theme/typography';
 import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
 import { useFeatureFlag } from '../../src/hooks/useFeatureFlag';
 import { SosHeaderButton } from '../../src/components/SosHeaderButton';
+import { useLanguage } from '../../src/context/LanguageContext';
+import { LanguageTogglePill } from '../../src/components/LanguageTogglePill';
 
 interface RestaurantCardItem {
   id: string;
@@ -129,6 +131,7 @@ function inferCuisineTag(
 
 export default function CustomerHomeScreen() {
   const router = useRouter();
+  const { language, tr } = useLanguage();
   const { profile } = useAuth();
   const { itemCount, subtotal, deliveryMode, setDeliveryMode } = useCart();
   const { locationName, coords, refreshLocation, setManualLocation } = useUserLocation();
@@ -188,7 +191,7 @@ export default function CustomerHomeScreen() {
         id: toast.id || `notif_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
         title: toast.title,
         message: toast.message,
-        time: 'เมื่อสักครู่',
+        time: tr('เมื่อสักครู่', 'Just now'),
         type: 'order',
         is_read: false,
         orderId: toast.orderId,
@@ -209,7 +212,7 @@ export default function CustomerHomeScreen() {
         id: detail.id || `notif_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
         title: detail.title,
         message: detail.message,
-        time: 'เมื่อสักครู่',
+        time: tr('เมื่อสักครู่', 'Just now'),
         type: 'order',
         is_read: false,
         orderId: detail.orderId,
@@ -291,7 +294,7 @@ export default function CustomerHomeScreen() {
           setActiveOngoingOrder({
             ...ord,
             order_type: ord.service_type || 'food',
-            shop_name: ord.pickup_address || 'ร้านอาหารพาร์ทเนอร์',
+            shop_name: ord.pickup_address || tr('ร้านอาหารพาร์ทเนอร์', 'Partner Restaurant'),
           });
         } else {
           const orders = await DemoStore.getOrders();
@@ -454,7 +457,7 @@ export default function CustomerHomeScreen() {
             <CleanLineIcon name="arrow-left" size={22} color="#111827" />
           </TouchableOpacity>
 
-          <Text style={styles.foodSubHeaderTitle}>สั่งอาหาร</Text>
+          <Text style={styles.foodSubHeaderTitle}>{tr('สั่งอาหาร', 'Order Food')}</Text>
 
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
             <SosHeaderButton compact />
@@ -481,7 +484,7 @@ export default function CustomerHomeScreen() {
             </View>
             <TextInput
               style={styles.searchInput}
-              placeholder="ค้นหาร้านอาหาร หรือเมนูอร่อย..."
+              placeholder={tr('ค้นหาร้านอาหาร หรือเมนูอร่อย...', 'Search restaurants or delicious food...')}
               placeholderTextColor="#9CA3AF"
               value={searchQuery}
               onChangeText={setSearchQuery}
@@ -497,6 +500,16 @@ export default function CustomerHomeScreen() {
           <View style={styles.cuisineRow}>
             {CUISINE_CATEGORIES.map((cat) => {
               const isSelected = selectedCuisine === cat.id;
+              const catLabel =
+                cat.id === 'Thai'
+                  ? tr('อาหารไทย', 'Thai')
+                  : cat.id === 'Japanese'
+                    ? tr('ญี่ปุ่น', 'Japanese')
+                    : cat.id === 'Pizza'
+                      ? tr('พิซซ่า', 'Pizza')
+                      : cat.id === 'Dessert'
+                        ? tr('ของหวาน', 'Dessert')
+                        : tr('ทั้งหมด', 'All');
               return (
                 <TouchableOpacity
                   key={cat.label}
@@ -508,7 +521,7 @@ export default function CustomerHomeScreen() {
                     <CuisineSvgIcon type={cat.id} size={28} />
                   </View>
                   <Text style={[styles.cuisineLabel, isSelected && styles.cuisineLabelActive]}>
-                    {cat.label}
+                    {catLabel}
                   </Text>
                 </TouchableOpacity>
               );
@@ -526,7 +539,7 @@ export default function CustomerHomeScreen() {
               onPress={() => setActiveFilterChip('all')}
             >
               <Text style={[styles.filterChipText, activeFilterChip === 'all' && styles.filterChipTextActive]}>
-                ทั้งหมด
+                {tr('ทั้งหมด', 'All')}
               </Text>
             </TouchableOpacity>
             <TouchableOpacity
@@ -534,7 +547,7 @@ export default function CustomerHomeScreen() {
               onPress={() => setActiveFilterChip('open')}
             >
               <Text style={[styles.filterChipText, activeFilterChip === 'open' && styles.filterChipTextActive]}>
-                เปิดอยู่ตอนนี้
+                {tr('เปิดอยู่ตอนนี้', 'Open now')}
               </Text>
             </TouchableOpacity>
             <TouchableOpacity
@@ -542,7 +555,7 @@ export default function CustomerHomeScreen() {
               onPress={() => setActiveFilterChip('fast')}
             >
               <Text style={[styles.filterChipText, activeFilterChip === 'fast' && styles.filterChipTextActive]}>
-                ทำเร็ว (≤25 นาที)
+                {tr('ทำเร็ว (≤25 นาที)', 'Fast (≤25 min)')}
               </Text>
             </TouchableOpacity>
             <TouchableOpacity
@@ -550,7 +563,7 @@ export default function CustomerHomeScreen() {
               onPress={() => setActiveFilterChip('near')}
             >
               <Text style={[styles.filterChipText, activeFilterChip === 'near' && styles.filterChipTextActive]}>
-                ใกล้ฉัน (≤2.5 กม.)
+                {tr('ใกล้ฉัน (≤2.5 กม.)', 'Nearby (≤2.5 km)')}
               </Text>
             </TouchableOpacity>
             <TouchableOpacity
@@ -558,7 +571,7 @@ export default function CustomerHomeScreen() {
               onPress={() => setActiveFilterChip('rating')}
             >
               <Text style={[styles.filterChipText, activeFilterChip === 'rating' && styles.filterChipTextActive]}>
-                คะแนน 4.5+ ⭐
+                {tr('คะแนน 4.5+ ⭐', 'Rated 4.5+ ⭐')}
               </Text>
             </TouchableOpacity>
           </ScrollView>
@@ -570,12 +583,20 @@ export default function CustomerHomeScreen() {
                 <Text style={{ fontSize: 36 }}>🍽️</Text>
               </View>
               <Text style={styles.cleanEmptyStoreTitle}>
-                {searchQuery ? `ไม่พบร้านหรือเมนู "${searchQuery}"` : 'ยังไม่มีร้านค้าในตัวกรองนี้'}
+                {searchQuery
+                  ? tr(`ไม่พบร้านหรือเมนู "${searchQuery}"`, `No stores or dishes matching "${searchQuery}"`)
+                  : tr('ยังไม่มีร้านค้าในตัวกรองนี้', 'No restaurants match this filter')}
               </Text>
               <Text style={styles.cleanEmptyStoreSub}>
                 {searchQuery
-                  ? 'ลองค้นหาด้วยคำอื่น หรือกดล้างคำค้นหาเพื่อดูร้านอาหารทั้งหมดในพื้นที่'
-                  : 'เลือกร้านอาหารใกล้คุณ หรือสมัครเปิดร้านอาหารกับเรา'}
+                  ? tr(
+                      'ลองค้นหาด้วยคำอื่น หรือกดล้างคำค้นหาเพื่อดูร้านอาหารทั้งหมดในพื้นที่',
+                      'Try a different search term or clear filters to see all nearby restaurants.'
+                    )
+                  : tr(
+                      'เลือกร้านอาหารใกล้คุณ หรือสมัครเปิดร้านอาหารกับเรา',
+                      'Browse restaurants near you or register your restaurant on Dumri.'
+                    )}
               </Text>
               {(Boolean(searchQuery) || selectedCuisine !== 'All' || activeFilterChip !== 'all') && (
                 <TouchableOpacity
@@ -596,7 +617,9 @@ export default function CustomerHomeScreen() {
                   }}
                   activeOpacity={0.85}
                 >
-                  <Text style={{ color: '#854D0E', fontWeight: '800', fontSize: 13.5 }}>✕ ล้างคำค้นหาและตัวกรอง</Text>
+                  <Text style={{ color: '#854D0E', fontWeight: '800', fontSize: 13.5 }}>
+                    {tr('✕ ล้างคำค้นหาและตัวกรอง', '✕ Clear search & filters')}
+                  </Text>
                 </TouchableOpacity>
               )}
               <TouchableOpacity
@@ -604,16 +627,18 @@ export default function CustomerHomeScreen() {
                 onPress={() => router.push('/(auth)/merchant-register')}
                 activeOpacity={0.88}
               >
-                <Text style={styles.openShopNowBtnText}>＋ สมัครเปิดร้านค้ากับ DUMRI</Text>
+                <Text style={styles.openShopNowBtnText}>
+                  {tr('＋ สมัครเปิดร้านค้ากับ DUMRI', '＋ Become a DUMRI Merchant')}
+                </Text>
               </TouchableOpacity>
             </View>
           ) : (
             <>
               {/* Popular Restaurants Horizontal Cards */}
               <View style={styles.sectionHeaderRow}>
-                <Text style={styles.sectionTitle}>ร้านยอดนิยม</Text>
+                <Text style={styles.sectionTitle}>{tr('ร้านยอดนิยม', 'Popular')}</Text>
                 <TouchableOpacity onPress={() => setSelectedCuisine('All')}>
-                  <Text style={styles.seeAllText}>ดูทั้งหมด ›</Text>
+                  <Text style={styles.seeAllText}>{tr('ดูทั้งหมด ›', 'See all ›')}</Text>
                 </TouchableOpacity>
               </View>
 
@@ -637,7 +662,11 @@ export default function CustomerHomeScreen() {
                         fallbackEmojiSize={34}
                       />
                       <View style={styles.topRatedOverlayPill}>
-                        <Text style={styles.topRatedOverlayText}>{shop.highlightTag || '★ ร้านยอดนิยม'}</Text>
+                        <Text style={styles.topRatedOverlayText}>
+                          {shop.isOpen
+                            ? tr('★ ร้านยอดนิยม', '★ Popular')
+                            : tr('ปิดชั่วคราว', 'Closed temporarily')}
+                        </Text>
                       </View>
                     </View>
                     <View style={styles.popularLargeBody}>
@@ -646,23 +675,27 @@ export default function CustomerHomeScreen() {
                       </Text>
                       <View style={styles.ratingMetaRow}>
                         <Text style={styles.starIcon}>★</Text>
-                        <Text style={styles.ratingBoldText}>{shop.rating}</Text>
-                        <Text style={styles.reviewCountText}>({shop.reviewCountText})</Text>
+                        <Text style={styles.ratingBoldText}>
+                          {shop.rating === 'ใหม่' ? tr('ใหม่', 'New') : shop.rating}
+                        </Text>
+                        <Text style={styles.reviewCountText}>
+                          ({shop.reviewCount > 0 ? tr(`${shop.reviewCount} รีวิว`, `${shop.reviewCount} reviews`) : tr('ร้านใหม่', 'New store')})
+                        </Text>
                       </View>
                       <Text style={styles.timeFeeMetaText}>
-                        🕒 {shop.prepTime}
+                        🕒 {language === 'en' ? shop.prepTime.replace('นาที', 'min') : shop.prepTime}
                       </Text>
                       <View style={styles.distanceFeePill}>
                         <Text style={styles.distanceFeePillText} numberOfLines={1}>
                           {deliveryMode === 'pickup'
-                            ? `📍 ${shop.distanceKm} กม. • รับเอง ฟรี ฿0`
-                            : `📍 ${shop.distanceKm} กม. • ค่าส่ง ฿${shop.deliveryFee}`}
+                            ? tr(`📍 ${shop.distanceKm} กม. • รับเอง ฟรี ฿0`, `📍 ${shop.distanceKm} km • Pick-up Free ฿0`)
+                            : tr(`📍 ${shop.distanceKm} กม. • ค่าส่ง ฿${shop.deliveryFee}`, `📍 ${shop.distanceKm} km • Fee ฿${shop.deliveryFee}`)}
                         </Text>
                       </View>
                       {shop.isOutOfRange && (
                         <View style={{ marginTop: 4, backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FCA5A5', borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2 }}>
                           <Text style={{ fontSize: 10.5, color: '#B91C1C', ...makeFontStyle('800') }} numberOfLines={1}>
-                            ⚠️ อยู่นอกพื้นที่ส่ง (เกิน 25 กม.)
+                            {tr('⚠️ อยู่นอกพื้นที่ส่ง (เกิน 25 กม.)', '⚠️ Out of range (> 25 km)')}
                           </Text>
                         </View>
                       )}
@@ -673,9 +706,9 @@ export default function CustomerHomeScreen() {
 
               {/* Nearby You Vertical List */}
               <View style={[styles.sectionHeaderRow, { marginTop: 22 }]}>
-                <Text style={styles.sectionTitle}>ร้านอาหารใกล้คุณ</Text>
+                <Text style={styles.sectionTitle}>{tr('ร้านอาหารใกล้คุณ', 'Nearby Restaurants')}</Text>
                 <TouchableOpacity onPress={() => setSelectedCuisine('All')}>
-                  <Text style={styles.seeAllText}>ดูทั้งหมด ›</Text>
+                  <Text style={styles.seeAllText}>{tr('ดูทั้งหมด ›', 'See all ›')}</Text>
                 </TouchableOpacity>
               </View>
 
@@ -699,29 +732,37 @@ export default function CustomerHomeScreen() {
                       </Text>
                       <View style={styles.ratingMetaRow}>
                         <Text style={styles.starIcon}>★</Text>
-                        <Text style={styles.ratingBoldText}>{shop.rating}</Text>
-                        <Text style={styles.reviewCountText}>({shop.reviewCountText})</Text>
+                        <Text style={styles.ratingBoldText}>
+                          {shop.rating === 'ใหม่' ? tr('ใหม่', 'New') : shop.rating}
+                        </Text>
+                        <Text style={styles.reviewCountText}>
+                          ({shop.reviewCount > 0 ? tr(`${shop.reviewCount} รีวิว`, `${shop.reviewCount} reviews`) : tr('ร้านใหม่', 'New store')})
+                        </Text>
                       </View>
                       <Text style={styles.timeFeeMetaText}>
-                        🕒 {shop.prepTime}
+                        🕒 {language === 'en' ? shop.prepTime.replace('นาที', 'min') : shop.prepTime}
                       </Text>
                       <View style={styles.distanceFeePill}>
                         <Text style={styles.distanceFeePillText} numberOfLines={1}>
                           {deliveryMode === 'pickup'
-                            ? `📍 ระยะห่าง ${shop.distanceKm} กม. • รับเอง ฟรี ฿0`
-                            : `📍 ระยะห่าง ${shop.distanceKm} กม. • ค่าส่ง ฿${shop.deliveryFee}`}
+                            ? tr(`📍 ระยะห่าง ${shop.distanceKm} กม. • รับเอง ฟรี ฿0`, `📍 ${shop.distanceKm} km away • Pick-up Free ฿0`)
+                            : tr(`📍 ระยะห่าง ${shop.distanceKm} กม. • ค่าส่ง ฿${shop.deliveryFee}`, `📍 ${shop.distanceKm} km away • Fee ฿${shop.deliveryFee}`)}
                         </Text>
                       </View>
                       {shop.isOutOfRange && (
                         <View style={{ marginTop: 4, alignSelf: 'flex-start', backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FCA5A5', borderRadius: 6, paddingHorizontal: 7, paddingVertical: 2 }}>
                           <Text style={{ fontSize: 10.5, color: '#B91C1C', ...makeFontStyle('800') }}>
-                            ⚠️ อยู่นอกพื้นที่ให้บริการของร้าน (เกิน 25 กม.)
+                            {tr('⚠️ อยู่นอกพื้นที่ให้บริการของร้าน (เกิน 25 กม.)', '⚠️ Out of store delivery range (> 25 km)')}
                           </Text>
                         </View>
                       )}
                       {shop.highlightTag && (
                         <View style={styles.inlineHighlightPill}>
-                          <Text style={styles.inlineHighlightText}>{shop.highlightTag}</Text>
+                          <Text style={styles.inlineHighlightText}>
+                            {shop.isOpen
+                              ? tr('★ ร้านพาร์ทเนอร์', '★ Partner Store')
+                              : tr('ปิดชั่วคราว', 'Closed temporarily')}
+                          </Text>
                         </View>
                       )}
                     </View>
@@ -744,13 +785,14 @@ export default function CustomerHomeScreen() {
         <DumriLogoWordmark size={36} />
 
         <View style={styles.topBarRightActions}>
+          <LanguageTogglePill compact />
           <SosHeaderButton compact />
           {/* Shopping Cart Button */}
           <TouchableOpacity
             style={styles.cartButton}
             onPress={() => router.push('/cart')}
             activeOpacity={0.75}
-            accessibilityLabel="ตะกร้าสินค้า"
+            accessibilityLabel={tr('ตะกร้าสินค้า', 'Shopping cart')}
           >
             {Platform.OS === 'web' ? (
               <svg width={25} height={25} viewBox="0 0 24 24" fill="none">
@@ -779,7 +821,7 @@ export default function CustomerHomeScreen() {
             style={styles.bellButton}
             onPress={() => setNotifModalVisible(true)}
             activeOpacity={0.75}
-            accessibilityLabel="กล่องแจ้งเตือน"
+            accessibilityLabel={tr('กล่องแจ้งเตือน', 'Notifications')}
           >
             {Platform.OS === 'web' ? (
               <svg width={25} height={25} viewBox="0 0 24 24" fill="none">
@@ -819,7 +861,9 @@ export default function CustomerHomeScreen() {
               <CleanLineIcon name="pin" size={18} color="#111827" />
             </View>
             <Text style={styles.locationCityText} numberOfLines={1}>
-              {locationName}
+              {isLocatingPlaceholder(locationName)
+                ? tr('กำลังจับพิกัดตำแหน่งปัจจุบัน...', 'Locating your current GPS...')
+                : locationName}
             </Text>
           </View>
           <TouchableOpacity
@@ -835,7 +879,7 @@ export default function CustomerHomeScreen() {
             activeOpacity={0.8}
           >
             <Text style={{ fontSize: 11.5, color: '#854D0E', ...makeFontStyle('800') }}>
-              {showHomeMapPin ? '🗺️ ซ่อนแมพ' : '🗺️ ดูแมพ / ขยับหมุด'}
+              {showHomeMapPin ? tr('🗺️ ซ่อนแมพ', '🗺️ Hide map') : tr('🗺️ ดูแมพ / ขยับหมุด', '🗺️ Map / Pin')}
             </Text>
           </TouchableOpacity>
         </View>
@@ -865,7 +909,7 @@ export default function CustomerHomeScreen() {
           </View>
           <TextInput
             style={styles.searchInput}
-            placeholder="ค้นหาร้านอาหาร หรือเมนูอร่อย..."
+            placeholder={tr('ค้นหาร้านอาหาร หรือเมนูอร่อย...', 'Search restaurants, dishes, or services...')}
             placeholderTextColor="#9CA3AF"
             value={searchQuery}
             onChangeText={setSearchQuery}
@@ -890,7 +934,7 @@ export default function CustomerHomeScreen() {
             activeOpacity={0.85}
           >
             <Text style={[styles.deliveryModeBtnText, deliveryMode === 'delivery' && styles.deliveryModeBtnTextActive]}>
-              🛵 เดลิเวอรี
+              {tr('🛵 เดลิเวอรี', '🛵 Delivery')}
             </Text>
           </TouchableOpacity>
 
@@ -900,7 +944,7 @@ export default function CustomerHomeScreen() {
             activeOpacity={0.85}
           >
             <Text style={[styles.deliveryModeBtnText, deliveryMode === 'pickup' && styles.deliveryModeBtnTextActive]}>
-              🛍️ รับเองที่ร้าน (Pick-up)
+              {tr('🛍️ รับเองที่ร้าน (Pick-up)', '🛍️ Self Pick-up')}
             </Text>
           </TouchableOpacity>
         </View>
@@ -919,16 +963,20 @@ export default function CustomerHomeScreen() {
           >
             <View style={styles.liveOrderIconCircle} pointerEvents="none">
               <ServiceTileSvgIcon
-                type={getOrderDisplayMeta(activeOngoingOrder).vehicleTileType}
+                type={getOrderDisplayMeta(activeOngoingOrder, language).vehicleTileType}
                 size={24}
               />
             </View>
             <View style={{ flex: 1 }} pointerEvents="none">
               <Text style={styles.liveOrderBannerTitle}>
-                ออเดอร์ #{activeOngoingOrder.order_no || activeOngoingOrder.id} • ติดตามสถานะสด
+                {tr(
+                  `ออเดอร์ #${activeOngoingOrder.order_no || activeOngoingOrder.id} • ติดตามสถานะสด`,
+                  `Order #${activeOngoingOrder.order_no || activeOngoingOrder.id} • Live Tracking`
+                )}
               </Text>
               <Text style={styles.liveOrderBannerSub} numberOfLines={1}>
-                {activeOngoingOrder.shop_name || 'ร้านอาหารพาร์ทเนอร์'} • แตะเพื่อดูตำแหน่งไรเดอร์บนแมพ
+                {activeOngoingOrder.shop_name || tr('ร้านอาหารพาร์ทเนอร์', 'Partner Restaurant')} •{' '}
+                {tr('แตะเพื่อดูตำแหน่งไรเดอร์บนแมพ', 'Tap to view rider on map')}
               </Text>
             </View>
             <TouchableOpacity
@@ -941,7 +989,7 @@ export default function CustomerHomeScreen() {
               }}
               activeOpacity={0.8}
             >
-              <Text style={styles.liveOrderTrackText}>ดูสถานะ ›</Text>
+              <Text style={styles.liveOrderTrackText}>{tr('ดูสถานะ ›', 'Track ›')}</Text>
             </TouchableOpacity>
           </TouchableOpacity>
         )}
@@ -961,11 +1009,11 @@ export default function CustomerHomeScreen() {
         >
           <View style={styles.heroBannerLeft}>
             <Text style={styles.heroBannerTitle}>
-              อาหารอร่อยร้อนๆ{'\n'}ส่งตรงถึงหน้าบ้านคุณ
+              {tr('อาหารอร่อยร้อนๆ\nส่งตรงถึงหน้าบ้านคุณ', 'Hot & delicious food\ndelivered to your door')}
             </Text>
-            <Text style={styles.heroBannerSubtitle}>ส่งไว • สดใหม่ • พร้อมเสิร์ฟ</Text>
+            <Text style={styles.heroBannerSubtitle}>{tr('ส่งไว • สดใหม่ • พร้อมเสิร์ฟ', 'Fast • Fresh • Fair Prices')}</Text>
             <View style={styles.heroOrderNowBtn}>
-              <Text style={styles.heroOrderNowText}>สั่งเลยตอนนี้  ›</Text>
+              <Text style={styles.heroOrderNowText}>{tr('สั่งเลยตอนนี้  ›', 'Order now  ›')}</Text>
             </View>
           </View>
           <View style={styles.heroBannerRight}>
@@ -992,7 +1040,9 @@ export default function CustomerHomeScreen() {
             >
               <ServiceTileSvgIcon type="food" size={28} />
             </View>
-            <Text style={[styles.serviceLabel, styles.serviceLabelActive]} numberOfLines={1}>สั่งอาหาร</Text>
+            <Text style={[styles.serviceLabel, styles.serviceLabelActive]} numberOfLines={1}>
+              {tr('สั่งอาหาร', 'Food')}
+            </Text>
             <View style={styles.serviceActiveBar} />
           </TouchableOpacity>
 
@@ -1006,7 +1056,7 @@ export default function CustomerHomeScreen() {
                 <View style={styles.serviceIconTile}>
                   <ServiceTileSvgIcon type="bike" size={28} />
                 </View>
-                <Text style={styles.serviceLabel} numberOfLines={1}>เรียกวิน</Text>
+                <Text style={styles.serviceLabel} numberOfLines={1}>{tr('เรียกวิน', 'Bike')}</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
@@ -1017,7 +1067,7 @@ export default function CustomerHomeScreen() {
                 <View style={styles.serviceIconTile}>
                   <ServiceTileSvgIcon type="car" size={28} />
                 </View>
-                <Text style={styles.serviceLabel} numberOfLines={1}>เรียกรถยนต์</Text>
+                <Text style={styles.serviceLabel} numberOfLines={1}>{tr('เรียกรถยนต์', 'Car')}</Text>
               </TouchableOpacity>
             </>
           )}
@@ -1030,7 +1080,7 @@ export default function CustomerHomeScreen() {
             <View style={styles.serviceIconTile}>
               <ServiceTileSvgIcon type="mart" size={28} />
             </View>
-            <Text style={styles.serviceLabel} numberOfLines={1}>มาร์ท</Text>
+            <Text style={styles.serviceLabel} numberOfLines={1}>{tr('มาร์ท', 'Mart')}</Text>
           </TouchableOpacity>
 
           <TouchableOpacity
@@ -1041,7 +1091,7 @@ export default function CustomerHomeScreen() {
             <View style={styles.serviceIconTile}>
               <ServiceTileSvgIcon type="express" size={28} />
             </View>
-            <Text style={styles.serviceLabel} numberOfLines={1}>ส่งพัสดุ</Text>
+            <Text style={styles.serviceLabel} numberOfLines={1}>{tr('ส่งพัสดุ', 'Express')}</Text>
           </TouchableOpacity>
 
           <TouchableOpacity
@@ -1052,7 +1102,9 @@ export default function CustomerHomeScreen() {
             <View style={[styles.serviceIconTile, { backgroundColor: '#E0F2FE' }]}>
               <ServiceTileSvgIcon type="laundry" size={28} />
             </View>
-            <Text style={[styles.serviceLabel, { color: '#0369A1' }]} numberOfLines={1}>ซัก-อบผ้า</Text>
+            <Text style={[styles.serviceLabel, { color: '#0369A1' }]} numberOfLines={1}>
+              {tr('ซัก-อบผ้า', 'Laundry')}
+            </Text>
           </TouchableOpacity>
 
           {communityEnabled && (
@@ -1064,7 +1116,7 @@ export default function CustomerHomeScreen() {
               <View style={[styles.serviceIconTile, { backgroundColor: '#FEF9C3' }]}>
                 <ServiceTileSvgIcon type="community" size={28} />
               </View>
-              <Text style={styles.serviceLabel} numberOfLines={1}>บริการชุมชน</Text>
+              <Text style={styles.serviceLabel} numberOfLines={1}>{tr('บริการชุมชน', 'Community')}</Text>
             </TouchableOpacity>
           )}
         </View>
@@ -1072,11 +1124,13 @@ export default function CustomerHomeScreen() {
         {/* Popular Near You Section */}
         <View style={styles.sectionHeaderRow}>
           <Text style={styles.sectionTitle}>
-            {filteredRestaurants.length > 0 ? 'ร้านยอดนิยมใกล้คุณ' : 'ร้านอาหารในพื้นที่'}
+            {filteredRestaurants.length > 0
+              ? tr('ร้านยอดนิยมใกล้คุณ', 'Popular Near You')
+              : tr('ร้านอาหารในพื้นที่', 'Local Restaurants')}
           </Text>
           {filteredRestaurants.length > 0 && (
             <TouchableOpacity onPress={() => setViewMode('food')} activeOpacity={0.7}>
-              <Text style={styles.seeAllText}>ดูทั้งหมด  ›</Text>
+              <Text style={styles.seeAllText}>{tr('ดูทั้งหมด  ›', 'See all  ›')}</Text>
             </TouchableOpacity>
           )}
         </View>
@@ -1087,12 +1141,20 @@ export default function CustomerHomeScreen() {
               <Text style={{ fontSize: 36 }}>🏪</Text>
             </View>
             <Text style={styles.cleanEmptyStoreTitle}>
-              {searchQuery ? `ไม่พบร้านหรือเมนู "${searchQuery}"` : 'พร้อมต้อนรับร้านอาหารของคุณ'}
+              {searchQuery
+                ? tr(`ไม่พบร้านหรือเมนู "${searchQuery}"`, `No stores or dishes matching "${searchQuery}"`)
+                : tr('พร้อมต้อนรับร้านอาหารของคุณ', 'Ready to welcome local restaurants')}
             </Text>
             <Text style={styles.cleanEmptyStoreSub}>
               {searchQuery
-                ? 'ลองค้นหาด้วยชื่ออื่น หรือกดล้างคำค้นหาเพื่อดูร้านอาหารทั้งหมด'
-                : 'ยังไม่มีร้านอาหารเปิดให้บริการในพื้นที่นี้ในขณะนี้ หากคุณเป็นเจ้าของร้านสามารถสมัครเปิดร้านได้ทันที'}
+                ? tr(
+                    'ลองค้นหาด้วยชื่ออื่น หรือกดล้างคำค้นหาเพื่อดูร้านอาหารทั้งหมด',
+                    'Try another keyword or clear search to browse all stores.'
+                  )
+                : tr(
+                    'ยังไม่มีร้านอาหารเปิดให้บริการในพื้นที่นี้ในขณะนี้ หากคุณเป็นเจ้าของร้านสามารถสมัครเปิดร้านได้ทันที',
+                    'No restaurants are open in this area yet. If you own a restaurant, register anytime.'
+                  )}
             </Text>
             {Boolean(searchQuery) && (
               <TouchableOpacity
@@ -1109,7 +1171,9 @@ export default function CustomerHomeScreen() {
                 onPress={() => setSearchQuery('')}
                 activeOpacity={0.85}
               >
-                <Text style={{ color: '#854D0E', fontWeight: '800', fontSize: 13.5 }}>✕ ล้างคำค้นหา</Text>
+                <Text style={{ color: '#854D0E', fontWeight: '800', fontSize: 13.5 }}>
+                  {tr('✕ ล้างคำค้นหา', '✕ Clear search')}
+                </Text>
               </TouchableOpacity>
             )}
             <TouchableOpacity
@@ -1117,7 +1181,9 @@ export default function CustomerHomeScreen() {
               onPress={() => router.push('/(auth)/merchant-register')}
               activeOpacity={0.88}
             >
-              <Text style={styles.openShopNowBtnText}>＋ สมัครเปิดร้านค้ากับ DUMRI</Text>
+              <Text style={styles.openShopNowBtnText}>
+                {tr('＋ สมัครเปิดร้านค้ากับ DUMRI', '＋ Become a DUMRI Merchant')}
+              </Text>
             </TouchableOpacity>
           </View>
         ) : (
@@ -1152,26 +1218,32 @@ export default function CustomerHomeScreen() {
                   </Text>
                   <View style={styles.ratingMetaRow}>
                     <Text style={styles.starIcon}>★</Text>
-                    <Text style={styles.ratingBoldText}>{shop.rating}</Text>
-                    <Text style={styles.reviewCountText}>({shop.reviewCountText})</Text>
+                    <Text style={styles.ratingBoldText}>
+                      {shop.rating === 'ใหม่' ? tr('ใหม่', 'New') : shop.rating}
+                    </Text>
+                    <Text style={styles.reviewCountText}>
+                      ({shop.reviewCount > 0 ? tr(`${shop.reviewCount} รีวิว`, `${shop.reviewCount} reviews`) : tr('ร้านใหม่', 'New store')})
+                    </Text>
                   </View>
                   <View style={styles.timeFeeRow}>
                     <View style={{ marginRight: 4 }}>
                       <CleanLineIcon name="clock" size={12} color="#6B7280" />
                     </View>
-                    <Text style={styles.timeFeeMetaText}>{shop.prepTime}</Text>
+                    <Text style={styles.timeFeeMetaText}>
+                      {language === 'en' ? shop.prepTime.replace('นาที', 'min') : shop.prepTime}
+                    </Text>
                   </View>
                   <View style={styles.distanceFeePill}>
                     <Text style={styles.distanceFeePillText} numberOfLines={1}>
                       {deliveryMode === 'pickup'
-                        ? `📍 ${shop.distanceKm} กม. • รับเอง ฿0`
-                        : `📍 ${shop.distanceKm} กม. • ค่าส่ง ฿${shop.deliveryFee}`}
+                        ? tr(`📍 ${shop.distanceKm} กม. • รับเอง ฿0`, `📍 ${shop.distanceKm} km • Pick-up ฿0`)
+                        : tr(`📍 ${shop.distanceKm} กม. • ค่าส่ง ฿${shop.deliveryFee}`, `📍 ${shop.distanceKm} km • Fee ฿${shop.deliveryFee}`)}
                     </Text>
                   </View>
                   {shop.isOutOfRange && (
                     <View style={{ marginTop: 4, backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FCA5A5', borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2 }}>
                       <Text style={{ fontSize: 10, color: '#B91C1C', ...makeFontStyle('800') }} numberOfLines={1}>
-                        ⚠️ นอกเขตส่ง (&gt;25 กม.)
+                        {tr('⚠️ นอกเขตส่ง (>25 กม.)', '⚠️ Out of range (>25 km)')}
                       </Text>
                     </View>
                   )}
@@ -1198,10 +1270,14 @@ export default function CustomerHomeScreen() {
               activeOpacity={0.88}
             >
               <View style={styles.promoGiftLeft}>
-                <Text style={styles.promoGiftTitle}>ร้านพาร์ทเนอร์ราคาจริงใกล้คุณ</Text>
-                <Text style={styles.promoGiftSub}>ราคาเท่าหน้าร้าน ไม่บวกเพิ่ม</Text>
+                <Text style={styles.promoGiftTitle}>
+                  {tr('ร้านพาร์ทเนอร์ราคาจริงใกล้คุณ', 'Fair-price partner stores near you')}
+                </Text>
+                <Text style={styles.promoGiftSub}>
+                  {tr('ราคาเท่าหน้าร้าน ไม่บวกเพิ่ม', 'Dine-in prices with zero markup')}
+                </Text>
                 <View style={styles.promoOrderPill}>
-                  <Text style={styles.promoOrderPillText}>ดูรายละเอียด  ›</Text>
+                  <Text style={styles.promoOrderPillText}>{tr('ดูรายละเอียด  ›', 'Learn more  ›')}</Text>
                 </View>
               </View>
               <View style={styles.promoGiftRight}>
@@ -1211,9 +1287,9 @@ export default function CustomerHomeScreen() {
 
             {/* Recommended for you Section */}
             <View style={styles.sectionHeaderRow}>
-              <Text style={styles.sectionTitle}>ร้านแนะนำสำหรับคุณ</Text>
+              <Text style={styles.sectionTitle}>{tr('ร้านแนะนำสำหรับคุณ', 'Recommended for You')}</Text>
               <TouchableOpacity onPress={() => setViewMode('food')} activeOpacity={0.7}>
-                <Text style={styles.seeAllText}>ดูทั้งหมด  ›</Text>
+                <Text style={styles.seeAllText}>{tr('ดูทั้งหมด  ›', 'See all  ›')}</Text>
               </TouchableOpacity>
             </View>
 
@@ -1245,26 +1321,32 @@ export default function CustomerHomeScreen() {
                       </Text>
                       <View style={styles.ratingMetaRow}>
                         <Text style={styles.starIcon}>★</Text>
-                        <Text style={styles.ratingBoldText}>{shop.rating}</Text>
-                        <Text style={styles.reviewCountText}>({shop.reviewCountText})</Text>
+                        <Text style={styles.ratingBoldText}>
+                          {shop.rating === 'ใหม่' ? tr('ใหม่', 'New') : shop.rating}
+                        </Text>
+                        <Text style={styles.reviewCountText}>
+                          ({shop.reviewCount > 0 ? tr(`${shop.reviewCount} รีวิว`, `${shop.reviewCount} reviews`) : tr('ร้านใหม่', 'New store')})
+                        </Text>
                       </View>
                       <View style={styles.timeFeeRow}>
                         <View style={{ marginRight: 4 }}>
                           <CleanLineIcon name="clock" size={12} color="#6B7280" />
                         </View>
-                        <Text style={styles.timeFeeMetaText}>{shop.prepTime}</Text>
+                        <Text style={styles.timeFeeMetaText}>
+                          {language === 'en' ? shop.prepTime.replace('นาที', 'min') : shop.prepTime}
+                        </Text>
                       </View>
                       <View style={styles.distanceFeePill}>
                         <Text style={styles.distanceFeePillText} numberOfLines={1}>
                           {deliveryMode === 'pickup'
-                            ? `📍 ${shop.distanceKm} กม. • รับเอง ฿0`
-                            : `📍 ${shop.distanceKm} กม. • ค่าส่ง ฿${shop.deliveryFee}`}
+                            ? tr(`📍 ${shop.distanceKm} กม. • รับเอง ฿0`, `📍 ${shop.distanceKm} km • Pick-up ฿0`)
+                            : tr(`📍 ${shop.distanceKm} กม. • ค่าส่ง ฿${shop.deliveryFee}`, `📍 ${shop.distanceKm} km • Fee ฿${shop.deliveryFee}`)}
                         </Text>
                       </View>
                       {shop.isOutOfRange && (
                         <View style={{ marginTop: 4, backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FCA5A5', borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2 }}>
                           <Text style={{ fontSize: 10, color: '#B91C1C', ...makeFontStyle('800') }} numberOfLines={1}>
-                            ⚠️ นอกเขตส่ง (&gt;25 กม.)
+                            {tr('⚠️ นอกเขตส่ง (>25 กม.)', '⚠️ Out of range (>25 km)')}
                           </Text>
                         </View>
                       )}
@@ -1308,7 +1390,7 @@ export default function CustomerHomeScreen() {
                   } as any),
               ]}
             >
-              <Text style={styles.viewCartPillText}>ดูตะกร้าสินค้า</Text>
+              <Text style={styles.viewCartPillText}>{tr('ดูตะกร้าสินค้า', 'View Cart')}</Text>
             </View>
           </TouchableOpacity>
         </View>
@@ -1330,11 +1412,11 @@ export default function CustomerHomeScreen() {
                   <Text style={{ fontSize: 18 }}>🔔</Text>
                 </View>
                 <View>
-                  <Text style={styles.notifModalTitle}>การแจ้งเตือน</Text>
+                  <Text style={styles.notifModalTitle}>{tr('การแจ้งเตือน', 'Notifications')}</Text>
                   <Text style={styles.notifModalSubtitle}>
                     {unreadNotifsCount > 0
-                      ? `มี ${unreadNotifsCount} ข้อความที่ยังไม่ได้อ่าน`
-                      : 'คุณอ่านการแจ้งเตือนครบทั้งหมดแล้ว'}
+                      ? tr(`มี ${unreadNotifsCount} ข้อความที่ยังไม่ได้อ่าน`, `${unreadNotifsCount} unread notifications`)
+                      : tr('คุณอ่านการแจ้งเตือนครบทั้งหมดแล้ว', "You're all caught up!")}
                   </Text>
                 </View>
               </View>
@@ -1355,11 +1437,15 @@ export default function CustomerHomeScreen() {
                   onPress={markAllAsRead}
                   activeOpacity={0.75}
                 >
-                  <Text style={styles.markAllReadBtnText}>✓ อ่านทั้งหมด ({unreadNotifsCount})</Text>
+                  <Text style={styles.markAllReadBtnText}>
+                    {tr(`✓ อ่านทั้งหมด (${unreadNotifsCount})`, `✓ Mark all read (${unreadNotifsCount})`)}
+                  </Text>
                 </TouchableOpacity>
               ) : (
                 <View style={styles.allReadPill}>
-                  <Text style={styles.allReadPillText}>✓ อ่านหมดแล้ว (จุดแดงหายไปแล้ว)</Text>
+                  <Text style={styles.allReadPillText}>
+                    {tr('✓ อ่านหมดแล้ว (จุดแดงหายไปแล้ว)', '✓ All read')}
+                  </Text>
                 </View>
               )}
 
@@ -1369,7 +1455,7 @@ export default function CustomerHomeScreen() {
                   onPress={clearAllNotifications}
                   activeOpacity={0.7}
                 >
-                  <Text style={styles.clearNotifsBtnText}>ล้างการแจ้งเตือน</Text>
+                  <Text style={styles.clearNotifsBtnText}>{tr('ล้างการแจ้งเตือน', 'Clear all')}</Text>
                 </TouchableOpacity>
               )}
             </View>
@@ -1383,13 +1469,50 @@ export default function CustomerHomeScreen() {
               {notifications.length === 0 ? (
                 <View style={styles.notifEmptyState}>
                   <Text style={{ fontSize: 36, marginBottom: 8 }}>🔕</Text>
-                  <Text style={styles.notifEmptyTitle}>ไม่มีการแจ้งเตือนในขณะนี้</Text>
+                  <Text style={styles.notifEmptyTitle}>{tr('ไม่มีการแจ้งเตือนในขณะนี้', 'No notifications')}</Text>
                   <Text style={styles.notifEmptySub}>
-                    เมื่อมีออเดอร์ใหม่ ข้อมูลคนขับ หรือโปรโมชั่น จะแสดงขึ้นที่นี่
+                    {tr(
+                      'เมื่อมีออเดอร์ใหม่ ข้อมูลคนขับ หรือโปรโมชั่น จะแสดงขึ้นที่นี่',
+                      'Order updates, rider alerts, and news will appear here.'
+                    )}
                   </Text>
                 </View>
               ) : (
-                notifications.map((item) => (
+                notifications.map((item) => {
+                  const localizedTitle =
+                    item.id === 'notif_welcome'
+                      ? tr('🎉 ยินดีต้อนรับสู่ Dumri Delivery!', '🎉 Welcome to Dumri Delivery!')
+                      : item.id === 'notif_coin'
+                        ? tr('🪙 เหรียญดำริ (Dumri Coin)', '🪙 DUMRI Coin Rewards')
+                        : item.id === 'notif_mart'
+                          ? tr('🧺 บริการมาร์ท • ฝากซื้อของสดพร้อมให้บริการ', '🧺 Fresh Mart Shopping is Live')
+                          : item.title;
+                  const localizedMsg =
+                    item.id === 'notif_welcome'
+                      ? tr(
+                          'สั่งอาหารราคาเท่าหน้าร้านจริง ค่าส่งอาหารเริ่ม 15฿ (ฝากซื้อของ/ส่งพัสดุเริ่ม 20฿) ใกล้บ้านคุณ',
+                          'Order food at true dine-in prices. Food delivery starts at ฿15 nearby.'
+                        )
+                      : item.id === 'notif_coin'
+                        ? tr(
+                            'สะสมครบ 10 ออเดอร์ที่มียอดซื้อ 200฿ ขึ้นไป รับทันที 1 เหรียญดำริ แลกรับสิทธิพิเศษมากมาย',
+                            'Complete 10 orders over ฿200 to earn 1 DUMRI Coin for member perks.'
+                          )
+                        : item.id === 'notif_mart'
+                          ? tr(
+                              'พิมพ์ค้นหาร้านค้าหรือปักหมุดจุดซื้อเองได้อิสระ ไรเดอร์ถ่ายรูปสินค้าจริงและป้าย QR ส่งตรงถึงมือคุณ',
+                              'Search any store or drop a map pin. Riders verify items and store QR codes directly.'
+                            )
+                          : item.message;
+                  const localizedTime =
+                    item.time === 'วันนี้'
+                      ? tr('วันนี้', 'Today')
+                      : item.time === 'เมื่อสักครู่'
+                        ? tr('เมื่อสักครู่', 'Just now')
+                        : item.time === '1 ชั่วโมงที่แล้ว'
+                          ? tr('1 ชั่วโมงที่แล้ว', '1 hr ago')
+                          : item.time;
+                  return (
                   <TouchableOpacity
                     key={item.id}
                     style={[
@@ -1419,22 +1542,23 @@ export default function CustomerHomeScreen() {
                           ]}
                           numberOfLines={1}
                         >
-                          {item.title}
+                          {localizedTitle}
                         </Text>
                         {!item.is_read && <View style={styles.unreadIndicatorDot} />}
                       </View>
                       <Text style={styles.notifItemMessage} numberOfLines={2}>
-                        {item.message}
+                        {localizedMsg}
                       </Text>
                       <View style={styles.notifItemFooter}>
-                        <Text style={styles.notifItemTime}>{item.time}</Text>
+                        <Text style={styles.notifItemTime}>{localizedTime}</Text>
                         {item.type === 'order' && (
-                          <Text style={styles.notifItemActionHint}>แตะเพื่อดูออเดอร์ ›</Text>
+                          <Text style={styles.notifItemActionHint}>{tr('แตะเพื่อดูออเดอร์ ›', 'Tap to track ›')}</Text>
                         )}
                       </View>
                     </View>
                   </TouchableOpacity>
-                ))
+                  );
+                })
               )}
             </ScrollView>
 
@@ -1445,7 +1569,7 @@ export default function CustomerHomeScreen() {
                 onPress={() => setNotifModalVisible(false)}
                 activeOpacity={0.8}
               >
-                <Text style={styles.notifModalCloseBtnText}>ปิดหน้าต่าง</Text>
+                <Text style={styles.notifModalCloseBtnText}>{tr('ปิดหน้าต่าง', 'Close')}</Text>
               </TouchableOpacity>
             </View>
           </View>

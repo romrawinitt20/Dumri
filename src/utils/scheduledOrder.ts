@@ -1,4 +1,5 @@
 import type { MerchantDaySchedule } from '../services/merchantHoursService';
+import type { AppLanguage } from '../i18n/customerTranslations';
 
 export const SCHEDULED_RIDER_DISPATCH_BEFORE_MIN = 40;
 export const SCHEDULED_MERCHANT_ALERT_BEFORE_RIDER_MIN = 15;
@@ -52,7 +53,8 @@ export function formatClockHHMM(raw?: string | Date | null): string {
 
 export function formatScheduledTimeThai(
   raw?: string | Date | null,
-  now: Date = new Date()
+  now: Date = new Date(),
+  lang: AppLanguage = 'th'
 ): string {
   const d = toValidDate(raw);
   if (!d) return '';
@@ -61,6 +63,13 @@ export function formatScheduledTimeThai(
   const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const targetStart = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
   const diffDays = Math.round((targetStart - todayStart) / 86_400_000);
+
+  if (lang === 'en') {
+    if (diffDays === 0) return `Today ${hhmm}`;
+    if (diffDays === 1) return `Tomorrow ${hhmm}`;
+    const datePartEn = d.toLocaleDateString('en-US', { day: 'numeric', month: 'short' });
+    return `${datePartEn} ${hhmm}`;
+  }
 
   if (diffDays === 0) return `วันนี้ ${hhmm} น.`;
   if (diffDays === 1) return `พรุ่งนี้ ${hhmm} น.`;
@@ -143,7 +152,9 @@ export function buildScheduledTimeSlots(params: {
   now?: Date;
   schedules?: MerchantDaySchedule[] | null;
   stepMin?: number;
+  lang?: AppLanguage;
 }): ScheduledTimeSlotOption[] {
+  const lang: AppLanguage = params.lang === 'en' ? 'en' : 'th';
   const now = params.now ? new Date(params.now.getTime()) : new Date();
   const stepMin = Math.max(5, Math.floor(params.stepMin || SCHEDULED_SLOT_STEP_MIN));
   const minTargetMs = now.getTime() + SCHEDULED_MIN_LEAD_TIME_MIN * 60_000;
@@ -191,8 +202,11 @@ export function buildScheduledTimeSlots(params: {
 
     results.push({
       value: ts.scheduledForIso,
-      label: `รับ ${hhmm} น.`,
-      sublabel: `แจ้งร้าน ${merchantAlertHHMM} • ไรเดอร์เข้ารับ ${riderDispatchHHMM} น.`,
+      label: lang === 'en' ? `Receive ${hhmm}` : `รับ ${hhmm} น.`,
+      sublabel:
+        lang === 'en'
+          ? `Shop alert ${merchantAlertHHMM} • Rider pickup ${riderDispatchHHMM}`
+          : `แจ้งร้าน ${merchantAlertHHMM} • ไรเดอร์เข้ารับ ${riderDispatchHHMM} น.`,
       scheduledForIso: ts.scheduledForIso,
       riderDispatchHHMM,
       merchantAlertHHMM,

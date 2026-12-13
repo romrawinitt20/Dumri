@@ -19,6 +19,7 @@ import { showAlert } from '../../src/utils/alert';
 import { DumriHeaderLogo, DumriLogoImage } from '../../src/components/DumriBrandHeader';
 import { DumriLogoWordmark } from '../../src/components/CustomerGrabIcons';
 import { makeFontStyle } from '../../src/theme/typography';
+import { useLanguage } from '../../src/context/LanguageContext';
 import {
   APP_VARIANT,
   getDefaultRoleForCurrentApp,
@@ -36,6 +37,7 @@ const FORGOT_STANDARD_ICONS = {
 
 export default function ForgotPasswordScreen() {
   const router = useRouter();
+  const { tr } = useLanguage();
   const { resetPassword, requestPhoneOtp, verifyPhoneOtp } = useAuth();
 
   const [resetMethod, setResetMethod] = useState<'phone' | 'email'>('phone');
@@ -62,7 +64,10 @@ export default function ForgotPasswordScreen() {
   const handleRequestOtp = async () => {
     const cleanPhone = identifier.trim().replace(/[^0-9]/g, '');
     if (cleanPhone.length < 9 || cleanPhone.length > 10) {
-      showAlert('เบอร์โทรศัพท์ไม่ถูกต้อง', 'กรุณาระบุเบอร์โทรศัพท์มือถือ 9-10 หลัก (เช่น 08xxxxxxxx)');
+      showAlert(
+        tr('เบอร์โทรศัพท์ไม่ถูกต้อง', 'Invalid phone number'),
+        tr('กรุณาระบุเบอร์โทรศัพท์มือถือ 9-10 หลัก (เช่น 08xxxxxxxx)', 'Please enter a valid 9-10 digit mobile number (e.g. 08xxxxxxxx)')
+      );
       return;
     }
     setSendingOtp(true);
@@ -76,11 +81,17 @@ export default function ForgotPasswordScreen() {
       setOtpSent(true);
       setOtpCooldown(60);
       showAlert(
-        'ส่งรหัส OTP แล้ว',
-        `ส่งรหัส OTP 6 หลักไปยังหมายเลข ${res.localPhone} เรียบร้อยแล้ว กรุณากรอกรหัสเพื่อยืนยันตัวตน`
+        tr('ส่งรหัส OTP แล้ว', 'OTP Sent'),
+        tr(
+          `ส่งรหัส OTP 6 หลักไปยังหมายเลข ${res.localPhone} เรียบร้อยแล้ว กรุณากรอกรหัสเพื่อยืนยันตัวตน`,
+          `A 6-digit OTP code has been sent to ${res.localPhone}. Please enter it to verify your identity.`
+        )
       );
     } catch (err: any) {
-      showAlert('ไม่สามารถส่ง OTP ได้', err?.message || 'กรุณาลองใหม่อีกครั้ง');
+      showAlert(
+        tr('ไม่สามารถส่ง OTP ได้', 'Failed to send OTP'),
+        err?.message || tr('กรุณาลองใหม่อีกครั้ง', 'Please try again')
+      );
     } finally {
       setSendingOtp(false);
     }
@@ -90,33 +101,42 @@ export default function ForgotPasswordScreen() {
     const cleanId = identifier.trim();
     if (!cleanId) {
       showAlert(
-        'ข้อมูลไม่ครบถ้วน',
+        tr('ข้อมูลไม่ครบถ้วน', 'Incomplete information'),
         resetMethod === 'phone'
-          ? 'กรุณากรอกเบอร์โทรศัพท์ที่ลงทะเบียนไว้'
-          : 'กรุณากรอกอีเมลที่ลงทะเบียนไว้'
+          ? tr('กรุณากรอกเบอร์โทรศัพท์ที่ลงทะเบียนไว้', 'Please enter your registered phone number')
+          : tr('กรุณากรอกอีเมลที่ลงทะเบียนไว้', 'Please enter your registered email address')
       );
       return;
     }
 
     if (resetMethod === 'email') {
       if (!cleanId.includes('@') || !cleanId.includes('.')) {
-        showAlert('อีเมลไม่ถูกต้อง', 'กรุณาระบุอีเมลในรูปแบบที่ถูกต้อง');
+        showAlert(
+          tr('อีเมลไม่ถูกต้อง', 'Invalid email'),
+          tr('กรุณาระบุอีเมลในรูปแบบที่ถูกต้อง', 'Please enter a valid email address')
+        );
         return;
       }
       setLoading(true);
       try {
         const { error } = await supabase.auth.resetPasswordForEmail(cleanId.toLowerCase());
         if (error) {
-          throw new Error(error.message || 'ไม่สามารถส่งลิงก์รีเซ็ตรหัสผ่านได้');
+          throw new Error(error.message || tr('ไม่สามารถส่งลิงก์รีเซ็ตรหัสผ่านได้', 'Failed to send password reset link'));
         }
         setIsSuccess(true);
         showAlert(
-          'ส่งลิงก์รีเซ็ตรหัสผ่านแล้ว',
-          `ระบบได้ส่งลิงก์ยืนยันสำหรับตั้งรหัสผ่านใหม่ไปยัง ${cleanId.toLowerCase()} แล้ว กรุณาตรวจสอบกล่องจดหมายของคุณ`,
-          [{ text: 'กลับไปเข้าสู่ระบบ', onPress: () => router.replace('/(auth)/login') }]
+          tr('ส่งลิงก์รีเซ็ตรหัสผ่านแล้ว', 'Reset link sent'),
+          tr(
+            `ระบบได้ส่งลิงก์ยืนยันสำหรับตั้งรหัสผ่านใหม่ไปยัง ${cleanId.toLowerCase()} แล้ว กรุณาตรวจสอบกล่องจดหมายของคุณ`,
+            `We have sent a verification link to reset your password to ${cleanId.toLowerCase()}. Please check your inbox.`
+          ),
+          [{ text: tr('กลับไปเข้าสู่ระบบ', 'Back to sign in'), onPress: () => router.replace('/(auth)/login') }]
         );
       } catch (err: any) {
-        showAlert('ไม่สามารถส่งลิงก์รีเซ็ตได้', err?.message || 'เกิดข้อผิดพลาด');
+        showAlert(
+          tr('ไม่สามารถส่งลิงก์รีเซ็ตได้', 'Failed to send reset link'),
+          err?.message || tr('เกิดข้อผิดพลาด', 'An error occurred')
+        );
       } finally {
         setLoading(false);
       }
@@ -125,28 +145,49 @@ export default function ForgotPasswordScreen() {
 
     const cleanPhone = cleanId.replace(/[^0-9]/g, '');
     if (cleanPhone.length < 9 || cleanPhone.length > 10) {
-      showAlert('เบอร์โทรศัพท์ไม่ถูกต้อง', 'กรุณาระบุเบอร์โทรศัพท์มือถือ 9-10 หลัก (เช่น 08xxxxxxxx)');
+      showAlert(
+        tr('เบอร์โทรศัพท์ไม่ถูกต้อง', 'Invalid phone number'),
+        tr('กรุณาระบุเบอร์โทรศัพท์มือถือ 9-10 หลัก (เช่น 08xxxxxxxx)', 'Please enter a valid 9-10 digit mobile number (e.g. 08xxxxxxxx)')
+      );
       return;
     }
 
     const cleanOtp = otpInput.trim().replace(/[^0-9]/g, '');
     if (!otpSent || cleanOtp.length !== 6) {
-      showAlert('กรุณายืนยันรหัส OTP', 'กรุณากด "ขอรหัส OTP" และกรอกรหัสยืนยัน 6 หลักที่ได้รับทาง SMS ก่อนเปลี่ยนรหัสผ่าน');
+      showAlert(
+        tr('กรุณายืนยันรหัส OTP', 'OTP verification required'),
+        tr(
+          'กรุณากด "ขอรหัส OTP" และกรอกรหัสยืนยัน 6 หลักที่ได้รับทาง SMS ก่อนเปลี่ยนรหัสผ่าน',
+          'Please request an OTP and enter the 6-digit SMS code before resetting your password.'
+        )
+      );
       return;
     }
 
     if (!newPassword.trim()) {
-      showAlert('ข้อมูลไม่ครบถ้วน', 'กรุณากำหนดรหัสผ่านใหม่');
+      showAlert(
+        tr('ข้อมูลไม่ครบถ้วน', 'Incomplete information'),
+        tr('กรุณากำหนดรหัสผ่านใหม่', 'Please enter a new password')
+      );
       return;
     }
 
     if (newPassword.trim().length < 6) {
-      showAlert('รหัสผ่านสั้นเกินไป', 'กรุณากำหนดรหัสผ่านใหม่อย่างน้อย 6 ตัวอักษรเพื่อความปลอดภัย');
+      showAlert(
+        tr('รหัสผ่านสั้นเกินไป', 'Password too short'),
+        tr(
+          'กรุณากำหนดรหัสผ่านใหม่อย่างน้อย 6 ตัวอักษรเพื่อความปลอดภัย',
+          'Please set a new password with at least 6 characters for security'
+        )
+      );
       return;
     }
 
     if (newPassword.trim() !== confirmPassword.trim()) {
-      showAlert('รหัสผ่านไม่ตรงกัน', 'กรุณากรอกรหัสผ่านใหม่และยืนยันรหัสผ่านให้ตรงกัน');
+      showAlert(
+        tr('รหัสผ่านไม่ตรงกัน', 'Passwords do not match'),
+        tr('กรุณากรอกรหัสผ่านใหม่และยืนยันรหัสผ่านให้ตรงกัน', 'Please make sure both passwords match')
+      );
       return;
     }
 
@@ -168,11 +209,15 @@ export default function ForgotPasswordScreen() {
 
       setIsSuccess(true);
       showAlert(
-        '✅ รีเซ็ตรหัสผ่านสำเร็จ!',
-        res.message || 'รหัสผ่านของคุณได้รับการอัปเดตเรียบร้อยแล้ว สามารถเข้าสู่ระบบด้วยรหัสผ่านใหม่ได้ทันที',
+        tr('✅ รีเซ็ตรหัสผ่านสำเร็จ!', '✅ Password Reset Successful!'),
+        res.message ||
+          tr(
+            'รหัสผ่านของคุณได้รับการอัปเดตเรียบร้อยแล้ว สามารถเข้าสู่ระบบด้วยรหัสผ่านใหม่ได้ทันที',
+            'Your password has been updated. You can now sign in with your new password.'
+          ),
         [
           {
-            text: 'เข้าสู่ระบบทันที →',
+            text: tr('เข้าสู่ระบบทันที →', 'Sign in now →'),
             onPress: () => {
               router.replace('/(auth)/login');
             },
@@ -180,7 +225,10 @@ export default function ForgotPasswordScreen() {
         ]
       );
     } catch (err: any) {
-      showAlert('ไม่สามารถรีเซ็ตรหัสผ่านได้', err.message || 'รหัส OTP ไม่ถูกต้องหรือหมดอายุแล้ว');
+      showAlert(
+        tr('ไม่สามารถรีเซ็ตรหัสผ่านได้', 'Password reset failed'),
+        err.message || tr('รหัส OTP ไม่ถูกต้องหรือหมดอายุแล้ว', 'Invalid or expired OTP code')
+      );
     } finally {
       setLoading(false);
     }
@@ -198,7 +246,7 @@ export default function ForgotPasswordScreen() {
               else router.replace('/(auth)/login');
             }}
             activeOpacity={0.7}
-            accessibilityLabel="ย้อนกลับ"
+            accessibilityLabel={tr('ย้อนกลับ', 'Back')}
           >
             <Image
               source={FORGOT_STANDARD_ICONS.arrowLeft}
@@ -219,7 +267,7 @@ export default function ForgotPasswordScreen() {
             }
             activeOpacity={0.8}
             style={{ marginLeft: 8, paddingVertical: 2 }}
-            accessibilityLabel="โลโก้ Dumri กลับหน้าหลัก"
+            accessibilityLabel={tr('โลโก้ Dumri กลับหน้าหลัก', 'Dumri logo back to home')}
           >
             <DumriLogoWordmark size={36} />
           </TouchableOpacity>
@@ -230,7 +278,7 @@ export default function ForgotPasswordScreen() {
           onPress={() => router.replace('/(auth)/login')}
           activeOpacity={0.7}
         >
-          <Text style={styles.navLoginText}>เข้าสู่ระบบ</Text>
+          <Text style={styles.navLoginText}>{tr('เข้าสู่ระบบ', 'Sign In')}</Text>
         </TouchableOpacity>
       </View>
 
@@ -245,9 +293,12 @@ export default function ForgotPasswordScreen() {
               <View style={styles.keyIconCircle}>
                 <Text style={styles.keyEmoji}>🔑</Text>
               </View>
-              <Text style={styles.heroTitle}>ลืมรหัสผ่านหรือ PIN?</Text>
+              <Text style={styles.heroTitle}>{tr('ลืมรหัสผ่านหรือ PIN?', 'Forgot Password or PIN?')}</Text>
               <Text style={styles.heroSubtitle}>
-                ไม่ต้องกังวล เลือกช่องทางที่คุณลงทะเบียนไว้เพื่อรับรหัสยืนยันและตั้งรหัสผ่านใหม่
+                {tr(
+                  'ไม่ต้องกังวล เลือกช่องทางที่คุณลงทะเบียนไว้เพื่อรับรหัสยืนยันและตั้งรหัสผ่านใหม่',
+                  'No worries. Choose your registered channel to verify and set a new password.'
+                )}
               </Text>
             </View>
 
@@ -274,9 +325,9 @@ export default function ForgotPasswordScreen() {
                 </View>
                 <View style={styles.methodInfo}>
                   <Text style={[styles.methodTitle, resetMethod === 'phone' && styles.methodTitleActive]}>
-                    เบอร์โทรศัพท์ (SMS)
+                    {tr('เบอร์โทรศัพท์ (SMS)', 'Phone Number (SMS)')}
                   </Text>
-                  <Text style={styles.methodSub}>รับรหัส OTP ทาง SMS • แนะนำ</Text>
+                  <Text style={styles.methodSub}>{tr('รับรหัส OTP ทาง SMS • แนะนำ', 'Receive OTP via SMS • Recommended')}</Text>
                 </View>
                 <View style={[styles.radioCircle, resetMethod === 'phone' && styles.radioCircleActive]}>
                   {resetMethod === 'phone' && <View style={styles.radioDot} />}
@@ -304,9 +355,9 @@ export default function ForgotPasswordScreen() {
                 </View>
                 <View style={styles.methodInfo}>
                   <Text style={[styles.methodTitle, resetMethod === 'email' && styles.methodTitleActive]}>
-                    อีเมลที่ลงทะเบียน
+                    {tr('อีเมลที่ลงทะเบียน', 'Registered Email')}
                   </Text>
-                  <Text style={styles.methodSub}>รับคำแนะนำและลิงก์รีเซ็ต</Text>
+                  <Text style={styles.methodSub}>{tr('รับคำแนะนำและลิงก์รีเซ็ต', 'Receive reset link via email')}</Text>
                 </View>
                 <View style={[styles.radioCircle, resetMethod === 'email' && styles.radioCircleActive]}>
                   {resetMethod === 'email' && <View style={styles.radioDot} />}
@@ -317,7 +368,9 @@ export default function ForgotPasswordScreen() {
             {/* Step 1: Identifier Input */}
             <View style={styles.inputGroup}>
               <Text style={styles.label}>
-                {resetMethod === 'phone' ? 'เบอร์โทรศัพท์ที่ลงทะเบียน' : 'อีเมลที่ลงทะเบียน'}
+                {resetMethod === 'phone'
+                  ? tr('เบอร์โทรศัพท์ที่ลงทะเบียน', 'Registered phone number')
+                  : tr('อีเมลที่ลงทะเบียน', 'Registered email')}
               </Text>
               {resetMethod === 'phone' ? (
                 <View style={styles.phoneInputRow}>
@@ -339,7 +392,7 @@ export default function ForgotPasswordScreen() {
               ) : (
                 <TextInput
                   style={styles.input}
-                  placeholder="เช่น yourname@domain.com"
+                  placeholder={tr('เช่น yourname@domain.com', 'e.g. yourname@domain.com')}
                   placeholderTextColor="#94A3B8"
                   keyboardType="email-address"
                   autoCapitalize="none"
@@ -355,7 +408,7 @@ export default function ForgotPasswordScreen() {
               <>
                 <View style={styles.otpSection}>
                   <View style={styles.otpHeaderRow}>
-                    <Text style={styles.otpLabel}>รหัสยืนยัน OTP (6 หลัก)</Text>
+                    <Text style={styles.otpLabel}>{tr('รหัสยืนยัน OTP (6 หลัก)', 'OTP Code (6 digits)')}</Text>
                     <TouchableOpacity
                       onPress={handleRequestOtp}
                       disabled={sendingOtp || otpCooldown > 0 || loading}
@@ -363,18 +416,18 @@ export default function ForgotPasswordScreen() {
                     >
                       <Text style={styles.otpTimerText}>
                         {sendingOtp
-                          ? 'กำลังส่ง OTP...'
+                          ? tr('กำลังส่ง OTP...', 'Sending OTP...')
                           : otpCooldown > 0
-                          ? `ส่งใหม่ได้ใน 00:${String(otpCooldown).padStart(2, '0')}`
+                          ? tr(`ส่งใหม่ได้ใน 00:${String(otpCooldown).padStart(2, '0')}`, `Resend in 00:${String(otpCooldown).padStart(2, '0')}`)
                           : otpSent
-                          ? 'ส่งรหัส OTP อีกครั้ง'
-                          : 'กดขอรหัส OTP'}
+                          ? tr('ส่งรหัส OTP อีกครั้ง', 'Resend OTP')
+                          : tr('กดขอรหัส OTP', 'Request OTP')}
                       </Text>
                     </TouchableOpacity>
                   </View>
                   <TextInput
                     style={[styles.input, { textAlign: 'center', letterSpacing: 8, fontSize: 18 }]}
-                    placeholder="กรอกรหัส OTP 6 หลัก"
+                    placeholder={tr('กรอกรหัส OTP 6 หลัก', 'Enter 6-digit OTP')}
                     placeholderTextColor="#94A3B8"
                     keyboardType="number-pad"
                     maxLength={6}
@@ -386,11 +439,11 @@ export default function ForgotPasswordScreen() {
 
                 {/* Step 2: New Password */}
                 <View style={styles.inputGroup}>
-                  <Text style={styles.label}>รหัสผ่านใหม่ (อย่างน้อย 6 ตัวอักษร)</Text>
+                  <Text style={styles.label}>{tr('รหัสผ่านใหม่ (อย่างน้อย 6 ตัวอักษร)', 'New Password (at least 6 characters)')}</Text>
                   <View style={styles.passwordInputWrap}>
                     <TextInput
                       style={styles.passwordInput}
-                      placeholder="กำหนดรหัสผ่านใหม่"
+                      placeholder={tr('กำหนดรหัสผ่านใหม่', 'Set new password')}
                       placeholderTextColor="#94A3B8"
                       secureTextEntry={!showPassword}
                       value={newPassword}
@@ -414,11 +467,11 @@ export default function ForgotPasswordScreen() {
 
                 {/* Step 3: Confirm Password */}
                 <View style={styles.inputGroup}>
-                  <Text style={styles.label}>ยืนยันรหัสผ่านใหม่อีกครั้ง</Text>
+                  <Text style={styles.label}>{tr('ยืนยันรหัสผ่านใหม่อีกครั้ง', 'Confirm New Password')}</Text>
                   <View style={styles.passwordInputWrap}>
                     <TextInput
                       style={styles.passwordInput}
-                      placeholder="กรอกรหัสผ่านใหม่อีกครั้งให้ตรงกัน"
+                      placeholder={tr('กรอกรหัสผ่านใหม่อีกครั้งให้ตรงกัน', 'Re-enter new password to confirm')}
                       placeholderTextColor="#94A3B8"
                       secureTextEntry={!showConfirmPassword}
                       value={confirmPassword}
@@ -444,9 +497,12 @@ export default function ForgotPasswordScreen() {
 
             {/* Security checklist note */}
             <View style={styles.securityBox}>
-              <Text style={styles.securityTitle}>🔒 ความปลอดภัยมาตรฐานระดับสากล</Text>
+              <Text style={styles.securityTitle}>{tr('🔒 ความปลอดภัยมาตรฐานระดับสากล', '🔒 Industry-Standard Security')}</Text>
               <Text style={styles.securityDesc}>
-                รหัสผ่านจะถูกเข้ารหัสระดับความปลอดภัยสูงด้วย bcrypt บน Supabase PostgreSQL ปกป้องข้อมูลบัญชีของคุณ 100%
+                {tr(
+                  'รหัสผ่านจะถูกเข้ารหัสระดับความปลอดภัยสูงด้วย bcrypt บน Supabase PostgreSQL ปกป้องข้อมูลบัญชีของคุณ 100%',
+                  'Passwords are encrypted with bcrypt on Supabase PostgreSQL to keep your account 100% protected.'
+                )}
               </Text>
             </View>
 
@@ -462,8 +518,8 @@ export default function ForgotPasswordScreen() {
               ) : (
                 <Text style={styles.submitButtonText}>
                   {resetMethod === 'email'
-                    ? 'ส่งลิงก์รีเซ็ตรหัสผ่านทางอีเมล'
-                    : 'ยืนยัน OTP และบันทึกรหัสผ่านใหม่'}
+                    ? tr('ส่งลิงก์รีเซ็ตรหัสผ่านทางอีเมล', 'Send Password Reset Link')
+                    : tr('ยืนยัน OTP และบันทึกรหัสผ่านใหม่', 'Verify OTP & Save Password')}
                 </Text>
               )}
             </TouchableOpacity>
@@ -475,14 +531,16 @@ export default function ForgotPasswordScreen() {
               activeOpacity={0.7}
             >
               <Text style={styles.backToLoginText}>
-                จำรหัสผ่านได้แล้ว? <Text style={styles.backToLoginBold}>กลับไปเข้าสู่ระบบ</Text>
+                {tr('จำรหัสผ่านได้แล้ว? ', 'Remember your password? ')}
+                <Text style={styles.backToLoginBold}>{tr('กลับไปเข้าสู่ระบบ', 'Back to sign in')}</Text>
               </Text>
             </TouchableOpacity>
 
             {/* Grab Help Centre Support */}
             <View style={styles.helpCentreRow}>
               <Text style={styles.helpCentreText}>
-                พบปัญหาในการเข้าสู่ระบบ? ติดต่อ <Text style={styles.helpCentreLink}>ศูนย์ช่วยเหลือ Dumri Help Centre</Text>
+                {tr('พบปัญหาในการเข้าสู่ระบบ? ติดต่อ ', 'Having trouble signing in? Contact ')}
+                <Text style={styles.helpCentreLink}>{tr('ศูนย์ช่วยเหลือ Dumri Help Centre', 'Dumri Help Centre')}</Text>
               </Text>
             </View>
           </View>

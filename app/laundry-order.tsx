@@ -29,9 +29,28 @@ import { ServiceTileSvgIcon } from '../src/components/CustomerGrabIcons';
 import { useSafeSheetPadding } from '../src/hooks/useSafeSheetPadding';
 import { showAlert } from '../src/utils/alert';
 import { makeFontStyle } from '../src/theme/typography';
+import { useLanguage } from '../src/context/LanguageContext';
+
+const LAUNDRY_STATUS_EN: Record<string, string> = {
+  pending_washer: 'Awaiting Washer Acceptance',
+  rider_leg1_assigned: 'Rider Picking Up Basket',
+  pickup_in_progress: 'Delivering Basket to Washer',
+  received_inspecting_payment: 'Weight Checked • Awaiting QR',
+  at_washer: 'Checked at Laundry Point',
+  awaiting_qr_payment: 'Awaiting PromptPay QR',
+  waiting_machine: 'Waiting for Machine',
+  washing: 'Washing',
+  drying: 'Drying',
+  folding: 'Folding & Packing',
+  ready_for_return: 'Ready for Return',
+  returning: 'Rider Returning Laundry',
+  completed: 'Completed',
+  cancelled: 'Cancelled',
+};
 
 export default function LaundryOrderTrackingScreen() {
   const router = useRouter();
+  const { language, tr } = useLanguage();
   const params = useLocalSearchParams<{ id?: string }>();
   const orderId = Number(params.id || 0);
   const { profile } = useAuth();
@@ -93,7 +112,10 @@ export default function LaundryOrderTrackingScreen() {
       setSlipBase64(prepared.base64 || picked.base64 || null);
       setSlipContentHash(prepared.slipContentHash || '');
     } catch (err: any) {
-      showAlert('แนบสลิปไม่สำเร็จ', err?.message || 'กรุณาลองใหม่อีกครั้ง');
+      showAlert(
+        tr('แนบสลิปไม่สำเร็จ', 'Failed to Attach Slip'),
+        err?.message || tr('กรุณาลองใหม่อีกครั้ง', 'Please try again')
+      );
     }
   };
 
@@ -101,11 +123,20 @@ export default function LaundryOrderTrackingScreen() {
     if (!order || order.status !== 'pending_washer') return;
     try {
       setCancelling(true);
-      const updated = await LaundryService.cancelLaundryOrder(order.id, 'ลูกค้าขอยกเลิกก่อนร้านรับออเดอร์');
+      const updated = await LaundryService.cancelLaundryOrder(
+        order.id,
+        tr('ลูกค้าขอยกเลิกก่อนร้านรับออเดอร์', 'Cancelled by customer before washer accepted')
+      );
       setOrder(updated);
-      showAlert('ยกเลิกคำสั่งซักแล้ว', 'ระบบยกเลิกคำสั่งซัก-อบผ้าเรียบร้อย (ยังไม่มีการเรียกเก็บเงิน)');
+      showAlert(
+        tr('ยกเลิกคำสั่งซักแล้ว', 'Laundry Order Cancelled'),
+        tr('ระบบยกเลิกคำสั่งซัก-อบผ้าเรียบร้อย (ยังไม่มีการเรียกเก็บเงิน)', 'Your laundry order has been cancelled with no charge.')
+      );
     } catch (err: any) {
-      showAlert('ยกเลิกไม่สำเร็จ', err?.message || 'กรุณาลองใหม่อีกครั้ง');
+      showAlert(
+        tr('ยกเลิกไม่สำเร็จ', 'Cancellation Failed'),
+        err?.message || tr('กรุณาลองใหม่อีกครั้ง', 'Please try again')
+      );
     } finally {
       setCancelling(false);
     }
@@ -114,7 +145,10 @@ export default function LaundryOrderTrackingScreen() {
   const handleSubmitPayment = async () => {
     if (!order || !profile?.id) return;
     if (!slipUri && !slipBase64) {
-      showAlert('กรุณาแนบสลิป PromptPay', 'กรุณาโอนเงินผ่าน QR ด้านบนแล้วแนบสลิปเพื่อยืนยันการชำระ 100%');
+      showAlert(
+        tr('กรุณาแนบสลิป PromptPay', 'PromptPay Slip Required'),
+        tr('กรุณาโอนเงินผ่าน QR ด้านบนแล้วแนบสลิปเพื่อยืนยันการชำระ 100%', 'Please scan the QR code above and attach your transfer slip.')
+      );
       return;
     }
     try {
@@ -128,15 +162,24 @@ export default function LaundryOrderTrackingScreen() {
       );
       setOrder(res.order);
       if (res.verifyMode === 'auto_approved') {
-        showAlert('ชำระเงินสำเร็จ', 'ระบบตรวจสลิปอัตโนมัติเรียบร้อยแล้ว พาร์ทเนอร์จะนำผ้าเข้าถังให้ทันที');
+        showAlert(
+          tr('ชำระเงินสำเร็จ', 'Payment Verified'),
+          tr('ระบบตรวจสลิปอัตโนมัติเรียบร้อยแล้ว พาร์ทเนอร์จะนำผ้าเข้าถังให้ทันที', 'Your slip was auto-verified. The washer will start your laundry right away.')
+        );
       } else {
         showAlert(
-          'ส่งสลิปเรียบร้อยแล้ว',
-          'สลิปถูกส่งให้แอดมินตรวจสอบยอดเงินอย่างละเอียดก่อนเริ่มหยอดเหรียญ (แจ้งเตือนทันทีเมื่อยืนยัน)'
+          tr('ส่งสลิปเรียบร้อยแล้ว', 'Slip Submitted'),
+          tr(
+            'สลิปถูกส่งให้แอดมินตรวจสอบยอดเงินอย่างละเอียดก่อนเริ่มหยอดเหรียญ (แจ้งเตือนทันทีเมื่อยืนยัน)',
+            'Your slip has been sent for verification before starting the machines.'
+          )
         );
       }
     } catch (err: any) {
-      showAlert('บันทึกการชำระไม่สำเร็จ', err?.message || 'กรุณาลองใหม่อีกครั้ง');
+      showAlert(
+        tr('บันทึกการชำระไม่สำเร็จ', 'Payment Error'),
+        err?.message || tr('กรุณาลองใหม่อีกครั้ง', 'Please try again')
+      );
     } finally {
       setPaying(false);
     }
@@ -159,24 +202,25 @@ export default function LaundryOrderTrackingScreen() {
           <TouchableOpacity style={styles.backBtn} onPress={() => router.back()}>
             <Text style={styles.backText}>←</Text>
           </TouchableOpacity>
-          <Text style={styles.headerTitle}>ไม่พบคำสั่งซัก-อบผ้า</Text>
+          <Text style={styles.headerTitle}>{tr('ไม่พบคำสั่งซัก-อบผ้า', 'Laundry Order Not Found')}</Text>
         </View>
       </SafeAreaView>
     );
   }
 
   const meta = LAUNDRY_STATUS_META[order.status] || LAUNDRY_STATUS_META.pending_washer;
+  const statusLabel = language === 'en' ? LAUNDRY_STATUS_EN[order.status] || meta.label : meta.label;
   const washRemSec = order.status === 'washing' ? computeCountdownRemainingSec(order.wash_ends_at, nowMs) : 0;
   const dryRemSec = order.status === 'drying' ? computeCountdownRemainingSec(order.dry_ends_at, nowMs) : 0;
   const awaitingPayment = order.payment_status === 'awaiting_qr_payment';
 
   const photoProofs = [
-    { key: '1. ตะกร้าก่อนส่ง (ลูกค้า)', url: order.basket_photo_url },
-    { key: '2. รับผ้าจากลูกค้า (ไรเดอร์ขา 1)', url: order.leg1_pickup_photo_url },
-    { key: '2b. ส่งถึงจุดซัก (ไรเดอร์ขา 1)', url: order.leg1_dropoff_photo_url },
-    { key: '3a. นำผ้าลงถัง (คนซัก)', url: order.washer_load_photo_url },
-    { key: '3b. แพ็กถุงพร้อมส่ง (คนซัก)', url: order.washer_ready_photo_url },
-    { key: '4. ส่งมอบถึงมือ (ไรเดอร์ขา 2)', url: order.leg2_delivery_photo_url },
+    { key: tr('1. ตะกร้าก่อนส่ง (ลูกค้า)', '1. Basket Before Pickup (Customer)'), url: order.basket_photo_url },
+    { key: tr('2. รับผ้าจากลูกค้า (ไรเดอร์ขา 1)', '2. Picked Up (Rider Leg 1)'), url: order.leg1_pickup_photo_url },
+    { key: tr('2b. ส่งถึงจุดซัก (ไรเดอร์ขา 1)', '2b. Arrived at Washer (Rider Leg 1)'), url: order.leg1_dropoff_photo_url },
+    { key: tr('3a. นำผ้าลงถัง (คนซัก)', '3a. Loaded into Machine (Washer)'), url: order.washer_load_photo_url },
+    { key: tr('3b. แพ็กถุงพร้อมส่ง (คนซัก)', '3b. Packed Clean Bag (Washer)'), url: order.washer_ready_photo_url },
+    { key: tr('4. ส่งมอบถึงมือ (ไรเดอร์ขา 2)', '4. Returned to Door (Rider Leg 2)'), url: order.leg2_delivery_photo_url },
   ];
 
   return (
@@ -186,11 +230,13 @@ export default function LaundryOrderTrackingScreen() {
           <Text style={styles.backText}>←</Text>
         </TouchableOpacity>
         <View style={{ flex: 1 }}>
-          <Text style={styles.headerTitle}>ติดตามสถานะซัก-อบผ้า</Text>
-          <Text style={styles.headerSub}>ออเดอร์ #{order.order_no} • {order.shop_name}</Text>
+          <Text style={styles.headerTitle}>{tr('ติดตามสถานะซัก-อบผ้า', 'Laundry Order Tracking')}</Text>
+          <Text style={styles.headerSub}>
+            {tr('ออเดอร์', 'Order')} #{order.order_no} • {order.shop_name}
+          </Text>
         </View>
         <View style={[styles.statusBadge, { backgroundColor: meta.badgeBg }]}>
-          <Text style={[styles.statusBadgeText, { color: meta.badgeText }]}>{meta.label}</Text>
+          <Text style={[styles.statusBadgeText, { color: meta.badgeText }]}>{statusLabel}</Text>
         </View>
       </View>
 
@@ -211,9 +257,12 @@ export default function LaundryOrderTrackingScreen() {
         {/* Confirm-Before-Wash PromptPay QR Notification Banner */}
         {awaitingPayment && order.slip_verify_status === 'pending_admin' && (
           <View style={styles.pendingVerifyCard}>
-            <Text style={styles.qrAlertTitle}>⏳ ส่งสลิป PromptPay เรียบร้อยแล้ว</Text>
+            <Text style={styles.qrAlertTitle}>{tr('⏳ ส่งสลิป PromptPay เรียบร้อยแล้ว', '⏳ PromptPay Slip Submitted')}</Text>
             <Text style={styles.qrAlertSub}>
-              กำลังรอแอดมินตรวจสอบยอดเงิน ฿{Number(order.total_amount).toFixed(2)} ก่อนพาร์ทเนอร์เริ่มหยอดเหรียญ
+              {tr(
+                `กำลังรอแอดมินตรวจสอบยอดเงิน ฿${Number(order.total_amount).toFixed(2)} ก่อนพาร์ทเนอร์เริ่มหยอดเหรียญ`,
+                `Verifying transfer of ฿${Number(order.total_amount).toFixed(2)} before starting the machines.`
+              )}
             </Text>
           </View>
         )}
@@ -221,20 +270,23 @@ export default function LaundryOrderTrackingScreen() {
         {awaitingPayment && order.slip_verify_status !== 'pending_admin' && (
           <View style={styles.qrAlertCard}>
             <View style={styles.rowBetween}>
-              <Text style={styles.qrAlertTitle}>แจ้งเตือน: ตรวจน้ำหนัก &amp; ขนาดถังจริงแล้ว</Text>
+              <Text style={styles.qrAlertTitle}>{tr('แจ้งเตือน: ตรวจน้ำหนัก & ขนาดถังจริงแล้ว', 'Actual Weight & Drum Size Verified')}</Text>
               <View style={styles.amberPill}>
-                <Text style={styles.amberPillText}>กรุณาชำระ QR ก่อนหยอดเหรียญ</Text>
+                <Text style={styles.amberPillText}>{tr('กรุณาชำระ QR ก่อนหยอดเหรียญ', 'Pay QR Before Wash')}</Text>
               </View>
             </View>
             {order.slip_verify_status === 'rejected' && order.slip_reject_reason ? (
               <View style={styles.rejectSlipBox}>
-                <Text style={styles.rejectSlipText}>⚠️ สลิปก่อนหน้าไม่ผ่าน: {order.slip_reject_reason}</Text>
+                <Text style={styles.rejectSlipText}>
+                  {tr('⚠️ สลิปก่อนหน้าไม่ผ่าน: ', '⚠️ Previous slip rejected: ')}{order.slip_reject_reason}
+                </Text>
               </View>
             ) : null}
             <Text style={styles.qrAlertSub}>
-              น้ำหนักจริง {order.actual_weight_kg ?? order.estimated_weight_kg} กก. • ถัง{' '}
-              {order.actual_tier_code || order.estimated_tier_code} • ยอดรวมสุทธิ{' '}
-              ฿{Number(order.total_amount).toFixed(2)}
+              {tr(
+                `น้ำหนักจริง ${order.actual_weight_kg ?? order.estimated_weight_kg} กก. • ถัง ${order.actual_tier_code || order.estimated_tier_code} • ยอดรวมสุทธิ ฿${Number(order.total_amount).toFixed(2)}`,
+                `Actual weight ${order.actual_weight_kg ?? order.estimated_weight_kg} kg • Drum ${order.actual_tier_code || order.estimated_tier_code} • Total ฿${Number(order.total_amount).toFixed(2)}`
+              )}
             </Text>
 
             <View style={{ marginTop: 10 }}>
@@ -247,7 +299,9 @@ export default function LaundryOrderTrackingScreen() {
 
             <View style={styles.twoCol}>
               <TouchableOpacity style={styles.outlineBtn} onPress={handlePickSlip}>
-                <Text style={styles.outlineBtnText}>{slipUri ? 'เปลี่ยนสลิป' : 'แนบสลิป PromptPay'}</Text>
+                <Text style={styles.outlineBtnText}>
+                  {slipUri ? tr('เปลี่ยนสลิป', 'Change Slip') : tr('แนบสลิป PromptPay', 'Attach PromptPay Slip')}
+                </Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={[styles.primaryPayBtn, paying && { opacity: 0.6 }]}
@@ -257,7 +311,7 @@ export default function LaundryOrderTrackingScreen() {
                 {paying ? (
                   <ActivityIndicator color="#FFFFFF" />
                 ) : (
-                  <Text style={styles.primaryPayBtnText}>ยืนยันชำระ 100%</Text>
+                  <Text style={styles.primaryPayBtnText}>{tr('ยืนยันชำระ 100%', 'Confirm Payment')}</Text>
                 )}
               </TouchableOpacity>
             </View>
@@ -270,13 +324,15 @@ export default function LaundryOrderTrackingScreen() {
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
               <ServiceTileSvgIcon type="laundry" size={34} />
               <View style={{ flex: 1 }}>
-                <Text style={styles.mutedSmall}>สถานะการทำงานล่าสุด</Text>
-                <Text style={styles.cardTitle}>{meta.label}</Text>
+                <Text style={styles.mutedSmall}>{tr('สถานะการทำงานล่าสุด', 'Current Status')}</Text>
+                <Text style={styles.cardTitle}>{statusLabel}</Text>
               </View>
             </View>
             {(order.status === 'washing' || order.status === 'drying') && (
               <View style={styles.countdownPill}>
-                <Text style={styles.countdownType}>{order.status === 'washing' ? 'กำลังซัก' : 'กำลังอบ'}</Text>
+                <Text style={styles.countdownType}>
+                  {order.status === 'washing' ? tr('กำลังซัก', 'Washing') : tr('กำลังอบ', 'Drying')}
+                </Text>
                 <Text style={styles.countdownVal}>
                   {formatCountdownMMSS(order.status === 'washing' ? washRemSec : dryRemSec)}
                 </Text>
@@ -287,7 +343,10 @@ export default function LaundryOrderTrackingScreen() {
           {order.status === 'waiting_machine' && (
             <View style={styles.waitingNote}>
               <Text style={styles.waitingNoteText}>
-                ชำระเงินเรียบร้อยแล้ว • พาร์ทเนอร์กำลังรอถังซักว่าง นาฬิกานับถอยหลังจะเริ่มทันทีเมื่อกดลงถัง
+                {tr(
+                  'ชำระเงินเรียบร้อยแล้ว • พาร์ทเนอร์กำลังรอถังซักว่าง นาฬิกานับถอยหลังจะเริ่มทันทีเมื่อกดลงถัง',
+                  'Payment confirmed • Partner is queueing a machine. Countdown starts when loaded.'
+                )}
               </Text>
             </View>
           )}
@@ -295,7 +354,10 @@ export default function LaundryOrderTrackingScreen() {
           {order.dry_extra_min > 0 && (
             <View style={styles.extraDryNote}>
               <Text style={styles.extraDryText}>
-                พาร์ทเนอร์ต่อเวลาอบเพิ่มให้ +{order.dry_extra_min} นาที เพื่อให้ผ้าหนาแห้งสนิท
+                {tr(
+                  `พาร์ทเนอร์ต่อเวลาอบเพิ่มให้ +${order.dry_extra_min} นาที เพื่อให้ผ้าหนาแห้งสนิท`,
+                  `Added +${order.dry_extra_min} min extra drying time for thick fabrics.`
+                )}
               </Text>
             </View>
           )}
@@ -303,10 +365,13 @@ export default function LaundryOrderTrackingScreen() {
 
         {/* Transparent Order Cost Summary */}
         <View style={styles.card}>
-          <Text style={styles.sectionTitle}>รายละเอียดค่าบริการจริง</Text>
+          <Text style={styles.sectionTitle}>{tr('รายละเอียดค่าบริการจริง', 'Actual Cost Breakdown')}</Text>
           <View style={styles.billRow}>
             <Text style={styles.billLabel}>
-              ค่าหยอดตู้ ({order.actual_tier_code || order.estimated_tier_code} · ซัก {order.wash_coin_fee}฿ + อบ {order.dry_coin_fee}฿)
+              {tr(
+                `ค่าหยอดตู้ (${order.actual_tier_code || order.estimated_tier_code} · ซัก ${order.wash_coin_fee}฿ + อบ ${order.dry_coin_fee}฿)`,
+                `Machine coins (${order.actual_tier_code || order.estimated_tier_code} · Wash ฿${order.wash_coin_fee} + Dry ฿${order.dry_coin_fee})`
+              )}
             </Text>
             <Text style={styles.billVal}>
               ฿{(Number(order.wash_coin_fee) + Number(order.dry_coin_fee)).toFixed(2)}
@@ -314,31 +379,43 @@ export default function LaundryOrderTrackingScreen() {
           </View>
           <View style={styles.billRow}>
             <Text style={styles.billLabel}>
-              ซองน้ำยาซัก ({order.detergent_qty}) + ปรับผ้านุ่ม ({order.softener_qty})
+              {tr(
+                `ซองน้ำยาซัก (${order.detergent_qty}) + ปรับผ้านุ่ม (${order.softener_qty})`,
+                `Detergent (${order.detergent_qty}) + Softener (${order.softener_qty}) sachets`
+              )}
             </Text>
             <Text style={styles.billVal}>฿{Number(order.sachet_total).toFixed(2)}</Text>
           </View>
           <View style={styles.billRow}>
             <Text style={styles.billLabel}>
-              ค่าบริการคนซัก ({order.service_mode === 'wash_dry_fold' ? 'ซัก-อบ-พับ' : 'ซัก-อบ'})
+              {tr(
+                `ค่าบริการคนซัก (${order.service_mode === 'wash_dry_fold' ? 'ซัก-อบ-พับ' : 'ซัก-อบ'})`,
+                `Washer service (${order.service_mode === 'wash_dry_fold' ? 'Wash-Dry-Fold' : 'Wash-Dry'})`
+              )}
             </Text>
             <Text style={styles.billVal}>฿{Number(order.service_fee).toFixed(2)}</Text>
           </View>
           <View style={styles.billRow}>
             <Text style={styles.billLabel}>
-              ค่าส่งไรเดอร์ 2 ขา (ขา 1: ฿{order.leg1_delivery_fee} + ขา 2: ฿{order.leg2_delivery_fee})
+              {tr(
+                `ค่าส่งไรเดอร์ 2 ขา (ขา 1: ฿${order.leg1_delivery_fee} + ขา 2: ฿${order.leg2_delivery_fee})`,
+                `2-Way Rider Delivery (Leg 1: ฿${order.leg1_delivery_fee} + Leg 2: ฿${order.leg2_delivery_fee})`
+              )}
             </Text>
             <Text style={styles.billVal}>
               ฿{(Number(order.leg1_delivery_fee) + Number(order.leg2_delivery_fee)).toFixed(2)}
             </Text>
           </View>
           <View style={styles.billRow}>
-            <Text style={styles.billLabel}>ค่าระบบ DUMRI</Text>
+            <Text style={styles.billLabel}>{tr('ค่าระบบ DUMRI', 'DUMRI Platform Fee')}</Text>
             <Text style={styles.billVal}>฿{Number(order.customer_platform_fee).toFixed(2)}</Text>
           </View>
           <View style={styles.divider} />
           <View style={styles.rowBetween}>
-            <Text style={styles.cardTitle}>ยอดรวมสุทธิ ({order.payment_status === 'paid' ? 'ชำระแล้ว' : 'รอชำระ QR'})</Text>
+            <Text style={styles.cardTitle}>
+              {tr('ยอดรวมสุทธิ', 'Net Total')} (
+              {order.payment_status === 'paid' ? tr('ชำระแล้ว', 'Paid') : tr('รอชำระ QR', 'Awaiting QR')})
+            </Text>
             <Text style={styles.totalAmount}>฿{Number(order.total_amount).toFixed(2)}</Text>
           </View>
         </View>
@@ -353,14 +430,18 @@ export default function LaundryOrderTrackingScreen() {
             {cancelling ? (
               <ActivityIndicator color="#DC2626" size="small" />
             ) : (
-              <Text style={styles.cancelOrderBtnText}>ยกเลิกคำสั่งซัก (ก่อนร้านรับออเดอร์)</Text>
+              <Text style={styles.cancelOrderBtnText}>
+                {tr('ยกเลิกคำสั่งซัก (ก่อนร้านรับออเดอร์)', 'Cancel Order (Before Store Accepts)')}
+              </Text>
             )}
           </TouchableOpacity>
         )}
 
         {/* 4-Point Photo Proof Gallery */}
         <View style={styles.card}>
-          <Text style={styles.sectionTitle}>หลักฐานภาพถ่าย 4 จุด (กดที่ภาพเพื่อขยาย)</Text>
+          <Text style={styles.sectionTitle}>
+            {tr('หลักฐานภาพถ่าย 4 จุด (กดที่ภาพเพื่อขยาย)', 'Photo Proof Timeline (Tap to zoom)')}
+          </Text>
           <View style={styles.proofGrid}>
             {photoProofs.map((p) => (
               <TouchableOpacity
@@ -373,7 +454,7 @@ export default function LaundryOrderTrackingScreen() {
                   <Image source={{ uri: p.url }} style={styles.proofThumb} resizeMode="cover" />
                 ) : (
                   <View style={styles.proofEmpty}>
-                    <Text style={styles.mutedSmall}>รออัปโหลด</Text>
+                    <Text style={styles.mutedSmall}>{tr('รออัปโหลด', 'Pending')}</Text>
                   </View>
                 )}
                 <Text style={styles.proofLabel} numberOfLines={2}>
@@ -387,11 +468,11 @@ export default function LaundryOrderTrackingScreen() {
         {/* Status Timeline Logs */}
         {logs.length > 0 && (
           <View style={styles.card}>
-            <Text style={styles.sectionTitle}>ประวัติสถานะการทำงาน</Text>
+            <Text style={styles.sectionTitle}>{tr('ประวัติสถานะการทำงาน', 'Activity Timeline')}</Text>
             {logs.map((lg) => (
               <View key={lg.id} style={styles.logItem}>
                 <Text style={styles.logTime}>
-                  {new Date(lg.created_at).toLocaleTimeString('th-TH', {
+                  {new Date(lg.created_at).toLocaleTimeString(language === 'en' ? 'en-US' : 'th-TH', {
                     hour: '2-digit',
                     minute: '2-digit',
                   })}

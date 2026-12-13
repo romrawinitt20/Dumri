@@ -38,9 +38,12 @@ import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
 import { formatThaiPhoneDisplay, isValidThaiPhone, normalizeThaiPhone } from '../../src/utils/phoneUtils';
 import { SosHeaderButton } from '../../src/components/SosHeaderButton';
 import { useFeatureFlag } from '../../src/hooks/useFeatureFlag';
+import { useLanguage } from '../../src/context/LanguageContext';
+import { LanguageTogglePill } from '../../src/components/LanguageTogglePill';
 
 export default function CustomerProfileScreen() {
   const router = useRouter();
+  const { tr } = useLanguage();
   const { profile, signOut, updateProfile } = useAuth();
   const {
     coords: userCoords,
@@ -177,7 +180,7 @@ export default function CustomerProfileScreen() {
         }
       }
     } catch {
-      showAlert('แจ้งเตือน', 'ไม่สามารถเชื่อมต่อสัญญาณ GPS ได้ในขณะนี้');
+      showAlert(tr('แจ้งเตือน', 'Notice'), tr('ไม่สามารถเชื่อมต่อสัญญาณ GPS ได้ในขณะนี้', 'Unable to connect to GPS signal right now.'));
     } finally {
       setRefreshingFormGps(false);
     }
@@ -185,7 +188,7 @@ export default function CustomerProfileScreen() {
 
   const handleSaveForm = async () => {
     if (!formAddressText.trim()) {
-      showAlert('ข้อมูลไม่ครบถ้วน', 'กรุณาระบุที่อยู่สำหรับจัดส่ง');
+      showAlert(tr('ข้อมูลไม่ครบถ้วน', 'Missing Information'), tr('กรุณาระบุที่อยู่สำหรับจัดส่ง', 'Please enter a delivery address.'));
       return;
     }
 
@@ -193,10 +196,10 @@ export default function CustomerProfileScreen() {
       setSavingAddress(true);
       if (editingAddr) {
         await updateUserAddress(editingAddr.id, {
-          label: formLabel.trim() || 'บ้าน / ที่พัก',
+          label: formLabel.trim() || tr('บ้าน / ที่พัก', 'Home / Place'),
           address_text: formAddressText.trim(),
           detail: formDetail.trim() || null,
-          contact_name: profile?.full_name || 'ลูกค้า Dumri',
+          contact_name: profile?.full_name || tr('ลูกค้า Dumri', 'DUMRI Customer'),
           contact_phone: profile?.phone || '',
           lat: formLat,
           lng: formLng,
@@ -204,10 +207,10 @@ export default function CustomerProfileScreen() {
         });
       } else {
         await saveAddress({
-          label: formLabel.trim() || 'บ้าน / ที่พัก',
+          label: formLabel.trim() || tr('บ้าน / ที่พัก', 'Home / Place'),
           address_text: formAddressText.trim(),
           detail: formDetail.trim() || null,
-          contact_name: profile?.full_name || 'ลูกค้า Dumri',
+          contact_name: profile?.full_name || tr('ลูกค้า Dumri', 'DUMRI Customer'),
           contact_phone: profile?.phone || '',
           lat: formLat,
           lng: formLng,
@@ -217,7 +220,7 @@ export default function CustomerProfileScreen() {
       setFormModalVisible(false);
       await loadAddresses();
     } catch (err: any) {
-      showAlert('เกิดข้อผิดพลาด', err.message);
+      showAlert(tr('เกิดข้อผิดพลาด', 'Error'), err.message);
     } finally {
       setSavingAddress(false);
     }
@@ -240,7 +243,7 @@ export default function CustomerProfileScreen() {
       if (Platform.OS !== 'web') {
         const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
         if (status !== 'granted') {
-          showAlert('แจ้งเตือน', 'กรุณาอนุญาตการเข้าถึงรูปภาพเพื่อเลือกรูปโปรไฟล์');
+          showAlert(tr('แจ้งเตือน', 'Permission Required'), tr('กรุณาอนุญาตการเข้าถึงรูปภาพเพื่อเลือกรูปโปรไฟล์', 'Please allow photo library access to choose a profile picture.'));
           return;
         }
       }
@@ -264,10 +267,10 @@ export default function CustomerProfileScreen() {
         }
         await updateProfile({ avatar_url: finalAvatarUrl });
         setAvatarPickerVisible(false);
-        showAlert('สำเร็จ', 'อัปโหลดและอัปเดตรูปภาพโปรไฟล์ขึ้นระบบเรียบร้อยแล้ว');
+        showAlert(tr('สำเร็จ', 'Success'), tr('อัปโหลดและอัปเดตรูปภาพโปรไฟล์ขึ้นระบบเรียบร้อยแล้ว', 'Profile picture updated successfully.'));
       }
     } catch (err: any) {
-      showAlert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถเลือกรูปภาพได้');
+      showAlert(tr('เกิดข้อผิดพลาด', 'Error'), err?.message || tr('ไม่สามารถเลือกรูปภาพได้', 'Could not select image'));
     }
   };
 
@@ -276,7 +279,7 @@ export default function CustomerProfileScreen() {
       if (Platform.OS !== 'web') {
         const { status } = await ImagePicker.requestCameraPermissionsAsync();
         if (status !== 'granted') {
-          showAlert('แจ้งเตือน', 'กรุณาอนุญาตการเข้าถึงกล้องเพื่อถ่ายรูปโปรไฟล์');
+          showAlert(tr('แจ้งเตือน', 'Permission Required'), tr('กรุณาอนุญาตการเข้าถึงกล้องเพื่อถ่ายรูปโปรไฟล์', 'Please allow camera access to take a profile photo.'));
           return;
         }
       }
@@ -300,10 +303,10 @@ export default function CustomerProfileScreen() {
         }
         await updateProfile({ avatar_url: finalAvatarUrl });
         setAvatarPickerVisible(false);
-        showAlert('สำเร็จ', 'อัปโหลดและอัปเดตรูปภาพโปรไฟล์ขึ้นระบบเรียบร้อยแล้ว');
+        showAlert(tr('สำเร็จ', 'Success'), tr('อัปโหลดและอัปเดตรูปภาพโปรไฟล์ขึ้นระบบเรียบร้อยแล้ว', 'Profile picture updated successfully.'));
       }
     } catch (err: any) {
-      showAlert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถถ่ายรูปได้');
+      showAlert(tr('เกิดข้อผิดพลาด', 'Error'), err?.message || tr('ไม่สามารถถ่ายรูปได้', 'Could not take photo'));
     }
   };
 
@@ -311,9 +314,9 @@ export default function CustomerProfileScreen() {
     try {
       await updateProfile({ avatar_url: '' });
       setAvatarPickerVisible(false);
-      showAlert('สำเร็จ', 'เปลี่ยนกลับเป็นรูปไอคอนคนเรียบร้อยแล้ว');
+      showAlert(tr('สำเร็จ', 'Success'), tr('เปลี่ยนกลับเป็นรูปไอคอนคนเรียบร้อยแล้ว', 'Reverted to default user avatar icon.'));
     } catch (err: any) {
-      showAlert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถลบรูปภาพได้');
+      showAlert(tr('เกิดข้อผิดพลาด', 'Error'), err?.message || tr('ไม่สามารถลบรูปภาพได้', 'Could not remove photo'));
     }
   };
 
@@ -323,19 +326,19 @@ export default function CustomerProfileScreen() {
     const cleanEmail = emailInput.trim().toLowerCase();
 
     if (!cleanName) {
-      showAlert('แจ้งเตือน', 'กรุณาระบุชื่อ-นามสกุล');
+      showAlert(tr('แจ้งเตือน', 'Notice'), tr('กรุณาระบุชื่อ-นามสกุล', 'Please enter your full name.'));
       return;
     }
 
     if (rawPhone || isValidThaiPhone(profile?.phone)) {
       if (!isValidThaiPhone(rawPhone)) {
-        showAlert('ข้อมูลไม่ถูกต้อง', 'กรุณาระบุเบอร์โทรศัพท์ไทยให้ถูกต้อง (9-10 หลัก เช่น 0812345678)');
+        showAlert(tr('ข้อมูลไม่ถูกต้อง', 'Invalid Input'), tr('กรุณาระบุเบอร์โทรศัพท์ไทยให้ถูกต้อง (9-10 หลัก เช่น 0812345678)', 'Please enter a valid 9-10 digit Thai mobile number (e.g. 0812345678).'));
         return;
       }
     }
 
     if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      showAlert('ข้อมูลไม่ถูกต้อง', 'รูปแบบอีเมลไม่ถูกต้อง');
+      showAlert(tr('ข้อมูลไม่ถูกต้อง', 'Invalid Input'), tr('รูปแบบอีเมลไม่ถูกต้อง', 'Invalid email address format.'));
       return;
     }
 
@@ -346,10 +349,10 @@ export default function CustomerProfileScreen() {
         ...(rawPhone ? { phone: normalizeThaiPhone(rawPhone) } : {}),
         email: cleanEmail,
       });
-      showAlert('สำเร็จ', 'บันทึกข้อมูลส่วนตัวเรียบร้อยแล้ว');
+      showAlert(tr('สำเร็จ', 'Saved'), tr('บันทึกข้อมูลส่วนตัวเรียบร้อยแล้ว', 'Your profile details have been updated.'));
       setActiveModal(null);
     } catch (err: any) {
-      showAlert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถบันทึกข้อมูลได้');
+      showAlert(tr('เกิดข้อผิดพลาด', 'Error'), err?.message || tr('ไม่สามารถบันทึกข้อมูลได้', 'Could not save profile details.'));
     } finally {
       setSavingProfile(false);
     }
@@ -386,7 +389,7 @@ export default function CustomerProfileScreen() {
 
           <View style={styles.userInfoMiddle}>
             <Text style={styles.userNameText} numberOfLines={1}>
-              {profile?.full_name || 'ผู้ใช้งาน DUMRI'}
+              {profile?.full_name || tr('ผู้ใช้งาน DUMRI', 'DUMRI Customer')}
             </Text>
             {hasValidPhone ? (
               <Text style={styles.userPhoneText}>{displayPhone}</Text>
@@ -396,14 +399,18 @@ export default function CustomerProfileScreen() {
                 onPress={openSettingsModal}
                 activeOpacity={0.8}
               >
-                <Text style={styles.missingPhonePillText}>⚠️ ยังไม่ได้ระบุเบอร์โทร • แตะเพื่อเพิ่ม</Text>
+                <Text style={styles.missingPhonePillText}>
+                  {tr('⚠️ ยังไม่ได้ระบุเบอร์โทร • แตะเพื่อเพิ่ม', '⚠️ Phone not added • Tap to add')}
+                </Text>
               </TouchableOpacity>
             )}
             <TouchableOpacity
               onPress={() => setAvatarPickerVisible(true)}
               style={styles.changePhotoTextBtn}
             >
-              <Text style={styles.changePhotoText}>📷 เพิ่ม/เปลี่ยนรูปภาพ</Text>
+              <Text style={styles.changePhotoText}>
+                {tr('📷 เพิ่ม/เปลี่ยนรูปภาพ', '📷 Add / Change Photo')}
+              </Text>
             </TouchableOpacity>
           </View>
 
@@ -437,14 +444,19 @@ export default function CustomerProfileScreen() {
               <View style={styles.crownCircle}>
                 <Text style={{ fontSize: 11 }}>🪙</Text>
               </View>
-              <Text style={styles.rewardsBrandLabel}>เหรียญดำริ (Dumri Coin)</Text>
+              <Text style={styles.rewardsBrandLabel}>
+                {tr('เหรียญดำริ (Dumri Coin)', 'DUMRI Coin Rewards')}
+              </Text>
             </View>
             <View style={styles.pointsRow}>
               <Text style={styles.pointsBigNumber}>{coinSummary.coins}</Text>
-              <Text style={styles.pointsUnitText}>เหรียญ</Text>
+              <Text style={styles.pointsUnitText}>{tr('เหรียญ', 'Coins')}</Text>
             </View>
             <Text style={styles.coinHintText}>
-              10 ออเดอร์ (ยอด 200฿+) = 1 เหรียญ • รอบนี้ {coinSummary.currentCycleOrders}/10
+              {tr(
+                `10 ออเดอร์ (ยอด 200฿+) = 1 เหรียญ • รอบนี้ ${coinSummary.currentCycleOrders}/10`,
+                `10 orders (฿200+) = 1 Coin • Cycle ${coinSummary.currentCycleOrders}/10`
+              )}
             </Text>
           </View>
 
@@ -465,7 +477,9 @@ export default function CustomerProfileScreen() {
               <View style={[styles.menuIconWrap, { backgroundColor: '#FEF9C3' }]}>
                 <CleanLineIcon name="user" size={20} color="#854D0E" />
               </View>
-              <Text style={styles.menuLabel}>โปรไฟล์ช่างประจำถิ่น / อาสาสมัครกู้ชีพ</Text>
+              <Text style={styles.menuLabel}>
+                {tr('โปรไฟล์ช่างประจำถิ่น / อาสาสมัครกู้ชีพ', 'Local Technician / Volunteer Profile')}
+              </Text>
               <CleanLineIcon name="chevron-right" size={18} color="#374151" />
             </TouchableOpacity>
           )}
@@ -477,7 +491,7 @@ export default function CustomerProfileScreen() {
             <View style={styles.menuIconWrap}>
               <CleanLineIcon name="orders" size={20} color="#111827" />
             </View>
-            <Text style={styles.menuLabel}>ประวัติคำสั่งซื้อของฉัน</Text>
+            <Text style={styles.menuLabel}>{tr('ประวัติคำสั่งซื้อของฉัน', 'My Order History')}</Text>
             <CleanLineIcon name="chevron-right" size={18} color="#374151" />
           </TouchableOpacity>
 
@@ -489,7 +503,7 @@ export default function CustomerProfileScreen() {
             <View style={styles.menuIconWrap}>
               <CleanLineIcon name="pin" size={20} color="#111827" />
             </View>
-            <Text style={styles.menuLabel}>ที่อยู่จัดส่งของฉัน</Text>
+            <Text style={styles.menuLabel}>{tr('ที่อยู่จัดส่งของฉัน', 'Saved Addresses')}</Text>
             <CleanLineIcon name="chevron-right" size={18} color="#374151" />
           </TouchableOpacity>
 
@@ -501,7 +515,7 @@ export default function CustomerProfileScreen() {
             <View style={styles.menuIconWrap}>
               <CleanLineIcon name="card" size={20} color="#111827" />
             </View>
-            <Text style={styles.menuLabel}>ช่องทางการชำระเงิน</Text>
+            <Text style={styles.menuLabel}>{tr('ช่องทางการชำระเงิน', 'Payment Methods')}</Text>
             <CleanLineIcon name="chevron-right" size={18} color="#374151" />
           </TouchableOpacity>
 
@@ -513,9 +527,20 @@ export default function CustomerProfileScreen() {
             <View style={styles.menuIconWrap}>
               <CleanLineIcon name="help" size={20} color="#111827" />
             </View>
-            <Text style={styles.menuLabel}>ศูนย์ช่วยเหลือและติดต่อเรา</Text>
+            <Text style={styles.menuLabel}>{tr('ศูนย์ช่วยเหลือและติดต่อเรา', 'Help Centre & Support')}</Text>
             <CleanLineIcon name="chevron-right" size={18} color="#374151" />
           </TouchableOpacity>
+
+          {/* Language Switcher Row */}
+          <View style={styles.menuRow}>
+            <View style={[styles.menuIconWrap, { backgroundColor: '#FEF9C3' }]}>
+              <Text style={{ fontSize: 16 }}>🌐</Text>
+            </View>
+            <Text style={styles.menuLabel}>
+              {tr('ภาษาของแอป (ภาษา / Language)', 'App Language (ภาษา / Language)')}
+            </Text>
+            <LanguageTogglePill compact />
+          </View>
 
           <TouchableOpacity
             style={styles.menuRow}
@@ -525,7 +550,7 @@ export default function CustomerProfileScreen() {
             <View style={styles.menuIconWrap}>
               <CleanLineIcon name="settings" size={20} color="#111827" />
             </View>
-            <Text style={styles.menuLabel}>ตั้งค่าบัญชีผู้ใช้งาน</Text>
+            <Text style={styles.menuLabel}>{tr('ตั้งค่าบัญชีผู้ใช้งาน', 'Account Settings')}</Text>
             <CleanLineIcon name="chevron-right" size={18} color="#374151" />
           </TouchableOpacity>
         </View>
@@ -536,7 +561,7 @@ export default function CustomerProfileScreen() {
           onPress={handleSignOut}
           activeOpacity={0.85}
         >
-          <Text style={styles.signOutButtonText}>ออกจากระบบ</Text>
+          <Text style={styles.signOutButtonText}>{tr('ออกจากระบบ', 'Sign Out')}</Text>
         </TouchableOpacity>
 
         {/* Danger Zone: Permanently Delete Customer Account (PDPA & Google Play) */}
@@ -555,7 +580,7 @@ export default function CustomerProfileScreen() {
           activeOpacity={0.8}
         >
           <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#DC2626' }}>
-            🗑️ ลบบัญชีผู้ใช้ถาวร
+            {tr('🗑️ ลบบัญชีผู้ใช้ถาวร', '🗑️ Delete Account Permanently')}
           </Text>
         </TouchableOpacity>
       </ScrollView>
@@ -570,7 +595,7 @@ export default function CustomerProfileScreen() {
         <View style={styles.modalBackdrop}>
           <View style={[styles.modalSheet, { paddingBottom: sheetBottomPadding }]}>
             <View style={styles.modalHeaderRow}>
-              <Text style={styles.modalTitle}>ที่อยู่จัดส่งของฉัน</Text>
+              <Text style={styles.modalTitle}>{tr('ที่อยู่จัดส่งของฉัน', 'My Saved Addresses')}</Text>
               <TouchableOpacity onPress={() => setActiveModal(null)}>
                 <Text style={styles.modalCloseText}>✕</Text>
               </TouchableOpacity>
@@ -588,10 +613,10 @@ export default function CustomerProfileScreen() {
                     </View>
                     <View style={{ flexDirection: 'row', gap: 10 }}>
                       <TouchableOpacity onPress={() => handleOpenEdit(addr)}>
-                        <Text style={styles.editText}>แก้ไข</Text>
+                        <Text style={styles.editText}>{tr('แก้ไข', 'Edit')}</Text>
                       </TouchableOpacity>
                       <TouchableOpacity onPress={() => handleDeleteAddress(addr.id)}>
-                        <Text style={styles.deleteText}>ลบ</Text>
+                        <Text style={styles.deleteText}>{tr('ลบ', 'Delete')}</Text>
                       </TouchableOpacity>
                     </View>
                   </View>
@@ -600,7 +625,7 @@ export default function CustomerProfileScreen() {
             )}
 
             <TouchableOpacity style={styles.yellowModalBtn} onPress={handleOpenAdd}>
-              <Text style={styles.yellowModalBtnText}>+ เพิ่มที่อยู่จัดส่งใหม่</Text>
+              <Text style={styles.yellowModalBtnText}>{tr('+ เพิ่มที่อยู่จัดส่งใหม่', '+ Add New Address')}</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -617,7 +642,7 @@ export default function CustomerProfileScreen() {
           <View style={[styles.modalSheet, { maxHeight: '92%', paddingBottom: sheetBottomPadding }]}>
             <View style={styles.modalHeaderRow}>
               <Text style={styles.modalTitle}>
-                {editingAddr ? 'แก้ไขที่อยู่จัดส่ง' : 'เพิ่มที่อยู่จัดส่งใหม่'}
+                {editingAddr ? tr('แก้ไขที่อยู่จัดส่ง', 'Edit Address') : tr('เพิ่มที่อยู่จัดส่งใหม่', 'Add New Address')}
               </Text>
               <TouchableOpacity onPress={() => setFormModalVisible(false)}>
                 <Text style={styles.modalCloseText}>✕</Text>
@@ -627,7 +652,7 @@ export default function CustomerProfileScreen() {
             <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
               <TextInput
                 style={styles.modalInput}
-                placeholder="ชื่อสถานที่ (เช่น บ้าน, ที่ทำงาน)"
+                placeholder={tr('ชื่อสถานที่ (เช่น บ้าน, ที่ทำงาน)', 'Label (e.g. Home, Office)')}
                 value={formLabel}
                 onChangeText={setFormLabel}
               />
@@ -637,15 +662,15 @@ export default function CustomerProfileScreen() {
                 <CustomerGoogleMapPinPicker
                   lat={formLat}
                   lng={formLng}
-                  addressLabel={formLabel || 'หมุดจัดส่ง'}
+                  addressLabel={formLabel || tr('หมุดจัดส่ง', 'Delivery Pin')}
                   height={210}
                   isPinConfirmed={formPinConfirmed}
                   syncVersion={formMapSyncVersion}
                   gpsAccuracy={formGpsAccuracy}
                   showConfirmBar={true}
                   isRefreshingGps={refreshingFormGps}
-                  confirmButtonLabel="✓ ยืนยันหมุดจัดส่งนี้"
-                  refreshGpsLabel="🔄 พิกัด GPS เครื่อง"
+                  confirmButtonLabel={tr('✓ ยืนยันหมุดจัดส่งนี้', '✓ Confirm Delivery Pin')}
+                  refreshGpsLabel={tr('🔄 พิกัด GPS เครื่อง', '🔄 Device GPS')}
                   onPinChange={(coords) => {
                     formPinTouchedRef.current = true;
                     setFormLat(coords.lat);
@@ -668,7 +693,7 @@ export default function CustomerProfileScreen() {
 
               <TextInput
                 style={styles.modalInput}
-                placeholder="ที่อยู่โดยละเอียด (บ้านเลขที่, ซอย, ถนน)"
+                placeholder={tr('ที่อยู่โดยละเอียด (บ้านเลขที่, ซอย, ถนน)', 'Full street address (house no., street)')}
                 value={formAddressText}
                 onChangeText={(t) => {
                   formAddressManuallyEditedRef.current = true;
@@ -677,7 +702,7 @@ export default function CustomerProfileScreen() {
               />
               <TextInput
                 style={styles.modalInput}
-                placeholder="จุดสังเกต / อาคาร / ชั้น"
+                placeholder={tr('จุดสังเกต / อาคาร / ชั้น', 'Landmark / Building / Floor')}
                 value={formDetail}
                 onChangeText={setFormDetail}
               />
@@ -688,7 +713,7 @@ export default function CustomerProfileScreen() {
                 disabled={savingAddress}
               >
                 <Text style={styles.yellowModalBtnText}>
-                  {savingAddress ? 'กำลังบันทึก...' : 'บันทึกที่อยู่'}
+                  {savingAddress ? tr('กำลังบันทึก...', 'Saving...') : tr('บันทึกที่อยู่', 'Save Address')}
                 </Text>
               </TouchableOpacity>
             </ScrollView>
@@ -706,7 +731,7 @@ export default function CustomerProfileScreen() {
         <View style={styles.modalBackdrop}>
           <View style={[styles.modalSheet, { paddingBottom: sheetBottomPadding }]}>
             <View style={styles.modalHeaderRow}>
-              <Text style={styles.modalTitle}>ช่องทางการชำระเงิน</Text>
+              <Text style={styles.modalTitle}>{tr('ช่องทางการชำระเงิน', 'Payment Methods')}</Text>
               <TouchableOpacity onPress={() => setActiveModal(null)}>
                 <Text style={styles.modalCloseText}>✕</Text>
               </TouchableOpacity>
@@ -717,8 +742,15 @@ export default function CustomerProfileScreen() {
                 <CleanLineIcon name="wallet" size={24} color="#111827" />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={styles.addressLabel}>พร้อมเพย์ QR (PromptPay อัตโนมัติ)</Text>
-                <Text style={styles.addressText}>โอนตรงตามยอดบิล ตรวจสลิปอัตโนมัติใน 1–3 วินาที • ช่องทางหลัก</Text>
+                <Text style={styles.addressLabel}>
+                  {tr('พร้อมเพย์ QR (PromptPay อัตโนมัติ)', 'PromptPay QR (Auto Slip Verify)')}
+                </Text>
+                <Text style={styles.addressText}>
+                  {tr(
+                    'โอนตรงตามยอดบิล ตรวจสลิปอัตโนมัติใน 1–3 วินาที • ช่องทางหลัก',
+                    'Exact-amount transfer with instant 1-3s automatic slip verification • Primary'
+                  )}
+                </Text>
               </View>
             </View>
 
@@ -727,8 +759,13 @@ export default function CustomerProfileScreen() {
                 <CleanLineIcon name="card" size={24} color="#111827" />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={styles.addressLabel}>ชำระเงินสดปลายทาง</Text>
-                <Text style={styles.addressText}>งานรับ-ส่งผู้โดยสารไม่จำกัดยอด • ส่งอาหารและส่งของไม่เกิน ฿500</Text>
+                <Text style={styles.addressLabel}>{tr('ชำระเงินสดปลายทาง', 'Cash on Delivery')}</Text>
+                <Text style={styles.addressText}>
+                  {tr(
+                    'งานรับ-ส่งผู้โดยสารไม่จำกัดยอด • ส่งอาหารและส่งของไม่เกิน ฿500',
+                    'Unlimited for rides • Up to ฿500 for food & parcel delivery'
+                  )}
+                </Text>
               </View>
             </View>
           </View>
@@ -747,7 +784,7 @@ export default function CustomerProfileScreen() {
             <View style={styles.modalHeaderRow}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                 <DumriCoin3DSvg size={26} />
-                <Text style={styles.modalTitle}>แนวคิดเหรียญดำริ (Dumri Coin)</Text>
+                <Text style={styles.modalTitle}>{tr('แนวคิดเหรียญดำริ (Dumri Coin)', 'DUMRI Coin Rewards')}</Text>
               </View>
               <TouchableOpacity onPress={() => setActiveModal(null)}>
                 <Text style={styles.modalCloseText}>✕</Text>
@@ -758,10 +795,10 @@ export default function CustomerProfileScreen() {
             <View style={styles.coinBalanceCard}>
               <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
                 <View>
-                  <Text style={styles.coinBalanceLabel}>เหรียญดำริสะสมของคุณ</Text>
+                  <Text style={styles.coinBalanceLabel}>{tr('เหรียญดำริสะสมของคุณ', 'Your DUMRI Coins')}</Text>
                   <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6, marginTop: 2 }}>
                     <Text style={styles.coinBalanceNumber}>{coinSummary.coins}</Text>
-                    <Text style={styles.coinBalanceUnit}>เหรียญ</Text>
+                    <Text style={styles.coinBalanceUnit}>{tr('เหรียญ', 'Coins')}</Text>
                   </View>
                 </View>
                 <DumriCoin3DSvg size={52} />
@@ -771,13 +808,13 @@ export default function CustomerProfileScreen() {
               <View style={styles.coinProgressSection}>
                 <View style={styles.coinProgressRow}>
                   <Text style={styles.coinProgressText}>
-                    สะสมรอบนี้:{' '}
+                    {tr('สะสมรอบนี้: ', 'Current cycle: ')}
                     <Text style={{ color: '#FACC15', ...makeFontStyle('800') }}>
-                      {coinSummary.currentCycleOrders}/10 ออเดอร์
+                      {tr(`${coinSummary.currentCycleOrders}/10 ออเดอร์`, `${coinSummary.currentCycleOrders}/10 orders`)}
                     </Text>
                   </Text>
                   <Text style={styles.coinProgressSub}>
-                    อีก {coinSummary.ordersNeededForNextCoin} ออเดอร์ รับ 1 เหรียญ
+                    {tr(`อีก ${coinSummary.ordersNeededForNextCoin} ออเดอร์ รับ 1 เหรียญ`, `${coinSummary.ordersNeededForNextCoin} more for 1 Coin`)}
                   </Text>
                 </View>
                 <View style={styles.coinProgressBarTrack}>
@@ -793,23 +830,42 @@ export default function CustomerProfileScreen() {
 
             {/* Dumri Coin Accumulation Rules */}
             <View style={styles.coinRulesBox}>
-              <Text style={styles.coinRulesTitle}>📋 แนวคิดและเงื่อนไขการสะสมเหรียญดำริ</Text>
-              <Text style={styles.coinRuleBullet}>
-                • จำกัดจำนวนสูงสุดเพียง <Text style={styles.boldHighlight}>1,000,000 เหรียญ</Text> ทั้งระบบเท่านั้น
+              <Text style={styles.coinRulesTitle}>
+                {tr('📋 แนวคิดและเงื่อนไขการสะสมเหรียญดำริ', '📋 DUMRI Coin Earning Rules')}
               </Text>
               <Text style={styles.coinRuleBullet}>
-                • ทุกๆ <Text style={styles.boldHighlight}>10 ออเดอร์</Text> ที่มียอดซื้อตั้งแต่ <Text style={styles.boldHighlight}>200 บาทขึ้นไป</Text> จะได้รับ <Text style={styles.boldHighlight}>1 เหรียญดำริ</Text>
+                {tr('• จำกัดจำนวนสูงสุดเพียง ', '• Strictly capped at ')}
+                <Text style={styles.boldHighlight}>{tr('1,000,000 เหรียญ', '1,000,000 Coins')}</Text>
+                {tr(' ทั้งระบบเท่านั้น', ' platform-wide')}
               </Text>
               <Text style={styles.coinRuleBullet}>
-                • รวมการใช้งานทุกบริการ ทั้ง <Text style={styles.boldHighlight}>สั่งอาหาร (Food)</Text>, <Text style={styles.boldHighlight}>เรียกรถ (Ride)</Text>, <Text style={styles.boldHighlight}>ซื้อของตลาดสด (Mart)</Text> และ <Text style={styles.boldHighlight}>ส่งพัสดุด่วน (Express)</Text>
+                {tr('• ทุกๆ ', '• Every ')}
+                <Text style={styles.boldHighlight}>{tr('10 ออเดอร์', '10 orders')}</Text>
+                {tr(' ที่มียอดซื้อตั้งแต่ ', ' of at least ')}
+                <Text style={styles.boldHighlight}>{tr('200 บาทขึ้นไป', '฿200')}</Text>
+                {tr(' จะได้รับ ', ' earns ')}
+                <Text style={styles.boldHighlight}>{tr('1 เหรียญดำริ', '1 DUMRI Coin')}</Text>
+              </Text>
+              <Text style={styles.coinRuleBullet}>
+                {tr('• รวมการใช้งานทุกบริการ ทั้ง ', '• Counts across all services: ')}
+                <Text style={styles.boldHighlight}>{tr('สั่งอาหาร (Food)', 'Food')}</Text>,{' '}
+                <Text style={styles.boldHighlight}>{tr('เรียกรถ (Ride)', 'Ride')}</Text>,{' '}
+                <Text style={styles.boldHighlight}>{tr('ซื้อของตลาดสด (Mart)', 'Fresh Mart')}</Text>{' '}
+                {tr('และ ', '& ')}
+                <Text style={styles.boldHighlight}>{tr('ส่งพัสดุด่วน (Express)', 'Express Parcel')}</Text>
               </Text>
             </View>
 
             {/* Policy Status Notice */}
             <View style={styles.coinPolicyNoticeBox}>
-              <Text style={styles.coinPolicyNoticeTitle}>🪙 สิทธิพิเศษของผู้ถือเหรียญดำริ</Text>
+              <Text style={styles.coinPolicyNoticeTitle}>
+                {tr('🪙 สิทธิพิเศษของผู้ถือเหรียญดำริ', '🪙 Coin Holder Perks')}
+              </Text>
               <Text style={styles.coinPolicyNoticeText}>
-                ใช้เป็นส่วนลดแลกเปลี่ยนค่าส่งและค่าอาหาร พร้อมรับสิทธิพิเศษสำหรับสมาชิกผู้ถือเหรียญตามที่แพลตฟอร์มกำหนด และเมื่อเหรียญออกครบ 1,000,000 เหรียญทั้งระบบ จะมีการประกาศสิทธิประโยชน์เพิ่มเติมอีกครั้ง
+                {tr(
+                  'ใช้เป็นส่วนลดแลกเปลี่ยนค่าส่งและค่าอาหาร พร้อมรับสิทธิพิเศษสำหรับสมาชิกผู้ถือเหรียญตามที่แพลตฟอร์มกำหนด และเมื่อเหรียญออกครบ 1,000,000 เหรียญทั้งระบบ จะมีการประกาศสิทธิประโยชน์เพิ่มเติมอีกครั้ง',
+                  'Redeem Coins for food & delivery discounts and enjoy exclusive member benefits as announced by DUMRI.'
+                )}
               </Text>
             </View>
 
@@ -818,7 +874,7 @@ export default function CustomerProfileScreen() {
               onPress={() => setActiveModal(null)}
               activeOpacity={0.85}
             >
-              <Text style={styles.yellowModalBtnText}>รับทราบแนวคิดเหรียญดำริ</Text>
+              <Text style={styles.yellowModalBtnText}>{tr('รับทราบแนวคิดเหรียญดำริ', 'Got It')}</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -837,7 +893,7 @@ export default function CustomerProfileScreen() {
         >
           <View style={[styles.modalSheet, { maxHeight: '90%', paddingBottom: sheetBottomPadding }]}>
             <View style={styles.modalHeaderRow}>
-              <Text style={styles.modalTitle}>ตั้งค่าบัญชีผู้ใช้งาน</Text>
+              <Text style={styles.modalTitle}>{tr('ตั้งค่าบัญชีผู้ใช้งาน', 'Account Settings')}</Text>
               <TouchableOpacity onPress={() => setActiveModal(null)}>
                 <Text style={styles.modalCloseText}>✕</Text>
               </TouchableOpacity>
@@ -867,18 +923,18 @@ export default function CustomerProfileScreen() {
                   onPress={() => setAvatarPickerVisible(true)}
                   activeOpacity={0.8}
                 >
-                  <Text style={styles.settingsUploadBtnText}>📷 เปลี่ยนรูปภาพโปรไฟล์</Text>
+                  <Text style={styles.settingsUploadBtnText}>{tr('📷 เปลี่ยนรูปภาพโปรไฟล์', '📷 Change Profile Photo')}</Text>
                 </TouchableOpacity>
               </View>
 
               <View style={styles.addressCard}>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.addressLabel}>ชื่อ-นามสกุล *</Text>
+                  <Text style={styles.addressLabel}>{tr('ชื่อ-นามสกุล *', 'Full Name *')}</Text>
                   <TextInput
                     style={styles.nameTextInput}
                     value={nameInput}
                     onChangeText={setNameInput}
-                    placeholder="ระบุชื่อ-นามสกุลของคุณ"
+                    placeholder={tr('ระบุชื่อ-นามสกุลของคุณ', 'Enter your full name')}
                     placeholderTextColor="#9CA3AF"
                   />
                 </View>
@@ -887,10 +943,10 @@ export default function CustomerProfileScreen() {
               <View style={styles.addressCard}>
                 <View style={{ flex: 1 }}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
-                    <Text style={[styles.addressLabel, { marginBottom: 0 }]}>เบอร์โทรศัพท์</Text>
+                    <Text style={[styles.addressLabel, { marginBottom: 0 }]}>{tr('เบอร์โทรศัพท์', 'Phone Number')}</Text>
                     <View style={hasValidPhone ? styles.phoneStatusBadgeOk : styles.phoneStatusBadgeWarn}>
                       <Text style={hasValidPhone ? styles.phoneStatusBadgeTextOk : styles.phoneStatusBadgeTextWarn}>
-                        {hasValidPhone ? '✓ บันทึกแล้ว' : 'ยังไม่ได้ระบุ'}
+                        {hasValidPhone ? tr('✓ บันทึกแล้ว', '✓ Saved') : tr('ยังไม่ได้ระบุ', 'Not set')}
                       </Text>
                     </View>
                   </View>
@@ -900,7 +956,7 @@ export default function CustomerProfileScreen() {
                     onChangeText={setPhoneInput}
                     keyboardType="phone-pad"
                     maxLength={12}
-                    placeholder="กรอกเบอร์มือถือ 10 หลัก (เช่น 0812345678)"
+                    placeholder={tr('กรอกเบอร์มือถือ 10 หลัก (เช่น 0812345678)', 'Enter 10-digit mobile number (e.g. 0812345678)')}
                     placeholderTextColor="#9CA3AF"
                   />
                 </View>
@@ -908,14 +964,14 @@ export default function CustomerProfileScreen() {
 
               <View style={styles.addressCard}>
                 <View style={{ flex: 1 }}>
-                  <Text style={[styles.addressLabel, { marginBottom: 6 }]}>อีเมล (ไม่บังคับ)</Text>
+                  <Text style={[styles.addressLabel, { marginBottom: 6 }]}>{tr('อีเมล (ไม่บังคับ)', 'Email (optional)')}</Text>
                   <TextInput
                     style={styles.nameTextInput}
                     value={emailInput}
                     onChangeText={setEmailInput}
                     keyboardType="email-address"
                     autoCapitalize="none"
-                    placeholder="เช่น example@gmail.com"
+                    placeholder={tr('เช่น example@gmail.com', 'e.g. example@gmail.com')}
                     placeholderTextColor="#9CA3AF"
                   />
                 </View>
@@ -930,7 +986,7 @@ export default function CustomerProfileScreen() {
                 {savingProfile ? (
                   <ActivityIndicator size="small" color="#111827" />
                 ) : (
-                  <Text style={styles.yellowModalBtnText}>💾 บันทึกข้อมูลส่วนตัว</Text>
+                  <Text style={styles.yellowModalBtnText}>{tr('💾 บันทึกข้อมูลส่วนตัว', '💾 Save Changes')}</Text>
                 )}
               </TouchableOpacity>
 
@@ -942,7 +998,7 @@ export default function CustomerProfileScreen() {
                 }}
               >
                 <Text style={[styles.yellowModalBtnText, { color: '#991B1B' }]}>
-                  ออกจากระบบ
+                  {tr('ออกจากระบบ', 'Sign Out')}
                 </Text>
               </TouchableOpacity>
 
@@ -954,7 +1010,7 @@ export default function CustomerProfileScreen() {
                 onPress={() => setActiveModal('delete_account' as any)}
               >
                 <Text style={[styles.yellowModalBtnText, { color: '#DC2626' }]}>
-                  🗑️ ลบบัญชีผู้ใช้ถาวร
+                  {tr('🗑️ ลบบัญชีผู้ใช้ถาวร', '🗑️ Delete Account Permanently')}
                 </Text>
               </TouchableOpacity>
             </ScrollView>
@@ -966,11 +1022,11 @@ export default function CustomerProfileScreen() {
       <AccountDeletionModal
         visible={(activeModal as string) === 'delete_account'}
         role="customer"
-        accountLabel={profile?.full_name || profile?.phone || 'บัญชีลูกค้าของคุณ'}
+        accountLabel={profile?.full_name || profile?.phone || tr('บัญชีลูกค้าของคุณ', 'Your customer account')}
         onClose={() => setActiveModal(null)}
         onConfirmDelete={async (reason) => {
           if (!profile?.id) {
-            showAlert('ไม่พบข้อมูลบัญชี', 'กรุณาเข้าสู่ระบบใหม่อีกครั้ง');
+            showAlert(tr('ไม่พบข้อมูลบัญชี', 'Account Not Found'), tr('กรุณาเข้าสู่ระบบใหม่อีกครั้ง', 'Please sign in again.'));
             return;
           }
           try {
@@ -982,12 +1038,18 @@ export default function CustomerProfileScreen() {
             setActiveModal(null);
             await signOut();
             showAlert(
-              'ลบบัญชีเรียบร้อยแล้ว',
-              'ข้อมูลส่วนตัว ที่อยู่ และบัญชีลูกค้าของคุณถูกลบออกจากระบบ Dumri ถาวรเรียบร้อยแล้วครับ'
+              tr('ลบบัญชีเรียบร้อยแล้ว', 'Account Deleted'),
+              tr(
+                'ข้อมูลส่วนตัว ที่อยู่ และบัญชีลูกค้าของคุณถูกลบออกจากระบบ Dumri ถาวรเรียบร้อยแล้วครับ',
+                'Your profile, addresses, and account have been permanently deleted from DUMRI.'
+              )
             );
             router.replace('/(auth)/login');
           } catch (err: any) {
-            showAlert('ไม่สามารถลบบัญชีได้', err?.message || 'เกิดข้อผิดพลาด กรุณาลองใหม่อีกครั้ง');
+            showAlert(
+              tr('ไม่สามารถลบบัญชีได้', 'Deletion Failed'),
+              err?.message || tr('เกิดข้อผิดพลาด กรุณาลองใหม่อีกครั้ง', 'An error occurred. Please try again.')
+            );
           }
         }}
       />
@@ -1002,7 +1064,7 @@ export default function CustomerProfileScreen() {
         <View style={styles.modalBackdrop}>
           <View style={[styles.modalSheet, { maxHeight: '88%', paddingBottom: sheetBottomPadding }]}>
             <View style={styles.modalHeaderRow}>
-              <Text style={styles.modalTitle}>เลือกรูปภาพโปรไฟล์</Text>
+              <Text style={styles.modalTitle}>{tr('เลือกรูปภาพโปรไฟล์', 'Profile Picture')}</Text>
               <TouchableOpacity onPress={() => setAvatarPickerVisible(false)}>
                 <Text style={styles.modalCloseText}>✕</Text>
               </TouchableOpacity>
@@ -1018,7 +1080,7 @@ export default function CustomerProfileScreen() {
                 </View>
               )}
               <Text style={{ fontSize: 13, color: '#6B7280', marginTop: 8, ...makeFontStyle('500') }}>
-                รูปภาพที่ใช้แสดงในระบบ Dumri
+                {tr('รูปภาพที่ใช้แสดงในระบบ Dumri', 'Display photo across DUMRI')}
               </Text>
             </View>
 
@@ -1031,8 +1093,8 @@ export default function CustomerProfileScreen() {
               >
                 <Text style={{ fontSize: 24 }}>📸</Text>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.pickerActionTitle}>ถ่ายรูปด้วยกล้อง</Text>
-                  <Text style={styles.pickerActionSub}>เปิดกล้องเพื่อถ่ายภาพหน้าตรงของคุณทันที</Text>
+                  <Text style={styles.pickerActionTitle}>{tr('ถ่ายรูปด้วยกล้อง', 'Take a Photo')}</Text>
+                  <Text style={styles.pickerActionSub}>{tr('เปิดกล้องเพื่อถ่ายภาพหน้าตรงของคุณทันที', 'Open camera to snap a photo now')}</Text>
                 </View>
                 <CleanLineIcon name="chevron-right" size={18} color="#9CA3AF" />
               </TouchableOpacity>
@@ -1044,8 +1106,8 @@ export default function CustomerProfileScreen() {
               >
                 <Text style={{ fontSize: 24 }}>🖼️</Text>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.pickerActionTitle}>เลือกจากคลังรูปภาพ</Text>
-                  <Text style={styles.pickerActionSub}>เลือกรูปถ่ายจากอัลบั้มในอุปกรณ์ของคุณ</Text>
+                  <Text style={styles.pickerActionTitle}>{tr('เลือกจากคลังรูปภาพ', 'Choose from Library')}</Text>
+                  <Text style={styles.pickerActionSub}>{tr('เลือกรูปถ่ายจากอัลบั้มในอุปกรณ์ของคุณ', 'Pick an existing photo from your device')}</Text>
                 </View>
                 <CleanLineIcon name="chevron-right" size={18} color="#9CA3AF" />
               </TouchableOpacity>
@@ -1058,8 +1120,8 @@ export default function CustomerProfileScreen() {
                 >
                   <Text style={{ fontSize: 24 }}>👤</Text>
                   <View style={{ flex: 1 }}>
-                    <Text style={[styles.pickerActionTitle, { color: '#DC2626' }]}>ใช้รูปไอคอนคนเริ่มต้น</Text>
-                    <Text style={styles.pickerActionSub}>นำรูปภาพออก และเปลี่ยนกลับเป็นไอคอนคน</Text>
+                    <Text style={[styles.pickerActionTitle, { color: '#DC2626' }]}>{tr('ใช้รูปไอคอนคนเริ่มต้น', 'Use Default Avatar')}</Text>
+                    <Text style={styles.pickerActionSub}>{tr('นำรูปภาพออก และเปลี่ยนกลับเป็นไอคอนคน', 'Remove photo and revert to default icon')}</Text>
                   </View>
                   <CleanLineIcon name="trash" size={18} color="#DC2626" />
                 </TouchableOpacity>
@@ -1071,7 +1133,7 @@ export default function CustomerProfileScreen() {
               onPress={() => setAvatarPickerVisible(false)}
             >
               <Text style={[styles.yellowModalBtnText, { color: '#4B5563' }]}>
-                ปิดหน้าต่าง
+                {tr('ปิดหน้าต่าง', 'Close')}
               </Text>
             </TouchableOpacity>
           </View>
