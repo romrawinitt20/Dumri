@@ -117,6 +117,84 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
+      - name: Cache Gradle wrapper & dependencies
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('package.json') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
+
+      - name: Configure Gradle Google Maven Central mirror (Gradle 9 compatible)
+        run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          echo "GRADLE_USER_HOME=$HOME/.gradle" >> "$GITHUB_ENV"
+          cat <<'EOF' > "$HOME/.gradle/init.d/maven-central-mirror.init.gradle"
+          import java.net.URI
+
+          def gcsMirrorUrl = "https://maven-central.storage-download.googleapis.com/maven2/"
+
+          def prependGcsMirror = { repos ->
+            try {
+              if (repos == null) return
+              def existing = repos.findByName("GoogleMavenCentralMirror")
+              if (existing != null) {
+                repos.remove(existing)
+                repos.addFirst(existing)
+                return
+              }
+              def mirror = repos.maven { repo ->
+                repo.name = "GoogleMavenCentralMirror"
+                repo.url = URI.create(gcsMirrorUrl)
+                repo.mavenContent { content ->
+                  content.releasesOnly()
+                }
+              }
+              repos.remove(mirror)
+              repos.addFirst(mirror)
+            } catch (Throwable ignored) {
+            }
+          }
+
+          gradle.beforeSettings { settings ->
+            try {
+              settings.pluginManagement.repositories {
+                google()
+                gradlePluginPortal()
+                mavenCentral()
+              }
+              prependGcsMirror(settings.pluginManagement.repositories)
+            } catch (Throwable ignored) {
+            }
+          }
+
+          gradle.settingsEvaluated { settings ->
+            prependGcsMirror(settings.pluginManagement.repositories)
+            try {
+              if (!settings.dependencyResolutionManagement.repositories.isEmpty()) {
+                prependGcsMirror(settings.dependencyResolutionManagement.repositories)
+              }
+            } catch (Throwable ignored) {
+            }
+          }
+
+          gradle.beforeProject { project ->
+            prependGcsMirror(project.buildscript.repositories)
+            prependGcsMirror(project.repositories)
+          }
+
+          gradle.projectsLoaded { g ->
+            g.allprojects { project ->
+              prependGcsMirror(project.buildscript.repositories)
+              prependGcsMirror(project.repositories)
+            }
+          }
+          EOF
+          echo "Checking Google Maven Central mirror reachability..."
+          curl -fsI --max-time 10 "https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-stdlib/2.3.0/kotlin-stdlib-2.3.0.pom" || echo "Mirror probe warning (build will still fall back to Gradle repositories)"
+
       - name: Configure preinstalled Android SDK & accept licenses
         run: |
           ANDROID_DIR="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
@@ -204,12 +282,27 @@ jobs:
           EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
           EXPO_PUBLIC_GOOGLE_MAPS_API_KEY: ${{ secrets.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY }}
         run: |
-          eas build \
-            --platform android \
-            --profile "${{ matrix.app.profile }}" \
-            --local \
-            --non-interactive \
-            --output "${{ github.workspace }}/${{ matrix.app.file_prefix }}-v${{ steps.meta.outputs.version_code }}.${{ matrix.app.ext }}"
+          OUT_FILE="${{ github.workspace }}/${{ matrix.app.file_prefix }}-v${{ steps.meta.outputs.version_code }}.${{ matrix.app.ext }}"
+          BUILD_OK=false
+          for attempt in 1 2; do
+            echo "EAS local build attempt $attempt/2 for ${{ matrix.app.profile }} -> $OUT_FILE"
+            rm -f "$OUT_FILE" || true
+            if eas build \
+              --platform android \
+              --profile "${{ matrix.app.profile }}" \
+              --local \
+              --non-interactive \
+              --output "$OUT_FILE" && [ -s "$OUT_FILE" ]; then
+              BUILD_OK=true
+              break
+            fi
+            echo "Attempt $attempt failed; waiting 15s before retry..."
+            sleep 15
+          done
+          if [ "$BUILD_OK" != "true" ] || [ ! -s "$OUT_FILE" ]; then
+            echo "::error::EAS local Android build failed after 2 attempts"
+            exit 1
+          fi
 
       - name: Upload Build Artifact
         uses: actions/upload-artifact@v7
