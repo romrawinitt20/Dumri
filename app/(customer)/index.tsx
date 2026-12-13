@@ -38,6 +38,7 @@ import { sanitizeRemoteImageUrl } from '../../src/utils/safeImageUrl';
 import { makeFontStyle } from '../../src/theme/typography';
 import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
 import { useFeatureFlag } from '../../src/hooks/useFeatureFlag';
+import { SosHeaderButton } from '../../src/components/SosHeaderButton';
 
 interface RestaurantCardItem {
   id: string;
@@ -91,7 +92,7 @@ const DEFAULT_CUSTOMER_NOTIFICATIONS: CustomerNotificationItem[] = [
   {
     id: 'notif_welcome',
     title: '🎉 ยินดีต้อนรับสู่ Dumri Delivery!',
-    message: 'สั่งอาหารราคาเท่าหน้าร้านจริง ค่าส่งอาหารเริ่ม 15฿ (ฝากซื้อของ/ส่งพัสดุเริ่ม 20฿) ในพื้นที่ อ.ศรีธาตุ และ อ.ท่าคันโท',
+    message: 'สั่งอาหารราคาเท่าหน้าร้านจริง ค่าส่งอาหารเริ่ม 15฿ (ฝากซื้อของ/ส่งพัสดุเริ่ม 20฿) ใกล้บ้านคุณ',
     time: 'วันนี้',
     type: 'system',
     is_read: false,
@@ -132,6 +133,11 @@ export default function CustomerHomeScreen() {
   const { itemCount, subtotal, deliveryMode, setDeliveryMode } = useCart();
   const { locationName, coords, refreshLocation, setManualLocation } = useUserLocation();
   const { enabled: rideEnabled } = useFeatureFlag('RIDE_SERVICE_ENABLED', {
+    addressText: locationName,
+    lat: coords?.lat ?? LAUNCH_HUB_COORDINATES.siThat.lat,
+    lng: coords?.lng ?? LAUNCH_HUB_COORDINATES.siThat.lng,
+  });
+  const { enabled: communityEnabled } = useFeatureFlag('COMMUNITY_SERVICE_ENABLED', {
     addressText: locationName,
     lat: coords?.lat ?? LAUNCH_HUB_COORDINATES.siThat.lat,
     lng: coords?.lng ?? LAUNCH_HUB_COORDINATES.siThat.lng,
@@ -450,13 +456,16 @@ export default function CustomerHomeScreen() {
 
           <Text style={styles.foodSubHeaderTitle}>สั่งอาหาร</Text>
 
-          <TouchableOpacity
-            style={styles.headerCircleBtn}
-            onPress={() => router.push('/(customer)/orders')}
-            activeOpacity={0.75}
-          >
-            <CleanLineIcon name="heart" size={22} color="#111827" />
-          </TouchableOpacity>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <SosHeaderButton compact />
+            <TouchableOpacity
+              style={styles.headerCircleBtn}
+              onPress={() => router.push('/(customer)/orders')}
+              activeOpacity={0.75}
+            >
+              <CleanLineIcon name="heart" size={22} color="#111827" />
+            </TouchableOpacity>
+          </View>
         </View>
 
         <ScrollView
@@ -566,7 +575,7 @@ export default function CustomerHomeScreen() {
               <Text style={styles.cleanEmptyStoreSub}>
                 {searchQuery
                   ? 'ลองค้นหาด้วยคำอื่น หรือกดล้างคำค้นหาเพื่อดูร้านอาหารทั้งหมดในพื้นที่'
-                  : 'เลือกร้านอาหารในพื้นที่ อ.ศรีธาตุ และ อ.ท่าคันโท หรือสมัครเปิดร้านอาหารกับเรา'}
+                  : 'เลือกร้านอาหารใกล้คุณ หรือสมัครเปิดร้านอาหารกับเรา'}
               </Text>
               {(Boolean(searchQuery) || selectedCuisine !== 'All' || activeFilterChip !== 'all') && (
                 <TouchableOpacity
@@ -735,6 +744,7 @@ export default function CustomerHomeScreen() {
         <DumriLogoWordmark size={36} />
 
         <View style={styles.topBarRightActions}>
+          <SosHeaderButton compact />
           {/* Shopping Cart Button */}
           <TouchableOpacity
             style={styles.cartButton}
@@ -1044,6 +1054,19 @@ export default function CustomerHomeScreen() {
             </View>
             <Text style={[styles.serviceLabel, { color: '#0369A1' }]} numberOfLines={1}>ซัก-อบผ้า</Text>
           </TouchableOpacity>
+
+          {communityEnabled && (
+            <TouchableOpacity
+              style={styles.serviceItem}
+              onPress={() => router.push('/community' as any)}
+              activeOpacity={0.8}
+            >
+              <View style={[styles.serviceIconTile, { backgroundColor: '#FEF9C3' }]}>
+                <ServiceTileSvgIcon type="community" size={28} />
+              </View>
+              <Text style={styles.serviceLabel} numberOfLines={1}>บริการชุมชน</Text>
+            </TouchableOpacity>
+          )}
         </View>
 
         {/* Popular Near You Section */}

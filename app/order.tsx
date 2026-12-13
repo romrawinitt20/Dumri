@@ -624,7 +624,7 @@ export default function OrderTrackingScreen() {
             ) : null}
           </View>
           <Text style={styles.shopNameText}>{o.shop_name || order.shop_name || 'ร้านอาหาร Dumri'}</Text>
-          <Text style={styles.shopAddrText}>{o.pickup_address || o.shop_address || 'พื้นที่บริการ อ.ศรีธาตุ / อ.ท่าคันโท'}</Text>
+          <Text style={styles.shopAddrText}>{o.pickup_address || o.shop_address || 'ที่อยู่ร้านค้าตามพิกัด'}</Text>
         </View>
 
         {/* Rider Info Card */}

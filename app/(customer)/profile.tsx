@@ -36,6 +36,8 @@ import { AccountDeletionModal } from '../../src/components/AccountDeletionModal'
 import { makeFontStyle } from '../../src/theme/typography';
 import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
 import { formatThaiPhoneDisplay, isValidThaiPhone, normalizeThaiPhone } from '../../src/utils/phoneUtils';
+import { SosHeaderButton } from '../../src/components/SosHeaderButton';
+import { useFeatureFlag } from '../../src/hooks/useFeatureFlag';
 
 export default function CustomerProfileScreen() {
   const router = useRouter();
@@ -48,6 +50,16 @@ export default function CustomerProfileScreen() {
     refreshLocation,
     setManualLocation,
   } = useUserLocation();
+  const { enabled: communityEnabled } = useFeatureFlag('COMMUNITY_SERVICE_ENABLED', {
+    addressText: userLocationName,
+    lat: userCoords?.lat,
+    lng: userCoords?.lng,
+  });
+  const { enabled: sosEnabled } = useFeatureFlag('SOS_ACCIDENT_MODULE', {
+    addressText: userLocationName,
+    lat: userCoords?.lat,
+    lng: userCoords?.lng,
+  });
   const [activeModal, setActiveModal] = useState<'addresses' | 'payments' | 'settings' | 'rewards' | null>(null);
 
   const [avatarPickerVisible, setAvatarPickerVisible] = useState(false);
@@ -395,13 +407,16 @@ export default function CustomerProfileScreen() {
             </TouchableOpacity>
           </View>
 
-          <TouchableOpacity
-            style={styles.gearBtn}
-            onPress={openSettingsModal}
-            activeOpacity={0.75}
-          >
-            <CleanLineIcon name="settings" size={22} color="#111827" />
-          </TouchableOpacity>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <SosHeaderButton compact />
+            <TouchableOpacity
+              style={styles.gearBtn}
+              onPress={openSettingsModal}
+              activeOpacity={0.75}
+            >
+              <CleanLineIcon name="settings" size={22} color="#111827" />
+            </TouchableOpacity>
+          </View>
         </View>
 
         {/* Dumri Coins Dark Luxury Card with 3D Coin SVG */}
@@ -441,6 +456,19 @@ export default function CustomerProfileScreen() {
 
         {/* Menu List Items */}
         <View style={styles.menuListContainer}>
+          {(communityEnabled || sosEnabled) && (
+            <TouchableOpacity
+              style={styles.menuRow}
+              onPress={() => router.push('/community-profile' as any)}
+              activeOpacity={0.75}
+            >
+              <View style={[styles.menuIconWrap, { backgroundColor: '#FEF9C3' }]}>
+                <CleanLineIcon name="user" size={20} color="#854D0E" />
+              </View>
+              <Text style={styles.menuLabel}>โปรไฟล์ช่างประจำถิ่น / อาสาสมัครกู้ชีพ</Text>
+              <CleanLineIcon name="chevron-right" size={18} color="#374151" />
+            </TouchableOpacity>
+          )}
           <TouchableOpacity
             style={styles.menuRow}
             onPress={() => router.push('/(customer)/orders')}

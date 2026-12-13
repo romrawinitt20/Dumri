@@ -22,7 +22,7 @@ import { ProductionAutonomousEnterpriseDaemon } from '../../src/services/product
 import { getSafeTabBarPaddingBottom } from '../../src/hooks/useSafeSheetPadding';
 import { isRoleAllowedInCurrentApp, isSingleRoleApp } from '../../src/config/appVariant';
 
-const FULLSCREEN_SUB_ROUTES = new Set(['settings', 'compliance', 'admins']);
+const FULLSCREEN_SUB_ROUTES = new Set(['settings', 'compliance', 'admins', 'community-sos']);
 
 export default function AdminTabsLayout() {
   const { session, profile, adminAccess, adminAccessLoading, loading, signOut } = useAuth();
@@ -320,6 +320,7 @@ export default function AdminTabsLayout() {
       <Tabs.Screen name="admins" options={{ title: 'ทีมแอดมิน & โซน' }} />
       <Tabs.Screen name="settings" options={{ title: 'การตั้งค่าระบบแอดมิน' }} />
       <Tabs.Screen name="compliance" options={{ title: 'หลักฐานหน่วยงานรัฐ' }} />
+      <Tabs.Screen name="community-sos" options={{ title: 'ชุมชน & SOS' }} />
     </Tabs>
   );
 }

@@ -23,6 +23,7 @@ import {
 import { DemoStore, type DemoOrder } from '../../src/services/demoStore';
 import { OrderChatService, type OrderChatMessage } from '../../src/services/orderChatService';
 import { CleanLineIcon, ServiceTileSvgIcon } from '../../src/components/CustomerGrabIcons';
+import { SosHeaderButton } from '../../src/components/SosHeaderButton';
 import { getOrderDisplayMeta } from '../../src/utils/orderDisplayHelper';
 import { callPhoneNumber } from '../../src/utils/phoneCall';
 import { makeFontStyle } from '../../src/theme/typography';
@@ -320,11 +321,19 @@ export default function CustomerSupportScreen() {
   return (
     <SafeAreaView edges={['top']} style={styles.safeContainer}>
       {/* Header */}
-      <View style={styles.topHeader}>
-        <Text style={styles.headerTitle}>ข้อความ & ติดต่อ</Text>
-        <Text style={styles.headerSubtitle}>
-          แชทกับไรเดอร์ระหว่างส่งของ และติดต่อประสานงานกับแอดมิน
-        </Text>
+      <View
+        style={[
+          styles.topHeader,
+          { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
+        ]}
+      >
+        <View style={{ flex: 1 }}>
+          <Text style={styles.headerTitle}>ข้อความ & ติดต่อ</Text>
+          <Text style={styles.headerSubtitle}>
+            แชทกับไรเดอร์ระหว่างส่งของ และติดต่อประสานงานกับแอดมิน
+          </Text>
+        </View>
+        <SosHeaderButton compact />
       </View>
 
       {/* Modern Segmented Navigation Tabs */}

@@ -245,9 +245,20 @@ export function ServiceTileSvgIcon({
   type,
   size = 32,
 }: {
-  type: 'food' | 'bike' | 'car' | 'mart' | 'express' | 'laundry';
+  type: 'food' | 'bike' | 'car' | 'mart' | 'express' | 'laundry' | 'community';
   size?: number;
 }) {
+  if (type === 'community') {
+    return (
+      <Svg width={size} height={size} viewBox="0 0 36 36" fill="none">
+        <Circle cx="18" cy="18" r="14" fill="#FEF9C3" />
+        <Rect x="7" y="13" width="22" height="15" rx="4" fill="#FFFFFF" stroke="#0F172A" strokeWidth={2.1} />
+        <Path d="M13 13v-2.2A2.2 2.2 0 0 1 15.2 8.6h5.6A2.2 2.2 0 0 1 23 10.8V13" stroke="#0F172A" strokeWidth={2.1} strokeLinecap="round" />
+        <Rect x="7" y="13" width="22" height="5.5" rx="2.5" fill="#FACC15" stroke="#0F172A" strokeWidth={1.9} />
+        <Circle cx="18" cy="22" r="2.6" fill="#0F172A" />
+      </Svg>
+    );
+  }
   if (type === 'laundry') {
     return (
       <Svg width={size} height={size} viewBox="0 0 36 36" fill="none">

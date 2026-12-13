@@ -135,6 +135,7 @@ export default ({
       {
         cameraPermission:
           'Dumri ต้องการเข้าถึงกล้องเพื่อถ่ายภาพสลิป อาหาร และเอกสารยืนยันตัวตน',
+        recordAudioAndroid: VARIANT === 'admin',
       },
     ]
   );
@@ -201,7 +202,7 @@ export default ({
         backgroundColor: v.adaptiveBg,
       },
       package: v.androidPackage,
-      versionCode: 6,
+      versionCode: 7,
       allowBackup: false,
       permissions: v.androidPermissions,
     },

@@ -108,6 +108,18 @@ export default function AdminSettingsScreen() {
           },
         ]
       : []),
+    ...(canVerify || canComplaints || isSuperAdmin
+      ? [
+          {
+            id: 'community_sos',
+            label: 'ชุมชน & SOS',
+            icon: 'shield' as TabIconName,
+            iconColor: '#DC2626',
+            tileBg: '#FEF2F2',
+            onPress: () => router.push('/(admin)/community-sos' as any),
+          },
+        ]
+      : []),
     ...(canComplaints
       ? [
           {

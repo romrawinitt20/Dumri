@@ -1019,7 +1019,6 @@ export default function MerchantSettingsScreen() {
             ) : (
               <Text style={styles.policyBody}>
                 DUMRI (ดำริ) แพลตฟอร์มเดลิเวอรีเพื่อชุมชนไทย{'\n'}
-                พื้นที่ให้บริการเริ่มต้น: อ.ศรีธาตุ และ อ.ท่าคันโท{'\n'}
                 เวอร์ชันแอปพาร์ทเนอร์: 1.0.0
               </Text>
             )}

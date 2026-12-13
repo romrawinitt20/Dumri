@@ -82,7 +82,7 @@ export default function PromotionsScreen() {
                   thaiName: String(m.shop_name),
                   category: String(m.category || 'ร้านอาหารพาร์ทเนอร์ DUMRI'),
                   cuisineTag: 'Thai',
-                  description: String(m.description || 'ร้านอาหารพาร์ทเนอร์ในพื้นที่ศรีธาตุ/ท่าคันโท'),
+                  description: String(m.description || 'ร้านอาหารพาร์ทเนอร์ใกล้คุณ'),
                   rating: reviewCount > 0 && ratingNum > 0 ? ratingNum.toFixed(1) : 'ใหม่',
                   reviewCount,
                   reviewCountText: reviewCount > 0 ? `${reviewCount} รีวิว` : 'ร้านใหม่',

@@ -2864,7 +2864,7 @@ export default function CustomerRideScreen() {
                 กำลังจัดสรรคนขับที่ใกล้คุณที่สุด...
               </Text>
               <Text style={{ fontSize: 13, color: '#6B7280', textAlign: 'center', marginBottom: 18 }}>
-                ระบบส่งคำสั่งซื้อ{currentRideOrder?.orderNo ? ` #${currentRideOrder.orderNo}` : ''} ขึ้นระบบกลางแล้ว กำลังแจ้งเตือนคนขับ{selectedVehicle === 'car' ? 'รถยนต์' : 'มอเตอร์ไซค์'} ในพื้นที่ อ.ศรีธาตุ / อ.ท่าคันโท
+                ระบบส่งคำสั่งซื้อ{currentRideOrder?.orderNo ? ` #${currentRideOrder.orderNo}` : ''} ขึ้นระบบกลางแล้ว กำลังแจ้งเตือนคนขับ{selectedVehicle === 'car' ? 'รถยนต์' : 'มอเตอร์ไซค์'}ใกล้คุณ
               </Text>
               <View style={{ flexDirection: 'row', gap: 10 }}>
                 {currentRideOrder?.id && (
@@ -3001,7 +3001,7 @@ export default function CustomerRideScreen() {
               <View style={styles.nearbyRidersBadge}>
                 <View style={styles.greenPulseDot} />
                 <Text style={styles.nearbyRidersBadgeText}>
-                  พื้นที่ให้บริการหลัก: อ.ศรีธาตุ และ อ.ท่าคันโท (จับคู่คนขับออนไลน์จริง)
+                  กำลังจับคู่คนขับออนไลน์จริงใกล้พิกัดของคุณ
                 </Text>
               </View>
             </View>

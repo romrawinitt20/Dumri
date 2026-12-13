@@ -1566,7 +1566,7 @@ export default function RiderActiveJobScreen() {
             </View>
 
             <Text style={styles.pointAddress}>
-              📍 {activeOrder?.drop_address || activeOrder?.delivery_address || 'พื้นที่บริการ อ.ศรีธาตุ / อ.ท่าคันโท'}
+              📍 {activeOrder?.drop_address || activeOrder?.delivery_address || 'จุดส่งตามพิกัดบนแผนที่'}
             </Text>
             {activeOrder?.drop_detail && (
               <Text style={styles.pointDetail}>รายละเอียด: {activeOrder.drop_detail}</Text>

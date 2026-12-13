@@ -11,11 +11,13 @@ export type StorageBucketName =
   | 'delivery-proofs'
   | 'menu-items'
   | 'kyc-documents'
-  | 'avatars';
+  | 'avatars'
+  | 'community-sos-media';
 
 export const PRIVATE_BUCKETS: ReadonlySet<StorageBucketName> = new Set([
   'payment-slips',
   'kyc-documents',
+  'community-sos-media',
 ]);
 
 export interface StorageUploadResult {

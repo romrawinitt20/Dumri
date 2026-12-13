@@ -1,10 +1,18 @@
-name: Build Dumri Android APKs (Free Local EAS)
+name: Build Dumri Android APKs & Play Store AABs (Free Local EAS)
 
 on:
   workflow_dispatch:
     inputs:
+      build_format:
+        description: 'รูปแบบไฟล์: apk (ลงมือถือทดสอบ 4 แอป) หรือ aab (ส่ง Google Play Store 3 แอป ไม่รวมแอดมิน)'
+        required: true
+        default: 'apk'
+        type: choice
+        options:
+          - apk
+          - aab
       variants:
-        description: 'เลือกแอปที่จะบิลด์ (all = ทั้ง 4 แอปพร้อมกัน)'
+        description: 'เลือกแอปที่จะบิลด์ (all = ครบทุกแอปตามรูปแบบที่เลือก)'
         required: true
         default: 'all'
         type: choice
@@ -15,7 +23,7 @@ on:
           - merchant
           - admin
       publish_release:
-        description: 'สร้าง GitHub Release เพื่อให้กดโหลดไฟล์ .apk จากมือถือได้ทันที (ไม่ต้องแตก .zip)'
+        description: 'สร้าง GitHub Release เพื่อให้กดโหลดไฟล์ .apk/.aab ได้ทันที (ไม่ต้องแตก .zip)'
         required: true
         default: true
         type: boolean
@@ -36,18 +44,30 @@ jobs:
         id: set-matrix
         env:
           SELECTED_VARIANT: ${{ inputs.variants }}
+          BUILD_FORMAT: ${{ inputs.build_format }}
         run: |
           node -e '
-            const allApps = [
-              { variant: "customer", profile: "preview", display_name: "Dumri (Customer)", apk_prefix: "dumri-customer" },
-              { variant: "rider", profile: "preview-rider", display_name: "Dumri Rider", apk_prefix: "dumri-rider" },
-              { variant: "merchant", profile: "preview-merchant", display_name: "Dumri Merchant", apk_prefix: "dumri-merchant" },
-              { variant: "admin", profile: "preview-admin", display_name: "DUMRI BACK (Admin)", apk_prefix: "dumri-admin" }
+            const apkApps = [
+              { variant: "customer", profile: "preview", ext: "apk", display_name: "Dumri (Customer)", file_prefix: "dumri-customer" },
+              { variant: "rider", profile: "preview-rider", ext: "apk", display_name: "Dumri Rider", file_prefix: "dumri-rider" },
+              { variant: "merchant", profile: "preview-merchant", ext: "apk", display_name: "Dumri Merchant", file_prefix: "dumri-merchant" },
+              { variant: "admin", profile: "preview-admin", ext: "apk", display_name: "DUMRI BACK (Admin)", file_prefix: "dumri-admin" }
             ];
-            const selected = (process.env.SELECTED_VARIANT || "all").trim();
-            const filtered = selected === "all" ? allApps : allApps.filter((a) => a.variant === selected);
+            const aabApps = [
+              { variant: "customer", profile: "production", ext: "aab", display_name: "Dumri (Customer)", file_prefix: "dumri-customer" },
+              { variant: "rider", profile: "production-rider", ext: "aab", display_name: "Dumri Rider", file_prefix: "dumri-rider" },
+              { variant: "merchant", profile: "production-merchant", ext: "aab", display_name: "Dumri Merchant", file_prefix: "dumri-merchant" }
+            ];
+            const format = (process.env.BUILD_FORMAT || "apk").trim().toLowerCase();
+            const selected = (process.env.SELECTED_VARIANT || "all").trim().toLowerCase();
+            if (format === "aab" && selected === "admin") {
+              console.error("DUMRI BACK (admin) ใช้เฉพาะ .apk ภายในเท่านั้น ห้ามบิลด์ .aab ขึ้น Play Store");
+              process.exit(1);
+            }
+            const catalog = format === "aab" ? aabApps : apkApps;
+            const filtered = selected === "all" ? catalog : catalog.filter((a) => a.variant === selected);
             if (filtered.length === 0) {
-              console.error("Invalid variant selection:", selected);
+              console.error("Invalid variant/format selection:", { selected, format });
               process.exit(1);
             }
             const fs = require("node:fs");
@@ -55,7 +75,7 @@ jobs:
           '
 
   build:
-    name: Build APK (${{ matrix.app.display_name }})
+    name: Build ${{ matrix.app.ext }} (${{ matrix.app.display_name }})
     needs: prepare
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -174,30 +194,31 @@ jobs:
               console.error("Invalid Expo config:", { vc, pkg, rt, expectedVariant });
               process.exit(1);
             }
-            console.log(`Building ${exp.name} (${pkg}) versionCode=${vc} runtimeVersion=${rt}`);
+            console.log(`Building ${exp.name} (${pkg}) versionCode=${vc} runtimeVersion=${rt} ext=${{ matrix.app.ext }}`);
             fs.appendFileSync(process.env.GITHUB_OUTPUT, `version_code=${vc}\n`);
           '
 
-      - name: Build Android APK locally (uses 0 EAS cloud quota & preserves EAS Keystores)
+      - name: Build Android (${{ matrix.app.ext }}) locally (uses 0 EAS cloud quota & preserves EAS Keystores)
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
           APP_VARIANT: ${{ matrix.app.variant }}
           EXPO_PUBLIC_APP_VARIANT: ${{ matrix.app.variant }}
           EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
           EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
+          EXPO_PUBLIC_GOOGLE_MAPS_API_KEY: ${{ secrets.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY }}
         run: |
           eas build \
             --platform android \
             --profile "${{ matrix.app.profile }}" \
             --local \
             --non-interactive \
-            --output "${{ github.workspace }}/${{ matrix.app.apk_prefix }}-v${{ steps.meta.outputs.version_code }}.apk"
+            --output "${{ github.workspace }}/${{ matrix.app.file_prefix }}-v${{ steps.meta.outputs.version_code }}.${{ matrix.app.ext }}"
 
-      - name: Upload APK artifact
+      - name: Upload Build Artifact
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.app.apk_prefix }}-v${{ steps.meta.outputs.version_code }}-apk
-          path: ${{ github.workspace }}/${{ matrix.app.apk_prefix }}-v${{ steps.meta.outputs.version_code }}.apk
+          name: ${{ matrix.app.file_prefix }}-v${{ steps.meta.outputs.version_code }}-${{ matrix.app.ext }}
+          path: ${{ github.workspace }}/${{ matrix.app.file_prefix }}-v${{ steps.meta.outputs.version_code }}.${{ matrix.app.ext }}
           retention-days: 30
           if-no-files-found: error
 
@@ -209,37 +230,49 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Download built APKs
+      - name: Download built artifacts
         uses: actions/download-artifact@v8
         with:
-          path: ./apks
+          path: ./builds
           merge-multiple: true
 
-      - name: Create GitHub Release with APK assets
+      - name: Create GitHub Release with APK/AAB assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BUILD_FORMAT: ${{ inputs.build_format }}
         run: |
-          ls -lh ./apks/*.apk
-          FIRST_APK=$(ls ./apks/*.apk | head -n 1)
-          VC=$(basename "$FIRST_APK" | sed -n 's/.*-v\([0-9][0-9]*\)\.apk/\1/p')
-          VC=${VC:-6}
-          TAG="apk-v${VC}-run${{ github.run_number }}"
+          EXT=$( [ "$BUILD_FORMAT" = "aab" ] && echo "aab" || echo "apk" )
+          ls -lh ./builds/*."$EXT"
+          FIRST_FILE=$(ls ./builds/*."$EXT" | head -n 1)
+          VC=$(basename "$FIRST_FILE" | sed -n "s/.*-v\([0-9][0-9]*\)\.${EXT}/\1/p")
+          VC=${VC:-7}
+          TAG="${EXT}-v${VC}-run${{ github.run_number }}"
           node -e '
             const fs = require("node:fs");
             const vc = process.argv[1];
-            const notes = [
-              `บิลด์ APK ฟรีผ่าน GitHub Actions (\`eas build --local\`) โดยใช้ EAS Keystore เดิมครบทั้ง 4 แอป (ติดตั้งทับเวอร์ชัน v5 ได้เลยไม่ต้องถอนการติดตั้ง)`,
-              "",
-              `- **Dumri (ลูกค้า):** \`dumri-customer-v${vc}.apk\` | OTA channel: \`preview-customer\``,
-              `- **Dumri Rider (ไรเดอร์):** \`dumri-rider-v${vc}.apk\` | OTA channel: \`preview-rider\``,
-              `- **Dumri Merchant (ร้านค้า/รับซัก):** \`dumri-merchant-v${vc}.apk\` | OTA channel: \`preview-merchant\``,
-              `- **DUMRI BACK (แอดมิน):** \`dumri-admin-v${vc}.apk\` | OTA channel: \`preview-admin\``,
-            ].join("\n");
+            const ext = process.argv[2];
+            const notes = ext === "aab"
+              ? [
+                  `บิลด์ไฟล์ **Google Play Store (.aab)** ฟรีผ่าน GitHub Actions (\`eas build --local\`) ใช้ EAS Keystore ชุดเดิมครบ 3 แอปหลัก (ไม่รวม DUMRI BACK)`,
+                  "",
+                  `- **Dumri (ลูกค้า):** \`dumri-customer-v${vc}.aab\` | OTA channel: \`production-customer\``,
+                  `- **Dumri Rider (ไรเดอร์):** \`dumri-rider-v${vc}.aab\` | OTA channel: \`production-rider\``,
+                  `- **Dumri Merchant (ร้านค้า/ซักผ้า):** \`dumri-merchant-v${vc}.aab\` | OTA channel: \`production-merchant\``,
+                ].join("\n")
+              : [
+                  `บิลด์ APK ฟรีผ่าน GitHub Actions (\`eas build --local\`) โดยใช้ EAS Keystore เดิมครบทั้ง 4 แอป (ติดตั้งทับเวอร์ชัน v6 ได้เลยไม่ต้องถอนการติดตั้ง)`,
+                  "",
+                  `- **Dumri (ลูกค้า):** \`dumri-customer-v${vc}.apk\` | OTA channel: \`preview-customer\``,
+                  `- **Dumri Rider (ไรเดอร์):** \`dumri-rider-v${vc}.apk\` | OTA channel: \`preview-rider\``,
+                  `- **Dumri Merchant (ร้านค้า/รับซัก):** \`dumri-merchant-v${vc}.apk\` | OTA channel: \`preview-merchant\``,
+                  `- **DUMRI BACK (แอดมิน):** \`dumri-admin-v${vc}.apk\` | OTA channel: \`preview-admin\``,
+                ].join("\n");
             fs.writeFileSync("/tmp/release-notes.md", notes, "utf8");
-          ' "$VC"
-          gh release create "$TAG" ./apks/*.apk \
+          ' "$VC" "$EXT"
+          TITLE="DUMRI Android $( [ "$EXT" = "aab" ] && echo "Play Store AABs" || echo "APKs" ) v${VC} (Build #${{ github.run_number }})"
+          gh release create "$TAG" ./builds/*."$EXT" \
             --repo "${{ github.repository }}" \
             --target "${{ github.sha }}" \
-            --title "DUMRI Android APKs v${VC} (Build #${{ github.run_number }})" \
+            --title "$TITLE" \
             --notes-file /tmp/release-notes.md \
             --prerelease

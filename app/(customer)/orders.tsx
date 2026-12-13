@@ -19,6 +19,7 @@ import { getOrderDisplayMeta } from '../../src/utils/orderDisplayHelper';
 import { LaundryService } from '../../src/services/laundryService';
 import { LAUNDRY_STATUS_META } from '../../src/utils/laundryPricing';
 import { ServiceTileSvgIcon } from '../../src/components/CustomerGrabIcons';
+import { SosHeaderButton } from '../../src/components/SosHeaderButton';
 import { useFeatureFlag } from '../../src/hooks/useFeatureFlag';
 import type { OrderStatus } from '../../src/types/database.types';
 
@@ -236,15 +237,18 @@ export default function CustomerOrdersScreen() {
     <SafeAreaView edges={['top']} style={styles.safeContainer}>
       <View style={styles.topHeader}>
         <Text style={styles.headerTitle}>รายการคำสั่งซื้อ</Text>
-        <TouchableOpacity
-          style={styles.refreshBtn}
-          onPress={() => {
-            setRefreshing(true);
-            fetchOrders();
-          }}
-        >
-          <Text style={styles.refreshText}>↻ รีเฟรช</Text>
-        </TouchableOpacity>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <SosHeaderButton compact />
+          <TouchableOpacity
+            style={styles.refreshBtn}
+            onPress={() => {
+              setRefreshing(true);
+              fetchOrders();
+            }}
+          >
+            <Text style={styles.refreshText}>↻ รีเฟรช</Text>
+          </TouchableOpacity>
+        </View>
       </View>
 
       {/* Filter Pills */}
