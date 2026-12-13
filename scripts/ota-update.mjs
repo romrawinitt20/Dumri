@@ -97,6 +97,8 @@ for (const variant of variantsToPublish) {
     'update',
     '--channel',
     channel,
+    '--environment',
+    envName,
     '--message',
     message,
     '--non-interactive',
@@ -114,16 +116,29 @@ for (const variant of variantsToPublish) {
     continue;
   }
 
-  const bin = process.platform === 'win32' ? 'eas.cmd' : 'eas';
-  const result = spawnSync(bin, easArgs, {
-    stdio: 'inherit',
-    shell: process.platform === 'win32',
-    env: {
-      ...process.env,
-      APP_VARIANT: variant,
-      EXPO_PUBLIC_APP_VARIANT: variant,
-    },
-  });
+  const spawnEnv = {
+    ...process.env,
+    APP_VARIANT: variant,
+    EXPO_PUBLIC_APP_VARIANT: variant,
+  };
+  const result =
+    process.platform === 'win32'
+      ? spawnSync(
+          [
+            'eas.cmd',
+            ...easArgs.map((a) => (/[\s"&|<>^()]/.test(a) ? `"${a.replace(/"/g, '\\"')}"` : a)),
+          ].join(' '),
+          {
+            stdio: 'inherit',
+            shell: true,
+            env: spawnEnv,
+          }
+        )
+      : spawnSync('eas', easArgs, {
+          stdio: 'inherit',
+          shell: false,
+          env: spawnEnv,
+        });
 
   if (result.error) {
     console.error(`[DUMRI OTA] Failed to launch EAS CLI (${bin}):`, result.error.message);
