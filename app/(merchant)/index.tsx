@@ -25,7 +25,7 @@ import { ReportIssueModal } from '../../src/components/ReportIssueModal';
 import { MerchantPrinterPosModal } from '../../src/components/MerchantPrinterPosModal';
 import { MerchantPrinterPosService } from '../../src/services/merchantPrinterPosService';
 import type { PrinterLiveStatus } from '../../src/utils/thermalReceipt';
-import { OrderVoiceAlertService, playAlertSequence } from '../../src/services/orderVoiceAlertService';
+import { OrderVoiceAlertService } from '../../src/services/orderVoiceAlertService';
 import { MerchantScheduleService } from '../../src/services/merchantScheduleService';
 import {
   MerchantHoursService,
@@ -362,10 +362,18 @@ export default function MerchantHomeScreen() {
     if (testingVoice) return;
     setTestingVoice(true);
     try {
-      await OrderVoiceAlertService.primeAudioAndPermissions();
-      await playAlertSequence(1);
+      const res = await OrderVoiceAlertService.testSingleVoiceAlert();
+      if (!res.played) {
+        showAlert(
+          'ทดสอบเสียงแจ้งเตือน',
+          'ส่งสัญญาณแจ้งเตือนแล้ว หากไม่ได้ยินเสียง กรุณาตรวจสอบว่าเปิดระดับเสียงสื่อ (Media Volume) และไม่ได้ปิดเสียงเครื่องครับ'
+        );
+      }
     } catch {
-      showAlert('ทดสอบเสียง', 'ระบบได้ส่งสัญญาณเสียงแจ้งเตือนออเดอร์เข้าแล้ว');
+      showAlert(
+        'ทดสอบเสียงแจ้งเตือน',
+        'ส่งสัญญาณแจ้งเตือนแล้ว หากไม่ได้ยินเสียง กรุณาตรวจสอบว่าเปิดระดับเสียงสื่อ (Media Volume) และไม่ได้ปิดเสียงเครื่องครับ'
+      );
     } finally {
       setTimeout(() => setTestingVoice(false), 1800);
     }

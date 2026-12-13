@@ -1,8 +1,10 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
 import * as Speech from 'expo-speech';
-import { Platform } from 'react-native';
+import { Platform, Vibration } from 'react-native';
 import { scheduleLocalNotificationSafe } from './notificationService';
+import { playNativeAudio, stopNativeAudio } from './nativeAudioBridge';
+import { getExpoSpeechThaiLanguage, resolveBestThaiSpeechVoice } from '../utils/speechLocale';
 import {
   DUMRI_HUMAN_ORDER_VOICE_URI,
   DUMRI_RIDER_ORDER_READY_VOICE_URI,
@@ -24,7 +26,7 @@ export const STORAGE_KEY_MERCHANT_IS_OPEN = 'dumri_merchant_is_open';
 export const STORAGE_KEY_RIDER_IS_ONLINE = 'dumri_rider_is_online';
 export const STORAGE_KEY_ALERT_VOLUME = 'dumri_order_alert_volume_v1';
 
-export const ORDER_ALERT_CHANNEL_ID = 'dumri-orders-alert';
+export const ORDER_ALERT_CHANNEL_ID = 'dumri-orders-alert-v2';
 
 // Set of recently alerted order keys to prevent duplicate sounds within a short time window
 const recentAlertedOrders = new Map<string, number>();
@@ -50,7 +52,7 @@ export async function setupBackgroundAudioAndChannel(): Promise<void> {
         lightColor: '#FACC15',
         lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
         bypassDnd: true,
-        sound: 'dumri_order.wav',
+        sound: 'default',
         enableVibrate: true,
         showBadge: true,
       });
@@ -132,6 +134,12 @@ let currentNativeSound: any = null;
  */
 export function stopAlertSequence(): void {
   activeAlertAbortId++;
+  stopNativeAudio();
+  if (Platform.OS !== 'web') {
+    try {
+      Speech.stop().catch(() => {});
+    } catch {}
+  }
   if (currentPlayingAudio) {
     try {
       currentPlayingAudio.pause();
@@ -149,9 +157,13 @@ export function stopAlertSequence(): void {
 }
 
 /**
- * Play an audio URI once and resolve when finished
+ * Play an audio URI once and resolve whether audio played cleanly
  */
-export function playVoiceUriOnce(uri: string, fallbackText: string = ALERT_VOICE_TEXT): Promise<boolean> {
+export function playVoiceUriOnce(
+  uri: string,
+  fallbackText: string = ALERT_VOICE_TEXT,
+  options?: { playChime?: boolean }
+): Promise<boolean> {
   return new Promise((resolve) => {
     // 1. Web Environment: play HTML5 Audio with data URI
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
@@ -164,24 +176,28 @@ export function playVoiceUriOnce(uri: string, fallbackText: string = ALERT_VOICE
           audio.playbackRate = 1.0;
 
           let resolved = false;
-          const finish = () => {
+          const finish = (ok: boolean) => {
             if (!resolved) {
               resolved = true;
               currentPlayingAudio = null;
-              resolve(true);
+              resolve(ok);
             }
           };
 
-          audio.onended = finish;
-          audio.onerror = () => finish();
+          audio.onended = () => finish(true);
+          audio.onerror = () => {
+            speakOriginalVoice(fallbackText).then(finish).catch(() => finish(false));
+          };
 
           const playPromise = audio.play();
           if (playPromise !== undefined) {
-            playPromise.catch(() => finish());
+            playPromise.catch(() => {
+              speakOriginalVoice(fallbackText).then(finish).catch(() => finish(false));
+            });
           }
 
           // Safety timeout (max 4.5s for audio playback)
-          setTimeout(finish, 4500);
+          setTimeout(() => finish(true), 4500);
           return;
         }
       } catch (e: any) {
@@ -189,14 +205,27 @@ export function playVoiceUriOnce(uri: string, fallbackText: string = ALERT_VOICE
       }
     }
 
-    // 2. Native Environment (iOS/Android): Speak voice alert via native TTS
+    // 2. Native Environment (iOS/Android): Play real WAV + optional chime via hidden WebView Audio Host, then TTS fallback
     (async () => {
       try {
-        await speakOriginalVoice(fallbackText);
+        const nativeRes = await playNativeAudio({
+          uri,
+          playChime: options?.playChime ?? false,
+          timeoutMs: 6500,
+        });
+        if (nativeRes.played) {
+          resolve(true);
+          return;
+        }
+      } catch {}
+
+      try {
+        const spoke = await speakOriginalVoice(fallbackText);
+        resolve(spoke);
       } catch (e: any) {
         console.warn('Speech synthesis note:', e?.message);
+        resolve(false);
       }
-      resolve(true);
     })();
   });
 }
@@ -231,25 +260,53 @@ export async function playAlertSequence(
   onProgress?: (current: number, total: number) => void,
   voiceUri: string = DUMRI_HUMAN_ORDER_VOICE_URI,
   fallbackText: string = ALERT_VOICE_TEXT
-): Promise<void> {
+): Promise<{ played: boolean; method: 'web_audio' | 'webview_audio' | 'expo_speech' | 'silent' }> {
   stopAlertSequence();
   const sequenceId = ++activeAlertAbortId;
+  let anyPlayed = false;
+  let lastMethod: 'web_audio' | 'webview_audio' | 'expo_speech' | 'silent' = 'silent';
 
   for (let i = 1; i <= repeats; i++) {
     if (activeAlertAbortId !== sequenceId) break;
 
     onProgress?.(i, repeats);
 
-    // 1. Play cheerful chime
-    playWebAudioChime();
+    if (Platform.OS === 'web') {
+      // 1. Play cheerful chime
+      playWebAudioChime();
 
-    // 2. Short lead-in
-    await new Promise((r) => setTimeout(r, 200));
-    if (activeAlertAbortId !== sequenceId) break;
+      // 2. Short lead-in
+      await new Promise((r) => setTimeout(r, 200));
+      if (activeAlertAbortId !== sequenceId) break;
 
-    // 3. Play voice and wait for it to complete
-    await playVoiceUriOnce(voiceUri, fallbackText);
-    if (activeAlertAbortId !== sequenceId) break;
+      // 3. Play voice and wait for it to complete
+      const ok = await playVoiceUriOnce(voiceUri, fallbackText);
+      if (ok) {
+        anyPlayed = true;
+        lastMethod = 'web_audio';
+      }
+      if (activeAlertAbortId !== sequenceId) break;
+    } else {
+      // Native: Try bundled WAV + marimba chime via hidden WebView audio host first
+      const nativeRes = await playNativeAudio({
+        uri: voiceUri,
+        playChime: true,
+        timeoutMs: 7000,
+      });
+      if (activeAlertAbortId !== sequenceId) break;
+
+      if (nativeRes.played) {
+        anyPlayed = true;
+        lastMethod = 'webview_audio';
+      } else {
+        const spoke = await speakOriginalVoice(fallbackText);
+        if (spoke) {
+          anyPlayed = true;
+          lastMethod = 'expo_speech';
+        }
+      }
+      if (activeAlertAbortId !== sequenceId) break;
+    }
 
     // 4. Wait interval (2 seconds) before next repetition
     if (i < repeats) {
@@ -264,6 +321,8 @@ export async function playAlertSequence(
   if (activeAlertAbortId === sequenceId) {
     onProgress?.(0, repeats);
   }
+
+  return { played: anyPlayed, method: lastMethod };
 }
 
 /**
@@ -274,7 +333,7 @@ export async function playRiderReadyAlertSequence(
   intervalMs: number = ALERT_REPEAT_INTERVAL_MS,
   onProgress?: (current: number, total: number) => void
 ): Promise<void> {
-  return playAlertSequence(
+  await playAlertSequence(
     repeats,
     intervalMs,
     onProgress,
@@ -284,9 +343,9 @@ export async function playRiderReadyAlertSequence(
 }
 
 /**
- * Speak the original Thai female voice: "ออเดอ ดำริ มาแล้วค่ะ"
+ * Speak the original Thai female voice: "ออเดอดำริมาแล้วนะครับ"
  */
-export async function speakOriginalVoice(text: string = ALERT_VOICE_TEXT): Promise<void> {
+export async function speakOriginalVoice(text: string = ALERT_VOICE_TEXT): Promise<boolean> {
   // 1. Try Web Speech API with Thai female voice if running on Web
   if (Platform.OS === 'web' && typeof window !== 'undefined' && 'speechSynthesis' in window) {
     try {
@@ -316,27 +375,57 @@ export async function speakOriginalVoice(text: string = ALERT_VOICE_TEXT): Promi
       }
 
       synth.speak(utterance);
-      return;
+      return true;
     } catch (err: any) {
       console.warn('Web SpeechSynthesis warning:', err?.message);
     }
   }
 
-  // 2. Native Expo Speech fallback
+  // 2. Native Expo Speech fallback (with Android-safe locale & selected Thai voice)
   try {
+    const voices = await Promise.race<Speech.Voice[]>([
+      Speech.getAvailableVoicesAsync().catch(() => []),
+      new Promise<Speech.Voice[]>((resolve) => setTimeout(() => resolve([]), 1200)),
+    ]);
+    const thaiVoiceId = resolveBestThaiSpeechVoice(voices);
+
     const isSpeaking = await Speech.isSpeakingAsync().catch(() => false);
     if (isSpeaking) {
       await Speech.stop().catch(() => {});
     }
 
-    Speech.speak(text, {
-      language: 'th-TH',
-      pitch: 1.0,
-      rate: 1.0,
-      volume: 1.0,
+    return await new Promise<boolean>((resolve) => {
+      let settled = false;
+      const finish = (ok: boolean) => {
+        if (settled) return;
+        settled = true;
+        resolve(ok);
+      };
+      const watchdog = setTimeout(() => finish(false), 5000);
+
+      Speech.speak(text, {
+        language: getExpoSpeechThaiLanguage(Platform.OS),
+        ...(thaiVoiceId ? { voice: thaiVoiceId } : {}),
+        pitch: 1.0,
+        rate: 1.0,
+        volume: 1.0,
+        onDone: () => {
+          clearTimeout(watchdog);
+          finish(true);
+        },
+        onStopped: () => {
+          clearTimeout(watchdog);
+          finish(false);
+        },
+        onError: () => {
+          clearTimeout(watchdog);
+          finish(false);
+        },
+      });
     });
   } catch (err: any) {
     console.warn('Expo Speech.speak warning:', err?.message);
+    return false;
   }
 }
 
@@ -505,7 +594,7 @@ export class OrderVoiceAlertService {
           title,
           body,
           data: { orderId: order.id, type: 'merchant_new_order' },
-          sound: 'dumri_order.wav',
+          sound: 'default',
           priority: Notifications.AndroidNotificationPriority.MAX,
           vibrate: [0, 400, 200, 400],
         },
@@ -590,7 +679,7 @@ export class OrderVoiceAlertService {
           title,
           body,
           data: { orderId: job.id, type: 'rider_new_job' },
-          sound: 'dumri_order.wav',
+          sound: 'default',
           priority: Notifications.AndroidNotificationPriority.MAX,
           vibrate: [0, 400, 200, 400],
         },
@@ -625,7 +714,45 @@ export class OrderVoiceAlertService {
    */
   static async testVoiceAlert(onProgress?: (current: number, total: number) => void): Promise<void> {
     await this.primeAudioAndPermissions();
+    if (Platform.OS !== 'web') {
+      try {
+        Vibration.vibrate([0, 180, 100, 180]);
+      } catch {}
+    }
     await playAlertSequence(ALERT_REPEAT_COUNT, ALERT_REPEAT_INTERVAL_MS, onProgress);
+  }
+
+  /**
+   * Test a single order voice alert (1 chime + human voice, with TTS & notification-tone fallback)
+   */
+  static async testSingleVoiceAlert(): Promise<{ played: boolean; method: string }> {
+    await this.primeAudioAndPermissions();
+    if (Platform.OS !== 'web') {
+      try {
+        Vibration.vibrate([0, 180, 100, 180]);
+      } catch {}
+    }
+
+    const seqRes = await playAlertSequence(1, 0);
+    if (!seqRes.played && Platform.OS !== 'web') {
+      const notifId = await scheduleLocalNotificationSafe({
+        content: {
+          title: '🔔 ทดสอบเสียงแจ้งเตือน DUMRI',
+          body: 'ระบบแจ้งเตือนออเดอร์ทำงานปกติ (หากไม่ได้ยินเสียงพูด กรุณาเปิดระดับเสียงสื่อ Media Volume)',
+          data: { type: 'test_voice_alert' },
+          sound: 'default',
+          priority: Notifications.AndroidNotificationPriority.MAX,
+          vibrate: [0, 300, 150, 300],
+        },
+        trigger: Platform.OS === 'android' ? { channelId: ORDER_ALERT_CHANNEL_ID } : null,
+      });
+      return {
+        played: Boolean(notifId),
+        method: notifId ? 'notification_fallback' : 'silent',
+      };
+    }
+
+    return seqRes;
   }
 
   /**
@@ -663,7 +790,7 @@ export class OrderVoiceAlertService {
           title,
           body,
           data: { orderId: order.id, type: 'rider_food_ready' },
-          sound: 'dumri_order.wav',
+          sound: 'default',
           priority: Notifications.AndroidNotificationPriority.MAX,
           vibrate: [0, 400, 200, 400],
         },
@@ -697,6 +824,11 @@ export class OrderVoiceAlertService {
    */
   static async testRiderReadyAlert(onProgress?: (current: number, total: number) => void): Promise<void> {
     await this.primeAudioAndPermissions();
+    if (Platform.OS !== 'web') {
+      try {
+        Vibration.vibrate([0, 180, 100, 180]);
+      } catch {}
+    }
     await playRiderReadyAlertSequence(RIDER_READY_REPEAT_COUNT, 0, onProgress);
   }
 
@@ -737,7 +869,7 @@ export class OrderVoiceAlertService {
         content: {
           title,
           body,
-          sound: 'dumri_order.wav',
+          sound: 'default',
           data: { type: 'ride_request', rideId: ride.id },
           priority: Notifications.AndroidNotificationPriority.MAX,
           vibrate: [0, 400, 200, 400],

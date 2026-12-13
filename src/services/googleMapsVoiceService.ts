@@ -12,6 +12,7 @@
 
 import { Platform } from 'react-native';
 import * as Speech from 'expo-speech';
+import { getExpoSpeechThaiLanguage } from '../utils/speechLocale';
 
 export type NavServiceType = 'food' | 'ride' | 'parcel' | 'mart';
 export type NavVehicleType = 'bike' | 'car';
@@ -271,7 +272,7 @@ function speakItemNow(item: QueuedSpeechItem) {
       await configureNativeNavigationAudioMode();
       const voiceId = await resolveBestNativeThaiVoiceId();
       Speech.speak(item.text, {
-        language: 'th-TH',
+        language: getExpoSpeechThaiLanguage(Platform.OS),
         voice: voiceId,
         rate: 1.0,
         pitch: 1.0,

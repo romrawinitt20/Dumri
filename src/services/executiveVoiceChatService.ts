@@ -11,6 +11,7 @@
 import { Platform } from 'react-native';
 import * as Speech from 'expo-speech';
 import { invokeDumriAutonomousHQ } from './cloudAutonomousClient';
+import { getExpoSpeechThaiLanguage } from '../utils/speechLocale';
 
 export type DepartmentKey = 'cto' | 'cfo' | 'coo' | 'cmo' | 'cx' | 'legal';
 
@@ -432,7 +433,7 @@ export function speakThaiVoice(text: string, onEnd?: () => void) {
         ) || voices.find((v) => v.language?.toLowerCase().startsWith('th'));
 
       Speech.speak(clean, {
-        language: 'th-TH',
+        language: getExpoSpeechThaiLanguage(Platform.OS),
         voice: thaiVoice?.identifier,
         rate: 1.02,
         pitch: 1.0,

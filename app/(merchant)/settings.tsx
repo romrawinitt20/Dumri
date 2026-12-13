@@ -27,7 +27,7 @@ import { MerchantPrinterPosModal } from '../../src/components/MerchantPrinterPos
 import { ReportIssueModal } from '../../src/components/ReportIssueModal';
 import { AccountDeletionModal } from '../../src/components/AccountDeletionModal';
 import { AccountDeletionService } from '../../src/services/accountDeletionService';
-import { OrderVoiceAlertService, playAlertSequence } from '../../src/services/orderVoiceAlertService';
+import { OrderVoiceAlertService } from '../../src/services/orderVoiceAlertService';
 import { DumriSwitch } from '../../src/components/DumriSwitch';
 import { TabIcon, type TabIconName } from '../../src/components/TabIcon';
 import {
@@ -649,8 +649,18 @@ export default function MerchantSettingsScreen() {
                 if (testingVoice) return;
                 setTestingVoice(true);
                 try {
-                  await OrderVoiceAlertService.primeAudioAndPermissions();
-                  await playAlertSequence(1);
+                  const res = await OrderVoiceAlertService.testSingleVoiceAlert();
+                  if (!res.played) {
+                    showAlert(
+                      'ทดสอบเสียงแจ้งเตือน',
+                      'ส่งสัญญาณแจ้งเตือนแล้ว หากไม่ได้ยินเสียง กรุณาตรวจสอบว่าเปิดระดับเสียงสื่อ (Media Volume) และไม่ได้ปิดเสียงเครื่องครับ'
+                    );
+                  }
+                } catch {
+                  showAlert(
+                    'ทดสอบเสียงแจ้งเตือน',
+                    'ส่งสัญญาณแจ้งเตือนแล้ว หากไม่ได้ยินเสียง กรุณาตรวจสอบว่าเปิดระดับเสียงสื่อ (Media Volume) และไม่ได้ปิดเสียงเครื่องครับ'
+                  );
                 } finally {
                   setTimeout(() => setTestingVoice(false), 1600);
                 }

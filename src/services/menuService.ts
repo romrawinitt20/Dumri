@@ -2,7 +2,10 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../lib/supabase';
 import { StorageUploadService } from './storageUploadService';
 import type { MenuItem, MenuItemOption, MenuItemOptionGroup, StoreOptionGroup } from '../types/database.types';
-import { normalizeItemOptionGroups } from '../utils/menuOptionGroups';
+import {
+  matchesOptionGroupOnMenuItem,
+  normalizeItemOptionGroups,
+} from '../utils/menuOptionGroups';
 import {
   normalizeMenuStock,
   validateOrderItemsStock,
@@ -370,10 +373,12 @@ export const MenuService = {
     const key = getOptionGroupsStorageKey(merchantId);
     const currentGroups = await this.getOptionGroups(merchantId);
     let updatedGroup: StoreOptionGroup;
+    let previousName: string | undefined;
 
     if (groupData.id) {
       const index = currentGroups.findIndex((g) => g.id === groupData.id);
       if (index >= 0) {
+        previousName = currentGroups[index].name;
         updatedGroup = {
           ...currentGroups[index],
           name: groupData.name.trim(),
@@ -413,7 +418,7 @@ export const MenuService = {
     await AsyncStorage.setItem(key, JSON.stringify(currentGroups));
     this.notifyOptionGroups(currentGroups, merchantId);
 
-    await this.refreshMenuItemsAttachedToGroup(updatedGroup, merchantId);
+    await this.refreshMenuItemsAttachedToGroup(updatedGroup, merchantId, previousName);
     return updatedGroup;
   },
 
@@ -478,24 +483,28 @@ export const MenuService = {
     }
   },
 
-  async refreshMenuItemsAttachedToGroup(group: StoreOptionGroup, merchantId: number) {
+  async refreshMenuItemsAttachedToGroup(
+    group: StoreOptionGroup,
+    merchantId: number,
+    previousName?: string
+  ) {
     if (!isValidMerchantId(merchantId)) return;
     const menuKey = getMenuStorageKey(merchantId);
     const menuItems = await this.getMenuItems(merchantId);
     const groups = await this.getOptionGroups(merchantId);
-    const groupNameLower = group.name.trim().toLowerCase();
+    const validGroupIdSet = new Set(groups.map((g) => g.id));
     let hasChanges = false;
     const affectedItems: MenuItem[] = [];
 
     const updatedItems = menuItems.map((item) => {
-      const matchesById = Boolean(item.option_group_ids && item.option_group_ids.includes(group.id));
-      const matchesByName = Boolean(
-        groupNameLower &&
-          item.option_groups?.some((g) => g.name.trim().toLowerCase() === groupNameLower)
-      );
-      if (matchesById || matchesByName) {
+      if (matchesOptionGroupOnMenuItem(item, group.id, group.name, previousName)) {
         hasChanges = true;
-        const nextGroupIds = Array.from(new Set([...(item.option_group_ids || []), group.id]));
+        const nextGroupIds = Array.from(
+          new Set([
+            ...(item.option_group_ids || []).filter((id) => validGroupIdSet.has(id)),
+            group.id,
+          ])
+        );
         const attachedGroups = groups.filter((g) => nextGroupIds.includes(g.id));
         const mergedOptions: MenuItemOption[] = [];
         const attachedGroupsMeta: MenuItemOptionGroup[] = attachedGroups.map((g) => {

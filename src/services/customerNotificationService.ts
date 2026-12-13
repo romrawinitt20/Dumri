@@ -1,6 +1,7 @@
 import { Platform } from 'react-native';
 import * as Speech from 'expo-speech';
 import { playWebAudioChime } from './orderVoiceAlertService';
+import { getExpoSpeechThaiLanguage } from '../utils/speechLocale';
 
 export type CustomerNotificationType =
   | 'merchant_accepted'
@@ -64,7 +65,7 @@ export class CustomerNotificationService {
       if (spokenText) {
         Speech.stop();
         Speech.speak(spokenText, {
-          language: 'th-TH',
+          language: getExpoSpeechThaiLanguage(Platform.OS),
           pitch: 1.05,
           rate: 1.0,
         });

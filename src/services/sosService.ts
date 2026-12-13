@@ -6,6 +6,7 @@ import { supabase } from '../lib/supabase';
 import { StorageUploadService } from './storageUploadService';
 import { playWebAudioChime } from './orderVoiceAlertService';
 import { SOS_GPS_INTERVAL_MS } from '../utils/sosIncidentRules';
+import { getExpoSpeechThaiLanguage } from '../utils/speechLocale';
 
 const STORAGE_KEY_DEVICE_ID = 'dumri_install_device_id_v1';
 
@@ -251,7 +252,7 @@ export const SosService = {
         return;
       }
       Speech.stop();
-      Speech.speak(text, { language: 'th-TH', rate: 0.96, pitch: 1.02 });
+      Speech.speak(text, { language: getExpoSpeechThaiLanguage(Platform.OS), rate: 0.96, pitch: 1.02 });
     } catch {}
   },
 

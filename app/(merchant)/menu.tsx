@@ -26,6 +26,10 @@ import { SafeRemoteImage } from '../../src/components/SafeRemoteImage';
 import { useMerchantStaffSession } from '../../src/hooks/useMerchantStaffSession';
 import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
 import {
+  filterOptionGroupsByQuery,
+  updateOptionInList,
+} from '../../src/utils/menuOptionGroups';
+import {
   CRITICAL_STOCK_THRESHOLD,
   isMenuItemLowStock,
   isMenuItemSoldOut,
@@ -126,6 +130,9 @@ export default function MerchantMenuScreen() {
   const [groupOptions, setGroupOptions] = useState<MenuItemOption[]>([]);
   const [newOptName, setNewOptName] = useState('');
   const [newOptPrice, setNewOptPrice] = useState('0');
+  const [editingOptId, setEditingOptId] = useState<number | null>(null);
+  const [editingOptName, setEditingOptName] = useState('');
+  const [editingOptPrice, setEditingOptPrice] = useState('0');
   const [savingGroup, setSavingGroup] = useState(false);
 
   // Category Management Modal (Create + Rename + Delete — GrabMerchant / LINE MAN style)
@@ -215,6 +222,10 @@ export default function MerchantMenuScreen() {
       return true;
     });
   }, [menuItems, stockFilter, searchQuery]);
+
+  const filteredOptionGroups = useMemo(() => {
+    return filterOptionGroupsByQuery(optionGroups, searchQuery);
+  }, [optionGroups, searchQuery]);
 
   // Group items by category_name cleanly
   const groupedSections = useMemo(() => {
@@ -516,7 +527,20 @@ export default function MerchantMenuScreen() {
   };
 
   // Option Groups Handlers
+  const resetOptionRowEdit = () => {
+    setEditingOptId(null);
+    setEditingOptName('');
+    setEditingOptPrice('0');
+  };
+
   const openAddGroupModal = (preset?: (typeof PRESET_GROUP_TEMPLATES)[number]) => {
+    if (!can('can_edit_menu_catalog')) {
+      showAlert(
+        'ไม่มีสิทธิ์แก้ไขตัวเลือกเสริม',
+        'บัญชีพนักงานของคุณได้รับสิทธิ์เฉพาะเปิด-ปิดและปรับสต็อกเมนูเท่านั้น'
+      );
+      return;
+    }
     setEditingGroup(null);
     setGroupName(preset?.name || '');
     setGroupRequired(Boolean(preset?.is_required));
@@ -531,17 +555,51 @@ export default function MerchantMenuScreen() {
     );
     setNewOptName('');
     setNewOptPrice('0');
+    resetOptionRowEdit();
     setGroupModalVisible(true);
   };
 
   const openEditGroupModal = (group: StoreOptionGroup) => {
+    if (!can('can_edit_menu_catalog')) {
+      showAlert(
+        'ไม่มีสิทธิ์แก้ไขตัวเลือกเสริม',
+        'บัญชีพนักงานของคุณได้รับสิทธิ์เฉพาะเปิด-ปิดและปรับสต็อกเมนูเท่านั้น'
+      );
+      return;
+    }
     setEditingGroup(group);
     setGroupName(group.name);
     setGroupRequired(group.is_required);
     setGroupOptions([...group.options]);
     setNewOptName('');
     setNewOptPrice('0');
+    resetOptionRowEdit();
     setGroupModalVisible(true);
+  };
+
+  const startEditOptionRow = (opt: MenuItemOption) => {
+    setEditingOptId(opt.id);
+    setEditingOptName(opt.name);
+    setEditingOptPrice(String(Number(opt.extra_price || 0)));
+  };
+
+  const cancelEditOptionRow = () => {
+    resetOptionRowEdit();
+  };
+
+  const commitEditOptionRow = () => {
+    if (editingOptId === null) return;
+    if (!editingOptName.trim()) {
+      showAlert('กรุณากรอกชื่อตัวเลือก', 'เช่น หวานปกติ, ไข่ดาว, แยกน้ำแข็ง');
+      return;
+    }
+    setGroupOptions((prev) =>
+      updateOptionInList(prev, editingOptId, {
+        name: editingOptName,
+        extra_price: editingOptPrice,
+      })
+    );
+    resetOptionRowEdit();
   };
 
   const handleAddOptionRow = () => {
@@ -562,10 +620,30 @@ export default function MerchantMenuScreen() {
       showAlert('กรุณากรอกชื่อกลุ่มตัวเลือก', 'เช่น ระดับความหวาน, ท็อปปิ้งเสริม');
       return;
     }
-    if (groupOptions.length === 0) {
-      showAlert('กรุณาเพิ่มตัวเลือกอย่างน้อย 1 รายการ', 'กด "+ เพิ่มตัวเลือก" ก่อนบันทึก');
+
+    let finalOptions = [...groupOptions];
+    if (editingOptId !== null && editingOptName.trim()) {
+      finalOptions = updateOptionInList(finalOptions, editingOptId, {
+        name: editingOptName,
+        extra_price: editingOptPrice,
+      });
+    }
+    if (newOptName.trim()) {
+      finalOptions = [
+        ...finalOptions,
+        {
+          id: Date.now() + Math.floor(Math.random() * 999),
+          name: newOptName.trim(),
+          extra_price: Math.max(0, Number(newOptPrice) || 0),
+        },
+      ];
+    }
+
+    if (finalOptions.length === 0) {
+      showAlert('กรุณาเพิ่มตัวเลือกอย่างน้อย 1 รายการ', 'กด "+ เพิ่ม" ก่อนบันทึก');
       return;
     }
+
     setSavingGroup(true);
     try {
       await MenuService.saveOptionGroup(
@@ -575,11 +653,16 @@ export default function MerchantMenuScreen() {
           is_required: groupRequired,
           min_select: groupRequired ? 1 : 0,
           max_select: groupRequired ? 1 : 10,
-          options: groupOptions,
+          options: finalOptions,
         },
         merchantId
       );
+      resetOptionRowEdit();
+      setNewOptName('');
+      setNewOptPrice('0');
       setGroupModalVisible(false);
+    } catch (e: any) {
+      showAlert('บันทึกกลุ่มตัวเลือกไม่สำเร็จ', e?.message || 'กรุณาลองใหม่อีกครั้ง');
     } finally {
       setSavingGroup(false);
     }
@@ -635,7 +718,11 @@ export default function MerchantMenuScreen() {
           <TabIcon name="search" size={16} color={MERCHANT_COLORS.textSubtle} />
           <TextInput
             style={styles.searchInput}
-            placeholder="ค้นหาชื่อเมนู หรือหมวดหมู่..."
+            placeholder={
+              activeTab === 'options'
+                ? 'ค้นหากลุ่มตัวเลือก หรือชื่อตัวเลือก...'
+                : 'ค้นหาชื่อเมนู หรือหมวดหมู่...'
+            }
             placeholderTextColor={MERCHANT_COLORS.textSubtle}
             value={searchQuery}
             onChangeText={setSearchQuery}
@@ -909,15 +996,21 @@ export default function MerchantMenuScreen() {
               />
             </View>
 
-            {optionGroups.length === 0 ? (
+            {filteredOptionGroups.length === 0 ? (
               <View style={styles.emptyBox}>
-                <Text style={styles.emptyTitle}>ยังไม่มีกลุ่มตัวเลือกเสริม</Text>
+                <Text style={styles.emptyTitle}>
+                  {optionGroups.length > 0 && searchQuery.trim()
+                    ? 'ไม่พบกลุ่มตัวเลือกที่ค้นหา'
+                    : 'ยังไม่มีกลุ่มตัวเลือกเสริม'}
+                </Text>
                 <Text style={styles.emptySub}>
-                  เช่น ระดับความหวาน, ชนิดนม, ท็อปปิ้งเพิ่มเติม เพื่อให้ลูกค้าเลือกตอนสั่งเมนู
+                  {optionGroups.length > 0 && searchQuery.trim()
+                    ? 'ลองค้นหาด้วยคำอื่น หรือล้างช่องค้นหาด้านบน'
+                    : 'เช่น ระดับความหวาน, ชนิดนม, ท็อปปิ้งเพิ่มเติม เพื่อให้ลูกค้าเลือกตอนสั่งเมนู'}
                 </Text>
               </View>
             ) : (
-              optionGroups.map((group) => (
+              filteredOptionGroups.map((group) => (
                 <TouchableOpacity
                   key={group.id}
                   style={styles.optionGroupCard}
@@ -925,21 +1018,35 @@ export default function MerchantMenuScreen() {
                   activeOpacity={0.8}
                 >
                   <View style={styles.optionGroupTop}>
-                    <Text style={styles.optionGroupTitle}>{group.name}</Text>
-                    <View
-                      style={[
-                        styles.reqBadge,
-                        group.is_required ? styles.reqBadgeOn : styles.reqBadgeOff,
-                      ]}
-                    >
-                      <Text
+                    <Text style={[styles.optionGroupTitle, { flex: 1, marginRight: 8 }]} numberOfLines={1}>
+                      {group.name}
+                    </Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <View
                         style={[
-                          styles.reqBadgeText,
-                          group.is_required ? styles.reqBadgeTextOn : styles.reqBadgeTextOff,
+                          styles.reqBadge,
+                          group.is_required ? styles.reqBadgeOn : styles.reqBadgeOff,
                         ]}
                       >
-                        {group.is_required ? 'บังคับเลือก' : 'ไม่บังคับ'} • {group.options.length} รายการ
-                      </Text>
+                        <Text
+                          style={[
+                            styles.reqBadgeText,
+                            group.is_required ? styles.reqBadgeTextOn : styles.reqBadgeTextOff,
+                          ]}
+                        >
+                          {group.is_required ? 'บังคับเลือก' : 'ไม่บังคับ'} • {group.options.length} รายการ
+                        </Text>
+                      </View>
+                      {can('can_edit_menu_catalog') && (
+                        <TouchableOpacity
+                          style={styles.optionCardEditBadge}
+                          onPress={() => openEditGroupModal(group)}
+                          activeOpacity={0.8}
+                        >
+                          <TabIcon name="edit" size={13} color={MERCHANT_COLORS.navy} />
+                          <Text style={styles.optionCardEditBadgeText}>แก้ไข</Text>
+                        </TouchableOpacity>
+                      )}
                     </View>
                   </View>
                   <View style={styles.optionPillsWrap}>
@@ -957,15 +1064,17 @@ export default function MerchantMenuScreen() {
             )}
           </ScrollView>
 
-          <View style={styles.stickyToolbar}>
-            <TouchableOpacity
-              style={[styles.toolbarBtn, styles.toolbarAddBtn, { flex: 1 }]}
-              onPress={() => openAddGroupModal()}
-            >
-              <Text style={styles.toolbarAddIcon}>+</Text>
-              <Text style={styles.toolbarAddLabel}>เพิ่มกลุ่มตัวเลือกเสริม</Text>
-            </TouchableOpacity>
-          </View>
+          {can('can_edit_menu_catalog') && (
+            <View style={styles.stickyToolbar}>
+              <TouchableOpacity
+                style={[styles.toolbarBtn, styles.toolbarAddBtn, { flex: 1 }]}
+                onPress={() => openAddGroupModal()}
+              >
+                <Text style={styles.toolbarAddIcon}>+</Text>
+                <Text style={styles.toolbarAddLabel}>เพิ่มกลุ่มตัวเลือกเสริม</Text>
+              </TouchableOpacity>
+            </View>
+          )}
         </>
       )}
 
@@ -1289,96 +1398,172 @@ export default function MerchantMenuScreen() {
         onRequestClose={() => setGroupModalVisible(false)}
       >
         <SafeAreaView style={styles.modalSafe}>
-          <View style={styles.modalTopBar}>
-            <TouchableOpacity onPress={() => setGroupModalVisible(false)} style={styles.backBtn}>
-              <Text style={styles.backArrow}>✕</Text>
-            </TouchableOpacity>
-            <Text style={styles.modalTopTitle}>
-              {editingGroup ? 'แก้ไขกลุ่มตัวเลือกเสริม' : 'สร้างกลุ่มตัวเลือกเสริม'}
-            </Text>
-            <View style={{ width: 38 }} />
-          </View>
-
-          <ScrollView style={styles.modalScroll} contentContainerStyle={styles.modalScrollContent}>
-            <Text style={styles.fieldLabel}>ชื่อกลุ่มตัวเลือก *</Text>
-            <TextInput
-              style={styles.textInput}
-              placeholder="เช่น ระดับความหวาน, ท็อปปิ้งเสริม"
-              placeholderTextColor={MERCHANT_COLORS.textSubtle}
-              value={groupName}
-              onChangeText={setGroupName}
-            />
-
-            <View style={styles.switchRow}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.switchTitle}>บังคับให้ลูกค้าเลือก</Text>
-                <Text style={styles.switchSub}>ลูกค้าต้องเลือกอย่างน้อย 1 รายการก่อนสั่ง</Text>
-              </View>
-              <DumriSwitch value={groupRequired} onValueChange={setGroupRequired} />
-            </View>
-
-            <Text style={styles.fieldLabel}>รายการตัวเลือก ({groupOptions.length})</Text>
-            {groupOptions.map((opt) => (
-              <View key={opt.id} style={styles.optionEditRow}>
-                <Text style={styles.optionEditName}>{opt.name}</Text>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                  <Text style={styles.optionEditPrice}>+฿{opt.extra_price}</Text>
-                  <TouchableOpacity
-                    onPress={() =>
-                      setGroupOptions((prev) => prev.filter((o) => o.id !== opt.id))
-                    }
-                  >
-                    <Text style={{ color: MERCHANT_COLORS.red, ...makeFontStyle('800') }}>ลบ</Text>
-                  </TouchableOpacity>
-                </View>
-              </View>
-            ))}
-
-            <View style={styles.addOptionRow}>
-              <TextInput
-                style={[styles.textInput, { flex: 1.6, marginBottom: 0 }]}
-                placeholder="ชื่อตัวเลือก เช่น หวานน้อย"
-                placeholderTextColor={MERCHANT_COLORS.textSubtle}
-                value={newOptName}
-                onChangeText={setNewOptName}
-              />
-              <TextInput
-                style={[styles.textInput, { flex: 0.8, marginBottom: 0 }]}
-                placeholder="+฿0"
-                placeholderTextColor={MERCHANT_COLORS.textSubtle}
-                keyboardType="numeric"
-                value={newOptPrice}
-                onChangeText={setNewOptPrice}
-              />
-              <TouchableOpacity style={styles.addOptMiniBtn} onPress={handleAddOptionRow}>
-                <Text style={styles.addOptMiniText}>+ เพิ่ม</Text>
+          <KeyboardAvoidingView
+            style={{ flex: 1 }}
+            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          >
+            <View style={styles.modalTopBar}>
+              <TouchableOpacity onPress={() => setGroupModalVisible(false)} style={styles.backBtn}>
+                <Text style={styles.backArrow}>✕</Text>
               </TouchableOpacity>
+              <Text style={styles.modalTopTitle}>
+                {editingGroup ? 'แก้ไขกลุ่มตัวเลือกเสริม' : 'สร้างกลุ่มตัวเลือกเสริม'}
+              </Text>
+              <View style={{ width: 38 }} />
             </View>
-          </ScrollView>
 
-          <View style={[styles.modalBottomBar, { paddingBottom: sheetBottomPad }]}>
-            {editingGroup && (
+            <ScrollView
+              style={styles.modalScroll}
+              contentContainerStyle={styles.modalScrollContent}
+              keyboardShouldPersistTaps="handled"
+            >
+              <Text style={styles.fieldLabel}>ชื่อกลุ่มตัวเลือก *</Text>
+              <TextInput
+                style={styles.textInput}
+                placeholder="เช่น ระดับความหวาน, ท็อปปิ้งเสริม"
+                placeholderTextColor={MERCHANT_COLORS.textSubtle}
+                value={groupName}
+                onChangeText={setGroupName}
+              />
+
+              <View style={styles.switchRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.switchTitle}>บังคับให้ลูกค้าเลือก</Text>
+                  <Text style={styles.switchSub}>ลูกค้าต้องเลือกอย่างน้อย 1 รายการก่อนสั่ง</Text>
+                </View>
+                <DumriSwitch value={groupRequired} onValueChange={setGroupRequired} />
+              </View>
+
+              <Text style={styles.fieldLabel}>รายการตัวเลือก ({groupOptions.length})</Text>
+              {groupOptions.map((opt) =>
+                editingOptId === opt.id ? (
+                  <View key={opt.id} style={styles.optionInlineEditBox}>
+                    <View style={styles.addOptionRow}>
+                      <TextInput
+                        style={[styles.textInput, { flex: 1.6, marginBottom: 0 }]}
+                        placeholder="ชื่อตัวเลือก"
+                        placeholderTextColor={MERCHANT_COLORS.textSubtle}
+                        value={editingOptName}
+                        onChangeText={setEditingOptName}
+                        autoFocus
+                      />
+                      <TextInput
+                        style={[styles.textInput, { flex: 0.75, marginBottom: 0 }]}
+                        placeholder="+฿0"
+                        placeholderTextColor={MERCHANT_COLORS.textSubtle}
+                        keyboardType="numeric"
+                        value={editingOptPrice}
+                        onChangeText={setEditingOptPrice}
+                      />
+                    </View>
+                    <View style={styles.optionInlineActionsRow}>
+                      <TouchableOpacity
+                        style={styles.optionInlineCancelBtn}
+                        onPress={cancelEditOptionRow}
+                        activeOpacity={0.8}
+                      >
+                        <Text style={styles.optionInlineCancelText}>ยกเลิก</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={styles.addOptMiniBtn}
+                        onPress={commitEditOptionRow}
+                        activeOpacity={0.8}
+                      >
+                        <Text style={styles.addOptMiniText}>บันทึก</Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                ) : (
+                  <View key={opt.id} style={styles.optionEditRow}>
+                    <TouchableOpacity
+                      style={styles.optionEditMainTouch}
+                      onPress={() => startEditOptionRow(opt)}
+                      activeOpacity={0.75}
+                    >
+                      <Text style={styles.optionEditName} numberOfLines={1}>
+                        {opt.name}
+                      </Text>
+                      <Text style={styles.optionEditPrice}>+฿{opt.extra_price}</Text>
+                    </TouchableOpacity>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                      <TouchableOpacity
+                        style={styles.optionRowEditBtn}
+                        onPress={() => startEditOptionRow(opt)}
+                        activeOpacity={0.8}
+                      >
+                        <Text style={styles.optionRowEditBtnText}>แก้ไข</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        onPress={() => {
+                          setGroupOptions((prev) => prev.filter((o) => o.id !== opt.id));
+                          if (editingOptId === opt.id) resetOptionRowEdit();
+                        }}
+                      >
+                        <Text style={{ color: MERCHANT_COLORS.red, ...makeFontStyle('800') }}>
+                          ลบ
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                )
+              )}
+
+              <View style={styles.addOptionRow}>
+                <TextInput
+                  style={[styles.textInput, { flex: 1.6, marginBottom: 0 }]}
+                  placeholder="ชื่อตัวเลือก เช่น หวานน้อย"
+                  placeholderTextColor={MERCHANT_COLORS.textSubtle}
+                  value={newOptName}
+                  onChangeText={setNewOptName}
+                />
+                <TextInput
+                  style={[styles.textInput, { flex: 0.8, marginBottom: 0 }]}
+                  placeholder="+฿0"
+                  placeholderTextColor={MERCHANT_COLORS.textSubtle}
+                  keyboardType="numeric"
+                  value={newOptPrice}
+                  onChangeText={setNewOptPrice}
+                />
+                <TouchableOpacity style={styles.addOptMiniBtn} onPress={handleAddOptionRow}>
+                  <Text style={styles.addOptMiniText}>+ เพิ่ม</Text>
+                </TouchableOpacity>
+              </View>
+            </ScrollView>
+
+            <View style={[styles.modalBottomBar, { paddingBottom: sheetBottomPad }]}>
+              {editingGroup && (
+                <TouchableOpacity
+                  style={styles.deleteBtn}
+                  onPress={async () => {
+                    if (!merchantId) return;
+                    await MenuService.deleteOptionGroup(editingGroup.id, merchantId);
+                    resetOptionRowEdit();
+                    setGroupModalVisible(false);
+                  }}
+                >
+                  <Text style={styles.deleteBtnText}>ลบกลุ่ม</Text>
+                </TouchableOpacity>
+              )}
               <TouchableOpacity
-                style={styles.deleteBtn}
-                onPress={async () => {
-                  if (!merchantId) return;
-                  await MenuService.deleteOptionGroup(editingGroup.id, merchantId);
+                style={styles.cancelModalBtn}
+                onPress={() => {
+                  resetOptionRowEdit();
                   setGroupModalVisible(false);
                 }}
               >
-                <Text style={styles.deleteBtnText}>ลบกลุ่ม</Text>
+                <Text style={styles.cancelModalText}>ยกเลิก</Text>
               </TouchableOpacity>
-            )}
-            <TouchableOpacity
-              style={styles.saveModalBtn}
-              onPress={handleSaveGroup}
-              disabled={savingGroup}
-            >
-              <Text style={styles.saveModalText}>
-                {savingGroup ? 'กำลังบันทึก...' : 'บันทึกกลุ่มตัวเลือก'}
-              </Text>
-            </TouchableOpacity>
-          </View>
+              <TouchableOpacity
+                style={styles.saveModalBtn}
+                onPress={handleSaveGroup}
+                disabled={savingGroup}
+              >
+                <Text style={styles.saveModalText}>
+                  {savingGroup ? 'กำลังบันทึก...' : 'บันทึกกลุ่มตัวเลือก'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </KeyboardAvoidingView>
         </SafeAreaView>
       </Modal>
 
@@ -1864,6 +2049,22 @@ const styles = StyleSheet.create({
     color: MERCHANT_COLORS.textPrimary,
     ...makeFontStyle('800'),
   },
+  optionCardEditBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: MERCHANT_RADIUS.pill,
+    backgroundColor: MERCHANT_COLORS.goldTint,
+    borderWidth: 1,
+    borderColor: MERCHANT_COLORS.goldDeep,
+  },
+  optionCardEditBadgeText: {
+    fontSize: 11,
+    color: MERCHANT_COLORS.navy,
+    ...makeFontStyle('800'),
+  },
   reqBadge: {
     paddingHorizontal: 8,
     paddingVertical: 3,
@@ -2238,7 +2439,16 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: MERCHANT_COLORS.divider,
   },
+  optionEditMainTouch: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginRight: 10,
+    gap: 8,
+  },
   optionEditName: {
+    flex: 1,
     fontSize: 14,
     color: MERCHANT_COLORS.textPrimary,
     ...makeFontStyle('600'),
@@ -2246,6 +2456,46 @@ const styles = StyleSheet.create({
   optionEditPrice: {
     fontSize: 13,
     color: MERCHANT_COLORS.emerald,
+    ...makeFontStyle('700'),
+  },
+  optionRowEditBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: MERCHANT_RADIUS.sm,
+    borderWidth: 1,
+    borderColor: MERCHANT_COLORS.border,
+    backgroundColor: MERCHANT_COLORS.surfaceMuted,
+  },
+  optionRowEditBtnText: {
+    fontSize: 12,
+    color: MERCHANT_COLORS.navy,
+    ...makeFontStyle('700'),
+  },
+  optionInlineEditBox: {
+    backgroundColor: MERCHANT_COLORS.goldTint,
+    borderWidth: 1,
+    borderColor: MERCHANT_COLORS.goldDeep,
+    borderRadius: MERCHANT_RADIUS.md,
+    padding: 10,
+    marginVertical: 6,
+    gap: 8,
+  },
+  optionInlineActionsRow: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 8,
+  },
+  optionInlineCancelBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: MERCHANT_RADIUS.sm,
+    borderWidth: 1,
+    borderColor: MERCHANT_COLORS.borderStrong,
+    backgroundColor: MERCHANT_COLORS.surface,
+  },
+  optionInlineCancelText: {
+    fontSize: 13,
+    color: MERCHANT_COLORS.textSecondary,
     ...makeFontStyle('700'),
   },
   addOptionRow: {

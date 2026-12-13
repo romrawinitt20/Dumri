@@ -134,3 +134,69 @@ export function flattenSelectedGroupOptions(
 
   return result;
 }
+
+/**
+ * Updates a single option's name and extra price in-place by ID while keeping list order intact.
+ */
+export function updateOptionInList(
+  options: MenuItemOption[],
+  optionId: number,
+  patch: { name: string; extra_price: number | string }
+): MenuItemOption[] {
+  const cleanName = String(patch.name || '').trim();
+  if (!cleanName) return options;
+
+  const parsedPrice = Number(patch.extra_price);
+  const safePrice = Number.isFinite(parsedPrice) && parsedPrice > 0 ? parsedPrice : 0;
+
+  return options.map((opt) =>
+    opt.id === optionId
+      ? {
+          ...opt,
+          name: cleanName,
+          extra_price: safePrice,
+        }
+      : opt
+  );
+}
+
+/**
+ * Checks whether a menu item references a StoreOptionGroup by ID, current name, or previous name (post-rename).
+ */
+export function matchesOptionGroupOnMenuItem(
+  item: { option_group_ids?: number[]; option_groups?: MenuItemOptionGroup[] },
+  groupId: number,
+  currentName: string,
+  previousName?: string
+): boolean {
+  const byId = Boolean(item.option_group_ids && item.option_group_ids.includes(groupId));
+  const currentLower = currentName.trim().toLowerCase();
+  const prevLower = previousName ? previousName.trim().toLowerCase() : '';
+
+  const byCurrentName = Boolean(
+    currentLower &&
+      item.option_groups?.some((g) => g.name.trim().toLowerCase() === currentLower)
+  );
+  const byPreviousName = Boolean(
+    prevLower &&
+      item.option_groups?.some((g) => g.name.trim().toLowerCase() === prevLower)
+  );
+
+  return byId || byCurrentName || byPreviousName;
+}
+
+/**
+ * Filters option groups by group name or any nested option label matching the search query.
+ */
+export function filterOptionGroupsByQuery<
+  T extends { name: string; options: Array<{ name: string }> },
+>(groups: T[], query: string): T[] {
+  const q = String(query || '').trim().toLowerCase();
+  if (!q) return groups;
+
+  return groups.filter(
+    (g) =>
+      g.name.toLowerCase().includes(q) ||
+      g.options.some((opt) => opt.name.toLowerCase().includes(q))
+  );
+}
