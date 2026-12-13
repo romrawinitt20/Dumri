@@ -44,6 +44,11 @@ import {
 import { RiderProfileService } from '../../src/services/riderProfileService';
 import { RiderCreditWalletService } from '../../src/services/riderCreditWalletService';
 import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
+import {
+  formatClockHHMM,
+  formatScheduledTimeThai,
+  isScheduledOrderReadyForRiderDispatch,
+} from '../../src/utils/scheduledOrder';
 import type { AppRole, RiderProfile } from '../../src/types/database.types';
 
 type AvailableJob = {
@@ -63,6 +68,9 @@ type AvailableJob = {
   payment_method: string;
   item_count: number;
   ready_at: string;
+  is_scheduled?: boolean;
+  scheduled_for?: string;
+  rider_dispatch_at?: string;
 };
 
 export default function RiderHomeScreen() {
@@ -228,6 +236,7 @@ export default function RiderHomeScreen() {
 
   const isJobForMe = (order: any) => {
     if (!order) return false;
+    if (!isScheduledOrderReadyForRiderDispatch(order, Date.now())) return false;
     if (order.delivery_mode === 'pickup') return false;
     if (order.status === 'delivered' || order.status === 'completed' || order.status === 'cancelled') {
       return false;
@@ -287,6 +296,9 @@ export default function RiderHomeScreen() {
       payment_method: o.payment_method,
       item_count: (o.items || []).reduce((s: number, it: any) => s + (it.quantity || 1), 0),
       ready_at: o.placed_at,
+      is_scheduled: Boolean(o.is_scheduled),
+      scheduled_for: o.scheduled_for || undefined,
+      rider_dispatch_at: o.rider_dispatch_at || undefined,
     };
   };
 
@@ -486,14 +498,27 @@ export default function RiderHomeScreen() {
         .filter((o) => isJobForMe(o))
         .map((o) => toAvailableJob(o));
 
+      const ordersById = new Map(orders.map((o) => [Number(o.id), o]));
       available = available
-        .filter((j) => !acceptedJobIdsRef.current.has(j.id) && !dismissedJobIds.current.has(j.id))
-        .map((j) => ({
-          ...j,
-          rider_to_shop_km: Number(
-            calculateDistanceKm(coords.lat, coords.lng, j.shop_lat || 16.9688, j.shop_lng || 103.2185).toFixed(1)
-          ),
-        }));
+        .filter((j) => {
+          if (acceptedJobIdsRef.current.has(j.id) || dismissedJobIds.current.has(j.id)) {
+            return false;
+          }
+          const matchedOrder = ordersById.get(Number(j.id));
+          return isScheduledOrderReadyForRiderDispatch(matchedOrder || j, Date.now());
+        })
+        .map((j) => {
+          const matchedOrder = ordersById.get(Number(j.id));
+          return {
+            ...j,
+            is_scheduled: Boolean(matchedOrder?.is_scheduled || j.is_scheduled),
+            scheduled_for: matchedOrder?.scheduled_for || j.scheduled_for,
+            rider_dispatch_at: matchedOrder?.rider_dispatch_at || j.rider_dispatch_at,
+            rider_to_shop_km: Number(
+              calculateDistanceKm(coords.lat, coords.lng, j.shop_lat || 16.9688, j.shop_lng || 103.2185).toFixed(1)
+            ),
+          };
+        });
 
       const seenIds = new Set(available.map((j) => j.id));
       demoAvailable.forEach((dj) => {
@@ -1436,6 +1461,13 @@ export default function RiderHomeScreen() {
                         ? `ผู้โดยสาร 1 ท่าน • รวม ฿${job.total_amount} (📱 จ่ายแล้ว)`
                         : `จำนวน ${job.item_count} รายการ • รวม ฿${job.total_amount} (${job.payment_method === 'cash' ? '💵 รับเงินสด' : '📱 จ่ายแล้ว'})`}
                     </Text>
+                    {Boolean(job.is_scheduled && job.scheduled_for) && (
+                      <View style={styles.scheduledJobBadge}>
+                        <Text style={styles.scheduledJobBadgeText}>
+                          📅 สั่งล่วงหน้า • ส่งลูกค้า {formatScheduledTimeThai(job.scheduled_for)} (เข้ารับก่อน 40 นาที • {formatClockHHMM(job.rider_dispatch_at)} น.)
+                        </Text>
+                      </View>
+                    )}
                   </View>
                   <View style={styles.payoutBadge}>
                     <Text style={styles.payoutLabel}>
@@ -1542,6 +1574,13 @@ export default function RiderHomeScreen() {
             <Text style={styles.incomingJobShop}>
               {incomingJobAlert?.shop_name || (incomingJobAlert?.order_type === 'ride' ? 'บริการเรียกรถ Dumri Ride' : 'ร้านอาหาร Dum-Ri')}
             </Text>
+            {Boolean(incomingJobAlert?.is_scheduled && incomingJobAlert?.scheduled_for) && (
+              <View style={[styles.scheduledJobBadge, { marginBottom: 8 }]}>
+                <Text style={styles.scheduledJobBadgeText}>
+                  📅 งานสั่งล่วงหน้า • ส่งลูกค้า {formatScheduledTimeThai(incomingJobAlert?.scheduled_for)} (เข้ารับก่อน 40 นาที)
+                </Text>
+              </View>
+            )}
             <Text style={styles.incomingJobPickup} numberOfLines={1}>
               {incomingJobAlert?.order_type === 'ride'
                 ? `📍 จุดรับผู้โดยสาร: ${incomingJobAlert?.shop_address || 'จุดรับผู้โดยสาร'}`
@@ -3001,5 +3040,20 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
     color: '#0F172A',
+  },
+  scheduledJobBadge: {
+    marginTop: 6,
+    backgroundColor: '#EEF2FF',
+    borderWidth: 1,
+    borderColor: '#C7D2FE',
+    borderRadius: 8,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    alignSelf: 'flex-start',
+  },
+  scheduledJobBadgeText: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#3730A3',
   },
 });

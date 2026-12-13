@@ -1,0 +1,248 @@
+import type { MerchantDaySchedule } from '../services/merchantHoursService';
+
+export const SCHEDULED_RIDER_DISPATCH_BEFORE_MIN = 40;
+export const SCHEDULED_MERCHANT_ALERT_BEFORE_RIDER_MIN = 15;
+export const SCHEDULED_MERCHANT_ALERT_BEFORE_DELIVERY_MIN =
+  SCHEDULED_RIDER_DISPATCH_BEFORE_MIN + SCHEDULED_MERCHANT_ALERT_BEFORE_RIDER_MIN; // 55 min
+export const SCHEDULED_MIN_LEAD_TIME_MIN = 60;
+export const SCHEDULED_SERVER_GRACE_MIN = 55;
+export const SCHEDULED_MAX_LEAD_TIME_HOURS = 72;
+export const SCHEDULED_SLOT_STEP_MIN = 15;
+
+export interface ScheduledOrderTimestamps {
+  scheduledForIso: string;
+  riderDispatchAtIso: string;
+  merchantAlertAtIso: string;
+}
+
+export interface ScheduledTimeSlotOption {
+  value: string;
+  label: string;
+  sublabel: string;
+  scheduledForIso: string;
+  riderDispatchHHMM: string;
+  merchantAlertHHMM: string;
+}
+
+export interface ScheduledOrderLike {
+  is_scheduled?: boolean | null;
+  status?: string | null;
+  scheduled_for?: string | null;
+  merchant_alert_at?: string | null;
+  rider_dispatch_at?: string | null;
+  merchant_scheduled_notified_at?: string | null;
+  rider_scheduled_dispatched_at?: string | null;
+  accepted_at?: string | null;
+  rider_id?: number | null;
+}
+
+function toValidDate(raw?: string | Date | null): Date | null {
+  if (!raw) return null;
+  const d = raw instanceof Date ? new Date(raw.getTime()) : new Date(raw);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+export function formatClockHHMM(raw?: string | Date | null): string {
+  const d = toValidDate(raw);
+  if (!d) return '--:--';
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+export function formatScheduledTimeThai(
+  raw?: string | Date | null,
+  now: Date = new Date()
+): string {
+  const d = toValidDate(raw);
+  if (!d) return '';
+  const hhmm = formatClockHHMM(d);
+
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const targetStart = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const diffDays = Math.round((targetStart - todayStart) / 86_400_000);
+
+  if (diffDays === 0) return `วันนี้ ${hhmm} น.`;
+  if (diffDays === 1) return `พรุ่งนี้ ${hhmm} น.`;
+
+  const datePart = d.toLocaleDateString('th-TH', { day: 'numeric', month: 'short' });
+  return `${datePart} ${hhmm} น.`;
+}
+
+/**
+ * Given target receive timestamp `T`:
+ * - riderDispatchAt = T - 40 min
+ * - merchantAlertAt = T - 55 min (15 min before rider pickup dispatch)
+ */
+export function computeScheduledOrderTimestamps(
+  scheduledFor: string | Date
+): ScheduledOrderTimestamps | null {
+  const target = toValidDate(scheduledFor);
+  if (!target) return null;
+
+  const targetMs = target.getTime();
+  const riderMs = targetMs - SCHEDULED_RIDER_DISPATCH_BEFORE_MIN * 60_000;
+  const merchantMs = targetMs - SCHEDULED_MERCHANT_ALERT_BEFORE_DELIVERY_MIN * 60_000;
+
+  return {
+    scheduledForIso: new Date(targetMs).toISOString(),
+    riderDispatchAtIso: new Date(riderMs).toISOString(),
+    merchantAlertAtIso: new Date(merchantMs).toISOString(),
+  };
+}
+
+export function validateScheduledOrderTime(
+  scheduledFor?: string | Date | null,
+  nowMs: number = Date.now()
+): {
+  valid: boolean;
+  error?: string;
+  timestamps?: ScheduledOrderTimestamps;
+} {
+  const target = toValidDate(scheduledFor);
+  if (!target) {
+    return { valid: false, error: 'กรุณาเลือกวันและเวลาที่ต้องการรับอาหารล่วงหน้า' };
+  }
+
+  const diffMs = target.getTime() - nowMs;
+  if (diffMs < SCHEDULED_SERVER_GRACE_MIN * 60_000) {
+    return {
+      valid: false,
+      error: `กรุณาเลือกเวลาสั่งล่วงหน้าอย่างน้อย ${SCHEDULED_MIN_LEAD_TIME_MIN} นาทีจากเวลาปัจจุบัน`,
+    };
+  }
+  if (diffMs > SCHEDULED_MAX_LEAD_TIME_HOURS * 3_600_000) {
+    return {
+      valid: false,
+      error: `สามารถสั่งล่วงหน้าได้สูงสุดไม่เกิน ${SCHEDULED_MAX_LEAD_TIME_HOURS} ชั่วโมง`,
+    };
+  }
+
+  const timestamps = computeScheduledOrderTimestamps(target);
+  if (!timestamps) {
+    return { valid: false, error: 'รูปแบบเวลานัดรับไม่ถูกต้อง' };
+  }
+
+  return { valid: true, timestamps };
+}
+
+function parseMinutesOfDay(hhmm?: string | null, fallbackMin = 8 * 60): number {
+  const m = String(hhmm || '').trim().match(/^(\d{1,2}):(\d{2})/);
+  if (!m) return fallbackMin;
+  const hh = Math.min(23, Math.max(0, Number(m[1])));
+  const mm = Math.min(59, Math.max(0, Number(m[2])));
+  return hh * 60 + mm;
+}
+
+/**
+ * Generates 15-minute `CompactSelectDropdown` slots for a target day (`0` = today, `1` = tomorrow)
+ * bounded by merchant opening hours and minimum 60-minute lead time.
+ */
+export function buildScheduledTimeSlots(params: {
+  dayOffset: 0 | 1;
+  now?: Date;
+  schedules?: MerchantDaySchedule[] | null;
+  stepMin?: number;
+}): ScheduledTimeSlotOption[] {
+  const now = params.now ? new Date(params.now.getTime()) : new Date();
+  const stepMin = Math.max(5, Math.floor(params.stepMin || SCHEDULED_SLOT_STEP_MIN));
+  const minTargetMs = now.getTime() + SCHEDULED_MIN_LEAD_TIME_MIN * 60_000;
+  const maxTargetMs = now.getTime() + SCHEDULED_MAX_LEAD_TIME_HOURS * 3_600_000;
+
+  const targetDay = new Date(now.getFullYear(), now.getMonth(), now.getDate() + params.dayOffset);
+  const weekday = targetDay.getDay();
+  const schedules = Array.isArray(params.schedules) ? params.schedules : [];
+  const daySched = schedules.find((s) => s.weekday === weekday);
+
+  if (schedules.length > 0 && daySched && daySched.is_open === false) {
+    return [];
+  }
+
+  const openMin = daySched ? parseMinutesOfDay(daySched.open_time, 8 * 60) : 8 * 60;
+  let closeMin = daySched ? parseMinutesOfDay(daySched.close_time, 21 * 60) : 21 * 60;
+  if (closeMin <= openMin) {
+    // Overnight closing (e.g. 18:00 - 02:00) extends into next morning
+    closeMin += 24 * 60;
+  }
+
+  // Allow delivery booking starting once kitchen + rider lead fits cleanly inside open hours
+  const firstCandidateMin = Math.ceil(openMin / stepMin) * stepMin;
+  const results: ScheduledTimeSlotOption[] = [];
+
+  for (let m = firstCandidateMin; m <= closeMin; m += stepMin) {
+    const slotDate = new Date(
+      targetDay.getFullYear(),
+      targetDay.getMonth(),
+      targetDay.getDate(),
+      Math.floor(m / 60),
+      m % 60,
+      0,
+      0
+    );
+    const slotMs = slotDate.getTime();
+    if (slotMs < minTargetMs || slotMs > maxTargetMs) continue;
+
+    const ts = computeScheduledOrderTimestamps(slotDate);
+    if (!ts) continue;
+
+    const hhmm = formatClockHHMM(slotDate);
+    const riderDispatchHHMM = formatClockHHMM(ts.riderDispatchAtIso);
+    const merchantAlertHHMM = formatClockHHMM(ts.merchantAlertAtIso);
+
+    results.push({
+      value: ts.scheduledForIso,
+      label: `รับ ${hhmm} น.`,
+      sublabel: `แจ้งร้าน ${merchantAlertHHMM} • ไรเดอร์เข้ารับ ${riderDispatchHHMM} น.`,
+      scheduledForIso: ts.scheduledForIso,
+      riderDispatchHHMM,
+      merchantAlertHHMM,
+    });
+  }
+
+  return results;
+}
+
+/**
+ * True once a scheduled order reaches `merchant_alert_at` (`T - 55m` = 15m before rider dispatch)
+ * or is already accepted/notified. Always true for normal immediate orders.
+ */
+export function isScheduledOrderReadyForMerchantAlert(
+  order: ScheduledOrderLike | null | undefined,
+  nowMs: number = Date.now()
+): boolean {
+  if (!order?.is_scheduled) return true;
+  if (order.merchant_scheduled_notified_at || order.accepted_at) return true;
+
+  const st = String(order.status || '').toLowerCase();
+  if (st && st !== 'placed' && st !== 'pending_payment') return true;
+
+  let alertMs = toValidDate(order.merchant_alert_at)?.getTime() ?? null;
+  if (alertMs === null && order.scheduled_for) {
+    const computed = computeScheduledOrderTimestamps(order.scheduled_for);
+    alertMs = computed ? new Date(computed.merchantAlertAtIso).getTime() : null;
+  }
+  if (alertMs === null) return true;
+
+  return nowMs >= alertMs;
+}
+
+/**
+ * True once a scheduled order reaches `rider_dispatch_at` (`T - 40m`)
+ * or `pg_cron` marked `rider_scheduled_dispatched_at`. Always true for immediate orders.
+ */
+export function isScheduledOrderReadyForRiderDispatch(
+  order: ScheduledOrderLike | null | undefined,
+  nowMs: number = Date.now()
+): boolean {
+  if (!order?.is_scheduled) return true;
+  if (order.rider_scheduled_dispatched_at || order.rider_id) return true;
+
+  let dispatchMs = toValidDate(order.rider_dispatch_at)?.getTime() ?? null;
+  if (dispatchMs === null && order.scheduled_for) {
+    const computed = computeScheduledOrderTimestamps(order.scheduled_for);
+    dispatchMs = computed ? new Date(computed.riderDispatchAtIso).getTime() : null;
+  }
+  if (dispatchMs === null) return true;
+
+  return nowMs >= dispatchMs;
+}

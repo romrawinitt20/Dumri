@@ -49,6 +49,18 @@ import {
 } from '../src/utils/vat';
 import { CleanLineIcon, ServiceTileSvgIcon } from '../src/components/CustomerGrabIcons';
 import { CustomerGoogleMapPinPicker } from '../src/components/CustomerGoogleMapPinPicker';
+import { CompactSelectDropdown } from '../src/components/CompactSelectDropdown';
+import {
+  MerchantHoursService,
+  type MerchantDaySchedule,
+} from '../src/services/merchantHoursService';
+import {
+  buildScheduledTimeSlots,
+  computeScheduledOrderTimestamps,
+  formatClockHHMM,
+  formatScheduledTimeThai,
+  validateScheduledOrderTime,
+} from '../src/utils/scheduledOrder';
 import { makeFontStyle } from '../src/theme/typography';
 import { Platform } from 'react-native';
 import type { PaymentMethod, StorePromotion } from '../src/types/database.types';
@@ -68,6 +80,9 @@ export default function CustomerCheckoutScreen() {
     orderNote,
     setOrderNote,
     requestCutlery,
+    orderScheduleMode,
+    scheduledForIso,
+    setOrderSchedule,
   } = useCart();
   const { coords: liveUserCoords, locationName: liveUserLocName } = useUserLocation();
   const sheetBottomPad = useSafeSheetPadding(18);
@@ -104,6 +119,18 @@ export default function CustomerCheckoutScreen() {
   const [shopPromos, setShopPromos] = useState<StorePromotion[]>([]);
   const [appliedPromoCode, setAppliedPromoCode] = useState('');
   const [merchantVat, setMerchantVat] = useState<MerchantVatConfig>(DEFAULT_MERCHANT_VAT_CONFIG);
+  const [merchantHours, setMerchantHours] = useState<MerchantDaySchedule[]>([]);
+  const [scheduleDayOffset, setScheduleDayOffset] = useState<0 | 1>(() => {
+    if (!scheduledForIso) return 0;
+    const d = new Date(scheduledForIso);
+    const now = new Date();
+    const diffDays = Math.round(
+      (new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() -
+        new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()) /
+        86_400_000
+    );
+    return diffDays >= 1 ? 1 : 0;
+  });
   const [shopCoords, setShopCoords] = useState<{ lat: number; lng: number }>(
     () =>
       (merchantId && merchantId > 0
@@ -122,6 +149,11 @@ export default function CustomerCheckoutScreen() {
     MerchantProfileService.getMerchantCoordinates(merchantId)
       .then((c) => {
         if (active) setShopCoords(c);
+      })
+      .catch(() => {});
+    MerchantHoursService.getHours(merchantId)
+      .then((hrs) => {
+        if (active) setMerchantHours(hrs);
       })
       .catch(() => {});
     return () => {
@@ -453,6 +485,17 @@ export default function CustomerCheckoutScreen() {
       return;
     }
 
+    if (orderScheduleMode === 'scheduled') {
+      const schedValidation = validateScheduledOrderTime(scheduledForIso);
+      if (!schedValidation.valid) {
+        showAlert(
+          'กรุณาเลือกเวลาสั่งล่วงหน้า',
+          schedValidation.error || 'กรุณาเลือกเวลารับอาหารล่วงหน้าอย่างน้อย 60 นาที'
+        );
+        return;
+      }
+    }
+
     const activeMerchantId = merchantId;
     const effectivePaymentMethod: PaymentMethod = isCashDisabled ? 'promptpay' : paymentMethod;
 
@@ -483,6 +526,7 @@ export default function CustomerCheckoutScreen() {
           dropAddress: activeAddress?.address_text || liveUserLocName || undefined,
           dropDetail: resolvedDropDetail,
           contactPhone: resolvedContactPhone,
+          scheduledFor: orderScheduleMode === 'scheduled' ? scheduledForIso : null,
         }
       );
 
@@ -546,6 +590,147 @@ export default function CustomerCheckoutScreen() {
             </Text>
           </TouchableOpacity>
         </View>
+
+        {/* Order Timing: Immediate vs Scheduled Pre-order */}
+        {(() => {
+          const slotOptions = buildScheduledTimeSlots({
+            dayOffset: scheduleDayOffset,
+            schedules: merchantHours,
+          });
+          const schedMeta = scheduledForIso ? computeScheduledOrderTimestamps(scheduledForIso) : null;
+          const toggleMode = (nextMode: 'now' | 'scheduled') => {
+            if (nextMode === 'now') {
+              setOrderSchedule('now', null);
+              return;
+            }
+            const todaySlots = buildScheduledTimeSlots({ dayOffset: 0, schedules: merchantHours });
+            if (todaySlots.length > 0) {
+              setScheduleDayOffset(0);
+              const keep =
+                scheduledForIso && todaySlots.some((s) => s.value === scheduledForIso)
+                  ? scheduledForIso
+                  : todaySlots[0].value;
+              setOrderSchedule('scheduled', keep);
+            } else {
+              const tomorrowSlots = buildScheduledTimeSlots({ dayOffset: 1, schedules: merchantHours });
+              setScheduleDayOffset(1);
+              setOrderSchedule('scheduled', tomorrowSlots[0]?.value || null);
+            }
+          };
+
+          return (
+            <View style={styles.scheduleCard}>
+              <Text style={styles.scheduleCardTitle}>⏰ เวลารับอาหาร</Text>
+              <View style={styles.scheduleModeRow}>
+                <TouchableOpacity
+                  style={[
+                    styles.scheduleModeBtn,
+                    orderScheduleMode === 'now' && styles.scheduleModeBtnActive,
+                  ]}
+                  onPress={() => toggleMode('now')}
+                  activeOpacity={0.85}
+                >
+                  <Text
+                    style={[
+                      styles.scheduleModeText,
+                      orderScheduleMode === 'now' && styles.scheduleModeTextActive,
+                    ]}
+                  >
+                    ⚡ สั่งทันที
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[
+                    styles.scheduleModeBtn,
+                    orderScheduleMode === 'scheduled' && styles.scheduleModeBtnActive,
+                  ]}
+                  onPress={() => toggleMode('scheduled')}
+                  activeOpacity={0.85}
+                >
+                  <Text
+                    style={[
+                      styles.scheduleModeText,
+                      orderScheduleMode === 'scheduled' && styles.scheduleModeTextActive,
+                    ]}
+                  >
+                    📅 สั่งล่วงหน้า
+                  </Text>
+                </TouchableOpacity>
+              </View>
+
+              {orderScheduleMode === 'scheduled' && (
+                <View style={styles.scheduleBody}>
+                  <View style={styles.scheduleDayRow}>
+                    {([
+                      { day: 0 as const, label: 'วันนี้' },
+                      { day: 1 as const, label: 'พรุ่งนี้' },
+                    ]).map((d) => {
+                      const active = scheduleDayOffset === d.day;
+                      return (
+                        <TouchableOpacity
+                          key={d.day}
+                          style={[styles.scheduleDayPill, active && styles.scheduleDayPillActive]}
+                          onPress={() => {
+                            setScheduleDayOffset(d.day);
+                            const nextSlots = buildScheduledTimeSlots({
+                              dayOffset: d.day,
+                              schedules: merchantHours,
+                            });
+                            setOrderSchedule('scheduled', nextSlots[0]?.value || null);
+                          }}
+                          activeOpacity={0.85}
+                        >
+                          <Text
+                            style={[
+                              styles.scheduleDayText,
+                              active && styles.scheduleDayTextActive,
+                            ]}
+                          >
+                            {d.label}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+
+                  <CompactSelectDropdown
+                    label="เลือกเวลานัดรับ *"
+                    title="เลือกเวลานัดรับล่วงหน้า"
+                    placeholder={
+                      slotOptions.length > 0
+                        ? 'เลือกเวลานัดรับ...'
+                        : 'ไม่มีรอบเวลาวันนี้ (ลองเลือกพรุ่งนี้)'
+                    }
+                    options={slotOptions.map((s) => ({
+                      value: s.value,
+                      label: s.label,
+                      sublabel: s.sublabel,
+                    }))}
+                    value={scheduledForIso || ''}
+                    onSelect={(val) => setOrderSchedule('scheduled', String(val))}
+                    disabled={slotOptions.length === 0}
+                  />
+
+                  {schedMeta ? (
+                    <View style={styles.scheduleTimelineBox}>
+                      <Text style={styles.scheduleTimelineLine}>
+                        📅 เวลานัดรับของลูกค้า: {formatScheduledTimeThai(schedMeta.scheduledForIso)}
+                      </Text>
+                      <Text style={styles.scheduleTimelineSub}>
+                        • แจ้งเข้าระบบร้านล่วงหน้า: {formatClockHHMM(schedMeta.merchantAlertAtIso)} น. (ก่อนไรเดอร์เข้ารับ 15 นาที)
+                      </Text>
+                      {!isPickup && (
+                        <Text style={styles.scheduleTimelineSub}>
+                          • เรียกไรเดอร์เข้ารับที่ร้าน: {formatClockHHMM(schedMeta.riderDispatchAtIso)} น. (ก่อนเวลานัดรับ 40 นาที)
+                        </Text>
+                      )}
+                    </View>
+                  ) : null}
+                </View>
+              )}
+            </View>
+          );
+        })()}
 
         {/* 1. Address Section OR Restaurant Pickup Highlight Card */}
         {isPickup ? (
@@ -1529,6 +1714,94 @@ const styles = StyleSheet.create({
     fontSize: 13.5,
     color: '#0F172A',
     marginBottom: 8,
+    ...makeFontStyle('500'),
+  },
+  scheduleCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    padding: 12,
+    marginBottom: 14,
+    gap: 8,
+  },
+  scheduleCardTitle: {
+    fontSize: 13.5,
+    color: '#0F172A',
+    ...makeFontStyle('800'),
+  },
+  scheduleModeRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  scheduleModeBtn: {
+    flex: 1,
+    paddingVertical: 9,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    backgroundColor: '#F8FAFC',
+    alignItems: 'center',
+  },
+  scheduleModeBtnActive: {
+    backgroundColor: '#0F172A',
+    borderColor: '#0F172A',
+  },
+  scheduleModeText: {
+    fontSize: 12.5,
+    color: '#475569',
+    ...makeFontStyle('700'),
+  },
+  scheduleModeTextActive: {
+    color: '#FACC15',
+    ...makeFontStyle('800'),
+  },
+  scheduleBody: {
+    gap: 8,
+    paddingTop: 2,
+  },
+  scheduleDayRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  scheduleDayPill: {
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    backgroundColor: '#FFFFFF',
+  },
+  scheduleDayPillActive: {
+    backgroundColor: '#FEF9C3',
+    borderColor: '#FACC15',
+  },
+  scheduleDayText: {
+    fontSize: 12,
+    color: '#475569',
+    ...makeFontStyle('700'),
+  },
+  scheduleDayTextActive: {
+    color: '#854D0E',
+    ...makeFontStyle('800'),
+  },
+  scheduleTimelineBox: {
+    backgroundColor: '#EFF6FF',
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+    borderRadius: 10,
+    padding: 10,
+    gap: 3,
+  },
+  scheduleTimelineLine: {
+    fontSize: 12.5,
+    color: '#1E3A8A',
+    ...makeFontStyle('800'),
+  },
+  scheduleTimelineSub: {
+    fontSize: 11.5,
+    color: '#1E40AF',
+    lineHeight: 16,
     ...makeFontStyle('500'),
   },
 });

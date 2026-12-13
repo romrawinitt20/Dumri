@@ -47,6 +47,17 @@ import { makeFontStyle } from '../src/theme/typography';
 import { useSafeSheetPadding } from '../src/hooks/useSafeSheetPadding';
 import { SafeRemoteImage } from '../src/components/SafeRemoteImage';
 import { sanitizeRemoteImageUrl } from '../src/utils/safeImageUrl';
+import { CompactSelectDropdown } from '../src/components/CompactSelectDropdown';
+import {
+  MerchantHoursService,
+  type MerchantDaySchedule,
+} from '../src/services/merchantHoursService';
+import {
+  buildScheduledTimeSlots,
+  computeScheduledOrderTimestamps,
+  formatClockHHMM,
+  formatScheduledTimeThai,
+} from '../src/utils/scheduledOrder';
 
 interface LiveShopInfo {
   id: number;
@@ -100,6 +111,8 @@ export default function ShopDetailScreen() {
   const [loadingReviews, setLoadingReviews] = useState<boolean>(false);
   const [settingsVersion, setSettingsVersion] = useState(0);
   const [merchantVat, setMerchantVat] = useState<MerchantVatConfig>(DEFAULT_MERCHANT_VAT_CONFIG);
+  const [merchantHours, setMerchantHours] = useState<MerchantDaySchedule[]>([]);
+  const [scheduleDayOffset, setScheduleDayOffset] = useState<0 | 1>(0);
   const sheetBottomPad = useSafeSheetPadding(16);
 
   useEffect(() => {
@@ -117,6 +130,11 @@ export default function ShopDetailScreen() {
 
     setLoadingShop(true);
     (async () => {
+      try {
+        const hrs = await MerchantHoursService.getHours(numericShopId);
+        if (mounted) setMerchantHours(hrs);
+      } catch {}
+
       try {
         const { data, error } = await supabase.rpc('fn_get_public_merchant', {
           p_merchant_id: numericShopId,
@@ -246,7 +264,18 @@ export default function ShopDetailScreen() {
     };
   }, [hasValidShopId, numericShopId]);
 
-  const { addItem, items: cartItems, itemCount, subtotal, merchantId: cartMerchantId, setCartMerchant, deliveryMode } = useCart();
+  const {
+    addItem,
+    items: cartItems,
+    itemCount,
+    subtotal,
+    merchantId: cartMerchantId,
+    setCartMerchant,
+    deliveryMode,
+    orderScheduleMode,
+    scheduledForIso,
+    setOrderSchedule,
+  } = useCart();
   const { coords } = useUserLocation();
 
   const currentCoords = coords || LAUNCH_HUB_COORDINATES.siThat;
@@ -258,6 +287,38 @@ export default function ShopDetailScreen() {
   const distQuote = resolveFoodDeliveryDistanceAndFee(shopCoords, currentCoords, deliveryMode);
   const realDistanceKm = distQuote.distanceKm;
   const realDeliveryFee = distQuote.realDeliveryFee;
+
+  const scheduleSlotOptions = buildScheduledTimeSlots({
+    dayOffset: scheduleDayOffset,
+    schedules: merchantHours,
+  });
+  const selectedScheduleMeta = scheduledForIso ? computeScheduledOrderTimestamps(scheduledForIso) : null;
+
+  const handleToggleOrderTiming = (nextMode: 'now' | 'scheduled') => {
+    if (nextMode === 'now') {
+      setOrderSchedule('now', null);
+      return;
+    }
+    const todaySlots = buildScheduledTimeSlots({ dayOffset: 0, schedules: merchantHours });
+    if (todaySlots.length > 0) {
+      setScheduleDayOffset(0);
+      const keep =
+        scheduledForIso && todaySlots.some((s) => s.value === scheduledForIso)
+          ? scheduledForIso
+          : todaySlots[0].value;
+      setOrderSchedule('scheduled', keep);
+      return;
+    }
+    const tomorrowSlots = buildScheduledTimeSlots({ dayOffset: 1, schedules: merchantHours });
+    setScheduleDayOffset(1);
+    setOrderSchedule('scheduled', tomorrowSlots[0]?.value || null);
+  };
+
+  const handleChangeScheduleDay = (nextDay: 0 | 1) => {
+    setScheduleDayOffset(nextDay);
+    const nextSlots = buildScheduledTimeSlots({ dayOffset: nextDay, schedules: merchantHours });
+    setOrderSchedule('scheduled', nextSlots[0]?.value || null);
+  };
   const isOutOfRange = distQuote.isOutOfRange;
   void settingsVersion;
 
@@ -722,6 +783,106 @@ export default function ShopDetailScreen() {
                 {deliveryMode === 'pickup' ? 'ฟรี ฿0' : `฿${realDeliveryFee}`}
               </Text>
             </View>
+          </View>
+
+          {/* Pre-order / Immediate Toggle Card */}
+          <View style={styles.scheduleBox}>
+            <View style={styles.scheduleModeRow}>
+              <TouchableOpacity
+                style={[
+                  styles.scheduleModeBtn,
+                  orderScheduleMode === 'now' && styles.scheduleModeBtnActive,
+                ]}
+                onPress={() => handleToggleOrderTiming('now')}
+                activeOpacity={0.85}
+              >
+                <Text
+                  style={[
+                    styles.scheduleModeText,
+                    orderScheduleMode === 'now' && styles.scheduleModeTextActive,
+                  ]}
+                >
+                  ⚡ สั่งทันที
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[
+                  styles.scheduleModeBtn,
+                  orderScheduleMode === 'scheduled' && styles.scheduleModeBtnActive,
+                ]}
+                onPress={() => handleToggleOrderTiming('scheduled')}
+                activeOpacity={0.85}
+              >
+                <Text
+                  style={[
+                    styles.scheduleModeText,
+                    orderScheduleMode === 'scheduled' && styles.scheduleModeTextActive,
+                  ]}
+                >
+                  📅 สั่งล่วงหน้า
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            {orderScheduleMode === 'scheduled' && (
+              <View style={styles.scheduleDetailWrap}>
+                <View style={styles.scheduleDayRow}>
+                  {([
+                    { day: 0 as const, label: 'วันนี้' },
+                    { day: 1 as const, label: 'พรุ่งนี้' },
+                  ]).map((d) => {
+                    const active = scheduleDayOffset === d.day;
+                    return (
+                      <TouchableOpacity
+                        key={d.day}
+                        style={[styles.scheduleDayPill, active && styles.scheduleDayPillActive]}
+                        onPress={() => handleChangeScheduleDay(d.day)}
+                        activeOpacity={0.85}
+                      >
+                        <Text
+                          style={[
+                            styles.scheduleDayText,
+                            active && styles.scheduleDayTextActive,
+                          ]}
+                        >
+                          {d.label}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+
+                <CompactSelectDropdown
+                  label="เลือกเวลาที่ต้องการรับอาหาร"
+                  title="เลือกเวลานัดรับล่วงหน้า"
+                  placeholder={
+                    scheduleSlotOptions.length > 0
+                      ? 'เลือกเวลานัดรับ...'
+                      : 'ไม่มีรอบเวลาวันนี้ (ลองเลือกพรุ่งนี้)'
+                  }
+                  options={scheduleSlotOptions.map((s) => ({
+                    value: s.value,
+                    label: s.label,
+                    sublabel: s.sublabel,
+                  }))}
+                  value={scheduledForIso || ''}
+                  onSelect={(val) => setOrderSchedule('scheduled', String(val))}
+                  disabled={scheduleSlotOptions.length === 0}
+                />
+
+                {selectedScheduleMeta ? (
+                  <Text style={styles.scheduleTimelineNote}>
+                    📅 นัดรับ {formatScheduledTimeThai(selectedScheduleMeta.scheduledForIso)} • แจ้งร้านทำอาหาร{' '}
+                    {formatClockHHMM(selectedScheduleMeta.merchantAlertAtIso)} น. • ไรเดอร์เข้ารับ{' '}
+                    {formatClockHHMM(selectedScheduleMeta.riderDispatchAtIso)} น. (ก่อน 40 นาที)
+                  </Text>
+                ) : (
+                  <Text style={styles.scheduleTimelineNote}>
+                    ⏰ ระบบจะแจ้งเตือนร้านค้าก่อนเวลาไรเดอร์เข้ารับ (40 นาทีก่อนเวลานัดรับ)
+                  </Text>
+                )}
+              </View>
+            )}
           </View>
 
           {isOutOfRange && (
@@ -1745,5 +1906,81 @@ const styles = StyleSheet.create({
   checkboxBoxActive: {
     backgroundColor: '#FDE047',
     borderColor: '#EAB308',
+  },
+  scheduleBox: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 14,
+    padding: 10,
+    marginBottom: 14,
+    gap: 8,
+  },
+  scheduleModeRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  scheduleModeBtn: {
+    flex: 1,
+    paddingVertical: 9,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+  },
+  scheduleModeBtnActive: {
+    backgroundColor: '#0F172A',
+    borderColor: '#0F172A',
+  },
+  scheduleModeText: {
+    fontSize: 12.5,
+    color: '#475569',
+    ...makeFontStyle('700'),
+  },
+  scheduleModeTextActive: {
+    color: '#FACC15',
+    ...makeFontStyle('800'),
+  },
+  scheduleDetailWrap: {
+    gap: 8,
+    paddingTop: 4,
+  },
+  scheduleDayRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  scheduleDayPill: {
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    backgroundColor: '#FFFFFF',
+  },
+  scheduleDayPillActive: {
+    backgroundColor: '#FEF9C3',
+    borderColor: '#FACC15',
+  },
+  scheduleDayText: {
+    fontSize: 12,
+    color: '#475569',
+    ...makeFontStyle('700'),
+  },
+  scheduleDayTextActive: {
+    color: '#854D0E',
+    ...makeFontStyle('800'),
+  },
+  scheduleTimelineNote: {
+    fontSize: 11.5,
+    color: '#334155',
+    lineHeight: 17,
+    backgroundColor: '#EFF6FF',
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    ...makeFontStyle('600'),
   },
 });

@@ -45,6 +45,9 @@ type CartContextType = {
   setOrderNote: (note: string) => void;
   requestCutlery: boolean;
   setRequestCutlery: (req: boolean) => void;
+  orderScheduleMode: 'now' | 'scheduled';
+  scheduledForIso: string | null;
+  setOrderSchedule: (mode: 'now' | 'scheduled', scheduledForIso: string | null) => void;
 };
 
 const CartContext = createContext<CartContextType | undefined>(undefined);
@@ -56,6 +59,13 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   const [items, setItems] = useState<CartItem[]>([]);
   const [orderNote, setOrderNote] = useState<string>('');
   const [requestCutlery, setRequestCutlery] = useState<boolean>(false);
+  const [orderScheduleMode, setOrderScheduleMode] = useState<'now' | 'scheduled'>('now');
+  const [scheduledForIso, setScheduledForIso] = useState<string | null>(null);
+
+  const setOrderSchedule = (mode: 'now' | 'scheduled', nextIso: string | null) => {
+    setOrderScheduleMode(mode);
+    setScheduledForIso(mode === 'scheduled' ? nextIso : null);
+  };
 
   const setCartMerchant = (id: number, name: string) => {
     if (merchantId !== id) {
@@ -63,6 +73,8 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       setItems([]);
       setOrderNote('');
       setRequestCutlery(false);
+      setOrderScheduleMode('now');
+      setScheduledForIso(null);
     }
     setMerchantId(id);
     setMerchantName(name);
@@ -191,6 +203,8 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     setMerchantName(null);
     setOrderNote('');
     setRequestCutlery(false);
+    setOrderScheduleMode('now');
+    setScheduledForIso(null);
   };
 
   const itemCount = useMemo(() => items.reduce((sum, i) => sum + i.quantity, 0), [items]);
@@ -233,6 +247,9 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         setOrderNote,
         requestCutlery,
         setRequestCutlery,
+        orderScheduleMode,
+        scheduledForIso,
+        setOrderSchedule,
       }}
     >
       {children}

@@ -23,6 +23,10 @@ import {
   MAX_FOOD_DELIVERY_DISTANCE_KM,
   resolveFoodDeliveryDistanceAndFee,
 } from '../utils/pricing';
+import {
+  computeScheduledOrderTimestamps,
+  validateScheduledOrderTime,
+} from '../utils/scheduledOrder';
 
 export type OrderQuote = {
   distance_km: number;
@@ -151,6 +155,7 @@ export async function placeOrder(
     dropAddress?: string;
     dropDetail?: string;
     contactPhone?: string;
+    scheduledFor?: string | null;
   }
 ): Promise<number> {
   if (!Array.isArray(items) || items.length === 0) {
@@ -190,10 +195,19 @@ export async function placeOrder(
     await PlatformSecurityGuard.assertCustomerNotBanned(addrPreCheck.contact_phone);
   }
 
-  // Security Check #2 (Anti-Stale-Cart): Block checkout if merchant closed their shop
-  const shopIsOpen = await PlatformSecurityGuard.isMerchantOpen(merchantId);
-  if (!shopIsOpen) {
-    throw new Error('ร้านค้าปิดรับออเดอร์ชั่วคราวแล้ว ไม่สามารถสั่งซื้อได้ในขณะนี้');
+  const scheduledForRaw = options?.scheduledFor ? String(options.scheduledFor).trim() : null;
+  const scheduledCheck = scheduledForRaw ? validateScheduledOrderTime(scheduledForRaw) : null;
+  if (scheduledForRaw && (!scheduledCheck?.valid || !scheduledCheck.timestamps)) {
+    throw new Error(scheduledCheck?.error || 'กรุณาเลือกเวลาสั่งล่วงหน้าที่ถูกต้อง');
+  }
+  const scheduledTimestamps = scheduledCheck?.timestamps || null;
+
+  // Security Check #2 (Anti-Stale-Cart): Block immediate orders if merchant closed their shop
+  if (!scheduledTimestamps) {
+    const shopIsOpen = await PlatformSecurityGuard.isMerchantOpen(merchantId);
+    if (!shopIsOpen) {
+      throw new Error('ร้านค้าปิดรับออเดอร์ชั่วคราวแล้ว ไม่สามารถสั่งซื้อได้ในขณะนี้');
+    }
   }
 
   // Strict Rule #30 (No promo codes / no free delivery / no client-side discount injection)
@@ -266,7 +280,7 @@ export async function placeOrder(
   const resolvedDropDetail = options?.dropDetail || addrPreCheck?.detail || null;
   const resolvedContactPhone = options?.contactPhone || addrPreCheck?.contact_phone || resolvedCustomerPhone;
   const businessRuleRegex =
-    /แบล็คลิสต์|ถูกระงับ|ปิดอยู่|ปิดทำการ|เกิน 500|ไม่สามารถสั่ง|ปิดรับ|ลูกค้าใหม่|บังคับชำระพร้อมเพย์|อยู่นอกพื้นที่|ไม่พร้อมจำหน่าย|รับเองที่ร้าน|สต็อก|คงเหลือ/i;
+    /แบล็คลิสต์|ถูกระงับ|ปิดอยู่|ปิดทำการ|เกิน 500|ไม่สามารถสั่ง|ปิดรับ|ลูกค้าใหม่|บังคับชำระพร้อมเพย์|อยู่นอกพื้นที่|ไม่พร้อมจำหน่าย|รับเองที่ร้าน|สต็อก|คงเหลือ|สั่งล่วงหน้า|72 ชั่วโมง/i;
 
   try {
     const { data: v2Id, error: v2Err } = await supabase.rpc('fn_place_food_order_v2', {
@@ -281,6 +295,7 @@ export async function placeOrder(
       p_drop_address: isPickup ? null : resolvedDropAddress,
       p_drop_detail: isPickup ? null : resolvedDropDetail,
       p_contact_phone: resolvedContactPhone || null,
+      p_scheduled_for: scheduledTimestamps ? scheduledTimestamps.scheduledForIso : null,
     });
 
     if (!v2Err && v2Id) {
@@ -423,6 +438,10 @@ export async function placeOrder(
     payment_status: 'unpaid',
     items: mappedItems,
     placed_at: new Date().toISOString(),
+    is_scheduled: Boolean(scheduledTimestamps),
+    scheduled_for: scheduledTimestamps?.scheduledForIso,
+    merchant_alert_at: scheduledTimestamps?.merchantAlertAtIso,
+    rider_dispatch_at: scheduledTimestamps?.riderDispatchAtIso,
   });
 
   return created.id;
@@ -631,6 +650,26 @@ export async function getOrderDetail(orderId: number | string) {
       distance_km: Number(demoFound.distance_km) || 0,
       placed_at: orderPlacedAt,
       created_at: orderPlacedAt,
+      is_scheduled: Boolean(dbData?.is_scheduled || demoFound.is_scheduled),
+      scheduled_for: dbData?.scheduled_for || demoFound.scheduled_for || null,
+      merchant_alert_at:
+        dbData?.merchant_alert_at ||
+        demoFound.merchant_alert_at ||
+        (dbData?.scheduled_for || demoFound.scheduled_for
+          ? computeScheduledOrderTimestamps(dbData?.scheduled_for || demoFound.scheduled_for!)
+              ?.merchantAlertAtIso || null
+          : null),
+      rider_dispatch_at:
+        dbData?.rider_dispatch_at ||
+        demoFound.rider_dispatch_at ||
+        (dbData?.scheduled_for || demoFound.scheduled_for
+          ? computeScheduledOrderTimestamps(dbData?.scheduled_for || demoFound.scheduled_for!)
+              ?.riderDispatchAtIso || null
+          : null),
+      merchant_scheduled_notified_at:
+        dbData?.merchant_scheduled_notified_at || demoFound.merchant_scheduled_notified_at || null,
+      rider_scheduled_dispatched_at:
+        dbData?.rider_scheduled_dispatched_at || demoFound.rider_scheduled_dispatched_at || null,
       accepted_at: dbData?.accepted_at || demoFound.accepted_at || null,
       ready_at: dbData?.ready_at || demoFound.ready_at || null,
       picked_up_at: dbData?.picked_up_at || demoFound.picked_up_at || null,
@@ -678,6 +717,26 @@ export async function getOrderDetail(orderId: number | string) {
         distance_km: Number(demoFound.distance_km) || 0,
         placed_at: orderPlacedAt,
         created_at: orderPlacedAt,
+        is_scheduled: Boolean(dbData?.is_scheduled || demoFound.is_scheduled),
+        scheduled_for: dbData?.scheduled_for || demoFound.scheduled_for || null,
+        merchant_alert_at:
+          dbData?.merchant_alert_at ||
+          demoFound.merchant_alert_at ||
+          (dbData?.scheduled_for || demoFound.scheduled_for
+            ? computeScheduledOrderTimestamps(dbData?.scheduled_for || demoFound.scheduled_for!)
+                ?.merchantAlertAtIso || null
+            : null),
+        rider_dispatch_at:
+          dbData?.rider_dispatch_at ||
+          demoFound.rider_dispatch_at ||
+          (dbData?.scheduled_for || demoFound.scheduled_for
+            ? computeScheduledOrderTimestamps(dbData?.scheduled_for || demoFound.scheduled_for!)
+                ?.riderDispatchAtIso || null
+            : null),
+        merchant_scheduled_notified_at:
+          dbData?.merchant_scheduled_notified_at || demoFound.merchant_scheduled_notified_at || null,
+        rider_scheduled_dispatched_at:
+          dbData?.rider_scheduled_dispatched_at || demoFound.rider_scheduled_dispatched_at || null,
         accepted_at: dbData?.accepted_at || demoFound.accepted_at || null,
         ready_at: dbData?.ready_at || demoFound.ready_at || null,
         picked_up_at: dbData?.picked_up_at || demoFound.picked_up_at || null,

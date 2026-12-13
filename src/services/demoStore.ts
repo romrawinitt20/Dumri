@@ -87,6 +87,12 @@ export type DemoOrder = {
   }[];
   stock_restored?: boolean;
   placed_at: string;
+  is_scheduled?: boolean;
+  scheduled_for?: string;
+  merchant_alert_at?: string;
+  rider_dispatch_at?: string;
+  merchant_scheduled_notified_at?: string;
+  rider_scheduled_dispatched_at?: string;
   accepted_at?: string;
   ready_at?: string;
   picked_up_at?: string;
@@ -385,6 +391,12 @@ export class DemoStore {
                 payment_status: dbo.payment_status || 'paid',
                 items: [],
                 placed_at: dbo.placed_at || dbo.created_at || new Date().toISOString(),
+                is_scheduled: Boolean(dbo.is_scheduled),
+                scheduled_for: dbo.scheduled_for || undefined,
+                merchant_alert_at: dbo.merchant_alert_at || undefined,
+                rider_dispatch_at: dbo.rider_dispatch_at || undefined,
+                merchant_scheduled_notified_at: dbo.merchant_scheduled_notified_at || undefined,
+                rider_scheduled_dispatched_at: dbo.rider_scheduled_dispatched_at || undefined,
                 accepted_at: dbo.accepted_at || undefined,
                 ready_at: dbo.ready_at || undefined,
                 picked_up_at: dbo.picked_up_at || undefined,
@@ -408,6 +420,27 @@ export class DemoStore {
               }
               if (dbo.picked_up_at && local.picked_up_at !== dbo.picked_up_at) {
                 local.picked_up_at = dbo.picked_up_at;
+                hasChange = true;
+              }
+              if (Boolean(dbo.is_scheduled) !== Boolean(local.is_scheduled)) {
+                local.is_scheduled = Boolean(dbo.is_scheduled);
+                local.scheduled_for = dbo.scheduled_for || local.scheduled_for;
+                local.merchant_alert_at = dbo.merchant_alert_at || local.merchant_alert_at;
+                local.rider_dispatch_at = dbo.rider_dispatch_at || local.rider_dispatch_at;
+                hasChange = true;
+              }
+              if (
+                dbo.merchant_scheduled_notified_at &&
+                local.merchant_scheduled_notified_at !== dbo.merchant_scheduled_notified_at
+              ) {
+                local.merchant_scheduled_notified_at = dbo.merchant_scheduled_notified_at;
+                hasChange = true;
+              }
+              if (
+                dbo.rider_scheduled_dispatched_at &&
+                local.rider_scheduled_dispatched_at !== dbo.rider_scheduled_dispatched_at
+              ) {
+                local.rider_scheduled_dispatched_at = dbo.rider_scheduled_dispatched_at;
                 hasChange = true;
               }
             }
@@ -572,6 +605,10 @@ export class DemoStore {
             payment_method: fullOrder.payment_method || 'promptpay',
             payment_status: fullOrder.payment_status || 'unpaid',
             placed_at: fullOrder.placed_at || new Date().toISOString(),
+            is_scheduled: Boolean(fullOrder.is_scheduled),
+            scheduled_for: fullOrder.scheduled_for ?? null,
+            merchant_alert_at: fullOrder.merchant_alert_at ?? null,
+            rider_dispatch_at: fullOrder.rider_dispatch_at ?? null,
             payment_plan: 'full',
             gp_excluded: false,
           })

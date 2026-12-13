@@ -45,6 +45,12 @@ import {
   DEFAULT_MERCHANT_PREP_MIN,
   evaluateOrderPrepCountdown,
 } from '../src/utils/merchantPrepSla';
+import {
+  formatClockHHMM,
+  formatScheduledTimeThai,
+  isScheduledOrderReadyForMerchantAlert,
+  isScheduledOrderReadyForRiderDispatch,
+} from '../src/utils/scheduledOrder';
 import type { OrderStatus, AppRole } from '../src/types/database.types';
 
 const CANCEL_REASONS = [
@@ -499,9 +505,43 @@ export default function OrderTrackingScreen() {
             </Text>
           )}
 
+          {/* Scheduled Pre-order Timeline Card */}
+          {(o.is_scheduled || order.is_scheduled) &&
+            (o.scheduled_for || order.scheduled_for) &&
+            (() => {
+              const schedIso = o.scheduled_for || order.scheduled_for;
+              const alertIso = o.merchant_alert_at || order.merchant_alert_at;
+              const dispatchIso = o.rider_dispatch_at || order.rider_dispatch_at;
+              const merchantNotified = isScheduledOrderReadyForMerchantAlert(o, nowTick);
+              const riderDispatched = isScheduledOrderReadyForRiderDispatch(o, nowTick);
+              const isPickupMode = (o.delivery_mode || order.delivery_mode) === 'pickup';
+              return (
+                <View style={styles.scheduledBannerCard}>
+                  <Text style={styles.scheduledBannerTitle}>
+                    📅 ออเดอร์สั่งล่วงหน้า • นัดรับ {formatScheduledTimeThai(schedIso)}
+                  </Text>
+                  <Text style={styles.scheduledBannerRow}>
+                    🏪 แจ้งร้านค้าเตรียมอาหาร: {formatClockHHMM(alertIso)} น. •{' '}
+                    {merchantNotified ? 'แจ้งร้านแล้ว ✅' : 'รอถึงเวลาแจ้งร้าน ⏳'}
+                  </Text>
+                  {!isPickupMode && (
+                    <Text style={styles.scheduledBannerRow}>
+                      🛵 เรียกไรเดอร์เข้ารับ (ก่อน 40 นาที): {formatClockHHMM(dispatchIso)} น. •{' '}
+                      {riderDispatched ? 'เปิดรับไรเดอร์แล้ว ✅' : 'รอถึงเวลาเรียกไรเดอร์ ⏳'}
+                    </Text>
+                  )}
+                </View>
+              );
+            })()}
+
           {/* Synced Food Prep SLA ETA */}
           {!['parcel', 'mart', 'car', 'bike', 'laundry'].includes(meta.serviceType) &&
             ['placed', 'merchant_accepted', 'preparing'].includes(orderStatus) &&
+            !(
+              (o.is_scheduled || order.is_scheduled) &&
+              orderStatus === 'placed' &&
+              !isScheduledOrderReadyForMerchantAlert(o, nowTick)
+            ) &&
             (() => {
               const totalPieces = countOrderTotalItems({ items: orderItems });
               const targetMin = calculateOrderPrepTargetMinutes(totalPieces, merchantPrepTimeMin);
@@ -1357,6 +1397,27 @@ const styles = StyleSheet.create({
   },
   prepSyncTextWarm: {
     color: '#92400E',
+  },
+  scheduledBannerCard: {
+    marginTop: 10,
+    backgroundColor: '#EEF2FF',
+    borderWidth: 1,
+    borderColor: '#C7D2FE',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 4,
+  },
+  scheduledBannerTitle: {
+    color: '#3730A3',
+    fontSize: 13,
+    ...makeFontStyle('800', 'thai'),
+  },
+  scheduledBannerRow: {
+    color: '#4338CA',
+    fontSize: 11.5,
+    lineHeight: 16,
+    ...makeFontStyle('600', 'thai'),
   },
 
   /* Payment Section */

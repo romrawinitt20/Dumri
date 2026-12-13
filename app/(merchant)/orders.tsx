@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback, useMemo } from 'react';
+import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import {
   View,
   Text,
@@ -55,8 +55,13 @@ import {
   evaluateOrderPrepCountdown,
   evaluateSingleOrderPrepResult,
 } from '../../src/utils/merchantPrepSla';
+import {
+  formatClockHHMM,
+  formatScheduledTimeThai,
+  isScheduledOrderReadyForMerchantAlert,
+} from '../../src/utils/scheduledOrder';
 
-type OrderTab = 'preparing' | 'ready' | 'history';
+type OrderTab = 'preparing' | 'scheduled' | 'ready' | 'history';
 
 const REJECT_REASONS = [
   'วัตถุดิบหมดชั่วคราว',
@@ -140,6 +145,7 @@ export default function MerchantOrdersScreen() {
   const [detailOrderId, setDetailOrderId] = useState<number | null>(null);
   const [nowTick, setNowTick] = useState<number>(Date.now());
   const [copiedOrderNo, setCopiedOrderNo] = useState(false);
+  const alertedScheduledIdsRef = useRef<Set<number>>(new Set());
 
   // Modals & Printer
   const [incomingOrder, setIncomingOrder] = useState<any | null>(null);
@@ -253,6 +259,12 @@ export default function MerchantOrdersScreen() {
           merchant_payout: o.merchant_payout,
           total_amount: o.total_amount,
           created_at: o.placed_at,
+          is_scheduled: Boolean(o.is_scheduled),
+          scheduled_for: o.scheduled_for,
+          merchant_alert_at: o.merchant_alert_at,
+          rider_dispatch_at: o.rider_dispatch_at,
+          merchant_scheduled_notified_at: o.merchant_scheduled_notified_at,
+          rider_scheduled_dispatched_at: o.rider_scheduled_dispatched_at,
           accepted_at: o.accepted_at,
           ready_at: o.ready_at,
           picked_up_at: o.picked_up_at,
@@ -308,17 +320,57 @@ export default function MerchantOrdersScreen() {
     ['merchant_accepted', 'preparing'].includes(o.status)
   );
 
+  const hasPendingScheduledOrders = orders.some(
+    (o) =>
+      Boolean(o.is_scheduled) &&
+      o.status === 'placed' &&
+      !isScheduledOrderReadyForMerchantAlert(o, nowTick)
+  );
+
   // 1-second live countdown tick while detail modal is open or active orders are being prepared
   useEffect(() => {
-    if (!detailOrderId && !hasActivePrepTimer) return;
-    const t = setInterval(() => setNowTick(Date.now()), 1000);
+    if (!detailOrderId && !hasActivePrepTimer && !hasPendingScheduledOrders) return;
+    const t = setInterval(
+      () => setNowTick(Date.now()),
+      detailOrderId || hasActivePrepTimer ? 1000 : 15000
+    );
     return () => clearInterval(t);
-  }, [detailOrderId, hasActivePrepTimer]);
+  }, [detailOrderId, hasActivePrepTimer, hasPendingScheduledOrders]);
+
+  // Trigger voice alert + auto-print automatically when a scheduled order reaches merchant_alert_at
+  useEffect(() => {
+    if (!merchantId) return;
+    const dueScheduled = orders.find(
+      (o) =>
+        Boolean(o.is_scheduled) &&
+        o.status === 'placed' &&
+        isScheduledOrderReadyForMerchantAlert(o, nowTick) &&
+        !alertedScheduledIdsRef.current.has(Number(o.id))
+    );
+    if (!dueScheduled) return;
+
+    alertedScheduledIdsRef.current.add(Number(dueScheduled.id));
+    setIncomingOrder(dueScheduled);
+    setActiveTab('preparing');
+    OrderVoiceAlertService.triggerMerchantOrderAlert(dueScheduled).catch(() => {});
+    MerchantPrinterPosService.handleAutoPrintAndPosDispatch(
+      merchantId,
+      dueScheduled,
+      'on_incoming',
+      shopDisplayName
+    ).catch(() => {});
+  }, [orders, nowTick, merchantId, shopDisplayName]);
 
   useOrderRealtime({
     merchantId: merchantId || undefined,
     onInsert: async (newOrder) => {
       if (!merchantId) return;
+      if (newOrder?.is_scheduled && !isScheduledOrderReadyForMerchantAlert(newOrder, Date.now())) {
+        // Store scheduled order calmly until pre-arrival alert window (T - 55m / 15m before rider)
+        loadOrders();
+        return;
+      }
+      alertedScheduledIdsRef.current.add(Number(newOrder?.id || 0));
       setIncomingOrder(newOrder);
       setActiveTab('preparing');
       try {
@@ -334,7 +386,26 @@ export default function MerchantOrdersScreen() {
       } catch {}
       loadOrders();
     },
-    onUpdate: () => {
+    onUpdate: (updatedOrder) => {
+      if (
+        updatedOrder?.is_scheduled &&
+        updatedOrder.status === 'placed' &&
+        isScheduledOrderReadyForMerchantAlert(updatedOrder, Date.now()) &&
+        !alertedScheduledIdsRef.current.has(Number(updatedOrder.id))
+      ) {
+        alertedScheduledIdsRef.current.add(Number(updatedOrder.id));
+        setIncomingOrder(updatedOrder);
+        setActiveTab('preparing');
+        OrderVoiceAlertService.triggerMerchantOrderAlert(updatedOrder).catch(() => {});
+        if (merchantId) {
+          MerchantPrinterPosService.handleAutoPrintAndPosDispatch(
+            merchantId,
+            updatedOrder,
+            'on_incoming',
+            shopDisplayName
+          ).catch(() => {});
+        }
+      }
       loadOrders();
     },
   });
@@ -448,12 +519,28 @@ export default function MerchantOrdersScreen() {
     return Math.max(0, Number((sub - gp - fee).toFixed(2)));
   };
 
+  const scheduledOrders = useMemo(
+    () =>
+      orders.filter(
+        (o) =>
+          Boolean(o.is_scheduled) &&
+          o.status === 'placed' &&
+          !isScheduledOrderReadyForMerchantAlert(o, nowTick)
+      ),
+    [orders, nowTick]
+  );
+  const scheduledOrderIds = useMemo(
+    () => new Set(scheduledOrders.map((o) => Number(o.id))),
+    [scheduledOrders]
+  );
   const preparingOrders = useMemo(
     () =>
-      orders.filter((o) =>
-        ['placed', 'merchant_confirmed', 'merchant_accepted', 'preparing'].includes(o.status)
+      orders.filter(
+        (o) =>
+          ['placed', 'merchant_confirmed', 'merchant_accepted', 'preparing'].includes(o.status) &&
+          !scheduledOrderIds.has(Number(o.id))
       ),
-    [orders]
+    [orders, scheduledOrderIds]
   );
   const readyOrders = useMemo(
     () =>
@@ -472,6 +559,8 @@ export default function MerchantOrdersScreen() {
     const base =
       activeTab === 'preparing'
         ? preparingOrders
+        : activeTab === 'scheduled'
+        ? scheduledOrders
         : activeTab === 'ready'
         ? readyOrders
         : historyOrders;
@@ -634,6 +723,7 @@ export default function MerchantOrdersScreen() {
       <View style={styles.tabsBar}>
         {[
           { key: 'preparing' as OrderTab, label: 'กำลังเตรียม', count: preparingOrders.length },
+          { key: 'scheduled' as OrderTab, label: 'สั่งล่วงหน้า', count: scheduledOrders.length },
           { key: 'ready' as OrderTab, label: 'พร้อมส่ง', count: readyOrders.length },
           { key: 'history' as OrderTab, label: 'ประวัติ', count: 0 },
         ].map((t) => {
@@ -737,6 +827,18 @@ export default function MerchantOrdersScreen() {
                     <Text style={styles.orderItemsPreview} numberOfLines={1}>
                       {items.map((it: any) => `${it.quantity}× ${it.item_name}`).join(', ')}
                     </Text>
+                  )}
+
+                  {Boolean(order.is_scheduled && order.scheduled_for) && (
+                    <View style={styles.scheduledTagBox}>
+                      <Text style={styles.scheduledTagText}>
+                        📅 สั่งล่วงหน้า • รับ {formatScheduledTimeThai(order.scheduled_for)} • แจ้งทำ{' '}
+                        {formatClockHHMM(order.merchant_alert_at)} น.
+                        {order.delivery_mode !== 'pickup'
+                          ? ` • ไรเดอร์รับ ${formatClockHHMM(order.rider_dispatch_at)} น.`
+                          : ''}
+                      </Text>
+                    </View>
                   )}
 
                   {(() => {
@@ -864,6 +966,18 @@ export default function MerchantOrdersScreen() {
                   {detailOrder.delivery_mode === 'pickup' ? 'ลูกค้ารับเองที่ร้าน' : 'จัดส่ง'} •{' '}
                   {formatDateLabel(detailOrder.created_at)}
                 </Text>
+
+                {Boolean(detailOrder.is_scheduled && detailOrder.scheduled_for) && (
+                  <View style={[styles.scheduledTagBox, { marginTop: 10 }]}>
+                    <Text style={styles.scheduledTagText}>
+                      📅 ออเดอร์สั่งล่วงหน้า • นัดรับ {formatScheduledTimeThai(detailOrder.scheduled_for)} •
+                      แจ้งร้านเตรียม {formatClockHHMM(detailOrder.merchant_alert_at)} น.
+                      {detailOrder.delivery_mode !== 'pickup'
+                        ? ` • เรียกไรเดอร์ ${formatClockHHMM(detailOrder.rider_dispatch_at)} น.`
+                        : ''}
+                    </Text>
+                  </View>
+                )}
 
                 {(() => {
                   const prepBadge = getOrderPrepDisplay(detailOrder);
@@ -1907,5 +2021,20 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: MERCHANT_COLORS.textPrimary,
     marginBottom: 16,
+  },
+  scheduledTagBox: {
+    marginTop: 8,
+    backgroundColor: '#EEF2FF',
+    borderWidth: 1,
+    borderColor: '#C7D2FE',
+    borderRadius: MERCHANT_RADIUS.sm,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    alignSelf: 'flex-start',
+  },
+  scheduledTagText: {
+    fontSize: 11.5,
+    color: '#3730A3',
+    ...makeFontStyle('700'),
   },
 });
