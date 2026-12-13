@@ -17,11 +17,13 @@ import {
   SPLASH_FADE_OUT_MS,
 } from '../src/components/DumriOrbitSplashWordmark';
 import { APP_VARIANT, APP_VARIANT_META, isRoleAllowedInCurrentApp } from '../src/config/appVariant';
+import { getDefaultAdminRoute } from '../src/utils/adminRoleGuard';
 
 const DUMRI_BRAND_YELLOW = '#FACC15';
 
 export default function IndexScreen() {
-  const { session, profile, loading } = useAuth();
+  const { session, profile, adminAccess, adminAccessLoading, loading } = useAuth();
+  const authPending = loading || (profile?.role === 'admin' && adminAccessLoading);
   const router = useRouter();
   const { width } = useWindowDimensions();
 
@@ -63,15 +65,15 @@ export default function IndexScreen() {
       case 'rider':
         return '/(rider)' as const;
       case 'admin':
-        return '/(admin)' as const;
+        return getDefaultAdminRoute(adminAccess);
       case 'customer':
       default:
         return '/(customer)' as const;
     }
-  }, [session, profile]);
+  }, [session, profile, adminAccess]);
 
   const navigateAway = useCallback(() => {
-    if (hasNavigatedRef.current || loading) return;
+    if (hasNavigatedRef.current || authPending) return;
     hasNavigatedRef.current = true;
     const destination = resolveDestination();
 
@@ -83,12 +85,12 @@ export default function IndexScreen() {
     }).start(() => {
       router.replace(destination);
     });
-  }, [containerOpacity, loading, resolveDestination, router, useNativeDriver]);
+  }, [containerOpacity, authPending, resolveDestination, router, useNativeDriver]);
 
   useEffect(() => {
-    if (loading || !splashReadyToExit) return;
+    if (authPending || !splashReadyToExit) return;
     navigateAway();
-  }, [loading, splashReadyToExit, navigateAway]);
+  }, [authPending, splashReadyToExit, navigateAway]);
 
   return (
     <Pressable

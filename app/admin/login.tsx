@@ -25,6 +25,8 @@ import { DumriHeaderLogo } from '../../src/components/DumriBrandHeader';
 import type { AdminAccountRecord } from '../../src/types/database.types';
 import { isRoleAllowedInCurrentApp, isSingleRoleApp } from '../../src/config/appVariant';
 import { formatAuthErrorMessage } from '../../src/utils/authCopy';
+import { getDefaultAdminRoute } from '../../src/utils/adminRoleGuard';
+import { checkAndApplyUpdateBeforeLogin } from '../../src/utils/otaUpdateHelper';
 
 const ADMIN_LOGIN_ICONS = {
   mail: require('../../assets/images/icons/login-icon-mail.png'),
@@ -42,11 +44,32 @@ export default function AdminLoginScreen() {
   const [loginPassword, setLoginPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [otaStatusText, setOtaStatusText] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isRoleAllowedInCurrentApp('admin')) {
       router.replace('/(auth)/login');
+      return;
     }
+    if (Platform.OS === 'web') return;
+
+    let cancelled = false;
+    setOtaStatusText('กำลังตรวจสอบอัปเดต DUMRI BACK เวอร์ชันล่าสุด...');
+    void checkAndApplyUpdateBeforeLogin(6000)
+      .then((res) => {
+        if (!cancelled && res.updated) {
+          setOtaStatusText('กำลังติดตั้งอัปเดตเวอร์ชันล่าสุด...');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setOtaStatusText(null);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, [router]);
 
   if (!isRoleAllowedInCurrentApp('admin')) {
@@ -83,7 +106,15 @@ export default function AdminLoginScreen() {
         return;
       }
 
-      router.replace('/(admin)');
+      const resolvedAccess =
+        AdminManagementService.getCachedResolvedAdmin(authedProfile.id) ||
+        (await AdminManagementService.resolveAdminByUserProfile(authedProfile));
+      if (!resolvedAccess || !resolvedAccess.is_active) {
+        showAlert('ข้อผิดพลาด', 'บัญชีนี้ถูกระงับสิทธิ์หรือยังไม่ได้รับอนุญาตให้เข้าใช้งาน DUMRI BACK');
+        return;
+      }
+
+      router.replace(getDefaultAdminRoute(resolvedAccess) as any);
     } catch (err: any) {
       showAlert(
         'เข้าสู่ระบบไม่สำเร็จ',
@@ -124,6 +155,13 @@ export default function AdminLoginScreen() {
       >
         <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
           <View style={styles.card}>
+            {otaStatusText ? (
+              <View style={styles.otaBanner}>
+                <ActivityIndicator size="small" color="#B45309" />
+                <Text style={styles.otaBannerText}>{otaStatusText}</Text>
+              </View>
+            ) : null}
+
             {/* Header Title */}
             <View style={styles.headerTitleBox}>
               <Text style={styles.title}>ระบบจัดการส่วนกลาง (Admin Portal)</Text>
@@ -627,5 +665,23 @@ const styles = StyleSheet.create({
     color: '#475569',
     fontSize: 13,
     fontWeight: '600',
+  },
+  otaBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: '#FEF9C3',
+    borderWidth: 1,
+    borderColor: '#FDE047',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    marginBottom: 14,
+  },
+  otaBannerText: {
+    color: '#854D0E',
+    fontSize: 12,
+    fontWeight: '700',
   },
 });

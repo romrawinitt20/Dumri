@@ -465,6 +465,12 @@ export default function AdminVerifyScreen() {
   }, [generateFinancialReportText]);
 
   useEffect(() => {
+    if (adminAccess?.sub_role === 'investor') {
+      router.replace('/(admin)/investor' as any);
+    }
+  }, [adminAccess?.sub_role, router]);
+
+  useEffect(() => {
     if (params.tab) {
       if (params.tab === 'merchants') setActiveTab('merchants');
       else if (params.tab === 'riders') setActiveTab('riders');
@@ -627,7 +633,7 @@ export default function AdminVerifyScreen() {
   };
 
   const loadData = async () => {
-    if (!canVerifyEntities && !canApproveWithdrawals && !canViewLedger) {
+    if (adminAccess?.sub_role === 'investor' || (!canVerifyEntities && !canApproveWithdrawals && !canViewLedger)) {
       setLoading(false);
       setRefreshing(false);
       return;
@@ -1321,6 +1327,8 @@ export default function AdminVerifyScreen() {
       </View>
     );
   };
+
+  if (adminAccess?.sub_role === 'investor') return null;
 
   if (!canVerifyEntities && !canApproveWithdrawals) {
     return (

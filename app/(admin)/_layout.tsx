@@ -21,6 +21,7 @@ import { ComplaintService } from '../../src/services/complaintService';
 import { ProductionAutonomousEnterpriseDaemon } from '../../src/services/productionAutonomousEnterpriseDaemon';
 import { getSafeTabBarPaddingBottom } from '../../src/hooks/useSafeSheetPadding';
 import { isRoleAllowedInCurrentApp, isSingleRoleApp } from '../../src/config/appVariant';
+import { isAllowedInvestorPathname } from '../../src/utils/adminRoleGuard';
 
 const FULLSCREEN_SUB_ROUTES = new Set(['settings', 'compliance', 'admins', 'community-sos', 'hq']);
 
@@ -32,6 +33,7 @@ export default function AdminTabsLayout() {
   const [openComplaintsCount, setOpenComplaintsCount] = useState<number>(0);
 
   const isInvestorOnly = adminAccess?.sub_role === 'investor';
+  const isInvestorAllowedPath = isAllowedInvestorPathname(pathname);
 
   const canVerify = AdminManagementService.hasCapability(adminAccess, 'verify_entities');
   const canWithdraw = AdminManagementService.hasCapability(adminAccess, 'approve_withdrawals');
@@ -76,7 +78,14 @@ export default function AdminTabsLayout() {
   }, [loading, session, profile, router, signOut]);
 
   useEffect(() => {
-    if (loading || !session || !profile || profile.role !== 'admin' || !adminAccess?.is_active) {
+    if (
+      loading ||
+      !session ||
+      !profile ||
+      profile.role !== 'admin' ||
+      !adminAccess?.is_active ||
+      isInvestorOnly
+    ) {
       return;
     }
     let active = true;
@@ -140,21 +149,10 @@ export default function AdminTabsLayout() {
   useEffect(() => {
     if (loading || adminAccessLoading || !adminAccess?.is_active) return;
     if (!isInvestorOnly) return;
-    const allowedInvestorPaths = [
-      '/(admin)/investor',
-      '/(admin)/investor-daily',
-      '/(admin)/investor-summary',
-      '/investor',
-      '/investor-daily',
-      '/investor-summary',
-    ];
-    const isAllowed = allowedInvestorPaths.some(
-      (p) => pathname === p || Boolean(pathname?.endsWith(p))
-    );
-    if (!isAllowed) {
+    if (!isInvestorAllowedPath) {
       router.replace('/(admin)/investor' as any);
     }
-  }, [loading, adminAccessLoading, adminAccess?.is_active, isInvestorOnly, pathname, router]);
+  }, [loading, adminAccessLoading, adminAccess?.is_active, isInvestorOnly, isInvestorAllowedPath, router]);
 
   // Start Autonomous Enterprise HQ Daemon ONLY for active Super Admin sessions (with cleanup on sign-out/unmount)
   useEffect(() => {
@@ -282,10 +280,11 @@ export default function AdminTabsLayout() {
   const visibleTabNames = new Set(visibleBottomTabs.map((t) => t.name));
 
   return (
-    <Tabs
-      screenOptions={{
-        headerShown: false,
-      }}
+    <View style={{ flex: 1 }}>
+      <Tabs
+        screenOptions={{
+          headerShown: false,
+        }}
       tabBar={({ state, navigateToTab, insets }) => {
         const focusedRoute = state.routes[state.index];
         const focusedName = focusedRoute?.name || 'index';
@@ -368,6 +367,22 @@ export default function AdminTabsLayout() {
       <Tabs.Screen name="investor-summary" options={{ title: 'รายรับ-รายจ่าย' }} />
       <Tabs.Screen name="investors-manage" options={{ title: 'รายงานผู้ถือหุ้น' }} />
     </Tabs>
+    {isInvestorOnly && !isInvestorAllowedPath && (
+      <View
+        style={[
+          StyleSheet.absoluteFill,
+          {
+            backgroundColor: '#FFFFFF',
+            justifyContent: 'center',
+            alignItems: 'center',
+            zIndex: 9999,
+          },
+        ]}
+      >
+        <ActivityIndicator size="large" color="#FACC15" />
+      </View>
+    )}
+    </View>
   );
 }
 

@@ -6,7 +6,6 @@ import {
   StyleSheet,
   ScrollView,
   TouchableOpacity,
-  SafeAreaView,
   Platform,
   ActivityIndicator,
   RefreshControl,
@@ -15,6 +14,7 @@ import {
   Alert,
   Linking,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { supabase } from '../../src/lib/supabase';
 import { useAuth } from '../../src/context/AuthContext';
@@ -82,6 +82,7 @@ import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
 export default function AdminDashboardScreen() {
   const router = useRouter();
   const { signOut, profile, adminAccess } = useAuth();
+  const isInvestorOnly = adminAccess?.sub_role === 'investor';
   const sheetBottomPad = useSafeSheetPadding(16);
   const scrollRef = useRef<any>(null);
   const modalScrollRef = useRef<any>(null);
@@ -296,6 +297,10 @@ export default function AdminDashboardScreen() {
   };
 
   useEffect(() => {
+    if (isInvestorOnly) {
+      router.replace('/(admin)/investor' as any);
+      return;
+    }
     loadDashboard();
 
     const unsubOrders = DemoStore.subscribeOrders(() => {
@@ -336,6 +341,7 @@ export default function AdminDashboardScreen() {
       unsubAttention();
     };
   }, [
+    isInvestorOnly,
     adminAccess?.user_id,
     adminAccess?.sub_role,
     adminAccess?.is_active,
@@ -345,12 +351,20 @@ export default function AdminDashboardScreen() {
   ]);
 
   const loadDashboard = async () => {
+    if (adminAccess?.sub_role === 'investor') {
+      setLoading(false);
+      return;
+    }
     try {
       setLoading(true);
 
       // 0. Resolve active admin role, geographic scope, and Super Admin zone filter
       const activeAdmin =
         adminAccess || (await AdminManagementService.resolveAdminByUserProfile(profile));
+      if (!activeAdmin || activeAdmin.sub_role === 'investor') {
+        setLoading(false);
+        return;
+      }
       const adminCanVerify = AdminManagementService.hasCapability(activeAdmin, 'verify_entities');
       const adminCanWithdraw = AdminManagementService.hasCapability(
         activeAdmin,
@@ -1220,8 +1234,10 @@ export default function AdminDashboardScreen() {
       : zoneFilter.label
     : formatAdminAreaScope(adminAccess?.area_scope);
 
+  if (isInvestorOnly) return null;
+
   return (
-    <SafeAreaView style={[styles.safeContainer, styles.hubSafeContainer]}>
+    <SafeAreaView edges={['top']} style={[styles.safeContainer, styles.hubSafeContainer]}>
       {/* Clean Executive Top Bar (Exact Match to DUMRI Merchant Store Hub) */}
       <View style={styles.hubTopHeader}>
         <View style={styles.hubTopHeaderLeft}>
@@ -1468,7 +1484,7 @@ export default function AdminDashboardScreen() {
         transparent={false}
         onRequestClose={() => setShowMapModal(false)}
       >
-        <SafeAreaView style={styles.modalSafeContainer}>
+        <SafeAreaView edges={['top', 'bottom']} style={styles.modalSafeContainer}>
           {/* Modal Header */}
           <View style={styles.modalHeader}>
             <View style={{ flex: 1, marginRight: 10 }}>
@@ -6798,12 +6814,15 @@ const styles = StyleSheet.create({
     backgroundColor: MERCHANT_COLORS.navy,
     borderRadius: MERCHANT_RADIUS.xl,
     padding: 18,
+    overflow: 'hidden',
   },
   hubHeroBadgeRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    flexWrap: 'wrap',
     gap: 8,
+    rowGap: 6,
     marginBottom: 14,
   },
   hubHeroGoldPill: {
@@ -6811,6 +6830,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 999,
+    flexShrink: 1,
+    maxWidth: '100%',
   },
   hubHeroGoldPillText: {
     fontSize: 11,
@@ -6820,6 +6841,7 @@ const styles = StyleSheet.create({
   hubHeroMetaText: {
     fontSize: 11,
     color: '#94A3B8',
+    flexShrink: 1,
     ...makeFontStyle('600'),
   },
   hubMorningRow: {

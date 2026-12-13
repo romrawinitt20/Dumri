@@ -55,6 +55,10 @@ export default function AdminCommunitySosOversightScreen() {
   const [printTracks, setPrintTracks] = useState<SosTrackPoint[]>([]);
 
   const loadData = useCallback(async () => {
+    if (adminAccess?.sub_role === 'investor') {
+      setLoading(false);
+      return;
+    }
     try {
       setLoading(true);
       const [provList, sosList] = await Promise.all([
@@ -86,8 +90,12 @@ export default function AdminCommunitySosOversightScreen() {
   }, [canVerify, canComplaints, isSuperAdmin, providerFilter]);
 
   useEffect(() => {
+    if (adminAccess?.sub_role === 'investor') {
+      router.replace('/(admin)/investor' as any);
+      return;
+    }
     loadData();
-  }, [loadData]);
+  }, [adminAccess?.sub_role, loadData, router]);
 
   const handleReviewProvider = async (
     providerId: number,
@@ -158,6 +166,8 @@ export default function AdminCommunitySosOversightScreen() {
   const avgRespSec = avgRespList.length
     ? Math.round(avgRespList.reduce((a, b) => a + b, 0) / avgRespList.length)
     : 0;
+
+  if (adminAccess?.sub_role === 'investor') return null;
 
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.safeArea}>

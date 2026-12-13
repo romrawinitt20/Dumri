@@ -17,6 +17,7 @@ import type {
   OwnerPersonalBankConfig,
   UserProfile,
 } from '../types/database.types';
+import { parseAdminSubRoleFailClosed } from '../utils/adminRoleGuard';
 
 export type { OwnerPersonalBankConfig };
 
@@ -114,16 +115,18 @@ export const DEFAULT_OWNER_PERSONAL_BANK: OwnerPersonalBankConfig = {
   updated_by_name: 'เจ้าของระบบ (Super Admin)',
 };
 
-function mapDbAdminRow(row: any): AdminAccountRecord {
+const lastResolvedAdminByUserId = new Map<number, AdminAccountRecord>();
+
+function mapDbAdminRow(row: any): AdminAccountRecord | null {
+  if (!row || !row.user_id) return null;
   const adminLevel: 'owner' | 'staff' = row.admin_level === 'owner' ? 'owner' : 'staff';
-  const subRole: AdminSubRole =
-    adminLevel === 'owner' || row.sub_role === 'super_admin'
-      ? 'super_admin'
-      : row.sub_role === 'investor'
-      ? 'investor'
-      : row.sub_role === 'support'
-      ? 'support'
-      : 'verifier';
+  const subRole = parseAdminSubRoleFailClosed({
+    admin_level: row.admin_level,
+    sub_role: row.sub_role,
+  });
+  if (!subRole) {
+    return null;
+  }
 
   const normalizedScope =
     normalizeAdminAreaScope(row.area_scope) ||
@@ -139,6 +142,8 @@ function mapDbAdminRow(row: any): AdminAccountRecord {
     permissions:
       subRole === 'super_admin'
         ? getPermissionsForSubRole('super_admin')
+        : subRole === 'investor'
+        ? getPermissionsForSubRole('investor')
         : {
             ...getPermissionsForSubRole(subRole),
             ...(row.permissions && typeof row.permissions === 'object' ? row.permissions : {}),
@@ -245,7 +250,9 @@ export class AdminManagementService {
     try {
       const { data, error } = await supabase.rpc('fn_owner_list_admins_v2');
       if (!error && Array.isArray(data) && data.length > 0) {
-        const mapped = data.map(mapDbAdminRow);
+        const mapped = data
+          .map(mapDbAdminRow)
+          .filter((r): r is AdminAccountRecord => r !== null);
         await AsyncStorage.setItem(STORAGE_KEY_ADMINS_CACHE, JSON.stringify(mapped)).catch(() => {});
         return mapped;
       }
@@ -253,7 +260,9 @@ export class AdminManagementService {
       // Backward-compatible fallback to v1 RPC if needed
       const { data: v1Data, error: v1Err } = await supabase.rpc('fn_owner_list_admins');
       if (!v1Err && Array.isArray(v1Data) && v1Data.length > 0) {
-        const mapped = v1Data.map(mapDbAdminRow);
+        const mapped = v1Data
+          .map(mapDbAdminRow)
+          .filter((r): r is AdminAccountRecord => r !== null);
         await AsyncStorage.setItem(STORAGE_KEY_ADMINS_CACHE, JSON.stringify(mapped)).catch(() => {});
         return mapped;
       }
@@ -451,6 +460,17 @@ export class AdminManagementService {
     return isLocationInAdminScope(admin, location);
   }
 
+  static getCachedResolvedAdmin(
+    userId: number | null | undefined
+  ): AdminAccountRecord | null {
+    if (!userId) return null;
+    return lastResolvedAdminByUserId.get(Number(userId)) ?? null;
+  }
+
+  static clearResolvedAdminCache(): void {
+    lastResolvedAdminByUserId.clear();
+  }
+
   /**
    * Resolve admin access strictly from live Supabase (`fn_my_admin_profile`) first.
    */
@@ -462,13 +482,18 @@ export class AdminManagementService {
     try {
       const { data, error } = await supabase.rpc('fn_my_admin_profile');
       if (!error && Array.isArray(data) && data.length > 0) {
-        return mapDbAdminRow(data[0]);
+        const mapped = mapDbAdminRow(data[0]);
+        if (mapped) {
+          lastResolvedAdminByUserId.set(mapped.user_id, mapped);
+          return mapped;
+        }
       }
     } catch (err) {
       console.warn('[AdminManagementService] fn_my_admin_profile note:', err);
     }
 
-    // Fail closed: never synthesize super_admin access when live Supabase verification fails
+    lastResolvedAdminByUserId.delete(Number(profile.id));
+    // Fail closed: never synthesize access when live Supabase verification fails
     return null;
   }
 

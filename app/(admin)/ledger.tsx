@@ -4,7 +4,6 @@ import {
   Text,
   StyleSheet,
   ScrollView,
-  SafeAreaView,
   Platform,
   ActivityIndicator,
   RefreshControl,
@@ -14,7 +13,9 @@ import {
   TextInput,
   Image,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
+import { getDefaultAdminRoute } from '../../src/utils/adminRoleGuard';
 import { supabase } from '../../src/lib/supabase';
 import { useAuth } from '../../src/context/AuthContext';
 import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
@@ -597,7 +598,7 @@ export default function AdminLedgerScreen() {
 
   if (!canViewLedger) {
     return (
-      <SafeAreaView style={styles.safeContainer}>
+      <SafeAreaView edges={['top']} style={styles.safeContainer}>
         <View style={styles.accessDeniedBox}>
           <TabIcon name="shield" color="#B45309" size={34} />
           <Text style={styles.accessDeniedTitle}>จำกัดสิทธิ์เฉพาะ Super Admin</Text>
@@ -607,7 +608,7 @@ export default function AdminLedgerScreen() {
           </Text>
           <TouchableOpacity
             style={styles.accessDeniedBtn}
-            onPress={() => router.replace('/(admin)')}
+            onPress={() => router.replace(getDefaultAdminRoute(adminAccess) as any)}
           >
             <Text style={styles.accessDeniedBtnText}>กลับหน้าหลักแอดมิน</Text>
           </TouchableOpacity>
@@ -617,7 +618,7 @@ export default function AdminLedgerScreen() {
   }
 
   return (
-    <SafeAreaView style={styles.safeContainer}>
+    <SafeAreaView edges={['top']} style={styles.safeContainer}>
       <View style={styles.header}>
         <DumriHeaderLogo pageTitle="บัญชี & การเงิน" />
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>

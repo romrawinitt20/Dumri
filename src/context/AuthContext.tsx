@@ -1638,6 +1638,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } catch (err) {
       console.warn('SignOut error:', err);
     } finally {
+      AdminManagementService.clearResolvedAdminCache();
       adminAccessResolvedForRef.current = null;
       setSession(null);
       setUser(null);

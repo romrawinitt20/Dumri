@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -46,6 +46,12 @@ export default function AdminSettingsScreen() {
   const canComplaints = AdminManagementService.hasCapability(adminAccess, 'handle_complaints');
   const canLedger = AdminManagementService.hasCapability(adminAccess, 'view_ledger');
   const canManageAdmins = AdminManagementService.hasCapability(adminAccess, 'manage_admins');
+
+  useEffect(() => {
+    if (adminAccess?.sub_role === 'investor') {
+      router.replace('/(admin)/investor' as any);
+    }
+  }, [adminAccess?.sub_role, router]);
 
   const tiles: SettingTile[] = [
     ...(canManageAdmins
@@ -161,6 +167,8 @@ export default function AdminSettingsScreen() {
         ]
       : []),
   ];
+
+  if (adminAccess?.sub_role === 'investor') return null;
 
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.safeArea}>
