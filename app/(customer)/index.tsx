@@ -37,6 +37,7 @@ import { SafeRemoteImage } from '../../src/components/SafeRemoteImage';
 import { sanitizeRemoteImageUrl } from '../../src/utils/safeImageUrl';
 import { makeFontStyle } from '../../src/theme/typography';
 import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
+import { useFeatureFlag } from '../../src/hooks/useFeatureFlag';
 
 interface RestaurantCardItem {
   id: string;
@@ -90,7 +91,7 @@ const DEFAULT_CUSTOMER_NOTIFICATIONS: CustomerNotificationItem[] = [
   {
     id: 'notif_welcome',
     title: '🎉 ยินดีต้อนรับสู่ Dumri Delivery!',
-    message: 'สั่งอาหารราคาเท่าหน้าร้านจริง ค่าส่งอาหารเริ่ม 15฿ (เรียกรถ/ส่งของเริ่ม 20฿) ในพื้นที่ อ.ศรีธาตุ และ อ.ท่าคันโท',
+    message: 'สั่งอาหารราคาเท่าหน้าร้านจริง ค่าส่งอาหารเริ่ม 15฿ (ฝากซื้อของ/ส่งพัสดุเริ่ม 20฿) ในพื้นที่ อ.ศรีธาตุ และ อ.ท่าคันโท',
     time: 'วันนี้',
     type: 'system',
     is_read: false,
@@ -130,6 +131,11 @@ export default function CustomerHomeScreen() {
   const { profile } = useAuth();
   const { itemCount, subtotal, deliveryMode, setDeliveryMode } = useCart();
   const { locationName, coords, refreshLocation, setManualLocation } = useUserLocation();
+  const { enabled: rideEnabled } = useFeatureFlag('RIDE_SERVICE_ENABLED', {
+    addressText: locationName,
+    lat: coords?.lat ?? LAUNCH_HUB_COORDINATES.siThat.lat,
+    lng: coords?.lng ?? LAUNCH_HUB_COORDINATES.siThat.lng,
+  });
   const sheetBottomPad = useSafeSheetPadding(16);
   const [showHomeMapPin, setShowHomeMapPin] = useState(true);
 
@@ -980,27 +986,31 @@ export default function CustomerHomeScreen() {
             <View style={styles.serviceActiveBar} />
           </TouchableOpacity>
 
-          <TouchableOpacity
-            style={styles.serviceItem}
-            onPress={() => router.push('/ride?vehicle=bike')}
-            activeOpacity={0.8}
-          >
-            <View style={styles.serviceIconTile}>
-              <ServiceTileSvgIcon type="bike" size={28} />
-            </View>
-            <Text style={styles.serviceLabel} numberOfLines={1}>เรียกวิน</Text>
-          </TouchableOpacity>
+          {rideEnabled && (
+            <>
+              <TouchableOpacity
+                style={styles.serviceItem}
+                onPress={() => router.push('/ride?vehicle=bike')}
+                activeOpacity={0.8}
+              >
+                <View style={styles.serviceIconTile}>
+                  <ServiceTileSvgIcon type="bike" size={28} />
+                </View>
+                <Text style={styles.serviceLabel} numberOfLines={1}>เรียกวิน</Text>
+              </TouchableOpacity>
 
-          <TouchableOpacity
-            style={styles.serviceItem}
-            onPress={() => router.push('/ride?vehicle=car')}
-            activeOpacity={0.8}
-          >
-            <View style={styles.serviceIconTile}>
-              <ServiceTileSvgIcon type="car" size={28} />
-            </View>
-            <Text style={styles.serviceLabel} numberOfLines={1}>เรียกรถยนต์</Text>
-          </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.serviceItem}
+                onPress={() => router.push('/ride?vehicle=car')}
+                activeOpacity={0.8}
+              >
+                <View style={styles.serviceIconTile}>
+                  <ServiceTileSvgIcon type="car" size={28} />
+                </View>
+                <Text style={styles.serviceLabel} numberOfLines={1}>เรียกรถยนต์</Text>
+              </TouchableOpacity>
+            </>
+          )}
 
           <TouchableOpacity
             style={styles.serviceItem}

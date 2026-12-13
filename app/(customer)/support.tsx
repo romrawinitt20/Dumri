@@ -27,6 +27,7 @@ import { getOrderDisplayMeta } from '../../src/utils/orderDisplayHelper';
 import { callPhoneNumber } from '../../src/utils/phoneCall';
 import { makeFontStyle } from '../../src/theme/typography';
 import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
+import { useFeatureFlag } from '../../src/hooks/useFeatureFlag';
 import type {
   ComplaintCategory,
   ComplaintTicket,
@@ -77,6 +78,7 @@ function getOrderStatusBadge(status: string, vehicleTileType?: 'bike' | 'car'): 
 export default function CustomerSupportScreen() {
   const router = useRouter();
   const { profile } = useAuth();
+  const { enabled: rideEnabled } = useFeatureFlag('RIDE_SERVICE_ENABLED');
   const params = useLocalSearchParams<{ orderId?: string; orderNo?: string; tab?: string }>();
 
   // Active top navigation tab: 'rider_chat' | 'admin_chat' | 'create_ticket'
@@ -406,8 +408,9 @@ export default function CustomerSupportScreen() {
                 </View>
                 <Text style={styles.emptyTitle}>ไม่มีออเดอร์ที่อยู่ระหว่างจัดส่งในขณะนี้</Text>
                 <Text style={styles.emptySub}>
-                  เมื่อคุณสั่งอาหาร เรียกรถ หรือฝากซื้อของมาร์ท และมีไรเดอร์รับงานแล้ว
-                  หน้าต่างแชทเพื่อพูดคุยวิดีโอคอลกับไรเดอร์จะปรากฏขึ้นที่นี่ทันที
+                  {rideEnabled
+                    ? 'เมื่อคุณสั่งอาหาร เรียกรถ หรือฝากซื้อของมาร์ท และมีไรเดอร์รับงานแล้ว หน้าต่างแชทเพื่อพูดคุยวิดีโอคอลกับไรเดอร์จะปรากฏขึ้นที่นี่ทันที'
+                    : 'เมื่อคุณสั่งอาหาร ฝากซื้อของ หรือส่งพัสดุ และมีไรเดอร์รับงานแล้ว หน้าต่างแชทเพื่อพูดคุยวิดีโอคอลกับไรเดอร์จะปรากฏขึ้นที่นี่ทันที'}
                 </Text>
 
                 <View style={styles.emptyQuickBtns}>
@@ -429,13 +432,15 @@ export default function CustomerSupportScreen() {
                     </Text>
                   </TouchableOpacity>
 
-                  <TouchableOpacity
-                    style={styles.emptyActionBtn}
-                    onPress={() => router.push('/ride')}
-                    activeOpacity={0.85}
-                  >
-                    <Text style={styles.emptyActionBtnText}>🚗 เรียกรถเดินทาง</Text>
-                  </TouchableOpacity>
+                  {rideEnabled && (
+                    <TouchableOpacity
+                      style={styles.emptyActionBtn}
+                      onPress={() => router.push('/ride')}
+                      activeOpacity={0.85}
+                    >
+                      <Text style={styles.emptyActionBtnText}>🚗 เรียกรถเดินทาง</Text>
+                    </TouchableOpacity>
+                  )}
                 </View>
               </View>
             ) : (

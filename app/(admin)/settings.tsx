@@ -13,6 +13,7 @@ import { TabIcon, type TabIconName } from '../../src/components/TabIcon';
 import { DumriPolicyModal, type PolicyTab } from '../../src/components/DumriPolicyModal';
 import { ZoneUnlockModal } from '../../src/components/ZoneUnlockModal';
 import { SuperAdminFeeSettingsModal } from '../../src/components/SuperAdminFeeSettingsModal';
+import { SystemFeatureFlagsModal } from '../../src/components/SystemFeatureFlagsModal';
 import {
   AdminManagementService,
   getAdminSubRoleLabel,
@@ -35,6 +36,7 @@ export default function AdminSettingsScreen() {
   const { adminAccess, signOut } = useAuth();
   const [zoneUnlockVisible, setZoneUnlockVisible] = useState(false);
   const [feeModalVisible, setFeeModalVisible] = useState(false);
+  const [featureFlagsVisible, setFeatureFlagsVisible] = useState(false);
   const [policyVisible, setPolicyVisible] = useState(false);
   const [policyTab, setPolicyTab] = useState<PolicyTab>('terms');
 
@@ -120,6 +122,14 @@ export default function AdminSettingsScreen() {
       : []),
     ...(isSuperAdmin
       ? [
+          {
+            id: 'feature_flags',
+            label: 'เปิด-ปิดฟีเจอร์',
+            icon: 'settings' as TabIconName,
+            iconColor: MERCHANT_COLORS.navy,
+            tileBg: MERCHANT_COLORS.goldSoft,
+            onPress: () => setFeatureFlagsVisible(true),
+          },
           {
             id: 'hq',
             label: 'Dumri HQ',
@@ -244,6 +254,12 @@ export default function AdminSettingsScreen() {
       <SuperAdminFeeSettingsModal
         visible={feeModalVisible}
         onClose={() => setFeeModalVisible(false)}
+        adminAccess={adminAccess}
+      />
+
+      <SystemFeatureFlagsModal
+        visible={featureFlagsVisible}
+        onClose={() => setFeatureFlagsVisible(false)}
         adminAccess={adminAccess}
       />
 

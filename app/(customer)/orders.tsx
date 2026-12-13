@@ -19,6 +19,7 @@ import { getOrderDisplayMeta } from '../../src/utils/orderDisplayHelper';
 import { LaundryService } from '../../src/services/laundryService';
 import { LAUNDRY_STATUS_META } from '../../src/utils/laundryPricing';
 import { ServiceTileSvgIcon } from '../../src/components/CustomerGrabIcons';
+import { useFeatureFlag } from '../../src/hooks/useFeatureFlag';
 import type { OrderStatus } from '../../src/types/database.types';
 
 type OrderListItem = {
@@ -45,6 +46,7 @@ type OrderListItem = {
 export default function CustomerOrdersScreen() {
   const router = useRouter();
   const { profile } = useAuth();
+  const { enabled: rideEnabled } = useFeatureFlag('RIDE_SERVICE_ENABLED');
   const [orders, setOrders] = useState<OrderListItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -278,7 +280,11 @@ export default function CustomerOrdersScreen() {
             <Text style={{ fontSize: 38 }}>📋</Text>
           </View>
           <Text style={styles.emptyTitle}>ยังไม่มีรายการคำสั่งซื้อ</Text>
-          <Text style={styles.emptySub}>ประวัติการสั่งอาหารและการเรียกรถของคุณจะแสดงที่นี่</Text>
+          <Text style={styles.emptySub}>
+            {rideEnabled
+              ? 'ประวัติการสั่งอาหารและการเรียกรถของคุณจะแสดงที่นี่'
+              : 'ประวัติการสั่งอาหาร ฝากซื้อของ ส่งพัสดุ และซัก-อบผ้าของคุณจะแสดงที่นี่'}
+          </Text>
           <TouchableOpacity
             style={styles.orderNowBtn}
             onPress={() => router.push('/(customer)')}

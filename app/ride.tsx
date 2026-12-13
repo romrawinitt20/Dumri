@@ -42,6 +42,7 @@ import { makeFontStyle } from '../src/theme/typography';
 import { getGoogleMapsApiKey } from '../src/utils/googleMapsConfig';
 import { buildNativeGoogleRideMapHtml } from '../src/utils/googleMapsRideHtml';
 import { useSafeSheetPadding } from '../src/hooks/useSafeSheetPadding';
+import { useFeatureFlag } from '../src/hooks/useFeatureFlag';
 
 const RIDE_MAP_HTML_VERSION = 'v6-no-preset-landmarks';
 
@@ -56,6 +57,11 @@ export default function CustomerRideScreen() {
     coords: userCoords,
     refreshLocation: refreshGps,
   } = useUserLocation();
+  const { enabled: rideEnabled, loading: rideFlagLoading } = useFeatureFlag('RIDE_SERVICE_ENABLED', {
+    addressText: userGpsName,
+    lat: userCoords?.lat ?? LAUNCH_HUB_COORDINATES.siThat.lat,
+    lng: userCoords?.lng ?? LAUNCH_HUB_COORDINATES.siThat.lng,
+  });
 
   const [selectedVehicle, setSelectedVehicle] = useState<'bike' | 'car'>(
     params.vehicle === 'car' ? 'car' : 'bike'
@@ -2526,6 +2532,13 @@ export default function CustomerRideScreen() {
 
   const handleMainActionPress = async () => {
     if (isSubmittingRideRef.current) return;
+    if (!isParcel && !rideEnabled) {
+      showAlert(
+        'บริการเรียกรถยังไม่เปิดให้บริการ',
+        'บริการเรียกรถรับ-ส่งผู้โดยสารกำลังอยู่ระหว่างขั้นตอนขออนุญาตจากกรมการขนส่งทางบกครับ สามารถใช้บริการส่งพัสดุ (Express) ได้ตามปกติ'
+      );
+      return;
+    }
     if (!destCoords || !hasSelectedDestination) {
       showAlert('กรุณาเลือกจุดส่งปลายทาง', 'แตะบนแผนที่หรือพิมพ์ค้นหาสถานที่ปลายทางที่ต้องการไปก่อนเรียกรถ');
       postToMap({ type: 'DUMRI_HOST_SET_MODE', mode: 'destination' });
@@ -2597,6 +2610,38 @@ export default function CustomerRideScreen() {
     ]);
     setChatMessageInput('');
   };
+
+  if (!isParcel && !rideEnabled) {
+    return (
+      <SafeAreaView edges={['top', 'bottom']} style={styles.rideGateSafe}>
+        <View style={styles.rideGateCard}>
+          <View style={styles.rideGateBadgeBox}>
+            <Text style={styles.rideGateBadge}>รอใบอนุญาตกรมการขนส่งทางบก (DLT)</Text>
+          </View>
+          <Text style={styles.rideGateTitle}>บริการเรียกรถรับ-ส่งผู้โดยสารยังไม่เปิดให้บริการ</Text>
+          <Text style={styles.rideGateBody}>
+            {rideFlagLoading
+              ? 'กำลังตรวจสอบสถานะการเปิดให้บริการในพื้นที่ของคุณ...'
+              : 'เพื่อความปลอดภัยและถูกต้องตามกฎหมาย ดำริขอปิดเมนูเรียกรถชั่วคราวระหว่างดำเนินการขออนุญาตขนส่ง คุณยังสามารถสั่งอาหาร ฝากซื้อของ ส่งพัสดุ (Express) และซัก-อบผ้าได้ครบตามปกติครับ'}
+          </Text>
+          <TouchableOpacity
+            style={styles.rideGatePrimaryBtn}
+            onPress={() => router.replace('/ride?service=parcel')}
+            activeOpacity={0.85}
+          >
+            <Text style={styles.rideGatePrimaryBtnText}>ส่งพัสดุ (Express) แทน</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.rideGateSecondaryBtn}
+            onPress={() => router.replace('/(customer)')}
+            activeOpacity={0.8}
+          >
+            <Text style={styles.rideGateSecondaryBtnText}>กลับหน้าหลัก</Text>
+          </TouchableOpacity>
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView edges={['top']} style={styles.safeContainer}>
@@ -4613,5 +4658,71 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: '#16A34A',
     ...makeFontStyle('800'),
+  },
+  rideGateSafe: {
+    flex: 1,
+    backgroundColor: '#F8FAFC',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  rideGateCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 20,
+    padding: 22,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    alignItems: 'center',
+    gap: 12,
+  },
+  rideGateBadgeBox: {
+    backgroundColor: '#FEF9C3',
+    borderWidth: 1,
+    borderColor: '#FACC15',
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+  },
+  rideGateBadge: {
+    fontSize: 12,
+    color: '#854D0E',
+    ...makeFontStyle('800'),
+  },
+  rideGateTitle: {
+    fontSize: 18,
+    color: '#111827',
+    textAlign: 'center',
+    ...makeFontStyle('800'),
+  },
+  rideGateBody: {
+    fontSize: 13.5,
+    color: '#4B5563',
+    textAlign: 'center',
+    lineHeight: 20,
+    ...makeFontStyle('500'),
+  },
+  rideGatePrimaryBtn: {
+    width: '100%',
+    backgroundColor: '#111827',
+    borderRadius: 12,
+    paddingVertical: 13,
+    alignItems: 'center',
+    marginTop: 6,
+  },
+  rideGatePrimaryBtnText: {
+    fontSize: 14,
+    color: '#FACC15',
+    ...makeFontStyle('800'),
+  },
+  rideGateSecondaryBtn: {
+    width: '100%',
+    backgroundColor: '#F3F4F6',
+    borderRadius: 12,
+    paddingVertical: 12,
+    alignItems: 'center',
+  },
+  rideGateSecondaryBtnText: {
+    fontSize: 13.5,
+    color: '#1F2937',
+    ...makeFontStyle('700'),
   },
 });
