@@ -6,7 +6,7 @@
  *  - customer -> channel: preview-customer / production-customer (runtimeVersion: 1.0.0-customer)
  *  - rider    -> channel: preview-rider    / production-rider    (runtimeVersion: 1.0.0-rider)
  *  - merchant -> channel: preview-merchant / production-merchant (runtimeVersion: 1.0.0-merchant)
- *  - admin    -> channel: preview-admin    (internal APK only; forbidden in production env)
+ *  - admin    -> channel: preview-admin    / production-admin (runtimeVersion: 1.0.0-admin)
  */
 
 import { spawnSync } from 'node:child_process';
@@ -22,6 +22,7 @@ const CHANNEL_MAP = {
     customer: 'production-customer',
     rider: 'production-rider',
     merchant: 'production-merchant',
+    admin: 'production-admin',
   },
 };
 

@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       build_format:
-        description: 'รูปแบบไฟล์: apk (ลงมือถือทดสอบ 4 แอป) หรือ aab (ส่ง Google Play Store 3 แอป ไม่รวมแอดมิน)'
+        description: 'รูปแบบไฟล์: apk (ลงมือถือทดสอบ 4 แอป) หรือ aab (ส่ง Google Play Store ครบ 4 แอป รวม DUMRI BACK)'
         required: true
         default: 'apk'
         type: choice
@@ -56,14 +56,11 @@ jobs:
             const aabApps = [
               { variant: "customer", profile: "production", ext: "aab", display_name: "Dumri (Customer)", file_prefix: "dumri-customer" },
               { variant: "rider", profile: "production-rider", ext: "aab", display_name: "Dumri Rider", file_prefix: "dumri-rider" },
-              { variant: "merchant", profile: "production-merchant", ext: "aab", display_name: "Dumri Merchant", file_prefix: "dumri-merchant" }
+              { variant: "merchant", profile: "production-merchant", ext: "aab", display_name: "Dumri Merchant", file_prefix: "dumri-merchant" },
+              { variant: "admin", profile: "production-admin", ext: "aab", display_name: "DUMRI BACK (Admin)", file_prefix: "dumri-admin" }
             ];
             const format = (process.env.BUILD_FORMAT || "apk").trim().toLowerCase();
             const selected = (process.env.SELECTED_VARIANT || "all").trim().toLowerCase();
-            if (format === "aab" && selected === "admin") {
-              console.error("DUMRI BACK (admin) ใช้เฉพาะ .apk ภายในเท่านั้น ห้ามบิลด์ .aab ขึ้น Play Store");
-              process.exit(1);
-            }
             const catalog = format === "aab" ? aabApps : apkApps;
             const filtered = selected === "all" ? catalog : catalog.filter((a) => a.variant === selected);
             if (filtered.length === 0) {
@@ -253,11 +250,12 @@ jobs:
             const ext = process.argv[2];
             const notes = ext === "aab"
               ? [
-                  `บิลด์ไฟล์ **Google Play Store (.aab)** ฟรีผ่าน GitHub Actions (\`eas build --local\`) ใช้ EAS Keystore ชุดเดิมครบ 3 แอปหลัก (ไม่รวม DUMRI BACK)`,
+                  `บิลด์ไฟล์ **Google Play Store (.aab)** ฟรีผ่าน GitHub Actions (\`eas build --local\`) ใช้ EAS Keystore ชุดเดิมครบทั้ง 4 แอป`,
                   "",
                   `- **Dumri (ลูกค้า):** \`dumri-customer-v${vc}.aab\` | OTA channel: \`production-customer\``,
                   `- **Dumri Rider (ไรเดอร์):** \`dumri-rider-v${vc}.aab\` | OTA channel: \`production-rider\``,
                   `- **Dumri Merchant (ร้านค้า/ซักผ้า):** \`dumri-merchant-v${vc}.aab\` | OTA channel: \`production-merchant\``,
+                  `- **DUMRI BACK (แอดมิน/ผู้ลงทุน — แนะนำ Internal/Closed Testing):** \`dumri-admin-v${vc}.aab\` | OTA channel: \`production-admin\``,
                 ].join("\n")
               : [
                   `บิลด์ APK ฟรีผ่าน GitHub Actions (\`eas build --local\`) โดยใช้ EAS Keystore เดิมครบทั้ง 4 แอป (ติดตั้งทับเวอร์ชัน v6 ได้เลยไม่ต้องถอนการติดตั้ง)`,

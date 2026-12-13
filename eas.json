@@ -82,6 +82,16 @@
       "android": {
         "buildType": "app-bundle"
       }
+    },
+    "production-admin": {
+      "channel": "production-admin",
+      "env": {
+        "APP_VARIANT": "admin",
+        "EXPO_PUBLIC_APP_VARIANT": "admin"
+      },
+      "android": {
+        "buildType": "app-bundle"
+      }
     }
   },
   "submit": {
