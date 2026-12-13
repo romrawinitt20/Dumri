@@ -2033,11 +2033,12 @@ export default function CustomerRideScreen() {
     }
 
     function getReferenceCoords() {
+      var pinned = (activeSearchTarget === 'pickup' && pickup) ? pickup : (dest || pickup);
+      if (pinned && Number.isFinite(pinned[0]) && Number.isFinite(pinned[1])) {
+        return pinned;
+      }
       if (realDeviceRider && Number.isFinite(realDeviceRider[0]) && Number.isFinite(realDeviceRider[1])) {
         return realDeviceRider;
-      }
-      if (pickup && Number.isFinite(pickup[0]) && Number.isFinite(pickup[1])) {
-        return pickup;
       }
       return [16.9688, 103.2185];
     }
@@ -2087,10 +2088,46 @@ export default function CustomerRideScreen() {
       searchDebounceTimer = setTimeout(function() {
         var ref = getReferenceCoords();
         var enc = encodeURIComponent(rawTrimmed);
+        var latD = 25 / 111;
+        var lngD = 25 / (111 * Math.max(0.15, Math.cos((ref[0] * Math.PI) / 180)));
+        var ext = (ref[1] - lngD).toFixed(5) + ',' + (ref[0] - latD).toFixed(5) + ',' + (ref[1] + lngD).toFixed(5) + ',' + (ref[0] + latD).toFixed(5);
+        var viewbox = (ref[1] - lngD).toFixed(5) + ',' + (ref[0] + latD).toFixed(5) + ',' + (ref[1] + lngD).toFixed(5) + ',' + (ref[0] - latD).toFixed(5);
+        var poiLatD = 8 / 111;
+        var poiLngD = 8 / (111 * Math.max(0.15, Math.cos((ref[0] * Math.PI) / 180)));
+        var poiExt = (ref[1] - poiLngD).toFixed(5) + ',' + (ref[0] - poiLatD).toFixed(5) + ',' + (ref[1] + poiLngD).toFixed(5) + ',' + (ref[0] + poiLatD).toFixed(5);
+        var allowFar = /(กรุงเทพ|กทม|เชียงใหม่|เชียงราย|ภูเก็ต|พัทยา|ชลบุรี|ระยอง|ขอนแก่น|โคราช|นครราชสีมา|อุบลราชธานี|อุบล|ยโสธร|มุกดาหาร|ร้อยเอ็ด|สกลนคร|หนองคาย|นครพนม|บึงกาฬ|เลย|หนองบัวลำภู|อำนาจเจริญ|ศรีสะเกษ|สุรินทร์|บุรีรัมย์|ชัยภูมิ|นครสวรรค์|พิษณุโลก|สงขลา|หาดใหญ่|สุราษฎร์|กระบี่|อยุธยา|นนทบุรี|ปทุมธานี|สมุทรปราการ|อุดรธานี|กาฬสินธุ์|มหาสารคาม)/.test(rawTrimmed);
 
-        // 1) ArcGIS Suggest -> resolve top 4 suggestions via magicKey for exact Thai shops/cafes nearby
+        function getSearchStem(text) {
+          var s = String(text || '').trim();
+          if (s.indexOf('ตลาดสด') !== -1) return 'ตลาด';
+          if (s.indexOf('เซเว่น') !== -1 || s.indexOf('7-11') !== -1) return '7-Eleven';
+          if (s.indexOf('ซีเจ') !== -1) return 'CJ';
+          if (s.indexOf('โลตัส') !== -1) return "Lotus's";
+          if (s.indexOf('บิ๊กซี') !== -1) return 'Big C';
+          if (s.indexOf('ปตท') !== -1) return 'PTT';
+          var stripped = s.replace(/^(ร้านค้า|ร้าน)\\s*/, '').trim();
+          return (stripped && stripped !== s && stripped.length >= 3) ? stripped : '';
+        }
+        var secondaryStem = getSearchStem(rawTrimmed);
+
+        function computeSimpleSim(nameStr, addrStr) {
+          var nLow = String(nameStr || '').toLowerCase().replace(/\\s+/g, '');
+          var qLow = q.replace(/\\s+/g, '');
+          if (!nLow || !qLow) return 0;
+          if (nLow === qLow) return 1.0;
+          if (nLow.indexOf(qLow) === 0) return 0.92;
+          if (nLow.indexOf(qLow) !== -1 || qLow.indexOf(nLow) !== -1) return 0.82;
+          if (secondaryStem) {
+            var vLow = secondaryStem.toLowerCase().replace(/\\s+/g, '');
+            if (vLow && (nLow.indexOf(vLow) !== -1 || vLow.indexOf(nLow) !== -1)) return 0.68;
+          }
+          if (String(addrStr || '').toLowerCase().replace(/\\s+/g, '').indexOf(qLow) !== -1) return 0.35;
+          return 0.25;
+        }
+
+        // 1) ArcGIS Suggest (bounded by searchExtent + distance=25000) -> resolve top 4 via magicKey
         var suggestUrl = 'https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/suggest?text=' +
-          enc + '&location=' + ref[1] + ',' + ref[0] + '&countryCode=THA&maxSuggestions=5&f=json';
+          enc + '&location=' + ref[1] + ',' + ref[0] + '&searchExtent=' + ext + '&distance=25000&countryCode=THA&maxSuggestions=5&f=json';
 
         var arcSuggestPromise = fetchJsonTimeout(suggestUrl, 3200).then(function(sData) {
           var sugs = (sData && Array.isArray(sData.suggestions)) ? sData.suggestions.slice(0, 4) : [];
@@ -2119,9 +2156,9 @@ export default function CustomerRideScreen() {
           })).then(function(list) { return list.filter(Boolean); });
         });
 
-        // 2) ArcGIS FindAddressCandidates (catches exact brand/chain names like 7-Eleven, CALM Coffee)
+        // 2) ArcGIS FindAddressCandidates (bounded by searchExtent + distance=25000)
         var arcFindUrl = 'https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?SingleLine=' +
-          enc + '&location=' + ref[1] + ',' + ref[0] + '&countryCode=THA&outFields=PlaceName,Place_addr,Type,Addr_type&maxLocations=5&f=json&langCode=th';
+          enc + '&location=' + ref[1] + ',' + ref[0] + '&searchExtent=' + ext + '&distance=25000&countryCode=THA&outFields=PlaceName,Place_addr,Type,Addr_type&maxLocations=6&f=json&langCode=th';
         var arcFindPromise = fetchJsonTimeout(arcFindUrl, 3200).then(function(data) {
           var cands = (data && Array.isArray(data.candidates)) ? data.candidates : [];
           return cands.map(function(c) {
@@ -2141,9 +2178,31 @@ export default function CustomerRideScreen() {
           }).filter(Boolean);
         });
 
-        // 3) Nominatim jsonv2 (OSM community shops/landmarks in Thailand)
+        // 2b) Nearby POI scan around pin (catches similar-named local markets/shops)
+        var arcPoiUrl = 'https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?category=POI&location=' +
+          ref[1] + ',' + ref[0] + '&searchExtent=' + poiExt + '&outFields=PlaceName,Place_addr,Type&maxLocations=20&f=json&langCode=th';
+        var arcPoiPromise = fetchJsonTimeout(arcPoiUrl, 3200).then(function(data) {
+          var cands = (data && Array.isArray(data.candidates)) ? data.candidates : [];
+          return cands.map(function(c) {
+            if (!c || !c.location) return null;
+            var attrs = c.attributes || {};
+            var title = String(attrs.PlaceName || '').trim();
+            var addr = String(attrs.Place_addr || c.address || 'ใกล้จุดปักหมุด').trim();
+            if (!title || computeSimpleSim(title, addr) < 0.35) return null;
+            return {
+              name: title,
+              sub: addr,
+              lat: c.location.y,
+              lng: c.location.x,
+              icon: getPoiIconForType(attrs.Type || title),
+              priority: 2
+            };
+          }).filter(Boolean);
+        });
+
+        // 3) Nominatim jsonv2 (bounded viewbox + bounded=1 around pin)
         var nomUrl = 'https://nominatim.openstreetmap.org/search?format=jsonv2&q=' +
-          enc + '&countrycodes=th&limit=5&namedetails=1&accept-language=th';
+          enc + '&countrycodes=th&viewbox=' + viewbox + '&bounded=1&limit=6&namedetails=1&accept-language=th';
         var nomPromise = fetchJsonTimeout(nomUrl, 3200).then(function(data) {
           return (Array.isArray(data) ? data : []).map(function(item) {
             var nd = item.namedetails || {};
@@ -2164,8 +2223,35 @@ export default function CustomerRideScreen() {
           }).filter(Boolean);
         });
 
-        // 4) Photon (fast fuzzy OSM autocomplete biased to user location)
-        var phoUrl = 'https://photon.komoot.io/api/?q=' + enc + '&lat=' + ref[0] + '&lon=' + ref[1] + '&limit=5';
+        // Optional secondary Thai stem search on Nominatim bounded viewbox (e.g. "ตลาดสด" -> "ตลาด")
+        var stemNomPromise = secondaryStem
+          ? fetchJsonTimeout(
+              'https://nominatim.openstreetmap.org/search?format=jsonv2&q=' + encodeURIComponent(secondaryStem) +
+              '&countrycodes=th&viewbox=' + viewbox + '&bounded=1&limit=5&namedetails=1&accept-language=th',
+              3200
+            ).then(function(data) {
+              return (Array.isArray(data) ? data : []).map(function(item) {
+                var nd = item.namedetails || {};
+                var parts = (item.display_name || '').split(',');
+                var title = String(nd['name:th'] || item.name || parts[0] || secondaryStem).trim();
+                var sub = parts.slice(1, 4).join(',').trim() || 'ประเทศไทย';
+                var latV = parseFloat(item.lat);
+                var lngV = parseFloat(item.lon);
+                if (!Number.isFinite(latV) || !Number.isFinite(lngV)) return null;
+                return {
+                  name: title,
+                  sub: sub,
+                  lat: latV,
+                  lng: lngV,
+                  icon: getPoiIconForType((item.type || '') + ' ' + (item.category || '') + ' ' + title),
+                  priority: 3
+                };
+              }).filter(Boolean);
+            })
+          : Promise.resolve([]);
+
+        // 4) Photon (bounded bbox OSM autocomplete biased to pin)
+        var phoUrl = 'https://photon.komoot.io/api/?q=' + enc + '&lat=' + ref[0] + '&lon=' + ref[1] + '&bbox=' + ext + '&limit=6';
         var phoPromise = fetchJsonTimeout(phoUrl, 3200).then(function(data) {
           var feats = (data && Array.isArray(data.features)) ? data.features : [];
           return feats.map(function(f) {
@@ -2185,7 +2271,7 @@ export default function CustomerRideScreen() {
           }).filter(Boolean);
         });
 
-        Promise.all([arcSuggestPromise, arcFindPromise, nomPromise, phoPromise]).then(function(groups) {
+        Promise.all([arcSuggestPromise, arcFindPromise, arcPoiPromise, nomPromise, stemNomPromise, phoPromise]).then(function(groups) {
           if (myReq !== searchReqSeq) return;
           var merged = localMatches.map(function(m) {
             return { name: m.name, sub: m.sub, lat: m.lat, lng: m.lng, icon: m.icon || '🏪', priority: 0 };
@@ -2194,34 +2280,34 @@ export default function CustomerRideScreen() {
             if (Array.isArray(g)) merged = merged.concat(g);
           });
 
-          // Deduplicate by normalized name + nearby coords (< 120m)
+          // Deduplicate by normalized name + nearby coords (< 150m) & drop faraway results (> 35 km)
           var unique = [];
           merged.forEach(function(item) {
             if (!item || !item.name || !Number.isFinite(item.lat) || !Number.isFinite(item.lng)) return;
+            var distKm = haversineMeters(ref[0], ref[1], item.lat, item.lng) / 1000;
+            if (!allowFar && distKm > 35) return;
             var norm = item.name.toLowerCase().replace(/\\s+/g, '');
             var isDup = unique.some(function(ex) {
               var exNorm = ex.name.toLowerCase().replace(/\\s+/g, '');
-              var sameCoord = haversineMeters(item.lat, item.lng, ex.lat, ex.lng) < 120;
+              var sameCoord = haversineMeters(item.lat, item.lng, ex.lat, ex.lng) < 150;
               return (exNorm === norm && sameCoord) || (exNorm === norm && ex.sub === item.sub);
             });
             if (!isDup) {
-              item._distKm = haversineMeters(ref[0], ref[1], item.lat, item.lng) / 1000;
+              item._distKm = distKm;
+              item._sim = computeSimpleSim(item.name, item.sub);
               unique.push(item);
             }
           });
 
-          // Sort: prioritize nearby matches (< 35 km) & direct query match, then closest distance
+          // Rank by combined name similarity + pin proximity
           unique.sort(function(a, b) {
-            var aNear = a._distKm <= 35 ? 0 : 1;
-            var bNear = b._distKm <= 35 ? 0 : 1;
-            if (aNear !== bNear) return aNear - bNear;
-            var aStarts = a.name.toLowerCase().indexOf(q) === 0 ? 0 : 1;
-            var bStarts = b.name.toLowerCase().indexOf(q) === 0 ? 0 : 1;
-            if (aStarts !== bStarts && Math.abs(a._distKm - b._distKm) < 15) return aStarts - bStarts;
+            var scoreA = a._sim * 10 - Math.min(a._distKm, 35) * 0.25;
+            var scoreB = b._sim * 10 - Math.min(b._distKm, 35) * 0.25;
+            if (Math.abs(scoreB - scoreA) > 0.05) return scoreB - scoreA;
             return a._distKm - b._distKm;
           });
 
-          renderSearchResults(unique.slice(0, 12), 'ผลการค้นหา: "' + rawTrimmed + '"', rawTrimmed);
+          renderSearchResults(unique.slice(0, 12), 'สถานที่ใกล้จุดปักหมุด: "' + rawTrimmed + '"', rawTrimmed);
         }).catch(function() {
           if (myReq !== searchReqSeq) return;
           renderSearchResults(localMatches, 'ผลการค้นหา: "' + rawTrimmed + '"', rawTrimmed);

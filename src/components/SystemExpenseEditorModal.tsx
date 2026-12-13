@@ -196,7 +196,7 @@ export const SystemExpenseEditorModal: React.FC<SystemExpenseEditorModalProps> =
                 {isEditing ? '✏️ แก้ไขรายจ่ายระบบ' : '➕ เพิ่มรายจ่ายระบบจริง'}
               </Text>
               <Text style={styles.headerSub}>
-                บันทึกลงฐานข้อมูล Supabase พร้อมประวัติตรวจสอบทุกการเปลี่ยนแปลง
+                บันทึกลงฐานข้อมูล Supabase และหักคำนวณรายรับ-รายจ่ายและรายงานผู้ถือหุ้นอัตโนมัติ
               </Text>
             </View>
             <TouchableOpacity style={styles.closeBtn} onPress={onClose} activeOpacity={0.75}>
@@ -226,7 +226,7 @@ export const SystemExpenseEditorModal: React.FC<SystemExpenseEditorModalProps> =
                 style={styles.input}
                 value={title}
                 onChangeText={setTitle}
-                placeholder="เช่น ค่าเช่าเซิร์ฟเวอร์ Supabase ประจำเดือน ธ.ค."
+                placeholder="เช่น เงินเดือนแอดมินประจำเดือน, ค่าเช่าเซิร์ฟเวอร์ Supabase..."
                 placeholderTextColor="#94A3B8"
                 maxLength={200}
               />
@@ -319,12 +319,12 @@ export const SystemExpenseEditorModal: React.FC<SystemExpenseEditorModalProps> =
 
             <View style={styles.twoColRow}>
               <View style={[styles.fieldGroup, { flex: 1 }]}>
-                <Text style={styles.fieldLabel}>ผู้ให้บริการ / Vendor</Text>
+                <Text style={styles.fieldLabel}>ผู้รับเงิน / ผู้ให้บริการ (Vendor)</Text>
                 <TextInput
                   style={styles.input}
                   value={vendor}
                   onChangeText={setVendor}
-                  placeholder="เช่น Supabase, Google Cloud"
+                  placeholder="เช่น ชื่อพนักงาน/แอดมิน, Supabase, Google Cloud"
                   placeholderTextColor="#94A3B8"
                   maxLength={200}
                 />
@@ -349,7 +349,7 @@ export const SystemExpenseEditorModal: React.FC<SystemExpenseEditorModalProps> =
                 style={[styles.input, styles.textArea]}
                 value={detail}
                 onChangeText={setDetail}
-                placeholder="บันทึกเลขบัญชี บัตรที่ตัด หรือรายละเอียดการใช้งานจริง..."
+                placeholder="ระบุตำแหน่ง/ชื่อพนักงาน บัญชีที่โอน หรือรายละเอียดการใช้งานจริง..."
                 placeholderTextColor="#94A3B8"
                 multiline
                 maxLength={2000}

@@ -14,7 +14,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import * as ImagePicker from 'expo-image-picker';
+import { pickImageWithSourceChoice } from '../../src/utils/imagePickerHelper';
 import { useRouter } from 'expo-router';
 import { useAuth, type OAuthProviderKey } from '../../src/context/AuthContext';
 import { getFreshDeviceGps } from '../../src/utils/userLocation';
@@ -151,7 +151,7 @@ export default function MerchantRegisterScreen() {
   const [shopName, setShopName] = useState('');
   const [category, setCategory] = useState(FOOD_CATEGORIES[0]);
   const [description, setDescription] = useState('');
-  const [prepTimeMin, setPrepTimeMin] = useState(15);
+  const [prepTimeMin, setPrepTimeMin] = useState(10);
 
   // Section 3: Location & Coordinates & Storefront Photo (Start empty — zero Maha Sarakham/Unsplash mock defaults)
   const [addressText, setAddressText] = useState('');
@@ -274,23 +274,14 @@ export default function MerchantRegisterScreen() {
 
   const handlePickStorefrontImage = async () => {
     try {
-      if (Platform.OS !== 'web') {
-        const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
-        if (status !== 'granted') {
-          showAlert('แจ้งเตือน', 'กรุณาอนุญาตการเข้าถึงรูปภาพเพื่อเลือกรูปถ่ายหน้าร้าน');
-          return;
-        }
-      }
-
-      const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
+      const asset = await pickImageWithSourceChoice({
+        title: 'รูปถ่ายหน้าร้าน',
         allowsEditing: true,
         aspect: [4, 3],
         quality: 0.8,
       });
-
-      if (!result.canceled && result.assets && result.assets.length > 0) {
-        setStorefrontPhoto(result.assets[0].uri);
+      if (asset?.uri) {
+        setStorefrontPhoto(asset.uri);
       }
     } catch (err: any) {
       showAlert('เกิดข้อผิดพลาด', err.message || 'ไม่สามารถเลือกรูปภาพได้');
@@ -299,21 +290,14 @@ export default function MerchantRegisterScreen() {
 
   const handlePickIdCardImage = async () => {
     try {
-      if (Platform.OS !== 'web') {
-        const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
-        if (status !== 'granted') {
-          showAlert('แจ้งเตือน', 'กรุณาอนุญาตการเข้าถึงรูปภาพเพื่อเลือกรูปถ่ายบัตรประชาชน');
-          return;
-        }
-      }
-      const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
+      const asset = await pickImageWithSourceChoice({
+        title: 'รูปถ่ายบัตรประชาชน',
         allowsEditing: true,
         aspect: [4, 3],
         quality: 0.85,
       });
-      if (!result.canceled && result.assets && result.assets.length > 0) {
-        setIdCardPhoto(result.assets[0].uri);
+      if (asset?.uri) {
+        setIdCardPhoto(asset.uri);
       }
     } catch (err: any) {
       showAlert('เกิดข้อผิดพลาด', err.message || 'ไม่สามารถเลือกรูปภาพได้');
@@ -322,21 +306,14 @@ export default function MerchantRegisterScreen() {
 
   const handlePickPassbookImage = async () => {
     try {
-      if (Platform.OS !== 'web') {
-        const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
-        if (status !== 'granted') {
-          showAlert('แจ้งเตือน', 'กรุณาอนุญาตการเข้าถึงรูปภาพเพื่อเลือกรูปถ่ายหน้าสมุดบัญชี');
-          return;
-        }
-      }
-      const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
+      const asset = await pickImageWithSourceChoice({
+        title: 'รูปถ่ายหน้าสมุดบัญชี',
         allowsEditing: true,
         aspect: [4, 3],
         quality: 0.85,
       });
-      if (!result.canceled && result.assets && result.assets.length > 0) {
-        setPassbookPhoto(result.assets[0].uri);
+      if (asset?.uri) {
+        setPassbookPhoto(asset.uri);
       }
     } catch (err: any) {
       showAlert('เกิดข้อผิดพลาด', err.message || 'ไม่สามารถเลือกรูปภาพได้');

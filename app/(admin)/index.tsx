@@ -1076,12 +1076,12 @@ export default function AdminDashboardScreen() {
     ...(isSuperAdmin
       ? [
           {
-            id: 'hq',
-            label: 'Dumri HQ',
-            icon: 'hq' as TabIconName,
+            id: 'shareholders-report',
+            label: 'รายงานผู้ถือหุ้น',
+            icon: 'shareholders' as TabIconName,
             iconColor: '#B45309',
             tileBg: '#FEF9C3',
-            onPress: () => router.push('/(admin)/hq' as any),
+            onPress: () => router.push('/(admin)/investors-manage' as any),
           },
         ]
       : []),

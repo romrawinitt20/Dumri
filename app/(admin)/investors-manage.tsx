@@ -18,17 +18,22 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { useAuth } from '../../src/context/AuthContext';
 import { DumriSwitch } from '../../src/components/DumriSwitch';
+import { InvestorPeriodBar } from '../../src/components/InvestorPeriodBar';
 import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
 import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
 import { InvestorDividendService } from '../../src/services/investorDividendService';
 import { showAlert } from '../../src/utils/alert';
 import {
+  calculateDividendWaterfall,
   DEFAULT_DIVIDEND_POLICY,
   formatBaht,
   validateShareAllocation,
   type DividendVatMode,
+  type InvestorPeriodMode,
+  type InvestorRealtimeDashboardData,
   type InvestorShareholderRecord,
 } from '../../src/utils/investorDividendRules';
+import { getExpenseCategoryMeta } from '../../src/utils/systemExpenseRules';
 
 export default function InvestorsManageScreen() {
   const router = useRouter();
@@ -42,6 +47,14 @@ export default function InvestorsManageScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [savingPolicy, setSavingPolicy] = useState(false);
   const [investors, setInvestors] = useState<InvestorShareholderRecord[]>([]);
+
+  // Executive Shareholder Report States
+  const initNow = useMemo(() => new Date(), []);
+  const [reportPeriod, setReportPeriod] = useState<InvestorPeriodMode>('monthly');
+  const [reportYear, setReportYear] = useState<number>(initNow.getFullYear());
+  const [reportMonth, setReportMonth] = useState<number>(initNow.getMonth() + 1);
+  const [liveReport, setLiveReport] = useState<InvestorRealtimeDashboardData | null>(null);
+  const [loadingReport, setLoadingReport] = useState<boolean>(true);
 
   // Policy Form States
   const [vatMode, setVatMode] = useState<DividendVatMode>('inclusive');
@@ -69,16 +82,45 @@ export default function InvestorsManageScreen() {
   const [savingInvestor, setSavingInvestor] = useState(false);
   const [busyUserId, setBusyUserId] = useState<number | null>(null);
 
+  const loadLiveReport = useCallback(
+    async (silent = false) => {
+      if (!isSuperAdmin) {
+        setLoadingReport(false);
+        return;
+      }
+      if (!silent) setLoadingReport(true);
+      try {
+        const rep = await InvestorDividendService.getRealtimeDashboard({
+          period: reportPeriod,
+          year: reportYear,
+          month: reportMonth,
+        });
+        setLiveReport(rep);
+      } catch {
+        // Keep previous liveReport if transient network error occurs
+      } finally {
+        setLoadingReport(false);
+      }
+    },
+    [isSuperAdmin, reportPeriod, reportYear, reportMonth]
+  );
+
   const loadAll = useCallback(async () => {
     if (!isSuperAdmin) {
       setLoading(false);
+      setLoadingReport(false);
       setRefreshing(false);
       return;
     }
     try {
-      const [pol, list] = await Promise.all([
+      const [pol, list, rep] = await Promise.all([
         InvestorDividendService.getDividendPolicy(),
         InvestorDividendService.listInvestors(),
+        InvestorDividendService.getRealtimeDashboard({
+          period: reportPeriod,
+          year: reportYear,
+          month: reportMonth,
+        }).catch(() => null),
       ]);
       setVatMode(pol.vat_mode);
       setVatRateText(String(pol.vat_rate_percent));
@@ -91,17 +133,23 @@ export default function InvestorsManageScreen() {
       setWhtText(String(pol.withholding_tax_percent));
       setPolicyNote(pol.policy_note);
       setInvestors(list);
+      if (rep) setLiveReport(rep);
     } catch (err: any) {
       showAlert('โหลดข้อมูลไม่สำเร็จ', err?.message || 'กรุณาลองใหม่อีกครั้ง');
     } finally {
       setLoading(false);
+      setLoadingReport(false);
       setRefreshing(false);
     }
-  }, [isSuperAdmin]);
+  }, [isSuperAdmin, reportPeriod, reportYear, reportMonth]);
 
   useEffect(() => {
     loadAll();
   }, [loadAll]);
+
+  useEffect(() => {
+    loadLiveReport(Boolean(liveReport));
+  }, [reportPeriod, reportYear, reportMonth]);
 
   const activeInvestorsSum = useMemo(
     () =>
@@ -282,14 +330,23 @@ export default function InvestorsManageScreen() {
   }
 
   return (
-    <SafeAreaView edges={['top', 'bottom']} style={styles.safeArea}>
+    <SafeAreaView edges={['top']} style={styles.safeArea}>
       <View style={styles.topHeader}>
-        <TouchableOpacity style={styles.backBtn} onPress={() => router.back()}>
+        <TouchableOpacity
+          style={styles.backBtn}
+          onPress={() => {
+            if (router.canGoBack()) {
+              router.back();
+            } else {
+              router.replace('/(admin)' as any);
+            }
+          }}
+        >
           <Text style={styles.backText}>←</Text>
         </TouchableOpacity>
         <View style={{ flex: 1 }}>
-          <Text style={styles.headerTitle}>ผู้ลงทุน & เงื่อนไขปันผล</Text>
-          <Text style={styles.headerSub}>กำหนดสัดส่วนหุ้น, กฎปันผล และสร้างบัญชีให้หุ้นส่วน</Text>
+          <Text style={styles.headerTitle}>รายงานผู้ถือหุ้น</Text>
+          <Text style={styles.headerSub}>สรุปรายรับ-รายจ่ายเรียลไทม์, สัดส่วนหุ้น และบัญชีผู้ลงทุน</Text>
         </View>
         <TouchableOpacity
           style={styles.refreshBtn}
@@ -322,6 +379,229 @@ export default function InvestorsManageScreen() {
           </View>
         ) : (
           <>
+            {/* Card 0: Real-time Executive Shareholder Report */}
+            <View style={styles.card}>
+              <View style={styles.reportHeaderRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.cardTitle}>📊 รายงานรายรับ-รายจ่าย & ปันผลผู้ถือหุ้น (เรียลไทม์)</Text>
+                  <Text style={styles.cardSub}>
+                    คำนวณจากยอดขายจริงหลัง VAT หักรายจ่ายระบบ (รวมเงินเดือนพนักงาน) และปันผลตามสัดส่วนหุ้นอัตโนมัติ
+                  </Text>
+                </View>
+                <View style={styles.liveChip}>
+                  <View style={styles.liveDot} />
+                  <Text style={styles.liveChipText}>เรียลไทม์</Text>
+                </View>
+              </View>
+
+              <InvestorPeriodBar
+                period={reportPeriod}
+                year={reportYear}
+                month={reportMonth}
+                onChangePeriod={setReportPeriod}
+                onChangeYear={setReportYear}
+                onChangeMonth={setReportMonth}
+              />
+
+              {loadingReport && !liveReport ? (
+                <View style={{ paddingVertical: 18, alignItems: 'center' }}>
+                  <ActivityIndicator size="small" color="#FACC15" />
+                </View>
+              ) : liveReport ? (
+                (() => {
+                  const repSum = liveReport.summary;
+                  const repPol = liveReport.policy;
+                  const activeInvestorsList = investors.filter((i) => i.is_active);
+                  const shareholderRows: Array<{
+                    key: string;
+                    name: string;
+                    sharePercent: number;
+                    isFounder: boolean;
+                    userId?: number;
+                  }> = [
+                    {
+                      key: 'founder',
+                      name: 'ผู้ก่อตั้ง (Super Admin)',
+                      sharePercent: founderNum,
+                      isFounder: true,
+                    },
+                    ...activeInvestorsList.map((inv) => ({
+                      key: `inv-${inv.user_id}`,
+                      name: inv.full_name,
+                      sharePercent: Number(inv.share_percent || 0),
+                      isFounder: false,
+                      userId: inv.user_id,
+                    })),
+                  ];
+
+                  return (
+                    <>
+                      <View style={styles.reportKpiGrid}>
+                        <View style={styles.reportKpiBox}>
+                          <Text style={styles.reportKpiLabel}>🟢 รายรับแพลตฟอร์ม</Text>
+                          <Text style={styles.reportKpiVal}>
+                            {formatBaht(repSum.gross_revenue)}
+                          </Text>
+                          <Text style={styles.reportKpiSub}>
+                            หลังแยก VAT: {formatBaht(repSum.revenue_ex_vat)}
+                          </Text>
+                        </View>
+
+                        <TouchableOpacity
+                          style={[styles.reportKpiBox, styles.reportKpiBoxExpense]}
+                          onPress={() => router.push('/(admin)/verify' as any)}
+                          activeOpacity={0.8}
+                        >
+                          <Text style={styles.reportKpiLabel}>👔 รายจ่ายระบบรวมเงินเดือน</Text>
+                          <Text style={[styles.reportKpiVal, { color: '#DC2626' }]}>
+                            -{formatBaht(repSum.operating_expenses)}
+                          </Text>
+                          <Text style={[styles.reportKpiSub, { color: '#B45309', fontWeight: '800' }]}>
+                            + เพิ่มเงินเดือน / รายจ่าย ›
+                          </Text>
+                        </TouchableOpacity>
+
+                        <View style={styles.reportKpiBox}>
+                          <Text style={styles.reportKpiLabel}>⚖️ กำไรสุทธิหลังหักรายจ่าย</Text>
+                          <Text
+                            style={[
+                              styles.reportKpiVal,
+                              {
+                                color:
+                                  repSum.net_profit_before_reserve < 0 ? '#DC2626' : '#047857',
+                              },
+                            ]}
+                          >
+                            {formatBaht(repSum.net_profit_before_reserve)}
+                          </Text>
+                          <Text style={styles.reportKpiSub}>
+                            หมุนเวียน {repPol.working_capital_percent}%:{' '}
+                            {formatBaht(repSum.working_capital_amount)}
+                          </Text>
+                        </View>
+
+                        <View style={[styles.reportKpiBox, styles.reportKpiBoxNavy]}>
+                          <Text style={styles.reportKpiLabelGold}>
+                            💎 กองปันผลรวม ({repPol.dividend_pool_percent}%)
+                          </Text>
+                          <Text style={styles.reportKpiValGold}>
+                            {formatBaht(repSum.dividend_pool_amount)}
+                          </Text>
+                          <Text style={styles.reportKpiSubGold}>
+                            {repSum.orders_count} ออเดอร์สำเร็จ
+                          </Text>
+                        </View>
+                      </View>
+
+                      {/* Operating expense breakdown including staff_salary */}
+                      {liveReport.expense_by_category.length > 0 ? (
+                        <View style={styles.expBreakdownBox}>
+                          <Text style={styles.expBreakdownTitle}>
+                            หมวดรายจ่ายระบบที่หักคำนวณช่วงนี้:
+                          </Text>
+                          {liveReport.expense_by_category.map((cat) => {
+                            const meta = getExpenseCategoryMeta(cat.category);
+                            return (
+                              <View key={cat.category} style={styles.expBreakdownRow}>
+                                <Text style={styles.expBreakdownLabel}>
+                                  {meta.icon} {meta.shortLabel} ({cat.items_count} รายการ)
+                                </Text>
+                                <Text style={styles.expBreakdownAmt}>
+                                  -{formatBaht(cat.total_amount)}
+                                </Text>
+                              </View>
+                            );
+                          })}
+                        </View>
+                      ) : (
+                        <Text style={styles.expEmptyHint}>
+                          💡 ยังไม่มีรายจ่ายระบบหรือเงินเดือนพนักงานในช่วงเวลานี้ — หากเพิ่มรายการในแท็บ &quot;ตรวจ &amp; โอน&quot; ระบบจะนำมาหักคำนวณอัตโนมัติทันที
+                        </Text>
+                      )}
+
+                      {/* Live Per-Shareholder Dividend Table */}
+                      <View style={styles.shareholderTable}>
+                        <Text style={styles.shareholderTableTitle}>
+                          ตารางสรุปปันผลตามสัดส่วนผู้ถือหุ้น (Real-time)
+                        </Text>
+                        {shareholderRows.map((row) => {
+                          const wf = calculateDividendWaterfall({
+                            grossRevenue: repSum.gross_revenue,
+                            operatingExpenses: repSum.operating_expenses,
+                            vatMode: repPol.vat_mode,
+                            vatRatePercent: repPol.vat_rate_percent,
+                            workingCapitalPercent: repPol.working_capital_percent,
+                            dividendPoolPercent: repPol.dividend_pool_percent,
+                            enableLegalReserve: repPol.enable_legal_reserve,
+                            legalReservePercent: repPol.legal_reserve_percent,
+                            enableWithholdingTax: repPol.enable_withholding_tax,
+                            withholdingTaxPercent: repPol.withholding_tax_percent,
+                            sharePercent: row.sharePercent,
+                          });
+                          return (
+                            <TouchableOpacity
+                              key={row.key}
+                              style={styles.shareholderRow}
+                              activeOpacity={0.78}
+                              onPress={() =>
+                                router.push(
+                                  (row.userId
+                                    ? `/(admin)/investor?previewUserId=${row.userId}`
+                                    : '/(admin)/investor') as any
+                                )
+                              }
+                            >
+                              <View style={{ flex: 1 }}>
+                                <Text style={styles.shareholderName}>{row.name}</Text>
+                                <Text style={styles.shareholderMeta}>
+                                  ถือหุ้น {row.sharePercent}% • ก่อนภาษี{' '}
+                                  {formatBaht(wf.investorGrossDividend)}
+                                  {repPol.enable_withholding_tax
+                                    ? ` (หัก ณ ที่จ่าย ${formatBaht(wf.investorWhtAmount)})`
+                                    : ''}
+                                </Text>
+                              </View>
+                              <View style={{ alignItems: 'flex-end' }}>
+                                <Text style={styles.shareholderNet}>
+                                  {formatBaht(wf.investorNetDividend)}
+                                </Text>
+                                <Text style={styles.shareholderPreviewLink}>ดูมุมมอง ›</Text>
+                              </View>
+                            </TouchableOpacity>
+                          );
+                        })}
+                      </View>
+
+                      <View style={styles.reportQuickNavRow}>
+                        <TouchableOpacity
+                          style={styles.reportQuickNavBtn}
+                          onPress={() => router.push('/(admin)/investor' as any)}
+                        >
+                          <Text style={styles.reportQuickNavText}>ปันผลของฉัน ›</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={styles.reportQuickNavBtn}
+                          onPress={() => router.push('/(admin)/investor-daily' as any)}
+                        >
+                          <Text style={styles.reportQuickNavText}>รายได้รายวัน ›</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={styles.reportQuickNavBtn}
+                          onPress={() => router.push('/(admin)/investor-summary' as any)}
+                        >
+                          <Text style={styles.reportQuickNavText}>รายรับ-รายจ่าย ›</Text>
+                        </TouchableOpacity>
+                      </View>
+                    </>
+                  );
+                })()
+              ) : (
+                <Text style={styles.expEmptyHint}>
+                  ไม่สามารถโหลดตัวเลขสรุปช่วงเวลานี้ได้ ลองลากลงเพื่อรีเฟรชอีกครั้งครับ
+                </Text>
+              )}
+            </View>
+
             {/* Card 1: Company Dividend Policy Settings */}
             <View style={styles.card}>
               <Text style={styles.cardTitle}>⚙️ ตั้งค่าเงื่อนไขปันผลบริษัท (Real-time Formula)</Text>
@@ -1153,6 +1433,191 @@ const styles = StyleSheet.create({
   saveModalBtnText: {
     color: '#0F172A',
     fontSize: 14,
+    fontWeight: '900',
+  },
+  reportHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  liveChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#ECFDF5',
+    borderWidth: 1,
+    borderColor: '#A7F3D0',
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  liveDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: '#10B981',
+  },
+  liveChipText: {
+    color: '#047857',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  reportKpiGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  reportKpiBox: {
+    width: '48.5%',
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 12,
+    padding: 11,
+    gap: 3,
+  },
+  reportKpiBoxExpense: {
+    backgroundColor: '#FFFBEB',
+    borderColor: '#FDE68A',
+  },
+  reportKpiBoxNavy: {
+    backgroundColor: '#0F172A',
+    borderColor: '#1E293B',
+  },
+  reportKpiLabel: {
+    color: '#475569',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  reportKpiVal: {
+    color: '#0F172A',
+    fontSize: 16,
+    fontWeight: '900',
+  },
+  reportKpiSub: {
+    color: '#64748B',
+    fontSize: 10.5,
+  },
+  reportKpiLabelGold: {
+    color: '#E2E8F0',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  reportKpiValGold: {
+    color: '#FACC15',
+    fontSize: 16,
+    fontWeight: '900',
+  },
+  reportKpiSubGold: {
+    color: '#94A3B8',
+    fontSize: 10.5,
+  },
+  expBreakdownBox: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 10,
+    padding: 10,
+    gap: 6,
+  },
+  expBreakdownTitle: {
+    color: '#334155',
+    fontSize: 11.5,
+    fontWeight: '800',
+  },
+  expBreakdownRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  expBreakdownLabel: {
+    color: '#475569',
+    fontSize: 11.5,
+    fontWeight: '600',
+  },
+  expBreakdownAmt: {
+    color: '#DC2626',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  expEmptyHint: {
+    color: '#64748B',
+    fontSize: 11.5,
+    lineHeight: 16,
+    backgroundColor: '#F8FAFC',
+    padding: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  shareholderTable: {
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 12,
+    overflow: 'hidden',
+  },
+  shareholderTableTitle: {
+    backgroundColor: '#F8FAFC',
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    color: '#0F172A',
+    fontSize: 12.5,
+    fontWeight: '900',
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+  },
+  shareholderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F1F5F9',
+    backgroundColor: '#FFFFFF',
+    gap: 8,
+  },
+  shareholderName: {
+    color: '#0F172A',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  shareholderMeta: {
+    color: '#64748B',
+    fontSize: 11,
+    marginTop: 2,
+  },
+  shareholderNet: {
+    color: '#047857',
+    fontSize: 14,
+    fontWeight: '900',
+  },
+  shareholderPreviewLink: {
+    color: '#1D4ED8',
+    fontSize: 10.5,
+    fontWeight: '800',
+    marginTop: 1,
+  },
+  reportQuickNavRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  reportQuickNavBtn: {
+    flex: 1,
+    minWidth: 96,
+    backgroundColor: '#FEF9C3',
+    borderWidth: 1,
+    borderColor: '#FDE047',
+    borderRadius: 10,
+    paddingVertical: 8,
+    paddingHorizontal: 8,
+    alignItems: 'center',
+  },
+  reportQuickNavText: {
+    color: '#854D0E',
+    fontSize: 11.5,
     fontWeight: '900',
   },
 });

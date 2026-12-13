@@ -14,7 +14,7 @@ import {
   Modal,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import * as ImagePicker from 'expo-image-picker';
+import { pickImageWithSourceChoice } from '../../src/utils/imagePickerHelper';
 import { useAuth } from '../../src/context/AuthContext';
 import { StorageUploadService } from '../../src/services/storageUploadService';
 import { TabIcon } from '../../src/components/TabIcon';
@@ -51,6 +51,7 @@ import { CustomerGoogleMapPinPicker } from '../../src/components/CustomerGoogleM
 import { useMerchantStaffSession } from '../../src/hooks/useMerchantStaffSession';
 import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
 import { makeFontStyle } from '../../src/theme/typography';
+import { clampMerchantPrepMinutes, DEFAULT_MERCHANT_PREP_MIN } from '../../src/utils/merchantPrepSla';
 import { MERCHANT_COLORS, MERCHANT_RADIUS } from '../../src/constants/merchantTheme';
 import { showAlert } from '../../src/utils/alert';
 import type { MerchantProfile } from '../../src/types/database.types';
@@ -94,7 +95,7 @@ export default function MerchantProfileScreen() {
   const [shopName, setShopName] = useState('');
   const [category, setCategory] = useState(FOOD_CATEGORIES[0]);
   const [description, setDescription] = useState('');
-  const [prepTimeMin, setPrepTimeMin] = useState(15);
+  const [prepTimeMin, setPrepTimeMin] = useState(DEFAULT_MERCHANT_PREP_MIN);
   const [addressText, setAddressText] = useState('');
   const [shopLat, setShopLat] = useState<number | null>(null);
   const [shopLng, setShopLng] = useState<number | null>(null);
@@ -160,7 +161,7 @@ export default function MerchantProfileScreen() {
       setShopName(res.profile.shop_name || authProfile?.full_name || '');
       setCategory(res.profile.category || FOOD_CATEGORIES[0]);
       setDescription(res.profile.description || '');
-      setPrepTimeMin(Number(res.profile.prep_time_min || 15));
+      setPrepTimeMin(clampMerchantPrepMinutes(res.profile.prep_time_min));
       setAddressText(res.profile.address_text || '');
       const savedLat = Number(res.profile.lat);
       const savedLng = Number(res.profile.lng);
@@ -283,22 +284,14 @@ export default function MerchantProfileScreen() {
   const handlePickMedia = async (kind: 'avatar' | 'cover' | 'banner') => {
     if (!merchantId) return;
     try {
-      if (Platform.OS !== 'web') {
-        const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-        if (!perm.granted) {
-          showAlert('ต้องอนุญาตการเข้าถึงรูปภาพ', 'กรุณาเปิดสิทธิ์คลังรูปภาพก่อนอัปโหลด');
-          return;
-        }
-      }
-      const res = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
+      const asset = await pickImageWithSourceChoice({
+        title: kind === 'avatar' ? 'รูปโปรไฟล์ร้าน' : kind === 'cover' ? 'ภาพปกร้านค้า' : 'ภาพหน้าร้าน',
         allowsEditing: true,
         aspect: kind === 'avatar' ? [1, 1] : [16, 9],
         quality: 0.82,
         base64: true,
       });
-      if (res.canceled || !res.assets?.[0]) return;
-      const asset = res.assets[0];
+      if (!asset) return;
       setSaving(true);
       if (kind === 'avatar') {
         const up = await StorageUploadService.uploadAvatar(merchantId, asset.uri, asset.base64);

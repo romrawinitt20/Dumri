@@ -13,6 +13,7 @@ export type TabIconName =
   // DUMRI Bespoke Clean Duotone Job Icons (Admin • Merchant • Rider • Customer)
   | 'dashboard'
   | 'hq'
+  | 'shareholders'
   | 'verifyPayout'
   | 'ledgerTax'
   | 'complaint'
@@ -125,6 +126,27 @@ function renderIconGeometry(name: TabIconName, ctx: IconRenderCtx): React.ReactN
         <Line x1="8" y1="11.5" x2="10" y2="11.5" stroke={stroke} strokeWidth={1.8} strokeLinecap="round" />
         <Line x1="14" y1="11.5" x2="16" y2="11.5" stroke={stroke} strokeWidth={1.8} strokeLinecap="round" />
         <Line x1="2.5" y1="21" x2="21.5" y2="21" stroke={stroke} strokeWidth={sw} strokeLinecap="round" />
+      </>
+    ),
+
+    shareholders: (
+      <>
+        <Path
+          d="M11.2 4.2A7.8 7.8 0 1 0 19 12h-7.8V4.2Z"
+          fill={tint}
+          fillOpacity={tintOpacity}
+          stroke={stroke}
+          strokeWidth={sw}
+          strokeLinejoin="round"
+        />
+        <Path
+          d="M13.8 3.2A7.8 7.8 0 0 1 20.8 10.2H13.8V3.2Z"
+          fill={tint}
+          fillOpacity={Math.min(0.5, tintOpacity + 0.18)}
+          stroke={stroke}
+          strokeWidth={sw}
+          strokeLinejoin="round"
+        />
       </>
     ),
 

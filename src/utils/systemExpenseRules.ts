@@ -1,4 +1,5 @@
 export type OperatingExpenseCategory =
+  | 'staff_salary'
   | 'cloud_server'
   | 'maps_billing'
   | 'app_store_fee'
@@ -55,6 +56,12 @@ export interface ExpenseCategoryMeta {
 }
 
 export const SYSTEM_EXPENSE_CATEGORIES: ReadonlyArray<ExpenseCategoryMeta> = [
+  {
+    value: 'staff_salary',
+    label: 'เงินเดือนพนักงาน / แอดมิน / ค่าจ้างบุคลากร',
+    shortLabel: 'เงินเดือนพนักงาน',
+    icon: '👔',
+  },
   {
     value: 'cloud_server',
     label: 'ค่าคลาวด์ / เซิร์ฟเวอร์ / ฐานข้อมูล',
@@ -164,6 +171,26 @@ export const SYSTEM_EXPENSE_TEMPLATES: ReadonlyArray<ExpenseTemplateMeta> = [
     defaultBillingCycle: 'one_time',
     defaultVendor: '',
     defaultDetail: '',
+  },
+  {
+    value: 'staff_salary_monthly',
+    label: 'เงินเดือนพนักงาน / แอดมินประจำเดือน',
+    sublabel: 'บันทึกเงินเดือนทีมงาน/แอดมิน เพื่อหักคำนวณกำไรและปันผลอัตโนมัติ',
+    defaultTitle: 'เงินเดือนพนักงาน / แอดมินประจำเดือน',
+    defaultCategory: 'staff_salary',
+    defaultBillingCycle: 'monthly',
+    defaultVendor: 'ฝ่ายบุคคล / พนักงานประจำ',
+    defaultDetail: 'เงินเดือนพนักงานประจำตามรอบจ่ายจริง (หักคำนวณรายรับ-รายจ่ายและยอดปันผลอัตโนมัติ)',
+  },
+  {
+    value: 'staff_wage_parttime',
+    label: 'ค่าจ้างทีมงานเสริม / ฟรีแลนซ์ / พาร์ทไทม์',
+    sublabel: 'ค่าจ้างงานเฉพาะกิจหรือบุคลากรชั่วคราวตามจริง',
+    defaultTitle: 'ค่าจ้างทีมงานเสริม / พาร์ทไทม์',
+    defaultCategory: 'staff_salary',
+    defaultBillingCycle: 'one_time',
+    defaultVendor: 'ผู้รับจ้าง / พาร์ทไทม์',
+    defaultDetail: 'ค่าจ้างงานบุคลากรชั่วคราวตามใบสำคัญรับเงินจริง',
   },
   {
     value: 'supabase',

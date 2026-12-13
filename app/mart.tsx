@@ -6,7 +6,7 @@ import {
   TouchableOpacity,
   ScrollView,
   TextInput,
-  Alert,
+  Linking,
   Platform,
   Modal,
 } from 'react-native';
@@ -23,6 +23,7 @@ import { uploadPaymentSlip } from '../src/services/orderService';
 import { SlipAutoVerifyService } from '../src/services/slipAutoVerifyService';
 import { PlatformSecurityGuard } from '../src/services/platformSecurityGuard';
 import { CleanLineIcon, ServiceTileSvgIcon } from '../src/components/CustomerGrabIcons';
+import { CompactSelectDropdown, type SelectOption } from '../src/components/CompactSelectDropdown';
 import { CustomerGoogleMapPinPicker } from '../src/components/CustomerGoogleMapPinPicker';
 import { PromptPayQRCodeCard } from '../src/components/PromptPayQRCodeCard';
 import { PromptPaySlipUploader, SlipStatusBanner } from '../src/components/PromptPaySlipUploader';
@@ -32,6 +33,12 @@ import {
   parseMartPickupLabel,
   type MartOrderedPlace,
 } from '../src/utils/martPlacesHelper';
+import { searchNearbyPlaces } from '../src/services/nearbyPlaceSearchService';
+import {
+  formatPlaceDistance,
+  resolveMartSearchAnchor,
+  type RankedPlaceResult,
+} from '../src/utils/nearbyPlaceSearch';
 import { makeFontStyle } from '../src/theme/typography';
 import { showAlert } from '../src/utils/alert';
 import { useSafeSheetPadding } from '../src/hooks/useSafeSheetPadding';
@@ -56,6 +63,16 @@ const PRESET_CHIPS = [
   { name: 'น้ำมันพืช', quantity: '1 ขวด' },
 ];
 
+const LANDMARK_QUICK_TAGS = [
+  'แผงผักสดในตลาด',
+  'แผงเนื้อหมู/ไก่',
+  'โซนของสดท้ายตลาด',
+  'หน้าทางเข้าตลาด',
+  'ตรงข้ามที่จอดรถ',
+];
+
+const WEIGHT_PRESETS = [5, 10, 15, 20, 25, 30];
+
 export default function CustomerMartScreen() {
   const router = useRouter();
   const { profile } = useAuth();
@@ -68,9 +85,8 @@ export default function CustomerMartScreen() {
   const [storeLandmark, setStoreLandmark] = useState('');
   const [activePinTarget, setActivePinTarget] = useState<'shop' | 'customer'>('shop');
   const [searchShopQuery, setSearchShopQuery] = useState('');
-  const [shopSearchResults, setShopSearchResults] = useState<
-    Array<{ name: string; address: string; lat: number; lng: number }>
-  >([]);
+  const [shopSearchResults, setShopSearchResults] = useState<RankedPlaceResult[]>([]);
+  const [searchEngineUsed, setSearchEngineUsed] = useState<'google_maps' | 'pin_bounded_map'>('pin_bounded_map');
   const [isSearchingShop, setIsSearchingShop] = useState(false);
   const [showShopSearchDropdown, setShowShopSearchDropdown] = useState(false);
 
@@ -278,6 +294,61 @@ export default function CustomerMartScreen() {
   const isCashDisabled = isOverCashLimit || isCashRestricted;
   const effectivePaymentMethod: 'cash' | 'promptpay' = isCashDisabled ? 'promptpay' : paymentMethod;
 
+  const searchAnchor = useMemo(
+    () =>
+      resolveMartSearchAnchor({
+        selectedMarket,
+        deliveryPin,
+        userCoords,
+        defaultCoords: defaultDistrictCoords,
+      }),
+    [selectedMarket, deliveryPin, userCoords, defaultDistrictCoords]
+  );
+
+  const landmarkDropdownOptions = useMemo<SelectOption<string>[]>(
+    () => [
+      { value: '', label: 'เลือกจุดสังเกตด่วน (ไม่บังคับ)...', icon: '🏷️' },
+      ...LANDMARK_QUICK_TAGS.map((tag) => ({ value: tag, label: tag, icon: '📌' })),
+    ],
+    []
+  );
+
+  const presetItemDropdownOptions = useMemo<SelectOption<string>[]>(
+    () => [
+      { value: '', label: '+ เลือกของสดยอดนิยม...', icon: '🥬' },
+      ...PRESET_CHIPS.map((c) => ({
+        value: c.name,
+        label: c.name,
+        sublabel: c.quantity,
+        icon: '🛒',
+      })),
+    ],
+    []
+  );
+
+  const weightDropdownOptions = useMemo<SelectOption<number>[]>(() => {
+    const base = WEIGHT_PRESETS.map((w) => ({
+      value: w,
+      label: w > 20 ? `${w} กก. (+${Math.ceil(w - 20) * 5}฿)` : `${w} กก.`,
+      sublabel: w > 20 ? 'น้ำหนักเกิน 20 กก. (แนะนำรถยนต์)' : 'ฟรีค่าน้ำหนัก',
+      icon: w > 20 ? '🚗' : '📦',
+    }));
+    if (parcelWeightKg >= 0 && !WEIGHT_PRESETS.includes(parcelWeightKg)) {
+      return [
+        {
+          value: parcelWeightKg,
+          label:
+            parcelWeightKg > 20
+              ? `${parcelWeightKg} กก. (+${Math.ceil(parcelWeightKg - 20) * 5}฿)`
+              : `${parcelWeightKg} กก. (กำหนดเอง)`,
+          icon: '⚖️',
+        },
+        ...base,
+      ];
+    }
+    return base;
+  }, [parcelWeightKg]);
+
   const handleSearchShopPlace = (queryText: string) => {
     setSearchShopQuery(queryText);
     if (searchDebounceRef.current) {
@@ -305,6 +376,10 @@ export default function CustomerMartScreen() {
             address: 'พิกัดที่พิมพ์ตรง (แตะเพื่อปักหมุดร้านที่จุดนี้)',
             lat: pLat,
             lng: pLng,
+            source: 'ordered',
+            distanceKm: Number(calculateDistanceKm(searchAnchor.lat, searchAnchor.lng, pLat, pLng).toFixed(2)),
+            similarityScore: 1,
+            matchKind: 'exact',
           },
         ]);
         setShowShopSearchDropdown(true);
@@ -316,159 +391,21 @@ export default function CustomerMartScreen() {
     setIsSearchingShop(true);
     setShowShopSearchDropdown(true);
     const reqId = ++searchReqIdRef.current;
-    const refLat = Number.isFinite(customerLat) ? customerLat : LAUNCH_HUB_COORDINATES.siThat.lat;
-    const refLng = Number.isFinite(customerLng) ? customerLng : LAUNCH_HUB_COORDINATES.siThat.lng;
-
-    const fetchJsonSafe = async (url: string, timeoutMs = 3200): Promise<any> => {
-      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-      const timer = setTimeout(() => {
-        try {
-          controller?.abort();
-        } catch {}
-      }, timeoutMs);
-      try {
-        const res = await fetch(url, controller ? { signal: controller.signal } : undefined);
-        return res.ok ? await res.json() : null;
-      } catch {
-        return null;
-      } finally {
-        clearTimeout(timer);
-      }
-    };
 
     searchDebounceRef.current = setTimeout(async () => {
       try {
-        const qEnc = encodeURIComponent(trimmed);
-        const qLower = trimmed.toLowerCase();
-
-        const orderedHits = orderedMarkets
-          .filter(
-            (m) =>
-              m.name.toLowerCase().includes(qLower) ||
-              m.address.toLowerCase().includes(qLower)
-          )
-          .map((m) => ({
-            name: m.name,
-            address: m.address,
-            lat: m.lat,
-            lng: m.lng,
-          }));
-
-        // 1) ArcGIS Suggest -> resolve top 4 suggestions via magicKey for local Thai shops/cafes
-        const arcSuggestPromise = fetchJsonSafe(
-          `https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/suggest?text=${qEnc}&location=${refLng},${refLat}&countryCode=THA&maxSuggestions=5&f=json`
-        ).then(async (sData) => {
-          const sugs = Array.isArray(sData?.suggestions) ? sData.suggestions.slice(0, 4) : [];
-          const resolved = await Promise.all(
-            sugs.map(async (s: any) => {
-              if (!s?.magicKey || !s?.text) return null;
-              const cData = await fetchJsonSafe(
-                `https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?SingleLine=${encodeURIComponent(
-                  s.text
-                )}&magicKey=${encodeURIComponent(
-                  s.magicKey
-                )}&outFields=PlaceName,Place_addr,Type&f=json&langCode=th`,
-                2800
-              );
-              const cand = cData?.candidates?.[0];
-              if (!cand?.location) return null;
-              const name = String(cand.attributes?.PlaceName || s.text.split(',')[0] || '').trim();
-              const address = String(cand.attributes?.Place_addr || cand.address || s.text || 'ประเทศไทย').trim();
-              if (!name) return null;
-              return { name, address, lat: cand.location.y, lng: cand.location.x };
-            })
-          );
-          return resolved.filter(Boolean) as Array<{ name: string; address: string; lat: number; lng: number }>;
+        const res = await searchNearbyPlaces({
+          query: trimmed,
+          refLat: searchAnchor.lat,
+          refLng: searchAnchor.lng,
+          orderedPlaces: orderedMarkets,
+          maxRadiusKm: 35,
+          limit: 10,
         });
-
-        // 2) ArcGIS FindAddressCandidates
-        const arcFindPromise = fetchJsonSafe(
-          `https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?SingleLine=${qEnc}&location=${refLng},${refLat}&countryCode=THA&outFields=PlaceName,Place_addr,Type&maxLocations=5&f=json&langCode=th`
-        ).then((data) => {
-          const cands = Array.isArray(data?.candidates) ? data.candidates : [];
-          return cands
-            .map((c: any) => {
-              if (!c?.location) return null;
-              const name = String(c.attributes?.PlaceName || (c.address || '').split(',')[0] || '').trim();
-              const address = String(c.attributes?.Place_addr || c.address || 'ประเทศไทย').trim();
-              if (!name) return null;
-              return { name, address, lat: c.location.y, lng: c.location.x };
-            })
-            .filter(Boolean) as Array<{ name: string; address: string; lat: number; lng: number }>;
-        });
-
-        // 3) Nominatim jsonv2
-        const nomPromise = fetchJsonSafe(
-          `https://nominatim.openstreetmap.org/search?format=jsonv2&q=${qEnc}&countrycodes=th&limit=5&namedetails=1&accept-language=th`
-        ).then((data) => {
-          if (!Array.isArray(data)) return [];
-          return data
-            .map((item: any) => {
-              const parts = (item.display_name || '').split(',');
-              const mainTitle = String(item.namedetails?.['name:th'] || item.name || parts[0] || trimmed).trim();
-              const subAddr = parts.slice(1, 4).join(',').trim() || item.display_name || 'ประเทศไทย';
-              const latV = parseFloat(item.lat);
-              const lngV = parseFloat(item.lon);
-              if (!Number.isFinite(latV) || !Number.isFinite(lngV)) return null;
-              return { name: mainTitle, address: subAddr, lat: latV, lng: lngV };
-            })
-            .filter(Boolean) as Array<{ name: string; address: string; lat: number; lng: number }>;
-        });
-
-        // 4) Photon
-        const phoPromise = fetchJsonSafe(
-          `https://photon.komoot.io/api/?q=${qEnc}&lat=${refLat}&lon=${refLng}&limit=5`
-        ).then((data) => {
-          const feats = Array.isArray(data?.features) ? data.features : [];
-          return feats
-            .map((f: any) => {
-              const p = f?.properties || {};
-              const g = f?.geometry?.coordinates;
-              if (!Array.isArray(g) || !p.name) return null;
-              if (p.countrycode && String(p.countrycode).toUpperCase() !== 'TH') return null;
-              const sub = [p.street, p.district, p.city, p.state].filter(Boolean).join(', ') || 'ประเทศไทย';
-              return { name: String(p.name).trim(), address: sub, lat: Number(g[1]), lng: Number(g[0]) };
-            })
-            .filter(Boolean) as Array<{ name: string; address: string; lat: number; lng: number }>;
-        });
-
-        const [arcSugs, arcFinds, nomHits, phoHits] = await Promise.all([
-          arcSuggestPromise,
-          arcFindPromise,
-          nomPromise,
-          phoPromise,
-        ]);
 
         if (reqId !== searchReqIdRef.current) return;
-
-        const merged = [...orderedHits, ...arcSugs, ...arcFinds, ...nomHits, ...phoHits];
-        const unique: Array<{ name: string; address: string; lat: number; lng: number; distKm: number }> = [];
-        for (const item of merged) {
-          if (!item.name || !Number.isFinite(item.lat) || !Number.isFinite(item.lng)) continue;
-          const norm = item.name.toLowerCase().replace(/\s+/g, '');
-          const isDup = unique.some((ex) => {
-            const exNorm = ex.name.toLowerCase().replace(/\s+/g, '');
-            const distBetween = calculateDistanceKm(item.lat, item.lng, ex.lat, ex.lng);
-            return (exNorm === norm && distBetween < 0.15) || (exNorm === norm && ex.address === item.address);
-          });
-          if (!isDup) {
-            unique.push({
-              ...item,
-              distKm: calculateDistanceKm(refLat, refLng, item.lat, item.lng),
-            });
-          }
-        }
-
-        unique.sort((a, b) => {
-          const aNear = a.distKm <= 35 ? 0 : 1;
-          const bNear = b.distKm <= 35 ? 0 : 1;
-          if (aNear !== bNear) return aNear - bNear;
-          return a.distKm - b.distKm;
-        });
-
-        setShopSearchResults(
-          unique.slice(0, 10).map(({ name, address, lat, lng }) => ({ name, address, lat, lng }))
-        );
+        setSearchEngineUsed(res.engineUsed);
+        setShopSearchResults(res.results);
       } catch {
         if (reqId === searchReqIdRef.current) {
           setShopSearchResults([]);
@@ -501,7 +438,7 @@ export default function CustomerMartScreen() {
     if (!typed) return;
     const targetCoords = selectedMarket
       ? { lat: selectedMarket.lat, lng: selectedMarket.lng }
-      : { lat: customerLat, lng: customerLng };
+      : { lat: searchAnchor.lat, lng: searchAnchor.lng };
     const built = buildTypedShopMarket(
       typed,
       targetCoords,
@@ -730,40 +667,33 @@ export default function CustomerMartScreen() {
           <CleanLineIcon name="arrow-left" size={20} color="#111827" />
         </TouchableOpacity>
         <View style={styles.headerTitleWrap}>
-          <Text style={styles.headerTitle}>มาร์ท • ฝากซื้อของสด</Text>
-          <Text style={styles.headerSubtitle}>ไรเดอร์ไปซื้อให้ • วิดีโอคอลเช็คของสด • จ่ายตามจริง</Text>
+          <Text style={styles.headerTitle}>ฝากซื้อของสด (มาร์ท)</Text>
+          <Text style={styles.headerSubtitle}>ฝากซื้อ • จ่ายตามจริง</Text>
         </View>
         <View style={styles.headerBackBtn} />
       </View>
 
-      <ScrollView style={styles.scrollArea} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-        {/* Banner: How Dumri Mart Works */}
+      <ScrollView style={styles.scrollArea} contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+        {/* Compact Rule #29 Notice Strip */}
         <View style={styles.infoBannerCard}>
-          <View style={styles.infoBannerIconCircle}>
-            <Text style={{ fontSize: 22 }}>📹</Text>
-          </View>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.infoBannerTitle}>วิดีโอคอลเช็คของสด & แจ้งยอดกับไรเดอร์</Text>
-            <Text style={styles.infoBannerText}>
-              เมื่อไรเดอร์ไปถึงตลาดสดจะโทรวิดีโอคอลหาคุณ เพื่อพาเลือกดูผักสด/มะนาว และแจ้งยอดราคาจริงให้คุณโอนจ่ายตรงให้แม่ค้า
-              ส่วนค่าจัดส่งจ่ายกับไรเดอร์เมื่อของถึงบ้าน
-            </Text>
-          </View>
+          <Text style={styles.infoBannerCompactText}>
+            📹 วิดีโอคอลเช็คของจริง • โอนค่าของตรงร้าน • จ่ายค่าส่งไรเดอร์
+          </Text>
         </View>
 
         {/* 1. Step 1: Select Market / Store */}
         <View style={styles.sectionHeaderRow}>
-          <Text style={styles.sectionHeading}>1. ค้นหาหรือเลือกตลาด/ร้านค้าที่ต้องการให้ไปซื้อ</Text>
-          <Text style={styles.counterText}>ค้นหาในแมพได้</Text>
+          <Text style={styles.sectionHeading}>1. ร้านค้า / ตลาด</Text>
+          <Text style={styles.anchorBadgeText}>📍 ใกล้{searchAnchor.anchorLabel}</Text>
         </View>
 
-        {/* Google Maps Place Search Bar */}
+        {/* Pin-Scoped Google Maps & Nearby Place Search Bar */}
         <View style={styles.shopSearchContainer}>
           <View style={styles.shopSearchInputWrapper}>
             <CleanLineIcon name="search" size={18} color="#D97706" />
             <TextInput
               style={styles.shopSearchInput}
-              placeholder="พิมพ์ชื่อร้านค้า, ตลาด, หรือค้นหาในแผนที่..."
+              placeholder="ค้นหาร้าน / ตลาดใกล้หมุด..."
               placeholderTextColor="#9CA3AF"
               value={searchShopQuery}
               onChangeText={handleSearchShopPlace}
@@ -781,7 +711,7 @@ export default function CustomerMartScreen() {
               }}
             />
             {isSearchingShop && (
-              <Text style={{ fontSize: 12, color: '#D97706', marginRight: 4 }}>กำลังค้นหา...</Text>
+              <Text style={{ fontSize: 12, color: '#D97706', marginRight: 4 }}>ค้นหา...</Text>
             )}
             {searchShopQuery.length > 0 && (
               <TouchableOpacity
@@ -797,64 +727,99 @@ export default function CustomerMartScreen() {
             )}
           </View>
 
-          {/* Autocomplete Results + Free-Typed Shop Dropdown */}
+          {/* Pin-Scoped Autocomplete Results + Similar Names + Free-Typed Shop */}
           {showShopSearchDropdown && (shopSearchResults.length > 0 || searchShopQuery.trim().length > 0) && (
             <View style={styles.shopSearchResultsDropdown}>
+              <View style={styles.searchDropdownMetaRow}>
+                <Text style={styles.searchDropdownMetaText}>
+                  📍 ใกล้{searchAnchor.anchorLabel} (35 กม.)
+                </Text>
+                <View style={styles.searchEngineBadge}>
+                  <Text style={styles.searchEngineBadgeText}>
+                    {searchEngineUsed === 'google_maps' ? 'Google Maps' : 'ชื่อใกล้เคียง'}
+                  </Text>
+                </View>
+              </View>
+
               <TouchableOpacity
                 style={[styles.shopSearchResultItem, { backgroundColor: '#FEFCE8' }]}
                 onPress={handleUseTypedShopName}
                 activeOpacity={0.8}
               >
-                <Text style={{ fontSize: 18, marginRight: 8 }}>✏️</Text>
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.shopResultName, { color: '#854D0E' }]} numberOfLines={1}>
-                    ใช้ชื่อร้านที่พิมพ์: "{searchShopQuery.trim()}"
-                  </Text>
-                  <Text style={styles.shopResultAddr} numberOfLines={1}>
-                    💡 ใช้ได้แม้ร้านไม่มีในแผนที่ (ปักหมุดจุดซื้อบนแผนที่ต่อได้)
-                  </Text>
-                </View>
+                <Text style={{ fontSize: 16, marginRight: 8 }}>✏️</Text>
+                <Text style={[styles.shopResultName, { color: '#854D0E', flex: 1, marginBottom: 0 }]} numberOfLines={1}>
+                  ใช้ชื่อที่พิมพ์เอง: "{searchShopQuery.trim()}"
+                </Text>
               </TouchableOpacity>
+
+              <ScrollView nestedScrollEnabled keyboardShouldPersistTaps="handled" style={{ maxHeight: 215 }}>
               {shopSearchResults.map((place, pIdx) => (
                 <TouchableOpacity
-                  key={pIdx}
+                  key={`${place.name}-${pIdx}`}
                   style={styles.shopSearchResultItem}
                   onPress={() => handleSelectSearchedShop(place)}
                   activeOpacity={0.8}
                 >
-                  <Text style={{ fontSize: 18, marginRight: 8 }}>🏪</Text>
+                  <Text style={{ fontSize: 16, marginRight: 8 }}>{place.icon || '🏪'}</Text>
                   <View style={{ flex: 1 }}>
-                    <Text style={styles.shopResultName} numberOfLines={1}>
-                      {place.name}
-                    </Text>
+                    <View style={styles.shopResultTopRow}>
+                      <Text style={styles.shopResultName} numberOfLines={1}>
+                        {place.name}
+                      </Text>
+                      <View style={styles.shopResultRightTags}>
+                        {place.matchKind === 'similar' && (
+                          <View style={styles.similarTag}>
+                            <Text style={styles.similarTagText}>ใกล้เคียง</Text>
+                          </View>
+                        )}
+                        <View style={styles.distBadgePill}>
+                          <Text style={styles.distBadgePillText}>
+                            {formatPlaceDistance(place.distanceKm)}
+                          </Text>
+                        </View>
+                      </View>
+                    </View>
                     <Text style={styles.shopResultAddr} numberOfLines={1}>
-                      📍 {place.address}
+                      {place.address}
                     </Text>
                   </View>
                 </TouchableOpacity>
               ))}
+              </ScrollView>
+
+              {!isSearchingShop && shopSearchResults.length === 0 && searchShopQuery.trim().length >= 2 && (
+                <View style={styles.emptySearchFallbackBox}>
+                  <Text style={styles.emptySearchFallbackText}>
+                    ไม่พบใน 35 กม. — กดใช้ชื่อที่พิมพ์ หรือปักหมุดบนแผนที่
+                  </Text>
+                  <TouchableOpacity
+                    style={styles.googleMapsFallbackBtn}
+                    onPress={() => {
+                      const q = encodeURIComponent(searchShopQuery.trim());
+                      Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${q}`).catch(() => {});
+                    }}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={styles.googleMapsFallbackBtnText}>เปิดค้นหาใน Google Maps ↗</Text>
+                  </TouchableOpacity>
+                </View>
+              )}
             </View>
           )}
         </View>
 
-        {/* Selected Store Indicator Card (Starts Empty Until Customer Picks/Types/Pins One) */}
-        {selectedMarket ? (
+        {/* Active Selected Store Card (Shown cleanly only once a shop/pin is chosen) */}
+        {selectedMarket && (
           <View style={styles.activeStoreInfoCard}>
             <View style={styles.activeStoreIconWrap}>
-              <Text style={{ fontSize: 22 }}>🏪</Text>
+              <Text style={{ fontSize: 20 }}>🏪</Text>
             </View>
             <View style={{ flex: 1 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                <Text style={styles.activeStoreBadgeText}>ร้านที่เลือก:</Text>
-                <Text style={styles.activeStoreName} numberOfLines={1}>
-                  {customMarketName || selectedMarket.name}
-                </Text>
-              </View>
+              <Text style={styles.activeStoreName} numberOfLines={1}>
+                {customMarketName || selectedMarket.name}
+              </Text>
               <Text style={styles.activeStoreAddress} numberOfLines={1}>
                 📍 {selectedMarket.address}
-              </Text>
-              <Text style={styles.activeStoreHint}>
-                💡 สามารถกดเปลี่ยนจุดบนแผนที่ด้านล่างได้อิสระ
               </Text>
             </View>
             <TouchableOpacity
@@ -875,192 +840,125 @@ export default function CustomerMartScreen() {
               <Text style={{ fontSize: 11, color: '#B91C1C', ...makeFontStyle('800') }}>ล้าง</Text>
             </TouchableOpacity>
           </View>
-        ) : (
-          <View style={[styles.activeStoreInfoCard, { backgroundColor: '#F8FAFC', borderColor: '#E2E8F0' }]}>
-            <View style={[styles.activeStoreIconWrap, { backgroundColor: '#E2E8F0' }]}>
-              <Text style={{ fontSize: 22 }}>🛍️</Text>
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.activeStoreName, { color: '#334155' }]}>
-                ยังไม่ได้เลือกร้านค้า / ตลาด
-              </Text>
-              <Text style={styles.activeStoreHint}>
-                พิมพ์ค้นหาชื่อร้านด้านบน พิมพ์ชื่อร้านเอง หรือสลับเป็น "ปักหมุดร้านค้า" แล้วแตะบนแผนที่ได้เลย
-              </Text>
-            </View>
-          </View>
         )}
 
-        {/* Organic Ordered Mart Places Strip (Populated Automatically From Real Orders 1, 2, 3...) */}
-        <Text style={styles.subSectionTitle}>ร้านค้า / ตลาดที่เคยมีลูกค้าสั่งในพื้นที่:</Text>
-        {orderedMarkets.length === 0 ? (
-          <View
-            style={{
-              backgroundColor: '#FFFFFF',
-              borderRadius: 12,
-              borderWidth: 1,
-              borderColor: '#E5E7EB',
-              padding: 14,
-              marginBottom: 12,
-            }}
-          >
-            <Text style={{ fontSize: 12.5, color: '#6B7280', lineHeight: 19 }}>
-              ยังไม่มีร้านค้าที่สั่งในพื้นที่ — เมื่อลูกค้าเริ่มสั่งครั้งแรก ร้านที่ 1, 2, 3 จะเริ่มแสดงตรงนี้โดยอัตโนมัติ (ตอนนี้สามารถค้นหาหรือพิมพ์ชื่อร้านด้านบนได้ทันที)
-            </Text>
-          </View>
-        ) : (
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.marketScrollRow}>
-            {orderedMarkets.map((market) => {
-              const isSelected = selectedMarket?.id === market.id;
-              return (
-                <TouchableOpacity
-                  key={market.id}
-                  style={[styles.marketCard, isSelected && styles.marketCardActive, { padding: 12 }]}
-                  onPress={() => {
-                    const nextOpt: MarketOption = {
-                      id: market.id,
-                      name: market.name,
-                      category: 'ร้านที่เคยมีคำสั่งซื้อจริงในพื้นที่',
-                      address: market.address,
-                      lat: market.lat,
-                      lng: market.lng,
-                    };
-                    setSelectedMarket(nextOpt);
-                    setCustomMarketName(market.name);
-                    persistShopPin(nextOpt, market.name);
-                    setSearchShopQuery('');
-                    setShowShopSearchDropdown(false);
-                  }}
-                  activeOpacity={0.85}
-                >
-                  {isSelected && (
-                    <View style={styles.marketCheckBadge}>
-                      <Text style={{ color: '#FFFFFF', fontSize: 10, fontWeight: '900' }}>✓</Text>
-                    </View>
-                  )}
-                  <Text style={{ fontSize: 22, marginBottom: 6 }}>🏪</Text>
-                  <Text style={styles.marketCardTitle} numberOfLines={1}>
-                    {market.name}
-                  </Text>
-                  <Text style={styles.marketCardSub} numberOfLines={2}>
-                    📍 {market.address}
-                  </Text>
-                  <Text style={styles.marketCardDist}>
-                    สั่งแล้ว {market.orderCount} ครั้ง
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </ScrollView>
+        {/* Organic Ordered Mart Places Strip (Only visible once real orders exist in DB) */}
+        {orderedMarkets.length > 0 && (
+          <>
+            <Text style={styles.subSectionTitle}>ร้านที่เคยสั่งในพื้นที่:</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.marketScrollRow}>
+              {orderedMarkets.map((market) => {
+                const isSelected = selectedMarket?.id === market.id;
+                return (
+                  <TouchableOpacity
+                    key={market.id}
+                    style={[styles.marketCard, isSelected && styles.marketCardActive, { padding: 12 }]}
+                    onPress={() => {
+                      const nextOpt: MarketOption = {
+                        id: market.id,
+                        name: market.name,
+                        category: 'ร้านที่เคยมีคำสั่งซื้อจริงในพื้นที่',
+                        address: market.address,
+                        lat: market.lat,
+                        lng: market.lng,
+                      };
+                      setSelectedMarket(nextOpt);
+                      setCustomMarketName(market.name);
+                      persistShopPin(nextOpt, market.name);
+                      setSearchShopQuery('');
+                      setShowShopSearchDropdown(false);
+                    }}
+                    activeOpacity={0.85}
+                  >
+                    {isSelected && (
+                      <View style={styles.marketCheckBadge}>
+                        <Text style={{ color: '#FFFFFF', fontSize: 10, fontWeight: '900' }}>✓</Text>
+                      </View>
+                    )}
+                    <Text style={{ fontSize: 20, marginBottom: 4 }}>🏪</Text>
+                    <Text style={styles.marketCardTitle} numberOfLines={1}>
+                      {market.name}
+                    </Text>
+                    <Text style={styles.marketCardSub} numberOfLines={1}>
+                      📍 {market.address}
+                    </Text>
+                    <Text style={styles.marketCardDist}>สั่งแล้ว {market.orderCount} ครั้ง</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          </>
         )}
 
-        {/* Dedicated Store Landmark / Stall Details Card */}
+        {/* Compact Optional Landmark / Stall Input + Rule #53 Dropdown */}
         <View style={styles.storeLandmarkCard}>
-          <View style={styles.storeLandmarkHeader}>
-            <View style={styles.storeLandmarkIconCircle}>
-              <Text style={{ fontSize: 18 }}>🏷️</Text>
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.storeLandmarkTitle}>
-                รายละเอียดร้านค้า / แผงค้าเพิ่มเติม (กรณีในแมพหาไม่เจอ)
-              </Text>
-              <Text style={styles.storeLandmarkSub}>
-                ระบุเลขที่แผง, ชื่อป้า/ลุง, หรือจุดสังเกตในตลาด เพื่อให้ไรเดอร์เดินหาได้ถูกต้องแม่นยำ
-              </Text>
-            </View>
-          </View>
-
+          <Text style={styles.compactCardLabel}>จุดสังเกต / ชื่อแผง (ไม่บังคับ)</Text>
           <TextInput
             style={styles.storeLandmarkInput}
-            placeholder="เช่น แผงผักสดป้าแดง ท้ายตลาดศรีธาตุ ตรงข้ามเขียงหมูนายฮ้อย, แผงส้มตำป้าเพ็ญ ซอย 2, ซุ้มน้ำเต้าหู้หน้าเซเว่น..."
+            placeholder="เช่น แผงผักป้าแดง ซอย 2"
             placeholderTextColor="#9CA3AF"
             value={storeLandmark}
             onChangeText={setStoreLandmark}
-            multiline
-            numberOfLines={2}
           />
-
-          {/* Quick Landmark Tag Helpers */}
-          <View style={styles.landmarkTagsRow}>
-            {[
-              'แผงผักสดในตลาด',
-              'แผงเนื้อหมู/ไก่',
-              'โซนของสดท้ายตลาด',
-              'หน้าทางเข้าตลาด',
-              'ตรงข้ามที่จอดรถ',
-            ].map((tag, tIdx) => (
-              <TouchableOpacity
-                key={tIdx}
-                style={styles.landmarkTagPill}
-                onPress={() => {
+          <View style={{ marginTop: 8 }}>
+            <CompactSelectDropdown
+              options={landmarkDropdownOptions}
+              value=""
+              title="เลือกจุดสังเกตด่วน"
+              onSelect={(tag) => {
+                if (tag) {
                   setStoreLandmark((prev) => (prev ? `${prev}, ${tag}` : tag));
-                }}
-                activeOpacity={0.7}
-              >
-                <Text style={styles.landmarkTagPillText}>+ {tag}</Text>
-              </TouchableOpacity>
-            ))}
+                }
+              }}
+            />
           </View>
         </View>
 
         {/* 2. Step 2: Shopping List (Items to Buy) */}
         <View style={styles.sectionHeaderRow}>
-          <Text style={styles.sectionHeading}>2. รายการของสดที่ต้องซื้อ ({shoppingItems.length} รายการ)</Text>
-          <Text style={styles.counterText}>เช็คของผ่านวิดีโอคอลได้</Text>
+          <Text style={styles.sectionHeading}>2. รายการสินค้า ({shoppingItems.length})</Text>
         </View>
 
-        {/* Quick Add Preset Chips */}
-        <View style={styles.presetChipsWrap}>
-          {PRESET_CHIPS.map((chip, idx) => (
-            <TouchableOpacity
-              key={idx}
-              style={styles.presetChipBtn}
-              onPress={() => handleAddPreset(chip)}
-              activeOpacity={0.8}
-            >
-              <Text style={styles.presetChipText}>+ {chip.name} ({chip.quantity})</Text>
-            </TouchableOpacity>
-          ))}
+        <View style={{ marginBottom: 10 }}>
+          <CompactSelectDropdown
+            options={presetItemDropdownOptions}
+            value=""
+            title="เลือกของสดยอดนิยม"
+            onSelect={(pickedName) => {
+              if (!pickedName) return;
+              const match = PRESET_CHIPS.find((c) => c.name === pickedName);
+              if (match) handleAddPreset(match);
+            }}
+          />
         </View>
 
-        {/* Existing Shopping Items List */}
+        {/* Shopping Items List & Inline Add Row */}
         <View style={styles.itemsListCard}>
-          {shoppingItems.length === 0 ? (
-            <View style={styles.emptyShoppingBox}>
-              <Text style={styles.emptyShoppingIcon}>🛒</Text>
-              <Text style={styles.emptyShoppingTitle}>ยังไม่มีรายการสินค้า</Text>
-              <Text style={styles.emptyShoppingSub}>
-                กดเลือกจากรายการแนะนำด้านบน หรือพิมพ์สินค้าด้านล่างเพื่อเพิ่มรายการ
-              </Text>
-            </View>
-          ) : (
-            shoppingItems.map((item, index) => (
-              <View key={item.id} style={styles.itemRow}>
-                <View style={styles.itemIndexCircle}>
-                  <Text style={styles.itemIndexText}>{index + 1}</Text>
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.itemTitleText}>{item.name}</Text>
-                  <Text style={styles.itemSubText}>จำนวน: {item.quantity}</Text>
-                </View>
-                <TouchableOpacity
-                  style={styles.itemDeleteBtn}
-                  onPress={() => handleRemoveItem(item.id)}
-                  activeOpacity={0.6}
-                  hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-                  accessibilityLabel={`ลบรายการ ${item.name}`}
-                >
-                  <Text style={styles.itemDeleteText}>✕</Text>
-                </TouchableOpacity>
+          {shoppingItems.map((item, index) => (
+            <View key={item.id} style={styles.itemRow}>
+              <View style={styles.itemIndexCircle}>
+                <Text style={styles.itemIndexText}>{index + 1}</Text>
               </View>
-            ))
-          )}
+              <View style={{ flex: 1 }}>
+                <Text style={styles.itemTitleText}>{item.name}</Text>
+                <Text style={styles.itemSubText}>{item.quantity}</Text>
+              </View>
+              <TouchableOpacity
+                style={styles.itemDeleteBtn}
+                onPress={() => handleRemoveItem(item.id)}
+                activeOpacity={0.6}
+                hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+                accessibilityLabel={`ลบรายการ ${item.name}`}
+              >
+                <Text style={styles.itemDeleteText}>✕</Text>
+              </TouchableOpacity>
+            </View>
+          ))}
 
-          {/* Add New Item Input Row */}
-          <View style={styles.addItemInputRow}>
+          <View style={[styles.addItemInputRow, shoppingItems.length === 0 && { marginTop: 0 }]}>
             <TextInput
               style={styles.addItemNameInput}
-              placeholder="ระบุสินค้า เช่น มะนาวแป้น, เนื้อหมู..."
+              placeholder="พิมพ์ชื่อสินค้า เช่น มะนาวแป้น..."
               placeholderTextColor="#9CA3AF"
               value={newItemName}
               onChangeText={setNewItemName}
@@ -1078,24 +976,23 @@ export default function CustomerMartScreen() {
           </View>
         </View>
 
-        {/* Note / Instruction to Rider */}
+        {/* Compact Note to Rider */}
         <View style={styles.noteBox}>
-          <Text style={styles.noteBoxLabel}>📝 รายละเอียดเพิ่มเติมถึงไรเดอร์:</Text>
           <TextInput
             style={styles.noteTextInput}
-            placeholder="เช่น เลือกผักสดใบเขียว, มะนาวน้ำเยอะ, ซื้อแผงป้าสมศรีในตลาด..."
+            placeholder="หมายเหตุถึงไรเดอร์ (ไม่บังคับ)"
             placeholderTextColor="#9CA3AF"
             value={orderNote}
             onChangeText={setOrderNote}
           />
         </View>
 
-        {/* Parcel / Grocery Weight Card */}
+        {/* Parcel / Grocery Weight Card (Rule #53 Dropdown + Inline Kg Input) */}
         <View style={styles.parcelWeightCard}>
           <View style={styles.parcelWeightHeader}>
             <View style={styles.parcelWeightTitleRow}>
               <Text style={styles.parcelWeightIcon}>📦</Text>
-              <Text style={styles.parcelWeightTitle}>น้ำหนักพัสดุ (ส่งของ)</Text>
+              <Text style={styles.parcelWeightTitle}>น้ำหนักโดยประมาณ</Text>
             </View>
             <View
               style={[
@@ -1116,49 +1013,21 @@ export default function CustomerMartScreen() {
             </View>
           </View>
 
-          <Text style={styles.parcelWeightSub}>
-            พัสดุไม่เกิน 20 กก. ฟรีค่าน้ำหนัก • ถ้าเกิน 20 กก. คิดเพิ่มกิโลละ 5 บาท
-          </Text>
-
-          {/* Quick Weight Chips */}
-          <View style={styles.weightChipsRow}>
-            {[5, 10, 15, 20, 25, 30].map((w) => {
-              const isSelected = parcelWeightKg === w;
-              return (
-                <TouchableOpacity
-                  key={w}
-                  style={[
-                    styles.weightChipBtn,
-                    isSelected && styles.weightChipBtnActive,
-                    w > 20 && styles.weightChipBtnOverweight,
-                    isSelected && w > 20 && styles.weightChipBtnOverweightActive,
-                  ]}
-                  onPress={() => {
-                    setParcelWeightKg(w);
-                    setCustomWeightInput(String(w));
-                    if (w > 20) {
-                      setSelectedVehicle('car'); // Auto-recommend & select car for heavy parcels
-                    }
-                  }}
-                  activeOpacity={0.8}
-                >
-                  <Text
-                    style={[
-                      styles.weightChipText,
-                      isSelected && styles.weightChipTextActive,
-                      w > 20 && styles.weightChipTextOverweight,
-                    ]}
-                  >
-                    {w} กก.{w > 20 ? ` (+${(w - 20) * 5}฿)` : ''}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-
-          {/* Custom Weight Input */}
-          <View style={styles.customWeightInputRow}>
-            <Text style={styles.customWeightLabel}>หรือระบุน้ำหนักพัสดุเอง:</Text>
+          <View style={styles.weightControlRow}>
+            <View style={{ flex: 1 }}>
+              <CompactSelectDropdown
+                options={weightDropdownOptions}
+                value={parcelWeightKg}
+                title="เลือกน้ำหนักโดยประมาณ"
+                onSelect={(w) => {
+                  setParcelWeightKg(w);
+                  setCustomWeightInput(String(w));
+                  if (w > 20) {
+                    setSelectedVehicle('car');
+                  }
+                }}
+              />
+            </View>
             <View style={styles.customWeightInputBox}>
               <TextInput
                 style={styles.customWeightInput}
@@ -1188,24 +1057,13 @@ export default function CustomerMartScreen() {
         </View>
 
         {/* 3. Step 3: Vehicle Selection */}
-        <Text style={styles.sectionHeading}>3. เลือกประเภทรถสำหรับขนส่ง</Text>
+        <Text style={styles.sectionHeading}>3. รถขนส่ง</Text>
 
-        {/* Recommend Car Banner if heavy */}
         {parcelWeightKg > 20 && (
           <View style={styles.recommendCarBanner}>
-            <View style={styles.recommendCarHeaderRow}>
-              <View style={styles.recommendCarIconCircle}>
-                <Text style={{ fontSize: 22 }}>🚗</Text>
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.recommendCarTitle}>
-                  ของมีน้ำหนักมาก ({parcelWeightKg} กก.) แนะนำรถยนต์
-                </Text>
-                <Text style={styles.recommendCarText}>
-                  สินค้าหนักเกิน 20 กก. (คิดเพิ่มกิโลละ 5 บาท{deliveryFare?.weightFare ? ` = +${deliveryFare.weightFare}฿` : ''}) แนะนำเลือกรถยนต์เพื่อความปลอดภัยในการขับขี่และมีพื้นที่บรรทุกพัสดุ/ของสดได้เต็มที่
-                </Text>
-              </View>
-            </View>
+            <Text style={styles.recommendCarCompactText}>
+              🚗 น้ำหนัก {parcelWeightKg} กก. (เกิน 20 กก.{deliveryFare?.weightFare ? ` +${deliveryFare.weightFare}฿` : ''}) แนะนำรถยนต์
+            </Text>
           </View>
         )}
 
@@ -1215,10 +1073,10 @@ export default function CustomerMartScreen() {
             onPress={() => setSelectedVehicle('bike')}
             activeOpacity={0.85}
           >
-            <ServiceTileSvgIcon type="bike" size={32} />
+            <ServiceTileSvgIcon type="bike" size={30} />
             <Text style={styles.vehicleOptionTitle}>มอเตอร์ไซค์</Text>
             <Text style={styles.vehicleOptionSub}>
-              {parcelWeightKg > 20 ? '⚠️ แนะนำรถยนต์ (น้ำหนักเกิน 20 กก.)' : 'เหมาะกับของสด 1-2 ตะกร้า'}
+              {parcelWeightKg > 20 ? '⚠️ ของหนักเกิน 20 กก.' : 'ของสดทั่วไป'}
             </Text>
             <Text style={styles.vehicleOptionPrice}>
               {distanceKm !== null
@@ -1232,10 +1090,10 @@ export default function CustomerMartScreen() {
             onPress={() => setSelectedVehicle('car')}
             activeOpacity={0.85}
           >
-            <ServiceTileSvgIcon type="car" size={32} />
+            <ServiceTileSvgIcon type="car" size={30} />
             <Text style={styles.vehicleOptionTitle}>รถยนต์ 4 ที่นั่ง</Text>
             <Text style={styles.vehicleOptionSub}>
-              {parcelWeightKg > 20 ? '✅ แนะนำสำหรับของหนักเกิน 20 กก.' : 'ของเยอะ กระสอบ กล่องใหญ่'}
+              {parcelWeightKg > 20 ? '✅ เหมาะกับของหนัก' : 'ของเยอะ / ของใหญ่'}
             </Text>
             <Text style={styles.vehicleOptionPrice}>
               {distanceKm !== null
@@ -1245,31 +1103,17 @@ export default function CustomerMartScreen() {
           </TouchableOpacity>
         </View>
 
-        {/* Step: Real-Time Google Maps Pin & Road Routing */}
+        {/* 4. Step 4: Map Pin & Real Distance */}
         <View style={styles.mapSectionCard}>
           <View style={styles.mapHeaderRow}>
-            <View style={{ flex: 1, marginRight: 8 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 2 }}>
-                <Text style={{ fontSize: 16 }}>🗺️</Text>
-                <Text style={styles.mapHeaderTitle}>แผนที่คำนวณระยะทางจริง (Google Maps)</Text>
-              </View>
-              <Text style={styles.mapHeaderSub} numberOfLines={1}>
-                {activePinTarget === 'shop'
-                  ? selectedMarket
-                    ? `🏪 ร้านค้า: ${customMarketName || selectedMarket.name}`
-                    : '🏪 แตะบนแผนที่เพื่อปักหมุดร้านค้า/ตลาด'
-                  : `📍 จุดส่ง: ${customerAddress}`}
-              </Text>
-            </View>
-
+            <Text style={styles.mapHeaderTitle}>4. ปักหมุดร้าน & จุดส่ง</Text>
             <View style={styles.mapDistPill}>
               <Text style={styles.mapDistPillText}>
-                {distanceKm !== null ? `🚗 ${distanceKm} กม.` : '📍 รอเลือกร้าน'}
+                {distanceKm !== null ? `🚗 ${distanceKm} กม.` : '📍 รอปักหมุด'}
               </Text>
             </View>
           </View>
 
-          {/* Toggle Target: Shop Pin vs Customer Pin */}
           <View style={styles.pinTargetToggleRow}>
             <TouchableOpacity
               style={[
@@ -1285,7 +1129,7 @@ export default function CustomerMartScreen() {
                   activePinTarget === 'shop' && styles.pinTargetToggleTextActive,
                 ]}
               >
-                🏪 ปักหมุดร้านค้า{isShopPinned ? ' ✓' : ''}
+                🏪 หมุดร้าน{isShopPinned ? ' ✓' : ''}
               </Text>
             </TouchableOpacity>
 
@@ -1303,12 +1147,11 @@ export default function CustomerMartScreen() {
                   activePinTarget === 'customer' && styles.pinTargetToggleTextActive,
                 ]}
               >
-                📍 ปักหมุดจุดส่งถึงบ้าน{deliveryPin ? ' ✓' : ''}
+                📍 หมุดส่ง{deliveryPin ? ' ✓' : ''}
               </Text>
             </TouchableOpacity>
           </View>
 
-          {/* Dual Saved Pin Summary so both Shop & Home pins remain clearly visible & remembered */}
           <View style={styles.savedPinsSummaryBox}>
             <TouchableOpacity
               style={[
@@ -1318,13 +1161,11 @@ export default function CustomerMartScreen() {
               onPress={() => setActivePinTarget('shop')}
               activeOpacity={0.8}
             >
-              <Text style={styles.savedPinLabel}>🏪 หมุดร้านค้า:</Text>
+              <Text style={styles.savedPinLabel}>🏪 ร้าน:</Text>
               <Text style={styles.savedPinValue} numberOfLines={1}>
-                {selectedMarket
-                  ? `${customMarketName || selectedMarket.name} (${selectedMarket.lat.toFixed(4)}, ${selectedMarket.lng.toFixed(4)})`
-                  : 'ยังไม่ได้ปักหมุดร้าน (พิมพ์ค้นหาหรือแตะบนแผนที่)'}
+                {selectedMarket ? customMarketName || selectedMarket.name : 'แตะบนแผนที่เพื่อปักหมุดร้าน'}
               </Text>
-              {isShopPinned && selectedMarket && <Text style={styles.savedPinLockedBadge}>ปักหมุดแล้ว</Text>}
+              {isShopPinned && selectedMarket && <Text style={styles.savedPinLockedBadge}>ปักแล้ว</Text>}
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -1335,11 +1176,11 @@ export default function CustomerMartScreen() {
               onPress={() => setActivePinTarget('customer')}
               activeOpacity={0.8}
             >
-              <Text style={styles.savedPinLabel}>📍 หมุดบ้าน:</Text>
+              <Text style={styles.savedPinLabel}>📍 ส่ง:</Text>
               <Text style={styles.savedPinValue} numberOfLines={1}>
-                {customerAddress} ({customerLat.toFixed(4)}, {customerLng.toFixed(4)})
+                {customerAddress.split('(')[0].trim()}
               </Text>
-              {deliveryPin && <Text style={styles.savedPinLockedBadge}>จำหมุดแล้ว</Text>}
+              {deliveryPin && <Text style={styles.savedPinLockedBadge}>จำหมุด</Text>}
             </TouchableOpacity>
           </View>
 
@@ -1388,44 +1229,34 @@ export default function CustomerMartScreen() {
               }}
             />
           </View>
-
-          <View style={styles.mapNoticeHintRow}>
-            <Text style={styles.mapNoticeHintText}>
-              {activePinTarget === 'shop'
-                ? '🏪 โหมดเลือกตำแหน่งร้านค้า: แตะหรือลากหมุดร้านบน Google Maps เพื่อตั้งจุดซื้อของ • คำนวณระยะและค่าส่งใหม่ทันที'
-                : '📍 โหมดเลือกจุดส่ง: แตะหรือลากหมุดสีแดงบน Google Maps เพื่อเปลี่ยนจุดส่งถึงบ้านคุณ • คำนวณระยะและค่าส่งใหม่ทันที'}
-            </Text>
-          </View>
         </View>
 
-        {/* 4. Step 4: Distance & Fare Summary Card */}
+        {/* 5. Fare Summary Card */}
         <View style={styles.fareSummaryCard}>
-          <Text style={styles.fareSummaryTitle}>สรุปค่าจัดส่ง (คิดตามระยะทางจริงจากร้านค้าถึงบ้านคุณ)</Text>
+          <Text style={styles.fareSummaryTitle}>สรุปค่าจัดส่ง</Text>
 
           <View style={styles.routeTraceRow}>
-            <Text style={styles.routePointText}>
-              🏪 {selectedMarket ? customMarketName || selectedMarket.name : 'รอเลือกร้านค้า/ตลาด'}
+            <Text style={[styles.routePointText, { flex: 1 }]} numberOfLines={1}>
+              🏪 {selectedMarket ? customMarketName || selectedMarket.name : 'เลือกร้าน'}
             </Text>
-            <Text style={styles.routeArrowText}>➔</Text>
-            <Text style={styles.routePointText}>
-              📍 {customerAddress.split('(')[0].trim()}{distanceKm !== null ? ` (${distanceKm} กม.)` : ''}
+            <Text style={styles.routeArrowText}> ➔ </Text>
+            <Text style={[styles.routePointText, { flex: 1, textAlign: 'right' }]} numberOfLines={1}>
+              📍 {customerAddress.split('(')[0].trim()}
             </Text>
           </View>
 
           <View style={styles.fareRow}>
             <Text style={styles.fareLabel}>
-              {distanceKm !== null
-                ? `ค่าจัดส่งตามระยะทางจริง (${distanceKm} กม.):`
-                : 'ค่าจัดส่งตามระยะทางจริง:'}
+              {distanceKm !== null ? `ค่าจัดส่ง (${distanceKm} กม.):` : 'ค่าจัดส่ง:'}
             </Text>
             <Text style={styles.fareVal}>
-              {deliveryFare ? `฿${deliveryFare.rideFare - (deliveryFare.weightFare ?? 0)}` : 'รอเลือกร้าน'}
+              {deliveryFare ? `฿${deliveryFare.rideFare - (deliveryFare.weightFare ?? 0)}` : 'รอปักหมุด'}
             </Text>
           </View>
           {Boolean(deliveryFare?.weightFare && deliveryFare.weightFare > 0) && (
             <View style={styles.fareRow}>
               <Text style={[styles.fareLabel, { color: '#B45309' }]}>
-                ค่าน้ำหนักส่วนเกิน ({parcelWeightKg} กก.):
+                น้ำหนักเกิน 20 กก. ({parcelWeightKg} กก.):
               </Text>
               <Text style={[styles.fareVal, { color: '#B45309', ...makeFontStyle('700') }]}>
                 +฿{deliveryFare?.weightFare ?? 0}
@@ -1433,7 +1264,7 @@ export default function CustomerMartScreen() {
             </View>
           )}
           <View style={styles.fareRow}>
-            <Text style={styles.fareLabel}>ค่าบริการระบบ (2฿/ออเดอร์):</Text>
+            <Text style={styles.fareLabel}>ค่าบริการระบบ:</Text>
             <Text style={styles.fareVal}>
               ฿{deliveryFare ? deliveryFare.customerPlatformFee : 2}
             </Text>
@@ -1443,17 +1274,11 @@ export default function CustomerMartScreen() {
 
           <View style={styles.fareTotalRow}>
             <View>
-              <Text style={styles.fareTotalLabel}>รวมค่าจัดส่งทั้งหมด</Text>
-              <Text style={styles.fareTotalNote}>* จ่ายตรงกับไรเดอร์เมื่อของส่งถึงบ้าน</Text>
+              <Text style={styles.fareTotalLabel}>รวมค่าจัดส่ง</Text>
+              <Text style={styles.fareTotalNote}>จ่ายค่าส่งตรงกับไรเดอร์</Text>
             </View>
             <Text style={styles.fareTotalVal}>
               {deliveryFare ? `฿${deliveryFare.totalAmountToPay}` : '--'}
-            </Text>
-          </View>
-
-          <View style={styles.marketNoticePill}>
-            <Text style={styles.marketNoticeText}>
-              🛍️ ค่าสินค้า (ผักสด/มะนาว ฯลฯ): ไรเดอร์จะถ่ายรูป "สินค้าจริงคู่กับป้าย QR พร้อมเพย์หน้าร้าน" ส่งในแชทแจ้งยอดจริงจากแม่ค้า ให้ลูกค้าสแกนโอนตรงเข้าร้านค้า
             </Text>
           </View>
 
@@ -1461,22 +1286,22 @@ export default function CustomerMartScreen() {
           <View
             style={{
               backgroundColor: '#FFFFFF',
-              borderRadius: 16,
-              padding: 16,
-              marginTop: 14,
+              borderRadius: 14,
+              padding: 12,
+              marginTop: 12,
               borderWidth: 1,
               borderColor: '#E5E7EB',
             }}
           >
-            <Text style={{ fontSize: 15, color: '#111827', marginBottom: 10, ...makeFontStyle('800') }}>
-              💳 วิธีชำระค่าบริการจัดส่ง{deliveryFare ? ` (฿${deliveryFare.totalAmountToPay})` : ''}
+            <Text style={{ fontSize: 14, color: '#111827', marginBottom: 8, ...makeFontStyle('800') }}>
+              💳 วิธีชำระค่าจัดส่ง{deliveryFare ? ` (฿${deliveryFare.totalAmountToPay})` : ''}
             </Text>
 
             <View style={{ flexDirection: 'row', gap: 10 }}>
               <TouchableOpacity
                 style={{
                   flex: 1,
-                  padding: 12,
+                  padding: 10,
                   borderRadius: 12,
                   borderWidth: 1.5,
                   borderColor: effectivePaymentMethod === 'cash' ? '#EAB308' : '#E5E7EB',
@@ -1486,18 +1311,18 @@ export default function CustomerMartScreen() {
                 disabled={isCashDisabled}
                 onPress={() => setPaymentMethod('cash')}
               >
-                <Text style={{ fontSize: 14, fontWeight: '700', color: isCashDisabled ? '#9CA3AF' : '#111827' }}>
+                <Text style={{ fontSize: 13.5, fontWeight: '700', color: isCashDisabled ? '#9CA3AF' : '#111827' }}>
                   💵 เงินสด
                 </Text>
                 <Text style={{ fontSize: 11, color: '#6B7280', marginTop: 2 }}>
-                  จ่ายไรเดอร์เมื่อได้รับสินค้า
+                  จ่ายเมื่อถึงบ้าน
                 </Text>
               </TouchableOpacity>
 
               <TouchableOpacity
                 style={{
                   flex: 1,
-                  padding: 12,
+                  padding: 10,
                   borderRadius: 12,
                   borderWidth: 1.5,
                   borderColor: effectivePaymentMethod === 'promptpay' ? '#EAB308' : '#E5E7EB',
@@ -1505,36 +1330,36 @@ export default function CustomerMartScreen() {
                 }}
                 onPress={() => setPaymentMethod('promptpay')}
               >
-                <Text style={{ fontSize: 14, fontWeight: '700', color: '#111827' }}>
+                <Text style={{ fontSize: 13.5, fontWeight: '700', color: '#111827' }}>
                   📱 พร้อมเพย์ QR
                 </Text>
                 <Text style={{ fontSize: 11, color: '#6B7280', marginTop: 2 }}>
-                  สแกนจ่ายค่าจัดส่งเข้าระบบ
+                  สแกนจ่ายในแอป
                 </Text>
               </TouchableOpacity>
             </View>
 
             {isCashDisabled && (
-              <Text style={{ fontSize: 12, color: '#DC2626', marginTop: 8, ...makeFontStyle('700') }}>
+              <Text style={{ fontSize: 11.5, color: '#DC2626', marginTop: 8, ...makeFontStyle('700') }}>
                 {isOverCashLimit
-                  ? '⚠️ ค่าบริการจัดส่งเกิน ฿500 บังคับชำระผ่าน PromptPay QR ตามนโยบายความปลอดภัย'
-                  : '🔒 บัญชีนี้อยู่ในเกณฑ์บังคับชำระผ่าน PromptPay QR เท่านั้น'}
+                  ? '⚠️ ค่าส่งเกิน ฿500 ใช้พร้อมเพย์ QR เท่านั้น'
+                  : '🔒 บัญชีนี้ใช้พร้อมเพย์ QR เท่านั้น'}
               </Text>
             )}
 
             {effectivePaymentMethod === 'promptpay' && (
               <View
                 style={{
-                  marginTop: 10,
+                  marginTop: 8,
                   backgroundColor: '#FFFBEB',
                   borderRadius: 10,
                   borderWidth: 1,
                   borderColor: '#FDE68A',
-                  padding: 10,
+                  padding: 9,
                 }}
               >
-                <Text style={{ fontSize: 12, color: '#92400E', lineHeight: 18, ...makeFontStyle('700') }}>
-                  📱 กดปุ่ม "ยืนยัน" ด้านล่างเพื่อสร้างคำสั่งซื้อและรับ QR Code พร้อมเพย์พร้อมแนบสลิปตรวจอัตโนมัติ (ระบบจะยืนยันยอดชำระหลังตรวจสลิปกับธนาคารสำเร็จ)
+                <Text style={{ fontSize: 11.5, color: '#92400E', ...makeFontStyle('700') }}>
+                  📱 กดยืนยันด้านล่างเพื่อรับ QR พร้อมเพย์และแนบสลิป
                 </Text>
               </View>
             )}
@@ -1544,31 +1369,31 @@ export default function CustomerMartScreen() {
             style={{
               marginTop: 10,
               backgroundColor: '#FEF2F2',
-              borderWidth: 2,
+              borderWidth: 1.5,
               borderColor: '#DC2626',
               borderRadius: 12,
-              padding: 12,
+              padding: 10,
             }}
           >
             <Text
               style={{
-                fontSize: 13.5,
+                fontSize: 13,
                 color: '#B91C1C',
-                marginBottom: 4,
+                marginBottom: 2,
                 ...makeFontStyle('900'),
               }}
             >
-              ⚠️ คำเตือนสำคัญก่อนโอนค่าสินค้า!
+              ⚠️ ค่าสินค้าโอนตรงร้านค้าเท่านั้น
             </Text>
             <Text
               style={{
-                fontSize: 13,
+                fontSize: 12,
                 color: '#991B1B',
-                lineHeight: 19,
-                ...makeFontStyle('800'),
+                lineHeight: 17,
+                ...makeFontStyle('700'),
               }}
             >
-              กรุณาเช็กจากรูปถ่ายในแชทว่า "ชื่อบัญชีพร้อมเพย์ต้องตรงกับชื่อร้าน/แม่ค้า ห้ามโอนเข้าชื่อบัญชีไรเดอร์เด็ดขาด" (ส่วนค่าส่งจ่ายไรเดอร์เมื่อของถึงมือ)
+              เช็กรูปสินค้าคู่ป้าย QR ในแชท ชื่อบัญชีพร้อมเพย์ต้องตรงกับชื่อร้าน ห้ามโอนเข้าบัญชีไรเดอร์ (ค่าส่งจ่ายตอนรับของ)
             </Text>
           </View>
         </View>
@@ -1593,10 +1418,10 @@ export default function CustomerMartScreen() {
             {isSubmitting
               ? 'กำลังส่งงานให้ไรเดอร์...'
               : !selectedMarket || !deliveryFare || distanceKm === null
-              ? '📍 กรุณาค้นหาหรือปักหมุดร้านค้าก่อนสั่งซื้อ'
+              ? '📍 ค้นหาหรือปักหมุดร้านค้าก่อน'
               : effectivePaymentMethod === 'promptpay'
-              ? `📱 สร้างออเดอร์ & ชำระพร้อมเพย์ (${distanceKm} กม.) • ฿${deliveryFare.totalAmountToPay}`
-              : `🛒 ยืนยันให้ไรเดอร์ไปซื้อของ (${distanceKm} กม.) • ค่าส่ง ฿${deliveryFare.totalAmountToPay}`}
+              ? `📱 สั่งฝากซื้อ & พร้อมเพย์ (${distanceKm} กม.) • ฿${deliveryFare.totalAmountToPay}`
+              : `🛒 สั่งฝากซื้อ (${distanceKm} กม.) • ค่าส่ง ฿${deliveryFare.totalAmountToPay}`}
           </Text>
         </TouchableOpacity>
       </View>
@@ -1753,56 +1578,40 @@ const styles = StyleSheet.create({
     paddingBottom: 40,
   },
   infoBannerCard: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
     backgroundColor: '#FEFCE8',
-    borderWidth: 1.5,
-    borderColor: '#FACC15',
-    borderRadius: 16,
-    padding: 14,
-    gap: 12,
-    marginBottom: 16,
-    shadowColor: '#CA8A04',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 6,
-    elevation: 2,
+    borderWidth: 1,
+    borderColor: '#FDE047',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    marginBottom: 12,
   },
-  infoBannerIconCircle: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    backgroundColor: '#FEF08A',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  infoBannerTitle: {
-    fontSize: 14,
+  infoBannerCompactText: {
+    fontSize: 11.5,
     color: '#854D0E',
-    marginBottom: 3,
-    ...makeFontStyle('900'),
-  },
-  infoBannerText: {
-    fontSize: 12,
-    color: '#713F12',
-    lineHeight: 18,
+    textAlign: 'center',
+    ...makeFontStyle('700'),
   },
   sectionHeading: {
     fontSize: 14.5,
     color: '#111827',
-    marginBottom: 10,
+    marginBottom: 8,
     ...makeFontStyle('800'),
   },
   sectionHeaderRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginTop: 10,
+    marginTop: 8,
     marginBottom: 8,
   },
-  counterText: {
-    fontSize: 12,
-    color: '#16A34A',
+  anchorBadgeText: {
+    fontSize: 11,
+    color: '#92400E',
+    backgroundColor: '#FEF3C7',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 10,
     ...makeFontStyle('700'),
   },
   marketScrollRow: {
@@ -1878,25 +1687,6 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: '#111827',
   },
-  presetChipsWrap: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-    marginBottom: 12,
-  },
-  presetChipBtn: {
-    backgroundColor: '#FEF9C3',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: '#FDE047',
-  },
-  presetChipText: {
-    fontSize: 12,
-    color: '#854D0E',
-    ...makeFontStyle('700'),
-  },
   itemsListCard: {
     backgroundColor: '#FFFFFF',
     borderRadius: 16,
@@ -1954,33 +1744,6 @@ const styles = StyleSheet.create({
     ...makeFontStyle('900'),
     lineHeight: 16,
   },
-  emptyShoppingBox: {
-    paddingVertical: 18,
-    paddingHorizontal: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#F9FAFB',
-    borderRadius: 12,
-    borderWidth: 1.5,
-    borderColor: '#E5E7EB',
-    borderStyle: 'dashed',
-    marginBottom: 10,
-  },
-  emptyShoppingIcon: {
-    fontSize: 26,
-    marginBottom: 4,
-  },
-  emptyShoppingTitle: {
-    fontSize: 13,
-    color: '#374151',
-    ...makeFontStyle('800'),
-  },
-  emptyShoppingSub: {
-    fontSize: 11.5,
-    color: '#6B7280',
-    marginTop: 3,
-    textAlign: 'center',
-  },
   addItemInputRow: {
     flexDirection: 'row',
     gap: 8,
@@ -2022,26 +1785,15 @@ const styles = StyleSheet.create({
     ...makeFontStyle('800'),
   },
   noteBox: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 14,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: '#E5E7EB',
-    marginBottom: 16,
-  },
-  noteBoxLabel: {
-    fontSize: 12.5,
-    color: '#374151',
-    marginBottom: 6,
-    ...makeFontStyle('700'),
+    marginBottom: 14,
   },
   noteTextInput: {
-    backgroundColor: '#F9FAFB',
+    backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: '#E5E7EB',
-    borderRadius: 10,
+    borderRadius: 12,
     paddingHorizontal: 12,
-    paddingVertical: 8,
+    paddingVertical: 10,
     fontSize: 13,
     color: '#111827',
   },
@@ -2153,18 +1905,6 @@ const styles = StyleSheet.create({
     color: '#D97706',
     ...makeFontStyle('900'),
   },
-  marketNoticePill: {
-    backgroundColor: '#FEF9C3',
-    padding: 10,
-    borderRadius: 10,
-    marginTop: 12,
-  },
-  marketNoticeText: {
-    fontSize: 11.5,
-    color: '#854D0E',
-    lineHeight: 16,
-    ...makeFontStyle('600'),
-  },
   bottomBar: {
     padding: 16,
     backgroundColor: '#FFFFFF',
@@ -2237,18 +1977,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#E5E7EB',
   },
-  mapNoticeHintRow: {
-    backgroundColor: '#F8FAFC',
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    borderRadius: 8,
-    marginTop: 8,
-  },
-  mapNoticeHintText: {
-    fontSize: 11,
-    color: '#64748B',
-    lineHeight: 15,
-  },
 
   /* Google Maps Search & Place Autocomplete */
   shopSearchContainer: {
@@ -2287,7 +2015,7 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
     borderColor: '#FACC15',
     marginTop: 6,
-    maxHeight: 220,
+    maxHeight: 290,
     overflow: 'hidden',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 4 },
@@ -2295,23 +2023,106 @@ const styles = StyleSheet.create({
     shadowRadius: 8,
     elevation: 4,
   },
+  searchDropdownMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#F8FAFC',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+  },
+  searchDropdownMetaText: {
+    fontSize: 11,
+    color: '#475569',
+    ...makeFontStyle('700'),
+  },
+  searchEngineBadge: {
+    backgroundColor: '#FEF3C7',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 8,
+  },
+  searchEngineBadgeText: {
+    fontSize: 10,
+    color: '#92400E',
+    ...makeFontStyle('800'),
+  },
   shopSearchResultItem: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 12,
-    paddingVertical: 10,
+    paddingVertical: 9,
     borderBottomWidth: 1,
     borderBottomColor: '#F3F4F6',
   },
+  shopResultTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 6,
+  },
   shopResultName: {
+    flex: 1,
     fontSize: 13,
     color: '#111827',
     ...makeFontStyle('800'),
     marginBottom: 2,
   },
+  shopResultRightTags: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  similarTag: {
+    backgroundColor: '#EFF6FF',
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+    borderRadius: 6,
+  },
+  similarTagText: {
+    fontSize: 9.5,
+    color: '#1D4ED8',
+    ...makeFontStyle('700'),
+  },
+  distBadgePill: {
+    backgroundColor: '#FEF9C3',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  distBadgePillText: {
+    fontSize: 10.5,
+    color: '#854D0E',
+    ...makeFontStyle('800'),
+  },
   shopResultAddr: {
     fontSize: 11,
     color: '#6B7280',
+  },
+  emptySearchFallbackBox: {
+    padding: 12,
+    alignItems: 'center',
+    gap: 8,
+  },
+  emptySearchFallbackText: {
+    fontSize: 11.5,
+    color: '#64748B',
+    textAlign: 'center',
+  },
+  googleMapsFallbackBtn: {
+    backgroundColor: '#EFF6FF',
+    borderWidth: 1,
+    borderColor: '#93C5FD',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+  },
+  googleMapsFallbackBtnText: {
+    fontSize: 12,
+    color: '#1D4ED8',
+    ...makeFontStyle('800'),
   },
 
   /* Active Selected Store Card */
@@ -2322,39 +2133,27 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
     borderColor: '#FACC15',
     borderRadius: 14,
-    padding: 12,
-    gap: 12,
-    marginBottom: 14,
+    padding: 11,
+    gap: 10,
+    marginBottom: 12,
   },
   activeStoreIconWrap: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
     backgroundColor: '#FEF08A',
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  activeStoreBadgeText: {
-    fontSize: 11,
-    color: '#854D0E',
-    ...makeFontStyle('700'),
   },
   activeStoreName: {
     fontSize: 13.5,
     color: '#111827',
     ...makeFontStyle('900'),
-    flex: 1,
   },
   activeStoreAddress: {
     fontSize: 11.5,
     color: '#6B7280',
-    marginTop: 2,
-  },
-  activeStoreHint: {
-    fontSize: 10.5,
-    color: '#B45309',
-    marginTop: 3,
-    ...makeFontStyle('600'),
+    marginTop: 1,
   },
   subSectionTitle: {
     fontSize: 12.5,
@@ -2366,41 +2165,17 @@ const styles = StyleSheet.create({
   /* Store Landmark & Stall Details Card */
   storeLandmarkCard: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    padding: 14,
-    borderWidth: 1.5,
-    borderColor: '#FACC15',
-    marginBottom: 16,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 4,
-    elevation: 2,
+    borderRadius: 14,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    marginBottom: 12,
   },
-  storeLandmarkHeader: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 10,
-    marginBottom: 10,
-  },
-  storeLandmarkIconCircle: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: '#FEF9C3',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  storeLandmarkTitle: {
-    fontSize: 13,
-    color: '#111827',
+  compactCardLabel: {
+    fontSize: 12.5,
+    color: '#374151',
+    marginBottom: 6,
     ...makeFontStyle('800'),
-    marginBottom: 2,
-  },
-  storeLandmarkSub: {
-    fontSize: 11,
-    color: '#6B7280',
-    lineHeight: 15,
   },
   storeLandmarkInput: {
     backgroundColor: '#F9FAFB',
@@ -2408,30 +2183,9 @@ const styles = StyleSheet.create({
     borderColor: '#E5E7EB',
     borderRadius: 10,
     paddingHorizontal: 12,
-    paddingVertical: 10,
+    paddingVertical: 9,
     fontSize: 13,
     color: '#111827',
-    minHeight: 52,
-    textAlignVertical: 'top',
-  },
-  landmarkTagsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-    marginTop: 10,
-  },
-  landmarkTagPill: {
-    backgroundColor: '#F3F4F6',
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#E5E7EB',
-  },
-  landmarkTagPillText: {
-    fontSize: 11,
-    color: '#4B5563',
-    ...makeFontStyle('600'),
   },
 
   /* Target Pin Selector Buttons */
@@ -2518,118 +2272,62 @@ const styles = StyleSheet.create({
   /* Parcel / Grocery Weight Card Styles */
   parcelWeightCard: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    padding: 14,
+    borderRadius: 14,
+    padding: 12,
     marginBottom: 12,
-    borderWidth: 1.5,
-    borderColor: '#FEF08A',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.06,
-    shadowRadius: 6,
-    elevation: 2,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
   },
   parcelWeightHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 6,
+    marginBottom: 8,
   },
   parcelWeightTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 6,
   },
   parcelWeightIcon: {
-    fontSize: 18,
+    fontSize: 16,
   },
   parcelWeightTitle: {
-    fontSize: 15,
+    fontSize: 14,
     color: '#111827',
     ...makeFontStyle('800'),
   },
   parcelWeightBadge: {
     backgroundColor: '#FEF9C3',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 12,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 10,
     borderWidth: 1,
     borderColor: '#FDE047',
   },
   parcelWeightBadgeText: {
-    fontSize: 11.5,
+    fontSize: 11,
     color: '#854D0E',
     ...makeFontStyle('800'),
   },
-  parcelWeightSub: {
-    fontSize: 12,
-    color: '#6B7280',
-    marginBottom: 10,
-    lineHeight: 17,
-  },
-  weightChipsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-    marginBottom: 10,
-  },
-  weightChipBtn: {
-    backgroundColor: '#F3F4F6',
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: '#E5E7EB',
-  },
-  weightChipBtnActive: {
-    backgroundColor: '#FEF08A',
-    borderColor: '#FACC15',
-  },
-  weightChipBtnOverweight: {
-    borderColor: '#FCD34D',
-  },
-  weightChipBtnOverweightActive: {
-    backgroundColor: '#FEF08A',
-    borderColor: '#EAB308',
-  },
-  weightChipText: {
-    fontSize: 12.5,
-    color: '#374151',
-    ...makeFontStyle('700'),
-  },
-  weightChipTextActive: {
-    color: '#111827',
-    ...makeFontStyle('900'),
-  },
-  weightChipTextOverweight: {
-    color: '#B45309',
-  },
-  customWeightInputRow: {
+  weightControlRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingTop: 8,
-    borderTopWidth: 1,
-    borderTopColor: '#F3F4F6',
-  },
-  customWeightLabel: {
-    fontSize: 12.5,
-    color: '#4B5563',
-    ...makeFontStyle('700'),
+    gap: 8,
   },
   customWeightInputBox: {
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: '#F9FAFB',
-    borderWidth: 1.5,
-    borderColor: '#E5E7EB',
-    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 12,
     paddingHorizontal: 10,
-    paddingVertical: 4,
-    gap: 6,
+    paddingVertical: 8,
+    gap: 4,
   },
   customWeightInput: {
-    width: 50,
+    width: 44,
     fontSize: 14,
     color: '#111827',
     textAlign: 'center',
@@ -2642,39 +2340,16 @@ const styles = StyleSheet.create({
   },
   recommendCarBanner: {
     backgroundColor: '#FEFCE8',
-    borderWidth: 1.5,
+    borderWidth: 1,
     borderColor: '#FACC15',
-    borderRadius: 16,
-    padding: 14,
-    marginBottom: 12,
-    shadowColor: '#CA8A04',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.12,
-    shadowRadius: 6,
-    elevation: 3,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    marginBottom: 10,
   },
-  recommendCarHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 12,
-  },
-  recommendCarIconCircle: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: '#FEF08A',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  recommendCarTitle: {
-    fontSize: 14.5,
-    color: '#854D0E',
-    marginBottom: 4,
-    ...makeFontStyle('900'),
-  },
-  recommendCarText: {
+  recommendCarCompactText: {
     fontSize: 12,
-    color: '#713F12',
-    lineHeight: 18,
+    color: '#854D0E',
+    ...makeFontStyle('800'),
   },
 });

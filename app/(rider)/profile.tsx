@@ -16,7 +16,7 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import * as ImagePicker from 'expo-image-picker';
+import { pickImageWithSourceChoice } from '../../src/utils/imagePickerHelper';
 import { useAuth } from '../../src/context/AuthContext';
 import { StorageUploadService } from '../../src/services/storageUploadService';
 import { FleetService } from '../../src/services/fleetService';
@@ -203,26 +203,18 @@ export default function RiderProfileScreen() {
     }
   };
 
-  // Image Pickers
+  // Image Pickers (Camera or Gallery choice)
   const handlePickAvatar = async () => {
     if (!riderId) return;
     try {
-      if (Platform.OS !== 'web') {
-        const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
-        if (status !== 'granted') {
-          showAlert('แจ้งเตือน', 'กรุณาอนุญาตการเข้าถึงรูปภาพเพื่อเลือกรูปโปรไฟล์ไรเดอร์');
-          return;
-        }
-      }
-      const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
+      const asset = await pickImageWithSourceChoice({
+        title: 'รูปโปรไฟล์ไรเดอร์',
         allowsEditing: true,
         aspect: [1, 1],
         quality: 0.8,
         base64: true,
       });
-      if (!result.canceled && result.assets && result.assets.length > 0) {
-        const asset = result.assets[0];
+      if (asset) {
         const uploaded = await StorageUploadService.uploadAvatar(
           riderId,
           asset.uri,
@@ -238,21 +230,14 @@ export default function RiderProfileScreen() {
   const handlePickLicensePhoto = async () => {
     if (!riderId) return;
     try {
-      if (Platform.OS !== 'web') {
-        const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
-        if (status !== 'granted') {
-          showAlert('แจ้งเตือน', 'กรุณาอนุญาตการเข้าถึงรูปภาพเพื่อเลือกรูปถ่ายใบอนุญาตขับขี่');
-          return;
-        }
-      }
-      const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
+      const asset = await pickImageWithSourceChoice({
+        title: 'รูปถ่ายใบอนุญาตขับขี่',
         allowsEditing: true,
+        aspect: [4, 3],
         quality: 0.85,
         base64: true,
       });
-      if (!result.canceled && result.assets && result.assets.length > 0) {
-        const asset = result.assets[0];
+      if (asset) {
         const uploaded = await StorageUploadService.uploadKycDocument(
           riderId,
           'driver_license',
@@ -269,21 +254,14 @@ export default function RiderProfileScreen() {
   const handlePickVehiclePhoto = async () => {
     if (!riderId) return;
     try {
-      if (Platform.OS !== 'web') {
-        const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
-        if (status !== 'granted') {
-          showAlert('แจ้งเตือน', 'กรุณาอนุญาตการเข้าถึงรูปภาพเพื่อเลือกรูปถ่ายรถ');
-          return;
-        }
-      }
-      const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
+      const asset = await pickImageWithSourceChoice({
+        title: 'รูปถ่ายยานพาหนะ',
         allowsEditing: true,
+        aspect: [4, 3],
         quality: 0.85,
         base64: true,
       });
-      if (!result.canceled && result.assets && result.assets.length > 0) {
-        const asset = result.assets[0];
+      if (asset) {
         const uploaded = await StorageUploadService.uploadKycDocument(
           riderId,
           'vehicle_photo',
@@ -300,21 +278,14 @@ export default function RiderProfileScreen() {
   const handlePickSupportingPhoto = async () => {
     if (!riderId) return;
     try {
-      if (Platform.OS !== 'web') {
-        const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
-        if (status !== 'granted') {
-          showAlert('แจ้งเตือน', 'กรุณาอนุญาตการเข้าถึงรูปภาพเพื่อเลือกรูปหน้าสมุดบัญชีธนาคาร');
-          return;
-        }
-      }
-      const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
+      const asset = await pickImageWithSourceChoice({
+        title: 'รูปถ่ายหน้าสมุดบัญชีธนาคาร',
         allowsEditing: true,
+        aspect: [4, 3],
         quality: 0.85,
         base64: true,
       });
-      if (!result.canceled && result.assets && result.assets.length > 0) {
-        const asset = result.assets[0];
+      if (asset) {
         const uploaded = await StorageUploadService.uploadKycDocument(
           riderId,
           'rider_bankbook',

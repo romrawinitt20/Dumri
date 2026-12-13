@@ -49,6 +49,14 @@ import {
   MERCHANT_HERO_SHADOW,
 } from '../../src/constants/merchantTheme';
 import { showAlert } from '../../src/utils/alert';
+import {
+  clampMerchantPrepMinutes,
+  computeMerchantPrepSlaStats,
+  computeMerchantQualityScore,
+  DEFAULT_MERCHANT_PREP_MIN,
+  MIN_ORDERS_FOR_PREP_PENALTY,
+  type MerchantPrepSlaStats,
+} from '../../src/utils/merchantPrepSla';
 
 type HubTile = {
   id: string;
@@ -88,6 +96,14 @@ export default function MerchantHomeScreen() {
   const [avgRating, setAvgRating] = useState(0);
   const [reviewCount, setReviewCount] = useState(0);
   const [cancelledCount, setCancelledCount] = useState(0);
+  const [prepSlaStats, setPrepSlaStats] = useState<MerchantPrepSlaStats>({
+    evaluatedPrepOrders: 0,
+    onTimePrepCount: 0,
+    onTimePrepRate: null,
+    avgPrepMinutes: null,
+    prepPenalty: 0,
+    basePrepMinutes: DEFAULT_MERCHANT_PREP_MIN,
+  });
   const [lowStockCount, setLowStockCount] = useState(0);
   const [outOfStockCount, setOutOfStockCount] = useState(0);
 
@@ -132,16 +148,18 @@ export default function MerchantHomeScreen() {
 
         let resolvedAvg = 0;
         let resolvedBizType: 'food' | 'laundry' = 'food';
+        let resolvedBasePrepMin = DEFAULT_MERCHANT_PREP_MIN;
         try {
           const { data: mProf } = await supabase
             .from('merchant_profiles')
-            .select('shop_name, is_open, rating_avg, rating_count, business_type')
+            .select('shop_name, is_open, rating_avg, rating_count, business_type, prep_time_min')
             .eq('user_id', merchantId)
             .maybeSingle();
           if (mProf) {
             if (mProf.shop_name) setShopName(mProf.shop_name);
             resolvedBizType = mProf.business_type === 'laundry' ? 'laundry' : 'food';
             setBusinessType(resolvedBizType);
+            resolvedBasePrepMin = clampMerchantPrepMinutes(Number(mProf.prep_time_min));
             if (typeof mProf.rating_avg === 'number' && mProf.rating_count > 0) {
               resolvedAvg = Number(mProf.rating_avg);
               setAvgRating(resolvedAvg);
@@ -251,11 +269,43 @@ export default function MerchantHomeScreen() {
           setReviewCount(myReviews.length);
         }
 
+        let prepSourceOrders: any[] = myOrders;
+        if (resolvedBizType !== 'laundry') {
+          try {
+            const { data: slaRows, error: slaErr } = await supabase
+              .from('orders')
+              .select(
+                'id, status, service_type, accepted_at, ready_at, picked_up_at, delivered_at, order_items(quantity)'
+              )
+              .eq('merchant_id', merchantId)
+              .order('created_at', { ascending: false })
+              .limit(200);
+            if (!slaErr && Array.isArray(slaRows) && slaRows.length > 0) {
+              prepSourceOrders = slaRows;
+            }
+          } catch {}
+        }
+        const computedPrepStats =
+          resolvedBizType === 'laundry'
+            ? {
+                evaluatedPrepOrders: 0,
+                onTimePrepCount: 0,
+                onTimePrepRate: null,
+                avgPrepMinutes: null,
+                prepPenalty: 0,
+                basePrepMinutes: resolvedBasePrepMin,
+              }
+            : computeMerchantPrepSlaStats(prepSourceOrders, resolvedBasePrepMin);
+        setPrepSlaStats(computedPrepStats);
+
         const rejected = myOrders.filter((o) => o.status === 'merchant_rejected').length;
-        const totalEvaluated = Math.max(1, myOrders.length);
-        const rejectPenalty = myOrders.length > 0 ? Math.min(30, Math.round((rejected / totalEvaluated) * 100)) : 0;
-        const ratingBonus = myReviews.length > 0 ? Math.round(((resolvedAvg - 3) / 2) * 20) : 0;
-        const score = Math.max(50, Math.min(100, 100 - rejectPenalty + Math.min(0, ratingBonus)));
+        const { score } = computeMerchantQualityScore({
+          totalOrders: myOrders.length,
+          rejectedOrders: rejected,
+          reviewCount: myReviews.length,
+          avgRating: resolvedAvg,
+          prepStats: computedPrepStats,
+        });
         setQualityScore(score);
       } catch (e) {
         console.warn('MerchantHomeScreen load warning:', e);
@@ -846,7 +896,11 @@ export default function MerchantHomeScreen() {
             <View style={styles.qualityHeroBox}>
               <Text style={styles.qualityHeroScore}>{qualityScore}/100</Text>
               <Text style={styles.qualityHeroStatus}>
-                {qualityScore >= 90 ? 'ระดับดีเยี่ยม • ไม่พบการละเมิดนโยบาย' : 'อยู่ในเกณฑ์มาตรฐาน'}
+                {qualityScore >= 90
+                  ? 'ระดับดีเยี่ยม • ไม่พบการละเมิดนโยบาย'
+                  : qualityScore >= 75
+                  ? 'อยู่ในเกณฑ์มาตรฐาน'
+                  : 'ควรเร่งความเร็วในการเตรียมอาหาร'}
               </Text>
             </View>
             <View style={styles.qualityStatRow}>
@@ -855,6 +909,40 @@ export default function MerchantHomeScreen() {
                 {reviewCount > 0 ? `${avgRating.toFixed(1)} ★ (${reviewCount} รีวิว)` : 'ยังไม่มีรีวิว'}
               </Text>
             </View>
+            {businessType !== 'laundry' && (
+              <>
+                <View style={styles.qualityStatRow}>
+                  <Text style={styles.qualityStatLabel}>เวลาทำอาหารเฉลี่ยต่อออเดอร์</Text>
+                  <Text style={styles.qualityStatVal}>
+                    {prepSlaStats.avgPrepMinutes !== null
+                      ? `${prepSlaStats.avgPrepMinutes} นาที (${prepSlaStats.evaluatedPrepOrders} ออเดอร์)`
+                      : `ยังไม่มีข้อมูล (เป้า ${prepSlaStats.basePrepMinutes} นาที)`}
+                  </Text>
+                </View>
+                <View style={styles.qualityStatRow}>
+                  <Text style={styles.qualityStatLabel}>อัตราทำเสร็จทันเวลา</Text>
+                  <Text
+                    style={[
+                      styles.qualityStatVal,
+                      {
+                        color:
+                          prepSlaStats.onTimePrepRate === null
+                            ? MERCHANT_COLORS.textMuted
+                            : prepSlaStats.onTimePrepRate >= 80
+                            ? MERCHANT_COLORS.emerald
+                            : prepSlaStats.onTimePrepRate >= 60
+                            ? '#B45309'
+                            : MERCHANT_COLORS.red,
+                      },
+                    ]}
+                  >
+                    {prepSlaStats.onTimePrepRate !== null
+                      ? `${prepSlaStats.onTimePrepRate}% (${prepSlaStats.onTimePrepCount}/${prepSlaStats.evaluatedPrepOrders})`
+                      : 'รอข้อมูลออเดอร์'}
+                  </Text>
+                </View>
+              </>
+            )}
             <View style={styles.qualityStatRow}>
               <Text style={styles.qualityStatLabel}>ออเดอร์ที่ร้านปฏิเสธสะสม</Text>
               <Text style={styles.qualityStatVal}>{cancelledCount} รายการ</Text>
@@ -865,6 +953,22 @@ export default function MerchantHomeScreen() {
                 ปกติ (0 ครั้ง)
               </Text>
             </View>
+            {businessType !== 'laundry' && (
+              <Text
+                style={{
+                  fontSize: 11,
+                  color: MERCHANT_COLORS.textMuted,
+                  marginTop: 10,
+                  lineHeight: 16,
+                }}
+              >
+                เกณฑ์เวลา: 1–2 ชิ้น {prepSlaStats.basePrepMinutes} นาที • ตั้งแต่ชิ้นที่ 3 เพิ่ม +2
+                นาที/ชิ้น (สูงสุด 40 นาที){' '}
+                {prepSlaStats.evaluatedPrepOrders < MIN_ORDERS_FOR_PREP_PENALTY
+                  ? `• เริ่มคิดคะแนนหลังครบ ${MIN_ORDERS_FOR_PREP_PENALTY} ออเดอร์`
+                  : `• หักคะแนนล่าช้า: ${prepSlaStats.prepPenalty}/20 คะแนน`}
+              </Text>
+            )}
             <TouchableOpacity
               style={styles.modalPrimaryBtn}
               onPress={() => setQualityModalVisible(false)}

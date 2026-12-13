@@ -842,28 +842,54 @@ export function buildNativeGoogleRideMapHtml(params: {
 
       clearTimeout(searchDebounceTimer);
       var myReq = ++searchReqSeq;
+      var ref = (activeSearchTarget === 'pickup' && pickup) ? pickup : (dest || pickup || realDeviceRider);
+      if ((!ref || !Number.isFinite(ref[0])) && gmap && gmap.getCenter) {
+        var c = gmap.getCenter();
+        if (c) ref = [c.lat(), c.lng()];
+      }
+      if (!ref || !Number.isFinite(ref[0])) ref = [16.9688, 103.2185];
+      var allowFar = /(กรุงเทพ|กทม|เชียงใหม่|เชียงราย|ภูเก็ต|พัทยา|ชลบุรี|ระยอง|ขอนแก่น|โคราช|นครราชสีมา|อุบลราชธานี|อุบล|ยโสธร|มุกดาหาร|ร้อยเอ็ด|สกลนคร|หนองคาย|นครพนม|บึงกาฬ|เลย|หนองบัวลำภู|อำนาจเจริญ|ศรีสะเกษ|สุรินทร์|บุรีรัมย์|ชัยภูมิ|นครสวรรค์|พิษณุโลก|สงขลา|หาดใหญ่|สุราษฎร์|กระบี่|อยุธยา|นนทบุรี|ปทุมธานี|สมุทรปราการ|อุดรธานี|กาฬสินธุ์|มหาสารคาม)/.test(trimmed);
+
       searchDebounceTimer = setTimeout(function() {
         if (!autocompleteService) { renderSearchResults(localHits, 'ผลการค้นหา: "' + trimmed + '"', trimmed); return; }
+        var refLatLng = new google.maps.LatLng(ref[0], ref[1]);
         autocompleteService.getPlacePredictions(
           {
             input: trimmed,
             componentRestrictions: { country: 'th' },
-            location: new google.maps.LatLng(realDeviceRider[0], realDeviceRider[1]),
-            radius: 30000
+            location: refLatLng,
+            origin: new google.maps.LatLng(ref[0], ref[1]),
+            radius: 25000
           },
           function(preds, status) {
             if (myReq !== searchReqSeq) return;
             var gItems = (status === google.maps.places.PlacesServiceStatus.OK && Array.isArray(preds))
-              ? preds.map(function(pr) {
-                  return {
-                    name: (pr.structured_formatting && pr.structured_formatting.main_text) ? pr.structured_formatting.main_text : pr.description,
-                    sub: (pr.structured_formatting && pr.structured_formatting.secondary_text) ? pr.structured_formatting.secondary_text : 'Google Maps',
-                    placeId: pr.place_id,
-                    icon: '📍'
-                  };
-                })
+              ? preds
+                  .filter(function(pr) {
+                    return allowFar || typeof pr.distance_meters !== 'number' || pr.distance_meters <= 35000;
+                  })
+                  .map(function(pr) {
+                    return {
+                      name: (pr.structured_formatting && pr.structured_formatting.main_text) ? pr.structured_formatting.main_text : pr.description,
+                      sub: (pr.structured_formatting && pr.structured_formatting.secondary_text) ? pr.structured_formatting.secondary_text : 'Google Maps',
+                      placeId: pr.place_id,
+                      distanceMeters: typeof pr.distance_meters === 'number' ? pr.distance_meters : null,
+                      icon: '📍'
+                    };
+                  })
               : [];
-            renderSearchResults(gItems.concat(localHits).slice(0, 10), 'ผลการค้นหา Google Maps: "' + trimmed + '"', trimmed);
+            var combined = localHits.map(function(lh) {
+              var lm = (Number.isFinite(Number(lh.lat)) && Number.isFinite(Number(lh.lng)))
+                ? haversineMeters(ref[0], ref[1], Number(lh.lat), Number(lh.lng))
+                : null;
+              return Object.assign({}, lh, { distanceMeters: lm });
+            }).concat(gItems);
+            combined.sort(function(a, b) {
+              var da = typeof a.distanceMeters === 'number' ? a.distanceMeters : 999999;
+              var db = typeof b.distanceMeters === 'number' ? b.distanceMeters : 999999;
+              return da - db;
+            });
+            renderSearchResults(combined.slice(0, 10), 'ใกล้จุดปักหมุด (Google Maps): "' + trimmed + '"', trimmed);
           }
         );
       }, 220);
@@ -875,13 +901,19 @@ export function buildNativeGoogleRideMapHtml(params: {
       box.style.display = 'block';
       var html = '<div style="font-size:10.5px;font-weight:800;color:#6B7280;padding:4px 8px 6px 8px;">' + escapeHtml(headerText) + '</div>';
       if (!items || !items.length) {
-        html += '<div style="padding:12px;text-align:center;color:#9CA3AF;font-size:12px;">ไม่พบสถานที่ ลองพิมพ์ชื่ออื่นหรือเลขพิกัด</div>';
+        html += '<div style="padding:12px;text-align:center;color:#9CA3AF;font-size:12px;">ไม่พบสถานที่ใกล้เคียงใน 35 กม.</div>';
       } else {
+        var refPt = (activeSearchTarget === 'pickup' && pickup) ? pickup : (dest || pickup || realDeviceRider);
         items.forEach(function(it) {
           var distText = '';
-          if (Number.isFinite(Number(it.lat)) && Number.isFinite(Number(it.lng))) {
-            var km = haversineMeters(realDeviceRider[0], realDeviceRider[1], Number(it.lat), Number(it.lng)) / 1000;
-            distText = km < 1 ? Math.round(km * 1000) + ' ม.' : km.toFixed(1) + ' กม.';
+          var m = typeof it.distanceMeters === 'number' ? it.distanceMeters : (
+            (Number.isFinite(Number(it.lat)) && Number.isFinite(Number(it.lng)) && refPt)
+              ? haversineMeters(refPt[0], refPt[1], Number(it.lat), Number(it.lng))
+              : null
+          );
+          if (typeof m === 'number' && Number.isFinite(m)) {
+            var km = m / 1000;
+            distText = km < 1 ? Math.round(m) + ' ม.' : km.toFixed(1) + ' กม.';
           }
           html += '<div class="search-item" data-name="' + escapeHtml(encodeURIComponent(it.name || '')) + '" data-pid="' + escapeHtml(it.placeId || '') + '" data-lat="' + (Number.isFinite(Number(it.lat)) ? Number(it.lat) : '') + '" data-lng="' + (Number.isFinite(Number(it.lng)) ? Number(it.lng) : '') + '" data-coord="' + (it.isDirectCoord ? '1' : '0') + '" onclick="selectSearchItemEl(this)">' +
             '<span class="search-item-icon">' + escapeHtml(it.icon || '📍') + '</span>' +

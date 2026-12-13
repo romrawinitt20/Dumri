@@ -10,7 +10,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import * as ImagePicker from 'expo-image-picker';
+import { pickImageWithSourceChoice } from '../src/utils/imagePickerHelper';
 import { useRouter } from 'expo-router';
 import { useAuth } from '../src/context/AuthContext';
 import { useUserLocation } from '../src/utils/userLocation';
@@ -150,20 +150,15 @@ export default function SosEmergencyScreen() {
 
   const handleCaptureOrPickPhoto = async () => {
     if (!profile?.id) return;
-    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!perm.granted) {
-      showAlert('ต้องอนุญาตสิทธิ์รูปภาพ', 'กรุณาเปิดสิทธิ์คลังภาพเพื่อแนบรูปเหตุการณ์');
-      return;
-    }
-    const picked = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
-      quality: 0.75,
+    const asset = await pickImageWithSourceChoice({
+      title: 'แนบภาพเหตุฉุกเฉิน SOS',
+      allowsEditing: false,
+      quality: 0.78,
       base64: true,
     });
-    if (picked.canceled || !picked.assets?.[0]) return;
+    if (!asset) return;
     try {
       setSubmitting(true);
-      const asset = picked.assets[0];
       const path = await SosService.uploadSosEvidencePhoto(profile.id, asset.uri, asset.base64);
       setPhotoPath(path);
     } catch (err: any) {

@@ -10,6 +10,7 @@ import {
 } from '../utils/vat';
 import { LAUNCH_HUB_COORDINATES } from '../utils/pricing';
 import { sanitizeRemoteImageUrl } from '../utils/safeImageUrl';
+import { clampMerchantPrepMinutes, DEFAULT_MERCHANT_PREP_MIN } from '../utils/merchantPrepSla';
 
 export const STORAGE_KEY_MERCHANT_CHANGE_REQUESTS = 'dumri_merchant_change_requests';
 export const STORAGE_KEY_DELETED_MERCHANT_IDS = 'dumri_deleted_merchant_ids';
@@ -92,7 +93,7 @@ export class MerchantProfileService {
       banner_url: null,
       is_open: effectiveDefaultIsOpen,
       is_verified: false,
-      prep_time_min: 15,
+      prep_time_min: DEFAULT_MERCHANT_PREP_MIN,
       rating_avg: 0,
       rating_count: 0,
       bank_name: null,
@@ -302,7 +303,7 @@ export class MerchantProfileService {
             sanitizeRemoteImageUrl(mData.banner_url),
           is_open: effectiveIsOpen,
           is_verified: Boolean(mData.is_verified),
-          prep_time_min: Number(mData.prep_time_min) || 15,
+          prep_time_min: clampMerchantPrepMinutes(mData.prep_time_min),
           rating_avg: Number(mData.rating_avg ?? 0),
           rating_count: Number(mData.rating_count ?? 0),
           bank_name: mData.bank_name || null,
@@ -368,7 +369,7 @@ export class MerchantProfileService {
         storefront_image_url: sanitizeRemoteImageUrl(publicRow.storefront_image_url),
         is_open: Boolean(publicRow.is_open),
         is_verified: Boolean(publicRow.is_verified),
-        prep_time_min: Number(publicRow.prep_time_min) || 15,
+        prep_time_min: clampMerchantPrepMinutes(publicRow.prep_time_min),
         rating_avg: Number(publicRow.rating_avg ?? 0),
         rating_count: Number(publicRow.rating_count ?? publicRow.review_count ?? 0),
         vat_enabled: Boolean(publicRow.vat_enabled ?? publicRow.vat_registered),
@@ -464,7 +465,10 @@ export class MerchantProfileService {
       shop_name: input.shopName !== undefined ? input.shopName.trim() : profile.shop_name,
       category: input.category !== undefined ? input.category : profile.category,
       description: input.description !== undefined ? input.description.trim() : profile.description,
-      prep_time_min: input.prepTimeMin !== undefined ? input.prepTimeMin : profile.prep_time_min,
+      prep_time_min:
+        input.prepTimeMin !== undefined
+          ? clampMerchantPrepMinutes(input.prepTimeMin)
+          : clampMerchantPrepMinutes(profile.prep_time_min),
       address_text: input.addressText !== undefined ? input.addressText.trim() : profile.address_text,
       lat: input.lat !== undefined ? input.lat : profile.lat,
       lng: input.lng !== undefined ? input.lng : profile.lng,

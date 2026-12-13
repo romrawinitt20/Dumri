@@ -1,6 +1,10 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../lib/supabase';
 import {
+  clampMerchantPrepMinutes,
+  DEFAULT_MERCHANT_PREP_MIN,
+} from '../utils/merchantPrepSla';
+import {
   createLockedStaffSession,
   createOwnerSession,
   createStaffSession,
@@ -99,7 +103,9 @@ export const MerchantStaffService = {
               phone: b.phone,
               is_primary: Boolean(b.is_primary),
               is_open: b.is_open !== false,
-              prep_time_min: Number(b.prep_time_min || 15),
+              prep_time_min: clampMerchantPrepMinutes(
+                Number(b.prep_time_min) || DEFAULT_MERCHANT_PREP_MIN
+              ),
               auto_accept_orders: Boolean(b.auto_accept_orders),
               status: b.status || 'active',
               created_at: b.created_at,
@@ -131,7 +137,7 @@ export const MerchantStaffService = {
         phone: '',
         is_primary: true,
         is_open: true,
-        prep_time_min: 15,
+        prep_time_min: DEFAULT_MERCHANT_PREP_MIN,
         auto_accept_orders: false,
         status: 'active',
         created_at: new Date().toISOString(),
@@ -147,7 +153,7 @@ export const MerchantStaffService = {
             address_text: primaryBranch.address_text,
             is_primary: true,
             is_open: true,
-            prep_time_min: 15,
+            prep_time_min: DEFAULT_MERCHANT_PREP_MIN,
             auto_accept_orders: false,
             status: 'active',
           })
@@ -192,7 +198,9 @@ export const MerchantStaffService = {
       phone: normalizePhone(input.phone || ''),
       is_primary: false,
       is_open: true,
-      prep_time_min: Math.max(5, Math.min(120, Math.floor(Number(input.prep_time_min || 15)))),
+      prep_time_min: clampMerchantPrepMinutes(
+        input.prep_time_min ?? DEFAULT_MERCHANT_PREP_MIN
+      ),
       auto_accept_orders: false,
       status: 'active',
       created_at: new Date().toISOString(),
@@ -230,6 +238,10 @@ export const MerchantStaffService = {
     patch: { auto_accept_orders?: boolean; prep_time_min?: number }
   ): Promise<MerchantBranch[]> {
     const safeId = requireMerchantId(ownerMerchantId);
+    const safePrepMin =
+      patch.prep_time_min !== undefined
+        ? clampMerchantPrepMinutes(patch.prep_time_min)
+        : undefined;
     const current = await this.getBranches(safeId);
     const updated = current.map((b) =>
       b.id === branchId
@@ -238,9 +250,7 @@ export const MerchantStaffService = {
             ...(patch.auto_accept_orders !== undefined
               ? { auto_accept_orders: Boolean(patch.auto_accept_orders) }
               : {}),
-            ...(patch.prep_time_min !== undefined
-              ? { prep_time_min: Math.max(5, Math.min(120, Math.floor(patch.prep_time_min))) }
-              : {}),
+            ...(safePrepMin !== undefined ? { prep_time_min: safePrepMin } : {}),
           }
         : b
     );
@@ -252,7 +262,7 @@ export const MerchantStaffService = {
           ...(patch.auto_accept_orders !== undefined
             ? { auto_accept_orders: Boolean(patch.auto_accept_orders) }
             : {}),
-          ...(patch.prep_time_min !== undefined ? { prep_time_min: patch.prep_time_min } : {}),
+          ...(safePrepMin !== undefined ? { prep_time_min: safePrepMin } : {}),
           updated_at: new Date().toISOString(),
         })
         .eq('id', branchId)

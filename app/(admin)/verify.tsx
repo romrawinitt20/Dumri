@@ -16,7 +16,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
-import * as ImagePicker from 'expo-image-picker';
+import { pickImageWithSourceChoice } from '../../src/utils/imagePickerHelper';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../../src/lib/supabase';
 import { StorageUploadService } from '../../src/services/storageUploadService';
@@ -354,7 +354,7 @@ export default function AdminVerifyScreen() {
       `  - ยอดโอนจ่ายค่ารอบไรเดอร์ (100% ไม่หัก GP): ฿${(s?.totalRiderPayouts ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}`,
       `  - ยอดโอนจ่ายค่าอาหารให้ร้านค้า (หลังหัก GP): ฿${(s?.totalMerchantPayouts ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}`,
       `  - ยอดเงินโอนจ่ายตามคำขอถอนเงิน On-Demand: ฿${(s?.totalWithdrawalsPaid ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}`,
-      `  - ต้นทุนระบบที่บันทึกจริง (Cloud / Maps / Store / OTP / อื่นๆ): ฿${(s?.totalOperatingBilledCosts ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}`,
+      `  - ต้นทุนระบบที่บันทึกจริง (เงินเดือน / Cloud / Maps / Store / OTP / อื่นๆ): ฿${(s?.totalOperatingBilledCosts ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}`,
       ``,
       `--- [ 3. กำไร/งบดุลสุทธิ (Net Operating Balance) ] ---`,
       `• ยอดคงเหลือสุทธิ (Net Balance): ${formatSignedBaht(s?.netOperatingBalance ?? 0)}`,
@@ -424,7 +424,7 @@ export default function AdminVerifyScreen() {
       `"ค่ารอบไรเดอร์ (100%)",${s?.totalRiderPayouts ?? 0},"รับเต็มไม่หัก GP"`,
       `"เงินค่าอาหารร้านค้า",${s?.totalMerchantPayouts ?? 0},"โอนเข้ากระเป๋าร้านค้า"`,
       `"เงินที่โอนจ่ายตามคำขอถอน",${s?.totalWithdrawalsPaid ?? 0},"โอน On-Demand"`,
-      `"ต้นทุนระบบ (Cloud / Maps / Store / OTP / อื่นๆ)",${s?.totalOperatingBilledCosts ?? 0},"รายจ่ายจริงที่บันทึกในระบบ"`,
+      `"ต้นทุนระบบ (เงินเดือน / Cloud / Maps / Store / OTP / อื่นๆ)",${s?.totalOperatingBilledCosts ?? 0},"รายจ่ายจริงที่บันทึกในระบบ"`,
       `"กำไรสุทธิคงเหลือ (Net Balance)",${s?.netOperatingBalance ?? 0},"รายได้หลังหักค่าใช้จ่ายทั้งหมด"`,
       `"จำนวนออเดอร์สำเร็จทั้งหมด",${s?.totalCompletedOrders ?? 0},"บิล"`,
       '',
@@ -1019,19 +1019,13 @@ export default function AdminVerifyScreen() {
   // Pick transfer slip photo for Super Admin withdrawal proof
   const handlePickTransferSlip = async (wdId: string) => {
     try {
-      const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (status !== 'granted' && Platform.OS !== 'web') {
-        showAlert('ต้องได้รับอนุญาต', 'กรุณาอนุญาตการเข้าถึงอัลบั้มภาพเพื่อแนบสลิปการโอนเงิน');
-        return;
-      }
-      const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
-        allowsEditing: true,
-        quality: 0.75,
+      const asset = await pickImageWithSourceChoice({
+        title: 'แนบสลิปโอนเงิน',
+        allowsEditing: false,
+        quality: 0.8,
         base64: true,
       });
-      if (!result.canceled && result.assets && result.assets.length > 0) {
-        const asset = result.assets[0];
+      if (asset) {
         const uri = asset.base64
           ? `data:${asset.mimeType || 'image/jpeg'};base64,${asset.base64}`
           : asset.uri;
@@ -2695,7 +2689,7 @@ export default function AdminVerifyScreen() {
                   <View style={{ flex: 1 }}>
                     <Text style={styles.expenseHeaderTitle}>📊 บัญชีรายจ่ายระบบทั้งหมด (System Financial Audit)</Text>
                     <Text style={styles.expenseHeaderSub}>
-                      ตรวจสอบรายจ่ายโอนให้ไรเดอร์/ร้านค้า และเพิ่ม-แก้ไข-ลบต้นทุนระบบจริงของบริษัทได้ตลอดเวลา
+                      ตรวจสอบรายจ่ายโอนให้ไรเดอร์/ร้านค้า และเพิ่ม-แก้ไข-ลบเงินเดือนพนักงานและต้นทุนระบบจริงเพื่อคิดรายรับ-รายจ่ายอัตโนมัติ
                     </Text>
                   </View>
                   <View style={styles.expenseHeaderActionCol}>
@@ -2747,7 +2741,7 @@ export default function AdminVerifyScreen() {
                     <Text style={styles.kpiValueRed}>
                       ฿{financialSummary ? financialSummary.totalSystemExpenses.toLocaleString('en-US', { minimumFractionDigits: 2 }) : '0.00'}
                     </Text>
-                    <Text style={styles.kpiSub}>รวมค่ารอบไรเดอร์, ค่าอาหารร้านค้า และต้นทุนระบบที่บันทึกจริง</Text>
+                    <Text style={styles.kpiSub}>รวมค่ารอบไรเดอร์, ค่าอาหารร้านค้า, เงินเดือนพนักงาน และต้นทุนระบบที่บันทึกจริง</Text>
                   </View>
 
                   <View style={styles.kpiCard}>
@@ -2772,7 +2766,7 @@ export default function AdminVerifyScreen() {
                       ฿{financialSummary ? financialSummary.totalOperatingBilledCosts.toLocaleString('en-US', { minimumFractionDigits: 2 }) : '0.00'}
                     </Text>
                     <Text style={styles.kpiSub}>
-                      ค่าเซิร์ฟเวอร์, Maps, Store, SMS OTP และต้นทุนอื่นๆ จากตารางจริง
+                      เงินเดือนพนักงาน/แอดมิน, ค่าเซิร์ฟเวอร์, Maps, Store, SMS OTP และต้นทุนอื่นๆ จากตารางจริง (คำนวณรายรับ-รายจ่ายและปันผลอัตโนมัติ)
                     </Text>
                     {(financialSummary?.totalPlannedOperatingCosts ?? 0) > 0 && (
                       <Text style={[styles.kpiSub, { color: '#475569', fontWeight: '700', marginTop: 2 }]}>
@@ -4357,7 +4351,7 @@ export default function AdminVerifyScreen() {
                   </Text>
                 </View>
                 <View style={styles.exportSnapshotRow}>
-                  <Text style={styles.exportSnapshotKey}>• ต้นทุนระบบ (Cloud / Maps / Store / OTP / อื่นๆ):</Text>
+                  <Text style={styles.exportSnapshotKey}>• ต้นทุนระบบ (เงินเดือน / Cloud / Maps / Store / OTP / อื่นๆ):</Text>
                   <Text style={[styles.exportSnapshotVal, { color: '#DC2626' }]}>
                     -฿{(financialSummary?.totalOperatingBilledCosts ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                   </Text>

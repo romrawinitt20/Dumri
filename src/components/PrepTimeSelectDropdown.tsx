@@ -13,6 +13,12 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { TabIcon } from './TabIcon';
+import {
+  DEFAULT_MERCHANT_PREP_MIN,
+  MAX_MERCHANT_PREP_MIN,
+  MIN_MERCHANT_PREP_MIN,
+  clampMerchantPrepMinutes,
+} from '../utils/merchantPrepSla';
 
 export interface PrepTimeOption {
   minutes: number;
@@ -21,15 +27,12 @@ export interface PrepTimeOption {
 }
 
 const PRESET_OPTIONS: PrepTimeOption[] = [
-  { minutes: 5, label: '5 นาที', sublabel: 'อาหารจานด่วน / เบเกอรี่ / เครื่องดื่ม' },
-  { minutes: 10, label: '10 นาที', sublabel: 'อาหารจานเดียว / เมนูผัดทอดทั่วไป' },
-  { minutes: 15, label: '15 นาที', sublabel: 'มาตรฐานทั่วไป (แนะนำ)' },
-  { minutes: 20, label: '20 นาที', sublabel: 'เมนูปรุงสด / ปรุงหลายขั้นตอน' },
-  { minutes: 25, label: '25 นาที', sublabel: 'เมนูส้มตำ ยำ ลาบ หลายชุด' },
-  { minutes: 30, label: '30 นาที', sublabel: 'เมนูปิ้งย่าง / ออเดอร์ขนาดกลาง' },
-  { minutes: 40, label: '40 นาที', sublabel: 'เมนูพิเศษ / ต้ม ตุ๋น นึ่ง' },
-  { minutes: 45, label: '45 นาที', sublabel: 'อาหารชุดใหญ่ / ปลากะพงทอด' },
-  { minutes: 60, label: '60 นาที', sublabel: 'เซ็ตครอบครัวขนาดใหญ่ / หมูกระทะ' },
+  { minutes: 5, label: '5 นาที', sublabel: 'อาหารจานด่วน / เครื่องดื่มชงเร็ว' },
+  { minutes: 10, label: '10 นาที', sublabel: 'มาตรฐาน DUMRI (1–2 ชิ้น • แนะนำ)' },
+  { minutes: 15, label: '15 นาที', sublabel: 'เมนูผัดทอด / ปรุงสดตามสั่ง' },
+  { minutes: 20, label: '20 นาที', sublabel: 'ปรุงหลายขั้นตอน / รอคิวเตา' },
+  { minutes: 25, label: '25 นาที', sublabel: 'เมนูส้มตำ ยำ ปิ้งย่างหลายชุด' },
+  { minutes: 30, label: '30 นาที', sublabel: 'สูงสุดที่กำหนดได้ (1–2 ชิ้น)' },
 ];
 
 interface Props {
@@ -48,16 +51,18 @@ export function PrepTimeSelectDropdown({
   const { height: winHeight } = useWindowDimensions();
   const modalCardMaxHeight = Math.max(380, Math.round(winHeight * 0.82));
   const listMaxHeight = Math.max(220, Math.round(winHeight * 0.44));
+  const safeValue = clampMerchantPrepMinutes(value);
   const [modalVisible, setModalVisible] = useState(false);
-  const [inputValue, setInputValue] = useState(String(value || 15));
+  const [inputValue, setInputValue] = useState(String(safeValue));
 
   useEffect(() => {
-    setInputValue(String(value || 15));
+    setInputValue(String(clampMerchantPrepMinutes(value)));
   }, [value]);
 
   const handleSelectPreset = (mins: number) => {
-    onChange(mins);
-    setInputValue(String(mins));
+    const clamped = clampMerchantPrepMinutes(mins);
+    onChange(clamped);
+    setInputValue(String(clamped));
     setModalVisible(false);
   };
 
@@ -67,34 +72,34 @@ export function PrepTimeSelectDropdown({
     if (clean.length > 0) {
       const num = parseInt(clean, 10);
       if (!Number.isNaN(num) && num > 0) {
-        const clamped = Math.min(Math.max(num, 1), 180);
+        const clamped = Math.min(Math.max(num, MIN_MERCHANT_PREP_MIN), MAX_MERCHANT_PREP_MIN);
+        if (num > MAX_MERCHANT_PREP_MIN) {
+          setInputValue(String(MAX_MERCHANT_PREP_MIN));
+        }
         onChange(clamped);
       }
     }
   };
 
   const handleBlur = () => {
-    if (!inputValue || parseInt(inputValue, 10) < 1) {
-      setInputValue('15');
-      onChange(15);
-    } else {
-      const num = parseInt(inputValue, 10);
-      const clamped = Math.min(Math.max(num, 1), 180);
-      setInputValue(String(clamped));
-      onChange(clamped);
-    }
+    const num = parseInt(inputValue, 10);
+    const resolved = !inputValue || Number.isNaN(num) || num < 1
+      ? DEFAULT_MERCHANT_PREP_MIN
+      : clampMerchantPrepMinutes(num);
+    setInputValue(String(resolved));
+    onChange(resolved);
   };
 
   const handleStep = (delta: number) => {
-    const curr = parseInt(inputValue, 10) || 15;
-    const next = Math.min(Math.max(curr + delta, 1), 180);
+    const curr = clampMerchantPrepMinutes(parseInt(inputValue, 10) || safeValue);
+    const next = Math.min(Math.max(curr + delta, MIN_MERCHANT_PREP_MIN), MAX_MERCHANT_PREP_MIN);
     setInputValue(String(next));
     onChange(next);
   };
 
   const currentPresetMatch = useMemo(() => {
-    return PRESET_OPTIONS.find((o) => o.minutes === value);
-  }, [value]);
+    return PRESET_OPTIONS.find((o) => o.minutes === safeValue);
+  }, [safeValue]);
 
   return (
     <View style={[styles.container, style]}>
@@ -112,7 +117,7 @@ export function PrepTimeSelectDropdown({
             <Text style={styles.timerIcon}>⏱️</Text>
             <View style={{ flex: 1 }}>
               <Text style={styles.triggerValueText} numberOfLines={1}>
-                {value} นาที
+                {safeValue} นาที
               </Text>
               <Text style={styles.triggerSubText} numberOfLines={1}>
                 {currentPresetMatch ? currentPresetMatch.sublabel?.split('/')[0] : 'เวลาที่ระบุเอง'}
@@ -140,8 +145,8 @@ export function PrepTimeSelectDropdown({
               onChangeText={handleDirectInput}
               onBlur={handleBlur}
               keyboardType="number-pad"
-              maxLength={3}
-              placeholder="15"
+              maxLength={2}
+              placeholder="10"
               placeholderTextColor="#94A3B8"
               selectTextOnFocus
             />
@@ -160,7 +165,7 @@ export function PrepTimeSelectDropdown({
       </View>
 
       <Text style={styles.helperText}>
-        💡 แตะเพื่อเลือกเวลาด่วนจากดรอปดาวน์ หรือพิมพ์ตัวเลขระบุเองได้ (1–180 นาที)
+        💡 ตั้งเวลาพื้นฐาน 1–2 ชิ้น ({MIN_MERCHANT_PREP_MIN}–{MAX_MERCHANT_PREP_MIN} นาที) • ชิ้นที่ 3+ บวกอัตโนมัติชิ้นละ 2 นาที (สูงสุด 40 นาที)
       </Text>
 
       {/* Modal Dropdown Picker */}
@@ -219,7 +224,7 @@ export function PrepTimeSelectDropdown({
                     onChangeText={handleDirectInput}
                     onBlur={handleBlur}
                     keyboardType="number-pad"
-                    maxLength={3}
+                    maxLength={2}
                   />
                   <Text style={styles.modalInputUnit}>นาที</Text>
                 </View>
@@ -250,7 +255,7 @@ export function PrepTimeSelectDropdown({
               nestedScrollEnabled
             >
               {PRESET_OPTIONS.map((opt) => {
-                const isSelected = opt.minutes === value;
+                const isSelected = opt.minutes === safeValue;
                 return (
                   <TouchableOpacity
                     key={opt.minutes}
@@ -291,7 +296,7 @@ export function PrepTimeSelectDropdown({
                 onPress={() => setModalVisible(false)}
                 activeOpacity={0.8}
               >
-                <Text style={styles.modalDoneBtnText}>ตกลง ({value} นาที)</Text>
+                <Text style={styles.modalDoneBtnText}>ตกลง ({safeValue} นาที)</Text>
               </TouchableOpacity>
             </View>
           </View>

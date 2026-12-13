@@ -16,7 +16,7 @@ import {
 } from 'react-native';
 import { useAuth } from '../../src/context/AuthContext';
 import { useRouter } from 'expo-router';
-import * as ImagePicker from 'expo-image-picker';
+import { pickImageWithSourceChoice } from '../../src/utils/imagePickerHelper';
 import { supabase } from '../../src/lib/supabase';
 import { DemoStore, type DemoOrder } from '../../src/services/demoStore';
 import {
@@ -295,21 +295,17 @@ export default function RiderWalletScreen() {
 
   const handlePickTopUpSlip = async () => {
     try {
-      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!perm.granted) {
-        Alert.alert('ต้องการสิทธิ์เข้าถึงรูปภาพ', 'กรุณาอนุญาตการเข้าถึงคลังภาพเพื่อแนบสลิปโอนเงินครับ');
-        return;
-      }
-      const picked = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
-        quality: 0.75,
+      const asset = await pickImageWithSourceChoice({
+        title: 'แนบสลิปเติมเครดิต',
+        allowsEditing: false,
+        quality: 0.8,
         base64: true,
       });
-      if (!picked.canceled && picked.assets?.[0]?.uri) {
-        setTopUpSlipUri(picked.assets[0].uri);
+      if (asset?.uri) {
+        setTopUpSlipUri(asset.uri);
         setTopUpSlipBase64(
-          picked.assets[0].base64
-            ? `data:image/jpeg;base64,${picked.assets[0].base64}`
+          asset.base64
+            ? `data:${asset.mimeType || 'image/jpeg'};base64,${asset.base64}`
             : null
         );
       }

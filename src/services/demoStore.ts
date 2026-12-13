@@ -87,6 +87,9 @@ export type DemoOrder = {
   }[];
   stock_restored?: boolean;
   placed_at: string;
+  accepted_at?: string;
+  ready_at?: string;
+  picked_up_at?: string;
   rider_accepted_at?: string;
   completed_at?: string;
   is_approaching?: boolean;
@@ -382,6 +385,10 @@ export class DemoStore {
                 payment_status: dbo.payment_status || 'paid',
                 items: [],
                 placed_at: dbo.placed_at || dbo.created_at || new Date().toISOString(),
+                accepted_at: dbo.accepted_at || undefined,
+                ready_at: dbo.ready_at || undefined,
+                picked_up_at: dbo.picked_up_at || undefined,
+                rider_accepted_at: dbo.rider_accepted_at || undefined,
                 completed_at: dbo.delivered_at || undefined,
               });
             } else {
@@ -389,6 +396,18 @@ export class DemoStore {
               if (local.status !== dbo.status) {
                 local.status = dbo.status;
                 if (dbo.delivered_at) local.completed_at = dbo.delivered_at;
+                hasChange = true;
+              }
+              if (dbo.accepted_at && local.accepted_at !== dbo.accepted_at) {
+                local.accepted_at = dbo.accepted_at;
+                hasChange = true;
+              }
+              if (dbo.ready_at && local.ready_at !== dbo.ready_at) {
+                local.ready_at = dbo.ready_at;
+                hasChange = true;
+              }
+              if (dbo.picked_up_at && local.picked_up_at !== dbo.picked_up_at) {
+                local.picked_up_at = dbo.picked_up_at;
                 hasChange = true;
               }
             }
@@ -729,12 +748,19 @@ export class DemoStore {
       Array.isArray(orders[idx].items) &&
       orders[idx].items.length > 0;
 
+    const nowIso = new Date().toISOString();
+    const isAcceptTransition = status === 'merchant_accepted' || status === 'preparing';
     orders[idx] = {
       ...orders[idx],
       status,
       ...patch,
+      ...(isAcceptTransition && !orders[idx].accepted_at ? { accepted_at: nowIso } : {}),
+      ...(status === 'ready_for_pickup' && !orders[idx].ready_at ? { ready_at: nowIso } : {}),
+      ...((status === 'picked_up' || status === 'delivering') && !orders[idx].picked_up_at
+        ? { picked_up_at: nowIso }
+        : {}),
       ...(shouldRestoreStock ? { stock_restored: true } : {}),
-      ...(status === 'delivered' && previousStatus !== 'delivered' ? { completed_at: new Date().toISOString() } : {}),
+      ...(status === 'delivered' && previousStatus !== 'delivered' ? { completed_at: nowIso } : {}),
     };
     await this.saveOrders(orders);
     this.notifyOrderChange(orders[idx], 'status_changed');

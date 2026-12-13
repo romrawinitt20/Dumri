@@ -10,7 +10,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import * as ImagePicker from 'expo-image-picker';
+import { pickImageWithSourceChoice } from '../src/utils/imagePickerHelper';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useAuth } from '../src/context/AuthContext';
 import { useUserLocation, getFreshDeviceGps } from '../src/utils/userLocation';
@@ -156,20 +156,15 @@ export default function CommunityAgreementChatScreen() {
 
   const handlePickAndUploadPhoto = async (target: 'chat' | 'before' | 'after') => {
     if (!profile?.id || !agreement) return;
-    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!perm.granted) {
-      showAlert('ต้องอนุญาตสิทธิ์คลังภาพ', 'กรุณาอนุญาตการเข้าถึงรูปภาพเพื่อส่งหลักฐาน');
-      return;
-    }
-    const picked = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
-      quality: 0.75,
+    const asset = await pickImageWithSourceChoice({
+      title: 'แนบรูปหลักฐาน',
+      allowsEditing: false,
+      quality: 0.78,
       base64: true,
     });
-    if (picked.canceled || !picked.assets?.[0]) return;
+    if (!asset) return;
     try {
       setActionBusy(true);
-      const asset = picked.assets[0];
       const path = await CommunityService.uploadAgreementPhoto(
         profile.id,
         agreement.id,

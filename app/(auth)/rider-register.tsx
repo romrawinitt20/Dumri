@@ -15,7 +15,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import * as ImagePicker from 'expo-image-picker';
+import { pickImageWithSourceChoice } from '../../src/utils/imagePickerHelper';
 import { useAuth, type OAuthProviderKey } from '../../src/context/AuthContext';
 import { TabIcon } from '../../src/components/TabIcon';
 import { BankLogo } from '../../src/components/BankLogo';
@@ -249,193 +249,57 @@ export default function RiderRegisterScreen() {
     }
   };
 
-  // Upload Driver's License (บังคับต้องมี)
-  const handlePickDriverLicenseImage = async () => {
+  const pickRiderDocImage = async (
+    title: string,
+    quality: number,
+    onPicked: (uri: string) => void
+  ) => {
     try {
-      if (Platform.OS !== 'web') {
-        const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
-        if (status !== 'granted') {
-          showAlert('แจ้งเตือน', 'กรุณาอนุญาตการเข้าถึงรูปภาพเพื่อเลือกรูปถ่ายใบขับขี่');
-          return;
-        }
-      }
-
-      const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
+      const asset = await pickImageWithSourceChoice({
+        title,
         allowsEditing: true,
         aspect: [4, 3],
-        quality: 0.85,
+        quality,
       });
-
-      if (!result.canceled && result.assets && result.assets.length > 0) {
-        setDriverLicensePhoto(result.assets[0].uri);
+      if (asset?.uri) {
+        onPicked(asset.uri);
       }
     } catch (err: any) {
-      showAlert('เกิดข้อผิดพลาด', err.message || 'ไม่สามารถเลือกรูปภาพได้');
+      showAlert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถเลือกรูปภาพได้');
     }
   };
+
+  // Upload Driver's License (บังคับต้องมี)
+  const handlePickDriverLicenseImage = () =>
+    pickRiderDocImage('รูปถ่ายใบอนุญาตขับขี่', 0.85, (uri) => setDriverLicensePhoto(uri));
 
   // Upload ID Card
-  const handlePickIdCardImage = async () => {
-    try {
-      if (Platform.OS !== 'web') {
-        const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
-        if (status !== 'granted') {
-          showAlert('แจ้งเตือน', 'กรุณาอนุญาตการเข้าถึงรูปภาพเพื่อเลือกรูปถ่ายบัตรประชาชน');
-          return;
-        }
-      }
-
-      const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
-        allowsEditing: true,
-        aspect: [4, 3],
-        quality: 0.85,
-      });
-
-      if (!result.canceled && result.assets && result.assets.length > 0) {
-        setIdCardPhoto(result.assets[0].uri);
-      }
-    } catch (err: any) {
-      showAlert('เกิดข้อผิดพลาด', err.message || 'ไม่สามารถเลือกรูปภาพได้');
-    }
-  };
+  const handlePickIdCardImage = () =>
+    pickRiderDocImage('รูปถ่ายบัตรประชาชน', 0.85, (uri) => setIdCardPhoto(uri));
 
   // Upload Vehicle Photo
-  const handlePickVehicleImage = async () => {
-    try {
-      if (Platform.OS !== 'web') {
-        const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
-        if (status !== 'granted') {
-          showAlert('แจ้งเตือน', 'กรุณาอนุญาตการเข้าถึงรูปภาพเพื่อเลือกรูปถ่ายยานพาหนะ');
-          return;
-        }
-      }
-
-      const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
-        allowsEditing: true,
-        aspect: [4, 3],
-        quality: 0.8,
-      });
-
-      if (!result.canceled && result.assets && result.assets.length > 0) {
-        setVehiclePhoto(result.assets[0].uri);
-      }
-    } catch (err: any) {
-      showAlert('เกิดข้อผิดพลาด', err.message || 'ไม่สามารถเลือกรูปภาพได้');
-    }
-  };
+  const handlePickVehicleImage = () =>
+    pickRiderDocImage('รูปถ่ายยานพาหนะ', 0.8, (uri) => setVehiclePhoto(uri));
 
   // Upload Passbook Photo (หน้าสมุดบัญชี)
-  const handlePickPassbookImage = async () => {
-    try {
-      if (Platform.OS !== 'web') {
-        const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
-        if (status !== 'granted') {
-          showAlert('แจ้งเตือน', 'กรุณาอนุญาตการเข้าถึงรูปภาพเพื่อเลือกรูปถ่ายหน้าสมุดบัญชี');
-          return;
-        }
-      }
-
-      const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
-        allowsEditing: true,
-        aspect: [4, 3],
-        quality: 0.85,
-      });
-
-      if (!result.canceled && result.assets && result.assets.length > 0) {
-        setPassbookPhoto(result.assets[0].uri);
-      }
-    } catch (err: any) {
-      showAlert('เกิดข้อผิดพลาด', err.message || 'ไม่สามารถเลือกรูปภาพได้');
-    }
-  };
+  const handlePickPassbookImage = () =>
+    pickRiderDocImage('รูปถ่ายหน้าสมุดบัญชีธนาคาร', 0.85, (uri) => setPassbookPhoto(uri));
 
   // Upload Dual: Motorcycle License
-  const handlePickMotoLicenseImage = async () => {
-    try {
-      if (Platform.OS !== 'web') {
-        const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
-        if (status !== 'granted') return;
-      }
-      const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
-        allowsEditing: true,
-        aspect: [4, 3],
-        quality: 0.85,
-      });
-      if (!result.canceled && result.assets && result.assets.length > 0) {
-        setMotoLicensePhoto(result.assets[0].uri);
-      }
-    } catch (err: any) {
-      showAlert('เกิดข้อผิดพลาด', err.message);
-    }
-  };
+  const handlePickMotoLicenseImage = () =>
+    pickRiderDocImage('รูปถ่ายใบขับขี่รถจักรยานยนต์', 0.85, (uri) => setMotoLicensePhoto(uri));
 
   // Upload Dual: Car License
-  const handlePickCarLicenseImage = async () => {
-    try {
-      if (Platform.OS !== 'web') {
-        const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
-        if (status !== 'granted') return;
-      }
-      const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
-        allowsEditing: true,
-        aspect: [4, 3],
-        quality: 0.85,
-      });
-      if (!result.canceled && result.assets && result.assets.length > 0) {
-        setCarLicensePhoto(result.assets[0].uri);
-      }
-    } catch (err: any) {
-      showAlert('เกิดข้อผิดพลาด', err.message);
-    }
-  };
+  const handlePickCarLicenseImage = () =>
+    pickRiderDocImage('รูปถ่ายใบขับขี่รถยนต์', 0.85, (uri) => setCarLicensePhoto(uri));
 
   // Upload Dual: Motorcycle Vehicle Photo
-  const handlePickMotoVehicleImage = async () => {
-    try {
-      if (Platform.OS !== 'web') {
-        const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
-        if (status !== 'granted') return;
-      }
-      const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
-        allowsEditing: true,
-        aspect: [4, 3],
-        quality: 0.8,
-      });
-      if (!result.canceled && result.assets && result.assets.length > 0) {
-        setMotoPhoto(result.assets[0].uri);
-      }
-    } catch (err: any) {
-      showAlert('เกิดข้อผิดพลาด', err.message);
-    }
-  };
+  const handlePickMotoVehicleImage = () =>
+    pickRiderDocImage('รูปถ่ายรถจักรยานยนต์', 0.8, (uri) => setMotoPhoto(uri));
 
   // Upload Dual: Car Vehicle Photo
-  const handlePickCarVehicleImage = async () => {
-    try {
-      if (Platform.OS !== 'web') {
-        const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
-        if (status !== 'granted') return;
-      }
-      const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
-        allowsEditing: true,
-        aspect: [4, 3],
-        quality: 0.8,
-      });
-      if (!result.canceled && result.assets && result.assets.length > 0) {
-        setCarPhoto(result.assets[0].uri);
-      }
-    } catch (err: any) {
-      showAlert('เกิดข้อผิดพลาด', err.message);
-    }
-  };
+  const handlePickCarVehicleImage = () =>
+    pickRiderDocImage('รูปถ่ายรถยนต์', 0.8, (uri) => setCarPhoto(uri));
 
   const handleRegister = async () => {
     // 1. Personal & Phone Validation
@@ -902,7 +766,7 @@ export default function RiderRegisterScreen() {
                 ) : (
                   <TouchableOpacity style={styles.uploadBox} onPress={handlePickMotoLicenseImage} activeOpacity={0.8}>
                     <TabIcon name="camera" color="#0F172A" size={24} style={{ marginBottom: 6 }} />
-                    <Text style={styles.uploadTitle}>แตะเพื่อเลือกรูปถ่ายใบขับขี่รถจักรยานยนต์ *</Text>
+                    <Text style={styles.uploadTitle}>แตะเพื่อถ่ายรูป / เลือกใบขับขี่รถจักรยานยนต์ *</Text>
                     <Text style={styles.uploadSub}>ถ่ายให้เห็นข้อมูลและวันหมดอายุชัดเจน (JPG, PNG)</Text>
                   </TouchableOpacity>
                 )}
@@ -941,7 +805,7 @@ export default function RiderRegisterScreen() {
                 ) : (
                   <TouchableOpacity style={styles.uploadBox} onPress={handlePickCarLicenseImage} activeOpacity={0.8}>
                     <TabIcon name="camera" color="#0F172A" size={24} style={{ marginBottom: 6 }} />
-                    <Text style={styles.uploadTitle}>แตะเพื่อเลือกรูปถ่ายใบขับขี่รถยนต์ *</Text>
+                    <Text style={styles.uploadTitle}>แตะเพื่อถ่ายรูป / เลือกใบขับขี่รถยนต์ *</Text>
                     <Text style={styles.uploadSub}>ถ่ายให้เห็นข้อมูลและวันหมดอายุชัดเจน (JPG, PNG)</Text>
                   </TouchableOpacity>
                 )}
@@ -1002,7 +866,7 @@ export default function RiderRegisterScreen() {
                   >
                     <TabIcon name="license" color="#0F172A" size={32} style={{ marginBottom: 8 }} />
                     <Text style={styles.uploadTitle}>
-                      แตะเพื่อเลือกรูปถ่ายใบอนุญาตขับขี่ <Text style={{ color: '#EF4444' }}>(บังคับต้องมีทุกครั้ง) *</Text>
+                      แตะเพื่อถ่ายรูป / เลือกใบอนุญาตขับขี่ <Text style={{ color: '#EF4444' }}>(บังคับต้องมีทุกครั้ง) *</Text>
                     </Text>
                     <Text style={styles.uploadSub}>
                       รองรับไฟล์ภาพ JPG, PNG (ถ่ายหน้าบัตรให้เห็นชื่อ-สกุล เลขที่ และวันหมดอายุชัดเจน)
@@ -1048,7 +912,7 @@ export default function RiderRegisterScreen() {
                 activeOpacity={0.8}
               >
                 <TabIcon name="card" color="#0F172A" size={32} style={{ marginBottom: 8 }} />
-                <Text style={styles.uploadTitle}>แตะเพื่อเลือกรูปถ่ายบัตรประชาชน (อุปกรณ์เสริม)</Text>
+                <Text style={styles.uploadTitle}>แตะเพื่อถ่ายรูป / เลือกบัตรประชาชน (เพิ่มเติม)</Text>
                 <Text style={styles.uploadSub}>สำหรับเพิ่มความรวดเร็วในการพิจารณาอนุมัติ</Text>
               </TouchableOpacity>
             )}
@@ -1250,7 +1114,7 @@ export default function RiderRegisterScreen() {
                   ) : (
                     <TouchableOpacity style={styles.uploadBox} onPress={handlePickMotoVehicleImage} activeOpacity={0.8}>
                       <TabIcon name="scooter" color="#0F172A" size={28} style={{ marginBottom: 6 }} />
-                      <Text style={styles.uploadTitle}>แตะเพื่อเลือกรูปถ่ายรถจักรยานยนต์พร้อมป้ายทะเบียน *</Text>
+                      <Text style={styles.uploadTitle}>แตะเพื่อถ่ายรูป / เลือกรถจักรยานยนต์พร้อมป้ายทะเบียน *</Text>
                     </TouchableOpacity>
                   )}
                 </View>
@@ -1305,7 +1169,7 @@ export default function RiderRegisterScreen() {
                   ) : (
                     <TouchableOpacity style={styles.uploadBox} onPress={handlePickCarVehicleImage} activeOpacity={0.8}>
                       <TabIcon name="car" color="#0F172A" size={28} style={{ marginBottom: 6 }} />
-                      <Text style={styles.uploadTitle}>แตะเพื่อเลือกรูปถ่ายรถยนต์พร้อมป้ายทะเบียน *</Text>
+                      <Text style={styles.uploadTitle}>แตะเพื่อถ่ายรูป / เลือกรถยนต์พร้อมป้ายทะเบียน *</Text>
                     </TouchableOpacity>
                   )}
                 </View>
@@ -1370,7 +1234,7 @@ export default function RiderRegisterScreen() {
                     activeOpacity={0.8}
                   >
                     <TabIcon name={vehicleType === 'car' ? 'car' : 'scooter'} color="#0F172A" size={32} style={{ marginBottom: 8 }} />
-                    <Text style={styles.uploadTitle}>แตะเพื่อเลือกรูปถ่ายยานพาหนะที่เห็นป้ายทะเบียนชัดเจน</Text>
+                    <Text style={styles.uploadTitle}>แตะเพื่อถ่ายรูป / เลือกยานพาหนะพร้อมป้ายทะเบียน</Text>
                     <Text style={styles.uploadSub}>รองรับไฟล์ภาพ JPG, PNG</Text>
                   </TouchableOpacity>
                 )}
@@ -1468,7 +1332,7 @@ export default function RiderRegisterScreen() {
                 activeOpacity={0.8}
               >
                 <TabIcon name="bank" color="#0F172A" size={30} style={{ marginBottom: 6 }} />
-                <Text style={styles.uploadTitle}>แตะเพื่อเลือกรูปถ่ายหน้าสมุดบัญชีธนาคาร</Text>
+                <Text style={styles.uploadTitle}>แตะเพื่อถ่ายรูป / เลือกหน้าสมุดบัญชีธนาคาร</Text>
                 <Text style={styles.uploadSub}>ถ่ายให้เห็นเลขบัญชีและชื่อบัญชีชัดเจน (JPG, PNG)</Text>
               </TouchableOpacity>
             )}

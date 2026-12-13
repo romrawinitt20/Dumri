@@ -136,8 +136,8 @@ export default function AdminSettingsScreen() {
       ? [
           {
             id: 'investors_manage',
-            label: 'ผู้ลงทุน & ปันผล',
-            icon: 'feePercent' as TabIconName,
+            label: 'รายงานผู้ถือหุ้น & ปันผล',
+            icon: 'shareholders' as TabIconName,
             iconColor: MERCHANT_COLORS.navy,
             tileBg: MERCHANT_COLORS.goldSoft,
             onPress: () => router.push('/(admin)/investors-manage' as any),

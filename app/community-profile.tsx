@@ -9,7 +9,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import * as ImagePicker from 'expo-image-picker';
+import { pickImageWithSourceChoice } from '../src/utils/imagePickerHelper';
 import { useRouter } from 'expo-router';
 import { useAuth } from '../src/context/AuthContext';
 import { useUserLocation } from '../src/utils/userLocation';
@@ -188,20 +188,20 @@ export default function CommunityProviderProfileScreen() {
 
   const handleUploadDoc = async (kind: 'id_card' | 'selfie' | 'training_cert') => {
     if (!profile?.id) return;
-    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!perm.granted) {
-      showAlert('ต้องอนุญาตคลังภาพ', 'กรุณาเปิดสิทธิ์รูปภาพเพื่อแนบเอกสาร');
-      return;
-    }
-    const picked = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
-      quality: 0.75,
+    const asset = await pickImageWithSourceChoice({
+      title:
+        kind === 'selfie'
+          ? 'แนบรูปถ่ายเซลฟี่'
+          : kind === 'id_card'
+          ? 'แนบรูปบัตรประชาชน'
+          : 'แนบใบอบรม/รับรอง',
+      allowsEditing: false,
+      quality: 0.78,
       base64: true,
     });
-    if (picked.canceled || !picked.assets?.[0]) return;
+    if (!asset) return;
     try {
       setSaving(true);
-      const asset = picked.assets[0];
       const path = await CommunityService.uploadProviderKycPhoto(
         profile.id,
         kind,

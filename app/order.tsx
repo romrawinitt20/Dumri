@@ -37,6 +37,14 @@ import { getOrderDisplayMeta } from '../src/utils/orderDisplayHelper';
 import { RealTimeRiderMap } from '../src/components/RealTimeRiderMap';
 import { callPhoneNumber } from '../src/utils/phoneCall';
 import { PromptPayQRCodeCard } from '../src/components/PromptPayQRCodeCard';
+import { MerchantProfileService } from '../src/services/merchantProfileService';
+import {
+  calculateOrderPrepTargetMinutes,
+  clampMerchantPrepMinutes,
+  countOrderTotalItems,
+  DEFAULT_MERCHANT_PREP_MIN,
+  evaluateOrderPrepCountdown,
+} from '../src/utils/merchantPrepSla';
 import type { OrderStatus, AppRole } from '../src/types/database.types';
 
 const CANCEL_REASONS = [
@@ -56,6 +64,10 @@ export default function OrderTrackingScreen() {
   const [order, setOrder] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [merchantPrepTimeMin, setMerchantPrepTimeMin] = useState<number>(
+    DEFAULT_MERCHANT_PREP_MIN
+  );
+  const [nowTick, setNowTick] = useState(() => Date.now());
 
   // Payment slip upload state
   const [selectedSlipUri, setSelectedSlipUri] = useState<string | null>(null);
@@ -91,6 +103,33 @@ export default function OrderTrackingScreen() {
       loadOrder();
     },
   });
+
+  useEffect(() => {
+    const oObj = order?.order || order;
+    const mId = Number(oObj?.merchant_id || order?.merchant_id);
+    const svcType = String(oObj?.service_type || order?.service_type || 'food').toLowerCase();
+    if (!Number.isFinite(mId) || mId <= 0 || svcType !== 'food') return;
+    let active = true;
+    MerchantProfileService.getPublicMerchant(mId)
+      .then((m) => {
+        if (active && m && Number(m.prep_time_min) > 0) {
+          setMerchantPrepTimeMin(clampMerchantPrepMinutes(Number(m.prep_time_min)));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [order?.merchant_id, order?.order?.merchant_id, order?.service_type, order?.order?.service_type]);
+
+  useEffect(() => {
+    const oObj = order?.order || order;
+    const st = String(oObj?.status || order?.status || '');
+    const acceptedIso = oObj?.accepted_at || order?.accepted_at;
+    if (!['merchant_accepted', 'preparing'].includes(st) || !acceptedIso) return;
+    const timer = setInterval(() => setNowTick(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [order]);
 
   const loadOrder = async () => {
     try {
@@ -459,6 +498,51 @@ export default function OrderTrackingScreen() {
                 : '🍲 อาหารกำลังเตรียมการจัดส่งถึงที่อยู่ของคุณอย่างปลอดภัย'}
             </Text>
           )}
+
+          {/* Synced Food Prep SLA ETA */}
+          {!['parcel', 'mart', 'car', 'bike', 'laundry'].includes(meta.serviceType) &&
+            ['placed', 'merchant_accepted', 'preparing'].includes(orderStatus) &&
+            (() => {
+              const totalPieces = countOrderTotalItems({ items: orderItems });
+              const targetMin = calculateOrderPrepTargetMinutes(totalPieces, merchantPrepTimeMin);
+              const acceptedAtIso = o.accepted_at || order.accepted_at;
+              if (orderStatus === 'placed') {
+                return (
+                  <View style={styles.prepSyncPill}>
+                    <Text style={styles.prepSyncText}>
+                      ⏱️ เวลาเตรียมอาหารโดยประมาณ {targetMin} นาที ({totalPieces} ชิ้น)
+                    </Text>
+                  </View>
+                );
+              }
+              const cd = evaluateOrderPrepCountdown(acceptedAtIso, targetMin, nowTick);
+              if (cd.state === 'waiting') {
+                return (
+                  <View style={styles.prepSyncPill}>
+                    <Text style={styles.prepSyncText}>
+                      👨‍🍳 ร้านกำลังเตรียมอาหาร • ประมาณ {targetMin} นาที ({totalPieces} ชิ้น)
+                    </Text>
+                  </View>
+                );
+              }
+              if (cd.state === 'overdue') {
+                return (
+                  <View style={[styles.prepSyncPill, styles.prepSyncPillWarm]}>
+                    <Text style={[styles.prepSyncText, styles.prepSyncTextWarm]}>
+                      ⏰ ร้านกำลังเร่งปรุงอาหารให้คุณ (เป้า {targetMin} นาที • เกิน {cd.formattedClock})
+                    </Text>
+                  </View>
+                );
+              }
+              return (
+                <View style={styles.prepSyncPill}>
+                  <Text style={styles.prepSyncText}>
+                    ⏳ เตรียมอาหารเหลือ ~{cd.formattedClock} / เป้า {targetMin} นาที ({totalPieces}{' '}
+                    ชิ้น)
+                  </Text>
+                </View>
+              );
+            })()}
 
           {/* Cancel Order Notice Row before merchant accepts */}
           {canCancel && (
@@ -1251,6 +1335,28 @@ const styles = StyleSheet.create({
   reviewedBadgeText: {
     fontSize: 13,
     ...makeFontStyle('800', 'thai'),
+  },
+  prepSyncPill: {
+    marginTop: 10,
+    backgroundColor: '#ECFDF5',
+    borderWidth: 1,
+    borderColor: '#A7F3D0',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    alignSelf: 'flex-start',
+  },
+  prepSyncPillWarm: {
+    backgroundColor: '#FFFBEB',
+    borderColor: '#FDE68A',
+  },
+  prepSyncText: {
+    color: '#065F46',
+    fontSize: 12.5,
+    ...makeFontStyle('700', 'thai'),
+  },
+  prepSyncTextWarm: {
+    color: '#92400E',
   },
 
   /* Payment Section */

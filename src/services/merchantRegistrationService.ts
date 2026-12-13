@@ -304,7 +304,6 @@ export class MerchantRegistrationService {
           bank_account: merchantProfile.bank_account,
           bank_account_name: merchantProfile.bank_account_name ?? null,
           national_id: merchantProfile.national_id ?? null,
-          is_verified: false,
           is_open: false,
           prep_time_min: merchantProfile.prep_time_min,
           cover_url: merchantProfile.cover_url,

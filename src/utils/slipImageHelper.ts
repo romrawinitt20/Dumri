@@ -1,7 +1,5 @@
-import { Platform } from 'react-native';
-import * as ImagePicker from 'expo-image-picker';
 import { computeSlipFingerprint } from '../services/platformSecurityGuard';
-import { showAlert } from './alert';
+import { pickImageWithSourceChoice } from './imagePickerHelper';
 
 export interface PickedSlipAsset {
   uri: string;
@@ -53,26 +51,18 @@ function hashBytesFnv1a(bytes: Uint8Array): string {
  * so the Bank of Thailand Mini-QR in the bottom-right corner is never clipped.
  */
 export async function pickSlipImageAsset(): Promise<PickedSlipAsset | null> {
-  if (Platform.OS !== 'web') {
-    const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (status !== 'granted') {
-      showAlert('แจ้งเตือนสิทธิ์รูปภาพ', 'กรุณาอนุญาตการเข้าถึงอัลบั้มภาพเพื่อแนบสลิปโอนเงิน');
-      return null;
-    }
-  }
-
-  const result = await ImagePicker.launchImageLibraryAsync({
-    mediaTypes: ['images'],
+  const asset = await pickImageWithSourceChoice({
+    title: 'แนบสลิปโอนเงิน',
+    message: 'เลือกถ่ายรูปสลิป หรือเลือกจากคลังภาพ',
     allowsEditing: false,
     quality: 0.9,
     base64: true,
   });
 
-  if (result.canceled || !result.assets || result.assets.length === 0) {
+  if (!asset) {
     return null;
   }
 
-  const asset = result.assets[0];
   return {
     uri: asset.uri,
     base64: asset.base64 ? asset.base64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/i, '') : null,

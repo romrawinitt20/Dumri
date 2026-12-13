@@ -131,13 +131,13 @@ export default function InvestorDividendHomeScreen() {
             <Text style={styles.previewBannerText}>
               {previewTargetId
                 ? `👁️ กำลังจำลองมุมมองของ: ${shareholder?.display_name || 'ผู้ลงทุน'}`
-                : '👁️ มุมมองตัวอย่างสัดส่วนผู้ก่อตั้ง (จัดการผู้ลงทุนที่ ตั้งค่า > ผู้ลงทุน & ปันผล)'}
+                : '👁️ มุมมองตัวอย่างสัดส่วนผู้ก่อตั้ง (จัดการผู้ถือหุ้นและเงื่อนไขได้ที่แท็บ รายงานผู้ถือหุ้น)'}
             </Text>
             <TouchableOpacity
               style={styles.previewBackBtn}
               onPress={() => router.push('/(admin)/investors-manage' as any)}
             >
-              <Text style={styles.previewBackBtnText}>จัดการผู้ลงทุน ›</Text>
+              <Text style={styles.previewBackBtnText}>รายงานผู้ถือหุ้น ›</Text>
             </TouchableOpacity>
           </View>
         )}

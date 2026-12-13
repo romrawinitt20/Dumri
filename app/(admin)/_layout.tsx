@@ -22,7 +22,7 @@ import { ProductionAutonomousEnterpriseDaemon } from '../../src/services/product
 import { getSafeTabBarPaddingBottom } from '../../src/hooks/useSafeSheetPadding';
 import { isRoleAllowedInCurrentApp, isSingleRoleApp } from '../../src/config/appVariant';
 
-const FULLSCREEN_SUB_ROUTES = new Set(['settings', 'compliance', 'admins', 'community-sos', 'investors-manage']);
+const FULLSCREEN_SUB_ROUTES = new Set(['settings', 'compliance', 'admins', 'community-sos', 'hq']);
 
 export default function AdminTabsLayout() {
   const { session, profile, adminAccess, adminAccessLoading, loading, signOut } = useAuth();
@@ -243,9 +243,9 @@ export default function AdminTabsLayout() {
     ...(canAdmins
       ? [
           {
-            name: 'hq',
-            label: 'Dumri HQ',
-            icon: 'hq' as TabIconName,
+            name: 'investors-manage',
+            label: 'รายงานผู้ถือหุ้น',
+            icon: 'shareholders' as TabIconName,
           },
         ]
       : []),
@@ -341,6 +341,8 @@ export default function AdminTabsLayout() {
                       focused ? styles.tabLabelActive : styles.tabLabelInactive,
                     ]}
                     numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.82}
                   >
                     {tab.label}
                   </Text>
@@ -364,7 +366,7 @@ export default function AdminTabsLayout() {
       <Tabs.Screen name="investor" options={{ title: 'ปันผลของฉัน' }} />
       <Tabs.Screen name="investor-daily" options={{ title: 'รายได้รายวัน' }} />
       <Tabs.Screen name="investor-summary" options={{ title: 'รายรับ-รายจ่าย' }} />
-      <Tabs.Screen name="investors-manage" options={{ title: 'ผู้ลงทุน & ปันผล' }} />
+      <Tabs.Screen name="investors-manage" options={{ title: 'รายงานผู้ถือหุ้น' }} />
     </Tabs>
   );
 }

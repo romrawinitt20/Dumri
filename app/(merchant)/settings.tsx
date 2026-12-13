@@ -43,6 +43,10 @@ import {
   MERCHANT_SHADOW,
 } from '../../src/constants/merchantTheme';
 import { showAlert } from '../../src/utils/alert';
+import {
+  clampMerchantPrepMinutes,
+  DEFAULT_MERCHANT_PREP_MIN,
+} from '../../src/utils/merchantPrepSla';
 
 type GridItem = {
   id: string;
@@ -105,7 +109,7 @@ export default function MerchantSettingsScreen() {
   // Modals
   const [orderSettingsVisible, setOrderSettingsVisible] = useState(false);
   const [autoAccept, setAutoAccept] = useState(false);
-  const [prepMinInput, setPrepMinInput] = useState('15');
+  const [prepMinInput, setPrepMinInput] = useState(String(DEFAULT_MERCHANT_PREP_MIN));
   const [savingOrderSettings, setSavingOrderSettings] = useState(false);
 
   const [notifModalVisible, setNotifModalVisible] = useState(false);
@@ -166,7 +170,7 @@ export default function MerchantSettingsScreen() {
         branchRows.find((b) => b.id === session.activeBranchId) || branchRows[0];
       if (curBranch) {
         setAutoAccept(curBranch.auto_accept_orders);
-        setPrepMinInput(String(curBranch.prep_time_min || 15));
+        setPrepMinInput(String(clampMerchantPrepMinutes(curBranch.prep_time_min)));
       }
     } catch (e) {
       console.warn('Settings load warning:', e);
@@ -188,12 +192,13 @@ export default function MerchantSettingsScreen() {
     if (!activeBranch || !merchantId) return;
     setSavingOrderSettings(true);
     try {
-      const parsedMin = Math.max(5, Math.min(120, Math.floor(Number(prepMinInput) || 15)));
+      const parsedMin = clampMerchantPrepMinutes(prepMinInput);
       const updated = await MerchantStaffService.updateBranchOrderSettings(
         merchantId,
         activeBranch.id,
         { auto_accept_orders: autoAccept, prep_time_min: parsedMin }
       );
+      setPrepMinInput(String(parsedMin));
       setBranches(updated);
       setOrderSettingsVisible(false);
       showAlert('บันทึกสำเร็จ', 'อัปเดตตั้งค่าคำสั่งซื้อเรียบร้อยแล้ว');
@@ -598,13 +603,14 @@ export default function MerchantSettingsScreen() {
               </View>
               <DumriSwitch value={autoAccept} onValueChange={setAutoAccept} />
             </View>
-            <Text style={styles.fieldLabel}>เวลาเตรียมอาหารมาตรฐาน (นาที)</Text>
+            <Text style={styles.fieldLabel}>เวลาเตรียมอาหารพื้นฐาน 1–2 ชิ้น (5–30 นาที)</Text>
             <TextInput
               style={styles.textInput}
               keyboardType="number-pad"
+              maxLength={2}
               value={prepMinInput}
               onChangeText={(v) => setPrepMinInput(v.replace(/[^0-9]/g, ''))}
-              placeholder="15"
+              placeholder="10"
             />
             <TouchableOpacity
               style={styles.primaryBtn}

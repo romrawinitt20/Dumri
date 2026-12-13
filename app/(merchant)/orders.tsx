@@ -47,6 +47,14 @@ import {
 } from '../../src/constants/merchantTheme';
 import { showAlert } from '../../src/utils/alert';
 import type { OrderStatus } from '../../src/types/database.types';
+import {
+  calculateOrderPrepTargetMinutes,
+  clampMerchantPrepMinutes,
+  countOrderTotalItems,
+  DEFAULT_MERCHANT_PREP_MIN,
+  evaluateOrderPrepCountdown,
+  evaluateSingleOrderPrepResult,
+} from '../../src/utils/merchantPrepSla';
 
 type OrderTab = 'preparing' | 'ready' | 'history';
 
@@ -126,7 +134,7 @@ export default function MerchantOrdersScreen() {
   const [isOpen, setIsOpen] = useState(false);
   const [statusPillText, setStatusPillText] = useState('กำลังตรวจเวลาทำการ...');
   const [todayHours, setTodayHours] = useState<MerchantDaySchedule | null>(null);
-  const [prepTimeMin, setPrepTimeMin] = useState<number>(15);
+  const [prepTimeMin, setPrepTimeMin] = useState<number>(DEFAULT_MERCHANT_PREP_MIN);
 
   // Selected Order Detail Modal + live countdown tick
   const [detailOrderId, setDetailOrderId] = useState<number | null>(null);
@@ -182,7 +190,9 @@ export default function MerchantOrdersScreen() {
           .select('prep_time_min')
           .eq('user_id', merchantId)
           .maybeSingle();
-        if (mp && Number(mp.prep_time_min) > 0) setPrepTimeMin(Number(mp.prep_time_min));
+        if (mp && Number(mp.prep_time_min) > 0) {
+          setPrepTimeMin(clampMerchantPrepMinutes(Number(mp.prep_time_min)));
+        }
       } catch {}
 
       let fetched: any[] = [];
@@ -243,6 +253,10 @@ export default function MerchantOrdersScreen() {
           merchant_payout: o.merchant_payout,
           total_amount: o.total_amount,
           created_at: o.placed_at,
+          accepted_at: o.accepted_at,
+          ready_at: o.ready_at,
+          picked_up_at: o.picked_up_at,
+          delivered_at: o.completed_at,
           completed_at: o.completed_at,
           order_note: o.order_note,
           cancel_reason: o.cancel_reason,
@@ -290,12 +304,16 @@ export default function MerchantOrdersScreen() {
     };
   }, [loadOrders, refreshPrinterLiveStatus]);
 
-  // 1-second timer only while detail modal is open for an active order
+  const hasActivePrepTimer = orders.some((o) =>
+    ['merchant_accepted', 'preparing'].includes(o.status)
+  );
+
+  // 1-second live countdown tick while detail modal is open or active orders are being prepared
   useEffect(() => {
-    if (!detailOrderId) return;
+    if (!detailOrderId && !hasActivePrepTimer) return;
     const t = setInterval(() => setNowTick(Date.now()), 1000);
     return () => clearInterval(t);
-  }, [detailOrderId]);
+  }, [detailOrderId, hasActivePrepTimer]);
 
   useOrderRealtime({
     merchantId: merchantId || undefined,
@@ -471,14 +489,64 @@ export default function MerchantOrdersScreen() {
     [orders, detailOrderId]
   );
 
-  const getPrepCountdown = (createdAt?: string) => {
-    const startMs = createdAt ? new Date(createdAt).getTime() : nowTick;
-    const deadlineMs = startMs + prepTimeMin * 60 * 1000;
-    const remainSec = Math.max(0, Math.floor((deadlineMs - nowTick) / 1000));
-    const hh = Math.floor(remainSec / 3600);
-    const mm = Math.floor((remainSec % 3600) / 60);
-    const ss = remainSec % 60;
-    return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
+  const getOrderPrepDisplay = (orderObj: any) => {
+    if (!orderObj) return null;
+    const kind = String(orderObj.service_type || orderObj.order_type || 'food').toLowerCase();
+    if (kind === 'laundry') return null;
+
+    const itemCount = countOrderTotalItems(orderObj);
+    const targetMin = calculateOrderPrepTargetMinutes(itemCount, prepTimeMin);
+    const status = String(orderObj.status || '');
+
+    if (status === 'placed' || status === 'merchant_confirmed') {
+      return {
+        tone: 'amber' as const,
+        label: `⏱️ เป้าทำอาหาร ${targetMin} นาที (${itemCount} ชิ้น) • เริ่มนับเมื่อกดรับ`,
+      };
+    }
+
+    if (status === 'merchant_accepted' || status === 'preparing') {
+      const cd = evaluateOrderPrepCountdown(orderObj.accepted_at, targetMin, nowTick);
+      if (cd.state === 'waiting') {
+        return {
+          tone: 'green' as const,
+          label: `⏳ เป้า ${targetMin} นาที (${itemCount} ชิ้น) • เริ่มจับเวลาแล้ว`,
+        };
+      }
+      if (cd.state === 'overdue') {
+        return {
+          tone: 'red' as const,
+          label: `⚠️ เกินเวลา ${cd.formattedClock} / เป้า ${targetMin} นาที (${itemCount} ชิ้น)`,
+        };
+      }
+      if (cd.state === 'warning') {
+        return {
+          tone: 'amber' as const,
+          label: `⏰ เหลือ ${cd.formattedClock} / เป้า ${targetMin} นาที (${itemCount} ชิ้น)`,
+        };
+      }
+      return {
+        tone: 'green' as const,
+        label: `⏳ ${cd.formattedClock} / เป้า ${targetMin} นาที (${itemCount} ชิ้น)`,
+      };
+    }
+
+    if (
+      ['ready_for_pickup', 'rider_assigned', 'picked_up', 'delivering', 'delivered'].includes(
+        status
+      )
+    ) {
+      const res = evaluateSingleOrderPrepResult(orderObj, prepTimeMin);
+      if (!res.evaluated || res.actualMinutes === null) return null;
+      return {
+        tone: res.isOnTime ? ('green' as const) : ('red' as const),
+        label: res.isOnTime
+          ? `✅ ทำเสร็จใน ${res.actualMinutes} นาที (เป้า ${res.targetMinutes} นาที)`
+          : `⚠️ ใช้เวลา ${res.actualMinutes} นาที (เป้า ${res.targetMinutes} นาที)`,
+      };
+    }
+
+    return null;
   };
 
   const hoursLabel = todayHours?.is_open
@@ -671,6 +739,36 @@ export default function MerchantOrdersScreen() {
                     </Text>
                   )}
 
+                  {(() => {
+                    const prepBadge = getOrderPrepDisplay(order);
+                    if (!prepBadge) return null;
+                    return (
+                      <View
+                        style={[
+                          styles.prepCardBadge,
+                          prepBadge.tone === 'red'
+                            ? styles.prepCardBadgeRed
+                            : prepBadge.tone === 'amber'
+                            ? styles.prepCardBadgeAmber
+                            : styles.prepCardBadgeGreen,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.prepCardBadgeText,
+                            prepBadge.tone === 'red'
+                              ? { color: MERCHANT_COLORS.red }
+                              : prepBadge.tone === 'amber'
+                              ? { color: '#92400E' }
+                              : { color: MERCHANT_COLORS.emerald },
+                          ]}
+                        >
+                          {prepBadge.label}
+                        </Text>
+                      </View>
+                    );
+                  })()}
+
                   <View style={styles.orderCardBottomRow}>
                     <View>
                       <Text style={styles.orderNetText}>
@@ -767,18 +865,39 @@ export default function MerchantOrdersScreen() {
                   {formatDateLabel(detailOrder.created_at)}
                 </Text>
 
-                {['placed', 'merchant_confirmed', 'merchant_accepted', 'preparing'].includes(
-                  detailOrder.status
-                ) && (
-                  <View style={styles.countdownBox}>
-                    <Text style={styles.countdownMain}>
-                      จัดเตรียมภายใน {getPrepCountdown(detailOrder.created_at)}
-                    </Text>
-                    <Text style={styles.countdownSub}>
-                      เวลาเตรียมอาหารแนะนำ {prepTimeMin} นาที
-                    </Text>
-                  </View>
-                )}
+                {(() => {
+                  const prepBadge = getOrderPrepDisplay(detailOrder);
+                  if (!prepBadge) return null;
+                  return (
+                    <View
+                      style={[
+                        styles.countdownBox,
+                        prepBadge.tone === 'red'
+                          ? styles.prepCardBadgeRed
+                          : prepBadge.tone === 'amber'
+                          ? styles.prepCardBadgeAmber
+                          : styles.prepCardBadgeGreen,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.countdownMain,
+                          prepBadge.tone === 'red'
+                            ? { color: MERCHANT_COLORS.red }
+                            : prepBadge.tone === 'amber'
+                            ? { color: '#92400E' }
+                            : { color: MERCHANT_COLORS.emerald },
+                        ]}
+                      >
+                        {prepBadge.label}
+                      </Text>
+                      <Text style={styles.countdownSub}>
+                        ฐานเวลาเตรียมร้าน {clampMerchantPrepMinutes(prepTimeMin)} นาที (1–2 ชิ้น) •
+                        ตั้งแต่ชิ้นที่ 3 +2 นาที/ชิ้น (สูงสุด 40 นาที)
+                      </Text>
+                    </View>
+                  );
+                })()}
               </View>
 
               {/* Rider Info Card (only for delivery mode) */}
@@ -1503,6 +1622,30 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: MERCHANT_COLORS.textMuted,
     marginTop: 3,
+  },
+  prepCardBadge: {
+    marginTop: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: MERCHANT_RADIUS.sm,
+    borderWidth: 1,
+    alignSelf: 'flex-start',
+  },
+  prepCardBadgeGreen: {
+    backgroundColor: MERCHANT_COLORS.emeraldBg,
+    borderColor: MERCHANT_COLORS.emeraldBorder,
+  },
+  prepCardBadgeAmber: {
+    backgroundColor: MERCHANT_COLORS.goldTint,
+    borderColor: MERCHANT_COLORS.goldBorder,
+  },
+  prepCardBadgeRed: {
+    backgroundColor: MERCHANT_COLORS.redBg,
+    borderColor: '#FCA5A5',
+  },
+  prepCardBadgeText: {
+    fontSize: 12,
+    ...makeFontStyle('700'),
   },
   personRow: {
     flexDirection: 'row',
