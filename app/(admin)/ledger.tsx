@@ -47,6 +47,7 @@ import {
 import { SuperAdminZoneFilterService } from '../../src/services/superAdminZoneFilterService';
 import { SuperAdminFeeSettingsModal } from '../../src/components/SuperAdminFeeSettingsModal';
 import { CompactSelectDropdown } from '../../src/components/CompactSelectDropdown';
+import { formatBahtAmount, formatSignedBaht } from '../../src/utils/financeDisplay';
 import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
 
 type ReconciliationItem = {
@@ -814,7 +815,7 @@ export default function AdminLedgerScreen() {
                 </Text>
               </View>
               <Text style={[styles.summaryVal, { fontSize: 15, fontWeight: '800', color: '#B45309' }]}>
-                -{( (yearSummary?.merchant_payout_total || 0) + (yearSummary?.rider_payout_total || 0) ).toLocaleString(undefined, { minimumFractionDigits: 2 })} ฿
+                {formatSignedBaht((yearSummary?.merchant_payout_total || 0) + (yearSummary?.rider_payout_total || 0), '-')}
               </Text>
             </View>
 
@@ -844,9 +845,9 @@ export default function AdminLedgerScreen() {
 
             {/* Gross Revenue */}
             <View style={[styles.summaryRow, styles.grossRow]}>
-              <Text style={styles.grossLabel}>รวมรายได้แอปทั้งหมด (Gross Revenue = เงินรับ 97฿ - เงินโอน 89฿):</Text>
+              <Text style={styles.grossLabel}>รวมรายได้แอปทั้งหมด (Gross Revenue = เงินรับรวม - เงินโอนพาร์ทเนอร์):</Text>
               <Text style={styles.grossVal}>
-                {(yearSummary?.gross_revenue || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })} ฿
+                {formatBahtAmount(yearSummary?.gross_revenue || 0)} ฿
               </Text>
             </View>
 
@@ -863,7 +864,7 @@ export default function AdminLedgerScreen() {
                 </Text>
               </View>
               <Text style={styles.summaryValTaxRed}>
-                -{(yearSummary?.tax_amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })} ฿
+                {formatSignedBaht(yearSummary?.tax_amount || 0, '-')}
               </Text>
             </View>
 
@@ -880,7 +881,7 @@ export default function AdminLedgerScreen() {
                 </Text>
               </View>
               <Text style={styles.summaryValNetGreen}>
-                +{(yearSummary?.net_revenue || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })} ฿
+                {formatSignedBaht(yearSummary?.net_revenue || 0, '+')}
               </Text>
             </View>
           </View>
@@ -924,13 +925,13 @@ export default function AdminLedgerScreen() {
                       <View style={styles.metricPair}>
                         <Text style={styles.metricLabel}>ภาษี 7%:</Text>
                         <Text style={styles.metricValRed}>
-                          -{item.tax_amount.toLocaleString(undefined, { minimumFractionDigits: 2 })} ฿
+                          {formatSignedBaht(item.tax_amount, '-')}
                         </Text>
                       </View>
                       <View style={styles.metricPair}>
                         <Text style={styles.metricLabel}>รายได้สุทธิ:</Text>
                         <Text style={styles.metricValGreen}>
-                          +{item.net_revenue.toLocaleString(undefined, { minimumFractionDigits: 2 })} ฿
+                          {formatSignedBaht(item.net_revenue, '+')}
                         </Text>
                       </View>
                     </View>
@@ -1125,7 +1126,15 @@ export default function AdminLedgerScreen() {
             <View style={{ backgroundColor: '#F0FDF4', borderRadius: 8, padding: 10, marginTop: 14, borderWidth: 1, borderColor: '#BBF7D0', flexDirection: 'row', alignItems: 'center', gap: 8 }}>
               <Text style={{ fontSize: 14 }}>💡</Text>
               <Text style={{ fontSize: 12, color: '#166534', flex: 1, lineHeight: 18 }}>
-                <Text style={{ fontWeight: '700' }}>ดุลการเงินครบวงจร:</Text> ยอดเงินโอนออกพาร์ทเนอร์ {displayTotalPayout.toLocaleString(undefined, { minimumFractionDigits: 2 })} ฿ + รายได้แอป 8.00 ฿ = รวมเป็น 97.00 ฿ เท่ากับยอดเงินที่ลูกค้าชำระเข้าแอปจริงเต็มจำนวน 100%
+                {selectedMonth === 'all' && recipientFilter === 'all' ? (
+                  <>
+                    <Text style={{ fontWeight: '700' }}>ดุลการเงินครบวงจร:</Text> ยอดเงินโอนออกพาร์ทเนอร์ {formatBahtAmount(displayTotalPayout)} ฿ + รายได้แอป {formatBahtAmount(yearSummary?.gross_revenue || 0)} ฿ = รวมเป็น {formatBahtAmount(displayTotalPayout + (yearSummary?.gross_revenue || 0))} ฿ เท่ากับยอดเงินที่ลูกค้าชำระเข้าแอปจริงเต็มจำนวน 100%
+                  </>
+                ) : (
+                  <>
+                    <Text style={{ fontWeight: '700' }}>ยอดตามตัวกรองปัจจุบัน:</Text> ยอดเงินโอนออกพาร์ทเนอร์ที่แสดง {formatBahtAmount(displayTotalPayout)} ฿ (เลือก "ทั้งหมด (ทั้งปี)" เพื่อเทียบดุลการเงินครบวงจรประจำปี 100%)
+                  </>
+                )}
               </Text>
             </View>
           </View>

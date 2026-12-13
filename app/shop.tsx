@@ -17,7 +17,13 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../src/lib/supabase';
 import { useCart, type CartItemOption } from '../src/context/CartContext';
-import type { MenuItem, MenuItemOption, StorePromotion } from '../src/types/database.types';
+import type { MenuItem, MenuItemOption, MenuItemOptionGroup, StorePromotion } from '../src/types/database.types';
+import {
+  normalizeItemOptionGroups,
+  toggleOptionInGroup,
+  validateRequiredOptionGroups,
+  flattenSelectedGroupOptions,
+} from '../src/utils/menuOptionGroups';
 import { useUserLocation } from '../src/utils/userLocation';
 import {
   LAUNCH_HUB_COORDINATES,
@@ -81,8 +87,6 @@ function formatReviewDateThai(dateStr?: string): string {
     return '';
   }
 }
-
-const SPICE_OPTIONS = ['ไม่เผ็ดเลย', 'เผ็ดน้อย', 'เผ็ดปกติ', 'เผ็ดมาก (+5฿)'];
 
 export default function ShopDetailScreen() {
   const router = useRouter();
@@ -291,12 +295,12 @@ export default function ShopDetailScreen() {
   const [modalVisible, setModalVisible] = useState(false);
   const [quantity, setQuantity] = useState(1);
   const [selectedOptions, setSelectedOptions] = useState<CartItemOption[]>([]);
+  const [selectedOptionsByGroup, setSelectedOptionsByGroup] = useState<Record<number, CartItemOption[]>>({});
   const [itemNote, setItemNote] = useState('');
   const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
   const [activePromotions, setActivePromotions] = useState<StorePromotion[]>([]);
   const [shopSearch, setShopSearch] = useState('');
   const [menuFilter, setMenuFilter] = useState<'all' | 'recommended' | 'main' | 'drink'>('all');
-  const [selectedSpiciness, setSelectedSpiciness] = useState('เผ็ดปกติ');
 
   useEffect(() => {
     if (!hasValidShopId) {
@@ -350,20 +354,13 @@ export default function ShopDetailScreen() {
           const mapped: MenuItem[] = data.map((item: any) => {
             const opts: MenuItemOption[] = [];
             const groupIds: number[] = [];
-            if (Array.isArray(item.option_groups)) {
-              item.option_groups.forEach((g: any) => {
-                if (g?.id) groupIds.push(Number(g.id));
-                if (Array.isArray(g?.options)) {
-                  g.options.forEach((o: any) => {
-                    opts.push({
-                      id: Number(o.id),
-                      name: o.name,
-                      extra_price: Number(o.extra_price || 0),
-                    });
-                  });
-                }
+            const normalizedGroups = normalizeItemOptionGroups(item.option_groups);
+            normalizedGroups.forEach((g) => {
+              groupIds.push(g.id);
+              g.options.forEach((o) => {
+                opts.push(o);
               });
-            }
+            });
             const stockNorm = normalizeMenuStock(item.track_stock, item.stock_quantity);
             return {
               id: Number(item.id),
@@ -379,6 +376,7 @@ export default function ShopDetailScreen() {
               stock_quantity: stockNorm.stock_quantity,
               sort_order: item.sort_order || 1,
               option_group_ids: groupIds,
+              option_groups: normalizedGroups,
               options: opts.length > 0 ? opts : undefined,
             };
           });
@@ -439,7 +437,7 @@ export default function ShopDetailScreen() {
 
     setQuantity(1);
     setSelectedOptions([]);
-    setSelectedSpiciness('เผ็ดปกติ');
+    setSelectedOptionsByGroup({});
     setItemNote('');
     setModalVisible(true);
   };
@@ -458,6 +456,10 @@ export default function ShopDetailScreen() {
       );
       return;
     }
+    if (item.option_groups?.some((g) => g.is_required || g.min_select > 0)) {
+      openItemModal(item);
+      return;
+    }
     if (cartMerchantId !== liveMerchant.id) {
       setCartMerchant(liveMerchant.id, liveMerchant.name);
     }
@@ -474,6 +476,12 @@ export default function ShopDetailScreen() {
     });
   };
 
+  const selectedGroupsList: MenuItemOptionGroup[] = selectedItem?.option_groups || [];
+  const activeSelectedOptions: CartItemOption[] =
+    selectedGroupsList.length > 0
+      ? flattenSelectedGroupOptions(selectedGroupsList, selectedOptionsByGroup)
+      : selectedOptions;
+
   const handleConfirmAddToCart = () => {
     if (!selectedItem || !liveMerchant) return;
     const maxCanAdd = getMaxOrderableQuantity(selectedItem, getQtyInCartForItem(selectedItem.id));
@@ -484,23 +492,21 @@ export default function ShopDetailScreen() {
       );
       return;
     }
-    const spiceIdx = Math.max(0, SPICE_OPTIONS.indexOf(selectedSpiciness));
-    const spiceExtra = selectedSpiciness.includes('5') ? 5 : 0;
-    const spiceOption: CartItemOption = {
-      id: 99001 + spiceIdx,
-      name: `ความเผ็ด: ${selectedSpiciness}`,
-      extra_price: spiceExtra,
-    };
-    const combined = [spiceOption, ...selectedOptions];
+    if (selectedGroupsList.length > 0) {
+      const validation = validateRequiredOptionGroups(selectedGroupsList, selectedOptionsByGroup);
+      if (!validation.ok) {
+        showAlert('กรุณาเลือกตัวเลือกบังคับ', `กรุณาเลือก: ${validation.missingGroupNames.join(', ')}`);
+        return;
+      }
+    }
     if (cartMerchantId !== liveMerchant.id) {
       setCartMerchant(liveMerchant.id, liveMerchant.name);
     }
-    addItem(selectedItem, quantity, combined, itemNote.trim());
+    addItem(selectedItem, quantity, activeSelectedOptions, itemNote.trim());
     setModalVisible(false);
   };
 
-  const spiceExtra = selectedSpiciness.includes('5') ? 5 : 0;
-  const modalOptionsTotal = selectedOptions.reduce((sum, o) => sum + o.extra_price, 0) + spiceExtra;
+  const modalOptionsTotal = activeSelectedOptions.reduce((sum, o) => sum + Number(o.extra_price || 0), 0);
   const modalLineTotal = selectedItem ? (selectedItem.price + modalOptionsTotal) * quantity : 0;
 
   const filteredMenuItems = menuItems.filter((item) => {
@@ -1026,31 +1032,63 @@ export default function ShopDetailScreen() {
                   />
                   <Text style={styles.modalDishDesc}>{selectedItem.description}</Text>
 
-                  <Text style={styles.optionsSectionHeader}>ระดับความเผ็ด / รสชาติ (บังคับเลือก 1 อย่าง)</Text>
-                  <View style={{ marginBottom: 8 }}>
-                    {SPICE_OPTIONS.map((spice) => {
-                      const isSelected = selectedSpiciness === spice;
-                      return (
-                        <TouchableOpacity
-                          key={spice}
-                          style={[styles.optionRow, isSelected && styles.optionRowActive]}
-                          onPress={() => setSelectedSpiciness(spice)}
-                          activeOpacity={0.8}
-                        >
-                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                            <View style={[styles.radioCircle, isSelected && styles.radioCircleActive]}>
-                              {isSelected && <View style={styles.radioDot} />}
-                            </View>
-                            <Text style={styles.optionName}>{spice}</Text>
-                          </View>
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </View>
+                  {selectedItem.option_groups && selectedItem.option_groups.length > 0 ? (
+                    selectedItem.option_groups.map((group) => {
+                      const isSingle = group.max_select === 1;
+                      const isReq = group.is_required || group.min_select > 0;
+                      const currentGroupSelected = selectedOptionsByGroup[group.id] || [];
+                      const ruleText = isReq
+                        ? isSingle
+                          ? 'บังคับเลือก 1 อย่าง'
+                          : `บังคับเลือกอย่างน้อย ${Math.max(1, group.min_select)} อย่าง`
+                        : isSingle
+                          ? 'เลือกได้ 1 อย่าง • ไม่บังคับ'
+                          : `เลือกได้สูงสุด ${group.max_select} อย่าง • ไม่บังคับ`;
 
-                  {Array.isArray(selectedItem.options) && selectedItem.options.length > 0 && (
+                      return (
+                        <View key={group.id} style={{ marginBottom: 8 }}>
+                          <Text style={styles.optionsSectionHeader}>
+                            {group.name} ({ruleText})
+                          </Text>
+                          {group.options.map((opt) => {
+                            const checked = currentGroupSelected.some((o) => o.id === opt.id);
+                            return (
+                              <TouchableOpacity
+                                key={opt.id}
+                                style={[styles.optionRow, checked && styles.optionRowActive]}
+                                onPress={() =>
+                                  setSelectedOptionsByGroup((prev) =>
+                                    toggleOptionInGroup(prev, group, opt)
+                                  )
+                                }
+                                activeOpacity={0.8}
+                              >
+                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                                  {isSingle ? (
+                                    <View style={[styles.radioCircle, checked && styles.radioCircleActive]}>
+                                      {checked && <View style={styles.radioDot} />}
+                                    </View>
+                                  ) : (
+                                    <View style={[styles.checkboxBox, checked && styles.checkboxBoxActive]}>
+                                      {checked && (
+                                        <Text style={{ color: '#111827', fontSize: 11, ...makeFontStyle('900') }}>
+                                          ✓
+                                        </Text>
+                                      )}
+                                    </View>
+                                  )}
+                                  <Text style={styles.optionName}>{opt.name}</Text>
+                                </View>
+                                <Text style={styles.optionPrice}>+฿{opt.extra_price}</Text>
+                              </TouchableOpacity>
+                            );
+                          })}
+                        </View>
+                      );
+                    })
+                  ) : Array.isArray(selectedItem.options) && selectedItem.options.length > 0 ? (
                     <>
-                      <Text style={styles.optionsSectionHeader}>ท็อปปิ้งเพิ่มเติม (เลือกได้หลายอย่าง)</Text>
+                      <Text style={styles.optionsSectionHeader}>ตัวเลือกเสริม (ไม่บังคับ)</Text>
                       {selectedItem.options.map((opt: CartItemOption) => {
                         const checked = selectedOptions.some((o) => o.id === opt.id);
                         return (
@@ -1071,12 +1109,12 @@ export default function ShopDetailScreen() {
                         );
                       })}
                     </>
-                  )}
+                  ) : null}
 
                   <Text style={styles.optionsSectionHeader}>หมายเหตุถึงร้านค้า</Text>
                   <TextInput
                     style={styles.noteInput}
-                    placeholder="เช่น เผ็ดน้อย, ไม่ใส่ผักชี, แยกน้ำซุป..."
+                    placeholder="เช่น แยกน้ำแข็ง, ไม่ใส่ผักชี, แยกน้ำซุป..."
                     placeholderTextColor="#9CA3AF"
                     value={itemNote}
                     onChangeText={setItemNote}

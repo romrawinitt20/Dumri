@@ -294,6 +294,25 @@ export default function MerchantLaundryControlScreen() {
     }
   };
 
+  if (!loading && config && config.businessType !== 'laundry') {
+    return (
+      <SafeAreaView style={styles.safeContainer} edges={['top']}>
+        <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24, gap: 10 }}>
+          <Text style={{ fontSize: 38 }}>🍲</Text>
+          <Text style={{ fontSize: 16, color: '#0F172A', ...makeFontStyle('800'), textAlign: 'center' }}>
+            บัญชีนี้ลงทะเบียนเป็นร้านค้าอาหาร/เครื่องดื่ม ไม่ใช่ร้านซัก-อบผ้า
+          </Text>
+          <TouchableOpacity
+            onPress={() => router.replace('/(merchant)' as any)}
+            style={{ backgroundColor: '#0F172A', paddingHorizontal: 18, paddingVertical: 10, borderRadius: 10 }}
+          >
+            <Text style={{ color: '#FACC15', ...makeFontStyle('800') }}>กลับหน้าหลักร้านค้า</Text>
+          </TouchableOpacity>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
   return (
     <SafeAreaView style={styles.safeContainer} edges={['top']}>
       {/* Style A Clean Header */}

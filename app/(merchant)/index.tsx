@@ -17,6 +17,7 @@ import { useRouter } from 'expo-router';
 import { useAuth } from '../../src/context/AuthContext';
 import { supabase } from '../../src/lib/supabase';
 import { DemoStore } from '../../src/services/demoStore';
+import { LaundryService } from '../../src/services/laundryService';
 import { useOrderRealtime } from '../../src/hooks/useOrderRealtime';
 import { getMerchantGpTier, calculateMerchantPlatformFee } from '../../src/utils/pricing';
 import { TabIcon, type TabIconName } from '../../src/components/TabIcon';
@@ -130,6 +131,7 @@ export default function MerchantHomeScreen() {
         setDeviceTimeLabel(evalStatus.deviceTimeHHMM);
 
         let resolvedAvg = 0;
+        let resolvedBizType: 'food' | 'laundry' = 'food';
         try {
           const { data: mProf } = await supabase
             .from('merchant_profiles')
@@ -138,7 +140,8 @@ export default function MerchantHomeScreen() {
             .maybeSingle();
           if (mProf) {
             if (mProf.shop_name) setShopName(mProf.shop_name);
-            setBusinessType(mProf.business_type === 'laundry' ? 'laundry' : 'food');
+            resolvedBizType = mProf.business_type === 'laundry' ? 'laundry' : 'food';
+            setBusinessType(resolvedBizType);
             if (typeof mProf.rating_avg === 'number' && mProf.rating_count > 0) {
               resolvedAvg = Number(mProf.rating_avg);
               setAvgRating(resolvedAvg);
@@ -153,51 +156,91 @@ export default function MerchantHomeScreen() {
           setPrinterStatus(detected.status);
         } catch {}
 
-        // 4. Stock alerts summary
-        try {
-          const menuItems = await MenuService.getMenuItems(merchantId);
-          setLowStockCount(menuItems.filter((it) => isMenuItemLowStock(it)).length);
-          setOutOfStockCount(
-            menuItems.filter((it) => it.track_stock === true && isMenuItemSoldOut(it)).length
-          );
-        } catch {}
+        // 4. Stock alerts summary (Food shops only — Laundry shops have no menu/stock)
+        if (resolvedBizType !== 'laundry') {
+          try {
+            const menuItems = await MenuService.getMenuItems(merchantId);
+            setLowStockCount(menuItems.filter((it) => isMenuItemLowStock(it)).length);
+            setOutOfStockCount(
+              menuItems.filter((it) => it.track_stock === true && isMenuItemSoldOut(it)).length
+            );
+          } catch {}
+        } else {
+          setLowStockCount(0);
+          setOutOfStockCount(0);
+        }
 
         // 5. Effective GP tier + Orders & Today KPIs (Real data only)
         const resolvedTier = await PlatformSettingsService.resolveMerchantEffectiveTier(merchantId);
         setEffectiveTier(resolvedTier);
 
-        const allOrders = await DemoStore.getOrders();
-        const myOrders = allOrders.filter((o) => o.merchant_id === merchantId);
-
         const now = new Date();
         const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-        const todayList = myOrders.filter((o) => {
-          const t = o.placed_at ? new Date(o.placed_at).getTime() : 0;
-          return t >= startOfToday;
-        });
-
-        const validToday = todayList.filter(
-          (o) => o.status !== 'cancelled' && o.status !== 'merchant_rejected'
+        const myOrders = await DemoStore.getOrders().then((all) =>
+          all.filter((o) => o.merchant_id === merchantId)
         );
-        const gross = validToday.reduce((sum, o) => sum + Number(o.subtotal || 0), 0);
-        const net = validToday.reduce((sum, o) => {
-          if (typeof o.merchant_payout === 'number' && o.merchant_payout > 0) {
-            return sum + o.merchant_payout;
-          }
-          const sub = Number(o.subtotal || 0);
-          const gp = (sub * resolvedTier.gpPercent) / 100;
-          const fee = resolvedTier.merchantFeeAmount;
-          return sum + Math.max(0, sub - gp - fee);
-        }, 0);
 
-        setTodaySales(Number(gross.toFixed(2)));
-        setTodayNet(Number(net.toFixed(2)));
-        setTodayOrderCount(validToday.length);
+        if (resolvedBizType === 'laundry') {
+          const laundryOrders = await LaundryService.listMerchantOrders(merchantId);
+          const todayLaundry = laundryOrders.filter((o) => {
+            const t = o.created_at ? new Date(o.created_at).getTime() : 0;
+            return t >= startOfToday && o.status !== 'cancelled';
+          });
+          const grossL = todayLaundry.reduce(
+            (sum, o) =>
+              sum +
+              Number(o.wash_coin_fee || 0) +
+              Number(o.dry_coin_fee || 0) +
+              Number(o.sachet_total || 0) +
+              Number(o.service_fee || 0),
+            0
+          );
+          const netL = todayLaundry.reduce((sum, o) => sum + Number(o.merchant_payout || 0), 0);
+          setTodaySales(Number(grossL.toFixed(2)));
+          setTodayNet(Number(netL.toFixed(2)));
+          setTodayOrderCount(todayLaundry.length);
+          const waitingLaundry = laundryOrders
+            .filter((o) => o.status === 'pending_washer')
+            .map((o) => ({
+              ...o,
+              subtotal:
+                Number(o.wash_coin_fee || 0) +
+                Number(o.dry_coin_fee || 0) +
+                Number(o.sachet_total || 0) +
+                Number(o.service_fee || 0),
+            }));
+          setPendingOrders(waitingLaundry);
+          setCancelledCount(laundryOrders.filter((o) => o.status === 'cancelled').length);
+        } else {
+          const todayList = myOrders.filter((o) => {
+            const t = o.placed_at ? new Date(o.placed_at).getTime() : 0;
+            return t >= startOfToday;
+          });
 
-        const waiting = myOrders.filter((o) => o.status === 'placed');
-        setPendingOrders(waiting);
+          const validToday = todayList.filter(
+            (o) => o.status !== 'cancelled' && o.status !== 'merchant_rejected'
+          );
+          const gross = validToday.reduce((sum, o) => sum + Number(o.subtotal || 0), 0);
+          const net = validToday.reduce((sum, o) => {
+            if (typeof o.merchant_payout === 'number' && o.merchant_payout > 0) {
+              return sum + o.merchant_payout;
+            }
+            const sub = Number(o.subtotal || 0);
+            const gp = (sub * resolvedTier.gpPercent) / 100;
+            const fee = resolvedTier.merchantFeeAmount;
+            return sum + Math.max(0, sub - gp - fee);
+          }, 0);
 
-        // 6. Real store quality score (based on actual reviews & merchant rejection rate)
+          setTodaySales(Number(gross.toFixed(2)));
+          setTodayNet(Number(net.toFixed(2)));
+          setTodayOrderCount(validToday.length);
+
+          const waiting = myOrders.filter((o) => o.status === 'placed');
+          setPendingOrders(waiting);
+          setCancelledCount(myOrders.filter((o) => o.status === 'merchant_rejected').length);
+        }
+
+        // 6. Real store quality score (based on actual reviews & rejection rate)
         const reviews = await DemoStore.getReviews();
         const myReviews = reviews.filter((r) => r.merchant_id === merchantId);
         if (myReviews.length > 0) {
@@ -209,7 +252,6 @@ export default function MerchantHomeScreen() {
         }
 
         const rejected = myOrders.filter((o) => o.status === 'merchant_rejected').length;
-        setCancelledCount(rejected);
         const totalEvaluated = Math.max(1, myOrders.length);
         const rejectPenalty = myOrders.length > 0 ? Math.min(30, Math.round((rejected / totalEvaluated) * 100)) : 0;
         const ratingBonus = myReviews.length > 0 ? Math.round(((resolvedAvg - 3) / 2) * 20) : 0;
@@ -341,37 +383,35 @@ export default function MerchantHomeScreen() {
   const hubTiles: HubTile[] = [
     {
       id: 'store-info',
-      label: 'ข้อมูลร้านค้า',
+      label: businessType === 'laundry' ? 'ข้อมูลร้านซัก-อบ' : 'ข้อมูลร้านค้า',
       icon: 'shopSales',
       iconColor: MERCHANT_COLORS.teal,
       tileBg: MERCHANT_COLORS.tealBg,
       onPress: () => router.push('/(merchant)/profile' as any),
     },
-    {
-      id: 'menu',
-      label: businessType === 'laundry' ? 'งาน & ถังซัก-อบ' : 'เมนู & สต็อก',
-      icon: 'menu',
-      iconColor: MERCHANT_COLORS.goldDark,
-      tileBg: MERCHANT_COLORS.goldSoft,
-      badgeText: businessType === 'laundry' ? undefined : stockAlertBadge,
-      badgeColor: outOfStockCount > 0 ? MERCHANT_COLORS.red : MERCHANT_COLORS.amber,
-      onPress: () =>
-        router.push(
-          businessType === 'laundry' ? ('/(merchant)/laundry' as any) : ('/(merchant)/menu' as any)
-        ),
-    },
-    ...(businessType !== 'laundry'
+    ...(businessType === 'laundry'
       ? [
           {
-            id: 'laundry-portal',
-            label: 'บริการซัก-อบผ้า',
+            id: 'laundry-jobs',
+            label: 'งานซัก-อบ & ถังซัก',
             icon: 'clock' as TabIconName,
             iconColor: '#0284C7',
             tileBg: '#E0F2FE',
             onPress: () => router.push('/(merchant)/laundry' as any),
           },
         ]
-      : []),
+      : [
+          {
+            id: 'menu',
+            label: 'เมนู & สต็อก',
+            icon: 'menu' as TabIconName,
+            iconColor: MERCHANT_COLORS.goldDark,
+            tileBg: MERCHANT_COLORS.goldSoft,
+            badgeText: stockAlertBadge,
+            badgeColor: outOfStockCount > 0 ? MERCHANT_COLORS.red : MERCHANT_COLORS.amber,
+            onPress: () => router.push('/(merchant)/menu' as any),
+          },
+        ]),
     ...(isOwner
       ? [
           {
@@ -646,7 +686,13 @@ export default function MerchantHomeScreen() {
         {pendingOrders.length > 0 && (
           <TouchableOpacity
             style={styles.pendingBanner}
-            onPress={() => router.push('/(merchant)/orders' as any)}
+            onPress={() =>
+              router.push(
+                businessType === 'laundry'
+                  ? ('/(merchant)/laundry' as any)
+                  : ('/(merchant)/orders' as any)
+              )
+            }
             activeOpacity={0.88}
           >
             <View style={styles.pendingPulseDot} />
@@ -704,7 +750,9 @@ export default function MerchantHomeScreen() {
             <View style={{ flex: 1 }}>
               <Text style={styles.fairRuleTitle}>นโยบายยุติธรรม DUMRI พาร์ทเนอร์</Text>
               <Text style={styles.fairRuleDesc}>
-                ระดับ{currentTier.tierName} (GP {currentTier.gpPercent}% + ค่าระบบ ฿{currentTier.merchantFeeAmount}) • ไม่มีค่าโฆษณาแฝง • โอนตามยอดแจ้งถอนจริง (ยอดก่อนสรุปรายวันถอนได้ตลอด ยอดวันนี้ถอนได้พรุ่งนี้)
+                {businessType === 'laundry'
+                  ? `บริการซัก-อบผ้า DUMRI Laundry • ค่าเครื่องซัก-อบ & ซองน้ำยา GP 0% • ค่าระบบ ฿${currentTier.merchantFeeAmount}/ออเดอร์ • ไม่มีค่าโฆษณาแฝง • โอนตามยอดแจ้งถอนจริง`
+                  : `ระดับ${currentTier.tierName} (GP ${currentTier.gpPercent}% + ค่าระบบ ฿${currentTier.merchantFeeAmount}) • ไม่มีค่าโฆษณาแฝง • โอนตามยอดแจ้งถอนจริง (ยอดก่อนสรุปรายวันถอนได้ตลอด ยอดวันนี้ถอนได้พรุ่งนี้)`}
               </Text>
             </View>
           </View>

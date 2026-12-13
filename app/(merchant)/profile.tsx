@@ -585,7 +585,11 @@ export default function MerchantProfileScreen() {
       {section === 'info' && (
         <ScrollView style={styles.scrollView} contentContainerStyle={styles.formScrollContent}>
           <View style={styles.formCard}>
-            <Text style={styles.formSectionTitle}>ข้อมูลร้านค้าทั่วไป</Text>
+            <Text style={styles.formSectionTitle}>
+              {originalProfile?.business_type === 'laundry'
+                ? 'ข้อมูลร้านซัก-อบผ้าทั่วไป'
+                : 'ข้อมูลร้านค้าทั่วไป'}
+            </Text>
 
             <Text style={styles.fieldLabel}>ชื่อร้านค้า *</Text>
             <TextInput
@@ -596,16 +600,20 @@ export default function MerchantProfileScreen() {
               placeholderTextColor={MERCHANT_COLORS.textSubtle}
             />
 
-            <Text style={styles.fieldLabel}>หมวดหมู่ร้านอาหาร</Text>
-            <CompactSelectDropdown
-              label="เลือกหมวดหมู่"
-              value={category}
-              options={FOOD_CATEGORIES.map((c) => ({ label: c, value: c }))}
-              onSelect={setCategory}
-            />
+            {originalProfile?.business_type !== 'laundry' && (
+              <>
+                <Text style={styles.fieldLabel}>หมวดหมู่ร้านอาหาร</Text>
+                <CompactSelectDropdown
+                  label="เลือกหมวดหมู่"
+                  value={category}
+                  options={FOOD_CATEGORIES.map((c) => ({ label: c, value: c }))}
+                  onSelect={setCategory}
+                />
 
-            <Text style={styles.fieldLabel}>เวลาเตรียมอาหารโดยประมาณ</Text>
-            <PrepTimeSelectDropdown value={prepTimeMin} onChange={setPrepTimeMin} />
+                <Text style={styles.fieldLabel}>เวลาเตรียมอาหารโดยประมาณ</Text>
+                <PrepTimeSelectDropdown value={prepTimeMin} onChange={setPrepTimeMin} />
+              </>
+            )}
 
             <Text style={styles.fieldLabel}>รายละเอียดร้าน</Text>
             <TextInput

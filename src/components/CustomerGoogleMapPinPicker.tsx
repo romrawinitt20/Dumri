@@ -316,8 +316,18 @@ export function CustomerGoogleMapPinPicker({
 
   // Sync external shop pin coordinate/name changes without reloading iframe
   useEffect(() => {
-    if (typeof shopLat !== 'number' || typeof shopLng !== 'number') return;
-    if (isNaN(shopLat) || isNaN(shopLng)) return;
+    if (
+      typeof shopLat !== 'number' ||
+      typeof shopLng !== 'number' ||
+      isNaN(shopLat) ||
+      isNaN(shopLng)
+    ) {
+      if (currentShopCoordsRef.current) {
+        currentShopCoordsRef.current = null;
+        postToMap({ type: 'DUMRI_CLEAR_SHOP_LOCATION' });
+      }
+      return;
+    }
 
     const nextSLat = roundCoord(shopLat);
     const nextSLng = roundCoord(shopLng);
@@ -740,22 +750,33 @@ export function CustomerGoogleMapPinPicker({
       zIndexOffset: 1000
     }).addTo(map);
 
-    if (hasShop) {
-      shopMarker = L.marker(shopPos, {
-        draggable: true,
-        icon: L.divIcon({
-          className: '',
-          html: buildShopHtml(shopTitle),
-          iconSize: [0, 0],
-          iconAnchor: [0, 0]
-        }),
-        zIndexOffset: 950
-      }).addTo(map);
+    function ensureShopMarker(latVal, lngVal, titleVal) {
+      hasShop = true;
+      var sLat = Number(Number(latVal).toFixed(6));
+      var sLng = Number(Number(lngVal).toFixed(6));
+      shopPos = [sLat, sLng];
+      if (titleVal) shopTitle = String(titleVal);
+      if (!shopMarker) {
+        shopMarker = L.marker(shopPos, {
+          draggable: true,
+          icon: L.divIcon({
+            className: '',
+            html: buildShopHtml(shopTitle),
+            iconSize: [0, 0],
+            iconAnchor: [0, 0]
+          }),
+          zIndexOffset: activeTarget === 'shop' ? 1100 : 950
+        }).addTo(map);
 
-      shopMarker.on('dragend', function(e) {
-        var p = e.target.getLatLng();
-        moveShopPinTo(p.lat, p.lng, true, false);
-      });
+        shopMarker.on('dragend', function(e) {
+          var p = e.target.getLatLng();
+          moveShopPinTo(p.lat, p.lng, true, false);
+        });
+      }
+    }
+
+    if (hasShop) {
+      ensureShopMarker(shopPos[0], shopPos[1], shopTitle);
     }
 
     function haversineMeters(lat1, lng1, lat2, lng2) {
@@ -1173,7 +1194,8 @@ export function CustomerGoogleMapPinPicker({
     });
 
     map.on('click', function(e) {
-      if (activeTarget === 'shop' && hasShop && shopMarker) {
+      if (activeTarget === 'shop') {
+        ensureShopMarker(e.latlng.lat, e.latlng.lng, shopTitle);
         moveShopPinTo(e.latlng.lat, e.latlng.lng, true, false);
       } else {
         moveCustomerPinTo(e.latlng.lat, e.latlng.lng, true, false, null, false, null);
@@ -1187,7 +1209,8 @@ export function CustomerGoogleMapPinPicker({
         var gLng = pos.coords.longitude;
         var gAcc = pos.coords.accuracy;
         map.setView([gLat, gLng], Math.max(map.getZoom(), 17));
-        if (activeTarget === 'shop' && hasShop && shopMarker) {
+        if (activeTarget === 'shop') {
+          ensureShopMarker(gLat, gLng, shopTitle);
           moveShopPinTo(gLat, gLng, false, false);
         } else {
           isPinLocked = false;
@@ -1277,12 +1300,22 @@ export function CustomerGoogleMapPinPicker({
       } else if (data.type === 'DUMRI_SET_SHOP_LOCATION') {
         var sLat = Number(data.lat);
         var sLng = Number(data.lng);
-        if (!isNaN(sLat) && !isNaN(sLng) && hasShop && shopMarker) {
+        if (!isNaN(sLat) && !isNaN(sLng)) {
+          var wasMissing = !shopMarker;
+          ensureShopMarker(sLat, sLng, data.shopName);
           var sDist = Math.hypot(shopPos[0] - sLat, shopPos[1] - sLng);
-          if (sDist > 0.000005) {
+          if (wasMissing || sDist > 0.000005) {
             moveShopPinTo(sLat, sLng, !data.skipPan, true, data.shopName);
           }
         }
+      } else if (data.type === 'DUMRI_CLEAR_SHOP_LOCATION') {
+        hasShop = false;
+        latestRoadKm = null;
+        if (shopMarker) {
+          map.removeLayer(shopMarker);
+          shopMarker = null;
+        }
+        routeGroup.clearLayers();
       } else if (data.type === 'DUMRI_SET_SHOP_LABEL' && hasShop && shopMarker && data.shopName) {
         shopTitle = String(data.shopName);
         shopMarker.setIcon(L.divIcon({

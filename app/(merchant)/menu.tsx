@@ -16,6 +16,7 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
+import { supabase } from '../../src/lib/supabase';
 import { useAuth } from '../../src/context/AuthContext';
 import { DumriSwitch } from '../../src/components/DumriSwitch';
 import { MenuService, type MerchantMenuCategory } from '../../src/services/menuService';
@@ -98,6 +99,7 @@ export default function MerchantMenuScreen() {
   const [savedCategories, setSavedCategories] = useState<MerchantMenuCategory[]>([]);
   const [optionGroups, setOptionGroups] = useState<StoreOptionGroup[]>([]);
   const [loading, setLoading] = useState(true);
+  const [isLaundryStore, setIsLaundryStore] = useState(false);
 
   // Add/Edit Menu Item Modal State
   const [itemModalVisible, setItemModalVisible] = useState(false);
@@ -143,6 +145,18 @@ export default function MerchantMenuScreen() {
     }
     setLoading(true);
     try {
+      const { data: bizRow } = await supabase
+        .from('merchant_profiles')
+        .select('business_type')
+        .eq('user_id', merchantId)
+        .maybeSingle();
+      if (bizRow?.business_type === 'laundry') {
+        setIsLaundryStore(true);
+        setLoading(false);
+        router.replace('/(merchant)' as any);
+        return;
+      }
+      setIsLaundryStore(false);
       const [items, groups, cats] = await Promise.all([
         MenuService.getMenuItems(merchantId),
         MenuService.getOptionGroups(merchantId),
@@ -570,6 +584,25 @@ export default function MerchantMenuScreen() {
       setSavingGroup(false);
     }
   };
+
+  if (isLaundryStore) {
+    return (
+      <SafeAreaView style={styles.safeContainer}>
+        <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24, gap: 10 }}>
+          <Text style={{ fontSize: 38 }}>🧺</Text>
+          <Text style={{ fontSize: 16, color: '#0F172A', ...makeFontStyle('800'), textAlign: 'center' }}>
+            บัญชีนี้เป็นร้านซัก-อบผ้า (ไม่มีเมนูอาหาร)
+          </Text>
+          <TouchableOpacity
+            onPress={() => router.replace('/(merchant)/laundry' as any)}
+            style={{ backgroundColor: '#0F172A', paddingHorizontal: 18, paddingVertical: 10, borderRadius: 10 }}
+          >
+            <Text style={{ color: '#FACC15', ...makeFontStyle('800') }}>ไปหน้างานซัก-อบผ้า</Text>
+          </TouchableOpacity>
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView style={styles.safeContainer}>

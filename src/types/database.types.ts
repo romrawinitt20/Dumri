@@ -59,6 +59,7 @@ export type MerchantProfile = {
   bank_name: string | null;
   bank_account: string | null;
   bank_account_name?: string | null;
+  business_type?: 'food' | 'laundry';
   storefront_image_url?: string | null;
   id_card_photo_url?: string | null;
   passbook_photo_url?: string | null;
@@ -202,6 +203,15 @@ export type MenuItemOption = {
   extra_price: number;
 };
 
+export type MenuItemOptionGroup = {
+  id: number;
+  name: string;
+  is_required: boolean;
+  min_select: number;
+  max_select: number;
+  options: MenuItemOption[];
+};
+
 export type StoreOptionGroup = {
   id: number;
   merchant_id: number;
@@ -226,6 +236,7 @@ export type MenuItem = {
   stock_quantity?: number | null;
   sort_order: number;
   option_group_ids?: number[];
+  option_groups?: MenuItemOptionGroup[];
   options?: MenuItemOption[];
   original_price?: number;
   discounted_price?: number;

@@ -11,7 +11,9 @@ import {
 import { useAuth } from '../../src/context/AuthContext';
 import { TabIcon, type TabIconName } from '../../src/components/TabIcon';
 import { makeFontStyle } from '../../src/theme/typography';
+import { supabase } from '../../src/lib/supabase';
 import { DemoStore } from '../../src/services/demoStore';
+import { LaundryService } from '../../src/services/laundryService';
 import { MERCHANT_COLORS } from '../../src/constants/merchantTheme';
 import { useMerchantStaffSession } from '../../src/hooks/useMerchantStaffSession';
 import { getSafeTabBarPaddingBottom } from '../../src/hooks/useSafeSheetPadding';
@@ -21,13 +23,15 @@ import {
 } from '../../src/services/orderVoiceAlertService';
 import { isRoleAllowedInCurrentApp, isSingleRoleApp } from '../../src/config/appVariant';
 
-const SUB_PAGE_ROUTES = new Set(['reviews', 'profile', 'settings', 'staff', 'laundry']);
+const FOOD_SUB_PAGE_ROUTES = new Set(['reviews', 'profile', 'settings', 'staff', 'laundry']);
+const LAUNDRY_SUB_PAGE_ROUTES = new Set(['reviews', 'profile', 'settings', 'staff', 'orders', 'menu']);
 
 export default function MerchantTabsLayout() {
   const { session, profile, loading, signOut } = useAuth();
   const { isOwner, can } = useMerchantStaffSession();
   const router = useRouter();
   const [activeOrderBadge, setActiveOrderBadge] = useState<number>(0);
+  const [businessType, setBusinessType] = useState<'food' | 'laundry'>('food');
 
   const hasRealJwt = Boolean(session?.access_token && !session.access_token.startsWith('token-'));
 
@@ -86,26 +90,57 @@ export default function MerchantTabsLayout() {
     setupBackgroundAudioAndChannel();
 
     const currentMerchantId = profile.id;
+    let active = true;
+    let currentBizType: 'food' | 'laundry' = 'food';
 
-    const refreshBadge = async () => {
+    const refreshBadge = async (bizOverride?: 'food' | 'laundry') => {
+      const effectiveType = bizOverride ?? currentBizType;
       try {
-        const allOrders = await DemoStore.getOrders();
-        const activeCount = allOrders.filter(
-          (o) =>
-            o.merchant_id === currentMerchantId &&
-            (o.status === 'placed' || o.status === 'merchant_accepted' || o.status === 'preparing')
-        ).length;
-        setActiveOrderBadge(activeCount);
+        if (effectiveType === 'laundry') {
+          const lOrders = await LaundryService.listMerchantOrders(currentMerchantId);
+          const activeCount = lOrders.filter((o) =>
+            [
+              'pending_washer',
+              'pickup_in_progress',
+              'received_inspecting_payment',
+              'waiting_machine',
+              'washing',
+              'drying',
+            ].includes(o.status)
+          ).length;
+          if (active) setActiveOrderBadge(activeCount);
+        } else {
+          const allOrders = await DemoStore.getOrders();
+          const activeCount = allOrders.filter(
+            (o) =>
+              o.merchant_id === currentMerchantId &&
+              (o.status === 'placed' || o.status === 'merchant_accepted' || o.status === 'preparing')
+          ).length;
+          if (active) setActiveOrderBadge(activeCount);
+        }
       } catch {}
     };
 
-    refreshBadge();
+    supabase
+      .from('merchant_profiles')
+      .select('business_type')
+      .eq('user_id', currentMerchantId)
+      .maybeSingle()
+      .then(({ data: mp }) => {
+        if (!active) return;
+        currentBizType = mp?.business_type === 'laundry' ? 'laundry' : 'food';
+        setBusinessType(currentBizType);
+        void refreshBadge(currentBizType);
+      });
+
+    void refreshBadge();
 
     // Global order listener for Merchant Portal (strictly scoped to this merchant)
     const unsubscribeDemo = DemoStore.subscribeOrders(async (order, action) => {
+      if (currentBizType === 'laundry') return;
       const isMyMerchant = order.merchant_id === currentMerchantId;
       if (isMyMerchant) {
-        refreshBadge();
+        refreshBadge('food');
       }
       if (isMyMerchant && (action === 'created' || order.status === 'placed')) {
         await OrderVoiceAlertService.triggerMerchantOrderAlert({
@@ -118,8 +153,16 @@ export default function MerchantTabsLayout() {
       }
     });
 
+    const unsubscribeLaundry = LaundryService.subscribeLaundryOrders((updated) => {
+      if (Number(updated.merchant_id) === currentMerchantId && currentBizType === 'laundry') {
+        void refreshBadge('laundry');
+      }
+    });
+
     return () => {
+      active = false;
       unsubscribeDemo();
+      unsubscribeLaundry();
     };
   }, [session, profile?.id, profile?.role, profile?.status, loading]);
 
@@ -153,33 +196,59 @@ export default function MerchantTabsLayout() {
     label: string;
     icon: TabIconName;
     badge?: number;
-  }> = [
-    {
-      name: 'orders',
-      label: 'คำสั่งซื้อ',
-      icon: 'orders',
-      badge: activeOrderBadge > 0 ? activeOrderBadge : undefined,
-    },
-    {
-      name: 'index',
-      label: 'ร้านค้า/สาขา',
-      icon: 'shop',
-    },
-    {
-      name: 'menu',
-      label: 'เมนู',
-      icon: 'menu',
-    },
-    ...(showReportsTab
+  }> =
+    businessType === 'laundry'
       ? [
           {
-            name: 'reports',
-            label: isOwner ? 'กระเป๋าเงิน' : 'ข้อมูลเชิงลึก',
-            icon: (isOwner ? 'wallet' : 'chart') as TabIconName,
+            name: 'laundry',
+            label: 'งานซัก-อบ',
+            icon: 'orders',
+            badge: activeOrderBadge > 0 ? activeOrderBadge : undefined,
           },
+          {
+            name: 'index',
+            label: 'ร้านซัก/สาขา',
+            icon: 'shop',
+          },
+          ...(showReportsTab
+            ? [
+                {
+                  name: 'reports',
+                  label: isOwner ? 'กระเป๋าเงิน' : 'ข้อมูลเชิงลึก',
+                  icon: (isOwner ? 'wallet' : 'chart') as TabIconName,
+                },
+              ]
+            : []),
         ]
-      : []),
-  ];
+      : [
+          {
+            name: 'orders',
+            label: 'คำสั่งซื้อ',
+            icon: 'orders',
+            badge: activeOrderBadge > 0 ? activeOrderBadge : undefined,
+          },
+          {
+            name: 'index',
+            label: 'ร้านค้า/สาขา',
+            icon: 'shop',
+          },
+          {
+            name: 'menu',
+            label: 'เมนู',
+            icon: 'menu',
+          },
+          ...(showReportsTab
+            ? [
+                {
+                  name: 'reports',
+                  label: isOwner ? 'กระเป๋าเงิน' : 'ข้อมูลเชิงลึก',
+                  icon: (isOwner ? 'wallet' : 'chart') as TabIconName,
+                },
+              ]
+            : []),
+        ];
+
+  const hiddenSubPages = businessType === 'laundry' ? LAUNDRY_SUB_PAGE_ROUTES : FOOD_SUB_PAGE_ROUTES;
 
   return (
     <Tabs
@@ -190,9 +259,9 @@ export default function MerchantTabsLayout() {
         const focusedRoute = state.routes[state.index];
         const focusedName = focusedRoute?.name || 'index';
 
-        // Hide bottom tab bar on full-screen sub-pages (Profile, Reviews, Settings, Staff)
+        // Hide bottom tab bar on full-screen sub-pages
         // while keeping all routes declared & reachable without Expo Router v58 hidden redirects.
-        if (SUB_PAGE_ROUTES.has(focusedName)) {
+        if (hiddenSubPages.has(focusedName)) {
           return null;
         }
 

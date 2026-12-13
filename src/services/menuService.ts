@@ -1,7 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../lib/supabase';
 import { StorageUploadService } from './storageUploadService';
-import type { MenuItem, MenuItemOption, StoreOptionGroup } from '../types/database.types';
+import type { MenuItem, MenuItemOption, MenuItemOptionGroup, StoreOptionGroup } from '../types/database.types';
+import { normalizeItemOptionGroups } from '../utils/menuOptionGroups';
 import {
   normalizeMenuStock,
   validateOrderItemsStock,
@@ -301,7 +302,7 @@ export const MenuService = {
   },
 
   // ----------------------------------------------------
-  // Option Groups Management (Scoped per merchantId)
+  // Option Groups Management (Scoped per merchantId, hydrated from Supabase if empty)
   // ----------------------------------------------------
   async getOptionGroups(merchantId: number): Promise<StoreOptionGroup[]> {
     if (!isValidMerchantId(merchantId)) return [];
@@ -310,14 +311,46 @@ export const MenuService = {
       const stored = await AsyncStorage.getItem(key);
       if (stored) {
         const parsed = JSON.parse(stored) as StoreOptionGroup[];
-        if (Array.isArray(parsed)) {
+        if (Array.isArray(parsed) && parsed.length > 0) {
           return parsed;
         }
       }
-      return [];
-    } catch {
-      return [];
+    } catch {}
+
+    // Hydrate from live Supabase `menu_items -> option_groups -> options` if local cache is empty
+    try {
+      const { data, error } = await supabase
+        .from('menu_items')
+        .select('id, option_groups(*, options(*))')
+        .eq('merchant_id', merchantId);
+
+      if (!error && Array.isArray(data)) {
+        const byName = new Map<string, StoreOptionGroup>();
+        data.forEach((mi: any) => {
+          const normalized = normalizeItemOptionGroups(mi?.option_groups);
+          normalized.forEach((g) => {
+            const normKey = g.name.trim().toLowerCase();
+            if (!byName.has(normKey)) {
+              byName.set(normKey, {
+                id: g.id,
+                merchant_id: merchantId,
+                name: g.name,
+                is_required: g.is_required,
+                min_select: g.min_select,
+                max_select: g.max_select,
+                options: g.options,
+              });
+            }
+          });
+        });
+        const hydrated = Array.from(byName.values());
+        await AsyncStorage.setItem(key, JSON.stringify(hydrated)).catch(() => {});
+        return hydrated;
+      }
+    } catch (e) {
+      console.warn('Supabase getOptionGroups hydrate warning:', e);
     }
+    return [];
   },
 
   async saveOptionGroup(
@@ -389,20 +422,49 @@ export const MenuService = {
     const groupKey = getOptionGroupsStorageKey(merchantId);
     const menuKey = getMenuStorageKey(merchantId);
     const currentGroups = await this.getOptionGroups(merchantId);
+    const targetGroup = currentGroups.find((g) => g.id === groupId);
+    const targetNameLower = targetGroup?.name.trim().toLowerCase() || '';
     const filtered = currentGroups.filter((g) => g.id !== groupId);
     await AsyncStorage.setItem(groupKey, JSON.stringify(filtered));
     this.notifyOptionGroups(filtered, merchantId);
 
     const menuItems = await this.getMenuItems(merchantId);
     let hasChanges = false;
+    const affectedItems: MenuItem[] = [];
     const updatedItems = menuItems.map((item) => {
-      if (item.option_group_ids && item.option_group_ids.includes(groupId)) {
+      const matchesById = Boolean(item.option_group_ids && item.option_group_ids.includes(groupId));
+      const matchesByName = Boolean(
+        targetNameLower &&
+          item.option_groups?.some((g) => g.name.trim().toLowerCase() === targetNameLower)
+      );
+      if (matchesById || matchesByName) {
         hasChanges = true;
-        const newGroupIds = item.option_group_ids.filter((id) => id !== groupId);
-        return {
+        const newGroupIds = (item.option_group_ids || []).filter((id) => id !== groupId);
+        const remainingGroups = filtered.filter((g) => newGroupIds.includes(g.id));
+        const mergedOptions: MenuItemOption[] = [];
+        const attachedGroupsMeta: MenuItemOptionGroup[] = remainingGroups.map((g) => {
+          g.options.forEach((opt) => {
+            if (!mergedOptions.some((existing) => existing.name === opt.name)) {
+              mergedOptions.push(opt);
+            }
+          });
+          return {
+            id: g.id,
+            name: g.name,
+            is_required: g.is_required,
+            min_select: g.min_select,
+            max_select: g.max_select,
+            options: g.options,
+          };
+        });
+        const nextItem: MenuItem = {
           ...item,
           option_group_ids: newGroupIds,
+          option_groups: attachedGroupsMeta,
+          options: mergedOptions,
         };
+        affectedItems.push(nextItem);
+        return nextItem;
       }
       return item;
     });
@@ -410,6 +472,9 @@ export const MenuService = {
     if (hasChanges) {
       await AsyncStorage.setItem(menuKey, JSON.stringify(updatedItems));
       this.notify(updatedItems, merchantId);
+      await Promise.allSettled(
+        affectedItems.map((it) => this.syncToSupabase(it, merchantId, false))
+      );
     }
   },
 
@@ -418,24 +483,44 @@ export const MenuService = {
     const menuKey = getMenuStorageKey(merchantId);
     const menuItems = await this.getMenuItems(merchantId);
     const groups = await this.getOptionGroups(merchantId);
+    const groupNameLower = group.name.trim().toLowerCase();
     let hasChanges = false;
+    const affectedItems: MenuItem[] = [];
 
     const updatedItems = menuItems.map((item) => {
-      if (item.option_group_ids && item.option_group_ids.includes(group.id)) {
+      const matchesById = Boolean(item.option_group_ids && item.option_group_ids.includes(group.id));
+      const matchesByName = Boolean(
+        groupNameLower &&
+          item.option_groups?.some((g) => g.name.trim().toLowerCase() === groupNameLower)
+      );
+      if (matchesById || matchesByName) {
         hasChanges = true;
-        const attachedGroups = groups.filter((g) => item.option_group_ids?.includes(g.id));
+        const nextGroupIds = Array.from(new Set([...(item.option_group_ids || []), group.id]));
+        const attachedGroups = groups.filter((g) => nextGroupIds.includes(g.id));
         const mergedOptions: MenuItemOption[] = [];
-        attachedGroups.forEach((g) => {
+        const attachedGroupsMeta: MenuItemOptionGroup[] = attachedGroups.map((g) => {
           g.options.forEach((opt) => {
             if (!mergedOptions.some((existing) => existing.name === opt.name)) {
               mergedOptions.push(opt);
             }
           });
+          return {
+            id: g.id,
+            name: g.name,
+            is_required: g.is_required,
+            min_select: g.min_select,
+            max_select: g.max_select,
+            options: g.options,
+          };
         });
-        return {
+        const nextItem: MenuItem = {
           ...item,
+          option_group_ids: nextGroupIds,
+          option_groups: attachedGroupsMeta,
           options: mergedOptions,
         };
+        affectedItems.push(nextItem);
+        return nextItem;
       }
       return item;
     });
@@ -443,6 +528,9 @@ export const MenuService = {
     if (hasChanges) {
       await AsyncStorage.setItem(menuKey, JSON.stringify(updatedItems));
       this.notify(updatedItems, merchantId);
+      await Promise.allSettled(
+        affectedItems.map((it) => this.syncToSupabase(it, merchantId, false))
+      );
     }
   },
 
@@ -455,7 +543,7 @@ export const MenuService = {
 
     // 1. Online-first: Fetch real menu items, categories & options from live Supabase DB
     try {
-      const [itemsRes, cats] = await Promise.all([
+      const [itemsRes, cats, storeGroups] = await Promise.all([
         supabase
           .from('menu_items')
           .select('*, option_groups(*, options(*))')
@@ -463,6 +551,7 @@ export const MenuService = {
           .order('sort_order', { ascending: true })
           .order('id', { ascending: true }),
         this.getCategories(merchantId),
+        this.getOptionGroups(merchantId),
       ]);
 
       const { data, error } = itemsRes;
@@ -473,20 +562,18 @@ export const MenuService = {
           const mapped: MenuItem[] = data.map((item: any) => {
             const opts: MenuItemOption[] = [];
             const groupIds: number[] = [];
-            if (Array.isArray(item.option_groups)) {
-              item.option_groups.forEach((g: any) => {
-                if (g?.id) groupIds.push(Number(g.id));
-                if (Array.isArray(g?.options)) {
-                  g.options.forEach((o: any) => {
-                    opts.push({
-                      id: Number(o.id),
-                      name: o.name,
-                      extra_price: Number(o.extra_price || 0),
-                    });
-                  });
-                }
+            const normalizedGroups = normalizeItemOptionGroups(item.option_groups);
+            normalizedGroups.forEach((g) => {
+              const matchedStoreGroup = storeGroups.find(
+                (sg) =>
+                  sg.id === g.id ||
+                  sg.name.trim().toLowerCase() === g.name.trim().toLowerCase()
+              );
+              groupIds.push(matchedStoreGroup ? matchedStoreGroup.id : g.id);
+              g.options.forEach((o) => {
+                opts.push(o);
               });
-            }
+            });
             const stockNorm = normalizeMenuStock(item.track_stock, item.stock_quantity);
             const resolvedCatName =
               (item.category_id && catNameById.get(Number(item.category_id))) ||
@@ -506,6 +593,7 @@ export const MenuService = {
               stock_quantity: stockNorm.stock_quantity,
               sort_order: item.sort_order || 1,
               option_group_ids: groupIds,
+              option_groups: normalizedGroups,
               options: opts.length > 0 ? opts : undefined,
             });
           });
@@ -561,15 +649,24 @@ export const MenuService = {
     const groups = await this.getOptionGroups(merchantId);
 
     let finalOptions: MenuItemOption[] = itemData.options || [];
+    let finalOptionGroups: MenuItemOptionGroup[] = [];
     if (itemData.option_group_ids && itemData.option_group_ids.length > 0) {
       const selectedGroups = groups.filter((g) => itemData.option_group_ids?.includes(g.id));
       const groupOptions: MenuItemOption[] = [];
-      selectedGroups.forEach((g) => {
+      finalOptionGroups = selectedGroups.map((g) => {
         g.options.forEach((opt) => {
           if (!groupOptions.some((o) => o.name === opt.name)) {
             groupOptions.push(opt);
           }
         });
+        return {
+          id: g.id,
+          name: g.name,
+          is_required: g.is_required,
+          min_select: g.min_select,
+          max_select: g.max_select,
+          options: g.options,
+        };
       });
       finalOptions = groupOptions;
     }
@@ -620,7 +717,11 @@ export const MenuService = {
           is_available: nextAvailable,
           track_stock: stockNorm.track_stock,
           stock_quantity: stockNorm.stock_quantity,
-          option_group_ids: itemData.option_group_ids || currentItems[index].option_group_ids,
+          option_group_ids: itemData.option_group_ids ?? currentItems[index].option_group_ids,
+          option_groups:
+            itemData.option_group_ids !== undefined
+              ? finalOptionGroups
+              : currentItems[index].option_groups,
           options: finalOptions,
         };
         currentItems[index] = updatedItem;
@@ -644,6 +745,7 @@ export const MenuService = {
           stock_quantity: stockNorm.stock_quantity,
           sort_order: currentItems.length + 1,
           option_group_ids: itemData.option_group_ids || [],
+          option_groups: finalOptionGroups,
           options: finalOptions,
         };
         currentItems.push(updatedItem);
@@ -670,6 +772,7 @@ export const MenuService = {
         stock_quantity: stockNorm.stock_quantity,
         sort_order: currentItems.length + 1,
         option_group_ids: itemData.option_group_ids || [],
+        option_groups: finalOptionGroups,
         options: finalOptions,
       };
       currentItems.push(updatedItem);
@@ -923,39 +1026,76 @@ export const MenuService = {
       }
 
       const realItemId = Number(upsertedItem.id);
-      if (item.options && item.options.length > 0) {
-        let groupId: number | null = null;
-        const { data: existingGroups } = await supabase
-          .from('option_groups')
-          .select('id')
-          .eq('item_id', realItemId)
-          .limit(1);
-
-        if (existingGroups && existingGroups.length > 0) {
-          groupId = Number(existingGroups[0].id);
-        } else {
-          const { data: newGroup } = await supabase
-            .from('option_groups')
-            .insert({
-              item_id: realItemId,
-              name: 'ตัวเลือกเพิ่มเติม',
-              is_required: false,
-              min_select: 0,
-              max_select: 10,
-            })
-            .select()
-            .single();
-          if (newGroup) groupId = Number(newGroup.id);
+      let attachedGroups: MenuItemOptionGroup[] = [];
+      if (Array.isArray(item.option_group_ids)) {
+        if (item.option_group_ids.length > 0) {
+          const storeGroups = await this.getOptionGroups(merchantId);
+          const matched = storeGroups.filter((g) => item.option_group_ids?.includes(g.id));
+          if (matched.length > 0) {
+            attachedGroups = matched.map((g) => ({
+              id: g.id,
+              name: g.name,
+              is_required: g.is_required,
+              min_select: g.min_select,
+              max_select: g.max_select,
+              options: g.options,
+            }));
+          } else if (Array.isArray(item.option_groups) && item.option_groups.length > 0) {
+            attachedGroups = item.option_groups;
+          }
         }
+      } else if (Array.isArray(item.option_groups) && item.option_groups.length > 0) {
+        attachedGroups = item.option_groups;
+      } else if (Array.isArray(item.options) && item.options.length > 0) {
+        attachedGroups = [
+          {
+            id: 0,
+            name: 'ตัวเลือกเพิ่มเติม',
+            is_required: false,
+            min_select: 0,
+            max_select: 10,
+            options: item.options,
+          },
+        ];
+      }
 
-        if (groupId) {
-          await supabase.from('options').delete().eq('group_id', groupId);
-          const optionRows = item.options.map((opt) => ({
-            group_id: groupId,
+      const { data: existingGroups } = await supabase
+        .from('option_groups')
+        .select('id')
+        .eq('item_id', realItemId);
+
+      const existingIds = Array.isArray(existingGroups)
+        ? existingGroups.map((g: any) => Number(g.id)).filter((id) => Number.isFinite(id) && id > 0)
+        : [];
+
+      if (existingIds.length > 0) {
+        await supabase.from('options').delete().in('group_id', existingIds);
+        await supabase.from('option_groups').delete().eq('item_id', realItemId);
+      }
+
+      for (const grp of attachedGroups) {
+        if (!Array.isArray(grp.options) || grp.options.length === 0) continue;
+        const { data: newGroup } = await supabase
+          .from('option_groups')
+          .insert({
+            item_id: realItemId,
+            name: grp.name.trim() || 'ตัวเลือกเพิ่มเติม',
+            is_required: Boolean(grp.is_required),
+            min_select: Number(grp.min_select ?? (grp.is_required ? 1 : 0)),
+            max_select: Number(grp.max_select ?? (grp.is_required ? 1 : 10)),
+          })
+          .select()
+          .single();
+
+        if (newGroup?.id) {
+          const optionRows = grp.options.map((opt) => ({
+            group_id: Number(newGroup.id),
             name: opt.name,
-            extra_price: opt.extra_price,
+            extra_price: Number(opt.extra_price || 0),
           }));
-          await supabase.from('options').insert(optionRows);
+          if (optionRows.length > 0) {
+            await supabase.from('options').insert(optionRows);
+          }
         }
       }
 

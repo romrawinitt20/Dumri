@@ -98,6 +98,7 @@ export class MerchantProfileService {
       bank_name: null,
       bank_account: null,
       bank_account_name: null,
+      business_type: 'food',
       storefront_image_url: null,
       vat_enabled: false,
       vat_rate: 7,
@@ -307,6 +308,7 @@ export class MerchantProfileService {
           bank_name: mData.bank_name || null,
           bank_account: mData.bank_account || null,
           bank_account_name: mData.bank_account_name || uData?.full_name || null,
+          business_type: mData.business_type === 'laundry' ? 'laundry' : 'food',
           storefront_image_url: sanitizeRemoteImageUrl(mData.storefront_image_url),
           vat_enabled: Boolean(mData.vat_enabled),
           vat_rate: mData.vat_rate !== undefined && mData.vat_rate !== null ? Number(mData.vat_rate) : 7,
@@ -359,6 +361,7 @@ export class MerchantProfileService {
         lng: Number.isFinite(Number(publicRow.lng)) ? Number(publicRow.lng) : 0,
         zone_id: publicRow.zone_id ?? null,
         cover_url: sanitizeRemoteImageUrl(publicRow.cover_url),
+        business_type: publicRow.business_type === 'laundry' ? 'laundry' : 'food',
         banner_url:
           sanitizeRemoteImageUrl(publicRow.storefront_image_url) ||
           sanitizeRemoteImageUrl(publicRow.cover_url),

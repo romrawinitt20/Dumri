@@ -8,7 +8,6 @@ import {
   TextInput,
   Alert,
   Platform,
-  Image,
   Modal,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -28,6 +27,11 @@ import { CustomerGoogleMapPinPicker } from '../src/components/CustomerGoogleMapP
 import { PromptPayQRCodeCard } from '../src/components/PromptPayQRCodeCard';
 import { PromptPaySlipUploader, SlipStatusBanner } from '../src/components/PromptPaySlipUploader';
 import { pickSlipImageAsset, prepareSlipPayload } from '../src/utils/slipImageHelper';
+import {
+  buildTypedShopMarket,
+  parseMartPickupLabel,
+  type MartOrderedPlace,
+} from '../src/utils/martPlacesHelper';
 import { makeFontStyle } from '../src/theme/typography';
 import { showAlert } from '../src/utils/alert';
 import { useSafeSheetPadding } from '../src/hooks/useSafeSheetPadding';
@@ -39,58 +43,8 @@ interface MarketOption {
   address: string;
   lat: number;
   lng: number;
-  image: string;
 }
 
-const LOCAL_MARKETS: MarketOption[] = [
-  {
-    id: 'st-market',
-    name: 'ตลาดสดเทศบาลศรีธาตุ',
-    category: 'ตลาดสด • ผักสด ผลไม้ เนื้อสัตว์ ของแห้ง',
-    address: 'ถ.ทางหลวง 2023 ต.ศรีธาตุ อ.ศรีธาตุ จ.อุดรธานี',
-    lat: 16.9741,
-    lng: 103.2216,
-    image: 'https://images.unsplash.com/photo-1540420773420-3366772f4999?q=80&w=600&auto=format&fit=crop',
-  },
-  {
-    id: 'st-hospital',
-    name: 'โรงพยาบาลศรีธาตุ',
-    category: 'สถานพยาบาล • จุดรับ-ส่งของฝาก/เวชภัณฑ์ด่วน',
-    address: '27 ม.13 ต.จำปี อ.ศรีธาตุ จ.อุดรธานี (พิกัด 16.980619, 103.185451)',
-    lat: 16.980619,
-    lng: 103.185451,
-    image: 'https://images.unsplash.com/photo-1586773860418-d37222d8fce3?q=80&w=600&auto=format&fit=crop',
-  },
-  {
-    id: 'tk-market',
-    name: 'ตลาดสดเทศบาลท่าคันโท',
-    category: 'ตลาดสด • ผักสวนครัว อาหารสดท้องถิ่น',
-    address: 'ต.ท่าคันโท อ.ท่าคันโท จ.กาฬสินธุ์',
-    lat: 16.9450,
-    lng: 103.2380,
-    image: 'https://images.unsplash.com/photo-1534483509719-3feaee7c30da?q=80&w=600&auto=format&fit=crop',
-  },
-  {
-    id: 'cj-more',
-    name: 'ซีเจ มอร์ (CJ More) ศรีธาตุ',
-    category: 'ซูเปอร์มาร์เก็ต • ของกิน ของใช้ในบ้าน เครื่องปรุง',
-    address: 'ถ.ทางหลวง 2023 ต.ศรีธาตุ อ.ศรีธาตุ จ.อุดรธานี',
-    lat: 16.9748,
-    lng: 103.2218,
-    image: 'https://images.unsplash.com/photo-1578916171728-46686eac8d58?q=80&w=600&auto=format&fit=crop',
-  },
-  {
-    id: 'seven-eleven',
-    name: '7-Eleven สาขาตลาดศรีธาตุ',
-    category: 'ร้านสะดวกซื้อ 24 ชม. • ขนม เครื่องดื่ม ของใช้ด่วน',
-    address: 'หน้าตลาดสดเทศบาลศรีธาตุ ถ.ทางหลวง 2023 อ.ศรีธาตุ จ.อุดรธานี',
-    lat: 16.9743,
-    lng: 103.2214,
-    image: 'https://images.unsplash.com/photo-1604719312566-8912e9227c6a?q=80&w=600&auto=format&fit=crop',
-  },
-];
-
-const MART_SAVED_SHOP_PIN_KEY = 'dumri_mart_saved_shop_pin_v1';
 const MART_SAVED_DELIVERY_PIN_KEY = 'dumri_mart_saved_delivery_pin_v1';
 
 const PRESET_CHIPS = [
@@ -108,10 +62,11 @@ export default function CustomerMartScreen() {
   const { coords: userCoords, locationName: userLocName } = useUserLocation();
   const sheetBottomPad = useSafeSheetPadding(16);
 
-  const [selectedMarket, setSelectedMarket] = useState<MarketOption>(LOCAL_MARKETS[0]);
+  const [selectedMarket, setSelectedMarket] = useState<MarketOption | null>(null);
+  const [orderedMarkets, setOrderedMarkets] = useState<MartOrderedPlace[]>([]);
   const [customMarketName, setCustomMarketName] = useState('');
   const [storeLandmark, setStoreLandmark] = useState('');
-  const [activePinTarget, setActivePinTarget] = useState<'shop' | 'customer'>('customer');
+  const [activePinTarget, setActivePinTarget] = useState<'shop' | 'customer'>('shop');
   const [searchShopQuery, setSearchShopQuery] = useState('');
   const [shopSearchResults, setShopSearchResults] = useState<
     Array<{ name: string; address: string; lat: number; lng: number }>
@@ -176,32 +131,42 @@ export default function CustomerMartScreen() {
   const [roadDistanceKm, setRoadDistanceKm] = useState<number | null>(null);
   const [showMap, setShowMap] = useState<boolean>(true);
 
-  // Restore remembered Shop Pin & Home Delivery Pin from AsyncStorage
+  // Restore remembered Home Delivery Pin & load organic ordered Mart places from Supabase
+  const loadOrderedMarkets = async () => {
+    try {
+      const { data, error } = await supabase.rpc('fn_get_popular_mart_places', {
+        p_limit: 12,
+      });
+      if (!error && Array.isArray(data)) {
+        const mapped: MartOrderedPlace[] = data
+          .filter((row: any) => row?.name && Number.isFinite(Number(row.lat)) && Number.isFinite(Number(row.lng)))
+          .map((row: any, idx: number) => {
+            const parsed = parseMartPickupLabel(String(row.name || ''));
+            return {
+              id: String(row.place_key || `ordered-${idx}`),
+              name: parsed.name || String(row.name).trim(),
+              address: String(row.address || parsed.address || 'พื้นที่ให้บริการ DUMRI').trim(),
+              lat: Number(row.lat),
+              lng: Number(row.lng),
+              orderCount: Math.max(1, Number(row.order_count || 1)),
+            };
+          });
+        setOrderedMarkets(mapped);
+        return;
+      }
+      setOrderedMarkets([]);
+    } catch {
+      setOrderedMarkets([]);
+    }
+  };
+
   useEffect(() => {
     let active = true;
+    loadOrderedMarkets();
     (async () => {
       try {
-        const [savedShopRaw, savedDeliveryRaw] = await Promise.all([
-          AsyncStorage.getItem(MART_SAVED_SHOP_PIN_KEY),
-          AsyncStorage.getItem(MART_SAVED_DELIVERY_PIN_KEY),
-        ]);
+        const savedDeliveryRaw = await AsyncStorage.getItem(MART_SAVED_DELIVERY_PIN_KEY);
         if (!active) return;
-        if (savedShopRaw) {
-          const parsed = JSON.parse(savedShopRaw);
-          if (parsed && typeof parsed.lat === 'number' && typeof parsed.lng === 'number') {
-            setSelectedMarket({
-              id: parsed.id || `saved-shop-${Date.now()}`,
-              name: parsed.name || 'ร้านที่ปักหมุดไว้',
-              category: parsed.category || 'ร้านค้าที่ลูกค้าปักหมุดไว้',
-              address: parsed.address || `${parsed.lat.toFixed(5)}, ${parsed.lng.toFixed(5)}`,
-              lat: parsed.lat,
-              lng: parsed.lng,
-              image: parsed.image || LOCAL_MARKETS[0].image,
-            });
-            setCustomMarketName(parsed.customName || '');
-            setIsShopPinned(true);
-          }
-        }
         if (savedDeliveryRaw) {
           const parsedDel = JSON.parse(savedDeliveryRaw);
           if (parsedDel && typeof parsedDel.lat === 'number' && typeof parsedDel.lng === 'number') {
@@ -219,12 +184,8 @@ export default function CustomerMartScreen() {
     };
   }, []);
 
-  const persistShopPin = (market: MarketOption, customName: string) => {
+  const persistShopPin = (_market: MarketOption, _customName: string) => {
     setIsShopPinned(true);
-    AsyncStorage.setItem(
-      MART_SAVED_SHOP_PIN_KEY,
-      JSON.stringify({ ...market, customName })
-    ).catch(() => {});
   };
 
   const persistDeliveryPin = (pin: { lat: number; lng: number; addressText: string }) => {
@@ -241,26 +202,31 @@ export default function CustomerMartScreen() {
     []
   );
 
+  const refOriginForCustomer = selectedMarket ?? defaultDistrictCoords;
   const customerLat = deliveryPin?.lat ?? (
-    userCoords && calculateDistanceKm(selectedMarket.lat, selectedMarket.lng, userCoords.lat, userCoords.lng) <= 45
+    userCoords && calculateDistanceKm(refOriginForCustomer.lat, refOriginForCustomer.lng, userCoords.lat, userCoords.lng) <= 45
       ? userCoords.lat
       : defaultDistrictCoords.lat
   );
 
   const customerLng = deliveryPin?.lng ?? (
-    userCoords && calculateDistanceKm(selectedMarket.lat, selectedMarket.lng, userCoords.lat, userCoords.lng) <= 45
+    userCoords && calculateDistanceKm(refOriginForCustomer.lat, refOriginForCustomer.lng, userCoords.lat, userCoords.lng) <= 45
       ? userCoords.lng
       : defaultDistrictCoords.lng
   );
 
   const customerAddress = deliveryPin?.addressText ?? (
-    userCoords && calculateDistanceKm(selectedMarket.lat, selectedMarket.lng, userCoords.lat, userCoords.lng) <= 45
+    userCoords && calculateDistanceKm(refOriginForCustomer.lat, refOriginForCustomer.lng, userCoords.lat, userCoords.lng) <= 45
       ? (userLocName || 'บ้านของคุณ (พิกัด GPS)')
       : defaultDistrictCoords.addressText
   );
 
-  // Proactive real road route calculation between Selected Market and Customer Home
+  // Proactive real road route calculation between Selected Market and Customer Home (only after shop selected)
   useEffect(() => {
+    if (!selectedMarket) {
+      setRoadDistanceKm(null);
+      return;
+    }
     let isCancelled = false;
     const fetchRealRoadRoute = async () => {
       try {
@@ -290,23 +256,25 @@ export default function CustomerMartScreen() {
     return () => {
       isCancelled = true;
     };
-  }, [selectedMarket.lat, selectedMarket.lng, customerLat, customerLng]);
+  }, [selectedMarket?.lat, selectedMarket?.lng, customerLat, customerLng]);
 
-  // Actual Distance (km)
+  // Actual Distance (km) — null until customer chooses/pins a store
   const distanceKm = useMemo(() => {
+    if (!selectedMarket) return null;
     if (typeof roadDistanceKm === 'number' && roadDistanceKm > 0) {
       return roadDistanceKm;
     }
     const straight = calculateDistanceKm(selectedMarket.lat, selectedMarket.lng, customerLat, customerLng);
     return Number((straight * 1.25).toFixed(1));
-  }, [roadDistanceKm, selectedMarket.lat, selectedMarket.lng, customerLat, customerLng]);
+  }, [roadDistanceKm, selectedMarket, customerLat, customerLng]);
 
   // Delivery fee strictly follows unified ride model including parcel/groceries weight
   const deliveryFare = useMemo(() => {
+    if (distanceKm === null) return null;
     return calculateRideFare(distanceKm, selectedVehicle, parcelWeightKg);
   }, [distanceKm, selectedVehicle, parcelWeightKg]);
 
-  const isOverCashLimit = deliveryFare.totalAmountToPay > 500;
+  const isOverCashLimit = Boolean(deliveryFare && deliveryFare.totalAmountToPay > 500);
   const isCashDisabled = isOverCashLimit || isCashRestricted;
   const effectivePaymentMethod: 'cash' | 'promptpay' = isCashDisabled ? 'promptpay' : paymentMethod;
 
@@ -373,17 +341,18 @@ export default function CustomerMartScreen() {
         const qEnc = encodeURIComponent(trimmed);
         const qLower = trimmed.toLowerCase();
 
-        const localHits = LOCAL_MARKETS.filter(
-          (m) =>
-            m.name.toLowerCase().includes(qLower) ||
-            m.address.toLowerCase().includes(qLower) ||
-            m.category.toLowerCase().includes(qLower)
-        ).map((m) => ({
-          name: m.name,
-          address: m.address,
-          lat: m.lat,
-          lng: m.lng,
-        }));
+        const orderedHits = orderedMarkets
+          .filter(
+            (m) =>
+              m.name.toLowerCase().includes(qLower) ||
+              m.address.toLowerCase().includes(qLower)
+          )
+          .map((m) => ({
+            name: m.name,
+            address: m.address,
+            lat: m.lat,
+            lng: m.lng,
+          }));
 
         // 1) ArcGIS Suggest -> resolve top 4 suggestions via magicKey for local Thai shops/cafes
         const arcSuggestPromise = fetchJsonSafe(
@@ -472,7 +441,7 @@ export default function CustomerMartScreen() {
 
         if (reqId !== searchReqIdRef.current) return;
 
-        const merged = [...localHits, ...arcSugs, ...arcFinds, ...nomHits, ...phoHits];
+        const merged = [...orderedHits, ...arcSugs, ...arcFinds, ...nomHits, ...phoHits];
         const unique: Array<{ name: string; address: string; lat: number; lng: number; distKm: number }> = [];
         for (const item of merged) {
           if (!item.name || !Number.isFinite(item.lat) || !Number.isFinite(item.lng)) continue;
@@ -516,15 +485,32 @@ export default function CustomerMartScreen() {
     const nextMarket: MarketOption = {
       id: `place-${Date.now()}`,
       name: place.name,
-      category: 'ร้านค้าจากการค้นหา Google Maps',
+      category: 'ร้านค้าจากการค้นหาแผนที่',
       address: place.address,
       lat: place.lat,
       lng: place.lng,
-      image: 'https://images.unsplash.com/photo-1540420773420-3366772f4999?q=80&w=600&auto=format&fit=crop',
     };
     setSelectedMarket(nextMarket);
     setCustomMarketName(place.name);
     persistShopPin(nextMarket, place.name);
+    setShowShopSearchDropdown(false);
+  };
+
+  const handleUseTypedShopName = () => {
+    const typed = searchShopQuery.trim();
+    if (!typed) return;
+    const targetCoords = selectedMarket
+      ? { lat: selectedMarket.lat, lng: selectedMarket.lng }
+      : { lat: customerLat, lng: customerLng };
+    const built = buildTypedShopMarket(
+      typed,
+      targetCoords,
+      selectedMarket?.address
+    );
+    setSelectedMarket(built);
+    setCustomMarketName(built.name);
+    setIsShopPinned(true);
+    setActivePinTarget('shop');
     setShowShopSearchDropdown(false);
   };
 
@@ -637,6 +623,13 @@ export default function CustomerMartScreen() {
       showAlert('กรุณาเข้าสู่ระบบ', 'กรุณาเข้าสู่ระบบก่อนใช้บริการฝากซื้อของ');
       return;
     }
+    if (!selectedMarket || !deliveryFare || distanceKm === null) {
+      showAlert(
+        'กรุณาเลือกร้านค้าหรือตลาด',
+        'พิมพ์ค้นหาชื่อร้าน พิมพ์ชื่อร้านเอง หรือแตะปักหมุดตำแหน่งร้านบนแผนที่ก่อนสั่งซื้อ'
+      );
+      return;
+    }
     if (shoppingItems.length === 0) {
       showAlert('ไม่มีรายการสินค้า', 'กรุณาระบุสินค้าที่ต้องการให้ไรเดอร์ไปซื้ออย่างน้อย 1 รายการ');
       return;
@@ -695,6 +688,8 @@ export default function CustomerMartScreen() {
       }
       const serverOrderNo = String(row?.order_no || `DMR-${serverOrderId}`);
       const serverTotalAmount = Number(row?.total_amount ?? deliveryFare.totalAmountToPay);
+
+      void loadOrderedMarkets();
 
       if (effectivePaymentMethod === 'promptpay') {
         setPendingMartOrder({
@@ -768,12 +763,21 @@ export default function CustomerMartScreen() {
             <CleanLineIcon name="search" size={18} color="#D97706" />
             <TextInput
               style={styles.shopSearchInput}
-              placeholder="🔍 ค้นหาตลาด, แผงค้า, หรือร้านค้าใน Google Maps..."
+              placeholder="พิมพ์ชื่อร้านค้า, ตลาด, หรือค้นหาในแผนที่..."
               placeholderTextColor="#9CA3AF"
               value={searchShopQuery}
               onChangeText={handleSearchShopPlace}
+              onSubmitEditing={() => {
+                if (shopSearchResults.length > 0) {
+                  handleSelectSearchedShop(shopSearchResults[0]);
+                } else {
+                  handleUseTypedShopName();
+                }
+              }}
               onFocus={() => {
-                if (shopSearchResults.length > 0) setShowShopSearchDropdown(true);
+                if (searchShopQuery.trim().length > 0 || shopSearchResults.length > 0) {
+                  setShowShopSearchDropdown(true);
+                }
               }}
             />
             {isSearchingShop && (
@@ -793,9 +797,24 @@ export default function CustomerMartScreen() {
             )}
           </View>
 
-          {/* Autocomplete Results Dropdown */}
-          {showShopSearchDropdown && shopSearchResults.length > 0 && (
+          {/* Autocomplete Results + Free-Typed Shop Dropdown */}
+          {showShopSearchDropdown && (shopSearchResults.length > 0 || searchShopQuery.trim().length > 0) && (
             <View style={styles.shopSearchResultsDropdown}>
+              <TouchableOpacity
+                style={[styles.shopSearchResultItem, { backgroundColor: '#FEFCE8' }]}
+                onPress={handleUseTypedShopName}
+                activeOpacity={0.8}
+              >
+                <Text style={{ fontSize: 18, marginRight: 8 }}>✏️</Text>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.shopResultName, { color: '#854D0E' }]} numberOfLines={1}>
+                    ใช้ชื่อร้านที่พิมพ์: "{searchShopQuery.trim()}"
+                  </Text>
+                  <Text style={styles.shopResultAddr} numberOfLines={1}>
+                    💡 ใช้ได้แม้ร้านไม่มีในแผนที่ (ปักหมุดจุดซื้อบนแผนที่ต่อได้)
+                  </Text>
+                </View>
+              </TouchableOpacity>
               {shopSearchResults.map((place, pIdx) => (
                 <TouchableOpacity
                   key={pIdx}
@@ -818,66 +837,122 @@ export default function CustomerMartScreen() {
           )}
         </View>
 
-        {/* Selected Store Indicator Card */}
-        <View style={styles.activeStoreInfoCard}>
-          <View style={styles.activeStoreIconWrap}>
-            <Text style={{ fontSize: 22 }}>🏪</Text>
-          </View>
-          <View style={{ flex: 1 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <Text style={styles.activeStoreBadgeText}>ร้านที่เลือก:</Text>
-              <Text style={styles.activeStoreName} numberOfLines={1}>
-                {customMarketName || selectedMarket.name}
+        {/* Selected Store Indicator Card (Starts Empty Until Customer Picks/Types/Pins One) */}
+        {selectedMarket ? (
+          <View style={styles.activeStoreInfoCard}>
+            <View style={styles.activeStoreIconWrap}>
+              <Text style={{ fontSize: 22 }}>🏪</Text>
+            </View>
+            <View style={{ flex: 1 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <Text style={styles.activeStoreBadgeText}>ร้านที่เลือก:</Text>
+                <Text style={styles.activeStoreName} numberOfLines={1}>
+                  {customMarketName || selectedMarket.name}
+                </Text>
+              </View>
+              <Text style={styles.activeStoreAddress} numberOfLines={1}>
+                📍 {selectedMarket.address}
+              </Text>
+              <Text style={styles.activeStoreHint}>
+                💡 สามารถกดเปลี่ยนจุดบนแผนที่ด้านล่างได้อิสระ
               </Text>
             </View>
-            <Text style={styles.activeStoreAddress} numberOfLines={1}>
-              📍 {selectedMarket.address}
-            </Text>
-            <Text style={styles.activeStoreHint}>
-              💡 สามารถกดเปลี่ยนจุดบนแผนที่ Google Maps ด้านล่างได้อิสระ
+            <TouchableOpacity
+              onPress={() => {
+                setSelectedMarket(null);
+                setCustomMarketName('');
+                setIsShopPinned(false);
+                setRoadDistanceKm(null);
+                setActivePinTarget('shop');
+              }}
+              style={{
+                paddingHorizontal: 8,
+                paddingVertical: 6,
+                borderRadius: 8,
+                backgroundColor: '#FEE2E2',
+              }}
+            >
+              <Text style={{ fontSize: 11, color: '#B91C1C', ...makeFontStyle('800') }}>ล้าง</Text>
+            </TouchableOpacity>
+          </View>
+        ) : (
+          <View style={[styles.activeStoreInfoCard, { backgroundColor: '#F8FAFC', borderColor: '#E2E8F0' }]}>
+            <View style={[styles.activeStoreIconWrap, { backgroundColor: '#E2E8F0' }]}>
+              <Text style={{ fontSize: 22 }}>🛍️</Text>
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.activeStoreName, { color: '#334155' }]}>
+                ยังไม่ได้เลือกร้านค้า / ตลาด
+              </Text>
+              <Text style={styles.activeStoreHint}>
+                พิมพ์ค้นหาชื่อร้านด้านบน พิมพ์ชื่อร้านเอง หรือสลับเป็น "ปักหมุดร้านค้า" แล้วแตะบนแผนที่ได้เลย
+              </Text>
+            </View>
+          </View>
+        )}
+
+        {/* Organic Ordered Mart Places Strip (Populated Automatically From Real Orders 1, 2, 3...) */}
+        <Text style={styles.subSectionTitle}>ร้านค้า / ตลาดที่เคยมีลูกค้าสั่งในพื้นที่:</Text>
+        {orderedMarkets.length === 0 ? (
+          <View
+            style={{
+              backgroundColor: '#FFFFFF',
+              borderRadius: 12,
+              borderWidth: 1,
+              borderColor: '#E5E7EB',
+              padding: 14,
+              marginBottom: 12,
+            }}
+          >
+            <Text style={{ fontSize: 12.5, color: '#6B7280', lineHeight: 19 }}>
+              ยังไม่มีร้านค้าที่สั่งในพื้นที่ — เมื่อลูกค้าเริ่มสั่งครั้งแรก ร้านที่ 1, 2, 3 จะเริ่มแสดงตรงนี้โดยอัตโนมัติ (ตอนนี้สามารถค้นหาหรือพิมพ์ชื่อร้านด้านบนได้ทันที)
             </Text>
           </View>
-        </View>
-
-        {/* Popular Market Chips/Cards */}
-        <Text style={styles.subSectionTitle}>หรือเลือกจากตลาดยอดนิยมในพื้นที่:</Text>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.marketScrollRow}>
-          {LOCAL_MARKETS.map((market) => {
-            const isSelected = selectedMarket.id === market.id && !customMarketName;
-            return (
-              <TouchableOpacity
-                key={market.id}
-                style={[styles.marketCard, isSelected && styles.marketCardActive]}
-                onPress={() => {
-                  setSelectedMarket(market);
-                  setCustomMarketName('');
-                  persistShopPin(market, '');
-                  setSearchShopQuery('');
-                  setShowShopSearchDropdown(false);
-                }}
-                activeOpacity={0.85}
-              >
-                <Image source={{ uri: market.image }} style={styles.marketCardImg} />
-                {isSelected && (
-                  <View style={styles.marketCheckBadge}>
-                    <Text style={{ color: '#FFFFFF', fontSize: 10, fontWeight: '900' }}>✓</Text>
-                  </View>
-                )}
-                <View style={styles.marketCardBody}>
+        ) : (
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.marketScrollRow}>
+            {orderedMarkets.map((market) => {
+              const isSelected = selectedMarket?.id === market.id;
+              return (
+                <TouchableOpacity
+                  key={market.id}
+                  style={[styles.marketCard, isSelected && styles.marketCardActive, { padding: 12 }]}
+                  onPress={() => {
+                    const nextOpt: MarketOption = {
+                      id: market.id,
+                      name: market.name,
+                      category: 'ร้านที่เคยมีคำสั่งซื้อจริงในพื้นที่',
+                      address: market.address,
+                      lat: market.lat,
+                      lng: market.lng,
+                    };
+                    setSelectedMarket(nextOpt);
+                    setCustomMarketName(market.name);
+                    persistShopPin(nextOpt, market.name);
+                    setSearchShopQuery('');
+                    setShowShopSearchDropdown(false);
+                  }}
+                  activeOpacity={0.85}
+                >
+                  {isSelected && (
+                    <View style={styles.marketCheckBadge}>
+                      <Text style={{ color: '#FFFFFF', fontSize: 10, fontWeight: '900' }}>✓</Text>
+                    </View>
+                  )}
+                  <Text style={{ fontSize: 22, marginBottom: 6 }}>🏪</Text>
                   <Text style={styles.marketCardTitle} numberOfLines={1}>
                     {market.name}
                   </Text>
-                  <Text style={styles.marketCardSub} numberOfLines={1}>
-                    {market.category}
+                  <Text style={styles.marketCardSub} numberOfLines={2}>
+                    📍 {market.address}
                   </Text>
                   <Text style={styles.marketCardDist}>
-                    📍 {market.address.split(' ')[0]}
+                    สั่งแล้ว {market.orderCount} ครั้ง
                   </Text>
-                </View>
-              </TouchableOpacity>
-            );
-          })}
-        </ScrollView>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+        )}
 
         {/* Dedicated Store Landmark / Stall Details Card */}
         <View style={styles.storeLandmarkCard}>
@@ -1127,7 +1202,7 @@ export default function CustomerMartScreen() {
                   ของมีน้ำหนักมาก ({parcelWeightKg} กก.) แนะนำรถยนต์
                 </Text>
                 <Text style={styles.recommendCarText}>
-                  สินค้าหนักเกิน 20 กก. (คิดเพิ่มกิโลละ 5 บาท = +{deliveryFare.weightFare}฿) แนะนำเลือกรถยนต์เพื่อความปลอดภัยในการขับขี่และมีพื้นที่บรรทุกพัสดุ/ของสดได้เต็มที่
+                  สินค้าหนักเกิน 20 กก. (คิดเพิ่มกิโลละ 5 บาท{deliveryFare?.weightFare ? ` = +${deliveryFare.weightFare}฿` : ''}) แนะนำเลือกรถยนต์เพื่อความปลอดภัยในการขับขี่และมีพื้นที่บรรทุกพัสดุ/ของสดได้เต็มที่
                 </Text>
               </View>
             </View>
@@ -1146,7 +1221,9 @@ export default function CustomerMartScreen() {
               {parcelWeightKg > 20 ? '⚠️ แนะนำรถยนต์ (น้ำหนักเกิน 20 กก.)' : 'เหมาะกับของสด 1-2 ตะกร้า'}
             </Text>
             <Text style={styles.vehicleOptionPrice}>
-              ฿{calculateRideFare(distanceKm, 'bike', parcelWeightKg).totalAmountToPay}
+              {distanceKm !== null
+                ? `฿${calculateRideFare(distanceKm, 'bike', parcelWeightKg).totalAmountToPay}`
+                : `เริ่ม ฿${bikeRateOpt.baseFare}`}
             </Text>
           </TouchableOpacity>
 
@@ -1161,7 +1238,9 @@ export default function CustomerMartScreen() {
               {parcelWeightKg > 20 ? '✅ แนะนำสำหรับของหนักเกิน 20 กก.' : 'ของเยอะ กระสอบ กล่องใหญ่'}
             </Text>
             <Text style={styles.vehicleOptionPrice}>
-              ฿{calculateRideFare(distanceKm, 'car', parcelWeightKg).totalAmountToPay}
+              {distanceKm !== null
+                ? `฿${calculateRideFare(distanceKm, 'car', parcelWeightKg).totalAmountToPay}`
+                : `เริ่ม ฿${carRateOpt.baseFare}`}
             </Text>
           </TouchableOpacity>
         </View>
@@ -1176,13 +1255,17 @@ export default function CustomerMartScreen() {
               </View>
               <Text style={styles.mapHeaderSub} numberOfLines={1}>
                 {activePinTarget === 'shop'
-                  ? `🏪 ร้านค้า: ${customMarketName || selectedMarket.name}`
+                  ? selectedMarket
+                    ? `🏪 ร้านค้า: ${customMarketName || selectedMarket.name}`
+                    : '🏪 แตะบนแผนที่เพื่อปักหมุดร้านค้า/ตลาด'
                   : `📍 จุดส่ง: ${customerAddress}`}
               </Text>
             </View>
 
             <View style={styles.mapDistPill}>
-              <Text style={styles.mapDistPillText}>🚗 {distanceKm} กม.</Text>
+              <Text style={styles.mapDistPillText}>
+                {distanceKm !== null ? `🚗 ${distanceKm} กม.` : '📍 รอเลือกร้าน'}
+              </Text>
             </View>
           </View>
 
@@ -1237,9 +1320,11 @@ export default function CustomerMartScreen() {
             >
               <Text style={styles.savedPinLabel}>🏪 หมุดร้านค้า:</Text>
               <Text style={styles.savedPinValue} numberOfLines={1}>
-                {customMarketName || selectedMarket.name} ({selectedMarket.lat.toFixed(4)}, {selectedMarket.lng.toFixed(4)})
+                {selectedMarket
+                  ? `${customMarketName || selectedMarket.name} (${selectedMarket.lat.toFixed(4)}, ${selectedMarket.lng.toFixed(4)})`
+                  : 'ยังไม่ได้ปักหมุดร้าน (พิมพ์ค้นหาหรือแตะบนแผนที่)'}
               </Text>
-              {isShopPinned && <Text style={styles.savedPinLockedBadge}>จำหมุดแล้ว</Text>}
+              {isShopPinned && selectedMarket && <Text style={styles.savedPinLockedBadge}>ปักหมุดแล้ว</Text>}
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -1263,26 +1348,26 @@ export default function CustomerMartScreen() {
               lat={customerLat}
               lng={customerLng}
               addressLabel={customerAddress}
-              shopLat={selectedMarket.lat}
-              shopLng={selectedMarket.lng}
-              shopName={customMarketName || selectedMarket.name}
+              shopLat={selectedMarket?.lat}
+              shopLng={selectedMarket?.lng}
+              shopName={selectedMarket ? customMarketName || selectedMarket.name : undefined}
               height={220}
               activePinTarget={activePinTarget}
               onShopPinChange={(pin) => {
                 const shortTitle = pin.addressText.split(',')[0].trim();
                 setSelectedMarket((prev) => {
                   const nextMarket: MarketOption = {
-                    ...prev,
-                    id: prev.id.startsWith('custom-') ? prev.id : `custom-${Date.now()}`,
-                    name: shortTitle || prev.name,
+                    id: prev?.id?.startsWith('custom-') ? prev.id : `custom-${Date.now()}`,
+                    name: prev?.name || shortTitle || 'ร้านที่ปักหมุดบนแผนที่',
+                    category: prev?.category || 'ร้านค้าที่ลูกค้าปักหมุดบนแผนที่',
                     address: pin.addressText,
                     lat: pin.lat,
                     lng: pin.lng,
                   };
-                  persistShopPin(nextMarket, shortTitle || nextMarket.name);
+                  persistShopPin(nextMarket, prev ? customMarketName || shortTitle || nextMarket.name : nextMarket.name);
                   return nextMarket;
                 });
-                if (shortTitle) {
+                if (!customMarketName && shortTitle) {
                   setCustomMarketName(shortTitle);
                 }
                 if (typeof pin.roadDistanceKm === 'number' && !isNaN(pin.roadDistanceKm)) {
@@ -1315,31 +1400,43 @@ export default function CustomerMartScreen() {
 
         {/* 4. Step 4: Distance & Fare Summary Card */}
         <View style={styles.fareSummaryCard}>
-          <Text style={styles.fareSummaryTitle}>สรุปค่าจัดส่ง (คิดตามระยะทางจริงจากตลาดถึงบ้านคุณ)</Text>
+          <Text style={styles.fareSummaryTitle}>สรุปค่าจัดส่ง (คิดตามระยะทางจริงจากร้านค้าถึงบ้านคุณ)</Text>
 
           <View style={styles.routeTraceRow}>
-            <Text style={styles.routePointText}>🏪 {customMarketName || selectedMarket.name}</Text>
+            <Text style={styles.routePointText}>
+              🏪 {selectedMarket ? customMarketName || selectedMarket.name : 'รอเลือกร้านค้า/ตลาด'}
+            </Text>
             <Text style={styles.routeArrowText}>➔</Text>
-            <Text style={styles.routePointText}>📍 {customerAddress.split('(')[0].trim()} ({distanceKm} กม.)</Text>
+            <Text style={styles.routePointText}>
+              📍 {customerAddress.split('(')[0].trim()}{distanceKm !== null ? ` (${distanceKm} กม.)` : ''}
+            </Text>
           </View>
 
           <View style={styles.fareRow}>
-            <Text style={styles.fareLabel}>ค่าจัดส่งตามระยะทางจริง ({distanceKm} กม.):</Text>
-            <Text style={styles.fareVal}>฿{deliveryFare.rideFare - (deliveryFare.weightFare ?? 0)}</Text>
+            <Text style={styles.fareLabel}>
+              {distanceKm !== null
+                ? `ค่าจัดส่งตามระยะทางจริง (${distanceKm} กม.):`
+                : 'ค่าจัดส่งตามระยะทางจริง:'}
+            </Text>
+            <Text style={styles.fareVal}>
+              {deliveryFare ? `฿${deliveryFare.rideFare - (deliveryFare.weightFare ?? 0)}` : 'รอเลือกร้าน'}
+            </Text>
           </View>
-          {Boolean(deliveryFare.weightFare && deliveryFare.weightFare > 0) && (
+          {Boolean(deliveryFare?.weightFare && deliveryFare.weightFare > 0) && (
             <View style={styles.fareRow}>
               <Text style={[styles.fareLabel, { color: '#B45309' }]}>
                 ค่าน้ำหนักส่วนเกิน ({parcelWeightKg} กก.):
               </Text>
               <Text style={[styles.fareVal, { color: '#B45309', ...makeFontStyle('700') }]}>
-                +฿{deliveryFare.weightFare}
+                +฿{deliveryFare?.weightFare ?? 0}
               </Text>
             </View>
           )}
           <View style={styles.fareRow}>
             <Text style={styles.fareLabel}>ค่าบริการระบบ (2฿/ออเดอร์):</Text>
-            <Text style={styles.fareVal}>฿{deliveryFare.customerPlatformFee}</Text>
+            <Text style={styles.fareVal}>
+              ฿{deliveryFare ? deliveryFare.customerPlatformFee : 2}
+            </Text>
           </View>
 
           <View style={styles.fareDivider} />
@@ -1349,7 +1446,9 @@ export default function CustomerMartScreen() {
               <Text style={styles.fareTotalLabel}>รวมค่าจัดส่งทั้งหมด</Text>
               <Text style={styles.fareTotalNote}>* จ่ายตรงกับไรเดอร์เมื่อของส่งถึงบ้าน</Text>
             </View>
-            <Text style={styles.fareTotalVal}>฿{deliveryFare.totalAmountToPay}</Text>
+            <Text style={styles.fareTotalVal}>
+              {deliveryFare ? `฿${deliveryFare.totalAmountToPay}` : '--'}
+            </Text>
           </View>
 
           <View style={styles.marketNoticePill}>
@@ -1370,7 +1469,7 @@ export default function CustomerMartScreen() {
             }}
           >
             <Text style={{ fontSize: 15, color: '#111827', marginBottom: 10, ...makeFontStyle('800') }}>
-              💳 วิธีชำระค่าบริการจัดส่ง (฿{deliveryFare.totalAmountToPay})
+              💳 วิธีชำระค่าบริการจัดส่ง{deliveryFare ? ` (฿${deliveryFare.totalAmountToPay})` : ''}
             </Text>
 
             <View style={{ flexDirection: 'row', gap: 10 }}>
@@ -1493,6 +1592,8 @@ export default function CustomerMartScreen() {
           <Text style={styles.confirmOrderText}>
             {isSubmitting
               ? 'กำลังส่งงานให้ไรเดอร์...'
+              : !selectedMarket || !deliveryFare || distanceKm === null
+              ? '📍 กรุณาค้นหาหรือปักหมุดร้านค้าก่อนสั่งซื้อ'
               : effectivePaymentMethod === 'promptpay'
               ? `📱 สร้างออเดอร์ & ชำระพร้อมเพย์ (${distanceKm} กม.) • ฿${deliveryFare.totalAmountToPay}`
               : `🛒 ยืนยันให้ไรเดอร์ไปซื้อของ (${distanceKm} กม.) • ค่าส่ง ฿${deliveryFare.totalAmountToPay}`}

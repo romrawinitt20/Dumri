@@ -140,8 +140,8 @@ export default function MerchantRegisterScreen() {
     }
   };
 
-  // Section 2: Store Profile Info
-  const [businessType, setBusinessType] = useState<'food' | 'laundry'>('food');
+  // Section 0 & 2: Explicit Partner Type Choice (Food Store vs Laundry Shop)
+  const [businessType, setBusinessType] = useState<'food' | 'laundry' | null>(null);
   const [laundryProviderMode, setLaundryProviderMode] = useState<LaundryProviderMode>('open_self_service');
   const [detergentSachetPrice, setDetergentSachetPrice] = useState('5');
   const [softenerSachetPrice, setSoftenerSachetPrice] = useState('5');
@@ -319,6 +319,14 @@ export default function MerchantRegisterScreen() {
   };
 
   const handleRegister = async () => {
+    if (!businessType) {
+      showAlert(
+        'กรุณาเลือกประเภทที่ต้องการสมัคร',
+        'โปรดเลือกก่อนว่าต้องการสมัครเป็น "ร้านค้า (อาหาร / เครื่องดื่ม)" หรือ "ร้านซัก-อบผ้า DUMRI"'
+      );
+      return;
+    }
+
     // 1. Validation
     if (!fullName.trim()) {
       showAlert('ข้อมูลไม่ครบถ้วน', 'กรุณาระบุชื่อ-นามสกุลจริงของเจ้าของร้าน');
@@ -344,7 +352,12 @@ export default function MerchantRegisterScreen() {
     }
 
     if (!shopName.trim()) {
-      showAlert('ข้อมูลไม่ครบถ้วน', 'กรุณาระบุชื่อร้านอาหารที่ต้องการเปิด');
+      showAlert(
+        'ข้อมูลไม่ครบถ้วน',
+        businessType === 'laundry'
+          ? 'กรุณาระบุชื่อร้านซัก-อบผ้าที่ต้องการเปิด'
+          : 'กรุณาระบุชื่อร้านอาหารที่ต้องการเปิด'
+      );
       return;
     }
 
@@ -372,7 +385,12 @@ export default function MerchantRegisterScreen() {
     }
 
     if (!bankAccount.trim()) {
-      showAlert('ข้อมูลไม่ครบถ้วน', 'กรุณาระบุเลขที่บัญชีธนาคารสำหรับรับเงินโอนค่าอาหาร');
+      showAlert(
+        'ข้อมูลไม่ครบถ้วน',
+        businessType === 'laundry'
+          ? 'กรุณาระบุเลขที่บัญชีธนาคารสำหรับรับเงินโอนค่าบริการซัก-อบผ้า'
+          : 'กรุณาระบุเลขที่บัญชีธนาคารสำหรับรับเงินโอนค่าอาหาร'
+      );
       return;
     }
 
@@ -403,7 +421,9 @@ export default function MerchantRegisterScreen() {
     if (!agreedGpTier) {
       showAlert(
         'กรุณายอมรับสัญญา',
-        'กรุณากดยอมรับเงื่อนไขสัญญาค่าบริการ GP แบบขั้นบันได (5% / 7% / 10%) ก่อนส่งใบสมัคร'
+        businessType === 'laundry'
+          ? 'กรุณากดยอมรับเงื่อนไขและข้อตกลงบริการรับซัก-อบผ้า DUMRI ก่อนส่งใบสมัคร'
+          : 'กรุณากดยอมรับเงื่อนไขสัญญาค่าบริการ GP แบบขั้นบันได (5% / 7% / 10%) ก่อนส่งใบสมัคร'
       );
       return;
     }
@@ -527,15 +547,105 @@ export default function MerchantRegisterScreen() {
           {/* Hero Banner */}
           <View style={styles.heroBanner}>
             <View style={styles.heroTag}>
-              <Text style={styles.heroTagText}>สมัครเปิดร้านค้าใหม่</Text>
+              <Text style={styles.heroTagText}>
+                {businessType === 'laundry'
+                  ? 'สมัครเปิดร้านซัก-อบผ้าใหม่'
+                  : businessType === 'food'
+                    ? 'สมัครเปิดร้านค้าใหม่'
+                    : 'เลือกประเภทพาร์ทเนอร์ DUMRI'}
+              </Text>
             </View>
-            <Text style={styles.heroTitle}>ร่วมเป็นร้านอาหารพาร์ทเนอร์</Text>
+            <Text style={styles.heroTitle}>
+              {businessType === 'laundry'
+                ? 'ร่วมเป็นพาร์ทเนอร์ร้านซัก-อบผ้า'
+                : businessType === 'food'
+                  ? 'ร่วมเป็นร้านอาหารพาร์ทเนอร์'
+                  : 'เลือกประเภทการสมัครร้านค้าหรือร้านซักผ้า'}
+            </Text>
             <Text style={styles.heroSub}>
-              เปิดร้านรับออเดอร์กับ <Text style={{ color: '#B45309', fontWeight: '800' }}>Dumri Delivery</Text> พร้อมระบบคิด GP แบบขั้นบันไดที่เป็นธรรม ยอดสุทธิโอนตามยอดถอนจริง
+              {businessType === 'laundry' ? (
+                <>
+                  เปิดรับงานซัก-อบผ้ากับ <Text style={{ color: '#B45309', fontWeight: '800' }}>DUMRI Laundry</Text> ค่าตู้ & ซองน้ำยา GP 0% คิดค่าระบบยุติธรรม 2฿/ออเดอร์ พร้อมระบบจัดการถังซัก-อบแยกเฉพาะ
+                </>
+              ) : (
+                <>
+                  เปิดร้านรับออเดอร์กับ <Text style={{ color: '#B45309', fontWeight: '800' }}>Dumri Delivery</Text> พร้อมระบบคิด GP แบบขั้นบันไดที่เป็นธรรม ยอดสุทธิโอนตามยอดถอนจริง
+                </>
+              )}
             </Text>
           </View>
 
-          {/* Form Container */}
+          {/* Mandatory Upfront Type Selection Card (Must choose Food Store vs Laundry Shop BEFORE filling form) */}
+          <View style={[styles.formCard, { marginBottom: 14 }]}>
+            <View style={styles.sectionHeader}>
+              <View style={[styles.sectionBadge, { backgroundColor: '#0F172A' }]}>
+                <Text style={[styles.sectionBadgeText, { color: '#FACC15' }]}>★</Text>
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.sectionTitle}>เลือกประเภทที่จะสมัครก่อนเริ่มกรอกข้อมูล *</Text>
+                <Text style={styles.sectionSub}>
+                  แยกสิทธิ์และระบบหน้าร้านชัดเจนระหว่าง "ร้านค้า (เมนูอาหาร/เครื่องดื่ม)" กับ "ร้านซัก-อบผ้า (ไม่มีเมนูอาหาร)"
+                </Text>
+              </View>
+            </View>
+
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <TouchableOpacity
+                style={{
+                  flex: 1,
+                  padding: 12,
+                  borderRadius: 14,
+                  borderWidth: 2,
+                  borderColor: businessType === 'food' ? '#0F172A' : '#CBD5E1',
+                  backgroundColor: businessType === 'food' ? '#FEFCE8' : '#FFFFFF',
+                }}
+                onPress={() => setBusinessType('food')}
+                activeOpacity={0.85}
+              >
+                <Text style={{ fontSize: 22, marginBottom: 6 }}>🍲</Text>
+                <Text style={{ fontSize: 13.5, fontWeight: '900', color: '#0F172A', marginBottom: 4 }}>
+                  ร้านค้า (อาหาร / เครื่องดื่ม)
+                </Text>
+                <Text style={{ fontSize: 11.5, color: '#475569', lineHeight: 16 }}>
+                  มีระบบจัดการเมนู สต็อก และตัวเลือกเสริม • GP ขั้นบันได 5% / 7% / 10%
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={{
+                  flex: 1,
+                  padding: 12,
+                  borderRadius: 14,
+                  borderWidth: 2,
+                  borderColor: businessType === 'laundry' ? '#0284C7' : '#CBD5E1',
+                  backgroundColor: businessType === 'laundry' ? '#E0F2FE' : '#FFFFFF',
+                }}
+                onPress={() => setBusinessType('laundry')}
+                activeOpacity={0.85}
+              >
+                <Text style={{ fontSize: 22, marginBottom: 6 }}>🧺</Text>
+                <Text style={{ fontSize: 13.5, fontWeight: '900', color: '#0369A1', marginBottom: 4 }}>
+                  ร้านซัก-อบผ้า DUMRI
+                </Text>
+                <Text style={{ fontSize: 11.5, color: '#075985', lineHeight: 16 }}>
+                  ไม่มีเมนูอาหาร • จัดการงานซัก-อบ ราคาถังและซองน้ำยา • GP 0% ค่าตู้/ซอง
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+
+          {!businessType ? (
+            <View style={[styles.formCard, { alignItems: 'center', paddingVertical: 28 }]}>
+              <Text style={{ fontSize: 32, marginBottom: 8 }}>👆</Text>
+              <Text style={{ fontSize: 15, fontWeight: '800', color: '#0F172A', textAlign: 'center', marginBottom: 4 }}>
+                กรุณาเลือกประเภทที่ต้องการสมัครด้านบนก่อน
+              </Text>
+              <Text style={{ fontSize: 12.5, color: '#64748B', textAlign: 'center', lineHeight: 19 }}>
+                เมื่อเลือกแล้ว ระบบจะเปิดแบบฟอร์มและเงื่อนไขสัญญาเฉพาะของร้านค้า หรือร้านซัก-อบผ้าให้กรอกทันทีครับ
+              </Text>
+            </View>
+          ) : (
+          /* Form Container */
           <View style={styles.formCard}>
             {/* ========================================================================= */}
             {/* SECTION 1: ACCOUNT & OWNER INFO                                           */}
@@ -725,64 +835,21 @@ export default function MerchantRegisterScreen() {
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={styles.sectionTitle}>
-                  {businessType === 'laundry' ? 'ข้อมูลบริการรับซัก-อบผ้า DUMRI' : 'ข้อมูลร้านอาหาร & หมวดหมู่เมนู'}
+                  {businessType === 'laundry' ? 'ข้อมูลร้านซัก-อบผ้า DUMRI' : 'ข้อมูลร้านอาหาร & หมวดหมู่เมนู'}
                 </Text>
                 <Text style={styles.sectionSub}>
                   {businessType === 'laundry'
-                    ? 'เลือกเป็นร้านซักผ้าดูแลเอง หรือพาร์ทเนอร์อิสระ @ ตู้ 24 ชม.'
+                    ? 'เลือกเป็นร้านซักผ้าดูแลเอง หรือพาร์ทเนอร์อิสระ @ ตู้ 24 ชม. (ไม่มีเมนูอาหาร)'
                     : 'ชื่อร้านที่จะแสดงบนหน้าแอปให้ลูกค้าสั่งอาหาร'}
                 </Text>
               </View>
             </View>
 
-            {/* Business Type Switcher (Food vs Laundry) */}
-            <View style={[styles.inputGroup, { flexDirection: 'row', gap: 10 }]}>
-              <TouchableOpacity
-                style={{
-                  flex: 1,
-                  paddingVertical: 11,
-                  borderRadius: 12,
-                  borderWidth: 1.5,
-                  borderColor: businessType === 'food' ? '#0F172A' : '#CBD5E1',
-                  backgroundColor: businessType === 'food' ? '#0F172A' : '#FFFFFF',
-                  alignItems: 'center',
-                }}
-                onPress={() => setBusinessType('food')}
-                activeOpacity={0.85}
-              >
-                <Text
-                  style={{
-                    fontSize: 13,
-                    fontWeight: '800',
-                    color: businessType === 'food' ? '#FACC15' : '#334155',
-                  }}
-                >
-                  ร้านอาหาร / เครื่องดื่ม
-                </Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={{
-                  flex: 1,
-                  paddingVertical: 11,
-                  borderRadius: 12,
-                  borderWidth: 1.5,
-                  borderColor: businessType === 'laundry' ? '#0284C7' : '#CBD5E1',
-                  backgroundColor: businessType === 'laundry' ? '#E0F2FE' : '#FFFFFF',
-                  alignItems: 'center',
-                }}
-                onPress={() => setBusinessType('laundry')}
-                activeOpacity={0.85}
-              >
-                <Text
-                  style={{
-                    fontSize: 13,
-                    fontWeight: '800',
-                    color: businessType === 'laundry' ? '#0369A1' : '#334155',
-                  }}
-                >
-                  บริการรับซัก-อบผ้า
-                </Text>
-              </TouchableOpacity>
+            <View style={[styles.inputGroup, { backgroundColor: businessType === 'laundry' ? '#E0F2FE' : '#FEFCE8', borderRadius: 10, padding: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }]}>
+              <Text style={{ fontSize: 12.5, fontWeight: '800', color: businessType === 'laundry' ? '#0369A1' : '#854D0E' }}>
+                {businessType === 'laundry' ? '🧺 กำลังสมัคร: ร้านซัก-อบผ้า' : '🍲 กำลังสมัคร: ร้านค้า (อาหาร/เครื่องดื่ม)'}
+              </Text>
+              <Text style={{ fontSize: 11.5, color: '#64748B', fontWeight: '700' }}>เปลี่ยนประเภทได้ที่กล่องด้านบน</Text>
             </View>
 
             <View style={styles.inputGroup}>
@@ -910,10 +977,16 @@ export default function MerchantRegisterScreen() {
             )}
 
             <View style={styles.inputGroup}>
-              <Text style={styles.label}>สโลแกน / คำอธิบายร้านอาหาร</Text>
+              <Text style={styles.label}>
+                {businessType === 'laundry' ? 'สโลแกน / คำอธิบายร้านซัก-อบผ้า' : 'สโลแกน / คำอธิบายร้านอาหาร'}
+              </Text>
               <TextInput
                 style={[styles.input, { height: 70, textAlignVertical: 'top', paddingTop: 10 }]}
-                placeholder="เช่น ข้าวมันไก่ตอนเนื้อนุ่ม น้ำจิ้มเต้าเจี้ยวรสเด็ด เปิดขายมานานกว่า 20 ปี"
+                placeholder={
+                  businessType === 'laundry'
+                    ? 'เช่น ร้านซัก-อบ-พับสะอาด ถัง 9-22 กก. มีบริการแยกซองน้ำยาซักและน้ำยาปรับผ้านุ่ม...'
+                    : 'เช่น ข้าวมันไก่ตอนเนื้อนุ่ม น้ำจิ้มเต้าเจี้ยวรสเด็ด เปิดขายมานานกว่า 20 ปี'
+                }
                 placeholderTextColor="#94A3B8"
                 multiline
                 numberOfLines={3}
@@ -922,14 +995,15 @@ export default function MerchantRegisterScreen() {
               />
             </View>
 
-            {/* Prep Time Dropdown + Custom Number Input */}
-            <View style={styles.inputGroup}>
-              <PrepTimeSelectDropdown
-                value={prepTimeMin}
-                onChange={setPrepTimeMin}
-                label="ระยะเวลาเตรียมอาหารเฉลี่ย"
-              />
-            </View>
+            {businessType !== 'laundry' && (
+              <View style={styles.inputGroup}>
+                <PrepTimeSelectDropdown
+                  value={prepTimeMin}
+                  onChange={setPrepTimeMin}
+                  label="ระยะเวลาเตรียมอาหารเฉลี่ย"
+                />
+              </View>
+            )}
 
             <View style={styles.divider} />
 
@@ -942,7 +1016,11 @@ export default function MerchantRegisterScreen() {
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={styles.sectionTitle}>ที่ตั้งร้านค้า & พิกัดจัดส่ง (GPS)</Text>
-                <Text style={styles.sectionSub}>สำหรับให้ไรเดอร์ไปรับอาหารและคำนวณค่าส่ง</Text>
+                <Text style={styles.sectionSub}>
+                  {businessType === 'laundry'
+                    ? 'สำหรับให้ไรเดอร์ไปรับ-ส่งตะกร้าผ้าและคำนวณค่าจัดส่ง'
+                    : 'สำหรับให้ไรเดอร์ไปรับอาหารและคำนวณค่าส่ง'}
+                </Text>
               </View>
             </View>
 
@@ -1192,7 +1270,11 @@ export default function MerchantRegisterScreen() {
                 <Text style={styles.sectionBadgeText}>4</Text>
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={styles.sectionTitle}>บัญชีธนาคารสำหรับรับเงินโอนค่าอาหาร</Text>
+                <Text style={styles.sectionTitle}>
+                  {businessType === 'laundry'
+                    ? 'บัญชีธนาคารสำหรับรับเงินโอนค่าบริการซัก-อบผ้า'
+                    : 'บัญชีธนาคารสำหรับรับเงินโอนค่าอาหาร'}
+                </Text>
                 <Text style={styles.sectionSub}>
                   ระบบโอนเงินตามยอดที่ร้านค้าแจ้งถอนจริง (On-Demand Payout)
                 </Text>
@@ -1420,7 +1502,7 @@ export default function MerchantRegisterScreen() {
             <View style={styles.divider} />
 
             {/* ========================================================================= */}
-            {/* SECTION 5: TIERED GP CONTRACT & AGREEMENT                                 */}
+            {/* SECTION 5: CONTRACT & AGREEMENT (FOOD GP vs LAUNDRY TERMS)                */}
             {/* ========================================================================= */}
             <View style={styles.sectionHeader}>
               <View style={styles.sectionBadge}>
@@ -1428,19 +1510,29 @@ export default function MerchantRegisterScreen() {
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={styles.sectionTitle}>
-                  สัญญาและข้อตกลงค่าบริการ GP แบบขั้นบันได (Tiered GP)
+                  {businessType === 'laundry'
+                    ? 'สัญญาและข้อตกลงร้านซัก-อบผ้า DUMRI Laundry'
+                    : 'สัญญาและข้อตกลงค่าบริการ GP แบบขั้นบันได (Tiered GP)'}
                 </Text>
                 <Text style={styles.sectionSub}>โปรดอ่านข้อตกลงและเงื่อนไขการคิดค่าบริการก่อนยืนยัน</Text>
               </View>
             </View>
 
-            {/* Tiered GP Contract Agreement Box */}
+            {/* Contract Agreement Box */}
             <View style={styles.contractBox}>
               <View style={styles.contractHeader}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1, marginRight: 6 }}>
                   <TabIcon name="book" color="#0F172A" size={16} />
                   <Text style={styles.contractTitle}>
-                    สัญญาข้อตกลงค่าบริการแพลตฟอร์ม <Text style={{ color: '#B45309' }}>Dumri Delivery</Text>
+                    {businessType === 'laundry' ? (
+                      <>
+                        ข้อตกลงบริการซัก-อบผ้า <Text style={{ color: '#0369A1' }}>DUMRI Laundry</Text>
+                      </>
+                    ) : (
+                      <>
+                        สัญญาข้อตกลงค่าบริการแพลตฟอร์ม <Text style={{ color: '#B45309' }}>Dumri Delivery</Text>
+                      </>
+                    )}
                   </Text>
                 </View>
                 <View style={styles.contractVersionTag}>
@@ -1448,80 +1540,96 @@ export default function MerchantRegisterScreen() {
                 </View>
               </View>
 
-              <Text style={styles.contractIntro}>
-                แพลตฟอร์ม <Text style={{ color: '#B45309', fontWeight: '800' }}>Dumri Delivery</Text> เรียกเก็บค่าบริการส่วนแบ่งยอดขาย (GP) จากร้านค้าพาร์ทเนอร์
-                โดยคิดอัตราแบบ <Text style={{ color: '#0F172A', fontWeight: '800' }}>ขั้นบันไดตามจำนวนออเดอร์สะสมต่อเดือน (Monthly Order Volume)</Text> เพื่อความเป็นธรรมและช่วยเหลือร้านค้าขนาดเล็กในรอบเดือนปฏิทิน:
-              </Text>
-
-              {/* Tier Breakdown Table */}
-              <View style={styles.tierTable}>
-                {/* Tier 1 */}
-                <View style={[styles.tierRow, styles.tierRowGreen]}>
-                  <View style={styles.tierColRank}>
-                    <Text style={[styles.tierName, { color: '#0F172A' }]}>ขั้นที่ 1 (Tier 1)</Text>
-                    <Text style={styles.tierSub}>ร้านเปิดใหม่ / เริ่มต้น</Text>
-                  </View>
-                  <View style={styles.tierColOrders}>
-                    <Text style={styles.tierOrderCount}>0 – 499 ออเดอร์</Text>
-                    <Text style={styles.tierOrderSub}>สะสมในเดือนนั้น</Text>
-                  </View>
-                  <View style={styles.tierColRate}>
-                    <Text style={[styles.tierRateText, { color: '#0F172A' }]}>หัก GP 5.0%</Text>
-                    <Text style={styles.tierPayoutText}>ร้านรับสุทธิ 95%</Text>
-                  </View>
+              {businessType === 'laundry' ? (
+                <View style={styles.rulesList}>
+                  <Text style={styles.ruleItem}>
+                    • <Text style={{ color: '#0369A1', fontWeight: '800' }}>1. ค่าบริการยุติธรรม GP 0% ค่าตู้/ซอง:</Text> แพลตฟอร์มไม่หักส่วนแบ่ง GP จากค่าเครื่องซัก-อบและค่าน้ำยาซัก-ปรับผ้านุ่ม • ค่าบริการหน้าร้านมาตรฐาน ซัก-อบ 20฿ / ซัก-อบ-พับ 30฿ • ค่าระบบ 2฿/ออเดอร์
+                  </Text>
+                  <Text style={styles.ruleItem}>
+                    • <Text style={{ color: '#0369A1', fontWeight: '800' }}>2. การรับเงิน & รอบการถอนเงิน:</Text> ลูกค้าชำระผ่านระบบพร้อมเพย์ QR หลังร้านตรวจชั่งน้ำหนักและยืนยันถังจริงก่อนหยอดเหรียญ ยอดสุทธิสะสมในกระเป๋าเงินและแจ้งถอนได้ตามรอบ T+1
+                  </Text>
+                  <Text style={styles.ruleItem}>
+                    • <Text style={{ color: '#0369A1', fontWeight: '800' }}>3. มาตรฐานการดูแลผ้า & ถ่ายรูป:</Text> ต้องถ่ายรูปยืนยันก่อนเริ่มซักและก่อนส่งคืนทุกงาน ห้ามสวมรอยพิกัดจุดซักที่มีเจ้าของดูแลอยู่แล้ว หากตรวจพบการทุจริตจะระงับบัญชีถาวรทันที
+                  </Text>
                 </View>
+              ) : (
+                <>
+                  <Text style={styles.contractIntro}>
+                    แพลตฟอร์ม <Text style={{ color: '#B45309', fontWeight: '800' }}>Dumri Delivery</Text> เรียกเก็บค่าบริการส่วนแบ่งยอดขาย (GP) จากร้านค้าพาร์ทเนอร์
+                    โดยคิดอัตราแบบ <Text style={{ color: '#0F172A', fontWeight: '800' }}>ขั้นบันไดตามจำนวนออเดอร์สะสมต่อเดือน (Monthly Order Volume)</Text> เพื่อความเป็นธรรมและช่วยเหลือร้านค้าขนาดเล็กในรอบเดือนปฏิทิน:
+                  </Text>
 
-                {/* Tier 2 */}
-                <View style={[styles.tierRow, styles.tierRowYellow]}>
-                  <View style={styles.tierColRank}>
-                    <Text style={[styles.tierName, { color: '#0F172A' }]}>ขั้นที่ 2 (Tier 2)</Text>
-                    <Text style={styles.tierSub}>ร้านทั่วไป / ยอดขายเติบโต</Text>
-                  </View>
-                  <View style={styles.tierColOrders}>
-                    <Text style={styles.tierOrderCount}>500 – 999 ออเดอร์</Text>
-                    <Text style={styles.tierOrderSub}>สะสมในเดือนนั้น</Text>
-                  </View>
-                  <View style={styles.tierColRate}>
-                    <Text style={[styles.tierRateText, { color: '#0F172A' }]}>หัก GP 7.0%</Text>
-                    <Text style={styles.tierPayoutText}>ร้านรับสุทธิ 93%</Text>
-                  </View>
-                </View>
+                  {/* Tier Breakdown Table */}
+                  <View style={styles.tierTable}>
+                    {/* Tier 1 */}
+                    <View style={[styles.tierRow, styles.tierRowGreen]}>
+                      <View style={styles.tierColRank}>
+                        <Text style={[styles.tierName, { color: '#0F172A' }]}>ขั้นที่ 1 (Tier 1)</Text>
+                        <Text style={styles.tierSub}>ร้านเปิดใหม่ / เริ่มต้น</Text>
+                      </View>
+                      <View style={styles.tierColOrders}>
+                        <Text style={styles.tierOrderCount}>0 – 499 ออเดอร์</Text>
+                        <Text style={styles.tierOrderSub}>สะสมในเดือนนั้น</Text>
+                      </View>
+                      <View style={styles.tierColRate}>
+                        <Text style={[styles.tierRateText, { color: '#0F172A' }]}>หัก GP 5.0%</Text>
+                        <Text style={styles.tierPayoutText}>ร้านรับสุทธิ 95%</Text>
+                      </View>
+                    </View>
 
-                {/* Tier 3 */}
-                <View style={[styles.tierRow, styles.tierRowOrange]}>
-                  <View style={styles.tierColRank}>
-                    <Text style={[styles.tierName, { color: '#0F172A' }]}>ขั้นที่ 3 (Tier 3)</Text>
-                    <Text style={styles.tierSub}>ร้านยอดนิยม (High Volume)</Text>
-                  </View>
-                  <View style={styles.tierColOrders}>
-                    <Text style={styles.tierOrderCount}>1,000 ออเดอร์ขึ้นไป</Text>
-                    <Text style={styles.tierOrderSub}>สะสมในเดือนนั้น</Text>
-                  </View>
-                  <View style={styles.tierColRate}>
-                    <Text style={[styles.tierRateText, { color: '#0F172A' }]}>หัก GP 10.0%</Text>
-                    <Text style={styles.tierPayoutText}>ร้านรับสุทธิ 90%</Text>
-                  </View>
-                </View>
-              </View>
+                    {/* Tier 2 */}
+                    <View style={[styles.tierRow, styles.tierRowYellow]}>
+                      <View style={styles.tierColRank}>
+                        <Text style={[styles.tierName, { color: '#0F172A' }]}>ขั้นที่ 2 (Tier 2)</Text>
+                        <Text style={styles.tierSub}>ร้านทั่วไป / ยอดขายเติบโต</Text>
+                      </View>
+                      <View style={styles.tierColOrders}>
+                        <Text style={styles.tierOrderCount}>500 – 999 ออเดอร์</Text>
+                        <Text style={styles.tierOrderSub}>สะสมในเดือนนั้น</Text>
+                      </View>
+                      <View style={styles.tierColRate}>
+                        <Text style={[styles.tierRateText, { color: '#0F172A' }]}>หัก GP 7.0%</Text>
+                        <Text style={styles.tierPayoutText}>ร้านรับสุทธิ 93%</Text>
+                      </View>
+                    </View>
 
-              {/* Contract Rules Summary */}
-              <View style={styles.rulesList}>
-                <Text style={styles.ruleItem}>
-                  • <Text style={{ color: '#B45309', fontWeight: '800' }}>1. การคิดค่า GP & การรีเซ็ตรอบเดือน:</Text> คิดเฉพาะจากยอดค่าอาหารรวม (Subtotal) ไม่หักจากค่าจัดส่งของไรเดอร์ เริ่มต้นเดือนใหม่ทุกวันที่ 1 เวลา 00:00 น. จะรีเซ็ตเริ่มนับที่ Tier 1 (5%) เสมอ (อัตราค่าบริการระบบและ GP อาจปรับเปลี่ยนได้ตามประกาศของแพลตฟอร์ม)
-                </Text>
-                <Text style={styles.ruleItem}>
-                  • <Text style={{ color: '#B45309', fontWeight: '800' }}>2. การรับเงิน & รอบการถอนเงิน:</Text> ยอดชำระผ่านพร้อมเพย์ QR จะเข้าสู่ระบบแพลตฟอร์มก่อนและสะสมในกระเป๋าเงินร้านค้า โดยร้านค้าสามารถแจ้งถอนเงินได้ตลอดเวลาใน <Text style={{ color: '#0F172A', fontWeight: '800' }}>ยอดก่อนสรุปรายวัน (ยอดขายของวันนี้จะสามารถถอนได้ในวันพรุ่งนี้)</Text> ส่วนออเดอร์เงินสด (เปิดเฉพาะลูกค้าที่มีประวัติรับของดีและยอดรวมไม่เกิน 500 บาท) ไรเดอร์จะสำรองจ่ายเงินสดให้ร้านค้า ณ ตอนรับอาหาร
-                </Text>
-                <Text style={styles.ruleItem}>
-                  • <Text style={{ color: '#B45309', fontWeight: '800' }}>3. กฎการยกเลิกออเดอร์ & การสลับไรเดอร์:</Text> ลูกค้ากดยกเลิกได้เฉพาะ <Text style={{ color: '#0F172A', fontWeight: '800' }}>ก่อนร้านค้ากดรับออเดอร์</Text> เท่านั้น หากร้านค้าเป็นฝ่ายกดยกเลิกเองจะไม่มีการชดเชยใดๆ และหากร้านค้าทำอาหารแล้วแต่ไรเดอร์ยกเลิก ระบบจะจัดหาไรเดอร์คนใหม่มารับอาหารแทนทันที
-                </Text>
-                <Text style={styles.ruleItem}>
-                  • <Text style={{ color: '#B45309', fontWeight: '800' }}>4. กรณีติดต่อลูกค้าปลายทางไม่ได้ & การนำอาหารคืนร้าน:</Text> หากไรเดอร์ไปถึงจุดส่ง (ตรวจพิกัด GPS จริง) โทรหาลูกค้าครบ 3 สาย และรอครบ 10 นาทีแล้วยังติดต่อไม่ได้และไม่มีข้อความในแชท ไรเดอร์จะต้อง <Text style={{ color: '#0F172A', fontWeight: '800' }}>นำอาหารกลับมาส่งคืนที่ร้านค้า พร้อมตรวจพิกัด GPS กลับถึงร้านและถ่ายรูปยืนยันการคืนอาหารให้ร้านค้า</Text> โดยระบบจะแบนเบอร์ลูกค้าและแพลตฟอร์มเป็นผู้รับผิดชอบคืนเงินต้นทุนค่าอาหารที่ไรเดอร์สำรองจ่าย
-                </Text>
-                <Text style={styles.ruleItem}>
-                  • <Text style={{ color: '#B45309', fontWeight: '800' }}>5. มาตรฐานร้านค้า & การตรวจสอบอนุมัติ:</Text> ร้านค้าต้องมีหน้าร้านจริง ปักหมุด GPS ตรงจุดจริง และรอแอดมินตรวจสอบอนุมัติก่อนเปิดขาย ยึดหลัก <Text style={{ color: '#0F172A', fontWeight: '800' }}>"ห้ามเอาเปรียบผู้บริโภคและไรเดอร์"</Text> ห้ามสร้างออเดอร์เท็จหรือฮั้วกับไรเดอร์เพื่อเบิกเงินชดเชย หากตรวจพบจะถูกระงับบัญชีถาวรและดำเนินคดีตามกฎหมาย
-                </Text>
-              </View>
+                    {/* Tier 3 */}
+                    <View style={[styles.tierRow, styles.tierRowOrange]}>
+                      <View style={styles.tierColRank}>
+                        <Text style={[styles.tierName, { color: '#0F172A' }]}>ขั้นที่ 3 (Tier 3)</Text>
+                        <Text style={styles.tierSub}>ร้านยอดนิยม (High Volume)</Text>
+                      </View>
+                      <View style={styles.tierColOrders}>
+                        <Text style={styles.tierOrderCount}>1,000 ออเดอร์ขึ้นไป</Text>
+                        <Text style={styles.tierOrderSub}>สะสมในเดือนนั้น</Text>
+                      </View>
+                      <View style={styles.tierColRate}>
+                        <Text style={[styles.tierRateText, { color: '#0F172A' }]}>หัก GP 10.0%</Text>
+                        <Text style={styles.tierPayoutText}>ร้านรับสุทธิ 90%</Text>
+                      </View>
+                    </View>
+                  </View>
+
+                  {/* Contract Rules Summary */}
+                  <View style={styles.rulesList}>
+                    <Text style={styles.ruleItem}>
+                      • <Text style={{ color: '#B45309', fontWeight: '800' }}>1. การคิดค่า GP & การรีเซ็ตรอบเดือน:</Text> คิดเฉพาะจากยอดค่าอาหารรวม (Subtotal) ไม่หักจากค่าจัดส่งของไรเดอร์ เริ่มต้นเดือนใหม่ทุกวันที่ 1 เวลา 00:00 น. จะรีเซ็ตเริ่มนับที่ Tier 1 (5%) เสมอ (อัตราค่าบริการระบบและ GP อาจปรับเปลี่ยนได้ตามประกาศของแพลตฟอร์ม)
+                    </Text>
+                    <Text style={styles.ruleItem}>
+                      • <Text style={{ color: '#B45309', fontWeight: '800' }}>2. การรับเงิน & รอบการถอนเงิน:</Text> ยอดชำระผ่านพร้อมเพย์ QR จะเข้าสู่ระบบแพลตฟอร์มก่อนและสะสมในกระเป๋าเงินร้านค้า โดยร้านค้าสามารถแจ้งถอนเงินได้ตลอดเวลาใน <Text style={{ color: '#0F172A', fontWeight: '800' }}>ยอดก่อนสรุปรายวัน (ยอดขายของวันนี้จะสามารถถอนได้ในวันพรุ่งนี้)</Text> ส่วนออเดอร์เงินสด (เปิดเฉพาะลูกค้าที่มีประวัติรับของดีและยอดรวมไม่เกิน 500 บาท) ไรเดอร์จะสำรองจ่ายเงินสดให้ร้านค้า ณ ตอนรับอาหาร
+                    </Text>
+                    <Text style={styles.ruleItem}>
+                      • <Text style={{ color: '#B45309', fontWeight: '800' }}>3. กฎการยกเลิกออเดอร์ & การสลับไรเดอร์:</Text> ลูกค้ากดยกเลิกได้เฉพาะ <Text style={{ color: '#0F172A', fontWeight: '800' }}>ก่อนร้านค้ากดรับออเดอร์</Text> เท่านั้น หากร้านค้าเป็นฝ่ายกดยกเลิกเองจะไม่มีการชดเชยใดๆ และหากร้านค้าทำอาหารแล้วแต่ไรเดอร์ยกเลิก ระบบจะจัดหาไรเดอร์คนใหม่มารับอาหารแทนทันที
+                    </Text>
+                    <Text style={styles.ruleItem}>
+                      • <Text style={{ color: '#B45309', fontWeight: '800' }}>4. กรณีติดต่อลูกค้าปลายทางไม่ได้ & การนำอาหารคืนร้าน:</Text> หากไรเดอร์ไปถึงจุดส่ง (ตรวจพิกัด GPS จริง) โทรหาลูกค้าครบ 3 สาย และรอครบ 10 นาทีแล้วยังติดต่อไม่ได้และไม่มีข้อความในแชท ไรเดอร์จะต้อง <Text style={{ color: '#0F172A', fontWeight: '800' }}>นำอาหารกลับมาส่งคืนที่ร้านค้า พร้อมตรวจพิกัด GPS กลับถึงร้านและถ่ายรูปยืนยันการคืนอาหารให้ร้านค้า</Text> โดยระบบจะแบนเบอร์ลูกค้าและแพลตฟอร์มเป็นผู้รับผิดชอบคืนเงินต้นทุนค่าอาหารที่ไรเดอร์สำรองจ่าย
+                    </Text>
+                    <Text style={styles.ruleItem}>
+                      • <Text style={{ color: '#B45309', fontWeight: '800' }}>5. มาตรฐานร้านค้า & การตรวจสอบอนุมัติ:</Text> ร้านค้าต้องมีหน้าร้านจริง ปักหมุด GPS ตรงจุดจริง และรอแอดมินตรวจสอบอนุมัติก่อนเปิดขาย ยึดหลัก <Text style={{ color: '#0F172A', fontWeight: '800' }}>"ห้ามเอาเปรียบผู้บริโภคและไรเดอร์"</Text> ห้ามสร้างออเดอร์เท็จหรือฮั้วกับไรเดอร์เพื่อเบิกเงินชดเชย หากตรวจพบจะถูกระงับบัญชีถาวรและดำเนินคดีตามกฎหมาย
+                    </Text>
+                  </View>
+                </>
+              )}
 
               {/* Agreement Checkbox */}
               <TouchableOpacity
@@ -1533,7 +1641,15 @@ export default function MerchantRegisterScreen() {
                   {agreedGpTier && <TabIcon name="check" color="#000000" size={14} />}
                 </View>
                 <Text style={styles.checkboxLabel}>
-                  ข้าพเจ้าได้อ่าน เข้าใจ และ<Text style={{ color: '#0F172A', fontWeight: '800' }}>ยินยอมปฏิบัติตามกฎระเบียบการเงิน การยกเลิกออเดอร์ การรับคืนอาหาร และสัญญาค่าบริการ GP แบบขั้นบันได (5% / 7% / 10%)</Text> ของ <Text style={{ color: '#B45309', fontWeight: '800' }}>Dumri Delivery</Text> ทุกประการ
+                  {businessType === 'laundry' ? (
+                    <>
+                      ข้าพเจ้าได้อ่าน เข้าใจ และ<Text style={{ color: '#0F172A', fontWeight: '800' }}>ยินยอมปฏิบัติตามกฎระเบียบการเงิน เงื่อนไขบริการซัก-อบผ้า (GP 0% ค่าตู้/ซอง + ค่าระบบ 2฿/ออเดอร์) และมาตรฐานความซื่อสัตย์</Text> ของ <Text style={{ color: '#0369A1', fontWeight: '800' }}>DUMRI Laundry</Text> ทุกประการ
+                    </>
+                  ) : (
+                    <>
+                      ข้าพเจ้าได้อ่าน เข้าใจ และ<Text style={{ color: '#0F172A', fontWeight: '800' }}>ยินยอมปฏิบัติตามกฎระเบียบการเงิน การยกเลิกออเดอร์ การรับคืนอาหาร และสัญญาค่าบริการ GP แบบขั้นบันได (5% / 7% / 10%)</Text> ของ <Text style={{ color: '#B45309', fontWeight: '800' }}>Dumri Delivery</Text> ทุกประการ
+                    </>
+                  )}
                 </Text>
               </TouchableOpacity>
             </View>
@@ -1549,7 +1665,9 @@ export default function MerchantRegisterScreen() {
                 <ActivityIndicator color={agreedGpTier ? '#000000' : '#FFFFFF'} size="small" />
               ) : (
                 <Text style={[styles.submitBtnText, !agreedGpTier && styles.submitBtnTextDisabled]}>
-                  ยืนยันการสมัครเปิดร้านค้า
+                  {businessType === 'laundry'
+                    ? 'ยืนยันการสมัครเปิดร้านซัก-อบผ้า'
+                    : 'ยืนยันการสมัครเปิดร้านค้า'}
                 </Text>
               )}
             </TouchableOpacity>
@@ -1562,6 +1680,7 @@ export default function MerchantRegisterScreen() {
               </TouchableOpacity>
             </View>
           </View>
+          )}
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
