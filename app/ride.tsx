@@ -15,11 +15,10 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { DumriMapWebView } from '../src/components/DumriMapWebView';
-import * as Location from 'expo-location';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { supabase } from '../src/lib/supabase';
 import { useAuth } from '../src/context/AuthContext';
-import { useUserLocation } from '../src/utils/userLocation';
+import { useUserLocation, getFreshDeviceGps } from '../src/utils/userLocation';
 import {
   calculateRideFare,
   getRideVehicleOptions,
@@ -136,98 +135,29 @@ export default function CustomerRideScreen() {
     }
   }, [params.vehicle]);
 
-  // 100% REAL DEVICE GPS WATCHER (Browser Geolocation API + Expo Location)
-  // Tracks customer's physical device GPS strictly for customer pickup (never mutates rider fleet locations).
+  // 1-shot device GPS seed on mount ONLY if session location isn't resolved yet (zero continuous watchers)
   useEffect(() => {
-    let watchId: number | null = null;
-    let expoSub: Location.LocationSubscription | null = null;
     let isUnmounted = false;
 
-    const applyRealDeviceGps = async (
-      lat: number,
-      lng: number,
-      heading?: number | null,
-      accuracy?: number | null
-    ) => {
-      if (isUnmounted) return;
-      // Prevent non-stop re-render and map flashing every second if device hasn't moved >= 12 meters
-      if (lastAppliedGpsRef.current) {
-        const dLat = Math.abs(lat - lastAppliedGpsRef.current.lat);
-        const dLng = Math.abs(lng - lastAppliedGpsRef.current.lng);
-        if (dLat < 0.00012 && dLng < 0.00012) {
-          return;
-        }
-      }
-      lastAppliedGpsRef.current = { lat, lng };
-
-      const nowTime = new Date().toLocaleTimeString('th-TH', {
-        hour: '2-digit',
-        minute: '2-digit',
-        second: '2-digit',
-      });
-      setDeviceGps({
-        lat,
-        lng,
-        heading: typeof heading === 'number' && !isNaN(heading) ? heading : 0,
-        accuracy: typeof accuracy === 'number' ? Math.round(accuracy) : null,
-        updatedAt: nowTime,
-      });
-    };
-
-    if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          applyRealDeviceGps(
-            pos.coords.latitude,
-            pos.coords.longitude,
-            pos.coords.heading,
-            pos.coords.accuracy
-          );
-        },
-        () => {},
-        { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
-      );
-
-      watchId = navigator.geolocation.watchPosition(
-        (pos) => {
-          applyRealDeviceGps(
-            pos.coords.latitude,
-            pos.coords.longitude,
-            pos.coords.heading,
-            pos.coords.accuracy
-          );
-        },
-        () => {},
-        { enableHighAccuracy: true, maximumAge: 0 }
-      );
-    } else {
-      (async () => {
-        try {
-          const { status } = await Location.requestForegroundPermissionsAsync();
-          if (status === 'granted' && !isUnmounted) {
-            const sub = await Location.watchPositionAsync(
-              {
-                accuracy: Location.Accuracy.BestForNavigation,
-                timeInterval: 2000,
-                distanceInterval: 1,
-              },
-              (loc) => {
-                applyRealDeviceGps(
-                  loc.coords.latitude,
-                  loc.coords.longitude,
-                  loc.coords.heading,
-                  loc.coords.accuracy
-                );
-              }
-            );
-            if (isUnmounted) {
-              sub.remove();
-            } else {
-              expoSub = sub;
-            }
-          }
-        } catch {}
-      })();
+    if (!userCoords?.lat || !userCoords?.lng) {
+      getFreshDeviceGps()
+        .then((fresh) => {
+          if (isUnmounted || !fresh) return;
+          lastAppliedGpsRef.current = fresh.coords;
+          const nowTime = new Date().toLocaleTimeString('th-TH', {
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+          });
+          setDeviceGps({
+            lat: fresh.coords.lat,
+            lng: fresh.coords.lng,
+            heading: 0,
+            accuracy: fresh.accuracy ?? null,
+            updatedAt: nowTime,
+          });
+        })
+        .catch(() => {});
     }
 
     const unsubSettings = PlatformSettingsService.subscribe(() => {
@@ -236,12 +166,6 @@ export default function CustomerRideScreen() {
 
     return () => {
       isUnmounted = true;
-      if (watchId !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
-        navigator.geolocation.clearWatch(watchId);
-      }
-      if (expoSub) {
-        expoSub.remove();
-      }
       unsubSettings();
     };
   }, []);
@@ -418,15 +342,36 @@ export default function CustomerRideScreen() {
 
   const hasAutoCenteredRef = useRef(false);
 
-  // Recenter map immediately to customer's physical device GPS
-  const recenterToDeviceGps = useCallback(() => {
+  // Recenter map immediately to customer's physical device GPS (1-shot)
+  const recenterToDeviceGps = useCallback(async () => {
     setCustomPickupCoords(null);
-    refreshGps(true);
+    const refreshed = await refreshGps(true).catch(() => null);
+    const targetLat = refreshed?.coords?.lat ?? deviceGps.lat;
+    const targetLng = refreshed?.coords?.lng ?? deviceGps.lng;
+    const targetLabel =
+      refreshed?.locationName && !refreshed.locationName.includes('กำลัง')
+        ? refreshed.locationName
+        : userGpsName && !userGpsName.includes('กำลัง')
+        ? userGpsName
+        : 'พิกัด GPS เครื่องของคุณ';
+    if (refreshed?.coords) {
+      setDeviceGps({
+        lat: refreshed.coords.lat,
+        lng: refreshed.coords.lng,
+        heading: 0,
+        accuracy: refreshed.accuracy ?? null,
+        updatedAt: new Date().toLocaleTimeString('th-TH', {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        }),
+      });
+    }
     postToMap({
       type: 'DUMRI_HOST_UPDATE_PICKUP',
-      lat: deviceGps.lat,
-      lng: deviceGps.lng,
-      label: userGpsName && !userGpsName.includes('กำลัง') ? userGpsName : 'พิกัด GPS เครื่องของคุณ',
+      lat: targetLat,
+      lng: targetLng,
+      label: targetLabel,
       forcePan: true,
     });
   }, [deviceGps.lat, deviceGps.lng, userGpsName, refreshGps]);
@@ -1857,9 +1802,9 @@ export default function CustomerRideScreen() {
         });
     }
 
-    // Watch Real Hardware/Browser GPS directly inside the map so Master Rider moves ONLY when real device GPS updates!
+    // 1-shot GPS capture on map load (no continuous watchPosition)
     if (navigator.geolocation) {
-      navigator.geolocation.watchPosition(
+      navigator.geolocation.getCurrentPosition(
         function(pos) {
           var lat = pos.coords.latitude;
           var lng = pos.coords.longitude;
@@ -1900,7 +1845,7 @@ export default function CustomerRideScreen() {
           });
         },
         function() {},
-        { enableHighAccuracy: true, maximumAge: 0 }
+        { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
       );
     }
 

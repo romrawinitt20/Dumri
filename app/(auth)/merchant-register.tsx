@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -17,7 +17,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as ImagePicker from 'expo-image-picker';
 import { useRouter } from 'expo-router';
 import { useAuth, type OAuthProviderKey } from '../../src/context/AuthContext';
-import { useUserLocation } from '../../src/utils/userLocation';
+import { getFreshDeviceGps } from '../../src/utils/userLocation';
 import { showAlert } from '../../src/utils/alert';
 import { TabIcon } from '../../src/components/TabIcon';
 import { BankLogo } from '../../src/components/BankLogo';
@@ -80,7 +80,7 @@ export default function MerchantRegisterScreen() {
   const router = useRouter();
   const { profile, session, refreshProfile, registerCustomUser, signInWithOAuthProvider } = useAuth();
   const sheetBottomPad = useSafeSheetPadding(18);
-  const { coords, locationName, refreshLocation } = useUserLocation();
+  const hasAutoCapturedGpsRef = useRef(false);
 
   useEffect(() => {
     if (!isRoleAllowedInCurrentApp('merchant')) {
@@ -226,19 +226,44 @@ export default function MerchantRegisterScreen() {
     };
   }, [businessType, hasValidCoords, parsedLatVal, parsedLngVal]);
 
-  // Auto-fill GPS location from userLocation hook
+  // 1-shot GPS capture ONLY once when opening Merchant Register (zero continuous tracking)
+  useEffect(() => {
+    if (hasAutoCapturedGpsRef.current) return;
+    hasAutoCapturedGpsRef.current = true;
+    let active = true;
+    getFreshDeviceGps()
+      .then((fresh) => {
+        if (!active || !fresh?.coords) return;
+        setLat((prev) => (prev.trim() ? prev : fresh.coords.lat.toFixed(6)));
+        setLng((prev) => (prev.trim() ? prev : fresh.coords.lng.toFixed(6)));
+        if (fresh.locationName) {
+          setAddressText((prev) => (prev.trim() ? prev : fresh.locationName));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Explicit 1-shot GPS recapture when applicant presses "ใช้พิกัดปัจจุบัน"
   const handleUseCurrentLocation = async () => {
     try {
       setFetchingGps(true);
-      await refreshLocation();
-      if (coords?.lat && coords?.lng) {
-        setLat(coords.lat.toFixed(6));
-        setLng(coords.lng.toFixed(6));
-        if (locationName) {
-          setAddressText(locationName);
+      const fresh = await getFreshDeviceGps();
+      if (fresh?.coords) {
+        setLat(fresh.coords.lat.toFixed(6));
+        setLng(fresh.coords.lng.toFixed(6));
+        if (fresh.locationName) {
+          setAddressText(fresh.locationName);
         }
         setIsPinConfirmed(true);
-        showAlert('พิกัดอัปเดตเรียบร้อย', `ดึงพิกัด GPS: ${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)} สำเร็จ`);
+        showAlert(
+          'พิกัดอัปเดตเรียบร้อย',
+          `ดึงพิกัด GPS: ${fresh.coords.lat.toFixed(4)}, ${fresh.coords.lng.toFixed(4)} สำเร็จ`
+        );
+      } else {
+        showAlert('ข้อผิดพลาด', 'ไม่สามารถดึงพิกัดได้ กรุณาเปิดระบบระบุตำแหน่ง GPS');
       }
     } catch {
       showAlert('ข้อผิดพลาด', 'ไม่สามารถดึงพิกัดได้ กรุณาเปิดระบบระบุตำแหน่ง GPS');

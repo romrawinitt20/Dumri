@@ -66,6 +66,11 @@ import {
   type SystemFinancialSummary,
   type SystemExpenseItem,
 } from '../../src/services/systemExpenseService';
+import { SystemExpenseEditorModal } from '../../src/components/SystemExpenseEditorModal';
+import {
+  formatSignedBaht,
+  type SystemOperatingExpenseRecord,
+} from '../../src/utils/systemExpenseRules';
 import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
 import type {
   MerchantProfileChangeRequest,
@@ -254,6 +259,64 @@ export default function AdminVerifyScreen() {
   const [showExportModal, setShowExportModal] = useState(false);
   const [targetEmail, setTargetEmail] = useState('');
   const [sendingEmail, setSendingEmail] = useState(false);
+  const [expenseEditorVisible, setExpenseEditorVisible] = useState(false);
+  const [editingExpense, setEditingExpense] = useState<SystemOperatingExpenseRecord | null>(null);
+  const [expenseSourceFilter, setExpenseSourceFilter] = useState<'all' | 'manual_operating' | 'auto'>('all');
+  const [deletingExpenseId, setDeletingExpenseId] = useState<number | null>(null);
+
+  const reloadExpenses = useCallback(
+    async (targetPeriod: 'today' | '7days' | 'month' | 'all' = expensePeriod) => {
+      setLoadingExpenses(true);
+      try {
+        const s = await SystemExpenseService.getRealSystemExpenses(targetPeriod);
+        setFinancialSummary(s);
+      } finally {
+        setLoadingExpenses(false);
+      }
+    },
+    [expensePeriod]
+  );
+
+  const openCreateExpenseModal = useCallback(() => {
+    setEditingExpense(null);
+    setExpenseEditorVisible(true);
+  }, []);
+
+  const openEditExpenseModal = useCallback((record: SystemOperatingExpenseRecord) => {
+    setEditingExpense(record);
+    setExpenseEditorVisible(true);
+  }, []);
+
+  const handleDeleteOperatingExpense = useCallback(
+    (item: SystemExpenseItem) => {
+      if (!item.dbId || deletingExpenseId === item.dbId) return;
+      const runDelete = async () => {
+        try {
+          setDeletingExpenseId(item.dbId!);
+          await SystemExpenseService.deleteOperatingExpense(item.dbId!);
+          await reloadExpenses(expensePeriod);
+          showAlert('ลบรายการแล้ว 🗑️', `ลบรายจ่าย "${item.title}" เรียบร้อยแล้ว`);
+        } catch (err: any) {
+          showAlert('ลบรายการไม่สำเร็จ', err?.message || 'กรุณาลองใหม่อีกครั้ง');
+        } finally {
+          setDeletingExpenseId(null);
+        }
+      };
+
+      const msg = `ต้องการลบรายการ "${item.title}" (-฿${Number(item.amount || 0).toFixed(2)}) ใช่หรือไม่?`;
+      if (Platform.OS === 'web' && typeof window !== 'undefined' && typeof window.confirm === 'function') {
+        if (window.confirm(msg)) {
+          runDelete();
+        }
+        return;
+      }
+      Alert.alert('ยืนยันการลบรายจ่ายระบบ', msg, [
+        { text: 'ยกเลิก', style: 'cancel' },
+        { text: 'ลบถาวร', style: 'destructive', onPress: () => runDelete() },
+      ]);
+    },
+    [deletingExpenseId, expensePeriod, reloadExpenses]
+  );
 
   const generateFinancialReportText = useCallback(() => {
     const periodLabels: Record<string, string> = {
@@ -291,10 +354,10 @@ export default function AdminVerifyScreen() {
       `  - ยอดโอนจ่ายค่ารอบไรเดอร์ (100% ไม่หัก GP): ฿${(s?.totalRiderPayouts ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}`,
       `  - ยอดโอนจ่ายค่าอาหารให้ร้านค้า (หลังหัก GP): ฿${(s?.totalMerchantPayouts ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}`,
       `  - ยอดเงินโอนจ่ายตามคำขอถอนเงิน On-Demand: ฿${(s?.totalWithdrawalsPaid ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}`,
-      `  - ต้นทุนเซิร์ฟเวอร์, Maps API, Payment Gateway: ฿${(s?.totalOperatingBilledCosts ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}`,
+      `  - ต้นทุนระบบที่บันทึกจริง (Cloud / Maps / Store / OTP / อื่นๆ): ฿${(s?.totalOperatingBilledCosts ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}`,
       ``,
       `--- [ 3. กำไร/งบดุลสุทธิ (Net Operating Balance) ] ---`,
-      `• ยอดคงเหลือสุทธิ (Net Balance): ฿${(s?.netOperatingBalance ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}`,
+      `• ยอดคงเหลือสุทธิ (Net Balance): ${formatSignedBaht(s?.netOperatingBalance ?? 0)}`,
       `• จำนวนออเดอร์ที่จัดส่งสำเร็จทั้งหมด: ${s?.totalCompletedOrders ?? 0} รายการ`,
       `==================================================`,
     ];
@@ -361,7 +424,7 @@ export default function AdminVerifyScreen() {
       `"ค่ารอบไรเดอร์ (100%)",${s?.totalRiderPayouts ?? 0},"รับเต็มไม่หัก GP"`,
       `"เงินค่าอาหารร้านค้า",${s?.totalMerchantPayouts ?? 0},"โอนเข้ากระเป๋าร้านค้า"`,
       `"เงินที่โอนจ่ายตามคำขอถอน",${s?.totalWithdrawalsPaid ?? 0},"โอน On-Demand"`,
-      `"ต้นทุนระบบ (Maps/Server/Gateway)",${s?.totalOperatingBilledCosts ?? 0},"ค่าบริการโครงสร้างพื้นฐาน"`,
+      `"ต้นทุนระบบ (Cloud / Maps / Store / OTP / อื่นๆ)",${s?.totalOperatingBilledCosts ?? 0},"รายจ่ายจริงที่บันทึกในระบบ"`,
       `"กำไรสุทธิคงเหลือ (Net Balance)",${s?.netOperatingBalance ?? 0},"รายได้หลังหักค่าใช้จ่ายทั้งหมด"`,
       `"จำนวนออเดอร์สำเร็จทั้งหมด",${s?.totalCompletedOrders ?? 0},"บิล"`,
       '',
@@ -2615,158 +2678,268 @@ export default function AdminVerifyScreen() {
           )}
 
           {/* TAB 7: รายงานรายจ่ายเกี่ยวกับระบบทั้งหมด (เกิดจากรายการจริง 100%) */}
-          {activeTab === 'expenses' && canViewLedger && (
-            <View style={{ gap: 14 }}>
-              {/* Header Info Banner */}
-              <View style={styles.expenseHeaderBanner}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.expenseHeaderTitle}>📊 บัญชีรายจ่ายระบบทั้งหมด (System Financial Audit)</Text>
-                  <Text style={styles.expenseHeaderSub}>
-                    ตรวจสอบรายจ่ายที่แอปต้องโอนจ่าย (ไรเดอร์/ร้านค้า) และต้นทุนที่แอปโดนเรียกเก็บจริง (Maps/Server/Gateway)
-                  </Text>
-                </View>
-                <TouchableOpacity
-                  style={styles.exportReportBtn}
-                  onPress={() => setShowExportModal(true)}
-                  activeOpacity={0.85}
-                >
-                  <Text style={styles.exportReportBtnText}>📄 ส่งออกรายงานให้ฝ่ายบัญชี</Text>
-                </TouchableOpacity>
-              </View>
+          {activeTab === 'expenses' && canViewLedger && (() => {
+            const allItems = financialSummary?.items || [];
+            const manualCount = financialSummary?.editableOperatingCount ?? 0;
+            const autoCount = Math.max(0, allItems.length - manualCount);
+            const filteredItems = allItems.filter((it) => {
+              if (expenseSourceFilter === 'manual_operating') return it.source === 'manual_operating';
+              if (expenseSourceFilter === 'auto') return it.source !== 'manual_operating';
+              return true;
+            });
 
-              {/* Period Filter Buttons */}
-              <View style={styles.periodFilterRow}>
-                <Text style={styles.periodLabel}>ช่วงเวลา:</Text>
-                {(['today', '7days', 'month', 'all'] as const).map((p) => {
-                  const labels = { today: 'วันนี้', '7days': '7 วันล่าสุด', month: 'เดือนนี้', all: 'ทั้งหมด' };
-                  const isSelected = expensePeriod === p;
-                  return (
-                    <TouchableOpacity
-                      key={p}
-                      style={[styles.periodBtn, isSelected && styles.periodBtnActive]}
-                      onPress={async () => {
-                        setExpensePeriod(p);
-                        setLoadingExpenses(true);
-                        const s = await SystemExpenseService.getRealSystemExpenses(p);
-                        setFinancialSummary(s);
-                        setLoadingExpenses(false);
-                      }}
-                      activeOpacity={0.8}
-                    >
-                      <Text style={[styles.periodBtnText, isSelected && styles.periodBtnTextActive]}>
-                        {labels[p]}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-
-              {/* Real Financial KPI Cards */}
-              <View style={styles.kpiGrid}>
-                {/* Total System Outflows */}
-                <View style={[styles.kpiCard, styles.kpiCardRed]}>
-                  <Text style={styles.kpiLabel}>🔴 รวมรายจ่ายระบบทั้งหมด</Text>
-                  <Text style={styles.kpiValueRed}>
-                    ฿{financialSummary ? financialSummary.totalSystemExpenses.toLocaleString('th-TH', { minimumFractionDigits: 2 }) : '0.00'}
-                  </Text>
-                  <Text style={styles.kpiSub}>รวมค่ารอบ, ค่าอาหารร้านค้า, ถอนเงิน และต้นทุนระบบ</Text>
-                </View>
-
-                {/* Rider Payouts */}
-                <View style={styles.kpiCard}>
-                  <Text style={styles.kpiLabel}>🛵 ค่ารอบที่จ่ายให้ไรเดอร์ (100%)</Text>
-                  <Text style={styles.kpiValue}>
-                    ฿{financialSummary ? financialSummary.totalRiderPayouts.toLocaleString('th-TH', { minimumFractionDigits: 2 }) : '0.00'}
-                  </Text>
-                  <Text style={styles.kpiSub}>คำนวณตามระยะทางจริง (ไม่หัก GP ไรเดอร์)</Text>
-                </View>
-
-                {/* Merchant Payouts */}
-                <View style={styles.kpiCard}>
-                  <Text style={styles.kpiLabel}>🏪 ยอดค่าอาหารโอนให้ร้านค้า</Text>
-                  <Text style={styles.kpiValue}>
-                    ฿{financialSummary ? financialSummary.totalMerchantPayouts.toLocaleString('th-TH', { minimumFractionDigits: 2 }) : '0.00'}
-                  </Text>
-                  <Text style={styles.kpiSub}>ยอดอาหารสุทธิหลังหัก GP และ Platform Fee</Text>
-                </View>
-
-                {/* Operating Billed Costs */}
-                <View style={styles.kpiCard}>
-                  <Text style={styles.kpiLabel}>⚙️ ต้นทุนระบบที่โดนเรียกเก็บจริง</Text>
-                  <Text style={styles.kpiValueOrange}>
-                    ฿{financialSummary ? financialSummary.totalOperatingBilledCosts.toLocaleString('th-TH', { minimumFractionDigits: 2 }) : '0.00'}
-                  </Text>
-                  <Text style={styles.kpiSub}>ค่าเซิร์ฟเวอร์คลาวด์ + ค่าเกตเวย์รับชำระ + Maps API</Text>
-                </View>
-
-                {/* Platform Revenue & Net Margin */}
-                <View style={[styles.kpiCard, styles.kpiCardGreen]}>
-                  <Text style={styles.kpiLabel}>🟢 รายรับแพลตฟอร์ม (GP + ค่าธรรมเนียม)</Text>
-                  <Text style={styles.kpiValueGreen}>
-                    ฿{financialSummary ? financialSummary.totalPlatformRevenue.toLocaleString('th-TH', { minimumFractionDigits: 2 }) : '0.00'}
-                  </Text>
-                  <Text style={styles.kpiSub}>
-                    กำไรสุทธิคงเหลือระบบ: ฿{financialSummary ? financialSummary.netOperatingBalance.toLocaleString('th-TH', { minimumFractionDigits: 2 }) : '0.00'}
-                  </Text>
-                </View>
-              </View>
-
-              {/* Itemized Real Expense Ledger */}
-              <View style={styles.expenseSectionHeader}>
-                <Text style={styles.expenseSectionTitle}>
-                  📋 รายการบันทึกรายจ่ายระบบจริง ({financialSummary?.items?.length || 0} รายการ)
-                </Text>
-                <Text style={styles.expenseSectionSub}>
-                  ข้อมูลอิงจากออเดอร์และการใช้งานจริงในฐานข้อมูล ไม่มีการจำลองข้อมูลหลอก
-                </Text>
-              </View>
-
-              {loadingExpenses ? (
-                <View style={{ padding: 40, alignItems: 'center' }}>
-                  <ActivityIndicator size="large" color="#FACC15" />
-                  <Text style={{ color: '#475569', marginTop: 10 }}>กำลังคำนวณรายจ่ายระบบจากข้อมูลจริง...</Text>
-                </View>
-              ) : financialSummary?.items?.length === 0 ? (
-                <View style={styles.emptyContainer}>
-                  <Text style={{ fontSize: 40, marginBottom: 10 }}>🧾</Text>
-                  <Text style={styles.emptyTitle}>ไม่พบรายการรายจ่ายในช่วงเวลานี้</Text>
-                </View>
-              ) : (
-                financialSummary?.items?.map((item: SystemExpenseItem) => (
-                  <View key={item.id} style={styles.expenseCard}>
-                    <View style={styles.expenseCardTopRow}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                        <Text style={{ fontSize: 20 }}>{item.categoryIcon}</Text>
-                        <View>
-                          <Text style={styles.expenseItemTitle}>{item.title}</Text>
-                          <Text style={styles.expenseCategoryBadge}>{item.categoryLabel}</Text>
-                        </View>
-                      </View>
-                      <View style={{ alignItems: 'flex-end' }}>
-                        <Text style={styles.expenseAmountText}>-฿{Number(item.amount || 0).toFixed(2)}</Text>
-                        <View style={[
-                          styles.expenseStatusBadge,
-                          item.status === 'paid' ? styles.expenseStatusBadgePaid : styles.expenseStatusBadgeBilled
-                        ]}>
-                          <Text style={styles.expenseStatusBadgeText}>{item.statusLabel}</Text>
-                        </View>
-                      </View>
-                    </View>
-
-                    <Text style={styles.expenseDetailText}>{item.detail}</Text>
-                    <View style={styles.expenseMetaRow}>
-                      <Text style={styles.expenseTimeText}>
-                        🕒 {new Date(item.timestamp).toLocaleString('th-TH')}
-                      </Text>
-                      {item.orderNo && (
-                        <Text style={styles.expenseOrderTag}>บิล: {item.orderNo}</Text>
-                      )}
-                    </View>
+            return (
+              <View style={{ gap: 14 }}>
+                {/* Header Info Banner */}
+                <View style={styles.expenseHeaderBanner}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.expenseHeaderTitle}>📊 บัญชีรายจ่ายระบบทั้งหมด (System Financial Audit)</Text>
+                    <Text style={styles.expenseHeaderSub}>
+                      ตรวจสอบรายจ่ายโอนให้ไรเดอร์/ร้านค้า และเพิ่ม-แก้ไข-ลบต้นทุนระบบจริงของบริษัทได้ตลอดเวลา
+                    </Text>
                   </View>
-                ))
-              )}
-            </View>
-          )}
+                  <View style={styles.expenseHeaderActionCol}>
+                    <TouchableOpacity
+                      style={styles.addExpenseBtn}
+                      onPress={openCreateExpenseModal}
+                      activeOpacity={0.85}
+                    >
+                      <Text style={styles.addExpenseBtnText}>+ เพิ่มรายจ่ายระบบ</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={styles.exportReportBtn}
+                      onPress={() => setShowExportModal(true)}
+                      activeOpacity={0.85}
+                    >
+                      <Text style={styles.exportReportBtnText}>📄 ส่งออกรายงาน</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+
+                {/* Period Filter Buttons */}
+                <View style={styles.periodFilterRow}>
+                  <Text style={styles.periodLabel}>ช่วงเวลา:</Text>
+                  {(['today', '7days', 'month', 'all'] as const).map((p) => {
+                    const labels = { today: 'วันนี้', '7days': '7 วันล่าสุด', month: 'เดือนนี้', all: 'ทั้งหมด' };
+                    const isSelected = expensePeriod === p;
+                    return (
+                      <TouchableOpacity
+                        key={p}
+                        style={[styles.periodBtn, isSelected && styles.periodBtnActive]}
+                        onPress={() => {
+                          setExpensePeriod(p);
+                          reloadExpenses(p);
+                        }}
+                        activeOpacity={0.8}
+                      >
+                        <Text style={[styles.periodBtnText, isSelected && styles.periodBtnTextActive]}>
+                          {labels[p]}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+
+                {/* Real Financial KPI Cards */}
+                <View style={styles.kpiGrid}>
+                  <View style={[styles.kpiCard, styles.kpiCardRed]}>
+                    <Text style={styles.kpiLabel}>🔴 รวมรายจ่ายระบบทั้งหมด</Text>
+                    <Text style={styles.kpiValueRed}>
+                      ฿{financialSummary ? financialSummary.totalSystemExpenses.toLocaleString('en-US', { minimumFractionDigits: 2 }) : '0.00'}
+                    </Text>
+                    <Text style={styles.kpiSub}>รวมค่ารอบไรเดอร์, ค่าอาหารร้านค้า และต้นทุนระบบที่บันทึกจริง</Text>
+                  </View>
+
+                  <View style={styles.kpiCard}>
+                    <Text style={styles.kpiLabel}>🛵 ค่ารอบที่จ่ายให้ไรเดอร์ (100%)</Text>
+                    <Text style={styles.kpiValue}>
+                      ฿{financialSummary ? financialSummary.totalRiderPayouts.toLocaleString('en-US', { minimumFractionDigits: 2 }) : '0.00'}
+                    </Text>
+                    <Text style={styles.kpiSub}>คำนวณตามระยะทางจริง (ไม่หัก GP ไรเดอร์)</Text>
+                  </View>
+
+                  <View style={styles.kpiCard}>
+                    <Text style={styles.kpiLabel}>🏪 ยอดค่าอาหารโอนให้ร้านค้า</Text>
+                    <Text style={styles.kpiValue}>
+                      ฿{financialSummary ? financialSummary.totalMerchantPayouts.toLocaleString('en-US', { minimumFractionDigits: 2 }) : '0.00'}
+                    </Text>
+                    <Text style={styles.kpiSub}>ยอดอาหารสุทธิหลังหัก GP และ Platform Fee</Text>
+                  </View>
+
+                  <View style={styles.kpiCard}>
+                    <Text style={styles.kpiLabel}>⚙️ ต้นทุนระบบที่บันทึกจริง (จ่ายแล้ว + รอจ่าย)</Text>
+                    <Text style={styles.kpiValueOrange}>
+                      ฿{financialSummary ? financialSummary.totalOperatingBilledCosts.toLocaleString('en-US', { minimumFractionDigits: 2 }) : '0.00'}
+                    </Text>
+                    <Text style={styles.kpiSub}>
+                      ค่าเซิร์ฟเวอร์, Maps, Store, SMS OTP และต้นทุนอื่นๆ จากตารางจริง
+                    </Text>
+                    {(financialSummary?.totalPlannedOperatingCosts ?? 0) > 0 && (
+                      <Text style={[styles.kpiSub, { color: '#475569', fontWeight: '700', marginTop: 2 }]}>
+                        • แผนงบประมาณยังไม่จ่าย: ฿{financialSummary!.totalPlannedOperatingCosts.toLocaleString('en-US', { minimumFractionDigits: 2 })} (ยังไม่หักจากกำไร)
+                      </Text>
+                    )}
+                  </View>
+
+                  <View style={[styles.kpiCard, styles.kpiCardGreen]}>
+                    <Text style={styles.kpiLabel}>🟢 รายรับแพลตฟอร์ม (GP + ค่าธรรมเนียม)</Text>
+                    <Text style={styles.kpiValueGreen}>
+                      ฿{financialSummary ? financialSummary.totalPlatformRevenue.toLocaleString('en-US', { minimumFractionDigits: 2 }) : '0.00'}
+                    </Text>
+                    <Text style={styles.kpiSub}>
+                      กำไรสุทธิคงเหลือระบบ: {formatSignedBaht(financialSummary?.netOperatingBalance ?? 0)}
+                    </Text>
+                  </View>
+                </View>
+
+                {/* Itemized Real Expense Ledger + Source Filter Pills */}
+                <View style={styles.expenseSectionHeader}>
+                  <Text style={styles.expenseSectionTitle}>
+                    📋 รายการบันทึกรายจ่ายระบบจริง ({filteredItems.length} รายการ)
+                  </Text>
+                  <Text style={styles.expenseSectionSub}>
+                    ข้อมูลจริงจากออเดอร์และการบันทึกรายจ่ายใน Supabase (เพิ่ม-แก้ไข-ลบรายการต้นทุนระบบได้ทันที)
+                  </Text>
+                </View>
+
+                <View style={styles.sourceFilterRow}>
+                  {[
+                    { key: 'all' as const, label: `ทั้งหมด (${allItems.length})` },
+                    { key: 'manual_operating' as const, label: `รายจ่ายระบบที่บันทึก (${manualCount})` },
+                    { key: 'auto' as const, label: `ออเดอร์ & ถอนเงิน (${autoCount})` },
+                  ].map((f) => {
+                    const active = expenseSourceFilter === f.key;
+                    return (
+                      <TouchableOpacity
+                        key={f.key}
+                        style={[styles.sourceFilterPill, active && styles.sourceFilterPillActive]}
+                        onPress={() => setExpenseSourceFilter(f.key)}
+                        activeOpacity={0.8}
+                      >
+                        <Text
+                          style={[
+                            styles.sourceFilterText,
+                            active && styles.sourceFilterTextActive,
+                          ]}
+                        >
+                          {f.label}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+
+                {loadingExpenses ? (
+                  <View style={{ padding: 40, alignItems: 'center' }}>
+                    <ActivityIndicator size="large" color="#FACC15" />
+                    <Text style={{ color: '#475569', marginTop: 10 }}>กำลังคำนวณรายจ่ายระบบจากข้อมูลจริง...</Text>
+                  </View>
+                ) : filteredItems.length === 0 ? (
+                  <View style={styles.emptyContainer}>
+                    <Text style={{ fontSize: 40, marginBottom: 10 }}>🧾</Text>
+                    <Text style={styles.emptyTitle}>
+                      {expenseSourceFilter === 'manual_operating'
+                        ? 'ยังไม่มีรายจ่ายระบบที่บันทึกไว้'
+                        : 'ไม่พบรายการรายจ่ายในช่วงเวลานี้'}
+                    </Text>
+                    <Text style={[styles.expenseSectionSub, { textAlign: 'center', marginTop: 4 }]}>
+                      กดปุ่มด้านล่างเพื่อบันทึกรายจ่ายจริง เช่น ค่าเซิร์ฟเวอร์, Google Play, หรือ SMS OTP
+                    </Text>
+                    <TouchableOpacity
+                      style={[styles.addExpenseBtn, { marginTop: 14 }]}
+                      onPress={openCreateExpenseModal}
+                      activeOpacity={0.85}
+                    >
+                      <Text style={styles.addExpenseBtnText}>+ เพิ่มรายจ่ายระบบรายการแรก</Text>
+                    </TouchableOpacity>
+                  </View>
+                ) : (
+                  filteredItems.map((item: SystemExpenseItem) => {
+                    const isPlanned = item.source === 'manual_operating' && !item.countsInTotal;
+                    const isDeletingThis = Boolean(item.dbId && deletingExpenseId === item.dbId);
+                    return (
+                      <View
+                        key={item.id}
+                        style={[styles.expenseCard, isPlanned && { borderColor: '#CBD5E1', backgroundColor: '#F8FAFC' }]}
+                      >
+                        <View style={styles.expenseCardTopRow}>
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, paddingRight: 8 }}>
+                            <Text style={{ fontSize: 20 }}>{item.categoryIcon}</Text>
+                            <View style={{ flex: 1 }}>
+                              <Text style={styles.expenseItemTitle}>{item.title}</Text>
+                              <Text style={styles.expenseCategoryBadge}>
+                                {item.categoryLabel}
+                                {item.billingCycleLabel ? ` • ${item.billingCycleLabel}` : ''}
+                              </Text>
+                            </View>
+                          </View>
+                          <View style={{ alignItems: 'flex-end' }}>
+                            <Text style={[styles.expenseAmountText, isPlanned && { color: '#64748B' }]}>
+                              -฿{Number(item.amount || 0).toFixed(2)}
+                            </Text>
+                            <View
+                              style={[
+                                styles.expenseStatusBadge,
+                                item.status === 'paid'
+                                  ? styles.expenseStatusBadgePaid
+                                  : isPlanned
+                                    ? styles.expenseStatusBadgePlanned
+                                    : styles.expenseStatusBadgeBilled,
+                              ]}
+                            >
+                              <Text style={styles.expenseStatusBadgeText}>{item.statusLabel}</Text>
+                            </View>
+                          </View>
+                        </View>
+
+                        <Text style={styles.expenseDetailText}>{item.detail}</Text>
+                        {isPlanned && (
+                          <Text style={{ color: '#64748B', fontSize: 11, fontWeight: '600' }}>
+                            หมายเหตุ: รายการแผนงบประมาณ (ยังไม่หักยอดจริงออกจากกำไรระบบ)
+                          </Text>
+                        )}
+                        <View style={styles.expenseMetaRow}>
+                          <Text style={styles.expenseTimeText}>
+                            🕒 {item.expenseDate ? item.expenseDate : new Date(item.timestamp).toLocaleString('th-TH')}
+                          </Text>
+                          {item.orderNo ? (
+                            <Text style={styles.expenseOrderTag}>บิล: {item.orderNo}</Text>
+                          ) : item.referenceNo ? (
+                            <Text style={styles.expenseOrderTag}>อ้างอิง: {item.referenceNo}</Text>
+                          ) : null}
+                        </View>
+
+                        {item.editable && item.rawOperatingRecord && (
+                          <View style={styles.expenseEditRow}>
+                            <TouchableOpacity
+                              style={styles.expenseEditBtn}
+                              onPress={() => openEditExpenseModal(item.rawOperatingRecord!)}
+                              disabled={isDeletingThis}
+                              activeOpacity={0.8}
+                            >
+                              <Text style={styles.expenseEditBtnText}>✏️ แก้ไข</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                              style={styles.expenseDeleteBtn}
+                              onPress={() => handleDeleteOperatingExpense(item)}
+                              disabled={isDeletingThis}
+                              activeOpacity={0.8}
+                            >
+                              {isDeletingThis ? (
+                                <ActivityIndicator size="small" color="#DC2626" />
+                              ) : (
+                                <Text style={styles.expenseDeleteBtnText}>🗑️ ลบ</Text>
+                              )}
+                            </TouchableOpacity>
+                          </View>
+                        )}
+                      </View>
+                    );
+                  })
+                )}
+              </View>
+            );
+          })()}
 
           {/* TAB 6: สลิปโอนเงิน */}
           {activeTab === 'slips' && (
@@ -4184,15 +4357,24 @@ export default function AdminVerifyScreen() {
                   </Text>
                 </View>
                 <View style={styles.exportSnapshotRow}>
-                  <Text style={styles.exportSnapshotKey}>• ต้นทุนระบบ (Maps / Cloud / Gateway):</Text>
+                  <Text style={styles.exportSnapshotKey}>• ต้นทุนระบบ (Cloud / Maps / Store / OTP / อื่นๆ):</Text>
                   <Text style={[styles.exportSnapshotVal, { color: '#DC2626' }]}>
                     -฿{(financialSummary?.totalOperatingBilledCosts ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                   </Text>
                 </View>
                 <View style={[styles.exportSnapshotRow, { borderTopWidth: 1, borderTopColor: '#E2E8F0', paddingTop: 6, marginTop: 4 }]}>
                   <Text style={[styles.exportSnapshotKey, { fontWeight: '800', color: '#0F172A' }]}>• กำไรสุทธิคงเหลือ (Net Balance):</Text>
-                  <Text style={[styles.exportSnapshotVal, { color: '#15803D', fontWeight: '900', fontSize: 14 }]}>
-                    ฿{(financialSummary?.netOperatingBalance ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                  <Text
+                    style={[
+                      styles.exportSnapshotVal,
+                      {
+                        color: (financialSummary?.netOperatingBalance ?? 0) >= 0 ? '#15803D' : '#DC2626',
+                        fontWeight: '900',
+                        fontSize: 14,
+                      },
+                    ]}
+                  >
+                    {formatSignedBaht(financialSummary?.netOperatingBalance ?? 0)}
                   </Text>
                 </View>
                 <Text style={styles.exportSnapshotCount}>
@@ -4247,6 +4429,16 @@ export default function AdminVerifyScreen() {
           </View>
         </View>
       </Modal>
+
+      <SystemExpenseEditorModal
+        visible={expenseEditorVisible}
+        initialExpense={editingExpense}
+        onClose={() => {
+          setExpenseEditorVisible(false);
+          setEditingExpense(null);
+        }}
+        onSaved={() => reloadExpenses(expensePeriod)}
+      />
     </SafeAreaView>
   );
 }
@@ -4275,19 +4467,39 @@ const styles = StyleSheet.create({
     fontSize: 12,
     marginTop: 4,
   },
-  exportReportBtn: {
+  expenseHeaderActionCol: {
+    gap: 6,
+    alignItems: 'flex-end',
+  },
+  addExpenseBtn: {
     backgroundColor: '#FACC15',
-    paddingVertical: 10,
-    paddingHorizontal: 14,
+    borderWidth: 1,
+    borderColor: '#EAB308',
+    paddingVertical: 9,
+    paddingHorizontal: 13,
+    borderRadius: 10,
+  },
+  addExpenseBtnText: {
+    color: '#0F172A',
+    fontSize: 13,
+    fontWeight: '900',
+  },
+  exportReportBtn: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    paddingVertical: 8,
+    paddingHorizontal: 12,
     borderRadius: 10,
   },
   exportReportBtnText: {
-    color: '#000000',
-    fontSize: 13,
+    color: '#0F172A',
+    fontSize: 12,
     fontWeight: '800',
   },
   periodFilterRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 8,
     backgroundColor: '#FFFFFF',
@@ -4420,6 +4632,71 @@ const styles = StyleSheet.create({
   },
   expenseStatusBadgeBilled: {
     backgroundColor: '#FEF9C3',
+  },
+  expenseStatusBadgePlanned: {
+    backgroundColor: '#E2E8F0',
+  },
+  sourceFilterRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  sourceFilterPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  sourceFilterPillActive: {
+    backgroundColor: '#0F172A',
+    borderColor: '#0F172A',
+  },
+  sourceFilterText: {
+    color: '#334155',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  sourceFilterTextActive: {
+    color: '#FACC15',
+    fontWeight: '800',
+  },
+  expenseEditRow: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 8,
+    paddingTop: 6,
+    borderTopWidth: 1,
+    borderTopColor: '#F1F5F9',
+  },
+  expenseEditBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: '#FEF9C3',
+    borderWidth: 1,
+    borderColor: '#FACC15',
+  },
+  expenseEditBtnText: {
+    color: '#0F172A',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  expenseDeleteBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FCA5A5',
+    minWidth: 64,
+    alignItems: 'center',
+  },
+  expenseDeleteBtnText: {
+    color: '#DC2626',
+    fontSize: 12,
+    fontWeight: '800',
   },
   expenseStatusBadgeText: {
     color: '#0F172A',

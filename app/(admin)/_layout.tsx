@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Tabs, useRouter } from 'expo-router';
+import { Tabs, usePathname, useRouter } from 'expo-router';
 import {
   Platform,
   View,
@@ -22,13 +22,16 @@ import { ProductionAutonomousEnterpriseDaemon } from '../../src/services/product
 import { getSafeTabBarPaddingBottom } from '../../src/hooks/useSafeSheetPadding';
 import { isRoleAllowedInCurrentApp, isSingleRoleApp } from '../../src/config/appVariant';
 
-const FULLSCREEN_SUB_ROUTES = new Set(['settings', 'compliance', 'admins', 'community-sos']);
+const FULLSCREEN_SUB_ROUTES = new Set(['settings', 'compliance', 'admins', 'community-sos', 'investors-manage']);
 
 export default function AdminTabsLayout() {
   const { session, profile, adminAccess, adminAccessLoading, loading, signOut } = useAuth();
   const router = useRouter();
+  const pathname = usePathname();
   const [pendingVerifyCount, setPendingVerifyCount] = useState<number>(0);
   const [openComplaintsCount, setOpenComplaintsCount] = useState<number>(0);
+
+  const isInvestorOnly = adminAccess?.sub_role === 'investor';
 
   const canVerify = AdminManagementService.hasCapability(adminAccess, 'verify_entities');
   const canWithdraw = AdminManagementService.hasCapability(adminAccess, 'approve_withdrawals');
@@ -134,6 +137,25 @@ export default function AdminTabsLayout() {
     canComplaints,
   ]);
 
+  useEffect(() => {
+    if (loading || adminAccessLoading || !adminAccess?.is_active) return;
+    if (!isInvestorOnly) return;
+    const allowedInvestorPaths = [
+      '/(admin)/investor',
+      '/(admin)/investor-daily',
+      '/(admin)/investor-summary',
+      '/investor',
+      '/investor-daily',
+      '/investor-summary',
+    ];
+    const isAllowed = allowedInvestorPaths.some(
+      (p) => pathname === p || Boolean(pathname?.endsWith(p))
+    );
+    if (!isAllowed) {
+      router.replace('/(admin)/investor' as any);
+    }
+  }, [loading, adminAccessLoading, adminAccess?.is_active, isInvestorOnly, pathname, router]);
+
   // Start Autonomous Enterprise HQ Daemon ONLY for active Super Admin sessions (with cleanup on sign-out/unmount)
   useEffect(() => {
     const isActiveSuperAdmin = Boolean(
@@ -194,7 +216,25 @@ export default function AdminTabsLayout() {
     label: string;
     icon: TabIconName;
     badge?: number;
-  }> = [
+  }> = isInvestorOnly
+    ? [
+        {
+          name: 'investor',
+          label: 'ปันผลของฉัน',
+          icon: 'wallet',
+        },
+        {
+          name: 'investor-daily',
+          label: 'รายได้รายวัน',
+          icon: 'analytics',
+        },
+        {
+          name: 'investor-summary',
+          label: 'รายรับ-รายจ่าย',
+          icon: 'ledgerTax',
+        },
+      ]
+    : [
     {
       name: 'index',
       label: canAdmins ? 'ศูนย์ควบคุม' : 'ภาพรวมโซน',
@@ -321,6 +361,10 @@ export default function AdminTabsLayout() {
       <Tabs.Screen name="settings" options={{ title: 'การตั้งค่าระบบแอดมิน' }} />
       <Tabs.Screen name="compliance" options={{ title: 'หลักฐานหน่วยงานรัฐ' }} />
       <Tabs.Screen name="community-sos" options={{ title: 'ชุมชน & SOS' }} />
+      <Tabs.Screen name="investor" options={{ title: 'ปันผลของฉัน' }} />
+      <Tabs.Screen name="investor-daily" options={{ title: 'รายได้รายวัน' }} />
+      <Tabs.Screen name="investor-summary" options={{ title: 'รายรับ-รายจ่าย' }} />
+      <Tabs.Screen name="investors-manage" options={{ title: 'ผู้ลงทุน & ปันผล' }} />
     </Tabs>
   );
 }

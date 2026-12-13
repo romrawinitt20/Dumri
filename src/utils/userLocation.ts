@@ -19,7 +19,11 @@ export interface UserLocationState {
   accuracy?: number | null;
 }
 
-// Default initial state anchored to DUMRI Launch Hub (อ.ศรีธาตุ, จ.อุดรธานี) while waiting for GPS lock
+export interface UseUserLocationOptions {
+  autoDetect?: boolean;
+}
+
+// Default initial state anchored to DUMRI Launch Hub (อ.ศรีธาตุ, จ.อุดรธานี) while waiting for 1-shot GPS lock
 export const DEFAULT_LOCATION: UserLocationState = {
   locationName: 'อ.ศรีธาตุ, จ.อุดรธานี',
   coords: { lat: 16.9688, lng: 103.2185 },
@@ -29,6 +33,45 @@ export const DEFAULT_LOCATION: UserLocationState = {
 // Monotonic lock version prevents any in-flight GPS or reverse-geocode call
 // from ever overwriting a manually confirmed customer pin.
 let manualLockVersion = 0;
+
+// Session-level GPS cache (Option 1): capture once on app open and reuse across all screens
+// until the customer explicitly refreshes GPS or moves the pin.
+let sessionLocationCache: {
+  state: UserLocationState;
+  isManual: boolean;
+  capturedAtMs: number;
+} | null = null;
+let inFlightSessionDetect: Promise<UserLocationState> | null = null;
+
+type SessionLocationListener = (payload: {
+  state: UserLocationState;
+  isManual: boolean;
+  lockVersion: number;
+}) => void;
+
+const sessionListeners = new Set<SessionLocationListener>();
+
+function notifySessionListeners(state: UserLocationState, isManual: boolean, lockVersion: number) {
+  sessionListeners.forEach((listener) => {
+    try {
+      listener({ state, isManual, lockVersion });
+    } catch {}
+  });
+
+  if (Platform.OS === 'web' && typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent('dumri_user_location_sync', {
+        detail: {
+          locationName: state.locationName,
+          coords: state.coords,
+          accuracy: state.accuracy ?? null,
+          isManual,
+          lockVersion,
+        },
+      })
+    );
+  }
+}
 
 function roundCoord(val: number): number {
   return Number(Number(val).toFixed(6));
@@ -188,9 +231,9 @@ export function approximateDistrict(lat: number, lng: number): string {
 }
 
 /**
- * Fetches a fresh high-accuracy hardware/browser GPS position WITHOUT modifying
- * the user's global manual-pin lock state. Useful when opening "Add New Address"
- * or clicking "Refresh GPS" inside an isolated address form.
+ * Fetches a fresh 1-shot high-accuracy hardware/browser GPS position WITHOUT modifying
+ * the user's global manual-pin lock state or session cache. Ideal for Checkout "Current Location",
+ * Merchant registration/shop relocate, or Address forms.
  */
 export async function getFreshDeviceGps(): Promise<UserLocationState | null> {
   try {
@@ -242,11 +285,57 @@ export async function getFreshDeviceGps(): Promise<UserLocationState | null> {
   return null;
 }
 
+async function readStoredFallbackLocation(): Promise<{
+  state: UserLocationState;
+  isManual: boolean;
+}> {
+  try {
+    const [savedName, savedCoordsRaw, savedAccRaw, isManualRaw] = await Promise.all([
+      AsyncStorage.getItem(STORAGE_KEY_LOCATION),
+      AsyncStorage.getItem(STORAGE_KEY_COORDS),
+      AsyncStorage.getItem(STORAGE_KEY_ACCURACY),
+      AsyncStorage.getItem(STORAGE_KEY_IS_MANUAL),
+    ]);
+    if (savedName && !savedName.includes('กำลังจับพิกัด') && savedCoordsRaw) {
+      const parsed = JSON.parse(savedCoordsRaw);
+      if (typeof parsed?.lat === 'number' && typeof parsed?.lng === 'number') {
+        return {
+          state: {
+            locationName: savedName,
+            coords: { lat: roundCoord(parsed.lat), lng: roundCoord(parsed.lng) },
+            accuracy: savedAccRaw ? Number(savedAccRaw) : null,
+          },
+          isManual: isManualRaw === 'true',
+        };
+      }
+    }
+  } catch {}
+  return { state: DEFAULT_LOCATION, isManual: false };
+}
+
+/**
+ * 1-shot location resolver with session-level cache (Option 1):
+ * - Reuses sessionLocationCache across screens without re-polling GPS
+ * - Deduplicates simultaneous mount calls via inFlightSessionDetect
+ * - Only pulls fresh hardware GPS on first cold-start open or explicit force = true
+ */
 export async function detectCurrentLocation(force = false): Promise<UserLocationState> {
-  // If not explicitly forcing GPS refresh, ALWAYS respect the customer's confirmed manual pin
   if (!force) {
+    if (sessionLocationCache !== null) {
+      return sessionLocationCache.state;
+    }
     const locked = await getSavedManualLocation();
-    if (locked) return locked;
+    if (locked) {
+      sessionLocationCache = {
+        state: locked,
+        isManual: true,
+        capturedAtMs: Date.now(),
+      };
+      return locked;
+    }
+    if (inFlightSessionDetect !== null) {
+      return inFlightSessionDetect;
+    }
   } else {
     manualLockVersion += 1;
     await AsyncStorage.setItem(STORAGE_KEY_IS_MANUAL, 'false');
@@ -254,148 +343,172 @@ export async function detectCurrentLocation(force = false): Promise<UserLocation
 
   const fetchVersion = manualLockVersion;
 
-  try {
-    // 1. Browser navigator.geolocation on Web (High Accuracy with generous timeout first)
-    if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.geolocation) {
-      let position: GeolocationPosition;
-      try {
-        position = await new Promise<GeolocationPosition>((resolve, reject) => {
-          navigator.geolocation.getCurrentPosition(resolve, reject, {
-            timeout: 12000,
-            enableHighAccuracy: true,
-            maximumAge: 0,
+  const detectPromise = (async (): Promise<UserLocationState> => {
+    try {
+      // 1. Browser navigator.geolocation on Web (1-shot only)
+      if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.geolocation) {
+        let position: GeolocationPosition;
+        try {
+          position = await new Promise<GeolocationPosition>((resolve, reject) => {
+            navigator.geolocation.getCurrentPosition(resolve, reject, {
+              timeout: 12000,
+              enableHighAccuracy: true,
+              maximumAge: 0,
+            });
           });
-        });
-      } catch {
-        position = await new Promise<GeolocationPosition>((resolve, reject) => {
-          navigator.geolocation.getCurrentPosition(resolve, reject, {
-            timeout: 8000,
-            enableHighAccuracy: false,
-            maximumAge: 30000,
+        } catch {
+          position = await new Promise<GeolocationPosition>((resolve, reject) => {
+            navigator.geolocation.getCurrentPosition(resolve, reject, {
+              timeout: 8000,
+              enableHighAccuracy: false,
+              maximumAge: 30000,
+            });
           });
+        }
+
+        if (manualLockVersion !== fetchVersion || (!force && (await isLocationManuallyLocked()))) {
+          const lockedNow = await getSavedManualLocation();
+          if (lockedNow) {
+            sessionLocationCache = { state: lockedNow, isManual: true, capturedAtMs: Date.now() };
+            return lockedNow;
+          }
+        }
+
+        const { latitude, longitude, accuracy } = position.coords;
+        const detectedName = await reverseGeocodeThai(latitude, longitude);
+
+        if (manualLockVersion !== fetchVersion || (!force && (await isLocationManuallyLocked()))) {
+          const lockedNow = await getSavedManualLocation();
+          if (lockedNow) {
+            sessionLocationCache = { state: lockedNow, isManual: true, capturedAtMs: Date.now() };
+            return lockedNow;
+          }
+        }
+
+        const coords: LocationCoords = {
+          lat: roundCoord(latitude),
+          lng: roundCoord(longitude),
+        };
+        const roundedAcc =
+          typeof accuracy === 'number' && !isNaN(accuracy) ? Math.round(accuracy) : null;
+        const resultState: UserLocationState = {
+          locationName: detectedName,
+          coords,
+          accuracy: roundedAcc,
+        };
+
+        await AsyncStorage.setItem(STORAGE_KEY_LOCATION, detectedName);
+        await AsyncStorage.setItem(STORAGE_KEY_COORDS, JSON.stringify(coords));
+        await AsyncStorage.setItem(STORAGE_KEY_IS_MANUAL, 'false');
+        if (roundedAcc !== null) {
+          await AsyncStorage.setItem(STORAGE_KEY_ACCURACY, String(roundedAcc));
+        }
+
+        sessionLocationCache = {
+          state: resultState,
+          isManual: false,
+          capturedAtMs: Date.now(),
+        };
+        notifySessionListeners(resultState, false, fetchVersion);
+        return resultState;
+      }
+
+      // 2. Native expo-location with Highest accuracy (1-shot only, foreground permission)
+      const { status } = await Location.requestForegroundPermissionsAsync();
+      if (status === 'granted') {
+        const loc = await Location.getCurrentPositionAsync({
+          accuracy: Location.Accuracy.Highest,
         });
-      }
 
-      // Guard AFTER awaiting GPS: if customer manually confirmed a pin in the meantime, abort!
-      if (manualLockVersion !== fetchVersion) {
-        const lockedNow = await getSavedManualLocation();
-        if (lockedNow) return lockedNow;
-      }
-      if (!force && (await isLocationManuallyLocked())) {
-        const lockedNow = await getSavedManualLocation();
-        if (lockedNow) return lockedNow;
-      }
+        if (manualLockVersion !== fetchVersion || (!force && (await isLocationManuallyLocked()))) {
+          const lockedNow = await getSavedManualLocation();
+          if (lockedNow) {
+            sessionLocationCache = { state: lockedNow, isManual: true, capturedAtMs: Date.now() };
+            return lockedNow;
+          }
+        }
 
-      const { latitude, longitude, accuracy } = position.coords;
-      const detectedName = await reverseGeocodeThai(latitude, longitude);
+        const { latitude, longitude, accuracy } = loc.coords;
+        const detectedName = await reverseGeocodeThai(latitude, longitude);
 
-      // Guard AFTER awaiting reverse geocode too!
-      if (manualLockVersion !== fetchVersion) {
-        const lockedNow = await getSavedManualLocation();
-        if (lockedNow) return lockedNow;
-      }
-      if (!force && (await isLocationManuallyLocked())) {
-        const lockedNow = await getSavedManualLocation();
-        if (lockedNow) return lockedNow;
-      }
+        if (manualLockVersion !== fetchVersion || (!force && (await isLocationManuallyLocked()))) {
+          const lockedNow = await getSavedManualLocation();
+          if (lockedNow) {
+            sessionLocationCache = { state: lockedNow, isManual: true, capturedAtMs: Date.now() };
+            return lockedNow;
+          }
+        }
 
-      const coords: LocationCoords = {
-        lat: roundCoord(latitude),
-        lng: roundCoord(longitude),
-      };
-      const roundedAcc = typeof accuracy === 'number' && !isNaN(accuracy) ? Math.round(accuracy) : null;
+        const coords: LocationCoords = {
+          lat: roundCoord(latitude),
+          lng: roundCoord(longitude),
+        };
+        const roundedAcc =
+          typeof accuracy === 'number' && !isNaN(accuracy) ? Math.round(accuracy) : null;
+        const resultState: UserLocationState = {
+          locationName: detectedName,
+          coords,
+          accuracy: roundedAcc,
+        };
 
-      await AsyncStorage.setItem(STORAGE_KEY_LOCATION, detectedName);
-      await AsyncStorage.setItem(STORAGE_KEY_COORDS, JSON.stringify(coords));
-      await AsyncStorage.setItem(STORAGE_KEY_IS_MANUAL, 'false');
-      if (roundedAcc !== null) {
-        await AsyncStorage.setItem(STORAGE_KEY_ACCURACY, String(roundedAcc));
-      }
+        await AsyncStorage.setItem(STORAGE_KEY_LOCATION, detectedName);
+        await AsyncStorage.setItem(STORAGE_KEY_COORDS, JSON.stringify(coords));
+        await AsyncStorage.setItem(STORAGE_KEY_IS_MANUAL, 'false');
+        if (roundedAcc !== null) {
+          await AsyncStorage.setItem(STORAGE_KEY_ACCURACY, String(roundedAcc));
+        }
 
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(
-          new CustomEvent('dumri_user_location_sync', {
-            detail: {
-              locationName: detectedName,
-              coords,
-              accuracy: roundedAcc,
-              isManual: false,
-              lockVersion: fetchVersion,
-            },
-          })
-        );
+        sessionLocationCache = {
+          state: resultState,
+          isManual: false,
+          capturedAtMs: Date.now(),
+        };
+        notifySessionListeners(resultState, false, fetchVersion);
+        return resultState;
       }
-      return { locationName: detectedName, coords, accuracy: roundedAcc };
+    } catch {
+      // Fallback if permission dismissed or GPS unavailable
     }
 
-    // 2. Native expo-location with Highest accuracy
-    const { status } = await Location.requestForegroundPermissionsAsync();
-    if (status === 'granted') {
-      const loc = await Location.getCurrentPositionAsync({
-        accuracy: Location.Accuracy.Highest,
-      });
+    const fallback = await readStoredFallbackLocation();
+    sessionLocationCache = {
+      state: fallback.state,
+      isManual: fallback.isManual,
+      capturedAtMs: Date.now(),
+    };
+    notifySessionListeners(fallback.state, fallback.isManual, fetchVersion);
+    return fallback.state;
+  })();
 
-      if (manualLockVersion !== fetchVersion || (!force && (await isLocationManuallyLocked()))) {
-        const lockedNow = await getSavedManualLocation();
-        if (lockedNow) return lockedNow;
-      }
-
-      const { latitude, longitude, accuracy } = loc.coords;
-      const detectedName = await reverseGeocodeThai(latitude, longitude);
-
-      if (manualLockVersion !== fetchVersion || (!force && (await isLocationManuallyLocked()))) {
-        const lockedNow = await getSavedManualLocation();
-        if (lockedNow) return lockedNow;
-      }
-
-      const coords: LocationCoords = {
-        lat: roundCoord(latitude),
-        lng: roundCoord(longitude),
-      };
-      const roundedAcc = typeof accuracy === 'number' && !isNaN(accuracy) ? Math.round(accuracy) : null;
-
-      await AsyncStorage.setItem(STORAGE_KEY_LOCATION, detectedName);
-      await AsyncStorage.setItem(STORAGE_KEY_COORDS, JSON.stringify(coords));
-      await AsyncStorage.setItem(STORAGE_KEY_IS_MANUAL, 'false');
-      if (roundedAcc !== null) {
-        await AsyncStorage.setItem(STORAGE_KEY_ACCURACY, String(roundedAcc));
-      }
-      return { locationName: detectedName, coords, accuracy: roundedAcc };
-    }
-  } catch {
-    // Fallback if permission dismissed or GPS unavailable
+  if (!force) {
+    inFlightSessionDetect = detectPromise;
   }
 
   try {
-    const savedName = await AsyncStorage.getItem(STORAGE_KEY_LOCATION);
-    const savedCoordsRaw = await AsyncStorage.getItem(STORAGE_KEY_COORDS);
-    const savedAccRaw = await AsyncStorage.getItem(STORAGE_KEY_ACCURACY);
-    if (savedName && !savedName.includes('กำลังจับพิกัด') && savedCoordsRaw) {
-      return {
-        locationName: savedName,
-        coords: JSON.parse(savedCoordsRaw),
-        accuracy: savedAccRaw ? Number(savedAccRaw) : null,
-      };
+    return await detectPromise;
+  } finally {
+    if (inFlightSessionDetect === detectPromise) {
+      inFlightSessionDetect = null;
     }
-  } catch {}
-
-  return DEFAULT_LOCATION;
+  }
 }
 
-export function useUserLocation() {
-  const [locationState, setLocationState] = useState<UserLocationState>(DEFAULT_LOCATION);
-  const [loading, setLoading] = useState(true);
-  const [isPinnedManually, setIsPinnedManually] = useState(false);
-  const isPinnedManuallyRef = useRef(false);
-  const bestAccuracyRef = useRef<number | null>(null);
-  const lastDispatchedCoordsRef = useRef<{ lat: number; lng: number } | null>(null);
+export function useUserLocation(options?: UseUserLocationOptions) {
+  const autoDetect = options?.autoDetect !== false;
+  const [locationState, setLocationState] = useState<UserLocationState>(
+    () => sessionLocationCache?.state ?? DEFAULT_LOCATION
+  );
+  const [loading, setLoading] = useState(() => (sessionLocationCache ? false : autoDetect));
+  const [isPinnedManually, setIsPinnedManually] = useState(
+    () => sessionLocationCache?.isManual ?? false
+  );
+  const isPinnedManuallyRef = useRef(sessionLocationCache?.isManual ?? false);
 
   const refreshLocation = async (forceGps = false): Promise<UserLocationState> => {
     setLoading(true);
     if (forceGps) {
-      // Customer explicitly clicked GPS refresh -> unlock manual pin & re-detect live GPS
+      // Customer explicitly requested GPS refresh -> unlock manual pin & re-detect live 1-shot GPS
       isPinnedManuallyRef.current = false;
-      bestAccuracyRef.current = null;
       setIsPinnedManually(false);
       manualLockVersion += 1;
       await AsyncStorage.setItem(STORAGE_KEY_IS_MANUAL, 'false');
@@ -414,15 +527,13 @@ export function useUserLocation() {
     if (!forceGps && (isPinnedManuallyRef.current || manualLockVersion !== callVersion)) {
       const locked = await getSavedManualLocation();
       if (locked) {
+        sessionLocationCache = { state: locked, isManual: true, capturedAtMs: Date.now() };
         setLocationState(locked);
         setLoading(false);
         return locked;
       }
     }
 
-    if (typeof loc.accuracy === 'number') {
-      bestAccuracyRef.current = loc.accuracy;
-    }
     setLocationState(loc);
     setLoading(false);
     return loc;
@@ -446,7 +557,11 @@ export function useUserLocation() {
     manualLockVersion += 1;
     const lockVersion = manualLockVersion;
     isPinnedManuallyRef.current = true;
-    bestAccuracyRef.current = null;
+    sessionLocationCache = {
+      state: newState,
+      isManual: true,
+      capturedAtMs: Date.now(),
+    };
     setIsPinnedManually(true);
     setLocationState(newState);
     setLoading(false);
@@ -455,180 +570,54 @@ export function useUserLocation() {
     await AsyncStorage.setItem(STORAGE_KEY_LOCATION, cleanName);
     await AsyncStorage.setItem(STORAGE_KEY_COORDS, JSON.stringify(cleanCoords));
 
-    if (Platform.OS === 'web' && typeof window !== 'undefined') {
-      window.dispatchEvent(
-        new CustomEvent('dumri_user_location_sync', {
-          detail: { ...newState, isManual: true, lockVersion },
-        })
-      );
-    }
+    notifySessionListeners(newState, true, lockVersion);
   };
 
   useEffect(() => {
     let isMounted = true;
-    let watchId: number | null = null;
-    let expoSub: Location.LocationSubscription | null = null;
 
-    // Immediately restore cached manual pin synchronously-fast so UI never flashes stale default
-    (async () => {
-      const locked = await getSavedManualLocation();
+    const handleSessionSync: SessionLocationListener = ({ state, isManual, lockVersion }) => {
       if (!isMounted) return;
-      if (locked) {
-        isPinnedManuallyRef.current = true;
-        setIsPinnedManually(true);
-        setLocationState(locked);
-        setLoading(false);
+      if (!isManual && lockVersion < manualLockVersion && isPinnedManuallyRef.current) {
         return;
       }
-      // No manual pin locked -> detect customer's real device GPS
-      await refreshLocation(false);
-    })();
-
-    const handleSync = (e: any) => {
-      if (!isMounted) return;
-      if (e?.detail?.locationName && e?.detail?.coords) {
-        if (e.detail.isManual === true) {
-          isPinnedManuallyRef.current = true;
-          setIsPinnedManually(true);
-          setLocationState({
-            locationName: e.detail.locationName,
-            coords: {
-              lat: roundCoord(e.detail.coords.lat),
-              lng: roundCoord(e.detail.coords.lng),
-            },
-            accuracy: null,
-          });
-          setLoading(false);
-        } else if (e.detail.isManual === false) {
-          // Only apply GPS sync if customer has NOT locked a newer manual pin
-          if (
-            typeof e.detail.lockVersion === 'number' &&
-            e.detail.lockVersion < manualLockVersion &&
-            isPinnedManuallyRef.current
-          ) {
-            return;
-          }
-          isPinnedManuallyRef.current = false;
-          setIsPinnedManually(false);
-          setLocationState({
-            locationName: e.detail.locationName,
-            coords: {
-              lat: roundCoord(e.detail.coords.lat),
-              lng: roundCoord(e.detail.coords.lng),
-            },
-            accuracy: e.detail.accuracy ?? null,
-          });
-          setLoading(false);
-        }
-      }
-    };
-
-    if (Platform.OS === 'web' && typeof window !== 'undefined') {
-      window.addEventListener('dumri_user_location_sync' as any, handleSync);
-    }
-
-    const handleIncomingGpsTick = async (rawLat: number, rawLng: number, rawAcc?: number | null) => {
-      if (!isMounted || isPinnedManuallyRef.current) return;
-      if (await isLocationManuallyLocked()) {
-        isPinnedManuallyRef.current = true;
-        if (isMounted) setIsPinnedManually(true);
-        return;
-      }
-
-      const incomingAcc = typeof rawAcc === 'number' && !isNaN(rawAcc) ? Math.round(rawAcc) : null;
-      // Reject noisy coarse Wi-Fi/cell jump if we already hold a significantly sharper GPS fix
-      if (
-        incomingAcc !== null &&
-        bestAccuracyRef.current !== null &&
-        incomingAcc > Math.max(100, bestAccuracyRef.current * 1.8)
-      ) {
-        return;
-      }
-
-      const latitude = roundCoord(rawLat);
-      const longitude = roundCoord(rawLng);
-
-      // Prevent continuous re-render / map refresh jitter if device hasn't moved at least ~15 meters
-      if (lastDispatchedCoordsRef.current) {
-        const dLat = Math.abs(latitude - lastDispatchedCoordsRef.current.lat);
-        const dLng = Math.abs(longitude - lastDispatchedCoordsRef.current.lng);
-        if (dLat < 0.00015 && dLng < 0.00015) {
-          return;
-        }
-      }
-
-      const tickVersion = manualLockVersion;
-      const detectedName = await reverseGeocodeThai(latitude, longitude);
-
-      // Re-check lock AFTER async reverseGeocodeThai completes!
-      if (!isMounted || isPinnedManuallyRef.current || manualLockVersion !== tickVersion) return;
-      if (await isLocationManuallyLocked()) {
-        isPinnedManuallyRef.current = true;
-        if (isMounted) setIsPinnedManually(true);
-        return;
-      }
-
-      if (incomingAcc !== null) {
-        bestAccuracyRef.current =
-          bestAccuracyRef.current === null
-            ? incomingAcc
-            : Math.min(bestAccuracyRef.current, incomingAcc);
-      }
-
-      lastDispatchedCoordsRef.current = { lat: latitude, lng: longitude };
-      setLocationState({
-        locationName: detectedName,
-        coords: { lat: latitude, lng: longitude },
-        accuracy: incomingAcc,
-      });
+      isPinnedManuallyRef.current = isManual;
+      setIsPinnedManually(isManual);
+      setLocationState(state);
       setLoading(false);
     };
 
-    if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.geolocation) {
-      watchId = navigator.geolocation.watchPosition(
-        (pos) => {
-          handleIncomingGpsTick(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy);
-        },
-        () => {},
-        { enableHighAccuracy: true, maximumAge: 10000, timeout: 20000 }
-      );
-    } else {
-      (async () => {
-        try {
-          const { status } = await Location.requestForegroundPermissionsAsync();
-          if (status === 'granted' && isMounted) {
-            expoSub = await Location.watchPositionAsync(
-              {
-                accuracy: Location.Accuracy.Balanced,
-                timeInterval: 8000,
-                distanceInterval: 15,
-              },
-              (loc) => {
-                handleIncomingGpsTick(
-                  loc.coords.latitude,
-                  loc.coords.longitude,
-                  loc.coords.accuracy
-                );
-              }
-            );
-          }
-        } catch {}
-      })();
-    }
+    sessionListeners.add(handleSessionSync);
+
+    (async () => {
+      if (sessionLocationCache !== null) {
+        if (!isMounted) return;
+        isPinnedManuallyRef.current = sessionLocationCache.isManual;
+        setIsPinnedManually(sessionLocationCache.isManual);
+        setLocationState(sessionLocationCache.state);
+        setLoading(false);
+        return;
+      }
+
+      if (!autoDetect) {
+        const fallback = await readStoredFallbackLocation();
+        if (!isMounted) return;
+        isPinnedManuallyRef.current = fallback.isManual;
+        setIsPinnedManually(fallback.isManual);
+        setLocationState(fallback.state);
+        setLoading(false);
+        return;
+      }
+
+      // Single 1-shot GPS capture on cold start (zero continuous watchPosition!)
+      await refreshLocation(false);
+    })();
 
     return () => {
       isMounted = false;
-      if (Platform.OS === 'web' && typeof window !== 'undefined') {
-        window.removeEventListener('dumri_user_location_sync' as any, handleSync);
-      }
-      if (watchId !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
-        navigator.geolocation.clearWatch(watchId);
-      }
-      if (expoSub) {
-        expoSub.remove();
-      }
+      sessionListeners.delete(handleSessionSync);
     };
-  }, []);
+  }, [autoDetect]);
 
   return {
     locationName: locationState.locationName,

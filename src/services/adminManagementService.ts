@@ -40,6 +40,23 @@ export function getPermissionsForSubRole(subRole: AdminSubRole): AdminPermission
       'finance.read': true,
       'withdrawals.approve': true,
       'admins.manage': true,
+      'investor.read': true,
+    };
+  }
+  if (subRole === 'investor') {
+    return {
+      all: false,
+      'users.verify': false,
+      'payments.verify': false,
+      'complaints.manage': false,
+      'orders.view': false,
+      'orders.cancel': false,
+      'refunds.view': false,
+      'refunds.resolve': false,
+      'finance.read': false,
+      'withdrawals.approve': false,
+      'admins.manage': false,
+      'investor.read': true,
     };
   }
   if (subRole === 'verifier') {
@@ -76,6 +93,8 @@ export function getAdminSubRoleLabel(subRole: AdminSubRole): string {
   switch (subRole) {
     case 'super_admin':
       return 'Super Admin (เจ้าของระบบ)';
+    case 'investor':
+      return 'ผู้ลงทุน / หุ้นส่วน (ดูปันผลอย่างเดียว)';
     case 'verifier':
       return 'แอดมินตรวจสอบ (ร้านค้า & ไรเดอร์)';
     case 'support':
@@ -100,6 +119,8 @@ function mapDbAdminRow(row: any): AdminAccountRecord {
   const subRole: AdminSubRole =
     adminLevel === 'owner' || row.sub_role === 'super_admin'
       ? 'super_admin'
+      : row.sub_role === 'investor'
+      ? 'investor'
       : row.sub_role === 'support'
       ? 'support'
       : 'verifier';
@@ -395,6 +416,9 @@ export class AdminManagementService {
     if (admin.sub_role === 'super_admin' || admin.permissions?.all) {
       return true;
     }
+    if (admin.sub_role === 'investor') {
+      return capability === 'view_investor_portal';
+    }
     switch (capability) {
       case 'view_overview':
         return true;
@@ -402,6 +426,7 @@ export class AdminManagementService {
         return admin.sub_role === 'verifier' && Boolean(admin.permissions?.['users.verify']);
       case 'handle_complaints':
         return admin.sub_role === 'support' && Boolean(admin.permissions?.['complaints.manage']);
+      case 'view_investor_portal':
       case 'approve_withdrawals':
       case 'view_ledger':
       case 'manage_admins':

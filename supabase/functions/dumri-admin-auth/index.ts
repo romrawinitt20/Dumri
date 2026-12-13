@@ -1037,6 +1037,372 @@ Deno.serve(async (req: Request) => {
       return json({ ok: true, user_id: targetUserId });
     }
 
+    // =========================================================================
+    // ACTION 6: Super Admin creates / updates / toggles / deletes Read-Only Investor
+    // =========================================================================
+    if (action === "owner_create_investor") {
+      const fullName = String(body?.full_name || "").trim();
+      const phone = normalizePhone(body?.phone || "");
+      const email = String(body?.email || "").trim().toLowerCase();
+      const password = String(body?.password || "").trim();
+      const sharePercent = Number(body?.share_percent);
+      const investedCapital = Math.max(0, Number(body?.invested_capital_baht || 0));
+      const note = body?.note ? String(body.note).trim().slice(0, 1000) : null;
+
+      if (
+        fullName.length < 2 ||
+        phone.length < 9 ||
+        phone.length > 10 ||
+        !email.includes("@") ||
+        password.length < 6
+      ) {
+        return json(
+          { ok: false, error: "ข้อมูลชื่อ เบอร์โทร อีเมล หรือรหัสผ่าน (อย่างน้อย 6 ตัว) ไม่ครบถ้วน" },
+          400
+        );
+      }
+      if (!Number.isFinite(sharePercent) || sharePercent <= 0 || sharePercent > 100) {
+        return json({ ok: false, error: "สัดส่วนหุ้นต้องมากกว่า 0% และไม่เกิน 100%" }, 400);
+      }
+
+      const [{ data: policyRow }, { data: activeRows }] = await Promise.all([
+        admin.from("dividend_policy_settings").select("founder_share_percent").eq("id", 1).maybeSingle(),
+        admin.from("investor_shareholders").select("user_id, share_percent").eq("is_active", true),
+      ]);
+      const founderShare = Number(policyRow?.founder_share_percent ?? 60);
+      const investorsSum = (activeRows || []).reduce((acc, r) => acc + Number(r.share_percent || 0), 0);
+      if (founderShare + investorsSum + sharePercent > 100.0001) {
+        return json(
+          {
+            ok: false,
+            error: `สัดส่วนหุ้นรวมเกิน 100% (ผู้ก่อตั้ง ${founderShare}% + ผู้ลงทุนอื่น ${investorsSum}% + ใหม่ ${sharePercent}%)`,
+          },
+          400
+        );
+      }
+
+      const [dupByPhone, dupByEmail] = await Promise.all([
+        admin.from("users").select("id, full_name").eq("phone", phone).eq("role", "admin").maybeSingle(),
+        admin.from("users").select("id, full_name").eq("email", email).eq("role", "admin").maybeSingle(),
+      ]);
+      const dupUser = dupByPhone.data || dupByEmail.data;
+      if (dupUser) {
+        return json(
+          { ok: false, error: `อีเมลหรือเบอร์โทรนี้มีบัญชีอยู่ในระบบ DUMRI BACK แล้ว (${dupUser.full_name})` },
+          409
+        );
+      }
+
+      let investorAuthEmail = email;
+      let { data: authCreated, error: authCreateErr } = await admin.auth.admin.createUser({
+        email: investorAuthEmail,
+        password,
+        email_confirm: true,
+        user_metadata: { full_name: fullName, role: "admin", phone, sub_role: "investor" },
+      });
+      if (authCreateErr && /already|exists|registered/i.test(authCreateErr.message || "")) {
+        investorAuthEmail = `investor.${phone}.${Date.now().toString().slice(-4)}@auth.dumri.app`;
+        const retry = await admin.auth.admin.createUser({
+          email: investorAuthEmail,
+          password,
+          email_confirm: true,
+          user_metadata: { full_name: fullName, role: "admin", phone, sub_role: "investor" },
+        });
+        authCreated = retry.data;
+        authCreateErr = retry.error;
+      }
+      if (authCreateErr || !authCreated?.user?.id) {
+        return json({ ok: false, error: authCreateErr?.message || "ไม่สามารถสร้างบัญชี Auth ได้" }, 400);
+      }
+
+      const { data: insertedUser, error: insUserErr } = await admin
+        .from("users")
+        .insert({
+          auth_uid: authCreated.user.id,
+          phone,
+          email,
+          full_name: fullName,
+          role: "admin",
+          status: "active",
+          password_hash: "",
+        })
+        .select("id, created_at, updated_at")
+        .single();
+
+      if (insUserErr || !insertedUser) {
+        await admin.auth.admin.deleteUser(authCreated.user.id).catch(() => {});
+        return json(
+          { ok: false, error: insUserErr?.message || "ไม่สามารถสร้างบัญชีผู้ลงทุนในฐานข้อมูลได้" },
+          500
+        );
+      }
+
+      await admin.rpc("fn_service_set_user_password", {
+        p_user_id: insertedUser.id,
+        p_password: password,
+      });
+
+      const cleanPerms = { "investor.read": true };
+      const areaScope = { mode: "all" };
+      const { error: apErr } = await admin.from("admin_profiles").upsert(
+        {
+          user_id: insertedUser.id,
+          admin_level: "staff",
+          sub_role: "investor",
+          permissions: cleanPerms,
+          area_scope: areaScope,
+          is_active: true,
+          created_by_id: owner.dbUser.id,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "user_id" }
+      );
+      if (apErr) {
+        await admin.from("users").delete().eq("id", insertedUser.id);
+        await admin.auth.admin.deleteUser(authCreated.user.id).catch(() => {});
+        return json({ ok: false, error: apErr.message }, 500);
+      }
+
+      const { error: shareErr } = await admin.from("investor_shareholders").insert({
+        user_id: insertedUser.id,
+        display_name: fullName,
+        share_percent: Math.round(sharePercent * 1000) / 1000,
+        invested_capital_baht: Math.round(investedCapital * 100) / 100,
+        is_active: true,
+        note,
+        created_by: owner.dbUser.auth_uid,
+        updated_by: owner.dbUser.auth_uid,
+      });
+      if (shareErr) {
+        await admin.from("admin_profiles").delete().eq("user_id", insertedUser.id);
+        await admin.from("users").delete().eq("id", insertedUser.id);
+        await admin.auth.admin.deleteUser(authCreated.user.id).catch(() => {});
+        return json({ ok: false, error: shareErr.message }, 400);
+      }
+
+      await admin.from("admin_access_audit").insert({
+        actor_id: owner.dbUser.id,
+        actor_name: owner.dbUser.full_name,
+        target_user_id: insertedUser.id,
+        target_name: fullName,
+        action: "ADMIN_GRANTED",
+        new_permissions: cleanPerms,
+        new_summary: `ผู้ลงทุน (${sharePercent}%) • ${email}`,
+      });
+
+      return json({
+        ok: true,
+        user_id: insertedUser.id,
+        full_name: fullName,
+        phone,
+        email,
+        share_percent: Math.round(sharePercent * 1000) / 1000,
+        invested_capital_baht: Math.round(investedCapital * 100) / 100,
+        is_active: true,
+        created_at: insertedUser.created_at,
+      });
+    }
+
+    if (action === "owner_update_investor") {
+      const targetUserId = Number(body?.target_user_id);
+      if (!targetUserId || targetUserId === Number(owner.dbUser.id)) {
+        return json({ ok: false, error: "ไม่สามารถแก้ไขบัญชีเจ้าของระบบผ่านคำสั่งนี้ได้" }, 400);
+      }
+
+      const [{ data: targetUser }, { data: targetAp }, { data: targetShare }] = await Promise.all([
+        admin.from("users").select("id, auth_uid, full_name, phone, email, status").eq("id", targetUserId).maybeSingle(),
+        admin.from("admin_profiles").select("user_id, admin_level, sub_role, is_active").eq("user_id", targetUserId).maybeSingle(),
+        admin.from("investor_shareholders").select("*").eq("user_id", targetUserId).maybeSingle(),
+      ]);
+
+      if (!targetUser || !targetAp || targetAp.admin_level === "owner" || targetAp.sub_role !== "investor" || !targetShare) {
+        return json({ ok: false, error: "ไม่พบบัญชีผู้ลงทุนที่ต้องการแก้ไข" }, 404);
+      }
+
+      const fullName = String(body?.full_name ?? targetUser.full_name).trim();
+      const phone = normalizePhone(body?.phone ?? targetUser.phone);
+      const email = String(body?.email ?? targetUser.email ?? "").trim().toLowerCase();
+      const password = String(body?.password || "").trim();
+      const sharePercent = Number(body?.share_percent ?? targetShare.share_percent);
+      const investedCapital = Math.max(0, Number(body?.invested_capital_baht ?? targetShare.invested_capital_baht ?? 0));
+      const isActive = typeof body?.is_active === "boolean" ? body.is_active : Boolean(targetShare.is_active);
+      const note = body?.note !== undefined ? (body.note ? String(body.note).trim().slice(0, 1000) : null) : targetShare.note;
+
+      if (fullName.length < 2 || phone.length < 9 || phone.length > 10 || !email.includes("@")) {
+        return json({ ok: false, error: "กรุณาระบุชื่อ เบอร์โทร 9-10 หลัก และอีเมลให้ถูกต้อง" }, 400);
+      }
+      if (!Number.isFinite(sharePercent) || sharePercent <= 0 || sharePercent > 100) {
+        return json({ ok: false, error: "สัดส่วนหุ้นต้องมากกว่า 0% และไม่เกิน 100%" }, 400);
+      }
+
+      if (isActive) {
+        const [{ data: policyRow }, { data: otherRows }] = await Promise.all([
+          admin.from("dividend_policy_settings").select("founder_share_percent").eq("id", 1).maybeSingle(),
+          admin.from("investor_shareholders").select("user_id, share_percent").eq("is_active", true).neq("user_id", targetUserId),
+        ]);
+        const founderShare = Number(policyRow?.founder_share_percent ?? 60);
+        const otherSum = (otherRows || []).reduce((acc, r) => acc + Number(r.share_percent || 0), 0);
+        if (founderShare + otherSum + sharePercent > 100.0001) {
+          return json(
+            {
+              ok: false,
+              error: `สัดส่วนหุ้นรวมเกิน 100% (ผู้ก่อตั้ง ${founderShare}% + ผู้ลงทุนอื่น ${otherSum}% + แก้ไขเป็น ${sharePercent}%)`,
+            },
+            400
+          );
+        }
+      }
+
+      const { error: uErr } = await admin
+        .from("users")
+        .update({
+          full_name: fullName,
+          phone,
+          email,
+          status: isActive ? "active" : "suspended",
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", targetUserId);
+      if (uErr) return json({ ok: false, error: uErr.message }, 400);
+
+      if (password.length >= 6) {
+        await admin.rpc("fn_service_set_user_password", {
+          p_user_id: targetUserId,
+          p_password: password,
+        });
+      }
+
+      const { error: apErr } = await admin
+        .from("admin_profiles")
+        .update({
+          sub_role: "investor",
+          permissions: { "investor.read": true },
+          is_active: isActive,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("user_id", targetUserId);
+      if (apErr) return json({ ok: false, error: apErr.message }, 400);
+
+      const { error: shareErr } = await admin
+        .from("investor_shareholders")
+        .update({
+          display_name: fullName,
+          share_percent: Math.round(sharePercent * 1000) / 1000,
+          invested_capital_baht: Math.round(investedCapital * 100) / 100,
+          is_active: isActive,
+          note,
+          updated_by: owner.dbUser.auth_uid,
+        })
+        .eq("user_id", targetUserId);
+      if (shareErr) return json({ ok: false, error: shareErr.message }, 400);
+
+      if (targetUser.auth_uid) {
+        const authPatch: Record<string, unknown> = {
+          email_confirm: true,
+          ban_duration: isActive ? "none" : "876000h",
+        };
+        if (password.length >= 6) authPatch.password = password;
+        const authUpdErr = await updateAdminAuthSafely(admin, targetUser.auth_uid, email, authPatch);
+        if (authUpdErr) return json({ ok: false, error: authUpdErr.message }, 400);
+      }
+
+      await admin.from("admin_access_audit").insert({
+        actor_id: owner.dbUser.id,
+        actor_name: owner.dbUser.full_name,
+        target_user_id: targetUserId,
+        target_name: fullName,
+        action: "ADMIN_PERMISSIONS_UPDATED",
+        old_summary: `${targetShare.share_percent}% • ${targetUser.email}`,
+        new_summary: `ผู้ลงทุน (${sharePercent}% • ${isActive ? "เปิดใช้งาน" : "ระงับชั่วคราว"})`,
+      });
+
+      return json({ ok: true, user_id: targetUserId });
+    }
+
+    if (action === "owner_toggle_investor") {
+      const targetUserId = Number(body?.target_user_id);
+      if (!targetUserId || targetUserId === Number(owner.dbUser.id)) {
+        return json({ ok: false, error: "ไม่สามารถระงับบัญชี Super Admin ได้" }, 400);
+      }
+      const [{ data: targetUser }, { data: ap }, { data: sh }] = await Promise.all([
+        admin.from("users").select("id, auth_uid, full_name").eq("id", targetUserId).maybeSingle(),
+        admin.from("admin_profiles").select("is_active, admin_level, sub_role").eq("user_id", targetUserId).maybeSingle(),
+        admin.from("investor_shareholders").select("share_percent, is_active").eq("user_id", targetUserId).maybeSingle(),
+      ]);
+      if (!targetUser || !ap || !sh || ap.admin_level === "owner" || ap.sub_role !== "investor") {
+        return json({ ok: false, error: "ไม่พบบัญชีผู้ลงทุน" }, 404);
+      }
+
+      const nextActive = !Boolean(sh.is_active);
+      if (nextActive) {
+        const [{ data: policyRow }, { data: otherRows }] = await Promise.all([
+          admin.from("dividend_policy_settings").select("founder_share_percent").eq("id", 1).maybeSingle(),
+          admin.from("investor_shareholders").select("user_id, share_percent").eq("is_active", true).neq("user_id", targetUserId),
+        ]);
+        const founderShare = Number(policyRow?.founder_share_percent ?? 60);
+        const otherSum = (otherRows || []).reduce((acc, r) => acc + Number(r.share_percent || 0), 0);
+        if (founderShare + otherSum + Number(sh.share_percent) > 100.0001) {
+          return json(
+            {
+              ok: false,
+              error: `ไม่สามารถเปิดใช้งานได้ เพราะสัดส่วนหุ้นรวมจะเกิน 100% (${founderShare}% + ${otherSum}% + ${sh.share_percent}%)`,
+            },
+            400
+          );
+        }
+      }
+
+      await admin.from("investor_shareholders").update({ is_active: nextActive, updated_by: owner.dbUser.auth_uid }).eq("user_id", targetUserId);
+      await admin.from("admin_profiles").update({ is_active: nextActive, updated_at: new Date().toISOString() }).eq("user_id", targetUserId);
+      await admin.from("users").update({ status: nextActive ? "active" : "suspended", updated_at: new Date().toISOString() }).eq("id", targetUserId);
+      if (targetUser.auth_uid) {
+        await admin.auth.admin.updateUserById(targetUser.auth_uid, { ban_duration: nextActive ? "none" : "876000h" });
+      }
+      await admin.from("admin_access_audit").insert({
+        actor_id: owner.dbUser.id,
+        actor_name: owner.dbUser.full_name,
+        target_user_id: targetUserId,
+        target_name: targetUser.full_name,
+        action: nextActive ? "ADMIN_PERMISSIONS_UPDATED" : "ADMIN_REVOKED",
+        new_summary: nextActive ? "เปิดใช้งานบัญชีผู้ลงทุนอีกครั้ง" : "ระงับสิทธิ์บัญชีผู้ลงทุนชั่วคราว",
+      });
+
+      return json({ ok: true, user_id: targetUserId, is_active: nextActive });
+    }
+
+    if (action === "owner_delete_investor") {
+      const targetUserId = Number(body?.target_user_id);
+      if (!targetUserId || targetUserId === Number(owner.dbUser.id)) {
+        return json({ ok: false, error: "ไม่สามารถลบบัญชี Super Admin ได้" }, 400);
+      }
+      const [{ data: targetUser }, { data: ap }] = await Promise.all([
+        admin.from("users").select("id, auth_uid, full_name").eq("id", targetUserId).maybeSingle(),
+        admin.from("admin_profiles").select("admin_level, sub_role").eq("user_id", targetUserId).maybeSingle(),
+      ]);
+      if (!targetUser || !ap || ap.admin_level === "owner" || ap.sub_role !== "investor") {
+        return json({ ok: false, error: "ไม่พบบัญชีผู้ลงทุนที่ต้องการลบ" }, 404);
+      }
+
+      await admin.from("investor_shareholders").delete().eq("user_id", targetUserId);
+      const { error: revErr } = await owner.userClient.rpc("fn_owner_revoke_admin", { p_user_id: targetUserId });
+      if (revErr) return json({ ok: false, error: revErr.message }, 400);
+
+      await admin.from("users").update({ status: "suspended", updated_at: new Date().toISOString() }).eq("id", targetUserId);
+      if (targetUser.auth_uid) {
+        await admin.auth.admin.updateUserById(targetUser.auth_uid, { ban_duration: "876000h" });
+      }
+      await admin.from("admin_access_audit").insert({
+        actor_id: owner.dbUser.id,
+        actor_name: owner.dbUser.full_name,
+        target_user_id: targetUserId,
+        target_name: targetUser.full_name,
+        action: "ADMIN_DELETED",
+        new_summary: "ลบบัญชีผู้ลงทุนออกจากระบบ (คืนสัดส่วนหุ้นกลับสู่บริษัท)",
+      });
+
+      return json({ ok: true, user_id: targetUserId });
+    }
+
     return json({ ok: false, error: `Unknown action: ${action}` }, 400);
   } catch (err: any) {
     return json({ ok: false, error: err?.message || "Internal server error" }, 500);

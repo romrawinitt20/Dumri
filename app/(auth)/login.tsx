@@ -185,9 +185,9 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
   const [policyModalVisible, setPolicyModalVisible] = useState(false);
   const [policyTab, setPolicyTab] = useState<PolicyTab>('terms');
   const { signInWithCredentials, signInWithOAuthProvider, registerCustomUser, signOut } = useAuth();
-  const { locationName, refreshLocation } = useUserLocation();
   const pendingRegisterPrefillRef = useRef<{ method: 'phone' | 'email'; value: string } | null>(null);
   const effectiveRole = isSingleRoleApp ? getDefaultRoleForCurrentApp() : selectedRole;
+  const { locationName, refreshLocation } = useUserLocation({ autoDetect: effectiveRole === 'customer' });
 
   useEffect(() => {
     if (isSingleRoleApp && APP_VARIANT === 'admin') {
@@ -512,17 +512,19 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                 <DumriLogoWordmark size={26} />
               </TouchableOpacity>
 
-              <View style={styles.topRightRow}>
-                <TouchableOpacity
-                  style={styles.locationChip}
-                  onPress={() => refreshLocation()}
-                  activeOpacity={0.7}
-                >
-                  <Text style={styles.locationChipText} numberOfLines={1}>
-                    📍 {locationName}
-                  </Text>
-                </TouchableOpacity>
-              </View>
+              {effectiveRole === 'customer' && (
+                <View style={styles.topRightRow}>
+                  <TouchableOpacity
+                    style={styles.locationChip}
+                    onPress={() => refreshLocation(true)}
+                    activeOpacity={0.7}
+                  >
+                    <Text style={styles.locationChipText} numberOfLines={1}>
+                      📍 {locationName}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              )}
             </View>
 
             {/* Animated DUMRI Rider Cruising Left -> Right over Parallax Thai Town Street */}

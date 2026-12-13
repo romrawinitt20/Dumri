@@ -46,6 +46,8 @@ import {
 } from '../../src/utils/vat';
 import { isValidEmailAddress } from '../../src/utils/dailyEarningsEmail';
 import { MerchantProfileService } from '../../src/services/merchantProfileService';
+import { getFreshDeviceGps } from '../../src/utils/userLocation';
+import { CustomerGoogleMapPinPicker } from '../../src/components/CustomerGoogleMapPinPicker';
 import { useMerchantStaffSession } from '../../src/hooks/useMerchantStaffSession';
 import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
 import { makeFontStyle } from '../../src/theme/typography';
@@ -94,6 +96,11 @@ export default function MerchantProfileScreen() {
   const [description, setDescription] = useState('');
   const [prepTimeMin, setPrepTimeMin] = useState(15);
   const [addressText, setAddressText] = useState('');
+  const [shopLat, setShopLat] = useState<number | null>(null);
+  const [shopLng, setShopLng] = useState<number | null>(null);
+  const [showLocationEditor, setShowLocationEditor] = useState(false);
+  const [fetchingShopGps, setFetchingShopGps] = useState(false);
+  const [mapSyncVersion, setMapSyncVersion] = useState(0);
   const [coverUrl, setCoverUrl] = useState<string | null>(null);
   const [bannerUrl, setBannerUrl] = useState<string | null>(null);
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
@@ -155,6 +162,10 @@ export default function MerchantProfileScreen() {
       setDescription(res.profile.description || '');
       setPrepTimeMin(Number(res.profile.prep_time_min || 15));
       setAddressText(res.profile.address_text || '');
+      const savedLat = Number(res.profile.lat);
+      const savedLng = Number(res.profile.lng);
+      setShopLat(Number.isFinite(savedLat) && savedLat !== 0 ? savedLat : null);
+      setShopLng(Number.isFinite(savedLng) && savedLng !== 0 ? savedLng : null);
       setCoverUrl(res.profile.cover_url || null);
       setBannerUrl(res.profile.storefront_image_url || null);
       setAvatarUrl(res.avatarUrl || null);
@@ -184,6 +195,29 @@ export default function MerchantProfileScreen() {
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  const handleDetectShopGpsOnce = async () => {
+    setFetchingShopGps(true);
+    try {
+      const fresh = await getFreshDeviceGps();
+      if (fresh?.coords) {
+        setShopLat(fresh.coords.lat);
+        setShopLng(fresh.coords.lng);
+        setMapSyncVersion((v) => v + 1);
+        if (!addressText.trim() && fresh.locationName) {
+          setAddressText(fresh.locationName);
+        }
+        showAlert(
+          'จับพิกัดหน้าร้านสำเร็จ',
+          `พิกัดใหม่: ${fresh.coords.lat.toFixed(5)}, ${fresh.coords.lng.toFixed(5)} (กด "บันทึกข้อมูลร้านค้า" ด้านล่างเพื่อยืนยัน)`
+        );
+      } else {
+        showAlert('ไม่สามารถจับพิกัดได้', 'กรุณาเปิด GPS บนมือถือหรือปักหมุดตำแหน่งร้านบนแผนที่แทน');
+      }
+    } finally {
+      setFetchingShopGps(false);
+    }
+  };
 
   const handleSaveGeneralInfo = async () => {
     if (!merchantId) return;
@@ -221,6 +255,7 @@ export default function MerchantProfileScreen() {
         description: description.trim(),
         prepTimeMin,
         addressText: addressText.trim(),
+        ...(shopLat !== null && shopLng !== null ? { lat: shopLat, lng: shopLng } : {}),
         coverUrl,
         bannerUrl,
         avatarUrl,
@@ -233,6 +268,10 @@ export default function MerchantProfileScreen() {
         reportEmail: reportEmail.trim() || null,
         dailyEmailEnabled,
       });
+      if (shopLat !== null && shopLng !== null) {
+        MerchantProfileService.primeMerchantCoordinatesCache(merchantId, shopLat, shopLng);
+      }
+      setShowLocationEditor(false);
       showAlert('บันทึกสำเร็จ', 'อัปเดตข้อมูลร้านค้าเรียบร้อยแล้ว (มีผลทันที)');
     } catch (e: any) {
       showAlert('บันทึกไม่สำเร็จ', e?.message || 'กรุณาลองใหม่อีกครั้ง');
@@ -633,6 +672,75 @@ export default function MerchantProfileScreen() {
               placeholder="บ้านเลขที่ ถนน ตำบล อำเภอ..."
               placeholderTextColor={MERCHANT_COLORS.textSubtle}
             />
+
+            <View style={styles.locationSummaryCard}>
+              <View style={{ flex: 1, marginRight: 10 }}>
+                <Text style={styles.locationSummaryTitle}>พิกัดหน้าร้าน (GPS สำหรับไรเดอร์นำทาง)</Text>
+                <Text style={styles.locationSummaryCoords}>
+                  {shopLat !== null && shopLng !== null
+                    ? `📍 ${shopLat.toFixed(5)}, ${shopLng.toFixed(5)}`
+                    : 'ยังไม่ได้ระบุพิกัดหน้าร้าน'}
+                </Text>
+              </View>
+              <TouchableOpacity
+                style={styles.locationChangeBtn}
+                onPress={() => setShowLocationEditor((prev) => !prev)}
+                activeOpacity={0.85}
+              >
+                <Text style={styles.locationChangeBtnText}>
+                  {showLocationEditor ? 'ซ่อนแผนที่ ▲' : '📍 เปลี่ยนตำแหน่งร้านค้า'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            {showLocationEditor && (
+              <View style={styles.locationEditorBox}>
+                <TouchableOpacity
+                  style={styles.gpsOneShotBtn}
+                  onPress={handleDetectShopGpsOnce}
+                  disabled={fetchingShopGps}
+                  activeOpacity={0.85}
+                >
+                  {fetchingShopGps ? (
+                    <ActivityIndicator size="small" color={MERCHANT_COLORS.navy} />
+                  ) : (
+                    <Text style={styles.gpsOneShotBtnText}>📡 จับพิกัด GPS ปัจจุบันหน้าร้าน (ครั้งเดียว)</Text>
+                  )}
+                </TouchableOpacity>
+
+                <CustomerGoogleMapPinPicker
+                  lat={shopLat ?? 16.9688}
+                  lng={shopLng ?? 103.2185}
+                  addressLabel={addressText || 'ตำแหน่งร้านค้า'}
+                  height={220}
+                  shopLat={shopLat ?? 16.9688}
+                  shopLng={shopLng ?? 103.2185}
+                  shopName={shopName || 'ร้านค้าของฉัน'}
+                  activePinTarget="shop"
+                  syncVersion={mapSyncVersion}
+                  isRefreshingGps={fetchingShopGps}
+                  onRequestGpsRefresh={handleDetectShopGpsOnce}
+                  onPinChange={(pin) => {
+                    if (pin.isGpsRecenter) return;
+                    setShopLat(Number(pin.lat.toFixed(6)));
+                    setShopLng(Number(pin.lng.toFixed(6)));
+                    if (pin.addressText && !addressText.trim()) {
+                      setAddressText(pin.addressText);
+                    }
+                  }}
+                  onShopPinChange={(pin) => {
+                    setShopLat(Number(pin.lat.toFixed(6)));
+                    setShopLng(Number(pin.lng.toFixed(6)));
+                    if (pin.addressText && !addressText.trim()) {
+                      setAddressText(pin.addressText);
+                    }
+                  }}
+                />
+                <Text style={styles.locationEditorHint}>
+                  จับพิกัดเฉพาะตอนย้ายร้านหรือกดเปลี่ยนตำแหน่งร้าน แล้วกด "บันทึกข้อมูลร้านค้า" ด้านล่าง
+                </Text>
+              </View>
+            )}
           </View>
 
           {isOwner && (
@@ -1242,5 +1350,66 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: MERCHANT_COLORS.gold,
     ...makeFontStyle('800'),
+  },
+  locationSummaryCard: {
+    marginTop: 14,
+    padding: 12,
+    borderRadius: MERCHANT_RADIUS.sm,
+    backgroundColor: MERCHANT_COLORS.surfaceMuted,
+    borderWidth: 1,
+    borderColor: MERCHANT_COLORS.border,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  locationSummaryTitle: {
+    fontSize: 12.5,
+    color: MERCHANT_COLORS.textSecondary,
+    ...makeFontStyle('700'),
+  },
+  locationSummaryCoords: {
+    fontSize: 12,
+    color: MERCHANT_COLORS.navy,
+    marginTop: 2,
+    ...makeFontStyle('600'),
+  },
+  locationChangeBtn: {
+    backgroundColor: MERCHANT_COLORS.goldTint,
+    borderWidth: 1,
+    borderColor: MERCHANT_COLORS.goldDeep,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: MERCHANT_RADIUS.sm,
+  },
+  locationChangeBtnText: {
+    fontSize: 12,
+    color: MERCHANT_COLORS.navy,
+    ...makeFontStyle('800'),
+  },
+  locationEditorBox: {
+    marginTop: 10,
+    padding: 10,
+    borderRadius: MERCHANT_RADIUS.md,
+    borderWidth: 1,
+    borderColor: MERCHANT_COLORS.border,
+    backgroundColor: MERCHANT_COLORS.surface,
+    gap: 8,
+  },
+  gpsOneShotBtn: {
+    backgroundColor: MERCHANT_COLORS.gold,
+    borderRadius: MERCHANT_RADIUS.sm,
+    paddingVertical: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  gpsOneShotBtnText: {
+    fontSize: 12.5,
+    color: MERCHANT_COLORS.navy,
+    ...makeFontStyle('800'),
+  },
+  locationEditorHint: {
+    fontSize: 11.5,
+    color: MERCHANT_COLORS.textMuted,
+    ...makeFontStyle('500'),
   },
 });

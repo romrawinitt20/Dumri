@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -31,7 +31,8 @@ import { GrabVehicleIcon } from '../../src/components/GrabVehicleIcon';
 import { ServiceTileSvgIcon } from '../../src/components/CustomerGrabIcons';
 import { DumriHeaderLogo } from '../../src/components/DumriBrandHeader';
 import { LaundryService, type LaundryOrder } from '../../src/services/laundryService';
-import { useRiderLocation } from '../../src/utils/riderLocation';
+import { useRiderLocation, syncRiderLocationOnWakeup } from '../../src/utils/riderLocation';
+import { resolveRiderJobPhase } from '../../src/utils/gpsTrackingPolicy';
 import { calculateDistanceKm } from '../../src/utils/pricing';
 import { showAlert } from '../../src/utils/alert';
 import { ReportIssueModal } from '../../src/components/ReportIssueModal';
@@ -96,6 +97,7 @@ export default function RiderHomeScreen() {
   } | null>(null);
   const [testingReadyVoice, setTestingReadyVoice] = useState(false);
   const [activeOngoingJob, setActiveOngoingJob] = useState<DemoOrder | null>(null);
+  const [activeRiderOrders, setActiveRiderOrders] = useState<DemoOrder[]>([]);
   const [activeJobsCount, setActiveJobsCount] = useState<number>(0);
   const activeJobsCountRef = useRef<number>(0);
   const dismissedJobIds = useRef<Set<number>>(new Set());
@@ -112,6 +114,11 @@ export default function RiderHomeScreen() {
   const [laundryOpenJobs, setLaundryOpenJobs] = useState<Array<{ order: LaundryOrder; leg: 'leg1' | 'leg2' }>>([]);
   const [laundryActiveLegs, setLaundryActiveLegs] = useState<Array<{ order: LaundryOrder; leg: 'leg1' | 'leg2' }>>([]);
   const [laundryBusyKey, setLaundryBusyKey] = useState<string | null>(null);
+
+  const riderJobPhase = useMemo(
+    () => resolveRiderJobPhase(activeRiderOrders, laundryActiveLegs),
+    [activeRiderOrders, laundryActiveLegs]
+  );
 
   useEffect(() => {
     const fetchProfile = async () => {
@@ -211,7 +218,9 @@ export default function RiderHomeScreen() {
     countdownMinutes: gpsCountdownMinutes,
     refreshLocation,
     forceSyncLocation,
-  } = useRiderLocation(isOnline);
+    syncIntervalMinutes: gpsSyncIntervalMinutes,
+    syncIntervalLabel: gpsSyncIntervalLabel,
+  } = useRiderLocation(isOnline, riderJobPhase);
   const [showLocationModal, setShowLocationModal] = useState(false);
   const [adminMessage, setAdminMessage] = useState<DispatchMessage | null>(null);
   const [reportModalVisible, setReportModalVisible] = useState(false);
@@ -337,6 +346,7 @@ export default function RiderHomeScreen() {
       if (isOnline && updatedOrder) {
         loadAvailableJobs();
         if (updatedOrder.status === 'ready_for_pickup') {
+          void syncRiderLocationOnWakeup(riderJobPhase);
           setFoodReadyAlert({
             id: updatedOrder.id,
             order_no: updatedOrder.order_no || `#${updatedOrder.id}`,
@@ -344,6 +354,7 @@ export default function RiderHomeScreen() {
           });
           OrderVoiceAlertService.triggerRiderFoodReadyAlert(updatedOrder).catch(() => {});
         } else if (isJobForMe(updatedOrder) && activeJobsCountRef.current < 3) {
+          void syncRiderLocationOnWakeup(riderJobPhase);
           const jobData = toAvailableJob(updatedOrder);
           setIncomingJobAlert(jobData);
           OrderVoiceAlertService.triggerRiderJobAlert(updatedOrder).catch(() => {});
@@ -354,6 +365,7 @@ export default function RiderHomeScreen() {
       if (isOnline && newOrder) {
         loadAvailableJobs();
         if (isJobForMe(newOrder) && activeJobsCountRef.current < 3) {
+          void syncRiderLocationOnWakeup(riderJobPhase);
           const jobData = toAvailableJob(newOrder);
           setIncomingJobAlert(jobData);
           OrderVoiceAlertService.triggerRiderJobAlert(newOrder).catch(() => {});
@@ -465,6 +477,7 @@ export default function RiderHomeScreen() {
           Number(o.rider_id) === riderId
       );
       activeJobsCountRef.current = riderActiveOrders.length;
+      setActiveRiderOrders(riderActiveOrders);
       setActiveJobsCount(riderActiveOrders.length);
       setActiveOngoingJob(riderActiveOrders[0] || null);
       const isRiderAtCapacity = riderActiveOrders.length >= 3;
@@ -1618,7 +1631,7 @@ export default function RiderHomeScreen() {
                   <Text style={styles.activeGpsLabel}>สถานะสัญญาณ GPS เรียลไทม์:</Text>
                   <Text style={[styles.activeGpsStatus, !isOnline && { color: '#DC2626' }]}>
                     {isOnline
-                      ? `🟢 เปิดรับงาน: ติดตามและส่งตำแหน่งเรียลไทม์ทุก 5 นาที (ความแม่นยำ ±${accuracy || 10} ม.)`
+                      ? `🟢 ${gpsSyncIntervalLabel} (ความแม่นยำ ±${accuracy || 10} ม.)`
                       : `🔴 ปิดรับงาน: ปิดระบบติดตามและหยุดการส่งตำแหน่ง GPS แล้ว`}
                   </Text>
                 </View>
@@ -1641,7 +1654,7 @@ export default function RiderHomeScreen() {
                   <Text style={styles.gpsDetailLabel}>รอบการส่งตำแหน่ง:</Text>
                   <Text style={[styles.gpsDetailValue, { color: isOnline ? '#FACC15' : '#71717A' }]}>
                     {isOnline
-                      ? `ส่งอัตโนมัติทุก 5 นาที (รอบถัดไป: อีก ${gpsCountdownMinutes} นาที)`
+                      ? `ส่งอัตโนมัติทุก ${gpsSyncIntervalMinutes} นาที (รอบถัดไป: อีก ${gpsCountdownMinutes} นาที)`
                       : 'ปิดการทำงานตามการปิดรับงาน'}
                   </Text>
                 </View>
@@ -1659,7 +1672,10 @@ export default function RiderHomeScreen() {
                   style={styles.refreshGpsBtn}
                   onPress={async () => {
                     await forceSyncLocation();
-                    Alert.alert('📡 ส่งตำแหน่งเรียลไทม์สำเร็จ', `อัปเดตพิกัด (${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)}) ไปยังระบบแล้ว (เริ่มนับ 5 นาทีรอบใหม่)`);
+                    Alert.alert(
+                      '📡 ส่งตำแหน่งเรียลไทม์สำเร็จ',
+                      `อัปเดตพิกัด (${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)}) ไปยังระบบแล้ว (เริ่มนับรอบ ${gpsSyncIntervalMinutes} นาทีใหม่)`
+                    );
                   }}
                   disabled={gpsDetecting}
                   activeOpacity={0.8}
@@ -1670,7 +1686,9 @@ export default function RiderHomeScreen() {
                     <WhiteRefreshIcon size={16} color="#050505" style={{ marginRight: 8 }} />
                   )}
                   <Text style={styles.refreshGpsBtnText}>
-                    {gpsDetecting ? 'กำลังส่งพิกัดดาวเทียม...' : '🔄 ส่งพิกัดเดี๋ยวนี้ (ทดสอบส่งก่อน 5 นาที)'}
+                    {gpsDetecting
+                      ? 'กำลังส่งพิกัดดาวเทียม...'
+                      : `🔄 ส่งพิกัดเดี๋ยวนี้ (ไม่ต้องรอรอบ ${gpsSyncIntervalMinutes} นาที)`}
                   </Text>
                 </TouchableOpacity>
               )}
@@ -1680,11 +1698,13 @@ export default function RiderHomeScreen() {
             <View style={styles.gpsEnforcedBanner}>
               <View style={styles.gpsEnforcedHeader}>
                 <Text style={styles.gpsEnforcedIcon}>🛡️</Text>
-                <Text style={styles.gpsEnforcedTitle}>เงื่อนไขการแชร์ตำแหน่งตามการรับงาน</Text>
+                <Text style={styles.gpsEnforcedTitle}>เงื่อนไขการแชร์ตำแหน่งตามการรับงาน (Option 1)</Text>
               </View>
               <Text style={styles.gpsEnforcedDesc}>
-                • เมื่อเปิดรับงาน: ระบบจะจับพิกัดดาวเทียม GPS ทันที และส่งตำแหน่งเรียลไทม์ทุก 5 นาทีโดยอัตโนมัติ{'\n'}
-                • เมื่อปิดรับงาน: ระบบจะปิดการติดตามและหยุดส่งตำแหน่งทันที เพื่อความเป็นส่วนตัวสูงสุดของไรเดอร์
+                • ปิดรับงาน (Offline): หยุดจับและหยุดส่งพิกัด GPS ทันที 100%{'\n'}
+                • เปิดรับงาน (ว่าง): ส่งทันที + ทุก 60 นาที (พับแอปส่งทันที + ปลุกทุก 30 นาที){'\n'}
+                • ได้งานไปรับของที่ร้าน: ส่งทันที + ทุก 10 นาที{'\n'}
+                • กำลังไปส่งลูกค้า (รับของแล้ว): ส่งทันที + ทุก 2 นาที
               </Text>
             </View>
 

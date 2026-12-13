@@ -162,6 +162,7 @@ export default function AdminManagementScreen() {
 
   const filteredAdmins = useMemo(() => {
     return admins.filter((a) => {
+      if (a.sub_role === 'investor') return false;
       if (roleFilter !== 'all' && a.sub_role !== roleFilter) return false;
       if (zoneFilter.mode !== 'all' && !doesAdminCoverZoneFilter(a, zoneFilter)) return false;
       if (searchQuery.trim()) {
@@ -192,6 +193,10 @@ export default function AdminManagementScreen() {
   };
 
   const openEditModal = (adm: AdminAccountRecord) => {
+    if (adm.sub_role === 'investor') {
+      showAlert('จัดการผู้ลงทุน', 'กรุณาแก้ไขสัดส่วนหุ้นและบัญชีผู้ลงทุนผ่านเมนู "ตั้งค่า > ผู้ลงทุน & ปันผล"');
+      return;
+    }
     setEditingAdmin(adm);
     setFormName(adm.full_name);
     setFormPhone(adm.phone);
@@ -203,7 +208,7 @@ export default function AdminManagementScreen() {
       setFormProvinceCodes(['41']);
       setFormDistrictCodes([]);
     } else {
-      setFormSubRole(adm.sub_role);
+      setFormSubRole(adm.sub_role === 'support' ? 'support' : 'verifier');
       const scopeMode = adm.area_scope.mode === 'province' ? 'province' : 'districts';
       setFormScopeMode(scopeMode);
       const provs =

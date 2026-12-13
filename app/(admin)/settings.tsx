@@ -135,6 +135,14 @@ export default function AdminSettingsScreen() {
     ...(isSuperAdmin
       ? [
           {
+            id: 'investors_manage',
+            label: 'ผู้ลงทุน & ปันผล',
+            icon: 'feePercent' as TabIconName,
+            iconColor: MERCHANT_COLORS.navy,
+            tileBg: MERCHANT_COLORS.goldSoft,
+            onPress: () => router.push('/(admin)/investors-manage' as any),
+          },
+          {
             id: 'feature_flags',
             label: 'เปิด-ปิดฟีเจอร์',
             icon: 'settings' as TabIconName,

@@ -322,7 +322,7 @@ export type Order = {
   delivery_photo_url?: string | null;
 };
 
-export type AdminSubRole = 'super_admin' | 'verifier' | 'support';
+export type AdminSubRole = 'super_admin' | 'verifier' | 'support' | 'investor';
 
 export type AdminScopeMode = 'all' | 'province' | 'districts';
 
@@ -332,7 +332,8 @@ export type AdminCapability =
   | 'handle_complaints'
   | 'approve_withdrawals'
   | 'view_ledger'
-  | 'manage_admins';
+  | 'manage_admins'
+  | 'view_investor_portal';
 
 export type AdminAreaScope = {
   mode: AdminScopeMode;
@@ -378,6 +379,7 @@ export type AdminPermissionFlags = {
   'finance.read'?: boolean;
   'withdrawals.approve'?: boolean;
   'admins.manage'?: boolean;
+  'investor.read'?: boolean;
 };
 
 export type AdminAccountRecord = {

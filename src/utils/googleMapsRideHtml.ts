@@ -1021,7 +1021,7 @@ export function buildNativeGoogleRideMapHtml(params: {
       renderNearbyAvailableRiders();
 
       if (navigator.geolocation) {
-        navigator.geolocation.watchPosition(function(pos) {
+        navigator.geolocation.getCurrentPosition(function(pos) {
           var lat = pos.coords.latitude, lng = pos.coords.longitude;
           realDeviceRider = [lat, lng];
           if (!customPickupSet) {
@@ -1034,7 +1034,7 @@ export function buildNativeGoogleRideMapHtml(params: {
             }
           }
           sendRideMsg({ type: 'DUMRI_IFRAME_REAL_GPS', lat: lat, lng: lng, heading: pos.coords.heading || 0, accuracy: pos.coords.accuracy || null });
-        }, function() {}, { enableHighAccuracy: true, maximumAge: 0 });
+        }, function() {}, { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 });
       }
 
       sendRideMsg({ type: 'DUMRI_MAP_READY' });

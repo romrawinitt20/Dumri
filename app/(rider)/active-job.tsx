@@ -37,6 +37,7 @@ import { LiveCameraModal } from '../../src/components/LiveCameraModal';
 import { callPhoneNumber } from '../../src/utils/phoneCall';
 import { appPermissionsService } from '../../src/services/appPermissionsService';
 import { useRiderLocation } from '../../src/utils/riderLocation';
+import { resolveRiderJobPhase } from '../../src/utils/gpsTrackingPolicy';
 import { CustomerNotificationService } from '../../src/services/customerNotificationService';
 import {
   PlatformSecurityGuard,
@@ -169,7 +170,8 @@ export default function RiderActiveJobScreen() {
     });
   }, []);
 
-  // Auto-track rider location via high-frequency 1-second GPS ONLY when rider actually has active jobs
+  // Auto-track rider location dynamically: 10m en-route to pickup / 2m delivering (stopped 100% when 0 active jobs)
+  const activeJobPhase = useMemo(() => resolveRiderJobPhase(activeOrders), [activeOrders]);
   const {
     coords: riderCoords,
     locationName: riderLocationName,
@@ -181,13 +183,12 @@ export default function RiderActiveJobScreen() {
     gpsSuspicionReason,
     detecting: isGpsDetecting,
     refreshLocation: refreshRiderGps,
-  } = useRiderLocation(activeOrders.length > 0, true);
+  } = useRiderLocation(activeOrders.length > 0, activeJobPhase);
 
   useEffect(() => {
     const requestedOrderId = params.orderId ? Number(params.orderId) : undefined;
     const forceDetail = params.view === 'detail' || Boolean(params.acceptedAt);
     loadActiveJobs(false, { requestedOrderId, forceDetail });
-    refreshRiderGps(); // Activate GPS immediately when opening active jobs
   }, [profile, params.orderId, params.view, params.acceptedAt]);
 
   useFocusEffect(

@@ -103,7 +103,7 @@ export default function AdminLoginScreen() {
       <View style={styles.navbar}>
         <DumriHeaderLogo
           pageTitle={isSingleRoleApp ? 'DUMRI BACK' : 'ระบบผู้ดูแลระบบ'}
-          pageSubtitle="Admin Portal"
+          pageSubtitle="Admin & Investor Portal"
           onPress={isSingleRoleApp ? undefined : () => router.replace('/(customer)')}
         />
 

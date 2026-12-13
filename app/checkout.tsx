@@ -35,6 +35,7 @@ import {
 } from '../src/utils/pricing';
 import {
   detectCurrentLocation,
+  getFreshDeviceGps,
   approximateDistrict,
   reverseGeocodeThai,
   useUserLocation,
@@ -68,7 +69,7 @@ export default function CustomerCheckoutScreen() {
     setOrderNote,
     requestCutlery,
   } = useCart();
-  const { coords: liveUserCoords, locationName: liveUserLocName, setManualLocation } = useUserLocation();
+  const { coords: liveUserCoords, locationName: liveUserLocName } = useUserLocation();
   const sheetBottomPad = useSafeSheetPadding(18);
 
   const [addresses, setAddresses] = useState<Address[]>([]);
@@ -87,6 +88,11 @@ export default function CustomerCheckoutScreen() {
   });
   const [roadDistanceKm, setRoadDistanceKm] = useState<number | null>(null);
   const [savingAddress, setSavingAddress] = useState(false);
+  const [dropoffMode, setDropoffMode] = useState<'current_gps' | 'custom_recipient'>('current_gps');
+  const [recipientName, setRecipientName] = useState('');
+  const [recipientPhone, setRecipientPhone] = useState('');
+  const [refreshingDropoffGps, setRefreshingDropoffGps] = useState(false);
+  const [checkoutMapSyncVersion, setCheckoutMapSyncVersion] = useState(0);
 
   const [quote, setQuote] = useState<OrderQuote | null>(null);
   const [hasCompletedOrderHistory, setHasCompletedOrderHistory] = useState<boolean>(false);
@@ -285,6 +291,47 @@ export default function CustomerCheckoutScreen() {
     }
   };
 
+  const handleSnapDropoffToCurrentGps = async () => {
+    setDropoffMode('current_gps');
+    setRefreshingDropoffGps(true);
+    try {
+      const fresh = await getFreshDeviceGps();
+      const targetCoords = fresh?.coords || { lat: safeLiveLat, lng: safeLiveLng };
+      const targetName =
+        fresh?.locationName ||
+        (liveUserLocName && !liveUserLocName.includes('กำลังจับพิกัด')
+          ? liveUserLocName
+          : approximateDistrict(targetCoords.lat, targetCoords.lng));
+      const gpsAddr: Address = {
+        id: 999999,
+        label: 'ตำแหน่งปัจจุบันของฉัน (GPS)',
+        address_text: targetName,
+        detail: `พิกัด (${targetCoords.lat.toFixed(5)}, ${targetCoords.lng.toFixed(5)})`,
+        contact_name: profile?.full_name || 'ลูกค้า DUMRI',
+        contact_phone: profile?.phone || user?.phone || '',
+        lat: targetCoords.lat,
+        lng: targetCoords.lng,
+        is_default: true,
+      };
+      setNewPinCoords(targetCoords);
+      setNewAddressText(targetName);
+      setSelectedAddress(gpsAddr);
+      setAddresses((prev) => {
+        const exists = prev.some((a) => a.id === 999999);
+        if (exists) {
+          return prev.map((a) => (a.id === 999999 ? gpsAddr : a));
+        }
+        return [gpsAddr, ...prev];
+      });
+      setCheckoutMapSyncVersion((v) => v + 1);
+      await upsertSpecialAddress(gpsAddr);
+    } catch {
+      showAlert('ไม่สามารถจับพิกัดใหม่ได้', 'กรุณาเปิด GPS หรือเลือกปักหมุดจุดส่งเองบนแผนที่');
+    } finally {
+      setRefreshingDropoffGps(false);
+    }
+  };
+
   const handleGoogleMapPinMoved = async (pin: {
     lat: number;
     lng: number;
@@ -294,17 +341,20 @@ export default function CustomerCheckoutScreen() {
     if (typeof pin.roadDistanceKm === 'number' && !isNaN(pin.roadDistanceKm)) {
       setRoadDistanceKm(pin.roadDistanceKm);
     }
+    setDropoffMode('custom_recipient');
     setNewPinCoords({ lat: pin.lat, lng: pin.lng });
     setNewAddressText(pin.addressText);
-    await setManualLocation(pin.addressText, { lat: pin.lat, lng: pin.lng });
 
     const updatedPinAddr: Address = {
       id: selectedAddress?.id || 999999,
-      label: selectedAddress?.label || 'บ้าน / ที่พัก (หมุด Google Maps)',
+      label:
+        dropoffMode === 'custom_recipient' && recipientName.trim()
+          ? `จุดส่ง: ${recipientName.trim()}`
+          : 'จุดส่งที่ปักหมุดเอง (Google Maps)',
       address_text: pin.addressText,
       detail: `พิกัด (${pin.lat.toFixed(5)}, ${pin.lng.toFixed(5)})`,
-      contact_name: profile?.full_name || 'ลูกค้า DUMRI',
-      contact_phone: profile?.phone || user?.phone || '',
+      contact_name: recipientName.trim() || profile?.full_name || 'ลูกค้า DUMRI',
+      contact_phone: recipientPhone.trim() || profile?.phone || user?.phone || '',
       lat: pin.lat,
       lng: pin.lng,
       is_default: true,
@@ -406,6 +456,16 @@ export default function CustomerCheckoutScreen() {
     const activeMerchantId = merchantId;
     const effectivePaymentMethod: PaymentMethod = isCashDisabled ? 'promptpay' : paymentMethod;
 
+    const cleanedRecipientPhone = recipientPhone.replace(/[^0-9+]/g, '').trim();
+    const resolvedDropDetail =
+      dropoffMode === 'custom_recipient' && recipientName.trim()
+        ? [`ผู้รับ: ${recipientName.trim()}`, activeAddress?.detail].filter(Boolean).join(' • ')
+        : activeAddress?.detail || undefined;
+    const resolvedContactPhone =
+      dropoffMode === 'custom_recipient' && cleanedRecipientPhone.length >= 9
+        ? cleanedRecipientPhone
+        : activeAddress?.contact_phone || profile?.phone || user?.phone || undefined;
+
     try {
       isSubmittingOrderRef.current = true;
       setSubmittingOrder(true);
@@ -421,8 +481,8 @@ export default function CustomerCheckoutScreen() {
           merchantName: merchantName || undefined,
           customerCoords: { lat: userLat, lng: userLng },
           dropAddress: activeAddress?.address_text || liveUserLocName || undefined,
-          dropDetail: activeAddress?.detail || undefined,
-          contactPhone: activeAddress?.contact_phone || profile?.phone || user?.phone || undefined,
+          dropDetail: resolvedDropDetail,
+          contactPhone: resolvedContactPhone,
         }
       );
 
@@ -522,7 +582,69 @@ export default function CustomerCheckoutScreen() {
           </View>
         ) : (
           <>
-            <Text style={styles.sectionHeading}>ที่อยู่จัดส่ง (ตรวจสอบและเลื่อนหมุดบน Google Maps ได้)</Text>
+            <Text style={styles.sectionHeading}>ที่อยู่จัดส่ง (เลือกตำแหน่งปัจจุบัน หรือสั่งแทนคนรับ)</Text>
+            <View style={styles.dropoffModeRow}>
+              <TouchableOpacity
+                style={[
+                  styles.dropoffModePill,
+                  dropoffMode === 'current_gps' && styles.dropoffModePillActive,
+                ]}
+                onPress={handleSnapDropoffToCurrentGps}
+                disabled={refreshingDropoffGps}
+                activeOpacity={0.85}
+              >
+                <Text
+                  style={[
+                    styles.dropoffModeText,
+                    dropoffMode === 'current_gps' && styles.dropoffModeTextActive,
+                  ]}
+                >
+                  {refreshingDropoffGps ? '⏳ กำลังจับตำแหน่ง...' : '📍 ตำแหน่งปัจจุบันของฉัน'}
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[
+                  styles.dropoffModePill,
+                  dropoffMode === 'custom_recipient' && styles.dropoffModePillActive,
+                ]}
+                onPress={() => setDropoffMode('custom_recipient')}
+                activeOpacity={0.85}
+              >
+                <Text
+                  style={[
+                    styles.dropoffModeText,
+                    dropoffMode === 'custom_recipient' && styles.dropoffModeTextActive,
+                  ]}
+                >
+                  🎁 เลือกจุดส่งเอง / สั่งแทนคนรับ
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            {dropoffMode === 'custom_recipient' && (
+              <View style={styles.recipientCard}>
+                <Text style={styles.recipientCardTitle}>
+                  ข้อมูลผู้รับปลายทาง (กรณีสั่งแทนเพื่อน/ครอบครัว — ไม่บังคับ)
+                </Text>
+                <TextInput
+                  style={styles.recipientInput}
+                  placeholder="ชื่อผู้รับ (เช่น คุณแม่, ป้าพร — ถ้าเว้นว่างใช้ชื่อผู้สั่ง)"
+                  placeholderTextColor="#9CA3AF"
+                  value={recipientName}
+                  onChangeText={setRecipientName}
+                />
+                <TextInput
+                  style={[styles.recipientInput, { marginBottom: 0 }]}
+                  placeholder="เบอร์โทรผู้รับให้ไรเดอร์ติดต่อเมื่อถึงจุดส่ง (ไม่บังคับ)"
+                  placeholderTextColor="#9CA3AF"
+                  keyboardType="phone-pad"
+                  value={recipientPhone}
+                  onChangeText={setRecipientPhone}
+                />
+              </View>
+            )}
+
             <TouchableOpacity
               style={styles.optionCardRow}
               onPress={() => setShowAddressModal(true)}
@@ -554,6 +676,9 @@ export default function CustomerCheckoutScreen() {
                 shopLat={shopCoords.lat}
                 shopLng={shopCoords.lng}
                 shopName={merchantName || 'ร้านอาหารพาร์ทเนอร์'}
+                syncVersion={checkoutMapSyncVersion}
+                isRefreshingGps={refreshingDropoffGps}
+                onRequestGpsRefresh={handleSnapDropoffToCurrentGps}
                 onPinChange={handleGoogleMapPinMoved}
               />
             </View>
@@ -799,6 +924,9 @@ export default function CustomerCheckoutScreen() {
                   shopLat={shopCoords.lat}
                   shopLng={shopCoords.lng}
                   shopName={merchantName || 'ร้านอาหารพาร์ทเนอร์'}
+                  syncVersion={checkoutMapSyncVersion}
+                  isRefreshingGps={refreshingDropoffGps}
+                  onRequestGpsRefresh={handleSnapDropoffToCurrentGps}
                   onPinChange={handleGoogleMapPinMoved}
                 />
               </View>
@@ -810,7 +938,9 @@ export default function CustomerCheckoutScreen() {
                     key={addr.id}
                     style={[styles.modalOptionCard, isSelected && styles.modalOptionCardActive]}
                     onPress={() => {
+                      setDropoffMode(addr.id === 999999 ? 'current_gps' : 'custom_recipient');
                       setSelectedAddress(addr);
+                      setCheckoutMapSyncVersion((v) => v + 1);
                       setShowAddressModal(false);
                     }}
                   >
@@ -1343,6 +1473,62 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: '#4B5563',
     lineHeight: 18,
+    ...makeFontStyle('500'),
+  },
+  dropoffModeRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 10,
+  },
+  dropoffModePill: {
+    flex: 1,
+    paddingVertical: 9,
+    paddingHorizontal: 10,
+    borderRadius: 12,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dropoffModePillActive: {
+    backgroundColor: '#FEF9C3',
+    borderColor: '#FACC15',
+  },
+  dropoffModeText: {
+    fontSize: 12,
+    color: '#475569',
+    textAlign: 'center',
+    ...makeFontStyle('700'),
+  },
+  dropoffModeTextActive: {
+    color: '#854D0E',
+    ...makeFontStyle('800'),
+  },
+  recipientCard: {
+    backgroundColor: '#FEFCE8',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 10,
+  },
+  recipientCardTitle: {
+    fontSize: 12,
+    color: '#92400E',
+    marginBottom: 8,
+    ...makeFontStyle('800'),
+  },
+  recipientInput: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    fontSize: 13.5,
+    color: '#0F172A',
+    marginBottom: 8,
     ...makeFontStyle('500'),
   },
 });
