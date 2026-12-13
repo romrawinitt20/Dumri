@@ -40,6 +40,11 @@ import {
   resolveMartSearchAnchor,
   type RankedPlaceResult,
 } from '../src/utils/nearbyPlaceSearch';
+import {
+  searchMartItemSuggestions,
+  type MartItemSuggestion,
+  type MartRecentItem,
+} from '../src/utils/martItemSearch';
 import { makeFontStyle } from '../src/theme/typography';
 import { showAlert } from '../src/utils/alert';
 import { useSafeSheetPadding } from '../src/hooks/useSafeSheetPadding';
@@ -54,15 +59,7 @@ interface MarketOption {
 }
 
 const MART_SAVED_DELIVERY_PIN_KEY = 'dumri_mart_saved_delivery_pin_v1';
-
-const PRESET_CHIPS = [
-  { name: 'ผักสดหอม', nameEn: 'Fresh Herbs & Veggies', quantity: '1 กิโล', quantityEn: '1 kg' },
-  { name: 'มะนาวแป้นสด', nameEn: 'Fresh Limes', quantity: '1 กิโล', quantityEn: '1 kg' },
-  { name: 'พริกขี้หนูสด', nameEn: 'Bird Eye Chilies', quantity: '5 ขีด', quantityEn: '500 g' },
-  { name: 'ไข่ไก่เบอร์ 2', nameEn: 'Chicken Eggs (#2)', quantity: '1 แผง', quantityEn: '1 tray' },
-  { name: 'เนื้อหมูสันใน', nameEn: 'Pork Tenderloin', quantity: '1 กิโล', quantityEn: '1 kg' },
-  { name: 'น้ำมันพืช', nameEn: 'Cooking Oil', quantity: '1 ขวด', quantityEn: '1 bottle' },
-];
+const MART_RECENT_ITEMS_KEY = 'dumri_mart_recent_items_v1';
 
 const LANDMARK_QUICK_TAGS = [
   { th: 'แผงผักสดในตลาด', en: 'Fresh veggie stall in market' },
@@ -95,6 +92,9 @@ export default function CustomerMartScreen() {
   const [shoppingItems, setShoppingItems] = useState<Array<{ id: number; name: string; quantity: string }>>([]);
   const [newItemName, setNewItemName] = useState('');
   const [newItemQty, setNewItemQty] = useState(tr('1 กิโล', '1 kg'));
+  const [recentMartItems, setRecentMartItems] = useState<MartRecentItem[]>([]);
+  const [showItemSuggestions, setShowItemSuggestions] = useState(false);
+  const [isQtyCustomEdited, setIsQtyCustomEdited] = useState(false);
   const [orderNote, setOrderNote] = useState('');
   const [parcelWeightKg, setParcelWeightKg] = useState<number>(5);
   const [customWeightInput, setCustomWeightInput] = useState<string>('5');
@@ -191,7 +191,10 @@ export default function CustomerMartScreen() {
     loadOrderedMarkets();
     (async () => {
       try {
-        const savedDeliveryRaw = await AsyncStorage.getItem(MART_SAVED_DELIVERY_PIN_KEY);
+        const [savedDeliveryRaw, savedRecentRaw] = await Promise.all([
+          AsyncStorage.getItem(MART_SAVED_DELIVERY_PIN_KEY),
+          AsyncStorage.getItem(MART_RECENT_ITEMS_KEY),
+        ]);
         if (!active) return;
         if (savedDeliveryRaw) {
           const parsedDel = JSON.parse(savedDeliveryRaw);
@@ -201,6 +204,14 @@ export default function CustomerMartScreen() {
               lng: parsedDel.lng,
               addressText: parsedDel.addressText || `${parsedDel.lat.toFixed(5)}, ${parsedDel.lng.toFixed(5)}`,
             });
+          }
+        }
+        if (savedRecentRaw) {
+          const parsedRecent = JSON.parse(savedRecentRaw);
+          if (Array.isArray(parsedRecent)) {
+            setRecentMartItems(
+              parsedRecent.filter((it) => it && typeof it.name === 'string' && it.name.trim().length > 0)
+            );
           }
         }
       } catch {}
@@ -216,6 +227,19 @@ export default function CustomerMartScreen() {
 
   const persistDeliveryPin = (pin: { lat: number; lng: number; addressText: string }) => {
     AsyncStorage.setItem(MART_SAVED_DELIVERY_PIN_KEY, JSON.stringify(pin)).catch(() => {});
+  };
+
+  const rememberRecentMartItem = (name: string, quantity: string) => {
+    const cleanName = name.trim();
+    if (!cleanName) return;
+    setRecentMartItems((prev) => {
+      const next: MartRecentItem[] = [
+        { name: cleanName, quantity: quantity.trim() || tr('1 หน่วย', '1 unit'), usedAt: Date.now() },
+        ...prev.filter((it) => it.name.trim().toLowerCase() !== cleanName.toLowerCase()),
+      ].slice(0, 25);
+      AsyncStorage.setItem(MART_RECENT_ITEMS_KEY, JSON.stringify(next)).catch(() => {});
+      return next;
+    });
   };
 
   // Default district coordinates (Launch hub: Si That, Udon Thani)
@@ -327,17 +351,15 @@ export default function CustomerMartScreen() {
     [tr]
   );
 
-  const presetItemDropdownOptions = useMemo<SelectOption<string>[]>(
-    () => [
-      { value: '', label: tr('+ เลือกของสดยอดนิยม...', '+ Popular fresh items...'), icon: '🥬' },
-      ...PRESET_CHIPS.map((c) => ({
-        value: c.name,
-        label: tr(c.name, c.nameEn),
-        sublabel: tr(c.quantity, c.quantityEn),
-        icon: '🛒',
-      })),
-    ],
-    [tr]
+  const itemSuggestions = useMemo<MartItemSuggestion[]>(
+    () =>
+      searchMartItemSuggestions(newItemName, {
+        language,
+        recentItems: recentMartItems,
+        excludeNames: shoppingItems.map((it) => it.name),
+        limit: 8,
+      }),
+    [newItemName, language, recentMartItems, shoppingItems]
   );
 
   const weightDropdownOptions = useMemo<SelectOption<number>[]>(() => {
@@ -469,26 +491,36 @@ export default function CustomerMartScreen() {
   };
 
   const handleAddItem = () => {
-    if (!newItemName.trim()) {
+    const trimmedName = newItemName.trim();
+    if (!trimmedName) {
       showAlert(
         tr('กรุณาระบุชื่อสินค้า', 'Enter item name'),
         tr('พิมพ์ชื่อสินค้าที่ต้องการให้ไรเดอร์ซื้อ', 'Please enter the item you want the rider to buy')
       );
       return;
     }
+    const qtyText = newItemQty.trim() || tr('1 หน่วย', '1 unit');
     const newId = Date.now() + Math.random();
     setShoppingItems((prev) => [
       ...prev,
-      { id: newId, name: newItemName.trim(), quantity: newItemQty.trim() || tr('1 หน่วย', '1 unit') },
+      { id: newId, name: trimmedName, quantity: qtyText },
     ]);
+    rememberRecentMartItem(trimmedName, qtyText);
     setNewItemName('');
     setNewItemQty(tr('1 กิโล', '1 kg'));
+    setIsQtyCustomEdited(false);
+    setShowItemSuggestions(false);
   };
 
-  const handleAddPreset = (preset: { name: string; nameEn?: string; quantity: string; quantityEn?: string }) => {
-    const displayName = preset.nameEn ? tr(preset.name, preset.nameEn) : preset.name;
-    const displayQty = preset.quantityEn ? tr(preset.quantity, preset.quantityEn) : preset.quantity;
-    const exists = shoppingItems.some((it) => it.name === displayName || it.name === preset.name);
+  const handleSelectItemSuggestion = (sug: MartItemSuggestion) => {
+    const displayName = language === 'en' ? sug.nameEn : sug.name;
+    const defaultQty = language === 'en' ? sug.quantityEn : sug.quantity;
+    const finalQty = isQtyCustomEdited && newItemQty.trim() ? newItemQty.trim() : defaultQty;
+    const exists = shoppingItems.some(
+      (it) =>
+        it.name.trim().toLowerCase() === displayName.trim().toLowerCase() ||
+        it.name.trim().toLowerCase() === sug.name.trim().toLowerCase()
+    );
     if (exists) {
       showAlert(
         tr('มีรายการนี้แล้ว', 'Already added'),
@@ -496,7 +528,15 @@ export default function CustomerMartScreen() {
       );
       return;
     }
-    setShoppingItems((prev) => [...prev, { id: Date.now() + Math.random(), name: displayName, quantity: displayQty }]);
+    setShoppingItems((prev) => [
+      ...prev,
+      { id: Date.now() + Math.random(), name: displayName, quantity: finalQty },
+    ]);
+    rememberRecentMartItem(displayName, finalQty);
+    setNewItemName('');
+    setNewItemQty(tr('1 กิโล', '1 kg'));
+    setIsQtyCustomEdited(false);
+    setShowItemSuggestions(false);
   };
 
   const handleRemoveItem = (id: number) => {
@@ -962,25 +1002,12 @@ export default function CustomerMartScreen() {
           </View>
         </View>
 
-        {/* 2. Step 2: Shopping List (Items to Buy) */}
+        {/* 2. Step 2: Shopping List (Type-to-Search + Fuzzy Similar-Word Autocomplete) */}
         <View style={styles.sectionHeaderRow}>
           <Text style={styles.sectionHeading}>{tr(`2. รายการสินค้า (${shoppingItems.length})`, `2. Shopping List (${shoppingItems.length})`)}</Text>
         </View>
 
-        <View style={{ marginBottom: 10 }}>
-          <CompactSelectDropdown
-            options={presetItemDropdownOptions}
-            value=""
-            title={tr('เลือกของสดยอดนิยม', 'Popular fresh items')}
-            onSelect={(pickedName) => {
-              if (!pickedName) return;
-              const match = PRESET_CHIPS.find((c) => c.name === pickedName);
-              if (match) handleAddPreset(match);
-            }}
-          />
-        </View>
-
-        {/* Shopping Items List & Inline Add Row */}
+        {/* Shopping Items List & Inline Search/Add Row */}
         <View style={styles.itemsListCard}>
           {shoppingItems.map((item, index) => (
             <View key={item.id} style={styles.itemRow}>
@@ -1004,24 +1031,117 @@ export default function CustomerMartScreen() {
           ))}
 
           <View style={[styles.addItemInputRow, shoppingItems.length === 0 && { marginTop: 0 }]}>
-            <TextInput
-              style={styles.addItemNameInput}
-              placeholder={tr('พิมพ์ชื่อสินค้า เช่น มะนาวแป้น...', 'Item name e.g. fresh limes...')}
-              placeholderTextColor="#9CA3AF"
-              value={newItemName}
-              onChangeText={setNewItemName}
-            />
+            <View style={styles.addItemSearchBox}>
+              <CleanLineIcon name="search" size={16} color="#D97706" />
+              <TextInput
+                style={styles.addItemNameInput}
+                placeholder={tr('พิมพ์ค้นหาสินค้า เช่น มะนาว, หมู, ไข่...', 'Search or type item e.g. limes, pork, eggs...')}
+                placeholderTextColor="#9CA3AF"
+                value={newItemName}
+                onChangeText={(txt) => {
+                  setNewItemName(txt);
+                  setShowItemSuggestions(txt.trim().length > 0);
+                }}
+                onFocus={() => {
+                  if (newItemName.trim().length > 0) {
+                    setShowItemSuggestions(true);
+                  }
+                }}
+                onSubmitEditing={handleAddItem}
+              />
+              {newItemName.length > 0 && (
+                <TouchableOpacity
+                  onPress={() => {
+                    setNewItemName('');
+                    setShowItemSuggestions(false);
+                  }}
+                  style={styles.clearSearchBtn}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                >
+                  <Text style={{ color: '#6B7280', fontSize: 12, fontWeight: '700' }}>✕</Text>
+                </TouchableOpacity>
+              )}
+            </View>
             <TextInput
               style={styles.addItemQtyInput}
               placeholder={tr('1 กิโล', '1 kg')}
               placeholderTextColor="#9CA3AF"
               value={newItemQty}
-              onChangeText={setNewItemQty}
+              onChangeText={(txt) => {
+                setNewItemQty(txt);
+                setIsQtyCustomEdited(true);
+              }}
             />
             <TouchableOpacity style={styles.addItemBtn} onPress={handleAddItem} activeOpacity={0.85}>
               <Text style={styles.addItemBtnText}>{tr('＋ เพิ่ม', '+ Add')}</Text>
             </TouchableOpacity>
           </View>
+
+          {showItemSuggestions && newItemName.trim().length > 0 && (
+            <View style={styles.addItemSuggestionsDropdown}>
+              <TouchableOpacity
+                style={[styles.shopSearchResultItem, { backgroundColor: '#FEFCE8' }]}
+                onPress={handleAddItem}
+                activeOpacity={0.8}
+              >
+                <Text style={{ fontSize: 15, marginRight: 8 }}>✏️</Text>
+                <Text style={[styles.shopResultName, { color: '#854D0E', flex: 1, marginBottom: 0 }]} numberOfLines={1}>
+                  {tr(
+                    `เพิ่มตามที่พิมพ์: "${newItemName.trim()}" (${newItemQty.trim() || '1 หน่วย'})`,
+                    `Add typed item: "${newItemName.trim()}" (${newItemQty.trim() || '1 unit'})`
+                  )}
+                </Text>
+              </TouchableOpacity>
+
+              {itemSuggestions.length > 0 && (
+                <ScrollView nestedScrollEnabled keyboardShouldPersistTaps="handled" style={{ maxHeight: 220 }}>
+                  {itemSuggestions.map((sug, sIdx) => {
+                    const displayName = language === 'en' ? sug.nameEn : sug.name;
+                    const displayQty = isQtyCustomEdited && newItemQty.trim()
+                      ? newItemQty.trim()
+                      : language === 'en'
+                      ? sug.quantityEn
+                      : sug.quantity;
+                    return (
+                      <TouchableOpacity
+                        key={`${sug.name}-${sIdx}`}
+                        style={styles.shopSearchResultItem}
+                        onPress={() => handleSelectItemSuggestion(sug)}
+                        activeOpacity={0.8}
+                      >
+                        <Text style={{ fontSize: 16, marginRight: 8 }}>{sug.icon || '🛒'}</Text>
+                        <View style={{ flex: 1 }}>
+                          <View style={styles.shopResultTopRow}>
+                            <Text style={styles.shopResultName} numberOfLines={1}>
+                              {displayName}
+                            </Text>
+                            <View style={styles.shopResultRightTags}>
+                              {sug.matchKind === 'recent' && (
+                                <View style={styles.recentItemTag}>
+                                  <Text style={styles.recentItemTagText}>{tr('เคยสั่ง', 'Recent')}</Text>
+                                </View>
+                              )}
+                              {sug.matchKind === 'similar' && (
+                                <View style={styles.similarTag}>
+                                  <Text style={styles.similarTagText}>{tr('ใกล้เคียง', 'Similar')}</Text>
+                                </View>
+                              )}
+                              <View style={styles.distBadgePill}>
+                                <Text style={styles.distBadgePillText}>{displayQty}</Text>
+                              </View>
+                              <View style={styles.suggestAddPill}>
+                                <Text style={styles.suggestAddPillText}>{tr('+ เพิ่ม', '+ Add')}</Text>
+                              </View>
+                            </View>
+                          </View>
+                        </View>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+              )}
+            </View>
+          )}
         </View>
 
         {/* Compact Note to Rider */}
@@ -1818,16 +1938,52 @@ const styles = StyleSheet.create({
     gap: 8,
     marginTop: 10,
   },
-  addItemNameInput: {
+  addItemSearchBox: {
     flex: 2,
+    flexDirection: 'row',
+    alignItems: 'center',
     backgroundColor: '#F9FAFB',
     borderWidth: 1,
     borderColor: '#E5E7EB',
     borderRadius: 10,
-    paddingHorizontal: 12,
+    paddingHorizontal: 10,
+    gap: 6,
+  },
+  addItemNameInput: {
+    flex: 1,
     paddingVertical: 8,
     fontSize: 13,
     color: '#111827',
+  },
+  addItemSuggestionsDropdown: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderColor: '#FACC15',
+    marginTop: 8,
+    overflow: 'hidden',
+  },
+  recentItemTag: {
+    backgroundColor: '#ECFDF5',
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+    borderRadius: 6,
+  },
+  recentItemTagText: {
+    fontSize: 9.5,
+    color: '#047857',
+    ...makeFontStyle('700'),
+  },
+  suggestAddPill: {
+    backgroundColor: '#FACC15',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  suggestAddPillText: {
+    fontSize: 10.5,
+    color: '#111827',
+    ...makeFontStyle('800'),
   },
   addItemQtyInput: {
     flex: 1,

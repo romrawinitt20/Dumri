@@ -61,13 +61,15 @@ export function CompactSelectDropdown<T = string | number>({
   }, [options, value]);
 
   const filteredOptions = useMemo(() => {
-    if (!searchText.trim()) return options;
-    const q = searchText.toLowerCase().trim();
-    return options.filter(
-      (o) =>
-        o.label.toLowerCase().includes(q) ||
-        (o.sublabel && o.sublabel.toLowerCase().includes(q))
-    );
+    const rawQuery = searchText.toLowerCase().trim();
+    if (!rawQuery) return options;
+    const stripTones = (s: string) => s.replace(/[\u0E48-\u0E4C]/g, '');
+    const q = stripTones(rawQuery);
+    return options.filter((o) => {
+      const labelNorm = stripTones(o.label.toLowerCase());
+      const subNorm = o.sublabel ? stripTones(o.sublabel.toLowerCase()) : '';
+      return labelNorm.includes(q) || subNorm.includes(q);
+    });
   }, [options, searchText]);
 
   const handleSelect = (val: T) => {
@@ -76,7 +78,7 @@ export function CompactSelectDropdown<T = string | number>({
     setSearchText('');
   };
 
-  const showSearch = options.length > 7;
+  const showSearch = options.length >= 5;
 
   return (
     <View style={[styles.container, style]}>
