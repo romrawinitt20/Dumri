@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["DumriAppIconModule"]
+  },
+  "android": {
+    "modules": ["com.dumri.appicon.DumriAppIconModule"]
+  }
+}

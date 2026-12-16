@@ -23,6 +23,9 @@ const VARIANT_CONFIG: Record<
     icon: string;
     adaptiveForeground: string;
     adaptiveBg: string;
+    mourningIcon: string;
+    mourningAdaptiveForeground: string;
+    mourningAdaptiveBg: string;
     splashImage: string;
     splashBg: string;
     androidPermissions: string[];
@@ -37,6 +40,9 @@ const VARIANT_CONFIG: Record<
     icon: './assets/icon.png',
     adaptiveForeground: './assets/adaptive-icon.png',
     adaptiveBg: '#FACC15',
+    mourningIcon: './assets/mourning/customer/icon.png',
+    mourningAdaptiveForeground: './assets/mourning/customer/adaptive-icon.png',
+    mourningAdaptiveBg: '#111111',
     splashImage: './assets/splash-icon.png',
     splashBg: '#FACC15',
     androidPermissions: [
@@ -55,6 +61,9 @@ const VARIANT_CONFIG: Record<
     icon: './assets/variants/rider/icon.png',
     adaptiveForeground: './assets/variants/rider/adaptive-icon.png',
     adaptiveBg: '#FFFFFF',
+    mourningIcon: './assets/mourning/rider/icon.png',
+    mourningAdaptiveForeground: './assets/mourning/rider/adaptive-icon.png',
+    mourningAdaptiveBg: '#FFFFFF',
     splashImage: './assets/variants/rider/splash-icon.png',
     splashBg: '#FFFFFF',
     androidPermissions: [
@@ -74,6 +83,9 @@ const VARIANT_CONFIG: Record<
     icon: './assets/variants/merchant/icon.png',
     adaptiveForeground: './assets/variants/merchant/adaptive-icon.png',
     adaptiveBg: '#0B192C',
+    mourningIcon: './assets/mourning/merchant/icon.png',
+    mourningAdaptiveForeground: './assets/mourning/merchant/adaptive-icon.png',
+    mourningAdaptiveBg: '#111111',
     splashImage: './assets/variants/merchant/splash-icon.png',
     splashBg: '#0B192C',
     androidPermissions: [
@@ -99,6 +111,9 @@ const VARIANT_CONFIG: Record<
     icon: './assets/variants/admin/icon.png',
     adaptiveForeground: './assets/variants/admin/adaptive-icon.png',
     adaptiveBg: '#0B192C',
+    mourningIcon: './assets/mourning/admin/icon.png',
+    mourningAdaptiveForeground: './assets/mourning/admin/adaptive-icon.png',
+    mourningAdaptiveBg: '#111111',
     splashImage: './assets/variants/admin/splash-icon.png',
     splashBg: '#0B192C',
     androidPermissions: [
@@ -119,6 +134,14 @@ export default ({
 } => {
   const v = VARIANT_CONFIG[VARIANT];
   const plugins: NonNullable<ExpoConfig['plugins']> = ['expo-router'];
+  plugins.push([
+    './plugins/withDumriMourningIcon',
+    {
+      icon: v.mourningIcon,
+      foregroundImage: v.mourningAdaptiveForeground,
+      backgroundColor: v.mourningAdaptiveBg,
+    },
+  ]);
   if (v.includePrinterPlugin) {
     plugins.push('./plugins/withDumriPrinterPermissions');
   }

@@ -12,16 +12,19 @@ import {
 import { useRouter } from 'expo-router';
 
 import { DumriLogoWordmark } from './CustomerGrabIcons';
+import { useMourningLogoMode } from '../hooks/useMourningLogoMode';
 
 /**
  * Official Dumri Logo Asset (Image 2)
  */
 export const DUMRI_LOGO_SOURCE = require('../../assets/images/dumri-logo.png');
+export const DUMRI_LOGO_BW_SOURCE = require('../../assets/images/dumri-logo-bw.png');
 
 /**
  * Official Dumri Splash Logo Asset (Deep Navy wordmark with crisp white dot over 'i' for #FACC15 yellow background)
  */
 export const DUMRI_SPLASH_LOGO_SOURCE = require('../../assets/images/dumri-logo-splash.png');
+export const DUMRI_SPLASH_LOGO_BW_SOURCE = require('../../assets/images/dumri-logo-splash-bw.png');
 
 /**
  * Official Dumri Splash Logo Image Component
@@ -36,13 +39,14 @@ export function DumriSplashLogo({
   height?: number;
   style?: StyleProp<ViewStyle>;
 }) {
+  const mourningMode = useMourningLogoMode();
   const aspectRatio = 826 / 221;
   const resolvedWidth = width ?? (height ? Math.round(height * aspectRatio) : 196);
   const resolvedHeight = height ?? Math.round(resolvedWidth / aspectRatio);
   return (
     <View style={style}>
       <Image
-        source={DUMRI_SPLASH_LOGO_SOURCE}
+        source={mourningMode ? DUMRI_SPLASH_LOGO_BW_SOURCE : DUMRI_SPLASH_LOGO_SOURCE}
         style={{ width: resolvedWidth, height: resolvedHeight }}
         resizeMode="contain"
         accessibilityLabel="Dumri"
@@ -64,12 +68,13 @@ export function DumriLogoImage({
   width?: number;
   style?: StyleProp<ViewStyle>;
 }) {
+  const mourningMode = useMourningLogoMode();
   const aspectRatio = 826 / 221;
   const calculatedWidth = width ?? Math.round(height * aspectRatio);
   return (
     <View style={style}>
       <Image
-        source={DUMRI_LOGO_SOURCE}
+        source={mourningMode ? DUMRI_LOGO_BW_SOURCE : DUMRI_LOGO_SOURCE}
         style={{ width: calculatedWidth, height }}
         resizeMode="contain"
       />
@@ -100,6 +105,7 @@ export function DumriHeaderLogo({
   style,
   theme = 'light',
 }: DumriHeaderLogoProps) {
+  const mourningMode = useMourningLogoMode();
   const isLight = theme === 'light';
   const content = (
     <View style={[styles.brandContainer, style]}>
@@ -111,7 +117,16 @@ export function DumriHeaderLogo({
           <View style={styles.titleRow}>
             {pageTitle ? (
               <>
-                {showDot && <Text style={styles.brandDivider}>•</Text>}
+                {showDot && (
+                  <Text
+                    style={[
+                      styles.brandDivider,
+                      mourningMode && styles.brandDividerMourning,
+                    ]}
+                  >
+                    •
+                  </Text>
+                )}
                 <Text
                   style={[
                     styles.pageTitle,
@@ -275,6 +290,9 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '900',
     marginHorizontal: 5,
+  },
+  brandDividerMourning: {
+    color: '#737373',
   },
   pageTitle: {
     color: '#FACC15',

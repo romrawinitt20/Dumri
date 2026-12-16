@@ -2,8 +2,10 @@ import React from 'react';
 import { Platform, View, Text, StyleSheet, Image } from 'react-native';
 import Svg, { Path, Circle, Rect, Line, Ellipse, Polyline } from 'react-native-svg';
 import { makeFontStyle } from '../theme/typography';
+import { useMourningLogoMode } from '../hooks/useMourningLogoMode';
 
 export const DUMRI_LOGO_IMAGE_SOURCE = require('../../assets/images/dumri-logo.png');
+export const DUMRI_LOGO_BW_IMAGE_SOURCE = require('../../assets/images/dumri-logo-bw.png');
 export const DUMRI_COIN_GOLD_IMAGE_SOURCE = require('../../assets/images/dumri-coin-gold.png');
 
 /**
@@ -21,6 +23,14 @@ export function DumriTitleWord({
   dotColor?: string;
   variant?: 'dot' | 'heart';
 }) {
+  const mourningMode = useMourningLogoMode();
+  const isDarkNavyText = !color || color === '#0F172A' || color === '#0B192C' || color === '#111827';
+  const resolvedColor = mourningMode && isDarkNavyText ? '#111111' : color;
+  const isGoldDot =
+    !dotColor || dotColor === '#FACC15' || dotColor === '#FFC700' || dotColor === '#EAB308';
+  const resolvedDotColor =
+    mourningMode && isGoldDot ? (isDarkNavyText ? '#737373' : '#BDBDBD') : dotColor;
+
   const dotSize = Math.max(5, Math.round(size * 0.24));
   const dotTop = Platform.OS === 'web' ? Math.round(size * 0.22) : Math.round(size * 0.18);
   const heartSize = Math.round(size * 0.38);
@@ -33,7 +43,7 @@ export function DumriTitleWord({
           {
             fontSize: size,
             lineHeight: Math.round(size * 1.2),
-            color,
+            color: resolvedColor,
           },
         ]}
       >
@@ -46,7 +56,7 @@ export function DumriTitleWord({
             {
               fontSize: size,
               lineHeight: Math.round(size * 1.2),
-              color,
+              color: resolvedColor,
             },
           ]}
         >
@@ -68,13 +78,13 @@ export function DumriTitleWord({
                 width={heartSize}
                 height={heartSize}
                 viewBox="0 0 24 24"
-                fill={dotColor}
+                fill={resolvedDotColor}
                 style={{ display: 'block' }}
               >
                 <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" />
               </svg>
             ) : (
-              <Text style={{ fontSize: heartSize * 0.8, color: dotColor }}>💛</Text>
+              <Text style={{ fontSize: heartSize * 0.8, color: resolvedDotColor }}>💛</Text>
             )}
           </View>
         ) : (
@@ -86,7 +96,7 @@ export function DumriTitleWord({
                 width: dotSize,
                 height: dotSize,
                 borderRadius: dotSize / 2,
-                backgroundColor: dotColor,
+                backgroundColor: resolvedDotColor,
               },
             ]}
           />
@@ -113,24 +123,35 @@ export function DumriLogoWordmark({
   heartColor?: string;
   variant?: 'dot' | 'heart';
 }) {
+  const mourningMode = useMourningLogoMode();
   const activeDotColor = dotColor || heartColor || '#FACC15';
 
   // For the standard brand logo, use the official high-resolution, ultra-crisp transparent PNG image
-  // with mathematically aligned yellow dot and natural tittle spacing
+  // with mathematically aligned dot and natural tittle spacing (switching to monochrome B&W when mourningMode is active)
   const isDefaultDarkNavy = !color || color === '#0F172A' || color === '#0B192C' || color === '#111827';
-  if (variant === 'dot' && isDefaultDarkNavy && (!dotColor || dotColor === '#FACC15' || dotColor === '#FFC700' || dotColor === '#EAB308')) {
+  const isGoldDot =
+    !dotColor || dotColor === '#FACC15' || dotColor === '#FFC700' || dotColor === '#EAB308';
+  if (variant === 'dot' && isDefaultDarkNavy && isGoldDot) {
     const aspectRatio = 826 / 221;
     const width = Math.round(size * aspectRatio);
     return (
       <View style={styles.logoWordmarkContainer}>
         <Image
-          source={DUMRI_LOGO_IMAGE_SOURCE}
+          source={mourningMode ? DUMRI_LOGO_BW_IMAGE_SOURCE : DUMRI_LOGO_IMAGE_SOURCE}
           style={{ width, height: size }}
           resizeMode="contain"
         />
       </View>
     );
   }
+
+  const resolvedTextColor = mourningMode && isDefaultDarkNavy ? '#111111' : color;
+  const resolvedDotColor =
+    mourningMode && isGoldDot
+      ? isDefaultDarkNavy
+        ? '#737373'
+        : '#BDBDBD'
+      : activeDotColor;
 
   // Yellow circular dot as the tittle / head of the letter 'i' (vector fallback)
   const dotSize = Math.max(5, Math.round(size * 0.20));
@@ -152,13 +173,13 @@ export function DumriLogoWordmark({
           {
             fontSize: size,
             lineHeight: Math.round(size * 1.15),
-            color,
+            color: resolvedTextColor,
           },
         ]}
       >
         Dumr
       </Text>
-      {/* Dotless i with Yellow Dot ● acting as the head of the letter 'i' */}
+      {/* Dotless i with dot acting as the head of the letter 'i' */}
       <View style={styles.logoDotlessIWrap}>
         <Text
           style={[
@@ -166,7 +187,7 @@ export function DumriLogoWordmark({
             {
               fontSize: size,
               lineHeight: Math.round(size * 1.15),
-              color,
+              color: resolvedTextColor,
             },
           ]}
         >
@@ -189,7 +210,7 @@ export function DumriLogoWordmark({
                 width={heartSize}
                 height={heartSize}
                 viewBox="0 0 24 24"
-                fill={activeDotColor}
+                fill={resolvedDotColor}
                 style={{ display: 'block', overflow: 'visible' }}
               >
                 <path
@@ -198,7 +219,7 @@ export function DumriLogoWordmark({
                 />
               </svg>
             ) : (
-              <Text style={{ fontSize: heartSize * 0.85, color: activeDotColor }}>💛</Text>
+              <Text style={{ fontSize: heartSize * 0.85, color: resolvedDotColor }}>💛</Text>
             )}
           </View>
         ) : (
@@ -210,7 +231,7 @@ export function DumriLogoWordmark({
                 width: dotSize,
                 height: dotSize,
                 borderRadius: dotSize / 2,
-                backgroundColor: activeDotColor,
+                backgroundColor: resolvedDotColor,
                 transform: [{ translateX: dotShiftX }],
               },
             ]}
@@ -226,7 +247,7 @@ export function DumriLogoWordmark({
                   cx={dotSize / 2}
                   cy={dotSize / 2}
                   r={dotSize / 2}
-                  fill={activeDotColor}
+                  fill={resolvedDotColor}
                 />
               </svg>
             ) : null}

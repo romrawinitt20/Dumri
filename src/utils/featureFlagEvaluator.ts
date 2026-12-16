@@ -2,7 +2,8 @@ export type FeatureFlagKey =
   | 'RIDE_SERVICE_ENABLED'
   | 'COMMUNITY_SERVICE_ENABLED'
   | 'SOS_ACCIDENT_MODULE'
-  | 'SOS_CRIME_POLICE';
+  | 'SOS_CRIME_POLICE'
+  | 'MOURNING_LOGO_MODE';
 
 export type FeatureFlagRolloutScope = 'global' | 'regional';
 
@@ -46,6 +47,7 @@ export const FEATURE_FLAG_KEYS: readonly FeatureFlagKey[] = [
   'COMMUNITY_SERVICE_ENABLED',
   'SOS_ACCIDENT_MODULE',
   'SOS_CRIME_POLICE',
+  'MOURNING_LOGO_MODE',
 ];
 
 /**
@@ -93,6 +95,15 @@ export const DEFAULT_FEATURE_FLAGS: Record<FeatureFlagKey, SystemFeatureFlagReco
     description_th: 'ซ่อนปุ่มรอเปิดใช้งานจากส่วนกลางหลังประสานข้อตกลงกับสถานีตำรวจในพื้นที่เสร็จสิ้น',
     is_enabled: false,
     rollout_scope: 'regional',
+    allowed_provinces: [],
+    allowed_districts: [],
+  },
+  MOURNING_LOGO_MODE: {
+    flag_key: 'MOURNING_LOGO_MODE',
+    title_th: 'โหมดโลโก้และไอคอนขาว-ดำ (ช่วงไว้ทุกข์)',
+    description_th: 'เปลี่ยนเฉพาะไอคอนแอปหน้าโฮมและโลโก้ Dumri เป็นสีขาว-ดำทั่วประเทศ (เนื้อหาและสีในแอปยังคงเดิม)',
+    is_enabled: false,
+    rollout_scope: 'global',
     allowed_provinces: [],
     allowed_districts: [],
   },

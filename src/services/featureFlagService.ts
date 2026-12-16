@@ -49,6 +49,11 @@ function cloneDefaultFlags(): Record<FeatureFlagKey, SystemFeatureFlagRecord> {
       allowed_provinces: [...DEFAULT_FEATURE_FLAGS.SOS_CRIME_POLICE.allowed_provinces],
       allowed_districts: [...DEFAULT_FEATURE_FLAGS.SOS_CRIME_POLICE.allowed_districts],
     },
+    MOURNING_LOGO_MODE: {
+      ...DEFAULT_FEATURE_FLAGS.MOURNING_LOGO_MODE,
+      allowed_provinces: [...DEFAULT_FEATURE_FLAGS.MOURNING_LOGO_MODE.allowed_provinces],
+      allowed_districts: [...DEFAULT_FEATURE_FLAGS.MOURNING_LOGO_MODE.allowed_districts],
+    },
   };
 }
 

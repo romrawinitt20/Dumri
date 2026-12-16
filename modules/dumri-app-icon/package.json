@@ -1,0 +1,7 @@
+{
+  "name": "dumri-app-icon",
+  "version": "1.0.0",
+  "description": "Local zero-dependency Expo native module for switching DUMRI home screen launcher icons (default vs monochrome mourning icon)",
+  "main": "index.ts",
+  "private": true
+}

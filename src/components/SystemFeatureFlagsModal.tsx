@@ -49,6 +49,7 @@ const FLAG_ORDER: FeatureFlagKey[] = [
   'COMMUNITY_SERVICE_ENABLED',
   'SOS_ACCIDENT_MODULE',
   'SOS_CRIME_POLICE',
+  'MOURNING_LOGO_MODE',
 ];
 
 const QUICK_INSPECTOR_PROVINCES = new Set(['41', '46', '44']);
@@ -200,7 +201,7 @@ export function SystemFeatureFlagsModal({ visible, onClose, adminAccess }: Props
             <View style={{ flex: 1 }}>
               <Text style={styles.title}>สวิตช์เปิด-ปิดฟีเจอร์รายพื้นที่</Text>
               <Text style={styles.subtitle}>
-                ควบคุม Ride, บริการชุมชน และ SOS แยกตามจังหวัดหรืออำเภอ (จำกัดเฉพาะ Super Admin)
+                ควบคุม Ride, บริการชุมชน, SOS และโหมดโลโก้ขาว-ดำ แยกตามจังหวัดหรืออำเภอ (จำกัดเฉพาะ Super Admin)
               </Text>
             </View>
             <TouchableOpacity style={styles.closeBtn} onPress={onClose} activeOpacity={0.75}>
@@ -269,6 +270,14 @@ export function SystemFeatureFlagsModal({ visible, onClose, adminAccess }: Props
               <View style={styles.editorBox}>
                 <Text style={styles.editorTitle}>{currentFlag.title_th}</Text>
                 <Text style={styles.editorDesc}>{currentFlag.description_th}</Text>
+
+                {selectedKey === 'MOURNING_LOGO_MODE' && (
+                  <View style={styles.mourningInfoBox}>
+                    <Text style={styles.mourningInfoText}>
+                      โลโก้ Dumri ภายในแอปจะสลับเป็นขาว-ดำทันที ส่วนไอคอนหน้าจอมือถือจะสลับอัตโนมัติเมื่อผู้ใช้ออกจากแอป
+                    </Text>
+                  </View>
+                )}
 
                 <View style={styles.switchRow}>
                   <View style={{ flex: 1, marginRight: 12 }}>
@@ -601,6 +610,21 @@ const styles = StyleSheet.create({
     marginTop: 3,
     lineHeight: 18,
     ...makeFontStyle('500'),
+  },
+  mourningInfoBox: {
+    marginTop: 10,
+    backgroundColor: '#F3F4F6',
+    borderRadius: MERCHANT_RADIUS.md,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderWidth: 1,
+    borderColor: '#D1D5DB',
+  },
+  mourningInfoText: {
+    fontSize: 11.5,
+    color: '#1F2937',
+    lineHeight: 17,
+    ...makeFontStyle('600'),
   },
   switchRow: {
     flexDirection: 'row',

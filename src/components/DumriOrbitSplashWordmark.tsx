@@ -9,6 +9,7 @@ import {
   StyleProp,
   ViewStyle,
 } from 'react-native';
+import { useMourningLogoMode } from '../hooks/useMourningLogoMode';
 
 /**
  * Exact 4.00-second splash choreography timing:
@@ -33,6 +34,7 @@ const GLYPH_M = require('../../assets/images/splash/glyph-m.png');
 const GLYPH_R = require('../../assets/images/splash/glyph-r.png');
 const GLYPH_I = require('../../assets/images/splash/glyph-i.png');
 const GLYPH_DOT_GOLD = require('../../assets/images/splash/glyph-dot-gold.png');
+const GLYPH_DOT_BW = require('../../assets/images/splash/glyph-dot-bw.png');
 
 interface OrbitGlyphSpec {
   key: 'D' | 'u' | 'm' | 'r' | 'i';
@@ -151,6 +153,7 @@ export function DumriOrbitSplashWordmark({
   style,
   onAssembleComplete,
 }: DumriOrbitSplashWordmarkProps) {
+  const mourningMode = useMourningLogoMode();
   const height = Math.round(width * (LOGO_BASE_H / LOGO_BASE_W));
   const sx = width / LOGO_BASE_W;
   const sy = height / LOGO_BASE_H;
@@ -290,7 +293,7 @@ export function DumriOrbitSplashWordmark({
           >
             <Image
               source={spec.source}
-              style={styles.fullImg}
+              style={[styles.fullImg, mourningMode ? styles.mourningGlyphTint : undefined]}
               resizeMode="contain"
             />
           </Animated.View>
@@ -331,7 +334,7 @@ export function DumriOrbitSplashWordmark({
         }}
       >
         <Image
-          source={GLYPH_DOT_GOLD}
+          source={mourningMode ? GLYPH_DOT_BW : GLYPH_DOT_GOLD}
           style={styles.fullImg}
           resizeMode="contain"
         />
@@ -348,5 +351,8 @@ const styles = StyleSheet.create({
   fullImg: {
     width: '100%',
     height: '100%',
+  },
+  mourningGlyphTint: {
+    tintColor: '#111111',
   },
 });
