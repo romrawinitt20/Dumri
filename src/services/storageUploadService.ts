@@ -1,10 +1,16 @@
 import { supabase } from '../lib/supabase';
 import {
   detectImageMimeFromBytes,
+  extractStorageObjectPath,
   formatStorageUploadError,
   getExtensionForImageMime,
   replacePathExtension,
 } from '../utils/storageMedia';
+import {
+  compressImageIfPossible,
+  getCompressionPresetConfig,
+  type ImageCompressionPreset,
+} from '../utils/imageCompression';
 
 export type StorageBucketName =
   | 'payment-slips'
@@ -12,7 +18,28 @@ export type StorageBucketName =
   | 'menu-items'
   | 'kyc-documents'
   | 'avatars'
-  | 'community-sos-media';
+  | 'community-sos-media'
+  | 'review-photos';
+
+export const BUCKET_MAX_BYTES: Record<StorageBucketName, number> = {
+  'review-photos': 524288, // 512 KB
+  avatars: 1048576, // 1 MB
+  'delivery-proofs': 1572864, // 1.5 MB
+  'menu-items': 2097152, // 2 MB
+  'payment-slips': 2097152, // 2 MB
+  'kyc-documents': 2097152, // 2 MB
+  'community-sos-media': 2097152, // 2 MB
+};
+
+const BUCKET_DEFAULT_PRESET: Record<StorageBucketName, ImageCompressionPreset> = {
+  'review-photos': 'review',
+  avatars: 'avatar',
+  'delivery-proofs': 'delivery_proof',
+  'menu-items': 'menu',
+  'payment-slips': 'slip',
+  'kyc-documents': 'kyc',
+  'community-sos-media': 'delivery_proof',
+};
 
 export const PRIVATE_BUCKETS: ReadonlySet<StorageBucketName> = new Set([
   'payment-slips',
@@ -149,8 +176,17 @@ export const StorageUploadService = {
     base64?: string | null;
     contentType?: string;
     signedUrlExpiresIn?: number;
+    compressionPreset?: ImageCompressionPreset;
   }): Promise<StorageUploadResult> {
-    const { bucket, path, uri, base64, contentType, signedUrlExpiresIn = 60 * 60 * 24 * 7 } = params;
+    const {
+      bucket,
+      path,
+      uri,
+      base64,
+      contentType,
+      signedUrlExpiresIn = 60 * 60 * 24 * 7,
+      compressionPreset,
+    } = params;
 
     if (!uri && !base64) {
       throw new Error('ไม่พบไฟล์รูปภาพสำหรับอัปโหลด');
@@ -169,12 +205,25 @@ export const StorageUploadService = {
       };
     }
 
-    const { bytes, detectedContentType } = await resolveBinaryPayload(uri, base64);
+    const activePreset = compressionPreset || BUCKET_DEFAULT_PRESET[bucket];
+    const presetCfg = getCompressionPresetConfig(activePreset);
+    const compressed = await compressImageIfPossible({
+      uri,
+      base64,
+      preset: activePreset,
+    });
+
+    const { bytes, detectedContentType } = await resolveBinaryPayload(
+      compressed.uri || uri,
+      compressed.base64 ?? base64
+    );
     if (!bytes || bytes.byteLength === 0) {
       throw new Error('ไฟล์รูปภาพมีขนาด 0 ไบต์ ไม่สามารถอัปโหลดได้');
     }
-    if (bytes.byteLength > 10 * 1024 * 1024) {
-      throw new Error('ขนาดรูปภาพเกิน 10 MB กรุณาเลือกรูปที่ขนาดเล็กลง');
+    const maxBytes = BUCKET_MAX_BYTES[bucket] || presetCfg.maxUploadBytes || 2097152;
+    if (bytes.byteLength > maxBytes) {
+      const limitLabel = maxBytes < 1048576 ? `${Math.round(maxBytes / 1024)} KB` : `${(maxBytes / 1048576).toFixed(1).replace(/\.0$/, '')} MB`;
+      throw new Error(`ขนาดรูปภาพเกิน ${limitLabel} กรุณาเลือกรูปหรือถ่ายภาพให้เล็กลง`);
     }
 
     const hasLiveSession = await ensureActiveSupabaseSession();
@@ -322,6 +371,57 @@ export const StorageUploadService = {
 
   // --- RLS-Compliant Bucket Helpers (Verified against live pg_policies) ---
 
+  async deleteStorageObjectByUrl(
+    bucket: StorageBucketName,
+    rawUrlOrPath?: string | null
+  ): Promise<boolean> {
+    const rel = extractStorageObjectPath(bucket, rawUrlOrPath);
+    if (!rel) return false;
+    try {
+      const { error } = await supabase.storage.from(bucket).remove([rel]);
+      return !error;
+    } catch {
+      return false;
+    }
+  },
+
+  async purgeKycStoragePaths(paths: Array<string | null | undefined>): Promise<number> {
+    const unique = Array.from(
+      new Set(
+        (paths || [])
+          .map((p) => extractStorageObjectPath('kyc-documents', p))
+          .filter((p): p is string => Boolean(p))
+      )
+    );
+    if (unique.length === 0) return 0;
+    try {
+      const { data, error } = await supabase.storage.from('kyc-documents').remove(unique);
+      if (error) return 0;
+      return Array.isArray(data) ? data.length : unique.length;
+    } catch {
+      return 0;
+    }
+  },
+
+  /**
+   * Permanent ultra-compressed review photo (max 512 KB, 600px, q=0.40)
+   */
+  async uploadReviewPhoto(
+    customerUserId: number,
+    orderId: number,
+    uri: string,
+    base64?: string | null
+  ): Promise<StorageUploadResult> {
+    const path = `${sanitizeSegment(customerUserId)}/${sanitizeSegment(orderId)}_rev_${Date.now()}.jpg`;
+    return this.uploadImageToBucket({
+      bucket: 'review-photos',
+      path,
+      uri,
+      base64,
+      compressionPreset: 'review',
+    });
+  },
+
   /**
    * Customer payment slip: `payment-slips/<customerUserId>/<orderId>/<ts>.<ext>`
    * Matches live RLS: folder[1] = fn_my_user_id() AND folder[2] = orderId
@@ -334,7 +434,7 @@ export const StorageUploadService = {
   ): Promise<StorageUploadResult> {
     const ext = getExtensionFromContentType(base64?.includes('image/png') ? 'image/png' : 'image/jpeg');
     const path = `${sanitizeSegment(customerUserId)}/${sanitizeSegment(orderId)}/slip_${Date.now()}.${ext}`;
-    return this.uploadImageToBucket({ bucket: 'payment-slips', path, uri, base64 });
+    return this.uploadImageToBucket({ bucket: 'payment-slips', path, uri, base64, compressionPreset: 'slip' });
   },
 
   /**
@@ -348,7 +448,7 @@ export const StorageUploadService = {
   ): Promise<StorageUploadResult> {
     const ext = getExtensionFromContentType(base64?.includes('image/png') ? 'image/png' : 'image/jpeg');
     const path = `admin-payouts/${sanitizeSegment(withdrawalId)}/payout_${Date.now()}.${ext}`;
-    return this.uploadImageToBucket({ bucket: 'payment-slips', path, uri, base64 });
+    return this.uploadImageToBucket({ bucket: 'payment-slips', path, uri, base64, compressionPreset: 'slip' });
   },
 
   /**
@@ -364,7 +464,7 @@ export const StorageUploadService = {
   ): Promise<StorageUploadResult> {
     const ext = getExtensionFromContentType(base64?.includes('image/png') ? 'image/png' : 'image/jpeg');
     const path = `${sanitizeSegment(riderUserId)}/${sanitizeSegment(orderId)}_${kind}_${Date.now()}.${ext}`;
-    return this.uploadImageToBucket({ bucket: 'delivery-proofs', path, uri, base64 });
+    return this.uploadImageToBucket({ bucket: 'delivery-proofs', path, uri, base64, compressionPreset: 'delivery_proof' });
   },
 
   /**
@@ -375,12 +475,26 @@ export const StorageUploadService = {
     merchantUserId: number,
     prefix: 'menu' | 'cover' | 'storefront',
     uri: string,
-    base64?: string | null
+    base64?: string | null,
+    replaceOldUrl?: string | null
   ): Promise<StorageUploadResult> {
     const ext = getExtensionFromContentType(base64?.includes('image/png') ? 'image/png' : 'image/jpeg');
     const rand = Math.random().toString(36).substring(2, 8);
     const path = `${sanitizeSegment(merchantUserId)}/${prefix}_${Date.now()}_${rand}.${ext}`;
-    return this.uploadImageToBucket({ bucket: 'menu-items', path, uri, base64 });
+    const result = await this.uploadImageToBucket({
+      bucket: 'menu-items',
+      path,
+      uri,
+      base64,
+      compressionPreset: 'menu',
+    });
+    if (replaceOldUrl) {
+      const oldPath = extractStorageObjectPath('menu-items', replaceOldUrl);
+      if (oldPath && oldPath !== result.path) {
+        await this.deleteStorageObjectByUrl('menu-items', oldPath).catch(() => {});
+      }
+    }
+    return result;
   },
 
   /**
@@ -395,20 +509,34 @@ export const StorageUploadService = {
   ): Promise<StorageUploadResult> {
     const ext = getExtensionFromContentType(base64?.includes('image/png') ? 'image/png' : 'image/jpeg');
     const path = `${sanitizeSegment(userId)}/${sanitizeSegment(kind)}_${Date.now()}.${ext}`;
-    return this.uploadImageToBucket({ bucket: 'kyc-documents', path, uri, base64 });
+    return this.uploadImageToBucket({ bucket: 'kyc-documents', path, uri, base64, compressionPreset: 'kyc' });
   },
 
   /**
-   * User profile avatar: `avatars/<userId>/avatar_<ts>.<ext>`
+   * User profile avatar (merchant/rider only — customers use initials): `avatars/<userId>/avatar_<ts>.<ext>`
    * Matches live RLS policy "Users upload own avatars": folder[1] = fn_my_user_id()
    */
   async uploadAvatar(
     userId: number,
     uri: string,
-    base64?: string | null
+    base64?: string | null,
+    replaceOldUrl?: string | null
   ): Promise<StorageUploadResult> {
     const ext = getExtensionFromContentType(base64?.includes('image/png') ? 'image/png' : 'image/jpeg');
     const path = `${sanitizeSegment(userId)}/avatar_${Date.now()}.${ext}`;
-    return this.uploadImageToBucket({ bucket: 'avatars', path, uri, base64 });
+    const result = await this.uploadImageToBucket({
+      bucket: 'avatars',
+      path,
+      uri,
+      base64,
+      compressionPreset: 'avatar',
+    });
+    if (replaceOldUrl) {
+      const oldPath = extractStorageObjectPath('avatars', replaceOldUrl);
+      if (oldPath && oldPath !== result.path) {
+        await this.deleteStorageObjectByUrl('avatars', oldPath).catch(() => {});
+      }
+    }
+    return result;
   },
 };

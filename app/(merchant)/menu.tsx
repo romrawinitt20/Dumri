@@ -20,6 +20,12 @@ import { supabase } from '../../src/lib/supabase';
 import { useAuth } from '../../src/context/AuthContext';
 import { DumriSwitch } from '../../src/components/DumriSwitch';
 import { MenuService, type MerchantMenuCategory } from '../../src/services/menuService';
+import {
+  PromotionService,
+  getPromotionSummaryText,
+  getPromotionTypeLabel,
+  isPromotionWithinWindow,
+} from '../../src/services/promotionService';
 import { TabIcon } from '../../src/components/TabIcon';
 import { CompactSelectDropdown } from '../../src/components/CompactSelectDropdown';
 import { SafeRemoteImage } from '../../src/components/SafeRemoteImage';
@@ -37,7 +43,13 @@ import {
 import { makeFontStyle } from '../../src/theme/typography';
 import { MERCHANT_COLORS, MERCHANT_RADIUS } from '../../src/constants/merchantTheme';
 import { showAlert } from '../../src/utils/alert';
-import type { MenuItem, MenuItemOption, StoreOptionGroup } from '../../src/types/database.types';
+import type {
+  MenuItem,
+  MenuItemOption,
+  PromotionType,
+  StoreOptionGroup,
+  StorePromotion,
+} from '../../src/types/database.types';
 
 const STOCK_QUICK_PRESETS = [5, 10, 20, 30, 50];
 
@@ -82,13 +94,29 @@ const PRESET_GROUP_TEMPLATES = [
   },
 ];
 
-type MainTab = 'items' | 'options';
+type MainTab = 'items' | 'options' | 'promotions';
 type StockFilter = 'all' | 'out_of_stock' | 'low_stock';
+
+const PROMO_DURATION_OPTIONS = [
+  { value: 'unlimited', label: 'ไม่จำกัดเวลา (เปิดตลอดจนกว่าจะปิดเอง)' },
+  { value: '3', label: '3 วัน' },
+  { value: '7', label: '7 วัน' },
+  { value: '14', label: '14 วัน' },
+  { value: '30', label: '30 วัน' },
+  { value: '60', label: '60 วัน' },
+];
+
+const PROMO_TYPE_CHOICES: Array<{ key: PromotionType; label: string; sub: string }> = [
+  { key: 'item_special_price', label: 'ลดราคาเมนู', sub: 'ลดบาท/ชิ้น' },
+  { key: 'min_spend_discount', label: 'สั่งครบลดทันที', sub: 'ลดเป็นบาท' },
+  { key: 'percent_discount', label: 'สั่งครบลด %', sub: 'ลดเปอร์เซ็นต์' },
+  { key: 'buy_x_get_free', label: 'สั่งครบแถมฟรี', sub: 'แถมเมนู/ของกิน' },
+];
 
 export default function MerchantMenuScreen() {
   const router = useRouter();
   const { profile } = useAuth();
-  const { can } = useMerchantStaffSession();
+  const { can, isOwner } = useMerchantStaffSession();
   const sheetBottomPad = useSafeSheetPadding(18);
   const merchantId = Number(profile?.id || 0);
 
@@ -102,6 +130,7 @@ export default function MerchantMenuScreen() {
   const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
   const [savedCategories, setSavedCategories] = useState<MerchantMenuCategory[]>([]);
   const [optionGroups, setOptionGroups] = useState<StoreOptionGroup[]>([]);
+  const [promotions, setPromotions] = useState<StorePromotion[]>([]);
   const [loading, setLoading] = useState(true);
   const [isLaundryStore, setIsLaundryStore] = useState(false);
 
@@ -142,6 +171,22 @@ export default function MerchantMenuScreen() {
   const [renamingCategory, setRenamingCategory] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
 
+  // Merchant-Funded Promotion Modal State
+  const [promoModalVisible, setPromoModalVisible] = useState(false);
+  const [editingPromo, setEditingPromo] = useState<StorePromotion | null>(null);
+  const [promoType, setPromoType] = useState<PromotionType>('min_spend_discount');
+  const [promoTitle, setPromoTitle] = useState('');
+  const [promoDesc, setPromoDesc] = useState('');
+  const [promoDiscountText, setPromoDiscountText] = useState('');
+  const [promoMinSpendText, setPromoMinSpendText] = useState('100');
+  const [promoFreeItem, setPromoFreeItem] = useState('');
+  const [promoTargetMenuIds, setPromoTargetMenuIds] = useState<number[]>([]);
+  const [promoDurationDays, setPromoDurationDays] = useState<string>('unlimited');
+  const [promoIsActive, setPromoIsActive] = useState(true);
+  const [promoMenuPickerOpen, setPromoMenuPickerOpen] = useState(false);
+  const [promoMenuSearch, setPromoMenuSearch] = useState('');
+  const [savingPromo, setSavingPromo] = useState(false);
+
   const loadData = useCallback(async () => {
     if (!merchantId) {
       setMenuItems([]);
@@ -164,14 +209,16 @@ export default function MerchantMenuScreen() {
         return;
       }
       setIsLaundryStore(false);
-      const [items, groups, cats] = await Promise.all([
+      const [items, groups, cats, promos] = await Promise.all([
         MenuService.getMenuItems(merchantId),
         MenuService.getOptionGroups(merchantId),
         MenuService.getCategories(merchantId),
+        PromotionService.getPromotions(merchantId),
       ]);
       setMenuItems(items);
       setOptionGroups(groups);
       setSavedCategories(cats);
+      setPromotions(promos);
     } catch (e) {
       console.warn('Menu load warning:', e);
     } finally {
@@ -191,10 +238,14 @@ export default function MerchantMenuScreen() {
     const unsubCats = MenuService.subscribeCategories((cats, mId) => {
       if (!mId || mId === merchantId) setSavedCategories(cats);
     });
+    const unsubPromos = PromotionService.subscribe((list, mId) => {
+      if (!mId || mId === merchantId) setPromotions(list);
+    });
     return () => {
       unsubMenu();
       unsubGroups();
       unsubCats();
+      unsubPromos();
     };
   }, [loadData, merchantId]);
 
@@ -226,6 +277,160 @@ export default function MerchantMenuScreen() {
   const filteredOptionGroups = useMemo(() => {
     return filterOptionGroupsByQuery(optionGroups, searchQuery);
   }, [optionGroups, searchQuery]);
+
+  const filteredPromotions = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return promotions;
+    return promotions.filter(
+      (p) =>
+        p.title.toLowerCase().includes(q) ||
+        p.description.toLowerCase().includes(q) ||
+        (p.free_item_name || '').toLowerCase().includes(q)
+    );
+  }, [promotions, searchQuery]);
+
+  const promoAnalytics = useMemo(() => {
+    let activeCount = 0;
+    let totalViews = 0;
+    let totalUniques = 0;
+    let totalOrders = 0;
+    const nowMs = Date.now();
+    for (const p of promotions) {
+      if (isPromotionWithinWindow(p, nowMs)) activeCount += 1;
+      totalViews += Number(p.view_count || 0);
+      totalUniques += Number(p.unique_viewer_count || 0);
+      totalOrders += Number(p.order_used_count || 0);
+    }
+    return { activeCount, totalViews, totalUniques, totalOrders };
+  }, [promotions]);
+
+  const filteredPromoPickerItems = useMemo(() => {
+    const q = promoMenuSearch.trim().toLowerCase();
+    if (!q) return menuItems;
+    return menuItems.filter((it) => it.name.toLowerCase().includes(q));
+  }, [menuItems, promoMenuSearch]);
+
+  const openCreatePromoModal = () => {
+    if (!can('can_edit_menu_catalog')) {
+      showAlert('ไม่มีสิทธิ์จัดการโปรโมชั่น', 'เฉพาะเจ้าของร้านหรือพนักงานที่มีสิทธิ์แก้ไขเมนูเท่านั้น');
+      return;
+    }
+    setEditingPromo(null);
+    setPromoType('min_spend_discount');
+    setPromoTitle('');
+    setPromoDesc('');
+    setPromoDiscountText('20');
+    setPromoMinSpendText('150');
+    setPromoFreeItem('');
+    setPromoTargetMenuIds([]);
+    setPromoDurationDays('unlimited');
+    setPromoIsActive(true);
+    setPromoModalVisible(true);
+  };
+
+  const openEditPromoModal = (p: StorePromotion) => {
+    if (!can('can_edit_menu_catalog')) {
+      showAlert('ไม่มีสิทธิ์แก้ไขโปรโมชั่น', 'เฉพาะเจ้าของร้านหรือพนักงานที่มีสิทธิ์แก้ไขเมนูเท่านั้น');
+      return;
+    }
+    setEditingPromo(p);
+    setPromoType(p.promo_type === 'fixed_discount' ? 'min_spend_discount' : p.promo_type);
+    setPromoTitle(p.title);
+    setPromoDesc(p.description || '');
+    setPromoDiscountText(p.discount_value > 0 ? String(p.discount_value) : '');
+    setPromoMinSpendText(p.min_order_amount > 0 ? String(p.min_order_amount) : '0');
+    setPromoFreeItem(p.free_item_name || '');
+    setPromoTargetMenuIds(Array.isArray(p.target_menu_ids) ? [...p.target_menu_ids] : []);
+    if (p.ends_at) {
+      const daysLeft = Math.max(1, Math.ceil((Date.parse(p.ends_at) - Date.now()) / 86400000));
+      const nearest = ['3', '7', '14', '30', '60'].find((d) => Number(d) >= daysLeft) || '60';
+      setPromoDurationDays(nearest);
+    } else {
+      setPromoDurationDays('unlimited');
+    }
+    setPromoIsActive(p.is_active);
+    setPromoModalVisible(true);
+  };
+
+  const handleSavePromo = async () => {
+    if (!merchantId || savingPromo) return;
+    if (!promoTitle.trim()) {
+      showAlert('กรุณากรอกชื่อโปรโมชั่น', 'เช่น ลดทันที 20฿ เมื่อสั่งครบ 150฿');
+      return;
+    }
+    if (promoType === 'item_special_price' && promoTargetMenuIds.length === 0) {
+      showAlert('กรุณาเลือกเมนูร่วมรายการ', 'เลือกอย่างน้อย 1 เมนูที่ต้องการลดราคา');
+      return;
+    }
+    if (promoType === 'buy_x_get_free' && !promoFreeItem.trim()) {
+      showAlert('กรุณาระบุชื่อของแถม', 'เช่น น้ำดื่มฟรี 1 ขวด หรือ ไข่ดาวฟรี 1 ฟอง');
+      return;
+    }
+    const discVal = Number(promoDiscountText || 0);
+    if (promoType !== 'buy_x_get_free' && (!Number.isFinite(discVal) || discVal <= 0)) {
+      showAlert('ส่วนลดไม่ถูกต้อง', 'กรุณากรอกตัวเลขส่วนลดมากกว่า 0');
+      return;
+    }
+    if (promoType === 'percent_discount' && discVal > 80) {
+      showAlert('ตรวจสอบส่วนลด %', 'แนะนำกำหนดส่วนลดไม่เกิน 80% เพื่อป้องกันขาดทุนครับ');
+      return;
+    }
+
+    const now = new Date();
+    const startsAt = editingPromo?.starts_at ?? now.toISOString();
+    const endsAt =
+      promoDurationDays === 'unlimited'
+        ? null
+        : new Date(now.getTime() + Number(promoDurationDays) * 86400000).toISOString();
+
+    try {
+      setSavingPromo(true);
+      await PromotionService.savePromotion(
+        {
+          id: editingPromo?.id,
+          merchant_id: merchantId,
+          title: promoTitle.trim(),
+          description: promoDesc.trim(),
+          promo_type: promoType,
+          discount_value: promoType === 'buy_x_get_free' ? 0 : discVal,
+          min_order_amount: promoType === 'item_special_price' ? 0 : Math.max(0, Number(promoMinSpendText || 0)),
+          target_menu_ids: promoType === 'item_special_price' ? promoTargetMenuIds : [],
+          free_item_name: promoType === 'buy_x_get_free' ? promoFreeItem.trim() : undefined,
+          is_active: promoIsActive,
+          starts_at: startsAt,
+          ends_at: endsAt,
+        },
+        merchantId
+      );
+      setPromoModalVisible(false);
+      showAlert(
+        editingPromo ? 'แก้ไขโปรโมชั่นสำเร็จ ✅' : 'สร้างโปรโมชั่นสำเร็จ ✅',
+        'ลูกค้าที่เข้ามาหน้าร้านค้าจะเห็นและระบบจะนับยอดกดดูให้อัตโนมัติทันที'
+      );
+    } catch (e: any) {
+      showAlert('บันทึกโปรโมชั่นไม่สำเร็จ', e?.message || 'กรุณาลองใหม่อีกครั้ง');
+    } finally {
+      setSavingPromo(false);
+    }
+  };
+
+  const handleDeletePromo = (p: StorePromotion) => {
+    if (!merchantId) return;
+    showAlert('ยืนยันการลบโปรโมชั่น', `ต้องการลบโปรโมชั่น "${p.title}" ถาวรหรือไม่?`, [
+      { text: 'ยกเลิก', style: 'cancel' },
+      {
+        text: 'ลบโปรโมชั่น',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await PromotionService.deletePromotion(p.id, merchantId);
+          } catch (e: any) {
+            showAlert('ลบไม่สำเร็จ', e?.message || 'กรุณาลองใหม่อีกครั้ง');
+          }
+        },
+      },
+    ]);
+  };
 
   // Group items by category_name cleanly
   const groupedSections = useMemo(() => {
@@ -319,7 +524,12 @@ export default function MerchantMenuScreen() {
     if (!merchantId) return;
     setUploadingPhoto(true);
     try {
-      const uploadedUrl = await MenuService.uploadMenuImage(asset.uri, merchantId, asset.base64);
+      const uploadedUrl = await MenuService.uploadMenuImage(
+        asset.uri,
+        merchantId,
+        asset.base64,
+        itemImageUrl || null
+      );
       setItemImageUrl(uploadedUrl);
     } catch (e: any) {
       showAlert('อัปโหลดรูปไม่สำเร็จ', e?.message || 'กรุณาตรวจสอบการเชื่อมต่อแล้วลองใหม่อีกครั้ง');
@@ -344,7 +554,7 @@ export default function MerchantMenuScreen() {
         mediaTypes: ['images'],
         allowsEditing: true,
         aspect: [1, 1],
-        quality: 0.8,
+        quality: 0.58,
         base64: true,
       });
       if (res.canceled || !res.assets?.[0]) return;
@@ -368,7 +578,7 @@ export default function MerchantMenuScreen() {
         mediaTypes: ['images'],
         allowsEditing: true,
         aspect: [1, 1],
-        quality: 0.8,
+        quality: 0.58,
         base64: true,
       });
       if (res.canceled || !res.assets?.[0]) return;
@@ -415,6 +625,10 @@ export default function MerchantMenuScreen() {
 
   const handleDeleteCategory = async (catName: string, itemCount: number) => {
     if (!merchantId) return;
+    if (!isOwner && !can('can_edit_menu_catalog')) {
+      showAlert('ไม่มีสิทธิ์ดำเนินการ', 'เฉพาะเจ้าของร้านหรือผู้มีสิทธิ์แก้ไขเมนูเท่านั้นที่ลบหมวดหมู่ได้');
+      return;
+    }
     if (itemCount > 0) {
       showAlert(
         'ยังมีเมนูอยู่ในหมวดหมู่นี้',
@@ -422,15 +636,28 @@ export default function MerchantMenuScreen() {
       );
       return;
     }
-    try {
-      await MenuService.deleteCategory(merchantId, catName);
-      if (renamingCategory === catName) {
-        setRenamingCategory(null);
-        setRenameValue('');
-      }
-    } catch (e: any) {
-      showAlert('ลบหมวดหมู่ไม่สำเร็จ', e?.message || 'กรุณาลองใหม่อีกครั้ง');
-    }
+    showAlert(
+      'ยืนยันลบหมวดหมู่',
+      `ต้องการลบหมวดหมู่ "${catName}" ใช่หรือไม่?`,
+      [
+        { text: 'ยกเลิก', style: 'cancel' },
+        {
+          text: 'ยืนยันลบ',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await MenuService.deleteCategory(merchantId, catName);
+              if (renamingCategory === catName) {
+                setRenamingCategory(null);
+                setRenameValue('');
+              }
+            } catch (e: any) {
+              showAlert('ลบหมวดหมู่ไม่สำเร็จ', e?.message || 'กรุณาลองใหม่อีกครั้ง');
+            }
+          },
+        },
+      ]
+    );
   };
 
   const handleSaveItem = async () => {
@@ -485,8 +712,21 @@ export default function MerchantMenuScreen() {
 
   const handleDeleteItem = async () => {
     if (!editingItem || !merchantId) return;
-    await MenuService.deleteMenuItem(editingItem.id, merchantId);
-    setItemModalVisible(false);
+    showAlert(
+      'ยืนยันลบเมนู',
+      `ต้องการลบเมนู "${editingItem.name}" ออกจากร้านใช่หรือไม่?`,
+      [
+        { text: 'ยกเลิก', style: 'cancel' },
+        {
+          text: 'ยืนยันลบ',
+          style: 'destructive',
+          onPress: async () => {
+            await MenuService.deleteMenuItem(editingItem.id, merchantId);
+            setItemModalVisible(false);
+          },
+        },
+      ]
+    );
   };
 
   const handleQuickStockStep = async (item: MenuItem, delta: number) => {
@@ -721,7 +961,9 @@ export default function MerchantMenuScreen() {
             placeholder={
               activeTab === 'options'
                 ? 'ค้นหากลุ่มตัวเลือก หรือชื่อตัวเลือก...'
-                : 'ค้นหาชื่อเมนู หรือหมวดหมู่...'
+                : activeTab === 'promotions'
+                  ? 'ค้นหาชื่อโปรโมชั่น หรือรายละเอียด...'
+                  : 'ค้นหาชื่อเมนู หรือหมวดหมู่...'
             }
             placeholderTextColor={MERCHANT_COLORS.textSubtle}
             value={searchQuery}
@@ -736,11 +978,18 @@ export default function MerchantMenuScreen() {
         </View>
       )}
 
-      {/* 2 Clean Underline Tabs: เมนูหลัก | ตัวเลือกเสริม (ZERO Promo tab) */}
+      {/* 3 Clean Underline Tabs: เมนูหลัก | ตัวเลือกเสริม | โปรโมชั่น */}
       <View style={styles.tabsBar}>
         {[
           { key: 'items' as MainTab, label: 'เมนูหลัก' },
           { key: 'options' as MainTab, label: 'ตัวเลือกเสริม' },
+          {
+            key: 'promotions' as MainTab,
+            label:
+              promoAnalytics.activeCount > 0
+                ? `โปรโมชั่น (${promoAnalytics.activeCount})`
+                : 'โปรโมชั่น',
+          },
         ].map((t) => {
           const active = activeTab === t.key;
           return (
@@ -1072,6 +1321,148 @@ export default function MerchantMenuScreen() {
               >
                 <Text style={styles.toolbarAddIcon}>+</Text>
                 <Text style={styles.toolbarAddLabel}>เพิ่มกลุ่มตัวเลือกเสริม</Text>
+              </TouchableOpacity>
+            </View>
+          )}
+        </>
+      )}
+
+      {/* Merchant-Funded Promotions Tab + View Analytics */}
+      {activeTab === 'promotions' && (
+        <>
+          <ScrollView
+            style={styles.scrollView}
+            contentContainerStyle={{ padding: 14, paddingBottom: 110, gap: 12 }}
+          >
+            <View style={styles.promoInfoBanner}>
+              <Text style={styles.promoInfoTitle}>🎁 โปรโมชั่นร้านค้าจัดเอง (หักอัตโนมัติตอนเช็กเอาต์)</Text>
+              <Text style={styles.promoInfoSub}>
+                ร้านออกส่วนลดหรือของแถมเอง • ไม่คิด GP บนยอดที่ร้านลดให้ลูกค้า • ค่าส่งไรเดอร์เต็ม 100%
+              </Text>
+            </View>
+
+            {/* 3 Real Analytics KPI Cards */}
+            <View style={styles.promoKpiRow}>
+              <View style={styles.promoKpiCard}>
+                <Text style={styles.promoKpiNum}>
+                  {promoAnalytics.totalViews.toLocaleString('en-US')}
+                </Text>
+                <Text style={styles.promoKpiLabel}>👁️ กดดู (ครั้ง)</Text>
+              </View>
+              <View style={styles.promoKpiCard}>
+                <Text style={[styles.promoKpiNum, { color: '#1D4ED8' }]}>
+                  {promoAnalytics.totalUniques.toLocaleString('en-US')}
+                </Text>
+                <Text style={styles.promoKpiLabel}>👤 คนดูไม่ซ้ำ</Text>
+              </View>
+              <View style={styles.promoKpiCard}>
+                <Text style={[styles.promoKpiNum, { color: '#047857' }]}>
+                  {promoAnalytics.totalOrders.toLocaleString('en-US')}
+                </Text>
+                <Text style={styles.promoKpiLabel}>🛒 ออเดอร์ใช้โปร</Text>
+              </View>
+            </View>
+
+            {filteredPromotions.length === 0 ? (
+              <View style={styles.promoEmptyCard}>
+                <Text style={{ fontSize: 32 }}>🏷️</Text>
+                <Text style={styles.promoEmptyTitle}>ยังไม่มีโปรโมชั่นของร้าน</Text>
+                <Text style={styles.promoEmptySub}>
+                  กดปุ่ม "+ สร้างโปรโมชั่น" ด้านล่าง เพื่อดึงดูดลูกค้าและดูยอดคนกดดูแบบเรียลไทม์
+                </Text>
+              </View>
+            ) : (
+              filteredPromotions.map((p) => {
+                const expired = Boolean(p.ends_at && Date.parse(p.ends_at) < Date.now());
+                const inWindow = isPromotionWithinWindow(p);
+                return (
+                  <View
+                    key={p.id}
+                    style={[styles.promoCard, !inWindow && { opacity: 0.72 }]}
+                  >
+                    <View style={styles.promoCardTop}>
+                      <View style={{ flex: 1, gap: 3 }}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                          <View style={styles.promoTypeBadge}>
+                            <Text style={styles.promoTypeBadgeText}>
+                              {getPromotionTypeLabel(p.promo_type)}
+                            </Text>
+                          </View>
+                          {expired && (
+                            <View style={styles.promoExpiredBadge}>
+                              <Text style={styles.promoExpiredBadgeText}>หมดอายุแล้ว</Text>
+                            </View>
+                          )}
+                        </View>
+                        <Text style={styles.promoCardTitle}>{p.title}</Text>
+                        <Text style={styles.promoCardRule}>{getPromotionSummaryText(p)}</Text>
+                        {p.description ? (
+                          <Text style={styles.promoCardDesc}>{p.description}</Text>
+                        ) : null}
+                        <Text style={styles.promoCardDate}>
+                          {p.ends_at
+                            ? `📅 หมดเขต ${new Date(p.ends_at).toLocaleDateString('th-TH')}`
+                            : '📅 ไม่จำกัดเวลา'}
+                        </Text>
+                      </View>
+                      {can('can_edit_menu_catalog') && (
+                        <DumriSwitch
+                          value={p.is_active}
+                          onValueChange={(val) => {
+                            if (!merchantId) return;
+                            PromotionService.toggleActive(p.id, val, merchantId).catch((e: any) => {
+                              showAlert('เปลี่ยนสถานะไม่สำเร็จ', e?.message);
+                            });
+                          }}
+                        />
+                      )}
+                    </View>
+
+                    {/* Per-promotion real view stats */}
+                    <View style={styles.promoStatsBar}>
+                      <Text style={styles.promoStatText}>
+                        👁️ กดดู {Number(p.view_count || 0).toLocaleString('en-US')} ครั้ง
+                      </Text>
+                      <Text style={styles.promoStatDot}>•</Text>
+                      <Text style={styles.promoStatText}>
+                        👤 {Number(p.unique_viewer_count || 0).toLocaleString('en-US')} คน
+                      </Text>
+                      <Text style={styles.promoStatDot}>•</Text>
+                      <Text style={[styles.promoStatText, { color: '#047857' }]}>
+                        🛒 {Number(p.order_used_count || 0).toLocaleString('en-US')} ออเดอร์
+                      </Text>
+                    </View>
+
+                    {can('can_edit_menu_catalog') && (
+                      <View style={styles.promoCardActions}>
+                        <TouchableOpacity
+                          style={styles.promoEditBtn}
+                          onPress={() => openEditPromoModal(p)}
+                        >
+                          <Text style={styles.promoEditBtnText}>✏️ แก้ไข</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={styles.promoDelBtn}
+                          onPress={() => handleDeletePromo(p)}
+                        >
+                          <Text style={styles.promoDelBtnText}>🗑️ ลบ</Text>
+                        </TouchableOpacity>
+                      </View>
+                    )}
+                  </View>
+                );
+              })
+            )}
+          </ScrollView>
+
+          {can('can_edit_menu_catalog') && (
+            <View style={styles.stickyToolbar}>
+              <TouchableOpacity
+                style={[styles.toolbarBtn, styles.toolbarAddBtn, { flex: 1 }]}
+                onPress={openCreatePromoModal}
+              >
+                <Text style={styles.toolbarAddIcon}>+</Text>
+                <Text style={styles.toolbarAddLabel}>สร้างโปรโมชั่น</Text>
               </TouchableOpacity>
             </View>
           )}
@@ -1534,11 +1925,24 @@ export default function MerchantMenuScreen() {
               {editingGroup && (
                 <TouchableOpacity
                   style={styles.deleteBtn}
-                  onPress={async () => {
+                  onPress={() => {
                     if (!merchantId) return;
-                    await MenuService.deleteOptionGroup(editingGroup.id, merchantId);
-                    resetOptionRowEdit();
-                    setGroupModalVisible(false);
+                    showAlert(
+                      'ยืนยันลบกลุ่มตัวเลือก',
+                      `ต้องการลบกลุ่มตัวเลือก "${editingGroup.name}" ใช่หรือไม่?`,
+                      [
+                        { text: 'ยกเลิก', style: 'cancel' },
+                        {
+                          text: 'ยืนยันลบ',
+                          style: 'destructive',
+                          onPress: async () => {
+                            await MenuService.deleteOptionGroup(editingGroup.id, merchantId);
+                            resetOptionRowEdit();
+                            setGroupModalVisible(false);
+                          },
+                        },
+                      ]
+                    );
                   }}
                 >
                   <Text style={styles.deleteBtnText}>ลบกลุ่ม</Text>
@@ -1680,6 +2084,260 @@ export default function MerchantMenuScreen() {
             )}
           </View>
         </KeyboardAvoidingView>
+      </Modal>
+
+      {/* Create / Edit Merchant Promotion Modal */}
+      <Modal
+        visible={promoModalVisible}
+        animationType="slide"
+        onRequestClose={() => setPromoModalVisible(false)}
+      >
+        <SafeAreaView style={styles.modalSafe}>
+          <View style={styles.modalTopBar}>
+            <TouchableOpacity onPress={() => setPromoModalVisible(false)} style={styles.backBtn}>
+              <Text style={styles.backArrow}>✕</Text>
+            </TouchableOpacity>
+            <Text style={styles.modalTopTitle}>
+              {editingPromo ? 'แก้ไขโปรโมชั่น' : 'สร้างโปรโมชั่นร้านค้า'}
+            </Text>
+            <View style={{ width: 38 }} />
+          </View>
+
+          <ScrollView
+            style={styles.modalScroll}
+            contentContainerStyle={[styles.modalScrollContent, { paddingBottom: sheetBottomPad + 28, gap: 10 }]}
+            keyboardShouldPersistTaps="handled"
+          >
+            <Text style={styles.fieldLabel}>รูปแบบโปรโมชั่น</Text>
+            <View style={styles.promoTypeGrid}>
+              {PROMO_TYPE_CHOICES.map((c) => {
+                const active = promoType === c.key;
+                return (
+                  <TouchableOpacity
+                    key={c.key}
+                    style={[styles.promoTypeCell, active && styles.promoTypeCellActive]}
+                    onPress={() => setPromoType(c.key)}
+                  >
+                    <Text style={[styles.promoTypeCellTitle, active && styles.promoTypeCellTitleActive]}>
+                      {c.label}
+                    </Text>
+                    <Text style={styles.promoTypeCellSub}>{c.sub}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            <Text style={styles.fieldLabel}>ชื่อโปรโมชั่น *</Text>
+            <TextInput
+              style={styles.textInput}
+              placeholder="เช่น สั่งครบ 150฿ ลดทันที 20฿"
+              placeholderTextColor={MERCHANT_COLORS.textSubtle}
+              value={promoTitle}
+              onChangeText={setPromoTitle}
+              maxLength={80}
+            />
+
+            <Text style={styles.fieldLabel}>รายละเอียดเพิ่มเติม (ไม่บังคับ)</Text>
+            <TextInput
+              style={[styles.textInput, { minHeight: 64, textAlignVertical: 'top' }]}
+              placeholder="เช่น เฉพาะออเดอร์สั่งผ่านแอป DUMRI"
+              placeholderTextColor={MERCHANT_COLORS.textSubtle}
+              value={promoDesc}
+              onChangeText={setPromoDesc}
+              multiline
+              maxLength={200}
+            />
+
+            {promoType === 'item_special_price' && (
+              <>
+                <Text style={styles.fieldLabel}>ลดราคาต่อชิ้น (บาท) *</Text>
+                <TextInput
+                  style={styles.textInput}
+                  keyboardType="decimal-pad"
+                  placeholder="เช่น 10"
+                  value={promoDiscountText}
+                  onChangeText={setPromoDiscountText}
+                />
+                <Text style={styles.fieldLabel}>
+                  เมนูที่ร่วมรายการ ({promoTargetMenuIds.length} เมนู) *
+                </Text>
+                <TouchableOpacity
+                  style={styles.promoSelectBtn}
+                  onPress={() => {
+                    setPromoMenuSearch('');
+                    setPromoMenuPickerOpen(true);
+                  }}
+                >
+                  <Text style={styles.promoSelectBtnText} numberOfLines={2}>
+                    {promoTargetMenuIds.length === 0
+                      ? 'แตะเพื่อเลือกเมนู (ค้นหาได้)'
+                      : menuItems
+                          .filter((m) => promoTargetMenuIds.includes(m.id))
+                          .map((m) => m.name)
+                          .join(', ')}
+                  </Text>
+                  <Text style={{ color: MERCHANT_COLORS.navy, fontWeight: '800' }}>▾</Text>
+                </TouchableOpacity>
+              </>
+            )}
+
+            {(promoType === 'min_spend_discount' || promoType === 'fixed_discount') && (
+              <View style={{ flexDirection: 'row', gap: 10 }}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.fieldLabel}>ยอดสั่งขั้นต่ำ (บาท)</Text>
+                  <TextInput
+                    style={styles.textInput}
+                    keyboardType="decimal-pad"
+                    value={promoMinSpendText}
+                    onChangeText={setPromoMinSpendText}
+                  />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.fieldLabel}>ส่วนลด (บาท) *</Text>
+                  <TextInput
+                    style={styles.textInput}
+                    keyboardType="decimal-pad"
+                    value={promoDiscountText}
+                    onChangeText={setPromoDiscountText}
+                  />
+                </View>
+              </View>
+            )}
+
+            {promoType === 'percent_discount' && (
+              <View style={{ flexDirection: 'row', gap: 10 }}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.fieldLabel}>ยอดสั่งขั้นต่ำ (บาท)</Text>
+                  <TextInput
+                    style={styles.textInput}
+                    keyboardType="decimal-pad"
+                    value={promoMinSpendText}
+                    onChangeText={setPromoMinSpendText}
+                  />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.fieldLabel}>ส่วนลด (%) *</Text>
+                  <TextInput
+                    style={styles.textInput}
+                    keyboardType="decimal-pad"
+                    value={promoDiscountText}
+                    onChangeText={setPromoDiscountText}
+                  />
+                </View>
+              </View>
+            )}
+
+            {promoType === 'buy_x_get_free' && (
+              <>
+                <Text style={styles.fieldLabel}>ยอดสั่งขั้นต่ำ (บาท)</Text>
+                <TextInput
+                  style={styles.textInput}
+                  keyboardType="decimal-pad"
+                  value={promoMinSpendText}
+                  onChangeText={setPromoMinSpendText}
+                />
+                <Text style={styles.fieldLabel}>รายการของแถมฟรี *</Text>
+                <TextInput
+                  style={styles.textInput}
+                  placeholder="เช่น น้ำเปล่าเย็น 1 ขวด หรือ ไข่ดาว 1 ฟอง"
+                  placeholderTextColor={MERCHANT_COLORS.textSubtle}
+                  value={promoFreeItem}
+                  onChangeText={setPromoFreeItem}
+                />
+              </>
+            )}
+
+            <CompactSelectDropdown
+              label="ระยะเวลาโปรโมชั่น"
+              title="เลือกระยะเวลาโปรโมชั่น"
+              options={PROMO_DURATION_OPTIONS}
+              value={promoDurationDays}
+              onSelect={(v) => setPromoDurationDays(String(v))}
+            />
+
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 8 }}>
+              <View style={{ flex: 1, paddingRight: 12 }}>
+                <Text style={styles.fieldLabel}>เปิดแสดงให้ลูกค้าเห็นทันที</Text>
+              </View>
+              <DumriSwitch value={promoIsActive} onValueChange={setPromoIsActive} />
+            </View>
+
+            <TouchableOpacity
+              style={[styles.toolbarBtn, styles.toolbarAddBtn, { paddingVertical: 14, marginTop: 6 }]}
+              onPress={handleSavePromo}
+              disabled={savingPromo}
+            >
+              {savingPromo ? (
+                <ActivityIndicator color={MERCHANT_COLORS.navy} />
+              ) : (
+                <Text style={styles.toolbarAddLabel}>
+                  {editingPromo ? '💾 บันทึกการแก้ไขโปรโมชั่น' : '✓ บันทึกและเปิดโปรโมชั่น'}
+                </Text>
+              )}
+            </TouchableOpacity>
+          </ScrollView>
+        </SafeAreaView>
+      </Modal>
+
+      {/* Searchable Menu Picker Modal for Item Special Price Promo (Rule #53) */}
+      <Modal
+        visible={promoMenuPickerOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setPromoMenuPickerOpen(false)}
+      >
+        <View style={styles.promoPickerOverlay}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setPromoMenuPickerOpen(false)} />
+          <View style={[styles.promoPickerSheet, { paddingBottom: sheetBottomPad }]}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+              <Text style={{ fontSize: 16, color: MERCHANT_COLORS.navy, ...makeFontStyle('800') }}>
+                เลือกเมนูร่วมโปร ({promoTargetMenuIds.length})
+              </Text>
+              <TouchableOpacity onPress={() => setPromoMenuPickerOpen(false)}>
+                <Text style={{ fontSize: 18, color: MERCHANT_COLORS.textSubtle, ...makeFontStyle('800') }}>✕</Text>
+              </TouchableOpacity>
+            </View>
+            <TextInput
+              style={[styles.textInput, { marginBottom: 8 }]}
+              placeholder="ค้นหาชื่อเมนู..."
+              placeholderTextColor={MERCHANT_COLORS.textSubtle}
+              value={promoMenuSearch}
+              onChangeText={setPromoMenuSearch}
+            />
+            <ScrollView style={{ maxHeight: 320 }}>
+              {filteredPromoPickerItems.map((it) => {
+                const selected = promoTargetMenuIds.includes(it.id);
+                return (
+                  <TouchableOpacity
+                    key={it.id}
+                    style={[styles.promoPickerRow, selected && styles.promoPickerRowActive]}
+                    onPress={() => {
+                      setPromoTargetMenuIds((prev) =>
+                        prev.includes(it.id) ? prev.filter((id) => id !== it.id) : [...prev, it.id]
+                      );
+                    }}
+                  >
+                    <Text style={{ flex: 1, color: MERCHANT_COLORS.textPrimary, fontSize: 14, ...makeFontStyle('700') }}>
+                      {it.name}
+                    </Text>
+                    <Text style={{ color: MERCHANT_COLORS.textSecondary, fontSize: 13, marginRight: 10 }}>
+                      ฿{it.price}
+                    </Text>
+                    <Text style={{ color: selected ? '#047857' : '#94A3B8', fontSize: 16, ...makeFontStyle('900') }}>
+                      {selected ? '☑' : '☐'}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+            <TouchableOpacity
+              style={[styles.toolbarBtn, styles.toolbarAddBtn, { marginTop: 10, paddingVertical: 12 }]}
+              onPress={() => setPromoMenuPickerOpen(false)}
+            >
+              <Text style={styles.toolbarAddLabel}>ตกลง ({promoTargetMenuIds.length} เมนู)</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
       </Modal>
     </SafeAreaView>
   );
@@ -2654,5 +3312,249 @@ const styles = StyleSheet.create({
     paddingTop: 12,
     borderTopWidth: 1,
     borderTopColor: MERCHANT_COLORS.divider,
+  },
+  promoInfoBanner: {
+    backgroundColor: '#FEF9C3',
+    borderWidth: 1,
+    borderColor: '#FDE047',
+    borderRadius: 12,
+    padding: 12,
+    gap: 2,
+  },
+  promoInfoTitle: {
+    color: '#854D0E',
+    fontSize: 13.5,
+    ...makeFontStyle('800'),
+  },
+  promoInfoSub: {
+    color: '#713F12',
+    fontSize: 11.5,
+    lineHeight: 16,
+  },
+  promoKpiRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  promoKpiCard: {
+    flex: 1,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 12,
+    paddingVertical: 10,
+    paddingHorizontal: 8,
+    alignItems: 'center',
+    gap: 2,
+  },
+  promoKpiNum: {
+    fontSize: 19,
+    color: '#0F172A',
+    ...makeFontStyle('900'),
+  },
+  promoKpiLabel: {
+    fontSize: 11,
+    color: '#64748B',
+    ...makeFontStyle('700'),
+  },
+  promoEmptyCard: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 14,
+    padding: 28,
+    alignItems: 'center',
+    gap: 6,
+  },
+  promoEmptyTitle: {
+    fontSize: 15,
+    color: '#0F172A',
+    ...makeFontStyle('800'),
+  },
+  promoEmptySub: {
+    fontSize: 12.5,
+    color: '#64748B',
+    textAlign: 'center',
+    lineHeight: 18,
+  },
+  promoCard: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 14,
+    padding: 14,
+    gap: 8,
+  },
+  promoCardTop: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    gap: 10,
+  },
+  promoTypeBadge: {
+    backgroundColor: '#DCFCE7',
+    borderWidth: 1,
+    borderColor: '#86EFAC',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 999,
+  },
+  promoTypeBadgeText: {
+    color: '#047857',
+    fontSize: 11,
+    ...makeFontStyle('800'),
+  },
+  promoExpiredBadge: {
+    backgroundColor: '#FEE2E2',
+    borderWidth: 1,
+    borderColor: '#FCA5A5',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 999,
+  },
+  promoExpiredBadgeText: {
+    color: '#DC2626',
+    fontSize: 11,
+    ...makeFontStyle('800'),
+  },
+  promoCardTitle: {
+    fontSize: 15,
+    color: '#0F172A',
+    ...makeFontStyle('800'),
+  },
+  promoCardRule: {
+    fontSize: 13,
+    color: '#047857',
+    ...makeFontStyle('700'),
+  },
+  promoCardDesc: {
+    fontSize: 12,
+    color: '#475569',
+  },
+  promoCardDate: {
+    fontSize: 11.5,
+    color: '#64748B',
+  },
+  promoStatsBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+  },
+  promoStatText: {
+    fontSize: 12,
+    color: '#334155',
+    ...makeFontStyle('700'),
+  },
+  promoStatDot: {
+    color: '#94A3B8',
+  },
+  promoCardActions: {
+    flexDirection: 'row',
+    gap: 8,
+    paddingTop: 4,
+  },
+  promoEditBtn: {
+    flex: 1,
+    backgroundColor: '#FEF9C3',
+    borderWidth: 1,
+    borderColor: '#FACC15',
+    borderRadius: 9,
+    paddingVertical: 8,
+    alignItems: 'center',
+  },
+  promoEditBtnText: {
+    color: '#0F172A',
+    fontSize: 12.5,
+    ...makeFontStyle('800'),
+  },
+  promoDelBtn: {
+    flex: 1,
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    borderRadius: 9,
+    paddingVertical: 8,
+    alignItems: 'center',
+  },
+  promoDelBtnText: {
+    color: '#DC2626',
+    fontSize: 12.5,
+    ...makeFontStyle('800'),
+  },
+  promoTypeGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  promoTypeCell: {
+    width: '48%',
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 12,
+    padding: 10,
+    gap: 2,
+  },
+  promoTypeCellActive: {
+    backgroundColor: '#FEF9C3',
+    borderColor: '#EAB308',
+  },
+  promoTypeCellTitle: {
+    fontSize: 13.5,
+    color: '#0F172A',
+    ...makeFontStyle('800'),
+  },
+  promoTypeCellTitleActive: {
+    color: '#854D0E',
+  },
+  promoTypeCellSub: {
+    fontSize: 11.5,
+    color: '#64748B',
+  },
+  promoSelectBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    gap: 8,
+  },
+  promoSelectBtnText: {
+    flex: 1,
+    fontSize: 13.5,
+    color: '#0F172A',
+  },
+  promoPickerOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(15,23,42,0.45)',
+    justifyContent: 'flex-end',
+  },
+  promoPickerSheet: {
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    padding: 16,
+  },
+  promoPickerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 11,
+    paddingHorizontal: 10,
+    borderRadius: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F1F5F9',
+  },
+  promoPickerRowActive: {
+    backgroundColor: '#ECFDF5',
   },
 });

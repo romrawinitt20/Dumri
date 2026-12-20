@@ -372,6 +372,9 @@ Deno.serve(async (req: Request) => {
           }
         }
 
+        const hadLegacyPasswordHash =
+          !isNewUser && Boolean(String(targetUser.password_hash || "").trim());
+
         if (!roleAuthUid) {
           const randomPwd = `${crypto.randomUUID()}${crypto.randomUUID()}`;
           const createPayload = {
@@ -404,6 +407,19 @@ Deno.serve(async (req: Request) => {
             .update({ auth_uid: roleAuthUid, updated_at: nowIso })
             .eq("id", targetUser.id);
           targetUser = { ...targetUser, auth_uid: roleAuthUid };
+        }
+
+        if (hadLegacyPasswordHash && roleAuthUid) {
+          const rotatedPwd = `${crypto.randomUUID()}${crypto.randomUUID()}`;
+          await admin
+            .from("users")
+            .update({ password_hash: "", updated_at: nowIso })
+            .eq("id", targetUser.id);
+          await admin.auth.admin
+            .updateUserById(roleAuthUid, { password: rotatedPwd })
+            .catch(() => {});
+          await admin.auth.admin.signOut(roleAuthUid, "global").catch(() => {});
+          targetUser = { ...targetUser, password_hash: "" };
         }
 
         const { data: linkData, error: linkErr } = await admin.auth.admin.generateLink({
@@ -464,8 +480,17 @@ Deno.serve(async (req: Request) => {
 
       // Case 1: Existing user already bound to this exact role
       if (byUid && String(byUid.role || "") === safeNewRole) {
-        if (byUid.status === "banned") {
-          return json({ ok: false, error: "บัญชีของคุณถูกแบนถาวร" }, 403);
+        if (byUid.status === "banned" || byUid.status === "suspended") {
+          return json(
+            {
+              ok: false,
+              error:
+                byUid.status === "banned"
+                  ? "บัญชีของคุณถูกแบนถาวร"
+                  : "บัญชีของคุณถูกระงับสิทธิ์การใช้งานชั่วคราว",
+            },
+            403
+          );
         }
         const updates: Record<string, any> = { last_login_at: nowIso, updated_at: nowIso };
         if (!byUid.avatar_url && avatarUrl) updates.avatar_url = avatarUrl;
@@ -513,8 +538,17 @@ Deno.serve(async (req: Request) => {
         let isNewRoleAccount = false;
 
         if (targetUser) {
-          if (targetUser.status === "banned") {
-            return json({ ok: false, error: "บัญชีของคุณถูกแบนถาวร" }, 403);
+          if (targetUser.status === "banned" || targetUser.status === "suspended") {
+            return json(
+              {
+                ok: false,
+                error:
+                  targetUser.status === "banned"
+                    ? "บัญชีของคุณถูกแบนถาวร"
+                    : "บัญชีของคุณถูกระงับสิทธิ์การใช้งานชั่วคราว",
+              },
+              403
+            );
           }
           const updates: Record<string, any> = { last_login_at: nowIso, updated_at: nowIso };
           if (!targetUser.avatar_url && avatarUrl) updates.avatar_url = avatarUrl;
@@ -581,8 +615,17 @@ Deno.serve(async (req: Request) => {
       // Case 3: Fresh OAuth uid (not yet bound to any public.users row)
       const existingUser = await findExistingUserForRole();
       if (existingUser) {
-        if (existingUser.status === "banned") {
-          return json({ ok: false, error: "บัญชีของคุณถูกแบนถาวร" }, 403);
+        if (existingUser.status === "banned" || existingUser.status === "suspended") {
+          return json(
+            {
+              ok: false,
+              error:
+                existingUser.status === "banned"
+                  ? "บัญชีของคุณถูกแบนถาวร"
+                  : "บัญชีของคุณถูกระงับสิทธิ์การใช้งานชั่วคราว",
+            },
+            403
+          );
         }
         const updates: Record<string, any> = { last_login_at: nowIso, updated_at: nowIso };
         if (!existingUser.auth_uid) updates.auth_uid = authUid;
@@ -1040,6 +1083,20 @@ Deno.serve(async (req: Request) => {
     // =========================================================================
     // ACTION 6: Super Admin creates / updates / toggles / deletes Read-Only Investor
     // =========================================================================
+    const sanitizeInvestorPermissions = (raw: any) => ({
+      "investor.read": true,
+      "usage.read": raw && typeof raw === "object" && "usage.read" in raw ? raw["usage.read"] !== false : true,
+      "users.verify": raw && typeof raw === "object" ? raw["users.verify"] === true : false,
+      "complaints.manage": raw && typeof raw === "object" ? raw["complaints.manage"] === true : false,
+    });
+    const sanitizeInvestorAreaScope = (raw: any, fallback: any = { mode: "all" }) => {
+      if (!raw || typeof raw !== "object") return fallback;
+      const mode = String(raw.mode || "all").toLowerCase();
+      if (mode === "province" && Array.isArray(raw.province_codes) && raw.province_codes.length > 0) return raw;
+      if (mode === "districts" && Array.isArray(raw.district_codes) && raw.district_codes.length > 0) return raw;
+      return { mode: "all" };
+    };
+
     if (action === "owner_create_investor") {
       const fullName = String(body?.full_name || "").trim();
       const phone = normalizePhone(body?.phone || "");
@@ -1142,8 +1199,8 @@ Deno.serve(async (req: Request) => {
         p_password: password,
       });
 
-      const cleanPerms = { "investor.read": true };
-      const areaScope = { mode: "all" };
+      const cleanPerms = sanitizeInvestorPermissions(body?.permissions);
+      const areaScope = sanitizeInvestorAreaScope(body?.area_scope, { mode: "all" });
       const { error: apErr } = await admin.from("admin_profiles").upsert(
         {
           user_id: insertedUser.id,
@@ -1211,7 +1268,7 @@ Deno.serve(async (req: Request) => {
 
       const [{ data: targetUser }, { data: targetAp }, { data: targetShare }] = await Promise.all([
         admin.from("users").select("id, auth_uid, full_name, phone, email, status").eq("id", targetUserId).maybeSingle(),
-        admin.from("admin_profiles").select("user_id, admin_level, sub_role, is_active").eq("user_id", targetUserId).maybeSingle(),
+        admin.from("admin_profiles").select("user_id, admin_level, sub_role, permissions, area_scope, is_active").eq("user_id", targetUserId).maybeSingle(),
         admin.from("investor_shareholders").select("*").eq("user_id", targetUserId).maybeSingle(),
       ]);
 
@@ -1272,11 +1329,21 @@ Deno.serve(async (req: Request) => {
         });
       }
 
+      const nextPerms =
+        body?.permissions && typeof body.permissions === "object"
+          ? sanitizeInvestorPermissions({ ...(targetAp.permissions || {}), ...body.permissions })
+          : sanitizeInvestorPermissions(targetAp.permissions);
+      const nextAreaScope =
+        body?.area_scope && typeof body.area_scope === "object"
+          ? sanitizeInvestorAreaScope(body.area_scope, targetAp.area_scope || { mode: "all" })
+          : (targetAp.area_scope || { mode: "all" });
+
       const { error: apErr } = await admin
         .from("admin_profiles")
         .update({
           sub_role: "investor",
-          permissions: { "investor.read": true },
+          permissions: nextPerms,
+          area_scope: nextAreaScope,
           is_active: isActive,
           updated_at: new Date().toISOString(),
         })
@@ -1312,6 +1379,8 @@ Deno.serve(async (req: Request) => {
         target_user_id: targetUserId,
         target_name: fullName,
         action: "ADMIN_PERMISSIONS_UPDATED",
+        old_permissions: targetAp.permissions || { "investor.read": true },
+        new_permissions: nextPerms,
         old_summary: `${targetShare.share_percent}% • ${targetUser.email}`,
         new_summary: `ผู้ลงทุน (${sharePercent}% • ${isActive ? "เปิดใช้งาน" : "ระงับชั่วคราว"})`,
       });

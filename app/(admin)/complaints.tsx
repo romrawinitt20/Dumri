@@ -25,6 +25,7 @@ import {
   getComplaintStatusLabel,
 } from '../../src/services/complaintService';
 import { formatAdminAreaScope } from '../../src/constants/thaiGeography';
+import { getDefaultAdminRoute } from '../../src/utils/adminRoleGuard';
 import {
   SuperAdminZoneFilterBar,
   useSuperAdminZoneFilter,
@@ -160,6 +161,7 @@ export default function AdminComplaintsScreen() {
 
   useFocusEffect(
     useCallback(() => {
+      if (!canHandleComplaints) return;
       let cancelled = false;
       const initAndMarkSeen = async () => {
         try {
@@ -204,6 +206,7 @@ export default function AdminComplaintsScreen() {
       (adminAccess?.area_scope?.province_codes || []).join(','),
       (adminAccess?.area_scope?.district_codes || []).join(','),
       zoneFilterKey,
+      canHandleComplaints,
     ])
   );
 
@@ -411,12 +414,15 @@ export default function AdminComplaintsScreen() {
       <SafeAreaView edges={['top']} style={styles.safe}>
         <View style={styles.deniedBox}>
           <TabIcon name="bell" size={44} color="#EF4444" />
-          <Text style={styles.deniedTitle}>เฉพาะแอดมินรับเรื่องร้องเรียน / Super Admin</Text>
+          <Text style={styles.deniedTitle}>เฉพาะแอดมินรับเรื่องร้องเรียน / ผู้ถือหุ้นที่ได้รับสิทธิ์ / Super Admin</Text>
           <Text style={styles.deniedSub}>
-            บัญชีแอดมินตรวจสอบใช้สำหรับตรวจเอกสารร้านค้าและไรเดอร์ ไม่สามารถเข้าถึงศูนย์รับเรื่องร้องเรียนได้
+            บัญชีของคุณยังไม่ได้รับสิทธิ์ช่วยจัดการเรื่องร้องเรียน กรุณาติดต่อ Super Admin เพื่อเปิดสิทธิ์
           </Text>
-          <TouchableOpacity style={styles.deniedBtn} onPress={() => router.replace('/(admin)/verify')}>
-            <Text style={styles.deniedBtnText}>ไปยังหน้าตรวจอนุมัติ</Text>
+          <TouchableOpacity
+            style={styles.deniedBtn}
+            onPress={() => router.replace(getDefaultAdminRoute(adminAccess) as any)}
+          >
+            <Text style={styles.deniedBtnText}>กลับหน้าหลักของคุณ</Text>
           </TouchableOpacity>
         </View>
       </SafeAreaView>
@@ -432,7 +438,10 @@ export default function AdminComplaintsScreen() {
           style={{ flex: 1 }}
         />
         <View style={styles.headerActions}>
-          <TouchableOpacity style={styles.iconBtn} onPress={() => router.replace('/(admin)')}>
+          <TouchableOpacity
+            style={styles.iconBtn}
+            onPress={() => router.replace(getDefaultAdminRoute(adminAccess) as any)}
+          >
             <WhiteHomeIcon size={20} />
           </TouchableOpacity>
           <TouchableOpacity
@@ -468,7 +477,9 @@ export default function AdminComplaintsScreen() {
           <View style={styles.scopeBanner}>
             <TabIcon name="mapPin" size={18} color="#0F172A" />
             <Text style={styles.scopeBannerText}>
-              แสดงเฉพาะเรื่องร้องเรียนและประสานงานในเขตพื้นที่ที่คุณดูแล ({formatAdminAreaScope(adminAccess?.area_scope)})
+              {adminAccess?.sub_role === 'investor'
+                ? `พื้นที่รับผิดชอบผู้ถือหุ้น: ${formatAdminAreaScope(adminAccess?.area_scope)} (แสดงเฉพาะเคสในเขตที่ได้รับมอบหมาย)`
+                : `แสดงเฉพาะเรื่องร้องเรียนและประสานงานในเขตพื้นที่ที่คุณดูแล (${formatAdminAreaScope(adminAccess?.area_scope)})`}
             </Text>
           </View>
         )}

@@ -40,6 +40,8 @@ export default function AdminCommunitySosOversightScreen() {
   const canVerify = AdminManagementService.hasCapability(adminAccess, 'verify_entities');
   const canComplaints = AdminManagementService.hasCapability(adminAccess, 'handle_complaints');
 
+  const canManageSos = canComplaints || isSuperAdmin;
+  const hasAnyAccess = canVerify || canManageSos;
   const [activeTab, setActiveTab] = useState<'providers' | 'sos'>(
     canVerify ? 'providers' : 'sos'
   );
@@ -55,7 +57,7 @@ export default function AdminCommunitySosOversightScreen() {
   const [printTracks, setPrintTracks] = useState<SosTrackPoint[]>([]);
 
   const loadData = useCallback(async () => {
-    if (adminAccess?.sub_role === 'investor') {
+    if (!hasAnyAccess || adminAccess?.sub_role === 'investor') {
       setLoading(false);
       return;
     }
@@ -87,15 +89,19 @@ export default function AdminCommunitySosOversightScreen() {
     } finally {
       setLoading(false);
     }
-  }, [canVerify, canComplaints, isSuperAdmin, providerFilter]);
+  }, [hasAnyAccess, adminAccess?.sub_role, canVerify, canComplaints, isSuperAdmin, providerFilter]);
 
   useEffect(() => {
     if (adminAccess?.sub_role === 'investor') {
       router.replace('/(admin)/investor' as any);
       return;
     }
+    if (!hasAnyAccess) {
+      setLoading(false);
+      return;
+    }
     loadData();
-  }, [adminAccess?.sub_role, loadData, router]);
+  }, [adminAccess?.sub_role, hasAnyAccess, loadData, router]);
 
   const handleReviewProvider = async (
     providerId: number,
@@ -169,6 +175,40 @@ export default function AdminCommunitySosOversightScreen() {
 
   if (adminAccess?.sub_role === 'investor') return null;
 
+  if (!hasAnyAccess) {
+    return (
+      <SafeAreaView edges={['top', 'bottom']} style={styles.safeArea}>
+        <View style={styles.topHeader}>
+          <TouchableOpacity
+            style={styles.backBtn}
+            onPress={() => {
+              if (router.canGoBack()) {
+                router.back();
+              } else {
+                router.replace('/(admin)' as any);
+              }
+            }}
+            activeOpacity={0.75}
+          >
+            <Text style={styles.backText}>←</Text>
+          </TouchableOpacity>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.headerTitle}>ศูนย์กำกับบริการชุมชน & SOS</Text>
+          </View>
+        </View>
+        <View style={[styles.centerBox, { padding: 24 }]}>
+          <Text style={{ fontSize: 36, marginBottom: 10 }}>🔒</Text>
+          <Text style={[styles.cardTitle, { textAlign: 'center', marginBottom: 6 }]}>
+            ไม่มีสิทธิ์เข้าถึงหน้านี้
+          </Text>
+          <Text style={[styles.emptyText, { textAlign: 'center' }]}>
+            ต้องได้รับสิทธิ์ตรวจสอบ KYC (verify_entities) หรือจัดการเหตุร้องเรียน/SOS (handle_complaints) จาก Super Admin เท่านั้น
+          </Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.safeArea}>
       <View style={styles.topHeader}>
@@ -188,24 +228,28 @@ export default function AdminCommunitySosOversightScreen() {
         </TouchableOpacity>
       </View>
 
-      {/* Primary Two Tabs */}
+      {/* Primary Tabs (gated by capability) */}
       <View style={styles.tabRow}>
-        <TouchableOpacity
-          style={[styles.tabBtn, activeTab === 'providers' && styles.tabBtnActive]}
-          onPress={() => setActiveTab('providers')}
-        >
-          <Text style={[styles.tabText, activeTab === 'providers' && styles.tabTextActive]}>
-            🛡️ ช่าง & อาสากู้ชีพ ({pendingCount})
-          </Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={[styles.tabBtn, activeTab === 'sos' && styles.tabBtnActive]}
-          onPress={() => setActiveTab('sos')}
-        >
-          <Text style={[styles.tabText, activeTab === 'sos' && styles.tabTextActive]}>
-            🚑 เฝ้าดู SOS & หลักฐาน ({incidents.length})
-          </Text>
-        </TouchableOpacity>
+        {canVerify && (
+          <TouchableOpacity
+            style={[styles.tabBtn, activeTab === 'providers' && styles.tabBtnActive]}
+            onPress={() => setActiveTab('providers')}
+          >
+            <Text style={[styles.tabText, activeTab === 'providers' && styles.tabTextActive]}>
+              🛡️ ช่าง & อาสากู้ชีพ ({pendingCount})
+            </Text>
+          </TouchableOpacity>
+        )}
+        {canManageSos && (
+          <TouchableOpacity
+            style={[styles.tabBtn, activeTab === 'sos' && styles.tabBtnActive]}
+            onPress={() => setActiveTab('sos')}
+          >
+            <Text style={[styles.tabText, activeTab === 'sos' && styles.tabTextActive]}>
+              🚑 เฝ้าดู SOS & หลักฐาน ({incidents.length})
+            </Text>
+          </TouchableOpacity>
+        )}
       </View>
 
       <ScrollView
@@ -280,16 +324,28 @@ export default function AdminCommunitySosOversightScreen() {
                   </View>
 
                   <View style={styles.actionRow}>
-                    {item.verification_status !== 'approved' && (
+                    {canVerify && item.verification_status !== 'approved' && (
                       <TouchableOpacity
                         style={styles.approveBtn}
-                        onPress={() => handleReviewProvider(item.id, 'approve')}
+                        onPress={() => {
+                          showAlert(
+                            'ยืนยันอนุมัติ + ลบรูปบัตรประชาชน',
+                            `ต้องการอนุมัติ "${item.display_name}" และลบรูปบัตรประชาชนออกจากคลังถาวรตามกฎ 16A ใช่หรือไม่?`,
+                            [
+                              { text: 'ยกเลิก', style: 'cancel' },
+                              {
+                                text: 'ยืนยันอนุมัติ',
+                                onPress: () => handleReviewProvider(item.id, 'approve'),
+                              },
+                            ]
+                          );
+                        }}
                         disabled={busyId === item.id}
                       >
                         <Text style={styles.approveBtnText}>✅ อนุมัติ + ลบรูปบัตร 16A</Text>
                       </TouchableOpacity>
                     )}
-                    {item.verification_status === 'pending' && (
+                    {canVerify && item.verification_status === 'pending' && (
                       <TouchableOpacity
                         style={styles.rejectBtn}
                         onPress={() => handleReviewProvider(item.id, 'reject')}
@@ -298,10 +354,23 @@ export default function AdminCommunitySosOversightScreen() {
                         <Text style={styles.rejectBtnText}>ส่งแก้ไข</Text>
                       </TouchableOpacity>
                     )}
-                    {item.verification_status !== 'banned_deposit_violation' && (
+                    {canVerify && item.verification_status !== 'banned_deposit_violation' && (
                       <TouchableOpacity
                         style={styles.banBtn}
-                        onPress={() => handleReviewProvider(item.id, 'ban_deposit')}
+                        onPress={() => {
+                          showAlert(
+                            'ยืนยันแบนถาวรผู้เก็บมัดจำ',
+                            `ต้องการแบนถาวร "${item.display_name}" กรณีละเมิดห้ามเก็บมัดจำใช่หรือไม่?`,
+                            [
+                              { text: 'ยกเลิก', style: 'cancel' },
+                              {
+                                text: 'ยืนยันแบนถาวร',
+                                style: 'destructive',
+                                onPress: () => handleReviewProvider(item.id, 'ban_deposit'),
+                              },
+                            ]
+                          );
+                        }}
                         disabled={busyId === item.id}
                       >
                         <Text style={styles.banBtnText}>⛔ แบนมัดจำ</Text>
@@ -335,7 +404,23 @@ export default function AdminCommunitySosOversightScreen() {
             </View>
 
             {isSuperAdmin && (
-              <TouchableOpacity style={styles.pdpaBtn} onPress={handlePurgeExpiredPdpa}>
+              <TouchableOpacity
+                style={styles.pdpaBtn}
+                onPress={() => {
+                  showAlert(
+                    'ยืนยันล้างข้อมูล PDPA 90 วัน',
+                    'ระบบจะลบเคส SOS ปกติที่ครบกำหนด 90 วันออกถาวร (เว้นเคสที่ติด Legal Hold) ยืนยันดำเนินการใช่หรือไม่?',
+                    [
+                      { text: 'ยกเลิก', style: 'cancel' },
+                      {
+                        text: 'ยืนยันล้างข้อมูล',
+                        style: 'destructive',
+                        onPress: () => handlePurgeExpiredPdpa(),
+                      },
+                    ]
+                  );
+                }}
+              >
                 <Text style={styles.pdpaBtnText}>
                   🧹 ล้างเคสปกติที่ครบกำหนด PDPA 90 วัน (เว้นเคส Legal Hold)
                 </Text>
@@ -373,10 +458,23 @@ export default function AdminCommunitySosOversightScreen() {
                     >
                       <Text style={styles.pdfBtnText}>📄 Export หลักฐาน PDF</Text>
                     </TouchableOpacity>
-                    {inc.status !== 'false_alarm' && (
+                    {canManageSos && inc.status !== 'false_alarm' && (
                       <TouchableOpacity
                         style={styles.banBtn}
-                        onPress={() => handleFlagFalseAlarmBan(inc)}
+                        onPress={() => {
+                          showAlert(
+                            'ยืนยันแบนเหตุเท็จ + Legal Hold',
+                            `ต้องการแบนเบอร์และ Device ID ของเคส ${inc.incident_code} พร้อมล็อกหลักฐานถาวรใช่หรือไม่?`,
+                            [
+                              { text: 'ยกเลิก', style: 'cancel' },
+                              {
+                                text: 'ยืนยันแบน + Hold',
+                                style: 'destructive',
+                                onPress: () => handleFlagFalseAlarmBan(inc),
+                              },
+                            ]
+                          );
+                        }}
                         disabled={busyId === inc.id}
                       >
                         <Text style={styles.banBtnText}>⛔ แบนเหตุเท็จ + Hold</Text>

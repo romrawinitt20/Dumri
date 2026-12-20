@@ -304,7 +304,12 @@ export default function CommunityAgreementChatScreen() {
     return (
       <SafeAreaView edges={['top', 'bottom']} style={styles.safeArea}>
         <View style={styles.header}>
-          <TouchableOpacity style={styles.backBtn} onPress={() => router.back()}>
+          <TouchableOpacity
+            style={styles.backBtn}
+            onPress={() =>
+              router.canGoBack() ? router.back() : router.replace('/(customer)' as any)
+            }
+          >
             <Text style={styles.backText}>←</Text>
           </TouchableOpacity>
           <Text style={styles.headerTitle}>ห้องข้อตกลงบริการชุมชน</Text>
@@ -320,7 +325,12 @@ export default function CommunityAgreementChatScreen() {
     return (
       <SafeAreaView edges={['top', 'bottom']} style={styles.safeArea}>
         <View style={styles.header}>
-          <TouchableOpacity style={styles.backBtn} onPress={() => router.back()}>
+          <TouchableOpacity
+            style={styles.backBtn}
+            onPress={() =>
+              router.canGoBack() ? router.back() : router.replace('/(customer)' as any)
+            }
+          >
             <Text style={styles.backText}>←</Text>
           </TouchableOpacity>
           <Text style={styles.headerTitle}>ห้องข้อตกลงบริการชุมชน</Text>
@@ -346,7 +356,12 @@ export default function CommunityAgreementChatScreen() {
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.safeArea}>
       <View style={styles.header}>
-        <TouchableOpacity style={styles.backBtn} onPress={() => router.back()}>
+        <TouchableOpacity
+          style={styles.backBtn}
+          onPress={() =>
+            router.canGoBack() ? router.back() : router.replace('/(customer)' as any)
+          }
+        >
           <Text style={styles.backText}>←</Text>
         </TouchableOpacity>
         <View style={{ flex: 1 }}>
@@ -372,7 +387,24 @@ export default function CommunityAgreementChatScreen() {
         <View style={styles.noDepositBox}>
           <Text style={styles.noDepositText}>{COMMUNITY_NO_DEPOSIT_BANNER_TH}</Text>
           {isCustomer && !agreement.deposit_violation_reported && (
-            <TouchableOpacity style={styles.reportDepositBtn} onPress={handleReportDeposit} disabled={actionBusy}>
+            <TouchableOpacity
+              style={styles.reportDepositBtn}
+              onPress={() => {
+                showAlert(
+                  'ยืนยันแจ้งช่างเรียกเก็บมัดจำ',
+                  'การแจ้งนี้จะส่งรายงานให้แอดมินตรวจสอบและอาจนำไปสู่การแบนบัญชีถาวร ยืนยันดำเนินการใช่หรือไม่?',
+                  [
+                    { text: 'ยกเลิก', style: 'cancel' },
+                    {
+                      text: 'ยืนยันรายงาน',
+                      style: 'destructive',
+                      onPress: handleReportDeposit,
+                    },
+                  ]
+                );
+              }}
+              disabled={actionBusy}
+            >
               <Text style={styles.reportDepositText}>🚨 แจ้งช่างเรียกเก็บมัดจำ (ลบบัญชี)</Text>
             </TouchableOpacity>
           )}
@@ -432,7 +464,24 @@ export default function CommunityAgreementChatScreen() {
                   <Text style={styles.acceptBtnText}>📸 ส่งหลักฐานจบงานให้ลูกค้ารีวิว</Text>
                 </TouchableOpacity>
 
-                <TouchableOpacity style={styles.noShowBtn} onPress={handleReportNoShow} disabled={actionBusy}>
+                <TouchableOpacity
+                  style={styles.noShowBtn}
+                  onPress={() => {
+                    showAlert(
+                      'ยืนยันแจ้งลูกค้าไม่รับสาย/เบี้ยวงาน',
+                      'ระบบจะตรวจสอบ GPS จริงและประวัติการโทรก่อนบันทึก Strike ยืนยันส่งรายงานใช่หรือไม่?',
+                      [
+                        { text: 'ยกเลิก', style: 'cancel' },
+                        {
+                          text: 'ยืนยันรายงาน',
+                          style: 'destructive',
+                          onPress: handleReportNoShow,
+                        },
+                      ]
+                    );
+                  }}
+                  disabled={actionBusy}
+                >
                   <Text style={styles.noShowBtnText}>
                     ⚠️ ถึงจุดนัดแล้วลูกค้าไม่รับสาย/เบี้ยวงาน (จับ GPS จริง)
                   </Text>

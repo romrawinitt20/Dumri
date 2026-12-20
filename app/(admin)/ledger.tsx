@@ -8,13 +8,13 @@ import {
   ActivityIndicator,
   RefreshControl,
   TouchableOpacity,
-  Alert,
   Modal,
   TextInput,
   Image,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
+import { showAlert } from '../../src/utils/alert';
 import { getDefaultAdminRoute } from '../../src/utils/adminRoleGuard';
 import { supabase } from '../../src/lib/supabase';
 import { useAuth } from '../../src/context/AuthContext';
@@ -366,7 +366,7 @@ export default function AdminLedgerScreen() {
       setRejectTargetTopup(null);
       setRejectTopupReason('');
       await loadData();
-      Alert.alert(
+      showAlert(
         decision === 'approved' ? '✅ อนุมัติเติมเครดิตสำเร็จ!' : '❌ ปฏิเสธคำขอเติมเครดิตแล้ว',
         decision === 'approved'
           ? `เติมเครดิต +฿${Number(item.amount).toLocaleString()} ให้ ${item.rider_name || `ไรเดอร์ #${item.rider_id}`} แล้ว${
@@ -377,7 +377,7 @@ export default function AdminLedgerScreen() {
           : `ปฏิเสธคำขอ ${item.request_code} และแจ้งเตือนไรเดอร์แล้ว`
       );
     } catch (err: any) {
-      Alert.alert('ดำเนินการไม่สำเร็จ', err?.message || 'กรุณาลองใหม่อีกครั้ง');
+      showAlert('ดำเนินการไม่สำเร็จ', err?.message || 'กรุณาลองใหม่อีกครั้ง');
     } finally {
       setReviewingTopupId(null);
     }
@@ -399,16 +399,16 @@ export default function AdminLedgerScreen() {
       });
 
       if (error) {
-        Alert.alert('แจ้งเตือน', error.message);
+        showAlert('แจ้งเตือน', error.message);
       } else {
-        Alert.alert(
+        showAlert(
           'ตัดรอบบิลสำเร็จ!',
           `สร้างรอบบิลร้านค้าจำนวน ${data?.length || 0} รายการ (รอบเวลาโอนสุทธิ 10:00 - 12:00 น.)`
         );
         await loadData();
       }
     } catch (err: any) {
-      Alert.alert('ข้อผิดพลาด', err.message);
+      showAlert('ข้อผิดพลาด', err.message);
     } finally {
       setGeneratingInvoices(false);
     }
@@ -417,7 +417,7 @@ export default function AdminLedgerScreen() {
   const handleConfirmPayout = async () => {
     if (!selectedInvoice) return;
     if (!payoutRef.trim()) {
-      Alert.alert('ข้อมูลไม่ครบ', 'กรุณาระบุเลขที่อ้างอิงการโอนเงิน (เช่น เลขที่สลิปธนาคาร)');
+      showAlert('ข้อมูลไม่ครบ', 'กรุณาระบุเลขที่อ้างอิงการโอนเงิน (เช่น เลขที่สลิปธนาคาร)');
       return;
     }
 
@@ -430,16 +430,16 @@ export default function AdminLedgerScreen() {
       });
 
       if (error) {
-        Alert.alert('แจ้งเตือน', error.message);
+        showAlert('แจ้งเตือน', error.message);
       } else {
-        Alert.alert('สำเร็จ', 'บันทึกการโอนเงินสุทธิให้ร้านค้าเรียบร้อยแล้ว');
+        showAlert('สำเร็จ', 'บันทึกการโอนเงินสุทธิให้ร้านค้าเรียบร้อยแล้ว');
         setSelectedInvoice(null);
         setPayoutRef('');
         setPayoutNote('');
         await loadData();
       }
     } catch (err: any) {
-      Alert.alert('ข้อผิดพลาด', err.message);
+      showAlert('ข้อผิดพลาด', err.message);
     } finally {
       setPayingInvoice(false);
     }
@@ -1542,7 +1542,21 @@ export default function AdminLedgerScreen() {
                             opacity: isBusy ? 0.6 : 1,
                           }}
                           disabled={isBusy}
-                          onPress={() => handleReviewRiderTopup(item, 'approved')}
+                          onPress={() => {
+                            showAlert(
+                              'ยืนยันอนุมัติเติมเครดิตไรเดอร์',
+                              `ต้องการอนุมัติเติมเครดิต ฿${Number(item.amount).toLocaleString()} ให้ ${
+                                item.rider_name || `ไรเดอร์ #${item.rider_id}`
+                              } (${item.request_code}) ใช่หรือไม่?\n\nกรุณาตรวจสอบยอดเงินเข้าบัญชีธนาคารจริงก่อนยืนยัน`,
+                              [
+                                { text: 'ยกเลิก', style: 'cancel' },
+                                {
+                                  text: 'ยืนยันอนุมัติ',
+                                  onPress: () => handleReviewRiderTopup(item, 'approved'),
+                                },
+                              ]
+                            );
+                          }}
                         >
                           {isBusy ? (
                             <ActivityIndicator color="#FFFFFF" size="small" />

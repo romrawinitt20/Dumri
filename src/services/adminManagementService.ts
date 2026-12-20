@@ -42,6 +42,7 @@ export function getPermissionsForSubRole(subRole: AdminSubRole): AdminPermission
       'withdrawals.approve': true,
       'admins.manage': true,
       'investor.read': true,
+      'usage.read': true,
     };
   }
   if (subRole === 'investor') {
@@ -58,6 +59,7 @@ export function getPermissionsForSubRole(subRole: AdminSubRole): AdminPermission
       'withdrawals.approve': false,
       'admins.manage': false,
       'investor.read': true,
+      'usage.read': true,
     };
   }
   if (subRole === 'verifier') {
@@ -73,6 +75,7 @@ export function getPermissionsForSubRole(subRole: AdminSubRole): AdminPermission
       'finance.read': false,
       'withdrawals.approve': false,
       'admins.manage': false,
+      'usage.read': true,
     };
   }
   return {
@@ -87,6 +90,7 @@ export function getPermissionsForSubRole(subRole: AdminSubRole): AdminPermission
     'finance.read': false,
     'withdrawals.approve': false,
     'admins.manage': false,
+    'usage.read': true,
   };
 }
 
@@ -143,7 +147,18 @@ function mapDbAdminRow(row: any): AdminAccountRecord | null {
       subRole === 'super_admin'
         ? getPermissionsForSubRole('super_admin')
         : subRole === 'investor'
-        ? getPermissionsForSubRole('investor')
+        ? {
+            ...getPermissionsForSubRole('investor'),
+            'investor.read': true,
+            'usage.read':
+              row.permissions && typeof row.permissions === 'object' && 'usage.read' in row.permissions
+                ? row.permissions['usage.read'] !== false
+                : true,
+            'users.verify':
+              Boolean(row.permissions && typeof row.permissions === 'object' && row.permissions['users.verify'] === true),
+            'complaints.manage':
+              Boolean(row.permissions && typeof row.permissions === 'object' && row.permissions['complaints.manage'] === true),
+          }
         : {
             ...getPermissionsForSubRole(subRole),
             ...(row.permissions && typeof row.permissions === 'object' ? row.permissions : {}),
@@ -426,11 +441,17 @@ export class AdminManagementService {
       return true;
     }
     if (admin.sub_role === 'investor') {
-      return capability === 'view_investor_portal';
+      if (capability === 'view_investor_portal') return true;
+      if (capability === 'view_app_usage') return admin.permissions?.['usage.read'] !== false;
+      if (capability === 'verify_entities') return admin.permissions?.['users.verify'] === true;
+      if (capability === 'handle_complaints') return admin.permissions?.['complaints.manage'] === true;
+      return false;
     }
     switch (capability) {
       case 'view_overview':
         return true;
+      case 'view_app_usage':
+        return admin.permissions?.['usage.read'] !== false;
       case 'verify_entities':
         return admin.sub_role === 'verifier' && Boolean(admin.permissions?.['users.verify']);
       case 'handle_complaints':

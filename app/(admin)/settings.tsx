@@ -41,6 +41,7 @@ export default function AdminSettingsScreen() {
   const [policyTab, setPolicyTab] = useState<PolicyTab>('terms');
 
   const isSuperAdmin = adminAccess?.sub_role === 'super_admin';
+  const canAppUsage = AdminManagementService.hasCapability(adminAccess, 'view_app_usage');
   const canVerify = AdminManagementService.hasCapability(adminAccess, 'verify_entities');
   const canWithdraw = AdminManagementService.hasCapability(adminAccess, 'approve_withdrawals');
   const canComplaints = AdminManagementService.hasCapability(adminAccess, 'handle_complaints');
@@ -135,6 +136,18 @@ export default function AdminSettingsScreen() {
             iconColor: MERCHANT_COLORS.amber,
             tileBg: MERCHANT_COLORS.amberBg,
             onPress: () => router.push('/(admin)/complaints' as any),
+          },
+        ]
+      : []),
+    ...(canAppUsage
+      ? [
+          {
+            id: 'app_usage',
+            label: 'คนใช้งาน 3 แอป',
+            icon: 'analytics' as TabIconName,
+            iconColor: '#1D4ED8',
+            tileBg: '#DBEAFE',
+            onPress: () => router.push('/(admin)/app-usage' as any),
           },
         ]
       : []),

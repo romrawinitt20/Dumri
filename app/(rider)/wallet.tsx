@@ -9,13 +9,13 @@ import {
   ActivityIndicator,
   RefreshControl,
   TouchableOpacity,
-  Alert,
   Modal,
   TextInput,
   Image,
 } from 'react-native';
 import { useAuth } from '../../src/context/AuthContext';
 import { useRouter } from 'expo-router';
+import { showAlert } from '../../src/utils/alert';
 import { pickImageWithSourceChoice } from '../../src/utils/imagePickerHelper';
 import { supabase } from '../../src/lib/supabase';
 import { DemoStore, type DemoOrder } from '../../src/services/demoStore';
@@ -234,11 +234,11 @@ export default function RiderWalletScreen() {
     if (!riderId || isWithdrawingRef.current) return;
     const num = Number(withdrawAmount);
     if (!Number.isFinite(num) || num <= 0) {
-      Alert.alert('จำนวนเงินไม่ถูกต้อง', 'กรุณาระบุจำนวนเงินที่ต้องการถอน');
+      showAlert('จำนวนเงินไม่ถูกต้อง', 'กรุณาระบุจำนวนเงินที่ต้องการถอน');
       return;
     }
     if (num > withdrawableBalance) {
-      Alert.alert(
+      showAlert(
         'เกินยอดพร้อมถอนก่อนสรุปรายวัน',
         lockedTodayBalance > 0
           ? `ยอดพร้อมถอนขณะนี้คือ ฿${withdrawableBalance.toLocaleString()}\n(ยอดของวันนี้ ฿${lockedTodayBalance.toLocaleString()} จะถอนได้ในวันพรุ่งนี้หลัง 00:00 น.)`
@@ -250,7 +250,7 @@ export default function RiderWalletScreen() {
     const riderPhone = profile?.phone || '';
     const payoutAccount = riderProfileMeta.bankAccount || riderPhone;
     if (!payoutAccount) {
-      Alert.alert('ไม่พบข้อมูลบัญชีรับเงิน', 'กรุณาระบุเบอร์โทรศัพท์หรือบัญชีธนาคารในหน้าโปรไฟล์ไรเดอร์ก่อนแจ้งถอนเงิน');
+      showAlert('ไม่พบข้อมูลบัญชีรับเงิน', 'กรุณาระบุเบอร์โทรศัพท์หรือบัญชีธนาคารในหน้าโปรไฟล์ไรเดอร์ก่อนแจ้งถอนเงิน');
       return;
     }
 
@@ -281,12 +281,12 @@ export default function RiderWalletScreen() {
       setRiderWithdrawals(updatedList);
       setShowWithdrawModal(false);
       setWithdrawAmount('');
-      Alert.alert(
+      showAlert(
         'แจ้งถอนเงินสำเร็จ!',
         `ระบบส่งคำขอถอนเงินจำนวน ฿${num.toLocaleString()} ไปยังแอดมินแล้ว (รหัสคำขอ: ${newReq.id})\n\nระบบโอนเงินตามคำขอถอนในยอดก่อนสรุปรายวัน (ยอดของวันนี้จะปลดล็อกให้ถอนได้ในวันพรุ่งนี้หลัง 00:00 น.)`
       );
     } catch (err: any) {
-      Alert.alert('ข้อผิดพลาด', err.message);
+      showAlert('ข้อผิดพลาด', err.message);
     } finally {
       isWithdrawingRef.current = false;
       setWithdrawing(false);
@@ -310,7 +310,7 @@ export default function RiderWalletScreen() {
         );
       }
     } catch (err: any) {
-      Alert.alert('เลือกรูปสลิปไม่สำเร็จ', err?.message || 'กรุณาลองใหม่อีกครั้ง');
+      showAlert('เลือกรูปสลิปไม่สำเร็จ', err?.message || 'กรุณาลองใหม่อีกครั้ง');
     }
   };
 
@@ -318,11 +318,11 @@ export default function RiderWalletScreen() {
     if (!riderId) return;
     const num = Number(topUpAmount);
     if (!Number.isFinite(num) || num < 20 || num > 50000) {
-      Alert.alert('จำนวนเงินไม่ถูกต้อง', 'กรุณาระบุยอดเติมเครดิตตั้งแต่ ฿20 ถึง ฿50,000 บาทครับ');
+      showAlert('จำนวนเงินไม่ถูกต้อง', 'กรุณาระบุยอดเติมเครดิตตั้งแต่ ฿20 ถึง ฿50,000 บาทครับ');
       return;
     }
     if (!topUpSlipUri) {
-      Alert.alert('กรุณาแนบสลิปโอนเงิน', 'กรุณาโอนผ่านพร้อมเพย์ QR และแนบภาพสลิปเพื่อป้องกันการสร้างยอดเงินเท็จครับ');
+      showAlert('กรุณาแนบสลิปโอนเงิน', 'กรุณาโอนผ่านพร้อมเพย์ QR และแนบภาพสลิปเพื่อป้องกันการสร้างยอดเงินเท็จครับ');
       return;
     }
     try {
@@ -341,12 +341,12 @@ export default function RiderWalletScreen() {
       setTopUpSlipBase64(null);
       setTopUpRefNote('');
       await loadWalletData();
-      Alert.alert(
+      showAlert(
         'ส่งคำขอเติมเครดิตสำเร็จ! 💳',
         `รหัสคำขอ: ${created.request_code}\nยอดเติม: ฿${num.toLocaleString()}\n\nระบบตรวจสอบลายนิ้วมือสลิปกันซ้ำเรียบร้อยแล้ว แอดมินจะอนุมัติเติมเข้ากระเป๋าเครดิตให้ทันทีที่ตรวจยอดครับ`
       );
     } catch (err: any) {
-      Alert.alert('ส่งคำขอเติมเครดิตไม่สำเร็จ', err?.message || 'กรุณาลองใหม่อีกครั้ง');
+      showAlert('ส่งคำขอเติมเครดิตไม่สำเร็จ', err?.message || 'กรุณาลองใหม่อีกครั้ง');
     } finally {
       setSubmittingTopUp(false);
     }
@@ -355,11 +355,11 @@ export default function RiderWalletScreen() {
   const handleTransferEarningsToCredit = async () => {
     const num = Number(transferAmount);
     if (!Number.isFinite(num) || num <= 0) {
-      Alert.alert('จำนวนเงินไม่ถูกต้อง', 'กรุณาระบุจำนวนเงินที่ต้องการโยกเข้ากระเป๋าเครดิต');
+      showAlert('จำนวนเงินไม่ถูกต้อง', 'กรุณาระบุจำนวนเงินที่ต้องการโยกเข้ากระเป๋าเครดิต');
       return;
     }
     if (num > balance) {
-      Alert.alert(
+      showAlert(
         'ยอดกระเป๋ารายได้ไม่เพียงพอ',
         `กระเป๋ารายได้คงเหลือของคุณคือ ฿${balance.toLocaleString()}`
       );
@@ -371,12 +371,12 @@ export default function RiderWalletScreen() {
       setShowTransferModal(false);
       setTransferAmount('');
       await loadWalletData();
-      Alert.alert(
+      showAlert(
         'โยกเงินเข้ากระเป๋าเครดิตสำเร็จ! ⚡',
         `โยกเงิน ฿${res.transferredAmount.toLocaleString()} จากกระเป๋ารายได้ → กระเป๋าเครดิตรับงานเรียบร้อยแล้ว (ค่าธรรมเนียม 0฿)\nยอดเครดิตใหม่: ฿${res.newCreditBalance.toLocaleString()}`
       );
     } catch (err: any) {
-      Alert.alert('โยกเงินไม่สำเร็จ', err?.message || 'กรุณาลองใหม่อีกครั้ง');
+      showAlert('โยกเงินไม่สำเร็จ', err?.message || 'กรุณาลองใหม่อีกครั้ง');
     } finally {
       setTransferring(false);
     }

@@ -9193,7 +9193,7 @@ export function buildAreaScopeFromSelection(params: {
   provinceCodes?: string[];
   districtCodes?: string[];
 }): AdminAreaScope {
-  if (params.subRole === 'super_admin' || params.subRole === 'investor' || params.mode === 'all') {
+  if (params.subRole === 'super_admin' || params.mode === 'all') {
     if (params.subRole !== 'super_admin' && params.subRole !== 'investor') {
       throw new Error('เฉพาะ Super Admin เท่านั้นที่สามารถดูแลได้ทุกโซนทั่วประเทศ');
     }
@@ -9293,7 +9293,8 @@ export function buildAreaScopeFromSelection(params: {
 }
 
 export function validateAdminAreaScope(subRole: AdminSubRole, rawScope: AdminAreaScope): void {
-  if (subRole === 'super_admin' || subRole === 'investor') return;
+  if (subRole === 'super_admin') return;
+  if (subRole === 'investor' && rawScope.mode === 'all') return;
 
   if (rawScope.mode === 'all') {
     throw new Error('เฉพาะ Super Admin เท่านั้นที่สามารถดูแลได้ทุกโซนทั่วประเทศ');

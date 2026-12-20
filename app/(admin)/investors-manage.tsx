@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Modal,
   Platform,
   Pressable,
@@ -18,15 +17,28 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { useAuth } from '../../src/context/AuthContext';
 import { DumriSwitch } from '../../src/components/DumriSwitch';
+import {
+  ProvinceMultiSelectDropdown,
+  DistrictMultiSelectDropdown,
+} from '../../src/components/GeoScopeSelectDropdown';
 import { InvestorPeriodBar } from '../../src/components/InvestorPeriodBar';
 import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
 import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
 import { InvestorDividendService } from '../../src/services/investorDividendService';
 import { showAlert } from '../../src/utils/alert';
 import {
+  buildAreaScopeFromSelection,
+  formatAdminAreaScope,
+  getProvinceByCode,
+  MAX_ADMIN_PROVINCES,
+  validateAdminAreaScope,
+} from '../../src/constants/thaiGeography';
+import {
   calculateDividendWaterfall,
   DEFAULT_DIVIDEND_POLICY,
+  DEFAULT_INVESTOR_DELEGATED_PERMISSIONS,
   formatBaht,
+  normalizeInvestorDelegatedPermissions,
   validateShareAllocation,
   type DividendVatMode,
   type InvestorPeriodMode,
@@ -34,6 +46,7 @@ import {
   type InvestorShareholderRecord,
 } from '../../src/utils/investorDividendRules';
 import { getExpenseCategoryMeta } from '../../src/utils/systemExpenseRules';
+import type { AdminAccessAuditEntry, AdminAreaScope } from '../../src/types/database.types';
 
 export default function InvestorsManageScreen() {
   const router = useRouter();
@@ -47,6 +60,7 @@ export default function InvestorsManageScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [savingPolicy, setSavingPolicy] = useState(false);
   const [investors, setInvestors] = useState<InvestorShareholderRecord[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AdminAccessAuditEntry[]>([]);
 
   // Executive Shareholder Report States
   const initNow = useMemo(() => new Date(), []);
@@ -79,6 +93,12 @@ export default function InvestorsManageScreen() {
   const [invCapitalText, setInvCapitalText] = useState('');
   const [invNote, setInvNote] = useState('');
   const [invActive, setInvActive] = useState(true);
+  const [invPermUsage, setInvPermUsage] = useState(DEFAULT_INVESTOR_DELEGATED_PERMISSIONS['usage.read']);
+  const [invPermVerify, setInvPermVerify] = useState(DEFAULT_INVESTOR_DELEGATED_PERMISSIONS['users.verify']);
+  const [invPermComplaints, setInvPermComplaints] = useState(DEFAULT_INVESTOR_DELEGATED_PERMISSIONS['complaints.manage']);
+  const [invScopeMode, setInvScopeMode] = useState<'all' | 'province' | 'districts'>('all');
+  const [invProvinceCodes, setInvProvinceCodes] = useState<string[]>([]);
+  const [invDistrictCodes, setInvDistrictCodes] = useState<string[]>([]);
   const [savingInvestor, setSavingInvestor] = useState(false);
   const [busyUserId, setBusyUserId] = useState<number | null>(null);
 
@@ -134,6 +154,10 @@ export default function InvestorsManageScreen() {
       setPolicyNote(pol.policy_note);
       setInvestors(list);
       if (rep) setLiveReport(rep);
+      const logs = await InvestorDividendService.listPermissionAuditLogs(
+        list.map((i) => i.user_id)
+      ).catch(() => []);
+      setAuditLogs(logs);
     } catch (err: any) {
       showAlert('โหลดข้อมูลไม่สำเร็จ', err?.message || 'กรุณาลองใหม่อีกครั้ง');
     } finally {
@@ -201,10 +225,27 @@ export default function InvestorsManageScreen() {
     setInvCapitalText('');
     setInvNote('');
     setInvActive(true);
+    setInvPermUsage(true);
+    setInvPermVerify(false);
+    setInvPermComplaints(false);
+    setInvScopeMode('all');
+    setInvProvinceCodes([]);
+    setInvDistrictCodes([]);
     setModalVisible(true);
   };
 
   const openEditModal = (inv: InvestorShareholderRecord) => {
+    const perms = normalizeInvestorDelegatedPermissions(inv.permissions);
+    const scope = inv.area_scope;
+    const rawMode =
+      scope?.mode === 'province' || scope?.mode === 'districts' ? scope.mode : 'all';
+    const provCodes =
+      scope?.province_codes && scope.province_codes.length > 0
+        ? scope.province_codes
+        : scope?.province_code
+          ? [scope.province_code]
+          : [];
+    const distCodes = scope?.district_codes ? [...scope.district_codes] : [];
     setEditingInvestor(inv);
     setInvName(inv.full_name);
     setInvPhone(inv.phone);
@@ -214,7 +255,75 @@ export default function InvestorsManageScreen() {
     setInvCapitalText(inv.invested_capital_baht > 0 ? String(inv.invested_capital_baht) : '');
     setInvNote(inv.note || '');
     setInvActive(inv.is_active);
+    setInvPermUsage(perms['usage.read']);
+    setInvPermVerify(perms['users.verify']);
+    setInvPermComplaints(perms['complaints.manage']);
+    setInvScopeMode(rawMode);
+    setInvProvinceCodes(provCodes);
+    setInvDistrictCodes(distCodes);
     setModalVisible(true);
+  };
+
+  const selectedInvProvinces = useMemo(
+    () =>
+      invProvinceCodes
+        .map((code) => getProvinceByCode(code))
+        .filter((p): p is NonNullable<ReturnType<typeof getProvinceByCode>> => Boolean(p)),
+    [invProvinceCodes]
+  );
+
+  const previewInvScopeLabel = useMemo(() => {
+    if (invScopeMode === 'all') return 'ทั้งประเทศ (ทุกโซน)';
+    try {
+      const scope = buildAreaScopeFromSelection({
+        subRole: 'investor',
+        mode: invScopeMode,
+        provinceCodes: invProvinceCodes,
+        districtCodes: invScopeMode === 'districts' ? invDistrictCodes : [],
+      });
+      return formatAdminAreaScope(scope);
+    } catch {
+      return 'กรุณาเลือกจังหวัด / อำเภอ';
+    }
+  }, [invScopeMode, invProvinceCodes, invDistrictCodes]);
+
+  const handleInvToggleProvince = (code: string) => {
+    const prov = getProvinceByCode(code);
+    if (!prov) return;
+    setInvProvinceCodes((prev) => {
+      if (prev.includes(code)) {
+        const provDistrictSet = new Set(prov.districts.map((d) => d.code));
+        setInvDistrictCodes((curr) => curr.filter((dc) => !provDistrictSet.has(dc)));
+        return prev.filter((c) => c !== code);
+      }
+      if (prev.length >= MAX_ADMIN_PROVINCES) {
+        showAlert('จำกัดจำนวนจังหวัด', `เลือกได้สูงสุด ${MAX_ADMIN_PROVINCES} จังหวัดต่อบัญชี`);
+        return prev;
+      }
+      const next = [...prev, code];
+      if (invScopeMode === 'districts' && prov.districts[0]) {
+        setInvDistrictCodes((curr) =>
+          curr.includes(prov.districts[0].code) ? curr : [...curr, prov.districts[0].code]
+        );
+      }
+      return next;
+    });
+  };
+
+  const handleInvToggleDistrict = (dCode: string) => {
+    setInvDistrictCodes((prev) =>
+      prev.includes(dCode) ? prev.filter((c) => c !== dCode) : [...prev, dCode]
+    );
+  };
+
+  const handleInvSetDistrictsForProvince = (pCode: string, nextCodes: string[]) => {
+    const prov = getProvinceByCode(pCode);
+    if (!prov) return;
+    const provDistrictSet = new Set(prov.districts.map((d) => d.code));
+    setInvDistrictCodes((prev) => [
+      ...prev.filter((d) => !provDistrictSet.has(d)),
+      ...nextCodes,
+    ]);
   };
 
   const handleSaveInvestor = async () => {
@@ -235,6 +344,27 @@ export default function InvestorsManageScreen() {
       return;
     }
 
+    let builtAreaScope: AdminAreaScope;
+    try {
+      builtAreaScope = buildAreaScopeFromSelection({
+        subRole: 'investor',
+        mode: invScopeMode,
+        provinceCodes: invScopeMode === 'all' ? [] : invProvinceCodes,
+        districtCodes: invScopeMode === 'districts' ? invDistrictCodes : [],
+      });
+      validateAdminAreaScope('investor', builtAreaScope);
+    } catch (scopeErr: any) {
+      showAlert('พื้นที่รับผิดชอบไม่ครบถ้วน', scopeErr?.message || 'กรุณาเลือกจังหวัด/อำเภอให้ถูกต้อง');
+      return;
+    }
+
+    const delegatedPermissions = normalizeInvestorDelegatedPermissions({
+      'investor.read': true,
+      'usage.read': invPermUsage,
+      'users.verify': invPermVerify,
+      'complaints.manage': invPermComplaints,
+    });
+
     try {
       setSavingInvestor(true);
       if (editingInvestor) {
@@ -248,8 +378,10 @@ export default function InvestorsManageScreen() {
           investedCapitalBaht: Number(invCapitalText || 0),
           isActive: invActive,
           note: invNote,
+          permissions: delegatedPermissions,
+          areaScope: builtAreaScope,
         });
-        showAlert('อัปเดตผู้ลงทุนสำเร็จ ✅', `แก้ไขข้อมูล "${invName}" (${shareNum}%) แล้ว`);
+        showAlert('อัปเดตผู้ลงทุนสำเร็จ ✅', `แก้ไขข้อมูลและสิทธิ์ของ "${invName}" (${shareNum}%) แล้ว`);
       } else {
         await InvestorDividendService.createInvestor({
           fullName: invName,
@@ -259,10 +391,12 @@ export default function InvestorsManageScreen() {
           sharePercent: shareNum,
           investedCapitalBaht: Number(invCapitalText || 0),
           note: invNote,
+          permissions: delegatedPermissions,
+          areaScope: builtAreaScope,
         });
         showAlert(
           'สร้างบัญชีผู้ลงทุนสำเร็จ ✅',
-          `สร้างบัญชีให้ "${invName}" (${shareNum}%) แล้ว สามารถนำอีเมล/เบอร์โทรและรหัสผ่านนี้เข้าแอป DUMRI BACK เพื่อดูปันผลแบบเรียลไทม์ได้ทันที`
+          `สร้างบัญชีให้ "${invName}" (${shareNum}%) พร้อมตั้งค่าสิทธิ์และพื้นที่รับผิดชอบแล้ว สามารถเข้าแอป DUMRI BACK ได้ทันที`
         );
       }
       setModalVisible(false);
@@ -303,11 +437,7 @@ export default function InvestorsManageScreen() {
     };
 
     const msg = `ต้องการลบบัญชีผู้ลงทุน "${inv.full_name}" (${inv.share_percent}%) ถาวรหรือไม่?`;
-    if (Platform.OS === 'web' && typeof window !== 'undefined' && typeof window.confirm === 'function') {
-      if (window.confirm(msg)) runDelete();
-      return;
-    }
-    Alert.alert('ยืนยันการลบบัญชีผู้ลงทุน', msg, [
+    showAlert('ยืนยันการลบบัญชีผู้ลงทุน', msg, [
       { text: 'ยกเลิก', style: 'cancel' },
       { text: 'ลบถาวร', style: 'destructive', onPress: () => runDelete() },
     ]);
@@ -317,7 +447,16 @@ export default function InvestorsManageScreen() {
     return (
       <SafeAreaView edges={['top', 'bottom']} style={styles.safeArea}>
         <View style={styles.topHeader}>
-          <TouchableOpacity style={styles.backBtn} onPress={() => router.back()}>
+          <TouchableOpacity
+            style={styles.backBtn}
+            onPress={() => {
+              if (router.canGoBack()) {
+                router.back();
+              } else {
+                router.replace('/(admin)' as any);
+              }
+            }}
+          >
             <Text style={styles.backText}>←</Text>
           </TouchableOpacity>
           <Text style={styles.headerTitle}>ผู้ลงทุน & เงื่อนไขปันผล</Text>
@@ -823,6 +962,45 @@ export default function InvestorsManageScreen() {
 
                       {inv.note ? <Text style={styles.invNote}>หมายเหตุ: {inv.note}</Text> : null}
 
+                      {/* Active Delegated Permission & Zone Scope Pills */}
+                      {(() => {
+                        const p = normalizeInvestorDelegatedPermissions(inv.permissions);
+                        const scopeLabel =
+                          !inv.area_scope || inv.area_scope.mode === 'all'
+                            ? '🇹🇭 ทั้งประเทศ'
+                            : `📍 ${formatAdminAreaScope(inv.area_scope)}`;
+                        return (
+                          <View style={styles.permPillRow}>
+                            {p['usage.read'] && (
+                              <View style={[styles.permPill, styles.permPillBlue]}>
+                                <Text style={[styles.permPillText, styles.permPillBlueText]}>
+                                  📊 คนใช้ 3 แอป
+                                </Text>
+                              </View>
+                            )}
+                            {p['users.verify'] && (
+                              <View style={[styles.permPill, styles.permPillGreen]}>
+                                <Text style={[styles.permPillText, styles.permPillGreenText]}>
+                                  ✅ ตรวจอนุมัติ
+                                </Text>
+                              </View>
+                            )}
+                            {p['complaints.manage'] && (
+                              <View style={[styles.permPill, styles.permPillRed]}>
+                                <Text style={[styles.permPillText, styles.permPillRedText]}>
+                                  🎧 ร้องเรียน
+                                </Text>
+                              </View>
+                            )}
+                            <View style={[styles.permPill, styles.permPillSlate]}>
+                              <Text style={[styles.permPillText, styles.permPillSlateText]}>
+                                {scopeLabel}
+                              </Text>
+                            </View>
+                          </View>
+                        );
+                      })()}
+
                       <View style={styles.invActionRow}>
                         <TouchableOpacity
                           style={styles.actPreview}
@@ -857,6 +1035,58 @@ export default function InvestorsManageScreen() {
                           <Text style={styles.actDeleteText}>🗑️ ลบ</Text>
                         </TouchableOpacity>
                       </View>
+                    </View>
+                  );
+                })
+              )}
+            </View>
+
+            {/* Card 3: Permission Change Audit Log */}
+            <View style={styles.card}>
+              <Text style={styles.cardTitle}>📜 ประวัติการปรับสิทธิ์ผู้ถือหุ้น (Audit Log)</Text>
+              <Text style={styles.cardSub}>
+                บันทึกทุกครั้งที่ Super Admin เปิด-ปิดสิทธิ์หรือปรับพื้นที่รับผิดชอบของผู้ถือหุ้นจากฐานข้อมูลจริง
+              </Text>
+              {auditLogs.length === 0 ? (
+                <View style={styles.emptyBox}>
+                  <Text style={styles.emptySub}>ยังไม่มีประวัติการปรับสิทธิ์ผู้ถือหุ้นในระบบ</Text>
+                </View>
+              ) : (
+                auditLogs.slice(0, 15).map((log) => {
+                  const ts = log.created_at
+                    ? new Date(log.created_at).toLocaleString('th-TH', {
+                        dateStyle: 'short',
+                        timeStyle: 'short',
+                      })
+                    : '-';
+                  let newPerms = log.new_permissions as Record<string, any> | null | undefined;
+                  if (!newPerms && typeof log.new_summary === 'string' && log.new_summary.trim().startsWith('{')) {
+                    try {
+                      newPerms = JSON.parse(log.new_summary);
+                    } catch {
+                      newPerms = null;
+                    }
+                  }
+                  const permSummary = newPerms
+                    ? [
+                        newPerms['usage.read'] !== false ? 'คนใช้ 3 แอป' : null,
+                        newPerms['users.verify'] === true ? 'ตรวจอนุมัติ' : null,
+                        newPerms['complaints.manage'] === true ? 'ร้องเรียน' : null,
+                      ]
+                        .filter(Boolean)
+                        .join(', ') || 'ดูปันผลอย่างเดียว'
+                    : log.new_summary || '-';
+                  return (
+                    <View key={log.id} style={styles.auditRow}>
+                      <View style={styles.auditTopRow}>
+                        <Text style={styles.auditActor}>
+                          {log.actor_name} → {log.target_name || `ID #${log.target_user_id}`}
+                        </Text>
+                        <Text style={styles.auditTime}>{ts}</Text>
+                      </View>
+                      <Text style={styles.auditDetail}>
+                        {log.action} • สิทธิ์ใหม่: {permSummary}
+                      </Text>
                     </View>
                   );
                 })
@@ -971,6 +1201,100 @@ export default function InvestorsManageScreen() {
                 placeholderTextColor="#94A3B8"
                 multiline
               />
+
+              {/* Delegated Permissions & Zone Scope Section */}
+              <View style={styles.delegationSection}>
+                <Text style={styles.delegationTitle}>🔐 สิทธิ์หน้าที่ & พื้นที่รับผิดชอบ</Text>
+                <Text style={styles.delegationSub}>
+                  ผู้ถือหุ้นจะเข้าถึงได้เฉพาะหน้าที่ที่เปิดสวิตช์ด้านล่าง (ไม่สามารถดูยอดถอนเงิน สลิป รายจ่ายระบบ หรือตั้งค่าแอดมินได้เด็ดขาด)
+                </Text>
+
+                <View style={styles.switchRow}>
+                  <View style={{ flex: 1, paddingRight: 10 }}>
+                    <Text style={styles.switchTitle}>📊 ดูรายงานคนเข้าใช้งาน 3 แอป</Text>
+                    <Text style={styles.switchSub}>ค่าเริ่มต้น: เปิด (ดูรายวัน/เดือน/ปี แยกลูกค้า ไรเดอร์ ร้านค้า)</Text>
+                  </View>
+                  <DumriSwitch value={invPermUsage} onValueChange={setInvPermUsage} />
+                </View>
+
+                <View style={styles.switchRow}>
+                  <View style={{ flex: 1, paddingRight: 10 }}>
+                    <Text style={styles.switchTitle}>✅ ตรวจอนุมัติการสมัครร้านค้า & ไรเดอร์</Text>
+                    <Text style={styles.switchSub}>ค่าเริ่มต้น: ปิด (เปิดแล้วขึ้นแท็บตรวจอนุมัติ — ไม่เห็นถอนเงิน/สลิป/รายจ่าย)</Text>
+                  </View>
+                  <DumriSwitch value={invPermVerify} onValueChange={setInvPermVerify} />
+                </View>
+
+                <View style={styles.switchRow}>
+                  <View style={{ flex: 1, paddingRight: 10 }}>
+                    <Text style={styles.switchTitle}>🎧 ช่วยจัดการเรื่องร้องเรียน</Text>
+                    <Text style={styles.switchSub}>ค่าเริ่มต้น: ปิด (เผื่อมอบหมายให้หุ้นส่วนช่วยประสานงานลูกค้า)</Text>
+                  </View>
+                  <DumriSwitch value={invPermComplaints} onValueChange={setInvPermComplaints} />
+                </View>
+
+                <Text style={styles.fieldLabel}>พื้นที่รับผิดชอบ (สำหรับงานตรวจอนุมัติ / ร้องเรียน)</Text>
+                <View style={styles.pillRow}>
+                  <TouchableOpacity
+                    style={[styles.pillBtn, invScopeMode === 'all' && styles.pillBtnActive]}
+                    onPress={() => {
+                      setInvScopeMode('all');
+                      setInvProvinceCodes([]);
+                      setInvDistrictCodes([]);
+                    }}
+                  >
+                    <Text style={[styles.pillText, invScopeMode === 'all' && styles.pillTextActive]}>
+                      ทั้งประเทศ
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.pillBtn, invScopeMode === 'province' && styles.pillBtnActive]}
+                    onPress={() => {
+                      setInvScopeMode('province');
+                      setInvDistrictCodes([]);
+                    }}
+                  >
+                    <Text style={[styles.pillText, invScopeMode === 'province' && styles.pillTextActive]}>
+                      รายจังหวัด
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.pillBtn, invScopeMode === 'districts' && styles.pillBtnActive]}
+                    onPress={() => setInvScopeMode('districts')}
+                  >
+                    <Text style={[styles.pillText, invScopeMode === 'districts' && styles.pillTextActive]}>
+                      รายอำเภอ
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+
+                {invScopeMode !== 'all' && (
+                  <View style={{ gap: 8, marginTop: 4 }}>
+                    <ProvinceMultiSelectDropdown
+                      selectedCodes={invProvinceCodes}
+                      maxProvinces={MAX_ADMIN_PROVINCES}
+                      onToggleProvince={handleInvToggleProvince}
+                      label={`เลือกจังหวัด (สูงสุด ${MAX_ADMIN_PROVINCES} จังหวัด)`}
+                    />
+                    {invScopeMode === 'districts' &&
+                      selectedInvProvinces.map((prov) => (
+                        <DistrictMultiSelectDropdown
+                          key={prov.code}
+                          provinceCode={prov.code}
+                          selectedDistrictCodes={invDistrictCodes}
+                          onToggleDistrict={handleInvToggleDistrict}
+                          onSetDistrictsForProvince={handleInvSetDistrictsForProvince}
+                        />
+                      ))}
+                  </View>
+                )}
+
+                <View style={styles.scopePreviewBox}>
+                  <Text style={styles.scopePreviewText}>
+                    📍 ขอบเขตปัจจุบัน: {previewInvScopeLabel}
+                  </Text>
+                </View>
+              </View>
             </ScrollView>
 
             <View style={[styles.modalFooter, { paddingBottom: safeBottom }]}>
@@ -1619,5 +1943,110 @@ const styles = StyleSheet.create({
     color: '#854D0E',
     fontSize: 11.5,
     fontWeight: '900',
+  },
+  permPillRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  permPill: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  permPillText: {
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  permPillBlue: {
+    backgroundColor: '#DBEAFE',
+    borderColor: '#93C5FD',
+  },
+  permPillBlueText: {
+    color: '#1D4ED8',
+  },
+  permPillGreen: {
+    backgroundColor: '#DCFCE7',
+    borderColor: '#86EFAC',
+  },
+  permPillGreenText: {
+    color: '#047857',
+  },
+  permPillRed: {
+    backgroundColor: '#FEE2E2',
+    borderColor: '#FCA5A5',
+  },
+  permPillRedText: {
+    color: '#B91C1C',
+  },
+  permPillSlate: {
+    backgroundColor: '#F1F5F9',
+    borderColor: '#CBD5E1',
+  },
+  permPillSlateText: {
+    color: '#334155',
+  },
+  delegationSection: {
+    marginTop: 8,
+    padding: 12,
+    backgroundColor: '#F8FAFC',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    gap: 8,
+  },
+  delegationTitle: {
+    color: '#0F172A',
+    fontSize: 13.5,
+    fontWeight: '900',
+  },
+  delegationSub: {
+    color: '#64748B',
+    fontSize: 11.5,
+    lineHeight: 16,
+  },
+  scopePreviewBox: {
+    backgroundColor: '#EFF6FF',
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  scopePreviewText: {
+    color: '#1E40AF',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  auditRow: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 10,
+    padding: 10,
+    gap: 3,
+  },
+  auditTopRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 8,
+  },
+  auditActor: {
+    flex: 1,
+    color: '#0F172A',
+    fontSize: 12.5,
+    fontWeight: '800',
+  },
+  auditTime: {
+    color: '#64748B',
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  auditDetail: {
+    color: '#475569',
+    fontSize: 11.5,
+    lineHeight: 16,
   },
 });

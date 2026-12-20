@@ -33,8 +33,9 @@ export default function AdminTabsLayout() {
   const [openComplaintsCount, setOpenComplaintsCount] = useState<number>(0);
 
   const isInvestorOnly = adminAccess?.sub_role === 'investor';
-  const isInvestorAllowedPath = isAllowedInvestorPathname(pathname);
+  const isInvestorAllowedPath = isAllowedInvestorPathname(pathname, adminAccess);
 
+  const canAppUsage = AdminManagementService.hasCapability(adminAccess, 'view_app_usage');
   const canVerify = AdminManagementService.hasCapability(adminAccess, 'verify_entities');
   const canWithdraw = AdminManagementService.hasCapability(adminAccess, 'approve_withdrawals');
   const canComplaints = AdminManagementService.hasCapability(adminAccess, 'handle_complaints');
@@ -84,7 +85,7 @@ export default function AdminTabsLayout() {
       !profile ||
       profile.role !== 'admin' ||
       !adminAccess?.is_active ||
-      isInvestorOnly
+      (isInvestorOnly && !canVerify && !canComplaints)
     ) {
       return;
     }
@@ -144,6 +145,7 @@ export default function AdminTabsLayout() {
     canVerify,
     canWithdraw,
     canComplaints,
+    isInvestorOnly,
   ]);
 
   useEffect(() => {
@@ -208,7 +210,44 @@ export default function AdminTabsLayout() {
     );
   }
 
-  // Clean 4-Tab Bottom Bar matching Merchant Portal (Zero hidden-tab redirects!)
+  const investorDelegatedTabs: Array<{
+    name: string;
+    label: string;
+    icon: TabIconName;
+    badge?: number;
+  }> = [
+    ...(canAppUsage
+      ? [
+          {
+            name: 'app-usage',
+            label: 'ผู้ใช้งาน',
+            icon: 'analytics' as TabIconName,
+          },
+        ]
+      : []),
+    ...(canVerify
+      ? [
+          {
+            name: 'verify',
+            label: 'ตรวจอนุมัติ',
+            icon: 'verifyPayout' as TabIconName,
+            badge: pendingVerifyCount > 0 ? pendingVerifyCount : undefined,
+          },
+        ]
+      : []),
+    ...(canComplaints
+      ? [
+          {
+            name: 'complaints',
+            label: 'ร้องเรียน',
+            icon: 'complaint' as TabIconName,
+            badge: openComplaintsCount > 0 ? openComplaintsCount : undefined,
+          },
+        ]
+      : []),
+  ];
+
+  // Clean Bottom Bar (up to 5 tabs for delegated investors, zero hidden-tab redirects!)
   const visibleBottomTabs: Array<{
     name: string;
     label: string;
@@ -221,16 +260,21 @@ export default function AdminTabsLayout() {
           label: 'ปันผลของฉัน',
           icon: 'wallet',
         },
-        {
-          name: 'investor-daily',
-          label: 'รายได้รายวัน',
-          icon: 'analytics',
-        },
+        ...(investorDelegatedTabs.length <= 2
+          ? [
+              {
+                name: 'investor-daily',
+                label: 'รายได้รายวัน',
+                icon: 'analytics' as TabIconName,
+              },
+            ]
+          : []),
         {
           name: 'investor-summary',
           label: 'รายรับ-รายจ่าย',
           icon: 'ledgerTax',
         },
+        ...investorDelegatedTabs,
       ]
     : [
     {
@@ -366,6 +410,7 @@ export default function AdminTabsLayout() {
       <Tabs.Screen name="investor-daily" options={{ title: 'รายได้รายวัน' }} />
       <Tabs.Screen name="investor-summary" options={{ title: 'รายรับ-รายจ่าย' }} />
       <Tabs.Screen name="investors-manage" options={{ title: 'รายงานผู้ถือหุ้น' }} />
+      <Tabs.Screen name="app-usage" options={{ title: 'ผู้ใช้งาน 3 แอป' }} />
     </Tabs>
     {isInvestorOnly && !isInvestorAllowedPath && (
       <View

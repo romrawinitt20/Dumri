@@ -232,9 +232,22 @@ export default function MerchantStaffScreen() {
       showAlert('ไม่มีสิทธิ์ลบพนักงานรายนี้', 'สามารถลบได้เฉพาะตำแหน่งที่ต่ำกว่าคุณ');
       return;
     }
-    await MerchantStaffService.deleteStaffMember(merchantId, member.id);
-    await loadData();
-    setView('list');
+    showAlert(
+      'ยืนยันลบพนักงาน',
+      `ต้องการลบ "${member.staff_name}" ออกจากร้านใช่หรือไม่?`,
+      [
+        { text: 'ยกเลิก', style: 'cancel' },
+        {
+          text: 'ยืนยันลบ',
+          style: 'destructive',
+          onPress: async () => {
+            await MerchantStaffService.deleteStaffMember(merchantId, member.id);
+            await loadData();
+            setView('list');
+          },
+        },
+      ]
+    );
   };
 
   // Hard Guard if someone without permission navigates directly to /(merchant)/staff

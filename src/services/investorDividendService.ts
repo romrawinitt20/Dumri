@@ -1,12 +1,17 @@
 import { supabase } from '../lib/supabase';
 import {
   DEFAULT_DIVIDEND_POLICY,
+  DEFAULT_INVESTOR_DELEGATED_PERMISSIONS,
+  normalizeInvestorDelegatedPermissions,
   validateDividendPolicyInput,
   type DividendPolicyConfig,
+  type InvestorDelegatedPermissions,
   type InvestorPeriodMode,
   type InvestorRealtimeDashboardData,
   type InvestorShareholderRecord,
 } from '../utils/investorDividendRules';
+import { normalizeAdminAreaScope } from '../constants/thaiGeography';
+import type { AdminAccessAuditEntry, AdminAreaScope } from '../types/database.types';
 
 async function invokeOwnerAdminAuth<T = any>(payload: Record<string, unknown>): Promise<T> {
   let token: string | null = null;
@@ -139,6 +144,37 @@ export class InvestorDividendService {
   }
 
   static async listInvestors(): Promise<InvestorShareholderRecord[]> {
+    try {
+      const { data: rpcRows, error: rpcErr } = await supabase.rpc('fn_owner_list_investors_with_permissions');
+      if (!rpcErr && Array.isArray(rpcRows)) {
+        return rpcRows.map((row: any) => ({
+          user_id: Number(row.user_id),
+          display_name: String(row.display_name || row.full_name || 'ผู้ลงทุน'),
+          full_name: String(row.full_name || row.display_name || 'ผู้ลงทุน'),
+          phone: String(row.phone || ''),
+          email: String(row.email || ''),
+          share_percent: Number(row.share_percent || 0),
+          invested_capital_baht: Number(row.invested_capital_baht || 0),
+          is_active: Boolean(row.is_active),
+          account_status: String(row.account_status || (row.is_active ? 'active' : 'suspended')),
+          note: row.note ? String(row.note) : null,
+          permissions: normalizeInvestorDelegatedPermissions(row.permissions),
+          area_scope: normalizeAdminAreaScope(row.area_scope) || {
+            mode: 'all',
+            province_code: null,
+            province_name: null,
+            province_codes: [],
+            province_names: [],
+            district_codes: [],
+            district_names: [],
+            zone_ids: [],
+          },
+          created_at: String(row.created_at || ''),
+          updated_at: String(row.updated_at || ''),
+        }));
+      }
+    } catch {}
+
     const { data, error } = await supabase
       .from('investor_shareholders')
       .select(
@@ -164,10 +200,65 @@ export class InvestorDividendService {
         is_active: Boolean(row.is_active),
         account_status: String(u?.status || (row.is_active ? 'active' : 'suspended')),
         note: row.note ? String(row.note) : null,
+        permissions: { ...DEFAULT_INVESTOR_DELEGATED_PERMISSIONS },
+        area_scope: {
+          mode: 'all',
+          province_code: null,
+          province_name: null,
+          province_codes: [],
+          province_names: [],
+          district_codes: [],
+          district_names: [],
+          zone_ids: [],
+        },
         created_at: String(row.created_at || ''),
         updated_at: String(row.updated_at || ''),
       };
     });
+  }
+
+  static async updateInvestorPermissions(
+    targetUserId: number,
+    permissions: Partial<InvestorDelegatedPermissions>,
+    areaScope?: AdminAreaScope | null
+  ) {
+    const sanitized = normalizeInvestorDelegatedPermissions(permissions);
+    const { data, error } = await supabase.rpc('fn_owner_update_investor_permissions', {
+      p_target_user_id: targetUserId,
+      p_permissions: sanitized,
+      p_area_scope: areaScope || { mode: 'all' },
+    });
+    if (error) {
+      throw new Error(error.message || 'ไม่สามารถบันทึกสิทธิ์ผู้ถือหุ้นได้');
+    }
+    return data;
+  }
+
+  static async listPermissionAuditLogs(targetUserIds?: number[]): Promise<AdminAccessAuditEntry[]> {
+    try {
+      const { data, error } = await supabase.rpc('fn_owner_admin_access_audit_v2', {
+        p_limit: 40,
+      });
+      if (error || !Array.isArray(data)) return [];
+      const idSet = targetUserIds && targetUserIds.length > 0 ? new Set(targetUserIds.map(Number)) : null;
+      return data
+        .filter((row: any) => !idSet || idSet.has(Number(row.target_user_id)))
+        .map((row: any) => ({
+          id: String(row.id || `${row.target_user_id}-${row.created_at}`),
+          actor_id: Number(row.actor_id || 0),
+          actor_name: String(row.actor_name || 'Super Admin'),
+          target_user_id: Number(row.target_user_id || 0),
+          target_name: String(row.target_name || ''),
+          action: row.action || 'ADMIN_PERMISSIONS_UPDATED',
+          old_permissions: row.old_permissions || undefined,
+          new_permissions: row.new_permissions || undefined,
+          old_summary: row.old_summary ? String(row.old_summary) : undefined,
+          new_summary: row.new_summary ? String(row.new_summary) : undefined,
+          created_at: String(row.created_at || ''),
+        }));
+    } catch {
+      return [];
+    }
   }
 
   static async createInvestor(input: {
@@ -178,8 +269,11 @@ export class InvestorDividendService {
     sharePercent: number;
     investedCapitalBaht?: number;
     note?: string;
+    permissions?: InvestorDelegatedPermissions;
+    areaScope?: AdminAreaScope;
   }) {
-    return invokeOwnerAdminAuth({
+    const cleanPerms = normalizeInvestorDelegatedPermissions(input.permissions);
+    const res = await invokeOwnerAdminAuth({
       action: 'owner_create_investor',
       full_name: input.fullName.trim(),
       phone: input.phone.trim(),
@@ -188,7 +282,13 @@ export class InvestorDividendService {
       share_percent: Number(input.sharePercent),
       invested_capital_baht: Number(input.investedCapitalBaht || 0),
       note: input.note?.trim() || null,
+      permissions: cleanPerms,
+      area_scope: input.areaScope || { mode: 'all' },
     });
+    if (res?.user_id) {
+      await this.updateInvestorPermissions(Number(res.user_id), cleanPerms, input.areaScope || null).catch(() => {});
+    }
+    return res;
   }
 
   static async updateInvestor(input: {
@@ -201,8 +301,13 @@ export class InvestorDividendService {
     investedCapitalBaht?: number;
     isActive: boolean;
     note?: string;
+    permissions?: InvestorDelegatedPermissions;
+    areaScope?: AdminAreaScope;
   }) {
-    return invokeOwnerAdminAuth({
+    const cleanPerms = input.permissions
+      ? normalizeInvestorDelegatedPermissions(input.permissions)
+      : undefined;
+    const res = await invokeOwnerAdminAuth({
       action: 'owner_update_investor',
       target_user_id: input.targetUserId,
       full_name: input.fullName.trim(),
@@ -213,7 +318,17 @@ export class InvestorDividendService {
       invested_capital_baht: Number(input.investedCapitalBaht || 0),
       is_active: input.isActive,
       note: input.note?.trim() || null,
+      ...(cleanPerms ? { permissions: cleanPerms } : {}),
+      ...(input.areaScope ? { area_scope: input.areaScope } : {}),
     });
+    if (cleanPerms || input.areaScope) {
+      await this.updateInvestorPermissions(
+        input.targetUserId,
+        cleanPerms || DEFAULT_INVESTOR_DELEGATED_PERMISSIONS,
+        input.areaScope || null
+      );
+    }
+    return res;
   }
 
   static async toggleInvestorActive(targetUserId: number) {

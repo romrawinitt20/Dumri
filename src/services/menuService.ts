@@ -973,7 +973,8 @@ export const MenuService = {
   async uploadMenuImage(
     fileUri: string,
     merchantId: number,
-    base64?: string | null
+    base64?: string | null,
+    replaceOldUrl?: string | null
   ): Promise<string> {
     if (!isValidMerchantId(merchantId)) {
       throw new Error('รหัสร้านค้าไม่ถูกต้อง');
@@ -982,7 +983,8 @@ export const MenuService = {
       merchantId,
       'menu',
       fileUri,
-      base64
+      base64,
+      replaceOldUrl
     );
     return result.url;
   },

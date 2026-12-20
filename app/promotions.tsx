@@ -18,6 +18,11 @@ import { useUserLocation } from '../src/utils/userLocation';
 import { LAUNCH_HUB_COORDINATES, resolveFoodDeliveryDistanceAndFee } from '../src/utils/pricing';
 import { supabase } from '../src/lib/supabase';
 import { useCart } from '../src/context/CartContext';
+import {
+  PromotionService,
+  getPromotionSummaryText,
+  getPromotionTypeLabel,
+} from '../src/services/promotionService';
 
 interface PromoRestaurantItem {
   id: string;
@@ -40,6 +45,9 @@ interface PromoRestaurantItem {
   image: string;
   lat?: number;
   lng?: number;
+  featuredPromoId?: number;
+  hasMerchantPromo?: boolean;
+  activePromoCount?: number;
 }
 
 // Founder Rule #30: Zero platform discount codes, zero free-delivery promos, zero fake franchises.
@@ -51,7 +59,7 @@ export default function PromotionsScreen() {
 
   const [partnerShops, setPartnerShops] = useState<PromoRestaurantItem[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
-  const [activePromoFilter, setActivePromoFilter] = useState<'all' | 'near' | 'rating' | 'fast'>('all');
+  const [activePromoFilter, setActivePromoFilter] = useState<'all' | 'has_promo' | 'near' | 'rating' | 'fast'>('all');
 
   const currentCoords = coords || LAUNCH_HUB_COORDINATES.siThat;
 
@@ -59,16 +67,23 @@ export default function PromotionsScreen() {
     let active = true;
     const loadShops = async () => {
       try {
-        const { data, error } = await supabase.rpc('fn_list_public_merchants', {
-          p_limit: 50,
-          p_only_open: true,
-        });
+        const [{ data, error }, promosMap] = await Promise.all([
+          supabase.rpc('fn_list_public_merchants', {
+            p_limit: 50,
+            p_only_open: true,
+          }),
+          PromotionService.getAllActivePromotionsMap(),
+        ]);
 
         if (!error && Array.isArray(data) && active) {
           setPartnerShops(
             data
               .filter((m: any) => m && m.shop_name && m.shop_name !== '[ร้านค้าถูกลบแล้ว]')
               .map((m: any) => {
+                const merchantNumericId = Number(m.user_id);
+                const merchantPromos = promosMap[merchantNumericId] || [];
+                const topPromo = merchantPromos[0];
+                const extraCount = Math.max(0, merchantPromos.length - 1);
                 const mLat = Number(m.lat);
                 const mLng = Number(m.lng);
                 const hasLatLng =
@@ -77,7 +92,7 @@ export default function PromotionsScreen() {
                 const ratingNum = Number(m.rating_avg ?? 0);
                 return {
                   id: String(m.user_id),
-                  numericId: Number(m.user_id),
+                  numericId: merchantNumericId,
                   name: String(m.shop_name),
                   thaiName: String(m.shop_name),
                   category: String(m.category || 'ร้านอาหารพาร์ทเนอร์ DUMRI'),
@@ -89,13 +104,22 @@ export default function PromotionsScreen() {
                   prepTime: `${Number(m.prep_time_min) || 15} นาที`,
                   distanceFallback: '1.0',
                   deliveryFeeFallback: '15',
-                  promoBadge: '🪙 สะสมเหรียญดำริ',
-                  promoTitle: 'สะสมเหรียญดำริทุกออเดอร์ 200฿ ขึ้นไป',
-                  promoDetail: 'ราคาเท่าหน้าร้านจริง ค่าส่งเริ่มต้น 15 บาท ยุติธรรม ไม่บวกราคาอาหาร',
-                  highlightTag: '★ ร้านพาร์ทเนอร์',
+                  promoBadge: topPromo
+                    ? `🔥 ${getPromotionTypeLabel(topPromo.promo_type)}`
+                    : '🪙 สะสมเหรียญดำริ',
+                  promoTitle: topPromo
+                    ? topPromo.title
+                    : 'สะสมเหรียญดำริทุกออเดอร์ 200฿ ขึ้นไป',
+                  promoDetail: topPromo
+                    ? `${getPromotionSummaryText(topPromo)}${extraCount > 0 ? ` (+อีก ${extraCount} โปร)` : ''} • หักส่วนลดอัตโนมัติตอนสั่งซื้อ`
+                    : 'ราคาเท่าหน้าร้านจริง ค่าส่งเริ่มต้น 15 บาท ยุติธรรม ไม่บวกราคาอาหาร',
+                  highlightTag: topPromo ? '🔥 มีโปรร้าน' : '★ ร้านพาร์ทเนอร์',
                   image: String(m.cover_url || m.storefront_image_url || ''),
                   lat: hasLatLng ? mLat : undefined,
                   lng: hasLatLng ? mLng : undefined,
+                  featuredPromoId: topPromo?.id,
+                  hasMerchantPromo: Boolean(topPromo),
+                  activePromoCount: merchantPromos.length,
                 };
               })
           );
@@ -136,6 +160,9 @@ export default function PromotionsScreen() {
         shop.promoTitle.toLowerCase().includes(q) ||
         shop.category.toLowerCase().includes(q);
 
+      if (activePromoFilter === 'has_promo') {
+        return matchesSearch && Boolean(shop.hasMerchantPromo);
+      }
       if (activePromoFilter === 'near') {
         return matchesSearch && shop.distanceKm <= 2.5;
       }
@@ -264,6 +291,16 @@ export default function PromotionsScreen() {
           </TouchableOpacity>
 
           <TouchableOpacity
+            style={[styles.filterChip, activePromoFilter === 'has_promo' && styles.filterChipActive]}
+            onPress={() => setActivePromoFilter('has_promo')}
+            activeOpacity={0.8}
+          >
+            <Text style={[styles.filterChipText, activePromoFilter === 'has_promo' && styles.filterChipTextActive]}>
+              🔥 มีโปรร้าน ({partnerShops.filter((s) => s.hasMerchantPromo).length})
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
             style={[styles.filterChip, activePromoFilter === 'near' && styles.filterChipActive]}
             onPress={() => setActivePromoFilter('near')}
             activeOpacity={0.8}
@@ -314,7 +351,12 @@ export default function PromotionsScreen() {
           <TouchableOpacity
             key={`promo-shop-${shop.id}`}
             style={styles.promoShopCard}
-            onPress={() => router.push(`/shop?id=${shop.id}`)}
+            onPress={() => {
+              if (shop.featuredPromoId) {
+                void PromotionService.trackPromotionView(shop.featuredPromoId);
+              }
+              router.push(`/shop?id=${shop.id}`);
+            }}
             activeOpacity={0.92}
           >
             {/* Cover Image with Badges */}

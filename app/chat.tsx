@@ -1,0 +1,633 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Image,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useAuth } from '../src/context/AuthContext';
+import { supabase } from '../src/lib/supabase';
+import {
+  OrderChatService,
+  type OrderChatMessage,
+} from '../src/services/orderChatService';
+import { StorageUploadService } from '../src/services/storageUploadService';
+import { pickImageWithSourceChoice } from '../src/utils/imagePickerHelper';
+import { showAlert } from '../src/utils/alert';
+import { callPhoneNumber } from '../src/utils/phoneCall';
+import { makeFontStyle } from '../src/theme/typography';
+import { useSafeSheetPadding } from '../src/hooks/useSafeSheetPadding';
+
+const ROLE_LABEL: Record<string, string> = {
+  customer: 'ลูกค้า',
+  rider: 'ไรเดอร์',
+  merchant: 'ร้านค้า',
+  system: 'ระบบ',
+};
+
+export default function OrderChatScreen() {
+  const router = useRouter();
+  const params = useLocalSearchParams<{ orderId?: string; martPhoto?: string }>();
+  const { profile } = useAuth();
+  const sheetBottomPad = useSafeSheetPadding(12);
+
+  const orderIdNum = Number(params.orderId || 0);
+  const martPhotoHint = params.martPhoto === '1';
+
+  const senderRole: 'customer' | 'rider' | 'merchant' =
+    profile?.role === 'rider'
+      ? 'rider'
+      : profile?.role === 'merchant'
+        ? 'merchant'
+        : 'customer';
+  const senderName =
+    profile?.full_name || ROLE_LABEL[senderRole] || 'ผู้ใช้งาน DUMRI';
+
+  const [order, setOrder] = useState<any | null>(null);
+  const [messages, setMessages] = useState<OrderChatMessage[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [inputText, setInputText] = useState('');
+  const [sending, setSending] = useState(false);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null);
+  const scrollRef = useRef<any>(null);
+
+  const goBackSafely = useCallback(() => {
+    if (router.canGoBack()) {
+      router.back();
+      return;
+    }
+    router.replace(
+      (profile?.role === 'rider'
+        ? '/(rider)'
+        : profile?.role === 'merchant'
+          ? '/(merchant)'
+          : '/(customer)') as any
+    );
+  }, [profile?.role, router]);
+
+  const isMartOrder =
+    martPhotoHint ||
+    String(order?.order_type || '').toLowerCase() === 'mart' ||
+    String(order?.delivery_mode || '').toLowerCase() === 'mart' ||
+    String(order?.shop_name || '').toLowerCase().includes('mart') ||
+    String(order?.note || '').includes('[ฝากซื้อ]');
+
+  const loadOrderAndMessages = useCallback(async () => {
+    if (!Number.isFinite(orderIdNum) || orderIdNum <= 0) {
+      setLoading(false);
+      return;
+    }
+    try {
+      setLoading(true);
+      const [detailRes, msgs] = await Promise.all([
+        supabase.rpc('fn_order_detail', { p_order_id: orderIdNum }),
+        OrderChatService.getMessages(orderIdNum),
+      ]);
+      if (!detailRes.error && detailRes.data) {
+        const row = Array.isArray(detailRes.data)
+          ? detailRes.data[0]
+          : detailRes.data;
+        if (row) setOrder(row);
+      }
+      setMessages(msgs);
+      await OrderChatService.markAsRead(orderIdNum, senderRole);
+    } catch (err: any) {
+      showAlert('โหลดแชทไม่สำเร็จ', err?.message || 'กรุณาลองใหม่อีกครั้ง');
+    } finally {
+      setLoading(false);
+    }
+  }, [orderIdNum, senderRole]);
+
+  useEffect(() => {
+    loadOrderAndMessages();
+    if (!Number.isFinite(orderIdNum) || orderIdNum <= 0) return;
+
+    const unsub = OrderChatService.subscribe(orderIdNum, (latest) => {
+      setMessages(latest);
+      OrderChatService.markAsRead(orderIdNum, senderRole).catch(() => {});
+    });
+    return () => {
+      unsub();
+    };
+  }, [loadOrderAndMessages, orderIdNum, senderRole]);
+
+  useEffect(() => {
+    if (messages.length > 0) {
+      setTimeout(() => {
+        scrollRef.current?.scrollToEnd({ animated: true });
+      }, 80);
+    }
+  }, [messages.length]);
+
+  const handleSendText = async () => {
+    const clean = inputText.trim();
+    if (!clean || sending || !orderIdNum) return;
+    if (!profile?.id) {
+      showAlert('กรุณาเข้าสู่ระบบ', 'ต้องเข้าสู่ระบบก่อนส่งข้อความแชท');
+      return;
+    }
+    try {
+      setSending(true);
+      setInputText('');
+      await OrderChatService.sendMessage(
+        orderIdNum,
+        clean,
+        senderRole,
+        senderName,
+        { senderUserId: profile.id }
+      );
+    } catch (err: any) {
+      setInputText(clean);
+      showAlert('ส่งข้อความไม่สำเร็จ', err?.message || 'กรุณาลองใหม่อีกครั้ง');
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const handleSendPhoto = async () => {
+    if (uploadingPhoto || !orderIdNum) return;
+    if (!profile?.id) {
+      showAlert('กรุณาเข้าสู่ระบบ', 'ต้องเข้าสู่ระบบก่อนส่งรูปภาพในแชท');
+      return;
+    }
+    try {
+      const asset = await pickImageWithSourceChoice({
+        title: isMartOrder
+          ? '📸 ถ่ายรูปสินค้าคู่ป้าย QR หน้าร้าน'
+          : 'เลือกรูปภาพส่งในแชท',
+        message: isMartOrder
+          ? 'กรุณาถ่ายให้เห็นสินค้าจริงและชื่อบัญชีบนป้าย QR พร้อมเพย์ของร้านค้าชัดเจน'
+          : 'ต้องการถ่ายรูปใหม่ด้วยกล้อง หรือเลือกจากคลังภาพ',
+        cameraLabel: '📷 ถ่ายรูปด้วยกล้อง',
+        libraryLabel: '🖼️ เลือกจากคลังภาพ',
+        allowsEditing: false,
+        preset: 'chat',
+        base64: true,
+      });
+      if (!asset?.uri) return;
+
+      setUploadingPhoto(true);
+      const storagePath = `${profile.id}/chat_${orderIdNum}_${Date.now()}.jpg`;
+      const uploadRes = await StorageUploadService.uploadImageToBucket({
+        bucket: 'delivery-proofs',
+        path: storagePath,
+        uri: asset.uri,
+        base64: asset.base64,
+        compressionPreset: 'chat',
+      });
+
+      const defaultCaption = isMartOrder
+        ? '📸 รูปสินค้าจริงคู่กับป้าย QR พร้อมเพย์หน้าร้าน (กรุณาตรวจชื่อบัญชีให้ตรงกับร้านค้าก่อนโอนครับ)'
+        : inputText.trim() || '📸 ส่งรูปภาพประกอบออเดอร์';
+
+      await OrderChatService.sendMessage(
+        orderIdNum,
+        defaultCaption,
+        senderRole,
+        senderName,
+        { imageUrl: uploadRes.url, senderUserId: profile.id }
+      );
+      if (inputText.trim() && !isMartOrder) setInputText('');
+    } catch (err: any) {
+      showAlert(
+        'อัปโหลดรูปไม่สำเร็จ',
+        err?.message || 'ไม่สามารถส่งรูปภาพได้ กรุณาลองใหม่อีกครั้ง'
+      );
+    } finally {
+      setUploadingPhoto(false);
+    }
+  };
+
+  const contactPhone =
+    senderRole === 'rider'
+      ? order?.contact_phone || order?.customer_phone || ''
+      : senderRole === 'merchant'
+        ? order?.contact_phone || order?.rider_phone || ''
+        : order?.rider_phone || order?.shop_phone || '';
+
+  return (
+    <SafeAreaView edges={['top']} style={styles.container}>
+      {/* Header */}
+      <View style={styles.header}>
+        <TouchableOpacity
+          style={styles.iconBtn}
+          onPress={goBackSafely}
+          activeOpacity={0.8}
+          accessibilityLabel="ย้อนกลับ"
+        >
+          <Text style={styles.backText}>‹</Text>
+        </TouchableOpacity>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.title} numberOfLines={1}>
+            💬 แชทออเดอร์ #{order?.order_no || orderIdNum || '-'}
+          </Text>
+          <Text style={styles.subtitle} numberOfLines={1}>
+            {order?.shop_name || 'กำลังเชื่อมต่อห้องแชท...'}
+            {order?.rider_name ? ` • ไรเดอร์ ${order.rider_name}` : ''}
+          </Text>
+        </View>
+        {contactPhone ? (
+          <TouchableOpacity
+            style={styles.iconBtn}
+            onPress={() => callPhoneNumber(contactPhone, 'คู่สนทนา')}
+            activeOpacity={0.8}
+            accessibilityLabel="โทร"
+          >
+            <Text style={{ fontSize: 16 }}>📞</Text>
+          </TouchableOpacity>
+        ) : null}
+      </View>
+
+      {/* Rule #29 Mart Warning Banner */}
+      {isMartOrder && (
+        <View style={styles.martWarningBanner}>
+          <Text style={styles.martWarningText}>
+            ⚠️ ฝากซื้อของ Mart: ชื่อบัญชีพร้อมเพย์ต้องตรงกับชื่อร้าน/แม่ค้า ห้ามโอนเข้าชื่อบัญชีไรเดอร์เด็ดขาด (ตรวจสอบรูปสินค้าจริงคู่กับป้าย QR หน้าร้านก่อนโอน)
+          </Text>
+        </View>
+      )}
+
+      {/* Prominent Mart Photo CTA when launched with martPhoto=1 */}
+      {martPhotoHint && senderRole === 'rider' && (
+        <TouchableOpacity
+          style={styles.martPhotoCta}
+          onPress={handleSendPhoto}
+          disabled={uploadingPhoto}
+          activeOpacity={0.85}
+        >
+          {uploadingPhoto ? (
+            <ActivityIndicator size="small" color="#FFFFFF" />
+          ) : (
+            <Text style={styles.martPhotoCtaText}>
+              📸 ถ่ายรูปสินค้าจริง + ป้าย QR หน้าร้านส่งทันที
+            </Text>
+          )}
+        </TouchableOpacity>
+      )}
+
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        {!Number.isFinite(orderIdNum) || orderIdNum <= 0 ? (
+          <View style={styles.centerBox}>
+            <Text style={styles.emptyTitle}>ไม่พบรหัสออเดอร์สำหรับห้องแชท</Text>
+            <TouchableOpacity style={styles.primaryBtn} onPress={goBackSafely}>
+              <Text style={styles.primaryBtnText}>กลับหน้าหลัก</Text>
+            </TouchableOpacity>
+          </View>
+        ) : loading ? (
+          <View style={styles.centerBox}>
+            <ActivityIndicator size="small" color="#0F172A" />
+            <Text style={[styles.subtitle, { marginTop: 8 }]}>
+              กำลังโหลดข้อความแชท...
+            </Text>
+          </View>
+        ) : (
+          <ScrollView
+            ref={scrollRef}
+            style={{ flex: 1, backgroundColor: '#F8FAFC' }}
+            contentContainerStyle={styles.msgList}
+            showsVerticalScrollIndicator={false}
+          >
+            {messages.length === 0 ? (
+              <View style={styles.emptyChatBox}>
+                <Text style={{ fontSize: 32 }}>💬</Text>
+                <Text style={styles.emptyTitle}>ยังไม่มีข้อความในออเดอร์นี้</Text>
+                <Text style={styles.emptySub}>
+                  {isMartOrder
+                    ? 'ไรเดอร์สามารถกดปุ่มกล้องเพื่อถ่ายรูปสินค้าคู่กับป้าย QR หน้าร้านส่งให้ลูกค้าได้ทันที'
+                    : 'พิมพ์ข้อความหรือส่งรูปภาพเพื่อประสานงานเรื่องออเดอร์แบบเรียลไทม์'}
+                </Text>
+              </View>
+            ) : (
+              messages.map((msg) => {
+                if (msg.sender === 'system') {
+                  return (
+                    <View key={msg.id} style={styles.systemBubble}>
+                      <Text style={styles.systemText}>{msg.text}</Text>
+                    </View>
+                  );
+                }
+                const isMe =
+                  (profile?.id && msg.sender_user_id === profile.id) ||
+                  msg.sender === senderRole;
+                return (
+                  <View
+                    key={msg.id}
+                    style={[
+                      styles.bubbleRow,
+                      isMe
+                        ? { justifyContent: 'flex-end' }
+                        : { justifyContent: 'flex-start' },
+                    ]}
+                  >
+                    <View
+                      style={[
+                        styles.bubble,
+                        isMe ? styles.bubbleMe : styles.bubbleOther,
+                      ]}
+                    >
+                      {!isMe && (
+                        <Text style={styles.senderMeta}>
+                          {msg.sender_name} ({ROLE_LABEL[msg.sender] || msg.sender})
+                        </Text>
+                      )}
+                      {msg.image_url ? (
+                        <TouchableOpacity
+                          onPress={() => setPreviewImageUrl(msg.image_url || null)}
+                          activeOpacity={0.9}
+                        >
+                          <Image
+                            source={{ uri: msg.image_url }}
+                            style={styles.chatImage}
+                            resizeMode="cover"
+                          />
+                        </TouchableOpacity>
+                      ) : null}
+                      {msg.text ? (
+                        <Text
+                          style={[
+                            styles.bubbleText,
+                            isMe ? styles.bubbleTextMe : styles.bubbleTextOther,
+                          ]}
+                        >
+                          {msg.text}
+                        </Text>
+                      ) : null}
+                      <Text
+                        style={[
+                          styles.timeText,
+                          isMe ? styles.timeTextMe : styles.timeTextOther,
+                        ]}
+                      >
+                        {msg.time_label}
+                      </Text>
+                    </View>
+                  </View>
+                );
+              })
+            )}
+          </ScrollView>
+        )}
+
+        {/* Composer */}
+        <View style={[styles.composer, { paddingBottom: sheetBottomPad }]}>
+          <TouchableOpacity
+            style={styles.photoBtn}
+            onPress={handleSendPhoto}
+            disabled={uploadingPhoto || !orderIdNum}
+            activeOpacity={0.8}
+            accessibilityLabel="แนบรูปภาพ"
+          >
+            {uploadingPhoto ? (
+              <ActivityIndicator size="small" color="#0F172A" />
+            ) : (
+              <Text style={{ fontSize: 18 }}>📷</Text>
+            )}
+          </TouchableOpacity>
+
+          <TextInput
+            style={styles.input}
+            placeholder="พิมพ์ข้อความ..."
+            placeholderTextColor="#94A3B8"
+            value={inputText}
+            onChangeText={setInputText}
+            onSubmitEditing={handleSendText}
+            returnKeyType="send"
+          />
+
+          <TouchableOpacity
+            style={[
+              styles.sendBtn,
+              (!inputText.trim() || sending || !orderIdNum) && { opacity: 0.45 },
+            ]}
+            onPress={handleSendText}
+            disabled={!inputText.trim() || sending || !orderIdNum}
+            activeOpacity={0.85}
+          >
+            {sending ? (
+              <ActivityIndicator size="small" color="#111827" />
+            ) : (
+              <Text style={styles.sendText}>ส่ง</Text>
+            )}
+          </TouchableOpacity>
+        </View>
+      </KeyboardAvoidingView>
+
+      {/* Full-size Photo Viewer Modal */}
+      <Modal
+        visible={Boolean(previewImageUrl)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setPreviewImageUrl(null)}
+      >
+        <View style={styles.previewBackdrop}>
+          <TouchableOpacity
+            style={styles.previewCloseBtn}
+            onPress={() => setPreviewImageUrl(null)}
+            activeOpacity={0.8}
+          >
+            <Text style={styles.previewCloseText}>✕ ปิด</Text>
+          </TouchableOpacity>
+          {previewImageUrl ? (
+            <Image
+              source={{ uri: previewImageUrl }}
+              style={styles.previewImage}
+              resizeMode="contain"
+            />
+          ) : null}
+        </View>
+      </Modal>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: '#FFFFFF' },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+    backgroundColor: '#FFFFFF',
+  },
+  iconBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: '#F1F5F9',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  backText: { fontSize: 26, color: '#0F172A', lineHeight: 28, fontWeight: '600' },
+  title: { fontSize: 15, color: '#0F172A', ...makeFontStyle('800') },
+  subtitle: { fontSize: 12, color: '#64748B', marginTop: 1 },
+  martWarningBanner: {
+    backgroundColor: '#FEF2F2',
+    borderBottomWidth: 1,
+    borderBottomColor: '#FECACA',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  martWarningText: {
+    color: '#991B1B',
+    fontSize: 12.5,
+    lineHeight: 18,
+    ...makeFontStyle('700'),
+  },
+  martPhotoCta: {
+    marginHorizontal: 14,
+    marginTop: 10,
+    marginBottom: 4,
+    backgroundColor: '#D97706',
+    borderRadius: 12,
+    paddingVertical: 11,
+    alignItems: 'center',
+  },
+  martPhotoCtaText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    ...makeFontStyle('800'),
+  },
+  centerBox: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 24,
+    backgroundColor: '#F8FAFC',
+  },
+  emptyChatBox: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 48,
+    paddingHorizontal: 24,
+    gap: 8,
+  },
+  emptyTitle: { fontSize: 15, color: '#0F172A', ...makeFontStyle('700'), textAlign: 'center' },
+  emptySub: { fontSize: 12.5, color: '#64748B', textAlign: 'center', lineHeight: 18 },
+  primaryBtn: {
+    marginTop: 14,
+    backgroundColor: '#0F172A',
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+    borderRadius: 10,
+  },
+  primaryBtnText: { color: '#FACC15', fontSize: 13, ...makeFontStyle('700') },
+  msgList: { padding: 14, gap: 10, flexGrow: 1 },
+  systemBubble: {
+    alignSelf: 'center',
+    backgroundColor: '#E2E8F0',
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    maxWidth: '90%',
+  },
+  systemText: { fontSize: 11, color: '#475569', textAlign: 'center' },
+  bubbleRow: { flexDirection: 'row', width: '100%' },
+  bubble: {
+    maxWidth: '80%',
+    borderRadius: 16,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    gap: 4,
+  },
+  bubbleMe: {
+    backgroundColor: '#0F172A',
+    borderBottomRightRadius: 4,
+  },
+  bubbleOther: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderBottomLeftRadius: 4,
+  },
+  senderMeta: {
+    fontSize: 10.5,
+    color: '#64748B',
+    ...makeFontStyle('700'),
+  },
+  chatImage: {
+    width: 210,
+    height: 210,
+    borderRadius: 10,
+    backgroundColor: '#E2E8F0',
+  },
+  bubbleText: { fontSize: 13.5, lineHeight: 19 },
+  bubbleTextMe: { color: '#FFFFFF' },
+  bubbleTextOther: { color: '#0F172A' },
+  timeText: { fontSize: 10, alignSelf: 'flex-end' },
+  timeTextMe: { color: '#CBD5E1' },
+  timeTextOther: { color: '#94A3B8' },
+  composer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: '#E2E8F0',
+    backgroundColor: '#FFFFFF',
+  },
+  photoBtn: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: '#F1F5F9',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  input: {
+    flex: 1,
+    minHeight: 42,
+    maxHeight: 100,
+    borderRadius: 21,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    backgroundColor: '#F8FAFC',
+    paddingHorizontal: 14,
+    fontSize: 14,
+    color: '#0F172A',
+  },
+  sendBtn: {
+    height: 42,
+    paddingHorizontal: 18,
+    borderRadius: 21,
+    backgroundColor: '#FACC15',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sendText: { color: '#0F172A', fontSize: 13.5, ...makeFontStyle('800') },
+  previewBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.92)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 16,
+  },
+  previewCloseBtn: {
+    position: 'absolute',
+    top: 48,
+    right: 20,
+    zIndex: 10,
+    backgroundColor: 'rgba(255,255,255,0.2)',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 999,
+  },
+  previewCloseText: { color: '#FFFFFF', fontSize: 13, ...makeFontStyle('700') },
+  previewImage: { width: '100%', height: '80%' },
+});

@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useState, useMemo, useRef, useCallback } from 'react';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import * as Linking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
 import type { Session, User } from '@supabase/supabase-js';
@@ -7,6 +7,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase, SUPABASE_URL, SUPABASE_ANON_KEY } from '../lib/supabase';
 import type { UserProfile, AppRole, AdminAccountRecord } from '../types/database.types';
 import { AdminManagementService } from '../services/adminManagementService';
+import { AppUsageService } from '../services/appUsageService';
 import {
   registerForPushNotificationsAsync,
   subscribeToUserNotifications,
@@ -621,27 +622,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!cleanId) {
       throw new Error('กรุณาระบุเบอร์โทรศัพท์หรืออีเมลที่ใช้ลงทะเบียน');
     }
-    if (!cleanPass || cleanPass.length < 6) {
+    if (!cleanId.includes('@')) {
+      throw new Error(
+        'เพื่อความปลอดภัย ระบบปิดการรีเซ็ตรหัสผ่านด้วยเบอร์โทรโดยตรง กรุณาเข้าสู่ระบบด้วยรหัส OTP หรือติดต่อแอดมิน DUMRI'
+      );
+    }
+    if (cleanPass && cleanPass.length < 6) {
       throw new Error('กรุณากำหนดรหัสผ่านใหม่อย่างน้อย 6 ตัวอักษร');
     }
 
-    const { data, error } = await supabase.rpc('fn_auth_reset_password', {
-      p_identifier: cleanId,
-      p_new_password: cleanPass,
-    });
-
+    const { error } = await supabase.auth.resetPasswordForEmail(cleanId);
     if (error) {
-      throw new Error(error.message || 'ไม่พบบัญชีผู้ใช้นี้ในระบบ หรือไม่สามารถเปลี่ยนรหัสผ่านได้');
-    }
-
-    const row = Array.isArray(data) ? data[0] : data;
-    if (!row || !row.success) {
-      throw new Error(row?.message || 'ไม่สามารถเปลี่ยนรหัสผ่านได้ กรุณาตรวจสอบข้อมูลอีกครั้ง');
+      throw new Error(error.message || 'ไม่สามารถส่งลิงก์รีเซ็ตรหัสผ่านทางอีเมลได้ กรุณาลองใหม่อีกครั้ง');
     }
 
     return {
       success: true,
-      message: row.message || 'เปลี่ยนรหัสผ่านสำเร็จ สามารถเข้าสู่ระบบด้วยรหัสผ่านใหม่ได้ทันที',
+      message: 'ส่งลิงก์สำหรับตั้งรหัสผ่านใหม่ไปยังอีเมลของคุณแล้ว กรุณาตรวจสอบกล่องจดหมาย',
     };
   };
 
@@ -1631,9 +1628,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signOut = async () => {
     try {
-      await AsyncStorage.removeItem('dumri_active_profile');
-      await AsyncStorage.removeItem('dumri_demo_role');
-      await AsyncStorage.removeItem(STORAGE_KEY_PENDING_OAUTH_ROLE);
+      const keysToClear = [
+        'dumri_active_profile',
+        'dumri_demo_role',
+        STORAGE_KEY_PENDING_OAUTH_ROLE,
+        'dumri_pending_merchants_prod_v1',
+        'dumri_merchant_contract',
+        'dumri_rejected_applications',
+        'dumri_registered_users_v1',
+      ];
+      if (profile?.id) {
+        keysToClear.push(`dumri_merchant_profile_${profile.id}`);
+      }
+      await AsyncStorage.multiRemove(keysToClear).catch(() => {});
       await supabase.auth.signOut();
     } catch (err) {
       console.warn('SignOut error:', err);
@@ -1647,6 +1654,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setAdminAccessLoading(false);
     }
   };
+
+  useEffect(() => {
+    const uid = profile?.id;
+    const role = profile?.role;
+    if (!session?.access_token || !uid || (role !== 'customer' && role !== 'rider' && role !== 'merchant')) {
+      return;
+    }
+    void AppUsageService.recordAppUsagePing(uid, role);
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        void AppUsageService.recordAppUsagePing(uid, role);
+      }
+    });
+    return () => {
+      sub.remove();
+    };
+  }, [session?.access_token, profile?.id, profile?.role]);
 
   const value = useMemo(
     () => ({

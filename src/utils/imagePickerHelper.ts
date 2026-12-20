@@ -1,6 +1,11 @@
 import { Alert, Platform } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { showAlert } from './alert';
+import {
+  compressImageIfPossible,
+  getCompressionPresetConfig,
+  type ImageCompressionPreset,
+} from './imageCompression';
 
 export interface PickImageOptions {
   title?: string;
@@ -8,6 +13,7 @@ export interface PickImageOptions {
   allowsEditing?: boolean;
   aspect?: [number, number];
   quality?: number;
+  preset?: ImageCompressionPreset;
   base64?: boolean;
   cameraLabel?: string;
   libraryLabel?: string;
@@ -21,8 +27,24 @@ export async function pickImageFromSource(
   options: PickImageOptions = {}
 ): Promise<ImagePicker.ImagePickerAsset | null> {
   const allowsEditing = Boolean(options.allowsEditing);
-  const quality = options.quality ?? 0.85;
+  const presetCfg = getCompressionPresetConfig(options.preset);
+  const quality = options.quality ?? presetCfg.quality;
   const base64 = Boolean(options.base64);
+
+  const finalizeAsset = async (
+    asset: ImagePicker.ImagePickerAsset
+  ): Promise<ImagePicker.ImagePickerAsset> => {
+    const compressed = await compressImageIfPossible({
+      uri: asset.uri,
+      base64: asset.base64,
+      preset: options.preset,
+    });
+    return {
+      ...asset,
+      uri: compressed.uri,
+      ...(compressed.base64 !== undefined ? { base64: compressed.base64 } : {}),
+    };
+  };
 
   if (source === 'camera' && Platform.OS !== 'web') {
     const { status } = await ImagePicker.requestCameraPermissionsAsync();
@@ -42,7 +64,7 @@ export async function pickImageFromSource(
       if (result.canceled || !result.assets || result.assets.length === 0) {
         return null;
       }
-      return result.assets[0];
+      return finalizeAsset(result.assets[0]);
     } catch {
       showAlert('ไม่สามารถเปิดกล้องได้', 'กรุณาลองใหม่อีกครั้ง หรือเลือกจากคลังภาพแทน');
       return null;
@@ -68,7 +90,7 @@ export async function pickImageFromSource(
   if (result.canceled || !result.assets || result.assets.length === 0) {
     return null;
   }
-  return result.assets[0];
+  return finalizeAsset(result.assets[0]);
 }
 
 /**

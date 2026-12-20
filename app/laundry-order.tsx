@@ -199,7 +199,12 @@ export default function LaundryOrderTrackingScreen() {
     return (
       <SafeAreaView style={styles.safeContainer} edges={['top', 'bottom']}>
         <View style={styles.header}>
-          <TouchableOpacity style={styles.backBtn} onPress={() => router.back()}>
+          <TouchableOpacity
+            style={styles.backBtn}
+            onPress={() =>
+              router.canGoBack() ? router.back() : router.replace('/(customer)' as any)
+            }
+          >
             <Text style={styles.backText}>←</Text>
           </TouchableOpacity>
           <Text style={styles.headerTitle}>{tr('ไม่พบคำสั่งซัก-อบผ้า', 'Laundry Order Not Found')}</Text>
@@ -226,7 +231,12 @@ export default function LaundryOrderTrackingScreen() {
   return (
     <SafeAreaView style={styles.safeContainer} edges={['top', 'bottom']}>
       <View style={styles.header}>
-        <TouchableOpacity style={styles.backBtn} onPress={() => router.back()}>
+        <TouchableOpacity
+          style={styles.backBtn}
+          onPress={() =>
+            router.canGoBack() ? router.back() : router.replace('/(customer)' as any)
+          }
+        >
           <Text style={styles.backText}>←</Text>
         </TouchableOpacity>
         <View style={{ flex: 1 }}>
@@ -424,7 +434,20 @@ export default function LaundryOrderTrackingScreen() {
         {order.status === 'pending_washer' && (
           <TouchableOpacity
             style={[styles.cancelOrderBtn, cancelling && { opacity: 0.6 }]}
-            onPress={handleCancelOrder}
+            onPress={() => {
+              showAlert(
+                'ยืนยันยกเลิกออเดอร์ซัก-อบผ้า',
+                'ต้องการยกเลิกรายการซัก-อบผ้านี้ใช่หรือไม่?',
+                [
+                  { text: 'ไม่ยกเลิก', style: 'cancel' },
+                  {
+                    text: 'ยืนยันยกเลิก',
+                    style: 'destructive',
+                    onPress: handleCancelOrder,
+                  },
+                ]
+              );
+            }}
             disabled={cancelling}
           >
             {cancelling ? (

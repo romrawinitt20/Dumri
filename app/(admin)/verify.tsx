@@ -8,7 +8,6 @@ import {
   Platform,
   ActivityIndicator,
   RefreshControl,
-  Alert,
   Image,
   Modal,
   TextInput,
@@ -31,6 +30,7 @@ import {
   getAdminSubRoleLabel,
 } from '../../src/services/adminManagementService';
 import { formatAdminAreaScope } from '../../src/constants/thaiGeography';
+import { getDefaultAdminRoute } from '../../src/utils/adminRoleGuard';
 import {
   SuperAdminZoneFilterBar,
   useSuperAdminZoneFilter,
@@ -118,7 +118,8 @@ const VERIFY_TAB_TO_NOTIF_TYPE: Record<VerifyCategoryKey, AdminNotificationType>
 export default function AdminVerifyScreen() {
   const router = useRouter();
   const { adminAccess } = useAuth();
-  const params = useLocalSearchParams<{ tab?: string }>();
+  const params = useLocalSearchParams<{ tab?: string; category?: string }>();
+  const requestedTab = params.tab || params.category;
   const [zoneFilter, setZoneFilter] = useSuperAdminZoneFilter();
   const sheetBottomPad = useSafeSheetPadding(16);
   const zoneFilterKey =
@@ -128,7 +129,9 @@ export default function AdminVerifyScreen() {
         ? `p:${zoneFilter.province_code}`
         : `d:${zoneFilter.district_code}`;
 
+  const isInvestorUser = adminAccess?.sub_role === 'investor';
   const canVerifyEntities = AdminManagementService.hasCapability(adminAccess, 'verify_entities');
+  const canSeeSlips = canVerifyEntities && !isInvestorUser;
   const canApproveWithdrawals = AdminManagementService.hasCapability(
     adminAccess,
     'approve_withdrawals'
@@ -137,13 +140,13 @@ export default function AdminVerifyScreen() {
 
   // Determine initial tab from query parameter
   const resolveInitialTab = (): VerifyTab => {
-    if (params.tab === 'merchants') return 'merchants';
-    if (params.tab === 'riders') return 'riders';
-    if (params.tab === 'merchant_edits') return 'merchant_edits';
-    if (params.tab === 'rider_edits') return 'rider_edits';
-    if (params.tab === 'withdrawals' && canApproveWithdrawals) return 'withdrawals';
-    if (params.tab === 'slips') return 'slips';
-    if (params.tab === 'users') return 'merchants';
+    if (requestedTab === 'merchants') return 'merchants';
+    if (requestedTab === 'riders') return 'riders';
+    if (requestedTab === 'merchant_edits') return 'merchant_edits';
+    if (requestedTab === 'rider_edits') return 'rider_edits';
+    if (requestedTab === 'withdrawals' && canApproveWithdrawals) return 'withdrawals';
+    if (requestedTab === 'slips' && canSeeSlips) return 'slips';
+    if (requestedTab === 'users') return 'merchants';
     return canVerifyEntities ? 'merchants' : canApproveWithdrawals ? 'withdrawals' : 'merchants';
   };
 
@@ -310,7 +313,7 @@ export default function AdminVerifyScreen() {
         }
         return;
       }
-      Alert.alert('ยืนยันการลบรายจ่ายระบบ', msg, [
+      showAlert('ยืนยันการลบรายจ่ายระบบ', msg, [
         { text: 'ยกเลิก', style: 'cancel' },
         { text: 'ลบถาวร', style: 'destructive', onPress: () => runDelete() },
       ]);
@@ -465,23 +468,24 @@ export default function AdminVerifyScreen() {
   }, [generateFinancialReportText]);
 
   useEffect(() => {
-    if (adminAccess?.sub_role === 'investor') {
-      router.replace('/(admin)/investor' as any);
+    if (adminAccess && !canVerifyEntities && !canApproveWithdrawals) {
+      router.replace(getDefaultAdminRoute(adminAccess) as any);
     }
-  }, [adminAccess?.sub_role, router]);
+  }, [adminAccess, canVerifyEntities, canApproveWithdrawals, router]);
 
   useEffect(() => {
-    if (params.tab) {
-      if (params.tab === 'merchants') setActiveTab('merchants');
-      else if (params.tab === 'riders') setActiveTab('riders');
-      else if (params.tab === 'merchant_edits') setActiveTab('merchant_edits');
-      else if (params.tab === 'rider_edits') setActiveTab('rider_edits');
-      else if (params.tab === 'withdrawals') {
+    if (requestedTab) {
+      if (requestedTab === 'merchants') setActiveTab('merchants');
+      else if (requestedTab === 'riders') setActiveTab('riders');
+      else if (requestedTab === 'merchant_edits') setActiveTab('merchant_edits');
+      else if (requestedTab === 'rider_edits') setActiveTab('rider_edits');
+      else if (requestedTab === 'withdrawals') {
         setActiveTab(canApproveWithdrawals ? 'withdrawals' : 'merchants');
-      } else if (params.tab === 'slips') setActiveTab('slips');
-      else if (params.tab === 'users') setActiveTab('merchants');
+      } else if (requestedTab === 'slips') {
+        setActiveTab(canSeeSlips ? 'slips' : 'merchants');
+      } else if (requestedTab === 'users') setActiveTab('merchants');
     }
-  }, [params.tab, canApproveWithdrawals]);
+  }, [requestedTab, canApproveWithdrawals, canSeeSlips]);
 
   useEffect(() => {
     loadData();
@@ -633,7 +637,7 @@ export default function AdminVerifyScreen() {
   };
 
   const loadData = async () => {
-    if (adminAccess?.sub_role === 'investor' || (!canVerifyEntities && !canApproveWithdrawals && !canViewLedger)) {
+    if (!canVerifyEntities && !canApproveWithdrawals && !canViewLedger) {
       setLoading(false);
       setRefreshing(false);
       return;
@@ -650,13 +654,13 @@ export default function AdminVerifyScreen() {
         canApproveWithdrawals
           ? AdminManagementService.getOwnerBankConfig()
           : Promise.resolve(null),
-        canVerifyEntities
+        canSeeSlips
           ? LaundryService.adminListPendingPayments().catch(() => [] as LaundryOrder[])
           : Promise.resolve([] as LaundryOrder[]),
       ]);
 
       setVerifySnapshot(snap);
-      setPendingPayments(snap.itemsByTab.slips);
+      setPendingPayments(canSeeSlips ? snap.itemsByTab.slips : []);
       setPendingLaundrySlips(laundrySlips);
       setPendingUsers(snap.allScopedUsers);
       setPendingWithdrawals(snap.itemsByTab.withdrawals);
@@ -697,7 +701,7 @@ export default function AdminVerifyScreen() {
   const handleOpenGoogleMaps = (lat: number | string, lng: number | string) => {
     const url = `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
     Linking.openURL(url).catch(() => {
-      Alert.alert('ไม่สามารถเปิดแผนที่ได้', `พิกัด GPS: ${lat}, ${lng}`);
+      showAlert('ไม่สามารถเปิดแผนที่ได้', `พิกัด GPS: ${lat}, ${lng}`);
     });
   };
 
@@ -781,7 +785,23 @@ export default function AdminVerifyScreen() {
         throw new Error(error.message || 'ไม่สามารถบันทึกผลการตรวจสอบลงฐานข้อมูลได้');
       }
 
-      // 2. Immediately update UI state so the verified card clears with 0 lag
+      // 2. Immediately purge KYC document photos from Storage (Rule 16A — PDPA & cost savings)
+      void (async () => {
+        try {
+          const { data: purgeData } = await supabase.rpc('fn_admin_purge_user_kyc_photos', {
+            p_user_id: userId,
+            p_reason: approve ? 'rule_16a_approve' : 'rule_16a_reject',
+          });
+          const paths = Array.isArray((purgeData as any)?.deleted_paths)
+            ? ((purgeData as any).deleted_paths as string[])
+            : [];
+          if (paths.length > 0) {
+            await StorageUploadService.purgeKycStoragePaths(paths);
+          }
+        } catch {}
+      })();
+
+      // 3. Immediately update UI state so the verified card clears with 0 lag
       setPendingUsers((prev) => prev.filter((u) => u.user_id !== userId));
       setAuditModalVisible(false);
       setSelectedUserForAudit(null);
@@ -932,7 +952,7 @@ export default function AdminVerifyScreen() {
         await doDisqualify();
       }
     } else {
-      Alert.alert(
+      showAlert(
         'ยืนยันไม่ผ่านคุณสมบัติ?',
         `คุณต้องการยกเลิกใบสมัครของ "${user.full_name || user.title || 'ผู้สมัคร'}" หรือไม่?\n\n(ใบสมัครจะถูกตัดสิทธิ์และลบออกจากรายการตรวจสอบทันทีโดยไม่ต้องระบุเหตุผล)`,
         [
@@ -980,6 +1000,22 @@ export default function AdminVerifyScreen() {
 
       const targetRole = targetUserForReject.role;
       const targetUid = targetUserForReject.user_id;
+
+      // Immediately purge KYC document photos from Storage (Rule 16A — PDPA & cost savings)
+      void (async () => {
+        try {
+          const { data: purgeData } = await supabase.rpc('fn_admin_purge_user_kyc_photos', {
+            p_user_id: targetUid,
+            p_reason: 'rule_16a_reject',
+          });
+          const paths = Array.isArray((purgeData as any)?.deleted_paths)
+            ? ((purgeData as any).deleted_paths as string[])
+            : [];
+          if (paths.length > 0) {
+            await StorageUploadService.purgeKycStoragePaths(paths);
+          }
+        } catch {}
+      })();
 
       setUserRejectModalVisible(false);
       setTargetUserForReject(null);
@@ -1328,24 +1364,22 @@ export default function AdminVerifyScreen() {
     );
   };
 
-  if (adminAccess?.sub_role === 'investor') return null;
-
   if (!canVerifyEntities && !canApproveWithdrawals) {
     return (
       <SafeAreaView edges={['top']} style={styles.safeContainer}>
         <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 28, gap: 12 }}>
           <TabIcon name="shield" size={44} color="#EF4444" />
           <Text style={{ color: '#0F172A', fontSize: 18, fontWeight: '900', textAlign: 'center' }}>
-            จำกัดสิทธิ์เฉพาะแอดมินตรวจสอบ / Super Admin
+            จำกัดสิทธิ์เฉพาะแอดมินตรวจสอบ / ผู้ถือหุ้นที่ได้รับมอบหมาย / Super Admin
           </Text>
           <Text style={{ color: '#475569', fontSize: 13, textAlign: 'center', lineHeight: 20 }}>
-            ตำแหน่งของคุณคือ "{adminAccess ? getAdminSubRoleLabel(adminAccess.sub_role) : 'Admin'}" ให้ดูแลงานด้านรับเรื่องร้องเรียนและประสานงานในโซน
+            ตำแหน่งของคุณคือ "{adminAccess ? getAdminSubRoleLabel(adminAccess.sub_role) : 'Admin'}" ยังไม่ได้รับสิทธิ์ตรวจอนุมัติการสมัครร้านค้าและไรเดอร์
           </Text>
           <TouchableOpacity
             style={{ backgroundColor: '#FACC15', borderRadius: 12, paddingHorizontal: 18, paddingVertical: 11 }}
-            onPress={() => router.replace('/(admin)/complaints')}
+            onPress={() => router.replace(getDefaultAdminRoute(adminAccess) as any)}
           >
-            <Text style={{ color: '#000000', fontWeight: '900', fontSize: 14 }}>ไปหน้าศูนย์รับเรื่องร้องเรียน →</Text>
+            <Text style={{ color: '#000000', fontWeight: '900', fontSize: 14 }}>กลับหน้าหลักของคุณ →</Text>
           </TouchableOpacity>
         </View>
       </SafeAreaView>
@@ -1530,22 +1564,24 @@ export default function AdminVerifyScreen() {
             </TouchableOpacity>
           )}
 
-          {/* Tab 6: สลิปโอนเงิน */}
-          <TouchableOpacity
-            style={[styles.tabBtn, activeTab === 'slips' && styles.tabBtnActive]}
-            onPress={() => setActiveTab('slips')}
-            activeOpacity={0.8}
-          >
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <TabIcon name="card" color={activeTab === 'slips' ? '#000000' : '#0F172A'} size={14} />
-              <Text
-                style={[styles.tabBtnText, activeTab === 'slips' && styles.tabBtnTextActive]}
-              >
-                สลิปโอนเงิน ({pendingPayments.length + pendingLaundrySlips.length})
-              </Text>
-              {renderTabUnseenBadge('slips')}
-            </View>
-          </TouchableOpacity>
+          {/* Tab 6: สลิปโอนเงิน (ปิดสำหรับผู้ถือหุ้นที่ได้รับสิทธิ์เฉพาะตรวจอนุมัติ) */}
+          {canSeeSlips && (
+            <TouchableOpacity
+              style={[styles.tabBtn, activeTab === 'slips' && styles.tabBtnActive]}
+              onPress={() => setActiveTab('slips')}
+              activeOpacity={0.8}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <TabIcon name="card" color={activeTab === 'slips' ? '#000000' : '#0F172A'} size={14} />
+                <Text
+                  style={[styles.tabBtnText, activeTab === 'slips' && styles.tabBtnTextActive]}
+                >
+                  สลิปโอนเงิน ({pendingPayments.length + pendingLaundrySlips.length})
+                </Text>
+                {renderTabUnseenBadge('slips')}
+              </View>
+            </TouchableOpacity>
+          )}
         </ScrollView>
       </View>
 
@@ -2204,7 +2240,16 @@ export default function AdminVerifyScreen() {
                       <View style={styles.editActionRow}>
                         <TouchableOpacity
                           style={[styles.approveEditBtn, isProcessing && { opacity: 0.6 }]}
-                          onPress={() => handleApproveMerchantEdit(req)}
+                          onPress={() => {
+                            showAlert(
+                              'ยืนยันอนุมัติแก้ไขข้อมูลร้านค้า',
+                              `ต้องการอนุมัติคำขอแก้ไขข้อมูลสำคัญของร้าน "${req.shop_name}" ใช่หรือไม่? (ข้อมูลจะมีผลใช้งานทันที)`,
+                              [
+                                { text: 'ยกเลิก', style: 'cancel' },
+                                { text: 'ยืนยันอนุมัติ', onPress: () => handleApproveMerchantEdit(req) },
+                              ]
+                            );
+                          }}
                           disabled={isProcessing}
                           activeOpacity={0.8}
                         >
@@ -2434,7 +2479,16 @@ export default function AdminVerifyScreen() {
                       <View style={styles.editActionRow}>
                         <TouchableOpacity
                           style={[styles.approveEditBtn, isProcessing && { opacity: 0.6 }]}
-                          onPress={() => handleApproveRiderEdit(req)}
+                          onPress={() => {
+                            showAlert(
+                              'ยืนยันอนุมัติแก้ไขข้อมูลไรเดอร์',
+                              `ต้องการอนุมัติคำขอแก้ไขข้อมูลสำคัญของไรเดอร์ "${req.rider_name}" ใช่หรือไม่? (ข้อมูลจะมีผลใช้งานทันที)`,
+                              [
+                                { text: 'ยกเลิก', style: 'cancel' },
+                                { text: 'ยืนยันอนุมัติ', onPress: () => handleApproveRiderEdit(req) },
+                              ]
+                            );
+                          }}
                           disabled={isProcessing}
                           activeOpacity={0.8}
                         >
@@ -2614,7 +2668,20 @@ export default function AdminVerifyScreen() {
                           <TouchableOpacity
                             style={styles.rejectBtn}
                             disabled={isProcessing}
-                            onPress={() => handleRejectWithdrawal(w)}
+                            onPress={() => {
+                              showAlert(
+                                'ยืนยันปฏิเสธคำขอถอนเงิน',
+                                `ต้องการปฏิเสธคำขอถอนเงิน ฿${w.amount.toLocaleString()} ของ "${w.requester_name}" ใช่หรือไม่?`,
+                                [
+                                  { text: 'ยกเลิก', style: 'cancel' },
+                                  {
+                                    text: 'ยืนยันปฏิเสธ',
+                                    style: 'destructive',
+                                    onPress: () => handleRejectWithdrawal(w),
+                                  },
+                                ]
+                              );
+                            }}
                           >
                             <Text style={styles.rejectBtnText}>ปฏิเสธ</Text>
                           </TouchableOpacity>
@@ -2944,7 +3011,7 @@ export default function AdminVerifyScreen() {
           })()}
 
           {/* TAB 6: สลิปโอนเงิน */}
-          {activeTab === 'slips' && (
+          {activeTab === 'slips' && canSeeSlips && (
             <>
               {pendingLaundrySlips.length > 0 && (
                 <View style={{ marginBottom: 12 }}>
@@ -2986,7 +3053,20 @@ export default function AdminVerifyScreen() {
                           <TouchableOpacity
                             style={styles.rejectBtn}
                             disabled={isProcessing}
-                            onPress={() => handleVerifyLaundrySlip(lo.id, false)}
+                            onPress={() => {
+                              showAlert(
+                                'ยืนยันปฏิเสธสลิปซัก-อบผ้า',
+                                'ต้องการปฏิเสธสลิปซัก-อบผ้ารายการนี้ใช่หรือไม่?',
+                                [
+                                  { text: 'ยกเลิก', style: 'cancel' },
+                                  {
+                                    text: 'ยืนยันปฏิเสธ',
+                                    style: 'destructive',
+                                    onPress: () => handleVerifyLaundrySlip(lo.id, false),
+                                  },
+                                ]
+                              );
+                            }}
                           >
                             <Text style={styles.rejectBtnText}>ปฏิเสธสลิป</Text>
                           </TouchableOpacity>
@@ -3057,7 +3137,20 @@ export default function AdminVerifyScreen() {
                         <TouchableOpacity
                           style={styles.rejectBtn}
                           disabled={isProcessing}
-                          onPress={() => handleVerifyPayment(p.payment_id, false)}
+                          onPress={() => {
+                            showAlert(
+                              'ยืนยันปฏิเสธสลิปชำระเงิน',
+                              'ต้องการปฏิเสธสลิปการชำระเงินรายการนี้ใช่หรือไม่?',
+                              [
+                                { text: 'ยกเลิก', style: 'cancel' },
+                                {
+                                  text: 'ยืนยันปฏิเสธ',
+                                  style: 'destructive',
+                                  onPress: () => handleVerifyPayment(p.payment_id, false),
+                                },
+                              ]
+                            );
+                          }}
                         >
                           <Text style={styles.rejectBtnText}>ปฏิเสธ</Text>
                         </TouchableOpacity>

@@ -201,6 +201,15 @@ async function resolveInboundPosApiKey(
   if (error || !data) {
     return null;
   }
+
+  const [{ data: userRow }, { data: mpRow }] = await Promise.all([
+    admin.from("users").select("status").eq("id", data.merchant_id).maybeSingle(),
+    admin.from("merchant_profiles").select("is_verified").eq("user_id", data.merchant_id).maybeSingle(),
+  ]);
+  if (!userRow || userRow.status !== "active" || !mpRow || mpRow.is_verified !== true) {
+    return null;
+  }
+
   return data;
 }
 
@@ -397,6 +406,35 @@ Deno.serve(async (req: Request) => {
           .eq("status", orderRow.status);
 
         if (updErr) return json({ ok: false, error: updErr.message }, 500);
+
+        if (newStatus === "merchant_rejected") {
+          await admin
+            .from("payments")
+            .update({ status: "rejected" })
+            .eq("order_id", orderId)
+            .eq("status", "pending");
+
+          const { data: orderItems } = await admin
+            .from("order_items")
+            .select("item_id, quantity")
+            .eq("order_id", orderId);
+
+          const restoreMap = new Map<number, number>();
+          for (const it of orderItems || []) {
+            const itemId = Number((it as any)?.item_id || 0);
+            const qty = Number((it as any)?.quantity || 0);
+            if (itemId > 0 && qty > 0) {
+              restoreMap.set(itemId, (restoreMap.get(itemId) || 0) + qty);
+            }
+          }
+          if (restoreMap.size > 0) {
+            const pItems = Array.from(restoreMap.entries()).map(([menu_item_id, qty]) => ({
+              menu_item_id,
+              qty,
+            }));
+            await admin.rpc("fn_restore_menu_item_stock", { p_items: pItems }).catch(() => {});
+          }
+        }
 
         await admin.from("merchant_pos_webhook_logs").insert({
           merchant_id: merchantId,

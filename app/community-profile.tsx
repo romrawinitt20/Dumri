@@ -327,7 +327,12 @@ export default function CommunityProviderProfileScreen() {
     return (
       <SafeAreaView edges={['top', 'bottom']} style={styles.safeArea}>
         <View style={styles.topHeader}>
-          <TouchableOpacity style={styles.backBtn} onPress={() => router.back()}>
+          <TouchableOpacity
+            style={styles.backBtn}
+            onPress={() =>
+              router.canGoBack() ? router.back() : router.replace('/(customer)' as any)
+            }
+          >
             <Text style={styles.backText}>←</Text>
           </TouchableOpacity>
           <Text style={styles.headerTitle}>โปรไฟล์ช่าง & อาสาสมัคร</Text>
@@ -346,7 +351,12 @@ export default function CommunityProviderProfileScreen() {
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.safeArea}>
       <View style={styles.topHeader}>
-        <TouchableOpacity style={styles.backBtn} onPress={() => router.back()}>
+        <TouchableOpacity
+          style={styles.backBtn}
+          onPress={() =>
+            router.canGoBack() ? router.back() : router.replace('/(customer)' as any)
+          }
+        >
           <Text style={styles.backText}>←</Text>
         </TouchableOpacity>
         <View style={{ flex: 1 }}>
@@ -488,7 +498,20 @@ export default function CommunityProviderProfileScreen() {
                               </TouchableOpacity>
                               <TouchableOpacity
                                 style={styles.redOutlineBtn}
-                                onPress={() => handleVolunteerAction(sos.id, 'false_alarm')}
+                                onPress={() => {
+                                  showAlert(
+                                    'ยืนยันแจ้งเหตุเท็จ (False Alarm)',
+                                    'การแจ้งเหตุเท็จจะบันทึกเป็นหลักฐานให้แอดมินตรวจสอบและอาจนำไปสู่การแบนผู้แจ้ง ยืนยันดำเนินการใช่หรือไม่?',
+                                    [
+                                      { text: 'ยกเลิก', style: 'cancel' },
+                                      {
+                                        text: 'ยืนยันแจ้งเหตุเท็จ',
+                                        style: 'destructive',
+                                        onPress: () => handleVolunteerAction(sos.id, 'false_alarm'),
+                                      },
+                                    ]
+                                  );
+                                }}
                               >
                                 <Text style={styles.redOutlineText}>🚨 แจ้งเหตุเท็จ</Text>
                               </TouchableOpacity>

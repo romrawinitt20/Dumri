@@ -16,6 +16,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
 import { useRouter } from 'expo-router';
 import { useAuth } from '../../src/context/AuthContext';
+import { useMerchantStaffSession } from '../../src/hooks/useMerchantStaffSession';
 import {
   LaundryService,
   type LaundryOrder,
@@ -40,6 +41,7 @@ type TabKey = 'orders' | 'settings';
 export default function MerchantLaundryControlScreen() {
   const router = useRouter();
   const { profile } = useAuth();
+  const { isOwner, can } = useMerchantStaffSession();
   const merchantId = Number(profile?.id || 0);
   const sheetBottomPad = useSafeSheetPadding(24);
 
@@ -165,6 +167,10 @@ export default function MerchantLaundryControlScreen() {
 
   const handleSaveSettings = async () => {
     if (!merchantId) return;
+    if (!isOwner && !can('can_edit_menu_catalog')) {
+      showAlert('ไม่มีสิทธิ์ดำเนินการ', 'เฉพาะเจ้าของร้านหรือผู้มีสิทธิ์แก้ไขรายการ/ราคาเท่านั้นที่บันทึกตั้งค่าซัก-อบผ้าได้');
+      return;
+    }
     try {
       setSavingSettings(true);
       await LaundryService.saveMerchantLaundryConfig(merchantId, {
@@ -206,16 +212,33 @@ export default function MerchantLaundryControlScreen() {
   };
 
   const handleRejectOrder = async (order: LaundryOrder) => {
-    try {
-      setBusyOrderId(order.id);
-      await LaundryService.cancelLaundryOrder(order.id, 'พาร์ทเนอร์ไม่สะดวกรับงานนี้ในขณะนี้');
-      await loadAll();
-      showAlert('ปฏิเสธงานแล้ว', 'ระบบแจ้งเตือนลูกค้าและคืนสถานะเรียบร้อยแล้ว');
-    } catch (err: any) {
-      showAlert('ปฏิเสธงานไม่สำเร็จ', err?.message);
-    } finally {
-      setBusyOrderId(null);
+    if (!isOwner && !can('can_cancel_orders')) {
+      showAlert('ไม่มีสิทธิ์ดำเนินการ', 'เฉพาะเจ้าของร้านหรือผู้มีสิทธิ์ยกเลิกออเดอร์เท่านั้นที่ปฏิเสธงานได้');
+      return;
     }
+    showAlert(
+      'ยืนยันปฏิเสธงานซัก-อบผ้า',
+      `ต้องการปฏิเสธออเดอร์ซัก-อบผ้า #${order.order_no || order.id} ใช่หรือไม่?`,
+      [
+        { text: 'ยกเลิก', style: 'cancel' },
+        {
+          text: 'ยืนยันปฏิเสธงาน',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              setBusyOrderId(order.id);
+              await LaundryService.cancelLaundryOrder(order.id, 'พาร์ทเนอร์ไม่สะดวกรับงานนี้ในขณะนี้');
+              await loadAll();
+              showAlert('ปฏิเสธงานแล้ว', 'ระบบแจ้งเตือนลูกค้าและคืนสถานะเรียบร้อยแล้ว');
+            } catch (err: any) {
+              showAlert('ปฏิเสธงานไม่สำเร็จ', err?.message);
+            } finally {
+              setBusyOrderId(null);
+            }
+          },
+        },
+      ]
+    );
   };
 
   const handleSendActualQR = async (order: LaundryOrder) => {
@@ -317,7 +340,12 @@ export default function MerchantLaundryControlScreen() {
     <SafeAreaView style={styles.safeContainer} edges={['top']}>
       {/* Style A Clean Header */}
       <View style={styles.header}>
-        <TouchableOpacity style={styles.backBtn} onPress={() => router.back()}>
+        <TouchableOpacity
+          style={styles.backBtn}
+          onPress={() =>
+            router.canGoBack() ? router.back() : router.replace('/(merchant)' as any)
+          }
+        >
           <Text style={styles.backText}>←</Text>
         </TouchableOpacity>
         <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8 }}>

@@ -262,7 +262,13 @@ export type StorePromotion = {
   target_menu_ids?: number[];
   free_item_name?: string;
   is_active: boolean;
+  starts_at?: string | null;
+  ends_at?: string | null;
+  view_count?: number;
+  unique_viewer_count?: number;
+  order_used_count?: number;
   created_at: string;
+  updated_at?: string;
 };
 
 export type OptionGroup = {
@@ -333,7 +339,8 @@ export type AdminCapability =
   | 'approve_withdrawals'
   | 'view_ledger'
   | 'manage_admins'
-  | 'view_investor_portal';
+  | 'view_investor_portal'
+  | 'view_app_usage';
 
 export type AdminAreaScope = {
   mode: AdminScopeMode;
@@ -380,6 +387,7 @@ export type AdminPermissionFlags = {
   'withdrawals.approve'?: boolean;
   'admins.manage'?: boolean;
   'investor.read'?: boolean;
+  'usage.read'?: boolean;
 };
 
 export type AdminAccountRecord = {
@@ -416,6 +424,8 @@ export type AdminAccessAuditEntry = {
   action: AdminAccessAuditAction;
   old_summary?: string | null;
   new_summary?: string | null;
+  old_permissions?: Record<string, any> | null;
+  new_permissions?: Record<string, any> | null;
   created_at: string;
 };
 

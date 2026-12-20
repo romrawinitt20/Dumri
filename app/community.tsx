@@ -174,7 +174,13 @@ export default function CommunityServicesScreen() {
     return (
       <SafeAreaView edges={['top', 'bottom']} style={styles.safeArea}>
         <View style={styles.topHeader}>
-          <TouchableOpacity style={styles.backBtn} onPress={() => router.back()} activeOpacity={0.75}>
+          <TouchableOpacity
+          style={styles.backBtn}
+          onPress={() =>
+            router.canGoBack() ? router.back() : router.replace('/(customer)' as any)
+          }
+          activeOpacity={0.75}
+        >
             <Text style={styles.backText}>←</Text>
           </TouchableOpacity>
           <Text style={styles.headerTitle}>บริการชุมชน</Text>
@@ -202,7 +208,13 @@ export default function CommunityServicesScreen() {
     <SafeAreaView edges={['top', 'bottom']} style={styles.safeArea}>
       {/* Option A Top Header + Rule 31B Top-Right SOS Button */}
       <View style={styles.topHeader}>
-        <TouchableOpacity style={styles.backBtn} onPress={() => router.back()} activeOpacity={0.75}>
+        <TouchableOpacity
+          style={styles.backBtn}
+          onPress={() =>
+            router.canGoBack() ? router.back() : router.replace('/(customer)' as any)
+          }
+          activeOpacity={0.75}
+        >
           <Text style={styles.backText}>←</Text>
         </TouchableOpacity>
         <View style={{ flex: 1 }}>

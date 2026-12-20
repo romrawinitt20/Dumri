@@ -36,7 +36,10 @@ export function parseAdminSubRoleFailClosed(
  * Strict allowlist check for Read-Only Investor routes.
  * Avoids loose suffix matching so operational routes can never match.
  */
-export function isAllowedInvestorPathname(pathname: string | null | undefined): boolean {
+export function isAllowedInvestorPathname(
+  pathname: string | null | undefined,
+  adminAccess?: { permissions?: Record<string, any> | null } | null
+): boolean {
   if (typeof pathname !== 'string') {
     return false;
   }
@@ -48,7 +51,19 @@ export function isAllowedInvestorPathname(pathname: string | null | undefined): 
   if (!normalized) {
     return false;
   }
-  return (ALLOWED_INVESTOR_PATHNAMES as readonly string[]).includes(normalized);
+  if ((ALLOWED_INVESTOR_PATHNAMES as readonly string[]).includes(normalized)) {
+    return true;
+  }
+  if (normalized === '/(admin)/app-usage' || normalized === '/app-usage') {
+    return !adminAccess || adminAccess.permissions?.['usage.read'] !== false;
+  }
+  if (normalized === '/(admin)/verify' || normalized === '/verify') {
+    return adminAccess?.permissions?.['users.verify'] === true;
+  }
+  if (normalized === '/(admin)/complaints' || normalized === '/complaints') {
+    return adminAccess?.permissions?.['complaints.manage'] === true;
+  }
+  return false;
 }
 
 /**

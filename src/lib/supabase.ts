@@ -40,6 +40,7 @@ async function writeNativeSecureValue(key: string, value: string): Promise<void>
   // Always clear stale chunks first
   await removeNativeSecureValue(key);
 
+  let secureSaved = false;
   try {
     if (value.length <= CHUNK_SIZE) {
       await SecureStore.setItemAsync(key, value);
@@ -53,11 +54,19 @@ async function writeNativeSecureValue(key: string, value: string): Promise<void>
         await SecureStore.setItemAsync(`${key}__chunk_${i}`, chunks[i]);
       }
     }
+    secureSaved = true;
   } catch {
-    // Fallback cleanly to AsyncStorage if Android Keystore / SecureStore throws
+    // Fallback cleanly to AsyncStorage only if Android Keystore / SecureStore throws
   }
 
-  // Keep AsyncStorage copy as durable fallback for large OAuth sessions across Android reboots
+  if (secureSaved) {
+    // Wipe any legacy plaintext copy so auth/refresh tokens stay exclusively in encrypted SecureStore
+    try {
+      await AsyncStorage.removeItem(key);
+    } catch {}
+    return;
+  }
+
   try {
     await AsyncStorage.setItem(key, value);
   } catch {}

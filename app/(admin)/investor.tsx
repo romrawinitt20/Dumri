@@ -16,6 +16,8 @@ import { InvestorPeriodBar } from '../../src/components/InvestorPeriodBar';
 import { TabIcon } from '../../src/components/TabIcon';
 import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
 import { InvestorDividendService } from '../../src/services/investorDividendService';
+import { AdminManagementService } from '../../src/services/adminManagementService';
+import { getDefaultAdminRoute } from '../../src/utils/adminRoleGuard';
 import {
   formatBaht,
   type InvestorPeriodMode,
@@ -25,7 +27,18 @@ import {
 export default function InvestorDividendHomeScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ previewUserId?: string }>();
-  const { adminAccess, signOut } = useAuth();
+  const { adminAccess, adminAccessLoading, signOut } = useAuth();
+  const isAuthorizedInvestorView =
+    adminAccess?.sub_role === 'investor' || adminAccess?.sub_role === 'super_admin';
+  const canAppUsage = AdminManagementService.hasCapability(adminAccess, 'view_app_usage');
+  const canVerify = AdminManagementService.hasCapability(adminAccess, 'verify_entities');
+  const canComplaints = AdminManagementService.hasCapability(adminAccess, 'handle_complaints');
+
+  useEffect(() => {
+    if (!adminAccessLoading && !isAuthorizedInvestorView) {
+      router.replace(getDefaultAdminRoute(adminAccess) as any);
+    }
+  }, [adminAccess, adminAccessLoading, isAuthorizedInvestorView, router]);
 
   const isSuperAdmin = adminAccess?.sub_role === 'super_admin';
   const previewTargetId =
@@ -75,6 +88,10 @@ export default function InvestorDividendHomeScreen() {
   const summary = data?.summary;
   const policy = data?.policy;
   const shareholder = data?.shareholder;
+
+  if (adminAccessLoading || !isAuthorizedInvestorView) {
+    return null;
+  }
 
   return (
     <SafeAreaView edges={['top']} style={styles.safeArea}>
@@ -141,6 +158,43 @@ export default function InvestorDividendHomeScreen() {
             </TouchableOpacity>
           </View>
         )}
+
+        <View style={styles.quickLinksRow}>
+          <TouchableOpacity
+            style={styles.quickLinkChip}
+            onPress={() => router.push('/(admin)/investor-daily' as any)}
+            activeOpacity={0.82}
+          >
+            <Text style={styles.quickLinkChipText}>📅 รายได้รายวัน</Text>
+          </TouchableOpacity>
+          {canAppUsage && (
+            <TouchableOpacity
+              style={[styles.quickLinkChip, styles.quickLinkChipBlue]}
+              onPress={() => router.push('/(admin)/app-usage' as any)}
+              activeOpacity={0.82}
+            >
+              <Text style={[styles.quickLinkChipText, styles.quickLinkChipBlueText]}>📊 คนใช้ 3 แอป</Text>
+            </TouchableOpacity>
+          )}
+          {canVerify && (
+            <TouchableOpacity
+              style={[styles.quickLinkChip, styles.quickLinkChipGreen]}
+              onPress={() => router.push('/(admin)/verify' as any)}
+              activeOpacity={0.82}
+            >
+              <Text style={[styles.quickLinkChipText, styles.quickLinkChipGreenText]}>✅ ตรวจอนุมัติ</Text>
+            </TouchableOpacity>
+          )}
+          {canComplaints && (
+            <TouchableOpacity
+              style={[styles.quickLinkChip, styles.quickLinkChipRed]}
+              onPress={() => router.push('/(admin)/complaints' as any)}
+              activeOpacity={0.82}
+            >
+              <Text style={[styles.quickLinkChipText, styles.quickLinkChipRedText]}>🎧 ร้องเรียน</Text>
+            </TouchableOpacity>
+          )}
+        </View>
 
         <InvestorPeriodBar
           period={period}
@@ -655,5 +709,44 @@ const styles = StyleSheet.create({
     color: '#A16207',
     fontSize: 11,
     marginTop: 4,
+  },
+  quickLinksRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  quickLinkChip: {
+    backgroundColor: '#FEF9C3',
+    borderWidth: 1,
+    borderColor: '#FDE047',
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+  },
+  quickLinkChipText: {
+    color: '#854D0E',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  quickLinkChipBlue: {
+    backgroundColor: '#DBEAFE',
+    borderColor: '#93C5FD',
+  },
+  quickLinkChipBlueText: {
+    color: '#1D4ED8',
+  },
+  quickLinkChipGreen: {
+    backgroundColor: '#DCFCE7',
+    borderColor: '#86EFAC',
+  },
+  quickLinkChipGreenText: {
+    color: '#047857',
+  },
+  quickLinkChipRed: {
+    backgroundColor: '#FEE2E2',
+    borderColor: '#FCA5A5',
+  },
+  quickLinkChipRedText: {
+    color: '#B91C1C',
   },
 });

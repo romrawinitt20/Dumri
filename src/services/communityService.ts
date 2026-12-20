@@ -451,12 +451,16 @@ export const CommunityService = {
     });
     if (error) throw new Error(error.message);
 
-    const oldPath = (data as any)?.deleted_id_card_photo_path;
-    if (oldPath && typeof oldPath === 'string' && oldPath.trim()) {
-      await supabase.storage.from('kyc-documents').remove([oldPath.trim()]).catch((err) => {
+    const oldIdPath = (data as any)?.deleted_id_card_photo_path;
+    const oldSelfiePath = (data as any)?.deleted_selfie_photo_path;
+    const toRemove = [oldIdPath, oldSelfiePath].filter(
+      (p): p is string => typeof p === 'string' && p.trim().length > 0
+    );
+    if (toRemove.length > 0) {
+      await StorageUploadService.purgeKycStoragePaths(toRemove).catch((err) => {
         console.warn('Rule 16A storage delete warning:', err?.message);
       });
     }
-    return { ok: true, deletedPhotoPath: oldPath || null };
+    return { ok: true, deletedPhotoPath: oldIdPath || oldSelfiePath || null };
   },
 };

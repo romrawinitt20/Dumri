@@ -64,9 +64,14 @@ async function verifyCaller(req: Request, db: ReturnType<typeof createClient>) {
       adminRow = aRow || null;
     }
 
-    // Fail-closed: strictly require active admin_profiles record
+    // Fail-closed: strictly require active non-investor admin_profiles record
     const isActiveAdmin = Boolean(
-      userRow && userRow.role === "admin" && userRow.status === "active" && adminRow && adminRow.is_active === true
+      userRow &&
+        userRow.role === "admin" &&
+        userRow.status === "active" &&
+        adminRow &&
+        adminRow.is_active === true &&
+        String(adminRow.sub_role || "") !== "investor"
     );
     const isSuperAdmin = Boolean(
       isActiveAdmin && adminRow && adminRow.admin_level === "owner"
@@ -458,7 +463,7 @@ Deno.serve(async (req: Request) => {
       return json({ ok: false, error: "Unauthorized: authentication required" }, 401);
     }
     const targetRiderId =
-      hasValidCronKey || caller?.isActiveAdmin
+      hasValidCronKey || caller?.isSuperAdmin
         ? Number(body.riderId || caller?.userRow?.id || 0)
         : Number(caller?.userRow?.id || 0);
 
@@ -518,9 +523,9 @@ Deno.serve(async (req: Request) => {
 
   if (action === "submit_rider_credit_topup") {
     if (!caller) return json({ ok: false, error: "Unauthorized: authentication required" }, 401);
-    const riderId = caller.isActiveAdmin && body.riderId ? Number(body.riderId) : Number(caller.userRow?.id || 0);
-    if (!riderId || (!caller.isActiveAdmin && caller.userRow?.role !== "rider")) {
-      return json({ ok: false, error: "Forbidden: rider account required" }, 403);
+    const riderId = caller.isSuperAdmin && body.riderId ? Number(body.riderId) : Number(caller.userRow?.id || 0);
+    if (!riderId || (!caller.isSuperAdmin && (caller.userRow?.role !== "rider" || caller.userRow?.status !== "active"))) {
+      return json({ ok: false, error: "Forbidden: active rider account required" }, 403);
     }
 
     const amount = Math.round(Number(body.amount || 0) * 100) / 100;
@@ -550,6 +555,43 @@ Deno.serve(async (req: Request) => {
           ok: false,
           code: "DUPLICATE_SLIP",
           error: `สลิปนี้เคยถูกใช้ยื่นเติมเครดิตแล้ว (${dupSlip.request_code}) ระบบไม่อนุญาตให้ใช้สลิปซ้ำครับ`,
+        },
+        409
+      );
+    }
+
+    const [{ data: dupPaymentSlip }, { data: dupStandaloneSlip }] = await Promise.all([
+      db
+        .from("payments")
+        .select("order_id")
+        .eq("slip_hash", slipHash)
+        .in("status", ["pending", "paid"])
+        .limit(1)
+        .maybeSingle(),
+      db
+        .from("verified_standalone_slips")
+        .select("order_ref")
+        .eq("slip_hash", slipHash)
+        .limit(1)
+        .maybeSingle(),
+    ]);
+
+    if (dupPaymentSlip) {
+      return json(
+        {
+          ok: false,
+          code: "DUPLICATE_SLIP",
+          error: `สลิปนี้เคยถูกใช้ชำระคำสั่งซื้อแล้ว (#${dupPaymentSlip.order_id}) ระบบไม่อนุญาตให้ใช้สลิปซ้ำครับ`,
+        },
+        409
+      );
+    }
+    if (dupStandaloneSlip) {
+      return json(
+        {
+          ok: false,
+          code: "DUPLICATE_SLIP",
+          error: `สลิปนี้เคยถูกใช้ชำระรายการอื่นแล้ว (${dupStandaloneSlip.order_ref}) ระบบไม่อนุญาตให้ใช้สลิปซ้ำครับ`,
         },
         409
       );
@@ -611,7 +653,7 @@ Deno.serve(async (req: Request) => {
       .order("created_at", { ascending: false })
       .limit(50);
 
-    if (!hasValidCronKey && !caller?.isActiveAdmin) {
+    if (!hasValidCronKey && !caller?.isSuperAdmin) {
       q = q.eq("rider_id", Number(caller?.userRow?.id || 0));
     }
     if (statusFilter && ["pending", "approved", "rejected"].includes(statusFilter)) {
@@ -656,8 +698,8 @@ Deno.serve(async (req: Request) => {
   if (action === "transfer_rider_earnings_to_credit") {
     if (!caller) return json({ ok: false, error: "Unauthorized: authentication required" }, 401);
     const riderId = Number(caller.userRow?.id || 0);
-    if (!riderId || (!caller.isSuperAdmin && caller.userRow?.role !== "rider")) {
-      return json({ ok: false, error: "Forbidden: rider account required" }, 403);
+    if (!riderId || (!caller.isSuperAdmin && (caller.userRow?.role !== "rider" || caller.userRow?.status !== "active"))) {
+      return json({ ok: false, error: "Forbidden: active rider account required" }, 403);
     }
     const amount = Math.round(Number(body.amount || 0) * 100) / 100;
     if (!Number.isFinite(amount) || amount <= 0 || amount > 50000) {

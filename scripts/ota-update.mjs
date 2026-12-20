@@ -142,7 +142,7 @@ for (const variant of variantsToPublish) {
         });
 
   if (result.error) {
-    console.error(`[DUMRI OTA] Failed to launch EAS CLI (${bin}):`, result.error.message);
+    console.error('[DUMRI OTA] Failed to launch EAS CLI:', result.error.message);
     process.exit(1);
   }
   if (result.status !== 0) {

@@ -635,6 +635,17 @@ Deno.serve(async (req: Request) => {
     const isStandaloneFlow = verifyMode === "standalone" || !order;
 
     if (!isStandaloneFlow) {
+      if (order.payment_method === "cash") {
+        return json(
+          {
+            ok: false,
+            mode: "rejected",
+            code: "CASH_ORDER_NOT_ELIGIBLE",
+            error: "ออเดอร์นี้เลือกชำระเป็นเงินสด ไม่สามารถแนบสลิปตรวจสอบอัตโนมัติได้",
+          },
+          400
+        );
+      }
       if (slipUrl.length < 5 && !slipBase64) {
         return json({ ok: false, mode: "rejected", error: "ข้อมูลคำสั่งซื้อหรือไฟล์สลิปไม่ครบถ้วน" }, 400);
       }
@@ -801,45 +812,98 @@ Deno.serve(async (req: Request) => {
       reason: "ยังไม่ได้ตั้งค่า SLIPOK_BRANCH_ID / SLIPOK_API_KEY ใน Supabase Secrets — ส่งให้แอดมินตรวจสอบ",
     };
 
-    if ((slipOkBranchId && slipOkApiKey) || easySlipApiKey) {
-      let imageBlob: Blob | null = decodedInlineImage?.blob || null;
-      let detectedFileName = decodedInlineImage?.fileName || "slip.jpg";
+    let effectiveSlipHash: string | null = slipHash || null;
+    let downloadedStorageBlob: Blob | null = null;
+    let downloadedFileName = "slip.jpg";
 
-      if (
-        !qrPayload &&
-        !imageBlob &&
-        slipUrl &&
-        !slipUrl.startsWith("data:") &&
-        !slipUrl.startsWith("blob:") &&
-        !slipUrl.startsWith("http://") &&
-        !slipUrl.startsWith("https://") &&
-        !slipUrl.startsWith("/") &&
-        !slipUrl.includes("..")
-      ) {
-        // Strict tenant ownership check: caller may ONLY download slips inside their own user folder (prevents cross-tenant IDOR)
-        const ownSlipRegex = new RegExp(`^${dbUser.id}/[a-zA-Z0-9_-]+/[^/\\\\]+$`);
-        if (!isSuperAdmin && (!slipUrl.startsWith(`${dbUser.id}/`) || !ownSlipRegex.test(slipUrl))) {
+    if (
+      !decodedInlineImage &&
+      !qrPayload &&
+      slipUrl &&
+      !slipUrl.startsWith("data:") &&
+      !slipUrl.startsWith("blob:") &&
+      !slipUrl.startsWith("http://") &&
+      !slipUrl.startsWith("https://") &&
+      !slipUrl.startsWith("/") &&
+      !slipUrl.includes("..")
+    ) {
+      // Strict tenant ownership check: caller may ONLY download slips inside their own user folder (prevents cross-tenant IDOR)
+      const ownSlipRegex = new RegExp(`^${dbUser.id}/[a-zA-Z0-9_-]+/[^/\\\\]+$`);
+      if (!isSuperAdmin && (!slipUrl.startsWith(`${dbUser.id}/`) || !ownSlipRegex.test(slipUrl))) {
+        return json(
+          {
+            ok: false,
+            mode: "rejected",
+            code: "FORBIDDEN_SLIP_PATH",
+            error: "ไม่มีสิทธิ์เข้าถึงไฟล์สลิปของผู้ใช้งานรายอื่น",
+          },
+          403
+        );
+      }
+      const { data: downloaded } = await adminClient.storage.from("payment-slips").download(slipUrl);
+      if (downloaded) {
+        downloadedStorageBlob = downloaded;
+        const lowerSlip = slipUrl.toLowerCase();
+        downloadedFileName = lowerSlip.endsWith(".png")
+          ? "slip.png"
+          : lowerSlip.endsWith(".webp")
+          ? "slip.webp"
+          : "slip.jpg";
+      }
+    }
+
+    const activeImageBlob: Blob | null = decodedInlineImage?.blob || downloadedStorageBlob;
+    if (activeImageBlob && !effectiveSlipHash) {
+      const digestBuf = await crypto.subtle.digest("SHA-256", await activeImageBlob.arrayBuffer());
+      effectiveSlipHash = Array.from(new Uint8Array(digestBuf))
+        .map((b) => b.toString(16).padStart(2, "0"))
+        .join("");
+
+      if (!isTestOnly) {
+        let dupPayHashQ = adminClient
+          .from("payments")
+          .select("order_id")
+          .eq("slip_hash", effectiveSlipHash)
+          .in("status", ["pending", "paid"])
+          .limit(1);
+        if (order) dupPayHashQ = dupPayHashQ.neq("order_id", order.id);
+        const [{ data: dupHashAfter }, { data: dupStandaloneAfter }] = await Promise.all([
+          dupPayHashQ.maybeSingle(),
+          adminClient
+            .from("verified_standalone_slips")
+            .select("order_ref")
+            .eq("slip_hash", effectiveSlipHash)
+            .limit(1)
+            .maybeSingle(),
+        ]);
+        if (dupHashAfter) {
           return json(
             {
               ok: false,
               mode: "rejected",
-              code: "FORBIDDEN_SLIP_PATH",
-              error: "ไม่มีสิทธิ์เข้าถึงไฟล์สลิปของผู้ใช้งานรายอื่น",
+              code: "DUPLICATE_SLIP_HASH",
+              error: `ตรวจพบการใช้รูปสลิปซ้ำกับคำสั่งซื้ออื่น (#${dupHashAfter.order_id}) ระบบไม่อนุญาตให้ใช้สลิปเดิมซ้ำ`,
             },
-            403
+            409
           );
         }
-        const { data: downloaded } = await adminClient.storage.from("payment-slips").download(slipUrl);
-        if (downloaded) {
-          imageBlob = downloaded;
-          const lowerSlip = slipUrl.toLowerCase();
-          detectedFileName = lowerSlip.endsWith(".png")
-            ? "slip.png"
-            : lowerSlip.endsWith(".webp")
-            ? "slip.webp"
-            : "slip.jpg";
+        if (dupStandaloneAfter) {
+          return json(
+            {
+              ok: false,
+              mode: "rejected",
+              code: "DUPLICATE_SLIP_HASH",
+              error: `ตรวจพบการใช้รูปสลิปซ้ำกับรายการอื่น (${dupStandaloneAfter.order_ref}) ระบบไม่อนุญาตให้ใช้สลิปเดิมซ้ำ`,
+            },
+            409
+          );
         }
       }
+    }
+
+    if ((slipOkBranchId && slipOkApiKey) || easySlipApiKey) {
+      const imageBlob: Blob | null = activeImageBlob;
+      const detectedFileName = decodedInlineImage?.fileName || downloadedFileName;
 
       if (slipOkBranchId && slipOkApiKey) {
         providerResult = await verifyWithSlipOk({
@@ -1038,7 +1102,7 @@ Deno.serve(async (req: Request) => {
           amount: actualAmount,
           status: "paid",
           slip_url: slipUrl || `inline/${order.id}/${Date.now()}.jpg`,
-          slip_hash: slipHash,
+          slip_hash: effectiveSlipHash,
           bank_trans_ref: bankTransRef || null,
           verified_provider: providerResult.provider,
           verified_at: nowIso,
@@ -1103,7 +1167,7 @@ Deno.serve(async (req: Request) => {
           order_ref: orderRef || `QR-${Date.now()}`,
           service_type: serviceType,
           amount: actualAmount,
-          slip_hash: slipHash,
+          slip_hash: effectiveSlipHash,
           bank_trans_ref: bankTransRef || null,
           verified_provider: providerResult.provider,
           customer_user_id: dbUser?.id || null,

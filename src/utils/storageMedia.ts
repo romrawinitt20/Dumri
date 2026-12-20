@@ -79,6 +79,39 @@ export function replacePathExtension(path: string, ext: string): string {
   return `${path}.${cleanExt}`;
 }
 
+export function extractStorageObjectPath(
+  bucket: string,
+  rawUrlOrPath: string | null | undefined
+): string | null {
+  const val = String(rawUrlOrPath || '').trim();
+  if (!val || !bucket) return null;
+  if (
+    val.startsWith('data:') ||
+    val.startsWith('blob:') ||
+    val.startsWith('file:') ||
+    val.startsWith('DMR-KYC-')
+  ) {
+    return null;
+  }
+  const pubMarker = `/storage/v1/object/public/${bucket}/`;
+  const signMarker = `/storage/v1/object/sign/${bucket}/`;
+  let rel = '';
+  const pubIdx = val.indexOf(pubMarker);
+  const signIdx = val.indexOf(signMarker);
+  if (pubIdx >= 0) {
+    rel = decodeURIComponent(val.slice(pubIdx + pubMarker.length).split('?')[0]);
+  } else if (signIdx >= 0) {
+    rel = decodeURIComponent(val.slice(signIdx + signMarker.length).split('?')[0]);
+  } else if (/^https?:\/\//i.test(val)) {
+    return null;
+  } else {
+    rel = val.split('?')[0];
+  }
+  rel = rel.replace(/^\/+/, '');
+  if (!rel || rel.includes('..')) return null;
+  return rel;
+}
+
 export function formatStorageUploadError(
   bucket: string,
   rawMessage: string,
@@ -95,7 +128,7 @@ export function formatStorageUploadError(
     return 'ชนิดไฟล์รูปภาพไม่รองรับ กรุณาเลือกรูปแบบ JPG, PNG หรือ WebP';
   }
   if (/exceeded|maximum allowed size|payload too large|413/i.test(msg)) {
-    return 'ขนาดรูปภาพเกินขีดจำกัด (10 MB) กรุณาเลือกรูปที่ขนาดเล็กลง';
+    return 'ขนาดรูปภาพเกินขีดจำกัดของระบบ กรุณาเลือกรูปที่ขนาดเล็กลง';
   }
   return `อัปโหลดรูปภาพไปยัง ${bucket} ไม่สำเร็จ: ${msg || 'กรุณาลองใหม่อีกครั้ง'}`;
 }

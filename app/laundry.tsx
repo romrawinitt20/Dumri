@@ -311,7 +311,12 @@ export default function LaundryOrderCreateScreen() {
     <SafeAreaView style={styles.safeContainer} edges={['top', 'bottom']}>
       {/* Style A Clean Gold & Sky Header */}
       <View style={styles.header}>
-        <TouchableOpacity style={styles.backBtn} onPress={() => router.back()}>
+        <TouchableOpacity
+          style={styles.backBtn}
+          onPress={() =>
+            router.canGoBack() ? router.back() : router.replace('/(customer)' as any)
+          }
+        >
           <Text style={styles.backText}>←</Text>
         </TouchableOpacity>
         <View style={styles.headerTitleWrap}>

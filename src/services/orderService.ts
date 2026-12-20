@@ -301,150 +301,16 @@ export async function placeOrder(
     if (!v2Err && v2Id) {
       return Number(v2Id);
     }
-    if (v2Err?.message && businessRuleRegex.test(v2Err.message)) {
-      await MenuService.restoreStockForOrder(merchantId, stockOrderLines);
-      throw new Error(v2Err.message);
-    }
-
-    // Legacy fallback RPC (delivery with saved DB address)
-    if (!isPickup && addressId !== 999999) {
-      const { data, error } = await supabase.rpc('fn_place_order', {
-        p_merchant_id: merchantId,
-        p_address_id: addressId,
-        p_items: items,
-        p_payment_method: effectiveMethod,
-        p_note: note || '',
-      });
-
-      if (!error && data) {
-        return Number(data);
-      }
-      if (error?.message && businessRuleRegex.test(error.message)) {
-        await MenuService.restoreStockForOrder(merchantId, stockOrderLines);
-        throw new Error(error.message);
-      }
-    }
+    throw new Error(
+      v2Err?.message || 'ไม่สามารถส่งคำสั่งซื้อไปยังเซิร์ฟเวอร์ได้ กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่อีกครั้ง'
+    );
   } catch (err: any) {
-    if (err?.message && businessRuleRegex.test(err.message)) {
-      await MenuService.restoreStockForOrder(merchantId, stockOrderLines);
+    await MenuService.restoreStockForOrder(merchantId, stockOrderLines);
+    if (err?.message) {
       throw err;
     }
-    console.warn('Supabase placeOrder fallback:', err.message);
+    throw new Error('ไม่สามารถส่งคำสั่งซื้อไปยังเซิร์ฟเวอร์ได้ กรุณาลองใหม่อีกครั้ง');
   }
-
-  // Tiered GP calculation based on merchant CURRENT MONTH order count (Rule #13)
-  let monthlyOrderCount = 0;
-  try {
-    const allOrders = await DemoStore.getOrders();
-    const now = new Date();
-    const curYear = now.getFullYear();
-    const curMonth = now.getMonth();
-    monthlyOrderCount = allOrders.filter((o) => {
-      if (o.merchant_id !== merchantId || o.status === 'cancelled' || o.status === 'merchant_rejected') {
-        return false;
-      }
-      const d = o.placed_at ? new Date(o.placed_at) : null;
-      return Boolean(d && d.getFullYear() === curYear && d.getMonth() === curMonth);
-    }).length;
-  } catch {}
-
-  const tierInfo = getMerchantGpTier(monthlyOrderCount);
-  const gp_percent = tierInfo.gpPercent;
-  const merchant_platform_fee = calculateMerchantPlatformFee(preVatSubtotal);
-  // Fair DUMRI GP Rule: GP applies strictly on pre-VAT food subtotal; 100% VAT returned to merchant
-  const fairSettlement = calculateFairMerchantSettlement({
-    foodSubtotal: netSubtotal,
-    gpPercent: gp_percent,
-    merchantPlatformFee: merchant_platform_fee,
-    deliveryFee: quote.delivery_fee,
-    customerPlatformFee: netPlatformFee,
-    vatConfig: { vatEnabled, vatRate, vatMode },
-  });
-  const gp_amount = fairSettlement.gpAmount;
-  const merchant_payout = fairSettlement.merchantPayout;
-  const rider_payout = isPickup ? 0 : quote.delivery_fee; // 0 for pickup (no rider)
-
-  const mappedItems = items.map((i) => {
-    const optExtra = (i.options || []).reduce(
-      (s: number, o: { extra_price?: number }) => s + (Number.isFinite(Number(o.extra_price)) ? Math.max(0, Number(o.extra_price)) : 0),
-      0
-    );
-    const baseP = typeof i.price === 'number' && Number.isFinite(i.price) ? Math.max(0, i.price) : 60;
-    return {
-      menu_item_id: Number(i.item_id) || undefined,
-      name: i.name || 'เมนูอาหาร',
-      quantity: Math.max(1, Math.floor(Number(i.quantity) || 1)),
-      price: Number((baseP + optExtra).toFixed(2)),
-      options: (i.options || []).map((o: { name: string }) => o.name),
-      note: i.note,
-    };
-  });
-
-  const publicMerchant = await MerchantProfileService.getPublicMerchant(merchantId);
-  const resolvedShopName =
-    options?.merchantName?.trim() ||
-    String(publicMerchant?.shop_name || '').trim() ||
-    'ร้านอาหาร Dumri';
-  const resolvedShopAddress =
-    String(publicMerchant?.address_text || '').trim() || 'ร้านอาหารพาร์ทเนอร์ Dumri';
-
-  const addr = addrPreCheck;
-  const shopCoords = await MerchantProfileService.getMerchantCoordinates(merchantId);
-
-  // Reuse already-resolved & security-checked customer profile
-  const activeCustomerId = resolvedCustomerId;
-  const activeCustomerName = resolvedCustomerName;
-  const activeCustomerPhone = resolvedCustomerPhone;
-
-  const requiresOnlinePayment = isPickup || effectiveMethod === 'promptpay' || effectiveMethod === 'transfer';
-
-  const created = await DemoStore.addOrder({
-    customer_id: activeCustomerId,
-    merchant_id: merchantId,
-    rider_id: null,
-    delivery_mode: deliveryMode,
-    shop_name: resolvedShopName,
-    shop_address: resolvedShopAddress,
-    customer_name: activeCustomerName,
-    customer_phone: activeCustomerPhone,
-    status: requiresOnlinePayment ? 'pending_payment' : 'placed',
-    delivery_address: isPickup
-      ? `🛍️ รับเองที่ร้าน ${resolvedShopName}`
-      : (addr?.address_text || 'ที่อยู่จัดส่งลูกค้า'),
-    delivery_detail: isPickup ? 'ลูกค้ารับเองที่ร้าน • รอชำระเงินผ่านระบบ' : (addr?.detail || undefined),
-    pickup_lat: shopCoords.lat,
-    pickup_lng: shopCoords.lng,
-    drop_lat: addr?.lat,
-    drop_lng: addr?.lng,
-    distance_km: quote.distance_km,
-    subtotal: netSubtotal,
-    vat_enabled: vatEnabled,
-    vat_rate: vatRate,
-    vat_mode: vatMode,
-    pre_vat_subtotal: preVatSubtotal,
-    vat_amount: vatAmount,
-    merchant_tax_id: vatEnabled ? (quote.merchant_tax_id || null) : null,
-    merchant_tax_name: vatEnabled ? (quote.merchant_tax_name || resolvedShopName) : null,
-    merchant_tax_branch: vatEnabled ? (quote.merchant_tax_branch || 'สำนักงานใหญ่') : null,
-    delivery_fee: quote.delivery_fee,
-    platform_fee: netPlatformFee,
-    merchant_platform_fee,
-    total_amount: netTotalAmount,
-    gp_percent,
-    gp_amount,
-    merchant_payout,
-    rider_payout,
-    payment_method: effectiveMethod,
-    payment_status: 'unpaid',
-    items: mappedItems,
-    placed_at: new Date().toISOString(),
-    is_scheduled: Boolean(scheduledTimestamps),
-    scheduled_for: scheduledTimestamps?.scheduledForIso,
-    merchant_alert_at: scheduledTimestamps?.merchantAlertAtIso,
-    rider_dispatch_at: scheduledTimestamps?.riderDispatchAtIso,
-  });
-
-  return created.id;
 }
 
 export async function submitPayment(

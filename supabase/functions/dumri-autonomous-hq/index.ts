@@ -1385,6 +1385,8 @@ interface VerifiedCaller {
   userRow: any | null;
   isActiveAdmin: boolean;
   isSuperAdmin: boolean;
+  adminPermissions?: Record<string, any>;
+  isDelegatedComplaintsInvestor?: boolean;
 }
 
 async function verifyCaller(req: Request, db: ReturnType<typeof createClient>): Promise<VerifiedCaller | null> {
@@ -1404,19 +1406,25 @@ async function verifyCaller(req: Request, db: ReturnType<typeof createClient>): 
 
   let isActiveAdmin = false;
   let isSuperAdmin = false;
+  let isDelegatedComplaintsInvestor = false;
+  let adminPermissions: Record<string, any> = {};
   if (userRow && userRow.role === "admin" && userRow.status === "active") {
     const { data: adminProfile } = await db
       .from("admin_profiles")
-      .select("admin_level, permissions, is_active")
+      .select("sub_role, admin_level, permissions, is_active")
       .eq("user_id", userRow.id)
       .maybeSingle();
     if (adminProfile && adminProfile.is_active === true) {
-      isActiveAdmin = true;
-      const perms = (adminProfile.permissions || {}) as Record<string, any>;
-      isSuperAdmin = adminProfile.admin_level === "owner" || perms.all === true;
+      adminPermissions = (adminProfile.permissions || {}) as Record<string, any>;
+      if (String(adminProfile.sub_role || "") !== "investor") {
+        isActiveAdmin = true;
+        isSuperAdmin = adminProfile.admin_level === "owner" || adminPermissions.all === true;
+      } else if (adminPermissions["complaints.manage"] === true) {
+        isDelegatedComplaintsInvestor = true;
+      }
     }
   }
-  return { authUser, userRow: userRow || null, isActiveAdmin, isSuperAdmin };
+  return { authUser, userRow: userRow || null, isActiveAdmin, isSuperAdmin, adminPermissions, isDelegatedComplaintsInvestor };
 }
 
 async function verifyVaultCronSecret(db: ReturnType<typeof createClient>, envCronSecret: string, providedCronKey: string): Promise<boolean> {
@@ -1838,7 +1846,11 @@ Deno.serve(async (req: Request) => {
         orderId: body.orderId ?? null,
         complaintId: body.complaintId ? Number(body.complaintId) : null,
         callerUserId: caller.userRow?.id ?? null,
-        callerIsAdmin: caller.isActiveAdmin,
+        callerIsAdmin: Boolean(
+          caller.isSuperAdmin ||
+            (caller.isActiveAdmin && caller.adminPermissions?.["complaints.manage"] === true) ||
+            caller.isDelegatedComplaintsInvestor === true
+        ),
       })
     );
   }
@@ -1866,393 +1878,29 @@ Deno.serve(async (req: Request) => {
   }
 
   if (action === "sync_oauth_user") {
+    // Delegate to the single canonical implementation in dumri-admin-auth to prevent security drift
+    const forwardHeaders: Record<string, string> = {
+      "Content-Type": "application/json; charset=utf-8",
+    };
     const authHeader = req.headers.get("authorization") || req.headers.get("Authorization") || "";
-    const bearerToken = authHeader.replace(/^Bearer\s+/i, "").trim();
-    const token = String(body.accessToken || bearerToken || "").trim();
-    if (!token) return json({ ok: false, error: "Missing OAuth access token" }, 401);
+    if (authHeader) forwardHeaders["Authorization"] = authHeader;
+    const apiKeyHeader = req.headers.get("apikey") || Deno.env.get("SUPABASE_ANON_KEY") || "";
+    if (apiKeyHeader) forwardHeaders["apikey"] = apiKeyHeader;
 
-    const { data: authData, error: authErr } = await db.auth.getUser(token);
-    if (authErr || !authData?.user) return json({ ok: false, error: "ไม่สามารถยืนยันตัวตนจากระบบได้" }, 401);
-
-    const authUser = authData.user;
-    const authUid = authUser.id;
-    const isEmailVerified = Boolean((authUser as any).email_confirmed_at || (authUser as any).confirmed_at);
-    const isPhoneVerified = Boolean((authUser as any).phone_confirmed_at);
-    const email = (authUser.email || "").trim().toLowerCase().slice(0, 120);
-    const rawAuthPhone = String(authUser.phone || "").replace(/[^0-9+]/g, "");
-    const normalizedLocalPhone = rawAuthPhone.startsWith("+66")
-      ? `0${rawAuthPhone.slice(3)}`.slice(0, 20)
-      : rawAuthPhone.startsWith("66") && rawAuthPhone.length >= 11
-      ? `0${rawAuthPhone.slice(2)}`.slice(0, 20)
-      : rawAuthPhone.slice(0, 20);
-    const meta = (authUser.user_metadata || {}) as Record<string, any>;
-    const displayName = String(
-      meta.full_name || meta.name || email.split("@")[0] || (normalizedLocalPhone ? `ผู้ใช้ ${normalizedLocalPhone.slice(-4)}` : "ผู้ใช้ Dumri")
-    )
-      .trim()
-      .slice(0, 120);
-    const avatarUrl = String(meta.avatar_url || meta.picture || "").trim();
-    const requestedRole = String(body.roleHint || "customer").trim().toLowerCase();
-    const isAdminRequested = requestedRole === "admin";
-    const safeNewRole: "customer" | "merchant" | "rider" =
-      requestedRole === "merchant" || requestedRole === "rider" ? requestedRole : "customer";
-    const strictRole = body.strictRole === true;
-
-    const hasVerifiedEmail = Boolean(email && isEmailVerified && !email.includes("%") && !email.includes("_"));
-    const hasVerifiedPhone = Boolean(normalizedLocalPhone && isPhoneVerified);
-    const nowIso = new Date().toISOString();
-
-    const formatProfileResponse = (row: any) => ({
-      id: row.id,
-      auth_uid: row.auth_uid || authUid,
-      phone: row.phone || "",
-      full_name: row.full_name || displayName,
-      email: row.email || email,
-      role: row.role || safeNewRole,
-      status: row.status || (safeNewRole === "customer" ? "active" : "pending"),
-      avatar_url: row.avatar_url || avatarUrl,
-      created_at: row.created_at || nowIso,
-    });
-
-    const ensureCompanionProfile = async (userId: number) => {
-      if (safeNewRole === "customer") {
-        try {
-          await db.from("customer_profiles").upsert({ user_id: userId });
-        } catch {}
-      } else if (safeNewRole === "rider") {
-        try {
-          await db.from("rider_wallet_accounts").upsert({ rider_id: userId, balance: 0.0 });
-        } catch {}
-      }
-    };
-
-    const findExistingUserForRole = async (): Promise<any | null> => {
-      if (hasVerifiedPhone) {
-        const { data: byPhone } = await db
-          .from("users")
-          .select("*")
-          .in("phone", [normalizedLocalPhone, rawAuthPhone].filter(Boolean))
-          .eq("role", safeNewRole)
-          .neq("role", "admin")
-          .maybeSingle();
-        if (byPhone) return byPhone;
-      }
-      if (hasVerifiedEmail) {
-        const { data: byEmailList } = await db
-          .from("users")
-          .select("*")
-          .ilike("email", email)
-          .eq("role", safeNewRole)
-          .neq("role", "admin")
-          .limit(5);
-        const exactMatch = (byEmailList || []).find(
-          (row: any) => String(row?.email || "").trim().toLowerCase() === email
-        );
-        if (exactMatch) return exactMatch;
-      }
-      return null;
-    };
-
-    const mintRoleScopedSession = async (targetUser: any, isNewUser: boolean) => {
-      let roleAuthUid: string | null = targetUser.auth_uid || null;
-      let roleAuthEmail = `u${targetUser.id}.${safeNewRole}@auth.dumri.app`;
-
-      if (roleAuthUid) {
-        const { data: existingAuth, error: getAuthErr } = await db.auth.admin.getUserById(roleAuthUid);
-        if (!getAuthErr && existingAuth?.user) {
-          const existingAuthEmail = String(existingAuth.user.email || "").trim().toLowerCase();
-          if (existingAuthEmail.includes("@")) {
-            roleAuthEmail = existingAuthEmail;
-          }
-        } else {
-          roleAuthUid = null;
-        }
-      }
-
-      if (!roleAuthUid) {
-        const randomPwd = `${crypto.randomUUID()}${crypto.randomUUID()}`;
-        const createPayload = {
-          email: roleAuthEmail,
-          password: randomPwd,
-          email_confirm: true,
-          user_metadata: {
-            full_name: targetUser.full_name || displayName,
-            role: safeNewRole,
-            phone: targetUser.phone || "",
-          },
-          app_metadata: { dumri_user_id: targetUser.id, dumri_role: safeNewRole },
-        };
-        let { data: createdAuth, error: createAuthErr } = await db.auth.admin.createUser(createPayload);
-        if (createAuthErr && /already|exists|registered/i.test(createAuthErr.message || "")) {
-          roleAuthEmail = `u${targetUser.id}.${safeNewRole}.${Date.now().toString().slice(-4)}@auth.dumri.app`;
-          const retry = await db.auth.admin.createUser({ ...createPayload, email: roleAuthEmail });
-          createdAuth = retry.data;
-          createAuthErr = retry.error;
-        }
-        if (createAuthErr || !createdAuth?.user?.id) {
-          return json(
-            { ok: false, error: createAuthErr?.message || "ไม่สามารถสร้างบัญชีเชื่อมต่อสำหรับแอปนี้ได้" },
-            500
-          );
-        }
-        roleAuthUid = createdAuth.user.id;
-        await db
-          .from("users")
-          .update({ auth_uid: roleAuthUid, updated_at: nowIso })
-          .eq("id", targetUser.id);
-        targetUser = { ...targetUser, auth_uid: roleAuthUid };
-      }
-
-      const { data: linkData, error: linkErr } = await db.auth.admin.generateLink({
-        type: "magiclink",
-        email: roleAuthEmail,
+    try {
+      const upstream = await fetch(`${supabaseUrl}/functions/v1/dumri-admin-auth`, {
+        method: "POST",
+        headers: forwardHeaders,
+        body: JSON.stringify(body),
       });
-      const tokenHash = linkData?.properties?.hashed_token || "";
-      if (linkErr || !tokenHash) {
-        return json(
-          { ok: false, error: "ไม่สามารถสร้างเซสชันสำหรับบัญชีของแอปนี้ได้ กรุณาลองใหม่อีกครั้ง" },
-          500
-        );
-      }
-
-      return json({
-        ok: true,
-        isNewUser,
-        switchedSession: true,
-        sessionExchange: { tokenHash, type: "magiclink" },
-        profile: formatProfileResponse(targetUser),
+      const text = await upstream.text();
+      return new Response(text, {
+        status: upstream.status,
+        headers: { ...CORS, "Content-Type": upstream.headers.get("Content-Type") || "application/json; charset=utf-8" },
       });
-    };
-
-    const { data: byUid } = await db.from("users").select("*").eq("auth_uid", authUid).maybeSingle();
-
-    // Case 0: Admin portal (DUMRI BACK) — NEVER downgrade to customer and NEVER auto-create an admin!
-    if (isAdminRequested) {
-      if (byUid && String(byUid.role || "") === "admin") {
-        if (byUid.status === "banned" || byUid.status === "suspended") {
-          return json({ ok: false, error: "บัญชีผู้ดูแลระบบถูกระงับสิทธิ์การใช้งาน" }, 403);
-        }
-        const updates: Record<string, any> = { last_login_at: nowIso, updated_at: nowIso };
-        if (!byUid.avatar_url && avatarUrl) updates.avatar_url = avatarUrl;
-        const { data: updatedRow } = await db
-          .from("users")
-          .update(updates)
-          .eq("id", byUid.id)
-          .select("*")
-          .maybeSingle();
-        return json({
-          ok: true,
-          isNewUser: false,
-          switchedSession: false,
-          profile: formatProfileResponse(updatedRow || { ...byUid, ...updates }),
-        });
-      }
-      return json(
-        {
-          ok: false,
-          code: "ROLE_MISMATCH",
-          actualRole: byUid?.role || null,
-          expectedRole: "admin",
-          error: "บัญชีนี้ไม่มีสิทธิ์ผู้ดูแลระบบ (Admin)",
-        },
-        403
-      );
+    } catch (err: any) {
+      return json({ ok: false, error: err?.message || "Failed to delegate sync_oauth_user" }, 502);
     }
-
-    // Case 1: Existing user already bound to this exact role
-    if (byUid && String(byUid.role || "") === safeNewRole) {
-      if (byUid.status === "banned") {
-        return json({ ok: false, error: "บัญชีของคุณถูกแบนถาวร" }, 403);
-      }
-      const updates: Record<string, any> = { last_login_at: nowIso, updated_at: nowIso };
-      if (!byUid.avatar_url && avatarUrl) updates.avatar_url = avatarUrl;
-      if (!byUid.full_name && displayName) updates.full_name = displayName;
-      if (!byUid.email && hasVerifiedEmail) updates.email = email;
-      if (hasVerifiedPhone && (!byUid.phone || String(byUid.phone).startsWith("g"))) {
-        updates.phone = normalizedLocalPhone;
-      }
-      const { data: updatedRow } = await db.from("users").update(updates).eq("id", byUid.id).select("*").maybeSingle();
-      const finalRow = updatedRow || { ...byUid, ...updates };
-      return json({
-        ok: true,
-        isNewUser: false,
-        switchedSession: false,
-        profile: formatProfileResponse(finalRow),
-      });
-    }
-
-    // Case 2: OAuth uid belongs to another role -> resolve or auto-create independent account for safeNewRole
-    if (byUid && String(byUid.role || "") !== safeNewRole) {
-      if (!hasVerifiedEmail && !hasVerifiedPhone) {
-        if (strictRole) {
-          const matchedAppName =
-            byUid.role === "rider"
-              ? "Dumri Rider"
-              : byUid.role === "merchant"
-              ? "Dumri Merchant"
-              : byUid.role === "admin"
-              ? "DUMRI BACK"
-              : "Dumri (ลูกค้า)";
-          return json(
-            {
-              ok: false,
-              code: "ROLE_MISMATCH",
-              actualRole: byUid.role,
-              expectedRole: safeNewRole,
-              error: `บัญชี Google นี้ผูกกับแอป ${matchedAppName} อยู่แล้ว กรุณาเข้าใช้งานผ่านแอป ${matchedAppName}`,
-            },
-            403
-          );
-        }
-      }
-
-      let targetUser = await findExistingUserForRole();
-      let isNewRoleAccount = false;
-
-      if (targetUser) {
-        if (targetUser.status === "banned") {
-          return json({ ok: false, error: "บัญชีของคุณถูกแบนถาวร" }, 403);
-        }
-        const updates: Record<string, any> = { last_login_at: nowIso, updated_at: nowIso };
-        if (!targetUser.avatar_url && avatarUrl) updates.avatar_url = avatarUrl;
-        if (!targetUser.full_name && displayName) updates.full_name = displayName;
-        if (!targetUser.email && hasVerifiedEmail) updates.email = email;
-        if (hasVerifiedPhone && (!targetUser.phone || String(targetUser.phone).startsWith("g"))) {
-          updates.phone = normalizedLocalPhone;
-        }
-        const { data: updatedRow } = await db
-          .from("users")
-          .update(updates)
-          .eq("id", targetUser.id)
-          .select("*")
-          .maybeSingle();
-        targetUser = updatedRow || { ...targetUser, ...updates };
-        await ensureCompanionProfile(targetUser.id);
-      } else {
-        if (safeNewRole === "customer" && hasVerifiedPhone) {
-          const { data: bannedRow } = await db
-            .from("banned_phones")
-            .select("id")
-            .eq("normalized_phone", normalizedLocalPhone)
-            .eq("is_banned", true)
-            .maybeSingle();
-          if (bannedRow) {
-            return json(
-              { ok: false, error: "หมายเลขโทรศัพท์นี้ถูกระงับสิทธิ์การสั่งอาหารชั่วคราว กรุณาติดต่อฝ่ายสนับสนุน" },
-              403
-            );
-          }
-        }
-
-        const phoneToStore = hasVerifiedPhone
-          ? normalizedLocalPhone
-          : `g${crypto.randomUUID().replace(/-/g, "").slice(0, 11)}`;
-        const initialStatus = safeNewRole === "customer" ? "active" : "pending";
-        const { data: insertedRoleUser, error: insRoleErr } = await db
-          .from("users")
-          .insert({
-            auth_uid: null,
-            email: hasVerifiedEmail ? email : null,
-            phone: phoneToStore,
-            password_hash: "",
-            full_name: displayName,
-            role: safeNewRole,
-            status: initialStatus,
-            avatar_url: avatarUrl || null,
-            last_login_at: nowIso,
-          })
-          .select("*")
-          .single();
-
-        if (insRoleErr || !insertedRoleUser) {
-          return json({ ok: false, error: insRoleErr?.message || "ไม่สามารถสร้างบัญชีผู้ใช้ได้" }, 500);
-        }
-        targetUser = insertedRoleUser;
-        isNewRoleAccount = true;
-        await ensureCompanionProfile(targetUser.id);
-      }
-
-      return await mintRoleScopedSession(targetUser, isNewRoleAccount);
-    }
-
-    // Case 3: Fresh OAuth uid (not yet bound to any public.users row)
-    const existingUser = await findExistingUserForRole();
-    if (existingUser) {
-      if (existingUser.status === "banned") {
-        return json({ ok: false, error: "บัญชีของคุณถูกแบนถาวร" }, 403);
-      }
-      const updates: Record<string, any> = { last_login_at: nowIso, updated_at: nowIso };
-      if (!existingUser.auth_uid) updates.auth_uid = authUid;
-      if (!existingUser.avatar_url && avatarUrl) updates.avatar_url = avatarUrl;
-      if (!existingUser.full_name && displayName) updates.full_name = displayName;
-      if (!existingUser.email && hasVerifiedEmail) updates.email = email;
-      if (hasVerifiedPhone && (!existingUser.phone || String(existingUser.phone).startsWith("g"))) {
-        updates.phone = normalizedLocalPhone;
-      }
-
-      const { data: updatedRow } = await db.from("users").update(updates).eq("id", existingUser.id).select("*").maybeSingle();
-      const finalRow = updatedRow || { ...existingUser, ...updates };
-      await ensureCompanionProfile(finalRow.id);
-
-      // If this role row already uses a different role-scoped auth_uid (e.g. registered earlier with password),
-      // switch cleanly into its dedicated role-scoped JWT instead of throwing 409!
-      if (existingUser.auth_uid && existingUser.auth_uid !== authUid) {
-        return await mintRoleScopedSession(finalRow, false);
-      }
-
-      return json({
-        ok: true,
-        isNewUser: false,
-        switchedSession: false,
-        profile: formatProfileResponse(finalRow),
-      });
-    }
-
-    if (safeNewRole === "customer" && hasVerifiedPhone) {
-      const { data: bannedRow } = await db
-        .from("banned_phones")
-        .select("id")
-        .eq("normalized_phone", normalizedLocalPhone)
-        .eq("is_banned", true)
-        .maybeSingle();
-      if (bannedRow) {
-        return json(
-          { ok: false, error: "หมายเลขโทรศัพท์นี้ถูกระงับสิทธิ์การสั่งอาหารชั่วคราว กรุณาติดต่อฝ่ายสนับสนุน" },
-          403
-        );
-      }
-    }
-
-    const phoneToStore = hasVerifiedPhone ? normalizedLocalPhone : `g${authUid.replace(/-/g, "").slice(0, 11)}`;
-    const initialStatus = safeNewRole === "customer" ? "active" : "pending";
-    const { data: insertedUser, error: insErr } = await db
-      .from("users")
-      .insert({
-        auth_uid: authUid,
-        email: hasVerifiedEmail ? email : null,
-        phone: phoneToStore,
-        password_hash: "",
-        full_name: displayName,
-        role: safeNewRole,
-        status: initialStatus,
-        avatar_url: avatarUrl || null,
-        last_login_at: nowIso,
-      })
-      .select("*")
-      .single();
-
-    if (insErr || !insertedUser) {
-      return json({ ok: false, error: insErr?.message || "ไม่สามารถสร้างบัญชีผู้ใช้ได้" }, 500);
-    }
-
-    await ensureCompanionProfile(insertedUser.id);
-
-    return json({
-      ok: true,
-      isNewUser: true,
-      switchedSession: false,
-      profile: formatProfileResponse(insertedUser),
-    });
   }
 
   if (action === "delete_merchant_store") {

@@ -9,8 +9,8 @@ import {
   Switch,
   TextInput,
   Platform,
-  Alert,
 } from 'react-native';
+import { showAlert } from '../src/utils/alert';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { useCart } from '../src/context/CartContext';
@@ -362,7 +362,7 @@ export default function CustomerCartScreen() {
                         .filter((ci) => ci.item.id === cartItem.item.id)
                         .reduce((s, ci) => s + ci.quantity, 0);
                       if (getMaxOrderableQuantity(liveMenu, totalSameItem) <= 0) {
-                        Alert.alert(
+                        showAlert(
                           tr('เกินจำนวนสต็อกคงเหลือ', 'Stock Limit Reached'),
                           tr(
                             `เมนู "${liveMenu.name}" คงเหลือเพียง ${liveMenu.stock_quantity ?? 0} ชิ้น`,

@@ -28,6 +28,8 @@ import {
 import { SlipAutoVerifyService } from '../src/services/slipAutoVerifyService';
 import { PromptPaySlipUploader, SlipStatusBanner } from '../src/components/PromptPaySlipUploader';
 import { pickSlipImageAsset, prepareSlipPayload } from '../src/utils/slipImageHelper';
+import { pickImageWithSourceChoice } from '../src/utils/imagePickerHelper';
+import { StorageUploadService } from '../src/services/storageUploadService';
 import { WhiteHomeIcon } from '../src/components/WhiteHomeIcon';
 import { WhiteRefreshIcon } from '../src/components/WhiteRefreshIcon';
 import { TabIcon } from '../src/components/TabIcon';
@@ -117,6 +119,7 @@ export default function OrderTrackingScreen() {
   const [merchantComment, setMerchantComment] = useState('');
   const [riderRating, setRiderRating] = useState(5);
   const [riderComment, setRiderComment] = useState('');
+  const [reviewPhoto, setReviewPhoto] = useState<{ uri: string; base64?: string | null } | null>(null);
   const [submittingReview, setSubmittingReview] = useState(false);
 
   useEffect(() => {
@@ -286,6 +289,23 @@ export default function OrderTrackingScreen() {
     }
   };
 
+  const handlePickReviewPhoto = async () => {
+    try {
+      const asset = await pickImageWithSourceChoice({
+        title: tr('แนบรูปรีวิวอาหาร', 'Attach Review Photo'),
+        message: tr('บีบอัดขนาดอัตโนมัติเพื่อประหยัดพื้นที่ (ไม่เกิน 512 KB)', 'Auto-compressed to save space (max 512 KB)'),
+        allowsEditing: false,
+        preset: 'review',
+        base64: true,
+      });
+      if (asset?.uri) {
+        setReviewPhoto({ uri: asset.uri, base64: asset.base64 });
+      }
+    } catch (err: any) {
+      showAlert(tr('เกิดข้อผิดพลาด', 'Error'), err?.message || tr('ไม่สามารถเลือกรูปภาพได้', 'Could not select image'));
+    }
+  };
+
   const handleSubmitReview = async () => {
     if (!profile?.id) {
       showAlert(
@@ -301,13 +321,25 @@ export default function OrderTrackingScreen() {
       const rRating = riderRating || 5;
       const rComment = riderComment.trim();
 
-      const { error: reviewError } = await supabase.rpc('fn_submit_review', {
+      let uploadedReviewPhotoUrl: string | null = null;
+      if (reviewPhoto?.uri) {
+        const up = await StorageUploadService.uploadReviewPhoto(
+          Number(profile.id),
+          orderId,
+          reviewPhoto.uri,
+          reviewPhoto.base64
+        );
+        uploadedReviewPhotoUrl = up.url;
+      }
+
+      const { error: reviewError } = await supabase.rpc('fn_submit_review_v2', {
         p_order_id: orderId,
         p_merchant_rating: mRating,
         p_merchant_comment: mComment,
         p_rider_rating: rRating,
         p_rider_comment: rComment,
         p_tags: [],
+        p_photo_url: uploadedReviewPhotoUrl,
       });
 
       if (reviewError) {
@@ -320,6 +352,7 @@ export default function OrderTrackingScreen() {
         order: { ...(prev?.order || prev), has_review: true },
       }));
 
+      setReviewPhoto(null);
       setShowReviewModal(false);
       showAlert(
         tr('ขอบคุณสำหรับรีวิว! ⭐', 'Thank you for your review! ⭐'),
@@ -1160,6 +1193,54 @@ export default function OrderTrackingScreen() {
               maxLength={500}
             />
 
+            {/* Optional Ultra-Compressed Review Photo (permanent, max 512 KB, 600px, q=0.40) */}
+            <View style={{ marginTop: 10, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              {reviewPhoto?.uri ? (
+                <View style={{ position: 'relative' }}>
+                  <Image
+                    source={{ uri: reviewPhoto.uri }}
+                    style={{ width: 64, height: 64, borderRadius: 10, backgroundColor: '#F3F4F6' }}
+                  />
+                  <TouchableOpacity
+                    onPress={() => setReviewPhoto(null)}
+                    style={{
+                      position: 'absolute',
+                      top: -6,
+                      right: -6,
+                      width: 22,
+                      height: 22,
+                      borderRadius: 11,
+                      backgroundColor: '#DC2626',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '800' }}>✕</Text>
+                  </TouchableOpacity>
+                </View>
+              ) : null}
+              <TouchableOpacity
+                onPress={handlePickReviewPhoto}
+                style={{
+                  flex: 1,
+                  borderWidth: 1,
+                  borderStyle: 'dashed',
+                  borderColor: '#94A3B8',
+                  borderRadius: 10,
+                  paddingVertical: 10,
+                  paddingHorizontal: 12,
+                  backgroundColor: '#F8FAFC',
+                  alignItems: 'center',
+                }}
+              >
+                <Text style={{ fontSize: 12.5, color: '#334155', ...makeFontStyle('700') }}>
+                  {reviewPhoto?.uri
+                    ? tr('📷 เปลี่ยนรูปรีวิวอาหาร', '📷 Change Review Photo')
+                    : tr('📷 แนบรูปรีวิวอาหาร (ไม่บังคับ • บีบอัดประหยัดพื้นที่)', '📷 Attach Photo (optional • compressed)')}
+                </Text>
+              </TouchableOpacity>
+            </View>
+
             {/* Rider Rating */}
             <Text style={[styles.reviewSectionLabel, { marginTop: 14 }]}>
               {tr(
@@ -1208,7 +1289,10 @@ export default function OrderTrackingScreen() {
             <View style={[styles.modalActions, { marginTop: 16 }]}>
               <TouchableOpacity
                 style={styles.modalCancelBtn}
-                onPress={() => setShowReviewModal(false)}
+                onPress={() => {
+                  setReviewPhoto(null);
+                  setShowReviewModal(false);
+                }}
               >
                 <Text style={styles.modalCancelBtnText}>{tr('ยกเลิก', 'Cancel')}</Text>
               </TouchableOpacity>

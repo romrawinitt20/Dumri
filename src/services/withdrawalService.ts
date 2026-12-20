@@ -17,7 +17,8 @@ export type WithdrawalEventListener = (
 ) => void;
 
 export interface WithdrawalRequest {
-  id: string; // e.g. 'WD-20261110-001'
+  id: string; // DB numeric ID as string (e.g. '42') or legacy code
+  request_code?: string; // e.g. 'WD-20261110-001'
   requester_type: WithdrawalRequesterType;
   requester_id: number;
   requester_name: string;
@@ -50,6 +51,37 @@ const STORAGE_KEY_MERCHANT_WALLET = 'dumri_merchant_wallet_prod_v1';
 
 // Initial realistic withdrawal requests
 export const INITIAL_WITHDRAWAL_REQUESTS: WithdrawalRequest[] = [];
+
+function isNetworkFailureMessage(msg?: string | null): boolean {
+  return /failed to fetch|network|fetch failed|timeout/i.test(String(msg || ''));
+}
+
+function mapWithdrawalDbRow(row: any): WithdrawalRequest {
+  const statusRaw = String(row.status || 'pending');
+  const status: WithdrawalStatus =
+    statusRaw === 'completed' || statusRaw === 'rejected' ? statusRaw : 'pending';
+  return {
+    id: String(row.id),
+    request_code: row.request_code ? String(row.request_code) : String(row.id),
+    requester_type: row.requester_type === 'merchant' ? 'merchant' : 'rider',
+    requester_id: Number(row.requester_id),
+    requester_name: String(row.requester_name || ''),
+    requester_phone: String(row.requester_phone || ''),
+    amount: Number(row.amount || 0),
+    bank_name: String(row.bank_name || ''),
+    account_number: String(row.account_number || ''),
+    account_holder_name: String(row.account_holder_name || ''),
+    status,
+    created_at: String(row.created_at || new Date().toISOString()),
+    completed_at: status === 'completed' ? String(row.resolved_at || '') || undefined : undefined,
+    rejected_at: status === 'rejected' ? String(row.resolved_at || '') || undefined : undefined,
+    reject_reason: row.reject_reason ? String(row.reject_reason) : undefined,
+    transfer_ref: row.transfer_ref ? String(row.transfer_ref) : undefined,
+    transfer_slip_url: row.transfer_slip_url ? String(row.transfer_slip_url) : undefined,
+    approved_by_admin_id: row.approved_by_admin_id ? Number(row.approved_by_admin_id) : undefined,
+    admin_note: row.admin_note ? String(row.admin_note) : undefined,
+  };
+}
 
 export class WithdrawalService {
   private static listeners: Set<WithdrawalEventListener> = new Set();
@@ -114,12 +146,31 @@ export class WithdrawalService {
     requester_id?: number;
   }): Promise<WithdrawalRequest[]> {
     try {
+      let query = supabase
+        .from('withdrawal_requests')
+        .select('*')
+        .order('created_at', { ascending: false });
+
+      if (filter?.status) query = query.eq('status', filter.status);
+      if (filter?.requester_type) query = query.eq('requester_type', filter.requester_type);
+      if (filter?.requester_id !== undefined) query = query.eq('requester_id', filter.requester_id);
+
+      const { data, error } = await query;
+      if (!error && Array.isArray(data)) {
+        const mapped = data.map(mapWithdrawalDbRow);
+        if (!filter?.status && !filter?.requester_type && filter?.requester_id === undefined) {
+          await AsyncStorage.setItem(STORAGE_KEY_WITHDRAWALS, JSON.stringify(mapped)).catch(() => {});
+        }
+        return mapped;
+      }
+      if (error && !isNetworkFailureMessage(error.message)) {
+        return [];
+      }
+    } catch {}
+
+    try {
       const raw = await AsyncStorage.getItem(STORAGE_KEY_WITHDRAWALS);
       let list: WithdrawalRequest[] = raw ? JSON.parse(raw) : INITIAL_WITHDRAWAL_REQUESTS;
-      if (!raw) {
-        await AsyncStorage.setItem(STORAGE_KEY_WITHDRAWALS, JSON.stringify(INITIAL_WITHDRAWAL_REQUESTS));
-      }
-
       if (filter?.status) {
         list = list.filter((r) => r.status === filter.status);
       }
@@ -129,8 +180,6 @@ export class WithdrawalService {
       if (filter?.requester_id !== undefined) {
         list = list.filter((r) => r.requester_id === filter.requester_id);
       }
-
-      // Sort newest first
       return list.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
     } catch {
       return INITIAL_WITHDRAWAL_REQUESTS;
@@ -168,6 +217,32 @@ export class WithdrawalService {
     requesterType: WithdrawalRequesterType,
     requesterId: number
   ): Promise<TPlusOneSummary> {
+    try {
+      const { data, error } = await supabase.rpc('fn_get_t_plus_one_summary', {
+        p_requester_type: requesterType,
+        p_requester_id: requesterId,
+      });
+      if (!error && data && typeof data === 'object') {
+        const d = data as Record<string, any>;
+        return {
+          totalBalance: Number(d.total_balance ?? d.totalBalance ?? 0),
+          withdrawableAmount: Number(d.withdrawable_amount ?? d.withdrawableAmount ?? 0),
+          lockedTodayAmount: Number(d.locked_today_amount ?? d.lockedTodayAmount ?? 0),
+          todayOrderCount: Number(d.today_order_count ?? d.todayOrderCount ?? 0),
+          nextUnlockLabel: String(
+            d.next_unlock_label ?? d.nextUnlockLabel ?? 'พรุ่งนี้หลัง 00:00 น.'
+          ),
+        };
+      }
+      if (error && !isNetworkFailureMessage(error.message)) {
+        throw new Error(error.message);
+      }
+    } catch (err: any) {
+      if (err?.message && !isNetworkFailureMessage(err.message)) {
+        throw err;
+      }
+    }
+
     const [totalBalance, orders] = await Promise.all([
       requesterType === 'rider'
         ? DemoStore.getRiderWalletBalance(requesterId)
@@ -234,43 +309,23 @@ export class WithdrawalService {
         );
       }
 
-      // Sync to PostgreSQL server-side T+1 withdrawal RPC (propagate ALL server-side business/auth blocks!)
-      try {
-        const { error: rpcErr } = await supabase.rpc('fn_request_withdrawal', {
-          p_requester_type: params.requester_type,
-          p_amount: safeAmount,
-          p_bank_name: params.bank_name,
-          p_account_number: params.account_number,
-          p_account_holder_name: params.account_holder_name,
-        });
-        if (rpcErr && rpcErr.message) {
-          const isNetworkOrMissingFn = /failed to fetch|network|fetch failed|could not find the function/i.test(
-            rpcErr.message
-          );
-          if (!isNetworkOrMissingFn) {
-            throw new Error(rpcErr.message);
-          }
-        }
-      } catch (rpcCatch: any) {
-        const msg = String(rpcCatch?.message || '');
-        const isNetworkOrMissingFn = /failed to fetch|network|fetch failed|could not find the function/i.test(msg);
-        if (msg && !isNetworkOrMissingFn) {
-          throw rpcCatch;
-        }
+      // Authoritative PostgreSQL server-side T+1 withdrawal RPC (FAIL CLOSED on ANY error)
+      const { data: rpcData, error: rpcErr } = await supabase.rpc('fn_request_withdrawal', {
+        p_requester_type: params.requester_type,
+        p_amount: safeAmount,
+        p_bank_name: params.bank_name,
+        p_account_number: params.account_number,
+        p_account_holder_name: params.account_holder_name,
+      });
+
+      if (rpcErr || !rpcData || !(rpcData as any).id) {
+        throw new Error(
+          rpcErr?.message || 'ไม่สามารถบันทึกคำขอถอนเงินบนเซิร์ฟเวอร์ได้ กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่'
+        );
       }
 
-      // Deduct balance to reserve for withdrawal
-      if (params.requester_type === 'rider') {
-        await DemoStore.withdrawRiderWallet(safeAmount, params.requester_id);
-      } else {
-        await this.withdrawMerchantWallet(safeAmount, params.requester_id);
-      }
-
+      const rpcRow = rpcData as Record<string, any>;
       const now = new Date();
-      const dateStr = now.toISOString().slice(0, 10).replace(/-/g, '');
-      const uniquePart = `${Date.now().toString(36).slice(-4).toUpperCase()}${Math.floor(10 + Math.random() * 90)}`;
-      const newId = `WD-${dateStr}-${uniquePart}`;
-
       const geo = resolveGeographyFromInput({
         zone_id: params.requester_zone_id,
         zone_name: params.requester_zone_name,
@@ -280,7 +335,8 @@ export class WithdrawalService {
       });
 
       const newRequest: WithdrawalRequest = {
-        id: newId,
+        id: String(rpcRow.id),
+        request_code: String(rpcRow.request_code || rpcRow.id),
         requester_type: params.requester_type,
         requester_id: params.requester_id,
         requester_name: params.requester_name,
@@ -293,10 +349,10 @@ export class WithdrawalService {
           (geo.district_name && geo.province_name
             ? `${geo.district_name}, ${geo.province_name}`
             : geo.province_name || 'โซนหลัก'),
-        amount: safeAmount,
-        bank_name: params.bank_name,
-        account_number: params.account_number,
-        account_holder_name: params.account_holder_name,
+        amount: Number(rpcRow.amount ?? safeAmount),
+        bank_name: String(rpcRow.bank_name || params.bank_name),
+        account_number: String(rpcRow.account_number || params.account_number),
+        account_holder_name: String(rpcRow.account_holder_name || params.account_holder_name),
         status: 'pending',
         created_at: now.toISOString(),
       };
@@ -379,19 +435,28 @@ export class WithdrawalService {
           ? `SLIP-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}`
           : `TRF-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${Math.floor(1000 + Math.random() * 9000)}`);
 
-      // Sync approval to authoritative PostgreSQL fn_admin_resolve_withdrawal when DB numeric ID exists
-      const numericWithdrawalId = Number(String(id).replace(/[^0-9]/g, ''));
-      if (/^\d+$/.test(String(id)) && Number.isFinite(numericWithdrawalId) && numericWithdrawalId > 0) {
-        const { error: rpcErr } = await supabase.rpc('fn_admin_resolve_withdrawal', {
-          p_withdrawal_id: numericWithdrawalId,
-          p_decision: 'approve',
-          p_transfer_ref: finalRef,
-          p_transfer_slip_url: cleanSlipUrl || null,
-          p_note: adminNote?.trim() || null,
-        });
-        if (rpcErr && rpcErr.message && !/failed to fetch|network/i.test(rpcErr.message)) {
-          throw new Error(rpcErr.message);
-        }
+      // Resolve authoritative DB numeric withdrawal ID (lookup by request_code when needed) & FAIL CLOSED on ANY error
+      let numericWithdrawalId = /^\d+$/.test(String(id)) ? Number(id) : 0;
+      if (!numericWithdrawalId) {
+        const { data: lookupRow } = await supabase
+          .from('withdrawal_requests')
+          .select('id')
+          .eq('request_code', list[idx].request_code || id)
+          .maybeSingle();
+        numericWithdrawalId = Number(lookupRow?.id || 0);
+      }
+      if (!Number.isFinite(numericWithdrawalId) || numericWithdrawalId <= 0) {
+        throw new Error('ไม่พบรหัสรายการถอนเงินในฐานข้อมูลหลัก กรุณารีเฟรชหน้าแล้วลองใหม่');
+      }
+      const { error: rpcErr } = await supabase.rpc('fn_admin_resolve_withdrawal', {
+        p_withdrawal_id: numericWithdrawalId,
+        p_action: 'approve',
+        p_transfer_ref: finalRef,
+        p_transfer_slip_url: cleanSlipUrl || null,
+        p_note: adminNote?.trim() || null,
+      });
+      if (rpcErr) {
+        throw new Error(rpcErr.message || 'อนุมัติการถอนเงินบนเซิร์ฟเวอร์ไม่สำเร็จ');
       }
 
       const sender = proof?.senderBank ?? (await AdminManagementService.getOwnerBankConfig());
@@ -470,22 +535,31 @@ export class WithdrawalService {
         );
       }
 
-      // Sync rejection to authoritative PostgreSQL fn_admin_resolve_withdrawal when DB numeric ID exists
-      const numericRejectId = Number(String(id).replace(/[^0-9]/g, ''));
-      if (/^\d+$/.test(String(id)) && Number.isFinite(numericRejectId) && numericRejectId > 0) {
-        const { error: rpcErr } = await supabase.rpc('fn_admin_resolve_withdrawal', {
-          p_withdrawal_id: numericRejectId,
-          p_decision: 'reject',
-          p_transfer_ref: null,
-          p_transfer_slip_url: null,
-          p_note: reason || 'ข้อมูลบัญชีไม่ถูกต้อง กรุณาติดต่อแอดมิน',
-        });
-        if (rpcErr && rpcErr.message && !/failed to fetch|network/i.test(rpcErr.message)) {
-          throw new Error(rpcErr.message);
-        }
+      // Resolve authoritative DB numeric withdrawal ID (lookup by request_code when needed) & FAIL CLOSED on ANY error
+      let numericRejectId = /^\d+$/.test(String(id)) ? Number(id) : 0;
+      if (!numericRejectId) {
+        const { data: lookupRow } = await supabase
+          .from('withdrawal_requests')
+          .select('id')
+          .eq('request_code', req.request_code || id)
+          .maybeSingle();
+        numericRejectId = Number(lookupRow?.id || 0);
+      }
+      if (!Number.isFinite(numericRejectId) || numericRejectId <= 0) {
+        throw new Error('ไม่พบรหัสรายการถอนเงินในฐานข้อมูลหลัก กรุณารีเฟรชหน้าแล้วลองใหม่');
+      }
+      const { error: rpcErr } = await supabase.rpc('fn_admin_resolve_withdrawal', {
+        p_withdrawal_id: numericRejectId,
+        p_action: 'reject',
+        p_transfer_ref: null,
+        p_transfer_slip_url: null,
+        p_note: reason || 'ข้อมูลบัญชีไม่ถูกต้อง กรุณาติดต่อแอดมิน',
+      });
+      if (rpcErr) {
+        throw new Error(rpcErr.message || 'ปฏิเสธคำขอถอนเงินบนเซิร์ฟเวอร์ไม่สำเร็จ');
       }
 
-      // Mark rejected BEFORE refunding so concurrent callers cannot double-refund
+      // Mark rejected in local cache (DB ledger automatically releases the pending reservation)
       list[idx] = {
         ...req,
         status: 'rejected',
@@ -495,13 +569,6 @@ export class WithdrawalService {
         approved_by_name: actingAdmin.full_name || 'Super Admin',
       };
       await AsyncStorage.setItem(STORAGE_KEY_WITHDRAWALS, JSON.stringify(list));
-
-      // Refund funds back to the requester's wallet
-      if (req.requester_type === 'rider') {
-        await DemoStore.addRiderEarnings(req.amount, req.requester_id);
-      } else {
-        await this.addMerchantEarnings(req.amount, req.requester_id);
-      }
 
       try {
         await sendUserNotification(req.requester_id, {

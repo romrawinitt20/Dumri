@@ -258,7 +258,12 @@ export default function SosEmergencyScreen() {
     return (
       <SafeAreaView edges={['top', 'bottom']} style={styles.safeArea}>
         <View style={styles.topHeader}>
-          <TouchableOpacity style={styles.backBtn} onPress={() => router.back()}>
+          <TouchableOpacity
+            style={styles.backBtn}
+            onPress={() =>
+              router.canGoBack() ? router.back() : router.replace('/(customer)' as any)
+            }
+          >
             <Text style={styles.backText}>←</Text>
           </TouchableOpacity>
           <Text style={styles.headerTitle}>แจ้งเหตุฉุกเฉิน SOS</Text>
@@ -285,7 +290,12 @@ export default function SosEmergencyScreen() {
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.safeArea}>
       <View style={styles.topHeader}>
-        <TouchableOpacity style={styles.backBtn} onPress={() => router.back()}>
+        <TouchableOpacity
+          style={styles.backBtn}
+          onPress={() =>
+            router.canGoBack() ? router.back() : router.replace('/(customer)' as any)
+          }
+        >
           <Text style={styles.backText}>←</Text>
         </TouchableOpacity>
         <View style={{ flex: 1 }}>
@@ -372,7 +382,20 @@ export default function SosEmergencyScreen() {
 
               <TouchableOpacity
                 style={styles.cancelSosBtn}
-                onPress={handleCancelSos}
+                onPress={() => {
+                  showAlert(
+                    'ยืนยันยกเลิกเหตุฉุกเฉิน SOS',
+                    'ต้องการยกเลิกการแจ้งเหตุ SOS รายการนี้ใช่หรือไม่?',
+                    [
+                      { text: 'ไม่ยกเลิก', style: 'cancel' },
+                      {
+                        text: 'ยืนยันยกเลิก',
+                        style: 'destructive',
+                        onPress: handleCancelSos,
+                      },
+                    ]
+                  );
+                }}
                 disabled={submitting}
               >
                 <Text style={styles.cancelSosText}>

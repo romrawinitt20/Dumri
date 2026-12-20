@@ -206,9 +206,16 @@ export default function CustomerCheckoutScreen() {
     }
   }, [merchantId]);
 
-  // Rule #30: DUMRI has no promo codes and no free delivery — strictly zero client-side discount
-  const discountAmount = 0;
-  const netSubtotal = Math.max(0, subtotal);
+  // Auto-apply best merchant-funded promotion (mirrors server fn_place_food_order_v2; no promo codes per Rule #30)
+  const promoResult = PromotionService.calculateDiscount({
+    subtotal,
+    items,
+    promotions: shopPromos,
+  });
+  const discountAmount = promoResult.discountAmount;
+  const appliedPromotion = promoResult.appliedPromotion;
+  const freeGiftText = promoResult.freeGiftText;
+  const netSubtotal = promoResult.netSubtotal;
 
   const safeLiveLat = Number.isFinite(liveUserCoords?.lat) ? liveUserCoords.lat : LAUNCH_HUB_COORDINATES.siThat.lat;
   const safeLiveLng = Number.isFinite(liveUserCoords?.lng) ? liveUserCoords.lng : LAUNCH_HUB_COORDINATES.siThat.lng;
@@ -225,23 +232,25 @@ export default function CustomerCheckoutScreen() {
   const deliveryFee = distQuote.deliveryFee;
   void roadDistanceKm;
   const vatBreakdown = calculateFoodVat(netSubtotal, merchantVat);
+  const hasPromoDiscount = discountAmount > 0;
+  const effectiveVatMode = quote?.vat_mode ?? vatBreakdown.vatMode;
   const displayVatEnabled = Boolean(
-    (quote?.vat_enabled ?? vatBreakdown.vatEnabled) &&
-      Number(quote?.vat_amount ?? vatBreakdown.vatAmount) > 0
+    (hasPromoDiscount ? vatBreakdown.vatEnabled : (quote?.vat_enabled ?? vatBreakdown.vatEnabled)) &&
+      Number(hasPromoDiscount ? vatBreakdown.vatAmount : (quote?.vat_amount ?? vatBreakdown.vatAmount)) > 0
   );
-  const displayVatRate = quote?.vat_rate ?? vatBreakdown.vatRate;
+  const displayVatRate = hasPromoDiscount ? vatBreakdown.vatRate : (quote?.vat_rate ?? vatBreakdown.vatRate);
   const displayVatAmount = displayVatEnabled
-    ? Number(quote?.vat_amount ?? vatBreakdown.vatAmount)
+    ? Number(hasPromoDiscount ? vatBreakdown.vatAmount : (quote?.vat_amount ?? vatBreakdown.vatAmount))
     : 0;
   const displayFoodTotalWithVat =
-    displayVatEnabled && (quote?.vat_mode ?? vatBreakdown.vatMode) === 'exclusive'
+    displayVatEnabled && effectiveVatMode === 'exclusive'
       ? Number((netSubtotal + displayVatAmount).toFixed(2))
       : netSubtotal;
   const platformFee = calculatePlatformFee(vatBreakdown.preVatAmount);
   const displayDistanceKm = isPickup ? 0 : (quote ? quote.distance_km : distanceKm);
   const displayDeliveryFee = isPickup ? 0 : (quote ? quote.delivery_fee : deliveryFee);
   const isOutOfRange = !isPickup && displayDistanceKm > MAX_FOOD_DELIVERY_DISTANCE_KM;
-  const displayPlatformFee = quote ? quote.platform_fee : platformFee;
+  const displayPlatformFee = hasPromoDiscount ? platformFee : (quote ? quote.platform_fee : platformFee);
   const estimatedTotal = Number((displayFoodTotalWithVat + displayDeliveryFee + displayPlatformFee).toFixed(2));
   const isOverCashLimit = estimatedTotal > 500;
   const isNewCustomerNoHistory = !hasCompletedOrderHistory;
@@ -1063,7 +1072,9 @@ export default function CustomerCheckoutScreen() {
             </Text>
             <Text style={styles.summaryVal}>
               ฿{displayVatEnabled && (quote?.vat_mode ?? merchantVat.vatMode) === 'inclusive'
-                ? Number(quote?.pre_vat_subtotal ?? vatBreakdown.preVatAmount).toFixed(2)
+                ? hasPromoDiscount
+                  ? vatBreakdown.preVatAmount.toFixed(2)
+                  : Number(quote?.pre_vat_subtotal ?? vatBreakdown.preVatAmount).toFixed(2)
                 : subtotal}
             </Text>
           </View>
@@ -1079,10 +1090,26 @@ export default function CustomerCheckoutScreen() {
 
           {discountAmount > 0 && (
             <View style={styles.summaryRow}>
-              <Text style={[styles.summaryLabel, { color: '#16A34A' }]}>{tr('ส่วนลดโปรโมชั่น', 'Discount')}</Text>
+              <Text style={[styles.summaryLabel, { color: '#16A34A', flex: 1, marginRight: 8 }]} numberOfLines={1}>
+                {appliedPromotion
+                  ? tr(
+                      `ส่วนลดโปรโมชั่นร้านค้า (${appliedPromotion.title})`,
+                      `Store Promo (${appliedPromotion.title})`
+                    )
+                  : tr('ส่วนลดโปรโมชั่นร้านค้า', 'Store Promotion Discount')}
+              </Text>
               <Text style={[styles.summaryVal, { color: '#16A34A' }]}>-฿{discountAmount}</Text>
             </View>
           )}
+
+          {freeGiftText ? (
+            <View style={styles.summaryRow}>
+              <Text style={[styles.summaryLabel, { color: '#15803D', flex: 1, marginRight: 8 }]} numberOfLines={1}>
+                {tr(`🎁 แถมฟรีจากร้าน: ${freeGiftText}`, `🎁 Free gift: ${freeGiftText}`)}
+              </Text>
+              <Text style={[styles.summaryVal, { color: '#15803D' }]}>{tr('ฟรี', 'Free')}</Text>
+            </View>
+          ) : null}
 
           <View style={styles.summaryRow}>
             <Text style={styles.summaryLabel}>

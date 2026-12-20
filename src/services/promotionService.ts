@@ -1,28 +1,96 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../lib/supabase';
-import type { StorePromotion, PromotionType, MenuItem } from '../types/database.types';
+import type { StorePromotion, PromotionType } from '../types/database.types';
 
-const STORAGE_KEY_PROMOTIONS = 'dumri_merchant_promotions_v1';
-
-// Clean initial slate: No hardcoded mock promotions
 export const DEFAULT_MERCHANT_PROMOTIONS: StorePromotion[] = [];
 
-type PromotionListener = (promos: StorePromotion[]) => void;
+type PromotionListener = (promos: StorePromotion[], merchantId?: number) => void;
 const listeners: Set<PromotionListener> = new Set();
+const cacheByMerchant = new Map<number, StorePromotion[]>();
+
+function mapRow(row: any): StorePromotion {
+  return {
+    id: Number(row.id),
+    merchant_id: Number(row.merchant_id),
+    title: String(row.title || ''),
+    description: String(row.description || ''),
+    promo_type: String(row.promo_type || 'min_spend_discount') as PromotionType,
+    discount_value: Number(row.discount_value || 0),
+    min_order_amount: Number(row.min_order_amount || 0),
+    target_menu_ids: Array.isArray(row.target_menu_ids)
+      ? row.target_menu_ids.map((id: any) => Number(id)).filter((n: number) => Number.isFinite(n) && n > 0)
+      : [],
+    free_item_name: row.free_item_name ? String(row.free_item_name) : undefined,
+    is_active: Boolean(row.is_active),
+    starts_at: row.starts_at ? String(row.starts_at) : null,
+    ends_at: row.ends_at ? String(row.ends_at) : null,
+    view_count: Number(row.view_count || 0),
+    unique_viewer_count: Number(row.unique_viewer_count || 0),
+    order_used_count: Number(row.order_used_count || 0),
+    created_at: String(row.created_at || new Date().toISOString()),
+    updated_at: row.updated_at ? String(row.updated_at) : undefined,
+  };
+}
+
+export function isPromotionWithinWindow(p: StorePromotion, nowMs = Date.now()): boolean {
+  if (!p.is_active) return false;
+  if (p.starts_at) {
+    const s = Date.parse(p.starts_at);
+    if (Number.isFinite(s) && s > nowMs) return false;
+  }
+  if (p.ends_at) {
+    const e = Date.parse(p.ends_at);
+    if (Number.isFinite(e) && e < nowMs) return false;
+  }
+  return true;
+}
+
+export function getPromotionTypeLabel(type: PromotionType): string {
+  switch (type) {
+    case 'item_special_price':
+      return 'ลดราคาเมนู';
+    case 'percent_discount':
+      return 'สั่งครบลด %';
+    case 'buy_x_get_free':
+      return 'สั่งครบแถมฟรี';
+    case 'fixed_discount':
+    case 'min_spend_discount':
+    default:
+      return 'สั่งครบลดทันที';
+  }
+}
+
+export function getPromotionSummaryText(p: StorePromotion): string {
+  if (p.promo_type === 'item_special_price') {
+    const count = p.target_menu_ids?.length || 0;
+    return `ลด ฿${Number(p.discount_value || 0).toLocaleString('en-US')}/ชิ้น${count > 0 ? ` (${count} เมนู)` : ''}`;
+  }
+  if (p.promo_type === 'percent_discount') {
+    const min = Number(p.min_order_amount || 0);
+    return `${min > 0 ? `สั่งครบ ฿${min} ` : ''}ลด ${Number(p.discount_value || 0)}%`;
+  }
+  if (p.promo_type === 'buy_x_get_free') {
+    const min = Number(p.min_order_amount || 0);
+    return `${min > 0 ? `สั่งครบ ฿${min} ` : ''}แถมฟรี ${p.free_item_name || 'ของแถมจากร้าน'}`;
+  }
+  const min = Number(p.min_order_amount || 0);
+  return `${min > 0 ? `สั่งครบ ฿${min} ` : ''}ลด ฿${Number(p.discount_value || 0).toLocaleString('en-US')}`;
+}
 
 export class PromotionService {
-  /**
-   * Subscribe to real-time promotion changes
-   */
   static subscribe(listener: PromotionListener): () => void {
     listeners.add(listener);
-    return () => listeners.delete(listener);
+    return () => {
+      listeners.delete(listener);
+    };
   }
 
-  private static notifyListeners(promos: StorePromotion[]) {
+  private static notifyListeners(promos: StorePromotion[], merchantId?: number) {
+    if (merchantId) {
+      cacheByMerchant.set(merchantId, promos);
+    }
     listeners.forEach((fn) => {
       try {
-        fn(promos);
+        fn(promos, merchantId);
       } catch (err) {
         console.warn('Error in promotion listener:', err);
       }
@@ -30,49 +98,76 @@ export class PromotionService {
   }
 
   /**
-   * Read ALL merchants' promotions from storage (prevents multi-tenant overwrite)
-   */
-  private static async getAllStoredPromotions(): Promise<StorePromotion[]> {
-    try {
-      const raw = await AsyncStorage.getItem(STORAGE_KEY_PROMOTIONS);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch (e) {
-      console.warn('Error reading promotions from storage:', e);
-    }
-    return [];
-  }
-
-  /**
-   * Get all promotions for a merchant
+   * Fetch all promotions for a merchant directly from live Supabase
    */
   static async getPromotions(merchantId: number): Promise<StorePromotion[]> {
     if (!Number.isFinite(merchantId) || merchantId <= 0) return [];
-    const all = await this.getAllStoredPromotions();
-    return all.filter((p) => p.merchant_id === merchantId);
+    const { data, error } = await supabase
+      .from('merchant_promotions')
+      .select(
+        'id, merchant_id, title, description, promo_type, discount_value, min_order_amount, target_menu_ids, free_item_name, is_active, starts_at, ends_at, view_count, unique_viewer_count, order_used_count, created_at, updated_at'
+      )
+      .eq('merchant_id', merchantId)
+      .order('is_active', { ascending: false })
+      .order('created_at', { ascending: false });
+
+    if (error) {
+      console.warn('PromotionService.getPromotions warning:', error.message);
+      return cacheByMerchant.get(merchantId) || [];
+    }
+    const mapped = (data || []).map(mapRow);
+    cacheByMerchant.set(merchantId, mapped);
+    return mapped;
   }
 
   /**
-   * Get active promotions for customer shopping
+   * Fetch currently active & in-window promotions for a merchant
    */
   static async getActivePromotions(merchantId: number): Promise<StorePromotion[]> {
     if (!Number.isFinite(merchantId) || merchantId <= 0) return [];
-    const all = await this.getPromotions(merchantId);
-    return all.filter((p) => p.is_active);
+    const { data, error } = await supabase
+      .from('merchant_promotions')
+      .select(
+        'id, merchant_id, title, description, promo_type, discount_value, min_order_amount, target_menu_ids, free_item_name, is_active, starts_at, ends_at, view_count, unique_viewer_count, order_used_count, created_at, updated_at'
+      )
+      .eq('merchant_id', merchantId)
+      .eq('is_active', true)
+      .order('created_at', { ascending: false });
+
+    if (error) {
+      return (cacheByMerchant.get(merchantId) || []).filter((p) => isPromotionWithinWindow(p));
+    }
+    const nowMs = Date.now();
+    return (data || []).map(mapRow).filter((p) => isPromotionWithinWindow(p, nowMs));
   }
 
   /**
-   * Save all promotions to storage
+   * Fetch active in-window promotions across all merchants for customer promotions listing
    */
-  private static async saveAllPromotions(promos: StorePromotion[]) {
-    await AsyncStorage.setItem(STORAGE_KEY_PROMOTIONS, JSON.stringify(promos));
-    this.notifyListeners(promos);
+  static async getAllActivePromotionsMap(): Promise<Record<number, StorePromotion[]>> {
+    const map: Record<number, StorePromotion[]> = {};
+    const { data, error } = await supabase
+      .from('merchant_promotions')
+      .select(
+        'id, merchant_id, title, description, promo_type, discount_value, min_order_amount, target_menu_ids, free_item_name, is_active, starts_at, ends_at, view_count, unique_viewer_count, order_used_count, created_at, updated_at'
+      )
+      .eq('is_active', true)
+      .order('created_at', { ascending: false })
+      .limit(200);
+
+    if (error || !Array.isArray(data)) return map;
+    const nowMs = Date.now();
+    for (const raw of data) {
+      const p = mapRow(raw);
+      if (!isPromotionWithinWindow(p, nowMs)) continue;
+      if (!map[p.merchant_id]) map[p.merchant_id] = [];
+      map[p.merchant_id].push(p);
+    }
+    return map;
   }
 
   /**
-   * Create or update a promotion (strictly preserves other merchants' promotions)
+   * Create or update a merchant-funded promotion in Supabase (no platform promo codes per Rule #30)
    */
   static async savePromotion(
     promo: Omit<StorePromotion, 'id' | 'created_at'> & { id?: number },
@@ -81,6 +176,10 @@ export class PromotionService {
     if (!Number.isFinite(merchantId) || merchantId <= 0) {
       throw new Error('รหัสร้านค้าไม่ถูกต้อง');
     }
+    const cleanTitle = String(promo.title || '').trim();
+    if (!cleanTitle) {
+      throw new Error('กรุณากรอกชื่อโปรโมชั่น');
+    }
     const rawDiscount = Number(promo.discount_value);
     const safeDiscount = Number.isFinite(rawDiscount) ? Math.max(0, rawDiscount) : 0;
     const boundedDiscount =
@@ -88,79 +187,112 @@ export class PromotionService {
     const rawMinSpend = Number(promo.min_order_amount);
     const safeMinSpend = Number.isFinite(rawMinSpend) ? Math.max(0, rawMinSpend) : 0;
 
-    const allStored = await this.getAllStoredPromotions();
+    const payload = {
+      merchant_id: merchantId,
+      title: cleanTitle,
+      description: String(promo.description || '').trim(),
+      promo_type: promo.promo_type,
+      discount_value: promo.promo_type === 'buy_x_get_free' ? 0 : boundedDiscount,
+      min_order_amount: promo.promo_type === 'item_special_price' ? 0 : safeMinSpend,
+      target_menu_ids:
+        promo.promo_type === 'item_special_price' && Array.isArray(promo.target_menu_ids)
+          ? promo.target_menu_ids.map(Number).filter((n) => Number.isFinite(n) && n > 0)
+          : [],
+      free_item_name:
+        promo.promo_type === 'buy_x_get_free'
+          ? String(promo.free_item_name || '').trim() || null
+          : null,
+      is_active: promo.is_active ?? true,
+      starts_at: promo.starts_at || null,
+      ends_at: promo.ends_at || null,
+    };
 
-    if (promo.id) {
-      const updated = allStored.map((p) =>
-        p.id === promo.id && p.merchant_id === merchantId
-          ? {
-              ...p,
-              ...promo,
-              discount_value: boundedDiscount,
-              min_order_amount: safeMinSpend,
-              merchant_id: merchantId,
-            }
-          : p
-      );
-      await this.saveAllPromotions(updated);
-      return updated.find((p) => p.id === promo.id && p.merchant_id === merchantId)!;
+    let savedRow: any;
+    if (promo.id && promo.id > 0) {
+      const { data, error } = await supabase
+        .from('merchant_promotions')
+        .update(payload)
+        .eq('id', promo.id)
+        .eq('merchant_id', merchantId)
+        .select()
+        .single();
+      if (error) throw new Error(error.message || 'ไม่สามารถแก้ไขโปรโมชั่นได้');
+      savedRow = data;
     } else {
-      const newPromo: StorePromotion = {
-        ...promo,
-        discount_value: boundedDiscount,
-        min_order_amount: safeMinSpend,
-        id: Date.now() * 10 + Math.floor(Math.random() * 10),
-        merchant_id: merchantId,
-        is_active: promo.is_active ?? true,
-        created_at: new Date().toISOString(),
+      const { data, error } = await supabase
+        .from('merchant_promotions')
+        .insert(payload)
+        .select()
+        .single();
+      if (error) throw new Error(error.message || 'ไม่สามารถสร้างโปรโมชั่นได้');
+      savedRow = data;
+    }
+
+    const mapped = mapRow(savedRow);
+    const refreshed = await this.getPromotions(merchantId);
+    this.notifyListeners(refreshed, merchantId);
+    return mapped;
+  }
+
+  static async toggleActive(
+    promoId: number,
+    isActive: boolean,
+    merchantId: number
+  ): Promise<boolean> {
+    if (!Number.isFinite(merchantId) || merchantId <= 0) return false;
+    const { error } = await supabase
+      .from('merchant_promotions')
+      .update({ is_active: isActive })
+      .eq('id', promoId)
+      .eq('merchant_id', merchantId);
+    if (error) throw new Error(error.message || 'ไม่สามารถเปลี่ยนสถานะโปรโมชั่นได้');
+    const refreshed = await this.getPromotions(merchantId);
+    this.notifyListeners(refreshed, merchantId);
+    return true;
+  }
+
+  static async deletePromotion(promoId: number, merchantId: number): Promise<boolean> {
+    if (!Number.isFinite(merchantId) || merchantId <= 0) return false;
+    const { error } = await supabase
+      .from('merchant_promotions')
+      .delete()
+      .eq('id', promoId)
+      .eq('merchant_id', merchantId);
+    if (error) throw new Error(error.message || 'ไม่สามารถลบโปรโมชั่นได้');
+    const refreshed = await this.getPromotions(merchantId);
+    this.notifyListeners(refreshed, merchantId);
+    return true;
+  }
+
+  /**
+   * Track a customer tapping/viewing a merchant promotion (server deduplicates self-views & 30s bursts)
+   */
+  static async trackPromotionView(
+    promoId: number
+  ): Promise<{ view_count: number; unique_viewer_count: number } | null> {
+    if (!Number.isFinite(promoId) || promoId <= 0) return null;
+    try {
+      const { data, error } = await supabase.rpc('fn_track_promotion_view', {
+        p_promotion_id: promoId,
+      });
+      if (error || !data) return null;
+      return {
+        view_count: Number((data as any).view_count || 0),
+        unique_viewer_count: Number((data as any).unique_viewer_count || 0),
       };
-      const updated = [newPromo, ...allStored];
-      await this.saveAllPromotions(updated);
-      return newPromo;
+    } catch {
+      return null;
     }
   }
 
-  /**
-   * Toggle promotion active status (strictly preserves other merchants' promotions)
-   */
-  static async toggleActive(promoId: number, isActive: boolean, merchantId: number): Promise<boolean> {
-    if (!Number.isFinite(merchantId) || merchantId <= 0) return false;
-    const allStored = await this.getAllStoredPromotions();
-    const updated = allStored.map((p) =>
-      p.id === promoId && p.merchant_id === merchantId ? { ...p, is_active: isActive } : p
-    );
-    await this.saveAllPromotions(updated);
-    return true;
-  }
-
-  /**
-   * Delete a promotion (strictly preserves other merchants' promotions)
-   */
-  static async deletePromotion(promoId: number, merchantId: number): Promise<boolean> {
-    if (!Number.isFinite(merchantId) || merchantId <= 0) return false;
-    const allStored = await this.getAllStoredPromotions();
-    const updated = allStored.filter((p) => !(p.id === promoId && p.merchant_id === merchantId));
-    await this.saveAllPromotions(updated);
-    return true;
-  }
-
-  /**
-   * Alias: getPromotionsForMerchant
-   */
   static async getPromotionsForMerchant(merchantId: number): Promise<StorePromotion[]> {
     return this.getPromotions(merchantId);
   }
 
-  /**
-   * Alias: getActivePromotionsForMerchant
-   */
   static async getActivePromotionsForMerchant(merchantId: number): Promise<StorePromotion[]> {
     return this.getActivePromotions(merchantId);
   }
 
-  /**
-   * Alias: createPromotion
-   */
   static async createPromotion(
     promo: Omit<StorePromotion, 'id' | 'created_at'> & { id?: number },
     merchantId: number
@@ -168,31 +300,24 @@ export class PromotionService {
     return this.savePromotion(promo, merchantId);
   }
 
-  /**
-   * Alias: togglePromotionActive
-   */
   static async togglePromotionActive(
     promoId: number,
     isActive: boolean,
     merchantId: number
   ): Promise<StorePromotion> {
-    if (!Number.isFinite(merchantId) || merchantId <= 0) {
-      throw new Error('รหัสร้านค้าไม่ถูกต้อง');
-    }
     await this.toggleActive(promoId, isActive, merchantId);
     const all = await this.getPromotions(merchantId);
     return all.find((p) => p.id === promoId)!;
   }
 
   /**
-   * Calculate promotion discount for cart / checkout
+   * Mirrors server `fn_calc_merchant_promo_discount` for accurate checkout preview (no promo codes needed).
    */
   static calculateDiscount({
     subtotal,
     cartItems = [],
     items,
     promotions = [],
-    promoCode = '',
   }: {
     subtotal: number;
     cartItems?: any[];
@@ -210,130 +335,71 @@ export class PromotionService {
     explanation: string;
   } {
     const effectiveCartItems = items && items.length > 0 ? items : cartItems;
-    const activePromos = promotions.filter((p) => p.is_active);
-    let bestDiscount = 0;
-    let appliedPromo: StorePromotion | null = null;
-    let freeGiftText: string | null = null;
-    let explanation = '';
-
+    const nowMs = Date.now();
+    const activePromos = promotions.filter((p) => isPromotionWithinWindow(p, nowMs));
     const safeSubtotal = Number.isFinite(subtotal) ? Math.max(0, subtotal) : 0;
 
-    // 1. Check if user typed a specific code
-    const trimmedCode = promoCode.trim().toUpperCase();
-    if (trimmedCode) {
-      const matched = activePromos.find(
-        (p) => p.promo_code && p.promo_code.trim().toUpperCase() === trimmedCode
-      );
-      if (matched) {
-        const minSpend = Math.max(0, Number(matched.min_order_amount) || 0);
-        const rawVal = Math.max(0, Number(matched.discount_value) || 0);
-        if (safeSubtotal >= minSpend) {
-          if (matched.promo_type === 'percent_discount') {
-            const pct = Math.min(100, rawVal);
-            bestDiscount = Math.min(safeSubtotal, Math.round(safeSubtotal * (pct / 100)));
-          } else {
-            bestDiscount = Math.min(safeSubtotal, rawVal);
+    let bestDiscount = 0;
+    let bestPromo: StorePromotion | null = null;
+    let bestGift: string | null = null;
+
+    if (safeSubtotal > 0) {
+      for (const p of activePromos) {
+        let candDisc = 0;
+        let candGift: string | null = null;
+
+        if (p.promo_type === 'item_special_price') {
+          const targetIds = new Set((p.target_menu_ids || []).map(Number));
+          if (targetIds.size > 0) {
+            let totalItemDisc = 0;
+            for (const ci of effectiveCartItems) {
+              const id = Number(ci?.item?.id ?? ci?.item_id ?? ci?.menu_item_id ?? 0);
+              if (!targetIds.has(id)) continue;
+              const unitPrice = Number(ci?.item?.price ?? ci?.unit_price ?? ci?.price ?? 0);
+              const qty = Math.max(1, Math.min(99, Number(ci?.quantity || 1)));
+              const perItemOff = Math.min(
+                unitPrice > 0 ? unitPrice : Number(p.discount_value || 0),
+                Math.max(0, Number(p.discount_value || 0))
+              );
+              totalItemDisc += perItemOff * qty;
+            }
+            candDisc = Math.min(safeSubtotal, Math.round(totalItemDisc * 100) / 100);
           }
-          appliedPromo = matched;
-          explanation = `ใช้โค้ด ${matched.promo_code}: ลด ฿${bestDiscount}`;
-          if (matched.promo_type === 'buy_x_get_free' && matched.free_item_name) {
-            freeGiftText = matched.free_item_name;
+        } else if (p.promo_type === 'min_spend_discount' || p.promo_type === 'fixed_discount') {
+          if (safeSubtotal >= Math.max(0, Number(p.min_order_amount || 0))) {
+            candDisc = Math.min(
+              safeSubtotal,
+              Math.round(Math.max(0, Number(p.discount_value || 0)) * 100) / 100
+            );
           }
-          return {
-            discountAmount: bestDiscount,
-            netSubtotal: Math.max(0, safeSubtotal - bestDiscount),
-            appliedPromotion: appliedPromo,
-            freeGiftText,
-            freeGiftItem: freeGiftText,
-            isValid: true,
-            explanation,
-          };
-        } else {
-          return {
-            discountAmount: 0,
-            netSubtotal: safeSubtotal,
-            appliedPromotion: null,
-            freeGiftText: null,
-            freeGiftItem: null,
-            isValid: false,
-            errorMessage: `โค้ด ${matched.promo_code} ต้องสั่งซื้อขั้นต่ำ ฿${minSpend}`,
-            explanation: `โค้ด ${matched.promo_code} ต้องสั่งซื้อขั้นต่ำ ฿${minSpend}`,
-          };
+        } else if (p.promo_type === 'percent_discount') {
+          if (safeSubtotal >= Math.max(0, Number(p.min_order_amount || 0))) {
+            const pct = Math.min(100, Math.max(0, Number(p.discount_value || 0)));
+            candDisc = Math.min(safeSubtotal, Math.round(safeSubtotal * (pct / 100) * 100) / 100);
+          }
+        } else if (p.promo_type === 'buy_x_get_free') {
+          if (safeSubtotal >= Math.max(0, Number(p.min_order_amount || 0))) {
+            candGift = String(p.free_item_name || '').trim() || null;
+          }
+        }
+
+        if (candDisc > bestDiscount || (!bestPromo && candGift)) {
+          bestDiscount = candDisc;
+          bestPromo = p;
+          bestGift = candGift;
         }
       }
     }
 
-    // 2. Auto-apply best available store promotion
-    for (const promo of activePromos) {
-      let potentialDiscount = 0;
-      let gift: string | null = null;
-      const minSpend = Math.max(0, Number(promo.min_order_amount) || 0);
-      const rawVal = Math.max(0, Number(promo.discount_value) || 0);
-
-      // Condition: Min spend met
-      if (safeSubtotal < minSpend) continue;
-
-      if (promo.promo_type === 'min_spend_discount' || promo.promo_type === 'fixed_discount') {
-        potentialDiscount = Math.min(safeSubtotal, rawVal);
-      } else if (promo.promo_type === 'percent_discount') {
-        const pct = Math.min(100, rawVal);
-        potentialDiscount = Math.min(safeSubtotal, Math.round(safeSubtotal * (pct / 100)));
-      } else if (promo.promo_type === 'item_special_price') {
-        // Check if any cart item matches target_menu_ids
-        if (promo.target_menu_ids && promo.target_menu_ids.length > 0) {
-          const matchingItems = effectiveCartItems.filter((ci) => {
-            const rawId = ci.item?.id ?? ci.menu_item_id ?? ci.id;
-            return promo.target_menu_ids!.includes(rawId);
-          });
-          if (matchingItems.length > 0) {
-            const maxItemDiscount = matchingItems.reduce((acc, ci) => {
-              const qty = Math.max(1, Number(ci.quantity) || 1);
-              const unitP = Math.max(0, Number(ci.unitPrice ?? ci.item?.price ?? ci.price) || 0);
-              return acc + Math.min(unitP, rawVal) * qty;
-            }, 0);
-            potentialDiscount = Math.min(safeSubtotal, maxItemDiscount);
-          }
-        }
-      } else if (promo.promo_type === 'buy_x_get_free') {
-        if (promo.target_menu_ids && promo.target_menu_ids.length > 0) {
-          const hasItem = effectiveCartItems.some((ci) => {
-            const rawId = ci.item?.id ?? ci.menu_item_id ?? ci.id;
-            return promo.target_menu_ids!.includes(rawId);
-          });
-          if (hasItem && promo.free_item_name) {
-            gift = promo.free_item_name;
-            potentialDiscount = Math.min(safeSubtotal, rawVal);
-          }
-        }
-      }
-
-      if (potentialDiscount > bestDiscount) {
-        bestDiscount = potentialDiscount;
-        appliedPromo = promo;
-        if (gift) freeGiftText = gift;
-      } else if (gift && !freeGiftText) {
-        freeGiftText = gift;
-        if (!appliedPromo) {
-          appliedPromo = promo;
-        }
-      }
-    }
-
-    if (appliedPromo) {
-      explanation = `โปรโมชั่น ${appliedPromo.title}: ลด ฿${bestDiscount}`;
-      if (freeGiftText) {
-        explanation += ` + แถมฟรี ${freeGiftText}`;
-      }
-    }
-
+    const netSubtotal = Math.max(0, Math.round((safeSubtotal - bestDiscount) * 100) / 100);
     return {
       discountAmount: bestDiscount,
-      netSubtotal: Math.max(0, safeSubtotal - bestDiscount),
-      appliedPromotion: appliedPromo,
-      freeGiftText,
-      freeGiftItem: freeGiftText,
-      isValid: Boolean(appliedPromo),
-      explanation: explanation || 'ไม่มีโปรโมชั่นที่ตรงเงื่อนไข',
+      netSubtotal,
+      appliedPromotion: bestPromo,
+      freeGiftText: bestGift,
+      freeGiftItem: bestGift,
+      isValid: Boolean(bestPromo && (bestDiscount > 0 || bestGift)),
+      explanation: bestPromo ? getPromotionSummaryText(bestPromo) : '',
     };
   }
 }

@@ -16,6 +16,7 @@ import { InvestorPeriodBar } from '../../src/components/InvestorPeriodBar';
 import { TabIcon } from '../../src/components/TabIcon';
 import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
 import { InvestorDividendService } from '../../src/services/investorDividendService';
+import { getDefaultAdminRoute } from '../../src/utils/adminRoleGuard';
 import {
   formatBaht,
   type InvestorCategoryExpenseRow,
@@ -26,7 +27,15 @@ import { getExpenseCategoryMeta } from '../../src/utils/systemExpenseRules';
 
 export default function InvestorIncomeExpenseSummaryScreen() {
   const router = useRouter();
-  const { signOut } = useAuth();
+  const { adminAccess, adminAccessLoading, signOut } = useAuth();
+  const isAuthorizedInvestorView =
+    adminAccess?.sub_role === 'investor' || adminAccess?.sub_role === 'super_admin';
+
+  useEffect(() => {
+    if (!adminAccessLoading && !isAuthorizedInvestorView) {
+      router.replace(getDefaultAdminRoute(adminAccess) as any);
+    }
+  }, [adminAccess, adminAccessLoading, isAuthorizedInvestorView, router]);
 
   const now = new Date();
   const [period, setPeriod] = useState<InvestorPeriodMode>('monthly');
@@ -70,6 +79,10 @@ export default function InvestorIncomeExpenseSummaryScreen() {
   const policy = data?.policy;
   const shareholder = data?.shareholder;
   const categories = data?.expense_by_category || [];
+
+  if (adminAccessLoading || !isAuthorizedInvestorView) {
+    return null;
+  }
 
   return (
     <SafeAreaView edges={['top']} style={styles.safeArea}>

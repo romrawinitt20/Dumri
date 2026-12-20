@@ -9,6 +9,7 @@ import {
   createOwnerSession,
   createStaffSession,
   hashStaffPin,
+  isLegacyStaffPinHash,
   sanitizeStaffPermissions,
   verifyStaffPin,
   canAccessBranch,
@@ -580,6 +581,20 @@ export const MerchantStaffService = {
     if (!verifyStaffPin(pin, target.pin_hash)) {
       throw new Error('รหัส PIN พนักงานไม่ถูกต้อง กรุณาลองใหม่อีกครั้ง');
     }
+    if (isLegacyStaffPinHash(target.pin_hash)) {
+      const upgradedHash = hashStaffPin(pin);
+      const updatedStaff = staffList.map((s) =>
+        s.id === target.id ? { ...s, pin_hash: upgradedHash } : s
+      );
+      await AsyncStorage.setItem(KEY_STAFF(safeId), JSON.stringify(updatedStaff)).catch(() => {});
+      try {
+        await supabase
+          .from('merchant_staff')
+          .update({ pin_hash: upgradedHash, updated_at: new Date().toISOString() })
+          .eq('id', target.id)
+          .eq('owner_merchant_id', safeId);
+      } catch {}
+    }
     const allowedBranch =
       branches.find(
         (b) => target.branch_scope === 'all' || target.allowed_branch_ids.includes(b.id)
@@ -612,6 +627,9 @@ export const MerchantStaffService = {
     }
     if (!verifyStaffPin(ownerPin, storedHash)) {
       throw new Error('รหัส PIN เจ้าของร้านไม่ถูกต้อง กรุณาลองใหม่อีกครั้ง');
+    }
+    if (isLegacyStaffPinHash(storedHash)) {
+      await AsyncStorage.setItem(KEY_OWNER_PIN(safeId), hashStaffPin(ownerPin)).catch(() => {});
     }
     const branches = await this.getBranches(safeId);
     const primary = branches.find((b) => b.is_primary) || branches[0];

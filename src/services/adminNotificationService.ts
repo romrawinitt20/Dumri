@@ -609,7 +609,7 @@ export class AdminNotificationService {
       geo,
       created_at: nowIso,
       is_read: false,
-      action_url: `/(admin)/verify?category=riders&riderId=${params.riderId}`,
+      action_url: `/(admin)/verify?tab=riders&riderId=${params.riderId}`,
     };
 
     return await this.saveAndDispatch(notif);

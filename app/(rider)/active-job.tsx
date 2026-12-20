@@ -8,7 +8,6 @@ import {
   SafeAreaView,
   Platform,
   ActivityIndicator,
-  Alert,
   Linking,
   RefreshControl,
   Image,
@@ -148,16 +147,16 @@ export default function RiderActiveJobScreen() {
       );
 
       if (result.success) {
-        Alert.alert(
+        showAlert(
           '⚡ ตัดงานและส่งต่อให้ไรเดอร์ที่ใกล้ที่สุดแล้ว',
           `${result.message}\n\nระบบจัดส่งงานให้อัตโนมัติตามระยะทางที่ใกล้ร้านที่สุด เพื่อรักษาความสดใหม่ของอาหาร`,
           [{ text: 'ตกลง', onPress: () => loadActiveJobs() }]
         );
       } else {
-        Alert.alert('แจ้งเตือน SLA', result.message);
+        showAlert('แจ้งเตือน SLA', result.message);
       }
     } catch (err: any) {
-      Alert.alert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถตัดงานได้');
+      showAlert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถตัดงานได้');
     } finally {
       setIsReassigning(false);
     }
@@ -648,7 +647,7 @@ export default function RiderActiveJobScreen() {
     try {
       const camPerm = await ImagePicker.requestCameraPermissionsAsync();
       if (!camPerm.granted) {
-        Alert.alert(
+        showAlert(
           'จำเป็นต้องเปิดสิทธิ์กล้องถ่ายภาพ 📸',
           'เพื่อป้องกันการใช้ภาพเก่า ระบบอนุญาตเฉพาะการถ่ายภาพสดจากกล้องเท่านั้น กรุณาอนุญาตสิทธิ์กล้องในการตั้งค่าเครื่อง'
         );
@@ -657,7 +656,7 @@ export default function RiderActiveJobScreen() {
 
       const res = await ImagePicker.launchCameraAsync({
         allowsEditing: false,
-        quality: 0.7,
+        quality: 0.45,
       });
 
       if (res && !res.canceled && res.assets && res.assets.length > 0) {
@@ -668,7 +667,7 @@ export default function RiderActiveJobScreen() {
         }
       }
     } catch (err: any) {
-      Alert.alert('ข้อผิดพลาด', err.message || 'ไม่สามารถเปิดกล้องถ่ายภาพสดได้');
+      showAlert('ข้อผิดพลาด', err.message || 'ไม่สามารถเปิดกล้องถ่ายภาพสดได้');
     }
   };
 
@@ -684,7 +683,7 @@ export default function RiderActiveJobScreen() {
       !pickupPhotoUri &&
       !activeOrder.pickup_photo_url
     ) {
-      Alert.alert(
+      showAlert(
         isMartJob
           ? 'ต้องถ่ายรูปสินค้าคู่กับป้าย QR พร้อมเพย์หน้าร้านก่อน 📸'
           : isParcelJob
@@ -701,7 +700,7 @@ export default function RiderActiveJobScreen() {
 
     // 2. Mandatory Photo Check: When delivering to customer before closing job (Mandatory photo for every order)
     if (newStatus === 'delivered' && !deliveryPhotoUri && !activeOrder.delivery_photo_url) {
-      Alert.alert(
+      showAlert(
         'ต้องถ่ายรูปยืนยันจบงานก่อนปิดงาน 📸',
         'กรุณาถ่ายรูปส่งมอบอาหาร/สินค้า/พัสดุ หรือจุดส่งปลายทาง เพื่อเป็นหลักฐานยืนยันก่อนปิดงานทุกออเดอร์ครับ'
       );
@@ -770,7 +769,7 @@ export default function RiderActiveJobScreen() {
           order_no: activeOrder.order_no,
           shop_name: activeOrder.merchant_profiles?.shop_name,
         });
-        Alert.alert('บันทึกรูปรับอาหารสำเร็จ! 📦', 'บันทึกรูปถ่ายรับของแล้ว กำลังนำทางไปส่งลูกค้า');
+        showAlert('บันทึกรูปรับอาหารสำเร็จ! 📦', 'บันทึกรูปถ่ายรับของแล้ว กำลังนำทางไปส่งลูกค้า');
       }
 
       if (newStatus === 'delivered') {
@@ -784,7 +783,7 @@ export default function RiderActiveJobScreen() {
         const remaining = activeOrders.filter((o) => o.id !== activeOrder.id);
 
         if (remaining.length > 0) {
-          Alert.alert(
+          showAlert(
             '🎉 จัดส่งคิวนี้สำเร็จและปิดงานเรียบร้อย!',
             `บันทึกรูปส่งของแล้ว คุณได้รับค่ารอบ ฿${payout} เข้ากระเป๋าเงินเรียบร้อยแล้ว (100% เต็มจำนวน)
 
@@ -808,7 +807,7 @@ export default function RiderActiveJobScreen() {
             ]
           );
         } else {
-          Alert.alert(
+          showAlert(
             '🎉 จัดส่งอาหารสำเร็จและปิดงานเรียบร้อย!',
             `บันทึกรูปส่งของแล้ว คุณได้รับค่ารอบ ฿${payout} เข้ากระเป๋าเงินเรียบร้อยแล้ว (100% เต็มจำนวน)
 คุณได้จัดส่งครบทุกคิวงานแล้วครับ`,
@@ -824,7 +823,7 @@ export default function RiderActiveJobScreen() {
 
       await loadActiveJobs();
     } catch (err: any) {
-      Alert.alert('ข้อผิดพลาด', err.message);
+      showAlert('ข้อผิดพลาด', err.message);
     } finally {
       setUpdating(false);
     }
@@ -846,13 +845,13 @@ export default function RiderActiveJobScreen() {
         shop_name: activeOrder.merchant_profiles?.shop_name,
       });
 
-      Alert.alert(
+      showAlert(
         '🔔 ส่งแจ้งเตือนเรียบร้อยแล้ว!',
         'ระบบส่งสัญญาณแจ้งเตือน "ไรเดอร์ใกล้ถึงแล้วในอีก 2 นาที" ไปยังหน้าจอของลูกค้าพร้อมเสียงเตือนแล้ว'
       );
       await loadActiveJobs();
     } catch (err: any) {
-      Alert.alert('ข้อผิดพลาด', err.message);
+      showAlert('ข้อผิดพลาด', err.message);
     } finally {
       setUpdating(false);
     }
@@ -873,7 +872,7 @@ export default function RiderActiveJobScreen() {
     if (!activeOrder || !riderId) return;
     const cleanReason = riderCancelReason.trim();
     if (cleanReason.length < 3) {
-      Alert.alert('กรุณาระบุเหตุผล', 'ไรเดอร์ต้องระบุเหตุผลการยกเลิกงานอย่างน้อย 3 ตัวอักษร เช่น รถยางรั่ว หรือเหตุฉุกเฉิน');
+      showAlert('กรุณาระบุเหตุผล', 'ไรเดอร์ต้องระบุเหตุผลการยกเลิกงานอย่างน้อย 3 ตัวอักษร เช่น รถยางรั่ว หรือเหตุฉุกเฉิน');
       return;
     }
 
@@ -882,13 +881,13 @@ export default function RiderActiveJobScreen() {
       await DemoStore.riderCancelOrderWithReason(activeOrder.id, riderId, cleanReason);
       setShowRiderCancelModal(false);
       setRiderCancelReason('');
-      Alert.alert(
+      showAlert(
         'ส่งต่องานให้ไรเดอร์ท่านอื่นเรียบร้อยแล้ว 🛵',
         'ระบบบันทึกเหตุผลและคืนงานเข้าคิวกลางเพื่อให้ไรเดอร์ที่ว่างรับช่วงต่อทันที (ไม่ได้รับค่ารอบสำหรับงานที่ยกเลิก)'
       );
       await loadActiveJobs();
     } catch (err: any) {
-      Alert.alert('ไม่สามารถยกเลิกงานได้', err?.message || 'เกิดข้อผิดพลาด');
+      showAlert('ไม่สามารถยกเลิกงานได้', err?.message || 'เกิดข้อผิดพลาด');
     } finally {
       setCancellingJob(false);
     }
@@ -905,7 +904,7 @@ export default function RiderActiveJobScreen() {
     if (!activeOrder) return;
 
     if (isGpsSuspicious || isMockLocation) {
-      Alert.alert(
+      showAlert(
         'ตรวจพบสัญญาณ GPS ผิดปกติ 🚨',
         gpsSuspicionReason || 'ระบบตรวจพบโปรแกรมจำลองพิกัด (Fake GPS) ไม่อนุญาตให้ทำรายการคืนสินค้าและเบิกคืนเงิน'
       );
@@ -913,7 +912,7 @@ export default function RiderActiveJobScreen() {
     }
 
     if (customerCallCount < 3 || dropWaitSeconds < 600) {
-      Alert.alert(
+      showAlert(
         'ยังไม่ครบเงื่อนไขหน้าบ้านลูกค้า ⏳',
         `ต้องกดโทรหาลูกค้าอย่างน้อย 3 สาย (ปัจจุบัน ${customerCallCount}/3 สาย) และรอ ณ จุดส่งครบ 10 นาที (ปัจจุบัน ${formatWaitTimer(dropWaitSeconds)} / 10:00 นาที) ก่อนนำของกลับไปคืนร้านครับ`
       );
@@ -921,7 +920,7 @@ export default function RiderActiveJobScreen() {
     }
 
     if (!isShopGpsArrived) {
-      Alert.alert(
+      showAlert(
         'พิกัด GPS ยังไม่ยืนยันว่ากลับถึงร้านค้า 🏪',
         shopGpsCheck.errorMessage ||
           `กรุณาเปิด GPS จริงและนำอาหารกลับไปที่ร้านค้า (รัศมีไม่เกิน 150 เมตร) ก่อนถ่ายรูปคืนอาหารให้ร้านครับ`
@@ -930,7 +929,7 @@ export default function RiderActiveJobScreen() {
     }
 
     if (!returnShopPhotoUri) {
-      Alert.alert(
+      showAlert(
         'ต้องถ่ายรูปคืนอาหารให้ร้านค้าก่อน 📸',
         'กรุณาถ่ายรูปขณะส่งคืนอาหารให้ร้านค้า เพื่อเป็นหลักฐานให้แพลตฟอร์มโอนคืนเงินต้นทุนค่าอาหารและจ่ายค่ารอบให้คุณครับ'
       );
@@ -944,7 +943,7 @@ export default function RiderActiveJobScreen() {
     const totalCreditedToRider = foodCostReimbursed + payout;
     const customerPhone = activeOrder.contact_phone || activeOrder.customer_phone || '';
     if (!customerPhone) {
-      Alert.alert('ไม่พบเบอร์โทรลูกค้า', 'ไม่พบข้อมูลเบอร์โทรลูกค้าในออเดอร์นี้ กรุณาติดต่อแอดมินเพื่อตรวจสอบ');
+      showAlert('ไม่พบเบอร์โทรลูกค้า', 'ไม่พบข้อมูลเบอร์โทรลูกค้าในออเดอร์นี้ กรุณาติดต่อแอดมินเพื่อตรวจสอบ');
       return;
     }
 
@@ -1000,7 +999,7 @@ export default function RiderActiveJobScreen() {
         rider_food_cost_reimbursed: foodCostReimbursed,
       } as any);
 
-      Alert.alert(
+      showAlert(
         '↩️ คืนอาหารให้ร้านสำเร็จ & โอนเงินคืนไรเดอร์เรียบร้อย!',
         isCashAdvance
           ? `• แบนเบอร์ลูกค้า (${customerPhone}) ถาวรเรียบร้อยแล้ว\n• ตรวจพิกัด GPS กลับถึงร้าน + บันทึกรูปถ่ายคืนอาหารให้ร้านแล้ว\n• แพลตฟอร์มโอนคืนเงินต้นทุนค่าอาหารที่คุณสำรองจ่าย ฿${foodCostReimbursed} + จ่ายค่ารอบวิ่งงาน ฿${payout} (รวมทั้งสิ้น ฿${totalCreditedToRider}) เข้ากระเป๋าเงินของคุณทันทีครับ`
@@ -1015,7 +1014,7 @@ export default function RiderActiveJobScreen() {
         ]
       );
     } catch (err: any) {
-      Alert.alert('เกิดข้อผิดพลาด', err.message || 'ไม่สามารถบันทึกการคืนสินค้าได้');
+      showAlert('เกิดข้อผิดพลาด', err.message || 'ไม่สามารถบันทึกการคืนสินค้าได้');
     } finally {
       setUpdating(false);
     }
@@ -1581,18 +1580,23 @@ export default function RiderActiveJobScreen() {
                 <Text style={styles.callBtnText}>📞 โทรหาลูกค้า ({customerCallCount}/3 สาย)</Text>
               </TouchableOpacity>
 
-              {isMartJob && (
+              {isMartJob ? (
                 <TouchableOpacity
                   style={[styles.callBtn, { backgroundColor: '#F59E0B', borderColor: '#D97706' }]}
-                  onPress={() => {
-                    showAlert(
-                      'ฝากซื้อของ Mart',
-                      'เมื่อถึงร้านค้า ให้ถ่ายรูป "สินค้าจริงคู่กับป้าย QR พร้อมเพย์หน้าร้าน" แล้วส่งในแชทให้ลูกค้าตรวจชื่อบัญชีก่อนโอนตรงเข้าร้านค้า'
-                    );
-                  }}
+                  onPress={() =>
+                    router.push(`/chat?orderId=${activeOrder.id}&martPhoto=1` as any)
+                  }
                   activeOpacity={0.85}
                 >
                   <Text style={[styles.callBtnText, { color: '#FFFFFF' }]}>📸 ถ่ายรูปส่งแชท</Text>
+                </TouchableOpacity>
+              ) : (
+                <TouchableOpacity
+                  style={[styles.callBtn, { backgroundColor: '#0F172A', borderColor: '#0F172A' }]}
+                  onPress={() => router.push(`/chat?orderId=${activeOrder.id}` as any)}
+                  activeOpacity={0.85}
+                >
+                  <Text style={[styles.callBtnText, { color: '#FACC15' }]}>💬 แชทลูกค้า</Text>
                 </TouchableOpacity>
               )}
 
@@ -2033,7 +2037,7 @@ export default function RiderActiveJobScreen() {
                           ]}
                           onPress={() => {
                             if (!isCustomerGpsArrived) {
-                              Alert.alert(
+                              showAlert(
                                 'ยังไม่สามารถเริ่มจับเวลารอได้ 📍',
                                 customerGpsCheck.errorMessage ||
                                   'ต้องเปิด GPS จริงและอยู่หน้าบ้านลูกค้า (ไม่เกิน 150 เมตร) จึงจะเริ่มจับเวลารอ 10 นาทีได้'

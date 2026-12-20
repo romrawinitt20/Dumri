@@ -211,14 +211,15 @@ export default function RiderProfileScreen() {
         title: 'รูปโปรไฟล์ไรเดอร์',
         allowsEditing: true,
         aspect: [1, 1],
-        quality: 0.8,
+        preset: 'avatar',
         base64: true,
       });
       if (asset) {
         const uploaded = await StorageUploadService.uploadAvatar(
           riderId,
           asset.uri,
-          asset.base64
+          asset.base64,
+          avatarUrl || null
         );
         setAvatarUrl(uploaded.url);
       }
@@ -234,7 +235,7 @@ export default function RiderProfileScreen() {
         title: 'รูปถ่ายใบอนุญาตขับขี่',
         allowsEditing: true,
         aspect: [4, 3],
-        quality: 0.85,
+        preset: 'kyc',
         base64: true,
       });
       if (asset) {
@@ -258,7 +259,7 @@ export default function RiderProfileScreen() {
         title: 'รูปถ่ายยานพาหนะ',
         allowsEditing: true,
         aspect: [4, 3],
-        quality: 0.85,
+        preset: 'kyc',
         base64: true,
       });
       if (asset) {
@@ -282,7 +283,7 @@ export default function RiderProfileScreen() {
         title: 'รูปถ่ายหน้าสมุดบัญชีธนาคาร',
         allowsEditing: true,
         aspect: [4, 3],
-        quality: 0.85,
+        preset: 'kyc',
         base64: true,
       });
       if (asset) {
@@ -1580,13 +1581,13 @@ export default function RiderProfileScreen() {
             });
             setDeleteAccountModalVisible(false);
             await signOut();
-            Alert.alert(
+            showAlert(
               'ลบบัญชีไรเดอร์เรียบร้อยแล้ว',
               'ข้อมูลส่วนบุคคลและบัญชีไรเดอร์ของคุณถูกลบออกจากระบบ Dumri ถาวรเรียบร้อยแล้วครับ'
             );
             router.replace('/(auth)/login');
           } catch (err: any) {
-            Alert.alert(
+            showAlert(
               'ไม่สามารถลบบัญชีได้',
               err?.message || 'เกิดข้อผิดพลาดระหว่างการลบบัญชี กรุณาลองใหม่อีกครั้ง'
             );

@@ -40,7 +40,11 @@ import {
   normalizeMenuStock,
   CRITICAL_STOCK_THRESHOLD,
 } from '../src/utils/menuStock';
-import { PromotionService } from '../src/services/promotionService';
+import {
+  PromotionService,
+  getPromotionSummaryText,
+  getPromotionTypeLabel,
+} from '../src/services/promotionService';
 import { DemoStore } from '../src/services/demoStore';
 import { CleanLineIcon } from '../src/components/CustomerGrabIcons';
 import { makeFontStyle } from '../src/theme/typography';
@@ -370,6 +374,7 @@ export default function ShopDetailScreen() {
   const [itemNote, setItemNote] = useState('');
   const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
   const [activePromotions, setActivePromotions] = useState<StorePromotion[]>([]);
+  const [selectedPromo, setSelectedPromo] = useState<StorePromotion | null>(null);
   const [shopSearch, setShopSearch] = useState('');
   const [menuFilter, setMenuFilter] = useState<'all' | 'recommended' | 'main' | 'drink'>('all');
 
@@ -383,8 +388,8 @@ export default function ShopDetailScreen() {
       if (isMounted) setActivePromotions(promos);
     }).catch(() => {});
 
-    const unsub = PromotionService.subscribe((all: StorePromotion[]) => {
-      if (isMounted) {
+    const unsub = PromotionService.subscribe((all: StorePromotion[], updatedMerchantId?: number) => {
+      if (isMounted && (!updatedMerchantId || updatedMerchantId === numericShopId)) {
         setActivePromotions(
           all.filter((p: StorePromotion) => p.is_active && p.merchant_id === numericShopId)
         );
@@ -504,6 +509,7 @@ export default function ShopDetailScreen() {
     );
 
     if (itemPromo) {
+      void PromotionService.trackPromotionView(itemPromo.id);
       setSelectedItem({
         ...item,
         promotion_label: tr(
@@ -945,6 +951,44 @@ export default function ShopDetailScreen() {
             </View>
           )}
 
+          {/* Merchant Active Promotions Strip (Live Supabase + View Tracking) */}
+          {activePromotions.length > 0 && (
+            <View style={styles.promoStripWrap}>
+              <Text style={styles.promoStripTitle}>
+                {tr(`🔥 โปรโมชั่นจากร้าน (${activePromotions.length})`, `🔥 Store Promotions (${activePromotions.length})`)}
+              </Text>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.promoStripRow}
+              >
+                {activePromotions.map((promo) => (
+                  <TouchableOpacity
+                    key={`shop-promo-${promo.id}`}
+                    style={styles.promoPillCard}
+                    activeOpacity={0.85}
+                    onPress={() => {
+                      setSelectedPromo(promo);
+                      void PromotionService.trackPromotionView(promo.id);
+                    }}
+                  >
+                    <View style={styles.promoPillBadge}>
+                      <Text style={styles.promoPillBadgeText}>
+                        {getPromotionTypeLabel(promo.promo_type)}
+                      </Text>
+                    </View>
+                    <Text style={styles.promoPillTitle} numberOfLines={1}>
+                      {promo.title}
+                    </Text>
+                    <Text style={styles.promoPillSub} numberOfLines={1}>
+                      {getPromotionSummaryText(promo)}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+            </View>
+          )}
+
           {/* 3 Section Tabs: เมนูอาหาร | รีวิวร้านค้า | ข้อมูลร้าน */}
           <View style={styles.tabsBar}>
             <TouchableOpacity
@@ -1037,6 +1081,12 @@ export default function ShopDetailScreen() {
                     const soldOut = isMenuItemSoldOut(item);
                     const tracked = item.track_stock === true;
                     const stockQty = Math.max(0, Math.floor(Number(item.stock_quantity ?? 0)));
+                    const itemPromo = activePromotions.find(
+                      (p) =>
+                        p.promo_type === 'item_special_price' &&
+                        Array.isArray(p.target_menu_ids) &&
+                        p.target_menu_ids.includes(item.id)
+                    );
                     return (
                     <TouchableOpacity
                       key={item.id}
@@ -1060,8 +1110,15 @@ export default function ShopDetailScreen() {
                             {item.description}
                           </Text>
                         ) : null}
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 2 }}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 2, flexWrap: 'wrap' }}>
                           <Text style={styles.menuItemPrice}>฿{item.price}</Text>
+                          {itemPromo && !soldOut ? (
+                            <View style={styles.menuPromoBadge}>
+                              <Text style={styles.menuPromoBadgeText}>
+                                {tr(`🔥 ลด ฿${itemPromo.discount_value}`, `🔥 -฿${itemPromo.discount_value}`)}
+                              </Text>
+                            </View>
+                          ) : null}
                           {soldOut ? (
                             <Text style={{ fontSize: 11, color: '#DC2626', ...makeFontStyle('800') }}>
                               {tr('หมดสต็อก', 'Sold out')}
@@ -1381,6 +1438,93 @@ export default function ShopDetailScreen() {
                     <Text style={styles.modalAddCartText}>{tr(`เพิ่มลงตะกร้า • ฿${modalLineTotal}`, `Add to Cart • ฿${modalLineTotal}`)}</Text>
                   </TouchableOpacity>
                 </View>
+              </>
+            )}
+          </View>
+        </View>
+      </Modal>
+
+      {/* Merchant Promotion Detail Modal */}
+      <Modal
+        visible={Boolean(selectedPromo)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setSelectedPromo(null)}
+      >
+        <View style={styles.promoModalBackdrop}>
+          <View style={styles.promoModalCard}>
+            {selectedPromo && (
+              <>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                  <View style={styles.promoModalTypePill}>
+                    <Text style={styles.promoModalTypeText}>
+                      🔥 {getPromotionTypeLabel(selectedPromo.promo_type)}
+                    </Text>
+                  </View>
+                  <TouchableOpacity
+                    onPress={() => setSelectedPromo(null)}
+                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                  >
+                    <Text style={{ fontSize: 18, color: '#64748B', ...makeFontStyle('700') }}>✕</Text>
+                  </TouchableOpacity>
+                </View>
+
+                <Text style={styles.promoModalTitle}>{selectedPromo.title}</Text>
+                <Text style={styles.promoModalRule}>{getPromotionSummaryText(selectedPromo)}</Text>
+                {selectedPromo.description ? (
+                  <Text style={styles.promoModalDesc}>{selectedPromo.description}</Text>
+                ) : null}
+
+                {selectedPromo.promo_type === 'item_special_price' &&
+                  Array.isArray(selectedPromo.target_menu_ids) &&
+                  selectedPromo.target_menu_ids.length > 0 && (
+                    <View style={styles.promoModalItemsWrap}>
+                      <Text style={styles.promoModalSectionLabel}>
+                        {tr('เมนูที่ร่วมรายการ', 'Eligible Menu Items')}
+                      </Text>
+                      {menuItems
+                        .filter((m) => selectedPromo.target_menu_ids?.includes(m.id))
+                        .slice(0, 6)
+                        .map((m) => (
+                          <Text key={`promo-elig-${m.id}`} style={styles.promoModalMeta}>
+                            • {m.name} (฿{m.price} → ลด ฿{selectedPromo.discount_value})
+                          </Text>
+                        ))}
+                    </View>
+                  )}
+
+                {selectedPromo.ends_at ? (
+                  <Text style={styles.promoModalMeta}>
+                    {tr(
+                      `ใช้ได้ถึง ${new Date(selectedPromo.ends_at).toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: 'numeric' })}`,
+                      `Valid until ${new Date(selectedPromo.ends_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}`
+                    )}
+                  </Text>
+                ) : (
+                  <Text style={styles.promoModalMeta}>
+                    {tr('ใช้ได้จนกว่าร้านจะปิดโปรโมชั่น', 'Available until ended by the store')}
+                  </Text>
+                )}
+
+                <Text style={styles.promoModalHint}>
+                  {tr(
+                    'ส่วนลดจากร้านค้าจะถูกหักให้อัตโนมัติตอนชำระเงิน ไม่ต้องกรอกโค้ด (ค่าส่งไรเดอร์ได้รับเต็ม 100%)',
+                    'Discount applies automatically at checkout with no promo code (rider receives 100% delivery fee).'
+                  )}
+                </Text>
+
+                <TouchableOpacity
+                  style={styles.promoModalCtaBtn}
+                  activeOpacity={0.88}
+                  onPress={() => {
+                    setSelectedPromo(null);
+                    setActiveTab('menu');
+                  }}
+                >
+                  <Text style={styles.promoModalCtaText}>
+                    {tr('เลือกเมนูเลย', 'Browse Menu')}
+                  </Text>
+                </TouchableOpacity>
               </>
             )}
           </View>
@@ -2042,5 +2186,148 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 7,
     ...makeFontStyle('600'),
+  },
+  promoStripWrap: {
+    marginTop: 10,
+    marginBottom: 4,
+    gap: 6,
+  },
+  promoStripTitle: {
+    fontSize: 12.5,
+    color: '#9A3412',
+    ...makeFontStyle('800'),
+  },
+  promoStripRow: {
+    flexDirection: 'row',
+    gap: 8,
+    paddingVertical: 2,
+  },
+  promoPillCard: {
+    minWidth: 168,
+    maxWidth: 220,
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    gap: 2,
+  },
+  promoPillBadge: {
+    alignSelf: 'flex-start',
+    backgroundColor: '#FEF3C7',
+    borderRadius: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    marginBottom: 2,
+  },
+  promoPillBadgeText: {
+    fontSize: 10,
+    color: '#B45309',
+    ...makeFontStyle('800'),
+  },
+  promoPillTitle: {
+    fontSize: 12.5,
+    color: '#111827',
+    ...makeFontStyle('800'),
+  },
+  promoPillSub: {
+    fontSize: 11,
+    color: '#15803D',
+    ...makeFontStyle('700'),
+  },
+  menuPromoBadge: {
+    backgroundColor: '#DCFCE7',
+    borderRadius: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderWidth: 1,
+    borderColor: '#86EFAC',
+  },
+  menuPromoBadgeText: {
+    fontSize: 10.5,
+    color: '#15803D',
+    ...makeFontStyle('800'),
+  },
+  promoModalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.55)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20,
+  },
+  promoModalCard: {
+    width: '100%',
+    maxWidth: 380,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 18,
+    padding: 18,
+    gap: 8,
+  },
+  promoModalTypePill: {
+    backgroundColor: '#FEF3C7',
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  promoModalTypeText: {
+    fontSize: 11.5,
+    color: '#B45309',
+    ...makeFontStyle('800'),
+  },
+  promoModalTitle: {
+    fontSize: 17,
+    color: '#111827',
+    ...makeFontStyle('900'),
+  },
+  promoModalRule: {
+    fontSize: 14,
+    color: '#15803D',
+    ...makeFontStyle('800'),
+  },
+  promoModalDesc: {
+    fontSize: 13,
+    color: '#475569',
+    lineHeight: 19,
+  },
+  promoModalItemsWrap: {
+    backgroundColor: '#F8FAFC',
+    borderRadius: 10,
+    padding: 10,
+    gap: 3,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  promoModalSectionLabel: {
+    fontSize: 12,
+    color: '#1E293B',
+    marginBottom: 2,
+    ...makeFontStyle('800'),
+  },
+  promoModalMeta: {
+    fontSize: 12,
+    color: '#475569',
+    lineHeight: 17,
+  },
+  promoModalHint: {
+    fontSize: 11.5,
+    color: '#065F46',
+    backgroundColor: '#ECFDF5',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    lineHeight: 16,
+  },
+  promoModalCtaBtn: {
+    marginTop: 4,
+    backgroundColor: '#111827',
+    borderRadius: 12,
+    paddingVertical: 12,
+    alignItems: 'center',
+  },
+  promoModalCtaText: {
+    fontSize: 14,
+    color: '#FACC15',
+    ...makeFontStyle('900'),
   },
 });

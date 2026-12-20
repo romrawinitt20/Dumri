@@ -16,6 +16,7 @@ import { InvestorPeriodBar } from '../../src/components/InvestorPeriodBar';
 import { TabIcon } from '../../src/components/TabIcon';
 import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
 import { InvestorDividendService } from '../../src/services/investorDividendService';
+import { getDefaultAdminRoute } from '../../src/utils/adminRoleGuard';
 import {
   formatBaht,
   type InvestorDailyRow,
@@ -25,7 +26,15 @@ import {
 
 export default function InvestorDailyReportScreen() {
   const router = useRouter();
-  const { signOut } = useAuth();
+  const { adminAccess, adminAccessLoading, signOut } = useAuth();
+  const isAuthorizedInvestorView =
+    adminAccess?.sub_role === 'investor' || adminAccess?.sub_role === 'super_admin';
+
+  useEffect(() => {
+    if (!adminAccessLoading && !isAuthorizedInvestorView) {
+      router.replace(getDefaultAdminRoute(adminAccess) as any);
+    }
+  }, [adminAccess, adminAccessLoading, isAuthorizedInvestorView, router]);
 
   const now = new Date();
   const [period, setPeriod] = useState<InvestorPeriodMode>('monthly');
@@ -68,6 +77,10 @@ export default function InvestorDailyReportScreen() {
   const dailyRows = data?.daily_series || [];
   const summary = data?.summary;
   const sharePercent = data?.shareholder?.share_percent ?? 0;
+
+  if (adminAccessLoading || !isAuthorizedInvestorView) {
+    return null;
+  }
 
   return (
     <SafeAreaView edges={['top']} style={styles.safeArea}>

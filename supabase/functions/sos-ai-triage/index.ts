@@ -171,12 +171,15 @@ Deno.serve(async (req: Request) => {
 
   const { data: dbUser } = await supabaseAdmin
     .from("users")
-    .select("id, role")
+    .select("id, role, status")
     .eq("auth_uid", userData.user.id)
     .maybeSingle();
 
   if (!dbUser?.id) {
     return json({ error: "User profile not found" }, 403);
+  }
+  if (dbUser.status !== "active") {
+    return json({ error: "Account is not active" }, 403);
   }
 
   const { data: incident } = await supabaseAdmin
@@ -189,7 +192,27 @@ Deno.serve(async (req: Request) => {
     return json({ error: "SOS incident not found" }, 404);
   }
 
-  if (Number(incident.reporter_user_id) !== Number(dbUser.id) && dbUser.role !== "admin") {
+  let isComplaintsAdmin = false;
+  if (Number(incident.reporter_user_id) !== Number(dbUser.id) && dbUser.role === "admin") {
+    const { data: adminProfile } = await supabaseAdmin
+      .from("admin_profiles")
+      .select("sub_role, admin_level, permissions, is_active")
+      .eq("user_id", dbUser.id)
+      .maybeSingle();
+    const perms = (adminProfile?.permissions || {}) as Record<string, any>;
+    isComplaintsAdmin = Boolean(
+      adminProfile &&
+        adminProfile.is_active === true &&
+        (
+          (String(adminProfile.sub_role || "") !== "investor" &&
+            (adminProfile.admin_level === "owner" || perms["complaints.manage"] === true)) ||
+          (String(adminProfile.sub_role || "") === "investor" &&
+            perms["complaints.manage"] === true)
+        )
+    );
+  }
+
+  if (Number(incident.reporter_user_id) !== Number(dbUser.id) && !isComplaintsAdmin) {
     return json({ error: "Forbidden" }, 403);
   }
 

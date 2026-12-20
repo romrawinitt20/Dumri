@@ -14,7 +14,6 @@ import {
   KeyboardAvoidingView,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import * as ImagePicker from 'expo-image-picker';
 import { useRouter } from 'expo-router';
 import { useAuth } from '../../src/context/AuthContext';
 import {
@@ -30,7 +29,7 @@ import { CustomerGoogleMapPinPicker } from '../../src/components/CustomerGoogleM
 import { DumriCoinService, type DumriCoinSummary } from '../../src/services/dumriCoinService';
 import { useUserLocation, getFreshDeviceGps, reverseGeocodeThai } from '../../src/utils/userLocation';
 import { showAlert } from '../../src/utils/alert';
-import { StorageUploadService } from '../../src/services/storageUploadService';
+import { getNameInitials } from '../../src/utils/imageCompression';
 import { AccountDeletionService } from '../../src/services/accountDeletionService';
 import { AccountDeletionModal } from '../../src/components/AccountDeletionModal';
 import { makeFontStyle } from '../../src/theme/typography';
@@ -65,7 +64,6 @@ export default function CustomerProfileScreen() {
   });
   const [activeModal, setActiveModal] = useState<'addresses' | 'payments' | 'settings' | 'rewards' | null>(null);
 
-  const [avatarPickerVisible, setAvatarPickerVisible] = useState(false);
   const [nameInput, setNameInput] = useState(profile?.full_name || '');
   const [phoneInput, setPhoneInput] = useState(
     isValidThaiPhone(profile?.phone) ? normalizeThaiPhone(profile?.phone) : ''
@@ -238,87 +236,7 @@ export default function CustomerProfileScreen() {
     router.replace('/(auth)/login');
   };
 
-  const handlePickFromGallery = async () => {
-    try {
-      if (Platform.OS !== 'web') {
-        const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
-        if (status !== 'granted') {
-          showAlert(tr('แจ้งเตือน', 'Permission Required'), tr('กรุณาอนุญาตการเข้าถึงรูปภาพเพื่อเลือกรูปโปรไฟล์', 'Please allow photo library access to choose a profile picture.'));
-          return;
-        }
-      }
-      const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
-        allowsEditing: true,
-        aspect: [1, 1],
-        quality: 0.85,
-        base64: true,
-      });
-      if (!result.canceled && result.assets && result.assets.length > 0) {
-        const asset = result.assets[0];
-        let finalAvatarUrl = asset.uri;
-        if (profile?.id) {
-          const uploaded = await StorageUploadService.uploadAvatar(
-            profile.id,
-            asset.uri,
-            asset.base64
-          );
-          finalAvatarUrl = uploaded.url;
-        }
-        await updateProfile({ avatar_url: finalAvatarUrl });
-        setAvatarPickerVisible(false);
-        showAlert(tr('สำเร็จ', 'Success'), tr('อัปโหลดและอัปเดตรูปภาพโปรไฟล์ขึ้นระบบเรียบร้อยแล้ว', 'Profile picture updated successfully.'));
-      }
-    } catch (err: any) {
-      showAlert(tr('เกิดข้อผิดพลาด', 'Error'), err?.message || tr('ไม่สามารถเลือกรูปภาพได้', 'Could not select image'));
-    }
-  };
-
-  const handleTakePhoto = async () => {
-    try {
-      if (Platform.OS !== 'web') {
-        const { status } = await ImagePicker.requestCameraPermissionsAsync();
-        if (status !== 'granted') {
-          showAlert(tr('แจ้งเตือน', 'Permission Required'), tr('กรุณาอนุญาตการเข้าถึงกล้องเพื่อถ่ายรูปโปรไฟล์', 'Please allow camera access to take a profile photo.'));
-          return;
-        }
-      }
-      const result = await ImagePicker.launchCameraAsync({
-        mediaTypes: ['images'],
-        allowsEditing: true,
-        aspect: [1, 1],
-        quality: 0.85,
-        base64: true,
-      });
-      if (!result.canceled && result.assets && result.assets.length > 0) {
-        const asset = result.assets[0];
-        let finalAvatarUrl = asset.uri;
-        if (profile?.id) {
-          const uploaded = await StorageUploadService.uploadAvatar(
-            profile.id,
-            asset.uri,
-            asset.base64
-          );
-          finalAvatarUrl = uploaded.url;
-        }
-        await updateProfile({ avatar_url: finalAvatarUrl });
-        setAvatarPickerVisible(false);
-        showAlert(tr('สำเร็จ', 'Success'), tr('อัปโหลดและอัปเดตรูปภาพโปรไฟล์ขึ้นระบบเรียบร้อยแล้ว', 'Profile picture updated successfully.'));
-      }
-    } catch (err: any) {
-      showAlert(tr('เกิดข้อผิดพลาด', 'Error'), err?.message || tr('ไม่สามารถถ่ายรูปได้', 'Could not take photo'));
-    }
-  };
-
-  const handleRemoveAvatar = async () => {
-    try {
-      await updateProfile({ avatar_url: '' });
-      setAvatarPickerVisible(false);
-      showAlert(tr('สำเร็จ', 'Success'), tr('เปลี่ยนกลับเป็นรูปไอคอนคนเรียบร้อยแล้ว', 'Reverted to default user avatar icon.'));
-    } catch (err: any) {
-      showAlert(tr('เกิดข้อผิดพลาด', 'Error'), err?.message || tr('ไม่สามารถลบรูปภาพได้', 'Could not remove photo'));
-    }
-  };
+  const customerInitials = getNameInitials(profile?.full_name);
 
   const handleSaveProfileSettings = async () => {
     const cleanName = nameInput.trim();
@@ -370,22 +288,12 @@ export default function CustomerProfileScreen() {
       >
         {/* Top Profile Header */}
         <View style={styles.profileHeaderRow}>
-          <TouchableOpacity
-            style={styles.avatarWrapper}
-            onPress={() => setAvatarPickerVisible(true)}
-            activeOpacity={0.8}
-          >
-            {profile?.avatar_url ? (
-              <Image source={{ uri: profile.avatar_url }} style={styles.avatarImage} />
-            ) : (
-              <View style={styles.avatarCircle}>
-                <CleanLineIcon name="user" size={32} color="#9CA3AF" />
-              </View>
-            )}
-            <View style={styles.avatarCameraBadge}>
-              <CleanLineIcon name="camera" size={12} color="#FFFFFF" />
+          {/* Initials Avatar (PDPA & cost optimization: no customer avatar image stored) */}
+          <View style={styles.avatarWrapper}>
+            <View style={[styles.avatarCircle, styles.initialsAvatarCircle]}>
+              <Text style={styles.initialsAvatarText}>{customerInitials}</Text>
             </View>
-          </TouchableOpacity>
+          </View>
 
           <View style={styles.userInfoMiddle}>
             <Text style={styles.userNameText} numberOfLines={1}>
@@ -404,14 +312,6 @@ export default function CustomerProfileScreen() {
                 </Text>
               </TouchableOpacity>
             )}
-            <TouchableOpacity
-              onPress={() => setAvatarPickerVisible(true)}
-              style={styles.changePhotoTextBtn}
-            >
-              <Text style={styles.changePhotoText}>
-                {tr('📷 เพิ่ม/เปลี่ยนรูปภาพ', '📷 Add / Change Photo')}
-              </Text>
-            </TouchableOpacity>
           </View>
 
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -615,7 +515,25 @@ export default function CustomerProfileScreen() {
                       <TouchableOpacity onPress={() => handleOpenEdit(addr)}>
                         <Text style={styles.editText}>{tr('แก้ไข', 'Edit')}</Text>
                       </TouchableOpacity>
-                      <TouchableOpacity onPress={() => handleDeleteAddress(addr.id)}>
+                      <TouchableOpacity
+                        onPress={() => {
+                          showAlert(
+                            tr('ยืนยันลบที่อยู่', 'Confirm Delete Address'),
+                            tr(
+                              'ต้องการลบที่อยู่นี้ออกจากรายการที่บันทึกไว้ใช่หรือไม่?',
+                              'Are you sure you want to delete this saved address?'
+                            ),
+                            [
+                              { text: tr('ยกเลิก', 'Cancel'), style: 'cancel' },
+                              {
+                                text: tr('ยืนยันลบ', 'Delete'),
+                                style: 'destructive',
+                                onPress: () => handleDeleteAddress(addr.id),
+                              },
+                            ]
+                          );
+                        }}
+                      >
                         <Text style={styles.deleteText}>{tr('ลบ', 'Delete')}</Text>
                       </TouchableOpacity>
                     </View>
@@ -900,31 +818,14 @@ export default function CustomerProfileScreen() {
             </View>
 
             <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-              {/* Profile Avatar Edit Section */}
+              {/* Initials Avatar Display (no personal photo stored) */}
               <View style={styles.settingsAvatarSection}>
-                <TouchableOpacity
-                  style={styles.settingsAvatarWrapper}
-                  onPress={() => setAvatarPickerVisible(true)}
-                  activeOpacity={0.8}
-                >
-                  {profile?.avatar_url ? (
-                    <Image source={{ uri: profile.avatar_url }} style={styles.settingsAvatarImg} />
-                  ) : (
-                    <View style={[styles.avatarCircle, { width: 84, height: 84, borderRadius: 42, marginRight: 0 }]}>
-                      <CleanLineIcon name="user" size={44} color="#9CA3AF" />
-                    </View>
-                  )}
-                  <View style={styles.settingsCameraBadge}>
-                    <CleanLineIcon name="camera" size={15} color="#FFFFFF" />
-                  </View>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={styles.settingsUploadBtn}
-                  onPress={() => setAvatarPickerVisible(true)}
-                  activeOpacity={0.8}
-                >
-                  <Text style={styles.settingsUploadBtnText}>{tr('📷 เปลี่ยนรูปภาพโปรไฟล์', '📷 Change Profile Photo')}</Text>
-                </TouchableOpacity>
+                <View style={[styles.avatarCircle, styles.initialsAvatarCircle, { width: 84, height: 84, borderRadius: 42, marginRight: 0 }]}>
+                  <Text style={[styles.initialsAvatarText, { fontSize: 32 }]}>{customerInitials}</Text>
+                </View>
+                <Text style={{ fontSize: 12, color: '#6B7280', marginTop: 8, ...makeFontStyle('500') }}>
+                  {tr('ใช้ตัวอักษรย่อแทนรูปโปรไฟล์เพื่อความเป็นส่วนตัว (PDPA)', 'Using initials instead of storing personal photos (PDPA)')}
+                </Text>
               </View>
 
               <View style={styles.addressCard}>
@@ -1053,92 +954,6 @@ export default function CustomerProfileScreen() {
           }
         }}
       />
-
-      {/* Modal: เลือกรูปภาพ / ถ่ายรูปโปรไฟล์ */}
-      <Modal
-        visible={avatarPickerVisible}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setAvatarPickerVisible(false)}
-      >
-        <View style={styles.modalBackdrop}>
-          <View style={[styles.modalSheet, { maxHeight: '88%', paddingBottom: sheetBottomPadding }]}>
-            <View style={styles.modalHeaderRow}>
-              <Text style={styles.modalTitle}>{tr('เลือกรูปภาพโปรไฟล์', 'Profile Picture')}</Text>
-              <TouchableOpacity onPress={() => setAvatarPickerVisible(false)}>
-                <Text style={styles.modalCloseText}>✕</Text>
-              </TouchableOpacity>
-            </View>
-
-            {/* Current avatar preview */}
-            <View style={{ alignItems: 'center', marginVertical: 14 }}>
-              {profile?.avatar_url ? (
-                <Image source={{ uri: profile.avatar_url }} style={styles.previewAvatarLarge} />
-              ) : (
-                <View style={[styles.avatarCircle, { width: 90, height: 90, borderRadius: 45, marginRight: 0 }]}>
-                  <CleanLineIcon name="user" size={48} color="#9CA3AF" />
-                </View>
-              )}
-              <Text style={{ fontSize: 13, color: '#6B7280', marginTop: 8, ...makeFontStyle('500') }}>
-                {tr('รูปภาพที่ใช้แสดงในระบบ Dumri', 'Display photo across DUMRI')}
-              </Text>
-            </View>
-
-            {/* Action Buttons: Camera & Gallery */}
-            <View style={{ gap: 10, marginVertical: 6 }}>
-              <TouchableOpacity
-                style={styles.pickerActionBtn}
-                onPress={handleTakePhoto}
-                activeOpacity={0.8}
-              >
-                <Text style={{ fontSize: 24 }}>📸</Text>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.pickerActionTitle}>{tr('ถ่ายรูปด้วยกล้อง', 'Take a Photo')}</Text>
-                  <Text style={styles.pickerActionSub}>{tr('เปิดกล้องเพื่อถ่ายภาพหน้าตรงของคุณทันที', 'Open camera to snap a photo now')}</Text>
-                </View>
-                <CleanLineIcon name="chevron-right" size={18} color="#9CA3AF" />
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.pickerActionBtn}
-                onPress={handlePickFromGallery}
-                activeOpacity={0.8}
-              >
-                <Text style={{ fontSize: 24 }}>🖼️</Text>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.pickerActionTitle}>{tr('เลือกจากคลังรูปภาพ', 'Choose from Library')}</Text>
-                  <Text style={styles.pickerActionSub}>{tr('เลือกรูปถ่ายจากอัลบั้มในอุปกรณ์ของคุณ', 'Pick an existing photo from your device')}</Text>
-                </View>
-                <CleanLineIcon name="chevron-right" size={18} color="#9CA3AF" />
-              </TouchableOpacity>
-
-              {Boolean(profile?.avatar_url) && (
-                <TouchableOpacity
-                  style={[styles.pickerActionBtn, { borderColor: '#FEE2E2', backgroundColor: '#FEF2F2' }]}
-                  onPress={handleRemoveAvatar}
-                  activeOpacity={0.8}
-                >
-                  <Text style={{ fontSize: 24 }}>👤</Text>
-                  <View style={{ flex: 1 }}>
-                    <Text style={[styles.pickerActionTitle, { color: '#DC2626' }]}>{tr('ใช้รูปไอคอนคนเริ่มต้น', 'Use Default Avatar')}</Text>
-                    <Text style={styles.pickerActionSub}>{tr('นำรูปภาพออก และเปลี่ยนกลับเป็นไอคอนคน', 'Remove photo and revert to default icon')}</Text>
-                  </View>
-                  <CleanLineIcon name="trash" size={18} color="#DC2626" />
-                </TouchableOpacity>
-              )}
-            </View>
-
-            <TouchableOpacity
-              style={[styles.yellowModalBtn, { backgroundColor: '#F3F4F6', marginTop: 16 }]}
-              onPress={() => setAvatarPickerVisible(false)}
-            >
-              <Text style={[styles.yellowModalBtnText, { color: '#4B5563' }]}>
-                {tr('ปิดหน้าต่าง', 'Close')}
-              </Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
     </SafeAreaView>
   );
 }
@@ -1333,6 +1148,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 16,
+  },
+  initialsAvatarCircle: {
+    backgroundColor: '#0F172A',
+    borderWidth: 2,
+    borderColor: '#FACC15',
+  },
+  initialsAvatarText: {
+    color: '#FACC15',
+    fontSize: 26,
+    ...makeFontStyle('900'),
   },
   userInfoMiddle: {
     flex: 1,

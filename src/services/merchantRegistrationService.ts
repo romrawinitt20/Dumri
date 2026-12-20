@@ -3,6 +3,7 @@ import { supabase } from '../lib/supabase';
 import { resolveGeographyFromInput } from '../constants/thaiGeography';
 import type { UserProfile, MerchantProfile } from '../types/database.types';
 import { AdminNotificationService } from './adminNotificationService';
+import { KycTokenService } from './kycTokenService';
 import { StorageUploadService } from './storageUploadService';
 import { sendUserNotification } from './notificationService';
 import {
@@ -352,7 +353,25 @@ export class MerchantRegistrationService {
       console.warn('Supabase merchant registration background note:', err?.message);
     }
 
-    // 2. Save to pending admin queue in AsyncStorage (never store plaintext password!)
+    // 2. Save masked summary to pending admin queue in AsyncStorage (never store plaintext password, raw 13-digit ID, or raw bank account!)
+    const maskBankAccount = (raw: string): string => {
+      const digits = String(raw || '').replace(/[^0-9]/g, '');
+      if (!digits) return '';
+      if (digits.length <= 4) return '*'.repeat(digits.length);
+      return `${'*'.repeat(Math.max(4, digits.length - 4))}${digits.slice(-4)}`;
+    };
+    const maskedNationalId = cleanNationalId ? KycTokenService.maskNationalId(cleanNationalId) : null;
+    const maskedBankAccount = maskBankAccount(input.bankAccount.trim());
+    const localMerchantProfile: MerchantProfile = {
+      ...merchantProfile,
+      national_id: maskedNationalId,
+      bank_account: maskedBankAccount,
+    };
+    const localContractAgreement = {
+      ...contractAgreement,
+      bank_account: maskedBankAccount,
+    };
+
     const pendingItem = {
       user_id: userId,
       full_name: input.fullName.trim(),
@@ -363,15 +382,15 @@ export class MerchantRegistrationService {
       title: input.shopName.trim(),
       info: `หมวด: ${input.category} · ${input.addressText.trim()} (GP ขั้นบันได 5%-10%)`,
       bank_name: input.bankName.trim(),
-      bank_account: input.bankAccount.trim(),
+      bank_account: maskedBankAccount,
       bank_account_name: cleanBankAccountName || null,
-      bank: `${input.bankName.trim()} (${input.bankAccount.trim()})${cleanBankAccountName ? ` · ${cleanBankAccountName}` : ''}`,
+      bank: `${input.bankName.trim()} (${maskedBankAccount})${cleanBankAccountName ? ` · ${cleanBankAccountName}` : ''}`,
       storefront_image_url: persistedStorefrontUrl,
       id_card_photo_url: persistedIdCardPath,
       passbook_photo_url: persistedPassbookPath,
-      national_id: cleanNationalId,
-      merchant_profile: merchantProfile,
-      contract: contractAgreement,
+      national_id: maskedNationalId,
+      merchant_profile: localMerchantProfile,
+      contract: localContractAgreement,
     };
 
     try {
@@ -399,10 +418,10 @@ export class MerchantRegistrationService {
         await AsyncStorage.setItem('dumri_rejected_applications', JSON.stringify(filtered));
       }
 
-      // Also set as active pending profile for AuthContext
+      // Also set as active pending profile for AuthContext (masked sensitive fields only)
       await AsyncStorage.setItem('dumri_active_profile', JSON.stringify(userProfile));
-      await AsyncStorage.setItem('dumri_merchant_contract', JSON.stringify(contractAgreement));
-      await AsyncStorage.setItem(`dumri_merchant_profile_${userId}`, JSON.stringify(merchantProfile));
+      await AsyncStorage.setItem('dumri_merchant_contract', JSON.stringify(localContractAgreement));
+      await AsyncStorage.setItem(`dumri_merchant_profile_${userId}`, JSON.stringify(localMerchantProfile));
 
       // Save to registered users registry for authentication
       const rawReg = await AsyncStorage.getItem('dumri_registered_users_v1');

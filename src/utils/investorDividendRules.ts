@@ -1,6 +1,30 @@
+import type { AdminAreaScope } from '../types/database.types';
+
 export type DividendVatMode = 'inclusive' | 'exclusive';
 
 export type InvestorPeriodMode = 'daily' | 'monthly' | 'yearly';
+
+export interface InvestorDelegatedPermissions {
+  'usage.read': boolean;
+  'users.verify': boolean;
+  'complaints.manage': boolean;
+}
+
+export const DEFAULT_INVESTOR_DELEGATED_PERMISSIONS: InvestorDelegatedPermissions = {
+  'usage.read': true,
+  'users.verify': false,
+  'complaints.manage': false,
+};
+
+export function normalizeInvestorDelegatedPermissions(
+  raw?: Record<string, any> | null
+): InvestorDelegatedPermissions {
+  return {
+    'usage.read': raw && typeof raw === 'object' && 'usage.read' in raw ? raw['usage.read'] !== false : true,
+    'users.verify': raw && typeof raw === 'object' ? raw['users.verify'] === true : false,
+    'complaints.manage': raw && typeof raw === 'object' ? raw['complaints.manage'] === true : false,
+  };
+}
 
 export interface DividendPolicyConfig {
   vat_mode: DividendVatMode;
@@ -26,6 +50,8 @@ export interface InvestorShareholderRecord {
   is_active: boolean;
   account_status: string;
   note: string | null;
+  permissions?: InvestorDelegatedPermissions;
+  area_scope?: AdminAreaScope;
   created_at: string;
   updated_at: string;
 }

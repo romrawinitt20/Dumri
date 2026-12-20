@@ -222,6 +222,10 @@ export default function MerchantProfileScreen() {
 
   const handleSaveGeneralInfo = async () => {
     if (!merchantId) return;
+    if (!isOwner) {
+      showAlert('จำกัดสิทธิ์เฉพาะเจ้าของร้าน', 'เฉพาะเจ้าของร้านเท่านั้นที่แก้ไขข้อมูลหลักของร้านได้');
+      return;
+    }
     if (!shopName.trim()) {
       showAlert('กรุณากรอกชื่อร้าน', 'โปรดระบุชื่อร้านค้าของคุณ');
       return;
@@ -283,18 +287,27 @@ export default function MerchantProfileScreen() {
 
   const handlePickMedia = async (kind: 'avatar' | 'cover' | 'banner') => {
     if (!merchantId) return;
+    if (!isOwner) {
+      showAlert('จำกัดสิทธิ์เฉพาะเจ้าของร้าน', 'เฉพาะเจ้าของร้านเท่านั้นที่เปลี่ยนรูปภาพร้านได้');
+      return;
+    }
     try {
       const asset = await pickImageWithSourceChoice({
         title: kind === 'avatar' ? 'รูปโปรไฟล์ร้าน' : kind === 'cover' ? 'ภาพปกร้านค้า' : 'ภาพหน้าร้าน',
         allowsEditing: true,
         aspect: kind === 'avatar' ? [1, 1] : [16, 9],
-        quality: 0.82,
+        preset: kind === 'avatar' ? 'avatar' : 'menu',
         base64: true,
       });
       if (!asset) return;
       setSaving(true);
       if (kind === 'avatar') {
-        const up = await StorageUploadService.uploadAvatar(merchantId, asset.uri, asset.base64);
+        const up = await StorageUploadService.uploadAvatar(
+          merchantId,
+          asset.uri,
+          asset.base64,
+          avatarUrl || null
+        );
         setAvatarUrl(up.url);
         await MerchantProfileService.updateDirectProfile(merchantId, { avatarUrl: up.url });
         if (authProfile?.id === merchantId) {
@@ -305,7 +318,8 @@ export default function MerchantProfileScreen() {
           merchantId,
           'cover',
           asset.uri,
-          asset.base64
+          asset.base64,
+          coverUrl || null
         );
         setCoverUrl(up.url);
         await MerchantProfileService.updateDirectProfile(merchantId, { coverUrl: up.url });
@@ -314,7 +328,8 @@ export default function MerchantProfileScreen() {
           merchantId,
           'storefront',
           asset.uri,
-          asset.base64
+          asset.base64,
+          bannerUrl || null
         );
         setBannerUrl(up.url);
         await MerchantProfileService.updateDirectProfile(merchantId, {
@@ -396,6 +411,10 @@ export default function MerchantProfileScreen() {
 
   const handleUnifiedDeleteMerchant = async (reason: string) => {
     if (!merchantId) return;
+    if (!isOwner) {
+      showAlert('จำกัดสิทธิ์เฉพาะเจ้าของร้าน', 'เฉพาะเจ้าของร้านเท่านั้นที่สามารถลบบัญชีร้านค้าได้');
+      return;
+    }
     try {
       setDeletingStore(true);
       await AccountDeletionService.deleteCurrentAccount({
@@ -751,8 +770,15 @@ export default function MerchantProfileScreen() {
                 value={phone}
                 editable={false}
               />
-              <Text style={styles.fieldLabel}>ธนาคารรับโอน</Text>
-              <BankSelectDropdown value={bankName} onSelect={(b) => setBankName(b.name)} />
+              <Text style={styles.fieldLabel}>ธนาคารรับโอน (แก้ผ่านคำขอ KYC เท่านั้น)</Text>
+              <TextInput
+                style={[styles.textInput, styles.readOnlyInput]}
+                value={bankName || 'ตามข้อมูลที่ยืนยัน KYC'}
+                editable={false}
+              />
+              <Text style={[styles.helperText, { marginTop: 4, marginBottom: 6 }]}>
+                หากต้องการเปลี่ยนบัญชีธนาคารรับเงิน กรุณายื่นคำขอแก้ไขข้อมูลสำคัญ (KYC) ในหน้า "ตั้งค่าร้าน" (settings) เพื่อรอแอดมินอนุมัติ
+              </Text>
               <Text style={styles.fieldLabel}>เลขที่บัญชี</Text>
               <TextInput
                 style={[styles.textInput, styles.readOnlyInput]}

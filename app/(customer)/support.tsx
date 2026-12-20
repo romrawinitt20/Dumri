@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -6,7 +6,7 @@ import {
   ScrollView,
   TouchableOpacity,
   TextInput,
-  Alert,
+  Image,
   Platform,
   Modal,
   Linking,
@@ -26,6 +26,7 @@ import { CleanLineIcon, ServiceTileSvgIcon } from '../../src/components/Customer
 import { SosHeaderButton } from '../../src/components/SosHeaderButton';
 import { getOrderDisplayMeta } from '../../src/utils/orderDisplayHelper';
 import { callPhoneNumber } from '../../src/utils/phoneCall';
+import { showAlert } from '../../src/utils/alert';
 import { makeFontStyle } from '../../src/theme/typography';
 import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
 import { useFeatureFlag } from '../../src/hooks/useFeatureFlag';
@@ -155,6 +156,8 @@ export default function CustomerSupportScreen() {
   const [riderChatMessages, setRiderChatMessages] = useState<OrderChatMessage[]>([]);
   const [riderChatInput, setRiderChatInput] = useState('');
   const [riderChatSending, setRiderChatSending] = useState(false);
+  const [previewChatImageUrl, setPreviewChatImageUrl] = useState<string | null>(null);
+  const autoOpenedOrderIdRef = useRef<string | null>(null);
 
   // Admin Tickets state
   const [tickets, setTickets] = useState<ComplaintTicket[]>([]);
@@ -260,6 +263,37 @@ export default function CustomerSupportScreen() {
     } catch {}
   };
 
+  // Auto-switch tab and auto-open order chat once when navigated with ?tab=...&orderId=...
+  useEffect(() => {
+    if (params.tab === 'admin') {
+      setActiveTab('admin_chat');
+    } else if (params.tab === 'rider_chat' || params.tab === 'rider') {
+      setActiveTab('rider_chat');
+    } else if (params.tab === 'create_ticket') {
+      setActiveTab('create_ticket');
+    }
+    const targetId = params.orderId ? String(params.orderId) : '';
+    if (!targetId || autoOpenedOrderIdRef.current === targetId) return;
+    const matched = activeOrders.find((o) => String(o.id) === targetId);
+    if (matched) {
+      autoOpenedOrderIdRef.current = targetId;
+      setActiveTab('rider_chat');
+      openRiderChat(matched);
+    }
+  }, [params.tab, params.orderId, activeOrders]);
+
+  // Live Realtime subscription while Rider Chat Modal is open
+  useEffect(() => {
+    if (!riderChatModalVisible || !selectedRiderOrder?.id) return;
+    const unsub = OrderChatService.subscribe(selectedRiderOrder.id, (msgs) => {
+      setRiderChatMessages(msgs);
+      OrderChatService.markAsRead(selectedRiderOrder.id, 'customer').catch(() => {});
+    });
+    return () => {
+      unsub();
+    };
+  }, [riderChatModalVisible, selectedRiderOrder?.id]);
+
   // Open Rider Chat Modal
   const openRiderChat = async (order: DemoOrder) => {
     setSelectedRiderOrder(order);
@@ -272,6 +306,7 @@ export default function CustomerSupportScreen() {
     });
     setRiderChatMessages(msgs);
     setRiderChatModalVisible(true);
+    OrderChatService.markAsRead(order.id, 'customer').catch(() => {});
   };
 
   // Send message to rider
@@ -300,7 +335,7 @@ export default function CustomerSupportScreen() {
       const refreshed = await OrderChatService.getMessages(selectedRiderOrder.id);
       setRiderChatMessages(refreshed);
     } catch (err: any) {
-      Alert.alert(
+      showAlert(
         tr('ส่งข้อความไม่สำเร็จ', 'Message Failed'),
         err?.message || tr('กรุณาลองใหม่อีกครั้ง', 'Please try again')
       );
@@ -318,7 +353,7 @@ export default function CustomerSupportScreen() {
   // Send reply to admin on a ticket
   const handleSendTicketReply = async () => {
     if (!activeUserId) {
-      Alert.alert(
+      showAlert(
         tr('กรุณาเข้าสู่ระบบ', 'Sign In Required'),
         tr('กรุณาเข้าสู่ระบบก่อนส่งข้อความถึงแอดมิน', 'Please sign in before messaging support.')
       );
@@ -337,7 +372,7 @@ export default function CustomerSupportScreen() {
       setTicketReplyInput('');
       await loadTickets();
     } catch (err: any) {
-      Alert.alert(
+      showAlert(
         tr('เกิดข้อผิดพลาด', 'Error'),
         err?.message || tr('ไม่สามารถส่งข้อความได้', 'Could not send message')
       );
@@ -349,14 +384,14 @@ export default function CustomerSupportScreen() {
   // Submit new ticket
   const handleSubmitTicket = async () => {
     if (!activeUserId) {
-      Alert.alert(
+      showAlert(
         tr('กรุณาเข้าสู่ระบบ', 'Sign In Required'),
         tr('กรุณาเข้าสู่ระบบก่อนส่งเรื่องร้องเรียน', 'Please sign in before submitting a ticket.')
       );
       return;
     }
     if (!subject.trim() || !detail.trim()) {
-      Alert.alert(
+      showAlert(
         tr('ข้อมูลไม่ครบถ้วน', 'Missing Information'),
         tr('กรุณาระบุหัวข้อและรายละเอียดปัญหาที่ต้องการแจ้ง', 'Please enter a subject and issue description.')
       );
@@ -377,7 +412,7 @@ export default function CustomerSupportScreen() {
       });
       setSubject('');
       setDetail('');
-      Alert.alert(
+      showAlert(
         tr('ส่งเรื่องเรียบร้อยแล้ว', 'Ticket Submitted'),
         tr(
           'เจ้าหน้าที่ได้รับเรื่องแล้วและจะตรวจสอบพร้อมตอบกลับในห้องแชทโดยเร็วที่สุด',
@@ -387,7 +422,7 @@ export default function CustomerSupportScreen() {
       await loadTickets();
       setActiveTab('admin_chat');
     } catch (e: any) {
-      Alert.alert(tr('เกิดข้อผิดพลาด', 'Error'), e.message);
+      showAlert(tr('เกิดข้อผิดพลาด', 'Error'), e.message);
     } finally {
       setSubmitting(false);
     }
@@ -972,6 +1007,34 @@ export default function CustomerSupportScreen() {
               </View>
             )}
 
+            {/* Rule #29 Mart PromptPay Warning Banner */}
+            {selectedRiderOrder &&
+              getOrderDisplayMeta(selectedRiderOrder, language).serviceType === 'mart' && (
+                <View
+                  style={{
+                    backgroundColor: '#FEF2F2',
+                    borderBottomWidth: 1,
+                    borderBottomColor: '#FECACA',
+                    paddingHorizontal: 14,
+                    paddingVertical: 9,
+                  }}
+                >
+                  <Text
+                    style={{
+                      color: '#991B1B',
+                      fontSize: 12,
+                      lineHeight: 17,
+                      ...makeFontStyle('700'),
+                    }}
+                  >
+                    {tr(
+                      '⚠️ ฝากซื้อของ Mart: ชื่อบัญชีพร้อมเพย์ต้องตรงกับชื่อร้าน/แม่ค้า ห้ามโอนเข้าชื่อบัญชีไรเดอร์เด็ดขาด (ตรวจสอบรูปสินค้าจริงคู่กับป้าย QR หน้าร้านก่อนโอน)',
+                      '⚠️ Mart Errand: PromptPay account name MUST match the store/merchant name. NEVER transfer to the rider personal account.'
+                    )}
+                  </Text>
+                </View>
+              )}
+
             {/* Message Bubble List */}
             <ScrollView
               style={styles.chatMessageScroll}
@@ -1010,14 +1073,34 @@ export default function CustomerSupportScreen() {
                         isMe ? styles.chatBubbleMe : styles.chatBubbleOther,
                       ]}
                     >
-                      <Text
-                        style={[
-                          styles.chatBubbleText,
-                          isMe ? styles.chatBubbleTextMe : styles.chatBubbleTextOther,
-                        ]}
-                      >
-                        {msg.text}
-                      </Text>
+                      {msg.image_url ? (
+                        <TouchableOpacity
+                          onPress={() => setPreviewChatImageUrl(msg.image_url || null)}
+                          activeOpacity={0.9}
+                          style={{ marginBottom: msg.text ? 6 : 0 }}
+                        >
+                          <Image
+                            source={{ uri: msg.image_url }}
+                            style={{
+                              width: 196,
+                              height: 196,
+                              borderRadius: 10,
+                              backgroundColor: '#E2E8F0',
+                            }}
+                            resizeMode="cover"
+                          />
+                        </TouchableOpacity>
+                      ) : null}
+                      {msg.text ? (
+                        <Text
+                          style={[
+                            styles.chatBubbleText,
+                            isMe ? styles.chatBubbleTextMe : styles.chatBubbleTextOther,
+                          ]}
+                        >
+                          {msg.text}
+                        </Text>
+                      ) : null}
                       <Text
                         style={[
                           styles.chatBubbleTime,
@@ -1086,6 +1169,48 @@ export default function CustomerSupportScreen() {
       </Modal>
 
       {/* ==================== MODAL 2: TICKET THREAD / ADMIN CHAT MODAL ==================== */}
+      <Modal
+        visible={Boolean(previewChatImageUrl)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setPreviewChatImageUrl(null)}
+      >
+        <View
+          style={{
+            flex: 1,
+            backgroundColor: 'rgba(0,0,0,0.92)',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 16,
+          }}
+        >
+          <TouchableOpacity
+            style={{
+              position: 'absolute',
+              top: 48,
+              right: 20,
+              zIndex: 10,
+              backgroundColor: 'rgba(255,255,255,0.2)',
+              paddingHorizontal: 14,
+              paddingVertical: 8,
+              borderRadius: 999,
+            }}
+            onPress={() => setPreviewChatImageUrl(null)}
+          >
+            <Text style={{ color: '#FFFFFF', fontSize: 13, ...makeFontStyle('700') }}>
+              ✕ {tr('ปิด', 'Close')}
+            </Text>
+          </TouchableOpacity>
+          {previewChatImageUrl ? (
+            <Image
+              source={{ uri: previewChatImageUrl }}
+              style={{ width: '100%', height: '80%' }}
+              resizeMode="contain"
+            />
+          ) : null}
+        </View>
+      </Modal>
+
       <Modal
         visible={ticketReplyModalVisible}
         animationType="slide"

@@ -661,7 +661,7 @@ export default function RiderHomeScreen() {
           try {
             const cw = await RiderCreditWalletService.getCreditWallet(riderId);
             if (cw.creditBalance < requiredCredit) {
-              Alert.alert(
+              showAlert(
                 'เครดิตในกระเป๋ารับงานไม่เพียงพอ 💳',
                 `งานเงินสดนี้ต้องใช้เครดิตอย่างน้อย ฿${requiredCredit.toLocaleString()} (ยอดเครดิตคงเหลือของคุณ ฿${cw.creditBalance.toLocaleString()})\n\nกรุณาเติมเครดิตผ่านพร้อมเพย์ หรือโยกเงินจากกระเป๋ารายได้ (ฟรี 0฿) ก่อนรับงานเงินสดครับ`,
                 [
@@ -1637,7 +1637,7 @@ export default function RiderHomeScreen() {
                   style={styles.refreshGpsBtn}
                   onPress={async () => {
                     await forceSyncLocation();
-                    Alert.alert(
+                    showAlert(
                       '📡 ส่งตำแหน่งเรียลไทม์สำเร็จ',
                       `อัปเดตพิกัด (${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)}) ไปยังระบบแล้ว (เริ่มนับรอบ ${gpsSyncIntervalMinutes} นาทีใหม่)`
                     );
