@@ -44,5 +44,17 @@ check('admin index sets stats.open_merchants from openShopsLiveCount', adminIdx.
 check('admin index displays openShopsCount in morning card and modal tabs/headers', adminIdx.includes('{openShopsCount} <Text style={styles.hubMorningUnit}>ร้าน</Text>') && adminIdx.includes('ร้านค้า ({openShopsCount}/{shops.length})') && adminIdx.includes('({openShopsCount}/{shops.length} เปิดร้าน)'));
 check('admin index renders conditional ปิดร้าน vs เปิดให้บริการ pill on shop cards', adminIdx.includes('const isClosed = !s.is_open;') && adminIdx.includes("isClosed ? 'ปิดร้าน' : 'เปิดให้บริการ'") && adminIdx.includes('isClosed ? styles.statusPillRed : styles.statusPillGreen'));
 
+const secGuard = read('src/services/platformSecurityGuard.ts');
+check('platformSecurityGuard.isMerchantOpen queries fn_get_public_merchant online-first and self-heals scopedKey', secGuard.includes("rpc('fn_get_public_merchant'") && secGuard.includes("typeof row.is_open === 'boolean'") && secGuard.includes('AsyncStorage.setItem(scopedKey, boolStr)'));
+
+const merchProf = read('src/services/merchantProfileService.ts');
+check('merchantProfileService trusts live Boolean(mData.is_open) and heals localStorage', merchProf.includes('const effectiveIsOpen = Boolean(mData.is_open);') && !merchProf.includes("if (localSaved === 'false') effectiveIsOpen = false;"));
+
+const custIdx = read('app/(customer)/index.tsx');
+check('customer index imports AppState and refreshes loadLiveMerchantsAndOrders on active', custIdx.includes('AppState,') && custIdx.includes("AppState.addEventListener('change'") && custIdx.includes('loadLiveMerchantsAndOrders()'));
+
+const shopUi = read('app/shop.tsx');
+check('shop.tsx imports AppState and refreshes live shop status silently on active', shopUi.includes('AppState,') && shopUi.includes("AppState.addEventListener('change'") && shopUi.includes('shopRefreshTick') && shopUi.includes('loadedShopIdRef'));
+
 console.log(`\nSummary: ${passed} passed, ${failed} failed`);
 process.exit(failed > 0 ? 1 : 0);

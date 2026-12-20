@@ -1,5 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
+  AppState,
   View,
   Text,
   StyleSheet,
@@ -119,6 +120,8 @@ export default function ShopDetailScreen() {
   const [reviews, setReviews] = useState<LiveShopReview[]>([]);
   const [loadingReviews, setLoadingReviews] = useState<boolean>(false);
   const [settingsVersion, setSettingsVersion] = useState(0);
+  const [shopRefreshTick, setShopRefreshTick] = useState(0);
+  const loadedShopIdRef = useRef<number | null>(null);
   const [merchantVat, setMerchantVat] = useState<MerchantVatConfig>(DEFAULT_MERCHANT_VAT_CONFIG);
   const [merchantHours, setMerchantHours] = useState<MerchantDaySchedule[]>([]);
   const [scheduleDayOffset, setScheduleDayOffset] = useState<0 | 1>(0);
@@ -126,7 +129,15 @@ export default function ShopDetailScreen() {
 
   useEffect(() => {
     const unsub = PlatformSettingsService.subscribe(() => setSettingsVersion((v) => v + 1));
-    return () => unsub();
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        setShopRefreshTick((t) => t + 1);
+      }
+    });
+    return () => {
+      unsub();
+      appStateSub.remove();
+    };
   }, []);
 
   useEffect(() => {
@@ -134,10 +145,13 @@ export default function ShopDetailScreen() {
     if (!hasValidShopId) {
       setLiveMerchant(null);
       setLoadingShop(false);
+      loadedShopIdRef.current = null;
       return;
     }
 
-    setLoadingShop(true);
+    if (loadedShopIdRef.current !== numericShopId) {
+      setLoadingShop(true);
+    }
     (async () => {
       try {
         const hrs = await MerchantHoursService.getHours(numericShopId);
@@ -191,6 +205,7 @@ export default function ShopDetailScreen() {
             taxRegisteredName: String(row.tax_registered_name || ''),
             taxBranchCode: String(row.tax_branch_code || 'สำนักงานใหญ่'),
           });
+          loadedShopIdRef.current = numericShopId;
         } else {
           setLiveMerchant(null);
         }
@@ -204,7 +219,7 @@ export default function ShopDetailScreen() {
     return () => {
       mounted = false;
     };
-  }, [hasValidShopId, numericShopId]);
+  }, [hasValidShopId, numericShopId, shopRefreshTick]);
 
   // Load live reviews from Supabase
   useEffect(() => {

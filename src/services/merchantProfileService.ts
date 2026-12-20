@@ -276,12 +276,13 @@ export class MerchantProfileService {
           .eq('id', mId)
           .maybeSingle();
 
-        let effectiveIsOpen = Boolean(mData.is_open);
+        const effectiveIsOpen = Boolean(mData.is_open);
         try {
           if (typeof window !== 'undefined' && window?.localStorage) {
-            const localSaved = window.localStorage.getItem(`dumri_merchant_is_open_${mId}`);
-            if (localSaved === 'false') effectiveIsOpen = false;
-            else if (localSaved === 'true') effectiveIsOpen = true;
+            window.localStorage.setItem(
+              `dumri_merchant_is_open_${mId}`,
+              effectiveIsOpen ? 'true' : 'false'
+            );
           }
         } catch {}
 

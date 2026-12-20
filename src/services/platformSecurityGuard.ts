@@ -869,10 +869,33 @@ export class PlatformSecurityGuard {
 
   /**
    * Check whether a merchant shop is currently open (prevents stale-cart orders into closed shops).
+   * Online-first against live Supabase (`fn_get_public_merchant`); local storage is strictly offline fallback.
    */
   static async isMerchantOpen(merchantId: number): Promise<boolean> {
-    if (!merchantId || merchantId <= 0) return true;
-    const scopedKey = `dumri_merchant_is_open_${merchantId}`;
+    const safeId = Number(merchantId);
+    if (!Number.isFinite(safeId) || safeId <= 0) return true;
+    const scopedKey = `dumri_merchant_is_open_${safeId}`;
+
+    // 1. Authoritative online-first check against live Supabase
+    try {
+      const { data, error } = await supabase.rpc('fn_get_public_merchant', {
+        p_merchant_id: safeId,
+      });
+      const row = Array.isArray(data) ? data[0] : data;
+      if (!error && row && typeof row.is_open === 'boolean') {
+        const liveOpen = Boolean(row.is_open);
+        const boolStr = liveOpen ? 'true' : 'false';
+        try {
+          await AsyncStorage.setItem(scopedKey, boolStr);
+          if (Platform.OS === 'web' && typeof window !== 'undefined' && window.localStorage) {
+            window.localStorage.setItem(scopedKey, boolStr);
+          }
+        } catch {}
+        return liveOpen;
+      }
+    } catch {}
+
+    // 2. Offline fallback only when Supabase is unreachable
     try {
       if (Platform.OS === 'web' && typeof window !== 'undefined' && window.localStorage) {
         const webVal = window.localStorage.getItem(scopedKey);

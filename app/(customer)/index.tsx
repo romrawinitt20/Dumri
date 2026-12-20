@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  AppState,
   View,
   Text,
   StyleSheet,
@@ -405,9 +406,15 @@ export default function CustomerHomeScreen() {
     const unsubSettings = PlatformSettingsService.subscribe(() => {
       setSettingsVersion((v) => v + 1);
     });
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        void loadLiveMerchantsAndOrders();
+      }
+    });
     return () => {
       unsub();
       unsubSettings();
+      appStateSub.remove();
     };
   }, [profile?.id]);
 
