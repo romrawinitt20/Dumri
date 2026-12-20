@@ -9119,6 +9119,60 @@ export function getDistrictByCode(code?: string | null): DistrictEntry | undefin
 }
 
 export const MAX_ADMIN_PROVINCES = 2;
+export const MAX_SUPERVISOR_PROVINCES = 5;
+
+export function getMaxProvincesForSubRole(subRole: AdminSubRole): number {
+  return subRole === 'area_supervisor' ? MAX_SUPERVISOR_PROVINCES : MAX_ADMIN_PROVINCES;
+}
+
+/**
+ * Strictly verify that `childRaw` geographic area scope is contained inside `parentRaw`.
+ * Never allows `'all'` as a child scope for non-owner admins.
+ */
+export function isAreaScopeSubsetOf(
+  childRaw?: Partial<AdminAreaScope> | null,
+  parentRaw?: Partial<AdminAreaScope> | null
+): boolean {
+  const child = normalizeAdminAreaScope(childRaw);
+  const parent = normalizeAdminAreaScope(parentRaw);
+  if (!child || !parent) return false;
+  if (child.mode === 'all') return false;
+
+  const childProvs = child.province_codes || (child.province_code ? [child.province_code] : []);
+  const childDists = child.district_codes || [];
+  if (child.mode === 'province' && childProvs.length === 0) return false;
+  if (child.mode === 'districts' && childDists.length === 0) return false;
+
+  if (parent.mode === 'all') return true;
+
+  const parentProvs = parent.province_codes || (parent.province_code ? [parent.province_code] : []);
+  const parentDists = parent.district_codes || [];
+  if (parent.mode === 'province') {
+    if (parentProvs.length === 0) return false;
+    const parentProvSet = new Set(parentProvs);
+    if (child.mode === 'province') {
+      return childProvs.every((p) => parentProvSet.has(p));
+    }
+    if (child.mode === 'districts') {
+      return (
+        childProvs.every((p) => parentProvSet.has(p)) &&
+        childDists.every((d) => {
+          const entry = getDistrictByCode(d);
+          return entry ? parentProvSet.has(entry.province_code) : d.length >= 2 && parentProvSet.has(d.slice(0, 2));
+        })
+      );
+    }
+    return false;
+  }
+
+  if (parent.mode === 'districts') {
+    if (child.mode !== 'districts' || parentDists.length === 0) return false;
+    const parentDistSet = new Set(parentDists);
+    return childDists.every((d) => parentDistSet.has(d));
+  }
+
+  return false;
+}
 
 export function normalizeAdminAreaScope(scope?: Partial<AdminAreaScope> | null): AdminAreaScope | null {
   if (!scope || !scope.mode) return null;
@@ -9220,8 +9274,9 @@ export function buildAreaScopeFromSelection(params: {
     if (rawProvCodes.length < 1) {
       throw new Error('กรุณาเลือกจังหวัดที่รับผิดชอบอย่างน้อย 1 จังหวัด');
     }
-    if (rawProvCodes.length > MAX_ADMIN_PROVINCES) {
-      throw new Error(`สามารถเลือกจังหวัดที่รับผิดชอบได้สูงสุด ${MAX_ADMIN_PROVINCES} จังหวัด`);
+    const maxProvs = getMaxProvincesForSubRole(params.subRole);
+    if (rawProvCodes.length > maxProvs) {
+      throw new Error(`สามารถเลือกจังหวัดที่รับผิดชอบได้สูงสุด ${maxProvs} จังหวัด`);
     }
 
     const provNames = rawProvCodes
@@ -9260,10 +9315,11 @@ export function buildAreaScopeFromSelection(params: {
     throw new Error('ไม่พบข้อมูลอำเภอที่เลือกในระบบ');
   }
 
+  const maxProvs = getMaxProvincesForSubRole(params.subRole);
   const provCodes = Array.from(new Set(resolved.map((d) => d.province_code)));
-  if (provCodes.length > MAX_ADMIN_PROVINCES) {
+  if (provCodes.length > maxProvs) {
     throw new Error(
-      `อำเภอที่เลือกครอบคลุม ${provCodes.length} จังหวัด ซึ่งเกินเพดานสูงสุด ${MAX_ADMIN_PROVINCES} จังหวัด`
+      `อำเภอที่เลือกครอบคลุม ${provCodes.length} จังหวัด ซึ่งเกินเพดานสูงสุด ${maxProvs} จังหวัด`
     );
   }
 
@@ -9304,8 +9360,9 @@ export function validateAdminAreaScope(subRole: AdminSubRole, rawScope: AdminAre
   if (provCodes.length === 0) {
     throw new Error('กรุณาระบุขอบเขตพื้นที่ที่รับผิดชอบอย่างน้อย 1 จังหวัดหรือ 1 อำเภอ');
   }
-  if (provCodes.length > MAX_ADMIN_PROVINCES) {
-    throw new Error(`สามารถดูแลได้สูงสุด ${MAX_ADMIN_PROVINCES} จังหวัดเท่านั้น`);
+  const maxProvs = getMaxProvincesForSubRole(subRole);
+  if (provCodes.length > maxProvs) {
+    throw new Error(`สามารถดูแลได้สูงสุด ${maxProvs} จังหวัดเท่านั้น`);
   }
 
   if (rawScope.mode === 'districts') {

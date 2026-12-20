@@ -605,6 +605,11 @@ export const FleetService = {
       background: #2563EB;
       border-color: #FFFFFF;
     }
+    .pin-shop-closed {
+      background: #4B5563;
+      border-color: #9CA3AF;
+      opacity: 0.85;
+    }
 
     /* Name Pill Label below pin */
     .pin-label-pill {
@@ -674,6 +679,7 @@ export const FleetService = {
     .badge-yellow { background: #422006; color: #FDE047; border: 1px solid #A16207; }
     .badge-blue { background: #082F49; color: #38BDF8; border: 1px solid #0284C7; }
     .badge-grey { background: #1F2937; color: #9CA3AF; border: 1px solid #4B5563; }
+    .badge-red { background: #450A0A; color: #F87171; border: 1px solid #B91C1C; }
     .popup-row {
       font-size: 11px;
       color: #D4D4D8;
@@ -888,12 +894,14 @@ export const FleetService = {
       var safeActiveOrders = Number.isFinite(Number(s.active_orders)) ? Math.round(Number(s.active_orders)) : 0;
       var safeShopPhoneText = escapeHtml(s.phone || '-');
       var telHref = safeTel(s.phone);
+      var isShopOpen = s.is_open !== false;
 
       var iconHtml =
         '<div class="custom-marker-wrapper" id="marker-wrapper-shop-' + sId + '">' +
-          '<div class="pin-circle pin-shop">🏪</div>' +
+          '<div class="pin-circle ' + (isShopOpen ? 'pin-shop' : 'pin-shop-closed') + '">🏪</div>' +
           '<div class="pin-label-pill">' +
-            '<span>' + safeShopShort + '</span>' +
+            '<span class="' + (isShopOpen ? 'online-indicator' : 'offline-indicator') + '"></span>' +
+            '<span>' + safeShopShort + (isShopOpen ? '' : ' (ปิดร้าน)') + '</span>' +
           '</div>' +
         '</div>';
 
@@ -910,11 +918,16 @@ export const FleetService = {
         '<div class="popup-container">' +
           '<div class="popup-header">' +
             '<span class="popup-title">🏪 ' + safeShopName + '</span>' +
-            '<span class="popup-badge badge-blue">เปิดร้านค้า</span>' +
+            '<span class="popup-badge ' + (isShopOpen ? 'badge-green' : 'badge-red') + '">' +
+              (isShopOpen ? '🟢 เปิดร้านค้า' : '🔴 ปิดร้าน') +
+            '</span>' +
           '</div>' +
           '<div class="popup-row">🍽️ <b>หมวดหมู่:</b> ' + safeCategory + ' | <span style="color: #FACC15;">★</span> ' + safeRating + '</div>' +
           '<div class="popup-row">📍 <b>ที่อยู่:</b> ' + safeAddress + '</div>' +
           '<div class="popup-row">🌐 <b>พิกัด Google:</b> ' + sLat.toFixed(4) + ', ' + sLng.toFixed(4) + '</div>' +
+          (isShopOpen
+            ? ''
+            : '<div class="popup-sub" style="color: #F87171; margin-top: 4px;">🛑 ร้านค้าปิดรับออเดอร์อยู่ในขณะนี้</div>') +
           '<div class="popup-sub">📦 ออเดอร์กำลังทำ: ' + safeActiveOrders + ' รายการ • โทร: ' + safeShopPhoneText + '</div>' +
           (telHref
             ? '<a href="tel:' + telHref + '" class="popup-action-btn popup-call-btn">' +

@@ -26,10 +26,23 @@ export function parseAdminSubRoleFailClosed(
   if (level === 'owner' || raw === 'super_admin') {
     return 'super_admin';
   }
-  if (raw === 'investor' || raw === 'verifier' || raw === 'support') {
+  if (
+    raw === 'area_supervisor' ||
+    raw === 'investor' ||
+    raw === 'verifier' ||
+    raw === 'support'
+  ) {
     return raw;
   }
   return null;
+}
+
+function normalizeAdminPathname(pathname: string | null | undefined): string {
+  if (typeof pathname !== 'string') return '';
+  const withoutQuery = pathname.split('?')[0].trim();
+  if (!withoutQuery) return '';
+  const normalized = withoutQuery.replace(/\/+$/, '');
+  return normalized || '/';
 }
 
 /**
@@ -40,14 +53,7 @@ export function isAllowedInvestorPathname(
   pathname: string | null | undefined,
   adminAccess?: { permissions?: Record<string, any> | null } | null
 ): boolean {
-  if (typeof pathname !== 'string') {
-    return false;
-  }
-  const withoutQuery = pathname.split('?')[0].trim();
-  if (!withoutQuery) {
-    return false;
-  }
-  const normalized = withoutQuery.replace(/\/+$/, '');
+  const normalized = normalizeAdminPathname(pathname);
   if (!normalized) {
     return false;
   }
@@ -63,14 +69,131 @@ export function isAllowedInvestorPathname(
   if (normalized === '/(admin)/complaints' || normalized === '/complaints') {
     return adminAccess?.permissions?.['complaints.manage'] === true;
   }
+  if (normalized === '/(admin)/policy-guide' || normalized === '/policy-guide') {
+    return (
+      adminAccess?.permissions?.['users.verify'] === true ||
+      adminAccess?.permissions?.['complaints.manage'] === true
+    );
+  }
   return false;
 }
 
 /**
- * Resolve the landing route inside DUMRI BACK strictly by verified admin sub-role.
+ * Strict least-privilege route allowlist for EVERY admin role inside DUMRI BACK.
+ * Only Super Admin (`owner`) can access the full control center (`/(admin)` / `index`),
+ * ledger, settings, compliance, HQ, community-sos, or investors-manage.
+ */
+export function isAllowedAdminPathname(
+  pathname: string | null | undefined,
+  adminAccess?: {
+    sub_role?: string | null;
+    admin_level?: string | null;
+    permissions?: Record<string, any> | null;
+  } | null
+): boolean {
+  if (!adminAccess) return false;
+  const subRole = parseAdminSubRoleFailClosed(adminAccess);
+  if (!subRole) return false;
+
+  if (subRole === 'super_admin') {
+    return true;
+  }
+
+  if (subRole === 'investor') {
+    return isAllowedInvestorPathname(pathname, adminAccess);
+  }
+
+  const normalized = normalizeAdminPathname(pathname);
+  if (!normalized) return false;
+
+  const perms = adminAccess.permissions && typeof adminAccess.permissions === 'object'
+    ? adminAccess.permissions
+    : {};
+
+  if (subRole === 'area_supervisor') {
+    if (normalized === '/(admin)/admins' || normalized === '/admins') {
+      return perms['admins.manage_area'] === true;
+    }
+    if (normalized === '/(admin)/verify' || normalized === '/verify') {
+      return perms['users.verify'] === true;
+    }
+    if (normalized === '/(admin)/complaints' || normalized === '/complaints') {
+      return perms['complaints.manage'] === true;
+    }
+    if (normalized === '/(admin)/app-usage' || normalized === '/app-usage') {
+      return perms['usage.read'] === true;
+    }
+    if (normalized === '/(admin)/policy-guide' || normalized === '/policy-guide') {
+      return true;
+    }
+    return false;
+  }
+
+  if (subRole === 'verifier' || subRole === 'support') {
+    if (normalized === '/(admin)/verify' || normalized === '/verify') {
+      return perms['users.verify'] === true || perms['payments.verify'] === true;
+    }
+    if (normalized === '/(admin)/complaints' || normalized === '/complaints') {
+      return perms['complaints.manage'] === true;
+    }
+    if (normalized === '/(admin)/app-usage' || normalized === '/app-usage') {
+      return perms['usage.read'] === true;
+    }
+    if (normalized === '/(admin)/policy-guide' || normalized === '/policy-guide') {
+      return true;
+    }
+    return false;
+  }
+
+  return false;
+}
+
+/**
+ * Resolve the landing (home) route inside DUMRI BACK strictly by verified role & permissions.
+ * Non-Super-Admin roles NEVER land on the full Super Admin dashboard `/(admin)`.
  */
 export function getDefaultAdminRoute(
-  adminAccess: { sub_role?: string | null } | null | undefined
-): '/(admin)/investor' | '/(admin)' {
-  return adminAccess?.sub_role === 'investor' ? '/(admin)/investor' : '/(admin)';
+  adminAccess: {
+    sub_role?: string | null;
+    admin_level?: string | null;
+    permissions?: Record<string, any> | null;
+  } | null | undefined
+):
+  | '/(admin)'
+  | '/(admin)/investor'
+  | '/(admin)/admins'
+  | '/(admin)/verify'
+  | '/(admin)/complaints'
+  | '/(admin)/app-usage' {
+  const subRole = parseAdminSubRoleFailClosed(adminAccess);
+  const perms = adminAccess?.permissions && typeof adminAccess.permissions === 'object'
+    ? adminAccess.permissions
+    : {};
+
+  if (subRole === 'super_admin') return '/(admin)';
+  if (subRole === 'investor') return '/(admin)/investor';
+
+  if (subRole === 'area_supervisor') {
+    if (perms['admins.manage_area'] === true) return '/(admin)/admins';
+    if (perms['users.verify'] === true) return '/(admin)/verify';
+    if (perms['complaints.manage'] === true) return '/(admin)/complaints';
+    if (perms['usage.read'] === true) return '/(admin)/app-usage';
+    return '/(admin)/admins';
+  }
+
+  if (subRole === 'support') {
+    if (perms['complaints.manage'] === true) return '/(admin)/complaints';
+    if (perms['users.verify'] === true || perms['payments.verify'] === true) return '/(admin)/verify';
+    if (perms['usage.read'] === true) return '/(admin)/app-usage';
+    return '/(admin)/complaints';
+  }
+
+  if (subRole === 'verifier') {
+    if (perms['users.verify'] === true || perms['payments.verify'] === true) return '/(admin)/verify';
+    if (perms['complaints.manage'] === true) return '/(admin)/complaints';
+    if (perms['usage.read'] === true) return '/(admin)/app-usage';
+    return '/(admin)/verify';
+  }
+
+  return '/(admin)/investor';
 }

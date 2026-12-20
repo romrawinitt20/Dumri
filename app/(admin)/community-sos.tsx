@@ -10,6 +10,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { useAuth } from '../../src/context/AuthContext';
+import { getDefaultAdminRoute } from '../../src/utils/adminRoleGuard';
 import {
   CommunityService,
   type AdminCommunityProviderRow,
@@ -185,7 +186,7 @@ export default function AdminCommunitySosOversightScreen() {
               if (router.canGoBack()) {
                 router.back();
               } else {
-                router.replace('/(admin)' as any);
+                router.replace(getDefaultAdminRoute(adminAccess) as any);
               }
             }}
             activeOpacity={0.75}

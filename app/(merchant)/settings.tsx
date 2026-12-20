@@ -25,6 +25,7 @@ import { MerchantStaffService } from '../../src/services/merchantStaffService';
 import { MerchantProfileService } from '../../src/services/merchantProfileService';
 import { MerchantPrinterPosModal } from '../../src/components/MerchantPrinterPosModal';
 import { ReportIssueModal } from '../../src/components/ReportIssueModal';
+import { PartnerHelpGuideModal } from '../../src/components/PartnerHelpGuideModal';
 import { AccountDeletionModal } from '../../src/components/AccountDeletionModal';
 import { AccountDeletionService } from '../../src/services/accountDeletionService';
 import { OrderVoiceAlertService } from '../../src/services/orderVoiceAlertService';
@@ -118,6 +119,7 @@ export default function MerchantSettingsScreen() {
 
   const [printerModalVisible, setPrinterModalVisible] = useState(false);
   const [reportModalVisible, setReportModalVisible] = useState(false);
+  const [helpGuideVisible, setHelpGuideVisible] = useState(false);
   const [requestsModalVisible, setRequestsModalVisible] = useState(false);
   const [policyModalVisible, setPolicyModalVisible] = useState(false);
   const [aboutModalVisible, setAboutModalVisible] = useState(false);
@@ -377,6 +379,12 @@ export default function MerchantSettingsScreen() {
       label: 'ศูนย์ช่วยเหลือ',
       icon: 'info',
       onPress: () => setReportModalVisible(true),
+    },
+    {
+      id: 'problem-guide',
+      label: 'คู่มือแก้ปัญหา & กฎเคลม',
+      icon: 'book',
+      onPress: () => setHelpGuideVisible(true),
     },
   ];
 
@@ -1068,6 +1076,16 @@ export default function MerchantSettingsScreen() {
         reporterPhone={profile?.phone || ''}
         merchantId={merchantId}
         merchantName={activeBranch?.branch_name || shopName}
+      />
+
+      <PartnerHelpGuideModal
+        visible={helpGuideVisible}
+        onClose={() => setHelpGuideVisible(false)}
+        audience="merchant"
+        onContactSupport={() => {
+          setHelpGuideVisible(false);
+          setReportModalVisible(true);
+        }}
       />
 
       {isOwner && (

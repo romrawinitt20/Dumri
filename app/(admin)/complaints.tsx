@@ -52,7 +52,8 @@ import type {
 
 export default function AdminComplaintsScreen() {
   const router = useRouter();
-  const { adminAccess, profile } = useAuth();
+  const { adminAccess, profile, signOut } = useAuth();
+  const isOwnHomeRoute = getDefaultAdminRoute(adminAccess) === '/(admin)/complaints';
   const [zoneFilter, setZoneFilter] = useSuperAdminZoneFilter();
   const sheetBottomPad = useSafeSheetPadding(16);
   const zoneFilterKey =
@@ -439,11 +440,42 @@ export default function AdminComplaintsScreen() {
         />
         <View style={styles.headerActions}>
           <TouchableOpacity
-            style={styles.iconBtn}
-            onPress={() => router.replace(getDefaultAdminRoute(adminAccess) as any)}
+            style={[
+              styles.iconBtn,
+              {
+                backgroundColor: '#E0F2FE',
+                borderColor: '#7DD3FC',
+                width: 'auto',
+                paddingHorizontal: 10,
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 4,
+              },
+            ]}
+            onPress={() => router.push('/(admin)/policy-guide' as any)}
+            accessibilityLabel="คู่มือกฎ & เกณฑ์การเคลม"
           >
-            <WhiteHomeIcon size={20} />
+            <TabIcon name="book" size={14} color="#0369A1" />
+            <Text style={{ color: '#0369A1', fontSize: 12, fontWeight: '800' }}>เช็กกฎ</Text>
           </TouchableOpacity>
+          {isOwnHomeRoute ? (
+            <TouchableOpacity
+              style={[styles.iconBtn, { backgroundColor: '#FEF2F2', borderColor: '#FECACA', width: 'auto', paddingHorizontal: 10 }]}
+              onPress={async () => {
+                await signOut();
+                router.replace('/admin/login');
+              }}
+            >
+              <Text style={{ color: '#DC2626', fontSize: 12, fontWeight: '800' }}>ออกจากระบบ</Text>
+            </TouchableOpacity>
+          ) : (
+            <TouchableOpacity
+              style={styles.iconBtn}
+              onPress={() => router.replace(getDefaultAdminRoute(adminAccess) as any)}
+            >
+              <WhiteHomeIcon size={20} />
+            </TouchableOpacity>
+          )}
           <TouchableOpacity
             style={styles.iconBtn}
             onPress={() => {

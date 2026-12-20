@@ -47,12 +47,64 @@ export const DEFAULT_SCHEDULE: MerchantDailySchedule = {
 };
 
 export class MerchantScheduleService {
+  private static lastSyncedDbOpen = new Map<number, boolean>();
+
   private static getStorageKey(merchantId: number) {
     return `dumri_merchant_schedule_${merchantId}`;
   }
 
   private static getIsOpenKey(merchantId: number) {
     return `dumri_merchant_is_open_${merchantId}`;
+  }
+
+  /**
+   * Authoritatively persist merchant open/close status to Supabase (`merchant_profiles.is_open`).
+   * Tries `fn_merchant_set_open` RPC first, falling back to direct UPDATE, and checks `{ error }`.
+   */
+  static async syncIsOpenToSupabase(
+    merchantId: number,
+    isOpen: boolean,
+    options?: { throwOnFailure?: boolean }
+  ): Promise<boolean> {
+    if (!Number.isFinite(merchantId) || merchantId <= 0) return false;
+    try {
+      const { error: rpcErr } = await supabase.rpc('fn_merchant_set_open', {
+        p_is_open: isOpen,
+      });
+      if (!rpcErr) {
+        this.lastSyncedDbOpen.set(merchantId, isOpen);
+        return true;
+      }
+
+      const { data: updRows, error: updErr } = await supabase
+        .from('merchant_profiles')
+        .update({ is_open: isOpen })
+        .eq('user_id', merchantId)
+        .select('user_id, is_open');
+
+      if (!updErr && Array.isArray(updRows) && updRows.length > 0) {
+        this.lastSyncedDbOpen.set(merchantId, isOpen);
+        return true;
+      }
+
+      const msg =
+        rpcErr?.message ||
+        updErr?.message ||
+        'ไม่สามารถอัปเดตสถานะเปิด-ปิดร้านบนเซิร์ฟเวอร์ได้ กรุณาลองใหม่อีกครั้ง';
+      console.warn('MerchantScheduleService.syncIsOpenToSupabase failed:', msg);
+      if (options?.throwOnFailure) {
+        throw new Error(msg);
+      }
+      return false;
+    } catch (e: any) {
+      const msg =
+        e?.message || 'ไม่สามารถอัปเดตสถานะเปิด-ปิดร้านบนเซิร์ฟเวอร์ได้ กรุณาลองใหม่อีกครั้ง';
+      console.warn('MerchantScheduleService.syncIsOpenToSupabase exception:', msg);
+      if (options?.throwOnFailure) {
+        throw new Error(msg);
+      }
+      return false;
+    }
   }
 
   /**
@@ -120,6 +172,7 @@ export class MerchantScheduleService {
     }
 
     const { isOpen, statusMessage } = await this.evaluateStatus(merchantId, updated);
+    await this.syncIsOpenToSupabase(merchantId, isOpen, { throwOnFailure: false });
     return { schedule: updated, isOpen, statusMessage };
   }
 
@@ -128,10 +181,13 @@ export class MerchantScheduleService {
    * When manualOverride is set to 'closed', it GUARANTEES the store remains closed across refresh!
    */
   static async setManualIsOpen(merchantId: number, isOpen: boolean): Promise<boolean> {
+    // 1. Authoritatively sync to Supabase FIRST so failures never leave local state lying
+    await this.syncIsOpenToSupabase(merchantId, isOpen, { throwOnFailure: true });
+
     try {
       const boolStr = isOpen ? 'true' : 'false';
 
-      // 1. Save persistent boolean state in both AsyncStorage and window.localStorage
+      // 2. Save persistent boolean state in both AsyncStorage and window.localStorage
       await AsyncStorage.setItem(this.getIsOpenKey(merchantId), boolStr);
       await AsyncStorage.setItem('dumri_merchant_is_open', boolStr);
 
@@ -142,7 +198,7 @@ export class MerchantScheduleService {
         } catch {}
       }
 
-      // 2. Update merchant profile cache if present
+      // 3. Update merchant profile cache if present
       const profRaw = await AsyncStorage.getItem(`dumri_merchant_profile_${merchantId}`);
       if (profRaw) {
         try {
@@ -166,7 +222,7 @@ export class MerchantScheduleService {
         }
       }
 
-      // 3. Scope manual override to the current device-clock schedule window so it
+      // 4. Scope manual override to the current device-clock schedule window so it
       // automatically returns to real device-clock schedule on the next window/day!
       const liveHours = await MerchantHoursService.getHours(merchantId);
       const clockEval = evaluateMerchantOpenByDeviceClock(liveHours, new Date());
@@ -188,21 +244,8 @@ export class MerchantScheduleService {
         } catch {}
       }
 
-      // 4. Update voice alert service
+      // 5. Update voice alert service
       await OrderVoiceAlertService.setMerchantOpen(isOpen);
-
-      // 5. Sync to Supabase
-      try {
-        await supabase
-          .from('merchant_profiles')
-          .update({ is_open: isOpen })
-          .eq('user_id', merchantId);
-
-        // Also try RPC fallback if defined
-        await supabase.rpc('fn_merchant_set_open', { p_is_open: isOpen });
-      } catch (e) {
-        console.warn('Supabase toggleOpen sync notice:', e);
-      }
     } catch (err) {
       console.warn('Error in setManualIsOpen:', err);
     }
@@ -260,6 +303,10 @@ export class MerchantScheduleService {
       schedule.manualOverrideWindowKey === clockEval.windowKey;
 
     if (overrideMatchesCurrentWindow && schedule.manualOverride === 'closed') {
+      void OrderVoiceAlertService.setMerchantOpen(false).catch(() => {});
+      if (this.lastSyncedDbOpen.get(merchantId) !== false) {
+        void this.syncIsOpenToSupabase(merchantId, false, { throwOnFailure: false });
+      }
       return {
         isOpen: false,
         statusMessage: 'ปิดรับออเดอร์ชั่วคราว (กำหนดโดยร้านค้า)',
@@ -274,6 +321,10 @@ export class MerchantScheduleService {
     }
 
     if (overrideMatchesCurrentWindow && schedule.manualOverride === 'open') {
+      void OrderVoiceAlertService.setMerchantOpen(true).catch(() => {});
+      if (this.lastSyncedDbOpen.get(merchantId) !== true) {
+        void this.syncIsOpenToSupabase(merchantId, true, { throwOnFailure: false });
+      }
       return {
         isOpen: true,
         statusMessage: `เปิดรับออเดอร์พิเศษ (นอกเวลาทำการ • เวลาเครื่อง ${clockEval.deviceTimeHHMM} น.)`,
@@ -290,6 +341,9 @@ export class MerchantScheduleService {
     // Default: strictly follow device local clock against merchant operating hours!
     const effectiveOpen = clockEval.isWithinHours;
     void OrderVoiceAlertService.setMerchantOpen(effectiveOpen).catch(() => {});
+    if (this.lastSyncedDbOpen.get(merchantId) !== effectiveOpen) {
+      void this.syncIsOpenToSupabase(merchantId, effectiveOpen, { throwOnFailure: false });
+    }
 
     return {
       isOpen: effectiveOpen,

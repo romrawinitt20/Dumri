@@ -15,6 +15,7 @@ import {
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { pickImageWithSourceChoice } from '../../src/utils/imagePickerHelper';
+import { IMAGE_UPLOAD_SPECS } from '../../src/utils/imageCompression';
 import { useAuth } from '../../src/context/AuthContext';
 import { StorageUploadService } from '../../src/services/storageUploadService';
 import { TabIcon } from '../../src/components/TabIcon';
@@ -296,7 +297,7 @@ export default function MerchantProfileScreen() {
         title: kind === 'avatar' ? 'รูปโปรไฟล์ร้าน' : kind === 'cover' ? 'ภาพปกร้านค้า' : 'ภาพหน้าร้าน',
         allowsEditing: true,
         aspect: kind === 'avatar' ? [1, 1] : [16, 9],
-        preset: kind === 'avatar' ? 'avatar' : 'menu',
+        preset: kind === 'avatar' ? 'avatar' : 'banner',
         base64: true,
       });
       if (!asset) return;
@@ -885,6 +886,9 @@ export default function MerchantProfileScreen() {
         <ScrollView style={styles.scrollView} contentContainerStyle={styles.formScrollContent}>
           <View style={styles.formCard}>
             <Text style={styles.formSectionTitle}>รูปโลโก้ประจำร้าน (1:1)</Text>
+            <Text style={{ fontSize: 11.5, color: '#64748B', marginTop: 2 }}>
+              {IMAGE_UPLOAD_SPECS.avatar.label}
+            </Text>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14, marginTop: 10 }}>
               <Image
                 source={{
@@ -906,6 +910,9 @@ export default function MerchantProfileScreen() {
 
           <View style={styles.formCard}>
             <Text style={styles.formSectionTitle}>รูปหน้าปกร้านค้า (16:9)</Text>
+            <Text style={{ fontSize: 11.5, color: '#64748B', marginTop: 2, marginBottom: 8 }}>
+              {IMAGE_UPLOAD_SPECS.banner.label}
+            </Text>
             <TouchableOpacity
               style={styles.coverBox}
               onPress={() => handlePickMedia('cover')}
@@ -928,6 +935,9 @@ export default function MerchantProfileScreen() {
 
           <View style={styles.formCard}>
             <Text style={styles.formSectionTitle}>รูปถ่ายหน้าร้านจริง</Text>
+            <Text style={{ fontSize: 11.5, color: '#64748B', marginTop: 2, marginBottom: 8 }}>
+              {IMAGE_UPLOAD_SPECS.banner.label}
+            </Text>
             <TouchableOpacity
               style={styles.coverBox}
               onPress={() => handlePickMedia('banner')}

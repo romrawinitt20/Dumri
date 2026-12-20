@@ -43,6 +43,8 @@ import {
   verifyStrictGpsProximity,
 } from '../../src/services/platformSecurityGuard';
 import { ReportIssueModal } from '../../src/components/ReportIssueModal';
+import { PartnerHelpGuideModal } from '../../src/components/PartnerHelpGuideModal';
+import { TabIcon } from '../../src/components/TabIcon';
 import type { OrderStatus } from '../../src/types/database.types';
 import { calculateDeliveryFee } from '../../src/utils/pricing';
 import { showAlert } from '../../src/utils/alert';
@@ -90,6 +92,7 @@ export default function RiderActiveJobScreen() {
   const [cameraModalTarget, setCameraModalTarget] = useState<'pickup' | 'delivery' | 'return_shop'>('pickup');
   const [isNavigating, setIsNavigating] = useState(false);
   const [reportModalVisible, setReportModalVisible] = useState(false);
+  const [helpGuideVisible, setHelpGuideVisible] = useState(false);
 
   // Rule #26: Customer No-Show / Cannot Contact at Drop-off (3 Calls + 10-Minute GPS Wait + Return to Shop GPS & Photo)
   const [customerCallCount, setCustomerCallCount] = useState<number>(0);
@@ -1049,6 +1052,14 @@ export default function RiderActiveJobScreen() {
         />
 
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <TouchableOpacity
+            style={[styles.refreshBtn, { backgroundColor: '#EFF6FF', borderColor: '#BFDBFE' }]}
+            onPress={() => setHelpGuideVisible(true)}
+            activeOpacity={0.8}
+            accessibilityLabel="คู่มือแก้ปัญหาหน้างาน & กฎเคลม"
+          >
+            <TabIcon name="book" size={14} color="#0369A1" />
+          </TouchableOpacity>
           <TouchableOpacity
             style={[styles.refreshBtn, { backgroundColor: '#FEF2F2', borderColor: '#FECACA' }]}
             onPress={() => setReportModalVisible(true)}
@@ -2387,6 +2398,16 @@ export default function RiderActiveJobScreen() {
         addressText={activeOrder?.drop_address || activeOrder?.shop_address || null}
         lat={activeOrder?.drop_lat || activeOrder?.pickup_lat || undefined}
         lng={activeOrder?.drop_lng || activeOrder?.pickup_lng || undefined}
+      />
+
+      <PartnerHelpGuideModal
+        visible={helpGuideVisible}
+        onClose={() => setHelpGuideVisible(false)}
+        audience="rider"
+        onContactSupport={() => {
+          setHelpGuideVisible(false);
+          setReportModalVisible(true);
+        }}
       />
     </SafeAreaView>
   );

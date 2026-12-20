@@ -9,6 +9,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { useAuth } from '../../src/context/AuthContext';
+import { getDefaultAdminRoute } from '../../src/utils/adminRoleGuard';
 import { TabIcon, type TabIconName } from '../../src/components/TabIcon';
 import { DumriPolicyModal, type PolicyTab } from '../../src/components/DumriPolicyModal';
 import { ZoneUnlockModal } from '../../src/components/ZoneUnlockModal';
@@ -49,10 +50,10 @@ export default function AdminSettingsScreen() {
   const canManageAdmins = AdminManagementService.hasCapability(adminAccess, 'manage_admins');
 
   useEffect(() => {
-    if (adminAccess?.sub_role === 'investor') {
-      router.replace('/(admin)/investor' as any);
+    if (adminAccess && !isSuperAdmin) {
+      router.replace(getDefaultAdminRoute(adminAccess) as any);
     }
-  }, [adminAccess?.sub_role, router]);
+  }, [adminAccess, isSuperAdmin, router]);
 
   const tiles: SettingTile[] = [
     ...(canManageAdmins
@@ -139,6 +140,14 @@ export default function AdminSettingsScreen() {
           },
         ]
       : []),
+    {
+      id: 'policy_guide',
+      label: 'คู่มือกฎ & เกณฑ์เคลม',
+      icon: 'book' as TabIconName,
+      iconColor: '#0369A1',
+      tileBg: '#E0F2FE',
+      onPress: () => router.push('/(admin)/policy-guide' as any),
+    },
     ...(canAppUsage
       ? [
           {
@@ -181,14 +190,14 @@ export default function AdminSettingsScreen() {
       : []),
   ];
 
-  if (adminAccess?.sub_role === 'investor') return null;
+  if (!isSuperAdmin) return null;
 
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.safeArea}>
       <View style={styles.topHeader}>
         <TouchableOpacity
           style={styles.backBtn}
-          onPress={() => router.replace('/(admin)' as any)}
+          onPress={() => router.replace(getDefaultAdminRoute(adminAccess) as any)}
           activeOpacity={0.75}
         >
           <Text style={styles.backArrow}>←</Text>

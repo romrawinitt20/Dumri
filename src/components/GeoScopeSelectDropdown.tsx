@@ -27,6 +27,7 @@ import {
 interface ProvinceSelectProps {
   selectedCodes: string[];
   maxProvinces?: number;
+  allowedProvinceCodes?: string[];
   onToggleProvince: (code: string) => void;
   label?: string;
 }
@@ -34,6 +35,7 @@ interface ProvinceSelectProps {
 export function ProvinceMultiSelectDropdown({
   selectedCodes,
   maxProvinces = 2,
+  allowedProvinceCodes,
   onToggleProvince,
   label = 'เลือกจังหวัดที่ดูแล',
 }: ProvinceSelectProps) {
@@ -52,6 +54,10 @@ export function ProvinceMultiSelectDropdown({
 
   const filteredProvinces = useMemo(() => {
     let list = THAI_PROVINCES;
+    if (Array.isArray(allowedProvinceCodes) && allowedProvinceCodes.length > 0) {
+      const allowedSet = new Set(allowedProvinceCodes);
+      list = list.filter((p) => allowedSet.has(p.code));
+    }
     if (selectedRegionId !== 'all') {
       const reg = THAI_REGIONS.find((r) => r.id === selectedRegionId);
       if (reg) {
@@ -69,7 +75,7 @@ export function ProvinceMultiSelectDropdown({
         p.name_en.toLowerCase().includes(q) ||
         p.districts.some((d) => d.name_th.toLowerCase().includes(q))
     );
-  }, [searchText, selectedRegionId]);
+  }, [searchText, selectedRegionId, allowedProvinceCodes]);
 
   const handleSelect = (code: string) => {
     const isAlready = selectedCodes.includes(code);
@@ -303,6 +309,7 @@ export function ProvinceMultiSelectDropdown({
 interface DistrictSelectProps {
   provinceCode: string;
   selectedDistrictCodes: string[];
+  allowedDistrictCodes?: string[];
   onToggleDistrict: (code: string) => void;
   onSetDistrictsForProvince: (provinceCode: string, nextCodes: string[]) => void;
 }
@@ -310,6 +317,7 @@ interface DistrictSelectProps {
 export function DistrictMultiSelectDropdown({
   provinceCode,
   selectedDistrictCodes,
+  allowedDistrictCodes,
   onToggleDistrict,
   onSetDistrictsForProvince,
 }: DistrictSelectProps) {
@@ -331,19 +339,27 @@ export function DistrictMultiSelectDropdown({
     return selectedDistrictCodes.filter((c) => provinceDistrictCodes.has(c));
   }, [selectedDistrictCodes, provinceDistrictCodes]);
 
+  const availableDistricts = useMemo(() => {
+    if (Array.isArray(allowedDistrictCodes) && allowedDistrictCodes.length > 0) {
+      const allowedSet = new Set(allowedDistrictCodes);
+      return province.districts.filter((d) => allowedSet.has(d.code));
+    }
+    return province.districts;
+  }, [province, allowedDistrictCodes]);
+
   const filteredDistricts = useMemo(() => {
     const q = searchText.trim().toLowerCase();
-    if (!q) return province.districts;
-    return province.districts.filter(
+    if (!q) return availableDistricts;
+    return availableDistricts.filter(
       (d) =>
         d.name_th.toLowerCase().includes(q) ||
         (d.name_en && d.name_en.toLowerCase().includes(q)) ||
         d.aliases.some((al) => al.toLowerCase().includes(q))
     );
-  }, [province, searchText]);
+  }, [availableDistricts, searchText]);
 
   const handleSelectAll = () => {
-    const allCodes = province.districts.map((d) => d.code);
+    const allCodes = availableDistricts.map((d) => d.code);
     onSetDistrictsForProvince(provinceCode, allCodes);
   };
 

@@ -22,6 +22,7 @@ import { useOrderRealtime } from '../../src/hooks/useOrderRealtime';
 import { getMerchantGpTier, calculateMerchantPlatformFee } from '../../src/utils/pricing';
 import { TabIcon, type TabIconName } from '../../src/components/TabIcon';
 import { ReportIssueModal } from '../../src/components/ReportIssueModal';
+import { PartnerHelpGuideModal } from '../../src/components/PartnerHelpGuideModal';
 import { MerchantPrinterPosModal } from '../../src/components/MerchantPrinterPosModal';
 import { MerchantPrinterPosService } from '../../src/services/merchantPrinterPosService';
 import type { PrinterLiveStatus } from '../../src/utils/thermalReceipt';
@@ -109,6 +110,7 @@ export default function MerchantHomeScreen() {
 
   // Modals
   const [reportModalVisible, setReportModalVisible] = useState(false);
+  const [helpGuideVisible, setHelpGuideVisible] = useState(false);
   const [printerPosModalVisible, setPrinterPosModalVisible] = useState(false);
   const [guideModalVisible, setGuideModalVisible] = useState(false);
   const [qualityModalVisible, setQualityModalVisible] = useState(false);
@@ -164,6 +166,11 @@ export default function MerchantHomeScreen() {
               resolvedAvg = Number(mProf.rating_avg);
               setAvgRating(resolvedAvg);
               setReviewCount(Number(mProf.rating_count));
+            }
+            if (typeof mProf.is_open === 'boolean' && mProf.is_open !== evalStatus.isOpen) {
+              void MerchantScheduleService.syncIsOpenToSupabase(merchantId, evalStatus.isOpen, {
+                throwOnFailure: false,
+              });
             }
           }
         } catch {}
@@ -557,6 +564,14 @@ export default function MerchantHomeScreen() {
       iconColor: '#B45309',
       tileBg: '#FEF3C7',
       onPress: () => setGuideModalVisible(true),
+    },
+    {
+      id: 'problem-guide',
+      label: 'คู่มือแก้ปัญหา & เคลม',
+      icon: 'book',
+      iconColor: '#0369A1',
+      tileBg: '#E0F2FE',
+      onPress: () => setHelpGuideVisible(true),
     },
     {
       id: 'policy',
@@ -989,6 +1004,16 @@ export default function MerchantHomeScreen() {
         reporterPhone={profile?.phone || ''}
         merchantId={merchantId}
         merchantName={shopName}
+      />
+
+      <PartnerHelpGuideModal
+        visible={helpGuideVisible}
+        onClose={() => setHelpGuideVisible(false)}
+        audience="merchant"
+        onContactSupport={() => {
+          setHelpGuideVisible(false);
+          setReportModalVisible(true);
+        }}
       />
 
       <MerchantPrinterPosModal

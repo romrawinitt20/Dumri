@@ -8,6 +8,7 @@ import { TabIcon } from '../../src/components/TabIcon';
 import { makeFontStyle } from '../../src/theme/typography';
 import { useAuth } from '../../src/context/AuthContext';
 import { AdminManagementService } from '../../src/services/adminManagementService';
+import { getDefaultAdminRoute } from '../../src/utils/adminRoleGuard';
 
 export default function SuperAdminHQScreen() {
   const router = useRouter();
@@ -27,7 +28,7 @@ export default function SuperAdminHQScreen() {
           </Text>
           <TouchableOpacity
             style={{ backgroundColor: '#FACC15', paddingHorizontal: 18, paddingVertical: 11, borderRadius: 10, marginTop: 6 }}
-            onPress={() => router.replace('/(admin)')}
+            onPress={() => router.replace(getDefaultAdminRoute(adminAccess) as any)}
           >
             <Text style={{ color: '#000000', fontSize: 14, ...makeFontStyle('900') }}>กลับหน้าภาพรวม</Text>
           </TouchableOpacity>
@@ -40,7 +41,7 @@ export default function SuperAdminHQScreen() {
     <SafeAreaView edges={['top']} style={styles.safeArea}>
       <View style={styles.topHeader}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-          <TouchableOpacity style={styles.backBtn} onPress={() => router.replace('/(admin)')}>
+          <TouchableOpacity style={styles.backBtn} onPress={() => router.replace(getDefaultAdminRoute(adminAccess) as any)}>
             <Text style={{ color: '#0F172A', fontSize: 18, ...makeFontStyle('900') }}>←</Text>
           </TouchableOpacity>
           <DumriHeaderLogo />

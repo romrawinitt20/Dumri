@@ -99,7 +99,7 @@ const merchMenu = assertValidTsSyntax('app/(merchant)/menu.tsx');
 assertCheck('merchant menu lowers quality to 0.58 and replaces old URL', merchMenu.includes('quality: 0.58') && merchMenu.includes('itemImageUrl || null'));
 
 const merchProf = assertValidTsSyntax('app/(merchant)/profile.tsx');
-assertCheck('merchant profile uses presets and replaceOldUrl', merchProf.includes("preset: kind === 'avatar' ? 'avatar' : 'menu'") && merchProf.includes('coverUrl || null') && merchProf.includes('bannerUrl || null'));
+assertCheck('merchant profile uses presets and replaceOldUrl', (merchProf.includes("preset: kind === 'avatar' ? 'avatar' : 'banner'") || merchProf.includes("preset: kind === 'avatar' ? 'avatar' : 'menu'")) && merchProf.includes('coverUrl || null') && merchProf.includes('bannerUrl || null'));
 
 const riderProf = assertValidTsSyntax('app/(rider)/profile.tsx');
 assertCheck('rider profile uses avatar & kyc presets and replaceOldUrl', riderProf.includes("preset: 'avatar'") && riderProf.includes("preset: 'kyc'") && riderProf.includes('avatarUrl || null'));

@@ -243,6 +243,8 @@ export type MenuItem = {
   promotion_label?: string;
 };
 
+export type PromoDiscountUnit = 'baht' | 'percent';
+
 export type PromotionType =
   | 'min_spend_discount'
   | 'item_special_price'
@@ -257,6 +259,7 @@ export type StorePromotion = {
   description: string;
   promo_type: PromotionType;
   discount_value: number;
+  discount_unit?: PromoDiscountUnit;
   min_order_amount: number;
   promo_code?: string;
   target_menu_ids?: number[];
@@ -328,7 +331,7 @@ export type Order = {
   delivery_photo_url?: string | null;
 };
 
-export type AdminSubRole = 'super_admin' | 'verifier' | 'support' | 'investor';
+export type AdminSubRole = 'super_admin' | 'area_supervisor' | 'verifier' | 'support' | 'investor';
 
 export type AdminScopeMode = 'all' | 'province' | 'districts';
 
@@ -339,6 +342,7 @@ export type AdminCapability =
   | 'approve_withdrawals'
   | 'view_ledger'
   | 'manage_admins'
+  | 'manage_area_admins'
   | 'view_investor_portal'
   | 'view_app_usage';
 
@@ -386,6 +390,7 @@ export type AdminPermissionFlags = {
   'finance.read'?: boolean;
   'withdrawals.approve'?: boolean;
   'admins.manage'?: boolean;
+  'admins.manage_area'?: boolean;
   'investor.read'?: boolean;
   'usage.read'?: boolean;
 };

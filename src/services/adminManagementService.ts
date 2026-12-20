@@ -4,6 +4,7 @@ import { supabase } from '../lib/supabase';
 import {
   buildAreaScopeFromSelection,
   formatAdminAreaScope,
+  isAreaScopeSubsetOf,
   isLocationInAdminScope,
   normalizeAdminAreaScope,
   validateAdminAreaScope,
@@ -62,12 +63,13 @@ export function getPermissionsForSubRole(subRole: AdminSubRole): AdminPermission
       'usage.read': true,
     };
   }
-  if (subRole === 'verifier') {
+  if (subRole === 'area_supervisor') {
     return {
       all: false,
+      'admins.manage_area': true,
       'users.verify': true,
-      'payments.verify': true,
-      'complaints.manage': false,
+      'payments.verify': false,
+      'complaints.manage': true,
       'orders.view': false,
       'orders.cancel': false,
       'refunds.view': false,
@@ -78,19 +80,37 @@ export function getPermissionsForSubRole(subRole: AdminSubRole): AdminPermission
       'usage.read': true,
     };
   }
+  if (subRole === 'verifier') {
+    return {
+      all: false,
+      'users.verify': true,
+      'payments.verify': false,
+      'complaints.manage': false,
+      'orders.view': false,
+      'orders.cancel': false,
+      'refunds.view': false,
+      'refunds.resolve': false,
+      'finance.read': false,
+      'withdrawals.approve': false,
+      'admins.manage': false,
+      'admins.manage_area': false,
+      'usage.read': false,
+    };
+  }
   return {
     all: false,
     'users.verify': false,
     'payments.verify': false,
     'complaints.manage': true,
     'orders.view': true,
-    'orders.cancel': true,
-    'refunds.view': true,
-    'refunds.resolve': true,
+    'orders.cancel': false,
+    'refunds.view': false,
+    'refunds.resolve': false,
     'finance.read': false,
     'withdrawals.approve': false,
     'admins.manage': false,
-    'usage.read': true,
+    'admins.manage_area': false,
+    'usage.read': false,
   };
 }
 
@@ -98,10 +118,12 @@ export function getAdminSubRoleLabel(subRole: AdminSubRole): string {
   switch (subRole) {
     case 'super_admin':
       return 'Super Admin (เจ้าของระบบ)';
+    case 'area_supervisor':
+      return 'Support Super-Admin (หัวหน้าแอดมินพื้นที่)';
     case 'investor':
       return 'ผู้ลงทุน / หุ้นส่วน (ดูปันผลอย่างเดียว)';
     case 'verifier':
-      return 'แอดมินตรวจสอบ (ร้านค้า & ไรเดอร์)';
+      return 'แอดมินตรวจสอบ (สมัครร้านค้า & ไรเดอร์)';
     case 'support':
       return 'แอดมินรับเรื่องร้องเรียน & ประสานงาน';
     default:
@@ -159,15 +181,46 @@ function mapDbAdminRow(row: any): AdminAccountRecord | null {
             'complaints.manage':
               Boolean(row.permissions && typeof row.permissions === 'object' && row.permissions['complaints.manage'] === true),
           }
+        : subRole === 'area_supervisor'
+        ? {
+            all: false,
+            'admins.manage_area': Boolean(row.permissions?.['admins.manage_area'] === true),
+            'users.verify': Boolean(row.permissions?.['users.verify'] === true),
+            'complaints.manage': Boolean(row.permissions?.['complaints.manage'] === true),
+            'usage.read': Boolean(row.permissions?.['usage.read'] === true),
+            'payments.verify': false,
+            'orders.view': false,
+            'orders.cancel': false,
+            'refunds.view': false,
+            'refunds.resolve': false,
+            'finance.read': false,
+            'withdrawals.approve': false,
+            'admins.manage': false,
+          }
         : {
-            ...getPermissionsForSubRole(subRole),
-            ...(row.permissions && typeof row.permissions === 'object' ? row.permissions : {}),
+            all: false,
+            'users.verify': Boolean(row.permissions?.['users.verify'] === true),
+            'payments.verify': Boolean(row.permissions?.['payments.verify'] === true),
+            'complaints.manage': Boolean(row.permissions?.['complaints.manage'] === true),
+            'orders.view': Boolean(row.permissions?.['orders.view'] === true),
+            'orders.cancel': Boolean(row.permissions?.['orders.cancel'] === true),
+            'refunds.view': Boolean(row.permissions?.['refunds.view'] === true),
+            'refunds.resolve': Boolean(row.permissions?.['refunds.resolve'] === true),
+            'usage.read': Boolean(row.permissions?.['usage.read'] === true),
+            'finance.read': false,
+            'withdrawals.approve': false,
+            'admins.manage': false,
+            'admins.manage_area': false,
           },
     area_scope: normalizedScope,
     is_active: Boolean(row.is_active),
     account_status: (row.account_status as any) || (row.is_active ? 'active' : 'suspended'),
     created_by_id: Number(row.created_by_id || 1),
-    created_by_name: adminLevel === 'owner' ? 'ระบบหลัก' : 'Super Admin',
+    created_by_name: row.created_by_name
+      ? String(row.created_by_name)
+      : adminLevel === 'owner'
+      ? 'ระบบหลัก'
+      : 'Super Admin',
     created_at: String(row.created_at || new Date().toISOString()),
     updated_at: String(row.updated_at || row.created_at || new Date().toISOString()),
   };
@@ -263,6 +316,15 @@ export class AdminManagementService {
    */
   static async getAllAdmins(): Promise<AdminAccountRecord[]> {
     try {
+      const { data: managedData, error: managedErr } = await supabase.rpc('fn_admin_list_managed_admins');
+      if (!managedErr && Array.isArray(managedData)) {
+        const mapped = managedData
+          .map(mapDbAdminRow)
+          .filter((r): r is AdminAccountRecord => r !== null);
+        await AsyncStorage.setItem(STORAGE_KEY_ADMINS_CACHE, JSON.stringify(mapped)).catch(() => {});
+        return mapped;
+      }
+
       const { data, error } = await supabase.rpc('fn_owner_list_admins_v2');
       if (!error && Array.isArray(data) && data.length > 0) {
         const mapped = data
@@ -326,6 +388,21 @@ export class AdminManagementService {
    */
   static async getAuditLogs(): Promise<AdminAccessAuditEntry[]> {
     try {
+      const { data: managedAudit, error: managedErr } = await supabase.rpc('fn_admin_list_managed_audit', { p_limit: 100 });
+      if (!managedErr && Array.isArray(managedAudit)) {
+        return managedAudit.map((row: any) => ({
+          id: String(row.id),
+          actor_id: Number(row.actor_id || 1),
+          actor_name: String(row.actor_name || 'Super Admin'),
+          target_user_id: Number(row.target_user_id || 1),
+          target_name: String(row.target_name || 'ผู้ดูแลระบบ'),
+          action: (row.action || 'ADMIN_PERMISSIONS_UPDATED') as any,
+          old_summary: row.old_summary ? String(row.old_summary) : null,
+          new_summary: String(row.new_summary || '-'),
+          created_at: String(row.created_at || new Date().toISOString()),
+        }));
+      }
+
       const { data, error } = await supabase.rpc('fn_owner_admin_access_audit_v2', { p_limit: 100 });
       if (!error && Array.isArray(data)) {
         return data.map((row: any) => ({
@@ -449,13 +526,15 @@ export class AdminManagementService {
     }
     switch (capability) {
       case 'view_overview':
-        return true;
+        return false; // Owner / Super Admin exclusive
       case 'view_app_usage':
-        return admin.permissions?.['usage.read'] !== false;
+        return admin.permissions?.['usage.read'] === true;
       case 'verify_entities':
-        return admin.sub_role === 'verifier' && Boolean(admin.permissions?.['users.verify']);
+        return admin.permissions?.['users.verify'] === true;
       case 'handle_complaints':
-        return admin.sub_role === 'support' && Boolean(admin.permissions?.['complaints.manage']);
+        return admin.permissions?.['complaints.manage'] === true;
+      case 'manage_area_admins':
+        return admin.sub_role === 'area_supervisor' && admin.permissions?.['admins.manage_area'] === true;
       case 'view_investor_portal':
       case 'approve_withdrawals':
       case 'view_ledger':
@@ -539,15 +618,20 @@ export class AdminManagementService {
       phone: string;
       email: string;
       password: string;
-      subRole: 'verifier' | 'support';
+      subRole: 'area_supervisor' | 'verifier' | 'support';
       scopeMode: 'province' | 'districts';
       provinceCode?: string;
       provinceCodes?: string[];
       districtCodes?: string[];
+      permissions?: AdminPermissionFlags;
     }
   ): Promise<AdminAccountRecord> {
-    if (!actor || actor.sub_role !== 'super_admin' || !actor.is_active) {
-      throw new Error('เฉพาะ Super Admin เท่านั้นที่สามารถสร้างแอดมินใหม่ได้');
+    if (!this.hasCapability(actor, 'manage_area_admins') || !actor) {
+      throw new Error('เฉพาะ Super Admin หรือ Support Super-Admin เท่านั้นที่สามารถสร้างแอดมินใหม่ได้');
+    }
+    const isOwner = actor.sub_role === 'super_admin';
+    if (!isOwner && input.subRole === 'area_supervisor') {
+      throw new Error('หัวหน้าแอดมินพื้นที่ไม่สามารถสร้างหัวหน้าแอดมินพื้นที่เพิ่มได้');
     }
     const cleanPhone = input.phone.trim().replace(/[^0-9]/g, '');
     const cleanEmail = input.email.trim().toLowerCase();
@@ -565,6 +649,32 @@ export class AdminManagementService {
       districtCodes: input.districtCodes || [],
     });
     validateAdminAreaScope(input.subRole, areaScope);
+    if (!isOwner && !isAreaScopeSubsetOf(areaScope, actor.area_scope)) {
+      throw new Error('ขอบเขตพื้นที่ของแอดมินใหม่ต้องอยู่ภายในพื้นที่ที่คุณดูแลเท่านั้น');
+    }
+
+    const basePerms = input.permissions || getPermissionsForSubRole(input.subRole);
+    const effectivePerms: AdminPermissionFlags =
+      input.subRole === 'area_supervisor'
+        ? {
+            'admins.manage_area': true,
+            'users.verify': basePerms['users.verify'] === true,
+            'complaints.manage': basePerms['complaints.manage'] === true,
+            'usage.read': basePerms['usage.read'] === true,
+          }
+        : isOwner
+        ? {
+            'users.verify': basePerms['users.verify'] === true,
+            'complaints.manage': basePerms['complaints.manage'] === true,
+            'usage.read': basePerms['usage.read'] === true,
+            'payments.verify': basePerms['payments.verify'] === true,
+          }
+        : {
+            'users.verify': basePerms['users.verify'] === true && actor.permissions?.['users.verify'] === true,
+            'complaints.manage':
+              basePerms['complaints.manage'] === true && actor.permissions?.['complaints.manage'] === true,
+            'usage.read': basePerms['usage.read'] === true && actor.permissions?.['usage.read'] === true,
+          };
 
     const res = await invokeAdminAuthEdge({
       action: 'owner_create_staff_admin',
@@ -574,7 +684,7 @@ export class AdminManagementService {
       password: cleanPwd,
       sub_role: input.subRole,
       area_scope: areaScope,
-      permissions: getPermissionsForSubRole(input.subRole),
+      permissions: effectivePerms,
     });
 
     const created: AdminAccountRecord = {
@@ -584,7 +694,7 @@ export class AdminManagementService {
       email: cleanEmail,
       sub_role: input.subRole,
       admin_level: 'staff',
-      permissions: getPermissionsForSubRole(input.subRole),
+      permissions: (res.permissions as AdminPermissionFlags) || effectivePerms,
       area_scope: areaScope,
       is_active: true,
       account_status: 'active',
@@ -600,7 +710,7 @@ export class AdminManagementService {
   }
 
   /**
-   * Super Admin updates an existing staff admin in Supabase (Auth + DB).
+   * Super Admin or Area Supervisor updates an existing subordinate staff admin in Supabase (Auth + DB).
    */
   static async updateAdminRoleAndScope(
     actor: AdminAccountRecord | null | undefined,
@@ -610,19 +720,24 @@ export class AdminManagementService {
       phone?: string;
       email?: string;
       password?: string;
-      subRole: 'verifier' | 'support';
+      subRole: 'area_supervisor' | 'verifier' | 'support';
       scopeMode: 'province' | 'districts';
       provinceCode?: string;
       provinceCodes?: string[];
       districtCodes?: string[];
+      permissions?: AdminPermissionFlags;
       isActive?: boolean;
     }
   ): Promise<AdminAccountRecord> {
-    if (!actor || actor.sub_role !== 'super_admin' || !actor.is_active) {
-      throw new Error('เฉพาะ Super Admin เท่านั้นที่สามารถแก้ไขข้อมูล ตำแหน่ง สิทธิ์ หรือโซนแอดมินได้');
+    if (!this.hasCapability(actor, 'manage_area_admins') || !actor) {
+      throw new Error('เฉพาะ Super Admin หรือ Support Super-Admin เท่านั้นที่สามารถแก้ไขข้อมูล ตำแหน่ง สิทธิ์ หรือโซนแอดมินได้');
     }
+    const isOwner = actor.sub_role === 'super_admin';
     if (targetUserId === 1 || targetUserId === actor.user_id) {
-      throw new Error('ไม่สามารถลดระดับบัญชี Super Admin เจ้าของระบบได้ (ใช้เมนูแก้ไขข้อมูล Super Admin แทน)');
+      throw new Error('ไม่สามารถลดระดับบัญชีตัวเองผ่านเมนูนี้ได้');
+    }
+    if (!isOwner && patch.subRole === 'area_supervisor') {
+      throw new Error('หัวหน้าแอดมินพื้นที่ไม่สามารถแต่งตั้งหัวหน้าแอดมินพื้นที่เพิ่มได้');
     }
 
     const nextScope = buildAreaScopeFromSelection({
@@ -633,6 +748,32 @@ export class AdminManagementService {
       districtCodes: patch.districtCodes || [],
     });
     validateAdminAreaScope(patch.subRole, nextScope);
+    if (!isOwner && !isAreaScopeSubsetOf(nextScope, actor.area_scope)) {
+      throw new Error('ขอบเขตพื้นที่ต้องอยู่ภายในพื้นที่ที่คุณดูแลเท่านั้น');
+    }
+
+    const basePerms = patch.permissions || getPermissionsForSubRole(patch.subRole);
+    const effectivePerms: AdminPermissionFlags =
+      patch.subRole === 'area_supervisor'
+        ? {
+            'admins.manage_area': true,
+            'users.verify': basePerms['users.verify'] === true,
+            'complaints.manage': basePerms['complaints.manage'] === true,
+            'usage.read': basePerms['usage.read'] === true,
+          }
+        : isOwner
+        ? {
+            'users.verify': basePerms['users.verify'] === true,
+            'complaints.manage': basePerms['complaints.manage'] === true,
+            'usage.read': basePerms['usage.read'] === true,
+            'payments.verify': basePerms['payments.verify'] === true,
+          }
+        : {
+            'users.verify': basePerms['users.verify'] === true && actor.permissions?.['users.verify'] === true,
+            'complaints.manage':
+              basePerms['complaints.manage'] === true && actor.permissions?.['complaints.manage'] === true,
+            'usage.read': basePerms['usage.read'] === true && actor.permissions?.['usage.read'] === true,
+          };
 
     await invokeAdminAuthEdge({
       action: 'owner_update_staff_admin',
@@ -643,6 +784,7 @@ export class AdminManagementService {
       password: patch.password?.trim() || '',
       sub_role: patch.subRole,
       area_scope: nextScope,
+      permissions: effectivePerms,
       is_active: patch.isActive,
     });
 
@@ -730,11 +872,11 @@ export class AdminManagementService {
     actor: AdminAccountRecord | null | undefined,
     targetUserId: number
   ): Promise<AdminAccountRecord> {
-    if (!actor || actor.sub_role !== 'super_admin' || !actor.is_active) {
-      throw new Error('เฉพาะ Super Admin เท่านั้นที่สามารถระงับหรือเปิดใช้งานแอดมินได้');
+    if (!this.hasCapability(actor, 'manage_area_admins') || !actor) {
+      throw new Error('เฉพาะ Super Admin หรือ Support Super-Admin เท่านั้นที่สามารถระงับหรือเปิดใช้งานแอดมินได้');
     }
     if (targetUserId === 1 || targetUserId === actor.user_id) {
-      throw new Error('ไม่สามารถระงับบัญชี Super Admin เจ้าของระบบได้');
+      throw new Error('ไม่สามารถระงับบัญชีตัวเองหรือ Super Admin เจ้าของระบบได้');
     }
 
     await invokeAdminAuthEdge({
@@ -750,17 +892,17 @@ export class AdminManagementService {
   }
 
   /**
-   * Super Admin permanently revokes & bans a staff admin in Supabase (Auth + DB).
+   * Super Admin or Area Supervisor permanently revokes & bans a subordinate staff admin in Supabase (Auth + DB).
    */
   static async deleteAdmin(
     actor: AdminAccountRecord | null | undefined,
     targetUserId: number
   ): Promise<void> {
-    if (!actor || actor.sub_role !== 'super_admin' || !actor.is_active) {
-      throw new Error('เฉพาะ Super Admin เท่านั้นที่สามารถลบแอดมินได้');
+    if (!this.hasCapability(actor, 'manage_area_admins') || !actor) {
+      throw new Error('เฉพาะ Super Admin หรือ Support Super-Admin เท่านั้นที่สามารถลบแอดมินได้');
     }
     if (targetUserId === 1 || targetUserId === actor.user_id) {
-      throw new Error('ไม่สามารถลบบัญชี Super Admin เจ้าของระบบได้');
+      throw new Error('ไม่สามารถลบบัญชีตัวเองหรือ Super Admin เจ้าของระบบได้');
     }
 
     await invokeAdminAuthEdge({

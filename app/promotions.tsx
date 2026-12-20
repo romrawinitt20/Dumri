@@ -23,6 +23,11 @@ import {
   getPromotionSummaryText,
   getPromotionTypeLabel,
 } from '../src/services/promotionService';
+import {
+  compareRankedShops,
+  computeShopRankingScore,
+} from '../src/utils/shopRanking';
+import type { StorePromotion } from '../src/types/database.types';
 
 interface PromoRestaurantItem {
   id: string;
@@ -33,6 +38,7 @@ interface PromoRestaurantItem {
   cuisineTag: string;
   description: string;
   rating: string;
+  ratingAvg: number;
   reviewCount: number;
   reviewCountText: string;
   prepTime: string;
@@ -42,6 +48,8 @@ interface PromoRestaurantItem {
   promoTitle: string;
   promoDetail: string;
   highlightTag: string;
+  isOpen: boolean;
+  promotions: StorePromotion[];
   image: string;
   lat?: number;
   lng?: number;
@@ -70,7 +78,7 @@ export default function PromotionsScreen() {
         const [{ data, error }, promosMap] = await Promise.all([
           supabase.rpc('fn_list_public_merchants', {
             p_limit: 50,
-            p_only_open: true,
+            p_only_open: false,
           }),
           PromotionService.getAllActivePromotionsMap(),
         ]);
@@ -90,6 +98,14 @@ export default function PromotionsScreen() {
                   Number.isFinite(mLat) && mLat !== 0 && Number.isFinite(mLng) && mLng !== 0;
                 const reviewCount = Number(m.rating_count ?? m.review_count ?? 0);
                 const ratingNum = Number(m.rating_avg ?? 0);
+                const isOpen = m.is_open !== false;
+                const rankInfo = computeShopRankingScore({
+                  isOpen,
+                  distanceKm: 0,
+                  ratingAvg: ratingNum,
+                  reviewCount,
+                  promotions: merchantPromos,
+                });
                 return {
                   id: String(m.user_id),
                   numericId: merchantNumericId,
@@ -99,21 +115,24 @@ export default function PromotionsScreen() {
                   cuisineTag: 'Thai',
                   description: String(m.description || 'ร้านอาหารพาร์ทเนอร์ใกล้คุณ'),
                   rating: reviewCount > 0 && ratingNum > 0 ? ratingNum.toFixed(1) : 'ใหม่',
+                  ratingAvg: ratingNum,
                   reviewCount,
                   reviewCountText: reviewCount > 0 ? `${reviewCount} รีวิว` : 'ร้านใหม่',
                   prepTime: `${Number(m.prep_time_min) || 15} นาที`,
                   distanceFallback: '1.0',
                   deliveryFeeFallback: '15',
-                  promoBadge: topPromo
-                    ? `🔥 ${getPromotionTypeLabel(topPromo.promo_type)}`
-                    : '🪙 สะสมเหรียญดำริ',
+                  promoBadge:
+                    rankInfo.bestPromoBadge ||
+                    (topPromo ? `🔥 ${getPromotionTypeLabel(topPromo.promo_type)}` : '🪙 สะสมเหรียญดำริ'),
                   promoTitle: topPromo
                     ? topPromo.title
                     : 'สะสมเหรียญดำริทุกออเดอร์ 200฿ ขึ้นไป',
                   promoDetail: topPromo
                     ? `${getPromotionSummaryText(topPromo)}${extraCount > 0 ? ` (+อีก ${extraCount} โปร)` : ''} • หักส่วนลดอัตโนมัติตอนสั่งซื้อ`
                     : 'ราคาเท่าหน้าร้านจริง ค่าส่งเริ่มต้น 15 บาท ยุติธรรม ไม่บวกราคาอาหาร',
-                  highlightTag: topPromo ? '🔥 มีโปรร้าน' : '★ ร้านพาร์ทเนอร์',
+                  highlightTag: !isOpen ? 'ปิดชั่วคราว' : topPromo ? '🔥 มีโปรร้าน' : '★ ร้านพาร์ทเนอร์',
+                  isOpen,
+                  promotions: merchantPromos,
                   image: String(m.cover_url || m.storefront_image_url || ''),
                   lat: hasLatLng ? mLat : undefined,
                   lng: hasLatLng ? mLng : undefined,
@@ -146,8 +165,8 @@ export default function PromotionsScreen() {
         isOutOfRange: distQuote.isOutOfRange,
       };
     });
-    // เรียงตามระยะทางใกล้ลูกค้าที่สุดก่อนเสมอ (Nearest first)
-    return list.sort((a, b) => a.distanceKm - b.distanceKm);
+    // จัดอันดับ: ร้านเปิดก่อน 100% + คะแนนรวม (ใกล้ 50% / ดาว 25% / โปรลดเยอะ 25%)
+    return list.sort(compareRankedShops);
   }, [partnerShops, currentCoords, deliveryMode]);
 
   const filteredList = useMemo(() => {
@@ -350,7 +369,7 @@ export default function PromotionsScreen() {
         {filteredList.map((shop) => (
           <TouchableOpacity
             key={`promo-shop-${shop.id}`}
-            style={styles.promoShopCard}
+            style={[styles.promoShopCard, !shop.isOpen && { opacity: 0.65 }]}
             onPress={() => {
               if (shop.featuredPromoId) {
                 void PromotionService.trackPromotionView(shop.featuredPromoId);

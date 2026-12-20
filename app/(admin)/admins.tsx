@@ -17,15 +17,21 @@ import { useAuth } from '../../src/context/AuthContext';
 import {
   AdminManagementService,
   getAdminSubRoleLabel,
+  getPermissionsForSubRole,
 } from '../../src/services/adminManagementService';
 import {
   buildAreaScopeFromSelection,
   doesAdminCoverZoneFilter,
   formatAdminAreaScope,
+  getMaxProvincesForSubRole,
   getProvinceByCode,
+  isAreaScopeSubsetOf,
   MAX_ADMIN_PROVINCES,
+  MAX_SUPERVISOR_PROVINCES,
   THAI_PROVINCES,
 } from '../../src/constants/thaiGeography';
+import { getDefaultAdminRoute } from '../../src/utils/adminRoleGuard';
+import { DumriSwitch } from '../../src/components/DumriSwitch';
 import {
   SuperAdminZoneFilterBar,
   useSuperAdminZoneFilter,
@@ -44,6 +50,7 @@ import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
 import {
   AdminAccessAuditEntry,
   AdminAccountRecord,
+  AdminPermissionFlags,
   OwnerPersonalBankConfig,
 } from '../../src/types/database.types';
 import { SuperAdminFeeSettingsModal } from '../../src/components/SuperAdminFeeSettingsModal';
@@ -57,18 +64,48 @@ import {
 
 export default function AdminManagementScreen() {
   const router = useRouter();
-  const { adminAccess, refreshProfile, refreshAdminAccess } = useAuth();
+  const { adminAccess, refreshProfile, refreshAdminAccess, signOut } = useAuth();
   const [zoneFilter, setZoneFilter] = useSuperAdminZoneFilter();
   const sheetBottomPad = useSafeSheetPadding(16);
 
-  const canManageAdmins = AdminManagementService.hasCapability(adminAccess, 'manage_admins');
+  const isSuperAdmin = adminAccess?.sub_role === 'super_admin';
+  const isAreaSupervisor = adminAccess?.sub_role === 'area_supervisor';
+  const canManageAreaAdmins = AdminManagementService.hasCapability(adminAccess, 'manage_area_admins');
+  const isOwnHomeRoute = getDefaultAdminRoute(adminAccess) === '/(admin)/admins';
+
+  const allowedProvinceCodes = useMemo(() => {
+    if (!isAreaSupervisor || !adminAccess) return undefined;
+    const scope = adminAccess.area_scope;
+    const list =
+      scope.province_codes && scope.province_codes.length > 0
+        ? scope.province_codes
+        : scope.province_code
+        ? [scope.province_code]
+        : [];
+    return list;
+  }, [isAreaSupervisor, adminAccess]);
+
+  const allowedDistrictCodes = useMemo(() => {
+    if (!isAreaSupervisor || !adminAccess) return undefined;
+    if (adminAccess.area_scope.mode !== 'districts') return undefined;
+    return adminAccess.area_scope.district_codes || [];
+  }, [isAreaSupervisor, adminAccess]);
+
+  const supervisorCanOnlyDistricts =
+    isAreaSupervisor && adminAccess?.area_scope.mode === 'districts';
+  const supervisorCanVerify = isSuperAdmin || adminAccess?.permissions?.['users.verify'] === true;
+  const supervisorCanComplaints =
+    isSuperAdmin || adminAccess?.permissions?.['complaints.manage'] === true;
+  const supervisorCanUsage = isSuperAdmin || adminAccess?.permissions?.['usage.read'] === true;
 
   const [admins, setAdmins] = useState<AdminAccountRecord[]>([]);
   const [auditLogs, setAuditLogs] = useState<AdminAccessAuditEntry[]>([]);
   const [ownerBank, setOwnerBank] = useState<OwnerPersonalBankConfig | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [roleFilter, setRoleFilter] = useState<'all' | 'super_admin' | 'verifier' | 'support'>('all');
+  const [roleFilter, setRoleFilter] = useState<
+    'all' | 'super_admin' | 'area_supervisor' | 'verifier' | 'support'
+  >('all');
   const [searchQuery, setSearchQuery] = useState('');
 
   // Create / Edit Admin Modal
@@ -78,7 +115,11 @@ export default function AdminManagementScreen() {
   const [formPhone, setFormPhone] = useState('');
   const [formEmail, setFormEmail] = useState('');
   const [formPassword, setFormPassword] = useState('');
-  const [formSubRole, setFormSubRole] = useState<'verifier' | 'support'>('verifier');
+  const [formSubRole, setFormSubRole] = useState<'area_supervisor' | 'verifier' | 'support'>('verifier');
+  const [formPermVerify, setFormPermVerify] = useState(true);
+  const [formPermComplaints, setFormPermComplaints] = useState(false);
+  const [formPermUsage, setFormPermUsage] = useState(false);
+  const [formPermPayments, setFormPermPayments] = useState(false);
   const [formScopeMode, setFormScopeMode] = useState<'province' | 'districts'>('districts');
   const [formProvinceCodes, setFormProvinceCodes] = useState<string[]>(['41', '46']);
   const [formDistrictCodes, setFormDistrictCodes] = useState<string[]>(['4117', '4614']);
@@ -100,7 +141,7 @@ export default function AdminManagementScreen() {
   );
 
   const loadData = async () => {
-    if (!canManageAdmins) {
+    if (!canManageAreaAdmins) {
       setLoading(false);
       setRefreshing(false);
       return;
@@ -109,8 +150,10 @@ export default function AdminManagementScreen() {
       const [admList, auditList, bankCfg, pSettings] = await Promise.all([
         AdminManagementService.getAllAdmins(),
         AdminManagementService.getAuditLogs(),
-        AdminManagementService.getOwnerBankConfig(),
-        PlatformSettingsService.getSettings(),
+        isSuperAdmin ? AdminManagementService.getOwnerBankConfig() : Promise.resolve(null),
+        isSuperAdmin
+          ? PlatformSettingsService.getSettings()
+          : Promise.resolve(PlatformSettingsService.getSettingsSync()),
       ]);
       setAdmins(admList);
       setAuditLogs(auditList);
@@ -179,22 +222,70 @@ export default function AdminManagementScreen() {
     });
   }, [admins, roleFilter, zoneFilter, searchQuery]);
 
+  const applyRoleDefaults = (role: 'area_supervisor' | 'verifier' | 'support') => {
+    const defaults = getPermissionsForSubRole(role);
+    setFormSubRole(role);
+    setFormPermVerify(Boolean(defaults['users.verify']) && supervisorCanVerify);
+    setFormPermComplaints(Boolean(defaults['complaints.manage']) && supervisorCanComplaints);
+    setFormPermUsage(Boolean(defaults['usage.read']) && supervisorCanUsage);
+    setFormPermPayments(false);
+    const maxProvs = getMaxProvincesForSubRole(role);
+    setFormProvinceCodes((prev) => {
+      if (prev.length <= maxProvs) return prev;
+      const trimmed = prev.slice(0, maxProvs);
+      const allowedProvSet = new Set(trimmed);
+      setFormDistrictCodes((currDists) =>
+        currDists.filter((d) =>
+          THAI_PROVINCES.some(
+            (p) => allowedProvSet.has(p.code) && p.districts.some((dist) => dist.code === d)
+          )
+        )
+      );
+      return trimmed;
+    });
+  };
+
   const openCreateModal = () => {
     setEditingAdmin(null);
     setFormName('');
     setFormPhone('');
     setFormEmail('');
     setFormPassword('');
-    setFormSubRole('verifier');
-    setFormScopeMode('districts');
-    setFormProvinceCodes(['41']);
-    setFormDistrictCodes(['4117']);
+    const defaultRole: 'verifier' | 'support' = supervisorCanVerify ? 'verifier' : 'support';
+    applyRoleDefaults(defaultRole);
+    if (isAreaSupervisor && allowedProvinceCodes && allowedProvinceCodes.length > 0) {
+      const firstProv = allowedProvinceCodes[0];
+      setFormProvinceCodes([firstProv]);
+      if (supervisorCanOnlyDistricts) {
+        setFormScopeMode('districts');
+        const firstAllowedDists = (allowedDistrictCodes || []).filter((dCode) =>
+          getProvinceByCode(firstProv)?.districts.some((d) => d.code === dCode)
+        );
+        setFormDistrictCodes(firstAllowedDists.slice(0, 1));
+      } else {
+        setFormScopeMode('districts');
+        const firstDist = getProvinceByCode(firstProv)?.districts[0]?.code;
+        setFormDistrictCodes(firstDist ? [firstDist] : []);
+      }
+    } else {
+      setFormScopeMode('districts');
+      setFormProvinceCodes(['41']);
+      setFormDistrictCodes(['4117']);
+    }
     setFormModalVisible(true);
   };
 
   const openEditModal = (adm: AdminAccountRecord) => {
     if (adm.sub_role === 'investor') {
       showAlert('จัดการผู้ลงทุน', 'กรุณาแก้ไขสัดส่วนหุ้นและบัญชีผู้ลงทุนผ่านเมนู "ตั้งค่า > ผู้ลงทุน & ปันผล"');
+      return;
+    }
+    if (
+      isAreaSupervisor &&
+      (adm.created_by_id !== adminAccess?.user_id ||
+        (adm.sub_role !== 'verifier' && adm.sub_role !== 'support'))
+    ) {
+      showAlert('จำกัดสิทธิ์', 'หัวหน้าแอดมินพื้นที่แก้ไขได้เฉพาะลูกทีมในพื้นที่ที่ตนเองเป็นผู้สร้างเท่านั้น');
       return;
     }
     setEditingAdmin(adm);
@@ -204,20 +295,41 @@ export default function AdminManagementScreen() {
     setFormPassword('');
     if (adm.sub_role === 'super_admin') {
       setFormSubRole('verifier');
+      setFormPermVerify(true);
+      setFormPermComplaints(true);
+      setFormPermUsage(true);
+      setFormPermPayments(true);
       setFormScopeMode('province');
       setFormProvinceCodes(['41']);
       setFormDistrictCodes([]);
     } else {
-      setFormSubRole(adm.sub_role === 'support' ? 'support' : 'verifier');
-      const scopeMode = adm.area_scope.mode === 'province' ? 'province' : 'districts';
+      const targetRole: 'area_supervisor' | 'verifier' | 'support' =
+        adm.sub_role === 'area_supervisor'
+          ? 'area_supervisor'
+          : adm.sub_role === 'support'
+          ? 'support'
+          : 'verifier';
+      setFormSubRole(targetRole);
+      setFormPermVerify(Boolean(adm.permissions?.['users.verify']));
+      setFormPermComplaints(Boolean(adm.permissions?.['complaints.manage']));
+      setFormPermUsage(Boolean(adm.permissions?.['usage.read']));
+      setFormPermPayments(targetRole !== 'area_supervisor' && Boolean(adm.permissions?.['payments.verify']));
+      const scopeMode =
+        supervisorCanOnlyDistricts
+          ? 'districts'
+          : adm.area_scope.mode === 'province'
+          ? 'province'
+          : 'districts';
       setFormScopeMode(scopeMode);
       const provs =
         adm.area_scope.province_codes && adm.area_scope.province_codes.length > 0
           ? adm.area_scope.province_codes
           : adm.area_scope.province_code
           ? [adm.area_scope.province_code]
+          : allowedProvinceCodes && allowedProvinceCodes.length > 0
+          ? [allowedProvinceCodes[0]]
           : ['41'];
-      setFormProvinceCodes(provs.slice(0, MAX_ADMIN_PROVINCES));
+      setFormProvinceCodes(provs.slice(0, getMaxProvincesForSubRole(targetRole)));
       setFormDistrictCodes(adm.area_scope.district_codes || []);
     }
     setFormModalVisible(true);
@@ -226,6 +338,11 @@ export default function AdminManagementScreen() {
   const handleToggleProvince = (code: string) => {
     const prov = getProvinceByCode(code);
     if (!prov) return;
+    if (allowedProvinceCodes && !allowedProvinceCodes.includes(code)) {
+      showAlert('นอกขอบเขตพื้นที่', 'คุณสามารถกำหนดได้เฉพาะจังหวัดที่อยู่ในขอบเขตพื้นที่ของคุณเท่านั้น');
+      return;
+    }
+    const maxProvs = getMaxProvincesForSubRole(formSubRole);
 
     setFormProvinceCodes((prev) => {
       if (prev.includes(code)) {
@@ -239,19 +356,26 @@ export default function AdminManagementScreen() {
         return nextProvs;
       }
 
-      if (prev.length >= MAX_ADMIN_PROVINCES) {
+      if (prev.length >= maxProvs) {
         showAlert(
-          `เลือกได้สูงสุด ${MAX_ADMIN_PROVINCES} จังหวัด`,
-          'แอดมิน 1 คนดูแลข้ามจังหวัดได้สูงสุดไม่เกิน 2 จังหวัด (แตะจังหวัดที่เลือกไว้เพื่อยกเลิกก่อนเลือกใหม่)'
+          `เลือกได้สูงสุด ${maxProvs} จังหวัด`,
+          `${getAdminSubRoleLabel(formSubRole)} ดูแลข้ามจังหวัดได้สูงสุดไม่เกิน ${maxProvs} จังหวัด (แตะจังหวัดที่เลือกไว้เพื่อยกเลิกก่อนเลือกใหม่)`
         );
         return prev;
       }
 
       const nextProvs = [...prev, code];
-      if (formScopeMode === 'districts' && prov.districts[0]) {
-        setFormDistrictCodes((currDists) =>
-          currDists.includes(prov.districts[0].code) ? currDists : [...currDists, prov.districts[0].code]
-        );
+      if (formScopeMode === 'districts') {
+        const candidateDistrict = allowedDistrictCodes
+          ? prov.districts.find((d) => allowedDistrictCodes.includes(d.code))
+          : prov.districts[0];
+        if (candidateDistrict) {
+          setFormDistrictCodes((currDists) =>
+            currDists.includes(candidateDistrict.code)
+              ? currDists
+              : [...currDists, candidateDistrict.code]
+          );
+        }
       }
       return nextProvs;
     });
@@ -269,10 +393,13 @@ export default function AdminManagementScreen() {
   const handleSetDistrictsForProvince = (pCode: string, nextCodes: string[]) => {
     const prov = getProvinceByCode(pCode);
     if (!prov) return;
+    const filteredNext = allowedDistrictCodes
+      ? nextCodes.filter((code) => allowedDistrictCodes.includes(code))
+      : nextCodes;
     const provDistrictCodes = new Set(prov.districts.map((d) => d.code));
     setFormDistrictCodes((prev) => {
       const otherDistricts = prev.filter((d) => !provDistrictCodes.has(d));
-      return [...otherDistricts, ...nextCodes];
+      return [...otherDistricts, ...filteredNext];
     });
   };
 
@@ -293,11 +420,64 @@ export default function AdminManagementScreen() {
             formPassword.trim() ? '\n• รหัสผ่าน: เปลี่ยนรหัสผ่านใหม่เรียบร้อย (ใช้รหัสใหม่เข้าสู่ระบบได้ทันที)' : ''
           }`
         );
-      } else if (editingAdmin) {
-        const updated = await AdminManagementService.updateAdminRoleAndScope(
-          adminAccess,
-          editingAdmin.user_id,
-          {
+      } else {
+        const isSupervisorTarget = formSubRole === 'area_supervisor';
+        const effectiveVerify = formPermVerify && supervisorCanVerify;
+        const effectiveComplaints = formPermComplaints && supervisorCanComplaints;
+        const effectiveUsage = formPermUsage && supervisorCanUsage;
+        const effectivePayments = isSuperAdmin && !isSupervisorTarget && formPermPayments;
+
+        if (!isSupervisorTarget && !effectiveVerify && !effectiveComplaints && !effectiveUsage && !effectivePayments) {
+          throw new Error('กรุณาเปิดสิทธิ์การใช้งานอย่างน้อย 1 รายการ');
+        }
+
+        const explicitPermissions: AdminPermissionFlags = {
+          'users.verify': effectiveVerify,
+          'complaints.manage': effectiveComplaints,
+          'usage.read': effectiveUsage,
+          'payments.verify': effectivePayments,
+          'refunds.resolve': false,
+          'withdrawals.approve': false,
+          'finance.read': false,
+          'admins.manage': false,
+          'admins.manage_area': isSupervisorTarget,
+        };
+
+        const builtScope = buildAreaScopeFromSelection({
+          subRole: formSubRole,
+          mode: formScopeMode,
+          provinceCodes: formProvinceCodes,
+          districtCodes: formScopeMode === 'districts' ? formDistrictCodes : [],
+        });
+
+        if (isAreaSupervisor && adminAccess) {
+          if (!isAreaScopeSubsetOf(builtScope, adminAccess.area_scope)) {
+            throw new Error('ไม่สามารถกำหนดพื้นที่นอกขอบเขตความรับผิดชอบของคุณได้');
+          }
+        }
+
+        if (editingAdmin) {
+          const updated = await AdminManagementService.updateAdminRoleAndScope(
+            adminAccess,
+            editingAdmin.user_id,
+            {
+              fullName: formName,
+              phone: formPhone,
+              email: formEmail,
+              password: formPassword,
+              subRole: formSubRole,
+              scopeMode: formScopeMode,
+              provinceCodes: formProvinceCodes,
+              districtCodes: formScopeMode === 'districts' ? formDistrictCodes : [],
+              permissions: explicitPermissions,
+            }
+          );
+          showAlert(
+            'อัปเดตข้อมูล สิทธิ์ และโซนสำเร็จ',
+            `${updated.full_name}\n• อีเมล: ${updated.email}\n• โทร: ${updated.phone}\n• ตำแหน่ง: ${getAdminSubRoleLabel(updated.sub_role)}\n• พื้นที่: ${formatAdminAreaScope(updated.area_scope)}`
+          );
+        } else {
+          const created = await AdminManagementService.createAdmin(adminAccess, {
             fullName: formName,
             phone: formPhone,
             email: formEmail,
@@ -306,27 +486,13 @@ export default function AdminManagementScreen() {
             scopeMode: formScopeMode,
             provinceCodes: formProvinceCodes,
             districtCodes: formScopeMode === 'districts' ? formDistrictCodes : [],
-          }
-        );
-        showAlert(
-          'อัปเดตข้อมูล สิทธิ์ และโซนสำเร็จ',
-          `${updated.full_name}\n• อีเมล: ${updated.email}\n• โทร: ${updated.phone}\n• ตำแหน่ง: ${getAdminSubRoleLabel(updated.sub_role)}\n• พื้นที่: ${formatAdminAreaScope(updated.area_scope)}`
-        );
-      } else {
-        const created = await AdminManagementService.createAdmin(adminAccess, {
-          fullName: formName,
-          phone: formPhone,
-          email: formEmail,
-          password: formPassword,
-          subRole: formSubRole,
-          scopeMode: formScopeMode,
-          provinceCodes: formProvinceCodes,
-          districtCodes: formScopeMode === 'districts' ? formDistrictCodes : [],
-        });
-        showAlert(
-          'สร้างบัญชีแอดมินสำเร็จ',
-          `เพิ่ม "${created.full_name}" เข้าระบบแล้ว\n• อีเมลล็อกอิน: ${created.email}\n• รหัสผ่าน: (ตั้งค่าตามที่ระบุเรียบร้อยแล้ว)\n• ตำแหน่ง: ${getAdminSubRoleLabel(created.sub_role)}\n• ขอบเขต: ${formatAdminAreaScope(created.area_scope)}`
-        );
+            permissions: explicitPermissions,
+          });
+          showAlert(
+            'สร้างบัญชีแอดมินสำเร็จ',
+            `เพิ่ม "${created.full_name}" เข้าระบบแล้ว\n• อีเมลล็อกอิน: ${created.email}\n• รหัสผ่าน: (ตั้งค่าตามที่ระบุเรียบร้อยแล้ว)\n• ตำแหน่ง: ${getAdminSubRoleLabel(created.sub_role)}\n• ขอบเขต: ${formatAdminAreaScope(created.area_scope)}`
+          );
+        }
       }
       setFormModalVisible(false);
       await loadData();
@@ -406,17 +572,20 @@ export default function AdminManagementScreen() {
     }
   };
 
-  if (!canManageAdmins) {
+  if (!canManageAreaAdmins) {
     return (
       <SafeAreaView edges={['top', 'bottom']} style={styles.safe}>
         <View style={styles.deniedBox}>
           <TabIcon name="shield" size={44} color="#EF4444" />
-          <Text style={styles.deniedTitle}>จำกัดสิทธิ์เฉพาะ Super Admin</Text>
+          <Text style={styles.deniedTitle}>จำกัดสิทธิ์เฉพาะ Super Admin / หัวหน้าแอดมินพื้นที่</Text>
           <Text style={styles.deniedSub}>
             แอดมินประจำโซนไม่สามารถสร้าง ลบ หรือแก้ไขตำแหน่ง สิทธิ์ และขอบเขตโซนของตนเองหรือผู้อื่นได้
           </Text>
-          <TouchableOpacity style={styles.deniedBtn} onPress={() => router.replace('/(admin)')}>
-            <Text style={styles.deniedBtnText}>กลับไปหน้าภาพรวมโซนของคุณ</Text>
+          <TouchableOpacity
+            style={styles.deniedBtn}
+            onPress={() => router.replace(getDefaultAdminRoute(adminAccess) as any)}
+          >
+            <Text style={styles.deniedBtnText}>กลับหน้าหลักของคุณ →</Text>
           </TouchableOpacity>
         </View>
       </SafeAreaView>
@@ -428,14 +597,23 @@ export default function AdminManagementScreen() {
       {/* Top Navbar */}
       <View style={styles.header}>
         <DumriHeaderLogo
-          pageTitle="จัดการผู้ดูแลระบบ"
-          pageSubtitle="Super Admin • สร้าง/ลบแอดมิน กำหนดตำแหน่ง โซนดูแล และบัญชีรับเงิน"
+          pageTitle={isSuperAdmin ? 'จัดการผู้ดูแลระบบ' : 'จัดการทีมแอดมินพื้นที่'}
+          pageSubtitle={
+            isSuperAdmin
+              ? 'Super Admin • สร้าง/ลบแอดมิน Support Super-Admin และตั้งค่าระบบ'
+              : `Support Super-Admin • ${adminAccess ? formatAdminAreaScope(adminAccess.area_scope) : ''}`
+          }
           style={{ flex: 1 }}
         />
         <View style={styles.headerActions}>
-          <TouchableOpacity style={styles.iconBtn} onPress={() => router.replace('/(admin)')}>
-            <WhiteHomeIcon size={20} />
-          </TouchableOpacity>
+          {!isOwnHomeRoute && (
+            <TouchableOpacity
+              style={styles.iconBtn}
+              onPress={() => router.replace(getDefaultAdminRoute(adminAccess) as any)}
+            >
+              <WhiteHomeIcon size={20} />
+            </TouchableOpacity>
+          )}
           <TouchableOpacity
             style={styles.iconBtn}
             onPress={() => {
@@ -445,6 +623,17 @@ export default function AdminManagementScreen() {
           >
             <WhiteRefreshIcon size={20} />
           </TouchableOpacity>
+          {isOwnHomeRoute && (
+            <TouchableOpacity
+              style={styles.headerLogoutBtn}
+              onPress={async () => {
+                await signOut();
+                router.replace('/(auth)/login');
+              }}
+            >
+              <Text style={styles.headerLogoutText}>ออกจากระบบ</Text>
+            </TouchableOpacity>
+          )}
         </View>
       </View>
 
@@ -452,19 +641,34 @@ export default function AdminManagementScreen() {
         contentContainerStyle={styles.scrollContent}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={loadData} tintColor="#FACC15" />}
       >
-        {/* 1. Anti-self-registration security banner */}
-        <View style={styles.securityNoticeCard}>
-          <TabIcon name="shield" size={20} color="#0F172A" />
-          <View style={{ flex: 1 }}>
-            <Text style={styles.securityNoticeTitle}>ระบบปิดการสมัครแอดมินด้วยตนเอง (Owner-Only Provisioning)</Text>
-            <Text style={styles.securityNoticeSub}>
-              แอดมินไม่สามารถสมัครเองในหน้าลงทะเบียนทั่วไปได้ บัญชีทุกบัญชีต้องสร้างและกำหนดโซนจากหน้านี้ โดยอิงโครงสร้างเดียวกับฐานข้อมูลกลาง
-            </Text>
+        {/* 1. Security / Area Boundary Notice Banner */}
+        {isSuperAdmin ? (
+          <View style={styles.securityNoticeCard}>
+            <TabIcon name="shield" size={20} color="#0F172A" />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.securityNoticeTitle}>ระบบปิดการสมัครแอดมินด้วยตนเอง (Owner-Only Provisioning)</Text>
+              <Text style={styles.securityNoticeSub}>
+                แอดมินไม่สามารถสมัครเองในหน้าลงทะเบียนทั่วไปได้ คุณสามารถแต่งตั้ง Support Super-Admin (ดูแลสูงสุด 5 จังหวัด) และแอดมินประจำพื้นที่ พร้อมกำหนดสิทธิ์รายข้อได้จากหน้านี้
+              </Text>
+            </View>
           </View>
-        </View>
+        ) : (
+          <View style={[styles.securityNoticeCard, { backgroundColor: '#EEF2FF', borderColor: '#818CF8' }]}>
+            <TabIcon name="shield" size={20} color="#3730A3" />
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.securityNoticeTitle, { color: '#3730A3' }]}>
+                โหมดหัวหน้าแอดมินพื้นที่ (Support Super-Admin)
+              </Text>
+              <Text style={[styles.securityNoticeSub, { color: '#1E1B4B' }]}>
+                สร้าง แก้ไข ระงับ หรือลบได้เฉพาะลูกทีมแอดมินพื้นที่ที่คุณสร้างเอง ภายในขอบเขต {adminAccess ? formatAdminAreaScope(adminAccess.area_scope) : ''} และไม่สามารถให้สิทธิ์เกินกว่าสิทธิ์ที่ตัวเองถืออยู่
+              </Text>
+            </View>
+          </View>
+        )}
 
-        {/* 2. Owner Personal Bank Settlement Config */}
-        <View style={styles.bankConfigCard}>
+        {/* 2. Owner Personal Bank Settlement Config (Super Admin Exclusive) */}
+        {isSuperAdmin && (
+          <View style={styles.bankConfigCard}>
           <View style={styles.bankConfigTop}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
               <View style={styles.bankIconBox}>
@@ -496,13 +700,14 @@ export default function AdminManagementScreen() {
               </Text>
             </View>
           )}
-        </View>
+          </View>
+        )}
 
-        {/* 2.2 Admin Banned Phones & Unban Management Panel (Rule #26) */}
-        <AdminBannedPhonesPanel adminAccess={adminAccess} />
+        {/* 2.2 Admin Banned Phones & Unban Management Panel (Super Admin Only — Rule #26) */}
+        {isSuperAdmin && <AdminBannedPhonesPanel adminAccess={adminAccess} />}
 
         {/* 2.5 Platform GP & Fee Settings Card (Super Admin Exclusive) */}
-        {adminAccess?.sub_role === 'super_admin' && (
+        {isSuperAdmin && (
           <View style={styles.feeSettingsCard}>
             <View style={styles.feeSettingsHeader}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
@@ -584,49 +789,71 @@ export default function AdminManagementScreen() {
         {/* 3. Create Admin CTA & Search */}
         <View style={styles.actionToolbar}>
           <TouchableOpacity style={styles.createAdminBtn} onPress={openCreateModal} activeOpacity={0.85}>
-            <Text style={styles.createAdminBtnText}>+ สร้างบัญชีแอดมิน & กำหนดโซนใหม่</Text>
+            <Text style={styles.createAdminBtnText}>
+              {isSuperAdmin
+                ? '+ สร้างบัญชีทีมแอดมิน / Support Super-Admin'
+                : '+ สร้างลูกทีมแอดมินในพื้นที่ของคุณ'}
+            </Text>
           </TouchableOpacity>
 
           <View style={styles.statsMiniRow}>
             <View style={styles.miniStat}>
-              <Text style={styles.miniStatNum}>{admins.length}</Text>
-              <Text style={styles.miniStatLabel}>ทั้งหมด</Text>
+              <Text style={styles.miniStatNum}>{admins.filter((a) => a.sub_role !== 'investor').length}</Text>
+              <Text style={styles.miniStatLabel}>{isSuperAdmin ? 'ทั้งหมด' : 'ทีมของฉัน'}</Text>
             </View>
+            {isSuperAdmin && (
+              <View style={styles.miniStat}>
+                <Text style={[styles.miniStatNum, { color: '#4338CA' }]}>
+                  {admins.filter((a) => a.sub_role === 'area_supervisor').length}
+                </Text>
+                <Text style={styles.miniStatLabel}>Support Super</Text>
+              </View>
+            )}
             <View style={styles.miniStat}>
               <Text style={[styles.miniStatNum, { color: '#0369A1' }]}>
                 {admins.filter((a) => a.sub_role === 'verifier').length}
               </Text>
-              <Text style={styles.miniStatLabel}>แอดมินตรวจสอบ</Text>
+              <Text style={styles.miniStatLabel}>ตรวจสอบ</Text>
             </View>
             <View style={styles.miniStat}>
               <Text style={[styles.miniStatNum, { color: '#C2410C' }]}>
                 {admins.filter((a) => a.sub_role === 'support').length}
               </Text>
-              <Text style={styles.miniStatLabel}>รับเรื่องร้องเรียน</Text>
+              <Text style={styles.miniStatLabel}>ร้องเรียน</Text>
             </View>
           </View>
         </View>
 
-        <SuperAdminZoneFilterBar
-          visible={adminAccess?.sub_role === 'super_admin'}
-          filter={zoneFilter}
-          onChange={setZoneFilter}
-          compact
-          summaryText={
-            zoneFilter.mode === 'all'
-              ? `แสดงแอดมินทั้งหมด (${filteredAdmins.length}/${admins.length} คน)`
-              : `เฉพาะผู้ดูแลโซน ${zoneFilter.label} (${filteredAdmins.length}/${admins.length} คน)`
-          }
-        />
+        {isSuperAdmin && (
+          <SuperAdminZoneFilterBar
+            visible
+            filter={zoneFilter}
+            onChange={setZoneFilter}
+            compact
+            summaryText={
+              zoneFilter.mode === 'all'
+                ? `แสดงแอดมินทั้งหมด (${filteredAdmins.length}/${admins.filter((a) => a.sub_role !== 'investor').length} คน)`
+                : `เฉพาะผู้ดูแลโซน ${zoneFilter.label} (${filteredAdmins.length}/${admins.filter((a) => a.sub_role !== 'investor').length} คน)`
+            }
+          />
+        )}
 
         {/* Filter Chips */}
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
-          {[
-            { id: 'all', label: 'ทั้งหมด' },
-            { id: 'super_admin', label: 'Super Admin' },
-            { id: 'verifier', label: 'แอดมินตรวจสอบ' },
-            { id: 'support', label: 'แอดมินรับเรื่องร้องเรียน' },
-          ].map((tab) => {
+          {(isSuperAdmin
+            ? [
+                { id: 'all', label: 'ทั้งหมด' },
+                { id: 'super_admin', label: 'Super Admin' },
+                { id: 'area_supervisor', label: 'Support Super-Admin' },
+                { id: 'verifier', label: 'แอดมินตรวจสอบ' },
+                { id: 'support', label: 'แอดมินรับเรื่องร้องเรียน' },
+              ]
+            : [
+                { id: 'all', label: 'ทั้งหมด' },
+                { id: 'verifier', label: 'แอดมินตรวจสอบ' },
+                { id: 'support', label: 'แอดมินรับเรื่องร้องเรียน' },
+              ]
+          ).map((tab) => {
             const active = roleFilter === tab.id;
             return (
               <TouchableOpacity
@@ -656,7 +883,15 @@ export default function AdminManagementScreen() {
         ) : (
           filteredAdmins.map((adm) => {
             const isOwner = adm.sub_role === 'super_admin';
+            const isSupervisorCard = adm.sub_role === 'area_supervisor';
             const isVerifier = adm.sub_role === 'verifier';
+            const canEditOrDeleteCard =
+              !isOwner &&
+              (isSuperAdmin ||
+                (isAreaSupervisor &&
+                  adm.created_by_id === adminAccess?.user_id &&
+                  (adm.sub_role === 'verifier' || adm.sub_role === 'support')));
+            const isSelfSupervisorCard = isAreaSupervisor && adm.user_id === adminAccess?.user_id;
             return (
               <View key={adm.user_id} style={[styles.adminCard, !adm.is_active && styles.adminCardSuspended]}>
                 <View style={styles.adminCardTop}>
@@ -664,16 +899,34 @@ export default function AdminManagementScreen() {
                     <View
                       style={[
                         styles.rolePill,
-                        isOwner ? styles.rolePillOwner : isVerifier ? styles.rolePillVerifier : styles.rolePillSupport,
+                        isOwner
+                          ? styles.rolePillOwner
+                          : isSupervisorCard
+                          ? styles.rolePillSupervisor
+                          : isVerifier
+                          ? styles.rolePillVerifier
+                          : styles.rolePillSupport,
                       ]}
                     >
                       <Text
                         style={[
                           styles.rolePillText,
-                          isOwner ? { color: '#B45309' } : isVerifier ? { color: '#0369A1' } : { color: '#C2410C' },
+                          isOwner
+                            ? { color: '#B45309' }
+                            : isSupervisorCard
+                            ? { color: '#3730A3' }
+                            : isVerifier
+                            ? { color: '#0369A1' }
+                            : { color: '#C2410C' },
                         ]}
                       >
-                        {isOwner ? 'SUPER ADMIN' : isVerifier ? 'แอดมินตรวจสอบ' : 'แอดมินรับเรื่องร้องเรียน'}
+                        {isOwner
+                          ? 'SUPER ADMIN'
+                          : isSupervisorCard
+                          ? 'SUPPORT SUPER-ADMIN'
+                          : isVerifier
+                          ? 'แอดมินตรวจสอบ'
+                          : 'แอดมินรับเรื่องร้องเรียน'}
                       </Text>
                     </View>
 
@@ -691,61 +944,78 @@ export default function AdminManagementScreen() {
                 <Text style={styles.adminContact}>
                   อีเมล: {adm.email} • โทร: {adm.phone}
                 </Text>
+                {adm.created_by_name ? (
+                  <Text style={{ color: '#64748B', fontSize: 11 }}>
+                    สร้างโดย: {adm.created_by_name}
+                  </Text>
+                ) : null}
 
                 {/* Area Scope Banner */}
                 <View style={styles.scopeBox}>
                   <TabIcon name="mapPin" size={16} color="#0F172A" />
                   <View style={{ flex: 1 }}>
                     <Text style={styles.scopeLabel}>
-                      ขอบเขตพื้นที่ดูแล ({adm.area_scope.mode === 'all' ? 'ทุกโซน' : adm.area_scope.mode === 'province' ? 'โหมดทั้งจังหวัด (สูงสุด 2 จ.)' : 'โหมดรายอำเภอ (ข้ามจังหวัดได้ สูงสุด 2 จ.)'}):
+                      ขอบเขตพื้นที่ดูแล (
+                      {adm.area_scope.mode === 'all'
+                        ? 'ทุกโซน'
+                        : adm.area_scope.mode === 'province'
+                        ? `โหมดทั้งจังหวัด (สูงสุด ${getMaxProvincesForSubRole(adm.sub_role)} จ.)`
+                        : `โหมดรายอำเภอ (ข้ามจังหวัดได้ สูงสุด ${getMaxProvincesForSubRole(adm.sub_role)} จ.)`}
+                      ):
                     </Text>
                     <Text style={styles.scopeValue}>{formatAdminAreaScope(adm.area_scope)}</Text>
                   </View>
                 </View>
 
-                {/* Permissions Matrix Preview */}
+                {/* Live Permissions Tags (Strict Allowlist from DB) */}
                 <View style={styles.permTagsRow}>
                   {isOwner ? (
                     <View style={[styles.permTag, { borderColor: '#FDE047' }]}>
                       <Text style={[styles.permTagText, { color: '#B45309' }]}>
-                        เข้าถึงทุกโซน • สร้าง/ลบแอดมิน • อนุมัติโอนเงิน & ดูบัญชี & รายได้ระบบ
+                        เข้าถึงทุกโซน • สร้าง/ลบทีมทั้งหมด • อนุมัติโอนเงิน & บัญชี & รายได้ระบบ
                       </Text>
                     </View>
-                  ) : isVerifier ? (
-                    <>
-                      <View style={styles.permTag}>
-                        <Text style={styles.permTagText}>อนุมัติร้านค้า & ไรเดอร์ในโซน</Text>
-                      </View>
-                      <View style={styles.permTag}>
-                        <Text style={styles.permTagText}>ตรวจแก้ไขบัญชี & สลิปในโซน</Text>
-                      </View>
-                      <View style={[styles.permTag, { borderColor: '#CBD5E1' }]}>
-                        <Text style={[styles.permTagText, { color: '#475569' }]}>จำกัดห้ามโอนเงิน/เข้าบัญชีรายได้ระบบ</Text>
-                      </View>
-                    </>
                   ) : (
                     <>
-                      <View style={styles.permTag}>
-                        <Text style={styles.permTagText}>รับเรื่องร้องเรียน & ประสานงานในโซน</Text>
-                      </View>
-                      <View style={styles.permTag}>
-                        <Text style={styles.permTagText}>ติดต่อลูกค้า-ร้าน-ไรเดอร์ & ปิดเคส</Text>
-                      </View>
-                      <View style={[styles.permTag, { borderColor: '#CBD5E1' }]}>
-                        <Text style={[styles.permTagText, { color: '#475569' }]}>จำกัดห้ามอนุมัติร้าน/โอนเงิน</Text>
-                      </View>
+                      {adm.permissions?.['admins.manage_area'] && (
+                        <View style={[styles.permTag, { borderColor: '#818CF8', backgroundColor: '#EEF2FF' }]}>
+                          <Text style={[styles.permTagText, { color: '#3730A3' }]}>
+                            สร้าง/ลบลูกทีมในเขตตัวเอง
+                          </Text>
+                        </View>
+                      )}
+                      {adm.permissions?.['users.verify'] && (
+                        <View style={styles.permTag}>
+                          <Text style={styles.permTagText}>ตรวจอนุมัติสมัครร้าน & ไรเดอร์</Text>
+                        </View>
+                      )}
+                      {adm.permissions?.['complaints.manage'] && (
+                        <View style={styles.permTag}>
+                          <Text style={styles.permTagText}>จัดการเรื่องร้องเรียน</Text>
+                        </View>
+                      )}
+                      {adm.permissions?.['usage.read'] && (
+                        <View style={styles.permTag}>
+                          <Text style={styles.permTagText}>ดูรายงานผู้ใช้งาน 3 แอป</Text>
+                        </View>
+                      )}
+                      {adm.permissions?.['payments.verify'] && (
+                        <View style={[styles.permTag, { borderColor: '#86EFAC', backgroundColor: '#F0FDF4' }]}>
+                          <Text style={[styles.permTagText, { color: '#166534' }]}>ตรวจสลิปโอนเงิน</Text>
+                        </View>
+                      )}
                     </>
                   )}
                 </View>
 
-                {/* Controls (Owner can edit own credentials; staff can edit all fields, suspend, or delete) */}
-                {isOwner ? (
+                {/* Controls */}
+                {isOwner && isSuperAdmin ? (
                   <View style={styles.adminActionsRow}>
                     <TouchableOpacity style={styles.editBtn} onPress={() => openEditModal(adm)}>
                       <Text style={styles.editBtnText}>แก้ไขข้อมูล / Email / รหัสผ่าน (Super Admin)</Text>
                     </TouchableOpacity>
                   </View>
-                ) : (
+                ) : canEditOrDeleteCard ? (
                   <View style={styles.adminActionsRow}>
                     <TouchableOpacity style={styles.editBtn} onPress={() => openEditModal(adm)}>
                       <Text style={styles.editBtnText}>แก้ไขข้อมูล / สิทธิ์ / โซน</Text>
@@ -757,7 +1027,13 @@ export default function AdminManagementScreen() {
                       <Text style={styles.deleteBtnText}>ลบแอดมิน</Text>
                     </TouchableOpacity>
                   </View>
-                )}
+                ) : isSelfSupervisorCard ? (
+                  <View style={{ paddingTop: 2 }}>
+                    <Text style={{ color: '#475569', fontSize: 11, fontStyle: 'italic' }}>
+                      บัญชีหัวหน้าพื้นที่ของคุณ (แก้ไขขอบเขต/สิทธิ์ได้โดย Super Admin เท่านั้น)
+                    </Text>
+                  </View>
+                ) : null}
               </View>
             );
           })
@@ -864,69 +1140,158 @@ export default function AdminManagementScreen() {
               ) : (
                 <>
                   {/* Sub-role Selection */}
-                  <Text style={styles.fieldLabel}>1. เลือกตำแหน่งและสิทธิ์ดูแล</Text>
+                  <Text style={styles.fieldLabel}>1. เลือกตำแหน่ง</Text>
                   <View style={styles.subRoleCol}>
+                    {isSuperAdmin && (
+                      <TouchableOpacity
+                        style={[
+                          styles.subRoleOption,
+                          formSubRole === 'area_supervisor' && { backgroundColor: '#EEF2FF', borderColor: '#6366F1' },
+                        ]}
+                        onPress={() => applyRoleDefaults('area_supervisor')}
+                      >
+                        <Text
+                          style={[
+                            styles.subRoleTitle,
+                            formSubRole === 'area_supervisor' && { color: '#3730A3', fontWeight: '900' },
+                          ]}
+                        >
+                          หัวหน้าแอดมินพื้นที่ (Support Super-Admin)
+                        </Text>
+                        <Text style={styles.subRoleDesc}>
+                          สร้าง/แก้ไข/ลบได้เฉพาะแอดมินพื้นที่ที่ตนเองสร้าง ภายในเขตที่ได้รับ (สูงสุด {MAX_SUPERVISOR_PROVINCES} จังหวัด)
+                        </Text>
+                      </TouchableOpacity>
+                    )}
+
                     <TouchableOpacity
                       style={[styles.subRoleOption, formSubRole === 'verifier' && styles.subRoleOptionActive]}
-                      onPress={() => setFormSubRole('verifier')}
+                      onPress={() => applyRoleDefaults('verifier')}
                     >
                       <Text style={[styles.subRoleTitle, formSubRole === 'verifier' && styles.subRoleTitleActive]}>
                         แอดมินตรวจสอบ (Verification Admin)
                       </Text>
                       <Text style={[styles.subRoleDesc, formSubRole === 'verifier' && styles.subRoleDescActive]}>
-                        ตรวจสอบเอกสาร/หน้าร้าน/ใบขับขี่ และอนุมัติร้านค้า & ไรเดอร์เฉพาะในโซนที่กำหนด
+                        เข้าได้เฉพาะหน้าตรวจอนุมัติสมัครร้าน & ไรเดอร์ (หรือสิทธิ์ที่คุณเปิดเพิ่มให้ด้านล่าง)
                       </Text>
                     </TouchableOpacity>
 
                     <TouchableOpacity
                       style={[styles.subRoleOption, formSubRole === 'support' && styles.subRoleOptionActive]}
-                      onPress={() => setFormSubRole('support')}
+                      onPress={() => applyRoleDefaults('support')}
                     >
                       <Text style={[styles.subRoleTitle, formSubRole === 'support' && styles.subRoleTitleActive]}>
-                        แอดมินรับเรื่องร้องเรียนแก้ปัญหา (Complaints / Support Admin)
+                        แอดมินรับเรื่องร้องเรียน (Support Admin)
                       </Text>
                       <Text style={[styles.subRoleDesc, formSubRole === 'support' && styles.subRoleDescActive]}>
-                        รับเรื่องร้องเรียน ติดต่อประสานงานลูกค้า-ร้านค้า-ไรเดอร์ และแก้ไขปัญหาเฉพาะในโซนที่กำหนด
+                        เข้าได้เฉพาะหน้ารับเรื่องร้องเรียนแก้ปัญหาในโซน (หรือสิทธิ์ที่คุณเปิดเพิ่มให้ด้านล่าง)
                       </Text>
                     </TouchableOpacity>
                   </View>
 
+                  {/* Granular Permission Switches */}
+                  <Text style={styles.fieldLabel}>2. กำหนดสิทธิ์รายข้อ (Strict Allowlist — เห็นและทำได้เฉพาะที่เปิด)</Text>
+                  <View style={styles.permSwitchBox}>
+                    <View style={styles.permSwitchRow}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.permSwitchLabel}>ตรวจอนุมัติสมัครร้านค้า & ไรเดอร์</Text>
+                        <Text style={styles.permSwitchSub}>
+                          {supervisorCanVerify ? 'อนุมัติ / ขอให้แก้ไขใบสมัครในโซน' : 'คุณไม่ได้ถือสิทธิ์นี้ จึงมอบให้ลูกทีมไม่ได้'}
+                        </Text>
+                      </View>
+                      <DumriSwitch
+                        value={formPermVerify && supervisorCanVerify}
+                        disabled={!supervisorCanVerify}
+                        onValueChange={setFormPermVerify}
+                      />
+                    </View>
+
+                    <View style={styles.permSwitchRow}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.permSwitchLabel}>จัดการเรื่องร้องเรียน</Text>
+                        <Text style={styles.permSwitchSub}>
+                          {supervisorCanComplaints ? 'รับเรื่อง ประสานงาน และปิดเคสร้องเรียนในโซน' : 'คุณไม่ได้ถือสิทธิ์นี้ จึงมอบให้ลูกทีมไม่ได้'}
+                        </Text>
+                      </View>
+                      <DumriSwitch
+                        value={formPermComplaints && supervisorCanComplaints}
+                        disabled={!supervisorCanComplaints}
+                        onValueChange={setFormPermComplaints}
+                      />
+                    </View>
+
+                    <View style={styles.permSwitchRow}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.permSwitchLabel}>ดูรายงานคนเข้าใช้งาน 3 แอป</Text>
+                        <Text style={styles.permSwitchSub}>
+                          {supervisorCanUsage ? 'ดูสถิติผู้ใช้งานรายวัน/เดือน/ปี' : 'คุณไม่ได้ถือสิทธิ์นี้ จึงมอบให้ลูกทีมไม่ได้'}
+                        </Text>
+                      </View>
+                      <DumriSwitch
+                        value={formPermUsage && supervisorCanUsage}
+                        disabled={!supervisorCanUsage}
+                        onValueChange={setFormPermUsage}
+                      />
+                    </View>
+
+                    {isSuperAdmin && formSubRole !== 'area_supervisor' && (
+                      <View style={styles.permSwitchRow}>
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.permSwitchLabel}>ตรวจสลิปโอนเงินลูกค้า (เฉพาะ Super Admin มอบให้)</Text>
+                          <Text style={styles.permSwitchSub}>ปิดเป็นค่าเริ่มต้น เพื่อไม่แถมสิทธิ์การเงินเกินจำเป็น</Text>
+                        </View>
+                        <DumriSwitch
+                          value={formPermPayments}
+                          onValueChange={setFormPermPayments}
+                        />
+                      </View>
+                    )}
+                  </View>
+
                   {/* Multi-province / Cross-province Geographic Scope */}
-                  <Text style={styles.fieldLabel}>2. กำหนดโซนพื้นที่ดูแล (ดูแลข้ามจังหวัดได้ สูงสุด 2 จังหวัด)</Text>
+                  <Text style={styles.fieldLabel}>
+                    3. กำหนดโซนพื้นที่ดูแล (สูงสุด {getMaxProvincesForSubRole(formSubRole)} จังหวัด)
+                  </Text>
                   <View style={styles.scopeModeRow}>
                     <TouchableOpacity
                       style={[styles.scopeModeBtn, formScopeMode === 'districts' && styles.scopeModeBtnActive]}
                       onPress={() => {
                         setFormScopeMode('districts');
-                        if (formDistrictCodes.length === 0 && selectedProvinces[0]?.districts[0]) {
-                          setFormDistrictCodes([selectedProvinces[0].districts[0].code]);
+                        if (formDistrictCodes.length === 0 && selectedProvinces[0]) {
+                          const firstDist = allowedDistrictCodes
+                            ? selectedProvinces[0].districts.find((d) => allowedDistrictCodes.includes(d.code))
+                            : selectedProvinces[0].districts[0];
+                          if (firstDist) setFormDistrictCodes([firstDist.code]);
                         }
                       }}
                     >
                       <Text style={[styles.scopeModeText, formScopeMode === 'districts' && styles.scopeModeTextActive]}>
-                        เลือกอำเภอ (ข้ามจังหวัดได้ ≤ 2 จ.)
+                        เลือกอำเภอ (≤ {getMaxProvincesForSubRole(formSubRole)} จ.)
                       </Text>
                     </TouchableOpacity>
 
-                    <TouchableOpacity
-                      style={[styles.scopeModeBtn, formScopeMode === 'province' && styles.scopeModeBtnActive]}
-                      onPress={() => {
-                        setFormScopeMode('province');
-                        setFormDistrictCodes([]);
-                      }}
-                    >
-                      <Text style={[styles.scopeModeText, formScopeMode === 'province' && styles.scopeModeTextActive]}>
-                        ทั้งจังหวัด (เลือกได้ 1–2 จังหวัด)
-                      </Text>
-                    </TouchableOpacity>
+                    {!supervisorCanOnlyDistricts && (
+                      <TouchableOpacity
+                        style={[styles.scopeModeBtn, formScopeMode === 'province' && styles.scopeModeBtnActive]}
+                        onPress={() => {
+                          setFormScopeMode('province');
+                          setFormDistrictCodes([]);
+                        }}
+                      >
+                        <Text style={[styles.scopeModeText, formScopeMode === 'province' && styles.scopeModeTextActive]}>
+                          ทั้งจังหวัด (1–{getMaxProvincesForSubRole(formSubRole)} จ.)
+                        </Text>
+                      </TouchableOpacity>
+                    )}
                   </View>
 
                   {/* Multi-Province Selection Dropdown */}
                   <ProvinceMultiSelectDropdown
                     selectedCodes={formProvinceCodes}
-                    maxProvinces={MAX_ADMIN_PROVINCES}
+                    maxProvinces={getMaxProvincesForSubRole(formSubRole)}
+                    allowedProvinceCodes={allowedProvinceCodes}
                     onToggleProvince={handleToggleProvince}
-                    label={`เลือกจังหวัดที่ดูแล (สูงสุด ${MAX_ADMIN_PROVINCES} จังหวัด)`}
+                    label={`เลือกจังหวัดที่ดูแล (สูงสุด ${getMaxProvincesForSubRole(formSubRole)} จังหวัด)`}
                   />
 
                   {/* Cross-province District multi-select dropdowns grouped per selected province */}
@@ -937,6 +1302,7 @@ export default function AdminManagementScreen() {
                           key={prov.code}
                           provinceCode={prov.code}
                           selectedDistrictCodes={formDistrictCodes}
+                          allowedDistrictCodes={allowedDistrictCodes}
                           onToggleDistrict={handleToggleDistrict}
                           onSetDistrictsForProvince={handleSetDistrictsForProvince}
                         />
@@ -1252,6 +1618,7 @@ const styles = StyleSheet.create({
   roleBadgeRow: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
   rolePill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8, borderWidth: 1 },
   rolePillOwner: { backgroundColor: '#FEF9C3', borderColor: '#FDE047' },
+  rolePillSupervisor: { backgroundColor: '#EEF2FF', borderColor: '#818CF8' },
   rolePillVerifier: { backgroundColor: '#DBEAFE', borderColor: '#7DD3FC' },
   rolePillSupport: { backgroundColor: '#FEF9C3', borderColor: '#C2410C' },
   rolePillText: { fontSize: 11, ...makeFontStyle('800') },
@@ -1438,5 +1805,30 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     alignItems: 'center',
   },
+  headerLogoutBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 10,
+    backgroundColor: '#FEE2E2',
+    borderWidth: 1,
+    borderColor: '#FCA5A5',
+  },
+  headerLogoutText: { color: '#DC2626', fontSize: 12, ...makeFontStyle('800') },
+  permSwitchBox: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 12,
+    padding: 12,
+    gap: 10,
+  },
+  permSwitchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  permSwitchLabel: { color: '#0F172A', fontSize: 12, ...makeFontStyle('800') },
+  permSwitchSub: { color: '#64748B', fontSize: 11, marginTop: 2 },
   modalSaveText: { color: '#000000', fontSize: 14, ...makeFontStyle('900') },
 });

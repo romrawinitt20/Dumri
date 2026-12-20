@@ -5,6 +5,8 @@ export type ImageCompressionPreset =
   | 'chat'
   | 'review'
   | 'menu'
+  | 'banner'
+  | 'vehicle'
   | 'slip'
   | 'kyc'
   | 'avatar';
@@ -15,6 +17,13 @@ export interface ImageCompressionPresetConfig {
   maxUploadBytes: number;
 }
 
+export interface ImageUploadSpec {
+  aspect: [number, number];
+  recommendedSize: string;
+  maxSizeLabel: string;
+  label: string;
+}
+
 export const IMAGE_COMPRESSION_PRESETS: Record<
   ImageCompressionPreset,
   ImageCompressionPresetConfig
@@ -23,9 +32,47 @@ export const IMAGE_COMPRESSION_PRESETS: Record<
   chat: { maxDimension: 800, quality: 0.45, maxUploadBytes: 1572864 }, // 1.5 MB
   review: { maxDimension: 600, quality: 0.4, maxUploadBytes: 524288 }, // 512 KB
   menu: { maxDimension: 800, quality: 0.58, maxUploadBytes: 2097152 }, // 2 MB
+  banner: { maxDimension: 1200, quality: 0.58, maxUploadBytes: 2097152 }, // 2 MB
+  vehicle: { maxDimension: 1024, quality: 0.55, maxUploadBytes: 2097152 }, // 2 MB
   slip: { maxDimension: 900, quality: 0.6, maxUploadBytes: 2097152 }, // 2 MB
   kyc: { maxDimension: 900, quality: 0.55, maxUploadBytes: 2097152 }, // 2 MB
   avatar: { maxDimension: 400, quality: 0.5, maxUploadBytes: 1048576 }, // 1 MB
+};
+
+/**
+ * Grab / LINE MAN standard recommended specs shown directly on upload screens.
+ */
+export const IMAGE_UPLOAD_SPECS: Record<'avatar' | 'banner' | 'menu' | 'vehicle' | 'kyc', ImageUploadSpec> = {
+  avatar: {
+    aspect: [1, 1],
+    recommendedSize: '600×600 px',
+    maxSizeLabel: '≤ 1 MB',
+    label: 'สัดส่วน 1:1 • แนะนำ 600×600 px (บีบอัดอัตโนมัติ ≤ 1 MB)',
+  },
+  banner: {
+    aspect: [16, 9],
+    recommendedSize: '1200×675 px',
+    maxSizeLabel: '≤ 2 MB',
+    label: 'สัดส่วน 16:9 • แนะนำ 1200×675 px (บีบอัดอัตโนมัติ ≤ 2 MB)',
+  },
+  menu: {
+    aspect: [1, 1],
+    recommendedSize: '800×800 px',
+    maxSizeLabel: '≤ 2 MB',
+    label: 'สัดส่วน 1:1 • แนะนำ 800×800 px (บีบอัดอัตโนมัติ ≤ 2 MB)',
+  },
+  vehicle: {
+    aspect: [4, 3],
+    recommendedSize: '1024×768 px',
+    maxSizeLabel: '≤ 2 MB',
+    label: 'สัดส่วน 4:3 • แนะนำ 1024×768 px (บีบอัดอัตโนมัติ ≤ 2 MB)',
+  },
+  kyc: {
+    aspect: [4, 3],
+    recommendedSize: '1024×768 px',
+    maxSizeLabel: '≤ 2 MB',
+    label: 'สัดส่วน 4:3 • แนะนำ 1024×768 px (บีบอัดอัตโนมัติ ≤ 2 MB)',
+  },
 };
 
 export function getCompressionPresetConfig(
@@ -102,8 +149,15 @@ function compressOnWeb(
           ctx.fillStyle = '#FFFFFF';
           ctx.fillRect(0, 0, targetW, targetH);
           ctx.drawImage(img, 0, 0, targetW, targetH);
-          const dataUrl = canvas.toDataURL('image/jpeg', cfg.quality);
-          const pureBase64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+          let q = cfg.quality;
+          let dataUrl = canvas.toDataURL('image/jpeg', q);
+          let pureBase64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+          // Step down JPEG quality cleanly if still above bucket max byte cap (floor at 0.35)
+          while (Math.ceil((pureBase64.length * 3) / 4) > cfg.maxUploadBytes && q > 0.35) {
+            q = Math.max(0.35, Number((q - 0.08).toFixed(2)));
+            dataUrl = canvas.toDataURL('image/jpeg', q);
+            pureBase64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+          }
           resolve({
             uri: dataUrl,
             base64: pureBase64,

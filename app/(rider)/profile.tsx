@@ -17,6 +17,7 @@ import {
 import { useRouter } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { pickImageWithSourceChoice } from '../../src/utils/imagePickerHelper';
+import { IMAGE_UPLOAD_SPECS } from '../../src/utils/imageCompression';
 import { useAuth } from '../../src/context/AuthContext';
 import { StorageUploadService } from '../../src/services/storageUploadService';
 import { FleetService } from '../../src/services/fleetService';
@@ -28,6 +29,7 @@ import { BankLogo } from '../../src/components/BankLogo';
 import { BankSelectDropdown } from '../../src/components/BankSelectDropdown';
 import { CompactSelectDropdown } from '../../src/components/CompactSelectDropdown';
 import { ReportIssueModal } from '../../src/components/ReportIssueModal';
+import { PartnerHelpGuideModal } from '../../src/components/PartnerHelpGuideModal';
 import { AccountDeletionModal } from '../../src/components/AccountDeletionModal';
 import { AccountDeletionService } from '../../src/services/accountDeletionService';
 import { VehicleSelectAutocomplete } from '../../src/components/VehicleSelectAutocomplete';
@@ -115,6 +117,7 @@ export default function RiderProfileScreen() {
 
   // 7. Report Issue Modal
   const [reportModalVisible, setReportModalVisible] = useState(false);
+  const [helpGuideVisible, setHelpGuideVisible] = useState(false);
 
   useEffect(() => {
     loadData();
@@ -259,7 +262,7 @@ export default function RiderProfileScreen() {
         title: 'รูปถ่ายยานพาหนะ',
         allowsEditing: true,
         aspect: [4, 3],
-        preset: 'kyc',
+        preset: 'vehicle',
         base64: true,
       });
       if (asset) {
@@ -483,7 +486,9 @@ export default function RiderProfileScreen() {
             </View>
             <View style={{ flex: 1 }}>
               <Text style={styles.sectionTitle}>รูปถ่ายโปรไฟล์ไรเดอร์</Text>
-              <Text style={styles.sectionSub}>รูปประจำตัวไรเดอร์สำหรับแสดงให้ลูกค้าและร้านค้าเห็น</Text>
+              <Text style={styles.sectionSub}>
+                {IMAGE_UPLOAD_SPECS.avatar.label}
+              </Text>
             </View>
           </View>
 
@@ -1120,7 +1125,7 @@ export default function RiderProfileScreen() {
                   <TabIcon name={isCar ? 'car' : 'scooter'} color="#0F172A" size={32} style={{ marginBottom: 6 }} />
                   <Text style={styles.uploadDocTitle}>แตะเพื่อเลือกรูปถ่ายยานพาหนะพร้อมป้ายทะเบียน</Text>
                   <Text style={styles.uploadDocSub}>
-                    ถ่ายให้เห็นตัวรถและป้ายทะเบียนชัดเจน
+                    {IMAGE_UPLOAD_SPECS.vehicle.label}
                   </Text>
                 </TouchableOpacity>
               )}
@@ -1271,6 +1276,28 @@ export default function RiderProfileScreen() {
               </Text>
             </View>
           </View>
+          <TouchableOpacity
+            style={{
+              backgroundColor: '#E0F2FE',
+              borderWidth: 1,
+              borderColor: '#7DD3FC',
+              borderRadius: 10,
+              paddingVertical: 11,
+              paddingHorizontal: 14,
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 8,
+              marginBottom: 8,
+            }}
+            onPress={() => setHelpGuideVisible(true)}
+            activeOpacity={0.8}
+          >
+            <TabIcon name="book" size={16} color="#0369A1" />
+            <Text style={{ color: '#0369A1', fontSize: 13, fontWeight: '800' }}>
+              คู่มือแก้ปัญหา & กฎการเคลม (ค้นหาได้)
+            </Text>
+          </TouchableOpacity>
           <TouchableOpacity
             style={styles.supportHelpBtn}
             onPress={() => setReportModalVisible(true)}
@@ -1563,6 +1590,16 @@ export default function RiderProfileScreen() {
         reporterPhone={phone || originalPhone || authProfile?.phone || ''}
         riderId={riderId}
         riderName={fullName || originalFullName || authProfile?.full_name || 'ไรเดอร์ Dum-Ri'}
+      />
+
+      <PartnerHelpGuideModal
+        visible={helpGuideVisible}
+        onClose={() => setHelpGuideVisible(false)}
+        audience="rider"
+        onContactSupport={() => {
+          setHelpGuideVisible(false);
+          setReportModalVisible(true);
+        }}
       />
 
       {/* Unified PDPA Rider Account Deletion Modal */}

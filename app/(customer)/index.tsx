@@ -21,6 +21,13 @@ import { useUserLocation, isLocatingPlaceholder } from '../../src/utils/userLoca
 import { LAUNCH_HUB_COORDINATES, resolveFoodDeliveryDistanceAndFee } from '../../src/utils/pricing';
 import { PlatformSettingsService } from '../../src/services/platformSettingsService';
 import { MerchantProfileService } from '../../src/services/merchantProfileService';
+import { PromotionService } from '../../src/services/promotionService';
+import {
+  compareRankedShops,
+  computeShopRankingScore,
+  splitOpenAndClosedShops,
+} from '../../src/utils/shopRanking';
+import type { StorePromotion } from '../../src/types/database.types';
 import { DemoStore } from '../../src/services/demoStore';
 import { CustomerNotificationService, CustomerToastPayload } from '../../src/services/customerNotificationService';
 import {
@@ -52,12 +59,14 @@ interface RestaurantCardItem {
   description: string;
   addressText?: string;
   rating: string;
+  ratingAvg?: number;
   reviewCount: number;
   reviewCountText: string;
   prepTime: string;
   distanceFallback: string;
   deliveryFeeFallback: string;
   promoBadge?: string;
+  promotions?: StorePromotion[];
   highlightTag?: string;
   isOpen: boolean;
   isVerified: boolean;
@@ -313,10 +322,15 @@ export default function CustomerHomeScreen() {
     // 2. Load verified public merchants via RLS-safe RPC `fn_list_public_merchants`
     const liveMerchants: RestaurantCardItem[] = [];
     try {
-      const { data, error } = await supabase.rpc('fn_list_public_merchants', {
-        p_limit: 50,
-        p_only_open: false,
-      });
+      const [{ data, error }, promosMap] = await Promise.all([
+        supabase.rpc('fn_list_public_merchants', {
+          p_limit: 50,
+          p_only_open: false,
+        }),
+        PromotionService.getAllActivePromotionsMap().catch(
+          () => ({} as Record<number, StorePromotion[]>)
+        ),
+      ]);
 
       if (!error && Array.isArray(data) && data.length > 0) {
         for (const m of data) {
@@ -336,6 +350,14 @@ export default function CustomerHomeScreen() {
 
           const reviewCount = Number(m.rating_count ?? m.review_count ?? 0);
           const ratingAvg = Number(m.rating_avg ?? 0);
+          const merchantPromos = promosMap[uid] || [];
+          const rankingPreview = computeShopRankingScore({
+            isOpen: m.is_open !== false,
+            distanceKm: 0,
+            ratingAvg,
+            reviewCount,
+            promotions: merchantPromos,
+          });
 
           liveMerchants.push({
             id: String(uid),
@@ -347,11 +369,14 @@ export default function CustomerHomeScreen() {
             description: String(m.description || 'ร้านอาหารพาร์ทเนอร์ Dumri Delivery'),
             addressText: String(m.address_text || ''),
             rating: reviewCount > 0 && ratingAvg > 0 ? ratingAvg.toFixed(1) : 'ใหม่',
+            ratingAvg,
             reviewCount,
             reviewCountText: reviewCount > 0 ? `${reviewCount} รีวิว` : 'ร้านใหม่',
             prepTime: `${Number(m.prep_time_min) || 15} นาที`,
             distanceFallback: '1.0',
             deliveryFeeFallback: '15',
+            promoBadge: rankingPreview.bestPromoBadge || undefined,
+            promotions: merchantPromos,
             highlightTag: m.is_open === false ? 'ปิดชั่วคราว' : '★ ร้านพาร์ทเนอร์',
             isOpen: m.is_open !== false,
             isVerified: Boolean(m.is_verified),
@@ -407,7 +432,7 @@ export default function CustomerHomeScreen() {
       outOfRangeMessage: distQuote.outOfRangeMessage,
       _settingsVersion: settingsVersion,
     };
-  }).sort((a, b) => a.distanceKm - b.distanceKm);
+  }).sort(compareRankedShops);
 
   const filteredRestaurants = computedRestaurants.filter((shop) => {
     const matchesCuisine =
@@ -440,6 +465,12 @@ export default function CustomerHomeScreen() {
     }
     return matchesCuisine && matchesSearch;
   });
+
+  const {
+    openShops: openFilteredShops,
+    closedShops: closedFilteredShops,
+    homeHighlightShops,
+  } = splitOpenAndClosedShops(filteredRestaurants);
 
   /* ==================== FOOD CATEGORY SUB-VIEW ==================== */
   if (viewMode === 'food') {
@@ -647,10 +678,10 @@ export default function CustomerHomeScreen() {
                 showsHorizontalScrollIndicator={false}
                 contentContainerStyle={styles.horizontalCardsRow}
               >
-                {filteredRestaurants.slice(0, 4).map((shop) => (
+                {homeHighlightShops.slice(0, 4).map((shop) => (
                   <TouchableOpacity
                     key={`pop-${shop.id}`}
-                    style={styles.popularLargeCard}
+                    style={[styles.popularLargeCard, !shop.isOpen && { opacity: 0.65 }]}
                     onPress={() => router.push(`/shop?id=${shop.id}`)}
                     activeOpacity={0.88}
                   >
@@ -661,6 +692,11 @@ export default function CustomerHomeScreen() {
                         fallbackEmoji="🍽️"
                         fallbackEmojiSize={34}
                       />
+                      {shop.isOpen && shop.promoBadge ? (
+                        <View style={styles.discountBadge}>
+                          <Text style={styles.discountBadgeText}>{shop.promoBadge}</Text>
+                        </View>
+                      ) : null}
                       <View style={styles.topRatedOverlayPill}>
                         <Text style={styles.topRatedOverlayText}>
                           {shop.isOpen
@@ -713,62 +749,105 @@ export default function CustomerHomeScreen() {
               </View>
 
               <View style={styles.verticalListContainer}>
-                {filteredRestaurants.map((shop) => (
-                  <TouchableOpacity
-                    key={`list-${shop.id}`}
-                    style={styles.verticalRestaurantRow}
-                    onPress={() => router.push(`/shop?id=${shop.id}`)}
-                    activeOpacity={0.85}
-                  >
-                    <SafeRemoteImage
-                      uri={shop.image}
-                      style={styles.verticalRowThumb}
-                      fallbackEmoji="🍽️"
-                      fallbackEmojiSize={26}
-                    />
-                    <View style={styles.verticalRowInfo}>
-                      <Text style={styles.verticalRowTitle} numberOfLines={1}>
-                        {shop.name}
-                      </Text>
-                      <View style={styles.ratingMetaRow}>
-                        <Text style={styles.starIcon}>★</Text>
-                        <Text style={styles.ratingBoldText}>
-                          {shop.rating === 'ใหม่' ? tr('ใหม่', 'New') : shop.rating}
-                        </Text>
-                        <Text style={styles.reviewCountText}>
-                          ({shop.reviewCount > 0 ? tr(`${shop.reviewCount} รีวิว`, `${shop.reviewCount} reviews`) : tr('ร้านใหม่', 'New store')})
-                        </Text>
-                      </View>
-                      <Text style={styles.timeFeeMetaText}>
-                        🕒 {language === 'en' ? shop.prepTime.replace('นาที', 'min') : shop.prepTime}
-                      </Text>
-                      <View style={styles.distanceFeePill}>
-                        <Text style={styles.distanceFeePillText} numberOfLines={1}>
-                          {deliveryMode === 'pickup'
-                            ? tr(`📍 ระยะห่าง ${shop.distanceKm} กม. • รับเอง ฟรี ฿0`, `📍 ${shop.distanceKm} km away • Pick-up Free ฿0`)
-                            : tr(`📍 ระยะห่าง ${shop.distanceKm} กม. • ค่าส่ง ฿${shop.deliveryFee}`, `📍 ${shop.distanceKm} km away • Fee ฿${shop.deliveryFee}`)}
+                {[
+                  ...openFilteredShops.map((s) => ({ kind: 'shop' as const, shop: s })),
+                  ...(closedFilteredShops.length > 0
+                    ? [
+                        { kind: 'closed-header' as const, count: closedFilteredShops.length },
+                        ...closedFilteredShops.map((s) => ({ kind: 'shop' as const, shop: s })),
+                      ]
+                    : []),
+                ].map((entry) => {
+                  if (entry.kind === 'closed-header') {
+                    return (
+                      <View
+                        key="closed-divider"
+                        style={{
+                          paddingVertical: 8,
+                          paddingHorizontal: 10,
+                          borderRadius: 10,
+                          backgroundColor: '#F1F5F9',
+                          borderWidth: 1,
+                          borderColor: '#E2E8F0',
+                          marginTop: 6,
+                        }}
+                      >
+                        <Text style={{ fontSize: 12.5, color: '#475569', ...makeFontStyle('800') }}>
+                          {tr(
+                            `ร้านที่ปิดอยู่ขณะนี้ (${entry.count})`,
+                            `Currently closed stores (${entry.count})`
+                          )}
                         </Text>
                       </View>
-                      {shop.isOutOfRange && (
-                        <View style={{ marginTop: 4, alignSelf: 'flex-start', backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FCA5A5', borderRadius: 6, paddingHorizontal: 7, paddingVertical: 2 }}>
-                          <Text style={{ fontSize: 10.5, color: '#B91C1C', ...makeFontStyle('800') }}>
-                            {tr('⚠️ อยู่นอกพื้นที่ให้บริการของร้าน (เกิน 25 กม.)', '⚠️ Out of store delivery range (> 25 km)')}
+                    );
+                  }
+                  const { shop } = entry;
+                  return (
+                    <TouchableOpacity
+                      key={`list-${shop.id}`}
+                      style={[styles.verticalRestaurantRow, !shop.isOpen && { opacity: 0.65 }]}
+                      onPress={() => router.push(`/shop?id=${shop.id}`)}
+                      activeOpacity={0.85}
+                    >
+                      <SafeRemoteImage
+                        uri={shop.image}
+                        style={styles.verticalRowThumb}
+                        fallbackEmoji="🍽️"
+                        fallbackEmojiSize={26}
+                      />
+                      <View style={styles.verticalRowInfo}>
+                        <Text style={styles.verticalRowTitle} numberOfLines={1}>
+                          {shop.name}
+                        </Text>
+                        <View style={styles.ratingMetaRow}>
+                          <Text style={styles.starIcon}>★</Text>
+                          <Text style={styles.ratingBoldText}>
+                            {shop.rating === 'ใหม่' ? tr('ใหม่', 'New') : shop.rating}
+                          </Text>
+                          <Text style={styles.reviewCountText}>
+                            ({shop.reviewCount > 0 ? tr(`${shop.reviewCount} รีวิว`, `${shop.reviewCount} reviews`) : tr('ร้านใหม่', 'New store')})
                           </Text>
                         </View>
-                      )}
-                      {shop.highlightTag && (
-                        <View style={styles.inlineHighlightPill}>
-                          <Text style={styles.inlineHighlightText}>
-                            {shop.isOpen
-                              ? tr('★ ร้านพาร์ทเนอร์', '★ Partner Store')
-                              : tr('ปิดชั่วคราว', 'Closed temporarily')}
+                        <Text style={styles.timeFeeMetaText}>
+                          🕒 {language === 'en' ? shop.prepTime.replace('นาที', 'min') : shop.prepTime}
+                        </Text>
+                        <View style={styles.distanceFeePill}>
+                          <Text style={styles.distanceFeePillText} numberOfLines={1}>
+                            {deliveryMode === 'pickup'
+                              ? tr(`📍 ระยะห่าง ${shop.distanceKm} กม. • รับเอง ฟรี ฿0`, `📍 ${shop.distanceKm} km away • Pick-up Free ฿0`)
+                              : tr(`📍 ระยะห่าง ${shop.distanceKm} กม. • ค่าส่ง ฿${shop.deliveryFee}`, `📍 ${shop.distanceKm} km away • Fee ฿${shop.deliveryFee}`)}
                           </Text>
                         </View>
-                      )}
-                    </View>
-                    <CleanLineIcon name="chevron-right" size={18} color="#6B7280" />
-                  </TouchableOpacity>
-                ))}
+                        {shop.isOutOfRange && (
+                          <View style={{ marginTop: 4, alignSelf: 'flex-start', backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FCA5A5', borderRadius: 6, paddingHorizontal: 7, paddingVertical: 2 }}>
+                            <Text style={{ fontSize: 10.5, color: '#B91C1C', ...makeFontStyle('800') }}>
+                              {tr('⚠️ อยู่นอกพื้นที่ให้บริการของร้าน (เกิน 25 กม.)', '⚠️ Out of store delivery range (> 25 km)')}
+                            </Text>
+                          </View>
+                        )}
+                        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
+                          {shop.isOpen && shop.promoBadge && (
+                            <View style={{ backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FECACA', borderRadius: 6, paddingHorizontal: 7, paddingVertical: 2 }}>
+                              <Text style={{ fontSize: 10.5, color: '#DC2626', ...makeFontStyle('800') }}>
+                                {shop.promoBadge}
+                              </Text>
+                            </View>
+                          )}
+                          {shop.highlightTag && (
+                            <View style={[styles.inlineHighlightPill, { marginTop: 0 }, !shop.isOpen && { backgroundColor: '#E2E8F0' }]}>
+                              <Text style={[styles.inlineHighlightText, !shop.isOpen && { color: '#475569' }]}>
+                                {shop.isOpen
+                                  ? tr('★ ร้านพาร์ทเนอร์', '★ Partner Store')
+                                  : tr('ปิดชั่วคราว', 'Closed temporarily')}
+                              </Text>
+                            </View>
+                          )}
+                        </View>
+                      </View>
+                      <CleanLineIcon name="chevron-right" size={18} color="#6B7280" />
+                    </TouchableOpacity>
+                  );
+                })}
               </View>
             </>
           )}
@@ -1192,10 +1271,10 @@ export default function CustomerHomeScreen() {
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={styles.horizontalCardsRow}
           >
-            {filteredRestaurants.slice(0, 5).map((shop) => (
+            {homeHighlightShops.slice(0, 5).map((shop) => (
               <TouchableOpacity
                 key={shop.id}
-                style={styles.restaurantCard}
+                style={[styles.restaurantCard, !shop.isOpen && { opacity: 0.65 }]}
                 onPress={() => router.push(`/shop?id=${shop.id}`)}
                 activeOpacity={0.88}
               >
@@ -1299,10 +1378,10 @@ export default function CustomerHomeScreen() {
                 showsHorizontalScrollIndicator={false}
                 contentContainerStyle={styles.horizontalCardsRow}
               >
-                {filteredRestaurants.map((shop, idx) => (
+                {homeHighlightShops.map((shop, idx) => (
                   <TouchableOpacity
                     key={`rec-${shop.id}-${idx}`}
-                    style={styles.restaurantCard}
+                    style={[styles.restaurantCard, !shop.isOpen && { opacity: 0.65 }]}
                     onPress={() => router.push(`/shop?id=${shop.id}`)}
                     activeOpacity={0.88}
                   >
@@ -1314,6 +1393,11 @@ export default function CustomerHomeScreen() {
                           <Text style={{ fontSize: 32 }}>🍽️</Text>
                         </View>
                       )}
+                      {shop.isOpen && shop.promoBadge ? (
+                        <View style={styles.discountBadge}>
+                          <Text style={styles.discountBadgeText}>{shop.promoBadge}</Text>
+                        </View>
+                      ) : null}
                     </View>
                     <View style={styles.cardInfoBody}>
                       <Text style={styles.cardShopTitle} numberOfLines={1}>

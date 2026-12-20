@@ -15,6 +15,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { pickImageWithSourceChoice } from '../../src/utils/imagePickerHelper';
+import { IMAGE_UPLOAD_SPECS } from '../../src/utils/imageCompression';
 import { useRouter } from 'expo-router';
 import { useAuth, type OAuthProviderKey } from '../../src/context/AuthContext';
 import { getFreshDeviceGps } from '../../src/utils/userLocation';
@@ -26,6 +27,8 @@ import { CompactSelectDropdown } from '../../src/components/CompactSelectDropdow
 import { PrepTimeSelectDropdown } from '../../src/components/PrepTimeSelectDropdown';
 import { DumriHeaderLogo } from '../../src/components/DumriBrandHeader';
 import { DumriMapWebView } from '../../src/components/DumriMapWebView';
+import { PartnerHelpGuideModal } from '../../src/components/PartnerHelpGuideModal';
+import { getSignupClaimHighlights } from '../../src/constants/partnerHelpGuide';
 import { MerchantRegistrationService } from '../../src/services/merchantRegistrationService';
 import { LaundryService } from '../../src/services/laundryService';
 import type { LaundryProviderMode } from '../../src/utils/laundryPricing';
@@ -205,6 +208,7 @@ export default function MerchantRegisterScreen() {
 
   // Section 5: Tiered GP Contract Agreement
   const [agreedGpTier, setAgreedGpTier] = useState(false);
+  const [helpGuideVisible, setHelpGuideVisible] = useState(false);
 
   const [loading, setLoading] = useState(false);
 
@@ -277,8 +281,8 @@ export default function MerchantRegisterScreen() {
       const asset = await pickImageWithSourceChoice({
         title: 'รูปถ่ายหน้าร้าน',
         allowsEditing: true,
-        aspect: [4, 3],
-        quality: 0.8,
+        aspect: [16, 9],
+        preset: 'banner',
       });
       if (asset?.uri) {
         setStorefrontPhoto(asset.uri);
@@ -294,7 +298,7 @@ export default function MerchantRegisterScreen() {
         title: 'รูปถ่ายบัตรประชาชน',
         allowsEditing: true,
         aspect: [4, 3],
-        quality: 0.85,
+        preset: 'kyc',
       });
       if (asset?.uri) {
         setIdCardPhoto(asset.uri);
@@ -310,7 +314,7 @@ export default function MerchantRegisterScreen() {
         title: 'รูปถ่ายหน้าสมุดบัญชี',
         allowsEditing: true,
         aspect: [4, 3],
-        quality: 0.85,
+        preset: 'kyc',
       });
       if (asset?.uri) {
         setPassbookPhoto(asset.uri);
@@ -1256,7 +1260,9 @@ export default function MerchantRegisterScreen() {
                   >
                     <TabIcon name="camera" color="#0F172A" size={32} style={{ marginBottom: 6 }} />
                     <Text style={styles.storefrontUploadTitle}>แตะเพื่อเลือกรูปถ่ายหน้าร้านจริง / ถ่ายภาพ</Text>
-                    <Text style={styles.storefrontUploadSub}>ถ่ายให้เห็นป้ายร้านและจุดสังเกตชัดเจน (JPG, PNG)</Text>
+                    <Text style={styles.storefrontUploadSub}>
+                      ถ่ายให้เห็นป้ายร้านและจุดสังเกตชัดเจน • {IMAGE_UPLOAD_SPECS.banner.label}
+                    </Text>
                   </TouchableOpacity>
                 </View>
               )}
@@ -1633,6 +1639,51 @@ export default function MerchantRegisterScreen() {
                 </>
               )}
 
+              {/* Claim Rules & Troubleshooting Summary (Rule #56) */}
+              <View
+                style={{
+                  backgroundColor: '#F0F9FF',
+                  borderWidth: 1,
+                  borderColor: '#BAE6FD',
+                  borderRadius: 12,
+                  padding: 12,
+                  marginTop: 12,
+                  marginBottom: 8,
+                  gap: 6,
+                }}
+              >
+                <Text style={{ color: '#0369A1', fontSize: 13, fontWeight: '800' }}>
+                  กฎการเคลมและแนวทางแก้ไขข้อผิดพลาดของร้านค้า
+                </Text>
+                {getSignupClaimHighlights('merchant').map((rule) => (
+                  <Text key={rule.id} style={{ color: '#1E293B', fontSize: 12, lineHeight: 17 }}>
+                    • <Text style={{ fontWeight: '800', color: '#0F172A' }}>{rule.id} {rule.title}:</Text> {rule.summary}
+                  </Text>
+                ))}
+                <TouchableOpacity
+                  onPress={() => setHelpGuideVisible(true)}
+                  activeOpacity={0.8}
+                  style={{
+                    marginTop: 4,
+                    backgroundColor: '#FFFFFF',
+                    borderWidth: 1,
+                    borderColor: '#7DD3FC',
+                    borderRadius: 9,
+                    paddingVertical: 9,
+                    paddingHorizontal: 12,
+                    alignItems: 'center',
+                    flexDirection: 'row',
+                    justifyContent: 'center',
+                    gap: 6,
+                  }}
+                >
+                  <TabIcon name="search" size={14} color="#0369A1" />
+                  <Text style={{ color: '#0369A1', fontSize: 12, fontWeight: '800' }}>
+                    อ่านคู่มือแก้ปัญหาและกฎการเคลมฉบับเต็ม (ค้นหาได้)
+                  </Text>
+                </TouchableOpacity>
+              </View>
+
               {/* Agreement Checkbox */}
               <TouchableOpacity
                 style={styles.checkboxRow}
@@ -1645,11 +1696,11 @@ export default function MerchantRegisterScreen() {
                 <Text style={styles.checkboxLabel}>
                   {businessType === 'laundry' ? (
                     <>
-                      ข้าพเจ้าได้อ่าน เข้าใจ และ<Text style={{ color: '#0F172A', fontWeight: '800' }}>ยินยอมปฏิบัติตามกฎระเบียบการเงิน เงื่อนไขบริการซัก-อบผ้า (GP 0% ค่าตู้/ซอง + ค่าระบบ 2฿/ออเดอร์) และมาตรฐานความซื่อสัตย์</Text> ของ <Text style={{ color: '#0369A1', fontWeight: '800' }}>DUMRI Laundry</Text> ทุกประการ
+                      ข้าพเจ้าได้อ่าน เข้าใจ และ<Text style={{ color: '#0F172A', fontWeight: '800' }}>ยินยอมปฏิบัติตามกฎระเบียบการเงิน กฎการเคลมและแนวทางแก้ไขข้อผิดพลาด เงื่อนไขบริการซัก-อบผ้า (GP 0% ค่าตู้/ซอง + ค่าระบบ 2฿/ออเดอร์) และมาตรฐานความซื่อสัตย์</Text> ของ <Text style={{ color: '#0369A1', fontWeight: '800' }}>DUMRI Laundry</Text> ทุกประการ
                     </>
                   ) : (
                     <>
-                      ข้าพเจ้าได้อ่าน เข้าใจ และ<Text style={{ color: '#0F172A', fontWeight: '800' }}>ยินยอมปฏิบัติตามกฎระเบียบการเงิน การยกเลิกออเดอร์ การรับคืนอาหาร และสัญญาค่าบริการ GP แบบขั้นบันได (5% / 7% / 10%)</Text> ของ <Text style={{ color: '#B45309', fontWeight: '800' }}>Dumri Delivery</Text> ทุกประการ
+                      ข้าพเจ้าได้อ่าน เข้าใจ และ<Text style={{ color: '#0F172A', fontWeight: '800' }}>ยินยอมปฏิบัติตามกฎระเบียบการเงิน การยกเลิกออเดอร์ การรับคืนอาหาร กฎการเคลมและแนวทางแก้ไขข้อผิดพลาด และสัญญาค่าบริการ GP แบบขั้นบันได (5% / 7% / 10%)</Text> ของ <Text style={{ color: '#B45309', fontWeight: '800' }}>Dumri Delivery</Text> ทุกประการ
                     </>
                   )}
                 </Text>
@@ -1685,6 +1736,11 @@ export default function MerchantRegisterScreen() {
           )}
         </ScrollView>
       </KeyboardAvoidingView>
+      <PartnerHelpGuideModal
+        visible={helpGuideVisible}
+        onClose={() => setHelpGuideVisible(false)}
+        audience="merchant"
+      />
     </SafeAreaView>
   );
 }

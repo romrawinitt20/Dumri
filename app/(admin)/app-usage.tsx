@@ -32,7 +32,7 @@ const APP_CARDS = [
 
 export default function AppUsageReportScreen() {
   const router = useRouter();
-  const { adminAccess, adminAccessLoading } = useAuth();
+  const { adminAccess, adminAccessLoading, signOut } = useAuth();
   const bottomPad = useSafeSheetPadding(20);
 
   const canViewUsage = AdminManagementService.hasCapability(adminAccess, 'view_app_usage');
@@ -85,6 +85,8 @@ export default function AppUsageReportScreen() {
   const activeTotal = summary?.period_active_users.total || 0;
   const series = data?.series || [];
 
+  const isOwnHomeRoute = getDefaultAdminRoute(adminAccess) === '/(admin)/app-usage';
+
   const goBackSafely = () => {
     if (router.canGoBack()) {
       router.back();
@@ -97,9 +99,22 @@ export default function AppUsageReportScreen() {
     <SafeAreaView edges={['top']} style={styles.safeArea}>
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity style={styles.backBtn} onPress={goBackSafely} activeOpacity={0.8}>
-          <Text style={styles.backText}>←</Text>
-        </TouchableOpacity>
+        {isOwnHomeRoute ? (
+          <TouchableOpacity
+            style={[styles.backBtn, { backgroundColor: '#FEF2F2', width: 'auto', paddingHorizontal: 10 }]}
+            onPress={async () => {
+              await signOut();
+              router.replace('/admin/login');
+            }}
+            activeOpacity={0.8}
+          >
+            <Text style={{ color: '#DC2626', fontSize: 11.5, fontWeight: '800' }}>ออก</Text>
+          </TouchableOpacity>
+        ) : (
+          <TouchableOpacity style={styles.backBtn} onPress={goBackSafely} activeOpacity={0.8}>
+            <Text style={styles.backText}>←</Text>
+          </TouchableOpacity>
+        )}
         <View style={{ flex: 1 }}>
           <DumriHeaderLogo
             pageTitle="รายงานคนเข้าใช้งาน 3 แอป"
@@ -168,7 +183,7 @@ export default function AppUsageReportScreen() {
             {/* Top 4 KPI Summary Cards */}
             <View style={styles.kpiGrid}>
               <View style={[styles.kpiCard, { backgroundColor: '#0F172A' }]}>
-                <Text style={[styles.kpiLabel, { color: '#CBD5E1' }]}>ผู้ใช้งานจริงรวม (งวดนี้)</Text>
+                <Text style={[styles.kpiLabel, { color: '#CBD5E1' }]}>ผู้ใช้งานจริงรวม</Text>
                 <Text style={[styles.kpiValue, { color: '#FACC15' }]}>
                   {activeTotal.toLocaleString()}
                 </Text>
@@ -186,7 +201,7 @@ export default function AppUsageReportScreen() {
                 </Text>
               </View>
               <View style={styles.kpiCard}>
-                <Text style={styles.kpiLabel}>สมัครใหม่ (งวดนี้)</Text>
+                <Text style={styles.kpiLabel}>สมัครใหม่</Text>
                 <Text style={[styles.kpiValue, { color: '#047857' }]}>
                   +{summary?.period_new_signups.total.toLocaleString() ?? 0}
                 </Text>

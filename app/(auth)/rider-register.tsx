@@ -16,6 +16,10 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { pickImageWithSourceChoice } from '../../src/utils/imagePickerHelper';
+import {
+  IMAGE_UPLOAD_SPECS,
+  type ImageCompressionPreset,
+} from '../../src/utils/imageCompression';
 import { useAuth, type OAuthProviderKey } from '../../src/context/AuthContext';
 import { TabIcon } from '../../src/components/TabIcon';
 import { BankLogo } from '../../src/components/BankLogo';
@@ -24,6 +28,8 @@ import { DumriHeaderLogo } from '../../src/components/DumriBrandHeader';
 import { detectCurrentLocation } from '../../src/utils/userLocation';
 import { RiderRegistrationService } from '../../src/services/riderRegistrationService';
 import { VehicleSelectAutocomplete } from '../../src/components/VehicleSelectAutocomplete';
+import { PartnerHelpGuideModal } from '../../src/components/PartnerHelpGuideModal';
+import { getSignupClaimHighlights } from '../../src/constants/partnerHelpGuide';
 import { isRoleAllowedInCurrentApp } from '../../src/config/appVariant';
 
 export interface BankOption {
@@ -177,6 +183,7 @@ export default function RiderRegisterScreen() {
 
   // Section 5: Agreement
   const [agreedTerms, setAgreedTerms] = useState(false);
+  const [helpGuideVisible, setHelpGuideVisible] = useState(false);
 
   // UI State
   const [submitting, setSubmitting] = useState(false);
@@ -251,7 +258,7 @@ export default function RiderRegisterScreen() {
 
   const pickRiderDocImage = async (
     title: string,
-    quality: number,
+    preset: ImageCompressionPreset,
     onPicked: (uri: string) => void
   ) => {
     try {
@@ -259,7 +266,7 @@ export default function RiderRegisterScreen() {
         title,
         allowsEditing: true,
         aspect: [4, 3],
-        quality,
+        preset,
       });
       if (asset?.uri) {
         onPicked(asset.uri);
@@ -271,35 +278,35 @@ export default function RiderRegisterScreen() {
 
   // Upload Driver's License (บังคับต้องมี)
   const handlePickDriverLicenseImage = () =>
-    pickRiderDocImage('รูปถ่ายใบอนุญาตขับขี่', 0.85, (uri) => setDriverLicensePhoto(uri));
+    pickRiderDocImage('รูปถ่ายใบอนุญาตขับขี่', 'kyc', (uri) => setDriverLicensePhoto(uri));
 
   // Upload ID Card
   const handlePickIdCardImage = () =>
-    pickRiderDocImage('รูปถ่ายบัตรประชาชน', 0.85, (uri) => setIdCardPhoto(uri));
+    pickRiderDocImage('รูปถ่ายบัตรประชาชน', 'kyc', (uri) => setIdCardPhoto(uri));
 
   // Upload Vehicle Photo
   const handlePickVehicleImage = () =>
-    pickRiderDocImage('รูปถ่ายยานพาหนะ', 0.8, (uri) => setVehiclePhoto(uri));
+    pickRiderDocImage('รูปถ่ายยานพาหนะ', 'vehicle', (uri) => setVehiclePhoto(uri));
 
   // Upload Passbook Photo (หน้าสมุดบัญชี)
   const handlePickPassbookImage = () =>
-    pickRiderDocImage('รูปถ่ายหน้าสมุดบัญชีธนาคาร', 0.85, (uri) => setPassbookPhoto(uri));
+    pickRiderDocImage('รูปถ่ายหน้าสมุดบัญชีธนาคาร', 'kyc', (uri) => setPassbookPhoto(uri));
 
   // Upload Dual: Motorcycle License
   const handlePickMotoLicenseImage = () =>
-    pickRiderDocImage('รูปถ่ายใบขับขี่รถจักรยานยนต์', 0.85, (uri) => setMotoLicensePhoto(uri));
+    pickRiderDocImage('รูปถ่ายใบขับขี่รถจักรยานยนต์', 'kyc', (uri) => setMotoLicensePhoto(uri));
 
   // Upload Dual: Car License
   const handlePickCarLicenseImage = () =>
-    pickRiderDocImage('รูปถ่ายใบขับขี่รถยนต์', 0.85, (uri) => setCarLicensePhoto(uri));
+    pickRiderDocImage('รูปถ่ายใบขับขี่รถยนต์', 'kyc', (uri) => setCarLicensePhoto(uri));
 
   // Upload Dual: Motorcycle Vehicle Photo
   const handlePickMotoVehicleImage = () =>
-    pickRiderDocImage('รูปถ่ายรถจักรยานยนต์', 0.8, (uri) => setMotoPhoto(uri));
+    pickRiderDocImage('รูปถ่ายรถจักรยานยนต์', 'vehicle', (uri) => setMotoPhoto(uri));
 
   // Upload Dual: Car Vehicle Photo
   const handlePickCarVehicleImage = () =>
-    pickRiderDocImage('รูปถ่ายรถยนต์', 0.8, (uri) => setCarPhoto(uri));
+    pickRiderDocImage('รูปถ่ายรถยนต์', 'vehicle', (uri) => setCarPhoto(uri));
 
   const handleRegister = async () => {
     // 1. Personal & Phone Validation
@@ -1235,7 +1242,9 @@ export default function RiderRegisterScreen() {
                   >
                     <TabIcon name={vehicleType === 'car' ? 'car' : 'scooter'} color="#0F172A" size={32} style={{ marginBottom: 8 }} />
                     <Text style={styles.uploadTitle}>แตะเพื่อถ่ายรูป / เลือกยานพาหนะพร้อมป้ายทะเบียน</Text>
-                    <Text style={styles.uploadSub}>รองรับไฟล์ภาพ JPG, PNG</Text>
+                    <Text style={styles.uploadSub}>
+                      {IMAGE_UPLOAD_SPECS.vehicle.label}
+                    </Text>
                   </TouchableOpacity>
                 )}
               </View>
@@ -1418,6 +1427,51 @@ export default function RiderRegisterScreen() {
               </Text>
             </View>
 
+            {/* Claim Rules & Troubleshooting Summary (Rule #56) */}
+            <View
+              style={{
+                backgroundColor: '#F0F9FF',
+                borderWidth: 1,
+                borderColor: '#BAE6FD',
+                borderRadius: 12,
+                padding: 12,
+                marginTop: 12,
+                marginBottom: 8,
+                gap: 6,
+              }}
+            >
+              <Text style={{ color: '#0369A1', fontSize: 13, fontWeight: '800' }}>
+                กฎการเคลมและแนวทางแก้ไขข้อผิดพลาดหน้างานของไรเดอร์
+              </Text>
+              {getSignupClaimHighlights('rider').map((rule) => (
+                <Text key={rule.id} style={{ color: '#1E293B', fontSize: 12, lineHeight: 17 }}>
+                  • <Text style={{ fontWeight: '800', color: '#0F172A' }}>{rule.id} {rule.title}:</Text> {rule.summary}
+                </Text>
+              ))}
+              <TouchableOpacity
+                onPress={() => setHelpGuideVisible(true)}
+                activeOpacity={0.8}
+                style={{
+                  marginTop: 4,
+                  backgroundColor: '#FFFFFF',
+                  borderWidth: 1,
+                  borderColor: '#7DD3FC',
+                  borderRadius: 9,
+                  paddingVertical: 9,
+                  paddingHorizontal: 12,
+                  alignItems: 'center',
+                  flexDirection: 'row',
+                  justifyContent: 'center',
+                  gap: 6,
+                }}
+              >
+                <TabIcon name="search" size={14} color="#0369A1" />
+                <Text style={{ color: '#0369A1', fontSize: 12, fontWeight: '800' }}>
+                  อ่านคู่มือแก้ปัญหาและกฎการเคลมฉบับเต็ม (ค้นหาได้)
+                </Text>
+              </TouchableOpacity>
+            </View>
+
             {/* Checkbox Agreement */}
             <TouchableOpacity
               style={styles.checkboxRow}
@@ -1430,7 +1484,7 @@ export default function RiderRegisterScreen() {
               <Text style={styles.checkboxLabel}>
                 ฉันได้อ่าน ทำความเข้าใจ และยินยอมปฏิบัติตาม{' '}
                 <Text style={{ color: '#0F172A', fontWeight: '800' }}>
-                  กฎระเบียบไรเดอร์ทั้ง 6 ข้อ (ค่ารอบ, รอบถอนเงิน, การถ่ายรูปทุกออเดอร์, กฎโทร 3 สายรอ 10 นาทีคืนของร้าน และกฎเหล็กฝากซื้อของ Mart) ของ <Text style={{ color: '#B45309' }}>Dumri Delivery</Text>
+                  กฎระเบียบไรเดอร์ทั้ง 6 ข้อ (ค่ารอบ, รอบถอนเงิน, การถ่ายรูปทุกออเดอร์, กฎโทร 3 สายรอ 10 นาทีคืนของร้าน, กฎเหล็กฝากซื้อของ Mart และกฎการเคลมและแนวทางแก้ไขข้อผิดพลาด) ของ <Text style={{ color: '#B45309' }}>Dumri Delivery</Text>
                 </Text>{' '}
                 ทุกประการ หากฝ่าฝืนหรือทุจริตยินยอมให้ระงับบัญชีถาวรและดำเนินคดีตามกฎหมาย <Text style={styles.req}>*</Text>
               </Text>
@@ -1472,6 +1526,11 @@ export default function RiderRegisterScreen() {
         </View>
       </ScrollView>
     </KeyboardAvoidingView>
+    <PartnerHelpGuideModal
+      visible={helpGuideVisible}
+      onClose={() => setHelpGuideVisible(false)}
+      audience="rider"
+    />
   </SafeAreaView>
 );
 }

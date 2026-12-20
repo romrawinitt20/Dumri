@@ -117,7 +117,7 @@ const VERIFY_TAB_TO_NOTIF_TYPE: Record<VerifyCategoryKey, AdminNotificationType>
 
 export default function AdminVerifyScreen() {
   const router = useRouter();
-  const { adminAccess } = useAuth();
+  const { adminAccess, signOut } = useAuth();
   const params = useLocalSearchParams<{ tab?: string; category?: string }>();
   const requestedTab = params.tab || params.category;
   const [zoneFilter, setZoneFilter] = useSuperAdminZoneFilter();
@@ -129,9 +129,15 @@ export default function AdminVerifyScreen() {
         ? `p:${zoneFilter.province_code}`
         : `d:${zoneFilter.district_code}`;
 
+  const isSuperAdmin = adminAccess?.sub_role === 'super_admin';
   const isInvestorUser = adminAccess?.sub_role === 'investor';
   const canVerifyEntities = AdminManagementService.hasCapability(adminAccess, 'verify_entities');
-  const canSeeSlips = canVerifyEntities && !isInvestorUser;
+  const canSeeEditRequests = isSuperAdmin;
+  const canSeeSlips =
+    isSuperAdmin ||
+    (!isInvestorUser && adminAccess?.permissions?.['payments.verify'] === true);
+  const canDisqualifyApps = canVerifyEntities;
+  const isOwnHomeRoute = getDefaultAdminRoute(adminAccess) === '/(admin)/verify';
   const canApproveWithdrawals = AdminManagementService.hasCapability(
     adminAccess,
     'approve_withdrawals'
@@ -142,8 +148,8 @@ export default function AdminVerifyScreen() {
   const resolveInitialTab = (): VerifyTab => {
     if (requestedTab === 'merchants') return 'merchants';
     if (requestedTab === 'riders') return 'riders';
-    if (requestedTab === 'merchant_edits') return 'merchant_edits';
-    if (requestedTab === 'rider_edits') return 'rider_edits';
+    if (requestedTab === 'merchant_edits' && canSeeEditRequests) return 'merchant_edits';
+    if (requestedTab === 'rider_edits' && canSeeEditRequests) return 'rider_edits';
     if (requestedTab === 'withdrawals' && canApproveWithdrawals) return 'withdrawals';
     if (requestedTab === 'slips' && canSeeSlips) return 'slips';
     if (requestedTab === 'users') return 'merchants';
@@ -477,15 +483,17 @@ export default function AdminVerifyScreen() {
     if (requestedTab) {
       if (requestedTab === 'merchants') setActiveTab('merchants');
       else if (requestedTab === 'riders') setActiveTab('riders');
-      else if (requestedTab === 'merchant_edits') setActiveTab('merchant_edits');
-      else if (requestedTab === 'rider_edits') setActiveTab('rider_edits');
-      else if (requestedTab === 'withdrawals') {
+      else if (requestedTab === 'merchant_edits') {
+        setActiveTab(canSeeEditRequests ? 'merchant_edits' : 'merchants');
+      } else if (requestedTab === 'rider_edits') {
+        setActiveTab(canSeeEditRequests ? 'rider_edits' : 'merchants');
+      } else if (requestedTab === 'withdrawals') {
         setActiveTab(canApproveWithdrawals ? 'withdrawals' : 'merchants');
       } else if (requestedTab === 'slips') {
         setActiveTab(canSeeSlips ? 'slips' : 'merchants');
       } else if (requestedTab === 'users') setActiveTab('merchants');
     }
-  }, [requestedTab, canApproveWithdrawals, canSeeSlips]);
+  }, [requestedTab, canApproveWithdrawals, canSeeSlips, canSeeEditRequests]);
 
   useEffect(() => {
     loadData();
@@ -666,8 +674,8 @@ export default function AdminVerifyScreen() {
       setPendingWithdrawals(snap.itemsByTab.withdrawals);
       setCompletedWithdrawals(snap.completedWithdrawals);
       setOwnerBank(bankCfg);
-      setPendingMerchantEdits(snap.itemsByTab.merchant_edits);
-      setPendingRiderEdits(snap.itemsByTab.rider_edits);
+      setPendingMerchantEdits(canSeeEditRequests ? snap.itemsByTab.merchant_edits : []);
+      setPendingRiderEdits(canSeeEditRequests ? snap.itemsByTab.rider_edits : []);
       if (canViewLedger) {
         try {
           const expSummary = await SystemExpenseService.getRealSystemExpenses(expensePeriod);
@@ -881,6 +889,10 @@ export default function AdminVerifyScreen() {
 
   // Direct Disqualify user from card or modal (ตัดสิทธิ์ / ไม่ผ่านคุณสมบัติ - หายไปเลยทันที)
   const handleDirectDisqualify = async (user: PendingUser, skipConfirm = false) => {
+    if (!canDisqualifyApps) {
+      showAlert('จำกัดสิทธิ์', 'บัญชีของคุณยังไม่ได้รับสิทธิ์ตรวจอนุมัติใบสมัครร้านค้าและไรเดอร์');
+      return;
+    }
     const doDisqualify = async () => {
       try {
         setProcessingId(user.user_id);
@@ -898,6 +910,22 @@ export default function AdminVerifyScreen() {
         if (error) {
           throw new Error(error.message || 'ไม่สามารถยกเลิกใบสมัครบนเซิร์ฟเวอร์ได้');
         }
+
+        // Immediately purge KYC document photos from Storage (Rule 16A — permanent disqualify only)
+        void (async () => {
+          try {
+            const { data: purgeData } = await supabase.rpc('fn_admin_purge_user_kyc_photos', {
+              p_user_id: user.user_id,
+              p_reason: 'rule_16a_disqualify',
+            });
+            const paths = Array.isArray((purgeData as any)?.deleted_paths)
+              ? ((purgeData as any).deleted_paths as string[])
+              : [];
+            if (paths.length > 0) {
+              await StorageUploadService.purgeKycStoragePaths(paths);
+            }
+          } catch {}
+        })();
 
         // 2. Remove from in-memory state immediately so UI updates with 0 lag
         setPendingUsers((prev) => prev.filter((u) => u.user_id !== user.user_id));
@@ -973,11 +1001,12 @@ export default function AdminVerifyScreen() {
     const reasonToSave =
       userRejectionReason.trim() || 'เอกสารภาพถ่ายไม่ชัดเจน หรือข้อมูลไม่ครบถ้วนตามเงื่อนไข กรุณาแก้ไขและส่งใหม่';
 
-    // If reason is "ไม่ผ่านคุณสมบัติ", "ตัดสิทธิ์", or "ยกเลิก", execute disqualify directly without revision!
+    // If reason is "ไม่ผ่านคุณสมบัติ", "ตัดสิทธิ์", or "ยกเลิก", execute disqualify directly only when permitted
     if (
-      reasonToSave.includes('ไม่ผ่านคุณสมบัติ') ||
-      reasonToSave.includes('ตัดสิทธิ์') ||
-      reasonToSave.includes('ยกเลิก')
+      canDisqualifyApps &&
+      (reasonToSave.includes('ไม่ผ่านคุณสมบัติ') ||
+        reasonToSave.includes('ตัดสิทธิ์') ||
+        reasonToSave.includes('ยกเลิก'))
     ) {
       await handleDirectDisqualify(targetUserForReject, true);
       return;
@@ -987,9 +1016,9 @@ export default function AdminVerifyScreen() {
       setProcessingId(targetUserForReject.user_id);
 
       const { error } = await withActionTimeout(
-        supabase.rpc('fn_admin_verify_user', {
+        supabase.rpc('fn_admin_request_application_revision', {
           p_user_id: targetUserForReject.user_id,
-          p_approve: false,
+          p_reason: reasonToSave,
         }),
         15000,
         'การเชื่อมต่อเซิร์ฟเวอร์ใช้เวลานานเกินไป กรุณาลองใหม่อีกครั้ง'
@@ -1001,21 +1030,7 @@ export default function AdminVerifyScreen() {
       const targetRole = targetUserForReject.role;
       const targetUid = targetUserForReject.user_id;
 
-      // Immediately purge KYC document photos from Storage (Rule 16A — PDPA & cost savings)
-      void (async () => {
-        try {
-          const { data: purgeData } = await supabase.rpc('fn_admin_purge_user_kyc_photos', {
-            p_user_id: targetUid,
-            p_reason: 'rule_16a_reject',
-          });
-          const paths = Array.isArray((purgeData as any)?.deleted_paths)
-            ? ((purgeData as any).deleted_paths as string[])
-            : [];
-          if (paths.length > 0) {
-            await StorageUploadService.purgeKycStoragePaths(paths);
-          }
-        } catch {}
-      })();
+      // Note: Do NOT purge KYC photos or suspend user on "ขอให้แก้ไข" — keep pending so applicant can re-upload & be reviewed.
 
       setUserRejectModalVisible(false);
       setTargetUserForReject(null);
@@ -1055,7 +1070,7 @@ export default function AdminVerifyScreen() {
   // Disqualify User Application from modal button
   const handleConfirmDisqualifyUser = async () => {
     if (!targetUserForReject) return;
-    await handleDirectDisqualify(targetUserForReject, true);
+    await handleDirectDisqualify(targetUserForReject, false);
   };
 
   // Pick transfer slip photo for Super Admin withdrawal proof
@@ -1406,6 +1421,25 @@ export default function AdminVerifyScreen() {
             </TouchableOpacity>
           )}
           <TouchableOpacity
+            onPress={() => router.push('/(admin)/policy-guide' as any)}
+            style={{
+              paddingHorizontal: 9,
+              paddingVertical: 7,
+              borderRadius: 10,
+              backgroundColor: '#E0F2FE',
+              borderWidth: 1,
+              borderColor: '#7DD3FC',
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 4,
+            }}
+            accessibilityLabel="คู่มือกฎ & เกณฑ์การเคลม"
+            activeOpacity={0.8}
+          >
+            <TabIcon name="book" size={14} color="#0369A1" />
+            <Text style={{ color: '#0369A1', fontSize: 12, fontWeight: '800' }}>กฎ</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
             onPress={() => {
               setRefreshing(true);
               loadData();
@@ -1415,6 +1449,40 @@ export default function AdminVerifyScreen() {
           >
             <WhiteRefreshIcon size={18} color="#0F172A" />
           </TouchableOpacity>
+          {isOwnHomeRoute ? (
+            <TouchableOpacity
+              onPress={async () => {
+                await signOut();
+                router.replace('/(auth)/login');
+              }}
+              style={{
+                paddingHorizontal: 10,
+                paddingVertical: 7,
+                borderRadius: 10,
+                backgroundColor: '#FEE2E2',
+                borderWidth: 1,
+                borderColor: '#FCA5A5',
+              }}
+              activeOpacity={0.8}
+            >
+              <Text style={{ color: '#DC2626', fontSize: 12, fontWeight: '800' }}>ออกจากระบบ</Text>
+            </TouchableOpacity>
+          ) : !isSuperAdmin ? (
+            <TouchableOpacity
+              onPress={() => router.replace(getDefaultAdminRoute(adminAccess) as any)}
+              style={{
+                paddingHorizontal: 10,
+                paddingVertical: 7,
+                borderRadius: 10,
+                backgroundColor: '#F1F5F9',
+                borderWidth: 1,
+                borderColor: '#CBD5E1',
+              }}
+              activeOpacity={0.8}
+            >
+              <Text style={{ color: '#0F172A', fontSize: 12, fontWeight: '800' }}>← หน้าหลัก</Text>
+            </TouchableOpacity>
+          ) : null}
         </View>
       </View>
 
@@ -1481,45 +1549,49 @@ export default function AdminVerifyScreen() {
             </View>
           </TouchableOpacity>
 
-          {/* Tab 3: ขอแก้ข้อมูลร้าน */}
-          <TouchableOpacity
-            style={[styles.tabBtn, activeTab === 'merchant_edits' && styles.tabBtnActive]}
-            onPress={() => setActiveTab('merchant_edits')}
-            activeOpacity={0.8}
-          >
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <TabIcon name="edit" color={activeTab === 'merchant_edits' ? '#000000' : '#0F172A'} size={14} />
-              <Text
-                style={[
-                  styles.tabBtnText,
-                  activeTab === 'merchant_edits' && styles.tabBtnTextActive,
-                ]}
-              >
-                ขอแก้ข้อมูลร้าน ({pendingMerchantEdits.length})
-              </Text>
-              {renderTabUnseenBadge('merchant_edits')}
-            </View>
-          </TouchableOpacity>
+          {/* Tab 3: ขอแก้ข้อมูลร้าน (เฉพาะ Super Admin) */}
+          {canSeeEditRequests && (
+            <TouchableOpacity
+              style={[styles.tabBtn, activeTab === 'merchant_edits' && styles.tabBtnActive]}
+              onPress={() => setActiveTab('merchant_edits')}
+              activeOpacity={0.8}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <TabIcon name="edit" color={activeTab === 'merchant_edits' ? '#000000' : '#0F172A'} size={14} />
+                <Text
+                  style={[
+                    styles.tabBtnText,
+                    activeTab === 'merchant_edits' && styles.tabBtnTextActive,
+                  ]}
+                >
+                  ขอแก้ข้อมูลร้าน ({pendingMerchantEdits.length})
+                </Text>
+                {renderTabUnseenBadge('merchant_edits')}
+              </View>
+            </TouchableOpacity>
+          )}
 
-          {/* Tab 4: ขอแก้ข้อมูลไรเดอร์ */}
-          <TouchableOpacity
-            style={[styles.tabBtn, activeTab === 'rider_edits' && styles.tabBtnActive]}
-            onPress={() => setActiveTab('rider_edits')}
-            activeOpacity={0.8}
-          >
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <TabIcon name="scooter" color={activeTab === 'rider_edits' ? '#000000' : '#0F172A'} size={14} />
-              <Text
-                style={[
-                  styles.tabBtnText,
-                  activeTab === 'rider_edits' && styles.tabBtnTextActive,
-                ]}
-              >
-                ขอแก้ข้อมูลไรเดอร์ ({pendingRiderEdits.length})
-              </Text>
-              {renderTabUnseenBadge('rider_edits')}
-            </View>
-          </TouchableOpacity>
+          {/* Tab 4: ขอแก้ข้อมูลไรเดอร์ (เฉพาะ Super Admin) */}
+          {canSeeEditRequests && (
+            <TouchableOpacity
+              style={[styles.tabBtn, activeTab === 'rider_edits' && styles.tabBtnActive]}
+              onPress={() => setActiveTab('rider_edits')}
+              activeOpacity={0.8}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <TabIcon name="scooter" color={activeTab === 'rider_edits' ? '#000000' : '#0F172A'} size={14} />
+                <Text
+                  style={[
+                    styles.tabBtnText,
+                    activeTab === 'rider_edits' && styles.tabBtnTextActive,
+                  ]}
+                >
+                  ขอแก้ข้อมูลไรเดอร์ ({pendingRiderEdits.length})
+                </Text>
+                {renderTabUnseenBadge('rider_edits')}
+              </View>
+            </TouchableOpacity>
+          )}
 
           {/* Tab 5: แจ้งถอนเงิน (Super Admin / Owner เท่านั้น) */}
           {canApproveWithdrawals && (
@@ -1778,25 +1850,27 @@ export default function AdminVerifyScreen() {
 
                       {/* Quick Action Buttons */}
                       <View style={styles.actionsRow}>
-                        <TouchableOpacity
-                          style={{
-                            backgroundColor: '#FEE2E2',
-                            borderWidth: 1.5,
-                            borderColor: '#DC2626',
-                            paddingHorizontal: 12,
-                            paddingVertical: 10,
-                            borderRadius: 8,
-                            justifyContent: 'center',
-                            alignItems: 'center',
-                          }}
-                          disabled={isProcessing}
-                          onPress={() => handleDirectDisqualify(m)}
-                          activeOpacity={0.8}
-                        >
-                          <Text style={{ color: '#DC2626', fontSize: 12, fontWeight: '800' }}>
-                            🚫 ไม่ผ่าน / ลบทิ้ง
-                          </Text>
-                        </TouchableOpacity>
+                        {canDisqualifyApps && (
+                          <TouchableOpacity
+                            style={{
+                              backgroundColor: '#FEE2E2',
+                              borderWidth: 1.5,
+                              borderColor: '#DC2626',
+                              paddingHorizontal: 12,
+                              paddingVertical: 10,
+                              borderRadius: 8,
+                              justifyContent: 'center',
+                              alignItems: 'center',
+                            }}
+                            disabled={isProcessing}
+                            onPress={() => handleDirectDisqualify(m)}
+                            activeOpacity={0.8}
+                          >
+                            <Text style={{ color: '#DC2626', fontSize: 12, fontWeight: '800' }}>
+                              🚫 ไม่ผ่าน / ลบทิ้ง
+                            </Text>
+                          </TouchableOpacity>
+                        )}
 
                         <TouchableOpacity
                           style={[
@@ -1979,25 +2053,27 @@ export default function AdminVerifyScreen() {
                       </View>
 
                       <View style={styles.actionsRow}>
-                        <TouchableOpacity
-                          style={{
-                            backgroundColor: '#FEE2E2',
-                            borderWidth: 1.5,
-                            borderColor: '#DC2626',
-                            paddingHorizontal: 12,
-                            paddingVertical: 10,
-                            borderRadius: 8,
-                            justifyContent: 'center',
-                            alignItems: 'center',
-                          }}
-                          disabled={isProcessing}
-                          onPress={() => handleDirectDisqualify(r)}
-                          activeOpacity={0.8}
-                        >
-                          <Text style={{ color: '#DC2626', fontSize: 12, fontWeight: '800' }}>
-                            🚫 ไม่ผ่าน / ลบทิ้ง
-                          </Text>
-                        </TouchableOpacity>
+                        {canDisqualifyApps && (
+                          <TouchableOpacity
+                            style={{
+                              backgroundColor: '#FEE2E2',
+                              borderWidth: 1.5,
+                              borderColor: '#DC2626',
+                              paddingHorizontal: 12,
+                              paddingVertical: 10,
+                              borderRadius: 8,
+                              justifyContent: 'center',
+                              alignItems: 'center',
+                            }}
+                            disabled={isProcessing}
+                            onPress={() => handleDirectDisqualify(r)}
+                            activeOpacity={0.8}
+                          >
+                            <Text style={{ color: '#DC2626', fontSize: 12, fontWeight: '800' }}>
+                              🚫 ไม่ผ่าน / ลบทิ้ง
+                            </Text>
+                          </TouchableOpacity>
+                        )}
 
                         <TouchableOpacity
                           style={[
@@ -2037,7 +2113,7 @@ export default function AdminVerifyScreen() {
           )}
 
           {/* TAB 3: ขอแก้ข้อมูลร้านค้า (Merchant Profile Edits) */}
-          {activeTab === 'merchant_edits' && (
+          {activeTab === 'merchant_edits' && canSeeEditRequests && (
             <>
               {pendingMerchantEdits.length === 0 ? (
                 <View style={styles.emptyContainer}>
@@ -2277,7 +2353,7 @@ export default function AdminVerifyScreen() {
           )}
 
           {/* TAB 4: ขอแก้ข้อมูลไรเดอร์ */}
-          {activeTab === 'rider_edits' && (
+          {activeTab === 'rider_edits' && canSeeEditRequests && (
             <>
               {pendingRiderEdits.length === 0 ? (
                 <View style={styles.emptyContainer}>
@@ -4056,28 +4132,30 @@ export default function AdminVerifyScreen() {
 
             {/* Sticky Action Footer */}
             <View style={[styles.auditModalFooter, { paddingBottom: sheetBottomPad }]}>
-              <TouchableOpacity
-                style={{
-                  backgroundColor: '#FEE2E2',
-                  borderWidth: 1.5,
-                  borderColor: '#DC2626',
-                  paddingHorizontal: 12,
-                  paddingVertical: 12,
-                  borderRadius: 10,
-                  justifyContent: 'center',
-                  alignItems: 'center',
-                }}
-                onPress={() => {
-                  if (selectedUserForAudit) {
-                    handleDirectDisqualify(selectedUserForAudit);
-                  }
-                }}
-                activeOpacity={0.8}
-              >
-                <Text style={{ color: '#DC2626', fontSize: 13, fontWeight: '800' }}>
-                  🚫 ไม่ผ่าน / ลบทิ้ง
-                </Text>
-              </TouchableOpacity>
+              {canDisqualifyApps && (
+                <TouchableOpacity
+                  style={{
+                    backgroundColor: '#FEE2E2',
+                    borderWidth: 1.5,
+                    borderColor: '#DC2626',
+                    paddingHorizontal: 12,
+                    paddingVertical: 12,
+                    borderRadius: 10,
+                    justifyContent: 'center',
+                    alignItems: 'center',
+                  }}
+                  onPress={() => {
+                    if (selectedUserForAudit) {
+                      handleDirectDisqualify(selectedUserForAudit);
+                    }
+                  }}
+                  activeOpacity={0.8}
+                >
+                  <Text style={{ color: '#DC2626', fontSize: 13, fontWeight: '800' }}>
+                    🚫 ไม่ผ่าน / ลบทิ้ง
+                  </Text>
+                </TouchableOpacity>
+              )}
               <TouchableOpacity
                 style={[
                   styles.modalRejectBtn,
@@ -4314,45 +4392,47 @@ export default function AdminVerifyScreen() {
             />
 
             {/* Option: ไม่ผ่านคุณสมบัติ (ยกเลิกแล้วหายไปเลย ไม่ต้องระบุเหตุผล) */}
-            <View
-              style={{
-                marginTop: 12,
-                marginBottom: 12,
-                paddingTop: 12,
-                borderTopWidth: 1,
-                borderTopColor: '#E2E8F0',
-              }}
-            >
-              <Text style={{ color: '#475569', fontSize: 11, marginBottom: 8, fontWeight: '600' }}>
-                หรือ หากผู้สมัครขาดคุณสมบัติ / ไม่ผ่านเกณฑ์ (ยกเลิกถาวร):
-              </Text>
-              <TouchableOpacity
+            {canDisqualifyApps && (
+              <View
                 style={{
-                  backgroundColor: '#FEE2E2',
-                  borderWidth: 1.5,
-                  borderColor: '#DC2626',
-                  borderRadius: 8,
-                  paddingVertical: 10,
-                  paddingHorizontal: 12,
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: 8,
+                  marginTop: 12,
+                  marginBottom: 12,
+                  paddingTop: 12,
+                  borderTopWidth: 1,
+                  borderTopColor: '#E2E8F0',
                 }}
-                onPress={handleConfirmDisqualifyUser}
-                activeOpacity={0.8}
               >
-                <Text style={{ fontSize: 16 }}>🚫</Text>
-                <View style={{ alignItems: 'center' }}>
-                  <Text style={{ color: '#DC2626', fontSize: 13, fontWeight: '800' }}>
-                    ไม่ผ่านคุณสมบัติ (ยกเลิกแล้วนำออกจากรายการทันที)
-                  </Text>
-                  <Text style={{ color: '#475569', fontSize: 10, marginTop: 1 }}>
-                    ไม่ต้องระบุเหตุผล • ตัดสิทธิ์และลบใบสมัครออกจากหน้านี้ทันที
-                  </Text>
-                </View>
-              </TouchableOpacity>
-            </View>
+                <Text style={{ color: '#475569', fontSize: 11, marginBottom: 8, fontWeight: '600' }}>
+                  หรือ หากผู้สมัครขาดคุณสมบัติ / ไม่ผ่านเกณฑ์ (ยกเลิกถาวร):
+                </Text>
+                <TouchableOpacity
+                  style={{
+                    backgroundColor: '#FEE2E2',
+                    borderWidth: 1.5,
+                    borderColor: '#DC2626',
+                    borderRadius: 8,
+                    paddingVertical: 10,
+                    paddingHorizontal: 12,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 8,
+                  }}
+                  onPress={handleConfirmDisqualifyUser}
+                  activeOpacity={0.8}
+                >
+                  <Text style={{ fontSize: 16 }}>🚫</Text>
+                  <View style={{ alignItems: 'center' }}>
+                    <Text style={{ color: '#DC2626', fontSize: 13, fontWeight: '800' }}>
+                      ไม่ผ่านคุณสมบัติ (ยกเลิกแล้วนำออกจากรายการทันที)
+                    </Text>
+                    <Text style={{ color: '#475569', fontSize: 10, marginTop: 1 }}>
+                      ไม่ต้องระบุเหตุผล • ตัดสิทธิ์และลบใบสมัครออกจากหน้านี้ทันที
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+              </View>
+            )}
 
             <View style={styles.rejectModalBtns}>
               <TouchableOpacity

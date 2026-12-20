@@ -7,6 +7,7 @@ import {
   ScrollView,
   TouchableOpacity,
   Platform,
+  AppState,
   ActivityIndicator,
   RefreshControl,
   TextInput,
@@ -18,6 +19,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { supabase } from '../../src/lib/supabase';
 import { useAuth } from '../../src/context/AuthContext';
+import { getDefaultAdminRoute } from '../../src/utils/adminRoleGuard';
 import { DemoStore } from '../../src/services/demoStore';
 import { FleetService, FleetRider, FleetShop, DispatchMessage } from '../../src/services/fleetService';
 import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
@@ -83,6 +85,7 @@ export default function AdminDashboardScreen() {
   const router = useRouter();
   const { signOut, profile, adminAccess } = useAuth();
   const isInvestorOnly = adminAccess?.sub_role === 'investor';
+  const isNotSuperAdmin = Boolean(adminAccess && adminAccess.sub_role !== 'super_admin');
   const sheetBottomPad = useSafeSheetPadding(16);
   const scrollRef = useRef<any>(null);
   const modalScrollRef = useRef<any>(null);
@@ -255,14 +258,18 @@ export default function AdminDashboardScreen() {
     return riders.length > 0 ? riders.filter((r) => r.status !== 'offline').length : stats.online_riders;
   }, [riders, stats.online_riders]);
 
+  const openShopsCount = useMemo(() => {
+    return shops.length > 0 ? shops.filter((s) => s.is_open).length : stats.open_merchants;
+  }, [shops, stats.open_merchants]);
+
   const handleHomePress = () => {
     scrollRef.current?.scrollTo({ y: 0, animated: true });
     loadDashboard();
   };
 
   useEffect(() => {
-    if (isInvestorOnly) {
-      router.replace('/(admin)/investor' as any);
+    if (isNotSuperAdmin) {
+      router.replace(getDefaultAdminRoute(adminAccess) as any);
       return;
     }
     loadDashboard();
@@ -305,7 +312,7 @@ export default function AdminDashboardScreen() {
       unsubAttention();
     };
   }, [
-    isInvestorOnly,
+    isNotSuperAdmin,
     adminAccess?.user_id,
     adminAccess?.sub_role,
     adminAccess?.is_active,
@@ -313,6 +320,23 @@ export default function AdminDashboardScreen() {
     (adminAccess?.area_scope?.district_codes || []).join(','),
     zoneFilterKey,
   ]);
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active' && !isNotSuperAdmin) {
+        loadDashboard();
+      }
+    });
+    return () => {
+      sub.remove();
+    };
+  }, [isNotSuperAdmin]);
+
+  useEffect(() => {
+    if (showMapModal && !isNotSuperAdmin) {
+      loadDashboard();
+    }
+  }, [showMapModal, isNotSuperAdmin]);
 
   const loadDashboard = async () => {
     if (adminAccess?.sub_role === 'investor') {
@@ -466,6 +490,7 @@ export default function AdminDashboardScreen() {
       setSelectedShop((prev) => shopsList.find((s) => prev && s.id === prev.id) || shopsList[0] || null);
 
       const onlineCount = ridersList.filter((r) => r.status !== 'offline').length;
+      const openShopsLiveCount = shopsList.filter((s) => s.is_open).length;
 
       // Load real-time pending merchants & riders for approval alerts (scoped by role & zone)
       let mCount = 0;
@@ -561,7 +586,7 @@ export default function AdminDashboardScreen() {
         year_tax: yearTax,
         year_net: yearNet,
         online_riders: onlineCount,
-        open_merchants: shopsList.length,
+        open_merchants: openShopsLiveCount,
         pending_approvals: mCount + rCount + localEditsCount + localRiderEditsCount,
         problem_orders: openComplaintTicketsCount,
         unpaid_slips: unpaidSlipsCount,
@@ -1037,6 +1062,14 @@ export default function AdminDashboardScreen() {
           },
         ]
       : []),
+    {
+      id: 'policy-guide',
+      label: 'คู่มือกฎ & เคลม',
+      icon: 'book' as TabIconName,
+      iconColor: '#0369A1',
+      tileBg: '#E0F2FE',
+      onPress: () => router.push('/(admin)/policy-guide' as any),
+    },
     ...(canLedger || canComplaints
       ? [
           {
@@ -1132,7 +1165,7 @@ export default function AdminDashboardScreen() {
       : zoneFilter.label
     : formatAdminAreaScope(adminAccess?.area_scope);
 
-  if (isInvestorOnly) return null;
+  if (isNotSuperAdmin || isInvestorOnly) return null;
 
   return (
     <SafeAreaView edges={['top']} style={[styles.safeContainer, styles.hubSafeContainer]}>
@@ -1258,7 +1291,7 @@ export default function AdminDashboardScreen() {
               >
                 <Text style={styles.hubMorningLabel}>ยอดเข้าใช้งาน</Text>
                 <Text style={styles.hubMorningVal}>
-                  {shops.length} <Text style={styles.hubMorningUnit}>ร้าน</Text> •{' '}
+                  {openShopsCount} <Text style={styles.hubMorningUnit}>ร้าน</Text> •{' '}
                   {onlineRidersCount} <Text style={styles.hubMorningUnit}>ไรเดอร์</Text>
                 </Text>
                 <Text style={styles.hubMorningHint}>เปิดแผนที่ฟลีทสด ›</Text>
@@ -1422,7 +1455,7 @@ export default function AdminDashboardScreen() {
               onPress={() => handleTabChange('shops')}
             >
               <Text style={[styles.tabText, mapTab === 'shops' && styles.tabTextActive]}>
-                🏪 ร้านค้า ({shops.length})
+                🏪 ร้านค้า ({openShopsCount}/{shops.length})
               </Text>
             </TouchableOpacity>
             <TouchableOpacity
@@ -1430,7 +1463,7 @@ export default function AdminDashboardScreen() {
               onPress={() => handleTabChange('all')}
             >
               <Text style={[styles.tabText, mapTab === 'all' && styles.tabTextActive]}>
-                🌐 ทั้งหมด ({riders.length + shops.length})
+                🌐 ทั้งหมด ({onlineRidersCount + openShopsCount}/{riders.length + shops.length})
               </Text>
             </TouchableOpacity>
           </View>
@@ -1448,8 +1481,8 @@ export default function AdminDashboardScreen() {
                 {mapTab === 'riders'
                   ? `🛵 แผนที่ Google สดเฉพาะไรเดอร์ (${onlineRidersCount}/${riders.length} คันออนไลน์)`
                   : mapTab === 'shops'
-                  ? `🏪 แผนที่ Google สดเฉพาะร้านค้า (${shops.length} ร้านพาร์ทเนอร์)`
-                  : `🌐 แผนที่ Google สดรวมทุกคน (${riders.length + shops.length} จุดออนไลน์)`}
+                  ? `🏪 แผนที่ Google สดเฉพาะร้านค้า (${openShopsCount}/${shops.length} ร้านเปิดอยู่)`
+                  : `🌐 แผนที่ Google สดรวมทุกคน (${onlineRidersCount + openShopsCount}/${riders.length + shops.length} ออนไลน์)`}
               </Text>
             </TouchableOpacity>
             <TouchableOpacity
@@ -1476,8 +1509,8 @@ export default function AdminDashboardScreen() {
                         ? mapTab === 'riders'
                           ? `🛵 แผนที่พิกัดสดเฉพาะไรเดอร์ (${onlineRidersCount}/${riders.length} คัน)`
                           : mapTab === 'shops'
-                          ? `🏪 แผนที่พิกัดสดเฉพาะร้านค้า (${shops.length} ร้านค้า)`
-                          : `🌐 แผนที่พิกัดสดรวมทุกคน (${riders.length + shops.length} จุด)`
+                          ? `🏪 แผนที่พิกัดสดเฉพาะร้านค้า (${openShopsCount}/${shops.length} ร้านเปิดอยู่)`
+                          : `🌐 แผนที่พิกัดสดรวมทุกคน (${onlineRidersCount + openShopsCount}/${riders.length + shops.length} ออนไลน์)`
                         : activeTitle}
                     </Text>
                     <Text style={styles.mapCoordsText}>
@@ -1487,7 +1520,7 @@ export default function AdminDashboardScreen() {
                         ? mapTab === 'riders'
                           ? `แสดงเฉพาะตำแหน่งไรเดอร์ ${onlineRidersCount} คันที่ออนไลน์อยู่บน Google Maps`
                           : mapTab === 'shops'
-                          ? `แสดงเฉพาะตำแหน่งร้านค้าพาร์ทเนอร์ ${shops.length} ร้านบน Google Maps`
+                          ? `แสดงตำแหน่งร้านค้าพาร์ทเนอร์ (เปิดอยู่ ${openShopsCount}/${shops.length} ร้าน)`
                           : `ออนไลน์ในแมพจริงบน Google พร้อมเรดาร์สัญญาณสด (กด "ชี้พิกัด" เพื่อซูมเจาะจง)`
                         : `พิกัด GPS: ${activeLat.toFixed(4)}, ${activeLng.toFixed(4)}`}
                     </Text>
@@ -1672,33 +1705,48 @@ export default function AdminDashboardScreen() {
             {(mapTab === 'shops' || mapTab === 'all') && (
               <View style={styles.fleetListSection}>
                 <View style={styles.listSectionHeader}>
-                  <Text style={styles.listSectionTitle}>🏪 ร้านค้าพาร์ทเนอร์ในระบบ ({shops.length} ร้าน)</Text>
+                  <Text style={styles.listSectionTitle}>🏪 ร้านค้าพาร์ทเนอร์ในระบบ ({openShopsCount}/{shops.length} เปิดร้าน)</Text>
                   <Text style={styles.listSectionHint}>คลิกเลือกเพื่อดูพิกัดร้านบนแผนที่</Text>
                 </View>
 
                 {shops.map((s) => {
                   const isSelected = selectedShop?.id === s.id;
                   const isFocused = focusTarget?.type === 'shop' && focusTarget.id === s.id;
+                  const isClosed = !s.is_open;
                   return (
                     <View
                       key={`shop-${s.id}`}
-                      style={[styles.itemCard, (isFocused || isSelected) && styles.itemCardSelected]}
+                      style={[
+                        styles.itemCard,
+                        (isFocused || isSelected) && styles.itemCardSelected,
+                        isClosed && { borderColor: '#E2E8F0', opacity: 0.8 },
+                      ]}
                     >
                       <View style={styles.itemHeader}>
                         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
-                          <View style={styles.shopAvatarBadge}>
+                          <View style={[styles.shopAvatarBadge, isClosed && { backgroundColor: '#F1F5F9' }]}>
                             <Text style={styles.riderAvatarText}>🏪</Text>
                           </View>
                           <View style={{ flex: 1 }}>
-                            <Text style={styles.itemTitle}>{s.name}</Text>
+                            <Text style={[styles.itemTitle, isClosed && { color: '#475569' }]}>{s.name}</Text>
                             <Text style={styles.itemMeta}>
                               หมวดหมู่: {s.category} • <Text style={{ color: '#B45309' }}>★</Text> {s.rating}
                             </Text>
                           </View>
                         </View>
-                        <View style={[styles.statusPill, styles.statusPillGreen]}>
-                          <Text style={[styles.statusPillText, styles.statusPillTextGreen]}>
-                            เปิดให้บริการ
+                        <View
+                          style={[
+                            styles.statusPill,
+                            isClosed ? styles.statusPillRed : styles.statusPillGreen,
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.statusPillText,
+                              isClosed ? styles.statusPillTextRed : styles.statusPillTextGreen,
+                            ]}
+                          >
+                            {isClosed ? 'ปิดร้าน' : 'เปิดให้บริการ'}
                           </Text>
                         </View>
                       </View>

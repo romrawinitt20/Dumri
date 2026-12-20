@@ -13,6 +13,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { useAuth } from '../../src/context/AuthContext';
+import { getDefaultAdminRoute } from '../../src/utils/adminRoleGuard';
 import { TabIcon } from '../../src/components/TabIcon';
 import { CompactSelectDropdown } from '../../src/components/CompactSelectDropdown';
 import { DumriPolicyModal } from '../../src/components/DumriPolicyModal';
@@ -172,9 +173,9 @@ export default function AdminRegulatoryComplianceScreen() {
           <Text style={styles.deniedTitle}>จำกัดสิทธิ์เฉพาะผู้ดูแลบัญชี / Super Admin</Text>
           <TouchableOpacity
             style={styles.primaryBtn}
-            onPress={() => router.replace('/(admin)' as any)}
+            onPress={() => router.replace(getDefaultAdminRoute(adminAccess) as any)}
           >
-            <Text style={styles.primaryBtnText}>กลับศูนย์ควบคุม</Text>
+            <Text style={styles.primaryBtnText}>กลับหน้าหลักของคุณ</Text>
           </TouchableOpacity>
         </View>
       </SafeAreaView>
@@ -187,7 +188,7 @@ export default function AdminRegulatoryComplianceScreen() {
       <View style={styles.topHeader}>
         <TouchableOpacity
           style={styles.backBtn}
-          onPress={() => router.replace('/(admin)' as any)}
+          onPress={() => router.replace(getDefaultAdminRoute(adminAccess) as any)}
           activeOpacity={0.75}
         >
           <Text style={styles.backArrow}>←</Text>

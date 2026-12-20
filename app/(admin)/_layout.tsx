@@ -21,9 +21,13 @@ import { ComplaintService } from '../../src/services/complaintService';
 import { ProductionAutonomousEnterpriseDaemon } from '../../src/services/productionAutonomousEnterpriseDaemon';
 import { getSafeTabBarPaddingBottom } from '../../src/hooks/useSafeSheetPadding';
 import { isRoleAllowedInCurrentApp, isSingleRoleApp } from '../../src/config/appVariant';
-import { isAllowedInvestorPathname } from '../../src/utils/adminRoleGuard';
+import {
+  getDefaultAdminRoute,
+  isAllowedAdminPathname,
+  isAllowedInvestorPathname,
+} from '../../src/utils/adminRoleGuard';
 
-const FULLSCREEN_SUB_ROUTES = new Set(['settings', 'compliance', 'admins', 'community-sos', 'hq']);
+const FULLSCREEN_SUB_ROUTES = new Set(['settings', 'compliance', 'community-sos', 'hq', 'policy-guide']);
 
 export default function AdminTabsLayout() {
   const { session, profile, adminAccess, adminAccessLoading, loading, signOut } = useAuth();
@@ -32,8 +36,11 @@ export default function AdminTabsLayout() {
   const [pendingVerifyCount, setPendingVerifyCount] = useState<number>(0);
   const [openComplaintsCount, setOpenComplaintsCount] = useState<number>(0);
 
+  const isSuperAdmin = adminAccess?.sub_role === 'super_admin';
+  const isAreaSupervisor = adminAccess?.sub_role === 'area_supervisor';
   const isInvestorOnly = adminAccess?.sub_role === 'investor';
   const isInvestorAllowedPath = isAllowedInvestorPathname(pathname, adminAccess);
+  const isAllowedPath = isAllowedAdminPathname(pathname, adminAccess);
 
   const canAppUsage = AdminManagementService.hasCapability(adminAccess, 'view_app_usage');
   const canVerify = AdminManagementService.hasCapability(adminAccess, 'verify_entities');
@@ -41,6 +48,7 @@ export default function AdminTabsLayout() {
   const canComplaints = AdminManagementService.hasCapability(adminAccess, 'handle_complaints');
   const canLedger = AdminManagementService.hasCapability(adminAccess, 'view_ledger');
   const canAdmins = AdminManagementService.hasCapability(adminAccess, 'manage_admins');
+  const canAreaAdmins = AdminManagementService.hasCapability(adminAccess, 'manage_area_admins');
 
   useEffect(() => {
     if (loading) return;
@@ -150,11 +158,10 @@ export default function AdminTabsLayout() {
 
   useEffect(() => {
     if (loading || adminAccessLoading || !adminAccess?.is_active) return;
-    if (!isInvestorOnly) return;
-    if (!isInvestorAllowedPath) {
-      router.replace('/(admin)/investor' as any);
+    if (!isAllowedPath) {
+      router.replace(getDefaultAdminRoute(adminAccess) as any);
     }
-  }, [loading, adminAccessLoading, adminAccess?.is_active, isInvestorOnly, isInvestorAllowedPath, router]);
+  }, [loading, adminAccessLoading, adminAccess?.is_active, isAllowedPath, adminAccess, router]);
 
   // Start Autonomous Enterprise HQ Daemon ONLY for active Super Admin sessions (with cleanup on sign-out/unmount)
   useEffect(() => {
@@ -247,7 +254,7 @@ export default function AdminTabsLayout() {
       : []),
   ];
 
-  // Clean Bottom Bar (up to 5 tabs for delegated investors, zero hidden-tab redirects!)
+  // Clean Bottom Bar — strict least-privilege tabs per role (Super Admin sees full control center only)
   const visibleBottomTabs: Array<{
     name: string;
     label: string;
@@ -276,50 +283,102 @@ export default function AdminTabsLayout() {
         },
         ...investorDelegatedTabs,
       ]
+    : isSuperAdmin
+    ? [
+        {
+          name: 'index',
+          label: 'ศูนย์ควบคุม',
+          icon: 'dashboard',
+        },
+        {
+          name: 'investors-manage',
+          label: 'รายงานผู้ถือหุ้น',
+          icon: 'shareholders' as TabIconName,
+        },
+        {
+          name: 'verify',
+          label: 'ตรวจ & โอน',
+          icon: 'verifyPayout' as TabIconName,
+          badge: pendingVerifyCount > 0 ? pendingVerifyCount : undefined,
+        },
+        {
+          name: 'ledger',
+          label: 'บัญชี & ภาษี',
+          icon: 'ledgerTax' as TabIconName,
+        },
+      ]
+    : isAreaSupervisor
+    ? [
+        ...(canAreaAdmins
+          ? [
+              {
+                name: 'admins',
+                label: 'ทีมพื้นที่',
+                icon: 'shield' as TabIconName,
+              },
+            ]
+          : []),
+        ...(canVerify
+          ? [
+              {
+                name: 'verify',
+                label: 'ตรวจสมัคร',
+                icon: 'verifyPayout' as TabIconName,
+                badge: pendingVerifyCount > 0 ? pendingVerifyCount : undefined,
+              },
+            ]
+          : []),
+        ...(canComplaints
+          ? [
+              {
+                name: 'complaints',
+                label: 'ร้องเรียน',
+                icon: 'complaint' as TabIconName,
+                badge: openComplaintsCount > 0 ? openComplaintsCount : undefined,
+              },
+            ]
+          : []),
+        ...(canAppUsage
+          ? [
+              {
+                name: 'app-usage',
+                label: 'ผู้ใช้งาน',
+                icon: 'analytics' as TabIconName,
+              },
+            ]
+          : []),
+      ]
     : [
-    {
-      name: 'index',
-      label: canAdmins ? 'ศูนย์ควบคุม' : 'ภาพรวมโซน',
-      icon: 'dashboard',
-    },
-    ...(canAdmins
-      ? [
-          {
-            name: 'investors-manage',
-            label: 'รายงานผู้ถือหุ้น',
-            icon: 'shareholders' as TabIconName,
-          },
-        ]
-      : []),
-    ...(canVerify || canWithdraw
-      ? [
-          {
-            name: 'verify',
-            label: canWithdraw ? 'ตรวจ & โอน' : 'ตรวจอนุมัติ',
-            icon: 'verifyPayout' as TabIconName,
-            badge: pendingVerifyCount > 0 ? pendingVerifyCount : undefined,
-          },
-        ]
-      : []),
-    ...(canLedger
-      ? [
-          {
-            name: 'ledger',
-            label: 'บัญชี & ภาษี',
-            icon: 'ledgerTax' as TabIconName,
-          },
-        ]
-      : canComplaints
-      ? [
-          {
-            name: 'complaints',
-            label: 'ร้องเรียน',
-            icon: 'complaint' as TabIconName,
-            badge: openComplaintsCount > 0 ? openComplaintsCount : undefined,
-          },
-        ]
-      : []),
-  ];
+        ...(canVerify
+          ? [
+              {
+                name: 'verify',
+                label: 'ตรวจสมัคร',
+                icon: 'verifyPayout' as TabIconName,
+                badge: pendingVerifyCount > 0 ? pendingVerifyCount : undefined,
+              },
+            ]
+          : []),
+        ...(canComplaints
+          ? [
+              {
+                name: 'complaints',
+                label: 'ร้องเรียน',
+                icon: 'complaint' as TabIconName,
+                badge: openComplaintsCount > 0 ? openComplaintsCount : undefined,
+              },
+            ]
+          : []),
+        ...(canAppUsage
+          ? [
+              {
+                name: 'app-usage',
+                label: 'ผู้ใช้งาน',
+                icon: 'analytics' as TabIconName,
+              },
+            ]
+          : []),
+      ];
 
   const visibleTabNames = new Set(visibleBottomTabs.map((t) => t.name));
 
@@ -333,8 +392,13 @@ export default function AdminTabsLayout() {
         const focusedRoute = state.routes[state.index];
         const focusedName = focusedRoute?.name || 'index';
 
-        // Hide bottom bar on dedicated full-screen sub-pages while keeping every route reachable
-        if (FULLSCREEN_SUB_ROUTES.has(focusedName) || !visibleTabNames.has(focusedName)) {
+        // Hide bottom bar on full-screen sub-pages, single-tab workspaces, or Super Admin's /admins screen
+        if (
+          FULLSCREEN_SUB_ROUTES.has(focusedName) ||
+          (focusedName === 'admins' && isSuperAdmin) ||
+          visibleBottomTabs.length <= 1 ||
+          !visibleTabNames.has(focusedName)
+        ) {
           return null;
         }
 
@@ -411,8 +475,9 @@ export default function AdminTabsLayout() {
       <Tabs.Screen name="investor-summary" options={{ title: 'รายรับ-รายจ่าย' }} />
       <Tabs.Screen name="investors-manage" options={{ title: 'รายงานผู้ถือหุ้น' }} />
       <Tabs.Screen name="app-usage" options={{ title: 'ผู้ใช้งาน 3 แอป' }} />
+      <Tabs.Screen name="policy-guide" options={{ title: 'คู่มือกฎ & เคลม' }} />
     </Tabs>
-    {isInvestorOnly && !isInvestorAllowedPath && (
+    {(!isAllowedPath || (isInvestorOnly && !isInvestorAllowedPath)) && (
       <View
         style={[
           StyleSheet.absoluteFill,

@@ -115,6 +115,204 @@ async function resolveOwnerCaller(
   return { ok: true as const, jwt, userClient, dbUser };
 }
 
+function normalizeScopeCodes(raw: any): {
+  mode: "all" | "province" | "districts" | "";
+  provinceCodes: string[];
+  districtCodes: string[];
+} {
+  if (!raw || typeof raw !== "object") {
+    return { mode: "", provinceCodes: [], districtCodes: [] };
+  }
+  const modeRaw = String(raw.mode || "").trim().toLowerCase();
+  const mode: "all" | "province" | "districts" | "" =
+    modeRaw === "all" || modeRaw === "province" || modeRaw === "districts" ? modeRaw : "";
+  const provArr = Array.isArray(raw.province_codes)
+    ? raw.province_codes
+    : raw.province_code
+    ? [raw.province_code]
+    : [];
+  const distArr = Array.isArray(raw.district_codes) ? raw.district_codes : [];
+  const provinceCodes = Array.from(
+    new Set(provArr.map((c: any) => String(c || "").trim()).filter(Boolean))
+  );
+  const districtCodes = Array.from(
+    new Set(distArr.map((c: any) => String(c || "").trim()).filter(Boolean))
+  );
+  return { mode, provinceCodes, districtCodes };
+}
+
+function isAreaScopeSubset(childRaw: any, parentRaw: any): boolean {
+  const child = normalizeScopeCodes(childRaw);
+  const parent = normalizeScopeCodes(parentRaw);
+  if (!child.mode || child.mode === "all") return false;
+  if (child.mode === "province" && child.provinceCodes.length === 0) return false;
+  if (child.mode === "districts" && child.districtCodes.length === 0) return false;
+
+  if (parent.mode === "all") {
+    return true;
+  }
+  if (parent.mode === "province") {
+    if (parent.provinceCodes.length === 0) return false;
+    const parentProvSet = new Set(parent.provinceCodes);
+    if (child.mode === "province") {
+      return child.provinceCodes.every((p) => parentProvSet.has(p));
+    }
+    if (child.mode === "districts") {
+      const provsOk = child.provinceCodes.every((p) => parentProvSet.has(p));
+      const distsOk = child.districtCodes.every(
+        (d) => d.length >= 2 && parentProvSet.has(d.slice(0, 2))
+      );
+      return provsOk && distsOk;
+    }
+    return false;
+  }
+  if (parent.mode === "districts") {
+    if (child.mode !== "districts" || parent.districtCodes.length === 0) return false;
+    const parentDistSet = new Set(parent.districtCodes);
+    return child.districtCodes.every((d) => parentDistSet.has(d));
+  }
+  return false;
+}
+
+function sanitizeStaffPermissions(
+  subRole: "area_supervisor" | "verifier" | "support",
+  rawPerms: any,
+  actor: { isOwner: boolean; adminProfile: { permissions?: Record<string, any> | null } }
+): { ok: true; permissions: Record<string, boolean> } | { ok: false; status: number; error: string } {
+  const input = rawPerms && typeof rawPerms === "object" ? rawPerms : {};
+
+  if (subRole === "area_supervisor") {
+    if (!actor.isOwner) {
+      return {
+        ok: false,
+        status: 403,
+        error: "เฉพาะ Super Admin (Owner) เท่านั้นที่สามารถสร้างหรือแก้ไขหัวหน้าแอดมินพื้นที่ได้",
+      };
+    }
+    const clean: Record<string, boolean> = {
+      "admins.manage_area": true,
+      "users.verify": input["users.verify"] === true,
+      "complaints.manage": input["complaints.manage"] === true,
+      "usage.read": input["usage.read"] === true,
+    };
+    return { ok: true, permissions: clean };
+  }
+
+  const ownerAllowed = [
+    "users.verify",
+    "complaints.manage",
+    "usage.read",
+    "payments.verify",
+    "refunds.resolve",
+    "orders.view",
+  ];
+  const supervisorAllowed = ["users.verify", "complaints.manage", "usage.read"];
+
+  const clean: Record<string, boolean> = {};
+  if (actor.isOwner) {
+    for (const key of ownerAllowed) {
+      clean[key] = input[key] === true;
+    }
+  } else {
+    const actorPerms = actor.adminProfile?.permissions || {};
+    for (const key of Object.keys(input)) {
+      if (input[key] === true && !supervisorAllowed.includes(key)) {
+        return {
+          ok: false,
+          status: 403,
+          error: `หัวหน้าแอดมินพื้นที่ไม่สามารถมอบสิทธิ์ "${key}" ได้`,
+        };
+      }
+    }
+    for (const key of supervisorAllowed) {
+      const requested = input[key] === true;
+      if (requested && actorPerms[key] !== true) {
+        return {
+          ok: false,
+          status: 403,
+          error: `ไม่สามารถมอบสิทธิ์ "${key}" ที่คุณไม่ได้รับมอบหมายได้`,
+        };
+      }
+      clean[key] = requested;
+    }
+  }
+
+  if (
+    !clean["users.verify"] &&
+    !clean["complaints.manage"] &&
+    !clean["usage.read"] &&
+    !clean["payments.verify"]
+  ) {
+    return {
+      ok: false,
+      status: 400,
+      error: "กรุณาเลือกสิทธิ์การทำงานอย่างน้อย 1 รายการ",
+    };
+  }
+  return { ok: true, permissions: clean };
+}
+
+async function resolveAdminManagerCaller(
+  req: Request,
+  url: string,
+  anonKey: string,
+  admin: ReturnType<typeof createClient>
+) {
+  const authHeader = req.headers.get("authorization") || req.headers.get("Authorization") || "";
+  const match = authHeader.match(/^Bearer\s+(.+)$/i);
+  const jwt = match ? match[1].trim() : "";
+  if (!jwt || jwt === anonKey || jwt.startsWith("token-")) {
+    return { ok: false as const, status: 401, error: "กรุณาเข้าสู่ระบบผู้ดูแลระบบก่อนดำเนินการ" };
+  }
+
+  const userClient = createClient(url, anonKey, {
+    global: { headers: { Authorization: `Bearer ${jwt}` } },
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+
+  const { data: authData, error: authErr } = await userClient.auth.getUser(jwt);
+  if (authErr || !authData?.user) {
+    return { ok: false as const, status: 401, error: "เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่อีกครั้ง" };
+  }
+
+  const { data: dbUser } = await admin
+    .from("users")
+    .select("id, auth_uid, full_name, phone, email, role, status")
+    .eq("auth_uid", authData.user.id)
+    .maybeSingle();
+
+  if (!dbUser || dbUser.role !== "admin" || dbUser.status !== "active") {
+    return { ok: false as const, status: 403, error: "ไม่มีสิทธิ์เข้าถึง: ต้องเป็นบัญชีผู้ดูแลระบบที่เปิดใช้งาน" };
+  }
+
+  const { data: adminProfile } = await admin
+    .from("admin_profiles")
+    .select("user_id, admin_level, sub_role, permissions, area_scope, is_active")
+    .eq("user_id", dbUser.id)
+    .maybeSingle();
+
+  if (!adminProfile || !adminProfile.is_active) {
+    return { ok: false as const, status: 403, error: "บัญชีผู้ดูแลระบบถูกระงับหรือยังไม่ได้เปิดสิทธิ์" };
+  }
+
+  const isOwner = adminProfile.admin_level === "owner";
+  const isAreaSupervisor =
+    adminProfile.sub_role === "area_supervisor" &&
+    adminProfile.permissions &&
+    typeof adminProfile.permissions === "object" &&
+    (adminProfile.permissions as Record<string, any>)["admins.manage_area"] === true;
+
+  if (!isOwner && !isAreaSupervisor) {
+    return {
+      ok: false as const,
+      status: 403,
+      error: "ไม่มีสิทธิ์จัดการทีมแอดมิน: สงวนสิทธิ์เฉพาะ Super Admin และ Support Super-Admin เท่านั้น",
+    };
+  }
+
+  return { ok: true as const, jwt, userClient, dbUser, adminProfile, isOwner };
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: CORS });
@@ -699,6 +897,384 @@ Deno.serve(async (req: Request) => {
       });
     }
 
+    // =========================================================================
+    // STAFF ADMIN ACTIONS (Owner OR Area Supervisor with subset guards)
+    // =========================================================================
+    const STAFF_MANAGER_ACTIONS = new Set([
+      "owner_create_staff_admin",
+      "owner_update_staff_admin",
+      "owner_toggle_staff_admin",
+      "owner_delete_staff_admin",
+    ]);
+
+    if (STAFF_MANAGER_ACTIONS.has(action)) {
+      const manager = await resolveAdminManagerCaller(req, url, anonKey, admin);
+      if (!manager.ok) {
+        return json({ ok: false, error: manager.error }, manager.status);
+      }
+      const actorRoleLabel = manager.isOwner ? "Super Admin" : "Support Super-Admin";
+
+      if (action === "owner_create_staff_admin") {
+        const fullName = String(body?.full_name || "").trim();
+        const phone = normalizePhone(body?.phone || "");
+        const email = String(body?.email || "").trim().toLowerCase();
+        const password = String(body?.password || "").trim();
+        const rawSubRole = String(body?.sub_role || "").trim().toLowerCase();
+        if (rawSubRole !== "area_supervisor" && rawSubRole !== "verifier" && rawSubRole !== "support") {
+          return json({ ok: false, error: "ตำแหน่งแอดมินไม่ถูกต้อง" }, 400);
+        }
+        const subRole = rawSubRole as "area_supervisor" | "verifier" | "support";
+        if (!manager.isOwner && subRole === "area_supervisor") {
+          return json(
+            { ok: false, error: "เฉพาะ Super Admin เท่านั้นที่สร้างหัวหน้าแอดมินพื้นที่ (Support Super-Admin) ได้" },
+            403
+          );
+        }
+
+        const areaScope = body?.area_scope && typeof body.area_scope === "object" ? body.area_scope : null;
+        const parentScope = manager.isOwner ? { mode: "all" } : manager.adminProfile.area_scope;
+        if (!isAreaScopeSubset(areaScope, parentScope)) {
+          return json(
+            { ok: false, error: "ขอบเขตพื้นที่ต้องอยู่ภายในพื้นที่ที่คุณได้รับมอบหมายเท่านั้น" },
+            403
+          );
+        }
+        const parsedScope = normalizeScopeCodes(areaScope);
+        const maxProv = subRole === "area_supervisor" ? 5 : 2;
+        if (parsedScope.provinceCodes.length > maxProv) {
+          return json({ ok: false, error: `ตำแหน่งนี้ดูแลได้สูงสุด ${maxProv} จังหวัด` }, 400);
+        }
+
+        const permCheck = sanitizeStaffPermissions(subRole, body?.permissions, manager);
+        if (!permCheck.ok) {
+          return json({ ok: false, error: permCheck.error }, permCheck.status);
+        }
+        const cleanPerms = permCheck.permissions;
+
+        if (fullName.length < 2 || phone.length < 9 || phone.length > 10 || !email.includes("@") || password.length < 6) {
+          return json({ ok: false, error: "ข้อมูลชื่อ เบอร์โทร อีเมล หรือรหัสผ่าน (อย่างน้อย 6 ตัว) ไม่ครบถ้วน" }, 400);
+        }
+
+        const [dupByPhone, dupByEmail] = await Promise.all([
+          admin.from("users").select("id, full_name").eq("phone", phone).eq("role", "admin").maybeSingle(),
+          admin.from("users").select("id, full_name").eq("email", email).eq("role", "admin").maybeSingle(),
+        ]);
+        const dupUser = dupByPhone.data || dupByEmail.data;
+        if (dupUser) {
+          return json({ ok: false, error: `อีเมลหรือเบอร์โทรนี้มีบัญชีแอดมินอยู่ในระบบแล้ว (${dupUser.full_name})` }, 409);
+        }
+
+        let staffAuthEmail = email;
+        let { data: authCreated, error: authCreateErr } = await admin.auth.admin.createUser({
+          email: staffAuthEmail,
+          password,
+          email_confirm: true,
+          user_metadata: { full_name: fullName, role: "admin", phone, sub_role: subRole },
+        });
+        if (authCreateErr && /already|exists|registered/i.test(authCreateErr.message || "")) {
+          staffAuthEmail = `admin.${phone}.${Date.now().toString().slice(-4)}@auth.dumri.app`;
+          const retry = await admin.auth.admin.createUser({
+            email: staffAuthEmail,
+            password,
+            email_confirm: true,
+            user_metadata: { full_name: fullName, role: "admin", phone, sub_role: subRole },
+          });
+          authCreated = retry.data;
+          authCreateErr = retry.error;
+        }
+        if (authCreateErr || !authCreated?.user?.id) {
+          return json({ ok: false, error: authCreateErr?.message || "ไม่สามารถสร้างบัญชี Auth ได้" }, 400);
+        }
+
+        const { data: insertedUser, error: insUserErr } = await admin
+          .from("users")
+          .insert({
+            auth_uid: authCreated.user.id,
+            phone,
+            email,
+            full_name: fullName,
+            role: "admin",
+            status: "active",
+            password_hash: "",
+          })
+          .select("id, created_at, updated_at")
+          .single();
+
+        if (insUserErr || !insertedUser) {
+          await admin.auth.admin.deleteUser(authCreated.user.id).catch(() => {});
+          return json({ ok: false, error: insUserErr?.message || "ไม่สามารถสร้างบัญชีผู้ใช้ในฐานข้อมูลได้" }, 500);
+        }
+
+        await admin.rpc("fn_service_set_user_password", {
+          p_user_id: insertedUser.id,
+          p_password: password,
+        });
+
+        const { error: apErr } = await admin.from("admin_profiles").upsert(
+          {
+            user_id: insertedUser.id,
+            admin_level: "staff",
+            sub_role: subRole,
+            permissions: cleanPerms,
+            area_scope: areaScope,
+            is_active: true,
+            created_by_id: manager.dbUser.id,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: "user_id" }
+        );
+        if (apErr) {
+          return json({ ok: false, error: apErr.message }, 500);
+        }
+
+        const roleTh =
+          subRole === "area_supervisor"
+            ? "หัวหน้าแอดมินพื้นที่ (Support Super-Admin)"
+            : subRole === "verifier"
+            ? "แอดมินตรวจสอบ"
+            : "แอดมินรับเรื่องร้องเรียน";
+        await admin.from("admin_access_audit").insert({
+          actor_id: manager.dbUser.id,
+          actor_name: `${manager.dbUser.full_name} (${actorRoleLabel})`,
+          target_user_id: insertedUser.id,
+          target_name: fullName,
+          action: "ADMIN_GRANTED",
+          new_permissions: cleanPerms,
+          new_summary: `${roleTh} • ${email}`,
+        });
+
+        return json({
+          ok: true,
+          user_id: insertedUser.id,
+          full_name: fullName,
+          phone,
+          email,
+          sub_role: subRole,
+          admin_level: "staff",
+          permissions: cleanPerms,
+          area_scope: areaScope,
+          created_by_id: manager.dbUser.id,
+          created_at: insertedUser.created_at,
+        });
+      }
+
+      if (action === "owner_update_staff_admin") {
+        const targetUserId = Number(body?.target_user_id);
+        if (!targetUserId || targetUserId === Number(manager.dbUser.id)) {
+          return json({ ok: false, error: "ไม่สามารถแก้ไขบัญชีตัวเองผ่านคำสั่งนี้ได้" }, 400);
+        }
+
+        const [{ data: targetUser }, { data: targetAp }] = await Promise.all([
+          admin.from("users").select("id, auth_uid, full_name, phone, email, status").eq("id", targetUserId).maybeSingle(),
+          admin
+            .from("admin_profiles")
+            .select("user_id, admin_level, sub_role, created_by_id, area_scope, permissions, is_active")
+            .eq("user_id", targetUserId)
+            .maybeSingle(),
+        ]);
+
+        if (!targetUser || !targetAp || targetAp.admin_level === "owner" || targetAp.sub_role === "investor") {
+          return json({ ok: false, error: "ไม่พบบัญชีพนักงานแอดมินที่ต้องการแก้ไข" }, 404);
+        }
+        if (!manager.isOwner) {
+          if (
+            (targetAp.sub_role !== "verifier" && targetAp.sub_role !== "support") ||
+            Number(targetAp.created_by_id) !== Number(manager.dbUser.id) ||
+            !isAreaScopeSubset(targetAp.area_scope, manager.adminProfile.area_scope)
+          ) {
+            return json({ ok: false, error: "คุณแก้ไขได้เฉพาะแอดมินพื้นที่ในความดูแลของคุณเท่านั้น" }, 403);
+          }
+        }
+
+        const fullName = String(body?.full_name ?? targetUser.full_name).trim();
+        const phone = normalizePhone(body?.phone ?? targetUser.phone);
+        const email = String(body?.email ?? targetUser.email ?? "").trim().toLowerCase();
+        const password = String(body?.password || "").trim();
+        const rawSubRole = String(body?.sub_role || targetAp.sub_role).trim().toLowerCase();
+        if (rawSubRole !== "area_supervisor" && rawSubRole !== "verifier" && rawSubRole !== "support") {
+          return json({ ok: false, error: "ตำแหน่งแอดมินไม่ถูกต้อง" }, 400);
+        }
+        const subRole = rawSubRole as "area_supervisor" | "verifier" | "support";
+        if (!manager.isOwner && subRole === "area_supervisor") {
+          return json({ ok: false, error: "ไม่สามารถเลื่อนระดับเป็นหัวหน้าแอดมินพื้นที่ได้" }, 403);
+        }
+
+        const areaScope = body?.area_scope && typeof body.area_scope === "object" ? body.area_scope : targetAp.area_scope;
+        const parentScope = manager.isOwner ? { mode: "all" } : manager.adminProfile.area_scope;
+        if (!isAreaScopeSubset(areaScope, parentScope)) {
+          return json({ ok: false, error: "ขอบเขตพื้นที่ต้องอยู่ภายในพื้นที่ที่คุณได้รับมอบหมายเท่านั้น" }, 403);
+        }
+        const parsedScope = normalizeScopeCodes(areaScope);
+        const maxProv = subRole === "area_supervisor" ? 5 : 2;
+        if (parsedScope.provinceCodes.length > maxProv) {
+          return json({ ok: false, error: `ตำแหน่งนี้ดูแลได้สูงสุด ${maxProv} จังหวัด` }, 400);
+        }
+
+        const permCheck = sanitizeStaffPermissions(subRole, body?.permissions ?? targetAp.permissions, manager);
+        if (!permCheck.ok) {
+          return json({ ok: false, error: permCheck.error }, permCheck.status);
+        }
+        const cleanPerms = permCheck.permissions;
+        const isActive = typeof body?.is_active === "boolean" ? body.is_active : targetUser.status === "active";
+
+        const { error: uErr } = await admin
+          .from("users")
+          .update({
+            full_name: fullName,
+            phone,
+            email,
+            status: isActive ? "active" : "suspended",
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", targetUserId);
+        if (uErr) return json({ ok: false, error: uErr.message }, 400);
+
+        if (password.length >= 6) {
+          await admin.rpc("fn_service_set_user_password", {
+            p_user_id: targetUserId,
+            p_password: password,
+          });
+        }
+
+        const { error: apUpdErr } = await admin
+          .from("admin_profiles")
+          .update({
+            sub_role: subRole,
+            permissions: cleanPerms,
+            area_scope: areaScope,
+            is_active: isActive,
+            updated_at: new Date().toISOString(),
+          })
+          .eq("user_id", targetUserId);
+        if (apUpdErr) return json({ ok: false, error: apUpdErr.message }, 400);
+
+        if (targetUser.auth_uid) {
+          const authPatch: Record<string, unknown> = {
+            email_confirm: true,
+            ban_duration: isActive ? "none" : "876000h",
+          };
+          if (password.length >= 6) authPatch.password = password;
+          const authUpdErr = await updateAdminAuthSafely(admin, targetUser.auth_uid, email, authPatch);
+          if (authUpdErr) return json({ ok: false, error: authUpdErr.message }, 400);
+        }
+
+        const roleTh =
+          subRole === "area_supervisor"
+            ? "หัวหน้าแอดมินพื้นที่ (Support Super-Admin)"
+            : subRole === "verifier"
+            ? "แอดมินตรวจสอบ"
+            : "แอดมินรับเรื่องร้องเรียน";
+        await admin.from("admin_access_audit").insert({
+          actor_id: manager.dbUser.id,
+          actor_name: `${manager.dbUser.full_name} (${actorRoleLabel})`,
+          target_user_id: targetUserId,
+          target_name: fullName,
+          action: "ADMIN_PERMISSIONS_UPDATED",
+          old_summary: `${targetUser.email} • ${targetUser.phone}`,
+          new_permissions: cleanPerms,
+          new_summary: `${roleTh} (${isActive ? "เปิดใช้งาน" : "ระงับชั่วคราว"})`,
+        });
+
+        return json({ ok: true, user_id: targetUserId, permissions: cleanPerms });
+      }
+
+      if (action === "owner_toggle_staff_admin") {
+        const targetUserId = Number(body?.target_user_id);
+        if (!targetUserId || targetUserId === Number(manager.dbUser.id)) {
+          return json({ ok: false, error: "ไม่สามารถระงับบัญชีตัวเองได้" }, 400);
+        }
+        const [{ data: targetUser }, { data: ap }] = await Promise.all([
+          admin.from("users").select("id, auth_uid, full_name, status").eq("id", targetUserId).maybeSingle(),
+          admin
+            .from("admin_profiles")
+            .select("is_active, admin_level, sub_role, created_by_id, area_scope")
+            .eq("user_id", targetUserId)
+            .maybeSingle(),
+        ]);
+        if (!targetUser || !ap || ap.admin_level === "owner" || ap.sub_role === "investor") {
+          return json({ ok: false, error: "ไม่พบบัญชีพนักงานแอดมิน" }, 404);
+        }
+        if (!manager.isOwner) {
+          if (
+            (ap.sub_role !== "verifier" && ap.sub_role !== "support") ||
+            Number(ap.created_by_id) !== Number(manager.dbUser.id) ||
+            !isAreaScopeSubset(ap.area_scope, manager.adminProfile.area_scope)
+          ) {
+            return json({ ok: false, error: "คุณระงับหรือเปิดใช้งานได้เฉพาะแอดมินพื้นที่ในความดูแลของคุณเท่านั้น" }, 403);
+          }
+        }
+
+        const nextActive = !ap.is_active;
+        await admin.from("admin_profiles").update({ is_active: nextActive, updated_at: new Date().toISOString() }).eq("user_id", targetUserId);
+        await admin.from("users").update({ status: nextActive ? "active" : "suspended", updated_at: new Date().toISOString() }).eq("id", targetUserId);
+        if (targetUser.auth_uid) {
+          await admin.auth.admin.updateUserById(targetUser.auth_uid, { ban_duration: nextActive ? "none" : "876000h" });
+        }
+        await admin.from("admin_access_audit").insert({
+          actor_id: manager.dbUser.id,
+          actor_name: `${manager.dbUser.full_name} (${actorRoleLabel})`,
+          target_user_id: targetUserId,
+          target_name: targetUser.full_name,
+          action: nextActive ? "ADMIN_PERMISSIONS_UPDATED" : "ADMIN_REVOKED",
+          old_summary: ap.is_active ? "เปิดใช้งาน" : "ระงับชั่วคราว",
+          new_summary: nextActive ? "เปิดใช้งานอีกครั้ง" : "ระงับสิทธิ์ชั่วคราว",
+        });
+
+        return json({ ok: true, user_id: targetUserId, is_active: nextActive });
+      }
+
+      if (action === "owner_delete_staff_admin") {
+        const targetUserId = Number(body?.target_user_id);
+        if (!targetUserId || targetUserId === Number(manager.dbUser.id)) {
+          return json({ ok: false, error: "ไม่สามารถลบบัญชีตัวเองได้" }, 400);
+        }
+        const [{ data: targetUser }, { data: ap }] = await Promise.all([
+          admin.from("users").select("id, auth_uid, full_name").eq("id", targetUserId).maybeSingle(),
+          admin
+            .from("admin_profiles")
+            .select("admin_level, sub_role, created_by_id, area_scope, permissions")
+            .eq("user_id", targetUserId)
+            .maybeSingle(),
+        ]);
+        if (!targetUser || !ap || ap.admin_level === "owner" || ap.sub_role === "investor") {
+          return json({ ok: false, error: "ไม่พบบัญชีแอดมิน" }, 404);
+        }
+        if (!manager.isOwner) {
+          if (
+            (ap.sub_role !== "verifier" && ap.sub_role !== "support") ||
+            Number(ap.created_by_id) !== Number(manager.dbUser.id) ||
+            !isAreaScopeSubset(ap.area_scope, manager.adminProfile.area_scope)
+          ) {
+            return json({ ok: false, error: "คุณลบได้เฉพาะแอดมินพื้นที่ในความดูแลของคุณเท่านั้น" }, 403);
+          }
+        }
+
+        if (manager.isOwner) {
+          const { error: revErr } = await manager.userClient.rpc("fn_owner_revoke_admin", { p_user_id: targetUserId });
+          if (revErr) return json({ ok: false, error: revErr.message }, 400);
+        } else {
+          await admin.from("admin_profiles").update({ is_active: false, updated_at: new Date().toISOString() }).eq("user_id", targetUserId);
+          await admin.from("users").update({ role: "customer", updated_at: new Date().toISOString() }).eq("id", targetUserId);
+        }
+
+        await admin.from("users").update({ status: "suspended", updated_at: new Date().toISOString() }).eq("id", targetUserId);
+        if (targetUser.auth_uid) {
+          await admin.auth.admin.updateUserById(targetUser.auth_uid, { ban_duration: "876000h" });
+        }
+        await admin.from("admin_access_audit").insert({
+          actor_id: manager.dbUser.id,
+          actor_name: `${manager.dbUser.full_name} (${actorRoleLabel})`,
+          target_user_id: targetUserId,
+          target_name: targetUser.full_name,
+          action: "ADMIN_DELETED",
+          old_permissions: ap.permissions || null,
+          new_summary: "ถอนสิทธิ์ผู้ดูแลระบบถาวร (ไม่สามารถเข้าสู่ระบบแอดมินได้อีก)",
+        });
+
+        return json({ ok: true, user_id: targetUserId });
+      }
+    }
+
     // All remaining actions strictly require active Super Admin (owner) JWT!
     const owner = await resolveOwnerCaller(req, url, anonKey, admin);
     if (!owner.ok) {
@@ -785,300 +1361,7 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    // =========================================================================
-    // ACTION 3: Super Admin creates a real Staff Admin (Verifier / Support) in Supabase
-    // =========================================================================
-    if (action === "owner_create_staff_admin") {
-      const fullName = String(body?.full_name || "").trim();
-      const phone = normalizePhone(body?.phone || "");
-      const email = String(body?.email || "").trim().toLowerCase();
-      const password = String(body?.password || "").trim();
-      const subRole = body?.sub_role === "support" ? "support" : "verifier";
-      const areaScope = body?.area_scope && typeof body.area_scope === "object" ? body.area_scope : { mode: "all" };
-      const permissions =
-        body?.permissions && typeof body.permissions === "object"
-          ? body.permissions
-          : subRole === "verifier"
-          ? { "users.verify": true, "payments.verify": true }
-          : { "orders.view": true, "orders.cancel": true, "refunds.view": true, "refunds.resolve": true };
-
-      if (fullName.length < 2 || phone.length < 9 || phone.length > 10 || !email.includes("@") || password.length < 6) {
-        return json({ ok: false, error: "ข้อมูลชื่อ เบอร์โทร อีเมล หรือรหัสผ่าน (อย่างน้อย 6 ตัว) ไม่ครบถ้วน" }, 400);
-      }
-
-      const [dupByPhone, dupByEmail] = await Promise.all([
-        admin.from("users").select("id, full_name").eq("phone", phone).eq("role", "admin").maybeSingle(),
-        admin.from("users").select("id, full_name").eq("email", email).eq("role", "admin").maybeSingle(),
-      ]);
-      const dupUser = dupByPhone.data || dupByEmail.data;
-
-      if (dupUser) {
-        return json({ ok: false, error: `อีเมลหรือเบอร์โทรนี้มีบัญชีแอดมินอยู่ในระบบแล้ว (${dupUser.full_name})` }, 409);
-      }
-
-      let staffAuthEmail = email;
-      let { data: authCreated, error: authCreateErr } = await admin.auth.admin.createUser({
-        email: staffAuthEmail,
-        password,
-        email_confirm: true,
-        user_metadata: { full_name: fullName, role: "admin", phone },
-      });
-      if (authCreateErr && /already|exists|registered/i.test(authCreateErr.message || "")) {
-        // Real email already used by another role (e.g., customer/merchant) — assign dedicated admin internal auth email!
-        staffAuthEmail = `admin.${phone}.${Date.now().toString().slice(-4)}@auth.dumri.app`;
-        const retry = await admin.auth.admin.createUser({
-          email: staffAuthEmail,
-          password,
-          email_confirm: true,
-          user_metadata: { full_name: fullName, role: "admin", phone },
-        });
-        authCreated = retry.data;
-        authCreateErr = retry.error;
-      }
-      if (authCreateErr || !authCreated?.user?.id) {
-        return json({ ok: false, error: authCreateErr?.message || "ไม่สามารถสร้างบัญชี Auth ได้" }, 400);
-      }
-
-      const { data: insertedUser, error: insUserErr } = await admin
-        .from("users")
-        .insert({
-          auth_uid: authCreated.user.id,
-          phone,
-          email,
-          full_name: fullName,
-          role: "admin",
-          status: "active",
-          password_hash: "",
-        })
-        .select("id, created_at, updated_at")
-        .single();
-
-      if (insUserErr || !insertedUser) {
-        await admin.auth.admin.deleteUser(authCreated.user.id).catch(() => {});
-        return json({ ok: false, error: insUserErr?.message || "ไม่สามารถสร้างบัญชีผู้ใช้ในฐานข้อมูลได้" }, 500);
-      }
-
-      await admin.rpc("fn_service_set_user_password", {
-        p_user_id: insertedUser.id,
-        p_password: password,
-      });
-
-      const allowedKeys = new Set([
-        "users.verify",
-        "payments.verify",
-        "refunds.view",
-        "refunds.resolve",
-        "orders.view",
-        "orders.cancel",
-        "finance.read",
-        "finance.expenses.manage",
-      ]);
-      const cleanPerms: Record<string, boolean> = {};
-      for (const [k, v] of Object.entries(permissions)) {
-        if (allowedKeys.has(k) && typeof v === "boolean") cleanPerms[k] = v;
-      }
-
-      const { error: apErr } = await admin.from("admin_profiles").upsert(
-        {
-          user_id: insertedUser.id,
-          admin_level: "staff",
-          sub_role: subRole,
-          permissions: cleanPerms,
-          area_scope: areaScope,
-          is_active: true,
-          created_by_id: owner.dbUser.id,
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: "user_id" }
-      );
-      if (apErr) {
-        return json({ ok: false, error: apErr.message }, 500);
-      }
-
-      await admin.from("admin_access_audit").insert({
-        actor_id: owner.dbUser.id,
-        actor_name: owner.dbUser.full_name,
-        target_user_id: insertedUser.id,
-        target_name: fullName,
-        action: "ADMIN_GRANTED",
-        new_permissions: cleanPerms,
-        new_summary: `${subRole === "verifier" ? "แอดมินตรวจสอบ" : "แอดมินประสานงาน"} • ${email}`,
-      });
-
-      return json({
-        ok: true,
-        user_id: insertedUser.id,
-        full_name: fullName,
-        phone,
-        email,
-        sub_role: subRole,
-        admin_level: "staff",
-        area_scope: areaScope,
-        created_at: insertedUser.created_at,
-      });
-    }
-
-    // =========================================================================
-    // ACTION 4: Super Admin updates Staff Admin profile/role/scope/password
-    // =========================================================================
-    if (action === "owner_update_staff_admin") {
-      const targetUserId = Number(body?.target_user_id);
-      if (!targetUserId || targetUserId === Number(owner.dbUser.id)) {
-        return json({ ok: false, error: "ไม่สามารถแก้ไขบัญชี Super Admin ผ่านคำสั่งนี้ได้" }, 400);
-      }
-
-      const { data: targetUser } = await admin
-        .from("users")
-        .select("id, auth_uid, full_name, phone, email, status")
-        .eq("id", targetUserId)
-        .maybeSingle();
-
-      if (!targetUser) {
-        return json({ ok: false, error: "ไม่พบบัญชีแอดมินที่ต้องการแก้ไข" }, 404);
-      }
-
-      const fullName = String(body?.full_name ?? targetUser.full_name).trim();
-      const phone = normalizePhone(body?.phone ?? targetUser.phone);
-      const email = String(body?.email ?? targetUser.email ?? "").trim().toLowerCase();
-      const password = String(body?.password || "").trim();
-      const subRole = body?.sub_role === "support" ? "support" : "verifier";
-      const areaScope = body?.area_scope && typeof body.area_scope === "object" ? body.area_scope : { mode: "all" };
-      const isActive = typeof body?.is_active === "boolean" ? body.is_active : targetUser.status === "active";
-      const cleanPerms =
-        subRole === "verifier"
-          ? { "users.verify": true, "payments.verify": true }
-          : { "orders.view": true, "orders.cancel": true, "refunds.view": true, "refunds.resolve": true };
-
-      // 1) Update public.users + admin_profiles FIRST so DB validation failures never split-brain auth.users
-      const { error: uErr } = await admin
-        .from("users")
-        .update({
-          full_name: fullName,
-          phone,
-          email,
-          status: isActive ? "active" : "suspended",
-          updated_at: new Date().toISOString(),
-        })
-        .eq("id", targetUserId);
-
-      if (uErr) return json({ ok: false, error: uErr.message }, 400);
-
-      if (password.length >= 6) {
-        await admin.rpc("fn_service_set_user_password", {
-          p_user_id: targetUserId,
-          p_password: password,
-        });
-      }
-
-      const { error: apUpdErr } = await admin
-        .from("admin_profiles")
-        .update({
-          sub_role: subRole,
-          permissions: cleanPerms,
-          area_scope: areaScope,
-          is_active: isActive,
-          updated_at: new Date().toISOString(),
-        })
-        .eq("user_id", targetUserId);
-      if (apUpdErr) return json({ ok: false, error: apUpdErr.message }, 400);
-
-      // 2) Sync Supabase Auth (auth.users) SECOND
-      if (targetUser.auth_uid) {
-        const authPatch: Record<string, unknown> = {
-          email_confirm: true,
-          ban_duration: isActive ? "none" : "876000h",
-        };
-        if (password.length >= 6) authPatch.password = password;
-        const authUpdErr = await updateAdminAuthSafely(admin, targetUser.auth_uid, email, authPatch);
-        if (authUpdErr) {
-          return json({ ok: false, error: authUpdErr.message }, 400);
-        }
-      }
-
-      await admin.from("admin_access_audit").insert({
-        actor_id: owner.dbUser.id,
-        actor_name: owner.dbUser.full_name,
-        target_user_id: targetUserId,
-        target_name: fullName,
-        action: "ADMIN_PERMISSIONS_UPDATED",
-        old_summary: `${targetUser.email} • ${targetUser.phone}`,
-        new_summary: `${subRole === "verifier" ? "แอดมินตรวจสอบ" : "แอดมินประสานงาน"} (${isActive ? "เปิดใช้งาน" : "ระงับชั่วคราว"})`,
-      });
-
-      return json({ ok: true, user_id: targetUserId });
-    }
-
-    // =========================================================================
-    // ACTION 5: Toggle Active/Suspended OR Delete Staff Admin
-    // =========================================================================
-    if (action === "owner_toggle_staff_admin") {
-      const targetUserId = Number(body?.target_user_id);
-      if (!targetUserId || targetUserId === Number(owner.dbUser.id)) {
-        return json({ ok: false, error: "ไม่สามารถระงับบัญชี Super Admin ได้" }, 400);
-      }
-      const { data: targetUser } = await admin
-        .from("users")
-        .select("id, auth_uid, full_name, status")
-        .eq("id", targetUserId)
-        .maybeSingle();
-      const { data: ap } = await admin
-        .from("admin_profiles")
-        .select("is_active, admin_level")
-        .eq("user_id", targetUserId)
-        .maybeSingle();
-      if (!targetUser || !ap || ap.admin_level === "owner") {
-        return json({ ok: false, error: "ไม่พบบัญชีพนักงานแอดมิน" }, 404);
-      }
-
-      const nextActive = !ap.is_active;
-      await admin.from("admin_profiles").update({ is_active: nextActive, updated_at: new Date().toISOString() }).eq("user_id", targetUserId);
-      await admin.from("users").update({ status: nextActive ? "active" : "suspended", updated_at: new Date().toISOString() }).eq("id", targetUserId);
-      if (targetUser.auth_uid) {
-        await admin.auth.admin.updateUserById(targetUser.auth_uid, { ban_duration: nextActive ? "none" : "876000h" });
-      }
-      await admin.from("admin_access_audit").insert({
-        actor_id: owner.dbUser.id,
-        actor_name: owner.dbUser.full_name,
-        target_user_id: targetUserId,
-        target_name: targetUser.full_name,
-        action: nextActive ? "ADMIN_PERMISSIONS_UPDATED" : "ADMIN_REVOKED",
-        old_summary: ap.is_active ? "เปิดใช้งาน" : "ระงับชั่วคราว",
-        new_summary: nextActive ? "เปิดใช้งานอีกครั้ง" : "ระงับสิทธิ์ชั่วคราว",
-      });
-
-      return json({ ok: true, user_id: targetUserId, is_active: nextActive });
-    }
-
-    if (action === "owner_delete_staff_admin") {
-      const targetUserId = Number(body?.target_user_id);
-      if (!targetUserId || targetUserId === Number(owner.dbUser.id)) {
-        return json({ ok: false, error: "ไม่สามารถลบบัญชี Super Admin ได้" }, 400);
-      }
-      const { data: targetUser } = await admin
-        .from("users")
-        .select("id, auth_uid, full_name")
-        .eq("id", targetUserId)
-        .maybeSingle();
-      if (!targetUser) return json({ ok: false, error: "ไม่พบบัญชีแอดมิน" }, 404);
-
-      const { error: revErr } = await owner.userClient.rpc("fn_owner_revoke_admin", { p_user_id: targetUserId });
-      if (revErr) return json({ ok: false, error: revErr.message }, 400);
-
-      await admin.from("users").update({ status: "suspended", updated_at: new Date().toISOString() }).eq("id", targetUserId);
-      if (targetUser.auth_uid) {
-        await admin.auth.admin.updateUserById(targetUser.auth_uid, { ban_duration: "876000h" });
-      }
-      await admin.from("admin_access_audit").insert({
-        actor_id: owner.dbUser.id,
-        actor_name: owner.dbUser.full_name,
-        target_user_id: targetUserId,
-        target_name: targetUser.full_name,
-        action: "ADMIN_DELETED",
-        new_summary: "ถอนสิทธิ์ผู้ดูแลระบบถาวร (ไม่สามารถเข้าสู่ระบบแอดมินได้อีก)",
-      });
-
-      return json({ ok: true, user_id: targetUserId });
-    }
+    // ACTION 3–5 moved above to STAFF_MANAGER_ACTIONS (owner OR area_supervisor with subset guards)
 
     // =========================================================================
     // ACTION 6: Super Admin creates / updates / toggles / deletes Read-Only Investor

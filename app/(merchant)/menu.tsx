@@ -43,9 +43,14 @@ import {
 import { makeFontStyle } from '../../src/theme/typography';
 import { MERCHANT_COLORS, MERCHANT_RADIUS } from '../../src/constants/merchantTheme';
 import { showAlert } from '../../src/utils/alert';
+import {
+  compressImageIfPossible,
+  IMAGE_UPLOAD_SPECS,
+} from '../../src/utils/imageCompression';
 import type {
   MenuItem,
   MenuItemOption,
+  PromoDiscountUnit,
   PromotionType,
   StoreOptionGroup,
   StorePromotion,
@@ -107,7 +112,7 @@ const PROMO_DURATION_OPTIONS = [
 ];
 
 const PROMO_TYPE_CHOICES: Array<{ key: PromotionType; label: string; sub: string }> = [
-  { key: 'item_special_price', label: 'ลดราคาเมนู', sub: 'ลดบาท/ชิ้น' },
+  { key: 'item_special_price', label: 'ลดราคาเมนู', sub: 'ลดบาท หรือ %' },
   { key: 'min_spend_discount', label: 'สั่งครบลดทันที', sub: 'ลดเป็นบาท' },
   { key: 'percent_discount', label: 'สั่งครบลด %', sub: 'ลดเปอร์เซ็นต์' },
   { key: 'buy_x_get_free', label: 'สั่งครบแถมฟรี', sub: 'แถมเมนู/ของกิน' },
@@ -175,6 +180,7 @@ export default function MerchantMenuScreen() {
   const [promoModalVisible, setPromoModalVisible] = useState(false);
   const [editingPromo, setEditingPromo] = useState<StorePromotion | null>(null);
   const [promoType, setPromoType] = useState<PromotionType>('min_spend_discount');
+  const [promoDiscountUnit, setPromoDiscountUnit] = useState<PromoDiscountUnit>('baht');
   const [promoTitle, setPromoTitle] = useState('');
   const [promoDesc, setPromoDesc] = useState('');
   const [promoDiscountText, setPromoDiscountText] = useState('');
@@ -317,6 +323,7 @@ export default function MerchantMenuScreen() {
     }
     setEditingPromo(null);
     setPromoType('min_spend_discount');
+    setPromoDiscountUnit('baht');
     setPromoTitle('');
     setPromoDesc('');
     setPromoDiscountText('20');
@@ -335,6 +342,7 @@ export default function MerchantMenuScreen() {
     }
     setEditingPromo(p);
     setPromoType(p.promo_type === 'fixed_discount' ? 'min_spend_discount' : p.promo_type);
+    setPromoDiscountUnit(p.discount_unit === 'percent' ? 'percent' : 'baht');
     setPromoTitle(p.title);
     setPromoDesc(p.description || '');
     setPromoDiscountText(p.discount_value > 0 ? String(p.discount_value) : '');
@@ -371,7 +379,11 @@ export default function MerchantMenuScreen() {
       showAlert('ส่วนลดไม่ถูกต้อง', 'กรุณากรอกตัวเลขส่วนลดมากกว่า 0');
       return;
     }
-    if (promoType === 'percent_discount' && discVal > 80) {
+    if (
+      (promoType === 'percent_discount' ||
+        (promoType === 'item_special_price' && promoDiscountUnit === 'percent')) &&
+      discVal > 80
+    ) {
       showAlert('ตรวจสอบส่วนลด %', 'แนะนำกำหนดส่วนลดไม่เกิน 80% เพื่อป้องกันขาดทุนครับ');
       return;
     }
@@ -393,6 +405,12 @@ export default function MerchantMenuScreen() {
           description: promoDesc.trim(),
           promo_type: promoType,
           discount_value: promoType === 'buy_x_get_free' ? 0 : discVal,
+          discount_unit:
+            promoType === 'percent_discount'
+              ? 'percent'
+              : promoType === 'item_special_price'
+              ? promoDiscountUnit
+              : 'baht',
           min_order_amount: promoType === 'item_special_price' ? 0 : Math.max(0, Number(promoMinSpendText || 0)),
           target_menu_ids: promoType === 'item_special_price' ? promoTargetMenuIds : [],
           free_item_name: promoType === 'buy_x_get_free' ? promoFreeItem.trim() : undefined,
@@ -524,10 +542,15 @@ export default function MerchantMenuScreen() {
     if (!merchantId) return;
     setUploadingPhoto(true);
     try {
+      const compressed = await compressImageIfPossible({
+        uri: asset.uri,
+        base64: asset.base64,
+        preset: 'menu',
+      });
       const uploadedUrl = await MenuService.uploadMenuImage(
-        asset.uri,
+        compressed.uri,
         merchantId,
-        asset.base64,
+        compressed.base64 ?? asset.base64,
         itemImageUrl || null
       );
       setItemImageUrl(uploadedUrl);
@@ -1513,7 +1536,7 @@ export default function MerchantMenuScreen() {
                   {itemImageUrl ? 'รูปเมนูพร้อมใช้งานแล้ว' : 'เพิ่มรูปอาหารจริงของคุณ'}
                 </Text>
                 <Text style={styles.photoCardSub}>
-                  ถ่ายรูปจากกล้องหรือเลือกรูปจากเครื่องได้ทันที (สัดส่วน 1:1)
+                  {IMAGE_UPLOAD_SPECS.menu.label}
                 </Text>
 
                 <View style={styles.photoActionsRow}>
@@ -2150,11 +2173,54 @@ export default function MerchantMenuScreen() {
 
             {promoType === 'item_special_price' && (
               <>
-                <Text style={styles.fieldLabel}>ลดราคาต่อชิ้น (บาท) *</Text>
+                <Text style={styles.fieldLabel}>รูปแบบส่วนลดต่อชิ้น *</Text>
+                <View style={{ flexDirection: 'row', gap: 8, marginBottom: 8 }}>
+                  <TouchableOpacity
+                    style={[
+                      styles.promoTypeCell,
+                      { flex: 1, paddingVertical: 9, alignItems: 'center' },
+                      promoDiscountUnit === 'baht' && styles.promoTypeCellActive,
+                    ]}
+                    onPress={() => setPromoDiscountUnit('baht')}
+                    activeOpacity={0.8}
+                  >
+                    <Text
+                      style={[
+                        styles.promoTypeCellTitle,
+                        promoDiscountUnit === 'baht' && styles.promoTypeCellTitleActive,
+                      ]}
+                    >
+                      ลดเป็นบาท (฿)
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[
+                      styles.promoTypeCell,
+                      { flex: 1, paddingVertical: 9, alignItems: 'center' },
+                      promoDiscountUnit === 'percent' && styles.promoTypeCellActive,
+                    ]}
+                    onPress={() => setPromoDiscountUnit('percent')}
+                    activeOpacity={0.8}
+                  >
+                    <Text
+                      style={[
+                        styles.promoTypeCellTitle,
+                        promoDiscountUnit === 'percent' && styles.promoTypeCellTitleActive,
+                      ]}
+                    >
+                      ลดเป็นเปอร์เซ็นต์ (%)
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+                <Text style={styles.fieldLabel}>
+                  {promoDiscountUnit === 'percent'
+                    ? 'เปอร์เซ็นต์ส่วนลดต่อชิ้น (%) *'
+                    : 'ลดราคาต่อชิ้น (บาท) *'}
+                </Text>
                 <TextInput
                   style={styles.textInput}
                   keyboardType="decimal-pad"
-                  placeholder="เช่น 10"
+                  placeholder={promoDiscountUnit === 'percent' ? 'เช่น 15' : 'เช่น 10'}
                   value={promoDiscountText}
                   onChangeText={setPromoDiscountText}
                 />

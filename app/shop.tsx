@@ -42,6 +42,8 @@ import {
 } from '../src/utils/menuStock';
 import {
   PromotionService,
+  getItemPromoDiscountAmount,
+  getItemPromoShortBadge,
   getPromotionSummaryText,
   getPromotionTypeLabel,
 } from '../src/services/promotionService';
@@ -510,11 +512,14 @@ export default function ShopDetailScreen() {
 
     if (itemPromo) {
       void PromotionService.trackPromotionView(itemPromo.id);
+      const badgeTxt = getItemPromoShortBadge(itemPromo);
       setSelectedItem({
         ...item,
         promotion_label: tr(
-          `ลด ฿${itemPromo.discount_value} ตอนเช็กเอาต์`,
-          `฿${itemPromo.discount_value} off at checkout`
+          `${badgeTxt} ตอนเช็กเอาต์`,
+          itemPromo.discount_unit === 'percent'
+            ? `${itemPromo.discount_value}% off at checkout`
+            : `฿${itemPromo.discount_value} off at checkout`
         ),
       });
     } else {
@@ -1115,7 +1120,12 @@ export default function ShopDetailScreen() {
                           {itemPromo && !soldOut ? (
                             <View style={styles.menuPromoBadge}>
                               <Text style={styles.menuPromoBadgeText}>
-                                {tr(`🔥 ลด ฿${itemPromo.discount_value}`, `🔥 -฿${itemPromo.discount_value}`)}
+                                {tr(
+                                  `🔥 ${getItemPromoShortBadge(itemPromo)}`,
+                                  itemPromo.discount_unit === 'percent'
+                                    ? `🔥 -${itemPromo.discount_value}%`
+                                    : `🔥 -฿${itemPromo.discount_value}`
+                                )}
                               </Text>
                             </View>
                           ) : null}
@@ -1485,11 +1495,18 @@ export default function ShopDetailScreen() {
                       {menuItems
                         .filter((m) => selectedPromo.target_menu_ids?.includes(m.id))
                         .slice(0, 6)
-                        .map((m) => (
-                          <Text key={`promo-elig-${m.id}`} style={styles.promoModalMeta}>
-                            • {m.name} (฿{m.price} → ลด ฿{selectedPromo.discount_value})
-                          </Text>
-                        ))}
+                        .map((m) => {
+                          const savedAmt = getItemPromoDiscountAmount(Number(m.price || 0), selectedPromo);
+                          const discountDesc =
+                            selectedPromo.discount_unit === 'percent'
+                              ? `ลด ${selectedPromo.discount_value}% (-฿${savedAmt})`
+                              : `ลด ฿${savedAmt}`;
+                          return (
+                            <Text key={`promo-elig-${m.id}`} style={styles.promoModalMeta}>
+                              • {m.name} (฿{m.price} → {discountDesc})
+                            </Text>
+                          );
+                        })}
                     </View>
                   )}
 

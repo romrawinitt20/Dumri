@@ -1,5 +1,5 @@
 import { supabase } from '../lib/supabase';
-import type { StorePromotion, PromotionType } from '../types/database.types';
+import type { StorePromotion, PromotionType, PromoDiscountUnit } from '../types/database.types';
 
 export const DEFAULT_MERCHANT_PROMOTIONS: StorePromotion[] = [];
 
@@ -15,6 +15,10 @@ function mapRow(row: any): StorePromotion {
     description: String(row.description || ''),
     promo_type: String(row.promo_type || 'min_spend_discount') as PromotionType,
     discount_value: Number(row.discount_value || 0),
+    discount_unit:
+      row.discount_unit === 'percent' || row.promo_type === 'percent_discount'
+        ? 'percent'
+        : 'baht',
     min_order_amount: Number(row.min_order_amount || 0),
     target_menu_ids: Array.isArray(row.target_menu_ids)
       ? row.target_menu_ids.map((id: any) => Number(id)).filter((n: number) => Number.isFinite(n) && n > 0)
@@ -59,10 +63,36 @@ export function getPromotionTypeLabel(type: PromotionType): string {
   }
 }
 
+export function getItemPromoDiscountAmount(
+  unitPrice: number,
+  promo: Pick<StorePromotion, 'promo_type' | 'discount_value' | 'discount_unit'>
+): number {
+  const rawVal = Math.max(0, Number(promo.discount_value || 0));
+  const safePrice = Number.isFinite(unitPrice) && unitPrice > 0 ? unitPrice : 0;
+  if (promo.promo_type === 'item_special_price' && promo.discount_unit === 'percent') {
+    const pct = Math.min(100, rawVal);
+    const amount = Math.round(safePrice * (pct / 100) * 100) / 100;
+    return safePrice > 0 ? Math.min(safePrice, amount) : 0;
+  }
+  return safePrice > 0 ? Math.min(safePrice, rawVal) : rawVal;
+}
+
+export function getItemPromoShortBadge(
+  promo: Pick<StorePromotion, 'promo_type' | 'discount_value' | 'discount_unit'>
+): string {
+  const val = Number(promo.discount_value || 0);
+  if (promo.discount_unit === 'percent') {
+    return `ลด ${val}%`;
+  }
+  return `ลด ฿${val.toLocaleString('en-US')}`;
+}
+
 export function getPromotionSummaryText(p: StorePromotion): string {
   if (p.promo_type === 'item_special_price') {
     const count = p.target_menu_ids?.length || 0;
-    return `ลด ฿${Number(p.discount_value || 0).toLocaleString('en-US')}/ชิ้น${count > 0 ? ` (${count} เมนู)` : ''}`;
+    const val = Number(p.discount_value || 0);
+    const unitTxt = p.discount_unit === 'percent' ? `ลด ${val}%/ชิ้น` : `ลด ฿${val.toLocaleString('en-US')}/ชิ้น`;
+    return `${unitTxt}${count > 0 ? ` (${count} เมนู)` : ''}`;
   }
   if (p.promo_type === 'percent_discount') {
     const min = Number(p.min_order_amount || 0);
@@ -105,7 +135,7 @@ export class PromotionService {
     const { data, error } = await supabase
       .from('merchant_promotions')
       .select(
-        'id, merchant_id, title, description, promo_type, discount_value, min_order_amount, target_menu_ids, free_item_name, is_active, starts_at, ends_at, view_count, unique_viewer_count, order_used_count, created_at, updated_at'
+        'id, merchant_id, title, description, promo_type, discount_value, discount_unit, min_order_amount, target_menu_ids, free_item_name, is_active, starts_at, ends_at, view_count, unique_viewer_count, order_used_count, created_at, updated_at'
       )
       .eq('merchant_id', merchantId)
       .order('is_active', { ascending: false })
@@ -128,7 +158,7 @@ export class PromotionService {
     const { data, error } = await supabase
       .from('merchant_promotions')
       .select(
-        'id, merchant_id, title, description, promo_type, discount_value, min_order_amount, target_menu_ids, free_item_name, is_active, starts_at, ends_at, view_count, unique_viewer_count, order_used_count, created_at, updated_at'
+        'id, merchant_id, title, description, promo_type, discount_value, discount_unit, min_order_amount, target_menu_ids, free_item_name, is_active, starts_at, ends_at, view_count, unique_viewer_count, order_used_count, created_at, updated_at'
       )
       .eq('merchant_id', merchantId)
       .eq('is_active', true)
@@ -149,7 +179,7 @@ export class PromotionService {
     const { data, error } = await supabase
       .from('merchant_promotions')
       .select(
-        'id, merchant_id, title, description, promo_type, discount_value, min_order_amount, target_menu_ids, free_item_name, is_active, starts_at, ends_at, view_count, unique_viewer_count, order_used_count, created_at, updated_at'
+        'id, merchant_id, title, description, promo_type, discount_value, discount_unit, min_order_amount, target_menu_ids, free_item_name, is_active, starts_at, ends_at, view_count, unique_viewer_count, order_used_count, created_at, updated_at'
       )
       .eq('is_active', true)
       .order('created_at', { ascending: false })
@@ -182,8 +212,13 @@ export class PromotionService {
     }
     const rawDiscount = Number(promo.discount_value);
     const safeDiscount = Number.isFinite(rawDiscount) ? Math.max(0, rawDiscount) : 0;
-    const boundedDiscount =
-      promo.promo_type === 'percent_discount' ? Math.min(100, safeDiscount) : safeDiscount;
+    const effectiveUnit: PromoDiscountUnit =
+      promo.promo_type === 'percent_discount'
+        ? 'percent'
+        : promo.promo_type === 'item_special_price' && promo.discount_unit === 'percent'
+        ? 'percent'
+        : 'baht';
+    const boundedDiscount = effectiveUnit === 'percent' ? Math.min(100, safeDiscount) : safeDiscount;
     const rawMinSpend = Number(promo.min_order_amount);
     const safeMinSpend = Number.isFinite(rawMinSpend) ? Math.max(0, rawMinSpend) : 0;
 
@@ -193,6 +228,7 @@ export class PromotionService {
       description: String(promo.description || '').trim(),
       promo_type: promo.promo_type,
       discount_value: promo.promo_type === 'buy_x_get_free' ? 0 : boundedDiscount,
+      discount_unit: promo.promo_type === 'buy_x_get_free' ? 'baht' : effectiveUnit,
       min_order_amount: promo.promo_type === 'item_special_price' ? 0 : safeMinSpend,
       target_menu_ids:
         promo.promo_type === 'item_special_price' && Array.isArray(promo.target_menu_ids)
@@ -357,10 +393,7 @@ export class PromotionService {
               if (!targetIds.has(id)) continue;
               const unitPrice = Number(ci?.item?.price ?? ci?.unit_price ?? ci?.price ?? 0);
               const qty = Math.max(1, Math.min(99, Number(ci?.quantity || 1)));
-              const perItemOff = Math.min(
-                unitPrice > 0 ? unitPrice : Number(p.discount_value || 0),
-                Math.max(0, Number(p.discount_value || 0))
-              );
+              const perItemOff = getItemPromoDiscountAmount(unitPrice, p);
               totalItemDisc += perItemOff * qty;
             }
             candDisc = Math.min(safeSubtotal, Math.round(totalItemDisc * 100) / 100);
