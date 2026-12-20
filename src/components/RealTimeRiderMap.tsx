@@ -6,21 +6,28 @@ import { makeFontStyle } from '../theme/typography';
 import { showAlert } from '../utils/alert';
 import { DumriMapWebView } from './DumriMapWebView';
 
+function toValidCoord(val: unknown): number | null {
+  if (val === null || val === undefined || val === '') return null;
+  const n = typeof val === 'number' ? val : Number(String(val).trim());
+  if (!Number.isFinite(n) || n === 0) return null;
+  return n;
+}
+
 export interface RealTimeRiderMapProps {
   status: string;
   vehicleType?: 'bike' | 'car';
   riderId?: number;
   isRideOrder?: boolean;
-  pickupLat?: number;
-  pickupLng?: number;
+  pickupLat?: number | string | null;
+  pickupLng?: number | string | null;
   pickupAddress?: string;
-  dropLat?: number;
-  dropLng?: number;
+  dropLat?: number | string | null;
+  dropLng?: number | string | null;
   dropAddress?: string;
-  shopLat?: number;
-  shopLng?: number;
-  destLat?: number;
-  destLng?: number;
+  shopLat?: number | string | null;
+  shopLng?: number | string | null;
+  destLat?: number | string | null;
+  destLng?: number | string | null;
   etaMinutesText?: string;
   distanceKm?: number;
   onProgressChange?: (
@@ -55,8 +62,8 @@ export function RealTimeRiderMap({
     heading: number;
     accuracy: number | null;
   }>({
-    lat: pickupLat || shopLat || LAUNCH_HUB_COORDINATES.siThat.lat,
-    lng: pickupLng || shopLng || LAUNCH_HUB_COORDINATES.siThat.lng,
+    lat: toValidCoord(pickupLat) ?? toValidCoord(shopLat) ?? LAUNCH_HUB_COORDINATES.siThat.lat,
+    lng: toValidCoord(pickupLng) ?? toValidCoord(shopLng) ?? LAUNCH_HUB_COORDINATES.siThat.lng,
     heading: 0,
     accuracy: null,
   });
@@ -104,10 +111,10 @@ export function RealTimeRiderMap({
   }, [riderId]);
 
   // 3. Resolve active origin and target coordinates dynamically (Launch hub map-center fallback: อ.ศรีธาตุ)
-  const resolvedPickupLat = pickupLat || shopLat || LAUNCH_HUB_COORDINATES.siThat.lat;
-  const resolvedPickupLng = pickupLng || shopLng || LAUNCH_HUB_COORDINATES.siThat.lng;
-  const resolvedDropLat = dropLat || destLat || resolvedPickupLat;
-  const resolvedDropLng = dropLng || destLng || resolvedPickupLng;
+  const resolvedPickupLat = toValidCoord(pickupLat) ?? toValidCoord(shopLat) ?? LAUNCH_HUB_COORDINATES.siThat.lat;
+  const resolvedPickupLng = toValidCoord(pickupLng) ?? toValidCoord(shopLng) ?? LAUNCH_HUB_COORDINATES.siThat.lng;
+  const resolvedDropLat = toValidCoord(dropLat) ?? toValidCoord(destLat) ?? resolvedPickupLat;
+  const resolvedDropLng = toValidCoord(dropLng) ?? toValidCoord(destLng) ?? resolvedPickupLng;
 
   const targetCoords = useMemo(() => {
     if (activePhase === 'to_pickup') {

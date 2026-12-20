@@ -15,10 +15,11 @@ import { makeFontStyle } from '../theme/typography';
 interface LiveCameraModalProps {
   visible: boolean;
   onClose: () => void;
-  onCapture: (photoUri: string) => void;
+  onCapture: (photoUri: string, base64?: string | null) => void;
   title: string;
   subtitle?: string;
   facingMode?: 'environment' | 'user';
+  confirmButtonText?: string;
 }
 
 export const LiveCameraModal: React.FC<LiveCameraModalProps> = ({
@@ -28,6 +29,7 @@ export const LiveCameraModal: React.FC<LiveCameraModalProps> = ({
   title,
   subtitle = 'จัดวางอาหารหรือจุดส่งมอบให้อยู่ในกรอบภาพ',
   facingMode = 'environment',
+  confirmButtonText = '✅ ยืนยันใช้รูปนี้',
 }) => {
   const [currentFacingMode, setCurrentFacingMode] = useState<'environment' | 'user'>(facingMode);
   const [stream, setStream] = useState<any>(null);
@@ -35,6 +37,7 @@ export const LiveCameraModal: React.FC<LiveCameraModalProps> = ({
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [loadingCamera, setLoadingCamera] = useState<boolean>(false);
   const [capturedPhoto, setCapturedPhoto] = useState<string | null>(null);
+  const [capturedBase64, setCapturedBase64] = useState<string | null>(null);
   const [isFlashActive, setIsFlashActive] = useState<boolean>(false);
 
   const videoRef = useRef<any>(null);
@@ -45,6 +48,7 @@ export const LiveCameraModal: React.FC<LiveCameraModalProps> = ({
     if (!visible) {
       stopCameraStream();
       setCapturedPhoto(null);
+      setCapturedBase64(null);
       setCameraError(null);
       return;
     }
@@ -142,11 +146,13 @@ export const LiveCameraModal: React.FC<LiveCameraModalProps> = ({
 
       const res = await ImagePicker.launchCameraAsync({
         allowsEditing: false,
-        quality: 0.8,
+        quality: 0.38,
+        base64: true,
       });
 
       if (res && !res.canceled && res.assets && res.assets.length > 0) {
         setCapturedPhoto(res.assets[0].uri);
+        setCapturedBase64(res.assets[0].base64 ?? null);
       } else {
         onClose();
       }
@@ -186,7 +192,7 @@ export const LiveCameraModal: React.FC<LiveCameraModalProps> = ({
               16,
               canvas.height - 20
             );
-            photoDataUrl = canvas.toDataURL('image/jpeg', 0.85);
+            photoDataUrl = canvas.toDataURL('image/jpeg', 0.6);
           }
         }
 
@@ -197,6 +203,7 @@ export const LiveCameraModal: React.FC<LiveCameraModalProps> = ({
         }
 
         setCapturedPhoto(photoDataUrl);
+        setCapturedBase64(photoDataUrl);
         stopCameraStream();
       } catch (err: any) {
         console.error('Snap error:', err);
@@ -207,6 +214,7 @@ export const LiveCameraModal: React.FC<LiveCameraModalProps> = ({
 
   const handleRetake = () => {
     setCapturedPhoto(null);
+    setCapturedBase64(null);
     if (Platform.OS === 'web') {
       startWebCamera();
     } else {
@@ -216,7 +224,7 @@ export const LiveCameraModal: React.FC<LiveCameraModalProps> = ({
 
   const handleConfirmPhoto = () => {
     if (capturedPhoto) {
-      onCapture(capturedPhoto);
+      onCapture(capturedPhoto, capturedBase64);
       onClose();
     }
   };
@@ -340,7 +348,7 @@ export const LiveCameraModal: React.FC<LiveCameraModalProps> = ({
                 onPress={handleConfirmPhoto}
                 activeOpacity={0.8}
               >
-                <Text style={styles.confirmPhotoText}>✅ ยืนยันใช้รูปนี้</Text>
+                <Text style={styles.confirmPhotoText}>{confirmButtonText}</Text>
               </TouchableOpacity>
             </View>
           ) : (

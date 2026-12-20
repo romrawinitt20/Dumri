@@ -42,9 +42,16 @@ export interface NavigationPoint {
   title: string;
   name: string;
   address: string;
-  lat?: number;
-  lng?: number;
+  lat?: number | string | null;
+  lng?: number | string | null;
   phone?: string;
+}
+
+export function parseCoordNumber(val: unknown): number | null {
+  if (val === null || val === undefined || val === '') return null;
+  const n = typeof val === 'number' ? val : Number(String(val).trim());
+  if (!Number.isFinite(n) || n === 0) return null;
+  return n;
 }
 
 export interface InAppNavigationMapProps {
@@ -107,21 +114,17 @@ export function openGoogleMapsAppNavigation(
 export function resolveSmartCoords(
   point: NavigationPoint,
   riderCoords: { lat: number; lng: number } | null | undefined,
-  offset: { lat: number; lng: number }
-): { lat: number; lng: number; isAdapted: boolean } {
-  const hasPointCoords =
-    typeof point.lat === 'number' &&
-    typeof point.lng === 'number' &&
-    Number.isFinite(point.lat) &&
-    Number.isFinite(point.lng) &&
-    (point.lat !== 0 || point.lng !== 0);
+  _offset?: { lat: number; lng: number }
+): { lat: number; lng: number; isAdapted: boolean; isValid: boolean } {
+  const lat = parseCoordNumber(point.lat);
+  const lng = parseCoordNumber(point.lng);
 
-  if (hasPointCoords) {
+  if (lat !== null && lng !== null) {
     const isLegacyMockBangkok =
-      point.lat! >= 13.76 &&
-      point.lat! <= 13.80 &&
-      point.lng! >= 100.53 &&
-      point.lng! <= 100.56;
+      lat >= 13.76 &&
+      lat <= 13.80 &&
+      lng >= 100.53 &&
+      lng <= 100.56;
 
     if (
       isLegacyMockBangkok &&
@@ -129,24 +132,27 @@ export function resolveSmartCoords(
       Number.isFinite(riderCoords.lat) &&
       Number.isFinite(riderCoords.lng)
     ) {
-      const dLat = Math.abs(point.lat! - riderCoords.lat);
-      const dLng = Math.abs(point.lng! - riderCoords.lng);
+      const dLat = Math.abs(lat - riderCoords.lat);
+      const dLng = Math.abs(lng - riderCoords.lng);
       if (dLat > 2.5 || dLng > 2.5) {
         return {
-          lat: Number((riderCoords.lat + offset.lat).toFixed(6)),
-          lng: Number((riderCoords.lng + offset.lng).toFixed(6)),
+          lat: Number(riderCoords.lat.toFixed(6)),
+          lng: Number(riderCoords.lng.toFixed(6)),
           isAdapted: true,
+          isValid: false,
         };
       }
     }
-    return { lat: point.lat!, lng: point.lng!, isAdapted: false };
+    return { lat, lng, isAdapted: false, isValid: true };
   }
 
+  // Never fabricate a fake offset pin in a paddy field when coords are missing
   if (riderCoords && Number.isFinite(riderCoords.lat) && Number.isFinite(riderCoords.lng)) {
     return {
-      lat: Number((riderCoords.lat + offset.lat).toFixed(6)),
-      lng: Number((riderCoords.lng + offset.lng).toFixed(6)),
+      lat: Number(riderCoords.lat.toFixed(6)),
+      lng: Number(riderCoords.lng.toFixed(6)),
       isAdapted: true,
+      isValid: false,
     };
   }
 
@@ -154,7 +160,8 @@ export function resolveSmartCoords(
   return {
     lat: 16.9685,
     lng: 103.2089,
-    isAdapted: false,
+    isAdapted: true,
+    isValid: false,
   };
 }
 
@@ -191,6 +198,7 @@ export function InAppNavigationMap({
   });
   const [voiceEnabled, setVoiceEnabled] = useState(true);
   const [mapEngine, setMapEngine] = useState<'interactive' | 'google_embed'>('interactive');
+  const [mapLayerStyle, setMapLayerStyle] = useState<'road' | 'satellite'>('road');
   const mapWebViewRef = useRef<any>(null);
 
   // Live Navigation State synced every second from REAL hardware GPS
@@ -275,31 +283,37 @@ export function InAppNavigationMap({
     };
   }, [serviceType]);
 
-  // Anchor target coords per order+target so they remain completely rock solid during 1-second live GPS tracking
-  const anchoredTargetsRef = useRef<Record<string, { lat: number; lng: number }>>({});
+  // Anchor ONLY real, validated coordinates so missing coords never lock a fallback pin
+  const anchoredTargetsRef = useRef<Record<string, { lat: number; lng: number; isValid: boolean }>>({});
 
   // 1. Resolve Shop Coordinates (Pickup Point 1)
   const resolvedShopCoords = useMemo(() => {
-    const anchorKey = `${orderNo || 'default'}|shop|${shopPoint.lat || ''}|${shopPoint.lng || ''}|${shopPoint.name || ''}`;
-    if (anchoredTargetsRef.current[anchorKey]) {
+    const pLat = parseCoordNumber(shopPoint.lat);
+    const pLng = parseCoordNumber(shopPoint.lng);
+    const anchorKey = `${orderNo || 'default'}|shop|${pLat ?? ''}|${pLng ?? ''}`;
+    if (anchoredTargetsRef.current[anchorKey]?.isValid) {
       return anchoredTargetsRef.current[anchorKey];
     }
-    const offset = { lat: 0.0075, lng: 0.0065 };
-    const res = resolveSmartCoords(shopPoint, riderCoords, offset);
-    anchoredTargetsRef.current[anchorKey] = res;
+    const res = resolveSmartCoords(shopPoint, riderCoords);
+    if (res.isValid && !res.isAdapted) {
+      anchoredTargetsRef.current[anchorKey] = res;
+    }
     return res;
   }, [orderNo, shopPoint.name, shopPoint.lat, shopPoint.lng, riderCoords]);
 
   // 2. Resolve Customer Coordinates (Dropoff Point 2)
   const resolvedCustomerCoords = useMemo(() => {
-    const anchorKey = `${orderNo || 'default'}|customer|${customerPoint.lat || ''}|${customerPoint.lng || ''}|${customerPoint.name || ''}`;
-    if (anchoredTargetsRef.current[anchorKey]) {
+    const cLat = parseCoordNumber(customerPoint.lat);
+    const cLng = parseCoordNumber(customerPoint.lng);
+    const anchorKey = `${orderNo || 'default'}|customer|${cLat ?? ''}|${cLng ?? ''}`;
+    if (anchoredTargetsRef.current[anchorKey]?.isValid) {
       return anchoredTargetsRef.current[anchorKey];
     }
-    const offset = { lat: 0.0125, lng: 0.011 };
-    const baseCoords = resolvedShopCoords || riderCoords;
-    const res = resolveSmartCoords(customerPoint, baseCoords, offset);
-    anchoredTargetsRef.current[anchorKey] = res;
+    const baseCoords = resolvedShopCoords?.isValid ? resolvedShopCoords : riderCoords;
+    const res = resolveSmartCoords(customerPoint, baseCoords);
+    if (res.isValid && !res.isAdapted) {
+      anchoredTargetsRef.current[anchorKey] = res;
+    }
     return res;
   }, [orderNo, customerPoint.name, customerPoint.lat, customerPoint.lng, resolvedShopCoords, riderCoords]);
 
@@ -999,10 +1013,31 @@ export function InAppNavigationMap({
     });
     var canRotateMap = typeof map.setBearing === 'function';
 
-    // Play Store-compliant OpenStreetMap standard tiles (0 THB/month, clean Thai road labels)
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    // Google Maps Thai Road tiles (default, matches Customer app) + Satellite hybrid + OSM error fallback
+    var roadLayer = L.tileLayer('https://mt{s}.google.com/vt/lyrs=m&x={x}&y={y}&z={z}&hl=th', {
+      subdomains: ['0', '1', '2', '3'],
+      maxZoom: 20
+    });
+    var satelliteLayer = L.tileLayer('https://mt{s}.google.com/vt/lyrs=y&x={x}&y={y}&z={z}&hl=th', {
+      subdomains: ['0', '1', '2', '3'],
+      maxZoom: 20
+    });
+    var osmFallbackLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19
-    }).addTo(map);
+    });
+    var googleTileErrCount = 0;
+    var usingOsmFallback = false;
+    roadLayer.on('tileerror', function() {
+      googleTileErrCount += 1;
+      if (!usingOsmFallback && googleTileErrCount > 4) {
+        usingOsmFallback = true;
+        try {
+          if (map.hasLayer(roadLayer)) map.removeLayer(roadLayer);
+          osmFallbackLayer.addTo(map);
+        } catch (e) {}
+      }
+    });
+    roadLayer.addTo(map);
 
     // Pause autoFollow if rider drags the map manually; Recenter button re-enables it
     map.on('dragstart', function() {
@@ -1738,10 +1773,10 @@ export function InAppNavigationMap({
         dashArray: isDirectFallback ? '10, 8' : undefined
       }).addTo(map);
 
-      // Emerald green real road polyline (or amber dashed line if direct GPS fallback)
+      // Google Maps Navigation Blue real road polyline (or amber dashed line if direct GPS fallback)
       routeLine = L.polyline(coords, {
-        color: isDirectFallback ? '#F59E0B' : '#16A34A',
-        weight: 5,
+        color: isDirectFallback ? '#F59E0B' : '#2563EB',
+        weight: 6,
         opacity: 0.95,
         lineCap: 'round',
         lineJoin: 'round',
@@ -1769,15 +1804,6 @@ export function InAppNavigationMap({
     // Reads live GPS hardware position, snaps smoothly onto road, trims passed line behind vehicle,
     // triggers 3-stage Thai turn alerts, detects arrival (with left/right side), and auto-reroutes if off-route (> 55m)
     function handleLiveGpsUpdate(lat, lng, sensorSpeedKmh, sensorHeading) {
-      // In customer stage: avoid jumping backward to stale pre-order desktop GPS if device is stationary
-      if (isCustomerStage) {
-        var distToDesk = calculateDistanceM(initialRiderDeskLat, initialRiderDeskLng, lat, lng);
-        var distToShop = calculateDistanceM(shopLat, shopLng, lat, lng);
-        if (distToDesk < 120 && distToShop > 150 && (!sensorSpeedKmh || sensorSpeedKmh < 3)) {
-          return;
-        }
-      }
-
       var movedM = calculateDistanceM(lastProcessedGpsLat, lastProcessedGpsLng, lat, lng);
       var nowMs = Date.now();
       var dtSec = Math.max(0.5, (nowMs - lastProcessedGpsTime) / 1000);
@@ -1906,6 +1932,20 @@ export function InAppNavigationMap({
           isOverviewMode = false;
           autoFollow = true;
           applyDrivingCamera(currentDisplayPos, lastVehicleHeading, 0, 0.5);
+        }
+      } else if (msg.type === 'SET_MAP_STYLE') {
+        if (msg.style === 'satellite') {
+          try {
+            if (map.hasLayer(roadLayer)) map.removeLayer(roadLayer);
+            if (map.hasLayer(osmFallbackLayer)) map.removeLayer(osmFallbackLayer);
+            if (!map.hasLayer(satelliteLayer)) satelliteLayer.addTo(map);
+          } catch (err) {}
+        } else {
+          try {
+            if (map.hasLayer(satelliteLayer)) map.removeLayer(satelliteLayer);
+            var baseLayer = usingOsmFallback ? osmFallbackLayer : roadLayer;
+            if (!map.hasLayer(baseLayer)) baseLayer.addTo(map);
+          } catch (err) {}
         }
       } else if (msg.type === 'UPDATE_RIDER_COORDS') {
         if (msg.lat && msg.lng) {
@@ -2110,7 +2150,7 @@ export function InAppNavigationMap({
         {mapEngine === 'interactive' ? (
           <DumriMapWebView
             ref={mapWebViewRef}
-            key={`interactive-${effectiveTarget}-${vehicleType}`}
+            key={`interactive-${effectiveTarget}-${vehicleType}-${resolvedTargetCoords.lat.toFixed(5)}-${resolvedTargetCoords.lng.toFixed(5)}`}
             title="Live Real-GPS Driver Map"
             html={interactiveMapHtml}
             style={{ width: '100%', height: '100%' }}
@@ -2118,7 +2158,7 @@ export function InAppNavigationMap({
           />
         ) : (
           <DumriMapWebView
-            key={`embed-${effectiveTarget}`}
+            key={`embed-${effectiveTarget}-${resolvedTargetCoords.lat.toFixed(5)}-${resolvedTargetCoords.lng.toFixed(5)}`}
             title="Google Maps Route Embed"
             uri={embedUrl}
             style={{ width: '100%', height: '100%' }}
@@ -2179,6 +2219,24 @@ export function InAppNavigationMap({
               accessibilityLabel="ดูภาพรวมเส้นทาง"
             >
               <Text style={{ fontSize: 15 }}>🛣️</Text>
+            </TouchableOpacity>
+          )}
+
+          {/* Google Maps Road / Satellite Toggle */}
+          {mapEngine === 'interactive' && (
+            <TouchableOpacity
+              style={[styles.floatingBtn, mapLayerStyle === 'satellite' && styles.floatingBtnActive]}
+              onPress={() => {
+                const next = mapLayerStyle === 'road' ? 'satellite' : 'road';
+                setMapLayerStyle(next);
+                try {
+                  mapWebViewRef.current?.postMessage({ type: 'SET_MAP_STYLE', style: next });
+                } catch {}
+              }}
+              activeOpacity={0.8}
+              accessibilityLabel="สลับมุมมองแผนที่ถนน/ดาวเทียม"
+            >
+              <Text style={{ fontSize: 15 }}>{mapLayerStyle === 'satellite' ? '🗺️' : '🛰️'}</Text>
             </TouchableOpacity>
           )}
 

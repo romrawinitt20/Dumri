@@ -31,6 +31,7 @@ import { DumriHeaderLogo } from '../../src/components/DumriBrandHeader';
 import {
   InAppNavigationMap,
   openGoogleMapsAppNavigation,
+  parseCoordNumber,
   resolveSmartCoords,
 } from '../../src/components/InAppNavigationMap';
 import { LiveCameraModal } from '../../src/components/LiveCameraModal';
@@ -50,6 +51,10 @@ import type { OrderStatus } from '../../src/types/database.types';
 import { calculateDeliveryFee } from '../../src/utils/pricing';
 import { showAlert } from '../../src/utils/alert';
 import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
+
+function toCoord(val: unknown): number | null {
+  return parseCoordNumber(val);
+}
 
 function calculateOrderFallbackFee(order: any): number {
   const dist = Number(order?.distance_km) || 1.0;
@@ -89,6 +94,8 @@ export default function RiderActiveJobScreen() {
   const [pickupPhotoUri, setPickupPhotoUri] = useState<string | null>(null);
   const [deliveryPhotoUri, setDeliveryPhotoUri] = useState<string | null>(null);
   const [returnShopPhotoUri, setReturnShopPhotoUri] = useState<string | null>(null);
+  const pickupPhotoBase64Ref = useRef<string | null>(null);
+  const deliveryPhotoBase64Ref = useRef<string | null>(null);
   const [cameraModalVisible, setCameraModalVisible] = useState<boolean>(false);
   const [cameraModalTarget, setCameraModalTarget] = useState<'pickup' | 'delivery' | 'return_shop'>('pickup');
   const [isNavigating, setIsNavigating] = useState(false);
@@ -250,58 +257,38 @@ export default function RiderActiveJobScreen() {
 
   const autoApproachingSentRef = useRef<Record<number, boolean>>({});
 
-  // Compute live distance between rider GPS and customer drop-off location
+  // Compute live distance between rider GPS and customer drop-off location (real coords only)
   const distanceToCustomerKm = useMemo(() => {
     if (!activeOrder || !riderCoords?.lat || !riderCoords?.lng) return null;
-    const rawDropLat = activeOrder.drop_lat ?? activeOrder.customer_lat;
-    const rawDropLng = activeOrder.drop_lng ?? activeOrder.customer_lng;
-    if (!rawDropLat || !rawDropLng) return null;
-    const customerTarget = resolveSmartCoords(
-      {
-        title: 'ลูกค้า',
-        name: activeOrder.customer_name || 'ลูกค้า',
-        address: activeOrder.drop_address || '',
-        lat: rawDropLat,
-        lng: rawDropLng,
-      },
-      riderCoords,
-      { lat: 0.0135, lng: 0.0110 }
-    );
+    const dropLat = toCoord(activeOrder.drop_lat ?? activeOrder.customer_lat);
+    const dropLng = toCoord(activeOrder.drop_lng ?? activeOrder.customer_lng);
+    if (dropLat === null || dropLng === null) return null;
     const R = 6371;
-    const dLat = ((customerTarget.lat - riderCoords.lat) * Math.PI) / 180;
-    const dLon = ((customerTarget.lng - riderCoords.lng) * Math.PI) / 180;
+    const dLat = ((dropLat - riderCoords.lat) * Math.PI) / 180;
+    const dLon = ((dropLng - riderCoords.lng) * Math.PI) / 180;
     const a =
       Math.sin(dLat / 2) * Math.sin(dLat / 2) +
       Math.cos((riderCoords.lat * Math.PI) / 180) *
-        Math.cos((customerTarget.lat * Math.PI) / 180) *
+        Math.cos((dropLat * Math.PI) / 180) *
         Math.sin(dLon / 2) *
         Math.sin(dLon / 2);
     const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
     return Math.round(R * c * 100) / 100;
   }, [activeOrder, riderCoords]);
 
-  // Compute live distance between rider GPS and shop location (for Rule #26 Option A: verify GPS return to shop)
+  // Compute live distance between rider GPS and shop location (real coords only)
   const distanceToShopKm = useMemo(() => {
     if (!activeOrder || !riderCoords?.lat || !riderCoords?.lng) return null;
-    if (!activeOrder.pickup_lat || !activeOrder.pickup_lng) return null;
-    const shopTarget = resolveSmartCoords(
-      {
-        title: 'ร้านค้า',
-        name: activeOrder.merchant_profiles?.shop_name || activeOrder.shop_name || 'ร้านค้า',
-        address: activeOrder.pickup_address || activeOrder.shop_address || '',
-        lat: activeOrder.pickup_lat,
-        lng: activeOrder.pickup_lng,
-      },
-      riderCoords,
-      { lat: -0.0085, lng: -0.0075 }
-    );
+    const shopLat = toCoord(activeOrder.pickup_lat ?? activeOrder.merchant_profiles?.lat);
+    const shopLng = toCoord(activeOrder.pickup_lng ?? activeOrder.merchant_profiles?.lng);
+    if (shopLat === null || shopLng === null) return null;
     const R = 6371;
-    const dLat = ((shopTarget.lat - riderCoords.lat) * Math.PI) / 180;
-    const dLon = ((shopTarget.lng - riderCoords.lng) * Math.PI) / 180;
+    const dLat = ((shopLat - riderCoords.lat) * Math.PI) / 180;
+    const dLon = ((shopLng - riderCoords.lng) * Math.PI) / 180;
     const a =
       Math.sin(dLat / 2) * Math.sin(dLat / 2) +
       Math.cos((riderCoords.lat * Math.PI) / 180) *
-        Math.cos((shopTarget.lat * Math.PI) / 180) *
+        Math.cos((shopLat * Math.PI) / 180) *
         Math.sin(dLon / 2) *
         Math.sin(dLon / 2);
     const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
@@ -425,7 +412,9 @@ export default function RiderActiveJobScreen() {
             merchant_profiles (
               shop_name,
               phone,
-              address_text
+              address_text,
+              lat,
+              lng
             ),
             order_items (
               id,
@@ -441,10 +430,11 @@ export default function RiderActiveJobScreen() {
         if (!error && data && data.length > 0) {
           supabaseList = data.map((d: any) => ({
             ...d,
-            pickup_lat: d.pickup_lat ?? null,
-            pickup_lng: d.pickup_lng ?? null,
-            drop_lat: d.drop_lat ?? null,
-            drop_lng: d.drop_lng ?? null,
+            shop_name: d.merchant_profiles?.shop_name || d.shop_name || 'ร้านอาหาร',
+            pickup_lat: toCoord(d.pickup_lat) ?? toCoord(d.merchant_profiles?.lat),
+            pickup_lng: toCoord(d.pickup_lng) ?? toCoord(d.merchant_profiles?.lng),
+            drop_lat: toCoord(d.drop_lat),
+            drop_lng: toCoord(d.drop_lng),
             is_approaching: Boolean(d.is_approaching),
             approaching_at: d.approaching_at || null,
           }));
@@ -475,10 +465,10 @@ export default function RiderActiveJobScreen() {
         contact_phone: found.customer_phone,
         drop_address: found.delivery_address,
         drop_detail: found.delivery_detail,
-        drop_lat: (found as any).drop_lat ?? null,
-        drop_lng: (found as any).drop_lng ?? null,
-        pickup_lat: (found as any).pickup_lat ?? null,
-        pickup_lng: (found as any).pickup_lng ?? null,
+        drop_lat: toCoord((found as any).drop_lat),
+        drop_lng: toCoord((found as any).drop_lng),
+        pickup_lat: toCoord((found as any).pickup_lat),
+        pickup_lng: toCoord((found as any).pickup_lng),
         distance_km: found.distance_km,
         rider_payout: found.rider_payout ?? calculateOrderFallbackFee(found),
         delivery_fee: found.delivery_fee ?? calculateOrderFallbackFee(found),
@@ -502,10 +492,24 @@ export default function RiderActiveJobScreen() {
         })),
       }));
 
-      // Deduplicate by id (DemoStore latest updates take priority over stale remote rows)
+      // Deduplicate by id: LIVE Supabase row ALWAYS takes priority over DemoStore cache
+      // (preserve local photo URIs only if remote DB column is still null)
       const mergedMap = new Map<number, any>();
-      supabaseList.forEach((s) => mergedMap.set(Number(s.id), s));
       mappedDemoOrders.forEach((d) => mergedMap.set(Number(d.id), d));
+      supabaseList.forEach((s) => {
+        const oid = Number(s.id);
+        const existingLocal = mergedMap.get(oid);
+        mergedMap.set(oid, {
+          ...(existingLocal || {}),
+          ...s,
+          pickup_lat: s.pickup_lat ?? existingLocal?.pickup_lat ?? null,
+          pickup_lng: s.pickup_lng ?? existingLocal?.pickup_lng ?? null,
+          drop_lat: s.drop_lat ?? existingLocal?.drop_lat ?? null,
+          drop_lng: s.drop_lng ?? existingLocal?.drop_lng ?? null,
+          pickup_photo_url: s.pickup_photo_url || existingLocal?.pickup_photo_url || null,
+          delivery_photo_url: s.delivery_photo_url || existingLocal?.delivery_photo_url || null,
+        });
+      });
       let mergedList = Array.from(mergedMap.values());
 
       // Strict hard cap: Maximum 3 active jobs per rider; guarantee requestedOrderId is kept if present
@@ -528,6 +532,10 @@ export default function RiderActiveJobScreen() {
               p.status === activeList[i].status &&
               p.pickup_photo_url === activeList[i].pickup_photo_url &&
               p.delivery_photo_url === activeList[i].delivery_photo_url &&
+              p.pickup_lat === activeList[i].pickup_lat &&
+              p.pickup_lng === activeList[i].pickup_lng &&
+              p.drop_lat === activeList[i].drop_lat &&
+              p.drop_lng === activeList[i].drop_lng &&
               p.is_approaching === activeList[i].is_approaching
           )
         ) {
@@ -560,6 +568,10 @@ export default function RiderActiveJobScreen() {
             prev.status === currentTarget.status &&
             prev.pickup_photo_url === currentTarget.pickup_photo_url &&
             prev.delivery_photo_url === currentTarget.delivery_photo_url &&
+            prev.pickup_lat === currentTarget.pickup_lat &&
+            prev.pickup_lng === currentTarget.pickup_lng &&
+            prev.drop_lat === currentTarget.drop_lat &&
+            prev.drop_lng === currentTarget.drop_lng &&
             prev.is_approaching === currentTarget.is_approaching
           ) {
             return prev;
@@ -635,15 +647,24 @@ export default function RiderActiveJobScreen() {
     setCameraModalVisible(true);
   };
 
-  const handleCameraCaptured = (photoUri: string) => {
+  const handleCameraCaptured = (photoUri: string, photoBase64?: string | null) => {
+    setCameraModalVisible(false);
     if (cameraModalTarget === 'pickup') {
       setPickupPhotoUri(photoUri);
+      pickupPhotoBase64Ref.current = photoBase64 ?? null;
+      // Auto-advance immediately to customer delivery navigation once pickup photo is confirmed
+      if (activeOrder?.status === 'rider_assigned') {
+        void handleUpdateStatus('delivering', {
+          pickupPhotoUri: photoUri,
+          pickupPhotoBase64: photoBase64 ?? null,
+        });
+      }
     } else if (cameraModalTarget === 'return_shop') {
       setReturnShopPhotoUri(photoUri);
     } else {
       setDeliveryPhotoUri(photoUri);
+      deliveryPhotoBase64Ref.current = photoBase64 ?? null;
     }
-    setCameraModalVisible(false);
   };
 
   // Direct live-camera capture ONLY (no gallery/library fallback to prevent old-photo reuse fraud)
@@ -660,14 +681,18 @@ export default function RiderActiveJobScreen() {
 
       const res = await ImagePicker.launchCameraAsync({
         allowsEditing: false,
-        quality: 0.45,
+        quality: 0.38,
+        base64: true,
       });
 
       if (res && !res.canceled && res.assets && res.assets.length > 0) {
+        const asset = res.assets[0];
         if (target === 'pickup') {
-          setPickupPhotoUri(res.assets[0].uri);
+          setPickupPhotoUri(asset.uri);
+          pickupPhotoBase64Ref.current = asset.base64 ?? null;
         } else {
-          setDeliveryPhotoUri(res.assets[0].uri);
+          setDeliveryPhotoUri(asset.uri);
+          deliveryPhotoBase64Ref.current = asset.base64 ?? null;
         }
       }
     } catch (err: any) {
@@ -675,8 +700,21 @@ export default function RiderActiveJobScreen() {
     }
   };
 
-  const handleUpdateStatus = async (newStatus: OrderStatus) => {
+  const handleUpdateStatus = async (
+    newStatus: OrderStatus,
+    overrides?: {
+      pickupPhotoUri?: string;
+      pickupPhotoBase64?: string | null;
+      deliveryPhotoUri?: string;
+      deliveryPhotoBase64?: string | null;
+    }
+  ) => {
     if (!activeOrder) return;
+    const effectivePickupUri = overrides?.pickupPhotoUri ?? pickupPhotoUri;
+    const effectivePickupBase64 = overrides?.pickupPhotoBase64 ?? pickupPhotoBase64Ref.current;
+    const effectiveDeliveryUri = overrides?.deliveryPhotoUri ?? deliveryPhotoUri;
+    const effectiveDeliveryBase64 = overrides?.deliveryPhotoBase64 ?? deliveryPhotoBase64Ref.current;
+
     const isParcelJob = activeOrder?.order_type === 'parcel' || Boolean(activeOrder?.shop_name && activeOrder.shop_name.includes('ส่งพัสดุ'));
     const isMartJob = activeOrder?.order_type === 'mart' || Boolean(activeOrder?.shop_name && (activeOrder.shop_name.includes('ฝากซื้อ') || activeOrder.shop_name.includes('ตลาดสด')));
     const isRideJob = !isParcelJob && !isMartJob && (activeOrder?.order_type === 'ride' || Boolean(activeOrder?.shop_name && activeOrder.shop_name.includes('บริการเรียกรถ')));
@@ -684,7 +722,7 @@ export default function RiderActiveJobScreen() {
     // 1. Mandatory Photo Check: When picking up from shop/sender (Rule #29 & #36: required for Food, Mart, Express/Parcel)
     if (!isRideJob &&
       (newStatus === 'picked_up' || newStatus === 'delivering') &&
-      !pickupPhotoUri &&
+      !effectivePickupUri &&
       !activeOrder.pickup_photo_url
     ) {
       showAlert(
@@ -703,7 +741,7 @@ export default function RiderActiveJobScreen() {
     }
 
     // 2. Mandatory Photo Check: When delivering to customer before closing job (Mandatory photo for every order)
-    if (newStatus === 'delivered' && !deliveryPhotoUri && !activeOrder.delivery_photo_url) {
+    if (newStatus === 'delivered' && !effectiveDeliveryUri && !activeOrder.delivery_photo_url) {
       showAlert(
         'ต้องถ่ายรูปยืนยันจบงานก่อนปิดงาน 📸',
         'กรุณาถ่ายรูปส่งมอบอาหาร/สินค้า/พัสดุ หรือจุดส่งปลายทาง เพื่อเป็นหลักฐานยืนยันก่อนปิดงานทุกออเดอร์ครับ'
@@ -715,65 +753,77 @@ export default function RiderActiveJobScreen() {
       setUpdating(true);
       const riderUserId = Number(profile?.id || 0);
       const patch: any = {};
-      if (pickupPhotoUri) {
-        if (riderUserId > 0 && !/^https?:\/\//i.test(pickupPhotoUri)) {
+      if (effectivePickupUri && (newStatus === 'picked_up' || newStatus === 'delivering')) {
+        if (riderUserId > 0 && !/^https?:\/\//i.test(effectivePickupUri)) {
           const uploadedPickup = await StorageUploadService.uploadDeliveryProof(
             riderUserId,
             Number(activeOrder.id),
             'pickup',
-            pickupPhotoUri
+            effectivePickupUri,
+            effectivePickupBase64
           );
           patch.pickup_photo_url = uploadedPickup.url;
         } else {
-          patch.pickup_photo_url = pickupPhotoUri;
+          patch.pickup_photo_url = effectivePickupUri;
         }
       }
-      if (deliveryPhotoUri) {
-        if (riderUserId > 0 && !/^https?:\/\//i.test(deliveryPhotoUri)) {
+      if (effectiveDeliveryUri && newStatus === 'delivered') {
+        if (riderUserId > 0 && !/^https?:\/\//i.test(effectiveDeliveryUri)) {
           const uploadedDelivery = await StorageUploadService.uploadDeliveryProof(
             riderUserId,
             Number(activeOrder.id),
             'delivery',
-            deliveryPhotoUri
+            effectiveDeliveryUri,
+            effectiveDeliveryBase64
           );
           patch.delivery_photo_url = uploadedDelivery.url;
         } else {
-          patch.delivery_photo_url = deliveryPhotoUri;
+          patch.delivery_photo_url = effectiveDeliveryUri;
         }
       }
 
-      try {
-        const { error: rpcError } = await supabase.rpc('fn_rider_set_status', {
-          p_order_id: activeOrder.id,
-          p_new: newStatus,
-        });
-        if (rpcError) {
-          console.warn('Update rider status RPC error:', rpcError.message);
-        }
-        if (patch.pickup_photo_url || patch.delivery_photo_url) {
-          await supabase
-            .from('orders')
-            .update({
-              ...(patch.pickup_photo_url ? { pickup_photo_url: patch.pickup_photo_url } : {}),
-              ...(patch.delivery_photo_url ? { delivery_photo_url: patch.delivery_photo_url } : {}),
-            })
-            .eq('id', activeOrder.id);
-        }
-      } catch (e) {
-        console.warn('Update rider status fallback:', e);
+      const photoUrlForRpc =
+        newStatus === 'delivered'
+          ? patch.delivery_photo_url || null
+          : patch.pickup_photo_url || null;
+
+      const { error: rpcError } = await supabase.rpc('fn_rider_set_status', {
+        p_order_id: activeOrder.id,
+        p_new: newStatus,
+        p_photo_url: photoUrlForRpc,
+      });
+      if (rpcError) {
+        throw new Error(rpcError.message || 'ไม่สามารถอัปเดตสถานะงานบนเซิร์ฟเวอร์ได้');
       }
 
-      // Update in DemoStore
+      // Immediately reflect new status & proof photo in React state before async reload
+      const optimisticPatch = { status: newStatus, ...patch };
+      setActiveOrder((prev: any) =>
+        prev && Number(prev.id) === Number(activeOrder.id) ? { ...prev, ...optimisticPatch } : prev
+      );
+      setActiveOrders((prevList: any[]) =>
+        prevList.map((o) =>
+          Number(o.id) === Number(activeOrder.id) ? { ...o, ...optimisticPatch } : o
+        )
+      );
+
+      // Update local mirror cache
       await DemoStore.updateOrderStatus(activeOrder.id, newStatus, patch);
 
       if (newStatus === 'picked_up' || newStatus === 'delivering') {
         setNavTarget('customer');
+        setIsNavigating(true);
+        setTimeout(() => {
+          if (scrollRef.current && mapY > 0) {
+            scrollRef.current.scrollTo({ y: Math.max(0, mapY - 12), animated: true });
+          }
+        }, 120);
         CustomerNotificationService.notify('rider_assigned', {
           id: activeOrder.id,
           order_no: activeOrder.order_no,
           shop_name: activeOrder.merchant_profiles?.shop_name,
         });
-        showAlert('บันทึกรูปรับอาหารสำเร็จ! 📦', 'บันทึกรูปถ่ายรับของแล้ว กำลังนำทางไปส่งลูกค้า');
+        showAlert('บันทึกรูปรับอาหารสำเร็จ! 📦', 'บันทึกรูปถ่ายรับของแล้ว กำลังนำทางไปส่งลูกค้าทันที');
       }
 
       if (newStatus === 'delivered') {
@@ -1479,8 +1529,8 @@ export default function RiderActiveJobScreen() {
                       activeOrder.shop_name ||
                       (isParcelJob ? 'จุดรับพัสดุ' : isMartJob ? 'ร้านฝากซื้อ' : 'ร้านอาหาร'),
                   address: activeOrder.pickup_address || activeOrder.shop_address || 'พิกัดจุดรับ',
-                  lat: activeOrder.pickup_lat || undefined,
-                  lng: activeOrder.pickup_lng || undefined,
+                  lat: toCoord(activeOrder.pickup_lat ?? activeOrder.merchant_profiles?.lat) ?? undefined,
+                  lng: toCoord(activeOrder.pickup_lng ?? activeOrder.merchant_profiles?.lng) ?? undefined,
                   phone: isRideJob
                     ? activeOrder.contact_phone || ''
                     : activeOrder.merchant_profiles?.phone || activeOrder.shop_phone || '',
@@ -1495,8 +1545,8 @@ export default function RiderActiveJobScreen() {
                     ? activeOrder.drop_address || 'จุดหมายปลายทาง'
                     : activeOrder.customer_name || 'ลูกค้า Dumri',
                   address: activeOrder.drop_address || activeOrder.delivery_address || 'พิกัดจุดส่ง',
-                  lat: activeOrder.drop_lat || undefined,
-                  lng: activeOrder.drop_lng || undefined,
+                  lat: toCoord(activeOrder.drop_lat ?? activeOrder.customer_lat) ?? undefined,
+                  lng: toCoord(activeOrder.drop_lng ?? activeOrder.customer_lng) ?? undefined,
                   phone: activeOrder.contact_phone || '',
                 }}
                 activeTarget={navTarget}
@@ -2368,6 +2418,11 @@ export default function RiderActiveJobScreen() {
         visible={cameraModalVisible}
         onClose={() => setCameraModalVisible(false)}
         onCapture={handleCameraCaptured}
+        confirmButtonText={
+          cameraModalTarget === 'pickup' && activeOrder?.status === 'rider_assigned'
+            ? '✅ ยืนยันรับของ & นำทางไปลูกค้า'
+            : '✅ ยืนยันใช้รูปนี้'
+        }
         title={
           cameraModalTarget === 'pickup'
             ? isMartJob

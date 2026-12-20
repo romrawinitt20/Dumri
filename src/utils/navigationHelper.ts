@@ -3,14 +3,21 @@ import { Linking, Platform, Alert } from 'react-native';
 export interface GpsNavigationDestination {
   name?: string;
   address?: string;
-  lat?: number | null;
-  lng?: number | null;
+  lat?: number | string | null;
+  lng?: number | string | null;
 }
 
 export interface GpsNavigationOrigin {
-  lat?: number | null;
-  lng?: number | null;
+  lat?: number | string | null;
+  lng?: number | string | null;
   address?: string | null;
+}
+
+export function parseValidCoord(val: unknown): number | null {
+  if (val === null || val === undefined || val === '') return null;
+  const n = typeof val === 'number' ? val : Number(String(val).trim());
+  if (!Number.isFinite(n) || n === 0) return null;
+  return n;
 }
 
 export type NavigationVehicleMode = 'bike' | 'car';
@@ -27,8 +34,10 @@ export function buildGpsNavigationUrls(
 ) {
   let destStr = '';
   let isCoordDest = false;
-  if (typeof dest.lat === 'number' && typeof dest.lng === 'number' && Number.isFinite(dest.lat) && Number.isFinite(dest.lng) && (dest.lat !== 0 || dest.lng !== 0)) {
-    destStr = `${dest.lat.toFixed(6)},${dest.lng.toFixed(6)}`;
+  const destLat = parseValidCoord(dest.lat);
+  const destLng = parseValidCoord(dest.lng);
+  if (destLat !== null && destLng !== null) {
+    destStr = `${destLat.toFixed(6)},${destLng.toFixed(6)}`;
     isCoordDest = true;
   } else {
     destStr = [dest.name, dest.address].filter(Boolean).join(' ') || 'อำเภอศรีธาตุ อุดรธานี';
@@ -41,8 +50,10 @@ export function buildGpsNavigationUrls(
 
   // If origin is provided and valid, include it for web preview; Android intent always starts from live GPS
   let originParam = '';
-  if (typeof origin?.lat === 'number' && typeof origin?.lng === 'number' && Number.isFinite(origin.lat) && Number.isFinite(origin.lng) && (origin.lat !== 0 || origin.lng !== 0)) {
-    originParam = `&origin=${origin.lat.toFixed(6)},${origin.lng.toFixed(6)}`;
+  const originLat = parseValidCoord(origin?.lat);
+  const originLng = parseValidCoord(origin?.lng);
+  if (originLat !== null && originLng !== null) {
+    originParam = `&origin=${originLat.toFixed(6)},${originLng.toFixed(6)}`;
   } else if (origin?.address && origin.address.trim()) {
     originParam = `&origin=${encodeURIComponent(origin.address.trim())}`;
   }
