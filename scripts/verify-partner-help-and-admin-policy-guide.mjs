@@ -129,7 +129,7 @@ const mkRole = (sub_role, permissions = {}) => ({ sub_role, is_active: true, per
 
 assertCheck('policy-guide allowed for super_admin, area_supervisor, verifier, support', guard.isAllowedAdminPathname('/policy-guide', mkRole('super_admin')) && guard.isAllowedAdminPathname('/policy-guide', mkRole('area_supervisor')) && guard.isAllowedAdminPathname('/policy-guide', mkRole('verifier')) && guard.isAllowedAdminPathname('/policy-guide', mkRole('support')));
 assertCheck('policy-guide allowed for investor with users.verify or complaints.manage', guard.isAllowedAdminPathname('/policy-guide', mkRole('investor', { 'users.verify': true })) && guard.isAllowedAdminPathname('/policy-guide', mkRole('investor', { 'complaints.manage': true })));
-assertCheck('policy-guide BLOCKED for pure read-only investor', !guard.isAllowedAdminPathname('/policy-guide', mkRole('investor', { 'users.verify': false, 'complaints.manage': false })));
+assertCheck('policy-guide allowed for read-only investor while operational routes remain blocked', guard.isAllowedAdminPathname('/policy-guide', mkRole('investor', { 'users.verify': false, 'complaints.manage': false })) === true && !guard.isAllowedAdminPathname('/verify', mkRole('investor', { 'users.verify': false, 'complaints.manage': false })) && !guard.isAllowedAdminPathname('/complaints', mkRole('investor', { 'users.verify': false, 'complaints.manage': false })) && !guard.isAllowedAdminPathname('/ledger', mkRole('investor', { 'users.verify': false, 'complaints.manage': false })));
 
 // 5. UI syntax, wiring, Rule #53, zero raw Alert.alert
 const modalSrc = assertValidTsSyntax('src/components/PartnerHelpGuideModal.tsx');
@@ -141,7 +141,7 @@ assertCheck('admin policy-guide separates merchant/rider/customer, uses CompactS
 const layoutSrc = assertValidTsSyntax('app/(admin)/_layout.tsx');
 assertCheck('admin _layout registers policy-guide screen and fullscreen route', layoutSrc.includes("'policy-guide'") && layoutSrc.includes('name="policy-guide"'));
 
-for (const p of ['app/(admin)/index.tsx', 'app/(admin)/complaints.tsx', 'app/(admin)/verify.tsx', 'app/(admin)/settings.tsx']) {
+for (const p of ['app/(admin)/index.tsx', 'app/(admin)/investor.tsx', 'app/(admin)/complaints.tsx', 'app/(admin)/verify.tsx', 'app/(admin)/settings.tsx', 'app/(admin)/admins.tsx', 'app/(admin)/ledger.tsx', 'app/(admin)/app-usage.tsx']) {
   const s = assertValidTsSyntax(p);
   assertCheck(`${p} links to /(admin)/policy-guide`, s.includes('/(admin)/policy-guide'));
 }

@@ -4,9 +4,11 @@ export const ALLOWED_INVESTOR_PATHNAMES = [
   '/(admin)/investor',
   '/(admin)/investor-daily',
   '/(admin)/investor-summary',
+  '/(admin)/policy-guide',
   '/investor',
   '/investor-daily',
   '/investor-summary',
+  '/policy-guide',
 ] as const;
 
 /**
@@ -68,12 +70,6 @@ export function isAllowedInvestorPathname(
   }
   if (normalized === '/(admin)/complaints' || normalized === '/complaints') {
     return adminAccess?.permissions?.['complaints.manage'] === true;
-  }
-  if (normalized === '/(admin)/policy-guide' || normalized === '/policy-guide') {
-    return (
-      adminAccess?.permissions?.['users.verify'] === true ||
-      adminAccess?.permissions?.['complaints.manage'] === true
-    );
   }
   return false;
 }

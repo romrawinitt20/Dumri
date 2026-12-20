@@ -623,6 +623,25 @@ export default function AdminLedgerScreen() {
       <View style={styles.header}>
         <DumriHeaderLogo pageTitle="บัญชี & การเงิน" />
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <TouchableOpacity
+            onPress={() => router.push('/(admin)/policy-guide' as any)}
+            style={{
+              backgroundColor: '#E0F2FE',
+              borderWidth: 1,
+              borderColor: '#7DD3FC',
+              paddingHorizontal: 10,
+              paddingVertical: 7,
+              borderRadius: 10,
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 4,
+            }}
+            accessibilityLabel="คู่มือกฎ & เกณฑ์การเคลม"
+            activeOpacity={0.82}
+          >
+            <TabIcon name="book" size={14} color="#0369A1" />
+            <Text style={{ color: '#0369A1', fontSize: 12, fontWeight: '800' }}>กฎเคลม</Text>
+          </TouchableOpacity>
           {adminAccess?.sub_role === 'super_admin' && (
             <TouchableOpacity
               onPress={() => setShowFeeSettingsModal(true)}

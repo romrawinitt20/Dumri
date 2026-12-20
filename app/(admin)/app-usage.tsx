@@ -14,6 +14,7 @@ import { useAuth } from '../../src/context/AuthContext';
 import { DumriHeaderLogo } from '../../src/components/DumriBrandHeader';
 import { InvestorPeriodBar } from '../../src/components/InvestorPeriodBar';
 import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
+import { TabIcon } from '../../src/components/TabIcon';
 import { AdminManagementService } from '../../src/services/adminManagementService';
 import {
   AppUsageService,
@@ -121,16 +122,37 @@ export default function AppUsageReportScreen() {
             pageSubtitle="ข้อมูลจริงจากระบบ • ลูกค้า / ไรเดอร์ / ร้านค้า"
           />
         </View>
-        <TouchableOpacity
-          style={styles.iconBtn}
-          onPress={() => {
-            setRefreshing(true);
-            loadReport(true);
-          }}
-          activeOpacity={0.8}
-        >
-          <WhiteRefreshIcon size={16} color="#0F172A" />
-        </TouchableOpacity>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <TouchableOpacity
+            style={{
+              backgroundColor: '#E0F2FE',
+              borderWidth: 1,
+              borderColor: '#7DD3FC',
+              paddingHorizontal: 9,
+              paddingVertical: 7,
+              borderRadius: 10,
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 4,
+            }}
+            onPress={() => router.push('/(admin)/policy-guide' as any)}
+            accessibilityLabel="คู่มือกฎ & เกณฑ์การเคลม"
+            activeOpacity={0.82}
+          >
+            <TabIcon name="book" size={14} color="#0369A1" />
+            <Text style={{ color: '#0369A1', fontSize: 12, ...makeFontStyle('800') }}>กฎเคลม</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.iconBtn}
+            onPress={() => {
+              setRefreshing(true);
+              loadReport(true);
+            }}
+            activeOpacity={0.8}
+          >
+            <WhiteRefreshIcon size={16} color="#0F172A" />
+          </TouchableOpacity>
+        </View>
       </View>
 
       <ScrollView

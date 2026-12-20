@@ -138,7 +138,7 @@ export default function AdminPolicyGuideScreen() {
           <TabIcon name="shield" size={44} color="#EF4444" />
           <Text style={styles.deniedTitle}>ไม่สามารถเข้าถึงคู่มือกฎปฏิบัติงานได้</Text>
           <Text style={styles.deniedSub}>
-            หน้านี้สำหรับผู้ดูแลระบบและผู้ถือหุ้นที่ได้รับสิทธิ์ตรวจสอบใบสมัครหรือจัดการข้อร้องเรียนเท่านั้น
+            หน้านี้สำหรับผู้ดูแลระบบและผู้ถือหุ้นที่มีสถานะเปิดใช้งานเท่านั้น
           </Text>
           <TouchableOpacity
             style={styles.deniedBtn}

@@ -606,6 +606,26 @@ export default function AdminManagementScreen() {
           style={{ flex: 1 }}
         />
         <View style={styles.headerActions}>
+          <TouchableOpacity
+            style={[
+              styles.iconBtn,
+              {
+                backgroundColor: '#E0F2FE',
+                borderColor: '#7DD3FC',
+                width: 'auto',
+                paddingHorizontal: 10,
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 4,
+              },
+            ]}
+            onPress={() => router.push('/(admin)/policy-guide' as any)}
+            accessibilityLabel="คู่มือกฎ & เกณฑ์การเคลม"
+            activeOpacity={0.82}
+          >
+            <TabIcon name="book" size={14} color="#0369A1" />
+            <Text style={{ color: '#0369A1', fontSize: 12, ...makeFontStyle('800') }}>กฎเคลม</Text>
+          </TouchableOpacity>
           {!isOwnHomeRoute && (
             <TouchableOpacity
               style={styles.iconBtn}

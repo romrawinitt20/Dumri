@@ -194,6 +194,15 @@ export default function InvestorDividendHomeScreen() {
               <Text style={[styles.quickLinkChipText, styles.quickLinkChipRedText]}>🎧 ร้องเรียน</Text>
             </TouchableOpacity>
           )}
+          <TouchableOpacity
+            style={[styles.quickLinkChip, styles.quickLinkChipBlue]}
+            onPress={() => router.push('/(admin)/policy-guide' as any)}
+            activeOpacity={0.82}
+          >
+            <Text style={[styles.quickLinkChipText, styles.quickLinkChipBlueText]}>
+              📖 คู่มือกฎ & เคลม
+            </Text>
+          </TouchableOpacity>
         </View>
 
         <InvestorPeriodBar
