@@ -18,6 +18,7 @@ import { useUserLocation } from '../src/utils/userLocation';
 import { LAUNCH_HUB_COORDINATES, resolveFoodDeliveryDistanceAndFee } from '../src/utils/pricing';
 import { supabase } from '../src/lib/supabase';
 import { useCart } from '../src/context/CartContext';
+import { useLanguage } from '../src/context/LanguageContext';
 import {
   PromotionService,
   getPromotionSummaryText,
@@ -62,6 +63,7 @@ interface PromoRestaurantItem {
 // Displays real verified local partner shops only (via RLS-safe fn_list_public_merchants RPC).
 export default function PromotionsScreen() {
   const router = useRouter();
+  const { language, tr } = useLanguage();
   const { coords } = useUserLocation();
   const { deliveryMode } = useCart();
 
@@ -158,16 +160,59 @@ export default function PromotionsScreen() {
           ? { lat: shop.lat, lng: shop.lng }
           : LAUNCH_HUB_COORDINATES.siThat;
       const distQuote = resolveFoodDeliveryDistanceAndFee(sCoords, currentCoords, deliveryMode);
+      const topPromo = shop.promotions[0];
+      const extraCount = Math.max(0, shop.promotions.length - 1);
+      const rankInfo = computeShopRankingScore(
+        {
+          isOpen: shop.isOpen,
+          distanceKm: distQuote.distanceKm,
+          ratingAvg: shop.ratingAvg,
+          reviewCount: shop.reviewCount,
+          promotions: shop.promotions,
+        },
+        Date.now(),
+        language
+      );
+      const prepMin = parseInt(shop.prepTime, 10) || 15;
       return {
         ...shop,
         distanceKm: distQuote.distanceKm,
         deliveryFee: String(distQuote.realDeliveryFee),
         isOutOfRange: distQuote.isOutOfRange,
+        ratingDisplay: shop.reviewCount > 0 && shop.ratingAvg > 0 ? shop.ratingAvg.toFixed(1) : tr('ใหม่', 'New'),
+        reviewCountText:
+          shop.reviewCount > 0
+            ? tr(`${shop.reviewCount} รีวิว`, `${shop.reviewCount} reviews`)
+            : tr('ร้านใหม่', 'New store'),
+        prepTimeDisplay: tr(`${prepMin} นาที`, `${prepMin} min`),
+        promoBadge:
+          rankInfo.bestPromoBadge ||
+          (topPromo
+            ? `🔥 ${getPromotionTypeLabel(topPromo.promo_type, language)}`
+            : tr('🪙 สะสมเหรียญดำริ', '🪙 Earn Dumri Coin')),
+        promoTitle: topPromo
+          ? topPromo.title
+          : tr('สะสมเหรียญดำริทุกออเดอร์ 200฿ ขึ้นไป', 'Earn 1 Dumri Coin per 10 orders (฿200+)'),
+        promoDetail: topPromo
+          ? `${getPromotionSummaryText(topPromo, language)}${
+              extraCount > 0
+                ? tr(` (+อีก ${extraCount} โปร)`, ` (+${extraCount} more promo${extraCount > 1 ? 's' : ''})`)
+                : ''
+            } • ${tr('หักส่วนลดอัตโนมัติตอนสั่งซื้อ', 'Auto-applied at checkout')}`
+          : tr(
+              'ราคาเท่าหน้าร้านจริง ค่าส่งเริ่มต้น 15 บาท ยุติธรรม ไม่บวกราคาอาหาร',
+              'True dine-in prices. Food delivery starts at ฿15 with zero markup.'
+            ),
+        highlightTag: !shop.isOpen
+          ? tr('ปิดชั่วคราว', 'Closed temporarily')
+          : topPromo
+          ? tr('🔥 มีโปรร้าน', '🔥 Store Promo')
+          : tr('★ ร้านพาร์ทเนอร์', '★ Partner Store'),
       };
     });
     // จัดอันดับ: ร้านเปิดก่อน 100% + คะแนนรวม (ใกล้ 50% / ดาว 25% / โปรลดเยอะ 25%)
     return list.sort(compareRankedShops);
-  }, [partnerShops, currentCoords, deliveryMode]);
+  }, [partnerShops, currentCoords, deliveryMode, language, tr]);
 
   const filteredList = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -208,8 +253,8 @@ export default function PromotionsScreen() {
         </TouchableOpacity>
 
         <View style={styles.headerTitleWrap}>
-          <Text style={styles.headerTitle}>ร้านที่มีส่วนลดใกล้คุณ</Text>
-          <Text style={styles.headerSubtitle}>รวมร้านอาหารมีโปรโมชั่น เรียงตามระยะทางใกล้ลูกค้าที่สุด</Text>
+          <Text style={styles.headerTitle}>{tr('ร้านที่มีส่วนลดใกล้คุณ', 'Stores with Deals Nearby')}</Text>
+          <Text style={styles.headerSubtitle}>{tr('รวมร้านอาหารมีโปรโมชั่น เรียงตามระยะทางใกล้ลูกค้าที่สุด', 'Stores with active promos ranked closest first')}</Text>
         </View>
 
         <TouchableOpacity
@@ -239,11 +284,14 @@ export default function PromotionsScreen() {
         >
           <View style={styles.heroPromoLeft}>
             <View style={styles.heroBadgePill}>
-              <Text style={styles.heroBadgeText}>⚖️ นโยบายราคาเป็นธรรม DUMRI</Text>
+              <Text style={styles.heroBadgeText}>{tr('⚖️ นโยบายราคาเป็นธรรม DUMRI', '⚖️ DUMRI Fair-Price Policy')}</Text>
             </View>
-            <Text style={styles.heroPromoTitle}>ราคาเท่าหน้าร้านจริง • สะสมเหรียญดำริ</Text>
+            <Text style={styles.heroPromoTitle}>{tr('ราคาเท่าหน้าร้านจริง • สะสมเหรียญดำริ', 'True Dine-in Prices • Earn Dumri Coin')}</Text>
             <Text style={styles.heroPromoSubtitle}>
-              DUMRI ไม่มีโค้ดส่วนลดหรือส่งฟรีที่บวกราคาอาหารแฝง แต่เก็บ GP ต่ำเพื่อให้ลูกค้าได้ราคาจริงและสะสมเหรียญดำริแลกสิทธิพิเศษ
+              {tr(
+                'DUMRI ไม่มีโค้ดส่วนลดหรือส่งฟรีที่บวกราคาอาหารแฝง แต่เก็บ GP ต่ำเพื่อให้ลูกค้าได้ราคาจริงและสะสมเหรียญดำริแลกสิทธิพิเศษ',
+                'DUMRI charges low GP with no inflated promo codes or hidden delivery fees, so you enjoy true prices and earn Dumri Coins.'
+              )}
             </Text>
           </View>
           <View style={styles.heroPromoRight}>
@@ -253,16 +301,16 @@ export default function PromotionsScreen() {
 
         {/* Fair-Price & Dumri Coin Benefits Strip */}
         <View style={styles.voucherSection}>
-          <Text style={styles.voucherSectionTitle}>🪙 สิทธิประโยชน์ของสมาชิก DUMRI (ไม่มีโค้ดส่วนลดปลอม)</Text>
+          <Text style={styles.voucherSectionTitle}>{tr('🪙 สิทธิประโยชน์ของสมาชิก DUMRI (ไม่มีโค้ดส่วนลดปลอม)', '🪙 DUMRI Member Benefits (No Fake Vouchers)')}</Text>
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={styles.voucherScrollRow}
           >
             {[
-              { code: 'FAIR-PRICE', label: 'ราคาหน้าร้าน', desc: 'ไม่บวกเพิ่มเกินจริง' },
-              { code: 'COIN-200', label: '1 เหรียญดำริ', desc: '10 ออเดอร์ (200฿+)' },
-              { code: 'RIDER-100', label: 'ค่าส่งอาหารเริ่ม 15฿', desc: 'คิดตามระยะทางจริง' },
+              { code: 'FAIR-PRICE', label: tr('ราคาหน้าร้าน', 'Dine-in Price'), desc: tr('ไม่บวกเพิ่มเกินจริง', 'Zero menu markup') },
+              { code: 'COIN-200', label: tr('1 เหรียญดำริ', '1 Dumri Coin'), desc: tr('10 ออเดอร์ (200฿+)', '10 orders (฿200+)') },
+              { code: 'RIDER-100', label: tr('ค่าส่งอาหารเริ่ม 15฿', 'Food fee from ฿15'), desc: tr('คิดตามระยะทางจริง', 'True distance pricing') },
             ].map((v) => (
               <View key={v.code} style={styles.voucherTicket}>
                 <View style={styles.voucherTicketLeft}>
@@ -281,7 +329,7 @@ export default function PromotionsScreen() {
           </View>
           <TextInput
             style={styles.searchInput}
-            placeholder="ค้นหาร้านที่มีส่วนลด หรือชื่อโปรโมชั่น..."
+            placeholder={tr('ค้นหาร้านที่มีส่วนลด หรือชื่อโปรโมชั่น...', 'Search stores with deals or promo name...')}
             placeholderTextColor="#9CA3AF"
             value={searchQuery}
             onChangeText={setSearchQuery}
@@ -305,7 +353,7 @@ export default function PromotionsScreen() {
             activeOpacity={0.8}
           >
             <Text style={[styles.filterChipText, activePromoFilter === 'all' && styles.filterChipTextActive]}>
-              🏷️ ทั้งหมด ({partnerShops.length} ร้าน)
+              {tr(`🏷️ ทั้งหมด (${partnerShops.length} ร้าน)`, `🏷️ All (${partnerShops.length})`)}
             </Text>
           </TouchableOpacity>
 
@@ -315,7 +363,10 @@ export default function PromotionsScreen() {
             activeOpacity={0.8}
           >
             <Text style={[styles.filterChipText, activePromoFilter === 'has_promo' && styles.filterChipTextActive]}>
-              🔥 มีโปรร้าน ({partnerShops.filter((s) => s.hasMerchantPromo).length})
+              {tr(
+                `🔥 มีโปรร้าน (${partnerShops.filter((s) => s.hasMerchantPromo).length})`,
+                `🔥 Store Promos (${partnerShops.filter((s) => s.hasMerchantPromo).length})`
+              )}
             </Text>
           </TouchableOpacity>
 
@@ -325,7 +376,7 @@ export default function PromotionsScreen() {
             activeOpacity={0.8}
           >
             <Text style={[styles.filterChipText, activePromoFilter === 'near' && styles.filterChipTextActive]}>
-              📍 ใกล้ฉัน (≤2.5 กม.)
+              {tr('📍 ใกล้ฉัน (≤2.5 กม.)', '📍 Nearby (≤2.5 km)')}
             </Text>
           </TouchableOpacity>
 
@@ -335,7 +386,7 @@ export default function PromotionsScreen() {
             activeOpacity={0.8}
           >
             <Text style={[styles.filterChipText, activePromoFilter === 'rating' && styles.filterChipTextActive]}>
-              ⭐ คะแนน 4.5+
+              {tr('⭐ คะแนน 4.5+', '⭐ Rated 4.5+')}
             </Text>
           </TouchableOpacity>
 
@@ -345,7 +396,7 @@ export default function PromotionsScreen() {
             activeOpacity={0.8}
           >
             <Text style={[styles.filterChipText, activePromoFilter === 'fast' && styles.filterChipTextActive]}>
-              ⚡ ส่งไวที่สุด
+              {tr('⚡ ส่งไวที่สุด', '⚡ Fastest Prep')}
             </Text>
           </TouchableOpacity>
         </ScrollView>
@@ -354,14 +405,19 @@ export default function PromotionsScreen() {
         <View style={styles.resultsHeaderRow}>
           <View>
             <Text style={styles.resultsTitle}>
-              ร้านอาหารแนะนำ & สิทธิพิเศษใกล้คุณ ({filteredList.length} ร้าน)
+              {tr(
+                `ร้านอาหารแนะนำ & สิทธิพิเศษใกล้คุณ (${filteredList.length} ร้าน)`,
+                `Recommended Stores & Deals Nearby (${filteredList.length})`
+              )}
             </Text>
             <Text style={{ fontSize: 12, color: '#059669', marginTop: 2, ...makeFontStyle('700') }}>
-              📍 เรียงตามระยะทางใกล้ลูกค้าที่สุด
+              {tr('📍 เรียงตามระยะทางใกล้ลูกค้าที่สุด', '📍 Ranked closest to your location')}
             </Text>
           </View>
           <Text style={styles.resultsBadge}>
-            {deliveryMode === 'pickup' ? '🛍️ โหมดรับเองที่ร้าน (ฟรีค่าส่ง)' : '🛵 โหมดเดลิเวอรี'}
+            {deliveryMode === 'pickup'
+              ? tr('🛍️ โหมดรับเองที่ร้าน (ฟรีค่าส่ง)', '🛍️ Self Pick-up (Free Fee)')
+              : tr('🛵 โหมดเดลิเวอรี', '🛵 Delivery Mode')}
           </Text>
         </View>
 
@@ -403,7 +459,7 @@ export default function PromotionsScreen() {
                 </Text>
                 <View style={styles.ratingBadge}>
                   <Text style={styles.starIcon}>★</Text>
-                  <Text style={styles.ratingText}>{shop.rating}</Text>
+                  <Text style={styles.ratingText}>{shop.ratingDisplay}</Text>
                   <Text style={styles.reviewCountText}>({shop.reviewCountText})</Text>
                 </View>
               </View>
@@ -428,13 +484,13 @@ export default function PromotionsScreen() {
               {/* Meta Row: Time, Distance, Delivery Fee */}
               <View style={styles.cardMetaRow}>
                 <Text style={styles.cardMetaText}>
-                  ⏱️ {shop.prepTime} • 📍 {shop.distanceKm} กม. •{' '}
+                  ⏱️ {shop.prepTimeDisplay} • 📍 {shop.distanceKm} {tr('กม.', 'km')} •{' '}
                   {deliveryMode === 'pickup'
-                    ? '🛍️ ค่าส่ง ฟรี ฿0 (รับเอง)'
-                    : `🛵 ค่าส่ง ฿${shop.deliveryFee}`}
+                    ? tr('🛍️ ค่าส่ง ฟรี ฿0 (รับเอง)', '🛍️ Free Fee ฿0 (Pick-up)')
+                    : tr(`🛵 ค่าส่ง ฿${shop.deliveryFee}`, `🛵 Fee ฿${shop.deliveryFee}`)}
                 </Text>
                 <View style={styles.orderNowBtn}>
-                  <Text style={styles.orderNowBtnText}>สั่งเลยตอนนี้ ›</Text>
+                  <Text style={styles.orderNowBtnText}>{tr('สั่งเลยตอนนี้ ›', 'Order now ›')}</Text>
                 </View>
               </View>
             </View>
@@ -445,10 +501,12 @@ export default function PromotionsScreen() {
           <View style={{ alignItems: 'center', padding: 32, backgroundColor: '#FAFAFA', borderRadius: 16, marginTop: 12 }}>
             <Text style={{ fontSize: 32, marginBottom: 8 }}>🍽️</Text>
             <Text style={{ fontSize: 16, fontWeight: '800', color: '#111827', marginBottom: 4 }}>
-              ไม่พบร้านค้าที่ตรงกับเงื่อนไข
+              {tr('ไม่พบร้านค้าที่ตรงกับเงื่อนไข', 'No matching stores found')}
             </Text>
             <Text style={{ fontSize: 13, color: '#6B7280', textAlign: 'center', marginBottom: 14 }}>
-              {searchQuery ? `ไม่พบร้านที่ตรงกับ "${searchQuery}"` : 'ลองเปลี่ยนตัวกรองเพื่อดูร้านค้าอื่นๆ'}
+              {searchQuery
+                ? tr(`ไม่พบร้านที่ตรงกับ "${searchQuery}"`, `No stores match "${searchQuery}"`)
+                : tr('ลองเปลี่ยนตัวกรองเพื่อดูร้านค้าอื่นๆ', 'Try changing your filters to see other stores')}
             </Text>
             {(Boolean(searchQuery) || activePromoFilter !== 'all') && (
               <TouchableOpacity
@@ -458,7 +516,9 @@ export default function PromotionsScreen() {
                   setActivePromoFilter('all');
                 }}
               >
-                <Text style={{ color: '#854D0E', fontWeight: '700', fontSize: 13 }}>✕ ล้างคำค้นหาและตัวกรอง</Text>
+                <Text style={{ color: '#854D0E', fontWeight: '700', fontSize: 13 }}>
+                  {tr('✕ ล้างคำค้นหาและตัวกรอง', '✕ Clear search & filters')}
+                </Text>
               </TouchableOpacity>
             )}
           </View>

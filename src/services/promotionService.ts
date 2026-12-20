@@ -1,5 +1,6 @@
 import { supabase } from '../lib/supabase';
 import type { StorePromotion, PromotionType, PromoDiscountUnit } from '../types/database.types';
+import type { AppLanguage } from '../i18n/customerTranslations';
 
 export const DEFAULT_MERCHANT_PROMOTIONS: StorePromotion[] = [];
 
@@ -48,7 +49,21 @@ export function isPromotionWithinWindow(p: StorePromotion, nowMs = Date.now()): 
   return true;
 }
 
-export function getPromotionTypeLabel(type: PromotionType): string {
+export function getPromotionTypeLabel(type: PromotionType, lang: AppLanguage = 'th'): string {
+  if (lang === 'en') {
+    switch (type) {
+      case 'item_special_price':
+        return 'Item Discount';
+      case 'percent_discount':
+        return 'Spend & Save %';
+      case 'buy_x_get_free':
+        return 'Free Gift';
+      case 'fixed_discount':
+      case 'min_spend_discount':
+      default:
+        return 'Instant Discount';
+    }
+  }
   switch (type) {
     case 'item_special_price':
       return 'ลดราคาเมนู';
@@ -78,16 +93,38 @@ export function getItemPromoDiscountAmount(
 }
 
 export function getItemPromoShortBadge(
-  promo: Pick<StorePromotion, 'promo_type' | 'discount_value' | 'discount_unit'>
+  promo: Pick<StorePromotion, 'promo_type' | 'discount_value' | 'discount_unit'>,
+  lang: AppLanguage = 'th'
 ): string {
   const val = Number(promo.discount_value || 0);
   if (promo.discount_unit === 'percent') {
-    return `ลด ${val}%`;
+    return lang === 'en' ? `-${val}%` : `ลด ${val}%`;
   }
-  return `ลด ฿${val.toLocaleString('en-US')}`;
+  return lang === 'en' ? `-฿${val.toLocaleString('en-US')}` : `ลด ฿${val.toLocaleString('en-US')}`;
 }
 
-export function getPromotionSummaryText(p: StorePromotion): string {
+export function getPromotionSummaryText(p: StorePromotion, lang: AppLanguage = 'th'): string {
+  if (lang === 'en') {
+    if (p.promo_type === 'item_special_price') {
+      const count = p.target_menu_ids?.length || 0;
+      const val = Number(p.discount_value || 0);
+      const unitTxt =
+        p.discount_unit === 'percent'
+          ? `${val}% off/item`
+          : `฿${val.toLocaleString('en-US')} off/item`;
+      return `${unitTxt}${count > 0 ? ` (${count} ${count === 1 ? 'item' : 'items'})` : ''}`;
+    }
+    if (p.promo_type === 'percent_discount') {
+      const min = Number(p.min_order_amount || 0);
+      return `${min > 0 ? `Min ฿${min} • ` : ''}${Number(p.discount_value || 0)}% off`;
+    }
+    if (p.promo_type === 'buy_x_get_free') {
+      const min = Number(p.min_order_amount || 0);
+      return `${min > 0 ? `Min ฿${min} • ` : ''}Free ${p.free_item_name || 'gift item'}`;
+    }
+    const min = Number(p.min_order_amount || 0);
+    return `${min > 0 ? `Min ฿${min} • ` : ''}฿${Number(p.discount_value || 0).toLocaleString('en-US')} off`;
+  }
   if (p.promo_type === 'item_special_price') {
     const count = p.target_menu_ids?.length || 0;
     const val = Number(p.discount_value || 0);

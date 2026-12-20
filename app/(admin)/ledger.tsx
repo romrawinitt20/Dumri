@@ -47,6 +47,7 @@ import {
 } from '../../src/components/SuperAdminZoneFilterBar';
 import { SuperAdminZoneFilterService } from '../../src/services/superAdminZoneFilterService';
 import { SuperAdminFeeSettingsModal } from '../../src/components/SuperAdminFeeSettingsModal';
+import { AdminClaimsReportPanel } from '../../src/components/AdminClaimsReportPanel';
 import { CompactSelectDropdown } from '../../src/components/CompactSelectDropdown';
 import { formatBahtAmount, formatSignedBaht } from '../../src/utils/financeDisplay';
 import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
@@ -107,7 +108,7 @@ export default function AdminLedgerScreen() {
         : `d:${zoneFilter.district_code}`;
   const canViewLedger = AdminManagementService.hasCapability(adminAccess, 'view_ledger');
   const sheetBottomPad = useSafeSheetPadding(16);
-  const [activeSubTab, setActiveSubTab] = useState<'ledger' | 'settlement' | 'rider_topups' | 'rider_bonus'>('ledger');
+  const [activeSubTab, setActiveSubTab] = useState<'ledger' | 'claims' | 'settlement' | 'rider_topups' | 'rider_bonus'>('ledger');
   const [creditTopups, setCreditTopups] = useState<RiderCreditTopupRequest[]>([]);
   const [reviewingTopupId, setReviewingTopupId] = useState<number | null>(null);
   const [previewTopupSlipUrl, setPreviewTopupSlipUrl] = useState<string | null>(null);
@@ -646,9 +647,14 @@ export default function AdminLedgerScreen() {
       </View>
 
       {/* Sub Tabs */}
-      <View style={styles.tabsRow}>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={{ flexGrow: 0, borderBottomWidth: 1, borderBottomColor: '#E2E8F0' }}
+        contentContainerStyle={[styles.tabsRow, { borderBottomWidth: 0 }]}
+      >
         <TouchableOpacity
-          style={[styles.tabBtn, activeSubTab === 'ledger' && styles.tabBtnActive]}
+          style={[styles.tabBtn, { flex: 0, paddingHorizontal: 12 }, activeSubTab === 'ledger' && styles.tabBtnActive]}
           onPress={() => setActiveSubTab('ledger')}
         >
           <Text
@@ -661,7 +667,20 @@ export default function AdminLedgerScreen() {
           </Text>
         </TouchableOpacity>
         <TouchableOpacity
-          style={[styles.tabBtn, activeSubTab === 'settlement' && styles.tabBtnActive]}
+          style={[styles.tabBtn, { flex: 0, paddingHorizontal: 12 }, activeSubTab === 'claims' && styles.tabBtnActive]}
+          onPress={() => setActiveSubTab('claims')}
+        >
+          <Text
+            style={[
+              styles.tabBtnText,
+              activeSubTab === 'claims' && styles.tabBtnTextActive,
+            ]}
+          >
+            🛡️ รายงานเคลม
+          </Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.tabBtn, { flex: 0, paddingHorizontal: 12 }, activeSubTab === 'settlement' && styles.tabBtnActive]}
           onPress={() => setActiveSubTab('settlement')}
         >
           <Text
@@ -674,7 +693,7 @@ export default function AdminLedgerScreen() {
           </Text>
         </TouchableOpacity>
         <TouchableOpacity
-          style={[styles.tabBtn, activeSubTab === 'rider_topups' && styles.tabBtnActive]}
+          style={[styles.tabBtn, { flex: 0, paddingHorizontal: 12 }, activeSubTab === 'rider_topups' && styles.tabBtnActive]}
           onPress={() => setActiveSubTab('rider_topups')}
         >
           <Text
@@ -689,7 +708,7 @@ export default function AdminLedgerScreen() {
               : ''}
           </Text>
         </TouchableOpacity>
-      </View>
+      </ScrollView>
 
       {adminAccess?.sub_role === 'super_admin' && (
         <View style={{ paddingHorizontal: 16, paddingTop: 10 }}>
@@ -885,6 +904,43 @@ export default function AdminLedgerScreen() {
                 {formatSignedBaht(yearSummary?.net_revenue || 0, '+')}
               </Text>
             </View>
+
+            <View style={styles.divider} />
+
+            {/* Claims Loss Deduction */}
+            <View style={styles.summaryRow}>
+              <View style={{ flex: 1, marginRight: 8 }}>
+                <Text style={[styles.taxLabel, { color: '#DC2626' }]}>
+                  🛡️ หัก: ค่าเคลมและเยียวยาที่แอปแบกรับ:
+                </Text>
+                <TouchableOpacity onPress={() => setActiveSubTab('claims')}>
+                  <Text style={{ fontSize: 12, color: '#1D4ED8', fontWeight: '700', marginTop: 2 }}>
+                    ดูรายงานเคลมรายวัน / เดือน / ปี →
+                  </Text>
+                </TouchableOpacity>
+              </View>
+              <Text style={styles.summaryValTaxRed}>
+                {formatSignedBaht(yearSummary?.claims_loss_total || 0, '-')}
+              </Text>
+            </View>
+
+            <View style={styles.summaryRow}>
+              <View style={{ flex: 1, marginRight: 8 }}>
+                <Text style={[styles.netLabel, { color: (yearSummary?.net_after_claims ?? 0) < 0 ? '#DC2626' : '#15803D' }]}>
+                  📊 คงเหลือสุทธิหลังหักภาษี & เคลม:
+                </Text>
+              </View>
+              <Text
+                style={[
+                  styles.summaryValNetGreen,
+                  { color: (yearSummary?.net_after_claims ?? 0) < 0 ? '#DC2626' : '#15803D' },
+                ]}
+              >
+                {(yearSummary?.net_after_claims ?? 0) < 0
+                  ? formatSignedBaht(Math.abs(yearSummary?.net_after_claims ?? 0), '-')
+                  : formatSignedBaht(yearSummary?.net_after_claims ?? 0, '+')}
+              </Text>
+            </View>
           </View>
 
           {/* 3. Annual Historical Comparative Table */}
@@ -1012,6 +1068,8 @@ export default function AdminLedgerScreen() {
             )}
           </View>
         </ScrollView>
+      ) : activeSubTab === 'claims' ? (
+        <AdminClaimsReportPanel onClaimRecorded={() => loadData()} />
       ) : activeSubTab === 'settlement' ? (
         /* Settlement Tab (ยอดโอนร้านค้า & ไรเดอร์) */
         <ScrollView

@@ -210,14 +210,17 @@ export async function placeOrder(
     }
   }
 
-  // Strict Rule #30 (No promo codes / no free delivery / no client-side discount injection)
+  // Preview discount strictly for client pre-flight cash cap; server fn_place_food_order_v2 remains authoritative
   const quote = await quoteOrder(merchantId, addressId, items, deliveryMode, options?.customerCoords);
   if (!isPickup && quote.distance_km > MAX_FOOD_DELIVERY_DISTANCE_KM) {
     throw new Error(
       `อยู่นอกพื้นที่ให้บริการของร้าน (เกิน ${MAX_FOOD_DELIVERY_DISTANCE_KM} กม. — ระยะจริง ${quote.distance_km} กม.) กรุณาปักหมุดภายในระยะ ${MAX_FOOD_DELIVERY_DISTANCE_KM} กม. หรือเปลี่ยนเป็นรับเองที่ร้าน`
     );
   }
-  const safeDiscount = 0;
+  const safeDiscount = Math.max(
+    0,
+    Math.min(quote.subtotal, Number(options?.discountAmount || 0))
+  );
   const netSubtotal = Number(Math.max(0, quote.subtotal - safeDiscount).toFixed(2));
   const preVatSubtotal = Number(quote.pre_vat_subtotal ?? netSubtotal);
   const vatEnabled = Boolean(quote.vat_enabled && Number(quote.vat_amount || 0) > 0);
@@ -498,6 +501,14 @@ export async function getOrderDetail(orderId: number | string) {
       delivery_fee: orderDeliveryFee,
       platform_fee: orderPlatformFee,
       merchant_platform_fee: isRideOrder ? 0 : (demoFound.merchant_platform_fee ?? 2),
+      merchant_promotion_id: dbData?.merchant_promotion_id ?? (demoFound as any).merchant_promotion_id ?? null,
+      merchant_discount_amount: Number(
+        dbData?.merchant_discount_amount ?? (demoFound as any).merchant_discount_amount ?? 0
+      ),
+      merchant_promotion_title:
+        dbData?.merchant_promotion_title ?? (demoFound as any).merchant_promotion_title ?? null,
+      merchant_free_item_name:
+        dbData?.merchant_free_item_name ?? (demoFound as any).merchant_free_item_name ?? null,
       total_amount: orderTotalAmount,
       payment_method: demoFound.payment_method || 'promptpay',
       payment_status: currentPaymentStatus,
@@ -568,6 +579,14 @@ export async function getOrderDetail(orderId: number | string) {
         delivery_fee: orderDeliveryFee,
         platform_fee: orderPlatformFee,
         merchant_platform_fee: isRideOrder ? 0 : (demoFound.merchant_platform_fee ?? 2),
+        merchant_promotion_id: dbData?.merchant_promotion_id ?? (demoFound as any).merchant_promotion_id ?? null,
+        merchant_discount_amount: Number(
+          dbData?.merchant_discount_amount ?? (demoFound as any).merchant_discount_amount ?? 0
+        ),
+        merchant_promotion_title:
+          dbData?.merchant_promotion_title ?? (demoFound as any).merchant_promotion_title ?? null,
+        merchant_free_item_name:
+          dbData?.merchant_free_item_name ?? (demoFound as any).merchant_free_item_name ?? null,
         total_amount: orderTotalAmount,
         payment_method: demoFound.payment_method || 'promptpay',
         payment_status: currentPaymentStatus,

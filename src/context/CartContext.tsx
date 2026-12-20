@@ -35,7 +35,13 @@ type CartContextType = {
   items: CartItem[];
   itemCount: number;
   subtotal: number;
-  addItem: (item: MenuItem, quantity: number, options: CartItemOption[], note?: string) => void;
+  addItem: (
+    item: MenuItem,
+    quantity: number,
+    options: CartItemOption[],
+    note?: string,
+    merchantNameOverride?: string
+  ) => void;
   removeItem: (cartItemId: string) => void;
   updateQuantity: (cartItemId: string, newQty: number) => void;
   clearCart: () => void;
@@ -84,7 +90,8 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     item: MenuItem,
     quantity: number,
     options: CartItemOption[],
-    note?: string
+    note?: string,
+    merchantNameOverride?: string
   ) => {
     const safeQty = Number.isFinite(quantity) ? Math.min(99, Math.max(1, Math.floor(quantity))) : 1;
     const basePrice = Number.isFinite(Number(item.price)) ? Math.max(0, Number(item.price)) : 0;
@@ -98,9 +105,9 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
 
     if (merchantId !== item.merchant_id) {
       setMerchantId(item.merchant_id);
-      if (!merchantName) {
-        setMerchantName('ร้านอาหาร');
-      }
+      setMerchantName((prev) => merchantNameOverride || prev || 'ร้านอาหาร');
+    } else if (merchantNameOverride && (!merchantName || merchantName === 'ร้านอาหาร')) {
+      setMerchantName(merchantNameOverride);
     }
 
     setItems((prev) => {

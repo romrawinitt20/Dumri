@@ -257,6 +257,13 @@ export default function AppUsageReportScreen() {
                   );
                 })}
               </View>
+              {(summary?.pending_unverified?.total ?? 0) > 0 && (
+                <Text style={{ fontSize: 11.5, color: '#64748B', marginTop: 10, lineHeight: 17 }}>
+                  ℹ️ แสดงเฉพาะบัญชีที่ยืนยันและใช้งานได้จริง (ไม่นับรวมบัญชีสมัครค้าง/รออนุมัติ: ไรเดอร์{' '}
+                  {summary?.pending_unverified?.rider ?? 0} • ร้านค้า{' '}
+                  {summary?.pending_unverified?.merchant ?? 0})
+                </Text>
+              )}
             </View>
 
             {/* Period Timeline Table */}

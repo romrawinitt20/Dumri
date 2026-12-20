@@ -67,7 +67,7 @@ check('checkout.tsx keeps delivery fee untouched (100% rider fee)', checkout.inc
 check('checkout.tsx renders discount row and free gift row without promo code input', checkout.includes('ส่วนลดโปรโมชั่นร้านค้า') && checkout.includes('แถมฟรีจากร้าน') && !checkout.includes('กรอกโค้ดส่วนลด'));
 
 const orderService = read('src/services/orderService.ts');
-check('orderService keeps safeDiscount = 0 so server fn_place_food_order_v2 is sole authority', orderService.includes('const safeDiscount = 0;') && orderService.includes("rpc('fn_place_food_order_v2'"));
+check('orderService keeps fn_place_food_order_v2 authoritative while computing cash-cap pre-flight discount', orderService.includes('const safeDiscount =') && orderService.includes("rpc('fn_place_food_order_v2'"));
 
 console.log(`\nSummary: ${passed} passed, ${failed} failed`);
 process.exit(failed > 0 ? 1 : 0);

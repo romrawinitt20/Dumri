@@ -78,7 +78,7 @@ assertCheck('storageUploadService enforces BUCKET_MAX_BYTES, review-photos, purg
 
 // 4. UI & Service wiring
 const custProf = assertValidTsSyntax('app/(customer)/profile.tsx');
-assertCheck('customer profile uses initials avatar and drops uploadAvatar', custProf.includes('getNameInitials') && !custProf.includes('uploadAvatar') && !custProf.includes('avatarPickerVisible'));
+assertCheck('customer profile supports avatar upload with auto-compression and drops PDPA initials notice', custProf.includes('uploadAvatar') && custProf.includes("preset: 'avatar'") && custProf.includes('profile.avatar_url || null') && !custProf.includes('ใช้ตัวอักษรย่อแทนรูปโปรไฟล์เพื่อความเป็นส่วนตัว (PDPA)'));
 
 const orderUi = assertValidTsSyntax('app/order.tsx');
 assertCheck('order.tsx supports optional compressed review photo via fn_submit_review_v2', orderUi.includes('uploadReviewPhoto') && orderUi.includes('fn_submit_review_v2') && orderUi.includes("preset: 'review'"));

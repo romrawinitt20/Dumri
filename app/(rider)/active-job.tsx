@@ -20,6 +20,7 @@ import { useRouter, useLocalSearchParams, useFocusEffect } from 'expo-router';
 import { useAuth } from '../../src/context/AuthContext';
 import { supabase } from '../../src/lib/supabase';
 import { StorageUploadService } from '../../src/services/storageUploadService';
+import { ClaimsAccountingService } from '../../src/services/claimsAccountingService';
 import { DemoStore, DemoOrder } from '../../src/services/demoStore';
 import { FleetService, DispatchMessage, FleetRider } from '../../src/services/fleetService';
 import { RiderSlaService, DEFAULT_RIDER_SLA_CONFIG } from '../../src/services/riderSlaService';
@@ -977,36 +978,42 @@ export default function RiderActiveJobScreen() {
         persistedReturnPhotoUrl = uploadedReturn.url;
       }
 
-      // 2. Mark order returned to shop & reimburse rider food advance + delivery round fee
-      try {
-        await supabase
-          .from('orders')
-          .update({
-            status: 'cancelled',
-            return_shop_photo_url: persistedReturnPhotoUrl,
-            returned_to_shop: true,
-          })
-          .eq('id', activeOrder.id);
-      } catch (e) {
-        console.warn('Supabase return_shop_photo_url sync warning:', e);
+      // 2. Authoritative Rule #26 server RPC: verify GPS return to shop, cancel order, record claim payout,
+      //    credit rider wallet immediately (T+1 withdrawable), credit merchant if prepaid, and debit platform ledger
+      if (!riderCoords?.lat || !riderCoords?.lng) {
+        throw new Error('ไม่พบพิกัด GPS ปัจจุบัน กรุณาเปิด GPS แล้วลองใหม่อีกครั้ง');
       }
+      const claimRes = await ClaimsAccountingService.completeNoShowReturn({
+        orderId: Number(activeOrder.id),
+        returnPhotoUrl: persistedReturnPhotoUrl,
+        riderLat: riderCoords.lat,
+        riderLng: riderCoords.lng,
+        callCount: customerCallCount,
+        waitedSeconds: dropWaitSeconds,
+      });
+
+      const srvRiderFee = claimRes.rider_delivery_fee_comp;
+      const srvRiderFood = claimRes.rider_food_reimbursement;
+      const srvRiderTotal = Number((srvRiderFee + srvRiderFood).toFixed(2));
+      const srvMerchantComp = claimRes.merchant_food_payout_comp;
 
       await DemoStore.updateOrderStatus(activeOrder.id, 'cancelled', {
-        cancel_reason: isCashAdvance
-          ? `ลูกค้าไม่รับสายครบ ${customerCallCount} สายและรอครบ 10 นาที (พิกัด GPS กลับถึงร้าน + ถ่ายรูปคืนอาหารแล้ว • แบนเบอร์ ${customerPhone} • แพลตฟอร์มคืนทุนค่าอาหาร ฿${foodCostReimbursed} + จ่ายค่ารอบ ฿${payout} รวม ฿${totalCreditedToRider})`
-          : `ลูกค้าไม่รับสายครบ ${customerCallCount} สายและรอครบ 10 นาที (พิกัด GPS กลับถึงร้าน + ถ่ายรูปคืนอาหารแล้ว • แบนเบอร์ ${customerPhone} • ระบบจ่ายค่ารอบให้ไรเดอร์ ฿${payout})`,
+        cancel_reason:
+          srvRiderFood > 0
+            ? `ลูกค้าไม่รับสายครบ ${customerCallCount} สายและรอครบ 10 นาที (เคลม ${claimRes.claim_code} • แบนเบอร์ ${customerPhone} • คืนทุนค่าอาหาร ฿${srvRiderFood} + ค่ารอบ ฿${srvRiderFee} รวม ฿${srvRiderTotal})`
+            : `ลูกค้าไม่รับสายครบ ${customerCallCount} สายและรอครบ 10 นาที (เคลม ${claimRes.claim_code} • แบนเบอร์ ${customerPhone} • จ่ายค่ารอบ ฿${srvRiderFee}${srvMerchantComp > 0 ? ` • ชดเชยร้าน ฿${srvMerchantComp}` : ''})`,
         returned_to_shop: true,
         return_shop_photo_url: persistedReturnPhotoUrl,
         banned_customer_phone: customerPhone,
-        rider_payout_paid: payout,
-        rider_food_cost_reimbursed: foodCostReimbursed,
+        rider_payout_paid: srvRiderFee,
+        rider_food_cost_reimbursed: srvRiderFood,
       } as any);
 
       showAlert(
-        '↩️ คืนอาหารให้ร้านสำเร็จ & โอนเงินคืนไรเดอร์เรียบร้อย!',
-        isCashAdvance
-          ? `• แบนเบอร์ลูกค้า (${customerPhone}) ถาวรเรียบร้อยแล้ว\n• ตรวจพิกัด GPS กลับถึงร้าน + บันทึกรูปถ่ายคืนอาหารให้ร้านแล้ว\n• แพลตฟอร์มโอนคืนเงินต้นทุนค่าอาหารที่คุณสำรองจ่าย ฿${foodCostReimbursed} + จ่ายค่ารอบวิ่งงาน ฿${payout} (รวมทั้งสิ้น ฿${totalCreditedToRider}) เข้ากระเป๋าเงินของคุณทันทีครับ`
-          : `• แบนเบอร์ลูกค้า (${customerPhone}) ถาวรเรียบร้อยแล้ว\n• ตรวจพิกัด GPS กลับถึงร้าน + บันทึกรูปถ่ายคืนอาหารให้ร้านแล้ว\n• ระบบจ่ายค่ารอบวิ่งงาน ฿${payout} เข้ากระเป๋าเงินของคุณเรียบร้อยแล้วครับ`,
+        '↩️ คืนอาหารให้ร้านสำเร็จ & โอนเงินเข้ากระเป๋าแล้ว!',
+        srvRiderFood > 0
+          ? `• เลขเคลม: ${claimRes.claim_code}\n• แบนเบอร์ลูกค้า (${customerPhone}) ถาวรเรียบร้อยแล้ว\n• แพลตฟอร์มโอนคืนทุนค่าอาหาร ฿${srvRiderFood} + จ่ายค่ารอบ ฿${srvRiderFee} (รวม ฿${srvRiderTotal}) เข้ากระเป๋าเงินของคุณเรียบร้อย (ถอนได้พรุ่งนี้หลัง 00:00 น.)`
+          : `• เลขเคลม: ${claimRes.claim_code}\n• แบนเบอร์ลูกค้า (${customerPhone}) ถาวรเรียบร้อยแล้ว\n• ระบบจ่ายค่ารอบวิ่งงาน ฿${srvRiderFee} เข้ากระเป๋าเงินของคุณเรียบร้อย${srvMerchantComp > 0 ? `\n• และชดเชยค่าอาหาร ฿${srvMerchantComp} ให้ร้านค้าทันที` : ''}`,
         [
           {
             text: 'ตกลง',

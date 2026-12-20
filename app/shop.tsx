@@ -66,6 +66,7 @@ import {
 } from '../src/utils/scheduledOrder';
 import { useLanguage } from '../src/context/LanguageContext';
 import type { AppLanguage } from '../src/i18n/customerTranslations';
+import { translateFoodOptionText } from '../src/utils/foodOptionTranslator';
 
 interface LiveShopInfo {
   id: number;
@@ -512,7 +513,7 @@ export default function ShopDetailScreen() {
 
     if (itemPromo) {
       void PromotionService.trackPromotionView(itemPromo.id);
-      const badgeTxt = getItemPromoShortBadge(itemPromo);
+      const badgeTxt = getItemPromoShortBadge(itemPromo, 'th');
       setSelectedItem({
         ...item,
         promotion_label: tr(
@@ -557,7 +558,7 @@ export default function ShopDetailScreen() {
     if (cartMerchantId !== liveMerchant.id) {
       setCartMerchant(liveMerchant.id, liveMerchant.name);
     }
-    addItem(item, 1, [], '');
+    addItem(item, 1, [], '', liveMerchant.name);
   };
 
   const toggleOption = (option: CartItemOption) => {
@@ -592,9 +593,12 @@ export default function ShopDetailScreen() {
     if (selectedGroupsList.length > 0) {
       const validation = validateRequiredOptionGroups(selectedGroupsList, selectedOptionsByGroup);
       if (!validation.ok) {
+        const missingDisplay = validation.missingGroupNames.map((n) =>
+          translateFoodOptionText(n, language)
+        );
         showAlert(
           tr('กรุณาเลือกตัวเลือกบังคับ', 'Required Options Missing'),
-          tr(`กรุณาเลือก: ${validation.missingGroupNames.join(', ')}`, `Please select: ${validation.missingGroupNames.join(', ')}`)
+          tr(`กรุณาเลือก: ${missingDisplay.join(', ')}`, `Please select: ${missingDisplay.join(', ')}`)
         );
         return;
       }
@@ -602,12 +606,41 @@ export default function ShopDetailScreen() {
     if (cartMerchantId !== liveMerchant.id) {
       setCartMerchant(liveMerchant.id, liveMerchant.name);
     }
-    addItem(selectedItem, quantity, activeSelectedOptions, itemNote.trim());
+    addItem(selectedItem, quantity, activeSelectedOptions, itemNote.trim(), liveMerchant.name);
     setModalVisible(false);
   };
 
+  const selectedItemPromo = selectedItem
+    ? activePromotions.find(
+        (p) =>
+          p.promo_type === 'item_special_price' &&
+          Array.isArray(p.target_menu_ids) &&
+          p.target_menu_ids.includes(selectedItem.id)
+      )
+    : undefined;
+  const modalUnitDiscount =
+    selectedItem && selectedItemPromo
+      ? getItemPromoDiscountAmount(selectedItem.price, selectedItemPromo)
+      : 0;
   const modalOptionsTotal = activeSelectedOptions.reduce((sum, o) => sum + Number(o.extra_price || 0), 0);
   const modalLineTotal = selectedItem ? (selectedItem.price + modalOptionsTotal) * quantity : 0;
+  const modalDiscountedTotal = Math.max(
+    0,
+    Number((modalLineTotal - modalUnitDiscount * quantity).toFixed(2))
+  );
+  const shopCartPromoResult =
+    liveMerchant && cartMerchantId === liveMerchant.id && cartItems.length > 0
+      ? PromotionService.calculateDiscount({
+          subtotal,
+          items: cartItems,
+          promotions: activePromotions,
+        })
+      : {
+          discountAmount: 0,
+          netSubtotal: subtotal,
+          appliedPromotion: null,
+          freeGiftText: null,
+        };
 
   const filteredMenuItems = menuItems.filter((item) => {
     if (item.is_available === false && item.track_stock !== true) return false;
@@ -979,14 +1012,14 @@ export default function ShopDetailScreen() {
                   >
                     <View style={styles.promoPillBadge}>
                       <Text style={styles.promoPillBadgeText}>
-                        {getPromotionTypeLabel(promo.promo_type)}
+                        {getPromotionTypeLabel(promo.promo_type, language)}
                       </Text>
                     </View>
                     <Text style={styles.promoPillTitle} numberOfLines={1}>
                       {promo.title}
                     </Text>
                     <Text style={styles.promoPillSub} numberOfLines={1}>
-                      {getPromotionSummaryText(promo)}
+                      {getPromotionSummaryText(promo, language)}
                     </Text>
                   </TouchableOpacity>
                 ))}
@@ -1116,19 +1149,35 @@ export default function ShopDetailScreen() {
                           </Text>
                         ) : null}
                         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 2, flexWrap: 'wrap' }}>
-                          <Text style={styles.menuItemPrice}>฿{item.price}</Text>
                           {itemPromo && !soldOut ? (
-                            <View style={styles.menuPromoBadge}>
-                              <Text style={styles.menuPromoBadgeText}>
-                                {tr(
-                                  `🔥 ${getItemPromoShortBadge(itemPromo)}`,
-                                  itemPromo.discount_unit === 'percent'
-                                    ? `🔥 -${itemPromo.discount_value}%`
-                                    : `🔥 -฿${itemPromo.discount_value}`
-                                )}
-                              </Text>
-                            </View>
-                          ) : null}
+                            (() => {
+                              const discAmt = getItemPromoDiscountAmount(item.price, itemPromo);
+                              const discountedPrice = Math.max(0, Number((item.price - discAmt).toFixed(2)));
+                              return (
+                                <>
+                                  <Text style={[styles.menuItemPrice, { color: '#15803D' }]}>
+                                    ฿{discountedPrice}
+                                  </Text>
+                                  <Text
+                                    style={{
+                                      fontSize: 12,
+                                      color: '#9CA3AF',
+                                      textDecorationLine: 'line-through',
+                                    }}
+                                  >
+                                    ฿{item.price}
+                                  </Text>
+                                  <View style={styles.menuPromoBadge}>
+                                    <Text style={styles.menuPromoBadgeText}>
+                                      {`🔥 ${getItemPromoShortBadge(itemPromo, language)}`}
+                                    </Text>
+                                  </View>
+                                </>
+                              );
+                            })()
+                          ) : (
+                            <Text style={styles.menuItemPrice}>฿{item.price}</Text>
+                          )}
                           {soldOut ? (
                             <Text style={{ fontSize: 11, color: '#DC2626', ...makeFontStyle('800') }}>
                               {tr('หมดสต็อก', 'Sold out')}
@@ -1249,7 +1298,34 @@ export default function ShopDetailScreen() {
               </View>
             )}
           </View>
-          <Text style={styles.bottomTotalText}>฿{subtotal}</Text>
+          <View style={{ justifyContent: 'center' }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <Text style={styles.bottomTotalText}>฿{shopCartPromoResult.netSubtotal}</Text>
+              {shopCartPromoResult.discountAmount > 0 && (
+                <Text
+                  style={{
+                    fontSize: 12.5,
+                    color: '#9CA3AF',
+                    textDecorationLine: 'line-through',
+                  }}
+                >
+                  ฿{subtotal}
+                </Text>
+              )}
+            </View>
+            {shopCartPromoResult.discountAmount > 0 ? (
+              <Text style={{ fontSize: 11, color: '#15803D', ...makeFontStyle('800') }}>
+                {tr(
+                  `ลดทันที -฿${shopCartPromoResult.discountAmount}`,
+                  `Saved -฿${shopCartPromoResult.discountAmount}`
+                )}
+              </Text>
+            ) : shopCartPromoResult.freeGiftText ? (
+              <Text style={{ fontSize: 11, color: '#15803D', ...makeFontStyle('800') }} numberOfLines={1}>
+                {tr(`🎁 แถม ${shopCartPromoResult.freeGiftText}`, `🎁 Free ${shopCartPromoResult.freeGiftText}`)}
+              </Text>
+            ) : null}
+          </View>
         </TouchableOpacity>
 
         <TouchableOpacity
@@ -1336,7 +1412,7 @@ export default function ShopDetailScreen() {
                       return (
                         <View key={group.id} style={{ marginBottom: 8 }}>
                           <Text style={styles.optionsSectionHeader}>
-                            {group.name} ({ruleText})
+                            {translateFoodOptionText(group.name, language)} ({ruleText})
                           </Text>
                           {group.options.map((opt) => {
                             const checked = currentGroupSelected.some((o) => o.id === opt.id);
@@ -1365,7 +1441,7 @@ export default function ShopDetailScreen() {
                                       )}
                                     </View>
                                   )}
-                                  <Text style={styles.optionName}>{opt.name}</Text>
+                                  <Text style={styles.optionName}>{translateFoodOptionText(opt.name, language)}</Text>
                                 </View>
                                 <Text style={styles.optionPrice}>+฿{opt.extra_price}</Text>
                               </TouchableOpacity>
@@ -1390,7 +1466,7 @@ export default function ShopDetailScreen() {
                               <View style={[styles.checkboxBox, checked && styles.checkboxBoxActive]}>
                                 {checked && <Text style={{ color: '#111827', fontSize: 11, ...makeFontStyle('900') }}>✓</Text>}
                               </View>
-                              <Text style={styles.optionName}>{opt.name}</Text>
+                              <Text style={styles.optionName}>{translateFoodOptionText(opt.name, language)}</Text>
                             </View>
                             <Text style={styles.optionPrice}>+฿{opt.extra_price}</Text>
                           </TouchableOpacity>
@@ -1445,7 +1521,15 @@ export default function ShopDetailScreen() {
                     onPress={handleConfirmAddToCart}
                     activeOpacity={0.9}
                   >
-                    <Text style={styles.modalAddCartText}>{tr(`เพิ่มลงตะกร้า • ฿${modalLineTotal}`, `Add to Cart • ฿${modalLineTotal}`)}</Text>
+                    <Text style={styles.modalAddCartText}>
+                      {tr(
+                        `เพิ่มลงตะกร้า • ฿${modalDiscountedTotal}`,
+                        `Add to Cart • ฿${modalDiscountedTotal}`
+                      )}
+                      {modalUnitDiscount > 0
+                        ? tr(` (ประหยัด ฿${Number((modalUnitDiscount * quantity).toFixed(2))})`, ` (Save ฿${Number((modalUnitDiscount * quantity).toFixed(2))})`)
+                        : ''}
+                    </Text>
                   </TouchableOpacity>
                 </View>
               </>
@@ -1468,7 +1552,7 @@ export default function ShopDetailScreen() {
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
                   <View style={styles.promoModalTypePill}>
                     <Text style={styles.promoModalTypeText}>
-                      🔥 {getPromotionTypeLabel(selectedPromo.promo_type)}
+                      🔥 {getPromotionTypeLabel(selectedPromo.promo_type, language)}
                     </Text>
                   </View>
                   <TouchableOpacity
@@ -1480,7 +1564,7 @@ export default function ShopDetailScreen() {
                 </View>
 
                 <Text style={styles.promoModalTitle}>{selectedPromo.title}</Text>
-                <Text style={styles.promoModalRule}>{getPromotionSummaryText(selectedPromo)}</Text>
+                <Text style={styles.promoModalRule}>{getPromotionSummaryText(selectedPromo, language)}</Text>
                 {selectedPromo.description ? (
                   <Text style={styles.promoModalDesc}>{selectedPromo.description}</Text>
                 ) : null}
@@ -1499,8 +1583,8 @@ export default function ShopDetailScreen() {
                           const savedAmt = getItemPromoDiscountAmount(Number(m.price || 0), selectedPromo);
                           const discountDesc =
                             selectedPromo.discount_unit === 'percent'
-                              ? `ลด ${selectedPromo.discount_value}% (-฿${savedAmt})`
-                              : `ลด ฿${savedAmt}`;
+                              ? tr(`ลด ${selectedPromo.discount_value}% (-฿${savedAmt})`, `${selectedPromo.discount_value}% off (-฿${savedAmt})`)
+                              : tr(`ลด ฿${savedAmt}`, `฿${savedAmt} off`);
                           return (
                             <Text key={`promo-elig-${m.id}`} style={styles.promoModalMeta}>
                               • {m.name} (฿{m.price} → {discountDesc})

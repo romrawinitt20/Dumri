@@ -424,8 +424,20 @@ export default function CustomerHomeScreen() {
         ? { lat: shop.lat, lng: shop.lng }
         : LAUNCH_HUB_COORDINATES.siThat;
     const distQuote = resolveFoodDeliveryDistanceAndFee(sCoords, currentCoords, deliveryMode);
+    const localizedRank = computeShopRankingScore(
+      {
+        isOpen: shop.isOpen,
+        distanceKm: distQuote.distanceKm,
+        ratingAvg: shop.ratingAvg ?? 0,
+        reviewCount: shop.reviewCount,
+        promotions: shop.promotions || [],
+      },
+      Date.now(),
+      language
+    );
     return {
       ...shop,
+      promoBadge: localizedRank.bestPromoBadge || undefined,
       distanceKm: distQuote.distanceKm,
       deliveryFee: String(distQuote.realDeliveryFee),
       isOutOfRange: distQuote.isOutOfRange,
@@ -1285,7 +1297,7 @@ export default function CustomerHomeScreen() {
                     fallbackEmoji="🍽️"
                     fallbackEmojiSize={32}
                   />
-                  {shop.promoBadge && (
+                  {shop.isOpen && shop.promoBadge && (
                     <View style={styles.discountBadge}>
                       <Text style={styles.discountBadgeText}>{shop.promoBadge}</Text>
                     </View>

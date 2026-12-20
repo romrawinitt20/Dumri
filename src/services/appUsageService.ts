@@ -41,6 +41,11 @@ export interface AppUsageReportData {
       riders_online: number;
       open_merchants: number;
     };
+    pending_unverified?: {
+      total: number;
+      rider: number;
+      merchant: number;
+    };
   };
   series: AppUsageSeriesPoint[];
   generated_at: string;
@@ -140,6 +145,13 @@ export class AppUsageService {
           riders_online: Number(summary.online_now?.riders_online || 0),
           open_merchants: Number(summary.online_now?.open_merchants || 0),
         },
+        pending_unverified: summary.pending_unverified
+          ? {
+              total: Number(summary.pending_unverified.total || 0),
+              rider: Number(summary.pending_unverified.rider || 0),
+              merchant: Number(summary.pending_unverified.merchant || 0),
+            }
+          : undefined,
       },
       series: Array.isArray(d.series)
         ? d.series.map((row: any) => ({

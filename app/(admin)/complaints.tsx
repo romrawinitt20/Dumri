@@ -24,6 +24,14 @@ import {
   getComplaintCategoryLabel,
   getComplaintStatusLabel,
 } from '../../src/services/complaintService';
+import {
+  CLAIM_TYPE_OPTIONS,
+  ClaimsAccountingService,
+  FAULT_PARTY_OPTIONS,
+  type ClaimType,
+  type FaultParty,
+} from '../../src/services/claimsAccountingService';
+import { CompactSelectDropdown } from '../../src/components/CompactSelectDropdown';
 import { formatAdminAreaScope } from '../../src/constants/thaiGeography';
 import { getDefaultAdminRoute } from '../../src/utils/adminRoleGuard';
 import {
@@ -81,6 +89,11 @@ export default function AdminComplaintsScreen() {
   const [isInternalNote, setIsInternalNote] = useState(false);
   const [resolutionText, setResolutionText] = useState('');
   const [refundAmountText, setRefundAmountText] = useState('0');
+  const [riderFeeCompText, setRiderFeeCompText] = useState('0');
+  const [riderFoodReimbText, setRiderFoodReimbText] = useState('0');
+  const [merchantPayoutCompText, setMerchantPayoutCompText] = useState('0');
+  const [claimType, setClaimType] = useState<ClaimType>('wrong_or_damaged_food');
+  const [faultParty, setFaultParty] = useState<FaultParty>('platform');
   const [submittingAction, setSubmittingAction] = useState(false);
 
   // Create Ticket Modal (Support Admin logs hotline issue)
@@ -347,9 +360,16 @@ export default function AdminComplaintsScreen() {
       return;
     }
     try {
-      const parsedRefund = Number(refundAmountText);
-      if (!Number.isFinite(parsedRefund) || parsedRefund < 0) {
-        showAlert('ยอดคืนเงินไม่ถูกต้อง', 'จำนวนเงินคืนต้องเป็นตัวเลขตั้งแต่ 0 บาทขึ้นไป');
+      const parsedRefund = Number(refundAmountText || 0);
+      const parsedRiderFee = Number(riderFeeCompText || 0);
+      const parsedRiderFood = Number(riderFoodReimbText || 0);
+      const parsedMerchantComp = Number(merchantPayoutCompText || 0);
+      if (
+        ![parsedRefund, parsedRiderFee, parsedRiderFood, parsedMerchantComp].every(
+          (n) => Number.isFinite(n) && n >= 0
+        )
+      ) {
+        showAlert('ยอดเงินไม่ถูกต้อง', 'จำนวนเงินคืนหรือชดเชยต้องเป็นตัวเลขตั้งแต่ 0 บาทขึ้นไป');
         return;
       }
       setSubmittingAction(true);
@@ -358,12 +378,42 @@ export default function AdminComplaintsScreen() {
         resolution: resolutionText,
         refundAmount: Number(parsedRefund.toFixed(2)),
       });
+
+      let claimNote = '';
+      if (
+        targetStatus === 'resolved' &&
+        parsedRefund + parsedRiderFee + parsedRiderFood + parsedMerchantComp > 0
+      ) {
+        const claimRes = await ClaimsAccountingService.recordClaimPayout({
+          orderId: selectedTicket.order_id ?? null,
+          orderNo: selectedTicket.order_no ?? null,
+          complaintId: selectedTicket.id,
+          claimType,
+          faultParty,
+          riderId: selectedTicket.rider_id ?? null,
+          riderDeliveryFeeComp: parsedRiderFee,
+          riderFoodReimbursement: parsedRiderFood,
+          merchantId: selectedTicket.merchant_id ?? null,
+          merchantFoodPayoutComp: parsedMerchantComp,
+          customerRefundAmount: parsedRefund,
+          paymentCollected: 0,
+          reason: `[${selectedTicket.ticket_code}] ${resolutionText.trim()}`,
+        });
+        claimNote = `\nบันทึกเคลม ${claimRes.claim_code} และเครดิตเข้ากระเป๋าพาร์ทเนอร์เรียบร้อยแล้ว (ผลกระทบฝั่งแอป: ${claimRes.platform_net_impact < 0 ? '-' : '+'}฿${Math.abs(claimRes.platform_net_impact).toLocaleString()})`;
+      }
+
       setSelectedTicket(updated);
       setResolutionText('');
       setRefundAmountText('0');
+      setRiderFeeCompText('0');
+      setRiderFoodReimbText('0');
+      setMerchantPayoutCompText('0');
       await markTicketRead(updated);
       await loadTickets();
-      showAlert('บันทึกผลการแก้ไขสำเร็จ', `อัปเดตสถานะเคส ${updated.ticket_code} และส่งแจ้งเตือนผู้แจ้งแล้ว`);
+      showAlert(
+        'บันทึกผลการแก้ไขสำเร็จ',
+        `อัปเดตสถานะเคส ${updated.ticket_code} และส่งแจ้งเตือนผู้แจ้งแล้ว${claimNote}`
+      );
     } catch (err: any) {
       showAlert('ไม่สามารถปิดเคสได้', err?.message);
     } finally {
@@ -856,6 +906,34 @@ export default function AdminComplaintsScreen() {
                       value={refundAmountText}
                       onChangeText={setRefundAmountText}
                     />
+                    <View style={{ marginTop: 8, gap: 8 }}>
+                      <CompactSelectDropdown
+                        label="ประเภทการเคลม (กรณีจ่ายชดเชยเข้ากระเป๋าพาร์ทเนอร์)"
+                        title="เลือกประเภทการเคลม"
+                        options={CLAIM_TYPE_OPTIONS}
+                        value={claimType}
+                        onSelect={(v) => setClaimType(v as ClaimType)}
+                      />
+                      <CompactSelectDropdown
+                        label="ฝ่ายรับผิดชอบ"
+                        title="เลือกฝ่ายรับผิดชอบ"
+                        options={FAULT_PARTY_OPTIONS}
+                        value={faultParty}
+                        onSelect={(v) => setFaultParty(v as FaultParty)}
+                      />
+                      <View style={{ flexDirection: 'row', gap: 8 }}>
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.fieldSubLabel}>ชดเชยค่ารอบไรเดอร์ (฿)</Text>
+                          <TextInput style={styles.inputCompact} keyboardType="numeric" value={riderFeeCompText} onChangeText={setRiderFeeCompText} />
+                        </View>
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.fieldSubLabel}>คืนทุนอาหารไรเดอร์ (฿)</Text>
+                          <TextInput style={styles.inputCompact} keyboardType="numeric" value={riderFoodReimbText} onChangeText={setRiderFoodReimbText} />
+                        </View>
+                      </View>
+                      <Text style={styles.fieldSubLabel}>ชดเชยค่าอาหารร้านค้า (฿ - เครดิตเข้ากระเป๋าร้านทันที):</Text>
+                      <TextInput style={styles.inputCompact} keyboardType="numeric" value={merchantPayoutCompText} onChangeText={setMerchantPayoutCompText} />
+                    </View>
                     <View style={styles.resolveBtnRow}>
                       <TouchableOpacity
                         style={styles.rejectCaseBtn}

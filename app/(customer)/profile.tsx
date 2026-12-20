@@ -29,7 +29,9 @@ import { CustomerGoogleMapPinPicker } from '../../src/components/CustomerGoogleM
 import { DumriCoinService, type DumriCoinSummary } from '../../src/services/dumriCoinService';
 import { useUserLocation, getFreshDeviceGps, reverseGeocodeThai } from '../../src/utils/userLocation';
 import { showAlert } from '../../src/utils/alert';
-import { getNameInitials } from '../../src/utils/imageCompression';
+import { getNameInitials, IMAGE_UPLOAD_SPECS } from '../../src/utils/imageCompression';
+import { pickImageWithSourceChoice } from '../../src/utils/imagePickerHelper';
+import { StorageUploadService } from '../../src/services/storageUploadService';
 import { AccountDeletionService } from '../../src/services/accountDeletionService';
 import { AccountDeletionModal } from '../../src/components/AccountDeletionModal';
 import { makeFontStyle } from '../../src/theme/typography';
@@ -70,6 +72,7 @@ export default function CustomerProfileScreen() {
   );
   const [emailInput, setEmailInput] = useState(profile?.email || '');
   const [savingProfile, setSavingProfile] = useState(false);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const sheetBottomPadding = useSafeSheetPadding(24);
 
   useEffect(() => {
@@ -238,6 +241,43 @@ export default function CustomerProfileScreen() {
 
   const customerInitials = getNameInitials(profile?.full_name);
 
+  const handlePickAvatar = async () => {
+    if (!profile?.id || uploadingAvatar) return;
+    try {
+      const asset = await pickImageWithSourceChoice({
+        title: tr('เปลี่ยนรูปโปรไฟล์', 'Change Profile Photo'),
+        message: tr(
+          'เลือกรูปจากกล้องหรืออัลบั้ม (บีบอัดอัตโนมัติ ≤ 1 MB)',
+          'Choose from camera or gallery (auto-compressed ≤ 1 MB)'
+        ),
+        aspect: [1, 1],
+        allowsEditing: true,
+        preset: 'avatar',
+        base64: true,
+      });
+      if (!asset?.uri) return;
+      setUploadingAvatar(true);
+      const uploaded = await StorageUploadService.uploadAvatar(
+        profile.id,
+        asset.uri,
+        asset.base64,
+        profile.avatar_url || null
+      );
+      await updateProfile({ avatar_url: uploaded.url });
+      showAlert(
+        tr('สำเร็จ', 'Updated'),
+        tr('อัปเดตรูปโปรไฟล์เรียบร้อยแล้ว', 'Your profile photo has been updated.')
+      );
+    } catch (err: any) {
+      showAlert(
+        tr('อัปโหลดรูปไม่สำเร็จ', 'Upload Failed'),
+        err?.message || tr('ไม่สามารถอัปโหลดรูปโปรไฟล์ได้ กรุณาลองใหม่อีกครั้ง', 'Could not upload profile photo. Please try again.')
+      );
+    } finally {
+      setUploadingAvatar(false);
+    }
+  };
+
   const handleSaveProfileSettings = async () => {
     const cleanName = nameInput.trim();
     const rawPhone = phoneInput.trim();
@@ -288,12 +328,28 @@ export default function CustomerProfileScreen() {
       >
         {/* Top Profile Header */}
         <View style={styles.profileHeaderRow}>
-          {/* Initials Avatar (PDPA & cost optimization: no customer avatar image stored) */}
-          <View style={styles.avatarWrapper}>
-            <View style={[styles.avatarCircle, styles.initialsAvatarCircle]}>
-              <Text style={styles.initialsAvatarText}>{customerInitials}</Text>
+          {/* Customer Profile Photo (tappable to upload) */}
+          <TouchableOpacity
+            style={styles.avatarWrapper}
+            onPress={handlePickAvatar}
+            disabled={uploadingAvatar}
+            activeOpacity={0.85}
+          >
+            {profile?.avatar_url ? (
+              <Image source={{ uri: profile.avatar_url }} style={styles.avatarImage} />
+            ) : (
+              <View style={[styles.avatarCircle, styles.initialsAvatarCircle]}>
+                <Text style={styles.initialsAvatarText}>{customerInitials}</Text>
+              </View>
+            )}
+            <View style={styles.avatarCameraBadge}>
+              {uploadingAvatar ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : (
+                <Text style={{ fontSize: 11 }}>📷</Text>
+              )}
             </View>
-          </View>
+          </TouchableOpacity>
 
           <View style={styles.userInfoMiddle}>
             <Text style={styles.userNameText} numberOfLines={1}>
@@ -818,13 +874,52 @@ export default function CustomerProfileScreen() {
             </View>
 
             <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-              {/* Initials Avatar Display (no personal photo stored) */}
+              {/* Profile Photo Upload */}
               <View style={styles.settingsAvatarSection}>
-                <View style={[styles.avatarCircle, styles.initialsAvatarCircle, { width: 84, height: 84, borderRadius: 42, marginRight: 0 }]}>
-                  <Text style={[styles.initialsAvatarText, { fontSize: 32 }]}>{customerInitials}</Text>
-                </View>
-                <Text style={{ fontSize: 12, color: '#6B7280', marginTop: 8, ...makeFontStyle('500') }}>
-                  {tr('ใช้ตัวอักษรย่อแทนรูปโปรไฟล์เพื่อความเป็นส่วนตัว (PDPA)', 'Using initials instead of storing personal photos (PDPA)')}
+                <TouchableOpacity
+                  style={styles.settingsAvatarWrapper}
+                  onPress={handlePickAvatar}
+                  disabled={uploadingAvatar}
+                  activeOpacity={0.85}
+                >
+                  {profile?.avatar_url ? (
+                    <Image source={{ uri: profile.avatar_url }} style={styles.settingsAvatarImg} />
+                  ) : (
+                    <View
+                      style={[
+                        styles.avatarCircle,
+                        styles.initialsAvatarCircle,
+                        { width: 84, height: 84, borderRadius: 42, marginRight: 0 },
+                      ]}
+                    >
+                      <Text style={[styles.initialsAvatarText, { fontSize: 32 }]}>{customerInitials}</Text>
+                    </View>
+                  )}
+                  <View style={styles.settingsCameraBadge}>
+                    {uploadingAvatar ? (
+                      <ActivityIndicator size="small" color="#FFFFFF" />
+                    ) : (
+                      <Text style={{ fontSize: 13 }}>📷</Text>
+                    )}
+                  </View>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.settingsUploadBtn}
+                  onPress={handlePickAvatar}
+                  disabled={uploadingAvatar}
+                  activeOpacity={0.85}
+                >
+                  <Text style={styles.settingsUploadBtnText}>
+                    {uploadingAvatar
+                      ? tr('กำลังอัปโหลด...', 'Uploading...')
+                      : tr('📷 เปลี่ยนรูปโปรไฟล์', '📷 Change Photo')}
+                  </Text>
+                </TouchableOpacity>
+                <Text style={{ fontSize: 11.5, color: '#6B7280', marginTop: 6, textAlign: 'center', ...makeFontStyle('500') }}>
+                  {tr(
+                    IMAGE_UPLOAD_SPECS.avatar.label,
+                    '1:1 ratio • 600×600 px recommended (auto-compressed ≤ 1 MB)'
+                  )}
                 </Text>
               </View>
 

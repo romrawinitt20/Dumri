@@ -25,6 +25,8 @@ export interface AnnualFinanceSummary {
   tax_rate_percent: number;
   tax_amount: number; // สีแดง #EF4444
   net_revenue: number; // สีเขียว #22C55E
+  claims_loss_total?: number; // ยอดเคลมที่แอปแบกรับสุทธิ
+  net_after_claims?: number; // คงเหลือสุทธิหลังหักภาษีและเคลม (ติดลบได้)
   merchant_payout_total: number;
   rider_payout_total: number;
 }
@@ -147,6 +149,8 @@ export const PlatformFinanceService = {
       tax_rate_percent: 7,
       tax_amount: 0,
       net_revenue: 0,
+      claims_loss_total: 0,
+      net_after_claims: 0,
       merchant_payout_total: 0,
       rider_payout_total: 0,
     };
@@ -304,6 +308,19 @@ export const PlatformFinanceService = {
     // Net revenue = Gross revenue - 7% tax reserve
     const net_revenue = Number((gross_revenue - tax_amount).toFixed(2));
 
+    let claims_loss_total = 0;
+    try {
+      const { data: claimRep } = await supabase.rpc('fn_admin_claims_report', {
+        p_period: 'yearly',
+        p_year: this.CURRENT_YEAR,
+        p_month: 1,
+      });
+      if (claimRep && typeof claimRep === 'object') {
+        claims_loss_total = Number((claimRep as any).summary?.platform_absorbed_loss || 0);
+      }
+    } catch {}
+    const net_after_claims = Number((net_revenue - claims_loss_total).toFixed(2));
+
     const thYear = this.CURRENT_YEAR + 543;
     return {
       year: this.CURRENT_YEAR,
@@ -322,6 +339,8 @@ export const PlatformFinanceService = {
       tax_rate_percent,
       tax_amount,
       net_revenue,
+      claims_loss_total: Number(claims_loss_total.toFixed(2)),
+      net_after_claims,
       merchant_payout_total: Number(merchant_payout_total.toFixed(2)),
       rider_payout_total: Number(rider_payout_total.toFixed(2)),
     };

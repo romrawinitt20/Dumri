@@ -29,6 +29,10 @@ import {
   type RiderCreditTopupRequest,
   type RiderCreditTransaction,
 } from '../../src/services/riderCreditWalletService';
+import {
+  ClaimsAccountingService,
+  type ClaimPayoutItem,
+} from '../../src/services/claimsAccountingService';
 import { PromptPayQRCodeCard } from '../../src/components/PromptPayQRCodeCard';
 import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
 import { DumriHeaderLogo } from '../../src/components/DumriBrandHeader';
@@ -86,6 +90,7 @@ export default function RiderWalletScreen() {
   const [creditBalance, setCreditBalance] = useState(0);
   const [creditTransactions, setCreditTransactions] = useState<RiderCreditTransaction[]>([]);
   const [topupRequests, setTopupRequests] = useState<RiderCreditTopupRequest[]>([]);
+  const [claimPayouts, setClaimPayouts] = useState<ClaimPayoutItem[]>([]);
   const [platformPromptPay, setPlatformPromptPay] = useState<PlatformPromptPayTarget>({
     bankName: 'พร้อมเพย์บัญชีกลาง DUMRI',
     promptPayId: '0637249191',
@@ -190,6 +195,11 @@ export default function RiderWalletScreen() {
       } catch (creditErr: any) {
         console.warn('Credit wallet cloud sync warning:', creditErr?.message || creditErr);
       }
+
+      try {
+        const claims = await ClaimsAccountingService.getMyPartnerClaims('rider', riderId);
+        setClaimPayouts(claims);
+      } catch {}
     } catch (err: any) {
       console.warn('Error loading rider wallet:', err.message);
     } finally {
@@ -428,6 +438,33 @@ export default function RiderWalletScreen() {
           />
         }
       >
+        {claimPayouts.length > 0 && (
+          <View
+            style={{
+              backgroundColor: '#ECFDF5',
+              borderWidth: 1,
+              borderColor: '#6EE7B7',
+              borderRadius: 12,
+              padding: 12,
+              marginBottom: 12,
+            }}
+          >
+            <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#065F46' }}>
+              🛡️ เงินเคลม/คืนทุนจากระบบ DUMRI (รวมอยู่ในยอดกระเป๋าแล้ว)
+            </Text>
+            <Text style={{ fontSize: 12, color: '#047857', marginTop: 2 }}>
+              ฿
+              {claimPayouts
+                .reduce(
+                  (sum, c) =>
+                    sum + (c.rider_delivery_fee_comp || 0) + (c.rider_food_reimbursement || 0),
+                  0
+                )
+                .toLocaleString(undefined, { minimumFractionDigits: 2 })}{' '}
+              • {claimPayouts.length} รายการ (ล่าสุด: {claimPayouts[0]?.claim_code})
+            </Text>
+          </View>
+        )}
         {/* DUAL WALLET 1: Credit Wallet for Cash Orders (Grab / LINE MAN Standard) */}
         <View
           style={[

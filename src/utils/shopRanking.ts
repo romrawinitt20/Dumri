@@ -13,6 +13,7 @@
  */
 import type { StorePromotion } from '../types/database.types';
 import { isPromotionWithinWindow } from '../services/promotionService';
+import type { AppLanguage } from '../i18n/customerTranslations';
 
 export interface ShopRankingInput {
   isOpen: boolean;
@@ -71,23 +72,26 @@ function computeBayesianRating(ratingAvg: number, reviewCount: number): number {
   );
 }
 
-function buildPromoBadge(promo: StorePromotion): string {
+function buildPromoBadge(promo: StorePromotion, lang: AppLanguage = 'th'): string {
   const val = Number(promo.discount_value || 0);
   if (promo.promo_type === 'buy_x_get_free') {
-    return '🎁 แถมฟรี';
+    return lang === 'en' ? '🎁 Free Gift' : '🎁 แถมฟรี';
   }
   if (
     promo.promo_type === 'percent_discount' ||
     (promo.promo_type === 'item_special_price' && promo.discount_unit === 'percent')
   ) {
-    return `🔥 ลด ${val}%`;
+    return lang === 'en' ? `🔥 -${val}%` : `🔥 ลด ${val}%`;
   }
-  return `🔥 ลด ฿${val.toLocaleString('en-US')}`;
+  return lang === 'en'
+    ? `🔥 -฿${val.toLocaleString('en-US')}`
+    : `🔥 ลด ฿${val.toLocaleString('en-US')}`;
 }
 
 export function computePromotionStrength(
   promotions: StorePromotion[] = [],
-  nowMs = Date.now()
+  nowMs = Date.now(),
+  lang: AppLanguage = 'th'
 ): { rawStrength: number; bestPromo: StorePromotion | null; bestPromoBadge: string | null } {
   let bestRaw = 0;
   let bestPromo: StorePromotion | null = null;
@@ -122,20 +126,21 @@ export function computePromotionStrength(
   return {
     rawStrength: Number(bestRaw.toFixed(2)),
     bestPromo,
-    bestPromoBadge: bestPromo ? buildPromoBadge(bestPromo) : null,
+    bestPromoBadge: bestPromo ? buildPromoBadge(bestPromo, lang) : null,
   };
 }
 
 export function computeShopRankingScore(
   input: ShopRankingInput,
-  nowMs = Date.now()
+  nowMs = Date.now(),
+  lang: AppLanguage = 'th'
 ): ShopRankingBreakdown {
   const distanceScore = computeDistanceScore(input.distanceKm);
   const reviewCount = Math.max(0, Number(input.reviewCount || 0));
   const ratingAvg = parseNumericRating(input);
   const bayesianRating = computeBayesianRating(ratingAvg, reviewCount);
   const ratingScore = (bayesianRating / 5) * 25;
-  const promoInfo = computePromotionStrength(input.promotions || [], nowMs);
+  const promoInfo = computePromotionStrength(input.promotions || [], nowMs, lang);
   const promoScore = promoInfo.rawStrength * 0.25;
   const totalScore = distanceScore + ratingScore + promoScore;
 

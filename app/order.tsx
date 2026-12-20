@@ -55,6 +55,7 @@ import {
 } from '../src/utils/scheduledOrder';
 import type { OrderStatus, AppRole } from '../src/types/database.types';
 import { useLanguage } from '../src/context/LanguageContext';
+import { translateFoodOptionText } from '../src/utils/foodOptionTranslator';
 
 const CANCEL_REASONS = [
   'เปลี่ยนใจ / ไม่ต้องการสั่งแล้ว',
@@ -464,6 +465,13 @@ export default function OrderTrackingScreen() {
       : calculatedSubtotal;
   const deliveryFee = Number(o.delivery_fee ?? order.delivery_fee ?? 0);
   const platformFee = Number(o.platform_fee ?? order.platform_fee ?? 0);
+  const merchantDiscount = Number(
+    o.merchant_discount_amount ?? order.merchant_discount_amount ?? 0
+  );
+  const merchantPromoTitle =
+    String(o.merchant_promotion_title || order.merchant_promotion_title || '');
+  const merchantFreeGift =
+    String(o.merchant_free_item_name || order.merchant_free_item_name || '');
   const rawTotal = o.total_amount ?? order.total_amount;
   const totalAmount =
     rawTotal !== undefined && rawTotal !== null && Number.isFinite(Number(rawTotal))
@@ -988,7 +996,14 @@ export default function OrderTrackingScreen() {
                   </Text>
                   {Array.isArray(it.options) && it.options.length > 0 && (
                     <Text style={styles.orderItemOptions}>
-                      {it.options.map((opt: any) => typeof opt === 'string' ? opt : opt.name || opt).join(', ')}
+                      {it.options
+                        .map((opt: any) =>
+                          translateFoodOptionText(
+                            typeof opt === 'string' ? opt : opt.name || String(opt),
+                            language
+                          )
+                        )
+                        .join(', ')}
                     </Text>
                   )}
                   {it.note && (
@@ -1005,8 +1020,28 @@ export default function OrderTrackingScreen() {
           {/* Pricing calculations */}
           <View style={styles.priceRow}>
             <Text style={styles.priceLabel}>{tr('ค่าอาหาร', 'Subtotal')}</Text>
-            <Text style={styles.priceVal}>{subtotal} ฿</Text>
+            <Text style={styles.priceVal}>
+              {merchantDiscount > 0 ? Number((subtotal + merchantDiscount).toFixed(2)) : subtotal} ฿
+            </Text>
           </View>
+          {merchantDiscount > 0 && (
+            <View style={styles.priceRow}>
+              <Text style={[styles.priceLabel, { color: '#16A34A', flex: 1, marginRight: 8 }]} numberOfLines={1}>
+                {merchantPromoTitle
+                  ? tr(`🔥 ส่วนลดโปรโมชั่นร้านค้า (${merchantPromoTitle})`, `🔥 Store Promo (${merchantPromoTitle})`)
+                  : tr('🔥 ส่วนลดโปรโมชั่นร้านค้า', '🔥 Store Promotion Discount')}
+              </Text>
+              <Text style={[styles.priceVal, { color: '#16A34A' }]}>-{merchantDiscount} ฿</Text>
+            </View>
+          )}
+          {merchantFreeGift ? (
+            <View style={styles.priceRow}>
+              <Text style={[styles.priceLabel, { color: '#15803D', flex: 1, marginRight: 8 }]} numberOfLines={1}>
+                {tr(`🎁 แถมฟรีจากร้าน: ${merchantFreeGift}`, `🎁 Free gift: ${merchantFreeGift}`)}
+              </Text>
+              <Text style={[styles.priceVal, { color: '#15803D' }]}>{tr('ฟรี', 'Free')}</Text>
+            </View>
+          ) : null}
           <View style={styles.priceRow}>
             <Text style={styles.priceLabel}>
               {tr(`ค่าจัดส่ง (${distanceKm} กม.)`, `Delivery Fee (${distanceKm} km)`)}

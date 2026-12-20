@@ -389,7 +389,7 @@ export default function MerchantMenuScreen() {
     }
 
     const now = new Date();
-    const startsAt = editingPromo?.starts_at ?? now.toISOString();
+    const startsAt = editingPromo?.starts_at ?? null;
     const endsAt =
       promoDurationDays === 'unlimited'
         ? null

@@ -34,10 +34,16 @@ import { MenuService } from '../src/services/menuService';
 import { getMaxOrderableQuantity, isMenuItemSoldOut } from '../src/utils/menuStock';
 import type { MenuItem } from '../src/types/database.types';
 import { useLanguage } from '../src/context/LanguageContext';
+import {
+  PromotionService,
+  getItemPromoShortBadge,
+} from '../src/services/promotionService';
+import { translateFoodOptionText } from '../src/utils/foodOptionTranslator';
+import type { StorePromotion } from '../src/types/database.types';
 
 export default function CustomerCartScreen() {
   const router = useRouter();
-  const { tr } = useLanguage();
+  const { language, tr } = useLanguage();
   const {
     items,
     subtotal,
@@ -47,6 +53,7 @@ export default function CustomerCartScreen() {
     addItem,
     merchantName,
     merchantId,
+    setCartMerchant,
     deliveryMode,
     setDeliveryMode,
     orderNote,
@@ -58,6 +65,8 @@ export default function CustomerCartScreen() {
   const sheetBottomPad = useSafeSheetPadding(16);
 
   const [storeMenu, setStoreMenu] = useState<MenuItem[]>([]);
+  const [shopPromos, setShopPromos] = useState<StorePromotion[]>([]);
+  const [resolvedShopName, setResolvedShopName] = useState<string>('');
 
   useEffect(() => {
     if (!merchantId || merchantId <= 0) {
@@ -86,7 +95,11 @@ export default function CustomerCartScreen() {
   );
 
   useEffect(() => {
-    if (!merchantId || merchantId <= 0) return;
+    if (!merchantId || merchantId <= 0) {
+      setShopPromos([]);
+      setResolvedShopName('');
+      return;
+    }
     let active = true;
     MerchantProfileService.getMerchantVatConfig(merchantId)
       .then((cfg) => {
@@ -98,10 +111,50 @@ export default function CustomerCartScreen() {
         if (active) setShopCoords(c);
       })
       .catch(() => {});
+    PromotionService.getActivePromotions(merchantId)
+      .then((promos) => {
+        if (active) setShopPromos(promos);
+      })
+      .catch(() => {});
+    if (!merchantName || merchantName === 'ร้านอาหาร') {
+      MerchantProfileService.getPublicMerchant(merchantId)
+        .then((m) => {
+          if (active && m?.shop_name) {
+            setResolvedShopName(String(m.shop_name));
+            if (setCartMerchant) {
+              setCartMerchant(merchantId, String(m.shop_name));
+            }
+          }
+        })
+        .catch(() => {});
+    } else {
+      setResolvedShopName(merchantName);
+    }
+    const unsubPromos = PromotionService.subscribe((all, updatedMerchantId) => {
+      if (active && (!updatedMerchantId || updatedMerchantId === merchantId)) {
+        setShopPromos(all.filter((p) => p.is_active && p.merchant_id === merchantId));
+      }
+    });
     return () => {
       active = false;
+      unsubPromos();
     };
-  }, [merchantId]);
+  }, [merchantId, merchantName]);
+
+  const displayShopName =
+    (merchantName && merchantName !== 'ร้านอาหาร' ? merchantName : '') ||
+    resolvedShopName ||
+    tr('ร้านอาหารพาร์ทเนอร์', 'Partner Restaurant');
+
+  const promoResult = PromotionService.calculateDiscount({
+    subtotal,
+    items,
+    promotions: shopPromos,
+  });
+  const discountAmount = promoResult.discountAmount;
+  const appliedPromotion = promoResult.appliedPromotion;
+  const freeGiftText = promoResult.freeGiftText;
+  const netSubtotal = promoResult.netSubtotal;
 
   const isPickup = deliveryMode === 'pickup';
   const userLat = coords?.lat ?? LAUNCH_HUB_COORDINATES.siThat.lat;
@@ -114,7 +167,7 @@ export default function CustomerCartScreen() {
   const estimatedDistance = distQuote.distanceKm;
   const deliveryFee = distQuote.deliveryFee;
   const isOutOfRange = distQuote.isOutOfRange;
-  const vatCalc = calculateFoodVat(subtotal, merchantVat);
+  const vatCalc = calculateFoodVat(netSubtotal, merchantVat);
   const platformFee = calculatePlatformFee(vatCalc.preVatAmount);
   const totalAmount =
     subtotal > 0 ? Number((vatCalc.foodTotalWithVat + deliveryFee + platformFee).toFixed(2)) : 0;
@@ -177,7 +230,7 @@ export default function CustomerCartScreen() {
         <View style={{ alignItems: 'center' }}>
           <Text style={styles.headerTitle}>{tr('ตะกร้าอาหาร', 'Your Cart')}</Text>
           <Text style={styles.headerShopSubtitle} numberOfLines={1}>
-            {merchantName || tr('ร้านอาหารพาร์ทเนอร์', 'Partner Restaurant')}
+            {displayShopName}
           </Text>
         </View>
 
@@ -203,7 +256,7 @@ export default function CustomerCartScreen() {
             </View>
             <View style={{ flex: 1 }}>
               <Text style={styles.shopNameBold} numberOfLines={1}>
-                {merchantName || tr('ร้านอาหารพาร์ทเนอร์', 'Partner Restaurant')}
+                {displayShopName}
               </Text>
               <Text style={styles.shopMetaRow}>
                 {tr(`🕒 25-30 นาที • 📍 ${estimatedDistance} กม.`, `🕒 25-30 min • 📍 ${estimatedDistance} km`)}
@@ -312,7 +365,7 @@ export default function CustomerCartScreen() {
                 </Text>
                 {cartItem.options.length > 0 && (
                   <Text style={styles.itemOptionsText} numberOfLines={2}>
-                    {cartItem.options.map((o) => `+ ${o.name}`).join(', ')}
+                    {cartItem.options.map((o) => `+ ${translateFoodOptionText(o.name, language)}`).join(', ')}
                   </Text>
                 )}
                 {cartItem.note ? (
@@ -320,7 +373,32 @@ export default function CustomerCartScreen() {
                     📝 {cartItem.note}
                   </Text>
                 ) : null}
-                <Text style={styles.itemPriceText}>฿{cartItem.lineTotal}</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <Text style={styles.itemPriceText}>฿{cartItem.lineTotal}</Text>
+                  {(() => {
+                    const itemPromo = shopPromos.find(
+                      (p) =>
+                        p.promo_type === 'item_special_price' &&
+                        Array.isArray(p.target_menu_ids) &&
+                        p.target_menu_ids.includes(cartItem.item.id)
+                    );
+                    if (!itemPromo) return null;
+                    return (
+                      <View
+                        style={{
+                          backgroundColor: '#DCFCE7',
+                          paddingHorizontal: 6,
+                          paddingVertical: 2,
+                          borderRadius: 6,
+                        }}
+                      >
+                        <Text style={{ fontSize: 10.5, color: '#15803D', ...makeFontStyle('800') }}>
+                          {`🔥 ${getItemPromoShortBadge(itemPromo, language)}`}
+                        </Text>
+                      </View>
+                    );
+                  })()}
+                </View>
                 {cartItem.item.track_stock === true && (
                   <Text
                     style={{
@@ -499,6 +577,39 @@ export default function CustomerCartScreen() {
               ฿{vatCalc.vatEnabled ? vatCalc.preVatAmount.toFixed(2) : subtotal}
             </Text>
           </View>
+
+          {discountAmount > 0 && (
+            <View style={styles.summaryRow}>
+              <Text
+                style={[styles.summaryLabel, { color: '#16A34A', flex: 1, marginRight: 8 }]}
+                numberOfLines={1}
+              >
+                {appliedPromotion
+                  ? tr(
+                      `🔥 ส่วนลดโปรโมชั่นร้านค้า (${appliedPromotion.title})`,
+                      `🔥 Store Promo (${appliedPromotion.title})`
+                    )
+                  : tr('🔥 ส่วนลดโปรโมชั่นร้านค้า', '🔥 Store Promotion Discount')}
+              </Text>
+              <Text style={[styles.summaryValue, { color: '#16A34A', ...makeFontStyle('800') }]}>
+                -฿{discountAmount}
+              </Text>
+            </View>
+          )}
+
+          {freeGiftText ? (
+            <View style={styles.summaryRow}>
+              <Text
+                style={[styles.summaryLabel, { color: '#15803D', flex: 1, marginRight: 8 }]}
+                numberOfLines={1}
+              >
+                {tr(`🎁 แถมฟรีจากร้าน: ${freeGiftText}`, `🎁 Free gift: ${freeGiftText}`)}
+              </Text>
+              <Text style={[styles.summaryValue, { color: '#15803D', ...makeFontStyle('800') }]}>
+                {tr('ฟรี', 'Free')}
+              </Text>
+            </View>
+          ) : null}
 
           {vatCalc.vatEnabled && vatCalc.vatAmount > 0 && (
             <View style={styles.summaryRow}>
