@@ -363,7 +363,12 @@ export default function MerchantReportsScreen() {
           o.status !== 'merchant_rejected'
       );
       setOrders(validOrders);
-      setShopViews(DemoStore.getShopViewStats(merchantId));
+      try {
+        const liveViews = await DemoStore.fetchShopViewStats(merchantId);
+        setShopViews(liveViews);
+      } catch {
+        setShopViews(DemoStore.getShopViewStats(merchantId));
+      }
       try {
         const { data: mpBiz } = await supabase
           .from('merchant_profiles')
@@ -453,7 +458,7 @@ export default function MerchantReportsScreen() {
     const totalCust = periodCustomerKeys.size;
 
     // Views & real organic conversion metrics (100% real tracked data — zero synthetic multipliers)
-    const visitors =
+    const rawVisitors =
       period === 'today'
         ? Number(shopViews?.today || 0)
         : period === 'yesterday'
@@ -463,6 +468,7 @@ export default function MerchantReportsScreen() {
         : period === '30d'
         ? Number(shopViews?.days30 || shopViews?.month || 0)
         : Number(shopViews?.days90 || shopViews?.month || 0);
+    const visitors = orderCount > 0 ? Math.max(rawVisitors, totalCust) : rawVisitors;
     const orderRate = visitors > 0 ? Math.min(100, Math.round((orderCount / visitors) * 100)) : 0;
 
     // Top 10 best-selling menu items
@@ -559,6 +565,36 @@ export default function MerchantReportsScreen() {
       });
     }
 
+    const visitorTrend: Array<{ label: string; value: number }> = (() => {
+      if (
+        period === 'today' &&
+        Array.isArray(shopViews?.hourlyToday) &&
+        shopViews.hourlyToday.length > 0
+      ) {
+        return shopViews.hourlyToday.map((pt: any) => ({
+          label: `${String(Number(pt.hour || 0)).padStart(2, '0')}:00`,
+          value: Number(pt.views || 0),
+        }));
+      }
+      if (
+        (period === '7d' || period === '30d' || period === '90d') &&
+        Array.isArray(shopViews?.dailyTrend) &&
+        shopViews.dailyTrend.length > 0
+      ) {
+        const sliced =
+          period === '7d'
+            ? shopViews.dailyTrend.slice(-7)
+            : shopViews.dailyTrend.slice(-10);
+        return sliced.map((pt: any) => {
+          const parts = String(pt.date || '').split('-');
+          const lbl =
+            parts.length === 3 ? `${Number(parts[2])}/${Number(parts[1])}` : String(pt.date || '');
+          return { label: lbl, value: Number(pt.views || 0) };
+        });
+      }
+      return orderTrend;
+    })();
+
     const latestTodayOrder = orders.find(
       (o) => new Date(o.placed_at).toDateString() === new Date().toDateString()
     );
@@ -582,6 +618,7 @@ export default function MerchantReportsScreen() {
       pairedCombos,
       salesTrend,
       orderTrend,
+      visitorTrend,
       newCustTrend,
       regularCustTrend,
       returningCustTrend,
@@ -1216,7 +1253,11 @@ export default function MerchantReportsScreen() {
                         })}
                       </View>
                       <CleanTrendChart
-                        points={analytics.orderTrend}
+                        points={
+                          trafficMetric === 'visitors'
+                            ? analytics.visitorTrend
+                            : analytics.orderTrend
+                        }
                         accentColor={MERCHANT_COLORS.teal}
                       />
                     </View>

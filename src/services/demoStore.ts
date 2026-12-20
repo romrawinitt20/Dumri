@@ -15,6 +15,8 @@ export interface ShopViewStats {
   days90: number;
   month: number;
   lastUpdated: string;
+  hourlyToday?: Array<{ hour: number; views: number }>;
+  dailyTrend?: Array<{ date: string; views: number }>;
   breakdown: {
     yesterday: ShopViewPeriodData;
     days7: ShopViewPeriodData;
@@ -45,6 +47,13 @@ export type DemoOrder = {
   customer_id: number;
   merchant_id: number;
   rider_id: number | null;
+  rider_name?: string | null;
+  rider_phone?: string | null;
+  rider_plate?: string | null;
+  rider_model?: string | null;
+  rider_avatar_url?: string | null;
+  customer_avatar_url?: string | null;
+  merchant_avatar_url?: string | null;
   shop_name: string;
   shop_address: string;
   customer_name: string;
@@ -135,8 +144,11 @@ export type DemoAddress = {
 export type DemoReview = {
   id: number;
   order_id: number;
+  order_no?: string | null;
   customer_id: number;
   customer_name: string;
+  customer_avatar_url?: string | null;
+  photo_url?: string | null;
   merchant_id: number;
   rating: number; // 1-5
   comment: string;
@@ -354,6 +366,37 @@ export class DemoStore {
         });
         const { data: dbOrders }: any = await Promise.race([fetchOrdersPromise, ordersTimeout]);
         if (dbOrders && dbOrders.length > 0) {
+          const metaMap = new Map<number, any>();
+          try {
+            const ids = dbOrders
+              .map((d: any) => Number(d.id))
+              .filter((id: number) => Number.isFinite(id) && id > 0);
+            if (ids.length > 0) {
+              let metaTimer: ReturnType<typeof setTimeout> | null = null;
+              try {
+                const metaPromise = supabase.rpc('fn_get_orders_participant_meta', {
+                  p_order_ids: ids,
+                });
+                const metaTimeout = new Promise((_, reject) => {
+                  metaTimer = setTimeout(() => reject(new Error('meta timeout')), 1500);
+                });
+                const { data: metaRows, error: metaErr }: any = await Promise.race([
+                  metaPromise,
+                  metaTimeout,
+                ]);
+                if (!metaErr && Array.isArray(metaRows)) {
+                  metaRows.forEach((mr: any) => {
+                    if (mr && mr.order_id != null) {
+                      metaMap.set(Number(mr.order_id), mr);
+                    }
+                  });
+                }
+              } finally {
+                if (metaTimer) clearTimeout(metaTimer);
+              }
+            }
+          } catch {}
+
           const dbIdSet = new Set(dbOrders.map((d: any) => d.id));
           // Rule #52: Purge all ghost mock orders not in Supabase database
           const preCount = orders.length;
@@ -361,6 +404,7 @@ export class DemoStore {
           let hasChange = orders.length !== preCount;
           const localMap = new Map(orders.map((o) => [o.id, o]));
           dbOrders.forEach((dbo: any) => {
+            const meta = metaMap.get(Number(dbo.id));
             if (!localMap.has(dbo.id)) {
               hasChange = true;
               orders.unshift({
@@ -370,10 +414,17 @@ export class DemoStore {
                 customer_id: dbo.customer_id,
                 merchant_id: dbo.merchant_id,
                 rider_id: dbo.rider_id,
+                rider_name: meta?.rider_name || null,
+                rider_phone: meta?.rider_phone || null,
+                rider_plate: meta?.rider_plate || null,
+                rider_model: meta?.rider_model || null,
+                rider_avatar_url: meta?.rider_avatar_url || null,
+                customer_avatar_url: meta?.customer_avatar_url || null,
+                merchant_avatar_url: meta?.merchant_avatar_url || null,
                 delivery_mode: dbo.delivery_mode === 'pickup' ? 'pickup' : 'delivery',
-                shop_name: dbo.pickup_address || 'ร้านอาหารพาร์ทเนอร์',
-                shop_address: dbo.pickup_address || 'ที่อยู่ร้านค้า',
-                customer_name: dbo.drop_detail || 'ลูกค้า Dumri',
+                shop_name: meta?.shop_name || dbo.pickup_address || 'ร้านอาหารพาร์ทเนอร์',
+                shop_address: meta?.shop_address || dbo.pickup_address || 'ที่อยู่ร้านค้า',
+                customer_name: meta?.customer_name || dbo.drop_detail || 'ลูกค้า Dumri',
                 customer_phone: dbo.contact_phone || '-',
                 status: dbo.status,
                 delivery_address: dbo.drop_address || 'ที่อยู่จัดส่งลูกค้า',
@@ -441,6 +492,28 @@ export class DemoStore {
                 local.rider_scheduled_dispatched_at !== dbo.rider_scheduled_dispatched_at
               ) {
                 local.rider_scheduled_dispatched_at = dbo.rider_scheduled_dispatched_at;
+                hasChange = true;
+              }
+              if (meta) {
+                const applyIfChanged = (key: keyof DemoOrder, val: any) => {
+                  if (val !== undefined && val !== null && (local as any)[key] !== val) {
+                    (local as any)[key] = val;
+                    hasChange = true;
+                  }
+                };
+                if (meta.shop_name) applyIfChanged('shop_name', meta.shop_name);
+                if (meta.shop_address) applyIfChanged('shop_address', meta.shop_address);
+                if (meta.rider_name) applyIfChanged('rider_name', meta.rider_name);
+                if (meta.rider_phone) applyIfChanged('rider_phone', meta.rider_phone);
+                if (meta.rider_plate) applyIfChanged('rider_plate', meta.rider_plate);
+                if (meta.rider_model) applyIfChanged('rider_model', meta.rider_model);
+                if (meta.rider_avatar_url) applyIfChanged('rider_avatar_url', meta.rider_avatar_url);
+                if (meta.customer_name) applyIfChanged('customer_name', meta.customer_name);
+                if (meta.customer_avatar_url) applyIfChanged('customer_avatar_url', meta.customer_avatar_url);
+                if (meta.merchant_avatar_url) applyIfChanged('merchant_avatar_url', meta.merchant_avatar_url);
+              }
+              if (dbo.rider_id !== undefined && local.rider_id !== dbo.rider_id) {
+                local.rider_id = dbo.rider_id;
                 hasChange = true;
               }
             }
@@ -1144,6 +1217,51 @@ export class DemoStore {
       if (!Number.isFinite(targetRiderId) || targetRiderId <= 0) {
         return { average: 0, count: 0, newCount: 0, latestComment: null };
       }
+
+      // 1. Live Supabase reviews table (authoritative source of truth)
+      try {
+        const { data: dbRevs, error: dbErr } = await supabase
+          .from('reviews')
+          .select('rating, comment, created_at')
+          .eq('target_type', 'rider')
+          .eq('target_id', targetRiderId)
+          .eq('is_hidden', false)
+          .order('created_at', { ascending: false })
+          .limit(200);
+
+        if (!dbErr && Array.isArray(dbRevs) && dbRevs.length > 0) {
+          const count = dbRevs.length;
+          const sum = dbRevs.reduce((s: number, r: any) => s + Number(r.rating || 0), 0);
+          const sevenDaysAgo = Date.now() - 7 * 24 * 3600 * 1000;
+          const newCount = dbRevs.filter(
+            (r: any) => new Date(r.created_at || 0).getTime() >= sevenDaysAgo
+          ).length;
+          const latestComment =
+            dbRevs.find((r: any) => r.comment && String(r.comment).trim())?.comment || null;
+          return {
+            average: Math.floor((sum / count) * 10) / 10,
+            count,
+            newCount,
+            latestComment,
+          };
+        }
+
+        const { data: rp } = await supabase
+          .from('rider_profiles')
+          .select('rating_avg, rating_count')
+          .eq('user_id', targetRiderId)
+          .maybeSingle();
+        if (rp && Number(rp.rating_count || 0) > 0) {
+          return {
+            average: Math.floor(Number(rp.rating_avg || 0) * 10) / 10,
+            count: Number(rp.rating_count || 0),
+            newCount: 0,
+            latestComment: null,
+          };
+        }
+      } catch {}
+
+      // 2. Local fallback cache
       const list = await this.getReviews();
       const riderReviews = list.filter(
         (r) =>
@@ -1282,10 +1400,16 @@ export class DemoStore {
   }
 
   static async recordShopView(merchantId: number): Promise<ShopViewStats> {
-    if (!this.shopViews[merchantId]) {
-      this.shopViews[merchantId] = this.createDefaultShopViews(1, 1, 1);
+    const mId = Number(merchantId);
+    if (Number.isFinite(mId) && mId > 0) {
+      Promise.resolve(supabase.rpc('fn_record_merchant_shop_view', { p_merchant_id: mId })).catch(
+        () => {}
+      );
+    }
+    if (!this.shopViews[mId]) {
+      this.shopViews[mId] = this.createDefaultShopViews(1, 1, 1);
     } else {
-      const s = this.shopViews[merchantId];
+      const s = this.shopViews[mId];
       s.today += 1;
       s.last7Days += 1;
       s.days30 += 1;
@@ -1296,11 +1420,79 @@ export class DemoStore {
       s.breakdown.days90.views += 1;
       s.lastUpdated = new Date().toISOString();
     }
-    const updated = { ...this.shopViews[merchantId] };
+    const updated = { ...this.shopViews[mId] };
     this.viewListeners.forEach((fn) => {
-      try { fn(merchantId, updated); } catch {}
+      try { fn(mId, updated); } catch {}
     });
     return updated;
+  }
+
+  static async fetchShopViewStats(merchantId: number): Promise<ShopViewStats> {
+    const mId = Number(merchantId);
+    if (!Number.isFinite(mId) || mId <= 0) {
+      return this.createDefaultShopViews(0, 0, 0);
+    }
+    try {
+      const { data, error } = await supabase.rpc('fn_get_merchant_shop_view_stats', {
+        p_merchant_id: mId,
+      });
+      if (!error && data && typeof data === 'object') {
+        const d: any = data;
+        const today = Number(d.today || 0);
+        const yesterday = Number(d.yesterday || 0);
+        const last7Days = Number(d.last7Days || 0);
+        const days30 = Number(d.days30 || d.month || 0);
+        const days90 = Number(d.days90 || days30 || 0);
+        const stats: ShopViewStats = {
+          today,
+          yesterday,
+          last7Days,
+          days30,
+          days90,
+          month: days30,
+          lastUpdated: d.lastUpdated || new Date().toISOString(),
+          hourlyToday: Array.isArray(d.hourlyToday) ? d.hourlyToday : [],
+          dailyTrend: Array.isArray(d.dailyTrend) ? d.dailyTrend : [],
+          breakdown: {
+            yesterday: {
+              views: yesterday,
+              orders: 0,
+              conversionRate: 0,
+              revenue: 0,
+              priorViews: 0,
+              growthPercent: 0,
+            },
+            days7: {
+              views: last7Days,
+              orders: 0,
+              conversionRate: 0,
+              revenue: 0,
+              priorViews: 0,
+              growthPercent: 0,
+            },
+            days30: {
+              views: days30,
+              orders: 0,
+              conversionRate: 0,
+              revenue: 0,
+              priorViews: 0,
+              growthPercent: 0,
+            },
+            days90: {
+              views: days90,
+              orders: 0,
+              conversionRate: 0,
+              revenue: 0,
+              priorViews: 0,
+              growthPercent: 0,
+            },
+          },
+        };
+        this.shopViews[mId] = stats;
+        return stats;
+      }
+    } catch {}
+    return this.getShopViewStats(mId);
   }
 
   static getShopViewStats(merchantId: number): ShopViewStats {

@@ -466,9 +466,26 @@ export async function getOrderDetail(orderId: number | string) {
     const resolvedShopAddress = demoFound.shop_address || dbData?.pickup_address || '';
     const resolvedMerchantPhone = dbData?.shop_phone || dbData?.merchant_phone || '';
     const resolvedRiderId = dbData?.rider_id ?? demoFound.rider_id;
-    const resolvedRiderName = resolvedRiderId ? (dbData?.rider_name || null) : null;
-    const resolvedRiderPhone = resolvedRiderId ? (dbData?.rider_phone || null) : null;
-    const resolvedRiderPlate = resolvedRiderId ? (dbData?.rider_plate || null) : null;
+    const resolvedRiderName = resolvedRiderId
+      ? (dbData?.rider_name || (demoFound as any)?.rider_name || null)
+      : null;
+    const resolvedRiderPhone = resolvedRiderId
+      ? (dbData?.rider_phone || (demoFound as any)?.rider_phone || null)
+      : null;
+    const resolvedRiderPlate = resolvedRiderId
+      ? (dbData?.rider_plate || (demoFound as any)?.rider_plate || null)
+      : null;
+    const resolvedRiderModel = resolvedRiderId
+      ? (dbData?.rider_model || (demoFound as any)?.rider_model || null)
+      : null;
+    const resolvedRiderAvatarUrl = resolvedRiderId
+      ? (dbData?.rider_avatar_url || (demoFound as any)?.rider_avatar_url || null)
+      : null;
+    const resolvedCustomerName = dbData?.customer_name || demoFound.customer_name || 'ลูกค้า Dumri';
+    const resolvedCustomerAvatarUrl =
+      dbData?.customer_avatar_url || (demoFound as any)?.customer_avatar_url || null;
+    const resolvedMerchantAvatarUrl =
+      dbData?.merchant_avatar_url || (demoFound as any)?.merchant_avatar_url || null;
 
     const formatTimelineTime = (iso?: string | null): string => {
       if (!iso) return '';
@@ -553,9 +570,14 @@ export async function getOrderDetail(orderId: number | string) {
       delivered_at: dbData?.delivered_at || demoFound.completed_at || null,
       merchant_name: resolvedShopName,
       merchant_phone: resolvedMerchantPhone,
+      merchant_avatar_url: resolvedMerchantAvatarUrl,
+      customer_name: resolvedCustomerName,
+      customer_avatar_url: resolvedCustomerAvatarUrl,
       rider_name: resolvedRiderName,
       rider_phone: resolvedRiderPhone,
       rider_plate: resolvedRiderPlate,
+      rider_model: resolvedRiderModel,
+      rider_avatar_url: resolvedRiderAvatarUrl,
       has_review: Boolean(dbData?.has_review || hasReview),
       is_approaching: isApproaching,
       approaching_at: demoFound.approaching_at,
@@ -628,9 +650,14 @@ export async function getOrderDetail(orderId: number | string) {
         delivered_at: dbData?.delivered_at || demoFound.completed_at || null,
         merchant_name: resolvedShopName,
         merchant_phone: resolvedMerchantPhone,
+        merchant_avatar_url: resolvedMerchantAvatarUrl,
+        customer_name: resolvedCustomerName,
+        customer_avatar_url: resolvedCustomerAvatarUrl,
         rider_name: resolvedRiderName,
         rider_phone: resolvedRiderPhone,
         rider_plate: resolvedRiderPlate,
+        rider_model: resolvedRiderModel,
+        rider_avatar_url: resolvedRiderAvatarUrl,
         is_approaching: isApproaching,
         approaching_at: demoFound.approaching_at,
       },
@@ -639,7 +666,22 @@ export async function getOrderDetail(orderId: number | string) {
   }
 
   if (dbData) {
-    return dbData;
+    return {
+      ...dbData,
+      rider_avatar_url: dbData.rider_avatar_url || null,
+      rider_model: dbData.rider_model || null,
+      customer_name: dbData.customer_name || 'ลูกค้า Dumri',
+      customer_avatar_url: dbData.customer_avatar_url || null,
+      merchant_avatar_url: dbData.merchant_avatar_url || null,
+      order: {
+        ...(dbData.order || dbData),
+        rider_avatar_url: dbData.rider_avatar_url || null,
+        rider_model: dbData.rider_model || null,
+        customer_name: dbData.customer_name || 'ลูกค้า Dumri',
+        customer_avatar_url: dbData.customer_avatar_url || null,
+        merchant_avatar_url: dbData.merchant_avatar_url || null,
+      },
+    };
   }
 
   throw new Error(`ไม่พบข้อมูลคำสั่งซื้อ #${orderId}`);

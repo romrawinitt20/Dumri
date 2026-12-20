@@ -11,7 +11,7 @@ export function useSafeSheetPadding(extra = 16): number {
   if (Platform.OS === 'web') {
     return Math.max(20, extra + 4);
   }
-  const minSafeBottom = Platform.OS === 'android' ? 48 : 20;
+  const minSafeBottom = Platform.OS === 'android' ? 68 : 20;
   return Math.max(insets.bottom || 0, minSafeBottom) + extra;
 }
 

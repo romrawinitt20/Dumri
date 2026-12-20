@@ -483,16 +483,6 @@ export default function MerchantOrdersScreen() {
         }
       }
 
-      if (newStatus === 'ready_for_pickup') {
-        try {
-          await OrderVoiceAlertService.triggerRiderFoodReadyAlert({
-            id: orderId,
-            order_no: targetOrder?.order_no || `#${orderId}`,
-            shop_name: shopDisplayName,
-          });
-        } catch {}
-      }
-
       const labels: Record<string, string> = {
         preparing: 'รับออเดอร์และเริ่มจัดเตรียมเรียบร้อยแล้ว',
         ready_for_pickup: 'เตรียมอาหารเสร็จแล้ว ระบบแจ้งไรเดอร์เข้ามารับทันที',

@@ -20,6 +20,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { supabase } from '../src/lib/supabase';
 import { useAuth } from '../src/context/AuthContext';
 import { useOrderRealtime } from '../src/hooks/useOrderRealtime';
+import { useSafeSheetPadding } from '../src/hooks/useSafeSheetPadding';
 import {
   getOrderDetail,
   uploadPaymentSlip,
@@ -93,6 +94,7 @@ export default function OrderTrackingScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const orderId = Number(id);
   const { user, profile } = useAuth();
+  const sheetBottomPad = useSafeSheetPadding(20);
 
   const [order, setOrder] = useState<any>(null);
   const [loading, setLoading] = useState(true);
@@ -489,6 +491,7 @@ export default function OrderTrackingScreen() {
   const shopPhone = o.shop_phone || o.merchant_phone || order.shop_phone || order.merchant_phone || '';
   const riderPhone = o.rider_phone || order.rider_phone || '';
   const riderName = o.rider_name || order.rider_name || '';
+  const riderAvatarUrl = o.rider_avatar_url || order.rider_avatar_url || '';
   const riderPlate = o.rider_plate || order.rider_plate || '';
   const riderModel = o.rider_model || order.rider_model || o.vehicle_model || order.vehicle_model || '';
 
@@ -550,7 +553,7 @@ export default function OrderTrackingScreen() {
 
       <ScrollView
         style={styles.container}
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[styles.content, { paddingBottom: sheetBottomPad + 24 }]}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -896,24 +899,57 @@ export default function OrderTrackingScreen() {
               ) : null}
             </View>
           </View>
-          <Text style={styles.riderNameText}>
-            {riderName || o.rider_name || order.rider_name || tr(`กำลังจัดสรร${meta.driverLabel}...`, `Assigning ${meta.driverLabel}...`)}
-          </Text>
-          {(riderPlate || o.rider_plate || order.rider_plate || riderModel) ? (
-            <View style={{ marginTop: 4 }}>
-              <Text style={[styles.riderPlateText, { fontWeight: '700', color: '#1E293B', fontSize: 13 }]}>
-                {meta.vehicleTileType === 'car' ? '🚗' : '🛵'}{' '}
-                {[
-                  riderModel || null,
-                  (riderPlate || o.rider_plate || order.rider_plate)
-                    ? `${tr('ทะเบียน', 'Plate')} ${riderPlate || o.rider_plate || order.rider_plate}`
-                    : null,
-                ]
-                  .filter(Boolean)
-                  .join(' • ')}
-              </Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 6 }}>
+            <View
+              style={{
+                width: 48,
+                height: 48,
+                borderRadius: 24,
+                overflow: 'hidden',
+                borderWidth: 1.5,
+                borderColor: '#E2E8F0',
+                backgroundColor: '#FEF9C3',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              {riderAvatarUrl ? (
+                <Image
+                  source={{ uri: riderAvatarUrl }}
+                  style={{ width: 48, height: 48 }}
+                  resizeMode="cover"
+                />
+              ) : (
+                <Text style={{ fontSize: 18, fontWeight: '800', color: '#0F172A' }}>
+                  {riderName
+                    ? String(riderName).trim().slice(0, 1).toUpperCase()
+                    : meta.vehicleTileType === 'car'
+                    ? '🚗'
+                    : '🛵'}
+                </Text>
+              )}
             </View>
-          ) : null}
+            <View style={{ flex: 1 }}>
+              <Text style={styles.riderNameText}>
+                {riderName || o.rider_name || order.rider_name || tr(`กำลังจัดสรร${meta.driverLabel}...`, `Assigning ${meta.driverLabel}...`)}
+              </Text>
+              {(riderPlate || o.rider_plate || order.rider_plate || riderModel) ? (
+                <View style={{ marginTop: 4 }}>
+                  <Text style={[styles.riderPlateText, { fontWeight: '700', color: '#1E293B', fontSize: 13 }]}>
+                    {meta.vehicleTileType === 'car' ? '🚗' : '🛵'}{' '}
+                    {[
+                      riderModel || null,
+                      (riderPlate || o.rider_plate || order.rider_plate)
+                        ? `${tr('ทะเบียน', 'Plate')} ${riderPlate || o.rider_plate || order.rider_plate}`
+                        : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' • ')}
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+          </View>
         </View>
 
         {/* Destination Card */}

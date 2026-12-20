@@ -52,7 +52,7 @@ const ZONE_OPTIONS = [
 
 export default function RiderProfileScreen() {
   const router = useRouter();
-  const { profile: authProfile, signOut } = useAuth();
+  const { profile: authProfile, signOut, updateProfile } = useAuth();
   const sheetBottomPad = useSafeSheetPadding(16);
   const [deleteAccountModalVisible, setDeleteAccountModalVisible] = useState(false);
   const riderId = Number(authProfile?.id || 0);
@@ -67,6 +67,7 @@ export default function RiderProfileScreen() {
 
   // 1. Visual & Avatar (Direct Update)
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
 
   // 2. General Service Fields (Direct Update)
   const [vehicleModel, setVehicleModel] = useState('');
@@ -208,7 +209,7 @@ export default function RiderProfileScreen() {
 
   // Image Pickers (Camera or Gallery choice)
   const handlePickAvatar = async () => {
-    if (!riderId) return;
+    if (!riderId || uploadingAvatar) return;
     try {
       const asset = await pickImageWithSourceChoice({
         title: 'รูปโปรไฟล์ไรเดอร์',
@@ -218,16 +219,24 @@ export default function RiderProfileScreen() {
         base64: true,
       });
       if (asset) {
+        setUploadingAvatar(true);
         const uploaded = await StorageUploadService.uploadAvatar(
           riderId,
           asset.uri,
           asset.base64,
           avatarUrl || null
         );
+        await RiderProfileService.updateDirectProfile(riderId, { avatarUrl: uploaded.url });
         setAvatarUrl(uploaded.url);
+        if (authProfile?.id === riderId) {
+          await updateProfile({ avatar_url: uploaded.url });
+        }
+        showAlert('อัปเดตรูปโปรไฟล์สำเร็จ', 'บันทึกรูปโปรไฟล์ไรเดอร์ลงระบบเรียบร้อยแล้ว');
       }
     } catch (err: any) {
       showAlert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถเลือกรูปโปรไฟล์ได้');
+    } finally {
+      setUploadingAvatar(false);
     }
   };
 
@@ -509,13 +518,20 @@ export default function RiderProfileScreen() {
                 <Text style={{ color: '#0F172A', fontWeight: '800' }}>Dumri</Text> Rider Partner · {vehicleModel || 'ยังไม่ระบุรุ่นรถ'}
               </Text>
               <TouchableOpacity
-                style={styles.changeAvatarBtn}
+                style={[styles.changeAvatarBtn, uploadingAvatar && { opacity: 0.65 }]}
                 onPress={handlePickAvatar}
+                disabled={uploadingAvatar}
                 activeOpacity={0.8}
               >
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <TabIcon name="camera" color="#0F172A" size={14} />
-                  <Text style={styles.changeAvatarBtnText}>เปลี่ยนรูปโปรไฟล์</Text>
+                  {uploadingAvatar ? (
+                    <ActivityIndicator size="small" color="#0F172A" />
+                  ) : (
+                    <TabIcon name="camera" color="#0F172A" size={14} />
+                  )}
+                  <Text style={styles.changeAvatarBtnText}>
+                    {uploadingAvatar ? 'กำลังบันทึก...' : 'เปลี่ยนรูปโปรไฟล์'}
+                  </Text>
                 </View>
               </TouchableOpacity>
             </View>

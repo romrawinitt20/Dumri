@@ -38,7 +38,7 @@ export default function OrderChatScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ orderId?: string; martPhoto?: string }>();
   const { profile } = useAuth();
-  const sheetBottomPad = useSafeSheetPadding(12);
+  const sheetBottomPad = useSafeSheetPadding(16);
 
   const orderIdNum = Number(params.orderId || 0);
   const martPhotoHint = params.martPhoto === '1';
@@ -215,6 +215,64 @@ export default function OrderChatScreen() {
         ? order?.contact_phone || order?.rider_phone || ''
         : order?.rider_phone || order?.shop_phone || '';
 
+  const resolveAvatarForRole = (role: string, isMe: boolean): string | null => {
+    if (role === 'rider') return order?.rider_avatar_url || (isMe ? profile?.avatar_url || null : null);
+    if (role === 'customer') return order?.customer_avatar_url || (isMe ? profile?.avatar_url || null : null);
+    if (role === 'merchant') return order?.merchant_avatar_url || (isMe ? profile?.avatar_url || null : null);
+    return isMe ? profile?.avatar_url || null : null;
+  };
+
+  const renderAvatarCircle = (
+    uri: string | null | undefined,
+    name: string | null | undefined,
+    size: number,
+    role: string
+  ) => {
+    const bg = role === 'rider' ? '#FEF08A' : role === 'merchant' ? '#DCFCE7' : '#DBEAFE';
+    const initial = (name || ROLE_LABEL[role] || 'D').trim().slice(0, 1).toUpperCase();
+    return (
+      <View
+        style={{
+          width: size,
+          height: size,
+          borderRadius: size / 2,
+          overflow: 'hidden',
+          backgroundColor: bg,
+          alignItems: 'center',
+          justifyContent: 'center',
+          borderWidth: 1,
+          borderColor: '#E2E8F0',
+        }}
+      >
+        {uri ? (
+          <Image
+            source={{ uri }}
+            style={{ width: size, height: size }}
+            resizeMode="cover"
+          />
+        ) : (
+          <Text
+            style={{
+              fontSize: Math.max(11, Math.round(size * 0.42)),
+              color: '#0F172A',
+              ...makeFontStyle('800'),
+            }}
+          >
+            {initial}
+          </Text>
+        )}
+      </View>
+    );
+  };
+
+  const counterpartRole =
+    senderRole === 'rider' ? 'customer' : senderRole === 'customer' ? 'rider' : 'rider';
+  const counterpartName =
+    senderRole === 'rider'
+      ? order?.customer_name || 'ลูกค้า Dumri'
+      : order?.rider_name || order?.shop_name || 'กำลังเชื่อมต่อห้องแชท...';
+  const counterpartAvatar = resolveAvatarForRole(counterpartRole, false);
+
   return (
     <SafeAreaView edges={['top']} style={styles.container}>
       {/* Header */}
@@ -227,13 +285,14 @@ export default function OrderChatScreen() {
         >
           <Text style={styles.backText}>‹</Text>
         </TouchableOpacity>
+        {renderAvatarCircle(counterpartAvatar, counterpartName, 38, counterpartRole)}
         <View style={{ flex: 1 }}>
           <Text style={styles.title} numberOfLines={1}>
-            💬 แชทออเดอร์ #{order?.order_no || orderIdNum || '-'}
+            {counterpartName}
           </Text>
           <Text style={styles.subtitle} numberOfLines={1}>
-            {order?.shop_name || 'กำลังเชื่อมต่อห้องแชท...'}
-            {order?.rider_name ? ` • ไรเดอร์ ${order.rider_name}` : ''}
+            ออเดอร์ #{order?.order_no || orderIdNum || '-'}
+            {order?.shop_name ? ` • ${order.shop_name}` : ''}
           </Text>
         </View>
         {contactPhone ? (
@@ -322,6 +381,7 @@ export default function OrderChatScreen() {
                 const isMe =
                   (profile?.id && msg.sender_user_id === profile.id) ||
                   msg.sender === senderRole;
+                const msgAvatar = resolveAvatarForRole(msg.sender, isMe);
                 return (
                   <View
                     key={msg.id}
@@ -332,6 +392,8 @@ export default function OrderChatScreen() {
                         : { justifyContent: 'flex-start' },
                     ]}
                   >
+                    {!isMe &&
+                      renderAvatarCircle(msgAvatar, msg.sender_name, 30, msg.sender)}
                     <View
                       style={[
                         styles.bubble,
@@ -374,6 +436,13 @@ export default function OrderChatScreen() {
                         {msg.time_label}
                       </Text>
                     </View>
+                    {isMe &&
+                      renderAvatarCircle(
+                        msgAvatar,
+                        senderName,
+                        30,
+                        senderRole
+                      )}
                   </View>
                 );
               })
@@ -537,9 +606,9 @@ const styles = StyleSheet.create({
     maxWidth: '90%',
   },
   systemText: { fontSize: 11, color: '#475569', textAlign: 'center' },
-  bubbleRow: { flexDirection: 'row', width: '100%' },
+  bubbleRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, width: '100%' },
   bubble: {
-    maxWidth: '80%',
+    maxWidth: '72%',
     borderRadius: 16,
     paddingHorizontal: 12,
     paddingVertical: 8,

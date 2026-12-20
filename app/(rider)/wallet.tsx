@@ -816,7 +816,9 @@ export default function RiderWalletScreen() {
                   <View style={styles.routeItem}>
                     <TabIcon name="shop" size={16} color="#0F172A" style={{ marginRight: 8 }} />
                     <Text style={styles.routeText} numberOfLines={1}>
-                      {job.shop_name} ({job.shop_address})
+                      {job.shop_address && job.shop_address !== job.shop_name
+                        ? `${job.shop_name} (${job.shop_address})`
+                        : job.shop_name}
                     </Text>
                   </View>
                   <View style={styles.routeItem}>

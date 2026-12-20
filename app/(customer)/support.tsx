@@ -21,7 +21,10 @@ import {
   getComplaintStatusLabel,
 } from '../../src/services/complaintService';
 import { DemoStore, type DemoOrder } from '../../src/services/demoStore';
+import { getOrderDetail } from '../../src/services/orderService';
 import { OrderChatService, type OrderChatMessage } from '../../src/services/orderChatService';
+import { StorageUploadService } from '../../src/services/storageUploadService';
+import { pickImageWithSourceChoice } from '../../src/utils/imagePickerHelper';
 import { CleanLineIcon, ServiceTileSvgIcon } from '../../src/components/CustomerGrabIcons';
 import { SosHeaderButton } from '../../src/components/SosHeaderButton';
 import { getOrderDisplayMeta } from '../../src/utils/orderDisplayHelper';
@@ -156,6 +159,7 @@ export default function CustomerSupportScreen() {
   const [riderChatMessages, setRiderChatMessages] = useState<OrderChatMessage[]>([]);
   const [riderChatInput, setRiderChatInput] = useState('');
   const [riderChatSending, setRiderChatSending] = useState(false);
+  const [uploadingRiderPhoto, setUploadingRiderPhoto] = useState(false);
   const [previewChatImageUrl, setPreviewChatImageUrl] = useState<string | null>(null);
   const autoOpenedOrderIdRef = useRef<string | null>(null);
 
@@ -307,6 +311,70 @@ export default function CustomerSupportScreen() {
     setRiderChatMessages(msgs);
     setRiderChatModalVisible(true);
     OrderChatService.markAsRead(order.id, 'customer').catch(() => {});
+    if (order.rider_id && !(order as any).rider_avatar_url) {
+      getOrderDetail(order.id)
+        .then((detail) => {
+          if (!detail) return;
+          setSelectedRiderOrder((prev) =>
+            prev && prev.id === order.id
+              ? ({
+                  ...prev,
+                  rider_name: detail.rider_name || (prev as any).rider_name,
+                  rider_plate: detail.rider_plate || (prev as any).rider_plate,
+                  rider_model: detail.rider_model || (prev as any).rider_model,
+                  rider_avatar_url: detail.rider_avatar_url || (prev as any).rider_avatar_url || null,
+                  customer_avatar_url:
+                    detail.customer_avatar_url || (prev as any).customer_avatar_url || null,
+                } as any)
+              : prev
+          );
+        })
+        .catch(() => {});
+    }
+  };
+
+  const handleSendRiderPhoto = async () => {
+    if (!selectedRiderOrder || !activeUserId || uploadingRiderPhoto) return;
+    try {
+      const asset = await pickImageWithSourceChoice({
+        title: tr('ส่งรูปภาพให้ไรเดอร์', 'Send photo to rider'),
+        message: tr('ถ่ายภาพหรือเลือกจากอัลบั้มเพื่อแนบในแชท', 'Take a photo or choose from gallery'),
+        preset: 'chat',
+        base64: true,
+        allowsEditing: false,
+      });
+      if (!asset?.uri) return;
+      setUploadingRiderPhoto(true);
+      const storagePath = `${activeUserId}/chat_${selectedRiderOrder.id}_${Date.now()}.jpg`;
+      const uploadRes = await StorageUploadService.uploadImageToBucket({
+        bucket: 'delivery-proofs',
+        path: storagePath,
+        uri: asset.uri,
+        base64: asset.base64,
+        compressionPreset: 'chat',
+      });
+      const caption = riderChatInput.trim() || tr('📸 ส่งรูปภาพประกอบออเดอร์', '📸 Sent order photo');
+      await OrderChatService.sendMessage(
+        selectedRiderOrder.id,
+        caption,
+        'customer',
+        activeUserName,
+        {
+          imageUrl: uploadRes.url,
+          senderUserId: activeUserId,
+        }
+      );
+      if (riderChatInput.trim()) setRiderChatInput('');
+      const refreshed = await OrderChatService.getMessages(selectedRiderOrder.id);
+      setRiderChatMessages(refreshed);
+    } catch (err: any) {
+      showAlert(
+        tr('อัปโหลดรูปไม่สำเร็จ', 'Upload Failed'),
+        err?.message || tr('ไม่สามารถส่งรูปภาพได้ กรุณาลองใหม่อีกครั้ง', 'Could not send photo. Please try again.')
+      );
+    } finally {
+      setUploadingRiderPhoto(false);
+    }
   };
 
   // Send message to rider
@@ -622,8 +690,16 @@ export default function CustomerSupportScreen() {
 
                     {/* Rider Contact Strip */}
                     <View style={styles.riderInfoStrip}>
-                      <View style={styles.riderAvatarCircle}>
-                        <ServiceTileSvgIcon type={meta.vehicleTileType} size={24} />
+                      <View style={[styles.riderAvatarCircle, { overflow: 'hidden' }]}>
+                        {(order as any).rider_avatar_url ? (
+                          <Image
+                            source={{ uri: (order as any).rider_avatar_url }}
+                            style={{ width: 40, height: 40, borderRadius: 20 }}
+                            resizeMode="cover"
+                          />
+                        ) : (
+                          <ServiceTileSvgIcon type={meta.vehicleTileType} size={24} />
+                        )}
                       </View>
                       <View style={{ flex: 1 }}>
                         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -945,11 +1021,19 @@ export default function CustomerSupportScreen() {
             {/* Modal Top Bar */}
             <View style={styles.chatModalHeader}>
               <View style={styles.chatModalHeaderLeft}>
-                <View style={styles.chatRiderAvatar}>
-                  <ServiceTileSvgIcon
-                    type={getOrderDisplayMeta(selectedRiderOrder, language).vehicleTileType}
-                    size={24}
-                  />
+                <View style={[styles.chatRiderAvatar, { overflow: 'hidden' }]}>
+                  {(selectedRiderOrder as any)?.rider_avatar_url ? (
+                    <Image
+                      source={{ uri: (selectedRiderOrder as any).rider_avatar_url }}
+                      style={{ width: 44, height: 44, borderRadius: 22 }}
+                      resizeMode="cover"
+                    />
+                  ) : (
+                    <ServiceTileSvgIcon
+                      type={getOrderDisplayMeta(selectedRiderOrder, language).vehicleTileType}
+                      size={24}
+                    />
+                  )}
                 </View>
                 <View>
                   <Text style={styles.chatRiderName}>
@@ -1060,11 +1144,19 @@ export default function CustomerSupportScreen() {
                     ]}
                   >
                     {!isMe && (
-                      <View style={styles.bubbleRiderIconCircle}>
-                        <ServiceTileSvgIcon
-                          type={getOrderDisplayMeta(selectedRiderOrder, language).vehicleTileType}
-                          size={16}
-                        />
+                      <View style={[styles.bubbleRiderIconCircle, { overflow: 'hidden', width: 30, height: 30, borderRadius: 15 }]}>
+                        {(selectedRiderOrder as any)?.rider_avatar_url ? (
+                          <Image
+                            source={{ uri: (selectedRiderOrder as any).rider_avatar_url }}
+                            style={{ width: 30, height: 30, borderRadius: 15 }}
+                            resizeMode="cover"
+                          />
+                        ) : (
+                          <ServiceTileSvgIcon
+                            type={getOrderDisplayMeta(selectedRiderOrder, language).vehicleTileType}
+                            size={16}
+                          />
+                        )}
                       </View>
                     )}
                     <View
@@ -1110,6 +1202,33 @@ export default function CustomerSupportScreen() {
                         {msg.time_label}
                       </Text>
                     </View>
+                    {isMe && (
+                      <View
+                        style={{
+                          width: 30,
+                          height: 30,
+                          borderRadius: 15,
+                          overflow: 'hidden',
+                          backgroundColor: '#DBEAFE',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          borderWidth: 1,
+                          borderColor: '#E2E8F0',
+                        }}
+                      >
+                        {profile?.avatar_url ? (
+                          <Image
+                            source={{ uri: profile.avatar_url }}
+                            style={{ width: 30, height: 30, borderRadius: 15 }}
+                            resizeMode="cover"
+                          />
+                        ) : (
+                          <Text style={{ fontSize: 12, color: '#0F172A', ...makeFontStyle('800') }}>
+                            {(activeUserName || 'C').trim().slice(0, 1).toUpperCase()}
+                          </Text>
+                        )}
+                      </View>
+                    )}
                   </View>
                 );
               })}
@@ -1140,6 +1259,26 @@ export default function CustomerSupportScreen() {
 
             {/* Chat Input Bar */}
             <View style={[styles.chatInputBar, { paddingBottom: sheetBottomPad }]}>
+              <TouchableOpacity
+                style={{
+                  width: 40,
+                  height: 40,
+                  borderRadius: 20,
+                  backgroundColor: '#F1F5F9',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+                onPress={handleSendRiderPhoto}
+                disabled={uploadingRiderPhoto || !selectedRiderOrder}
+                activeOpacity={0.8}
+                accessibilityLabel={tr('แนบรูปภาพ', 'Attach photo')}
+              >
+                {uploadingRiderPhoto ? (
+                  <ActivityIndicator size="small" color="#0F172A" />
+                ) : (
+                  <Text style={{ fontSize: 18 }}>📷</Text>
+                )}
+              </TouchableOpacity>
               <TextInput
                 style={styles.chatTextInput}
                 placeholder={tr('พิมพ์ข้อความถึงไรเดอร์...', 'Type a message to your rider...')}

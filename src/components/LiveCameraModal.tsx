@@ -10,6 +10,8 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useSafeSheetPadding } from '../hooks/useSafeSheetPadding';
 import { makeFontStyle } from '../theme/typography';
 
 interface LiveCameraModalProps {
@@ -31,6 +33,9 @@ export const LiveCameraModal: React.FC<LiveCameraModalProps> = ({
   facingMode = 'environment',
   confirmButtonText = '✅ ยืนยันใช้รูปนี้',
 }) => {
+  const insets = useSafeAreaInsets();
+  const bottomSafePad = useSafeSheetPadding(16);
+  const topSafePad = Math.max(insets.top || 0, Platform.OS === 'ios' ? 48 : 34) + 10;
   const [currentFacingMode, setCurrentFacingMode] = useState<'environment' | 'user'>(facingMode);
   const [stream, setStream] = useState<any>(null);
   const streamRef = useRef<any>(null);
@@ -232,13 +237,13 @@ export const LiveCameraModal: React.FC<LiveCameraModalProps> = ({
   if (!visible) return null;
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} transparent statusBarTranslucent animationType="slide" onRequestClose={onClose}>
       <View style={styles.modalBackdrop}>
         {/* Flash animation layer */}
         {isFlashActive && <View style={styles.flashLayer} />}
 
         {/* Top Header Bar */}
-        <View style={styles.headerBar}>
+        <View style={[styles.headerBar, { paddingTop: topSafePad }]}>
           <View style={{ flex: 1 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
               <View style={styles.liveDot} />
@@ -337,7 +342,7 @@ export const LiveCameraModal: React.FC<LiveCameraModalProps> = ({
         </View>
 
         {/* Bottom Shutter & Action Bar (Live camera capture only — no gallery bypass) */}
-        <View style={styles.bottomBar}>
+        <View style={[styles.bottomBar, { paddingBottom: bottomSafePad }]}>
           {capturedPhoto ? (
             <View style={styles.confirmActionsRow}>
               <TouchableOpacity style={styles.retakeBtn} onPress={handleRetake} activeOpacity={0.8}>

@@ -11,6 +11,7 @@ import {
   ActivityIndicator,
   TextInput,
   Modal,
+  Image,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useAuth } from '../../src/context/AuthContext';
@@ -87,25 +88,46 @@ export default function MerchantReviewsScreen() {
     try {
       let supabaseReviews: DemoReview[] = [];
       try {
-        const { data, error } = await supabase
-          .from('reviews')
-          .select('id, order_id, rating, comment, tags, created_at, customer_id')
-          .eq('target_type', 'merchant')
-          .eq('target_id', merchantId)
-          .order('created_at', { ascending: false });
-
-        if (data && data.length > 0 && !error) {
-          supabaseReviews = data.map((r: any) => ({
-            id: r.id,
-            order_id: r.order_id,
-            customer_id: r.customer_id,
-            customer_name: r.customer_id ? `ลูกค้า #${r.customer_id}` : 'ไม่เปิดเผยชื่อ',
+        const { data: rpcRows, error: rpcErr } = await supabase.rpc('fn_get_merchant_reviews', {
+          p_merchant_id: merchantId,
+        });
+        if (!rpcErr && Array.isArray(rpcRows) && rpcRows.length > 0) {
+          supabaseReviews = rpcRows.map((r: any) => ({
+            id: Number(r.id),
+            order_id: Number(r.order_id),
+            order_no: r.order_no || null,
+            customer_id: Number(r.customer_id || 0),
+            customer_name: r.customer_name || (r.customer_id ? `ลูกค้า #${r.customer_id}` : 'ไม่เปิดเผยชื่อ'),
+            customer_avatar_url: r.customer_avatar_url || null,
+            photo_url: r.photo_url || null,
             merchant_id: merchantId,
             rating: Number(r.rating || 5),
             comment: r.comment || '',
             tags: Array.isArray(r.tags) ? r.tags : [],
             created_at: r.created_at,
           }));
+        } else {
+          const { data, error } = await supabase
+            .from('reviews')
+            .select('id, order_id, rating, comment, tags, photo_url, created_at, customer_id')
+            .eq('target_type', 'merchant')
+            .eq('target_id', merchantId)
+            .order('created_at', { ascending: false });
+
+          if (data && data.length > 0 && !error) {
+            supabaseReviews = data.map((r: any) => ({
+              id: r.id,
+              order_id: r.order_id,
+              customer_id: r.customer_id,
+              customer_name: r.customer_id ? `ลูกค้า #${r.customer_id}` : 'ไม่เปิดเผยชื่อ',
+              photo_url: r.photo_url || null,
+              merchant_id: merchantId,
+              rating: Number(r.rating || 5),
+              comment: r.comment || '',
+              tags: Array.isArray(r.tags) ? r.tags : [],
+              created_at: r.created_at,
+            }));
+          }
         }
       } catch {}
 
@@ -408,15 +430,23 @@ export default function MerchantReviewsScreen() {
             return (
               <View key={rev.id} style={styles.reviewCard}>
                 <View style={styles.reviewTopRow}>
-                  <View style={styles.reviewerAvatar}>
-                    <TabIcon name="user" size={16} color={MERCHANT_COLORS.textMuted} />
+                  <View style={[styles.reviewerAvatar, { overflow: 'hidden' }]}>
+                    {rev.customer_avatar_url ? (
+                      <Image
+                        source={{ uri: rev.customer_avatar_url }}
+                        style={{ width: 34, height: 34, borderRadius: 17 }}
+                        resizeMode="cover"
+                      />
+                    ) : (
+                      <TabIcon name="user" size={16} color={MERCHANT_COLORS.textMuted} />
+                    )}
                   </View>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.reviewerName} numberOfLines={1}>
                       {rev.customer_name || 'ไม่เปิดเผยชื่อ'}
                     </Text>
                     <Text style={styles.reviewOrderId}>
-                      #{rev.order_id || rev.id}
+                      #{rev.order_no ? String(rev.order_no).replace(/^DMR-/, '') : (rev.order_id || rev.id)}
                     </Text>
                   </View>
                   <View style={{ alignItems: 'flex-end' }}>

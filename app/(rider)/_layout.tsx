@@ -41,6 +41,7 @@ export default function RiderTabsLayout() {
     kind: 'new_job' | 'food_ready';
   } | null>(null);
   const knownJobIdsRef = useRef<Set<number>>(new Set());
+  const alertedFoodReadyIdsRef = useRef<Set<number>>(new Set());
   const initializedPollRef = useRef(false);
   const bannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -102,6 +103,7 @@ export default function RiderTabsLayout() {
     const riderId = profile.id;
     let active = true;
     knownJobIdsRef.current = new Set();
+    alertedFoodReadyIdsRef.current = new Set();
     initializedPollRef.current = false;
 
     const showRiderBanner = (
@@ -188,14 +190,19 @@ export default function RiderTabsLayout() {
             distance_km: nd.distance_km,
           }).catch(() => {});
         } else if (nd.event === 'rider_food_ready') {
+          const readyKey = oid || Number(notif?.id || 0);
+          if (readyKey > 0 && alertedFoodReadyIdsRef.current.has(readyKey)) {
+            return;
+          }
+          if (readyKey > 0) alertedFoodReadyIdsRef.current.add(readyKey);
           showRiderBanner(
-            oid || Number(notif?.id || Date.now()),
+            readyKey || Date.now(),
             notif?.title || 'อาหารทำเสร็จแล้ว พร้อมรับที่ร้าน',
             notif?.body || 'แตะเพื่อเปิดหน้างานปัจจุบัน',
             'food_ready'
           );
           void OrderVoiceAlertService.triggerRiderFoodReadyAlert({
-            id: oid || notif?.id || Date.now(),
+            id: readyKey || Date.now(),
             order_no: nd.order_no,
             shop_name: nd.shop_name,
           }).catch(() => {});
@@ -229,6 +236,8 @@ export default function RiderTabsLayout() {
           const row = payload.new as any;
           if (row?.status === 'ready_for_pickup') {
             const oid = Number(row.id || 0);
+            if (oid > 0 && alertedFoodReadyIdsRef.current.has(oid)) return;
+            if (oid > 0) alertedFoodReadyIdsRef.current.add(oid);
             showRiderBanner(
               oid,
               'อาหารทำเสร็จแล้ว พร้อมรับที่ร้าน',

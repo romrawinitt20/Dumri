@@ -242,26 +242,29 @@ export class RiderProfileService {
     await AsyncStorage.setItem(`dumri_rider_user_${riderId}`, JSON.stringify(updatedUser));
 
     // Try sync with Supabase
-    try {
-      await supabase
-        .from('rider_profiles')
-        .update({
-          vehicle_model: updatedProfile.vehicle_model,
-          zone: updatedProfile.zone,
-          is_online: updatedProfile.is_online,
-          report_email: updatedProfile.report_email ?? null,
-          daily_email_enabled: updatedProfile.daily_email_enabled ?? true,
-        })
-        .eq('user_id', riderId);
+    const { error: rpErr } = await supabase
+      .from('rider_profiles')
+      .update({
+        vehicle_model: updatedProfile.vehicle_model,
+        zone: updatedProfile.zone,
+        is_online: updatedProfile.is_online,
+        report_email: updatedProfile.report_email ?? null,
+        daily_email_enabled: updatedProfile.daily_email_enabled ?? true,
+      })
+      .eq('user_id', riderId);
 
-      if (input.avatarUrl !== undefined) {
-        await supabase
-          .from('users')
-          .update({ avatar_url: input.avatarUrl })
-          .eq('id', riderId);
+    if (rpErr) {
+      console.warn('Rider direct update Supabase note:', rpErr);
+    }
+
+    if (input.avatarUrl !== undefined) {
+      const { error: uErr } = await supabase
+        .from('users')
+        .update({ avatar_url: input.avatarUrl })
+        .eq('id', riderId);
+      if (uErr) {
+        throw new Error(uErr.message || 'ไม่สามารถบันทึกรูปโปรไฟล์ลงฐานข้อมูลได้');
       }
-    } catch (e) {
-      console.warn('Rider direct update Supabase note:', e);
     }
 
     return updatedProfile;
