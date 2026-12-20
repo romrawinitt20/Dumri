@@ -272,7 +272,7 @@ assertCheck(
   'promotions.tsx loads p_only_open: false and sorts with compareRankedShops',
   promoUi.includes('p_only_open: false') &&
     promoUi.includes('compareRankedShops') &&
-    promoUi.includes('ปิดชั่วคราว')
+    promoUi.includes("tr('ปิด', 'Closed')")
 );
 
 const merchProf = assertValidTsSyntax('app/(merchant)/profile.tsx');

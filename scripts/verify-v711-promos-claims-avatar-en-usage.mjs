@@ -124,7 +124,7 @@ check('promotions.tsx uses useLanguage and recomputes promo labels on language c
 check('promotions.tsx localizes header, hero, filters, and CTA', promotionsSrc.includes("'Stores with Deals Nearby'") && promotionsSrc.includes("'Order now ›'") && promotionsSrc.includes("'✕ Clear search & filters'"));
 
 const indexSrc = sources['app/(customer)/index.tsx'];
-check('index.tsx recomputes localized promoBadge dynamically in computedRestaurants', indexSrc.includes('localizedRank') && indexSrc.includes('Date.now(),\n      language') || indexSrc.includes('Date.now(), language'));
+check('index.tsx recomputes localized promoBadge dynamically in computedRestaurants', indexSrc.includes('localizedRank') && /Date\.now\(\),\s*language/.test(indexSrc));
 check('index.tsx guards home card promoBadge behind shop.isOpen', indexSrc.includes('{shop.isOpen && shop.promoBadge && ('));
 
 // 5. Customer avatar upload & PDPA text removal
@@ -178,6 +178,27 @@ check('app-usage.tsx renders pending_unverified footnote separately', appUsageSr
 // 8. Check no new native package added to package.json (OTA safe)
 const pkg = JSON.parse(read('package.json'));
 check('package.json keeps pure-JS OTA compatibility (no expo-image-manipulator added)', !pkg.dependencies['expo-image-manipulator']);
+
+// 9. v7.12: Red bilingual Closed badge (ปิด / Closed) across customer store cards & store pages
+const laundrySrc = checkTsSyntax('app/laundry.tsx');
+check(
+  'index.tsx renders red #DC2626 bilingual Closed stamp & inline pill on closed cards',
+  indexSrc.includes("tr('ปิด', 'Closed')") && indexSrc.includes('closedCoverOverlay') && indexSrc.includes('closedInlinePill') && indexSrc.includes('#DC2626')
+);
+check(
+  'shop.tsx renders red Closed stamp on cover, title badge, closed banner & blocks instant add when closed',
+  shopSrc.includes("tr('ปิด', 'Closed')") &&
+    shopSrc.includes("tr('ร้านปิดให้บริการขณะนี้', 'Store is Currently Closed')") &&
+    shopSrc.includes("if (!liveMerchant.isOpen && orderScheduleMode === 'now')")
+);
+check(
+  'promotions.tsx hides promo badge when closed and shows red bilingual Closed stamp',
+  promotionsSrc.includes('{shop.isOpen && (') && promotionsSrc.includes("tr('ปิด', 'Closed')") && promotionsSrc.includes('#DC2626')
+);
+check(
+  'laundry.tsx shows red bilingual Closed badge when selectedProvider is closed',
+  laundrySrc.includes('!selectedProvider.is_open && (') && laundrySrc.includes("tr('ปิด', 'Closed')") && laundrySrc.includes('#DC2626')
+);
 
 console.log(`\nSummary: ${passed} passed, ${failed} failed`);
 process.exit(failed > 0 ? 1 : 0);

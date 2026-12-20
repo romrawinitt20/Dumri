@@ -374,11 +374,29 @@ export default function LaundryOrderCreateScreen() {
               />
               {selectedProvider && (
                 <View style={styles.infoBannerSky}>
-                  <Text style={styles.infoBannerSkyTitle}>
-                    {selectedProvider.laundry_provider_mode === 'owner_managed'
-                      ? tr('ร้านซักผ้าดูแลโดยเจ้าของร้าน (ล็อกพิกัดร้าน)', 'Owner-managed laundry shop (verified store pin)')
-                      : tr('พาร์ทเนอร์รับซักอิสระ (ผ่าน KYC) @ ตู้สะดวกซัก 24 ชม.', 'KYC Freelance Partner @ 24h Coin Laundromat')}
-                  </Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                    <Text style={[styles.infoBannerSkyTitle, { flexShrink: 1 }]}>
+                      {selectedProvider.laundry_provider_mode === 'owner_managed'
+                        ? tr('ร้านซักผ้าดูแลโดยเจ้าของร้าน (ล็อกพิกัดร้าน)', 'Owner-managed laundry shop (verified store pin)')
+                        : tr('พาร์ทเนอร์รับซักอิสระ (ผ่าน KYC) @ ตู้สะดวกซัก 24 ชม.', 'KYC Freelance Partner @ 24h Coin Laundromat')}
+                    </Text>
+                    {!selectedProvider.is_open && (
+                      <View
+                        style={{
+                          backgroundColor: '#FEF2F2',
+                          borderWidth: 1,
+                          borderColor: '#DC2626',
+                          paddingHorizontal: 8,
+                          paddingVertical: 2,
+                          borderRadius: 999,
+                        }}
+                      >
+                        <Text style={{ fontSize: 11, color: '#DC2626', ...makeFontStyle('900') }}>
+                          {tr('ปิด', 'Closed')}
+                        </Text>
+                      </View>
+                    )}
+                  </View>
                   <Text style={styles.infoBannerSkySub}>
                     {tr(
                       `ระยะทาง ${distanceKm} กม. • ขาไปรับ ฿${quote.baseLegFee} + ขาส่งคืน ฿${quote.baseLegFee}`,

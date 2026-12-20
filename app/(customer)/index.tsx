@@ -709,18 +709,32 @@ export default function CustomerHomeScreen() {
                           <Text style={styles.discountBadgeText}>{shop.promoBadge}</Text>
                         </View>
                       ) : null}
-                      <View style={styles.topRatedOverlayPill}>
-                        <Text style={styles.topRatedOverlayText}>
-                          {shop.isOpen
-                            ? tr('★ ร้านยอดนิยม', '★ Popular')
-                            : tr('ปิดชั่วคราว', 'Closed temporarily')}
-                        </Text>
-                      </View>
+                      {!shop.isOpen ? (
+                        <View style={styles.closedCoverOverlay}>
+                          <View style={styles.closedStampPill}>
+                            <Text style={styles.closedStampText}>{tr('ปิด', 'Closed')}</Text>
+                          </View>
+                        </View>
+                      ) : null}
+                      {shop.isOpen ? (
+                        <View style={styles.topRatedOverlayPill}>
+                          <Text style={styles.topRatedOverlayText}>
+                            {tr('★ ร้านยอดนิยม', '★ Popular')}
+                          </Text>
+                        </View>
+                      ) : null}
                     </View>
                     <View style={styles.popularLargeBody}>
-                      <Text style={styles.popularCardTitle} numberOfLines={1}>
-                        {shop.name}
-                      </Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginBottom: 4 }}>
+                        <Text style={[styles.popularCardTitle, { flex: 1, marginBottom: 0 }]} numberOfLines={1}>
+                          {shop.name}
+                        </Text>
+                        {!shop.isOpen ? (
+                          <View style={styles.closedInlinePill}>
+                            <Text style={styles.closedInlineText}>{tr('ปิด', 'Closed')}</Text>
+                          </View>
+                        ) : null}
+                      </View>
                       <View style={styles.ratingMetaRow}>
                         <Text style={styles.starIcon}>★</Text>
                         <Text style={styles.ratingBoldText}>
@@ -801,12 +815,21 @@ export default function CustomerHomeScreen() {
                       onPress={() => router.push(`/shop?id=${shop.id}`)}
                       activeOpacity={0.85}
                     >
-                      <SafeRemoteImage
-                        uri={shop.image}
-                        style={styles.verticalRowThumb}
-                        fallbackEmoji="🍽️"
-                        fallbackEmojiSize={26}
-                      />
+                      <View style={{ position: 'relative', width: 78, height: 78, borderRadius: 14, overflow: 'hidden' }}>
+                        <SafeRemoteImage
+                          uri={shop.image}
+                          style={styles.verticalRowThumb}
+                          fallbackEmoji="🍽️"
+                          fallbackEmojiSize={26}
+                        />
+                        {!shop.isOpen ? (
+                          <View style={styles.closedCoverOverlay}>
+                            <View style={[styles.closedStampPill, { paddingHorizontal: 8, paddingVertical: 2 }]}>
+                              <Text style={[styles.closedStampText, { fontSize: 11 }]}>{tr('ปิด', 'Closed')}</Text>
+                            </View>
+                          </View>
+                        ) : null}
+                      </View>
                       <View style={styles.verticalRowInfo}>
                         <Text style={styles.verticalRowTitle} numberOfLines={1}>
                           {shop.name}
@@ -846,11 +869,22 @@ export default function CustomerHomeScreen() {
                             </View>
                           )}
                           {shop.highlightTag && (
-                            <View style={[styles.inlineHighlightPill, { marginTop: 0 }, !shop.isOpen && { backgroundColor: '#E2E8F0' }]}>
-                              <Text style={[styles.inlineHighlightText, !shop.isOpen && { color: '#475569' }]}>
+                            <View
+                              style={[
+                                styles.inlineHighlightPill,
+                                { marginTop: 0 },
+                                !shop.isOpen && styles.closedInlinePill,
+                              ]}
+                            >
+                              <Text
+                                style={[
+                                  styles.inlineHighlightText,
+                                  !shop.isOpen && styles.closedInlineText,
+                                ]}
+                              >
                                 {shop.isOpen
                                   ? tr('★ ร้านพาร์ทเนอร์', '★ Partner Store')
-                                  : tr('ปิดชั่วคราว', 'Closed temporarily')}
+                                  : tr('ปิด', 'Closed')}
                               </Text>
                             </View>
                           )}
@@ -1302,11 +1336,25 @@ export default function CustomerHomeScreen() {
                       <Text style={styles.discountBadgeText}>{shop.promoBadge}</Text>
                     </View>
                   )}
+                  {!shop.isOpen && (
+                    <View style={styles.closedCoverOverlay}>
+                      <View style={styles.closedStampPill}>
+                        <Text style={styles.closedStampText}>{tr('ปิด', 'Closed')}</Text>
+                      </View>
+                    </View>
+                  )}
                 </View>
                 <View style={styles.cardInfoBody}>
-                  <Text style={styles.cardShopTitle} numberOfLines={1}>
-                    {shop.name}
-                  </Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginBottom: 4 }}>
+                    <Text style={[styles.cardShopTitle, { flex: 1, marginBottom: 0 }]} numberOfLines={1}>
+                      {shop.name}
+                    </Text>
+                    {!shop.isOpen && (
+                      <View style={styles.closedInlinePill}>
+                        <Text style={styles.closedInlineText}>{tr('ปิด', 'Closed')}</Text>
+                      </View>
+                    )}
+                  </View>
                   <View style={styles.ratingMetaRow}>
                     <Text style={styles.starIcon}>★</Text>
                     <Text style={styles.ratingBoldText}>
@@ -1410,11 +1458,25 @@ export default function CustomerHomeScreen() {
                           <Text style={styles.discountBadgeText}>{shop.promoBadge}</Text>
                         </View>
                       ) : null}
+                      {!shop.isOpen ? (
+                        <View style={styles.closedCoverOverlay}>
+                          <View style={styles.closedStampPill}>
+                            <Text style={styles.closedStampText}>{tr('ปิด', 'Closed')}</Text>
+                          </View>
+                        </View>
+                      ) : null}
                     </View>
                     <View style={styles.cardInfoBody}>
-                      <Text style={styles.cardShopTitle} numberOfLines={1}>
-                        {shop.name}
-                      </Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginBottom: 4 }}>
+                        <Text style={[styles.cardShopTitle, { flex: 1, marginBottom: 0 }]} numberOfLines={1}>
+                          {shop.name}
+                        </Text>
+                        {!shop.isOpen ? (
+                          <View style={styles.closedInlinePill}>
+                            <Text style={styles.closedInlineText}>{tr('ปิด', 'Closed')}</Text>
+                          </View>
+                        ) : null}
+                      </View>
                       <View style={styles.ratingMetaRow}>
                         <Text style={styles.starIcon}>★</Text>
                         <Text style={styles.ratingBoldText}>
@@ -2711,5 +2773,46 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: '#334155',
     ...makeFontStyle('700'),
+  },
+  closedCoverOverlay: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: 'rgba(15, 23, 42, 0.32)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  closedStampPill: {
+    backgroundColor: 'rgba(255, 255, 255, 0.96)',
+    borderWidth: 1.5,
+    borderColor: '#DC2626',
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+    borderRadius: 999,
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.18,
+    shadowRadius: 4,
+    elevation: 3,
+  },
+  closedStampText: {
+    fontSize: 13,
+    color: '#DC2626',
+    ...makeFontStyle('900'),
+  },
+  closedInlinePill: {
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FCA5A5',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  closedInlineText: {
+    fontSize: 10.5,
+    color: '#DC2626',
+    ...makeFontStyle('800'),
   },
 });

@@ -536,6 +536,16 @@ export default function ShopDetailScreen() {
 
   const quickAddItem = (item: MenuItem) => {
     if (!liveMerchant) return;
+    if (!liveMerchant.isOpen && orderScheduleMode === 'now') {
+      showAlert(
+        tr('ร้านปิดให้บริการขณะนี้', 'Store is Currently Closed'),
+        tr(
+          'ร้านค้านี้ปิดอยู่ ไม่สามารถสั่งทันทีได้ กรุณาเปลี่ยนเป็น "สั่งล่วงหน้า" หรือเลือกร้านที่เปิดอยู่',
+          'This store is closed for immediate orders. Please switch to "Pre-order" or choose an open store.'
+        )
+      );
+      return;
+    }
     if (isMenuItemSoldOut(item)) {
       showAlert(
         tr('สินค้าหมดชั่วคราว', 'Temporarily Out of Stock'),
@@ -579,6 +589,16 @@ export default function ShopDetailScreen() {
 
   const handleConfirmAddToCart = () => {
     if (!selectedItem || !liveMerchant) return;
+    if (!liveMerchant.isOpen && orderScheduleMode === 'now') {
+      showAlert(
+        tr('ร้านปิดให้บริการขณะนี้', 'Store is Currently Closed'),
+        tr(
+          'ร้านค้านี้ปิดอยู่ ไม่สามารถสั่งทันทีได้ กรุณาเปลี่ยนเป็น "สั่งล่วงหน้า" หรือเลือกร้านที่เปิดอยู่',
+          'This store is closed for immediate orders. Please switch to "Pre-order" or choose an open store.'
+        )
+      );
+      return;
+    }
     const maxCanAdd = getMaxOrderableQuantity(selectedItem, getQtyInCartForItem(selectedItem.id));
     if (quantity > maxCanAdd) {
       showAlert(
@@ -750,6 +770,39 @@ export default function ShopDetailScreen() {
             fallbackEmoji="🍽️"
             fallbackEmojiSize={56}
           />
+          {!shop.isOpen && (
+            <View
+              style={[
+                StyleSheet.absoluteFill,
+                {
+                  backgroundColor: 'rgba(15, 23, 42, 0.36)',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                },
+              ]}
+              pointerEvents="none"
+            >
+              <View
+                style={{
+                  backgroundColor: 'rgba(255, 255, 255, 0.96)',
+                  borderWidth: 2,
+                  borderColor: '#DC2626',
+                  paddingHorizontal: 20,
+                  paddingVertical: 7,
+                  borderRadius: 999,
+                  shadowColor: '#000000',
+                  shadowOffset: { width: 0, height: 3 },
+                  shadowOpacity: 0.2,
+                  shadowRadius: 6,
+                  elevation: 4,
+                }}
+              >
+                <Text style={{ fontSize: 18, color: '#DC2626', ...makeFontStyle('900') }}>
+                  {tr('ปิด', 'Closed')}
+                </Text>
+              </View>
+            </View>
+          )}
           <View style={styles.heroOverlayTopBar}>
             <TouchableOpacity
               style={styles.floatingCircleBtn}
@@ -791,7 +844,25 @@ export default function ShopDetailScreen() {
         {/* Overlapping White Rounded Content Sheet */}
         <View style={styles.contentSheet}>
           {/* Shop Name & Rating */}
-          <Text style={styles.shopTitle}>{shop.name}</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+            <Text style={styles.shopTitle}>{shop.name}</Text>
+            {!shop.isOpen && (
+              <View
+                style={{
+                  backgroundColor: '#FEF2F2',
+                  borderWidth: 1.5,
+                  borderColor: '#DC2626',
+                  paddingHorizontal: 10,
+                  paddingVertical: 3,
+                  borderRadius: 999,
+                }}
+              >
+                <Text style={{ color: '#DC2626', fontSize: 13, ...makeFontStyle('900') }}>
+                  {tr('ปิด', 'Closed')}
+                </Text>
+              </View>
+            )}
+          </View>
 
           <View style={styles.ratingRow}>
             <Text style={styles.starYellow}>★</Text>
@@ -800,6 +871,30 @@ export default function ShopDetailScreen() {
               ({shop.reviewCount > 0 ? tr(`${shop.reviewCount} รีวิว`, `${shop.reviewCount} reviews`) : tr('ยังไม่มีรีวิว', 'No reviews yet')})
             </Text>
           </View>
+
+          {!shop.isOpen && (
+            <View
+              style={{
+                backgroundColor: '#FEF2F2',
+                borderWidth: 1,
+                borderColor: '#FCA5A5',
+                borderRadius: 12,
+                padding: 12,
+                marginTop: 10,
+                marginBottom: 4,
+              }}
+            >
+              <Text style={{ fontSize: 13.5, color: '#DC2626', ...makeFontStyle('800') }}>
+                {tr('ร้านปิดให้บริการขณะนี้', 'Store is Currently Closed')}
+              </Text>
+              <Text style={{ fontSize: 12, color: '#991B1B', lineHeight: 17, marginTop: 2 }}>
+                {tr(
+                  'ไม่สามารถสั่งทันทีได้ในขณะนี้ แต่สามารถเลือก "สั่งล่วงหน้า" เพื่อจองเวลาตอนร้านเปิดได้',
+                  'Immediate ordering is unavailable right now. You can switch to "Pre-order" to schedule for when the store opens.'
+                )}
+              </Text>
+            </View>
+          )}
 
           {merchantVat.vatEnabled && (
             <View

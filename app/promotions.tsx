@@ -204,7 +204,7 @@ export default function PromotionsScreen() {
               'True dine-in prices. Food delivery starts at ฿15 with zero markup.'
             ),
         highlightTag: !shop.isOpen
-          ? tr('ปิดชั่วคราว', 'Closed temporarily')
+          ? tr('ปิด', 'Closed')
           : topPromo
           ? tr('🔥 มีโปรร้าน', '🔥 Store Promo')
           : tr('★ ร้านพาร์ทเนอร์', '★ Partner Store'),
@@ -443,11 +443,56 @@ export default function PromotionsScreen() {
                   <Text style={{ fontSize: 38 }}>🍽️</Text>
                 </View>
               )}
-              <View style={styles.discountBadgePill}>
-                <Text style={styles.discountBadgePillText}>{shop.promoBadge}</Text>
-              </View>
-              <View style={styles.highlightBadgePill}>
-                <Text style={styles.highlightBadgePillText}>{shop.highlightTag}</Text>
+              {shop.isOpen && (
+                <View style={styles.discountBadgePill}>
+                  <Text style={styles.discountBadgePillText}>{shop.promoBadge}</Text>
+                </View>
+              )}
+              {!shop.isOpen && (
+                <View
+                  style={[
+                    StyleSheet.absoluteFill,
+                    {
+                      backgroundColor: 'rgba(15, 23, 42, 0.32)',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    },
+                  ]}
+                >
+                  <View
+                    style={{
+                      backgroundColor: 'rgba(255, 255, 255, 0.96)',
+                      borderWidth: 1.5,
+                      borderColor: '#DC2626',
+                      paddingHorizontal: 16,
+                      paddingVertical: 5,
+                      borderRadius: 999,
+                    }}
+                  >
+                    <Text style={{ fontSize: 15, color: '#DC2626', ...makeFontStyle('900') }}>
+                      {tr('ปิด', 'Closed')}
+                    </Text>
+                  </View>
+                </View>
+              )}
+              <View
+                style={[
+                  styles.highlightBadgePill,
+                  !shop.isOpen && {
+                    backgroundColor: '#FEF2F2',
+                    borderWidth: 1,
+                    borderColor: '#DC2626',
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.highlightBadgePillText,
+                    !shop.isOpen && { color: '#DC2626' },
+                  ]}
+                >
+                  {shop.highlightTag}
+                </Text>
               </View>
             </View>
 
