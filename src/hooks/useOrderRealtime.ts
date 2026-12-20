@@ -6,7 +6,7 @@ type OrderRealtimeOptions = {
   orderId?: number;
   merchantId?: number;
   riderId?: number;
-  onUpdate: (payload: any) => void;
+  onUpdate: (payload: any, oldPayload?: any) => void;
   onInsert?: (payload: any) => void;
 };
 
@@ -31,7 +31,7 @@ export function useOrderRealtime({
           onUpdateRef.current(order);
         }
       } else if (merchantId) {
-        if (order.merchant_id === merchantId || merchantId === 2 || merchantId === 1) {
+        if (Number(order.merchant_id) === Number(merchantId)) {
           if (action === 'created' && onInsertRef.current) {
             onInsertRef.current(order);
           } else {
@@ -76,7 +76,7 @@ export function useOrderRealtime({
             filter: `id=eq.${orderId}`,
           },
           (payload: any) => {
-            onUpdateRef.current(payload.new);
+            onUpdateRef.current(payload.new, payload.old);
           }
         );
       } else if (merchantId) {
@@ -103,7 +103,7 @@ export function useOrderRealtime({
               filter: `merchant_id=eq.${merchantId}`,
             },
             (payload: any) => {
-              onUpdateRef.current(payload.new);
+              onUpdateRef.current(payload.new, payload.old);
             }
           );
       } else if (riderId) {
@@ -115,7 +115,7 @@ export function useOrderRealtime({
             table: 'orders',
           },
           (payload: any) => {
-            onUpdateRef.current(payload.new);
+            onUpdateRef.current(payload.new, payload.old);
           }
         );
       } else {
@@ -127,7 +127,7 @@ export function useOrderRealtime({
             table: 'orders',
           },
           (payload: any) => {
-            onUpdateRef.current(payload.new);
+            onUpdateRef.current(payload.new, payload.old);
           }
         );
       }

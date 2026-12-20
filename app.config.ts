@@ -1,5 +1,8 @@
 import type { ExpoConfig, ConfigContext } from 'expo/config';
 
+declare const require: (id: string) => any;
+declare const __dirname: string;
+
 type BuildVariant = 'customer' | 'rider' | 'merchant' | 'admin';
 
 const rawVariant = String(
@@ -133,6 +136,23 @@ export default ({
   splash?: { image: string; resizeMode: 'contain' | 'cover'; backgroundColor: string };
 } => {
   const v = VARIANT_CONFIG[VARIANT];
+  let googleServicesFile: string | undefined;
+  try {
+    const fsMod = require('fs');
+    const pathMod = require('path');
+    const candidateGoogleServices = [
+      pathMod.resolve(__dirname, 'firebase', `google-services-${VARIANT}.json`),
+      pathMod.resolve(__dirname, 'google-services.json'),
+    ];
+    const resolvedGoogleServices = candidateGoogleServices.find((p: string) =>
+      fsMod.existsSync(p)
+    );
+    googleServicesFile = resolvedGoogleServices
+      ? `./${pathMod.relative(__dirname, resolvedGoogleServices).replace(/\\/g, '/')}`
+      : undefined;
+  } catch {
+    googleServicesFile = undefined;
+  }
   const plugins: NonNullable<ExpoConfig['plugins']> = ['expo-router'];
   plugins.push([
     './plugins/withDumriMourningIcon',
@@ -228,6 +248,7 @@ export default ({
       versionCode: 7,
       allowBackup: false,
       permissions: v.androidPermissions,
+      ...(googleServicesFile ? { googleServicesFile } : {}),
     },
     plugins,
     extra: {

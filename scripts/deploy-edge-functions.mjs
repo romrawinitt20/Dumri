@@ -32,6 +32,7 @@ const FUNCTIONS = [
   { slug: 'dumri-pos-gateway', verifyJwt: false },
   { slug: 'auto-verify-slip', verifyJwt: false },
   { slug: 'dumri-daily-cleanup', verifyJwt: false },
+  { slug: 'dumri-send-push', verifyJwt: false },
   { slug: 'sos-ai-triage', verifyJwt: true },
 ];
 

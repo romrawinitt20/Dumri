@@ -1,13 +1,17 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Tabs, useRouter } from 'expo-router';
-import { Platform, View, ActivityIndicator, StyleSheet } from 'react-native';
+import { Platform, View, Text, TouchableOpacity, ActivityIndicator, StyleSheet } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path, Rect, Line, Circle } from 'react-native-svg';
 import { useAuth } from '../../src/context/AuthContext';
 import { makeFontStyle } from '../../src/theme/typography';
+import { supabase } from '../../src/lib/supabase';
 import { DemoStore } from '../../src/services/demoStore';
 import { ComplaintService } from '../../src/services/complaintService';
 import { OrderChatService } from '../../src/services/orderChatService';
+import { subscribeToUserNotifications } from '../../src/services/notificationService';
+import { OrderVoiceAlertService } from '../../src/services/orderVoiceAlertService';
+import { registerDevicePushToken } from '../../src/services/pushTokenService';
 import { getSafeTabBarPaddingBottom } from '../../src/hooks/useSafeSheetPadding';
 import { isRoleAllowedInCurrentApp, isSingleRoleApp } from '../../src/config/appVariant';
 import { useLanguage } from '../../src/context/LanguageContext';
@@ -129,6 +133,13 @@ export default function CustomerTabsLayout() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const [hasUnreadMessages, setHasUnreadMessages] = useState<boolean>(false);
+  const [globalCustomerBanner, setGlobalCustomerBanner] = useState<{
+    id: string | number;
+    title: string;
+    body: string;
+    orderId?: number;
+  } | null>(null);
+  const bannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tabBottomPad = getSafeTabBarPaddingBottom(insets.bottom);
   const tabBarHeight = (Platform.OS === 'ios' ? 70 : 72) + tabBottomPad;
 
@@ -171,13 +182,70 @@ export default function CustomerTabsLayout() {
     const unsubComplaints = ComplaintService.subscribe(() => checkUnread());
     const unsubChat = OrderChatService.subscribeGlobal(() => checkUnread());
 
+    const customerId = profile?.id ? Number(profile.id) : 0;
+    let unsubNotifs = () => {};
+    let customerOrderChannel: any = null;
+
+    if (customerId > 0 && profile?.role === 'customer') {
+      void registerDevicePushToken(customerId, 'customer');
+
+      unsubNotifs = subscribeToUserNotifications(
+        customerId,
+        (notif) => {
+          const nd = notif?.data && typeof notif.data === 'object' ? notif.data : {};
+          const oid = Number(nd.order_id || notif?.order_id || 0);
+          void OrderVoiceAlertService.triggerCustomerNotificationAlert({
+            id: notif?.id,
+            title: notif?.title,
+            body: notif?.body,
+            data: nd,
+          });
+          if (isMounted) {
+            setGlobalCustomerBanner({
+              id: notif?.id ?? Date.now(),
+              title: notif?.title || 'อัปเดตคำสั่งซื้อ Dumri',
+              body: notif?.body || 'แตะเพื่อดูรายละเอียด',
+              orderId: oid > 0 ? oid : undefined,
+            });
+            if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
+            bannerTimerRef.current = setTimeout(() => {
+              if (isMounted) setGlobalCustomerBanner(null);
+            }, 6000);
+          }
+          void checkUnread();
+        },
+        { skipLocalNotification: true }
+      );
+
+      customerOrderChannel = supabase
+        .channel(`customer_global_orders_${customerId}_${Date.now()}`)
+        .on(
+          'postgres_changes',
+          {
+            event: 'UPDATE',
+            schema: 'public',
+            table: 'orders',
+            filter: `customer_id=eq.${customerId}`,
+          },
+          () => {
+            void checkUnread();
+          }
+        )
+        .subscribe();
+    }
+
     return () => {
       isMounted = false;
+      if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
       unsubOrders();
       unsubComplaints();
       unsubChat();
+      unsubNotifs();
+      if (customerOrderChannel) {
+        void supabase.removeChannel(customerOrderChannel);
+      }
     };
-  }, [profile?.id, profile?.phone]);
+  }, [profile?.id, profile?.phone, profile?.role]);
 
   const hasRealJwt = Boolean(session?.access_token && !session.access_token.startsWith('token-'));
 
@@ -231,7 +299,8 @@ export default function CustomerTabsLayout() {
   }
 
   return (
-    <Tabs
+    <View style={{ flex: 1 }}>
+      <Tabs
       screenOptions={{
         headerShown: false,
         tabBarLabelPosition: 'below-icon',
@@ -291,7 +360,45 @@ export default function CustomerTabsLayout() {
           tabBarIcon: ({ focused }) => <CustomerTabBarIcon name="user" focused={focused} />,
         }}
       />
-    </Tabs>
+      </Tabs>
+      {globalCustomerBanner ? (
+        <View
+          pointerEvents="box-none"
+          style={[styles.globalBannerWrap, { top: Math.max(insets.top, 8) + 6 }]}
+        >
+          <TouchableOpacity
+            activeOpacity={0.9}
+            style={styles.globalBannerCard}
+            onPress={() => {
+              const oid = globalCustomerBanner.orderId;
+              setGlobalCustomerBanner(null);
+              if (oid) {
+                router.push(`/order?id=${oid}` as any);
+              } else {
+                router.push('/(customer)/orders' as any);
+              }
+            }}
+          >
+            <View style={styles.globalBannerDot} />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.globalBannerTitle} numberOfLines={1}>
+                {globalCustomerBanner.title}
+              </Text>
+              <Text style={styles.globalBannerBody} numberOfLines={2}>
+                {globalCustomerBanner.body}
+              </Text>
+            </View>
+            <TouchableOpacity
+              hitSlop={10}
+              onPress={() => setGlobalCustomerBanner(null)}
+              style={styles.globalBannerClose}
+            >
+              <Text style={styles.globalBannerCloseText}>×</Text>
+            </TouchableOpacity>
+          </TouchableOpacity>
+        </View>
+      ) : null}
+    </View>
   );
 }
 
@@ -313,5 +420,58 @@ const styles = StyleSheet.create({
     backgroundColor: '#EF4444',
     borderWidth: 1.5,
     borderColor: '#FFFFFF',
+  },
+  globalBannerWrap: {
+    position: 'absolute',
+    left: 12,
+    right: 12,
+    zIndex: 9999,
+  },
+  globalBannerCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#0F172A',
+    borderRadius: 14,
+    paddingVertical: 11,
+    paddingHorizontal: 14,
+    borderWidth: 1.5,
+    borderColor: '#FACC15',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.22,
+    shadowRadius: 10,
+    elevation: 10,
+    gap: 10,
+  },
+  globalBannerDot: {
+    width: 9,
+    height: 9,
+    borderRadius: 5,
+    backgroundColor: '#FACC15',
+  },
+  globalBannerTitle: {
+    color: '#FACC15',
+    fontSize: 13,
+    ...makeFontStyle('800'),
+  },
+  globalBannerBody: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    marginTop: 1,
+    ...makeFontStyle('500'),
+  },
+  globalBannerClose: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: 'rgba(255,255,255,0.14)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  globalBannerCloseText: {
+    color: '#FFFFFF',
+    fontSize: 17,
+    lineHeight: 19,
+    ...makeFontStyle('700'),
   },
 });

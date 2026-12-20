@@ -3,6 +3,28 @@ import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../lib/supabase';
 
+const RECENT_NOTIF_TTL_MS = 60_000;
+const recentNotifIds = new Map<string, number>();
+
+function isDuplicateNotifId(rawId: unknown): boolean {
+  if (rawId === null || rawId === undefined || rawId === '') return false;
+  const key = String(rawId);
+  const now = Date.now();
+  const prev = recentNotifIds.get(key);
+  if (prev && now - prev < RECENT_NOTIF_TTL_MS) {
+    return true;
+  }
+  recentNotifIds.set(key, now);
+  if (recentNotifIds.size > 200) {
+    for (const [k, ts] of recentNotifIds.entries()) {
+      if (now - ts > RECENT_NOTIF_TTL_MS * 2) {
+        recentNotifIds.delete(k);
+      }
+    }
+  }
+  return false;
+}
+
 export interface UserNotificationItem {
   id: string;
   user_id: number;
@@ -220,10 +242,12 @@ export async function registerForPushNotificationsAsync(): Promise<string | null
 
 export function subscribeToUserNotifications(
   userId: number,
-  onNotificationReceived?: (n: any) => void
+  onNotificationReceived?: (n: any) => void,
+  options?: { skipLocalNotification?: boolean }
 ) {
+  const uniqueSuffix = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
   const channel = supabase
-    .channel(`user_notifications_${userId}`)
+    .channel(`user_notifications_${userId}_${uniqueSuffix}`)
     .on(
       'postgres_changes',
       {
@@ -233,20 +257,40 @@ export function subscribeToUserNotifications(
         filter: `user_id=eq.${userId}`,
       },
       async (payload) => {
-        const notif = payload.new;
+        const notif = payload.new as Record<string, any>;
+        if (notif?.id !== undefined && isDuplicateNotifId(notif.id)) {
+          return;
+        }
 
-        // Trigger native device local notification (timeout-guarded)
-        try {
-          await scheduleLocalNotificationSafe({
-            content: {
-              title: notif.title || 'อัปเดตคำสั่งซื้อ Dumri',
-              body: notif.body || 'มีข้อมูลใหม่เกี่ยวกับคำสั่งซื้อของคุณ',
-              data: notif.data || {},
-            },
-            trigger: null, // show immediately
-          });
-        } catch (e: any) {
-          console.warn('Local notification trigger error:', e.message);
+        const notifData =
+          notif?.data && typeof notif.data === 'object' ? notif.data : {};
+        const channelId =
+          typeof notifData.channel_id === 'string' && notifData.channel_id.trim()
+            ? notifData.channel_id.trim()
+            : 'default';
+
+        // Trigger native device local notification (timeout-guarded) unless caller handles it
+        const skipOrderVoiceChannel =
+          channelId === 'dumri-orders-alert-v2' &&
+          !onNotificationReceived;
+        if (!options?.skipLocalNotification && !skipOrderVoiceChannel) {
+          try {
+            await scheduleLocalNotificationSafe({
+              content: {
+                title: notif.title || 'อัปเดตคำสั่งซื้อ Dumri',
+                body: notif.body || 'มีข้อมูลใหม่เกี่ยวกับคำสั่งซื้อของคุณ',
+                data: notifData,
+                sound: 'default',
+                priority:
+                  channelId === 'dumri-orders-alert-v2'
+                    ? Notifications.AndroidNotificationPriority.MAX
+                    : Notifications.AndroidNotificationPriority.HIGH,
+              },
+              trigger: Platform.OS === 'android' ? { channelId } : null,
+            });
+          } catch (e: any) {
+            console.warn('Local notification trigger error:', e.message);
+          }
         }
 
         if (onNotificationReceived) {

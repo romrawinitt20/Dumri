@@ -3,6 +3,7 @@ import * as Notifications from 'expo-notifications';
 import * as Speech from 'expo-speech';
 import { Platform, Vibration } from 'react-native';
 import { scheduleLocalNotificationSafe } from './notificationService';
+import { supabase } from '../lib/supabase';
 import { playNativeAudio, stopNativeAudio } from './nativeAudioBridge';
 import { getExpoSpeechThaiLanguage, resolveBestThaiSpeechVoice } from '../utils/speechLocale';
 import {
@@ -30,7 +31,7 @@ export const ORDER_ALERT_CHANNEL_ID = 'dumri-orders-alert-v2';
 
 // Set of recently alerted order keys to prevent duplicate sounds within a short time window
 const recentAlertedOrders = new Map<string, number>();
-const RECENT_ALERT_TTL_MS = 15000; // 15 seconds
+const RECENT_ALERT_TTL_MS = 45000; // 45 seconds (prevents dup across Realtime + notifications + polling)
 
 let isAudioConfigured = false;
 let webAudioContext: any = null;
@@ -558,18 +559,118 @@ export class OrderVoiceAlertService {
   }
 
   /**
-   * Trigger order alert for Merchant (only if shop is OPEN)
+   * Authoritatively sync merchant open/close status from Supabase into AsyncStorage.
    */
-  static async triggerMerchantOrderAlert(order: {
-    id: number | string;
-    order_no?: string | null;
-    shop_name?: string | null;
-    total_amount?: number | null;
-    subtotal?: number | null;
-  }): Promise<{ alerted: boolean; reason?: string }> {
-    const isOpen = await this.isMerchantOpen();
-    if (!isOpen) {
-      return { alerted: false, reason: 'ร้านปิดอยู่ (ไม่อนุญาตให้ส่งเสียงแจ้งเตือน)' };
+  static async syncMerchantOpenFromDb(merchantId: number): Promise<boolean> {
+    if (!Number.isFinite(merchantId) || merchantId <= 0) {
+      return this.isMerchantOpen();
+    }
+    try {
+      const { data, error } = await supabase
+        .from('merchant_profiles')
+        .select('is_open')
+        .eq('user_id', merchantId)
+        .maybeSingle();
+      if (!error && data && typeof data.is_open === 'boolean') {
+        await AsyncStorage.setItem(
+          STORAGE_KEY_MERCHANT_IS_OPEN,
+          data.is_open ? 'true' : 'false'
+        );
+        return data.is_open;
+      }
+    } catch {}
+    return this.isMerchantOpen();
+  }
+
+  /**
+   * Authoritatively sync rider online/offline status from Supabase into AsyncStorage.
+   */
+  static async syncRiderOnlineFromDb(riderId: number): Promise<boolean> {
+    if (!Number.isFinite(riderId) || riderId <= 0) {
+      return this.isRiderOnline();
+    }
+    try {
+      const { data, error } = await supabase
+        .from('rider_profiles')
+        .select('is_online')
+        .eq('user_id', riderId)
+        .maybeSingle();
+      if (!error && data && typeof data.is_online === 'boolean') {
+        await AsyncStorage.setItem(
+          STORAGE_KEY_RIDER_IS_ONLINE,
+          data.is_online ? 'true' : 'false'
+        );
+        return data.is_online;
+      }
+    } catch {}
+    return this.isRiderOnline();
+  }
+
+  /**
+   * Trigger a sound + notification banner for customer order/status updates (deduplicated).
+   */
+  static async triggerCustomerNotificationAlert(notif: {
+    id?: number | string;
+    title?: string | null;
+    body?: string | null;
+    data?: Record<string, any>;
+  }): Promise<{ alerted: boolean }> {
+    const key = `customer_notif_${notif.id ?? `${notif.title}_${Date.now()}`}`;
+    if (this.isDuplicateAlert(key)) {
+      return { alerted: false };
+    }
+    await setupBackgroundAudioAndChannel();
+    const title = notif.title || 'อัปเดตคำสั่งซื้อ Dumri';
+    const body = notif.body || 'มีข้อมูลใหม่เกี่ยวกับคำสั่งซื้อของคุณ';
+    try {
+      await scheduleLocalNotificationSafe({
+        content: {
+          title,
+          body,
+          data: notif.data || {},
+          sound: 'default',
+          priority: Notifications.AndroidNotificationPriority.HIGH,
+        },
+        trigger: Platform.OS === 'android' ? { channelId: 'default' } : null,
+      });
+    } catch {}
+    return { alerted: true };
+  }
+
+  /**
+   * Trigger order alert for Merchant (verifies DB open status when cache says closed)
+   */
+  static async triggerMerchantOrderAlert(
+    order: {
+      id: number | string;
+      merchant_id?: number | null;
+      order_no?: string | null;
+      shop_name?: string | null;
+      total_amount?: number | null;
+      subtotal?: number | null;
+    },
+    options?: { skipOpenCheck?: boolean }
+  ): Promise<{ alerted: boolean; reason?: string }> {
+    if (!options?.skipOpenCheck) {
+      let isOpen = await this.isMerchantOpen();
+      if (!isOpen) {
+        let mId = Number(order.merchant_id || 0);
+        if (!mId) {
+          try {
+            const profRaw = await AsyncStorage.getItem('dumri_active_profile');
+            if (profRaw) {
+              const p = JSON.parse(profRaw);
+              if (p?.role === 'merchant' && p?.id) mId = Number(p.id);
+            }
+          } catch {}
+        }
+        if (mId > 0) {
+          isOpen = await this.syncMerchantOpenFromDb(mId);
+        }
+      }
+      if (!isOpen) {
+        return { alerted: false, reason: 'ร้านปิดอยู่ (ไม่อนุญาตให้ส่งเสียงแจ้งเตือน)' };
+      }
     }
 
     const orderKey = `merchant_order_${order.id}`;

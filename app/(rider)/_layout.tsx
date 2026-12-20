@@ -1,15 +1,29 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Tabs, useRouter } from 'expo-router';
-import { Platform, View, ActivityIndicator } from 'react-native';
+import {
+  AppState,
+  Platform,
+  View,
+  Text,
+  TouchableOpacity,
+  ActivityIndicator,
+  StyleSheet,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../../src/context/AuthContext';
 import { TabIcon } from '../../src/components/TabIcon';
 import { makeFontStyle } from '../../src/theme/typography';
+import { supabase } from '../../src/lib/supabase';
 import { DemoStore } from '../../src/services/demoStore';
 import {
   OrderVoiceAlertService,
   setupBackgroundAudioAndChannel,
 } from '../../src/services/orderVoiceAlertService';
+import { registerDevicePushToken } from '../../src/services/pushTokenService';
+import {
+  scheduleLocalNotificationSafe,
+  subscribeToUserNotifications,
+} from '../../src/services/notificationService';
 import { appPermissionsService } from '../../src/services/appPermissionsService';
 import { getSafeTabBarPaddingBottom } from '../../src/hooks/useSafeSheetPadding';
 import { isRoleAllowedInCurrentApp, isSingleRoleApp } from '../../src/config/appVariant';
@@ -20,6 +34,15 @@ export default function RiderTabsLayout() {
   const insets = useSafeAreaInsets();
   const tabBottomPad = getSafeTabBarPaddingBottom(insets.bottom);
   const tabBarHeight = (Platform.OS === 'ios' ? 70 : 72) + tabBottomPad;
+  const [globalJobBanner, setGlobalJobBanner] = useState<{
+    id: number;
+    title: string;
+    subtitle: string;
+    kind: 'new_job' | 'food_ready';
+  } | null>(null);
+  const knownJobIdsRef = useRef<Set<number>>(new Set());
+  const initializedPollRef = useRef(false);
+  const bannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const hasRealJwt = Boolean(session?.access_token && !session.access_token.startsWith('token-'));
 
@@ -66,15 +89,163 @@ export default function RiderTabsLayout() {
   useEffect(() => {
     if (loading || !session || !profile || profile.role !== 'rider' || profile.status !== 'active') return;
 
-    // Configure background audio & high-priority notification channel for screen off
+    // Configure background audio, MAX channel, POST_NOTIFICATIONS, and FCM token
     setupBackgroundAudioAndChannel();
+    void registerDevicePushToken(profile.id, 'rider');
+    void OrderVoiceAlertService.syncRiderOnlineFromDb(profile.id);
 
     // Ensure camera & photo permissions are active for rider operations
     appPermissionsService.requestAllPermissions().catch((e) => {
       console.warn('Rider permission request:', e);
     });
 
-    // Global order listener for Rider Portal (fires even if user is on other tabs or screen is off)
+    const riderId = profile.id;
+    let active = true;
+    knownJobIdsRef.current = new Set();
+    initializedPollRef.current = false;
+
+    const showRiderBanner = (
+      id: number,
+      title: string,
+      subtitle: string,
+      kind: 'new_job' | 'food_ready'
+    ) => {
+      if (!active) return;
+      setGlobalJobBanner({ id, title, subtitle, kind });
+      if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
+      bannerTimerRef.current = setTimeout(() => {
+        if (active) setGlobalJobBanner(null);
+      }, 15_000);
+    };
+
+    const pollAvailableJobs = async (fromResume = false) => {
+      try {
+        const isOnline = await OrderVoiceAlertService.isRiderOnline();
+        if (!isOnline) return;
+
+        const { count: activeCount } = await supabase
+          .from('orders')
+          .select('id', { count: 'exact', head: true })
+          .eq('rider_id', riderId)
+          .neq('delivery_mode', 'pickup')
+          .in('status', ['rider_assigned', 'picked_up', 'delivering']);
+        if ((activeCount || 0) >= 3) return;
+
+        const { data: jobs, error } = await supabase.rpc('fn_rider_available_jobs');
+        if (error || !Array.isArray(jobs)) return;
+
+        for (const job of jobs) {
+          const jid = Number(job?.id || 0);
+          if (!jid || knownJobIdsRef.current.has(jid)) continue;
+          knownJobIdsRef.current.add(jid);
+          const readyAtMs = new Date(job?.ready_at || 0).getTime();
+          const isRecent = readyAtMs > 0 && Date.now() - readyAtMs <= 5 * 60 * 1000;
+          if (initializedPollRef.current || fromResume || isRecent) {
+            const payout = Number(job?.rider_payout || 20);
+            showRiderBanner(
+              jid,
+              'ออเดอดำริมาแล้วนะครับ!',
+              `${job?.shop_name || 'งานใหม่'} • ค่ารอบ ฿${payout} — แตะเพื่อรับงาน`,
+              'new_job'
+            );
+            void OrderVoiceAlertService.triggerRiderJobAlert({
+              id: jid,
+              order_no: job?.order_no,
+              shop_name: job?.shop_name,
+              shop_address: job?.shop_address,
+              rider_payout: payout,
+              distance_km: job?.distance_km,
+            }).catch(() => {});
+          }
+        }
+        initializedPollRef.current = true;
+      } catch {}
+    };
+
+    void pollAvailableJobs(false);
+
+    // 1. Global Notifications Realtime (privacy-safe job pool & food ready alerts)
+    const unsubscribeNotifs = subscribeToUserNotifications(
+      riderId,
+      (notif) => {
+        const nd = notif?.data && typeof notif.data === 'object' ? notif.data : {};
+        const oid = Number(nd.order_id || notif?.order_id || 0);
+        if (nd.event === 'rider_new_job') {
+          if (oid > 0) knownJobIdsRef.current.add(oid);
+          const payout = Number(nd.rider_payout || 20);
+          showRiderBanner(
+            oid || Number(notif?.id || Date.now()),
+            notif?.title || 'ออเดอดำริมาแล้วนะครับ!',
+            notif?.body || `ค่ารอบ ฿${payout} — แตะเพื่อรับงาน`,
+            'new_job'
+          );
+          void OrderVoiceAlertService.triggerRiderJobAlert({
+            id: oid || notif?.id || Date.now(),
+            order_type: nd.service_type,
+            order_no: nd.order_no,
+            shop_name: nd.shop_name,
+            rider_payout: payout,
+            distance_km: nd.distance_km,
+          }).catch(() => {});
+        } else if (nd.event === 'rider_food_ready') {
+          showRiderBanner(
+            oid || Number(notif?.id || Date.now()),
+            notif?.title || 'อาหารทำเสร็จแล้ว พร้อมรับที่ร้าน',
+            notif?.body || 'แตะเพื่อเปิดหน้างานปัจจุบัน',
+            'food_ready'
+          );
+          void OrderVoiceAlertService.triggerRiderFoodReadyAlert({
+            id: oid || notif?.id || Date.now(),
+            order_no: nd.order_no,
+            shop_name: nd.shop_name,
+          }).catch(() => {});
+        } else {
+          void scheduleLocalNotificationSafe({
+            content: {
+              title: notif?.title || 'อัปเดตงาน Dumri Rider',
+              body: notif?.body || 'มีข้อมูลใหม่ในระบบ',
+              data: nd,
+              sound: 'default',
+            },
+            trigger: Platform.OS === 'android' ? { channelId: 'default' } : null,
+          });
+        }
+      },
+      { skipLocalNotification: true }
+    );
+
+    // 2. Global Realtime for assigned order food-ready status
+    const rtChannel = supabase
+      .channel(`rider_global_rt_${riderId}_${Date.now()}`)
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'orders',
+          filter: `rider_id=eq.${riderId}`,
+        },
+        (payload) => {
+          const row = payload.new as any;
+          if (row?.status === 'ready_for_pickup') {
+            const oid = Number(row.id || 0);
+            showRiderBanner(
+              oid,
+              'อาหารทำเสร็จแล้ว พร้อมรับที่ร้าน',
+              `ออเดอร์ ${row.order_no || `#${oid}`} — แตะเพื่อไปรับ`,
+              'food_ready'
+            );
+            void OrderVoiceAlertService.triggerRiderFoodReadyAlert({
+              id: oid,
+              order_no: row.order_no,
+              shop_name: row.shop_name,
+            }).catch(() => {});
+          }
+        }
+      )
+      .subscribe();
+
+    // 3. Fallback local bus listener (DemoStore)
     const unsubscribeDemo = DemoStore.subscribeOrders(async (order, action) => {
       if (!order || order.rider_accepted_at) return;
 
@@ -96,14 +267,12 @@ export default function RiderTabsLayout() {
         if (activeCount >= 3) return;
       } catch {}
 
-      // 1. Check if it's a new ride/mart/express booking (offered to this rider or pool)
       const isRideJobForMe =
         ['ride', 'mart', 'parcel'].includes(order.order_type || '') &&
         (!order.rider_id || order.rider_id === profile.id) &&
         ((action === 'created' && ['placed', 'rider_assigned'].includes(order.status)) ||
           order.status === 'placed');
 
-      // 2. Check if it's an unassigned food order
       const isFoodJobForMe =
         (!order.order_type || order.order_type === 'food') &&
         !order.rider_id &&
@@ -125,7 +294,26 @@ export default function RiderTabsLayout() {
       }
     });
 
+    // 4. 15-second fallback polling + AppState foreground resume catch-up
+    const pollInterval = setInterval(() => {
+      void pollAvailableJobs(false);
+    }, 15_000);
+
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        void OrderVoiceAlertService.syncRiderOnlineFromDb(riderId).then(() =>
+          pollAvailableJobs(true)
+        );
+      }
+    });
+
     return () => {
+      active = false;
+      if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
+      clearInterval(pollInterval);
+      appStateSub.remove();
+      void supabase.removeChannel(rtChannel);
+      unsubscribeNotifs();
       unsubscribeDemo();
     };
   }, [session, profile?.id, profile?.role, profile?.status, loading]);
@@ -147,7 +335,8 @@ export default function RiderTabsLayout() {
   }
 
   return (
-    <Tabs
+    <View style={{ flex: 1 }}>
+      <Tabs
       screenOptions={{
         headerShown: false,
         tabBarLabelPosition: 'below-icon',
@@ -210,6 +399,114 @@ export default function RiderTabsLayout() {
           ),
         }}
       />
-    </Tabs>
+      </Tabs>
+      {globalJobBanner ? (
+        <View
+          pointerEvents="box-none"
+          style={[styles.globalBannerWrap, { top: Math.max(insets.top, 8) + 6 }]}
+        >
+          <TouchableOpacity
+            activeOpacity={0.9}
+            style={[
+              styles.globalBannerCard,
+              globalJobBanner.kind === 'food_ready' && styles.globalBannerCardReady,
+            ]}
+            onPress={() => {
+              const target =
+                globalJobBanner.kind === 'food_ready'
+                  ? '/(rider)/active-job'
+                  : '/(rider)';
+              OrderVoiceAlertService.stopAlert();
+              setGlobalJobBanner(null);
+              router.push(target as any);
+            }}
+          >
+            <View
+              style={[
+                styles.globalBannerDot,
+                globalJobBanner.kind === 'food_ready' && { backgroundColor: '#22C55E' },
+              ]}
+            />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.globalBannerTitle} numberOfLines={1}>
+                {globalJobBanner.title}
+              </Text>
+              <Text style={styles.globalBannerSubtitle} numberOfLines={1}>
+                {globalJobBanner.subtitle}
+              </Text>
+            </View>
+            <TouchableOpacity
+              hitSlop={10}
+              onPress={() => {
+                OrderVoiceAlertService.stopAlert();
+                setGlobalJobBanner(null);
+              }}
+              style={styles.globalBannerClose}
+            >
+              <Text style={styles.globalBannerCloseText}>×</Text>
+            </TouchableOpacity>
+          </TouchableOpacity>
+        </View>
+      ) : null}
+    </View>
   );
 }
+
+const styles = StyleSheet.create({
+  globalBannerWrap: {
+    position: 'absolute',
+    left: 12,
+    right: 12,
+    zIndex: 9999,
+  },
+  globalBannerCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#0F172A',
+    borderRadius: 14,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderWidth: 1.5,
+    borderColor: '#FACC15',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.25,
+    shadowRadius: 12,
+    elevation: 10,
+    gap: 10,
+  },
+  globalBannerCardReady: {
+    borderColor: '#22C55E',
+  },
+  globalBannerDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: '#FACC15',
+  },
+  globalBannerTitle: {
+    color: '#FACC15',
+    fontSize: 13.5,
+    ...makeFontStyle('800'),
+  },
+  globalBannerSubtitle: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    marginTop: 1,
+    ...makeFontStyle('600'),
+  },
+  globalBannerClose: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: 'rgba(255,255,255,0.14)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  globalBannerCloseText: {
+    color: '#FFFFFF',
+    fontSize: 18,
+    lineHeight: 20,
+    ...makeFontStyle('700'),
+  },
+});

@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Tabs, useRouter } from 'expo-router';
 import {
+  AppState,
   Platform,
   View,
   Text,
@@ -8,6 +9,7 @@ import {
   ActivityIndicator,
   StyleSheet,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../../src/context/AuthContext';
 import { TabIcon, type TabIconName } from '../../src/components/TabIcon';
 import { makeFontStyle } from '../../src/theme/typography';
@@ -21,6 +23,10 @@ import {
   OrderVoiceAlertService,
   setupBackgroundAudioAndChannel,
 } from '../../src/services/orderVoiceAlertService';
+import { registerDevicePushToken } from '../../src/services/pushTokenService';
+import { MerchantPrinterPosService } from '../../src/services/merchantPrinterPosService';
+import { isScheduledOrderReadyForMerchantAlert } from '../../src/utils/scheduledOrder';
+import { subscribeToUserNotifications } from '../../src/services/notificationService';
 import { isRoleAllowedInCurrentApp, isSingleRoleApp } from '../../src/config/appVariant';
 
 const FOOD_SUB_PAGE_ROUTES = new Set(['reviews', 'profile', 'settings', 'staff', 'laundry']);
@@ -30,8 +36,18 @@ export default function MerchantTabsLayout() {
   const { session, profile, loading, signOut } = useAuth();
   const { isOwner, can } = useMerchantStaffSession();
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const [activeOrderBadge, setActiveOrderBadge] = useState<number>(0);
   const [businessType, setBusinessType] = useState<'food' | 'laundry'>('food');
+  const [globalOrderBanner, setGlobalOrderBanner] = useState<{
+    id: number;
+    title: string;
+    subtitle: string;
+    route: string;
+  } | null>(null);
+  const knownOrderIdsRef = useRef<Set<number>>(new Set());
+  const initializedPollRef = useRef(false);
+  const bannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const hasRealJwt = Boolean(session?.access_token && !session.access_token.startsWith('token-'));
 
@@ -86,81 +102,327 @@ export default function MerchantTabsLayout() {
       return;
     }
 
-    // Configure background audio & high-priority notification channel for screen off
+    // Configure background audio, Android MAX channel, POST_NOTIFICATIONS, and FCM token (when native build supports it)
     setupBackgroundAudioAndChannel();
+    void registerDevicePushToken(profile.id, 'merchant');
 
     const currentMerchantId = profile.id;
     let active = true;
     let currentBizType: 'food' | 'laundry' = 'food';
+    let currentShopName = 'ร้านค้า';
+    knownOrderIdsRef.current = new Set();
+    initializedPollRef.current = false;
 
-    const refreshBadge = async (bizOverride?: 'food' | 'laundry') => {
+    const showOrderBanner = (
+      id: number,
+      title: string,
+      subtitle: string,
+      route: string
+    ) => {
+      if (!active) return;
+      setGlobalOrderBanner({ id, title, subtitle, route });
+      if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
+      bannerTimerRef.current = setTimeout(() => {
+        if (active) setGlobalOrderBanner(null);
+      }, 15_000);
+    };
+
+    const isIncomingFoodOrderReady = (row: any): boolean => {
+      if (!row || row.status !== 'placed') return false;
+      const paidOrCash =
+        row.payment_method === 'cash' || row.payment_status === 'paid';
+      if (!paidOrCash) return false;
+      if (
+        row.is_scheduled &&
+        !isScheduledOrderReadyForMerchantAlert(row, Date.now())
+      ) {
+        return false;
+      }
+      return true;
+    };
+
+    const fireFoodIncomingAlert = (row: any) => {
+      const orderId = Number(row?.id || 0);
+      if (orderId > 0) knownOrderIdsRef.current.add(orderId);
+      const orderNo = row?.order_no || `#${orderId}`;
+      const amount = Number(row?.total_amount ?? row?.subtotal ?? 0);
+      const amountText = amount > 0 ? `฿${Math.round(amount).toLocaleString()}` : '';
+      showOrderBanner(
+        orderId,
+        'ออเดอดำริมาแล้วนะครับ!',
+        `${orderNo}${amountText ? ` • ยอด ${amountText}` : ''} — แตะเพื่อรับออเดอร์`,
+        '/(merchant)/orders'
+      );
+      void OrderVoiceAlertService.triggerMerchantOrderAlert(
+        {
+          id: orderId,
+          merchant_id: currentMerchantId,
+          order_no: row?.order_no,
+          shop_name: row?.shop_name || currentShopName,
+          total_amount: row?.total_amount,
+          subtotal: row?.subtotal,
+        },
+        { skipOpenCheck: true }
+      ).catch(() => {});
+      void MerchantPrinterPosService.handleAutoPrintAndPosDispatch(
+        currentMerchantId,
+        row,
+        'on_incoming',
+        currentShopName
+      ).catch(() => {});
+    };
+
+    const refreshBadgeAndPoll = async (
+      bizOverride?: 'food' | 'laundry',
+      fromResume = false
+    ) => {
       const effectiveType = bizOverride ?? currentBizType;
       try {
         if (effectiveType === 'laundry') {
           const lOrders = await LaundryService.listMerchantOrders(currentMerchantId);
-          const activeCount = lOrders.filter((o) =>
-            [
-              'pending_washer',
-              'pickup_in_progress',
-              'received_inspecting_payment',
-              'waiting_machine',
-              'washing',
-              'drying',
-            ].includes(o.status)
-          ).length;
-          if (active) setActiveOrderBadge(activeCount);
+          const pendingStatuses = new Set([
+            'pending_washer',
+            'pickup_in_progress',
+            'received_inspecting_payment',
+            'waiting_machine',
+            'washing',
+            'drying',
+          ]);
+          const activeList = lOrders.filter((o) => pendingStatuses.has(o.status));
+          if (active) setActiveOrderBadge(activeList.length);
+
+          for (const lo of activeList) {
+            const lid = Number(lo.id || 0);
+            if (!lid || knownOrderIdsRef.current.has(lid)) continue;
+            knownOrderIdsRef.current.add(lid);
+            const isRecent =
+              Date.now() - new Date(lo.created_at || 0).getTime() <= 10 * 60 * 1000;
+            if (
+              lo.status === 'pending_washer' &&
+              (initializedPollRef.current || fromResume || isRecent)
+            ) {
+              showOrderBanner(
+                lid,
+                'มีงานซัก-อบใหม่!',
+                `${lo.order_no || `#${lid}`} — แตะเพื่อดูรายละเอียด`,
+                '/(merchant)/laundry'
+              );
+              void OrderVoiceAlertService.triggerMerchantOrderAlert(
+                {
+                  id: `laundry_${lid}`,
+                  merchant_id: currentMerchantId,
+                  order_no: lo.order_no,
+                  shop_name: currentShopName,
+                  total_amount: (lo as any).total_amount,
+                },
+                { skipOpenCheck: true }
+              ).catch(() => {});
+            }
+          }
+          initializedPollRef.current = true;
         } else {
-          const allOrders = await DemoStore.getOrders();
-          const activeCount = allOrders.filter(
-            (o) =>
-              o.merchant_id === currentMerchantId &&
-              (o.status === 'placed' || o.status === 'merchant_accepted' || o.status === 'preparing')
-          ).length;
-          if (active) setActiveOrderBadge(activeCount);
+          // Query live Supabase directly so badge & alerts stay accurate across all tabs
+          const { data: liveOrders, error } = await supabase
+            .from('orders')
+            .select(
+              'id, order_no, merchant_id, status, payment_method, payment_status, total_amount, subtotal, is_scheduled, scheduled_for, merchant_alert_at, placed_at'
+            )
+            .eq('merchant_id', currentMerchantId)
+            .in('status', ['placed', 'merchant_accepted', 'preparing'])
+            .order('id', { ascending: false })
+            .limit(100);
+
+          if (!error && Array.isArray(liveOrders)) {
+            if (active) setActiveOrderBadge(liveOrders.length);
+            for (const row of liveOrders) {
+              const oid = Number(row.id || 0);
+              if (!oid) continue;
+              if (!isIncomingFoodOrderReady(row)) {
+                knownOrderIdsRef.current.add(oid);
+                continue;
+              }
+              if (knownOrderIdsRef.current.has(oid)) continue;
+              const isRecent =
+                Date.now() - new Date(row.placed_at || 0).getTime() <= 10 * 60 * 1000;
+              if (initializedPollRef.current || fromResume || isRecent) {
+                fireFoodIncomingAlert(row);
+              } else {
+                knownOrderIdsRef.current.add(oid);
+              }
+            }
+            initializedPollRef.current = true;
+          } else {
+            const allOrders = await DemoStore.getOrders();
+            const activeCount = allOrders.filter(
+              (o) =>
+                Number(o.merchant_id) === currentMerchantId &&
+                (o.status === 'placed' ||
+                  o.status === 'merchant_accepted' ||
+                  o.status === 'preparing')
+            ).length;
+            if (active) setActiveOrderBadge(activeCount);
+          }
         }
       } catch {}
     };
 
     supabase
       .from('merchant_profiles')
-      .select('business_type')
+      .select('business_type, is_open, shop_name')
       .eq('user_id', currentMerchantId)
       .maybeSingle()
       .then(({ data: mp }) => {
         if (!active) return;
         currentBizType = mp?.business_type === 'laundry' ? 'laundry' : 'food';
+        if (mp?.shop_name) currentShopName = String(mp.shop_name);
+        if (typeof mp?.is_open === 'boolean') {
+          void OrderVoiceAlertService.setMerchantOpen(mp.is_open);
+        }
         setBusinessType(currentBizType);
-        void refreshBadge(currentBizType);
+        void refreshBadgeAndPoll(currentBizType, false);
       });
 
-    void refreshBadge();
+    void refreshBadgeAndPoll();
 
-    // Global order listener for Merchant Portal (strictly scoped to this merchant)
+    // 1. Global Supabase Realtime channel (works on ALL tabs inside Merchant app)
+    const rtChannel = supabase
+      .channel(`merchant_global_rt_${currentMerchantId}_${Date.now()}`)
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'orders',
+          filter: `merchant_id=eq.${currentMerchantId}`,
+        },
+        (payload) => {
+          const row = payload.new as any;
+          if (currentBizType === 'laundry') return;
+          if (isIncomingFoodOrderReady(row)) {
+            fireFoodIncomingAlert(row);
+          }
+          void refreshBadgeAndPoll('food');
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'orders',
+          filter: `merchant_id=eq.${currentMerchantId}`,
+        },
+        (payload) => {
+          const row = payload.new as any;
+          if (currentBizType === 'laundry') return;
+          if (
+            isIncomingFoodOrderReady(row) &&
+            !knownOrderIdsRef.current.has(Number(row?.id || 0))
+          ) {
+            fireFoodIncomingAlert(row);
+          }
+          void refreshBadgeAndPoll('food');
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'laundry_orders',
+          filter: `merchant_id=eq.${currentMerchantId}`,
+        },
+        (payload) => {
+          if (currentBizType !== 'laundry') return;
+          const row = payload.new as any;
+          if (row?.status === 'pending_washer' && payload.eventType === 'INSERT') {
+            const lid = Number(row.id || 0);
+            knownOrderIdsRef.current.add(lid);
+            showOrderBanner(
+              lid,
+              'มีงานซัก-อบใหม่!',
+              `${row.order_no || `#${lid}`} — แตะเพื่อดูรายละเอียด`,
+              '/(merchant)/laundry'
+            );
+            void OrderVoiceAlertService.triggerMerchantOrderAlert(
+              {
+                id: `laundry_${lid}`,
+                merchant_id: currentMerchantId,
+                order_no: row.order_no,
+                shop_name: currentShopName,
+                total_amount: row.total_amount,
+              },
+              { skipOpenCheck: true }
+            ).catch(() => {});
+          }
+          void refreshBadgeAndPoll('laundry');
+        }
+      )
+      .subscribe();
+
+    // 2. Global Notifications Realtime (catches PromptPay paid confirmation & other alerts)
+    const unsubscribeNotifs = subscribeToUserNotifications(
+      currentMerchantId,
+      (notif) => {
+        const nd = notif?.data && typeof notif.data === 'object' ? notif.data : {};
+        const isOrderNotif =
+          notif?.type === 'order' ||
+          nd.event === 'merchant_new_order_paid' ||
+          nd.channel_id === 'dumri-orders-alert-v2';
+        if (isOrderNotif && currentBizType !== 'laundry') {
+          const orderId = Number(nd.order_id || notif?.order_id || 0);
+          fireFoodIncomingAlert({
+            id: orderId || notif?.id || Date.now(),
+            order_no: nd.order_no,
+            total_amount: nd.total_amount,
+            subtotal: nd.subtotal,
+            merchant_id: currentMerchantId,
+          });
+          void refreshBadgeAndPoll('food');
+        }
+      },
+      { skipLocalNotification: true }
+    );
+
+    // 3. Fallback local bus listener (DemoStore)
     const unsubscribeDemo = DemoStore.subscribeOrders(async (order, action) => {
       if (currentBizType === 'laundry') return;
-      const isMyMerchant = order.merchant_id === currentMerchantId;
+      const isMyMerchant = Number(order.merchant_id) === currentMerchantId;
       if (isMyMerchant) {
-        refreshBadge('food');
+        void refreshBadgeAndPoll('food');
       }
       if (isMyMerchant && (action === 'created' || order.status === 'placed')) {
-        await OrderVoiceAlertService.triggerMerchantOrderAlert({
-          id: order.id,
-          order_no: order.order_no,
-          shop_name: order.shop_name,
-          total_amount: order.total_amount,
-          subtotal: order.subtotal,
-        });
+        if (isIncomingFoodOrderReady(order)) {
+          fireFoodIncomingAlert(order);
+        }
       }
     });
 
     const unsubscribeLaundry = LaundryService.subscribeLaundryOrders((updated) => {
       if (Number(updated.merchant_id) === currentMerchantId && currentBizType === 'laundry') {
-        void refreshBadge('laundry');
+        void refreshBadgeAndPoll('laundry');
+      }
+    });
+
+    // 4. 15-second fallback polling + AppState foreground resume catch-up
+    const pollInterval = setInterval(() => {
+      void refreshBadgeAndPoll(currentBizType, false);
+    }, 15_000);
+
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        void OrderVoiceAlertService.syncMerchantOpenFromDb(currentMerchantId);
+        void refreshBadgeAndPoll(currentBizType, true);
       }
     });
 
     return () => {
       active = false;
+      if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
+      clearInterval(pollInterval);
+      appStateSub.remove();
+      void supabase.removeChannel(rtChannel);
+      unsubscribeNotifs();
       unsubscribeDemo();
       unsubscribeLaundry();
     };
@@ -251,7 +513,8 @@ export default function MerchantTabsLayout() {
   const hiddenSubPages = businessType === 'laundry' ? LAUNDRY_SUB_PAGE_ROUTES : FOOD_SUB_PAGE_ROUTES;
 
   return (
-    <Tabs
+    <View style={{ flex: 1 }}>
+      <Tabs
       screenOptions={{
         headerShown: false,
       }}
@@ -334,8 +597,46 @@ export default function MerchantTabsLayout() {
       <Tabs.Screen name="profile" options={{ title: 'ข้อมูลร้านค้า/สาขา' }} />
       <Tabs.Screen name="settings" options={{ title: 'การตั้งค่า' }} />
       <Tabs.Screen name="staff" options={{ title: 'พนักงานของฉัน' }} />
-      <Tabs.Screen name="laundry" options={{ title: 'ซัก-อบผ้า' }} />
-    </Tabs>
+        <Tabs.Screen name="laundry" options={{ title: 'ซัก-อบผ้า' }} />
+      </Tabs>
+      {globalOrderBanner ? (
+        <View
+          pointerEvents="box-none"
+          style={[styles.globalBannerWrap, { top: Math.max(insets.top, 8) + 6 }]}
+        >
+          <TouchableOpacity
+            activeOpacity={0.9}
+            style={styles.globalBannerCard}
+            onPress={() => {
+              const target = globalOrderBanner.route;
+              OrderVoiceAlertService.stopAlert();
+              setGlobalOrderBanner(null);
+              router.push(target as any);
+            }}
+          >
+            <View style={styles.globalBannerDot} />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.globalBannerTitle} numberOfLines={1}>
+                {globalOrderBanner.title}
+              </Text>
+              <Text style={styles.globalBannerSubtitle} numberOfLines={1}>
+                {globalOrderBanner.subtitle}
+              </Text>
+            </View>
+            <TouchableOpacity
+              hitSlop={10}
+              onPress={() => {
+                OrderVoiceAlertService.stopAlert();
+                setGlobalOrderBanner(null);
+              }}
+              style={styles.globalBannerClose}
+            >
+              <Text style={styles.globalBannerCloseText}>×</Text>
+            </TouchableOpacity>
+          </TouchableOpacity>
+        </View>
+      ) : null}
+    </View>
   );
 }
 
@@ -389,5 +690,58 @@ const styles = StyleSheet.create({
   tabLabelInactive: {
     color: MERCHANT_COLORS.textSubtle,
     ...makeFontStyle('600'),
+  },
+  globalBannerWrap: {
+    position: 'absolute',
+    left: 12,
+    right: 12,
+    zIndex: 9999,
+  },
+  globalBannerCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#0B192C',
+    borderRadius: 14,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderWidth: 1.5,
+    borderColor: '#FACC15',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.25,
+    shadowRadius: 12,
+    elevation: 10,
+    gap: 10,
+  },
+  globalBannerDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: '#FACC15',
+  },
+  globalBannerTitle: {
+    color: '#FACC15',
+    fontSize: 13.5,
+    ...makeFontStyle('800'),
+  },
+  globalBannerSubtitle: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    marginTop: 1,
+    ...makeFontStyle('600'),
+  },
+  globalBannerClose: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: 'rgba(255,255,255,0.14)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  globalBannerCloseText: {
+    color: '#FFFFFF',
+    fontSize: 18,
+    lineHeight: 20,
+    ...makeFontStyle('700'),
   },
 });

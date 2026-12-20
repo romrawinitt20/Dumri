@@ -12,6 +12,7 @@ import {
   registerForPushNotificationsAsync,
   subscribeToUserNotifications,
 } from '../services/notificationService';
+import { unregisterDevicePushToken } from '../services/pushTokenService';
 import { normalizeThaiPhone } from '../services/platformSecurityGuard';
 import {
   isValidThaiPhone as isValidThaiProfilePhone,
@@ -1527,7 +1528,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (profile?.id) {
       registerForPushNotificationsAsync();
-      const unsubscribe = subscribeToUserNotifications(profile.id);
+      const skipLocal =
+        APP_VARIANT === 'merchant' || APP_VARIANT === 'rider' || APP_VARIANT === 'customer';
+      const unsubscribe = subscribeToUserNotifications(profile.id, undefined, {
+        skipLocalNotification: skipLocal,
+      });
       return () => {
         unsubscribe();
       };
@@ -1641,6 +1646,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         keysToClear.push(`dumri_merchant_profile_${profile.id}`);
       }
       await AsyncStorage.multiRemove(keysToClear).catch(() => {});
+      await unregisterDevicePushToken().catch(() => {});
       await supabase.auth.signOut();
     } catch (err) {
       console.warn('SignOut error:', err);

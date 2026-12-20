@@ -365,6 +365,11 @@ export default function MerchantOrdersScreen() {
     merchantId: merchantId || undefined,
     onInsert: async (newOrder) => {
       if (!merchantId) return;
+      if (newOrder?.status !== 'placed') {
+        // Wait for PromptPay payment verification before ringing the bell
+        loadOrders();
+        return;
+      }
       if (newOrder?.is_scheduled && !isScheduledOrderReadyForMerchantAlert(newOrder, Date.now())) {
         // Store scheduled order calmly until pre-arrival alert window (T - 55m / 15m before rider)
         loadOrders();
@@ -374,7 +379,7 @@ export default function MerchantOrdersScreen() {
       setIncomingOrder(newOrder);
       setActiveTab('preparing');
       try {
-        await OrderVoiceAlertService.triggerMerchantOrderAlert(newOrder);
+        await OrderVoiceAlertService.triggerMerchantOrderAlert(newOrder, { skipOpenCheck: true });
       } catch {}
       try {
         await MerchantPrinterPosService.handleAutoPrintAndPosDispatch(
@@ -387,16 +392,43 @@ export default function MerchantOrdersScreen() {
       loadOrders();
     },
     onUpdate: (updatedOrder) => {
-      if (
+      const oid = Number(updatedOrder?.id || 0);
+      const isPaidOrCash =
+        updatedOrder?.payment_method === 'cash' || updatedOrder?.payment_status === 'paid';
+      const isPromptPayConfirmedNow =
+        !updatedOrder?.is_scheduled &&
+        updatedOrder?.status === 'placed' &&
+        isPaidOrCash &&
+        oid > 0 &&
+        !alertedScheduledIdsRef.current.has(oid);
+
+      if (isPromptPayConfirmedNow) {
+        alertedScheduledIdsRef.current.add(oid);
+        setIncomingOrder(updatedOrder);
+        setActiveTab('preparing');
+        OrderVoiceAlertService.triggerMerchantOrderAlert(updatedOrder, {
+          skipOpenCheck: true,
+        }).catch(() => {});
+        if (merchantId) {
+          MerchantPrinterPosService.handleAutoPrintAndPosDispatch(
+            merchantId,
+            updatedOrder,
+            'on_incoming',
+            shopDisplayName
+          ).catch(() => {});
+        }
+      } else if (
         updatedOrder?.is_scheduled &&
         updatedOrder.status === 'placed' &&
         isScheduledOrderReadyForMerchantAlert(updatedOrder, Date.now()) &&
-        !alertedScheduledIdsRef.current.has(Number(updatedOrder.id))
+        !alertedScheduledIdsRef.current.has(oid)
       ) {
-        alertedScheduledIdsRef.current.add(Number(updatedOrder.id));
+        alertedScheduledIdsRef.current.add(oid);
         setIncomingOrder(updatedOrder);
         setActiveTab('preparing');
-        OrderVoiceAlertService.triggerMerchantOrderAlert(updatedOrder).catch(() => {});
+        OrderVoiceAlertService.triggerMerchantOrderAlert(updatedOrder, {
+          skipOpenCheck: true,
+        }).catch(() => {});
         if (merchantId) {
           MerchantPrinterPosService.handleAutoPrintAndPosDispatch(
             merchantId,
