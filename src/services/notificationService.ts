@@ -304,3 +304,76 @@ export function subscribeToUserNotifications(
     supabase.removeChannel(channel);
   };
 }
+
+/**
+ * Sync OS app launcher badge count and clear notification tray when count reaches 0.
+ */
+export async function clearDeviceNotificationsAndBadge(badgeCount = 0): Promise<void> {
+  if (Platform.OS === 'web') return;
+  const safeCount = Math.max(0, Math.floor(Number(badgeCount) || 0));
+  try {
+    await Notifications.setBadgeCountAsync(safeCount);
+  } catch {}
+  if (safeCount === 0) {
+    try {
+      await Notifications.dismissAllNotificationsAsync();
+    } catch {}
+  }
+}
+
+/**
+ * Mark unread notifications for a user as read in Supabase & local AsyncStorage cache.
+ */
+export async function markUserNotificationsRead(
+  userId: number,
+  types?: DbNotificationType[]
+): Promise<void> {
+  const uid = Number(userId);
+  if (!Number.isFinite(uid) || uid <= 0) return;
+  try {
+    let query = supabase
+      .from('notifications')
+      .update({ is_read: true })
+      .eq('user_id', uid)
+      .eq('is_read', false);
+    if (Array.isArray(types) && types.length > 0) {
+      query = query.in('type', types);
+    }
+    await query;
+  } catch {}
+  try {
+    const key = `dumri_user_notifications_${uid}`;
+    const raw = await AsyncStorage.getItem(key);
+    if (raw) {
+      const list: UserNotificationItem[] = JSON.parse(raw);
+      if (Array.isArray(list)) {
+        const typeSet = types?.length ? new Set(types.map((t) => String(t).toLowerCase())) : null;
+        const updated = list.map((item) => {
+          if (item.is_read) return item;
+          if (!typeSet || typeSet.has(normalizeDbNotificationType(item.type))) {
+            return { ...item, is_read: true };
+          }
+          return item;
+        });
+        await AsyncStorage.setItem(key, JSON.stringify(updated));
+      }
+    }
+  } catch {}
+}
+
+/**
+ * Count unread notifications in Supabase for a specific user.
+ */
+export async function getUnreadNotificationCount(userId: number): Promise<number> {
+  const uid = Number(userId);
+  if (!Number.isFinite(uid) || uid <= 0) return 0;
+  try {
+    const { count, error } = await supabase
+      .from('notifications')
+      .select('id', { count: 'exact', head: true })
+      .eq('user_id', uid)
+      .eq('is_read', false);
+    if (!error) return Number(count || 0);
+  } catch {}
+  return 0;
+}

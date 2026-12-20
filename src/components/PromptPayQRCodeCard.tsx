@@ -9,6 +9,7 @@ import {
   Platform,
   Alert,
   Share,
+  Linking,
 } from 'react-native';
 import {
   generatePromptPayPayload,
@@ -154,27 +155,77 @@ export function PromptPayQRCodeCard({
     }
   };
 
-  const handleDownloadQrImage = () => {
+  const handleDownloadQrImage = async () => {
+    if (isPlaceholderAccount || !payload) {
+      Alert.alert('ไม่สามารถบันทึก QR ได้', 'ยังไม่ได้ตั้งค่าบัญชีพร้อมเพย์รับเงินจริง');
+      return;
+    }
+    const safeOrder = String(orderNo || 'order')
+      .replace(/[^A-Za-z0-9_-]/g, '')
+      .slice(0, 24) || 'order';
+    const amtNum = Number(amount || 0);
+    const amtFixed = Number.isFinite(amtNum) && amtNum >= 0.01 ? amtNum.toFixed(2) : '';
+    const amtLabel = amtFixed ? Math.round(amtNum).toString() : 'open';
+
     if (Platform.OS === 'web' && typeof document !== 'undefined') {
       try {
-        const blob = new Blob([qrSvg], { type: 'image/svg+xml;charset=utf-8' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `dumri-promptpay-${orderNo || 'order'}-${Number(amount || 0).toFixed(0)}thb.svg`;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
-        setDownloadSuccess(true);
-        setTimeout(() => setDownloadSuccess(false), 3000);
-      } catch (err: any) {
-        Alert.alert('แจ้งเตือน', 'สามารถแคปเจอร์หน้าจอเพื่อบันทึก QR Code ได้ทันทีครับ');
-      }
-    } else {
+        const matrix = qrMatrix.length > 0 ? qrMatrix : generateQRCodeMatrix(payload);
+        const size = 640;
+        const quiet = 48;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        if (ctx && matrix.length > 0) {
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, size, size);
+          const cellSize = Math.floor((size - quiet * 2) / matrix.length);
+          const offset = Math.floor((size - cellSize * matrix.length) / 2);
+          ctx.fillStyle = '#0F0F0F';
+          for (let r = 0; r < matrix.length; r++) {
+            for (let c = 0; c < matrix[r].length; c++) {
+              if (matrix[r][c]) {
+                ctx.fillRect(offset + c * cellSize, offset + r * cellSize, cellSize, cellSize);
+              }
+            }
+          }
+          const pngUrl = canvas.toDataURL('image/png');
+          const a = document.createElement('a');
+          a.href = pngUrl;
+          a.download = `dumri-promptpay-qr-${safeOrder}-${amtLabel}thb.png`;
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          setDownloadSuccess(true);
+          setTimeout(() => setDownloadSuccess(false), 3500);
+          return;
+        }
+      } catch {}
+      Alert.alert('แจ้งเตือน', 'สามารถแคปเจอร์หน้าจอเพื่อบันทึก QR Code ได้ทันทีครับ');
+      return;
+    }
+
+    try {
+      const baseUrl =
+        process.env.EXPO_PUBLIC_SUPABASE_URL || 'https://yenzejmpdxbocgqpvogu.supabase.co';
+      const qs: string[] = [];
+      if (amtFixed) qs.push(`amount=${encodeURIComponent(amtFixed)}`);
+      qs.push(`order=${encodeURIComponent(safeOrder)}`);
+      qs.push(`download=${Platform.OS === 'android' ? '1' : '0'}`);
+      const downloadUrl = `${baseUrl.replace(/\/+$/, '')}/functions/v1/dumri-promptpay-qr?${qs.join('&')}`;
+      await Linking.openURL(downloadUrl);
+      setDownloadSuccess(true);
+      setTimeout(() => setDownloadSuccess(false), 3500);
       Alert.alert(
-        'บันทึกภาพ QR Code',
-        'สามารถแคปเจอร์หน้าจอนี้เพื่อเปิดชำระเงินในแอปพลิเคชันธนาคารของคุณได้ทันที'
+        Platform.OS === 'android' ? 'กำลังดาวน์โหลดรูป QR Code' : 'เปิดรูป QR Code แล้ว',
+        Platform.OS === 'android'
+          ? 'ไฟล์ภาพ PNG จะถูกบันทึกลงโฟลเดอร์ Download / อัลบั้มรูป จากนั้นเปิดแอปธนาคารแล้วกด "สแกน → เลือกรูปภาพ" ได้เลยครับ'
+          : 'แตะค้างที่รูป QR Code หรือกดปุ่มแชร์แล้วเลือก "บันทึกรูปภาพ" จากนั้นเปิดแอปธนาคารเพื่อสแกนจ่ายได้เลยครับ'
+      );
+    } catch {
+      Alert.alert(
+        'ไม่สามารถเปิดลิงก์ดาวน์โหลดได้',
+        'กรุณาตรวจสอบการเชื่อมต่ออินเทอร์เน็ต หรือแคปเจอร์หน้าจอเพื่อสแกนจ่ายในแอปธนาคารชั่วคราวครับ'
       );
     }
   };

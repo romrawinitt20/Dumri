@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Tabs, usePathname, useRouter } from 'expo-router';
 import {
+  AppState,
   Platform,
   View,
   ActivityIndicator,
@@ -17,6 +18,7 @@ import { SuperAdminZoneFilterService } from '../../src/services/superAdminZoneFi
 import { WithdrawalService } from '../../src/services/withdrawalService';
 import { AdminManagementService } from '../../src/services/adminManagementService';
 import { AdminNotificationService } from '../../src/services/adminNotificationService';
+import { clearDeviceNotificationsAndBadge } from '../../src/services/notificationService';
 import { ComplaintService } from '../../src/services/complaintService';
 import { ProductionAutonomousEnterpriseDaemon } from '../../src/services/productionAutonomousEnterpriseDaemon';
 import { getSafeTabBarPaddingBottom } from '../../src/hooks/useSafeSheetPadding';
@@ -131,9 +133,15 @@ export default function AdminTabsLayout() {
     const unsubComplaints = ComplaintService.subscribe(checkPending);
     const unsubWithdrawals = WithdrawalService.subscribe(checkPending);
     const unsubNotifs = AdminNotificationService.subscribe(checkPending);
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        void checkPending();
+      }
+    });
     const interval = setInterval(checkPending, 30000);
     return () => {
       active = false;
+      appStateSub.remove();
       unsubAttention();
       unsubZoneFilter();
       unsubComplaints();
@@ -162,6 +170,11 @@ export default function AdminTabsLayout() {
       router.replace(getDefaultAdminRoute(adminAccess) as any);
     }
   }, [loading, adminAccessLoading, adminAccess?.is_active, isAllowedPath, adminAccess, router]);
+
+  useEffect(() => {
+    if (loading || !adminAccess?.is_active) return;
+    void clearDeviceNotificationsAndBadge(pendingVerifyCount + openComplaintsCount);
+  }, [loading, adminAccess?.is_active, pendingVerifyCount, openComplaintsCount]);
 
   // Start Autonomous Enterprise HQ Daemon ONLY for active Super Admin sessions (with cleanup on sign-out/unmount)
   useEffect(() => {

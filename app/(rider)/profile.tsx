@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -14,7 +14,7 @@ import {
   Modal,
   Switch,
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { pickImageWithSourceChoice } from '../../src/utils/imagePickerHelper';
 import { IMAGE_UPLOAD_SPECS } from '../../src/utils/imageCompression';
@@ -123,6 +123,16 @@ export default function RiderProfileScreen() {
   useEffect(() => {
     loadData();
   }, [riderId]);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (riderId) {
+        DemoStore.getRiderReviewSummary(riderId)
+          .then((rev) => setRiderReview(rev))
+          .catch(() => {});
+      }
+    }, [riderId])
+  );
 
   const loadData = async () => {
     if (!riderId) {

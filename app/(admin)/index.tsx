@@ -2358,7 +2358,7 @@ export default function AdminDashboardScreen() {
             </ScrollView>
 
             {/* Modal Footer */}
-            <View style={styles.breakdownFooter}>
+            <View style={[styles.breakdownFooter, { paddingBottom: sheetBottomPad }]}>
               <TouchableOpacity
                 style={styles.breakdownCloseBtn}
                 onPress={() => setShowBreakdownModal(false)}

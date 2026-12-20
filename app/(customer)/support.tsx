@@ -23,6 +23,10 @@ import {
 import { DemoStore, type DemoOrder } from '../../src/services/demoStore';
 import { getOrderDetail } from '../../src/services/orderService';
 import { OrderChatService, type OrderChatMessage } from '../../src/services/orderChatService';
+import {
+  clearDeviceNotificationsAndBadge,
+  markUserNotificationsRead,
+} from '../../src/services/notificationService';
 import { StorageUploadService } from '../../src/services/storageUploadService';
 import { pickImageWithSourceChoice } from '../../src/utils/imagePickerHelper';
 import { CleanLineIcon, ServiceTileSvgIcon } from '../../src/components/CustomerGrabIcons';
@@ -194,6 +198,10 @@ export default function CustomerSupportScreen() {
 
   // Load orders and tickets
   useEffect(() => {
+    if (activeUserId) {
+      void markUserNotificationsRead(activeUserId);
+      void clearDeviceNotificationsAndBadge(0);
+    }
     loadOrders();
     loadTickets();
 
@@ -311,6 +319,9 @@ export default function CustomerSupportScreen() {
     setRiderChatMessages(msgs);
     setRiderChatModalVisible(true);
     OrderChatService.markAsRead(order.id, 'customer').catch(() => {});
+    if (activeUserId) {
+      void markUserNotificationsRead(activeUserId);
+    }
     if (order.rider_id && !(order as any).rider_avatar_url) {
       getOrderDetail(order.id)
         .then((detail) => {

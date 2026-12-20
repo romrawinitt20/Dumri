@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useCallback, useEffect, useState, useRef } from 'react';
 import {
   View,
   Text,
@@ -14,7 +14,7 @@ import {
   Image,
 } from 'react-native';
 import { useAuth } from '../../src/context/AuthContext';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { showAlert } from '../../src/utils/alert';
 import { pickImageWithSourceChoice } from '../../src/utils/imagePickerHelper';
 import { supabase } from '../../src/lib/supabase';
@@ -118,6 +118,16 @@ export default function RiderWalletScreen() {
       unsubWithdrawals();
     };
   }, [profile]);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (riderId) {
+        DemoStore.getRiderReviewSummary(riderId)
+          .then((rev) => setRiderReview(rev))
+          .catch(() => {});
+      }
+    }, [riderId])
+  );
 
   const loadWalletData = async () => {
     if (!riderId) {

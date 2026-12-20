@@ -769,10 +769,10 @@ export default function AdminLedgerScreen() {
             />
           }
         >
-          {/* 1. Year Selector Bar (เริ่มระบบปี 2570 เป็นต้นไป) */}
+          {/* 1. Year Selector Bar (เริ่มระบบปี 2569 เป็นต้นไป) */}
           <View style={styles.yearSelectorCard}>
             <View style={styles.yearSelectorHeader}>
-              <Text style={styles.yearSelectorTitle}>📅 เลือกรอบปีบัญชี (เริ่มเปิดระบบปี 2570 เป็นต้นไป)</Text>
+              <Text style={styles.yearSelectorTitle}>📅 เลือกรอบปีบัญชี (เริ่มเปิดระบบปี 2569 เป็นต้นไป)</Text>
               <View
                 style={[
                   styles.periodStatusPill,
@@ -965,10 +965,10 @@ export default function AdminLedgerScreen() {
           {/* 3. Annual Historical Comparative Table */}
           <View style={styles.card}>
             <View style={styles.cardTitleRow}>
-              <Text style={styles.cardTitle}>📊 สรุปข้อมูลทางบัญชีประจำรอบปี (เริ่มเปิดระบบปี 2570 เป็นต้นไป)</Text>
+              <Text style={styles.cardTitle}>📊 สรุปข้อมูลทางบัญชีประจำรอบปี (เริ่มเปิดระบบปี 2569 เป็นต้นไป)</Text>
             </View>
             <Text style={styles.historySub}>
-              ระบบตัดรอบบัญชีทุกวันที่ 31 ธ.ค. เวลา 24:00 น. เริ่มเปิดให้บริการอย่างเป็นทางการปี 2570 (ค.ศ. 2027)
+              ระบบตัดรอบบัญชีทุกวันที่ 31 ธ.ค. เวลา 24:00 น. เริ่มเก็บข้อมูลจริงตั้งแต่ปี 2569 (ค.ศ. 2026) เป็นต้นไป
             </Text>
 
             <View style={styles.tableCard}>
@@ -1105,10 +1105,10 @@ export default function AdminLedgerScreen() {
             />
           }
         >
-          {/* 1. Year Selector (เริ่มเปิดระบบปี 2570 เป็นต้นไป) */}
+          {/* 1. Year Selector (เริ่มเปิดระบบปี 2569 เป็นต้นไป) */}
           <View style={styles.yearSelectorCard}>
             <View style={styles.yearSelectorHeader}>
-              <Text style={styles.yearSelectorTitle}>📅 เลือกรอบปีงบประมาณ (เริ่มเปิดระบบปี 2570 เป็นต้นไป)</Text>
+              <Text style={styles.yearSelectorTitle}>📅 เลือกรอบปีงบประมาณ (เริ่มเปิดระบบปี 2569 เป็นต้นไป)</Text>
               <View
                 style={[
                   styles.periodStatusPill,
@@ -1281,10 +1281,10 @@ export default function AdminLedgerScreen() {
           {/* 4. Annual Historical Comparative Table */}
           <View style={styles.card}>
             <View style={styles.cardTitleRow}>
-              <Text style={styles.cardTitle}>📊 สรุปยอดโอนให้ร้านค้าและไรเดอร์ประจำรอบปี (เริ่มระบบปี 2570 เป็นต้นไป)</Text>
+              <Text style={styles.cardTitle}>📊 สรุปยอดโอนให้ร้านค้าและไรเดอร์ประจำรอบปี (เริ่มระบบปี 2569 เป็นต้นไป)</Text>
             </View>
             <Text style={styles.compSub}>
-              ตัดรอบบัญชีการโอนเงินปีละ 1 ครั้ง เริ่มเปิดระบบอย่างเป็นทางการปี 2570 (ค.ศ. 2027)
+              ตัดรอบบัญชีการโอนเงินปีละ 1 ครั้ง เริ่มเก็บข้อมูลจริงตั้งแต่ปี 2569 (ค.ศ. 2026) เป็นต้นไป
             </Text>
 
             <View style={styles.tableWrapper}>
@@ -2024,7 +2024,7 @@ export default function AdminLedgerScreen() {
             </ScrollView>
 
             <TouchableOpacity
-              style={styles.closeDetailModalBtn}
+              style={[styles.closeDetailModalBtn, { marginBottom: Math.max(0, sheetBottomPad - 16) }]}
               onPress={() => setSelectedPayoutDetail(null)}
             >
               <Text style={styles.closeDetailModalBtnText}>ปิดหน้าต่าง</Text>

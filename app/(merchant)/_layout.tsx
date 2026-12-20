@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Tabs, useRouter } from 'expo-router';
+import { Tabs, usePathname, useRouter } from 'expo-router';
 import {
   AppState,
   Platform,
@@ -26,7 +26,11 @@ import {
 import { registerDevicePushToken } from '../../src/services/pushTokenService';
 import { MerchantPrinterPosService } from '../../src/services/merchantPrinterPosService';
 import { isScheduledOrderReadyForMerchantAlert } from '../../src/utils/scheduledOrder';
-import { subscribeToUserNotifications } from '../../src/services/notificationService';
+import {
+  clearDeviceNotificationsAndBadge,
+  markUserNotificationsRead,
+  subscribeToUserNotifications,
+} from '../../src/services/notificationService';
 import { isRoleAllowedInCurrentApp, isSingleRoleApp } from '../../src/config/appVariant';
 
 const FOOD_SUB_PAGE_ROUTES = new Set(['reviews', 'profile', 'settings', 'staff', 'laundry']);
@@ -36,6 +40,7 @@ export default function MerchantTabsLayout() {
   const { session, profile, loading, signOut } = useAuth();
   const { isOwner, can } = useMerchantStaffSession();
   const router = useRouter();
+  const pathname = usePathname();
   const insets = useSafeAreaInsets();
   const [activeOrderBadge, setActiveOrderBadge] = useState<number>(0);
   const [businessType, setBusinessType] = useState<'food' | 'laundry'>('food');
@@ -412,6 +417,7 @@ export default function MerchantTabsLayout() {
     const appStateSub = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'active') {
         void OrderVoiceAlertService.syncMerchantOpenFromDb(currentMerchantId);
+        void markUserNotificationsRead(currentMerchantId);
         void refreshBadgeAndPoll(currentBizType, true);
       }
     });
@@ -427,6 +433,14 @@ export default function MerchantTabsLayout() {
       unsubscribeLaundry();
     };
   }, [session, profile?.id, profile?.role, profile?.status, loading]);
+
+  useEffect(() => {
+    if (loading || !profile || profile.role !== 'merchant') return;
+    if (pathname.includes('/orders') || pathname.includes('/laundry')) {
+      void markUserNotificationsRead(profile.id);
+    }
+    void clearDeviceNotificationsAndBadge(activeOrderBadge);
+  }, [loading, profile?.id, profile?.role, pathname, activeOrderBadge]);
 
   if (
     loading ||

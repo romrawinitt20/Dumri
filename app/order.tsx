@@ -492,6 +492,8 @@ export default function OrderTrackingScreen() {
   const riderPhone = o.rider_phone || order.rider_phone || '';
   const riderName = o.rider_name || order.rider_name || '';
   const riderAvatarUrl = o.rider_avatar_url || order.rider_avatar_url || '';
+  const riderRatingAvg = Number(o.rider_rating_avg ?? order.rider_rating_avg ?? 0);
+  const riderRatingCount = Number(o.rider_rating_count ?? order.rider_rating_count ?? 0);
   const riderPlate = o.rider_plate || order.rider_plate || '';
   const riderModel = o.rider_model || order.rider_model || o.vehicle_model || order.vehicle_model || '';
 
@@ -930,9 +932,27 @@ export default function OrderTrackingScreen() {
               )}
             </View>
             <View style={{ flex: 1 }}>
-              <Text style={styles.riderNameText}>
-                {riderName || o.rider_name || order.rider_name || tr(`กำลังจัดสรร${meta.driverLabel}...`, `Assigning ${meta.driverLabel}...`)}
-              </Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <Text style={styles.riderNameText}>
+                  {riderName || o.rider_name || order.rider_name || tr(`กำลังจัดสรร${meta.driverLabel}...`, `Assigning ${meta.driverLabel}...`)}
+                </Text>
+                {riderRatingCount > 0 && (
+                  <View
+                    style={{
+                      backgroundColor: '#FEF9C3',
+                      borderWidth: 1,
+                      borderColor: '#FACC15',
+                      borderRadius: 999,
+                      paddingHorizontal: 8,
+                      paddingVertical: 2,
+                    }}
+                  >
+                    <Text style={{ fontSize: 11.5, color: '#854D0E', ...makeFontStyle('800') }}>
+                      ⭐ {riderRatingAvg.toFixed(1)} ({riderRatingCount})
+                    </Text>
+                  </View>
+                )}
+              </View>
               {(riderPlate || o.rider_plate || order.rider_plate || riderModel) ? (
                 <View style={{ marginTop: 4 }}>
                   <Text style={[styles.riderPlateText, { fontWeight: '700', color: '#1E293B', fontSize: 13 }]}>

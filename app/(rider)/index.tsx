@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -17,7 +17,7 @@ import {
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useAuth } from '../../src/context/AuthContext';
 import { useOrderRealtime } from '../../src/hooks/useOrderRealtime';
 import { supabase } from '../../src/lib/supabase';
@@ -105,6 +105,20 @@ export default function RiderHomeScreen() {
   const [activeOngoingJob, setActiveOngoingJob] = useState<DemoOrder | null>(null);
   const [activeRiderOrders, setActiveRiderOrders] = useState<DemoOrder[]>([]);
   const [activeJobsCount, setActiveJobsCount] = useState<number>(0);
+  const [riderReview, setRiderReview] = useState<{ average: number; count: number }>({
+    average: 0,
+    count: 0,
+  });
+
+  useFocusEffect(
+    useCallback(() => {
+      if (riderId) {
+        DemoStore.getRiderReviewSummary(riderId)
+          .then((rev) => setRiderReview({ average: rev.average, count: rev.count }))
+          .catch(() => {});
+      }
+    }, [riderId])
+  );
   const activeJobsCountRef = useRef<number>(0);
   const dismissedJobIds = useRef<Set<number>>(new Set());
   const acceptedJobIdsRef = useRef<Set<number>>(new Set());
@@ -433,6 +447,10 @@ export default function RiderHomeScreen() {
       setIsOnline(currentOnlineState);
       await OrderVoiceAlertService.setRiderOnline(currentOnlineState);
       await FleetService.setRiderOnlineStatus(riderId, currentOnlineState);
+
+      DemoStore.getRiderReviewSummary(riderId)
+        .then((rev) => setRiderReview({ average: rev.average, count: rev.count }))
+        .catch(() => {});
 
       // 4. Keep Supabase in sync with rider's sovereign choice
       try {
@@ -932,9 +950,29 @@ export default function RiderHomeScreen() {
         {/* Online / Offline Toggle Card */}
         <View style={styles.statusCard}>
           <View style={{ flex: 1, marginRight: 12 }}>
-            <Text style={styles.riderNameText}>
-              {profile?.full_name || 'ไรเดอร์ DUMRI'}
-            </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <Text style={styles.riderNameText}>
+                {profile?.full_name || 'ไรเดอร์ DUMRI'}
+              </Text>
+              <TouchableOpacity
+                onPress={() => router.push('/(rider)/profile')}
+                activeOpacity={0.8}
+                style={{
+                  backgroundColor: '#FEF9C3',
+                  borderWidth: 1,
+                  borderColor: '#FACC15',
+                  borderRadius: 999,
+                  paddingHorizontal: 8,
+                  paddingVertical: 2,
+                }}
+              >
+                <Text style={{ fontSize: 11.5, color: '#854D0E', fontWeight: '800' }}>
+                  {riderReview.count > 0
+                    ? `⭐ ${riderReview.average.toFixed(1)} (${riderReview.count})`
+                    : '⭐ ใหม่'}
+                </Text>
+              </TouchableOpacity>
+            </View>
             <View style={styles.statusRow}>
               <View
                 style={[

@@ -33,6 +33,7 @@ const FUNCTIONS = [
   { slug: 'auto-verify-slip', verifyJwt: false },
   { slug: 'dumri-daily-cleanup', verifyJwt: false },
   { slug: 'dumri-send-push', verifyJwt: false },
+  { slug: 'dumri-promptpay-qr', verifyJwt: false },
   { slug: 'sos-ai-triage', verifyJwt: true },
 ];
 

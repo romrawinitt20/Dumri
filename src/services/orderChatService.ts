@@ -179,6 +179,7 @@ export const OrderChatService = {
         .neq('sender_role', readerRole)
         .eq('is_read', false);
 
+      let notified = false;
       const raw = await AsyncStorage.getItem(this.getStorageKey(safeOrderId));
       if (raw) {
         const list: OrderChatMessage[] = JSON.parse(raw);
@@ -186,36 +187,51 @@ export const OrderChatService = {
           const updated = list.map((m) => (m.sender !== readerRole ? { ...m, read: true } : m));
           await AsyncStorage.setItem(this.getStorageKey(safeOrderId), JSON.stringify(updated)).catch(() => {});
           this.notify(safeOrderId, updated);
+          notified = true;
         }
+      }
+      if (!notified) {
+        globalChatListeners.forEach((fn) => {
+          try {
+            fn();
+          } catch {}
+        });
       }
     } catch {}
   },
 
-  async hasAnyUnreadForCustomer(orderIds: number[]): Promise<boolean> {
+  async getUnreadCountForRole(
+    orderIds: number[],
+    readerRole: 'customer' | 'rider' | 'merchant'
+  ): Promise<number> {
     const validIds = orderIds.map(Number).filter((n) => Number.isFinite(n) && n > 0);
-    if (validIds.length === 0) return false;
+    if (validIds.length === 0) return 0;
     try {
       const { count, error } = await supabase
         .from('order_chat_messages')
         .select('id', { count: 'exact', head: true })
         .in('order_id', validIds)
-        .neq('sender_role', 'customer')
+        .neq('sender_role', readerRole)
         .eq('is_read', false);
-      if (!error) return (count || 0) > 0;
+      if (!error) return Number(count || 0);
     } catch {}
 
+    let total = 0;
     for (const id of validIds) {
       try {
         const raw = await AsyncStorage.getItem(this.getStorageKey(id));
         if (raw) {
           const list: OrderChatMessage[] = JSON.parse(raw);
-          if (list.some((m) => m.sender !== 'customer' && !m.read)) {
-            return true;
-          }
+          total += list.filter((m) => m.sender !== readerRole && !m.read).length;
         }
       } catch {}
     }
-    return false;
+    return total;
+  },
+
+  async hasAnyUnreadForCustomer(orderIds: number[]): Promise<boolean> {
+    const count = await this.getUnreadCountForRole(orderIds, 'customer');
+    return count > 0;
   },
 
   subscribe(orderId: number, callback: (msgs: OrderChatMessage[]) => void): () => void {

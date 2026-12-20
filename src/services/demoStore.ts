@@ -52,6 +52,8 @@ export type DemoOrder = {
   rider_plate?: string | null;
   rider_model?: string | null;
   rider_avatar_url?: string | null;
+  rider_rating_avg?: number | null;
+  rider_rating_count?: number | null;
   customer_avatar_url?: string | null;
   merchant_avatar_url?: string | null;
   shop_name: string;
@@ -419,6 +421,8 @@ export class DemoStore {
                 rider_plate: meta?.rider_plate || null,
                 rider_model: meta?.rider_model || null,
                 rider_avatar_url: meta?.rider_avatar_url || null,
+                rider_rating_avg: meta?.rider_rating_avg != null ? Number(meta.rider_rating_avg) : null,
+                rider_rating_count: meta?.rider_rating_count != null ? Number(meta.rider_rating_count) : null,
                 customer_avatar_url: meta?.customer_avatar_url || null,
                 merchant_avatar_url: meta?.merchant_avatar_url || null,
                 delivery_mode: dbo.delivery_mode === 'pickup' ? 'pickup' : 'delivery',
@@ -508,6 +512,8 @@ export class DemoStore {
                 if (meta.rider_plate) applyIfChanged('rider_plate', meta.rider_plate);
                 if (meta.rider_model) applyIfChanged('rider_model', meta.rider_model);
                 if (meta.rider_avatar_url) applyIfChanged('rider_avatar_url', meta.rider_avatar_url);
+                if (meta.rider_rating_avg != null) applyIfChanged('rider_rating_avg', Number(meta.rider_rating_avg));
+                if (meta.rider_rating_count != null) applyIfChanged('rider_rating_count', Number(meta.rider_rating_count));
                 if (meta.customer_name) applyIfChanged('customer_name', meta.customer_name);
                 if (meta.customer_avatar_url) applyIfChanged('customer_avatar_url', meta.customer_avatar_url);
                 if (meta.merchant_avatar_url) applyIfChanged('merchant_avatar_url', meta.merchant_avatar_url);

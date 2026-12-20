@@ -96,13 +96,13 @@ export interface DayPayoutGroup {
 
 const STORAGE_KEY_ANNUAL_ARCHIVE = 'dumri_annual_finance_archive_v2';
 
-export const DUMRI_START_YEAR_CE = 2027; // พ.ศ. 2570 ตามคำสั่งผู้ก่อตั้ง: "ระบบจะเริ่มปี 2570 ตัดปีที่ผ่านมาออก"
-export const DUMRI_START_YEAR_BE = 2570;
+export const DUMRI_START_YEAR_CE = 2026; // พ.ศ. 2569 — ปีที่เปิดใช้งานระบบจริงและมีออเดอร์จริง
+export const DUMRI_START_YEAR_BE = 2569;
 
 const systemNowYear = new Date().getFullYear();
 const activeFiscalYear = Math.max(DUMRI_START_YEAR_CE, systemNowYear);
 
-// Available fiscal years: Starts strictly at 2027 (พ.ศ. 2570) upwards, never includes years before launch
+// Available fiscal years: Starts strictly at 2026 (พ.ศ. 2569) upwards
 const operationalYears: number[] = [];
 for (let y = activeFiscalYear; y >= DUMRI_START_YEAR_CE; y--) {
   operationalYears.push(y);
@@ -110,50 +110,24 @@ for (let y = activeFiscalYear; y >= DUMRI_START_YEAR_CE; y--) {
 if (operationalYears.length === 0) operationalYears.push(DUMRI_START_YEAR_CE);
 
 export const PlatformFinanceService = {
-  CURRENT_YEAR: DUMRI_START_YEAR_CE,
+  CURRENT_YEAR: activeFiscalYear,
   AVAILABLE_YEARS: operationalYears,
 
   /**
-   * Get list of fiscal years available for audit (starts from 2570 upwards)
+   * Get list of fiscal years available for audit (starts from 2569 upwards)
    */
   getAvailableYears(): number[] {
     return this.AVAILABLE_YEARS;
   },
 
   /**
-   * Get financial summary for a specific year (100% real data only — Rule #52: zero fabricated historical numbers)
+   * Get financial summary for a specific year (100% real data only — Rule #52)
    */
   async getAnnualSummary(
     year: number,
     zoneFilter?: SuperAdminZoneFilter | null
   ): Promise<AnnualFinanceSummary> {
-    if (year === this.CURRENT_YEAR) {
-      return this.computeCurrentYearSummary(zoneFilter);
-    }
-
-    const thYear = year + 543;
-    return {
-      year,
-      year_th: `${thYear}`,
-      period_label: `1 ม.ค. – 31 ธ.ค. ${year} (พ.ศ. ${thYear})`,
-      is_current_year: false,
-      status: 'closed',
-      status_label: 'ไม่มีธุรกรรมจริงในปีนี้ (เริ่มเปิดระบบปี ' + this.CURRENT_YEAR + ')',
-      total_orders: 0,
-      total_gmv: 0,
-      total_gp_amount: 0,
-      customer_platform_fee: 0,
-      merchant_platform_fee: 0,
-      total_platform_fee: 0,
-      gross_revenue: 0,
-      tax_rate_percent: 7,
-      tax_amount: 0,
-      net_revenue: 0,
-      claims_loss_total: 0,
-      net_after_claims: 0,
-      merchant_payout_total: 0,
-      rider_payout_total: 0,
-    };
+    return this.computeSummaryForYear(year, zoneFilter);
   },
 
   /**
@@ -223,8 +197,6 @@ export const PlatformFinanceService = {
             } as DemoOrder;
           });
 
-        // Sync local storage with live database orders so ghost mock orders from old sessions are purged
-        DemoStore.saveOrders(completedOrders).catch(() => {});
       }
     } catch (err: any) {
       console.warn('Supabase completed orders fetch error:', err?.message);
@@ -252,12 +224,19 @@ export const PlatformFinanceService = {
   },
 
   /**
-   * Dynamically calculate 2026 current year summary from live completed orders
+   * Dynamically calculate summary for a specific fiscal year from live completed orders
    */
   async computeCurrentYearSummary(
     zoneFilter?: SuperAdminZoneFilter | null
   ): Promise<AnnualFinanceSummary> {
-    const completedOrders = await this.getLiveCompletedOrders(this.CURRENT_YEAR, zoneFilter);
+    return this.computeSummaryForYear(this.CURRENT_YEAR, zoneFilter);
+  },
+
+  async computeSummaryForYear(
+    year: number,
+    zoneFilter?: SuperAdminZoneFilter | null
+  ): Promise<AnnualFinanceSummary> {
+    const completedOrders = await this.getLiveCompletedOrders(year, zoneFilter);
 
     // Calculate aggregated metrics (separating Customer System Fee vs Merchant System Fee accurately!)
     const total_orders = completedOrders.length;
@@ -312,7 +291,7 @@ export const PlatformFinanceService = {
     try {
       const { data: claimRep } = await supabase.rpc('fn_admin_claims_report', {
         p_period: 'yearly',
-        p_year: this.CURRENT_YEAR,
+        p_year: year,
         p_month: 1,
       });
       if (claimRep && typeof claimRep === 'object') {
@@ -321,14 +300,15 @@ export const PlatformFinanceService = {
     } catch {}
     const net_after_claims = Number((net_revenue - claims_loss_total).toFixed(2));
 
-    const thYear = this.CURRENT_YEAR + 543;
+    const isCurrentYear = year === this.CURRENT_YEAR;
+    const thYear = year + 543;
     return {
-      year: this.CURRENT_YEAR,
-      year_th: `${thYear} (ปีปัจจุบัน)`,
-      period_label: `1 ม.ค. – 31 ธ.ค. ${this.CURRENT_YEAR} (พ.ศ. ${thYear})`,
-      is_current_year: true,
-      status: 'active',
-      status_label: 'กำลังสะสม (Active Period)',
+      year,
+      year_th: isCurrentYear ? `${thYear} (ปีปัจจุบัน)` : `${thYear}`,
+      period_label: `1 ม.ค. – 31 ธ.ค. ${year} (พ.ศ. ${thYear})`,
+      is_current_year: isCurrentYear,
+      status: isCurrentYear ? 'active' : 'closed',
+      status_label: isCurrentYear ? 'กำลังสะสม (Active Period)' : `ปิดรอบบัญชีปี ${thYear}`,
       total_orders,
       total_gmv: Number(total_gmv.toFixed(2)),
       total_gp_amount: Number(total_gp_amount.toFixed(2)),
@@ -367,69 +347,65 @@ export const PlatformFinanceService = {
     year: number,
     zoneFilter?: SuperAdminZoneFilter | null
   ): Promise<FinanceLedgerEntry[]> {
-    if (year === this.CURRENT_YEAR) {
-      const completedOrders = await this.getLiveCompletedOrders(year, zoneFilter);
+    const completedOrders = await this.getLiveCompletedOrders(year, zoneFilter);
+    if (completedOrders.length === 0) return [];
 
-      const entries: FinanceLedgerEntry[] = [];
-      completedOrders.forEach((o, index) => {
-        const isRide = o.order_type === 'ride';
-        const gmv = isRide ? 0 : (Number(o.subtotal) || 0);
-        const gpPct = o.gp_percent !== null && o.gp_percent !== undefined ? Number(o.gp_percent) : (isRide ? 0 : 5);
-        const gp = o.gp_amount !== null && o.gp_amount !== undefined
-          ? Number(o.gp_amount)
-          : Number(((gmv * gpPct) / 100).toFixed(2));
-        const customerFee = o.platform_fee !== null && o.platform_fee !== undefined ? Number(o.platform_fee) : 0;
-        const merchantFee = isRide ? 0 : (Number(o.merchant_platform_fee) || 0);
-        const fee = customerFee + merchantFee;
-        const gross = Number((gp + fee).toFixed(2));
-        const tax = Number(((gross * 7) / 100).toFixed(2));
-        const net = Number((gross - tax).toFixed(2));
-        const time = o.completed_at || o.placed_at || new Date().toISOString();
+    const entries: FinanceLedgerEntry[] = [];
+    completedOrders.forEach((o, index) => {
+      const isRide = o.order_type === 'ride';
+      const gmv = isRide ? 0 : (Number(o.subtotal) || 0);
+      const gpPct = o.gp_percent !== null && o.gp_percent !== undefined ? Number(o.gp_percent) : (isRide ? 0 : 5);
+      const gp = o.gp_amount !== null && o.gp_amount !== undefined
+        ? Number(o.gp_amount)
+        : Number(((gmv * gpPct) / 100).toFixed(2));
+      const customerFee = o.platform_fee !== null && o.platform_fee !== undefined ? Number(o.platform_fee) : 0;
+      const merchantFee = isRide ? 0 : (Number(o.merchant_platform_fee) || 0);
+      const fee = customerFee + merchantFee;
+      const gross = Number((gp + fee).toFixed(2));
+      const tax = Number(((gross * 7) / 100).toFixed(2));
+      const net = Number((gross - tax).toFixed(2));
+      const time = o.completed_at || o.placed_at || new Date().toISOString();
 
-        // 1. App Revenue Entry
-        entries.push({
-          id: `rev_${o.id || index}_1`,
-          order_id: o.id,
-          order_no: o.order_no,
-          account_code: 'REV-GP',
-          entry_type: 'credit',
-          amount: gross,
-          tax_deduction: tax,
-          net_amount: net,
-          description: `รายได้ค่า GP (${gp.toFixed(2)}฿) + ค่าบริการระบบ (${fee.toFixed(2)}฿) ออเดอร์ #${o.order_no || o.id}`,
-          created_at: time,
-        });
-
-        // 2. Tax Reserve Entry (7% Tax)
-        entries.push({
-          id: `tax_${o.id || index}_2`,
-          order_id: o.id,
-          order_no: o.order_no,
-          account_code: 'TAX-RES',
-          entry_type: 'debit',
-          amount: -tax,
-          description: `สำรองภาษี 7% อัตโนมัติ (ห้ามนำไปหมุนเวียน) ออเดอร์ #${o.order_no || o.id}`,
-          created_at: time,
-        });
-
-        // 3. Platform Net Wallet Entry
-        entries.push({
-          id: `net_${o.id || index}_3`,
-          order_id: o.id,
-          order_no: o.order_no,
-          account_code: 'WALLET-NET',
-          entry_type: 'credit',
-          amount: net,
-          description: `รายได้บริษัทสุทธิเข้า Platform Wallet ออเดอร์ #${o.order_no || o.id}`,
-          created_at: time,
-        });
+      // 1. App Revenue Entry
+      entries.push({
+        id: `rev_${o.id || index}_1`,
+        order_id: o.id,
+        order_no: o.order_no,
+        account_code: 'REV-GP',
+        entry_type: 'credit',
+        amount: gross,
+        tax_deduction: tax,
+        net_amount: net,
+        description: `รายได้ค่า GP (${gp.toFixed(2)}฿) + ค่าบริการระบบ (${fee.toFixed(2)}฿) ออเดอร์ #${o.order_no || o.id}`,
+        created_at: time,
       });
 
-      return entries;
-    }
+      // 2. Tax Reserve Entry (7% Tax)
+      entries.push({
+        id: `tax_${o.id || index}_2`,
+        order_id: o.id,
+        order_no: o.order_no,
+        account_code: 'TAX-RES',
+        entry_type: 'debit',
+        amount: -tax,
+        description: `สำรองภาษี 7% อัตโนมัติ (ห้ามนำไปหมุนเวียน) ออเดอร์ #${o.order_no || o.id}`,
+        created_at: time,
+      });
 
-    // Rule #52: Zero fabricated historical entries — prior years return empty unless real DB records exist
-    return [];
+      // 3. Platform Net Wallet Entry
+      entries.push({
+        id: `net_${o.id || index}_3`,
+        order_id: o.id,
+        order_no: o.order_no,
+        account_code: 'WALLET-NET',
+        entry_type: 'credit',
+        amount: net,
+        description: `รายได้บริษัทสุทธิเข้า Platform Wallet ออเดอร์ #${o.order_no || o.id}`,
+        created_at: time,
+      });
+    });
+
+    return entries;
   },
 
   /**
@@ -508,14 +484,8 @@ export const PlatformFinanceService = {
     recipientType: 'all' | 'merchant' | 'rider' = 'all',
     zoneFilter?: SuperAdminZoneFilter | null
   ): Promise<PayoutTransactionItem[]> {
-    let allTransactions: PayoutTransactionItem[] = [];
-
-    if (year === this.CURRENT_YEAR) {
-      allTransactions = await this.generateCurrentYearPayouts(zoneFilter);
-    } else {
-      // Rule #52: Never fabricate fake historical payouts for years before platform launch
-      allTransactions = [];
-    }
+    let allTransactions: PayoutTransactionItem[] =
+      await this.generateCurrentYearPayouts(zoneFilter, year);
 
     // Filter by Month (1 - 12)
     if (month !== 'all') {
@@ -544,9 +514,13 @@ export const PlatformFinanceService = {
    * Generate live payout transactions for current fiscal year based on completed orders & live DB profiles
    */
   async generateCurrentYearPayouts(
-    zoneFilter?: SuperAdminZoneFilter | null
+    zoneFilter?: SuperAdminZoneFilter | null,
+    targetYear?: number
   ): Promise<PayoutTransactionItem[]> {
-    const completedOrders = await this.getLiveCompletedOrders(this.CURRENT_YEAR, zoneFilter);
+    const completedOrders = await this.getLiveCompletedOrders(
+      targetYear || this.CURRENT_YEAR,
+      zoneFilter
+    );
     const list: PayoutTransactionItem[] = [];
     if (completedOrders.length === 0) return list;
 

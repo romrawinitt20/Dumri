@@ -21,9 +21,12 @@ import {
 } from '../../src/services/orderVoiceAlertService';
 import { registerDevicePushToken } from '../../src/services/pushTokenService';
 import {
+  clearDeviceNotificationsAndBadge,
+  markUserNotificationsRead,
   scheduleLocalNotificationSafe,
   subscribeToUserNotifications,
 } from '../../src/services/notificationService';
+import { OrderChatService } from '../../src/services/orderChatService';
 import { appPermissionsService } from '../../src/services/appPermissionsService';
 import { getSafeTabBarPaddingBottom } from '../../src/hooks/useSafeSheetPadding';
 import { isRoleAllowedInCurrentApp, isSingleRoleApp } from '../../src/config/appVariant';
@@ -44,6 +47,7 @@ export default function RiderTabsLayout() {
   const alertedFoodReadyIdsRef = useRef<Set<number>>(new Set());
   const initializedPollRef = useRef(false);
   const bannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [unreadChatCount, setUnreadChatCount] = useState<number>(0);
 
   const hasRealJwt = Boolean(session?.access_token && !session.access_token.startsWith('token-'));
 
@@ -165,6 +169,33 @@ export default function RiderTabsLayout() {
     };
 
     void pollAvailableJobs(false);
+    void markUserNotificationsRead(riderId);
+
+    const refreshUnreadChat = async () => {
+      try {
+        const allOrders = await DemoStore.getOrders();
+        const activeIds = allOrders
+          .filter(
+            (o) =>
+              Number(o.rider_id) === riderId &&
+              !['delivered', 'cancelled', 'merchant_rejected'].includes(o.status)
+          )
+          .map((o) => Number(o.id))
+          .filter((id) => id > 0);
+        const count =
+          activeIds.length > 0
+            ? await OrderChatService.getUnreadCountForRole(activeIds, 'rider')
+            : 0;
+        if (active) setUnreadChatCount(count);
+        void clearDeviceNotificationsAndBadge(count);
+      } catch {
+        void clearDeviceNotificationsAndBadge(0);
+      }
+    };
+    void refreshUnreadChat();
+    const unsubGlobalChat = OrderChatService.subscribeGlobal(() => {
+      void refreshUnreadChat();
+    });
 
     // 1. Global Notifications Realtime (privacy-safe job pool & food ready alerts)
     const unsubscribeNotifs = subscribeToUserNotifications(
@@ -306,10 +337,39 @@ export default function RiderTabsLayout() {
     // 4. 15-second fallback polling + AppState foreground resume catch-up
     const pollInterval = setInterval(() => {
       void pollAvailableJobs(false);
+    void markUserNotificationsRead(riderId);
+
+    const refreshUnreadChat = async () => {
+      try {
+        const allOrders = await DemoStore.getOrders();
+        const activeIds = allOrders
+          .filter(
+            (o) =>
+              Number(o.rider_id) === riderId &&
+              !['delivered', 'cancelled', 'merchant_rejected'].includes(o.status)
+          )
+          .map((o) => Number(o.id))
+          .filter((id) => id > 0);
+        const count =
+          activeIds.length > 0
+            ? await OrderChatService.getUnreadCountForRole(activeIds, 'rider')
+            : 0;
+        if (active) setUnreadChatCount(count);
+        void clearDeviceNotificationsAndBadge(count);
+      } catch {
+        void clearDeviceNotificationsAndBadge(0);
+      }
+    };
+    void refreshUnreadChat();
+    const unsubGlobalChat = OrderChatService.subscribeGlobal(() => {
+      void refreshUnreadChat();
+    });
     }, 15_000);
 
     const appStateSub = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'active') {
+        void markUserNotificationsRead(riderId);
+        void refreshUnreadChat();
         void OrderVoiceAlertService.syncRiderOnlineFromDb(riderId).then(() =>
           pollAvailableJobs(true)
         );
@@ -324,6 +384,7 @@ export default function RiderTabsLayout() {
       void supabase.removeChannel(rtChannel);
       unsubscribeNotifs();
       unsubscribeDemo();
+      unsubGlobalChat();
     };
   }, [session, profile?.id, profile?.role, profile?.status, loading]);
 
@@ -385,6 +446,13 @@ export default function RiderTabsLayout() {
         name="active-job"
         options={{
           title: 'งานปัจจุบัน',
+          tabBarBadge: unreadChatCount > 0 ? (unreadChatCount > 99 ? '99+' : unreadChatCount) : undefined,
+          tabBarBadgeStyle: {
+            backgroundColor: '#EF4444',
+            color: '#FFFFFF',
+            fontSize: 10,
+            fontWeight: '900',
+          },
           tabBarIcon: ({ color, focused }) => (
             <TabIcon name="navigation" size={24} color={color} focused={focused} />
           ),

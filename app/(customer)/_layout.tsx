@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Tabs, useRouter } from 'expo-router';
-import { Platform, View, Text, TouchableOpacity, ActivityIndicator, StyleSheet } from 'react-native';
+import { Tabs, usePathname, useRouter } from 'expo-router';
+import { AppState, Platform, View, Text, TouchableOpacity, ActivityIndicator, StyleSheet } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path, Rect, Line, Circle } from 'react-native-svg';
 import { useAuth } from '../../src/context/AuthContext';
@@ -9,7 +9,11 @@ import { supabase } from '../../src/lib/supabase';
 import { DemoStore } from '../../src/services/demoStore';
 import { ComplaintService } from '../../src/services/complaintService';
 import { OrderChatService } from '../../src/services/orderChatService';
-import { subscribeToUserNotifications } from '../../src/services/notificationService';
+import {
+  clearDeviceNotificationsAndBadge,
+  markUserNotificationsRead,
+  subscribeToUserNotifications,
+} from '../../src/services/notificationService';
 import { OrderVoiceAlertService } from '../../src/services/orderVoiceAlertService';
 import { registerDevicePushToken } from '../../src/services/pushTokenService';
 import { getSafeTabBarPaddingBottom } from '../../src/hooks/useSafeSheetPadding';
@@ -19,11 +23,11 @@ import { useLanguage } from '../../src/context/LanguageContext';
 function CustomerTabBarIcon({
   name,
   focused,
-  showBadge,
+  badgeCount = 0,
 }: {
   name: 'home' | 'orders' | 'chat' | 'user';
   focused: boolean;
-  showBadge?: boolean;
+  badgeCount?: number;
 }) {
   const strokeColor = focused ? '#18181B' : '#52525B';
 
@@ -97,7 +101,13 @@ function CustomerTabBarIcon({
             strokeLinejoin="round"
           />
         </Svg>
-        {showBadge && <View style={styles.redDot} />}
+        {badgeCount > 0 ? (
+          <View style={styles.badgePill}>
+            <Text style={styles.badgePillText}>
+              {badgeCount > 99 ? '99+' : badgeCount}
+            </Text>
+          </View>
+        ) : null}
       </View>
     );
   }
@@ -131,8 +141,9 @@ export default function CustomerTabsLayout() {
   const { t } = useLanguage();
   const { session, profile, loading, signOut } = useAuth();
   const router = useRouter();
+  const pathname = usePathname();
   const insets = useSafeAreaInsets();
-  const [hasUnreadMessages, setHasUnreadMessages] = useState<boolean>(false);
+  const [unreadMessagesCount, setUnreadMessagesCount] = useState<number>(0);
   const [globalCustomerBanner, setGlobalCustomerBanner] = useState<{
     id: string | number;
     title: string;
@@ -155,25 +166,30 @@ export default function CustomerTabsLayout() {
             !['delivered', 'cancelled', 'merchant_rejected'].includes(o.status)
         );
 
-        let hasOngoingUnread = false;
+        let chatUnread = 0;
         if (ongoingOrders.length > 0) {
-          const hasChatUnread = await OrderChatService.hasAnyUnreadForCustomer(ongoingOrders.map((o) => o.id));
-          hasOngoingUnread = hasChatUnread;
-        }
-
-        let hasTicketUnread = false;
-        if (profile?.id) {
-          const tickets = await ComplaintService.getComplaintsByReporter(profile.id, profile.phone || '');
-          hasTicketUnread = tickets.some(
-            (t) => t.status === 'in_progress' || (Boolean(t.resolution?.trim()) && !(t as any).is_read)
+          chatUnread = await OrderChatService.getUnreadCountForRole(
+            ongoingOrders.map((o) => o.id),
+            'customer'
           );
         }
 
-        if (isMounted) {
-          setHasUnreadMessages(hasOngoingUnread || hasTicketUnread);
+        let ticketUnread = 0;
+        if (profile?.id) {
+          const tickets = await ComplaintService.getComplaintsByReporter(profile.id, profile.phone || '');
+          ticketUnread = tickets.filter(
+            (t) => t.status === 'in_progress' || (Boolean(t.resolution?.trim()) && !(t as any).is_read)
+          ).length;
         }
+
+        const totalUnread = chatUnread + ticketUnread;
+        if (isMounted) {
+          setUnreadMessagesCount(totalUnread);
+        }
+        void clearDeviceNotificationsAndBadge(totalUnread);
       } catch {
-        if (isMounted) setHasUnreadMessages(false);
+        if (isMounted) setUnreadMessagesCount(0);
+        void clearDeviceNotificationsAndBadge(0);
       }
     };
 
@@ -183,6 +199,12 @@ export default function CustomerTabsLayout() {
     const unsubChat = OrderChatService.subscribeGlobal(() => checkUnread());
 
     const customerId = profile?.id ? Number(profile.id) : 0;
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        if (customerId > 0) void markUserNotificationsRead(customerId);
+        void checkUnread();
+      }
+    });
     let unsubNotifs = () => {};
     let customerOrderChannel: any = null;
 
@@ -237,6 +259,7 @@ export default function CustomerTabsLayout() {
     return () => {
       isMounted = false;
       if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
+      appStateSub.remove();
       unsubOrders();
       unsubComplaints();
       unsubChat();
@@ -246,6 +269,15 @@ export default function CustomerTabsLayout() {
       }
     };
   }, [profile?.id, profile?.phone, profile?.role]);
+
+  useEffect(() => {
+    const cid = profile?.id ? Number(profile.id) : 0;
+    if (!cid || profile?.role !== 'customer') return;
+    if (pathname.includes('/support') || pathname.includes('/orders')) {
+      void markUserNotificationsRead(cid);
+      void clearDeviceNotificationsAndBadge(unreadMessagesCount);
+    }
+  }, [pathname, profile?.id, profile?.role, unreadMessagesCount]);
 
   const hasRealJwt = Boolean(session?.access_token && !session.access_token.startsWith('token-'));
 
@@ -350,7 +382,9 @@ export default function CustomerTabsLayout() {
         name="support"
         options={{
           title: t('nav.messages'),
-          tabBarIcon: ({ focused }) => <CustomerTabBarIcon name="chat" focused={focused} showBadge={hasUnreadMessages} />,
+          tabBarIcon: ({ focused }) => (
+            <CustomerTabBarIcon name="chat" focused={focused} badgeCount={unreadMessagesCount} />
+          ),
         }}
       />
       <Tabs.Screen
@@ -410,16 +444,25 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     position: 'relative',
   },
-  redDot: {
+  badgePill: {
     position: 'absolute',
-    top: 1,
-    right: 0,
-    width: 8,
-    height: 8,
-    borderRadius: 4,
+    top: -4,
+    right: -10,
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
+    paddingHorizontal: 4,
     backgroundColor: '#EF4444',
     borderWidth: 1.5,
     borderColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  badgePillText: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    lineHeight: 12,
+    ...makeFontStyle('900'),
   },
   globalBannerWrap: {
     position: 'absolute',

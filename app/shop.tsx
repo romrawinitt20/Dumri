@@ -1481,6 +1481,7 @@ export default function ShopDetailScreen() {
       <Modal
         visible={modalVisible}
         transparent
+        statusBarTranslucent
         animationType="slide"
         onRequestClose={() => setModalVisible(false)}
       >
@@ -1488,6 +1489,16 @@ export default function ShopDetailScreen() {
           <View style={[styles.modalSheet, { paddingBottom: sheetBottomPad }]}>
             {selectedItem && (
               <>
+                <View
+                  style={{
+                    width: 44,
+                    height: 5,
+                    borderRadius: 3,
+                    backgroundColor: '#CBD5E1',
+                    alignSelf: 'center',
+                    marginBottom: 12,
+                  }}
+                />
                 <View style={styles.modalHeaderRow}>
                   <Text style={styles.modalDishTitle} numberOfLines={1}>
                     {selectedItem.name}
@@ -1497,7 +1508,11 @@ export default function ShopDetailScreen() {
                   </TouchableOpacity>
                 </View>
 
-                <ScrollView style={{ maxHeight: 380 }} showsVerticalScrollIndicator={false}>
+                <ScrollView
+                  style={{ flex: 1 }}
+                  contentContainerStyle={{ paddingBottom: 16 }}
+                  showsVerticalScrollIndicator={false}
+                >
                   <SafeRemoteImage
                     uri={selectedItem.image_url}
                     style={styles.modalDishImg}
@@ -2129,6 +2144,9 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     padding: 20,
+    height: '78%',
+    maxHeight: '88%',
+    overflow: 'hidden',
   },
   modalHeaderRow: {
     flexDirection: 'row',
@@ -2151,7 +2169,7 @@ const styles = StyleSheet.create({
   },
   modalDishImg: {
     width: '100%',
-    height: 160,
+    height: 200,
     borderRadius: 16,
     marginBottom: 10,
   },

@@ -481,6 +481,12 @@ export async function getOrderDetail(orderId: number | string) {
     const resolvedRiderAvatarUrl = resolvedRiderId
       ? (dbData?.rider_avatar_url || (demoFound as any)?.rider_avatar_url || null)
       : null;
+    const resolvedRiderRatingAvg = resolvedRiderId
+      ? Number(dbData?.rider_rating_avg ?? (demoFound as any)?.rider_rating_avg ?? 0)
+      : 0;
+    const resolvedRiderRatingCount = resolvedRiderId
+      ? Number(dbData?.rider_rating_count ?? (demoFound as any)?.rider_rating_count ?? 0)
+      : 0;
     const resolvedCustomerName = dbData?.customer_name || demoFound.customer_name || 'ลูกค้า Dumri';
     const resolvedCustomerAvatarUrl =
       dbData?.customer_avatar_url || (demoFound as any)?.customer_avatar_url || null;
@@ -578,6 +584,8 @@ export async function getOrderDetail(orderId: number | string) {
       rider_plate: resolvedRiderPlate,
       rider_model: resolvedRiderModel,
       rider_avatar_url: resolvedRiderAvatarUrl,
+      rider_rating_avg: resolvedRiderRatingAvg,
+      rider_rating_count: resolvedRiderRatingCount,
       has_review: Boolean(dbData?.has_review || hasReview),
       is_approaching: isApproaching,
       approaching_at: demoFound.approaching_at,
@@ -658,6 +666,8 @@ export async function getOrderDetail(orderId: number | string) {
         rider_plate: resolvedRiderPlate,
         rider_model: resolvedRiderModel,
         rider_avatar_url: resolvedRiderAvatarUrl,
+        rider_rating_avg: resolvedRiderRatingAvg,
+        rider_rating_count: resolvedRiderRatingCount,
         is_approaching: isApproaching,
         approaching_at: demoFound.approaching_at,
       },
@@ -669,6 +679,8 @@ export async function getOrderDetail(orderId: number | string) {
     return {
       ...dbData,
       rider_avatar_url: dbData.rider_avatar_url || null,
+      rider_rating_avg: Number(dbData.rider_rating_avg || 0),
+      rider_rating_count: Number(dbData.rider_rating_count || 0),
       rider_model: dbData.rider_model || null,
       customer_name: dbData.customer_name || 'ลูกค้า Dumri',
       customer_avatar_url: dbData.customer_avatar_url || null,
