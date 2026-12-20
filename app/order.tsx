@@ -751,6 +751,8 @@ export default function OrderTrackingScreen() {
 
             <View style={styles.mapFrame}>
               <RealTimeRiderMap
+                orderId={orderId}
+                riderId={Number(o.rider_id) || undefined}
                 status={orderStatus}
                 vehicleType={meta.vehicleTileType}
                 isRideOrder={meta.serviceType === 'bike' || meta.serviceType === 'car' || meta.serviceType === 'parcel'}

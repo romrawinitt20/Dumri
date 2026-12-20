@@ -1,5 +1,6 @@
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, useRef } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
+import { supabase } from '../lib/supabase';
 import { FleetService } from '../services/fleetService';
 import { calculateDistanceKm, LAUNCH_HUB_COORDINATES } from '../utils/pricing';
 import { makeFontStyle } from '../theme/typography';
@@ -14,6 +15,7 @@ function toValidCoord(val: unknown): number | null {
 }
 
 export interface RealTimeRiderMapProps {
+  orderId?: number | string | null;
   status: string;
   vehicleType?: 'bike' | 'car';
   riderId?: number;
@@ -39,6 +41,7 @@ export interface RealTimeRiderMapProps {
 }
 
 export function RealTimeRiderMap({
+  orderId,
   status,
   vehicleType = 'bike',
   riderId,
@@ -67,6 +70,13 @@ export function RealTimeRiderMap({
     heading: 0,
     accuracy: null,
   });
+  const mapWebViewRef = useRef<any>(null);
+  const lastBroadcastAtRef = useRef<number>(0);
+  const initialRiderPosRef = useRef<{ lat: number; lng: number; heading: number }>({
+    lat: toValidCoord(pickupLat) ?? toValidCoord(shopLat) ?? LAUNCH_HUB_COORDINATES.siThat.lat,
+    lng: toValidCoord(pickupLng) ?? toValidCoord(shopLng) ?? LAUNCH_HUB_COORDINATES.siThat.lng,
+    heading: 0,
+  });
 
   // 1. Determine active phase based on status and order type
   const activePhase: 'to_pickup' | 'to_dropoff' | 'arrived' = useMemo(() => {
@@ -75,10 +85,46 @@ export function RealTimeRiderMap({
     return 'to_pickup';
   }, [status]);
 
-  // 2. Read-Only Customer Tracking Map: Poll live assigned rider coordinates from FleetService (NEVER simulate or overwrite rider GPS!)
+  // 2. Smooth 0-DB-write Supabase Realtime Broadcast receiver (updates marker via postMessage, zero WebView reload!)
+  useEffect(() => {
+    const validOrderId = Number(orderId || 0);
+    if (!Number.isFinite(validOrderId) || validOrderId <= 0) return;
+
+    const channel = supabase
+      .channel(`order_track_${validOrderId}`)
+      .on('broadcast', { event: 'rider_pos' }, (msg: any) => {
+        const p = msg?.payload || msg;
+        const lat = toValidCoord(p?.lat);
+        const lng = toValidCoord(p?.lng);
+        if (lat === null || lng === null) return;
+        const heading =
+          typeof p?.heading === 'number' && Number.isFinite(p.heading) ? p.heading : 0;
+        const accuracy =
+          typeof p?.accuracy === 'number' && Number.isFinite(p.accuracy) ? p.accuracy : null;
+        lastBroadcastAtRef.current = Date.now();
+        initialRiderPosRef.current = { lat, lng, heading };
+        setDeviceGps({ lat, lng, heading, accuracy });
+        try {
+          mapWebViewRef.current?.postMessage({
+            type: 'UPDATE_RIDER_POS',
+            lat,
+            lng,
+            heading,
+          });
+        } catch {}
+      })
+      .subscribe();
+
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [orderId]);
+
+  // 2b. Fallback poll from FleetService when no fresh broadcast arrived within 8s
   useEffect(() => {
     let active = true;
     const pollRiderCoords = async () => {
+      if (Date.now() - lastBroadcastAtRef.current < 8000) return;
       try {
         const list = await FleetService.getOnlineRiders();
         if (!active || list.length === 0) return;
@@ -93,11 +139,24 @@ export function RealTimeRiderMap({
               )
             : list.find((r) => Number.isFinite(r.lat) && Number.isFinite(r.lng));
         if (matched) {
+          initialRiderPosRef.current = {
+            lat: matched.lat,
+            lng: matched.lng,
+            heading: initialRiderPosRef.current.heading,
+          };
           setDeviceGps((prev) => ({
             ...prev,
             lat: matched.lat,
             lng: matched.lng,
           }));
+          try {
+            mapWebViewRef.current?.postMessage({
+              type: 'UPDATE_RIDER_POS',
+              lat: matched.lat,
+              lng: matched.lng,
+              heading: initialRiderPosRef.current.heading,
+            });
+          } catch {}
         }
       } catch {}
     };
@@ -303,7 +362,7 @@ export function RealTimeRiderMap({
   </div>
 
   <script>
-    var realRider = [${deviceGps.lat}, ${deviceGps.lng}];
+    var realRider = [${initialRiderPosRef.current.lat}, ${initialRiderPosRef.current.lng}];
     var pickupPoint = [${resolvedPickupLat}, ${resolvedPickupLng}];
     var dropPoint = [${resolvedDropLat}, ${resolvedDropLng}];
     var activePhase = '${activePhase}';
@@ -413,7 +472,7 @@ export function RealTimeRiderMap({
     var riderMarker = L.marker(realRider, {
       icon: L.divIcon({
         className: '',
-        html: buildRiderHtml(realRider[0], realRider[1], ${deviceGps.heading || 0}),
+        html: buildRiderHtml(realRider[0], realRider[1], ${initialRiderPosRef.current.heading || 0}),
         iconSize: [1, 1],
         iconAnchor: [0, 0]
       }),
@@ -454,6 +513,60 @@ export function RealTimeRiderMap({
 
     drawShortestRoad();
 
+    // Smooth 60fps marker interpolation & heading rotation from Supabase Realtime Broadcast
+    var liveAnimFrame = null;
+    function smoothMoveRider(nextLat, nextLng, nextHeading) {
+      if (liveAnimFrame) {
+        cancelAnimationFrame(liveAnimFrame);
+        liveAnimFrame = null;
+      }
+      var cur = riderMarker.getLatLng();
+      var startLat = cur.lat;
+      var startLng = cur.lng;
+      var angle = (typeof nextHeading === 'number' && !isNaN(nextHeading)) ? Math.round(nextHeading) : 0;
+      var rotator = document.querySelector('.topdown-rotator');
+      if (rotator && typeof nextHeading === 'number' && !isNaN(nextHeading)) {
+        rotator.style.transform = 'rotate(' + angle + 'deg)';
+      }
+      var dLat = nextLat - startLat;
+      var dLng = nextLng - startLng;
+      if (Math.abs(dLat) < 0.000002 && Math.abs(dLng) < 0.000002) {
+        return;
+      }
+      if (Math.abs(dLat) > 0.05 || Math.abs(dLng) > 0.05 || typeof requestAnimationFrame !== 'function') {
+        riderMarker.setLatLng([nextLat, nextLng]);
+        realRider = [nextLat, nextLng];
+        return;
+      }
+      var t0 = Date.now();
+      var dur = 600;
+      function frame() {
+        var p = Math.min(1, (Date.now() - t0) / dur);
+        var e = 1 - Math.pow(1 - p, 3);
+        var lat = startLat + dLat * e;
+        var lng = startLng + dLng * e;
+        riderMarker.setLatLng([lat, lng]);
+        realRider = [lat, lng];
+        if (p < 1) {
+          liveAnimFrame = requestAnimationFrame(frame);
+        } else {
+          liveAnimFrame = null;
+        }
+      }
+      liveAnimFrame = requestAnimationFrame(frame);
+    }
+
+    window.addEventListener('message', function(e) {
+      var msg = e && e.data;
+      if (!msg) return;
+      if (typeof msg === 'string') {
+        try { msg = JSON.parse(msg); } catch (err) { return; }
+      }
+      if (msg && msg.type === 'UPDATE_RIDER_POS' && typeof msg.lat === 'number' && typeof msg.lng === 'number') {
+        smoothMoveRider(msg.lat, msg.lng, msg.heading);
+      }
+    });
+
     // Map automatically fits bounds to rider and destination
   </script>
 </body>
@@ -468,13 +581,12 @@ export function RealTimeRiderMap({
     pickupAddress,
     dropAddress,
     vehicleType,
-    deviceGps.lat,
-    deviceGps.lng,
   ]);
 
   return (
     <View style={styles.mapContainer}>
       <DumriMapWebView
+        ref={mapWebViewRef}
         title="Google Maps Real Device GPS Rider"
         html={googleMapHtml}
         style={{ width: '100%', height: '100%' }}

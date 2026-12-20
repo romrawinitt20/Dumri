@@ -576,8 +576,8 @@ export function InAppNavigationMap({
         }
         const st = spokenStagesRef.current[maneuverKey];
 
-        // Stage 3 (Urgent Immediate Turn <= 55m): "เลี้ยวขวา เข้าสู่ ... จากนั้น เลี้ยวซ้าย"
-        if (turnDistM <= 55 && turnDistM > 6 && !st.immediate) {
+        // Stage 3 (Urgent Immediate Turn <= 85m): "เลี้ยวขวา เข้าสู่ ... จากนั้น เลี้ยวซ้าย"
+        if (turnDistM <= 85 && turnDistM > 6 && !st.immediate) {
           st.immediate = true;
           st.medium = true;
           st.far = true;
@@ -592,8 +592,8 @@ export function InAppNavigationMap({
           });
           speakNavRef.current(phrase, 'urgent');
         }
-        // Stage 2 (Medium Prep 65m–180m): "อีก 150 เมตร เตรียมเลี้ยวขวา เข้าสู่ ..."
-        else if (turnDistM <= 180 && turnDistM > 65 && !st.medium) {
+        // Stage 2 (Medium Prep 86m–240m): "อีก 150 เมตร เตรียมเลี้ยวขวา เข้าสู่ ..."
+        else if (turnDistM <= 240 && turnDistM > 85 && !st.medium) {
           st.medium = true;
           st.far = true;
           const phrase = buildTurnStageSpeech({
@@ -605,8 +605,8 @@ export function InAppNavigationMap({
           });
           speakNavRef.current(phrase, 'normal');
         }
-        // Stage 1 (Far Preview 220m–550m): "อีก 500 เมตร เลี้ยวขวา เข้าสู่ ..."
-        else if (turnDistM <= 550 && turnDistM > 220 && !st.far) {
+        // Stage 1 (Far Preview 241m–550m): "อีก 400 เมตร เลี้ยวขวา เข้าสู่ ..."
+        else if (turnDistM <= 550 && turnDistM > 240 && !st.far) {
           st.far = true;
           const phrase = buildTurnStageSpeech({
             stage: 'far',
@@ -659,6 +659,19 @@ export function InAppNavigationMap({
     setArrivalConfirmed(false);
     spokenStagesRef.current = {};
   }, [effectiveTarget, orderNo]);
+
+  // Sync live 2D driving camera + wake lock when parent triggers navigation (e.g. pickup photo auto-advance)
+  useEffect(() => {
+    if (isNavigating && !isDrivingMode) {
+      primeGoogleMapsAudio();
+      setIsDrivingMode(true);
+      if (mapWebViewRef.current) {
+        try {
+          mapWebViewRef.current.postMessage({ type: 'START_LIVE_GPS_NAV' });
+        } catch {}
+      }
+    }
+  }, [isNavigating]);
 
   // Stop voice TTS and release wake lock cleanly when unmounting navigation view
   useEffect(() => {
@@ -837,27 +850,23 @@ export function InAppNavigationMap({
     }
     .rider-pulse {
       position: absolute;
-      width: 48px;
-      height: 48px;
+      width: 44px;
+      height: 44px;
       border-radius: 50%;
-      background: rgba(22, 163, 74, 0.25);
-      border: 2px solid #16A34A;
+      background: rgba(37, 99, 235, 0.2);
+      border: 1.5px solid rgba(37, 99, 235, 0.55);
       animation: riderPulseAnim 2s infinite ease-out;
     }
     .rider-badge {
-      width: 36px;
-      height: 36px;
-      border-radius: 18px;
-      background: #16A34A;
-      border: 2.5px solid #FFFFFF;
+      width: 56px;
+      height: 56px;
       display: flex;
       align-items: center;
       justify-content: center;
-      box-shadow: 0 4px 12px rgba(0,0,0,0.3);
-      font-size: 18px;
       position: relative;
       z-index: 2;
-      transition: transform 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+      transform-origin: 50% 50%;
+      will-change: transform;
     }
     @keyframes riderPulseAnim {
       0% { transform: scale(0.6); opacity: 1; }
@@ -997,6 +1006,7 @@ export function InAppNavigationMap({
     var targetLng = ${targetLng};
     var targetTitle = ${targetTitleJson};
     var isCustomerStage = ${!isShop};
+    var isMotorcycleMode = ${vehicleType !== 'car' ? 'true' : 'false'};
     var shopLat = ${shopLat};
     var shopLng = ${shopLng};
     var initialRiderDeskLat = ${initialOriginLat};
@@ -1044,14 +1054,55 @@ export function InAppNavigationMap({
       autoFollow = false;
     });
 
-    // Rider Marker with custom animated vehicle badge matching bike/car
+    // Crisp 2D Google Maps-style Directional Navigation Arrow Puck (white ring + #2563EB chevron + heading beam cone)
+    var puckSvg = '<svg width="56" height="56" viewBox="0 0 56 56" fill="none">' +
+      '<defs><linearGradient id="beam" x1="28" y1="28" x2="28" y2="2" gradientUnits="userSpaceOnUse">' +
+      '<stop offset="0%" stop-color="#2563EB" stop-opacity="0.34"/>' +
+      '<stop offset="100%" stop-color="#2563EB" stop-opacity="0"/>' +
+      '</linearGradient></defs>' +
+      '<path d="M28 28 L12 4 A28 28 0 0 1 44 4 Z" fill="url(#beam)"/>' +
+      '<circle cx="28" cy="28" r="15" fill="#FFFFFF" stroke="rgba(15,23,42,0.16)" stroke-width="1.5"/>' +
+      '<circle cx="28" cy="28" r="12" fill="#2563EB"/>' +
+      '<path d="M28 19 L34 33 L28 30 L22 33 Z" fill="#FFFFFF"/>' +
+      '</svg>';
     var riderIcon = L.divIcon({
       className: '',
-      html: '<div class="rider-container"><div class="rider-pulse"></div><div id="rider-badge" class="rider-badge">${vehicleIcon}</div></div>',
-      iconSize: [48, 48],
-      iconAnchor: [24, 24]
+      html: '<div class="rider-container"><div class="rider-pulse"></div><div id="rider-badge" class="rider-badge">' + puckSvg + '</div></div>',
+      iconSize: [56, 56],
+      iconAnchor: [28, 28]
     });
     var riderMarker = L.marker([riderLat, riderLng], { icon: riderIcon, zIndexOffset: 1000 }).addTo(map);
+    var riderAnimFrame = null;
+    function animateRiderMarkerTo(nextLat, nextLng, durationMs) {
+      if (riderAnimFrame) {
+        cancelAnimationFrame(riderAnimFrame);
+        riderAnimFrame = null;
+      }
+      var cur = riderMarker.getLatLng();
+      var startLat = cur.lat;
+      var startLng = cur.lng;
+      var moveDist = calculateDistanceM(startLat, startLng, nextLat, nextLng);
+      if (moveDist < 0.3 || moveDist > 500 || typeof requestAnimationFrame !== 'function') {
+        riderMarker.setLatLng([nextLat, nextLng]);
+        return;
+      }
+      var dur = durationMs || 550;
+      var t0 = Date.now();
+      function step() {
+        var p = Math.min(1, (Date.now() - t0) / dur);
+        var e = 1 - Math.pow(1 - p, 3);
+        riderMarker.setLatLng([
+          startLat + (nextLat - startLat) * e,
+          startLng + (nextLng - startLng) * e
+        ]);
+        if (p < 1) {
+          riderAnimFrame = requestAnimationFrame(step);
+        } else {
+          riderAnimFrame = null;
+        }
+      }
+      riderAnimFrame = requestAnimationFrame(step);
+    }
 
     // Target Custom Icon (Clean pin without text bubble)
     var targetIcon = L.divIcon({
@@ -1166,9 +1217,9 @@ export function InAppNavigationMap({
       }
       var badge = document.getElementById('rider-badge');
       if (badge && typeof bearingDeg === 'number' && !isNaN(bearingDeg)) {
-        // Screen-relative heading: when the map is rotated heading-up the scooter points straight up
+        // Screen-relative heading: 0 deg SVG arrow faces straight up when map rotates heading-up
         var screenHeading = bearingDeg - mapHeadingDeg;
-        badge.style.transform = 'rotate(' + Math.round(screenHeading - 45) + 'deg)';
+        badge.style.transform = 'rotate(' + Math.round(screenHeading) + 'deg)';
       }
     }
 
@@ -1638,15 +1689,178 @@ export function InAppNavigationMap({
       });
     }
 
-    // Fetch real street road routing from OSRM (with roundabout exit + arrival side + auto-reroute signal)
+    // Decode Valhalla polyline6 shape into Leaflet [lat, lng] array
+    function decodePolyline6(encoded) {
+      var pts = [];
+      var idx = 0, lat = 0, lng = 0;
+      while (idx < encoded.length) {
+        var b, shift = 0, result = 0;
+        do {
+          b = encoded.charCodeAt(idx++) - 63;
+          result |= (b & 0x1f) << shift;
+          shift += 5;
+        } while (b >= 0x20 && idx < encoded.length);
+        lat += (result & 1) ? ~(result >> 1) : (result >> 1);
+        shift = 0; result = 0;
+        do {
+          b = encoded.charCodeAt(idx++) - 63;
+          result |= (b & 0x1f) << shift;
+          shift += 5;
+        } while (b >= 0x20 && idx < encoded.length);
+        lng += (result & 1) ? ~(result >> 1) : (result >> 1);
+        pts.push([lat / 1e6, lng / 1e6]);
+      }
+      return pts;
+    }
+
+    function parseValhallaManeuver(vType, roadName, exitNum) {
+      var t = 'straight';
+      var mod = '';
+      if (vType === 4 || vType === 5 || vType === 6) {
+        t = 'arrive';
+        if (vType === 5) mod = 'right';
+        if (vType === 6) mod = 'left';
+      } else if (vType === 1 || vType === 2 || vType === 3) {
+        t = 'depart';
+      } else if (vType === 26 || vType === 27) {
+        t = 'roundabout';
+      } else if (vType === 15) {
+        t = 'turn'; mod = 'left';
+      } else if (vType === 14) {
+        t = 'turn'; mod = 'sharp left';
+      } else if (vType === 16 || vType === 18) {
+        t = 'turn'; mod = 'slight left';
+      } else if (vType === 10) {
+        t = 'turn'; mod = 'right';
+      } else if (vType === 11) {
+        t = 'turn'; mod = 'sharp right';
+      } else if (vType === 9 || vType === 19) {
+        t = 'turn'; mod = 'slight right';
+      } else if (vType === 12 || vType === 13) {
+        t = 'turn'; mod = 'uturn';
+      } else if (vType === 20 || vType === 21) {
+        t = 'off ramp'; mod = vType === 21 ? 'left' : 'right';
+      } else if (vType === 23 || vType === 24) {
+        t = 'fork'; mod = vType === 24 ? 'left' : 'right';
+      } else if (vType === 25) {
+        t = 'merge';
+      }
+      var p = parseManeuver(t, mod, roadName, exitNum);
+      return { maneuverType: t, maneuverModifier: mod, arrow: p.arrow, shortAction: p.shortAction, text: p.text };
+    }
+
+    function formatThaiRoadLabel(rawName) {
+      var clean = (rawName || '').trim();
+      if (!clean) return '';
+      var hasPrefix = /^(ถนน|ถ\.|ซอย|ซ\.|ทางหลวง|ทล\.|สะพาน)/.test(clean);
+      return hasPrefix ? clean : ('ถนน ' + clean);
+    }
+
+    // Primary routing for Motorcycle (Valhalla avoids highways/tolls); Car & fallback use OSRM
     function fetchAndDrawRoute(isReroute) {
       if (isFetchingRoute) return;
       isFetchingRoute = true;
+      if (isMotorcycleMode) {
+        fetchValhallaMotorcycleRoute(isReroute);
+      } else {
+        fetchOsrmRoute(isReroute);
+      }
+    }
+
+    function fetchValhallaMotorcycleRoute(isReroute) {
+      var controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      var timeoutId = setTimeout(function() {
+        try { if (controller) controller.abort(); } catch (e) {}
+      }, 5500);
+      var payload = {
+        locations: [
+          { lat: riderLat, lon: riderLng },
+          { lat: targetLat, lon: targetLng }
+        ],
+        costing: 'motorcycle',
+        costing_options: {
+          motorcycle: {
+            use_highways: 0.0,
+            use_tolls: 0.0,
+            use_tracks: 0.25
+          }
+        },
+        directions_options: { language: 'th-TH', units: 'kilometers' }
+      };
+
+      fetch('https://valhalla1.openstreetmap.de/route', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: controller ? controller.signal : undefined
+      })
+        .then(function(res) {
+          if (!res.ok) throw new Error('valhalla_http_' + res.status);
+          return res.json();
+        })
+        .then(function(json) {
+          clearTimeout(timeoutId);
+          var leg = json && json.trip && json.trip.legs && json.trip.legs[0];
+          if (!leg || !leg.shape) throw new Error('valhalla_empty');
+          var coords = decodePolyline6(leg.shape);
+          if (!coords || coords.length < 2) throw new Error('valhalla_short');
+
+          if (routeRetryTimer) {
+            clearTimeout(routeRetryTimer);
+            routeRetryTimer = null;
+          }
+          isFetchingRoute = false;
+          isDirectFallback = false;
+          arriveModifier = '';
+          totalDistanceM = (leg.summary && leg.summary.length ? leg.summary.length * 1000 : 0);
+          totalDurationS = (leg.summary && leg.summary.time ? leg.summary.time : 0);
+          fullRouteCoords = coords;
+
+          var maneuvers = Array.isArray(leg.maneuvers) ? leg.maneuvers : [];
+          routeSteps = maneuvers.map(function(m) {
+            var streetArr = Array.isArray(m.street_names) ? m.street_names : [];
+            var roadName = formatThaiRoadLabel(streetArr[0] || '');
+            var exitNum = typeof m.roundabout_exit_count === 'number' ? m.roundabout_exit_count : null;
+            var vType = typeof m.type === 'number' ? m.type : 0;
+            var p = parseValhallaManeuver(vType, roadName, exitNum);
+            if (p.maneuverType === 'arrive' && p.maneuverModifier) {
+              arriveModifier = p.maneuverModifier;
+            }
+            var idx = Math.max(0, Math.min(coords.length - 1, Math.round(m.begin_shape_index || 0)));
+            return {
+              maneuverType: p.maneuverType,
+              maneuverModifier: p.maneuverModifier,
+              roundaboutExit: exitNum,
+              maneuverIcon: p.arrow,
+              shortAction: p.shortAction,
+              maneuverArrow: p.text,
+              roadName: roadName,
+              maneuverDesc: roadName || ('มุ่งหน้าสู่ ' + targetTitle),
+              distanceM: Math.round((m.length || 0) * 1000),
+              durationS: Math.round(m.time || 0),
+              lanes: null,
+              location: coords[idx]
+            };
+          });
+
+          renderPolylines(fullRouteCoords, Boolean(isReroute));
+          if (isReroute) {
+            sendToParent({ type: 'NAV_REROUTE_READY' });
+          }
+        })
+        .catch(function() {
+          clearTimeout(timeoutId);
+          fetchOsrmRoute(isReroute);
+        });
+    }
+
+    // Fallback street routing from OSRM (with roundabout exit + arrival side + auto-reroute signal)
+    function fetchOsrmRoute(isReroute) {
       var osrmUrl = 'https://router.project-osrm.org/route/v1/driving/' + riderLng + ',' + riderLat + ';' + targetLng + ',' + targetLat + '?overview=full&geometries=geojson&steps=true';
       var controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
       var timeoutId = setTimeout(function() {
         try { if (controller) controller.abort(); } catch (e) {}
-      }, 8000);
+      }, 7000);
 
       fetch(osrmUrl, controller ? { signal: controller.signal } : undefined)
         .then(function(res) { return res.json(); })
@@ -1672,12 +1886,7 @@ export function InAppNavigationMap({
             // Extract real road steps with Thai maneuvers + roundabout exit numbers
             if (route.legs && route.legs[0] && route.legs[0].steps) {
               routeSteps = route.legs[0].steps.map(function(s) {
-                var rawName = (s.name || '').trim();
-                var roadName = '';
-                if (rawName) {
-                  var hasRoadPrefix = /^(ถนน|ถ\.|ซอย|ซ\.|ทางหลวง|ทล\.|สะพาน)/.test(rawName);
-                  roadName = hasRoadPrefix ? rawName : ('ถนน ' + rawName);
-                }
+                var roadName = formatThaiRoadLabel(s.name || '');
                 var exitNum = s.maneuver && typeof s.maneuver.exit === 'number' ? s.maneuver.exit : null;
                 if (s.maneuver && s.maneuver.type === 'arrive' && s.maneuver.modifier) {
                   arriveModifier = String(s.maneuver.modifier);
@@ -1823,7 +2032,7 @@ export function InAppNavigationMap({
 
       if (fullRouteCoords.length < 2) {
         currentDisplayPos = [lat, lng];
-        riderMarker.setLatLng(currentDisplayPos);
+        animateRiderMarkerTo(lat, lng, 550);
         if (computedBearing !== null) rotateRiderBadge(computedBearing);
         return;
       }
@@ -1831,8 +2040,8 @@ export function InAppNavigationMap({
       var proj = projectPointOntoRoute(lat, lng);
       if (!proj) return;
 
-      // Off-route detection (> 55 meters from road): Emit Thai rerouting voice & auto-reroute via OSRM
-      if (!isDirectFallback && proj.perpDistM > 55 && nowMs - lastRerouteAt > 6000 && !isFetchingRoute) {
+      // Off-route detection (> 40 meters from road, 10s cooldown to avoid API spam): Reroute via Valhalla/OSRM
+      if (!isDirectFallback && proj.perpDistM > 40 && nowMs - lastRerouteAt > 10000 && !isFetchingRoute) {
         lastRerouteAt = nowMs;
         sendToParent({ type: 'NAV_REROUTING' });
         fetchAndDrawRoute(true);
@@ -1845,7 +2054,7 @@ export function InAppNavigationMap({
       currentDisplayPos = [dispLat, dispLng];
       lastSnappedSegIndex = proj.segIndex;
 
-      riderMarker.setLatLng(currentDisplayPos);
+      animateRiderMarkerTo(dispLat, dispLng, 550);
       var liveHeading = computedBearing !== null ? computedBearing : proj.bearing;
       rotateRiderBadge(liveHeading);
 

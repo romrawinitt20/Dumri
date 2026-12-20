@@ -38,6 +38,7 @@ import { LiveCameraModal } from '../../src/components/LiveCameraModal';
 import { callPhoneNumber } from '../../src/utils/phoneCall';
 import { appPermissionsService } from '../../src/services/appPermissionsService';
 import { useRiderLocation } from '../../src/utils/riderLocation';
+import { useRiderLiveNavigationGps } from '../../src/utils/riderNavigationGps';
 import { resolveRiderJobPhase } from '../../src/utils/gpsTrackingPolicy';
 import { CustomerNotificationService } from '../../src/services/customerNotificationService';
 import {
@@ -195,6 +196,18 @@ export default function RiderActiveJobScreen() {
     refreshLocation: refreshRiderGps,
   } = useRiderLocation(activeOrders.length > 0, activeJobPhase);
 
+  // Foreground-only 1-second High-Accuracy GPS stream + 0-DB-write Supabase Realtime Broadcast for active navigation
+  const liveNavGps = useRiderLiveNavigationGps({
+    enabled: activeOrders.length > 0 && viewMode === 'detail',
+    orderId: activeOrder?.id ? Number(activeOrder.id) : null,
+    riderId,
+  });
+  const effectiveRiderCoords = liveNavGps.coords || riderCoords;
+  const effectiveSpeedKmh = liveNavGps.speedKmh ?? riderSpeedKmh;
+  const effectiveHeading = liveNavGps.heading ?? riderHeading;
+  const effectiveHasLiveGps = liveNavGps.hasLiveFix || hasLiveGpsFix;
+  const effectiveIsMock = liveNavGps.isMockLocation || isMockLocation;
+
   useEffect(() => {
     const requestedOrderId = params.orderId ? Number(params.orderId) : undefined;
     const forceDetail = params.view === 'detail' || Boolean(params.acceptedAt);
@@ -259,65 +272,65 @@ export default function RiderActiveJobScreen() {
 
   // Compute live distance between rider GPS and customer drop-off location (real coords only)
   const distanceToCustomerKm = useMemo(() => {
-    if (!activeOrder || !riderCoords?.lat || !riderCoords?.lng) return null;
+    if (!activeOrder || !effectiveRiderCoords?.lat || !effectiveRiderCoords?.lng) return null;
     const dropLat = toCoord(activeOrder.drop_lat ?? activeOrder.customer_lat);
     const dropLng = toCoord(activeOrder.drop_lng ?? activeOrder.customer_lng);
     if (dropLat === null || dropLng === null) return null;
     const R = 6371;
-    const dLat = ((dropLat - riderCoords.lat) * Math.PI) / 180;
-    const dLon = ((dropLng - riderCoords.lng) * Math.PI) / 180;
+    const dLat = ((dropLat - effectiveRiderCoords.lat) * Math.PI) / 180;
+    const dLon = ((dropLng - effectiveRiderCoords.lng) * Math.PI) / 180;
     const a =
       Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-      Math.cos((riderCoords.lat * Math.PI) / 180) *
+      Math.cos((effectiveRiderCoords.lat * Math.PI) / 180) *
         Math.cos((dropLat * Math.PI) / 180) *
         Math.sin(dLon / 2) *
         Math.sin(dLon / 2);
     const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
     return Math.round(R * c * 100) / 100;
-  }, [activeOrder, riderCoords]);
+  }, [activeOrder, effectiveRiderCoords]);
 
   // Compute live distance between rider GPS and shop location (real coords only)
   const distanceToShopKm = useMemo(() => {
-    if (!activeOrder || !riderCoords?.lat || !riderCoords?.lng) return null;
+    if (!activeOrder || !effectiveRiderCoords?.lat || !effectiveRiderCoords?.lng) return null;
     const shopLat = toCoord(activeOrder.pickup_lat ?? activeOrder.merchant_profiles?.lat);
     const shopLng = toCoord(activeOrder.pickup_lng ?? activeOrder.merchant_profiles?.lng);
     if (shopLat === null || shopLng === null) return null;
     const R = 6371;
-    const dLat = ((shopLat - riderCoords.lat) * Math.PI) / 180;
-    const dLon = ((shopLng - riderCoords.lng) * Math.PI) / 180;
+    const dLat = ((shopLat - effectiveRiderCoords.lat) * Math.PI) / 180;
+    const dLon = ((shopLng - effectiveRiderCoords.lng) * Math.PI) / 180;
     const a =
       Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-      Math.cos((riderCoords.lat * Math.PI) / 180) *
+      Math.cos((effectiveRiderCoords.lat * Math.PI) / 180) *
         Math.cos((shopLat * Math.PI) / 180) *
         Math.sin(dLon / 2) *
         Math.sin(dLon / 2);
     const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
     return Math.round(R * c * 100) / 100;
-  }, [activeOrder, riderCoords]);
+  }, [activeOrder, effectiveRiderCoords]);
 
   // Strict Anti-Fraud GPS Verification (NEVER allows null/GPS-off or Fake GPS / Mock Location)
   const customerGpsCheck = useMemo(
     () =>
       verifyStrictGpsProximity({
-        hasLiveGpsFix,
+        hasLiveGpsFix: effectiveHasLiveGps,
         distanceKm: distanceToCustomerKm,
         maxRadiusKm: 0.15,
-        isGpsSuspicious: isGpsSuspicious || isMockLocation,
+        isGpsSuspicious: isGpsSuspicious || effectiveIsMock,
         gpsSuspicionReason,
       }),
-    [hasLiveGpsFix, distanceToCustomerKm, isGpsSuspicious, isMockLocation, gpsSuspicionReason]
+    [effectiveHasLiveGps, distanceToCustomerKm, isGpsSuspicious, effectiveIsMock, gpsSuspicionReason]
   );
 
   const shopGpsCheck = useMemo(
     () =>
       verifyStrictGpsProximity({
-        hasLiveGpsFix,
+        hasLiveGpsFix: effectiveHasLiveGps,
         distanceKm: distanceToShopKm,
         maxRadiusKm: 0.15,
-        isGpsSuspicious: isGpsSuspicious || isMockLocation,
+        isGpsSuspicious: isGpsSuspicious || effectiveIsMock,
         gpsSuspicionReason,
       }),
-    [hasLiveGpsFix, distanceToShopKm, isGpsSuspicious, isMockLocation, gpsSuspicionReason]
+    [effectiveHasLiveGps, distanceToShopKm, isGpsSuspicious, effectiveIsMock, gpsSuspicionReason]
   );
 
   const isCustomerGpsArrived = customerGpsCheck.ok;
@@ -1511,10 +1524,10 @@ export default function RiderActiveJobScreen() {
                     ? 'car'
                     : 'bike'
                 }
-                riderCoords={riderCoords}
+                riderCoords={effectiveRiderCoords}
                 riderLocationName={riderLocationName}
-                riderSpeedKmh={riderSpeedKmh}
-                riderHeading={riderHeading}
+                riderSpeedKmh={effectiveSpeedKmh}
+                riderHeading={effectiveHeading}
                 shopPoint={{
                   title: isRideJob
                     ? 'จุดรับผู้โดยสาร'

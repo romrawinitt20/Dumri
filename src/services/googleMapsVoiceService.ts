@@ -12,7 +12,7 @@
 
 import { Platform } from 'react-native';
 import * as Speech from 'expo-speech';
-import { getExpoSpeechThaiLanguage } from '../utils/speechLocale';
+import { getExpoSpeechThaiLanguage, resolveBestThaiSpeechVoice } from '../utils/speechLocale';
 
 export type NavServiceType = 'food' | 'ride' | 'parcel' | 'mart';
 export type NavVehicleType = 'bike' | 'car';
@@ -27,6 +27,7 @@ interface QueuedSpeechItem {
 const speechQueue: QueuedSpeechItem[] = [];
 let isSpeakingNow = false;
 let activeWatchdogTimer: ReturnType<typeof setTimeout> | null = null;
+let urgentRestartTimer: ReturnType<typeof setTimeout> | null = null;
 let currentNavAudio: any = null;
 let isAudioUnlocked = false;
 let isNativeAudioModeConfigured = false;
@@ -136,22 +137,8 @@ async function resolveBestNativeThaiVoiceId(): Promise<string | undefined> {
   }
   try {
     const voices = await Speech.getAvailableVoicesAsync();
-    const isThai = (v: Speech.Voice) =>
-      (v.language || '').toLowerCase().startsWith('th');
-    const thaiVoices = voices.filter(isThai);
-
-    // Prefer Google Thai network/local high-quality voice first
-    const googleThai = thaiVoices.find((v) => {
-      const n = `${v.name || ''} ${v.identifier || ''}`.toLowerCase();
-      return n.includes('google') || n.includes('th-th-x-');
-    });
-    // Next prefer natural female Thai voices (Kanya on iOS, Premwadee, etc.)
-    const naturalThai = thaiVoices.find((v) => {
-      const n = `${v.name || ''} ${v.identifier || ''}`.toLowerCase();
-      return n.includes('kanya') || n.includes('premwadee') || n.includes('narisa') || n.includes('female');
-    });
-    const chosen = googleThai || naturalThai || thaiVoices[0];
-    cachedNativeThaiVoiceId = chosen?.identifier;
+    const chosenId = resolveBestThaiSpeechVoice(voices);
+    cachedNativeThaiVoiceId = chosenId;
     return cachedNativeThaiVoiceId;
   } catch {
     cachedNativeThaiVoiceId = undefined;
@@ -266,22 +253,53 @@ function speakItemNow(item: QueuedSpeechItem) {
     return;
   }
 
-  // 2. Native Mobile (Android / iOS): Expo Speech with cached Google Thai Voice + Audio Focus
+  // 2. Native Mobile (Android / iOS): Expo Speech with cached Google Thai Voice + automatic voice-less retry
   (async () => {
+    const lang = getExpoSpeechThaiLanguage(Platform.OS);
+    const speakWithoutVoiceFallback = () => {
+      if (settled) return;
+      try {
+        Speech.speak(item.text, {
+          language: lang,
+          rate: 0.98,
+          pitch: 1.0,
+          onDone: doneOnce,
+          onStopped: doneOnce,
+          onError: doneOnce,
+        });
+      } catch {
+        doneOnce();
+      }
+    };
+
     try {
       await configureNativeNavigationAudioMode();
       const voiceId = await resolveBestNativeThaiVoiceId();
-      Speech.speak(item.text, {
-        language: getExpoSpeechThaiLanguage(Platform.OS),
-        voice: voiceId,
-        rate: 1.0,
-        pitch: 1.0,
-        onDone: doneOnce,
-        onStopped: doneOnce,
-        onError: doneOnce,
-      });
+      if (voiceId) {
+        let retriedFallback = false;
+        Speech.speak(item.text, {
+          language: lang,
+          voice: voiceId,
+          rate: 0.98,
+          pitch: 1.0,
+          onDone: doneOnce,
+          onStopped: doneOnce,
+          onError: () => {
+            if (retriedFallback || settled) {
+              doneOnce();
+              return;
+            }
+            retriedFallback = true;
+            // Broken/uninstalled OEM voice ID: clear cache and retry cleanly with language-only
+            cachedNativeThaiVoiceId = undefined;
+            speakWithoutVoiceFallback();
+          },
+        });
+      } else {
+        speakWithoutVoiceFallback();
+      }
     } catch {
-      doneOnce();
+      speakWithoutVoiceFallback();
     }
   })();
 }
@@ -324,9 +342,21 @@ export async function speakGoogleMapsNav(
   lastSpokenAtMs = now;
 
   if (opts.priority === 'override' || opts.priority === 'urgent') {
+    if (urgentRestartTimer) {
+      clearTimeout(urgentRestartTimer);
+      urgentRestartTimer = null;
+    }
     stopActivePlaybackOnly();
     speechQueue.length = 0;
-    speakItemNow({ text: clean, priority: opts.priority, onEnd: opts.onEnd });
+    if (Platform.OS !== 'web') {
+      // Prevent Android TextToSpeech.stop() async race from swallowing the urgent turn announcement
+      urgentRestartTimer = setTimeout(() => {
+        urgentRestartTimer = null;
+        speakItemNow({ text: clean, priority: opts.priority, onEnd: opts.onEnd });
+      }, 60);
+    } else {
+      speakItemNow({ text: clean, priority: opts.priority, onEnd: opts.onEnd });
+    }
     return;
   }
 
@@ -365,6 +395,10 @@ function stopActivePlaybackOnly(): void {
  * หยุดการพูดนำทางและล้างคิวเสียงทั้งหมดทันที
  */
 export function stopGoogleMapsNav(): void {
+  if (urgentRestartTimer) {
+    clearTimeout(urgentRestartTimer);
+    urgentRestartTimer = null;
+  }
   speechQueue.length = 0;
   stopActivePlaybackOnly();
 }
