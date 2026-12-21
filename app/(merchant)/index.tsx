@@ -21,6 +21,7 @@ import { LaundryService } from '../../src/services/laundryService';
 import { useOrderRealtime } from '../../src/hooks/useOrderRealtime';
 import { getMerchantGpTier, calculateMerchantPlatformFee } from '../../src/utils/pricing';
 import { TabIcon, type TabIconName } from '../../src/components/TabIcon';
+import { showQuickToast } from '../../src/components/QuickToastHost';
 import { ReportIssueModal } from '../../src/components/ReportIssueModal';
 import { PartnerHelpGuideModal } from '../../src/components/PartnerHelpGuideModal';
 import { MerchantPrinterPosModal } from '../../src/components/MerchantPrinterPosModal';
@@ -421,13 +422,14 @@ export default function MerchantHomeScreen() {
       setStatusPillText(evalStatus.statusLabel);
       setIsWithinScheduledHours(evalStatus.isWithinScheduledHours);
       setDeviceTimeLabel(evalStatus.deviceTimeHHMM);
-      showAlert(
-        next ? 'เปิดรับออเดอร์แล้ว' : 'ปิดรับออเดอร์ชั่วคราว',
+      showQuickToast(
         next
           ? evalStatus.isManualOverride
-            ? 'เปิดรับออเดอร์นอกเวลาทำการชั่วคราวแล้ว เมื่อถึงรอบเวลาปกติระบบจะปรับตามเวลาเครื่องให้อัตโนมัติ'
-            : 'ลูกค้าในพื้นที่สามารถมองเห็นและสั่งอาหารจากร้านคุณได้ทันที'
-          : 'ร้านของคุณถูกพักรับออเดอร์ชั่วคราว และจะกลับมาเปิดตามเวลาเครื่องในรอบถัดไปอัตโนมัติ'
+            ? 'เปิดรับออเดอร์นอกเวลาทำการชั่วคราวแล้ว ✓'
+            : 'เปิดร้านเรียบร้อยแล้ว ลูกค้าสั่งอาหารได้ทันที ✓'
+          : 'ปิดรับออเดอร์ชั่วคราวแล้ว',
+        next ? 'success' : 'info',
+        2200
       );
     } catch (e: any) {
       showAlert('ไม่สามารถเปลี่ยนสถานะร้านได้', e?.message || 'กรุณาลองใหม่อีกครั้ง');

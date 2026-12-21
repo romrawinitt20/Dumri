@@ -30,6 +30,11 @@ import {
   activateNavigationWakeLock,
   deactivateNavigationWakeLock,
 } from '../utils/navigationWakeLock';
+import {
+  GoogleRouteService,
+  haversineMeters,
+  ARRIVAL_SHORTCIRCUIT_METERS,
+} from '../services/googleRouteService';
 
 function safeInlineJson(val: unknown): string {
   return JSON.stringify(val)
@@ -444,48 +449,124 @@ export function InAppNavigationMap({
     }
   }, [isDrivingMode]);
 
-  // 1-Second Live GPS Pulser & Position Sync (100% real hardware GPS, never mocked)
+  const lastSentGpsRef = useRef<{ lat: number; lng: number; speedKmh: number; ts: number } | null>(null);
+  const isFetchingGoogleRouteRef = useRef<boolean>(false);
+
+  // Fetch official Google Routes API v2 (TWO_WHEELER / DRIVE in Thai) via hardened Edge Function
+  const fetchAndInjectGoogleRoute = useCallback(
+    async (forceReroute = false, overrideOrigin?: { lat: number; lng: number }) => {
+      if (isFetchingGoogleRouteRef.current) return;
+      const origin = overrideOrigin || latestRiderRef.current;
+      const dest = resolvedTargetCoords;
+      if (!origin?.lat || !origin?.lng || !dest?.lat || !dest?.lng) return;
+
+      const straightDist = haversineMeters(origin.lat, origin.lng, dest.lat, dest.lng);
+      if (straightDist <= ARRIVAL_SHORTCIRCUIT_METERS) {
+        try {
+          mapWebViewRef.current?.postMessage({
+            type: 'INJECT_GOOGLE_ROUTE',
+            provider: 'arrived_shortcircuit',
+            distanceMeters: Math.round(straightDist),
+            durationSeconds: 0,
+            coords: [
+              [origin.lat, origin.lng],
+              [dest.lat, dest.lng],
+            ],
+            steps: [],
+            isReroute: forceReroute,
+          });
+        } catch {}
+        return;
+      }
+
+      isFetchingGoogleRouteRef.current = true;
+      try {
+        const res = await GoogleRouteService.fetchRiderRoute({
+          originLat: origin.lat,
+          originLng: origin.lng,
+          destLat: dest.lat,
+          destLng: dest.lng,
+          vehicleType,
+          forceReroute,
+        });
+        if (res && mapWebViewRef.current) {
+          mapWebViewRef.current.postMessage({
+            type: 'INJECT_GOOGLE_ROUTE',
+            provider: res.provider,
+            distanceMeters: res.distanceMeters,
+            durationSeconds: res.durationSeconds,
+            coords: res.coords,
+            steps: res.steps,
+            isReroute: forceReroute,
+          });
+        } else if (mapWebViewRef.current) {
+          mapWebViewRef.current.postMessage({
+            type: 'FALLBACK_OPEN_ROUTE',
+            isReroute: forceReroute,
+          });
+        }
+      } catch {
+        try {
+          mapWebViewRef.current?.postMessage({
+            type: 'FALLBACK_OPEN_ROUTE',
+            isReroute: forceReroute,
+          });
+        } catch {}
+      } finally {
+        isFetchingGoogleRouteRef.current = false;
+      }
+    },
+    [resolvedTargetCoords.lat, resolvedTargetCoords.lng, vehicleType]
+  );
+
+  const fetchAndInjectGoogleRouteRef = useRef(fetchAndInjectGoogleRoute);
+  fetchAndInjectGoogleRouteRef.current = fetchAndInjectGoogleRoute;
+
+  // 1-Second Clock Sync ONLY (eliminates redundant UPDATE_RIDER_COORDS jitter spam when stationary)
   useEffect(() => {
-    const gpsInterval = setInterval(() => {
+    const clockInterval = setInterval(() => {
       const now = new Date();
       setLastLiveSyncTime(
         `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(
           now.getSeconds()
         ).padStart(2, '0')}`
       );
-
-      const latest = latestRiderRef.current;
-      if (latest.lat && latest.lng && mapWebViewRef.current) {
-        try {
-          mapWebViewRef.current.postMessage({
-            type: 'UPDATE_RIDER_COORDS',
-            lat: latest.lat,
-            lng: latest.lng,
-            speedKmh: latest.speedKmh,
-            heading: latest.heading,
-            timestamp: now.getTime(),
-          });
-        } catch {}
-      }
     }, 1000);
 
-    return () => clearInterval(gpsInterval);
+    return () => clearInterval(clockInterval);
   }, [effectiveTarget]);
 
-  // Immediate Live GPS transmitter whenever fresh sensor coordinates arrive
+  // Smart Stationary-Filtered Live GPS transmitter (posts to WebView ONLY on meaningful movement >= 4m or speed >= 5 km/h)
   useEffect(() => {
-    if (riderCoords?.lat && riderCoords?.lng && mapWebViewRef.current) {
-      try {
-        mapWebViewRef.current.postMessage({
-          type: 'UPDATE_RIDER_COORDS',
-          lat: riderCoords.lat,
-          lng: riderCoords.lng,
-          speedKmh: riderSpeedKmh,
-          heading: riderHeading,
-          timestamp: Date.now(),
-        });
-      } catch {}
-    }
+    if (!riderCoords?.lat || !riderCoords?.lng || !mapWebViewRef.current) return;
+    const nowMs = Date.now();
+    const speedVal = typeof riderSpeedKmh === 'number' && Number.isFinite(riderSpeedKmh) ? riderSpeedKmh : 0;
+    const prev = lastSentGpsRef.current;
+    const movedM = prev ? haversineMeters(prev.lat, prev.lng, riderCoords.lat, riderCoords.lng) : Infinity;
+    const shouldSend =
+      !prev ||
+      movedM >= 4 ||
+      (speedVal >= 5 && nowMs - prev.ts >= 900);
+
+    if (!shouldSend) return;
+
+    lastSentGpsRef.current = {
+      lat: riderCoords.lat,
+      lng: riderCoords.lng,
+      speedKmh: speedVal,
+      ts: nowMs,
+    };
+
+    try {
+      mapWebViewRef.current.postMessage({
+        type: 'UPDATE_RIDER_COORDS',
+        lat: riderCoords.lat,
+        lng: riderCoords.lng,
+        speedKmh: riderSpeedKmh,
+        heading: riderHeading,
+        timestamp: nowMs,
+      });
+    } catch {}
   }, [riderCoords?.lat, riderCoords?.lng, riderSpeedKmh, riderHeading, effectiveTarget]);
 
   // Official Google-Style Thai Navigation Voice helper with Priority Queue
@@ -527,9 +608,29 @@ export function InAppNavigationMap({
     }
   }, [effectiveTarget, orderNo, serviceType, shopPoint.name, customerPoint.name]);
 
-  // Handle messages from interactive map WebView (3-Stage Voice Alerts + Reroute + Arrival Side)
+  // Handle messages from interactive map WebView (Google Routes v2 + 3-Stage Voice Alerts + Reroute + Arrival Side)
   const handleMapMessage = useCallback((msg: any) => {
     if (!msg || typeof msg !== 'object') return;
+
+    if (msg.type === 'MAP_READY') {
+      lastSentGpsRef.current = null;
+      fetchAndInjectGoogleRouteRef.current(false);
+      return;
+    }
+
+    if (msg.type === 'REQUEST_GOOGLE_REROUTE') {
+      setIsRerouting(true);
+      spokenStagesRef.current = {};
+      if (voiceEnabledRef.current) {
+        speakNavRef.current(buildReroutingSpeech(), 'urgent', true);
+      }
+      const overrideOrigin =
+        typeof msg.lat === 'number' && typeof msg.lng === 'number'
+          ? { lat: msg.lat, lng: msg.lng }
+          : undefined;
+      fetchAndInjectGoogleRouteRef.current(true, overrideOrigin);
+      return;
+    }
 
     if (msg.type === 'NAV_REROUTING') {
       setIsRerouting(true);
@@ -612,7 +713,7 @@ export function InAppNavigationMap({
         }
         const st = spokenStagesRef.current[maneuverKey];
 
-        // Stage 3 (Urgent Immediate Turn <= 85m): "เลี้ยวขวา เข้าสู่ ... จากนั้น เลี้ยวซ้าย"
+        // Stage 3 (Urgent Immediate Turn <= 85m): speak Google Thai instruction verbatim when available
         if (turnDistM <= 85 && turnDistM > 6 && !st.immediate) {
           st.immediate = true;
           st.medium = true;
@@ -622,13 +723,14 @@ export function InAppNavigationMap({
             distanceM: turnDistM,
             shortAction: msg.shortAction,
             roadName: msg.roadName,
+            googleInstruction: msg.googleInstruction || null,
             roundaboutExit: msg.roundaboutExit,
             nextShortAction: msg.nextShortAction,
             nextDistanceM: msg.nextDistanceM,
           });
           speakNavRef.current(phrase, 'urgent');
         }
-        // Stage 2 (Medium Prep 86m–240m): "อีก 150 เมตร เตรียมเลี้ยวขวา เข้าสู่ ..."
+        // Stage 2 (Medium Prep 86m–240m): "อีก 150 เมตร ..."
         else if (turnDistM <= 240 && turnDistM > 85 && !st.medium) {
           st.medium = true;
           st.far = true;
@@ -637,11 +739,12 @@ export function InAppNavigationMap({
             distanceM: turnDistM,
             shortAction: msg.shortAction,
             roadName: msg.roadName,
+            googleInstruction: msg.googleInstruction || null,
             roundaboutExit: msg.roundaboutExit,
           });
           speakNavRef.current(phrase, 'normal');
         }
-        // Stage 1 (Far Preview 241m–550m): "อีก 400 เมตร เลี้ยวขวา เข้าสู่ ..."
+        // Stage 1 (Far Preview 241m–550m): "อีก 400 เมตร ..."
         else if (turnDistM <= 550 && turnDistM > 240 && !st.far) {
           st.far = true;
           const phrase = buildTurnStageSpeech({
@@ -649,6 +752,7 @@ export function InAppNavigationMap({
             distanceM: turnDistM,
             shortAction: msg.shortAction,
             roadName: msg.roadName,
+            googleInstruction: msg.googleInstruction || null,
             roundaboutExit: msg.roundaboutExit,
           });
           speakNavRef.current(phrase, 'normal');
@@ -759,12 +863,12 @@ export function InAppNavigationMap({
     setArrivalConfirmed(false);
     spokenStagesRef.current = {};
     speakNav(
-      `เริ่มการนำทางด้วยจีพีเอสจริง ${buildTargetIntroSpeech(
+      buildTargetIntroSpeech(
         serviceType,
         effectiveTarget,
         currentTargetPoint.name || 'จุดหมาย',
         realDistanceKmRef.current
-      )}`,
+      ),
       'override',
       true
     );
@@ -1210,12 +1314,23 @@ export function InAppNavigationMap({
     var lastVehicleHeading = 0;
     var isOverviewMode = false;
 
-    // Live GPS history for speed/bearing & off-route detection
+    // Live GPS history, Stationary Deadband & off-route detection (eliminates indoor GPS jitter)
+    var STATIONARY_SPEED_KMH = 5;
+    var STATIONARY_DRIFT_M = 6;
+    var CAMERA_MOVE_THRESHOLD_M = 6;
+    var ARRIVAL_GUARD_M = 40;
     var lastProcessedGpsLat = riderLat;
     var lastProcessedGpsLng = riderLng;
     var lastProcessedGpsTime = Date.now();
+    var lastAnchoredLat = riderLat;
+    var lastAnchoredLng = riderLng;
+    var lastCameraLat = riderLat;
+    var lastCameraLng = riderLng;
+    var smoothedHeading = 0;
     var lastRerouteAt = 0;
     var isFetchingRoute = false;
+    var googleRouteBootTimer = null;
+    var activeRouteProvider = 'pending';
 
     function sendToParent(data) {
       try {
@@ -1663,14 +1778,17 @@ export function InAppNavigationMap({
         : null;
 
       var hudIcon = upcomingStep.maneuverIcon || '⬆️';
+      var cleanGoogleHud = (upcomingStep.googleInstruction || '').split(/\r?\n/)[0].trim();
       var hudArrow = upcomingStep.maneuverType === 'arrive'
         ? 'ตรงไปอีก ' + distTurnText + ' ถึงจุดหมาย'
         : 'อีก ' + distTurnText + ' ' + upcomingStep.shortAction;
-      var hudDesc = upcomingStep.roadName
-        ? 'เข้าสู่ ' + upcomingStep.roadName
-        : 'มุ่งหน้าสู่ ' + targetTitle;
+      var hudDesc = cleanGoogleHud
+        ? cleanGoogleHud
+        : (upcomingStep.roadName
+            ? 'เข้าสู่ ' + upcomingStep.roadName
+            : 'มุ่งหน้าสู่ ' + targetTitle);
       var nextPreview = afterStep
-        ? afterStep.maneuverIcon + ' ' + afterStep.shortAction + (afterStep.roadName ? ' ' + afterStep.roadName : '')
+        ? afterStep.maneuverIcon + ' ' + (afterStep.shortAction || '') + (afterStep.roadName ? ' ' + afterStep.roadName : '')
         : null;
 
       // Place glowing turn indicator dot at upcoming intersection (skip for final arrive pin)
@@ -1689,9 +1807,10 @@ export function InAppNavigationMap({
         type: 'NAV_PROGRESS',
         stepIndex: segIndex,
         totalSteps: fullRouteCoords.length,
-        maneuverId: upcomingIdx + ':' + upcomingStep.shortAction + ':' + (upcomingStep.roadName || ''),
+        maneuverId: upcomingIdx + ':' + upcomingStep.shortAction + ':' + (cleanGoogleHud || upcomingStep.roadName || ''),
         shortAction: upcomingStep.shortAction,
         roadName: upcomingStep.roadName || '',
+        googleInstruction: upcomingStep.googleInstruction || '',
         roundaboutExit: upcomingStep.roundaboutExit || null,
         nextShortAction: afterStep && afterStep.maneuverType !== 'arrive' ? afterStep.shortAction : null,
         nextDistanceM: nextDistM,
@@ -1778,8 +1897,170 @@ export function InAppNavigationMap({
       return hasPrefix ? clean : ('ถนน ' + clean);
     }
 
-    // Primary routing for Motorcycle (Valhalla avoids highways/tolls); Car & fallback use OSRM
+    function parseGoogleManeuverCode(code) {
+      var c = String(code || 'STRAIGHT').toUpperCase();
+      switch (c) {
+        case 'TURN_LEFT': return { arrow: '⬅️', shortAction: 'เลี้ยวซ้าย', type: 'turn', mod: 'left' };
+        case 'TURN_SLIGHT_LEFT': return { arrow: '↖️', shortAction: 'เบี่ยงซ้าย', type: 'turn', mod: 'slight left' };
+        case 'TURN_SHARP_LEFT': return { arrow: '↙️', shortAction: 'เลี้ยวซ้ายหักศอก', type: 'turn', mod: 'sharp left' };
+        case 'TURN_RIGHT': return { arrow: '➡️', shortAction: 'เลี้ยวขวา', type: 'turn', mod: 'right' };
+        case 'TURN_SLIGHT_RIGHT': return { arrow: '↗️', shortAction: 'เบี่ยงขวา', type: 'turn', mod: 'slight right' };
+        case 'TURN_SHARP_RIGHT': return { arrow: '↘️', shortAction: 'เลี้ยวขวาหักศอก', type: 'turn', mod: 'sharp right' };
+        case 'UTURN_LEFT':
+        case 'UTURN_RIGHT': return { arrow: '↩️', shortAction: 'กลับรถ', type: 'turn', mod: 'uturn' };
+        case 'ROUNDABOUT_LEFT':
+        case 'ROUNDABOUT_RIGHT': return { arrow: '🔄', shortAction: 'เข้าวงเวียน', type: 'roundabout', mod: '' };
+        case 'FORK_LEFT': return { arrow: '↖️', shortAction: 'เบี่ยงซ้ายที่ทางแยก', type: 'fork', mod: 'left' };
+        case 'FORK_RIGHT': return { arrow: '↗️', shortAction: 'เบี่ยงขวาที่ทางแยก', type: 'fork', mod: 'right' };
+        case 'RAMP_LEFT': return { arrow: '↖️', shortAction: 'ออกทางลาดซ้าย', type: 'off ramp', mod: 'left' };
+        case 'RAMP_RIGHT': return { arrow: '↗️', shortAction: 'ออกทางลาดขวา', type: 'off ramp', mod: 'right' };
+        case 'MERGE': return { arrow: '⬆️', shortAction: 'เชื่อมเข้าสู่ถนน', type: 'merge', mod: '' };
+        case 'DEPART': return { arrow: '⬆️', shortAction: 'มุ่งหน้าไป', type: 'depart', mod: '' };
+        default: return { arrow: '⬆️', shortAction: 'ตรงไป', type: 'straight', mod: '' };
+      }
+    }
+
+    // <= 40m Instant Arrival Guard (prevents 2.5km campus U-turn detours when already at shop/customer!)
+    function applyImmediateArrivalState(straightDistM) {
+      if (googleRouteBootTimer) { clearTimeout(googleRouteBootTimer); googleRouteBootTimer = null; }
+      if (routeRetryTimer) { clearTimeout(routeRetryTimer); routeRetryTimer = null; }
+      isFetchingRoute = false;
+      isDirectFallback = false;
+      activeRouteProvider = 'arrived_shortcircuit';
+      totalDistanceM = Math.max(0, Math.round(straightDistM || 0));
+      totalDurationS = 0;
+      fullRouteCoords = [[riderLat, riderLng], [targetLat, targetLng]];
+      routeSteps = [];
+
+      if (borderLine) { map.removeLayer(borderLine); borderLine = null; }
+      if (routeLine) { map.removeLayer(routeLine); routeLine = null; }
+      if (nextTurnMarker) { map.removeLayer(nextTurnMarker); nextTurnMarker = null; }
+
+      routeLine = L.polyline(fullRouteCoords, {
+        color: '#137333',
+        weight: 5,
+        opacity: 0.9,
+        dashArray: '6, 8'
+      }).addTo(map);
+
+      currentDisplayPos = [riderLat, riderLng];
+      riderMarker.setLatLng(currentDisplayPos);
+      lastCameraLat = riderLat;
+      lastCameraLng = riderLng;
+      map.setView(currentDisplayPos, 17, { animate: false });
+
+      var chipEl = document.getElementById('gps-chip-text');
+      if (chipEl) chipEl.innerText = 'ถึงจุดหมายแล้ว (0 ม.)';
+      var spdEl = document.getElementById('speedometer');
+      if (spdEl) spdEl.style.display = 'none';
+
+      sendToParent({
+        type: 'NAV_PROGRESS',
+        stepIndex: 0,
+        totalSteps: 1,
+        maneuverId: 'arrive',
+        shortAction: 'ถึงจุดหมาย',
+        roadName: '',
+        googleInstruction: '',
+        roundaboutExit: null,
+        nextShortAction: null,
+        nextDistanceM: null,
+        destinationSide: null,
+        isDirectFallback: false,
+        maneuverIcon: '🎯',
+        maneuverArrow: 'ถึงจุดหมายแล้ว: ' + targetTitle,
+        maneuverDesc: 'ถึงจุดหมายปลายทางเรียบร้อยแล้ว',
+        nextManeuverText: null,
+        distanceM: 0,
+        totalRemainingM: 0,
+        totalRemainingS: 0,
+        speedKmh: 0,
+        hasArrived: true
+      });
+      if (!hasSentArrived) {
+        hasSentArrived = true;
+        sendToParent({ type: 'NAV_ARRIVED', destinationSide: null });
+      }
+    }
+
+    function applyInjectedGoogleRoute(msg) {
+      if (googleRouteBootTimer) { clearTimeout(googleRouteBootTimer); googleRouteBootTimer = null; }
+      if (routeRetryTimer) { clearTimeout(routeRetryTimer); routeRetryTimer = null; }
+      var straightDist = calculateDistanceM(riderLat, riderLng, targetLat, targetLng);
+      if (msg.provider === 'arrived_shortcircuit' || straightDist <= ARRIVAL_GUARD_M) {
+        applyImmediateArrivalState(straightDist);
+        return;
+      }
+      var coords = Array.isArray(msg.coords) ? msg.coords : [];
+      if (coords.length < 2) {
+        fetchAndDrawRoute(Boolean(msg.isReroute));
+        return;
+      }
+
+      isFetchingRoute = false;
+      isDirectFallback = false;
+      activeRouteProvider = 'google_routes_v2';
+      arriveModifier = '';
+      totalDistanceM = Number(msg.distanceMeters || 0);
+      totalDurationS = Number(msg.durationSeconds || 0);
+      fullRouteCoords = coords;
+
+      var rawSteps = Array.isArray(msg.steps) ? msg.steps : [];
+      routeSteps = rawSteps.map(function(s, idx) {
+        var parsed = parseGoogleManeuverCode(s.maneuver);
+        var inst = String(s.instruction || '').trim();
+        if (inst.indexOf('อยู่ทางซ้าย') !== -1) arriveModifier = 'left';
+        else if (inst.indexOf('อยู่ทางขวา') !== -1) arriveModifier = 'right';
+        var firstLine = inst.split(/\r?\n/)[0].trim();
+        var loc = (typeof s.lat === 'number' && typeof s.lng === 'number')
+          ? [s.lat, s.lng]
+          : coords[Math.min(coords.length - 1, idx)];
+        return {
+          maneuverType: parsed.type,
+          maneuverModifier: parsed.mod,
+          roundaboutExit: null,
+          maneuverIcon: parsed.arrow,
+          shortAction: parsed.shortAction,
+          maneuverArrow: firstLine || parsed.shortAction,
+          roadName: '',
+          googleInstruction: inst,
+          maneuverDesc: firstLine || ('มุ่งหน้าสู่ ' + targetTitle),
+          distanceM: Math.round(Number(s.distanceMeters || 0)),
+          durationS: Math.round(Number(s.durationSeconds || 0)),
+          lanes: null,
+          location: loc
+        };
+      });
+
+      routeSteps.push({
+        maneuverType: 'arrive',
+        maneuverModifier: arriveModifier,
+        roundaboutExit: null,
+        maneuverIcon: '🎯',
+        shortAction: 'ถึงจุดหมาย',
+        maneuverArrow: 'ถึงจุดหมายแล้ว: ' + targetTitle,
+        roadName: '',
+        googleInstruction: '',
+        maneuverDesc: 'ถึงจุดหมายปลายทางเรียบร้อยแล้ว',
+        distanceM: 0,
+        durationS: 0,
+        lanes: null,
+        location: [targetLat, targetLng]
+      });
+
+      renderPolylines(fullRouteCoords, Boolean(msg.isReroute));
+      if (msg.isReroute) {
+        sendToParent({ type: 'NAV_REROUTE_READY' });
+      }
+    }
+
+    // Fallback open-source routing (Valhalla avoids highways/tolls; Car & fallback use OSRM)
     function fetchAndDrawRoute(isReroute) {
+      var straightDist = calculateDistanceM(riderLat, riderLng, targetLat, targetLng);
+      if (straightDist <= ARRIVAL_GUARD_M) {
+        applyImmediateArrivalState(straightDist);
+        return;
+      }
       if (isFetchingRoute) return;
       isFetchingRoute = true;
       if (isMotorcycleMode) {
@@ -1994,21 +2275,21 @@ export function InAppNavigationMap({
 
       prepareRouteMetadata();
 
-      // White outline border
+      // Google Maps Navigation Blue outer casing (#1967D2)
       borderLine = L.polyline(coords, {
-        color: '#FFFFFF',
-        weight: 8,
+        color: isDirectFallback ? '#FFFFFF' : '#1967D2',
+        weight: isDirectFallback ? 8 : 11,
         opacity: 0.95,
         lineCap: 'round',
         lineJoin: 'round',
         dashArray: isDirectFallback ? '10, 8' : undefined
       }).addTo(map);
 
-      // Google Maps Navigation Blue real road polyline (or amber dashed line if direct GPS fallback)
+      // Google Maps Navigation Blue inner route stroke (#4285F4)
       routeLine = L.polyline(coords, {
-        color: isDirectFallback ? '#F59E0B' : '#2563EB',
-        weight: 6,
-        opacity: 0.95,
+        color: isDirectFallback ? '#F59E0B' : '#4285F4',
+        weight: isDirectFallback ? 6 : 7,
+        opacity: 1.0,
         lineCap: 'round',
         lineJoin: 'round',
         dashArray: isDirectFallback ? '10, 8' : undefined
@@ -2035,42 +2316,72 @@ export function InAppNavigationMap({
       }
     }
 
-    // 100% Real-Time 1-Second Live GPS Handler:
-    // Reads live GPS hardware position, snaps smoothly onto road, trims passed line behind vehicle,
-    // triggers 3-stage Thai turn alerts, detects arrival (with left/right side), and auto-reroutes if off-route (> 55m)
+    // 100% Real-Time Stationary-Locked GPS Handler:
+    // Enforces strict Stationary Deadband (< 5 km/h & < 6m drift = rock-solid still camera & puck)
+    // and smoothly glides + updates Google Routes v2 off-route (> 45m, 15s cooldown) only when moving!
     function handleLiveGpsUpdate(lat, lng, sensorSpeedKmh, sensorHeading) {
       var movedM = calculateDistanceM(lastProcessedGpsLat, lastProcessedGpsLng, lat, lng);
+      var distFromAnchor = calculateDistanceM(lastAnchoredLat, lastAnchoredLng, lat, lng);
       var nowMs = Date.now();
       var dtSec = Math.max(0.5, (nowMs - lastProcessedGpsTime) / 1000);
       var computedSpeedKmh = (typeof sensorSpeedKmh === 'number' && !isNaN(sensorSpeedKmh) && sensorSpeedKmh >= 0)
         ? sensorSpeedKmh
-        : (movedM > 1.5 ? Math.min(110, Math.round((movedM / dtSec) * 3.6)) : 0);
+        : (movedM > 3 ? Math.min(110, Math.round((movedM / dtSec) * 3.6)) : 0);
 
-      var computedBearing = (typeof sensorHeading === 'number' && !isNaN(sensorHeading) && sensorHeading >= 0)
+      // Strict Stationary Deadband: completely freeze camera, puck & arrow when standing still (eliminates indoor jitter!)
+      var spdEl = document.getElementById('speedometer');
+      if (computedSpeedKmh < STATIONARY_SPEED_KMH && distFromAnchor < STATIONARY_DRIFT_M) {
+        if (spdEl && computedSpeedKmh < 4) {
+          spdEl.style.display = 'none';
+        }
+        var straightNow = calculateDistanceM(lat, lng, targetLat, targetLng);
+        if (straightNow <= ARRIVAL_GUARD_M && !hasSentArrived) {
+          riderLat = lat;
+          riderLng = lng;
+          applyImmediateArrivalState(straightNow);
+        }
+        return;
+      }
+
+      var computedBearing = (typeof sensorHeading === 'number' && !isNaN(sensorHeading) && sensorHeading >= 0 && computedSpeedKmh >= STATIONARY_SPEED_KMH)
         ? sensorHeading
-        : (movedM > 2 ? calculateBearing(lastProcessedGpsLat, lastProcessedGpsLng, lat, lng) : null);
+        : (distFromAnchor >= STATIONARY_DRIFT_M ? calculateBearing(lastAnchoredLat, lastAnchoredLng, lat, lng) : null);
 
       lastProcessedGpsLat = lat;
       lastProcessedGpsLng = lng;
       lastProcessedGpsTime = nowMs;
+      lastAnchoredLat = lat;
+      lastAnchoredLng = lng;
       riderLat = lat;
       riderLng = lng;
 
+      // Instant <= 40m arrival guard
+      var straightDist = calculateDistanceM(lat, lng, targetLat, targetLng);
+      if (straightDist <= ARRIVAL_GUARD_M) {
+        applyImmediateArrivalState(straightDist);
+        return;
+      }
+
       if (fullRouteCoords.length < 2) {
         currentDisplayPos = [lat, lng];
-        animateRiderMarkerTo(lat, lng, 550);
-        if (computedBearing !== null) rotateRiderBadge(computedBearing);
+        animateRiderMarkerTo(lat, lng, 600);
+        if (computedBearing !== null && computedSpeedKmh >= STATIONARY_SPEED_KMH) {
+          var deltaDirect = ((computedBearing - smoothedHeading + 540) % 360) - 180;
+          if (Math.abs(deltaDirect) >= 12) {
+            smoothedHeading = (smoothedHeading + deltaDirect * 0.35 + 360) % 360;
+            rotateRiderBadge(smoothedHeading);
+          }
+        }
         return;
       }
 
       var proj = projectPointOntoRoute(lat, lng);
       if (!proj) return;
 
-      // Off-route detection (> 40 meters from road, 10s cooldown to avoid API spam): Reroute via Valhalla/OSRM
-      if (!isDirectFallback && proj.perpDistM > 40 && nowMs - lastRerouteAt > 10000 && !isFetchingRoute) {
+      // Off-route detection (> 45 meters from road, 15s cooldown to protect Google Routes quota)
+      if (!isDirectFallback && proj.perpDistM > 45 && nowMs - lastRerouteAt > 15000 && !isFetchingRoute) {
         lastRerouteAt = nowMs;
-        sendToParent({ type: 'NAV_REROUTING' });
-        fetchAndDrawRoute(true);
+        sendToParent({ type: 'REQUEST_GOOGLE_REROUTE', lat: lat, lng: lng });
         return;
       }
 
@@ -2080,17 +2391,22 @@ export function InAppNavigationMap({
       currentDisplayPos = [dispLat, dispLng];
       lastSnappedSegIndex = proj.segIndex;
 
-      animateRiderMarkerTo(dispLat, dispLng, 550);
-      var liveHeading = computedBearing !== null ? computedBearing : proj.bearing;
-      rotateRiderBadge(liveHeading);
+      animateRiderMarkerTo(dispLat, dispLng, 600);
+      var targetHeading = computedBearing !== null ? computedBearing : proj.bearing;
+      if (computedSpeedKmh >= STATIONARY_SPEED_KMH && typeof targetHeading === 'number' && !isNaN(targetHeading)) {
+        var deltaH = ((targetHeading - smoothedHeading + 540) % 360) - 180;
+        if (Math.abs(deltaH) >= 12) {
+          smoothedHeading = (smoothedHeading + deltaH * 0.35 + 360) % 360;
+          rotateRiderBadge(smoothedHeading);
+        }
+      }
 
       // Erase passed route line behind the vehicle immediately
       updateRouteTrail(dispLat, dispLng, proj.segIndex, proj.remainingM);
 
-      // Show speedometer when moving
-      var spdEl = document.getElementById('speedometer');
+      // Show speedometer only when genuinely moving (>= 4 km/h)
       if (spdEl) {
-        if (computedSpeedKmh >= 3) {
+        if (computedSpeedKmh >= 4) {
           spdEl.style.display = 'flex';
           document.getElementById('speed-val').innerText = Math.round(computedSpeedKmh);
         } else {
@@ -2098,16 +2414,19 @@ export function InAppNavigationMap({
         }
       }
 
-      // Strict dead-center follow camera on every live GPS tick when locked
-      if (autoFollow && !isOverviewMode) {
-        applyDrivingCamera(currentDisplayPos, liveHeading, computedSpeedKmh, 0.45);
+      // Smooth dead-center follow camera ONLY when rider moved >= 6m from last camera center
+      var distFromCamera = calculateDistanceM(lastCameraLat, lastCameraLng, dispLat, dispLng);
+      if (autoFollow && !isOverviewMode && distFromCamera >= CAMERA_MOVE_THRESHOLD_M) {
+        lastCameraLat = dispLat;
+        lastCameraLng = dispLng;
+        applyDrivingCamera(currentDisplayPos, smoothedHeading, computedSpeedKmh, 0.6);
       }
 
       // Update turn-by-turn HUD & 3-stage Thai voice alerts
       updateProgressAtDistance(proj.traveledM, proj.remainingM, proj.segIndex, computedSpeedKmh);
 
-      // Arrival check (<= 25 meters from target)
-      if (proj.remainingM <= 25 && !hasSentArrived) {
+      // Arrival check (<= 40m straight-line OR <= 25m remaining on route)
+      if ((proj.remainingM <= 25 || straightDist <= ARRIVAL_GUARD_M) && !hasSentArrived) {
         hasSentArrived = true;
         updateRouteTrail(targetLat, targetLng, fullRouteCoords.length - 1, 0);
         sendToParent({
@@ -2184,6 +2503,11 @@ export function InAppNavigationMap({
             if (!map.hasLayer(baseLayer)) baseLayer.addTo(map);
           } catch (err) {}
         }
+      } else if (msg.type === 'INJECT_GOOGLE_ROUTE') {
+        applyInjectedGoogleRoute(msg);
+      } else if (msg.type === 'FALLBACK_OPEN_ROUTE') {
+        if (googleRouteBootTimer) { clearTimeout(googleRouteBootTimer); googleRouteBootTimer = null; }
+        fetchAndDrawRoute(Boolean(msg.isReroute));
       } else if (msg.type === 'UPDATE_RIDER_COORDS') {
         if (msg.lat && msg.lng) {
           handleLiveGpsUpdate(msg.lat, msg.lng, msg.speedKmh, msg.heading);
@@ -2198,6 +2522,7 @@ export function InAppNavigationMap({
         fullPoints: fullRouteCoords.length,
         remainingPoints: remainingPts,
         totalRouteDistM: Math.round(totalRouteDistM),
+        activeRouteProvider: activeRouteProvider,
         isLiveNavActive: isLiveNavActive,
         isDirectFallback: isDirectFallback,
         hasSentArrived: hasSentArrived,
@@ -2209,8 +2534,19 @@ export function InAppNavigationMap({
       };
     };
 
-    // Start loading real road route
-    fetchAndDrawRoute(false);
+    // Request official Google Routes API v2 route from React Native first (or immediate arrival if <= 40m)
+    var initStraightDist = calculateDistanceM(riderLat, riderLng, targetLat, targetLng);
+    if (initStraightDist <= ARRIVAL_GUARD_M) {
+      applyImmediateArrivalState(initStraightDist);
+    } else {
+      sendToParent({ type: 'MAP_READY' });
+      googleRouteBootTimer = setTimeout(function() {
+        googleRouteBootTimer = null;
+        if (activeRouteProvider === 'pending' && !isFetchingRoute) {
+          fetchAndDrawRoute(false);
+        }
+      }, 4000);
+    }
   </script>
 </body>
 </html>`;
@@ -2662,10 +2998,10 @@ export function InAppNavigationMap({
               <Text style={{ fontSize: 22, marginRight: 10 }}>{vehicleType === 'car' ? '🚗' : '🛵'}</Text>
               <View style={{ flex: 1 }}>
                 <Text style={styles.inAppCockpitBtnTitle}>
-                  เริ่มนำทางด้วย GPS จริงในแอป (ขยายจอ + เสียงไทย)
+                  เริ่มนำทางในแอป (Google Maps ไทย • เสียงพูด)
                 </Text>
                 <Text style={styles.inAppCockpitBtnSub}>
-                  ตำแหน่งคุณอยู่ศูนย์กลางจอ • เตือน 3 จังหวะ • คำนวณเส้นทางใหม่ • จอติดตลอด
+                  เส้นทางมอเตอร์ไซค์จาก Google • ล็อกศูนย์กลางนิ่งสนิท • จอติดตลอด
                 </Text>
               </View>
               <View style={styles.cockpitPlayBadge}>
@@ -2917,11 +3253,11 @@ const styles = StyleSheet.create({
     backgroundColor: '#16A34A',
   },
 
-  /* 3. Grab Driver Turn-by-Turn Banner (HUD) */
+  /* 3. Google Maps Emerald Turn-by-Turn Banner (HUD) */
   turnByTurnBanner: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#16A34A',
+    backgroundColor: '#137333',
     paddingHorizontal: 16,
     paddingVertical: 12,
     gap: 12,
@@ -2968,10 +3304,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    marginTop: 3,
-    backgroundColor: 'rgba(0, 0, 0, 0.12)',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
+    marginTop: 4,
+    backgroundColor: '#0D5A27',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
     borderRadius: 6,
     alignSelf: 'flex-start',
   },

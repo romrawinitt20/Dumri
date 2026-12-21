@@ -34,6 +34,7 @@ const FUNCTIONS = [
   { slug: 'dumri-daily-cleanup', verifyJwt: false },
   { slug: 'dumri-send-push', verifyJwt: false },
   { slug: 'dumri-promptpay-qr', verifyJwt: false },
+  { slug: 'dumri-google-route', verifyJwt: false },
   { slug: 'sos-ai-triage', verifyJwt: true },
 ];
 

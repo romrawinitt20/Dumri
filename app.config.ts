@@ -33,6 +33,7 @@ const VARIANT_CONFIG: Record<
     splashBg: string;
     androidPermissions: string[];
     includePrinterPlugin: boolean;
+    includeOrderWakeupPlugin: boolean;
   }
 > = {
   customer: {
@@ -55,6 +56,7 @@ const VARIANT_CONFIG: Record<
       'POST_NOTIFICATIONS',
     ],
     includePrinterPlugin: false,
+    includeOrderWakeupPlugin: false,
   },
   rider: {
     name: 'Dumri Rider',
@@ -77,6 +79,7 @@ const VARIANT_CONFIG: Record<
       'WAKE_LOCK',
     ],
     includePrinterPlugin: false,
+    includeOrderWakeupPlugin: true,
   },
   merchant: {
     name: 'Dumri Merchant',
@@ -105,6 +108,7 @@ const VARIANT_CONFIG: Record<
       'CHANGE_WIFI_MULTICAST_STATE',
     ],
     includePrinterPlugin: true,
+    includeOrderWakeupPlugin: true,
   },
   admin: {
     name: 'DUMRI BACK',
@@ -127,6 +131,7 @@ const VARIANT_CONFIG: Record<
       'POST_NOTIFICATIONS',
     ],
     includePrinterPlugin: false,
+    includeOrderWakeupPlugin: false,
   },
 };
 
@@ -164,6 +169,9 @@ export default ({
   ]);
   if (v.includePrinterPlugin) {
     plugins.push('./plugins/withDumriPrinterPermissions');
+  }
+  if (v.includeOrderWakeupPlugin) {
+    plugins.push('./plugins/withDumriOrderWakeup');
   }
   plugins.push(
     [

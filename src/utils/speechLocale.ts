@@ -14,8 +14,12 @@ export function getExpoSpeechThaiLanguage(os: string): string {
 }
 
 /**
- * Selects the clearest Thai TTS voice available on the device, prioritizing Google Thai,
- * natural female Thai voices, and any `th` / ISO-639-2 `tha` voice.
+ * Selects the clearest Thai TTS voice available on the device, strictly prioritizing:
+ *  1. Google Neural Thai online voice (`th-th-x-mol-network` / `th-th-x-*-network`)
+ *  2. Google Thai local / engine (`th-th-x-mol-local`, `th-th-x-`, `com.google.android.tts`, `google`)
+ *  3. Natural named non-Samsung Thai voices (`kanya`, `premwadee`, `narisa`, `achara`, `female`)
+ *  4. Any non-Samsung Thai voice
+ *  5. First available Thai voice fallback
  */
 export function resolveBestThaiSpeechVoice(
   voices: SpeechVoiceLike[] | null | undefined
@@ -31,14 +35,32 @@ export function resolveBestThaiSpeechVoice(
 
   if (thaiVoices.length === 0) return undefined;
 
-  const googleThai = thaiVoices.find((v) => {
-    const label = `${v.name || ''} ${v.identifier || ''}`.toLowerCase();
-    return label.includes('google') || label.includes('th-th-x-');
-  });
-  if (googleThai?.identifier) return googleThai.identifier;
+  const labelOf = (v: SpeechVoiceLike) => `${v.name || ''} ${v.identifier || ''}`.toLowerCase();
+  const isSamsung = (label: string) => label.includes('samsung') || label.includes('smt');
 
+  // Tier 1: Google Neural Thai network voice
+  const googleNeural = thaiVoices.find((v) => {
+    const label = labelOf(v);
+    return label.includes('th-th-x-mol-network') || /th-th-x-[a-z0-9]+-network/.test(label);
+  });
+  if (googleNeural?.identifier) return googleNeural.identifier;
+
+  // Tier 2: Google Thai local or Google TTS engine
+  const googleLocal = thaiVoices.find((v) => {
+    const label = labelOf(v);
+    return (
+      label.includes('th-th-x-mol-local') ||
+      label.includes('th-th-x-') ||
+      label.includes('com.google.android.tts') ||
+      label.includes('google')
+    );
+  });
+  if (googleLocal?.identifier) return googleLocal.identifier;
+
+  // Tier 3: Natural named non-Samsung Thai voices
   const naturalThai = thaiVoices.find((v) => {
-    const label = `${v.name || ''} ${v.identifier || ''}`.toLowerCase();
+    const label = labelOf(v);
+    if (isSamsung(label)) return false;
     return (
       label.includes('kanya') ||
       label.includes('premwadee') ||
@@ -48,6 +70,10 @@ export function resolveBestThaiSpeechVoice(
     );
   });
   if (naturalThai?.identifier) return naturalThai.identifier;
+
+  // Tier 4: Any non-Samsung Thai voice
+  const nonSamsung = thaiVoices.find((v) => !isSamsung(labelOf(v)));
+  if (nonSamsung?.identifier) return nonSamsung.identifier;
 
   return thaiVoices[0]?.identifier || thaiVoices[0]?.name || undefined;
 }

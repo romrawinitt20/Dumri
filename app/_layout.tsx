@@ -18,6 +18,7 @@ import { purgeLegacyDemoData } from '../src/services/demoStore';
 import { APP_VARIANT_META } from '../src/config/appVariant';
 import { DumriNativeAudioHost } from '../src/components/DumriNativeAudioHost';
 import { DumriMourningIconSync } from '../src/components/DumriMourningIconSync';
+import { QuickToastHost } from '../src/components/QuickToastHost';
 import { checkAndFetchOtaUpdateSilently } from '../src/utils/otaUpdateHelper';
 
 if (Platform.OS === 'web') {
@@ -83,6 +84,7 @@ export default function RootLayout() {
           <CartProvider>
             <DumriNativeAudioHost />
             <DumriMourningIconSync />
+            <QuickToastHost />
             <StatusBar style={APP_VARIANT_META.statusBarStyle} />
             <Stack
               screenOptions={{

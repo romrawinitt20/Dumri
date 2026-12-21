@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Tabs, usePathname, useRouter } from 'expo-router';
+import * as Notifications from 'expo-notifications';
 import {
   AppState,
   Platform,
@@ -22,6 +23,7 @@ import { getSafeTabBarPaddingBottom } from '../../src/hooks/useSafeSheetPadding'
 import {
   OrderVoiceAlertService,
   setupBackgroundAudioAndChannel,
+  stopAlertSequence,
 } from '../../src/services/orderVoiceAlertService';
 import { registerDevicePushToken } from '../../src/services/pushTokenService';
 import { MerchantPrinterPosService } from '../../src/services/merchantPrinterPosService';
@@ -51,8 +53,11 @@ export default function MerchantTabsLayout() {
     route: string;
   } | null>(null);
   const knownOrderIdsRef = useRef<Set<number>>(new Set());
+  const autoPoppedOrderKeysRef = useRef<Set<string>>(new Set());
   const initializedPollRef = useRef(false);
   const bannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pathnameRef = useRef<string>(pathname);
+  pathnameRef.current = pathname;
 
   const hasRealJwt = Boolean(session?.access_token && !session.access_token.startsWith('token-'));
 
@@ -146,6 +151,25 @@ export default function MerchantTabsLayout() {
       return true;
     };
 
+    const autoPopMerchantOrdersIfNeeded = (
+      route: '/(merchant)/orders' | '/(merchant)/laundry',
+      popKey: string
+    ) => {
+      if (!active || !popKey) return;
+      if (autoPoppedOrderKeysRef.current.has(popKey)) return;
+      autoPoppedOrderKeysRef.current.add(popKey);
+      const currPath = String(pathnameRef.current || '');
+      const alreadyThere =
+        route === '/(merchant)/orders'
+          ? currPath.includes('/orders')
+          : currPath.includes('/laundry');
+      if (!alreadyThere) {
+        try {
+          router.push(route as any);
+        } catch {}
+      }
+    };
+
     const fireFoodIncomingAlert = (row: any) => {
       const orderId = Number(row?.id || 0);
       if (orderId > 0) knownOrderIdsRef.current.add(orderId);
@@ -158,6 +182,7 @@ export default function MerchantTabsLayout() {
         `${orderNo}${amountText ? ` • ยอด ${amountText}` : ''} — แตะเพื่อรับออเดอร์`,
         '/(merchant)/orders'
       );
+      autoPopMerchantOrdersIfNeeded('/(merchant)/orders', `food_${orderId || orderNo}`);
       void OrderVoiceAlertService.triggerMerchantOrderAlert(
         {
           id: orderId,
@@ -212,6 +237,7 @@ export default function MerchantTabsLayout() {
                 `${lo.order_no || `#${lid}`} — แตะเพื่อดูรายละเอียด`,
                 '/(merchant)/laundry'
               );
+              autoPopMerchantOrdersIfNeeded('/(merchant)/laundry', `laundry_${lid}`);
               void OrderVoiceAlertService.triggerMerchantOrderAlert(
                 {
                   id: `laundry_${lid}`,
@@ -349,6 +375,7 @@ export default function MerchantTabsLayout() {
               `${row.order_no || `#${lid}`} — แตะเพื่อดูรายละเอียด`,
               '/(merchant)/laundry'
             );
+            autoPopMerchantOrdersIfNeeded('/(merchant)/laundry', `laundry_${lid}`);
             void OrderVoiceAlertService.triggerMerchantOrderAlert(
               {
                 id: `laundry_${lid}`,
@@ -426,11 +453,29 @@ export default function MerchantTabsLayout() {
       }
     });
 
+    // 5. Notification tap deep-link listener (opens Orders/Laundry screen & silences voice)
+    let notifTapSub: { remove?: () => void } | null = null;
+    try {
+      if (Platform.OS !== 'web' && typeof Notifications.addNotificationResponseReceivedListener === 'function') {
+        notifTapSub = Notifications.addNotificationResponseReceivedListener((response) => {
+          const data = (response?.notification?.request?.content?.data || {}) as Record<string, any>;
+          const notifType = String(data?.type || data?.event || '').toLowerCase();
+          stopAlertSequence();
+          if (notifType.includes('laundry') || currentBizType === 'laundry') {
+            router.push('/(merchant)/laundry' as any);
+          } else {
+            router.push('/(merchant)/orders' as any);
+          }
+        });
+      }
+    } catch {}
+
     return () => {
       active = false;
       if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
       clearInterval(pollInterval);
       appStateSub.remove();
+      notifTapSub?.remove?.();
       void supabase.removeChannel(rtChannel);
       unsubscribeNotifs();
       unsubscribeDemo();

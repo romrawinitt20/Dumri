@@ -37,6 +37,7 @@ import {
   type MerchantDaySchedule,
 } from '../../src/services/merchantHoursService';
 import { TabIcon } from '../../src/components/TabIcon';
+import { showQuickToast } from '../../src/components/QuickToastHost';
 import { useMerchantStaffSession } from '../../src/hooks/useMerchantStaffSession';
 import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
 import { makeFontStyle } from '../../src/theme/typography';
@@ -500,13 +501,17 @@ export default function MerchantOrdersScreen() {
       }
 
       const labels: Record<string, string> = {
-        preparing: 'รับออเดอร์และเริ่มจัดเตรียมเรียบร้อยแล้ว',
-        ready_for_pickup: 'เตรียมอาหารเสร็จแล้ว ระบบแจ้งไรเดอร์เข้ามารับทันที',
-        delivered: 'ส่งมอบออเดอร์เรียบร้อยแล้ว',
-        merchant_rejected: 'ยกเลิกออเดอร์และคืนสต็อกเมนูเรียบร้อยแล้ว',
-        cancelled: 'ยกเลิกออเดอร์และคืนสต็อกเมนูเรียบร้อยแล้ว',
+        preparing: 'รับออเดอร์และเริ่มจัดเตรียมแล้ว ✓',
+        ready_for_pickup: 'เตรียมอาหารเสร็จแล้ว แจ้งไรเดอร์ทันที ✓',
+        delivered: 'ส่งมอบออเดอร์เรียบร้อยแล้ว ✓',
+        merchant_rejected: 'ยกเลิกออเดอร์และคืนสต็อกเมนูแล้ว',
+        cancelled: 'ยกเลิกออเดอร์และคืนสต็อกเมนูแล้ว',
       };
-      showAlert('อัปเดตสำเร็จ', labels[newStatus] || 'อัปเดตสถานะคำสั่งซื้อแล้ว');
+      showQuickToast(
+        labels[newStatus] || 'อัปเดตสถานะคำสั่งซื้อแล้ว ✓',
+        newStatus === 'merchant_rejected' || newStatus === 'cancelled' ? 'info' : 'success',
+        2000
+      );
     } catch (err: any) {
       showAlert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถอัปเดตสถานะได้');
     } finally {

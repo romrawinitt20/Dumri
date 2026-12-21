@@ -42,10 +42,24 @@ let lastSpokenAtMs = 0;
 export function formatGoogleMapsThaiNavSpeech(text: string): string {
   if (!text) return '';
 
-  let out = String(text)
+  // Remove Google Maps multi-line road advisories (e.g. "ถนนที่จำกัดการใช้งานเป็นบางช่วง")
+  const filteredLines = String(text)
+    .split(/\r?\n+/)
+    .map((line) => line.trim())
+    .filter(
+      (line) =>
+        line.length > 0 &&
+        !/ถนนที่จำกัดการใช้งาน|ถนนส่วนบุคคล|พื้นที่จำกัดการใช้งาน|ทางเข้าบางส่วนอาจปิด|ถนนที่เก็บค่าผ่านทาง/.test(
+          line
+        )
+    );
+
+  let out = (filteredLines.length > 0 ? filteredLines.join(' ') : String(text))
     // ลบ Unicode Emoji และสัญลักษณ์ลูกศรทั้งหมด
     .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}\uFE0F]/gu, ' ')
-    .replace(/[➡️⬅️⬆️⬇️↗️↘️↖️↙️↔️↕️↪️↩️←→↑↓↖↗↘↙↶🎯🔄🛵🚗🏪📍🔒✅❌⚡]/g, ' ');
+    .replace(/[➡️⬅️⬆️⬇️↗️↘️↖️↙️↔️↕️↪️↩️←→↑↓↖↗↘↙↶🎯🔄🛵🚗🏪📍🔒✅❌⚡]/g, ' ')
+    // ลบคำเทคนิคที่ไม่เป็นธรรมชาติเวลาพูด
+    .replace(/ด้วยจีพีเอสจริง|ด้วย\s*GPS\s*จริง/gi, '');
 
   // 1. ระยะทางกิโลเมตร: แปลงเป็นภาษาพูดไทยลื่นหู
   out = out.replace(/(\d+)\.0\s*กม\.?/g, '$1 กิโลเมตร');
@@ -71,14 +85,18 @@ export function formatGoogleMapsThaiNavSpeech(text: string): string {
     .replace(/สภ\.\s*/g, 'สถานีตำรวจภูธร ')
     .replace(/ปตท\./g, 'ปอ ตอ ทอ')
     .replace(/\b7-?11\b|7-?Eleven/gi, 'เซเว่น อีเลฟเว่น')
+    .replace(/\bHighway\b|\bHwy\.?\b/gi, 'ทางหลวง')
+    .replace(/\bRoad\b|\bRd\.?\b/gi, 'ถนน')
+    .replace(/\bSoi\b|\bAlley\b|\bLane\b/gi, 'ซอย')
     .replace(/(?:^|(?<=[\s,]))ถ\.\s*/g, 'ถนน ')
     .replace(/(?:^|(?<=[\s,]))ซ\.\s*/g, 'ซอย ')
     .replace(/(?:^|(?<=[\s,]))ต\.\s*/g, 'ตำบล ')
     .replace(/(?:^|(?<=[\s,]))อ\.\s*/g, 'อำเภอ ')
     .replace(/(?:^|(?<=[\s,]))จ\.\s*/g, 'จังหวัด ')
-    // คำเชื่อมการนำทาง + กันคำซ้ำ (เช่น "ถนน ทางหลวง" -> "ทางหลวง")
+    // คำเชื่อมการนำทาง + กันคำซ้ำ (เช่น "ถนน ทางหลวง" -> "ทางหลวง", "ถนน ถนน" -> "ถนน")
     .replace(/ถนน\s+ทางหลวง/g, 'ทางหลวง')
-    .replace(/ถนน\s+ถนน/g, 'ถนน')
+    .replace(/(ถนน\s+)+ถนน/g, 'ถนน')
+    .replace(/(ซอย\s+)+ซอย/g, 'ซอย')
     .replace(/ถัดไป:\s*/g, ' จากนั้น ')
     .replace(/[:•|]/g, ' ')
     .replace(/\s+/g, ' ')
@@ -256,12 +274,13 @@ function speakItemNow(item: QueuedSpeechItem) {
   // 2. Native Mobile (Android / iOS): Expo Speech with cached Google Thai Voice + automatic voice-less retry
   (async () => {
     const lang = getExpoSpeechThaiLanguage(Platform.OS);
+    const speechRate = Platform.OS === 'android' ? 1.0 : 0.98;
     const speakWithoutVoiceFallback = () => {
       if (settled) return;
       try {
         Speech.speak(item.text, {
           language: lang,
-          rate: 0.98,
+          rate: speechRate,
           pitch: 1.0,
           onDone: doneOnce,
           onStopped: doneOnce,
@@ -280,7 +299,7 @@ function speakItemNow(item: QueuedSpeechItem) {
         Speech.speak(item.text, {
           language: lang,
           voice: voiceId,
-          rate: 0.98,
+          rate: speechRate,
           pitch: 1.0,
           onDone: doneOnce,
           onStopped: doneOnce,
@@ -404,53 +423,74 @@ export function stopGoogleMapsNav(): void {
 }
 
 /**
- * สร้างประโยคเริ่มต้นการนำทางให้ตรงกับประเภทบริการ (ไม่พูด "รับอาหาร" ในงานเรียกรถผู้โดยสาร!)
+ * สร้างประโยคเริ่มต้นการนำทางภาษาพูดไทยแบบ Google Maps แท้ (ไม่พูดคำเทคนิค)
  */
 export function buildTargetIntroSpeech(
   serviceType: NavServiceType,
   target: 'shop' | 'customer',
   targetName: string,
-  distanceKm: number
+  distanceKm: number,
+  googleInstruction?: string | null
 ): string {
   const safeName = (targetName || '').trim();
   const distText =
     distanceKm >= 1
       ? `${distanceKm.toFixed(1)} กม.`
       : `${Math.max(50, Math.round((distanceKm * 1000) / 10) * 10)} ม.`;
+  const cleanFirstStep = googleInstruction
+    ? formatGoogleMapsThaiNavSpeech(googleInstruction)
+    : '';
+  const stepSuffix = cleanFirstStep ? `, ${cleanFirstStep}` : '';
 
+  let targetLabel = '';
   if (serviceType === 'ride') {
-    return target === 'shop'
-      ? `มุ่งหน้าไปรับผู้โดยสารที่ ${safeName || 'จุดรับผู้โดยสาร'} ระยะทาง ${distText}`
-      : `มุ่งหน้าไปส่งผู้โดยสารที่ ${safeName || 'จุดหมายปลายทาง'} ระยะทาง ${distText}`;
+    targetLabel =
+      target === 'shop'
+        ? `รับผู้โดยสารที่ ${safeName || 'จุดรับผู้โดยสาร'}`
+        : `ส่งผู้โดยสารที่ ${safeName || 'จุดหมายปลายทาง'}`;
+  } else if (serviceType === 'parcel') {
+    targetLabel =
+      target === 'shop'
+        ? `รับพัสดุที่ ${safeName || 'จุดรับพัสดุ'}`
+        : `ส่งพัสดุให้ ${safeName || 'ผู้รับปลายทาง'}`;
+  } else if (serviceType === 'mart') {
+    targetLabel =
+      target === 'shop'
+        ? `ร้านค้า ${safeName || 'ฝากซื้อของ'}`
+        : `ส่งของให้ ${safeName || 'ลูกค้า'}`;
+  } else {
+    targetLabel =
+      target === 'shop'
+        ? `ร้าน ${safeName || 'ร้านอาหาร'}`
+        : `ส่งอาหารให้ ${safeName || 'ลูกค้า'}`;
   }
-  if (serviceType === 'parcel') {
-    return target === 'shop'
-      ? `มุ่งหน้าไปรับพัสดุที่ ${safeName || 'จุดรับพัสดุ'} ระยะทาง ${distText}`
-      : `มุ่งหน้าไปส่งพัสดุให้ ${safeName || 'ผู้รับปลายทาง'} ระยะทาง ${distText}`;
-  }
-  if (serviceType === 'mart') {
-    return target === 'shop'
-      ? `มุ่งหน้าไปร้านค้าเพื่อฝากซื้อของที่ ${safeName || 'ร้านค้า'} ระยะทาง ${distText}`
-      : `มุ่งหน้าไปส่งของฝากซื้อให้ ${safeName || 'ลูกค้า'} ระยะทาง ${distText}`;
-  }
-  return target === 'shop'
-    ? `มุ่งหน้าไปรับอาหารที่ ${safeName || 'ร้านอาหาร'} ระยะทาง ${distText}`
-    : `มุ่งหน้าไปส่งอาหารให้ ${safeName || 'ลูกค้า'} ระยะทาง ${distText}`;
+
+  return `เริ่มนำทางไป${targetLabel} ระยะทางประมาณ ${distText}${stepSuffix}`.trim();
 }
 
 /**
- * สร้างประโยคแจ้งเลี้ยว 3 จังหวะมาตรฐานเจ้าใหญ่ (500 ม. -> 150 ม. -> 40 ม. พร้อมบอกทางออกวงเวียนและโค้งต่อเนื่อง)
+ * สร้างประโยคแจ้งเลี้ยว 3 จังหวะมาตรฐาน Google Maps ไทย (ใช้คำพากย์จริงจาก Google Routes v2 เมื่อมี)
  */
 export function buildTurnStageSpeech(params: {
   stage: 'far' | 'medium' | 'immediate';
   distanceM: number;
   shortAction: string;
   roadName?: string;
+  googleInstruction?: string | null;
   roundaboutExit?: number | null;
   nextShortAction?: string | null;
   nextDistanceM?: number | null;
 }): string {
-  const { stage, distanceM, shortAction, roadName, roundaboutExit, nextShortAction, nextDistanceM } = params;
+  const {
+    stage,
+    distanceM,
+    shortAction,
+    roadName,
+    googleInstruction,
+    roundaboutExit,
+    nextShortAction,
+    nextDistanceM,
+  } = params;
   const roundedM =
     distanceM >= 1000
       ? `${(distanceM / 1000).toFixed(1)} กม.`
@@ -458,11 +498,9 @@ export function buildTurnStageSpeech(params: {
       ? `${Math.round(distanceM / 50) * 50} ม.`
       : `${Math.max(20, Math.round(distanceM / 10) * 10)} ม.`;
 
-  const actionPhrase =
-    roundaboutExit && roundaboutExit > 0
-      ? `เข้าวงเวียน ใช้ทางออกที่ ${roundaboutExit}`
-      : shortAction;
-  const roadSuffix = roadName ? ` เข้าสู่ ${roadName}` : '';
+  const cleanGoogleInst = googleInstruction
+    ? formatGoogleMapsThaiNavSpeech(googleInstruction)
+    : '';
 
   const chainedNext =
     stage === 'immediate' &&
@@ -474,6 +512,19 @@ export function buildTurnStageSpeech(params: {
       ? ` จากนั้น ${nextShortAction}`
       : '';
 
+  if (cleanGoogleInst) {
+    if (stage === 'immediate') {
+      return `${cleanGoogleInst}${chainedNext}`.trim();
+    }
+    return `อีก ${roundedM} ${cleanGoogleInst}`.trim();
+  }
+
+  const actionPhrase =
+    roundaboutExit && roundaboutExit > 0
+      ? `เข้าวงเวียน ใช้ทางออกที่ ${roundaboutExit}`
+      : shortAction;
+  const roadSuffix = roadName ? ` เข้าสู่ ${roadName}` : '';
+
   if (stage === 'immediate') {
     return `${actionPhrase}${roadSuffix}${chainedNext}`.trim();
   }
@@ -484,7 +535,7 @@ export function buildTurnStageSpeech(params: {
 }
 
 /**
- * สร้างประโยคเมื่อถึงจุดหมายพร้อมบอกฝั่งซ้าย/ขวา (เหมือน Google Maps / Grab)
+ * สร้างประโยคเมื่อถึงจุดหมายพร้อมบอกฝั่งซ้าย/ขวา (ภาษาพูดไทยธรรมชาติสไตล์ Google Maps)
  */
 export function buildArrivalSpeech(
   serviceType: NavServiceType,
@@ -494,29 +545,29 @@ export function buildArrivalSpeech(
 ): string {
   const sideText =
     destinationSide === 'left'
-      ? ' จุดหมายอยู่ทางด้านซ้ายมือของคุณ'
+      ? ' ปลายทางอยู่ทางซ้ายมือ'
       : destinationSide === 'right'
-      ? ' จุดหมายอยู่ทางด้านขวามือของคุณ'
+      ? ' ปลายทางอยู่ทางขวามือ'
       : '';
 
   if (serviceType === 'ride') {
     return target === 'shop'
-      ? `ถึงจุดรับผู้โดยสาร ${targetName || ''} แล้ว${sideText}`.trim()
-      : `ถึงจุดหมายปลายทาง ${targetName || ''} แล้ว${sideText} ขอบคุณที่ใช้บริการดำริค่ะ`.trim();
+      ? `ถึงจุดรับผู้โดยสาร ${targetName || ''} แล้วครับ${sideText}`.trim()
+      : `ถึงจุดหมายปลายทาง ${targetName || ''} แล้วครับ${sideText}`.trim();
   }
   if (serviceType === 'parcel') {
     return target === 'shop'
-      ? `ถึงจุดรับพัสดุ ${targetName || ''} แล้ว${sideText}`.trim()
-      : `ถึงจุดส่งพัสดุ ${targetName || ''} แล้ว${sideText}`.trim();
+      ? `ถึงจุดรับพัสดุ ${targetName || ''} แล้วครับ${sideText}`.trim()
+      : `ถึงจุดส่งพัสดุ ${targetName || ''} แล้วครับ${sideText}`.trim();
   }
   if (serviceType === 'mart') {
     return target === 'shop'
-      ? `ถึงร้านฝากซื้อของ ${targetName || ''} แล้ว${sideText}`.trim()
-      : `ถึงจุดส่งของฝากซื้อ ${targetName || ''} แล้ว${sideText}`.trim();
+      ? `ถึงร้าน ${targetName || ''} แล้วครับ${sideText}`.trim()
+      : `ถึงจุดส่งของ ${targetName || ''} แล้วครับ${sideText}`.trim();
   }
   return target === 'shop'
-    ? `ถึงร้านอาหาร ${targetName || ''} แล้ว${sideText}`.trim()
-    : `ถึงจุดส่งลูกค้า ${targetName || ''} แล้ว${sideText}`.trim();
+    ? `ถึงร้าน ${targetName || 'ร้านอาหาร'} แล้วครับ${sideText}`.trim()
+    : `ถึงจุดส่งลูกค้า ${targetName || ''} แล้วครับ${sideText}`.trim();
 }
 
 /**
@@ -547,11 +598,11 @@ export function buildConfirmArrivedSpeech(
 }
 
 export function buildReroutingSpeech(): string {
-  return 'ออกนอกเส้นทาง กำลังคำนวณเส้นทางใหม่';
+  return 'กำลังคำนวณเส้นทางใหม่ครับ';
 }
 
 export function buildRerouteReadySpeech(): string {
-  return 'พบเส้นทางใหม่แล้ว';
+  return 'พบเส้นทางใหม่แล้วครับ';
 }
 
 export function buildGoogleMapsLaunchSpeech(

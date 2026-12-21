@@ -35,6 +35,7 @@ import {
   resolveSmartCoords,
 } from '../../src/components/InAppNavigationMap';
 import { LiveCameraModal } from '../../src/components/LiveCameraModal';
+import { showQuickToast } from '../../src/components/QuickToastHost';
 import { callPhoneNumber } from '../../src/utils/phoneCall';
 import { appPermissionsService } from '../../src/services/appPermissionsService';
 import { useRiderLocation } from '../../src/utils/riderLocation';
@@ -887,7 +888,7 @@ export default function RiderActiveJobScreen() {
           order_no: activeOrder.order_no,
           shop_name: activeOrder.merchant_profiles?.shop_name,
         });
-        showAlert('บันทึกรูปรับอาหารสำเร็จ! 📦', 'บันทึกรูปถ่ายรับของแล้ว กำลังนำทางไปส่งลูกค้าทันที');
+        showQuickToast('บันทึกรูปรับอาหารแล้ว กำลังนำทางไปส่งลูกค้าทันที ✓', 'success', 2200);
       }
 
       if (newStatus === 'delivered') {
@@ -963,10 +964,7 @@ export default function RiderActiveJobScreen() {
         shop_name: activeOrder.merchant_profiles?.shop_name,
       });
 
-      showAlert(
-        '🔔 ส่งแจ้งเตือนเรียบร้อยแล้ว!',
-        'ระบบส่งสัญญาณแจ้งเตือน "ไรเดอร์ใกล้ถึงแล้วในอีก 2 นาที" ไปยังหน้าจอของลูกค้าพร้อมเสียงเตือนแล้ว'
-      );
+      showQuickToast('ส่งสัญญาณแจ้งลูกค้าแล้วว่าใกล้ถึงในอีก 2 นาที ✓', 'success', 2200);
       await loadActiveJobs();
     } catch (err: any) {
       showAlert('ข้อผิดพลาด', err.message);

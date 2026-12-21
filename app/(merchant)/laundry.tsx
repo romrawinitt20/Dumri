@@ -34,6 +34,7 @@ import { CompactSelectDropdown, type SelectOption } from '../../src/components/C
 import { ServiceTileSvgIcon } from '../../src/components/CustomerGrabIcons';
 import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
 import { showAlert } from '../../src/utils/alert';
+import { showQuickToast } from '../../src/components/QuickToastHost';
 import { makeFontStyle } from '../../src/theme/typography';
 
 type TabKey = 'orders' | 'settings';
@@ -256,7 +257,7 @@ export default function MerchantLaundryControlScreen() {
         actualTier: tier,
       });
       await loadAll();
-      showAlert('ส่งแจ้งเตือน QR แล้ว', 'ระบบแจ้งน้ำหนักจริงและ PromptPay QR ให้ลูกค้าชำระก่อนเริ่มหยอดเหรียญแล้ว');
+      showQuickToast('ส่งน้ำหนักจริงและ QR ให้ลูกค้าชำระแล้ว ✓', 'success', 2200);
     } catch (err: any) {
       showAlert('ส่งแจ้งเตือนไม่สำเร็จ', err?.message);
     } finally {
@@ -309,7 +310,7 @@ export default function MerchantLaundryControlScreen() {
       setBusyOrderId(order.id);
       await LaundryService.merchantMarkReadyForReturn(order.id, merchantId, pic.uri, pic.base64);
       await loadAll();
-      showAlert('พร้อมส่งคืนแล้ว', 'ระบบประกาศเรียกไรเดอร์ขาที่ 2 มารับผ้าไปส่งลูกค้าแล้ว');
+      showQuickToast('พร้อมส่งคืนแล้ว แจ้งไรเดอร์มารับทันที ✓', 'success', 2200);
     } catch (err: any) {
       showAlert('อัปเดตพร้อมส่งไม่สำเร็จ', err?.message);
     } finally {

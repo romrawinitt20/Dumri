@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import Constants from 'expo-constants';
 import * as Notifications from 'expo-notifications';
 import * as Speech from 'expo-speech';
 import { Platform, Vibration } from 'react-native';
@@ -28,6 +29,24 @@ export const STORAGE_KEY_RIDER_IS_ONLINE = 'dumri_rider_is_online';
 export const STORAGE_KEY_ALERT_VOLUME = 'dumri_order_alert_volume_v1';
 
 export const ORDER_ALERT_CHANNEL_ID = 'dumri-orders-alert-v2';
+export const ORDER_ALERT_WAKEUP_CHANNEL_ID = 'dumri-orders-alert-v3';
+
+export function hasNativeOrderAlertSound(): boolean {
+  return Boolean((Constants.expoConfig?.extra as Record<string, any> | undefined)?.hasNativeOrderAlertSound);
+}
+
+export function getActiveOrderAlertChannelConfig(): { channelId: string; sound: string } {
+  if (hasNativeOrderAlertSound()) {
+    return {
+      channelId: ORDER_ALERT_WAKEUP_CHANNEL_ID,
+      sound: 'dumri_order_alert.wav',
+    };
+  }
+  return {
+    channelId: ORDER_ALERT_CHANNEL_ID,
+    sound: 'default',
+  };
+}
 
 // Set of recently alerted order keys to prevent duplicate sounds within a short time window
 const recentAlertedOrders = new Map<string, number>();
@@ -43,7 +62,7 @@ let webAudioContext: any = null;
 export async function setupBackgroundAudioAndChannel(): Promise<void> {
   if (isAudioConfigured) return;
 
-  // 1. Configure Android Notification Channel with Maximum priority so it wakes the screen
+  // 1. Configure Android Notification Channels with Maximum priority so it wakes the screen
   try {
     if (Platform.OS === 'android') {
       await Notifications.setNotificationChannelAsync(ORDER_ALERT_CHANNEL_ID, {
@@ -57,6 +76,19 @@ export async function setupBackgroundAudioAndChannel(): Promise<void> {
         enableVibrate: true,
         showBadge: true,
       });
+      if (hasNativeOrderAlertSound()) {
+        await Notifications.setNotificationChannelAsync(ORDER_ALERT_WAKEUP_CHANNEL_ID, {
+          name: 'แจ้งเตือนออเดอร์ใหม่ ดำริ (เสียงพูดไทยเต็มรูปแบบ)',
+          importance: Notifications.AndroidImportance.MAX,
+          vibrationPattern: [0, 500, 200, 500, 200, 500],
+          lightColor: '#FACC15',
+          lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+          bypassDnd: true,
+          sound: 'dumri_order_alert.wav',
+          enableVibrate: true,
+          showBadge: true,
+        });
+      }
     }
   } catch (err: any) {
     console.warn('setNotificationChannelAsync note:', err?.message);
@@ -690,16 +722,17 @@ export class OrderVoiceAlertService {
     const body = `มีออเดอร์ใหม่ ${orderNo} ${amountText} เข้ามาที่ร้านของคุณ กรุณาเปิดตรวจสอบและเตรียมอาหาร`;
 
     try {
+      const ch = getActiveOrderAlertChannelConfig();
       await scheduleLocalNotificationSafe({
         content: {
           title,
           body,
           data: { orderId: order.id, type: 'merchant_new_order' },
-          sound: 'default',
+          sound: ch.sound,
           priority: Notifications.AndroidNotificationPriority.MAX,
           vibrate: [0, 400, 200, 400],
         },
-        trigger: Platform.OS === 'android' ? { channelId: ORDER_ALERT_CHANNEL_ID } : null,
+        trigger: Platform.OS === 'android' ? { channelId: ch.channelId } : null,
       });
     } catch (e: any) {
       console.warn('Merchant push notification warning:', e?.message);
@@ -775,16 +808,17 @@ export class OrderVoiceAlertService {
     const body = `มีงานส่งอาหารใหม่ ${orderNo} ร้าน ${job.shop_name || 'ร้านค้า'} ค่ารอบ ฿${payout} พร้อมให้กดรับงาน`;
 
     try {
+      const ch = getActiveOrderAlertChannelConfig();
       await scheduleLocalNotificationSafe({
         content: {
           title,
           body,
           data: { orderId: job.id, type: 'rider_new_job' },
-          sound: 'default',
+          sound: ch.sound,
           priority: Notifications.AndroidNotificationPriority.MAX,
           vibrate: [0, 400, 200, 400],
         },
-        trigger: Platform.OS === 'android' ? { channelId: ORDER_ALERT_CHANNEL_ID } : null,
+        trigger: Platform.OS === 'android' ? { channelId: ch.channelId } : null,
       });
     } catch (e: any) {
       console.warn('Rider push notification warning:', e?.message);

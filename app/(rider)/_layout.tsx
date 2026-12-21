@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Tabs, useRouter } from 'expo-router';
+import { Tabs, usePathname, useRouter } from 'expo-router';
+import * as Notifications from 'expo-notifications';
 import {
   AppState,
   Platform,
@@ -18,6 +19,7 @@ import { DemoStore } from '../../src/services/demoStore';
 import {
   OrderVoiceAlertService,
   setupBackgroundAudioAndChannel,
+  stopAlertSequence,
 } from '../../src/services/orderVoiceAlertService';
 import { registerDevicePushToken } from '../../src/services/pushTokenService';
 import {
@@ -34,6 +36,9 @@ import { isRoleAllowedInCurrentApp, isSingleRoleApp } from '../../src/config/app
 export default function RiderTabsLayout() {
   const { session, profile, loading, signOut } = useAuth();
   const router = useRouter();
+  const pathname = usePathname();
+  const pathnameRef = useRef<string>(pathname);
+  pathnameRef.current = pathname;
   const insets = useSafeAreaInsets();
   const tabBottomPad = getSafeTabBarPaddingBottom(insets.bottom);
   const tabBarHeight = (Platform.OS === 'ios' ? 70 : 72) + tabBottomPad;
@@ -44,6 +49,7 @@ export default function RiderTabsLayout() {
     kind: 'new_job' | 'food_ready';
   } | null>(null);
   const knownJobIdsRef = useRef<Set<number>>(new Set());
+  const autoPoppedJobIdsRef = useRef<Set<number>>(new Set());
   const alertedFoodReadyIdsRef = useRef<Set<number>>(new Set());
   const initializedPollRef = useRef(false);
   const bannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -122,6 +128,21 @@ export default function RiderTabsLayout() {
       bannerTimerRef.current = setTimeout(() => {
         if (active) setGlobalJobBanner(null);
       }, 15_000);
+
+      // Auto-pop incoming job queue when rider is on Wallet/Profile/Guide tab (never interrupt active-job navigation)
+      if (kind === 'new_job' && id > 0 && !autoPoppedJobIdsRef.current.has(id)) {
+        const currPath = String(pathnameRef.current || '');
+        const isOnNonJobTab =
+          currPath.includes('/wallet') ||
+          currPath.includes('/profile') ||
+          currPath.includes('/guide');
+        if (isOnNonJobTab && !currPath.includes('/active-job')) {
+          autoPoppedJobIdsRef.current.add(id);
+          try {
+            router.push('/(rider)' as any);
+          } catch {}
+        }
+      }
     };
 
     const pollAvailableJobs = async (fromResume = false) => {
@@ -334,37 +355,28 @@ export default function RiderTabsLayout() {
       }
     });
 
-    // 4. 15-second fallback polling + AppState foreground resume catch-up
+    // 4. 15-second fallback polling + AppState foreground resume catch-up (chat subscribed once above — zero leak)
     const pollInterval = setInterval(() => {
       void pollAvailableJobs(false);
-    void markUserNotificationsRead(riderId);
-
-    const refreshUnreadChat = async () => {
-      try {
-        const allOrders = await DemoStore.getOrders();
-        const activeIds = allOrders
-          .filter(
-            (o) =>
-              Number(o.rider_id) === riderId &&
-              !['delivered', 'cancelled', 'merchant_rejected'].includes(o.status)
-          )
-          .map((o) => Number(o.id))
-          .filter((id) => id > 0);
-        const count =
-          activeIds.length > 0
-            ? await OrderChatService.getUnreadCountForRole(activeIds, 'rider')
-            : 0;
-        if (active) setUnreadChatCount(count);
-        void clearDeviceNotificationsAndBadge(count);
-      } catch {
-        void clearDeviceNotificationsAndBadge(0);
-      }
-    };
-    void refreshUnreadChat();
-    const unsubGlobalChat = OrderChatService.subscribeGlobal(() => {
       void refreshUnreadChat();
-    });
     }, 15_000);
+
+    // 5. Notification tap deep-link listener
+    let notifTapSub: { remove?: () => void } | null = null;
+    try {
+      if (Platform.OS !== 'web' && typeof Notifications.addNotificationResponseReceivedListener === 'function') {
+        notifTapSub = Notifications.addNotificationResponseReceivedListener((response) => {
+          const data = (response?.notification?.request?.content?.data || {}) as Record<string, any>;
+          const notifType = String(data?.type || data?.event || '').toLowerCase();
+          stopAlertSequence();
+          if (notifType.includes('food_ready')) {
+            router.push('/(rider)/active-job' as any);
+          } else {
+            router.push('/(rider)' as any);
+          }
+        });
+      }
+    } catch {}
 
     const appStateSub = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'active') {
@@ -381,6 +393,7 @@ export default function RiderTabsLayout() {
       if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
       clearInterval(pollInterval);
       appStateSub.remove();
+      notifTapSub?.remove?.();
       void supabase.removeChannel(rtChannel);
       unsubscribeNotifs();
       unsubscribeDemo();
