@@ -7,6 +7,7 @@ import {
   Platform,
   ActivityIndicator,
   Linking,
+  useWindowDimensions,
 } from 'react-native';
 import { DumriMapWebView } from './DumriMapWebView';
 import { showAlert } from '../utils/alert';
@@ -76,6 +77,8 @@ export interface InAppNavigationMapProps {
   vehicleType?: NavVehicleType;
   /** Called when the rider taps "ถึงแล้ว" (Grab-style "I've arrived") near or at the current target */
   onArrived?: (target: 'shop' | 'customer') => void;
+  /** Called when navigation map enters or leaves expanded fullscreen mode */
+  onFullscreenChange?: (isFullscreen: boolean) => void;
 }
 
 export interface NavStep {
@@ -184,11 +187,13 @@ export function InAppNavigationMap({
   serviceType = 'food',
   vehicleType = 'bike',
   onArrived,
+  onFullscreenChange,
 }: InAppNavigationMapProps) {
+  const { height: winHeight } = useWindowDimensions();
   const [isDrivingMode, setIsDrivingMode] = useState(false);
   const [isRerouting, setIsRerouting] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
-  const [headingUp, setHeadingUp] = useState(true);
+  const [isCenterLocked, setIsCenterLocked] = useState(true);
   const [arrivalConfirmed, setArrivalConfirmed] = useState(false);
   const [lastLiveSyncTime, setLastLiveSyncTime] = useState<string>(() => {
     const now = new Date();
@@ -197,9 +202,40 @@ export function InAppNavigationMap({
     ).padStart(2, '0')}`;
   });
   const [voiceEnabled, setVoiceEnabled] = useState(true);
-  const [mapEngine, setMapEngine] = useState<'interactive' | 'google_embed'>('interactive');
   const [mapLayerStyle, setMapLayerStyle] = useState<'road' | 'satellite'>('road');
   const mapWebViewRef = useRef<any>(null);
+  const onFullscreenChangeRef = useRef(onFullscreenChange);
+  onFullscreenChangeRef.current = onFullscreenChange;
+
+  const setExpandedWithNotify = useCallback((next: boolean) => {
+    setIsExpanded(next);
+    onFullscreenChangeRef.current?.(next);
+  }, []);
+
+  // Re-measure Leaflet map size whenever expanded/inline viewport changes
+  useEffect(() => {
+    const t1 = setTimeout(() => {
+      try {
+        mapWebViewRef.current?.postMessage({ type: 'RESIZE_MAP' });
+      } catch {}
+    }, 180);
+    const t2 = setTimeout(() => {
+      try {
+        mapWebViewRef.current?.postMessage({ type: 'RESIZE_MAP' });
+      } catch {}
+    }, 450);
+    return () => {
+      clearTimeout(t1);
+      clearTimeout(t2);
+    };
+  }, [isExpanded, winHeight]);
+
+  // Ensure parent leaves fullscreen if this component unmounts
+  useEffect(() => {
+    return () => {
+      onFullscreenChangeRef.current?.(false);
+    };
+  }, []);
 
   // Live Navigation State synced every second from REAL hardware GPS
   const [liveNavState, setLiveNavState] = useState<{
@@ -638,6 +674,7 @@ export function InAppNavigationMap({
         destinationSide: destSide,
       }));
       setIsDrivingMode(false);
+      setExpandedWithNotify(false);
       onToggleNavigation?.(false);
       if (voiceEnabledRef.current) {
         speakNavRef.current(
@@ -651,8 +688,10 @@ export function InAppNavigationMap({
           true
         );
       }
+    } else if (msg.type === 'NAV_FOLLOW_CHANGED') {
+      setIsCenterLocked(Boolean(msg.autoFollow));
     }
-  }, [onToggleNavigation]);
+  }, [onToggleNavigation, setExpandedWithNotify]);
 
   // Reset arrival confirmation & voice stages whenever the destination / order changes
   useEffect(() => {
@@ -660,11 +699,13 @@ export function InAppNavigationMap({
     spokenStagesRef.current = {};
   }, [effectiveTarget, orderNo]);
 
-  // Sync live 2D driving camera + wake lock when parent triggers navigation (e.g. pickup photo auto-advance)
+  // Sync live 2D driving camera + wake lock + expanded viewport when parent triggers navigation
   useEffect(() => {
     if (isNavigating && !isDrivingMode) {
       primeGoogleMapsAudio();
       setIsDrivingMode(true);
+      setIsCenterLocked(true);
+      setExpandedWithNotify(true);
       if (mapWebViewRef.current) {
         try {
           mapWebViewRef.current.postMessage({ type: 'START_LIVE_GPS_NAV' });
@@ -687,6 +728,7 @@ export function InAppNavigationMap({
   const handleConfirmArrived = () => {
     setArrivalConfirmed(true);
     setIsDrivingMode(false);
+    setExpandedWithNotify(false);
     onToggleNavigation?.(false);
     speakNav(buildConfirmArrivedSpeech(serviceType, effectiveTarget), 'override', true);
     onArrived?.(effectiveTarget);
@@ -694,17 +736,9 @@ export function InAppNavigationMap({
 
   // Grab-style route overview (whole remaining route, north-up)
   const handleRouteOverview = () => {
+    setIsCenterLocked(false);
     try {
       mapWebViewRef.current?.postMessage({ type: 'OVERVIEW' });
-    } catch {}
-  };
-
-  // Toggle heading-up (direction of travel) vs north-up map orientation
-  const handleToggleOrientation = () => {
-    const next = !headingUp;
-    setHeadingUp(next);
-    try {
-      mapWebViewRef.current?.postMessage({ type: 'SET_ORIENTATION', headingUp: next });
     } catch {}
   };
 
@@ -714,10 +748,12 @@ export function InAppNavigationMap({
     return `${String(eta.getHours()).padStart(2, '0')}:${String(eta.getMinutes()).padStart(2, '0')}`;
   }, [liveNavState.totalRemainingS]);
 
-  // Start 100% REAL GPS Live In-App Navigation (NO fake simulation; locks screen awake!)
+  // Start 100% REAL GPS Live In-App Navigation (NO fake simulation; locks screen awake + auto-expands!)
   const handleStartInAppNavigation = () => {
     primeGoogleMapsAudio();
     setIsDrivingMode(true);
+    setIsCenterLocked(true);
+    setExpandedWithNotify(true);
     onToggleNavigation?.(true);
     setLiveNavState((prev) => ({ ...prev, hasArrived: false, approaching: false }));
     setArrivalConfirmed(false);
@@ -742,6 +778,7 @@ export function InAppNavigationMap({
 
   const handleStopDriving = () => {
     setIsDrivingMode(false);
+    setExpandedWithNotify(false);
     onToggleNavigation?.(false);
     stopGoogleMapsNav();
     if (mapWebViewRef.current) {
@@ -782,6 +819,7 @@ export function InAppNavigationMap({
   };
 
   const handleRecenter = () => {
+    setIsCenterLocked(true);
     if (mapWebViewRef.current) {
       try {
         mapWebViewRef.current.postMessage({ type: 'RECENTER' });
@@ -834,7 +872,6 @@ export function InAppNavigationMap({
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script src="https://unpkg.com/leaflet-rotate@0.2.8/dist/leaflet-rotate-src.js"></script>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body, #map { width: 100%; height: 100%; background: #F8FAFC; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
@@ -1013,24 +1050,21 @@ export function InAppNavigationMap({
     var initialRiderDeskLng = ${initialOriginLng};
 
     var map = L.map('map', {
+      center: [riderLat, riderLng],
+      zoom: 17,
+      maxZoom: 19,
       zoomControl: true,
-      attributionControl: false,
-      rotate: true,
-      bearing: 0,
-      touchRotate: false,
-      rotateControl: false,
-      shiftKeyRotate: false
+      attributionControl: false
     });
-    var canRotateMap = typeof map.setBearing === 'function';
 
     // Google Maps Thai Road tiles (default, matches Customer app) + Satellite hybrid + OSM error fallback
     var roadLayer = L.tileLayer('https://mt{s}.google.com/vt/lyrs=m&x={x}&y={y}&z={z}&hl=th', {
       subdomains: ['0', '1', '2', '3'],
-      maxZoom: 20
+      maxZoom: 19
     });
     var satelliteLayer = L.tileLayer('https://mt{s}.google.com/vt/lyrs=y&x={x}&y={y}&z={z}&hl=th', {
       subdomains: ['0', '1', '2', '3'],
-      maxZoom: 20
+      maxZoom: 19
     });
     var osmFallbackLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19
@@ -1049,9 +1083,28 @@ export function InAppNavigationMap({
     });
     roadLayer.addTo(map);
 
+    map.whenReady(function() {
+      setTimeout(function() {
+        try {
+          map.invalidateSize(false);
+          map.setView(currentDisplayPos, 17, { animate: false });
+        } catch (e) {}
+      }, 150);
+    });
+
+    window.addEventListener('resize', function() {
+      try {
+        map.invalidateSize(false);
+        if (autoFollow && !isOverviewMode) {
+          map.setView(currentDisplayPos, Math.min(18, Math.max(16, map.getZoom() || 17)), { animate: false });
+        }
+      } catch (e) {}
+    });
+
     // Pause autoFollow if rider drags the map manually; Recenter button re-enables it
     map.on('dragstart', function() {
       autoFollow = false;
+      sendToParent({ type: 'NAV_FOLLOW_CHANGED', autoFollow: false });
     });
 
     // Crisp 2D Google Maps-style Directional Navigation Arrow Puck (white ring + #2563EB chevron + heading beam cone)
@@ -1153,10 +1206,8 @@ export function InAppNavigationMap({
     var autoFollow = true;
     var hasSentArrived = false;
 
-    // Grab-style driving camera: heading-up rotation + look-ahead + speed-adaptive zoom
-    var headingUpEnabled = true;
-    var mapHeadingDeg = 0;        // geographic heading currently shown at the top of the screen
-    var lastVehicleHeading = 0;   // latest vehicle heading (deg clockwise from north)
+    // Crisp 2D North-Up map: latest vehicle heading (deg clockwise from north) rotates the SVG arrow puck
+    var lastVehicleHeading = 0;
     var isOverviewMode = false;
 
     // Live GPS history for speed/bearing & off-route detection
@@ -1217,58 +1268,29 @@ export function InAppNavigationMap({
       }
       var badge = document.getElementById('rider-badge');
       if (badge && typeof bearingDeg === 'number' && !isNaN(bearingDeg)) {
-        // Screen-relative heading: 0 deg SVG arrow faces straight up when map rotates heading-up
-        var screenHeading = bearingDeg - mapHeadingDeg;
-        badge.style.transform = 'rotate(' + Math.round(screenHeading) + 'deg)';
+        badge.style.transform = 'rotate(' + Math.round(bearingDeg) + 'deg)';
       }
-    }
-
-    function shortestAngleDelta(fromDeg, toDeg) {
-      return ((toDeg - fromDeg + 540) % 360) - 180;
     }
 
     function zoomForSpeed(speedKmh) {
       if (speedKmh >= 45) return 16;
       if (speedKmh >= 20) return 17;
-      return 18;
+      return 17;
     }
 
-    // Grab-style follow camera: rotate map so travel direction faces up, keep the vehicle in the
-    // lower third of the screen (look-ahead), and zoom out as speed rises
+    // Strict dead-center 2D rider follow camera (no look-ahead offset, pure 2D tile pane)
     function applyDrivingCamera(pos, headingDeg, speedKmh, durationSec) {
       if (!autoFollow || isOverviewMode || !pos) return;
       var heading = typeof headingDeg === 'number' && !isNaN(headingDeg) ? headingDeg : lastVehicleHeading;
       var zoom = zoomForSpeed(speedKmh || 0);
-
-      if (canRotateMap && headingUpEnabled) {
-        // Smoothly turn at most 25° per update to avoid jarring jumps at intersections
-        var delta = shortestAngleDelta(mapHeadingDeg, heading);
-        var step = Math.max(-25, Math.min(25, delta));
-        mapHeadingDeg = (mapHeadingDeg + step + 360) % 360;
-        try { map.setBearing(-mapHeadingDeg); } catch (e) {}
-      } else if (mapHeadingDeg !== 0) {
-        mapHeadingDeg = 0;
-        try { if (canRotateMap) map.setBearing(0); } catch (e) {}
-      }
       rotateRiderBadge(heading);
-
-      // Look-ahead: centre the camera ahead of the vehicle so ~65% of the view shows the road ahead
-      var mapSize = map.getSize();
-      var metersPerPixel = (40075016.686 * Math.cos((pos[0] * Math.PI) / 180)) / Math.pow(2, zoom + 8);
-      var aheadM = metersPerPixel * mapSize.y * 0.22;
-      var hRad = (heading * Math.PI) / 180;
-      var aheadLat = pos[0] + (aheadM * Math.cos(hRad)) / 111320;
-      var aheadLng = pos[1] + (aheadM * Math.sin(hRad)) / (111320 * Math.cos((pos[0] * Math.PI) / 180));
-
-      map.setView([aheadLat, aheadLng], zoom, {
+      map.setView([pos[0], pos[1]], zoom, {
         animate: true,
-        duration: typeof durationSec === 'number' ? durationSec : 0.6
+        duration: typeof durationSec === 'number' ? durationSec : 0.45
       });
     }
 
     function resetCameraNorthUp() {
-      mapHeadingDeg = 0;
-      try { if (canRotateMap) map.setBearing(0); } catch (e) {}
       rotateRiderBadge(lastVehicleHeading);
     }
 
@@ -1992,13 +2014,6 @@ export function InAppNavigationMap({
         dashArray: isDirectFallback ? '10, 8' : undefined
       }).addTo(map);
 
-      if (!isReroute) {
-        var bounds = L.latLngBounds(coords);
-        bounds.extend([riderLat, riderLng]);
-        bounds.extend([targetLat, targetLng]);
-        map.fitBounds(bounds, { padding: [50, 50] });
-      }
-
       // Project initial/current rider coordinates immediately
       var proj = projectPointOntoRoute(riderLat, riderLng);
       if (!proj) return;
@@ -2007,6 +2022,17 @@ export function InAppNavigationMap({
       rotateRiderBadge(proj.bearing);
       updateRouteTrail(proj.snappedLat, proj.snappedLng, proj.segIndex, proj.remainingM);
       updateProgressAtDistance(proj.traveledM, proj.remainingM, proj.segIndex, 0);
+
+      if (!isReroute) {
+        if (isLiveNavActive || autoFollow || totalRouteDistM < 80) {
+          map.setView(currentDisplayPos, zoomForSpeed(0), { animate: false });
+        } else {
+          var bounds = L.latLngBounds(coords);
+          bounds.extend([riderLat, riderLng]);
+          bounds.extend([targetLat, targetLng]);
+          map.fitBounds(bounds, { padding: [55, 55], maxZoom: 17 });
+        }
+      }
     }
 
     // 100% Real-Time 1-Second Live GPS Handler:
@@ -2072,9 +2098,9 @@ export function InAppNavigationMap({
         }
       }
 
-      // Grab-style follow camera (heading-up + look-ahead + speed zoom) while driving
-      if (autoFollow && (isLiveNavActive || movedM >= 1.5)) {
-        applyDrivingCamera(currentDisplayPos, liveHeading, computedSpeedKmh, 0.8);
+      // Strict dead-center follow camera on every live GPS tick when locked
+      if (autoFollow && !isOverviewMode) {
+        applyDrivingCamera(currentDisplayPos, liveHeading, computedSpeedKmh, 0.45);
       }
 
       // Update turn-by-turn HUD & 3-stage Thai voice alerts
@@ -2104,9 +2130,10 @@ export function InAppNavigationMap({
         isLiveNavActive = true;
         isOverviewMode = false;
         autoFollow = true;
-        headingUpEnabled = true;
         hasSentArrived = false;
-        applyDrivingCamera(currentDisplayPos, lastVehicleHeading, 25, 0.5);
+        sendToParent({ type: 'NAV_FOLLOW_CHANGED', autoFollow: true });
+        try { map.invalidateSize(false); } catch (err) {}
+        applyDrivingCamera(currentDisplayPos, lastVehicleHeading, 0, 0.4);
         if (isDirectFallback && !isFetchingRoute) {
           fetchAndDrawRoute(false);
         }
@@ -2114,34 +2141,35 @@ export function InAppNavigationMap({
         isLiveNavActive = false;
         isOverviewMode = true;
         autoFollow = false;
+        sendToParent({ type: 'NAV_FOLLOW_CHANGED', autoFollow: false });
         resetCameraNorthUp();
         var remStop = routeLine ? routeLine.getLatLngs() : [];
         var stopBounds = L.latLngBounds(remStop.length ? remStop : [currentDisplayPos]);
         stopBounds.extend(currentDisplayPos);
         stopBounds.extend([targetLat, targetLng]);
-        map.fitBounds(stopBounds, { padding: [50, 50], animate: true });
+        map.fitBounds(stopBounds, { padding: [55, 55], maxZoom: 17, animate: true });
       } else if (msg.type === 'RECENTER') {
         isOverviewMode = false;
         autoFollow = true;
-        applyDrivingCamera(currentDisplayPos, lastVehicleHeading, 0, 0.5);
+        sendToParent({ type: 'NAV_FOLLOW_CHANGED', autoFollow: true });
+        applyDrivingCamera(currentDisplayPos, lastVehicleHeading, 0, 0.4);
       } else if (msg.type === 'OVERVIEW') {
         isOverviewMode = true;
         autoFollow = false;
+        sendToParent({ type: 'NAV_FOLLOW_CHANGED', autoFollow: false });
         resetCameraNorthUp();
         var remaining = routeLine ? routeLine.getLatLngs() : [];
         var ovBounds = L.latLngBounds(remaining.length ? remaining : [currentDisplayPos]);
         ovBounds.extend(currentDisplayPos);
         ovBounds.extend([targetLat, targetLng]);
-        map.fitBounds(ovBounds, { padding: [50, 50], animate: true });
-      } else if (msg.type === 'SET_ORIENTATION') {
-        headingUpEnabled = Boolean(msg.headingUp);
-        if (!headingUpEnabled) {
-          resetCameraNorthUp();
-        } else {
-          isOverviewMode = false;
-          autoFollow = true;
-          applyDrivingCamera(currentDisplayPos, lastVehicleHeading, 0, 0.5);
-        }
+        map.fitBounds(ovBounds, { padding: [55, 55], maxZoom: 17, animate: true });
+      } else if (msg.type === 'RESIZE_MAP') {
+        try {
+          map.invalidateSize(false);
+          if (autoFollow && !isOverviewMode) {
+            map.setView(currentDisplayPos, Math.min(18, Math.max(16, map.getZoom() || 17)), { animate: false });
+          }
+        } catch (err) {}
       } else if (msg.type === 'SET_MAP_STYLE') {
         if (msg.style === 'satellite') {
           try {
@@ -2174,10 +2202,8 @@ export function InAppNavigationMap({
         isDirectFallback: isDirectFallback,
         hasSentArrived: hasSentArrived,
         destinationSide: computeDestinationSide(),
-        mapHeadingDeg: Math.round(mapHeadingDeg),
         vehicleHeadingDeg: Math.round(lastVehicleHeading),
-        canRotateMap: canRotateMap,
-        headingUpEnabled: headingUpEnabled,
+        autoFollow: autoFollow,
         zoom: map.getZoom(),
         currentPos: currentDisplayPos
       };
@@ -2200,9 +2226,13 @@ export function InAppNavigationMap({
     serviceLabels.dropoffTitle,
   ]);
 
+  const inlineMapHeight = Math.max(440, Math.round(winHeight * 0.48));
+  const fullscreenMapHeight = Math.max(480, Math.round(winHeight - (Platform.OS === 'android' ? 285 : 270)));
+
   return (
-    <View style={styles.container}>
-      {/* 1. TOP BAR: LIVE GPS SATELLITE STATUS */}
+    <View style={[styles.container, isExpanded && styles.containerFullscreen]}>
+      {/* 1. TOP BAR: LIVE GPS SATELLITE STATUS (hidden in fullscreen navigation for maximum map area) */}
+      {!isExpanded && (
       <View style={styles.headerBar}>
         <View style={styles.headerLeft}>
           <View style={styles.liveGpsBadge}>
@@ -2230,8 +2260,10 @@ export function InAppNavigationMap({
           </TouchableOpacity>
         </View>
       </View>
+      )}
 
-      {/* 2. SEQUENTIAL DESTINATION TABS (PICKUP -> DROPOFF) */}
+      {/* 2. SEQUENTIAL DESTINATION TABS (hidden in fullscreen navigation) */}
+      {!isExpanded && (
       <View style={styles.targetTabsRow}>
         <TouchableOpacity
           style={[styles.tabBtn, effectiveTarget === 'shop' && styles.tabBtnActiveShop]}
@@ -2294,10 +2326,11 @@ export function InAppNavigationMap({
           {effectiveTarget === 'customer' && <View style={styles.activeDot} />}
         </TouchableOpacity>
       </View>
+      )}
 
       {/* 3. GRAB DRIVER TURN-BY-TURN TOP INSTRUCTION BANNER (HUD - แตะเพื่อฟังเสียงนำทางภาษาไทยซ้ำ) */}
       <TouchableOpacity
-        style={styles.turnByTurnBanner}
+        style={[styles.turnByTurnBanner, isExpanded && styles.turnByTurnBannerExpanded]}
         activeOpacity={0.9}
         onPress={handleRepeatVoice}
         accessibilityLabel="แตะเพื่อฟังเสียงนำทางภาษาไทยซ้ำ"
@@ -2329,19 +2362,31 @@ export function InAppNavigationMap({
             </View>
           )}
         </View>
-        <View style={styles.etaBox}>
-          <Text style={styles.etaText}>
-            {liveNavState.hasArrived || liveNavState.totalRemainingM <= 25
-              ? 'ถึงแล้ว'
-              : `${Math.max(1, Math.round(liveNavState.totalRemainingS / 60))} นาที`}
-          </Text>
-          <Text style={styles.distanceText}>
-            {liveNavState.totalRemainingM >= 1000
-              ? `${(liveNavState.totalRemainingM / 1000).toFixed(1)} กม.`
-              : `${liveNavState.totalRemainingM} ม.`}
-          </Text>
-          {!liveNavState.hasArrived && liveNavState.totalRemainingM > 25 && (
-            <Text style={styles.etaClockText}>ถึง ~{etaClockText} น.</Text>
+        <View style={{ alignItems: 'flex-end', gap: 4 }}>
+          <View style={styles.etaBox}>
+            <Text style={styles.etaText}>
+              {liveNavState.hasArrived || liveNavState.totalRemainingM <= 25
+                ? 'ถึงแล้ว'
+                : `${Math.max(1, Math.round(liveNavState.totalRemainingS / 60))} นาที`}
+            </Text>
+            <Text style={styles.distanceText}>
+              {liveNavState.totalRemainingM >= 1000
+                ? `${(liveNavState.totalRemainingM / 1000).toFixed(1)} กม.`
+                : `${liveNavState.totalRemainingM} ม.`}
+            </Text>
+            {!liveNavState.hasArrived && liveNavState.totalRemainingM > 25 && (
+              <Text style={styles.etaClockText}>ถึง ~{etaClockText} น.</Text>
+            )}
+          </View>
+          {isExpanded && (
+            <TouchableOpacity
+              style={styles.collapseHudPill}
+              onPress={() => setExpandedWithNotify(false)}
+              activeOpacity={0.85}
+              accessibilityLabel="ย่อจอนำทางกลับไปดูรายละเอียดงาน"
+            >
+              <Text style={styles.collapseHudPillText}>↙ ย่อจอ</Text>
+            </TouchableOpacity>
           )}
         </View>
       </TouchableOpacity>
@@ -2354,39 +2399,30 @@ export function InAppNavigationMap({
         </View>
       )}
 
-      {/* 4. MAP VIEW CONTAINER (Interactive Leaflet or Google Embed) */}
-      <View style={[styles.mapWrapper, { height: isExpanded ? 580 : 380 }]}>
-        {mapEngine === 'interactive' ? (
-          <DumriMapWebView
-            ref={mapWebViewRef}
-            key={`interactive-${effectiveTarget}-${vehicleType}-${resolvedTargetCoords.lat.toFixed(5)}-${resolvedTargetCoords.lng.toFixed(5)}`}
-            title="Live Real-GPS Driver Map"
-            html={interactiveMapHtml}
-            style={{ width: '100%', height: '100%' }}
-            onMessage={handleMapMessage}
-          />
-        ) : (
-          <DumriMapWebView
-            key={`embed-${effectiveTarget}-${resolvedTargetCoords.lat.toFixed(5)}-${resolvedTargetCoords.lng.toFixed(5)}`}
-            title="Google Maps Route Embed"
-            uri={embedUrl}
-            style={{ width: '100%', height: '100%' }}
-          />
-        )}
+      {/* 4. MAP VIEW CONTAINER (Large Interactive 2D Google Maps + Strict Dead-Center Rider Camera) */}
+      <View style={[styles.mapWrapper, { height: isExpanded ? fullscreenMapHeight : inlineMapHeight }]}>
+        <DumriMapWebView
+          ref={mapWebViewRef}
+          key={`interactive-${effectiveTarget}-${vehicleType}-${resolvedTargetCoords.lat.toFixed(5)}-${resolvedTargetCoords.lng.toFixed(5)}`}
+          title="Live Real-GPS Driver Map"
+          html={interactiveMapHtml}
+          style={{ width: '100%', height: '100%' }}
+          onMessage={handleMapMessage}
+        />
 
-        {/* FLOATING ACTION OVERLAYS (Grab Style Quick Controls) */}
+        {/* STREAMLINED FLOATING ACTION OVERLAYS (5 Clean Buttons) */}
         <View style={styles.floatingControlsColumn}>
-          {/* Recenter GPS Button */}
+          {/* 1. Center-Lock Rider GPS Button */}
           <TouchableOpacity
-            style={styles.floatingBtn}
+            style={[styles.floatingBtn, isCenterLocked && styles.floatingBtnActive]}
             onPress={handleRecenter}
             activeOpacity={0.8}
-            accessibilityLabel="จับพิกัดกึ่งกลางคนขับ"
+            accessibilityLabel="ล็อกกึ่งกลางไรเดอร์"
           >
-            <Text style={{ fontSize: 16 }}>📍</Text>
+            <Text style={{ fontSize: 17 }}>🎯</Text>
           </TouchableOpacity>
 
-          {/* Voice Guidance Toggle (Thai Voice Navigation) */}
+          {/* 2. Voice Guidance Toggle (Thai Voice Navigation) */}
           <TouchableOpacity
             style={[styles.floatingBtn, voiceEnabled && styles.floatingBtnActive]}
             onPress={() => {
@@ -2405,75 +2441,111 @@ export function InAppNavigationMap({
             <Text style={{ fontSize: 16 }}>{voiceEnabled ? '🔊' : '🔇'}</Text>
           </TouchableOpacity>
 
-          {/* Heading-up / North-up Compass Toggle */}
-          {mapEngine === 'interactive' && (
-            <TouchableOpacity
-              style={[styles.floatingBtn, headingUp && styles.floatingBtnActive]}
-              onPress={handleToggleOrientation}
-              activeOpacity={0.8}
-              accessibilityLabel={headingUp ? 'มุมมองตามทิศทางรถ (แตะเพื่อหันทิศเหนือ)' : 'มุมมองทิศเหนือ (แตะเพื่อหมุนตามทิศรถ)'}
-            >
-              <Text style={{ fontSize: 12, fontWeight: '900', color: '#0F172A' }}>
-                {headingUp ? '🧭' : 'N'}
-              </Text>
-            </TouchableOpacity>
-          )}
-
-          {/* Route Overview */}
-          {mapEngine === 'interactive' && (
-            <TouchableOpacity
-              style={styles.floatingBtn}
-              onPress={handleRouteOverview}
-              activeOpacity={0.8}
-              accessibilityLabel="ดูภาพรวมเส้นทาง"
-            >
-              <Text style={{ fontSize: 15 }}>🛣️</Text>
-            </TouchableOpacity>
-          )}
-
-          {/* Google Maps Road / Satellite Toggle */}
-          {mapEngine === 'interactive' && (
-            <TouchableOpacity
-              style={[styles.floatingBtn, mapLayerStyle === 'satellite' && styles.floatingBtnActive]}
-              onPress={() => {
-                const next = mapLayerStyle === 'road' ? 'satellite' : 'road';
-                setMapLayerStyle(next);
-                try {
-                  mapWebViewRef.current?.postMessage({ type: 'SET_MAP_STYLE', style: next });
-                } catch {}
-              }}
-              activeOpacity={0.8}
-              accessibilityLabel="สลับมุมมองแผนที่ถนน/ดาวเทียม"
-            >
-              <Text style={{ fontSize: 15 }}>{mapLayerStyle === 'satellite' ? '🗺️' : '🛰️'}</Text>
-            </TouchableOpacity>
-          )}
-
-          {/* Map Engine Toggle */}
+          {/* 3. Google Maps Road / Satellite Toggle */}
           <TouchableOpacity
-            style={styles.floatingBtn}
-            onPress={() => setMapEngine(mapEngine === 'interactive' ? 'google_embed' : 'interactive')}
+            style={[styles.floatingBtn, mapLayerStyle === 'satellite' && styles.floatingBtnActive]}
+            onPress={() => {
+              const next = mapLayerStyle === 'road' ? 'satellite' : 'road';
+              setMapLayerStyle(next);
+              try {
+                mapWebViewRef.current?.postMessage({ type: 'SET_MAP_STYLE', style: next });
+              } catch {}
+            }}
             activeOpacity={0.8}
-            accessibilityLabel="สลับโหมดแผนที่"
+            accessibilityLabel="สลับมุมมองแผนที่ถนน/ดาวเทียม"
           >
-            <Text style={{ fontSize: 13, fontWeight: '900', color: '#0F172A' }}>
-              {mapEngine === 'interactive' ? '🗺️' : vehicleType === 'car' ? '🚗' : '🛵'}
-            </Text>
+            <Text style={{ fontSize: 15 }}>{mapLayerStyle === 'satellite' ? '🗺️' : '🛰️'}</Text>
           </TouchableOpacity>
 
-          {/* Fullscreen Expand Toggle */}
+          {/* 4. Route Overview */}
           <TouchableOpacity
             style={styles.floatingBtn}
-            onPress={() => setIsExpanded(!isExpanded)}
+            onPress={handleRouteOverview}
             activeOpacity={0.8}
-            accessibilityLabel="ขยายแผนที่"
+            accessibilityLabel="ดูภาพรวมเส้นทาง"
           >
-            <Text style={{ fontSize: 14 }}>{isExpanded ? '⇲' : '⛶'}</Text>
+            <Text style={{ fontSize: 15 }}>🛣️</Text>
+          </TouchableOpacity>
+
+          {/* 5. Fullscreen Expand / Collapse Toggle */}
+          <TouchableOpacity
+            style={[styles.floatingBtn, isExpanded && styles.floatingBtnActive]}
+            onPress={() => setExpandedWithNotify(!isExpanded)}
+            activeOpacity={0.8}
+            accessibilityLabel={isExpanded ? 'ย่อแผนที่' : 'ขยายแผนที่เต็มจอ'}
+          >
+            <Text style={{ fontSize: 15 }}>{isExpanded ? '↙' : '⛶'}</Text>
           </TouchableOpacity>
         </View>
       </View>
 
-      {/* 5. GRAB DRIVER TARGET SUMMARY & ACTIONS CARD */}
+      {/* 5. COMPACT DRIVING FOOTER (expanded) OR FULL SUMMARY CARD (inline) */}
+      {isExpanded ? (
+        <View style={styles.compactDrivingFooter}>
+          <View style={styles.compactFooterTopRow}>
+            <View style={{ flex: 1, marginRight: 8 }}>
+              <Text style={styles.targetRoleTag} numberOfLines={1}>
+                {effectiveTarget === 'shop' ? `จุดรับ: ${serviceLabels.pickupTitle}` : `จุดส่ง: ${serviceLabels.dropoffTitle}`} • {isCenterLocked ? '🎯 ล็อกศูนย์กลาง' : 'เลื่อนดูอิสระ'}
+              </Text>
+              <Text style={styles.compactTargetName} numberOfLines={1}>
+                {currentTargetPoint.name}
+              </Text>
+            </View>
+            <TouchableOpacity
+              style={styles.compactCallBtn}
+              onPress={handleCall}
+              activeOpacity={0.85}
+            >
+              <Text style={styles.quickCallText}>📞 โทร</Text>
+            </TouchableOpacity>
+            {(liveNavState.approaching || liveNavState.hasArrived) && !arrivalConfirmed && (
+              <TouchableOpacity
+                style={styles.compactArrivedBtn}
+                onPress={handleConfirmArrived}
+                activeOpacity={0.85}
+              >
+                <Text style={styles.arrivedBtnText}>✓ ถึงแล้ว</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+
+          <View style={styles.cockpitControlsRow}>
+            <TouchableOpacity
+              style={[styles.cockpitControlBtn, { backgroundColor: '#16A34A' }]}
+              onPress={handleRepeatVoice}
+              activeOpacity={0.85}
+            >
+              <Text style={styles.cockpitControlText}>🔊 ฟังซ้ำ</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.cockpitControlBtn, { backgroundColor: '#FACC15' }]}
+              onPress={handleLaunchGoogleMapsApp}
+              activeOpacity={0.85}
+            >
+              <Text style={[styles.cockpitControlText, { color: '#0F172A' }]}>↗ Google Maps</Text>
+            </TouchableOpacity>
+
+            {isDrivingMode ? (
+              <TouchableOpacity
+                style={[styles.cockpitControlBtn, { backgroundColor: '#EF4444' }]}
+                onPress={handleStopDriving}
+                activeOpacity={0.85}
+              >
+                <Text style={styles.cockpitControlText}>⏹️ หยุดนำทาง</Text>
+              </TouchableOpacity>
+            ) : (
+              <TouchableOpacity
+                style={[styles.cockpitControlBtn, { backgroundColor: '#0F172A' }]}
+                onPress={handleStartInAppNavigation}
+                activeOpacity={0.85}
+              >
+                <Text style={styles.cockpitControlText}>▶ เริ่มเสียงนำทาง</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        </View>
+      ) : (
       <View style={styles.driverBottomCard}>
         {/* Target Info Row */}
         <View style={styles.targetInfoRow}>
@@ -2590,10 +2662,10 @@ export function InAppNavigationMap({
               <Text style={{ fontSize: 22, marginRight: 10 }}>{vehicleType === 'car' ? '🚗' : '🛵'}</Text>
               <View style={{ flex: 1 }}>
                 <Text style={styles.inAppCockpitBtnTitle}>
-                  เริ่มนำทางด้วย GPS จริงในแอป (เสียงภาษาไทย)
+                  เริ่มนำทางด้วย GPS จริงในแอป (ขยายจอ + เสียงไทย)
                 </Text>
                 <Text style={styles.inAppCockpitBtnSub}>
-                  เตือน 3 จังหวะ (500 ม. • 150 ม. • 40 ม.) • บอกทางออกวงเวียน • คำนวณเส้นทางใหม่ • จอติดตลอด
+                  ตำแหน่งคุณอยู่ศูนย์กลางจอ • เตือน 3 จังหวะ • คำนวณเส้นทางใหม่ • จอติดตลอด
                 </Text>
               </View>
               <View style={styles.cockpitPlayBadge}>
@@ -2612,12 +2684,10 @@ export function InAppNavigationMap({
 
               <TouchableOpacity
                 style={[styles.cockpitControlBtn, { backgroundColor: '#0F172A' }]}
-                onPress={handleToggleOrientation}
+                onPress={() => setExpandedWithNotify(true)}
                 activeOpacity={0.85}
               >
-                <Text style={styles.cockpitControlText}>
-                  {headingUp ? '🧭 ตามทิศรถ' : '🧭 ทิศเหนือ'}
-                </Text>
+                <Text style={styles.cockpitControlText}>⛶ ขยายเต็มจอ</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
@@ -2656,6 +2726,7 @@ export function InAppNavigationMap({
           </TouchableOpacity>
         </View>
       </View>
+      )}
     </View>
   );
 }
@@ -2674,6 +2745,62 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.06,
     shadowRadius: 10,
     elevation: 3,
+  },
+  containerFullscreen: {
+    marginTop: 0,
+    marginBottom: 0,
+    borderRadius: 0,
+    borderWidth: 0,
+    elevation: 0,
+  },
+  turnByTurnBannerExpanded: {
+    paddingTop: Platform.OS === 'android' ? 38 : 14,
+  },
+  collapseHudPill: {
+    backgroundColor: 'rgba(15, 23, 42, 0.45)',
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.35)',
+  },
+  collapseHudPillText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  compactDrivingFooter: {
+    paddingHorizontal: 14,
+    paddingTop: 10,
+    paddingBottom: Platform.OS === 'android' ? 14 : 12,
+    backgroundColor: '#FFFFFF',
+    borderTopWidth: 1,
+    borderTopColor: '#E2E8F0',
+    gap: 8,
+  },
+  compactFooterTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  compactTargetName: {
+    color: '#0F172A',
+    fontSize: 15,
+    fontWeight: '900',
+  },
+  compactCallBtn: {
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
+  },
+  compactArrivedBtn: {
+    backgroundColor: '#16A34A',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 10,
   },
 
   /* 1. Header Bar */

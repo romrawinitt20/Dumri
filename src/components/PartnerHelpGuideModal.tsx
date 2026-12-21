@@ -30,7 +30,7 @@ export interface PartnerHelpGuideModalProps {
 
 const QUICK_CHIPS: Record<'merchant' | 'rider', string[]> = {
   merchant: ['ลูกค้าไม่รับของ', 'ทำผิดออเดอร์', 'ของหมด', 'ถอนเงิน T+1'],
-  rider: ['ติดต่อลูกค้าไม่ได้', 'วางของหน้าบ้าน', 'ฝากซื้อ Mart', 'อาหารหก'],
+  rider: ['เงินสด & เครดิต', 'ติดต่อลูกค้าไม่ได้', 'วางของหน้าบ้าน', 'อาหารหก'],
 };
 
 export function PartnerHelpGuideModal({

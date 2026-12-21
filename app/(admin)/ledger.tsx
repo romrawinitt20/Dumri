@@ -1780,6 +1780,54 @@ export default function AdminLedgerScreen() {
             )}
           </View>
 
+          {/* Admin Cash-Job Financial Governance Summary Card */}
+          <View
+            style={{
+              backgroundColor: '#0F172A',
+              borderWidth: 1.5,
+              borderColor: '#FACC15',
+              borderRadius: 14,
+              padding: 14,
+              marginBottom: 12,
+              gap: 6,
+            }}
+          >
+            <Text style={{ fontSize: 13.5, fontWeight: '900', color: '#FACC15' }}>
+              📘 กฎการเงินรับงานเงินสดสำหรับแอดมิน (Option 1)
+            </Text>
+            <Text style={{ fontSize: 11.5, color: '#E2E8F0', lineHeight: 17 }}>
+              • Food/Express เงินสด ≤฿500 (ลูกค้าใหม่จ่ายเงินสดได้ ยกเว้นเบอร์ปลดแบนแบบบังคับ QR) • Ride ไม่จำกัดเงินสด
+            </Text>
+            <Text style={{ fontSize: 11.5, color: '#E2E8F0', lineHeight: 17 }}>
+              • วงเงินติดลบฉุกเฉิน -฿300 / ประจำ ≥20 รอบ -฿500 • กันวงเงินคิวงานสดอัตโนมัติ
+            </Text>
+            <Text style={{ fontSize: 11.5, color: '#E2E8F0', lineHeight: 17 }}>
+              • โยกค่ารอบวันนี้ฟรี ฿0 • งานพร้อมเพย์หักกลบหนี้อัตโนมัติ • โอนคืน QR ตรวจสลิปออโต้ 1–3 วิ
+            </Text>
+            <Text style={{ fontSize: 11.5, color: '#E2E8F0', lineHeight: 17 }}>
+              • ติดลบห้ามถอน/ห้ามลบบัญชี • ค้างเกิน 24 ชม. ล็อกออนไลน์อัตโนมัติ • ร้านรับ T+1 ไม่ต้องจับเงินสด
+            </Text>
+            <Text style={{ fontSize: 11.5, color: '#FDE68A', lineHeight: 17 }}>
+              • ทุกการปรับวงเงินรายบุคคลหรือปลดแบนเบอร์ ต้องระบุเหตุผลและบันทึก Audit Log ทุกครั้ง
+            </Text>
+            <TouchableOpacity
+              style={{
+                alignSelf: 'flex-start',
+                backgroundColor: '#FACC15',
+                paddingHorizontal: 12,
+                paddingVertical: 7,
+                borderRadius: 8,
+                marginTop: 4,
+              }}
+              onPress={() => router.push('/(admin)/policy-guide?audience=admin' as any)}
+              activeOpacity={0.85}
+            >
+              <Text style={{ fontSize: 12, fontWeight: '900', color: '#0F172A' }}>
+                เปิดคู่มือกฎการเงินฉบับเต็ม →
+              </Text>
+            </TouchableOpacity>
+          </View>
+
           {/* Global Emergency Negative Float Policy Settings */}
           <View style={styles.card}>
             <View style={styles.cardTitleRow}>

@@ -555,7 +555,7 @@ export default function OrderTrackingScreen() {
 
       <ScrollView
         style={styles.container}
-        contentContainerStyle={[styles.content, { paddingBottom: sheetBottomPad + 24 }]}
+        contentContainerStyle={[styles.content, { paddingBottom: sheetBottomPad + 64 }]}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -763,7 +763,9 @@ export default function OrderTrackingScreen() {
                 isRideOrder={meta.serviceType === 'bike' || meta.serviceType === 'car' || meta.serviceType === 'parcel'}
                 pickupLat={o.pickup_lat}
                 pickupLng={o.pickup_lng}
-                pickupAddress={o.shop_name || o.pickup_address}
+                shopLat={o.pickup_lat}
+                shopLng={o.pickup_lng}
+                pickupAddress={o.shop_name || order.shop_name || o.pickup_address}
                 dropLat={o.drop_lat}
                 dropLng={o.drop_lng}
                 dropAddress={dropAddress}

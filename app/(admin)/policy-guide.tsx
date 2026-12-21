@@ -51,11 +51,17 @@ const AUDIENCE_META: Record<
     border: '#86EFAC',
     text: '#15803D',
   },
+  admin: {
+    label: 'แอดมิน / การเงิน',
+    bg: '#EDE9FE',
+    border: '#C4B5FD',
+    text: '#5B21B6',
+  },
 };
 
 function parseAudienceParam(raw?: string | string[]): AudienceFilter {
   const val = Array.isArray(raw) ? raw[0] : raw;
-  if (val === 'merchant' || val === 'rider' || val === 'customer') return val;
+  if (val === 'merchant' || val === 'rider' || val === 'customer' || val === 'admin') return val;
   return 'all';
 }
 
@@ -79,11 +85,23 @@ export default function AdminPolicyGuideScreen() {
   const counts = useMemo(
     () => ({
       all: getHelpGuideRulesByAudience('all').length,
+      admin: getHelpGuideRulesByAudience('admin').length,
       merchant: getHelpGuideRulesByAudience('merchant').length,
       rider: getHelpGuideRulesByAudience('rider').length,
       customer: getHelpGuideRulesByAudience('customer').length,
     }),
     []
+  );
+
+  const audienceOptions: SelectOption<AudienceFilter>[] = useMemo(
+    () => [
+      { label: `ทั้งหมด (${counts.all})`, value: 'all', sublabel: 'รวมกฎทุกฝ่าย' },
+      { label: `แอดมิน & การเงิน (${counts.admin})`, value: 'admin', sublabel: 'กฎรับงานเงินสด เครดิต & เคลม' },
+      { label: `ร้านค้า (${counts.merchant})`, value: 'merchant', sublabel: 'กฎร้านค้า & ซัก-อบผ้า' },
+      { label: `ไรเดอร์ (${counts.rider})`, value: 'rider', sublabel: 'กฎวิ่งงาน & กระเป๋าเครดิต' },
+      { label: `ลูกค้า (${counts.customer})`, value: 'customer', sublabel: 'กฎสั่งซื้อ & ยกเลิก' },
+    ],
+    [counts]
   );
 
   const categoryOptions: SelectOption<string>[] = useMemo(() => {
@@ -182,6 +200,41 @@ export default function AdminPolicyGuideScreen() {
           </Text>
         </View>
 
+        {/* Pinned Cash-Job Financial Governance Summary Card */}
+        <View style={styles.cashPolicyBanner}>
+          <Text style={styles.cashPolicyTitle}>
+            💰 กฎการเงินรับงานเงินสด & กระเป๋าเครดิตไรเดอร์ (Option 1)
+          </Text>
+          <View style={styles.cashPolicyList}>
+            <Text style={styles.cashPolicyBullet}>
+              • Food/Express เงินสด ≤฿500 (ลูกค้าใหม่จ่ายเงินสดได้ ยกเว้นเบอร์ปลดแบนแบบบังคับ QR) • Ride ไม่จำกัดเพดานเงินสด
+            </Text>
+            <Text style={styles.cashPolicyBullet}>
+              • วงเงินติดลบฉุกเฉินเริ่มต้น -฿300 (ไรเดอร์ประจำ ≥20 รอบ -฿500) • กันวงเงินคิวงานเงินสดที่ถือค้างอยู่
+            </Text>
+            <Text style={styles.cashPolicyBullet}>
+              • โยกค่ารอบวันนี้เข้าเครดิตฟรี ฿0 • งานพร้อมเพย์หักกลบหนี้อัตโนมัติ • โอนคืนผ่าน QR ตรวจสลิปออโต้ 1–3 วิ (ขั้นต่ำ 1฿ เมื่อติดลบ)
+            </Text>
+            <Text style={styles.cashPolicyBullet}>
+              • ติดลบห้ามถอนเงิน/ห้ามลบบัญชี • ค้างเกิน 24 ชม. ล็อกปุ่มออนไลน์อัตโนมัติ • ร้านค้ารับเงินสุทธิรอบ T+1 ไม่ต้องจับเงินสดหน้าร้าน
+            </Text>
+          </View>
+          <TouchableOpacity
+            style={styles.cashPolicyActionBtn}
+            onPress={() => {
+              setAudienceFilter('admin');
+              setCategoryFilter('all');
+              setQuery('');
+              setExpandedIds({ 'A-01': true, 'A-02': true });
+            }}
+            activeOpacity={0.85}
+          >
+            <Text style={styles.cashPolicyActionText}>
+              ดูเกณฑ์แอดมินเต็ม (A-01 / A-02) →
+            </Text>
+          </TouchableOpacity>
+        </View>
+
         {/* Search Input */}
         <View style={styles.searchBox}>
           <TabIcon name="search" size={17} color="#64748B" />
@@ -210,38 +263,21 @@ export default function AdminPolicyGuideScreen() {
           )}
         </View>
 
-        {/* 4 Audience Filter Pills (strictly <= 4 pills) */}
-        <View style={styles.pillsRow}>
-          {(
-            [
-              { id: 'all', label: `ทั้งหมด (${counts.all})` },
-              { id: 'merchant', label: `ร้านค้า (${counts.merchant})` },
-              { id: 'rider', label: `ไรเดอร์ (${counts.rider})` },
-              { id: 'customer', label: `ลูกค้า (${counts.customer})` },
-            ] as const
-          ).map((tab) => {
-            const active = audienceFilter === tab.id;
-            return (
-              <TouchableOpacity
-                key={tab.id}
-                style={[styles.pill, active && styles.pillActive]}
-                onPress={() => {
-                  setAudienceFilter(tab.id);
-                  setCategoryFilter('all');
-                  setExpandedIds({});
-                }}
-                activeOpacity={0.8}
-              >
-                <Text style={[styles.pillText, active && styles.pillTextActive]}>
-                  {tab.label}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
-        </View>
-
-        {/* Category Dropdown + Expand All Toggle (Rule #53 compliant) */}
+        {/* Audience & Category Dropdowns + Expand All Toggle (Rule #53 compliant for 5+ options) */}
         <View style={styles.controlsRow}>
+          <View style={{ flex: 1 }}>
+            <CompactSelectDropdown<AudienceFilter>
+              options={audienceOptions}
+              value={audienceFilter}
+              onSelect={(val) => {
+                setAudienceFilter(val);
+                setCategoryFilter('all');
+                setExpandedIds({});
+              }}
+              title="เลือกกลุ่มเป้าหมาย"
+              placeholder="กลุ่มเป้าหมาย"
+            />
+          </View>
           <View style={{ flex: 1 }}>
             <CompactSelectDropdown<string>
               options={categoryOptions}
@@ -254,6 +290,12 @@ export default function AdminPolicyGuideScreen() {
               placeholder="ทุกหมวดหมู่"
             />
           </View>
+        </View>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+          <Text style={styles.resultMeta}>
+            แสดง {results.length} ข้อ
+            {query.trim().length > 0 ? ` จากคำค้น "${query.trim()}"` : ''}
+          </Text>
           <TouchableOpacity
             style={styles.expandAllBtn}
             onPress={handleToggleExpandAll}
@@ -264,11 +306,6 @@ export default function AdminPolicyGuideScreen() {
             </Text>
           </TouchableOpacity>
         </View>
-
-        <Text style={styles.resultMeta}>
-          แสดง {results.length} ข้อ
-          {query.trim().length > 0 ? ` จากคำค้น "${query.trim()}"` : ''}
-        </Text>
 
         {/* Rule Cards */}
         {results.length === 0 ? (
@@ -421,6 +458,40 @@ const styles = StyleSheet.create({
     padding: 12,
   },
   noticeText: { flex: 1, color: '#1E1B4B', fontSize: 12, lineHeight: 18 },
+  cashPolicyBanner: {
+    backgroundColor: '#0F172A',
+    borderWidth: 1.5,
+    borderColor: '#FACC15',
+    borderRadius: 14,
+    padding: 14,
+    gap: 8,
+  },
+  cashPolicyTitle: {
+    color: '#FACC15',
+    fontSize: 13.5,
+    ...makeFontStyle('900'),
+  },
+  cashPolicyList: {
+    gap: 4,
+  },
+  cashPolicyBullet: {
+    color: '#E2E8F0',
+    fontSize: 12,
+    lineHeight: 18,
+  },
+  cashPolicyActionBtn: {
+    alignSelf: 'flex-start',
+    backgroundColor: '#FACC15',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 9,
+    marginTop: 2,
+  },
+  cashPolicyActionText: {
+    color: '#0F172A',
+    fontSize: 12,
+    ...makeFontStyle('900'),
+  },
   searchBox: {
     flexDirection: 'row',
     alignItems: 'center',

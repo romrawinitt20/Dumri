@@ -476,6 +476,13 @@ export default function RiderTabsLayout() {
           ),
         }}
       />
+      <Tabs.Screen
+        name="guide"
+        options={{
+          href: null,
+          title: 'คู่มือไรเดอร์',
+        }}
+      />
       </Tabs>
       {globalJobBanner ? (
         <View

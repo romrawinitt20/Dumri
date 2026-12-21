@@ -715,6 +715,30 @@ export default function RiderWalletScreen() {
             </TouchableOpacity>
           </View>
 
+          <TouchableOpacity
+            style={{
+              width: '100%',
+              marginTop: 10,
+              borderWidth: 1,
+              borderColor: '#38BDF8',
+              backgroundColor: 'rgba(14, 165, 233, 0.14)',
+              borderRadius: 10,
+              paddingVertical: 9,
+              paddingHorizontal: 12,
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 6,
+            }}
+            onPress={() => router.push('/(rider)/guide?q=เงินสด' as any)}
+            activeOpacity={0.85}
+          >
+            <TabIcon name="book" size={14} color="#7DD3FC" />
+            <Text style={{ fontSize: 12, fontWeight: '800', color: '#E0F2FE' }}>
+              อ่านกฎการเงิน & รับงานเงินสด (-฿300 / หักกลบอัตโนมัติ) →
+            </Text>
+          </TouchableOpacity>
+
           {/* Pending / Recent Top-Up Requests Status */}
           {topupRequests.length > 0 && (
             <View style={{ width: '100%', marginTop: 12, backgroundColor: '#1E293B', borderRadius: 10, padding: 10, gap: 6 }}>

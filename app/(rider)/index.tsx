@@ -1105,6 +1105,57 @@ export default function RiderHomeScreen() {
           </View>
         </View>
 
+        {/* Clear Rider Guide & Cash-Job Rules Quick-Access Card */}
+        <TouchableOpacity
+          style={{
+            backgroundColor: '#EFF6FF',
+            borderColor: '#93C5FD',
+            borderWidth: 1.5,
+            borderRadius: 14,
+            padding: 12,
+            marginBottom: 12,
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 10,
+          }}
+          onPress={() => router.push('/(rider)/guide' as any)}
+          activeOpacity={0.85}
+          accessibilityLabel="เปิดคู่มือไรเดอร์และกฎรับงานเงินสด"
+        >
+          <View
+            style={{
+              width: 38,
+              height: 38,
+              borderRadius: 10,
+              backgroundColor: '#DBEAFE',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <TabIcon name="book" size={19} color="#0369A1" />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={{ fontSize: 13.5, fontWeight: '900', color: '#0C4A6E' }}>
+              คู่มือไรเดอร์ & กฎรับงานเงินสด
+            </Text>
+            <Text style={{ fontSize: 11.5, color: '#0369A1', marginTop: 1 }} numberOfLines={2}>
+              ค้นหาวิธีแก้ปัญหาหน้างาน • วงเงินติดลบ -฿300 • เกณฑ์เคลม
+            </Text>
+          </View>
+          <View
+            style={{
+              backgroundColor: '#0369A1',
+              paddingHorizontal: 10,
+              paddingVertical: 6,
+              borderRadius: 8,
+            }}
+          >
+            <Text style={{ fontSize: 11.5, fontWeight: '900', color: '#FFFFFF' }}>
+              เปิดคู่มือ →
+            </Text>
+          </View>
+        </TouchableOpacity>
+
         {/* Option 1 Credit / Debt Status Strip */}
         {creditSnapshot && creditSnapshot.creditBalance < 0 && (
           <TouchableOpacity

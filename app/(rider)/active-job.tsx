@@ -100,8 +100,15 @@ export default function RiderActiveJobScreen() {
   const [cameraModalVisible, setCameraModalVisible] = useState<boolean>(false);
   const [cameraModalTarget, setCameraModalTarget] = useState<'pickup' | 'delivery' | 'return_shop'>('pickup');
   const [isNavigating, setIsNavigating] = useState(false);
+  const [isFullscreenNav, setIsFullscreenNav] = useState(false);
   const [reportModalVisible, setReportModalVisible] = useState(false);
   const [helpGuideVisible, setHelpGuideVisible] = useState(false);
+
+  useEffect(() => {
+    if (activeOrders.length === 0 || viewMode !== 'detail') {
+      setIsFullscreenNav(false);
+    }
+  }, [activeOrders.length, viewMode]);
 
   // Rule #26: Customer No-Show / Cannot Contact at Drop-off (3 Calls + 10-Minute GPS Wait + Return to Shop GPS & Photo)
   const [customerCallCount, setCustomerCallCount] = useState<number>(0);
@@ -441,16 +448,56 @@ export default function RiderActiveJobScreen() {
           .order('placed_at', { ascending: true });
 
         if (!error && data && data.length > 0) {
-          supabaseList = data.map((d: any) => ({
-            ...d,
-            shop_name: d.merchant_profiles?.shop_name || d.shop_name || 'ร้านอาหาร',
-            pickup_lat: toCoord(d.pickup_lat) ?? toCoord(d.merchant_profiles?.lat),
-            pickup_lng: toCoord(d.pickup_lng) ?? toCoord(d.merchant_profiles?.lng),
-            drop_lat: toCoord(d.drop_lat),
-            drop_lng: toCoord(d.drop_lng),
-            is_approaching: Boolean(d.is_approaching),
-            approaching_at: d.approaching_at || null,
-          }));
+          const orderIds = data.map((d: any) => Number(d.id)).filter((n: number) => Number.isFinite(n) && n > 0);
+          const metaMap = new Map<number, any>();
+          if (orderIds.length > 0) {
+            try {
+              const { data: metaRows } = await supabase.rpc('fn_get_orders_participant_meta', {
+                p_order_ids: orderIds,
+              });
+              if (Array.isArray(metaRows)) {
+                metaRows.forEach((m: any) => {
+                  const mid = Number(m?.order_id || 0);
+                  if (mid > 0) metaMap.set(mid, m);
+                });
+              }
+            } catch {}
+          }
+
+          supabaseList = data.map((d: any) => {
+            const meta = metaMap.get(Number(d.id));
+            const resolvedShopName =
+              meta?.shop_name || d.merchant_profiles?.shop_name || d.shop_name || 'ร้านอาหาร';
+            const resolvedShopAddress =
+              meta?.shop_address || d.merchant_profiles?.address_text || d.pickup_address || '';
+            const resolvedShopPhone =
+              meta?.shop_phone || d.merchant_profiles?.phone || d.shop_phone || '';
+            const resolvedPickupLat =
+              toCoord(d.pickup_lat) ?? toCoord(meta?.shop_lat) ?? toCoord(d.merchant_profiles?.lat);
+            const resolvedPickupLng =
+              toCoord(d.pickup_lng) ?? toCoord(meta?.shop_lng) ?? toCoord(d.merchant_profiles?.lng);
+            return {
+              ...d,
+              shop_name: resolvedShopName,
+              shop_address: resolvedShopAddress,
+              shop_phone: resolvedShopPhone,
+              customer_name: meta?.customer_name || d.customer_name || 'ลูกค้า Dumri',
+              pickup_lat: resolvedPickupLat,
+              pickup_lng: resolvedPickupLng,
+              drop_lat: toCoord(d.drop_lat),
+              drop_lng: toCoord(d.drop_lng),
+              merchant_profiles: {
+                ...(d.merchant_profiles || {}),
+                shop_name: resolvedShopName,
+                phone: resolvedShopPhone,
+                address_text: resolvedShopAddress,
+                lat: resolvedPickupLat,
+                lng: resolvedPickupLng,
+              },
+              is_approaching: Boolean(d.is_approaching),
+              approaching_at: d.approaching_at || null,
+            };
+          });
         }
       } catch (e) {
         console.warn('Active jobs Supabase fallback:', e);
@@ -543,6 +590,8 @@ export default function RiderActiveJobScreen() {
             (p, i) =>
               p.id === activeList[i].id &&
               p.status === activeList[i].status &&
+              p.shop_name === activeList[i].shop_name &&
+              p.shop_phone === activeList[i].shop_phone &&
               p.pickup_photo_url === activeList[i].pickup_photo_url &&
               p.delivery_photo_url === activeList[i].delivery_photo_url &&
               p.pickup_lat === activeList[i].pickup_lat &&
@@ -579,6 +628,8 @@ export default function RiderActiveJobScreen() {
             prev &&
             prev.id === currentTarget.id &&
             prev.status === currentTarget.status &&
+            prev.shop_name === currentTarget.shop_name &&
+            prev.shop_phone === currentTarget.shop_phone &&
             prev.pickup_photo_url === currentTarget.pickup_photo_url &&
             prev.delivery_photo_url === currentTarget.delivery_photo_url &&
             prev.pickup_lat === currentTarget.pickup_lat &&
@@ -1114,21 +1165,33 @@ export default function RiderActiveJobScreen() {
 
   return (
     <SafeAreaView style={styles.safeContainer}>
-      {/* Header */}
+      {/* Header (hidden during fullscreen navigation to maximize map area) */}
+      {!isFullscreenNav && (
       <View style={styles.header}>
         <DumriHeaderLogo
           pageTitle="นำทางงานจัดส่ง"
           pageSubtitle={activeOrders.length > 0 ? (viewMode === 'queue' ? `คิวงานทั้งหมด (${activeOrders.length} งาน)` : `คิวที่ ${currentOrderIndex + 1} จาก ${activeOrders.length} งาน`) : undefined}
         />
 
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
           <TouchableOpacity
-            style={[styles.refreshBtn, { backgroundColor: '#EFF6FF', borderColor: '#BFDBFE' }]}
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 4,
+              height: 36,
+              paddingHorizontal: 10,
+              borderRadius: 8,
+              backgroundColor: '#EFF6FF',
+              borderWidth: 1,
+              borderColor: '#93C5FD',
+            }}
             onPress={() => setHelpGuideVisible(true)}
             activeOpacity={0.8}
             accessibilityLabel="คู่มือแก้ปัญหาหน้างาน & กฎเคลม"
           >
             <TabIcon name="book" size={14} color="#0369A1" />
+            <Text style={{ fontSize: 12, fontWeight: '800', color: '#0369A1' }}>คู่มือ</Text>
           </TouchableOpacity>
           <TouchableOpacity
             style={[styles.refreshBtn, { backgroundColor: '#FEF2F2', borderColor: '#FECACA' }]}
@@ -1161,7 +1224,7 @@ export default function RiderActiveJobScreen() {
             activeOpacity={0.8}
             accessibilityLabel="กลับหน้าหลักไรเดอร์"
           >
-            <WhiteHomeIcon size={18} color="#FFFFFF" />
+            <WhiteHomeIcon size={18} color="#0F172A" />
           </TouchableOpacity>
           <TouchableOpacity
             style={styles.refreshBtn}
@@ -1172,10 +1235,11 @@ export default function RiderActiveJobScreen() {
             activeOpacity={0.8}
             accessibilityLabel="รีเฟรชข้อมูล"
           >
-            <WhiteRefreshIcon size={18} color="#FFFFFF" />
+            <WhiteRefreshIcon size={18} color="#0F172A" />
           </TouchableOpacity>
         </View>
       </View>
+      )}
 
       {loading ? (
         <View style={styles.centerContainer}>
@@ -1389,8 +1453,10 @@ export default function RiderActiveJobScreen() {
         <ScrollView
           ref={scrollRef}
           style={styles.container}
-          contentContainerStyle={styles.content}
+          scrollEnabled={!isFullscreenNav}
+          contentContainerStyle={isFullscreenNav ? { padding: 0, paddingBottom: 0 } : styles.content}
           refreshControl={
+            isFullscreenNav ? undefined : (
             <RefreshControl
               refreshing={refreshing}
               onRefresh={() => {
@@ -1399,8 +1465,11 @@ export default function RiderActiveJobScreen() {
               }}
               tintColor="#FACC15"
             />
+            )
           }
         >
+          {!isFullscreenNav && (
+          <>
           {/* Top Return to Queue Bar & Multi-Job Switcher */}
           <View style={styles.detailNavTopBox}>
             <View style={styles.detailNavTopRow}>
@@ -1505,6 +1574,8 @@ export default function RiderActiveJobScreen() {
             </View>
             <Text style={styles.payoutCardValue}>฿{activeOrder?.rider_payout || calculateOrderFallbackFee(activeOrder)}</Text>
           </View>
+          </>
+          )}
 
           {/* In-App Google Maps Turn-by-Turn Navigation Card */}
           {activeOrder && (
@@ -1570,6 +1641,12 @@ export default function RiderActiveJobScreen() {
                 orderNo={activeOrder.order_no || activeOrder.id}
                 isNavigating={isNavigating}
                 onToggleNavigation={setIsNavigating}
+                onFullscreenChange={(full) => {
+                  setIsFullscreenNav(full);
+                  if (full) {
+                    scrollRef.current?.scrollTo({ y: 0, animated: false });
+                  }
+                }}
                 onArrived={(target) => {
                   // Grab-style "I've arrived": bring the rider straight to the next required action
                   if (target === 'customer' && activeOrder) {
@@ -1590,6 +1667,8 @@ export default function RiderActiveJobScreen() {
           )}
 
           {/* Shop Information Card */}
+          {!isFullscreenNav && (
+          <>
           <View style={styles.pointCard}>
             <View style={styles.pointHeader}>
               <View style={styles.pointBadgeGreen}>
@@ -2316,6 +2395,8 @@ export default function RiderActiveJobScreen() {
             </TouchableOpacity>
           )}
           <View style={{ height: sheetBottomPad }} />
+          </>
+          )}
         </ScrollView>
       )}
 

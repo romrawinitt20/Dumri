@@ -548,6 +548,45 @@ export default function RiderProfileScreen() {
           </View>
         </View>
 
+        {/* Prominent Rider Guide & Cash-Job Rules Card (near top for easy discovery) */}
+        <TouchableOpacity
+          style={{
+            backgroundColor: '#EFF6FF',
+            borderWidth: 1.5,
+            borderColor: '#93C5FD',
+            borderRadius: 14,
+            padding: 14,
+            marginBottom: 14,
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 10,
+          }}
+          onPress={() => router.push('/(rider)/guide' as any)}
+          activeOpacity={0.85}
+        >
+          <View
+            style={{
+              width: 40,
+              height: 40,
+              borderRadius: 10,
+              backgroundColor: '#DBEAFE',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <TabIcon name="book" size={20} color="#0369A1" />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={{ color: '#0C4A6E', fontSize: 14, fontWeight: '900' }}>
+              คู่มือไรเดอร์ & กฎการเงิน / เกณฑ์เคลม
+            </Text>
+            <Text style={{ color: '#0369A1', fontSize: 11.5, marginTop: 2 }}>
+              กฎรับงานเงินสด -฿300 • หักกลบอัตโนมัติ • วิธีแก้ปัญหาหน้างาน
+            </Text>
+          </View>
+          <Text style={{ color: '#0369A1', fontSize: 13, fontWeight: '900' }}>เปิด →</Text>
+        </TouchableOpacity>
+
         {/* ========================================================================= */}
         {/* SECTION 2: SERVICE & WORK ZONE (สถิติและพื้นที่วิ่งงาน - มีผลทันที)        */}
         {/* ========================================================================= */}
@@ -1316,12 +1355,12 @@ export default function RiderProfileScreen() {
               gap: 8,
               marginBottom: 8,
             }}
-            onPress={() => setHelpGuideVisible(true)}
+            onPress={() => router.push('/(rider)/guide' as any)}
             activeOpacity={0.8}
           >
             <TabIcon name="book" size={16} color="#0369A1" />
             <Text style={{ color: '#0369A1', fontSize: 13, fontWeight: '800' }}>
-              คู่มือแก้ปัญหา & กฎการเคลม (ค้นหาได้)
+              คู่มือไรเดอร์ & กฎการเงิน / เกณฑ์เคลม (ค้นหาได้)
             </Text>
           </TouchableOpacity>
           <TouchableOpacity

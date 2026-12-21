@@ -70,13 +70,30 @@ export function RealTimeRiderMap({
     heading: 0,
     accuracy: null,
   });
+  const [isExpanded, setIsExpanded] = useState(false);
+  const [followRider, setFollowRider] = useState(true);
+  const [liveMetrics, setLiveMetrics] = useState<{
+    distM: number | null;
+    etaMin: number | null;
+    lastUpdatedAt: number | null;
+  }>({ distM: null, etaMin: null, lastUpdatedAt: null });
   const mapWebViewRef = useRef<any>(null);
   const lastBroadcastAtRef = useRef<number>(0);
+  const hasRealRiderGpsRef = useRef<boolean>(false);
   const initialRiderPosRef = useRef<{ lat: number; lng: number; heading: number }>({
     lat: toValidCoord(pickupLat) ?? toValidCoord(shopLat) ?? LAUNCH_HUB_COORDINATES.siThat.lat,
     lng: toValidCoord(pickupLng) ?? toValidCoord(shopLng) ?? LAUNCH_HUB_COORDINATES.siThat.lng,
     heading: 0,
   });
+
+  useEffect(() => {
+    const t = setTimeout(() => {
+      try {
+        mapWebViewRef.current?.postMessage({ type: 'RESIZE_MAP' });
+      } catch {}
+    }, 180);
+    return () => clearTimeout(t);
+  }, [isExpanded]);
 
   // 1. Determine active phase based on status and order type
   const activePhase: 'to_pickup' | 'to_dropoff' | 'arrived' = useMemo(() => {
@@ -102,14 +119,17 @@ export function RealTimeRiderMap({
         const accuracy =
           typeof p?.accuracy === 'number' && Number.isFinite(p.accuracy) ? p.accuracy : null;
         lastBroadcastAtRef.current = Date.now();
+        hasRealRiderGpsRef.current = true;
         initialRiderPosRef.current = { lat, lng, heading };
         setDeviceGps({ lat, lng, heading, accuracy });
+        setLiveMetrics((prev) => ({ ...prev, lastUpdatedAt: Date.now() }));
         try {
           mapWebViewRef.current?.postMessage({
             type: 'UPDATE_RIDER_POS',
             lat,
             lng,
             heading,
+            isRealGps: true,
           });
         } catch {}
       })
@@ -139,6 +159,7 @@ export function RealTimeRiderMap({
               )
             : list.find((r) => Number.isFinite(r.lat) && Number.isFinite(r.lng));
         if (matched) {
+          hasRealRiderGpsRef.current = true;
           initialRiderPosRef.current = {
             lat: matched.lat,
             lng: matched.lng,
@@ -149,12 +170,14 @@ export function RealTimeRiderMap({
             lat: matched.lat,
             lng: matched.lng,
           }));
+          setLiveMetrics((prev) => ({ ...prev, lastUpdatedAt: Date.now() }));
           try {
             mapWebViewRef.current?.postMessage({
               type: 'UPDATE_RIDER_POS',
               lat: matched.lat,
               lng: matched.lng,
               heading: initialRiderPosRef.current.heading,
+              isRealGps: true,
             });
           } catch {}
         }
@@ -211,11 +234,27 @@ export function RealTimeRiderMap({
     }
   }, [deviceGps.lat, deviceGps.lng, targetCoords.lat, targetCoords.lng, activePhase, distanceKm]);
 
-  // 5. Generate high-fidelity Interactive Google Maps HTML with dynamic Grab-style 2-phase UI
+  // 5. Generate high-fidelity Interactive Google Maps HTML with Round 2 shortest-route callout & dynamic updates
   const googleMapHtml = useMemo(() => {
     const isCar = vehicleType === 'car';
-    const safePickupText = (pickupAddress || 'จุดรับผู้โดยสาร').replace(/'/g, "\\'");
-    const safeDropText = (dropAddress || 'จุดหมายปลายทาง').replace(/'/g, "\\'");
+    const esc = (raw: string) =>
+      String(raw || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    const shortLabel = (raw: string, fallback: string) => {
+      const cleaned = String(raw || '').trim();
+      if (!cleaned) return fallback;
+      return cleaned.length > 22 ? cleaned.slice(0, 20) + '…' : cleaned;
+    };
+    const pickupLabelJson = JSON.stringify(
+      esc(shortLabel(pickupAddress || '', isRideOrder ? 'จุดรับ' : 'ร้านค้า'))
+    );
+    const dropLabelJson = JSON.stringify(
+      esc(shortLabel(dropAddress || '', isRideOrder ? 'ปลายทาง' : 'จุดส่งของคุณ'))
+    );
 
     return `<!DOCTYPE html>
 <html>
@@ -329,19 +368,87 @@ export function RealTimeRiderMap({
 
     /* Phase Banner at Top of Map */
     .map-top-banner {
-      position: absolute; top: 12px; left: 50%; transform: translateX(-50%);
+      position: absolute; top: 10px; left: 50%; transform: translateX(-50%);
       z-index: 999;
       background: rgba(17, 24, 39, 0.92);
       backdrop-filter: blur(8px);
-      padding: 7px 16px; border-radius: 20px;
-      display: flex; align-items: center; gap: 8px;
+      padding: 6px 14px; border-radius: 20px;
+      display: flex; align-items: center; gap: 7px;
       box-shadow: 0 4px 14px rgba(0,0,0,0.25);
-      border: 1px solid rgba(250, 204, 21, 0.4);
-      color: #FFFFFF; font-size: 11.5px; font-weight: 800;
+      border: 1px solid rgba(250, 204, 21, 0.45);
+      color: #FFFFFF; font-size: 11px; font-weight: 800;
       white-space: nowrap; pointer-events: none;
     }
     .phase-indicator-dot {
       width: 8px; height: 8px; border-radius: 4px;
+    }
+
+    /* Round 2 Google Maps-style White Shortest-Route Callout Bubble */
+    .gmap-route-callout {
+      position: relative;
+      background: #FFFFFF;
+      border-radius: 10px;
+      padding: 6px 10px;
+      border: 1.5px solid #E2E8F0;
+      box-shadow: 0 6px 16px rgba(15, 23, 42, 0.22);
+      white-space: nowrap;
+      text-align: center;
+      transform: translate(-50%, -115%);
+      pointer-events: none;
+    }
+    .gmap-route-callout::after {
+      content: '';
+      position: absolute;
+      left: 50%;
+      bottom: -7px;
+      transform: translateX(-50%);
+      width: 0;
+      height: 0;
+      border-left: 7px solid transparent;
+      border-right: 7px solid transparent;
+      border-top: 7px solid #FFFFFF;
+    }
+    .gmap-route-top {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+    }
+    .gmap-route-time {
+      color: #188038;
+      font-size: 12.5px;
+      font-weight: 900;
+      line-height: 15px;
+    }
+    .gmap-route-meta {
+      color: #475569;
+      font-size: 10px;
+      font-weight: 700;
+      line-height: 13px;
+      margin-top: 1px;
+    }
+    .gmap-floating-eta {
+      position: absolute;
+      top: 46px;
+      left: 10px;
+      z-index: 998;
+      background: #FFFFFF;
+      border-radius: 10px;
+      padding: 6px 10px;
+      border: 1.5px solid #E2E8F0;
+      box-shadow: 0 4px 12px rgba(15, 23, 42, 0.16);
+      pointer-events: none;
+      display: none;
+    }
+    .pin-label-pill {
+      padding: 2px 7px;
+      border-radius: 8px;
+      font-size: 10px;
+      font-weight: 800;
+      white-space: nowrap;
+      margin-bottom: 3px;
+      border: 1.5px solid #FFFFFF;
+      box-shadow: 0 3px 8px rgba(0,0,0,0.22);
     }
   </style>
 </head>
@@ -360,6 +467,7 @@ export function RealTimeRiderMap({
         : '🏁 เดินทางถึงจุดหมายเรียบร้อยแล้ว'
     }</span>
   </div>
+  <div id="floating-eta" class="gmap-floating-eta"></div>
 
   <script>
     var realRider = [${initialRiderPosRef.current.lat}, ${initialRiderPosRef.current.lng}];
@@ -368,74 +476,118 @@ export function RealTimeRiderMap({
     var activePhase = '${activePhase}';
     var isRide = ${isRideOrder ? 'true' : 'false'};
     var isCarMode = ${isCar ? 'true' : 'false'};
+    var pickupLabelText = ${pickupLabelJson};
+    var dropLabelText = ${dropLabelJson};
+    var followRider = true;
+    var hasRoutedRealRider = ${hasRealRiderGpsRef.current ? 'true' : 'false'};
+    var lastRoutedLat = realRider[0];
+    var lastRoutedLng = realRider[1];
+    var lastRoutedAt = 0;
+
+    function sendToParent(data) {
+      try {
+        if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+          window.ReactNativeWebView.postMessage(JSON.stringify(data));
+        } else if (window.parent && window.parent.postMessage) {
+          window.parent.postMessage(data, '*');
+        }
+      } catch (e) {}
+    }
+
+    function haversineM(lat1, lng1, lat2, lng2) {
+      var R = 6371e3;
+      var p1 = (lat1 * Math.PI) / 180;
+      var p2 = (lat2 * Math.PI) / 180;
+      var dp = ((lat2 - lat1) * Math.PI) / 180;
+      var dl = ((lng2 - lng1) * Math.PI) / 180;
+      var a = Math.sin(dp / 2) * Math.sin(dp / 2) + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) * Math.sin(dl / 2);
+      return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    }
 
     var activeTarget = activePhase === 'to_pickup' ? pickupPoint : dropPoint;
 
-    var map = L.map('map', { zoomControl: false }).setView(realRider, 16);
+    var map = L.map('map', { zoomControl: false, maxZoom: 19 }).setView(realRider, 16);
 
-    // Genuine Google Maps Roadmap Tile Layer
-    L.tileLayer('https://mt{s}.google.com/vt/lyrs=m&x={x}&y={y}&z={z}', {
-      maxZoom: 20,
+    // Genuine Google Maps Thai Roadmap Tile Layer + automatic OSM error fallback
+    var googleTiles = L.tileLayer('https://mt{s}.google.com/vt/lyrs=m&x={x}&y={y}&z={z}&hl=th', {
+      maxZoom: 19,
       subdomains: ['0', '1', '2', '3'],
       attribution: '© Google Maps'
-    }).addTo(map);
+    });
+    var osmFallback = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19
+    });
+    var tileErrCount = 0;
+    var usingOsm = false;
+    googleTiles.on('tileerror', function() {
+      tileErrCount += 1;
+      if (!usingOsm && tileErrCount > 4) {
+        usingOsm = true;
+        try {
+          if (map.hasLayer(googleTiles)) map.removeLayer(googleTiles);
+          osmFallback.addTo(map);
+        } catch (e) {}
+      }
+    });
+    googleTiles.addTo(map);
 
+    map.on('dragstart', function() {
+      followRider = false;
+      sendToParent({ type: 'TRACK_FOLLOW_CHANGED', followRider: false });
+    });
+
+    var previewRouteLayer = L.layerGroup().addTo(map);
     var routeLayer = L.layerGroup().addTo(map);
+    var calloutLayer = L.layerGroup().addTo(map);
     var targetMarkerLayer = L.layerGroup().addTo(map);
 
     function renderTargetMarkers() {
       targetMarkerLayer.clearLayers();
+      var pickupActive = activePhase === 'to_pickup';
 
-      if (activePhase === 'to_pickup') {
-        // Phase 1: Show Pickup Pin (Clean pin without text badge)
-        var pickupHtml = '<div class="pickup-pin-wrap">' +
-          '<div class="pickup-core">' +
-            (isRide ? '👤' : '🏪') +
-            '<div class="pickup-pulse"></div>' +
-          '</div>' +
-        '</div>';
+      // Pickup Pin (Always visible with clear label)
+      var pickupHtml = '<div class="pickup-pin-wrap" style="opacity:' + (pickupActive ? '1' : '0.88') + ';">' +
+        '<div class="pin-label-pill" style="background:' + (pickupActive ? '#1E40AF' : '#475569') + ';color:#FFFFFF;">' +
+          pickupLabelText +
+        '</div>' +
+        '<div class="pickup-core" style="width:' + (pickupActive ? '38' : '28') + 'px;height:' + (pickupActive ? '38' : '28') + 'px;font-size:' + (pickupActive ? '18' : '14') + 'px;background:' + (pickupActive ? '#1E40AF' : '#64748B') + ';">' +
+          (isRide ? '👤' : '🏪') +
+          (pickupActive ? '<div class="pickup-pulse"></div>' : '') +
+        '</div>' +
+      '</div>';
 
-        L.marker(pickupPoint, {
-          icon: L.divIcon({
-            className: '',
-            html: pickupHtml,
-            iconSize: [40, 60],
-            iconAnchor: [20, 60]
-          })
-        }).addTo(targetMarkerLayer);
+      L.marker(pickupPoint, {
+        icon: L.divIcon({
+          className: '',
+          html: pickupHtml,
+          iconSize: [0, 0],
+          iconAnchor: [0, 0]
+        }),
+        zIndexOffset: pickupActive ? 600 : 400
+      }).addTo(targetMarkerLayer);
 
-      } else {
-        // Phase 2: Show Destination Pin (Clean pin without text badge)
-        var dropHtml = '<div class="drop-pin-wrap">' +
-          '<div class="drop-core">' +
-            '🏠' +
-            '<div class="drop-pulse"></div>' +
-          '</div>' +
-        '</div>';
+      // Drop-off Destination Pin (Always visible so customer sees Shop + Rider + Home together)
+      var dropActive = activePhase === 'to_dropoff';
+      var sameSpot = haversineM(pickupPoint[0], pickupPoint[1], dropPoint[0], dropPoint[1]) < 15;
+      var dropHtml = '<div class="drop-pin-wrap" style="opacity:' + (dropActive ? '1' : '0.9') + (sameSpot && pickupActive ? ';margin-left:44px;' : '') + ';">' +
+        '<div class="pin-label-pill" style="background:' + (dropActive ? '#DC2626' : '#991B1B') + ';color:#FFFFFF;">' +
+          dropLabelText +
+        '</div>' +
+        '<div class="drop-core" style="width:' + (dropActive ? '40' : '30') + 'px;height:' + (dropActive ? '40' : '30') + 'px;font-size:' + (dropActive ? '19' : '14') + 'px;">' +
+          '🏠' +
+          (dropActive ? '<div class="drop-pulse"></div>' : '') +
+        '</div>' +
+      '</div>';
 
-        L.marker(dropPoint, {
-          icon: L.divIcon({
-            className: '',
-            html: dropHtml,
-            iconSize: [42, 62],
-            iconAnchor: [21, 62]
-          })
-        }).addTo(targetMarkerLayer);
-
-        // Also add small subtle indicator at boarded pickup point
-        var boardedHtml = '<div class="boarded-pin-wrap">' +
-          '<div class="boarded-core">📍</div>' +
-        '</div>';
-
-        L.marker(pickupPoint, {
-          icon: L.divIcon({
-            className: '',
-            html: boardedHtml,
-            iconSize: [30, 40],
-            iconAnchor: [15, 40]
-          })
-        }).addTo(targetMarkerLayer);
-      }
+      L.marker(dropPoint, {
+        icon: L.divIcon({
+          className: '',
+          html: dropHtml,
+          iconSize: [0, 0],
+          iconAnchor: [0, 0]
+        }),
+        zIndexOffset: dropActive ? 650 : 450
+      }).addTo(targetMarkerLayer);
     }
 
     renderTargetMarkers();
@@ -479,8 +631,87 @@ export function RealTimeRiderMap({
       zIndexOffset: 1000
     }).addTo(map);
 
-    function drawShortestRoad() {
+    function buildVehicleCalloutSvg() {
+      if (isCarMode) {
+        return '<svg width="14" height="14" viewBox="0 0 24 24" fill="#188038"><path d="M18.92 6.01C18.72 5.42 18.16 5 17.5 5h-11c-.66 0-1.21.42-1.42 1.01L3 12v8c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-1h12v1c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-8l-2.08-5.99zM6.5 16c-.83 0-1.5-.67-1.5-1.5S5.67 13 6.5 13s1.5.67 1.5 1.5S7.33 16 6.5 16zm11 0c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zM5 11l1.5-4.5h11L19 11H5z"/></svg>';
+      }
+      return '<svg width="14" height="14" viewBox="0 0 24 24" fill="#188038"><path d="M19.44 9.03L15.41 5H11v2h3.59l2 2H5c-2.8 0-5 2.2-5 5s2.2 5 5 5c2.46 0 4.45-1.69 4.9-4h1.65l2.77-2.77c-.21.54-.32 1.14-.32 1.77 0 2.8 2.2 5 5 5s5-2.2 5-5c0-2.65-1.97-4.77-4.56-4.97zM7.82 15C7.4 16.15 6.28 17 5 17c-1.63 0-3-1.37-3-3s1.37-3 3-3c1.28 0 2.4.85 2.82 2H5v2h2.82zM19 17c-1.66 0-3-1.34-3-3s1.34-3 3-3 3 1.34 3 3-1.34 3-3 3z"/></svg>';
+    }
+
+    function updateRouteCallout(roadWaypoints, distM, durS) {
+      calloutLayer.clearLayers();
+      var floatingEl = document.getElementById('floating-eta');
+      var safeDistM = Math.max(0, Math.round(distM || 0));
+      var distKmText = (safeDistM / 1000).toFixed(safeDistM >= 1000 ? 1 : 2);
+      var etaMin = safeDistM <= 40 ? 0 : Math.max(1, Math.round((durS || safeDistM / 7.5) / 60));
+      var durText = activePhase === 'arrived'
+        ? 'ถึงจุดหมายแล้ว'
+        : safeDistM <= 40
+        ? 'อยู่ใกล้จุดหมายแล้ว'
+        : etaMin >= 60
+        ? Math.floor(etaMin / 60) + ' ชม.' + (etaMin % 60 > 0 ? ' ' + (etaMin % 60) + ' นาที' : '')
+        : etaMin + ' นาที';
+      var innerHtml = '<div class="gmap-route-top">' + buildVehicleCalloutSvg() +
+        '<span class="gmap-route-time">' + durText + '</span></div>' +
+        '<div class="gmap-route-meta">' + distKmText + ' กม. • เส้นทางสั้นที่สุด</div>';
+
+      if (safeDistM >= 60 && roadWaypoints && roadWaypoints.length >= 2) {
+        if (floatingEl) floatingEl.style.display = 'none';
+        var midIdx = Math.floor(roadWaypoints.length / 2);
+        var midPt = roadWaypoints[midIdx];
+        L.marker(midPt, {
+          icon: L.divIcon({
+            className: '',
+            html: '<div class="gmap-route-callout">' + innerHtml + '</div>',
+            iconSize: [0, 0],
+            iconAnchor: [0, 0]
+          }),
+          interactive: false,
+          zIndexOffset: 900
+        }).addTo(calloutLayer);
+      } else if (floatingEl) {
+        floatingEl.innerHTML = innerHtml;
+        floatingEl.style.display = 'block';
+      }
+
+      sendToParent({
+        type: 'TRACK_METRICS',
+        distM: safeDistM,
+        etaMin: etaMin
+      });
+    }
+
+    function drawPreviewLegIfNeeded() {
+      previewRouteLayer.clearLayers();
+      if (activePhase === 'to_pickup' && haversineM(pickupPoint[0], pickupPoint[1], dropPoint[0], dropPoint[1]) > 30) {
+        L.polyline([pickupPoint, dropPoint], {
+          color: '#64748B',
+          weight: 4,
+          opacity: 0.6,
+          dashArray: '6, 8',
+          lineCap: 'round'
+        }).addTo(previewRouteLayer);
+      }
+    }
+
+    function drawShortestRoad(skipFitBounds) {
+      drawPreviewLegIfNeeded();
       var destCoords = activePhase === 'to_pickup' ? pickupPoint : dropPoint;
+      var straightM = haversineM(realRider[0], realRider[1], destCoords[0], destCoords[1]);
+      lastRoutedLat = realRider[0];
+      lastRoutedLng = realRider[1];
+      lastRoutedAt = Date.now();
+
+      if (straightM < 15) {
+        routeLayer.clearLayers();
+        updateRouteCallout([realRider, destCoords], straightM, 0);
+        if (!skipFitBounds) {
+          var nearBounds = L.latLngBounds([realRider, pickupPoint, dropPoint]);
+          try { map.fitBounds(nearBounds, { padding: [55, 55], maxZoom: 17 }); } catch (e) {}
+        }
+        return;
+      }
+
       var osrmUrl = 'https://router.project-osrm.org/route/v1/driving/' +
         realRider[1] + ',' + realRider[0] + ';' + destCoords[1] + ',' + destCoords[0] +
         '?overview=full&geometries=geojson&alternatives=true';
@@ -490,6 +721,8 @@ export function RealTimeRiderMap({
         .then(function(data) {
           routeLayer.clearLayers();
           var roadWaypoints = [realRider, destCoords];
+          var bestDistM = straightM;
+          var bestDurS = Math.max(60, straightM / 7.5);
           if (data && data.routes && data.routes.length > 0) {
             var shortest = data.routes[0];
             for (var i = 1; i < data.routes.length; i++) {
@@ -498,24 +731,38 @@ export function RealTimeRiderMap({
               }
             }
             roadWaypoints = shortest.geometry.coordinates.map(function(c) { return [c[1], c[0]]; });
+            bestDistM = shortest.distance || straightM;
+            bestDurS = shortest.duration || bestDurS;
           }
           L.polyline(roadWaypoints, { color: '#B45309', weight: 9, opacity: 0.85, lineCap: 'round', lineJoin: 'round' }).addTo(routeLayer);
           L.polyline(roadWaypoints, { color: '#FACC15', weight: 5.5, opacity: 1, lineCap: 'round', lineJoin: 'round' }).addTo(routeLayer);
-          try { map.fitBounds(roadWaypoints, { padding: [55, 55], maxZoom: 16 }); } catch(e) {}
+          updateRouteCallout(roadWaypoints, bestDistM, bestDurS);
+          if (!skipFitBounds) {
+            try {
+              var b = L.latLngBounds(roadWaypoints);
+              b.extend(pickupPoint);
+              b.extend(dropPoint);
+              map.fitBounds(b, { padding: [55, 55], maxZoom: 17 });
+            } catch (e) {}
+          }
         })
         .catch(function() {
           routeLayer.clearLayers();
           var fallback = [realRider, destCoords];
-          L.polyline(fallback, { color: '#FACC15', weight: 5, opacity: 0.9 }).addTo(routeLayer);
-          try { map.fitBounds(fallback, { padding: [55, 55], maxZoom: 16 }); } catch(e) {}
+          L.polyline(fallback, { color: '#B45309', weight: 8, opacity: 0.8, lineCap: 'round' }).addTo(routeLayer);
+          L.polyline(fallback, { color: '#FACC15', weight: 5, opacity: 0.95, lineCap: 'round' }).addTo(routeLayer);
+          updateRouteCallout(fallback, straightM, Math.max(60, straightM / 7.5));
+          if (!skipFitBounds) {
+            try { map.fitBounds(fallback, { padding: [55, 55], maxZoom: 17 }); } catch (e) {}
+          }
         });
     }
 
-    drawShortestRoad();
+    drawShortestRoad(false);
 
-    // Smooth 60fps marker interpolation & heading rotation from Supabase Realtime Broadcast
+    // Smooth 60fps marker interpolation & dynamic road re-routing from Supabase Realtime Broadcast
     var liveAnimFrame = null;
-    function smoothMoveRider(nextLat, nextLng, nextHeading) {
+    function smoothMoveRider(nextLat, nextLng, nextHeading, isRealGps) {
       if (liveAnimFrame) {
         cancelAnimationFrame(liveAnimFrame);
         liveAnimFrame = null;
@@ -528,14 +775,28 @@ export function RealTimeRiderMap({
       if (rotator && typeof nextHeading === 'number' && !isNaN(nextHeading)) {
         rotator.style.transform = 'rotate(' + angle + 'deg)';
       }
+
+      var shouldReroute = false;
+      var movedFromRouteM = haversineM(lastRoutedLat, lastRoutedLng, nextLat, nextLng);
+      var nowMs = Date.now();
+      if (isRealGps && !hasRoutedRealRider) {
+        hasRoutedRealRider = true;
+        shouldReroute = true;
+      } else if (movedFromRouteM >= 25 && nowMs - lastRoutedAt >= 6000) {
+        shouldReroute = true;
+      }
+
       var dLat = nextLat - startLat;
       var dLng = nextLng - startLng;
       if (Math.abs(dLat) < 0.000002 && Math.abs(dLng) < 0.000002) {
+        if (shouldReroute) drawShortestRoad(true);
         return;
       }
       if (Math.abs(dLat) > 0.05 || Math.abs(dLng) > 0.05 || typeof requestAnimationFrame !== 'function') {
         riderMarker.setLatLng([nextLat, nextLng]);
         realRider = [nextLat, nextLng];
+        if (followRider) map.panTo(realRider, { animate: true });
+        if (shouldReroute) drawShortestRoad(!followRider);
         return;
       }
       var t0 = Date.now();
@@ -551,9 +812,14 @@ export function RealTimeRiderMap({
           liveAnimFrame = requestAnimationFrame(frame);
         } else {
           liveAnimFrame = null;
+          if (followRider) map.panTo(realRider, { animate: true, duration: 0.35 });
         }
       }
       liveAnimFrame = requestAnimationFrame(frame);
+      if (shouldReroute) {
+        realRider = [nextLat, nextLng];
+        drawShortestRoad(true);
+      }
     }
 
     window.addEventListener('message', function(e) {
@@ -562,12 +828,31 @@ export function RealTimeRiderMap({
       if (typeof msg === 'string') {
         try { msg = JSON.parse(msg); } catch (err) { return; }
       }
-      if (msg && msg.type === 'UPDATE_RIDER_POS' && typeof msg.lat === 'number' && typeof msg.lng === 'number') {
-        smoothMoveRider(msg.lat, msg.lng, msg.heading);
+      if (!msg) return;
+      if (msg.type === 'UPDATE_RIDER_POS' && typeof msg.lat === 'number' && typeof msg.lng === 'number') {
+        smoothMoveRider(msg.lat, msg.lng, msg.heading, Boolean(msg.isRealGps));
+      } else if (msg.type === 'RECENTER_RIDER') {
+        followRider = true;
+        sendToParent({ type: 'TRACK_FOLLOW_CHANGED', followRider: true });
+        map.setView(realRider, 17, { animate: true });
+      } else if (msg.type === 'FIT_ALL') {
+        followRider = false;
+        sendToParent({ type: 'TRACK_FOLLOW_CHANGED', followRider: false });
+        try {
+          var allBounds = L.latLngBounds([realRider, pickupPoint, dropPoint]);
+          map.fitBounds(allBounds, { padding: [55, 55], maxZoom: 17, animate: true });
+        } catch (err) {}
+      } else if (msg.type === 'RESIZE_MAP') {
+        try {
+          map.invalidateSize(false);
+          if (followRider) {
+            map.setView(realRider, Math.min(17, Math.max(15, map.getZoom() || 16)), { animate: false });
+          }
+        } catch (err) {}
       }
     });
 
-    // Map automatically fits bounds to rider and destination
+    // Map automatically fits bounds safely to rider, pickup, and destination
   </script>
 </body>
 </html>`;
@@ -583,16 +868,68 @@ export function RealTimeRiderMap({
     vehicleType,
   ]);
 
+  const handleWebViewMessage = (msg: any) => {
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.type === 'TRACK_METRICS') {
+      setLiveMetrics((prev) => ({
+        ...prev,
+        distM: typeof msg.distM === 'number' ? msg.distM : prev.distM,
+        etaMin: typeof msg.etaMin === 'number' ? msg.etaMin : prev.etaMin,
+      }));
+    } else if (msg.type === 'TRACK_FOLLOW_CHANGED') {
+      setFollowRider(Boolean(msg.followRider));
+    }
+  };
+
   return (
-    <View style={styles.mapContainer}>
+    <View style={[styles.mapContainer, { height: isExpanded ? 500 : 350 }]}>
       <DumriMapWebView
         ref={mapWebViewRef}
         title="Google Maps Real Device GPS Rider"
         html={googleMapHtml}
         style={{ width: '100%', height: '100%' }}
+        onMessage={handleWebViewMessage}
       />
 
-      {/* Floating GPS Info Badge */}
+      {/* Clean Right-Side Map Controls (Follow Rider / Fit All / Expand) */}
+      <View style={styles.customerMapControls}>
+        <TouchableOpacity
+          style={[styles.customerMapBtn, followRider && styles.customerMapBtnActive]}
+          onPress={() => {
+            setFollowRider(true);
+            try {
+              mapWebViewRef.current?.postMessage({ type: 'RECENTER_RIDER' });
+            } catch {}
+          }}
+          activeOpacity={0.85}
+          accessibilityLabel="ตามตำแหน่งไรเดอร์"
+        >
+          <Text style={{ fontSize: 15 }}>🎯</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={styles.customerMapBtn}
+          onPress={() => {
+            setFollowRider(false);
+            try {
+              mapWebViewRef.current?.postMessage({ type: 'FIT_ALL' });
+            } catch {}
+          }}
+          activeOpacity={0.85}
+          accessibilityLabel="ดูภาพรวมร้าน-ไรเดอร์-จุดส่ง"
+        >
+          <Text style={{ fontSize: 15 }}>🛣️</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.customerMapBtn, isExpanded && styles.customerMapBtnActive]}
+          onPress={() => setIsExpanded((prev) => !prev)}
+          activeOpacity={0.85}
+          accessibilityLabel={isExpanded ? 'ย่อแผนที่' : 'ขยายแผนที่'}
+        >
+          <Text style={{ fontSize: 14 }}>{isExpanded ? '↙' : '⛶'}</Text>
+        </TouchableOpacity>
+      </View>
+
+      {/* Friendly Live Status Pill (tap to inspect exact GPS coordinates) */}
       <TouchableOpacity
         style={styles.liveGpsPill}
         activeOpacity={0.85}
@@ -607,8 +944,13 @@ export function RealTimeRiderMap({
       >
         <View style={styles.livePulseDot} />
         <Text style={styles.liveGpsText}>
-          GPS เครื่องจริง: {deviceGps.lat.toFixed(5)}, {deviceGps.lng.toFixed(5)}
-          {deviceGps.accuracy ? ` (±${deviceGps.accuracy}m)` : ''}
+          {activePhase === 'arrived'
+            ? 'ไรเดอร์ถึงจุดหมายแล้ว'
+            : liveMetrics.distM !== null && liveMetrics.distM <= 40
+            ? 'อัปเดตสด • ไรเดอร์อยู่ใกล้จุดหมายแล้ว'
+            : liveMetrics.distM !== null && liveMetrics.etaMin !== null
+            ? `อัปเดตสด • เหลือ ${(liveMetrics.distM / 1000).toFixed(liveMetrics.distM >= 1000 ? 1 : 2)} กม. (~${liveMetrics.etaMin} นาที)`
+            : 'อัปเดตพิกัดไรเดอร์สด'}
         </Text>
       </TouchableOpacity>
     </View>
@@ -617,10 +959,36 @@ export function RealTimeRiderMap({
 
 const styles = StyleSheet.create({
   mapContainer: {
-    height: 315,
+    height: 350,
     backgroundColor: '#ECEFF4',
     position: 'relative',
     overflow: 'hidden',
+  },
+  customerMapControls: {
+    position: 'absolute',
+    right: 10,
+    top: 48,
+    gap: 7,
+    zIndex: 20,
+  },
+  customerMapBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: 'rgba(255,255,255,0.96)',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.14,
+    shadowRadius: 4,
+    elevation: 4,
+  },
+  customerMapBtnActive: {
+    backgroundColor: '#DCFCE7',
+    borderColor: '#86EFAC',
   },
   nativeFallback: {
     flex: 1,
