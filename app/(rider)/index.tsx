@@ -1202,7 +1202,7 @@ export default function RiderHomeScreen() {
             >
               {creditSnapshot.isDebtOverdue
                 ? `🔒 ปุ่มออนไลน์ถูกล็อก — ค้างส่งเงินสด ฿${Math.abs(creditSnapshot.creditBalance).toLocaleString()} เกิน ${creditSnapshot.lockHours || 24} ชม.`
-                : `⚠️ ค้างส่งเงินสด ฿${Math.abs(creditSnapshot.creditBalance).toLocaleString()} • รับงานเงินสดได้อีก ฿${Math.max(0, creditSnapshot.effectiveAvailableCredit).toLocaleString()} (งานพร้อมเพย์รับได้ปกติและหักกลบหนี้อัตโนมัติ)`}
+                : `⚠️ ค้างส่งเงินสด ฿${Math.abs(creditSnapshot.creditBalance).toLocaleString()} (งานพร้อมเพย์รับได้ปกติและหักกลบหนี้อัตโนมัติ)`}
             </Text>
             <View
               style={{

@@ -20,6 +20,35 @@ export function parseValidCoord(val: unknown): number | null {
   return n;
 }
 
+export function resolveVerifiedNavCoords(
+  point: GpsNavigationDestination,
+  fallbackAddress?: string
+): {
+  lat: number | null;
+  lng: number | null;
+  hasExactCoords: boolean;
+  label: string;
+} {
+  const lat = parseValidCoord(point.lat);
+  const lng = parseValidCoord(point.lng);
+  const hasExactCoords =
+    lat !== null &&
+    lng !== null &&
+    lat >= -90 &&
+    lat <= 90 &&
+    lng >= -180 &&
+    lng <= 180;
+  const label =
+    [point.name, point.address || fallbackAddress].filter(Boolean).join(' • ') ||
+    'จุดหมายปลายทาง';
+  return {
+    lat: hasExactCoords ? lat : null,
+    lng: hasExactCoords ? lng : null,
+    hasExactCoords,
+    label,
+  };
+}
+
 export type NavigationVehicleMode = 'bike' | 'car';
 
 /**
@@ -58,15 +87,16 @@ export function buildGpsNavigationUrls(
     originParam = `&origin=${encodeURIComponent(origin.address.trim())}`;
   }
 
-  // Android Google Maps Navigation Intent:
+  // Android Google Maps Navigation Intent (official spec: q + mode only so mode=l parses reliably):
   // mode=l -> Two-wheeler (มอเตอร์ไซค์ — หลีกเลี่ยงทางด่วน/สะพานห้ามมอเตอร์ไซค์)
   // mode=d -> Driving (รถยนต์)
   const androidModeFlag = vehicleMode === 'car' ? 'd' : 'l';
-  const androidIntentUrl = `google.navigation:q=${nativeDestParam}&mode=${androidModeFlag}&hl=th`;
-  const androidDrivingFallbackUrl = `google.navigation:q=${nativeDestParam}&mode=d&hl=th`;
+  const androidIntentUrl = `google.navigation:q=${nativeDestParam}&mode=${androidModeFlag}`;
+  const androidDrivingFallbackUrl = `google.navigation:q=${nativeDestParam}&mode=d`;
 
   // Universal Web / App Link (dir_action=navigate launches active turn-by-turn navigation in Thai)
-  const universalUrl = `https://www.google.com/maps/dir/?api=1${originParam}&destination=${nativeDestParam}&travelmode=driving&dir_action=navigate&hl=th`;
+  const webTravelMode = vehicleMode === 'car' ? 'driving' : 'two-wheeler';
+  const universalUrl = `https://www.google.com/maps/dir/?api=1${originParam}&destination=${nativeDestParam}&travelmode=${webTravelMode}&dir_action=navigate&hl=th`;
 
   // iOS Native Google Maps URL scheme (Thai language)
   const iosAppUrl = `comgooglemaps://?daddr=${nativeDestParam}&directionsmode=driving&hl=th`;
@@ -111,20 +141,18 @@ export async function launchGoogleMapsGpsNavigation(
   }
 
   if (Platform.OS === 'android') {
+    // On Android 11+ (API 30+), Linking.canOpenURL('google.navigation:...') returns false
+    // unless <queries> is in the compiled manifest. Call Linking.openURL directly inside try/catch!
     try {
-      const canOpen = await Linking.canOpenURL(androidIntentUrl);
-      if (canOpen) {
-        await Linking.openURL(androidIntentUrl);
-        return;
-      }
-      if (androidIntentUrl !== androidDrivingFallbackUrl) {
-        const canOpenDrive = await Linking.canOpenURL(androidDrivingFallbackUrl);
-        if (canOpenDrive) {
-          await Linking.openURL(androidDrivingFallbackUrl);
-          return;
-        }
-      }
+      await Linking.openURL(androidIntentUrl);
+      return;
     } catch {}
+    if (androidIntentUrl !== androidDrivingFallbackUrl) {
+      try {
+        await Linking.openURL(androidDrivingFallbackUrl);
+        return;
+      } catch {}
+    }
   } else if (Platform.OS === 'ios') {
     try {
       const canOpenGoogle = await Linking.canOpenURL(iosAppUrl);

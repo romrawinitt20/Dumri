@@ -169,7 +169,7 @@ console.log('PASS [4/6]: DB migration & dumri-account-wallet Edge Function enfor
 const riderWalletSrc = read('app/(rider)/wallet.tsx');
 assert.ok(riderWalletSrc.includes('กระเป๋าเติมเงินรับงานเงินสด (Prepaid)'), 'Rider wallet card must display Prepaid title');
 assert.ok(riderWalletSrc.includes('ไม่มีวงเงินติดลบ'), 'Rider wallet badge must state ไม่มีวงเงินติดลบ');
-assert.ok(riderWalletSrc.includes('กันคิวงานเงินสดอยู่'), 'Rider wallet metric 1 must show active cash reserved');
+assert.ok(!riderWalletSrc.includes('กันคิวงานเงินสดอยู่'), 'Rider wallet card must hide cash-queue metric boxes per founder v7.32 request');
 
 const riderProfileSrc = read('app/(rider)/profile.tsx');
 assert.ok(riderProfileSrc.includes('<WhiteRefreshIcon size={18} color="#0F172A" />'), 'profile.tsx refresh icon must be dark #0F172A on light bg');

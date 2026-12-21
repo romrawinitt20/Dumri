@@ -153,10 +153,15 @@ Deno.serve(async (req: Request) => {
   const wantsThaiVoiceSound = isOrderAlert && eventName !== "rider_food_ready";
 
   const messages = targetTokens.map((row) => {
+    const tokenVariant = String(row.app_variant || "").trim().toLowerCase();
+    const isPartnerVariant = tokenVariant === "merchant" || tokenVariant === "rider";
     const useV3VoiceChannel =
+      isPartnerVariant &&
       wantsThaiVoiceSound &&
       (row.supports_custom_sound === true || dataObj.channel_id === "dumri-orders-alert-v3");
-    const tokenChannelId = useV3VoiceChannel
+    const tokenChannelId = !isPartnerVariant
+      ? "default"
+      : useV3VoiceChannel
       ? "dumri-orders-alert-v3"
       : isOrderAlert
       ? "dumri-orders-alert-v2"

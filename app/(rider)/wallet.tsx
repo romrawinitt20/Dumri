@@ -643,29 +643,6 @@ export default function RiderWalletScreen() {
             {creditBalance < 0 ? '-' : ''}฿{Math.abs(creditBalance).toLocaleString()}
           </Text>
 
-          {/* Compact Prepaid Metrics (No Negative Float) */}
-          <View
-            style={{
-              flexDirection: 'row',
-              width: '100%',
-              gap: 8,
-              marginBottom: 10,
-            }}
-          >
-            <View style={{ flex: 1, backgroundColor: '#1E293B', borderRadius: 10, paddingVertical: 8, paddingHorizontal: 10 }}>
-              <Text style={{ fontSize: 10, color: '#94A3B8', fontWeight: '700' }}>กันคิวงานเงินสดอยู่</Text>
-              <Text style={{ fontSize: 14, color: '#FDE047', fontWeight: '900', marginTop: 2 }}>
-                ฿{Number(creditPolicy?.activeCashReserved ?? 0).toLocaleString()}
-              </Text>
-            </View>
-            <View style={{ flex: 1, backgroundColor: '#1E293B', borderRadius: 10, paddingVertical: 8, paddingHorizontal: 10 }}>
-              <Text style={{ fontSize: 10, color: '#94A3B8', fontWeight: '700' }}>รับงานเงินสดได้อีก</Text>
-              <Text style={{ fontSize: 14, color: (creditPolicy?.effectiveAvailableCredit ?? creditBalance) > 0 ? '#4ADE80' : '#FCA5A5', fontWeight: '900', marginTop: 2 }}>
-                ฿{Math.max(0, Number(creditPolicy?.effectiveAvailableCredit ?? creditBalance)).toLocaleString()}
-              </Text>
-            </View>
-          </View>
-
           <Text style={{ fontSize: 11.5, color: '#CBD5E1', textAlign: 'center', lineHeight: 17, marginBottom: 12 }}>
             งานพร้อมเพย์ใช้ยอด ฿0 รับได้ทันที • งานเงินสดต้องเติมเงินล่วงหน้า (หรือโยกค่ารอบวันนี้ฟรี 0฿)
           </Text>

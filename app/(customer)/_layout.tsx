@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Tabs, usePathname, useRouter } from 'expo-router';
+import * as Notifications from 'expo-notifications';
 import { AppState, Platform, View, Text, TouchableOpacity, ActivityIndicator, StyleSheet } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path, Rect, Line, Circle } from 'react-native-svg';
@@ -15,7 +16,12 @@ import {
   subscribeToUserNotifications,
 } from '../../src/services/notificationService';
 import { OrderVoiceAlertService } from '../../src/services/orderVoiceAlertService';
+import { CustomerNotificationService } from '../../src/services/customerNotificationService';
 import { registerDevicePushToken } from '../../src/services/pushTokenService';
+import {
+  consumeColdStartNotificationResponse,
+  markNotificationResponseHandled,
+} from '../../src/utils/notificationDeepLink';
 import { getSafeTabBarPaddingBottom } from '../../src/hooks/useSafeSheetPadding';
 import { isRoleAllowedInCurrentApp, isSingleRoleApp } from '../../src/config/appVariant';
 import { useLanguage } from '../../src/context/LanguageContext';
@@ -149,8 +155,10 @@ export default function CustomerTabsLayout() {
     title: string;
     body: string;
     orderId?: number;
+    isDelivered?: boolean;
   } | null>(null);
   const bannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const deliveredNotifiedOrderIdsRef = useRef<Set<number>>(new Set());
   const tabBottomPad = getSafeTabBarPaddingBottom(insets.bottom);
   const tabBarHeight = (Platform.OS === 'ios' ? 70 : 72) + tabBottomPad;
 
@@ -207,15 +215,96 @@ export default function CustomerTabsLayout() {
     });
     let unsubNotifs = () => {};
     let customerOrderChannel: any = null;
+    let notifTapSub: { remove?: () => void } | null = null;
+
+    const triggerDeliveredAlert = (
+      oid: number,
+      orderNo?: string | null,
+      customTitle?: string | null,
+      customBody?: string | null,
+      notifId?: string | number
+    ) => {
+      if (oid > 0 && deliveredNotifiedOrderIdsRef.current.has(oid)) return;
+      if (oid > 0) deliveredNotifiedOrderIdsRef.current.add(oid);
+
+      const refText = orderNo || (oid > 0 ? `#${oid}` : '');
+      const title = customTitle || `🎉 จัดส่งสำเร็จแล้ว! ออเดอร์ ${refText}`;
+      const body =
+        customBody ||
+        'ไรเดอร์ส่งอาหารถึงมือเรียบร้อยแล้ว แตะเพื่อดูรูปยืนยันและให้คะแนนร้านค้า/ไรเดอร์';
+
+      void OrderVoiceAlertService.triggerCustomerNotificationAlert({
+        id: notifId ?? `delivered_${oid || Date.now()}`,
+        title,
+        body,
+        data: { event: 'order_delivered', order_id: oid > 0 ? oid : undefined },
+      });
+      try {
+        CustomerNotificationService.playAlertSound('delivered');
+      } catch {}
+
+      if (isMounted) {
+        setGlobalCustomerBanner({
+          id: notifId ?? `delivered_${oid || Date.now()}`,
+          title,
+          body,
+          orderId: oid > 0 ? oid : undefined,
+          isDelivered: true,
+        });
+        if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
+        bannerTimerRef.current = setTimeout(() => {
+          if (isMounted) setGlobalCustomerBanner(null);
+        }, 9000);
+      }
+    };
+
+    const navigateFromCustomerNotifData = (nd: Record<string, any>) => {
+      const oid = Number(nd?.order_id || nd?.orderId || 0);
+      if (oid > 0) {
+        router.push(`/order?id=${oid}` as any);
+      } else {
+        router.push('/(customer)/orders' as any);
+      }
+    };
 
     if (customerId > 0 && profile?.role === 'customer') {
       void registerDevicePushToken(customerId, 'customer');
+
+      void consumeColdStartNotificationResponse('customer', (data) => {
+        if (!isMounted) return;
+        navigateFromCustomerNotifData(data);
+      });
+
+      try {
+        if (
+          Platform.OS !== 'web' &&
+          typeof Notifications.addNotificationResponseReceivedListener === 'function'
+        ) {
+          notifTapSub = Notifications.addNotificationResponseReceivedListener((response) => {
+            if (!markNotificationResponseHandled('customer', response)) return;
+            const data = (response?.notification?.request?.content?.data || {}) as Record<string, any>;
+            navigateFromCustomerNotifData(data);
+          });
+        }
+      } catch {}
 
       unsubNotifs = subscribeToUserNotifications(
         customerId,
         (notif) => {
           const nd = notif?.data && typeof notif.data === 'object' ? notif.data : {};
           const oid = Number(nd.order_id || notif?.order_id || 0);
+          const isDeliveredNotif =
+            nd.event === 'order_delivered' ||
+            nd.status === 'delivered' ||
+            String(notif?.title || '').includes('จัดส่งสำเร็จ') ||
+            String(notif?.body || '').includes('ส่งสำเร็จ');
+
+          if (isDeliveredNotif) {
+            triggerDeliveredAlert(oid, nd.order_no, notif?.title, notif?.body, notif?.id);
+            void checkUnread();
+            return;
+          }
+
           void OrderVoiceAlertService.triggerCustomerNotificationAlert({
             id: notif?.id,
             title: notif?.title,
@@ -249,7 +338,12 @@ export default function CustomerTabsLayout() {
             table: 'orders',
             filter: `customer_id=eq.${customerId}`,
           },
-          () => {
+          (payload) => {
+            const nextRow = payload.new as any;
+            const prevRow = payload.old as any;
+            if (nextRow?.status === 'delivered' && prevRow?.status !== 'delivered') {
+              triggerDeliveredAlert(Number(nextRow.id || 0), nextRow.order_no);
+            }
             void checkUnread();
           }
         )
@@ -260,6 +354,7 @@ export default function CustomerTabsLayout() {
       isMounted = false;
       if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
       appStateSub.remove();
+      notifTapSub?.remove?.();
       unsubOrders();
       unsubComplaints();
       unsubChat();
@@ -402,7 +497,13 @@ export default function CustomerTabsLayout() {
         >
           <TouchableOpacity
             activeOpacity={0.9}
-            style={styles.globalBannerCard}
+            style={[
+              styles.globalBannerCard,
+              globalCustomerBanner.isDelivered && {
+                borderColor: '#22C55E',
+                backgroundColor: '#064E3B',
+              },
+            ]}
             onPress={() => {
               const oid = globalCustomerBanner.orderId;
               setGlobalCustomerBanner(null);

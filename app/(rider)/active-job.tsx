@@ -29,11 +29,10 @@ import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
 import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
 import { DumriHeaderLogo } from '../../src/components/DumriBrandHeader';
 import {
-  InAppNavigationMap,
-  openGoogleMapsAppNavigation,
-  parseCoordNumber,
-  resolveSmartCoords,
-} from '../../src/components/InAppNavigationMap';
+  launchGoogleMapsGpsNavigation,
+  parseValidCoord,
+  resolveVerifiedNavCoords,
+} from '../../src/utils/navigationHelper';
 import { LiveCameraModal } from '../../src/components/LiveCameraModal';
 import { showQuickToast } from '../../src/components/QuickToastHost';
 import { callPhoneNumber } from '../../src/utils/phoneCall';
@@ -55,7 +54,7 @@ import { showAlert } from '../../src/utils/alert';
 import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
 
 function toCoord(val: unknown): number | null {
-  return parseCoordNumber(val);
+  return parseValidCoord(val);
 }
 
 function calculateOrderFallbackFee(order: any): number {
@@ -101,15 +100,8 @@ export default function RiderActiveJobScreen() {
   const [cameraModalVisible, setCameraModalVisible] = useState<boolean>(false);
   const [cameraModalTarget, setCameraModalTarget] = useState<'pickup' | 'delivery' | 'return_shop'>('pickup');
   const [isNavigating, setIsNavigating] = useState(false);
-  const [isFullscreenNav, setIsFullscreenNav] = useState(false);
   const [reportModalVisible, setReportModalVisible] = useState(false);
   const [helpGuideVisible, setHelpGuideVisible] = useState(false);
-
-  useEffect(() => {
-    if (activeOrders.length === 0 || viewMode !== 'detail') {
-      setIsFullscreenNav(false);
-    }
-  }, [activeOrders.length, viewMode]);
 
   // Rule #26: Customer No-Show / Cannot Contact at Drop-off (3 Calls + 10-Minute GPS Wait + Return to Shop GPS & Photo)
   const [customerCallCount, setCustomerCallCount] = useState<number>(0);
@@ -414,11 +406,70 @@ export default function RiderActiveJobScreen() {
   const handleNavigateTo = (target: 'shop' | 'customer') => {
     setNavTarget(target);
     setIsNavigating(true);
+    if (!activeOrder) return;
 
-    // Scroll smoothly to In-App Navigation Map (runs 100% inside this app, never sends outside)
-    if (scrollRef.current && mapY > 0) {
-      scrollRef.current.scrollTo({ y: Math.max(0, mapY - 20), animated: true });
-    }
+    const isParcel =
+      activeOrder?.order_type === 'parcel' ||
+      Boolean(activeOrder?.shop_name && activeOrder.shop_name.includes('ส่งพัสดุ'));
+    const isMart =
+      activeOrder?.order_type === 'mart' ||
+      Boolean(
+        activeOrder?.shop_name &&
+          (activeOrder.shop_name.includes('ฝากซื้อ') || activeOrder.shop_name.includes('ตลาดสด'))
+      );
+    const isRide =
+      !isParcel &&
+      !isMart &&
+      (activeOrder?.order_type === 'ride' ||
+        Boolean(activeOrder?.shop_name && activeOrder.shop_name.includes('บริการเรียกรถ')));
+    const vehicleMode: 'bike' | 'car' =
+      activeOrder.vehicle_type === 'car' || String(activeOrder.shop_name || '').includes('รถยนต์')
+        ? 'car'
+        : 'bike';
+
+    const destPoint =
+      target === 'shop'
+        ? {
+            name: isRide
+              ? activeOrder.customer_name || 'ผู้โดยสาร Dumri'
+              : activeOrder.merchant_profiles?.shop_name ||
+                activeOrder.shop_name ||
+                (isParcel ? 'จุดรับพัสดุ' : isMart ? 'ร้านฝากซื้อ' : 'ร้านอาหาร'),
+            address:
+              activeOrder.pickup_address ||
+              activeOrder.merchant_profiles?.address_text ||
+              activeOrder.shop_address ||
+              '',
+            lat: activeOrder.pickup_lat ?? activeOrder.merchant_profiles?.lat,
+            lng: activeOrder.pickup_lng ?? activeOrder.merchant_profiles?.lng,
+          }
+        : {
+            name: isRide
+              ? activeOrder.drop_address || 'จุดหมายปลายทาง'
+              : activeOrder.customer_name || 'ลูกค้า Dumri',
+            address: activeOrder.drop_address || activeOrder.delivery_address || '',
+            lat: activeOrder.drop_lat ?? activeOrder.customer_lat,
+            lng: activeOrder.drop_lng ?? activeOrder.customer_lng,
+          };
+
+    const verified = resolveVerifiedNavCoords(destPoint, destPoint.address);
+    showQuickToast(
+      `กำลังเปิด Google Maps นำทางไปยัง${target === 'shop' ? 'จุดรับ' : 'จุดส่งลูกค้า'} (${
+        vehicleMode === 'car' ? 'รถยนต์' : 'มอเตอร์ไซค์'
+      })`,
+      'info',
+      2000
+    );
+    void launchGoogleMapsGpsNavigation(
+      {
+        lat: verified.lat,
+        lng: verified.lng,
+        name: destPoint.name,
+        address: destPoint.address,
+      },
+      effectiveRiderCoords,
+      vehicleMode
+    );
   };
 
   const loadActiveJobs = async (
@@ -1185,8 +1236,7 @@ export default function RiderActiveJobScreen() {
 
   return (
     <SafeAreaView style={styles.safeContainer}>
-      {/* Header (hidden during fullscreen navigation to maximize map area) */}
-      {!isFullscreenNav && (
+      {/* Header */}
       <View style={styles.header}>
         <DumriHeaderLogo
           pageTitle="นำทางงานจัดส่ง"
@@ -1259,7 +1309,6 @@ export default function RiderActiveJobScreen() {
           </TouchableOpacity>
         </View>
       </View>
-      )}
 
       {loading ? (
         <View style={styles.centerContainer}>
@@ -1473,10 +1522,8 @@ export default function RiderActiveJobScreen() {
         <ScrollView
           ref={scrollRef}
           style={styles.container}
-          scrollEnabled={!isFullscreenNav}
-          contentContainerStyle={isFullscreenNav ? { padding: 0, paddingBottom: 0 } : styles.content}
+          contentContainerStyle={styles.content}
           refreshControl={
-            isFullscreenNav ? undefined : (
             <RefreshControl
               refreshing={refreshing}
               onRefresh={() => {
@@ -1485,11 +1532,8 @@ export default function RiderActiveJobScreen() {
               }}
               tintColor="#FACC15"
             />
-            )
           }
         >
-          {!isFullscreenNav && (
-          <>
           {/* Top Return to Queue Bar & Multi-Job Switcher */}
           <View style={styles.detailNavTopBox}>
             <View style={styles.detailNavTopRow}>
@@ -1594,101 +1638,173 @@ export default function RiderActiveJobScreen() {
             </View>
             <Text style={styles.payoutCardValue}>฿{activeOrder?.rider_payout || calculateOrderFallbackFee(activeOrder)}</Text>
           </View>
-          </>
-          )}
 
-          {/* In-App Google Maps Turn-by-Turn Navigation Card */}
-          {activeOrder && (
-            <View
-              onLayout={(e) => {
-                setMapY(e.nativeEvent.layout.y);
-              }}
-            >
-              <InAppNavigationMap
-                orderStatus={activeOrder.status}
-                serviceType={
-                  isRideJob ? 'ride' : isParcelJob ? 'parcel' : isMartJob ? 'mart' : 'food'
-                }
-                vehicleType={
-                  activeOrder.vehicle_type === 'car' ||
-                  String(activeOrder.shop_name || '').includes('รถยนต์')
-                    ? 'car'
-                    : 'bike'
-                }
-                riderCoords={effectiveRiderCoords}
-                riderLocationName={riderLocationName}
-                riderSpeedKmh={effectiveSpeedKmh}
-                riderHeading={effectiveHeading}
-                shopPoint={{
-                  title: isRideJob
-                    ? 'จุดรับผู้โดยสาร'
-                    : isParcelJob
-                    ? 'จุดรับพัสดุ'
-                    : isMartJob
-                    ? 'ร้านฝากซื้อ'
-                    : 'จุดรับ 1',
-                  name: isRideJob
-                    ? activeOrder.customer_name || 'ผู้โดยสาร Dumri'
-                    : activeOrder.merchant_profiles?.shop_name ||
-                      activeOrder.shop_name ||
-                      (isParcelJob ? 'จุดรับพัสดุ' : isMartJob ? 'ร้านฝากซื้อ' : 'ร้านอาหาร'),
-                  address: activeOrder.pickup_address || activeOrder.shop_address || 'พิกัดจุดรับ',
-                  lat: toCoord(activeOrder.pickup_lat ?? activeOrder.merchant_profiles?.lat) ?? undefined,
-                  lng: toCoord(activeOrder.pickup_lng ?? activeOrder.merchant_profiles?.lng) ?? undefined,
-                  phone: isRideJob
-                    ? activeOrder.contact_phone || ''
-                    : activeOrder.merchant_profiles?.phone || activeOrder.shop_phone || '',
+          {/* Direct Google Maps Turn-by-Turn Navigation Hub (Zero WebView — 100% Native Google Maps Thai Voice) */}
+          {activeOrder && (() => {
+            const isCarMode =
+              activeOrder.vehicle_type === 'car' ||
+              String(activeOrder.shop_name || '').includes('รถยนต์');
+            const isAtShopPhase = activeOrder.status === 'rider_assigned';
+            const effectiveLeg: 'shop' | 'customer' = isAtShopPhase ? 'shop' : navTarget;
+            const shopDest = resolveVerifiedNavCoords(
+              {
+                name: isRideJob
+                  ? activeOrder.customer_name || 'ผู้โดยสาร Dumri'
+                  : activeOrder.merchant_profiles?.shop_name ||
+                    activeOrder.shop_name ||
+                    (isParcelJob ? 'จุดรับพัสดุ' : isMartJob ? 'ร้านฝากซื้อ' : 'ร้านอาหาร'),
+                address:
+                  activeOrder.pickup_address ||
+                  activeOrder.merchant_profiles?.address_text ||
+                  activeOrder.shop_address ||
+                  'พิกัดจุดรับ',
+                lat: activeOrder.pickup_lat ?? activeOrder.merchant_profiles?.lat,
+                lng: activeOrder.pickup_lng ?? activeOrder.merchant_profiles?.lng,
+              },
+              activeOrder.pickup_address || activeOrder.shop_address
+            );
+            const customerDest = resolveVerifiedNavCoords(
+              {
+                name: isRideJob
+                  ? activeOrder.drop_address || 'จุดหมายปลายทาง'
+                  : activeOrder.customer_name || 'ลูกค้า Dumri',
+                address: activeOrder.drop_address || activeOrder.delivery_address || 'พิกัดจุดส่ง',
+                lat: activeOrder.drop_lat ?? activeOrder.customer_lat,
+                lng: activeOrder.drop_lng ?? activeOrder.customer_lng,
+              },
+              activeOrder.drop_address || activeOrder.delivery_address
+            );
+            const activeDest = effectiveLeg === 'shop' ? shopDest : customerDest;
+            const activeDistKm =
+              effectiveLeg === 'shop'
+                ? distanceToShopKm
+                : distanceToCustomerKm ?? (Number(activeOrder.distance_km) || null);
+            const activeEtaMin =
+              activeDistKm !== null
+                ? Math.max(1, Math.round((activeDistKm * 1.25) / (isCarMode ? 0.45 : 0.37)))
+                : null;
+
+            return (
+              <View
+                style={styles.gmapsHubCard}
+                onLayout={(e) => {
+                  setMapY(e.nativeEvent.layout.y);
                 }}
-                customerPoint={{
-                  title: isRideJob
-                    ? 'จุดส่งผู้โดยสาร'
-                    : isParcelJob
-                    ? 'จุดส่งพัสดุ'
-                    : 'จุดส่ง 2',
-                  name: isRideJob
-                    ? activeOrder.drop_address || 'จุดหมายปลายทาง'
-                    : activeOrder.customer_name || 'ลูกค้า Dumri',
-                  address: activeOrder.drop_address || activeOrder.delivery_address || 'พิกัดจุดส่ง',
-                  lat: toCoord(activeOrder.drop_lat ?? activeOrder.customer_lat) ?? undefined,
-                  lng: toCoord(activeOrder.drop_lng ?? activeOrder.customer_lng) ?? undefined,
-                  phone: activeOrder.contact_phone || '',
-                }}
-                activeTarget={navTarget}
-                onSelectTarget={(target) => setNavTarget(target)}
-                onRefreshGps={refreshRiderGps}
-                isGpsDetecting={isGpsDetecting}
-                distanceKm={activeOrder.distance_km ?? 0}
-                orderNo={activeOrder.order_no || activeOrder.id}
-                isNavigating={isNavigating}
-                onToggleNavigation={setIsNavigating}
-                onFullscreenChange={(full) => {
-                  setIsFullscreenNav(full);
-                  if (full) {
-                    scrollRef.current?.scrollTo({ y: 0, animated: false });
-                  }
-                }}
-                onArrived={(target) => {
-                  // Grab-style "I've arrived": bring the rider straight to the next required action
-                  if (target === 'customer' && activeOrder) {
-                    CustomerNotificationService.notify('rider_approaching', {
-                      id: activeOrder.id,
-                      order_no: activeOrder.order_no,
-                      shop_name: activeOrder.merchant_profiles?.shop_name || activeOrder.shop_name,
-                    });
-                  }
-                  setTimeout(() => {
-                    if (scrollRef.current && actionCardY > 0) {
-                      scrollRef.current.scrollTo({ y: Math.max(0, actionCardY - 16), animated: true });
-                    }
-                  }, 150);
-                }}
-              />
-            </View>
-          )}
+              >
+                <View style={styles.gmapsTopRow}>
+                  <View style={{ flex: 1 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <View style={styles.gmapsLiveDot} />
+                      <Text style={styles.gmapsGpsTitle}>GPS คนขับเรียลไทม์ • นำทางผ่าน Google Maps แท้</Text>
+                    </View>
+                    <Text style={styles.gmapsGpsSub} numberOfLines={1}>
+                      {riderLocationName || 'กำลังจับพิกัด GPS ปัจจุบัน'}
+                      {effectiveRiderCoords?.lat
+                        ? ` (${effectiveRiderCoords.lat.toFixed(5)}, ${effectiveRiderCoords.lng.toFixed(5)})`
+                        : ''}
+                    </Text>
+                  </View>
+                  <TouchableOpacity
+                    style={styles.gmapsRefreshBtn}
+                    onPress={refreshRiderGps}
+                    disabled={isGpsDetecting}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={styles.gmapsRefreshText}>
+                      {isGpsDetecting ? 'กำลังจับ...' : '🔄 รีเฟรชพิกัด'}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+
+                {/* 2-Leg Selector */}
+                <View style={styles.gmapsLegRow}>
+                  <TouchableOpacity
+                    style={[
+                      styles.gmapsLegPill,
+                      effectiveLeg === 'shop' && styles.gmapsLegPillActive,
+                    ]}
+                    onPress={() => setNavTarget('shop')}
+                    activeOpacity={0.82}
+                  >
+                    <Text style={styles.gmapsLegTag}>
+                      {isAtShopPhase ? 'จุดรับ 1 (เป้าหมายปัจจุบัน)' : '✓ จุดรับ 1 (รับแล้ว)'}
+                    </Text>
+                    <Text style={styles.gmapsLegName} numberOfLines={1}>
+                      {isRideJob
+                        ? activeOrder.customer_name || 'จุดรับผู้โดยสาร'
+                        : activeOrder.merchant_profiles?.shop_name || activeOrder.shop_name || 'ร้านอาหาร'}
+                    </Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={[
+                      styles.gmapsLegPill,
+                      effectiveLeg === 'customer' && styles.gmapsLegPillActive,
+                      isAtShopPhase && styles.gmapsLegPillLocked,
+                    ]}
+                    onPress={() => {
+                      if (isAtShopPhase) {
+                        showQuickToast('กรุณารับอาหารที่ร้านและถ่ายรูปยืนยันก่อนนำทางไปลูกค้า', 'info', 2200);
+                        return;
+                      }
+                      setNavTarget('customer');
+                    }}
+                    activeOpacity={0.82}
+                  >
+                    <Text style={styles.gmapsLegTag}>
+                      {isAtShopPhase ? '🔒 จุดส่ง 2 (รอรับอาหาร)' : 'จุดส่ง 2 (เป้าหมายปัจจุบัน)'}
+                    </Text>
+                    <Text style={styles.gmapsLegName} numberOfLines={1}>
+                      {activeOrder.customer_name || 'ลูกค้า Dumri'}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+
+                {/* Verified Destination Info */}
+                <View style={styles.gmapsDestBox}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.gmapsDestLabel}>
+                      {effectiveLeg === 'shop' ? '📍 ปลายทาง: จุดรับสินค้า/ร้านค้า' : '📍 ปลายทาง: จุดส่งลูกค้า'}
+                    </Text>
+                    <Text style={styles.gmapsDestAddress} numberOfLines={2}>
+                      {activeDest.label}
+                    </Text>
+                    <Text style={styles.gmapsDestCoords}>
+                      {activeDest.hasExactCoords && activeDest.lat !== null && activeDest.lng !== null
+                        ? `พิกัดแม่นยำ: ${activeDest.lat.toFixed(6)}, ${activeDest.lng.toFixed(6)}`
+                        : 'ใช้ชื่อสถานที่และที่อยู่ปลายทางนำทาง'}
+                    </Text>
+                  </View>
+                  {activeDistKm !== null && (
+                    <View style={styles.gmapsEtaBadge}>
+                      <Text style={styles.gmapsEtaMin}>{activeEtaMin} นาที</Text>
+                      <Text style={styles.gmapsEtaKm}>
+                        {activeDistKm < 1
+                          ? `${Math.round(activeDistKm * 1000)} ม.`
+                          : `${activeDistKm.toFixed(1)} กม.`}
+                      </Text>
+                    </View>
+                  )}
+                </View>
+
+                {/* Primary Google Maps Turn-by-Turn Launch CTA */}
+                <TouchableOpacity
+                  style={styles.gmapsLaunchBtn}
+                  onPress={() => handleNavigateTo(effectiveLeg)}
+                  activeOpacity={0.86}
+                >
+                  <Text style={styles.gmapsLaunchBtnText}>
+                    🧭 เปิดนำทางด้วย Google Maps ({isCarMode ? 'โหมดรถยนต์' : 'โหมดมอเตอร์ไซค์'} • เสียงไทย)
+                  </Text>
+                  <Text style={styles.gmapsLaunchBtnSub}>
+                    จับพิกัดปลายทางอัตโนมัติ • เสียงบอกทางภาษาไทยแท้ • สภาพจราจรสด
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            );
+          })()}
 
           {/* Shop Information Card */}
-          {!isFullscreenNav && (
-          <>
           <View style={styles.pointCard}>
             <View style={styles.pointHeader}>
               <View style={styles.pointBadgeGreen}>
@@ -1721,7 +1837,7 @@ export default function RiderActiveJobScreen() {
                   activeOpacity={0.85}
                 >
                   <Text style={styles.navBtnActiveShopText}>
-                    🧭 นำทางไปร้าน (เริ่มนำทางสดทันที)
+                    🧭 นำทางไปร้าน (Google Maps)
                   </Text>
                 </TouchableOpacity>
               ) : (
@@ -1803,7 +1919,7 @@ export default function RiderActiveJobScreen() {
                   activeOpacity={0.85}
                 >
                   <Text style={styles.navBtnActiveCustomerText}>
-                    🧭 นำทางไปส่งลูกค้า (เริ่มนำทางสดทันที)
+                    🧭 นำทางไปส่งลูกค้า (Google Maps)
                   </Text>
                 </TouchableOpacity>
               )}
@@ -2415,8 +2531,6 @@ export default function RiderActiveJobScreen() {
             </TouchableOpacity>
           )}
           <View style={{ height: sheetBottomPad }} />
-          </>
-          )}
         </ScrollView>
       )}
 
@@ -3596,6 +3710,158 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     color: '#FFFFFF',
     fontWeight: '900',
+    textAlign: 'center',
+  },
+  gmapsHubCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    padding: 14,
+    marginBottom: 14,
+    borderWidth: 1.5,
+    borderColor: '#BBF7D0',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.06,
+    shadowRadius: 8,
+    elevation: 3,
+    gap: 10,
+  },
+  gmapsTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  gmapsLiveDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#16A34A',
+  },
+  gmapsGpsTitle: {
+    fontSize: 12.5,
+    fontWeight: '800',
+    color: '#15803D',
+  },
+  gmapsGpsSub: {
+    fontSize: 11.5,
+    color: '#64748B',
+    marginTop: 2,
+  },
+  gmapsRefreshBtn: {
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  gmapsRefreshText: {
+    fontSize: 11.5,
+    fontWeight: '800',
+    color: '#0F172A',
+  },
+  gmapsLegRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  gmapsLegPill: {
+    flex: 1,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 11,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+  },
+  gmapsLegPillActive: {
+    backgroundColor: '#FEF9C3',
+    borderColor: '#EAB308',
+  },
+  gmapsLegPillLocked: {
+    opacity: 0.65,
+  },
+  gmapsLegTag: {
+    fontSize: 10.5,
+    fontWeight: '800',
+    color: '#475569',
+  },
+  gmapsLegName: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#0F172A',
+    marginTop: 2,
+  },
+  gmapsDestBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    backgroundColor: '#F8FAFC',
+    borderRadius: 12,
+    padding: 11,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  gmapsDestLabel: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#0369A1',
+  },
+  gmapsDestAddress: {
+    fontSize: 13.5,
+    fontWeight: '800',
+    color: '#0F172A',
+    marginTop: 2,
+    lineHeight: 19,
+  },
+  gmapsDestCoords: {
+    fontSize: 11,
+    color: '#64748B',
+    marginTop: 3,
+  },
+  gmapsEtaBadge: {
+    backgroundColor: '#137333',
+    borderRadius: 10,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    alignItems: 'center',
+    minWidth: 68,
+  },
+  gmapsEtaMin: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '900',
+  },
+  gmapsEtaKm: {
+    color: '#DCFCE7',
+    fontSize: 11,
+    fontWeight: '700',
+    marginTop: 1,
+  },
+  gmapsLaunchBtn: {
+    backgroundColor: '#137333',
+    borderRadius: 13,
+    paddingVertical: 14,
+    paddingHorizontal: 14,
+    alignItems: 'center',
+    shadowColor: '#137333',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.22,
+    shadowRadius: 6,
+    elevation: 4,
+  },
+  gmapsLaunchBtnText: {
+    color: '#FFFFFF',
+    fontSize: 14.5,
+    fontWeight: '900',
+    textAlign: 'center',
+  },
+  gmapsLaunchBtnSub: {
+    color: '#DCFCE7',
+    fontSize: 11.5,
+    fontWeight: '600',
+    marginTop: 3,
     textAlign: 'center',
   },
 });

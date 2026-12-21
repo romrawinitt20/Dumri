@@ -96,7 +96,7 @@ assert.ok(riderProfileSrc.includes('/(rider)/guide'), 'Rider profile must link t
 const activeJobSrc = read('app/(rider)/active-job.tsx');
 assert.ok(activeJobSrc.includes('คู่มือ</Text>'), 'Active job header must have labeled คู่มือ button');
 assert.ok(activeJobSrc.includes('fn_get_orders_participant_meta'), 'Active job must enrich shop meta via RPC');
-assert.ok(activeJobSrc.includes('onFullscreenChange'), 'Active job must wire onFullscreenChange');
+assert.ok(activeJobSrc.includes('launchGoogleMapsGpsNavigation'), 'Active job must launch Google Maps directly (v7.32)');
 assert.ok(activeJobSrc.includes('<WhiteHomeIcon size={18} color="#0F172A"'), 'Home icon must be dark #0F172A on light bg');
 assert.ok(activeJobSrc.includes('<WhiteRefreshIcon size={18} color="#0F172A"'), 'Refresh icon must be dark #0F172A on light bg');
 console.log('PASS [4/6]: Rider guide screen, layout & all 4 rider entry points');
