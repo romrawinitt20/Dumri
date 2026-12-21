@@ -105,7 +105,7 @@ export default function CustomerRideScreen() {
   const [chatMessageInput, setChatMessageInput] = useState('');
   const [chatHistory, setChatHistory] = useState<Array<{ sender: 'me' | 'driver'; text: string; time: string }>>([]);
 
-  const [paymentMethod, setPaymentMethod] = useState<'cash' | 'promptpay'>('cash');
+  const [paymentMethod, setPaymentMethod] = useState<'cash' | 'promptpay'>('promptpay');
   const [showPromptPayModal, setShowPromptPayModal] = useState(false);
   const [pendingPromptPayOrder, setPendingPromptPayOrder] = useState<{
     orderId: number;
@@ -3393,7 +3393,40 @@ export default function CustomerRideScreen() {
             <View style={styles.paymentMethodSelectorWrap}>
               <Text style={styles.paymentMethodLabel}>{tr('💳 เลือกวิธีชำระเงิน:', '💳 Payment Method:')}</Text>
               <View style={styles.paymentMethodRow}>
-                {/* Option 1: จ่ายตรงที่ไรเดอร์ */}
+                {/* Option 1: จ่ายผ่านระบบ QR */}
+                <TouchableOpacity
+                  style={[
+                    styles.paymentMethodCard,
+                    paymentMethod === 'promptpay' && styles.paymentMethodCardActive,
+                  ]}
+                  onPress={() => {
+                    setPaymentMethod('promptpay');
+                  }}
+                  activeOpacity={0.85}
+                >
+                  <View style={styles.paymentCardHeader}>
+                    <Text style={styles.paymentCardEmoji}>📱</Text>
+                    <Text
+                      style={[
+                        styles.paymentCardTitle,
+                        paymentMethod === 'promptpay' && styles.paymentCardTitleActive,
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {tr('จ่ายผ่านระบบ (QR)', 'PromptPay (QR)')}
+                    </Text>
+                    <View
+                      style={[
+                        styles.paymentRadioOuter,
+                        paymentMethod === 'promptpay' && styles.paymentRadioOuterActive,
+                      ]}
+                    >
+                      {paymentMethod === 'promptpay' && <View style={styles.paymentRadioInner} />}
+                    </View>
+                  </View>
+                </TouchableOpacity>
+
+                {/* Option 2: จ่ายตรงที่ไรเดอร์ */}
                 <TouchableOpacity
                   style={[
                     styles.paymentMethodCard,
@@ -3430,39 +3463,6 @@ export default function CustomerRideScreen() {
                       ]}
                     >
                       {paymentMethod === 'cash' && <View style={styles.paymentRadioInner} />}
-                    </View>
-                  </View>
-                </TouchableOpacity>
-
-                {/* Option 2: จ่ายผ่านระบบ QR */}
-                <TouchableOpacity
-                  style={[
-                    styles.paymentMethodCard,
-                    paymentMethod === 'promptpay' && styles.paymentMethodCardActive,
-                  ]}
-                  onPress={() => {
-                    setPaymentMethod('promptpay');
-                  }}
-                  activeOpacity={0.85}
-                >
-                  <View style={styles.paymentCardHeader}>
-                    <Text style={styles.paymentCardEmoji}>📱</Text>
-                    <Text
-                      style={[
-                        styles.paymentCardTitle,
-                        paymentMethod === 'promptpay' && styles.paymentCardTitleActive,
-                      ]}
-                      numberOfLines={1}
-                    >
-                      {tr('จ่ายผ่านระบบ (QR)', 'PromptPay (QR)')}
-                    </Text>
-                    <View
-                      style={[
-                        styles.paymentRadioOuter,
-                        paymentMethod === 'promptpay' && styles.paymentRadioOuterActive,
-                      ]}
-                    >
-                      {paymentMethod === 'promptpay' && <View style={styles.paymentRadioInner} />}
                     </View>
                   </View>
                 </TouchableOpacity>

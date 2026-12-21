@@ -112,9 +112,7 @@ export default function CustomerCheckoutScreen() {
 
   const [quote, setQuote] = useState<OrderQuote | null>(null);
   const [isCashRestrictedAfterUnban, setIsCashRestrictedAfterUnban] = useState<boolean>(false);
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(() =>
-    deliveryMode === 'pickup' ? 'promptpay' : 'cash'
-  );
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('promptpay');
   const [submittingOrder, setSubmittingOrder] = useState(false);
   const isSubmittingOrderRef = useRef(false);
   const quoteReqIdRef = useRef(0);
@@ -1300,7 +1298,37 @@ export default function CustomerCheckoutScreen() {
               </TouchableOpacity>
             </View>
 
-            {/* Primary Payment: Pay Direct to Rider (Disabled when in Pick-up Mode OR total > 500 THB OR phone is restricted after unbanning) */}
+            {/* Primary Payment: PromptPay QR via Platform */}
+            <TouchableOpacity
+              style={[
+                styles.modalOptionCard,
+                paymentMethod === 'promptpay' && styles.modalOptionCardActive,
+                isPickup && { borderColor: '#FACC15', backgroundColor: '#FEFCE8' },
+              ]}
+              onPress={() => {
+                setPaymentMethod('promptpay');
+                setShowPaymentModal(false);
+              }}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                <Text style={styles.modalOptionTitle}>
+                  {tr('👛 ชำระผ่านระบบ (พร้อมเพย์ QR / วอลเล็ท)', '👛 PromptPay QR (In-app Transfer)')}
+                </Text>
+                <View style={[styles.recommendedBadge, isPickup && { backgroundColor: '#FACC15' }]}>
+                  <Text style={[styles.recommendedBadgeText, isPickup && { color: '#111827' }]}>
+                    {isPickup ? tr('บังคับสำหรับรับที่ร้าน', 'Required for Pick-up') : tr('แนะนำ', 'Recommended')}
+                  </Text>
+                </View>
+              </View>
+              <Text style={styles.modalOptionSub}>
+                {tr(
+                  'สแกน QR Code และส่งยอดเงินเข้าระบบร้านค้าทันที (ตรวจสลิปอัตโนมัติ 1–3 วิ)',
+                  'Scan PromptPay QR and upload slip for instant confirmation.'
+                )}
+              </Text>
+            </TouchableOpacity>
+
+            {/* Secondary Payment: Pay Direct to Rider (Disabled when in Pick-up Mode OR total > 500 THB OR phone is restricted after unbanning) */}
             <TouchableOpacity
               style={[
                 styles.modalOptionCard,
@@ -1348,38 +1376,6 @@ export default function CustomerCheckoutScreen() {
                   : isOverCashLimit
                   ? tr('⚠️ ยอดรวมเกิน ฿500 บังคับชำระผ่านระบบพร้อมเพย์ QR เท่านั้น', '⚠️ Orders over ฿500 require PromptPay QR.')
                   : tr('จ่ายตรงกับไรเดอร์เมื่อได้รับสินค้า • จำกัดยอดไม่เกิน ฿500', 'Pay cash directly to rider on delivery (max ฿500).')}
-              </Text>
-            </TouchableOpacity>
-
-            {/* Secondary Payment: Pay via Platform */}
-            <TouchableOpacity
-              style={[
-                styles.modalOptionCard,
-                paymentMethod === 'promptpay' && styles.modalOptionCardActive,
-                isPickup && { borderColor: '#FACC15', backgroundColor: '#FEFCE8' },
-              ]}
-              onPress={() => {
-                setPaymentMethod('promptpay');
-                setShowPaymentModal(false);
-              }}
-            >
-              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                <Text style={styles.modalOptionTitle}>
-                  {tr('👛 ชำระผ่านระบบ (พร้อมเพย์ QR / วอลเล็ท)', '👛 PromptPay QR (In-app Transfer)')}
-                </Text>
-                {isPickup && (
-                  <View style={[styles.recommendedBadge, { backgroundColor: '#FACC15' }]}>
-                    <Text style={[styles.recommendedBadgeText, { color: '#111827' }]}>
-                      {tr('บังคับสำหรับรับที่ร้าน', 'Required for Pick-up')}
-                    </Text>
-                  </View>
-                )}
-              </View>
-              <Text style={styles.modalOptionSub}>
-                {tr(
-                  'สแกน QR Code และส่งยอดเงินเข้าระบบร้านค้าทันที (ลูกค้ารับที่ร้านได้โดยตรง)',
-                  'Scan PromptPay QR and upload slip for instant confirmation.'
-                )}
               </Text>
             </TouchableOpacity>
           </View>

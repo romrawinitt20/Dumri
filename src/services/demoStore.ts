@@ -625,7 +625,7 @@ export class DemoStore {
     const totalAmount = isPickup
       ? (newOrder.total_amount ?? Number((subtotal + customerPlatformFee).toFixed(2)))
       : (newOrder.total_amount ?? Number((subtotal + deliveryFee + customerPlatformFee).toFixed(2)));
-    const paymentMethod = isPickup ? 'promptpay' : (newOrder.payment_method || 'cash');
+    const paymentMethod = isPickup ? 'promptpay' : (newOrder.payment_method || 'promptpay');
     const paymentStatus = newOrder.payment_status || 'unpaid';
 
     const fullOrder: DemoOrder = {

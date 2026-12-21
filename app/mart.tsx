@@ -105,7 +105,7 @@ export default function CustomerMartScreen() {
   const [parcelWeightKg, setParcelWeightKg] = useState<number>(5);
   const [customWeightInput, setCustomWeightInput] = useState<string>('5');
   const [selectedVehicle, setSelectedVehicle] = useState<'bike' | 'car'>('bike');
-  const [paymentMethod, setPaymentMethod] = useState<'cash' | 'promptpay'>('cash');
+  const [paymentMethod, setPaymentMethod] = useState<'cash' | 'promptpay'>('promptpay');
   const [isCashRestricted, setIsCashRestricted] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [pendingMartOrder, setPendingMartOrder] = useState<{
@@ -1531,6 +1531,25 @@ export default function CustomerMartScreen() {
                   padding: 10,
                   borderRadius: 12,
                   borderWidth: 1.5,
+                  borderColor: effectivePaymentMethod === 'promptpay' ? '#EAB308' : '#E5E7EB',
+                  backgroundColor: effectivePaymentMethod === 'promptpay' ? '#FEFCE8' : '#FAFAFA',
+                }}
+                onPress={() => setPaymentMethod('promptpay')}
+              >
+                <Text style={{ fontSize: 13.5, fontWeight: '700', color: '#111827' }}>
+                  {tr('📱 พร้อมเพย์ QR', '📱 PromptPay QR')}
+                </Text>
+                <Text style={{ fontSize: 11, color: '#6B7280', marginTop: 2 }}>
+                  {tr('สแกนจ่ายในแอป', 'Scan QR in app')}
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={{
+                  flex: 1,
+                  padding: 10,
+                  borderRadius: 12,
+                  borderWidth: 1.5,
                   borderColor: effectivePaymentMethod === 'cash' ? '#EAB308' : '#E5E7EB',
                   backgroundColor: isCashDisabled ? '#F3F4F6' : effectivePaymentMethod === 'cash' ? '#FEFCE8' : '#FAFAFA',
                   opacity: isCashDisabled ? 0.5 : 1,
@@ -1543,25 +1562,6 @@ export default function CustomerMartScreen() {
                 </Text>
                 <Text style={{ fontSize: 11, color: '#6B7280', marginTop: 2 }}>
                   {tr('จ่ายเมื่อถึงบ้าน', 'Pay on arrival')}
-                </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={{
-                  flex: 1,
-                  padding: 10,
-                  borderRadius: 12,
-                  borderWidth: 1.5,
-                  borderColor: effectivePaymentMethod === 'promptpay' ? '#EAB308' : '#E5E7EB',
-                  backgroundColor: effectivePaymentMethod === 'promptpay' ? '#FEFCE8' : '#FAFAFA',
-                }}
-                onPress={() => setPaymentMethod('promptpay')}
-              >
-                <Text style={{ fontSize: 13.5, fontWeight: '700', color: '#111827' }}>
-                  {tr('📱 พร้อมเพย์ QR', '📱 PromptPay QR')}
-                </Text>
-                <Text style={{ fontSize: 11, color: '#6B7280', marginTop: 2 }}>
-                  {tr('สแกนจ่ายในแอป', 'Scan QR in app')}
                 </Text>
               </TouchableOpacity>
             </View>
