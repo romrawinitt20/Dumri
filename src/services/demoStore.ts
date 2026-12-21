@@ -370,8 +370,17 @@ export class DemoStore {
         const ordersTimeout = new Promise((_, reject) => {
           timeoutId = setTimeout(() => reject(new Error('Supabase orders timeout')), 6000);
         });
-        const { data: dbOrders }: any = await Promise.race([fetchOrdersPromise, ordersTimeout]);
-        if (dbOrders && dbOrders.length > 0) {
+        const { data: dbOrders, error: dbOrdersErr }: any = await Promise.race([fetchOrdersPromise, ordersTimeout]);
+        if (!dbOrdersErr && Array.isArray(dbOrders) && dbOrders.length === 0) {
+          // Rule #52: When authenticated and Supabase genuinely has 0 orders, purge stale cached test orders
+          try {
+            const { data: sessData } = await supabase.auth.getSession();
+            if (sessData?.session?.user && orders.length > 0) {
+              orders = [];
+              await this.saveOrders([]);
+            }
+          } catch {}
+        } else if (!dbOrdersErr && Array.isArray(dbOrders) && dbOrders.length > 0) {
           const metaMap = new Map<number, any>();
           try {
             const ids = dbOrders
