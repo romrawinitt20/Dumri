@@ -5,6 +5,11 @@ import { calculateDistanceKm, LAUNCH_HUB_COORDINATES } from '../utils/pricing';
 import { makeFontStyle } from '../theme/typography';
 import { showAlert } from '../utils/alert';
 import { DumriMapWebView } from './DumriMapWebView';
+import {
+  evaluateCustomerMapReveal,
+  CUSTOMER_MAP_REVEAL_DISTANCE_M,
+  CUSTOMER_MAP_REVEAL_ETA_MIN,
+} from '../utils/customerMapProximity';
 
 function toValidCoord(val: unknown): number | null {
   if (val === null || val === undefined || val === '') return null;
@@ -19,6 +24,8 @@ export interface RealTimeRiderMapProps {
   vehicleType?: 'bike' | 'car';
   riderId?: number;
   isRideOrder?: boolean;
+  serviceType?: string;
+  isApproaching?: boolean;
   pickupLat?: number | string | null;
   pickupLng?: number | string | null;
   pickupAddress?: string;
@@ -37,6 +44,12 @@ export interface RealTimeRiderMapProps {
     remainingMin: number,
     phase: 'to_pickup' | 'to_dropoff' | 'arrived'
   ) => void;
+  onProximityStateChange?: (state: {
+    showLiveMap: boolean;
+    straightDistM: number | null;
+    etaMin: number | null;
+    shouldTrack: boolean;
+  }) => void;
 }
 
 export function RealTimeRiderMap({
@@ -45,6 +58,8 @@ export function RealTimeRiderMap({
   vehicleType = 'bike',
   riderId,
   isRideOrder = false,
+  serviceType,
+  isApproaching = false,
   pickupLat,
   pickupLng,
   pickupAddress,
@@ -57,6 +72,7 @@ export function RealTimeRiderMap({
   destLng,
   distanceKm = 0,
   onProgressChange,
+  onProximityStateChange,
 }: RealTimeRiderMapProps) {
   const [deviceGps, setDeviceGps] = useState<{
     lat: number;
@@ -72,6 +88,8 @@ export function RealTimeRiderMap({
   const [isExpanded, setIsExpanded] = useState(false);
   const [followRider, setFollowRider] = useState(true);
   const [hasRealRiderGps, setHasRealRiderGps] = useState(false);
+  const [riderSpeedKmh, setRiderSpeedKmh] = useState<number>(0);
+  const [hasUnlockedLiveMap, setHasUnlockedLiveMap] = useState(false);
   const [liveMetrics, setLiveMetrics] = useState<{
     distM: number | null;
     etaMin: number | null;
@@ -97,17 +115,101 @@ export function RealTimeRiderMap({
     return () => clearTimeout(t);
   }, [isExpanded]);
 
-  // 1. Determine active phase based on status and order type
+  // 1. Determine active phase & coordinates before gating Realtime/WebView
   const activePhase: 'to_pickup' | 'to_dropoff' | 'arrived' = useMemo(() => {
     if (status === 'delivered') return 'arrived';
     if (status === 'delivering' || status === 'picked_up') return 'to_dropoff';
     return 'to_pickup';
   }, [status]);
 
-  // 2. Smooth 0-DB-write Supabase Realtime Broadcast receiver + instant `request_pos` handshake (zero Google API cost)
+  const resolvedPickupLat = toValidCoord(pickupLat) ?? toValidCoord(shopLat) ?? LAUNCH_HUB_COORDINATES.siThat.lat;
+  const resolvedPickupLng = toValidCoord(pickupLng) ?? toValidCoord(shopLng) ?? LAUNCH_HUB_COORDINATES.siThat.lng;
+  const resolvedDropLat = toValidCoord(dropLat) ?? toValidCoord(destLat) ?? resolvedPickupLat;
+  const resolvedDropLng = toValidCoord(dropLng) ?? toValidCoord(destLng) ?? resolvedPickupLng;
+
+  const isPassengerRide = Boolean(isRideOrder && serviceType !== 'parcel');
+
+  const targetCoords = useMemo(() => {
+    if (activePhase === 'to_pickup') {
+      return {
+        lat: resolvedPickupLat,
+        lng: resolvedPickupLng,
+        label: isRideOrder ? 'จุดรับคุณ (รอขึ้นรถ)' : 'ร้านอาหาร',
+      };
+    }
+    return {
+      lat: resolvedDropLat,
+      lng: resolvedDropLng,
+      label: isRideOrder ? 'จุดหมายปลายทาง' : 'ที่อยู่จัดส่ง',
+    };
+  }, [activePhase, resolvedPickupLat, resolvedPickupLng, resolvedDropLat, resolvedDropLng, isRideOrder]);
+
+  useEffect(() => {
+    setHasUnlockedLiveMap(false);
+    setHasRealRiderGps(false);
+    hasRealRiderGpsRef.current = false;
+    setRiderSpeedKmh(0);
+  }, [orderId]);
+
+  const revealState = useMemo(
+    () =>
+      evaluateCustomerMapReveal({
+        status,
+        riderId,
+        isPassengerRide,
+        hasRealRiderGps,
+        riderLat: hasRealRiderGps ? deviceGps.lat : null,
+        riderLng: hasRealRiderGps ? deviceGps.lng : null,
+        riderSpeedKmh,
+        targetLat: targetCoords.lat,
+        targetLng: targetCoords.lng,
+        vehicleType,
+        alreadyUnlocked: hasUnlockedLiveMap,
+        isApproachingFlag: Boolean(isApproaching),
+      }),
+    [
+      status,
+      riderId,
+      isPassengerRide,
+      hasRealRiderGps,
+      deviceGps.lat,
+      deviceGps.lng,
+      riderSpeedKmh,
+      targetCoords.lat,
+      targetCoords.lng,
+      vehicleType,
+      hasUnlockedLiveMap,
+      isApproaching,
+    ]
+  );
+
+  useEffect(() => {
+    if (revealState.shouldLatchUnlock && !hasUnlockedLiveMap) {
+      setHasUnlockedLiveMap(true);
+    }
+  }, [revealState.shouldLatchUnlock, hasUnlockedLiveMap]);
+
+  useEffect(() => {
+    if (onProximityStateChange) {
+      onProximityStateChange({
+        showLiveMap: revealState.showLiveMap,
+        straightDistM: revealState.straightDistM,
+        etaMin: revealState.etaMin,
+        shouldTrack: revealState.shouldTrack,
+      });
+    }
+  }, [
+    onProximityStateChange,
+    revealState.showLiveMap,
+    revealState.straightDistM,
+    revealState.etaMin,
+    revealState.shouldTrack,
+  ]);
+
+  // 2. Smooth 0-DB-write Supabase Realtime Broadcast receiver (ONLY active when rider is en-route to customer)
   useEffect(() => {
     const validOrderId = Number(orderId || 0);
-    if (!Number.isFinite(validOrderId) || validOrderId <= 0) return;
+    if (!Number.isFinite(validOrderId) || validOrderId <= 0 || !revealState.shouldTrack) return;
 
     let retryHandshakeTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -147,6 +249,7 @@ export function RealTimeRiderMap({
         lastBroadcastAtRef.current = Date.now();
         hasRealRiderGpsRef.current = true;
         setHasRealRiderGps(true);
+        setRiderSpeedKmh(speedKmh);
         initialRiderPosRef.current = { lat, lng, heading: resolvedHeading, speedKmh };
         setDeviceGps({ lat, lng, heading: resolvedHeading, accuracy });
         setLiveMetrics((prev) => ({ ...prev, lastUpdatedAt: Date.now() }));
@@ -186,12 +289,12 @@ export function RealTimeRiderMap({
       appStateSub?.remove();
       void supabase.removeChannel(channel);
     };
-  }, [orderId, riderId]);
+  }, [orderId, riderId, revealState.shouldTrack]);
 
-  // 2b. RLS-Safe direct `rider_locations` query by `order_id` (works for Customers under live RLS policy "อ่านพิกัดไรเดอร์")
+  // 2b. RLS-Safe direct `rider_locations` query by `order_id` (ONLY active while tracking proximity/live map)
   useEffect(() => {
     const validOrderId = Number(orderId || 0);
-    if (!Number.isFinite(validOrderId) || validOrderId <= 0) return;
+    if (!Number.isFinite(validOrderId) || validOrderId <= 0 || !revealState.shouldTrack) return;
 
     let active = true;
     const pollOrderRiderLocation = async (forceInitial = false) => {
@@ -244,35 +347,15 @@ export function RealTimeRiderMap({
     };
 
     void pollOrderRiderLocation(true);
+    const pollIntervalMs = revealState.showLiveMap ? 6000 : 10000;
     const timer = setInterval(() => {
       void pollOrderRiderLocation(false);
-    }, 6000);
+    }, pollIntervalMs);
     return () => {
       active = false;
       clearInterval(timer);
     };
-  }, [orderId, riderId]);
-
-  // 3. Resolve active origin and target coordinates dynamically (Launch hub map-center fallback: อ.ศรีธาตุ)
-  const resolvedPickupLat = toValidCoord(pickupLat) ?? toValidCoord(shopLat) ?? LAUNCH_HUB_COORDINATES.siThat.lat;
-  const resolvedPickupLng = toValidCoord(pickupLng) ?? toValidCoord(shopLng) ?? LAUNCH_HUB_COORDINATES.siThat.lng;
-  const resolvedDropLat = toValidCoord(dropLat) ?? toValidCoord(destLat) ?? resolvedPickupLat;
-  const resolvedDropLng = toValidCoord(dropLng) ?? toValidCoord(destLng) ?? resolvedPickupLng;
-
-  const targetCoords = useMemo(() => {
-    if (activePhase === 'to_pickup') {
-      return {
-        lat: resolvedPickupLat,
-        lng: resolvedPickupLng,
-        label: isRideOrder ? 'จุดรับคุณ (รอขึ้นรถ)' : 'ร้านอาหาร',
-      };
-    }
-    return {
-      lat: resolvedDropLat,
-      lng: resolvedDropLng,
-      label: isRideOrder ? 'จุดหมายปลายทาง' : 'ที่อยู่จัดส่ง',
-    };
-  }, [activePhase, resolvedPickupLat, resolvedPickupLng, resolvedDropLat, resolvedDropLng, isRideOrder]);
+  }, [orderId, riderId, revealState.shouldTrack, revealState.showLiveMap]);
 
   // 4. Calculate Distance & Remaining ETA to current active target
   useEffect(() => {
@@ -1180,6 +1263,126 @@ export function RealTimeRiderMap({
     }
   };
 
+  // ShopeeFood-style Lightweight Delivery Status Card (ZERO WebView, ZERO map tiles, ZERO routing API until <= 2 min or <= 300m)
+  if (!revealState.showLiveMap) {
+    const stLower = String(status || '').toLowerCase();
+    const stepIdx =
+      stLower === 'delivered'
+        ? 4
+        : stLower === 'delivering' || stLower === 'picked_up'
+        ? 3
+        : stLower === 'ready_for_pickup' || stLower === 'rider_assigned'
+        ? 2
+        : stLower === 'merchant_accepted' || stLower === 'preparing'
+        ? 1
+        : 0;
+
+    const statusHeadline =
+      stLower === 'delivering' || stLower === 'picked_up'
+        ? isRideOrder
+          ? '🚗 คนขับกำลังนำส่งคุณสู่จุดหมาย'
+          : '🛵 ไรเดอร์กำลังนำส่งอาหารมาหาคุณ'
+        : stLower === 'rider_assigned'
+        ? isPassengerRide
+          ? '🚗 คนขับรับงานแล้ว กำลังมารับคุณ'
+          : '🛵 ไรเดอร์กำลังเดินทางไปรับอาหารที่ร้าน'
+        : stLower === 'ready_for_pickup'
+        ? '🍱 อาหารทำเสร็จแล้ว กำลังรอไรเดอร์เข้ารับ'
+        : stLower === 'merchant_accepted' || stLower === 'preparing'
+        ? '👨‍🍳 ร้านกำลังจัดเตรียมอาหารของคุณ'
+        : '📩 ส่งคำสั่งซื้อแล้ว กำลังรอร้านยืนยัน';
+
+    const distText =
+      revealState.straightDistM !== null
+        ? revealState.straightDistM >= 1000
+          ? `~${(revealState.straightDistM / 1000).toFixed(1)} กม.`
+          : `~${Math.round(revealState.straightDistM)} ม.`
+        : null;
+    const etaText =
+      revealState.etaMin !== null
+        ? `ประมาณ ${Math.max(1, Math.ceil(revealState.etaMin))} นาที`
+        : null;
+
+    const steps = isPassengerRide
+      ? ['รับงาน', 'กำลังมารับ', 'กำลังเดินทาง', 'ใกล้ถึงแล้ว']
+      : ['ยืนยันร้าน', 'เตรียมอาหาร', 'กำลังนำส่ง', 'ใกล้ถึงแล้ว'];
+
+    return (
+      <View style={styles.proximityStatusCard}>
+        <View style={styles.proximityTopRow}>
+          <View style={styles.proximityIconBubble}>
+            <Text style={{ fontSize: 22 }}>
+              {stLower === 'delivering' || stLower === 'picked_up'
+                ? vehicleType === 'car'
+                  ? '🚗'
+                  : '🛵'
+                : stLower === 'merchant_accepted' || stLower === 'preparing'
+                ? '🍳'
+                : '📦'}
+            </Text>
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.proximityHeadline}>{statusHeadline}</Text>
+            {revealState.shouldTrack && distText && etaText ? (
+              <View style={styles.proximityMetricRow}>
+                <View style={styles.proximityMetricBadge}>
+                  <Text style={styles.proximityMetricText}>
+                    📍 ห่างจากคุณ {distText} • {etaText}
+                  </Text>
+                </View>
+              </View>
+            ) : (
+              <Text style={styles.proximitySub}>
+                {revealState.shouldTrack
+                  ? 'กำลังคำนวณระยะทางจริงจากพิกัด GPS ไรเดอร์...'
+                  : 'ระบบจะอัปเดตสถานะให้อัตโนมัติทุกขั้นตอน'}
+              </Text>
+            )}
+          </View>
+        </View>
+
+        {/* ShopeeFood-style 4-step Delivery Stepper */}
+        <View style={styles.stepperRow}>
+          {steps.map((label, idx) => {
+            const done = idx < stepIdx;
+            const active = idx === stepIdx || (stepIdx === 3 && idx === 2);
+            return (
+              <View key={label} style={styles.stepItem}>
+                <View style={styles.stepTrackRow}>
+                  <View
+                    style={[
+                      styles.stepDot,
+                      done && styles.stepDotDone,
+                      active && styles.stepDotActive,
+                    ]}
+                  />
+                  {idx < steps.length - 1 && (
+                    <View style={[styles.stepLine, done && styles.stepLineDone]} />
+                  )}
+                </View>
+                <Text
+                  style={[
+                    styles.stepLabel,
+                    (done || active) && styles.stepLabelActive,
+                  ]}
+                  numberOfLines={1}
+                >
+                  {label}
+                </Text>
+              </View>
+            );
+          })}
+        </View>
+
+        <View style={styles.proximityAutoRevealHint}>
+          <Text style={styles.proximityAutoRevealHintText}>
+            🗺️ แผนที่สดพร้อมรูปรถไรเดอร์จะเด้งแสดงอัตโนมัติเมื่อเข้าใกล้ ≤ {CUSTOMER_MAP_REVEAL_ETA_MIN} นาที หรือ ≤ {CUSTOMER_MAP_REVEAL_DISTANCE_M} เมตร
+          </Text>
+        </View>
+      </View>
+    );
+  }
+
   return (
     <View style={[styles.mapContainer, { height: isExpanded ? 500 : 350 }]}>
       <DumriMapWebView
@@ -1189,6 +1392,14 @@ export function RealTimeRiderMap({
         style={{ width: '100%', height: '100%' }}
         onMessage={handleWebViewMessage}
       />
+
+      {/* Top-Left Approaching Live Pill */}
+      <View style={styles.approachingBadgePill}>
+        <View style={styles.livePulseDot} />
+        <Text style={styles.approachingBadgeText}>
+          {vehicleType === 'car' ? '🚗' : '🛵'} ใกล้ถึงแล้ว • ติดตามสด
+        </Text>
+      </View>
 
       {/* Clean Right-Side Map Controls (Follow Rider / Fit All / Expand) */}
       <View style={styles.customerMapControls}>
@@ -1331,5 +1542,145 @@ const styles = StyleSheet.create({
     fontSize: 10.5,
     color: '#111827',
     ...makeFontStyle('800'),
+  },
+  approachingBadgePill: {
+    position: 'absolute',
+    top: 12,
+    left: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(15, 23, 42, 0.90)',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#FACC15',
+    zIndex: 20,
+  },
+  approachingBadgeText: {
+    fontSize: 11,
+    color: '#FEF08A',
+    ...makeFontStyle('800'),
+  },
+  proximityStatusCard: {
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 14,
+    paddingVertical: 14,
+    gap: 12,
+  },
+  proximityTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  proximityIconBubble: {
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+    backgroundColor: '#FEF9C3',
+    borderWidth: 1.5,
+    borderColor: '#FACC15',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  proximityHeadline: {
+    fontSize: 14.5,
+    color: '#0F172A',
+    ...makeFontStyle('800'),
+  },
+  proximitySub: {
+    fontSize: 12,
+    color: '#64748B',
+    marginTop: 2,
+    ...makeFontStyle('500'),
+  },
+  proximityMetricRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    marginTop: 5,
+  },
+  proximityMetricBadge: {
+    backgroundColor: '#ECFDF5',
+    borderWidth: 1,
+    borderColor: '#A7F3D0',
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 10,
+  },
+  proximityMetricText: {
+    fontSize: 11.5,
+    color: '#065F46',
+    ...makeFontStyle('700'),
+  },
+  stepperRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    paddingHorizontal: 4,
+    marginTop: 2,
+  },
+  stepItem: {
+    flex: 1,
+    alignItems: 'center',
+  },
+  stepTrackRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    width: '100%',
+    justifyContent: 'center',
+    marginBottom: 4,
+  },
+  stepDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: '#CBD5E1',
+  },
+  stepDotDone: {
+    backgroundColor: '#16A34A',
+  },
+  stepDotActive: {
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+    backgroundColor: '#F59E0B',
+    borderWidth: 2,
+    borderColor: '#FEF08A',
+  },
+  stepLine: {
+    position: 'absolute',
+    left: '58%',
+    right: '-42%',
+    height: 2,
+    backgroundColor: '#E2E8F0',
+    zIndex: -1,
+  },
+  stepLineDone: {
+    backgroundColor: '#16A34A',
+  },
+  stepLabel: {
+    fontSize: 10,
+    color: '#94A3B8',
+    textAlign: 'center',
+    ...makeFontStyle('600'),
+  },
+  stepLabelActive: {
+    color: '#0F172A',
+    ...makeFontStyle('800'),
+  },
+  proximityAutoRevealHint: {
+    backgroundColor: '#F8FAFC',
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  proximityAutoRevealHintText: {
+    fontSize: 11.5,
+    color: '#475569',
+    lineHeight: 16,
+    ...makeFontStyle('600'),
   },
 });

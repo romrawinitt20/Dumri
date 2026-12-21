@@ -104,6 +104,17 @@ export default function OrderTrackingScreen() {
     DEFAULT_MERCHANT_PREP_MIN
   );
   const [nowTick, setNowTick] = useState(() => Date.now());
+  const [mapProximityState, setMapProximityState] = useState<{
+    showLiveMap: boolean;
+    straightDistM: number | null;
+    etaMin: number | null;
+    shouldTrack: boolean;
+  }>({
+    showLiveMap: false,
+    straightDistM: null,
+    etaMin: null,
+    shouldTrack: false,
+  });
 
   // Payment slip upload state
   const [selectedSlipUri, setSelectedSlipUri] = useState<string | null>(null);
@@ -132,6 +143,12 @@ export default function OrderTrackingScreen() {
   const loadOrderRef = useRef<() => void>(() => {});
 
   useEffect(() => {
+    setMapProximityState({
+      showLiveMap: false,
+      straightDistM: null,
+      etaMin: null,
+      shouldTrack: false,
+    });
     if (Number.isFinite(orderId) && orderId > 0) {
       loadOrder();
     } else {
@@ -778,35 +795,51 @@ export default function OrderTrackingScreen() {
           )}
         </View>
 
-        {/* 🗺️ Real-Time Rider Tracking Map (แสดงตำแหน่งสดของไรเดอร์และเส้นทางนำส่ง) */}
-        {orderStatus !== 'cancelled' && (
+        {/* 🗺️ Real-Time Rider Tracking Map (ShopeeFood-style: ซ่อนแผนที่จนกว่าไรเดอร์จะใกล้ถึง <= 2 นาที หรือ <= 300 ม.) */}
+        {!['cancelled', 'merchant_rejected', 'delivered', 'pending_payment'].includes(orderStatus) && (
           <View style={styles.riderMapContainer}>
             <View style={styles.riderMapHeader}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <Text style={styles.riderMapTitle}>
-                  {tr(`🗺️ ตำแหน่ง${meta.driverLabel}สดบนแผนที่`, `🗺️ Live ${meta.driverLabel} Location`)}
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1 }}>
+                <Text style={styles.riderMapTitle} numberOfLines={1}>
+                  {mapProximityState.showLiveMap
+                    ? tr(`🗺️ ${meta.driverLabel}ใกล้ถึงแล้ว! ติดตามสดบนแผนที่`, `🗺️ ${meta.driverLabel} is almost here! Live Map`)
+                    : orderStatus === 'delivering' || orderStatus === 'picked_up'
+                    ? tr(`🛵 ${meta.driverLabel}กำลังนำส่ง`, `🛵 ${meta.driverLabel} On the Way`)
+                    : tr('📦 สถานะการจัดส่ง', '📦 Delivery Status')}
                 </Text>
-                <View style={styles.liveTrackingPulse}>
-                  <View style={styles.liveTrackingPulseDot} />
-                  <Text style={styles.liveTrackingPulseText}>LIVE</Text>
-                </View>
+                {mapProximityState.showLiveMap && (
+                  <View style={styles.liveTrackingPulse}>
+                    <View style={styles.liveTrackingPulseDot} />
+                    <Text style={styles.liveTrackingPulseText}>LIVE</Text>
+                  </View>
+                )}
               </View>
               <Text style={styles.riderMapSub}>
-                {orderStatus === 'delivered'
-                  ? tr('จัดส่งสำเร็จเรียบร้อยแล้ว', 'Delivered')
-                  : orderStatus === 'delivering' || orderStatus === 'picked_up'
-                  ? tr(`${meta.driverLabel}กำลังนำส่งถึงคุณ`, `${meta.driverLabel} is on the way to you`)
-                  : tr(`${meta.driverLabel}กำลังเดินทางไปจุดรับ`, `${meta.driverLabel} is heading to pickup`)}
+                {mapProximityState.showLiveMap
+                  ? mapProximityState.straightDistM !== null
+                    ? mapProximityState.straightDistM < 1000
+                      ? tr(`~${Math.round(mapProximityState.straightDistM)} ม.`, `~${Math.round(mapProximityState.straightDistM)} m`)
+                      : tr(`~${(mapProximityState.straightDistM / 1000).toFixed(1)} กม.`, `~${(mapProximityState.straightDistM / 1000).toFixed(1)} km`)
+                    : tr(`${meta.driverLabel}กำลังนำส่งถึงคุณ`, `${meta.driverLabel} is on the way`)
+                  : tr('เด้งแผนที่เมื่อใกล้ถึง 2 นาที / 300 ม.', 'Map auto-opens within 2 min / 300m')}
               </Text>
             </View>
 
-            <View style={styles.mapFrame}>
+            <View
+              style={[
+                styles.mapFrame,
+                !mapProximityState.showLiveMap && { height: undefined, backgroundColor: '#FFFFFF' },
+              ]}
+            >
               <RealTimeRiderMap
                 orderId={orderId}
                 riderId={Number(o.rider_id) || undefined}
                 status={orderStatus}
                 vehicleType={meta.vehicleTileType}
                 isRideOrder={meta.serviceType === 'bike' || meta.serviceType === 'car' || meta.serviceType === 'parcel'}
+                serviceType={meta.serviceType}
+                isApproaching={Boolean(o.is_approaching)}
+                onProximityStateChange={setMapProximityState}
                 pickupLat={o.pickup_lat}
                 pickupLng={o.pickup_lng}
                 shopLat={o.pickup_lat}
