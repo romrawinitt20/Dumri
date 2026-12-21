@@ -379,9 +379,15 @@ export const FleetService = {
   },
 
   /**
-   * Update and persist a rider's live location
+   * Update and persist a rider's live location (including optional orderId so customers pass RLS)
    */
-  async updateRiderLocation(riderId: number, lat: number, lng: number, locationName?: string) {
+  async updateRiderLocation(
+    riderId: number,
+    lat: number,
+    lng: number,
+    locationName?: string,
+    orderId?: number | null
+  ) {
     let customRiders: Record<number, any> = {};
     try {
       const raw = await AsyncStorage.getItem(STORAGE_KEY_CUSTOM_RIDER_LOCS);
@@ -392,8 +398,13 @@ export const FleetService = {
 
     if (Number.isFinite(riderId) && riderId > 0 && Number.isFinite(lat) && Number.isFinite(lng)) {
       try {
+        const validOrderId =
+          typeof orderId === 'number' && Number.isInteger(orderId) && orderId > 0
+            ? orderId
+            : null;
         await supabase.from('rider_locations').insert({
           rider_id: riderId,
+          ...(validOrderId ? { order_id: validOrderId } : {}),
           lat,
           lng,
         });

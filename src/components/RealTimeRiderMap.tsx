@@ -1,7 +1,6 @@
 import React, { useEffect, useState, useMemo, useRef } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { supabase } from '../lib/supabase';
-import { FleetService } from '../services/fleetService';
 import { calculateDistanceKm, LAUNCH_HUB_COORDINATES } from '../utils/pricing';
 import { makeFontStyle } from '../theme/typography';
 import { showAlert } from '../utils/alert';
@@ -72,6 +71,7 @@ export function RealTimeRiderMap({
   });
   const [isExpanded, setIsExpanded] = useState(false);
   const [followRider, setFollowRider] = useState(true);
+  const [hasRealRiderGps, setHasRealRiderGps] = useState(false);
   const [liveMetrics, setLiveMetrics] = useState<{
     distM: number | null;
     etaMin: number | null;
@@ -80,11 +80,13 @@ export function RealTimeRiderMap({
   const mapWebViewRef = useRef<any>(null);
   const lastBroadcastAtRef = useRef<number>(0);
   const hasRealRiderGpsRef = useRef<boolean>(false);
-  const initialRiderPosRef = useRef<{ lat: number; lng: number; heading: number }>({
+  const initialRiderPosRef = useRef<{ lat: number; lng: number; heading: number; speedKmh: number }>({
     lat: toValidCoord(pickupLat) ?? toValidCoord(shopLat) ?? LAUNCH_HUB_COORDINATES.siThat.lat,
     lng: toValidCoord(pickupLng) ?? toValidCoord(shopLng) ?? LAUNCH_HUB_COORDINATES.siThat.lng,
     heading: 0,
+    speedKmh: 0,
   });
+  const hasRiderAssigned = Boolean(Number(riderId) > 0 || hasRealRiderGps);
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -102,10 +104,24 @@ export function RealTimeRiderMap({
     return 'to_pickup';
   }, [status]);
 
-  // 2. Smooth 0-DB-write Supabase Realtime Broadcast receiver (updates marker via postMessage, zero WebView reload!)
+  // 2. Smooth 0-DB-write Supabase Realtime Broadcast receiver + instant `request_pos` handshake (zero Google API cost)
   useEffect(() => {
     const validOrderId = Number(orderId || 0);
     if (!Number.isFinite(validOrderId) || validOrderId <= 0) return;
+
+    let retryHandshakeTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const sendPosHandshake = (ch: any) => {
+      try {
+        void ch
+          .send({
+            type: 'broadcast',
+            event: 'request_pos',
+            payload: { order_id: validOrderId, ts: Date.now() },
+          })
+          .catch(() => {});
+      } catch {}
+    };
 
     const channel = supabase
       .channel(`order_track_${validOrderId}`)
@@ -115,13 +131,18 @@ export function RealTimeRiderMap({
         const lng = toValidCoord(p?.lng);
         if (lat === null || lng === null) return;
         const heading =
-          typeof p?.heading === 'number' && Number.isFinite(p.heading) ? p.heading : 0;
+          typeof p?.heading === 'number' && Number.isFinite(p.heading) ? p.heading : null;
+        const speedKmh =
+          typeof p?.speedKmh === 'number' && Number.isFinite(p.speedKmh) ? p.speedKmh : 0;
         const accuracy =
           typeof p?.accuracy === 'number' && Number.isFinite(p.accuracy) ? p.accuracy : null;
+        const resolvedHeading = heading ?? initialRiderPosRef.current.heading;
+
         lastBroadcastAtRef.current = Date.now();
         hasRealRiderGpsRef.current = true;
-        initialRiderPosRef.current = { lat, lng, heading };
-        setDeviceGps({ lat, lng, heading, accuracy });
+        setHasRealRiderGps(true);
+        initialRiderPosRef.current = { lat, lng, heading: resolvedHeading, speedKmh };
+        setDeviceGps({ lat, lng, heading: resolvedHeading, accuracy });
         setLiveMetrics((prev) => ({ ...prev, lastUpdatedAt: Date.now() }));
         try {
           mapWebViewRef.current?.postMessage({
@@ -129,68 +150,92 @@ export function RealTimeRiderMap({
             lat,
             lng,
             heading,
+            speedKmh,
             isRealGps: true,
           });
         } catch {}
       })
-      .subscribe();
+      .subscribe((subStatus) => {
+        if (subStatus === 'SUBSCRIBED') {
+          sendPosHandshake(channel);
+          retryHandshakeTimer = setTimeout(() => {
+            if (!hasRealRiderGpsRef.current) {
+              sendPosHandshake(channel);
+            }
+          }, 2500);
+        }
+      });
 
     return () => {
+      if (retryHandshakeTimer) clearTimeout(retryHandshakeTimer);
       void supabase.removeChannel(channel);
     };
   }, [orderId]);
 
-  // 2b. Fallback poll from FleetService when no fresh broadcast arrived within 8s
+  // 2b. RLS-Safe direct `rider_locations` query by `order_id` (works for Customers under live RLS policy "อ่านพิกัดไรเดอร์")
   useEffect(() => {
+    const validOrderId = Number(orderId || 0);
+    if (!Number.isFinite(validOrderId) || validOrderId <= 0) return;
+
     let active = true;
-    const pollRiderCoords = async () => {
-      if (Date.now() - lastBroadcastAtRef.current < 8000) return;
+    const pollOrderRiderLocation = async (forceInitial = false) => {
+      if (!forceInitial && Date.now() - lastBroadcastAtRef.current < 6000) return;
       try {
-        const list = await FleetService.getOnlineRiders();
-        if (!active || list.length === 0) return;
-        const targetRiderId = Number(riderId);
-        const matched =
-          Number.isFinite(targetRiderId) && targetRiderId > 0
-            ? list.find(
-                (r) =>
-                  Number(r.id) === targetRiderId &&
-                  Number.isFinite(r.lat) &&
-                  Number.isFinite(r.lng)
-              )
-            : list.find((r) => Number.isFinite(r.lat) && Number.isFinite(r.lng));
-        if (matched) {
-          hasRealRiderGpsRef.current = true;
-          initialRiderPosRef.current = {
-            lat: matched.lat,
-            lng: matched.lng,
-            heading: initialRiderPosRef.current.heading,
-          };
-          setDeviceGps((prev) => ({
-            ...prev,
-            lat: matched.lat,
-            lng: matched.lng,
-          }));
-          setLiveMetrics((prev) => ({ ...prev, lastUpdatedAt: Date.now() }));
-          try {
-            mapWebViewRef.current?.postMessage({
-              type: 'UPDATE_RIDER_POS',
-              lat: matched.lat,
-              lng: matched.lng,
-              heading: initialRiderPosRef.current.heading,
-              isRealGps: true,
-            });
-          } catch {}
+        const { data, error } = await supabase
+          .from('rider_locations')
+          .select('lat, lng, recorded_at')
+          .eq('order_id', validOrderId)
+          .order('recorded_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+
+        if (!active || error || !data) return;
+        const lat = toValidCoord((data as any).lat);
+        const lng = toValidCoord((data as any).lng);
+        if (lat === null || lng === null) return;
+
+        // Do not overwrite a fresher live broadcast with an older DB checkpoint
+        const recMs = (data as any).recorded_at ? new Date((data as any).recorded_at).getTime() : 0;
+        if (!forceInitial && lastBroadcastAtRef.current > 0 && recMs > 0 && recMs < lastBroadcastAtRef.current - 2000) {
+          return;
         }
+
+        hasRealRiderGpsRef.current = true;
+        setHasRealRiderGps(true);
+        initialRiderPosRef.current = {
+          lat,
+          lng,
+          heading: initialRiderPosRef.current.heading,
+          speedKmh: 0,
+        };
+        setDeviceGps((prev) => ({
+          ...prev,
+          lat,
+          lng,
+        }));
+        setLiveMetrics((prev) => ({ ...prev, lastUpdatedAt: recMs || Date.now() }));
+        try {
+          mapWebViewRef.current?.postMessage({
+            type: 'UPDATE_RIDER_POS',
+            lat,
+            lng,
+            heading: null,
+            speedKmh: 0,
+            isRealGps: true,
+          });
+        } catch {}
       } catch {}
     };
 
-    pollRiderCoords();
-    const timer = setInterval(pollRiderCoords, 5000);
+    void pollOrderRiderLocation(true);
+    const timer = setInterval(() => {
+      void pollOrderRiderLocation(false);
+    }, 6000);
     return () => {
       active = false;
       clearInterval(timer);
     };
-  }, [riderId]);
+  }, [orderId, riderId]);
 
   // 3. Resolve active origin and target coordinates dynamically (Launch hub map-center fallback: อ.ศรีธาตุ)
   const resolvedPickupLat = toValidCoord(pickupLat) ?? toValidCoord(shopLat) ?? LAUNCH_HUB_COORDINATES.siThat.lat;
@@ -457,10 +502,18 @@ export function RealTimeRiderMap({
 
   <div class="map-top-banner">
     <div class="phase-indicator-dot" style="background: ${
-      activePhase === 'to_pickup' ? '#3B82F6' : activePhase === 'to_dropoff' ? '#FACC15' : '#22C55E'
+      !hasRiderAssigned && activePhase === 'to_pickup'
+        ? '#94A3B8'
+        : activePhase === 'to_pickup'
+        ? '#3B82F6'
+        : activePhase === 'to_dropoff'
+        ? '#FACC15'
+        : '#22C55E'
     };"></div>
-    <span>${
-      activePhase === 'to_pickup'
+    <span id="top-phase-text">${
+      !hasRiderAssigned && activePhase === 'to_pickup'
+        ? '🔎 กำลังจัดสรรไรเดอร์ใกล้ร้าน...'
+        : activePhase === 'to_pickup'
         ? (isRideOrder ? '🛵 คนขับกำลังเดินทางมารับคุณ (ช่วงที่ 1/2)' : '🛵 ไรเดอร์กำลังไปรับอาหารที่ร้าน')
         : activePhase === 'to_dropoff'
         ? (isRideOrder ? '🚗 ขึ้นรถแล้ว • กำลังมุ่งหน้าสู่ปลายทาง (ช่วงที่ 2/2)' : '🚀 กำลังนำส่งอาหารให้คุณ')
@@ -476,13 +529,23 @@ export function RealTimeRiderMap({
     var activePhase = '${activePhase}';
     var isRide = ${isRideOrder ? 'true' : 'false'};
     var isCarMode = ${isCar ? 'true' : 'false'};
+    var hasRiderAssigned = ${hasRiderAssigned ? 'true' : 'false'};
     var pickupLabelText = ${pickupLabelJson};
     var dropLabelText = ${dropLabelJson};
     var followRider = true;
     var hasRoutedRealRider = ${hasRealRiderGpsRef.current ? 'true' : 'false'};
+    var CUSTOMER_DRIFT_DEADBAND_M = 4;
+    var ARRIVAL_GUARD_M = 40;
     var lastRoutedLat = realRider[0];
     var lastRoutedLng = realRider[1];
     var lastRoutedAt = 0;
+    var lastStableHeading = ${initialRiderPosRef.current.heading || 0};
+    var activeRoadCoords = [];
+    var activeRouteBorder = null;
+    var activeRouteLine = null;
+    var activeTotalDistM = 0;
+    var activeTotalDurS = 0;
+    var isRoutingInFlight = false;
 
     function sendToParent(data) {
       try {
@@ -628,8 +691,109 @@ export function RealTimeRiderMap({
         iconSize: [1, 1],
         iconAnchor: [0, 0]
       }),
+      opacity: hasRiderAssigned ? 1 : 0,
       zIndexOffset: 1000
     }).addTo(map);
+
+    function calcBearingDeg(lat1, lng1, lat2, lng2) {
+      var dLon = ((lng2 - lng1) * Math.PI) / 180;
+      var y = Math.sin(dLon) * Math.cos((lat2 * Math.PI) / 180);
+      var x =
+        Math.cos((lat1 * Math.PI) / 180) * Math.sin((lat2 * Math.PI) / 180) -
+        Math.sin((lat1 * Math.PI) / 180) * Math.cos((lat2 * Math.PI) / 180) * Math.cos(dLon);
+      return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+    }
+
+    function applySmoothRotation(targetDeg) {
+      if (typeof targetDeg !== 'number' || isNaN(targetDeg)) return;
+      var delta = ((targetDeg - lastStableHeading + 540) % 360) - 180;
+      if (Math.abs(delta) < 6) return;
+      lastStableHeading = (lastStableHeading + delta * 0.55 + 360) % 360;
+      var rotator = document.querySelector('.topdown-rotator');
+      if (rotator) {
+        rotator.style.transform = 'rotate(' + Math.round(lastStableHeading) + 'deg)';
+      }
+    }
+
+    function decodeValhallaPolyline6(encoded) {
+      var pts = [];
+      var idx = 0, lat = 0, lng = 0;
+      while (idx < encoded.length) {
+        var b, shift = 0, result = 0;
+        do {
+          b = encoded.charCodeAt(idx++) - 63;
+          result |= (b & 0x1f) << shift;
+          shift += 5;
+        } while (b >= 0x20 && idx < encoded.length);
+        lat += (result & 1) ? ~(result >> 1) : (result >> 1);
+        shift = 0; result = 0;
+        do {
+          b = encoded.charCodeAt(idx++) - 63;
+          result |= (b & 0x1f) << shift;
+          shift += 5;
+        } while (b >= 0x20 && idx < encoded.length);
+        lng += (result & 1) ? ~(result >> 1) : (result >> 1);
+        pts.push([lat / 1e6, lng / 1e6]);
+      }
+      return pts;
+    }
+
+    // Snap rider marker cleanly onto active road polyline & compute remaining trail distance (0 extra API calls!)
+    function projectOntoCustomerRoute(lat, lng) {
+      if (!activeRoadCoords || activeRoadCoords.length < 2) return null;
+      var cosLat = Math.cos((lat * Math.PI) / 180);
+      var kx = 111320 * cosLat;
+      var ky = 110540;
+      var bestDist = Infinity;
+      var best = null;
+      for (var i = 0; i < activeRoadCoords.length - 1; i++) {
+        var a = activeRoadCoords[i];
+        var b = activeRoadCoords[i + 1];
+        var ax = a[1] * kx, ay = a[0] * ky;
+        var bx = b[1] * kx, by = b[0] * ky;
+        var px = lng * kx, py = lat * ky;
+        var abx = bx - ax, aby = by - ay;
+        var abLenSq = abx * abx + aby * aby;
+        var t = 0;
+        if (abLenSq > 0.0001) {
+          t = ((px - ax) * abx + (py - ay) * aby) / abLenSq;
+          if (t < 0) t = 0;
+          if (t > 1) t = 1;
+        }
+        var sLat = a[0] + t * (b[0] - a[0]);
+        var sLng = a[1] + t * (b[1] - a[1]);
+        var perpM = haversineM(lat, lng, sLat, sLng);
+        if (perpM < bestDist) {
+          bestDist = perpM;
+          best = {
+            segIndex: i,
+            snappedLat: sLat,
+            snappedLng: sLng,
+            perpDistM: perpM,
+            bearing: calcBearingDeg(a[0], a[1], b[0], b[1])
+          };
+        }
+      }
+      if (!best) return null;
+      var remM = haversineM(best.snappedLat, best.snappedLng, activeRoadCoords[best.segIndex + 1][0], activeRoadCoords[best.segIndex + 1][1]);
+      for (var k = best.segIndex + 1; k < activeRoadCoords.length - 1; k++) {
+        remM += haversineM(activeRoadCoords[k][0], activeRoadCoords[k][1], activeRoadCoords[k + 1][0], activeRoadCoords[k + 1][1]);
+      }
+      best.remainingM = remM;
+      return best;
+    }
+
+    function trimPassedCustomerTrail(snappedLat, snappedLng, segIndex, remainingM) {
+      if (!activeRouteBorder || !activeRouteLine || activeRoadCoords.length < 2) return;
+      if (remainingM <= ARRIVAL_GUARD_M || segIndex >= activeRoadCoords.length - 1) {
+        activeRouteBorder.setLatLngs([]);
+        activeRouteLine.setLatLngs([]);
+        return;
+      }
+      var remainingPts = [[snappedLat, snappedLng]].concat(activeRoadCoords.slice(segIndex + 1));
+      activeRouteBorder.setLatLngs(remainingPts);
+      activeRouteLine.setLatLngs(remainingPts);
+    }
 
     function buildVehicleCalloutSvg() {
       if (isCarMode) {
@@ -694,24 +858,25 @@ export function RealTimeRiderMap({
       }
     }
 
-    function drawShortestRoad(skipFitBounds) {
-      drawPreviewLegIfNeeded();
-      var destCoords = activePhase === 'to_pickup' ? pickupPoint : dropPoint;
-      var straightM = haversineM(realRider[0], realRider[1], destCoords[0], destCoords[1]);
-      lastRoutedLat = realRider[0];
-      lastRoutedLng = realRider[1];
-      lastRoutedAt = Date.now();
-
-      if (straightM < 15) {
-        routeLayer.clearLayers();
-        updateRouteCallout([realRider, destCoords], straightM, 0);
-        if (!skipFitBounds) {
-          var nearBounds = L.latLngBounds([realRider, pickupPoint, dropPoint]);
-          try { map.fitBounds(nearBounds, { padding: [55, 55], maxZoom: 17 }); } catch (e) {}
-        }
-        return;
+    function renderCustomerPolyline(roadWaypoints, bestDistM, bestDurS, skipFitBounds) {
+      routeLayer.clearLayers();
+      activeRoadCoords = roadWaypoints;
+      activeTotalDistM = bestDistM;
+      activeTotalDurS = bestDurS;
+      activeRouteBorder = L.polyline(roadWaypoints, { color: '#B45309', weight: 9, opacity: 0.85, lineCap: 'round', lineJoin: 'round' }).addTo(routeLayer);
+      activeRouteLine = L.polyline(roadWaypoints, { color: '#FACC15', weight: 5.5, opacity: 1, lineCap: 'round', lineJoin: 'round' }).addTo(routeLayer);
+      updateRouteCallout(roadWaypoints, bestDistM, bestDurS);
+      if (!skipFitBounds) {
+        try {
+          var b = L.latLngBounds(roadWaypoints);
+          b.extend(pickupPoint);
+          b.extend(dropPoint);
+          map.fitBounds(b, { padding: [55, 55], maxZoom: 17 });
+        } catch (e) {}
       }
+    }
 
+    function fetchOsrmCustomerRoute(destCoords, straightM, skipFitBounds) {
       var osrmUrl = 'https://router.project-osrm.org/route/v1/driving/' +
         realRider[1] + ',' + realRider[0] + ';' + destCoords[1] + ',' + destCoords[0] +
         '?overview=full&geometries=geojson&alternatives=true';
@@ -719,7 +884,7 @@ export function RealTimeRiderMap({
       fetch(osrmUrl)
         .then(function(r) { return r.json(); })
         .then(function(data) {
-          routeLayer.clearLayers();
+          isRoutingInFlight = false;
           var roadWaypoints = [realRider, destCoords];
           var bestDistM = straightM;
           var bestDurS = Math.max(60, straightM / 7.5);
@@ -734,46 +899,137 @@ export function RealTimeRiderMap({
             bestDistM = shortest.distance || straightM;
             bestDurS = shortest.duration || bestDurS;
           }
-          L.polyline(roadWaypoints, { color: '#B45309', weight: 9, opacity: 0.85, lineCap: 'round', lineJoin: 'round' }).addTo(routeLayer);
-          L.polyline(roadWaypoints, { color: '#FACC15', weight: 5.5, opacity: 1, lineCap: 'round', lineJoin: 'round' }).addTo(routeLayer);
-          updateRouteCallout(roadWaypoints, bestDistM, bestDurS);
-          if (!skipFitBounds) {
-            try {
-              var b = L.latLngBounds(roadWaypoints);
-              b.extend(pickupPoint);
-              b.extend(dropPoint);
-              map.fitBounds(b, { padding: [55, 55], maxZoom: 17 });
-            } catch (e) {}
-          }
+          renderCustomerPolyline(roadWaypoints, bestDistM, bestDurS, skipFitBounds);
         })
         .catch(function() {
-          routeLayer.clearLayers();
-          var fallback = [realRider, destCoords];
-          L.polyline(fallback, { color: '#B45309', weight: 8, opacity: 0.8, lineCap: 'round' }).addTo(routeLayer);
-          L.polyline(fallback, { color: '#FACC15', weight: 5, opacity: 0.95, lineCap: 'round' }).addTo(routeLayer);
-          updateRouteCallout(fallback, straightM, Math.max(60, straightM / 7.5));
-          if (!skipFitBounds) {
-            try { map.fitBounds(fallback, { padding: [55, 55], maxZoom: 17 }); } catch (e) {}
-          }
+          isRoutingInFlight = false;
+          renderCustomerPolyline([realRider, destCoords], straightM, Math.max(60, straightM / 7.5), skipFitBounds);
         });
+    }
+
+    function drawShortestRoad(skipFitBounds) {
+      drawPreviewLegIfNeeded();
+
+      // Before a rider is assigned, show clean Shop -> Customer overview without a fake motorcycle route
+      if (!hasRiderAssigned && activePhase === 'to_pickup') {
+        routeLayer.clearLayers();
+        calloutLayer.clearLayers();
+        activeRoadCoords = [];
+        activeRouteBorder = null;
+        activeRouteLine = null;
+        if (!skipFitBounds) {
+          try {
+            var waitBounds = L.latLngBounds([pickupPoint, dropPoint]);
+            map.fitBounds(waitBounds, { padding: [60, 60], maxZoom: 17 });
+          } catch (e) {}
+        }
+        return;
+      }
+
+      var destCoords = activePhase === 'to_pickup' ? pickupPoint : dropPoint;
+      var straightM = haversineM(realRider[0], realRider[1], destCoords[0], destCoords[1]);
+      lastRoutedLat = realRider[0];
+      lastRoutedLng = realRider[1];
+      lastRoutedAt = Date.now();
+
+      // <= 40m Arrival Guard: never draw a 2.5km campus U-turn loop when rider is right next to destination
+      if (straightM <= ARRIVAL_GUARD_M) {
+        routeLayer.clearLayers();
+        activeRoadCoords = [realRider, destCoords];
+        activeRouteBorder = null;
+        activeRouteLine = null;
+        updateRouteCallout([realRider, destCoords], straightM, 0);
+        if (!skipFitBounds) {
+          var nearBounds = L.latLngBounds([realRider, pickupPoint, dropPoint]);
+          try { map.fitBounds(nearBounds, { padding: [55, 55], maxZoom: 17 }); } catch (e) {}
+        }
+        return;
+      }
+
+      if (isRoutingInFlight) return;
+      isRoutingInFlight = true;
+
+      // Zero-cost accurate Motorcycle routing (Valhalla avoids highways/tolls) with automatic OSRM fallback
+      if (!isCarMode) {
+        var controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        var timeoutId = setTimeout(function() {
+          try { if (controller) controller.abort(); } catch (e) {}
+        }, 4500);
+        fetch('https://valhalla1.openstreetmap.de/route', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            locations: [
+              { lat: realRider[0], lon: realRider[1] },
+              { lat: destCoords[0], lon: destCoords[1] }
+            ],
+            costing: 'motorcycle',
+            costing_options: { motorcycle: { use_highways: 0.0, use_tolls: 0.0, use_tracks: 0.25 } },
+            directions_options: { language: 'th-TH', units: 'kilometers' }
+          }),
+          signal: controller ? controller.signal : undefined
+        })
+          .then(function(r) {
+            if (!r.ok) throw new Error('valhalla_http_' + r.status);
+            return r.json();
+          })
+          .then(function(json) {
+            clearTimeout(timeoutId);
+            var leg = json && json.trip && json.trip.legs && json.trip.legs[0];
+            if (!leg || !leg.shape) throw new Error('valhalla_empty');
+            var pts = decodeValhallaPolyline6(leg.shape);
+            if (!pts || pts.length < 2) throw new Error('valhalla_short');
+            isRoutingInFlight = false;
+            var distM = leg.summary && leg.summary.length ? leg.summary.length * 1000 : straightM;
+            var durS = leg.summary && leg.summary.time ? leg.summary.time : Math.max(60, straightM / 7.5);
+            renderCustomerPolyline(pts, distM, durS, skipFitBounds);
+          })
+          .catch(function() {
+            clearTimeout(timeoutId);
+            fetchOsrmCustomerRoute(destCoords, straightM, skipFitBounds);
+          });
+        return;
+      }
+
+      fetchOsrmCustomerRoute(destCoords, straightM, skipFitBounds);
     }
 
     drawShortestRoad(false);
 
-    // Smooth 60fps marker interpolation & dynamic road re-routing from Supabase Realtime Broadcast
+    // Smooth 60fps road-snapped marker interpolation, real-time passed-trail trimming & stationary deadband
     var liveAnimFrame = null;
-    function smoothMoveRider(nextLat, nextLng, nextHeading, isRealGps) {
+    function smoothMoveRider(nextLat, nextLng, nextHeading, isRealGps, speedKmh) {
+      if (isRealGps && !hasRiderAssigned) {
+        hasRiderAssigned = true;
+        riderMarker.setOpacity(1);
+      }
+
+      var cur = riderMarker.getLatLng();
+      var startLat = cur.lat;
+      var startLng = cur.lng;
+      var movedM = haversineM(startLat, startLng, nextLat, nextLng);
+      var safeSpeed = typeof speedKmh === 'number' && !isNaN(speedKmh) ? speedKmh : 0;
+
+      // Stationary Deadband: ignore tiny indoor GPS drift (< 4m while stationary) after first real fix
+      if (hasRoutedRealRider && movedM < CUSTOMER_DRIFT_DEADBAND_M && safeSpeed < 4) {
+        return;
+      }
+
       if (liveAnimFrame) {
         cancelAnimationFrame(liveAnimFrame);
         liveAnimFrame = null;
       }
-      var cur = riderMarker.getLatLng();
-      var startLat = cur.lat;
-      var startLng = cur.lng;
-      var angle = (typeof nextHeading === 'number' && !isNaN(nextHeading)) ? Math.round(nextHeading) : 0;
-      var rotator = document.querySelector('.topdown-rotator');
-      if (rotator && typeof nextHeading === 'number' && !isNaN(nextHeading)) {
-        rotator.style.transform = 'rotate(' + angle + 'deg)';
+
+      // Snap visually onto active road polyline if within 35m and trim passed yellow trail in real time!
+      var proj = projectOntoCustomerRoute(nextLat, nextLng);
+      var targetLatDisp = (proj && proj.perpDistM <= 35) ? proj.snappedLat : nextLat;
+      var targetLngDisp = (proj && proj.perpDistM <= 35) ? proj.snappedLng : nextLng;
+
+      var resolvedHeading = (typeof nextHeading === 'number' && !isNaN(nextHeading))
+        ? nextHeading
+        : (movedM >= 4 ? calcBearingDeg(startLat, startLng, targetLatDisp, targetLngDisp) : (proj ? proj.bearing : null));
+      if (resolvedHeading !== null) {
+        applySmoothRotation(resolvedHeading);
       }
 
       var shouldReroute = false;
@@ -782,25 +1038,35 @@ export function RealTimeRiderMap({
       if (isRealGps && !hasRoutedRealRider) {
         hasRoutedRealRider = true;
         shouldReroute = true;
-      } else if (movedFromRouteM >= 25 && nowMs - lastRoutedAt >= 6000) {
+      } else if (proj && proj.perpDistM > 35 && nowMs - lastRoutedAt >= 8000) {
+        shouldReroute = true;
+      } else if (movedFromRouteM >= 35 && nowMs - lastRoutedAt >= 12000) {
         shouldReroute = true;
       }
 
-      var dLat = nextLat - startLat;
-      var dLng = nextLng - startLng;
+      if (proj && proj.perpDistM <= 35 && activeRoadCoords.length >= 2) {
+        trimPassedCustomerTrail(proj.snappedLat, proj.snappedLng, proj.segIndex, proj.remainingM);
+        var speedMps = safeSpeed >= 6 ? (safeSpeed / 3.6) : 7.5;
+        var estDurS = proj.remainingM <= ARRIVAL_GUARD_M ? 0 : Math.max(30, Math.round(proj.remainingM / speedMps));
+        var remainingPts = [[proj.snappedLat, proj.snappedLng]].concat(activeRoadCoords.slice(proj.segIndex + 1));
+        updateRouteCallout(remainingPts, proj.remainingM, estDurS);
+      }
+
+      var dLat = targetLatDisp - startLat;
+      var dLng = targetLngDisp - startLng;
       if (Math.abs(dLat) < 0.000002 && Math.abs(dLng) < 0.000002) {
         if (shouldReroute) drawShortestRoad(true);
         return;
       }
       if (Math.abs(dLat) > 0.05 || Math.abs(dLng) > 0.05 || typeof requestAnimationFrame !== 'function') {
-        riderMarker.setLatLng([nextLat, nextLng]);
-        realRider = [nextLat, nextLng];
+        riderMarker.setLatLng([targetLatDisp, targetLngDisp]);
+        realRider = [targetLatDisp, targetLngDisp];
         if (followRider) map.panTo(realRider, { animate: true });
         if (shouldReroute) drawShortestRoad(!followRider);
         return;
       }
       var t0 = Date.now();
-      var dur = 600;
+      var dur = 650;
       function frame() {
         var p = Math.min(1, (Date.now() - t0) / dur);
         var e = 1 - Math.pow(1 - p, 3);
@@ -830,7 +1096,7 @@ export function RealTimeRiderMap({
       }
       if (!msg) return;
       if (msg.type === 'UPDATE_RIDER_POS' && typeof msg.lat === 'number' && typeof msg.lng === 'number') {
-        smoothMoveRider(msg.lat, msg.lng, msg.heading, Boolean(msg.isRealGps));
+        smoothMoveRider(msg.lat, msg.lng, msg.heading, Boolean(msg.isRealGps), msg.speedKmh);
       } else if (msg.type === 'RECENTER_RIDER') {
         followRider = true;
         sendToParent({ type: 'TRACK_FOLLOW_CHANGED', followRider: true });
@@ -852,12 +1118,14 @@ export function RealTimeRiderMap({
       }
     });
 
-    // Map automatically fits bounds safely to rider, pickup, and destination
+    // Notify React Native that WebView is mounted so any pre-fetched rider GPS syncs immediately
+    sendToParent({ type: 'MAP_READY' });
   </script>
 </body>
 </html>`;
   }, [
     activePhase,
+    hasRiderAssigned,
     isRideOrder,
     resolvedPickupLat,
     resolvedPickupLng,
@@ -870,6 +1138,21 @@ export function RealTimeRiderMap({
 
   const handleWebViewMessage = (msg: any) => {
     if (!msg || typeof msg !== 'object') return;
+    if (msg.type === 'MAP_READY') {
+      if (hasRealRiderGpsRef.current && initialRiderPosRef.current) {
+        try {
+          mapWebViewRef.current?.postMessage({
+            type: 'UPDATE_RIDER_POS',
+            lat: initialRiderPosRef.current.lat,
+            lng: initialRiderPosRef.current.lng,
+            heading: initialRiderPosRef.current.heading,
+            speedKmh: initialRiderPosRef.current.speedKmh,
+            isRealGps: true,
+          });
+        } catch {}
+      }
+      return;
+    }
     if (msg.type === 'TRACK_METRICS') {
       setLiveMetrics((prev) => ({
         ...prev,
@@ -946,6 +1229,8 @@ export function RealTimeRiderMap({
         <Text style={styles.liveGpsText}>
           {activePhase === 'arrived'
             ? 'ไรเดอร์ถึงจุดหมายแล้ว'
+            : !hasRiderAssigned
+            ? 'กำลังรอไรเดอร์รับงาน...'
             : liveMetrics.distM !== null && liveMetrics.distM <= 40
             ? 'อัปเดตสด • ไรเดอร์อยู่ใกล้จุดหมายแล้ว'
             : liveMetrics.distM !== null && liveMetrics.etaMin !== null

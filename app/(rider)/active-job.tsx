@@ -204,10 +204,18 @@ export default function RiderActiveJobScreen() {
     refreshLocation: refreshRiderGps,
   } = useRiderLocation(activeOrders.length > 0, activeJobPhase);
 
-  // Foreground-only 1-second High-Accuracy GPS stream + 0-DB-write Supabase Realtime Broadcast for active navigation
+  // Foreground-only 1-second High-Accuracy GPS stream + Broadcast & RLS-safe checkpoints for ALL active orders
+  const activeOrderIds = useMemo(
+    () =>
+      activeOrders
+        .map((o) => Number(o.id))
+        .filter((id) => Number.isInteger(id) && id > 0),
+    [activeOrders]
+  );
   const liveNavGps = useRiderLiveNavigationGps({
-    enabled: activeOrders.length > 0 && viewMode === 'detail',
+    enabled: activeOrders.length > 0,
     orderId: activeOrder?.id ? Number(activeOrder.id) : null,
+    orderIds: activeOrderIds,
     riderId,
   });
   const effectiveRiderCoords = liveNavGps.coords || riderCoords;
