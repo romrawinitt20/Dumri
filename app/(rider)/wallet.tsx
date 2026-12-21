@@ -406,20 +406,20 @@ export default function RiderWalletScreen() {
       if (res.autoVerified) {
         showAlert(
           '✅ ตรวจสลิปอัตโนมัติผ่านแล้ว!',
-          `เติมเครดิตทันที +฿${num.toLocaleString()} เรียบร้อยแล้ว${
+          `เติมเงินรับงานทันที +฿${num.toLocaleString()} เรียบร้อยแล้ว${
             res.newCreditBalance !== undefined
-              ? `\nยอดเครดิตคงเหลือใหม่: ฿${Number(res.newCreditBalance).toLocaleString()}`
+              ? `\nยอดเงินเติมคงเหลือใหม่: ฿${Number(res.newCreditBalance).toLocaleString()}`
               : ''
           }\n(รหัสอ้างอิง: ${res.request.request_code})`
         );
       } else {
         showAlert(
-          'ส่งคำขอเติมเครดิตสำเร็จ! 💳',
-          `รหัสคำขอ: ${res.request.request_code}\nยอดเติม: ฿${num.toLocaleString()}\n\nระบบตรวจสอบสลิปกันซ้ำเรียบร้อยแล้ว และแจ้งเตือนแอดมินเพื่ออนุมัติเติมเข้ากระเป๋าเครดิตให้ทันทีครับ`
+          'ส่งคำขอเติมเงินสำเร็จ! 💳',
+          `รหัสคำขอ: ${res.request.request_code}\nยอดเติม: ฿${num.toLocaleString()}\n\nระบบตรวจสอบสลิปกันซ้ำเรียบร้อยแล้ว และแจ้งเตือนแอดมินเพื่ออนุมัติเติมเข้ากระเป๋าเติมเงินให้ทันทีครับ`
         );
       }
     } catch (err: any) {
-      showAlert('ส่งคำขอเติมเครดิตไม่สำเร็จ', err?.message || 'กรุณาลองใหม่อีกครั้ง');
+      showAlert('ส่งคำขอเติมเงินไม่สำเร็จ', err?.message || 'กรุณาลองใหม่อีกครั้ง');
     } finally {
       setSubmittingTopUp(false);
     }
@@ -428,7 +428,7 @@ export default function RiderWalletScreen() {
   const handleTransferEarningsToCredit = async () => {
     const num = Number(transferAmount);
     if (!Number.isFinite(num) || num <= 0) {
-      showAlert('จำนวนเงินไม่ถูกต้อง', 'กรุณาระบุจำนวนเงินที่ต้องการโยกเข้ากระเป๋าเครดิต');
+      showAlert('จำนวนเงินไม่ถูกต้อง', 'กรุณาระบุจำนวนเงินที่ต้องการโยกเข้ากระเป๋าเติมเงินรับงาน');
       return;
     }
     if (num > balance) {
@@ -445,8 +445,8 @@ export default function RiderWalletScreen() {
       setTransferAmount('');
       await loadWalletData();
       showAlert(
-        'โยกเงินเข้ากระเป๋าเครดิตสำเร็จ! ⚡',
-        `โยกเงิน ฿${res.transferredAmount.toLocaleString()} จากกระเป๋ารายได้ → กระเป๋าเครดิตรับงานเรียบร้อยแล้ว (ค่าธรรมเนียม 0฿)\nยอดเครดิตใหม่: ฿${res.newCreditBalance.toLocaleString()}`
+        'โยกเงินเข้ากระเป๋าเติมเงินสำเร็จ! ⚡',
+        `โยกเงิน ฿${res.transferredAmount.toLocaleString()} จากกระเป๋ารายได้ → กระเป๋าเติมเงินรับงานเรียบร้อยแล้ว (ค่าธรรมเนียม 0฿)\nยอดเงินเติมคงเหลือใหม่: ฿${res.newCreditBalance.toLocaleString()}`
       );
     } catch (err: any) {
       showAlert('โยกเงินไม่สำเร็จ', err?.message || 'กรุณาลองใหม่อีกครั้ง');
@@ -609,7 +609,7 @@ export default function RiderWalletScreen() {
           </View>
         )}
 
-        {/* DUAL WALLET 1: Credit Wallet for Cash Orders (Option 1 Hybrid) */}
+        {/* DUAL WALLET 1: 100% Prepaid Top-Up Wallet for Cash Orders */}
         <View
           style={[
             styles.balanceCard,
@@ -622,11 +622,11 @@ export default function RiderWalletScreen() {
         >
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', width: '100%', marginBottom: 6 }}>
             <Text style={{ fontSize: 13, fontWeight: '800', color: '#FDE047' }}>
-              💳 กระเป๋าเครดิตรับงาน (Credit Wallet)
+              💳 กระเป๋าเติมเงินรับงานเงินสด (Prepaid)
             </Text>
             <View style={{ backgroundColor: 'rgba(250, 204, 21, 0.16)', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 99 }}>
               <Text style={{ fontSize: 10.5, fontWeight: '800', color: '#FACC15' }}>
-                สำหรับงานเงินสด
+                ไม่มีวงเงินติดลบ
               </Text>
             </View>
           </View>
@@ -635,7 +635,7 @@ export default function RiderWalletScreen() {
             {creditBalance < 0 ? '-' : ''}฿{Math.abs(creditBalance).toLocaleString()}
           </Text>
 
-          {/* Compact Option 1 Float Metrics */}
+          {/* Compact Prepaid Metrics (No Negative Float) */}
           <View
             style={{
               flexDirection: 'row',
@@ -645,26 +645,21 @@ export default function RiderWalletScreen() {
             }}
           >
             <View style={{ flex: 1, backgroundColor: '#1E293B', borderRadius: 10, paddingVertical: 8, paddingHorizontal: 10 }}>
-              <Text style={{ fontSize: 10, color: '#94A3B8', fontWeight: '700' }}>วงเงินติดลบฉุกเฉิน</Text>
+              <Text style={{ fontSize: 10, color: '#94A3B8', fontWeight: '700' }}>กันคิวงานเงินสดอยู่</Text>
               <Text style={{ fontSize: 14, color: '#FDE047', fontWeight: '900', marginTop: 2 }}>
-                -฿{Number(creditPolicy?.negativeLimit ?? 300).toLocaleString()}
+                ฿{Number(creditPolicy?.activeCashReserved ?? 0).toLocaleString()}
               </Text>
             </View>
             <View style={{ flex: 1, backgroundColor: '#1E293B', borderRadius: 10, paddingVertical: 8, paddingHorizontal: 10 }}>
               <Text style={{ fontSize: 10, color: '#94A3B8', fontWeight: '700' }}>รับงานเงินสดได้อีก</Text>
-              <Text style={{ fontSize: 14, color: (creditPolicy?.effectiveAvailableCredit ?? 300) > 0 ? '#4ADE80' : '#FCA5A5', fontWeight: '900', marginTop: 2 }}>
-                ฿{Math.max(0, Number(creditPolicy?.effectiveAvailableCredit ?? (creditBalance + 300))).toLocaleString()}
+              <Text style={{ fontSize: 14, color: (creditPolicy?.effectiveAvailableCredit ?? creditBalance) > 0 ? '#4ADE80' : '#FCA5A5', fontWeight: '900', marginTop: 2 }}>
+                ฿{Math.max(0, Number(creditPolicy?.effectiveAvailableCredit ?? creditBalance)).toLocaleString()}
               </Text>
             </View>
           </View>
-          {(creditPolicy?.activeCashReserved || 0) > 0 && (
-            <Text style={{ fontSize: 11, color: '#FCD34D', marginBottom: 8, fontWeight: '700' }}>
-              ⏳ กันวงเงินงานเงินสดที่ถืออยู่: ฿{Number(creditPolicy?.activeCashReserved || 0).toLocaleString()}
-            </Text>
-          )}
 
           <Text style={{ fontSize: 11.5, color: '#CBD5E1', textAlign: 'center', lineHeight: 17, marginBottom: 12 }}>
-            โยกค่ารอบวันนี้ได้ทันที (0฿) • ติดลบฉุกเฉินได้ตามวงเงิน • ค่ารอบงานโอนหักกลบหนี้อัตโนมัติ
+            งานพร้อมเพย์ใช้ยอด ฿0 รับได้ทันที • งานเงินสดต้องเติมเงินล่วงหน้า (หรือโยกค่ารอบวันนี้ฟรี 0฿)
           </Text>
 
           <View style={{ flexDirection: 'row', gap: 10, width: '100%' }}>
@@ -685,7 +680,7 @@ export default function RiderWalletScreen() {
               activeOpacity={0.85}
             >
               <Text style={{ color: '#0F172A', fontWeight: '900', fontSize: 13 }} numberOfLines={1}>
-                {creditBalance < 0 ? '💳 โอนคืน/เติมเครดิต (QR)' : '➕ เติมเครดิต (พร้อมเพย์)'}
+                {creditBalance < 0 ? '💳 โอนคืน/เติมเงิน (QR)' : '➕ เติมเงินรับงาน (พร้อมเพย์)'}
               </Text>
             </TouchableOpacity>
 
@@ -730,12 +725,12 @@ export default function RiderWalletScreen() {
               justifyContent: 'center',
               gap: 6,
             }}
-            onPress={() => router.push('/(rider)/guide?q=เงินสด' as any)}
+            onPress={() => router.push('/(rider)/guide?q=เติมเงิน' as any)}
             activeOpacity={0.85}
           >
             <TabIcon name="book" size={14} color="#7DD3FC" />
             <Text style={{ fontSize: 12, fontWeight: '800', color: '#E0F2FE' }}>
-              อ่านกฎการเงิน & รับงานเงินสด (-฿300 / หักกลบอัตโนมัติ) →
+              อ่านกฎการเงิน & เติมเงินรับงานเงินสด (Prepaid) →
             </Text>
           </TouchableOpacity>
 
@@ -1256,14 +1251,14 @@ export default function RiderWalletScreen() {
         <View style={styles.modalOverlay}>
           <View style={[styles.modalCard, { maxHeight: '92%', paddingBottom: sheetBottomPad }]}>
             <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-              <Text style={styles.modalTitle}>➕ เติมเครดิตรับงาน (พร้อมเพย์ QR)</Text>
+              <Text style={styles.modalTitle}>➕ เติมเงินรับงานเงินสด (พร้อมเพย์ QR)</Text>
               <Text style={styles.modalSubtitle}>
                 สแกนโอนเข้าบัญชีกลาง DUMRI แล้วแนบสลิปจริง ระบบเช็กสลิปซ้ำอัตโนมัติ (ห้ามใช้สลิปเดิมซ้ำ)
               </Text>
 
               <Text style={styles.inputLabel}>
                 {creditBalance < 0
-                  ? 'เลือกหรือระบุยอดโอนคืนค้างส่ง / เติมเครดิต (฿1 – ฿50,000)'
+                  ? 'เลือกหรือระบุยอดโอนคืนค้างส่ง / เติมเงิน (฿1 – ฿50,000)'
                   : 'เลือกหรือระบุยอดเงินที่ต้องการเติม (฿20 – ฿50,000)'}
               </Text>
               <TextInput
@@ -1374,7 +1369,7 @@ export default function RiderWalletScreen() {
                   {submittingTopUp ? (
                     <ActivityIndicator color="#000000" size="small" />
                   ) : (
-                    <Text style={styles.modalConfirmText}>ส่งสลิปเติมเครดิต</Text>
+                    <Text style={styles.modalConfirmText}>ส่งสลิปเติมเงิน</Text>
                   )}
                 </TouchableOpacity>
               </View>
@@ -1394,7 +1389,7 @@ export default function RiderWalletScreen() {
       >
         <View style={styles.modalOverlay}>
           <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>🔄 โยกเงินจากรายได้ → กระเป๋าเครดิต</Text>
+            <Text style={styles.modalTitle}>🔄 โยกเงินจากรายได้ → กระเป๋าเติมเงินรับงาน</Text>
             <Text style={styles.modalSubtitle}>
               โอนย้ายทันที ฟรีค่าธรรมเนียม 0฿ ใช้รับงานเงินสดได้ทันที (ยอดพร้อมโยกทันที รวมค่ารอบวันนี้: ฿{balance.toLocaleString()})
             </Text>
@@ -1439,7 +1434,7 @@ export default function RiderWalletScreen() {
                 {transferring ? (
                   <ActivityIndicator color="#000000" size="small" />
                 ) : (
-                  <Text style={styles.modalConfirmText}>ยืนยันโยกเครดิต (0฿)</Text>
+                  <Text style={styles.modalConfirmText}>ยืนยันโยกเงิน (0฿)</Text>
                 )}
               </TouchableOpacity>
             </View>

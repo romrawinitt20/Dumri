@@ -28,7 +28,6 @@ import {
   RiderCreditWalletService,
   type RiderCreditTopupRequest,
   type RiderCreditAccountRow,
-  type RiderCreditPolicyConfig,
 } from '../../src/services/riderCreditWalletService';
 import {
   AdminManagementService,
@@ -113,22 +112,6 @@ export default function AdminLedgerScreen() {
   const [activeSubTab, setActiveSubTab] = useState<'ledger' | 'claims' | 'settlement' | 'rider_topups' | 'rider_bonus'>('ledger');
   const [creditTopups, setCreditTopups] = useState<RiderCreditTopupRequest[]>([]);
   const [creditAccounts, setCreditAccounts] = useState<RiderCreditAccountRow[]>([]);
-  const [creditPolicyCfg, setCreditPolicyCfg] = useState<RiderCreditPolicyConfig>({
-    defaultNegativeLimit: 300,
-    trustedNegativeLimit: 500,
-    trustedMinJobs: 20,
-    lockHours: 24,
-  });
-  const [policyDefaultInput, setPolicyDefaultInput] = useState('300');
-  const [policyTrustedInput, setPolicyTrustedInput] = useState('500');
-  const [policyMinJobsInput, setPolicyMinJobsInput] = useState('20');
-  const [policyLockHoursInput, setPolicyLockHoursInput] = useState('24');
-  const [savingPolicyCfg, setSavingPolicyCfg] = useState(false);
-  const [editLimitTarget, setEditLimitTarget] = useState<RiderCreditAccountRow | null>(null);
-  const [editLimitValue, setEditLimitValue] = useState('');
-  const [editLimitUseDefault, setEditLimitUseDefault] = useState(false);
-  const [editLimitReason, setEditLimitReason] = useState('');
-  const [savingRiderLimit, setSavingRiderLimit] = useState(false);
   const [reviewingTopupId, setReviewingTopupId] = useState<number | null>(null);
   const [previewTopupSlipUrl, setPreviewTopupSlipUrl] = useState<string | null>(null);
   const [rejectTargetTopup, setRejectTargetTopup] = useState<RiderCreditTopupRequest | null>(null);
@@ -364,11 +347,6 @@ export default function AdminLedgerScreen() {
         setCreditTopups(topupList);
         if (accRes) {
           setCreditAccounts(accRes.accounts || []);
-          setCreditPolicyCfg(accRes.policy);
-          setPolicyDefaultInput(String(accRes.policy.defaultNegativeLimit));
-          setPolicyTrustedInput(String(accRes.policy.trustedNegativeLimit));
-          setPolicyMinJobsInput(String(accRes.policy.trustedMinJobs));
-          setPolicyLockHoursInput(String(accRes.policy.lockHours));
         }
       } catch (topupErr: any) {
         console.warn('Credit topup queue load warning:', topupErr?.message || topupErr);
@@ -378,84 +356,6 @@ export default function AdminLedgerScreen() {
     } finally {
       setLoading(false);
       setRefreshing(false);
-    }
-  };
-
-  const handleSaveCreditPolicy = async () => {
-    const defLim = Number(policyDefaultInput);
-    const trustLim = Number(policyTrustedInput);
-    const minJobs = Number(policyMinJobsInput);
-    const lockHours = Number(policyLockHoursInput);
-    if (!Number.isFinite(defLim) || defLim < 0 || defLim > 2000) {
-      showAlert('ค่าไม่ถูกต้อง', 'วงเงินเริ่มต้นต้องอยู่ระหว่าง ฿0 ถึง ฿2,000 บาท');
-      return;
-    }
-    if (!Number.isFinite(trustLim) || trustLim < defLim || trustLim > 5000) {
-      showAlert('ค่าไม่ถูกต้อง', 'วงเงินไรเดอร์ประจำต้องไม่น้อยกว่าวงเงินเริ่มต้น และไม่เกิน ฿5,000 บาท');
-      return;
-    }
-    if (!Number.isFinite(minJobs) || minJobs < 1 || minJobs > 500) {
-      showAlert('ค่าไม่ถูกต้อง', 'จำนวนงานขั้นต่ำต้องอยู่ระหว่าง 1 ถึง 500 รอบ');
-      return;
-    }
-    if (!Number.isFinite(lockHours) || lockHours < 6 || lockHours > 168) {
-      showAlert('ค่าไม่ถูกต้อง', 'ระยะเวลาล็อกเมื่อค้างส่งต้องอยู่ระหว่าง 6 ถึง 168 ชั่วโมง');
-      return;
-    }
-    try {
-      setSavingPolicyCfg(true);
-      await RiderCreditWalletService.updateRiderCreditPolicy({
-        defaultNegativeLimit: defLim,
-        trustedNegativeLimit: trustLim,
-        trustedMinJobs: Math.round(minJobs),
-        lockHours: Math.round(lockHours),
-      });
-      await loadData();
-      showAlert(
-        '✅ บันทึกนโยบายวงเงินเครดิตแล้ว',
-        `เริ่มต้น: -฿${defLim.toLocaleString()} • ประจำ (${Math.round(minJobs)}+ รอบ): -฿${trustLim.toLocaleString()} • ล็อกค้างส่งเกิน ${Math.round(lockHours)} ชม.`
-      );
-    } catch (err: any) {
-      showAlert('บันทึกไม่สำเร็จ', err?.message || 'กรุณาลองใหม่อีกครั้ง');
-    } finally {
-      setSavingPolicyCfg(false);
-    }
-  };
-
-  const handleSaveRiderLimit = async () => {
-    if (!editLimitTarget) return;
-    const reason = editLimitReason.trim();
-    if (reason.length < 3) {
-      showAlert('กรุณาระบุเหตุผล', 'ระบุเหตุผลในการปรับวงเงินอย่างน้อย 3 ตัวอักษรครับ');
-      return;
-    }
-    let nextLimit: number | null = null;
-    if (!editLimitUseDefault) {
-      const parsed = Number(editLimitValue);
-      if (!Number.isFinite(parsed) || parsed < 0 || parsed > 5000) {
-        showAlert('ค่าไม่ถูกต้อง', 'วงเงินติดลบเฉพาะบุคคลต้องอยู่ระหว่าง ฿0 ถึง ฿5,000 บาท');
-        return;
-      }
-      nextLimit = Math.round(parsed * 100) / 100;
-    }
-    try {
-      setSavingRiderLimit(true);
-      const res = await RiderCreditWalletService.setRiderCreditLimit({
-        riderId: editLimitTarget.riderId,
-        creditLimit: nextLimit,
-        reason,
-      });
-      setEditLimitTarget(null);
-      setEditLimitReason('');
-      await loadData();
-      showAlert(
-        '✅ อัปเดตวงเงินไรเดอร์สำเร็จ',
-        `${editLimitTarget.fullName}: วงเงินติดลบใช้งานจริง -฿${Number(res.effectiveNegativeLimit).toLocaleString()}`
-      );
-    } catch (err: any) {
-      showAlert('ปรับวงเงินไม่สำเร็จ', err?.message || 'กรุณาลองใหม่อีกครั้ง');
-    } finally {
-      setSavingRiderLimit(false);
     }
   };
 
@@ -1793,22 +1693,22 @@ export default function AdminLedgerScreen() {
             }}
           >
             <Text style={{ fontSize: 13.5, fontWeight: '900', color: '#FACC15' }}>
-              📘 กฎการเงินรับงานเงินสดสำหรับแอดมิน (Option 1)
+              📘 กฎการเงินรับงานเงินสดสำหรับแอดมิน (Prepaid 100%)
+            </Text>
+            <Text style={{ fontSize: 11.5, color: '#E2E8F0', lineHeight: 17 }}>
+              • ไม่มีเครดิตฉุกเฉินหรือวงเงินติดลบ (หนี้สูญ 0%) • งานพร้อมเพย์ QR ใช้ยอดเติม ฿0 รับได้ทันที
             </Text>
             <Text style={{ fontSize: 11.5, color: '#E2E8F0', lineHeight: 17 }}>
               • Food/Express เงินสด ≤฿500 (ลูกค้าใหม่จ่ายเงินสดได้ ยกเว้นเบอร์ปลดแบนแบบบังคับ QR) • Ride ไม่จำกัดเงินสด
             </Text>
             <Text style={{ fontSize: 11.5, color: '#E2E8F0', lineHeight: 17 }}>
-              • วงเงินติดลบฉุกเฉิน -฿300 / ประจำ ≥20 รอบ -฿500 • กันวงเงินคิวงานสดอัตโนมัติ
+              • ไรเดอร์เติมเงินล่วงหน้าได้ 2 วิธี: พร้อมเพย์ QR (฿20–฿50,000 ตรวจสลิปออโต้ 1–3 วิ) หรือโยกค่ารอบวันนี้ฟรี ฿0
             </Text>
             <Text style={{ fontSize: 11.5, color: '#E2E8F0', lineHeight: 17 }}>
-              • โยกค่ารอบวันนี้ฟรี ฿0 • งานพร้อมเพย์หักกลบหนี้อัตโนมัติ • โอนคืน QR ตรวจสลิปออโต้ 1–3 วิ
-            </Text>
-            <Text style={{ fontSize: 11.5, color: '#E2E8F0', lineHeight: 17 }}>
-              • ติดลบห้ามถอน/ห้ามลบบัญชี • ค้างเกิน 24 ชม. ล็อกออนไลน์อัตโนมัติ • ร้านรับ T+1 ไม่ต้องจับเงินสด
+              • กันคิวงานเงินสดที่ถือค้างอัตโนมัติ (หักจากยอดเติมคงเหลือ) • ร้านค้ารับ T+1 ไม่ต้องจับเงินสด
             </Text>
             <Text style={{ fontSize: 11.5, color: '#FDE68A', lineHeight: 17 }}>
-              • ทุกการปรับวงเงินรายบุคคลหรือปลดแบนเบอร์ ต้องระบุเหตุผลและบันทึก Audit Log ทุกครั้ง
+              • ทุกการอนุมัติ/ปฏิเสธสลิปเติมเงินหรือปลดแบนเบอร์ ต้องตรวจสอบหลักฐานจริงและบันทึก Audit Log ทุกครั้ง
             </Text>
             <TouchableOpacity
               style={{
@@ -1828,72 +1728,11 @@ export default function AdminLedgerScreen() {
             </TouchableOpacity>
           </View>
 
-          {/* Global Emergency Negative Float Policy Settings */}
-          <View style={styles.card}>
-            <View style={styles.cardTitleRow}>
-              <Text style={styles.cardTitle}>⚙️ ตั้งค่าวงเงินเครดิตติดลบฉุกเฉิน (Global Policy)</Text>
-            </View>
-            <Text style={{ color: '#475569', fontSize: 12, marginBottom: 10, lineHeight: 17 }}>
-              ให้ไรเดอร์ที่ผ่าน KYC เริ่มวิ่งงานเงินสดได้ทันทีแม้มียอดเครดิต ฿0 โดยหักกลบอัตโนมัติจากงานพร้อมเพย์และล็อกออนไลน์หากค้างส่งเกินเวลาที่กำหนด
-            </Text>
-            <View style={{ flexDirection: 'row', gap: 10, marginBottom: 8 }}>
-              <View style={{ flex: 1 }}>
-                <Text style={{ fontSize: 11, fontWeight: '700', color: '#334155', marginBottom: 4 }}>วงเงินเริ่มต้น (฿)</Text>
-                <TextInput
-                  style={{ borderWidth: 1, borderColor: '#CBD5E1', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, fontSize: 13.5, color: '#0F172A', backgroundColor: '#F8FAFC' }}
-                  keyboardType="number-pad"
-                  value={policyDefaultInput}
-                  onChangeText={setPolicyDefaultInput}
-                />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={{ fontSize: 11, fontWeight: '700', color: '#334155', marginBottom: 4 }}>วงเงินไรเดอร์ประจำ (฿)</Text>
-                <TextInput
-                  style={{ borderWidth: 1, borderColor: '#CBD5E1', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, fontSize: 13.5, color: '#0F172A', backgroundColor: '#F8FAFC' }}
-                  keyboardType="number-pad"
-                  value={policyTrustedInput}
-                  onChangeText={setPolicyTrustedInput}
-                />
-              </View>
-            </View>
-            <View style={{ flexDirection: 'row', gap: 10, marginBottom: 12 }}>
-              <View style={{ flex: 1 }}>
-                <Text style={{ fontSize: 11, fontWeight: '700', color: '#334155', marginBottom: 4 }}>งานขั้นต่ำได้วงเงินประจำ (รอบ)</Text>
-                <TextInput
-                  style={{ borderWidth: 1, borderColor: '#CBD5E1', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, fontSize: 13.5, color: '#0F172A', backgroundColor: '#F8FAFC' }}
-                  keyboardType="number-pad"
-                  value={policyMinJobsInput}
-                  onChangeText={setPolicyMinJobsInput}
-                />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={{ fontSize: 11, fontWeight: '700', color: '#334155', marginBottom: 4 }}>ล็อกเมื่อค้างส่งเกิน (ชม.)</Text>
-                <TextInput
-                  style={{ borderWidth: 1, borderColor: '#CBD5E1', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, fontSize: 13.5, color: '#0F172A', backgroundColor: '#F8FAFC' }}
-                  keyboardType="number-pad"
-                  value={policyLockHoursInput}
-                  onChangeText={setPolicyLockHoursInput}
-                />
-              </View>
-            </View>
-            <TouchableOpacity
-              style={{ backgroundColor: '#0F172A', paddingVertical: 11, borderRadius: 10, alignItems: 'center', opacity: savingPolicyCfg ? 0.65 : 1 }}
-              disabled={savingPolicyCfg}
-              onPress={handleSaveCreditPolicy}
-            >
-              {savingPolicyCfg ? (
-                <ActivityIndicator color="#FACC15" size="small" />
-              ) : (
-                <Text style={{ color: '#FACC15', fontWeight: '900', fontSize: 13 }}>บันทึกนโยบายวงเงินเครดิต</Text>
-              )}
-            </TouchableOpacity>
-          </View>
-
-          {/* Per-Rider Credit Wallet & Override Management */}
+          {/* Per-Rider Prepaid Wallet Balance Overview (Read-Only) */}
           <View style={styles.card}>
             <View style={styles.cardTitleRow}>
               <Text style={styles.cardTitle}>
-                🛵 กระเป๋าเครดิตไรเดอร์ & ปรับวงเงินรายคน ({creditAccounts.length} คน)
+                🛵 ยอดกระเป๋าเติมเงินไรเดอร์ (Prepaid • {creditAccounts.length} คน)
               </Text>
             </View>
             {creditAccounts.length === 0 ? (
@@ -1907,9 +1746,9 @@ export default function AdminLedgerScreen() {
                   <View
                     key={acc.riderId}
                     style={{
-                      backgroundColor: acc.isDebtOverdue ? '#FEF2F2' : isNeg ? '#FFFBEB' : '#F8FAFC',
+                      backgroundColor: isNeg ? '#FEF2F2' : '#F8FAFC',
                       borderWidth: 1,
-                      borderColor: acc.isDebtOverdue ? '#EF4444' : isNeg ? '#F59E0B' : '#E2E8F0',
+                      borderColor: isNeg ? '#EF4444' : '#E2E8F0',
                       borderRadius: 12,
                       padding: 12,
                       marginBottom: 8,
@@ -1929,29 +1768,15 @@ export default function AdminLedgerScreen() {
                           {isNeg ? '-' : ''}฿{Math.abs(acc.balance).toLocaleString()}
                         </Text>
                         <Text style={{ fontSize: 10.5, fontWeight: '700', color: '#475569' }}>
-                          วงเงิน: -฿{acc.negativeLimit.toLocaleString()} {acc.isCustomLimit ? '(กำหนดเอง)' : '(ตามระดับ)'}
+                          ระบบเติมเงิน (Prepaid 100%)
                         </Text>
                       </View>
                     </View>
                     <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 8, paddingTop: 8, borderTopWidth: 1, borderTopColor: '#E2E8F0' }}>
-                      <Text style={{ fontSize: 11, fontWeight: '700', color: acc.isDebtOverdue ? '#B91C1C' : '#334155', flex: 1 }}>
-                        {acc.isDebtOverdue
-                          ? `🔒 ค้างส่งเกิน ${creditPolicyCfg.lockHours} ชม. (ล็อกรับงาน)`
-                          : `รับงานเงินสดได้อีก ฿${Math.max(0, acc.effectiveAvailableCredit).toLocaleString()}${acc.activeCashReserved > 0 ? ` • กันคิว ฿${acc.activeCashReserved.toLocaleString()}` : ''}`}
+                      <Text style={{ fontSize: 11, fontWeight: '700', color: '#334155', flex: 1 }}>
+                        รับงานเงินสดได้อีก ฿{Math.max(0, acc.effectiveAvailableCredit).toLocaleString()}
+                        {acc.activeCashReserved > 0 ? ` • กันคิวงานสด ฿${acc.activeCashReserved.toLocaleString()}` : ''}
                       </Text>
-                      <TouchableOpacity
-                        style={{ backgroundColor: '#0F172A', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8 }}
-                        onPress={() => {
-                          setEditLimitTarget(acc);
-                          setEditLimitUseDefault(!acc.isCustomLimit);
-                          setEditLimitValue(
-                            acc.creditLimitOverride !== null ? String(acc.creditLimitOverride) : String(acc.negativeLimit)
-                          );
-                          setEditLimitReason('');
-                        }}
-                      >
-                        <Text style={{ color: '#FACC15', fontSize: 11.5, fontWeight: '800' }}>ปรับวงเงิน</Text>
-                      </TouchableOpacity>
                     </View>
                   </View>
                 );
@@ -1960,82 +1785,6 @@ export default function AdminLedgerScreen() {
           </View>
         </ScrollView>
       )}
-
-      {/* Per-Rider Credit Limit Override Modal */}
-      <Modal
-        visible={!!editLimitTarget}
-        transparent
-        animationType="fade"
-        onRequestClose={() => {
-          if (!savingRiderLimit) setEditLimitTarget(null);
-        }}
-      >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>💳 ปรับวงเงินติดลบฉุกเฉิน</Text>
-            <Text style={styles.modalSub}>
-              {editLimitTarget?.fullName} • เครดิตปัจจุบัน ฿{Number(editLimitTarget?.balance || 0).toLocaleString()} • วิ่งแล้ว {editLimitTarget?.completedJobs || 0} รอบ
-            </Text>
-            <TouchableOpacity
-              style={{
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 8,
-                paddingVertical: 8,
-                paddingHorizontal: 10,
-                borderRadius: 8,
-                backgroundColor: editLimitUseDefault ? '#FEF9C3' : '#F1F5F9',
-                borderWidth: 1,
-                borderColor: editLimitUseDefault ? '#FACC15' : '#CBD5E1',
-                marginBottom: 10,
-              }}
-              onPress={() => setEditLimitUseDefault((prev) => !prev)}
-            >
-              <Text style={{ fontSize: 13 }}>{editLimitUseDefault ? '☑️' : '⬜'}</Text>
-              <Text style={{ fontSize: 12.5, fontWeight: '700', color: '#0F172A' }}>
-                ใช้ค่าตามระดับปกติ (-฿{creditPolicyCfg.defaultNegativeLimit} / -฿{creditPolicyCfg.trustedNegativeLimit})
-              </Text>
-            </TouchableOpacity>
-            {!editLimitUseDefault && (
-              <TextInput
-                style={{ borderWidth: 1, borderColor: '#CBD5E1', borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, fontSize: 14, color: '#0F172A', marginBottom: 10 }}
-                keyboardType="number-pad"
-                placeholder="ระบุวงเงินติดลบ (0–5000 บาท)"
-                placeholderTextColor="#94A3B8"
-                value={editLimitValue}
-                onChangeText={setEditLimitValue}
-              />
-            )}
-            <TextInput
-              style={{ borderWidth: 1, borderColor: '#CBD5E1', borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, fontSize: 13, color: '#0F172A', marginBottom: 12 }}
-              placeholder="เหตุผลในการปรับวงเงิน (บังคับ ≥ 3 ตัวอักษร)"
-              placeholderTextColor="#94A3B8"
-              value={editLimitReason}
-              onChangeText={setEditLimitReason}
-            />
-            <View style={{ flexDirection: 'row', gap: 10 }}>
-              <TouchableOpacity
-                style={{ flex: 1, backgroundColor: '#F1F5F9', paddingVertical: 11, borderRadius: 10, alignItems: 'center' }}
-                disabled={savingRiderLimit}
-                onPress={() => setEditLimitTarget(null)}
-              >
-                <Text style={{ color: '#334155', fontWeight: '700' }}>ยกเลิก</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={{ flex: 1.2, backgroundColor: '#0F172A', paddingVertical: 11, borderRadius: 10, alignItems: 'center' }}
-                disabled={savingRiderLimit}
-                onPress={handleSaveRiderLimit}
-              >
-                {savingRiderLimit ? (
-                  <ActivityIndicator color="#FACC15" size="small" />
-                ) : (
-                  <Text style={{ color: '#FACC15', fontWeight: '900' }}>บันทึกวงเงิน</Text>
-                )}
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      </Modal>
 
       {/* Reject Rider Top-Up Modal */}
       <Modal

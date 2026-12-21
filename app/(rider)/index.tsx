@@ -772,11 +772,11 @@ export default function RiderHomeScreen() {
             );
           } else {
             showAlert(
-              'วงเงินรับงานเงินสดไม่เพียงพอ 💳',
-              `งานเงินสดนี้ใช้ ฿${requiredCredit.toLocaleString()}\n• เครดิตคงเหลือ: ฿${cw.creditBalance.toLocaleString()}\n• วงเงินฉุกเฉิน: -฿${cw.negativeLimit.toLocaleString()}\n• งานเงินสดค้างในคิว: ฿${cw.activeCashReserved.toLocaleString()}\n• ใช้ได้คงเหลือ: ฿${Math.max(0, evalRes.effectiveAvailable).toLocaleString()}\n\nเติมเครดิตผ่าน QR โยกค่ารอบวันนี้ (ฟรี 0฿) หรือรับงานพร้อมเพย์เพื่อหักกลบหนี้อัตโนมัติได้ครับ`,
+              'ยอดเงินเติมรับงานเงินสดไม่เพียงพอ 💳',
+              `งานเงินสดนี้ใช้ ฿${requiredCredit.toLocaleString()}\n• ยอดเงินเติมคงเหลือ: ฿${cw.creditBalance.toLocaleString()}\n• กันคิวงานเงินสดอยู่: ฿${cw.activeCashReserved.toLocaleString()}\n• ใช้ได้คงเหลือ: ฿${Math.max(0, evalRes.effectiveAvailable).toLocaleString()}\n\nระบบไม่มีเครดิตฉุกเฉินหรือวงเงินติดลบ กรุณาเติมเงินผ่านพร้อมเพย์ QR หรือโยกค่ารอบวันนี้ (ฟรี 0฿) ก่อนรับงานเงินสด (งานพร้อมเพย์ QR ใช้ยอด ฿0 รับได้ทันทีครับ)`,
               [
                 { text: 'ปิด', style: 'cancel' },
-                { text: 'ไปหน้ากระเป๋าเครดิต →', onPress: () => router.push('/(rider)/wallet') },
+                { text: 'ไปหน้าเติมเงินรับงาน →', onPress: () => router.push('/(rider)/wallet') },
               ]
             );
           }
@@ -1139,7 +1139,7 @@ export default function RiderHomeScreen() {
               คู่มือไรเดอร์ & กฎรับงานเงินสด
             </Text>
             <Text style={{ fontSize: 11.5, color: '#0369A1', marginTop: 1 }} numberOfLines={2}>
-              ค้นหาวิธีแก้ปัญหาหน้างาน • วงเงินติดลบ -฿300 • เกณฑ์เคลม
+              ค้นหาวิธีแก้ปัญหาหน้างาน • เติมเงินรับงานสด • เกณฑ์เคลม
             </Text>
           </View>
           <View

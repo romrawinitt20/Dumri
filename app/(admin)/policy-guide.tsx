@@ -96,9 +96,9 @@ export default function AdminPolicyGuideScreen() {
   const audienceOptions: SelectOption<AudienceFilter>[] = useMemo(
     () => [
       { label: `ทั้งหมด (${counts.all})`, value: 'all', sublabel: 'รวมกฎทุกฝ่าย' },
-      { label: `แอดมิน & การเงิน (${counts.admin})`, value: 'admin', sublabel: 'กฎรับงานเงินสด เครดิต & เคลม' },
+      { label: `แอดมิน & การเงิน (${counts.admin})`, value: 'admin', sublabel: 'กฎรับงานเงินสด เติมเงิน & เคลม' },
       { label: `ร้านค้า (${counts.merchant})`, value: 'merchant', sublabel: 'กฎร้านค้า & ซัก-อบผ้า' },
-      { label: `ไรเดอร์ (${counts.rider})`, value: 'rider', sublabel: 'กฎวิ่งงาน & กระเป๋าเครดิต' },
+      { label: `ไรเดอร์ (${counts.rider})`, value: 'rider', sublabel: 'กฎวิ่งงาน & กระเป๋าเติมเงิน' },
       { label: `ลูกค้า (${counts.customer})`, value: 'customer', sublabel: 'กฎสั่งซื้อ & ยกเลิก' },
     ],
     [counts]
@@ -203,20 +203,20 @@ export default function AdminPolicyGuideScreen() {
         {/* Pinned Cash-Job Financial Governance Summary Card */}
         <View style={styles.cashPolicyBanner}>
           <Text style={styles.cashPolicyTitle}>
-            💰 กฎการเงินรับงานเงินสด & กระเป๋าเครดิตไรเดอร์ (Option 1)
+            💰 กฎการเงินรับงานเงินสด & กระเป๋าเติมเงินไรเดอร์ (Prepaid 100%)
           </Text>
           <View style={styles.cashPolicyList}>
+            <Text style={styles.cashPolicyBullet}>
+              • ไม่มีเครดิตฉุกเฉินหรือวงเงินติดลบ (หนี้สูญ 0%) • งานพร้อมเพย์ QR ใช้ยอดเติมเงิน ฿0 รับงานได้ทันที
+            </Text>
             <Text style={styles.cashPolicyBullet}>
               • Food/Express เงินสด ≤฿500 (ลูกค้าใหม่จ่ายเงินสดได้ ยกเว้นเบอร์ปลดแบนแบบบังคับ QR) • Ride ไม่จำกัดเพดานเงินสด
             </Text>
             <Text style={styles.cashPolicyBullet}>
-              • วงเงินติดลบฉุกเฉินเริ่มต้น -฿300 (ไรเดอร์ประจำ ≥20 รอบ -฿500) • กันวงเงินคิวงานเงินสดที่ถือค้างอยู่
+              • ไรเดอร์เติมเงินล่วงหน้าได้ 2 วิธี: พร้อมเพย์ QR (฿20–฿50,000 ตรวจสลิปออโต้ 1–3 วิ) หรือโยกค่ารอบวันนี้ฟรี ฿0
             </Text>
             <Text style={styles.cashPolicyBullet}>
-              • โยกค่ารอบวันนี้เข้าเครดิตฟรี ฿0 • งานพร้อมเพย์หักกลบหนี้อัตโนมัติ • โอนคืนผ่าน QR ตรวจสลิปออโต้ 1–3 วิ (ขั้นต่ำ 1฿ เมื่อติดลบ)
-            </Text>
-            <Text style={styles.cashPolicyBullet}>
-              • ติดลบห้ามถอนเงิน/ห้ามลบบัญชี • ค้างเกิน 24 ชม. ล็อกปุ่มออนไลน์อัตโนมัติ • ร้านค้ารับเงินสุทธิรอบ T+1 ไม่ต้องจับเงินสดหน้าร้าน
+              • ระบบกันคิวงานเงินสดที่ถือค้างอัตโนมัติ (หักจากยอดเติมคงเหลือ) • ร้านค้ารับเงินสุทธิรอบ T+1 ไม่ต้องจับเงินสดหน้าร้าน
             </Text>
           </View>
           <TouchableOpacity

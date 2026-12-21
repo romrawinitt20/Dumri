@@ -23,7 +23,7 @@ import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
 import { makeFontStyle } from '../../src/theme/typography';
 
 const QUICK_CHIPS = [
-  'เงินสด & เครดิต',
+  'เติมเงิน & เงินสด',
   'ติดต่อลูกค้าไม่ได้',
   'วางของหน้าบ้าน',
   'อาหารหก',
@@ -107,17 +107,17 @@ export default function RiderGuideScreen() {
         {/* Pinned Rider Financial & Cash-Job Summary Card */}
         <View style={styles.summaryCard}>
           <Text style={styles.summaryTitle}>
-            💰 สรุปกฎการเงิน & การรับงานเงินสดสำหรับไรเดอร์
+            💰 สรุปกฎการเงิน & การเติมเงินรับงานเงินสด (Prepaid 100%)
           </Text>
           <View style={styles.summaryList}>
             <Text style={styles.summaryBullet}>
               • ค่ารอบ 100% เต็ม (ไม่หัก GP) • ถอนเข้าธนาคารรอบ T+1 (ยอดวันนี้ถอนได้พรุ่งนี้)
             </Text>
             <Text style={styles.summaryBullet}>
-              • งานเงินสด Food/Express ≤฿500 • Ride ไม่จำกัดเงินสด • วงเงินติดลบฉุกเฉิน -฿300 (ประจำ ≥20 รอบ -฿500)
+              • ไม่มีเครดิตฉุกเฉินหรือวงเงินติดลบ • งานพร้อมเพย์ QR ใช้ยอด ฿0 รับได้ทันทีแม้ยังไม่ได้เติมเงิน
             </Text>
             <Text style={styles.summaryBullet}>
-              • โยกค่ารอบวันนี้เข้าเครดิตได้ฟรี ฿0 • งานพร้อมเพย์หักกลบหนี้อัตโนมัติ • เคลียร์ยอดติดลบภายใน 24 ชม.
+              • งานเงินสด (Food/Express ≤฿500, Ride ไม่จำกัด) ต้องเติมเงินล่วงหน้าผ่าน QR (฿20–฿50,000) หรือโยกค่ารอบวันนี้ฟรี ฿0
             </Text>
             <Text style={styles.summaryBullet}>
               • ลูกค้าไม่รับของ: โทร 3 สาย + รอ 10 นาที (GPS จริง) + คืนร้านพร้อมรูปสด → แพลตฟอร์มคืนทุนค่าอาหาร + จ่ายค่ารอบ
@@ -130,7 +130,7 @@ export default function RiderGuideScreen() {
           <TabIcon name="search" size={17} color="#64748B" />
           <TextInput
             style={styles.searchInput}
-            placeholder="พิมพ์ปัญหา เช่น เงินสด, ติดลบ, ลูกค้าไม่รับของ, อาหารหก..."
+            placeholder="พิมพ์ปัญหา เช่น เติมเงิน, เงินสด, ลูกค้าไม่รับของ, อาหารหก..."
             placeholderTextColor="#94A3B8"
             value={query}
             onChangeText={(txt) => {
@@ -211,7 +211,7 @@ export default function RiderGuideScreen() {
             <TabIcon name="helpCenter" size={38} color="#94A3B8" />
             <Text style={styles.emptyTitle}>ไม่พบหัวข้อที่ตรงกับคำค้น</Text>
             <Text style={styles.emptySub}>
-              ลองค้นด้วยคำสั้นลง เช่น "เงินสด", "เครดิต", "ไม่รับของ", "อาหารหก", "ถอนเงิน"
+              ลองค้นด้วยคำสั้นลง เช่น "เติมเงิน", "เงินสด", "ไม่รับของ", "อาหารหก", "ถอนเงิน"
             </Text>
           </View>
         ) : (

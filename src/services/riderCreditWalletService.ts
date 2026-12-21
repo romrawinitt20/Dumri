@@ -158,10 +158,10 @@ export class RiderCreditWalletService {
   }
 
   /**
-   * Option 1 Hybrid Credit Rule Evaluator:
-   * - If rider has overdue debt (> lockHours), ALL jobs are blocked until cleared.
-   * - PromptPay / online jobs (requiredCredit === 0) are ALWAYS allowed when not overdue (Auto-Offset!).
-   * - Cash jobs require (balance + negativeLimit - activeCashReserved) >= requiredCredit.
+   * 100% Prepaid Top-Up Rule Evaluator (No Emergency Negative Float):
+   * - PromptPay / online jobs (requiredCredit === 0) are ALWAYS allowed when not overdue.
+   * - Cash jobs require (balance + negativeLimit - activeCashReserved) >= requiredCredit
+   *   where negativeLimit is enforced as 0 by server policy.
    */
   static evaluateCashAcceptance(params: {
     balance: number;
@@ -350,8 +350,8 @@ export class RiderCreditWalletService {
     });
     return {
       policy: res.policy || {
-        defaultNegativeLimit: 300,
-        trustedNegativeLimit: 500,
+        defaultNegativeLimit: 0,
+        trustedNegativeLimit: 0,
         trustedMinJobs: 20,
         lockHours: 24,
       },

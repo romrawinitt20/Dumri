@@ -767,10 +767,10 @@ Deno.serve(async (req: Request) => {
     } catch {}
 
     const creditBalance = Number(policyRow?.balance ?? accRes.data?.balance ?? 0);
-    const negativeLimit = Number(policyRow?.negative_limit ?? 300);
+    const negativeLimit = Number(policyRow?.negative_limit ?? 0);
     const activeCashReserved = Number(policyRow?.active_cash_reserved ?? 0);
     const effectiveAvailableCredit = Number(
-      policyRow?.effective_available_credit ?? Math.round((creditBalance + negativeLimit - activeCashReserved) * 100) / 100
+      policyRow?.effective_available_credit ?? Math.round((creditBalance - activeCashReserved) * 100) / 100
     );
 
     return json({
@@ -788,9 +788,9 @@ Deno.serve(async (req: Request) => {
       isCashBlocked: Boolean(policyRow?.is_cash_blocked),
       lockHours: Number(policyRow?.lock_hours ?? 24),
       completedJobs: Number(policyRow?.completed_jobs ?? 0),
-      isCustomLimit: Boolean(policyRow?.is_custom_limit),
-      defaultNegativeLimit: Number(policyRow?.default_negative_limit ?? 300),
-      trustedNegativeLimit: Number(policyRow?.trusted_negative_limit ?? 500),
+      isCustomLimit: false,
+      defaultNegativeLimit: Number(policyRow?.default_negative_limit ?? 0),
+      trustedNegativeLimit: Number(policyRow?.trusted_negative_limit ?? 0),
       trustedMinJobs: Number(policyRow?.trusted_min_jobs ?? 20),
       transferableEarnings: Number(earnRow?.total_balance ?? 0),
       transactions: txRes.data || [],
@@ -828,7 +828,7 @@ Deno.serve(async (req: Request) => {
           error:
             curBal < 0
               ? "ยอดโอนคืนค้างส่งต้องอยู่ระหว่าง ฿1 ถึง ฿50,000 บาทครับ"
-              : "ยอดเติมเครดิตต้องอยู่ระหว่าง ฿20 ถึง ฿50,000 บาทครับ",
+              : "ยอดเติมเงินรับงานเงินสดต้องอยู่ระหว่าง ฿20 ถึง ฿50,000 บาทครับ",
         },
         400
       );
@@ -851,7 +851,7 @@ Deno.serve(async (req: Request) => {
         {
           ok: false,
           code: "DUPLICATE_SLIP",
-          error: `สลิปนี้เคยถูกใช้ยื่นเติมเครดิตแล้ว (${dupSlip.request_code}) ระบบไม่อนุญาตให้ใช้สลิปซ้ำครับ`,
+          error: `สลิปนี้เคยถูกใช้ยื่นเติมเงินแล้ว (${dupSlip.request_code}) ระบบไม่อนุญาตให้ใช้สลิปซ้ำครับ`,
         },
         409
       );
@@ -1204,8 +1204,8 @@ Deno.serve(async (req: Request) => {
     ]);
 
     let policyCfg = {
-      defaultNegativeLimit: 300,
-      trustedNegativeLimit: 500,
+      defaultNegativeLimit: 0,
+      trustedNegativeLimit: 0,
       trustedMinJobs: 20,
       lockHours: 24,
     };
@@ -1213,8 +1213,8 @@ Deno.serve(async (req: Request) => {
       const parsed = typeof finSetting?.value === "string" ? JSON.parse(finSetting.value) : finSetting?.value;
       if (parsed && typeof parsed === "object") {
         policyCfg = {
-          defaultNegativeLimit: Number(parsed.rider_default_negative_limit ?? 300),
-          trustedNegativeLimit: Number(parsed.rider_trusted_negative_limit ?? 500),
+          defaultNegativeLimit: 0,
+          trustedNegativeLimit: 0,
           trustedMinJobs: Number(parsed.rider_trusted_min_jobs ?? 20),
           lockHours: Number(parsed.rider_debt_lock_hours ?? 24),
         };
@@ -1238,9 +1238,9 @@ Deno.serve(async (req: Request) => {
           isOnline: Boolean(r.is_online),
           completedJobs: Number(pol?.completed_jobs ?? r.completed_jobs ?? 0),
           balance: Number(pol?.balance ?? w?.balance ?? 0),
-          negativeLimit: Number(pol?.negative_limit ?? policyCfg.defaultNegativeLimit),
-          creditLimitOverride: w?.credit_limit_override !== null && w?.credit_limit_override !== undefined ? Number(w.credit_limit_override) : null,
-          isCustomLimit: Boolean(pol?.is_custom_limit),
+          negativeLimit: Number(pol?.negative_limit ?? 0),
+          creditLimitOverride: null,
+          isCustomLimit: false,
           activeCashReserved: Number(pol?.active_cash_reserved ?? 0),
           effectiveAvailableCredit: Number(pol?.effective_available_credit ?? 0),
           debtAmount: Number(pol?.debt_amount ?? 0),
@@ -1257,133 +1257,25 @@ Deno.serve(async (req: Request) => {
   if (action === "set_rider_credit_limit") {
     if (!caller) return json({ ok: false, error: "Unauthorized: authentication required" }, 401);
     if (!caller.isFinanceOrSuperAdmin) return json({ ok: false, error: "Forbidden: owner or finance admin access required" }, 403);
-
-    const targetRiderId = Number(body.riderId || 0);
-    const rawLimit = body.creditLimit;
-    const reason = String(body.reason || "").trim().slice(0, 300);
-
-    if (!targetRiderId || targetRiderId <= 0) {
-      return json({ ok: false, error: "กรุณาระบุรหัสไรเดอร์" }, 400);
-    }
-    if (reason.length < 3) {
-      return json({ ok: false, error: "กรุณาระบุเหตุผลในการปรับวงเงิน (อย่างน้อย 3 ตัวอักษร)" }, 400);
-    }
-
-    const parsedLimit = rawLimit === null || rawLimit === "" || rawLimit === undefined ? null : Math.round(Number(rawLimit) * 100) / 100;
-    if (parsedLimit !== null && (!Number.isFinite(parsedLimit) || parsedLimit < 0 || parsedLimit > 5000)) {
-      return json({ ok: false, error: "วงเงินติดลบต้องอยู่ระหว่าง ฿0 ถึง ฿5,000 บาท" }, 400);
-    }
-
-    const nowIso = new Date().toISOString();
-    const { data: existingWallet } = await db
-      .from("rider_wallet_accounts")
-      .select("rider_id")
-      .eq("rider_id", targetRiderId)
-      .maybeSingle();
-
-    let upErr: any = null;
-    if (existingWallet) {
-      const { error } = await db
-        .from("rider_wallet_accounts")
-        .update({
-          credit_limit_override: parsedLimit,
-          credit_limit_updated_by: caller.userRow?.id || 1,
-          credit_limit_updated_at: nowIso,
-          updated_at: nowIso,
-        })
-        .eq("rider_id", targetRiderId);
-      upErr = error;
-    } else {
-      const { error } = await db
-        .from("rider_wallet_accounts")
-        .insert({
-          rider_id: targetRiderId,
-          balance: 0,
-          negative_since: null,
-          credit_limit_override: parsedLimit,
-          credit_limit_updated_by: caller.userRow?.id || 1,
-          credit_limit_updated_at: nowIso,
-          updated_at: nowIso,
-        });
-      upErr = error;
-    }
-    if (upErr) return json({ ok: false, error: upErr.message }, 500);
-    const { data: pData } = await db.rpc("fn_rider_credit_policy", { p_rider_id: targetRiderId });
-    const pol = Array.isArray(pData) ? pData[0] : pData || {};
-
-    try {
-      await db.from("notifications").insert({
-        user_id: targetRiderId,
-        type: "payment",
-        title: "💳 อัปเดตวงเงินเครดิตติดลบฉุกเฉิน",
-        body:
-          parsedLimit === null
-            ? `วงเงินรับงานเงินสดของคุณถูกปรับกลับเป็นระดับปกติ: -฿${fmtNum(Number(pol?.negative_limit ?? 300))} (${reason})`
-            : `แอดมินปรับวงเงินติดลบฉุกเฉินของคุณเป็น: -฿${fmtNum(parsedLimit)} (${reason})`,
-      });
-    } catch {}
-
-    return json({
-      ok: true,
-      riderId: targetRiderId,
-      creditLimitOverride: parsedLimit,
-      effectiveNegativeLimit: Number(pol?.negative_limit ?? 0),
-      effectiveAvailableCredit: Number(pol?.effective_available_credit ?? 0),
-    });
+    return json(
+      {
+        ok: false,
+        error: "ระบบยกเลิกวงเงินติดลบฉุกเฉินแล้ว ไรเดอร์ใช้ระบบเติมเงินล่วงหน้า (Prepaid) เท่านั้น",
+      },
+      400
+    );
   }
 
   if (action === "update_rider_credit_policy") {
     if (!caller) return json({ ok: false, error: "Unauthorized: authentication required" }, 401);
     if (!caller.isFinanceOrSuperAdmin) return json({ ok: false, error: "Forbidden: owner or finance admin access required" }, 403);
-
-    const defLim = Math.round(Number(body.defaultNegativeLimit ?? 300) * 100) / 100;
-    const trustLim = Math.round(Number(body.trustedNegativeLimit ?? 500) * 100) / 100;
-    const minJobs = Math.round(Number(body.trustedMinJobs ?? 20));
-    const lockHours = Math.round(Number(body.lockHours ?? 24));
-
-    if (!Number.isFinite(defLim) || defLim < 0 || defLim > 2000) {
-      return json({ ok: false, error: "วงเงินเริ่มต้นต้องอยู่ระหว่าง ฿0 ถึง ฿2,000 บาท" }, 400);
-    }
-    if (!Number.isFinite(trustLim) || trustLim < defLim || trustLim > 5000) {
-      return json({ ok: false, error: "วงเงินไรเดอร์ประจำต้องไม่น้อยกว่าวงเงินเริ่มต้น และไม่เกิน ฿5,000 บาท" }, 400);
-    }
-    if (!Number.isFinite(minJobs) || minJobs < 1 || minJobs > 500) {
-      return json({ ok: false, error: "จำนวนงานขั้นต่ำต้องอยู่ระหว่าง 1 ถึง 500 รอบ" }, 400);
-    }
-    if (!Number.isFinite(lockHours) || lockHours < 6 || lockHours > 168) {
-      return json({ ok: false, error: "ระยะเวลาล็อกเมื่อค้างส่งต้องอยู่ระหว่าง 6 ถึง 168 ชั่วโมง" }, 400);
-    }
-
-    const { data: curSet } = await db.from("app_settings").select("value").eq("key", "platform_finance_settings_v1").maybeSingle();
-    let cfgObj: Record<string, any> = {};
-    try {
-      cfgObj = typeof curSet?.value === "string" ? JSON.parse(curSet.value) : curSet?.value || {};
-    } catch {}
-
-    const nextCfg = {
-      ...cfgObj,
-      rider_default_negative_limit: defLim,
-      rider_trusted_negative_limit: trustLim,
-      rider_trusted_min_jobs: minJobs,
-      rider_debt_lock_hours: lockHours,
-      driver_credit_limit: defLim,
-      updated_at: new Date().toISOString(),
-    };
-
-    const { error: saveErr } = await db
-      .from("app_settings")
-      .upsert({ key: "platform_finance_settings_v1", value: JSON.stringify(nextCfg) }, { onConflict: "key" });
-    if (saveErr) return json({ ok: false, error: saveErr.message }, 500);
-
-    return json({
-      ok: true,
-      policy: {
-        defaultNegativeLimit: defLim,
-        trustedNegativeLimit: trustLim,
-        trustedMinJobs: minJobs,
-        lockHours,
+    return json(
+      {
+        ok: false,
+        error: "ระบบยกเลิกวงเงินติดลบฉุกเฉินแล้ว ไรเดอร์ใช้ระบบเติมเงินล่วงหน้า (Prepaid) เท่านั้น",
       },
-    });
+      400
+    );
   }
 
   if (action === "transfer_rider_earnings_to_credit") {

@@ -30,7 +30,7 @@ const adminRules = guide.getHelpGuideRulesByAudience('admin');
 assert.ok(adminRules.some((r) => r.id === 'A-01'), 'Expected A-01 admin financial rule');
 assert.ok(adminRules.some((r) => r.id === 'A-02'), 'Expected A-02 admin claim/ledger rule');
 
-const cashQueries = ['รับงานเงินสด', 'วงเงินติดลบ', 'ล็อก 24 ชม', 'หักกลบอัตโนมัติ'];
+const cashQueries = ['รับงานเงินสด', 'เติมเงิน', 'เติมเงินล่วงหน้า', 'ไม่มีเครดิตฉุกเฉิน'];
 for (const q of cashQueries) {
   const adminHits = guide.searchHelpGuide(q, 'admin');
   assert.ok(adminHits.length > 0 && adminHits[0].rule.id === 'A-01', `Expected A-01 top hit for admin query "${q}"`);
