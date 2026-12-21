@@ -50,6 +50,7 @@ export default function CustomerOrdersScreen() {
   const { language, tr } = useLanguage();
   const { profile } = useAuth();
   const { enabled: rideEnabled } = useFeatureFlag('RIDE_SERVICE_ENABLED');
+  const { enabled: martEnabled } = useFeatureFlag('MART_SERVICE_ENABLED');
   const [orders, setOrders] = useState<OrderListItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -289,7 +290,9 @@ export default function CustomerOrdersScreen() {
           <Text style={styles.emptySub}>
             {rideEnabled
               ? tr('ประวัติการสั่งอาหารและการเรียกรถของคุณจะแสดงที่นี่', 'Your food delivery and ride history will appear here.')
-              : tr('ประวัติการสั่งอาหาร ฝากซื้อของ ส่งพัสดุ และซัก-อบผ้าของคุณจะแสดงที่นี่', 'Your food, mart, express, and laundry order history will appear here.')}
+              : martEnabled
+                ? tr('ประวัติการสั่งอาหาร ฝากซื้อของ ส่งพัสดุ และซัก-อบผ้าของคุณจะแสดงที่นี่', 'Your food, mart, express, and laundry order history will appear here.')
+                : tr('ประวัติการสั่งอาหาร ส่งพัสดุ และซัก-อบผ้าของคุณจะแสดงที่นี่', 'Your food, express, and laundry order history will appear here.')}
           </Text>
           <TouchableOpacity
             style={styles.orderNowBtn}

@@ -13,7 +13,6 @@ import {
 } from '../utils/vat';
 import {
   PlatformSecurityGuard,
-  hasCustomerCompletedOrder,
 } from './platformSecurityGuard';
 import {
   calculatePlatformFee,
@@ -239,11 +238,7 @@ export async function placeOrder(
     throw new Error('ยอดรวมเกิน 500 บาท ไม่อนุญาตให้ชำระด้วยเงินสด กรุณาเลือกพร้อมเพย์หรือโอนเงิน');
   }
 
-  // Strict Rule #25 & #26 (Option C): New food customers with zero completed orders MUST pay via PromptPay QR
-  let allOrdersCache: any[] = [];
-  try {
-    allOrdersCache = await DemoStore.getOrders();
-  } catch {}
+  // Strict Rule #26: Unbanned abusive phones remain PromptPay-only (new customers can now pay cash up to ฿500)
   if (!isPickup && effectiveMethod === 'cash') {
     const cashRestricted =
       (await PlatformSecurityGuard.isPhoneCashRestricted(resolvedCustomerPhone)) ||
@@ -253,12 +248,6 @@ export async function placeOrder(
     if (cashRestricted) {
       throw new Error(
         'เบอร์โทรนี้ได้รับการปลดแบนแบบบังคับชำระพร้อมเพย์ QR เท่านั้น กรุณาเลือกชำระผ่านพร้อมเพย์ QR (ป้องกันการเทงานเงินสดซ้ำ)'
-      );
-    }
-
-    if (!hasCustomerCompletedOrder(allOrdersCache, resolvedCustomerId, resolvedCustomerPhone)) {
-      throw new Error(
-        'ลูกค้าใหม่ที่ยังไม่เคยมีประวัติสั่งซื้อสำเร็จ บังคับชำระผ่านพร้อมเพย์ QR เท่านั้น (ปลดล็อกเงินสดอัตโนมัติหลังรับของสำเร็จ 1 ครั้ง)'
       );
     }
   }

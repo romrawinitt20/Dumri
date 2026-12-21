@@ -104,7 +104,7 @@ const DEFAULT_CUSTOMER_NOTIFICATIONS: CustomerNotificationItem[] = [
   {
     id: 'notif_welcome',
     title: '🎉 ยินดีต้อนรับสู่ Dumri Delivery!',
-    message: 'สั่งอาหารราคาเท่าหน้าร้านจริง ค่าส่งอาหารเริ่ม 15฿ (ฝากซื้อของ/ส่งพัสดุเริ่ม 20฿) ใกล้บ้านคุณ',
+    message: 'สั่งอาหารราคาเท่าหน้าร้านจริง ค่าส่งอาหารเริ่ม 15฿ (ส่งพัสดุเริ่ม 20฿) ใกล้บ้านคุณ',
     time: 'วันนี้',
     type: 'system',
     is_read: false,
@@ -115,14 +115,6 @@ const DEFAULT_CUSTOMER_NOTIFICATIONS: CustomerNotificationItem[] = [
     message: 'สะสมครบ 10 ออเดอร์ที่มียอดซื้อ 200฿ ขึ้นไป รับทันที 1 เหรียญดำริ แลกรับสิทธิพิเศษมากมาย',
     time: 'เมื่อสักครู่',
     type: 'coin',
-    is_read: false,
-  },
-  {
-    id: 'notif_mart',
-    title: '🧺 บริการมาร์ท • ฝากซื้อของสดพร้อมให้บริการ',
-    message: 'พิมพ์ค้นหาร้านค้าหรือปักหมุดจุดซื้อเองได้อิสระ ไรเดอร์ถ่ายรูปสินค้าจริงและป้าย QR ส่งตรงถึงมือคุณ',
-    time: '1 ชั่วโมงที่แล้ว',
-    type: 'system',
     is_read: false,
   },
 ];
@@ -146,6 +138,11 @@ export default function CustomerHomeScreen() {
   const { itemCount, subtotal, deliveryMode, setDeliveryMode } = useCart();
   const { locationName, coords, refreshLocation, setManualLocation } = useUserLocation();
   const { enabled: rideEnabled } = useFeatureFlag('RIDE_SERVICE_ENABLED', {
+    addressText: locationName,
+    lat: coords?.lat ?? LAUNCH_HUB_COORDINATES.siThat.lat,
+    lng: coords?.lng ?? LAUNCH_HUB_COORDINATES.siThat.lng,
+  });
+  const { enabled: martEnabled } = useFeatureFlag('MART_SERVICE_ENABLED', {
     addressText: locationName,
     lat: coords?.lat ?? LAUNCH_HUB_COORDINATES.siThat.lat,
     lng: coords?.lng ?? LAUNCH_HUB_COORDINATES.siThat.lng,
@@ -246,7 +243,8 @@ export default function CustomerHomeScreen() {
     };
   }, []);
 
-  const unreadNotifsCount = notifications.filter((n) => !n.is_read).length;
+  const visibleNotifications = notifications.filter((n) => martEnabled || n.id !== 'notif_mart');
+  const unreadNotifsCount = visibleNotifications.filter((n) => !n.is_read).length;
 
   const markAllAsRead = async () => {
     const updated = notifications.map((n) => ({ ...n, is_read: true }));
@@ -1204,16 +1202,18 @@ export default function CustomerHomeScreen() {
             </>
           )}
 
-          <TouchableOpacity
-            style={styles.serviceItem}
-            onPress={() => router.push('/mart')}
-            activeOpacity={0.8}
-          >
-            <View style={styles.serviceIconTile}>
-              <ServiceTileSvgIcon type="mart" size={28} />
-            </View>
-            <Text style={styles.serviceLabel} numberOfLines={1}>{tr('มาร์ท', 'Mart')}</Text>
-          </TouchableOpacity>
+          {martEnabled && (
+            <TouchableOpacity
+              style={styles.serviceItem}
+              onPress={() => router.push('/mart')}
+              activeOpacity={0.8}
+            >
+              <View style={styles.serviceIconTile}>
+                <ServiceTileSvgIcon type="mart" size={28} />
+              </View>
+              <Text style={styles.serviceLabel} numberOfLines={1}>{tr('มาร์ท', 'Mart')}</Text>
+            </TouchableOpacity>
+          )}
 
           <TouchableOpacity
             style={styles.serviceItem}
@@ -1643,7 +1643,7 @@ export default function CustomerHomeScreen() {
                   </Text>
                 </View>
               ) : (
-                notifications.map((item) => {
+                visibleNotifications.map((item) => {
                   const localizedTitle =
                     item.id === 'notif_welcome'
                       ? tr('🎉 ยินดีต้อนรับสู่ Dumri Delivery!', '🎉 Welcome to Dumri Delivery!')
@@ -1654,10 +1654,15 @@ export default function CustomerHomeScreen() {
                           : item.title;
                   const localizedMsg =
                     item.id === 'notif_welcome'
-                      ? tr(
-                          'สั่งอาหารราคาเท่าหน้าร้านจริง ค่าส่งอาหารเริ่ม 15฿ (ฝากซื้อของ/ส่งพัสดุเริ่ม 20฿) ใกล้บ้านคุณ',
-                          'Order food at true dine-in prices. Food delivery starts at ฿15 nearby.'
-                        )
+                      ? martEnabled
+                        ? tr(
+                            'สั่งอาหารราคาเท่าหน้าร้านจริง ค่าส่งอาหารเริ่ม 15฿ (ฝากซื้อของ/ส่งพัสดุเริ่ม 20฿) ใกล้บ้านคุณ',
+                            'Order food at true dine-in prices. Food delivery starts at ฿15 nearby.'
+                          )
+                        : tr(
+                            'สั่งอาหารราคาเท่าหน้าร้านจริง ค่าส่งอาหารเริ่ม 15฿ (ส่งพัสดุเริ่ม 20฿) ใกล้บ้านคุณ',
+                            'Order food at true dine-in prices. Food delivery starts at ฿15 nearby.'
+                          )
                       : item.id === 'notif_coin'
                         ? tr(
                             'สะสมครบ 10 ออเดอร์ที่มียอดซื้อ 200฿ ขึ้นไป รับทันที 1 เหรียญดำริ แลกรับสิทธิพิเศษมากมาย',

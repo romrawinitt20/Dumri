@@ -46,6 +46,7 @@ interface Props {
 
 const FLAG_ORDER: FeatureFlagKey[] = [
   'RIDE_SERVICE_ENABLED',
+  'MART_SERVICE_ENABLED',
   'COMMUNITY_SERVICE_ENABLED',
   'SOS_ACCIDENT_MODULE',
   'SOS_CRIME_POLICE',
@@ -201,7 +202,7 @@ export function SystemFeatureFlagsModal({ visible, onClose, adminAccess }: Props
             <View style={{ flex: 1 }}>
               <Text style={styles.title}>สวิตช์เปิด-ปิดฟีเจอร์รายพื้นที่</Text>
               <Text style={styles.subtitle}>
-                ควบคุม Ride, บริการชุมชน, SOS และโหมดโลโก้ขาว-ดำ แยกตามจังหวัดหรืออำเภอ (จำกัดเฉพาะ Super Admin)
+                ควบคุม Ride, ฝากซื้อของ (Mart), บริการชุมชน, SOS และโหมดโลโก้ขาว-ดำ แยกตามจังหวัดหรืออำเภอ (จำกัดเฉพาะ Super Admin)
               </Text>
             </View>
             <TouchableOpacity style={styles.closeBtn} onPress={onClose} activeOpacity={0.75}>

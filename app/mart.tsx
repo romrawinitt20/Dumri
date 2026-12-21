@@ -48,6 +48,7 @@ import {
 import { makeFontStyle } from '../src/theme/typography';
 import { showAlert } from '../src/utils/alert';
 import { useSafeSheetPadding } from '../src/hooks/useSafeSheetPadding';
+import { useFeatureFlag } from '../src/hooks/useFeatureFlag';
 
 interface MarketOption {
   id: string;
@@ -76,6 +77,11 @@ export default function CustomerMartScreen() {
   const { profile } = useAuth();
   const { language, tr } = useLanguage();
   const { coords: userCoords, locationName: userLocName } = useUserLocation();
+  const { enabled: martEnabled, loading: martFlagLoading } = useFeatureFlag('MART_SERVICE_ENABLED', {
+    addressText: userLocName,
+    lat: userCoords?.lat ?? LAUNCH_HUB_COORDINATES.siThat.lat,
+    lng: userCoords?.lng ?? LAUNCH_HUB_COORDINATES.siThat.lng,
+  });
   const sheetBottomPad = useSafeSheetPadding(16);
 
   const [selectedMarket, setSelectedMarket] = useState<MarketOption | null>(null);
@@ -629,6 +635,16 @@ export default function CustomerMartScreen() {
 
   const handleConfirmMartOrder = async () => {
     if (isSubmittingRef.current) return;
+    if (!martEnabled) {
+      showAlert(
+        tr('ปิดให้บริการชั่วคราว', 'Temporarily Unavailable'),
+        tr(
+          'บริการฝากซื้อของ (Mart) ปิดให้บริการชั่วคราว คุณสามารถสั่งอาหาร ส่งพัสดุ หรือซัก-อบผ้าได้ตามปกติ',
+          'Fresh Mart service is temporarily paused. You can still use Food Delivery, Express Parcel, and Laundry.'
+        )
+      );
+      return;
+    }
     if (!profile?.id) {
       showAlert(
         tr('กรุณาเข้าสู่ระบบ', 'Please sign in'),
@@ -736,6 +752,43 @@ export default function CustomerMartScreen() {
       setIsSubmitting(false);
     }
   };
+
+  if (!martEnabled) {
+    return (
+      <SafeAreaView edges={['top', 'bottom']} style={styles.martGateSafe}>
+        <View style={styles.martGateCard}>
+          <View style={styles.martGateBadgeBox}>
+            <Text style={styles.martGateBadge}>{tr('ปิดให้บริการชั่วคราว', 'Temporarily Unavailable')}</Text>
+          </View>
+          <Text style={styles.martGateTitle}>
+            {tr('บริการฝากซื้อของ (Mart) ปิดให้บริการชั่วคราว', 'Fresh Mart Service Temporarily Paused')}
+          </Text>
+          <Text style={styles.martGateBody}>
+            {martFlagLoading
+              ? tr('กำลังตรวจสอบสถานะการเปิดให้บริการในพื้นที่ของคุณ...', 'Checking service availability in your area...')
+              : tr(
+                  'ดำริขอปิดบริการฝากซื้อของชั่วคราวเพื่อพัฒนาประสบการณ์การใช้งานให้ดียิ่งขึ้น คุณยังสามารถสั่งอาหาร ส่งพัสดุ (Express) และซัก-อบผ้าได้ครบตามปกติครับ',
+                  'Dumri Fresh Mart is temporarily paused while we improve the experience. You can still use Food Delivery, Express Parcel, and Laundry as usual.'
+                )}
+          </Text>
+          <TouchableOpacity
+            style={styles.martGatePrimaryBtn}
+            onPress={() => router.replace('/(customer)')}
+            activeOpacity={0.85}
+          >
+            <Text style={styles.martGatePrimaryBtnText}>{tr('สั่งอาหารเลย', 'Order Food Now')}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.martGateSecondaryBtn}
+            onPress={() => router.replace('/(customer)')}
+            activeOpacity={0.8}
+          >
+            <Text style={styles.martGateSecondaryBtnText}>{tr('กลับหน้าหลัก', 'Back to Home')}</Text>
+          </TouchableOpacity>
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView edges={['top']} style={styles.safeContainer}>
@@ -2576,5 +2629,71 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: '#854D0E',
     ...makeFontStyle('800'),
+  },
+  martGateSafe: {
+    flex: 1,
+    backgroundColor: '#F8FAFC',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  martGateCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 20,
+    padding: 22,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    alignItems: 'center',
+    gap: 12,
+  },
+  martGateBadgeBox: {
+    backgroundColor: '#FEF9C3',
+    borderWidth: 1,
+    borderColor: '#FACC15',
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+  },
+  martGateBadge: {
+    fontSize: 12,
+    color: '#854D0E',
+    ...makeFontStyle('800'),
+  },
+  martGateTitle: {
+    fontSize: 18,
+    color: '#111827',
+    textAlign: 'center',
+    ...makeFontStyle('800'),
+  },
+  martGateBody: {
+    fontSize: 13.5,
+    color: '#4B5563',
+    textAlign: 'center',
+    lineHeight: 20,
+    ...makeFontStyle('500'),
+  },
+  martGatePrimaryBtn: {
+    width: '100%',
+    backgroundColor: '#111827',
+    borderRadius: 12,
+    paddingVertical: 13,
+    alignItems: 'center',
+    marginTop: 6,
+  },
+  martGatePrimaryBtnText: {
+    fontSize: 14,
+    color: '#FACC15',
+    ...makeFontStyle('800'),
+  },
+  martGateSecondaryBtn: {
+    width: '100%',
+    backgroundColor: '#F3F4F6',
+    borderRadius: 12,
+    paddingVertical: 12,
+    alignItems: 'center',
+  },
+  martGateSecondaryBtnText: {
+    fontSize: 13.5,
+    color: '#1F2937',
+    ...makeFontStyle('700'),
   },
 });

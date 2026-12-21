@@ -63,6 +63,11 @@ export default function CustomerRideScreen() {
     lat: userCoords?.lat ?? LAUNCH_HUB_COORDINATES.siThat.lat,
     lng: userCoords?.lng ?? LAUNCH_HUB_COORDINATES.siThat.lng,
   });
+  const { enabled: martEnabled } = useFeatureFlag('MART_SERVICE_ENABLED', {
+    addressText: userGpsName,
+    lat: userCoords?.lat ?? LAUNCH_HUB_COORDINATES.siThat.lat,
+    lng: userCoords?.lng ?? LAUNCH_HUB_COORDINATES.siThat.lng,
+  });
 
   const [selectedVehicle, setSelectedVehicle] = useState<'bike' | 'car'>(
     params.vehicle === 'car' ? 'car' : 'bike'
@@ -2692,10 +2697,15 @@ export default function CustomerRideScreen() {
           <Text style={styles.rideGateBody}>
             {rideFlagLoading
               ? tr('กำลังตรวจสอบสถานะการเปิดให้บริการในพื้นที่ของคุณ...', 'Checking service availability in your area...')
-              : tr(
-                  'เพื่อความปลอดภัยและถูกต้องตามกฎหมาย ดำริขอปิดเมนูเรียกรถชั่วคราวระหว่างดำเนินการขออนุญาตขนส่ง คุณยังสามารถสั่งอาหาร ฝากซื้อของ ส่งพัสดุ (Express) และซัก-อบผ้าได้ครบตามปกติครับ',
-                  'For regulatory compliance, passenger ride booking is temporarily paused while DLT licensing is processed. You can still use Food Delivery, Mart, Express Parcel, and Laundry services as usual.'
-                )}
+              : martEnabled
+                ? tr(
+                    'เพื่อความปลอดภัยและถูกต้องตามกฎหมาย ดำริขอปิดเมนูเรียกรถชั่วคราวระหว่างดำเนินการขออนุญาตขนส่ง คุณยังสามารถสั่งอาหาร ฝากซื้อของ ส่งพัสดุ (Express) และซัก-อบผ้าได้ครบตามปกติครับ',
+                    'For regulatory compliance, passenger ride booking is temporarily paused while DLT licensing is processed. You can still use Food Delivery, Mart, Express Parcel, and Laundry services as usual.'
+                  )
+                : tr(
+                    'เพื่อความปลอดภัยและถูกต้องตามกฎหมาย ดำริขอปิดเมนูเรียกรถชั่วคราวระหว่างดำเนินการขออนุญาตขนส่ง คุณยังสามารถสั่งอาหาร ส่งพัสดุ (Express) และซัก-อบผ้าได้ครบตามปกติครับ',
+                    'For regulatory compliance, passenger ride booking is temporarily paused while DLT licensing is processed. You can still use Food Delivery, Express Parcel, and Laundry services as usual.'
+                  )}
           </Text>
           <TouchableOpacity
             style={styles.rideGatePrimaryBtn}

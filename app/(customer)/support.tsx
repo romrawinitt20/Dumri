@@ -145,6 +145,7 @@ export default function CustomerSupportScreen() {
   const { language, tr } = useLanguage();
   const { profile } = useAuth();
   const { enabled: rideEnabled } = useFeatureFlag('RIDE_SERVICE_ENABLED');
+  const { enabled: martEnabled } = useFeatureFlag('MART_SERVICE_ENABLED');
   const params = useLocalSearchParams<{ orderId?: string; orderNo?: string; tab?: string }>();
 
   // Active top navigation tab: 'rider_chat' | 'admin_chat' | 'create_ticket'
@@ -613,25 +614,37 @@ export default function CustomerSupportScreen() {
                   {tr('ไม่มีออเดอร์ที่อยู่ระหว่างจัดส่งในขณะนี้', 'No active deliveries right now')}
                 </Text>
                 <Text style={styles.emptySub}>
-                  {rideEnabled
+                  {rideEnabled && martEnabled
                     ? tr(
                         'เมื่อคุณสั่งอาหาร เรียกรถ หรือฝากซื้อของมาร์ท และมีไรเดอร์รับงานแล้ว หน้าต่างแชทเพื่อพูดคุยวิดีโอคอลกับไรเดอร์จะปรากฏขึ้นที่นี่ทันที',
                         'Once you place an order or ride and a rider accepts, live chat will appear right here.'
                       )
-                    : tr(
-                        'เมื่อคุณสั่งอาหาร ฝากซื้อของ หรือส่งพัสดุ และมีไรเดอร์รับงานแล้ว หน้าต่างแชทเพื่อพูดคุยวิดีโอคอลกับไรเดอร์จะปรากฏขึ้นที่นี่ทันที',
-                        'Once you order food, mart items, or express parcel and a rider accepts, live chat appears here.'
-                      )}
+                    : rideEnabled
+                      ? tr(
+                          'เมื่อคุณสั่งอาหาร เรียกรถ หรือส่งพัสดุ และมีไรเดอร์รับงานแล้ว หน้าต่างแชทเพื่อพูดคุยวิดีโอคอลกับไรเดอร์จะปรากฏขึ้นที่นี่ทันที',
+                          'Once you place an order, ride, or express parcel and a rider accepts, live chat will appear right here.'
+                        )
+                      : martEnabled
+                        ? tr(
+                            'เมื่อคุณสั่งอาหาร ฝากซื้อของ หรือส่งพัสดุ และมีไรเดอร์รับงานแล้ว หน้าต่างแชทเพื่อพูดคุยวิดีโอคอลกับไรเดอร์จะปรากฏขึ้นที่นี่ทันที',
+                            'Once you order food, mart items, or express parcel and a rider accepts, live chat appears here.'
+                          )
+                        : tr(
+                            'เมื่อคุณสั่งอาหาร หรือส่งพัสดุ และมีไรเดอร์รับงานแล้ว หน้าต่างแชทเพื่อพูดคุยวิดีโอคอลกับไรเดอร์จะปรากฏขึ้นที่นี่ทันที',
+                            'Once you order food or express parcel and a rider accepts, live chat appears here.'
+                          )}
                 </Text>
 
                 <View style={styles.emptyQuickBtns}>
-                  <TouchableOpacity
-                    style={styles.emptyActionBtn}
-                    onPress={() => router.push('/mart')}
-                    activeOpacity={0.85}
-                  >
-                    <Text style={styles.emptyActionBtnText}>{tr('🛍️ ฝากซื้อของที่มาร์ท', '🛍️ Shop Fresh Mart')}</Text>
-                  </TouchableOpacity>
+                  {martEnabled && (
+                    <TouchableOpacity
+                      style={styles.emptyActionBtn}
+                      onPress={() => router.push('/mart')}
+                      activeOpacity={0.85}
+                    >
+                      <Text style={styles.emptyActionBtnText}>{tr('🛍️ ฝากซื้อของที่มาร์ท', '🛍️ Shop Fresh Mart')}</Text>
+                    </TouchableOpacity>
+                  )}
 
                   <TouchableOpacity
                     style={[styles.emptyActionBtn, { backgroundColor: '#111827' }]}

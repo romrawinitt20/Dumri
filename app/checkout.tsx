@@ -22,7 +22,6 @@ import {
   type Address,
 } from '../src/services/addressService';
 import { quoteOrder, placeOrder, type OrderQuote } from '../src/services/orderService';
-import { supabase } from '../src/lib/supabase';
 import {
   PlatformSecurityGuard,
 } from '../src/services/platformSecurityGuard';
@@ -112,9 +111,10 @@ export default function CustomerCheckoutScreen() {
   const [checkoutMapSyncVersion, setCheckoutMapSyncVersion] = useState(0);
 
   const [quote, setQuote] = useState<OrderQuote | null>(null);
-  const [hasCompletedOrderHistory, setHasCompletedOrderHistory] = useState<boolean>(false);
   const [isCashRestrictedAfterUnban, setIsCashRestrictedAfterUnban] = useState<boolean>(false);
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('promptpay');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(() =>
+    deliveryMode === 'pickup' ? 'promptpay' : 'cash'
+  );
   const [submittingOrder, setSubmittingOrder] = useState(false);
   const isSubmittingOrderRef = useRef(false);
   const quoteReqIdRef = useRef(0);
@@ -163,40 +163,24 @@ export default function CustomerCheckoutScreen() {
     };
   }, [merchantId]);
 
-  // Rule #25 & #26 (Option C + Unban Probation): Check live completed order history & PromptPay-only probation
+  // Rule #26 (Unban Probation): Check if phone number is restricted to PromptPay QR only (new customers can pay cash up to ฿500)
   useEffect(() => {
     let active = true;
     const customerPhoneRaw = profile?.phone || user?.phone || selectedAddress?.contact_phone || '';
-    const fetchLiveCompletedCount = async (): Promise<number> => {
-      if (!profile?.id) return 0;
-      const { count, error } = await supabase
-        .from('orders')
-        .select('id', { count: 'exact', head: true })
-        .eq('customer_id', profile.id)
-        .in('status', ['delivered', 'completed']);
-      if (error) return 0;
-      return Number(count || 0);
-    };
-
-    Promise.all([
-      fetchLiveCompletedCount(),
-      PlatformSecurityGuard.isPhoneCashRestricted(customerPhoneRaw),
-    ])
-      .then(([completedCount, cashRestricted]) => {
+    PlatformSecurityGuard.isPhoneCashRestricted(customerPhoneRaw)
+      .then((cashRestricted) => {
         if (!active) return;
-        setHasCompletedOrderHistory(completedCount > 0);
         setIsCashRestrictedAfterUnban(Boolean(cashRestricted));
       })
       .catch(() => {
         if (active) {
-          setHasCompletedOrderHistory(false);
           setIsCashRestrictedAfterUnban(false);
         }
       });
     return () => {
       active = false;
     };
-  }, [profile?.id, profile?.phone, user?.phone, selectedAddress?.contact_phone]);
+  }, [profile?.phone, user?.phone, selectedAddress?.contact_phone]);
 
   useEffect(() => {
     if (merchantId) {
@@ -253,10 +237,9 @@ export default function CustomerCheckoutScreen() {
   const displayPlatformFee = hasPromoDiscount ? platformFee : (quote ? quote.platform_fee : platformFee);
   const estimatedTotal = Number((displayFoodTotalWithVat + displayDeliveryFee + displayPlatformFee).toFixed(2));
   const isOverCashLimit = estimatedTotal > 500;
-  const isNewCustomerNoHistory = !hasCompletedOrderHistory;
-  const isCashDisabled = isPickup || isOverCashLimit || isNewCustomerNoHistory || isCashRestrictedAfterUnban;
+  const isCashDisabled = isPickup || isOverCashLimit || isCashRestrictedAfterUnban;
 
-  // Enforce online system payment (PromptPay QR) when in pickup mode, total > 500 THB, or new customer with no completed order history
+  // Enforce online system payment (PromptPay QR) when in pickup mode, total > 500 THB, or phone is restricted after unbanning
   useEffect(() => {
     if (isCashDisabled && paymentMethod === 'cash') {
       setPaymentMethod('promptpay');
@@ -1017,12 +1000,10 @@ export default function CustomerCheckoutScreen() {
               {isPickup
                 ? tr('ชำระผ่านระบบเพื่อส่งยอดเข้าร้านค้าทันที (ไม่มีการจ่ายที่ร้าน เมื่ออาหารเสร็จเข้ารับได้ทันที)', 'Pay via app directly to confirm store preparation.')
                 : paymentMethod === 'cash'
-                ? tr('จ่ายตรงกับไรเดอร์เมื่อได้รับสินค้า (เฉพาะลูกค้าที่มีประวัติรับของดีแล้ว และยอดไม่เกิน ฿500)', 'Pay cash to rider on arrival (verified order history, up to ฿500)')
+                ? tr('จ่ายตรงกับไรเดอร์เมื่อได้รับสินค้า (จำกัดยอดไม่เกิน ฿500)', 'Pay cash directly to rider on arrival (up to ฿500)')
                 : isCashRestrictedAfterUnban
                 ? tr('🔒 เบอร์นี้ได้รับการปลดแบนแบบบังคับชำระพร้อมเพย์ QR เท่านั้น (ป้องกันการเทงานเงินสดซ้ำ)', '🔒 PromptPay QR is required for this phone number.')
-                : isNewCustomerNoHistory
-                ? tr('🔒 ลูกค้าใหม่ที่ยังไม่เคยมีประวัติสั่งสำเร็จ บังคับชำระผ่านพร้อมเพย์ QR (ปลดล็อกเงินสดอัตโนมัติหลังรับของสำเร็จ 1 ครั้ง)', '🔒 First-time customers pay via PromptPay QR (Cash unlocks after 1 completed order).')
-                : tr('สแกน QR Code และแนบสลิปผ่านระบบกลาง', 'Scan QR code & upload slip for instant verification')}
+                : tr('สแกน QR Code และแนบสลิปผ่านระบบกลาง (แตะเพื่อสลับเป็นเงินสดได้ ≤ ฿500)', 'Scan QR code & upload slip (tap to switch to Cash ≤ ฿500)')}
             </Text>
           </View>
           <Text style={styles.changeLinkText}>
@@ -1319,7 +1300,7 @@ export default function CustomerCheckoutScreen() {
               </TouchableOpacity>
             </View>
 
-            {/* Primary Payment: Pay Direct to Rider (Disabled when in Pick-up Mode OR total > 500 THB OR New Customer with no completed history) */}
+            {/* Primary Payment: Pay Direct to Rider (Disabled when in Pick-up Mode OR total > 500 THB OR phone is restricted after unbanning) */}
             <TouchableOpacity
               style={[
                 styles.modalOptionCard,
@@ -1332,10 +1313,10 @@ export default function CustomerCheckoutScreen() {
                     tr('ไม่สามารถเลือกเงินสดได้', 'Cash Unavailable'),
                     isPickup
                       ? tr('ออเดอร์รับเองที่ร้าน บังคับชำระเงินผ่านระบบเท่านั้น', 'Self Pick-up requires in-app PromptPay payment.')
-                      : isNewCustomerNoHistory
+                      : isCashRestrictedAfterUnban
                       ? tr(
-                          'สำหรับลูกค้าใหม่หรือลูกค้าที่ยังไม่เคยมีประวัติสั่งสำเร็จ บังคับชำระด้วยพร้อมเพย์ QR เท่านั้น (ระบบจะเปิดให้ใช้เงินสดได้อัตโนมัติเมื่อมีประวัติรับของสำเร็จแล้ว)',
-                          'First-time customers pay via PromptPay QR. Cash unlocks after 1 completed order.'
+                          'เบอร์โทรนี้ได้รับการปลดแบนแบบบังคับชำระพร้อมเพย์ QR เท่านั้น เพื่อป้องกันการเทงานเงินสดซ้ำ',
+                          'This phone number is restricted to PromptPay QR only after unbanning.'
                         )
                       : tr(
                           'ออเดอร์ยอดเกิน ฿500 บังคับชำระผ่านระบบพร้อมเพย์ QR เพื่อความปลอดภัยของไรเดอร์',
@@ -1355,18 +1336,15 @@ export default function CustomerCheckoutScreen() {
                 </Text>
                 {!isCashDisabled && (
                   <View style={styles.recommendedBadge}>
-                    <Text style={styles.recommendedBadgeText}>{tr('ปลดล็อกแล้ว (ประวัติรับของดี)', 'Unlocked')}</Text>
+                    <Text style={styles.recommendedBadgeText}>{tr('ใช้ได้ทันที • ≤ ฿500', 'Available • ≤ ฿500')}</Text>
                   </View>
                 )}
               </View>
               <Text style={styles.modalOptionSub}>
                 {isPickup
                   ? tr('⚠️ ออเดอร์รับเองที่ร้านไม่สามารถจ่ายเงินสดได้ บังคับชำระผ่านระบบเท่านั้น', '⚠️ Self Pick-up orders cannot pay cash.')
-                  : isNewCustomerNoHistory
-                  ? tr(
-                      '🔒 สำหรับลูกค้าใหม่ที่ยังไม่เคยมีประวัติสั่งสำเร็จ บังคับจ่ายพร้อมเพย์ QR เท่านั้น (เปิดให้ใช้เงินสดเมื่อมีประวัติรับของดีแล้ว)',
-                      '🔒 PromptPay QR required for first order (Cash unlocks after 1 completed order).'
-                    )
+                  : isCashRestrictedAfterUnban
+                  ? tr('🔒 เบอร์นี้ได้รับการปลดแบนแบบบังคับชำระพร้อมเพย์ QR เท่านั้น', '🔒 PromptPay QR only for this phone number.')
                   : isOverCashLimit
                   ? tr('⚠️ ยอดรวมเกิน ฿500 บังคับชำระผ่านระบบพร้อมเพย์ QR เท่านั้น', '⚠️ Orders over ฿500 require PromptPay QR.')
                   : tr('จ่ายตรงกับไรเดอร์เมื่อได้รับสินค้า • จำกัดยอดไม่เกิน ฿500', 'Pay cash directly to rider on delivery (max ฿500).')}

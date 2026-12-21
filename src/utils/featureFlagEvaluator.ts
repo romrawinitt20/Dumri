@@ -1,5 +1,6 @@
 export type FeatureFlagKey =
   | 'RIDE_SERVICE_ENABLED'
+  | 'MART_SERVICE_ENABLED'
   | 'COMMUNITY_SERVICE_ENABLED'
   | 'SOS_ACCIDENT_MODULE'
   | 'SOS_CRIME_POLICE'
@@ -44,6 +45,7 @@ export interface FeatureFlagLocationContext {
 
 export const FEATURE_FLAG_KEYS: readonly FeatureFlagKey[] = [
   'RIDE_SERVICE_ENABLED',
+  'MART_SERVICE_ENABLED',
   'COMMUNITY_SERVICE_ENABLED',
   'SOS_ACCIDENT_MODULE',
   'SOS_CRIME_POLICE',
@@ -68,6 +70,15 @@ export const DEFAULT_FEATURE_FLAGS: Record<FeatureFlagKey, SystemFeatureFlagReco
     description_th: 'ปิดชั่วคราวระหว่างขออนุญาตกรมการขนส่งทางบก (ไม่รวมบริการส่งพัสดุ Express)',
     is_enabled: false,
     rollout_scope: 'regional',
+    allowed_provinces: [],
+    allowed_districts: [],
+  },
+  MART_SERVICE_ENABLED: {
+    flag_key: 'MART_SERVICE_ENABLED',
+    title_th: 'บริการฝากซื้อของตลาดสด (Dumri Mart)',
+    description_th: 'ปิดให้บริการชั่วคราวตามคำสั่งผู้ก่อตั้ง (Super Admin เปิดใช้งานใหม่ได้ทั้งประเทศหรือรายพื้นที่ทุกเมื่อ)',
+    is_enabled: false,
+    rollout_scope: 'global',
     allowed_provinces: [],
     allowed_districts: [],
   },
