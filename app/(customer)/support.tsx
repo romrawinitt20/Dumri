@@ -244,7 +244,9 @@ export default function CustomerSupportScreen() {
 
     const unsubGlobalChat = OrderChatService.subscribeGlobal(() => {
       if (selectedRiderOrder) {
-        OrderChatService.getMessages(selectedRiderOrder.id).then(setRiderChatMessages);
+        OrderChatService.getMessages(selectedRiderOrder.id, { channel: 'customer_rider' }).then(
+          setRiderChatMessages
+        );
       }
     });
 
@@ -323,21 +325,27 @@ export default function CustomerSupportScreen() {
     }
   }, [params.tab, params.orderId, activeOrders]);
 
-  // Live Realtime subscription while Rider Chat Modal is open
+  // Live Realtime subscription while Rider Chat Modal is open (strictly isolated to customer_rider channel)
   useEffect(() => {
     if (!riderChatModalVisible || !selectedRiderOrder?.id) return;
-    const unsub = OrderChatService.subscribe(selectedRiderOrder.id, (msgs) => {
-      setRiderChatMessages(msgs);
-      if (msgs.some((m) => m.sender !== 'customer' && !m.read)) {
-        OrderChatService.markAsRead(selectedRiderOrder.id, 'customer').catch(() => {});
-      }
-    });
+    const unsub = OrderChatService.subscribe(
+      selectedRiderOrder.id,
+      (msgs) => {
+        setRiderChatMessages(msgs);
+        if (msgs.some((m) => m.sender !== 'customer' && !m.read)) {
+          OrderChatService.markAsRead(selectedRiderOrder.id, 'customer', 'customer_rider').catch(
+            () => {}
+          );
+        }
+      },
+      'customer_rider'
+    );
     return () => {
       unsub();
     };
   }, [riderChatModalVisible, selectedRiderOrder?.id]);
 
-  // Open Rider Chat Modal
+  // Open Rider Chat Modal (strictly isolated to customer_rider channel)
   const openRiderChat = async (order: DemoOrder) => {
     setSelectedRiderOrder(order);
     const meta = getOrderDisplayMeta(order);
@@ -346,10 +354,11 @@ export default function CustomerSupportScreen() {
       orderType: order.order_type,
       shopName: order.shop_name,
       riderName: (order as any).rider_name || meta.driverLabel,
+      channel: 'customer_rider',
     });
     setRiderChatMessages(msgs);
     setRiderChatModalVisible(true);
-    OrderChatService.markAsRead(order.id, 'customer').catch(() => {});
+    OrderChatService.markAsRead(order.id, 'customer', 'customer_rider').catch(() => {});
     if (activeUserId) {
       void markUserNotificationsRead(activeUserId);
     }
@@ -379,6 +388,16 @@ export default function CustomerSupportScreen() {
 
   const handleSendRiderPhoto = async () => {
     if (!selectedRiderOrder || !activeUserId || uploadingRiderPhoto) return;
+    if (!selectedRiderOrder.rider_id) {
+      showAlert(
+        tr('กำลังจัดสรรไรเดอร์', 'Assigning Rider'),
+        tr(
+          'ยังไม่มีไรเดอร์รับออเดอร์นี้ จึงยังส่งรูปให้ไรเดอร์ไม่ได้ สามารถเปิดแชทกับร้านค้าแทนได้ครับ',
+          'No rider assigned yet. You can chat with the store in the meantime.'
+        )
+      );
+      return;
+    }
     try {
       const asset = await pickImageWithSourceChoice({
         title: tr('ส่งรูปภาพให้ไรเดอร์', 'Send photo to rider'),
@@ -406,10 +425,13 @@ export default function CustomerSupportScreen() {
         {
           imageUrl: uploadRes.url,
           senderUserId: activeUserId,
+          channel: 'customer_rider',
         }
       );
       if (riderChatInput.trim()) setRiderChatInput('');
-      const refreshed = await OrderChatService.getMessages(selectedRiderOrder.id);
+      const refreshed = await OrderChatService.getMessages(selectedRiderOrder.id, {
+        channel: 'customer_rider',
+      });
       setRiderChatMessages(refreshed);
     } catch (err: any) {
       showAlert(
@@ -421,10 +443,20 @@ export default function CustomerSupportScreen() {
     }
   };
 
-  // Send message to rider
+  // Send message to rider (strictly customer_rider channel; requires assigned rider)
   const handleSendRiderMessage = async (customText?: string) => {
     const textToSend = (customText || riderChatInput).trim();
     if (!textToSend || !selectedRiderOrder || riderChatSending) return;
+    if (!selectedRiderOrder.rider_id) {
+      showAlert(
+        tr('กำลังจัดสรรไรเดอร์', 'Assigning Rider'),
+        tr(
+          'ยังไม่มีไรเดอร์รับออเดอร์นี้ จึงยังส่งข้อความถึงไรเดอร์ไม่ได้ กรุณารอไรเดอร์รับงานหรือกดแชทกับร้านค้าแทนครับ',
+          'No rider assigned yet. Please wait for a rider or chat with the store instead.'
+        )
+      );
+      return;
+    }
 
     try {
       setRiderChatSending(true);
@@ -441,10 +473,13 @@ export default function CustomerSupportScreen() {
           orderType: selectedRiderOrder.order_type,
           shopName: selectedRiderOrder.shop_name,
           riderName: (selectedRiderOrder as any).rider_name || meta.driverLabel,
+          channel: 'customer_rider',
         }
       );
 
-      const refreshed = await OrderChatService.getMessages(selectedRiderOrder.id);
+      const refreshed = await OrderChatService.getMessages(selectedRiderOrder.id, {
+        channel: 'customer_rider',
+      });
       setRiderChatMessages(refreshed);
     } catch (err: any) {
       showAlert(
@@ -703,13 +738,15 @@ export default function CustomerSupportScreen() {
               activeOrders.map((order) => {
                 const meta = getOrderDisplayMeta(order, language);
                 const badge = getOrderStatusBadge(order.status, meta.vehicleTileType, language);
-                const riderName =
-                  (order as any).rider_name ||
-                  (meta.vehicleTileType === 'car'
-                    ? tr('คนขับ Dumri Car', 'Dumri Car Driver')
-                    : tr('คนขับ/ไรเดอร์ ดำริ', 'DUMRI Rider'));
+                const hasAssignedRider = Boolean(order.rider_id);
+                const riderName = hasAssignedRider
+                  ? (order as any).rider_name ||
+                    (meta.vehicleTileType === 'car'
+                      ? tr('คนขับ Dumri Car', 'Dumri Car Driver')
+                      : tr('คนขับ/ไรเดอร์ ดำริ', 'DUMRI Rider'))
+                  : tr('กำลังจัดสรรไรเดอร์...', 'Assigning rider...');
                 const riderPhone = (order as any).rider_phone || '';
-                const riderPlate = (order as any).rider_plate || '-';
+                const riderPlate = hasAssignedRider ? (order as any).rider_plate || '-' : '';
                 const isMart = meta.serviceType === 'mart';
 
                 return (
@@ -760,12 +797,17 @@ export default function CustomerSupportScreen() {
                       <View style={{ flex: 1 }}>
                         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                           <Text style={styles.riderNameText}>{riderName}</Text>
-                          <Text style={styles.riderPlateText}>({riderPlate})</Text>
+                          {riderPlate ? <Text style={styles.riderPlateText}>({riderPlate})</Text> : null}
                         </View>
                         <Text style={styles.riderSubText}>
-                          {isMart
-                            ? tr('พร้อมส่งรูปสินค้า & ป้าย QR ร้านค้าในแชท', 'Ready to send item photos & store QR code in chat')
-                            : tr(`${meta.driverLabel}ประจำออเดอร์นี้ แชทหรือโทรติดต่อได้ตลอดเวลา`, `Assigned ${meta.driverLabel} — chat or call anytime`)}
+                          {!hasAssignedRider
+                            ? tr(
+                                'รอไรเดอร์รับงาน — ระหว่างนี้แชทหรือโทรหาร้านค้าได้ทันที',
+                                'Waiting for a rider — you can chat or call the store now'
+                              )
+                            : isMart
+                              ? tr('พร้อมส่งรูปสินค้า & ป้าย QR ร้านค้าในแชท', 'Ready to send item photos & store QR code in chat')
+                              : tr(`${meta.driverLabel}ประจำออเดอร์นี้ แชทหรือโทรติดต่อได้ตลอดเวลา`, `Assigned ${meta.driverLabel} — chat or call anytime`)}
                         </Text>
                       </View>
 
@@ -1119,8 +1161,10 @@ export default function CustomerSupportScreen() {
                 </View>
                 <View>
                   <Text style={styles.chatRiderName}>
-                    {(selectedRiderOrder as any)?.rider_name ||
-                      getOrderDisplayMeta(selectedRiderOrder, language).driverLabel}
+                    {selectedRiderOrder?.rider_id
+                      ? (selectedRiderOrder as any)?.rider_name ||
+                        getOrderDisplayMeta(selectedRiderOrder, language).driverLabel
+                      : tr('กำลังจัดสรรไรเดอร์...', 'Assigning rider...')}
                   </Text>
                   <Text style={styles.chatRiderSub}>
                     {tr('ออเดอร์', 'Order')} #{selectedRiderOrder?.order_no || selectedRiderOrder?.id}
@@ -1250,12 +1294,76 @@ export default function CustomerSupportScreen() {
               )}
 
             {/* Message Bubble List */}
-            <ScrollView
-              style={styles.chatMessageScroll}
-              contentContainerStyle={{ padding: 16, gap: 10 }}
-              showsVerticalScrollIndicator={false}
-            >
-              {riderChatMessages.map((msg) => {
+            {(() => {
+              const hasModalRider = Boolean(selectedRiderOrder?.rider_id);
+              return (
+                <>
+                  <ScrollView
+                    style={styles.chatMessageScroll}
+                    contentContainerStyle={{ padding: 16, gap: 10 }}
+                    showsVerticalScrollIndicator={false}
+                  >
+                    {!hasModalRider ? (
+                      <View
+                        style={{
+                          backgroundColor: '#FFFBEB',
+                          borderWidth: 1,
+                          borderColor: '#FCD34D',
+                          borderRadius: 14,
+                          padding: 16,
+                          alignItems: 'center',
+                          gap: 8,
+                          marginTop: 12,
+                        }}
+                      >
+                        <Text style={{ fontSize: 30 }}>🛵</Text>
+                        <Text
+                          style={{
+                            fontSize: 14.5,
+                            color: '#92400E',
+                            textAlign: 'center',
+                            ...makeFontStyle('800'),
+                          }}
+                        >
+                          {tr('กำลังจัดสรรไรเดอร์...', 'Assigning a Rider...')}
+                        </Text>
+                        <Text
+                          style={{
+                            fontSize: 12.5,
+                            color: '#78350F',
+                            textAlign: 'center',
+                            lineHeight: 18,
+                          }}
+                        >
+                          {tr(
+                            'ยังไม่มีไรเดอร์รับออเดอร์นี้ จึงยังส่งข้อความหาไรเดอร์ไม่ได้ เมื่อไรเดอร์รับงานแล้วจะแชทและโทรหาได้ทันที',
+                            'No rider has accepted yet. Chat and calling will unlock once a rider accepts.'
+                          )}
+                        </Text>
+                        {selectedRiderOrder?.id ? (
+                          <TouchableOpacity
+                            style={{
+                              marginTop: 4,
+                              backgroundColor: '#0F172A',
+                              paddingHorizontal: 16,
+                              paddingVertical: 10,
+                              borderRadius: 10,
+                            }}
+                            onPress={() => {
+                              const oid = selectedRiderOrder.id;
+                              setRiderChatModalVisible(false);
+                              router.push(`/chat?orderId=${oid}&target=merchant` as any);
+                            }}
+                            activeOpacity={0.85}
+                          >
+                            <Text style={{ color: '#FACC15', fontSize: 13, ...makeFontStyle('800') }}>
+                              {tr('🏪 เปิดแชทกับร้านค้าแทน →', '🏪 Chat with Store Instead →')}
+                            </Text>
+                          </TouchableOpacity>
+                        ) : null}
+                      </View>
+                    ) : null}
+                    {riderChatMessages.map((msg) => {
                 if (msg.sender === 'system') {
                   return (
                     <View key={msg.id} style={styles.systemBubble}>
@@ -1265,6 +1373,7 @@ export default function CustomerSupportScreen() {
                 }
 
                 const isMe = msg.sender === 'customer';
+                const isFromMerchant = msg.sender === 'merchant';
                 return (
                   <View
                     key={msg.id}
@@ -1274,8 +1383,21 @@ export default function CustomerSupportScreen() {
                     ]}
                   >
                     {!isMe && (
-                      <View style={[styles.bubbleRiderIconCircle, { overflow: 'hidden', width: 30, height: 30, borderRadius: 15 }]}>
-                        {(selectedRiderOrder as any)?.rider_avatar_url ? (
+                      <View
+                        style={[
+                          styles.bubbleRiderIconCircle,
+                          {
+                            overflow: 'hidden',
+                            width: 30,
+                            height: 30,
+                            borderRadius: 15,
+                            backgroundColor: isFromMerchant ? '#DCFCE7' : '#FEF9C3',
+                          },
+                        ]}
+                      >
+                        {isFromMerchant ? (
+                          <Text style={{ fontSize: 14 }}>🏪</Text>
+                        ) : (selectedRiderOrder as any)?.rider_avatar_url ? (
                           <Image
                             source={{ uri: (selectedRiderOrder as any).rider_avatar_url }}
                             style={{ width: 30, height: 30, borderRadius: 15 }}
@@ -1295,6 +1417,11 @@ export default function CustomerSupportScreen() {
                         isMe ? styles.chatBubbleMe : styles.chatBubbleOther,
                       ]}
                     >
+                      {!isMe && isFromMerchant ? (
+                        <Text style={{ fontSize: 10.5, color: '#15803D', marginBottom: 2, ...makeFontStyle('700') }}>
+                          {msg.sender_name} ({tr('ร้านค้า', 'Store')})
+                        </Text>
+                      ) : null}
                       {msg.image_url ? (
                         <TouchableOpacity
                           onPress={() => setPreviewChatImageUrl(msg.image_url || null)}
@@ -1364,42 +1491,47 @@ export default function CustomerSupportScreen() {
               })}
             </ScrollView>
 
-            {/* Quick Replies Row */}
-            <View style={styles.quickRepliesWrap}>
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={{ gap: 6, paddingHorizontal: 14 }}
-              >
-                {RIDER_QUICK_REPLIES.map((qr) => {
-                  const label = tr(qr, RIDER_QUICK_REPLIES_EN[qr] || qr);
-                  return (
-                  <TouchableOpacity
-                    key={qr}
-                    style={styles.quickReplyChip}
-                    onPress={() => handleSendRiderMessage(label)}
-                    activeOpacity={0.7}
-                  >
-                    <Text style={styles.quickReplyText}>{label}</Text>
-                  </TouchableOpacity>
-                  );
-                })}
-              </ScrollView>
-            </View>
+            {/* Quick Replies Row (only enabled once a rider is assigned) */}
+            {hasModalRider ? (
+              <View style={styles.quickRepliesWrap}>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={{ gap: 6, paddingHorizontal: 14 }}
+                >
+                  {RIDER_QUICK_REPLIES.map((qr) => {
+                    const label = tr(qr, RIDER_QUICK_REPLIES_EN[qr] || qr);
+                    return (
+                      <TouchableOpacity
+                        key={qr}
+                        style={styles.quickReplyChip}
+                        onPress={() => handleSendRiderMessage(label)}
+                        activeOpacity={0.7}
+                      >
+                        <Text style={styles.quickReplyText}>{label}</Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+              </View>
+            ) : null}
 
             {/* Chat Input Bar */}
             <View style={[styles.chatInputBar, { paddingBottom: sheetBottomPad }]}>
               <TouchableOpacity
-                style={{
-                  width: 40,
-                  height: 40,
-                  borderRadius: 20,
-                  backgroundColor: '#F1F5F9',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
+                style={[
+                  {
+                    width: 40,
+                    height: 40,
+                    borderRadius: 20,
+                    backgroundColor: '#F1F5F9',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  },
+                  !hasModalRider && { opacity: 0.4 },
+                ]}
                 onPress={handleSendRiderPhoto}
-                disabled={uploadingRiderPhoto || !selectedRiderOrder}
+                disabled={uploadingRiderPhoto || !selectedRiderOrder || !hasModalRider}
                 activeOpacity={0.8}
                 accessibilityLabel={tr('แนบรูปภาพ', 'Attach photo')}
               >
@@ -1410,20 +1542,28 @@ export default function CustomerSupportScreen() {
                 )}
               </TouchableOpacity>
               <TextInput
-                style={styles.chatTextInput}
-                placeholder={tr('พิมพ์ข้อความถึงไรเดอร์...', 'Type a message to your rider...')}
+                style={[
+                  styles.chatTextInput,
+                  !hasModalRider && { backgroundColor: '#F1F5F9', color: '#94A3B8' },
+                ]}
+                placeholder={
+                  hasModalRider
+                    ? tr('พิมพ์ข้อความถึงไรเดอร์...', 'Type a message to your rider...')
+                    : tr('รอไรเดอร์รับงานก่อนส่งข้อความ...', 'Waiting for rider to accept...')
+                }
                 placeholderTextColor="#9CA3AF"
                 value={riderChatInput}
                 onChangeText={setRiderChatInput}
                 onSubmitEditing={() => handleSendRiderMessage()}
+                editable={hasModalRider}
               />
               <TouchableOpacity
                 style={[
                   styles.chatSendBtn,
-                  !riderChatInput.trim() && { opacity: 0.5 },
+                  (!riderChatInput.trim() || !hasModalRider) && { opacity: 0.5 },
                 ]}
                 onPress={() => handleSendRiderMessage()}
-                disabled={!riderChatInput.trim() || riderChatSending}
+                disabled={!riderChatInput.trim() || riderChatSending || !hasModalRider}
                 activeOpacity={0.8}
               >
                 {riderChatSending ? (
@@ -1433,6 +1573,9 @@ export default function CustomerSupportScreen() {
                 )}
               </TouchableOpacity>
             </View>
+                </>
+              );
+            })()}
           </View>
         </View>
       </Modal>

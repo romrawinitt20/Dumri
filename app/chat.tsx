@@ -18,6 +18,8 @@ import { useAuth } from '../src/context/AuthContext';
 import { supabase } from '../src/lib/supabase';
 import {
   OrderChatService,
+  resolveOrderChatChannel,
+  type OrderChatChannel,
   type OrderChatMessage,
 } from '../src/services/orderChatService';
 import { StorageUploadService } from '../src/services/storageUploadService';
@@ -61,6 +63,15 @@ export default function OrderChatScreen() {
   const senderName =
     profile?.full_name || ROLE_LABEL[senderRole] || 'ผู้ใช้งาน DUMRI';
 
+  const [activeTarget, setActiveTarget] = useState<'merchant' | 'rider' | 'customer' | null>(
+    targetRole
+  );
+  useEffect(() => {
+    setActiveTarget(targetRole);
+  }, [targetRole]);
+
+  const chatChannel: OrderChatChannel = resolveOrderChatChannel(senderRole, activeTarget);
+
   const [order, setOrder] = useState<any | null>(null);
   const [messages, setMessages] = useState<OrderChatMessage[]>([]);
   const [loading, setLoading] = useState(true);
@@ -69,6 +80,12 @@ export default function OrderChatScreen() {
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null);
   const scrollRef = useRef<any>(null);
+
+  const canChatInActiveChannel = !order
+    ? false
+    : chatChannel === 'customer_rider' || chatChannel === 'rider_merchant'
+      ? Boolean(order?.rider_id)
+      : Boolean(order?.merchant_id);
 
   const goBackSafely = useCallback(() => {
     if (router.canGoBack()) {
@@ -100,7 +117,7 @@ export default function OrderChatScreen() {
       setLoading(true);
       const [detailRes, msgs] = await Promise.all([
         supabase.rpc('fn_order_detail', { p_order_id: orderIdNum }),
-        OrderChatService.getMessages(orderIdNum),
+        OrderChatService.getMessages(orderIdNum, { channel: chatChannel }),
       ]);
       if (!detailRes.error && detailRes.data) {
         const row = Array.isArray(detailRes.data)
@@ -109,28 +126,32 @@ export default function OrderChatScreen() {
         if (row) setOrder(row);
       }
       setMessages(msgs);
-      await OrderChatService.markAsRead(orderIdNum, senderRole);
+      await OrderChatService.markAsRead(orderIdNum, senderRole, chatChannel);
     } catch (err: any) {
       showAlert('โหลดแชทไม่สำเร็จ', err?.message || 'กรุณาลองใหม่อีกครั้ง');
     } finally {
       setLoading(false);
     }
-  }, [orderIdNum, senderRole]);
+  }, [orderIdNum, senderRole, chatChannel]);
 
   useEffect(() => {
     loadOrderAndMessages();
     if (!Number.isFinite(orderIdNum) || orderIdNum <= 0) return;
 
-    const unsub = OrderChatService.subscribe(orderIdNum, (latest) => {
-      setMessages(latest);
-      if (latest.some((m) => m.sender !== senderRole && !m.read)) {
-        OrderChatService.markAsRead(orderIdNum, senderRole).catch(() => {});
-      }
-    });
+    const unsub = OrderChatService.subscribe(
+      orderIdNum,
+      (latest) => {
+        setMessages(latest);
+        if (latest.some((m) => m.sender !== senderRole && !m.read)) {
+          OrderChatService.markAsRead(orderIdNum, senderRole, chatChannel).catch(() => {});
+        }
+      },
+      chatChannel
+    );
     return () => {
       unsub();
     };
-  }, [loadOrderAndMessages, orderIdNum, senderRole]);
+  }, [loadOrderAndMessages, orderIdNum, senderRole, chatChannel]);
 
   useEffect(() => {
     if (messages.length > 0) {
@@ -143,6 +164,13 @@ export default function OrderChatScreen() {
   const handleSendText = async () => {
     const clean = inputText.trim();
     if (!clean || sending || !orderIdNum) return;
+    if (!canChatInActiveChannel) {
+      showAlert(
+        'ยังไม่มีไรเดอร์รับงาน',
+        'กรุณารอไรเดอร์กดรับออเดอร์ก่อนส่งข้อความถึงไรเดอร์ หรือสลับไปแชทกับร้านค้าได้ทันทีครับ'
+      );
+      return;
+    }
     if (!profile?.id) {
       showAlert('กรุณาเข้าสู่ระบบ', 'ต้องเข้าสู่ระบบก่อนส่งข้อความแชท');
       return;
@@ -155,7 +183,7 @@ export default function OrderChatScreen() {
         clean,
         senderRole,
         senderName,
-        { senderUserId: profile.id }
+        { senderUserId: profile.id, channel: chatChannel }
       );
     } catch (err: any) {
       setInputText(clean);
@@ -167,6 +195,13 @@ export default function OrderChatScreen() {
 
   const handleSendPhoto = async () => {
     if (uploadingPhoto || !orderIdNum) return;
+    if (!canChatInActiveChannel) {
+      showAlert(
+        'ยังไม่มีไรเดอร์รับงาน',
+        'กรุณารอไรเดอร์กดรับออเดอร์ก่อนส่งรูปภาพถึงไรเดอร์ หรือสลับไปแชทกับร้านค้าได้ทันทีครับ'
+      );
+      return;
+    }
     if (!profile?.id) {
       showAlert('กรุณาเข้าสู่ระบบ', 'ต้องเข้าสู่ระบบก่อนส่งรูปภาพในแชท');
       return;
@@ -206,7 +241,7 @@ export default function OrderChatScreen() {
         defaultCaption,
         senderRole,
         senderName,
-        { imageUrl: uploadRes.url, senderUserId: profile.id }
+        { imageUrl: uploadRes.url, senderUserId: profile.id, channel: chatChannel }
       );
       if (inputText.trim() && !isMartOrder) setInputText('');
     } catch (err: any) {
@@ -225,16 +260,60 @@ export default function OrderChatScreen() {
 
   const counterpartRole: 'customer' | 'rider' | 'merchant' =
     senderRole === 'customer'
-      ? targetRole === 'merchant'
+      ? chatChannel === 'customer_merchant'
         ? 'merchant'
         : 'rider'
       : senderRole === 'rider'
-        ? targetRole === 'merchant'
+        ? chatChannel === 'rider_merchant'
           ? 'merchant'
           : 'customer'
-        : targetRole === 'rider'
+        : chatChannel === 'rider_merchant'
           ? 'rider'
           : 'customer';
+
+  const channelTabs: Array<{
+    target: 'merchant' | 'rider' | 'customer';
+    label: string;
+    active: boolean;
+  }> =
+    senderRole === 'customer'
+      ? [
+          {
+            target: 'merchant',
+            label: `🏪 แชทร้านค้า`,
+            active: chatChannel === 'customer_merchant',
+          },
+          {
+            target: 'rider',
+            label: order?.rider_id ? `🛵 แชทไรเดอร์` : `🛵 แชทไรเดอร์ (รอรับงาน)`,
+            active: chatChannel === 'customer_rider',
+          },
+        ]
+      : senderRole === 'merchant'
+        ? [
+            {
+              target: 'customer',
+              label: `👤 แชทลูกค้า`,
+              active: chatChannel === 'customer_merchant',
+            },
+            {
+              target: 'rider',
+              label: order?.rider_id ? `🛵 แชทไรเดอร์` : `🛵 แชทไรเดอร์ (รอรับงาน)`,
+              active: chatChannel === 'rider_merchant',
+            },
+          ]
+        : [
+            {
+              target: 'customer',
+              label: `👤 แชทลูกค้า`,
+              active: chatChannel === 'customer_rider',
+            },
+            {
+              target: 'merchant',
+              label: `🏪 แชทร้านค้า`,
+              active: chatChannel === 'rider_merchant',
+            },
+          ];
 
   const counterpartName =
     counterpartRole === 'merchant'
@@ -406,6 +485,27 @@ export default function OrderChatScreen() {
         ) : null}
       </View>
 
+      {/* Isolated Channel Switcher Bar (Separate Rooms: Customer<->Merchant, Customer<->Rider, Rider<->Merchant) */}
+      {order ? (
+        <View style={styles.channelSwitchBar}>
+          {channelTabs.map((tab) => (
+            <TouchableOpacity
+              key={tab.target}
+              style={[styles.channelTabBtn, tab.active && styles.channelTabBtnActive]}
+              onPress={() => setActiveTarget(tab.target)}
+              activeOpacity={0.82}
+            >
+              <Text
+                style={[styles.channelTabText, tab.active && styles.channelTabTextActive]}
+                numberOfLines={1}
+              >
+                {tab.label}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+      ) : null}
+
       {/* Direct Call Action Bar (Real SIM Dialer for All Order Participants) */}
       {order ? (
         <View style={styles.directCallBar}>
@@ -482,14 +582,41 @@ export default function OrderChatScreen() {
             contentContainerStyle={styles.msgList}
             showsVerticalScrollIndicator={false}
           >
-            {messages.length === 0 ? (
+            {order && !canChatInActiveChannel ? (
+              <View style={styles.waitingRiderBox}>
+                <Text style={{ fontSize: 32 }}>🛵</Text>
+                <Text style={styles.waitingRiderTitle}>กำลังจัดสรรไรเดอร์...</Text>
+                <Text style={styles.waitingRiderSub}>
+                  ยังไม่มีไรเดอร์รับออเดอร์นี้ จึงยังไม่สามารถส่งข้อความถึงไรเดอร์ได้ เมื่อไรเดอร์รับงานแล้วจะแชทและโทรหาได้ทันที
+                </Text>
+                {senderRole === 'customer' && order?.merchant_id ? (
+                  <TouchableOpacity
+                    style={styles.switchToShopBtn}
+                    onPress={() => setActiveTarget('merchant')}
+                    activeOpacity={0.85}
+                  >
+                    <Text style={styles.switchToShopBtnText}>🏪 สลับไปแชทกับร้านค้าแทน →</Text>
+                  </TouchableOpacity>
+                ) : senderRole === 'merchant' ? (
+                  <TouchableOpacity
+                    style={styles.switchToShopBtn}
+                    onPress={() => setActiveTarget('customer')}
+                    activeOpacity={0.85}
+                  >
+                    <Text style={styles.switchToShopBtnText}>👤 สลับไปแชทกับลูกค้าแทน →</Text>
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+            ) : messages.length === 0 ? (
               <View style={styles.emptyChatBox}>
                 <Text style={{ fontSize: 32 }}>💬</Text>
-                <Text style={styles.emptyTitle}>ยังไม่มีข้อความในออเดอร์นี้</Text>
+                <Text style={styles.emptyTitle}>
+                  ยังไม่มีข้อความในห้องแชทกับ{ROLE_LABEL[counterpartRole] || 'คู่สนทนา'}
+                </Text>
                 <Text style={styles.emptySub}>
                   {isMartOrder
                     ? 'ไรเดอร์สามารถกดปุ่มกล้องเพื่อถ่ายรูปสินค้าคู่กับป้าย QR หน้าร้านส่งให้ลูกค้าได้ทันที'
-                    : 'พิมพ์ข้อความหรือส่งรูปภาพเพื่อประสานงานเรื่องออเดอร์แบบเรียลไทม์'}
+                    : `ข้อความในห้องนี้จะส่งถึง${ROLE_LABEL[counterpartRole] || 'คู่สนทนา'}เท่านั้น (แยกห้องแชทอิสระ)`}
                 </Text>
               </View>
             ) : (
@@ -576,9 +703,9 @@ export default function OrderChatScreen() {
         {/* Composer */}
         <View style={[styles.composer, { paddingBottom: sheetBottomPad }]}>
           <TouchableOpacity
-            style={styles.photoBtn}
+            style={[styles.photoBtn, !canChatInActiveChannel && { opacity: 0.4 }]}
             onPress={handleSendPhoto}
-            disabled={uploadingPhoto || !orderIdNum}
+            disabled={uploadingPhoto || !orderIdNum || !canChatInActiveChannel}
             activeOpacity={0.8}
             accessibilityLabel="แนบรูปภาพ"
           >
@@ -590,22 +717,27 @@ export default function OrderChatScreen() {
           </TouchableOpacity>
 
           <TextInput
-            style={styles.input}
-            placeholder="พิมพ์ข้อความ..."
+            style={[styles.input, !canChatInActiveChannel && { backgroundColor: '#F1F5F9', color: '#94A3B8' }]}
+            placeholder={
+              !canChatInActiveChannel
+                ? 'รอไรเดอร์รับงานก่อนส่งข้อความ...'
+                : `พิมพ์ข้อความถึง${ROLE_LABEL[counterpartRole] || 'คู่สนทนา'}...`
+            }
             placeholderTextColor="#94A3B8"
             value={inputText}
             onChangeText={setInputText}
             onSubmitEditing={handleSendText}
+            editable={canChatInActiveChannel}
             returnKeyType="send"
           />
 
           <TouchableOpacity
             style={[
               styles.sendBtn,
-              (!inputText.trim() || sending || !orderIdNum) && { opacity: 0.45 },
+              (!inputText.trim() || sending || !orderIdNum || !canChatInActiveChannel) && { opacity: 0.45 },
             ]}
             onPress={handleSendText}
-            disabled={!inputText.trim() || sending || !orderIdNum}
+            disabled={!inputText.trim() || sending || !orderIdNum || !canChatInActiveChannel}
             activeOpacity={0.85}
           >
             {sending ? (
@@ -668,6 +800,74 @@ const styles = StyleSheet.create({
   backText: { fontSize: 26, color: '#0F172A', lineHeight: 28, fontWeight: '600' },
   title: { fontSize: 15, color: '#0F172A', ...makeFontStyle('800') },
   subtitle: { fontSize: 12, color: '#64748B', marginTop: 1 },
+  channelSwitchBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    backgroundColor: '#FFFFFF',
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+  },
+  channelTabBtn: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    borderRadius: 10,
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  channelTabBtnActive: {
+    backgroundColor: '#0F172A',
+    borderColor: '#0F172A',
+  },
+  channelTabText: {
+    fontSize: 12.5,
+    color: '#475569',
+    ...makeFontStyle('700'),
+  },
+  channelTabTextActive: {
+    color: '#FACC15',
+  },
+  waitingRiderBox: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1,
+    borderColor: '#FCD34D',
+    borderRadius: 16,
+    padding: 20,
+    marginTop: 24,
+    gap: 8,
+  },
+  waitingRiderTitle: {
+    fontSize: 15,
+    color: '#92400E',
+    ...makeFontStyle('800'),
+    textAlign: 'center',
+  },
+  waitingRiderSub: {
+    fontSize: 12.5,
+    color: '#78350F',
+    textAlign: 'center',
+    lineHeight: 19,
+  },
+  switchToShopBtn: {
+    marginTop: 6,
+    backgroundColor: '#0F172A',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 10,
+  },
+  switchToShopBtnText: {
+    color: '#FACC15',
+    fontSize: 13,
+    ...makeFontStyle('800'),
+  },
   directCallBar: {
     flexDirection: 'row',
     alignItems: 'center',

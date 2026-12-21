@@ -2,10 +2,12 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../lib/supabase';
 
 export type OrderChatSenderRole = 'customer' | 'rider' | 'merchant' | 'system';
+export type OrderChatChannel = 'customer_rider' | 'customer_merchant' | 'rider_merchant';
 
 export interface OrderChatMessage {
   id: string;
   order_id: number;
+  chat_channel: OrderChatChannel;
   sender_user_id?: number | null;
   sender: OrderChatSenderRole;
   sender_name: string;
@@ -16,10 +18,47 @@ export interface OrderChatMessage {
   read: boolean;
 }
 
-const STORAGE_KEY_PREFIX = 'dumri_order_chat_v2_';
-const chatListeners = new Map<number, Set<(msgs: OrderChatMessage[]) => void>>();
+export function resolveOrderChatChannel(
+  senderRole: 'customer' | 'rider' | 'merchant',
+  targetRole?: string | null
+): OrderChatChannel {
+  const t = String(targetRole || '').trim().toLowerCase();
+  if (senderRole === 'customer') {
+    if (t === 'merchant' || t === 'shop' || t === 'store') return 'customer_merchant';
+    return 'customer_rider';
+  }
+  if (senderRole === 'merchant') {
+    if (t === 'rider' || t === 'driver') return 'rider_merchant';
+    return 'customer_merchant';
+  }
+  // senderRole === 'rider'
+  if (t === 'merchant' || t === 'shop' || t === 'store') return 'rider_merchant';
+  return 'customer_rider';
+}
+
+export function getChannelsForRole(
+  role: 'customer' | 'rider' | 'merchant'
+): OrderChatChannel[] {
+  if (role === 'customer') return ['customer_rider', 'customer_merchant'];
+  if (role === 'merchant') return ['customer_merchant', 'rider_merchant'];
+  return ['customer_rider', 'rider_merchant'];
+}
+
+function normalizeChannel(raw?: string | null): OrderChatChannel {
+  if (raw === 'customer_merchant' || raw === 'rider_merchant' || raw === 'customer_rider') {
+    return raw;
+  }
+  return 'customer_rider';
+}
+
+const STORAGE_KEY_PREFIX = 'dumri_order_chat_v3_';
+const chatListeners = new Map<string, Set<(msgs: OrderChatMessage[]) => void>>();
 const globalChatListeners = new Set<() => void>();
-const realtimeChannels = new Map<number, any>();
+const realtimeChannels = new Map<string, any>();
+
+function roomKey(orderId: number, channel: OrderChatChannel): string {
+  return `${orderId}:${channel}`;
+}
 
 function formatTime(isoDate: string): string {
   try {
@@ -42,6 +81,7 @@ function mapDbRow(row: any): OrderChatMessage {
   return {
     id: String(row.id),
     order_id: Number(row.order_id),
+    chat_channel: normalizeChannel(row.chat_channel),
     sender_user_id: row.sender_user_id ? Number(row.sender_user_id) : null,
     sender,
     sender_name: String(row.sender_name || sender),
@@ -58,30 +98,41 @@ function isNetworkErrorMessage(msg: string): boolean {
 }
 
 export const OrderChatService = {
-  getStorageKey(orderId: number): string {
-    return `${STORAGE_KEY_PREFIX}${orderId}`;
+  getStorageKey(orderId: number, channel: OrderChatChannel = 'customer_rider'): string {
+    return `${STORAGE_KEY_PREFIX}${orderId}_${channel}`;
   },
 
-  async getMessages(orderId: number, _orderContext?: {
-    orderNo?: string;
-    orderType?: string;
-    shopName?: string;
-    riderName?: string;
-  }): Promise<OrderChatMessage[]> {
+  async getMessages(
+    orderId: number,
+    orderContext?: {
+      orderNo?: string;
+      orderType?: string;
+      shopName?: string;
+      riderName?: string;
+      channel?: OrderChatChannel;
+    }
+  ): Promise<OrderChatMessage[]> {
     const safeOrderId = Number(orderId);
     if (!Number.isFinite(safeOrderId) || safeOrderId <= 0) return [];
+    const safeChannel = normalizeChannel(orderContext?.channel);
 
     try {
       const { data, error } = await supabase
         .from('order_chat_messages')
-        .select('id, order_id, sender_user_id, sender_role, sender_name, message, image_url, is_read, created_at')
+        .select(
+          'id, order_id, chat_channel, sender_user_id, sender_role, sender_name, message, image_url, is_read, created_at'
+        )
         .eq('order_id', safeOrderId)
+        .eq('chat_channel', safeChannel)
         .order('created_at', { ascending: false })
         .limit(150);
 
       if (!error && Array.isArray(data)) {
         const mapped = data.reverse().map(mapDbRow);
-        await AsyncStorage.setItem(this.getStorageKey(safeOrderId), JSON.stringify(mapped)).catch(() => {});
+        await AsyncStorage.setItem(
+          this.getStorageKey(safeOrderId, safeChannel),
+          JSON.stringify(mapped)
+        ).catch(() => {});
         return mapped;
       }
       if (error && !isNetworkErrorMessage(error.message || '')) {
@@ -90,7 +141,7 @@ export const OrderChatService = {
     } catch {}
 
     try {
-      const raw = await AsyncStorage.getItem(this.getStorageKey(safeOrderId));
+      const raw = await AsyncStorage.getItem(this.getStorageKey(safeOrderId, safeChannel));
       if (raw) {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed)) return parsed;
@@ -112,6 +163,8 @@ export const OrderChatService = {
       riderName?: string;
       imageUrl?: string | null;
       senderUserId?: number | null;
+      channel?: OrderChatChannel;
+      targetRole?: string | null;
     }
   ): Promise<OrderChatMessage> {
     const safeOrderId = Number(orderId);
@@ -123,6 +176,10 @@ export const OrderChatService = {
     if (!cleanText && !imageUrl) {
       throw new Error('กรุณาพิมพ์ข้อความหรือแนบรูปภาพก่อนส่ง');
     }
+
+    const safeChannel: OrderChatChannel = orderContext?.channel
+      ? normalizeChannel(orderContext.channel)
+      : resolveOrderChatChannel(sender, orderContext?.targetRole);
 
     let senderUserId = orderContext?.senderUserId ? Number(orderContext.senderUserId) : 0;
     if (!senderUserId) {
@@ -146,6 +203,7 @@ export const OrderChatService = {
       .from('order_chat_messages')
       .insert({
         order_id: safeOrderId,
+        chat_channel: safeChannel,
         sender_user_id: senderUserId,
         sender_role: sender,
         sender_name: String(senderName || sender).slice(0, 120),
@@ -153,30 +211,49 @@ export const OrderChatService = {
         image_url: imageUrl,
         is_read: false,
       })
-      .select('id, order_id, sender_user_id, sender_role, sender_name, message, image_url, is_read, created_at')
+      .select(
+        'id, order_id, chat_channel, sender_user_id, sender_role, sender_name, message, image_url, is_read, created_at'
+      )
       .single();
 
     if (insErr || !inserted) {
-      throw new Error(insErr?.message || 'ส่งข้อความไม่สำเร็จ กรุณาลองใหม่อีกครั้ง');
+      const rawMsg = String(insErr?.message || '');
+      if (/row-level security/i.test(rawMsg) && (safeChannel === 'customer_rider' || safeChannel === 'rider_merchant')) {
+        throw new Error('ยังไม่มีไรเดอร์รับออเดอร์นี้ กรุณารอไรเดอร์รับงานก่อนส่งข้อความถึงไรเดอร์');
+      }
+      throw new Error(rawMsg || 'ส่งข้อความไม่สำเร็จ กรุณาลองใหม่อีกครั้ง');
     }
 
     const newMsg = mapDbRow(inserted);
-    const current = await this.getMessages(safeOrderId, orderContext);
+    const current = await this.getMessages(safeOrderId, { ...orderContext, channel: safeChannel });
     const merged = current.some((m) => m.id === newMsg.id) ? current : [...current, newMsg];
-    await AsyncStorage.setItem(this.getStorageKey(safeOrderId), JSON.stringify(merged)).catch(() => {});
-    this.notify(safeOrderId, merged);
+    await AsyncStorage.setItem(
+      this.getStorageKey(safeOrderId, safeChannel),
+      JSON.stringify(merged)
+    ).catch(() => {});
+    this.notify(safeOrderId, merged, safeChannel);
 
     return newMsg;
   },
 
-  async markAsRead(orderId: number, readerRole: 'customer' | 'rider' | 'merchant'): Promise<void> {
+  async markAsRead(
+    orderId: number,
+    readerRole: 'customer' | 'rider' | 'merchant',
+    channel?: OrderChatChannel
+  ): Promise<void> {
     const safeOrderId = Number(orderId);
     if (!Number.isFinite(safeOrderId) || safeOrderId <= 0) return;
+    const safeChannel: OrderChatChannel = channel
+      ? normalizeChannel(channel)
+      : readerRole === 'merchant'
+        ? 'customer_merchant'
+        : 'customer_rider';
+
     try {
       // Check cached messages first; avoid pointless UPDATE + notify storms when 0 unread exist
       let cachedList: OrderChatMessage[] | null = null;
       let hadLocalUnread = false;
-      const raw = await AsyncStorage.getItem(this.getStorageKey(safeOrderId));
+      const raw = await AsyncStorage.getItem(this.getStorageKey(safeOrderId, safeChannel));
       if (raw) {
         const list: OrderChatMessage[] = JSON.parse(raw);
         if (Array.isArray(list)) {
@@ -189,6 +266,7 @@ export const OrderChatService = {
         .from('order_chat_messages')
         .update({ is_read: true })
         .eq('order_id', safeOrderId)
+        .eq('chat_channel', safeChannel)
         .neq('sender_role', readerRole)
         .eq('is_read', false)
         .select('id');
@@ -201,8 +279,11 @@ export const OrderChatService = {
       let notified = false;
       if (cachedList) {
         const updated = cachedList.map((m) => (m.sender !== readerRole ? { ...m, read: true } : m));
-        await AsyncStorage.setItem(this.getStorageKey(safeOrderId), JSON.stringify(updated)).catch(() => {});
-        this.notify(safeOrderId, updated);
+        await AsyncStorage.setItem(
+          this.getStorageKey(safeOrderId, safeChannel),
+          JSON.stringify(updated)
+        ).catch(() => {});
+        this.notify(safeOrderId, updated, safeChannel);
         notified = true;
       }
       if (!notified) {
@@ -221,11 +302,13 @@ export const OrderChatService = {
   ): Promise<number> {
     const validIds = orderIds.map(Number).filter((n) => Number.isFinite(n) && n > 0);
     if (validIds.length === 0) return 0;
+    const myChannels = getChannelsForRole(readerRole);
     try {
       const { count, error } = await supabase
         .from('order_chat_messages')
         .select('id', { count: 'exact', head: true })
         .in('order_id', validIds)
+        .in('chat_channel', myChannels)
         .neq('sender_role', readerRole)
         .eq('is_read', false);
       if (!error) return Number(count || 0);
@@ -233,13 +316,15 @@ export const OrderChatService = {
 
     let total = 0;
     for (const id of validIds) {
-      try {
-        const raw = await AsyncStorage.getItem(this.getStorageKey(id));
-        if (raw) {
-          const list: OrderChatMessage[] = JSON.parse(raw);
-          total += list.filter((m) => m.sender !== readerRole && !m.read).length;
-        }
-      } catch {}
+      for (const ch of myChannels) {
+        try {
+          const raw = await AsyncStorage.getItem(this.getStorageKey(id, ch));
+          if (raw) {
+            const list: OrderChatMessage[] = JSON.parse(raw);
+            total += list.filter((m) => m.sender !== readerRole && !m.read).length;
+          }
+        } catch {}
+      }
     }
     return total;
   },
@@ -249,17 +334,23 @@ export const OrderChatService = {
     return count > 0;
   },
 
-  subscribe(orderId: number, callback: (msgs: OrderChatMessage[]) => void): () => void {
+  subscribe(
+    orderId: number,
+    callback: (msgs: OrderChatMessage[]) => void,
+    channel: OrderChatChannel = 'customer_rider'
+  ): () => void {
     const safeOrderId = Number(orderId);
-    if (!chatListeners.has(safeOrderId)) {
-      chatListeners.set(safeOrderId, new Set());
+    const safeChannel = normalizeChannel(channel);
+    const key = roomKey(safeOrderId, safeChannel);
+    if (!chatListeners.has(key)) {
+      chatListeners.set(key, new Set());
     }
-    chatListeners.get(safeOrderId)!.add(callback);
+    chatListeners.get(key)!.add(callback);
 
-    if (!realtimeChannels.has(safeOrderId) && Number.isFinite(safeOrderId) && safeOrderId > 0) {
+    if (!realtimeChannels.has(key) && Number.isFinite(safeOrderId) && safeOrderId > 0) {
       try {
-        const channel = supabase
-          .channel(`order_chat_${safeOrderId}_${Date.now()}`)
+        const rtChannel = supabase
+          .channel(`order_chat_${safeOrderId}_${safeChannel}_${Date.now()}`)
           .on(
             'postgres_changes',
             {
@@ -268,33 +359,37 @@ export const OrderChatService = {
               table: 'order_chat_messages',
               filter: `order_id=eq.${safeOrderId}`,
             },
-            async () => {
-              const latest = await this.getMessages(safeOrderId);
-              this.notify(safeOrderId, latest);
+            async (payload: any) => {
+              const incomingChannel = payload?.new?.chat_channel;
+              if (incomingChannel && incomingChannel !== safeChannel) {
+                return;
+              }
+              const latest = await this.getMessages(safeOrderId, { channel: safeChannel });
+              this.notify(safeOrderId, latest, safeChannel);
             }
           )
           .subscribe((status) => {
             if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
-              if (realtimeChannels.get(safeOrderId) === channel) {
-                realtimeChannels.delete(safeOrderId);
+              if (realtimeChannels.get(key) === rtChannel) {
+                realtimeChannels.delete(key);
                 try {
-                  supabase.removeChannel(channel);
+                  supabase.removeChannel(rtChannel);
                 } catch {}
               }
             }
           });
-        realtimeChannels.set(safeOrderId, channel);
+        realtimeChannels.set(key, rtChannel);
       } catch {}
     }
 
     return () => {
-      const set = chatListeners.get(safeOrderId);
+      const set = chatListeners.get(key);
       set?.delete(callback);
       if (!set || set.size === 0) {
-        chatListeners.delete(safeOrderId);
-        const ch = realtimeChannels.get(safeOrderId);
+        chatListeners.delete(key);
+        const ch = realtimeChannels.get(key);
         if (ch) {
-          realtimeChannels.delete(safeOrderId);
+          realtimeChannels.delete(key);
           try {
             supabase.removeChannel(ch);
           } catch {}
@@ -310,8 +405,13 @@ export const OrderChatService = {
     };
   },
 
-  notify(orderId: number, msgs: OrderChatMessage[]) {
-    const listeners = chatListeners.get(orderId);
+  notify(
+    orderId: number,
+    msgs: OrderChatMessage[],
+    channel: OrderChatChannel = 'customer_rider'
+  ) {
+    const safeChannel = normalizeChannel(channel);
+    const listeners = chatListeners.get(roomKey(orderId, safeChannel));
     if (listeners) {
       listeners.forEach((fn) => {
         try {
