@@ -275,14 +275,43 @@ export const MerchantHoursService = {
     await AsyncStorage.setItem(`${STORAGE_KEY_PREFIX}${safeId}`, JSON.stringify(updated)).catch(() => {});
 
     try {
-      const { data: existing } = await supabase
+      const { data: existingRows } = await supabase
         .from('merchant_hours')
-        .select('id')
-        .eq('merchant_id', safeId)
-        .eq('weekday', day.weekday)
-        .limit(1);
+        .select('id, weekday')
+        .eq('merchant_id', safeId);
 
-      if (existing && existing.length > 0) {
+      const idByWeekday = new Map<number, number>();
+      if (Array.isArray(existingRows)) {
+        for (const r of existingRows) {
+          idByWeekday.set(Number(r.weekday), Number(r.id));
+        }
+      }
+
+      // Ensure all 7 days exist in public.merchant_hours so server-side auto-open stays complete
+      const toInsert: Array<{
+        merchant_id: number;
+        weekday: number;
+        open_time: string;
+        close_time: string;
+        is_open: boolean;
+      }> = [];
+      for (const row of updated) {
+        if (!idByWeekday.has(row.weekday)) {
+          toInsert.push({
+            merchant_id: safeId,
+            weekday: row.weekday,
+            open_time: `${row.open_time}:00`,
+            close_time: `${row.close_time}:00`,
+            is_open: Boolean(row.is_open),
+          });
+        }
+      }
+      if (toInsert.length > 0) {
+        await supabase.from('merchant_hours').insert(toInsert);
+      }
+
+      const existingEditedId = idByWeekday.get(day.weekday);
+      if (existingEditedId) {
         await supabase
           .from('merchant_hours')
           .update({
@@ -290,15 +319,7 @@ export const MerchantHoursService = {
             close_time: `${closeTime}:00`,
             is_open: Boolean(day.is_open),
           })
-          .eq('id', existing[0].id);
-      } else {
-        await supabase.from('merchant_hours').insert({
-          merchant_id: safeId,
-          weekday: day.weekday,
-          open_time: `${openTime}:00`,
-          close_time: `${closeTime}:00`,
-          is_open: Boolean(day.is_open),
-        });
+          .eq('id', existingEditedId);
       }
     } catch (e) {
       console.warn('MerchantHoursService.saveDaySchedule sync warning:', e);

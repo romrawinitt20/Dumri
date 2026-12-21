@@ -283,7 +283,7 @@ export class PlatformSettingsService {
             .select('id', { count: 'exact', head: true })
             .eq('merchant_id', merchantId)
             .gte('placed_at', startOfMonth.toISOString())
-            .not('status', 'in', '(cancelled,merchant_rejected)'),
+            .not('status', 'in', '(pending_payment,cancelled,merchant_rejected)'),
         ]);
 
         if (typeof ordersRes.count === 'number') {

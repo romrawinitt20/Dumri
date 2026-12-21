@@ -135,8 +135,8 @@ export default function MerchantOrdersScreen() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
 
-  // Store open status + today hours pill (strictly evaluated from device local clock)
-  const [isOpen, setIsOpen] = useState(false);
+  // Store open status + today hours pill (strictly evaluated from device clock + server override)
+  const [isOpen, setIsOpen] = useState<boolean | null>(null);
   const [statusPillText, setStatusPillText] = useState('กำลังตรวจเวลาทำการ...');
   const [todayHours, setTodayHours] = useState<MerchantDaySchedule | null>(null);
   const [prepTimeMin, setPrepTimeMin] = useState<number>(DEFAULT_MERCHANT_PREP_MIN);
@@ -184,22 +184,38 @@ export default function MerchantOrdersScreen() {
       return;
     }
     try {
-      const hours = await MerchantHoursService.getHours(merchantId);
-      const evalStatus = await MerchantScheduleService.evaluateStatus(merchantId, undefined, hours);
+      const [hours, mpRes] = await Promise.all([
+        MerchantHoursService.getHours(merchantId),
+        supabase
+          .from('merchant_profiles')
+          .select('is_open, manual_override_state, manual_override_window_key, prep_time_min')
+          .eq('user_id', merchantId)
+          .maybeSingle(),
+      ]);
+      const mp = mpRes?.data || null;
+      const serverOverride = mp
+        ? {
+            state:
+              mp.manual_override_state === 'open' || mp.manual_override_state === 'closed'
+                ? (mp.manual_override_state as 'open' | 'closed')
+                : null,
+            windowKey: mp.manual_override_window_key || null,
+            isOpen: typeof mp.is_open === 'boolean' ? mp.is_open : null,
+          }
+        : undefined;
+      const evalStatus = await MerchantScheduleService.evaluateStatus(
+        merchantId,
+        undefined,
+        hours,
+        serverOverride
+      );
       setIsOpen(evalStatus.isOpen);
       setStatusPillText(evalStatus.statusLabel);
       setTodayHours(getTodaySchedule(hours));
 
-      try {
-        const { data: mp } = await supabase
-          .from('merchant_profiles')
-          .select('prep_time_min')
-          .eq('user_id', merchantId)
-          .maybeSingle();
-        if (mp && Number(mp.prep_time_min) > 0) {
-          setPrepTimeMin(clampMerchantPrepMinutes(Number(mp.prep_time_min)));
-        }
-      } catch {}
+      if (mp && Number(mp.prep_time_min) > 0) {
+        setPrepTimeMin(clampMerchantPrepMinutes(Number(mp.prep_time_min)));
+      }
 
       let fetched: any[] = [];
       try {
@@ -560,6 +576,7 @@ export default function MerchantOrdersScreen() {
       orders.filter(
         (o) =>
           ['placed', 'merchant_confirmed', 'merchant_accepted', 'preparing'].includes(o.status) &&
+          (o.status !== 'placed' || o.payment_method === 'cash' || o.payment_status === 'paid') &&
           !scheduledOrderIds.has(Number(o.id))
       ),
     [orders, scheduledOrderIds]
@@ -678,11 +695,20 @@ export default function MerchantOrdersScreen() {
             <View
               style={[
                 styles.hoursDot,
-                { backgroundColor: isOpen ? MERCHANT_COLORS.emerald : MERCHANT_COLORS.red },
+                {
+                  backgroundColor:
+                    isOpen === null
+                      ? '#94A3B8'
+                      : isOpen
+                        ? MERCHANT_COLORS.emerald
+                        : MERCHANT_COLORS.red,
+                },
               ]}
             />
             <Text style={styles.hoursPillText}>
-              {statusPillText || (isOpen ? hoursLabel : 'ปิดร้านชั่วคราว')} ›
+              {isOpen === null
+                ? 'กำลังตรวจเวลาทำการ...'
+                : statusPillText || (isOpen ? hoursLabel : 'ปิดร้านชั่วคราว')} ›
             </Text>
           </TouchableOpacity>
         </View>

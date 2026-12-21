@@ -70,6 +70,24 @@ type HubTile = {
   onPress: () => void;
 };
 
+const ACCEPTED_SALE_STATUSES = new Set([
+  'merchant_confirmed',
+  'merchant_accepted',
+  'preparing',
+  'ready_for_pickup',
+  'rider_assigned',
+  'picked_up',
+  'delivering',
+  'delivered',
+]);
+
+function isConfirmedMerchantSale(o: any): boolean {
+  return (
+    ACCEPTED_SALE_STATUSES.has(String(o?.status || '')) &&
+    (o?.payment_method === 'cash' || o?.payment_status === 'paid')
+  );
+}
+
 export default function MerchantHomeScreen() {
   const router = useRouter();
   const { profile } = useAuth();
@@ -79,7 +97,7 @@ export default function MerchantHomeScreen() {
 
   const [shopName, setShopName] = useState('ร้านค้า DUMRI');
   const [businessType, setBusinessType] = useState<'food' | 'laundry'>('food');
-  const [isOpen, setIsOpen] = useState(false);
+  const [isOpen, setIsOpen] = useState<boolean | null>(null);
   const [statusPillText, setStatusPillText] = useState('กำลังตรวจเวลาทำการ...');
   const [isWithinScheduledHours, setIsWithinScheduledHours] = useState(true);
   const [deviceTimeLabel, setDeviceTimeLabel] = useState('');
@@ -139,10 +157,33 @@ export default function MerchantHomeScreen() {
       }
       if (!silent) setLoading(true);
       try {
-        // 1. Operating hours + live open status strictly evaluated from device local clock
-        const hours = await MerchantHoursService.getHours(merchantId);
+        // 1. Fetch operating hours + merchant profile first so server manual override & real open state reconcile without red flash
+        const [hours, mProfRes] = await Promise.all([
+          MerchantHoursService.getHours(merchantId),
+          supabase
+            .from('merchant_profiles')
+            .select('shop_name, is_open, manual_override_state, manual_override_window_key, rating_avg, rating_count, business_type, prep_time_min')
+            .eq('user_id', merchantId)
+            .maybeSingle(),
+        ]);
+        const mProf = mProfRes?.data || null;
         setTodayHours(getTodaySchedule(hours));
-        const evalStatus = await MerchantScheduleService.evaluateStatus(merchantId, undefined, hours);
+        const serverOverride = mProf
+          ? {
+              state:
+                mProf.manual_override_state === 'open' || mProf.manual_override_state === 'closed'
+                  ? (mProf.manual_override_state as 'open' | 'closed')
+                  : null,
+              windowKey: mProf.manual_override_window_key || null,
+              isOpen: typeof mProf.is_open === 'boolean' ? mProf.is_open : null,
+            }
+          : undefined;
+        const evalStatus = await MerchantScheduleService.evaluateStatus(
+          merchantId,
+          undefined,
+          hours,
+          serverOverride
+        );
         setIsOpen(evalStatus.isOpen);
         setStatusPillText(evalStatus.statusLabel);
         setIsWithinScheduledHours(evalStatus.isWithinScheduledHours);
@@ -152,11 +193,6 @@ export default function MerchantHomeScreen() {
         let resolvedBizType: 'food' | 'laundry' = 'food';
         let resolvedBasePrepMin = DEFAULT_MERCHANT_PREP_MIN;
         try {
-          const { data: mProf } = await supabase
-            .from('merchant_profiles')
-            .select('shop_name, is_open, rating_avg, rating_count, business_type, prep_time_min')
-            .eq('user_id', merchantId)
-            .maybeSingle();
           if (mProf) {
             if (mProf.shop_name) setShopName(mProf.shop_name);
             resolvedBizType = mProf.business_type === 'laundry' ? 'laundry' : 'food';
@@ -201,9 +237,28 @@ export default function MerchantHomeScreen() {
 
         const now = new Date();
         const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-        const myOrders = await DemoStore.getOrders().then((all) =>
-          all.filter((o) => o.merchant_id === merchantId)
-        );
+        let myOrders: any[] = [];
+        try {
+          const { data: liveOrderRows, error: liveOrderErr } = await supabase
+            .from('orders')
+            .select(
+              'id, order_no, merchant_id, status, payment_method, payment_status, subtotal, merchant_payout, gp_percent, placed_at, accepted_at, delivered_at'
+            )
+            .eq('merchant_id', merchantId)
+            .order('placed_at', { ascending: false })
+            .limit(200);
+          if (!liveOrderErr && Array.isArray(liveOrderRows)) {
+            myOrders = liveOrderRows;
+          } else {
+            myOrders = await DemoStore.getOrders().then((all) =>
+              all.filter((o) => o.merchant_id === merchantId)
+            );
+          }
+        } catch {
+          myOrders = await DemoStore.getOrders().then((all) =>
+            all.filter((o) => o.merchant_id === merchantId)
+          );
+        }
 
         if (resolvedBizType === 'laundry') {
           const laundryOrders = await LaundryService.listMerchantOrders(merchantId);
@@ -242,9 +297,7 @@ export default function MerchantHomeScreen() {
             return t >= startOfToday;
           });
 
-          const validToday = todayList.filter(
-            (o) => o.status !== 'cancelled' && o.status !== 'merchant_rejected'
-          );
+          const validToday = todayList.filter((o) => isConfirmedMerchantSale(o));
           const gross = validToday.reduce((sum, o) => sum + Number(o.subtotal || 0), 0);
           const net = validToday.reduce((sum, o) => {
             if (typeof o.merchant_payout === 'number' && o.merchant_payout > 0) {
@@ -260,7 +313,11 @@ export default function MerchantHomeScreen() {
           setTodayNet(Number(net.toFixed(2)));
           setTodayOrderCount(validToday.length);
 
-          const waiting = myOrders.filter((o) => o.status === 'placed');
+          const waiting = myOrders.filter(
+            (o) =>
+              o.status === 'placed' &&
+              (o.payment_method === 'cash' || o.payment_status === 'paid')
+          );
           setPendingOrders(waiting);
           setCancelledCount(myOrders.filter((o) => o.status === 'merchant_rejected').length);
         }
@@ -334,14 +391,19 @@ export default function MerchantHomeScreen() {
     merchantId: merchantId || undefined,
     onInsert: async (newOrder) => {
       if (!merchantId) return;
-      try {
-        await MerchantPrinterPosService.handleAutoPrintAndPosDispatch(
-          merchantId,
-          newOrder,
-          'on_incoming',
-          shopName
-        );
-      } catch {}
+      const isActionable =
+        newOrder?.status === 'placed' &&
+        (newOrder?.payment_method === 'cash' || newOrder?.payment_status === 'paid');
+      if (isActionable) {
+        try {
+          await MerchantPrinterPosService.handleAutoPrintAndPosDispatch(
+            merchantId,
+            newOrder,
+            'on_incoming',
+            shopName
+          );
+        } catch {}
+      }
       loadShopData(true);
     },
     onUpdate: () => {
@@ -383,7 +445,7 @@ export default function MerchantHomeScreen() {
       );
       return;
     }
-    if (togglingOpen) return;
+    if (togglingOpen || isOpen === null) return;
     const next = !isOpen;
     // When currently CLOSED because device clock is outside operating hours, confirm clearly (GrabMerchant / LINE MAN style)
     if (next && !isWithinScheduledHours) {
@@ -610,25 +672,45 @@ export default function MerchantHomeScreen() {
           <TouchableOpacity
             style={[
               styles.openPill,
-              isOpen ? styles.openPillActive : styles.openPillClosed,
+              isOpen === null
+                ? styles.openPillLoading
+                : isOpen
+                  ? styles.openPillActive
+                  : styles.openPillClosed,
             ]}
             onPress={handleToggleOpen}
             activeOpacity={0.8}
-            disabled={togglingOpen}
+            disabled={togglingOpen || isOpen === null}
           >
             <View
               style={[
                 styles.statusDot,
-                { backgroundColor: isOpen ? MERCHANT_COLORS.emerald : MERCHANT_COLORS.red },
+                {
+                  backgroundColor:
+                    isOpen === null
+                      ? '#94A3B8'
+                      : isOpen
+                        ? MERCHANT_COLORS.emerald
+                        : MERCHANT_COLORS.red,
+                },
               ]}
             />
             <Text
               style={[
                 styles.openPillText,
-                { color: isOpen ? MERCHANT_COLORS.emerald : MERCHANT_COLORS.red },
+                {
+                  color:
+                    isOpen === null
+                      ? '#475569'
+                      : isOpen
+                        ? MERCHANT_COLORS.emerald
+                        : MERCHANT_COLORS.red,
+                },
               ]}
             >
-              {statusPillText || (isOpen ? `เปิดร้าน • ${hoursBadgeText}` : `ปิดร้าน • ${hoursBadgeText}`)}
+              {isOpen === null
+                ? 'กำลังตรวจเวลาทำการ...'
+                : statusPillText || (isOpen ? `เปิดร้าน • ${hoursBadgeText}` : `ปิดร้าน • ${hoursBadgeText}`)}
             </Text>
           </TouchableOpacity>
         </View>
@@ -1066,6 +1148,10 @@ const styles = StyleSheet.create({
   openPillActive: {
     backgroundColor: MERCHANT_COLORS.emeraldBg,
     borderColor: MERCHANT_COLORS.emeraldBorder,
+  },
+  openPillLoading: {
+    backgroundColor: '#F1F5F9',
+    borderColor: '#CBD5E1',
   },
   openPillClosed: {
     backgroundColor: MERCHANT_COLORS.redBg,

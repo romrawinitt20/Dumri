@@ -280,7 +280,12 @@ export class MerchantScheduleService {
   static async evaluateStatus(
     merchantId: number,
     providedSchedule?: MerchantDailySchedule,
-    providedHours?: MerchantDaySchedule[]
+    providedHours?: MerchantDaySchedule[],
+    serverOverride?: {
+      state?: 'open' | 'closed' | null;
+      windowKey?: string | null;
+      isOpen?: boolean | null;
+    }
   ): Promise<{
     isOpen: boolean;
     statusMessage: string;
@@ -297,12 +302,46 @@ export class MerchantScheduleService {
     const clockEval = evaluateMerchantOpenByDeviceClock(hours, now);
     const schedule = providedSchedule || (await this.getSchedule(merchantId));
 
+    // Reconcile local override with authoritative server override when provided
+    const hasServerOverrideArg = serverOverride !== undefined;
+    const effectiveOverrideState = hasServerOverrideArg
+      ? serverOverride?.state === 'open' || serverOverride?.state === 'closed'
+        ? serverOverride.state
+        : 'none'
+      : schedule.manualOverride;
+    const effectiveOverrideWindow = hasServerOverrideArg
+      ? serverOverride?.windowKey || null
+      : schedule.manualOverrideWindowKey || null;
+
+    if (
+      hasServerOverrideArg &&
+      (schedule.manualOverride !== effectiveOverrideState ||
+        (schedule.manualOverrideWindowKey || null) !== effectiveOverrideWindow)
+    ) {
+      const reconciled: MerchantDailySchedule = {
+        ...schedule,
+        manualOverride: effectiveOverrideState,
+        manualOverrideWindowKey: effectiveOverrideWindow,
+      };
+      const serialized = JSON.stringify(reconciled);
+      void AsyncStorage.setItem(this.getStorageKey(merchantId), serialized).catch(() => {});
+      if (typeof window !== 'undefined' && window?.localStorage) {
+        try {
+          window.localStorage.setItem(this.getStorageKey(merchantId), serialized);
+        } catch {}
+      }
+    }
+
+    if (hasServerOverrideArg && typeof serverOverride?.isOpen === 'boolean') {
+      this.lastSyncedDbOpen.set(merchantId, serverOverride.isOpen);
+    }
+
     // Check if an explicit manual override applies strictly to the CURRENT schedule window
     const overrideMatchesCurrentWindow =
-      Boolean(schedule.manualOverrideWindowKey) &&
-      schedule.manualOverrideWindowKey === clockEval.windowKey;
+      Boolean(effectiveOverrideWindow) &&
+      effectiveOverrideWindow === clockEval.windowKey;
 
-    if (overrideMatchesCurrentWindow && schedule.manualOverride === 'closed') {
+    if (overrideMatchesCurrentWindow && effectiveOverrideState === 'closed') {
       void OrderVoiceAlertService.setMerchantOpen(false).catch(() => {});
       if (this.lastSyncedDbOpen.get(merchantId) !== false) {
         void this.syncIsOpenToSupabase(merchantId, false, { throwOnFailure: false });
@@ -320,7 +359,7 @@ export class MerchantScheduleService {
       };
     }
 
-    if (overrideMatchesCurrentWindow && schedule.manualOverride === 'open') {
+    if (overrideMatchesCurrentWindow && effectiveOverrideState === 'open') {
       void OrderVoiceAlertService.setMerchantOpen(true).catch(() => {});
       if (this.lastSyncedDbOpen.get(merchantId) !== true) {
         void this.syncIsOpenToSupabase(merchantId, true, { throwOnFailure: false });

@@ -376,6 +376,10 @@ export default function MerchantTabsLayout() {
           nd.channel_id === 'dumri-orders-alert-v2';
         if (isOrderNotif && currentBizType !== 'laundry') {
           const orderId = Number(nd.order_id || notif?.order_id || 0);
+          if (orderId > 0 && knownOrderIdsRef.current.has(orderId)) {
+            void refreshBadgeAndPoll('food');
+            return;
+          }
           fireFoodIncomingAlert({
             id: orderId || notif?.id || Date.now(),
             order_no: nd.order_no,

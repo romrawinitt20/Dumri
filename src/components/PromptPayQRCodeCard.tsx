@@ -9,16 +9,20 @@ import {
   Platform,
   Alert,
   Share,
-  Linking,
 } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as FileSystemLegacy from 'expo-file-system/legacy';
 import {
   generatePromptPayPayload,
   generateQRCodeDataUri,
   generateQRCodeMatrix,
   generateQRCodeSvg,
 } from '../utils/promptPayQR';
+import { encodeQrMatrixToPngBase64 } from '../utils/qrPngEncoder';
 import { TabIcon } from './TabIcon';
 import { AdminManagementService, type OwnerPersonalBankConfig } from '../services/adminManagementService';
+
+const QR_SAVE_DIR_KEY = 'dumri_qr_save_dir_uri_v1';
 
 export interface PromptPayQRCodeCardProps {
   amount: number;
@@ -41,6 +45,7 @@ export function PromptPayQRCodeCard({
 }: PromptPayQRCodeCardProps) {
   const [copied, setCopied] = useState(false);
   const [downloadSuccess, setDownloadSuccess] = useState(false);
+  const [savingQr, setSavingQr] = useState(false);
   const [copiedAccount, setCopiedAccount] = useState(false);
   const hasExplicitTarget = Boolean(
     promptpayId && promptpayId.trim() && promptpayId.replace(/[^0-9]/g, '') !== '0800000000'
@@ -156,16 +161,19 @@ export function PromptPayQRCodeCard({
   };
 
   const handleDownloadQrImage = async () => {
+    if (savingQr) return;
     if (isPlaceholderAccount || !payload) {
       Alert.alert('ไม่สามารถบันทึก QR ได้', 'ยังไม่ได้ตั้งค่าบัญชีพร้อมเพย์รับเงินจริง');
       return;
     }
-    const safeOrder = String(orderNo || 'order')
-      .replace(/[^A-Za-z0-9_-]/g, '')
-      .slice(0, 24) || 'order';
+    const safeOrder =
+      String(orderNo || 'order')
+        .replace(/[^A-Za-z0-9_-]/g, '')
+        .slice(0, 24) || 'order';
     const amtNum = Number(amount || 0);
     const amtFixed = Number.isFinite(amtNum) && amtNum >= 0.01 ? amtNum.toFixed(2) : '';
     const amtLabel = amtFixed ? Math.round(amtNum).toString() : 'open';
+    const fileStem = `dumri-promptpay-qr-${safeOrder}-${amtLabel}thb`;
 
     if (Platform.OS === 'web' && typeof document !== 'undefined') {
       try {
@@ -192,7 +200,7 @@ export function PromptPayQRCodeCard({
           const pngUrl = canvas.toDataURL('image/png');
           const a = document.createElement('a');
           a.href = pngUrl;
-          a.download = `dumri-promptpay-qr-${safeOrder}-${amtLabel}thb.png`;
+          a.download = `${fileStem}.png`;
           document.body.appendChild(a);
           a.click();
           document.body.removeChild(a);
@@ -205,28 +213,106 @@ export function PromptPayQRCodeCard({
       return;
     }
 
+    setSavingQr(true);
     try {
-      const baseUrl =
-        process.env.EXPO_PUBLIC_SUPABASE_URL || 'https://yenzejmpdxbocgqpvogu.supabase.co';
-      const qs: string[] = [];
-      if (amtFixed) qs.push(`amount=${encodeURIComponent(amtFixed)}`);
-      qs.push(`order=${encodeURIComponent(safeOrder)}`);
-      qs.push(`download=${Platform.OS === 'android' ? '1' : '0'}`);
-      const downloadUrl = `${baseUrl.replace(/\/+$/, '')}/functions/v1/dumri-promptpay-qr?${qs.join('&')}`;
-      await Linking.openURL(downloadUrl);
+      const matrix = qrMatrix.length > 0 ? qrMatrix : generateQRCodeMatrix(payload);
+      const pngBase64 = encodeQrMatrixToPngBase64(matrix, { size: 480, quietZone: 36 });
+
+      if (Platform.OS === 'android') {
+        // Optional future-proof native MediaLibrary save when bundled in a newer APK
+        try {
+          const maybeReq = eval('require');
+          const mediaLib = maybeReq ? maybeReq('expo-media-library') : null;
+          if (mediaLib?.requestPermissionsAsync && mediaLib?.saveToLibraryAsync) {
+            const permRes = await mediaLib.requestPermissionsAsync();
+            if (permRes?.granted && FileSystemLegacy.cacheDirectory) {
+              const cacheUri = `${FileSystemLegacy.cacheDirectory}${fileStem}.png`;
+              await FileSystemLegacy.writeAsStringAsync(cacheUri, pngBase64, {
+                encoding: FileSystemLegacy.EncodingType.Base64,
+              });
+              await mediaLib.saveToLibraryAsync(cacheUri);
+              setDownloadSuccess(true);
+              setTimeout(() => setDownloadSuccess(false), 3500);
+              Alert.alert(
+                'บันทึกรูปภาพ QR Code แล้ว',
+                'บันทึกไฟล์ PNG ลงคลังรูปภาพเรียบร้อย เปิดแอปธนาคารแล้วกด "สแกน → เลือกรูปภาพ" ได้เลยครับ'
+              );
+              return;
+            }
+          }
+        } catch {}
+
+        // Primary OTA-ready Android Gallery save via StorageAccessFramework (100% on-device, zero browser)
+        const writePngToSafDir = async (targetDirUri: string) => {
+          const createdUri = await FileSystemLegacy.StorageAccessFramework.createFileAsync(
+            targetDirUri,
+            fileStem,
+            'image/png'
+          );
+          await FileSystemLegacy.StorageAccessFramework.writeAsStringAsync(createdUri, pngBase64, {
+            encoding: FileSystemLegacy.EncodingType.Base64,
+          });
+          return createdUri;
+        };
+
+        let dirUri = await AsyncStorage.getItem(QR_SAVE_DIR_KEY).catch(() => null);
+        if (dirUri) {
+          try {
+            await writePngToSafDir(dirUri);
+            setDownloadSuccess(true);
+            setTimeout(() => setDownloadSuccess(false), 3500);
+            Alert.alert(
+              'บันทึกรูปภาพ QR Code แล้ว',
+              'บันทึกไฟล์ PNG ลงคลังรูปภาพเรียบร้อย เปิดแอปธนาคารแล้วกด "สแกน → เลือกรูปภาพ" ได้เลยครับ'
+            );
+            return;
+          } catch {
+            await AsyncStorage.removeItem(QR_SAVE_DIR_KEY).catch(() => {});
+            dirUri = null;
+          }
+        }
+
+        const picturesRootUri =
+          FileSystemLegacy.StorageAccessFramework.getUriForDirectoryInRoot('Pictures');
+        const perm = await FileSystemLegacy.StorageAccessFramework.requestDirectoryPermissionsAsync(
+          picturesRootUri
+        );
+        if (!perm.granted || !perm.directoryUri) {
+          Alert.alert(
+            'ยังไม่ได้เลือกโฟลเดอร์บันทึกรูปภาพ',
+            'กดปุ่มบันทึกอีกครั้งแล้วเลือกโฟลเดอร์ Pictures (หรือสร้างโฟลเดอร์ Dumri) เพื่อให้บันทึกลงคลังรูปภาพอัตโนมัติในครั้งถัดไปครับ'
+          );
+          return;
+        }
+        await AsyncStorage.setItem(QR_SAVE_DIR_KEY, perm.directoryUri).catch(() => {});
+        await writePngToSafDir(perm.directoryUri);
+        setDownloadSuccess(true);
+        setTimeout(() => setDownloadSuccess(false), 3500);
+        Alert.alert(
+          'บันทึกรูปภาพ QR Code แล้ว',
+          'บันทึกไฟล์ PNG ลงคลังรูปภาพเรียบร้อย เปิดแอปธนาคารแล้วกด "สแกน → เลือกรูปภาพ" ได้เลยครับ'
+        );
+        return;
+      }
+
+      // iOS: write PNG locally to cache & open native Share sheet ("Save Image" to Photos)
+      const localUri = `${FileSystemLegacy.cacheDirectory}${fileStem}.png`;
+      await FileSystemLegacy.writeAsStringAsync(localUri, pngBase64, {
+        encoding: FileSystemLegacy.EncodingType.Base64,
+      });
+      await Share.share({
+        url: localUri,
+        title: 'PromptPay QR Code',
+      });
       setDownloadSuccess(true);
       setTimeout(() => setDownloadSuccess(false), 3500);
-      Alert.alert(
-        Platform.OS === 'android' ? 'กำลังดาวน์โหลดรูป QR Code' : 'เปิดรูป QR Code แล้ว',
-        Platform.OS === 'android'
-          ? 'ไฟล์ภาพ PNG จะถูกบันทึกลงโฟลเดอร์ Download / อัลบั้มรูป จากนั้นเปิดแอปธนาคารแล้วกด "สแกน → เลือกรูปภาพ" ได้เลยครับ'
-          : 'แตะค้างที่รูป QR Code หรือกดปุ่มแชร์แล้วเลือก "บันทึกรูปภาพ" จากนั้นเปิดแอปธนาคารเพื่อสแกนจ่ายได้เลยครับ'
-      );
     } catch {
       Alert.alert(
-        'ไม่สามารถเปิดลิงก์ดาวน์โหลดได้',
-        'กรุณาตรวจสอบการเชื่อมต่ออินเทอร์เน็ต หรือแคปเจอร์หน้าจอเพื่อสแกนจ่ายในแอปธนาคารชั่วคราวครับ'
+        'ไม่สามารถบันทึกรูปภาพ QR ได้',
+        'กรุณาลองกดบันทึกอีกครั้ง หรือแคปเจอร์หน้าจอนี้เพื่อสแกนจ่ายในแอปธนาคารได้ทันทีครับ'
       );
+    } finally {
+      setSavingQr(false);
     }
   };
 
@@ -387,12 +473,21 @@ export function PromptPayQRCodeCard({
       {showSaveButton && (
         <View style={styles.actionRow}>
           <TouchableOpacity
-            style={[styles.saveImageBtn, downloadSuccess && styles.saveImageBtnSuccess]}
+            style={[
+              styles.saveImageBtn,
+              downloadSuccess && styles.saveImageBtnSuccess,
+              savingQr && { opacity: 0.7 },
+            ]}
             onPress={handleDownloadQrImage}
+            disabled={savingQr}
             activeOpacity={0.85}
           >
             <Text style={styles.saveImageBtnText}>
-              {downloadSuccess ? '✓ บันทึกรูปภาพแล้ว' : '💾 บันทึกรูปภาพ QR Code'}
+              {savingQr
+                ? 'กำลังบันทึกรูปภาพ...'
+                : downloadSuccess
+                  ? '✓ บันทึกรูปภาพแล้ว'
+                  : '💾 บันทึกรูปภาพ QR Code'}
             </Text>
           </TouchableOpacity>
         </View>

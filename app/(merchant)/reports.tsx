@@ -287,6 +287,24 @@ function CleanDonutChart({
   );
 }
 
+const ACCEPTED_SALE_STATUSES = new Set([
+  'merchant_confirmed',
+  'merchant_accepted',
+  'preparing',
+  'ready_for_pickup',
+  'rider_assigned',
+  'picked_up',
+  'delivering',
+  'delivered',
+]);
+
+function isConfirmedMerchantSale(o: any): boolean {
+  return (
+    ACCEPTED_SALE_STATUSES.has(String(o?.status || '')) &&
+    (o?.payment_method === 'cash' || o?.payment_status === 'paid')
+  );
+}
+
 export default function MerchantReportsScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ mode?: string }>();
@@ -355,12 +373,67 @@ export default function MerchantReportsScreen() {
       return;
     }
     try {
-      const allOrders = await DemoStore.getOrders();
-      const validOrders = allOrders.filter(
-        (o) =>
-          o.merchant_id === merchantId &&
-          o.status !== 'cancelled' &&
-          o.status !== 'merchant_rejected'
+      let sourceOrders: DemoOrder[] = [];
+      try {
+        const { data: liveRows, error: liveErr } = await supabase
+          .from('orders')
+          .select(
+            'id, order_no, customer_id, merchant_id, rider_id, status, delivery_mode, payment_method, payment_status, subtotal, delivery_fee, platform_fee, total_amount, gp_percent, gp_amount, merchant_payout, rider_payout, placed_at, accepted_at, delivered_at, contact_phone, order_items(item_name, quantity, unit_price, line_total)'
+          )
+          .eq('merchant_id', merchantId)
+          .order('placed_at', { ascending: false })
+          .limit(300);
+        if (!liveErr && Array.isArray(liveRows)) {
+          sourceOrders = liveRows.map((row: any) => ({
+            id: Number(row.id),
+            order_no: String(row.order_no || row.id),
+            customer_id: Number(row.customer_id || 0),
+            customer_phone: String(row.contact_phone || ''),
+            customer_name: row.customer_id ? `ลูกค้า #${row.customer_id}` : 'ลูกค้า',
+            merchant_id: Number(row.merchant_id || merchantId),
+            rider_id: row.rider_id ? Number(row.rider_id) : null,
+            status: row.status,
+            delivery_mode: row.delivery_mode || 'delivery',
+            payment_method: row.payment_method,
+            payment_status: row.payment_status,
+            subtotal: Number(row.subtotal || 0),
+            delivery_fee: Number(row.delivery_fee || 0),
+            platform_fee: Number(row.platform_fee || 0),
+            total_amount: Number(row.total_amount || 0),
+            gp_percent: row.gp_percent !== null && row.gp_percent !== undefined ? Number(row.gp_percent) : undefined,
+            gp_amount: row.gp_amount !== null && row.gp_amount !== undefined ? Number(row.gp_amount) : undefined,
+            merchant_payout:
+              row.merchant_payout !== null && row.merchant_payout !== undefined
+                ? Number(row.merchant_payout)
+                : undefined,
+            rider_payout:
+              row.rider_payout !== null && row.rider_payout !== undefined
+                ? Number(row.rider_payout)
+                : undefined,
+            placed_at: row.placed_at || new Date().toISOString(),
+            accepted_at: row.accepted_at || undefined,
+            completed_at: row.delivered_at || undefined,
+            items: Array.isArray(row.order_items)
+              ? row.order_items.map((it: any) => ({
+                  name: String(it.item_name || 'เมนูอาหาร'),
+                  quantity: Number(it.quantity || 1),
+                  price: Number(
+                    it.unit_price ??
+                      (Number(it.quantity || 1) > 0
+                        ? Number(it.line_total || 0) / Number(it.quantity || 1)
+                        : 0)
+                  ),
+                }))
+              : [],
+          })) as DemoOrder[];
+        } else {
+          sourceOrders = await DemoStore.getOrders();
+        }
+      } catch {
+        sourceOrders = await DemoStore.getOrders();
+      }
+      const validOrders = sourceOrders.filter(
+        (o) => Number(o.merchant_id) === merchantId && isConfirmedMerchantSale(o)
       );
       setOrders(validOrders);
       try {
