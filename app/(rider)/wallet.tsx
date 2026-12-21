@@ -28,6 +28,7 @@ import {
   type PlatformPromptPayTarget,
   type RiderCreditTopupRequest,
   type RiderCreditTransaction,
+  type RiderCreditWalletSnapshot,
 } from '../../src/services/riderCreditWalletService';
 import {
   ClaimsAccountingService,
@@ -86,8 +87,9 @@ export default function RiderWalletScreen() {
   const [topUpRefNote, setTopUpRefNote] = useState('');
   const [submittingTopUp, setSubmittingTopUp] = useState(false);
 
-  // Dual-Wallet State (Grab / LINE MAN Credit Wallet)
+  // Dual-Wallet State (Option 1 Hybrid Credit Wallet: float + today transfer + auto-offset + 24h lock)
   const [creditBalance, setCreditBalance] = useState(0);
+  const [creditPolicy, setCreditPolicy] = useState<RiderCreditWalletSnapshot | null>(null);
   const [creditTransactions, setCreditTransactions] = useState<RiderCreditTransaction[]>([]);
   const [topupRequests, setTopupRequests] = useState<RiderCreditTopupRequest[]>([]);
   const [claimPayouts, setClaimPayouts] = useState<ClaimPayoutItem[]>([]);
@@ -193,10 +195,11 @@ export default function RiderWalletScreen() {
       const reviewSummary = await DemoStore.getRiderReviewSummary(riderId);
       setRiderReview(reviewSummary);
 
-      // 5. Load Dual-Wallet Credit Balance, Transactions & Top-Up Requests from Supabase Cloud
+      // 5. Load Dual-Wallet Credit Balance, Policy, Transactions & Top-Up Requests from Supabase Cloud
       try {
         const creditSnap = await RiderCreditWalletService.getCreditWallet(riderId);
         setCreditBalance(creditSnap.creditBalance || 0);
+        setCreditPolicy(creditSnap);
         setCreditTransactions(creditSnap.transactions || []);
         setTopupRequests(creditSnap.topupRequests || []);
         if (creditSnap.platformPromptPay) {
@@ -334,11 +337,50 @@ export default function RiderWalletScreen() {
     }
   };
 
+  const handleOpenWithdraw = () => {
+    if (creditBalance < 0) {
+      const debt = Math.abs(creditBalance);
+      showAlert(
+        '🔒 กรุณาเคลียร์ยอดค้างส่งก่อนถอนเงิน',
+        `ขณะนี้คุณมียอดเงินสดค้างส่งคืนระบบ ฿${debt.toLocaleString(undefined, { minimumFractionDigits: 2 })}\n\nกรุณาโอนคืนผ่าน QR พร้อมเพย์ หรือโยกเงินจากกระเป๋ารายได้มาหักกลบให้เป็น ฿0 ก่อนแจ้งถอนเงินครับ`,
+        [
+          { text: 'ปิด', style: 'cancel' },
+          ...(balance > 0
+            ? [
+                {
+                  text: 'โยกจากรายได้ (0฿)',
+                  onPress: () => {
+                    setTransferAmount(String(Math.min(balance, Math.ceil(debt))));
+                    setShowTransferModal(true);
+                  },
+                },
+              ]
+            : []),
+          {
+            text: 'โอนคืนผ่าน QR',
+            onPress: () => {
+              setTopUpAmount(String(Math.max(1, Math.ceil(debt))));
+              setShowTopUpModal(true);
+            },
+          },
+        ]
+      );
+      return;
+    }
+    setShowWithdrawModal(true);
+  };
+
   const handleSubmitTopUp = async () => {
     if (!riderId) return;
     const num = Number(topUpAmount);
-    if (!Number.isFinite(num) || num < 20 || num > 50000) {
-      showAlert('จำนวนเงินไม่ถูกต้อง', 'กรุณาระบุยอดเติมเครดิตตั้งแต่ ฿20 ถึง ฿50,000 บาทครับ');
+    const minAmt = creditBalance < 0 ? 1 : 20;
+    if (!Number.isFinite(num) || num < minAmt || num > 50000) {
+      showAlert(
+        'จำนวนเงินไม่ถูกต้อง',
+        creditBalance < 0
+          ? 'กรุณาระบุยอดโอนคืนตั้งแต่ ฿1 ถึง ฿50,000 บาทครับ'
+          : 'กรุณาระบุยอดเติมเครดิตตั้งแต่ ฿20 ถึง ฿50,000 บาทครับ'
+      );
       return;
     }
     if (!topUpSlipUri) {
@@ -347,7 +389,7 @@ export default function RiderWalletScreen() {
     }
     try {
       setSubmittingTopUp(true);
-      const created = await RiderCreditWalletService.submitTopupRequest({
+      const res = await RiderCreditWalletService.submitTopupRequest({
         riderId,
         riderName: profile?.full_name || 'ไรเดอร์ DUMRI',
         riderPhone: profile?.phone || '',
@@ -361,10 +403,21 @@ export default function RiderWalletScreen() {
       setTopUpSlipBase64(null);
       setTopUpRefNote('');
       await loadWalletData();
-      showAlert(
-        'ส่งคำขอเติมเครดิตสำเร็จ! 💳',
-        `รหัสคำขอ: ${created.request_code}\nยอดเติม: ฿${num.toLocaleString()}\n\nระบบตรวจสอบลายนิ้วมือสลิปกันซ้ำเรียบร้อยแล้ว แอดมินจะอนุมัติเติมเข้ากระเป๋าเครดิตให้ทันทีที่ตรวจยอดครับ`
-      );
+      if (res.autoVerified) {
+        showAlert(
+          '✅ ตรวจสลิปอัตโนมัติผ่านแล้ว!',
+          `เติมเครดิตทันที +฿${num.toLocaleString()} เรียบร้อยแล้ว${
+            res.newCreditBalance !== undefined
+              ? `\nยอดเครดิตคงเหลือใหม่: ฿${Number(res.newCreditBalance).toLocaleString()}`
+              : ''
+          }\n(รหัสอ้างอิง: ${res.request.request_code})`
+        );
+      } else {
+        showAlert(
+          'ส่งคำขอเติมเครดิตสำเร็จ! 💳',
+          `รหัสคำขอ: ${res.request.request_code}\nยอดเติม: ฿${num.toLocaleString()}\n\nระบบตรวจสอบสลิปกันซ้ำเรียบร้อยแล้ว และแจ้งเตือนแอดมินเพื่ออนุมัติเติมเข้ากระเป๋าเครดิตให้ทันทีครับ`
+        );
+      }
     } catch (err: any) {
       showAlert('ส่งคำขอเติมเครดิตไม่สำเร็จ', err?.message || 'กรุณาลองใหม่อีกครั้ง');
     } finally {
@@ -475,7 +528,88 @@ export default function RiderWalletScreen() {
             </Text>
           </View>
         )}
-        {/* DUAL WALLET 1: Credit Wallet for Cash Orders (Grab / LINE MAN Standard) */}
+        {/* Option 1 Debt Alert Banner (when creditBalance < 0) */}
+        {creditBalance < 0 && (
+          <View
+            style={{
+              backgroundColor: creditPolicy?.isDebtOverdue ? '#FEF2F2' : '#FFFBEB',
+              borderWidth: 1.5,
+              borderColor: creditPolicy?.isDebtOverdue ? '#EF4444' : '#F59E0B',
+              borderRadius: 14,
+              padding: 14,
+              marginBottom: 12,
+              gap: 8,
+            }}
+          >
+            <Text
+              style={{
+                fontSize: 13.5,
+                fontWeight: '900',
+                color: creditPolicy?.isDebtOverdue ? '#991B1B' : '#92400E',
+              }}
+            >
+              {creditPolicy?.isDebtOverdue
+                ? `🔒 บัญชีถูกล็อกชั่วคราว — ค้างส่งเงินสด ฿${Math.abs(creditBalance).toLocaleString(undefined, { minimumFractionDigits: 2 })} เกิน ${creditPolicy.lockHours || 24} ชม.`
+                : `⚠️ ยอดเงินสดค้างส่งคืนระบบ ฿${Math.abs(creditBalance).toLocaleString(undefined, { minimumFractionDigits: 2 })}`}
+            </Text>
+            <Text
+              style={{
+                fontSize: 11.5,
+                color: creditPolicy?.isDebtOverdue ? '#7F1D1D' : '#78350F',
+                lineHeight: 17,
+              }}
+            >
+              {creditPolicy?.debtOverdueAt
+                ? `ครบกำหนดเคลียร์ก่อน ${new Date(creditPolicy.debtOverdueAt).toLocaleString('th-TH', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} น. • `
+                : ''}
+              งานพร้อมเพย์จะหักกลบยอดนี้ให้อัตโนมัติ หรือโอนคืนผ่าน QR / โยกจากรายได้ได้ทันที (ปลดล็อกเปิดรับงานอัตโนมัติ)
+            </Text>
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <TouchableOpacity
+                style={{
+                  flex: 1.1,
+                  backgroundColor: creditPolicy?.isDebtOverdue ? '#DC2626' : '#0F172A',
+                  paddingVertical: 10,
+                  borderRadius: 9,
+                  alignItems: 'center',
+                }}
+                onPress={() => {
+                  setTopUpAmount(String(Math.max(1, Math.ceil(Math.abs(creditBalance)))));
+                  setShowTopUpModal(true);
+                }}
+                activeOpacity={0.85}
+              >
+                <Text style={{ color: '#FFFFFF', fontWeight: '900', fontSize: 12 }}>
+                  โอนคืนผ่าน QR (ตรวจออโต้)
+                </Text>
+              </TouchableOpacity>
+              {balance > 0 && (
+                <TouchableOpacity
+                  style={{
+                    flex: 1,
+                    backgroundColor: '#FFFFFF',
+                    borderWidth: 1,
+                    borderColor: '#D97706',
+                    paddingVertical: 10,
+                    borderRadius: 9,
+                    alignItems: 'center',
+                  }}
+                  onPress={() => {
+                    setTransferAmount(String(Math.min(balance, Math.ceil(Math.abs(creditBalance)))));
+                    setShowTransferModal(true);
+                  }}
+                  activeOpacity={0.85}
+                >
+                  <Text style={{ color: '#92400E', fontWeight: '900', fontSize: 12 }}>
+                    โยกจากรายได้มาเคลียร์ (0฿)
+                  </Text>
+                </TouchableOpacity>
+              )}
+            </View>
+          </View>
+        )}
+
+        {/* DUAL WALLET 1: Credit Wallet for Cash Orders (Option 1 Hybrid) */}
         <View
           style={[
             styles.balanceCard,
@@ -497,12 +631,40 @@ export default function RiderWalletScreen() {
             </View>
           </View>
 
-          <Text style={{ fontSize: 34, fontWeight: '900', color: '#FFFFFF', marginVertical: 4 }}>
-            ฿{creditBalance.toLocaleString()}
+          <Text style={{ fontSize: 34, fontWeight: '900', color: creditBalance < 0 ? '#FCA5A5' : '#FFFFFF', marginVertical: 4 }}>
+            {creditBalance < 0 ? '-' : ''}฿{Math.abs(creditBalance).toLocaleString()}
           </Text>
 
+          {/* Compact Option 1 Float Metrics */}
+          <View
+            style={{
+              flexDirection: 'row',
+              width: '100%',
+              gap: 8,
+              marginBottom: 10,
+            }}
+          >
+            <View style={{ flex: 1, backgroundColor: '#1E293B', borderRadius: 10, paddingVertical: 8, paddingHorizontal: 10 }}>
+              <Text style={{ fontSize: 10, color: '#94A3B8', fontWeight: '700' }}>วงเงินติดลบฉุกเฉิน</Text>
+              <Text style={{ fontSize: 14, color: '#FDE047', fontWeight: '900', marginTop: 2 }}>
+                -฿{Number(creditPolicy?.negativeLimit ?? 300).toLocaleString()}
+              </Text>
+            </View>
+            <View style={{ flex: 1, backgroundColor: '#1E293B', borderRadius: 10, paddingVertical: 8, paddingHorizontal: 10 }}>
+              <Text style={{ fontSize: 10, color: '#94A3B8', fontWeight: '700' }}>รับงานเงินสดได้อีก</Text>
+              <Text style={{ fontSize: 14, color: (creditPolicy?.effectiveAvailableCredit ?? 300) > 0 ? '#4ADE80' : '#FCA5A5', fontWeight: '900', marginTop: 2 }}>
+                ฿{Math.max(0, Number(creditPolicy?.effectiveAvailableCredit ?? (creditBalance + 300))).toLocaleString()}
+              </Text>
+            </View>
+          </View>
+          {(creditPolicy?.activeCashReserved || 0) > 0 && (
+            <Text style={{ fontSize: 11, color: '#FCD34D', marginBottom: 8, fontWeight: '700' }}>
+              ⏳ กันวงเงินงานเงินสดที่ถืออยู่: ฿{Number(creditPolicy?.activeCashReserved || 0).toLocaleString()}
+            </Text>
+          )}
+
           <Text style={{ fontSize: 11.5, color: '#CBD5E1', textAlign: 'center', lineHeight: 17, marginBottom: 12 }}>
-            ไม่ต้องควักเงินสดจ่ายหน้าร้าน • ระบบหักค่าอาหาร+ค่าระบบลูกค้าจากเครดิตเมื่อปิดงานเงินสด แล้วโอนให้ร้านรอบ T+1 (ไรเดอร์เก็บเงินสดลูกค้าเต็มมือ รับค่ารอบ 100%)
+            โยกค่ารอบวันนี้ได้ทันที (0฿) • ติดลบฉุกเฉินได้ตามวงเงิน • ค่ารอบงานโอนหักกลบหนี้อัตโนมัติ
           </Text>
 
           <View style={{ flexDirection: 'row', gap: 10, width: '100%' }}>
@@ -514,11 +676,16 @@ export default function RiderWalletScreen() {
                 borderRadius: 10,
                 alignItems: 'center',
               }}
-              onPress={() => setShowTopUpModal(true)}
+              onPress={() => {
+                if (creditBalance < 0) {
+                  setTopUpAmount(String(Math.max(1, Math.ceil(Math.abs(creditBalance)))));
+                }
+                setShowTopUpModal(true);
+              }}
               activeOpacity={0.85}
             >
               <Text style={{ color: '#0F172A', fontWeight: '900', fontSize: 13 }} numberOfLines={1}>
-                ➕ เติมเครดิต (พร้อมเพย์)
+                {creditBalance < 0 ? '💳 โอนคืน/เติมเครดิต (QR)' : '➕ เติมเครดิต (พร้อมเพย์)'}
               </Text>
             </TouchableOpacity>
 
@@ -533,7 +700,11 @@ export default function RiderWalletScreen() {
                 alignItems: 'center',
               }}
               onPress={() => {
-                setTransferAmount(balance > 0 ? String(Math.min(balance, 300)) : '');
+                const defaultAmt =
+                  creditBalance < 0
+                    ? Math.min(balance, Math.ceil(Math.abs(creditBalance)))
+                    : Math.min(balance, 300);
+                setTransferAmount(defaultAmt > 0 ? String(defaultAmt) : '');
                 setShowTransferModal(true);
               }}
               activeOpacity={0.85}
@@ -647,13 +818,20 @@ export default function RiderWalletScreen() {
             </Text>
           </View>
 
+          {creditBalance < 0 && (
+            <Text style={{ fontSize: 11.5, fontWeight: '800', color: '#DC2626', marginTop: 10, textAlign: 'center' }}>
+              🔒 กรุณาเคลียร์ยอดค้างส่ง ฿{Math.abs(creditBalance).toLocaleString(undefined, { minimumFractionDigits: 2 })} ก่อนแจ้งถอนเงินรายได้
+            </Text>
+          )}
           <View style={{ flexDirection: 'row', gap: 10, marginTop: 14 }}>
             <TouchableOpacity
-              style={[styles.withdrawBtn, { flex: 1 }]}
-              onPress={() => setShowWithdrawModal(true)}
+              style={[styles.withdrawBtn, { flex: 1 }, creditBalance < 0 && { opacity: 0.65 }]}
+              onPress={handleOpenWithdraw}
               activeOpacity={0.85}
             >
-              <Text style={styles.withdrawBtnText} numberOfLines={1}>💸 แจ้งถอนเงิน (พร้อมเพย์)</Text>
+              <Text style={styles.withdrawBtnText} numberOfLines={1}>
+                {creditBalance < 0 ? '🔒 เคลียร์ยอดก่อนถอนเงิน' : '💸 แจ้งถอนเงิน (พร้อมเพย์)'}
+              </Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -1059,7 +1237,11 @@ export default function RiderWalletScreen() {
                 สแกนโอนเข้าบัญชีกลาง DUMRI แล้วแนบสลิปจริง ระบบเช็กสลิปซ้ำอัตโนมัติ (ห้ามใช้สลิปเดิมซ้ำ)
               </Text>
 
-              <Text style={styles.inputLabel}>เลือกหรือระบุยอดเงินที่ต้องการเติม (฿20 – ฿50,000)</Text>
+              <Text style={styles.inputLabel}>
+                {creditBalance < 0
+                  ? 'เลือกหรือระบุยอดโอนคืนค้างส่ง / เติมเครดิต (฿1 – ฿50,000)'
+                  : 'เลือกหรือระบุยอดเงินที่ต้องการเติม (฿20 – ฿50,000)'}
+              </Text>
               <TextInput
                 style={styles.modalInput}
                 placeholder="เช่น 300"
@@ -1070,9 +1252,12 @@ export default function RiderWalletScreen() {
               />
 
               <View style={styles.quickAmountRow}>
-                {[100, 300, 500, 1000].map((amt) => (
+                {(creditBalance < 0
+                  ? [Math.max(1, Math.ceil(Math.abs(creditBalance))), 100, 300, 500]
+                  : [100, 300, 500, 1000]
+                ).map((amt, idx) => (
                   <TouchableOpacity
-                    key={amt}
+                    key={`${amt}-${idx}`}
                     style={[
                       styles.quickAmtBtn,
                       Number(topUpAmount) === amt && { backgroundColor: '#FACC15', borderColor: '#CA8A04' },
@@ -1085,13 +1270,13 @@ export default function RiderWalletScreen() {
                         Number(topUpAmount) === amt && { color: '#0F172A', fontWeight: '900' },
                       ]}
                     >
-                      ฿{amt}
+                      {creditBalance < 0 && idx === 0 ? `เคลียร์ ฿${amt}` : `฿${amt}`}
                     </Text>
                   </TouchableOpacity>
                 ))}
               </View>
 
-              {Number(topUpAmount) >= 20 && (
+              {Number(topUpAmount) >= (creditBalance < 0 ? 1 : 20) && (
                 <View style={{ marginVertical: 10 }}>
                   <PromptPayQRCodeCard
                     amount={Number(topUpAmount)}
@@ -1187,7 +1372,7 @@ export default function RiderWalletScreen() {
           <View style={styles.modalCard}>
             <Text style={styles.modalTitle}>🔄 โยกเงินจากรายได้ → กระเป๋าเครดิต</Text>
             <Text style={styles.modalSubtitle}>
-              โอนย้ายทันที ฟรีค่าธรรมเนียม 0฿ ใช้รับงานเงินสดได้ทันที (ยอดรายได้คงเหลือ: ฿{balance.toLocaleString()})
+              โอนย้ายทันที ฟรีค่าธรรมเนียม 0฿ ใช้รับงานเงินสดได้ทันที (ยอดพร้อมโยกทันที รวมค่ารอบวันนี้: ฿{balance.toLocaleString()})
             </Text>
 
             <Text style={styles.inputLabel}>จำนวนเงินที่ต้องการโยก (บาท)</Text>

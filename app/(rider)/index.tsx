@@ -41,7 +41,10 @@ import {
   ALERT_RIDER_READY_VOICE_TEXT,
 } from '../../src/services/orderVoiceAlertService';
 import { RiderProfileService } from '../../src/services/riderProfileService';
-import { RiderCreditWalletService } from '../../src/services/riderCreditWalletService';
+import {
+  RiderCreditWalletService,
+  type RiderCreditWalletSnapshot,
+} from '../../src/services/riderCreditWalletService';
 import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
 import {
   formatClockHHMM,
@@ -109,6 +112,25 @@ export default function RiderHomeScreen() {
     average: 0,
     count: 0,
   });
+  const [creditSnapshot, setCreditSnapshot] = useState<RiderCreditWalletSnapshot | null>(null);
+
+  const refreshCreditSnapshot = useCallback(async () => {
+    if (!riderId) return null;
+    try {
+      const snap = await RiderCreditWalletService.getCreditWallet(riderId);
+      setCreditSnapshot(snap);
+      if (snap?.isDebtOverdue) {
+        setIsOnline(false);
+        AsyncStorage.setItem('dumri_rider_is_online', 'false').catch(() => {});
+        if (Platform.OS === 'web' && typeof window !== 'undefined' && window.localStorage) {
+          window.localStorage.setItem('dumri_rider_is_online', 'false');
+        }
+      }
+      return snap;
+    } catch {
+      return null;
+    }
+  }, [riderId]);
 
   useFocusEffect(
     useCallback(() => {
@@ -116,8 +138,9 @@ export default function RiderHomeScreen() {
         DemoStore.getRiderReviewSummary(riderId)
           .then((rev) => setRiderReview({ average: rev.average, count: rev.count }))
           .catch(() => {});
+        void refreshCreditSnapshot();
       }
-    }, [riderId])
+    }, [riderId, refreshCreditSnapshot])
   );
   const activeJobsCountRef = useRef<number>(0);
   const dismissedJobIds = useRef<Set<number>>(new Set());
@@ -451,6 +474,10 @@ export default function RiderHomeScreen() {
       DemoStore.getRiderReviewSummary(riderId)
         .then((rev) => setRiderReview({ average: rev.average, count: rev.count }))
         .catch(() => {});
+      const latestCredit = await refreshCreditSnapshot();
+      if (latestCredit?.isDebtOverdue) {
+        currentOnlineState = false;
+      }
 
       // 4. Keep Supabase in sync with rider's sovereign choice
       try {
@@ -554,11 +581,29 @@ export default function RiderHomeScreen() {
         return available;
       });
 
-      // Instant Pop-up: Only offer to rider if online and NOT at capacity (< 3 jobs)
-      if (isOnline && available.length > 0 && !isRiderAtCapacity) {
-        const topJob = available.find(
-          (j) => !dismissedJobIds.current.has(j.id) && !acceptedJobIdsRef.current.has(j.id)
-        );
+      // Instant Pop-up: Only offer to rider if online, not overdue-locked, and NOT at capacity (< 3 jobs)
+      if (isOnline && !creditSnapshot?.isDebtOverdue && available.length > 0 && !isRiderAtCapacity) {
+        const topJob = available.find((j) => {
+          if (dismissedJobIds.current.has(j.id) || acceptedJobIdsRef.current.has(j.id)) return false;
+          if (creditSnapshot && j.payment_method === 'cash') {
+            const matchedOrder = ordersById.get(Number(j.id));
+            const req = RiderCreditWalletService.calculateRequiredCashCredit({
+              paymentMethod: j.payment_method,
+              serviceType: (matchedOrder as any)?.service_type || j.order_type || 'food',
+              subtotal: matchedOrder?.subtotal ?? j.total_amount,
+              platformFee: matchedOrder?.platform_fee ?? 2,
+            });
+            const check = RiderCreditWalletService.evaluateCashAcceptance({
+              balance: creditSnapshot.creditBalance,
+              negativeLimit: creditSnapshot.negativeLimit,
+              activeCashReserved: creditSnapshot.activeCashReserved,
+              requiredCredit: req,
+              isDebtOverdue: creditSnapshot.isDebtOverdue,
+            });
+            if (!check.allowed) return false;
+          }
+          return true;
+        });
         if (topJob && !incomingJobAlertRef.current && !foodReadyAlert) {
           setIncomingJobAlert(topJob);
           OrderVoiceAlertService.triggerRiderJobAlert(topJob).catch(() => {});
@@ -582,9 +627,35 @@ export default function RiderHomeScreen() {
 
   const toggleOnline = async (val: boolean) => {
     if (!riderId) return;
-    setIsOnline(val);
     setUpdating(true);
+    let serverRejected = false;
     try {
+      // Authoritative server check FIRST when going online (enforces 24h debt lock & KYC)
+      if (val) {
+        const { error: rpcErr } = await supabase.rpc('fn_rider_set_online', { p_is_online: true });
+        if (rpcErr) {
+          const msg = String(rpcErr.message || '');
+          if (/ถูกล็อก|ค้างส่ง|24 ชั่วโมง|ชั่วโมง|ไม่อนุมัติ|ยังไม่ได้รับอนุมัติ/i.test(msg)) {
+            serverRejected = true;
+            setIsOnline(false);
+            await AsyncStorage.setItem('dumri_rider_is_online', 'false');
+            if (Platform.OS === 'web' && typeof window !== 'undefined' && window.localStorage) {
+              window.localStorage.setItem('dumri_rider_is_online', 'false');
+            }
+            showAlert(
+              '🔒 ไม่สามารถเปิดรับงานได้',
+              msg,
+              [
+                { text: 'ปิด', style: 'cancel' },
+                { text: 'ไปเคลียร์ยอด →', onPress: () => router.push('/(rider)/wallet') },
+              ]
+            );
+            return;
+          }
+        }
+      }
+
+      setIsOnline(val);
       // 1. Persist rider's sovereign choice to local storage
       await AsyncStorage.setItem('dumri_rider_is_online', val ? 'true' : 'false');
       await AsyncStorage.setItem('dumri_rider_tracking_active', val ? 'true' : 'false');
@@ -610,14 +681,17 @@ export default function RiderHomeScreen() {
         console.warn('Direct Supabase rider_profiles update note:', errDb);
       }
 
-      // 4. Secondary sync via RPC (if authenticated)
-      try {
-        await supabase.rpc('fn_rider_set_online', { p_is_online: val });
-      } catch {}
+      // 4. Secondary sync via RPC when going offline
+      if (!val) {
+        try {
+          await supabase.rpc('fn_rider_set_online', { p_is_online: false });
+        } catch {}
+      }
     } catch (err: any) {
       console.warn('Toggle online fallback:', err.message);
     } finally {
       setUpdating(false);
+      if (serverRejected) return;
       if (val) {
         await refreshLocation();
         await loadAvailableJobs();
@@ -666,36 +740,50 @@ export default function RiderHomeScreen() {
         return;
       }
 
-      // Grab/LINE MAN Dual-Wallet Guard: Verify Credit Wallet balance before accepting Cash orders
+      // Option 1 Hybrid Credit Guard: Verify Credit + Negative Float - Active Cash Reserved (and 24h lock)
       const targetOrderObj = latestOrders.find((o) => o.id === orderId);
-      if (targetOrderObj && targetOrderObj.payment_method === 'cash') {
-        const requiredCredit = RiderCreditWalletService.calculateRequiredCashCredit({
-          paymentMethod: targetOrderObj.payment_method,
-          serviceType: (targetOrderObj as any).service_type || (targetOrderObj as any).order_type || 'food',
-          subtotal: targetOrderObj.subtotal,
-          platformFee: targetOrderObj.platform_fee,
+      const requiredCredit = targetOrderObj
+        ? RiderCreditWalletService.calculateRequiredCashCredit({
+            paymentMethod: targetOrderObj.payment_method,
+            serviceType: (targetOrderObj as any).service_type || (targetOrderObj as any).order_type || 'food',
+            subtotal: targetOrderObj.subtotal,
+            platformFee: targetOrderObj.platform_fee,
+          })
+        : 0;
+      try {
+        const cw = await RiderCreditWalletService.getCreditWallet(riderId);
+        setCreditSnapshot(cw);
+        const evalRes = RiderCreditWalletService.evaluateCashAcceptance({
+          balance: cw.creditBalance,
+          negativeLimit: cw.negativeLimit,
+          activeCashReserved: cw.activeCashReserved,
+          requiredCredit,
+          isDebtOverdue: cw.isDebtOverdue,
         });
-        if (requiredCredit > 0) {
-          try {
-            const cw = await RiderCreditWalletService.getCreditWallet(riderId);
-            if (cw.creditBalance < requiredCredit) {
-              showAlert(
-                'เครดิตในกระเป๋ารับงานไม่เพียงพอ 💳',
-                `งานเงินสดนี้ต้องใช้เครดิตอย่างน้อย ฿${requiredCredit.toLocaleString()} (ยอดเครดิตคงเหลือของคุณ ฿${cw.creditBalance.toLocaleString()})\n\nกรุณาเติมเครดิตผ่านพร้อมเพย์ หรือโยกเงินจากกระเป๋ารายได้ (ฟรี 0฿) ก่อนรับงานเงินสดครับ`,
-                [
-                  { text: 'ปิด', style: 'cancel' },
-                  {
-                    text: 'ไปหน้าเติมเครดิต →',
-                    onPress: () => router.push('/(rider)/wallet'),
-                  },
-                ]
-              );
-              return;
-            }
-          } catch (creditErr) {
-            console.warn('Credit wallet pre-check skipped (server RPC will enforce):', creditErr);
+        if (!evalRes.allowed) {
+          if (evalRes.reason === 'debt_overdue') {
+            showAlert(
+              '🔒 บัญชีถูกล็อกชั่วคราว',
+              `มียอดเงินสดค้างส่ง ฿${Math.abs(cw.creditBalance).toLocaleString()} เกิน ${cw.lockHours || 24} ชม. กรุณาโอนคืนผ่าน QR หรือโยกจากรายได้เพื่อปลดล็อกรับงานทันทีครับ`,
+              [
+                { text: 'ปิด', style: 'cancel' },
+                { text: 'ไปเคลียร์ยอด →', onPress: () => router.push('/(rider)/wallet') },
+              ]
+            );
+          } else {
+            showAlert(
+              'วงเงินรับงานเงินสดไม่เพียงพอ 💳',
+              `งานเงินสดนี้ใช้ ฿${requiredCredit.toLocaleString()}\n• เครดิตคงเหลือ: ฿${cw.creditBalance.toLocaleString()}\n• วงเงินฉุกเฉิน: -฿${cw.negativeLimit.toLocaleString()}\n• งานเงินสดค้างในคิว: ฿${cw.activeCashReserved.toLocaleString()}\n• ใช้ได้คงเหลือ: ฿${Math.max(0, evalRes.effectiveAvailable).toLocaleString()}\n\nเติมเครดิตผ่าน QR โยกค่ารอบวันนี้ (ฟรี 0฿) หรือรับงานพร้อมเพย์เพื่อหักกลบหนี้อัตโนมัติได้ครับ`,
+              [
+                { text: 'ปิด', style: 'cancel' },
+                { text: 'ไปหน้ากระเป๋าเครดิต →', onPress: () => router.push('/(rider)/wallet') },
+              ]
+            );
           }
+          return;
         }
+      } catch (creditErr) {
+        console.warn('Credit wallet pre-check skipped (server RPC will enforce):', creditErr);
       }
 
       acceptedJobIdsRef.current.add(orderId);
@@ -708,13 +796,13 @@ export default function RiderHomeScreen() {
         const { error: rpcErr } = await supabase.rpc('fn_rider_accept_job', { p_order_id: orderId });
         if (rpcErr) {
           const msg = String(rpcErr.message || '');
-          if (/already|assigned|taken|limit|quota|สูงสุด|มีไรเดอร์|เครดิต|ไม่เพียงพอ/i.test(msg)) {
+          if (/already|assigned|taken|limit|quota|สูงสุด|มีไรเดอร์|เครดิต|ไม่เพียงพอ|วงเงิน|ค้างส่ง|ถูกล็อก|24 ชั่วโมง|ชั่วโมง/i.test(msg)) {
             throw new Error(msg);
           }
           console.warn('Accept job RPC fallback:', msg);
         }
       } catch (e: any) {
-        if (/already|assigned|taken|limit|quota|สูงสุด|มีไรเดอร์|เครดิต|ไม่เพียงพอ/i.test(String(e?.message || ''))) {
+        if (/already|assigned|taken|limit|quota|สูงสุด|มีไรเดอร์|เครดิต|ไม่เพียงพอ|วงเงิน|ค้างส่ง|ถูกล็อก|24 ชั่วโมง|ชั่วโมง/i.test(String(e?.message || ''))) {
           throw e;
         }
         console.warn('Accept job RPC fallback:', e);
@@ -1016,6 +1104,52 @@ export default function RiderHomeScreen() {
             />
           </View>
         </View>
+
+        {/* Option 1 Credit / Debt Status Strip */}
+        {creditSnapshot && creditSnapshot.creditBalance < 0 && (
+          <TouchableOpacity
+            style={{
+              backgroundColor: creditSnapshot.isDebtOverdue ? '#FEF2F2' : '#FFFBEB',
+              borderColor: creditSnapshot.isDebtOverdue ? '#EF4444' : '#F59E0B',
+              borderWidth: 1.5,
+              borderRadius: 12,
+              padding: 11,
+              marginBottom: 12,
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+            }}
+            onPress={() => router.push('/(rider)/wallet')}
+            activeOpacity={0.85}
+          >
+            <Text
+              style={{
+                flex: 1,
+                fontSize: 12,
+                fontWeight: '800',
+                color: creditSnapshot.isDebtOverdue ? '#991B1B' : '#92400E',
+                lineHeight: 17,
+              }}
+            >
+              {creditSnapshot.isDebtOverdue
+                ? `🔒 ปุ่มออนไลน์ถูกล็อก — ค้างส่งเงินสด ฿${Math.abs(creditSnapshot.creditBalance).toLocaleString()} เกิน ${creditSnapshot.lockHours || 24} ชม.`
+                : `⚠️ ค้างส่งเงินสด ฿${Math.abs(creditSnapshot.creditBalance).toLocaleString()} • รับงานเงินสดได้อีก ฿${Math.max(0, creditSnapshot.effectiveAvailableCredit).toLocaleString()} (งานพร้อมเพย์รับได้ปกติและหักกลบหนี้อัตโนมัติ)`}
+            </Text>
+            <View
+              style={{
+                backgroundColor: creditSnapshot.isDebtOverdue ? '#DC2626' : '#0F172A',
+                paddingHorizontal: 10,
+                paddingVertical: 6,
+                borderRadius: 8,
+              }}
+            >
+              <Text style={{ fontSize: 11, fontWeight: '900', color: '#FFFFFF' }}>
+                {creditSnapshot.isDebtOverdue ? 'ไปเคลียร์ยอดปลดล็อก →' : 'จัดการเครดิต →'}
+              </Text>
+            </View>
+          </TouchableOpacity>
+        )}
 
         {/* Active Ongoing Job Quick-Access Banner */}
         {activeOngoingJob && (

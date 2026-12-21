@@ -372,8 +372,13 @@ export function computeTPlusOneSummary(params: {
       }
     } else {
       if (Number(o.merchant_id) !== Number(params.requesterId)) continue;
-      // Only online PromptPay/transfer paid orders settle through merchant T+1 wallet (cash was already settled at shop)
-      if (o.status === 'delivered' && o.payment_method !== 'cash' && o.payment_status === 'paid') {
+      // Cash FOOD orders are settled cashless at the shop via Rider Credit Wallet and paid out to merchants T+1
+      const svcType = String((o as any).service_type || (o as any).order_type || 'food').toLowerCase();
+      if (
+        o.status === 'delivered' &&
+        (o.payment_method !== 'cash' || svcType === 'food') &&
+        o.payment_status === 'paid'
+      ) {
         const mPayout = Number(o.merchant_payout || 0);
         if (mPayout > 0) {
           todayUnsettledRaw += mPayout;

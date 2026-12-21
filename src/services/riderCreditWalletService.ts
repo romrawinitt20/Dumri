@@ -42,9 +42,64 @@ export interface RiderCreditWalletSnapshot {
   riderId: number;
   creditBalance: number;
   updatedAt: string;
+  negativeLimit: number;
+  activeCashReserved: number;
+  effectiveAvailableCredit: number;
+  debtAmount: number;
+  negativeSince: string | null;
+  debtOverdueAt: string | null;
+  isDebtOverdue: boolean;
+  isCashBlocked: boolean;
+  lockHours: number;
+  completedJobs: number;
+  isCustomLimit: boolean;
+  defaultNegativeLimit: number;
+  trustedNegativeLimit: number;
+  trustedMinJobs: number;
+  transferableEarnings: number;
   transactions: RiderCreditTransaction[];
   topupRequests: RiderCreditTopupRequest[];
   platformPromptPay: PlatformPromptPayTarget;
+}
+
+export interface RiderCreditPolicyConfig {
+  defaultNegativeLimit: number;
+  trustedNegativeLimit: number;
+  trustedMinJobs: number;
+  lockHours: number;
+}
+
+export interface RiderCreditAccountRow {
+  riderId: number;
+  fullName: string;
+  phone: string;
+  vehiclePlate: string;
+  isOnline: boolean;
+  completedJobs: number;
+  balance: number;
+  negativeLimit: number;
+  creditLimitOverride: number | null;
+  isCustomLimit: boolean;
+  activeCashReserved: number;
+  effectiveAvailableCredit: number;
+  debtAmount: number;
+  negativeSince: string | null;
+  debtOverdueAt: string | null;
+  isDebtOverdue: boolean;
+}
+
+export interface SubmitTopupResult {
+  request: RiderCreditTopupRequest;
+  autoVerified: boolean;
+  provider?: string;
+  newCreditBalance?: number;
+  fallbackReason?: string;
+}
+
+export interface CashAcceptanceEvaluation {
+  allowed: boolean;
+  reason?: 'debt_overdue' | 'insufficient_credit';
+  effectiveAvailable: number;
 }
 
 async function getRealJwtOrThrow(): Promise<string> {
@@ -103,6 +158,54 @@ export class RiderCreditWalletService {
   }
 
   /**
+   * Option 1 Hybrid Credit Rule Evaluator:
+   * - If rider has overdue debt (> lockHours), ALL jobs are blocked until cleared.
+   * - PromptPay / online jobs (requiredCredit === 0) are ALWAYS allowed when not overdue (Auto-Offset!).
+   * - Cash jobs require (balance + negativeLimit - activeCashReserved) >= requiredCredit.
+   */
+  static evaluateCashAcceptance(params: {
+    balance: number;
+    negativeLimit: number;
+    activeCashReserved: number;
+    requiredCredit: number;
+    isDebtOverdue: boolean;
+  }): CashAcceptanceEvaluation {
+    const balance = Number(params.balance || 0);
+    const negativeLimit = Math.max(0, Number(params.negativeLimit || 0));
+    const reserved = Math.max(0, Number(params.activeCashReserved || 0));
+    const required = Math.max(0, Number(params.requiredCredit || 0));
+    const effectiveAvailable = Math.round((balance + negativeLimit - reserved) * 100) / 100;
+
+    if (params.isDebtOverdue) {
+      return {
+        allowed: false,
+        reason: 'debt_overdue',
+        effectiveAvailable,
+      };
+    }
+
+    if (required <= 0) {
+      return {
+        allowed: true,
+        effectiveAvailable,
+      };
+    }
+
+    if (effectiveAvailable < required) {
+      return {
+        allowed: false,
+        reason: 'insufficient_credit',
+        effectiveAvailable,
+      };
+    }
+
+    return {
+      allowed: true,
+      effectiveAvailable,
+    };
+  }
+
+  /**
    * Generates a strong SHA-256 fingerprint of the uploaded slip content to prevent duplicate slip reuse.
    */
   static async computeSlipHash(slipDataOrUri: string, amount: number): Promise<string> {
@@ -146,7 +249,8 @@ export class RiderCreditWalletService {
     slipBase64?: string | null;
     slipFingerprintSource?: string;
     bankTransRef?: string;
-  }): Promise<RiderCreditTopupRequest> {
+    qrPayload?: string;
+  }): Promise<SubmitTopupResult> {
     let finalSlipUrl = params.slipUri;
     if (finalSlipUrl && !/^https?:\/\//i.test(finalSlipUrl)) {
       try {
@@ -169,18 +273,33 @@ export class RiderCreditWalletService {
       params.amount
     );
 
-    const res = await callAccountWalletApi<{ ok: true; request: RiderCreditTopupRequest }>({
+    const res = await callAccountWalletApi<{
+      ok: true;
+      request: RiderCreditTopupRequest;
+      autoVerified?: boolean;
+      provider?: string;
+      newCreditBalance?: number;
+      fallbackReason?: string;
+    }>({
       action: 'submit_rider_credit_topup',
       riderId: params.riderId,
       riderName: params.riderName,
       riderPhone: params.riderPhone,
       amount: params.amount,
       slipUrl: finalSlipUrl,
+      slipBase64: params.slipBase64 || undefined,
+      qrPayload: params.qrPayload || undefined,
       slipHash,
       bankTransRef: params.bankTransRef || '',
     });
 
-    return res.request;
+    return {
+      request: res.request,
+      autoVerified: Boolean(res.autoVerified),
+      provider: res.provider,
+      newCreditBalance: res.newCreditBalance,
+      fallbackReason: res.fallbackReason,
+    };
   }
 
   static async transferEarningsToCredit(amount: number): Promise<{
@@ -215,6 +334,56 @@ export class RiderCreditWalletService {
       decision: params.decision,
       rejectReason: params.rejectReason || '',
       bankTransRef: params.bankTransRef || '',
+    });
+  }
+
+  static async listRiderCreditAccounts(): Promise<{
+    policy: RiderCreditPolicyConfig;
+    accounts: RiderCreditAccountRow[];
+  }> {
+    const res = await callAccountWalletApi<{
+      ok: true;
+      policy: RiderCreditPolicyConfig;
+      accounts: RiderCreditAccountRow[];
+    }>({
+      action: 'list_rider_credit_accounts',
+    });
+    return {
+      policy: res.policy || {
+        defaultNegativeLimit: 300,
+        trustedNegativeLimit: 500,
+        trustedMinJobs: 20,
+        lockHours: 24,
+      },
+      accounts: res.accounts || [],
+    };
+  }
+
+  static async setRiderCreditLimit(params: {
+    riderId: number;
+    creditLimit: number | null;
+    reason: string;
+  }): Promise<{
+    ok: true;
+    riderId: number;
+    creditLimitOverride: number | null;
+    effectiveNegativeLimit: number;
+    effectiveAvailableCredit: number;
+  }> {
+    return callAccountWalletApi({
+      action: 'set_rider_credit_limit',
+      riderId: params.riderId,
+      creditLimit: params.creditLimit,
+      reason: params.reason,
+    });
+  }
+
+  static async updateRiderCreditPolicy(
+    policy: RiderCreditPolicyConfig
+  ): Promise<{ ok: true; policy: RiderCreditPolicyConfig }> {
+    return callAccountWalletApi({
+      action: 'update_rider_credit_policy',
+      ...policy,
     });
   }
 }
