@@ -36,12 +36,21 @@ const ROLE_LABEL: Record<string, string> = {
 
 export default function OrderChatScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ orderId?: string; martPhoto?: string }>();
+  const params = useLocalSearchParams<{ orderId?: string; martPhoto?: string; target?: string }>();
   const { profile } = useAuth();
   const sheetBottomPad = useSafeSheetPadding(16);
 
   const orderIdNum = Number(params.orderId || 0);
   const martPhotoHint = params.martPhoto === '1';
+  const rawTarget = String(params.target || '').toLowerCase();
+  const targetRole: 'merchant' | 'rider' | 'customer' | null =
+    rawTarget === 'merchant' || rawTarget === 'shop'
+      ? 'merchant'
+      : rawTarget === 'rider' || rawTarget === 'driver'
+        ? 'rider'
+        : rawTarget === 'customer'
+          ? 'customer'
+          : null;
 
   const senderRole: 'customer' | 'rider' | 'merchant' =
     profile?.role === 'rider'
@@ -210,12 +219,106 @@ export default function OrderChatScreen() {
     }
   };
 
+  const shopPhone = order?.shop_phone || order?.merchant_phone || '';
+  const riderPhone = order?.rider_phone || '';
+  const customerPhone = order?.contact_phone || order?.customer_phone || '';
+
+  const counterpartRole: 'customer' | 'rider' | 'merchant' =
+    senderRole === 'customer'
+      ? targetRole === 'merchant'
+        ? 'merchant'
+        : 'rider'
+      : senderRole === 'rider'
+        ? targetRole === 'merchant'
+          ? 'merchant'
+          : 'customer'
+        : targetRole === 'rider'
+          ? 'rider'
+          : 'customer';
+
+  const counterpartName =
+    counterpartRole === 'merchant'
+      ? order?.shop_name || 'ร้านค้า'
+      : counterpartRole === 'rider'
+        ? order?.rider_name || 'กำลังจัดสรรไรเดอร์...'
+        : order?.customer_name || 'ลูกค้า Dumri';
+
   const contactPhone =
-    senderRole === 'rider'
-      ? order?.contact_phone || order?.customer_phone || ''
-      : senderRole === 'merchant'
-        ? order?.contact_phone || order?.rider_phone || ''
-        : order?.rider_phone || order?.shop_phone || '';
+    counterpartRole === 'merchant'
+      ? shopPhone
+      : counterpartRole === 'rider'
+        ? riderPhone
+        : customerPhone;
+
+  const callTargets: Array<{
+    key: string;
+    label: string;
+    phone: string;
+    targetName: string;
+    waitingText?: string;
+  }> =
+    senderRole === 'customer'
+      ? [
+          {
+            key: 'shop',
+            label: '📞 โทรร้าน',
+            phone: shopPhone,
+            targetName: order?.shop_name || 'ร้านค้า',
+          },
+          {
+            key: 'rider',
+            label: '📞 โทรไรเดอร์',
+            phone: riderPhone,
+            targetName: order?.rider_name || 'ไรเดอร์',
+            waitingText: 'กำลังจัดสรรไรเดอร์ เมื่อไรเดอร์รับงานแล้วจะโทรได้ทันที',
+          },
+        ]
+      : senderRole === 'rider'
+        ? [
+            {
+              key: 'customer',
+              label: '📞 โทรลูกค้า',
+              phone: customerPhone,
+              targetName: order?.customer_name || 'ลูกค้า',
+            },
+            {
+              key: 'shop',
+              label: '📞 โทรร้าน',
+              phone: shopPhone,
+              targetName: order?.shop_name || 'ร้านค้า',
+            },
+          ]
+        : [
+            {
+              key: 'customer',
+              label: '📞 โทรลูกค้า',
+              phone: customerPhone,
+              targetName: order?.customer_name || 'ลูกค้า',
+            },
+            {
+              key: 'rider',
+              label: '📞 โทรไรเดอร์',
+              phone: riderPhone,
+              targetName: order?.rider_name || 'ไรเดอร์',
+              waitingText: 'กำลังจัดสรรไรเดอร์ เมื่อไรเดอร์รับงานแล้วจะโทรได้ทันที',
+            },
+          ];
+
+  const handleCallTarget = (item: {
+    phone: string;
+    targetName: string;
+    waitingText?: string;
+  }) => {
+    if (!item.phone) {
+      if (item.waitingText) {
+        showAlert('กำลังจัดสรรไรเดอร์', item.waitingText);
+        return;
+      }
+      void callPhoneNumber('', item.targetName);
+      return;
+    }
+    void callPhoneNumber(item.phone, item.targetName);
+  };
 
   const resolveAvatarForRole = (role: string, isMe: boolean): string | null => {
     if (role === 'rider') return order?.rider_avatar_url || (isMe ? profile?.avatar_url || null : null);
@@ -267,12 +370,6 @@ export default function OrderChatScreen() {
     );
   };
 
-  const counterpartRole =
-    senderRole === 'rider' ? 'customer' : senderRole === 'customer' ? 'rider' : 'rider';
-  const counterpartName =
-    senderRole === 'rider'
-      ? order?.customer_name || 'ลูกค้า Dumri'
-      : order?.rider_name || order?.shop_name || 'กำลังเชื่อมต่อห้องแชท...';
   const counterpartAvatar = resolveAvatarForRole(counterpartRole, false);
 
   return (
@@ -300,7 +397,7 @@ export default function OrderChatScreen() {
         {contactPhone ? (
           <TouchableOpacity
             style={styles.iconBtn}
-            onPress={() => callPhoneNumber(contactPhone, 'คู่สนทนา')}
+            onPress={() => callPhoneNumber(contactPhone, counterpartName)}
             activeOpacity={0.8}
             accessibilityLabel="โทร"
           >
@@ -308,6 +405,30 @@ export default function OrderChatScreen() {
           </TouchableOpacity>
         ) : null}
       </View>
+
+      {/* Direct Call Action Bar (Real SIM Dialer for All Order Participants) */}
+      {order ? (
+        <View style={styles.directCallBar}>
+          {callTargets.map((item) => {
+            const hasPhone = Boolean(item.phone);
+            return (
+              <TouchableOpacity
+                key={item.key}
+                style={[styles.directCallPill, !hasPhone && styles.directCallPillMuted]}
+                onPress={() => handleCallTarget(item)}
+                activeOpacity={0.82}
+              >
+                <Text
+                  style={[styles.directCallPillText, !hasPhone && styles.directCallPillTextMuted]}
+                  numberOfLines={1}
+                >
+                  {item.label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      ) : null}
 
       {/* Rule #29 Mart Warning Banner */}
       {isMartOrder && (
@@ -547,6 +668,40 @@ const styles = StyleSheet.create({
   backText: { fontSize: 26, color: '#0F172A', lineHeight: 28, fontWeight: '600' },
   title: { fontSize: 15, color: '#0F172A', ...makeFontStyle('800') },
   subtitle: { fontSize: 12, color: '#64748B', marginTop: 1 },
+  directCallBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    backgroundColor: '#F8FAFC',
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+  },
+  directCallPill: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#FEF9C3',
+    borderWidth: 1,
+    borderColor: '#FDE047',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+  },
+  directCallPillMuted: {
+    backgroundColor: '#F1F5F9',
+    borderColor: '#E2E8F0',
+  },
+  directCallPillText: {
+    fontSize: 12.5,
+    color: '#0F172A',
+    ...makeFontStyle('700'),
+  },
+  directCallPillTextMuted: {
+    color: '#64748B',
+  },
   martWarningBanner: {
     backgroundColor: '#FEF2F2',
     borderBottomWidth: 1,

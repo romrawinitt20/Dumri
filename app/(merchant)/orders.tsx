@@ -1089,14 +1089,30 @@ export default function MerchantOrdersScreen() {
                         {detailOrder.rider_id ? 'กำลังเดินทางมารับอาหารที่ร้าน' : 'ระบบส่งงานให้ไรเดอร์ใกล้ร้านแล้ว'}
                       </Text>
                     </View>
-                    {detailOrder.rider_phone ? (
+                    <View style={{ flexDirection: 'row', gap: 8 }}>
                       <TouchableOpacity
                         style={styles.circleActionBtn}
-                        onPress={() => callPhoneNumber(detailOrder.rider_phone)}
+                        onPress={() => {
+                          setDetailOrderId(null);
+                          router.push(`/chat?orderId=${detailOrder.id}&target=rider` as any);
+                        }}
                       >
-                        <TabIcon name="phone" size={18} color={MERCHANT_COLORS.navy} />
+                        <TabIcon name="chat" size={18} color={MERCHANT_COLORS.navy} />
                       </TouchableOpacity>
-                    ) : null}
+                      {detailOrder.rider_phone ? (
+                        <TouchableOpacity
+                          style={styles.circleActionBtn}
+                          onPress={() =>
+                            callPhoneNumber(
+                              detailOrder.rider_phone,
+                              detailOrder.rider_name || 'ไรเดอร์'
+                            )
+                          }
+                        >
+                          <TabIcon name="phone" size={18} color={MERCHANT_COLORS.navy} />
+                        </TouchableOpacity>
+                      ) : null}
+                    </View>
                   </View>
                 </View>
               )}
@@ -1122,15 +1138,20 @@ export default function MerchantOrdersScreen() {
                       style={styles.circleActionBtn}
                       onPress={() => {
                         setDetailOrderId(null);
-                        router.push(`/chat?orderId=${detailOrder.id}` as any);
+                        router.push(`/chat?orderId=${detailOrder.id}&target=customer` as any);
                       }}
                     >
                       <TabIcon name="chat" size={18} color={MERCHANT_COLORS.navy} />
                     </TouchableOpacity>
-                    {detailOrder.contact_phone ? (
+                    {(detailOrder.contact_phone || detailOrder.customer_phone) ? (
                       <TouchableOpacity
                         style={styles.circleActionBtn}
-                        onPress={() => callPhoneNumber(detailOrder.contact_phone)}
+                        onPress={() =>
+                          callPhoneNumber(
+                            detailOrder.contact_phone || detailOrder.customer_phone,
+                            detailOrder.customer_name || 'ลูกค้า'
+                          )
+                        }
                       >
                         <TabIcon name="phone" size={18} color={MERCHANT_COLORS.navy} />
                       </TouchableOpacity>

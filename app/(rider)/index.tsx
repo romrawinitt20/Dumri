@@ -60,7 +60,8 @@ import type { AppRole, RiderProfile } from '../../src/types/database.types';
 
 type AvailableJob = {
   id: number;
-  order_type?: 'food' | 'ride' | string;
+  order_type?: 'food' | 'ride' | 'parcel' | 'express' | 'mart' | string;
+  service_type?: string;
   vehicle_type?: 'bike' | 'car' | string;
   order_no: string | null;
   shop_name: string;
@@ -72,12 +73,17 @@ type AvailableJob = {
   rider_to_shop_km?: number;
   rider_payout: number;
   total_amount: number;
+  subtotal?: number;
+  platform_fee?: number;
   payment_method: string;
   item_count: number;
   ready_at: string;
   is_scheduled?: boolean;
   scheduled_for?: string;
   rider_dispatch_at?: string;
+  required_credit?: number;
+  can_accept_now?: boolean;
+  shortfall_amount?: number;
 };
 
 export default function RiderHomeScreen() {
@@ -565,8 +571,38 @@ export default function RiderHomeScreen() {
         })
         .map((j) => {
           const matchedOrder = ordersById.get(Number(j.id));
+          const resolvedService = j.service_type || (matchedOrder as any)?.service_type || j.order_type || 'food';
+          const resolvedSubtotal = j.subtotal ?? matchedOrder?.subtotal ?? j.total_amount;
+          const resolvedPlatformFee = j.platform_fee ?? matchedOrder?.platform_fee ?? 2;
+          const fallbackReq =
+            typeof j.required_credit === 'number'
+              ? Number(j.required_credit)
+              : RiderCreditWalletService.calculateRequiredCashCredit({
+                  paymentMethod: j.payment_method,
+                  serviceType: resolvedService,
+                  subtotal: resolvedSubtotal,
+                  platformFee: resolvedPlatformFee,
+                });
+          const effectiveAvail = Math.max(0, Number(creditSnapshot?.effectiveAvailableCredit ?? 0));
+          const resolvedCanAccept =
+            typeof j.can_accept_now === 'boolean'
+              ? j.can_accept_now
+              : fallbackReq <= 0 || !creditSnapshot || effectiveAvail >= fallbackReq;
+          const resolvedShortfall =
+            typeof j.shortfall_amount === 'number'
+              ? Number(j.shortfall_amount)
+              : resolvedCanAccept
+                ? 0
+                : Math.max(0, Math.round((fallbackReq - effectiveAvail) * 100) / 100);
           return {
             ...j,
+            order_type: resolvedService,
+            service_type: resolvedService,
+            subtotal: Number(resolvedSubtotal || 0),
+            platform_fee: Number(resolvedPlatformFee || 0),
+            required_credit: fallbackReq,
+            can_accept_now: resolvedCanAccept,
+            shortfall_amount: resolvedShortfall,
             is_scheduled: Boolean(matchedOrder?.is_scheduled || j.is_scheduled),
             scheduled_for: matchedOrder?.scheduled_for || j.scheduled_for,
             rider_dispatch_at: matchedOrder?.rider_dispatch_at || j.rider_dispatch_at,
@@ -579,7 +615,22 @@ export default function RiderHomeScreen() {
       const seenIds = new Set(available.map((j) => j.id));
       demoAvailable.forEach((dj) => {
         if (!seenIds.has(dj.id)) {
-          available.unshift(dj);
+          const matchedOrder = ordersById.get(Number(dj.id));
+          const req = RiderCreditWalletService.calculateRequiredCashCredit({
+            paymentMethod: dj.payment_method,
+            serviceType: (matchedOrder as any)?.service_type || dj.order_type || 'food',
+            subtotal: matchedOrder?.subtotal ?? dj.total_amount,
+            platformFee: matchedOrder?.platform_fee ?? 2,
+          });
+          const effectiveAvail = Math.max(0, Number(creditSnapshot?.effectiveAvailableCredit ?? 0));
+          const canAccept = req <= 0 || !creditSnapshot || effectiveAvail >= req;
+          const shortfall = canAccept ? 0 : Math.max(0, Math.round((req - effectiveAvail) * 100) / 100);
+          available.unshift({
+            ...dj,
+            required_credit: req,
+            can_accept_now: canAccept,
+            shortfall_amount: shortfall,
+          });
         }
       });
 
@@ -587,7 +638,13 @@ export default function RiderHomeScreen() {
       setJobs((prevJobs) => {
         if (
           prevJobs.length === available.length &&
-          prevJobs.every((pj, i) => pj.id === available[i].id && pj.total_amount === available[i].total_amount)
+          prevJobs.every(
+            (pj, i) =>
+              pj.id === available[i].id &&
+              pj.total_amount === available[i].total_amount &&
+              pj.can_accept_now === available[i].can_accept_now &&
+              pj.shortfall_amount === available[i].shortfall_amount
+          )
         ) {
           return prevJobs;
         }
@@ -598,14 +655,18 @@ export default function RiderHomeScreen() {
       if (isOnline && !creditSnapshot?.isDebtOverdue && available.length > 0 && !isRiderAtCapacity) {
         const topJob = available.find((j) => {
           if (dismissedJobIds.current.has(j.id) || acceptedJobIdsRef.current.has(j.id)) return false;
+          if (j.can_accept_now === false) return false;
           if (creditSnapshot && j.payment_method === 'cash') {
             const matchedOrder = ordersById.get(Number(j.id));
-            const req = RiderCreditWalletService.calculateRequiredCashCredit({
-              paymentMethod: j.payment_method,
-              serviceType: (matchedOrder as any)?.service_type || j.order_type || 'food',
-              subtotal: matchedOrder?.subtotal ?? j.total_amount,
-              platformFee: matchedOrder?.platform_fee ?? 2,
-            });
+            const req =
+              typeof j.required_credit === 'number'
+                ? j.required_credit
+                : RiderCreditWalletService.calculateRequiredCashCredit({
+                    paymentMethod: j.payment_method,
+                    serviceType: (matchedOrder as any)?.service_type || j.order_type || 'food',
+                    subtotal: matchedOrder?.subtotal ?? j.total_amount,
+                    platformFee: matchedOrder?.platform_fee ?? 2,
+                  });
             const check = RiderCreditWalletService.evaluateCashAcceptance({
               balance: creditSnapshot.creditBalance,
               negativeLimit: creditSnapshot.negativeLimit,
@@ -797,9 +858,11 @@ export default function RiderHomeScreen() {
               ]
             );
           } else {
+            const availNum = Math.max(0, evalRes.effectiveAvailable);
+            const shortfallNum = Math.max(0, Math.round((requiredCredit - availNum) * 100) / 100);
             showAlert(
               'ยอดเงินเติมรับงานเงินสดไม่เพียงพอ 💳',
-              `งานเงินสดนี้ใช้ ฿${requiredCredit.toLocaleString()}\n• ยอดเงินเติมคงเหลือ: ฿${cw.creditBalance.toLocaleString()}\n• กันคิวงานเงินสดอยู่: ฿${cw.activeCashReserved.toLocaleString()}\n• ใช้ได้คงเหลือ: ฿${Math.max(0, evalRes.effectiveAvailable).toLocaleString()}\n\nระบบไม่มีเครดิตฉุกเฉินหรือวงเงินติดลบ กรุณาเติมเงินผ่านพร้อมเพย์ QR หรือโยกค่ารอบวันนี้ (ฟรี 0฿) ก่อนรับงานเงินสด (งานพร้อมเพย์ QR ใช้ยอด ฿0 รับได้ทันทีครับ)`,
+              `งานเงินสดนี้ใช้ ฿${requiredCredit.toLocaleString()}\n• ยอดเงินเติมใช้ได้: ฿${availNum.toLocaleString()}\n• ขาดอีก: ฿${shortfallNum.toLocaleString()}\n\nระบบไม่มีเครดิตฉุกเฉินหรือวงเงินติดลบ กรุณาเติมเงินผ่านพร้อมเพย์ QR หรือโยกค่ารอบวันนี้ (ฟรี 0฿) ก่อนรับงานเงินสด (งานพร้อมเพย์ QR ใช้ยอด ฿0 รับได้ทันทีครับ)`,
               [
                 { text: 'ปิด', style: 'cancel' },
                 { text: 'ไปหน้าเติมเงินรับงาน →', onPress: () => router.push('/(rider)/wallet') },
@@ -1598,7 +1661,13 @@ export default function RiderHomeScreen() {
             })}
             {jobs.map((job) => {
             const isAccepting = acceptingId === job.id;
-            const isRide = job.order_type === 'ride';
+            const svcType = String(job.service_type || job.order_type || 'food').toLowerCase();
+            const isRide = svcType === 'ride';
+            const isParcel = svcType === 'parcel' || svcType === 'express';
+            const isMart = svcType === 'mart';
+            const isCashBlocked = job.payment_method === 'cash' && job.can_accept_now === false;
+            const reqCredit = Number(job.required_credit || 0);
+            const shortfall = Number(job.shortfall_amount || 0);
 
             return (
               <View key={job.id} style={styles.jobCard}>
@@ -1608,7 +1677,7 @@ export default function RiderHomeScreen() {
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 2 }}>
                       <Text style={styles.jobNo}>#{job.order_no || job.id}</Text>
                       <View style={{
-                        backgroundColor: isRide ? '#2563EB' : '#15803D',
+                        backgroundColor: isRide ? '#2563EB' : isParcel ? '#7C3AED' : isMart ? '#D97706' : '#15803D',
                         paddingHorizontal: 8,
                         paddingVertical: 2,
                         borderRadius: 6,
@@ -1618,13 +1687,17 @@ export default function RiderHomeScreen() {
                             ? job.vehicle_type === 'car'
                               ? '🚗 เรียกรถ • รถยนต์'
                               : '🛵 เรียกรถ • รถจักรยานยนต์'
+                            : isParcel
+                            ? '📦 ส่งพัสดุ / Express'
+                            : isMart
+                            ? '🛒 ฝากซื้อของ Mart'
                             : '🍔 ส่งอาหาร'}
                         </Text>
                       </View>
                     </View>
                     <Text style={styles.jobItemsCount}>
                       {isRide
-                        ? `ผู้โดยสาร 1 ท่าน • รวม ฿${job.total_amount} (📱 จ่ายแล้ว)`
+                        ? `ผู้โดยสาร 1 ท่าน • รวม ฿${job.total_amount} (${job.payment_method === 'cash' ? '💵 เงินสด' : '📱 จ่ายแล้ว'})`
                         : `จำนวน ${job.item_count} รายการ • รวม ฿${job.total_amount} (${job.payment_method === 'cash' ? '💵 รับเงินสด' : '📱 จ่ายแล้ว'})`}
                     </Text>
                     {Boolean(job.is_scheduled && job.scheduled_for) && (
@@ -1650,7 +1723,7 @@ export default function RiderHomeScreen() {
                     <Text style={styles.routeDotGreen}>●</Text>
                     <View style={{ flex: 1 }}>
                       <Text style={styles.routePointTitle}>
-                        {isRide ? 'จุดรับผู้โดยสาร (จุดรับ):' : 'ร้านค้า (จุดรับ):'}
+                        {isRide ? 'จุดรับผู้โดยสาร (จุดรับ):' : isParcel ? 'จุดรับพัสดุ (จุดรับ):' : 'ร้านค้า (จุดรับ):'}
                       </Text>
                       <Text style={styles.routeShopName}>{job.shop_name}</Text>
                       <Text style={styles.routeShopAddress} numberOfLines={1}>
@@ -1683,31 +1756,67 @@ export default function RiderHomeScreen() {
                   <Text style={styles.metaText}>⏱ ~15-20 นาที</Text>
                 </View>
 
-                {/* Accept Job Button */}
-                <TouchableOpacity
-                  style={[
-                    styles.acceptBtn,
-                    (isAccepting || activeJobsCount >= 3) && styles.acceptBtnDisabled,
-                    activeJobsCount >= 3 && { backgroundColor: '#F1F5F9', borderColor: '#CBD5E1' },
-                  ]}
-                  onPress={() => handleAcceptJob(job.id)}
-                  disabled={isAccepting || activeJobsCount >= 3}
-                  activeOpacity={0.85}
-                >
-                  {isAccepting ? (
-                    <ActivityIndicator color="#000000" size="small" />
-                  ) : activeJobsCount >= 3 ? (
-                    <Text style={[styles.acceptBtnText, { color: '#64748B' }]}>
-                      ⛔ คิวงานเต็ม 3/3 งาน (ข้ามไปส่งไรเดอร์คนอื่น)
+                {/* Cash Shortfall Notice when prepaid balance is insufficient */}
+                {isCashBlocked && (
+                  <View
+                    style={{
+                      backgroundColor: '#FFFBEB',
+                      borderWidth: 1,
+                      borderColor: '#F59E0B',
+                      borderRadius: 10,
+                      paddingHorizontal: 12,
+                      paddingVertical: 8,
+                      marginBottom: 10,
+                    }}
+                  >
+                    <Text style={{ color: '#92400E', fontSize: 12.5, fontWeight: '800', lineHeight: 18 }}>
+                      💳 งานเงินสด (ต้องมีเงินเติมรับงาน ฿{reqCredit.toLocaleString()}) • ยอดไม่พอ ขาดอีก ฿{shortfall.toLocaleString()}
                     </Text>
-                  ) : (
-                    <Text style={styles.acceptBtnText}>
-                      {isRide
-                        ? `⚡ กดรับงานเรียกรถนี้ (รับ ฿${job.rider_payout})`
-                        : `⚡ กดรับงานส่งอาหารนี้ (รับ ฿${job.rider_payout})`}
+                  </View>
+                )}
+
+                {/* Accept Job / Top-up CTA Button */}
+                {isCashBlocked ? (
+                  <TouchableOpacity
+                    style={[
+                      styles.acceptBtn,
+                      { backgroundColor: '#FEF3C7', borderColor: '#F59E0B' },
+                    ]}
+                    onPress={() => router.push('/(rider)/wallet')}
+                    activeOpacity={0.85}
+                  >
+                    <Text style={[styles.acceptBtnText, { color: '#92400E' }]}>
+                      ➕ เติมเงิน ฿{shortfall.toLocaleString()} เพื่อรับงานเงินสดนี้ →
                     </Text>
-                  )}
-                </TouchableOpacity>
+                  </TouchableOpacity>
+                ) : (
+                  <TouchableOpacity
+                    style={[
+                      styles.acceptBtn,
+                      (isAccepting || activeJobsCount >= 3) && styles.acceptBtnDisabled,
+                      activeJobsCount >= 3 && { backgroundColor: '#F1F5F9', borderColor: '#CBD5E1' },
+                    ]}
+                    onPress={() => handleAcceptJob(job.id)}
+                    disabled={isAccepting || activeJobsCount >= 3}
+                    activeOpacity={0.85}
+                  >
+                    {isAccepting ? (
+                      <ActivityIndicator color="#000000" size="small" />
+                    ) : activeJobsCount >= 3 ? (
+                      <Text style={[styles.acceptBtnText, { color: '#64748B' }]}>
+                        ⛔ คิวงานเต็ม 3/3 งาน (ข้ามไปส่งไรเดอร์คนอื่น)
+                      </Text>
+                    ) : (
+                      <Text style={styles.acceptBtnText}>
+                        {isRide
+                          ? `⚡ กดรับงานเรียกรถนี้ (รับ ฿${job.rider_payout})`
+                          : isParcel
+                          ? `⚡ กดรับงานส่งพัสดุนี้ (รับ ฿${job.rider_payout})`
+                          : `⚡ กดรับงานส่งอาหารนี้ (รับ ฿${job.rider_payout})`}
+                      </Text>
+                    )}
+                  </TouchableOpacity>
+                )}
               </View>
             );
           })}

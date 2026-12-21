@@ -1829,6 +1829,14 @@ export default function RiderActiveJobScreen() {
                 <Text style={styles.callBtnText}>📞 โทรหาร้านค้า</Text>
               </TouchableOpacity>
 
+              <TouchableOpacity
+                style={[styles.callBtn, { backgroundColor: '#0F172A', borderColor: '#0F172A' }]}
+                onPress={() => router.push(`/chat?orderId=${activeOrder.id}&target=merchant` as any)}
+                activeOpacity={0.85}
+              >
+                <Text style={[styles.callBtnText, { color: '#FACC15' }]}>💬 แชทร้าน</Text>
+              </TouchableOpacity>
+
               {/* Sequential Flow: Always navigate to shop first */}
               {activeOrder?.status === 'rider_assigned' ? (
                 <TouchableOpacity
@@ -1871,7 +1879,9 @@ export default function RiderActiveJobScreen() {
             <View style={styles.actionBtnRow}>
               <TouchableOpacity
                 style={styles.callBtn}
-                onPress={() => makePhoneCall(activeOrder?.contact_phone || '', true)}
+                onPress={() =>
+                  makePhoneCall(activeOrder?.contact_phone || activeOrder?.customer_phone || '', true)
+                }
               >
                 <Text style={styles.callBtnText}>📞 โทรหาลูกค้า ({customerCallCount}/3 สาย)</Text>
               </TouchableOpacity>
@@ -1880,7 +1890,7 @@ export default function RiderActiveJobScreen() {
                 <TouchableOpacity
                   style={[styles.callBtn, { backgroundColor: '#F59E0B', borderColor: '#D97706' }]}
                   onPress={() =>
-                    router.push(`/chat?orderId=${activeOrder.id}&martPhoto=1` as any)
+                    router.push(`/chat?orderId=${activeOrder.id}&martPhoto=1&target=customer` as any)
                   }
                   activeOpacity={0.85}
                 >
@@ -1889,7 +1899,7 @@ export default function RiderActiveJobScreen() {
               ) : (
                 <TouchableOpacity
                   style={[styles.callBtn, { backgroundColor: '#0F172A', borderColor: '#0F172A' }]}
-                  onPress={() => router.push(`/chat?orderId=${activeOrder.id}` as any)}
+                  onPress={() => router.push(`/chat?orderId=${activeOrder.id}&target=customer` as any)}
                   activeOpacity={0.85}
                 >
                   <Text style={[styles.callBtnText, { color: '#FACC15' }]}>💬 แชทลูกค้า</Text>
@@ -2318,7 +2328,12 @@ export default function RiderActiveJobScreen() {
                       <View style={styles.noShowBtnRow}>
                         <TouchableOpacity
                           style={styles.noShowCallActionBtn}
-                          onPress={() => makePhoneCall(activeOrder?.contact_phone || '', true)}
+                          onPress={() =>
+                            makePhoneCall(
+                              activeOrder?.contact_phone || activeOrder?.customer_phone || '',
+                              true
+                            )
+                          }
                           activeOpacity={0.85}
                         >
                           <Text style={styles.noShowCallActionBtnText}>

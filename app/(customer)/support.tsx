@@ -182,11 +182,39 @@ export default function CustomerSupportScreen() {
   const [detail, setDetail] = useState('');
   const [contactPhone, setContactPhone] = useState(profile?.phone || '');
 
-  const initiateRiderCall = (order: any) => {
+  const initiateRiderCall = async (order: any) => {
     if (!order) return;
     const meta = getOrderDisplayMeta(order, language);
-    const phone = order?.rider_phone || order?.driver_phone;
-    callPhoneNumber(phone, meta.driverLabel);
+    let phone = order?.rider_phone || order?.driver_phone || '';
+    if (!phone && order?.id) {
+      try {
+        const detail = await getOrderDetail(order.id);
+        phone = detail?.rider_phone || '';
+      } catch {}
+    }
+    if (!phone) {
+      showAlert(
+        tr('กำลังจัดสรรไรเดอร์', 'Finding a Rider'),
+        tr(
+          'กรุณารอไรเดอร์กดรับงานก่อนจึงจะโทรหาได้ หรือเลือกโทร/แชทกับร้านค้าได้ทันที',
+          'Please wait for a rider to accept the order before calling, or chat/call the store now.'
+        )
+      );
+      return;
+    }
+    await callPhoneNumber(phone, order?.rider_name || meta.driverLabel);
+  };
+
+  const initiateShopCall = async (order: any) => {
+    if (!order) return;
+    let phone = order?.shop_phone || order?.merchant_phone || '';
+    if (!phone && order?.id) {
+      try {
+        const detail = await getOrderDetail(order.id);
+        phone = detail?.shop_phone || detail?.merchant_phone || '';
+      } catch {}
+    }
+    await callPhoneNumber(phone, order?.shop_name || tr('ร้านค้า', 'Store'));
   };
 
   const [selectedOrderId, setSelectedOrderId] = useState<number | null>(
@@ -325,26 +353,28 @@ export default function CustomerSupportScreen() {
     if (activeUserId) {
       void markUserNotificationsRead(activeUserId);
     }
-    if (order.rider_id && !(order as any).rider_avatar_url) {
-      getOrderDetail(order.id)
-        .then((detail) => {
-          if (!detail) return;
-          setSelectedRiderOrder((prev) =>
-            prev && prev.id === order.id
-              ? ({
-                  ...prev,
-                  rider_name: detail.rider_name || (prev as any).rider_name,
-                  rider_plate: detail.rider_plate || (prev as any).rider_plate,
-                  rider_model: detail.rider_model || (prev as any).rider_model,
-                  rider_avatar_url: detail.rider_avatar_url || (prev as any).rider_avatar_url || null,
-                  customer_avatar_url:
-                    detail.customer_avatar_url || (prev as any).customer_avatar_url || null,
-                } as any)
-              : prev
-          );
-        })
-        .catch(() => {});
-    }
+    getOrderDetail(order.id)
+      .then((detail) => {
+        if (!detail) return;
+        setSelectedRiderOrder((prev) =>
+          prev && prev.id === order.id
+            ? ({
+                ...prev,
+                shop_phone: detail.shop_phone || (prev as any).shop_phone || null,
+                rider_phone: detail.rider_phone || (prev as any).rider_phone || null,
+                rider_name: detail.rider_name || (prev as any).rider_name,
+                rider_plate: detail.rider_plate || (prev as any).rider_plate,
+                rider_model: detail.rider_model || (prev as any).rider_model,
+                rider_avatar_url: detail.rider_avatar_url || (prev as any).rider_avatar_url || null,
+                merchant_avatar_url:
+                  detail.merchant_avatar_url || (prev as any).merchant_avatar_url || null,
+                customer_avatar_url:
+                  detail.customer_avatar_url || (prev as any).customer_avatar_url || null,
+              } as any)
+            : prev
+        );
+      })
+      .catch(() => {});
   };
 
   const handleSendRiderPhoto = async () => {
@@ -756,7 +786,33 @@ export default function CustomerSupportScreen() {
                         onPress={() => openRiderChat(order)}
                         activeOpacity={0.85}
                       >
-                        <Text style={styles.openChatMainBtnText}>{tr('💬 เปิดแชทกับไรเดอร์', '💬 Chat with Rider')}</Text>
+                        <Text style={styles.openChatMainBtnText}>{tr('💬 แชทไรเดอร์', '💬 Chat Rider')}</Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        style={styles.viewMapSubBtn}
+                        onPress={() => router.push(`/chat?orderId=${order.id}&target=merchant` as any)}
+                        activeOpacity={0.85}
+                      >
+                        <Text style={styles.viewMapSubBtnText}>{tr('💬 แชทร้าน', '💬 Chat Store')}</Text>
+                      </TouchableOpacity>
+                    </View>
+
+                    <View style={[styles.cardActionRow, { marginTop: 8 }]}>
+                      <TouchableOpacity
+                        style={styles.viewMapSubBtn}
+                        onPress={() => void initiateShopCall(order)}
+                        activeOpacity={0.85}
+                      >
+                        <Text style={styles.viewMapSubBtnText}>{tr('📞 โทรร้านค้า', '📞 Call Store')}</Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        style={styles.viewMapSubBtn}
+                        onPress={() => void initiateRiderCall(order)}
+                        activeOpacity={0.85}
+                      >
+                        <Text style={styles.viewMapSubBtnText}>{tr('📞 โทรไรเดอร์', '📞 Call Rider')}</Text>
                       </TouchableOpacity>
 
                       <TouchableOpacity
@@ -764,7 +820,7 @@ export default function CustomerSupportScreen() {
                         onPress={() => router.push(`/order?id=${order.id}`)}
                         activeOpacity={0.85}
                       >
-                        <Text style={styles.viewMapSubBtnText}>{tr('🗺️ ดูบนแมพ', '🗺️ Track Map')}</Text>
+                        <Text style={styles.viewMapSubBtnText}>{tr('🗺️ ออเดอร์', '🗺️ Order')}</Text>
                       </TouchableOpacity>
                     </View>
                   </View>
@@ -1107,14 +1163,62 @@ export default function CustomerSupportScreen() {
               </View>
             </View>
 
-            {/* Quick Order Info Pill */}
+            {/* Quick Order Info Pill + Direct Real-Call Bar */}
             {selectedRiderOrder && (
-              <View style={styles.chatOrderStatusBar}>
-                <Text style={styles.chatOrderStatusText}>
-                  📍 {selectedRiderOrder.shop_name} → {selectedRiderOrder.delivery_address} (
-                  {selectedRiderOrder.distance_km ?? 0} {tr('กม.', 'km')})
-                </Text>
-              </View>
+              <>
+                <View style={styles.chatOrderStatusBar}>
+                  <Text style={styles.chatOrderStatusText}>
+                    📍 {selectedRiderOrder.shop_name} → {selectedRiderOrder.delivery_address} (
+                    {selectedRiderOrder.distance_km ?? 0} {tr('กม.', 'km')})
+                  </Text>
+                </View>
+                <View
+                  style={{
+                    flexDirection: 'row',
+                    gap: 8,
+                    paddingHorizontal: 14,
+                    paddingVertical: 8,
+                    backgroundColor: '#F8FAFC',
+                    borderBottomWidth: 1,
+                    borderBottomColor: '#E2E8F0',
+                  }}
+                >
+                  <TouchableOpacity
+                    style={{
+                      flex: 1,
+                      backgroundColor: '#FEF9C3',
+                      borderWidth: 1,
+                      borderColor: '#FACC15',
+                      borderRadius: 10,
+                      paddingVertical: 7,
+                      alignItems: 'center',
+                    }}
+                    onPress={() => void initiateShopCall(selectedRiderOrder)}
+                    activeOpacity={0.82}
+                  >
+                    <Text style={{ fontSize: 12.5, color: '#0F172A', ...makeFontStyle('700') }}>
+                      {tr('📞 โทรร้านค้า', '📞 Call Store')}
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={{
+                      flex: 1,
+                      backgroundColor: '#FEF9C3',
+                      borderWidth: 1,
+                      borderColor: '#FACC15',
+                      borderRadius: 10,
+                      paddingVertical: 7,
+                      alignItems: 'center',
+                    }}
+                    onPress={() => void initiateRiderCall(selectedRiderOrder)}
+                    activeOpacity={0.82}
+                  >
+                    <Text style={{ fontSize: 12.5, color: '#0F172A', ...makeFontStyle('700') }}>
+                      {tr('📞 โทรไรเดอร์', '📞 Call Rider')}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              </>
             )}
 
             {/* Rule #29 Mart PromptPay Warning Banner */}

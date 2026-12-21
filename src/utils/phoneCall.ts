@@ -5,8 +5,9 @@ import { showAlert } from './alert';
  * Universal phone call helper for DUMRI
  * - Sanitizes raw phone numbers (removes non-digits except leading +)
  * - Validates phone format (9-12 digits)
- * - Tries Linking.openURL('tel:...')
- * - Shows clear alert fallback on Web / simulators / failure
+ * - Calls Linking.openURL('tel:...') directly on native Android/iOS
+ *   (Android 11+ returns false from Linking.canOpenURL('tel:') without <queries>)
+ * - Shows clear alert fallback only if opening the dialer throws
  */
 export function cleanPhoneNumber(rawPhone: string): string {
   const trimmed = rawPhone.trim();
@@ -44,22 +45,13 @@ export async function callPhoneNumber(
       }
     }
 
-    const canOpen = await Linking.canOpenURL(telUri).catch(() => false);
-    if (canOpen) {
-      await Linking.openURL(telUri);
-      return true;
-    } else {
-      // In simulator or environment without dialer
-      showAlert(
-        `เบอร์ติดต่อ ${targetLabel}`,
-        `หมายเลข: ${rawPhone}\n(อุปกรณ์นี้ไม่มีแอปโทรศัพท์ กรุณาใช้โทรศัพท์โทรไปที่หมายเลขนี้)`
-      );
-      return false;
-    }
+    // Launch native phone dialer directly (do NOT gate behind Linking.canOpenURL on Android 11+)
+    await Linking.openURL(telUri);
+    return true;
   } catch (err: any) {
     showAlert(
       `เบอร์ติดต่อ ${targetLabel}`,
-      `หมายเลข: ${rawPhone}\n(ไม่สามารถเปิดแป้นโทรศัพท์อัตโนมัติได้: ${err?.message || 'ข้อผิดพลาด'})`
+      `หมายเลข: ${rawPhone}\n(ไม่สามารถเปิดแป้นโทรศัพท์อัตโนมัติได้ กรุณากดโทรหมายเลขนี้ด้วยตนเอง)`
     );
     return false;
   }

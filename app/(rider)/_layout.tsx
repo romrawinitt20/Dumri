@@ -193,6 +193,8 @@ export default function RiderTabsLayout() {
           const jid = Number(job?.id || 0);
           if (!jid || knownJobIdsRef.current.has(jid)) continue;
           knownJobIdsRef.current.add(jid);
+          // Skip siren/banner spam for cash jobs the rider cannot yet accept (still shown in home queue with top-up CTA)
+          if (job?.can_accept_now === false) continue;
           const readyAtMs = new Date(job?.ready_at || 0).getTime();
           const isRecent = readyAtMs > 0 && Date.now() - readyAtMs <= 5 * 60 * 1000;
           if (initializedPollRef.current || fromResume || isRecent) {
@@ -255,10 +257,14 @@ export default function RiderTabsLayout() {
         if (nd.event === 'rider_new_job') {
           if (oid > 0) knownJobIdsRef.current.add(oid);
           const payout = Number(nd.rider_payout || 20);
+          const isCashJob = String(nd.payment_method || '').toLowerCase() === 'cash';
+          const fallbackSub = isCashJob
+            ? `งานเงินสด • ค่ารอบ ฿${payout} — แตะเพื่อดูรายละเอียด`
+            : `ค่ารอบ ฿${payout} — แตะเพื่อรับงาน`;
           showRiderBanner(
             oid || Number(notif?.id || Date.now()),
             notif?.title || 'ออเดอดำริมาแล้วนะครับ!',
-            notif?.body || `ค่ารอบ ฿${payout} — แตะเพื่อรับงาน`,
+            notif?.body || fallbackSub,
             'new_job'
           );
           void OrderVoiceAlertService.triggerRiderJobAlert({

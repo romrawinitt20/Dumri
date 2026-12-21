@@ -949,13 +949,36 @@ export default function OrderTrackingScreen() {
                 ? tr('จุดรับผู้โดยสาร', 'Pickup Point')
                 : tr('ร้านอาหาร', 'Restaurant')}
             </Text>
-            {shopPhone ? (
+            <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
               <TouchableOpacity
-                onPress={() => callPhoneNumber(shopPhone, o.shop_name || tr('ร้านค้า', 'Store'))}
+                style={{
+                  backgroundColor: '#F1F5F9',
+                  borderWidth: 1,
+                  borderColor: '#CBD5E1',
+                  paddingHorizontal: 10,
+                  paddingVertical: 5,
+                  borderRadius: 999,
+                }}
+                onPress={() => router.push(`/chat?orderId=${orderId}&target=merchant` as any)}
+                activeOpacity={0.8}
               >
-                <Text style={styles.callLink}>{tr('📞 โทรติดต่อ', '📞 Call')}</Text>
+                <Text style={styles.callLink}>{tr('💬 แชท', '💬 Chat')}</Text>
               </TouchableOpacity>
-            ) : null}
+              <TouchableOpacity
+                style={{
+                  backgroundColor: '#FEF9C3',
+                  borderWidth: 1,
+                  borderColor: '#FACC15',
+                  paddingHorizontal: 10,
+                  paddingVertical: 5,
+                  borderRadius: 999,
+                }}
+                onPress={() => callPhoneNumber(shopPhone, o.shop_name || tr('ร้านค้า', 'Store'))}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.callLink}>{tr('📞 โทร', '📞 Call')}</Text>
+              </TouchableOpacity>
+            </View>
           </View>
           <Text style={styles.shopNameText}>{o.shop_name || order.shop_name || tr('ร้านอาหาร Dumri', 'Dumri Restaurant')}</Text>
           <Text style={styles.shopAddrText}>{o.pickup_address || o.shop_address || tr('ที่อยู่ร้านค้าตามพิกัด', 'Store location on map')}</Text>
@@ -969,17 +992,57 @@ export default function OrderTrackingScreen() {
             </Text>
             <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
               <TouchableOpacity
-                onPress={() => router.push(`/(customer)/support?tab=driver&orderId=${orderId}` as any)}
+                style={{
+                  backgroundColor: '#F1F5F9',
+                  borderWidth: 1,
+                  borderColor: '#CBD5E1',
+                  paddingHorizontal: 10,
+                  paddingVertical: 5,
+                  borderRadius: 999,
+                }}
+                onPress={() => router.push(`/chat?orderId=${orderId}&target=rider` as any)}
+                activeOpacity={0.8}
               >
                 <Text style={styles.callLink}>{tr('💬 แชท', '💬 Chat')}</Text>
               </TouchableOpacity>
-              {(riderPhone || o.rider_phone || order.rider_phone) ? (
-                <TouchableOpacity
-                  onPress={() => callPhoneNumber(riderPhone || o.rider_phone || order.rider_phone, meta.driverLabel)}
-                >
-                  <Text style={styles.callLink}>{tr('📞 โทร', '📞 Call')}</Text>
-                </TouchableOpacity>
-              ) : null}
+              {(() => {
+                const resolvedRiderPhone = riderPhone || o.rider_phone || order.rider_phone || '';
+                return (
+                  <TouchableOpacity
+                    style={{
+                      backgroundColor: resolvedRiderPhone ? '#FEF9C3' : '#F8FAFC',
+                      borderWidth: 1,
+                      borderColor: resolvedRiderPhone ? '#FACC15' : '#E2E8F0',
+                      paddingHorizontal: 10,
+                      paddingVertical: 5,
+                      borderRadius: 999,
+                    }}
+                    onPress={() => {
+                      if (resolvedRiderPhone) {
+                        void callPhoneNumber(resolvedRiderPhone, riderName || meta.driverLabel);
+                      } else {
+                        showAlert(
+                          tr('กำลังจัดสรรไรเดอร์', 'Finding a Rider'),
+                          tr(
+                            'กรุณารอไรเดอร์กดรับงานก่อนจึงจะโทรหาได้ หรือเลือกโทร/แชทกับร้านค้าได้ทันที',
+                            'Please wait for a rider to accept the order before calling, or chat/call the store now.'
+                          )
+                        );
+                      }
+                    }}
+                    activeOpacity={0.8}
+                  >
+                    <Text
+                      style={[
+                        styles.callLink,
+                        !resolvedRiderPhone && { color: '#94A3B8' },
+                      ]}
+                    >
+                      {tr('📞 โทร', '📞 Call')}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })()}
             </View>
           </View>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 6 }}>
