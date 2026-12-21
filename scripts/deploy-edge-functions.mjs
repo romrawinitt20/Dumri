@@ -35,7 +35,8 @@ const FUNCTIONS = [
   { slug: 'dumri-send-push', verifyJwt: false },
   { slug: 'dumri-promptpay-qr', verifyJwt: false },
   { slug: 'dumri-google-route', verifyJwt: false },
-  { slug: 'sos-ai-triage', verifyJwt: true },
+  { slug: 'sos-ai-triage', verifyJwt: false },
+  { slug: 'dumri-cfo-daily-email', verifyJwt: false },
 ];
 
 const rawArgs = process.argv.slice(2);

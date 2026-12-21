@@ -101,10 +101,12 @@ export default function MerchantTabsLayout() {
     }
   }, [session, profile, loading, router, signOut]);
 
+  const sessionUserId = session?.user?.id || '';
+
   useEffect(() => {
     if (
       loading ||
-      !session ||
+      !sessionUserId ||
       !profile ||
       profile.role !== 'merchant' ||
       profile.status !== 'active'
@@ -481,7 +483,7 @@ export default function MerchantTabsLayout() {
       unsubscribeDemo();
       unsubscribeLaundry();
     };
-  }, [session, profile?.id, profile?.role, profile?.status, loading]);
+  }, [sessionUserId, profile?.id, profile?.role, profile?.status, loading]);
 
   useEffect(() => {
     if (loading || !profile || profile.role !== 'merchant') return;

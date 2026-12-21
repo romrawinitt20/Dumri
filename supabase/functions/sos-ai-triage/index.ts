@@ -88,12 +88,13 @@ async function runGeminiPaidTriage(params: {
     ].join("\n");
 
     const resp = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(
-        params.apiKey
-      )}`,
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
       {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": params.apiKey,
+        },
         signal: controller.signal,
         body: JSON.stringify({
           contents: [{ parts: [{ text: prompt }] }],
@@ -139,6 +140,7 @@ Deno.serve(async (req: Request) => {
     return json({ error: "Method not allowed" }, 405);
   }
 
+  try {
   const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
   const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
   if (!supabaseUrl || !serviceRoleKey) {
@@ -184,7 +186,7 @@ Deno.serve(async (req: Request) => {
 
   const { data: incident } = await supabaseAdmin
     .from("sos_incidents")
-    .select("id, reporter_user_id, description, photo_path, vehicle_count_estimate, injured_count_estimate, is_bystander, address_text")
+    .select("id, status, reporter_user_id, description, photo_path, vehicle_count_estimate, injured_count_estimate, is_bystander, address_text, ai_triage_status, ai_severity, ai_summary_th, voice_brief_th")
     .eq("id", incidentId)
     .maybeSingle();
 
@@ -216,6 +218,24 @@ Deno.serve(async (req: Request) => {
     return json({ error: "Forbidden" }, 403);
   }
 
+  // Idempotency & quota guard: return cached AI triage instead of re-calling Gemini
+  const incStatus = String(incident.status || "").toLowerCase();
+  if (
+    ["resolved", "cancelled", "closed"].includes(incStatus) ||
+    (!isComplaintsAdmin && incident.ai_triage_status === "gemini_ok" && incident.ai_summary_th && incident.voice_brief_th)
+  ) {
+    return json(
+      {
+        ai_triage_status: incident.ai_triage_status || "fallback_direct",
+        ai_severity: incident.ai_severity || "high",
+        ai_summary_th: incident.ai_summary_th || "เหตุฉุกเฉินได้รับการประเมินแล้ว",
+        voice_brief_th: incident.voice_brief_th || "เหตุฉุกเฉินได้รับการประเมินแล้ว",
+        cached: true,
+      },
+      200
+    );
+  }
+
   const triageInput = {
     description: String(incident.description || ""),
     vehicleCount: typeof incident.vehicle_count_estimate === "number" ? incident.vehicle_count_estimate : null,
@@ -231,7 +251,7 @@ Deno.serve(async (req: Request) => {
     : null;
   const finalTriage = aiResult || buildDeterministicFallback(triageInput);
 
-  await supabaseAdmin
+  const { error: updErr } = await supabaseAdmin
     .from("sos_incidents")
     .update({
       ai_triage_status: finalTriage.ai_triage_status,
@@ -242,5 +262,13 @@ Deno.serve(async (req: Request) => {
     })
     .eq("id", incident.id);
 
+  if (updErr) {
+    return json({ error: "Failed to persist triage result" }, 500);
+  }
+
   return json(finalTriage, 200);
+  } catch (err: any) {
+    console.error("sos-ai-triage error:", err?.message || err);
+    return json({ error: "Internal server error" }, 500);
+  }
 });

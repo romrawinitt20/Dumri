@@ -331,42 +331,19 @@ export async function submitPayment(
     bankTransRef,
   });
 
-  try {
-    const { data, error } = await supabase.rpc('fn_submit_payment', {
-      p_order_id: orderId,
-      p_method: paymentMethod,
-      p_slip_url: slipUrl.trim(),
-      p_slip_hash: slipProof.fingerprint,
-      p_bank_trans_ref: bankTransRef || null,
-    });
+  const { data, error } = await supabase.rpc('fn_submit_payment', {
+    p_order_id: orderId,
+    p_method: paymentMethod,
+    p_slip_url: slipUrl.trim(),
+    p_slip_hash: slipProof.fingerprint,
+    p_bank_trans_ref: bankTransRef || null,
+  });
 
-    if (
-      error &&
-      error.message &&
-      /สลิปซ้ำ|รหัสอ้างอิงสลิป|ชำระครบแล้ว|ไม่สามารถส่ง/i.test(error.message)
-    ) {
-      throw new Error(error.message);
-    }
-
-    if (!error && data) {
-      // Keep pending_payment until SlipOK or Admin actually approves payment (prevents fake-slip kitchen cook scam!)
-      const orders = await DemoStore.getOrders();
-      const existing = orders.find((o) => Number(o.id) === Number(orderId));
-      const nextStatus = existing ? existing.status : 'pending_payment';
-      await DemoStore.updateOrderStatus(orderId, nextStatus, {
-        payment_status: 'pending_verify',
-        slip_url: slipUrl.trim(),
-      });
-      return Number(data);
-    }
-  } catch (err: any) {
-    if (err?.message && /สลิปซ้ำ|รหัสอ้างอิงสลิป|ชำระครบแล้ว/i.test(err.message)) {
-      throw err;
-    }
-    console.warn('Supabase submitPayment fallback:', err.message);
+  if (error) {
+    throw new Error(error.message || 'ไม่สามารถบันทึกหลักฐานการชำระเงินบนเซิร์ฟเวอร์ได้ กรุณาลองใหม่อีกครั้ง');
   }
 
-  // Offline/local mode: keep pending_payment until verified, mark pending_verify
+  // Keep pending_payment until SlipOK or Admin actually approves payment (prevents fake-slip kitchen cook scam!)
   const orders = await DemoStore.getOrders();
   const existing = orders.find((o) => Number(o.id) === Number(orderId));
   const nextStatus = existing ? existing.status : 'pending_payment';
@@ -374,8 +351,7 @@ export async function submitPayment(
     payment_status: 'pending_verify',
     slip_url: slipUrl.trim(),
   });
-
-  return orderId;
+  return Number(data || orderId);
 }
 
 export async function getOrderDetail(orderId: number | string) {
@@ -394,7 +370,7 @@ export async function getOrderDetail(orderId: number | string) {
   try {
     const rpcPromise = supabase.rpc('fn_order_detail', { p_order_id: numericId });
     const timeoutPromise = new Promise((_, reject) => {
-      timeoutId = setTimeout(() => reject(new Error('Supabase fn_order_detail timeout')), 1200);
+      timeoutId = setTimeout(() => reject(new Error('Supabase fn_order_detail timeout')), 5000);
     });
     const { data, error }: any = await Promise.race([rpcPromise, timeoutPromise]);
     if (!error && data) {
@@ -708,31 +684,13 @@ export async function cancelOrderByCustomer(orderId: number | string, reason: st
     }
   }
 
-  try {
-    const { error } = await supabase.rpc('fn_cancel_order_by_customer', {
-      p_order_id: numericId,
-      p_reason: reason,
-    });
+  const { error } = await supabase.rpc('fn_cancel_order_by_customer', {
+    p_order_id: numericId,
+    p_reason: reason,
+  });
 
-    if (!error) {
-      await DemoStore.updateOrderStatus(numericId, 'cancelled', { cancel_reason: reason });
-      return;
-    }
-    // Propagate explicit business-rule errors from Supabase instead of silently overriding locally
-    if (
-      error.message &&
-      /ไม่สามารถยกเลิก|ร้านค้ารับออเดอร์แล้ว|ชำระเงินแล้ว|คืนเงิน|ไม่พบ|ไม่มีสิทธิ์/i.test(error.message)
-    ) {
-      throw new Error(error.message);
-    }
-  } catch (err: any) {
-    if (
-      err?.message &&
-      /ไม่สามารถยกเลิก|ร้านค้ารับออเดอร์แล้ว|ชำระเงินแล้ว|คืนเงิน|ไม่พบ|ไม่มีสิทธิ์/i.test(err.message)
-    ) {
-      throw err;
-    }
-    console.warn('Supabase cancelOrder fallback:', err.message);
+  if (error) {
+    throw new Error(error.message || 'ไม่สามารถยกเลิกคำสั่งซื้อบนเซิร์ฟเวอร์ได้ กรุณาลองใหม่อีกครั้ง');
   }
 
   await DemoStore.updateOrderStatus(numericId, 'cancelled', { cancel_reason: reason });

@@ -646,7 +646,15 @@ Deno.serve(async (req: Request) => {
       // Case 0: Admin portal (DUMRI BACK) — NEVER downgrade to customer and NEVER auto-create an admin!
       if (isAdminRequested) {
         if (byUid && String(byUid.role || "") === "admin") {
-          if (byUid.status === "banned" || byUid.status === "suspended") {
+          if (byUid.status !== "active") {
+            return json({ ok: false, error: "บัญชีผู้ดูแลระบบถูกระงับสิทธิ์หรือยังไม่ได้เปิดใช้งาน" }, 403);
+          }
+          const { data: apCheck } = await admin
+            .from("admin_profiles")
+            .select("is_active")
+            .eq("user_id", byUid.id)
+            .maybeSingle();
+          if (!apCheck || apCheck.is_active !== true) {
             return json({ ok: false, error: "บัญชีผู้ดูแลระบบถูกระงับสิทธิ์การใช้งาน" }, 403);
           }
           const updates: Record<string, any> = { last_login_at: nowIso, updated_at: nowIso };
@@ -709,6 +717,18 @@ Deno.serve(async (req: Request) => {
 
       // Case 2: OAuth uid belongs to another role -> resolve or auto-create independent account for safeNewRole
       if (byUid && String(byUid.role || "") !== safeNewRole) {
+        if (byUid.status === "banned" || byUid.status === "suspended") {
+          return json(
+            {
+              ok: false,
+              error:
+                byUid.status === "banned"
+                  ? "บัญชีหลักของคุณถูกแบนถาวร ไม่สามารถสร้างหรือสลับบัญชีใหม่ได้"
+                  : "บัญชีหลักของคุณถูกระงับสิทธิ์การใช้งานชั่วคราว",
+            },
+            403
+          );
+        }
         if (!hasVerifiedEmail && !hasVerifiedPhone) {
           if (strictRole) {
             const matchedAppName =
@@ -1090,6 +1110,12 @@ Deno.serve(async (req: Request) => {
         const phone = normalizePhone(body?.phone ?? targetUser.phone);
         const email = String(body?.email ?? targetUser.email ?? "").trim().toLowerCase();
         const password = String(body?.password || "").trim();
+        if (fullName.length < 2 || fullName.length > 120 || phone.length < 9 || phone.length > 10 || !email.includes("@")) {
+          return json({ ok: false, error: "กรุณาระบุชื่อ (2-120 ตัวอักษร) เบอร์โทร 9-10 หลัก และอีเมลให้ถูกต้อง" }, 400);
+        }
+        if (password.length > 0 && password.length < 6) {
+          return json({ ok: false, error: "รหัสผ่านใหม่ต้องมีความยาวอย่างน้อย 6 ตัวอักษร" }, 400);
+        }
         const rawSubRole = String(body?.sub_role || targetAp.sub_role).trim().toLowerCase();
         if (rawSubRole !== "area_supervisor" && rawSubRole !== "verifier" && rawSubRole !== "support") {
           return json({ ok: false, error: "ตำแหน่งแอดมินไม่ถูกต้อง" }, 400);
@@ -1386,7 +1412,8 @@ Deno.serve(async (req: Request) => {
       const email = String(body?.email || "").trim().toLowerCase();
       const password = String(body?.password || "").trim();
       const sharePercent = Number(body?.share_percent);
-      const investedCapital = Math.max(0, Number(body?.invested_capital_baht || 0));
+      const rawInvested = Number(body?.invested_capital_baht ?? 0);
+      const investedCapital = Number.isFinite(rawInvested) ? Math.max(0, rawInvested) : 0;
       const note = body?.note ? String(body.note).trim().slice(0, 1000) : null;
 
       if (
@@ -1564,7 +1591,8 @@ Deno.serve(async (req: Request) => {
       const email = String(body?.email ?? targetUser.email ?? "").trim().toLowerCase();
       const password = String(body?.password || "").trim();
       const sharePercent = Number(body?.share_percent ?? targetShare.share_percent);
-      const investedCapital = Math.max(0, Number(body?.invested_capital_baht ?? targetShare.invested_capital_baht ?? 0));
+      const rawInvested = Number(body?.invested_capital_baht ?? targetShare.invested_capital_baht ?? 0);
+      const investedCapital = Number.isFinite(rawInvested) ? Math.max(0, rawInvested) : 0;
       const isActive = typeof body?.is_active === "boolean" ? body.is_active : Boolean(targetShare.is_active);
       const note = body?.note !== undefined ? (body.note ? String(body.note).trim().slice(0, 1000) : null) : targetShare.note;
 
@@ -1735,9 +1763,11 @@ Deno.serve(async (req: Request) => {
         return json({ ok: false, error: "ไม่พบบัญชีผู้ลงทุนที่ต้องการลบ" }, 404);
       }
 
-      await admin.from("investor_shareholders").delete().eq("user_id", targetUserId);
       const { error: revErr } = await owner.userClient.rpc("fn_owner_revoke_admin", { p_user_id: targetUserId });
       if (revErr) return json({ ok: false, error: revErr.message }, 400);
+
+      const { error: delShareErr } = await admin.from("investor_shareholders").delete().eq("user_id", targetUserId);
+      if (delShareErr) return json({ ok: false, error: delShareErr.message }, 500);
 
       await admin.from("users").update({ status: "suspended", updated_at: new Date().toISOString() }).eq("id", targetUserId);
       if (targetUser.auth_uid) {

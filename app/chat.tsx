@@ -114,7 +114,9 @@ export default function OrderChatScreen() {
 
     const unsub = OrderChatService.subscribe(orderIdNum, (latest) => {
       setMessages(latest);
-      OrderChatService.markAsRead(orderIdNum, senderRole).catch(() => {});
+      if (latest.some((m) => m.sender !== senderRole && !m.read)) {
+        OrderChatService.markAsRead(orderIdNum, senderRole).catch(() => {});
+      }
     });
     return () => {
       unsub();

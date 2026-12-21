@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useMemo, useRef } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, AppState, Platform } from 'react-native';
 import { supabase } from '../lib/supabase';
 import { calculateDistanceKm, LAUNCH_HUB_COORDINATES } from '../utils/pricing';
 import { makeFontStyle } from '../theme/typography';
@@ -127,6 +127,12 @@ export function RealTimeRiderMap({
       .channel(`order_track_${validOrderId}`)
       .on('broadcast', { event: 'rider_pos' }, (msg: any) => {
         const p = msg?.payload || msg;
+        // Anti-spoofing: ignore broadcasts if no rider is assigned or broadcast rider_id doesn't match assigned riderId
+        const expectedRiderId = Number(riderId || 0);
+        const broadcastRiderId = Number(p?.rider_id || 0);
+        if (!expectedRiderId || (broadcastRiderId > 0 && broadcastRiderId !== expectedRiderId)) {
+          return;
+        }
         const lat = toValidCoord(p?.lat);
         const lng = toValidCoord(p?.lng);
         if (lat === null || lng === null) return;
@@ -166,11 +172,21 @@ export function RealTimeRiderMap({
         }
       });
 
+    const appStateSub =
+      Platform.OS !== 'web'
+        ? AppState.addEventListener('change', (nextState) => {
+            if (nextState === 'active') {
+              sendPosHandshake(channel);
+            }
+          })
+        : null;
+
     return () => {
       if (retryHandshakeTimer) clearTimeout(retryHandshakeTimer);
+      appStateSub?.remove();
       void supabase.removeChannel(channel);
     };
-  }, [orderId]);
+  }, [orderId, riderId]);
 
   // 2b. RLS-Safe direct `rider_locations` query by `order_id` (works for Customers under live RLS policy "อ่านพิกัดไรเดอร์")
   useEffect(() => {

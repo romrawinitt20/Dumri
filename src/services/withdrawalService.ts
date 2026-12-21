@@ -149,7 +149,8 @@ export class WithdrawalService {
       let query = supabase
         .from('withdrawal_requests')
         .select('*')
-        .order('created_at', { ascending: false });
+        .order('created_at', { ascending: false })
+        .limit(200);
 
       if (filter?.status) query = query.eq('status', filter.status);
       if (filter?.requester_type) query = query.eq('requester_type', filter.requester_type);

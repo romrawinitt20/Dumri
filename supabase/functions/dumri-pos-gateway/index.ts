@@ -110,20 +110,26 @@ async function validateSafeWebhookUrl(rawUrl: string): Promise<{ ok: boolean; er
     return { ok: false, error: "ไม่อนุญาตให้ส่ง Webhook ไปยังเครือข่ายส่วนตัวหรือ localhost (SSRF Protection)" };
   }
 
-  // DNS rebinding & private-record guard (when Deno.resolveDns is available)
+  // DNS rebinding & private-record guard (fail closed if hostname does not resolve to public IPs)
   try {
     if (typeof Deno !== "undefined" && typeof Deno.resolveDns === "function") {
       const [v4List, v6List] = await Promise.all([
         Deno.resolveDns(host, "A").catch(() => [] as string[]),
         Deno.resolveDns(host, "AAAA").catch(() => [] as string[]),
       ]);
-      for (const ip of [...v4List, ...v6List]) {
+      const allIps = [...v4List, ...v6List];
+      if (allIps.length === 0) {
+        return { ok: false, error: "ไม่สามารถยืนยัน IP สาธารณะของโดเมนปลายทางได้ (DNS Fail-Closed)" };
+      }
+      for (const ip of allIps) {
         if (isPrivateOrReservedIp(ip)) {
           return { ok: false, error: "โดเมนปลายทางชี้ไปยัง IP เครือข่ายส่วนตัว (SSRF Protection)" };
         }
       }
     }
-  } catch {}
+  } catch {
+    return { ok: false, error: "ตรวจสอบความปลอดภัย DNS ของ Webhook URL ไม่สำเร็จ" };
+  }
 
   return { ok: true, normalized: parsed.toString() };
 }
@@ -181,6 +187,16 @@ async function resolveAuthenticatedMerchant(
   const targetId = requestedMerchantId ? Number(requestedMerchantId) : Number(userRow.id);
   if (!isAdmin && targetId !== Number(userRow.id)) {
     return { ok: false, status: 403, error: "ไม่มีสิทธิ์จัดการเครื่อง POS ของร้านอื่น" };
+  }
+  if (!isAdmin) {
+    const { data: mpRow } = await admin
+      .from("merchant_profiles")
+      .select("is_verified")
+      .eq("user_id", targetId)
+      .maybeSingle();
+    if (!mpRow || mpRow.is_verified !== true) {
+      return { ok: false, status: 403, error: "บัญชีร้านค้ายังไม่ผ่านการยืนยันตัวตน (KYC)" };
+    }
   }
 
   return { ok: true, merchantId: targetId, isAdmin };
@@ -265,7 +281,31 @@ async function sendSignedWebhook(params: {
       });
       httpStatus = resp.status;
       success = resp.ok;
-      const text = await resp.text();
+      // Bounded read (max 4 KB) to prevent memory exhaustion from malicious webhook responses
+      let text = "";
+      if (resp.body) {
+        const reader = resp.body.getReader();
+        const chunks: Uint8Array[] = [];
+        let totalBytes = 0;
+        try {
+          while (totalBytes < 4096) {
+            const { done, value } = await reader.read();
+            if (done || !value) break;
+            const take = Math.min(value.byteLength, 4096 - totalBytes);
+            chunks.push(value.subarray(0, take));
+            totalBytes += take;
+          }
+        } finally {
+          await reader.cancel().catch(() => {});
+        }
+        const merged = new Uint8Array(totalBytes);
+        let pos = 0;
+        for (const c of chunks) {
+          merged.set(c, pos);
+          pos += c.byteLength;
+        }
+        text = new TextDecoder().decode(merged);
+      }
       excerpt = text.slice(0, 280);
     } finally {
       clearTimeout(timeout);
@@ -362,7 +402,7 @@ Deno.serve(async (req: Request) => {
 
         const { data: orderRow } = await admin
           .from("orders")
-          .select("id, merchant_id, status")
+          .select("id, merchant_id, status, payment_method, payment_status, customer_id")
           .eq("id", orderId)
           .eq("merchant_id", merchantId)
           .maybeSingle();
@@ -371,10 +411,22 @@ Deno.serve(async (req: Request) => {
           return json({ ok: false, error: "Order not found for this merchant" }, 404);
         }
 
-        // Strict Order State Machine: never allow reverting delivered/cancelled/rejected orders!
+        // Strict payment verification gate before accepting/preparing non-cash orders
+        if (
+          ["merchant_accepted", "preparing", "ready_for_pickup"].includes(newStatus) &&
+          String(orderRow.payment_method || "cash") !== "cash" &&
+          String(orderRow.payment_status || "unpaid") !== "paid"
+        ) {
+          return json(
+            { ok: false, error: "ออเดอร์นี้ยังไม่ได้รับการยืนยันการชำระเงิน ไม่สามารถกดรับออเดอร์ได้" },
+            409
+          );
+        }
+
+        // Strict Order State Machine: never allow reverting delivered/cancelled/rejected or rejecting after accept!
         const ALLOWED_TRANSITIONS: Record<string, string[]> = {
           placed: ["merchant_accepted", "preparing", "merchant_rejected"],
-          merchant_accepted: ["preparing", "ready_for_pickup", "merchant_rejected"],
+          merchant_accepted: ["preparing", "ready_for_pickup"],
           preparing: ["ready_for_pickup"],
         };
         const validNext = ALLOWED_TRANSITIONS[String(orderRow.status)] || [];
@@ -398,14 +450,19 @@ Deno.serve(async (req: Request) => {
           updatePayload.cancel_reason = reason;
           updatePayload.cancelled_at = new Date().toISOString();
         }
-        const { error: updErr } = await admin
+        const { data: updatedOrd, error: updErr } = await admin
           .from("orders")
           .update(updatePayload)
           .eq("id", orderId)
           .eq("merchant_id", merchantId)
-          .eq("status", orderRow.status);
+          .eq("status", orderRow.status)
+          .select("id")
+          .maybeSingle();
 
         if (updErr) return json({ ok: false, error: updErr.message }, 500);
+        if (!updatedOrd) {
+          return json({ ok: false, error: "สถานะออเดอร์ถูกเปลี่ยนแปลงโดยรายการอื่นแล้ว" }, 409);
+        }
 
         if (newStatus === "merchant_rejected") {
           await admin
@@ -432,7 +489,11 @@ Deno.serve(async (req: Request) => {
               menu_item_id,
               qty,
             }));
-            await admin.rpc("fn_restore_menu_item_stock", { p_items: pItems }).catch(() => {});
+            try {
+              await admin.rpc("fn_restore_menu_item_stock", { p_items: pItems });
+            } catch (restoreErr: any) {
+              console.error("fn_restore_menu_item_stock error:", restoreErr?.message || restoreErr);
+            }
           }
         }
 

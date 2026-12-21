@@ -94,33 +94,43 @@ async function sendTransactionalEmail(p: { to: string; subject: string; html: st
   const cfg = resolveEmailProviderConfig();
 
   if (cfg.resendKey) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10_000);
     try {
       const resp = await fetch("https://api.resend.com/emails", {
         method: "POST",
         headers: { Authorization: `Bearer ${cfg.resendKey}`, "Content-Type": "application/json" },
         body: JSON.stringify({ from: cfg.emailFrom, to: [p.to], subject: p.subject, html: p.html }),
+        signal: controller.signal,
       });
       const data = await resp.json().catch(() => ({}));
       if (resp.ok) return { ok: true, provider: "resend" as const, messageId: String(data?.id || "") };
       if (!cfg.brevoKey) return { ok: false, provider: "resend" as const, error: String(data?.message || `Resend HTTP ${resp.status}`) };
     } catch (err: any) {
-      if (!cfg.brevoKey) return { ok: false, provider: "resend" as const, error: err?.message || "Resend error" };
+      if (!cfg.brevoKey) return { ok: false, provider: "resend" as const, error: err?.name === "AbortError" ? "Resend timeout" : err?.message || "Resend error" };
+    } finally {
+      clearTimeout(timer);
     }
   }
 
   if (cfg.brevoKey) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10_000);
     try {
       const sender = parseFromHeader(cfg.emailFrom);
       const resp = await fetch("https://api.brevo.com/v3/smtp/email", {
         method: "POST",
         headers: { "api-key": cfg.brevoKey, "Content-Type": "application/json" },
         body: JSON.stringify({ sender, to: [{ email: p.to }], subject: p.subject, htmlContent: p.html }),
+        signal: controller.signal,
       });
       const data = await resp.json().catch(() => ({}));
       if (resp.ok) return { ok: true, provider: "brevo" as const, messageId: String(data?.messageId || "") };
       return { ok: false, provider: "brevo" as const, error: String(data?.message || `Brevo HTTP ${resp.status}`) };
     } catch (err: any) {
-      return { ok: false, provider: "brevo" as const, error: err?.message || "Brevo error" };
+      return { ok: false, provider: "brevo" as const, error: err?.name === "AbortError" ? "Brevo timeout" : err?.message || "Brevo error" };
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -224,13 +234,14 @@ async function verifySuperAdmin(req: Request, db: ReturnType<typeof createClient
     .select("admin_level, permissions, is_active")
     .eq("user_id", userRow.id)
     .maybeSingle();
-  if (!ap || ap.is_active === false) return false;
+  if (!ap || ap.is_active !== true) return false;
   const perms = (ap.permissions || {}) as Record<string, any>;
   return ap.admin_level === "owner" || perms.all === true;
 }
 
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
+  try {
   const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
   const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
   if (!supabaseUrl || !serviceKey) return json({ ok: false, error: "Missing Supabase env" }, 500);
@@ -316,6 +327,17 @@ Deno.serve(async (req: Request) => {
       db.rpc("fn_compute_daily_merchant_earnings", { p_report_date: reportDate }),
       db.rpc("fn_compute_daily_rider_earnings", { p_report_date: reportDate }),
     ]);
+
+    if (mRes.error || rRes.error) {
+      return json(
+        {
+          ok: false,
+          error: "ไม่สามารถคำนวณยอดรายได้รายวันจากฐานข้อมูลได้ (งดส่งรายงานเพื่อป้องกันตัวเลขผิดพลาด)",
+          details: mRes.error?.message || rRes.error?.message || "RPC error",
+        },
+        500
+      );
+    }
 
     const merchants: any[] = Array.isArray(mRes.data) ? mRes.data : [];
     const riders: any[] = Array.isArray(rRes.data) ? rRes.data : [];
@@ -688,7 +710,17 @@ Deno.serve(async (req: Request) => {
       ? String(body.reportDate)
       : getYesterdayBangkokDateStr();
     const thaiDate = formatThaiDateLabel(reportDate);
-    const { data: kpiRows } = await db.rpc("fn_compute_daily_ceo_morning_kpi", { p_report_date: reportDate });
+    const { data: kpiRows, error: kpiErr } = await db.rpc("fn_compute_daily_ceo_morning_kpi", { p_report_date: reportDate });
+    if (kpiErr) {
+      return json(
+        {
+          ok: false,
+          error: "ไม่สามารถคำนวณ KPI เช้านี้จากฐานข้อมูลได้ (งดส่งอีเมลเพื่อป้องกันตัวเลขคลาดเคลื่อน)",
+          details: kpiErr.message,
+        },
+        500
+      );
+    }
     const kpi = Array.isArray(kpiRows) && kpiRows[0]
       ? kpiRows[0]
       : {
@@ -927,4 +959,8 @@ Deno.serve(async (req: Request) => {
   }
 
   return json({ ok: false, error: `Unknown action: ${action}` }, 400);
+  } catch (err: any) {
+    console.error("dumri-cfo-daily-email error:", err?.message || err);
+    return json({ ok: false, error: "Internal server error" }, 500);
+  }
 });

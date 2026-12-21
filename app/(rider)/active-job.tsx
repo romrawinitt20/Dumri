@@ -258,18 +258,25 @@ export default function RiderActiveJobScreen() {
   }, [riderId]);
 
   useOrderRealtime({
+    riderId: riderId || undefined,
     onUpdate: () => {
-      loadActiveJobs(true);
+      loadActiveJobsRef.current();
     },
     onInsert: () => {
-      loadActiveJobs(true);
+      loadActiveJobsRef.current();
     },
   });
+
+  const loadActiveJobsRef = useRef<() => void>(() => {});
+  loadActiveJobsRef.current = () => {
+    void loadActiveJobs(true);
+  };
+  const isMutatingOrderRef = useRef(false);
 
   // Gentle fallback heartbeat every 20 seconds (Instant real-time is driven by useOrderRealtime)
   useEffect(() => {
     const timer = setInterval(() => {
-      loadActiveJobs(true);
+      loadActiveJobsRef.current();
     }, 20000);
     return () => clearInterval(timer);
   }, []);
@@ -782,7 +789,7 @@ export default function RiderActiveJobScreen() {
       deliveryPhotoBase64?: string | null;
     }
   ) => {
-    if (!activeOrder) return;
+    if (!activeOrder || isMutatingOrderRef.current) return;
     const effectivePickupUri = overrides?.pickupPhotoUri ?? pickupPhotoUri;
     const effectivePickupBase64 = overrides?.pickupPhotoBase64 ?? pickupPhotoBase64Ref.current;
     const effectiveDeliveryUri = overrides?.deliveryPhotoUri ?? deliveryPhotoUri;
@@ -822,6 +829,7 @@ export default function RiderActiveJobScreen() {
       return;
     }
 
+    isMutatingOrderRef.current = true;
     try {
       setUpdating(true);
       const riderUserId = Number(profile?.id || 0);
@@ -952,6 +960,7 @@ export default function RiderActiveJobScreen() {
     } catch (err: any) {
       showAlert('ข้อผิดพลาด', err.message);
     } finally {
+      isMutatingOrderRef.current = false;
       setUpdating(false);
     }
   };
@@ -977,6 +986,7 @@ export default function RiderActiveJobScreen() {
     } catch (err: any) {
       showAlert('ข้อผิดพลาด', err.message);
     } finally {
+      isMutatingOrderRef.current = false;
       setUpdating(false);
     }
   };
@@ -993,13 +1003,14 @@ export default function RiderActiveJobScreen() {
 
   // Rule #26: Rider cancels an active job with mandatory reason (zero compensation & auto-requeues to next rider)
   const handleConfirmRiderCancelJob = async () => {
-    if (!activeOrder || !riderId) return;
+    if (!activeOrder || !riderId || isMutatingOrderRef.current) return;
     const cleanReason = riderCancelReason.trim();
     if (cleanReason.length < 3) {
       showAlert('กรุณาระบุเหตุผล', 'ไรเดอร์ต้องระบุเหตุผลการยกเลิกงานอย่างน้อย 3 ตัวอักษร เช่น รถยางรั่ว หรือเหตุฉุกเฉิน');
       return;
     }
 
+    isMutatingOrderRef.current = true;
     try {
       setCancellingJob(true);
       await DemoStore.riderCancelOrderWithReason(activeOrder.id, riderId, cleanReason);
@@ -1013,6 +1024,7 @@ export default function RiderActiveJobScreen() {
     } catch (err: any) {
       showAlert('ไม่สามารถยกเลิกงานได้', err?.message || 'เกิดข้อผิดพลาด');
     } finally {
+      isMutatingOrderRef.current = false;
       setCancellingJob(false);
     }
   };
@@ -1025,7 +1037,7 @@ export default function RiderActiveJobScreen() {
 
   // Rule #26 (Option A): Handle Customer Unreachable after 3 Calls + 10-Min GPS Wait at Drop-off + Return to Shop GPS & Photo
   const handleReturnUnclaimedOrderToShop = async () => {
-    if (!activeOrder) return;
+    if (!activeOrder || isMutatingOrderRef.current) return;
 
     if (isGpsSuspicious || isMockLocation) {
       showAlert(
@@ -1071,6 +1083,7 @@ export default function RiderActiveJobScreen() {
       return;
     }
 
+    isMutatingOrderRef.current = true;
     try {
       setUpdating(true);
       // 1. Permanently ban normalized customer phone via PlatformSecurityGuard (passes actual orderId for server IDOR guard)
@@ -1146,6 +1159,7 @@ export default function RiderActiveJobScreen() {
     } catch (err: any) {
       showAlert('เกิดข้อผิดพลาด', err.message || 'ไม่สามารถบันทึกการคืนสินค้าได้');
     } finally {
+      isMutatingOrderRef.current = false;
       setUpdating(false);
     }
   };

@@ -76,6 +76,7 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return json({ ok: false, error: "Method not allowed" }, 405);
 
+  try {
   const supabaseUrl = (Deno.env.get("SUPABASE_URL") || "").trim();
   const serviceKey = (Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "").trim();
   if (!supabaseUrl || !serviceKey) {
@@ -123,7 +124,8 @@ Deno.serve(async (req: Request) => {
     .eq("is_active", true);
 
   if (tokErr) {
-    return json({ ok: false, error: tokErr.message }, 500);
+    console.error("dumri-send-push token query error:", tokErr.message);
+    return json({ ok: false, error: "Failed to load push tokens" }, 500);
   }
 
   if (!allTokens || allTokens.length === 0) {
@@ -133,11 +135,11 @@ Deno.serve(async (req: Request) => {
   const rawTargetVariant = String(dataObj.target_app_variant || "").trim().toLowerCase();
   let targetTokens = allTokens;
   if (VALID_VARIANTS.has(rawTargetVariant)) {
-    const filtered = allTokens.filter(
+    targetTokens = allTokens.filter(
       (r) => String(r.app_variant || "").toLowerCase() === rawTargetVariant
     );
-    if (filtered.length > 0) {
-      targetTokens = filtered;
+    if (targetTokens.length === 0) {
+      return json({ ok: true, sent: 0, deactivated: 0 });
     }
   }
 
@@ -172,15 +174,26 @@ Deno.serve(async (req: Request) => {
 
   for (let i = 0; i < messages.length; i += 100) {
     const chunk = messages.slice(i, i + 100);
-    const resp = await fetch("https://exp.host/--/api/v2/push/send", {
-      method: "POST",
-      headers: {
-        Accept: "application/json",
-        "Accept-encoding": "gzip, deflate",
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(chunk),
-    });
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    let resp: Response;
+    try {
+      resp = await fetch("https://exp.host/--/api/v2/push/send", {
+        method: "POST",
+        headers: {
+          Accept: "application/json",
+          "Accept-encoding": "gzip, deflate",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(chunk),
+        signal: controller.signal,
+      });
+    } catch (pushErr: any) {
+      console.error("Expo push send failed:", pushErr?.message || pushErr);
+      continue;
+    } finally {
+      clearTimeout(timer);
+    }
 
     if (!resp.ok) {
       continue;
@@ -214,4 +227,8 @@ Deno.serve(async (req: Request) => {
   }
 
   return json({ ok: true, sent, deactivated });
+  } catch (err: any) {
+    console.error("dumri-send-push error:", err?.message || err);
+    return json({ ok: false, error: "Internal server error" }, 500);
+  }
 });

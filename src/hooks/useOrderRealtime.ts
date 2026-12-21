@@ -60,88 +60,123 @@ export function useOrderRealtime({
       ? `rider_${riderId}`
       : 'all_orders';
 
-    const uniqueChannelName = `rt_${baseTopic}_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-
+    let disposed = false;
     let channel: any = null;
-    try {
-      channel = supabase.channel(uniqueChannelName);
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let retryAttempt = 0;
 
-      if (orderId) {
-        channel.on(
-          'postgres_changes',
-          {
-            event: 'UPDATE',
-            schema: 'public',
-            table: 'orders',
-            filter: `id=eq.${orderId}`,
-          },
-          (payload: any) => {
-            onUpdateRef.current(payload.new, payload.old);
-          }
-        );
-      } else if (merchantId) {
-        channel
-          .on(
-            'postgres_changes',
-            {
-              event: 'INSERT',
-              schema: 'public',
-              table: 'orders',
-              filter: `merchant_id=eq.${merchantId}`,
-            },
-            (payload: any) => {
-              if (onInsertRef.current) onInsertRef.current(payload.new);
-              else onUpdateRef.current(payload.new);
-            }
-          )
-          .on(
+    const connectChannel = () => {
+      if (disposed) return;
+      if (channel) {
+        try {
+          supabase.removeChannel(channel);
+        } catch {}
+        channel = null;
+      }
+
+      const uniqueChannelName = `rt_${baseTopic}_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+
+      try {
+        channel = supabase.channel(uniqueChannelName);
+
+        if (orderId) {
+          channel.on(
             'postgres_changes',
             {
               event: 'UPDATE',
               schema: 'public',
               table: 'orders',
-              filter: `merchant_id=eq.${merchantId}`,
+              filter: `id=eq.${orderId}`,
             },
             (payload: any) => {
               onUpdateRef.current(payload.new, payload.old);
             }
           );
-      } else if (riderId) {
-        channel.on(
-          'postgres_changes',
-          {
-            event: '*',
-            schema: 'public',
-            table: 'orders',
-          },
-          (payload: any) => {
-            onUpdateRef.current(payload.new, payload.old);
-          }
-        );
-      } else {
-        channel.on(
-          'postgres_changes',
-          {
-            event: '*',
-            schema: 'public',
-            table: 'orders',
-          },
-          (payload: any) => {
-            onUpdateRef.current(payload.new, payload.old);
-          }
-        );
-      }
-
-      channel.subscribe((status: string) => {
-        if (status === 'CHANNEL_ERROR') {
-          console.warn(`[Realtime] Subscription error on ${uniqueChannelName}`);
+        } else if (merchantId) {
+          channel
+            .on(
+              'postgres_changes',
+              {
+                event: 'INSERT',
+                schema: 'public',
+                table: 'orders',
+                filter: `merchant_id=eq.${merchantId}`,
+              },
+              (payload: any) => {
+                if (onInsertRef.current) onInsertRef.current(payload.new);
+                else onUpdateRef.current(payload.new);
+              }
+            )
+            .on(
+              'postgres_changes',
+              {
+                event: 'UPDATE',
+                schema: 'public',
+                table: 'orders',
+                filter: `merchant_id=eq.${merchantId}`,
+              },
+              (payload: any) => {
+                onUpdateRef.current(payload.new, payload.old);
+              }
+            );
+        } else if (riderId) {
+          channel.on(
+            'postgres_changes',
+            {
+              event: 'UPDATE',
+              schema: 'public',
+              table: 'orders',
+              filter: `rider_id=eq.${riderId}`,
+            },
+            (payload: any) => {
+              onUpdateRef.current(payload.new, payload.old);
+            }
+          );
+        } else {
+          channel.on(
+            'postgres_changes',
+            {
+              event: '*',
+              schema: 'public',
+              table: 'orders',
+            },
+            (payload: any) => {
+              if (payload.eventType === 'INSERT' && onInsertRef.current) {
+                onInsertRef.current(payload.new);
+              } else {
+                onUpdateRef.current(payload.new, payload.old);
+              }
+            }
+          );
         }
-      });
-    } catch (err) {
-      console.warn('[Realtime] Failed to create or configure channel:', err);
-    }
+
+        channel.subscribe((status: string) => {
+          if (disposed) return;
+          if (status === 'SUBSCRIBED') {
+            retryAttempt = 0;
+          } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+            console.warn(`[Realtime] Subscription ${status} on ${uniqueChannelName}, scheduling reconnect`);
+            const delayMs = Math.min(30_000, 2000 * Math.pow(2, retryAttempt));
+            retryAttempt = Math.min(retryAttempt + 1, 5);
+            if (reconnectTimer) clearTimeout(reconnectTimer);
+            reconnectTimer = setTimeout(() => {
+              if (!disposed) connectChannel();
+            }, delayMs);
+          }
+        });
+      } catch (err) {
+        console.warn('[Realtime] Failed to create or configure channel:', err);
+      }
+    };
+
+    connectChannel();
 
     return () => {
+      disposed = true;
+      if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
       unsubscribeDemo();
       if (channel) {
         try {

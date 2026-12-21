@@ -300,7 +300,9 @@ export default function CustomerSupportScreen() {
     if (!riderChatModalVisible || !selectedRiderOrder?.id) return;
     const unsub = OrderChatService.subscribe(selectedRiderOrder.id, (msgs) => {
       setRiderChatMessages(msgs);
-      OrderChatService.markAsRead(selectedRiderOrder.id, 'customer').catch(() => {});
+      if (msgs.some((m) => m.sender !== 'customer' && !m.read)) {
+        OrderChatService.markAsRead(selectedRiderOrder.id, 'customer').catch(() => {});
+      }
     });
     return () => {
       unsub();

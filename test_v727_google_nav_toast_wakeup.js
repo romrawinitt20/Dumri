@@ -168,7 +168,11 @@ assert.strictEqual(wakeupTrueMatches, 2, 'Only merchant & rider may enable inclu
 assert.strictEqual(wakeupFalseMatches, 2, 'customer & admin MUST disable includeOrderWakeupPlugin');
 
 const wakeupPlugin = require('./plugins/withDumriOrderWakeup.js');
-assert.ok(wakeupPlugin.WAKEUP_PERMISSIONS.includes('android.permission.USE_FULL_SCREEN_INTENT'));
+assert.ok(wakeupPlugin.WAKEUP_PERMISSIONS.includes('android.permission.WAKE_LOCK'));
+assert.ok(wakeupPlugin.WAKEUP_PERMISSIONS.includes('android.permission.VIBRATE'));
+assert.ok(wakeupPlugin.WAKEUP_PERMISSIONS.includes('android.permission.RECEIVE_BOOT_COMPLETED'));
+assert.ok(!wakeupPlugin.WAKEUP_PERMISSIONS.includes('android.permission.USE_FULL_SCREEN_INTENT'), 'Must not request Play-restricted USE_FULL_SCREEN_INTENT');
+assert.ok(!wakeupPlugin.WAKEUP_PERMISSIONS.includes('android.permission.SYSTEM_ALERT_WINDOW'), 'Must not request Play-restricted SYSTEM_ALERT_WINDOW');
 const wakeupSrc = read('plugins/withDumriOrderWakeup.js');
 assert.ok(wakeupSrc.includes('android:showWhenLocked') && wakeupSrc.includes('android:turnScreenOn'));
 const wavBuf = wakeupPlugin.extractOrderVoiceWavBuffer(ROOT);

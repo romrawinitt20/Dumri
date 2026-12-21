@@ -370,11 +370,16 @@ export default function RiderHomeScreen() {
     loadRiderStatus();
   }, [profile]);
 
+  const loadAvailableJobsRef = useRef<() => void>(() => {});
+  loadAvailableJobsRef.current = () => {
+    void loadAvailableJobs();
+  };
+
   // Gentle fallback heartbeat every 20 seconds (Instant job arrivals handled via useOrderRealtime)
   useEffect(() => {
     if (!isOnline) return;
     const timer = setInterval(() => {
-      loadAvailableJobs();
+      loadAvailableJobsRef.current();
     }, 20000);
     return () => clearInterval(timer);
   }, [isOnline]);
@@ -392,7 +397,7 @@ export default function RiderHomeScreen() {
     onUpdate: (updatedOrder) => {
       if (isOnline && updatedOrder) {
         loadAvailableJobs();
-        if (updatedOrder.status === 'ready_for_pickup') {
+        if (updatedOrder.status === 'ready_for_pickup' && Number(updatedOrder.rider_id) === riderId) {
           void syncRiderLocationOnWakeup(riderJobPhase);
           setFoodReadyAlert({
             id: updatedOrder.id,
@@ -711,8 +716,12 @@ export default function RiderHomeScreen() {
     }
   };
 
+  const acceptingOrderRef = useRef<Set<number>>(new Set());
+
   const handleAcceptJob = async (orderId: number) => {
     if (!riderId) return;
+    if (acceptingOrderRef.current.has(orderId)) return;
+    acceptingOrderRef.current.add(orderId);
     try {
 
       // Immediately silence alerts, dismiss popup, and mark order accepted in-memory
@@ -792,20 +801,9 @@ export default function RiderHomeScreen() {
       // Remove immediately from local available jobs list so UI updates instantaneously
       setJobs((prev) => prev.filter((j) => j.id !== orderId));
 
-      try {
-        const { error: rpcErr } = await supabase.rpc('fn_rider_accept_job', { p_order_id: orderId });
-        if (rpcErr) {
-          const msg = String(rpcErr.message || '');
-          if (/already|assigned|taken|limit|quota|สูงสุด|มีไรเดอร์|เครดิต|ไม่เพียงพอ|วงเงิน|ค้างส่ง|ถูกล็อก|24 ชั่วโมง|ชั่วโมง/i.test(msg)) {
-            throw new Error(msg);
-          }
-          console.warn('Accept job RPC fallback:', msg);
-        }
-      } catch (e: any) {
-        if (/already|assigned|taken|limit|quota|สูงสุด|มีไรเดอร์|เครดิต|ไม่เพียงพอ|วงเงิน|ค้างส่ง|ถูกล็อก|24 ชั่วโมง|ชั่วโมง/i.test(String(e?.message || ''))) {
-          throw e;
-        }
-        console.warn('Accept job RPC fallback:', e);
+      const { error: rpcErr } = await supabase.rpc('fn_rider_accept_job', { p_order_id: orderId });
+      if (rpcErr) {
+        throw new Error(rpcErr.message || 'ไม่สามารถรับงานนี้ได้ (อาจมีไรเดอร์ท่านอื่นรับไปแล้ว)');
       }
 
       // Persist assignment atomically (prevents double-accept race conditions, cancelled jobs, and >3 jobs)
@@ -824,8 +822,10 @@ export default function RiderHomeScreen() {
     } catch (err: any) {
       acceptedJobIdsRef.current.delete(orderId);
       dismissedJobIds.current.delete(orderId);
+      await loadAvailableJobs();
       showAlert('ข้อผิดพลาด', err.message);
     } finally {
+      acceptingOrderRef.current.delete(orderId);
       setAcceptingId(null);
     }
   };

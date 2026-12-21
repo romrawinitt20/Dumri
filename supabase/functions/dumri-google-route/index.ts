@@ -16,6 +16,27 @@ const ARRIVAL_SHORTCIRCUIT_METERS = 40;
 const CACHE_TTL_MS = 90_000;
 const REROUTE_MIN_INTERVAL_MS = 12_000;
 const MAX_CACHE_ENTRIES = 300;
+const RATE_LIMIT_WINDOW_MS = 5 * 60_000;
+const RATE_LIMIT_MAX_CALLS = 25;
+const userRateBuckets = new Map<number, number[]>();
+
+function checkUserRateLimit(userId: number, now: number): boolean {
+  if (userRateBuckets.size > 500) {
+    for (const [uid, tsList] of userRateBuckets.entries()) {
+      const kept = tsList.filter((t) => now - t < RATE_LIMIT_WINDOW_MS);
+      if (kept.length === 0) userRateBuckets.delete(uid);
+      else userRateBuckets.set(uid, kept);
+    }
+  }
+  const recent = (userRateBuckets.get(userId) || []).filter((t) => now - t < RATE_LIMIT_WINDOW_MS);
+  if (recent.length >= RATE_LIMIT_MAX_CALLS) {
+    userRateBuckets.set(userId, recent);
+    return false;
+  }
+  recent.push(now);
+  userRateBuckets.set(userId, recent);
+  return true;
+}
 
 interface NormalizedStep {
   maneuver: string;
@@ -140,6 +161,25 @@ async function verifyActiveRiderOrAdmin(
     if (role !== "rider" && role !== "admin") {
       return { ok: false, status: 403, error: "Forbidden role" };
     }
+    if (role === "rider") {
+      const { data: rp } = await db
+        .from("rider_profiles")
+        .select("is_verified")
+        .eq("user_id", uRow.id)
+        .maybeSingle();
+      if (!rp || rp.is_verified !== true) {
+        return { ok: false, status: 403, error: "Rider not verified" };
+      }
+    } else if (role === "admin") {
+      const { data: ap } = await db
+        .from("admin_profiles")
+        .select("is_active")
+        .eq("user_id", uRow.id)
+        .maybeSingle();
+      if (!ap || ap.is_active !== true) {
+        return { ok: false, status: 403, error: "Admin inactive" };
+      }
+    }
     return { ok: true, userId: Number(uRow.id), role };
   } catch {
     return { ok: false, status: 401, error: "Auth check failed" };
@@ -210,6 +250,10 @@ Deno.serve(async (req: Request) => {
     if (age < CACHE_TTL_MS && (!forceReroute || age < REROUTE_MIN_INTERVAL_MS)) {
       return json({ ...cached.data, cached: true }, 200);
     }
+  }
+
+  if (!checkUserRateLimit(authCheck.userId, now)) {
+    return json({ ok: false, error: "Rate limit exceeded, please retry shortly" }, 429);
   }
 
   const travelMode = vehicleType === "car" ? "DRIVE" : "TWO_WHEELER";

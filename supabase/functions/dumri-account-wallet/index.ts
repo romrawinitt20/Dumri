@@ -15,6 +15,53 @@ const json = (body: unknown, status = 200) =>
 
 const fmtNum = (n: number) => Number(n || 0).toLocaleString("en-US", { maximumFractionDigits: 2 });
 
+async function signTopupSlipUrl(
+  db: ReturnType<typeof createClient>,
+  supabaseUrl: string,
+  rawUrlOrPath: unknown
+): Promise<string> {
+  const val = String(rawUrlOrPath || "").trim();
+  if (!val || val.startsWith("data:") || val.startsWith("blob:") || val.includes("..")) {
+    return val;
+  }
+  let bucket: "payment-slips" | "kyc-documents" | null = null;
+  let relPath = "";
+  const normalizedPrefix = supabaseUrl.replace(/\/+$/, "");
+  if (val.startsWith(`${normalizedPrefix}/storage/v1/object/`)) {
+    const m = val.match(/\/storage\/v1\/object\/(?:public|sign)\/(payment-slips|kyc-documents)\/([^?]+)/);
+    if (m) {
+      try {
+        bucket = m[1] as "payment-slips" | "kyc-documents";
+        relPath = decodeURIComponent(m[2]).replace(/^\/+/, "");
+      } catch {
+        return val;
+      }
+    }
+  } else if (!/^https?:\/\//i.test(val) && !val.startsWith("/")) {
+    bucket = "payment-slips";
+    relPath = val.split("?")[0].replace(/^\/+/, "");
+  }
+  if (!bucket || !relPath) return val;
+  try {
+    const { data, error } = await db.storage.from(bucket).createSignedUrl(relPath, 3600);
+    if (!error && data?.signedUrl) return data.signedUrl;
+  } catch {}
+  return val;
+}
+
+async function signTopupRows<T extends { slip_url?: string | null }>(
+  db: ReturnType<typeof createClient>,
+  supabaseUrl: string,
+  rows: T[]
+): Promise<T[]> {
+  return Promise.all(
+    rows.map(async (r) => ({
+      ...r,
+      slip_url: r.slip_url ? await signTopupSlipUrl(db, supabaseUrl, r.slip_url) : r.slip_url,
+    }))
+  );
+}
+
 function decodeBase64SlipImage(rawBase64?: string | null): {
   blob: Blob;
   fileName: string;
@@ -150,11 +197,25 @@ async function verifyWithSlipOk(params: {
     form.append("amount", String(Number(params.expectedAmount.toFixed(2))));
   }
 
-  const resp = await fetch(endpoint, {
-    method: "POST",
-    headers: { "x-authorization": params.apiKey },
-    body: form,
-  });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  let resp: Response;
+  try {
+    resp = await fetch(endpoint, {
+      method: "POST",
+      headers: { "x-authorization": params.apiKey },
+      body: form,
+      signal: controller.signal,
+    });
+  } catch (err: any) {
+    return {
+      outcome: "fallback_manual",
+      provider: "slipok",
+      reason: err?.name === "AbortError" ? "ระบบตรวจสลิปหมดเวลาชั่วคราว — ส่งให้แอดมินตรวจสอบ" : "ระบบตรวจสลิปไม่ตอบสนองชั่วคราว",
+    };
+  } finally {
+    clearTimeout(timer);
+  }
 
   let payload: any = null;
   try {
@@ -204,22 +265,35 @@ async function verifyWithEasySlip(params: {
   qrPayload?: string | null;
   imageBlob?: Blob | null;
 }): Promise<ProviderVerifyNormalized> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
   let resp: Response;
-  if (params.qrPayload && params.qrPayload.trim().length >= 24) {
-    resp = await fetch(
-      `https://developer.easyslip.com/api/v1/verify?payload=${encodeURIComponent(params.qrPayload.trim())}`,
-      { method: "GET", headers: { Authorization: `Bearer ${params.apiKey}` } }
-    );
-  } else if (params.imageBlob) {
-    const form = new FormData();
-    form.append("file", params.imageBlob, "slip.jpg");
-    resp = await fetch("https://developer.easyslip.com/api/v1/verify", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${params.apiKey}` },
-      body: form,
-    });
-  } else {
-    return { outcome: "fallback_manual", provider: "easyslip", reason: "ไม่พบข้อมูลสลิป" };
+  try {
+    if (params.qrPayload && params.qrPayload.trim().length >= 24) {
+      resp = await fetch(
+        `https://developer.easyslip.com/api/v1/verify?payload=${encodeURIComponent(params.qrPayload.trim())}`,
+        { method: "GET", headers: { Authorization: `Bearer ${params.apiKey}` }, signal: controller.signal }
+      );
+    } else if (params.imageBlob) {
+      const form = new FormData();
+      form.append("file", params.imageBlob, "slip.jpg");
+      resp = await fetch("https://developer.easyslip.com/api/v1/verify", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${params.apiKey}` },
+        body: form,
+        signal: controller.signal,
+      });
+    } else {
+      return { outcome: "fallback_manual", provider: "easyslip", reason: "ไม่พบข้อมูลสลิป" };
+    }
+  } catch (err: any) {
+    return {
+      outcome: "fallback_manual",
+      provider: "easyslip",
+      reason: err?.name === "AbortError" ? "EasySlip หมดเวลาชั่วคราว — ส่งให้แอดมินตรวจสอบ" : "EasySlip ไม่ตอบสนองชั่วคราว",
+    };
+  } finally {
+    clearTimeout(timer);
   }
   let payload: any = null;
   try {
@@ -324,7 +398,7 @@ async function verifyCaller(req: Request, db: ReturnType<typeof createClient>) {
 
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
-
+  try {
   const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
   const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
   const cronSecret = (Deno.env.get("DUMRI_CRON_KEY") || "").trim();
@@ -773,6 +847,8 @@ Deno.serve(async (req: Request) => {
       policyRow?.effective_available_credit ?? Math.round((creditBalance - activeCashReserved) * 100) / 100
     );
 
+    const signedTopups = await signTopupRows(db, supabaseUrl, (topupsRes.data || []) as any[]);
+
     return json({
       ok: true,
       riderId: targetRiderId,
@@ -794,7 +870,7 @@ Deno.serve(async (req: Request) => {
       trustedMinJobs: Number(policyRow?.trusted_min_jobs ?? 20),
       transferableEarnings: Number(earnRow?.total_balance ?? 0),
       transactions: txRes.data || [],
-      topupRequests: topupsRes.data || [],
+      topupRequests: signedTopups,
       platformPromptPay,
     });
   }
@@ -808,7 +884,7 @@ Deno.serve(async (req: Request) => {
 
     const amount = Math.round(Number(body.amount || 0) * 100) / 100;
     const slipUrl = String(body.slipUrl || "").trim();
-    const slipHash = String(body.slipHash || "").trim();
+    const clientSlipHash = String(body.slipHash || "").trim();
     const slipBase64 = typeof body.slipBase64 === "string" ? body.slipBase64 : "";
     const qrPayload = typeof body.qrPayload === "string" ? body.qrPayload.trim() : "";
     const bankTransRef = String(body.bankTransRef || "").trim().slice(0, 120);
@@ -836,6 +912,58 @@ Deno.serve(async (req: Request) => {
     if (!slipUrl) {
       return json({ ok: false, error: "กรุณาแนบหลักฐานสลิปโอนเงินพร้อมเพย์ก่อนส่งคำขอครับ" }, 400);
     }
+
+    // Resolve image bytes strictly from inline base64 OR our own Supabase Storage bucket (ZERO arbitrary URL fetch / SSRF)
+    let decodedImg = decodeBase64SlipImage(slipBase64);
+    let storageBucketForSlip: "payment-slips" | "kyc-documents" | null = null;
+    let storagePathForSlip: string | null = null;
+    if (!slipUrl.startsWith("data:") && !slipUrl.startsWith("blob:") && !slipUrl.includes("..")) {
+      const normalizedSupabasePrefix = supabaseUrl.replace(/\/+$/, "");
+      if (slipUrl.startsWith(`${normalizedSupabasePrefix}/storage/v1/object/`)) {
+        const m = slipUrl.match(/\/storage\/v1\/object\/(?:public|sign)\/(payment-slips|kyc-documents)\/([^?]+)/);
+        if (m) {
+          try {
+            storageBucketForSlip = m[1] as "payment-slips" | "kyc-documents";
+            storagePathForSlip = decodeURIComponent(m[2]).replace(/^\/+/, "");
+          } catch {}
+        }
+      } else if (!/^https?:\/\//i.test(slipUrl) && !slipUrl.startsWith("/")) {
+        storageBucketForSlip = "payment-slips";
+        storagePathForSlip = slipUrl.split("?")[0].replace(/^\/+/, "");
+      }
+    }
+
+    if (!decodedImg && storageBucketForSlip && storagePathForSlip) {
+      const ownPrefix = `${riderId}/`;
+      if (!caller.isSuperAdmin && !storagePathForSlip.startsWith(ownPrefix)) {
+        return json({ ok: false, code: "FORBIDDEN_SLIP_PATH", error: "ไม่มีสิทธิ์เข้าถึงไฟล์สลิปของผู้ใช้งานรายอื่น" }, 403);
+      }
+      const { data: downloaded } = await db.storage.from(storageBucketForSlip).download(storagePathForSlip);
+      if (downloaded) {
+        const arr = new Uint8Array(await downloaded.arrayBuffer());
+        if (arr.byteLength >= 32 && arr.byteLength <= 6 * 1024 * 1024) {
+          const isJpeg = arr[0] === 0xff && arr[1] === 0xd8 && arr[2] === 0xff;
+          const isPng = arr[0] === 0x89 && arr[1] === 0x50 && arr[2] === 0x4e && arr[3] === 0x47;
+          const isWebp =
+            arr[0] === 0x52 && arr[1] === 0x49 && arr[2] === 0x46 && arr[3] === 0x46 &&
+            arr[8] === 0x57 && arr[9] === 0x45 && arr[10] === 0x42 && arr[11] === 0x50;
+          if (isJpeg || isPng || isWebp) {
+            const mimeType = isPng ? "image/png" : isWebp ? "image/webp" : "image/jpeg";
+            const fileName = isPng ? "slip.png" : isWebp ? "slip.webp" : "slip.jpg";
+            decodedImg = { blob: new Blob([arr], { type: mimeType }), fileName, mimeType };
+          }
+        }
+      }
+    }
+
+    // Always compute authoritative server-side SHA-256 over image bytes (never trust client-supplied hash alone)
+    let slipHash = clientSlipHash;
+    if (decodedImg?.blob) {
+      const digestBuf = await crypto.subtle.digest("SHA-256", await decodedImg.blob.arrayBuffer());
+      slipHash = Array.from(new Uint8Array(digestBuf))
+        .map((b) => b.toString(16).padStart(2, "0"))
+        .join("");
+    }
     if (!slipHash || slipHash.length < 12) {
       return json({ ok: false, error: "ไม่สามารถสร้างรหัสตรวจสอบสลิปได้ กรุณาอัปโหลดรูปสลิปใหม่อีกครั้งครับ" }, 400);
     }
@@ -844,6 +972,7 @@ Deno.serve(async (req: Request) => {
       .from("rider_credit_topup_requests")
       .select("id, request_code, status")
       .eq("slip_hash", slipHash)
+      .in("status", ["pending", "approved"])
       .maybeSingle();
 
     if (dupSlip) {
@@ -895,8 +1024,9 @@ Deno.serve(async (req: Request) => {
     }
 
     const requestCode = `TOP-${Date.now().toString().slice(-8)}`;
-    const riderName = String(body.riderName || caller.userRow?.full_name || `ไรเดอร์ #${riderId}`);
-    const riderPhone = String(body.riderPhone || caller.userRow?.phone || "");
+    const isAdminForOther = Boolean(caller.isSuperAdmin && body.riderId && Number(body.riderId) !== Number(caller.userRow?.id));
+    const riderName = String((isAdminForOther ? body.riderName : caller.userRow?.full_name) || `ไรเดอร์ #${riderId}`);
+    const riderPhone = String((isAdminForOther ? body.riderPhone : caller.userRow?.phone) || "");
 
     const { data: created, error: insErr } = await db
       .from("rider_credit_topup_requests")
@@ -906,7 +1036,7 @@ Deno.serve(async (req: Request) => {
         rider_name: riderName,
         rider_phone: riderPhone,
         amount,
-        slip_url: slipUrl,
+        slip_url: storagePathForSlip && storageBucketForSlip === "payment-slips" ? storagePathForSlip : slipUrl,
         slip_hash: slipHash,
         bank_trans_ref: bankTransRef || null,
         status: "pending",
@@ -931,24 +1061,6 @@ Deno.serve(async (req: Request) => {
     let fallbackReason = "ยังไม่ได้ตั้งค่าระบบตรวจสลิปอัตโนมัติ ส่งให้แอดมินตรวจสอบแล้ว";
 
     if ((slipOkBranchId && slipOkApiKey) || easySlipApiKey) {
-      let decodedImg = decodeBase64SlipImage(slipBase64);
-      if (!decodedImg && /^https?:\/\//i.test(slipUrl)) {
-        try {
-          const imgResp = await fetch(slipUrl);
-          if (imgResp.ok) {
-            const arr = await imgResp.arrayBuffer();
-            if (arr.byteLength >= 32 && arr.byteLength <= 6 * 1024 * 1024) {
-              const ct = imgResp.headers.get("content-type") || "image/jpeg";
-              decodedImg = {
-                blob: new Blob([arr], { type: ct }),
-                fileName: ct.includes("png") ? "slip.png" : ct.includes("webp") ? "slip.webp" : "slip.jpg",
-                mimeType: ct,
-              };
-            }
-          }
-        } catch {}
-      }
-
       if (qrPayload || decodedImg?.blob) {
         let verified: ProviderVerifyNormalized = { outcome: "fallback_manual", provider: "none", reason: fallbackReason };
         try {
@@ -997,93 +1109,112 @@ Deno.serve(async (req: Request) => {
             return json({ ok: false, code: "SLIP_REJECTED", error: msg }, 422);
           }
 
-          // Verify receiver account / name hint against configured platform account
+          // Fail-closed receiver account / name verification against configured platform account
           let dbPromptPayId = "";
           let dbAccountNum = "";
+          let dbAccountHolderName = "";
           try {
             const { data: bankSet } = await db.from("app_settings").select("value").eq("key", "owner_personal_bank_v1").maybeSingle();
             const parsed = typeof bankSet?.value === "string" ? JSON.parse(bankSet.value) : bankSet?.value;
             dbPromptPayId = String(parsed?.promptpay_id || parsed?.promptPayId || "");
             dbAccountNum = String(parsed?.account_number || "");
+            dbAccountHolderName = String(parsed?.account_holder_name || parsed?.account_name || "");
           } catch {}
 
           const expectedDigitsList = [envReceiverDigits, dbPromptPayId, dbAccountNum].filter(
             (s) => s.replace(/[^0-9]/g, "").length >= 4
           );
-          const candidateAccs = [verified.receiverAccount, ...(verified.receiverAccounts || [])];
-          const accMatched =
-            expectedDigitsList.length === 0 ||
-            expectedDigitsList.some((exp) => matchesMaskedReceiverAccount(exp, candidateAccs));
+          const expectedNameHint = (envReceiverNameHint || dbAccountHolderName.trim().toLowerCase()).trim();
+          const candidateAccs = [verified.receiverAccount, ...(verified.receiverAccounts || [])]
+            .map((s) => String(s || "").trim())
+            .filter(Boolean);
           const nameCandidates = `${verified.receiverName || ""} ${verified.receiverDisplayName || ""}`.toLowerCase();
-          const nameMatched = !envReceiverNameHint || nameCandidates.includes(envReceiverNameHint);
 
-          if (expectedDigitsList.length > 0 && !accMatched && !nameMatched) {
-            const msg = "บัญชีผู้รับเงินในสลิปไม่ตรงกับบัญชีรับเงินของ DUMRI";
-            await db.rpc("fn_service_approve_rider_topup", {
-              p_topup_id: created.id,
-              p_decision: "rejected",
-              p_reviewer_id: 1,
-              p_reject_reason: msg,
-              p_bank_trans_ref: verified.transRef || null,
-            });
-            return json({ ok: false, code: "SLIP_REJECTED", error: msg }, 422);
-          }
+          // Reject/manual-review fail-closed if platform receiver isn't configured
+          if (expectedDigitsList.length === 0 && !expectedNameHint) {
+            fallbackReason = "ยังไม่ได้ตั้งค่าบัญชีรับเงินแพลตฟอร์มสำหรับตรวจอัตโนมัติ — ส่งให้แอดมินตรวจสอบ";
+          } else {
+            const accMatched =
+              expectedDigitsList.length > 0 &&
+              candidateAccs.length > 0 &&
+              expectedDigitsList.some((exp) => matchesMaskedReceiverAccount(exp, candidateAccs));
+            const nameMatched = Boolean(expectedNameHint) && nameCandidates.includes(expectedNameHint);
 
-          // Reject slips older than 48 hours
-          const txMs = parseBangkokTimestampMs(verified.transTimestamp, verified.transDate, verified.transTime);
-          if (txMs && Date.now() - txMs > 48 * 60 * 60 * 1000) {
-            const msg = "สลิปนี้มีเวลาโอนเกิน 48 ชั่วโมง กรุณาใช้สลิปการโอนล่าสุดครับ";
-            await db.rpc("fn_service_approve_rider_topup", {
-              p_topup_id: created.id,
-              p_decision: "rejected",
-              p_reviewer_id: 1,
-              p_reject_reason: msg,
-              p_bank_trans_ref: verified.transRef || null,
-            });
-            return json({ ok: false, code: "SLIP_REJECTED", error: msg }, 422);
-          }
+            const receiverVerified =
+              expectedDigitsList.length > 0 && candidateAccs.length > 0
+                ? accMatched
+                : nameMatched;
 
-          // Check unique bank_trans_ref across payments, verified_standalone_slips, and rider_credit_topup_requests
-          const transRef = String(verified.transRef || "").trim();
-          if (transRef) {
-            const [dupRefPay, dupRefStandalone, dupRefTopup] = await Promise.all([
-              db.from("payments").select("order_id").eq("bank_trans_ref", transRef).in("status", ["pending", "paid"]).limit(1).maybeSingle(),
-              db.from("verified_standalone_slips").select("order_ref").eq("bank_trans_ref", transRef).limit(1).maybeSingle(),
-              db.from("rider_credit_topup_requests").select("request_code").eq("bank_trans_ref", transRef).eq("status", "approved").neq("id", created.id).limit(1).maybeSingle(),
-            ]);
-            if (dupRefPay.data || dupRefStandalone.data || dupRefTopup.data) {
-              const msg = "เลขอ้างอิงธนาคารในสลิปนี้ถูกใช้งานไปแล้ว (สลิปซ้ำ)";
+            if (!receiverVerified) {
+              const msg = "บัญชีผู้รับเงินในสลิปไม่ตรงกับบัญชีรับเงินของ DUMRI";
               await db.rpc("fn_service_approve_rider_topup", {
                 p_topup_id: created.id,
                 p_decision: "rejected",
                 p_reviewer_id: 1,
                 p_reject_reason: msg,
-                p_bank_trans_ref: transRef,
+                p_bank_trans_ref: verified.transRef || null,
               });
               return json({ ok: false, code: "SLIP_REJECTED", error: msg }, 422);
             }
-          }
 
-          const { data: approveRes } = await db.rpc("fn_service_approve_rider_topup", {
-            p_topup_id: created.id,
-            p_decision: "approved",
-            p_reviewer_id: 1,
-            p_reject_reason: null,
-            p_bank_trans_ref: transRef || null,
-          });
+            // Require parseable timestamp & reject slips older than 48 hours
+            const txMs = parseBangkokTimestampMs(verified.transTimestamp, verified.transDate, verified.transTime);
+            if (txMs === null) {
+              fallbackReason = "ไม่สามารถอ่านเวลาการโอนในสลิปได้ — ส่งให้แอดมินตรวจสอบ";
+            } else if (Date.now() - txMs > 48 * 60 * 60 * 1000) {
+              const msg = "สลิปนี้มีเวลาโอนเกิน 48 ชั่วโมง กรุณาใช้สลิปการโอนล่าสุดครับ";
+              await db.rpc("fn_service_approve_rider_topup", {
+                p_topup_id: created.id,
+                p_decision: "rejected",
+                p_reviewer_id: 1,
+                p_reject_reason: msg,
+                p_bank_trans_ref: verified.transRef || null,
+              });
+              return json({ ok: false, code: "SLIP_REJECTED", error: msg }, 422);
+            } else {
+              // Check unique bank_trans_ref across payments, verified_standalone_slips, and rider_credit_topup_requests
+              const transRef = String(verified.transRef || "").trim();
+              if (transRef) {
+                const [dupRefPay, dupRefStandalone, dupRefTopup] = await Promise.all([
+                  db.from("payments").select("order_id").eq("bank_trans_ref", transRef).in("status", ["pending", "paid"]).limit(1).maybeSingle(),
+                  db.from("verified_standalone_slips").select("order_ref").eq("bank_trans_ref", transRef).limit(1).maybeSingle(),
+                  db.from("rider_credit_topup_requests").select("request_code").eq("bank_trans_ref", transRef).eq("status", "approved").neq("id", created.id).limit(1).maybeSingle(),
+                ]);
+                if (dupRefPay.data || dupRefStandalone.data || dupRefTopup.data) {
+                  const msg = "เลขอ้างอิงธนาคารในสลิปนี้ถูกใช้งานไปแล้ว (สลิปซ้ำ)";
+                  await db.rpc("fn_service_approve_rider_topup", {
+                    p_topup_id: created.id,
+                    p_decision: "rejected",
+                    p_reviewer_id: 1,
+                    p_reject_reason: msg,
+                    p_bank_trans_ref: transRef,
+                  });
+                  return json({ ok: false, code: "SLIP_REJECTED", error: msg }, 422);
+                }
+              }
 
-          if (approveRes?.ok) {
-            return json({
-              ok: true,
-              autoVerified: true,
-              provider: verified.provider,
-              newCreditBalance: approveRes.newCreditBalance,
-              request: {
-                ...created,
-                status: "approved",
-                bank_trans_ref: transRef || created.bank_trans_ref,
-              },
-            });
+              const { data: approveRes } = await db.rpc("fn_service_approve_rider_topup", {
+                p_topup_id: created.id,
+                p_decision: "approved",
+                p_reviewer_id: 1,
+                p_reject_reason: null,
+                p_bank_trans_ref: transRef || null,
+              });
+
+              if (approveRes?.ok) {
+                return json({
+                  ok: true,
+                  autoVerified: true,
+                  provider: verified.provider,
+                  newCreditBalance: approveRes.newCreditBalance,
+                  request: {
+                    ...created,
+                    status: "approved",
+                    bank_trans_ref: transRef || created.bank_trans_ref,
+                  },
+                });
+              }
+            }
           }
         } else {
           fallbackReason = verified.reason || fallbackReason;
@@ -1151,7 +1282,8 @@ Deno.serve(async (req: Request) => {
     }
     const { data, error } = await q;
     if (error) return json({ ok: false, error: error.message }, 500);
-    return json({ ok: true, items: data || [] });
+    const signedItems = await signTopupRows(db, supabaseUrl, (data || []) as any[]);
+    return json({ ok: true, items: signedItems });
   }
 
   if (action === "review_rider_credit_topup") {
@@ -1305,4 +1437,8 @@ Deno.serve(async (req: Request) => {
   }
 
   return json({ ok: false, error: `Unknown action: ${action}` }, 400);
+  } catch (err: any) {
+    console.error("dumri-account-wallet error:", err?.message || err);
+    return json({ ok: false, error: "Internal server error" }, 500);
+  }
 });

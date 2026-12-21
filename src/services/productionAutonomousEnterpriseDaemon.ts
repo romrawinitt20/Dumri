@@ -68,10 +68,17 @@ export const ProductionAutonomousEnterpriseDaemon = {
 
     // ซิงค์สถานะล่าสุดจาก Supabase Cloud Edge Function ทันทีเมื่อเปิดแอป
     await this.syncFromCloud();
+    // Guard against stop() being called while syncFromCloud() was awaiting
+    if (!this.isInitialized) return;
 
     // ซิงค์สถานะเบาๆ ทุก 5 นาที (การทำงาน 24/7 จริงรันโดย pg_cron บนเซิร์ฟเวอร์ Supabase ทุก 15 นาที)
     if (typeof setInterval !== 'undefined') {
+      if (this.privateIntervalId) {
+        clearInterval(this.privateIntervalId);
+        this.privateIntervalId = null;
+      }
       this.privateIntervalId = setInterval(async () => {
+        if (!this.isInitialized) return;
         try {
           await this.syncFromCloud();
         } catch (e) {

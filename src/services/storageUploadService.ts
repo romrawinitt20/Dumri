@@ -111,7 +111,19 @@ async function resolveBinaryPayload(
     return { bytes, detectedContentType };
   }
 
-  const response = await fetch(uri);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15_000);
+  let response: Response;
+  try {
+    response = await fetch(uri, { signal: controller.signal });
+  } catch (err: any) {
+    if (err?.name === 'AbortError') {
+      throw new Error('อ่านไฟล์รูปภาพใช้เวลานานเกินไป (เกิน 15 วินาที) กรุณาลองใหม่');
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
   if (!response.ok) {
     throw new Error(`ไม่สามารถอ่านไฟล์รูปภาพได้ (HTTP ${response.status})`);
   }
@@ -293,18 +305,26 @@ export const StorageUploadService = {
   async resolvePrivateSlipUrl(rawUrlOrPath: string, expiresInSec: number = 3600): Promise<string> {
     const val = (rawUrlOrPath || '').trim();
     if (!val) return '';
-    if (val.startsWith('data:') || val.includes('/storage/v1/object/sign/')) {
+    if (val.startsWith('data:')) {
       return val;
     }
-    // Extract bucket-relative path if someone previously saved a /object/public/payment-slips/... URL
+    // Extract bucket-relative path from old public URL, expired signed URL, or raw relative path
     const pubMarker = '/storage/v1/object/public/payment-slips/';
-    const idx = val.indexOf(pubMarker);
-    const relativePath =
-      idx >= 0
-        ? decodeURIComponent(val.slice(idx + pubMarker.length).split('?')[0])
-        : !/^https?:\/\//i.test(val)
-          ? val.replace(/^\/+/, '')
-          : '';
+    const signMarker = '/storage/v1/object/sign/payment-slips/';
+    const pubIdx = val.indexOf(pubMarker);
+    const signIdx = val.indexOf(signMarker);
+    let relativePath = '';
+    try {
+      if (pubIdx >= 0) {
+        relativePath = decodeURIComponent(val.slice(pubIdx + pubMarker.length).split('?')[0]);
+      } else if (signIdx >= 0) {
+        relativePath = decodeURIComponent(val.slice(signIdx + signMarker.length).split('?')[0]);
+      } else if (!/^https?:\/\//i.test(val)) {
+        relativePath = val.replace(/^\/+/, '');
+      }
+    } catch {
+      relativePath = '';
+    }
     if (relativePath) {
       try {
         return await this.getSignedOrPublicUrl('payment-slips', relativePath, expiresInSec);

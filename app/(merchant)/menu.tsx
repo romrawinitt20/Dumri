@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo, useCallback } from 'react';
+import React, { useEffect, useState, useMemo, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -683,8 +683,11 @@ export default function MerchantMenuScreen() {
     );
   };
 
+  const savingItemRef = useRef(false);
+  const savingGroupRef = useRef(false);
+
   const handleSaveItem = async () => {
-    if (!merchantId) return;
+    if (!merchantId || savingItemRef.current) return;
     const cleanName = itemName.trim();
     const numericPrice = Number(itemPrice);
     if (!cleanName) {
@@ -708,6 +711,7 @@ export default function MerchantMenuScreen() {
     const finalCat =
       itemCategory === '__custom__' ? customCategory.trim() || 'อาหารจานหลัก' : itemCategory;
 
+    savingItemRef.current = true;
     setSavingItem(true);
     try {
       await MenuService.saveMenuItem(
@@ -729,6 +733,7 @@ export default function MerchantMenuScreen() {
     } catch (e: any) {
       showAlert('บันทึกเมนูไม่สำเร็จ', e?.message || 'กรุณาลองใหม่อีกครั้ง');
     } finally {
+      savingItemRef.current = false;
       setSavingItem(false);
     }
   };
@@ -878,7 +883,7 @@ export default function MerchantMenuScreen() {
   };
 
   const handleSaveGroup = async () => {
-    if (!merchantId) return;
+    if (!merchantId || savingGroupRef.current) return;
     if (!groupName.trim()) {
       showAlert('กรุณากรอกชื่อกลุ่มตัวเลือก', 'เช่น ระดับความหวาน, ท็อปปิ้งเสริม');
       return;
@@ -907,6 +912,7 @@ export default function MerchantMenuScreen() {
       return;
     }
 
+    savingGroupRef.current = true;
     setSavingGroup(true);
     try {
       await MenuService.saveOptionGroup(
@@ -927,6 +933,7 @@ export default function MerchantMenuScreen() {
     } catch (e: any) {
       showAlert('บันทึกกลุ่มตัวเลือกไม่สำเร็จ', e?.message || 'กรุณาลองใหม่อีกครั้ง');
     } finally {
+      savingGroupRef.current = false;
       setSavingGroup(false);
     }
   };

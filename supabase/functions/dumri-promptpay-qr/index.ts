@@ -222,9 +222,39 @@ Deno.serve(async (req: Request) => {
       });
     }
 
+    const authHeader = req.headers.get('Authorization') || req.headers.get('authorization') || '';
+    const jwtMatch = authHeader.match(/^Bearer\s+(.+)$/i);
+    const jwt = jwtMatch ? jwtMatch[1].trim() : '';
+    if (!jwt || jwt.startsWith('token-') || jwt.startsWith('sb_publishable_')) {
+      return new Response(JSON.stringify({ error: 'UNAUTHORIZED' }), {
+        status: 401,
+        headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+      });
+    }
+
     const adminClient = createClient(supabaseUrl, serviceRoleKey, {
       auth: { persistSession: false, autoRefreshToken: false },
     });
+
+    const { data: authData, error: authErr } = await adminClient.auth.getUser(jwt);
+    if (authErr || !authData?.user?.id) {
+      return new Response(JSON.stringify({ error: 'UNAUTHORIZED' }), {
+        status: 401,
+        headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+      });
+    }
+
+    const { data: callerUser } = await adminClient
+      .from('users')
+      .select('id, status')
+      .eq('auth_uid', authData.user.id)
+      .maybeSingle();
+    if (!callerUser || callerUser.status !== 'active') {
+      return new Response(JSON.stringify({ error: 'FORBIDDEN' }), {
+        status: 403,
+        headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+      });
+    }
 
     const { data: settingRow, error: settingErr } = await adminClient
       .from('app_settings')

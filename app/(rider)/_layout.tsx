@@ -97,8 +97,10 @@ export default function RiderTabsLayout() {
     }
   }, [session, profile, loading, router, signOut]);
 
+  const sessionUserId = session?.user?.id || '';
+
   useEffect(() => {
-    if (loading || !session || !profile || profile.role !== 'rider' || profile.status !== 'active') return;
+    if (loading || !sessionUserId || !profile || profile.role !== 'rider' || profile.status !== 'active') return;
 
     // Configure background audio, MAX channel, POST_NOTIFICATIONS, and FCM token
     setupBackgroundAudioAndChannel();
@@ -399,7 +401,7 @@ export default function RiderTabsLayout() {
       unsubscribeDemo();
       unsubGlobalChat();
     };
-  }, [session, profile?.id, profile?.role, profile?.status, loading]);
+  }, [sessionUserId, profile?.id, profile?.role, profile?.status, loading]);
 
   if (
     loading ||

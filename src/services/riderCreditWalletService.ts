@@ -253,19 +253,18 @@ export class RiderCreditWalletService {
   }): Promise<SubmitTopupResult> {
     let finalSlipUrl = params.slipUri;
     if (finalSlipUrl && !/^https?:\/\//i.test(finalSlipUrl)) {
-      try {
-        const uploaded = await StorageUploadService.uploadKycDocument(
-          params.riderId,
-          'credit_topup_slip',
-          finalSlipUrl,
-          params.slipBase64
-        );
-        if (uploaded?.url) {
-          finalSlipUrl = uploaded.url;
-        }
-      } catch (uploadErr) {
-        console.warn('Credit topup slip upload fallback warning:', uploadErr);
+      const topupRef = `topup_${Date.now()}`;
+      const uploaded = await StorageUploadService.uploadImageToBucket({
+        bucket: 'payment-slips',
+        path: `${params.riderId}/credit_topups/${topupRef}.jpg`,
+        uri: finalSlipUrl,
+        base64: params.slipBase64,
+        compressionPreset: 'slip',
+      });
+      if (!uploaded?.path) {
+        throw new Error('ไม่สามารถอัปโหลดรูปสลิปขึ้นระบบได้ กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่ครับ');
       }
+      finalSlipUrl = uploaded.path;
     }
 
     const slipHash = await this.computeSlipHash(

@@ -362,9 +362,13 @@ export class DemoStore {
       // Sync any orders from Supabase cloud database
       let timeoutId: ReturnType<typeof setTimeout> | null = null;
       try {
-        const fetchOrdersPromise = supabase.from('orders').select('*').order('placed_at', { ascending: false });
+        const fetchOrdersPromise = supabase
+          .from('orders')
+          .select('*')
+          .order('placed_at', { ascending: false })
+          .limit(100);
         const ordersTimeout = new Promise((_, reject) => {
-          timeoutId = setTimeout(() => reject(new Error('Supabase orders timeout')), 1200);
+          timeoutId = setTimeout(() => reject(new Error('Supabase orders timeout')), 6000);
         });
         const { data: dbOrders }: any = await Promise.race([fetchOrdersPromise, ordersTimeout]);
         if (dbOrders && dbOrders.length > 0) {
@@ -380,7 +384,7 @@ export class DemoStore {
                   p_order_ids: ids,
                 });
                 const metaTimeout = new Promise((_, reject) => {
-                  metaTimer = setTimeout(() => reject(new Error('meta timeout')), 1500);
+                  metaTimer = setTimeout(() => reject(new Error('meta timeout')), 5000);
                 });
                 const { data: metaRows, error: metaErr }: any = await Promise.race([
                   metaPromise,
@@ -443,7 +447,11 @@ export class DemoStore {
                 merchant_payout: Number.isFinite(Number(dbo.merchant_payout)) ? Number(dbo.merchant_payout) : 0,
                 rider_payout: dbo.rider_payout !== null && dbo.rider_payout !== undefined && Number.isFinite(Number(dbo.rider_payout)) ? Number(dbo.rider_payout) : 0,
                 payment_method: dbo.payment_method || 'promptpay',
-                payment_status: dbo.payment_status || 'paid',
+                payment_status: dbo.payment_status || 'unpaid',
+                slip_url: dbo.slip_url || undefined,
+                pickup_photo_url: dbo.pickup_photo_url || undefined,
+                delivery_photo_url: dbo.delivery_photo_url || undefined,
+                cancel_reason: dbo.cancel_reason || undefined,
                 items: [],
                 placed_at: dbo.placed_at || dbo.created_at || new Date().toISOString(),
                 is_scheduled: Boolean(dbo.is_scheduled),
@@ -520,6 +528,26 @@ export class DemoStore {
               }
               if (dbo.rider_id !== undefined && local.rider_id !== dbo.rider_id) {
                 local.rider_id = dbo.rider_id;
+                hasChange = true;
+              }
+              if (dbo.payment_status && local.payment_status !== dbo.payment_status) {
+                local.payment_status = dbo.payment_status;
+                hasChange = true;
+              }
+              if (dbo.slip_url && (local as any).slip_url !== dbo.slip_url) {
+                (local as any).slip_url = dbo.slip_url;
+                hasChange = true;
+              }
+              if (dbo.pickup_photo_url && (local as any).pickup_photo_url !== dbo.pickup_photo_url) {
+                (local as any).pickup_photo_url = dbo.pickup_photo_url;
+                hasChange = true;
+              }
+              if (dbo.delivery_photo_url && (local as any).delivery_photo_url !== dbo.delivery_photo_url) {
+                (local as any).delivery_photo_url = dbo.delivery_photo_url;
+                hasChange = true;
+              }
+              if (dbo.cancel_reason && (local as any).cancel_reason !== dbo.cancel_reason) {
+                (local as any).cancel_reason = dbo.cancel_reason;
                 hasChange = true;
               }
             }

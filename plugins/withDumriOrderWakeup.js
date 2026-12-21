@@ -10,16 +10,15 @@ const { withAndroidManifest, withDangerousMod } = require('expo/config-plugins')
  *  1. Extracts `DUMRI_HUMAN_ORDER_VOICE_BASE64` from `src/assets/sounds/orderVoiceAudio.ts`
  *     into `android/app/src/main/res/raw/dumri_order_alert.wav` so Android OS plays the
  *     real Thai voice alert even when the app is minimized or screen is locked.
- *  2. Declares Android permissions for urgent order wake-up:
- *     USE_FULL_SCREEN_INTENT, SYSTEM_ALERT_WINDOW, WAKE_LOCK, VIBRATE, RECEIVE_BOOT_COMPLETED.
+ *  2. Declares Google Play-compliant Android permissions for order alerts:
+ *     WAKE_LOCK, VIBRATE, RECEIVE_BOOT_COMPLETED (NO USE_FULL_SCREEN_INTENT or SYSTEM_ALERT_WINDOW,
+ *     which Google Play restricts on Android 14+ to alarm/phone-call apps).
  *  3. Marks `MainActivity` with `android:showWhenLocked="true"` and `android:turnScreenOn="true"`.
  *  4. Sets `extra.hasNativeOrderAlertSound = true` so JS runtime upgrades channel to v3 safely
  *     without breaking legacy v7 OTA builds.
  */
 
 const WAKEUP_PERMISSIONS = [
-  'android.permission.USE_FULL_SCREEN_INTENT',
-  'android.permission.SYSTEM_ALERT_WINDOW',
   'android.permission.WAKE_LOCK',
   'android.permission.VIBRATE',
   'android.permission.RECEIVE_BOOT_COMPLETED',

@@ -22,3 +22,18 @@ verify_jwt = false
 
 [functions.dumri-autonomous-hq]
 verify_jwt = false
+
+[functions.dumri-send-push]
+verify_jwt = false
+
+[functions.dumri-daily-cleanup]
+verify_jwt = false
+
+[functions.sos-ai-triage]
+verify_jwt = false
+
+[functions.dumri-google-route]
+verify_jwt = false
+
+[functions.dumri-promptpay-qr]
+verify_jwt = false

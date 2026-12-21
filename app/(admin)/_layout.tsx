@@ -88,10 +88,12 @@ export default function AdminTabsLayout() {
     }
   }, [loading, session, profile, router, signOut]);
 
+  const sessionUserId = session?.user?.id || '';
+
   useEffect(() => {
     if (
       loading ||
-      !session ||
+      !sessionUserId ||
       !profile ||
       profile.role !== 'admin' ||
       !adminAccess?.is_active ||
@@ -151,7 +153,7 @@ export default function AdminTabsLayout() {
     };
   }, [
     loading,
-    session,
+    sessionUserId,
     profile?.role,
     adminAccess?.user_id,
     adminAccess?.sub_role,
@@ -180,7 +182,7 @@ export default function AdminTabsLayout() {
   useEffect(() => {
     const isActiveSuperAdmin = Boolean(
       !loading &&
-      session &&
+      sessionUserId &&
       profile?.role === 'admin' &&
       adminAccess?.is_active &&
       adminAccess?.sub_role === 'super_admin'
@@ -195,7 +197,7 @@ export default function AdminTabsLayout() {
     return () => {
       ProductionAutonomousEnterpriseDaemon.stop();
     };
-  }, [loading, session, profile?.role, adminAccess?.is_active, adminAccess?.sub_role]);
+  }, [loading, sessionUserId, profile?.role, adminAccess?.is_active, adminAccess?.sub_role]);
 
   const hasRealJwt = Boolean(session?.access_token && !session.access_token.startsWith('token-'));
 

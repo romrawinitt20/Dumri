@@ -370,8 +370,11 @@ export default function RiderWalletScreen() {
     setShowWithdrawModal(true);
   };
 
+  const isSubmittingTopUpRef = useRef(false);
+  const isTransferringRef = useRef(false);
+
   const handleSubmitTopUp = async () => {
-    if (!riderId) return;
+    if (!riderId || isSubmittingTopUpRef.current) return;
     const num = Number(topUpAmount);
     const minAmt = creditBalance < 0 ? 1 : 20;
     if (!Number.isFinite(num) || num < minAmt || num > 50000) {
@@ -387,6 +390,7 @@ export default function RiderWalletScreen() {
       showAlert('กรุณาแนบสลิปโอนเงิน', 'กรุณาโอนผ่านพร้อมเพย์ QR และแนบภาพสลิปเพื่อป้องกันการสร้างยอดเงินเท็จครับ');
       return;
     }
+    isSubmittingTopUpRef.current = true;
     try {
       setSubmittingTopUp(true);
       const res = await RiderCreditWalletService.submitTopupRequest({
@@ -421,11 +425,13 @@ export default function RiderWalletScreen() {
     } catch (err: any) {
       showAlert('ส่งคำขอเติมเงินไม่สำเร็จ', err?.message || 'กรุณาลองใหม่อีกครั้ง');
     } finally {
+      isSubmittingTopUpRef.current = false;
       setSubmittingTopUp(false);
     }
   };
 
   const handleTransferEarningsToCredit = async () => {
+    if (isTransferringRef.current) return;
     const num = Number(transferAmount);
     if (!Number.isFinite(num) || num <= 0) {
       showAlert('จำนวนเงินไม่ถูกต้อง', 'กรุณาระบุจำนวนเงินที่ต้องการโยกเข้ากระเป๋าเติมเงินรับงาน');
@@ -438,6 +444,7 @@ export default function RiderWalletScreen() {
       );
       return;
     }
+    isTransferringRef.current = true;
     try {
       setTransferring(true);
       const res = await RiderCreditWalletService.transferEarningsToCredit(num);
@@ -451,6 +458,7 @@ export default function RiderWalletScreen() {
     } catch (err: any) {
       showAlert('โยกเงินไม่สำเร็จ', err?.message || 'กรุณาลองใหม่อีกครั้ง');
     } finally {
+      isTransferringRef.current = false;
       setTransferring(false);
     }
   };

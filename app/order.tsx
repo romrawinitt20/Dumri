@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  AppState,
   View,
   Text,
   StyleSheet,
@@ -125,6 +126,11 @@ export default function OrderTrackingScreen() {
   const [reviewPhoto, setReviewPhoto] = useState<{ uri: string; base64?: string | null } | null>(null);
   const [submittingReview, setSubmittingReview] = useState(false);
 
+  const isSubmittingSlipRef = useRef(false);
+  const isCancellingRef = useRef(false);
+  const isSubmittingReviewRef = useRef(false);
+  const loadOrderRef = useRef<() => void>(() => {});
+
   useEffect(() => {
     if (Number.isFinite(orderId) && orderId > 0) {
       loadOrder();
@@ -136,9 +142,37 @@ export default function OrderTrackingScreen() {
   useOrderRealtime({
     orderId,
     onUpdate: () => {
-      loadOrder();
+      loadOrderRef.current();
     },
   });
+
+  // Foreground resume refresh + 15s fallback poll while order is active
+  useEffect(() => {
+    if (!Number.isFinite(orderId) || orderId <= 0) return;
+    const oObj = order?.order || order;
+    const st = String(oObj?.status || order?.status || '');
+    const isTerminal = ['delivered', 'cancelled', 'merchant_rejected'].includes(st);
+
+    const appStateSub =
+      Platform.OS !== 'web'
+        ? AppState.addEventListener('change', (nextState) => {
+            if (nextState === 'active') {
+              loadOrderRef.current();
+            }
+          })
+        : null;
+
+    const pollTimer = !isTerminal
+      ? setInterval(() => {
+          loadOrderRef.current();
+        }, 15000)
+      : null;
+
+    return () => {
+      appStateSub?.remove();
+      if (pollTimer) clearInterval(pollTimer);
+    };
+  }, [orderId, order?.status, order?.order?.status]);
 
   useEffect(() => {
     const oObj = order?.order || order;
@@ -178,6 +212,9 @@ export default function OrderTrackingScreen() {
       setRefreshing(false);
     }
   };
+  loadOrderRef.current = () => {
+    void loadOrder();
+  };
 
   const handlePickSlip = async () => {
     const picked = await pickSlipImageAsset();
@@ -189,6 +226,7 @@ export default function OrderTrackingScreen() {
   };
 
   const handleSubmitSlip = async () => {
+    if (isSubmittingSlipRef.current) return;
     if (!selectedSlipUri) {
       showAlert(
         tr('ข้อมูลไม่ครบ', 'Missing Transfer Slip'),
@@ -205,6 +243,7 @@ export default function OrderTrackingScreen() {
       return;
     }
 
+    isSubmittingSlipRef.current = true;
     try {
       setUploadingSlip(true);
       setSlipStatusBanner(null);
@@ -253,11 +292,13 @@ export default function OrderTrackingScreen() {
       });
       showAlert(tr('ไม่สามารถส่งสลิปได้', 'Slip Submission Failed'), errMsg);
     } finally {
+      isSubmittingSlipRef.current = false;
       setUploadingSlip(false);
     }
   };
 
   const handleCancelOrder = async () => {
+    if (isCancellingRef.current) return;
     const finalReason = cancelReason.trim() || tr('เปลี่ยนใจ / ยกเลิกก่อนร้านรับออเดอร์', 'Cancelled before merchant accepted');
     if (finalReason.length < 3 || finalReason.length > 500) {
       showAlert(
@@ -267,6 +308,7 @@ export default function OrderTrackingScreen() {
       return;
     }
 
+    isCancellingRef.current = true;
     try {
       setCancelling(true);
       await cancelOrderByCustomer(orderId, finalReason);
@@ -288,6 +330,7 @@ export default function OrderTrackingScreen() {
         err.message || tr('เกิดข้อผิดพลาดในการยกเลิก', 'Could not cancel order.')
       );
     } finally {
+      isCancellingRef.current = false;
       setCancelling(false);
     }
   };
@@ -310,6 +353,7 @@ export default function OrderTrackingScreen() {
   };
 
   const handleSubmitReview = async () => {
+    if (isSubmittingReviewRef.current) return;
     if (!profile?.id) {
       showAlert(
         tr('กรุณาเข้าสู่ระบบ', 'Sign In Required'),
@@ -317,6 +361,7 @@ export default function OrderTrackingScreen() {
       );
       return;
     }
+    isSubmittingReviewRef.current = true;
     try {
       setSubmittingReview(true);
       const mRating = merchantRating || 5;
@@ -371,6 +416,7 @@ export default function OrderTrackingScreen() {
         err.message || tr('ไม่สามารถส่งรีวิวได้', 'Could not submit review')
       );
     } finally {
+      isSubmittingReviewRef.current = false;
       setSubmittingReview(false);
     }
   };
@@ -537,7 +583,7 @@ export default function OrderTrackingScreen() {
           <Text style={styles.backText}>{tr('← กลับ', '← Back')}</Text>
         </TouchableOpacity>
         <Text style={styles.headerTitle}>
-          {tr(`ออเดอร์ #${orderNo.replace(/^DMR-/, '')}`, `Order #${orderNo.replace(/^DMR-/, '')}`)}
+          {tr(`ออเดอร์ #${String(orderNo || '').replace(/^DMR-/, '')}`, `Order #${String(orderNo || '').replace(/^DMR-/, '')}`)}
         </Text>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <TouchableOpacity

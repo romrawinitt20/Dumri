@@ -1523,15 +1523,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       active = false;
       unsubAdmins();
     };
-  }, [profile]);
+  }, [profile?.id, profile?.role]);
 
   useEffect(() => {
     if (profile?.id) {
       registerForPushNotificationsAsync();
-      const skipLocal =
-        APP_VARIANT === 'merchant' || APP_VARIANT === 'rider' || APP_VARIANT === 'customer';
+      // Merchant, Rider, and Customer layouts manage their own dedicated realtime notification listeners
+      // with order-alert sounds & banners; skip duplicate no-op subscription here so alerts are never swallowed.
+      if (APP_VARIANT === 'merchant' || APP_VARIANT === 'rider' || APP_VARIANT === 'customer') {
+        return;
+      }
       const unsubscribe = subscribeToUserNotifications(profile.id, undefined, {
-        skipLocalNotification: skipLocal,
+        skipLocalNotification: false,
       });
       return () => {
         unsubscribe();

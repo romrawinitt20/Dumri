@@ -4,7 +4,7 @@ import { createClient } from "npm:@supabase/supabase-js@2.57.4";
 const CORS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-dumri-cron-key",
-  "Access-Control-Allow-Methods": "POST, GET, OPTIONS",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
 const PROTECTED_BUCKETS = new Set(["payment-slips", "menu-items", "review-photos"]);
@@ -39,14 +39,18 @@ function extractObjectPath(bucket: string, raw: unknown): string | null {
   let rel = "";
   const pubIdx = val.indexOf(pubMarker);
   const signIdx = val.indexOf(signMarker);
-  if (pubIdx >= 0) {
-    rel = decodeURIComponent(val.slice(pubIdx + pubMarker.length).split("?")[0]);
-  } else if (signIdx >= 0) {
-    rel = decodeURIComponent(val.slice(signIdx + signMarker.length).split("?")[0]);
-  } else if (/^https?:\/\//i.test(val)) {
+  try {
+    if (pubIdx >= 0) {
+      rel = decodeURIComponent(val.slice(pubIdx + pubMarker.length).split("?")[0]);
+    } else if (signIdx >= 0) {
+      rel = decodeURIComponent(val.slice(signIdx + signMarker.length).split("?")[0]);
+    } else if (/^https?:\/\//i.test(val)) {
+      return null;
+    } else {
+      rel = val.split("?")[0];
+    }
+  } catch {
     return null;
-  } else {
-    rel = val.split("?")[0];
   }
   rel = rel.replace(/^\/+/, "");
   if (!rel || rel.includes("..")) return null;
@@ -58,21 +62,25 @@ async function removeInChunks(
   bucket: string,
   paths: string[],
   dryRun: boolean
-): Promise<number> {
-  if (PROTECTED_BUCKETS.has(bucket)) return 0;
+): Promise<{ removed: number; failed: number }> {
+  if (PROTECTED_BUCKETS.has(bucket)) return { removed: 0, failed: 0 };
   const unique = Array.from(new Set(paths.map((p) => p.trim()).filter(Boolean)));
-  if (unique.length === 0) return 0;
-  if (dryRun) return unique.length;
+  if (unique.length === 0) return { removed: 0, failed: 0 };
+  if (dryRun) return { removed: unique.length, failed: 0 };
 
   let removed = 0;
+  let failed = 0;
   for (let i = 0; i < unique.length; i += 100) {
     const chunk = unique.slice(i, i + 100);
     const { data, error } = await db.storage.from(bucket).remove(chunk);
     if (!error) {
       removed += Array.isArray(data) ? data.length : chunk.length;
+    } else {
+      console.error(`removeInChunks(${bucket}) error:`, error.message);
+      failed += chunk.length;
     }
   }
-  return removed;
+  return { removed, failed };
 }
 
 async function verifyVaultCron(db: ReturnType<typeof createClient>, token: string): Promise<boolean> {
@@ -116,6 +124,7 @@ async function verifySuperAdmin(req: Request, db: ReturnType<typeof createClient
 
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
+  if (req.method !== "POST") return json({ ok: false, error: "Method not allowed" }, 405);
 
   const supabaseUrl = (Deno.env.get("SUPABASE_URL") || "").trim();
   const serviceKey = (Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "").trim();
@@ -192,23 +201,32 @@ Deno.serve(async (req: Request) => {
       .limit(500);
 
     if (Array.isArray(qRows) && qRows.length > 0) {
-      const grouped = new Map<string, string[]>();
-      const processedIds: number[] = [];
+      const grouped = new Map<string, { paths: string[]; ids: number[] }>();
+      const skipIds: number[] = [];
       for (const row of qRows) {
         const b = String(row.bucket_id || "");
         const p = String(row.object_path || "");
-        processedIds.push(Number(row.id));
-        if (!b || !p || PROTECTED_BUCKETS.has(b)) continue;
-        const list = grouped.get(b) || [];
-        list.push(p);
-        grouped.set(b, list);
+        const rowId = Number(row.id);
+        if (!b || !p || PROTECTED_BUCKETS.has(b)) {
+          skipIds.push(rowId);
+          continue;
+        }
+        const entry = grouped.get(b) || { paths: [], ids: [] };
+        entry.paths.push(p);
+        entry.ids.push(rowId);
+        grouped.set(b, entry);
       }
       let qRemoved = 0;
-      for (const [b, paths] of grouped.entries()) {
-        qRemoved += await removeInChunks(db, b, paths, dryRun);
+      const deletableIds: number[] = [...skipIds];
+      for (const [b, entry] of grouped.entries()) {
+        const res = await removeInChunks(db, b, entry.paths, dryRun);
+        qRemoved += res.removed;
+        if (res.failed === 0) {
+          deletableIds.push(...entry.ids);
+        }
       }
-      if (!dryRun && processedIds.length > 0) {
-        await db.from("storage_cleanup_queue").delete().in("id", processedIds);
+      if (!dryRun && deletableIds.length > 0) {
+        await db.from("storage_cleanup_queue").delete().in("id", deletableIds);
       }
       (summary.storage_removed as Record<string, number>).queue = qRemoved;
     }
@@ -225,11 +243,13 @@ Deno.serve(async (req: Request) => {
     );
     summary.legal_hold_orders = legalHoldOrderIds.size;
 
-    // 4. Orders delivery-proofs > 30 days (skip legalHoldOrderIds)
+    // 4. Orders delivery-proofs > 30 days (SQL date-filtered to avoid 400-row starvation; skip legalHoldOrderIds)
     const { data: oldOrders } = await db
       .from("orders")
       .select("id, delivered_at, cancelled_at, placed_at, pickup_photo_url, delivery_photo_url, return_shop_photo_url")
       .or("pickup_photo_url.not.is.null,delivery_photo_url.not.is.null,return_shop_photo_url.not.is.null")
+      .lt("placed_at", cutoff30dIso)
+      .order("placed_at", { ascending: true })
       .limit(400);
 
     const orderPaths: string[] = [];
@@ -246,19 +266,15 @@ Deno.serve(async (req: Request) => {
       }
       orderIdsToClear.push(oid);
     }
-    (summary.storage_removed as Record<string, number>).delivery_proofs_orders = await removeInChunks(
-      db,
-      "delivery-proofs",
-      orderPaths,
-      dryRun
-    );
-    if (!dryRun && orderIdsToClear.length > 0) {
+    const orderDelRes = await removeInChunks(db, "delivery-proofs", orderPaths, dryRun);
+    (summary.storage_removed as Record<string, number>).delivery_proofs_orders = orderDelRes.removed;
+    if (!dryRun && orderIdsToClear.length > 0 && orderDelRes.failed === 0) {
       await db
         .from("orders")
         .update({ pickup_photo_url: null, delivery_photo_url: null, return_shop_photo_url: null })
         .in("id", orderIdsToClear);
+      (summary.db_urls_cleared as Record<string, number>).orders = orderIdsToClear.length;
     }
-    (summary.db_urls_cleared as Record<string, number>).orders = orderIdsToClear.length;
 
     // 5. Chat images > 30 days (skip legalHoldOrderIds)
     const { data: oldChats } = await db
@@ -266,6 +282,7 @@ Deno.serve(async (req: Request) => {
       .select("id, order_id, image_url, created_at")
       .not("image_url", "is", null)
       .lt("created_at", cutoff30dIso)
+      .order("created_at", { ascending: true })
       .limit(500);
 
     const chatPaths: string[] = [];
@@ -277,16 +294,12 @@ Deno.serve(async (req: Request) => {
       if (rel) chatPaths.push(rel);
       chatIdsToClear.push(Number(m.id));
     }
-    (summary.storage_removed as Record<string, number>).delivery_proofs_chat = await removeInChunks(
-      db,
-      "delivery-proofs",
-      chatPaths,
-      dryRun
-    );
-    if (!dryRun && chatIdsToClear.length > 0) {
+    const chatDelRes = await removeInChunks(db, "delivery-proofs", chatPaths, dryRun);
+    (summary.storage_removed as Record<string, number>).delivery_proofs_chat = chatDelRes.removed;
+    if (!dryRun && chatIdsToClear.length > 0 && chatDelRes.failed === 0) {
       await db.from("order_chat_messages").update({ image_url: null }).in("id", chatIdsToClear);
+      (summary.db_urls_cleared as Record<string, number>).chat_messages = chatIdsToClear.length;
     }
-    (summary.db_urls_cleared as Record<string, number>).chat_messages = chatIdsToClear.length;
 
     // 6. Laundry operational photos > 30 days (NEVER touch payment_slip_url)
     const { data: oldLaundry } = await db
@@ -295,9 +308,11 @@ Deno.serve(async (req: Request) => {
         "id, status, completed_at, updated_at, created_at, basket_photo_url, leg1_pickup_photo_url, leg1_dropoff_photo_url, washer_load_photo_url, washer_ready_photo_url, leg2_delivery_photo_url"
       )
       .in("status", ["completed", "cancelled"])
+      .lt("created_at", cutoff30dIso)
       .or(
         "basket_photo_url.not.is.null,leg1_pickup_photo_url.not.is.null,leg1_dropoff_photo_url.not.is.null,washer_load_photo_url.not.is.null,washer_ready_photo_url.not.is.null,leg2_delivery_photo_url.not.is.null"
       )
+      .order("created_at", { ascending: true })
       .limit(300);
 
     const laundryPaths: string[] = [];
@@ -319,13 +334,9 @@ Deno.serve(async (req: Request) => {
       }
       laundryIdsToClear.push(Number(lo.id));
     }
-    (summary.storage_removed as Record<string, number>).delivery_proofs_laundry = await removeInChunks(
-      db,
-      "delivery-proofs",
-      laundryPaths,
-      dryRun
-    );
-    if (!dryRun && laundryIdsToClear.length > 0) {
+    const laundryDelRes = await removeInChunks(db, "delivery-proofs", laundryPaths, dryRun);
+    (summary.storage_removed as Record<string, number>).delivery_proofs_laundry = laundryDelRes.removed;
+    if (!dryRun && laundryIdsToClear.length > 0 && laundryDelRes.failed === 0) {
       await db
         .from("laundry_orders")
         .update({
@@ -337,21 +348,62 @@ Deno.serve(async (req: Request) => {
           leg2_delivery_photo_url: null,
         })
         .in("id", laundryIdsToClear);
+      (summary.db_urls_cleared as Record<string, number>).laundry_orders = laundryIdsToClear.length;
     }
-    (summary.db_urls_cleared as Record<string, number>).laundry_orders = laundryIdsToClear.length;
 
     // 7. Rule 16A leftover / stale (>14d pending) KYC purge across Merchant, Rider, and Community
+    // Batched user lookup (no N+1) + delete storage objects FIRST before nulling DB columns
     const kycPaths: string[] = [];
 
-    const { data: merchantKyc } = await db
-      .from("merchant_profiles")
-      .select("user_id, is_verified, approved_at, created_at, id_card_photo_url, passbook_photo_url")
-      .or("id_card_photo_url.not.is.null,passbook_photo_url.not.is.null")
-      .limit(300);
+    const [{ data: merchantKyc }, { data: riderKyc }, { data: commKyc }] = await Promise.all([
+      db
+        .from("merchant_profiles")
+        .select("user_id, is_verified, approved_at, created_at, id_card_photo_url, passbook_photo_url")
+        .or("id_card_photo_url.not.is.null,passbook_photo_url.not.is.null")
+        .order("created_at", { ascending: true })
+        .limit(300),
+      db
+        .from("rider_profiles")
+        .select(
+          "user_id, is_verified, approved_at, created_at, id_card_photo_url, driver_license_photo_url, passbook_photo_url, vehicle_photo_url, motorcycle_photo_url, motorcycle_license_photo_url, car_photo_url, car_license_photo_url"
+        )
+        .or(
+          "id_card_photo_url.not.is.null,driver_license_photo_url.not.is.null,passbook_photo_url.not.is.null,vehicle_photo_url.not.is.null,motorcycle_photo_url.not.is.null,motorcycle_license_photo_url.not.is.null,car_photo_url.not.is.null,car_license_photo_url.not.is.null"
+        )
+        .order("created_at", { ascending: true })
+        .limit(300),
+      db
+        .from("community_providers")
+        .select("id, verification_status, created_at, id_card_photo_path, selfie_photo_path")
+        .or("id_card_photo_path.not.is.null,selfie_photo_path.not.is.null")
+        .order("created_at", { ascending: true })
+        .limit(300),
+    ]);
+
+    const kycUserIds = Array.from(
+      new Set([
+        ...(merchantKyc || []).map((mp: any) => Number(mp.user_id)),
+        ...(riderKyc || []).map((rp: any) => Number(rp.user_id)),
+      ].filter((id) => Number.isFinite(id) && id > 0))
+    );
+    const userStatusMap = new Map<number, { status: string; created_at: string }>();
+    if (kycUserIds.length > 0) {
+      const { data: uRows } = await db
+        .from("users")
+        .select("id, status, created_at")
+        .in("id", kycUserIds);
+      for (const u of uRows || []) {
+        userStatusMap.set(Number(u.id), {
+          status: String(u.status || ""),
+          created_at: String(u.created_at || ""),
+        });
+      }
+    }
+
     const merchantIdsToClear: number[] = [];
     for (const mp of merchantKyc || []) {
       const uid = Number(mp.user_id);
-      const { data: uRow } = await db.from("users").select("status, created_at").eq("id", uid).maybeSingle();
+      const uRow = userStatusMap.get(uid);
       const status = String(uRow?.status || "");
       const stalePending = String(uRow?.created_at || mp.created_at || "") < cutoff14dIso;
       if (mp.is_verified || status === "active" || status === "suspended" || stalePending) {
@@ -362,27 +414,11 @@ Deno.serve(async (req: Request) => {
         merchantIdsToClear.push(uid);
       }
     }
-    if (!dryRun && merchantIdsToClear.length > 0) {
-      await db
-        .from("merchant_profiles")
-        .update({ id_card_photo_url: null, passbook_photo_url: null })
-        .in("user_id", merchantIdsToClear);
-    }
-    (summary.db_urls_cleared as Record<string, number>).merchant_kyc = merchantIdsToClear.length;
 
-    const { data: riderKyc } = await db
-      .from("rider_profiles")
-      .select(
-        "user_id, is_verified, approved_at, created_at, id_card_photo_url, driver_license_photo_url, passbook_photo_url, vehicle_photo_url, motorcycle_photo_url, motorcycle_license_photo_url, car_photo_url, car_license_photo_url"
-      )
-      .or(
-        "id_card_photo_url.not.is.null,driver_license_photo_url.not.is.null,passbook_photo_url.not.is.null,vehicle_photo_url.not.is.null,motorcycle_photo_url.not.is.null,motorcycle_license_photo_url.not.is.null,car_photo_url.not.is.null,car_license_photo_url.not.is.null"
-      )
-      .limit(300);
     const riderIdsToClear: number[] = [];
     for (const rp of riderKyc || []) {
       const uid = Number(rp.user_id);
-      const { data: uRow } = await db.from("users").select("status, created_at").eq("id", uid).maybeSingle();
+      const uRow = userStatusMap.get(uid);
       const status = String(uRow?.status || "");
       const stalePending = String(uRow?.created_at || rp.created_at || "") < cutoff14dIso;
       if (rp.is_verified || status === "active" || status === "suspended" || stalePending) {
@@ -402,28 +438,7 @@ Deno.serve(async (req: Request) => {
         riderIdsToClear.push(uid);
       }
     }
-    if (!dryRun && riderIdsToClear.length > 0) {
-      await db
-        .from("rider_profiles")
-        .update({
-          id_card_photo_url: null,
-          driver_license_photo_url: null,
-          passbook_photo_url: null,
-          vehicle_photo_url: null,
-          motorcycle_photo_url: null,
-          motorcycle_license_photo_url: null,
-          car_photo_url: null,
-          car_license_photo_url: null,
-        })
-        .in("user_id", riderIdsToClear);
-    }
-    (summary.db_urls_cleared as Record<string, number>).rider_kyc = riderIdsToClear.length;
 
-    const { data: commKyc } = await db
-      .from("community_providers")
-      .select("id, verification_status, created_at, id_card_photo_path, selfie_photo_path")
-      .or("id_card_photo_path.not.is.null,selfie_photo_path.not.is.null")
-      .limit(300);
     const commIdsToClear: number[] = [];
     for (const cp of commKyc || []) {
       const st = String(cp.verification_status || "");
@@ -436,20 +451,43 @@ Deno.serve(async (req: Request) => {
         commIdsToClear.push(Number(cp.id));
       }
     }
-    if (!dryRun && commIdsToClear.length > 0) {
-      await db
-        .from("community_providers")
-        .update({ id_card_photo_path: null, selfie_photo_path: null })
-        .in("id", commIdsToClear);
-    }
-    (summary.db_urls_cleared as Record<string, number>).community_kyc = commIdsToClear.length;
 
-    (summary.storage_removed as Record<string, number>).kyc_documents = await removeInChunks(
-      db,
-      "kyc-documents",
-      kycPaths,
-      dryRun
-    );
+    // Delete KYC storage objects FIRST; only null DB columns when storage removal succeeded
+    const kycDelRes = await removeInChunks(db, "kyc-documents", kycPaths, dryRun);
+    (summary.storage_removed as Record<string, number>).kyc_documents = kycDelRes.removed;
+
+    if (!dryRun && kycDelRes.failed === 0) {
+      if (merchantIdsToClear.length > 0) {
+        await db
+          .from("merchant_profiles")
+          .update({ id_card_photo_url: null, passbook_photo_url: null })
+          .in("user_id", merchantIdsToClear);
+        (summary.db_urls_cleared as Record<string, number>).merchant_kyc = merchantIdsToClear.length;
+      }
+      if (riderIdsToClear.length > 0) {
+        await db
+          .from("rider_profiles")
+          .update({
+            id_card_photo_url: null,
+            driver_license_photo_url: null,
+            passbook_photo_url: null,
+            vehicle_photo_url: null,
+            motorcycle_photo_url: null,
+            motorcycle_license_photo_url: null,
+            car_photo_url: null,
+            car_license_photo_url: null,
+          })
+          .in("user_id", riderIdsToClear);
+        (summary.db_urls_cleared as Record<string, number>).rider_kyc = riderIdsToClear.length;
+      }
+      if (commIdsToClear.length > 0) {
+        await db
+          .from("community_providers")
+          .update({ id_card_photo_path: null, selfie_photo_path: null })
+          .in("id", commIdsToClear);
+        (summary.db_urls_cleared as Record<string, number>).community_kyc = commIdsToClear.length;
+      }
+    }
 
     // 8. Sweep expired orphan delivery-proofs (>30d, respecting legalHoldOrderIds) & orphan duplicate avatars
     const { data: expiredProofs } = await db.rpc("fn_list_orphan_or_expired_storage_objects", {
@@ -465,23 +503,15 @@ Deno.serve(async (req: Request) => {
       if (maybeOrderId > 0 && legalHoldOrderIds.has(maybeOrderId)) continue;
       orphanProofPaths.push(name);
     }
-    (summary.storage_removed as Record<string, number>).delivery_proofs_orphan = await removeInChunks(
-      db,
-      "delivery-proofs",
-      orphanProofPaths,
-      dryRun
-    );
+    const orphanProofRes = await removeInChunks(db, "delivery-proofs", orphanProofPaths, dryRun);
+    (summary.storage_removed as Record<string, number>).delivery_proofs_orphan = orphanProofRes.removed;
 
     const { data: orphanAvatars } = await db.rpc("fn_list_orphan_avatars");
     const orphanAvatarPaths = (orphanAvatars || [])
       .map((a: any) => String(a.object_name || ""))
       .filter(Boolean);
-    (summary.storage_removed as Record<string, number>).avatars_orphan = await removeInChunks(
-      db,
-      "avatars",
-      orphanAvatarPaths,
-      dryRun
-    );
+    const orphanAvatarRes = await removeInChunks(db, "avatars", orphanAvatarPaths, dryRun);
+    (summary.storage_removed as Record<string, number>).avatars_orphan = orphanAvatarRes.removed;
 
     return json(summary, 200);
   } catch (err: any) {

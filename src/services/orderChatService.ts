@@ -76,10 +76,11 @@ export const OrderChatService = {
         .from('order_chat_messages')
         .select('id, order_id, sender_user_id, sender_role, sender_name, message, image_url, is_read, created_at')
         .eq('order_id', safeOrderId)
-        .order('created_at', { ascending: true });
+        .order('created_at', { ascending: false })
+        .limit(150);
 
       if (!error && Array.isArray(data)) {
-        const mapped = data.map(mapDbRow);
+        const mapped = data.reverse().map(mapDbRow);
         await AsyncStorage.setItem(this.getStorageKey(safeOrderId), JSON.stringify(mapped)).catch(() => {});
         return mapped;
       }
@@ -172,23 +173,37 @@ export const OrderChatService = {
     const safeOrderId = Number(orderId);
     if (!Number.isFinite(safeOrderId) || safeOrderId <= 0) return;
     try {
-      await supabase
-        .from('order_chat_messages')
-        .update({ is_read: true })
-        .eq('order_id', safeOrderId)
-        .neq('sender_role', readerRole)
-        .eq('is_read', false);
-
-      let notified = false;
+      // Check cached messages first; avoid pointless UPDATE + notify storms when 0 unread exist
+      let cachedList: OrderChatMessage[] | null = null;
+      let hadLocalUnread = false;
       const raw = await AsyncStorage.getItem(this.getStorageKey(safeOrderId));
       if (raw) {
         const list: OrderChatMessage[] = JSON.parse(raw);
         if (Array.isArray(list)) {
-          const updated = list.map((m) => (m.sender !== readerRole ? { ...m, read: true } : m));
-          await AsyncStorage.setItem(this.getStorageKey(safeOrderId), JSON.stringify(updated)).catch(() => {});
-          this.notify(safeOrderId, updated);
-          notified = true;
+          cachedList = list;
+          hadLocalUnread = list.some((m) => m.sender !== readerRole && !m.read);
         }
+      }
+
+      const { data: updatedRows, error: updErr } = await supabase
+        .from('order_chat_messages')
+        .update({ is_read: true })
+        .eq('order_id', safeOrderId)
+        .neq('sender_role', readerRole)
+        .eq('is_read', false)
+        .select('id');
+
+      const dbUpdatedCount = !updErr && Array.isArray(updatedRows) ? updatedRows.length : 0;
+      if (dbUpdatedCount === 0 && !hadLocalUnread) {
+        return;
+      }
+
+      let notified = false;
+      if (cachedList) {
+        const updated = cachedList.map((m) => (m.sender !== readerRole ? { ...m, read: true } : m));
+        await AsyncStorage.setItem(this.getStorageKey(safeOrderId), JSON.stringify(updated)).catch(() => {});
+        this.notify(safeOrderId, updated);
+        notified = true;
       }
       if (!notified) {
         globalChatListeners.forEach((fn) => {
@@ -244,11 +259,11 @@ export const OrderChatService = {
     if (!realtimeChannels.has(safeOrderId) && Number.isFinite(safeOrderId) && safeOrderId > 0) {
       try {
         const channel = supabase
-          .channel(`order_chat_${safeOrderId}`)
+          .channel(`order_chat_${safeOrderId}_${Date.now()}`)
           .on(
             'postgres_changes',
             {
-              event: '*',
+              event: 'INSERT',
               schema: 'public',
               table: 'order_chat_messages',
               filter: `order_id=eq.${safeOrderId}`,
@@ -258,7 +273,16 @@ export const OrderChatService = {
               this.notify(safeOrderId, latest);
             }
           )
-          .subscribe();
+          .subscribe((status) => {
+            if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+              if (realtimeChannels.get(safeOrderId) === channel) {
+                realtimeChannels.delete(safeOrderId);
+                try {
+                  supabase.removeChannel(channel);
+                } catch {}
+              }
+            }
+          });
         realtimeChannels.set(safeOrderId, channel);
       } catch {}
     }

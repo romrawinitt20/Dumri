@@ -239,7 +239,8 @@ export default function MerchantOrdersScreen() {
           `
           )
           .eq('merchant_id', merchantId)
-          .order('placed_at', { ascending: false });
+          .order('placed_at', { ascending: false })
+          .limit(150);
 
         if (!error && data && data.length > 0) {
           fetched = data;
@@ -459,22 +460,27 @@ export default function MerchantOrdersScreen() {
     },
   });
 
+  const processingOrderRef = useRef<Set<number>>(new Set());
+
   const handleUpdateStatus = async (
     orderId: number,
     newStatus: OrderStatus,
     reason?: string
   ) => {
     if (!merchantId) return;
+    if (processingOrderRef.current.has(orderId)) return;
+    processingOrderRef.current.add(orderId);
     try {
       OrderVoiceAlertService.stopAlert();
       setProcessingId(orderId);
-      try {
-        await supabase.rpc('fn_merchant_set_order_status', {
-          p_order_id: orderId,
-          p_new: newStatus,
-          p_reason: reason || null,
-        });
-      } catch {}
+      const { error: rpcErr } = await supabase.rpc('fn_merchant_set_order_status', {
+        p_order_id: orderId,
+        p_new: newStatus,
+        p_reason: reason || null,
+      });
+      if (rpcErr) {
+        throw new Error(rpcErr.message || 'ไม่สามารถอัปเดตสถานะออเดอร์บนเซิร์ฟเวอร์ได้');
+      }
 
       await DemoStore.updateOrderStatus(orderId, newStatus, reason ? { cancel_reason: reason } : undefined);
       await loadOrders();
@@ -515,6 +521,7 @@ export default function MerchantOrdersScreen() {
     } catch (err: any) {
       showAlert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถอัปเดตสถานะได้');
     } finally {
+      processingOrderRef.current.delete(orderId);
       setProcessingId(null);
     }
   };
@@ -615,7 +622,7 @@ export default function MerchantOrdersScreen() {
         String(o.order_no || o.id).toLowerCase().includes(q) ||
         String(o.customer_name || '').toLowerCase().includes(q)
     );
-  }, [activeTab, preparingOrders, readyOrders, historyOrders, searchQuery]);
+  }, [activeTab, preparingOrders, scheduledOrders, readyOrders, historyOrders, searchQuery]);
 
   const detailOrder = useMemo(
     () => orders.find((o) => o.id === detailOrderId) || null,
@@ -1325,7 +1332,8 @@ export default function MerchantOrdersScreen() {
                 <Text style={styles.stickyCancelText}>ปฏิเสธ</Text>
               </TouchableOpacity>
               <TouchableOpacity
-                style={styles.stickyPrimaryBtn}
+                style={[styles.stickyPrimaryBtn, processingId === incomingOrder?.id && { opacity: 0.6 }]}
+                disabled={processingId === incomingOrder?.id}
                 onPress={async () => {
                   const id = incomingOrder?.id;
                   setIncomingOrder(null);

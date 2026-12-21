@@ -245,11 +245,25 @@ async function verifyWithSlipOk(params: {
     form.append("amount", String(Number(params.expectedAmount.toFixed(2))));
   }
 
-  const resp = await fetch(endpoint, {
-    method: "POST",
-    headers: { "x-authorization": params.apiKey },
-    body: form,
-  });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  let resp: Response;
+  try {
+    resp = await fetch(endpoint, {
+      method: "POST",
+      headers: { "x-authorization": params.apiKey },
+      body: form,
+      signal: controller.signal,
+    });
+  } catch (err: any) {
+    return {
+      outcome: "fallback_manual",
+      provider: "slipok",
+      reason: err?.name === "AbortError" ? "ระบบตรวจสลิปหมดเวลาชั่วคราว — ส่งให้แอดมินตรวจสอบ" : "ระบบตรวจสลิปไม่ตอบสนองชั่วคราว",
+    };
+  } finally {
+    clearTimeout(timer);
+  }
 
   let payload: any = null;
   try {
@@ -304,22 +318,35 @@ async function verifyWithEasySlip(params: {
   qrPayload?: string | null;
   imageBlob?: Blob | null;
 }): Promise<ProviderVerifyNormalized> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
   let resp: Response;
-  if (params.qrPayload && params.qrPayload.trim().length >= 24) {
-    resp = await fetch(
-      `https://developer.easyslip.com/api/v1/verify?payload=${encodeURIComponent(params.qrPayload.trim())}`,
-      { method: "GET", headers: { Authorization: `Bearer ${params.apiKey}` } }
-    );
-  } else if (params.imageBlob) {
-    const form = new FormData();
-    form.append("file", params.imageBlob, "slip.jpg");
-    resp = await fetch("https://developer.easyslip.com/api/v1/verify", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${params.apiKey}` },
-      body: form,
-    });
-  } else {
-    return { outcome: "fallback_manual", provider: "easyslip", reason: "ไม่พบข้อมูลสลิป" };
+  try {
+    if (params.qrPayload && params.qrPayload.trim().length >= 24) {
+      resp = await fetch(
+        `https://developer.easyslip.com/api/v1/verify?payload=${encodeURIComponent(params.qrPayload.trim())}`,
+        { method: "GET", headers: { Authorization: `Bearer ${params.apiKey}` }, signal: controller.signal }
+      );
+    } else if (params.imageBlob) {
+      const form = new FormData();
+      form.append("file", params.imageBlob, "slip.jpg");
+      resp = await fetch("https://developer.easyslip.com/api/v1/verify", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${params.apiKey}` },
+        body: form,
+        signal: controller.signal,
+      });
+    } else {
+      return { outcome: "fallback_manual", provider: "easyslip", reason: "ไม่พบข้อมูลสลิป" };
+    }
+  } catch (err: any) {
+    return {
+      outcome: "fallback_manual",
+      provider: "easyslip",
+      reason: err?.name === "AbortError" ? "EasySlip หมดเวลาชั่วคราว — ส่งให้แอดมินตรวจสอบ" : "EasySlip ไม่ตอบสนองชั่วคราว",
+    };
+  } finally {
+    clearTimeout(timer);
   }
 
   let payload: any = null;
@@ -551,7 +578,7 @@ Deno.serve(async (req: Request) => {
     const verifyMode = String(body?.verify_mode || "order");
     const requestedTestOnly = Boolean(body?.is_test_only);
     const serviceType = String(body?.service_type || "ride");
-    const orderRef = String(body?.order_ref || "").trim();
+    const orderRef = String(body?.order_ref || "").trim().slice(0, 80);
     const orderId = Number(body?.order_id || 0);
     const paymentMethod = String(body?.payment_method || "promptpay");
     const slipUrl = String(body?.slip_url || "").trim();
@@ -603,9 +630,15 @@ Deno.serve(async (req: Request) => {
     }
     const isTestOnly = requestedTestOnly && isSuperAdmin;
 
-    // Try resolving real DB order if orderId is given in order mode (NEVER silently downgrade wrong-owner orderId!)
+    // Try resolving real DB order if orderId is given in order mode (NEVER silently downgrade invalid/missing orderId!)
     let order: any = null;
-    if (verifyMode !== "standalone" && Number.isFinite(orderId) && orderId > 0) {
+    if (verifyMode !== "standalone") {
+      if (!Number.isFinite(orderId) || orderId <= 0) {
+        return json(
+          { ok: false, mode: "rejected", code: "INVALID_ORDER_ID", error: "กรุณาระบุรหัสคำสั่งซื้อให้ถูกต้อง" },
+          400
+        );
+      }
       const { data: foundOrder } = await adminClient
         .from("orders")
         .select("id, order_no, customer_id, merchant_id, status, payment_method, payment_status, total_amount, placed_at")
@@ -632,7 +665,7 @@ Deno.serve(async (req: Request) => {
       order = foundOrder;
     }
 
-    const isStandaloneFlow = verifyMode === "standalone" || !order;
+    const isStandaloneFlow = verifyMode === "standalone";
 
     if (!isStandaloneFlow) {
       if (order.payment_method === "cash") {
@@ -701,12 +734,21 @@ Deno.serve(async (req: Request) => {
         );
       }
 
-      const { data: dupStandaloneHash } = await adminClient
-        .from("verified_standalone_slips")
-        .select("order_ref")
-        .eq("slip_hash", slipHash)
-        .limit(1)
-        .maybeSingle();
+      const [{ data: dupStandaloneHash }, { data: dupTopupHash }] = await Promise.all([
+        adminClient
+          .from("verified_standalone_slips")
+          .select("order_ref")
+          .eq("slip_hash", slipHash)
+          .limit(1)
+          .maybeSingle(),
+        adminClient
+          .from("rider_credit_topup_requests")
+          .select("request_code")
+          .eq("slip_hash", slipHash)
+          .in("status", ["pending", "approved"])
+          .limit(1)
+          .maybeSingle(),
+      ]);
 
       if (dupStandaloneHash) {
         return json(
@@ -715,6 +757,17 @@ Deno.serve(async (req: Request) => {
             mode: "rejected",
             code: "DUPLICATE_SLIP_HASH",
             error: `ตรวจพบการใช้รูปสลิปซ้ำกับรายการอื่น (${dupStandaloneHash.order_ref}) ระบบไม่อนุญาตให้ใช้สลิปเดิมซ้ำ`,
+          },
+          409
+        );
+      }
+      if (dupTopupHash) {
+        return json(
+          {
+            ok: false,
+            mode: "rejected",
+            code: "DUPLICATE_SLIP_HASH",
+            error: `ตรวจพบการใช้รูปสลิปซ้ำกับคำขอเติมเครดิต (${dupTopupHash.request_code}) ระบบไม่อนุญาตให้ใช้สลิปเดิมซ้ำ`,
           },
           409
         );
@@ -761,12 +814,21 @@ Deno.serve(async (req: Request) => {
           );
         }
 
-        const { data: dupStandaloneRef } = await adminClient
-          .from("verified_standalone_slips")
-          .select("order_ref")
-          .eq("bank_trans_ref", preParsedTransRef)
-          .limit(1)
-          .maybeSingle();
+        const [{ data: dupStandaloneRef }, { data: dupTopupRef }] = await Promise.all([
+          adminClient
+            .from("verified_standalone_slips")
+            .select("order_ref")
+            .eq("bank_trans_ref", preParsedTransRef)
+            .limit(1)
+            .maybeSingle(),
+          adminClient
+            .from("rider_credit_topup_requests")
+            .select("request_code")
+            .eq("bank_trans_ref", preParsedTransRef)
+            .in("status", ["pending", "approved"])
+            .limit(1)
+            .maybeSingle(),
+        ]);
 
         if (dupStandaloneRef) {
           return json(
@@ -775,6 +837,17 @@ Deno.serve(async (req: Request) => {
               mode: "rejected",
               code: "DUPLICATE_TRANS_REF",
               error: `รหัสอ้างอิงสลิปธนาคารนี้ถูกใช้ชำระรายการอื่นไปแล้ว (${dupStandaloneRef.order_ref})`,
+            },
+            409
+          );
+        }
+        if (dupTopupRef) {
+          return json(
+            {
+              ok: false,
+              mode: "rejected",
+              code: "DUPLICATE_TRANS_REF",
+              error: `รหัสอ้างอิงสลิปธนาคารนี้ถูกใช้เติมเครดิตไรเดอร์ไปแล้ว (${dupTopupRef.request_code})`,
             },
             409
           );
@@ -853,7 +926,7 @@ Deno.serve(async (req: Request) => {
     }
 
     const activeImageBlob: Blob | null = decodedInlineImage?.blob || downloadedStorageBlob;
-    if (activeImageBlob && !effectiveSlipHash) {
+    if (activeImageBlob) {
       const digestBuf = await crypto.subtle.digest("SHA-256", await activeImageBlob.arrayBuffer());
       effectiveSlipHash = Array.from(new Uint8Array(digestBuf))
         .map((b) => b.toString(16).padStart(2, "0"))
@@ -867,12 +940,19 @@ Deno.serve(async (req: Request) => {
           .in("status", ["pending", "paid"])
           .limit(1);
         if (order) dupPayHashQ = dupPayHashQ.neq("order_id", order.id);
-        const [{ data: dupHashAfter }, { data: dupStandaloneAfter }] = await Promise.all([
+        const [{ data: dupHashAfter }, { data: dupStandaloneAfter }, { data: dupTopupAfter }] = await Promise.all([
           dupPayHashQ.maybeSingle(),
           adminClient
             .from("verified_standalone_slips")
             .select("order_ref")
             .eq("slip_hash", effectiveSlipHash)
+            .limit(1)
+            .maybeSingle(),
+          adminClient
+            .from("rider_credit_topup_requests")
+            .select("request_code")
+            .eq("slip_hash", effectiveSlipHash)
+            .in("status", ["pending", "approved"])
             .limit(1)
             .maybeSingle(),
         ]);
@@ -894,6 +974,17 @@ Deno.serve(async (req: Request) => {
               mode: "rejected",
               code: "DUPLICATE_SLIP_HASH",
               error: `ตรวจพบการใช้รูปสลิปซ้ำกับรายการอื่น (${dupStandaloneAfter.order_ref}) ระบบไม่อนุญาตให้ใช้สลิปเดิมซ้ำ`,
+            },
+            409
+          );
+        }
+        if (dupTopupAfter) {
+          return json(
+            {
+              ok: false,
+              mode: "rejected",
+              code: "DUPLICATE_SLIP_HASH",
+              error: `ตรวจพบการใช้รูปสลิปซ้ำกับคำขอเติมเครดิต (${dupTopupAfter.request_code}) ระบบไม่อนุญาตให้ใช้สลิปเดิมซ้ำ`,
             },
             409
           );
@@ -1073,12 +1164,21 @@ Deno.serve(async (req: Request) => {
           );
         }
 
-        const { data: dupStandaloneRef } = await adminClient
-          .from("verified_standalone_slips")
-          .select("order_ref")
-          .eq("bank_trans_ref", bankTransRef)
-          .limit(1)
-          .maybeSingle();
+        const [{ data: dupStandaloneRef }, { data: dupTopupRef }] = await Promise.all([
+          adminClient
+            .from("verified_standalone_slips")
+            .select("order_ref")
+            .eq("bank_trans_ref", bankTransRef)
+            .limit(1)
+            .maybeSingle(),
+          adminClient
+            .from("rider_credit_topup_requests")
+            .select("request_code")
+            .eq("bank_trans_ref", bankTransRef)
+            .in("status", ["pending", "approved"])
+            .limit(1)
+            .maybeSingle(),
+        ]);
 
         if (dupStandaloneRef) {
           return json(
@@ -1091,14 +1191,26 @@ Deno.serve(async (req: Request) => {
             409
           );
         }
+        if (dupTopupRef) {
+          return json(
+            {
+              ok: false,
+              mode: "rejected",
+              code: "DUPLICATE_TRANS_REF",
+              error: `สลิปรหัสอ้างอิง ${bankTransRef} ถูกใช้เติมเครดิตไรเดอร์ไปแล้ว (${dupTopupRef.request_code})`,
+            },
+            409
+          );
+        }
       }
 
       const nowIso = new Date().toISOString();
 
       if (!isTestOnly && !isStandaloneFlow && order) {
+        const authoritativeMethod = String(order.payment_method || "promptpay");
         const { error: payInsErr } = await adminClient.from("payments").insert({
           order_id: order.id,
-          method: paymentMethod,
+          method: authoritativeMethod,
           amount: actualAmount,
           status: "paid",
           slip_url: slipUrl || `inline/${order.id}/${Date.now()}.jpg`,
@@ -1126,10 +1238,14 @@ Deno.serve(async (req: Request) => {
         }
 
         const nextStatus = order.status === "pending_payment" ? "placed" : order.status;
-        const { error: orderUpdErr } = await adminClient
+        const { data: updatedOrd, error: orderUpdErr } = await adminClient
           .from("orders")
           .update({ payment_status: "paid", status: nextStatus })
-          .eq("id", order.id);
+          .eq("id", order.id)
+          .in("status", ["pending_payment", "placed"])
+          .neq("payment_status", "paid")
+          .select("id")
+          .maybeSingle();
 
         if (orderUpdErr) {
           return json(
@@ -1139,6 +1255,17 @@ Deno.serve(async (req: Request) => {
               reason: `บันทึกการชำระแล้ว แต่ปรับสถานะออเดอร์ไม่สำเร็จ: ${orderUpdErr.message}`,
             },
             200
+          );
+        }
+        if (!updatedOrd) {
+          return json(
+            {
+              ok: false,
+              mode: "rejected",
+              code: "ORDER_STATE_CONFLICT",
+              error: "สถานะออเดอร์เปลี่ยนแปลงระหว่างตรวจสลิป (อาจถูกยกเลิกหรือชำระเงินไปแล้ว)",
+            },
+            409
           );
         }
 
@@ -1174,15 +1301,26 @@ Deno.serve(async (req: Request) => {
           verified_at: nowIso,
         });
 
-        if (standaloneInsErr && standaloneInsErr.code === "23505") {
+        if (standaloneInsErr) {
+          if (standaloneInsErr.code === "23505") {
+            return json(
+              {
+                ok: false,
+                mode: "rejected",
+                code: "UNIQUE_VIOLATION",
+                error: "ตรวจพบการใช้สลิปซ้ำกับรายการอื่นในฐานข้อมูล ระบบปฏิเสธเพื่อป้องกันการโอนซ้ำ",
+              },
+              409
+            );
+          }
           return json(
             {
               ok: false,
               mode: "rejected",
-              code: "UNIQUE_VIOLATION",
-              error: "ตรวจพบการใช้สลิปซ้ำกับรายการอื่นในฐานข้อมูล ระบบปฏิเสธเพื่อป้องกันการโอนซ้ำ",
+              code: "LEDGER_PERSIST_FAILED",
+              error: "ไม่สามารถบันทึกประวัติตรวจสลิปลงระบบได้ กรุณาลองใหม่อีกครั้ง",
             },
-            409
+            500
           );
         }
       }

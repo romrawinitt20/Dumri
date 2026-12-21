@@ -2568,15 +2568,14 @@ export default function CustomerRideScreen() {
       setCurrentRideOrder(confirmedOrder);
       setMatchedDriver(null);
       setBookingConfirmed(true);
-
-      showAlert(
-        isAutoApproved
-          ? tr('✅ ยืนยันสลิปอัตโนมัติสำเร็จ!', '✅ Slip auto-verified!')
-          : tr('⏳ ส่งสลิปเรียบร้อยแล้ว', '⏳ Slip submitted'),
-        verifyRes.message
-      );
       setRideSlipUri(null);
       setRideSlipBase64(null);
+
+      // Route to live real-time order tracking & Supabase chat screen (Realtime GPS + rider match)
+      router.replace({
+        pathname: '/order',
+        params: { id: String(confirmedOrder.id) },
+      });
     } catch (err: any) {
       const errMsg = err?.message || tr('สลิปไม่ผ่านการตรวจสอบ กรุณาตรวจสอบยอดโอนและแนบสลิปฉบับจริง', 'Slip verification failed. Please check the transfer amount and upload a genuine slip');
       setRideSlipStatus({
@@ -2658,13 +2657,11 @@ export default function CustomerRideScreen() {
       });
       setMatchedDriver(null);
       setBookingConfirmed(true);
-      showAlert(
-        tr('สร้างคำสั่งเรียกรถเรียบร้อย', 'Booking created'),
-        tr(
-          `ส่งคำสั่ง #${created.orderNo} ขึ้นฐานข้อมูลกลางแล้ว กำลังค้นหาไรเดอร์ที่ออนไลน์ใกล้คุณในพื้นที่`,
-          `Order #${created.orderNo} has been submitted. Searching for online riders nearby.`
-        )
-      );
+      // Route straight to live order tracking & Supabase chat so customer sees real-time rider matching
+      router.replace({
+        pathname: '/order',
+        params: { id: String(created.orderId) },
+      });
     } catch (err: any) {
       showAlert(
         tr('ไม่สามารถเรียกรถได้', 'Booking failed'),
@@ -2677,6 +2674,10 @@ export default function CustomerRideScreen() {
   };
 
   const handleSendDriverChat = () => {
+    if (currentRideOrder?.id) {
+      router.push({ pathname: '/chat', params: { orderId: String(currentRideOrder.id) } });
+      return;
+    }
     if (!chatMessageInput.trim()) return;
     const msg = chatMessageInput.trim();
     setChatHistory((prev) => [
