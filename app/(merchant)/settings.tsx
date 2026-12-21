@@ -29,6 +29,10 @@ import { PartnerHelpGuideModal } from '../../src/components/PartnerHelpGuideModa
 import { AccountDeletionModal } from '../../src/components/AccountDeletionModal';
 import { AccountDeletionService } from '../../src/services/accountDeletionService';
 import { OrderVoiceAlertService } from '../../src/services/orderVoiceAlertService';
+import {
+  openAndroidBatteryOptimizationSettings,
+  openDeviceAppNotificationSettings,
+} from '../../src/services/alertReadinessService';
 import { DumriSwitch } from '../../src/components/DumriSwitch';
 import { TabIcon, type TabIconName } from '../../src/components/TabIcon';
 import {
@@ -684,6 +688,32 @@ export default function MerchantSettingsScreen() {
                 {testingVoice ? 'กำลังทดสอบเสียง...' : 'ทดสอบเสียงแจ้งเตือนตอนนี้'}
               </Text>
             </TouchableOpacity>
+            {Platform.OS !== 'web' && (
+              <View style={{ marginTop: 10, gap: 8 }}>
+                <TouchableOpacity
+                  style={styles.secondaryBtn}
+                  onPress={() => {
+                    void openDeviceAppNotificationSettings('merchant');
+                  }}
+                >
+                  <Text style={styles.secondaryBtnText}>
+                    🔔 เปิดหน้าตั้งค่าแจ้งเตือนของเครื่อง
+                  </Text>
+                </TouchableOpacity>
+                {Platform.OS === 'android' && (
+                  <TouchableOpacity
+                    style={styles.secondaryBtn}
+                    onPress={() => {
+                      void openAndroidBatteryOptimizationSettings();
+                    }}
+                  >
+                    <Text style={styles.secondaryBtnText}>
+                      🔋 ตั้งค่าแบตเตอรี่ "ไม่จำกัด" (Android)
+                    </Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+            )}
           </View>
         </View>
       </Modal>

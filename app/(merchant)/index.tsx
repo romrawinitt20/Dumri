@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -28,6 +28,11 @@ import { MerchantPrinterPosModal } from '../../src/components/MerchantPrinterPos
 import { MerchantPrinterPosService } from '../../src/services/merchantPrinterPosService';
 import type { PrinterLiveStatus } from '../../src/utils/thermalReceipt';
 import { OrderVoiceAlertService } from '../../src/services/orderVoiceAlertService';
+import {
+  checkAlertReadiness,
+  type AlertReadinessState,
+} from '../../src/services/alertReadinessService';
+import { AlertReadinessGateModal } from '../../src/components/AlertReadinessGateModal';
 import { MerchantScheduleService } from '../../src/services/merchantScheduleService';
 import {
   MerchantHoursService,
@@ -103,6 +108,9 @@ export default function MerchantHomeScreen() {
   const [isWithinScheduledHours, setIsWithinScheduledHours] = useState(true);
   const [deviceTimeLabel, setDeviceTimeLabel] = useState('');
   const [togglingOpen, setTogglingOpen] = useState(false);
+  const [readinessGateVisible, setReadinessGateVisible] = useState(false);
+  const [readinessState, setReadinessState] = useState<AlertReadinessState | null>(null);
+  const pendingOpenShopRef = useRef(false);
   const [todayHours, setTodayHours] = useState<MerchantDaySchedule | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -438,17 +446,7 @@ export default function MerchantHomeScreen() {
     }
   };
 
-  const handleToggleOpen = async () => {
-    if (!merchantId) return;
-    if (!can('can_toggle_open_hours')) {
-      showAlert(
-        'ไม่มีสิทธิ์เปิด-ปิดร้าน',
-        'บัญชีพนักงานของคุณไม่ได้รับอนุญาตให้เปลี่ยนสถานะเปิด-ปิดร้าน'
-      );
-      return;
-    }
-    if (togglingOpen || isOpen === null) return;
-    const next = !isOpen;
+  const proceedToggleOpen = async (next: boolean) => {
     // When currently CLOSED because device clock is outside operating hours, confirm clearly (GrabMerchant / LINE MAN style)
     if (next && !isWithinScheduledHours) {
       const hoursRange = todayHours?.is_open
@@ -477,6 +475,29 @@ export default function MerchantHomeScreen() {
       return;
     }
     await applyManualToggleOpen(next);
+  };
+
+  const handleToggleOpen = async () => {
+    if (!merchantId) return;
+    if (!can('can_toggle_open_hours')) {
+      showAlert(
+        'ไม่มีสิทธิ์เปิด-ปิดร้าน',
+        'บัญชีพนักงานของคุณไม่ได้รับอนุญาตให้เปลี่ยนสถานะเปิด-ปิดร้าน'
+      );
+      return;
+    }
+    if (togglingOpen || isOpen === null) return;
+    const next = !isOpen;
+    if (next && Platform.OS !== 'web') {
+      const readiness = await checkAlertReadiness('merchant', merchantId);
+      setReadinessState(readiness);
+      if (!readiness.isReadyToWork) {
+        pendingOpenShopRef.current = true;
+        setReadinessGateVisible(true);
+        return;
+      }
+    }
+    await proceedToggleOpen(next);
   };
 
   const handleTestVoice = async () => {
@@ -1106,6 +1127,26 @@ export default function MerchantHomeScreen() {
         merchantId={merchantId}
         shopName={shopName}
         onSaved={() => loadShopData(true)}
+      />
+
+      <AlertReadinessGateModal
+        visible={readinessGateVisible}
+        role="merchant"
+        userId={merchantId}
+        readiness={readinessState}
+        mode="blocking_toggle"
+        onReadinessChange={setReadinessState}
+        onReadyContinue={() => {
+          setReadinessGateVisible(false);
+          if (pendingOpenShopRef.current) {
+            pendingOpenShopRef.current = false;
+            void proceedToggleOpen(true);
+          }
+        }}
+        onDismiss={() => {
+          pendingOpenShopRef.current = false;
+          setReadinessGateVisible(false);
+        }}
       />
     </SafeAreaView>
   );

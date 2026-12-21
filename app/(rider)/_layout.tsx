@@ -32,6 +32,16 @@ import { OrderChatService } from '../../src/services/orderChatService';
 import { appPermissionsService } from '../../src/services/appPermissionsService';
 import { getSafeTabBarPaddingBottom } from '../../src/hooks/useSafeSheetPadding';
 import { isRoleAllowedInCurrentApp, isSingleRoleApp } from '../../src/config/appVariant';
+import {
+  checkAlertReadiness,
+  type AlertReadinessState,
+} from '../../src/services/alertReadinessService';
+import { AlertReadinessGateModal } from '../../src/components/AlertReadinessGateModal';
+import {
+  consumeColdStartNotificationResponse,
+  markNotificationResponseHandled,
+  resolveRiderNotificationRoute,
+} from '../../src/utils/notificationDeepLink';
 
 export default function RiderTabsLayout() {
   const { session, profile, loading, signOut } = useAuth();
@@ -54,6 +64,9 @@ export default function RiderTabsLayout() {
   const initializedPollRef = useRef(false);
   const bannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [unreadChatCount, setUnreadChatCount] = useState<number>(0);
+  const [readinessState, setReadinessState] = useState<AlertReadinessState | null>(null);
+  const [showReadinessGate, setShowReadinessGate] = useState(false);
+  const dismissedStartupGateRef = useRef(false);
 
   const hasRealJwt = Boolean(session?.access_token && !session.access_token.startsWith('token-'));
 
@@ -106,6 +119,19 @@ export default function RiderTabsLayout() {
     setupBackgroundAudioAndChannel();
     void registerDevicePushToken(profile.id, 'rider');
     void OrderVoiceAlertService.syncRiderOnlineFromDb(profile.id);
+
+    const checkRiderReadiness = async () => {
+      if (Platform.OS === 'web') return;
+      const state = await checkAlertReadiness('rider', profile.id);
+      if (!active) return;
+      setReadinessState(state);
+      if (!state.isReadyToWork && !dismissedStartupGateRef.current) {
+        setShowReadinessGate(true);
+      } else if (state.isReadyToWork) {
+        setShowReadinessGate(false);
+      }
+    };
+    void checkRiderReadiness();
 
     // Ensure camera & photo permissions are active for rider operations
     appPermissionsService.requestAllPermissions().catch((e) => {
@@ -363,19 +389,23 @@ export default function RiderTabsLayout() {
       void refreshUnreadChat();
     }, 15_000);
 
-    // 5. Notification tap deep-link listener
+    // 5. Cold-Start + Warm Notification tap deep-link listener
+    void consumeColdStartNotificationResponse('rider', (data) => {
+      if (!active) return;
+      stopAlertSequence();
+      const target = resolveRiderNotificationRoute(data);
+      router.push(target as any);
+    });
+
     let notifTapSub: { remove?: () => void } | null = null;
     try {
       if (Platform.OS !== 'web' && typeof Notifications.addNotificationResponseReceivedListener === 'function') {
         notifTapSub = Notifications.addNotificationResponseReceivedListener((response) => {
+          if (!markNotificationResponseHandled('rider', response)) return;
           const data = (response?.notification?.request?.content?.data || {}) as Record<string, any>;
-          const notifType = String(data?.type || data?.event || '').toLowerCase();
           stopAlertSequence();
-          if (notifType.includes('food_ready')) {
-            router.push('/(rider)/active-job' as any);
-          } else {
-            router.push('/(rider)' as any);
-          }
+          const target = resolveRiderNotificationRoute(data);
+          router.push(target as any);
         });
       }
     } catch {}
@@ -384,6 +414,7 @@ export default function RiderTabsLayout() {
       if (nextState === 'active') {
         void markUserNotificationsRead(riderId);
         void refreshUnreadChat();
+        void checkRiderReadiness();
         void OrderVoiceAlertService.syncRiderOnlineFromDb(riderId).then(() =>
           pollAvailableJobs(true)
         );
@@ -547,6 +578,22 @@ export default function RiderTabsLayout() {
           </TouchableOpacity>
         </View>
       ) : null}
+      <AlertReadinessGateModal
+        visible={showReadinessGate}
+        role="rider"
+        userId={profile.id}
+        readiness={readinessState}
+        mode="startup"
+        onReadinessChange={setReadinessState}
+        onReadyContinue={() => {
+          setShowReadinessGate(false);
+          void registerDevicePushToken(profile.id, 'rider');
+        }}
+        onDismiss={() => {
+          dismissedStartupGateRef.current = true;
+          setShowReadinessGate(false);
+        }}
+      />
     </View>
   );
 }

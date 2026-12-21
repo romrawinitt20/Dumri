@@ -301,8 +301,11 @@ export function subscribeToUserNotifications(
               : 'default';
 
           // Trigger native device local notification (deduped globally for OS banner ONLY)
+          const isOrderAlertChannel =
+            channelId === 'dumri-orders-alert-v2' ||
+            channelId === 'dumri-orders-alert-v3';
           const skipOrderVoiceChannel =
-            channelId === 'dumri-orders-alert-v2' &&
+            isOrderAlertChannel &&
             !onNotificationReceived;
           if (
             !options?.skipLocalNotification &&
@@ -315,11 +318,13 @@ export function subscribeToUserNotifications(
                   title: notif.title || 'อัปเดตคำสั่งซื้อ Dumri',
                   body: notif.body || 'มีข้อมูลใหม่เกี่ยวกับคำสั่งซื้อของคุณ',
                   data: notifData,
-                  sound: 'default',
-                  priority:
-                    channelId === 'dumri-orders-alert-v2'
-                      ? Notifications.AndroidNotificationPriority.MAX
-                      : Notifications.AndroidNotificationPriority.HIGH,
+                  sound:
+                    channelId === 'dumri-orders-alert-v3'
+                      ? 'dumri_order_alert.wav'
+                      : 'default',
+                  priority: isOrderAlertChannel
+                    ? Notifications.AndroidNotificationPriority.MAX
+                    : Notifications.AndroidNotificationPriority.HIGH,
                 },
                 trigger: Platform.OS === 'android' ? { channelId } : null,
               });

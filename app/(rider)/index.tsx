@@ -40,6 +40,11 @@ import {
   OrderVoiceAlertService,
   ALERT_RIDER_READY_VOICE_TEXT,
 } from '../../src/services/orderVoiceAlertService';
+import {
+  checkAlertReadiness,
+  type AlertReadinessState,
+} from '../../src/services/alertReadinessService';
+import { AlertReadinessGateModal } from '../../src/components/AlertReadinessGateModal';
 import { RiderProfileService } from '../../src/services/riderProfileService';
 import {
   RiderCreditWalletService,
@@ -96,6 +101,9 @@ export default function RiderHomeScreen() {
 
   const [loading, setLoading] = useState(true);
   const [updating, setUpdating] = useState(false);
+  const [readinessGateVisible, setReadinessGateVisible] = useState(false);
+  const [readinessState, setReadinessState] = useState<AlertReadinessState | null>(null);
+  const pendingGoOnlineRef = useRef(false);
   const [jobs, setJobs] = useState<AvailableJob[]>([]);
   const [refreshing, setRefreshing] = useState(false);
   const [acceptingId, setAcceptingId] = useState<number | null>(null);
@@ -630,8 +638,17 @@ export default function RiderHomeScreen() {
     }
   };
 
-  const toggleOnline = async (val: boolean) => {
+  const toggleOnline = async (val: boolean, skipReadinessCheck = false) => {
     if (!riderId) return;
+    if (val && !skipReadinessCheck && Platform.OS !== 'web') {
+      const readiness = await checkAlertReadiness('rider', riderId);
+      setReadinessState(readiness);
+      if (!readiness.isReadyToWork) {
+        pendingGoOnlineRef.current = true;
+        setReadinessGateVisible(true);
+        return;
+      }
+    }
     setUpdating(true);
     let serverRejected = false;
     try {
@@ -2021,6 +2038,26 @@ export default function RiderHomeScreen() {
           </View>
         </View>
       </Modal>
+
+      <AlertReadinessGateModal
+        visible={readinessGateVisible}
+        role="rider"
+        userId={riderId}
+        readiness={readinessState}
+        mode="blocking_toggle"
+        onReadinessChange={setReadinessState}
+        onReadyContinue={() => {
+          setReadinessGateVisible(false);
+          if (pendingGoOnlineRef.current) {
+            pendingGoOnlineRef.current = false;
+            void toggleOnline(true, true);
+          }
+        }}
+        onDismiss={() => {
+          pendingGoOnlineRef.current = false;
+          setReadinessGateVisible(false);
+        }}
+      />
     </SafeAreaView>
   );
 }

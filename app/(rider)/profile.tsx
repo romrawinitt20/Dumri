@@ -30,6 +30,11 @@ import { BankSelectDropdown } from '../../src/components/BankSelectDropdown';
 import { CompactSelectDropdown } from '../../src/components/CompactSelectDropdown';
 import { ReportIssueModal } from '../../src/components/ReportIssueModal';
 import { PartnerHelpGuideModal } from '../../src/components/PartnerHelpGuideModal';
+import { AlertReadinessGateModal } from '../../src/components/AlertReadinessGateModal';
+import {
+  checkAlertReadiness,
+  type AlertReadinessState,
+} from '../../src/services/alertReadinessService';
 import { AccountDeletionModal } from '../../src/components/AccountDeletionModal';
 import { AccountDeletionService } from '../../src/services/accountDeletionService';
 import { VehicleSelectAutocomplete } from '../../src/components/VehicleSelectAutocomplete';
@@ -55,6 +60,8 @@ export default function RiderProfileScreen() {
   const { profile: authProfile, signOut, updateProfile } = useAuth();
   const sheetBottomPad = useSafeSheetPadding(16);
   const [deleteAccountModalVisible, setDeleteAccountModalVisible] = useState(false);
+  const [readinessGateVisible, setReadinessGateVisible] = useState(false);
+  const [readinessState, setReadinessState] = useState<AlertReadinessState | null>(null);
   const riderId = Number(authProfile?.id || 0);
 
   const [loading, setLoading] = useState(true);
@@ -1343,6 +1350,33 @@ export default function RiderProfileScreen() {
           </View>
           <TouchableOpacity
             style={{
+              backgroundColor: '#FEF9C3',
+              borderWidth: 1,
+              borderColor: '#FDE047',
+              borderRadius: 10,
+              paddingVertical: 11,
+              paddingHorizontal: 14,
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 8,
+              marginBottom: 8,
+            }}
+            onPress={() => {
+              void checkAlertReadiness('rider', riderId).then((st) => {
+                setReadinessState(st);
+                setReadinessGateVisible(true);
+              });
+            }}
+            activeOpacity={0.8}
+          >
+            <Text style={{ fontSize: 15 }}>🔔</Text>
+            <Text style={{ color: '#854D0E', fontSize: 13, fontWeight: '800' }}>
+              เช็กความพร้อมแจ้งเตือน / แบตเตอรี่ & ทดสอบเสียง
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={{
               backgroundColor: '#E0F2FE',
               borderWidth: 1,
               borderColor: '#7DD3FC',
@@ -1414,6 +1448,17 @@ export default function RiderProfileScreen() {
 
         <View style={{ height: sheetBottomPad }} />
       </ScrollView>
+
+      <AlertReadinessGateModal
+        visible={readinessGateVisible}
+        role="rider"
+        userId={riderId}
+        readiness={readinessState}
+        mode="manual"
+        onReadinessChange={setReadinessState}
+        onReadyContinue={() => setReadinessGateVisible(false)}
+        onDismiss={() => setReadinessGateVisible(false)}
+      />
 
       {/* ========================================================================= */}
       {/* STAT & VEHICLE DETAIL MODAL (กดดูข้อมูลรายละเอียดได้)                     */}

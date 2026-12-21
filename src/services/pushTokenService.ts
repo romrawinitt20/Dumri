@@ -4,7 +4,7 @@ import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 import { supabase } from '../lib/supabase';
 import { registerForPushNotificationsAsync } from './notificationService';
-import { setupBackgroundAudioAndChannel } from './orderVoiceAlertService';
+import { hasNativeOrderAlertSound, setupBackgroundAudioAndChannel } from './orderVoiceAlertService';
 
 export type PushAppVariant = 'customer' | 'merchant' | 'rider' | 'admin';
 
@@ -15,6 +15,7 @@ type CachedPushToken = {
   userId: number;
   token: string;
   appVariant: PushAppVariant;
+  supportsCustomSound?: boolean;
   updatedAt: number;
 };
 
@@ -82,7 +83,9 @@ export async function registerDevicePushToken(
     return null;
   }
 
-  // 4. Register on Supabase via RPC (always refresh periodically so last_seen_at stays fresh)
+  const supportsCustomSound = hasNativeOrderAlertSound();
+
+  // 4. Register on Supabase via RPC (always refresh periodically so last_seen_at & custom sound capability stay fresh)
   try {
     const rawCached = await AsyncStorage.getItem(STORAGE_KEY_PUSH_TOKEN);
     const cached: CachedPushToken | null = rawCached ? JSON.parse(rawCached) : null;
@@ -91,6 +94,7 @@ export async function registerDevicePushToken(
       Number(cached.userId) === Number(userId) &&
       cached.token === expoPushToken &&
       cached.appVariant === appVariant &&
+      Boolean(cached.supportsCustomSound) === supportsCustomSound &&
       now - Number(cached.updatedAt || 0) < 12 * 60 * 60 * 1000;
 
     if (isFreshSame) {
@@ -106,6 +110,7 @@ export async function registerDevicePushToken(
       p_app_variant: appVariant,
       p_platform: Platform.OS === 'ios' ? 'ios' : 'android',
       p_device_name: deviceName,
+      p_supports_custom_sound: supportsCustomSound,
     });
 
     if (error) {
@@ -118,6 +123,7 @@ export async function registerDevicePushToken(
         userId: Number(userId),
         token: expoPushToken,
         appVariant,
+        supportsCustomSound,
         updatedAt: now,
       };
       await AsyncStorage.setItem(STORAGE_KEY_PUSH_TOKEN, JSON.stringify(payload)).catch(() => {});

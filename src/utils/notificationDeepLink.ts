@@ -1,0 +1,146 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Notifications from 'expo-notifications';
+import { Platform } from 'react-native';
+
+export type PartnerAlertRole = 'merchant' | 'rider';
+
+const handledNotificationIds = new Set<string>();
+
+function storageKeyForRole(role: PartnerAlertRole): string {
+  return `dumri_last_handled_notif_id_${role}`;
+}
+
+export function extractNotificationResponseData(
+  response: Notifications.NotificationResponse | null | undefined
+): Record<string, any> {
+  const raw = response?.notification?.request?.content?.data;
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    return raw as Record<string, any>;
+  }
+  return {};
+}
+
+export function extractNotificationResponseId(
+  response: Notifications.NotificationResponse | null | undefined
+): string {
+  const reqId = String(response?.notification?.request?.identifier || '').trim();
+  const data = extractNotificationResponseData(response);
+  const notifId = data?.notification_id != null ? String(data.notification_id) : '';
+  const orderId =
+    data?.order_id != null
+      ? String(data.order_id)
+      : data?.orderId != null
+      ? String(data.orderId)
+      : '';
+  const event = String(data?.event || data?.type || '').trim();
+  if (reqId) return reqId;
+  if (notifId) return `notif_${notifId}`;
+  if (orderId || event) return `evt_${event}_${orderId}`;
+  return '';
+}
+
+export function resolveMerchantNotificationRoute(
+  data: Record<string, any> | null | undefined,
+  businessType: 'food' | 'laundry' = 'food'
+): '/(merchant)/orders' | '/(merchant)/laundry' {
+  const payload = data && typeof data === 'object' ? data : {};
+  const tag = String(payload.event || payload.type || payload.service_type || '')
+    .trim()
+    .toLowerCase();
+  if (businessType === 'laundry' || tag.includes('laundry')) {
+    return '/(merchant)/laundry';
+  }
+  return '/(merchant)/orders';
+}
+
+export function resolveRiderNotificationRoute(
+  data: Record<string, any> | null | undefined
+): '/(rider)/active-job' | '/(rider)' {
+  const payload = data && typeof data === 'object' ? data : {};
+  const tag = String(payload.event || payload.type || '')
+    .trim()
+    .toLowerCase();
+  if (
+    tag.includes('food_ready') ||
+    tag.includes('ready_for_pickup') ||
+    tag.includes('chat') ||
+    tag.includes('active_job')
+  ) {
+    return '/(rider)/active-job';
+  }
+  return '/(rider)';
+}
+
+/**
+ * Mark a warm/foreground notification response as handled so the same tap
+ * cannot be re-consumed if cold-start check runs concurrently.
+ * Returns true if this response has NOT been handled before.
+ */
+export function markNotificationResponseHandled(
+  role: PartnerAlertRole,
+  response: Notifications.NotificationResponse | null | undefined
+): boolean {
+  const id = extractNotificationResponseId(response);
+  if (!id) return true;
+  const scopedKey = `${role}:${id}`;
+  if (handledNotificationIds.has(scopedKey)) {
+    return false;
+  }
+  handledNotificationIds.add(scopedKey);
+  if (handledNotificationIds.size > 120) {
+    const first = handledNotificationIds.values().next().value;
+    if (first) handledNotificationIds.delete(first);
+  }
+  void AsyncStorage.setItem(storageKeyForRole(role), id).catch(() => {});
+  return true;
+}
+
+/**
+ * Cold-Start Deep Link consumer (getLastNotificationResponseAsync).
+ * Safely catches notification taps that launched the app from a killed/closed state
+ * and deduplicates via memory + AsyncStorage so layout re-mounts NEVER loop.
+ */
+export async function consumeColdStartNotificationResponse(
+  role: PartnerAlertRole,
+  onNavigate: (data: Record<string, any>) => void
+): Promise<boolean> {
+  if (Platform.OS === 'web') return false;
+  if (typeof Notifications.getLastNotificationResponseAsync !== 'function') {
+    return false;
+  }
+
+  try {
+    const response = await Notifications.getLastNotificationResponseAsync();
+    if (!response) return false;
+
+    const id = extractNotificationResponseId(response);
+    const scopedKey = id ? `${role}:${id}` : '';
+    if (scopedKey && handledNotificationIds.has(scopedKey)) {
+      return false;
+    }
+
+    if (id) {
+      const prevStoredId = await AsyncStorage.getItem(storageKeyForRole(role)).catch(() => null);
+      if (prevStoredId && prevStoredId === id) {
+        handledNotificationIds.add(scopedKey);
+        return false;
+      }
+      handledNotificationIds.add(scopedKey);
+      await AsyncStorage.setItem(storageKeyForRole(role), id).catch(() => {});
+    }
+
+    try {
+      const clearFn = (Notifications as any).clearLastNotificationResponseAsync;
+      if (typeof clearFn === 'function') {
+        await clearFn();
+      }
+    } catch {}
+
+    const data = extractNotificationResponseData(response);
+    onNavigate(data);
+    return true;
+  } catch (err: any) {
+    console.warn('[NotificationDeepLink] Cold-start check note:', err?.message);
+    return false;
+  }
+}

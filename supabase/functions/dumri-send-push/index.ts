@@ -119,7 +119,7 @@ Deno.serve(async (req: Request) => {
 
   const { data: allTokens, error: tokErr } = await db
     .from("user_push_tokens")
-    .select("id, expo_push_token, app_variant, platform")
+    .select("id, expo_push_token, app_variant, platform, supports_custom_sound")
     .eq("user_id", userId)
     .eq("is_active", true);
 
@@ -147,27 +147,43 @@ Deno.serve(async (req: Request) => {
   const isOrderAlert =
     type === "order" ||
     dataObj.channel_id === "dumri-orders-alert-v2" ||
+    dataObj.channel_id === "dumri-orders-alert-v3" ||
     eventName.startsWith("merchant_") ||
     eventName.startsWith("rider_");
-  const channelId = isOrderAlert ? "dumri-orders-alert-v2" : "default";
+  const wantsThaiVoiceSound = isOrderAlert && eventName !== "rider_food_ready";
 
-  const messages = targetTokens.map((row) => ({
-    to: String(row.expo_push_token),
-    title,
-    body,
-    sound: "default",
-    priority: "high",
-    channelId,
-    badge: 1,
-    data: {
-      ...dataObj,
-      order_id: Number.isFinite(orderId as number) ? orderId : undefined,
-      notification_id: Number.isFinite(notificationId as number)
-        ? notificationId
-        : undefined,
-      type,
-    },
-  }));
+  const messages = targetTokens.map((row) => {
+    const useV3VoiceChannel =
+      wantsThaiVoiceSound &&
+      (row.supports_custom_sound === true || dataObj.channel_id === "dumri-orders-alert-v3");
+    const tokenChannelId = useV3VoiceChannel
+      ? "dumri-orders-alert-v3"
+      : isOrderAlert
+      ? "dumri-orders-alert-v2"
+      : "default";
+    const tokenSound = useV3VoiceChannel ? "dumri_order_alert.wav" : "default";
+
+    return {
+      to: String(row.expo_push_token),
+      title,
+      body,
+      sound: tokenSound,
+      priority: "high",
+      ttl: isOrderAlert ? 120 : 3600,
+      interruptionLevel: isOrderAlert ? "time-sensitive" : "active",
+      channelId: tokenChannelId,
+      badge: 1,
+      data: {
+        ...dataObj,
+        channel_id: tokenChannelId,
+        order_id: Number.isFinite(orderId as number) ? orderId : undefined,
+        notification_id: Number.isFinite(notificationId as number)
+          ? notificationId
+          : undefined,
+        type,
+      },
+    };
+  });
 
   let sent = 0;
   const deadTokens: string[] = [];

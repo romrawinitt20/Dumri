@@ -681,7 +681,11 @@ export class OrderVoiceAlertService {
       total_amount?: number | null;
       subtotal?: number | null;
     },
-    options?: { skipOpenCheck?: boolean }
+    options?: {
+      skipOpenCheck?: boolean;
+      bypassDedup?: boolean;
+      alertKeySuffix?: string;
+    }
   ): Promise<{ alerted: boolean; reason?: string }> {
     if (!options?.skipOpenCheck) {
       let isOpen = await this.isMerchantOpen();
@@ -705,8 +709,10 @@ export class OrderVoiceAlertService {
       }
     }
 
-    const orderKey = `merchant_order_${order.id}`;
-    if (this.isDuplicateAlert(orderKey)) {
+    const orderKey = options?.alertKeySuffix
+      ? `merchant_order_${order.id}_${options.alertKeySuffix}`
+      : `merchant_order_${order.id}`;
+    if (!options?.bypassDedup && this.isDuplicateAlert(orderKey)) {
       return { alerted: false, reason: 'เพิ่งแจ้งเตือนออเดอร์นี้ไปแล้ว' };
     }
 

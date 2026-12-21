@@ -34,6 +34,16 @@ import {
   subscribeToUserNotifications,
 } from '../../src/services/notificationService';
 import { isRoleAllowedInCurrentApp, isSingleRoleApp } from '../../src/config/appVariant';
+import {
+  checkAlertReadiness,
+  type AlertReadinessState,
+} from '../../src/services/alertReadinessService';
+import { AlertReadinessGateModal } from '../../src/components/AlertReadinessGateModal';
+import {
+  consumeColdStartNotificationResponse,
+  markNotificationResponseHandled,
+  resolveMerchantNotificationRoute,
+} from '../../src/utils/notificationDeepLink';
 
 const FOOD_SUB_PAGE_ROUTES = new Set(['reviews', 'profile', 'settings', 'staff', 'laundry']);
 const LAUNDRY_SUB_PAGE_ROUTES = new Set(['reviews', 'profile', 'settings', 'staff', 'orders', 'menu']);
@@ -58,6 +68,9 @@ export default function MerchantTabsLayout() {
   const bannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pathnameRef = useRef<string>(pathname);
   pathnameRef.current = pathname;
+  const [readinessState, setReadinessState] = useState<AlertReadinessState | null>(null);
+  const [showReadinessGate, setShowReadinessGate] = useState(false);
+  const dismissedStartupGateRef = useRef(false);
 
   const hasRealJwt = Boolean(session?.access_token && !session.access_token.startsWith('token-'));
 
@@ -117,6 +130,19 @@ export default function MerchantTabsLayout() {
     // Configure background audio, Android MAX channel, POST_NOTIFICATIONS, and FCM token (when native build supports it)
     setupBackgroundAudioAndChannel();
     void registerDevicePushToken(profile.id, 'merchant');
+
+    const checkMerchantReadiness = async () => {
+      if (Platform.OS === 'web') return;
+      const state = await checkAlertReadiness('merchant', profile.id);
+      if (!active) return;
+      setReadinessState(state);
+      if (!state.isReadyToWork && !dismissedStartupGateRef.current) {
+        setShowReadinessGate(true);
+      } else if (state.isReadyToWork) {
+        setShowReadinessGate(false);
+      }
+    };
+    void checkMerchantReadiness();
 
     const currentMerchantId = profile.id;
     let active = true;
@@ -394,17 +420,64 @@ export default function MerchantTabsLayout() {
       )
       .subscribe();
 
-    // 2. Global Notifications Realtime (catches PromptPay paid confirmation & other alerts)
+    // 2. Global Notifications Realtime (catches PromptPay paid confirmation, 45s Server Re-Alerts & other alerts)
     const unsubscribeNotifs = subscribeToUserNotifications(
       currentMerchantId,
       (notif) => {
         const nd = notif?.data && typeof notif.data === 'object' ? notif.data : {};
+        const isRealert = nd.event === 'merchant_order_realert';
         const isOrderNotif =
           notif?.type === 'order' ||
           nd.event === 'merchant_new_order_paid' ||
-          nd.channel_id === 'dumri-orders-alert-v2';
+          isRealert ||
+          nd.channel_id === 'dumri-orders-alert-v2' ||
+          nd.channel_id === 'dumri-orders-alert-v3';
         if (isOrderNotif && currentBizType !== 'laundry') {
           const orderId = Number(nd.order_id || notif?.order_id || 0);
+          if (isRealert) {
+            const attempt = Number(nd.realert_attempt || 1);
+            const orderNo = nd.order_no || (orderId > 0 ? `#${orderId}` : '');
+            const amount = Number(nd.total_amount ?? nd.subtotal ?? 0);
+            const amountText = amount > 0 ? ` • ยอด ฿${Math.round(amount).toLocaleString()}` : '';
+            void (async () => {
+              if (orderId > 0) {
+                const { data: liveRow } = await supabase
+                  .from('orders')
+                  .select('status')
+                  .eq('id', orderId)
+                  .maybeSingle();
+                if (liveRow && liveRow.status !== 'placed') return;
+              }
+              showOrderBanner(
+                orderId || Number(notif?.id || Date.now()),
+                `🔔 แจ้งเตือนซ้ำรอบที่ ${attempt}/2 — ออเดอร์ยังรอรับ!`,
+                `${orderNo}${amountText} — แตะเพื่อรับออเดอร์ทันที`,
+                '/(merchant)/orders'
+              );
+              autoPopMerchantOrdersIfNeeded(
+                '/(merchant)/orders',
+                `realert_${orderId || notif?.id}_${attempt}`
+              );
+              void OrderVoiceAlertService.triggerMerchantOrderAlert(
+                {
+                  id: orderId || notif?.id || Date.now(),
+                  merchant_id: currentMerchantId,
+                  order_no: nd.order_no,
+                  shop_name: currentShopName,
+                  total_amount: nd.total_amount,
+                  subtotal: nd.subtotal,
+                },
+                {
+                  skipOpenCheck: true,
+                  bypassDedup: true,
+                  alertKeySuffix: `realert_${attempt}`,
+                }
+              ).catch(() => {});
+              void refreshBadgeAndPoll('food');
+            })();
+            return;
+          }
+
           if (orderId > 0 && knownOrderIdsRef.current.has(orderId)) {
             void refreshBadgeAndPoll('food');
             return;
@@ -452,22 +525,27 @@ export default function MerchantTabsLayout() {
         void OrderVoiceAlertService.syncMerchantOpenFromDb(currentMerchantId);
         void markUserNotificationsRead(currentMerchantId);
         void refreshBadgeAndPoll(currentBizType, true);
+        void checkMerchantReadiness();
       }
     });
 
-    // 5. Notification tap deep-link listener (opens Orders/Laundry screen & silences voice)
+    // 5. Cold-Start + Warm Notification tap deep-link listener (opens Orders/Laundry screen & silences voice)
+    void consumeColdStartNotificationResponse('merchant', (data) => {
+      if (!active) return;
+      stopAlertSequence();
+      const target = resolveMerchantNotificationRoute(data, currentBizType);
+      router.push(target as any);
+    });
+
     let notifTapSub: { remove?: () => void } | null = null;
     try {
       if (Platform.OS !== 'web' && typeof Notifications.addNotificationResponseReceivedListener === 'function') {
         notifTapSub = Notifications.addNotificationResponseReceivedListener((response) => {
+          if (!markNotificationResponseHandled('merchant', response)) return;
           const data = (response?.notification?.request?.content?.data || {}) as Record<string, any>;
-          const notifType = String(data?.type || data?.event || '').toLowerCase();
           stopAlertSequence();
-          if (notifType.includes('laundry') || currentBizType === 'laundry') {
-            router.push('/(merchant)/laundry' as any);
-          } else {
-            router.push('/(merchant)/orders' as any);
-          }
+          const target = resolveMerchantNotificationRoute(data, currentBizType);
+          router.push(target as any);
         });
       }
     } catch {}
@@ -701,6 +779,22 @@ export default function MerchantTabsLayout() {
           </TouchableOpacity>
         </View>
       ) : null}
+      <AlertReadinessGateModal
+        visible={showReadinessGate}
+        role="merchant"
+        userId={profile.id}
+        readiness={readinessState}
+        mode="startup"
+        onReadinessChange={setReadinessState}
+        onReadyContinue={() => {
+          setShowReadinessGate(false);
+          void registerDevicePushToken(profile.id, 'merchant');
+        }}
+        onDismiss={() => {
+          dismissedStartupGateRef.current = true;
+          setShowReadinessGate(false);
+        }}
+      />
     </View>
   );
 }
