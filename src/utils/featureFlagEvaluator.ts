@@ -1,6 +1,7 @@
 export type FeatureFlagKey =
   | 'RIDE_SERVICE_ENABLED'
   | 'MART_SERVICE_ENABLED'
+  | 'PARCEL_SERVICE_ENABLED'
   | 'COMMUNITY_SERVICE_ENABLED'
   | 'SOS_ACCIDENT_MODULE'
   | 'SOS_CRIME_POLICE'
@@ -46,6 +47,7 @@ export interface FeatureFlagLocationContext {
 export const FEATURE_FLAG_KEYS: readonly FeatureFlagKey[] = [
   'RIDE_SERVICE_ENABLED',
   'MART_SERVICE_ENABLED',
+  'PARCEL_SERVICE_ENABLED',
   'COMMUNITY_SERVICE_ENABLED',
   'SOS_ACCIDENT_MODULE',
   'SOS_CRIME_POLICE',
@@ -78,6 +80,17 @@ export const DEFAULT_FEATURE_FLAGS: Record<FeatureFlagKey, SystemFeatureFlagReco
     title_th: 'บริการฝากซื้อของตลาดสด (Dumri Mart)',
     description_th: 'ปิดให้บริการชั่วคราวตามคำสั่งผู้ก่อตั้ง (Super Admin เปิดใช้งานใหม่ได้ทั้งประเทศหรือรายพื้นที่ทุกเมื่อ)',
     is_enabled: false,
+    rollout_scope: 'global',
+    allowed_provinces: [],
+    allowed_districts: [],
+  },
+  // v7.41: Parcel/Express is LIVE by default (server row value TRUE). Default ON if the row is missing
+  // so parcel keeps working; Super Admin can pause it any time from the feature-flag panel.
+  PARCEL_SERVICE_ENABLED: {
+    flag_key: 'PARCEL_SERVICE_ENABLED',
+    title_th: 'บริการส่งพัสดุด่วน (Express / Parcel)',
+    description_th: 'เปิดให้บริการส่งพัสดุด่วนมอเตอร์ไซค์/รถยนต์ (Super Admin ปิดชั่วคราวได้ทั้งประเทศหรือรายพื้นที่)',
+    is_enabled: true,
     rollout_scope: 'global',
     allowed_provinces: [],
     allowed_districts: [],

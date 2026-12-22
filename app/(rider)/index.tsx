@@ -331,13 +331,15 @@ export default function RiderHomeScreen() {
       const normalizedJobVeh: 'motorcycle' | 'car' =
         rawVeh === 'car' || rawVeh === 'รถยนต์' ? 'car' : 'motorcycle';
 
-      if (mode === 'car') {
-        // Car mode: ONLY jobs with vehicle_type === 'car'; HIDE motorcycle food delivery
-        if (svcType === 'food') return false;
-        return normalizedJobVeh === 'car';
+      // v7.41: Mirror server vehicle filter (fn_rider_available_jobs)
+      // - food & laundry => motorcycle only
+      // - ride / parcel / express / mart => orders.vehicle_type must equal rider's active vehicle
+      const VEHICLE_MATCHED_SERVICES = ['ride', 'parcel', 'express', 'mart'];
+      if (VEHICLE_MATCHED_SERVICES.includes(svcType)) {
+        return normalizedJobVeh === mode;
       }
-      // Motorcycle mode: food, laundry, and ride/parcel/mart where (job.vehicle_type || 'motorcycle') === 'motorcycle'
-      return normalizedJobVeh === 'motorcycle';
+      // food / laundry / unknown => motorcycle mode only (car mode never sees motorcycle food delivery)
+      return mode === 'motorcycle';
     },
     []
   );

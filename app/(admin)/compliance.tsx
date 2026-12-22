@@ -403,6 +403,45 @@ export default function AdminRegulatoryComplianceScreen() {
                 </Text>
               </View>
             </View>
+            {/* v7.41: ledger-backed totals (issue / redeem / adjust) — computed from every ledger row, no sampling */}
+            <View style={[styles.metricPairRow, { marginTop: 8 }]}>
+              <View style={styles.metricTile}>
+                <Text style={styles.metricTileLabel}>ออกแล้ว (issue)</Text>
+                <Text style={styles.metricTileVal}>
+                  {snapshot.coinSummary.issuedCoins.toLocaleString()} เหรียญ
+                </Text>
+              </View>
+              <View style={styles.metricTile}>
+                <Text style={styles.metricTileLabel}>ใช้เป็นส่วนลด (redeem)</Text>
+                <Text style={styles.metricTileVal}>
+                  {snapshot.coinSummary.redeemedCoins.toLocaleString()} เหรียญ
+                </Text>
+              </View>
+              <View style={styles.metricTile}>
+                <Text style={styles.metricTileLabel}>คืน/ปรับยอด (adjust)</Text>
+                <Text style={styles.metricTileVal}>
+                  {snapshot.coinSummary.adjustedCoins >= 0 ? '+' : ''}
+                  {snapshot.coinSummary.adjustedCoins.toLocaleString()} เหรียญ
+                </Text>
+              </View>
+            </View>
+            <View style={[styles.metricPairRow, { marginTop: 8 }]}>
+              <View style={styles.metricTile}>
+                <Text style={styles.metricTileLabel}>คงค้างในมือลูกค้า</Text>
+                <Text style={[styles.metricTileVal, { color: MERCHANT_COLORS.amber }]}>
+                  {snapshot.coinSummary.activeOutstandingCoins.toLocaleString()} เหรียญ
+                </Text>
+              </View>
+              <View style={styles.metricTile}>
+                <Text style={styles.metricTileLabel}>เหลือออกได้อีก</Text>
+                <Text style={styles.metricTileVal}>
+                  {snapshot.coinSummary.remainingSystemCap.toLocaleString()} เหรียญ
+                </Text>
+              </View>
+            </View>
+            <Text style={styles.mutedNote}>
+              {`สูตร: คงค้าง = ออกแล้ว − ใช้แล้ว + ปรับยอด = ${snapshot.coinSummary.issuedCoins.toLocaleString()} − ${snapshot.coinSummary.redeemedCoins.toLocaleString()} ${snapshot.coinSummary.adjustedCoins >= 0 ? '+' : '−'} ${Math.abs(snapshot.coinSummary.adjustedCoins).toLocaleString()} = ${snapshot.coinSummary.activeOutstandingCoins.toLocaleString()} เหรียญ • สำรอง TFRS = คงค้าง × ฿${snapshot.coinSummary.maxRedemptionCapThb.toFixed(2)} (${snapshot.coinSummary.capSource === 'policy' ? 'เพดานล่าสุดที่แอดมินตั้ง' : 'ยังไม่มีการตั้งเพดาน ใช้ค่าเริ่มต้นของเซิร์ฟเวอร์'}) • นับจากบัญชีเหรียญจริง ${snapshot.coinSummary.ledgerRowsCounted.toLocaleString()} รายการ`}
+            </Text>
             <Text style={styles.mutedNote}>{snapshot.coinSummary.legalClassificationLabel}</Text>
           </View>
 

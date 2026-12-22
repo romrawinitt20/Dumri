@@ -36,12 +36,55 @@ export interface LegalConsentRow {
   accepted_at: string;
 }
 
+export interface RegulatoryCoinLiabilitySummary extends CoinLiabilitySummary {
+  /** Net SUM(coins_delta) of entry_type='adjust' (e.g. coins restored after a cancelled order). */
+  adjustedCoins: number;
+  /** Number of ledger rows actually read (issue/redeem/adjust) — proves totals are not sampled. */
+  ledgerRowsCounted: number;
+  /** 'policy' = latest policy_baseline row; 'server_default' = no policy row, server default 10 ฿. */
+  capSource: 'policy' | 'server_default';
+}
+
+export const SERVER_DEFAULT_COIN_CAP_THB = 10;
+
+/**
+ * Reads EVERY issue/redeem/adjust ledger row (paged, no sampling) and returns exact totals.
+ * issued = Σ coins_delta (issue), redeemed = Σ |coins_delta| (redeem), adjusted = Σ coins_delta (adjust).
+ */
+async function loadCoinLedgerTotals(): Promise<{ issued: number; redeemed: number; adjusted: number; rows: number }> {
+  const PAGE = 1000;
+  let from = 0;
+  let issued = 0;
+  let redeemed = 0;
+  let adjusted = 0;
+  let rows = 0;
+  for (let guard = 0; guard < 2000; guard++) {
+    const { data, error } = await supabase
+      .from('dumri_coin_policy_and_ledger')
+      .select('id, entry_type, coins_delta')
+      .in('entry_type', ['issue', 'redeem', 'adjust'])
+      .order('id', { ascending: true })
+      .range(from, from + PAGE - 1);
+    if (error || !Array.isArray(data) || data.length === 0) break;
+    for (const r of data as any[]) {
+      const delta = Math.trunc(Number(r.coins_delta) || 0);
+      if (r.entry_type === 'issue') issued += delta;
+      else if (r.entry_type === 'redeem') redeemed += Math.abs(delta);
+      else if (r.entry_type === 'adjust') adjusted += delta;
+    }
+    rows += data.length;
+    if (data.length < PAGE) break;
+    from += PAGE;
+  }
+  return { issued, redeemed, adjusted, rows };
+}
+
 export interface RegulatoryEvidenceSnapshot {
   periodLabel: string;
   reconciliation: EPaymentReconciliationSummary;
   orders: ReconciliationOrderInput[];
   radar: StatutoryThresholdRadar;
-  coinSummary: CoinLiabilitySummary;
+  coinSummary: RegulatoryCoinLiabilitySummary;
   tariffLogs: TariffAuditRow[];
   apiBudgets: ApiBudgetLogRow[];
   consents: LegalConsentRow[];
@@ -85,9 +128,11 @@ export const RegulatoryComplianceService = {
         .limit(30),
       supabase
         .from('dumri_coin_policy_and_ledger')
-        .select('*')
+        .select('id, max_redemption_baht_per_coin, created_at')
+        .eq('entry_type', 'policy_baseline')
         .order('created_at', { ascending: false })
-        .limit(500),
+        .order('id', { ascending: false })
+        .limit(1),
       supabase
         .from('api_usage_budget_logs')
         .select('*')
@@ -123,21 +168,36 @@ export const RegulatoryComplianceService = {
       monthlyActiveUsers: activeUsersCount,
     });
 
-    const coinRows = (coinRes.data || []) as any[];
-    const policyRow = coinRows.find((r) => r.entry_type === 'policy_baseline');
-    const maxCapThb = Number(policyRow?.max_redemption_baht_per_coin || 15);
-    const issuedCoins = coinRows
-      .filter((r) => r.entry_type === 'issue')
-      .reduce((sum, r) => sum + Math.max(0, Number(r.coins_delta || 0)), 0);
-    const redeemedCoins = coinRows
-      .filter((r) => r.entry_type === 'redeem')
-      .reduce((sum, r) => sum + Math.abs(Number(r.coins_delta || 0)), 0);
+    const policyRow = ((coinRes.data || []) as any[])[0];
+    const policyCap = Number(policyRow?.max_redemption_baht_per_coin);
+    const capSource: 'policy' | 'server_default' =
+      Number.isFinite(policyCap) && policyCap > 0 ? 'policy' : 'server_default';
+    const maxCapThb = capSource === 'policy' ? policyCap : SERVER_DEFAULT_COIN_CAP_THB;
+    const ledgerTotals = await loadCoinLedgerTotals();
+    const issuedCoins = Math.max(0, ledgerTotals.issued);
+    const redeemedCoins = Math.max(0, ledgerTotals.redeemed);
+    const adjustedCoins = ledgerTotals.adjusted;
+    // outstanding = issued − redeemed + adjusts (same formula as server fn_coin_balance)
+    const outstandingCoins = Math.max(0, issuedCoins - redeemedCoins + adjustedCoins);
 
-    const coinSummary = computeCoinLiabilitySummary({
+    const baseCoin = computeCoinLiabilitySummary({
       issuedCoins,
       redeemedCoins,
       maxRedemptionCapThb: maxCapThb,
     });
+    const coinSummary: RegulatoryCoinLiabilitySummary = {
+      ...baseCoin,
+      issuedCoins,
+      redeemedCoins,
+      adjustedCoins,
+      activeOutstandingCoins: outstandingCoins,
+      remainingSystemCap: Math.max(0, baseCoin.maxSystemCoins - issuedCoins),
+      maxRedemptionCapThb: Math.round(maxCapThb * 100) / 100,
+      // TFRS reserve = outstanding × latest max_redemption_baht_per_coin
+      deferredLiabilityThb: Math.round(outstandingCoins * maxCapThb * 100) / 100,
+      ledgerRowsCounted: ledgerTotals.rows,
+      capSource,
+    };
 
     const tariffLogs: TariffAuditRow[] = (tariffRes.data || []).map((t: any) => ({
       id: t.id,

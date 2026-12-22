@@ -71,6 +71,8 @@ const LANDMARK_QUICK_TAGS = [
 ];
 
 const WEIGHT_PRESETS = [5, 10, 15, 20, 25, 30];
+/** v7.41: Must match server cap in fn_place_service_order (max 200 kg). */
+const MAX_PARCEL_WEIGHT_KG = 200;
 
 export default function CustomerMartScreen() {
   const router = useRouter();
@@ -1262,8 +1264,12 @@ export default function CustomerMartScreen() {
                   }
                   const parsed = parseFloat(txt);
                   if (Number.isFinite(parsed) && parsed >= 0) {
-                    const clamped = Math.min(500, parsed);
+                    // v7.41: Server cap (fn_place_service_order) = 200 kg max
+                    const clamped = Math.min(MAX_PARCEL_WEIGHT_KG, parsed);
                     setParcelWeightKg(clamped);
+                    if (clamped !== parsed) {
+                      setCustomWeightInput(String(clamped));
+                    }
                     if (clamped > 20) {
                       setSelectedVehicle('car');
                     }

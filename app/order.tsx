@@ -603,6 +603,11 @@ export default function OrderTrackingScreen() {
     String(o.merchant_promotion_title || order.merchant_promotion_title || '');
   const merchantFreeGift =
     String(o.merchant_free_item_name || order.merchant_free_item_name || '');
+  const coinRedeemed = Number(o.coin_redeemed ?? order.coin_redeemed ?? 0);
+  const coinDiscount = Number(
+    o.coin_discount_amount ?? order.coin_discount_amount ?? 0
+  );
+  const hasMerchantParty = Boolean(o.merchant_id ?? order.merchant_id);
   const rawTotal = o.total_amount ?? order.total_amount;
   const totalAmount =
     rawTotal !== undefined && rawTotal !== null && Number.isFinite(Number(rawTotal))
@@ -1292,36 +1297,38 @@ export default function OrderTrackingScreen() {
                 ? tr('จุดรับผู้โดยสาร', 'Pickup Point')
                 : tr('ร้านอาหาร', 'Restaurant')}
             </Text>
-            <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
-              <TouchableOpacity
-                style={{
-                  backgroundColor: '#F1F5F9',
-                  borderWidth: 1,
-                  borderColor: '#CBD5E1',
-                  paddingHorizontal: 10,
-                  paddingVertical: 5,
-                  borderRadius: 999,
-                }}
-                onPress={() => router.push(`/chat?orderId=${orderId}&target=merchant` as any)}
-                activeOpacity={0.8}
-              >
-                <Text style={styles.callLink}>{tr('💬 แชท', '💬 Chat')}</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={{
-                  backgroundColor: '#FEF9C3',
-                  borderWidth: 1,
-                  borderColor: '#FACC15',
-                  paddingHorizontal: 10,
-                  paddingVertical: 5,
-                  borderRadius: 999,
-                }}
-                onPress={() => callPhoneNumber(shopPhone, o.shop_name || tr('ร้านค้า', 'Store'))}
-                activeOpacity={0.8}
-              >
-                <Text style={styles.callLink}>{tr('📞 โทร', '📞 Call')}</Text>
-              </TouchableOpacity>
-            </View>
+            {hasMerchantParty && (
+              <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+                <TouchableOpacity
+                  style={{
+                    backgroundColor: '#F1F5F9',
+                    borderWidth: 1,
+                    borderColor: '#CBD5E1',
+                    paddingHorizontal: 10,
+                    paddingVertical: 5,
+                    borderRadius: 999,
+                  }}
+                  onPress={() => router.push(`/chat?orderId=${orderId}&target=merchant` as any)}
+                  activeOpacity={0.8}
+                >
+                  <Text style={styles.callLink}>{tr('💬 แชท', '💬 Chat')}</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={{
+                    backgroundColor: '#FEF9C3',
+                    borderWidth: 1,
+                    borderColor: '#FACC15',
+                    paddingHorizontal: 10,
+                    paddingVertical: 5,
+                    borderRadius: 999,
+                  }}
+                  onPress={() => callPhoneNumber(shopPhone, o.shop_name || tr('ร้านค้า', 'Store'))}
+                  activeOpacity={0.8}
+                >
+                  <Text style={styles.callLink}>{tr('📞 โทร', '📞 Call')}</Text>
+                </TouchableOpacity>
+              </View>
+            )}
           </View>
           <Text style={styles.shopNameText}>{o.shop_name || order.shop_name || tr('ร้านอาหาร Dumri', 'Dumri Restaurant')}</Text>
           <Text style={styles.shopAddrText}>{o.pickup_address || o.shop_address || tr('ที่อยู่ร้านค้าตามพิกัด', 'Store location on map')}</Text>
@@ -1613,6 +1620,17 @@ export default function OrderTrackingScreen() {
             <Text style={styles.priceLabel}>{tr('ค่าบริการระบบ', 'Platform Fee')}</Text>
             <Text style={styles.priceVal}>{platformFee} ฿</Text>
           </View>
+          {coinDiscount > 0 && (
+            <View style={styles.priceRow}>
+              <Text style={[styles.priceLabel, { color: '#B45309', flex: 1, marginRight: 8 }]} numberOfLines={1}>
+                {tr(
+                  `🪙 ส่วนลดเหรียญดำริ (${coinRedeemed > 0 ? `${coinRedeemed} เหรียญ` : 'DUMRI Coin'})`,
+                  `🪙 DUMRI Coin Discount (${coinRedeemed > 0 ? `${coinRedeemed} coins` : 'Coin'})`
+                )}
+              </Text>
+              <Text style={[styles.priceVal, { color: '#B45309' }]}>-{coinDiscount} ฿</Text>
+            </View>
+          )}
           <View style={styles.divider} />
           <View style={styles.priceTotalRow}>
             <Text style={styles.priceTotalLabel}>{tr('ยอดรวมทั้งสิ้น', 'Total Amount')}</Text>

@@ -69,6 +69,12 @@ export default function CustomerRideScreen() {
     lat: userCoords?.lat ?? LAUNCH_HUB_COORDINATES.siThat.lat,
     lng: userCoords?.lng ?? LAUNCH_HUB_COORDINATES.siThat.lng,
   });
+  // v7.41: Parcel/Express has its own kill-switch (server enforces PARCEL_SERVICE_ENABLED in fn_place_service_order)
+  const { enabled: parcelEnabled, loading: parcelFlagLoading } = useFeatureFlag('PARCEL_SERVICE_ENABLED', {
+    addressText: userGpsName,
+    lat: userCoords?.lat ?? LAUNCH_HUB_COORDINATES.siThat.lat,
+    lng: userCoords?.lng ?? LAUNCH_HUB_COORDINATES.siThat.lng,
+  });
 
   const [selectedVehicle, setSelectedVehicle] = useState<'bike' | 'car'>(
     params.vehicle === 'car' ? 'car' : 'bike'
@@ -272,20 +278,8 @@ export default function CustomerRideScreen() {
     };
   }, []);
 
-  // Distance between Master Rider (Real Device GPS) and Customer Pickup Pin
-  const riderToPickupKm = useMemo(() => {
-    return calculateDistanceKm(
-      deviceGps.lat,
-      deviceGps.lng,
-      pickupCoords.lat,
-      pickupCoords.lng
-    );
-  }, [deviceGps.lat, deviceGps.lng, pickupCoords.lat, pickupCoords.lng]);
-
-  const nearestRiderMin = useMemo(() => {
-    if (riderToPickupKm <= 0.1) return 1;
-    return Math.max(1, Math.ceil(riderToPickupKm * 2.5));
-  }, [riderToPickupKm]);
+  // v7.41: Removed fake "driver ETA" computed from the CUSTOMER's own GPS (Rule #52: never fake live data).
+  // Real rider position/ETA is shown on the /order tracking screen once a real rider accepts.
 
   const vehicleOptions = useMemo(() => getRideVehicleOptions(), [settingsVersion]);
   const bikeOption = vehicleOptions.find((v) => v.id === 'bike') || vehicleOptions[0];
@@ -320,9 +314,10 @@ export default function CustomerRideScreen() {
     };
   }, [profile?.phone]);
 
-  // Rule #25: Passenger ride-hailing (!isParcel) has NO cash payment limit; 500 THB limit & QR-only probation apply ONLY to Parcel (isParcel) and Food delivery
+  // Rule #25: Passenger ride-hailing (!isParcel) has NO cash payment limit; 500 THB cap applies ONLY to Parcel (isParcel) and Food delivery
+  // v7.41: QR-only probation (banned_phones.cash_restricted) applies to BOTH Ride and Parcel (server enforces the same in fn_place_service_order)
   const isCashOverLimit = isParcel && hasSelectedDestination && fare.totalAmountToPay > 500;
-  const isCashProbationLocked = isParcel && isPhoneQrProbation;
+  const isCashProbationLocked = isPhoneQrProbation;
   const isCashDisabled = isCashOverLimit || isCashProbationLocked;
   const effectiveDurationMin = roadDurationMin !== null ? roadDurationMin : fare.durationMinutes;
 
@@ -2623,6 +2618,16 @@ export default function CustomerRideScreen() {
       );
       return;
     }
+    if (isParcel && !parcelEnabled) {
+      showAlert(
+        tr('ปิดให้บริการชั่วคราว', 'Temporarily Unavailable'),
+        tr(
+          'บริการส่งพัสดุ (Express) ปิดให้บริการชั่วคราว คุณสามารถสั่งอาหารหรือซัก-อบผ้าได้ตามปกติครับ',
+          'Express parcel delivery is temporarily paused. Food delivery and Laundry are available as usual.'
+        )
+      );
+      return;
+    }
     if (!destCoords || !hasSelectedDestination) {
       showAlert(
         tr('กรุณาเลือกจุดส่งปลายทาง', 'Select a destination'),
@@ -2709,6 +2714,34 @@ export default function CustomerRideScreen() {
     setChatMessageInput('');
   };
 
+  if (isParcel && !parcelEnabled) {
+    return (
+      <SafeAreaView edges={['top', 'bottom']} style={styles.rideGateSafe}>
+        <View style={styles.rideGateCard}>
+          <View style={styles.rideGateBadgeBox}>
+            <Text style={styles.rideGateBadge}>{tr('ปิดให้บริการชั่วคราว', 'Temporarily Unavailable')}</Text>
+          </View>
+          <Text style={styles.rideGateTitle}>{tr('บริการส่งพัสดุ (Express) ปิดให้บริการชั่วคราว', 'Express Parcel Service Temporarily Paused')}</Text>
+          <Text style={styles.rideGateBody}>
+            {parcelFlagLoading
+              ? tr('กำลังตรวจสอบสถานะการเปิดให้บริการในพื้นที่ของคุณ...', 'Checking service availability in your area...')
+              : tr(
+                  'ขออภัยในความไม่สะดวกครับ ดำริขอปิดบริการส่งพัสดุชั่วคราว คุณยังสามารถสั่งอาหารและซัก-อบผ้าได้ตามปกติ และจะแจ้งให้ทราบทันทีเมื่อเปิดให้บริการอีกครั้ง',
+                  'Sorry for the inconvenience. Express parcel delivery is temporarily paused. Food Delivery and Laundry remain available, and we will let you know as soon as parcel delivery reopens.'
+                )}
+          </Text>
+          <TouchableOpacity
+            style={styles.rideGatePrimaryBtn}
+            onPress={() => router.replace('/(customer)')}
+            activeOpacity={0.85}
+          >
+            <Text style={styles.rideGatePrimaryBtnText}>{tr('กลับหน้าหลัก', 'Back to Home')}</Text>
+          </TouchableOpacity>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
   if (!isParcel && !rideEnabled) {
     return (
       <SafeAreaView edges={['top', 'bottom']} style={styles.rideGateSafe}>
@@ -2730,13 +2763,15 @@ export default function CustomerRideScreen() {
                     'For regulatory compliance, passenger ride booking is temporarily paused while DLT licensing is processed. You can still use Food Delivery, Express Parcel, and Laundry services as usual.'
                   )}
           </Text>
-          <TouchableOpacity
-            style={styles.rideGatePrimaryBtn}
-            onPress={() => router.replace('/ride?service=parcel')}
-            activeOpacity={0.85}
-          >
-            <Text style={styles.rideGatePrimaryBtnText}>{tr('ส่งพัสดุ (Express) แทน', 'Use Express Parcel Instead')}</Text>
-          </TouchableOpacity>
+          {parcelEnabled && (
+            <TouchableOpacity
+              style={styles.rideGatePrimaryBtn}
+              onPress={() => router.replace('/ride?service=parcel')}
+              activeOpacity={0.85}
+            >
+              <Text style={styles.rideGatePrimaryBtnText}>{tr('ส่งพัสดุ (Express) แทน', 'Use Express Parcel Instead')}</Text>
+            </TouchableOpacity>
+          )}
           <TouchableOpacity
             style={styles.rideGateSecondaryBtn}
             onPress={() => router.replace('/(customer)')}
@@ -2845,11 +2880,10 @@ export default function CustomerRideScreen() {
             <View style={styles.driverOnWayHeaderRow}>
               <View style={{ flex: 1, marginRight: 12 }}>
                 <Text style={styles.driverOnWayTitle}>{tr('คนขับกำลังเดินทางมารับคุณ', 'Driver is on the way')}</Text>
-                <Text style={styles.driverOnWaySub} numberOfLines={1}>
-                  {tr('พิกัดคนขับสดจากระบบ', 'Live driver GPS')} ({deviceGps.lat.toFixed(4)}, {deviceGps.lng.toFixed(4)})
+                <Text style={styles.driverOnWaySub} numberOfLines={2}>
+                  {tr('ติดตามพิกัดไรเดอร์จริงและเวลาถึงโดยประมาณได้ที่หน้าติดตามออเดอร์', 'Track the real rider location and ETA on the order tracking screen')}
                 </Text>
               </View>
-              <Text style={styles.driverEtaBigText}>{nearestRiderMin} {tr('นาที', 'min')}</Text>
             </View>
 
             <View style={styles.driverProfileCard}>
@@ -3116,7 +3150,7 @@ export default function CustomerRideScreen() {
               <View style={styles.nearbyRidersBadge}>
                 <View style={styles.greenPulseDot} />
                 <Text style={styles.nearbyRidersBadgeText}>
-                  {tr('กำลังจับคู่คนขับออนไลน์จริงใกล้พิกัดของคุณ', 'Matching live online riders near your pin')}
+                  {tr('ระบบจะแจ้งเตือนไรเดอร์ออนไลน์ทันทีหลังยืนยัน', 'Online riders are notified right after you confirm')}
                 </Text>
               </View>
             </View>
@@ -3203,8 +3237,12 @@ export default function CustomerRideScreen() {
                         }
                         const parsed = parseFloat(txt);
                         if (Number.isFinite(parsed) && parsed >= 0) {
-                          const clamped = Math.min(500, parsed);
+                          // v7.41: Server cap (fn_place_service_order) = 200 kg max
+                          const clamped = Math.min(200, parsed);
                           setParcelWeightKg(clamped);
+                          if (clamped !== parsed) {
+                            setCustomWeightInput(String(clamped));
+                          }
                           if (clamped > 20) {
                             setSelectedVehicle('car');
                           }
@@ -3291,7 +3329,16 @@ export default function CustomerRideScreen() {
                       ? `฿${bikeFare.totalAmountToPay}`
                       : tr(`เริ่ม ฿${bikeOption.baseFare}`, `From ฿${bikeOption.baseFare}`)}
                   </Text>
-                  <Text style={styles.priceChevron}>⌄</Text>
+                  <TouchableOpacity
+                    onPress={() => {
+                      setSelectedVehicle('bike');
+                      setShowFareDetail((prev) => (selectedVehicle === 'bike' ? !prev : true));
+                    }}
+                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                    accessibilityLabel={tr('ดูรายละเอียดค่าบริการ', 'View fare details')}
+                  >
+                    <Text style={styles.priceChevron}>{showFareDetail && selectedVehicle === 'bike' ? '⌃' : '⌄'}</Text>
+                  </TouchableOpacity>
                 </View>
                 {!hasSelectedDestination && (
                   <Text style={styles.priceSubHint}>{tr('แตะเลือกจุดส่ง', 'Set drop-off')}</Text>
@@ -3342,13 +3389,61 @@ export default function CustomerRideScreen() {
                       ? `฿${carFare.totalAmountToPay}`
                       : tr(`เริ่ม ฿${carOption.baseFare}`, `From ฿${carOption.baseFare}`)}
                   </Text>
-                  <Text style={styles.priceChevron}>⌄</Text>
+                  <TouchableOpacity
+                    onPress={() => {
+                      setSelectedVehicle('car');
+                      setShowFareDetail((prev) => (selectedVehicle === 'car' ? !prev : true));
+                    }}
+                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                    accessibilityLabel={tr('ดูรายละเอียดค่าบริการ', 'View fare details')}
+                  >
+                    <Text style={styles.priceChevron}>{showFareDetail && selectedVehicle === 'car' ? '⌃' : '⌄'}</Text>
+                  </TouchableOpacity>
                 </View>
                 {!hasSelectedDestination && (
                   <Text style={styles.priceSubHint}>{tr('แตะเลือกจุดส่ง', 'Set drop-off')}</Text>
                 )}
               </View>
             </TouchableOpacity>
+
+            {/* v7.41: Fare detail drawer (toggled by the ⌄ chevron on each vehicle card) */}
+            {showFareDetail && (
+              <View style={styles.fareDetailDrawer}>
+                <Text style={styles.fareDetailTitle}>
+                  {selectedVehicle === 'car'
+                    ? tr('รายละเอียดค่าบริการ • รถยนต์', 'Fare details • Car')
+                    : tr('รายละเอียดค่าบริการ • มอเตอร์ไซค์', 'Fare details • Motorcycle')}
+                </Text>
+                {hasSelectedDestination ? (
+                  <>
+                    <Text style={styles.fareDetailLine}>
+                      {tr(`• ค่าเริ่มต้น (1 กม. แรก) ฿${fare.baseFare}`, `• Base fare (first 1 km) ฿${fare.baseFare}`)}
+                    </Text>
+                    <Text style={styles.fareDetailLine}>
+                      {tr(`• ค่าระยะทาง ${effectiveDistanceKm} กม. +฿${fare.distanceFare}`, `• Distance ${effectiveDistanceKm} km +฿${fare.distanceFare}`)}
+                    </Text>
+                    {isParcel && Number(fare.weightFare || 0) > 0 && (
+                      <Text style={styles.fareDetailLine}>
+                        {tr(`• ค่าน้ำหนักเกิน 20 กก. +฿${Number(fare.weightFare || 0)}`, `• Over-20 kg weight fee +฿${Number(fare.weightFare || 0)}`)}
+                      </Text>
+                    )}
+                    <Text style={styles.fareDetailLine}>
+                      {tr(
+                        `• ค่าระบบ +฿${Math.max(0, fare.totalAmountToPay - (fare.baseFare + fare.distanceFare + Number(fare.weightFare || 0)))}`,
+                        `• Platform fee +฿${Math.max(0, fare.totalAmountToPay - (fare.baseFare + fare.distanceFare + Number(fare.weightFare || 0)))}`
+                      )}
+                    </Text>
+                    <Text style={[styles.fareDetailLine, { color: '#111827', fontWeight: '800' }]}>
+                      {tr(`รวมที่ต้องชำระ ฿${fare.totalAmountToPay}`, `Total ฿${fare.totalAmountToPay}`)}
+                    </Text>
+                  </>
+                ) : (
+                  <Text style={styles.fareDetailLine}>
+                    {tr('เลือกจุดส่งปลายทางก่อน ระบบจะคำนวณค่าบริการจริงให้ทันที', 'Select a drop-off to calculate the real fare')}
+                  </Text>
+                )}
+              </View>
+            )}
 
             {/* Quiet Ride Bar */}
             <TouchableOpacity
@@ -3458,8 +3553,8 @@ export default function CustomerRideScreen() {
                         showAlert(
                           tr('จำกัดการจ่ายเงินสด', 'PromptPay QR Required'),
                           tr(
-                            'บัญชีนี้ได้รับสิทธิ์ปลดแบนแบบชำระผ่านพร้อมเพย์ QR เท่านั้นสำหรับการส่งพัสดุและอาหาร หากต้องการขอเปิดสิทธิ์เงินสดคืน กรุณาติดต่อแอดมิน DUMRI',
-                            'This phone number is restricted to PromptPay QR payment for parcel & food delivery. Please contact DUMRI support to restore cash payment.'
+                            'บัญชีนี้ได้รับสิทธิ์ปลดแบนแบบชำระผ่านพร้อมเพย์ QR เท่านั้น (ใช้กับเรียกรถ ส่งพัสดุ และอาหาร) หากต้องการขอเปิดสิทธิ์เงินสดคืน กรุณาติดต่อแอดมิน DUMRI',
+                            'This phone number is restricted to PromptPay QR payment (rides, parcels & food). Please contact DUMRI support to restore cash payment.'
                           )
                         );
                       } else {

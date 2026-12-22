@@ -40,6 +40,12 @@ import {
   useUserLocation,
 } from '../src/utils/userLocation';
 import { PromotionService } from '../src/services/promotionService';
+import {
+  DumriCoinService,
+  MAX_COINS_PER_ORDER,
+  DEFAULT_MAX_REDEMPTION_BAHT_PER_COIN,
+  previewCoinDiscount,
+} from '../src/services/dumriCoinService';
 import { MerchantProfileService } from '../src/services/merchantProfileService';
 import {
   calculateFoodVat,
@@ -114,6 +120,11 @@ export default function CustomerCheckoutScreen() {
   const [isCashRestrictedAfterUnban, setIsCashRestrictedAfterUnban] = useState<boolean>(false);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('promptpay');
   const [submittingOrder, setSubmittingOrder] = useState(false);
+  // v7.41 DUMRI Coin redemption (platform-funded discount, PromptPay QR only)
+  const [coinBalance, setCoinBalance] = useState<number>(0);
+  const [coinBahtPerCoin, setCoinBahtPerCoin] = useState<number>(DEFAULT_MAX_REDEMPTION_BAHT_PER_COIN);
+  const [useCoin, setUseCoin] = useState<boolean>(false);
+  const [coinCount, setCoinCount] = useState<number>(1);
   const isSubmittingOrderRef = useRef(false);
   const quoteReqIdRef = useRef(0);
   const [shopPromos, setShopPromos] = useState<StorePromotion[]>([]);
@@ -235,6 +246,27 @@ export default function CustomerCheckoutScreen() {
   const displayPlatformFee = hasPromoDiscount ? platformFee : (quote ? quote.platform_fee : platformFee);
   const estimatedTotal = Number((displayFoodTotalWithVat + displayDeliveryFee + displayPlatformFee).toFixed(2));
   const isOverCashLimit = estimatedTotal > 500;
+
+  useEffect(() => {
+    let alive = true;
+    if (!profile?.id) {
+      setCoinBalance(0);
+      return;
+    }
+    DumriCoinService.getCoinSummary(Number(profile.id))
+      .then((s) => {
+        if (!alive) return;
+        setCoinBalance(Math.max(0, Math.floor(Number(s.coins) || 0)));
+        setCoinBahtPerCoin(Math.max(0, Number(s.maxRedemptionBahtPerCoin) || 0));
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [profile?.id]);
+
+  const maxCoinsUsable = Math.max(0, Math.min(MAX_COINS_PER_ORDER, coinBalance));
+  const safeCoinCount = Math.max(1, Math.min(coinCount, Math.max(1, maxCoinsUsable)));
   const isCashDisabled = isPickup || isOverCashLimit || isCashRestrictedAfterUnban;
 
   // Enforce online system payment (PromptPay QR) when in pickup mode, total > 500 THB, or phone is restricted after unbanning
@@ -243,6 +275,12 @@ export default function CustomerCheckoutScreen() {
       setPaymentMethod('promptpay');
     }
   }, [isCashDisabled, paymentMethod]);
+
+  const coinPaymentEligible = (isCashDisabled ? 'promptpay' : paymentMethod) !== 'cash';
+  const coinActive = useCoin && coinPaymentEligible && maxCoinsUsable > 0 && coinBahtPerCoin > 0;
+  const coinPreviewDiscount = coinActive
+    ? Number(previewCoinDiscount(safeCoinCount, coinBahtPerCoin, estimatedTotal).toFixed(2))
+    : 0;
 
   useEffect(() => {
     loadAddresses();
@@ -559,6 +597,23 @@ export default function CustomerCheckoutScreen() {
           scheduledFor: orderScheduleMode === 'scheduled' ? scheduledForIso : null,
         }
       );
+
+      // v7.41: redeem DUMRI Coins BEFORE navigating to the order / QR screen (PromptPay only).
+      if (useCoin && effectivePaymentMethod !== 'cash' && maxCoinsUsable > 0 && orderId) {
+        try {
+          const res = await DumriCoinService.redeemCoinsOnOrder(Number(orderId), safeCoinCount);
+          setCoinBalance(res.balance_after);
+        } catch (coinErr: any) {
+          // Non-blocking: the order stays valid, just without the coin discount.
+          showAlert(
+            tr('ใช้เหรียญดำริไม่สำเร็จ', 'Coin discount not applied'),
+            tr(
+              `${coinErr?.message || 'ระบบไม่สามารถหักเหรียญได้'}\nออเดอร์ของคุณยังสร้างสำเร็จตามปกติ (ไม่มีส่วนลดเหรียญ)`,
+              `${coinErr?.message || 'Could not redeem coins'}\nYour order was still placed (without coin discount).`
+            )
+          );
+        }
+      }
 
       clearCart();
       router.replace(`/order?id=${orderId}` as any);
@@ -1024,6 +1079,109 @@ export default function CustomerCheckoutScreen() {
           </TouchableOpacity>
         )}
 
+        {/* v7.41 DUMRI Coin redemption toggle (shown only when the customer holds coins) */}
+        {coinBalance > 0 && (
+          <View
+            style={{
+              marginTop: 10,
+              borderWidth: 1,
+              borderColor: coinActive ? '#D4AF37' : '#E5E7EB',
+              backgroundColor: coinActive ? '#FFFBEB' : '#FFFFFF',
+              borderRadius: 12,
+              paddingHorizontal: 12,
+              paddingVertical: 10,
+            }}
+          >
+            <TouchableOpacity
+              activeOpacity={0.8}
+              disabled={!coinPaymentEligible}
+              onPress={() => setUseCoin((v) => !v)}
+              style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}
+            >
+              <View style={{ flex: 1, marginRight: 8 }}>
+                <Text style={{ fontSize: 13, color: '#0F172A', ...makeFontStyle('800') }}>
+                  {tr('🪙 ใช้เหรียญดำริเป็นส่วนลด', '🪙 Use DUMRI Coins as discount')}
+                </Text>
+                <Text style={{ fontSize: 11.5, color: '#64748B', marginTop: 2, ...makeFontStyle('600') }}>
+                  {tr(
+                    `มี ${coinBalance} เหรียญ • 1 เหรียญ ลดได้สูงสุด ฿${coinBahtPerCoin} • ใช้ได้สูงสุด ${MAX_COINS_PER_ORDER} เหรียญ/ออเดอร์`,
+                    `${coinBalance} coins • up to ฿${coinBahtPerCoin}/coin • max ${MAX_COINS_PER_ORDER} coins/order`
+                  )}
+                </Text>
+              </View>
+              <View
+                style={{
+                  width: 44,
+                  height: 26,
+                  borderRadius: 13,
+                  padding: 3,
+                  backgroundColor: coinActive ? '#D4AF37' : '#CBD5E1',
+                  alignItems: coinActive ? 'flex-end' : 'flex-start',
+                  opacity: coinPaymentEligible ? 1 : 0.5,
+                }}
+              >
+                <View style={{ width: 20, height: 20, borderRadius: 10, backgroundColor: '#FFFFFF' }} />
+              </View>
+            </TouchableOpacity>
+
+            {!coinPaymentEligible ? (
+              <Text style={{ fontSize: 11.5, color: '#B45309', marginTop: 6, ...makeFontStyle('700') }}>
+                {tr('ใช้เหรียญได้เฉพาะชำระพร้อมเพย์ QR', 'Coins can only be used with PromptPay QR')}
+              </Text>
+            ) : coinActive ? (
+              <View style={{ marginTop: 8 }}>
+                {maxCoinsUsable >= 5 ? (
+                  <CompactSelectDropdown
+                    label={tr('จำนวนเหรียญที่ใช้', 'Coins to use')}
+                    title={tr('เลือกจำนวนเหรียญดำริ', 'Choose number of coins')}
+                    options={Array.from({ length: maxCoinsUsable }, (_, i) => ({
+                      value: i + 1,
+                      label: tr(`${i + 1} เหรียญ`, `${i + 1} coin(s)`),
+                      sublabel: tr(
+                        `ลดสูงสุด ฿${previewCoinDiscount(i + 1, coinBahtPerCoin, estimatedTotal)}`,
+                        `Up to ฿${previewCoinDiscount(i + 1, coinBahtPerCoin, estimatedTotal)} off`
+                      ),
+                    }))}
+                    value={safeCoinCount}
+                    onSelect={(val) => setCoinCount(Number(val))}
+                  />
+                ) : (
+                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <Text style={{ fontSize: 12.5, color: '#0F172A', ...makeFontStyle('700') }}>
+                      {tr('จำนวนเหรียญที่ใช้', 'Coins to use')}
+                    </Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                      <TouchableOpacity
+                        onPress={() => setCoinCount(Math.max(1, safeCoinCount - 1))}
+                        disabled={safeCoinCount <= 1}
+                        style={{ width: 30, height: 30, borderRadius: 8, borderWidth: 1, borderColor: '#E5E7EB', alignItems: 'center', justifyContent: 'center', opacity: safeCoinCount <= 1 ? 0.4 : 1 }}
+                      >
+                        <Text style={{ fontSize: 16, color: '#0F172A', ...makeFontStyle('800') }}>−</Text>
+                      </TouchableOpacity>
+                      <Text style={{ minWidth: 34, textAlign: 'center', fontSize: 14, color: '#0F172A', ...makeFontStyle('800') }}>
+                        {safeCoinCount}
+                      </Text>
+                      <TouchableOpacity
+                        onPress={() => setCoinCount(Math.min(maxCoinsUsable, safeCoinCount + 1))}
+                        disabled={safeCoinCount >= maxCoinsUsable}
+                        style={{ width: 30, height: 30, borderRadius: 8, borderWidth: 1, borderColor: '#E5E7EB', alignItems: 'center', justifyContent: 'center', opacity: safeCoinCount >= maxCoinsUsable ? 0.4 : 1 }}
+                      >
+                        <Text style={{ fontSize: 16, color: '#0F172A', ...makeFontStyle('800') }}>+</Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                )}
+                <Text style={{ fontSize: 11, color: '#64748B', marginTop: 6, ...makeFontStyle('600') }}>
+                  {tr(
+                    'ส่วนลดจากแพลตฟอร์ม (ร้านค้าและไรเดอร์ได้รับเงินเต็มจำนวน) • หากออเดอร์ถูกยกเลิก ระบบคืนเหรียญอัตโนมัติ',
+                    'Platform-funded discount (store & rider paid in full) • Coins are restored if the order is cancelled'
+                  )}
+                </Text>
+              </View>
+            ) : null}
+          </View>
+        )}
+
         {/* Note for Rider / Restaurant + Cutlery Preference Badge */}
         <View
           style={{
@@ -1147,6 +1305,25 @@ export default function CustomerCheckoutScreen() {
             <Text style={styles.totalLabel}>{tr('ยอดชำระสุทธิรวมทั้งสิ้น', 'Total Amount')}</Text>
             <Text style={styles.totalVal}>฿{finalTotal}</Text>
           </View>
+
+          {coinPreviewDiscount > 0 && (
+            <>
+              <View style={styles.summaryRow}>
+                <Text style={[styles.summaryLabel, { color: '#B45309', flex: 1, marginRight: 8 }]} numberOfLines={1}>
+                  {tr(`🪙 ส่วนลดเหรียญดำริ (${safeCoinCount} เหรียญ)`, `🪙 DUMRI Coin discount (${safeCoinCount})`)}
+                </Text>
+                <Text style={[styles.summaryVal, { color: '#B45309' }]}>-฿{coinPreviewDiscount}</Text>
+              </View>
+              <View style={styles.summaryRow}>
+                <Text style={[styles.summaryLabel, { flex: 1, marginRight: 8 }]} numberOfLines={1}>
+                  {tr('ยอดโอนพร้อมเพย์หลังหักเหรียญ (โดยประมาณ)', 'PromptPay amount after coins (est.)')}
+                </Text>
+                <Text style={[styles.summaryVal, makeFontStyle('800')]}>
+                  ฿{Number((finalTotal - coinPreviewDiscount).toFixed(2))}
+                </Text>
+              </View>
+            </>
+          )}
         </View>
       </ScrollView>
 

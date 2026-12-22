@@ -17,8 +17,15 @@ export const ORDERS_PER_COIN = 10;
 export const MIN_ORDER_AMOUNT_FOR_COIN = 200; // 200 บาทขึ้นไป
 export const MAX_SYSTEM_DUMRI_COINS = 1_000_000; // จำกัด 1 ล้านเหรียญทั้งระบบ
 
+export const DEFAULT_MAX_REDEMPTION_BAHT_PER_COIN = 10;
+export const MAX_COINS_PER_ORDER = 5;
+
 export interface DumriCoinSummary {
-  coins: number;
+  coins: number; // spendable balance (ledger-backed)
+  issuedCoins: number;
+  redeemedCoins: number;
+  maxRedemptionBahtPerCoin: number;
+  systemIssuedCoins: number | null; // null = unknown (offline)
   maxSystemCoins: number;
   totalEligibleOrders: number;
   excludedSelfDealingOrders?: number;
@@ -65,16 +72,60 @@ export function isSelfOrderByPhone(order: {
   );
 }
 
-function buildSummary(baseOrders: number, excludedSelfDealingOrders = 0): DumriCoinSummary {
+export type DumriCoinLedgerEntryType = 'issue' | 'redeem' | 'adjust';
+
+export interface DumriCoinLedgerEntry {
+  id: number | string;
+  entry_type: DumriCoinLedgerEntryType;
+  coins_delta: number;
+  order_id: number | null;
+  order_no: string | null;
+  note: string | null;
+  created_at: string | null;
+}
+
+export interface DumriCoinRedeemResult {
+  ok: boolean;
+  coins_redeemed: number;
+  discount_amount: number;
+  new_total_amount: number;
+  balance_after: number;
+}
+
+function toNum(v: unknown, fallback = 0): number {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+/** Preview of the platform-funded discount: min(coins × cap, total − 1). */
+export function previewCoinDiscount(coins: number, maxBahtPerCoin: number, totalAmount: number): number {
+  const c = Math.max(0, Math.min(MAX_COINS_PER_ORDER, Math.floor(toNum(coins))));
+  const cap = Math.max(0, toNum(maxBahtPerCoin));
+  const room = Math.max(0, toNum(totalAmount) - 1);
+  return Math.max(0, Math.min(c * cap, room));
+}
+
+function buildSummary(
+  baseOrders: number,
+  excludedSelfDealingOrders = 0,
+  overrides: Partial<DumriCoinSummary> = {}
+): DumriCoinSummary {
   const safeBase = Math.max(0, Math.floor(Number(baseOrders) || 0));
-  const coins = Math.floor(safeBase / ORDERS_PER_COIN);
-  const currentCycleOrders = safeBase % ORDERS_PER_COIN;
-  const ordersNeededForNextCoin = ORDERS_PER_COIN - currentCycleOrders;
+  const derivedIssued = Math.floor(safeBase / ORDERS_PER_COIN);
+  const currentCycleOrders = overrides.currentCycleOrders ?? safeBase % ORDERS_PER_COIN;
+  const ordersNeededForNextCoin = overrides.ordersNeededForNextCoin ?? ORDERS_PER_COIN - currentCycleOrders;
   const progressPercent = Math.round((currentCycleOrders / ORDERS_PER_COIN) * 100);
+  const issuedCoins = overrides.issuedCoins ?? derivedIssued;
+  const redeemedCoins = overrides.redeemedCoins ?? 0;
+  const coins = overrides.coins ?? Math.max(0, issuedCoins - redeemedCoins);
 
   return {
     coins,
-    maxSystemCoins: MAX_SYSTEM_DUMRI_COINS,
+    issuedCoins,
+    redeemedCoins,
+    maxRedemptionBahtPerCoin: overrides.maxRedemptionBahtPerCoin ?? DEFAULT_MAX_REDEMPTION_BAHT_PER_COIN,
+    systemIssuedCoins: overrides.systemIssuedCoins ?? null,
+    maxSystemCoins: overrides.maxSystemCoins ?? MAX_SYSTEM_DUMRI_COINS,
     totalEligibleOrders: safeBase,
     excludedSelfDealingOrders,
     currentCycleOrders,
@@ -106,9 +157,26 @@ export class DumriCoinService {
             p_customer_id: Number(customerId),
           });
           if (!rpcErr && rpcData && typeof rpcData === 'object') {
+            const d = rpcData as any;
+            const overrides: Partial<DumriCoinSummary> = {};
+            if (d.coins != null) overrides.coins = Math.max(0, Math.floor(toNum(d.coins)));
+            if (d.issued_coins != null) overrides.issuedCoins = Math.max(0, Math.floor(toNum(d.issued_coins)));
+            if (d.redeemed_coins != null) overrides.redeemedCoins = Math.max(0, Math.floor(toNum(d.redeemed_coins)));
+            if (d.current_cycle_orders != null) {
+              overrides.currentCycleOrders = Math.max(0, Math.min(ORDERS_PER_COIN - 1, Math.floor(toNum(d.current_cycle_orders))));
+            }
+            if (d.orders_needed_for_next_coin != null) {
+              overrides.ordersNeededForNextCoin = Math.max(1, Math.floor(toNum(d.orders_needed_for_next_coin, ORDERS_PER_COIN)));
+            }
+            if (d.max_redemption_baht_per_coin != null) {
+              overrides.maxRedemptionBahtPerCoin = Math.max(0, toNum(d.max_redemption_baht_per_coin, DEFAULT_MAX_REDEMPTION_BAHT_PER_COIN));
+            }
+            if (d.system_issued_coins != null) overrides.systemIssuedCoins = Math.max(0, Math.floor(toNum(d.system_issued_coins)));
+            if (d.max_system_coins != null) overrides.maxSystemCoins = Math.max(1, Math.floor(toNum(d.max_system_coins, MAX_SYSTEM_DUMRI_COINS)));
             return buildSummary(
-              Number((rpcData as any).total_eligible_orders || 0),
-              Number((rpcData as any).excluded_self_dealing_orders || 0)
+              toNum(d.total_eligible_orders),
+              toNum(d.excluded_self_dealing_orders),
+              overrides
             );
           }
         }
@@ -136,5 +204,67 @@ export class DumriCoinService {
       console.warn('[DumriCoinService] Failed to calculate coin summary:', err);
       return buildSummary(0, 0);
     }
+  }
+
+  /**
+   * Ledger history for the signed-in customer (server: fn_customer_coin_ledger).
+   * Returns [] when offline/demo — never fabricates entries.
+   */
+  static async getCoinLedger(limit = 50): Promise<DumriCoinLedgerEntry[]> {
+    try {
+      const { data: sessData } = await supabase.auth.getSession();
+      const liveToken = sessData?.session?.access_token;
+      if (!liveToken || liveToken.startsWith('token-')) return [];
+      const { data, error } = await supabase.rpc('fn_customer_coin_ledger', {
+        p_limit: Math.max(1, Math.min(200, Math.floor(toNum(limit, 50)))),
+      });
+      if (error || !Array.isArray(data)) return [];
+      return (data as any[]).map((r) => {
+        const t = String(r?.entry_type || 'adjust');
+        return {
+          id: r?.id ?? `${t}-${r?.created_at ?? ''}`,
+          entry_type: (t === 'issue' || t === 'redeem' ? t : 'adjust') as DumriCoinLedgerEntryType,
+          coins_delta: Math.trunc(toNum(r?.coins_delta)),
+          order_id: r?.order_id != null ? toNum(r.order_id) : null,
+          order_no: r?.order_no != null ? String(r.order_no) : null,
+          note: r?.note != null ? String(r.note) : null,
+          created_at: r?.created_at != null ? String(r.created_at) : null,
+        };
+      });
+    } catch (err) {
+      console.warn('[DumriCoinService] Failed to load coin ledger:', err);
+      return [];
+    }
+  }
+
+  /**
+   * Redeem coins as a platform-funded discount on a PromptPay order still in pending_payment.
+   * Server: fn_customer_redeem_coins_on_order. Throws the server's Thai message on failure.
+   */
+  static async redeemCoinsOnOrder(orderId: number, coins: number): Promise<DumriCoinRedeemResult> {
+    const oid = Math.floor(toNum(orderId));
+    const c = Math.floor(toNum(coins));
+    if (!oid || oid <= 0) throw new Error('ไม่พบเลขออเดอร์สำหรับใช้เหรียญดำริ');
+    if (c < 1 || c > MAX_COINS_PER_ORDER) {
+      throw new Error(`ใช้เหรียญดำริได้ 1-${MAX_COINS_PER_ORDER} เหรียญต่อออเดอร์`);
+    }
+    const { data, error } = await supabase.rpc('fn_customer_redeem_coins_on_order', {
+      p_order_id: oid,
+      p_coins: c,
+    });
+    if (error) {
+      throw new Error(error.message || 'ใช้เหรียญดำริไม่สำเร็จ กรุณาลองใหม่อีกครั้ง');
+    }
+    const d = (data || {}) as any;
+    if (d.ok === false) {
+      throw new Error(String(d.message || d.error || 'ใช้เหรียญดำริไม่สำเร็จ'));
+    }
+    return {
+      ok: true,
+      coins_redeemed: Math.floor(toNum(d.coins_redeemed, c)),
+      discount_amount: toNum(d.discount_amount),
+      new_total_amount: toNum(d.new_total_amount),
+      balance_after: Math.max(0, Math.floor(toNum(d.balance_after))),
+    };
   }
 }

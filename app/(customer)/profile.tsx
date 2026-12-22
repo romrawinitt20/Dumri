@@ -26,7 +26,11 @@ import {
 } from '../../src/services/addressService';
 import { GiftBox3DSvg, CleanLineIcon, DumriCoin3DSvg } from '../../src/components/CustomerGrabIcons';
 import { CustomerGoogleMapPinPicker } from '../../src/components/CustomerGoogleMapPinPicker';
-import { DumriCoinService, type DumriCoinSummary } from '../../src/services/dumriCoinService';
+import {
+  DumriCoinService,
+  type DumriCoinSummary,
+  type DumriCoinLedgerEntry,
+} from '../../src/services/dumriCoinService';
 import { useUserLocation, getFreshDeviceGps, reverseGeocodeThai } from '../../src/utils/userLocation';
 import { showAlert } from '../../src/utils/alert';
 import { getNameInitials, IMAGE_UPLOAD_SPECS } from '../../src/utils/imageCompression';
@@ -121,6 +125,10 @@ export default function CustomerProfileScreen() {
 
   const [coinSummary, setCoinSummary] = useState<DumriCoinSummary>({
     coins: 0,
+    issuedCoins: 0,
+    redeemedCoins: 0,
+    maxRedemptionBahtPerCoin: 10,
+    systemIssuedCoins: null,
     maxSystemCoins: 1_000_000,
     totalEligibleOrders: 0,
     currentCycleOrders: 0,
@@ -130,11 +138,51 @@ export default function CustomerProfileScreen() {
     ordersPerCoin: 10,
     policyNotice: '',
   });
+  const [coinLedger, setCoinLedger] = useState<DumriCoinLedgerEntry[]>([]);
+  const [coinLedgerLoading, setCoinLedgerLoading] = useState(false);
 
   useEffect(() => {
     loadAddresses();
     DumriCoinService.getCoinSummary(profile?.id).then(setCoinSummary);
   }, [profile?.id]);
+
+  // v7.41: refresh ledger-backed balance + history whenever the coin modal opens
+  useEffect(() => {
+    if (activeModal !== 'rewards') return;
+    let alive = true;
+    setCoinLedgerLoading(true);
+    Promise.all([
+      DumriCoinService.getCoinSummary(profile?.id),
+      DumriCoinService.getCoinLedger(50),
+    ])
+      .then(([summary, ledger]) => {
+        if (!alive) return;
+        setCoinSummary(summary);
+        setCoinLedger(ledger);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (alive) setCoinLedgerLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [activeModal, profile?.id]);
+
+  const formatCoinLedgerLabel = (entry: DumriCoinLedgerEntry): string => {
+    const n = Math.abs(Number(entry.coins_delta) || 0);
+    if (entry.entry_type === 'issue') return tr(`+${n} ได้รับเหรียญ`, `+${n} coin(s) earned`);
+    if (entry.entry_type === 'redeem') return tr(`-${n} ใช้เป็นส่วนลด`, `-${n} used as discount`);
+    const sign = (Number(entry.coins_delta) || 0) >= 0 ? '+' : '-';
+    return tr(`${sign}${n} คืนเหรียญ/ปรับยอด`, `${sign}${n} restored/adjusted`);
+  };
+
+  const formatCoinLedgerDate = (iso: string | null): string => {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleString('th-TH', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+  };
 
   const loadAddresses = async () => {
     try {
@@ -881,14 +929,27 @@ export default function CustomerProfileScreen() {
             </View>
 
             {/* Current Balance & 3D Coin Card */}
+            <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} showsVerticalScrollIndicator={false}>
             <View style={styles.coinBalanceCard}>
               <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
                 <View>
-                  <Text style={styles.coinBalanceLabel}>{tr('เหรียญดำริสะสมของคุณ', 'Your DUMRI Coins')}</Text>
+                  <Text style={styles.coinBalanceLabel}>{tr('เหรียญดำริที่ใช้ได้ของคุณ', 'Your spendable DUMRI Coins')}</Text>
                   <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6, marginTop: 2 }}>
                     <Text style={styles.coinBalanceNumber}>{coinSummary.coins}</Text>
                     <Text style={styles.coinBalanceUnit}>{tr('เหรียญ', 'Coins')}</Text>
                   </View>
+                  <Text style={[styles.coinBalanceLabel, { marginTop: 4 }]}>
+                    {tr(
+                      `ได้รับทั้งหมด ${coinSummary.issuedCoins} • ใช้ไปแล้ว ${coinSummary.redeemedCoins}`,
+                      `Earned ${coinSummary.issuedCoins} • Used ${coinSummary.redeemedCoins}`
+                    )}
+                  </Text>
+                  <Text style={[styles.coinBalanceLabel, { marginTop: 2, color: '#FDE68A' }]}>
+                    {tr(
+                      `มูลค่าส่วนลดตอนนี้: 1 เหรียญ ลดได้สูงสุด ฿${coinSummary.maxRedemptionBahtPerCoin}`,
+                      `Current value: up to ฿${coinSummary.maxRedemptionBahtPerCoin} off per coin`
+                    )}
+                  </Text>
                 </View>
                 <DumriCoin3DSvg size={52} />
               </View>
@@ -914,7 +975,69 @@ export default function CustomerProfileScreen() {
                     ]}
                   />
                 </View>
+                <Text style={[styles.coinBalanceLabel, { marginTop: 8 }]}>
+                  {coinSummary.systemIssuedCoins != null
+                    ? tr(
+                        `เหรียญออกแล้วทั้งระบบ ${coinSummary.systemIssuedCoins.toLocaleString('th-TH')} / ${coinSummary.maxSystemCoins.toLocaleString('th-TH')} เหรียญ`,
+                        `System issued ${coinSummary.systemIssuedCoins.toLocaleString('en-US')} / ${coinSummary.maxSystemCoins.toLocaleString('en-US')} coins`
+                      )
+                    : tr(
+                        `จำกัดทั้งระบบ ${coinSummary.maxSystemCoins.toLocaleString('th-TH')} เหรียญ (ยังโหลดยอดรวมทั้งระบบไม่ได้)`,
+                        `Capped at ${coinSummary.maxSystemCoins.toLocaleString('en-US')} coins (system total unavailable)`
+                      )}
+                </Text>
               </View>
+            </View>
+
+            {/* v7.41 Coin history (ledger) */}
+            <View style={styles.coinPolicyNoticeBox}>
+              <Text style={styles.coinPolicyNoticeTitle}>{tr('🧾 ประวัติเหรียญดำริ', '🧾 Coin History')}</Text>
+              {coinLedgerLoading ? (
+                <ActivityIndicator size="small" color="#CA8A04" style={{ marginVertical: 8 }} />
+              ) : coinLedger.length === 0 ? (
+                <Text style={styles.coinPolicyNoticeText}>
+                  {tr('ยังไม่มีประวัติเหรียญในระบบ', 'No coin history yet')}
+                </Text>
+              ) : (
+                coinLedger.map((entry) => (
+                  <View
+                    key={String(entry.id)}
+                    style={{
+                      flexDirection: 'row',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      paddingVertical: 6,
+                      borderTopWidth: 1,
+                      borderTopColor: '#E5E7EB',
+                    }}
+                  >
+                    <View style={{ flex: 1, marginRight: 8 }}>
+                      <Text
+                        style={{
+                          fontSize: 12.5,
+                          color:
+                            entry.entry_type === 'issue'
+                              ? '#15803D'
+                              : entry.entry_type === 'redeem'
+                              ? '#B45309'
+                              : '#374151',
+                          ...makeFontStyle('800'),
+                        }}
+                      >
+                        {formatCoinLedgerLabel(entry)}
+                      </Text>
+                      {entry.order_no || entry.note ? (
+                        <Text style={{ fontSize: 11, color: '#6B7280', ...makeFontStyle('500') }} numberOfLines={1}>
+                          {[entry.order_no ? `#${entry.order_no}` : '', entry.note || ''].filter(Boolean).join(' • ')}
+                        </Text>
+                      ) : null}
+                    </View>
+                    <Text style={{ fontSize: 11, color: '#6B7280', ...makeFontStyle('500') }}>
+                      {formatCoinLedgerDate(entry.created_at)}
+                    </Text>
+                  </View>
+                ))
+              )}
             </View>
 
             {/* Dumri Coin Accumulation Rules */}
@@ -965,6 +1088,7 @@ export default function CustomerProfileScreen() {
                 )}
               </Text>
             </View>
+            </ScrollView>
 
             <TouchableOpacity
               style={[styles.yellowModalBtn, { marginTop: 14 }]}

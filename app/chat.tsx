@@ -24,7 +24,8 @@ import {
   type OrderChatMessage,
 } from '../src/services/orderChatService';
 import { StorageUploadService } from '../src/services/storageUploadService';
-import { pickImageWithSourceChoice } from '../src/utils/imagePickerHelper';
+import { pickImageFromSource, pickImageWithSourceChoice } from '../src/utils/imagePickerHelper';
+import * as ImagePicker from 'expo-image-picker';
 import { showAlert } from '../src/utils/alert';
 import { callPhoneNumber } from '../src/utils/phoneCall';
 import { makeFontStyle } from '../src/theme/typography';
@@ -138,6 +139,8 @@ export default function OrderChatScreen() {
 
   const isMartOrder =
     martPhotoHint ||
+    order?.service_type === 'mart' ||
+    (order as any)?.order?.service_type === 'mart' ||
     String(order?.order_type || '').toLowerCase() === 'mart' ||
     String(order?.delivery_mode || '').toLowerCase() === 'mart' ||
     String(order?.shop_name || '').toLowerCase().includes('mart') ||
@@ -276,7 +279,10 @@ export default function OrderChatScreen() {
       return;
     }
     try {
-      const asset = await pickImageWithSourceChoice({
+      // v7.41 Rule #29: Rider evidence on Mart orders must be a LIVE camera photo of the goods next to
+      // the shop's PromptPay QR (gallery is NOT allowed). Server gates "picked_up" on this photo.
+      const cameraOnly = senderRole === 'rider' && isMartOrder;
+      const pickerOptions = {
         title: isMartOrder
           ? tr('📸 ถ่ายรูปสินค้าคู่ป้าย QR หน้าร้าน', '📸 Photo of Items with Store QR')
           : tr('เลือกรูปภาพส่งในแชท', 'Send Photo in Chat'),
@@ -289,9 +295,26 @@ export default function OrderChatScreen() {
         cameraLabel: tr('📷 ถ่ายรูปด้วยกล้อง', '📷 Take Photo'),
         libraryLabel: tr('🖼️ เลือกจากคลังภาพ', '🖼️ Choose from Gallery'),
         allowsEditing: false,
-        preset: 'chat',
+        preset: 'chat' as const,
         base64: true,
-      });
+      };
+      let asset: { uri: string; base64?: string | null } | null = null;
+      if (cameraOnly) {
+        if (Platform.OS === 'web') {
+          // Web: request the device camera directly (no gallery choice offered)
+          const camRes = await ImagePicker.launchCameraAsync({
+            mediaTypes: ['images'],
+            allowsEditing: false,
+            quality: 0.7,
+            base64: true,
+          });
+          asset = !camRes.canceled && camRes.assets?.[0] ? camRes.assets[0] : null;
+        } else {
+          asset = await pickImageFromSource('camera', pickerOptions);
+        }
+      } else {
+        asset = await pickImageWithSourceChoice(pickerOptions);
+      }
       if (!asset?.uri) return;
 
       setUploadingPhoto(true);
@@ -629,8 +652,8 @@ export default function OrderChatScreen() {
         </View>
       )}
 
-      {/* Prominent Mart Photo CTA when launched with martPhoto=1 */}
-      {martPhotoHint && senderRole === 'rider' && (
+      {/* Prominent Mart Photo CTA for riders on Mart orders (live camera only — Rule #29) */}
+      {(martPhotoHint || isMartOrder) && senderRole === 'rider' && (
         <TouchableOpacity
           style={styles.martPhotoCta}
           onPress={handleSendPhoto}
@@ -641,7 +664,7 @@ export default function OrderChatScreen() {
             <ActivityIndicator size="small" color="#FFFFFF" />
           ) : (
             <Text style={styles.martPhotoCtaText}>
-              {tr('📸 ถ่ายรูปสินค้าจริง + ป้าย QR หน้าร้านส่งทันที', '📸 Take Photo of Items + Store QR Now')}
+              {tr('📸 ถ่ายรูปสินค้าจริง + ป้าย QR หน้าร้านส่งทันที (กล้องสดเท่านั้น)', '📸 Take Photo of Items + Store QR Now (live camera only)')}
             </Text>
           )}
         </TouchableOpacity>

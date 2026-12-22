@@ -392,44 +392,84 @@ export async function getOrderDetail(orderId: number | string) {
     } catch {}
 
     const row = dbData || demoFound || {};
+    const resolvedServiceType = String(
+      dbData?.service_type ||
+        (dbData as any)?.order?.service_type ||
+        (demoFound as any)?.service_type ||
+        demoFound.order_type ||
+        ''
+    ).toLowerCase();
     const resolvedDeliveryMode =
       (row as any).delivery_mode || (demoFound as any)?.delivery_mode || 'delivery';
     const isPickup = resolvedDeliveryMode === 'pickup';
-    const isMartOrder = demoFound.order_type === 'mart';
+    const isMartOrder =
+      resolvedServiceType === 'mart' || demoFound.order_type === 'mart';
+    const isParcelOrder =
+      resolvedServiceType === 'parcel' ||
+      resolvedServiceType === 'express' ||
+      demoFound.order_type === 'parcel';
     const isRideOrder =
       !isMartOrder &&
-      (demoFound.order_type === 'ride' ||
+      !isParcelOrder &&
+      (resolvedServiceType === 'ride' ||
+        demoFound.order_type === 'ride' ||
         Boolean(demoFound.shop_name && demoFound.shop_name.includes('บริการเรียกรถ')));
-    const orderSubtotal = isRideOrder || isMartOrder
-      ? 0
-      : (Number.isFinite(Number(demoFound.subtotal))
-          ? Number(demoFound.subtotal)
+    const resolvedMerchantId =
+      dbData?.merchant_id !== undefined ? dbData.merchant_id : demoFound.merchant_id ?? null;
+    const rawSubtotalVal = dbData?.subtotal ?? demoFound.subtotal;
+    const orderSubtotal = isRideOrder || isMartOrder || isParcelOrder
+      ? Number(dbData?.subtotal ?? 0) || 0
+      : (Number.isFinite(Number(rawSubtotalVal))
+          ? Number(rawSubtotalVal)
           : (demoFound.items || []).reduce((s, it) => s + it.price * it.quantity, 0));
+    const rawDeliveryVal = dbData?.delivery_fee ?? demoFound.delivery_fee;
     const orderDeliveryFee = isPickup
       ? 0
-      : (demoFound.delivery_fee !== null && demoFound.delivery_fee !== undefined && Number.isFinite(Number(demoFound.delivery_fee))
-          ? Number(demoFound.delivery_fee)
-          : (isRideOrder || isMartOrder || demoFound.order_type === 'parcel' ? 20 : 15));
-    const orderPlatformFee = Number.isFinite(Number(demoFound.platform_fee)) ? Number(demoFound.platform_fee) : 2;
-    const orderTotalAmount = Number.isFinite(Number(demoFound.total_amount)) && Number(demoFound.total_amount) > 0
-      ? Number(demoFound.total_amount)
-      : (isRideOrder || isMartOrder
-          ? orderDeliveryFee + orderPlatformFee
-          : orderSubtotal + orderDeliveryFee + orderPlatformFee);
-    const orderPlacedAt = demoFound.placed_at || new Date().toISOString();
-    const orderDropAddress = demoFound.delivery_address || dbData?.drop_address || '';
+      : (rawDeliveryVal !== null && rawDeliveryVal !== undefined && Number.isFinite(Number(rawDeliveryVal))
+          ? Number(rawDeliveryVal)
+          : (isRideOrder || isMartOrder || isParcelOrder ? 20 : 15));
+    const rawPlatformVal = dbData?.platform_fee ?? demoFound.platform_fee;
+    const orderPlatformFee = Number.isFinite(Number(rawPlatformVal)) ? Number(rawPlatformVal) : 2;
+    const coinRedeemed = Number(dbData?.coin_redeemed ?? (demoFound as any)?.coin_redeemed ?? 0);
+    const coinDiscountAmount = Number(
+      dbData?.coin_discount_amount ?? (demoFound as any)?.coin_discount_amount ?? 0
+    );
+    const rawTotalVal = dbData?.total_amount ?? demoFound.total_amount;
+    const orderTotalAmount = Number.isFinite(Number(rawTotalVal)) && Number(rawTotalVal) > 0
+      ? Number(rawTotalVal)
+      : Math.max(
+          0,
+          (isRideOrder || isMartOrder || isParcelOrder
+            ? orderDeliveryFee + orderPlatformFee
+            : orderSubtotal + orderDeliveryFee + orderPlatformFee) - coinDiscountAmount
+        );
+    const orderPlacedAt = dbData?.placed_at || demoFound.placed_at || new Date().toISOString();
+    const orderDropAddress = dbData?.drop_address || demoFound.delivery_address || '';
 
     const currentStatus = dbData?.status || demoFound.status;
     const currentPaymentStatus = dbData?.payment_status || demoFound.payment_status || 'unpaid';
     const isApproaching = Boolean(demoFound.is_approaching || dbData?.is_approaching);
 
-    const pickupLat = demoFound.pickup_lat ?? dbData?.pickup_lat ?? LAUNCH_HUB_COORDINATES.siThat.lat;
-    const pickupLng = demoFound.pickup_lng ?? dbData?.pickup_lng ?? LAUNCH_HUB_COORDINATES.siThat.lng;
-    const dropLat = demoFound.drop_lat ?? dbData?.drop_lat ?? pickupLat;
-    const dropLng = demoFound.drop_lng ?? dbData?.drop_lng ?? pickupLng;
+    const pickupLat = dbData?.pickup_lat ?? demoFound.pickup_lat ?? LAUNCH_HUB_COORDINATES.siThat.lat;
+    const pickupLng = dbData?.pickup_lng ?? demoFound.pickup_lng ?? LAUNCH_HUB_COORDINATES.siThat.lng;
+    const dropLat = dbData?.drop_lat ?? demoFound.drop_lat ?? pickupLat;
+    const dropLng = dbData?.drop_lng ?? demoFound.drop_lng ?? pickupLng;
 
     const resolvedOrderType =
-      demoFound.order_type || (isMartOrder ? 'mart' : isRideOrder ? 'ride' : 'food');
+      (isMartOrder
+        ? 'mart'
+        : isParcelOrder
+        ? 'parcel'
+        : isRideOrder
+        ? 'ride'
+        : demoFound.order_type || 'food');
+    const resolvedVehicleType =
+      dbData?.vehicle_type || demoFound.vehicle_type || 'motorcycle';
+    const resolvedShoppingItems = Array.isArray(dbData?.shopping_items)
+      ? dbData.shopping_items
+      : Array.isArray((demoFound as any)?.shopping_items)
+      ? (demoFound as any).shopping_items
+      : [];
     const resolvedShopName = dbData?.shop_name || demoFound.shop_name || 'ร้านอาหาร Dumri';
     const resolvedShopAddress = demoFound.shop_address || dbData?.pickup_address || '';
     const resolvedMerchantPhone = dbData?.shop_phone || dbData?.merchant_phone || '';
@@ -518,7 +558,8 @@ export async function getOrderDetail(orderId: number | string) {
                 : [],
             };
           })
-        : (demoFound.items || []).map((item, idx) => ({
+        : Array.isArray(demoFound.items) && demoFound.items.length > 0
+        ? (demoFound.items || []).map((item, idx) => ({
             id: idx + 1,
             item_name: item.name,
             quantity: item.quantity,
@@ -528,17 +569,31 @@ export async function getOrderDetail(orderId: number | string) {
             options: (item.options || []).map((opt: any) =>
               typeof opt === 'string' ? opt : opt?.name || String(opt)
             ),
+          }))
+        : resolvedShoppingItems.map((si: any, idx: number) => ({
+            id: idx + 1,
+            item_name: String(si?.name || si?.item_name || 'สินค้าฝากซื้อ'),
+            quantity: Math.max(1, Number(si?.quantity ?? si?.qty ?? 1) || 1),
+            price: 0,
+            line_total: 0,
+            note: si?.note || '',
+            options: [],
           }));
+
+    const resolvedMerchantPlatformFee = !resolvedMerchantId
+      ? 0
+      : Number(dbData?.merchant_platform_fee ?? demoFound.merchant_platform_fee ?? 2);
 
     return {
       id: demoFound.id,
       order_no: resolvedOrderNo,
       order_type: resolvedOrderType,
+      service_type: resolvedServiceType || resolvedOrderType,
       delivery_mode: (row as any).delivery_mode || (demoFound as any)?.delivery_mode || 'delivery',
-      vehicle_type: demoFound.vehicle_type,
+      vehicle_type: resolvedVehicleType,
       status: currentStatus,
-      customer_id: demoFound.customer_id,
-      merchant_id: demoFound.merchant_id,
+      customer_id: dbData?.customer_id ?? demoFound.customer_id,
+      merchant_id: resolvedMerchantId,
       rider_id: resolvedRiderId,
       subtotal: orderSubtotal,
       vat_enabled: Boolean((row as any).vat_enabled ?? (demoFound as any)?.vat_enabled ?? false),
@@ -548,7 +603,10 @@ export async function getOrderDetail(orderId: number | string) {
       vat_amount: Number((row as any).vat_amount ?? (demoFound as any)?.vat_amount ?? 0),
       delivery_fee: orderDeliveryFee,
       platform_fee: orderPlatformFee,
-      merchant_platform_fee: isRideOrder ? 0 : (demoFound.merchant_platform_fee ?? 2),
+      merchant_platform_fee: resolvedMerchantPlatformFee,
+      coin_redeemed: coinRedeemed,
+      coin_discount_amount: coinDiscountAmount,
+      shopping_items: resolvedShoppingItems,
       merchant_promotion_id: dbData?.merchant_promotion_id ?? (demoFound as any).merchant_promotion_id ?? null,
       merchant_discount_amount: Number(
         dbData?.merchant_discount_amount ?? (demoFound as any).merchant_discount_amount ?? 0
@@ -626,8 +684,10 @@ export async function getOrderDetail(orderId: number | string) {
         id: demoFound.id,
         order_no: resolvedOrderNo,
         order_type: resolvedOrderType,
+        service_type: resolvedServiceType || resolvedOrderType,
+        merchant_id: resolvedMerchantId,
         delivery_mode: (row as any).delivery_mode || (demoFound as any)?.delivery_mode || 'delivery',
-        vehicle_type: demoFound.vehicle_type,
+        vehicle_type: resolvedVehicleType,
         status: currentStatus,
         subtotal: orderSubtotal,
         vat_enabled: Boolean((row as any).vat_enabled ?? (demoFound as any)?.vat_enabled ?? false),
@@ -637,7 +697,10 @@ export async function getOrderDetail(orderId: number | string) {
         vat_amount: Number((row as any).vat_amount ?? (demoFound as any)?.vat_amount ?? 0),
         delivery_fee: orderDeliveryFee,
         platform_fee: orderPlatformFee,
-        merchant_platform_fee: isRideOrder ? 0 : (demoFound.merchant_platform_fee ?? 2),
+        merchant_platform_fee: resolvedMerchantPlatformFee,
+        coin_redeemed: coinRedeemed,
+        coin_discount_amount: coinDiscountAmount,
+        shopping_items: resolvedShoppingItems,
         merchant_promotion_id: dbData?.merchant_promotion_id ?? (demoFound as any).merchant_promotion_id ?? null,
         merchant_discount_amount: Number(
           dbData?.merchant_discount_amount ?? (demoFound as any).merchant_discount_amount ?? 0
@@ -746,9 +809,47 @@ export async function getOrderDetail(orderId: number | string) {
       (row as any).merchant_promotion_title ??
       (row as any).order?.merchant_promotion_title ??
       null;
+    const dbServiceType = String(
+      (row as any).service_type || (row as any).order?.service_type || (row as any).order_type || 'food'
+    ).toLowerCase();
+    const dbOrderType =
+      dbServiceType === 'express' ? 'parcel' : dbServiceType;
+    const dbShoppingItems = Array.isArray((row as any).shopping_items)
+      ? (row as any).shopping_items
+      : Array.isArray((row as any).order?.shopping_items)
+      ? (row as any).order.shopping_items
+      : [];
+    const dbItems =
+      Array.isArray(dbData.items) && dbData.items.length > 0
+        ? dbData.items
+        : dbShoppingItems.map((si: any, idx: number) => ({
+            id: idx + 1,
+            item_name: String(si?.name || si?.item_name || 'สินค้าฝากซื้อ'),
+            quantity: Math.max(1, Number(si?.quantity ?? si?.qty ?? 1) || 1),
+            price: 0,
+            line_total: 0,
+            note: si?.note || '',
+            options: [],
+          }));
+    const dbCoinRedeemed = Number(
+      (row as any).coin_redeemed ?? (row as any).order?.coin_redeemed ?? 0
+    );
+    const dbCoinDiscount = Number(
+      (row as any).coin_discount_amount ?? (row as any).order?.coin_discount_amount ?? 0
+    );
+    const dbMerchantFee = !(row as any).merchant_id
+      ? 0
+      : Number((row as any).merchant_platform_fee ?? 2);
 
     return {
       ...dbData,
+      service_type: dbServiceType,
+      order_type: dbData.order_type || dbOrderType,
+      shopping_items: dbShoppingItems,
+      items: dbItems,
+      coin_redeemed: dbCoinRedeemed,
+      coin_discount_amount: dbCoinDiscount,
+      merchant_platform_fee: dbMerchantFee,
       delivery_mode: resolvedDeliveryMode,
       vat_enabled: resolvedVatEnabled,
       vat_rate: resolvedVatRate,
@@ -772,6 +873,13 @@ export async function getOrderDetail(orderId: number | string) {
       merchant_avatar_url: dbData.merchant_avatar_url || null,
       order: {
         ...(dbData.order || dbData),
+        service_type: dbServiceType,
+        order_type: (dbData.order || dbData)?.order_type || dbOrderType,
+        shopping_items: dbShoppingItems,
+        items: dbItems,
+        coin_redeemed: dbCoinRedeemed,
+        coin_discount_amount: dbCoinDiscount,
+        merchant_platform_fee: dbMerchantFee,
         delivery_mode: resolvedDeliveryMode,
         vat_enabled: resolvedVatEnabled,
         vat_rate: resolvedVatRate,
