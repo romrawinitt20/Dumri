@@ -50,7 +50,6 @@ function ThaiFlagIcon() {
 
 const STANDARD_LOGIN_ICONS = {
   phone: require('../../assets/images/icons/login-icon-phone.png'),
-  facebook: require('../../assets/images/icons/login-icon-facebook.png'),
   google: require('../../assets/images/icons/login-icon-google.png'),
   mail: require('../../assets/images/icons/login-icon-mail.png'),
   search: require('../../assets/images/icons/login-icon-search.png'),
@@ -58,19 +57,6 @@ const STANDARD_LOGIN_ICONS = {
   eyeOff: require('../../assets/images/icons/login-icon-eye-off.png'),
   arrowLeft: require('../../assets/images/icons/login-icon-arrow-left.png'),
 } as const;
-
-function FacebookIcon() {
-  return (
-    <View style={iconStyles.optionIconSlot}>
-      <Image
-        source={STANDARD_LOGIN_ICONS.facebook}
-        style={iconStyles.optionIcon}
-        resizeMode="contain"
-        fadeDuration={0}
-      />
-    </View>
-  );
-}
 
 function GoogleIcon() {
   return (
@@ -173,7 +159,7 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
   const [loginPassword, setLoginPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
 
-  // Register form state (supports 1-tap Google/Facebook, Email+Password, or Phone+Password)
+  // Register form state (supports 1-tap Google, Email+Password, or Phone+Password)
   const [regMethod, setRegMethod] = useState<'email' | 'phone'>('email');
   const [fullName, setFullName] = useState('');
   const [regPhone, setRegPhone] = useState(params.phone || '');
@@ -330,7 +316,7 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
       );
       return;
     }
-    const providerTitle = provider === 'facebook' ? 'Facebook' : 'Google';
+    const providerTitle = 'Google';
     setOauthLoadingProvider(provider);
     try {
       const authedProfile = await signInWithOAuthProvider(provider, effectiveRole);
@@ -340,8 +326,8 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
           showAlert(
             tr('บัญชีไม่ตรงกับแอปนี้', 'Account App Mismatch'),
             tr(
-              `บัญชี Google/โซเชียลนี้ผูกกับแอป ${getAppNameForRole(authedProfile.role)} อยู่แล้ว กรุณาเข้าใช้งานผ่านแอป ${getAppNameForRole(authedProfile.role)} ครับ`,
-              `This Google/social account is linked to ${getAppNameForRole(authedProfile.role)}. Please sign in using ${getAppNameForRole(authedProfile.role)}.`
+              `บัญชี Google นี้ผูกกับแอป ${getAppNameForRole(authedProfile.role)} อยู่แล้ว กรุณาเข้าใช้งานผ่านแอป ${getAppNameForRole(authedProfile.role)} ครับ`,
+              `This Google account is linked to ${getAppNameForRole(authedProfile.role)}. Please sign in using ${getAppNameForRole(authedProfile.role)}.`
             )
           );
           return;
@@ -811,7 +797,7 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                   <View style={styles.dividerHairline} />
                 </View>
 
-                {/* Uber Stacked Light Gray Full-Width Action Buttons: Phone OTP, Facebook, Google + Email/Phone */}
+                {/* Stacked Action Buttons: Phone OTP, Google, and Email/Phone toggle */}
                 <View style={styles.stackedActions}>
                   {effectiveRole !== 'admin' && (
                     <>
@@ -826,27 +812,6 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                       >
                         <PhoneSmsIcon />
                         <Text style={styles.grayActionText}>{tr('ดำเนินการต่อด้วยเบอร์โทร OTP', 'Continue with Phone OTP')}</Text>
-                      </TouchableOpacity>
-
-                      <TouchableOpacity
-                        style={[
-                          styles.grayActionBtn,
-                          (loading || Boolean(oauthLoadingProvider)) && { opacity: 0.65 },
-                        ]}
-                        onPress={() => handleOAuthLogin('facebook')}
-                        disabled={loading || Boolean(oauthLoadingProvider)}
-                        activeOpacity={0.75}
-                      >
-                        {oauthLoadingProvider === 'facebook' ? (
-                          <ActivityIndicator size="small" color="#0B192C" />
-                        ) : (
-                          <FacebookIcon />
-                        )}
-                        <Text style={styles.grayActionText}>
-                          {oauthLoadingProvider === 'facebook'
-                            ? tr('กำลังเชื่อมต่อบัญชี Facebook...', 'Connecting Facebook...')
-                            : tr('ดำเนินการต่อด้วย Facebook', 'Continue with Facebook')}
-                        </Text>
                       </TouchableOpacity>
 
                       <TouchableOpacity
@@ -984,12 +949,12 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
               <View style={styles.formBlock}>
                 <Text style={styles.registerNote}>
                   {tr(
-                    'เลือกผูกบัญชีด่วนด้วย Google / Facebook แบบ 1 แตะ หรือสมัครด้วยอีเมล/เบอร์โทรด้านล่าง',
-                    'Sign up in 1 tap with Google / Facebook, or register below with email or phone.'
+                    'เลือกผูกบัญชีด่วนด้วย Google แบบ 1 แตะ หรือสมัครด้วยอีเมล/เบอร์โทรด้านล่าง',
+                    'Sign up in 1 tap with Google, or register below with email or phone.'
                   )}
                 </Text>
 
-                {/* Grab / LINE MAN 1-Tap Quick Social Signup */}
+                {/* 1-Tap Quick Google Signup */}
                 <View style={styles.stackedActions}>
                   <TouchableOpacity
                     style={[
@@ -1009,27 +974,6 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                       {oauthLoadingProvider === 'google'
                         ? tr('กำลังเชื่อมต่อบัญชี Google...', 'Connecting Google...')
                         : tr('สมัครด่วนด้วย Google (Gmail)', 'Quick Sign Up with Google')}
-                    </Text>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    style={[
-                      styles.grayActionBtn,
-                      (loading || Boolean(oauthLoadingProvider)) && { opacity: 0.65 },
-                    ]}
-                    onPress={() => handleOAuthLogin('facebook')}
-                    disabled={loading || Boolean(oauthLoadingProvider)}
-                    activeOpacity={0.75}
-                  >
-                    {oauthLoadingProvider === 'facebook' ? (
-                      <ActivityIndicator size="small" color="#0B192C" />
-                    ) : (
-                      <FacebookIcon />
-                    )}
-                    <Text style={styles.grayActionText}>
-                      {oauthLoadingProvider === 'facebook'
-                        ? tr('กำลังเชื่อมต่อบัญชี Facebook...', 'Connecting Facebook...')
-                        : tr('สมัครด่วนด้วย Facebook', 'Quick Sign Up with Facebook')}
                     </Text>
                   </TouchableOpacity>
                 </View>

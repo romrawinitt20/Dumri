@@ -366,6 +366,29 @@ Deno.serve(async (req: Request) => {
       if (authUid) {
         const { data: existingAuth, error: getErr } = await admin.auth.admin.getUserById(authUid);
         if (!getErr && existingAuth?.user) {
+          const existingProviders = Array.isArray(existingAuth.user.app_metadata?.providers)
+            ? existingAuth.user.app_metadata.providers.map((p: unknown) => String(p).toLowerCase())
+            : [];
+          const existingPrimaryProvider = String(existingAuth.user.app_metadata?.provider || "").toLowerCase();
+          const existingIdentities = Array.isArray((existingAuth.user as any).identities)
+            ? (existingAuth.user as any).identities
+            : [];
+          const existingHasExternalOAuth =
+            ["google", "facebook", "apple"].includes(existingPrimaryProvider) ||
+            existingProviders.some((p: string) => p === "google" || p === "facebook" || p === "apple") ||
+            existingIdentities.some((id: any) =>
+              ["google", "facebook", "apple"].includes(String(id?.provider || "").toLowerCase())
+            );
+          if (existingHasExternalOAuth) {
+            return json(
+              {
+                ok: false,
+                error: "บัญชีนี้ผูกกับการเข้าสู่ระบบด้วย Google แล้ว กรุณาเข้าใช้งานผ่านปุ่มดำเนินการต่อด้วย Google",
+              },
+              409
+            );
+          }
+
           // Preserve existing auth.users email to avoid cross-role collisions on shared real emails!
           const existingEmail = String(existingAuth.user.email || "").trim().toLowerCase();
           if (existingEmail.includes("@")) {
@@ -477,6 +500,26 @@ Deno.serve(async (req: Request) => {
 
       const authUser = authData.user;
       const authUid = authUser.id;
+      const authPrimaryProvider = String(authUser.app_metadata?.provider || "").toLowerCase();
+      const authProviders = Array.isArray(authUser.app_metadata?.providers)
+        ? authUser.app_metadata.providers.map((p: unknown) => String(p).toLowerCase())
+        : [];
+      const authIdentities = Array.isArray((authUser as any).identities) ? (authUser as any).identities : [];
+      const isFacebookOAuth =
+        authPrimaryProvider === "facebook" ||
+        authProviders.includes("facebook") ||
+        authIdentities.some((id: any) => String(id?.provider || "").toLowerCase() === "facebook");
+      if (isFacebookOAuth) {
+        return json(
+          {
+            ok: false,
+            code: "FACEBOOK_AUTH_DISABLED",
+            error: "ระบบยกเลิกการเข้าสู่ระบบด้วย Facebook แล้ว กรุณาเข้าใช้งานด้วยเบอร์โทรศัพท์ อีเมล หรือ Google",
+          },
+          403
+        );
+      }
+
       const isEmailVerified = Boolean((authUser as any).email_confirmed_at || (authUser as any).confirmed_at);
       const isPhoneVerified = Boolean((authUser as any).phone_confirmed_at);
       const email = (authUser.email || "").trim().toLowerCase().slice(0, 120);
@@ -499,7 +542,7 @@ Deno.serve(async (req: Request) => {
         requestedRole === "merchant" || requestedRole === "rider" ? requestedRole : "customer";
       const strictRole = body?.strictRole === true;
 
-      const hasVerifiedEmail = Boolean(email && isEmailVerified && !email.includes("%") && !email.includes("_"));
+      const hasVerifiedEmail = Boolean(email && email.includes("@") && isEmailVerified);
       const hasVerifiedPhone = Boolean(normalizedLocalPhone && isPhoneVerified);
       const nowIso = new Date().toISOString();
 
@@ -527,29 +570,84 @@ Deno.serve(async (req: Request) => {
         }
       };
 
+      const isRowEmailVerified = async (row: any, expectedEmail: string): Promise<boolean> => {
+        if (!row || String(row.email || "").trim().toLowerCase() !== expectedEmail) return false;
+        if (row.email_verified_at) return true;
+        if (!row.auth_uid) return false;
+        try {
+          const { data: linkedAuth } = await admin.auth.admin.getUserById(String(row.auth_uid));
+          const lu = linkedAuth?.user;
+          if (!lu) return false;
+          const luEmail = String(lu.email || "").trim().toLowerCase();
+          const luConfirmed = Boolean((lu as any).email_confirmed_at || (lu as any).confirmed_at);
+          const luProviders = Array.isArray(lu.app_metadata?.providers)
+            ? lu.app_metadata.providers.map((p: unknown) => String(p).toLowerCase())
+            : [];
+          const luIdentities = Array.isArray((lu as any).identities) ? (lu as any).identities : [];
+          const luIsGoogle =
+            String(lu.app_metadata?.provider || "").toLowerCase() === "google" ||
+            luProviders.includes("google") ||
+            luIdentities.some((id: any) => String(id?.provider || "").toLowerCase() === "google");
+          return luConfirmed && luIsGoogle && luEmail === expectedEmail;
+        } catch {
+          return false;
+        }
+      };
+
+      const isRowPhoneVerified = async (row: any): Promise<boolean> => {
+        if (!row) return false;
+        if (row.phone_verified_at) return true;
+        if (!row.auth_uid) return false;
+        try {
+          const { data: linkedAuth } = await admin.auth.admin.getUserById(String(row.auth_uid));
+          const lu = linkedAuth?.user;
+          return Boolean(lu && (lu as any).phone_confirmed_at);
+        } catch {
+          return false;
+        }
+      };
+
       const findExistingUserForRole = async (): Promise<any | null> => {
         if (hasVerifiedPhone) {
-          const { data: byPhone } = await admin
+          const { data: byPhoneList } = await admin
             .from("users")
             .select("*")
             .in("phone", [normalizedLocalPhone, rawAuthPhone].filter(Boolean))
             .eq("role", safeNewRole)
             .neq("role", "admin")
-            .maybeSingle();
-          if (byPhone) return byPhone;
+            .limit(5);
+          for (const candidate of byPhoneList || []) {
+            if (await isRowPhoneVerified(candidate)) {
+              return candidate;
+            }
+            // Detach unverified squatted phone so real OTP-verified owner is never merged into an unverified account
+            const detachedPhone = `u${candidate.id}_${crypto.randomUUID().replace(/-/g, "").slice(0, 8)}`;
+            await admin
+              .from("users")
+              .update({ phone: detachedPhone, phone_verified_at: null, updated_at: nowIso })
+              .eq("id", candidate.id);
+          }
         }
         if (hasVerifiedEmail) {
+          const escapedLikeEmail = email.replace(/([\\%_])/g, "\\$1");
           const { data: byEmailList } = await admin
             .from("users")
             .select("*")
-            .ilike("email", email)
+            .ilike("email", escapedLikeEmail)
             .eq("role", safeNewRole)
             .neq("role", "admin")
             .limit(5);
-          const exactMatch = (byEmailList || []).find(
-            (row: any) => String(row?.email || "").trim().toLowerCase() === email
-          );
-          if (exactMatch) return exactMatch;
+          for (const row of byEmailList || []) {
+            if (String(row?.email || "").trim().toLowerCase() !== email) continue;
+            if (await isRowEmailVerified(row, email)) {
+              return row;
+            }
+            // Prevent OAuth Pre-Account Takeover: never link Google OAuth into an unverified email row
+            await admin
+              .from("users")
+              .update({ email: null, email_verified_at: null, updated_at: nowIso })
+              .eq("id", row.id);
+          }
         }
         return null;
       };
@@ -701,9 +799,19 @@ Deno.serve(async (req: Request) => {
         const updates: Record<string, any> = { last_login_at: nowIso, updated_at: nowIso };
         if (!byUid.avatar_url && avatarUrl) updates.avatar_url = avatarUrl;
         if (!byUid.full_name && displayName) updates.full_name = displayName;
-        if (!byUid.email && hasVerifiedEmail) updates.email = email;
-        if (hasVerifiedPhone && (!byUid.phone || String(byUid.phone).startsWith("g"))) {
-          updates.phone = normalizedLocalPhone;
+        if (hasVerifiedEmail) {
+          if (!byUid.email) updates.email = email;
+          if (String(byUid.email || email).trim().toLowerCase() === email && !byUid.email_verified_at) {
+            updates.email_verified_at = nowIso;
+          }
+        }
+        if (hasVerifiedPhone) {
+          if (!byUid.phone || String(byUid.phone).startsWith("g")) {
+            updates.phone = normalizedLocalPhone;
+          }
+          if (!byUid.phone_verified_at) {
+            updates.phone_verified_at = nowIso;
+          }
         }
         const { data: updatedRow } = await admin.from("users").update(updates).eq("id", byUid.id).select("*").maybeSingle();
         const finalRow = updatedRow || { ...byUid, ...updates };
@@ -768,12 +876,24 @@ Deno.serve(async (req: Request) => {
               403
             );
           }
-          const updates: Record<string, any> = { last_login_at: nowIso, updated_at: nowIso };
+          const updates: Record<string, any> = {
+            last_login_at: nowIso,
+            updated_at: nowIso,
+            password_hash: "",
+          };
           if (!targetUser.avatar_url && avatarUrl) updates.avatar_url = avatarUrl;
           if (!targetUser.full_name && displayName) updates.full_name = displayName;
-          if (!targetUser.email && hasVerifiedEmail) updates.email = email;
-          if (hasVerifiedPhone && (!targetUser.phone || String(targetUser.phone).startsWith("g"))) {
-            updates.phone = normalizedLocalPhone;
+          if (hasVerifiedEmail) {
+            if (!targetUser.email) updates.email = email;
+            updates.email_verified_at = nowIso;
+          }
+          if (hasVerifiedPhone) {
+            if (!targetUser.phone || String(targetUser.phone).startsWith("g")) {
+              updates.phone = normalizedLocalPhone;
+            }
+            updates.phone_verified_at = nowIso;
+          } else if (!targetUser.phone_verified_at && targetUser.phone && !String(targetUser.phone).startsWith("g")) {
+            updates.phone = `g${crypto.randomUUID().replace(/-/g, "").slice(0, 11)}`;
           }
           const { data: updatedRow } = await admin
             .from("users")
@@ -808,7 +928,9 @@ Deno.serve(async (req: Request) => {
             .insert({
               auth_uid: null,
               email: hasVerifiedEmail ? email : null,
+              email_verified_at: hasVerifiedEmail ? nowIso : null,
               phone: phoneToStore,
+              phone_verified_at: hasVerifiedPhone ? nowIso : null,
               password_hash: "",
               full_name: displayName,
               role: safeNewRole,
@@ -845,13 +967,25 @@ Deno.serve(async (req: Request) => {
             403
           );
         }
-        const updates: Record<string, any> = { last_login_at: nowIso, updated_at: nowIso };
+        const updates: Record<string, any> = {
+          last_login_at: nowIso,
+          updated_at: nowIso,
+          password_hash: "",
+        };
         if (!existingUser.auth_uid) updates.auth_uid = authUid;
         if (!existingUser.avatar_url && avatarUrl) updates.avatar_url = avatarUrl;
         if (!existingUser.full_name && displayName) updates.full_name = displayName;
-        if (!existingUser.email && hasVerifiedEmail) updates.email = email;
-        if (hasVerifiedPhone && (!existingUser.phone || String(existingUser.phone).startsWith("g"))) {
-          updates.phone = normalizedLocalPhone;
+        if (hasVerifiedEmail) {
+          if (!existingUser.email) updates.email = email;
+          updates.email_verified_at = nowIso;
+        }
+        if (hasVerifiedPhone) {
+          if (!existingUser.phone || String(existingUser.phone).startsWith("g")) {
+            updates.phone = normalizedLocalPhone;
+          }
+          updates.phone_verified_at = nowIso;
+        } else if (!existingUser.phone_verified_at && existingUser.phone && !String(existingUser.phone).startsWith("g")) {
+          updates.phone = `g${authUid.replace(/-/g, "").slice(0, 11)}`;
         }
 
         const { data: updatedRow } = await admin.from("users").update(updates).eq("id", existingUser.id).select("*").maybeSingle();
@@ -892,7 +1026,9 @@ Deno.serve(async (req: Request) => {
         .insert({
           auth_uid: authUid,
           email: hasVerifiedEmail ? email : null,
+          email_verified_at: hasVerifiedEmail ? nowIso : null,
           phone: phoneToStore,
+          phone_verified_at: hasVerifiedPhone ? nowIso : null,
           password_hash: "",
           full_name: displayName,
           role: safeNewRole,

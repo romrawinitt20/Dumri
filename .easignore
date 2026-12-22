@@ -5,8 +5,23 @@ package-lock.json
 .expo/
 dist/
 web-build/
+.metro-health-check*
 
-# Non-Mobile Workspace Folders (keep EAS Cloud Build archive tiny & clean)
+# Local Private Backups & Signing Credentials (NEVER upload to EAS Cloud Build tarballs)
+local-vault-backups/
+exports/
+*.jks
+*.keystore
+*.p8
+*.p12
+*.key
+*.mobileprovision
+*.tar.gz.enc
+*.zip.enc
+credentials.json
+credentials/
+
+# Non-Mobile Workspace Folders & Local Test Suites (keep EAS Cloud Build archive tiny & clean)
 .agents/
 .planning/
 .github/
@@ -20,6 +35,8 @@ scratch/
 scripts/*
 !scripts/patch-expo-router.js
 supabase/
+test_*.js
+verify_*.js
 
 # Local Environment & OS Noise
 .env

@@ -28,13 +28,13 @@ import {
 } from '../config/appVariant';
 import { formatAuthErrorMessage } from '../utils/authCopy';
 
-export type OAuthProviderKey = 'google' | 'facebook';
+export type OAuthProviderKey = 'google';
 
 try {
   WebBrowser.maybeCompleteAuthSession();
 } catch {}
 
-const OAUTH_PROVIDERS: string[] = ['google', 'facebook', 'phone'];
+const OAUTH_PROVIDERS: string[] = ['google', 'phone'];
 
 export function formatThaiPhoneToE164(raw: string): { e164: string; local: string } | null {
   const digits = normalizeThaiPhone(raw);
@@ -112,7 +112,6 @@ type AuthContextType = {
     roleHint?: AppRole;
   }) => Promise<UserProfile>;
   signInWithGoogle: (roleHint?: AppRole) => Promise<UserProfile | null>;
-  signInWithFacebook: (roleHint?: AppRole) => Promise<UserProfile | null>;
   signInWithOAuthProvider: (provider: OAuthProviderKey, roleHint?: AppRole) => Promise<UserProfile | null>;
   requestPhoneOtp: (
     phone: string,
@@ -1084,16 +1083,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           ? roleHint
           : 'customer';
 
-      const providerLabel = provider === 'facebook' ? 'Facebook' : 'Google';
+      if ((provider as string) !== 'google') {
+        throw new Error('ระบบรองรับการเข้าสู่ระบบด่วนเฉพาะ Google เท่านั้น กรุณาใช้เบอร์โทรศัพท์ อีเมล หรือ Google');
+      }
+
+      const providerLabel = 'Google';
 
       const setupGuide =
-        provider === 'facebook'
-          ? 'ระบบแอปพร้อมเชื่อม Facebook แล้ว แต่ยังไม่ได้เปิดสวิตช์ Facebook ใน Supabase Dashboard\n\nวิธีเปิดใช้งาน (ฟรี):\n1) สร้างแอปที่ Meta for Developers (developers.facebook.com) → เพิ่ม Facebook Login\n2) ใส่ Valid OAuth Redirect URI:\n' +
-            `${SUPABASE_URL}/auth/v1/callback\n` +
-            '3) นำ App ID และ App Secret ไปเปิดใช้งานที่ Supabase → Sign In / Providers → Facebook'
-          : 'ระบบแอปพร้อมเชื่อมต่อบัญชี Google แล้ว แต่ยังไม่ได้เปิดสวิตช์ Google Provider ใน Supabase Dashboard\n\nขั้นตอนเปิดใช้งาน:\n1) สร้าง OAuth Client ID ที่ Google Cloud Console โดยใส่ Redirect URI:\n' +
-            `${SUPABASE_URL}/auth/v1/callback\n` +
-            '2) เปิดใช้งาน Google ที่ Supabase → Sign In / Providers → Google แล้ววาง Client ID และ Client Secret';
+        'ระบบแอปพร้อมเชื่อมต่อบัญชี Google แล้ว แต่ยังไม่ได้เปิดสวิตช์ Google Provider ใน Supabase Dashboard\n\nขั้นตอนเปิดใช้งาน:\n1) สร้าง OAuth Client ID ที่ Google Cloud Console โดยใส่ Redirect URI:\n' +
+        `${SUPABASE_URL}/auth/v1/callback\n` +
+        '2) เปิดใช้งาน Google ที่ Supabase → Sign In / Providers → Google แล้ววาง Client ID และ Client Secret';
 
       try {
         await AsyncStorage.setItem(STORAGE_KEY_PENDING_OAUTH_ROLE, safeRole);
@@ -1136,8 +1135,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           prompt: 'select_account',
           access_type: 'offline',
         };
-      } else if (provider === 'facebook') {
-        providerOptions.scopes = 'public_profile email';
       }
 
       const { data, error } = await supabase.auth.signInWithOAuth({
@@ -1174,11 +1171,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signInWithGoogle = useCallback(
     async (roleHint?: AppRole): Promise<UserProfile | null> => signInWithOAuthProvider('google', roleHint),
-    [signInWithOAuthProvider]
-  );
-
-  const signInWithFacebook = useCallback(
-    async (roleHint?: AppRole): Promise<UserProfile | null> => signInWithOAuthProvider('facebook', roleHint),
     [signInWithOAuthProvider]
   );
 
@@ -1713,7 +1705,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       signOut,
       signInWithCredentials,
       signInWithGoogle,
-      signInWithFacebook,
       signInWithOAuthProvider,
       requestPhoneOtp,
       verifyPhoneOtp,
@@ -1731,7 +1722,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       loading,
       fetchProfile,
       signInWithGoogle,
-      signInWithFacebook,
       signInWithOAuthProvider,
       requestPhoneOtp,
       verifyPhoneOtp,

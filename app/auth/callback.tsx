@@ -84,14 +84,14 @@ export default function OAuthCallbackScreen() {
         if (mountedRef.current) {
           showAlert(
             'บัญชีไม่ตรงกับแอปนี้',
-            `บัญชี Google/โซเชียลนี้ผูกกับแอป ${getAppNameForRole(authedProfile.role)} อยู่แล้ว กรุณาเข้าใช้งานผ่านแอป ${getAppNameForRole(authedProfile.role)} หรือเข้าสู่ระบบด้วยเบอร์โทร/อีเมลและรหัสผ่านสำหรับ ${APP_VARIANT_META.displayName} ครับ`
+            `บัญชี Google นี้ผูกกับแอป ${getAppNameForRole(authedProfile.role)} อยู่แล้ว กรุณาเข้าใช้งานผ่านแอป ${getAppNameForRole(authedProfile.role)} หรือเข้าสู่ระบบด้วยเบอร์โทร/อีเมลและรหัสผ่านสำหรับ ${APP_VARIANT_META.displayName} ครับ`
           );
           router.replace(loginFallbackRoute);
         }
         return;
       }
 
-      // 1. If user initiated Google/Facebook linking from Merchant/Rider registration form,
+      // 1. If user initiated Google linking from Merchant/Rider registration form,
       //    return directly to that form so their name & email are auto-filled cleanly.
       try {
         const returnRoute = await AsyncStorage.getItem(STORAGE_KEY_OAUTH_RETURN_ROUTE);

@@ -130,7 +130,7 @@ export default function MerchantRegisterScreen() {
 
   const handleConnectSocialAccount = async (provider: OAuthProviderKey) => {
     if (loading || oauthConnecting) return;
-    const providerLabel = provider === 'facebook' ? 'Facebook' : 'Google';
+    const providerLabel = 'Google';
     setOauthConnecting(provider);
     try {
       await AsyncStorage.setItem('dumri_oauth_return_route', '/(auth)/merchant-register');
@@ -747,7 +747,7 @@ export default function MerchantRegisterScreen() {
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={styles.sectionTitle}>ข้อมูลผู้สมัคร & บัญชีเข้าสู่ระบบ</Text>
-                <Text style={styles.sectionSub}>ผูกบัญชี Google/Facebook หรือกรอกข้อมูลเจ้าของร้านด้านล่าง</Text>
+                <Text style={styles.sectionSub}>ผูกบัญชี Google หรือกรอกข้อมูลเจ้าของร้านด้านล่าง</Text>
               </View>
             </View>
 
@@ -786,7 +786,7 @@ export default function MerchantRegisterScreen() {
               </View>
             ) : (
               <View style={styles.oauthQuickBox}>
-                <Text style={styles.oauthQuickTitle}>ผูกบัญชีด่วนด้วย Google หรือ Facebook (ดึงชื่อ & อีเมลอัตโนมัติ)</Text>
+                <Text style={styles.oauthQuickTitle}>ผูกบัญชีด่วนด้วย Google (ดึงชื่อ & อีเมลอัตโนมัติ)</Text>
                 <View style={styles.oauthQuickRow}>
                   <TouchableOpacity
                     style={[styles.oauthQuickBtn, Boolean(oauthConnecting) && { opacity: 0.65 }]}
@@ -798,18 +798,6 @@ export default function MerchantRegisterScreen() {
                       <ActivityIndicator size="small" color="#0F172A" />
                     ) : (
                       <Text style={styles.oauthQuickBtnText}>เชื่อม Google (Gmail)</Text>
-                    )}
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={[styles.oauthQuickBtnFb, Boolean(oauthConnecting) && { opacity: 0.65 }]}
-                    onPress={() => handleConnectSocialAccount('facebook')}
-                    disabled={loading || Boolean(oauthConnecting)}
-                    activeOpacity={0.8}
-                  >
-                    {oauthConnecting === 'facebook' ? (
-                      <ActivityIndicator size="small" color="#FFFFFF" />
-                    ) : (
-                      <Text style={styles.oauthQuickBtnFbText}>เชื่อม Facebook</Text>
                     )}
                   </TouchableOpacity>
                 </View>
