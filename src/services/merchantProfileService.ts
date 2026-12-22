@@ -55,6 +55,7 @@ export interface SensitiveProfileUpdateInput {
   locationLandmark?: string;
   reason?: string;
   supportingPhotoUri?: string | null;
+  storefrontPhotoUri?: string | null;
 }
 
 export class MerchantProfileService {
@@ -475,9 +476,12 @@ export class MerchantProfileService {
         input.prepTimeMin !== undefined
           ? clampMerchantPrepMinutes(input.prepTimeMin)
           : clampMerchantPrepMinutes(profile.prep_time_min),
-      address_text: input.addressText !== undefined ? input.addressText.trim() : profile.address_text,
-      lat: input.lat !== undefined ? input.lat : profile.lat,
-      lng: input.lng !== undefined ? input.lng : profile.lng,
+      address_text:
+        !profile.is_verified && input.addressText !== undefined
+          ? input.addressText.trim()
+          : profile.address_text,
+      lat: !profile.is_verified && input.lat !== undefined ? input.lat : profile.lat,
+      lng: !profile.is_verified && input.lng !== undefined ? input.lng : profile.lng,
       cover_url: resolveSafeMediaField(input.coverUrl, profile.cover_url, 'cover_url'),
       banner_url: safeStorefrontUrl,
       storefront_image_url: safeStorefrontUrl,
@@ -528,14 +532,18 @@ export class MerchantProfileService {
 
     // Try sync with Supabase (prefer direct UPDATE on existing row; fall back to UPSERT only if missing)
     try {
-      const dbPayload = {
+      const dbPayload: Record<string, any> = {
         shop_name: updatedProfile.shop_name,
         category: updatedProfile.category,
         description: updatedProfile.description,
         prep_time_min: updatedProfile.prep_time_min,
-        address_text: updatedProfile.address_text,
-        lat: updatedProfile.lat,
-        lng: updatedProfile.lng,
+        ...(!profile.is_verified
+          ? {
+              address_text: updatedProfile.address_text,
+              lat: updatedProfile.lat,
+              lng: updatedProfile.lng,
+            }
+          : {}),
         cover_url: updatedProfile.cover_url,
         storefront_image_url: updatedProfile.storefront_image_url ?? null,
         is_open: updatedProfile.is_open,
@@ -591,6 +599,7 @@ export class MerchantProfileService {
       const signed = await StorageUploadService.resolveKycPhotoUrl(String(resolvedSupportUrl), 3600);
       if (signed) resolvedSupportUrl = signed;
     }
+    const resolvedStorefrontUrl: string | null = sanitizeRemoteImageUrl(rd.storefront_photo_url) || null;
     const status =
       row?.status === 'approved' || row?.status === 'rejected' ? row.status : 'pending';
     return {
@@ -623,6 +632,7 @@ export class MerchantProfileService {
         location_landmark: rd.location_landmark ? String(rd.location_landmark) : undefined,
         reason: rd.reason ? String(rd.reason) : undefined,
         supporting_photo_url: resolvedSupportUrl,
+        storefront_photo_url: resolvedStorefrontUrl,
       },
       status,
       rejection_reason: row?.rejection_reason ? String(row.rejection_reason) : undefined,
@@ -677,6 +687,9 @@ export class MerchantProfileService {
     if (input.supportingPhotoUri) {
       changedFields.push('หลักฐานหน้าสมุดบัญชี / เอกสาร');
     }
+    if (input.storefrontPhotoUri) {
+      changedFields.push('รูปถ่ายหน้าร้านประกอบตำแหน่งใหม่');
+    }
 
     if (changedFields.length === 0) {
       throw new Error('ไม่พบการเปลี่ยนแปลงในข้อมูลสำคัญ (เบอร์โทร, บัญชีธนาคาร, ชื่อเจ้าของ, หรือที่อยู่และตำแหน่งปักหมุดร้านค้า)');
@@ -710,6 +723,22 @@ export class MerchantProfileService {
       }
     }
 
+    let persistedStorefrontPhotoUrl: string | null = null;
+    if (input.storefrontPhotoUri) {
+      if (/^https?:\/\//i.test(input.storefrontPhotoUri)) {
+        persistedStorefrontPhotoUrl = input.storefrontPhotoUri;
+      } else if (hasLiveSession) {
+        const up = await StorageUploadService.uploadMerchantMedia(
+          merchantId,
+          'storefront',
+          input.storefrontPhotoUri
+        );
+        persistedStorefrontPhotoUrl = up.url;
+      } else {
+        persistedStorefrontPhotoUrl = input.storefrontPhotoUri;
+      }
+    }
+
     const currentData = {
       owner_name: ownerName,
       phone,
@@ -731,8 +760,9 @@ export class MerchantProfileService {
       lat: cleanLat,
       lng: cleanLng,
       location_landmark: cleanLandmark,
-      reason: input.reason?.trim() || 'ขอแก้ไขข้อมูลสำคัญ / บัญชีธนาคารร้านค้าเพื่อความถูกต้อง',
+      reason: input.reason?.trim() || 'ขอแก้ไขข้อมูลสำคัญ / ที่อยู่และหมุดร้านค้า / บัญชีธนาคารเพื่อความถูกต้อง',
       supporting_photo_url: persistedSupportPhotoPath,
+      storefront_photo_url: persistedStorefrontPhotoUrl,
     };
 
     if (hasLiveSession) {

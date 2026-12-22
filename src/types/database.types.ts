@@ -105,6 +105,7 @@ export type MerchantProfileChangeRequest = {
     location_landmark?: string;
     reason?: string;
     supporting_photo_url?: string | null;
+    storefront_photo_url?: string | null;
   };
   status: 'pending' | 'approved' | 'rejected';
   rejection_reason?: string;
@@ -168,6 +169,12 @@ export type RiderProfileChangeRequest = {
     vehicle_plate: string;
     vehicle_type: string;
     vehicle_model?: string | null;
+    motorcycle_plate?: string | null;
+    motorcycle_model?: string | null;
+    motorcycle_license_no?: string | null;
+    car_plate?: string | null;
+    car_model?: string | null;
+    car_license_no?: string | null;
     bank_name: string;
     bank_account: string;
     bank_account_name?: string | null;
@@ -182,6 +189,14 @@ export type RiderProfileChangeRequest = {
     vehicle_plate: string;
     vehicle_type: string;
     vehicle_model?: string | null;
+    motorcycle_plate?: string | null;
+    motorcycle_model?: string | null;
+    motorcycle_license_no?: string | null;
+    motorcycle_photo_url?: string | null;
+    car_plate?: string | null;
+    car_model?: string | null;
+    car_license_no?: string | null;
+    car_photo_url?: string | null;
     bank_name: string;
     bank_account: string;
     bank_account_name?: string | null;

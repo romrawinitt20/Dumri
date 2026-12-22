@@ -115,13 +115,20 @@ export default function MerchantProfileScreen() {
   const [bankAccountName, setBankAccountName] = useState('');
   const [latestChangeReq, setLatestChangeReq] = useState<MerchantProfileChangeRequest | null>(null);
 
-  // Bank / Sensitive KYC Change Request Modal
+  // Bank / Store Location / Sensitive KYC Change Request Modal
   const [bankKycModalVisible, setBankKycModalVisible] = useState(false);
   const [reqOwnerName, setReqOwnerName] = useState('');
   const [reqPhone, setReqPhone] = useState('');
   const [reqBankName, setReqBankName] = useState('ไทยพาณิชย์ (SCB)');
   const [reqBankAccount, setReqBankAccount] = useState('');
   const [reqBankAccountName, setReqBankAccountName] = useState('');
+  const [reqAddressText, setReqAddressText] = useState('');
+  const [reqShopLat, setReqShopLat] = useState<number | null>(null);
+  const [reqShopLng, setReqShopLng] = useState<number | null>(null);
+  const [reqLocationLandmark, setReqLocationLandmark] = useState('');
+  const [reqStorefrontPhoto, setReqStorefrontPhoto] = useState<string | null>(null);
+  const [showReqMapPicker, setShowReqMapPicker] = useState(false);
+  const [reqMapSyncVersion, setReqMapSyncVersion] = useState(0);
   const [reqPassbookPhoto, setReqPassbookPhoto] = useState<string | null>(null);
   const [reqReason, setReqReason] = useState('');
   const [submittingKycReq, setSubmittingKycReq] = useState(false);
@@ -228,15 +235,60 @@ export default function MerchantProfileScreen() {
     loadData();
   }, [loadData]);
 
-  const openBankKycModal = () => {
+  const openBankKycModal = (focusTarget: 'bank' | 'location' = 'bank') => {
     setReqOwnerName(ownerName || authProfile?.full_name || '');
     setReqPhone(phone || authProfile?.phone || '');
     setReqBankName(bankName || 'ไทยพาณิชย์ (SCB)');
     setReqBankAccount(bankAccount || '');
     setReqBankAccountName(bankAccountName || ownerName || '');
+    setReqAddressText(addressText || '');
+    setReqShopLat(shopLat);
+    setReqShopLng(shopLng);
+    setReqLocationLandmark('');
+    setReqStorefrontPhoto(null);
+    setShowReqMapPicker(focusTarget === 'location');
     setReqPassbookPhoto(null);
     setReqReason('');
     setBankKycModalVisible(true);
+  };
+
+  const handlePickReqStorefrontPhoto = async () => {
+    try {
+      const asset = await pickImageWithSourceChoice({
+        title: 'รูปถ่ายหน้าร้านประกอบการย้ายตำแหน่ง',
+        allowsEditing: true,
+        aspect: [16, 9],
+        preset: 'banner',
+      });
+      if (asset?.uri) {
+        setReqStorefrontPhoto(asset.uri);
+      }
+    } catch (err: any) {
+      showAlert('เลือกรูปไม่สำเร็จ', err?.message || 'ไม่สามารถเลือกรูปหน้าร้านได้');
+    }
+  };
+
+  const handleDetectReqShopGpsOnce = async () => {
+    setFetchingShopGps(true);
+    try {
+      const fresh = await getFreshDeviceGps();
+      if (fresh?.coords) {
+        setReqShopLat(Number(fresh.coords.lat.toFixed(6)));
+        setReqShopLng(Number(fresh.coords.lng.toFixed(6)));
+        setReqMapSyncVersion((v) => v + 1);
+        if (!reqAddressText.trim() && fresh.locationName) {
+          setReqAddressText(fresh.locationName);
+        }
+        showAlert(
+          'จับพิกัดหน้าร้านใหม่สำเร็จ',
+          `พิกัดที่ขอเปลี่ยน: ${fresh.coords.lat.toFixed(5)}, ${fresh.coords.lng.toFixed(5)} (กดส่งคำขอให้แอดมินอนุมัติด้านล่าง)`
+        );
+      } else {
+        showAlert('ไม่สามารถจับพิกัดได้', 'กรุณาเปิด GPS บนมือถือหรือเลื่อนหมุดบนแผนที่แทน');
+      }
+    } finally {
+      setFetchingShopGps(false);
+    }
   };
 
   const handlePickReqPassbookPhoto = async () => {
@@ -267,12 +319,17 @@ export default function MerchantProfileScreen() {
       return;
     }
     const cleanReqAcc = reqBankAccount.trim().replace(/[^0-9]/g, '');
-    if (cleanReqAcc.length < 6) {
+    const origAccClean = (bankAccount || '').trim().replace(/[^0-9]/g, '');
+    if ((cleanReqAcc !== origAccClean || origAccClean.length > 0) && cleanReqAcc.length < 6) {
       showAlert('เลขบัญชีไม่ถูกต้อง', 'กรุณาระบุเลขที่บัญชีธนาคารให้ครบถ้วน');
       return;
     }
-    if (!reqBankAccountName.trim()) {
+    if (cleanReqAcc.length >= 6 && !reqBankAccountName.trim()) {
       showAlert('ข้อมูลไม่ครบถ้วน', 'กรุณาระบุชื่อบัญชีธนาคารตามหน้าสมุดบัญชีจริง');
+      return;
+    }
+    if (!reqAddressText.trim()) {
+      showAlert('ข้อมูลไม่ครบถ้วน', 'กรุณาระบุที่อยู่ร้านค้าให้ชัดเจน');
       return;
     }
 
@@ -283,15 +340,22 @@ export default function MerchantProfileScreen() {
         phone: cleanReqPhone,
         bankName: reqBankName,
         bankAccount: cleanReqAcc,
-        bankAccountName: reqBankAccountName.trim(),
+        bankAccountName: reqBankAccountName.trim() || reqOwnerName.trim(),
+        addressText: reqAddressText.trim(),
+        lat: reqShopLat !== null ? reqShopLat : undefined,
+        lng: reqShopLng !== null ? reqShopLng : undefined,
+        locationLandmark: reqLocationLandmark.trim() || undefined,
         supportingPhotoUri: reqPassbookPhoto,
-        reason: reqReason.trim() || 'ขอแก้ไขข้อมูลบัญชีธนาคารรับเงินโอน / ข้อมูลติดต่อเจ้าของร้าน',
+        storefrontPhotoUri: reqStorefrontPhoto,
+        reason:
+          reqReason.trim() ||
+          'ขอแก้ไขตำแหน่งที่ตั้งร้านค้า / บัญชีธนาคารรับเงินโอน / ข้อมูลติดต่อเจ้าของร้าน',
       });
       setLatestChangeReq(submitted);
       setBankKycModalVisible(false);
       showAlert(
-        'ส่งคำขอแก้ไขเรียบร้อย',
-        'ระบบส่งคำขอและแจ้งเตือนไปยังแอดมินตรวจสอบแล้ว เมื่อแอดมินอนุมัติ ข้อมูลบัญชีใหม่จะมีผลทันทีครับ'
+        'ส่งคำขอแก้ไขให้แอดมินตรวจสอบแล้ว',
+        'ระบบส่งคำขอและแจ้งเตือนไปยังแอดมินตรวจสอบแล้ว ตำแหน่งร้าน/ข้อมูลเดิมจะยังคงใช้งานต่อไปจนกว่าแอดมินจะอนุมัติครับ'
       );
     } catch (err: any) {
       showAlert('ส่งคำขอไม่สำเร็จ', err?.message || 'ไม่สามารถส่งคำขอแก้ไขข้อมูลได้ กรุณาลองใหม่');
@@ -362,8 +426,6 @@ export default function MerchantProfileScreen() {
         category,
         description: description.trim(),
         prepTimeMin,
-        addressText: addressText.trim(),
-        ...(shopLat !== null && shopLng !== null ? { lat: shopLat, lng: shopLng } : {}),
         coverUrl,
         bannerUrl,
         avatarUrl,
@@ -376,11 +438,8 @@ export default function MerchantProfileScreen() {
         reportEmail: reportEmail.trim() || null,
         dailyEmailEnabled,
       });
-      if (shopLat !== null && shopLng !== null) {
-        MerchantProfileService.primeMerchantCoordinatesCache(merchantId, shopLat, shopLng);
-      }
       setShowLocationEditor(false);
-      showAlert('บันทึกสำเร็จ', 'อัปเดตข้อมูลร้านค้าเรียบร้อยแล้ว (มีผลทันที)');
+      showAlert('บันทึกสำเร็จ', 'อัปเดตข้อมูลทั่วไปของร้านค้าเรียบร้อยแล้ว (มีผลทันที)');
     } catch (e: any) {
       showAlert('บันทึกไม่สำเร็จ', e?.message || 'กรุณาลองใหม่อีกครั้ง');
     } finally {
@@ -779,83 +838,37 @@ export default function MerchantProfileScreen() {
               placeholderTextColor={MERCHANT_COLORS.textSubtle}
             />
 
-            <Text style={styles.fieldLabel}>ที่อยู่ร้านค้า</Text>
+            <Text style={styles.fieldLabel}>ที่อยู่ร้านค้า (ต้องผ่านแอดมินตรวจสอบเมื่อแก้ไข)</Text>
             <TextInput
-              style={styles.textInput}
-              value={addressText}
-              onChangeText={setAddressText}
-              placeholder="บ้านเลขที่ ถนน ตำบล อำเภอ..."
-              placeholderTextColor={MERCHANT_COLORS.textSubtle}
+              style={[styles.textInput, styles.readOnlyInput]}
+              value={addressText || 'ตามข้อมูลที่ยืนยัน KYC'}
+              editable={false}
             />
 
             <View style={styles.locationSummaryCard}>
               <View style={{ flex: 1, marginRight: 10 }}>
-                <Text style={styles.locationSummaryTitle}>พิกัดหน้าร้าน (GPS สำหรับไรเดอร์นำทาง)</Text>
+                <Text style={styles.locationSummaryTitle}>
+                  พิกัดหน้าร้านที่อนุมัติแล้ว (GPS สำหรับคำนวณค่าส่ง &amp; นำทางไรเดอร์)
+                </Text>
                 <Text style={styles.locationSummaryCoords}>
                   {shopLat !== null && shopLng !== null
                     ? `📍 ${shopLat.toFixed(5)}, ${shopLng.toFixed(5)}`
                     : 'ยังไม่ได้ระบุพิกัดหน้าร้าน'}
                 </Text>
-              </View>
-              <TouchableOpacity
-                style={styles.locationChangeBtn}
-                onPress={() => setShowLocationEditor((prev) => !prev)}
-                activeOpacity={0.85}
-              >
-                <Text style={styles.locationChangeBtnText}>
-                  {showLocationEditor ? 'ซ่อนแผนที่ ▲' : '📍 เปลี่ยนตำแหน่งร้านค้า'}
+                <Text style={{ fontSize: 11.5, color: '#64748B', marginTop: 3 }}>
+                  การย้ายที่อยู่หรือหมุด GPS ร้านต้องส่งให้แอดมินตรวจสอบก่อนมีผลใช้งาน
                 </Text>
-              </TouchableOpacity>
-            </View>
-
-            {showLocationEditor && (
-              <View style={styles.locationEditorBox}>
+              </View>
+              {isOwner && (
                 <TouchableOpacity
-                  style={styles.gpsOneShotBtn}
-                  onPress={handleDetectShopGpsOnce}
-                  disabled={fetchingShopGps}
+                  style={styles.locationChangeBtn}
+                  onPress={() => openBankKycModal('location')}
                   activeOpacity={0.85}
                 >
-                  {fetchingShopGps ? (
-                    <ActivityIndicator size="small" color={MERCHANT_COLORS.navy} />
-                  ) : (
-                    <Text style={styles.gpsOneShotBtnText}>📡 จับพิกัด GPS ปัจจุบันหน้าร้าน (ครั้งเดียว)</Text>
-                  )}
+                  <Text style={styles.locationChangeBtnText}>📍 ขอเปลี่ยนตำแหน่งร้าน</Text>
                 </TouchableOpacity>
-
-                <CustomerGoogleMapPinPicker
-                  lat={shopLat ?? 16.9688}
-                  lng={shopLng ?? 103.2185}
-                  addressLabel={addressText || 'ตำแหน่งร้านค้า'}
-                  height={220}
-                  shopLat={shopLat ?? 16.9688}
-                  shopLng={shopLng ?? 103.2185}
-                  shopName={shopName || 'ร้านค้าของฉัน'}
-                  activePinTarget="shop"
-                  syncVersion={mapSyncVersion}
-                  isRefreshingGps={fetchingShopGps}
-                  onRequestGpsRefresh={handleDetectShopGpsOnce}
-                  onPinChange={(pin) => {
-                    if (pin.isGpsRecenter) return;
-                    setShopLat(Number(pin.lat.toFixed(6)));
-                    setShopLng(Number(pin.lng.toFixed(6)));
-                    if (pin.addressText && !addressText.trim()) {
-                      setAddressText(pin.addressText);
-                    }
-                  }}
-                  onShopPinChange={(pin) => {
-                    setShopLat(Number(pin.lat.toFixed(6)));
-                    setShopLng(Number(pin.lng.toFixed(6)));
-                    if (pin.addressText && !addressText.trim()) {
-                      setAddressText(pin.addressText);
-                    }
-                  }}
-                />
-                <Text style={styles.locationEditorHint}>
-                  จับพิกัดเฉพาะตอนย้ายร้านหรือกดเปลี่ยนตำแหน่งร้าน แล้วกด "บันทึกข้อมูลร้านค้า" ด้านล่าง
-                </Text>
-              </View>
-            )}
+              )}
+            </View>
           </View>
 
           {isOwner && (
@@ -903,10 +916,20 @@ export default function MerchantProfileScreen() {
                         }`}
                   </Text>
                   {latestChangeReq.status === 'pending' && (
-                    <Text style={{ fontSize: 11.5, color: '#78350F', marginTop: 2 }}>
-                      ขอเปลี่ยนเป็น: {latestChangeReq.requested_data.bank_name} •{' '}
-                      {latestChangeReq.requested_data.bank_account}
-                    </Text>
+                    <View style={{ marginTop: 3, gap: 2 }}>
+                      <Text style={{ fontSize: 11.5, color: '#78350F' }}>
+                        • บัญชีรับเงิน: {latestChangeReq.requested_data.bank_name} •{' '}
+                        {latestChangeReq.requested_data.bank_account}
+                      </Text>
+                      {latestChangeReq.requested_data.address_text ? (
+                        <Text style={{ fontSize: 11.5, color: '#78350F' }}>
+                          • ที่อยู่/หมุดร้านที่ขอเปลี่ยน: {latestChangeReq.requested_data.address_text}
+                          {latestChangeReq.requested_data.lat && latestChangeReq.requested_data.lng
+                            ? ` (${latestChangeReq.requested_data.lat.toFixed(5)}, ${latestChangeReq.requested_data.lng.toFixed(5)})`
+                            : ''}
+                        </Text>
+                      ) : null}
+                    </View>
                   )}
                 </View>
               )}
@@ -945,13 +968,13 @@ export default function MerchantProfileScreen() {
                   styles.locationChangeBtn,
                   { marginTop: 12, paddingVertical: 11, alignItems: 'center' },
                 ]}
-                onPress={openBankKycModal}
+                onPress={() => openBankKycModal('bank')}
                 activeOpacity={0.85}
               >
                 <Text style={styles.locationChangeBtnText}>
                   {latestChangeReq?.status === 'pending'
-                    ? '📝 แก้ไข / ส่งคำขอเปลี่ยนบัญชีธนาคารซ้ำ'
-                    : '📝 ยื่นคำขอเปลี่ยนบัญชีธนาคาร / ข้อมูลสำคัญ (KYC)'}
+                    ? '📝 แก้ไข / ส่งคำขอเปลี่ยนตำแหน่งร้านหรือบัญชีธนาคารซ้ำ'
+                    : '📝 ยื่นคำขอเปลี่ยนตำแหน่งร้าน / บัญชีธนาคาร / ข้อมูลสำคัญ'}
                 </Text>
               </TouchableOpacity>
             </View>
@@ -1204,7 +1227,7 @@ export default function MerchantProfileScreen() {
           <View style={[styles.sheetCard, { paddingBottom: sheetBottomPad, maxHeight: '88%' }]}>
             <View style={styles.sheetTopBar}>
               <View style={{ width: 28 }} />
-              <Text style={styles.sheetTitle}>คำขอเปลี่ยนบัญชีรับเงิน / ข้อมูล KYC</Text>
+              <Text style={styles.sheetTitle}>คำขอเปลี่ยนตำแหน่งร้าน / บัญชีรับเงิน / KYC</Text>
               <TouchableOpacity
                 onPress={() => {
                   if (!submittingKycReq) setBankKycModalVisible(false);
@@ -1216,7 +1239,127 @@ export default function MerchantProfileScreen() {
             </View>
             <ScrollView showsVerticalScrollIndicator={false}>
               <Text style={styles.helperText}>
-                เพื่อความปลอดภัยของเงินร้านค้า การเปลี่ยนบัญชีธนาคารหรือเบอร์โทรหลักจะต้องผ่านการตรวจสอบอนุมัติจากแอดมินก่อนมีผลใช้งาน
+                ตามมาตรฐานความปลอดภัย การย้ายที่อยู่/หมุด GPS ร้านค้า เปลี่ยนบัญชีธนาคาร หรือเปลี่ยนเบอร์โทรหลัก ต้องผ่านการตรวจสอบและอนุมัติจากแอดมินก่อนมีผลใช้งาน
+              </Text>
+
+              <Text style={[styles.formSectionTitle, { marginTop: 12 }]}>
+                1. ที่อยู่และตำแหน่งปักหมุดร้านค้า (GPS)
+              </Text>
+
+              <Text style={styles.fieldLabel}>ที่อยู่ร้านค้า *</Text>
+              <TextInput
+                style={styles.textInput}
+                value={reqAddressText}
+                onChangeText={setReqAddressText}
+                placeholder="บ้านเลขที่ ถนน ตำบล อำเภอ จังหวัด..."
+              />
+
+              <Text style={styles.fieldLabel}>จุดสังเกตหน้าร้าน (ช่วยให้แอดมินตรวจและไรเดอร์หาเจอง่าย)</Text>
+              <TextInput
+                style={styles.textInput}
+                value={reqLocationLandmark}
+                onChangeText={setReqLocationLandmark}
+                placeholder="เช่น ติดเซเว่นตลาดศรีธาตุ ป้ายร้านสีเหลือง"
+              />
+
+              <View style={[styles.locationSummaryCard, { marginTop: 10 }]}>
+                <View style={{ flex: 1, marginRight: 8 }}>
+                  <Text style={styles.locationSummaryTitle}>หมุด GPS ร้านที่ขอใช้</Text>
+                  <Text style={styles.locationSummaryCoords}>
+                    {reqShopLat !== null && reqShopLng !== null
+                      ? `📍 ${reqShopLat.toFixed(5)}, ${reqShopLng.toFixed(5)}`
+                      : 'ยังไม่ได้ปักหมุด'}
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  style={styles.locationChangeBtn}
+                  onPress={() => setShowReqMapPicker((p) => !p)}
+                >
+                  <Text style={styles.locationChangeBtnText}>
+                    {showReqMapPicker ? 'ซ่อนแผนที่ ▲' : '🗺️ ปักหมุดใหม่'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+
+              {showReqMapPicker && (
+                <View style={[styles.locationEditorBox, { marginTop: 8 }]}>
+                  <TouchableOpacity
+                    style={styles.gpsOneShotBtn}
+                    onPress={handleDetectReqShopGpsOnce}
+                    disabled={fetchingShopGps}
+                    activeOpacity={0.85}
+                  >
+                    {fetchingShopGps ? (
+                      <ActivityIndicator size="small" color={MERCHANT_COLORS.navy} />
+                    ) : (
+                      <Text style={styles.gpsOneShotBtnText}>
+                        📡 จับพิกัด GPS ปัจจุบันหน้าร้านใหม่
+                      </Text>
+                    )}
+                  </TouchableOpacity>
+
+                  <CustomerGoogleMapPinPicker
+                    lat={reqShopLat ?? shopLat ?? 16.9688}
+                    lng={reqShopLng ?? shopLng ?? 103.2185}
+                    addressLabel={reqAddressText || 'ตำแหน่งร้านค้าใหม่'}
+                    height={210}
+                    shopLat={reqShopLat ?? shopLat ?? 16.9688}
+                    shopLng={reqShopLng ?? shopLng ?? 103.2185}
+                    shopName={shopName || 'ร้านค้าของฉัน'}
+                    activePinTarget="shop"
+                    syncVersion={reqMapSyncVersion}
+                    isRefreshingGps={fetchingShopGps}
+                    onRequestGpsRefresh={handleDetectReqShopGpsOnce}
+                    onPinChange={(pin) => {
+                      if (pin.isGpsRecenter) return;
+                      setReqShopLat(Number(pin.lat.toFixed(6)));
+                      setReqShopLng(Number(pin.lng.toFixed(6)));
+                      if (pin.addressText && !reqAddressText.trim()) {
+                        setReqAddressText(pin.addressText);
+                      }
+                    }}
+                    onShopPinChange={(pin) => {
+                      setReqShopLat(Number(pin.lat.toFixed(6)));
+                      setReqShopLng(Number(pin.lng.toFixed(6)));
+                      if (pin.addressText && !reqAddressText.trim()) {
+                        setReqAddressText(pin.addressText);
+                      }
+                    }}
+                  />
+                </View>
+              )}
+
+              <Text style={styles.fieldLabel}>รูปถ่ายหน้าร้านจริง ณ ตำแหน่งใหม่ (แนะนำเมื่อย้ายหมุดร้าน)</Text>
+              {reqStorefrontPhoto ? (
+                <View style={{ marginTop: 4, gap: 8 }}>
+                  <Image
+                    source={{ uri: reqStorefrontPhoto }}
+                    style={{ width: '100%', height: 130, borderRadius: 10 }}
+                    resizeMode="cover"
+                  />
+                  <View style={{ flexDirection: 'row', gap: 8 }}>
+                    <TouchableOpacity style={styles.uploadBtn} onPress={handlePickReqStorefrontPhoto}>
+                      <Text style={styles.uploadBtnText}>เปลี่ยนรูปหน้าร้าน</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[styles.locationChangeBtn, { justifyContent: 'center' }]}
+                      onPress={() => setReqStorefrontPhoto(null)}
+                    >
+                      <Text style={styles.locationChangeBtnText}>ลบรูป</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              ) : (
+                <TouchableOpacity
+                  style={[styles.coverBox, { height: 84, marginTop: 4, paddingHorizontal: 12 }]}
+                  onPress={handlePickReqStorefrontPhoto}
+                >
+                  <Text style={styles.emptyPhotoText}>🏪 แตะเพื่อแนบรูปหน้าร้านจริงประกอบการตรวจหมุด</Text>
+                </TouchableOpacity>
+              )}
+
+              <Text style={[styles.formSectionTitle, { marginTop: 16 }]}>
+                2. ข้อมูลเจ้าของร้านและบัญชีธนาคารรับเงินโอน
               </Text>
 
               <Text style={styles.fieldLabel}>ชื่อเจ้าของร้าน / ผู้ติดต่อ *</Text>

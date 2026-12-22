@@ -231,7 +231,10 @@ export class RiderProfileService {
 
     const updatedProfile: RiderProfile = {
       ...profile,
-      vehicle_model: input.vehicleModel !== undefined ? input.vehicleModel?.trim() : profile.vehicle_model,
+      vehicle_model:
+        !profile.is_verified && input.vehicleModel !== undefined
+          ? input.vehicleModel?.trim()
+          : profile.vehicle_model,
       zone: input.zone !== undefined ? input.zone : profile.zone,
       is_online: input.isOnline !== undefined ? input.isOnline : profile.is_online,
       report_email:
@@ -255,11 +258,11 @@ export class RiderProfileService {
     await AsyncStorage.setItem(`dumri_rider_profile_${riderId}`, JSON.stringify(updatedProfile));
     await AsyncStorage.setItem(`dumri_rider_user_${riderId}`, JSON.stringify(updatedUser));
 
-    // Try sync with Supabase
+    // Try sync with Supabase (never touch locked vehicle_model on verified riders; changes go through Admin Approval)
     const { error: rpErr } = await supabase
       .from('rider_profiles')
       .update({
-        vehicle_model: updatedProfile.vehicle_model,
+        ...(profile.is_verified ? {} : { vehicle_model: updatedProfile.vehicle_model }),
         zone: updatedProfile.zone,
         is_online: updatedProfile.is_online,
         report_email: updatedProfile.report_email ?? null,
@@ -315,6 +318,12 @@ export class RiderProfileService {
         vehicle_plate: String(cd.vehicle_plate || ''),
         vehicle_type: String(cd.vehicle_type || ''),
         vehicle_model: cd.vehicle_model || '',
+        motorcycle_plate: cd.motorcycle_plate || null,
+        motorcycle_model: cd.motorcycle_model || null,
+        motorcycle_license_no: cd.motorcycle_license_no || null,
+        car_plate: cd.car_plate || null,
+        car_model: cd.car_model || null,
+        car_license_no: cd.car_license_no || null,
         bank_name: String(cd.bank_name || ''),
         bank_account: String(cd.bank_account || ''),
         bank_account_name: cd.bank_account_name || cd.full_name || '',
@@ -327,6 +336,12 @@ export class RiderProfileService {
         vehicle_plate: String(rd.vehicle_plate || ''),
         vehicle_type: String(rd.vehicle_type || ''),
         vehicle_model: rd.vehicle_model || '',
+        motorcycle_plate: rd.motorcycle_plate || null,
+        motorcycle_model: rd.motorcycle_model || null,
+        motorcycle_license_no: rd.motorcycle_license_no || null,
+        car_plate: rd.car_plate || null,
+        car_model: rd.car_model || null,
+        car_license_no: rd.car_license_no || null,
         bank_name: String(rd.bank_name || ''),
         bank_account: String(rd.bank_account || ''),
         bank_account_name: rd.bank_account_name || rd.full_name || '',
@@ -397,6 +412,12 @@ export class RiderProfileService {
     if (cleanLicense !== (profile.license_no || '')) changedFields.push('เลขที่ใบอนุญาตขับขี่');
     if (cleanPlate !== (profile.vehicle_plate || '')) changedFields.push('หมายเลขทะเบียนรถ');
     if (cleanVehicleType !== (profile.vehicle_type || '')) changedFields.push('ประเภทยานพาหนะ');
+    if (
+      input.vehicleModel !== undefined &&
+      input.vehicleModel.trim() !== (profile.vehicle_model || '').trim()
+    ) {
+      changedFields.push('ยี่ห้อ/รุ่น/สีรถ');
+    }
     if (
       cleanMotoPlate !== (profile.motorcycle_plate || '') ||
       cleanMotoModel !== (profile.motorcycle_model || '') ||

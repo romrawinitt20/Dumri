@@ -427,7 +427,6 @@ export default function RiderProfileScreen() {
 
       const directInput: DirectRiderUpdateInput = {
         avatarUrl,
-        vehicleModel: vehicleModel.trim(),
         zone,
         isOnline,
         reportEmail: trimmedReportEmail || null,
@@ -492,6 +491,10 @@ export default function RiderProfileScreen() {
           showAlert('ข้อมูลไม่ครบถ้วน', 'กรุณาระบุหมายเลขทะเบียนรถ');
           return;
         }
+        if (!vehicleModel.trim()) {
+          showAlert('ข้อมูลไม่ครบถ้วน', 'กรุณาระบุยี่ห้อ รุ่น และสีรถที่ใช้ขับขี่จริง');
+          return;
+        }
       }
       if (!bankAccount.trim()) {
         showAlert('ข้อมูลไม่ครบถ้วน', 'กรุณาระบุเลขที่บัญชีธนาคารสำหรับรับเงินค่ารอบ');
@@ -517,6 +520,8 @@ export default function RiderProfileScreen() {
         cleanName !== originalFullName.trim() ||
         normalizedTargetType !== origNormalizedType ||
         cleanPlate !== (originalProfile?.vehicle_plate || '').trim() ||
+        (normalizedTargetType !== 'dual' &&
+          vehicleModel.trim() !== (originalProfile?.vehicle_model || '').trim()) ||
         cleanLicense !== (originalProfile?.license_no || '').trim() ||
         (normalizedTargetType === 'dual' &&
           (cleanMotoPlate !== (originalProfile?.motorcycle_plate || '').trim() ||
@@ -734,7 +739,7 @@ export default function RiderProfileScreen() {
             </View>
             <View style={{ flex: 1 }}>
               <Text style={styles.sectionTitle}>การรับงานและพื้นที่วิ่งงาน</Text>
-              <Text style={styles.sectionSub}>สถานะพร้อมรับงาน, โซนประจำ และรุ่นรถ (แก้ไขมีผลทันที)</Text>
+              <Text style={styles.sectionSub}>สถานะพร้อมรับงาน, โซนวิ่งงาน และอีเมลรับสรุปรายได้ (แก้ไขมีผลทันที)</Text>
             </View>
           </View>
 
@@ -797,10 +802,10 @@ export default function RiderProfileScreen() {
             </View>
           </View>
 
-          {/* Vehicle Model Input with Instant Autocomplete */}
+          {/* Approved Vehicle Summary (Read-Only; changes must go through Section 3 Admin Approval) */}
           <View style={[styles.inputGroup, { marginBottom: 18 }]}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-              <Text style={styles.label}>ยี่ห้อ รุ่น และสีรถที่ใช้ขับขี่จริง</Text>
+              <Text style={styles.label}>ยานพาหนะที่ผ่านการตรวจสอบอนุมัติแล้ว</Text>
               <TouchableOpacity
                 onPress={() => setActiveDetailModal('vehicle')}
                 activeOpacity={0.8}
@@ -811,13 +816,39 @@ export default function RiderProfileScreen() {
                 </View>
               </TouchableOpacity>
             </View>
-            <VehicleSelectAutocomplete
-              vehicleType={isCar ? 'car' : 'motorcycle'}
-              value={vehicleModel}
-              onChange={(fullTitle) => setVehicleModel(fullTitle)}
-              label=""
-              placeholder={isCar ? 'พิมพ์ตัวแรก เช่น Yaris, City, D-Max หรือพิมพ์ยี่ห้ออื่นเอง...' : 'พิมพ์ตัวแรก เช่น Wave, Click, Scoopy หรือพิมพ์ยี่ห้ออื่นเอง...'}
-            />
+            <View
+              style={{
+                padding: 12,
+                borderRadius: 12,
+                backgroundColor: '#F8FAFC',
+                borderWidth: 1,
+                borderColor: '#E2E8F0',
+                gap: 4,
+              }}
+            >
+              <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#0F172A' }}>
+                {formatRiderVehicleTypeLabel(originalProfile?.vehicle_type, isDualProfile)}
+              </Text>
+              {isDualProfile ? (
+                <>
+                  <Text style={{ fontSize: 12.5, color: '#334155' }}>
+                    🏍️ {originalProfile?.motorcycle_plate || originalProfile?.vehicle_plate || '-'} •{' '}
+                    {originalProfile?.motorcycle_model || originalProfile?.vehicle_model || 'ยังไม่ระบุรุ่น/สี'}
+                  </Text>
+                  <Text style={{ fontSize: 12.5, color: '#334155' }}>
+                    🚗 {originalProfile?.car_plate || '-'} • {originalProfile?.car_model || 'ยังไม่ระบุรุ่น/สี'}
+                  </Text>
+                </>
+              ) : (
+                <Text style={{ fontSize: 12.5, color: '#334155' }}>
+                  ทะเบียน {originalProfile?.vehicle_plate || '-'} •{' '}
+                  {originalProfile?.vehicle_model || 'ยังไม่ระบุยี่ห้อ/รุ่น/สีรถ'}
+                </Text>
+              )}
+              <Text style={{ fontSize: 11.5, color: '#64748B', marginTop: 2 }}>
+                🔒 การเปลี่ยนประเภทรถ ทะเบียน รุ่น/สีรถ หรือเพิ่มรถคันที่ 2 ต้องยื่นคำขอให้แอดมินตรวจสอบในหมวดที่ 3 ด้านล่าง
+              </Text>
+            </View>
           </View>
 
           {/* Optional Daily Earnings Email Report (CFO AI Agent 06:00 BKK) */}
@@ -985,6 +1016,16 @@ export default function RiderProfileScreen() {
                   <Text style={styles.diffCurrent}>{activeRequest.current_data.vehicle_plate}</Text>
                   <Text style={styles.diffArrow}>➔</Text>
                   <Text style={styles.diffRequested}>{activeRequest.requested_data.vehicle_plate}</Text>
+                </View>
+              )}
+
+              {(activeRequest.requested_data.vehicle_model || '') !==
+                (activeRequest.current_data.vehicle_model || '') && (
+                <View style={styles.diffRow}>
+                  <Text style={styles.diffLabel}>รุ่น/สีรถ:</Text>
+                  <Text style={styles.diffCurrent}>{activeRequest.current_data.vehicle_model || '-'}</Text>
+                  <Text style={styles.diffArrow}>➔</Text>
+                  <Text style={styles.diffRequested}>{activeRequest.requested_data.vehicle_model || '-'}</Text>
                 </View>
               )}
 
@@ -1205,6 +1246,7 @@ export default function RiderProfileScreen() {
                   setNationalId(originalProfile?.national_id || '');
                   setLicenseNo(originalProfile?.license_no || '');
                   setVehiclePlate(originalProfile?.vehicle_plate || '');
+                  setVehicleModel(originalProfile?.vehicle_model || '');
                   setVehicleType(
                     normalizeEditableVehicleType(originalProfile?.vehicle_type, isDualProfile)
                   );
@@ -1462,6 +1504,27 @@ export default function RiderProfileScreen() {
                     placeholderTextColor="#71717A"
                     value={vehiclePlate}
                     onChangeText={setVehiclePlate}
+                  />
+                </View>
+
+                {/* Vehicle Make / Model / Color (Admin Approval Required) */}
+                <View style={styles.inputGroup}>
+                  <Text style={styles.label}>
+                    ยี่ห้อ รุ่น และสีรถที่ใช้ขับขี่จริง{' '}
+                    <Text style={{ color: '#EF4444' }}>(ต้องผ่านการอนุมัติ) *</Text>
+                  </Text>
+                  <VehicleSelectAutocomplete
+                    vehicleType={
+                      normalizeEditableVehicleType(vehicleType) === 'car' ? 'car' : 'motorcycle'
+                    }
+                    value={vehicleModel}
+                    onChange={(fullTitle) => setVehicleModel(fullTitle)}
+                    label=""
+                    placeholder={
+                      normalizeEditableVehicleType(vehicleType) === 'car'
+                        ? 'พิมพ์ตัวแรก เช่น Yaris, City, D-Max พร้อมระบุสีรถ...'
+                        : 'พิมพ์ตัวแรก เช่น Wave, Click, Scoopy พร้อมระบุสีรถ...'
+                    }
                   />
                 </View>
               </>

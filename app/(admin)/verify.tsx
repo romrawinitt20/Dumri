@@ -111,6 +111,42 @@ type PendingPayment = PendingPaymentItem;
 
 type PendingUser = PendingUserItem;
 
+function calculateMovedDistanceLabel(
+  lat1?: number | null,
+  lng1?: number | null,
+  lat2?: number | null,
+  lng2?: number | null
+): string | null {
+  const aLat = Number(lat1);
+  const aLng = Number(lng1);
+  const bLat = Number(lat2);
+  const bLng = Number(lng2);
+  if (
+    !Number.isFinite(aLat) ||
+    !Number.isFinite(aLng) ||
+    !Number.isFinite(bLat) ||
+    !Number.isFinite(bLng) ||
+    aLat === 0 ||
+    aLng === 0 ||
+    bLat === 0 ||
+    bLng === 0
+  ) {
+    return null;
+  }
+  const R = 6371000;
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(bLat - aLat);
+  const dLng = toRad(bLng - aLng);
+  const sinLat = Math.sin(dLat / 2);
+  const sinLng = Math.sin(dLng / 2);
+  const h =
+    sinLat * sinLat + Math.cos(toRad(aLat)) * Math.cos(toRad(bLat)) * sinLng * sinLng;
+  const meters = Math.round(R * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h)));
+  if (meters < 5) return 'พิกัดเดิม (ขยับไม่เกิน 5 เมตร)';
+  if (meters < 1000) return `ย้ายห่างจากหมุดเดิม ${meters.toLocaleString()} เมตร`;
+  return `ย้ายห่างจากหมุดเดิม ${(meters / 1000).toFixed(2)} กม.`;
+}
+
 const VERIFY_TAB_TO_NOTIF_TYPE: Record<VerifyCategoryKey, AdminNotificationType> = {
   merchants: 'merchant_registration',
   riders: 'rider_registration',
@@ -2418,7 +2454,7 @@ export default function AdminVerifyScreen() {
                         {/* Location / GPS Pin Diff */}
                         {(hasLocationDiff || req.requested_data.lat !== undefined) && (
                           <View style={[styles.diffItemBox, hasLocationDiff && styles.diffItemBoxChanged]}>
-                            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
+                            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6, marginBottom: 4 }}>
                               <Text style={styles.diffItemTitle}>ตำแหน่งปักหมุดแผนที่ (GPS):</Text>
                               <TouchableOpacity
                                 style={styles.mapLinkBtn}
@@ -2434,9 +2470,30 @@ export default function AdminVerifyScreen() {
                                 }}
                                 activeOpacity={0.8}
                               >
-                                <Text style={styles.mapLinkBtnText}>🧭 เปิดดูหมุดใน Google Maps</Text>
+                                <Text style={styles.mapLinkBtnText}>🧭 เปิดดูหมุดใหม่ใน Google Maps</Text>
                               </TouchableOpacity>
                             </View>
+
+                            {(() => {
+                              const movedLabel = calculateMovedDistanceLabel(
+                                req.current_data.lat,
+                                req.current_data.lng,
+                                req.requested_data.lat,
+                                req.requested_data.lng
+                              );
+                              return movedLabel ? (
+                                <Text
+                                  style={{
+                                    fontSize: 12,
+                                    fontWeight: '800',
+                                    color: hasLocationDiff ? '#B45309' : '#475569',
+                                    marginBottom: 4,
+                                  }}
+                                >
+                                  📏 {movedLabel}
+                                </Text>
+                              ) : null;
+                            })()}
 
                             <View style={styles.diffValueRow}>
                               <Text style={styles.diffOldVal}>
@@ -2486,31 +2543,57 @@ export default function AdminVerifyScreen() {
                         )}
                       </View>
 
-                      {/* Supporting Photo (Bookbank / ID) */}
-                      {req.requested_data.supporting_photo_url && (
-                        <View style={{ marginTop: 10 }}>
-                          <Text style={styles.docLabel}>หลักฐานแนบประกอบ (สมุดบัญชี / เอกสาร):</Text>
-                          <TouchableOpacity
-                            style={styles.docThumbContainer}
-                            onPress={() =>
-                              handleOpenFullscreenPhoto(
-                                req.requested_data.supporting_photo_url!,
-                                `หลักฐานแก้ไขข้อมูล: ${req.shop_name}`
-                              )
-                            }
-                            activeOpacity={0.8}
-                          >
-                            <Image
-                              source={{ uri: req.requested_data.supporting_photo_url }}
-                              style={styles.docThumbImage}
-                              resizeMode="cover"
-                            />
-                            <View style={styles.zoomOverlayBadge}>
-                              <Text style={styles.zoomOverlayText}>แตะเพื่อดูภาพขนาดเต็ม</Text>
-                            </View>
-                          </TouchableOpacity>
-                        </View>
-                      )}
+                      {/* Supporting Photo (Bookbank / ID) & Storefront Photo */}
+                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
+                        {req.requested_data.supporting_photo_url && (
+                          <View style={{ marginTop: 10, flex: 1, minWidth: 160 }}>
+                            <Text style={styles.docLabel}>หลักฐานแนบประกอบ (สมุดบัญชี / เอกสาร):</Text>
+                            <TouchableOpacity
+                              style={styles.docThumbContainer}
+                              onPress={() =>
+                                handleOpenFullscreenPhoto(
+                                  req.requested_data.supporting_photo_url!,
+                                  `หลักฐานแก้ไขข้อมูล: ${req.shop_name}`
+                                )
+                              }
+                              activeOpacity={0.8}
+                            >
+                              <Image
+                                source={{ uri: req.requested_data.supporting_photo_url }}
+                                style={styles.docThumbImage}
+                                resizeMode="cover"
+                              />
+                              <View style={styles.zoomOverlayBadge}>
+                                <Text style={styles.zoomOverlayText}>แตะเพื่อดูภาพขนาดเต็ม</Text>
+                              </View>
+                            </TouchableOpacity>
+                          </View>
+                        )}
+                        {req.requested_data.storefront_photo_url && (
+                          <View style={{ marginTop: 10, flex: 1, minWidth: 160 }}>
+                            <Text style={styles.docLabel}>รูปถ่ายหน้าร้านจริง ณ ตำแหน่งที่ขอย้าย:</Text>
+                            <TouchableOpacity
+                              style={styles.docThumbContainer}
+                              onPress={() =>
+                                handleOpenFullscreenPhoto(
+                                  req.requested_data.storefront_photo_url!,
+                                  `รูปหน้าร้านตำแหน่งใหม่: ${req.shop_name}`
+                                )
+                              }
+                              activeOpacity={0.8}
+                            >
+                              <Image
+                                source={{ uri: req.requested_data.storefront_photo_url }}
+                                style={styles.docThumbImage}
+                                resizeMode="cover"
+                              />
+                              <View style={styles.zoomOverlayBadge}>
+                                <Text style={styles.zoomOverlayText}>ซูมดูรูปหน้าร้าน</Text>
+                              </View>
+                            </TouchableOpacity>
+                          </View>
+                        )}
+                      </View>
 
                       {/* Action Buttons */}
                       <View style={styles.editActionRow}>
@@ -2570,6 +2653,27 @@ export default function AdminVerifyScreen() {
                   const hasPhoneDiff = req.requested_data.phone !== req.current_data.phone;
                   const hasLicenseDiff = req.requested_data.license_no !== req.current_data.license_no;
                   const hasPlateDiff = req.requested_data.vehicle_plate !== req.current_data.vehicle_plate;
+                  const hasVehicleTypeDiff =
+                    String(req.requested_data.vehicle_type || '') !==
+                    String(req.current_data.vehicle_type || '');
+                  const hasVehicleModelDiff =
+                    String(req.requested_data.vehicle_model || '') !==
+                    String(req.current_data.vehicle_model || '');
+                  const hasDualVehicleDiff =
+                    String(req.requested_data.motorcycle_plate || '') !==
+                      String(req.current_data.motorcycle_plate || '') ||
+                    String(req.requested_data.motorcycle_model || '') !==
+                      String(req.current_data.motorcycle_model || '') ||
+                    String(req.requested_data.motorcycle_license_no || '') !==
+                      String(req.current_data.motorcycle_license_no || '') ||
+                    String(req.requested_data.car_plate || '') !==
+                      String(req.current_data.car_plate || '') ||
+                    String(req.requested_data.car_model || '') !==
+                      String(req.current_data.car_model || '') ||
+                    String(req.requested_data.car_license_no || '') !==
+                      String(req.current_data.car_license_no || '');
+                  const hasAnyVehicleDiff =
+                    hasPlateDiff || hasVehicleTypeDiff || hasVehicleModelDiff || hasDualVehicleDiff;
                   const hasBankDiff =
                     req.requested_data.bank_name !== req.current_data.bank_name ||
                     req.requested_data.bank_account !== req.current_data.bank_account;
@@ -2634,18 +2738,32 @@ export default function AdminVerifyScreen() {
                           </View>
                         </View>
 
-                        {/* Vehicle Plate Diff */}
-                        <View style={[styles.diffItemBox, hasPlateDiff && styles.diffItemBoxChanged]}>
-                          <Text style={styles.diffItemTitle}>ข้อมูลยานพาหนะและทะเบียนรถ:</Text>
+                        {/* Vehicle Type, Make/Model/Color, Plate & Dual-Vehicle Diff */}
+                        <View style={[styles.diffItemBox, hasAnyVehicleDiff && styles.diffItemBoxChanged]}>
+                          <Text style={styles.diffItemTitle}>
+                            ข้อมูลยานพาหนะ (ประเภท / ทะเบียน / ยี่ห้อ-รุ่น-สีรถ):
+                          </Text>
                           <View style={styles.diffValueRow}>
                             <Text style={styles.diffOldVal}>
-                              เดิม: {req.current_data.vehicle_plate} ({req.current_data.vehicle_model || req.current_data.vehicle_type})
+                              เดิม: [{req.current_data.vehicle_type || 'motorcycle'}] {req.current_data.vehicle_plate || '-'} ({req.current_data.vehicle_model || '-'})
                             </Text>
                             <Text style={styles.diffArrow}>➔</Text>
-                            <Text style={[styles.diffNewVal, hasPlateDiff && styles.diffNewValHighlight]}>
-                              ใหม่: {req.requested_data.vehicle_plate} ({req.requested_data.vehicle_model || req.requested_data.vehicle_type})
+                            <Text style={[styles.diffNewVal, hasAnyVehicleDiff && styles.diffNewValHighlight]}>
+                              ใหม่: [{req.requested_data.vehicle_type || 'motorcycle'}] {req.requested_data.vehicle_plate || '-'} ({req.requested_data.vehicle_model || '-'})
                             </Text>
                           </View>
+                          {(req.requested_data.vehicle_type === 'dual' ||
+                            req.current_data.vehicle_type === 'dual' ||
+                            hasDualVehicleDiff) && (
+                            <View style={{ marginTop: 6, gap: 3 }}>
+                              <Text style={{ fontSize: 12, color: '#334155', fontWeight: '700' }}>
+                                🏍️ จยย.: เดิม {req.current_data.motorcycle_plate || '-'} ({req.current_data.motorcycle_model || '-'} • ใบขับขี่ {req.current_data.motorcycle_license_no || '-'}) ➔ ใหม่ {req.requested_data.motorcycle_plate || '-'} ({req.requested_data.motorcycle_model || '-'} • ใบขับขี่ {req.requested_data.motorcycle_license_no || '-'})
+                              </Text>
+                              <Text style={{ fontSize: 12, color: '#334155', fontWeight: '700' }}>
+                                🚗 รถยนต์: เดิม {req.current_data.car_plate || '-'} ({req.current_data.car_model || '-'} • ใบขับขี่ {req.current_data.car_license_no || '-'}) ➔ ใหม่ {req.requested_data.car_plate || '-'} ({req.requested_data.car_model || '-'} • ใบขับขี่ {req.requested_data.car_license_no || '-'})
+                              </Text>
+                            </View>
+                          )}
                         </View>
 
                         {/* Bank Diff */}
