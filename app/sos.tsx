@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
@@ -77,7 +77,20 @@ export default function SosEmergencyScreen() {
   const [pinLat, setPinLat] = useState(coords.lat);
   const [pinLng, setPinLng] = useState(coords.lng);
   const [pinAddr, setPinAddr] = useState(locationName);
+  const hasManuallyMovedPinRef = useRef(false);
   const [confirmModalVisible, setConfirmModalVisible] = useState(false);
+
+  // Sync live GPS coordinates into SOS pin until user manually drags the pin
+  useEffect(() => {
+    if (hasManuallyMovedPinRef.current) return;
+    if (Number.isFinite(coords?.lat) && Number.isFinite(coords?.lng)) {
+      setPinLat(coords.lat);
+      setPinLng(coords.lng);
+    }
+    if (locationName) {
+      setPinAddr(locationName);
+    }
+  }, [coords?.lat, coords?.lng, locationName]);
 
   // Active SOS Session
   const [activeIncident, setActiveIncident] = useState<SosIncidentRecord | null>(null);
@@ -461,6 +474,7 @@ export default function SosEmergencyScreen() {
               addressLabel={pinAddr}
               height={170}
               onPinChange={({ lat, lng, addressText }) => {
+                hasManuallyMovedPinRef.current = true;
                 setPinLat(lat);
                 setPinLng(lng);
                 if (addressText) setPinAddr(addressText);

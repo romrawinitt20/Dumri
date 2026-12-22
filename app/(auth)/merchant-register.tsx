@@ -17,6 +17,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { pickImageWithSourceChoice } from '../../src/utils/imagePickerHelper';
 import { IMAGE_UPLOAD_SPECS } from '../../src/utils/imageCompression';
 import { useRouter } from 'expo-router';
+import { supabase } from '../../src/lib/supabase';
 import { useAuth, type OAuthProviderKey } from '../../src/context/AuthContext';
 import { getFreshDeviceGps } from '../../src/utils/userLocation';
 import { showAlert } from '../../src/utils/alert';
@@ -211,6 +212,62 @@ export default function MerchantRegisterScreen() {
   const [helpGuideVisible, setHelpGuideVisible] = useState(false);
 
   const [loading, setLoading] = useState(false);
+  const [revisionReason, setRevisionReason] = useState<string | null>(null);
+  const prefilledMerchantRef = useRef(false);
+
+  // Prefill existing merchant application data + admin revision reason when returning from pending-approval.tsx
+  useEffect(() => {
+    if (!isOAuthLinked || !profile?.id || prefilledMerchantRef.current) return;
+    prefilledMerchantRef.current = true;
+    let active = true;
+    (async () => {
+      try {
+        const [{ data: statusData }, { data: mpRow }] = await Promise.all([
+          supabase.rpc('fn_my_application_status'),
+          supabase
+            .from('merchant_profiles')
+            .select(
+              'shop_name, category, description, address_text, lat, lng, prep_time_min, bank_name, bank_account, bank_account_name, national_id, cover_image_url, id_card_photo_url, passbook_photo_url, business_type'
+            )
+            .eq('user_id', profile.id)
+            .maybeSingle(),
+        ]);
+        if (!active) return;
+        const stRow = Array.isArray(statusData) ? statusData[0] : statusData;
+        if (stRow?.application_revision_reason) {
+          setRevisionReason(String(stRow.application_revision_reason));
+        }
+        if (mpRow) {
+          const bType = mpRow.business_type === 'laundry' ? 'laundry' : 'food';
+          setBusinessType((prev) => prev || bType);
+          if (mpRow.shop_name) setShopName((prev) => prev || String(mpRow.shop_name));
+          if (mpRow.category) setCategory((prev) => prev || String(mpRow.category));
+          if (mpRow.description) setDescription((prev) => prev || String(mpRow.description));
+          if (Number(mpRow.prep_time_min) > 0) setPrepTimeMin(Number(mpRow.prep_time_min));
+          if (mpRow.address_text) setAddressText((prev) => prev || String(mpRow.address_text));
+          if (Number.isFinite(Number(mpRow.lat)) && Number(mpRow.lat) !== 0) {
+            setLat(String(mpRow.lat));
+          }
+          if (Number.isFinite(Number(mpRow.lng)) && Number(mpRow.lng) !== 0) {
+            setLng(String(mpRow.lng));
+            setIsPinConfirmed(true);
+          }
+          if (mpRow.bank_name) setSelectedBank(String(mpRow.bank_name));
+          if (mpRow.bank_account) setBankAccount((prev) => prev || String(mpRow.bank_account));
+          if (mpRow.bank_account_name) setBankAccountName((prev) => prev || String(mpRow.bank_account_name));
+          if (mpRow.national_id) setNationalId((prev) => prev || String(mpRow.national_id));
+          if (mpRow.cover_image_url) setStorefrontPhoto((prev) => prev || String(mpRow.cover_image_url));
+          if (mpRow.id_card_photo_url) setIdCardPhoto((prev) => prev || String(mpRow.id_card_photo_url));
+          if (mpRow.passbook_photo_url) setPassbookPhoto((prev) => prev || String(mpRow.passbook_photo_url));
+        }
+      } catch (prefillErr) {
+        console.warn('Merchant revision prefill note:', prefillErr);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [isOAuthLinked, profile?.id]);
 
   useEffect(() => {
     if (businessType !== 'laundry' || !hasValidCoords) {
@@ -665,6 +722,30 @@ export default function MerchantRegisterScreen() {
                 <Text style={styles.sectionSub}>ผูกบัญชี Google/Facebook หรือกรอกข้อมูลเจ้าของร้านด้านล่าง</Text>
               </View>
             </View>
+
+            {revisionReason ? (
+              <View
+                style={{
+                  backgroundColor: '#FFFBEB',
+                  borderWidth: 1.5,
+                  borderColor: '#F59E0B',
+                  borderRadius: 12,
+                  padding: 12,
+                  marginBottom: 14,
+                  gap: 4,
+                }}
+              >
+                <Text style={{ fontSize: 13.5, fontWeight: '900', color: '#B45309' }}>
+                  📝 รายการที่แอดมินขอให้แก้ไขเอกสาร
+                </Text>
+                <Text style={{ fontSize: 12.5, color: '#78350F', lineHeight: 18 }}>
+                  {revisionReason}
+                </Text>
+                <Text style={{ fontSize: 11.5, color: '#92400E', marginTop: 2 }}>
+                  ระบบดึงข้อมูลเดิมของคุณมาให้แล้ว แก้ไขเฉพาะส่วนที่ต้องการแล้วกดส่งตรวจสอบอีกครั้งได้เลยครับ
+                </Text>
+              </View>
+            ) : null}
 
             {isOAuthLinked ? (
               <View style={styles.oauthLinkedCard}>

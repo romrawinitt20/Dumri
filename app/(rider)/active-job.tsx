@@ -23,7 +23,6 @@ import { StorageUploadService } from '../../src/services/storageUploadService';
 import { ClaimsAccountingService } from '../../src/services/claimsAccountingService';
 import { DemoStore, DemoOrder } from '../../src/services/demoStore';
 import { FleetService, DispatchMessage, FleetRider } from '../../src/services/fleetService';
-import { RiderSlaService, DEFAULT_RIDER_SLA_CONFIG } from '../../src/services/riderSlaService';
 import { useOrderRealtime } from '../../src/hooks/useOrderRealtime';
 import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
 import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
@@ -130,51 +129,7 @@ export default function RiderActiveJobScreen() {
     return () => clearInterval(waitTimer);
   }, [isWaitingAtDropoff]);
 
-  // SLA & Pickup Latency Monitoring (Major Platform Reference with Dumri Business Rules)
-  const [slaTimeElapsedMinutes, setSlaTimeElapsedMinutes] = useState<number>(2.5);
-  const [slaStationary, setSlaStationary] = useState<boolean>(true);
-  const [showSlaPolicyModal, setShowSlaPolicyModal] = useState<boolean>(false);
-  const [isReassigning, setIsReassigning] = useState<boolean>(false);
-
-  // Evaluate SLA Status Dynamically
-  const slaEvaluation = useMemo(() => {
-    if (!activeOrder || activeOrder.status !== 'rider_assigned') return null;
-    return RiderSlaService.evaluatePickupLatency(
-      slaTimeElapsedMinutes,
-      slaStationary ? 10 : 350,
-      DEFAULT_RIDER_SLA_CONFIG
-    );
-  }, [activeOrder?.status, slaTimeElapsedMinutes, slaStationary]);
-
-  const handleAutoReassignOrder = async () => {
-    if (!activeOrder || !riderId) return;
-    try {
-      setIsReassigning(true);
-      const shopLat = activeOrder.pickup_lat || 16.9688;
-      const shopLng = activeOrder.pickup_lng || 103.2185;
-
-      const result = await FleetService.autoReassignOrder(
-        activeOrder.order_no || activeOrder.id,
-        riderId,
-        { lat: shopLat, lng: shopLng },
-        'ไรเดอร์ไม่เคลื่อนที่เข้าหาร้านเกินกำหนด SLA 5 นาที'
-      );
-
-      if (result.success) {
-        showAlert(
-          '⚡ ตัดงานและส่งต่อให้ไรเดอร์ที่ใกล้ที่สุดแล้ว',
-          `${result.message}\n\nระบบจัดส่งงานให้อัตโนมัติตามระยะทางที่ใกล้ร้านที่สุด เพื่อรักษาความสดใหม่ของอาหาร`,
-          [{ text: 'ตกลง', onPress: () => loadActiveJobs() }]
-        );
-      } else {
-        showAlert('แจ้งเตือน SLA', result.message);
-      }
-    } catch (err: any) {
-      showAlert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถตัดงานได้');
-    } finally {
-      setIsReassigning(false);
-    }
-  };
+  // Server-side SLA monitoring runs authoritatively every 2 min via pg_cron (`dumri-rider-sla-reassign-2m` -> `fn_auto_reassign_stale_rider_orders`)
 
   // Request camera and media permissions when loading rider active job screen
   useEffect(() => {
@@ -362,20 +317,24 @@ export default function RiderActiveJobScreen() {
       ) {
         return;
       }
+      const nowIso = new Date().toISOString();
+      try {
+        await supabase.rpc('fn_rider_notify_approaching', { p_order_id: orderId });
+      } catch {}
       await DemoStore.updateOrderStatus(orderId, 'delivering', {
         is_approaching: true,
-        approaching_at: new Date().toISOString(),
+        approaching_at: nowIso,
       });
 
       setActiveOrder((prev: any) =>
         prev && prev.id === orderId
-          ? { ...prev, is_approaching: true, approaching_at: new Date().toISOString() }
+          ? { ...prev, is_approaching: true, approaching_at: nowIso }
           : prev
       );
       setActiveOrders((prevList: any[]) =>
         prevList.map((o) =>
           o.id === orderId
-            ? { ...o, is_approaching: true, approaching_at: new Date().toISOString() }
+            ? { ...o, is_approaching: true, approaching_at: nowIso }
             : o
         )
       );
@@ -1007,9 +966,13 @@ export default function RiderActiveJobScreen() {
     if (['delivered', 'cancelled', 'merchant_rejected'].includes(activeOrder.status)) return;
     try {
       setUpdating(true);
+      const nowIso = new Date().toISOString();
+      try {
+        await supabase.rpc('fn_rider_notify_approaching', { p_order_id: activeOrder.id });
+      } catch {}
       await DemoStore.updateOrderStatus(activeOrder.id, 'delivering', {
         is_approaching: true,
-        approaching_at: new Date().toISOString(),
+        approaching_at: nowIso,
       });
 
       showQuickToast('ส่งสัญญาณแจ้งลูกค้าแล้วว่าใกล้ถึงในอีก 2 นาที ✓', 'success', 2200);

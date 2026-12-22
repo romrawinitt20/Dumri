@@ -25,11 +25,30 @@ export interface RiderCreditTopupRequest {
   slip_hash?: string;
   bank_trans_ref?: string | null;
   status: 'pending' | 'approved' | 'rejected';
+  verification_mode?: 'auto_slipok' | 'auto_easyslip' | 'manual_admin' | string;
+  verified_provider?: string | null;
+  reviewer_name?: string | null;
   reject_reason?: string | null;
   reviewed_by?: number | null;
   reviewed_at?: string | null;
   wallet_tx_id?: number | null;
   created_at: string;
+}
+
+export interface RiderTopupHistorySummary {
+  todayAmount: number;
+  todayCount: number;
+  monthAmount: number;
+  monthCount: number;
+  yearAmount: number;
+  yearCount: number;
+  pendingCount: number;
+  pendingAmount: number;
+  approvedCount: number;
+  approvedAmount: number;
+  rejectedCount: number;
+  autoVerifiedCount: number;
+  manualApprovedCount: number;
 }
 
 export interface PlatformPromptPayTarget {
@@ -314,11 +333,47 @@ export class RiderCreditWalletService {
   }
 
   static async listTopupRequests(status?: 'pending' | 'approved' | 'rejected'): Promise<RiderCreditTopupRequest[]> {
-    const res = await callAccountWalletApi<{ ok: true; items: RiderCreditTopupRequest[] }>({
+    const res = await this.listTopupHistory({ status });
+    return res.items;
+  }
+
+  static async listTopupHistory(params?: {
+    status?: 'all' | 'pending' | 'approved' | 'rejected';
+    year?: number;
+    month?: number;
+    search?: string;
+    limit?: number;
+  }): Promise<{ items: RiderCreditTopupRequest[]; summary: RiderTopupHistorySummary }> {
+    const res = await callAccountWalletApi<{
+      ok: true;
+      items: RiderCreditTopupRequest[];
+      summary?: RiderTopupHistorySummary;
+    }>({
       action: 'list_rider_credit_topups',
-      ...(status ? { status } : {}),
+      ...(params?.status && params.status !== 'all' ? { status: params.status } : {}),
+      ...(params?.year ? { year: params.year } : {}),
+      ...(params?.month ? { month: params.month } : {}),
+      ...(params?.search ? { search: params.search } : {}),
+      limit: params?.limit || 150,
     });
-    return res.items || [];
+    return {
+      items: res.items || [],
+      summary: res.summary || {
+        todayAmount: 0,
+        todayCount: 0,
+        monthAmount: 0,
+        monthCount: 0,
+        yearAmount: 0,
+        yearCount: 0,
+        pendingCount: 0,
+        pendingAmount: 0,
+        approvedCount: 0,
+        approvedAmount: 0,
+        rejectedCount: 0,
+        autoVerifiedCount: 0,
+        manualApprovedCount: 0,
+      },
+    };
   }
 
   static async reviewTopupRequest(params: {

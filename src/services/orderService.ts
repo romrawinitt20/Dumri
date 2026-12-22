@@ -753,6 +753,59 @@ export async function getOrderRefundStatus(orderId: number | string): Promise<{
   return data as any;
 }
 
+export interface AdminRefundRequestItem {
+  refund_id: number;
+  order_id: number;
+  order_no: string | null;
+  order_status?: string | null;
+  shop_name?: string | null;
+  payment_id: number;
+  payment_method?: string | null;
+  customer_id: number;
+  customer_name: string;
+  customer_phone?: string | null;
+  amount: number;
+  reason: string;
+  refund_status: 'requested' | 'refunded' | 'rejected' | string;
+  requested_at: string;
+  resolved_at?: string | null;
+  resolved_by?: number | null;
+  resolved_by_name?: string | null;
+  external_reference?: string | null;
+  admin_note?: string | null;
+}
+
+export async function listAdminRefundRequests(
+  status?: 'all' | 'requested' | 'refunded' | 'rejected',
+  limit: number = 100
+): Promise<AdminRefundRequestItem[]> {
+  const { data, error } = await supabase.rpc('fn_admin_list_refund_requests_v2', {
+    p_status: status && status !== 'all' ? status : null,
+    p_limit: Math.max(1, Math.min(200, limit)),
+  });
+  if (error) {
+    throw new Error(error.message || 'ไม่สามารถโหลดรายการคำขอคืนเงินได้');
+  }
+  return Array.isArray(data) ? (data as AdminRefundRequestItem[]) : [];
+}
+
+export async function resolveAdminRefundRequest(params: {
+  refundId: number;
+  refunded: boolean;
+  externalReference?: string;
+  note?: string;
+}): Promise<void> {
+  const { error } = await supabase.rpc('fn_admin_resolve_refund', {
+    p_refund_id: params.refundId,
+    p_refunded: params.refunded,
+    p_external_reference: params.externalReference?.trim() || null,
+    p_note: params.note?.trim() || null,
+  });
+  if (error) {
+    throw new Error(error.message || 'ไม่สามารถดำเนินการคำขอคืนเงินได้');
+  }
+}
+
 export interface PlaceServiceOrderPayload {
   serviceType: 'ride' | 'parcel' | 'mart';
   vehicleType: 'motorcycle' | 'car';

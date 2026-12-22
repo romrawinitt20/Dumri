@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -14,6 +14,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
+import { supabase } from '../../src/lib/supabase';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { pickImageWithSourceChoice } from '../../src/utils/imagePickerHelper';
 import {
@@ -187,6 +188,56 @@ export default function RiderRegisterScreen() {
 
   // UI State
   const [submitting, setSubmitting] = useState(false);
+  const [revisionReason, setRevisionReason] = useState<string | null>(null);
+  const prefilledRiderRef = useRef(false);
+
+  // Prefill existing rider application data + admin revision reason when returning from pending-approval.tsx
+  useEffect(() => {
+    if (!isOAuthLinked || !profile?.id || prefilledRiderRef.current) return;
+    prefilledRiderRef.current = true;
+    let active = true;
+    (async () => {
+      try {
+        const [{ data: statusData }, { data: rpRow }] = await Promise.all([
+          supabase.rpc('fn_my_application_status'),
+          supabase
+            .from('rider_profiles')
+            .select(
+              'national_id, license_no, vehicle_type, vehicle_plate, vehicle_model, zone_id, bank_name, bank_account, bank_account_name, id_card_photo_url, driver_license_photo_url, vehicle_photo_url, passbook_photo_url'
+            )
+            .eq('user_id', profile.id)
+            .maybeSingle(),
+        ]);
+        if (!active) return;
+        const stRow = Array.isArray(statusData) ? statusData[0] : statusData;
+        if (stRow?.application_revision_reason) {
+          setRevisionReason(String(stRow.application_revision_reason));
+        }
+        if (rpRow) {
+          if (rpRow.national_id) setNationalId((prev) => prev || String(rpRow.national_id));
+          if (rpRow.license_no) setLicenseNo((prev) => prev || String(rpRow.license_no));
+          if (rpRow.vehicle_type === 'motorcycle' || rpRow.vehicle_type === 'car' || rpRow.vehicle_type === 'dual') {
+            setVehicleType(rpRow.vehicle_type);
+          }
+          if (rpRow.vehicle_plate) setVehiclePlate((prev) => prev || String(rpRow.vehicle_plate));
+          if (rpRow.vehicle_model) setVehicleModel((prev) => prev || String(rpRow.vehicle_model));
+          if (Number(rpRow.zone_id) > 0) setZoneId(Number(rpRow.zone_id));
+          if (rpRow.bank_name) setSelectedBank(String(rpRow.bank_name));
+          if (rpRow.bank_account) setBankAccount((prev) => prev || String(rpRow.bank_account));
+          if (rpRow.bank_account_name) setBankAccountName((prev) => prev || String(rpRow.bank_account_name));
+          if (rpRow.id_card_photo_url) setIdCardPhoto((prev) => prev || String(rpRow.id_card_photo_url));
+          if (rpRow.driver_license_photo_url) setDriverLicensePhoto((prev) => prev || String(rpRow.driver_license_photo_url));
+          if (rpRow.vehicle_photo_url) setVehiclePhoto((prev) => prev || String(rpRow.vehicle_photo_url));
+          if (rpRow.passbook_photo_url) setPassbookPhoto((prev) => prev || String(rpRow.passbook_photo_url));
+        }
+      } catch (prefillErr) {
+        console.warn('Rider revision prefill note:', prefillErr);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [isOAuthLinked, profile?.id]);
 
   // Automatic GPS Detection on Mount (จับตำแหน่งที่อยู่ตาม GPS ก่อน)
   useEffect(() => {
@@ -558,6 +609,30 @@ export default function RiderRegisterScreen() {
                 <Text style={styles.sectionSub}>ผูกบัญชี Google/Facebook หรือกรอกข้อมูลผู้สมัครด้านล่าง</Text>
               </View>
             </View>
+
+            {revisionReason ? (
+              <View
+                style={{
+                  backgroundColor: '#FFFBEB',
+                  borderWidth: 1.5,
+                  borderColor: '#F59E0B',
+                  borderRadius: 12,
+                  padding: 12,
+                  marginBottom: 14,
+                  gap: 4,
+                }}
+              >
+                <Text style={{ fontSize: 13.5, fontWeight: '900', color: '#B45309' }}>
+                  📝 รายการที่แอดมินขอให้แก้ไขเอกสาร
+                </Text>
+                <Text style={{ fontSize: 12.5, color: '#78350F', lineHeight: 18 }}>
+                  {revisionReason}
+                </Text>
+                <Text style={{ fontSize: 11.5, color: '#92400E', marginTop: 2 }}>
+                  ระบบดึงข้อมูลเดิมของคุณมาให้แล้ว แก้ไขเฉพาะส่วนที่ต้องการแล้วกดส่งตรวจสอบอีกครั้งได้เลยครับ
+                </Text>
+              </View>
+            ) : null}
 
             {isOAuthLinked ? (
               <View style={styles.oauthLinkedCard}>

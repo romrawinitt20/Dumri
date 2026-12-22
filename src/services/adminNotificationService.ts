@@ -21,6 +21,9 @@ export type AdminNotificationType =
   | 'rider_change_request'
   | 'payment_slip'
   | 'withdrawal_request'
+  | 'rider_credit_topup'
+  | 'refund_request'
+  | 'sos_incident'
   | 'complaint_ticket'
   | 'rider_document_expired'
   | 'general';
@@ -62,8 +65,11 @@ export function getRequiredCapabilityForNotificationType(
 ): AdminCapability {
   switch (type) {
     case 'withdrawal_request':
+    case 'rider_credit_topup':
+    case 'refund_request':
       return 'approve_withdrawals';
     case 'complaint_ticket':
+    case 'sos_incident':
       return 'handle_complaints';
     case 'general':
       return 'view_overview';
@@ -816,6 +822,7 @@ export class AdminNotificationService {
 
   /**
    * Retrieve notifications strictly scoped to a specific signed-in admin (Super Admin sees all).
+   * Merges real Supabase `public.notifications` rows with any local fallback alerts.
    */
   static async getNotificationsForAdmin(
     admin: AdminAccountRecord | null | undefined,
@@ -826,8 +833,8 @@ export class AdminNotificationService {
     }
     const useSuperAdminZoneFilter =
       admin.sub_role === 'super_admin' && Boolean(zoneFilter && zoneFilter.mode !== 'all');
-    const all = await this.getNotifications();
-    return all
+    const localAll = await this.getNotifications();
+    const scopedLocal = localAll
       .filter((n) => {
         if (!isNotificationVisibleToAdmin(admin, n)) return false;
         if (
@@ -842,6 +849,72 @@ export class AdminNotificationService {
         ...n,
         is_read: isNotificationReadForAdmin(admin, n),
       }));
+
+    let serverNotifs: AdminNotification[] = [];
+    try {
+      const { data, error } = await supabase
+        .from('notifications')
+        .select('id, user_id, type, title, body, order_id, data, is_read, created_at')
+        .eq('user_id', admin.user_id)
+        .order('created_at', { ascending: false })
+        .limit(60);
+
+      if (!error && Array.isArray(data)) {
+        serverNotifs = data.map((row: any) => {
+          const nd = row.data && typeof row.data === 'object' ? row.data : {};
+          const ev = String(nd.event || '').toLowerCase();
+          let mappedType: AdminNotificationType = 'general';
+          let defaultAction = '/(admin)';
+          if (ev.includes('topup') || ev.includes('credit')) {
+            mappedType = 'rider_credit_topup';
+            defaultAction = '/(admin)/ledger?tab=rider_topups';
+          } else if (ev.includes('refund')) {
+            mappedType = 'refund_request';
+            defaultAction = '/(admin)/ledger?tab=refunds';
+          } else if (ev.includes('sos')) {
+            mappedType = 'sos_incident';
+            defaultAction = '/(admin)/community-sos';
+          } else if (ev.includes('complaint') || row.type === 'complaint') {
+            mappedType = 'complaint_ticket';
+            defaultAction = '/(admin)/complaints';
+          } else if (ev.includes('merchant_application')) {
+            mappedType = 'merchant_registration';
+            defaultAction = '/(admin)/verify?tab=merchants';
+          } else if (ev.includes('rider_application')) {
+            mappedType = 'rider_registration';
+            defaultAction = '/(admin)/verify?tab=riders';
+          } else if (ev.includes('withdrawal')) {
+            mappedType = 'withdrawal_request';
+            defaultAction = '/(admin)/verify?tab=withdrawals';
+          } else if (row.type === 'payment') {
+            mappedType = 'payment_slip';
+            defaultAction = '/(admin)/verify?tab=slips';
+          }
+
+          return {
+            id: `db_${row.id}`,
+            type: mappedType,
+            required_capability: getRequiredCapabilityForNotificationType(mappedType),
+            title: String(row.title || 'แจ้งเตือนระบบ DUMRI'),
+            body: String(row.body || ''),
+            data: { ...nd, db_notification_id: row.id, order_id: row.order_id },
+            target_admin_ids: [admin.user_id],
+            read_by_admin_ids: row.is_read ? [admin.user_id] : [],
+            created_at: String(row.created_at || new Date().toISOString()),
+            is_read: Boolean(row.is_read),
+            action_url: String(nd.action_url || defaultAction),
+          };
+        });
+      }
+    } catch {}
+
+    const seenServerKeys = new Set(serverNotifs.map((n) => `${n.title}|${n.body}`));
+    const merged = [
+      ...serverNotifs,
+      ...scopedLocal.filter((l) => !seenServerKeys.has(`${l.title}|${l.body}`)),
+    ].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+
+    return merged.slice(0, 80);
   }
 
   /**
@@ -957,7 +1030,15 @@ export class AdminNotificationService {
    */
   static async markAllAsReadForAdmin(admin: AdminAccountRecord | null | undefined): Promise<void> {
     if (!admin) return;
+    try {
+      await supabase
+        .from('notifications')
+        .update({ is_read: true })
+        .eq('user_id', admin.user_id)
+        .eq('is_read', false);
+    } catch {}
     await this.markMatchingAsReadForAdmin(admin, (n) => isNotificationVisibleToAdmin(admin, n));
+    this.emitChange();
   }
 
   /**
@@ -968,9 +1049,24 @@ export class AdminNotificationService {
     ids: string[]
   ): Promise<number> {
     if (!admin || !Array.isArray(ids) || ids.length === 0) return 0;
+    const dbIds = ids
+      .filter((id) => id.startsWith('db_'))
+      .map((id) => Number(id.slice(3)))
+      .filter((n) => Number.isFinite(n) && n > 0);
+    if (dbIds.length > 0) {
+      try {
+        await supabase
+          .from('notifications')
+          .update({ is_read: true })
+          .eq('user_id', admin.user_id)
+          .in('id', dbIds);
+      } catch {}
+    }
     const idSet = new Set(ids.filter(Boolean));
     if (idSet.size === 0) return 0;
-    return await this.markMatchingAsReadForAdmin(admin, (n) => idSet.has(n.id));
+    const changed = await this.markMatchingAsReadForAdmin(admin, (n) => idSet.has(n.id));
+    if (dbIds.length > 0 && changed === 0) this.emitChange();
+    return changed + dbIds.length;
   }
 
   /**

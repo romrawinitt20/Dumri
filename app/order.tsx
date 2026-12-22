@@ -1007,7 +1007,7 @@ export default function OrderTrackingScreen() {
                   ? tr('✅ โอนเงินคืนเข้าบัญชีของคุณเรียบร้อยแล้ว', '✅ Your refund has been transferred.')
                   : refundStatus === 'approved'
                   ? tr('✅ แอดมินอนุมัติคืนเงินแล้ว กำลังโอนเงินคืนให้คุณ', '✅ Refund approved — transfer in progress.')
-                  : refundStatus === 'pending'
+                  : refundStatus === 'requested' || refundStatus === 'pending'
                   ? tr('⏳ ระบบส่งคำขอคืนเงินให้แอดมินแล้ว กำลังตรวจสอบและโอนคืนโดยเร็ว', '⏳ Refund request submitted — admin is reviewing.')
                   : refundStatus === 'rejected'
                   ? tr('⚠️ คำขอคืนเงินไม่ผ่านเกณฑ์ กรุณาติดต่อแอดมินผ่านแชทศูนย์ช่วยเหลือ', '⚠️ Refund request declined — please contact support.')

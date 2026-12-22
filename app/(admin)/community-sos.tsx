@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  Image,
+  Modal,
   ScrollView,
   StyleSheet,
   Text,
@@ -8,7 +10,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useAuth } from '../../src/context/AuthContext';
 import { getDefaultAdminRoute } from '../../src/utils/adminRoleGuard';
 import {
@@ -35,6 +37,7 @@ import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
  */
 export default function AdminCommunitySosOversightScreen() {
   const router = useRouter();
+  const routeParams = useLocalSearchParams<{ tab?: string }>();
   const { adminAccess } = useAuth();
   const bottomPad = useSafeSheetPadding(20);
   const isSuperAdmin = adminAccess?.sub_role === 'super_admin';
@@ -43,15 +46,23 @@ export default function AdminCommunitySosOversightScreen() {
 
   const canManageSos = canComplaints || isSuperAdmin;
   const hasAnyAccess = canVerify || canManageSos;
+  const initialTabParam = Array.isArray(routeParams.tab) ? routeParams.tab[0] : routeParams.tab;
   const [activeTab, setActiveTab] = useState<'providers' | 'sos'>(
-    canVerify ? 'providers' : 'sos'
+    initialTabParam === 'sos' && canManageSos ? 'sos' : canVerify ? 'providers' : 'sos'
   );
   const [providerFilter, setProviderFilter] = useState<string>('pending');
   const [providers, setProviders] = useState<AdminCommunityProviderRow[]>([]);
   const [incidents, setIncidents] = useState<SosIncidentRecord[]>([]);
   const [signedUrls, setSignedUrls] = useState<Record<string, string>>({});
+  const [previewPhotoUrl, setPreviewPhotoUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<number | null>(null);
+
+  useEffect(() => {
+    const raw = Array.isArray(routeParams.tab) ? routeParams.tab[0] : routeParams.tab;
+    if (raw === 'sos' && canManageSos) setActiveTab('sos');
+    else if (raw === 'providers' && canVerify) setActiveTab('providers');
+  }, [routeParams.tab, canManageSos, canVerify]);
 
   // Rule 43 Print Evidence Modal
   const [printIncident, setPrintIncident] = useState<SosIncidentRecord | null>(null);
@@ -85,6 +96,19 @@ export default function AdminCommunitySosOversightScreen() {
               if (u) setSignedUrls((prev) => ({ ...prev, [p.training_cert_path!]: u }));
             })
             .catch(() => {});
+        }
+      }
+      for (const inc of sosList) {
+        if (inc.photo_path && !signedUrls[inc.photo_path]) {
+          if (/^https?:\/\//i.test(inc.photo_path)) {
+            setSignedUrls((prev) => ({ ...prev, [inc.photo_path!]: inc.photo_path! }));
+          } else {
+            CommunityService.getSignedMediaUrl('community-sos-media', inc.photo_path)
+              .then((u) => {
+                if (u) setSignedUrls((prev) => ({ ...prev, [inc.photo_path!]: u }));
+              })
+              .catch(() => {});
+          }
         }
       }
     } finally {
@@ -137,6 +161,29 @@ export default function AdminCommunitySosOversightScreen() {
     } catch {
       setPrintTracks([]);
       setPrintIncident(inc);
+    }
+  };
+
+  const handleSosResponderAction = async (
+    inc: SosIncidentRecord,
+    action: 'accept' | 'arrive' | 'resolve'
+  ) => {
+    try {
+      setBusyId(inc.id);
+      await SosService.responderAction(inc.id, action);
+      await loadData();
+      showAlert(
+        action === 'accept'
+          ? '🚑 รับเคส SOS เรียบร้อย'
+          : action === 'arrive'
+          ? '📍 บันทึกถึงที่เกิดเหตุแล้ว'
+          : '✅ ปิดเคส SOS สำเร็จ',
+        `อัปเดตสถานะเคส ${inc.incident_code} และแจ้งเตือนผู้แจ้งเหตุแล้ว`
+      );
+    } catch (err: any) {
+      showAlert('ดำเนินการไม่สำเร็จ', err?.message || 'กรุณาลองใหม่');
+    } finally {
+      setBusyId(null);
     }
   };
 
@@ -452,6 +499,54 @@ export default function AdminCommunitySosOversightScreen() {
                     <Text style={styles.redBadge}>⏱️ เกิน 2 นาที ขยายรัศมีค้นหาเป็น 30 กม. แล้ว</Text>
                   )}
 
+                  {inc.photo_path && signedUrls[inc.photo_path] ? (
+                    <TouchableOpacity
+                      onPress={() => setPreviewPhotoUrl(signedUrls[inc.photo_path!])}
+                      activeOpacity={0.85}
+                      style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 4 }}
+                    >
+                      <SafeRemoteImage
+                        uri={signedUrls[inc.photo_path]}
+                        style={styles.docThumb}
+                      />
+                      <Text style={{ fontSize: 12, color: '#2563EB', fontWeight: '700' }}>
+                        🖼️ แตะเพื่อดูภาพหลักฐานจุดเกิดเหตุเต็มจอ
+                      </Text>
+                    </TouchableOpacity>
+                  ) : null}
+
+                  {canManageSos && ['open', 'accepted', 'arrived'].includes(inc.status) && (
+                    <View style={styles.actionRow}>
+                      {inc.status === 'open' && (
+                        <TouchableOpacity
+                          style={styles.approveBtn}
+                          disabled={busyId === inc.id}
+                          onPress={() => handleSosResponderAction(inc, 'accept')}
+                        >
+                          <Text style={styles.approveBtnText}>🚑 รับเคส</Text>
+                        </TouchableOpacity>
+                      )}
+                      {inc.status === 'accepted' && (
+                        <TouchableOpacity
+                          style={[styles.approveBtn, { backgroundColor: '#0284C7' }]}
+                          disabled={busyId === inc.id}
+                          onPress={() => handleSosResponderAction(inc, 'arrive')}
+                        >
+                          <Text style={styles.approveBtnText}>📍 ถึงจุดเกิดเหตุ</Text>
+                        </TouchableOpacity>
+                      )}
+                      {(inc.status === 'accepted' || inc.status === 'arrived') && (
+                        <TouchableOpacity
+                          style={[styles.approveBtn, { backgroundColor: '#15803D' }]}
+                          disabled={busyId === inc.id}
+                          onPress={() => handleSosResponderAction(inc, 'resolve')}
+                        >
+                          <Text style={styles.approveBtnText}>✅ ปิดเคสช่วยเหลือแล้ว</Text>
+                        </TouchableOpacity>
+                      )}
+                    </View>
+                  )}
+
                   <View style={styles.actionRow}>
                     <TouchableOpacity
                       style={styles.pdfBtn}
@@ -495,6 +590,42 @@ export default function AdminCommunitySosOversightScreen() {
         incident={printIncident}
         tracks={printTracks}
       />
+
+      {/* Fullscreen SOS Scene Photo Modal */}
+      <Modal
+        visible={Boolean(previewPhotoUrl)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setPreviewPhotoUrl(null)}
+      >
+        <View
+          style={{
+            flex: 1,
+            backgroundColor: 'rgba(15,23,42,0.85)',
+            justifyContent: 'center',
+            padding: 20,
+          }}
+        >
+          <View style={{ backgroundColor: '#FFFFFF', borderRadius: 16, padding: 14, gap: 10 }}>
+            <Text style={{ fontSize: 15, fontWeight: '800', color: '#0F172A' }}>
+              🖼️ ภาพหลักฐานจุดเกิดเหตุ SOS
+            </Text>
+            {previewPhotoUrl ? (
+              <Image
+                source={{ uri: previewPhotoUrl }}
+                style={{ width: '100%', height: 360, borderRadius: 10, backgroundColor: '#F1F5F9' }}
+                resizeMode="contain"
+              />
+            ) : null}
+            <TouchableOpacity
+              onPress={() => setPreviewPhotoUrl(null)}
+              style={{ backgroundColor: '#0F172A', paddingVertical: 11, borderRadius: 10, alignItems: 'center' }}
+            >
+              <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>ปิดภาพ</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }

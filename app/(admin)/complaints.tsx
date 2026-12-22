@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Image,
   Linking,
   Modal,
   Platform,
@@ -98,6 +99,7 @@ export default function AdminComplaintsScreen() {
 
   // Create Ticket Modal (Support Admin logs hotline issue)
   const [createVisible, setCreateVisible] = useState(false);
+  const [previewEvidenceImage, setPreviewEvidenceImage] = useState<string | null>(null);
   const [newSubject, setNewSubject] = useState('');
   const [newDetail, setNewDetail] = useState('');
   const [newCategory, setNewCategory] = useState<ComplaintCategory>('wrong_order');
@@ -809,6 +811,28 @@ export default function AdminComplaintsScreen() {
               <ScrollView style={{ maxHeight: 460 }}>
                 <Text style={styles.modalDetail}>{selectedTicket.detail}</Text>
 
+                {/* Attached Evidence Photos */}
+                {Array.isArray(selectedTicket.images) && selectedTicket.images.length > 0 && (
+                  <View style={{ marginBottom: 12 }}>
+                    <Text style={styles.modalSectionLabel}>ภาพหลักฐานประกอบเคส ({selectedTicket.images.length}):</Text>
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+                      {selectedTicket.images.map((imgUrl, idx) => (
+                        <TouchableOpacity
+                          key={`${imgUrl}-${idx}`}
+                          onPress={() => setPreviewEvidenceImage(imgUrl)}
+                          activeOpacity={0.85}
+                        >
+                          <Image
+                            source={{ uri: imgUrl }}
+                            style={{ width: 92, height: 92, borderRadius: 10, backgroundColor: '#E2E8F0' }}
+                            resizeMode="cover"
+                          />
+                        </TouchableOpacity>
+                      ))}
+                    </ScrollView>
+                  </View>
+                )}
+
                 {/* Quick Dial Panel inside Modal */}
                 <View style={styles.modalContactBox}>
                   <Text style={styles.modalSectionLabel}>สายด่วนประสานงานผู้เกี่ยวข้อง:</Text>
@@ -842,6 +866,23 @@ export default function AdminComplaintsScreen() {
                         {m.is_internal ? '[บันทึกภายในทีม] ' : ''}{m.sender_name} ({m.sender_role})
                       </Text>
                       <Text style={styles.msgBody}>{m.message}</Text>
+                      {Array.isArray((m as any).images) && (m as any).images.length > 0 && (
+                        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, marginTop: 6 }}>
+                          {((m as any).images as string[]).map((imgUrl, idx) => (
+                            <TouchableOpacity
+                              key={`${m.id}-img-${idx}`}
+                              onPress={() => setPreviewEvidenceImage(imgUrl)}
+                              activeOpacity={0.85}
+                            >
+                              <Image
+                                source={{ uri: imgUrl }}
+                                style={{ width: 72, height: 72, borderRadius: 8, backgroundColor: '#E2E8F0' }}
+                                resizeMode="cover"
+                              />
+                            </TouchableOpacity>
+                          ))}
+                        </ScrollView>
+                      )}
                       <Text style={styles.msgTime}>
                         {new Date(m.created_at).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })} น.
                       </Text>
@@ -964,6 +1005,37 @@ export default function AdminComplaintsScreen() {
 
       {/* Modal: Log New Hotline Ticket */}
       <Modal
+        visible={Boolean(previewEvidenceImage)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setPreviewEvidenceImage(null)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalBox, { paddingBottom: sheetBottomPad }]}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>🖼️ ภาพหลักฐานประกอบคำร้องเรียน</Text>
+              <TouchableOpacity onPress={() => setPreviewEvidenceImage(null)}>
+                <TabIcon name="close" size={22} color="#475569" />
+              </TouchableOpacity>
+            </View>
+            {previewEvidenceImage ? (
+              <Image
+                source={{ uri: previewEvidenceImage }}
+                style={{ width: '100%', height: 360, borderRadius: 10, backgroundColor: '#F1F5F9', marginVertical: 8 }}
+                resizeMode="contain"
+              />
+            ) : null}
+            <TouchableOpacity
+              style={{ backgroundColor: '#0F172A', paddingVertical: 11, borderRadius: 10, alignItems: 'center' }}
+              onPress={() => setPreviewEvidenceImage(null)}
+            >
+              <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>ปิดภาพ</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal
         visible={createVisible}
         transparent
         animationType="fade"
@@ -978,9 +1050,10 @@ export default function AdminComplaintsScreen() {
               </TouchableOpacity>
             </View>
             <ScrollView style={{ maxHeight: 460 }}>
-              <Text style={styles.fieldSubLabel}>หมวดหมู่ปัญหา:</Text>
-              <View style={styles.catChipsWrap}>
-                {(
+              <CompactSelectDropdown
+                label="หมวดหมู่ปัญหา"
+                title="เลือกหมวดหมู่ปัญหา"
+                options={(
                   [
                     'wrong_order',
                     'late_delivery',
@@ -988,22 +1061,17 @@ export default function AdminComplaintsScreen() {
                     'rider_behavior',
                     'merchant_behavior',
                     'payment',
+                    'app_bug',
+                    'other',
                   ] as ComplaintCategory[]
-                ).map((cat) => {
-                  const active = newCategory === cat;
-                  return (
-                    <TouchableOpacity
-                      key={cat}
-                      style={[styles.catChip, active && styles.catChipActive]}
-                      onPress={() => setNewCategory(cat)}
-                    >
-                      <Text style={[styles.catChipText, active && { color: '#000000', fontWeight: '800' }]}>
-                        {getComplaintCategoryLabel(cat)}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
+                ).map((cat) => ({
+                  label: getComplaintCategoryLabel(cat),
+                  value: cat,
+                }))}
+                value={newCategory}
+                onSelect={(v) => setNewCategory(v as ComplaintCategory)}
+                style={{ marginBottom: 10 }}
+              />
 
               <Text style={styles.fieldSubLabel}>หัวข้อปัญหา</Text>
               <TextInput

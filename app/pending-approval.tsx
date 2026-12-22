@@ -3,8 +3,14 @@ import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, Platform }
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useRouter } from 'expo-router';
+import { supabase } from '../src/lib/supabase';
 import { useAuth } from '../src/context/AuthContext';
-import { getUserNotifications, UserNotificationItem } from '../src/services/notificationService';
+import {
+  getUserNotifications,
+  subscribeToUserNotifications,
+  UserNotificationItem,
+} from '../src/services/notificationService';
+import { registerDevicePushToken } from '../src/services/pushTokenService';
 import { DumriBrandHeader } from '../src/components/DumriBrandHeader';
 import { ApplicationPrintModal, ApplicationPrintData } from '../src/components/ApplicationPrintModal';
 import { RiderProfileService } from '../src/services/riderProfileService';
@@ -15,15 +21,21 @@ export default function PendingApprovalScreen() {
   const { session, profile, loading, refreshProfile, signOut } = useAuth();
   const [refreshing, setRefreshing] = useState(false);
   const [notifications, setNotifications] = useState<UserNotificationItem[]>([]);
+  const [dbRevisionReason, setDbRevisionReason] = useState<string | null>(null);
+  const [dbLiveStatus, setDbLiveStatus] = useState<string | null>(null);
   const [showPrintModal, setShowPrintModal] = useState(false);
   const [printData, setPrintData] = useState<ApplicationPrintData | null>(null);
   const [loadingPrint, setLoadingPrint] = useState(false);
   const router = useRouter();
 
-  const isSuspended = profile?.status === 'suspended';
-  const isDisqualified = profile?.status === 'disqualified';
+  const effectiveStatus = dbLiveStatus || profile?.status || 'pending';
+  const isSuspended = effectiveStatus === 'suspended' || effectiveStatus === 'banned';
+  const isDisqualified = effectiveStatus === 'disqualified';
+  const effectiveRevisionReason = dbRevisionReason || profile?.rejection_reason || null;
   const isRejected =
-    (profile?.status === 'rejected' || profile?.status === 'needs_revision') &&
+    (Boolean(dbRevisionReason) ||
+      effectiveStatus === 'rejected' ||
+      effectiveStatus === 'needs_revision') &&
     !isDisqualified &&
     !isSuspended;
   const roleText =
@@ -41,15 +53,59 @@ export default function PendingApprovalScreen() {
     }
   }, [loading, session, profile, router, loginFallbackRoute]);
 
+  const syncApplicationStatusFromDb = async () => {
+    if (!profile?.id) return;
+    try {
+      const { data: appRes } = await supabase.rpc('fn_my_application_status');
+      if (appRes && typeof appRes === 'object' && (appRes as any).ok) {
+        const srvStatus = String((appRes as any).status || '');
+        const srvReason = (appRes as any).application_revision_reason
+          ? String((appRes as any).application_revision_reason).trim()
+          : null;
+        setDbLiveStatus(srvStatus || null);
+        setDbRevisionReason(srvReason);
+        if (Array.isArray((appRes as any).notifications) && (appRes as any).notifications.length > 0) {
+          setNotifications((appRes as any).notifications);
+        } else {
+          const fallbackNotifs = await getUserNotifications(profile.id);
+          setNotifications(fallbackNotifs);
+        }
+        if (srvStatus === 'active') {
+          await refreshProfile();
+          if (profile.role === 'merchant') router.replace('/(merchant)');
+          else if (profile.role === 'rider') router.replace('/(rider)');
+        }
+        return;
+      }
+    } catch {}
+    const notifs = await getUserNotifications(profile.id);
+    setNotifications(notifs);
+  };
+
   useEffect(() => {
-    if (profile?.id) {
-      getUserNotifications(profile.id).then(setNotifications);
+    if (!profile?.id) return;
+    void syncApplicationStatusFromDb();
+
+    // Register push token & listen for realtime approval/revision even while waiting on pending screen
+    if (profile.role === 'merchant' || profile.role === 'rider') {
+      void registerDevicePushToken(profile.id, profile.role);
     }
-  }, [profile?.id]);
+    const unsubNotifs = subscribeToUserNotifications(
+      profile.id,
+      () => {
+        void syncApplicationStatusFromDb();
+      },
+      { skipLocalNotification: false }
+    );
+    return () => {
+      unsubNotifs();
+    };
+  }, [profile?.id, profile?.role]);
 
   const handleCheckStatus = async () => {
     setRefreshing(true);
     try {
+      await syncApplicationStatusFromDb();
       const latestProfile = (await refreshProfile()) || profile;
       if (latestProfile?.id) {
         const notifs = await getUserNotifications(latestProfile.id);
@@ -168,9 +224,12 @@ export default function PendingApprovalScreen() {
           </View>
 
           {/* In-App Notification Alert Banner */}
-          {notifications.length > 0 && notifications[0].type === 'rejection' && (
+          {notifications.length > 0 &&
+            (notifications[0].type === 'rejection' ||
+              notifications[0].type === 'approval' ||
+              String((notifications[0] as any)?.data?.event || '').includes('revision')) && (
             <View style={styles.notifBanner}>
-              <Text style={styles.notifBannerTitle}>🔔 การแจ้งเตือนล่าสุดจากระบบ:</Text>
+              <Text style={styles.notifBannerTitle}>🔔 {notifications[0].title || 'การแจ้งเตือนล่าสุดจากระบบ:'}</Text>
               <Text style={styles.notifBannerText}>{notifications[0].body}</Text>
             </View>
           )}
@@ -190,7 +249,7 @@ export default function PendingApprovalScreen() {
                 {isDisqualified ? '❌ ข้อมูลการพิจารณา:' : '⚠️ รายละเอียดและเหตุผลจากผู้ดูแลระบบ:'}
               </Text>
               <Text style={styles.rejectionText}>
-                {profile?.rejection_reason ||
+                {effectiveRevisionReason ||
                   (isDisqualified
                     ? 'ไม่ผ่านคุณสมบัติตามเกณฑ์ที่ระบบกำหนด'
                     : 'เอกสารภาพถ่ายไม่ชัดเจน หรือข้อมูลไม่ครบถ้วน กรุณาถ่ายใหม่และแก้ไขข้อมูล')}

@@ -8,8 +8,14 @@ import {
   StyleSheet,
   ActivityIndicator,
   Platform,
+  Image,
+  ScrollView,
 } from 'react-native';
+import { useAuth } from '../context/AuthContext';
 import { showAlert } from '../utils/alert';
+import { CompactSelectDropdown } from './CompactSelectDropdown';
+import { pickImageWithSourceChoice } from '../utils/imagePickerHelper';
+import { StorageUploadService } from '../services/storageUploadService';
 import { ComplaintService, getComplaintCategoryLabel } from '../services/complaintService';
 import type { ComplaintCategory, ComplaintTicket } from '../types/database.types';
 
@@ -58,9 +64,12 @@ export function ReportIssueModal({
       ? 'merchant_behavior'
       : 'food_quality';
 
+  const { profile } = useAuth();
   const [category, setCategory] = useState<ComplaintCategory>(defaultCategory);
   const [subject, setSubject] = useState('');
   const [detail, setDetail] = useState('');
+  const [evidencePhotoUrl, setEvidencePhotoUrl] = useState<string | null>(null);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   // Available categories tailored to reporter role
@@ -108,7 +117,41 @@ export function ReportIssueModal({
     return getComplaintCategoryLabel(cat);
   };
 
+  const handlePickEvidence = async () => {
+    const uid = reporterId || profile?.id || 0;
+    if (!uid || uploadingPhoto) return;
+    try {
+      const asset = await pickImageWithSourceChoice({
+        title: 'แนบภาพหลักฐานปัญหา',
+        message: 'ถ่ายภาพหรือเลือกจากอัลบั้มเพื่อแนบประกอบเคสถึงแอดมิน',
+        preset: 'chat',
+        base64: true,
+        allowsEditing: false,
+      });
+      if (!asset?.uri) return;
+      setUploadingPhoto(true);
+      const storagePath = `${uid}/complaints/issue_${orderId || 'general'}_${Date.now()}.jpg`;
+      const uploadRes = await StorageUploadService.uploadImageToBucket({
+        bucket: 'delivery-proofs',
+        path: storagePath,
+        uri: asset.uri,
+        base64: asset.base64,
+        compressionPreset: 'chat',
+      });
+      setEvidencePhotoUrl(uploadRes.url);
+    } catch (err: any) {
+      showAlert('อัปโหลดรูปไม่สำเร็จ', err?.message || 'ไม่สามารถแนบรูปหลักฐานได้ กรุณาลองใหม่');
+    } finally {
+      setUploadingPhoto(false);
+    }
+  };
+
   const handleSubmit = async () => {
+    const resolvedReporterId = reporterId || profile?.id || 0;
+    if (!resolvedReporterId) {
+      showAlert('กรุณาเข้าสู่ระบบ', 'ไม่พบข้อมูลบัญชีผู้ใช้งาน กรุณาเข้าสู่ระบบใหม่ก่อนแจ้งปัญหา');
+      return;
+    }
     if (!detail.trim()) {
       showAlert('กรุณากรอกรายละเอียด', 'กรุณาระบุรายละเอียดปัญหาที่พบอย่างน้อย 1 ประโยค');
       return;
@@ -129,10 +172,10 @@ export function ReportIssueModal({
         priority: category === 'payment' || category === 'other' ? 1 : 2,
         subject: autoSubject,
         detail: detail.trim(),
-        reporterId: reporterId || (reporterRole === 'merchant' ? 2 : reporterRole === 'rider' ? 3 : 7),
+        reporterId: resolvedReporterId,
         reporterRole,
-        reporterName: reporterName || (reporterRole === 'merchant' ? 'ร้านค้า' : reporterRole === 'rider' ? 'ไรเดอร์' : 'ลูกค้า'),
-        reporterPhone: reporterPhone || '-',
+        reporterName: reporterName || profile?.full_name || roleLabel,
+        reporterPhone: reporterPhone || profile?.phone || '-',
         merchantId: merchantId ?? undefined,
         merchantName: merchantName ?? undefined,
         riderId: riderId ?? undefined,
@@ -140,10 +183,12 @@ export function ReportIssueModal({
         addressText: addressText || 'พื้นที่บริการ',
         lat: lat ?? undefined,
         lng: lng ?? undefined,
+        images: evidencePhotoUrl ? [evidencePhotoUrl] : [],
       });
 
       setDetail('');
       setSubject('');
+      setEvidencePhotoUrl(null);
       onClose();
 
       showAlert(
@@ -187,59 +232,90 @@ export function ReportIssueModal({
             </View>
           )}
 
-          {/* Category Selection */}
-          <Text style={styles.sectionLabel}>หมวดหมู่ปัญหา:</Text>
-          <View style={styles.categoryRow}>
-            {categories.map((cat) => {
-              const active = category === cat;
-              return (
-                <TouchableOpacity
-                  key={cat}
-                  style={[styles.categoryPill, active && styles.categoryPillActive]}
-                  onPress={() => setCategory(cat)}
-                  activeOpacity={0.8}
-                >
-                  <Text style={[styles.categoryText, active && styles.categoryTextActive]}>
-                    {getCustomCategoryName(cat)}
+          {/* Category Selection (Rule #53 Compact Dropdown) */}
+          <ScrollView style={{ maxHeight: 430 }} showsVerticalScrollIndicator={false}>
+            <CompactSelectDropdown
+              label="หมวดหมู่ปัญหา"
+              title="เลือกหมวดหมู่ปัญหา"
+              options={categories.map((cat) => ({
+                label: getCustomCategoryName(cat),
+                value: cat,
+              }))}
+              value={category}
+              onSelect={(v) => setCategory(v as ComplaintCategory)}
+              style={{ marginBottom: 8 }}
+            />
+
+            {/* Subject (Optional) */}
+            <Text style={styles.sectionLabel}>หัวข้อปัญหา (ย่อ):</Text>
+            <TextInput
+              style={styles.input}
+              placeholder={
+                orderNo || orderId
+                  ? `ปัญหาออเดอร์ #${orderNo || orderId}...`
+                  : 'ระบุหัวข้อปัญหาคร่าวๆ...'
+              }
+              placeholderTextColor="#94A3B8"
+              value={subject}
+              onChangeText={setSubject}
+              editable={!submitting}
+            />
+
+            {/* Detail (Required) */}
+            <Text style={styles.sectionLabel}>รายละเอียดปัญหาที่ต้องการความช่วยเหลือ:</Text>
+            <TextInput
+              style={[styles.input, styles.textarea]}
+              multiline
+              numberOfLines={4}
+              placeholder={
+                reporterRole === 'merchant'
+                  ? 'อธิบายปัญหา เช่น ไรเดอร์ยังไม่มารับอาหารเกิน 20 นาที, ต้องการแก้ไขเวลาร้าน, หรือปัญหาโอนเงิน...'
+                  : reporterRole === 'rider'
+                  ? 'อธิบายปัญหา เช่น ร้านค้าทำอาหารช้าเกิน 25 นาที, ลูกค้าไม่รับสาย, พิกัดในแผนที่ไม่ตรง...'
+                  : 'ระบุรายละเอียดปัญหาที่พบเพื่อประสานงานเจ้าหน้าที่...'
+              }
+              placeholderTextColor="#94A3B8"
+              value={detail}
+              onChangeText={setDetail}
+              editable={!submitting}
+            />
+
+            {/* Optional Evidence Photo */}
+            <Text style={styles.sectionLabel}>แนบภาพหลักฐาน (ไม่บังคับ):</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8 }}>
+              <TouchableOpacity
+                onPress={handlePickEvidence}
+                disabled={uploadingPhoto || submitting}
+                activeOpacity={0.85}
+                style={{
+                  flex: 1,
+                  borderWidth: 1,
+                  borderStyle: 'dashed',
+                  borderColor: evidencePhotoUrl ? '#16A34A' : '#CBD5E1',
+                  backgroundColor: evidencePhotoUrl ? '#F0FDF4' : '#F8FAFC',
+                  borderRadius: 10,
+                  paddingVertical: 10,
+                  paddingHorizontal: 12,
+                  alignItems: 'center',
+                }}
+              >
+                {uploadingPhoto ? (
+                  <ActivityIndicator size="small" color="#0F172A" />
+                ) : (
+                  <Text style={{ fontSize: 12.5, fontWeight: '700', color: evidencePhotoUrl ? '#15803D' : '#334155' }}>
+                    {evidencePhotoUrl ? '✅ แนบภาพหลักฐานแล้ว (แตะเพื่อเปลี่ยน)' : '📷 ถ่ายรูป / แนบภาพหลักฐาน'}
                   </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-
-          {/* Subject (Optional) */}
-          <Text style={styles.sectionLabel}>หัวข้อปัญหา (ย่อ):</Text>
-          <TextInput
-            style={styles.input}
-            placeholder={
-              orderNo || orderId
-                ? `ปัญหาออเดอร์ #${orderNo || orderId}...`
-                : 'ระบุหัวข้อปัญหาคร่าวๆ...'
-            }
-            placeholderTextColor="#94A3B8"
-            value={subject}
-            onChangeText={setSubject}
-            editable={!submitting}
-          />
-
-          {/* Detail (Required) */}
-          <Text style={styles.sectionLabel}>รายละเอียดปัญหาที่ต้องการความช่วยเหลือ:</Text>
-          <TextInput
-            style={[styles.input, styles.textarea]}
-            multiline
-            numberOfLines={4}
-            placeholder={
-              reporterRole === 'merchant'
-                ? 'อธิบายปัญหา เช่น ไรเดอร์ยังไม่มารับอาหารเกิน 20 นาที, ต้องการแก้ไขเวลาร้าน, หรือปัญหาโอนเงิน...'
-                : reporterRole === 'rider'
-                ? 'อธิบายปัญหา เช่น ร้านค้าทำอาหารช้าเกิน 25 นาที, ลูกค้าไม่รับสาย, พิกัดในแผนที่ไม่ตรง...'
-                : 'ระบุรายละเอียดปัญหาที่พบเพื่อประสานงานเจ้าหน้าที่...'
-            }
-            placeholderTextColor="#94A3B8"
-            value={detail}
-            onChangeText={setDetail}
-            editable={!submitting}
-          />
+                )}
+              </TouchableOpacity>
+              {evidencePhotoUrl ? (
+                <Image
+                  source={{ uri: evidencePhotoUrl }}
+                  style={{ width: 46, height: 46, borderRadius: 8, backgroundColor: '#E2E8F0' }}
+                  resizeMode="cover"
+                />
+              ) : null}
+            </View>
+          </ScrollView>
 
           {/* Action Buttons */}
           <View style={styles.actionsRow}>

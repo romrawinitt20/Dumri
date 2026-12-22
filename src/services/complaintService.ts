@@ -105,7 +105,80 @@ export class ComplaintService {
     }
   }
 
+  private static mapDbComplaintRow(row: any): ComplaintTicket {
+    const resolvedGeo = resolveGeographyFromInput({
+      zone_id: row.zone_id ?? null,
+      zone_name: row.zone_name ?? null,
+      address: row.address_text ?? null,
+      lat: row.lat ?? null,
+      lng: row.lng ?? null,
+    });
+    const rawMsgs = Array.isArray(row.messages) ? row.messages : [];
+    const messages: ComplaintMessage[] = rawMsgs.map((m: any) => ({
+      id: String(m.id || `cmsg_${row.id}_${Date.now()}`),
+      complaint_id: Number(m.complaint_id || row.id),
+      sender_id: Number(m.sender_id || 0),
+      sender_name: String(m.sender_name || 'ผู้ใช้งาน'),
+      sender_role: (m.sender_role || 'customer') as any,
+      message: String(m.message || ''),
+      images: Array.isArray(m.images) ? m.images : [],
+      is_internal: Boolean(m.is_internal),
+      created_at: String(m.created_at || row.created_at || new Date().toISOString()),
+    }));
+
+    return {
+      id: Number(row.id),
+      ticket_code: String(row.ticket_code || `DR-${row.id}`),
+      order_id: row.order_id != null ? Number(row.order_id) : null,
+      order_no: row.order_no ? String(row.order_no) : null,
+      reporter_id: Number(row.reporter_id || 0),
+      reporter_name: String(row.reporter_name || 'ผู้ใช้งาน Dumri'),
+      reporter_phone: String(row.reporter_phone || ''),
+      reporter_role: (row.reporter_role || 'customer') as any,
+      against_id: row.against_id != null ? Number(row.against_id) : null,
+      against_name: row.against_name ? String(row.against_name) : null,
+      against_phone: row.against_phone ? String(row.against_phone) : null,
+      against_role: (row.against_role || null) as any,
+      merchant_id: row.merchant_id != null ? Number(row.merchant_id) : null,
+      merchant_name: row.merchant_name ? String(row.merchant_name) : null,
+      merchant_phone: row.merchant_phone ? String(row.merchant_phone) : null,
+      rider_id: row.rider_id != null ? Number(row.rider_id) : null,
+      rider_name: row.rider_name ? String(row.rider_name) : null,
+      rider_phone: row.rider_phone ? String(row.rider_phone) : null,
+      zone_id: resolvedGeo.zone_id ?? (row.zone_id != null ? Number(row.zone_id) : null),
+      zone_name: resolvedGeo.zone_name || row.zone_name || 'ทุกพื้นที่',
+      province_name: resolvedGeo.province_name || null,
+      district_name: resolvedGeo.district_name || null,
+      category: (row.category || 'other') as ComplaintCategory,
+      subject: String(row.subject || ''),
+      detail: String(row.detail || ''),
+      images: Array.isArray(row.images) ? row.images : [],
+      status: (row.status || 'open') as ComplaintStatus,
+      priority: (Number(row.priority) === 1 ? 1 : Number(row.priority) === 3 ? 3 : 2) as 1 | 2 | 3,
+      assigned_to: row.assigned_to != null ? Number(row.assigned_to) : null,
+      assigned_to_name: row.assigned_to_name ? String(row.assigned_to_name) : null,
+      resolution: row.resolution ? String(row.resolution) : null,
+      refund_amount: Number(row.refund_amount || 0),
+      resolved_at: row.resolved_at || null,
+      created_at: String(row.created_at || new Date().toISOString()),
+      updated_at: String(row.updated_at || row.created_at || new Date().toISOString()),
+      messages,
+    };
+  }
+
   static async getAllComplaints(): Promise<ComplaintTicket[]> {
+    try {
+      const { data, error } = await supabase.rpc('fn_complaint_list', {
+        p_status: null,
+        p_limit: 150,
+      });
+      if (!error && Array.isArray(data)) {
+        const mapped = data.map((row: any) => this.mapDbComplaintRow(row));
+        await AsyncStorage.setItem(STORAGE_KEY_COMPLAINTS, JSON.stringify(mapped)).catch(() => {});
+        return mapped;
+      }
+    } catch {}
+
     try {
       const raw = await AsyncStorage.getItem(STORAGE_KEY_COMPLAINTS);
       if (raw) {
@@ -211,11 +284,36 @@ export class ComplaintService {
       lng: input.lng,
     });
 
-    const list = await this.getAllComplaints();
     const now = new Date().toISOString();
-    const id = Math.max(0, ...list.map((c) => c.id)) + 1;
+    let dbId: number | null = null;
+    let dbTicketCode: string | null = null;
+    const { data: rpcData, error: rpcErr } = await supabase.rpc('fn_complaint_create', {
+      p_subject: input.subject.trim(),
+      p_detail: input.detail.trim(),
+      p_category: input.category,
+      p_order_id: input.orderId ?? null,
+      p_against_id: input.merchantId ?? input.riderId ?? null,
+      p_images: input.images || [],
+    });
+    if (rpcErr) {
+      throw new Error(rpcErr.message || 'ไม่สามารถส่งเรื่องร้องเรียนขึ้นระบบได้ กรุณาลองใหม่อีกครั้ง');
+    }
+    if (rpcData && typeof rpcData === 'object') {
+      if ((rpcData as any).ok === false) {
+        const errCode = String((rpcData as any).error || '');
+        if (errCode === 'NOT_YOUR_ORDER') {
+          throw new Error('ไม่พบสิทธิ์ในการร้องเรียนออเดอร์นี้');
+        }
+        throw new Error('ไม่สามารถสร้างเรื่องร้องเรียนได้ กรุณาเข้าสู่ระบบใหม่อีกครั้ง');
+      }
+      if (Number((rpcData as any).id) > 0) dbId = Number((rpcData as any).id);
+      if ((rpcData as any).ticket_code) dbTicketCode = String((rpcData as any).ticket_code);
+    }
+
+    const list = await this.getAllComplaints();
+    const id = dbId || Math.max(0, ...list.map((c) => c.id)) + 1;
     const dateStamp = now.slice(0, 10).replace(/-/g, '');
-    const ticketCode = `CMP-${dateStamp}-${String(list.length + 1).padStart(3, '0')}`;
+    const ticketCode = dbTicketCode || `DR-${dateStamp}-${String(list.length + 1).padStart(4, '0')}`;
 
     const initialMessage: ComplaintMessage = {
       id: `cmsg_${id}_1`,
@@ -267,7 +365,7 @@ export class ComplaintService {
       messages: [initialMessage],
     };
 
-    const next = [ticket, ...list];
+    const next = [ticket, ...list.filter((c) => c.id !== ticket.id)];
     await AsyncStorage.setItem(STORAGE_KEY_COMPLAINTS, JSON.stringify(next));
 
     try {
@@ -285,17 +383,6 @@ export class ComplaintService {
         addressText: input.addressText || ticket.zone_name,
         lat: input.lat ?? undefined,
         lng: input.lng ?? undefined,
-      });
-    } catch {}
-
-    try {
-      await supabase.rpc('fn_complaint_create', {
-        p_subject: ticket.subject,
-        p_detail: ticket.detail,
-        p_category: ticket.category,
-        p_order_id: ticket.order_id,
-        p_against_id: ticket.against_id,
-        p_images: ticket.images,
       });
     } catch {}
 
@@ -370,39 +457,24 @@ export class ComplaintService {
     if (idx === -1) throw new Error('ไม่พบรายการเรื่องร้องเรียนนี้');
     this.assertAdminCanHandleTicket(admin, list[idx]);
 
-    const now = new Date().toISOString();
-    const claimMsg: ComplaintMessage = {
-      id: `cmsg_${complaintId}_${Date.now()}`,
-      complaint_id: complaintId,
-      sender_id: admin!.user_id,
-      sender_name: admin!.full_name,
-      sender_role: 'admin',
-      message: `${admin!.full_name} รับเรื่องเพื่อประสานงานและแก้ไขปัญหาแล้ว`,
-      is_internal: false,
-      created_at: now,
-    };
+    const { data: assignRes, error: assignErr } = await supabase.rpc('fn_complaint_assign', {
+      p_complaint_id: complaintId,
+    });
+    if (assignErr) {
+      throw new Error(assignErr.message || 'ไม่สามารถรับเรื่องร้องเรียนบนเซิร์ฟเวอร์ได้');
+    }
+    if (assignRes && typeof assignRes === 'object' && (assignRes as any).ok === false) {
+      throw new Error(String((assignRes as any).error || 'ไม่สามารถรับเรื่องร้องเรียนได้'));
+    }
 
-    const updated: ComplaintTicket = {
+    const refreshed = await this.getAllComplaints();
+    const updated = refreshed.find((c) => c.id === complaintId) || {
       ...list[idx],
-      status: list[idx].status === 'open' ? 'in_progress' : list[idx].status,
+      status: list[idx].status === 'open' ? ('in_progress' as ComplaintStatus) : list[idx].status,
       assigned_to: admin!.user_id,
       assigned_to_name: admin!.full_name,
-      updated_at: now,
-      messages: [...list[idx].messages, claimMsg],
+      updated_at: new Date().toISOString(),
     };
-
-    list[idx] = updated;
-    await AsyncStorage.setItem(STORAGE_KEY_COMPLAINTS, JSON.stringify(list));
-
-    try {
-      await sendUserNotification(updated.reporter_id, {
-        type: 'complaint',
-        title: `🎧 เจ้าหน้าที่รับเรื่อง ${updated.ticket_code} แล้ว`,
-        body: `${admin!.full_name} กำลังประสานงานแก้ไขปัญหา "${updated.subject}" ให้คุณ`,
-        data: { complaint_id: updated.id, ticket_code: updated.ticket_code },
-      });
-    } catch {}
-
     this.notifyChange();
     return updated;
   }
@@ -421,41 +493,21 @@ export class ComplaintService {
     if (idx === -1) throw new Error('ไม่พบรายการเรื่องร้องเรียนนี้');
     this.assertAdminCanHandleTicket(admin, list[idx]);
 
-    const now = new Date().toISOString();
-    const newMsg: ComplaintMessage = {
-      id: `cmsg_${complaintId}_${Date.now()}`,
-      complaint_id: complaintId,
-      sender_id: admin!.user_id,
-      sender_name: admin!.full_name,
-      sender_role: 'admin',
-      message: message.trim(),
-      is_internal: isInternal,
-      created_at: now,
-    };
-
-    const updated: ComplaintTicket = {
-      ...list[idx],
-      status: list[idx].status === 'open' ? 'in_progress' : list[idx].status,
-      assigned_to: list[idx].assigned_to || admin!.user_id,
-      assigned_to_name: list[idx].assigned_to_name || admin!.full_name,
-      updated_at: now,
-      messages: [...list[idx].messages, newMsg],
-    };
-
-    list[idx] = updated;
-    await AsyncStorage.setItem(STORAGE_KEY_COMPLAINTS, JSON.stringify(list));
-
-    if (!isInternal) {
-      try {
-        await sendUserNotification(updated.reporter_id, {
-          type: 'complaint',
-          title: `💬 ความคืบหน้าเรื่อง ${updated.ticket_code}`,
-          body: `${admin!.full_name}: ${message.trim()}`,
-          data: { complaint_id: updated.id },
-        });
-      } catch {}
+    const { data: replyRes, error: replyErr } = await supabase.rpc('fn_complaint_reply', {
+      p_complaint_id: complaintId,
+      p_message: message.trim(),
+      p_images: [],
+      p_internal: isInternal,
+    });
+    if (replyErr) {
+      throw new Error(replyErr.message || 'ไม่สามารถส่งข้อความตอบกลับบนเซิร์ฟเวอร์ได้');
+    }
+    if (replyRes && typeof replyRes === 'object' && (replyRes as any).ok === false) {
+      throw new Error(String((replyRes as any).error || 'ไม่สามารถส่งข้อความตอบกลับได้'));
     }
 
+    const refreshed = await this.getAllComplaints();
+    const updated = refreshed.find((c) => c.id === complaintId) || list[idx];
     this.notifyChange();
     return updated;
   }
@@ -469,31 +521,27 @@ export class ComplaintService {
     if (!message.trim()) {
       throw new Error('กรุณากรอกข้อความก่อนส่ง');
     }
-    const list = await this.getAllComplaints();
-    const idx = list.findIndex((c) => c.id === complaintId);
-    if (idx === -1) throw new Error('ไม่พบรายการเรื่องร้องเรียนนี้');
+    const { data: replyRes, error: replyErr } = await supabase.rpc('fn_complaint_reply', {
+      p_complaint_id: complaintId,
+      p_message: message.trim(),
+      p_images: [],
+      p_internal: false,
+    });
+    if (replyErr) {
+      throw new Error(replyErr.message || 'ไม่สามารถส่งข้อความถึงแอดมินได้');
+    }
+    if (replyRes && typeof replyRes === 'object' && (replyRes as any).ok === false) {
+      const code = String((replyRes as any).error || '');
+      if (code === 'CASE_CLOSED') {
+        throw new Error('เคสนี้ปิดเรื่องแล้ว ไม่สามารถส่งข้อความเพิ่มเติมได้');
+      }
+      throw new Error(code || 'ไม่สามารถส่งข้อความได้');
+    }
 
-    const now = new Date().toISOString();
-    const newMsg: ComplaintMessage = {
-      id: `cmsg_${complaintId}_${Date.now()}`,
-      complaint_id: complaintId,
-      sender_id: Number(senderId) || 0,
-      sender_name: senderName,
-      sender_role: 'customer',
-      message: message.trim(),
-      is_internal: false,
-      created_at: now,
-    };
-
-    const updated: ComplaintTicket = {
-      ...list[idx],
-      updated_at: now,
-      messages: [...(list[idx].messages || []), newMsg],
-    };
-
-    list[idx] = updated;
-    await AsyncStorage.setItem(STORAGE_KEY_COMPLAINTS, JSON.stringify(list));
+    const refreshed = await this.getAllComplaints();
+    const updated = refreshed.find((c) => c.id === complaintId);
     this.notifyChange();
+    if (!updated) throw new Error('ไม่พบรายการเรื่องร้องเรียนนี้');
     return updated;
   }
 
@@ -514,46 +562,28 @@ export class ComplaintService {
     if (idx === -1) throw new Error('ไม่พบรายการเรื่องร้องเรียนนี้');
     this.assertAdminCanHandleTicket(admin, list[idx]);
 
-    const now = new Date().toISOString();
     const refund = Math.max(0, Number(payload.refundAmount || 0));
-    const closeMsg: ComplaintMessage = {
-      id: `cmsg_${complaintId}_${Date.now()}`,
-      complaint_id: complaintId,
-      sender_id: admin!.user_id,
-      sender_name: admin!.full_name,
-      sender_role: 'admin',
-      message: `สรุปผลดำเนินการ (${getComplaintStatusLabel(payload.status)}): ${payload.resolution.trim()}${refund > 0 ? ` · เสนอคืนเงิน ฿${refund.toLocaleString()}` : ''}`,
-      is_internal: false,
-      created_at: now,
-    };
+    const { data: resData, error: resErr } = await supabase.rpc('fn_complaint_resolve', {
+      p_complaint_id: complaintId,
+      p_status: payload.status,
+      p_resolution: payload.resolution.trim(),
+      p_refund: refund,
+    });
+    if (resErr) {
+      throw new Error(resErr.message || 'ไม่สามารถปิดเรื่องร้องเรียนบนเซิร์ฟเวอร์ได้');
+    }
+    if (resData && typeof resData === 'object' && (resData as any).ok === false) {
+      throw new Error(String((resData as any).error || 'ไม่สามารถปิดเรื่องร้องเรียนได้'));
+    }
 
-    const updated: ComplaintTicket = {
+    const refreshed = await this.getAllComplaints();
+    const updated = refreshed.find((c) => c.id === complaintId) || {
       ...list[idx],
       status: payload.status,
-      assigned_to: list[idx].assigned_to || admin!.user_id,
-      assigned_to_name: list[idx].assigned_to_name || admin!.full_name,
       resolution: payload.resolution.trim(),
       refund_amount: refund,
-      resolved_at: now,
-      updated_at: now,
-      messages: [...list[idx].messages, closeMsg],
+      resolved_at: new Date().toISOString(),
     };
-
-    list[idx] = updated;
-    await AsyncStorage.setItem(STORAGE_KEY_COMPLAINTS, JSON.stringify(list));
-
-    try {
-      await sendUserNotification(updated.reporter_id, {
-        type: 'complaint',
-        title:
-          payload.status === 'resolved'
-            ? `✅ เรื่อง ${updated.ticket_code} ได้รับการแก้ไขแล้ว`
-            : `📋 อัปเดตสถานะเรื่อง ${updated.ticket_code}`,
-        body: payload.resolution.trim(),
-        data: { complaint_id: updated.id, status: payload.status, refund_amount: refund },
-      });
-    } catch {}
-
     this.notifyChange();
     return updated;
   }

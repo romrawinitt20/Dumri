@@ -200,13 +200,49 @@ export async function sendUserNotification(
  * Get all notifications for a specific user
  */
 export async function getUserNotifications(userId: number): Promise<UserNotificationItem[]> {
+  let localItems: UserNotificationItem[] = [];
   try {
     const key = `dumri_user_notifications_${userId}`;
     const raw = await AsyncStorage.getItem(key);
-    return raw ? JSON.parse(raw) : [];
-  } catch {
-    return [];
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) localItems = parsed;
+    }
+  } catch {}
+
+  if (!Number.isFinite(Number(userId)) || Number(userId) <= 0) {
+    return localItems;
   }
+
+  try {
+    const { data, error } = await supabase
+      .from('notifications')
+      .select('id, user_id, type, title, body, data, is_read, created_at')
+      .eq('user_id', Number(userId))
+      .order('created_at', { ascending: false })
+      .limit(30);
+
+    if (!error && Array.isArray(data) && data.length > 0) {
+      const serverItems: UserNotificationItem[] = data.map((row: any) => ({
+        id: `srv_${row.id}`,
+        user_id: Number(row.user_id),
+        type: String(row.data?.client_type || row.type || 'system'),
+        title: String(row.title || ''),
+        body: String(row.body || ''),
+        data: row.data || {},
+        is_read: Boolean(row.is_read),
+        created_at: String(row.created_at || new Date().toISOString()),
+      }));
+      const seenTitles = new Set(serverItems.map((s) => `${s.title}|${s.body}`));
+      const merged = [
+        ...serverItems,
+        ...localItems.filter((l) => !seenTitles.has(`${l.title}|${l.body}`)),
+      ];
+      return merged.slice(0, 40);
+    }
+  } catch {}
+
+  return localItems;
 }
 
 export async function registerForPushNotificationsAsync(): Promise<string | null> {

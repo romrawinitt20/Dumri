@@ -99,6 +99,9 @@ export default function AdminDashboardScreen() {
   const [pendingRiderEditsCount, setPendingRiderEditsCount] = useState<number>(0);
   const [openComplaintsCount, setOpenComplaintsCount] = useState<number>(0);
   const [latestOpenComplaint, setLatestOpenComplaint] = useState<ComplaintTicket | null>(null);
+  const [pendingTopupsCount, setPendingTopupsCount] = useState<number>(0);
+  const [pendingRefundsCount, setPendingRefundsCount] = useState<number>(0);
+  const [openSosCount, setOpenSosCount] = useState<number>(0);
   const [scopedNotifications, setScopedNotifications] = useState<AdminNotification[]>([]);
   const [notifModalVisible, setNotifModalVisible] = useState(false);
 
@@ -553,6 +556,36 @@ export default function AdminDashboardScreen() {
         }
       } catch (compErr) {
         console.warn('Error loading scoped complaints in admin:', compErr);
+      }
+
+      // Load pending rider credit top-ups, customer refunds, and live SOS alerts
+      try {
+        const adminCanLedger = AdminManagementService.hasCapability(activeAdmin, 'view_ledger');
+        const [topupCountRes, refundCountRes, sosCountRes] = await Promise.all([
+          adminCanLedger
+            ? supabase
+                .from('rider_credit_topup_requests')
+                .select('id', { count: 'exact', head: true })
+                .eq('status', 'pending')
+            : Promise.resolve({ count: 0 }),
+          adminCanLedger
+            ? supabase
+                .from('refund_requests')
+                .select('id', { count: 'exact', head: true })
+                .eq('status', 'requested')
+            : Promise.resolve({ count: 0 }),
+          adminCanComplaints || activeAdmin.sub_role === 'super_admin'
+            ? supabase
+                .from('sos_incidents')
+                .select('id', { count: 'exact', head: true })
+                .in('status', ['open', 'accepted', 'arrived'])
+            : Promise.resolve({ count: 0 }),
+        ]);
+        setPendingTopupsCount(Number((topupCountRes as any)?.count || 0));
+        setPendingRefundsCount(Number((refundCountRes as any)?.count || 0));
+        setOpenSosCount(Number((sosCountRes as any)?.count || 0));
+      } catch (opsErr) {
+        console.warn('Error loading topup/refund/SOS counts in admin:', opsErr);
       }
 
       // Check and trigger notifications for expired rider documents
@@ -1044,7 +1077,19 @@ export default function AdminDashboardScreen() {
             icon: 'ledgerTax' as TabIconName,
             iconColor: '#1D4ED8',
             tileBg: '#DBEAFE',
-            onPress: () => router.push('/(admin)/ledger' as any),
+            badgeText:
+              pendingTopupsCount + pendingRefundsCount > 0
+                ? String(pendingTopupsCount + pendingRefundsCount)
+                : undefined,
+            badgeColor: MERCHANT_COLORS.red,
+            onPress: () =>
+              router.push(
+                (pendingTopupsCount > 0
+                  ? '/(admin)/ledger?tab=rider_topups'
+                  : pendingRefundsCount > 0
+                  ? '/(admin)/ledger?tab=refunds'
+                  : '/(admin)/ledger') as any
+              ),
           },
         ]
       : []),
@@ -1259,6 +1304,74 @@ export default function AdminDashboardScreen() {
               filter={zoneFilter}
               onChange={setZoneFilter}
             />
+          )}
+
+          {/* Urgent Live SOS Alert Banner */}
+          {openSosCount > 0 && (canComplaints || isSuperAdmin) && (
+            <TouchableOpacity
+              onPress={() => router.push('/(admin)/community-sos?tab=sos' as any)}
+              activeOpacity={0.85}
+              style={{
+                backgroundColor: '#DC2626',
+                borderRadius: 14,
+                paddingHorizontal: 14,
+                paddingVertical: 12,
+                marginBottom: 10,
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
+              }}
+            >
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: '#FFFFFF', fontSize: 13.5, fontWeight: '900' }}>
+                  🚨 แจ้งเตือนฉุกเฉิน SOS ค้างอยู่ {openSosCount} เคส
+                </Text>
+                <Text style={{ color: '#FEE2E2', fontSize: 11.5, marginTop: 2 }}>
+                  แตะเพื่อเปิดศูนย์กำกับ SOS ตรวจสอบภาพหลักฐานและรับเคสทันที
+                </Text>
+              </View>
+              <Text style={{ color: '#FEF08A', fontSize: 13, fontWeight: '900' }}>ดูทันที ›</Text>
+            </TouchableOpacity>
+          )}
+
+          {/* Pending Rider Top-Ups / Customer Refunds Action Strip */}
+          {canLedger && (pendingTopupsCount > 0 || pendingRefundsCount > 0) && (
+            <TouchableOpacity
+              onPress={() =>
+                router.push(
+                  (pendingTopupsCount > 0
+                    ? '/(admin)/ledger?tab=rider_topups'
+                    : '/(admin)/ledger?tab=refunds') as any
+                )
+              }
+              activeOpacity={0.85}
+              style={{
+                backgroundColor: '#FFFBEB',
+                borderWidth: 1,
+                borderColor: '#F59E0B',
+                borderRadius: 14,
+                paddingHorizontal: 14,
+                paddingVertical: 10,
+                marginBottom: 10,
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
+              }}
+            >
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: '#92400E', fontSize: 13, fontWeight: '800' }}>
+                  {pendingTopupsCount > 0
+                    ? `💳 มีสลิปเติมเครดิตไรเดอร์รอตรวจ ${pendingTopupsCount} รายการ`
+                    : `💸 มีคำขอคืนเงินลูกค้ารอโอนคืน ${pendingRefundsCount} รายการ`}
+                  {pendingTopupsCount > 0 && pendingRefundsCount > 0
+                    ? ` • คืนเงินลูกค้า ${pendingRefundsCount} รายการ`
+                    : ''}
+                </Text>
+              </View>
+              <Text style={{ color: '#B45309', fontSize: 12, fontWeight: '900' }}>ตรวจสอบ ›</Text>
+            </TouchableOpacity>
           )}
 
           {/* DUMRI Navy & Gold Executive Hero Card — Morning 3 Key Numbers (Rule #38) */}

@@ -151,6 +151,11 @@ Deno.serve(async (req: Request) => {
     "order_cancelled",
     "rider_cancelled_requeued",
     "order_delivered",
+    "rider_topup_approved",
+    "rider_topup_rejected",
+    "rider_sla_reassigned",
+    "rider_approaching",
+    "admin_dispatch",
   ]);
   const isOrderAlert =
     !NON_SIREN_EVENTS.has(eventName) && (

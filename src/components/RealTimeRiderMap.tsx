@@ -149,6 +149,19 @@ export function RealTimeRiderMap({
     setHasRealRiderGps(false);
     hasRealRiderGpsRef.current = false;
     setRiderSpeedKmh(0);
+    lastBroadcastAtRef.current = 0;
+    initialRiderPosRef.current = {
+      lat: resolvedPickupLat,
+      lng: resolvedPickupLng,
+      heading: 0,
+      speedKmh: 0,
+    };
+    setDeviceGps({
+      lat: resolvedPickupLat,
+      lng: resolvedPickupLng,
+      heading: 0,
+      accuracy: null,
+    });
   }, [orderId]);
 
   const revealState = useMemo(
@@ -300,10 +313,15 @@ export function RealTimeRiderMap({
     const pollOrderRiderLocation = async (forceInitial = false) => {
       if (!forceInitial && Date.now() - lastBroadcastAtRef.current < 6000) return;
       try {
-        const { data, error } = await supabase
+        const expectedRiderId = Number(riderId || 0);
+        let locQuery = supabase
           .from('rider_locations')
-          .select('lat, lng, recorded_at')
-          .eq('order_id', validOrderId)
+          .select('lat, lng, recorded_at, rider_id')
+          .eq('order_id', validOrderId);
+        if (Number.isFinite(expectedRiderId) && expectedRiderId > 0) {
+          locQuery = locQuery.eq('rider_id', expectedRiderId);
+        }
+        const { data, error } = await locQuery
           .order('recorded_at', { ascending: false })
           .limit(1)
           .maybeSingle();

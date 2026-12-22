@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 
-export type PartnerAlertRole = 'merchant' | 'rider' | 'customer';
+export type PartnerAlertRole = 'merchant' | 'rider' | 'customer' | 'admin';
 
 const handledNotificationIds = new Set<string>();
 
@@ -99,6 +99,44 @@ export function resolveRiderNotificationRoute(
     return '/(rider)/active-job';
   }
   return '/(rider)';
+}
+
+export function resolveAdminNotificationRoute(
+  data: Record<string, any> | null | undefined
+): string {
+  const payload = data && typeof data === 'object' ? data : {};
+  const actionUrl = String(payload.action_url || payload.actionUrl || '').trim();
+  if (actionUrl.startsWith('/(admin)')) {
+    return actionUrl;
+  }
+  const tag = String(payload.event || payload.type || '')
+    .trim()
+    .toLowerCase();
+  if (tag.includes('topup') || tag.includes('credit')) {
+    return '/(admin)/ledger?tab=rider_topups';
+  }
+  if (tag.includes('refund')) {
+    return '/(admin)/ledger?tab=refunds';
+  }
+  if (tag.includes('sos')) {
+    return '/(admin)/community-sos?tab=sos';
+  }
+  if (tag.includes('complaint')) {
+    return '/(admin)/complaints';
+  }
+  if (tag.includes('merchant_application') || tag.includes('merchant_registration')) {
+    return '/(admin)/verify?tab=merchants';
+  }
+  if (tag.includes('rider_application') || tag.includes('rider_registration')) {
+    return '/(admin)/verify?tab=riders';
+  }
+  if (tag.includes('withdrawal')) {
+    return '/(admin)/verify?tab=withdrawals';
+  }
+  if (tag.includes('slip') || tag.includes('payment')) {
+    return '/(admin)/verify?tab=slips';
+  }
+  return '/(admin)';
 }
 
 /**

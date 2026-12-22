@@ -1104,30 +1104,37 @@ export const FleetService = {
    * Send a dispatch message to a specific rider
    */
   async sendDispatchMessage(riderId: number, riderName: string, message: string): Promise<DispatchMessage> {
+    const cleanMessage = message.trim();
+    const { data: rpcData, error: rpcErr } = await supabase.rpc('fn_admin_send_rider_dispatch', {
+      p_rider_id: riderId,
+      p_message: cleanMessage,
+    });
+    if (rpcErr) {
+      throw new Error(rpcErr.message || 'ไม่สามารถส่งข้อความวิทยุสื่อสารถึงไรเดอร์ได้');
+    }
+
     const newMsg: DispatchMessage = {
-      id: Date.now(),
+      id: Number((rpcData as any)?.notification_id || Date.now()),
       rider_id: riderId,
       rider_name: riderName,
-      sender: 'ศูนย์ควบคุม Dumri Admin',
-      message: message.trim(),
+      sender: String((rpcData as any)?.sender || 'ศูนย์ควบคุม Dumri Admin'),
+      message: cleanMessage,
       created_at: new Date().toISOString(),
       read: false,
     };
 
     try {
       const existing = await this.getDispatchMessages(riderId);
-      const updated = [newMsg, ...existing];
+      const updated = [newMsg, ...existing.filter((m) => m.id !== newMsg.id)].slice(0, 30);
       await AsyncStorage.setItem(`${STORAGE_KEY_DISPATCH_MESSAGES}_${riderId}`, JSON.stringify(updated));
 
-      // Also append to global dispatch log
       const globalRaw = await AsyncStorage.getItem(STORAGE_KEY_DISPATCH_MESSAGES);
       const globalMsgs = globalRaw ? JSON.parse(globalRaw) : [];
       await AsyncStorage.setItem(STORAGE_KEY_DISPATCH_MESSAGES, JSON.stringify([newMsg, ...globalMsgs].slice(0, 50)));
     } catch (err) {
-      console.warn('Error saving dispatch message:', err);
+      console.warn('Error caching dispatch message:', err);
     }
 
-    // Trigger listeners
     messageListeners.forEach((listener) => {
       try {
         listener(newMsg);
@@ -1138,15 +1145,39 @@ export const FleetService = {
   },
 
   /**
-   * Get all messages sent to a rider
+   * Get all dispatch messages sent to a rider (Supabase DB-first + local cache fallback)
    */
   async getDispatchMessages(riderId: number): Promise<DispatchMessage[]> {
+    if (Number.isFinite(Number(riderId)) && Number(riderId) > 0) {
+      try {
+        const { data, error } = await supabase
+          .from('notifications')
+          .select('id, user_id, title, body, data, is_read, created_at')
+          .eq('user_id', Number(riderId))
+          .order('created_at', { ascending: false })
+          .limit(20);
+        if (!error && Array.isArray(data)) {
+          const dispatchRows = data.filter((r: any) => String(r?.data?.event || '') === 'admin_dispatch');
+          if (dispatchRows.length > 0) {
+            return dispatchRows.map((r: any) => ({
+              id: Number(r.id),
+              rider_id: Number(riderId),
+              rider_name: '',
+              sender: String(r?.data?.sender || 'ศูนย์ควบคุม Dumri Admin'),
+              message: String(r.body || r.title || ''),
+              created_at: String(r.created_at || new Date().toISOString()),
+              read: Boolean(r.is_read),
+            }));
+          }
+        }
+      } catch {}
+    }
+
     try {
       const raw = await AsyncStorage.getItem(`${STORAGE_KEY_DISPATCH_MESSAGES}_${riderId}`);
       if (raw) return JSON.parse(raw);
     } catch {}
 
-    // Clean initial slate: No fake messages
     return [];
   },
 

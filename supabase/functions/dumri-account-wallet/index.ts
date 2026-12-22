@@ -1202,6 +1202,65 @@ Deno.serve(async (req: Request) => {
               });
 
               if (approveRes?.ok) {
+                const autoMode = verified.provider === "easyslip" ? "auto_easyslip" : "auto_slipok";
+                try {
+                  await db
+                    .from("rider_credit_topup_requests")
+                    .update({
+                      verification_mode: autoMode,
+                      verified_provider: verified.provider,
+                    })
+                    .eq("id", created.id);
+                } catch {}
+
+                // Notify active owner/super_admin/finance admins so incoming auto-verified top-up appears immediately in DUMRI BACK
+                try {
+                  const { data: admins } = await db
+                    .from("admin_profiles")
+                    .select("user_id")
+                    .eq("is_active", true)
+                    .neq("sub_role", "investor")
+                    .or("admin_level.eq.owner,sub_role.in.(super_admin,finance)")
+                    .limit(15);
+                  if (Array.isArray(admins) && admins.length > 0) {
+                    await db.from("notifications").insert(
+                      admins.map((a: any) => ({
+                        user_id: a.user_id,
+                        type: "payment",
+                        title: `✅ ไรเดอร์โอนเติมเงินเข้าแล้ว +฿${fmtNum(amount)}`,
+                        body: `${riderName} (${requestCode}) ตรวจสลิปอัตโนมัติผ่าน ${String(verified.provider || "SlipOK").toUpperCase()} เรียบร้อย`,
+                        data: {
+                          event: "admin_rider_topup_approved",
+                          target_app_variant: "admin",
+                          action_url: "/(admin)/ledger?tab=rider_topups",
+                          topup_id: created.id,
+                          request_code: requestCode,
+                          rider_id: riderId,
+                          rider_name: riderName,
+                          amount,
+                          provider: verified.provider,
+                          bank_trans_ref: transRef || null,
+                        },
+                      }))
+                    );
+                  }
+                } catch {}
+
+                try {
+                  await db.from("hq_autopilot_logs").insert({
+                    id: `topup-auto-${Date.now()}`,
+                    dept_key: "cfo",
+                    dept_name: "CFO (ฝ่ายการเงิน - พิมพ์ใจ)",
+                    role_title: "Chief Financial Officer & Comptroller",
+                    action_title: `✅ ไรเดอร์โอนเติมเงินสำเร็จ (ออโต้) +฿${fmtNum(amount)} (${requestCode})`,
+                    details: `ไรเดอร์: ${riderName} (${riderPhone}) | ยอด ฿${fmtNum(amount)} | ตรวจผ่าน ${String(verified.provider || "slipok").toUpperCase()}`,
+                    tier: 1,
+                    status: "executed",
+                    source_mode: "rider_credit_topup",
+                    created_at: new Date().toISOString(),
+                  });
+                } catch {}
+
                 return json({
                   ok: true,
                   autoVerified: true,
@@ -1210,6 +1269,8 @@ Deno.serve(async (req: Request) => {
                   request: {
                     ...created,
                     status: "approved",
+                    verification_mode: autoMode,
+                    verified_provider: verified.provider,
                     bank_trans_ref: transRef || created.bank_trans_ref,
                   },
                 });
@@ -1238,8 +1299,18 @@ Deno.serve(async (req: Request) => {
           admins.map((a: any) => ({
             user_id: a.user_id,
             type: "payment",
-            title: "💳 สลิปเติมเครดิต/คืนเงินสดไรเดอร์รอตรวจ",
-            body: `${riderName} ยื่นสลิป ฿${fmtNum(amount)} (${requestCode}) กรุณาตรวจยอดเข้าบัญชีและกดอนุมัติ`,
+            title: `💳 ไรเดอร์แจ้งโอนเติมเงินรอตรวจ +฿${fmtNum(amount)}`,
+            body: `${riderName} ยื่นสลิป ฿${fmtNum(amount)} (${requestCode}) กรุณาตรวจยอดโอนเข้าบัญชีและกดอนุมัติ`,
+            data: {
+              event: "admin_rider_topup_pending",
+              target_app_variant: "admin",
+              action_url: "/(admin)/ledger?tab=rider_topups",
+              topup_id: created.id,
+              request_code: requestCode,
+              rider_id: riderId,
+              rider_name: riderName,
+              amount,
+            },
           }))
         );
       }
@@ -1267,23 +1338,152 @@ Deno.serve(async (req: Request) => {
     if (!hasValidCronKey && !caller) {
       return json({ ok: false, error: "Unauthorized: authentication required" }, 401);
     }
-    const statusFilter = body.status ? String(body.status) : null;
+    const statusFilter = body.status ? String(body.status).trim().toLowerCase() : null;
+    const reqYear = Number(body.year || 0);
+    const reqMonth = Number(body.month || 0);
+    const searchQuery = String(body.search || "").trim().toLowerCase();
+    const reqLimit = Math.max(1, Math.min(200, Number(body.limit || 150) || 150));
+    const isAdminViewer = Boolean(hasValidCronKey || caller?.isFinanceOrSuperAdmin);
+
     let q = db
       .from("rider_credit_topup_requests")
       .select("*")
       .order("created_at", { ascending: false })
-      .limit(50);
+      .limit(reqLimit);
 
-    if (!hasValidCronKey && !caller?.isFinanceOrSuperAdmin) {
+    if (!isAdminViewer) {
       q = q.eq("rider_id", Number(caller?.userRow?.id || 0));
     }
     if (statusFilter && ["pending", "approved", "rejected"].includes(statusFilter)) {
       q = q.eq("status", statusFilter);
     }
+    if (reqYear >= 2024 && reqYear <= 2100) {
+      if (reqMonth >= 1 && reqMonth <= 12) {
+        const startMonth = `${reqYear}-${String(reqMonth).padStart(2, "0")}-01T00:00:00+07:00`;
+        const nextY = reqMonth === 12 ? reqYear + 1 : reqYear;
+        const nextM = reqMonth === 12 ? 1 : reqMonth + 1;
+        const endMonth = `${nextY}-${String(nextM).padStart(2, "0")}-01T00:00:00+07:00`;
+        q = q.gte("created_at", startMonth).lt("created_at", endMonth);
+      } else {
+        q = q.gte("created_at", `${reqYear}-01-01T00:00:00+07:00`).lt("created_at", `${reqYear + 1}-01-01T00:00:00+07:00`);
+      }
+    }
+
     const { data, error } = await q;
     if (error) return json({ ok: false, error: error.message }, 500);
-    const signedItems = await signTopupRows(db, supabaseUrl, (data || []) as any[]);
-    return json({ ok: true, items: signedItems });
+
+    let rows = (data || []) as any[];
+    if (searchQuery) {
+      rows = rows.filter((r) => {
+        const hay = `${r.request_code || ""} ${r.rider_name || ""} ${r.rider_phone || ""} ${r.bank_trans_ref || ""}`.toLowerCase();
+        return hay.includes(searchQuery);
+      });
+    }
+
+    // Resolve reviewer names for clear audit provenance
+    const reviewerIds = Array.from(
+      new Set(rows.map((r) => Number(r.reviewed_by || 0)).filter((id) => Number.isFinite(id) && id > 0))
+    );
+    const reviewerNameMap = new Map<number, string>();
+    if (reviewerIds.length > 0) {
+      try {
+        const { data: revUsers } = await db
+          .from("users")
+          .select("id, full_name")
+          .in("id", reviewerIds);
+        if (Array.isArray(revUsers)) {
+          revUsers.forEach((u: any) => reviewerNameMap.set(Number(u.id), String(u.full_name || `แอดมิน #${u.id}`)));
+        }
+      } catch {}
+    }
+
+    const enrichedRows = rows.map((r) => {
+      const mode = String(r.verification_mode || "manual_admin");
+      const isAuto = mode.startsWith("auto_");
+      return {
+        ...r,
+        verification_mode: mode,
+        verified_provider: r.verified_provider || (mode === "auto_slipok" ? "slipok" : mode === "auto_easyslip" ? "easyslip" : null),
+        reviewer_name: isAuto
+          ? `ระบบตรวจอัตโนมัติ (${String(r.verified_provider || "SlipOK").toUpperCase()})`
+          : r.reviewed_by
+          ? reviewerNameMap.get(Number(r.reviewed_by)) || `แอดมิน #${r.reviewed_by}`
+          : null,
+      };
+    });
+
+    const signedItems = await signTopupRows(db, supabaseUrl, enrichedRows);
+
+    // Compute accurate Thailand-timezone bank reconciliation KPIs (today / month / year / pending)
+    let summary = {
+      todayAmount: 0,
+      todayCount: 0,
+      monthAmount: 0,
+      monthCount: 0,
+      yearAmount: 0,
+      yearCount: 0,
+      pendingCount: 0,
+      pendingAmount: 0,
+      approvedCount: 0,
+      approvedAmount: 0,
+      rejectedCount: 0,
+      autoVerifiedCount: 0,
+      manualApprovedCount: 0,
+    };
+
+    try {
+      const bkkNow = new Date(Date.now() + 7 * 60 * 60 * 1000);
+      const curY = reqYear >= 2024 && reqYear <= 2100 ? reqYear : bkkNow.getUTCFullYear();
+      const curM = reqMonth >= 1 && reqMonth <= 12 ? reqMonth : bkkNow.getUTCMonth() + 1;
+      const todayKey = bkkNow.toISOString().slice(0, 10);
+      const monthPrefix = `${curY}-${String(curM).padStart(2, "0")}`;
+      const yearPrefix = `${curY}-`;
+
+      let kpiQ = db
+        .from("rider_credit_topup_requests")
+        .select("amount, status, verification_mode, created_at")
+        .gte("created_at", `${curY}-01-01T00:00:00+07:00`)
+        .lt("created_at", `${curY + 1}-01-01T00:00:00+07:00`)
+        .limit(2000);
+      if (!isAdminViewer) {
+        kpiQ = kpiQ.eq("rider_id", Number(caller?.userRow?.id || 0));
+      }
+      const { data: kpiRows } = await kpiQ;
+      for (const r of (kpiRows || []) as any[]) {
+        const amt = Number(r.amount || 0);
+        const st = String(r.status || "");
+        const mode = String(r.verification_mode || "manual_admin");
+        const bkkIso = new Date(new Date(r.created_at).getTime() + 7 * 60 * 60 * 1000).toISOString();
+        const dayKey = bkkIso.slice(0, 10);
+
+        if (st === "pending") {
+          summary.pendingCount += 1;
+          summary.pendingAmount = Number((summary.pendingAmount + amt).toFixed(2));
+        } else if (st === "rejected") {
+          summary.rejectedCount += 1;
+        } else if (st === "approved") {
+          summary.approvedCount += 1;
+          summary.approvedAmount = Number((summary.approvedAmount + amt).toFixed(2));
+          if (mode.startsWith("auto_")) summary.autoVerifiedCount += 1;
+          else summary.manualApprovedCount += 1;
+
+          if (bkkIso.startsWith(yearPrefix)) {
+            summary.yearCount += 1;
+            summary.yearAmount = Number((summary.yearAmount + amt).toFixed(2));
+          }
+          if (bkkIso.startsWith(monthPrefix)) {
+            summary.monthCount += 1;
+            summary.monthAmount = Number((summary.monthAmount + amt).toFixed(2));
+          }
+          if (dayKey === todayKey) {
+            summary.todayCount += 1;
+            summary.todayAmount = Number((summary.todayAmount + amt).toFixed(2));
+          }
+        }
+      }
+    } catch {}
+
+    return json({ ok: true, items: signedItems, summary });
   }
 
   if (action === "review_rider_credit_topup") {
@@ -1312,6 +1512,14 @@ Deno.serve(async (req: Request) => {
 
     if (rpcErr) {
       return json({ ok: false, error: rpcErr.message || "ไม่สามารถอนุมัติคำขอเติมเครดิตได้" }, 500);
+    }
+    if (rpcRes?.ok) {
+      try {
+        await db
+          .from("rider_credit_topup_requests")
+          .update({ verification_mode: "manual_admin" })
+          .eq("id", topupId);
+      } catch {}
     }
     const statusCode = rpcRes?.ok ? 200 : Number(rpcRes?.status_code || 400);
     return json(rpcRes || { ok: false, error: "Empty response" }, statusCode);

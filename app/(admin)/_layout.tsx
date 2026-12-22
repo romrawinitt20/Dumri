@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Tabs, usePathname, useRouter } from 'expo-router';
+import * as Notifications from 'expo-notifications';
 import {
   AppState,
   Platform,
@@ -9,7 +10,9 @@ import {
   TouchableOpacity,
   StyleSheet,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../../src/context/AuthContext';
+import { supabase } from '../../src/lib/supabase';
 import { TabIcon, type TabIconName } from '../../src/components/TabIcon';
 import { MERCHANT_COLORS } from '../../src/constants/merchantTheme';
 import { makeFontStyle } from '../../src/theme/typography';
@@ -18,7 +21,19 @@ import { SuperAdminZoneFilterService } from '../../src/services/superAdminZoneFi
 import { WithdrawalService } from '../../src/services/withdrawalService';
 import { AdminManagementService } from '../../src/services/adminManagementService';
 import { AdminNotificationService } from '../../src/services/adminNotificationService';
-import { clearDeviceNotificationsAndBadge } from '../../src/services/notificationService';
+import {
+  clearDeviceNotificationsAndBadge,
+  subscribeToUserNotifications,
+} from '../../src/services/notificationService';
+import { registerDevicePushToken } from '../../src/services/pushTokenService';
+import { RiderCreditWalletService } from '../../src/services/riderCreditWalletService';
+import { listAdminRefundRequests } from '../../src/services/orderService';
+import {
+  consumeColdStartNotificationResponse,
+  markNotificationResponseHandled,
+  resolveAdminNotificationRoute,
+} from '../../src/utils/notificationDeepLink';
+import { playWebAudioChime } from '../../src/services/orderVoiceAlertService';
 import { ComplaintService } from '../../src/services/complaintService';
 import { ProductionAutonomousEnterpriseDaemon } from '../../src/services/productionAutonomousEnterpriseDaemon';
 import { getSafeTabBarPaddingBottom } from '../../src/hooks/useSafeSheetPadding';
@@ -35,8 +50,18 @@ export default function AdminTabsLayout() {
   const { session, profile, adminAccess, adminAccessLoading, loading, signOut } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
+  const insets = useSafeAreaInsets();
   const [pendingVerifyCount, setPendingVerifyCount] = useState<number>(0);
   const [openComplaintsCount, setOpenComplaintsCount] = useState<number>(0);
+  const [pendingLedgerActionCount, setPendingLedgerActionCount] = useState<number>(0);
+  const [globalAdminBanner, setGlobalAdminBanner] = useState<{
+    id: string | number;
+    title: string;
+    body: string;
+    route: string;
+    isUrgent?: boolean;
+  } | null>(null);
+  const bannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const isSuperAdmin = adminAccess?.sub_role === 'super_admin';
   const isAreaSupervisor = adminAccess?.sub_role === 'area_supervisor';
@@ -108,13 +133,19 @@ export default function AdminTabsLayout() {
           adminAccess?.sub_role === 'super_admin'
             ? await SuperAdminZoneFilterService.getFilter()
             : null;
-        const [verifySnap, compSnap] = await Promise.all([
+        const [verifySnap, compSnap, topupRes, refundRes] = await Promise.all([
           canVerify || canWithdraw
             ? AdminAttentionService.getVerifySnapshot(adminAccess, effectiveZoneFilter)
             : Promise.resolve(null),
           canComplaints
             ? AdminAttentionService.getComplaintsSnapshot(adminAccess, effectiveZoneFilter)
             : Promise.resolve(null),
+          canLedger && !isInvestorOnly
+            ? RiderCreditWalletService.listTopupHistory({ status: 'pending', limit: 50 }).catch(() => null)
+            : Promise.resolve(null),
+          canLedger && !isInvestorOnly
+            ? listAdminRefundRequests('requested', 50).catch(() => [])
+            : Promise.resolve([]),
         ]);
         if (!active) return;
         const effectiveVerifyUnseen =
@@ -123,11 +154,77 @@ export default function AdminTabsLayout() {
           compSnap && compSnap.openCount + compSnap.inProgressCount > 0
             ? compSnap.unseenOpenCount
             : 0;
+        const pendingTopups = topupRes?.summary?.pendingCount ?? (topupRes?.items?.length || 0);
+        const pendingRefunds = Array.isArray(refundRes) ? refundRes.length : 0;
         setPendingVerifyCount(effectiveVerifyUnseen);
         setOpenComplaintsCount(effectiveComplaintsUnseen);
+        setPendingLedgerActionCount(pendingTopups + pendingRefunds);
       } catch {}
     };
     checkPending();
+
+    // Register Admin push token (FCM/APNs) + Cold-start & Warm notification tap deep links
+    void registerDevicePushToken(profile.id, 'admin');
+    void consumeColdStartNotificationResponse('admin', (data) => {
+      if (!active) return;
+      const target = resolveAdminNotificationRoute(data);
+      router.push(target as any);
+    });
+
+    let notifTapSub: { remove?: () => void } | null = null;
+    try {
+      if (Platform.OS !== 'web' && typeof Notifications.addNotificationResponseReceivedListener === 'function') {
+        notifTapSub = Notifications.addNotificationResponseReceivedListener((response) => {
+          if (!markNotificationResponseHandled('admin', response)) return;
+          const data = (response?.notification?.request?.content?.data || {}) as Record<string, any>;
+          const target = resolveAdminNotificationRoute(data);
+          router.push(target as any);
+        });
+      }
+    } catch {}
+
+    // Live Supabase Realtime subscription to Admin `public.notifications` (Rider Top-Ups, Refunds, Onboarding, Complaints, SOS)
+    const unsubServerNotifs = subscribeToUserNotifications(
+      profile.id,
+      (notif) => {
+        if (!active) return;
+        const nd = notif?.data && typeof notif.data === 'object' ? notif.data : {};
+        const route = resolveAdminNotificationRoute(nd);
+        const ev = String(nd.event || '').toLowerCase();
+        const isUrgent = ev.includes('sos') || ev.includes('topup_pending') || ev.includes('refund');
+        try {
+          playWebAudioChime();
+        } catch {}
+        setGlobalAdminBanner({
+          id: notif?.id ?? Date.now(),
+          title: notif?.title || '🔔 แจ้งเตือนใหม่ DUMRI BACK',
+          body: notif?.body || 'แตะเพื่อเปิดดูรายละเอียด',
+          route,
+          isUrgent,
+        });
+        if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
+        bannerTimerRef.current = setTimeout(() => {
+          if (active) setGlobalAdminBanner(null);
+        }, 9000);
+        void checkPending();
+      },
+      { skipLocalNotification: false }
+    );
+
+    // Live Supabase Realtime watcher on operational tables for instant badge refresh
+    const adminOpsChannel = supabase
+      .channel(`admin_ops_rt_${profile.id}_${Date.now()}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'rider_credit_topup_requests' }, () => {
+        void checkPending();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'refund_requests' }, () => {
+        void checkPending();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'complaints' }, () => {
+        void checkPending();
+      })
+      .subscribe();
+
     const unsubAttention = AdminAttentionService.subscribe(checkPending);
     const unsubZoneFilter = SuperAdminZoneFilterService.subscribe(() => {
       checkPending();
@@ -143,7 +240,11 @@ export default function AdminTabsLayout() {
     const interval = setInterval(checkPending, 30000);
     return () => {
       active = false;
+      if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
       appStateSub.remove();
+      notifTapSub?.remove?.();
+      unsubServerNotifs();
+      void supabase.removeChannel(adminOpsChannel);
       unsubAttention();
       unsubZoneFilter();
       unsubComplaints();
@@ -154,6 +255,7 @@ export default function AdminTabsLayout() {
   }, [
     loading,
     sessionUserId,
+    profile?.id,
     profile?.role,
     adminAccess?.user_id,
     adminAccess?.sub_role,
@@ -163,6 +265,7 @@ export default function AdminTabsLayout() {
     canVerify,
     canWithdraw,
     canComplaints,
+    canLedger,
     isInvestorOnly,
   ]);
 
@@ -175,8 +278,10 @@ export default function AdminTabsLayout() {
 
   useEffect(() => {
     if (loading || !adminAccess?.is_active) return;
-    void clearDeviceNotificationsAndBadge(pendingVerifyCount + openComplaintsCount);
-  }, [loading, adminAccess?.is_active, pendingVerifyCount, openComplaintsCount]);
+    void clearDeviceNotificationsAndBadge(
+      pendingVerifyCount + openComplaintsCount + pendingLedgerActionCount
+    );
+  }, [loading, adminAccess?.is_active, pendingVerifyCount, openComplaintsCount, pendingLedgerActionCount]);
 
   // Start Autonomous Enterprise HQ Daemon ONLY for active Super Admin sessions (with cleanup on sign-out/unmount)
   useEffect(() => {
@@ -320,6 +425,7 @@ export default function AdminTabsLayout() {
           name: 'ledger',
           label: 'บัญชี & ภาษี',
           icon: 'ledgerTax' as TabIconName,
+          badge: pendingLedgerActionCount > 0 ? pendingLedgerActionCount : undefined,
         },
       ]
     : isAreaSupervisor
@@ -492,6 +598,47 @@ export default function AdminTabsLayout() {
       <Tabs.Screen name="app-usage" options={{ title: 'ผู้ใช้งาน 3 แอป' }} />
       <Tabs.Screen name="policy-guide" options={{ title: 'คู่มือกฎ & เคลม' }} />
     </Tabs>
+    {globalAdminBanner ? (
+      <View
+        pointerEvents="box-none"
+        style={[styles.globalBannerWrap, { top: Math.max(insets.top, 8) + 6 }]}
+      >
+        <TouchableOpacity
+          activeOpacity={0.92}
+          style={[
+            styles.globalBannerCard,
+            globalAdminBanner.isUrgent && { borderColor: '#EF4444' },
+          ]}
+          onPress={() => {
+            const target = globalAdminBanner.route;
+            setGlobalAdminBanner(null);
+            router.push(target as any);
+          }}
+        >
+          <View
+            style={[
+              styles.globalBannerDot,
+              globalAdminBanner.isUrgent && { backgroundColor: '#EF4444' },
+            ]}
+          />
+          <View style={{ flex: 1 }}>
+            <Text style={styles.globalBannerTitle} numberOfLines={1}>
+              {globalAdminBanner.title}
+            </Text>
+            <Text style={styles.globalBannerBody} numberOfLines={2}>
+              {globalAdminBanner.body}
+            </Text>
+          </View>
+          <TouchableOpacity
+            hitSlop={10}
+            onPress={() => setGlobalAdminBanner(null)}
+            style={styles.globalBannerClose}
+          >
+            <Text style={styles.globalBannerCloseText}>×</Text>
+          </TouchableOpacity>
+        </TouchableOpacity>
+      </View>
+    ) : null}
     {(!isAllowedPath || (isInvestorOnly && !isInvestorAllowedPath)) && (
       <View
         style={[
@@ -561,5 +708,58 @@ const styles = StyleSheet.create({
   tabLabelInactive: {
     color: MERCHANT_COLORS.textSubtle,
     ...makeFontStyle('600'),
+  },
+  globalBannerWrap: {
+    position: 'absolute',
+    left: 12,
+    right: 12,
+    zIndex: 9998,
+  },
+  globalBannerCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#0F172A',
+    borderRadius: 14,
+    paddingVertical: 11,
+    paddingHorizontal: 14,
+    borderWidth: 1.5,
+    borderColor: '#FACC15',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.24,
+    shadowRadius: 12,
+    elevation: 10,
+    gap: 10,
+  },
+  globalBannerDot: {
+    width: 9,
+    height: 9,
+    borderRadius: 5,
+    backgroundColor: '#FACC15',
+  },
+  globalBannerTitle: {
+    color: '#FACC15',
+    fontSize: 13,
+    ...makeFontStyle('800'),
+  },
+  globalBannerBody: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    marginTop: 1,
+    ...makeFontStyle('500'),
+  },
+  globalBannerClose: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: 'rgba(255,255,255,0.14)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  globalBannerCloseText: {
+    color: '#FFFFFF',
+    fontSize: 17,
+    lineHeight: 19,
+    ...makeFontStyle('700'),
   },
 });

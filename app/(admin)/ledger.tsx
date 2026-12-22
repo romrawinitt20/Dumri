@@ -13,8 +13,9 @@ import {
   Image,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { showAlert } from '../../src/utils/alert';
+import { callPhoneNumber } from '../../src/utils/phoneCall';
 import { getDefaultAdminRoute } from '../../src/utils/adminRoleGuard';
 import { supabase } from '../../src/lib/supabase';
 import { useAuth } from '../../src/context/AuthContext';
@@ -25,9 +26,15 @@ import { DumriHeaderLogo } from '../../src/components/DumriBrandHeader';
 import { DemoStore } from '../../src/services/demoStore';
 import { WithdrawalService } from '../../src/services/withdrawalService';
 import {
+  listAdminRefundRequests,
+  resolveAdminRefundRequest,
+  type AdminRefundRequestItem,
+} from '../../src/services/orderService';
+import {
   RiderCreditWalletService,
   type RiderCreditTopupRequest,
   type RiderCreditAccountRow,
+  type RiderTopupHistorySummary,
 } from '../../src/services/riderCreditWalletService';
 import {
   AdminManagementService,
@@ -99,6 +106,7 @@ const MONTHS_LIST: { id: number | 'all'; label: string }[] = [
 
 export default function AdminLedgerScreen() {
   const router = useRouter();
+  const routeParams = useLocalSearchParams<{ tab?: string }>();
   const { adminAccess } = useAuth();
   const [zoneFilter, setZoneFilter] = useSuperAdminZoneFilter();
   const zoneFilterKey =
@@ -109,13 +117,45 @@ export default function AdminLedgerScreen() {
         : `d:${zoneFilter.district_code}`;
   const canViewLedger = AdminManagementService.hasCapability(adminAccess, 'view_ledger');
   const sheetBottomPad = useSafeSheetPadding(16);
-  const [activeSubTab, setActiveSubTab] = useState<'ledger' | 'claims' | 'settlement' | 'rider_topups' | 'rider_bonus'>('ledger');
+  const resolveInitialSubTab = (): 'ledger' | 'claims' | 'settlement' | 'rider_topups' | 'refunds' | 'rider_bonus' => {
+    const raw = Array.isArray(routeParams.tab) ? routeParams.tab[0] : routeParams.tab;
+    if (raw === 'claims' || raw === 'settlement' || raw === 'rider_topups' || raw === 'refunds' || raw === 'ledger') {
+      return raw;
+    }
+    return 'ledger';
+  };
+  const [activeSubTab, setActiveSubTab] = useState<'ledger' | 'claims' | 'settlement' | 'rider_topups' | 'refunds' | 'rider_bonus'>(resolveInitialSubTab);
   const [creditTopups, setCreditTopups] = useState<RiderCreditTopupRequest[]>([]);
+  const [topupSummary, setTopupSummary] = useState<RiderTopupHistorySummary | null>(null);
+  const [topupStatusFilter, setTopupStatusFilter] = useState<'all' | 'pending' | 'approved' | 'rejected'>('all');
+  const [topupSelectedYear, setTopupSelectedYear] = useState<number>(PlatformFinanceService.CURRENT_YEAR);
+  const [topupSelectedMonth, setTopupSelectedMonth] = useState<number | 'all'>('all');
+  const [topupSearchQuery, setTopupSearchQuery] = useState<string>('');
+  const [topupViewMode, setTopupViewMode] = useState<'daily' | 'all'>('daily');
+  const [selectedTopupReceipt, setSelectedTopupReceipt] = useState<RiderCreditTopupRequest | null>(null);
   const [creditAccounts, setCreditAccounts] = useState<RiderCreditAccountRow[]>([]);
   const [reviewingTopupId, setReviewingTopupId] = useState<number | null>(null);
   const [previewTopupSlipUrl, setPreviewTopupSlipUrl] = useState<string | null>(null);
   const [rejectTargetTopup, setRejectTargetTopup] = useState<RiderCreditTopupRequest | null>(null);
   const [rejectTopupReason, setRejectTopupReason] = useState('');
+
+  // Customer Refund Queue State (💸 คืนเงินลูกค้า)
+  const [refundRequests, setRefundRequests] = useState<AdminRefundRequestItem[]>([]);
+  const [refundStatusFilter, setRefundStatusFilter] = useState<'requested' | 'refunded' | 'rejected' | 'all'>('requested');
+  const [refundActionTarget, setRefundActionTarget] = useState<{
+    item: AdminRefundRequestItem;
+    mode: 'refunded' | 'rejected';
+  } | null>(null);
+  const [refundTransferRef, setRefundTransferRef] = useState('');
+  const [refundAdminNote, setRefundAdminNote] = useState('');
+  const [resolvingRefund, setResolvingRefund] = useState(false);
+
+  useEffect(() => {
+    const raw = Array.isArray(routeParams.tab) ? routeParams.tab[0] : routeParams.tab;
+    if (raw === 'claims' || raw === 'settlement' || raw === 'rider_topups' || raw === 'refunds' || raw === 'ledger') {
+      setActiveSubTab(raw);
+    }
+  }, [routeParams.tab]);
 
   // Year Selection (ตัดรอบทุก 1 ปี • ดูข้อมูลย้อนหลัง 5 ปี)
   const [selectedYear, setSelectedYear] = useState<number>(PlatformFinanceService.CURRENT_YEAR);
@@ -154,9 +194,20 @@ export default function AdminLedgerScreen() {
       return;
     }
     loadData();
-  }, [canViewLedger, activeSubTab, selectedYear, selectedMonth, recipientFilter, adminAccess?.sub_role, zoneFilterKey]);
+  }, [
+    canViewLedger,
+    activeSubTab,
+    selectedYear,
+    selectedMonth,
+    recipientFilter,
+    topupStatusFilter,
+    topupSelectedYear,
+    topupSelectedMonth,
+    adminAccess?.sub_role,
+    zoneFilterKey,
+  ]);
 
-  // Subscribe to real-time order & withdrawal updates (only when authorized to view ledger)
+  // Subscribe to real-time order, withdrawal, topup, and refund updates (only when authorized to view ledger)
   useEffect(() => {
     if (!canViewLedger) return;
     const unsubscribe = DemoStore.subscribeOrders((order, action) => {
@@ -173,6 +224,24 @@ export default function AdminLedgerScreen() {
       loadData();
     });
 
+    const rtChannel = supabase
+      .channel('admin-ledger-live-ops')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'rider_credit_topup_requests' },
+        () => {
+          loadData();
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'refund_requests' },
+        () => {
+          loadData();
+        }
+      )
+      .subscribe();
+
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
       window.addEventListener('dumri_order_event', handleWebEvent);
       window.addEventListener('dumri_merchant_wallet_event', handleWebEvent);
@@ -182,13 +251,24 @@ export default function AdminLedgerScreen() {
     return () => {
       unsubscribe();
       unsubWithdrawals();
+      supabase.removeChannel(rtChannel);
       if (Platform.OS === 'web' && typeof window !== 'undefined') {
         window.removeEventListener('dumri_order_event', handleWebEvent);
         window.removeEventListener('dumri_merchant_wallet_event', handleWebEvent);
         window.removeEventListener('dumri_withdrawal_event', handleWebEvent);
       }
     };
-  }, [selectedYear, selectedMonth, recipientFilter, activeSubTab, adminAccess?.sub_role, zoneFilterKey]);
+  }, [
+    selectedYear,
+    selectedMonth,
+    recipientFilter,
+    topupStatusFilter,
+    topupSelectedYear,
+    topupSelectedMonth,
+    activeSubTab,
+    adminAccess?.sub_role,
+    zoneFilterKey,
+  ]);
 
   const loadData = async () => {
     if (!canViewLedger) {
@@ -340,16 +420,25 @@ export default function AdminLedgerScreen() {
         }
       }
       try {
-        const [topupList, accRes] = await Promise.all([
-          RiderCreditWalletService.listTopupRequests(),
+        const [topupHist, accRes, refundList] = await Promise.all([
+          RiderCreditWalletService.listTopupHistory({
+            status: topupStatusFilter,
+            year: topupSelectedYear,
+            month: topupSelectedMonth === 'all' ? undefined : topupSelectedMonth,
+            search: topupSearchQuery.trim() || undefined,
+            limit: 200,
+          }),
           RiderCreditWalletService.listRiderCreditAccounts().catch(() => null),
+          listAdminRefundRequests('all', 200).catch(() => []),
         ]);
-        setCreditTopups(topupList);
+        setCreditTopups(topupHist.items || []);
+        setTopupSummary(topupHist.summary || null);
         if (accRes) {
           setCreditAccounts(accRes.accounts || []);
         }
+        setRefundRequests(Array.isArray(refundList) ? refundList : []);
       } catch (topupErr: any) {
-        console.warn('Credit topup queue load warning:', topupErr?.message || topupErr);
+        console.warn('Credit topup / refund queue load warning:', topupErr?.message || topupErr);
       }
     } catch (err: any) {
       console.warn('Admin ledger load error:', err.message);
@@ -389,6 +478,42 @@ export default function AdminLedgerScreen() {
       showAlert('ดำเนินการไม่สำเร็จ', err?.message || 'กรุณาลองใหม่อีกครั้ง');
     } finally {
       setReviewingTopupId(null);
+    }
+  };
+
+  const handleResolveRefundSubmit = async () => {
+    if (!refundActionTarget) return;
+    const { item, mode } = refundActionTarget;
+    if (mode === 'refunded' && refundTransferRef.trim().length < 5) {
+      showAlert('กรอกเลขอ้างอิงการโอนคืน', 'กรุณาระบุเลขอ้างอิงสลิปการโอนคืนอย่างน้อย 5 ตัวอักษรเพื่อใช้ตรวจสอบบัญชี');
+      return;
+    }
+    if (mode === 'rejected' && refundAdminNote.trim().length < 3) {
+      showAlert('ระบุเหตุผลการปฏิเสธ', 'กรุณาระบุเหตุผลการปฏิเสธคำขอคืนเงินอย่างน้อย 3 ตัวอักษรเพื่อแจ้งลูกค้า');
+      return;
+    }
+    try {
+      setResolvingRefund(true);
+      await resolveAdminRefundRequest({
+        refundId: item.refund_id,
+        refunded: mode === 'refunded',
+        externalReference: mode === 'refunded' ? refundTransferRef.trim() : undefined,
+        note: refundAdminNote.trim() || undefined,
+      });
+      setRefundActionTarget(null);
+      setRefundTransferRef('');
+      setRefundAdminNote('');
+      await loadData();
+      showAlert(
+        mode === 'refunded' ? '✅ บันทึกโอนคืนเงินสำเร็จ!' : '❌ ปฏิเสธคำขอคืนเงินแล้ว',
+        mode === 'refunded'
+          ? `บันทึกโอนคืน ฿${Number(item.amount).toLocaleString()} สำหรับออเดอร์ #${item.order_no} และแจ้งเตือนลูกค้าแล้ว`
+          : `ปฏิเสธคำขอคืนเงินออเดอร์ #${item.order_no} และแจ้งเตือนลูกค้าแล้ว`
+      );
+    } catch (err: any) {
+      showAlert('ดำเนินการไม่สำเร็จ', err?.message || 'กรุณาลองใหม่อีกครั้ง');
+    } finally {
+      setResolvingRefund(false);
     }
   };
 
@@ -730,8 +855,24 @@ export default function AdminLedgerScreen() {
             ]}
           >
             💳 เติมเครดิตไรเดอร์
-            {creditTopups.filter((t) => t.status === 'pending').length > 0
-              ? ` (${creditTopups.filter((t) => t.status === 'pending').length})`
+            {(topupSummary?.pendingCount ?? creditTopups.filter((t) => t.status === 'pending').length) > 0
+              ? ` (${topupSummary?.pendingCount ?? creditTopups.filter((t) => t.status === 'pending').length})`
+              : ''}
+          </Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.tabBtn, { flex: 0, paddingHorizontal: 12 }, activeSubTab === 'refunds' && styles.tabBtnActive]}
+          onPress={() => setActiveSubTab('refunds')}
+        >
+          <Text
+            style={[
+              styles.tabBtnText,
+              activeSubTab === 'refunds' && styles.tabBtnTextActive,
+            ]}
+          >
+            💸 คืนเงินลูกค้า
+            {refundRequests.filter((r) => r.refund_status === 'requested').length > 0
+              ? ` (${refundRequests.filter((r) => r.refund_status === 'requested').length})`
               : ''}
           </Text>
         </TouchableOpacity>
@@ -1517,274 +1658,894 @@ export default function AdminLedgerScreen() {
         </ScrollView>
       ) : null}
 
-      {/* Rider Credit Top-Up Approval Queue Tab */}
-      {!loading && activeSubTab === 'rider_topups' && (
-        <ScrollView
-          style={styles.container}
-          contentContainerStyle={styles.content}
-          refreshControl={
-            <RefreshControl
-              refreshing={refreshing}
-              onRefresh={() => {
-                setRefreshing(true);
-                loadData();
-              }}
-              tintColor="#FACC15"
-            />
+      {/* Rider Credit Top-Up Approval Queue & Incoming Transfer History Tab */}
+      {!loading && activeSubTab === 'rider_topups' && (() => {
+        const q = topupSearchQuery.trim().toLowerCase();
+        const filteredTopups = q
+          ? creditTopups.filter((item) => {
+              const hay = [
+                item.rider_name,
+                item.rider_phone,
+                item.request_code,
+                item.bank_trans_ref,
+                item.reviewer_name,
+                String(item.rider_id),
+              ]
+                .filter(Boolean)
+                .join(' ')
+                .toLowerCase();
+              return hay.includes(q);
+            })
+          : creditTopups;
+
+        const groupedTopupDays: Array<{ dateKey: string; label: string; items: RiderCreditTopupRequest[]; approvedTotal: number }> = [];
+        if (topupViewMode === 'daily') {
+          const map = new Map<string, { dateKey: string; label: string; items: RiderCreditTopupRequest[]; approvedTotal: number }>();
+          for (const item of filteredTopups) {
+            const d = new Date(item.created_at);
+            const thDate = new Date(d.getTime() + 7 * 60 * 60 * 1000);
+            const dateKey = thDate.toISOString().slice(0, 10);
+            const label = d.toLocaleDateString('th-TH', {
+              weekday: 'short',
+              day: 'numeric',
+              month: 'short',
+              year: 'numeric',
+            });
+            let bucket = map.get(dateKey);
+            if (!bucket) {
+              bucket = { dateKey, label, items: [], approvedTotal: 0 };
+              map.set(dateKey, bucket);
+              groupedTopupDays.push(bucket);
+            }
+            bucket.items.push(item);
+            if (item.status === 'approved') {
+              bucket.approvedTotal += Number(item.amount || 0);
+            }
           }
-        >
-          <View style={styles.card}>
-            <View style={styles.cardTitleRow}>
-              <Text style={styles.cardTitle}>
-                💳 คิวตรวจสลิปเติมเครดิตไรเดอร์ ({creditTopups.length} รายการ)
-              </Text>
-            </View>
-            <Text style={{ color: '#475569', fontSize: 12, marginBottom: 12, lineHeight: 18 }}>
-              ไรเดอร์เติมเครดิตรับงานเงินสดผ่านพร้อมเพย์ QR พร้อมตรวจรหัสกันสลิปซ้ำ (`slip_hash`) เมื่อกดอนุมัติยอดจะเข้ากระเป๋าเครดิตไรเดอร์ทันที
-            </Text>
+        }
 
-            {creditTopups.length === 0 ? (
-              <View style={styles.emptyBox}>
-                <Text style={styles.emptyText}>ยังไม่มีคำขอเติมเครดิตไรเดอร์เข้ามาในระบบ</Text>
-              </View>
-            ) : (
-              creditTopups.map((item) => {
-                const isPending = item.status === 'pending';
-                const isBusy = reviewingTopupId === item.id;
-                return (
-                  <View
-                    key={item.id}
-                    style={{
-                      backgroundColor: isPending ? '#FFFBEB' : '#F8FAFC',
-                      borderWidth: 1,
-                      borderColor: isPending ? '#FCD34D' : '#E2E8F0',
-                      borderRadius: 12,
-                      padding: 12,
-                      marginBottom: 10,
-                    }}
-                  >
-                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                      <View style={{ flex: 1 }}>
-                        <Text style={{ fontSize: 14, fontWeight: '800', color: '#0F172A' }}>
-                          {item.rider_name || `ไรเดอร์ #${item.rider_id}`} ({item.request_code})
-                        </Text>
-                        <Text style={{ fontSize: 11.5, color: '#64748B' }}>
-                          โทร: {item.rider_phone || '-'} • {new Date(item.created_at).toLocaleString('th-TH')}
-                        </Text>
-                      </View>
-                      <Text style={{ fontSize: 18, fontWeight: '900', color: '#15803D' }}>
-                        +฿{Number(item.amount).toLocaleString()}
-                      </Text>
-                    </View>
-
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8 }}>
-                      {item.slip_url ? (
-                        <TouchableOpacity
-                          onPress={() => setPreviewTopupSlipUrl(item.slip_url)}
-                          activeOpacity={0.85}
-                        >
-                          <Image
-                            source={{ uri: item.slip_url }}
-                            style={{ width: 64, height: 80, borderRadius: 8, backgroundColor: '#E2E8F0' }}
-                            resizeMode="cover"
-                          />
-                        </TouchableOpacity>
-                      ) : null}
-                      <View style={{ flex: 1, gap: 3 }}>
-                        <Text style={{ fontSize: 11.5, color: '#047857', fontWeight: '700' }}>
-                          🛡️ ผ่านตรวจสลิปไม่ซ้ำ (Unique Hash)
-                        </Text>
-                        {item.bank_trans_ref ? (
-                          <Text style={{ fontSize: 11.5, color: '#334155' }}>
-                            อ้างอิง: {item.bank_trans_ref}
-                          </Text>
-                        ) : null}
-                        <Text style={{ fontSize: 12, fontWeight: '800', color: isPending ? '#B45309' : item.status === 'approved' ? '#15803D' : '#DC2626' }}>
-                          สถานะ:{' '}
-                          {isPending
-                            ? '⏳ รอแอดมินตรวจอนุมัติ'
-                            : item.status === 'approved'
-                            ? '✅ อนุมัติเติมเข้าเครดิตแล้ว'
-                            : `❌ ปฏิเสธ (${item.reject_reason || '-'})`}
-                        </Text>
-                        <TouchableOpacity onPress={() => setPreviewTopupSlipUrl(item.slip_url)}>
-                          <Text style={{ fontSize: 11.5, color: '#2563EB', fontWeight: '700' }}>
-                            🔍 แตะเพื่อดูภาพสลิปเต็มจอ
-                          </Text>
-                        </TouchableOpacity>
-                      </View>
-                    </View>
-
-                    {isPending && (
-                      <View style={{ flexDirection: 'row', gap: 8 }}>
-                        <TouchableOpacity
-                          style={{
-                            flex: 1.2,
-                            backgroundColor: '#16A34A',
-                            paddingVertical: 10,
-                            borderRadius: 10,
-                            alignItems: 'center',
-                            opacity: isBusy ? 0.6 : 1,
-                          }}
-                          disabled={isBusy}
-                          onPress={() => {
-                            showAlert(
-                              'ยืนยันอนุมัติเติมเครดิตไรเดอร์',
-                              `ต้องการอนุมัติเติมเครดิต ฿${Number(item.amount).toLocaleString()} ให้ ${
-                                item.rider_name || `ไรเดอร์ #${item.rider_id}`
-                              } (${item.request_code}) ใช่หรือไม่?\n\nกรุณาตรวจสอบยอดเงินเข้าบัญชีธนาคารจริงก่อนยืนยัน`,
-                              [
-                                { text: 'ยกเลิก', style: 'cancel' },
-                                {
-                                  text: 'ยืนยันอนุมัติ',
-                                  onPress: () => handleReviewRiderTopup(item, 'approved'),
-                                },
-                              ]
-                            );
-                          }}
-                        >
-                          {isBusy ? (
-                            <ActivityIndicator color="#FFFFFF" size="small" />
-                          ) : (
-                            <Text style={{ color: '#FFFFFF', fontWeight: '800', fontSize: 13 }}>
-                              ✅ อนุมัติเติม +฿{Number(item.amount).toLocaleString()}
-                            </Text>
-                          )}
-                        </TouchableOpacity>
-
-                        <TouchableOpacity
-                          style={{
-                            flex: 0.8,
-                            backgroundColor: '#FEE2E2',
-                            borderWidth: 1,
-                            borderColor: '#FCA5A5',
-                            paddingVertical: 10,
-                            borderRadius: 10,
-                            alignItems: 'center',
-                          }}
-                          disabled={isBusy}
-                          onPress={() => {
-                            setRejectTargetTopup(item);
-                            setRejectTopupReason('');
-                          }}
-                        >
-                          <Text style={{ color: '#DC2626', fontWeight: '800', fontSize: 13 }}>
-                            ❌ ปฏิเสธ
-                          </Text>
-                        </TouchableOpacity>
-                      </View>
-                    )}
-                  </View>
-                );
-              })
-            )}
-          </View>
-
-          {/* Admin Cash-Job Financial Governance Summary Card */}
-          <View
-            style={{
-              backgroundColor: '#0F172A',
-              borderWidth: 1.5,
-              borderColor: '#FACC15',
-              borderRadius: 14,
-              padding: 14,
-              marginBottom: 12,
-              gap: 6,
-            }}
-          >
-            <Text style={{ fontSize: 13.5, fontWeight: '900', color: '#FACC15' }}>
-              📘 กฎการเงินรับงานเงินสดสำหรับแอดมิน (Prepaid 100%)
-            </Text>
-            <Text style={{ fontSize: 11.5, color: '#E2E8F0', lineHeight: 17 }}>
-              • ไม่มีเครดิตฉุกเฉินหรือวงเงินติดลบ (หนี้สูญ 0%) • งานพร้อมเพย์ QR ใช้ยอดเติม ฿0 รับได้ทันที
-            </Text>
-            <Text style={{ fontSize: 11.5, color: '#E2E8F0', lineHeight: 17 }}>
-              • Food/Express เงินสด ≤฿500 (ลูกค้าใหม่จ่ายเงินสดได้ ยกเว้นเบอร์ปลดแบนแบบบังคับ QR) • Ride ไม่จำกัดเงินสด
-            </Text>
-            <Text style={{ fontSize: 11.5, color: '#E2E8F0', lineHeight: 17 }}>
-              • ไรเดอร์เติมเงินล่วงหน้าได้ 2 วิธี: พร้อมเพย์ QR (฿20–฿50,000 ตรวจสลิปออโต้ 1–3 วิ) หรือโยกค่ารอบวันนี้ฟรี ฿0
-            </Text>
-            <Text style={{ fontSize: 11.5, color: '#E2E8F0', lineHeight: 17 }}>
-              • กันคิวงานเงินสดที่ถือค้างอัตโนมัติ (หักจากยอดเติมคงเหลือ) • ร้านค้ารับ T+1 ไม่ต้องจับเงินสด
-            </Text>
-            <Text style={{ fontSize: 11.5, color: '#FDE68A', lineHeight: 17 }}>
-              • ทุกการอนุมัติ/ปฏิเสธสลิปเติมเงินหรือปลดแบนเบอร์ ต้องตรวจสอบหลักฐานจริงและบันทึก Audit Log ทุกครั้ง
-            </Text>
-            <TouchableOpacity
+        const renderTopupCard = (item: RiderCreditTopupRequest) => {
+          const isPending = item.status === 'pending';
+          const isApproved = item.status === 'approved';
+          const isAutoVerified =
+            Boolean(item.verification_mode?.startsWith('auto')) ||
+            Boolean(item.verified_provider && item.verified_provider !== 'manual');
+          const isBusy = reviewingTopupId === item.id;
+          return (
+            <View
+              key={item.id}
               style={{
-                alignSelf: 'flex-start',
-                backgroundColor: '#FACC15',
-                paddingHorizontal: 12,
-                paddingVertical: 7,
-                borderRadius: 8,
-                marginTop: 4,
+                backgroundColor: isPending ? '#FFFBEB' : isApproved ? '#F0FDF4' : '#FEF2F2',
+                borderWidth: 1,
+                borderColor: isPending ? '#FCD34D' : isApproved ? '#BBF7D0' : '#FECACA',
+                borderRadius: 12,
+                padding: 12,
+                marginBottom: 10,
               }}
-              onPress={() => router.push('/(admin)/policy-guide?audience=admin' as any)}
-              activeOpacity={0.85}
             >
-              <Text style={{ fontSize: 12, fontWeight: '900', color: '#0F172A' }}>
-                เปิดคู่มือกฎการเงินฉบับเต็ม →
-              </Text>
-            </TouchableOpacity>
-          </View>
-
-          {/* Per-Rider Prepaid Wallet Balance Overview (Read-Only) */}
-          <View style={styles.card}>
-            <View style={styles.cardTitleRow}>
-              <Text style={styles.cardTitle}>
-                🛵 ยอดกระเป๋าเติมเงินไรเดอร์ (Prepaid • {creditAccounts.length} คน)
-              </Text>
-            </View>
-            {creditAccounts.length === 0 ? (
-              <View style={styles.emptyBox}>
-                <Text style={styles.emptyText}>ยังไม่มีไรเดอร์ที่ผ่านการอนุมัติในระบบ</Text>
-              </View>
-            ) : (
-              creditAccounts.map((acc) => {
-                const isNeg = acc.balance < 0;
-                return (
-                  <View
-                    key={acc.riderId}
-                    style={{
-                      backgroundColor: isNeg ? '#FEF2F2' : '#F8FAFC',
-                      borderWidth: 1,
-                      borderColor: isNeg ? '#EF4444' : '#E2E8F0',
-                      borderRadius: 12,
-                      padding: 12,
-                      marginBottom: 8,
-                    }}
-                  >
-                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                      <View style={{ flex: 1 }}>
-                        <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#0F172A' }}>
-                          {acc.fullName} {acc.vehiclePlate ? `(${acc.vehiclePlate})` : ''}
-                        </Text>
-                        <Text style={{ fontSize: 11, color: '#64748B', marginTop: 1 }}>
-                          โทร: {acc.phone || '-'} • วิ่งแล้ว {acc.completedJobs} รอบ • {acc.isOnline ? '🟢 ออนไลน์' : '⚪ ออฟไลน์'}
-                        </Text>
-                      </View>
-                      <View style={{ alignItems: 'flex-end' }}>
-                        <Text style={{ fontSize: 16, fontWeight: '900', color: isNeg ? '#DC2626' : '#15803D' }}>
-                          {isNeg ? '-' : ''}฿{Math.abs(acc.balance).toLocaleString()}
-                        </Text>
-                        <Text style={{ fontSize: 10.5, fontWeight: '700', color: '#475569' }}>
-                          ระบบเติมเงิน (Prepaid 100%)
-                        </Text>
-                      </View>
-                    </View>
-                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 8, paddingTop: 8, borderTopWidth: 1, borderTopColor: '#E2E8F0' }}>
-                      <Text style={{ fontSize: 11, fontWeight: '700', color: '#334155', flex: 1 }}>
-                        รับงานเงินสดได้อีก ฿{Math.max(0, acc.effectiveAvailableCredit).toLocaleString()}
-                        {acc.activeCashReserved > 0 ? ` • กันคิวงานสด ฿${acc.activeCashReserved.toLocaleString()}` : ''}
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 6, gap: 8 }}>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontSize: 14, fontWeight: '800', color: '#0F172A' }}>
+                    {item.rider_name || `ไรเดอร์ #${item.rider_id}`} ({item.request_code})
+                  </Text>
+                  <Text style={{ fontSize: 11.5, color: '#64748B', marginTop: 1 }}>
+                    โทร: {item.rider_phone || '-'} • {new Date(item.created_at).toLocaleString('th-TH')}
+                  </Text>
+                </View>
+                <View style={{ alignItems: 'flex-end' }}>
+                  <Text style={{ fontSize: 18, fontWeight: '900', color: isApproved ? '#15803D' : isPending ? '#B45309' : '#DC2626' }}>
+                    +฿{Number(item.amount).toLocaleString()}
+                  </Text>
+                  {isApproved && (
+                    <View
+                      style={{
+                        marginTop: 2,
+                        backgroundColor: isAutoVerified ? '#DBEAFE' : '#FEF9C3',
+                        paddingHorizontal: 7,
+                        paddingVertical: 2,
+                        borderRadius: 6,
+                      }}
+                    >
+                      <Text style={{ fontSize: 10, fontWeight: '800', color: isAutoVerified ? '#1D4ED8' : '#854D0E' }}>
+                        {isAutoVerified
+                          ? `🤖 ${(item.verified_provider || 'SLIPOK').toUpperCase()} ออโต้`
+                          : `👤 แอดมินอนุมัติ${item.reviewer_name ? ` (${item.reviewer_name})` : ''}`}
                       </Text>
                     </View>
+                  )}
+                </View>
+              </View>
+
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8 }}>
+                {item.slip_url ? (
+                  <TouchableOpacity
+                    onPress={() => setSelectedTopupReceipt(item)}
+                    activeOpacity={0.85}
+                  >
+                    <Image
+                      source={{ uri: item.slip_url }}
+                      style={{ width: 64, height: 80, borderRadius: 8, backgroundColor: '#E2E8F0' }}
+                      resizeMode="cover"
+                    />
+                  </TouchableOpacity>
+                ) : null}
+                <View style={{ flex: 1, gap: 3 }}>
+                  <Text style={{ fontSize: 11.5, color: '#047857', fontWeight: '700' }}>
+                    🛡️ ผ่านตรวจสลิปไม่ซ้ำ (Unique Hash)
+                  </Text>
+                  {item.bank_trans_ref ? (
+                    <Text style={{ fontSize: 11.5, color: '#334155', fontWeight: '600' }}>
+                      อ้างอิงธนาคาร: {item.bank_trans_ref}
+                    </Text>
+                  ) : null}
+                  {item.reviewed_at ? (
+                    <Text style={{ fontSize: 11, color: '#64748B' }}>
+                      ยืนยันเมื่อ: {new Date(item.reviewed_at).toLocaleString('th-TH')}
+                    </Text>
+                  ) : null}
+                  <Text style={{ fontSize: 12, fontWeight: '800', color: isPending ? '#B45309' : isApproved ? '#15803D' : '#DC2626' }}>
+                    สถานะ:{' '}
+                    {isPending
+                      ? '⏳ รอแอดมินตรวจอนุมัติ'
+                      : isApproved
+                      ? '✅ อนุมัติเติมเข้าเครดิตแล้ว'
+                      : `❌ ปฏิเสธ (${item.reject_reason || '-'})`}
+                  </Text>
+                  <View style={{ flexDirection: 'row', gap: 12, marginTop: 2 }}>
+                    <TouchableOpacity onPress={() => setSelectedTopupReceipt(item)}>
+                      <Text style={{ fontSize: 11.5, color: '#2563EB', fontWeight: '700' }}>
+                        🧾 ดูใบเสร็จ & สลิปเต็มจอ
+                      </Text>
+                    </TouchableOpacity>
+                    {item.rider_phone ? (
+                      <TouchableOpacity onPress={() => callPhoneNumber(item.rider_phone!)}>
+                        <Text style={{ fontSize: 11.5, color: '#0F766E', fontWeight: '700' }}>
+                          📞 โทรไรเดอร์
+                        </Text>
+                      </TouchableOpacity>
+                    ) : null}
                   </View>
-                );
-              })
-            )}
+                </View>
+              </View>
+
+              {isPending && (
+                <View style={{ flexDirection: 'row', gap: 8 }}>
+                  <TouchableOpacity
+                    style={{
+                      flex: 1.2,
+                      backgroundColor: '#16A34A',
+                      paddingVertical: 10,
+                      borderRadius: 10,
+                      alignItems: 'center',
+                      opacity: isBusy ? 0.6 : 1,
+                    }}
+                    disabled={isBusy}
+                    onPress={() => {
+                      showAlert(
+                        'ยืนยันอนุมัติเติมเครดิตไรเดอร์',
+                        `ต้องการอนุมัติเติมเครดิต ฿${Number(item.amount).toLocaleString()} ให้ ${
+                          item.rider_name || `ไรเดอร์ #${item.rider_id}`
+                        } (${item.request_code}) ใช่หรือไม่?\n\nกรุณาตรวจสอบยอดเงินเข้าบัญชีธนาคารจริงก่อนยืนยัน`,
+                        [
+                          { text: 'ยกเลิก', style: 'cancel' },
+                          {
+                            text: 'ยืนยันอนุมัติ',
+                            onPress: () => handleReviewRiderTopup(item, 'approved'),
+                          },
+                        ]
+                      );
+                    }}
+                  >
+                    {isBusy ? (
+                      <ActivityIndicator color="#FFFFFF" size="small" />
+                    ) : (
+                      <Text style={{ color: '#FFFFFF', fontWeight: '800', fontSize: 13 }}>
+                        ✅ อนุมัติเติม +฿{Number(item.amount).toLocaleString()}
+                      </Text>
+                    )}
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={{
+                      flex: 0.8,
+                      backgroundColor: '#FEE2E2',
+                      borderWidth: 1,
+                      borderColor: '#FCA5A5',
+                      paddingVertical: 10,
+                      borderRadius: 10,
+                      alignItems: 'center',
+                    }}
+                    disabled={isBusy}
+                    onPress={() => {
+                      setRejectTargetTopup(item);
+                      setRejectTopupReason('');
+                    }}
+                  >
+                    <Text style={{ color: '#DC2626', fontWeight: '800', fontSize: 13 }}>
+                      ❌ ปฏิเสธ
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              )}
+            </View>
+          );
+        };
+
+        return (
+          <ScrollView
+            style={styles.container}
+            contentContainerStyle={styles.content}
+            refreshControl={
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={() => {
+                  setRefreshing(true);
+                  loadData();
+                }}
+                tintColor="#FACC15"
+              />
+            }
+          >
+            {/* Bank Reconciliation Summary KPIs (Incoming PromptPay Top-Up Transfers) */}
+            <View
+              style={{
+                backgroundColor: '#0F172A',
+                borderRadius: 16,
+                padding: 14,
+                marginBottom: 12,
+                borderWidth: 1,
+                borderColor: '#1E293B',
+                gap: 10,
+              }}
+            >
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                <Text style={{ color: '#FACC15', fontSize: 14, fontWeight: '900' }}>
+                  🏦 สรุปยอดเงินโอนเข้าเติมเครดิตไรเดอร์
+                </Text>
+                <Text style={{ color: '#94A3B8', fontSize: 11, fontWeight: '700' }}>
+                  เทียบสเตตเมนต์จริง
+                </Text>
+              </View>
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                <View style={{ flex: 1, backgroundColor: '#1E293B', borderRadius: 10, padding: 10 }}>
+                  <Text style={{ color: '#94A3B8', fontSize: 10.5, fontWeight: '700' }}>โอนเข้าวันนี้</Text>
+                  <Text style={{ color: '#4ADE80', fontSize: 16, fontWeight: '900', marginTop: 2 }}>
+                    ฿{Number(topupSummary?.todayAmount || 0).toLocaleString()}
+                  </Text>
+                  <Text style={{ color: '#CBD5E1', fontSize: 10.5 }}>
+                    {topupSummary?.todayCount || 0} รายการ
+                  </Text>
+                </View>
+                <View style={{ flex: 1, backgroundColor: '#1E293B', borderRadius: 10, padding: 10 }}>
+                  <Text style={{ color: '#94A3B8', fontSize: 10.5, fontWeight: '700' }}>เดือนที่เลือก</Text>
+                  <Text style={{ color: '#FACC15', fontSize: 16, fontWeight: '900', marginTop: 2 }}>
+                    ฿{Number(topupSummary?.monthAmount || 0).toLocaleString()}
+                  </Text>
+                  <Text style={{ color: '#CBD5E1', fontSize: 10.5 }}>
+                    {topupSummary?.monthCount || 0} รายการ
+                  </Text>
+                </View>
+                <View style={{ flex: 1, backgroundColor: '#1E293B', borderRadius: 10, padding: 10 }}>
+                  <Text style={{ color: '#94A3B8', fontSize: 10.5, fontWeight: '700' }}>ปี {topupSelectedYear + 543}</Text>
+                  <Text style={{ color: '#FFFFFF', fontSize: 16, fontWeight: '900', marginTop: 2 }}>
+                    ฿{Number(topupSummary?.yearAmount || 0).toLocaleString()}
+                  </Text>
+                  <Text style={{ color: '#CBD5E1', fontSize: 10.5 }}>
+                    {topupSummary?.yearCount || 0} รายการ
+                  </Text>
+                </View>
+              </View>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', borderTopWidth: 1, borderTopColor: '#1E293B', paddingTop: 8 }}>
+                <Text style={{ color: '#FDE68A', fontSize: 11.5, fontWeight: '800' }}>
+                  ⏳ รอตรวจ: {topupSummary?.pendingCount || 0} รายการ (฿{Number(topupSummary?.pendingAmount || 0).toLocaleString()})
+                </Text>
+                <Text style={{ color: '#CBD5E1', fontSize: 11, fontWeight: '700' }}>
+                  🤖 ออโต้ {topupSummary?.autoVerifiedCount || 0} • 👤 แอดมิน {topupSummary?.manualApprovedCount || 0}
+                </Text>
+              </View>
+            </View>
+
+            <View style={styles.card}>
+              <View style={styles.cardTitleRow}>
+                <Text style={styles.cardTitle}>
+                  💳 ประวัติโอนเข้า & คิวตรวจสลิป ({filteredTopups.length} รายการ)
+                </Text>
+              </View>
+              <Text style={{ color: '#475569', fontSize: 11.5, marginBottom: 10, lineHeight: 17 }}>
+                แสดงเฉพาะยอดโอนเงินสดผ่านพร้อมเพย์เข้าบัญชีบริษัทจริง (แยกจากรายการโยกค่ารอบภายใน ฿0) เพื่อให้ตรวจสอบเทียบสเตตเมนต์ธนาคารได้แม่นยำ
+              </Text>
+
+              {/* Status Filter Pills */}
+              <View style={{ flexDirection: 'row', gap: 6, marginBottom: 10 }}>
+                {([
+                  { id: 'all', label: 'ทั้งหมด' },
+                  { id: 'pending', label: `รอตรวจ (${topupSummary?.pendingCount || 0})` },
+                  { id: 'approved', label: 'อนุมัติแล้ว' },
+                  { id: 'rejected', label: 'ปฏิเสธ' },
+                ] as const).map((tab) => {
+                  const active = topupStatusFilter === tab.id;
+                  return (
+                    <TouchableOpacity
+                      key={tab.id}
+                      onPress={() => setTopupStatusFilter(tab.id)}
+                      style={{
+                        flex: 1,
+                        paddingVertical: 8,
+                        borderRadius: 10,
+                        alignItems: 'center',
+                        backgroundColor: active ? '#0F172A' : '#F1F5F9',
+                        borderWidth: 1,
+                        borderColor: active ? '#0F172A' : '#E2E8F0',
+                      }}
+                    >
+                      <Text style={{ fontSize: 11.5, fontWeight: '800', color: active ? '#FACC15' : '#475569' }}>
+                        {tab.label}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
+              {/* Period Year & Month Compact Dropdowns (Rule #53) */}
+              <View style={{ flexDirection: 'row', gap: 8, marginBottom: 10 }}>
+                <View style={{ flex: 1 }}>
+                  <CompactSelectDropdown
+                    label="ปี (พ.ศ.)"
+                    title="เลือกปีบัญชี"
+                    options={availableYears.map((y) => ({
+                      label: `ปี ${y + 543} (${y})`,
+                      value: y,
+                    }))}
+                    value={topupSelectedYear}
+                    onSelect={(v) => setTopupSelectedYear(Number(v))}
+                  />
+                </View>
+                <View style={{ flex: 1.2 }}>
+                  <CompactSelectDropdown
+                    label="เดือน"
+                    title="เลือกเดือน"
+                    options={MONTHS_LIST.map((m) => ({
+                      label: m.label,
+                      value: m.id,
+                    }))}
+                    value={topupSelectedMonth}
+                    onSelect={(v) => setTopupSelectedMonth(v as number | 'all')}
+                  />
+                </View>
+              </View>
+
+              {/* Search + View Mode Toggle */}
+              <View style={{ flexDirection: 'row', gap: 8, marginBottom: 12, alignItems: 'center' }}>
+                <TextInput
+                  style={{
+                    flex: 1,
+                    borderWidth: 1,
+                    borderColor: '#CBD5E1',
+                    borderRadius: 10,
+                    paddingHorizontal: 11,
+                    paddingVertical: 8,
+                    fontSize: 12.5,
+                    color: '#0F172A',
+                    backgroundColor: '#FFFFFF',
+                  }}
+                  placeholder="ค้นหาชื่อไรเดอร์ / เบอร์ / รหัสคำขอ / เลขอ้างอิง..."
+                  placeholderTextColor="#94A3B8"
+                  value={topupSearchQuery}
+                  onChangeText={setTopupSearchQuery}
+                />
+                <TouchableOpacity
+                  onPress={() => setTopupViewMode((m) => (m === 'daily' ? 'all' : 'daily'))}
+                  style={{
+                    backgroundColor: '#F1F5F9',
+                    borderWidth: 1,
+                    borderColor: '#CBD5E1',
+                    borderRadius: 10,
+                    paddingHorizontal: 10,
+                    paddingVertical: 9,
+                  }}
+                >
+                  <Text style={{ fontSize: 11, fontWeight: '800', color: '#0F172A' }}>
+                    {topupViewMode === 'daily' ? '📅 แยกวัน' : '📋 ทั้งหมด'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+
+              {filteredTopups.length === 0 ? (
+                <View style={styles.emptyBox}>
+                  <Text style={styles.emptyText}>ไม่พบรายการโอนเติมเครดิตตามเงื่อนไขที่เลือก</Text>
+                </View>
+              ) : topupViewMode === 'daily' ? (
+                groupedTopupDays.map((group) => (
+                  <View key={group.dateKey} style={{ marginBottom: 8 }}>
+                    <View
+                      style={{
+                        flexDirection: 'row',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        backgroundColor: '#F1F5F9',
+                        paddingHorizontal: 10,
+                        paddingVertical: 6,
+                        borderRadius: 8,
+                        marginBottom: 8,
+                      }}
+                    >
+                      <Text style={{ fontSize: 12, fontWeight: '800', color: '#0F172A' }}>
+                        📅 {group.label} ({group.items.length} รายการ)
+                      </Text>
+                      <Text style={{ fontSize: 12, fontWeight: '900', color: '#15803D' }}>
+                        อนุมัติแล้ว ฿{group.approvedTotal.toLocaleString()}
+                      </Text>
+                    </View>
+                    {group.items.map(renderTopupCard)}
+                  </View>
+                ))
+              ) : (
+                filteredTopups.map(renderTopupCard)
+              )}
+            </View>
+
+            {/* Admin Cash-Job Financial Governance Summary Card */}
+            <View
+              style={{
+                backgroundColor: '#0F172A',
+                borderWidth: 1.5,
+                borderColor: '#FACC15',
+                borderRadius: 14,
+                padding: 14,
+                marginBottom: 12,
+                gap: 6,
+              }}
+            >
+              <Text style={{ fontSize: 13.5, fontWeight: '900', color: '#FACC15' }}>
+                📘 กฎการเงินรับงานเงินสดสำหรับแอดมิน (Prepaid 100%)
+              </Text>
+              <Text style={{ fontSize: 11.5, color: '#E2E8F0', lineHeight: 17 }}>
+                • ไม่มีเครดิตฉุกเฉินหรือวงเงินติดลบ (หนี้สูญ 0%) • งานพร้อมเพย์ QR ใช้ยอดเติม ฿0 รับได้ทันที
+              </Text>
+              <Text style={{ fontSize: 11.5, color: '#E2E8F0', lineHeight: 17 }}>
+                • Food/Express เงินสด ≤฿500 (ลูกค้าใหม่จ่ายเงินสดได้ ยกเว้นเบอร์ปลดแบนแบบบังคับ QR) • Ride ไม่จำกัดเงินสด
+              </Text>
+              <Text style={{ fontSize: 11.5, color: '#E2E8F0', lineHeight: 17 }}>
+                • ไรเดอร์เติมเงินล่วงหน้าได้ 2 วิธี: พร้อมเพย์ QR (฿20–฿50,000 ตรวจสลิปออโต้ 1–3 วิ) หรือโยกค่ารอบวันนี้ฟรี ฿0
+              </Text>
+              <Text style={{ fontSize: 11.5, color: '#E2E8F0', lineHeight: 17 }}>
+                • กันคิวงานเงินสดที่ถือค้างอัตโนมัติ (หักจากยอดเติมคงเหลือ) • ร้านค้ารับ T+1 ไม่ต้องจับเงินสด
+              </Text>
+              <Text style={{ fontSize: 11.5, color: '#FDE68A', lineHeight: 17 }}>
+                • ทุกการอนุมัติ/ปฏิเสธสลิปเติมเงินหรือปลดแบนเบอร์ ต้องตรวจสอบหลักฐานจริงและบันทึก Audit Log ทุกครั้ง
+              </Text>
+              <TouchableOpacity
+                style={{
+                  alignSelf: 'flex-start',
+                  backgroundColor: '#FACC15',
+                  paddingHorizontal: 12,
+                  paddingVertical: 7,
+                  borderRadius: 8,
+                  marginTop: 4,
+                }}
+                onPress={() => router.push('/(admin)/policy-guide?audience=admin' as any)}
+                activeOpacity={0.85}
+              >
+                <Text style={{ fontSize: 12, fontWeight: '900', color: '#0F172A' }}>
+                  เปิดคู่มือกฎการเงินฉบับเต็ม →
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            {/* Per-Rider Prepaid Wallet Balance Overview (Read-Only) */}
+            <View style={styles.card}>
+              <View style={styles.cardTitleRow}>
+                <Text style={styles.cardTitle}>
+                  🛵 ยอดกระเป๋าเติมเงินไรเดอร์ (Prepaid • {creditAccounts.length} คน)
+                </Text>
+              </View>
+              {creditAccounts.length === 0 ? (
+                <View style={styles.emptyBox}>
+                  <Text style={styles.emptyText}>ยังไม่มีไรเดอร์ที่ผ่านการอนุมัติในระบบ</Text>
+                </View>
+              ) : (
+                creditAccounts.map((acc) => {
+                  const isNeg = acc.balance < 0;
+                  return (
+                    <View
+                      key={acc.riderId}
+                      style={{
+                        backgroundColor: isNeg ? '#FEF2F2' : '#F8FAFC',
+                        borderWidth: 1,
+                        borderColor: isNeg ? '#EF4444' : '#E2E8F0',
+                        borderRadius: 12,
+                        padding: 12,
+                        marginBottom: 8,
+                      }}
+                    >
+                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                        <View style={{ flex: 1 }}>
+                          <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#0F172A' }}>
+                            {acc.fullName} {acc.vehiclePlate ? `(${acc.vehiclePlate})` : ''}
+                          </Text>
+                          <Text style={{ fontSize: 11, color: '#64748B', marginTop: 1 }}>
+                            โทร: {acc.phone || '-'} • วิ่งแล้ว {acc.completedJobs} รอบ • {acc.isOnline ? '🟢 ออนไลน์' : '⚪ ออฟไลน์'}
+                          </Text>
+                        </View>
+                        <View style={{ alignItems: 'flex-end' }}>
+                          <Text style={{ fontSize: 16, fontWeight: '900', color: isNeg ? '#DC2626' : '#15803D' }}>
+                            {isNeg ? '-' : ''}฿{Math.abs(acc.balance).toLocaleString()}
+                          </Text>
+                          <Text style={{ fontSize: 10.5, fontWeight: '700', color: '#475569' }}>
+                            ระบบเติมเงิน (Prepaid 100%)
+                          </Text>
+                        </View>
+                      </View>
+                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 8, paddingTop: 8, borderTopWidth: 1, borderTopColor: '#E2E8F0' }}>
+                        <Text style={{ fontSize: 11, fontWeight: '700', color: '#334155', flex: 1 }}>
+                          รับงานเงินสดได้อีก ฿{Math.max(0, acc.effectiveAvailableCredit).toLocaleString()}
+                          {acc.activeCashReserved > 0 ? ` • กันคิวงานสด ฿${acc.activeCashReserved.toLocaleString()}` : ''}
+                        </Text>
+                      </View>
+                    </View>
+                  );
+                })
+              )}
+            </View>
+          </ScrollView>
+        );
+      })()}
+
+      {/* Customer Refund Queue Tab (💸 คืนเงินลูกค้า) */}
+      {!loading && activeSubTab === 'refunds' && (() => {
+        const pendingRefunds = refundRequests.filter((r) => r.refund_status === 'requested');
+        const completedRefunds = refundRequests.filter((r) => r.refund_status === 'refunded');
+        const rejectedRefunds = refundRequests.filter((r) => r.refund_status === 'rejected');
+        const visibleRefunds =
+          refundStatusFilter === 'all'
+            ? refundRequests
+            : refundRequests.filter((r) => r.refund_status === refundStatusFilter);
+
+        return (
+          <ScrollView
+            style={styles.container}
+            contentContainerStyle={styles.content}
+            refreshControl={
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={() => {
+                  setRefreshing(true);
+                  loadData();
+                }}
+                tintColor="#FACC15"
+              />
+            }
+          >
+            {/* Refund Summary KPIs */}
+            <View
+              style={{
+                backgroundColor: '#0F172A',
+                borderRadius: 16,
+                padding: 14,
+                marginBottom: 12,
+                gap: 10,
+              }}
+            >
+              <Text style={{ color: '#FACC15', fontSize: 14, fontWeight: '900' }}>
+                💸 คิวจ่ายคืนเงินลูกค้า (Customer Refund Queue)
+              </Text>
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                <View style={{ flex: 1, backgroundColor: '#1E293B', borderRadius: 10, padding: 10 }}>
+                  <Text style={{ color: '#94A3B8', fontSize: 10.5, fontWeight: '700' }}>รอโอนคืน</Text>
+                  <Text style={{ color: '#FBBF24', fontSize: 16, fontWeight: '900', marginTop: 2 }}>
+                    ฿{pendingRefunds.reduce((s, r) => s + Number(r.amount || 0), 0).toLocaleString()}
+                  </Text>
+                  <Text style={{ color: '#CBD5E1', fontSize: 10.5 }}>{pendingRefunds.length} คำขอ</Text>
+                </View>
+                <View style={{ flex: 1, backgroundColor: '#1E293B', borderRadius: 10, padding: 10 }}>
+                  <Text style={{ color: '#94A3B8', fontSize: 10.5, fontWeight: '700' }}>โอนคืนแล้ว</Text>
+                  <Text style={{ color: '#4ADE80', fontSize: 16, fontWeight: '900', marginTop: 2 }}>
+                    ฿{completedRefunds.reduce((s, r) => s + Number(r.amount || 0), 0).toLocaleString()}
+                  </Text>
+                  <Text style={{ color: '#CBD5E1', fontSize: 10.5 }}>{completedRefunds.length} คำขอ</Text>
+                </View>
+                <View style={{ flex: 1, backgroundColor: '#1E293B', borderRadius: 10, padding: 10 }}>
+                  <Text style={{ color: '#94A3B8', fontSize: 10.5, fontWeight: '700' }}>ปฏิเสธ</Text>
+                  <Text style={{ color: '#F87171', fontSize: 16, fontWeight: '900', marginTop: 2 }}>
+                    {rejectedRefunds.length}
+                  </Text>
+                  <Text style={{ color: '#CBD5E1', fontSize: 10.5 }}>คำขอ</Text>
+                </View>
+              </View>
+            </View>
+
+            <View style={styles.card}>
+              <View style={{ flexDirection: 'row', gap: 6, marginBottom: 12 }}>
+                {([
+                  { id: 'requested', label: `รอคืนเงิน (${pendingRefunds.length})` },
+                  { id: 'refunded', label: 'โอนคืนแล้ว' },
+                  { id: 'rejected', label: 'ปฏิเสธ' },
+                  { id: 'all', label: 'ทั้งหมด' },
+                ] as const).map((tab) => {
+                  const active = refundStatusFilter === tab.id;
+                  return (
+                    <TouchableOpacity
+                      key={tab.id}
+                      onPress={() => setRefundStatusFilter(tab.id)}
+                      style={{
+                        flex: 1,
+                        paddingVertical: 8,
+                        borderRadius: 10,
+                        alignItems: 'center',
+                        backgroundColor: active ? '#0F172A' : '#F1F5F9',
+                        borderWidth: 1,
+                        borderColor: active ? '#0F172A' : '#E2E8F0',
+                      }}
+                    >
+                      <Text style={{ fontSize: 11, fontWeight: '800', color: active ? '#FACC15' : '#475569' }}>
+                        {tab.label}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
+              {visibleRefunds.length === 0 ? (
+                <View style={styles.emptyBox}>
+                  <Text style={styles.emptyText}>ไม่มีคำขอคืนเงินในสถานะนี้</Text>
+                </View>
+              ) : (
+                visibleRefunds.map((rf) => {
+                  const isPending = rf.refund_status === 'requested';
+                  const isDone = rf.refund_status === 'refunded';
+                  return (
+                    <View
+                      key={rf.refund_id}
+                      style={{
+                        backgroundColor: isPending ? '#FFFBEB' : isDone ? '#F0FDF4' : '#FEF2F2',
+                        borderWidth: 1,
+                        borderColor: isPending ? '#FCD34D' : isDone ? '#BBF7D0' : '#FECACA',
+                        borderRadius: 12,
+                        padding: 12,
+                        marginBottom: 10,
+                        gap: 6,
+                      }}
+                    >
+                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                        <View style={{ flex: 1 }}>
+                          <Text style={{ fontSize: 14, fontWeight: '800', color: '#0F172A' }}>
+                            ออเดอร์ #{rf.order_no || rf.order_id} • {rf.shop_name || 'บริการ DUMRI'}
+                          </Text>
+                          <Text style={{ fontSize: 11.5, color: '#64748B', marginTop: 1 }}>
+                            ลูกค้า: {rf.customer_name} • โทร: {rf.customer_phone || '-'}
+                          </Text>
+                          <Text style={{ fontSize: 11, color: '#64748B' }}>
+                            ขอเมื่อ: {new Date(rf.requested_at).toLocaleString('th-TH')}
+                          </Text>
+                        </View>
+                        <Text style={{ fontSize: 18, fontWeight: '900', color: isDone ? '#15803D' : '#B45309' }}>
+                          ฿{Number(rf.amount).toLocaleString()}
+                        </Text>
+                      </View>
+
+                      <Text style={{ fontSize: 12, color: '#334155', lineHeight: 17 }}>
+                        เหตุผล: {rf.reason || '-'}
+                      </Text>
+                      {rf.external_reference ? (
+                        <Text style={{ fontSize: 11.5, color: '#15803D', fontWeight: '700' }}>
+                          เลขอ้างอิงโอนคืน: {rf.external_reference}
+                        </Text>
+                      ) : null}
+                      {rf.admin_note ? (
+                        <Text style={{ fontSize: 11.5, color: '#475569' }}>
+                          หมายเหตุแอดมิน: {rf.admin_note}
+                        </Text>
+                      ) : null}
+
+                      <View style={{ flexDirection: 'row', gap: 8, marginTop: 4 }}>
+                        {rf.customer_phone ? (
+                          <TouchableOpacity
+                            onPress={() => callPhoneNumber(rf.customer_phone!)}
+                            style={{
+                              backgroundColor: '#E0F2FE',
+                              paddingHorizontal: 10,
+                              paddingVertical: 8,
+                              borderRadius: 10,
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                            }}
+                          >
+                            <Text style={{ color: '#0369A1', fontSize: 12, fontWeight: '800' }}>📞 โทรลูกค้า</Text>
+                          </TouchableOpacity>
+                        ) : null}
+                        {isPending && (
+                          <>
+                            <TouchableOpacity
+                              style={{
+                                flex: 1.2,
+                                backgroundColor: '#16A34A',
+                                paddingVertical: 9,
+                                borderRadius: 10,
+                                alignItems: 'center',
+                              }}
+                              onPress={() => {
+                                setRefundActionTarget({ item: rf, mode: 'refunded' });
+                                setRefundTransferRef('');
+                                setRefundAdminNote('');
+                              }}
+                            >
+                              <Text style={{ color: '#FFFFFF', fontSize: 12.5, fontWeight: '800' }}>
+                                ✅ บันทึกโอนคืนแล้ว
+                              </Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                              style={{
+                                flex: 0.7,
+                                backgroundColor: '#FEE2E2',
+                                borderWidth: 1,
+                                borderColor: '#FCA5A5',
+                                paddingVertical: 9,
+                                borderRadius: 10,
+                                alignItems: 'center',
+                              }}
+                              onPress={() => {
+                                setRefundActionTarget({ item: rf, mode: 'rejected' });
+                                setRefundTransferRef('');
+                                setRefundAdminNote('');
+                              }}
+                            >
+                              <Text style={{ color: '#DC2626', fontSize: 12.5, fontWeight: '800' }}>
+                                ❌ ปฏิเสธ
+                              </Text>
+                            </TouchableOpacity>
+                          </>
+                        )}
+                      </View>
+                    </View>
+                  );
+                })
+              )}
+            </View>
+          </ScrollView>
+        );
+      })()}
+
+      {/* Top-Up Receipt & Slip Detail Modal */}
+      <Modal
+        visible={!!selectedTopupReceipt}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setSelectedTopupReceipt(null)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: 540 }}>
+              <Text style={styles.modalTitle}>🧾 หลักฐานโอนเติมเครดิตไรเดอร์</Text>
+              {selectedTopupReceipt && (
+                <View style={{ gap: 6, marginTop: 6 }}>
+                  <Text style={{ fontSize: 13, fontWeight: '800', color: '#0F172A' }}>
+                    {selectedTopupReceipt.rider_name || `ไรเดอร์ #${selectedTopupReceipt.rider_id}`} ({selectedTopupReceipt.request_code})
+                  </Text>
+                  <Text style={{ fontSize: 12, color: '#475569' }}>
+                    ยอดโอน: +฿{Number(selectedTopupReceipt.amount).toLocaleString()} • โทร: {selectedTopupReceipt.rider_phone || '-'}
+                  </Text>
+                  <Text style={{ fontSize: 12, color: '#475569' }}>
+                    เวลาส่งคำขอ: {new Date(selectedTopupReceipt.created_at).toLocaleString('th-TH')}
+                  </Text>
+                  <Text style={{ fontSize: 12, color: '#475569' }}>
+                    ช่องทางตรวจสอบ:{' '}
+                    {selectedTopupReceipt.verification_mode?.startsWith('auto')
+                      ? `🤖 ตรวจอัตโนมัติ (${(selectedTopupReceipt.verified_provider || 'SLIPOK').toUpperCase()})`
+                      : selectedTopupReceipt.status === 'pending'
+                      ? '⏳ รอแอดมินตรวจอนุมัติ'
+                      : `👤 แอดมินตรวจสอบ${selectedTopupReceipt.reviewer_name ? ` (${selectedTopupReceipt.reviewer_name})` : ''}`}
+                  </Text>
+                  {selectedTopupReceipt.bank_trans_ref ? (
+                    <Text style={{ fontSize: 12, color: '#0F172A', fontWeight: '700' }}>
+                      เลขอ้างอิงธนาคาร: {selectedTopupReceipt.bank_trans_ref}
+                    </Text>
+                  ) : null}
+                  {selectedTopupReceipt.reviewed_at ? (
+                    <Text style={{ fontSize: 12, color: '#475569' }}>
+                      ยืนยันเมื่อ: {new Date(selectedTopupReceipt.reviewed_at).toLocaleString('th-TH')}
+                    </Text>
+                  ) : null}
+                  {selectedTopupReceipt.slip_url ? (
+                    <Image
+                      source={{ uri: selectedTopupReceipt.slip_url }}
+                      style={{ width: '100%', height: 340, borderRadius: 10, backgroundColor: '#F1F5F9', marginVertical: 8 }}
+                      resizeMode="contain"
+                    />
+                  ) : null}
+                </View>
+              )}
+              <TouchableOpacity
+                style={{ backgroundColor: '#0F172A', paddingVertical: 11, borderRadius: 10, alignItems: 'center', marginTop: 8 }}
+                onPress={() => setSelectedTopupReceipt(null)}
+              >
+                <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>ปิดหน้าต่าง</Text>
+              </TouchableOpacity>
+            </ScrollView>
           </View>
-        </ScrollView>
-      )}
+        </View>
+      </Modal>
+
+      {/* Refund Resolution Modal (Approve with Bank Ref / Reject with Reason) */}
+      <Modal
+        visible={!!refundActionTarget}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setRefundActionTarget(null)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <Text style={styles.modalTitle}>
+              {refundActionTarget?.mode === 'refunded'
+                ? '💸 บันทึกการโอนคืนเงินลูกค้า'
+                : '❌ ปฏิเสธคำขอคืนเงินลูกค้า'}
+            </Text>
+            <Text style={styles.modalSub}>
+              ออเดอร์ #{refundActionTarget?.item.order_no} • {refundActionTarget?.item.customer_name} • ฿
+              {Number(refundActionTarget?.item.amount || 0).toLocaleString()}
+            </Text>
+
+            {refundActionTarget?.mode === 'refunded' && (
+              <>
+                <Text style={styles.fieldLabel}>เลขอ้างอิงสลิปโอนคืน (อย่างน้อย 5 ตัวอักษร) *</Text>
+                <TextInput
+                  style={styles.modalInput}
+                  placeholder="เช่น KBANK-REF-2026122201"
+                  placeholderTextColor="#94A3B8"
+                  value={refundTransferRef}
+                  onChangeText={setRefundTransferRef}
+                />
+              </>
+            )}
+
+            <Text style={styles.fieldLabel}>
+              {refundActionTarget?.mode === 'refunded'
+                ? 'หมายเหตุเพิ่มเติมถึงลูกค้า (ไม่บังคับ)'
+                : 'เหตุผลการปฏิเสธ (อย่างน้อย 3 ตัวอักษร) *'}
+            </Text>
+            <TextInput
+              style={styles.modalInput}
+              placeholder={
+                refundActionTarget?.mode === 'refunded'
+                  ? 'เช่น โอนคืนเข้าพร้อมเพย์เบอร์ลงทะเบียนแล้ว'
+                  : 'เช่น ตรวจสอบแล้วไม่พบยอดชำระซ้ำหรือเกินเงื่อนไข'
+              }
+              placeholderTextColor="#94A3B8"
+              value={refundAdminNote}
+              onChangeText={setRefundAdminNote}
+            />
+
+            <View style={{ flexDirection: 'row', gap: 10, marginTop: 6 }}>
+              <TouchableOpacity
+                style={{ flex: 1, backgroundColor: '#F1F5F9', paddingVertical: 11, borderRadius: 10, alignItems: 'center' }}
+                onPress={() => setRefundActionTarget(null)}
+                disabled={resolvingRefund}
+              >
+                <Text style={{ color: '#334155', fontWeight: '700' }}>ยกเลิก</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={{
+                  flex: 1.3,
+                  backgroundColor: refundActionTarget?.mode === 'refunded' ? '#16A34A' : '#DC2626',
+                  paddingVertical: 11,
+                  borderRadius: 10,
+                  alignItems: 'center',
+                  opacity: resolvingRefund ? 0.6 : 1,
+                }}
+                onPress={handleResolveRefundSubmit}
+                disabled={resolvingRefund}
+              >
+                {resolvingRefund ? (
+                  <ActivityIndicator color="#FFFFFF" size="small" />
+                ) : (
+                  <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>
+                    {refundActionTarget?.mode === 'refunded' ? 'ยืนยันโอนคืนแล้ว' : 'ยืนยันปฏิเสธ'}
+                  </Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
 
       {/* Reject Rider Top-Up Modal */}
       <Modal

@@ -30,6 +30,7 @@ import {
 import { StorageUploadService } from '../../src/services/storageUploadService';
 import { pickImageWithSourceChoice } from '../../src/utils/imagePickerHelper';
 import { CleanLineIcon, ServiceTileSvgIcon } from '../../src/components/CustomerGrabIcons';
+import { CompactSelectDropdown } from '../../src/components/CompactSelectDropdown';
 import { SosHeaderButton } from '../../src/components/SosHeaderButton';
 import { getOrderDisplayMeta } from '../../src/utils/orderDisplayHelper';
 import { callPhoneNumber } from '../../src/utils/phoneCall';
@@ -181,6 +182,8 @@ export default function CustomerSupportScreen() {
   const [subject, setSubject] = useState('');
   const [detail, setDetail] = useState('');
   const [contactPhone, setContactPhone] = useState(profile?.phone || '');
+  const [evidencePhotoUrl, setEvidencePhotoUrl] = useState<string | null>(null);
+  const [uploadingEvidence, setUploadingEvidence] = useState(false);
 
   const initiateRiderCall = async (order: any) => {
     if (!order) return;
@@ -528,6 +531,37 @@ export default function CustomerSupportScreen() {
     }
   };
 
+  const handlePickEvidencePhoto = async () => {
+    if (!activeUserId || uploadingEvidence) return;
+    try {
+      const asset = await pickImageWithSourceChoice({
+        title: tr('แนบรูปหลักฐานปัญหา', 'Attach Evidence Photo'),
+        message: tr('ถ่ายภาพหรือเลือกจากอัลบั้มเพื่อแนบประกอบเรื่องร้องเรียน', 'Take a photo or choose from gallery'),
+        preset: 'chat',
+        base64: true,
+        allowsEditing: false,
+      });
+      if (!asset?.uri) return;
+      setUploadingEvidence(true);
+      const storagePath = `${activeUserId}/complaints/ticket_${Date.now()}.jpg`;
+      const uploadRes = await StorageUploadService.uploadImageToBucket({
+        bucket: 'delivery-proofs',
+        path: storagePath,
+        uri: asset.uri,
+        base64: asset.base64,
+        compressionPreset: 'chat',
+      });
+      setEvidencePhotoUrl(uploadRes.url);
+    } catch (err: any) {
+      showAlert(
+        tr('อัปโหลดรูปไม่สำเร็จ', 'Upload Failed'),
+        err?.message || tr('ไม่สามารถแนบรูปหลักฐานได้ กรุณาลองใหม่', 'Could not attach evidence photo.')
+      );
+    } finally {
+      setUploadingEvidence(false);
+    }
+  };
+
   // Submit new ticket
   const handleSubmitTicket = async () => {
     if (!activeUserId) {
@@ -547,18 +581,31 @@ export default function CustomerSupportScreen() {
 
     try {
       setSubmitting(true);
+      const linkedOrder = selectedOrderId
+        ? userOrders.find((o) => Number(o.id) === Number(selectedOrderId)) || null
+        : null;
       await ComplaintService.createComplaint({
         reporterId: activeUserId,
         reporterRole: 'customer',
         reporterName: activeUserName,
         reporterPhone: contactPhone,
         orderId: selectedOrderId,
+        orderNo: linkedOrder?.order_no ?? undefined,
+        merchantId: linkedOrder?.merchant_id ?? undefined,
+        merchantName: linkedOrder?.shop_name ?? undefined,
+        riderId: linkedOrder?.rider_id ?? undefined,
+        riderName: (linkedOrder as any)?.rider_name ?? undefined,
+        addressText: linkedOrder?.delivery_address || linkedOrder?.shop_address || undefined,
+        lat: linkedOrder?.drop_lat ?? linkedOrder?.pickup_lat ?? undefined,
+        lng: linkedOrder?.drop_lng ?? linkedOrder?.pickup_lng ?? undefined,
         category,
         subject: subject.trim(),
         detail: detail.trim(),
+        images: evidencePhotoUrl ? [evidencePhotoUrl] : [],
       });
       setSubject('');
       setDetail('');
+      setEvidencePhotoUrl(null);
       showAlert(
         tr('ส่งเรื่องเรียบร้อยแล้ว', 'Ticket Submitted'),
         tr(
@@ -1004,30 +1051,21 @@ export default function CustomerSupportScreen() {
               )}
             </Text>
 
-            {/* Category selection */}
-            <Text style={styles.formLabel}>{tr('เลือกหมวดหมู่ปัญหา', 'Select Issue Category')}</Text>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={{ gap: 8, marginBottom: 14 }}
-            >
-              {CATEGORIES.map((cat) => (
-                <TouchableOpacity
-                  key={cat}
-                  style={[styles.catChip, category === cat && styles.catChipActive]}
-                  onPress={() => setCategory(cat)}
-                  activeOpacity={0.75}
-                >
-                  <Text
-                    style={[styles.catChipText, category === cat && styles.catChipTextActive]}
-                  >
-                    {language === 'en'
-                      ? COMPLAINT_CATEGORY_EN[cat] || getComplaintCategoryLabel(cat)
-                      : getComplaintCategoryLabel(cat)}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
+            {/* Category selection (Rule #53 Compact Dropdown) */}
+            <CompactSelectDropdown
+              label={tr('เลือกหมวดหมู่ปัญหา', 'Select Issue Category')}
+              title={tr('เลือกหมวดหมู่ปัญหา', 'Select Issue Category')}
+              options={CATEGORIES.map((cat) => ({
+                label:
+                  language === 'en'
+                    ? COMPLAINT_CATEGORY_EN[cat] || getComplaintCategoryLabel(cat)
+                    : getComplaintCategoryLabel(cat),
+                value: cat,
+              }))}
+              value={category}
+              onSelect={(v) => setCategory(v as ComplaintCategory)}
+              style={{ marginBottom: 14 }}
+            />
 
             {/* Order selection */}
             {userOrders.length > 0 && (
@@ -1105,6 +1143,46 @@ export default function CustomerSupportScreen() {
               value={detail}
               onChangeText={setDetail}
             />
+
+            {/* Evidence Photo Attachment (Optional) */}
+            <Text style={styles.formLabel}>{tr('แนบรูปภาพหลักฐาน (ไม่บังคับ)', 'Attach Evidence Photo (optional)')}</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 14 }}>
+              <TouchableOpacity
+                onPress={handlePickEvidencePhoto}
+                disabled={uploadingEvidence || submitting}
+                activeOpacity={0.85}
+                style={{
+                  flex: 1,
+                  borderWidth: 1,
+                  borderColor: evidencePhotoUrl ? '#22C55E' : '#CBD5E1',
+                  borderStyle: 'dashed',
+                  borderRadius: 12,
+                  paddingVertical: 12,
+                  paddingHorizontal: 14,
+                  backgroundColor: evidencePhotoUrl ? '#F0FDF4' : '#F8FAFC',
+                  alignItems: 'center',
+                }}
+              >
+                {uploadingEvidence ? (
+                  <ActivityIndicator size="small" color="#0F172A" />
+                ) : (
+                  <Text style={{ fontSize: 13, fontWeight: '700', color: evidencePhotoUrl ? '#15803D' : '#334155' }}>
+                    {evidencePhotoUrl
+                      ? tr('✅ แนบภาพหลักฐานแล้ว (แตะเพื่อเปลี่ยน)', '✅ Photo attached (tap to change)')
+                      : tr('📷 ถ่ายรูป / เลือกรูปหลักฐานอาหารหรือสลิป', '📷 Take or pick an evidence photo')}
+                  </Text>
+                )}
+              </TouchableOpacity>
+              {evidencePhotoUrl ? (
+                <TouchableOpacity onPress={() => setPreviewChatImageUrl(evidencePhotoUrl)} activeOpacity={0.85}>
+                  <Image
+                    source={{ uri: evidencePhotoUrl }}
+                    style={{ width: 52, height: 52, borderRadius: 10, backgroundColor: '#E2E8F0' }}
+                    resizeMode="cover"
+                  />
+                </TouchableOpacity>
+              ) : null}
+            </View>
 
             {/* Phone */}
             <Text style={styles.formLabel}>{tr('เบอร์โทรศัพท์ติดต่อกลับ', 'Callback Phone Number')}</Text>
@@ -1668,6 +1746,23 @@ export default function CustomerSupportScreen() {
                 <Text style={styles.ticketBannerText}>
                   {tr('📋 รายละเอียด: ', '📋 Details: ')}{selectedTicket.detail}
                 </Text>
+                {Array.isArray(selectedTicket.images) && selectedTicket.images.length > 0 && (
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, marginTop: 8 }}>
+                    {selectedTicket.images.map((imgUrl, idx) => (
+                      <TouchableOpacity
+                        key={`${selectedTicket.id}-ev-${idx}`}
+                        onPress={() => setPreviewChatImageUrl(imgUrl)}
+                        activeOpacity={0.85}
+                      >
+                        <Image
+                          source={{ uri: imgUrl }}
+                          style={{ width: 64, height: 64, borderRadius: 8, backgroundColor: '#E2E8F0' }}
+                          resizeMode="cover"
+                        />
+                      </TouchableOpacity>
+                    ))}
+                  </ScrollView>
+                )}
                 {selectedTicket.resolution && (
                   <Text style={[styles.ticketBannerText, { color: '#16A34A', marginTop: 4 }]}>
                     {tr('✓ คำตอบจากแอดมิน: ', '✓ Support Reply: ')}{selectedTicket.resolution}
@@ -1676,13 +1771,15 @@ export default function CustomerSupportScreen() {
               </View>
             )}
 
-            {/* Messages Scroll */}
+            {/* Messages Scroll (hide admin internal notes from reporter) */}
             <ScrollView
               style={styles.chatMessageScroll}
               contentContainerStyle={{ padding: 16, gap: 10 }}
               showsVerticalScrollIndicator={false}
             >
-              {(selectedTicket?.messages || []).map((m) => {
+              {(selectedTicket?.messages || [])
+                .filter((m) => !m.is_internal)
+                .map((m) => {
                 const isMe = m.sender_role === 'customer';
                 return (
                   <View
@@ -1733,32 +1830,48 @@ export default function CustomerSupportScreen() {
               })}
             </ScrollView>
 
-            {/* Reply Input Bar */}
-            <View style={[styles.chatInputBar, { paddingBottom: sheetBottomPad }]}>
-              <TextInput
-                style={styles.chatTextInput}
-                placeholder={tr('พิมพ์ข้อความคุยกับแอดมิน...', 'Type a message to support...')}
-                placeholderTextColor="#9CA3AF"
-                value={ticketReplyInput}
-                onChangeText={setTicketReplyInput}
-                onSubmitEditing={handleSendTicketReply}
-              />
-              <TouchableOpacity
+            {/* Reply Input Bar (locked once case is resolved/rejected/closed) */}
+            {selectedTicket && ['resolved', 'rejected', 'closed'].includes(selectedTicket.status) ? (
+              <View
                 style={[
-                  styles.chatSendBtn,
-                  !ticketReplyInput.trim() && { opacity: 0.5 },
+                  styles.chatInputBar,
+                  { paddingBottom: sheetBottomPad, justifyContent: 'center', backgroundColor: '#F8FAFC' },
                 ]}
-                onPress={handleSendTicketReply}
-                disabled={!ticketReplyInput.trim() || ticketReplySending}
-                activeOpacity={0.8}
               >
-                {ticketReplySending ? (
-                  <ActivityIndicator size="small" color="#111827" />
-                ) : (
-                  <Text style={styles.chatSendBtnIcon}>➤</Text>
-                )}
-              </TouchableOpacity>
-            </View>
+                <Text style={{ fontSize: 12.5, color: '#64748B', fontWeight: '700' }}>
+                  {tr(
+                    '🔒 เคสนี้ปิดเรื่องแล้ว หากพบปัญหาใหม่กรุณาเปิดเรื่องใหม่ในแท็บ "+ แจ้งเรื่องใหม่"',
+                    '🔒 This case is closed. Please open a new ticket for another issue.'
+                  )}
+                </Text>
+              </View>
+            ) : (
+              <View style={[styles.chatInputBar, { paddingBottom: sheetBottomPad }]}>
+                <TextInput
+                  style={styles.chatTextInput}
+                  placeholder={tr('พิมพ์ข้อความคุยกับแอดมิน...', 'Type a message to support...')}
+                  placeholderTextColor="#9CA3AF"
+                  value={ticketReplyInput}
+                  onChangeText={setTicketReplyInput}
+                  onSubmitEditing={handleSendTicketReply}
+                />
+                <TouchableOpacity
+                  style={[
+                    styles.chatSendBtn,
+                    !ticketReplyInput.trim() && { opacity: 0.5 },
+                  ]}
+                  onPress={handleSendTicketReply}
+                  disabled={!ticketReplyInput.trim() || ticketReplySending}
+                  activeOpacity={0.8}
+                >
+                  {ticketReplySending ? (
+                    <ActivityIndicator size="small" color="#111827" />
+                  ) : (
+                    <Text style={styles.chatSendBtnIcon}>➤</Text>
+                  )}
+                </TouchableOpacity>
+              </View>
+            )}
           </View>
         </View>
       </Modal>
