@@ -183,18 +183,23 @@ export default function MerchantSettingsScreen() {
       const profilePrep = Number(profRes.profile.prep_time_min || 0);
       const profileAutoAccept = (profRes.profile as any)?.auto_accept_orders;
       if (curBranch) {
-        setAutoAccept(
-          typeof profileAutoAccept === 'boolean'
-            ? profileAutoAccept
-            : curBranch.auto_accept_orders
-        );
-        setPrepMinInput(
-          String(
-            clampMerchantPrepMinutes(
-              profilePrep > 0 ? profilePrep : curBranch.prep_time_min
+        if (curBranch.is_primary) {
+          setAutoAccept(
+            typeof profileAutoAccept === 'boolean'
+              ? profileAutoAccept
+              : curBranch.auto_accept_orders
+          );
+          setPrepMinInput(
+            String(
+              clampMerchantPrepMinutes(
+                profilePrep > 0 ? profilePrep : curBranch.prep_time_min
+              )
             )
-          )
-        );
+          );
+        } else {
+          setAutoAccept(Boolean(curBranch.auto_accept_orders));
+          setPrepMinInput(String(clampMerchantPrepMinutes(curBranch.prep_time_min)));
+        }
       }
     } catch (e) {
       console.warn('Settings load warning:', e);
@@ -217,16 +222,16 @@ export default function MerchantSettingsScreen() {
     setSavingOrderSettings(true);
     try {
       const parsedMin = clampMerchantPrepMinutes(prepMinInput);
-      const [updated] = await Promise.all([
-        MerchantStaffService.updateBranchOrderSettings(
-          merchantId,
-          activeBranch.id,
-          { auto_accept_orders: autoAccept, prep_time_min: parsedMin }
-        ),
-        MerchantProfileService.updateDirectProfile(merchantId, {
+      const updated = await MerchantStaffService.updateBranchOrderSettings(
+        merchantId,
+        activeBranch.id,
+        { auto_accept_orders: autoAccept, prep_time_min: parsedMin }
+      );
+      if (activeBranch.is_primary) {
+        await MerchantProfileService.updateDirectProfile(merchantId, {
           prepTimeMin: parsedMin,
-        }).catch(() => {}),
-      ]);
+        }).catch(() => {});
+      }
       setPrepMinInput(String(parsedMin));
       setBranches(updated);
       setOrderSettingsVisible(false);

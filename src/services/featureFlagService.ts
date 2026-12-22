@@ -44,6 +44,11 @@ function cloneDefaultFlags(): Record<FeatureFlagKey, SystemFeatureFlagRecord> {
       allowed_provinces: [...DEFAULT_FEATURE_FLAGS.PARCEL_SERVICE_ENABLED.allowed_provinces],
       allowed_districts: [...DEFAULT_FEATURE_FLAGS.PARCEL_SERVICE_ENABLED.allowed_districts],
     },
+    LAUNDRY_SERVICE_ENABLED: {
+      ...DEFAULT_FEATURE_FLAGS.LAUNDRY_SERVICE_ENABLED,
+      allowed_provinces: [...DEFAULT_FEATURE_FLAGS.LAUNDRY_SERVICE_ENABLED.allowed_provinces],
+      allowed_districts: [...DEFAULT_FEATURE_FLAGS.LAUNDRY_SERVICE_ENABLED.allowed_districts],
+    },
     COMMUNITY_SERVICE_ENABLED: {
       ...DEFAULT_FEATURE_FLAGS.COMMUNITY_SERVICE_ENABLED,
       allowed_provinces: [...DEFAULT_FEATURE_FLAGS.COMMUNITY_SERVICE_ENABLED.allowed_provinces],

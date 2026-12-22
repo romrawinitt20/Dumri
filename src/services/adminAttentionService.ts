@@ -387,6 +387,7 @@ export class AdminAttentionService {
     } catch {}
 
     let slips: PendingPaymentItem[] = [];
+    let laundrySlipKeys: string[] = [];
     let merchants: PendingUserItem[] = [];
     let riders: PendingUserItem[] = [];
     let merchantEdits: MerchantProfileChangeRequest[] = [];
@@ -440,6 +441,28 @@ export class AdminAttentionService {
                 .join(' '),
             });
           });
+        }
+      } catch {}
+
+      // 1b. Pending DUMRI Laundry PromptPay slips (Confirm-Before-Wash) so Tab Bar & Overview badges count them too
+      try {
+        const { data: laundrySlipsData, error: laundrySlipsErr } = await supabase.rpc(
+          'fn_admin_list_pending_laundry_payments',
+          { p_limit: 50 }
+        );
+        if (!laundrySlipsErr && Array.isArray(laundrySlipsData)) {
+          const scopedLaundrySlips = laundrySlipsData.filter((lo: any) =>
+            matchesAdminAndZone({
+              address: [lo?.shop_address, lo?.pickup_address, lo?.shop_name, lo?.customer_name]
+                .filter(Boolean)
+                .join(' '),
+              lat: lo?.shop_lat ?? lo?.pickup_lat,
+              lng: lo?.shop_lng ?? lo?.pickup_lng,
+            })
+          );
+          laundrySlipKeys = scopedLaundrySlips
+            .map((lo: any) => (lo?.id ? `laundry_slip:${lo.id}` : ''))
+            .filter(Boolean);
         }
       } catch {}
     }
@@ -742,12 +765,13 @@ export class AdminAttentionService {
 
     for (const tab of tabs) {
       const list = itemsByTab[tab] as any[];
-      const keys = list.map((item) => getVerifyItemKey(tab, item));
-      const unseenCount = list.length === 0 ? 0 : keys.filter((k) => !seenKeys.has(k)).length;
+      const baseKeys = list.map((item) => getVerifyItemKey(tab, item));
+      const keys = tab === 'slips' ? [...baseKeys, ...laundrySlipKeys] : baseKeys;
+      const unseenCount = keys.length === 0 ? 0 : keys.filter((k) => !seenKeys.has(k)).length;
       keysByTab[tab] = keys;
-      countsByTab[tab] = list.length;
+      countsByTab[tab] = keys.length;
       unseenByTab[tab] = unseenCount;
-      totalPending += list.length;
+      totalPending += keys.length;
       unseenTotal += unseenCount;
     }
 

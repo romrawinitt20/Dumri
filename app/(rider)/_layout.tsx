@@ -181,13 +181,25 @@ export default function RiderTabsLayout() {
         const isOnline = await OrderVoiceAlertService.isRiderOnline();
         if (!isOnline) return;
 
-        const { count: activeCount } = await supabase
-          .from('orders')
-          .select('id', { count: 'exact', head: true })
-          .eq('rider_id', riderId)
-          .neq('delivery_mode', 'pickup')
-          .in('status', ['rider_assigned', 'picked_up', 'delivering']);
-        if ((activeCount || 0) >= 3) return;
+        const [{ count: activeCount }, { count: leg1Count }, { count: leg2Count }] = await Promise.all([
+          supabase
+            .from('orders')
+            .select('id', { count: 'exact', head: true })
+            .eq('rider_id', riderId)
+            .neq('delivery_mode', 'pickup')
+            .in('status', ['rider_assigned', 'picked_up', 'delivering']),
+          supabase
+            .from('laundry_orders')
+            .select('id', { count: 'exact', head: true })
+            .eq('leg1_rider_id', riderId)
+            .in('leg1_status', ['assigned', 'picked_up']),
+          supabase
+            .from('laundry_orders')
+            .select('id', { count: 'exact', head: true })
+            .eq('leg2_rider_id', riderId)
+            .in('leg2_status', ['assigned', 'picked_up']),
+        ]);
+        if ((activeCount || 0) + (leg1Count || 0) + (leg2Count || 0) >= 3) return;
 
         const { data: jobs, error } = await supabase.rpc('fn_rider_available_jobs');
         if (error || !Array.isArray(jobs)) return;
@@ -257,22 +269,27 @@ export default function RiderTabsLayout() {
       (notif) => {
         const nd = notif?.data && typeof notif.data === 'object' ? notif.data : {};
         const oid = Number(nd.order_id || notif?.order_id || 0);
-        if (nd.event === 'rider_new_job') {
+        if (nd.event === 'rider_new_job' || nd.event === 'laundry_new_leg') {
+          const lid = Number(nd.laundryOrderId || nd.laundry_order_id || 0);
+          const bannerId = oid || (lid > 0 ? 900_000_000 + lid : Number(notif?.id || Date.now()));
           if (oid > 0) knownJobIdsRef.current.add(oid);
           const payout = Number(nd.rider_payout || 20);
           const isCashJob = String(nd.payment_method || '').toLowerCase() === 'cash';
-          const fallbackSub = isCashJob
-            ? `งานเงินสด • ค่ารอบ ฿${payout} — แตะเพื่อดูรายละเอียด`
-            : `ค่ารอบ ฿${payout} — แตะเพื่อรับงาน`;
+          const fallbackSub =
+            nd.event === 'laundry_new_leg'
+              ? `งานซัก-อบผ้า • ค่ารอบ ฿${payout} — แตะเพื่อรับงาน`
+              : isCashJob
+              ? `งานเงินสด • ค่ารอบ ฿${payout} — แตะเพื่อดูรายละเอียด`
+              : `ค่ารอบ ฿${payout} — แตะเพื่อรับงาน`;
           showRiderBanner(
-            oid || Number(notif?.id || Date.now()),
+            bannerId,
             notif?.title || 'ออเดอดำริมาแล้วนะครับ!',
             notif?.body || fallbackSub,
             'new_job'
           );
           void OrderVoiceAlertService.triggerRiderJobAlert({
-            id: oid || notif?.id || Date.now(),
-            order_type: nd.service_type,
+            id: bannerId,
+            order_type: nd.event === 'laundry_new_leg' ? 'laundry' : nd.service_type,
             order_no: nd.order_no,
             shop_name: nd.shop_name,
             rider_payout: payout,

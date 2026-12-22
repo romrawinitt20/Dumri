@@ -22,6 +22,7 @@ import { supabase } from '../../src/lib/supabase';
 import { StorageUploadService } from '../../src/services/storageUploadService';
 import { ClaimsAccountingService } from '../../src/services/claimsAccountingService';
 import { DemoStore, DemoOrder } from '../../src/services/demoStore';
+import { LaundryService, type LaundryOrder } from '../../src/services/laundryService';
 import { FleetService, DispatchMessage, FleetRider } from '../../src/services/fleetService';
 import { useOrderRealtime } from '../../src/hooks/useOrderRealtime';
 import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
@@ -116,6 +117,9 @@ export default function RiderActiveJobScreen() {
   
   // Multi-job queue states
   const [activeOrders, setActiveOrders] = useState<any[]>([]);
+  const [laundryActiveLegs, setLaundryActiveLegs] = useState<
+    Array<{ order: LaundryOrder; leg: 'leg1' | 'leg2' }>
+  >([]);
   const [selectedOrderId, setSelectedOrderId] = useState<number | null>(null);
   const selectedOrderIdRef = useRef<number | null>(null);
   selectedOrderIdRef.current = selectedOrderId;
@@ -366,6 +370,14 @@ export default function RiderActiveJobScreen() {
     },
   });
 
+  useEffect(() => {
+    if (!riderId) return;
+    const unsubLaundry = LaundryService.subscribeLaundryOrders(() => {
+      loadActiveJobsRef.current();
+    });
+    return () => unsubLaundry();
+  }, [riderId]);
+
   const loadActiveJobsRef = useRef<() => void>(() => {});
   loadActiveJobsRef.current = () => {
     void loadActiveJobs(true);
@@ -580,17 +592,22 @@ export default function RiderActiveJobScreen() {
   ) => {
     if (!riderId) {
       setActiveOrders([]);
+      setLaundryActiveLegs([]);
       setActiveOrder(null);
       setLoading(false);
       setRefreshing(false);
       return;
     }
     try {
-      if (!silent && activeOrders.length === 0) {
+      if (!silent && activeOrders.length === 0 && laundryActiveLegs.length === 0) {
         setLoading(true);
       }
       const requestedOrderId = options?.requestedOrderId ?? (params.orderId ? Number(params.orderId) : undefined);
       const forceDetail = Boolean(options?.forceDetail || params.view === 'detail' || params.acceptedAt);
+
+      LaundryService.listRiderActiveLegs(riderId)
+        .then((legs) => setLaundryActiveLegs(Array.isArray(legs) ? legs : []))
+        .catch(() => {});
 
       let supabaseList: any[] = [];
       try {
@@ -1499,6 +1516,96 @@ export default function RiderActiveJobScreen() {
           <ActivityIndicator size="large" color="#FACC15" />
           <Text style={styles.loadingText}>กำลังตรวจสอบคิวงานจัดส่ง...</Text>
         </View>
+      ) : activeOrders.length === 0 && laundryActiveLegs.length > 0 ? (
+        <ScrollView
+          style={styles.container}
+          contentContainerStyle={styles.content}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => {
+                setRefreshing(true);
+                loadActiveJobs();
+              }}
+              tintColor="#FACC15"
+            />
+          }
+        >
+          <View style={styles.queueSummaryCard}>
+            <View style={styles.queueSummaryTopRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.queueSummaryTitle}>
+                  🧺 งานซัก-อบผ้าที่กำลังวิ่ง ({laundryActiveLegs.length} ขางาน)
+                </Text>
+                <Text style={styles.queueSummarySub}>
+                  กดนำทางด้วย Google Maps หรือสลับไปหน้าหลักไรเดอร์เพื่อถ่ายรูปส่งมอบตะกร้าผ้า
+                </Text>
+              </View>
+            </View>
+          </View>
+          {laundryActiveLegs.map(({ order, leg }) => {
+            const fee = leg === 'leg1' ? order.leg1_delivery_fee : order.leg2_delivery_fee;
+            return (
+              <View key={`laundry-active-${leg}-${order.id}`} style={styles.queueJobCard}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                  <Text style={{ fontSize: 15, fontWeight: '900', color: '#0F172A' }}>
+                    🧺 #{order.order_no || order.id} • {leg === 'leg1' ? 'ขาที่ 1 (รับผ้าไปซัก)' : 'ขาที่ 2 (ส่งผ้าคืนลูกค้า)'}
+                  </Text>
+                  <Text style={{ fontSize: 15, fontWeight: '900', color: '#15803D' }}>฿{fee}</Text>
+                </View>
+                <Text style={{ fontSize: 12.5, color: '#334155', marginBottom: 4 }}>
+                  🏪 จุดซัก: {order.shop_name} ({order.shop_address || '-'})
+                </Text>
+                <Text style={{ fontSize: 12.5, color: '#334155', marginBottom: 10 }}>
+                  🏠 บ้านลูกค้า: {order.customer_name} ({order.pickup_address || '-'})
+                </Text>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
+                  <TouchableOpacity
+                    style={[styles.browseJobsBtn, { flex: 1, minWidth: 130, backgroundColor: '#EFF6FF' }]}
+                    onPress={() =>
+                      launchGoogleMapsGpsNavigation(
+                        { lat: order.shop_lat, lng: order.shop_lng, address: order.shop_address || order.shop_name },
+                        effectiveRiderCoords,
+                        'bike'
+                      )
+                    }
+                  >
+                    <Text style={[styles.browseJobsText, { color: '#0369A1', fontSize: 12.5 }]}>🏪 นำทางจุดซัก</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.browseJobsBtn, { flex: 1, minWidth: 130, backgroundColor: '#F0FDF4' }]}
+                    onPress={() =>
+                      launchGoogleMapsGpsNavigation(
+                        { lat: order.pickup_lat, lng: order.pickup_lng, address: order.pickup_address },
+                        effectiveRiderCoords,
+                        'bike'
+                      )
+                    }
+                  >
+                    <Text style={[styles.browseJobsText, { color: '#15803D', fontSize: 12.5 }]}>🏠 นำทางบ้านลูกค้า</Text>
+                  </TouchableOpacity>
+                  {order.customer_phone ? (
+                    <TouchableOpacity
+                      style={[styles.browseJobsBtn, { backgroundColor: '#FEF9C3' }]}
+                      onPress={() => callPhoneNumber(order.customer_phone, order.customer_name || 'ลูกค้า')}
+                    >
+                      <Text style={[styles.browseJobsText, { color: '#854D0E', fontSize: 12.5 }]}>📞 โทรลูกค้า</Text>
+                    </TouchableOpacity>
+                  ) : null}
+                </View>
+                <TouchableOpacity
+                  style={styles.queueEnterJobBtn}
+                  onPress={() => router.push('/(rider)' as any)}
+                  activeOpacity={0.85}
+                >
+                  <Text style={styles.queueEnterJobText}>
+                    📸 เปิดหน้าถ่ายรูปรับ-ส่งตะกร้าผ้า / ยกเลิกขางาน →
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            );
+          })}
+        </ScrollView>
       ) : activeOrders.length === 0 ? (
         <View style={styles.emptyContainer}>
           <Text style={styles.emptyIcon}>🧭</Text>

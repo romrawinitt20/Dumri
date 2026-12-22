@@ -734,14 +734,17 @@ export default function AdminVerifyScreen() {
         if (activeTab === 'expenses') return;
 
         const baseKeys = verifySnapshot.keysByTab[activeTab] || [];
-        const laundrySlipKeys =
+        const baseKeySet = new Set(baseKeys);
+        const extraLaundrySlipKeys =
           activeTab === 'slips'
-            ? pendingLaundrySlips.map((lo) => `laundry_slip:${lo.id}`)
+            ? pendingLaundrySlips
+                .map((lo) => `laundry_slip:${lo.id}`)
+                .filter((k) => !baseKeySet.has(k))
             : [];
-        const keys = [...baseKeys, ...laundrySlipKeys];
+        const keys = [...baseKeys, ...extraLaundrySlipKeys];
         const unseenLaundryForTab =
           activeTab === 'slips'
-            ? laundrySlipKeys.filter((k) => !verifySnapshot.seenKeys.has(k)).length
+            ? extraLaundrySlipKeys.filter((k) => !verifySnapshot.seenKeys.has(k)).length
             : 0;
         const unseenForTab = (verifySnapshot.unseenByTab[activeTab] || 0) + unseenLaundryForTab;
         if (keys.length > 0 && unseenForTab > 0) {
@@ -1533,8 +1536,11 @@ export default function AdminVerifyScreen() {
     }
   };
 
+  const snapshotSlipKeySet = new Set(verifySnapshot?.keysByTab?.slips || []);
   const unseenLaundrySlipsCount = pendingLaundrySlips.filter(
-    (lo) => !verifySnapshot?.seenKeys?.has(`laundry_slip:${lo.id}`)
+    (lo) =>
+      !snapshotSlipKeySet.has(`laundry_slip:${lo.id}`) &&
+      !verifySnapshot?.seenKeys?.has(`laundry_slip:${lo.id}`)
   ).length;
   const totalUnseenWithLaundry = (verifySnapshot?.unseenTotal ?? 0) + unseenLaundrySlipsCount;
 

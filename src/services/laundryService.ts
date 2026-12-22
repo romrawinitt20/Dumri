@@ -845,6 +845,26 @@ export class LaundryService {
     return completed;
   }
 
+  static async riderCancelLeg(
+    orderId: number,
+    leg: 'leg1' | 'leg2',
+    reason: string
+  ): Promise<LaundryOrder> {
+    const cleanReason = String(reason || '').trim();
+    if (!cleanReason) {
+      throw new Error('กรุณาระบุเหตุผลการยกเลิกขางานซัก-อบผ้า');
+    }
+    const { data, error } = await supabase.rpc('fn_laundry_rider_cancel_leg', {
+      p_order_id: orderId,
+      p_leg: leg,
+      p_reason: cleanReason,
+    });
+    if (error || !data) {
+      throw new Error(error?.message || 'ยกเลิกขางานซัก-อบผ้าไม่สำเร็จ');
+    }
+    return data as LaundryOrder;
+  }
+
   static async adminListPendingPayments(): Promise<LaundryOrder[]> {
     const { data, error } = await supabase.rpc('fn_admin_list_pending_laundry_payments', {
       p_limit: 50,

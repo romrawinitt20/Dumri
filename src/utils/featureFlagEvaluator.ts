@@ -2,6 +2,7 @@ export type FeatureFlagKey =
   | 'RIDE_SERVICE_ENABLED'
   | 'MART_SERVICE_ENABLED'
   | 'PARCEL_SERVICE_ENABLED'
+  | 'LAUNDRY_SERVICE_ENABLED'
   | 'COMMUNITY_SERVICE_ENABLED'
   | 'SOS_ACCIDENT_MODULE'
   | 'SOS_CRIME_POLICE'
@@ -48,6 +49,7 @@ export const FEATURE_FLAG_KEYS: readonly FeatureFlagKey[] = [
   'RIDE_SERVICE_ENABLED',
   'MART_SERVICE_ENABLED',
   'PARCEL_SERVICE_ENABLED',
+  'LAUNDRY_SERVICE_ENABLED',
   'COMMUNITY_SERVICE_ENABLED',
   'SOS_ACCIDENT_MODULE',
   'SOS_CRIME_POLICE',
@@ -90,6 +92,15 @@ export const DEFAULT_FEATURE_FLAGS: Record<FeatureFlagKey, SystemFeatureFlagReco
     flag_key: 'PARCEL_SERVICE_ENABLED',
     title_th: 'บริการส่งพัสดุด่วน (Express / Parcel)',
     description_th: 'เปิดให้บริการส่งพัสดุด่วนมอเตอร์ไซค์/รถยนต์ (Super Admin ปิดชั่วคราวได้ทั้งประเทศหรือรายพื้นที่)',
+    is_enabled: true,
+    rollout_scope: 'global',
+    allowed_provinces: [],
+    allowed_districts: [],
+  },
+  LAUNDRY_SERVICE_ENABLED: {
+    flag_key: 'LAUNDRY_SERVICE_ENABLED',
+    title_th: 'บริการรับซัก-อบผ้า (DUMRI Laundry)',
+    description_th: 'บริการรับ-ส่งตะกร้าผ้า 2 ขา GP 0% ค่าเครื่อง/น้ำยา ชำระจริงหลังชั่งหน้าเครื่อง (Super Admin เปิด-ปิดได้ทั้งระบบหรือรายพื้นที่)',
     is_enabled: true,
     rollout_scope: 'global',
     allowed_provinces: [],

@@ -1139,8 +1139,13 @@ export class DemoStore {
             (Number(o.rider_food_cost_reimbursed) || 0);
         });
 
-      // Bonus: 1 THB per 2 qualifying delivered orders (subtotal >= 100 THB)
-      const qualifyingOrders = deliveredOrders.filter((o) => (o.subtotal || 0) >= 100).length;
+      // Bonus: 1 THB per 2 qualifying delivered food/service orders (subtotal >= 100 THB, excluding Laundry mirror orders)
+      const qualifyingOrders = deliveredOrders.filter((o) => {
+        const ordNo = String(o.order_no || '');
+        if (ordNo.startsWith('LD-') || ordNo.startsWith('LDR-')) return false;
+        if ((o as any).gp_exclusion_reason === 'DUMRI Laundry GP 0% pass-through') return false;
+        return (o.subtotal || 0) >= 100;
+      }).length;
       const bonusEarnings = Math.floor(qualifyingOrders / 2);
 
       // Deduct withdrawals (pending or completed, excluding rejected) from canonical WithdrawalService storage key

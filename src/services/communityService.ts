@@ -118,6 +118,7 @@ export interface AdminCommunityProviderRow {
   district_code: string;
   starting_rate_baht: number | null;
   verification_status: 'pending' | 'approved' | 'rejected' | 'banned_deposit_violation';
+  rejection_reason?: string | null;
   reused_rider_kyc: boolean;
   id_card_photo_path: string | null;
   selfie_photo_path: string | null;
@@ -427,6 +428,29 @@ export const CommunityService = {
     });
     if (error) throw new Error(error.message);
     return data;
+  },
+
+  async cancelAgreement(agreementId: number, reason?: string) {
+    const { data, error } = await supabase.rpc('fn_community_cancel_agreement', {
+      p_agreement_id: agreementId,
+      p_reason: reason || 'ยกเลิกข้อตกลงงานบริการชุมชน',
+    });
+    if (error) throw new Error(error.message);
+    return data as {
+      ok: boolean;
+      status: string;
+      late_strike: boolean;
+      strike_count: number;
+      banned_3_months: boolean;
+    };
+  },
+
+  async releaseCompletedBusy(agreementId: number) {
+    const { data, error } = await supabase.rpc('fn_community_release_completed_busy', {
+      p_agreement_id: agreementId,
+    });
+    if (error) throw new Error(error.message);
+    return data as { ok: boolean; availability_status: 'available' | 'busy' };
   },
 
   // --- DUMRI BACK Admin Oversight ---

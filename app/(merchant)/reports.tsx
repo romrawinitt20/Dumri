@@ -473,8 +473,22 @@ export default function MerchantReportsScreen() {
             if ((ledgerOid > 0 && seenOrderIds.has(ledgerOid)) || seenOrderNos.has(ordNo)) {
               continue;
             }
-            const sub = Number(lo.service_subtotal ?? lo.washer_fee ?? lo.total_amount ?? 0);
+            const computedLaundrySub =
+              Number(lo.wash_coin_fee || 0) +
+              Number(lo.dry_coin_fee || 0) +
+              Number(lo.sachet_total || 0) +
+              Number(lo.service_fee || 0);
+            const sub = Number(
+              (
+                computedLaundrySub > 0
+                  ? computedLaundrySub
+                  : Number(lo.merchant_payout ?? lo.total_amount ?? 0)
+              ).toFixed(2)
+            );
             const total = Number(lo.total_amount ?? sub);
+            const tierLabel = String(
+              lo.actual_tier_code || lo.estimated_tier_code || '14kg'
+            );
             validOrders.push({
               id: ledgerOid > 0 ? ledgerOid : 900_000_000 + Number(lo.id || 0),
               order_no: ordNo,
@@ -486,15 +500,15 @@ export default function MerchantReportsScreen() {
               order_type: 'food',
               delivery_mode: 'delivery',
               shop_name: shopName,
-              shop_address: '',
-              delivery_address: String(lo.customer_address || ''),
+              shop_address: String(lo.shop_address || ''),
+              delivery_address: String(lo.pickup_address || ''),
               distance_km: Number(lo.distance_km || 0),
               status: lo.status === 'completed' ? 'delivered' : 'preparing',
               payment_method: 'promptpay',
               payment_status: 'paid',
               subtotal: sub,
-              delivery_fee: Number(lo.delivery_fee_total || 0),
-              platform_fee: Number(lo.platform_fee || 2),
+              delivery_fee: Number(lo.leg1_delivery_fee || 0) + Number(lo.leg2_delivery_fee || 0),
+              platform_fee: Number(lo.customer_platform_fee ?? 2),
               total_amount: total,
               merchant_payout:
                 lo.merchant_payout !== null && lo.merchant_payout !== undefined
@@ -504,7 +518,7 @@ export default function MerchantReportsScreen() {
               completed_at: lo.completed_at || undefined,
               items: [
                 {
-                  name: String(lo.machine_tier_label || 'บริการซัก-อบผ้า'),
+                  name: `บริการซัก-อบผ้า (${tierLabel})`,
                   quantity: 1,
                   price: sub,
                 },

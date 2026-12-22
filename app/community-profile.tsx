@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Image,
+  Modal,
   ScrollView,
   StyleSheet,
   Text,
@@ -88,7 +90,25 @@ export default function CommunityProviderProfileScreen() {
   const [myProfile, setMyProfile] = useState<MyCommunityProviderProfile | null>(null);
   const [isVerifiedRider, setIsVerifiedRider] = useState(false);
   const [sosQueue, setSosQueue] = useState<SosIncidentRecord[]>([]);
+  const [sosSignedUrls, setSosSignedUrls] = useState<Record<string, string>>({});
+  const [previewSosPhotoUrl, setPreviewSosPhotoUrl] = useState<string | null>(null);
   const spokenIdsRef = useRef<Set<number>>(new Set());
+
+  const signSosPhotos = useCallback((items: SosIncidentRecord[]) => {
+    for (const item of items) {
+      const p = item?.photo_path;
+      if (!p) continue;
+      if (/^https?:\/\//i.test(p)) {
+        setSosSignedUrls((prev) => (prev[p] ? prev : { ...prev, [p]: p }));
+      } else {
+        CommunityService.getSignedMediaUrl('community-sos-media', p)
+          .then((url) => {
+            if (url) setSosSignedUrls((prev) => ({ ...prev, [p]: url }));
+          })
+          .catch(() => {});
+      }
+    }
+  }, []);
 
   // Form states (NO bank fields per Rule 17)
   const [providerKind, setProviderKind] = useState<CommunityProviderKind>('technician');
@@ -149,6 +169,7 @@ export default function CommunityProviderProfileScreen() {
         ) {
           const queue = await SosService.listActiveQueueForVolunteer().catch(() => []);
           setSosQueue(queue);
+          signSosPhotos(queue);
         }
       }
     } catch (err: any) {
@@ -173,6 +194,7 @@ export default function CommunityProviderProfileScreen() {
       try {
         const queue = await SosService.listActiveQueueForVolunteer();
         setSosQueue(queue);
+        signSosPhotos(queue);
         const newestOpen = queue.find((item) => item.status === 'open');
         if (newestOpen && !spokenIdsRef.current.has(newestOpen.id)) {
           spokenIdsRef.current.add(newestOpen.id);
@@ -437,6 +459,23 @@ export default function CommunityProviderProfileScreen() {
                         </View>
                         <Text style={styles.sosSummary}>{sos.ai_summary_th || sos.description || 'เหตุฉุกเฉิน'}</Text>
                         <Text style={styles.sosAddr}>📍 {sos.address_text || `${sos.lat}, ${sos.lng}`}</Text>
+
+                        {sos.photo_path && sosSignedUrls[sos.photo_path] ? (
+                          <TouchableOpacity
+                            onPress={() => setPreviewSosPhotoUrl(sosSignedUrls[sos.photo_path!])}
+                            activeOpacity={0.85}
+                            style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 4 }}
+                          >
+                            <Image
+                              source={{ uri: sosSignedUrls[sos.photo_path] }}
+                              style={{ width: 84, height: 60, borderRadius: 8, backgroundColor: '#E2E8F0' }}
+                              resizeMode="cover"
+                            />
+                            <Text style={{ fontSize: 12, color: '#2563EB', ...makeFontStyle('800') }}>
+                              🖼️ แตะเพื่อดูภาพจุดเกิดเหตุเต็มจอ
+                            </Text>
+                          </TouchableOpacity>
+                        ) : null}
 
                         <View style={styles.sosBtnRow}>
                           <TouchableOpacity
@@ -728,6 +767,41 @@ export default function CommunityProviderProfileScreen() {
           </>
         )}
       </ScrollView>
+
+      <Modal
+        visible={Boolean(previewSosPhotoUrl)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setPreviewSosPhotoUrl(null)}
+      >
+        <View
+          style={{
+            flex: 1,
+            backgroundColor: 'rgba(15,23,42,0.85)',
+            justifyContent: 'center',
+            padding: 20,
+          }}
+        >
+          <View style={{ backgroundColor: '#FFFFFF', borderRadius: 16, padding: 14, gap: 10 }}>
+            <Text style={{ fontSize: 15, color: '#0F172A', ...makeFontStyle('800') }}>
+              🖼️ ภาพหลักฐานจุดเกิดเหตุ SOS
+            </Text>
+            {previewSosPhotoUrl ? (
+              <Image
+                source={{ uri: previewSosPhotoUrl }}
+                style={{ width: '100%', height: 360, borderRadius: 10, backgroundColor: '#F1F5F9' }}
+                resizeMode="contain"
+              />
+            ) : null}
+            <TouchableOpacity
+              onPress={() => setPreviewSosPhotoUrl(null)}
+              style={{ backgroundColor: '#0F172A', paddingVertical: 11, borderRadius: 10, alignItems: 'center' }}
+            >
+              <Text style={{ color: '#FFFFFF', ...makeFontStyle('800') }}>ปิดภาพ</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }

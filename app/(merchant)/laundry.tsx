@@ -265,6 +265,39 @@ export default function MerchantLaundryControlScreen() {
     }
   };
 
+  const handleCancelUnpaidQrOrder = (order: LaundryOrder) => {
+    if (!isOwner && !can('can_cancel_orders')) {
+      showAlert('ไม่มีสิทธิ์ดำเนินการ', 'เฉพาะเจ้าของร้านหรือผู้มีสิทธิ์ยกเลิกออเดอร์เท่านั้น');
+      return;
+    }
+    showAlert(
+      'ยืนยันยกเลิกงานค้างชำระ QR เกิน 30 นาที',
+      `ลูกค้ายังไม่ชำระ PromptPay QR ของออเดอร์ #${order.order_no || order.id} เกิน 30 นาที ต้องการยกเลิกงานนี้เพื่อเคลียร์คิวเครื่องใช่หรือไม่?`,
+      [
+        { text: 'รอลูกค้าต่อ', style: 'cancel' },
+        {
+          text: 'ยืนยันยกเลิกงาน',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              setBusyOrderId(order.id);
+              await LaundryService.cancelLaundryOrder(
+                order.id,
+                'ลูกค้าไม่ชำระ PromptPay QR ภายใน 30 นาทีหลังพาร์ทเนอร์แจ้งน้ำหนักจริง'
+              );
+              await loadAll();
+              showQuickToast('ยกเลิกงานค้างชำระ QR เกิน 30 นาทีเรียบร้อยแล้ว', 'success', 2200);
+            } catch (err: any) {
+              showAlert('ยกเลิกงานไม่สำเร็จ', err?.message);
+            } finally {
+              setBusyOrderId(null);
+            }
+          },
+        },
+      ]
+    );
+  };
+
   const handleStartWash = async (order: LaundryOrder) => {
     try {
       const pic = await pickRequiredPhoto();
@@ -526,6 +559,23 @@ export default function MerchantLaundryControlScreen() {
                             : 'ส่งยอดจริง & แจ้งเตือน PromptPay QR ให้ลูกค้า'}
                         </Text>
                       </TouchableOpacity>
+                      {order.payment_status === 'awaiting_qr_payment' &&
+                        order.qr_requested_at &&
+                        nowMs - new Date(order.qr_requested_at).getTime() >= 30 * 60 * 1000 && (
+                          <TouchableOpacity
+                            style={[
+                              styles.outlineAmberBtn,
+                              { borderColor: '#FCA5A5', backgroundColor: '#FEF2F2', marginTop: 8 },
+                              isBusy && { opacity: 0.6 },
+                            ]}
+                            onPress={() => handleCancelUnpaidQrOrder(order)}
+                            disabled={isBusy}
+                          >
+                            <Text style={[styles.outlineAmberText, { color: '#DC2626' }]}>
+                              ❌ ยกเลิกงาน (ลูกค้าไม่ชำระ QR เกิน 30 นาที)
+                            </Text>
+                          </TouchableOpacity>
+                        )}
                     </View>
                   )}
 

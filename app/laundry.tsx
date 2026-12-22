@@ -29,6 +29,8 @@ import { CompactSelectDropdown, type SelectOption } from '../src/components/Comp
 import { ServiceTileSvgIcon } from '../src/components/CustomerGrabIcons';
 import { TabIcon } from '../src/components/TabIcon';
 import { useSafeSheetPadding } from '../src/hooks/useSafeSheetPadding';
+import { useFeatureFlag } from '../src/hooks/useFeatureFlag';
+import { resolveGeographyFromInput } from '../src/constants/thaiGeography';
 import { showAlert } from '../src/utils/alert';
 import { makeFontStyle } from '../src/theme/typography';
 import { useLanguage } from '../src/context/LanguageContext';
@@ -39,6 +41,25 @@ export default function LaundryOrderCreateScreen() {
   const { profile } = useAuth();
   const { coords, locationName, refreshLocation } = useUserLocation();
   const sheetBottomPad = useSafeSheetPadding(24);
+  const geoContext = useMemo(
+    () =>
+      resolveGeographyFromInput({
+        address: locationName,
+        lat: coords?.lat,
+        lng: coords?.lng,
+      }),
+    [locationName, coords?.lat, coords?.lng]
+  );
+  const { enabled: laundryEnabled, loading: laundryFlagLoading } = useFeatureFlag(
+    'LAUNDRY_SERVICE_ENABLED',
+    {
+      provinceCode: geoContext?.province_code,
+      districtCode: geoContext?.district_code,
+      addressText: locationName,
+      lat: coords?.lat,
+      lng: coords?.lng,
+    }
+  );
 
   const [providers, setProviders] = useState<PublicLaundryProvider[]>([]);
   const [loadingProviders, setLoadingProviders] = useState(true);
@@ -338,7 +359,28 @@ export default function LaundryOrderCreateScreen() {
         contentContainerStyle={[styles.scrollContent, { paddingBottom: sheetBottomPad }]}
         showsVerticalScrollIndicator={false}
       >
-        {loadingProviders ? (
+        {!laundryFlagLoading && !laundryEnabled ? (
+          <View style={styles.card}>
+            <View style={{ alignItems: 'center', paddingVertical: 20, gap: 10 }}>
+              <ServiceTileSvgIcon type="laundry" size={48} />
+              <Text style={styles.cardTitle}>
+                {tr('บริการซัก-อบผ้าปิดปรับปรุงชั่วคราวในพื้นที่นี้', 'DUMRI Laundry Temporarily Paused in Your Area')}
+              </Text>
+              <Text style={[styles.mutedText, { textAlign: 'center', lineHeight: 20 }]}>
+                {tr(
+                  'ระบบปิดให้บริการรับซัก-อบผ้าชั่วคราวตามการตั้งค่าพื้นที่ของศูนย์ควบคุม กรุณาตรวจสอบอีกครั้งในภายหลัง',
+                  'Laundry pick-up & delivery is currently paused in this area. Please check back soon.'
+                )}
+              </Text>
+              <TouchableOpacity
+                style={[styles.photoBtnOutline, { paddingHorizontal: 18, marginTop: 6 }]}
+                onPress={() => (router.canGoBack() ? router.back() : router.replace('/(customer)' as any))}
+              >
+                <Text style={styles.photoBtnOutlineText}>{tr('← กลับหน้าแรก', '← Back to Home')}</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        ) : loadingProviders ? (
           <View style={styles.centerBox}>
             <ActivityIndicator size="large" color="#0284C7" />
             <Text style={styles.mutedText}>

@@ -280,6 +280,67 @@ export default function CommunityAgreementChatScreen() {
     }
   };
 
+  const handleCancelAgreement = () => {
+    if (!agreement) return;
+    const isLateCustomerCancel =
+      isCustomer &&
+      agreement.status === 'accepted_busy' &&
+      Boolean(agreement.accepted_at) &&
+      Date.now() - new Date(agreement.accepted_at!).getTime() > 10 * 60 * 1000;
+    showAlert(
+      'ยืนยันยกเลิกข้อตกลงงาน',
+      isLateCustomerCancel
+        ? 'ช่างรับงานเกิน 10 นาทีแล้ว การยกเลิกหลังช่างออกเดินทางจะนับเป็นประวัติเตือน 1 ครั้ง (ครบ 3 ครั้งระงับใช้งาน 3 เดือนตามกฎข้อ 25) ยืนยันยกเลิกใช่หรือไม่?'
+        : 'ต้องการยกเลิกข้อตกลงนี้และคืนสถานะ "ว่าง" ให้ผู้ให้บริการทันทีใช่หรือไม่?',
+      [
+        { text: 'ไม่ยกเลิก', style: 'cancel' },
+        {
+          text: 'ยืนยันยกเลิกข้อตกลง',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              setActionBusy(true);
+              const res = await CommunityService.cancelAgreement(
+                agreement.id,
+                isCustomer ? 'ลูกค้าขอยกเลิกข้อตกลงงานในห้องแชท' : 'ช่างขอยกเลิกข้อตกลงงานในห้องแชท'
+              );
+              await loadAll();
+              showAlert(
+                res.banned_3_months
+                  ? 'ยกเลิกและระงับสิทธิ์ 3 เดือน'
+                  : 'ยกเลิกข้อตกลงเรียบร้อยแล้ว',
+                res.late_strike
+                  ? `บันทึกเตือนการยกเลิกล่าช้าครั้งที่ ${res.strike_count}/3 และคืนสถานะช่างเป็น "ว่าง" แล้ว`
+                  : 'ยกเลิกข้อตกลงและคืนสถานะช่างเป็น "ว่าง" เรียบร้อยแล้ว'
+              );
+            } catch (err: any) {
+              showAlert('ยกเลิกไม่สำเร็จ', err?.message || 'กรุณาลองใหม่');
+            } finally {
+              setActionBusy(false);
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  const handleReleaseCompletedBusy = async () => {
+    if (!agreement) return;
+    try {
+      setActionBusy(true);
+      await CommunityService.releaseCompletedBusy(agreement.id);
+      await loadAll();
+      showAlert(
+        'ปลดล็อกสถานะ "ว่าง" เรียบร้อย',
+        'คุณส่งรูปหลักฐานหลังทำงานครบแล้ว ระบบเปิดให้รับงานถัดไปได้ทันทีโดยยังรอรับรีวิวจากงานนี้ได้ปกติ'
+      );
+    } catch (err: any) {
+      showAlert('ปลดล็อกไม่สำเร็จ', err?.message || 'ต้องแนบรูปหลังทำงานและกดส่งหลักฐานจบงานก่อน');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
   const handleSubmitReview = async () => {
     if (!agreement) return;
     try {
@@ -383,7 +444,7 @@ export default function CommunityAgreementChatScreen() {
       </View>
 
       <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
-        {/* Sticky Rule 24 Banner + Violation Report */}
+        {/* Sticky Rule 24 Banner + Violation Report + Mutual Cancel */}
         <View style={styles.noDepositBox}>
           <Text style={styles.noDepositText}>{COMMUNITY_NO_DEPOSIT_BANNER_TH}</Text>
           {isCustomer && !agreement.deposit_violation_reported && (
@@ -406,6 +467,17 @@ export default function CommunityAgreementChatScreen() {
               disabled={actionBusy}
             >
               <Text style={styles.reportDepositText}>🚨 แจ้งช่างเรียกเก็บมัดจำ (ลบบัญชี)</Text>
+            </TouchableOpacity>
+          )}
+          {['negotiating', 'accepted_busy'].includes(agreement.status) && (
+            <TouchableOpacity
+              style={[styles.reportDepositBtn, { backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#FCA5A5' }]}
+              onPress={handleCancelAgreement}
+              disabled={actionBusy}
+            >
+              <Text style={[styles.reportDepositText, { color: '#DC2626' }]}>
+                ❌ ยกเลิกข้อตกลงงานนี้ (คืนสถานะว่าง)
+              </Text>
             </TouchableOpacity>
           )}
         </View>
@@ -464,6 +536,22 @@ export default function CommunityAgreementChatScreen() {
                   <Text style={styles.acceptBtnText}>📸 ส่งหลักฐานจบงานให้ลูกค้ารีวิว</Text>
                 </TouchableOpacity>
 
+                {agreement.status === 'work_submitted' &&
+                  providerInfo?.availability_status === 'busy' && (
+                    <TouchableOpacity
+                      style={[
+                        styles.acceptBtn,
+                        { backgroundColor: '#EFF6FF', borderWidth: 1, borderColor: '#7DD3FC' },
+                      ]}
+                      onPress={handleReleaseCompletedBusy}
+                      disabled={actionBusy}
+                    >
+                      <Text style={[styles.acceptBtnText, { color: '#0369A1' }]}>
+                        🔓 ปลดล็อกสถานะ "ว่าง" เพื่อรับงานถัดไป (ส่งรูปหลังทำครบแล้ว)
+                      </Text>
+                    </TouchableOpacity>
+                  )}
+
                 <TouchableOpacity
                   style={styles.noShowBtn}
                   onPress={() => {
@@ -506,8 +594,8 @@ export default function CommunityAgreementChatScreen() {
           </View>
         )}
 
-        {/* Review Action + Rule 30 Blind Dual Review Box */}
-        {['accepted_busy', 'work_submitted', 'reviewed'].includes(agreement.status) && (
+        {/* Review Action + Rule 30 Blind Dual Review Box (gated until work_submitted) */}
+        {['work_submitted', 'reviewed'].includes(agreement.status) && (
           <View style={styles.reviewBox}>
             <Text style={styles.panelTitle}>
               การประเมินและรีวิวสองทาง (Blind Review — ไม่มีระบบปิดงานแยก)

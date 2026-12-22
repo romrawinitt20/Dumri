@@ -6,6 +6,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -52,9 +53,13 @@ export default function AdminCommunitySosOversightScreen() {
   );
   const [providerFilter, setProviderFilter] = useState<string>('pending');
   const [providers, setProviders] = useState<AdminCommunityProviderRow[]>([]);
+  const [unfilteredPendingCount, setUnfilteredPendingCount] = useState<number>(0);
   const [incidents, setIncidents] = useState<SosIncidentRecord[]>([]);
   const [signedUrls, setSignedUrls] = useState<Record<string, string>>({});
   const [previewPhotoUrl, setPreviewPhotoUrl] = useState<string | null>(null);
+  const [previewPhotoTitle, setPreviewPhotoTitle] = useState<string>('🖼️ ภาพหลักฐานเอกสาร / จุดเกิดเหตุ');
+  const [rejectModalProvider, setRejectModalProvider] = useState<AdminCommunityProviderRow | null>(null);
+  const [rejectReasonInput, setRejectReasonInput] = useState<string>('');
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<number | null>(null);
 
@@ -75,11 +80,19 @@ export default function AdminCommunitySosOversightScreen() {
     }
     try {
       setLoading(true);
-      const [provList, sosList] = await Promise.all([
+      const [provList, pendingAllList, sosList] = await Promise.all([
         canVerify ? CommunityService.adminListProviders(providerFilter).catch(() => []) : Promise.resolve([]),
+        canVerify && providerFilter !== 'pending' && providerFilter !== 'all'
+          ? CommunityService.adminListProviders('pending').catch(() => [])
+          : Promise.resolve(null),
         canComplaints || isSuperAdmin ? SosService.adminListIncidents('all').catch(() => []) : Promise.resolve([]),
       ]);
       setProviders(provList);
+      if (pendingAllList) {
+        setUnfilteredPendingCount(pendingAllList.length);
+      } else {
+        setUnfilteredPendingCount(provList.filter((p) => p.verification_status === 'pending').length);
+      }
       setIncidents(sosList);
 
       for (const p of provList) {
@@ -87,6 +100,13 @@ export default function AdminCommunitySosOversightScreen() {
           CommunityService.getSignedMediaUrl('kyc-documents', p.id_card_photo_path)
             .then((u) => {
               if (u) setSignedUrls((prev) => ({ ...prev, [p.id_card_photo_path!]: u }));
+            })
+            .catch(() => {});
+        }
+        if (p.selfie_photo_path && !signedUrls[p.selfie_photo_path]) {
+          CommunityService.getSignedMediaUrl('community-sos-media', p.selfie_photo_path)
+            .then((u) => {
+              if (u) setSignedUrls((prev) => ({ ...prev, [p.selfie_photo_path!]: u }));
             })
             .catch(() => {});
         }
@@ -130,11 +150,12 @@ export default function AdminCommunitySosOversightScreen() {
 
   const handleReviewProvider = async (
     providerId: number,
-    decision: 'approve' | 'reject' | 'ban_deposit'
+    decision: 'approve' | 'reject' | 'ban_deposit',
+    reason: string = ''
   ) => {
     try {
       setBusyId(providerId);
-      const res = await CommunityService.adminReviewProvider(providerId, decision);
+      const res = await CommunityService.adminReviewProvider(providerId, decision, reason);
       await loadData();
       showAlert(
         decision === 'approve'
@@ -213,7 +234,7 @@ export default function AdminCommunitySosOversightScreen() {
     }
   };
 
-  const pendingCount = providers.filter((p) => p.verification_status === 'pending').length;
+  const pendingCount = unfilteredPendingCount;
   const openSosCount = incidents.filter((s) => ['open', 'accepted', 'arrived'].includes(s.status)).length;
   const falseAlarmCount = incidents.filter((s) => s.status === 'false_alarm').length;
   const avgRespList = incidents.map((s) => s.response_seconds).filter((n): n is number => typeof n === 'number');
@@ -372,10 +393,37 @@ export default function AdminCommunitySosOversightScreen() {
 
                   <View style={styles.previewRow}>
                     {item.id_card_photo_path && signedUrls[item.id_card_photo_path] ? (
-                      <SafeRemoteImage uri={signedUrls[item.id_card_photo_path]} style={styles.docThumb} />
+                      <TouchableOpacity
+                        activeOpacity={0.85}
+                        onPress={() => {
+                          setPreviewPhotoTitle(`🪪 บัตรประชาชน — ${item.display_name}`);
+                          setPreviewPhotoUrl(signedUrls[item.id_card_photo_path!]);
+                        }}
+                      >
+                        <SafeRemoteImage uri={signedUrls[item.id_card_photo_path]} style={styles.docThumb} />
+                      </TouchableOpacity>
+                    ) : null}
+                    {item.selfie_photo_path && signedUrls[item.selfie_photo_path] ? (
+                      <TouchableOpacity
+                        activeOpacity={0.85}
+                        onPress={() => {
+                          setPreviewPhotoTitle(`🤳 ภาพถ่ายเซลฟี่ยืนยันตัวตน — ${item.display_name}`);
+                          setPreviewPhotoUrl(signedUrls[item.selfie_photo_path!]);
+                        }}
+                      >
+                        <SafeRemoteImage uri={signedUrls[item.selfie_photo_path]} style={styles.docThumb} />
+                      </TouchableOpacity>
                     ) : null}
                     {item.training_cert_path && signedUrls[item.training_cert_path] ? (
-                      <SafeRemoteImage uri={signedUrls[item.training_cert_path]} style={styles.docThumb} />
+                      <TouchableOpacity
+                        activeOpacity={0.85}
+                        onPress={() => {
+                          setPreviewPhotoTitle(`📜 ใบรับรอง/ใบอบรม — ${item.display_name}`);
+                          setPreviewPhotoUrl(signedUrls[item.training_cert_path!]);
+                        }}
+                      >
+                        <SafeRemoteImage uri={signedUrls[item.training_cert_path]} style={styles.docThumb} />
+                      </TouchableOpacity>
                     ) : null}
                   </View>
 
@@ -404,7 +452,10 @@ export default function AdminCommunitySosOversightScreen() {
                     {canVerify && item.verification_status === 'pending' && (
                       <TouchableOpacity
                         style={styles.rejectBtn}
-                        onPress={() => handleReviewProvider(item.id, 'reject')}
+                        onPress={() => {
+                          setRejectReasonInput(item.rejection_reason || '');
+                          setRejectModalProvider(item);
+                        }}
                         disabled={busyId === item.id}
                       >
                         <Text style={styles.rejectBtnText}>ส่งแก้ไข</Text>
@@ -509,7 +560,10 @@ export default function AdminCommunitySosOversightScreen() {
 
                   {inc.photo_path && signedUrls[inc.photo_path] ? (
                     <TouchableOpacity
-                      onPress={() => setPreviewPhotoUrl(signedUrls[inc.photo_path!])}
+                      onPress={() => {
+                        setPreviewPhotoTitle(`🖼️ ภาพหลักฐานจุดเกิดเหตุ SOS (${inc.incident_code})`);
+                        setPreviewPhotoUrl(signedUrls[inc.photo_path!]);
+                      }}
                       activeOpacity={0.85}
                       style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 4 }}
                     >
@@ -523,35 +577,15 @@ export default function AdminCommunitySosOversightScreen() {
                     </TouchableOpacity>
                   ) : null}
 
-                  {canManageSos && ['open', 'accepted', 'arrived'].includes(inc.status) && (
+                  {canManageSos && ['accepted', 'arrived'].includes(inc.status) && (
                     <View style={styles.actionRow}>
-                      {inc.status === 'open' && (
-                        <TouchableOpacity
-                          style={styles.approveBtn}
-                          disabled={busyId === inc.id}
-                          onPress={() => handleSosResponderAction(inc, 'accept')}
-                        >
-                          <Text style={styles.approveBtnText}>🚑 รับเคส</Text>
-                        </TouchableOpacity>
-                      )}
-                      {inc.status === 'accepted' && (
-                        <TouchableOpacity
-                          style={[styles.approveBtn, { backgroundColor: '#0284C7' }]}
-                          disabled={busyId === inc.id}
-                          onPress={() => handleSosResponderAction(inc, 'arrive')}
-                        >
-                          <Text style={styles.approveBtnText}>📍 ถึงจุดเกิดเหตุ</Text>
-                        </TouchableOpacity>
-                      )}
-                      {(inc.status === 'accepted' || inc.status === 'arrived') && (
-                        <TouchableOpacity
-                          style={[styles.approveBtn, { backgroundColor: '#15803D' }]}
-                          disabled={busyId === inc.id}
-                          onPress={() => handleSosResponderAction(inc, 'resolve')}
-                        >
-                          <Text style={styles.approveBtnText}>✅ ปิดเคสช่วยเหลือแล้ว</Text>
-                        </TouchableOpacity>
-                      )}
+                      <TouchableOpacity
+                        style={[styles.approveBtn, { backgroundColor: '#15803D' }]}
+                        disabled={busyId === inc.id}
+                        onPress={() => handleSosResponderAction(inc, 'resolve')}
+                      >
+                        <Text style={styles.approveBtnText}>✅ ปิดเคสช่วยเหลือแล้ว (แอดมินกำกับ)</Text>
+                      </TouchableOpacity>
                     </View>
                   )}
 
@@ -616,7 +650,7 @@ export default function AdminCommunitySosOversightScreen() {
         >
           <View style={{ backgroundColor: '#FFFFFF', borderRadius: 16, padding: 14, gap: 10 }}>
             <Text style={{ fontSize: 15, fontWeight: '800', color: '#0F172A' }}>
-              🖼️ ภาพหลักฐานจุดเกิดเหตุ SOS
+              {previewPhotoTitle}
             </Text>
             {previewPhotoUrl ? (
               <Image
@@ -631,6 +665,82 @@ export default function AdminCommunitySosOversightScreen() {
             >
               <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>ปิดภาพ</Text>
             </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Provider KYC Revision Reason Modal */}
+      <Modal
+        visible={Boolean(rejectModalProvider)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setRejectModalProvider(null)}
+      >
+        <View
+          style={{
+            flex: 1,
+            backgroundColor: 'rgba(15,23,42,0.7)',
+            justifyContent: 'center',
+            padding: 20,
+          }}
+        >
+          <View style={{ backgroundColor: '#FFFFFF', borderRadius: 16, padding: 16, gap: 10 }}>
+            <Text style={{ fontSize: 15, fontWeight: '800', color: '#0F172A' }}>
+              📝 ระบุเหตุผลส่งกลับแก้ไข — {rejectModalProvider?.display_name || ''}
+            </Text>
+            <TextInput
+              style={{
+                borderWidth: 1,
+                borderColor: '#CBD5E1',
+                borderRadius: 10,
+                paddingHorizontal: 12,
+                paddingVertical: 10,
+                fontSize: 13.5,
+                color: '#0F172A',
+                minHeight: 72,
+                textAlignVertical: 'top',
+              }}
+              multiline
+              placeholder="เช่น รูปบัตรประชาชนไม่ชัดเจน หรือกรุณาแนบใบรับรองการอบรมเพิ่มเติม..."
+              placeholderTextColor="#94A3B8"
+              value={rejectReasonInput}
+              onChangeText={setRejectReasonInput}
+            />
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <TouchableOpacity
+                onPress={() => setRejectModalProvider(null)}
+                style={{
+                  flex: 1,
+                  backgroundColor: '#F1F5F9',
+                  paddingVertical: 11,
+                  borderRadius: 10,
+                  alignItems: 'center',
+                }}
+              >
+                <Text style={{ color: '#334155', fontWeight: '700' }}>ยกเลิก</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={async () => {
+                  if (!rejectModalProvider) return;
+                  const reason =
+                    rejectReasonInput.trim() ||
+                    'กรุณาตรวจสอบความชัดเจนของรูปถ่ายเอกสาร KYC และข้อมูลจุดประจำการแล้วส่งใหม่อีกครั้ง';
+                  const targetId = rejectModalProvider.id;
+                  setRejectModalProvider(null);
+                  setRejectReasonInput('');
+                  await handleReviewProvider(targetId, 'reject', reason);
+                }}
+                style={{
+                  flex: 1.4,
+                  backgroundColor: '#0F172A',
+                  paddingVertical: 11,
+                  borderRadius: 10,
+                  alignItems: 'center',
+                }}
+              >
+                <Text style={{ color: '#FACC15', fontWeight: '800' }}>ยืนยันส่งกลับแก้ไข</Text>
+              </TouchableOpacity>
+            </View>
           </View>
         </View>
       </Modal>

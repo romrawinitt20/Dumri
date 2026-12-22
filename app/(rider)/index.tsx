@@ -35,6 +35,7 @@ import { useRiderLocation, syncRiderLocationOnWakeup } from '../../src/utils/rid
 import { resolveRiderJobPhase } from '../../src/utils/gpsTrackingPolicy';
 import { calculateDistanceKm } from '../../src/utils/pricing';
 import { showAlert } from '../../src/utils/alert';
+import { showQuickToast } from '../../src/components/QuickToastHost';
 import { ReportIssueModal } from '../../src/components/ReportIssueModal';
 import {
   OrderVoiceAlertService,
@@ -1049,6 +1050,38 @@ export default function RiderHomeScreen() {
     }
   };
 
+  const handleCancelLaundryLeg = (order: LaundryOrder, leg: 'leg1' | 'leg2') => {
+    if (!riderId) return;
+    showAlert(
+      'ยืนยันยกเลิกขางานซัก-อบผ้า',
+      `ต้องการยกเลิกการรับงานซัก-อบผ้า #${order.order_no || order.id} (${leg === 'leg1' ? 'ขาที่ 1 รับผ้าจากลูกค้า' : 'ขาที่ 2 ส่งผ้าสะอาดคืนลูกค้า'}) เพื่อให้ระบบเปิดให้ไรเดอร์ท่านอื่นรับแทนทันทีใช่หรือไม่?`,
+      [
+        { text: 'วิ่งงานต่อ', style: 'cancel' },
+        {
+          text: 'ยืนยันยกเลิกขางาน',
+          style: 'destructive',
+          onPress: async () => {
+            const busyKey = `cancel-${leg}-${order.id}`;
+            try {
+              setLaundryBusyKey(busyKey);
+              await LaundryService.riderCancelLeg(
+                order.id,
+                leg,
+                'ไรเดอร์ขอยกเลิกขางานก่อนรับผ้า ระบบกระจายงานให้ไรเดอร์คนใหม่'
+              );
+              await loadAvailableJobs();
+              showQuickToast('ยกเลิกขางานและคืนเข้าคิวกลางเรียบร้อยแล้ว', 'success', 2000);
+            } catch (err: any) {
+              showAlert('ยกเลิกไม่สำเร็จ', err?.message || 'ไม่สามารถยกเลิกขางานนี้ได้');
+            } finally {
+              setLaundryBusyKey(null);
+            }
+          },
+        },
+      ]
+    );
+  };
+
   const handleLaundryLeg1Pickup = async (order: LaundryOrder) => {
     if (!riderId) return;
     const photo = await pickLaundryProofPhoto();
@@ -1590,49 +1623,72 @@ export default function RiderHomeScreen() {
                   )}
 
                   {/* Quick Navigation & Call Buttons */}
-                  <View style={styles.laundryActionUtilityRow}>
-                    <TouchableOpacity
-                      style={styles.laundryUtilityBtn}
-                      onPress={() => {
-                        const goPickupPoint =
-                          (leg === 'leg1' && order.leg1_status === 'assigned') ||
-                          (leg === 'leg2' && order.leg2_status === 'assigned');
-                        const targetLat = goPickupPoint
-                          ? leg === 'leg1'
-                            ? order.pickup_lat
-                            : order.shop_lat
-                          : leg === 'leg1'
-                          ? order.shop_lat
-                          : order.pickup_lat;
-                        const targetLng = goPickupPoint
-                          ? leg === 'leg1'
-                            ? order.pickup_lng
-                            : order.shop_lng
-                          : leg === 'leg1'
-                          ? order.shop_lng
-                          : order.pickup_lng;
-                        const targetAddr = goPickupPoint
-                          ? leg === 'leg1'
-                            ? order.pickup_address
-                            : order.shop_address
-                          : leg === 'leg1'
-                          ? order.shop_address
-                          : order.pickup_address;
-                        const query =
-                          targetLat && targetLng
-                            ? `${targetLat},${targetLng}`
-                            : encodeURIComponent(targetAddr || 'DUMRI');
-                        const mapUrl = `https://www.google.com/maps/search/?api=1&query=${query}`;
-                        if (Platform.OS === 'web' && typeof window !== 'undefined') {
-                          window.open(mapUrl, '_blank', 'noopener,noreferrer');
-                        } else {
-                          Linking.openURL(mapUrl).catch(() => {});
-                        }
-                      }}
-                      activeOpacity={0.8}
-                    >
-                      <Text style={styles.laundryUtilityBtnText}>🗺️ นำทาง Maps</Text>
-                    </TouchableOpacity>
+                  <View style={[styles.laundryActionUtilityRow, { flexWrap: 'wrap' }]}>
+                    {leg === 'leg2' ? (
+                      <>
+                        <TouchableOpacity
+                          style={styles.laundryUtilityBtn}
+                          onPress={() => {
+                            const query =
+                              order.shop_lat && order.shop_lng
+                                ? `${order.shop_lat},${order.shop_lng}`
+                                : encodeURIComponent(order.shop_address || order.shop_name || 'DUMRI');
+                            const mapUrl = `https://www.google.com/maps/search/?api=1&query=${query}`;
+                            if (Platform.OS === 'web' && typeof window !== 'undefined') {
+                              window.open(mapUrl, '_blank', 'noopener,noreferrer');
+                            } else {
+                              Linking.openURL(mapUrl).catch(() => {});
+                            }
+                          }}
+                          activeOpacity={0.8}
+                        >
+                          <Text style={styles.laundryUtilityBtnText}>🏪 นำทางไปจุดซัก</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={styles.laundryUtilityBtn}
+                          onPress={() => {
+                            const query =
+                              order.pickup_lat && order.pickup_lng
+                                ? `${order.pickup_lat},${order.pickup_lng}`
+                                : encodeURIComponent(order.pickup_address || 'DUMRI');
+                            const mapUrl = `https://www.google.com/maps/search/?api=1&query=${query}`;
+                            if (Platform.OS === 'web' && typeof window !== 'undefined') {
+                              window.open(mapUrl, '_blank', 'noopener,noreferrer');
+                            } else {
+                              Linking.openURL(mapUrl).catch(() => {});
+                            }
+                          }}
+                          activeOpacity={0.8}
+                        >
+                          <Text style={styles.laundryUtilityBtnText}>🏠 นำทางส่งบ้านลูกค้า</Text>
+                        </TouchableOpacity>
+                      </>
+                    ) : (
+                      <TouchableOpacity
+                        style={styles.laundryUtilityBtn}
+                        onPress={() => {
+                          const goCustomerPickup = order.leg1_status === 'assigned';
+                          const targetLat = goCustomerPickup ? order.pickup_lat : order.shop_lat;
+                          const targetLng = goCustomerPickup ? order.pickup_lng : order.shop_lng;
+                          const targetAddr = goCustomerPickup ? order.pickup_address : order.shop_address;
+                          const query =
+                            targetLat && targetLng
+                              ? `${targetLat},${targetLng}`
+                              : encodeURIComponent(targetAddr || 'DUMRI');
+                          const mapUrl = `https://www.google.com/maps/search/?api=1&query=${query}`;
+                          if (Platform.OS === 'web' && typeof window !== 'undefined') {
+                            window.open(mapUrl, '_blank', 'noopener,noreferrer');
+                          } else {
+                            Linking.openURL(mapUrl).catch(() => {});
+                          }
+                        }}
+                        activeOpacity={0.8}
+                      >
+                        <Text style={styles.laundryUtilityBtnText}>
+                          {order.leg1_status === 'assigned' ? '🗺️ นำทางรับผ้าลูกค้า' : '🏪 นำทางส่งจุดซัก'}
+                        </Text>
+                      </TouchableOpacity>
+                    )}
 
                     {order.customer_phone ? (
                       <TouchableOpacity
@@ -1645,6 +1701,24 @@ export default function RiderHomeScreen() {
                         </Text>
                       </TouchableOpacity>
                     ) : null}
+
+                    {(leg === 'leg1'
+                      ? order.leg1_status === 'assigned'
+                      : order.leg2_status === 'assigned') && (
+                      <TouchableOpacity
+                        style={[
+                          styles.laundryUtilityBtn,
+                          { borderColor: '#FCA5A5', backgroundColor: '#FEF2F2' },
+                        ]}
+                        onPress={() => handleCancelLaundryLeg(order, leg)}
+                        disabled={busy}
+                        activeOpacity={0.8}
+                      >
+                        <Text style={[styles.laundryUtilityBtnText, { color: '#DC2626' }]}>
+                          🔄 ยกเลิกขางาน
+                        </Text>
+                      </TouchableOpacity>
+                    )}
                   </View>
 
                   {leg === 'leg1' && order.leg1_status === 'assigned' && (

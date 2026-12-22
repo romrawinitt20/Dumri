@@ -368,7 +368,7 @@ Deno.serve(async (req: Request) => {
             )
           `)
           .eq("merchant_id", merchantId)
-          .in("status", ["placed", "merchant_accepted", "preparing", "ready_for_pickup"])
+          .in("status", ["placed", "merchant_accepted", "preparing", "rider_assigned", "ready_for_pickup"])
           .order("created_at", { ascending: false })
           .limit(50);
 
@@ -424,10 +424,12 @@ Deno.serve(async (req: Request) => {
         }
 
         // Strict Order State Machine: never allow reverting delivered/cancelled/rejected or rejecting after accept!
+        // Includes rider_assigned -> ready_for_pickup so POS kitchen display can mark food ready after rider pre-accepts.
         const ALLOWED_TRANSITIONS: Record<string, string[]> = {
           placed: ["merchant_accepted", "preparing", "merchant_rejected"],
           merchant_accepted: ["preparing", "ready_for_pickup"],
           preparing: ["ready_for_pickup"],
+          rider_assigned: ["ready_for_pickup"],
         };
         const validNext = ALLOWED_TRANSITIONS[String(orderRow.status)] || [];
         if (!validNext.includes(newStatus)) {
@@ -440,7 +442,13 @@ Deno.serve(async (req: Request) => {
           );
         }
 
-        const updatePayload: Record<string, unknown> = { status: newStatus };
+        // When rider already pre-accepted (`rider_assigned`) and POS marks `ready_for_pickup`,
+        // keep status `rider_assigned` while stamping `ready_at` (matching fn_merchant_set_status)!
+        const effectiveDbStatus =
+          String(orderRow.status) === "rider_assigned" && newStatus === "ready_for_pickup"
+            ? "rider_assigned"
+            : newStatus;
+        const updatePayload: Record<string, unknown> = { status: effectiveDbStatus };
         if (newStatus === "preparing" || newStatus === "merchant_accepted") {
           updatePayload.accepted_at = new Date().toISOString();
         } else if (newStatus === "ready_for_pickup") {
@@ -552,7 +560,10 @@ Deno.serve(async (req: Request) => {
         const isOpen = Boolean(body?.is_open);
         const { error: storeErr } = await admin
           .from("merchant_profiles")
-          .update({ is_open: isOpen })
+          .update({
+            is_open: isOpen,
+            manual_override_state: isOpen ? "open" : "closed",
+          })
           .eq("user_id", merchantId);
 
         if (storeErr) return json({ ok: false, error: storeErr.message }, 500);
@@ -679,10 +690,18 @@ Deno.serve(async (req: Request) => {
         return json({ ok: false, error: "order_id is required for dispatch_order" }, 400);
       }
 
-      // Always verify order ownership in DB and construct authoritative payload server-side
+      // Always verify order ownership in DB and construct authoritative payload server-side (including items & options)
       const { data: ownedOrder } = await admin
         .from("orders")
-        .select("id, order_no, merchant_id, status, delivery_mode, payment_method, payment_status, subtotal, delivery_fee, platform_fee, total_amount, drop_address, contact_phone, note, placed_at")
+        .select(`
+          id, order_no, merchant_id, status, delivery_mode, payment_method, payment_status,
+          subtotal, merchant_discount_amount, vat_amount, delivery_fee, platform_fee, total_amount,
+          drop_address, contact_phone, note, placed_at,
+          order_items (
+            id, item_name, quantity, line_total, note,
+            order_item_options ( option_name, extra_price )
+          )
+        `)
         .eq("id", orderId)
         .eq("merchant_id", merchantId)
         .maybeSingle();
