@@ -7,7 +7,7 @@ const ts = require('typescript');
 const ROOT = __dirname;
 
 function read(relPath) {
-  return fs.readFileSync(path.join(ROOT, relPath), 'utf8');
+  return fs.readFileSync(path.join(ROOT, relPath), 'utf8').replace(/\r\n/g, '\n');
 }
 
 function loadTsModule(relPath, mocks = {}) {

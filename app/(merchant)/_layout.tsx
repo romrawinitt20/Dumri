@@ -17,6 +17,7 @@ import { makeFontStyle } from '../../src/theme/typography';
 import { supabase } from '../../src/lib/supabase';
 import { DemoStore } from '../../src/services/demoStore';
 import { LaundryService } from '../../src/services/laundryService';
+import { OrderChatService } from '../../src/services/orderChatService';
 import { MERCHANT_COLORS } from '../../src/constants/merchantTheme';
 import { useMerchantStaffSession } from '../../src/hooks/useMerchantStaffSession';
 import { getSafeTabBarPaddingBottom } from '../../src/hooks/useSafeSheetPadding';
@@ -42,6 +43,7 @@ import { AlertReadinessGateModal } from '../../src/components/AlertReadinessGate
 import {
   consumeColdStartNotificationResponse,
   markNotificationResponseHandled,
+  resolveChatNotificationRoute,
   resolveMerchantNotificationRoute,
 } from '../../src/utils/notificationDeepLink';
 
@@ -55,6 +57,7 @@ export default function MerchantTabsLayout() {
   const pathname = usePathname();
   const insets = useSafeAreaInsets();
   const [activeOrderBadge, setActiveOrderBadge] = useState<number>(0);
+  const [unreadChatCount, setUnreadChatCount] = useState<number>(0);
   const [businessType, setBusinessType] = useState<'food' | 'laundry'>('food');
   const [globalOrderBanner, setGlobalOrderBanner] = useState<{
     id: number;
@@ -420,11 +423,68 @@ export default function MerchantTabsLayout() {
       )
       .subscribe();
 
-    // 2. Global Notifications Realtime (catches PromptPay paid confirmation, 45s Server Re-Alerts & other alerts)
+    const refreshMerchantUnreadChat = async () => {
+      try {
+        const allOrders = await DemoStore.getOrders();
+        const activeIds = allOrders
+          .filter(
+            (o) =>
+              Number(o.merchant_id) === currentMerchantId &&
+              !['delivered', 'cancelled', 'merchant_rejected'].includes(o.status)
+          )
+          .map((o) => Number(o.id))
+          .filter((id) => id > 0);
+        const count =
+          activeIds.length > 0
+            ? await OrderChatService.getUnreadCountForRole(activeIds, 'merchant')
+            : 0;
+        if (active) setUnreadChatCount(count);
+      } catch {}
+    };
+    void refreshMerchantUnreadChat();
+    const unsubscribeGlobalChat = OrderChatService.subscribeGlobal(() => {
+      void refreshMerchantUnreadChat();
+    });
+
+    // 2. Global Notifications Realtime (catches PromptPay paid confirmation, 45s Server Re-Alerts & chat)
+    const NON_NEW_ORDER_EVENTS = new Set([
+      'rider_assigned',
+      'order_cancelled',
+      'order_timeout_cancelled',
+      'rider_cancelled_requeued',
+      'order_delivered',
+      'order_picked_up',
+      'order_chat_message',
+    ]);
     const unsubscribeNotifs = subscribeToUserNotifications(
       currentMerchantId,
       (notif) => {
         const nd = notif?.data && typeof notif.data === 'object' ? notif.data : {};
+        const eventName = String(nd.event || '');
+
+        if (eventName === 'order_chat_message' || nd.type === 'order_chat') {
+          const chatRoute = resolveChatNotificationRoute(nd, 'merchant') || '/(merchant)/orders';
+          showOrderBanner(
+            Number(nd.order_id || notif?.id || Date.now()),
+            notif?.title || '💬 ข้อความใหม่จากลูกค้า/ไรเดอร์',
+            notif?.body || 'แตะเพื่อเปิดห้องแชท',
+            chatRoute
+          );
+          void refreshMerchantUnreadChat();
+          return;
+        }
+
+        if (NON_NEW_ORDER_EVENTS.has(eventName)) {
+          showOrderBanner(
+            Number(nd.order_id || notif?.id || Date.now()),
+            notif?.title || 'อัปเดตออเดอร์',
+            notif?.body || 'แตะเพื่อดูรายละเอียดคำสั่งซื้อ',
+            currentBizType === 'laundry' ? '/(merchant)/laundry' : '/(merchant)/orders'
+          );
+          void refreshBadgeAndPoll(currentBizType);
+          return;
+        }
+
         const isRealert = nd.event === 'merchant_order_realert';
         const isOrderNotif =
           notif?.type === 'order' ||
@@ -558,6 +618,7 @@ export default function MerchantTabsLayout() {
       notifTapSub?.remove?.();
       void supabase.removeChannel(rtChannel);
       unsubscribeNotifs();
+      unsubscribeGlobalChat();
       unsubscribeDemo();
       unsubscribeLaundry();
     };
@@ -630,7 +691,7 @@ export default function MerchantTabsLayout() {
             name: 'orders',
             label: 'คำสั่งซื้อ',
             icon: 'orders',
-            badge: activeOrderBadge > 0 ? activeOrderBadge : undefined,
+            badge: activeOrderBadge + unreadChatCount > 0 ? activeOrderBadge + unreadChatCount : undefined,
           },
           {
             name: 'index',

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  Image,
   Modal,
   Platform,
   RefreshControl,
@@ -55,6 +56,7 @@ export function AdminClaimsReportPanel({ onClaimRecorded }: AdminClaimsReportPan
   const [collectedInput, setCollectedInput] = useState<string>('0');
   const [reasonInput, setReasonInput] = useState<string>('');
   const [submitting, setSubmitting] = useState<boolean>(false);
+  const [previewPhotoUrl, setPreviewPhotoUrl] = useState<string | null>(null);
 
   const loadReport = useCallback(
     async (silent = false) => {
@@ -336,6 +338,22 @@ export function AdminClaimsReportPanel({ onClaimRecorded }: AdminClaimsReportPan
                         <Text style={styles.claimMeta}>ออเดอร์: #{c.order_no}</Text>
                       ) : null}
                       <Text style={styles.claimReason}>{c.reason}</Text>
+                      {c.evidence_photo_url ? (
+                        <TouchableOpacity
+                          style={styles.evidencePhotoWrap}
+                          activeOpacity={0.85}
+                          onPress={() => setPreviewPhotoUrl(c.evidence_photo_url || null)}
+                        >
+                          <Image
+                            source={{ uri: c.evidence_photo_url }}
+                            style={styles.evidencePhotoThumb}
+                            resizeMode="cover"
+                          />
+                          <Text style={styles.evidencePhotoCaption}>
+                            📸 รูปหลักฐาน (แตะเพื่อขยายเต็มจอ)
+                          </Text>
+                        </TouchableOpacity>
+                      ) : null}
                       <View style={styles.claimAmountsWrap}>
                         {c.rider_delivery_fee_comp > 0 && (
                           <Text style={styles.amtTag}>ค่ารอบไรเดอร์ ฿{c.rider_delivery_fee_comp}</Text>
@@ -460,6 +478,29 @@ export function AdminClaimsReportPanel({ onClaimRecorded }: AdminClaimsReportPan
               </TouchableOpacity>
             </View>
           </View>
+        </View>
+      </Modal>
+      {/* Full-screen Evidence Photo Preview Modal */}
+      <Modal
+        visible={Boolean(previewPhotoUrl)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setPreviewPhotoUrl(null)}
+      >
+        <View style={styles.photoPreviewBackdrop}>
+          <TouchableOpacity
+            style={styles.photoPreviewCloseBtn}
+            onPress={() => setPreviewPhotoUrl(null)}
+          >
+            <Text style={styles.photoPreviewCloseText}>✕ ปิด</Text>
+          </TouchableOpacity>
+          {previewPhotoUrl ? (
+            <Image
+              source={{ uri: previewPhotoUrl }}
+              style={styles.photoPreviewFull}
+              resizeMode="contain"
+            />
+          ) : null}
         </View>
       </Modal>
     </ScrollView>
@@ -640,4 +681,52 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   submitBtnText: { color: '#0F172A', fontSize: 13.5, ...makeFontStyle('900') },
+  evidencePhotoWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: '#F1F5F9',
+    borderRadius: 10,
+    padding: 6,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  evidencePhotoThumb: {
+    width: 56,
+    height: 56,
+    borderRadius: 8,
+    backgroundColor: '#E2E8F0',
+  },
+  evidencePhotoCaption: {
+    flex: 1,
+    fontSize: 12,
+    color: '#1E293B',
+    ...makeFontStyle('700'),
+  },
+  photoPreviewBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(2, 6, 23, 0.92)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 16,
+  },
+  photoPreviewCloseBtn: {
+    position: 'absolute',
+    top: 48,
+    right: 20,
+    backgroundColor: 'rgba(255,255,255,0.18)',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 20,
+    zIndex: 10,
+  },
+  photoPreviewCloseText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    ...makeFontStyle('800'),
+  },
+  photoPreviewFull: {
+    width: '100%',
+    height: '78%',
+  },
 });

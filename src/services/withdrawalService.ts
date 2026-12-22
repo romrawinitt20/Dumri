@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 import { supabase } from '../lib/supabase';
+import { StorageUploadService } from './storageUploadService';
 import { DemoStore } from './demoStore';
 import { AdminNotificationService } from './adminNotificationService';
 import { AdminManagementService } from './adminManagementService';
@@ -159,10 +160,27 @@ export class WithdrawalService {
       const { data, error } = await query;
       if (!error && Array.isArray(data)) {
         const mapped = data.map(mapWithdrawalDbRow);
+        // Sign private payment-slips paths (e.g. admin-payouts/<id>/payout.jpg) so Admin/Merchant/Rider can view slips
+        const signed = await Promise.all(
+          mapped.map(async (item) => {
+            if (item.transfer_slip_url && !/^https?:\/\//i.test(item.transfer_slip_url)) {
+              try {
+                const resolved = await StorageUploadService.resolvePrivateSlipUrl(
+                  item.transfer_slip_url,
+                  3600
+                );
+                if (resolved) {
+                  return { ...item, transfer_slip_url: resolved };
+                }
+              } catch {}
+            }
+            return item;
+          })
+        );
         if (!filter?.status && !filter?.requester_type && filter?.requester_id === undefined) {
-          await AsyncStorage.setItem(STORAGE_KEY_WITHDRAWALS, JSON.stringify(mapped)).catch(() => {});
+          await AsyncStorage.setItem(STORAGE_KEY_WITHDRAWALS, JSON.stringify(signed)).catch(() => {});
         }
-        return mapped;
+        return signed;
       }
       if (error && !isNetworkFailureMessage(error.message)) {
         return [];

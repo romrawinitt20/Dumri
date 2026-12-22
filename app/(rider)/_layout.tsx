@@ -40,6 +40,7 @@ import { AlertReadinessGateModal } from '../../src/components/AlertReadinessGate
 import {
   consumeColdStartNotificationResponse,
   markNotificationResponseHandled,
+  resolveChatNotificationRoute,
   resolveRiderNotificationRoute,
 } from '../../src/utils/notificationDeepLink';
 
@@ -56,7 +57,8 @@ export default function RiderTabsLayout() {
     id: number;
     title: string;
     subtitle: string;
-    kind: 'new_job' | 'food_ready';
+    kind: 'new_job' | 'food_ready' | 'chat';
+    route?: string;
   } | null>(null);
   const knownJobIdsRef = useRef<Set<number>>(new Set());
   const autoPoppedJobIdsRef = useRef<Set<number>>(new Set());
@@ -148,10 +150,11 @@ export default function RiderTabsLayout() {
       id: number,
       title: string,
       subtitle: string,
-      kind: 'new_job' | 'food_ready'
+      kind: 'new_job' | 'food_ready' | 'chat',
+      route?: string
     ) => {
       if (!active) return;
-      setGlobalJobBanner({ id, title, subtitle, kind });
+      setGlobalJobBanner({ id, title, subtitle, kind, route });
       if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
       bannerTimerRef.current = setTimeout(() => {
         if (active) setGlobalJobBanner(null);
@@ -292,6 +295,16 @@ export default function RiderTabsLayout() {
             order_no: nd.order_no,
             shop_name: nd.shop_name,
           }).catch(() => {});
+        } else if (nd.event === 'order_chat_message' || nd.type === 'order_chat') {
+          const chatRoute = resolveChatNotificationRoute(nd, 'rider') || '/(rider)/active-job';
+          showRiderBanner(
+            oid || Number(notif?.id || Date.now()),
+            notif?.title || '💬 ข้อความใหม่',
+            notif?.body || 'แตะเพื่อเปิดห้องแชท',
+            'chat',
+            chatRoute
+          );
+          void refreshUnreadChat();
         } else {
           void scheduleLocalNotificationSafe({
             content: {
@@ -320,7 +333,11 @@ export default function RiderTabsLayout() {
         },
         (payload) => {
           const row = payload.new as any;
-          if (row?.status === 'ready_for_pickup') {
+          const prevRow = payload.old as any;
+          const justBecameReady =
+            row?.status === 'ready_for_pickup' ||
+            (row?.status === 'rider_assigned' && Boolean(row?.ready_at) && !prevRow?.ready_at);
+          if (justBecameReady) {
             const oid = Number(row.id || 0);
             if (oid > 0 && alertedFoodReadyIdsRef.current.has(oid)) return;
             if (oid > 0) alertedFoodReadyIdsRef.current.add(oid);
@@ -549,9 +566,10 @@ export default function RiderTabsLayout() {
             ]}
             onPress={() => {
               const target =
-                globalJobBanner.kind === 'food_ready'
+                globalJobBanner.route ||
+                (globalJobBanner.kind === 'food_ready'
                   ? '/(rider)/active-job'
-                  : '/(rider)';
+                  : '/(rider)');
               OrderVoiceAlertService.stopAlert();
               setGlobalJobBanner(null);
               router.push(target as any);

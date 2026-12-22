@@ -852,14 +852,21 @@ export class DemoStore {
         existing.status
       );
 
-    // Re-queue to 'preparing' (or 'placed' for ride/mart) with rider_id = null so system dispatches another rider
-    const nextStatus: OrderStatus = shopAlreadyWorking ? 'preparing' : 'placed';
-    try {
-      await supabase.rpc('fn_rider_cancel_job_with_reason', {
+    // Re-queue via authoritative server RPC (NEVER silently swallow DB failures!)
+    let nextStatus: OrderStatus = shopAlreadyWorking ? 'preparing' : 'placed';
+    const { data: rpcCancelData, error: cancelRpcErr } = await supabase.rpc(
+      'fn_rider_cancel_job_with_reason',
+      {
         p_order_id: numericId,
         p_reason: cleanReason,
-      });
-    } catch {}
+      }
+    );
+    if (cancelRpcErr) {
+      throw new Error(cancelRpcErr.message || 'ไม่สามารถยกเลิกและส่งต่องานบนเซิร์ฟเวอร์ได้');
+    }
+    if (rpcCancelData?.requeued_status) {
+      nextStatus = rpcCancelData.requeued_status as OrderStatus;
+    }
 
     const updated = await this.updateOrderStatus(numericId, nextStatus, {
       rider_id: null,

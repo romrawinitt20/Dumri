@@ -21,6 +21,7 @@ import { registerDevicePushToken } from '../../src/services/pushTokenService';
 import {
   consumeColdStartNotificationResponse,
   markNotificationResponseHandled,
+  resolveChatNotificationRoute,
 } from '../../src/utils/notificationDeepLink';
 import { getSafeTabBarPaddingBottom } from '../../src/hooks/useSafeSheetPadding';
 import { isRoleAllowedInCurrentApp, isSingleRoleApp } from '../../src/config/appVariant';
@@ -155,6 +156,7 @@ export default function CustomerTabsLayout() {
     title: string;
     body: string;
     orderId?: number;
+    route?: string;
     isDelivered?: boolean;
   } | null>(null);
   const bannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -259,6 +261,11 @@ export default function CustomerTabsLayout() {
     };
 
     const navigateFromCustomerNotifData = (nd: Record<string, any>) => {
+      const chatRoute = resolveChatNotificationRoute(nd, 'customer');
+      if (chatRoute) {
+        router.push(chatRoute as any);
+        return;
+      }
       const oid = Number(nd?.order_id || nd?.orderId || 0);
       if (oid > 0) {
         router.push(`/order?id=${oid}` as any);
@@ -305,6 +312,7 @@ export default function CustomerTabsLayout() {
             return;
           }
 
+          const chatRoute = resolveChatNotificationRoute(nd, 'customer');
           void OrderVoiceAlertService.triggerCustomerNotificationAlert({
             id: notif?.id,
             title: notif?.title,
@@ -317,6 +325,7 @@ export default function CustomerTabsLayout() {
               title: notif?.title || 'อัปเดตคำสั่งซื้อ Dumri',
               body: notif?.body || 'แตะเพื่อดูรายละเอียด',
               orderId: oid > 0 ? oid : undefined,
+              route: chatRoute || undefined,
             });
             if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
             bannerTimerRef.current = setTimeout(() => {
@@ -505,9 +514,12 @@ export default function CustomerTabsLayout() {
               },
             ]}
             onPress={() => {
+              const targetRoute = globalCustomerBanner.route;
               const oid = globalCustomerBanner.orderId;
               setGlobalCustomerBanner(null);
-              if (oid) {
+              if (targetRoute) {
+                router.push(targetRoute as any);
+              } else if (oid) {
                 router.push(`/order?id=${oid}` as any);
               } else {
                 router.push('/(customer)/orders' as any);

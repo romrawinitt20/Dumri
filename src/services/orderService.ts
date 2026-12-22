@@ -500,6 +500,12 @@ export async function getOrderDetail(orderId: number | string) {
       total_amount: orderTotalAmount,
       payment_method: demoFound.payment_method || 'promptpay',
       payment_status: currentPaymentStatus,
+      has_pending_payment: Boolean(dbData?.has_pending_payment),
+      latest_payment_status: dbData?.latest_payment_status || null,
+      refund_status: dbData?.refund_status || null,
+      pickup_photo_url: dbData?.pickup_photo_url || (demoFound as any).pickup_photo_url || null,
+      delivery_photo_url: dbData?.delivery_photo_url || (demoFound as any).delivery_photo_url || null,
+      return_shop_photo_url: dbData?.return_shop_photo_url || (demoFound as any).return_shop_photo_url || null,
       slip_url: demoFound.slip_url || dbData?.slip_url,
       shop_name: resolvedShopName,
       shop_address: resolvedShopAddress,
@@ -585,6 +591,12 @@ export async function getOrderDetail(orderId: number | string) {
         total_amount: orderTotalAmount,
         payment_method: demoFound.payment_method || 'promptpay',
         payment_status: currentPaymentStatus,
+        has_pending_payment: Boolean(dbData?.has_pending_payment),
+        latest_payment_status: dbData?.latest_payment_status || null,
+        refund_status: dbData?.refund_status || null,
+        pickup_photo_url: dbData?.pickup_photo_url || (demoFound as any).pickup_photo_url || null,
+        delivery_photo_url: dbData?.delivery_photo_url || (demoFound as any).delivery_photo_url || null,
+        return_shop_photo_url: dbData?.return_shop_photo_url || (demoFound as any).return_shop_photo_url || null,
         slip_url: demoFound.slip_url,
         pickup_address: resolvedShopAddress,
         drop_address: orderDropAddress,
@@ -643,6 +655,12 @@ export async function getOrderDetail(orderId: number | string) {
   if (dbData) {
     return {
       ...dbData,
+      has_pending_payment: Boolean(dbData.has_pending_payment),
+      latest_payment_status: dbData.latest_payment_status || null,
+      refund_status: dbData.refund_status || null,
+      pickup_photo_url: dbData.pickup_photo_url || null,
+      delivery_photo_url: dbData.delivery_photo_url || null,
+      return_shop_photo_url: dbData.return_shop_photo_url || null,
       rider_avatar_url: dbData.rider_avatar_url || null,
       rider_rating_avg: Number(dbData.rider_rating_avg || 0),
       rider_rating_count: Number(dbData.rider_rating_count || 0),
@@ -652,6 +670,12 @@ export async function getOrderDetail(orderId: number | string) {
       merchant_avatar_url: dbData.merchant_avatar_url || null,
       order: {
         ...(dbData.order || dbData),
+        has_pending_payment: Boolean(dbData.has_pending_payment),
+        latest_payment_status: dbData.latest_payment_status || null,
+        refund_status: dbData.refund_status || null,
+        pickup_photo_url: dbData.pickup_photo_url || null,
+        delivery_photo_url: dbData.delivery_photo_url || null,
+        return_shop_photo_url: dbData.return_shop_photo_url || null,
         rider_avatar_url: dbData.rider_avatar_url || null,
         rider_model: dbData.rider_model || null,
         customer_name: dbData.customer_name || 'ลูกค้า Dumri',
@@ -694,6 +718,39 @@ export async function cancelOrderByCustomer(orderId: number | string, reason: st
   }
 
   await DemoStore.updateOrderStatus(numericId, 'cancelled', { cancel_reason: reason });
+}
+
+export async function requestOrderRefund(
+  orderId: number | string,
+  reason: string
+): Promise<{ success: boolean; status?: string; refund_id?: number; message?: string }> {
+  const numericId = Number(orderId);
+  if (!Number.isFinite(numericId) || numericId <= 0) {
+    throw new Error('รหัสคำสั่งซื้อไม่ถูกต้อง');
+  }
+  const { data, error } = await supabase.rpc('fn_customer_request_refund', {
+    p_order_id: numericId,
+    p_reason: (reason || 'ขอคืนเงินออเดอร์ที่ถูกยกเลิก').trim(),
+  });
+  if (error) {
+    throw new Error(error.message || 'ไม่สามารถส่งคำขอคืนเงินได้ กรุณาลองใหม่อีกครั้ง');
+  }
+  return (data || { success: true }) as any;
+}
+
+export async function getOrderRefundStatus(orderId: number | string): Promise<{
+  status: string | null;
+  amount?: number;
+  note?: string | null;
+  created_at?: string | null;
+} | null> {
+  const numericId = Number(orderId);
+  if (!Number.isFinite(numericId) || numericId <= 0) return null;
+  const { data, error } = await supabase.rpc('fn_customer_refund_status', {
+    p_order_id: numericId,
+  });
+  if (error || !data) return null;
+  return data as any;
 }
 
 export interface PlaceServiceOrderPayload {

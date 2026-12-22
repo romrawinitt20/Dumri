@@ -148,6 +148,33 @@ export class SlipAutoVerifyService {
       console.warn('Auto-verify edge fallback to manual admin review:', err?.message);
     }
 
+    // 3.5 Guard against 12s timeout race: if Edge Function finished on server right after timeout,
+    // confirm DB payment_status BEFORE falling back to fn_submit_payment (which would throw "ชำระครบแล้ว")
+    try {
+      const { data: liveOrd } = await supabase
+        .from('orders')
+        .select('payment_status, status')
+        .eq('id', orderId)
+        .maybeSingle();
+      if (liveOrd && liveOrd.payment_status === 'paid') {
+        const nextSt = liveOrd.status && liveOrd.status !== 'pending_payment' ? liveOrd.status : 'placed';
+        await DemoStore.updateOrderStatus(orderId, nextSt as any, {
+          payment_status: 'paid',
+          slip_url: uploadedSlipPath.trim(),
+        }).catch(() => {});
+        return {
+          mode: 'auto_approved',
+          provider: 'slipok',
+          transRef: extractedTransRef,
+          amount: expectedAmount || null,
+          senderName: null,
+          receiverName: null,
+          sendingBankName: extractedBankName,
+          message: '✅ ยืนยันการชำระเงินสำเร็จแล้ว! ส่งออเดอร์ให้ร้านค้าทันที',
+        };
+      }
+    } catch {}
+
     // 4. Graceful Fallback: Submit to standard DB/DemoStore queue for Admin review
     await submitPayment(
       orderId,

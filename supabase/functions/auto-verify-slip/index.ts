@@ -1269,6 +1269,9 @@ Deno.serve(async (req: Request) => {
           );
         }
 
+        // Note: UPDATE orders (pending_payment -> placed, paid) above already triggers
+        // trg_orders_notify_events Case A (merchant_new_order_paid) for the merchant.
+        // Only insert the targeted Customer payment confirmation notification here (zero duplicates).
         const notifRows: Record<string, unknown>[] = [
           {
             user_id: order.customer_id,
@@ -1276,17 +1279,14 @@ Deno.serve(async (req: Request) => {
             title: "✅ ยืนยันการชำระเงินอัตโนมัติสำเร็จ",
             body: `ระบบตรวจสลิปกับธนาคารเรียบร้อยแล้ว (฿${actualAmount.toFixed(2)})`,
             order_id: order.id,
+            data: {
+              event: "payment_approved",
+              order_id: order.id,
+              order_no: order.order_no,
+              target_app_variant: "customer",
+            },
           },
         ];
-        if (order.merchant_id) {
-          notifRows.push({
-            user_id: order.merchant_id,
-            type: "order",
-            title: "✅ ออเดอร์ชำระเงินแล้ว (ตรวจอัตโนมัติ)",
-            body: `ออเดอร์ #${order.order_no || order.id} ยอด ฿${actualAmount.toFixed(2)} ผ่านการตรวจสลิปอัตโนมัติแล้ว พร้อมรับงานทันที`,
-            order_id: order.id,
-          });
-        }
         await adminClient.from("notifications").insert(notifRows);
       } else if (!isTestOnly) {
         // Record standalone Ride/Express slip in server-side anti-replay ledger

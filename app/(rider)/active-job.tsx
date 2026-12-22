@@ -97,6 +97,7 @@ export default function RiderActiveJobScreen() {
   const [returnShopPhotoUri, setReturnShopPhotoUri] = useState<string | null>(null);
   const pickupPhotoBase64Ref = useRef<string | null>(null);
   const deliveryPhotoBase64Ref = useRef<string | null>(null);
+  const returnShopPhotoBase64Ref = useRef<string | null>(null);
   const [cameraModalVisible, setCameraModalVisible] = useState<boolean>(false);
   const [cameraModalTarget, setCameraModalTarget] = useState<'pickup' | 'delivery' | 'return_shop'>('pickup');
   const [isNavigating, setIsNavigating] = useState(false);
@@ -118,6 +119,7 @@ export default function RiderActiveJobScreen() {
     setDropWaitSeconds(0);
     setIsWaitingAtDropoff(false);
     setReturnShopPhotoUri(null);
+    returnShopPhotoBase64Ref.current = null;
   }, [activeOrder?.id]);
 
   useEffect(() => {
@@ -363,12 +365,6 @@ export default function RiderActiveJobScreen() {
       await DemoStore.updateOrderStatus(orderId, 'delivering', {
         is_approaching: true,
         approaching_at: new Date().toISOString(),
-      });
-
-      CustomerNotificationService.notify('rider_approaching', {
-        id: activeOrder?.id,
-        order_no: activeOrder?.order_no,
-        shop_name: activeOrder?.merchant_profiles?.shop_name || activeOrder?.shop_name,
       });
 
       setActiveOrder((prev: any) =>
@@ -792,6 +788,7 @@ export default function RiderActiveJobScreen() {
       }
     } else if (cameraModalTarget === 'return_shop') {
       setReturnShopPhotoUri(photoUri);
+      returnShopPhotoBase64Ref.current = photoBase64 ?? null;
     } else {
       setDeliveryPhotoUri(photoUri);
       deliveryPhotoBase64Ref.current = photoBase64 ?? null;
@@ -950,21 +947,10 @@ export default function RiderActiveJobScreen() {
             scrollRef.current.scrollTo({ y: Math.max(0, mapY - 12), animated: true });
           }
         }, 120);
-        CustomerNotificationService.notify('rider_assigned', {
-          id: activeOrder.id,
-          order_no: activeOrder.order_no,
-          shop_name: activeOrder.merchant_profiles?.shop_name,
-        });
         showQuickToast('บันทึกรูปรับอาหารแล้ว กำลังนำทางไปส่งลูกค้าทันที ✓', 'success', 2200);
       }
 
       if (newStatus === 'delivered') {
-        CustomerNotificationService.notify('delivered', {
-          id: activeOrder.id,
-          order_no: activeOrder.order_no,
-          shop_name: activeOrder.merchant_profiles?.shop_name,
-        });
-
         const payout = activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder);
         const remaining = activeOrders.filter((o) => o.id !== activeOrder.id);
 
@@ -1024,12 +1010,6 @@ export default function RiderActiveJobScreen() {
       await DemoStore.updateOrderStatus(activeOrder.id, 'delivering', {
         is_approaching: true,
         approaching_at: new Date().toISOString(),
-      });
-
-      CustomerNotificationService.notify('rider_approaching', {
-        id: activeOrder.id,
-        order_no: activeOrder.order_no,
-        shop_name: activeOrder.merchant_profiles?.shop_name,
       });
 
       showQuickToast('ส่งสัญญาณแจ้งลูกค้าแล้วว่าใกล้ถึงในอีก 2 นาที ✓', 'success', 2200);
@@ -1137,7 +1117,39 @@ export default function RiderActiveJobScreen() {
     isMutatingOrderRef.current = true;
     try {
       setUpdating(true);
-      // 1. Permanently ban normalized customer phone via PlatformSecurityGuard (passes actual orderId for server IDOR guard)
+
+      // 1. Validate live GPS coordinates BEFORE uploading or mutating server state
+      const gpsCoords = effectiveRiderCoords;
+      if (!gpsCoords?.lat || !gpsCoords?.lng) {
+        throw new Error('ไม่พบพิกัด GPS ปัจจุบัน กรุณาเปิด GPS แล้วลองใหม่อีกครั้ง');
+      }
+
+      // 2. Upload return-to-shop proof photo to Supabase Storage `delivery-proofs` bucket (passing base64 for Android reliability)
+      let persistedReturnPhotoUrl = returnShopPhotoUri;
+      const riderUserId = Number(profile?.id || 0);
+      if (returnShopPhotoUri && riderUserId > 0 && !/^https?:\/\//i.test(returnShopPhotoUri)) {
+        const uploadedReturn = await StorageUploadService.uploadDeliveryProof(
+          riderUserId,
+          Number(activeOrder.id),
+          'return_shop',
+          returnShopPhotoUri,
+          returnShopPhotoBase64Ref.current
+        );
+        persistedReturnPhotoUrl = uploadedReturn.url;
+      }
+
+      // 3. Authoritative server RPC FIRST: verify GPS return to shop, cancel order, record claim payout,
+      //    credit rider wallet immediately (T+1 withdrawable), credit merchant, and debit platform ledger
+      const claimRes = await ClaimsAccountingService.completeNoShowReturn({
+        orderId: Number(activeOrder.id),
+        returnPhotoUrl: persistedReturnPhotoUrl,
+        riderLat: gpsCoords.lat,
+        riderLng: gpsCoords.lng,
+        callCount: customerCallCount,
+        waitedSeconds: dropWaitSeconds,
+      });
+
+      // 4. ONLY AFTER server confirms GPS return & claim: ban normalized customer phone
       try {
         await PlatformSecurityGuard.banCustomerPhone({
           phone: customerPhone,
@@ -1148,33 +1160,6 @@ export default function RiderActiveJobScreen() {
       } catch (e) {
         console.warn('Save banned customer phone warning:', e);
       }
-
-      // 1.5 Upload return-to-shop proof photo to Supabase Storage `delivery-proofs` bucket
-      let persistedReturnPhotoUrl = returnShopPhotoUri;
-      const riderUserId = Number(profile?.id || 0);
-      if (returnShopPhotoUri && riderUserId > 0 && !/^https?:\/\//i.test(returnShopPhotoUri)) {
-        const uploadedReturn = await StorageUploadService.uploadDeliveryProof(
-          riderUserId,
-          Number(activeOrder.id),
-          'return_shop',
-          returnShopPhotoUri
-        );
-        persistedReturnPhotoUrl = uploadedReturn.url;
-      }
-
-      // 2. Authoritative Rule #26 server RPC: verify GPS return to shop, cancel order, record claim payout,
-      //    credit rider wallet immediately (T+1 withdrawable), credit merchant if prepaid, and debit platform ledger
-      if (!riderCoords?.lat || !riderCoords?.lng) {
-        throw new Error('ไม่พบพิกัด GPS ปัจจุบัน กรุณาเปิด GPS แล้วลองใหม่อีกครั้ง');
-      }
-      const claimRes = await ClaimsAccountingService.completeNoShowReturn({
-        orderId: Number(activeOrder.id),
-        returnPhotoUrl: persistedReturnPhotoUrl,
-        riderLat: riderCoords.lat,
-        riderLng: riderCoords.lng,
-        callCount: customerCallCount,
-        waitedSeconds: dropWaitSeconds,
-      });
 
       const srvRiderFee = claimRes.rider_delivery_fee_comp;
       const srvRiderFood = claimRes.rider_food_reimbursement;

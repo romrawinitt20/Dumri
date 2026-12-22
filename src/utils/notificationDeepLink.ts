@@ -39,11 +39,39 @@ export function extractNotificationResponseId(
   return '';
 }
 
+export function resolveChatNotificationRoute(
+  data: Record<string, any> | null | undefined,
+  role?: PartnerAlertRole
+): string | null {
+  const payload = data && typeof data === 'object' ? data : {};
+  const tag = String(payload.event || payload.type || '')
+    .trim()
+    .toLowerCase();
+  const oid = Number(payload.order_id ?? payload.orderId ?? 0);
+  if (oid > 0 && (tag === 'order_chat_message' || tag.includes('chat'))) {
+    let rawTarget = String(payload.target || '').trim().toLowerCase();
+    if (!rawTarget && role && payload.channel_type) {
+      const ch = String(payload.channel_type).trim().toLowerCase();
+      if (ch === 'customer_rider') rawTarget = role === 'customer' ? 'rider' : 'customer';
+      else if (ch === 'customer_merchant') rawTarget = role === 'customer' ? 'merchant' : 'customer';
+      else if (ch === 'rider_merchant') rawTarget = role === 'rider' ? 'merchant' : 'rider';
+    }
+    const targetParam =
+      rawTarget === 'merchant' || rawTarget === 'rider' || rawTarget === 'customer'
+        ? `&target=${rawTarget}`
+        : '';
+    return `/chat?orderId=${oid}${targetParam}`;
+  }
+  return null;
+}
+
 export function resolveMerchantNotificationRoute(
   data: Record<string, any> | null | undefined,
   businessType: 'food' | 'laundry' = 'food'
-): '/(merchant)/orders' | '/(merchant)/laundry' {
+): string {
   const payload = data && typeof data === 'object' ? data : {};
+  const chatRoute = resolveChatNotificationRoute(payload);
+  if (chatRoute) return chatRoute;
   const tag = String(payload.event || payload.type || payload.service_type || '')
     .trim()
     .toLowerCase();
@@ -55,8 +83,10 @@ export function resolveMerchantNotificationRoute(
 
 export function resolveRiderNotificationRoute(
   data: Record<string, any> | null | undefined
-): '/(rider)/active-job' | '/(rider)' {
+): string {
   const payload = data && typeof data === 'object' ? data : {};
+  const chatRoute = resolveChatNotificationRoute(payload);
+  if (chatRoute) return chatRoute;
   const tag = String(payload.event || payload.type || '')
     .trim()
     .toLowerCase();

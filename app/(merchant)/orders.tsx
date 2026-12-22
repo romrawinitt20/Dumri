@@ -2,6 +2,7 @@ import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react'
 import {
   View,
   Text,
+  Image,
   StyleSheet,
   TouchableOpacity,
   ScrollView,
@@ -158,6 +159,7 @@ export default function MerchantOrdersScreen() {
   const [reportModalVisible, setReportModalVisible] = useState(false);
   const [selectedReportOrder, setSelectedReportOrder] = useState<any | null>(null);
   const [receiptModalOrder, setReceiptModalOrder] = useState<any | null>(null);
+  const [proofPreviewUrl, setProofPreviewUrl] = useState<string | null>(null);
   const [printerModalVisible, setPrinterModalVisible] = useState(false);
   const [, setPrinterCfg] = useState<MerchantPrinterConfig>(DEFAULT_PRINTER_CONFIG);
   const [printerStatus, setPrinterStatus] = useState<PrinterLiveStatus | null>(null);
@@ -244,6 +246,31 @@ export default function MerchantOrdersScreen() {
 
         if (!error && data && data.length > 0) {
           fetched = data;
+          try {
+            const orderIds = fetched
+              .map((f) => Number(f.id))
+              .filter((id) => Number.isFinite(id) && id > 0);
+            if (orderIds.length > 0) {
+              const { data: metaRows } = await supabase.rpc('fn_get_orders_participant_meta', {
+                p_order_ids: orderIds,
+              });
+              if (Array.isArray(metaRows) && metaRows.length > 0) {
+                const metaMap = new Map<number, any>();
+                metaRows.forEach((m: any) => metaMap.set(Number(m.order_id), m));
+                fetched = fetched.map((f) => {
+                  const m = metaMap.get(Number(f.id));
+                  if (!m) return f;
+                  return {
+                    ...f,
+                    customer_name: m.customer_name || f.customer_name,
+                    contact_phone: f.contact_phone || m.customer_phone || '',
+                    rider_name: m.rider_name || f.rider_name,
+                    rider_phone: m.rider_phone || f.rider_phone || '',
+                  };
+                });
+              }
+            }
+          } catch {}
         }
       } catch {}
 
@@ -487,13 +514,6 @@ export default function MerchantOrdersScreen() {
 
       const targetOrder = orders.find((o) => o.id === orderId);
       if (newStatus === 'merchant_accepted' || newStatus === 'preparing') {
-        try {
-          CustomerNotificationService.notify('merchant_accepted', {
-            id: orderId,
-            order_no: targetOrder?.order_no || `#${orderId}`,
-            shop_name: shopDisplayName,
-          });
-        } catch {}
         if (targetOrder) {
           try {
             await MerchantPrinterPosService.handleAutoPrintAndPosDispatch(
@@ -587,7 +607,8 @@ export default function MerchantOrdersScreen() {
     () =>
       orders.filter(
         (o) =>
-          ['placed', 'merchant_confirmed', 'merchant_accepted', 'preparing'].includes(o.status) &&
+          (['placed', 'merchant_confirmed', 'merchant_accepted', 'preparing'].includes(o.status) ||
+            (o.status === 'rider_assigned' && !o.ready_at)) &&
           (o.status !== 'placed' || o.payment_method === 'cash' || o.payment_status === 'paid') &&
           !scheduledOrderIds.has(Number(o.id))
       ),
@@ -595,8 +616,10 @@ export default function MerchantOrdersScreen() {
   );
   const readyOrders = useMemo(
     () =>
-      orders.filter((o) =>
-        ['ready_for_pickup', 'rider_assigned', 'picked_up', 'delivering'].includes(o.status)
+      orders.filter(
+        (o) =>
+          ['ready_for_pickup', 'picked_up', 'delivering'].includes(o.status) ||
+          (o.status === 'rider_assigned' && Boolean(o.ready_at))
       ),
     [orders]
   );
@@ -854,9 +877,11 @@ export default function MerchantOrdersScreen() {
               const totalQty = items.reduce((s: number, it: any) => s + Number(it.quantity || 1), 0);
               const netPayout = computeNetPayout(order);
               const isNew = order.status === 'placed';
-              const isPreparing = ['merchant_confirmed', 'merchant_accepted', 'preparing'].includes(
-                order.status
-              );
+              const isPreparing =
+                ['merchant_confirmed', 'merchant_accepted', 'preparing'].includes(order.status) ||
+                (order.status === 'rider_assigned' && !order.ready_at);
+              const isRiderAssignedWhileCooking =
+                order.status === 'rider_assigned' && !order.ready_at;
 
               return (
                 <TouchableOpacity
@@ -887,6 +912,14 @@ export default function MerchantOrdersScreen() {
                     <Text style={styles.orderItemsPreview} numberOfLines={1}>
                       {items.map((it: any) => `${it.quantity}× ${it.item_name}`).join(', ')}
                     </Text>
+                  )}
+
+                  {isRiderAssignedWhileCooking && (
+                    <View style={styles.riderWaitingBadge}>
+                      <Text style={styles.riderWaitingBadgeText}>
+                        🛵 ไรเดอร์รับงานแล้ว • กำลังมารับ (กด "เตรียมเสร็จแล้ว" เมื่อทำเสร็จ)
+                      </Text>
+                    </View>
                   )}
 
                   {Boolean(order.is_scheduled && order.scheduled_for) && (
@@ -1262,6 +1295,58 @@ export default function MerchantOrdersScreen() {
                   </View>
                 ) : null}
 
+                {(detailOrder.pickup_photo_url ||
+                  detailOrder.delivery_photo_url ||
+                  detailOrder.return_shop_photo_url) && (
+                  <View style={styles.proofPhotosSection}>
+                    <Text style={styles.proofPhotosTitle}>📸 รูปหลักฐานจากไรเดอร์</Text>
+                    <View style={styles.proofPhotosRow}>
+                      {detailOrder.pickup_photo_url ? (
+                        <TouchableOpacity
+                          style={styles.proofPhotoItem}
+                          activeOpacity={0.85}
+                          onPress={() => setProofPreviewUrl(detailOrder.pickup_photo_url)}
+                        >
+                          <Image
+                            source={{ uri: detailOrder.pickup_photo_url }}
+                            style={styles.proofPhotoImg}
+                            resizeMode="cover"
+                          />
+                          <Text style={styles.proofPhotoLabel}>รับอาหารที่ร้าน</Text>
+                        </TouchableOpacity>
+                      ) : null}
+                      {detailOrder.delivery_photo_url ? (
+                        <TouchableOpacity
+                          style={styles.proofPhotoItem}
+                          activeOpacity={0.85}
+                          onPress={() => setProofPreviewUrl(detailOrder.delivery_photo_url)}
+                        >
+                          <Image
+                            source={{ uri: detailOrder.delivery_photo_url }}
+                            style={styles.proofPhotoImg}
+                            resizeMode="cover"
+                          />
+                          <Text style={styles.proofPhotoLabel}>ส่งถึงลูกค้า</Text>
+                        </TouchableOpacity>
+                      ) : null}
+                      {detailOrder.return_shop_photo_url ? (
+                        <TouchableOpacity
+                          style={styles.proofPhotoItem}
+                          activeOpacity={0.85}
+                          onPress={() => setProofPreviewUrl(detailOrder.return_shop_photo_url)}
+                        >
+                          <Image
+                            source={{ uri: detailOrder.return_shop_photo_url }}
+                            style={styles.proofPhotoImg}
+                            resizeMode="cover"
+                          />
+                          <Text style={styles.proofPhotoLabel}>คืนอาหารที่ร้าน</Text>
+                        </TouchableOpacity>
+                      ) : null}
+                    </View>
+                  </View>
+                )}
+
                 <TouchableOpacity
                   style={styles.reportOrderLink}
                   onPress={() => {
@@ -1275,15 +1360,20 @@ export default function MerchantOrdersScreen() {
             </ScrollView>
 
             {/* Sticky Bottom Action Bar (Screenshots 9 & 10) */}
-            {!['delivered', 'cancelled', 'merchant_rejected'].includes(detailOrder.status) && (
+            {(detailOrder.status === 'placed' ||
+              ['merchant_confirmed', 'merchant_accepted', 'preparing'].includes(detailOrder.status) ||
+              (detailOrder.status === 'rider_assigned' && !detailOrder.ready_at) ||
+              (detailOrder.status === 'ready_for_pickup' && detailOrder.delivery_mode === 'pickup')) && (
               <View style={[styles.detailStickyBar, { paddingBottom: sheetBottomPad }]}>
-                <TouchableOpacity
-                  style={styles.stickyCancelBtn}
-                  onPress={() => openRejectModal(detailOrder.id)}
-                  disabled={processingId === detailOrder.id}
-                >
-                  <Text style={styles.stickyCancelText}>ยกเลิก</Text>
-                </TouchableOpacity>
+                {detailOrder.status === 'placed' && (
+                  <TouchableOpacity
+                    style={styles.stickyCancelBtn}
+                    onPress={() => openRejectModal(detailOrder.id)}
+                    disabled={processingId === detailOrder.id}
+                  >
+                    <Text style={styles.stickyCancelText}>ยกเลิก</Text>
+                  </TouchableOpacity>
+                )}
 
                 {detailOrder.status === 'placed' && (
                   <TouchableOpacity
@@ -1295,9 +1385,10 @@ export default function MerchantOrdersScreen() {
                   </TouchableOpacity>
                 )}
 
-                {['merchant_confirmed', 'merchant_accepted', 'preparing'].includes(
+                {(['merchant_confirmed', 'merchant_accepted', 'preparing'].includes(
                   detailOrder.status
-                ) && (
+                ) ||
+                  (detailOrder.status === 'rider_assigned' && !detailOrder.ready_at)) && (
                   <TouchableOpacity
                     style={styles.stickyPrimaryBtn}
                     onPress={() => handleUpdateStatus(detailOrder.id, 'ready_for_pickup')}
@@ -1321,6 +1412,30 @@ export default function MerchantOrdersScreen() {
             )}
           </SafeAreaView>
         )}
+      </Modal>
+
+      {/* Full-screen Proof Photo Zoom Modal */}
+      <Modal
+        visible={Boolean(proofPreviewUrl)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setProofPreviewUrl(null)}
+      >
+        <View style={styles.proofPreviewBackdrop}>
+          <TouchableOpacity
+            style={styles.proofPreviewCloseBtn}
+            onPress={() => setProofPreviewUrl(null)}
+          >
+            <Text style={styles.proofPreviewCloseText}>✕ ปิด</Text>
+          </TouchableOpacity>
+          {proofPreviewUrl ? (
+            <Image
+              source={{ uri: proofPreviewUrl }}
+              style={styles.proofPreviewFull}
+              resizeMode="contain"
+            />
+          ) : null}
+        </View>
       </Modal>
 
       {/* Incoming New Order Alert Modal */}
@@ -2118,5 +2233,80 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     color: '#3730A3',
     ...makeFontStyle('700'),
+  },
+  riderWaitingBadge: {
+    marginTop: 8,
+    backgroundColor: '#ECFDF5',
+    borderWidth: 1,
+    borderColor: '#A7F3D0',
+    borderRadius: MERCHANT_RADIUS.sm,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    alignSelf: 'flex-start',
+  },
+  riderWaitingBadgeText: {
+    fontSize: 11.5,
+    color: '#065F46',
+    ...makeFontStyle('800'),
+  },
+  proofPhotosSection: {
+    marginTop: 12,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: MERCHANT_COLORS.divider,
+  },
+  proofPhotosTitle: {
+    fontSize: 13,
+    color: MERCHANT_COLORS.textPrimary,
+    marginBottom: 8,
+    ...makeFontStyle('800'),
+  },
+  proofPhotosRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+  },
+  proofPhotoItem: {
+    width: 96,
+    alignItems: 'center',
+  },
+  proofPhotoImg: {
+    width: 96,
+    height: 96,
+    borderRadius: 10,
+    backgroundColor: '#E2E8F0',
+  },
+  proofPhotoLabel: {
+    fontSize: 11,
+    color: MERCHANT_COLORS.textMuted,
+    marginTop: 4,
+    textAlign: 'center',
+    ...makeFontStyle('700'),
+  },
+  proofPreviewBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(2, 6, 23, 0.92)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 16,
+  },
+  proofPreviewCloseBtn: {
+    position: 'absolute',
+    top: 48,
+    right: 20,
+    backgroundColor: 'rgba(255,255,255,0.18)',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 20,
+    zIndex: 10,
+  },
+  proofPreviewCloseText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    ...makeFontStyle('800'),
+  },
+  proofPreviewFull: {
+    width: '100%',
+    height: '78%',
   },
 });

@@ -144,12 +144,22 @@ Deno.serve(async (req: Request) => {
   }
 
   const eventName = String(dataObj.event || "").trim().toLowerCase();
+  const NON_SIREN_EVENTS = new Set([
+    "rider_assigned",
+    "order_chat_message",
+    "order_timeout_cancelled",
+    "order_cancelled",
+    "rider_cancelled_requeued",
+    "order_delivered",
+  ]);
   const isOrderAlert =
-    type === "order" ||
-    dataObj.channel_id === "dumri-orders-alert-v2" ||
-    dataObj.channel_id === "dumri-orders-alert-v3" ||
-    eventName.startsWith("merchant_") ||
-    eventName.startsWith("rider_");
+    !NON_SIREN_EVENTS.has(eventName) && (
+      type === "order" ||
+      dataObj.channel_id === "dumri-orders-alert-v2" ||
+      dataObj.channel_id === "dumri-orders-alert-v3" ||
+      eventName.startsWith("merchant_") ||
+      eventName.startsWith("rider_")
+    );
   const wantsThaiVoiceSound = isOrderAlert && eventName !== "rider_food_ready";
 
   const messages = targetTokens.map((row) => {

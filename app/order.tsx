@@ -26,6 +26,7 @@ import {
   getOrderDetail,
   uploadPaymentSlip,
   cancelOrderByCustomer,
+  requestOrderRefund,
 } from '../src/services/orderService';
 import { SlipAutoVerifyService } from '../src/services/slipAutoVerifyService';
 import { PromptPaySlipUploader, SlipStatusBanner } from '../src/components/PromptPaySlipUploader';
@@ -136,6 +137,12 @@ export default function OrderTrackingScreen() {
   const [riderComment, setRiderComment] = useState('');
   const [reviewPhoto, setReviewPhoto] = useState<{ uri: string; base64?: string | null } | null>(null);
   const [submittingReview, setSubmittingReview] = useState(false);
+
+  // Proof photo zoom & customer refund request state (v7.35)
+  const [proofPreviewUrl, setProofPreviewUrl] = useState<string | null>(null);
+  const [showRefundModal, setShowRefundModal] = useState(false);
+  const [refundReasonInput, setRefundReasonInput] = useState('');
+  const [refundSubmitting, setRefundSubmitting] = useState(false);
 
   const isSubmittingSlipRef = useRef(false);
   const isCancellingRef = useRef(false);
@@ -582,6 +589,42 @@ export default function OrderTrackingScreen() {
     orderStatus !== 'merchant_rejected' &&
     paymentStatus === 'unpaid' &&
     (paymentMethod === 'promptpay' || paymentMethod === 'transfer');
+  const hasPendingPayment = Boolean(o.has_pending_payment || order.has_pending_payment);
+  const refundStatus = String(o.refund_status || order.refund_status || '');
+  const pickupPhotoUrl = String(o.pickup_photo_url || order.pickup_photo_url || '');
+  const deliveryPhotoUrl = String(o.delivery_photo_url || order.delivery_photo_url || '');
+  const isRefundEligible =
+    paymentStatus === 'paid' &&
+    paymentMethod !== 'cash' &&
+    (orderStatus === 'cancelled' || orderStatus === 'merchant_rejected');
+
+  const handleSubmitRefundRequest = async () => {
+    if (refundSubmitting) return;
+    try {
+      setRefundSubmitting(true);
+      await requestOrderRefund(
+        orderId,
+        refundReasonInput.trim() || 'ขอคืนเงินออเดอร์ที่ถูกยกเลิกหลังชำระเงินแล้ว'
+      );
+      setShowRefundModal(false);
+      setRefundReasonInput('');
+      await loadOrder();
+      showAlert(
+        tr('✅ ส่งคำขอคืนเงินเรียบร้อยแล้ว', '✅ Refund Request Submitted'),
+        tr(
+          'ทีมแอดมินได้รับคำขอคืนเงินของคุณแล้ว จะเร่งตรวจสอบและโอนเงินคืนเข้าบัญชีพร้อมเพย์ของคุณโดยเร็วที่สุดครับ',
+          'Our admin team has received your refund request and will process it as quickly as possible.'
+        )
+      );
+    } catch (err: any) {
+      showAlert(
+        tr('ส่งคำขอคืนเงินไม่สำเร็จ', 'Refund Request Failed'),
+        err?.message || tr('กรุณาลองใหม่อีกครั้ง', 'Please try again')
+      );
+    } finally {
+      setRefundSubmitting(false);
+    }
+  };
 
   return (
     <SafeAreaView style={styles.safeContainer}>
@@ -909,13 +952,117 @@ export default function OrderTrackingScreen() {
           </>
         )}
 
+        {/* Proof Photos Card (Delivery / Pickup Photos from Rider) */}
+        {(deliveryPhotoUrl || pickupPhotoUrl) ? (
+          <View style={styles.proofCard}>
+            <Text style={styles.proofCardTitle}>
+              {tr('📸 รูปหลักฐานการจัดส่งอาหาร', '📸 Delivery Proof Photos')}
+            </Text>
+            <View style={styles.proofPhotosRow}>
+              {deliveryPhotoUrl ? (
+                <TouchableOpacity
+                  style={styles.proofPhotoTile}
+                  activeOpacity={0.85}
+                  onPress={() => setProofPreviewUrl(deliveryPhotoUrl)}
+                >
+                  <Image
+                    source={{ uri: deliveryPhotoUrl }}
+                    style={styles.proofPhotoThumb}
+                    resizeMode="cover"
+                  />
+                  <Text style={styles.proofPhotoCaption}>
+                    {tr('รูปส่งมอบถึงลูกค้า', 'Delivered Proof')}
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
+              {pickupPhotoUrl ? (
+                <TouchableOpacity
+                  style={styles.proofPhotoTile}
+                  activeOpacity={0.85}
+                  onPress={() => setProofPreviewUrl(pickupPhotoUrl)}
+                >
+                  <Image
+                    source={{ uri: pickupPhotoUrl }}
+                    style={styles.proofPhotoThumb}
+                    resizeMode="cover"
+                  />
+                  <Text style={styles.proofPhotoCaption}>
+                    {tr('รูปรับอาหารที่ร้าน', 'Pickup Proof')}
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          </View>
+        ) : null}
+
+        {/* Customer Refund Request Card (for paid + cancelled/rejected orders) */}
+        {isRefundEligible ? (
+          <View style={styles.refundCard}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.refundCardTitle}>
+                {tr('💸 ขอคืนเงินออเดอร์นี้', '💸 Order Refund')}
+              </Text>
+              <Text style={styles.refundCardSub}>
+                {refundStatus === 'refunded' || refundStatus === 'completed'
+                  ? tr('✅ โอนเงินคืนเข้าบัญชีของคุณเรียบร้อยแล้ว', '✅ Your refund has been transferred.')
+                  : refundStatus === 'approved'
+                  ? tr('✅ แอดมินอนุมัติคืนเงินแล้ว กำลังโอนเงินคืนให้คุณ', '✅ Refund approved — transfer in progress.')
+                  : refundStatus === 'pending'
+                  ? tr('⏳ ระบบส่งคำขอคืนเงินให้แอดมินแล้ว กำลังตรวจสอบและโอนคืนโดยเร็ว', '⏳ Refund request submitted — admin is reviewing.')
+                  : refundStatus === 'rejected'
+                  ? tr('⚠️ คำขอคืนเงินไม่ผ่านเกณฑ์ กรุณาติดต่อแอดมินผ่านแชทศูนย์ช่วยเหลือ', '⚠️ Refund request declined — please contact support.')
+                  : tr('ออเดอร์นี้ชำระเงินแล้วแต่ถูกยกเลิก คุณสามารถกดแจ้งขอคืนเงินได้ทันที', 'This paid order was cancelled. Tap below to request a refund.')}
+              </Text>
+            </View>
+            {!refundStatus ? (
+              <TouchableOpacity
+                style={styles.refundActionBtn}
+                onPress={() => setShowRefundModal(true)}
+                activeOpacity={0.85}
+              >
+                <Text style={styles.refundActionBtnText}>
+                  {tr('💸 ขอคืนเงิน', '💸 Request Refund')}
+                </Text>
+              </TouchableOpacity>
+            ) : (
+              <View style={styles.refundStatusPill}>
+                <Text style={styles.refundStatusPillText}>
+                  {refundStatus === 'refunded' || refundStatus === 'completed'
+                    ? tr('คืนเงินแล้ว', 'Refunded')
+                    : refundStatus === 'approved'
+                    ? tr('อนุมัติแล้ว', 'Approved')
+                    : refundStatus === 'rejected'
+                    ? tr('ไม่ผ่าน', 'Declined')
+                    : tr('รอดำเนินการ', 'Pending')}
+                </Text>
+              </View>
+            )}
+          </View>
+        ) : null}
+
         {/* Payment Slip Upload Prompt (PromptPay / Transfer) */}
         {isPaymentPending && (
           <View style={styles.paymentSection}>
             <View style={styles.paymentHeaderRow}>
               <Text style={styles.paymentHeaderTitle}>{tr('📱 ชำระเงินผ่านพร้อมเพย์ (QR Code)', '📱 PromptPay QR Payment')}</Text>
-              <Text style={styles.unpaidTag}>{tr('รอชำระเงิน', 'Awaiting Payment')}</Text>
+              <Text style={styles.unpaidTag}>
+                {hasPendingPayment ? tr('รอตรวจสลิป', 'Slip Under Review') : tr('รอชำระเงิน', 'Awaiting Payment')}
+              </Text>
             </View>
+
+            {hasPendingPayment ? (
+              <View style={styles.pendingSlipBanner}>
+                <Text style={styles.pendingSlipBannerTitle}>
+                  {tr('⏳ แนบสลิปโอนเงินแล้ว • กำลังรอแอดมินตรวจสอบยอด', '⏳ Payment slip uploaded • Admin is verifying')}
+                </Text>
+                <Text style={styles.pendingSlipBannerSub}>
+                  {tr(
+                    'ไม่ต้องโอนเงินซ้ำ ระบบได้รับสลิปของคุณแล้ว เมื่อแอดมินยืนยันยอด ออเดอร์จะส่งเข้าร้านทันที',
+                    'No need to transfer again. Once admin confirms your slip, your order will be sent to the store immediately.'
+                  )}
+                </Text>
+              </View>
+            ) : null}
 
             <PromptPayQRCodeCard
               amount={totalAmount}
@@ -1546,6 +1693,83 @@ export default function OrderTrackingScreen() {
               </TouchableOpacity>
             </View>
           </View>
+        </View>
+      </Modal>
+
+      {/* Refund Request Modal */}
+      <Modal
+        visible={showRefundModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowRefundModal(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalBox}>
+            <Text style={styles.modalTitle}>
+              {tr('💸 แจ้งขอคืนเงินออเดอร์นี้', '💸 Request Order Refund')}
+            </Text>
+            <Text style={styles.modalSub}>
+              {tr(
+                `ยอดที่ชำระแล้ว ฿${totalAmount.toLocaleString()} — ระบบจะส่งเรื่องให้แอดมินตรวจสอบและโอนเงินคืนให้คุณโดยเร็วที่สุด`,
+                `Paid amount ฿${totalAmount.toLocaleString()} — Admin will review and transfer your refund shortly.`
+              )}
+            </Text>
+            <TextInput
+              style={styles.reasonInput}
+              placeholder={tr('ระบุเหตุผลหรือหมายเหตุเพิ่มเติม (เช่น เบอร์พร้อมเพย์รับเงินคืน)...', 'Reason or refund note (optional)...')}
+              placeholderTextColor="#94A3B8"
+              multiline
+              numberOfLines={3}
+              value={refundReasonInput}
+              onChangeText={setRefundReasonInput}
+              maxLength={400}
+            />
+            <View style={styles.modalActions}>
+              <TouchableOpacity
+                style={styles.modalCancelBtn}
+                onPress={() => setShowRefundModal(false)}
+              >
+                <Text style={styles.modalCancelBtnText}>{tr('ยกเลิก', 'Cancel')}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.confirmReviewBtn}
+                disabled={refundSubmitting}
+                onPress={handleSubmitRefundRequest}
+              >
+                {refundSubmitting ? (
+                  <ActivityIndicator color="#0F172A" />
+                ) : (
+                  <Text style={styles.confirmReviewBtnText}>
+                    {tr('ยืนยันขอคืนเงิน', 'Submit Refund')}
+                  </Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Full-screen Proof Photo Zoom Modal */}
+      <Modal
+        visible={Boolean(proofPreviewUrl)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setProofPreviewUrl(null)}
+      >
+        <View style={styles.proofPreviewBackdrop}>
+          <TouchableOpacity
+            style={styles.proofPreviewCloseBtn}
+            onPress={() => setProofPreviewUrl(null)}
+          >
+            <Text style={styles.proofPreviewCloseText}>{tr('✕ ปิด', '✕ Close')}</Text>
+          </TouchableOpacity>
+          {proofPreviewUrl ? (
+            <Image
+              source={{ uri: proofPreviewUrl }}
+              style={styles.proofPreviewFull}
+              resizeMode="contain"
+            />
+          ) : null}
         </View>
       </Modal>
 
@@ -2499,5 +2723,134 @@ const styles = StyleSheet.create({
     color: '#0F172A',
     fontSize: 13.5,
     ...makeFontStyle('800', 'thai'),
+  },
+  pendingSlipBanner: {
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1.5,
+    borderColor: '#F59E0B',
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 12,
+  },
+  pendingSlipBannerTitle: {
+    fontSize: 13.5,
+    color: '#92400E',
+    marginBottom: 4,
+    ...makeFontStyle('800', 'thai'),
+  },
+  pendingSlipBannerSub: {
+    fontSize: 12,
+    color: '#78350F',
+    lineHeight: 18,
+    ...makeFontStyle('500', 'thai'),
+  },
+  proofCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    padding: 16,
+    marginBottom: 14,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  proofCardTitle: {
+    fontSize: 14.5,
+    color: '#0F172A',
+    marginBottom: 10,
+    ...makeFontStyle('800', 'thai'),
+  },
+  proofPhotosRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 12,
+  },
+  proofPhotoTile: {
+    width: 112,
+    alignItems: 'center',
+  },
+  proofPhotoThumb: {
+    width: 112,
+    height: 112,
+    borderRadius: 12,
+    backgroundColor: '#E2E8F0',
+  },
+  proofPhotoCaption: {
+    fontSize: 11.5,
+    color: '#475569',
+    marginTop: 5,
+    textAlign: 'center',
+    ...makeFontStyle('700', 'thai'),
+  },
+  refundCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1.5,
+    borderColor: '#FCA5A5',
+    borderRadius: 16,
+    padding: 14,
+    marginBottom: 14,
+  },
+  refundCardTitle: {
+    fontSize: 14,
+    color: '#991B1B',
+    marginBottom: 4,
+    ...makeFontStyle('800', 'thai'),
+  },
+  refundCardSub: {
+    fontSize: 12,
+    color: '#7F1D1D',
+    lineHeight: 18,
+    ...makeFontStyle('500', 'thai'),
+  },
+  refundActionBtn: {
+    backgroundColor: '#DC2626',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 12,
+  },
+  refundActionBtnText: {
+    color: '#FFFFFF',
+    fontSize: 12.5,
+    ...makeFontStyle('800', 'thai'),
+  },
+  refundStatusPill: {
+    backgroundColor: '#FEE2E2',
+    borderWidth: 1,
+    borderColor: '#F87171',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 10,
+  },
+  refundStatusPillText: {
+    color: '#991B1B',
+    fontSize: 12,
+    ...makeFontStyle('800', 'thai'),
+  },
+  proofPreviewBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(2, 6, 23, 0.92)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 16,
+  },
+  proofPreviewCloseBtn: {
+    position: 'absolute',
+    top: 48,
+    right: 20,
+    backgroundColor: 'rgba(255,255,255,0.18)',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 20,
+    zIndex: 10,
+  },
+  proofPreviewCloseText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    ...makeFontStyle('800', 'thai'),
+  },
+  proofPreviewFull: {
+    width: '100%',
+    height: '78%',
   },
 });
