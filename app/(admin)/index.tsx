@@ -21,6 +21,7 @@ import { supabase } from '../../src/lib/supabase';
 import { useAuth } from '../../src/context/AuthContext';
 import { getDefaultAdminRoute } from '../../src/utils/adminRoleGuard';
 import { DemoStore } from '../../src/services/demoStore';
+import { listAdminRefundRequests } from '../../src/services/orderService';
 import { FleetService, FleetRider, FleetShop, DispatchMessage } from '../../src/services/fleetService';
 import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
 import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
@@ -569,10 +570,9 @@ export default function AdminDashboardScreen() {
                 .eq('status', 'pending')
             : Promise.resolve({ count: 0 }),
           adminCanLedger
-            ? supabase
-                .from('refund_requests')
-                .select('id', { count: 'exact', head: true })
-                .eq('status', 'requested')
+            ? listAdminRefundRequests('requested', 200)
+                .then((rows) => ({ count: Array.isArray(rows) ? rows.length : 0 }))
+                .catch(() => ({ count: 0 }))
             : Promise.resolve({ count: 0 }),
           adminCanComplaints || activeAdmin.sub_role === 'super_admin'
             ? supabase

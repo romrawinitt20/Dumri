@@ -269,7 +269,43 @@ export const MerchantStaffService = {
         .eq('id', branchId)
         .eq('owner_merchant_id', safeId);
     } catch {}
+    try {
+      const targetBranch = updated.find((b) => b.id === branchId) || updated[0];
+      if (!targetBranch || targetBranch.is_primary || updated.length <= 1) {
+        await supabase
+          .from('merchant_profiles')
+          .update({
+            ...(patch.auto_accept_orders !== undefined
+              ? { auto_accept_orders: Boolean(patch.auto_accept_orders) }
+              : {}),
+            ...(safePrepMin !== undefined ? { prep_time_min: safePrepMin } : {}),
+          })
+          .eq('user_id', safeId);
+      }
+    } catch {}
     return updated;
+  },
+
+  async isAutoAcceptEnabled(ownerMerchantId: number): Promise<boolean> {
+    const safeId = Number(ownerMerchantId);
+    if (!Number.isFinite(safeId) || safeId <= 0) return false;
+    try {
+      const { data } = await supabase
+        .from('merchant_profiles')
+        .select('auto_accept_orders')
+        .eq('user_id', safeId)
+        .maybeSingle();
+      if (data && typeof (data as any).auto_accept_orders === 'boolean') {
+        return Boolean((data as any).auto_accept_orders);
+      }
+    } catch {}
+    try {
+      const branches = await this.getBranches(safeId);
+      const primary = branches.find((b) => b.is_primary) || branches[0];
+      return Boolean(primary?.auto_accept_orders);
+    } catch {
+      return false;
+    }
   },
 
   // ------------------------------------------------------------------
@@ -474,6 +510,15 @@ export const MerchantStaffService = {
   async getOwnerPinHash(ownerMerchantId: number): Promise<string> {
     const safeId = requireMerchantId(ownerMerchantId);
     try {
+      const { data, error } = await supabase.rpc('fn_merchant_get_owner_pin_hash', {
+        p_merchant_id: safeId,
+      });
+      if (!error && typeof data === 'string' && data.trim()) {
+        await AsyncStorage.setItem(KEY_OWNER_PIN(safeId), data.trim()).catch(() => {});
+        return data.trim();
+      }
+    } catch {}
+    try {
       const saved = await AsyncStorage.getItem(KEY_OWNER_PIN(safeId));
       if (saved) return saved;
     } catch {}
@@ -486,7 +531,14 @@ export const MerchantStaffService = {
       throw new Error('กรุณากำหนดรหัส PIN เจ้าของร้านอย่างน้อย 4 หลัก');
     }
     const safeId = requireMerchantId(ownerMerchantId);
-    await AsyncStorage.setItem(KEY_OWNER_PIN(safeId), hashStaffPin(clean));
+    const hashed = hashStaffPin(clean);
+    await AsyncStorage.setItem(KEY_OWNER_PIN(safeId), hashed);
+    try {
+      await supabase.rpc('fn_merchant_set_owner_pin_hash', {
+        p_merchant_id: safeId,
+        p_pin_hash: hashed,
+      });
+    } catch {}
   },
 
   async getActiveSession(

@@ -88,7 +88,7 @@ export default function MerchantReviewsScreen() {
     try {
       let supabaseReviews: DemoReview[] = [];
       try {
-        const { data: rpcRows, error: rpcErr } = await supabase.rpc('fn_get_merchant_reviews', {
+        const { data: rpcRows, error: rpcErr } = await supabase.rpc('fn_get_merchant_reviews_v2', {
           p_merchant_id: merchantId,
         });
         if (!rpcErr && Array.isArray(rpcRows) && rpcRows.length > 0) {
@@ -105,7 +105,14 @@ export default function MerchantReviewsScreen() {
             comment: r.comment || '',
             tags: Array.isArray(r.tags) ? r.tags : [],
             created_at: r.created_at,
-          }));
+            reply: r.merchant_reply
+              ? {
+                  text: String(r.merchant_reply),
+                  replied_at: String(r.merchant_replied_at || r.created_at),
+                }
+              : undefined,
+            ordered_items: Array.isArray(r.ordered_items) ? r.ordered_items : [],
+          })) as any[];
         } else {
           const { data, error } = await supabase
             .from('reviews')
@@ -132,10 +139,15 @@ export default function MerchantReviewsScreen() {
       } catch {}
 
       const demoReviews = await DemoStore.getReviews(merchantId);
-      const merged = [...demoReviews];
-      supabaseReviews.forEach((sr) => {
-        if (!merged.some((m) => m.id === sr.id || (m.order_id && m.order_id === sr.order_id))) {
-          merged.push(sr);
+      const merged: DemoReview[] = [...supabaseReviews];
+      demoReviews.forEach((dr) => {
+        const existingIdx = merged.findIndex(
+          (m) => m.id === dr.id || (m.order_id && m.order_id === dr.order_id)
+        );
+        if (existingIdx === -1) {
+          merged.push(dr);
+        } else if (!merged[existingIdx].reply && dr.reply) {
+          merged[existingIdx] = { ...merged[existingIdx], reply: dr.reply };
         }
       });
       merged.sort(
@@ -199,23 +211,73 @@ export default function MerchantReviewsScreen() {
     });
   }, [reviews, dateFilter, ratingFilter, replyFilter]);
 
+  const itemReviewStats = useMemo(() => {
+    const map = new Map<
+      string,
+      { itemName: string; reviewCount: number; totalQty: number; ratingSum: number; latestComment: string }
+    >();
+    filteredReviews.forEach((rev: any) => {
+      const items: Array<{ item_name?: string; quantity?: number }> = Array.isArray(rev.ordered_items)
+        ? rev.ordered_items
+        : [];
+      items.forEach((it) => {
+        const name = String(it?.item_name || '').trim();
+        if (!name) return;
+        const prev = map.get(name) || {
+          itemName: name,
+          reviewCount: 0,
+          totalQty: 0,
+          ratingSum: 0,
+          latestComment: '',
+        };
+        prev.reviewCount += 1;
+        prev.totalQty += Math.max(1, Number(it?.quantity || 1));
+        prev.ratingSum += Number(rev.rating || 5);
+        if (!prev.latestComment && rev.comment) {
+          prev.latestComment = String(rev.comment);
+        }
+        map.set(name, prev);
+      });
+    });
+    return Array.from(map.values())
+      .map((entry) => ({
+        ...entry,
+        avgRating: entry.reviewCount > 0 ? Number((entry.ratingSum / entry.reviewCount).toFixed(1)) : 0,
+      }))
+      .sort((a, b) => b.reviewCount - a.reviewCount || b.avgRating - a.avgRating);
+  }, [filteredReviews]);
+
   const handleSubmitReply = async () => {
     if (!replyTarget) return;
-    if (!replyText.trim()) {
+    const cleanReply = replyText.trim();
+    if (!cleanReply) {
       showAlert('กรุณากรอกข้อความ', 'โปรดพิมพ์ข้อความตอบกลับลูกค้า');
       return;
     }
     setSubmittingReply(true);
     try {
-      await DemoStore.addReviewReply(replyTarget.id, replyText.trim());
+      const repliedIso = new Date().toISOString();
+      if (Number.isFinite(Number(replyTarget.id)) && Number(replyTarget.id) > 0) {
+        const { data: rpcRes, error: rpcErr } = await supabase.rpc('fn_merchant_reply_review', {
+          p_review_id: Number(replyTarget.id),
+          p_reply: cleanReply,
+        });
+        if (rpcErr) {
+          throw new Error(rpcErr.message || 'ไม่สามารถบันทึกคำตอบบนระบบได้');
+        }
+        if (rpcRes && typeof rpcRes === 'object' && (rpcRes as any).ok === false) {
+          throw new Error(String((rpcRes as any).error || 'ไม่สามารถบันทึกคำตอบได้'));
+        }
+      }
+      await DemoStore.addReviewReply(replyTarget.id, cleanReply).catch(() => {});
       setReviews((prev) =>
         prev.map((r) =>
           r.id === replyTarget.id
             ? {
                 ...r,
                 reply: {
-                  text: replyText.trim(),
-                  replied_at: new Date().toISOString(),
+                  text: cleanReply,
+                  replied_at: repliedIso,
                 },
               }
             : r
@@ -223,7 +285,7 @@ export default function MerchantReviewsScreen() {
       );
       setReplyTarget(null);
       setReplyText('');
-      showAlert('ส่งคำตอบสำเร็จ', 'ส่งข้อความตอบกลับรีวิวลูกค้าเรียบร้อยแล้ว');
+      showAlert('ส่งคำตอบสำเร็จ', 'บันทึกคำตอบกลับรีวิวลงระบบเรียบร้อยแล้ว');
     } catch (e: any) {
       showAlert('ส่งไม่สำเร็จ', e?.message || 'กรุณาลองใหม่อีกครั้ง');
     } finally {
@@ -413,9 +475,45 @@ export default function MerchantReviewsScreen() {
           </View>
         </View>
 
-        {/* Clean Review Rows */}
+        {/* Clean Review Rows or Per-Menu-Item Breakdown */}
         {loading ? (
           <ActivityIndicator size="large" color={MERCHANT_COLORS.goldDark} style={{ marginTop: 32 }} />
+        ) : activeTab === 'items' ? (
+          itemReviewStats.length === 0 ? (
+            <View style={styles.emptyBox}>
+              <Text style={styles.emptyTitle}>ยังไม่มีข้อมูลคะแนนแยกรายเมนู</Text>
+              <Text style={styles.emptySub}>
+                เมื่อลูกค้าให้คะแนนออเดอร์ ระบบจะสรุปคะแนนเฉลี่ยตามรายการอาหารที่สั่งให้ที่นี่
+              </Text>
+            </View>
+          ) : (
+            itemReviewStats.map((itemStat) => {
+              const starCount = Math.max(1, Math.min(5, Math.round(itemStat.avgRating || 5)));
+              const stars = '★'.repeat(starCount) + '☆'.repeat(5 - starCount);
+              return (
+                <View key={itemStat.itemName} style={styles.reviewCard}>
+                  <View style={styles.reviewTopRow}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.reviewerName}>{itemStat.itemName}</Text>
+                      <Text style={styles.reviewOrderId}>
+                        สั่งแล้ว {itemStat.totalQty} จาน • จาก {itemStat.reviewCount} รีวิว
+                      </Text>
+                    </View>
+                    <View style={{ alignItems: 'flex-end' }}>
+                      <Text style={styles.reviewStarsLine}>
+                        {stars} {itemStat.avgRating.toFixed(1)}
+                      </Text>
+                    </View>
+                  </View>
+                  {itemStat.latestComment ? (
+                    <Text style={styles.reviewComment} numberOfLines={2}>
+                      💬 "{itemStat.latestComment}"
+                    </Text>
+                  ) : null}
+                </View>
+              );
+            })
+          )
         ) : filteredReviews.length === 0 ? (
           <View style={styles.emptyBox}>
             <Text style={styles.emptyTitle}>ยังไม่มีรีวิวในเงื่อนไขที่เลือก</Text>

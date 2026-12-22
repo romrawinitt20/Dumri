@@ -285,30 +285,75 @@ export const FleetService = {
   },
 
   /**
-   * Get live partner shops from Supabase via `fn_list_public_merchants`.
+   * Get live partner shops from Supabase via `fn_list_public_merchants` AND `fn_list_public_laundry_providers`.
    * Returns `[]` if empty or on error.
    */
   async getPartnerShops(): Promise<FleetShop[]> {
     try {
-      const { data, error } = await supabase.rpc('fn_list_public_merchants', {
-        p_limit: 100,
-        p_only_open: false,
-      });
+      const [foodRes, laundryRes] = await Promise.all([
+        supabase.rpc('fn_list_public_merchants', {
+          p_limit: 200,
+          p_only_open: false,
+        }),
+        supabase.rpc('fn_list_public_laundry_providers', {
+          p_limit: 100,
+          p_only_open: false,
+        }),
+      ]);
 
-      if (error || !Array.isArray(data) || data.length === 0) {
+      const mergedRows: any[] = [];
+      const seenIds = new Set<number>();
+
+      if (!foodRes.error && Array.isArray(foodRes.data)) {
+        for (const row of foodRes.data as any[]) {
+          const id = Number(row.user_id ?? row.merchant_id ?? row.id);
+          if (Number.isFinite(id) && id > 0 && !seenIds.has(id)) {
+            seenIds.add(id);
+            mergedRows.push(row);
+          }
+        }
+      }
+      if (!laundryRes.error && Array.isArray(laundryRes.data)) {
+        for (const row of laundryRes.data as any[]) {
+          const id = Number(row.user_id ?? row.merchant_id ?? row.id);
+          if (Number.isFinite(id) && id > 0 && !seenIds.has(id)) {
+            seenIds.add(id);
+            mergedRows.push({
+              ...row,
+              user_id: id,
+              category: row.category || 'ร้านซักอบรีด',
+            });
+          }
+        }
+      }
+
+      if (mergedRows.length === 0) {
         return [];
       }
 
       const activeCounts = new Map<number, number>();
       try {
-        const { data: orderRows } = await supabase
-          .from('orders')
-          .select('merchant_id, status')
-          .not('status', 'in', '(delivered,cancelled,merchant_rejected)')
-          .limit(300);
+        const [{ data: orderRows }, { data: laundryOrderRows }] = await Promise.all([
+          supabase
+            .from('orders')
+            .select('merchant_id, status')
+            .not('status', 'in', '(delivered,cancelled,merchant_rejected)')
+            .limit(300),
+          supabase
+            .from('laundry_orders')
+            .select('merchant_id, status')
+            .not('status', 'in', '(completed,cancelled)')
+            .limit(200),
+        ]);
         if (Array.isArray(orderRows)) {
           for (const ord of orderRows as any[]) {
             const mid = Number(ord.merchant_id);
+            if (mid) activeCounts.set(mid, (activeCounts.get(mid) || 0) + 1);
+          }
+        }
+        if (Array.isArray(laundryOrderRows)) {
+          for (const lo of laundryOrderRows as any[]) {
+            const mid = Number(lo.merchant_id);
             if (mid) activeCounts.set(mid, (activeCounts.get(mid) || 0) + 1);
           }
         }
@@ -320,8 +365,8 @@ export const FleetService = {
         if (customRaw) customShops = JSON.parse(customRaw);
       } catch {}
 
-      return (data as any[]).map((row) => {
-        const id = Number(row.user_id);
+      return mergedRows.map((row) => {
+        const id = Number(row.user_id ?? row.merchant_id ?? row.id);
         const custom = customShops[id];
         const rawLat = Number(row.lat);
         const rawLng = Number(row.lng);

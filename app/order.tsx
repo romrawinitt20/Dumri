@@ -36,6 +36,7 @@ import { StorageUploadService } from '../src/services/storageUploadService';
 import { WhiteHomeIcon } from '../src/components/WhiteHomeIcon';
 import { WhiteRefreshIcon } from '../src/components/WhiteRefreshIcon';
 import { TabIcon } from '../src/components/TabIcon';
+import { CompactSelectDropdown } from '../src/components/CompactSelectDropdown';
 import { makeFontStyle } from '../src/theme/typography';
 import { showAlert } from '../src/utils/alert';
 import { getOrderDisplayMeta } from '../src/utils/orderDisplayHelper';
@@ -137,6 +138,7 @@ export default function OrderTrackingScreen() {
   const [riderComment, setRiderComment] = useState('');
   const [reviewPhoto, setReviewPhoto] = useState<{ uri: string; base64?: string | null } | null>(null);
   const [submittingReview, setSubmittingReview] = useState(false);
+  const [submittedRating, setSubmittedRating] = useState<number | null>(null);
 
   // Proof photo zoom & customer refund request state (v7.35)
   const [proofPreviewUrl, setProofPreviewUrl] = useState<string | null>(null);
@@ -404,7 +406,7 @@ export default function OrderTrackingScreen() {
         uploadedReviewPhotoUrl = up.url;
       }
 
-      const { error: reviewError } = await supabase.rpc('fn_submit_review_v2', {
+      const { data: reviewData, error: reviewError } = await supabase.rpc('fn_submit_review_v2', {
         p_order_id: orderId,
         p_merchant_rating: mRating,
         p_merchant_comment: mComment,
@@ -414,14 +416,21 @@ export default function OrderTrackingScreen() {
         p_photo_url: uploadedReviewPhotoUrl,
       });
 
-      if (reviewError) {
-        throw new Error(reviewError.message || tr('ไม่สามารถบันทึกคะแนนรีวิวได้', 'Could not submit review'));
+      if (reviewError || reviewData?.ok === false) {
+        throw new Error(
+          reviewError?.message ||
+            reviewData?.message ||
+            reviewData?.error ||
+            tr('ไม่สามารถบันทึกคะแนนรีวิวได้', 'Could not submit review')
+        );
       }
 
+      setSubmittedRating(mRating);
       setOrder((prev: any) => ({
         ...prev,
         has_review: true,
-        order: { ...(prev?.order || prev), has_review: true },
+        review_rating: mRating,
+        order: { ...(prev?.order || prev), has_review: true, review_rating: mRating },
       }));
 
       setReviewPhoto(null);
@@ -919,7 +928,29 @@ export default function OrderTrackingScreen() {
               </TouchableOpacity>
             ) : (
               <View style={styles.reviewedBadge}>
-                <Text style={[styles.reviewedBadgeText, { color: '#FACC15' }]}>★★★★★ 5/5</Text>
+                {(() => {
+                  const displayStars = Math.max(
+                    1,
+                    Math.min(
+                      5,
+                      Math.round(
+                        Number(
+                          o?.review_rating ??
+                            order?.review_rating ??
+                            submittedRating ??
+                            merchantRating ??
+                            5
+                        ) || 5
+                      )
+                    )
+                  );
+                  return (
+                    <Text style={[styles.reviewedBadgeText, { color: '#FACC15' }]}>
+                      {'★'.repeat(displayStars)}
+                      {'☆'.repeat(5 - displayStars)} {displayStars}/5
+                    </Text>
+                  );
+                })()}
               </View>
             )}
           </View>
@@ -1453,32 +1484,26 @@ export default function OrderTrackingScreen() {
               )}
             </Text>
 
-            {/* Quick Reason Chips */}
-            <View style={styles.cancelReasonChipsWrap}>
-              {CANCEL_REASONS.map((reason, idx) => {
-                const isSelected = cancelReason === reason || cancelReason === CANCEL_REASONS_EN[reason];
-                const displayReason = tr(reason, CANCEL_REASONS_EN[reason] || reason);
-                return (
-                  <TouchableOpacity
-                    key={idx}
-                    style={[
-                      styles.cancelReasonChip,
-                      isSelected && styles.cancelReasonChipActive,
-                    ]}
-                    onPress={() => setCancelReason(displayReason)}
-                    activeOpacity={0.7}
-                  >
-                    <Text
-                      style={[
-                        styles.cancelReasonChipText,
-                        isSelected && styles.cancelReasonChipTextActive,
-                      ]}
-                    >
-                      {displayReason}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
+            {/* Compact Cancel Reason Dropdown (Rule #53: >= 5 options) */}
+            <View style={{ marginBottom: 10 }}>
+              <CompactSelectDropdown
+                label={tr('เลือกเหตุผลการยกเลิก', 'Select cancellation reason')}
+                title={tr('เลือกเหตุผลการยกเลิกคำสั่งซื้อ', 'Select Cancellation Reason')}
+                placeholder={
+                  cancelReason.trim()
+                    ? cancelReason.trim()
+                    : tr('แตะเพื่อเลือกเหตุผลมาตรฐาน...', 'Tap to choose a standard reason...')
+                }
+                value={cancelReason}
+                options={CANCEL_REASONS.map((reason) => {
+                  const localized = tr(reason, CANCEL_REASONS_EN[reason] || reason);
+                  return {
+                    value: localized,
+                    label: localized,
+                  };
+                })}
+                onSelect={(val) => setCancelReason(val)}
+              />
             </View>
 
             <TextInput

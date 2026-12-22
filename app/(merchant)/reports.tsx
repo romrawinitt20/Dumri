@@ -17,6 +17,8 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useAuth } from '../../src/context/AuthContext';
 import { supabase } from '../../src/lib/supabase';
 import { DemoStore, type DemoOrder } from '../../src/services/demoStore';
+import { LaundryService } from '../../src/services/laundryService';
+import { CompactSelectDropdown } from '../../src/components/CompactSelectDropdown';
 import {
   WithdrawalService,
   type WithdrawalRequest,
@@ -432,16 +434,7 @@ export default function MerchantReportsScreen() {
       } catch {
         sourceOrders = await DemoStore.getOrders();
       }
-      const validOrders = sourceOrders.filter(
-        (o) => Number(o.merchant_id) === merchantId && isConfirmedMerchantSale(o)
-      );
-      setOrders(validOrders);
-      try {
-        const liveViews = await DemoStore.fetchShopViewStats(merchantId);
-        setShopViews(liveViews);
-      } catch {
-        setShopViews(DemoStore.getShopViewStats(merchantId));
-      }
+      let resolvedBizType: 'food' | 'laundry' = 'food';
       try {
         const { data: mpBiz } = await supabase
           .from('merchant_profiles')
@@ -449,9 +442,88 @@ export default function MerchantReportsScreen() {
           .eq('user_id', merchantId)
           .maybeSingle();
         if (mpBiz) {
-          setBusinessType(mpBiz.business_type === 'laundry' ? 'laundry' : 'food');
+          resolvedBizType = mpBiz.business_type === 'laundry' ? 'laundry' : 'food';
+          setBusinessType(resolvedBizType);
         }
       } catch {}
+
+      let validOrders = sourceOrders.filter(
+        (o) => Number(o.merchant_id) === merchantId && isConfirmedMerchantSale(o)
+      );
+
+      if (resolvedBizType === 'laundry') {
+        try {
+          const laundryRows = await LaundryService.listMerchantOrders(merchantId);
+          const seenOrderIds = new Set(validOrders.map((o) => Number(o.id)));
+          const seenOrderNos = new Set(validOrders.map((o) => String(o.order_no || '')));
+          const activePaidLaundryStatuses = new Set([
+            'waiting_machine',
+            'washing',
+            'drying',
+            'ready_for_return',
+            'returning',
+            'completed',
+          ]);
+          for (const lo of laundryRows as any[]) {
+            const ledgerOid = Number(lo.ledger_order_id || 0);
+            const ordNo = String(lo.order_no || `LDR-${lo.id}`);
+            const isPaidOrDone =
+              lo.payment_status === 'paid' || activePaidLaundryStatuses.has(String(lo.status || ''));
+            if (!isPaidOrDone) continue;
+            if ((ledgerOid > 0 && seenOrderIds.has(ledgerOid)) || seenOrderNos.has(ordNo)) {
+              continue;
+            }
+            const sub = Number(lo.service_subtotal ?? lo.washer_fee ?? lo.total_amount ?? 0);
+            const total = Number(lo.total_amount ?? sub);
+            validOrders.push({
+              id: ledgerOid > 0 ? ledgerOid : 900_000_000 + Number(lo.id || 0),
+              order_no: ordNo,
+              customer_id: Number(lo.customer_id || 0),
+              customer_name: lo.customer_name || (lo.customer_id ? `ลูกค้า #${lo.customer_id}` : 'ลูกค้าซักอบ'),
+              customer_phone: String(lo.customer_phone || ''),
+              merchant_id: merchantId,
+              rider_id: lo.leg2_rider_id || lo.leg1_rider_id || null,
+              order_type: 'food',
+              delivery_mode: 'delivery',
+              shop_name: shopName,
+              shop_address: '',
+              delivery_address: String(lo.customer_address || ''),
+              distance_km: Number(lo.distance_km || 0),
+              status: lo.status === 'completed' ? 'delivered' : 'preparing',
+              payment_method: 'promptpay',
+              payment_status: 'paid',
+              subtotal: sub,
+              delivery_fee: Number(lo.delivery_fee_total || 0),
+              platform_fee: Number(lo.platform_fee || 2),
+              total_amount: total,
+              merchant_payout:
+                lo.merchant_payout !== null && lo.merchant_payout !== undefined
+                  ? Number(lo.merchant_payout)
+                  : undefined,
+              placed_at: lo.created_at || new Date().toISOString(),
+              completed_at: lo.completed_at || undefined,
+              items: [
+                {
+                  name: String(lo.machine_tier_label || 'บริการซัก-อบผ้า'),
+                  quantity: 1,
+                  price: sub,
+                },
+              ],
+            } as DemoOrder);
+          }
+          validOrders.sort(
+            (a, b) => new Date(b.placed_at).getTime() - new Date(a.placed_at).getTime()
+          );
+        } catch {}
+      }
+
+      setOrders(validOrders);
+      try {
+        const liveViews = await DemoStore.fetchShopViewStats(merchantId);
+        setShopViews(liveViews);
+      } catch {
+        setShopViews(DemoStore.getShopViewStats(merchantId));
+      }
       MerchantProfileService.getMerchantVatConfig(merchantId)
         .then((cfg) => setMerchantVat(cfg))
         .catch(() => {});
@@ -1021,24 +1093,18 @@ export default function MerchantReportsScreen() {
             })}
           </View>
 
-          {/* 5 Period Filter Chips */}
-          <View style={styles.periodBarWrap}>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.periodRow}>
-              {PERIOD_OPTIONS.map((p) => {
-                const active = period === p.key;
-                return (
-                  <TouchableOpacity
-                    key={p.key}
-                    style={[styles.periodChip, active && styles.periodChipActive]}
-                    onPress={() => setPeriod(p.key)}
-                  >
-                    <Text style={[styles.periodChipText, active && styles.periodChipTextActive]}>
-                      {p.label}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
+          {/* Compact Period Filter Dropdown (Rule #53: >= 5 options) */}
+          <View style={[styles.periodBarWrap, { paddingHorizontal: 16, paddingVertical: 8 }]}>
+            <CompactSelectDropdown
+              label="ช่วงเวลารายงาน"
+              title="เลือกช่วงเวลารายงานร้านค้า"
+              value={period}
+              options={PERIOD_OPTIONS.map((p) => ({
+                value: p.key,
+                label: p.label,
+              }))}
+              onSelect={(val) => setPeriod(val as InsightsPeriod)}
+            />
           </View>
 
           <ScrollView

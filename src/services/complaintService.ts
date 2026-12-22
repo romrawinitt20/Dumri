@@ -587,4 +587,84 @@ export class ComplaintService {
     this.notifyChange();
     return updated;
   }
+
+  /**
+   * Atomically record claim payout (if > 0) AND resolve complaint inside a single PostgreSQL transaction.
+   * Prevents partial state where a complaint closes even though claim payout failed permissions or validation.
+   */
+  static async resolveComplaintWithClaim(
+    admin: AdminAccountRecord | null | undefined,
+    complaintId: number,
+    payload: {
+      status: 'resolved' | 'rejected' | 'closed';
+      resolution: string;
+      refundAmount?: number;
+      orderId?: number | null;
+      orderNo?: string | null;
+      claimType?: string;
+      faultParty?: string;
+      riderId?: number | null;
+      riderDeliveryFeeComp?: number;
+      riderFoodReimbursement?: number;
+      merchantId?: number | null;
+      merchantFoodPayoutComp?: number;
+      paymentCollected?: number;
+      claimReason?: string;
+    }
+  ): Promise<{ ticket: ComplaintTicket; claim: any | null }> {
+    if (!payload.resolution.trim()) {
+      throw new Error('กรุณากรอกสรุปผลการประสานงาน / การแก้ไขปัญหา');
+    }
+    const list = await this.getAllComplaints();
+    const idx = list.findIndex((c) => c.id === complaintId);
+    if (idx === -1) throw new Error('ไม่พบรายการเรื่องร้องเรียนนี้');
+    this.assertAdminCanHandleTicket(admin, list[idx]);
+
+    const refund = Math.max(0, Number(payload.refundAmount || 0));
+    const riderFee = Math.max(0, Number(payload.riderDeliveryFeeComp || 0));
+    const riderFood = Math.max(0, Number(payload.riderFoodReimbursement || 0));
+    const merchantComp = Math.max(0, Number(payload.merchantFoodPayoutComp || 0));
+
+    const { data: resData, error: resErr } = await supabase.rpc(
+      'fn_admin_resolve_complaint_with_claim',
+      {
+        p_complaint_id: complaintId,
+        p_status: payload.status,
+        p_resolution: payload.resolution.trim(),
+        p_refund: refund,
+        p_order_id: payload.orderId ?? null,
+        p_order_no: payload.orderNo ?? null,
+        p_claim_type: payload.claimType || 'wrong_or_damaged_food',
+        p_fault_party: payload.faultParty || 'platform',
+        p_rider_id: payload.riderId ?? null,
+        p_rider_delivery_fee_comp: riderFee,
+        p_rider_food_reimbursement: riderFood,
+        p_merchant_id: payload.merchantId ?? null,
+        p_merchant_food_payout_comp: merchantComp,
+        p_payment_collected: Math.max(0, Number(payload.paymentCollected || 0)),
+        p_claim_reason: payload.claimReason || payload.resolution.trim(),
+      }
+    );
+
+    if (resErr) {
+      throw new Error(resErr.message || 'ไม่สามารถบันทึกเคลมและปิดเคสร้องเรียนได้');
+    }
+    if (resData && typeof resData === 'object' && (resData as any).ok === false) {
+      throw new Error(String((resData as any).error || 'ไม่สามารถปิดเรื่องร้องเรียนได้'));
+    }
+
+    const refreshed = await this.getAllComplaints();
+    const updated = refreshed.find((c) => c.id === complaintId) || {
+      ...list[idx],
+      status: payload.status,
+      resolution: payload.resolution.trim(),
+      refund_amount: refund,
+      resolved_at: new Date().toISOString(),
+    };
+    this.notifyChange();
+    return {
+      ticket: updated,
+      claim: resData && typeof resData === 'object' ? (resData as any).claim ?? null : null,
+    };
+  }
 }

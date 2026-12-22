@@ -15,6 +15,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useAuth } from '../src/context/AuthContext';
+import { useLanguage } from '../src/context/LanguageContext';
 import { supabase } from '../src/lib/supabase';
 import {
   OrderChatService,
@@ -40,7 +41,19 @@ export default function OrderChatScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ orderId?: string; martPhoto?: string; target?: string }>();
   const { profile } = useAuth();
+  const { tr } = useLanguage();
   const sheetBottomPad = useSafeSheetPadding(16);
+
+  const getRoleLabel = useCallback(
+    (role: string) => {
+      if (role === 'customer') return tr('ลูกค้า', 'Customer');
+      if (role === 'rider') return tr('ไรเดอร์', 'Rider');
+      if (role === 'merchant') return tr('ร้านค้า', 'Store');
+      if (role === 'system') return tr('ระบบ', 'System');
+      return ROLE_LABEL[role] || role;
+    },
+    [tr]
+  );
 
   const orderIdNum = Number(params.orderId || 0);
   const martPhotoHint = params.martPhoto === '1';
@@ -61,7 +74,7 @@ export default function OrderChatScreen() {
         ? 'merchant'
         : 'customer';
   const senderName =
-    profile?.full_name || ROLE_LABEL[senderRole] || 'ผู้ใช้งาน DUMRI';
+    profile?.full_name || getRoleLabel(senderRole) || tr('ผู้ใช้งาน DUMRI', 'DUMRI User');
 
   const [activeTarget, setActiveTarget] = useState<'merchant' | 'rider' | 'customer' | null>(
     targetRole
@@ -128,7 +141,10 @@ export default function OrderChatScreen() {
       setMessages(msgs);
       await OrderChatService.markAsRead(orderIdNum, senderRole, chatChannel);
     } catch (err: any) {
-      showAlert('โหลดแชทไม่สำเร็จ', err?.message || 'กรุณาลองใหม่อีกครั้ง');
+      showAlert(
+        tr('โหลดแชทไม่สำเร็จ', 'Failed to load chat'),
+        err?.message || tr('กรุณาลองใหม่อีกครั้ง', 'Please try again')
+      );
     } finally {
       setLoading(false);
     }
@@ -166,13 +182,19 @@ export default function OrderChatScreen() {
     if (!clean || sending || !orderIdNum) return;
     if (!canChatInActiveChannel) {
       showAlert(
-        'ยังไม่มีไรเดอร์รับงาน',
-        'กรุณารอไรเดอร์กดรับออเดอร์ก่อนส่งข้อความถึงไรเดอร์ หรือสลับไปแชทกับร้านค้าได้ทันทีครับ'
+        tr('ยังไม่มีไรเดอร์รับงาน', 'No Rider Assigned Yet'),
+        tr(
+          'กรุณารอไรเดอร์กดรับออเดอร์ก่อนส่งข้อความถึงไรเดอร์ หรือสลับไปแชทกับร้านค้าได้ทันทีครับ',
+          'Please wait for a rider to accept the order before messaging them, or switch to Store Chat.'
+        )
       );
       return;
     }
     if (!profile?.id) {
-      showAlert('กรุณาเข้าสู่ระบบ', 'ต้องเข้าสู่ระบบก่อนส่งข้อความแชท');
+      showAlert(
+        tr('กรุณาเข้าสู่ระบบ', 'Sign In Required'),
+        tr('ต้องเข้าสู่ระบบก่อนส่งข้อความแชท', 'Please sign in before sending messages.')
+      );
       return;
     }
     try {
@@ -187,7 +209,10 @@ export default function OrderChatScreen() {
       );
     } catch (err: any) {
       setInputText(clean);
-      showAlert('ส่งข้อความไม่สำเร็จ', err?.message || 'กรุณาลองใหม่อีกครั้ง');
+      showAlert(
+        tr('ส่งข้อความไม่สำเร็จ', 'Message Failed'),
+        err?.message || tr('กรุณาลองใหม่อีกครั้ง', 'Please try again')
+      );
     } finally {
       setSending(false);
     }
@@ -197,25 +222,34 @@ export default function OrderChatScreen() {
     if (uploadingPhoto || !orderIdNum) return;
     if (!canChatInActiveChannel) {
       showAlert(
-        'ยังไม่มีไรเดอร์รับงาน',
-        'กรุณารอไรเดอร์กดรับออเดอร์ก่อนส่งรูปภาพถึงไรเดอร์ หรือสลับไปแชทกับร้านค้าได้ทันทีครับ'
+        tr('ยังไม่มีไรเดอร์รับงาน', 'No Rider Assigned Yet'),
+        tr(
+          'กรุณารอไรเดอร์กดรับออเดอร์ก่อนส่งรูปภาพถึงไรเดอร์ หรือสลับไปแชทกับร้านค้าได้ทันทีครับ',
+          'Please wait for a rider to accept the order before sending photos, or switch to Store Chat.'
+        )
       );
       return;
     }
     if (!profile?.id) {
-      showAlert('กรุณาเข้าสู่ระบบ', 'ต้องเข้าสู่ระบบก่อนส่งรูปภาพในแชท');
+      showAlert(
+        tr('กรุณาเข้าสู่ระบบ', 'Sign In Required'),
+        tr('ต้องเข้าสู่ระบบก่อนส่งรูปภาพในแชท', 'Please sign in before sending photos.')
+      );
       return;
     }
     try {
       const asset = await pickImageWithSourceChoice({
         title: isMartOrder
-          ? '📸 ถ่ายรูปสินค้าคู่ป้าย QR หน้าร้าน'
-          : 'เลือกรูปภาพส่งในแชท',
+          ? tr('📸 ถ่ายรูปสินค้าคู่ป้าย QR หน้าร้าน', '📸 Photo of Items with Store QR')
+          : tr('เลือกรูปภาพส่งในแชท', 'Send Photo in Chat'),
         message: isMartOrder
-          ? 'กรุณาถ่ายให้เห็นสินค้าจริงและชื่อบัญชีบนป้าย QR พร้อมเพย์ของร้านค้าชัดเจน'
-          : 'ต้องการถ่ายรูปใหม่ด้วยกล้อง หรือเลือกจากคลังภาพ',
-        cameraLabel: '📷 ถ่ายรูปด้วยกล้อง',
-        libraryLabel: '🖼️ เลือกจากคลังภาพ',
+          ? tr(
+              'กรุณาถ่ายให้เห็นสินค้าจริงและชื่อบัญชีบนป้าย QR พร้อมเพย์ของร้านค้าชัดเจน',
+              'Ensure both the items and the store PromptPay QR account name are clearly visible.'
+            )
+          : tr('ต้องการถ่ายรูปใหม่ด้วยกล้อง หรือเลือกจากคลังภาพ', 'Take a new photo or choose from gallery'),
+        cameraLabel: tr('📷 ถ่ายรูปด้วยกล้อง', '📷 Take Photo'),
+        libraryLabel: tr('🖼️ เลือกจากคลังภาพ', '🖼️ Choose from Gallery'),
         allowsEditing: false,
         preset: 'chat',
         base64: true,
@@ -233,8 +267,11 @@ export default function OrderChatScreen() {
       });
 
       const defaultCaption = isMartOrder
-        ? '📸 รูปสินค้าจริงคู่กับป้าย QR พร้อมเพย์หน้าร้าน (กรุณาตรวจชื่อบัญชีให้ตรงกับร้านค้าก่อนโอนครับ)'
-        : inputText.trim() || '📸 ส่งรูปภาพประกอบออเดอร์';
+        ? tr(
+            '📸 รูปสินค้าจริงคู่กับป้าย QR พร้อมเพย์หน้าร้าน (กรุณาตรวจชื่อบัญชีให้ตรงกับร้านค้าก่อนโอนครับ)',
+            '📸 Photo of items & store PromptPay QR (please verify account name matches the store before paying)'
+          )
+        : inputText.trim() || tr('📸 ส่งรูปภาพประกอบออเดอร์', '📸 Sent an order photo');
 
       await OrderChatService.sendMessage(
         orderIdNum,
@@ -246,8 +283,8 @@ export default function OrderChatScreen() {
       if (inputText.trim() && !isMartOrder) setInputText('');
     } catch (err: any) {
       showAlert(
-        'อัปโหลดรูปไม่สำเร็จ',
-        err?.message || 'ไม่สามารถส่งรูปภาพได้ กรุณาลองใหม่อีกครั้ง'
+        tr('อัปโหลดรูปไม่สำเร็จ', 'Photo Upload Failed'),
+        err?.message || tr('ไม่สามารถส่งรูปภาพได้ กรุณาลองใหม่อีกครั้ง', 'Could not send photo. Please try again.')
       );
     } finally {
       setUploadingPhoto(false);
@@ -280,12 +317,14 @@ export default function OrderChatScreen() {
       ? [
           {
             target: 'merchant',
-            label: `🏪 แชทร้านค้า`,
+            label: tr('🏪 แชทร้านค้า', '🏪 Store Chat'),
             active: chatChannel === 'customer_merchant',
           },
           {
             target: 'rider',
-            label: order?.rider_id ? `🛵 แชทไรเดอร์` : `🛵 แชทไรเดอร์ (รอรับงาน)`,
+            label: order?.rider_id
+              ? tr('🛵 แชทไรเดอร์', '🛵 Rider Chat')
+              : tr('🛵 แชทไรเดอร์ (รอรับงาน)', '🛵 Rider Chat (Assigning)'),
             active: chatChannel === 'customer_rider',
           },
         ]
@@ -293,34 +332,36 @@ export default function OrderChatScreen() {
         ? [
             {
               target: 'customer',
-              label: `👤 แชทลูกค้า`,
+              label: tr('👤 แชทลูกค้า', '👤 Customer Chat'),
               active: chatChannel === 'customer_merchant',
             },
             {
               target: 'rider',
-              label: order?.rider_id ? `🛵 แชทไรเดอร์` : `🛵 แชทไรเดอร์ (รอรับงาน)`,
+              label: order?.rider_id
+                ? tr('🛵 แชทไรเดอร์', '🛵 Rider Chat')
+                : tr('🛵 แชทไรเดอร์ (รอรับงาน)', '🛵 Rider Chat (Assigning)'),
               active: chatChannel === 'rider_merchant',
             },
           ]
         : [
             {
               target: 'customer',
-              label: `👤 แชทลูกค้า`,
+              label: tr('👤 แชทลูกค้า', '👤 Customer Chat'),
               active: chatChannel === 'customer_rider',
             },
             {
               target: 'merchant',
-              label: `🏪 แชทร้านค้า`,
+              label: tr('🏪 แชทร้านค้า', '🏪 Store Chat'),
               active: chatChannel === 'rider_merchant',
             },
           ];
 
   const counterpartName =
     counterpartRole === 'merchant'
-      ? order?.shop_name || 'ร้านค้า'
+      ? order?.shop_name || tr('ร้านค้า', 'Store')
       : counterpartRole === 'rider'
-        ? order?.rider_name || 'กำลังจัดสรรไรเดอร์...'
-        : order?.customer_name || 'ลูกค้า Dumri';
+        ? order?.rider_name || tr('กำลังจัดสรรไรเดอร์...', 'Assigning rider...')
+        : order?.customer_name || tr('ลูกค้า Dumri', 'Dumri Customer');
 
   const contactPhone =
     counterpartRole === 'merchant'
@@ -340,46 +381,52 @@ export default function OrderChatScreen() {
       ? [
           {
             key: 'shop',
-            label: '📞 โทรร้าน',
+            label: tr('📞 โทรร้าน', '📞 Call Store'),
             phone: shopPhone,
-            targetName: order?.shop_name || 'ร้านค้า',
+            targetName: order?.shop_name || tr('ร้านค้า', 'Store'),
           },
           {
             key: 'rider',
-            label: '📞 โทรไรเดอร์',
+            label: tr('📞 โทรไรเดอร์', '📞 Call Rider'),
             phone: riderPhone,
-            targetName: order?.rider_name || 'ไรเดอร์',
-            waitingText: 'กำลังจัดสรรไรเดอร์ เมื่อไรเดอร์รับงานแล้วจะโทรได้ทันที',
+            targetName: order?.rider_name || tr('ไรเดอร์', 'Rider'),
+            waitingText: tr(
+              'กำลังจัดสรรไรเดอร์ เมื่อไรเดอร์รับงานแล้วจะโทรได้ทันที',
+              'Assigning a rider. Calling will be available as soon as a rider accepts.'
+            ),
           },
         ]
       : senderRole === 'rider'
         ? [
             {
               key: 'customer',
-              label: '📞 โทรลูกค้า',
+              label: tr('📞 โทรลูกค้า', '📞 Call Customer'),
               phone: customerPhone,
-              targetName: order?.customer_name || 'ลูกค้า',
+              targetName: order?.customer_name || tr('ลูกค้า', 'Customer'),
             },
             {
               key: 'shop',
-              label: '📞 โทรร้าน',
+              label: tr('📞 โทรร้าน', '📞 Call Store'),
               phone: shopPhone,
-              targetName: order?.shop_name || 'ร้านค้า',
+              targetName: order?.shop_name || tr('ร้านค้า', 'Store'),
             },
           ]
         : [
             {
               key: 'customer',
-              label: '📞 โทรลูกค้า',
+              label: tr('📞 โทรลูกค้า', '📞 Call Customer'),
               phone: customerPhone,
-              targetName: order?.customer_name || 'ลูกค้า',
+              targetName: order?.customer_name || tr('ลูกค้า', 'Customer'),
             },
             {
               key: 'rider',
-              label: '📞 โทรไรเดอร์',
+              label: tr('📞 โทรไรเดอร์', '📞 Call Rider'),
               phone: riderPhone,
-              targetName: order?.rider_name || 'ไรเดอร์',
-              waitingText: 'กำลังจัดสรรไรเดอร์ เมื่อไรเดอร์รับงานแล้วจะโทรได้ทันที',
+              targetName: order?.rider_name || tr('ไรเดอร์', 'Rider'),
+              waitingText: tr(
+                'กำลังจัดสรรไรเดอร์ เมื่อไรเดอร์รับงานแล้วจะโทรได้ทันที',
+                'Assigning a rider. Calling will be available as soon as a rider accepts.'
+              ),
             },
           ];
 
@@ -390,7 +437,7 @@ export default function OrderChatScreen() {
   }) => {
     if (!item.phone) {
       if (item.waitingText) {
-        showAlert('กำลังจัดสรรไรเดอร์', item.waitingText);
+        showAlert(tr('กำลังจัดสรรไรเดอร์', 'Assigning Rider'), item.waitingText);
         return;
       }
       void callPhoneNumber('', item.targetName);
@@ -469,7 +516,7 @@ export default function OrderChatScreen() {
             {counterpartName}
           </Text>
           <Text style={styles.subtitle} numberOfLines={1}>
-            ออเดอร์ #{order?.order_no || orderIdNum || '-'}
+            {tr('ออเดอร์', 'Order')} #{order?.order_no || orderIdNum || '-'}
             {order?.shop_name ? ` • ${order.shop_name}` : ''}
           </Text>
         </View>
@@ -534,7 +581,10 @@ export default function OrderChatScreen() {
       {isMartOrder && (
         <View style={styles.martWarningBanner}>
           <Text style={styles.martWarningText}>
-            ⚠️ ฝากซื้อของ Mart: ชื่อบัญชีพร้อมเพย์ต้องตรงกับชื่อร้าน/แม่ค้า ห้ามโอนเข้าชื่อบัญชีไรเดอร์เด็ดขาด (ตรวจสอบรูปสินค้าจริงคู่กับป้าย QR หน้าร้านก่อนโอน)
+            {tr(
+              '⚠️ ฝากซื้อของ Mart: ชื่อบัญชีพร้อมเพย์ต้องตรงกับชื่อร้าน/แม่ค้า ห้ามโอนเข้าชื่อบัญชีไรเดอร์เด็ดขาด (ตรวจสอบรูปสินค้าจริงคู่กับป้าย QR หน้าร้านก่อนโอน)',
+              '⚠️ Mart Order: The PromptPay account name MUST match the merchant/store. NEVER transfer item costs to a rider account (verify the photo of items & store QR first).'
+            )}
           </Text>
         </View>
       )}
@@ -551,7 +601,7 @@ export default function OrderChatScreen() {
             <ActivityIndicator size="small" color="#FFFFFF" />
           ) : (
             <Text style={styles.martPhotoCtaText}>
-              📸 ถ่ายรูปสินค้าจริง + ป้าย QR หน้าร้านส่งทันที
+              {tr('📸 ถ่ายรูปสินค้าจริง + ป้าย QR หน้าร้านส่งทันที', '📸 Take Photo of Items + Store QR Now')}
             </Text>
           )}
         </TouchableOpacity>
@@ -563,16 +613,18 @@ export default function OrderChatScreen() {
       >
         {!Number.isFinite(orderIdNum) || orderIdNum <= 0 ? (
           <View style={styles.centerBox}>
-            <Text style={styles.emptyTitle}>ไม่พบรหัสออเดอร์สำหรับห้องแชท</Text>
+            <Text style={styles.emptyTitle}>
+              {tr('ไม่พบรหัสออเดอร์สำหรับห้องแชท', 'Order ID not found for chat')}
+            </Text>
             <TouchableOpacity style={styles.primaryBtn} onPress={goBackSafely}>
-              <Text style={styles.primaryBtnText}>กลับหน้าหลัก</Text>
+              <Text style={styles.primaryBtnText}>{tr('กลับหน้าหลัก', 'Back to Home')}</Text>
             </TouchableOpacity>
           </View>
         ) : loading ? (
           <View style={styles.centerBox}>
             <ActivityIndicator size="small" color="#0F172A" />
             <Text style={[styles.subtitle, { marginTop: 8 }]}>
-              กำลังโหลดข้อความแชท...
+              {tr('กำลังโหลดข้อความแชท...', 'Loading chat messages...')}
             </Text>
           </View>
         ) : (
@@ -585,9 +637,14 @@ export default function OrderChatScreen() {
             {order && !canChatInActiveChannel ? (
               <View style={styles.waitingRiderBox}>
                 <Text style={{ fontSize: 32 }}>🛵</Text>
-                <Text style={styles.waitingRiderTitle}>กำลังจัดสรรไรเดอร์...</Text>
+                <Text style={styles.waitingRiderTitle}>
+                  {tr('กำลังจัดสรรไรเดอร์...', 'Assigning a rider...')}
+                </Text>
                 <Text style={styles.waitingRiderSub}>
-                  ยังไม่มีไรเดอร์รับออเดอร์นี้ จึงยังไม่สามารถส่งข้อความถึงไรเดอร์ได้ เมื่อไรเดอร์รับงานแล้วจะแชทและโทรหาได้ทันที
+                  {tr(
+                    'ยังไม่มีไรเดอร์รับออเดอร์นี้ จึงยังไม่สามารถส่งข้อความถึงไรเดอร์ได้ เมื่อไรเดอร์รับงานแล้วจะแชทและโทรหาได้ทันที',
+                    'No rider has accepted this order yet. Once assigned, you can chat and call your rider right away.'
+                  )}
                 </Text>
                 {senderRole === 'customer' && order?.merchant_id ? (
                   <TouchableOpacity
@@ -595,7 +652,9 @@ export default function OrderChatScreen() {
                     onPress={() => setActiveTarget('merchant')}
                     activeOpacity={0.85}
                   >
-                    <Text style={styles.switchToShopBtnText}>🏪 สลับไปแชทกับร้านค้าแทน →</Text>
+                    <Text style={styles.switchToShopBtnText}>
+                      {tr('🏪 สลับไปแชทกับร้านค้าแทน →', '🏪 Switch to Store Chat →')}
+                    </Text>
                   </TouchableOpacity>
                 ) : senderRole === 'merchant' ? (
                   <TouchableOpacity
@@ -603,7 +662,9 @@ export default function OrderChatScreen() {
                     onPress={() => setActiveTarget('customer')}
                     activeOpacity={0.85}
                   >
-                    <Text style={styles.switchToShopBtnText}>👤 สลับไปแชทกับลูกค้าแทน →</Text>
+                    <Text style={styles.switchToShopBtnText}>
+                      {tr('👤 สลับไปแชทกับลูกค้าแทน →', '👤 Switch to Customer Chat →')}
+                    </Text>
                   </TouchableOpacity>
                 ) : null}
               </View>
@@ -611,12 +672,21 @@ export default function OrderChatScreen() {
               <View style={styles.emptyChatBox}>
                 <Text style={{ fontSize: 32 }}>💬</Text>
                 <Text style={styles.emptyTitle}>
-                  ยังไม่มีข้อความในห้องแชทกับ{ROLE_LABEL[counterpartRole] || 'คู่สนทนา'}
+                  {tr(
+                    `ยังไม่มีข้อความในห้องแชทกับ${getRoleLabel(counterpartRole)}`,
+                    `No messages with ${getRoleLabel(counterpartRole)} yet`
+                  )}
                 </Text>
                 <Text style={styles.emptySub}>
                   {isMartOrder
-                    ? 'ไรเดอร์สามารถกดปุ่มกล้องเพื่อถ่ายรูปสินค้าคู่กับป้าย QR หน้าร้านส่งให้ลูกค้าได้ทันที'
-                    : `ข้อความในห้องนี้จะส่งถึง${ROLE_LABEL[counterpartRole] || 'คู่สนทนา'}เท่านั้น (แยกห้องแชทอิสระ)`}
+                    ? tr(
+                        'ไรเดอร์สามารถกดปุ่มกล้องเพื่อถ่ายรูปสินค้าคู่กับป้าย QR หน้าร้านส่งให้ลูกค้าได้ทันที',
+                        'Rider can tap the camera button to send a photo of items with the store PromptPay QR.'
+                      )
+                    : tr(
+                        `ข้อความในห้องนี้จะส่งถึง${getRoleLabel(counterpartRole)}เท่านั้น (แยกห้องแชทอิสระ)`,
+                        `Messages in this room go directly to ${getRoleLabel(counterpartRole)} only.`
+                      )}
                 </Text>
               </View>
             ) : (
@@ -652,7 +722,7 @@ export default function OrderChatScreen() {
                     >
                       {!isMe && (
                         <Text style={styles.senderMeta}>
-                          {msg.sender_name} ({ROLE_LABEL[msg.sender] || msg.sender})
+                          {msg.sender_name} ({getRoleLabel(msg.sender)})
                         </Text>
                       )}
                       {msg.image_url ? (
@@ -720,8 +790,11 @@ export default function OrderChatScreen() {
             style={[styles.input, !canChatInActiveChannel && { backgroundColor: '#F1F5F9', color: '#94A3B8' }]}
             placeholder={
               !canChatInActiveChannel
-                ? 'รอไรเดอร์รับงานก่อนส่งข้อความ...'
-                : `พิมพ์ข้อความถึง${ROLE_LABEL[counterpartRole] || 'คู่สนทนา'}...`
+                ? tr('รอไรเดอร์รับงานก่อนส่งข้อความ...', 'Waiting for rider assignment...')
+                : tr(
+                    `พิมพ์ข้อความถึง${getRoleLabel(counterpartRole)}...`,
+                    `Message ${getRoleLabel(counterpartRole)}...`
+                  )
             }
             placeholderTextColor="#94A3B8"
             value={inputText}
@@ -743,7 +816,7 @@ export default function OrderChatScreen() {
             {sending ? (
               <ActivityIndicator size="small" color="#111827" />
             ) : (
-              <Text style={styles.sendText}>ส่ง</Text>
+              <Text style={styles.sendText}>{tr('ส่ง', 'Send')}</Text>
             )}
           </TouchableOpacity>
         </View>
@@ -762,7 +835,7 @@ export default function OrderChatScreen() {
             onPress={() => setPreviewImageUrl(null)}
             activeOpacity={0.8}
           >
-            <Text style={styles.previewCloseText}>✕ ปิด</Text>
+            <Text style={styles.previewCloseText}>{tr('✕ ปิด', '✕ Close')}</Text>
           </TouchableOpacity>
           {previewImageUrl ? (
             <Image

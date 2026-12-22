@@ -116,6 +116,9 @@ export function isAllowedAdminPathname(
     if (normalized === '/(admin)/complaints' || normalized === '/complaints') {
       return perms['complaints.manage'] === true;
     }
+    if (normalized === '/(admin)/community-sos' || normalized === '/community-sos') {
+      return perms['complaints.manage'] === true || perms['users.verify'] === true;
+    }
     if (normalized === '/(admin)/app-usage' || normalized === '/app-usage') {
       return perms['usage.read'] === true;
     }
@@ -131,6 +134,9 @@ export function isAllowedAdminPathname(
     }
     if (normalized === '/(admin)/complaints' || normalized === '/complaints') {
       return perms['complaints.manage'] === true;
+    }
+    if (normalized === '/(admin)/community-sos' || normalized === '/community-sos') {
+      return perms['complaints.manage'] === true || perms['users.verify'] === true;
     }
     if (normalized === '/(admin)/app-usage' || normalized === '/app-usage') {
       return perms['usage.read'] === true;

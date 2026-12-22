@@ -26,6 +26,7 @@ import { callPhoneNumber } from '../../src/utils/phoneCall';
 import { MerchantReceiptModal } from '../../src/components/MerchantReceiptModal';
 import { MerchantPrinterPosModal } from '../../src/components/MerchantPrinterPosModal';
 import { MerchantPrinterPosService } from '../../src/services/merchantPrinterPosService';
+import { MerchantStaffService } from '../../src/services/merchantStaffService';
 import {
   DEFAULT_PRINTER_CONFIG,
   type MerchantPrinterConfig,
@@ -187,13 +188,14 @@ export default function MerchantOrdersScreen() {
       return;
     }
     try {
-      const [hours, mpRes] = await Promise.all([
+      const [hours, mpRes, autoAcceptOn] = await Promise.all([
         MerchantHoursService.getHours(merchantId),
         supabase
           .from('merchant_profiles')
           .select('is_open, manual_override_state, manual_override_window_key, prep_time_min')
           .eq('user_id', merchantId)
           .maybeSingle(),
+        MerchantStaffService.isAutoAcceptEnabled(merchantId).catch(() => false),
       ]);
       const mp = mpRes?.data || null;
       const serverOverride = mp
@@ -246,6 +248,32 @@ export default function MerchantOrdersScreen() {
 
         if (!error && data && data.length > 0) {
           fetched = data;
+          if (autoAcceptOn) {
+            for (const cand of fetched) {
+              const cid = Number(cand?.id || 0);
+              const paidOrCash =
+                cand?.payment_method === 'cash' || cand?.payment_status === 'paid';
+              const schedReady =
+                !cand?.is_scheduled ||
+                isScheduledOrderReadyForMerchantAlert(cand, Date.now());
+              if (cid > 0 && cand?.status === 'placed' && paidOrCash && schedReady) {
+                try {
+                  const { error: autoErr } = await supabase.rpc(
+                    'fn_merchant_set_order_status',
+                    {
+                      p_order_id: cid,
+                      p_new: 'preparing',
+                      p_reason: null,
+                    }
+                  );
+                  if (!autoErr) {
+                    cand.status = 'preparing';
+                    cand.accepted_at = new Date().toISOString();
+                  }
+                } catch {}
+              }
+            }
+          }
           try {
             const orderIds = fetched
               .map((f) => Number(f.id))
@@ -914,6 +942,24 @@ export default function MerchantOrdersScreen() {
                     </Text>
                   )}
 
+                  {Boolean(order.note || (order as any).order_note) && (
+                    <View
+                      style={{
+                        backgroundColor: '#FEFCE8',
+                        borderWidth: 1,
+                        borderColor: '#FDE047',
+                        borderRadius: 8,
+                        paddingHorizontal: 10,
+                        paddingVertical: 6,
+                        marginTop: 6,
+                      }}
+                    >
+                      <Text style={{ fontSize: 12, color: '#854D0E', ...makeFontStyle('700') }} numberOfLines={2}>
+                        📝 หมายเหตุลูกค้า: {String(order.note || (order as any).order_note)}
+                      </Text>
+                    </View>
+                  )}
+
                   {isRiderAssignedWhileCooking && (
                     <View style={styles.riderWaitingBadge}>
                       <Text style={styles.riderWaitingBadgeText}>
@@ -1193,6 +1239,26 @@ export default function MerchantOrdersScreen() {
                 </View>
 
                 <View style={styles.detailDivider} />
+
+                {Boolean(detailOrder.note || (detailOrder as any).order_note) && (
+                  <View
+                    style={{
+                      backgroundColor: '#FEFCE8',
+                      borderWidth: 1,
+                      borderColor: '#FDE047',
+                      borderRadius: 10,
+                      padding: 10,
+                      marginBottom: 10,
+                    }}
+                  >
+                    <Text style={{ fontSize: 12.5, color: '#854D0E', ...makeFontStyle('800') }}>
+                      📝 หมายเหตุ / ช้อนส้อมจากลูกค้า
+                    </Text>
+                    <Text style={{ fontSize: 12.5, color: '#0F172A', marginTop: 3 }}>
+                      {String(detailOrder.note || (detailOrder as any).order_note)}
+                    </Text>
+                  </View>
+                )}
 
                 {/* Itemized Lines */}
                 {(Array.isArray(detailOrder.order_items) ? detailOrder.order_items : []).map(

@@ -76,6 +76,16 @@ export default function AdminComplaintsScreen() {
     adminAccess,
     'handle_complaints'
   );
+  const isSuperAdmin =
+    adminAccess?.sub_role === 'super_admin' || (adminAccess as any)?.admin_level === 'owner';
+  const canRecordClaimPayout =
+    Boolean(adminAccess?.is_active) &&
+    adminAccess?.sub_role !== 'investor' &&
+    (isSuperAdmin ||
+      adminAccess?.permissions?.['refunds.resolve'] === true ||
+      adminAccess?.permissions?.['complaints.manage'] === true ||
+      adminAccess?.sub_role === 'support' ||
+      adminAccess?.sub_role === 'area_supervisor');
 
   const [tickets, setTickets] = useState<ComplaintTicket[]>([]);
   const [complaintsSnapshot, setComplaintsSnapshot] = useState<ComplaintsSnapshot | null>(null);
@@ -362,10 +372,10 @@ export default function AdminComplaintsScreen() {
       return;
     }
     try {
-      const parsedRefund = Number(refundAmountText || 0);
-      const parsedRiderFee = Number(riderFeeCompText || 0);
-      const parsedRiderFood = Number(riderFoodReimbText || 0);
-      const parsedMerchantComp = Number(merchantPayoutCompText || 0);
+      const parsedRefund = canRecordClaimPayout ? Number(refundAmountText || 0) : 0;
+      const parsedRiderFee = canRecordClaimPayout ? Number(riderFeeCompText || 0) : 0;
+      const parsedRiderFood = canRecordClaimPayout ? Number(riderFoodReimbText || 0) : 0;
+      const parsedMerchantComp = canRecordClaimPayout ? Number(merchantPayoutCompText || 0) : 0;
       if (
         ![parsedRefund, parsedRiderFee, parsedRiderFood, parsedMerchantComp].every(
           (n) => Number.isFinite(n) && n >= 0
@@ -374,34 +384,55 @@ export default function AdminComplaintsScreen() {
         showAlert('ยอดเงินไม่ถูกต้อง', 'จำนวนเงินคืนหรือชดเชยต้องเป็นตัวเลขตั้งแต่ 0 บาทขึ้นไป');
         return;
       }
+      const totalClaimAmount = Number(
+        (parsedRefund + parsedRiderFee + parsedRiderFood + parsedMerchantComp).toFixed(2)
+      );
+      if (targetStatus === 'resolved' && totalClaimAmount > 0) {
+        if (!canRecordClaimPayout) {
+          showAlert(
+            'ไม่มีสิทธิ์อนุมัติจ่ายเงินชดเชย',
+            'บัญชีผู้ถือหุ้นช่วยประสานงานและปิดเคสทั่วไปได้ แต่การอนุมัติคืนเงิน/ชดเชยเข้ากระเป๋าต้องให้แอดมินซัพพอร์ตหรือ Super Admin ดำเนินการ'
+          );
+          return;
+        }
+        if (!isSuperAdmin && totalClaimAmount > 500) {
+          showAlert(
+            'เกินวงเงินอนุมัติแอดมินซัพพอร์ต',
+            'ยอดคืนเงิน/ชดเชยรวมเกิน ฿500 ต่อเคส กรุณาส่งต่อให้ Super Admin เป็นผู้อนุมัติ'
+          );
+          return;
+        }
+        if (!isSuperAdmin && !selectedTicket.order_id && !selectedTicket.order_no) {
+          showAlert(
+            'ต้องผูกเลขออเดอร์จริง',
+            'การจ่ายชดเชยโดยแอดมินซัพพอร์ตต้องอ้างอิงเคสที่ผูกกับเลขออเดอร์ในระบบ (หากไม่มีเลขออเดอร์ ต้องให้ Super Admin อนุมัติ)'
+          );
+          return;
+        }
+      }
       setSubmittingAction(true);
-      const updated = await ComplaintService.resolveComplaint(adminAccess, selectedTicket.id, {
-        status: targetStatus,
-        resolution: resolutionText,
-        refundAmount: Number(parsedRefund.toFixed(2)),
-      });
-
-      let claimNote = '';
-      if (
-        targetStatus === 'resolved' &&
-        parsedRefund + parsedRiderFee + parsedRiderFood + parsedMerchantComp > 0
-      ) {
-        const claimRes = await ClaimsAccountingService.recordClaimPayout({
+      const { ticket: updated, claim: claimRes } =
+        await ComplaintService.resolveComplaintWithClaim(adminAccess, selectedTicket.id, {
+          status: targetStatus,
+          resolution: resolutionText,
+          refundAmount: Number(parsedRefund.toFixed(2)),
           orderId: selectedTicket.order_id ?? null,
           orderNo: selectedTicket.order_no ?? null,
-          complaintId: selectedTicket.id,
           claimType,
           faultParty,
           riderId: selectedTicket.rider_id ?? null,
-          riderDeliveryFeeComp: parsedRiderFee,
-          riderFoodReimbursement: parsedRiderFood,
+          riderDeliveryFeeComp: Number(parsedRiderFee.toFixed(2)),
+          riderFoodReimbursement: Number(parsedRiderFood.toFixed(2)),
           merchantId: selectedTicket.merchant_id ?? null,
-          merchantFoodPayoutComp: parsedMerchantComp,
-          customerRefundAmount: parsedRefund,
+          merchantFoodPayoutComp: Number(parsedMerchantComp.toFixed(2)),
           paymentCollected: 0,
-          reason: `[${selectedTicket.ticket_code}] ${resolutionText.trim()}`,
+          claimReason: `[${selectedTicket.ticket_code}] ${resolutionText.trim()}`,
         });
-        claimNote = `\nบันทึกเคลม ${claimRes.claim_code} และเครดิตเข้ากระเป๋าพาร์ทเนอร์เรียบร้อยแล้ว (ผลกระทบฝั่งแอป: ${claimRes.platform_net_impact < 0 ? '-' : '+'}฿${Math.abs(claimRes.platform_net_impact).toLocaleString()})`;
+
+      let claimNote = '';
+      if (claimRes && claimRes.claim_code) {
+        const netImpact = Number(claimRes.platform_net_impact || 0);
+        claimNote = `\nบันทึกเคลม ${claimRes.claim_code} และเครดิตเข้ากระเป๋าพาร์ทเนอร์เรียบร้อยแล้ว (ผลกระทบฝั่งแอป: ${netImpact < 0 ? '-' : '+'}฿${Math.abs(netImpact).toLocaleString()})`;
       }
 
       setSelectedTicket(updated);
@@ -940,41 +971,76 @@ export default function AdminComplaintsScreen() {
                       value={resolutionText}
                       onChangeText={setResolutionText}
                     />
-                    <Text style={styles.fieldSubLabel}>ยอดเงินแนะนำคืนลูกค้า (บาท - ใส่ 0 หากไม่มีการคืนเงิน):</Text>
-                    <TextInput
-                      style={styles.inputCompact}
-                      keyboardType="numeric"
-                      value={refundAmountText}
-                      onChangeText={setRefundAmountText}
-                    />
-                    <View style={{ marginTop: 8, gap: 8 }}>
-                      <CompactSelectDropdown
-                        label="ประเภทการเคลม (กรณีจ่ายชดเชยเข้ากระเป๋าพาร์ทเนอร์)"
-                        title="เลือกประเภทการเคลม"
-                        options={CLAIM_TYPE_OPTIONS}
-                        value={claimType}
-                        onSelect={(v) => setClaimType(v as ClaimType)}
-                      />
-                      <CompactSelectDropdown
-                        label="ฝ่ายรับผิดชอบ"
-                        title="เลือกฝ่ายรับผิดชอบ"
-                        options={FAULT_PARTY_OPTIONS}
-                        value={faultParty}
-                        onSelect={(v) => setFaultParty(v as FaultParty)}
-                      />
-                      <View style={{ flexDirection: 'row', gap: 8 }}>
-                        <View style={{ flex: 1 }}>
-                          <Text style={styles.fieldSubLabel}>ชดเชยค่ารอบไรเดอร์ (฿)</Text>
-                          <TextInput style={styles.inputCompact} keyboardType="numeric" value={riderFeeCompText} onChangeText={setRiderFeeCompText} />
+                    {canRecordClaimPayout ? (
+                      <>
+                        {!isSuperAdmin && (
+                          <View
+                            style={{
+                              backgroundColor: '#FFFBEB',
+                              borderWidth: 1,
+                              borderColor: '#FDE68A',
+                              borderRadius: 10,
+                              padding: 10,
+                              marginTop: 6,
+                            }}
+                          >
+                            <Text style={{ color: '#92400E', fontSize: 11.5, lineHeight: 17 }}>
+                              💡 วงเงินอนุมัติชดเชยแอดมินซัพพอร์ตสูงสุด ฿500/เคส (เฉพาะเคสที่ผูกเลขออเดอร์จริง หากยอดเกิน ฿500 ให้ส่งต่อ Super Admin)
+                            </Text>
+                          </View>
+                        )}
+                        <Text style={styles.fieldSubLabel}>ยอดเงินแนะนำคืนลูกค้า (บาท - ใส่ 0 หากไม่มีการคืนเงิน):</Text>
+                        <TextInput
+                          style={styles.inputCompact}
+                          keyboardType="numeric"
+                          value={refundAmountText}
+                          onChangeText={setRefundAmountText}
+                        />
+                        <View style={{ marginTop: 8, gap: 8 }}>
+                          <CompactSelectDropdown
+                            label="ประเภทการเคลม (กรณีจ่ายชดเชยเข้ากระเป๋าพาร์ทเนอร์)"
+                            title="เลือกประเภทการเคลม"
+                            options={CLAIM_TYPE_OPTIONS}
+                            value={claimType}
+                            onSelect={(v) => setClaimType(v as ClaimType)}
+                          />
+                          <CompactSelectDropdown
+                            label="ฝ่ายรับผิดชอบ"
+                            title="เลือกฝ่ายรับผิดชอบ"
+                            options={FAULT_PARTY_OPTIONS}
+                            value={faultParty}
+                            onSelect={(v) => setFaultParty(v as FaultParty)}
+                          />
+                          <View style={{ flexDirection: 'row', gap: 8 }}>
+                            <View style={{ flex: 1 }}>
+                              <Text style={styles.fieldSubLabel}>ชดเชยค่ารอบไรเดอร์ (฿)</Text>
+                              <TextInput style={styles.inputCompact} keyboardType="numeric" value={riderFeeCompText} onChangeText={setRiderFeeCompText} />
+                            </View>
+                            <View style={{ flex: 1 }}>
+                              <Text style={styles.fieldSubLabel}>คืนทุนอาหารไรเดอร์ (฿)</Text>
+                              <TextInput style={styles.inputCompact} keyboardType="numeric" value={riderFoodReimbText} onChangeText={setRiderFoodReimbText} />
+                            </View>
+                          </View>
+                          <Text style={styles.fieldSubLabel}>ชดเชยค่าอาหารร้านค้า (฿ - เครดิตเข้ากระเป๋าร้านทันที):</Text>
+                          <TextInput style={styles.inputCompact} keyboardType="numeric" value={merchantPayoutCompText} onChangeText={setMerchantPayoutCompText} />
                         </View>
-                        <View style={{ flex: 1 }}>
-                          <Text style={styles.fieldSubLabel}>คืนทุนอาหารไรเดอร์ (฿)</Text>
-                          <TextInput style={styles.inputCompact} keyboardType="numeric" value={riderFoodReimbText} onChangeText={setRiderFoodReimbText} />
-                        </View>
+                      </>
+                    ) : (
+                      <View
+                        style={{
+                          backgroundColor: '#F8FAFC',
+                          borderWidth: 1,
+                          borderColor: '#E2E8F0',
+                          borderRadius: 10,
+                          padding: 10,
+                          marginTop: 8,
+                        }}
+                      >
+                        <Text style={{ color: '#475569', fontSize: 12, lineHeight: 18 }}>
+                          🔒 สิทธิ์ผู้ถือหุ้นสามารถช่วยประสานงานและบันทึกปิดเคสทั่วไปได้ (กรณีต้องอนุมัติโอนเงินคืนหรือชดเชยเข้ากระเป๋าพาร์ทเนอร์ ให้ส่งต่อแอดมินซัพพอร์ตหรือ Super Admin)
+                        </Text>
                       </View>
-                      <Text style={styles.fieldSubLabel}>ชดเชยค่าอาหารร้านค้า (฿ - เครดิตเข้ากระเป๋าร้านทันที):</Text>
-                      <TextInput style={styles.inputCompact} keyboardType="numeric" value={merchantPayoutCompText} onChangeText={setMerchantPayoutCompText} />
-                    </View>
+                    )}
                     <View style={styles.resolveBtnRow}>
                       <TouchableOpacity
                         style={styles.rejectCaseBtn}

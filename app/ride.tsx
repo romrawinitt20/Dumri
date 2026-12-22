@@ -38,6 +38,7 @@ import {
   ServiceTileSvgIcon,
   CleanLineIcon,
 } from '../src/components/CustomerGrabIcons';
+import { CompactSelectDropdown } from '../src/components/CompactSelectDropdown';
 import { makeFontStyle } from '../src/theme/typography';
 import { getGoogleMapsApiKey } from '../src/utils/googleMapsConfig';
 import { buildNativeGoogleRideMapHtml } from '../src/utils/googleMapsRideHtml';
@@ -3154,40 +3155,36 @@ export default function CustomerRideScreen() {
                   )}
                 </Text>
 
-                {/* Quick Weight Chips */}
-                <View style={styles.weightChipsRow}>
-                  {[5, 10, 15, 20, 25, 30].map((w) => {
-                    const isSelected = parcelWeightKg === w;
-                    return (
-                      <TouchableOpacity
-                        key={w}
-                        style={[
-                          styles.weightChipBtn,
-                          isSelected && styles.weightChipBtnActive,
-                          w > 20 && styles.weightChipBtnOverweight,
-                          isSelected && w > 20 && styles.weightChipBtnOverweightActive,
-                        ]}
-                        onPress={() => {
-                          setParcelWeightKg(w);
-                          setCustomWeightInput(String(w));
-                          if (w > 20) {
-                            setSelectedVehicle('car'); // Auto-recommend & select car for heavy parcels
-                          }
-                        }}
-                        activeOpacity={0.8}
-                      >
-                        <Text
-                          style={[
-                            styles.weightChipText,
-                            isSelected && styles.weightChipTextActive,
-                            w > 20 && styles.weightChipTextOverweight,
-                          ]}
-                        >
-                          {w} {tr('กก.', 'kg')}{w > 20 ? ` (+${(w - 20) * 5}฿)` : ''}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
+                {/* Compact Parcel Weight Dropdown (Rule #53: >= 5 options) */}
+                <View style={{ marginTop: 8, marginBottom: 10 }}>
+                  <CompactSelectDropdown
+                    label={tr('เลือกช่วงน้ำหนักพัสดุมาตรฐาน', 'Standard Parcel Weight')}
+                    title={tr('เลือกน้ำหนักพัสดุ', 'Select Parcel Weight')}
+                    placeholder={
+                      parcelWeightKg > 0
+                        ? `${parcelWeightKg} ${tr('กก.', 'kg')}${
+                            parcelWeightKg > 20 ? ` (+${(parcelWeightKg - 20) * 5}฿)` : ''
+                          }`
+                        : tr('แตะเพื่อเลือกน้ำหนักพัสดุ...', 'Tap to select weight...')
+                    }
+                    value={parcelWeightKg}
+                    options={[5, 10, 15, 20, 25, 30].map((w) => ({
+                      value: w,
+                      label: `${w} ${tr('กก.', 'kg')}${
+                        w > 20
+                          ? ` (${tr(`+${(w - 20) * 5}฿ แนะนำรถยนต์`, `+฿${(w - 20) * 5} Car recommended`)})`
+                          : ` (${tr('ฟรีค่าน้ำหนัก', 'Free weight')})`
+                      }`,
+                    }))}
+                    onSelect={(val) => {
+                      const w = Number(val) || 0;
+                      setParcelWeightKg(w);
+                      setCustomWeightInput(String(w));
+                      if (w > 20) {
+                        setSelectedVehicle('car');
+                      }
+                    }}
+                  />
                 </View>
 
                 {/* Custom Weight Input */}

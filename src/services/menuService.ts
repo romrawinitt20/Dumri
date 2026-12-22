@@ -305,16 +305,52 @@ export const MenuService = {
   },
 
   // ----------------------------------------------------
-  // Option Groups Management (Scoped per merchantId, hydrated from Supabase if empty)
+  // Option Groups Management (Synced online-first with merchant_profiles.option_group_templates)
   // ----------------------------------------------------
+  async syncOptionGroupTemplatesToSupabase(
+    merchantId: number,
+    groups: StoreOptionGroup[]
+  ): Promise<void> {
+    if (!isValidMerchantId(merchantId)) return;
+    try {
+      await supabase
+        .from('merchant_profiles')
+        .update({ option_group_templates: groups })
+        .eq('user_id', merchantId);
+    } catch (e) {
+      console.warn('Supabase option_group_templates sync warning:', e);
+    }
+  },
+
   async getOptionGroups(merchantId: number): Promise<StoreOptionGroup[]> {
     if (!isValidMerchantId(merchantId)) return [];
     const key = getOptionGroupsStorageKey(merchantId);
+
+    // 1. Online-first: check merchant_profiles.option_group_templates so standalone templates persist across devices
+    try {
+      const { data: mpRow, error: mpErr } = await supabase
+        .from('merchant_profiles')
+        .select('option_group_templates')
+        .eq('user_id', merchantId)
+        .maybeSingle();
+      if (
+        !mpErr &&
+        mpRow &&
+        Array.isArray((mpRow as any).option_group_templates) &&
+        (mpRow as any).option_group_templates.length > 0
+      ) {
+        const templates = (mpRow as any).option_group_templates as StoreOptionGroup[];
+        await AsyncStorage.setItem(key, JSON.stringify(templates)).catch(() => {});
+        return templates;
+      }
+    } catch {}
+
     try {
       const stored = await AsyncStorage.getItem(key);
       if (stored) {
         const parsed = JSON.parse(stored) as StoreOptionGroup[];
         if (Array.isArray(parsed) && parsed.length > 0) {
+          void this.syncOptionGroupTemplatesToSupabase(merchantId, parsed);
           return parsed;
         }
       }
@@ -416,6 +452,7 @@ export const MenuService = {
     }
 
     await AsyncStorage.setItem(key, JSON.stringify(currentGroups));
+    await this.syncOptionGroupTemplatesToSupabase(merchantId, currentGroups);
     this.notifyOptionGroups(currentGroups, merchantId);
 
     await this.refreshMenuItemsAttachedToGroup(updatedGroup, merchantId, previousName);
@@ -431,6 +468,7 @@ export const MenuService = {
     const targetNameLower = targetGroup?.name.trim().toLowerCase() || '';
     const filtered = currentGroups.filter((g) => g.id !== groupId);
     await AsyncStorage.setItem(groupKey, JSON.stringify(filtered));
+    await this.syncOptionGroupTemplatesToSupabase(merchantId, filtered);
     this.notifyOptionGroups(filtered, merchantId);
 
     const menuItems = await this.getMenuItems(merchantId);

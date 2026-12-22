@@ -5,6 +5,7 @@ import { calculateDistanceKm, LAUNCH_HUB_COORDINATES } from '../utils/pricing';
 import { makeFontStyle } from '../theme/typography';
 import { showAlert } from '../utils/alert';
 import { DumriMapWebView } from './DumriMapWebView';
+import { useLanguage } from '../context/LanguageContext';
 import {
   evaluateCustomerMapReveal,
   CUSTOMER_MAP_REVEAL_DISTANCE_M,
@@ -74,6 +75,7 @@ export function RealTimeRiderMap({
   onProgressChange,
   onProximityStateChange,
 }: RealTimeRiderMapProps) {
+  const { language, tr } = useLanguage();
   const [deviceGps, setDeviceGps] = useState<{
     lat: number;
     lng: number;
@@ -134,15 +136,15 @@ export function RealTimeRiderMap({
       return {
         lat: resolvedPickupLat,
         lng: resolvedPickupLng,
-        label: isRideOrder ? 'จุดรับคุณ (รอขึ้นรถ)' : 'ร้านอาหาร',
+        label: isRideOrder ? tr('จุดรับคุณ (รอขึ้นรถ)', 'Pick-up Point') : tr('ร้านอาหาร', 'Restaurant'),
       };
     }
     return {
       lat: resolvedDropLat,
       lng: resolvedDropLng,
-      label: isRideOrder ? 'จุดหมายปลายทาง' : 'ที่อยู่จัดส่ง',
+      label: isRideOrder ? tr('จุดหมายปลายทาง', 'Destination') : tr('ที่อยู่จัดส่ง', 'Drop-off Address'),
     };
-  }, [activePhase, resolvedPickupLat, resolvedPickupLng, resolvedDropLat, resolvedDropLng, isRideOrder]);
+  }, [activePhase, resolvedPickupLat, resolvedPickupLng, resolvedDropLat, resolvedDropLng, isRideOrder, tr]);
 
   useEffect(() => {
     setHasUnlockedLiveMap(false);
@@ -412,11 +414,22 @@ export function RealTimeRiderMap({
       return cleaned.length > 22 ? cleaned.slice(0, 20) + '…' : cleaned;
     };
     const pickupLabelJson = JSON.stringify(
-      esc(shortLabel(pickupAddress || '', isRideOrder ? 'จุดรับ' : 'ร้านค้า'))
+      esc(
+        shortLabel(
+          pickupAddress || '',
+          isRideOrder ? tr('จุดรับ', 'Pick-up') : tr('ร้านค้า', 'Restaurant')
+        )
+      )
     );
     const dropLabelJson = JSON.stringify(
-      esc(shortLabel(dropAddress || '', isRideOrder ? 'ปลายทาง' : 'จุดส่งของคุณ'))
+      esc(
+        shortLabel(
+          dropAddress || '',
+          isRideOrder ? tr('ปลายทาง', 'Drop-off') : tr('จุดส่งของคุณ', 'Your Pin')
+        )
+      )
     );
+    const isEn = language === 'en';
 
     return `<!DOCTYPE html>
 <html>
@@ -629,12 +642,16 @@ export function RealTimeRiderMap({
     };"></div>
     <span id="top-phase-text">${
       !hasRiderAssigned && activePhase === 'to_pickup'
-        ? '🔎 กำลังจัดสรรไรเดอร์ใกล้ร้าน...'
+        ? tr('🔎 กำลังจัดสรรไรเดอร์ใกล้ร้าน...', '🔎 Assigning a nearby rider...')
         : activePhase === 'to_pickup'
-        ? (isRideOrder ? '🛵 คนขับกำลังเดินทางมารับคุณ (ช่วงที่ 1/2)' : '🛵 ไรเดอร์กำลังไปรับอาหารที่ร้าน')
+        ? isRideOrder
+          ? tr('🛵 คนขับกำลังเดินทางมารับคุณ (ช่วงที่ 1/2)', '🛵 Driver is heading to pick you up (1/2)')
+          : tr('🛵 ไรเดอร์กำลังไปรับอาหารที่ร้าน', '🛵 Rider is heading to the restaurant')
         : activePhase === 'to_dropoff'
-        ? (isRideOrder ? '🚗 ขึ้นรถแล้ว • กำลังมุ่งหน้าสู่ปลายทาง (ช่วงที่ 2/2)' : '🚀 กำลังนำส่งอาหารให้คุณ')
-        : '🏁 เดินทางถึงจุดหมายเรียบร้อยแล้ว'
+        ? isRideOrder
+          ? tr('🚗 ขึ้นรถแล้ว • กำลังมุ่งหน้าสู่ปลายทาง (ช่วงที่ 2/2)', '🚗 On board • Heading to destination (2/2)')
+          : tr('🚀 กำลังนำส่งอาหารให้คุณ', '🚀 Rider is delivering your order')
+        : tr('🏁 เดินทางถึงจุดหมายเรียบร้อยแล้ว', '🏁 Arrived at destination')
     }</span>
   </div>
   <div id="floating-eta" class="gmap-floating-eta"></div>
@@ -646,6 +663,7 @@ export function RealTimeRiderMap({
     var activePhase = '${activePhase}';
     var isRide = ${isRideOrder ? 'true' : 'false'};
     var isCarMode = ${isCar ? 'true' : 'false'};
+    var isEnLang = ${isEn ? 'true' : 'false'};
     var hasRiderAssigned = ${hasRiderAssigned ? 'true' : 'false'};
     var pickupLabelText = ${pickupLabelJson};
     var dropLabelText = ${dropLabelJson};
@@ -689,7 +707,7 @@ export function RealTimeRiderMap({
     var map = L.map('map', { zoomControl: false, maxZoom: 19 }).setView(realRider, 16);
 
     // Genuine Google Maps Thai Roadmap Tile Layer + automatic OSM error fallback
-    var googleTiles = L.tileLayer('https://mt{s}.google.com/vt/lyrs=m&x={x}&y={y}&z={z}&hl=th', {
+    var googleTiles = L.tileLayer('https://mt{s}.google.com/vt/lyrs=m&x={x}&y={y}&z={z}' + (isEnLang ? '&hl=en' : '&hl=th'), {
       maxZoom: 19,
       subdomains: ['0', '1', '2', '3'],
       attribution: '© Google Maps'
@@ -926,15 +944,17 @@ export function RealTimeRiderMap({
       var distKmText = (safeDistM / 1000).toFixed(safeDistM >= 1000 ? 1 : 2);
       var etaMin = safeDistM <= 40 ? 0 : Math.max(1, Math.round((durS || safeDistM / 7.5) / 60));
       var durText = activePhase === 'arrived'
-        ? 'ถึงจุดหมายแล้ว'
+        ? (isEnLang ? 'Arrived' : 'ถึงจุดหมายแล้ว')
         : safeDistM <= 40
-        ? 'อยู่ใกล้จุดหมายแล้ว'
+        ? (isEnLang ? 'Almost here' : 'อยู่ใกล้จุดหมายแล้ว')
         : etaMin >= 60
-        ? Math.floor(etaMin / 60) + ' ชม.' + (etaMin % 60 > 0 ? ' ' + (etaMin % 60) + ' นาที' : '')
-        : etaMin + ' นาที';
+        ? (isEnLang
+            ? Math.floor(etaMin / 60) + ' hr' + (etaMin % 60 > 0 ? ' ' + (etaMin % 60) + ' min' : '')
+            : Math.floor(etaMin / 60) + ' ชม.' + (etaMin % 60 > 0 ? ' ' + (etaMin % 60) + ' นาที' : ''))
+        : (isEnLang ? etaMin + ' min' : etaMin + ' นาที');
       var innerHtml = '<div class="gmap-route-top">' + buildVehicleCalloutSvg() +
         '<span class="gmap-route-time">' + durText + '</span></div>' +
-        '<div class="gmap-route-meta">' + distKmText + ' กม. • เส้นทางสั้นที่สุด</div>';
+        '<div class="gmap-route-meta">' + distKmText + (isEnLang ? ' km • Shortest route' : ' กม. • เส้นทางสั้นที่สุด') + '</div>';
 
       if (safeDistM >= 60 && roadWaypoints && roadWaypoints.length >= 2) {
         if (floatingEl) floatingEl.style.display = 'none';
@@ -1251,6 +1271,8 @@ export function RealTimeRiderMap({
     pickupAddress,
     dropAddress,
     vehicleType,
+    language,
+    tr,
   ]);
 
   const handleWebViewMessage = (msg: any) => {
@@ -1298,32 +1320,51 @@ export function RealTimeRiderMap({
     const statusHeadline =
       stLower === 'delivering' || stLower === 'picked_up'
         ? isRideOrder
-          ? '🚗 คนขับกำลังนำส่งคุณสู่จุดหมาย'
-          : '🛵 ไรเดอร์กำลังนำส่งอาหารมาหาคุณ'
+          ? tr('🚗 คนขับกำลังนำส่งคุณสู่จุดหมาย', '🚗 Driver is taking you to your destination')
+          : tr('🛵 ไรเดอร์กำลังนำส่งอาหารมาหาคุณ', '🛵 Rider is on the way with your order')
         : stLower === 'rider_assigned'
         ? isPassengerRide
-          ? '🚗 คนขับรับงานแล้ว กำลังมารับคุณ'
-          : '🛵 ไรเดอร์กำลังเดินทางไปรับอาหารที่ร้าน'
+          ? tr('🚗 คนขับรับงานแล้ว กำลังมารับคุณ', '🚗 Driver accepted and is heading to you')
+          : tr('🛵 ไรเดอร์กำลังเดินทางไปรับอาหารที่ร้าน', '🛵 Rider is heading to the restaurant')
         : stLower === 'ready_for_pickup'
-        ? '🍱 อาหารทำเสร็จแล้ว กำลังรอไรเดอร์เข้ารับ'
+        ? tr('🍱 อาหารทำเสร็จแล้ว กำลังรอไรเดอร์เข้ารับ', '🍱 Food is ready, waiting for rider pick-up')
         : stLower === 'merchant_accepted' || stLower === 'preparing'
-        ? '👨‍🍳 ร้านกำลังจัดเตรียมอาหารของคุณ'
-        : '📩 ส่งคำสั่งซื้อแล้ว กำลังรอร้านยืนยัน';
+        ? tr('👨‍🍳 ร้านกำลังจัดเตรียมอาหารของคุณ', '👨‍🍳 Restaurant is preparing your order')
+        : tr('📩 ส่งคำสั่งซื้อแล้ว กำลังรอร้านยืนยัน', '📩 Order sent, waiting for store confirmation');
 
     const distText =
       revealState.straightDistM !== null
         ? revealState.straightDistM >= 1000
-          ? `~${(revealState.straightDistM / 1000).toFixed(1)} กม.`
-          : `~${Math.round(revealState.straightDistM)} ม.`
+          ? tr(
+              `~${(revealState.straightDistM / 1000).toFixed(1)} กม.`,
+              `~${(revealState.straightDistM / 1000).toFixed(1)} km`
+            )
+          : tr(
+              `~${Math.round(revealState.straightDistM)} ม.`,
+              `~${Math.round(revealState.straightDistM)} m`
+            )
         : null;
     const etaText =
       revealState.etaMin !== null
-        ? `ประมาณ ${Math.max(1, Math.ceil(revealState.etaMin))} นาที`
+        ? tr(
+            `ประมาณ ${Math.max(1, Math.ceil(revealState.etaMin))} นาที`,
+            `~${Math.max(1, Math.ceil(revealState.etaMin))} min`
+          )
         : null;
 
     const steps = isPassengerRide
-      ? ['รับงาน', 'กำลังมารับ', 'กำลังเดินทาง', 'ใกล้ถึงแล้ว']
-      : ['ยืนยันร้าน', 'เตรียมอาหาร', 'กำลังนำส่ง', 'ใกล้ถึงแล้ว'];
+      ? [
+          tr('รับงาน', 'Accepted'),
+          tr('กำลังมารับ', 'Picking up'),
+          tr('กำลังเดินทาง', 'On trip'),
+          tr('ใกล้ถึงแล้ว', 'Arriving'),
+        ]
+      : [
+          tr('ยืนยันร้าน', 'Confirmed'),
+          tr('เตรียมอาหาร', 'Preparing'),
+          tr('กำลังนำส่ง', 'On the way'),
+          tr('ใกล้ถึงแล้ว', 'Arriving'),
+        ];
 
     return (
       <View style={styles.proximityStatusCard}>
@@ -1345,15 +1386,21 @@ export function RealTimeRiderMap({
               <View style={styles.proximityMetricRow}>
                 <View style={styles.proximityMetricBadge}>
                   <Text style={styles.proximityMetricText}>
-                    📍 ห่างจากคุณ {distText} • {etaText}
+                    {tr(`📍 ห่างจากคุณ ${distText} • ${etaText}`, `📍 ${distText} away • ${etaText}`)}
                   </Text>
                 </View>
               </View>
             ) : (
               <Text style={styles.proximitySub}>
                 {revealState.shouldTrack
-                  ? 'กำลังคำนวณระยะทางจริงจากพิกัด GPS ไรเดอร์...'
-                  : 'ระบบจะอัปเดตสถานะให้อัตโนมัติทุกขั้นตอน'}
+                  ? tr(
+                      'กำลังคำนวณระยะทางจริงจากพิกัด GPS ไรเดอร์...',
+                      'Calculating live distance from rider GPS...'
+                    )
+                  : tr(
+                      'ระบบจะอัปเดตสถานะให้อัตโนมัติทุกขั้นตอน',
+                      'Status updates automatically at every step'
+                    )}
               </Text>
             )}
           </View>
@@ -1394,7 +1441,10 @@ export function RealTimeRiderMap({
 
         <View style={styles.proximityAutoRevealHint}>
           <Text style={styles.proximityAutoRevealHintText}>
-            🗺️ แผนที่สดพร้อมรูปรถไรเดอร์จะเด้งแสดงอัตโนมัติเมื่อเข้าใกล้ ≤ {CUSTOMER_MAP_REVEAL_ETA_MIN} นาที หรือ ≤ {CUSTOMER_MAP_REVEAL_DISTANCE_M} เมตร
+            {tr(
+              `🗺️ แผนที่สดพร้อมรูปรถไรเดอร์จะเด้งแสดงอัตโนมัติเมื่อเข้าใกล้ ≤ ${CUSTOMER_MAP_REVEAL_ETA_MIN} นาที หรือ ≤ ${CUSTOMER_MAP_REVEAL_DISTANCE_M} เมตร`,
+              `🗺️ Live map & rider icon pop up automatically within ≤ ${CUSTOMER_MAP_REVEAL_ETA_MIN} min or ≤ ${CUSTOMER_MAP_REVEAL_DISTANCE_M} m`
+            )}
           </Text>
         </View>
       </View>
@@ -1415,7 +1465,8 @@ export function RealTimeRiderMap({
       <View style={styles.approachingBadgePill}>
         <View style={styles.livePulseDot} />
         <Text style={styles.approachingBadgeText}>
-          {vehicleType === 'car' ? '🚗' : '🛵'} ใกล้ถึงแล้ว • ติดตามสด
+          {vehicleType === 'car' ? '🚗' : '🛵'}{' '}
+          {tr('ใกล้ถึงแล้ว • ติดตามสด', 'Approaching • Live')}
         </Text>
       </View>
 
@@ -1430,7 +1481,7 @@ export function RealTimeRiderMap({
             } catch {}
           }}
           activeOpacity={0.85}
-          accessibilityLabel="ตามตำแหน่งไรเดอร์"
+          accessibilityLabel={tr('ตามตำแหน่งไรเดอร์', 'Follow rider')}
         >
           <Text style={{ fontSize: 15 }}>🎯</Text>
         </TouchableOpacity>
@@ -1443,7 +1494,7 @@ export function RealTimeRiderMap({
             } catch {}
           }}
           activeOpacity={0.85}
-          accessibilityLabel="ดูภาพรวมร้าน-ไรเดอร์-จุดส่ง"
+          accessibilityLabel={tr('ดูภาพรวมร้าน-ไรเดอร์-จุดส่ง', 'Fit all pins')}
         >
           <Text style={{ fontSize: 15 }}>🛣️</Text>
         </TouchableOpacity>
@@ -1451,7 +1502,9 @@ export function RealTimeRiderMap({
           style={[styles.customerMapBtn, isExpanded && styles.customerMapBtnActive]}
           onPress={() => setIsExpanded((prev) => !prev)}
           activeOpacity={0.85}
-          accessibilityLabel={isExpanded ? 'ย่อแผนที่' : 'ขยายแผนที่'}
+          accessibilityLabel={
+            isExpanded ? tr('ย่อแผนที่', 'Collapse map') : tr('ขยายแผนที่', 'Expand map')
+          }
         >
           <Text style={{ fontSize: 14 }}>{isExpanded ? '↙' : '⛶'}</Text>
         </TouchableOpacity>
@@ -1463,9 +1516,11 @@ export function RealTimeRiderMap({
         activeOpacity={0.85}
         onPress={() => {
           showAlert(
-            'พิกัด GPS สดจากระบบ',
-            `ละติจูด: ${deviceGps.lat.toFixed(6)}\nลองจิจูด: ${deviceGps.lng.toFixed(6)}${
-              deviceGps.accuracy ? `\nความแม่นยำ: ±${deviceGps.accuracy} เมตร` : ''
+            tr('พิกัด GPS สดจากระบบ', 'Live Rider GPS Coordinates'),
+            `${tr('ละติจูด', 'Latitude')}: ${deviceGps.lat.toFixed(6)}\n${tr('ลองจิจูด', 'Longitude')}: ${deviceGps.lng.toFixed(6)}${
+              deviceGps.accuracy
+                ? `\n${tr('ความแม่นยำ', 'Accuracy')}: ±${deviceGps.accuracy} ${tr('เมตร', 'm')}`
+                : ''
             }`
           );
         }}
@@ -1473,14 +1528,17 @@ export function RealTimeRiderMap({
         <View style={styles.livePulseDot} />
         <Text style={styles.liveGpsText}>
           {activePhase === 'arrived'
-            ? 'ไรเดอร์ถึงจุดหมายแล้ว'
+            ? tr('ไรเดอร์ถึงจุดหมายแล้ว', 'Rider arrived')
             : !hasRiderAssigned
-            ? 'กำลังรอไรเดอร์รับงาน...'
+            ? tr('กำลังรอไรเดอร์รับงาน...', 'Waiting for rider...')
             : liveMetrics.distM !== null && liveMetrics.distM <= 40
-            ? 'อัปเดตสด • ไรเดอร์อยู่ใกล้จุดหมายแล้ว'
+            ? tr('อัปเดตสด • ไรเดอร์อยู่ใกล้จุดหมายแล้ว', 'Live • Rider is almost here')
             : liveMetrics.distM !== null && liveMetrics.etaMin !== null
-            ? `อัปเดตสด • เหลือ ${(liveMetrics.distM / 1000).toFixed(liveMetrics.distM >= 1000 ? 1 : 2)} กม. (~${liveMetrics.etaMin} นาที)`
-            : 'อัปเดตพิกัดไรเดอร์สด'}
+            ? tr(
+                `อัปเดตสด • เหลือ ${(liveMetrics.distM / 1000).toFixed(liveMetrics.distM >= 1000 ? 1 : 2)} กม. (~${liveMetrics.etaMin} นาที)`,
+                `Live • ${(liveMetrics.distM / 1000).toFixed(liveMetrics.distM >= 1000 ? 1 : 2)} km left (~${liveMetrics.etaMin} min)`
+              )
+            : tr('อัปเดตพิกัดไรเดอร์สด', 'Live rider GPS')}
         </Text>
       </TouchableOpacity>
     </View>

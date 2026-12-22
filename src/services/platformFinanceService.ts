@@ -6,6 +6,11 @@ import {
 import { supabase } from '../lib/supabase';
 import type { SuperAdminZoneFilter } from '../types/database.types';
 import { DemoStore, type DemoOrder } from './demoStore';
+import {
+  DEFAULT_DIVIDEND_POLICY,
+  type DividendVatMode,
+  roundBaht,
+} from '../utils/investorDividendRules';
 import { WithdrawalService, type WithdrawalRequest } from './withdrawalService';
 
 export interface AnnualFinanceSummary {
@@ -55,7 +60,7 @@ export interface PayoutTransactionItem {
   amount: number;
   transfer_reference: string;
   transfer_at: string;
-  status: 'paid' | 'pending';
+  status: 'paid' | 'pending' | 'accrued_wallet' | 'settled_cash';
   type_label: string;
   order_no?: string;
   gross_amount?: number;
@@ -112,6 +117,60 @@ if (operationalYears.length === 0) operationalYears.push(DUMRI_START_YEAR_CE);
 export const PlatformFinanceService = {
   CURRENT_YEAR: activeFiscalYear,
   AVAILABLE_YEARS: operationalYears,
+  _vatPolicyCache: null as { vat_mode: DividendVatMode; vat_rate_percent: number; fetchedAt: number } | null,
+
+  async getVatPolicy(): Promise<{ vat_mode: DividendVatMode; vat_rate_percent: number }> {
+    const now = Date.now();
+    if (this._vatPolicyCache && now - this._vatPolicyCache.fetchedAt < 60_000) {
+      return {
+        vat_mode: this._vatPolicyCache.vat_mode,
+        vat_rate_percent: this._vatPolicyCache.vat_rate_percent,
+      };
+    }
+    try {
+      const { data } = await supabase
+        .from('dividend_policy_settings')
+        .select('vat_mode, vat_rate_percent')
+        .eq('id', 1)
+        .maybeSingle();
+      if (data) {
+        const mode: DividendVatMode = data.vat_mode === 'exclusive' ? 'exclusive' : 'inclusive';
+        const rate =
+          data.vat_rate_percent !== null && data.vat_rate_percent !== undefined
+            ? Math.max(0, Number(data.vat_rate_percent) || 0)
+            : DEFAULT_DIVIDEND_POLICY.vat_rate_percent;
+        this._vatPolicyCache = { vat_mode: mode, vat_rate_percent: rate, fetchedAt: now };
+        return { vat_mode: mode, vat_rate_percent: rate };
+      }
+    } catch {}
+    return {
+      vat_mode: DEFAULT_DIVIDEND_POLICY.vat_mode,
+      vat_rate_percent: DEFAULT_DIVIDEND_POLICY.vat_rate_percent,
+    };
+  },
+
+  computeVatSplit(
+    grossRevenue: number,
+    vatMode: DividendVatMode,
+    vatRatePercent: number
+  ): { tax_amount: number; net_revenue: number } {
+    const gross = Math.max(0, roundBaht(grossRevenue));
+    const rate = Math.max(0, Number(vatRatePercent) || 0);
+    if (vatMode === 'inclusive') {
+      const net = roundBaht(gross / (1 + rate / 100));
+      const tax = roundBaht(gross - net);
+      return { tax_amount: tax, net_revenue: net };
+    }
+    const tax = roundBaht(gross * (rate / 100));
+    const net = roundBaht(gross - tax);
+    return { tax_amount: tax, net_revenue: net };
+  },
+
+  getBangkokYear(isoOrTs?: string | number | null): number {
+    const ms = isoOrTs ? new Date(isoOrTs).getTime() : Date.now();
+    const validMs = Number.isFinite(ms) ? ms : Date.now();
+    return new Date(validMs + 7 * 3600 * 1000).getUTCFullYear();
+  },
 
   /**
    * Get list of fiscal years available for audit (starts from 2569 upwards)
@@ -140,38 +199,88 @@ export const PlatformFinanceService = {
   ): Promise<DemoOrder[]> {
     let completedOrders: DemoOrder[] = [];
 
-    // 1. Authoritative: Fetch directly from Supabase Cloud orders table
+    // 1. Authoritative: Paginate directly from Supabase Cloud orders table (no 1,000-row cap)
+    let fetchedFromCloud = false;
     try {
-      const { data: dbOrders, error: dbErr } = await supabase
-        .from('orders')
-        .select('*')
-        .eq('status', 'delivered');
+      const pageSize = 1000;
+      const maxRows = 25000;
+      const allDbOrders: any[] = [];
+      let offset = 0;
 
-      if (!dbErr && Array.isArray(dbOrders)) {
-        completedOrders = dbOrders
+      while (offset < maxRows) {
+        const { data: pageRows, error: dbErr } = await supabase
+          .from('orders')
+          .select('*')
+          .eq('status', 'delivered')
+          .neq('payment_status', 'refunded')
+          .order('id', { ascending: true })
+          .range(offset, offset + pageSize - 1);
+
+        if (dbErr) {
+          throw dbErr;
+        }
+        fetchedFromCloud = true;
+        if (!Array.isArray(pageRows) || pageRows.length === 0) {
+          break;
+        }
+        allDbOrders.push(...pageRows);
+        if (pageRows.length < pageSize) {
+          break;
+        }
+        offset += pageSize;
+      }
+
+      if (fetchedFromCloud) {
+        completedOrders = allDbOrders
           .filter((dbo: any) => {
+            if (dbo.gp_excluded === true) return false;
+            if (dbo.payment_status === 'refunded') return false;
+            if (dbo.payment_method !== 'cash' && dbo.payment_status && dbo.payment_status !== 'paid') {
+              return false;
+            }
             if (year) {
-              const ordYear = new Date(dbo.delivered_at || dbo.placed_at || dbo.created_at || Date.now()).getFullYear();
+              const ordYear = this.getBangkokYear(dbo.delivered_at || dbo.placed_at || dbo.created_at);
               if (ordYear !== year) return false;
             }
             return true;
           })
           .map((dbo: any) => {
+            const svcType = dbo.service_type || 'food';
+            const isFood = svcType === 'food';
             const sub = Number(dbo.subtotal) || 0;
-            const gpPct = dbo.gp_percent !== null && dbo.gp_percent !== undefined ? Number(dbo.gp_percent) : 5;
-            const gpAmt = dbo.gp_amount !== null && dbo.gp_amount !== undefined ? Number(dbo.gp_amount) : Number(((sub * gpPct) / 100).toFixed(2));
-            const cFee = dbo.platform_fee !== null && dbo.platform_fee !== undefined ? Number(dbo.platform_fee) : 2;
-            const mFee = dbo.merchant_platform_fee !== null && dbo.merchant_platform_fee !== undefined ? Number(dbo.merchant_platform_fee) : 2;
-            const mPay = dbo.merchant_payout !== null && dbo.merchant_payout !== undefined
-              ? Number(dbo.merchant_payout)
-              : Math.max(0, Number((sub - gpAmt - mFee).toFixed(2)));
+            const gpPct =
+              dbo.gp_percent !== null && dbo.gp_percent !== undefined
+                ? Number(dbo.gp_percent)
+                : isFood
+                  ? 5
+                  : 0;
+            const gpAmt =
+              dbo.gp_amount !== null && dbo.gp_amount !== undefined
+                ? Number(dbo.gp_amount)
+                : Number(((sub * gpPct) / 100).toFixed(2));
+            const cFee =
+              dbo.platform_fee !== null && dbo.platform_fee !== undefined
+                ? Number(dbo.platform_fee)
+                : isFood
+                  ? 2
+                  : 0;
+            const mFee =
+              dbo.merchant_platform_fee !== null && dbo.merchant_platform_fee !== undefined
+                ? Number(dbo.merchant_platform_fee)
+                : isFood
+                  ? 2
+                  : 0;
+            const mPay =
+              dbo.merchant_payout !== null && dbo.merchant_payout !== undefined
+                ? Number(dbo.merchant_payout)
+                : Math.max(0, Number((sub - gpAmt - mFee).toFixed(2)));
             return {
               id: dbo.id,
               order_no: dbo.order_no || `DMR-${this.CURRENT_YEAR}-${dbo.id}`,
               customer_id: dbo.customer_id,
               merchant_id: dbo.merchant_id,
               rider_id: dbo.rider_id,
-              order_type: dbo.service_type || 'food',
+              order_type: svcType,
               delivery_mode: dbo.delivery_mode === 'pickup' ? 'pickup' : 'delivery',
               shop_name: dbo.pickup_address || 'ร้านอาหารพาร์ทเนอร์',
               shop_address: dbo.pickup_address || 'ที่อยู่ร้านค้า',
@@ -196,21 +305,21 @@ export const PlatformFinanceService = {
               completed_at: dbo.delivered_at || new Date().toISOString(),
             } as DemoOrder;
           });
-
       }
     } catch (err: any) {
       console.warn('Supabase completed orders fetch error:', err?.message);
     }
 
     // 2. Offline fallback only if Supabase was completely unreachable
-    if (completedOrders.length === 0) {
+    if (!fetchedFromCloud && completedOrders.length === 0) {
       try {
         const demoOrders = await DemoStore.getOrders();
         completedOrders = demoOrders.filter(
           (o) =>
             o.status === 'delivered' &&
+            o.payment_status !== 'refunded' &&
             (o.payment_status === 'paid' || o.payment_method === 'cash') &&
-            (!year || new Date(o.completed_at || o.placed_at || Date.now()).getFullYear() === year)
+            (!year || this.getBangkokYear(o.completed_at || o.placed_at) === year)
         );
       } catch {}
     }
@@ -257,7 +366,11 @@ export const PlatformFinanceService = {
         ? Number(o.gp_amount)
         : Number(((gmv * gpPct) / 100).toFixed(2));
       const customerFee = o.platform_fee !== null && o.platform_fee !== undefined ? Number(o.platform_fee) : 0;
-      const merchantFee = isRide ? 0 : (Number(o.merchant_platform_fee) || 0);
+      const merchantFee = isRide
+        ? 0
+        : o.merchant_platform_fee !== null && o.merchant_platform_fee !== undefined
+          ? Number(o.merchant_platform_fee)
+          : 0;
       const fee = customerFee + merchantFee;
       const mPayout = isRide
         ? 0
@@ -281,11 +394,13 @@ export const PlatformFinanceService = {
 
     // Gross revenue = GP + Customer System Fee + Merchant System Fee
     const gross_revenue = Number((total_gp_amount + total_platform_fee).toFixed(2));
-    const tax_rate_percent = 7;
-    // Automatic 7% VAT reserve calculation
-    const tax_amount = Number(((gross_revenue * tax_rate_percent) / 100).toFixed(2));
-    // Net revenue = Gross revenue - 7% tax reserve
-    const net_revenue = Number((gross_revenue - tax_amount).toFixed(2));
+    const vatPolicy = await this.getVatPolicy();
+    const tax_rate_percent = vatPolicy.vat_rate_percent;
+    const { tax_amount, net_revenue } = this.computeVatSplit(
+      gross_revenue,
+      vatPolicy.vat_mode,
+      tax_rate_percent
+    );
 
     let claims_loss_total = 0;
     try {
@@ -350,6 +465,7 @@ export const PlatformFinanceService = {
     const completedOrders = await this.getLiveCompletedOrders(year, zoneFilter);
     if (completedOrders.length === 0) return [];
 
+    const vatPolicy = await this.getVatPolicy();
     const entries: FinanceLedgerEntry[] = [];
     completedOrders.forEach((o, index) => {
       const isRide = o.order_type === 'ride';
@@ -359,11 +475,18 @@ export const PlatformFinanceService = {
         ? Number(o.gp_amount)
         : Number(((gmv * gpPct) / 100).toFixed(2));
       const customerFee = o.platform_fee !== null && o.platform_fee !== undefined ? Number(o.platform_fee) : 0;
-      const merchantFee = isRide ? 0 : (Number(o.merchant_platform_fee) || 0);
+      const merchantFee = isRide
+        ? 0
+        : o.merchant_platform_fee !== null && o.merchant_platform_fee !== undefined
+          ? Number(o.merchant_platform_fee)
+          : 0;
       const fee = customerFee + merchantFee;
       const gross = Number((gp + fee).toFixed(2));
-      const tax = Number(((gross * 7) / 100).toFixed(2));
-      const net = Number((gross - tax).toFixed(2));
+      const { tax_amount: tax, net_revenue: net } = this.computeVatSplit(
+        gross,
+        vatPolicy.vat_mode,
+        vatPolicy.vat_rate_percent
+      );
       const time = o.completed_at || o.placed_at || new Date().toISOString();
 
       // 1. App Revenue Entry
@@ -600,9 +723,39 @@ export const PlatformFinanceService = {
       console.warn('PlatformFinance live payout profile fetch warning:', e);
     }
 
+    const remainingTransferredPool = new Map<string, number>();
+    try {
+      const allWithdrawals = await WithdrawalService.getAllRequests();
+      allWithdrawals
+        .filter((w) => w.status === 'completed')
+        .forEach((w) => {
+          const key = `${w.requester_type}:${w.requester_id}`;
+          remainingTransferredPool.set(
+            key,
+            Number(((remainingTransferredPool.get(key) || 0) + (Number(w.amount) || 0)).toFixed(2))
+          );
+        });
+    } catch {}
+
+    const consumeTransferredStatus = (
+      type: 'merchant' | 'rider',
+      recipientId: number,
+      amount: number
+    ): 'paid' | 'accrued_wallet' => {
+      if (recipientId <= 0 || amount <= 0) return 'accrued_wallet';
+      const key = `${type}:${recipientId}`;
+      const avail = remainingTransferredPool.get(key) || 0;
+      if (avail + 0.01 >= amount) {
+        remainingTransferredPool.set(key, Math.max(0, Number((avail - amount).toFixed(2))));
+        return 'paid';
+      }
+      return 'accrued_wallet';
+    };
+
     completedOrders.forEach((o) => {
       const isPickup = o.delivery_mode === 'pickup';
       const isRide = (o as any).order_type === 'ride';
+      const isCashOrder = o.payment_method === 'cash';
       const gmv = isRide ? 0 : (Number(o.subtotal) || 0);
       const gpPct =
         o.gp_percent !== null && o.gp_percent !== undefined
@@ -614,13 +767,18 @@ export const PlatformFinanceService = {
         o.gp_amount !== null && o.gp_amount !== undefined
           ? Number(o.gp_amount)
           : Number(((gmv * gpPct) / 100).toFixed(2));
+      const mFee = isRide
+        ? 0
+        : o.merchant_platform_fee !== null && o.merchant_platform_fee !== undefined
+          ? Number(o.merchant_platform_fee)
+          : 0;
       const mPayout = isRide
         ? 0
         : o.merchant_payout !== null &&
             o.merchant_payout !== undefined &&
             Number.isFinite(Number(o.merchant_payout))
           ? Number(o.merchant_payout)
-          : Number(Math.max(0, gmv - gp - (Number(o.merchant_platform_fee) || 0)).toFixed(2));
+          : Number(Math.max(0, gmv - gp - mFee).toFixed(2));
       const rPayout = isPickup
         ? 0
         : o.rider_payout !== null &&
@@ -635,9 +793,9 @@ export const PlatformFinanceService = {
       const mBank = mId > 0 ? liveMerchantMap.get(mId) : undefined;
       const rProfile = rId > 0 ? liveRiderMap.get(rId) : undefined;
 
-      // 1. Exact Merchant Payout Item (only for food orders with a merchant)
-      const mFee = Number(o.merchant_platform_fee) || 2;
+      // 1. Exact Merchant Payout Item (only for orders with a merchant)
       if (!isRide && (mId > 0 || gmv > 0)) {
+        const merchantStatus = consumeTransferredStatus('merchant', mId, mPayout);
         list.push({
           id: `live_order_m_${o.id}`,
           recipient_type: 'merchant',
@@ -650,12 +808,15 @@ export const PlatformFinanceService = {
           gross_amount: Number(gmv.toFixed(2)),
           deduction_gp: Number(gp.toFixed(2)),
           deduction_fee: Number(mFee.toFixed(2)),
-          transfer_reference: `TXN-${this.CURRENT_YEAR}-M${o.id}-${o.order_no || String(o.id)}`,
+          transfer_reference: `ORD-${this.CURRENT_YEAR}-M${o.id}-${o.order_no || String(o.id)}`,
           transfer_at: time,
-          status: 'paid',
+          status: merchantStatus,
           type_label: `ค่าอาหารสุทธิ (หัก GP ${gpPct}% & ค่าระบบร้านค้า ${mFee}฿)`,
           order_no: o.order_no,
-          note: `โอนค่าอาหารสุทธิ ออเดอร์ #${o.order_no || o.id} ยอดขาย ${gmv.toLocaleString()} ฿ (หัก GP ${gp} ฿ และค่าระบบร้านค้า ${mFee} ฿)`,
+          note:
+            merchantStatus === 'paid'
+              ? `โอนเงินเข้าบัญชีตามคำขอถอนแล้ว ออเดอร์ #${o.order_no || o.id} ยอดขาย ${gmv.toLocaleString()} ฿ (หัก GP ${gp} ฿ และค่าระบบร้านค้า ${mFee} ฿)`
+              : `ยอดสุทธิสะสมเข้ากระเป๋าร้านค้า (รอแจ้งถอนตามรอบ T+1) ออเดอร์ #${o.order_no || o.id} ยอดขาย ${gmv.toLocaleString()} ฿`,
         });
       }
 
@@ -667,6 +828,9 @@ export const PlatformFinanceService = {
             ? `ไรเดอร์ ID #${rId} (${rProfile.vehicle})`
             : `ไรเดอร์ ID #${rId}`
           : '';
+        const riderStatus = isCashOrder
+          ? 'settled_cash'
+          : consumeTransferredStatus('rider', rId, rPayout);
         list.push({
           id: `live_order_r_${o.id}`,
           recipient_type: 'rider',
@@ -679,14 +843,16 @@ export const PlatformFinanceService = {
           gross_amount: Number(rPayout.toFixed(2)),
           deduction_gp: 0,
           bonus: 0,
-          transfer_reference: `TXN-${this.CURRENT_YEAR}-R${o.id}-${o.order_no || String(o.id)}`,
+          transfer_reference: `ORD-${this.CURRENT_YEAR}-R${o.id}-${o.order_no || String(o.id)}`,
           transfer_at: time,
-          status: 'paid',
+          status: riderStatus,
           type_label: isRide ? 'ค่าโดยสารรับ-ส่ง (100% เต็ม ไม่หัก GP)' : 'ค่าจัดส่งอาหาร (100% เต็ม ไม่หัก GP)',
           order_no: o.order_no,
-          note: isRide
-            ? `โอนค่าโดยสาร 100% เรียกรถ #${o.order_no || o.id} ระยะทาง ${o.distance_km} กม.`
-            : `โอนค่าจัดส่ง 100% ออเดอร์ #${o.order_no || o.id} ระยะทาง ${o.distance_km} กม.`,
+          note: isCashOrder
+            ? `ไรเดอร์รับค่าส่งเงินสดหน้างานครบ 100% แล้ว ออเดอร์ #${o.order_no || o.id} (${o.distance_km} กม.)`
+            : riderStatus === 'paid'
+              ? `โอนเงินเข้าบัญชีตามคำขอถอนแล้ว ออเดอร์ #${o.order_no || o.id} (${o.distance_km} กม.)`
+              : `ยอดค่าส่งสะสมเข้ากระเป๋ารายได้ไรเดอร์ (รอแจ้งถอนหรือโยกเข้ากระเป๋าเติมเงิน) ออเดอร์ #${o.order_no || o.id}`,
         });
       }
     });

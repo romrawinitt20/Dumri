@@ -165,22 +165,36 @@ export default function MerchantSettingsScreen() {
       setShopAddress(resolvedAddr);
       setAvatarUrl(profRes.avatarUrl || profRes.profile.cover_url || null);
 
-      const [branchRows, staffRows, resolvedTier, changeReqs] = await Promise.all([
+      const [branchRows, staffRows, resolvedTier, changeReqs, savedVoiceOn] = await Promise.all([
         MerchantStaffService.getBranches(merchantId, resolvedName, resolvedAddr),
         MerchantStaffService.getStaffList(merchantId),
         PlatformSettingsService.resolveMerchantEffectiveTier(merchantId),
         MerchantProfileService.getMyChangeRequests(merchantId).catch(() => []),
+        OrderVoiceAlertService.isMerchantVoiceEnabled(),
       ]);
       setBranches(branchRows);
       setStaffList(staffRows);
       setEffectiveTier(resolvedTier);
       setMyChangeRequests(changeReqs);
+      setVoiceEnabled(savedVoiceOn);
 
       const curBranch =
         branchRows.find((b) => b.id === session.activeBranchId) || branchRows[0];
+      const profilePrep = Number(profRes.profile.prep_time_min || 0);
+      const profileAutoAccept = (profRes.profile as any)?.auto_accept_orders;
       if (curBranch) {
-        setAutoAccept(curBranch.auto_accept_orders);
-        setPrepMinInput(String(clampMerchantPrepMinutes(curBranch.prep_time_min)));
+        setAutoAccept(
+          typeof profileAutoAccept === 'boolean'
+            ? profileAutoAccept
+            : curBranch.auto_accept_orders
+        );
+        setPrepMinInput(
+          String(
+            clampMerchantPrepMinutes(
+              profilePrep > 0 ? profilePrep : curBranch.prep_time_min
+            )
+          )
+        );
       }
     } catch (e) {
       console.warn('Settings load warning:', e);
@@ -203,11 +217,16 @@ export default function MerchantSettingsScreen() {
     setSavingOrderSettings(true);
     try {
       const parsedMin = clampMerchantPrepMinutes(prepMinInput);
-      const updated = await MerchantStaffService.updateBranchOrderSettings(
-        merchantId,
-        activeBranch.id,
-        { auto_accept_orders: autoAccept, prep_time_min: parsedMin }
-      );
+      const [updated] = await Promise.all([
+        MerchantStaffService.updateBranchOrderSettings(
+          merchantId,
+          activeBranch.id,
+          { auto_accept_orders: autoAccept, prep_time_min: parsedMin }
+        ),
+        MerchantProfileService.updateDirectProfile(merchantId, {
+          prepTimeMin: parsedMin,
+        }).catch(() => {}),
+      ]);
       setPrepMinInput(String(parsedMin));
       setBranches(updated);
       setOrderSettingsVisible(false);
@@ -670,7 +689,13 @@ export default function MerchantSettingsScreen() {
                   แจ้งเตือนด้วยเสียงภาษาไทยทันทีเมื่อมีคำสั่งซื้อใหม่
                 </Text>
               </View>
-              <DumriSwitch value={voiceEnabled} onValueChange={setVoiceEnabled} />
+              <DumriSwitch
+                value={voiceEnabled}
+                onValueChange={(val) => {
+                  setVoiceEnabled(val);
+                  void OrderVoiceAlertService.setMerchantVoiceEnabled(val);
+                }}
+              />
             </View>
             <TouchableOpacity
               style={[styles.primaryBtn, { marginTop: 14 }]}

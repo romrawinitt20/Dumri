@@ -64,6 +64,16 @@ export default function CustomerProfileScreen() {
     lat: userCoords?.lat,
     lng: userCoords?.lng,
   });
+  const { enabled: rideEnabled } = useFeatureFlag('RIDE_SERVICE_ENABLED', {
+    addressText: userLocationName,
+    lat: userCoords?.lat,
+    lng: userCoords?.lng,
+  });
+  const { enabled: martEnabled } = useFeatureFlag('MART_SERVICE_ENABLED', {
+    addressText: userLocationName,
+    lat: userCoords?.lat,
+    lng: userCoords?.lng,
+  });
   const [activeModal, setActiveModal] = useState<'addresses' | 'payments' | 'settings' | 'rewards' | null>(null);
 
   const [nameInput, setNameInput] = useState(profile?.full_name || '');
@@ -735,10 +745,15 @@ export default function CustomerProfileScreen() {
               <View style={{ flex: 1 }}>
                 <Text style={styles.addressLabel}>{tr('ชำระเงินสดปลายทาง', 'Cash on Delivery')}</Text>
                 <Text style={styles.addressText}>
-                  {tr(
-                    'งานรับ-ส่งผู้โดยสารไม่จำกัดยอด • ส่งอาหารและส่งของไม่เกิน ฿500',
-                    'Unlimited for rides • Up to ฿500 for food & parcel delivery'
-                  )}
+                  {rideEnabled
+                    ? tr(
+                        'งานรับ-ส่งผู้โดยสารไม่จำกัดยอด • ส่งอาหารและส่งของไม่เกิน ฿500',
+                        'Unlimited for rides • Up to ฿500 for food & parcel delivery'
+                      )
+                    : tr(
+                        'สั่งอาหารและส่งพัสดุด่วนชำระเงินสดปลายทางได้ไม่เกิน ฿500',
+                        'Up to ฿500 for food & express parcel delivery'
+                      )}
                 </Text>
               </View>
             </View>
@@ -821,10 +836,18 @@ export default function CustomerProfileScreen() {
                 <Text style={styles.boldHighlight}>{tr('1 เหรียญดำริ', '1 DUMRI Coin')}</Text>
               </Text>
               <Text style={styles.coinRuleBullet}>
-                {tr('• รวมการใช้งานทุกบริการ ทั้ง ', '• Counts across all services: ')}
-                <Text style={styles.boldHighlight}>{tr('สั่งอาหาร (Food)', 'Food')}</Text>,{' '}
-                <Text style={styles.boldHighlight}>{tr('เรียกรถ (Ride)', 'Ride')}</Text>,{' '}
-                <Text style={styles.boldHighlight}>{tr('ซื้อของตลาดสด (Mart)', 'Fresh Mart')}</Text>{' '}
+                {tr('• รวมการใช้งานบริการที่เปิดให้บริการในพื้นที่ ทั้ง ', '• Counts across active services: ')}
+                <Text style={styles.boldHighlight}>{tr('สั่งอาหาร (Food)', 'Food')}</Text>
+                {rideEnabled ? (
+                  <>
+                    , <Text style={styles.boldHighlight}>{tr('เรียกรถ (Ride)', 'Ride')}</Text>
+                  </>
+                ) : null}
+                {martEnabled ? (
+                  <>
+                    , <Text style={styles.boldHighlight}>{tr('ซื้อของตลาดสด (Mart)', 'Fresh Mart')}</Text>
+                  </>
+                ) : null}{' '}
                 {tr('และ ', '& ')}
                 <Text style={styles.boldHighlight}>{tr('ส่งพัสดุด่วน (Express)', 'Express Parcel')}</Text>
               </Text>

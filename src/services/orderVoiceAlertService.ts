@@ -25,6 +25,7 @@ export const ALERT_REPEAT_COUNT = 5;
 export const ALERT_REPEAT_INTERVAL_MS = 2000;
 export const RIDER_READY_REPEAT_COUNT = 1;
 export const STORAGE_KEY_MERCHANT_IS_OPEN = 'dumri_merchant_is_open';
+export const STORAGE_KEY_MERCHANT_VOICE_ENABLED = 'dumri_merchant_voice_enabled_v1';
 export const STORAGE_KEY_RIDER_IS_ONLINE = 'dumri_rider_is_online';
 export const STORAGE_KEY_ALERT_VOLUME = 'dumri_order_alert_volume_v1';
 
@@ -536,6 +537,35 @@ export class OrderVoiceAlertService {
   }
 
   /**
+   * Check whether merchant spoken voice alert is enabled (defaults to true)
+   */
+  static async isMerchantVoiceEnabled(): Promise<boolean> {
+    try {
+      const raw = await AsyncStorage.getItem(STORAGE_KEY_MERCHANT_VOICE_ENABLED);
+      if (raw !== null) return raw !== 'false';
+      return true;
+    } catch {
+      return true;
+    }
+  }
+
+  /**
+   * Persist merchant spoken voice alert setting and stop active voice playback if muted
+   */
+  static async setMerchantVoiceEnabled(enabled: boolean): Promise<void> {
+    try {
+      await AsyncStorage.setItem(STORAGE_KEY_MERCHANT_VOICE_ENABLED, enabled ? 'true' : 'false');
+      if (!enabled) {
+        stopAlertSequence();
+      } else {
+        await this.primeAudioAndPermissions();
+      }
+    } catch (e) {
+      console.warn('Error saving merchant voice setting:', e);
+    }
+  }
+
+  /**
    * Check if rider is currently ONLINE (เปิดรับงาน)
    */
   static async isRiderOnline(): Promise<boolean> {
@@ -718,8 +748,11 @@ export class OrderVoiceAlertService {
 
     await setupBackgroundAudioAndChannel();
 
-    // 1. Play alert sequence (5 times, 2 seconds interval between each)
-    playAlertSequence(ALERT_REPEAT_COUNT, ALERT_REPEAT_INTERVAL_MS).catch(() => {});
+    // 1. Play alert sequence (5 times, 2 seconds interval) when voice alert is enabled
+    const voiceEnabled = await this.isMerchantVoiceEnabled();
+    if (voiceEnabled) {
+      playAlertSequence(ALERT_REPEAT_COUNT, ALERT_REPEAT_INTERVAL_MS).catch(() => {});
+    }
 
     // 3. Trigger native local / push notification (wakes up screen even if off)
     const orderNo = order.order_no || `#${order.id}`;
@@ -804,8 +837,11 @@ export class OrderVoiceAlertService {
 
     await setupBackgroundAudioAndChannel();
 
-    // 1. Play alert sequence (5 times, 2 seconds interval between each)
-    playAlertSequence(ALERT_REPEAT_COUNT, ALERT_REPEAT_INTERVAL_MS).catch(() => {});
+    // 1. Play alert sequence (5 times, 2 seconds interval) when voice alert is enabled
+    const voiceEnabled = await this.isMerchantVoiceEnabled();
+    if (voiceEnabled) {
+      playAlertSequence(ALERT_REPEAT_COUNT, ALERT_REPEAT_INTERVAL_MS).catch(() => {});
+    }
 
     // 3. Trigger native local / push notification (wakes up screen even if off)
     const orderNo = job.order_no || `#${job.id}`;

@@ -19,6 +19,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { pickImageWithSourceChoice } from '../../src/utils/imagePickerHelper';
 import { IMAGE_UPLOAD_SPECS } from '../../src/utils/imageCompression';
 import { useAuth } from '../../src/context/AuthContext';
+import { supabase } from '../../src/lib/supabase';
+import { OrderVoiceAlertService } from '../../src/services/orderVoiceAlertService';
 import { StorageUploadService } from '../../src/services/storageUploadService';
 import { FleetService } from '../../src/services/fleetService';
 import { DumriSwitch } from '../../src/components/DumriSwitch';
@@ -329,6 +331,37 @@ export default function RiderProfileScreen() {
     }
   };
 
+  const syncRiderOnlineStateLive = async (nextOnline: boolean): Promise<boolean> => {
+    if (!riderId) return false;
+    if (nextOnline && Platform.OS !== 'web') {
+      const state = await checkAlertReadiness('rider', riderId);
+      setReadinessState(state);
+      if (!state.isReadyToWork) {
+        setReadinessGateVisible(true);
+        return false;
+      }
+    }
+    setIsOnline(nextOnline);
+    try {
+      const { error: rpcErr } = await supabase.rpc('fn_rider_set_online', {
+        p_is_online: nextOnline,
+      });
+      if (rpcErr) {
+        await FleetService.setRiderOnlineStatus(riderId, nextOnline);
+      }
+    } catch {
+      await FleetService.setRiderOnlineStatus(riderId, nextOnline);
+    }
+    await OrderVoiceAlertService.setRiderOnline(nextOnline);
+    await AsyncStorage.setItem('dumri_rider_is_online', nextOnline ? 'true' : 'false');
+    await AsyncStorage.setItem('dumri_rider_tracking_active', nextOnline ? 'true' : 'false');
+    if (Platform.OS === 'web' && typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem('dumri_rider_is_online', nextOnline ? 'true' : 'false');
+      window.localStorage.setItem('dumri_rider_tracking_active', nextOnline ? 'true' : 'false');
+    }
+    return true;
+  };
+
   // 1. Save direct general store/rider info (มีผลทันที)
   const handleSaveGeneralInfo = async () => {
     if (!riderId) return;
@@ -341,6 +374,16 @@ export default function RiderProfileScreen() {
         return;
       }
 
+      if (isOnline && Platform.OS !== 'web') {
+        const state = await checkAlertReadiness('rider', riderId);
+        setReadinessState(state);
+        if (!state.isReadyToWork) {
+          setIsOnline(false);
+          setReadinessGateVisible(true);
+          return;
+        }
+      }
+
       const directInput: DirectRiderUpdateInput = {
         avatarUrl,
         vehicleModel: vehicleModel.trim(),
@@ -351,13 +394,7 @@ export default function RiderProfileScreen() {
       };
 
       await RiderProfileService.updateDirectProfile(riderId, directInput);
-      await AsyncStorage.setItem('dumri_rider_is_online', isOnline ? 'true' : 'false');
-      await AsyncStorage.setItem('dumri_rider_tracking_active', isOnline ? 'true' : 'false');
-      if (Platform.OS === 'web' && typeof window !== 'undefined' && window.localStorage) {
-        window.localStorage.setItem('dumri_rider_is_online', isOnline ? 'true' : 'false');
-        window.localStorage.setItem('dumri_rider_tracking_active', isOnline ? 'true' : 'false');
-      }
-      await FleetService.setRiderOnlineStatus(riderId, isOnline);
+      await syncRiderOnlineStateLive(isOnline);
       showAlert('บันทึกสำเร็จ', 'อัปเดตข้อมูลทั่วไป รูปโปรไฟล์ และสถานะรับงานเรียบร้อยแล้ว (มีผลทันที)');
       await loadData();
     } catch (err: any) {
@@ -624,7 +661,12 @@ export default function RiderProfileScreen() {
                 </Text>
               </View>
             </View>
-            <DumriSwitch value={isOnline} onValueChange={setIsOnline} />
+            <DumriSwitch
+              value={isOnline}
+              onValueChange={(val) => {
+                void syncRiderOnlineStateLive(val);
+              }}
+            />
           </View>
 
           {/* ขอบเขตการวิ่งงาน: ขับได้ทุกโซนทั่วประเทศ ไม่จำกัดพื้นที่ */}
@@ -1746,6 +1788,19 @@ export default function RiderProfileScreen() {
             );
           }
         }}
+      />
+      <AlertReadinessGateModal
+        visible={readinessGateVisible}
+        role="rider"
+        userId={riderId}
+        mode="blocking_toggle"
+        readiness={readinessState}
+        onReadinessChange={(next) => setReadinessState(next)}
+        onReadyContinue={() => {
+          setReadinessGateVisible(false);
+          void syncRiderOnlineStateLive(true);
+        }}
+        onDismiss={() => setReadinessGateVisible(false)}
       />
     </SafeAreaView>
   );

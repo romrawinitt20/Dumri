@@ -465,6 +465,41 @@ export async function markUserNotificationsRead(
 }
 
 /**
+ * Mark a single notification as read in Supabase & local AsyncStorage cache.
+ */
+export async function markSingleUserNotificationRead(
+  userId: number,
+  rawNotifId: string | number
+): Promise<void> {
+  const uid = Number(userId);
+  const idStr = String(rawNotifId || '').trim();
+  if (!Number.isFinite(uid) || uid <= 0 || !idStr) return;
+  const dbNumericId = idStr.startsWith('srv_') ? Number(idStr.slice(4)) : Number(idStr);
+  if (Number.isFinite(dbNumericId) && dbNumericId > 0) {
+    try {
+      await supabase
+        .from('notifications')
+        .update({ is_read: true })
+        .eq('user_id', uid)
+        .eq('id', dbNumericId);
+    } catch {}
+  }
+  try {
+    const key = `dumri_user_notifications_${uid}`;
+    const raw = await AsyncStorage.getItem(key);
+    if (raw) {
+      const list: UserNotificationItem[] = JSON.parse(raw);
+      if (Array.isArray(list)) {
+        const updated = list.map((item) =>
+          String(item.id) === idStr ? { ...item, is_read: true } : item
+        );
+        await AsyncStorage.setItem(key, JSON.stringify(updated));
+      }
+    }
+  } catch {}
+}
+
+/**
  * Count unread notifications in Supabase for a specific user.
  */
 export async function getUnreadNotificationCount(userId: number): Promise<number> {

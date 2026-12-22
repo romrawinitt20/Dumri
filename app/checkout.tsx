@@ -540,12 +540,14 @@ export default function CustomerCheckoutScreen() {
     try {
       isSubmittingOrderRef.current = true;
       setSubmittingOrder(true);
+      const cutleryPrefix = requestCutlery ? '[ขอรับช้อนส้อม]' : '[ไม่รับช้อนส้อม]';
+      const composedOrderNote = [cutleryPrefix, orderNote.trim()].filter(Boolean).join(' ');
       const orderId = await placeOrder(
         activeMerchantId,
         activeAddress?.id ?? 999999,
         toDBPayload(),
         effectivePaymentMethod,
-        orderNote.trim() || undefined,
+        composedOrderNote || undefined,
         deliveryMode,
         {
           discountAmount,
@@ -1022,7 +1024,33 @@ export default function CustomerCheckoutScreen() {
           </TouchableOpacity>
         )}
 
-        {/* Note for Rider / Restaurant */}
+        {/* Note for Rider / Restaurant + Cutlery Preference Badge */}
+        <View
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            backgroundColor: requestCutlery ? '#FEFCE8' : '#F0FDF4',
+            borderWidth: 1,
+            borderColor: requestCutlery ? '#FDE047' : '#BBF7D0',
+            borderRadius: 10,
+            paddingHorizontal: 12,
+            paddingVertical: 8,
+            marginTop: 10,
+            marginBottom: 4,
+          }}
+        >
+          <Text style={{ fontSize: 12.5, color: '#0F172A', ...makeFontStyle('700') }}>
+            {requestCutlery
+              ? tr('🍴 ขอรับช้อนส้อมพลาสติก', '🍴 Request plastic cutlery')
+              : tr('🌿 ไม่รับช้อนส้อม (ช่วยลดขยะพลาสติก)', '🌿 No plastic cutlery')}
+          </Text>
+          <TouchableOpacity onPress={() => router.push('/cart' as any)} activeOpacity={0.75}>
+            <Text style={{ fontSize: 12, color: '#B45309', ...makeFontStyle('800') }}>
+              {tr('แก้ในตะกร้า ›', 'Edit in cart ›')}
+            </Text>
+          </TouchableOpacity>
+        </View>
         <View style={styles.noteInputWrap}>
           <TextInput
             style={styles.noteInput}

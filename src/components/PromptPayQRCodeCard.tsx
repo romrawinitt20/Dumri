@@ -21,6 +21,7 @@ import {
 import { encodeQrMatrixToPngBase64 } from '../utils/qrPngEncoder';
 import { TabIcon } from './TabIcon';
 import { AdminManagementService, type OwnerPersonalBankConfig } from '../services/adminManagementService';
+import { useLanguage } from '../context/LanguageContext';
 
 const QR_SAVE_DIR_KEY = 'dumri_qr_save_dir_uri_v1';
 
@@ -43,6 +44,7 @@ export function PromptPayQRCodeCard({
   orderNo,
   showSaveButton = true,
 }: PromptPayQRCodeCardProps) {
+  const { tr } = useLanguage();
   const [copied, setCopied] = useState(false);
   const [downloadSuccess, setDownloadSuccess] = useState(false);
   const [savingQr, setSavingQr] = useState(false);
@@ -85,11 +87,11 @@ export function PromptPayQRCodeCard({
 
   const effectiveBankName = (bankName && bankName.trim())
     ? bankName.trim()
-    : (liveBank?.bank_name?.trim() || 'ยังไม่ได้ตั้งค่าธนาคารรับเงิน');
+    : (liveBank?.bank_name?.trim() || tr('ยังไม่ได้ตั้งค่าธนาคารรับเงิน', 'Receiving bank not configured'));
 
   const effectiveRecipientName = (recipientName && recipientName.trim())
     ? recipientName.trim()
-    : (liveBank?.account_holder_name?.trim() || 'กรุณาตั้งค่าบัญชีในระบบ Super Admin');
+    : (liveBank?.account_holder_name?.trim() || tr('กรุณาตั้งค่าบัญชีในระบบ Super Admin', 'Configure receiving account in Super Admin'));
 
   const effectivePromptPayTarget = (effectivePromptPay && effectivePromptPay.trim())
     ? effectivePromptPay.trim()
@@ -133,11 +135,11 @@ export function PromptPayQRCodeCard({
       setTimeout(() => setCopiedAccount(false), 2500);
     } else {
       try {
-        await Share.share({ message: raw, title: 'เลขที่บัญชีโอนเงิน DUMRI' });
+        await Share.share({ message: raw, title: tr('เลขที่บัญชีโอนเงิน DUMRI', 'DUMRI Bank Account Number') });
         setCopiedAccount(true);
         setTimeout(() => setCopiedAccount(false), 2500);
       } catch {
-        Alert.alert('เลขที่บัญชีโอนเงิน', raw);
+        Alert.alert(tr('เลขที่บัญชีโอนเงิน', 'Bank Account Number'), raw);
       }
     }
   };
@@ -151,11 +153,11 @@ export function PromptPayQRCodeCard({
       setTimeout(() => setCopied(false), 2500);
     } else {
       try {
-        await Share.share({ message: raw, title: 'หมายเลขพร้อมเพย์ DUMRI' });
+        await Share.share({ message: raw, title: tr('หมายเลขพร้อมเพย์ DUMRI', 'DUMRI PromptPay ID') });
         setCopied(true);
         setTimeout(() => setCopied(false), 2500);
       } catch {
-        Alert.alert('หมายเลขพร้อมเพย์', raw);
+        Alert.alert(tr('หมายเลขพร้อมเพย์', 'PromptPay ID'), raw);
       }
     }
   };
@@ -163,7 +165,10 @@ export function PromptPayQRCodeCard({
   const handleDownloadQrImage = async () => {
     if (savingQr) return;
     if (isPlaceholderAccount || !payload) {
-      Alert.alert('ไม่สามารถบันทึก QR ได้', 'ยังไม่ได้ตั้งค่าบัญชีพร้อมเพย์รับเงินจริง');
+      Alert.alert(
+        tr('ไม่สามารถบันทึก QR ได้', 'Cannot Save QR Code'),
+        tr('ยังไม่ได้ตั้งค่าบัญชีพร้อมเพย์รับเงินจริง', 'PromptPay receiving account is not configured yet.')
+      );
       return;
     }
     const safeOrder =
@@ -209,7 +214,10 @@ export function PromptPayQRCodeCard({
           return;
         }
       } catch {}
-      Alert.alert('แจ้งเตือน', 'สามารถแคปเจอร์หน้าจอเพื่อบันทึก QR Code ได้ทันทีครับ');
+      Alert.alert(
+        tr('แจ้งเตือน', 'Notice'),
+        tr('สามารถแคปเจอร์หน้าจอเพื่อบันทึก QR Code ได้ทันทีครับ', 'You can take a screenshot to save this QR code right away.')
+      );
       return;
     }
 
@@ -234,8 +242,11 @@ export function PromptPayQRCodeCard({
               setDownloadSuccess(true);
               setTimeout(() => setDownloadSuccess(false), 3500);
               Alert.alert(
-                'บันทึกรูปภาพ QR Code แล้ว',
-                'บันทึกไฟล์ PNG ลงคลังรูปภาพเรียบร้อย เปิดแอปธนาคารแล้วกด "สแกน → เลือกรูปภาพ" ได้เลยครับ'
+                tr('บันทึกรูปภาพ QR Code แล้ว', 'QR Code Saved'),
+                tr(
+                  'บันทึกไฟล์ PNG ลงคลังรูปภาพเรียบร้อย เปิดแอปธนาคารแล้วกด "สแกน → เลือกรูปภาพ" ได้เลยครับ',
+                  'Saved PNG to your gallery. Open your banking app and tap "Scan → Select Image".'
+                )
               );
               return;
             }
@@ -262,8 +273,11 @@ export function PromptPayQRCodeCard({
             setDownloadSuccess(true);
             setTimeout(() => setDownloadSuccess(false), 3500);
             Alert.alert(
-              'บันทึกรูปภาพ QR Code แล้ว',
-              'บันทึกไฟล์ PNG ลงคลังรูปภาพเรียบร้อย เปิดแอปธนาคารแล้วกด "สแกน → เลือกรูปภาพ" ได้เลยครับ'
+              tr('บันทึกรูปภาพ QR Code แล้ว', 'QR Code Saved'),
+              tr(
+                'บันทึกไฟล์ PNG ลงคลังรูปภาพเรียบร้อย เปิดแอปธนาคารแล้วกด "สแกน → เลือกรูปภาพ" ได้เลยครับ',
+                'Saved PNG to your gallery. Open your banking app and tap "Scan → Select Image".'
+              )
             );
             return;
           } catch {
@@ -279,8 +293,11 @@ export function PromptPayQRCodeCard({
         );
         if (!perm.granted || !perm.directoryUri) {
           Alert.alert(
-            'ยังไม่ได้เลือกโฟลเดอร์บันทึกรูปภาพ',
-            'กดปุ่มบันทึกอีกครั้งแล้วเลือกโฟลเดอร์ Pictures (หรือสร้างโฟลเดอร์ Dumri) เพื่อให้บันทึกลงคลังรูปภาพอัตโนมัติในครั้งถัดไปครับ'
+            tr('ยังไม่ได้เลือกโฟลเดอร์บันทึกรูปภาพ', 'Folder Not Selected'),
+            tr(
+              'กดปุ่มบันทึกอีกครั้งแล้วเลือกโฟลเดอร์ Pictures (หรือสร้างโฟลเดอร์ Dumri) เพื่อให้บันทึกลงคลังรูปภาพอัตโนมัติในครั้งถัดไปครับ',
+              'Tap Save again and choose your Pictures folder so future QR codes save automatically.'
+            )
           );
           return;
         }
@@ -289,8 +306,11 @@ export function PromptPayQRCodeCard({
         setDownloadSuccess(true);
         setTimeout(() => setDownloadSuccess(false), 3500);
         Alert.alert(
-          'บันทึกรูปภาพ QR Code แล้ว',
-          'บันทึกไฟล์ PNG ลงคลังรูปภาพเรียบร้อย เปิดแอปธนาคารแล้วกด "สแกน → เลือกรูปภาพ" ได้เลยครับ'
+          tr('บันทึกรูปภาพ QR Code แล้ว', 'QR Code Saved'),
+          tr(
+            'บันทึกไฟล์ PNG ลงคลังรูปภาพเรียบร้อย เปิดแอปธนาคารแล้วกด "สแกน → เลือกรูปภาพ" ได้เลยครับ',
+            'Saved PNG to your gallery. Open your banking app and tap "Scan → Select Image".'
+          )
         );
         return;
       }
@@ -308,8 +328,11 @@ export function PromptPayQRCodeCard({
       setTimeout(() => setDownloadSuccess(false), 3500);
     } catch {
       Alert.alert(
-        'ไม่สามารถบันทึกรูปภาพ QR ได้',
-        'กรุณาลองกดบันทึกอีกครั้ง หรือแคปเจอร์หน้าจอนี้เพื่อสแกนจ่ายในแอปธนาคารได้ทันทีครับ'
+        tr('ไม่สามารถบันทึกรูปภาพ QR ได้', 'Could Not Save QR Code'),
+        tr(
+          'กรุณาลองกดบันทึกอีกครั้ง หรือแคปเจอร์หน้าจอนี้เพื่อสแกนจ่ายในแอปธนาคารได้ทันทีครับ',
+          'Please try again or take a screenshot to scan directly in your banking app.'
+        )
       );
     } finally {
       setSavingQr(false);
@@ -327,8 +350,8 @@ export function PromptPayQRCodeCard({
             resizeMode="contain"
           />
           <View>
-            <Text style={styles.promptpayTitle}>พร้อมเพย์ (PromptPay)</Text>
-            <Text style={styles.promptpaySub}>สแกนจ่ายเงินได้ทุกธนาคาร</Text>
+            <Text style={styles.promptpayTitle}>{tr('พร้อมเพย์ (PromptPay)', 'Thai PromptPay QR')}</Text>
+            <Text style={styles.promptpaySub}>{tr('สแกนจ่ายเงินได้ทุกธนาคาร', 'Scan with any Thai banking app')}</Text>
           </View>
         </View>
         <View style={styles.securityBadge}>
@@ -343,17 +366,20 @@ export function PromptPayQRCodeCard({
             <View style={{ width: 220, height: 220, alignItems: 'center', justifyContent: 'center', gap: 10 }}>
               <ActivityIndicator size="large" color="#003B64" />
               <Text style={{ color: '#475569', fontSize: 12, fontWeight: '600' }}>
-                กำลังโหลดข้อมูลบัญชีพร้อมเพย์จริง...
+                {tr('กำลังโหลดข้อมูลบัญชีพร้อมเพย์จริง...', 'Loading verified PromptPay account...')}
               </Text>
             </View>
           ) : isPlaceholderAccount ? (
             <View style={{ width: 220, height: 220, alignItems: 'center', justifyContent: 'center', padding: 14, gap: 8 }}>
               <Text style={{ fontSize: 28 }}>⚠️</Text>
               <Text style={{ color: '#B45309', fontSize: 13, fontWeight: '800', textAlign: 'center' }}>
-                ยังไม่ได้ตั้งค่าบัญชีรับเงินจริง
+                {tr('ยังไม่ได้ตั้งค่าบัญชีรับเงินจริง', 'Receiving account not configured')}
               </Text>
               <Text style={{ color: '#64748B', fontSize: 11, textAlign: 'center', lineHeight: 16 }}>
-                Super Admin กรุณาระบุเลขบัญชีและพร้อมเพย์จริงในหน้าจัดการผู้ดูแลระบบก่อนรับโอน
+                {tr(
+                  'Super Admin กรุณาระบุเลขบัญชีและพร้อมเพย์จริงในหน้าจัดการผู้ดูแลระบบก่อนรับโอน',
+                  'Super Admin: please configure the live bank & PromptPay account in Admin Management.'
+                )}
               </Text>
             </View>
           ) : Platform.OS === 'web' ? (
@@ -401,14 +427,18 @@ export function PromptPayQRCodeCard({
             </View>
           ) : (
             <View style={{ width: 220, height: 220, alignItems: 'center', justifyContent: 'center' }}>
-              <Text style={{ color: '#64748B', fontSize: 12 }}>ไม่สามารถสร้าง QR ได้</Text>
+              <Text style={{ color: '#64748B', fontSize: 12 }}>
+                {tr('ไม่สามารถสร้าง QR ได้', 'Unable to generate QR')}
+              </Text>
             </View>
           )}
         </View>
 
         {/* Dynamic Amount Pill */}
         <View style={styles.amountPill}>
-          <Text style={styles.amountPillLabel}>ยอดที่ต้องชำระ (ผูกกับ QR อัตโนมัติ):</Text>
+          <Text style={styles.amountPillLabel}>
+            {tr('ยอดที่ต้องชำระ (ผูกกับ QR อัตโนมัติ):', 'Amount Due (Embedded in QR):')}
+          </Text>
           <Text style={styles.amountPillValue}>{Number(amount || 0).toFixed(2)} ฿</Text>
         </View>
       </View>
@@ -416,20 +446,20 @@ export function PromptPayQRCodeCard({
       {/* Recipient Details Card */}
       <View style={styles.detailsBox}>
         <View style={styles.detailRow}>
-          <Text style={styles.detailLabel}>ชื่อบัญชีผู้รับ:</Text>
+          <Text style={styles.detailLabel}>{tr('ชื่อบัญชีผู้รับ:', 'Account Name:')}</Text>
           <Text style={styles.detailValue} numberOfLines={1}>
             {effectiveRecipientName}
           </Text>
         </View>
 
         <View style={styles.detailRow}>
-          <Text style={styles.detailLabel}>ธนาคาร / ช่องทาง:</Text>
+          <Text style={styles.detailLabel}>{tr('ธนาคาร / ช่องทาง:', 'Bank / Channel:')}</Text>
           <Text style={styles.detailValue}>{effectiveBankName}</Text>
         </View>
 
         {effectiveAccountNumber ? (
           <View style={styles.detailRow}>
-            <Text style={styles.detailLabel}>เลขที่บัญชีธนาคาร:</Text>
+            <Text style={styles.detailLabel}>{tr('เลขที่บัญชีธนาคาร:', 'Account No.:')}</Text>
             <View style={styles.copyRow}>
               <Text style={styles.accountNumberHighlight}>{effectiveAccountNumber}</Text>
               <TouchableOpacity
@@ -438,7 +468,7 @@ export function PromptPayQRCodeCard({
                 activeOpacity={0.8}
               >
                 <Text style={styles.copyBtnText}>
-                  {copiedAccount ? '✓ คัดลอกแล้ว' : '📋 คัดลอก'}
+                  {copiedAccount ? tr('✓ คัดลอกแล้ว', '✓ Copied') : tr('📋 คัดลอก', '📋 Copy')}
                 </Text>
               </TouchableOpacity>
             </View>
@@ -446,7 +476,7 @@ export function PromptPayQRCodeCard({
         ) : null}
 
         <View style={styles.detailRow}>
-          <Text style={styles.detailLabel}>หมายเลขพร้อมเพย์:</Text>
+          <Text style={styles.detailLabel}>{tr('หมายเลขพร้อมเพย์:', 'PromptPay ID:')}</Text>
           <View style={styles.copyRow}>
             <Text style={styles.promptpayIdHighlight}>{formattedPromptPayId}</Text>
             <TouchableOpacity
@@ -455,7 +485,7 @@ export function PromptPayQRCodeCard({
               activeOpacity={0.8}
             >
               <Text style={styles.copyBtnText}>
-                {copied ? '✓ คัดลอกแล้ว' : '📋 คัดลอก'}
+                {copied ? tr('✓ คัดลอกแล้ว', '✓ Copied') : tr('📋 คัดลอก', '📋 Copy')}
               </Text>
             </TouchableOpacity>
           </View>
@@ -463,7 +493,7 @@ export function PromptPayQRCodeCard({
 
         {orderNo && (
           <View style={styles.detailRow}>
-            <Text style={styles.detailLabel}>เลขอ้างอิงออเดอร์:</Text>
+            <Text style={styles.detailLabel}>{tr('เลขอ้างอิงออเดอร์:', 'Order Ref:')}</Text>
             <Text style={styles.orderNoText}>#{orderNo}</Text>
           </View>
         )}
@@ -484,10 +514,10 @@ export function PromptPayQRCodeCard({
           >
             <Text style={styles.saveImageBtnText}>
               {savingQr
-                ? 'กำลังบันทึกรูปภาพ...'
+                ? tr('กำลังบันทึกรูปภาพ...', 'Saving QR image...')
                 : downloadSuccess
-                  ? '✓ บันทึกรูปภาพแล้ว'
-                  : '💾 บันทึกรูปภาพ QR Code'}
+                  ? tr('✓ บันทึกรูปภาพแล้ว', '✓ Saved to Gallery')
+                  : tr('💾 บันทึกรูปภาพ QR Code', '💾 Save QR Code Image')}
             </Text>
           </TouchableOpacity>
         </View>
@@ -496,8 +526,10 @@ export function PromptPayQRCodeCard({
       {/* Footer Instructions */}
       <View style={styles.footerInstruction}>
         <Text style={styles.footerInstructionText}>
-          💡 เปิดแอปธนาคารของคุณ (KBank, SCB, KTB, BBL, TTb ฯลฯ) แล้วกด “สแกนจ่าย”
-          ยอดเงินจะแสดงตามจริงโดยไม่ต้องพิมพ์ตัวเลขเอง
+          {tr(
+            '💡 เปิดแอปธนาคารของคุณ (KBank, SCB, KTB, BBL, TTb ฯลฯ) แล้วกด “สแกนจ่าย” ยอดเงินจะแสดงตามจริงโดยไม่ต้องพิมพ์ตัวเลขเอง',
+            '💡 Open your banking app (KBank, SCB, KTB, BBL, ttb, etc.) and scan this QR — the exact amount is filled in automatically.'
+          )}
         </Text>
       </View>
     </View>

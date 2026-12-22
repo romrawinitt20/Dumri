@@ -57,8 +57,10 @@ export function CompactSelectDropdown<T = string | number>({
   const [searchText, setSearchText] = useState('');
 
   const selectedOption = useMemo(() => {
-    return options.find((o) => o.value === value) || options[0];
-  }, [options, value]);
+    const exact = options.find((o) => o.value === value);
+    if (exact) return exact;
+    return placeholder !== undefined ? undefined : options[0];
+  }, [options, value, placeholder]);
 
   const filteredOptions = useMemo(() => {
     const rawQuery = searchText.toLowerCase().trim();

@@ -720,9 +720,19 @@ export default function AdminLedgerScreen() {
             >
               +{item.amount.toLocaleString(undefined, { minimumFractionDigits: 2 })} ฿
             </Text>
-            <View style={styles.payoutSuccessPill}>
-              <Text style={styles.payoutSuccessText}>✓ โอนสำเร็จ</Text>
-            </View>
+            {item.status === 'paid' ? (
+              <View style={styles.payoutSuccessPill}>
+                <Text style={styles.payoutSuccessText}>✓ โอนสำเร็จ</Text>
+              </View>
+            ) : item.status === 'settled_cash' ? (
+              <View style={[styles.payoutSuccessPill, { backgroundColor: '#E0F2FE' }]}>
+                <Text style={[styles.payoutSuccessText, { color: '#0369A1' }]}>💵 รับเงินสดหน้างาน</Text>
+              </View>
+            ) : (
+              <View style={[styles.payoutSuccessPill, { backgroundColor: '#FEF9C3' }]}>
+                <Text style={[styles.payoutSuccessText, { color: '#B45309' }]}>👛 สะสมในกระเป๋า (รอแจ้งถอน)</Text>
+              </View>
+            )}
             <Text style={styles.payoutDetailHint}>ดูรายละเอียด ➔</Text>
           </View>
         </View>
@@ -1170,24 +1180,42 @@ export default function AdminLedgerScreen() {
           <View style={styles.card}>
             <View style={styles.cardTitleRow}>
               <Text style={styles.cardTitle}>🛡️ การตรวจสอบความถูกต้องทางบัญชี (Audit)</Text>
-              <View style={styles.allPassBadge}>
-                <Text style={styles.allPassText}>
-                  ✓ บัญชีตรง 100%
-                </Text>
-              </View>
+              {reconciliation.every((r) => r.check_status === 'ok') ? (
+                <View style={styles.allPassBadge}>
+                  <Text style={styles.allPassText}>✓ บัญชีตรง 100%</Text>
+                </View>
+              ) : (
+                <View style={[styles.statusBadge, styles.statusMismatch]}>
+                  <Text style={[styles.statusBadgeText, styles.statusTextMismatch]}>
+                    ⚠️ พบคลาดเคลื่อน {reconciliation.filter((r) => r.check_status !== 'ok').length} รายการ
+                  </Text>
+                </View>
+              )}
             </View>
 
-            {reconciliation.map((r, idx) => (
-              <View key={idx} style={styles.recItemRow}>
-                <View style={{ flex: 1, marginRight: 8 }}>
-                  <Text style={styles.recDetailsText}>{r.details}</Text>
-                  <Text style={styles.recCheckName}>{r.check_name}</Text>
+            {reconciliation.map((r, idx) => {
+              const isOk = r.check_status === 'ok';
+              return (
+                <View key={idx} style={styles.recItemRow}>
+                  <View style={{ flex: 1, marginRight: 8 }}>
+                    <Text style={styles.recDetailsText}>{r.details}</Text>
+                    <Text style={styles.recCheckName}>{r.check_name}</Text>
+                  </View>
+                  <View style={[styles.statusBadge, isOk ? styles.statusOk : styles.statusMismatch]}>
+                    <Text
+                      style={[
+                        styles.statusBadgeText,
+                        isOk ? styles.statusTextOk : styles.statusTextMismatch,
+                      ]}
+                    >
+                      {isOk
+                        ? 'OK'
+                        : `ต่าง ${r.difference >= 0 ? '+' : ''}${r.difference.toFixed(2)} ฿`}
+                    </Text>
+                  </View>
                 </View>
-                <View style={[styles.statusBadge, styles.statusOk]}>
-                  <Text style={[styles.statusBadgeText, styles.statusTextOk]}>OK</Text>
-                </View>
-              </View>
-            ))}
+              );
+            })}
           </View>
 
           {/* 5. Ledger Transactions */}
@@ -1306,14 +1334,14 @@ export default function AdminLedgerScreen() {
           <View style={styles.payoutGrandCard}>
             <View style={styles.payoutGrandHeaderRow}>
               <Text style={styles.payoutGrandTitle}>
-                💰 ยอดเงินโอนรวมทั้งหมด (Total Payouts)
+                💰 ยอดรายได้พาร์ทเนอร์สะสม & โอนถอน
               </Text>
               <View style={styles.verifiedBadge}>
-                <Text style={styles.verifiedBadgeText}>✓ โอนสำเร็จเข้าบัญชี</Text>
+                <Text style={styles.verifiedBadgeText}>✓ จากออเดอร์สำเร็จจริง</Text>
               </View>
             </View>
             <Text style={styles.payoutGrandSubtitle}>
-              สรุปยอดโอนให้ร้านค้าและไรเดอร์ รอบปี {selectedYear}{' '}
+              สรุปยอดรายได้สุทธิร้านค้าและไรเดอร์ (รวมยอดโอนถอนแล้ว + รับเงินสด + สะสมในกระเป๋ารอแจ้งถอน) รอบปี {selectedYear}{' '}
               {selectedMonth !== 'all'
                 ? `(เฉพาะเดือน ${MONTHS_LIST.find((m) => m.id === selectedMonth)?.label})`
                 : '(ตัดรอบสะสมทั้งปี)'}
@@ -1342,7 +1370,7 @@ export default function AdminLedgerScreen() {
               </View>
               <View style={styles.payoutGrandStatDivider} />
               <View style={styles.payoutGrandStatItem}>
-                <Text style={styles.payoutGrandStatLbl}>⚡ โอนสำเร็จทั้งหมด</Text>
+                <Text style={styles.payoutGrandStatLbl}>⚡ รายการรายได้ทั้งหมด</Text>
                 <Text style={[styles.payoutGrandStatVal, { color: '#B45309' }]}>
                   {displayTotalCount} รายการ
                 </Text>
@@ -2734,9 +2762,31 @@ export default function AdminLedgerScreen() {
                 })}{' '}
                 ฿
               </Text>
-              <View style={styles.payoutModalStatusRow}>
-                <Text style={styles.payoutModalStatusText}>
-                  ✓ ดำเนินการโอนเงินสำเร็จเข้าบัญชีเรียบร้อย (Transferred)
+              <View
+                style={[
+                  styles.payoutModalStatusRow,
+                  selectedPayoutDetail?.status === 'settled_cash'
+                    ? { backgroundColor: '#E0F2FE' }
+                    : selectedPayoutDetail?.status !== 'paid'
+                      ? { backgroundColor: '#FEF9C3' }
+                      : null,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.payoutModalStatusText,
+                    selectedPayoutDetail?.status === 'settled_cash'
+                      ? { color: '#0369A1' }
+                      : selectedPayoutDetail?.status !== 'paid'
+                        ? { color: '#B45309' }
+                        : null,
+                  ]}
+                >
+                  {selectedPayoutDetail?.status === 'paid'
+                    ? '✓ โอนเงินเข้าบัญชีธนาคารสำเร็จแล้ว (Transferred)'
+                    : selectedPayoutDetail?.status === 'settled_cash'
+                      ? '💵 ไรเดอร์รับเงินสดหน้างานเรียบร้อยแล้ว (Cash Collected)'
+                      : '👛 สะสมในกระเป๋าพาร์ทเนอร์ (รอแจ้งถอนตามรอบ T+1)'}
                 </Text>
               </View>
             </View>

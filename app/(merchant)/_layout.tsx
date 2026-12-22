@@ -28,6 +28,7 @@ import {
 } from '../../src/services/orderVoiceAlertService';
 import { registerDevicePushToken } from '../../src/services/pushTokenService';
 import { MerchantPrinterPosService } from '../../src/services/merchantPrinterPosService';
+import { MerchantStaffService } from '../../src/services/merchantStaffService';
 import { isScheduledOrderReadyForMerchantAlert } from '../../src/utils/scheduledOrder';
 import {
   clearDeviceNotificationsAndBadge,
@@ -66,6 +67,7 @@ export default function MerchantTabsLayout() {
     route: string;
   } | null>(null);
   const knownOrderIdsRef = useRef<Set<number>>(new Set());
+  const autoAcceptedIdsRef = useRef<Set<number>>(new Set());
   const autoPoppedOrderKeysRef = useRef<Set<string>>(new Set());
   const initializedPollRef = useRef(false);
   const bannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -201,6 +203,33 @@ export default function MerchantTabsLayout() {
       }
     };
 
+    const tryAutoAcceptFoodOrder = async (row: any) => {
+      const oid = Number(row?.id || 0);
+      if (!oid || row?.status !== 'placed' || autoAcceptedIdsRef.current.has(oid)) return;
+      try {
+        const autoOn = await MerchantStaffService.isAutoAcceptEnabled(currentMerchantId);
+        if (!autoOn) return;
+        autoAcceptedIdsRef.current.add(oid);
+        const { error: accErr } = await supabase.rpc('fn_merchant_set_order_status', {
+          p_order_id: oid,
+          p_new: 'preparing',
+          p_reason: null,
+        });
+        if (accErr) {
+          autoAcceptedIdsRef.current.delete(oid);
+          return;
+        }
+        void MerchantPrinterPosService.handleAutoPrintAndPosDispatch(
+          currentMerchantId,
+          { ...row, status: 'preparing' },
+          'on_accept',
+          currentShopName
+        ).catch(() => {});
+      } catch {
+        autoAcceptedIdsRef.current.delete(oid);
+      }
+    };
+
     const fireFoodIncomingAlert = (row: any) => {
       const orderId = Number(row?.id || 0);
       if (orderId > 0) knownOrderIdsRef.current.add(orderId);
@@ -231,6 +260,7 @@ export default function MerchantTabsLayout() {
         'on_incoming',
         currentShopName
       ).catch(() => {});
+      void tryAutoAcceptFoodOrder(row);
     };
 
     const refreshBadgeAndPoll = async (

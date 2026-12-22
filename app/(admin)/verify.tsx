@@ -24,6 +24,7 @@ import { useAuth } from '../../src/context/AuthContext';
 import { showAlert } from '../../src/utils/alert';
 import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
 import { TabIcon } from '../../src/components/TabIcon';
+import { CompactSelectDropdown } from '../../src/components/CompactSelectDropdown';
 import { DumriHeaderLogo } from '../../src/components/DumriBrandHeader';
 import {
   AdminManagementService,
@@ -4367,44 +4368,41 @@ export default function AdminVerifyScreen() {
               กรุณาระบุเหตุผลในการไม่อนุมัติ หรือสิ่งที่ต้องแก้ไข เพื่อส่งแจ้งเตือนให้ผู้สมัครเปิดแอปและแก้ไขเอกสาร:
             </Text>
 
-            {/* Quick Reason Preset Chips */}
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}>
-              {(targetUserForReject?.role === 'rider'
-                ? [
-                    '📷 รูปถ่ายใบขับขี่ไม่ชัดเจน / เบลอ',
-                    '🪪 เลขประจำตัวประชาชนหรือใบขับขี่ไม่ถูกต้อง',
-                    '🏦 ข้อมูลบัญชีธนาคารไม่ตรงกับชื่อผู้สมัคร',
-                    '🛵 รูปถ่ายยานพาหนะหรือป้ายทะเบียนไม่ชัดเจน',
-                    '🚫 ไม่ผ่านคุณสมบัติตามเกณฑ์ (ตัดสิทธิ์ถาวร)',
-                  ]
-                : [
-                    '🏪 รูปถ่ายหน้าร้านไม่ชัดเจนหรือไม่ตรงกับชื่อร้าน',
-                    '📍 พิกัดที่ตั้งร้านค้าไม่ตรงกับที่อยู่จริง',
-                    '🏦 ข้อมูลบัญชีธนาคารไม่ตรงกับชื่อเจ้าของร้าน',
-                    '📋 ข้อมูลเมนูหรือประเภทอาหารไม่ชัดเจน',
-                    '🚫 ไม่ผ่านคุณสมบัติตามเกณฑ์ (ตัดสิทธิ์ถาวร)',
-                  ]
-              ).map((preset) => {
-                const textOnly = preset.replace(/^[^\s]+\s/, '');
-                const isSelected = userRejectionReason === textOnly;
-                return (
-                  <TouchableOpacity
-                    key={preset}
-                    style={{
-                      backgroundColor: isSelected ? '#F1F5F9' : '#F1F5F9',
-                      paddingHorizontal: 8,
-                      paddingVertical: 6,
-                      borderRadius: 6,
-                      borderWidth: 1,
-                      borderColor: isSelected ? '#FACC15' : '#CBD5E1',
-                    }}
-                    onPress={() => setUserRejectionReason(textOnly)}
-                    activeOpacity={0.7}
-                  >
-                    <Text style={{ color: '#0F172A', fontSize: 11, fontWeight: '700' }}>{preset}</Text>
-                  </TouchableOpacity>
-                );
-              })}
+            {/* Compact Rejection Preset Dropdown (Rule #53: >= 5 options) */}
+            <View style={{ marginBottom: 12 }}>
+              <CompactSelectDropdown
+                label="เลือกเหตุผลมาตรฐาน"
+                title="เลือกเหตุผลที่ต้องแก้ไขเอกสาร / ไม่อนุมัติ"
+                placeholder={
+                  userRejectionReason.trim()
+                    ? userRejectionReason.trim()
+                    : 'แตะเพื่อเลือกเหตุผลมาตรฐาน...'
+                }
+                value={userRejectionReason}
+                options={(targetUserForReject?.role === 'rider'
+                  ? [
+                      '📷 รูปถ่ายใบขับขี่ไม่ชัดเจน / เบลอ',
+                      '🪪 เลขประจำตัวประชาชนหรือใบขับขี่ไม่ถูกต้อง',
+                      '🏦 ข้อมูลบัญชีธนาคารไม่ตรงกับชื่อผู้สมัคร',
+                      '🛵 รูปถ่ายยานพาหนะหรือป้ายทะเบียนไม่ชัดเจน',
+                      '🚫 ไม่ผ่านคุณสมบัติตามเกณฑ์ (ตัดสิทธิ์ถาวร)',
+                    ]
+                  : [
+                      '🏪 รูปถ่ายหน้าร้านไม่ชัดเจนหรือไม่ตรงกับชื่อร้าน',
+                      '📍 พิกัดที่ตั้งร้านค้าไม่ตรงกับที่อยู่จริง',
+                      '🏦 ข้อมูลบัญชีธนาคารไม่ตรงกับชื่อเจ้าของร้าน',
+                      '📋 ข้อมูลเมนูหรือประเภทอาหารไม่ชัดเจน',
+                      '🚫 ไม่ผ่านคุณสมบัติตามเกณฑ์ (ตัดสิทธิ์ถาวร)',
+                    ]
+                ).map((preset) => {
+                  const textOnly = preset.replace(/^[^\s]+\s/, '');
+                  return {
+                    value: textOnly,
+                    label: preset,
+                  };
+                })}
+                onSelect={(val) => setUserRejectionReason(val)}
+              />
             </View>
 
             <TextInput

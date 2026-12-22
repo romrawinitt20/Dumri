@@ -1067,57 +1067,27 @@ export default function CustomerSupportScreen() {
               style={{ marginBottom: 14 }}
             />
 
-            {/* Order selection */}
+            {/* Order selection (CompactSelectDropdown — Rule #53) */}
             {userOrders.length > 0 && (
-              <>
-                <Text style={styles.formLabel}>
-                  {tr('ออเดอร์ที่เกี่ยวข้อง (เลือกออเดอร์ที่มีปัญหา)', 'Related Order (optional)')}
-                </Text>
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={{ gap: 8, marginBottom: 14 }}
-                >
-                  <TouchableOpacity
-                    style={[
-                      styles.catChip,
-                      selectedOrderId === null && styles.catChipActive,
-                    ]}
-                    onPress={() => setSelectedOrderId(null)}
-                    activeOpacity={0.75}
-                  >
-                    <Text
-                      style={[
-                        styles.catChipText,
-                        selectedOrderId === null && styles.catChipTextActive,
-                      ]}
-                    >
-                      {tr('เรื่องทั่วไป (ไม่ระบุออเดอร์)', 'General Inquiry')}
-                    </Text>
-                  </TouchableOpacity>
-
-                  {userOrders.map((ord) => (
-                    <TouchableOpacity
-                      key={ord.id}
-                      style={[
-                        styles.catChip,
-                        selectedOrderId === ord.id && styles.catChipActive,
-                      ]}
-                      onPress={() => setSelectedOrderId(ord.id)}
-                      activeOpacity={0.75}
-                    >
-                      <Text
-                        style={[
-                          styles.catChipText,
-                          selectedOrderId === ord.id && styles.catChipTextActive,
-                        ]}
-                      >
-                        #{ord.order_no || ord.id} ({ord.shop_name})
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
-                </ScrollView>
-              </>
+              <CompactSelectDropdown
+                label={tr('ออเดอร์ที่เกี่ยวข้อง (เลือกออเดอร์ที่มีปัญหา)', 'Related Order (optional)')}
+                title={tr('เลือกออเดอร์ที่เกี่ยวข้อง', 'Select Related Order')}
+                value={selectedOrderId === null ? 'none' : String(selectedOrderId)}
+                options={[
+                  {
+                    value: 'none',
+                    label: tr('เรื่องทั่วไป (ไม่ระบุออเดอร์)', 'General Inquiry (No specific order)'),
+                  },
+                  ...userOrders.map((ord) => ({
+                    value: String(ord.id),
+                    label: `#${ord.order_no || ord.id} • ${ord.shop_name}`,
+                  })),
+                ]}
+                onSelect={(val) => {
+                  setSelectedOrderId(val === 'none' ? null : Number(val));
+                }}
+                style={{ marginBottom: 14 }}
+              />
             )}
 
             {/* Subject */}

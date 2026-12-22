@@ -104,9 +104,56 @@ export default function RiderActiveJobScreen() {
   const [helpGuideVisible, setHelpGuideVisible] = useState(false);
 
   // Rule #26: Customer No-Show / Cannot Contact at Drop-off (3 Calls + 10-Minute GPS Wait + Return to Shop GPS & Photo)
+  // Persisted per orderId in memory + AsyncStorage so switching between 3 queued jobs never resets calls or wait timer.
   const [customerCallCount, setCustomerCallCount] = useState<number>(0);
   const [dropWaitSeconds, setDropWaitSeconds] = useState<number>(0);
   const [isWaitingAtDropoff, setIsWaitingAtDropoff] = useState<boolean>(false);
+  const noShowStateMapRef = useRef<
+    Map<
+      number,
+      {
+        callCount: number;
+        accumulatedWaitSec: number;
+        waitStartedAtMs: number | null;
+        returnShopPhotoUri: string | null;
+      }
+    >
+  >(new Map());
+
+  const upsertNoShowOrderState = (
+    targetOrderId: number | string | undefined,
+    updater: (prev: {
+      callCount: number;
+      accumulatedWaitSec: number;
+      waitStartedAtMs: number | null;
+      returnShopPhotoUri: string | null;
+    }) => {
+      callCount: number;
+      accumulatedWaitSec: number;
+      waitStartedAtMs: number | null;
+      returnShopPhotoUri: string | null;
+    }
+  ) => {
+    const oid = Number(targetOrderId || 0);
+    if (!Number.isFinite(oid) || oid <= 0) return null;
+    const prev = noShowStateMapRef.current.get(oid) || {
+      callCount: 0,
+      accumulatedWaitSec: 0,
+      waitStartedAtMs: null,
+      returnShopPhotoUri: null,
+    };
+    const next = updater(prev);
+    noShowStateMapRef.current.set(oid, next);
+    AsyncStorage.setItem(`dumri_rider_noshow_state_${oid}`, JSON.stringify(next)).catch(() => {});
+    return next;
+  };
+
+  const clearNoShowOrderState = (targetOrderId: number | string | undefined) => {
+    const oid = Number(targetOrderId || 0);
+    if (!Number.isFinite(oid) || oid <= 0) return;
+    noShowStateMapRef.current.delete(oid);
+    AsyncStorage.removeItem(`dumri_rider_noshow_state_${oid}`).catch(() => {});
+  };
 
   // Rule #26: Rider Cancel Job with Mandatory Reason & Auto-Reassign
   const [showRiderCancelModal, setShowRiderCancelModal] = useState<boolean>(false);
@@ -114,20 +161,86 @@ export default function RiderActiveJobScreen() {
   const [cancellingJob, setCancellingJob] = useState<boolean>(false);
 
   useEffect(() => {
-    setCustomerCallCount(0);
-    setDropWaitSeconds(0);
-    setIsWaitingAtDropoff(false);
-    setReturnShopPhotoUri(null);
-    returnShopPhotoBase64Ref.current = null;
+    const oid = Number(activeOrder?.id || 0);
+    if (!Number.isFinite(oid) || oid <= 0) {
+      setCustomerCallCount(0);
+      setDropWaitSeconds(0);
+      setIsWaitingAtDropoff(false);
+      setReturnShopPhotoUri(null);
+      returnShopPhotoBase64Ref.current = null;
+      return;
+    }
+
+    let cancelled = false;
+    const applyHydratedState = (entry: {
+      callCount: number;
+      accumulatedWaitSec: number;
+      waitStartedAtMs: number | null;
+      returnShopPhotoUri: string | null;
+    }) => {
+      if (cancelled) return;
+      const elapsedSec = entry.waitStartedAtMs
+        ? Math.max(0, Math.floor((Date.now() - entry.waitStartedAtMs) / 1000))
+        : 0;
+      setCustomerCallCount(entry.callCount);
+      setDropWaitSeconds(entry.accumulatedWaitSec + elapsedSec);
+      setIsWaitingAtDropoff(entry.waitStartedAtMs !== null);
+      setReturnShopPhotoUri(entry.returnShopPhotoUri || null);
+      if (!entry.returnShopPhotoUri) {
+        returnShopPhotoBase64Ref.current = null;
+      }
+    };
+
+    const inMem = noShowStateMapRef.current.get(oid);
+    if (inMem) {
+      applyHydratedState(inMem);
+    } else {
+      setCustomerCallCount(0);
+      setDropWaitSeconds(0);
+      setIsWaitingAtDropoff(false);
+      setReturnShopPhotoUri(null);
+      returnShopPhotoBase64Ref.current = null;
+      AsyncStorage.getItem(`dumri_rider_noshow_state_${oid}`)
+        .then((raw) => {
+          if (!raw || cancelled) return;
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object') {
+            const hydrated = {
+              callCount: Math.max(0, Number(parsed.callCount || 0)),
+              accumulatedWaitSec: Math.max(0, Number(parsed.accumulatedWaitSec || 0)),
+              waitStartedAtMs:
+                typeof parsed.waitStartedAtMs === 'number' && Number.isFinite(parsed.waitStartedAtMs)
+                  ? parsed.waitStartedAtMs
+                  : null,
+              returnShopPhotoUri:
+                typeof parsed.returnShopPhotoUri === 'string' ? parsed.returnShopPhotoUri : null,
+            };
+            noShowStateMapRef.current.set(oid, hydrated);
+            applyHydratedState(hydrated);
+          }
+        })
+        .catch(() => {});
+    }
+
+    return () => {
+      cancelled = true;
+    };
   }, [activeOrder?.id]);
 
   useEffect(() => {
-    if (!isWaitingAtDropoff) return;
+    const oid = Number(activeOrder?.id || 0);
+    if (!isWaitingAtDropoff || !Number.isFinite(oid) || oid <= 0) return;
     const waitTimer = setInterval(() => {
-      setDropWaitSeconds((prev) => prev + 1);
+      const entry = noShowStateMapRef.current.get(oid);
+      if (entry && entry.waitStartedAtMs) {
+        const elapsed = Math.max(0, Math.floor((Date.now() - entry.waitStartedAtMs) / 1000));
+        setDropWaitSeconds(entry.accumulatedWaitSec + elapsed);
+      } else {
+        setDropWaitSeconds((prev) => prev + 1);
+      }
     }, 1000);
     return () => clearInterval(waitTimer);
-  }, [isWaitingAtDropoff]);
+  }, [isWaitingAtDropoff, activeOrder?.id]);
 
   // Server-side SLA monitoring runs authoritatively every 2 min via pg_cron (`dumri-rider-sla-reassign-2m` -> `fn_auto_reassign_stale_rider_orders`)
 
@@ -557,6 +670,7 @@ export default function RiderActiveJobScreen() {
         total_amount: found.total_amount,
         subtotal: found.subtotal,
         payment_method: found.payment_method,
+        payment_status: found.payment_status,
         pickup_photo_url: found.pickup_photo_url,
         delivery_photo_url: found.delivery_photo_url,
         is_approaching: Boolean((found as any).is_approaching),
@@ -748,6 +862,10 @@ export default function RiderActiveJobScreen() {
     } else if (cameraModalTarget === 'return_shop') {
       setReturnShopPhotoUri(photoUri);
       returnShopPhotoBase64Ref.current = photoBase64 ?? null;
+      upsertNoShowOrderState(activeOrder?.id, (prev) => ({
+        ...prev,
+        returnShopPhotoUri: photoUri,
+      }));
     } else {
       setDeliveryPhotoUri(photoUri);
       deliveryPhotoBase64Ref.current = photoBase64 ?? null;
@@ -910,6 +1028,7 @@ export default function RiderActiveJobScreen() {
       }
 
       if (newStatus === 'delivered') {
+        clearNoShowOrderState(activeOrder.id);
         const payout = activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder);
         const remaining = activeOrders.filter((o) => o.id !== activeOrder.id);
 
@@ -985,11 +1104,36 @@ export default function RiderActiveJobScreen() {
     }
   };
 
+  const startNoShowWaitTimerForActiveOrder = () => {
+    const oid = Number(activeOrder?.id || 0);
+    if (!Number.isFinite(oid) || oid <= 0) return;
+    upsertNoShowOrderState(oid, (prev) => ({
+      ...prev,
+      waitStartedAtMs: prev.waitStartedAtMs ?? Date.now(),
+    }));
+    setIsWaitingAtDropoff(true);
+  };
+
   const makePhoneCall = (phoneNumber: string, isCustomerCall: boolean = false) => {
     if (isCustomerCall) {
-      setCustomerCallCount((prev) => prev + 1);
-      if (!isWaitingAtDropoff && isCustomerGpsArrived) {
-        setIsWaitingAtDropoff(true);
+      const updated = upsertNoShowOrderState(activeOrder?.id, (prev) => ({
+        ...prev,
+        callCount: prev.callCount + 1,
+        waitStartedAtMs:
+          isCustomerGpsArrived && prev.waitStartedAtMs === null
+            ? Date.now()
+            : prev.waitStartedAtMs,
+      }));
+      if (updated) {
+        setCustomerCallCount(updated.callCount);
+        if (updated.waitStartedAtMs !== null) {
+          setIsWaitingAtDropoff(true);
+        }
+      } else {
+        setCustomerCallCount((prev) => prev + 1);
+        if (!isWaitingAtDropoff && isCustomerGpsArrived) {
+          setIsWaitingAtDropoff(true);
+        }
       }
     }
     callPhoneNumber(phoneNumber, isCustomerCall ? 'ลูกค้า' : 'ร้านค้า');
@@ -1008,6 +1152,7 @@ export default function RiderActiveJobScreen() {
     try {
       setCancellingJob(true);
       await DemoStore.riderCancelOrderWithReason(activeOrder.id, riderId, cleanReason);
+      clearNoShowOrderState(activeOrder.id);
       setShowRiderCancelModal(false);
       setRiderCancelReason('');
       showAlert(
@@ -1140,6 +1285,7 @@ export default function RiderActiveJobScreen() {
         rider_payout_paid: srvRiderFee,
         rider_food_cost_reimbursed: srvRiderFood,
       } as any);
+      clearNoShowOrderState(activeOrder.id);
 
       showAlert(
         '↩️ คืนอาหารให้ร้านสำเร็จ & โอนเงินเข้ากระเป๋าแล้ว!',
@@ -2003,7 +2149,7 @@ export default function RiderActiveJobScreen() {
                           • เก็บเงินสดลูกค้า ฿{activeOrder.total_amount} เต็มมือ — สุทธิรับค่ารอบเต็ม 100% (฿{activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder)} • ไม่มีหักค่าระบบไรเดอร์ 0฿)
                         </Text>
                       </View>
-                    ) : (
+                    ) : activeOrder.payment_status === 'paid' ? (
                       <View>
                         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
                           <Text style={styles.riderPaymentCollectTitle}>👛 ลูกค้าชำระผ่านระบบแล้ว</Text>
@@ -2011,6 +2157,20 @@ export default function RiderActiveJobScreen() {
                         </View>
                         <Text style={styles.riderPaymentCollectSub}>
                           • ไม่ต้องเก็บเงินจากลูกค้า ค่ารอบ ฿{activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder)} จะเข้ากระเป๋าเงินรอถอนอัตโนมัติ
+                        </Text>
+                      </View>
+                    ) : (
+                      <View>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                          <Text style={[styles.riderPaymentCollectTitle, { color: '#B45309' }]}>
+                            ⏳ รอลูกค้าชำระพร้อมเพย์ QR ในแอป
+                          </Text>
+                          <Text style={[styles.riderPaymentCollectAmount, { color: '#B45309' }]}>
+                            ฿{activeOrder.total_amount}
+                          </Text>
+                        </View>
+                        <Text style={[styles.riderPaymentCollectSub, { color: '#92400E' }]}>
+                          • ลูกค้าเลือกชำระผ่าน QR แต่ยังไม่ได้ยืนยันสลิป กรุณาแจ้งลูกค้าสแกนจ่ายในแอปลูกค้าก่อนรับ/ส่งมอบของ (ห้ามรับเงินสดเข้าตัวเอง)
                         </Text>
                       </View>
                     )}
@@ -2303,7 +2463,7 @@ export default function RiderActiveJobScreen() {
                               );
                               return;
                             }
-                            setIsWaitingAtDropoff(true);
+                            startNoShowWaitTimerForActiveOrder();
                           }}
                           activeOpacity={0.85}
                         >
@@ -2399,7 +2559,7 @@ export default function RiderActiveJobScreen() {
                           • เก็บเงินสดลูกค้า ฿{activeOrder.total_amount} เต็มมือ — สุทธิรับค่ารอบเต็ม 100% (฿{activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder)} • ไม่มีหักค่าระบบไรเดอร์ 0฿)
                         </Text>
                       </View>
-                    ) : (
+                    ) : activeOrder.payment_status === 'paid' ? (
                       <View>
                         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
                           <Text style={styles.riderPaymentCollectTitle}>👛 ลูกค้าชำระผ่านระบบแล้ว</Text>
@@ -2407,6 +2567,20 @@ export default function RiderActiveJobScreen() {
                         </View>
                         <Text style={styles.riderPaymentCollectSub}>
                           • ไม่ต้องเก็บเงินจากลูกค้า ค่ารอบ ฿{activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder)} จะเข้ากระเป๋าเงินรอถอนอัตโนมัติ
+                        </Text>
+                      </View>
+                    ) : (
+                      <View>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                          <Text style={[styles.riderPaymentCollectTitle, { color: '#B45309' }]}>
+                            ⏳ รอลูกค้าชำระพร้อมเพย์ QR ในแอป
+                          </Text>
+                          <Text style={[styles.riderPaymentCollectAmount, { color: '#B45309' }]}>
+                            ฿{activeOrder.total_amount}
+                          </Text>
+                        </View>
+                        <Text style={[styles.riderPaymentCollectSub, { color: '#92400E' }]}>
+                          • ลูกค้าเลือกชำระผ่าน QR แต่ยังไม่ได้ยืนยันสลิป กรุณาแจ้งลูกค้าสแกนจ่ายในแอปลูกค้าก่อนรับ/ส่งมอบของ (ห้ามรับเงินสดเข้าตัวเอง)
                         </Text>
                       </View>
                     )}

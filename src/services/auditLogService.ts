@@ -96,15 +96,15 @@ export class AuditLogService {
       console.warn('[AuditLogService] Failed to persist log:', err);
     }
 
-    // Best-effort persist to Supabase admin_audit_logs when an admin actor is present
+    // Persist to Supabase admin_audit_logs via SECURITY DEFINER RPC when an admin actor is present
     try {
       const numericId = Number(params.userId);
-      if (params.userRole === 'admin' && Number.isFinite(numericId) && numericId > 0) {
-        await supabase.from('admin_audit_logs').insert({
-          admin_id: numericId,
-          action: `${params.category}: ${params.action}`,
-          target_type: params.category.toLowerCase(),
-          details: params.details,
+      if (params.userRole === 'admin' || (Number.isFinite(numericId) && numericId > 0 && params.category === 'ADMIN')) {
+        await supabase.rpc('fn_admin_append_audit_log', {
+          p_action: `${params.category}: ${params.action}`,
+          p_target_type: params.category.toLowerCase(),
+          p_target_id: null,
+          p_details: params.details,
         });
       }
     } catch {}
@@ -136,19 +136,6 @@ export class AuditLogService {
     const remoteLogs: AuditLogEntry[] = [];
 
     try {
-      const [adminLogRes, sysLogRes] = await Promise.all([
-        supabase
-          .from('admin_audit_logs')
-          .select('id, admin_id, action, target_type, target_id, details, created_at')
-          .order('created_at', { ascending: false })
-          .limit(200),
-        supabase
-          .from('audit_logs')
-          .select('id, admin_id, action, target_type, target_id, ip_address, created_at')
-          .order('created_at', { ascending: false })
-          .limit(200),
-      ]);
-
       const inferCategory = (rawType?: string | null, rawAction?: string | null): AuditLogCategory => {
         const txt = `${rawType || ''} ${rawAction || ''}`.toUpperCase();
         if (txt.includes('AUTH') || txt.includes('LOGIN') || txt.includes('OTP')) return 'AUTH';
@@ -162,39 +149,56 @@ export class AuditLogService {
         return 'ADMIN';
       };
 
-      if (!adminLogRes.error && Array.isArray(adminLogRes.data)) {
-        for (const row of adminLogRes.data as any[]) {
-          const createdAt = row.created_at || new Date().toISOString();
-          remoteLogs.push({
-            id: `DB_ADMIN_LOG_${row.id}`,
-            category: inferCategory(row.target_type, row.action),
-            action: String(row.action || 'ADMIN_ACTION'),
-            details: String(row.details || `${row.target_type || ''} #${row.target_id || ''}`).trim(),
-            user_id: row.admin_id ?? null,
-            user_role: 'admin',
-            user_name: row.admin_id ? `Admin #${row.admin_id}` : null,
-            created_at: createdAt,
-            expires_at: this.addDays(createdAt, LOG_RETENTION_DAYS),
-          });
-        }
+      const { data: rpcBundle, error: rpcErr } = await supabase.rpc('fn_admin_list_audit_logs', {
+        p_limit: 200,
+      });
+
+      const adminRows: any[] =
+        !rpcErr && rpcBundle && Array.isArray((rpcBundle as any).admin_logs)
+          ? (rpcBundle as any).admin_logs
+          : [];
+      const sysRows: any[] =
+        !rpcErr && rpcBundle && Array.isArray((rpcBundle as any).system_logs)
+          ? (rpcBundle as any).system_logs
+          : [];
+
+      for (const row of adminRows) {
+        const createdAt = row.created_at || new Date().toISOString();
+        remoteLogs.push({
+          id: `DB_ADMIN_LOG_${row.id}`,
+          category: inferCategory(row.target_type, row.action),
+          action: String(row.action || 'ADMIN_ACTION'),
+          details: String(row.details || `${row.target_type || ''} #${row.target_id || ''}`).trim(),
+          user_id: row.admin_id ?? null,
+          user_role: 'admin',
+          user_name: row.admin_name
+            ? String(row.admin_name)
+            : row.admin_id
+              ? `Admin #${row.admin_id}`
+              : null,
+          created_at: createdAt,
+          expires_at: this.addDays(createdAt, LOG_RETENTION_DAYS),
+        });
       }
 
-      if (!sysLogRes.error && Array.isArray(sysLogRes.data)) {
-        for (const row of sysLogRes.data as any[]) {
-          const createdAt = row.created_at || new Date().toISOString();
-          remoteLogs.push({
-            id: `DB_AUDIT_LOG_${row.id}`,
-            category: inferCategory(row.target_type, row.action),
-            action: String(row.action || 'SYSTEM_AUDIT'),
-            details: `${row.target_type || 'system'}${row.target_id ? ` #${row.target_id}` : ''}`,
-            user_id: row.admin_id ?? null,
-            user_role: 'admin',
-            user_name: row.admin_id ? `Admin #${row.admin_id}` : null,
-            ip_address: row.ip_address || undefined,
-            created_at: createdAt,
-            expires_at: this.addDays(createdAt, LOG_RETENTION_DAYS),
-          });
-        }
+      for (const row of sysRows) {
+        const createdAt = row.created_at || new Date().toISOString();
+        remoteLogs.push({
+          id: `DB_AUDIT_LOG_${row.id}`,
+          category: inferCategory(row.target_type, row.action),
+          action: String(row.action || 'SYSTEM_AUDIT'),
+          details: `${row.target_type || 'system'}${row.target_id ? ` #${row.target_id}` : ''}`,
+          user_id: row.admin_id ?? null,
+          user_role: 'admin',
+          user_name: row.admin_name
+            ? String(row.admin_name)
+            : row.admin_id
+              ? `Admin #${row.admin_id}`
+              : null,
+          ip_address: row.ip_address || undefined,
+          created_at: createdAt,
+          expires_at: this.addDays(createdAt, LOG_RETENTION_DAYS),
+        });
       }
     } catch {}
 

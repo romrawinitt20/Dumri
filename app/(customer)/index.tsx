@@ -14,7 +14,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { supabase } from '../../src/lib/supabase';
 import { useAuth } from '../../src/context/AuthContext';
 import { useCart } from '../../src/context/CartContext';
@@ -31,6 +31,13 @@ import {
 import type { StorePromotion } from '../../src/types/database.types';
 import { DemoStore } from '../../src/services/demoStore';
 import { CustomerNotificationService, CustomerToastPayload } from '../../src/services/customerNotificationService';
+import {
+  getUserNotifications,
+  markSingleUserNotificationRead,
+  markUserNotificationsRead,
+  subscribeToUserNotifications,
+} from '../../src/services/notificationService';
+import { CompactSelectDropdown } from '../../src/components/CompactSelectDropdown';
 import {
   DumriLogoWordmark,
   ServiceTileSvgIcon,
@@ -100,24 +107,20 @@ export interface CustomerNotificationItem {
   orderId?: number | string;
 }
 
-const DEFAULT_CUSTOMER_NOTIFICATIONS: CustomerNotificationItem[] = [
-  {
-    id: 'notif_welcome',
-    title: '🎉 ยินดีต้อนรับสู่ Dumri Delivery!',
-    message: 'สั่งอาหารราคาเท่าหน้าร้านจริง ค่าส่งอาหารเริ่ม 15฿ (ส่งพัสดุเริ่ม 20฿) ใกล้บ้านคุณ',
-    time: 'วันนี้',
-    type: 'system',
-    is_read: false,
-  },
-  {
-    id: 'notif_coin',
-    title: '🪙 เหรียญดำริ (Dumri Coin)',
-    message: 'สะสมครบ 10 ออเดอร์ที่มียอดซื้อ 200฿ ขึ้นไป รับทันที 1 เหรียญดำริ แลกรับสิทธิพิเศษมากมาย',
-    time: 'เมื่อสักครู่',
-    type: 'coin',
-    is_read: false,
-  },
-];
+function formatCustomerNotifTime(iso?: string, lang: 'th' | 'en' = 'th'): string {
+  if (!iso) return lang === 'en' ? 'Just now' : 'เมื่อสักครู่';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return lang === 'en' ? 'Just now' : 'เมื่อสักครู่';
+  const diffMin = Math.floor((Date.now() - d.getTime()) / 60_000);
+  if (diffMin < 1) return lang === 'en' ? 'Just now' : 'เมื่อสักครู่';
+  if (diffMin < 60) return lang === 'en' ? `${diffMin}m ago` : `${diffMin} นาทีที่แล้ว`;
+  return d.toLocaleString(lang === 'en' ? 'en-US' : 'th-TH', {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
 
 function inferCuisineTag(
   category?: string,
@@ -157,42 +160,90 @@ export default function CustomerHomeScreen() {
 
   const [viewMode, setViewMode] = useState<'home' | 'food'>('home');
   const [selectedCuisine, setSelectedCuisine] = useState<'All' | 'Thai' | 'Japanese' | 'Pizza' | 'Dessert'>('All');
-  const [activeFilterChip, setActiveFilterChip] = useState<'all' | 'open' | 'fast' | 'near' | 'rating'>('all');
+  const [activeFilterChip, setActiveFilterChip] = useState<'all' | 'open' | 'fast' | 'near' | 'rating' | 'favorites'>('all');
+  const [favoriteShopIds, setFavoriteShopIds] = useState<Set<string>>(new Set());
   const [searchQuery, setSearchQuery] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [settingsVersion, setSettingsVersion] = useState(0);
   const [activeOngoingOrder, setActiveOngoingOrder] = useState<any>(null);
   const [restaurants, setRestaurants] = useState<RestaurantCardItem[]>(SHOWCASE_RESTAURANTS);
 
-  // Notifications State & Logic
+  // Notifications State & Logic (100% real Supabase notifications, zero fake welcome items)
   const [notifications, setNotifications] = useState<CustomerNotificationItem[]>([]);
   const [notifModalVisible, setNotifModalVisible] = useState(false);
 
-  // Load saved notifications on mount
-  useEffect(() => {
-    const loadSavedNotifications = async () => {
-      try {
-        const raw = await AsyncStorage.getItem('dumri_customer_notifications_v1');
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            setNotifications(parsed);
-            return;
-          }
-        }
-        setNotifications(DEFAULT_CUSTOMER_NOTIFICATIONS);
-        await AsyncStorage.setItem(
-          'dumri_customer_notifications_v1',
-          JSON.stringify(DEFAULT_CUSTOMER_NOTIFICATIONS)
-        );
-      } catch {
-        setNotifications(DEFAULT_CUSTOMER_NOTIFICATIONS);
+  const loadFavoriteShopIds = React.useCallback(async () => {
+    try {
+      const keys = await AsyncStorage.getAllKeys();
+      const favKeys = keys.filter((k) => k.startsWith('dumri_fav_shop_'));
+      if (favKeys.length === 0) {
+        setFavoriteShopIds(new Set());
+        return;
       }
-    };
+      const pairs = await AsyncStorage.multiGet(favKeys);
+      const favSet = new Set<string>();
+      for (const [k, v] of pairs) {
+        if (v === '1') {
+          favSet.add(k.replace('dumri_fav_shop_', ''));
+        }
+      }
+      setFavoriteShopIds(favSet);
+    } catch {}
+  }, []);
 
-    loadSavedNotifications();
+  const loadRealCustomerNotifications = React.useCallback(async () => {
+    const uid = Number(profile?.id || 0);
+    if (!Number.isFinite(uid) || uid <= 0) {
+      setNotifications([]);
+      return;
+    }
+    try {
+      const rows = await getUserNotifications(uid);
+      const mapped: CustomerNotificationItem[] = rows.map((r) => {
+        const rawType = String(r.type || '').toLowerCase();
+        const mappedType: CustomerNotificationItem['type'] = rawType.includes('order') || rawType.includes('delivery')
+          ? 'order'
+          : rawType.includes('coin')
+            ? 'coin'
+            : rawType.includes('promo')
+              ? 'promo'
+              : 'system';
+        return {
+          id: String(r.id),
+          title: r.title,
+          message: r.body,
+          time: formatCustomerNotifTime(r.created_at, language),
+          type: mappedType,
+          is_read: Boolean(r.is_read),
+          orderId: r.data?.order_id ?? r.data?.orderId ?? undefined,
+        };
+      });
+      setNotifications(mapped);
+    } catch {}
+  }, [profile?.id, language]);
 
-    // Subscribe to CustomerNotificationService real-time push events
+  useFocusEffect(
+    React.useCallback(() => {
+      void loadFavoriteShopIds();
+      void loadRealCustomerNotifications();
+    }, [loadFavoriteShopIds, loadRealCustomerNotifications])
+  );
+
+  // Subscribe to live Supabase & in-app real-time notifications
+  useEffect(() => {
+    void loadRealCustomerNotifications();
+    const uid = Number(profile?.id || 0);
+    const unsubDbNotifs =
+      Number.isFinite(uid) && uid > 0
+        ? subscribeToUserNotifications(
+            uid,
+            () => {
+              void loadRealCustomerNotifications();
+            },
+            { skipLocalNotification: true }
+          )
+        : () => {};
+
     const unsubCustomerNotification = CustomerNotificationService.subscribe((toast: CustomerToastPayload) => {
       const incoming: CustomerNotificationItem = {
         id: toast.id || `notif_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
@@ -203,15 +254,9 @@ export default function CustomerHomeScreen() {
         is_read: false,
         orderId: toast.orderId,
       };
-
-      setNotifications((prev) => {
-        const updated = [incoming, ...prev.filter((item) => item.id !== incoming.id)];
-        AsyncStorage.setItem('dumri_customer_notifications_v1', JSON.stringify(updated)).catch(() => {});
-        return updated;
-      });
+      setNotifications((prev) => [incoming, ...prev.filter((item) => item.id !== incoming.id)]);
     });
 
-    // Also listen to web custom event for cross-tab synchronicity
     const handleWebToast = (evt: any) => {
       const detail: CustomerToastPayload = evt?.detail;
       if (!detail) return;
@@ -224,11 +269,7 @@ export default function CustomerHomeScreen() {
         is_read: false,
         orderId: detail.orderId,
       };
-      setNotifications((prev) => {
-        const updated = [incoming, ...prev.filter((item) => item.id !== incoming.id)];
-        AsyncStorage.setItem('dumri_customer_notifications_v1', JSON.stringify(updated)).catch(() => {});
-        return updated;
-      });
+      setNotifications((prev) => [incoming, ...prev.filter((item) => item.id !== incoming.id)]);
     };
 
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
@@ -236,12 +277,13 @@ export default function CustomerHomeScreen() {
     }
 
     return () => {
+      unsubDbNotifs();
       unsubCustomerNotification();
       if (Platform.OS === 'web' && typeof window !== 'undefined') {
         window.removeEventListener('dumri_customer_toast', handleWebToast);
       }
     };
-  }, []);
+  }, [profile?.id, loadRealCustomerNotifications]);
 
   const visibleNotifications = notifications.filter((n) => martEnabled || n.id !== 'notif_mart');
   const unreadNotifsCount = visibleNotifications.filter((n) => !n.is_read).length;
@@ -249,29 +291,32 @@ export default function CustomerHomeScreen() {
   const markAllAsRead = async () => {
     const updated = notifications.map((n) => ({ ...n, is_read: true }));
     setNotifications(updated);
-    try {
-      await AsyncStorage.setItem('dumri_customer_notifications_v1', JSON.stringify(updated));
-    } catch {}
+    const uid = Number(profile?.id || 0);
+    if (Number.isFinite(uid) && uid > 0) {
+      await markUserNotificationsRead(uid);
+    }
   };
 
   const handleTapNotification = async (item: CustomerNotificationItem) => {
     const updated = notifications.map((n) => (n.id === item.id ? { ...n, is_read: true } : n));
     setNotifications(updated);
-    try {
-      await AsyncStorage.setItem('dumri_customer_notifications_v1', JSON.stringify(updated));
-    } catch {}
+    const uid = Number(profile?.id || 0);
+    if (Number.isFinite(uid) && uid > 0) {
+      await markSingleUserNotificationRead(uid, item.id);
+    }
 
-    if (item.type === 'order') {
+    if (item.orderId) {
+      setNotifModalVisible(false);
+      router.push(`/order?id=${item.orderId}` as any);
+    } else if (item.type === 'order') {
       setNotifModalVisible(false);
       router.push('/(customer)/orders');
     }
   };
 
   const clearAllNotifications = async () => {
+    await markAllAsRead();
     setNotifications([]);
-    try {
-      await AsyncStorage.setItem('dumri_customer_notifications_v1', JSON.stringify([]));
-    } catch {}
   };
 
   const loadLiveMerchantsAndOrders = async () => {
@@ -468,6 +513,9 @@ export default function CustomerHomeScreen() {
       shop.description.toLowerCase().includes(q) ||
       (shop.addressText && shop.addressText.toLowerCase().includes(q));
 
+    if (activeFilterChip === 'favorites') {
+      return matchesCuisine && matchesSearch && (favoriteShopIds.has(String(shop.id)) || favoriteShopIds.has(String(shop.numericId)));
+    }
     if (activeFilterChip === 'open') {
       return matchesCuisine && matchesSearch && shop.isOpen;
     }
@@ -510,11 +558,25 @@ export default function CustomerHomeScreen() {
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
             <SosHeaderButton compact />
             <TouchableOpacity
-              style={styles.headerCircleBtn}
-              onPress={() => router.push('/(customer)/orders')}
+              style={[
+                styles.headerCircleBtn,
+                activeFilterChip === 'favorites' && {
+                  backgroundColor: '#FEE2E2',
+                  borderColor: '#EF4444',
+                },
+              ]}
+              onPress={() => {
+                void loadFavoriteShopIds();
+                setActiveFilterChip((prev) => (prev === 'favorites' ? 'all' : 'favorites'));
+              }}
               activeOpacity={0.75}
+              accessibilityLabel={tr('ร้านโปรดของฉัน', 'My favorite shops')}
             >
-              <CleanLineIcon name="heart" size={22} color="#111827" />
+              <CleanLineIcon
+                name="heart"
+                size={22}
+                color={activeFilterChip === 'favorites' ? '#DC2626' : '#111827'}
+              />
             </TouchableOpacity>
           </View>
         </View>
@@ -576,53 +638,33 @@ export default function CustomerHomeScreen() {
             })}
           </View>
 
-          {/* Filter Chips Row */}
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.filterChipsScroll}
-          >
-            <TouchableOpacity
-              style={[styles.filterChip, activeFilterChip === 'all' && styles.filterChipActive]}
-              onPress={() => setActiveFilterChip('all')}
-            >
-              <Text style={[styles.filterChipText, activeFilterChip === 'all' && styles.filterChipTextActive]}>
-                {tr('ทั้งหมด', 'All')}
-              </Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.filterChip, activeFilterChip === 'open' && styles.filterChipActive]}
-              onPress={() => setActiveFilterChip('open')}
-            >
-              <Text style={[styles.filterChipText, activeFilterChip === 'open' && styles.filterChipTextActive]}>
-                {tr('เปิดอยู่ตอนนี้', 'Open now')}
-              </Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.filterChip, activeFilterChip === 'fast' && styles.filterChipActive]}
-              onPress={() => setActiveFilterChip('fast')}
-            >
-              <Text style={[styles.filterChipText, activeFilterChip === 'fast' && styles.filterChipTextActive]}>
-                {tr('ทำเร็ว (≤25 นาที)', 'Fast (≤25 min)')}
-              </Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.filterChip, activeFilterChip === 'near' && styles.filterChipActive]}
-              onPress={() => setActiveFilterChip('near')}
-            >
-              <Text style={[styles.filterChipText, activeFilterChip === 'near' && styles.filterChipTextActive]}>
-                {tr('ใกล้ฉัน (≤2.5 กม.)', 'Nearby (≤2.5 km)')}
-              </Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.filterChip, activeFilterChip === 'rating' && styles.filterChipActive]}
-              onPress={() => setActiveFilterChip('rating')}
-            >
-              <Text style={[styles.filterChipText, activeFilterChip === 'rating' && styles.filterChipTextActive]}>
-                {tr('คะแนน 4.5+ ⭐', 'Rated 4.5+ ⭐')}
-              </Text>
-            </TouchableOpacity>
-          </ScrollView>
+          {/* Compact Restaurant Filter Dropdown (Rule #53: >= 5 options) */}
+          <View style={{ marginBottom: 14 }}>
+            <CompactSelectDropdown
+              label={tr('ตัวกรองร้านค้า', 'Filter Restaurants')}
+              title={tr('เลือกตัวกรองร้านอาหาร', 'Filter Restaurants')}
+              value={activeFilterChip}
+              options={[
+                { value: 'all', label: tr('ร้านอาหารทั้งหมด', 'All Restaurants') },
+                { value: 'open', label: tr('🟢 เปิดอยู่ตอนนี้', '🟢 Open Now') },
+                {
+                  value: 'favorites',
+                  label: tr(
+                    `❤️ ร้านโปรดของฉัน (${favoriteShopIds.size})`,
+                    `❤️ My Favorites (${favoriteShopIds.size})`
+                  ),
+                },
+                { value: 'fast', label: tr('⚡ ทำเร็ว (≤25 นาที)', '⚡ Fast Prep (≤25 min)') },
+                { value: 'near', label: tr('📍 ใกล้ฉัน (≤2.5 กม.)', '📍 Nearby (≤2.5 km)') },
+                { value: 'rating', label: tr('⭐ คะแนน 4.5+ ดาว', '⭐ Rated 4.5+') },
+              ]}
+              onSelect={(val) =>
+                setActiveFilterChip(
+                  val as 'all' | 'open' | 'fast' | 'near' | 'rating' | 'favorites'
+                )
+              }
+            />
+          </View>
 
           {/* Restaurant List or Clean Empty State */}
           {filteredRestaurants.length === 0 ? (

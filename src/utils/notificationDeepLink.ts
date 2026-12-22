@@ -105,13 +105,16 @@ export function resolveAdminNotificationRoute(
   data: Record<string, any> | null | undefined
 ): string {
   const payload = data && typeof data === 'object' ? data : {};
-  const actionUrl = String(payload.action_url || payload.actionUrl || '').trim();
-  if (actionUrl.startsWith('/(admin)')) {
-    return actionUrl;
-  }
   const tag = String(payload.event || payload.type || '')
     .trim()
     .toLowerCase();
+  const actionUrl = String(payload.action_url || payload.actionUrl || '').trim();
+  if (actionUrl === '/(admin)/community-sos' && tag.includes('sos')) {
+    return '/(admin)/community-sos?tab=sos';
+  }
+  if (actionUrl.startsWith('/(admin)')) {
+    return actionUrl;
+  }
   if (tag.includes('topup') || tag.includes('credit')) {
     return '/(admin)/ledger?tab=rider_topups';
   }

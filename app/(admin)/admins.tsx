@@ -41,6 +41,7 @@ import {
   DistrictMultiSelectDropdown,
 } from '../../src/components/GeoScopeSelectDropdown';
 import { TabIcon } from '../../src/components/TabIcon';
+import { CompactSelectDropdown } from '../../src/components/CompactSelectDropdown';
 import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
 import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
 import { DumriHeaderLogo } from '../../src/components/DumriBrandHeader';
@@ -858,36 +859,28 @@ export default function AdminManagementScreen() {
           />
         )}
 
-        {/* Filter Chips */}
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
-          {(isSuperAdmin
-            ? [
-                { id: 'all', label: 'ทั้งหมด' },
-                { id: 'super_admin', label: 'Super Admin' },
-                { id: 'area_supervisor', label: 'Support Super-Admin' },
-                { id: 'verifier', label: 'แอดมินตรวจสอบ' },
-                { id: 'support', label: 'แอดมินรับเรื่องร้องเรียน' },
-              ]
-            : [
-                { id: 'all', label: 'ทั้งหมด' },
-                { id: 'verifier', label: 'แอดมินตรวจสอบ' },
-                { id: 'support', label: 'แอดมินรับเรื่องร้องเรียน' },
-              ]
-          ).map((tab) => {
-            const active = roleFilter === tab.id;
-            return (
-              <TouchableOpacity
-                key={tab.id}
-                style={[styles.filterPill, active && styles.filterPillActive]}
-                onPress={() => setRoleFilter(tab.id as any)}
-              >
-                <Text style={[styles.filterPillText, active && styles.filterPillTextActive]}>
-                  {tab.label}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
-        </ScrollView>
+        {/* Compact Admin Role Filter Dropdown (Rule #53: >= 5 options) */}
+        <CompactSelectDropdown
+          label="กรองตามตำแหน่งแอดมิน"
+          title="เลือกตำแหน่งแอดมินที่ต้องการแสดง"
+          value={roleFilter}
+          options={
+            isSuperAdmin
+              ? [
+                  { value: 'all', label: 'ทั้งหมด (ทุกตำแหน่ง)' },
+                  { value: 'super_admin', label: 'Super Admin' },
+                  { value: 'area_supervisor', label: 'Support Super-Admin (หัวหน้าพื้นที่)' },
+                  { value: 'verifier', label: 'แอดมินตรวจสอบ (KYC & สลิป)' },
+                  { value: 'support', label: 'แอดมินรับเรื่องร้องเรียน' },
+                ]
+              : [
+                  { value: 'all', label: 'ทั้งหมดในทีม' },
+                  { value: 'verifier', label: 'แอดมินตรวจสอบ' },
+                  { value: 'support', label: 'แอดมินรับเรื่องร้องเรียน' },
+                ]
+          }
+          onSelect={(val) => setRoleFilter(val as any)}
+        />
 
         <TextInput
           style={styles.searchInput}

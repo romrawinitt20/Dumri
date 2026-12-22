@@ -540,21 +540,28 @@ export default function RiderHomeScreen() {
         console.warn('Available jobs error fallback:', e);
       }
 
-      // Merge available jobs from DemoStore
-      const orders = await DemoStore.getOrders();
+      // Merge available jobs from DemoStore + active laundry legs upfront for accurate 3-job capacity
+      const [orders, liveLaundryLegs] = await Promise.all([
+        DemoStore.getOrders(),
+        LaundryService.listRiderActiveLegs(riderId).catch(
+          () => [] as Array<{ order: LaundryOrder; leg: 'leg1' | 'leg2' }>
+        ),
+      ]);
+      setLaundryActiveLegs(liveLaundryLegs);
 
-      // Check active unclosed jobs for this rider (Strict: max 3 concurrent jobs)
+      // Check active unclosed jobs for this rider (Strict: max 3 concurrent jobs across food/ride/parcel + laundry legs)
       const riderActiveOrders = orders.filter(
         (o) =>
           o.delivery_mode !== 'pickup' &&
           ['rider_assigned', 'picked_up', 'delivering'].includes(o.status) &&
           Number(o.rider_id) === riderId
       );
-      activeJobsCountRef.current = riderActiveOrders.length;
+      const totalConcurrentActiveJobs = riderActiveOrders.length + liveLaundryLegs.length;
+      activeJobsCountRef.current = totalConcurrentActiveJobs;
       setActiveRiderOrders(riderActiveOrders);
       setActiveJobsCount(riderActiveOrders.length);
       setActiveOngoingJob(riderActiveOrders[0] || null);
-      const isRiderAtCapacity = riderActiveOrders.length >= 3;
+      const isRiderAtCapacity = totalConcurrentActiveJobs >= 3;
 
       const demoAvailable = orders
         .filter((o) => isJobForMe(o))
@@ -683,14 +690,10 @@ export default function RiderHomeScreen() {
           OrderVoiceAlertService.triggerRiderJobAlert(topJob).catch(() => {});
         }
       }
-      // Fetch 2-leg independent laundry jobs (best-effort)
+      // Fetch open 2-leg laundry jobs (active legs already loaded above)
       try {
-        const [openLegs, myActiveLegs] = await Promise.all([
-          isOnline ? LaundryService.listOpenRiderLegJobs() : Promise.resolve([]),
-          LaundryService.listRiderActiveLegs(riderId),
-        ]);
+        const openLegs = isOnline ? await LaundryService.listOpenRiderLegJobs() : [];
         setLaundryOpenJobs(openLegs);
-        setLaundryActiveLegs(myActiveLegs);
       } catch (laundryErr) {
         console.warn('Laundry leg jobs load note:', laundryErr);
       }
@@ -809,8 +812,14 @@ export default function RiderHomeScreen() {
       setIncomingJobAlert(null);
       dismissedJobIds.current.add(orderId);
 
-      // Re-verify live active queue count (strict max 3 concurrent jobs excluding target order)
-      const latestOrders = await DemoStore.getOrders();
+      // Re-verify live active queue count (strict max 3 concurrent jobs including active laundry legs)
+      const [latestOrders, liveLaundryLegs] = await Promise.all([
+        DemoStore.getOrders(),
+        LaundryService.listRiderActiveLegs(riderId).catch(
+          () => [] as Array<{ order: LaundryOrder; leg: 'leg1' | 'leg2' }>
+        ),
+      ]);
+      setLaundryActiveLegs(liveLaundryLegs);
       const otherActiveJobs = latestOrders.filter(
         (o) =>
           o.id !== orderId &&
@@ -819,10 +828,10 @@ export default function RiderHomeScreen() {
           o.rider_id === riderId
       );
 
-      if (otherActiveJobs.length >= 3) {
+      if (otherActiveJobs.length + liveLaundryLegs.length >= 3) {
         showAlert(
           'ไม่สามารถรับงานได้ (จำกัดสูงสุด 3 งาน)',
-          'คุณมีงานที่ยังไม่ปิดงานครบ 3 งานแล้ว ระบบจะข้ามไปส่งให้ไรเดอร์คนอื่นที่ว่างแทน กรุณาจัดส่งและปิดงานปัจจุบันให้เรียบร้อยก่อนรับงานใหม่'
+          'คุณมีงานที่ยังไม่ปิดงานครบ 3 งานแล้ว (รวมงานส่งอาหาร/พัสดุ/ซักอบ) ระบบจะข้ามไปส่งให้ไรเดอร์คนอื่นที่ว่างแทน กรุณาจัดส่งและปิดงานปัจจุบันให้เรียบร้อยก่อนรับงานใหม่'
         );
         return;
       }
@@ -1303,7 +1312,7 @@ export default function RiderHomeScreen() {
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 }}>
                 <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: '#16A34A' }} />
                 <Text style={{ fontSize: 13, fontWeight: '800', color: '#854D0E' }}>
-                  🛵 มีงานกำลังดำเนินการ ({activeJobsCount}/3 งาน) • #{activeOngoingJob.order_no || activeOngoingJob.id}
+                  🛵 มีงานกำลังดำเนินการ ({activeJobsCount + laundryActiveLegs.length}/3 งาน) • #{activeOngoingJob.order_no || activeOngoingJob.id}
                 </Text>
               </View>
               <Text style={{ fontSize: 12, color: '#713F12' }} numberOfLines={1}>
@@ -1793,16 +1802,20 @@ export default function RiderHomeScreen() {
                   <TouchableOpacity
                     style={[
                       styles.acceptBtn,
-                      (isAccepting || activeJobsCount >= 3) && styles.acceptBtnDisabled,
-                      activeJobsCount >= 3 && { backgroundColor: '#F1F5F9', borderColor: '#CBD5E1' },
+                      (isAccepting || activeJobsCount + laundryActiveLegs.length >= 3) &&
+                        styles.acceptBtnDisabled,
+                      activeJobsCount + laundryActiveLegs.length >= 3 && {
+                        backgroundColor: '#F1F5F9',
+                        borderColor: '#CBD5E1',
+                      },
                     ]}
                     onPress={() => handleAcceptJob(job.id)}
-                    disabled={isAccepting || activeJobsCount >= 3}
+                    disabled={isAccepting || activeJobsCount + laundryActiveLegs.length >= 3}
                     activeOpacity={0.85}
                   >
                     {isAccepting ? (
                       <ActivityIndicator color="#000000" size="small" />
-                    ) : activeJobsCount >= 3 ? (
+                    ) : activeJobsCount + laundryActiveLegs.length >= 3 ? (
                       <Text style={[styles.acceptBtnText, { color: '#64748B' }]}>
                         ⛔ คิวงานเต็ม 3/3 งาน (ข้ามไปส่งไรเดอร์คนอื่น)
                       </Text>

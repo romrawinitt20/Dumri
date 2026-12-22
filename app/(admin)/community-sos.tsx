@@ -262,7 +262,15 @@ export default function AdminCommunitySosOversightScreen() {
       <View style={styles.topHeader}>
         <TouchableOpacity
           style={styles.backBtn}
-          onPress={() => router.replace('/(admin)/settings' as any)}
+          onPress={() => {
+            if (router.canGoBack()) {
+              router.back();
+            } else {
+              router.replace(
+                (isSuperAdmin ? '/(admin)/settings' : getDefaultAdminRoute(adminAccess)) as any
+              );
+            }
+          }}
           activeOpacity={0.75}
         >
           <Text style={styles.backText}>←</Text>

@@ -13,6 +13,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { CleanLineIcon, GiftBox3DSvg } from '../src/components/CustomerGrabIcons';
+import { CompactSelectDropdown } from '../src/components/CompactSelectDropdown';
 import { makeFontStyle } from '../src/theme/typography';
 import { useUserLocation } from '../src/utils/userLocation';
 import { LAUNCH_HUB_COORDINATES, resolveFoodDeliveryDistanceAndFee } from '../src/utils/pricing';
@@ -341,65 +342,40 @@ export default function PromotionsScreen() {
           )}
         </View>
 
-        {/* Filter Chips */}
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.filterChipsRow}
-        >
-          <TouchableOpacity
-            style={[styles.filterChip, activePromoFilter === 'all' && styles.filterChipActive]}
-            onPress={() => setActivePromoFilter('all')}
-            activeOpacity={0.8}
-          >
-            <Text style={[styles.filterChipText, activePromoFilter === 'all' && styles.filterChipTextActive]}>
-              {tr(`🏷️ ทั้งหมด (${partnerShops.length} ร้าน)`, `🏷️ All (${partnerShops.length})`)}
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.filterChip, activePromoFilter === 'has_promo' && styles.filterChipActive]}
-            onPress={() => setActivePromoFilter('has_promo')}
-            activeOpacity={0.8}
-          >
-            <Text style={[styles.filterChipText, activePromoFilter === 'has_promo' && styles.filterChipTextActive]}>
-              {tr(
-                `🔥 มีโปรร้าน (${partnerShops.filter((s) => s.hasMerchantPromo).length})`,
-                `🔥 Store Promos (${partnerShops.filter((s) => s.hasMerchantPromo).length})`
-              )}
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.filterChip, activePromoFilter === 'near' && styles.filterChipActive]}
-            onPress={() => setActivePromoFilter('near')}
-            activeOpacity={0.8}
-          >
-            <Text style={[styles.filterChipText, activePromoFilter === 'near' && styles.filterChipTextActive]}>
-              {tr('📍 ใกล้ฉัน (≤2.5 กม.)', '📍 Nearby (≤2.5 km)')}
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.filterChip, activePromoFilter === 'rating' && styles.filterChipActive]}
-            onPress={() => setActivePromoFilter('rating')}
-            activeOpacity={0.8}
-          >
-            <Text style={[styles.filterChipText, activePromoFilter === 'rating' && styles.filterChipTextActive]}>
-              {tr('⭐ คะแนน 4.5+', '⭐ Rated 4.5+')}
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.filterChip, activePromoFilter === 'fast' && styles.filterChipActive]}
-            onPress={() => setActivePromoFilter('fast')}
-            activeOpacity={0.8}
-          >
-            <Text style={[styles.filterChipText, activePromoFilter === 'fast' && styles.filterChipTextActive]}>
-              {tr('⚡ ส่งไวที่สุด', '⚡ Fastest Prep')}
-            </Text>
-          </TouchableOpacity>
-        </ScrollView>
+        {/* Compact Promo Filter Dropdown (Rule #53: >= 5 options) */}
+        <View style={{ marginBottom: 14 }}>
+          <CompactSelectDropdown
+            label={tr('ตัวกรองโปรโมชั่นร้านค้า', 'Filter Store Promotions')}
+            title={tr('เลือกตัวกรองโปรโมชั่นร้านค้า', 'Filter Store Promotions')}
+            value={activePromoFilter}
+            options={[
+              {
+                value: 'all',
+                label: tr(`🏷️ ทั้งหมด (${partnerShops.length} ร้าน)`, `🏷️ All (${partnerShops.length})`),
+              },
+              {
+                value: 'has_promo',
+                label: tr(
+                  `🔥 มีโปรร้าน (${partnerShops.filter((s) => s.hasMerchantPromo).length})`,
+                  `🔥 Store Promos (${partnerShops.filter((s) => s.hasMerchantPromo).length})`
+                ),
+              },
+              {
+                value: 'near',
+                label: tr('📍 ใกล้ฉัน (≤2.5 กม.)', '📍 Nearby (≤2.5 km)'),
+              },
+              {
+                value: 'rating',
+                label: tr('⭐ คะแนน 4.5+ ดาว', '⭐ Rated 4.5+'),
+              },
+              {
+                value: 'fast',
+                label: tr('⚡ ส่งไวที่สุด (≤25 นาที)', '⚡ Fastest Prep (≤25 min)'),
+              },
+            ]}
+            onSelect={(val) => setActivePromoFilter(val as any)}
+          />
+        </View>
 
         {/* Results Count & Title */}
         <View style={styles.resultsHeaderRow}>
