@@ -132,10 +132,8 @@ export default function AdminVerifyScreen() {
   const isSuperAdmin = adminAccess?.sub_role === 'super_admin';
   const isInvestorUser = adminAccess?.sub_role === 'investor';
   const canVerifyEntities = AdminManagementService.hasCapability(adminAccess, 'verify_entities');
-  const canSeeEditRequests = isSuperAdmin;
-  const canSeeSlips =
-    isSuperAdmin ||
-    (!isInvestorUser && adminAccess?.permissions?.['payments.verify'] === true);
+  const canSeeEditRequests = canVerifyEntities && !isInvestorUser;
+  const canSeeSlips = AdminManagementService.hasCapability(adminAccess, 'verify_payments');
   const canDisqualifyApps = canVerifyEntities;
   const isOwnHomeRoute = getDefaultAdminRoute(adminAccess) === '/(admin)/verify';
   const canApproveWithdrawals = AdminManagementService.hasCapability(
@@ -144,16 +142,24 @@ export default function AdminVerifyScreen() {
   );
   const canViewLedger = AdminManagementService.hasCapability(adminAccess, 'view_ledger');
 
+  const fallbackVerifyTab: VerifyTab = canVerifyEntities
+    ? 'merchants'
+    : canSeeSlips
+    ? 'slips'
+    : canApproveWithdrawals
+    ? 'withdrawals'
+    : 'merchants';
+
   // Determine initial tab from query parameter
   const resolveInitialTab = (): VerifyTab => {
-    if (requestedTab === 'merchants') return 'merchants';
-    if (requestedTab === 'riders') return 'riders';
+    if (requestedTab === 'merchants' && canVerifyEntities) return 'merchants';
+    if (requestedTab === 'riders' && canVerifyEntities) return 'riders';
     if (requestedTab === 'merchant_edits' && canSeeEditRequests) return 'merchant_edits';
     if (requestedTab === 'rider_edits' && canSeeEditRequests) return 'rider_edits';
     if (requestedTab === 'withdrawals' && canApproveWithdrawals) return 'withdrawals';
     if (requestedTab === 'slips' && canSeeSlips) return 'slips';
-    if (requestedTab === 'users') return 'merchants';
-    return canVerifyEntities ? 'merchants' : canApproveWithdrawals ? 'withdrawals' : 'merchants';
+    if (requestedTab === 'users' && canVerifyEntities) return 'merchants';
+    return fallbackVerifyTab;
   };
 
   const [activeTab, setActiveTab] = useState<VerifyTab>(resolveInitialTab());
@@ -474,26 +480,42 @@ export default function AdminVerifyScreen() {
   }, [generateFinancialReportText]);
 
   useEffect(() => {
-    if (adminAccess && !canVerifyEntities && !canApproveWithdrawals) {
+    if (adminAccess && !canVerifyEntities && !canApproveWithdrawals && !canSeeSlips) {
       router.replace(getDefaultAdminRoute(adminAccess) as any);
     }
-  }, [adminAccess, canVerifyEntities, canApproveWithdrawals, router]);
+  }, [adminAccess, canVerifyEntities, canApproveWithdrawals, canSeeSlips, router]);
 
   useEffect(() => {
     if (requestedTab) {
-      if (requestedTab === 'merchants') setActiveTab('merchants');
-      else if (requestedTab === 'riders') setActiveTab('riders');
-      else if (requestedTab === 'merchant_edits') {
-        setActiveTab(canSeeEditRequests ? 'merchant_edits' : 'merchants');
+      if (requestedTab === 'merchants') {
+        setActiveTab(canVerifyEntities ? 'merchants' : fallbackVerifyTab);
+      } else if (requestedTab === 'riders') {
+        setActiveTab(canVerifyEntities ? 'riders' : fallbackVerifyTab);
+      } else if (requestedTab === 'merchant_edits') {
+        setActiveTab(canSeeEditRequests ? 'merchant_edits' : fallbackVerifyTab);
       } else if (requestedTab === 'rider_edits') {
-        setActiveTab(canSeeEditRequests ? 'rider_edits' : 'merchants');
+        setActiveTab(canSeeEditRequests ? 'rider_edits' : fallbackVerifyTab);
       } else if (requestedTab === 'withdrawals') {
-        setActiveTab(canApproveWithdrawals ? 'withdrawals' : 'merchants');
+        setActiveTab(canApproveWithdrawals ? 'withdrawals' : fallbackVerifyTab);
       } else if (requestedTab === 'slips') {
-        setActiveTab(canSeeSlips ? 'slips' : 'merchants');
-      } else if (requestedTab === 'users') setActiveTab('merchants');
+        setActiveTab(canSeeSlips ? 'slips' : fallbackVerifyTab);
+      } else if (requestedTab === 'users') {
+        setActiveTab(canVerifyEntities ? 'merchants' : fallbackVerifyTab);
+      }
+      return;
     }
-  }, [requestedTab, canApproveWithdrawals, canSeeSlips, canSeeEditRequests]);
+    if (!canVerifyEntities && (activeTab === 'merchants' || activeTab === 'riders')) {
+      setActiveTab(fallbackVerifyTab);
+    }
+  }, [
+    requestedTab,
+    canVerifyEntities,
+    canApproveWithdrawals,
+    canSeeSlips,
+    canSeeEditRequests,
+    fallbackVerifyTab,
+    activeTab,
+  ]);
 
   useEffect(() => {
     loadData();
@@ -645,7 +667,7 @@ export default function AdminVerifyScreen() {
   };
 
   const loadData = async () => {
-    if (!canVerifyEntities && !canApproveWithdrawals && !canViewLedger) {
+    if (!canVerifyEntities && !canApproveWithdrawals && !canViewLedger && !canSeeSlips) {
       setLoading(false);
       setRefreshing(false);
       return;
@@ -1379,7 +1401,7 @@ export default function AdminVerifyScreen() {
     );
   };
 
-  if (!canVerifyEntities && !canApproveWithdrawals) {
+  if (!canVerifyEntities && !canApproveWithdrawals && !canSeeSlips) {
     return (
       <SafeAreaView edges={['top']} style={styles.safeContainer}>
         <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 28, gap: 12 }}>
@@ -1453,7 +1475,7 @@ export default function AdminVerifyScreen() {
             <TouchableOpacity
               onPress={async () => {
                 await signOut();
-                router.replace('/(auth)/login');
+                router.replace('/admin/login' as any);
               }}
               style={{
                 paddingHorizontal: 10,
@@ -1510,44 +1532,48 @@ export default function AdminVerifyScreen() {
           contentContainerStyle={styles.tabsScrollContent}
         >
           {/* Tab 1: ร้านค้าสมัคร */}
-          <TouchableOpacity
-            style={[styles.tabBtn, activeTab === 'merchants' && styles.tabBtnActive]}
-            onPress={() => setActiveTab('merchants')}
-            activeOpacity={0.8}
-          >
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <TabIcon name="shop" color={activeTab === 'merchants' ? '#000000' : '#0F172A'} size={14} />
-              <Text
-                style={[
-                  styles.tabBtnText,
-                  activeTab === 'merchants' && styles.tabBtnTextActive,
-                ]}
-              >
-                สมัครร้านค้า ({pendingMerchants.length})
-              </Text>
-              {renderTabUnseenBadge('merchants')}
-            </View>
-          </TouchableOpacity>
+          {canVerifyEntities && (
+            <TouchableOpacity
+              style={[styles.tabBtn, activeTab === 'merchants' && styles.tabBtnActive]}
+              onPress={() => setActiveTab('merchants')}
+              activeOpacity={0.8}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <TabIcon name="shop" color={activeTab === 'merchants' ? '#000000' : '#0F172A'} size={14} />
+                <Text
+                  style={[
+                    styles.tabBtnText,
+                    activeTab === 'merchants' && styles.tabBtnTextActive,
+                  ]}
+                >
+                  สมัครร้านค้า ({pendingMerchants.length})
+                </Text>
+                {renderTabUnseenBadge('merchants')}
+              </View>
+            </TouchableOpacity>
+          )}
 
           {/* Tab 2: ไรเดอร์สมัคร */}
-          <TouchableOpacity
-            style={[styles.tabBtn, activeTab === 'riders' && styles.tabBtnActive]}
-            onPress={() => setActiveTab('riders')}
-            activeOpacity={0.8}
-          >
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <TabIcon name="scooter" color={activeTab === 'riders' ? '#000000' : '#0F172A'} size={14} />
-              <Text
-                style={[
-                  styles.tabBtnText,
-                  activeTab === 'riders' && styles.tabBtnTextActive,
-                ]}
-              >
-                สมัครไรเดอร์ ({pendingRiders.length})
-              </Text>
-              {renderTabUnseenBadge('riders')}
-            </View>
-          </TouchableOpacity>
+          {canVerifyEntities && (
+            <TouchableOpacity
+              style={[styles.tabBtn, activeTab === 'riders' && styles.tabBtnActive]}
+              onPress={() => setActiveTab('riders')}
+              activeOpacity={0.8}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <TabIcon name="scooter" color={activeTab === 'riders' ? '#000000' : '#0F172A'} size={14} />
+                <Text
+                  style={[
+                    styles.tabBtnText,
+                    activeTab === 'riders' && styles.tabBtnTextActive,
+                  ]}
+                >
+                  สมัครไรเดอร์ ({pendingRiders.length})
+                </Text>
+                {renderTabUnseenBadge('riders')}
+              </View>
+            </TouchableOpacity>
+          )}
 
           {/* Tab 3: ขอแก้ข้อมูลร้าน (เฉพาะ Super Admin) */}
           {canSeeEditRequests && (

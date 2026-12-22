@@ -2,6 +2,11 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../lib/supabase';
 import type { MerchantProfile, MerchantProfileChangeRequest } from '../types/database.types';
 import { AdminNotificationService } from './adminNotificationService';
+import { StorageUploadService } from './storageUploadService';
+import {
+  extractOwnKycStoragePath,
+  isExistingOwnKycStoragePath,
+} from '../utils/kycStoragePath';
 import { getAutonomousEdgeUrl } from './cloudAutonomousClient';
 import {
   DEFAULT_MERCHANT_VAT_CONFIG,
@@ -578,9 +583,62 @@ export class MerchantProfileService {
     return updatedProfile;
   }
 
+  private static async mapDbChangeRow(row: any): Promise<MerchantProfileChangeRequest> {
+    const cd = row?.current_data && typeof row.current_data === 'object' ? row.current_data : {};
+    const rd = row?.requested_data && typeof row.requested_data === 'object' ? row.requested_data : {};
+    let resolvedSupportUrl: string | null = rd.supporting_photo_url || null;
+    if (resolvedSupportUrl) {
+      const signed = await StorageUploadService.resolveKycPhotoUrl(String(resolvedSupportUrl), 3600);
+      if (signed) resolvedSupportUrl = signed;
+    }
+    const status =
+      row?.status === 'approved' || row?.status === 'rejected' ? row.status : 'pending';
+    return {
+      id: String(row?.id || ''),
+      merchant_id: Number(row?.partner_user_id || 0),
+      shop_name: String(
+        row?.display_name || rd.shop_name || cd.shop_name || `ร้านค้า #${row?.partner_user_id || ''}`
+      ),
+      zone_id: row?.zone_id ?? null,
+      address_text: rd.address_text || cd.address_text || null,
+      current_data: {
+        owner_name: String(cd.owner_name || ''),
+        phone: String(cd.phone || ''),
+        bank_name: String(cd.bank_name || ''),
+        bank_account: String(cd.bank_account || ''),
+        bank_account_name: String(cd.bank_account_name || cd.owner_name || ''),
+        address_text: String(cd.address_text || ''),
+        lat: Number(cd.lat || 0),
+        lng: Number(cd.lng || 0),
+      },
+      requested_data: {
+        owner_name: String(rd.owner_name || ''),
+        phone: String(rd.phone || ''),
+        bank_name: String(rd.bank_name || ''),
+        bank_account: String(rd.bank_account || ''),
+        bank_account_name: String(rd.bank_account_name || rd.owner_name || ''),
+        address_text: rd.address_text ? String(rd.address_text) : undefined,
+        lat: rd.lat !== undefined ? Number(rd.lat) : undefined,
+        lng: rd.lng !== undefined ? Number(rd.lng) : undefined,
+        location_landmark: rd.location_landmark ? String(rd.location_landmark) : undefined,
+        reason: rd.reason ? String(rd.reason) : undefined,
+        supporting_photo_url: resolvedSupportUrl,
+      },
+      status,
+      rejection_reason: row?.rejection_reason ? String(row.rejection_reason) : undefined,
+      created_at: String(row?.created_at || new Date().toISOString()),
+      reviewed_at: row?.reviewed_at ? String(row.reviewed_at) : undefined,
+      reviewed_by: row?.reviewed_by_name
+        ? String(row.reviewed_by_name)
+        : row?.reviewed_by
+        ? `Admin #${row.reviewed_by}`
+        : undefined,
+    };
+  }
+
   /**
    * Submit sensitive profile update request requiring Admin approval
-   * (เบอร์โทร, บัญชีธนาคาร, ชื่อเจ้าของร้าน)
+   * (เบอร์โทร, บัญชีธนาคาร, ชื่อเจ้าของร้าน, ที่อยู่/พิกัดร้าน)
    */
   static async requestSensitiveProfileUpdate(
     merchantId: number,
@@ -603,7 +661,11 @@ export class MerchantProfileService {
     const changedFields: string[] = [];
     if (cleanOwnerName !== ownerName) changedFields.push('ชื่อเจ้าของร้าน');
     if (cleanPhone !== phone) changedFields.push('เบอร์โทรศัพท์');
-    if (cleanBankName !== (profile.bank_name || '') || cleanBankAccount !== (profile.bank_account || '')) {
+    if (
+      cleanBankName !== (profile.bank_name || '') ||
+      cleanBankAccount !== (profile.bank_account || '') ||
+      cleanAccountName !== (profile.bank_account_name || ownerName)
+    ) {
       changedFields.push('ข้อมูลบัญชีธนาคาร');
     }
     if (cleanAddressText !== (profile.address_text || '')) {
@@ -612,9 +674,88 @@ export class MerchantProfileService {
     if (Math.abs(cleanLat - (profile.lat || 0)) > 0.0001 || Math.abs(cleanLng - (profile.lng || 0)) > 0.0001) {
       changedFields.push('ตำแหน่งปักหมุดร้านค้า (GPS)');
     }
+    if (input.supportingPhotoUri) {
+      changedFields.push('หลักฐานหน้าสมุดบัญชี / เอกสาร');
+    }
 
     if (changedFields.length === 0) {
       throw new Error('ไม่พบการเปลี่ยนแปลงในข้อมูลสำคัญ (เบอร์โทร, บัญชีธนาคาร, ชื่อเจ้าของ, หรือที่อยู่และตำแหน่งปักหมุดร้านค้า)');
+    }
+
+    const { data: sessData } = await supabase.auth.getSession();
+    const hasLiveSession = Boolean(
+      sessData?.session?.user &&
+        sessData.session.access_token &&
+        !sessData.session.access_token.startsWith('token-')
+    );
+
+    let persistedSupportPhotoPath: string | null = null;
+    if (input.supportingPhotoUri) {
+      const existingPath = isExistingOwnKycStoragePath(input.supportingPhotoUri, merchantId)
+        ? input.supportingPhotoUri.trim()
+        : extractOwnKycStoragePath(input.supportingPhotoUri, merchantId);
+      if (existingPath) {
+        persistedSupportPhotoPath = existingPath;
+      } else if (/^https?:\/\//i.test(input.supportingPhotoUri)) {
+        persistedSupportPhotoPath = input.supportingPhotoUri;
+      } else if (hasLiveSession) {
+        const uploaded = await StorageUploadService.uploadKycDocument(
+          merchantId,
+          'merchant_bank_kyc',
+          input.supportingPhotoUri
+        );
+        persistedSupportPhotoPath = uploaded.path;
+      } else {
+        persistedSupportPhotoPath = input.supportingPhotoUri;
+      }
+    }
+
+    const currentData = {
+      owner_name: ownerName,
+      phone,
+      bank_name: profile.bank_name || '',
+      bank_account: profile.bank_account || '',
+      bank_account_name: profile.bank_account_name || ownerName,
+      address_text: profile.address_text || '',
+      lat: profile.lat || 0,
+      lng: profile.lng || 0,
+    };
+
+    const requestedData = {
+      owner_name: cleanOwnerName,
+      phone: cleanPhone,
+      bank_name: cleanBankName,
+      bank_account: cleanBankAccount,
+      bank_account_name: cleanAccountName,
+      address_text: cleanAddressText,
+      lat: cleanLat,
+      lng: cleanLng,
+      location_landmark: cleanLandmark,
+      reason: input.reason?.trim() || 'ขอแก้ไขข้อมูลสำคัญ / บัญชีธนาคารร้านค้าเพื่อความถูกต้อง',
+      supporting_photo_url: persistedSupportPhotoPath,
+    };
+
+    if (hasLiveSession) {
+      const { data: rpcRow, error: rpcErr } = await supabase.rpc(
+        'fn_partner_submit_profile_change_request',
+        {
+          p_partner_role: 'merchant',
+          p_current_data: currentData,
+          p_requested_data: requestedData,
+          p_changed_fields: changedFields,
+        }
+      );
+      if (rpcErr) {
+        throw new Error(rpcErr.message || 'ไม่สามารถส่งคำขอแก้ไขข้อมูลสำคัญได้');
+      }
+      const mapped = await this.mapDbChangeRow(rpcRow);
+      const localList = await this.getLocalChangeRequests();
+      const filtered = localList.filter(
+        (r) => !(r.merchant_id === merchantId && r.status === 'pending') && r.id !== mapped.id
+      );
+      filtered.unshift(mapped);
+      await AsyncStorage.setItem(STORAGE_KEY_MERCHANT_CHANGE_REQUESTS, JSON.stringify(filtered)).catch(() => {});
+      return mapped;
     }
 
     const nowIso = new Date().toISOString();
@@ -626,43 +767,19 @@ export class MerchantProfileService {
       shop_name: profile.shop_name,
       zone_id: profile.zone_id ?? null,
       address_text: profile.address_text ?? null,
-      current_data: {
-        owner_name: ownerName,
-        phone,
-        bank_name: profile.bank_name || '',
-        bank_account: profile.bank_account || '',
-        bank_account_name: profile.bank_account_name || ownerName,
-        address_text: profile.address_text || '',
-        lat: profile.lat || 0,
-        lng: profile.lng || 0,
-      },
-      requested_data: {
-        owner_name: cleanOwnerName,
-        phone: cleanPhone,
-        bank_name: cleanBankName,
-        bank_account: cleanBankAccount,
-        bank_account_name: cleanAccountName,
-        address_text: cleanAddressText,
-        lat: cleanLat,
-        lng: cleanLng,
-        location_landmark: cleanLandmark,
-        reason: input.reason?.trim() || 'ขอแก้ไขข้อมูลสำคัญ / ที่อยู่และตำแหน่งปักหมุดร้านค้าเพื่อความถูกต้อง',
-        supporting_photo_url: input.supportingPhotoUri || null,
-      },
+      current_data: currentData,
+      requested_data: requestedData,
       status: 'pending',
       created_at: nowIso,
     };
 
-    // 1. Save to pending requests in AsyncStorage
-    const allRequests = await this.getAllChangeRequests();
-    // Replace any existing pending request for this merchant
+    const allRequests = await this.getLocalChangeRequests();
     const filtered = allRequests.filter(
       (r) => !(r.merchant_id === merchantId && r.status === 'pending')
     );
     filtered.unshift(request);
     await AsyncStorage.setItem(STORAGE_KEY_MERCHANT_CHANGE_REQUESTS, JSON.stringify(filtered));
 
-    // 2. Dispatch real-time alert and push notification to targeted zone Verifiers + Super Admin
     await AdminNotificationService.notifyMerchantChangeRequest({
       requestId,
       merchantId,
@@ -682,13 +799,38 @@ export class MerchantProfileService {
   }
 
   /**
+   * List authenticated merchant's own change requests from Supabase DB first
+   */
+  static async getMyChangeRequests(
+    merchantId: number
+  ): Promise<MerchantProfileChangeRequest[]> {
+    try {
+      const { data: sessData } = await supabase.auth.getSession();
+      if (sessData?.session?.user) {
+        const { data, error } = await supabase.rpc('fn_partner_list_my_change_requests', {
+          p_limit: 20,
+        });
+        if (!error && Array.isArray(data)) {
+          const merchantRows = data.filter(
+            (r: any) => !r?.partner_role || r.partner_role === 'merchant'
+          );
+          const mapped = await Promise.all(merchantRows.map((r: any) => this.mapDbChangeRow(r)));
+          return mapped;
+        }
+      }
+    } catch {}
+    const local = await this.getLocalChangeRequests();
+    return local.filter((r) => Number(r.merchant_id) === Number(merchantId));
+  }
+
+  /**
    * Get active pending change request for a specific merchant
    */
   static async getActiveChangeRequest(
     merchantId: number
   ): Promise<MerchantProfileChangeRequest | null> {
-    const list = await this.getAllChangeRequests();
-    return list.find((r) => r.merchant_id === merchantId && r.status === 'pending') || null;
+    const list = await this.getMyChangeRequests(merchantId);
+    return list.find((r) => r.status === 'pending') || null;
   }
 
   /**
@@ -697,22 +839,37 @@ export class MerchantProfileService {
   static async getLatestChangeRequest(
     merchantId: number
   ): Promise<MerchantProfileChangeRequest | null> {
-    const list = await this.getAllChangeRequests();
-    return list.find((r) => r.merchant_id === merchantId) || null;
+    const list = await this.getMyChangeRequests(merchantId);
+    return list[0] || null;
   }
 
   /**
-   * Get all pending change requests for Admin review
+   * Get all pending change requests for Admin review (cross-device Supabase DB-first)
    */
   static async getPendingChangeRequests(): Promise<MerchantProfileChangeRequest[]> {
-    const list = await this.getAllChangeRequests();
+    try {
+      const { data: sessData } = await supabase.auth.getSession();
+      if (sessData?.session?.user) {
+        const { data, error } = await supabase.rpc('fn_admin_list_partner_change_requests', {
+          p_partner_role: 'merchant',
+          p_status: 'pending',
+          p_limit: 100,
+        });
+        if (!error && Array.isArray(data)) {
+          const mapped = await Promise.all(data.map((r: any) => this.mapDbChangeRow(r)));
+          await AsyncStorage.setItem(
+            STORAGE_KEY_MERCHANT_CHANGE_REQUESTS,
+            JSON.stringify(mapped)
+          ).catch(() => {});
+          return mapped;
+        }
+      }
+    } catch {}
+    const list = await this.getLocalChangeRequests();
     return list.filter((r) => r.status === 'pending');
   }
 
-  /**
-   * Get all change requests (internal helper)
-   */
-  static async getAllChangeRequests(): Promise<MerchantProfileChangeRequest[]> {
+  private static async getLocalChangeRequests(): Promise<MerchantProfileChangeRequest[]> {
     try {
       const raw = await AsyncStorage.getItem(STORAGE_KEY_MERCHANT_CHANGE_REQUESTS);
       return raw ? JSON.parse(raw) : [];
@@ -722,10 +879,59 @@ export class MerchantProfileService {
   }
 
   /**
+   * Get all change requests (internal/admin helper)
+   */
+  static async getAllChangeRequests(): Promise<MerchantProfileChangeRequest[]> {
+    try {
+      const { data: sessData } = await supabase.auth.getSession();
+      if (sessData?.session?.user) {
+        const { data, error } = await supabase.rpc('fn_admin_list_partner_change_requests', {
+          p_partner_role: 'merchant',
+          p_status: 'all',
+          p_limit: 100,
+        });
+        if (!error && Array.isArray(data)) {
+          return Promise.all(data.map((r: any) => this.mapDbChangeRow(r)));
+        }
+      }
+    } catch {}
+    return this.getLocalChangeRequests();
+  }
+
+  /**
    * Admin approves sensitive profile update request
    */
   static async approveChangeRequest(requestId: string, adminId?: number): Promise<void> {
-    const allRequests = await this.getAllChangeRequests();
+    const trimmedId = String(requestId || '').trim();
+    const { data: sessData } = await supabase.auth.getSession();
+    if (sessData?.session?.user && /^\d+$/.test(trimmedId)) {
+      const { error: rpcErr } = await supabase.rpc('fn_admin_resolve_partner_change_request', {
+        p_request_id: Number(trimmedId),
+        p_approve: true,
+        p_reject_reason: null,
+      });
+      if (rpcErr) {
+        throw new Error(rpcErr.message || 'ไม่สามารถอนุมัติคำขอแก้ไขข้อมูลร้านค้าได้');
+      }
+      const localList = await this.getLocalChangeRequests();
+      const updatedLocal = localList.map((r) =>
+        r.id === trimmedId
+          ? {
+              ...r,
+              status: 'approved' as const,
+              reviewed_at: new Date().toISOString(),
+              reviewed_by: adminId ? `Admin #${adminId}` : 'Admin',
+            }
+          : r
+      );
+      await AsyncStorage.setItem(
+        STORAGE_KEY_MERCHANT_CHANGE_REQUESTS,
+        JSON.stringify(updatedLocal)
+      ).catch(() => {});
+      return;
+    }
+
+    const allRequests = await this.getLocalChangeRequests();
     const req = allRequests.find((r) => r.id === requestId);
 
     if (!req) {
@@ -741,65 +947,6 @@ export class MerchantProfileService {
     req.reviewed_by = adminId ? `Admin #${adminId}` : 'ผู้ดูแลระบบ ดำริ (Admin)';
 
     await AsyncStorage.setItem(STORAGE_KEY_MERCHANT_CHANGE_REQUESTS, JSON.stringify(allRequests));
-
-    // Apply the approved changes to the merchant's live profile
-    const { profile, email, avatarUrl } = await this.getMerchantProfile(req.merchant_id);
-
-    const updatedProfile: MerchantProfile = {
-      ...profile,
-      phone: req.requested_data.phone,
-      bank_name: req.requested_data.bank_name,
-      bank_account: req.requested_data.bank_account,
-      bank_account_name: req.requested_data.bank_account_name || req.requested_data.owner_name,
-      address_text: req.requested_data.address_text || profile.address_text,
-      lat: req.requested_data.lat !== undefined ? req.requested_data.lat : profile.lat,
-      lng: req.requested_data.lng !== undefined ? req.requested_data.lng : profile.lng,
-    };
-
-    const updatedUser = {
-      full_name: req.requested_data.owner_name,
-      phone: req.requested_data.phone,
-      email,
-      avatar_url: avatarUrl,
-    };
-
-    await AsyncStorage.setItem(`dumri_merchant_profile_${req.merchant_id}`, JSON.stringify(updatedProfile));
-    await AsyncStorage.setItem(`dumri_merchant_user_${req.merchant_id}`, JSON.stringify(updatedUser));
-
-    // Sync to Supabase
-    try {
-      await supabase
-        .from('merchant_profiles')
-        .update({
-          phone: updatedProfile.phone,
-          bank_name: updatedProfile.bank_name,
-          bank_account: updatedProfile.bank_account,
-          address_text: updatedProfile.address_text,
-          lat: updatedProfile.lat,
-          lng: updatedProfile.lng,
-        })
-        .eq('user_id', req.merchant_id);
-
-      await supabase
-        .from('users')
-        .update({
-          full_name: updatedUser.full_name,
-          phone: updatedUser.phone,
-        })
-        .eq('id', req.merchant_id);
-
-      // Notify merchant
-      await supabase.from('notifications').insert({
-        user_id: req.merchant_id,
-        type: 'approval',
-        title: '✅ อนุมัติการแก้ไขข้อมูลสำคัญ & ตำแหน่งร้านค้าเรียบร้อยแล้ว',
-        body: `แอดมินได้อนุมัติการแก้ไขข้อมูล (ที่อยู่/ปักหมุดตำแหน่งร้าน/เบอร์โทร/บัญชี) ของร้าน "${req.shop_name}" เรียบร้อยแล้ว ข้อมูลใหม่และพิกัดแผนที่มีผลใช้งานทันที`,
-        is_read: false,
-        created_at: nowIso,
-      });
-    } catch (e) {
-      console.warn('Approve change request Supabase sync note:', e);
-    }
   }
 
   /**
@@ -810,7 +957,39 @@ export class MerchantProfileService {
     rejectionReason: string,
     adminId?: number
   ): Promise<void> {
-    const allRequests = await this.getAllChangeRequests();
+    const cleanReason =
+      (rejectionReason || '').trim() || 'ข้อมูลไม่ตรงกับหลักฐานหรือเอกสารไม่ชัดเจน';
+    const trimmedId = String(requestId || '').trim();
+    const { data: sessData } = await supabase.auth.getSession();
+    if (sessData?.session?.user && /^\d+$/.test(trimmedId)) {
+      const { error: rpcErr } = await supabase.rpc('fn_admin_resolve_partner_change_request', {
+        p_request_id: Number(trimmedId),
+        p_approve: false,
+        p_reject_reason: cleanReason,
+      });
+      if (rpcErr) {
+        throw new Error(rpcErr.message || 'ไม่สามารถปฏิเสธคำขอแก้ไขข้อมูลร้านค้าได้');
+      }
+      const localList = await this.getLocalChangeRequests();
+      const updatedLocal = localList.map((r) =>
+        r.id === trimmedId
+          ? {
+              ...r,
+              status: 'rejected' as const,
+              rejection_reason: cleanReason,
+              reviewed_at: new Date().toISOString(),
+              reviewed_by: adminId ? `Admin #${adminId}` : 'Admin',
+            }
+          : r
+      );
+      await AsyncStorage.setItem(
+        STORAGE_KEY_MERCHANT_CHANGE_REQUESTS,
+        JSON.stringify(updatedLocal)
+      ).catch(() => {});
+      return;
+    }
+
+    const allRequests = await this.getLocalChangeRequests();
     const req = allRequests.find((r) => r.id === requestId);
 
     if (!req) {
@@ -822,25 +1001,11 @@ export class MerchantProfileService {
 
     const nowIso = new Date().toISOString();
     req.status = 'rejected';
-    req.rejection_reason = rejectionReason.trim() || 'ข้อมูลไม่ตรงกับหลักฐานหรือเอกสารไม่ชัดเจน';
+    req.rejection_reason = cleanReason;
     req.reviewed_at = nowIso;
     req.reviewed_by = adminId ? `Admin #${adminId}` : 'ผู้ดูแลระบบ ดำริ (Admin)';
 
     await AsyncStorage.setItem(STORAGE_KEY_MERCHANT_CHANGE_REQUESTS, JSON.stringify(allRequests));
-
-    // Notify merchant about rejection
-    try {
-      await supabase.from('notifications').insert({
-        user_id: req.merchant_id,
-        type: 'rejection',
-        title: '❌ คำขอแก้ไขข้อมูลสำคัญไม่ผ่านการอนุมัติ',
-        body: `คำขอแก้ไขข้อมูลสำคัญของร้าน "${req.shop_name}" ถูกปฏิเสธเนื่องจาก: ${req.rejection_reason} กรุณาตรวจสอบและส่งใหม่อีกครั้ง`,
-        is_read: false,
-        created_at: nowIso,
-      });
-    } catch (e) {
-      console.warn('Reject change request Supabase sync note:', e);
-    }
   }
 
   /**

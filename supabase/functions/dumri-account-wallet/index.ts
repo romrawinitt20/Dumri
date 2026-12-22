@@ -956,15 +956,23 @@ Deno.serve(async (req: Request) => {
       }
     }
 
-    // Always compute authoritative server-side SHA-256 over image bytes (never trust client-supplied hash alone)
-    let slipHash = clientSlipHash;
-    if (decodedImg?.blob) {
-      const digestBuf = await crypto.subtle.digest("SHA-256", await decodedImg.blob.arrayBuffer());
-      slipHash = Array.from(new Uint8Array(digestBuf))
-        .map((b) => b.toString(16).padStart(2, "0"))
-        .join("");
+    // Fail-closed: require verified image bytes from inline base64 OR own Supabase Storage object (never trust external URLs or client-supplied slipHash!)
+    if (!decodedImg?.blob || ( /^https?:\/\//i.test(slipUrl) && !storagePathForSlip )) {
+      return json(
+        {
+          ok: false,
+          code: "INVALID_SLIP_SOURCE",
+          error: "ไม่พบไฟล์รูปสลิปในคลังระบบที่ตรวจสอบได้ กรุณาอัปโหลดรูปสลิปใหม่อีกครั้งครับ",
+        },
+        400
+      );
     }
-    if (!slipHash || slipHash.length < 12) {
+
+    const digestBuf = await crypto.subtle.digest("SHA-256", await decodedImg.blob.arrayBuffer());
+    const slipHash = Array.from(new Uint8Array(digestBuf))
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+    if (!slipHash || slipHash.length !== 64) {
       return json({ ok: false, error: "ไม่สามารถสร้างรหัสตรวจสอบสลิปได้ กรุณาอัปโหลดรูปสลิปใหม่อีกครั้งครับ" }, 400);
     }
 

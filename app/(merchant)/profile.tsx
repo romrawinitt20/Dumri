@@ -55,7 +55,7 @@ import { makeFontStyle } from '../../src/theme/typography';
 import { clampMerchantPrepMinutes, DEFAULT_MERCHANT_PREP_MIN } from '../../src/utils/merchantPrepSla';
 import { MERCHANT_COLORS, MERCHANT_RADIUS } from '../../src/constants/merchantTheme';
 import { showAlert } from '../../src/utils/alert';
-import type { MerchantProfile } from '../../src/types/database.types';
+import type { MerchantProfile, MerchantProfileChangeRequest } from '../../src/types/database.types';
 
 type ProfileSection = 'hub' | 'info' | 'photos' | 'hours';
 
@@ -84,7 +84,7 @@ export default function MerchantProfileScreen() {
       ? 'hours'
       : params.section === 'photos'
       ? 'photos'
-      : params.section === 'info'
+      : params.section === 'info' || params.section === 'bank_kyc'
       ? 'info'
       : 'hub'
   );
@@ -112,6 +112,19 @@ export default function MerchantProfileScreen() {
   const [phone, setPhone] = useState('');
   const [bankName, setBankName] = useState('ไทยพาณิชย์ (SCB)');
   const [bankAccount, setBankAccount] = useState('');
+  const [bankAccountName, setBankAccountName] = useState('');
+  const [latestChangeReq, setLatestChangeReq] = useState<MerchantProfileChangeRequest | null>(null);
+
+  // Bank / Sensitive KYC Change Request Modal
+  const [bankKycModalVisible, setBankKycModalVisible] = useState(false);
+  const [reqOwnerName, setReqOwnerName] = useState('');
+  const [reqPhone, setReqPhone] = useState('');
+  const [reqBankName, setReqBankName] = useState('ไทยพาณิชย์ (SCB)');
+  const [reqBankAccount, setReqBankAccount] = useState('');
+  const [reqBankAccountName, setReqBankAccountName] = useState('');
+  const [reqPassbookPhoto, setReqPassbookPhoto] = useState<string | null>(null);
+  const [reqReason, setReqReason] = useState('');
+  const [submittingKycReq, setSubmittingKycReq] = useState(false);
 
   // Optional VAT & Daily Email
   const [vatEnabled, setVatEnabled] = useState(false);
@@ -141,9 +154,13 @@ export default function MerchantProfileScreen() {
   useEffect(() => {
     if (params.section === 'hours') setSection('hours');
     else if (params.section === 'photos') setSection('photos');
-    else if (params.section === 'info') setSection('info');
-    else setSection('hub');
-  }, [params.section]);
+    else if (params.section === 'info' || params.section === 'bank_kyc') {
+      setSection('info');
+      if (params.section === 'bank_kyc' && isOwner) {
+        setBankKycModalVisible(true);
+      }
+    } else setSection('hub');
+  }, [params.section, isOwner]);
 
   const loadData = useCallback(async () => {
     if (!merchantId) {
@@ -152,13 +169,15 @@ export default function MerchantProfileScreen() {
     }
     setLoading(true);
     try {
-      const [res, hours, detected] = await Promise.all([
+      const [res, hours, detected, latestReq] = await Promise.all([
         MerchantProfileService.getMerchantProfile(merchantId),
         MerchantHoursService.getHours(merchantId),
         MerchantPrinterPosService.autoDetectAndConnectPrinter(merchantId).catch(() => null),
+        MerchantProfileService.getLatestChangeRequest(merchantId).catch(() => null),
       ]);
 
       setOriginalProfile(res.profile);
+      setLatestChangeReq(latestReq);
       setShopName(res.profile.shop_name || authProfile?.full_name || '');
       setCategory(res.profile.category || FOOD_CATEGORIES[0]);
       setDescription(res.profile.description || '');
@@ -171,10 +190,21 @@ export default function MerchantProfileScreen() {
       setCoverUrl(res.profile.cover_url || null);
       setBannerUrl(res.profile.storefront_image_url || null);
       setAvatarUrl(res.avatarUrl || null);
-      setOwnerName(res.ownerName || '');
-      setPhone(res.phone || authProfile?.phone || '');
-      setBankName(res.profile.bank_name || 'ไทยพาณิชย์ (SCB)');
-      setBankAccount(res.profile.bank_account || '');
+      const resolvedOwner = res.ownerName || authProfile?.full_name || '';
+      const resolvedPhone = res.phone || authProfile?.phone || '';
+      const resolvedBankName = res.profile.bank_name || 'ไทยพาณิชย์ (SCB)';
+      const resolvedBankAcc = res.profile.bank_account || '';
+      const resolvedBankAccName = res.profile.bank_account_name || resolvedOwner;
+      setOwnerName(resolvedOwner);
+      setPhone(resolvedPhone);
+      setBankName(resolvedBankName);
+      setBankAccount(resolvedBankAcc);
+      setBankAccountName(resolvedBankAccName);
+      setReqOwnerName((prev) => prev || resolvedOwner);
+      setReqPhone((prev) => prev || resolvedPhone);
+      setReqBankName(resolvedBankName);
+      setReqBankAccount((prev) => prev || resolvedBankAcc);
+      setReqBankAccountName((prev) => prev || resolvedBankAccName);
 
       setVatEnabled(Boolean(res.profile.vat_enabled));
       setVatRate(String(res.profile.vat_rate ?? 7));
@@ -197,6 +227,78 @@ export default function MerchantProfileScreen() {
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  const openBankKycModal = () => {
+    setReqOwnerName(ownerName || authProfile?.full_name || '');
+    setReqPhone(phone || authProfile?.phone || '');
+    setReqBankName(bankName || 'ไทยพาณิชย์ (SCB)');
+    setReqBankAccount(bankAccount || '');
+    setReqBankAccountName(bankAccountName || ownerName || '');
+    setReqPassbookPhoto(null);
+    setReqReason('');
+    setBankKycModalVisible(true);
+  };
+
+  const handlePickReqPassbookPhoto = async () => {
+    try {
+      const asset = await pickImageWithSourceChoice({
+        title: 'รูปหน้าสมุดบัญชีธนาคาร',
+        allowsEditing: true,
+        aspect: [4, 3],
+        preset: 'kyc',
+      });
+      if (asset?.uri) {
+        setReqPassbookPhoto(asset.uri);
+      }
+    } catch (err: any) {
+      showAlert('เลือกรูปไม่สำเร็จ', err?.message || 'ไม่สามารถเลือกรูปสมุดบัญชีได้');
+    }
+  };
+
+  const handleSubmitBankKycRequest = async () => {
+    if (!merchantId) return;
+    if (!reqOwnerName.trim()) {
+      showAlert('ข้อมูลไม่ครบถ้วน', 'กรุณาระบุชื่อเจ้าของร้าน / ผู้ติดต่อ');
+      return;
+    }
+    const cleanReqPhone = reqPhone.trim().replace(/[^0-9]/g, '');
+    if (cleanReqPhone.length < 9) {
+      showAlert('เบอร์โทรไม่ถูกต้อง', 'กรุณาระบุเบอร์โทรศัพท์ 9–10 หลัก');
+      return;
+    }
+    const cleanReqAcc = reqBankAccount.trim().replace(/[^0-9]/g, '');
+    if (cleanReqAcc.length < 6) {
+      showAlert('เลขบัญชีไม่ถูกต้อง', 'กรุณาระบุเลขที่บัญชีธนาคารให้ครบถ้วน');
+      return;
+    }
+    if (!reqBankAccountName.trim()) {
+      showAlert('ข้อมูลไม่ครบถ้วน', 'กรุณาระบุชื่อบัญชีธนาคารตามหน้าสมุดบัญชีจริง');
+      return;
+    }
+
+    setSubmittingKycReq(true);
+    try {
+      const submitted = await MerchantProfileService.requestSensitiveProfileUpdate(merchantId, {
+        ownerName: reqOwnerName.trim(),
+        phone: cleanReqPhone,
+        bankName: reqBankName,
+        bankAccount: cleanReqAcc,
+        bankAccountName: reqBankAccountName.trim(),
+        supportingPhotoUri: reqPassbookPhoto,
+        reason: reqReason.trim() || 'ขอแก้ไขข้อมูลบัญชีธนาคารรับเงินโอน / ข้อมูลติดต่อเจ้าของร้าน',
+      });
+      setLatestChangeReq(submitted);
+      setBankKycModalVisible(false);
+      showAlert(
+        'ส่งคำขอแก้ไขเรียบร้อย',
+        'ระบบส่งคำขอและแจ้งเตือนไปยังแอดมินตรวจสอบแล้ว เมื่อแอดมินอนุมัติ ข้อมูลบัญชีใหม่จะมีผลทันทีครับ'
+      );
+    } catch (err: any) {
+      showAlert('ส่งคำขอไม่สำเร็จ', err?.message || 'ไม่สามารถส่งคำขอแก้ไขข้อมูลได้ กรุณาลองใหม่');
+    } finally {
+      setSubmittingKycReq(false);
+    }
+  };
 
   const handleDetectShopGpsOnce = async () => {
     setFetchingShopGps(true);
@@ -759,6 +861,55 @@ export default function MerchantProfileScreen() {
           {isOwner && (
             <View style={styles.formCard}>
               <Text style={styles.formSectionTitle}>บัญชีรับเงินโอน (T+1)</Text>
+              {latestChangeReq && (
+                <View
+                  style={{
+                    marginTop: 10,
+                    padding: 10,
+                    borderRadius: 10,
+                    borderWidth: 1,
+                    backgroundColor:
+                      latestChangeReq.status === 'pending'
+                        ? '#FFFBEB'
+                        : latestChangeReq.status === 'approved'
+                        ? '#F0FDF4'
+                        : '#FEF2F2',
+                    borderColor:
+                      latestChangeReq.status === 'pending'
+                        ? '#FDE68A'
+                        : latestChangeReq.status === 'approved'
+                        ? '#BBF7D0'
+                        : '#FECACA',
+                  }}
+                >
+                  <Text
+                    style={{
+                      fontSize: 12.5,
+                      fontWeight: '800',
+                      color:
+                        latestChangeReq.status === 'pending'
+                          ? '#92400E'
+                          : latestChangeReq.status === 'approved'
+                          ? '#166534'
+                          : '#991B1B',
+                    }}
+                  >
+                    {latestChangeReq.status === 'pending'
+                      ? '⏳ มีคำขอเปลี่ยนข้อมูล/บัญชีธนาคารอยู่ระหว่างรอแอดมินอนุมัติ'
+                      : latestChangeReq.status === 'approved'
+                      ? '✅ คำขอเปลี่ยนข้อมูลล่าสุดได้รับการอนุมัติแล้ว'
+                      : `❌ คำขอเปลี่ยนข้อมูลล่าสุดไม่อนุมัติ${
+                          latestChangeReq.rejection_reason ? `: ${latestChangeReq.rejection_reason}` : ''
+                        }`}
+                  </Text>
+                  {latestChangeReq.status === 'pending' && (
+                    <Text style={{ fontSize: 11.5, color: '#78350F', marginTop: 2 }}>
+                      ขอเปลี่ยนเป็น: {latestChangeReq.requested_data.bank_name} •{' '}
+                      {latestChangeReq.requested_data.bank_account}
+                    </Text>
+                  )}
+                </View>
+              )}
               <Text style={styles.fieldLabel}>ชื่อเจ้าของร้าน / ผู้ติดต่อ</Text>
               <TextInput
                 style={[styles.textInput, styles.readOnlyInput]}
@@ -771,21 +922,38 @@ export default function MerchantProfileScreen() {
                 value={phone}
                 editable={false}
               />
-              <Text style={styles.fieldLabel}>ธนาคารรับโอน (แก้ผ่านคำขอ KYC เท่านั้น)</Text>
+              <Text style={styles.fieldLabel}>ธนาคารรับโอน</Text>
               <TextInput
                 style={[styles.textInput, styles.readOnlyInput]}
                 value={bankName || 'ตามข้อมูลที่ยืนยัน KYC'}
                 editable={false}
               />
-              <Text style={[styles.helperText, { marginTop: 4, marginBottom: 6 }]}>
-                หากต้องการเปลี่ยนบัญชีธนาคารรับเงิน กรุณายื่นคำขอแก้ไขข้อมูลสำคัญ (KYC) ในหน้า "ตั้งค่าร้าน" (settings) เพื่อรอแอดมินอนุมัติ
-              </Text>
               <Text style={styles.fieldLabel}>เลขที่บัญชี</Text>
               <TextInput
                 style={[styles.textInput, styles.readOnlyInput]}
                 value={bankAccount || 'ตามข้อมูลที่ยืนยัน KYC'}
                 editable={false}
               />
+              <Text style={styles.fieldLabel}>ชื่อบัญชีธนาคาร</Text>
+              <TextInput
+                style={[styles.textInput, styles.readOnlyInput]}
+                value={bankAccountName || ownerName || 'ตามข้อมูลที่ยืนยัน KYC'}
+                editable={false}
+              />
+              <TouchableOpacity
+                style={[
+                  styles.locationChangeBtn,
+                  { marginTop: 12, paddingVertical: 11, alignItems: 'center' },
+                ]}
+                onPress={openBankKycModal}
+                activeOpacity={0.85}
+              >
+                <Text style={styles.locationChangeBtnText}>
+                  {latestChangeReq?.status === 'pending'
+                    ? '📝 แก้ไข / ส่งคำขอเปลี่ยนบัญชีธนาคารซ้ำ'
+                    : '📝 ยื่นคำขอเปลี่ยนบัญชีธนาคาร / ข้อมูลสำคัญ (KYC)'}
+                </Text>
+              </TouchableOpacity>
             </View>
           )}
 
@@ -1013,6 +1181,136 @@ export default function MerchantProfileScreen() {
                 {savingDay ? 'กำลังบันทึก...' : 'บันทึก'}
               </Text>
             </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Modal: Bank & Sensitive KYC Change Request */}
+      <Modal
+        visible={bankKycModalVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => {
+          if (!submittingKycReq) setBankKycModalVisible(false);
+        }}
+      >
+        <View style={styles.sheetBackdrop}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => {
+              if (!submittingKycReq) setBankKycModalVisible(false);
+            }}
+          />
+          <View style={[styles.sheetCard, { paddingBottom: sheetBottomPad, maxHeight: '88%' }]}>
+            <View style={styles.sheetTopBar}>
+              <View style={{ width: 28 }} />
+              <Text style={styles.sheetTitle}>คำขอเปลี่ยนบัญชีรับเงิน / ข้อมูล KYC</Text>
+              <TouchableOpacity
+                onPress={() => {
+                  if (!submittingKycReq) setBankKycModalVisible(false);
+                }}
+                style={styles.sheetCloseBtn}
+              >
+                <Text style={styles.sheetCloseText}>✕</Text>
+              </TouchableOpacity>
+            </View>
+            <ScrollView showsVerticalScrollIndicator={false}>
+              <Text style={styles.helperText}>
+                เพื่อความปลอดภัยของเงินร้านค้า การเปลี่ยนบัญชีธนาคารหรือเบอร์โทรหลักจะต้องผ่านการตรวจสอบอนุมัติจากแอดมินก่อนมีผลใช้งาน
+              </Text>
+
+              <Text style={styles.fieldLabel}>ชื่อเจ้าของร้าน / ผู้ติดต่อ *</Text>
+              <TextInput
+                style={styles.textInput}
+                value={reqOwnerName}
+                onChangeText={setReqOwnerName}
+                placeholder="ชื่อ-นามสกุลเจ้าของร้าน"
+              />
+
+              <Text style={styles.fieldLabel}>เบอร์โทรศัพท์หลัก *</Text>
+              <TextInput
+                style={styles.textInput}
+                value={reqPhone}
+                onChangeText={setReqPhone}
+                keyboardType="phone-pad"
+                placeholder="08xxxxxxxx"
+              />
+
+              <View style={{ marginTop: 12 }}>
+                <BankSelectDropdown
+                  label="ธนาคารสำหรับรับเงินโอน *"
+                  value={reqBankName}
+                  onSelect={(bank) => setReqBankName(bank.name)}
+                />
+              </View>
+
+              <Text style={styles.fieldLabel}>เลขที่บัญชีธนาคาร (เฉพาะตัวเลข) *</Text>
+              <TextInput
+                style={styles.textInput}
+                value={reqBankAccount}
+                onChangeText={(t) => setReqBankAccount(t.replace(/[^0-9]/g, ''))}
+                keyboardType="number-pad"
+                placeholder="กรอกเลขที่บัญชีธนาคาร"
+              />
+
+              <Text style={styles.fieldLabel}>ชื่อบัญชีธนาคาร (ตามหน้าสมุดบัญชีจริง) *</Text>
+              <TextInput
+                style={styles.textInput}
+                value={reqBankAccountName}
+                onChangeText={setReqBankAccountName}
+                placeholder="ชื่อ-นามสกุล หรือนิติบุคคลตามสมุดบัญชี"
+              />
+
+              <Text style={styles.fieldLabel}>รูปถ่ายหน้าสมุดบัญชีธนาคารใหม่ (แนะนำเพื่อให้อนุมัติไว)</Text>
+              {reqPassbookPhoto ? (
+                <View style={{ marginTop: 4, gap: 8 }}>
+                  <Image
+                    source={{ uri: reqPassbookPhoto }}
+                    style={{ width: '100%', height: 140, borderRadius: 10 }}
+                    resizeMode="cover"
+                  />
+                  <View style={{ flexDirection: 'row', gap: 8 }}>
+                    <TouchableOpacity style={styles.uploadBtn} onPress={handlePickReqPassbookPhoto}>
+                      <Text style={styles.uploadBtnText}>เปลี่ยนรูป</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[styles.locationChangeBtn, { justifyContent: 'center' }]}
+                      onPress={() => setReqPassbookPhoto(null)}
+                    >
+                      <Text style={styles.locationChangeBtnText}>ลบรูป</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              ) : (
+                <TouchableOpacity
+                  style={[
+                    styles.coverBox,
+                    { height: 96, marginTop: 4, paddingHorizontal: 12 },
+                  ]}
+                  onPress={handlePickReqPassbookPhoto}
+                >
+                  <Text style={styles.emptyPhotoText}>📷 แตะเพื่อแนบรูปหน้าสมุดบัญชีธนาคาร</Text>
+                </TouchableOpacity>
+              )}
+
+              <Text style={styles.fieldLabel}>เหตุผลที่ขอแก้ไข</Text>
+              <TextInput
+                style={styles.textInput}
+                value={reqReason}
+                onChangeText={setReqReason}
+                placeholder="เช่น เปลี่ยนบัญชีรับเงินร้านค้าใหม่"
+              />
+
+              <TouchableOpacity
+                style={[styles.sheetSaveBtn, { marginTop: 16 }]}
+                onPress={handleSubmitBankKycRequest}
+                disabled={submittingKycReq}
+              >
+                <Text style={styles.sheetSaveBtnText}>
+                  {submittingKycReq ? 'กำลังส่งคำขอ...' : 'ส่งคำขอให้แอดมินอนุมัติ'}
+                </Text>
+              </TouchableOpacity>
+            </ScrollView>
           </View>
         </View>
       </Modal>

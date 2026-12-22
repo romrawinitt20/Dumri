@@ -505,19 +505,89 @@ export class PlatformSecurityGuard {
       throw new Error('ไม่มีสิทธิ์ปลดแบนเบอร์โทร (ต้องเป็นบัญชีแอดมินที่เปิดใช้งานอยู่เท่านั้น)');
     }
     const role = String(actingAdmin.sub_role || '');
-    if (role !== 'super_admin' && role !== 'support') {
-      throw new Error('เฉพาะ Super Admin หรือแอดมินรับเรื่องร้องเรียน (Support) เท่านั้นที่สามารถปลดแบนเบอร์ได้');
+    const hasComplaintsPerm =
+      role === 'super_admin' ||
+      (role !== 'investor' &&
+        (actingAdmin as any)?.permissions?.['complaints.manage'] !== false &&
+        (role === 'support' || role === 'area_supervisor'));
+    if (!hasComplaintsPerm) {
+      throw new Error('เฉพาะ Super Admin หรือแอดมินที่ได้รับสิทธิ์ดูแลเรื่องร้องเรียนเท่านั้นที่สามารถจัดการแบน/ปลดแบนเบอร์ได้');
     }
     return {
       adminId: typeof actingAdmin.user_id === 'number' ? actingAdmin.user_id : null,
-      adminName: actingAdmin.full_name?.trim() || (role === 'super_admin' ? 'Super Admin' : 'Support Admin'),
+      adminName:
+        actingAdmin.full_name?.trim() ||
+        (role === 'super_admin' ? 'Super Admin' : 'Support Admin'),
     };
   }
 
+  private static async fetchServerBanSnapshot(limit: number = 100): Promise<{
+    banned_phones: BannedPhoneRecord[];
+    cash_restricted_phones: CashRestrictedPhoneRecord[];
+    audit_logs: BannedPhoneAuditEntry[];
+  } | null> {
+    try {
+      const { data, error } = await supabase.rpc('fn_admin_list_banned_phones', {
+        p_audit_limit: Math.max(1, Math.min(300, limit)),
+      });
+      if (error || !data || typeof data !== 'object') return null;
+      const payload = data as any;
+      const banned: BannedPhoneRecord[] = Array.isArray(payload.banned_phones)
+        ? payload.banned_phones.map((item: any) => ({
+            phone: String(item.phone || ''),
+            normalizedPhone:
+              item.normalizedPhone || normalizeThaiPhone(item.phone),
+            orderNo: String(item.orderNo || '-'),
+            bannedAt: String(item.bannedAt || new Date().toISOString()),
+            reason: String(item.reason || 'ไม่รับสายครบ 3 สายและไม่มารับสินค้า ณ จุดส่ง'),
+            bannedBy: item.bannedBy ? String(item.bannedBy) : 'ระบบอัตโนมัติ',
+            banCount: Number.isFinite(Number(item.banCount)) ? Number(item.banCount) : 1,
+          }))
+        : [];
+      const restricted: CashRestrictedPhoneRecord[] = Array.isArray(payload.cash_restricted_phones)
+        ? payload.cash_restricted_phones.map((item: any) => ({
+            phone: String(item.phone || ''),
+            normalizedPhone:
+              item.normalizedPhone || normalizeThaiPhone(item.phone),
+            reason: String(item.reason || 'ปลดแบนแบบบังคับชำระพร้อมเพย์ QR เท่านั้น'),
+            restrictedAt: String(item.restrictedAt || new Date().toISOString()),
+            actedByAdminName: String(item.actedByAdminName || 'Admin'),
+          }))
+        : [];
+      const logs: BannedPhoneAuditEntry[] = Array.isArray(payload.audit_logs)
+        ? payload.audit_logs.map((item: any) => ({
+            id: String(item.id || `BANLOG-${Date.now()}`),
+            action: item.action === 'unban' || item.action === 'clear_cash_restriction' ? item.action : 'ban',
+            phone: String(item.phone || ''),
+            normalizedPhone: item.normalizedPhone || normalizeThaiPhone(item.phone),
+            orderNo: item.orderNo ? String(item.orderNo) : undefined,
+            reason: String(item.reason || '-'),
+            requirePromptPayOnly:
+              typeof item.requirePromptPayOnly === 'boolean' ? item.requirePromptPayOnly : undefined,
+            actedByAdminId: typeof item.actedByAdminId === 'number' ? item.actedByAdminId : null,
+            actedByAdminName: String(item.actedByAdminName || 'Admin'),
+            actedAt: String(item.actedAt || new Date().toISOString()),
+          }))
+        : [];
+      await Promise.all([
+        AsyncStorage.setItem(STORAGE_KEY_BANNED_PHONES, JSON.stringify(banned)),
+        AsyncStorage.setItem(STORAGE_KEY_CASH_RESTRICTED_PHONES, JSON.stringify(restricted)),
+        AsyncStorage.setItem(STORAGE_KEY_BAN_AUDIT, JSON.stringify(logs)),
+      ]).catch(() => {});
+      return { banned_phones: banned, cash_restricted_phones: restricted, audit_logs: logs };
+    } catch {
+      return null;
+    }
+  }
+
   /**
-   * Retrieve ban/unban audit history (newest first).
+   * Retrieve ban/unban audit history (newest first — Supabase DB-first).
    */
   static async getBanAuditLogs(limit: number = 60): Promise<BannedPhoneAuditEntry[]> {
+    const remote = await this.fetchServerBanSnapshot(limit);
+    if (remote) {
+      return remote.audit_logs.slice(0, Math.max(1, limit));
+    }
     try {
       const raw = await AsyncStorage.getItem(STORAGE_KEY_BAN_AUDIT);
       if (!raw) return [];
@@ -544,9 +614,13 @@ export class PlatformSecurityGuard {
   }
 
   /**
-   * Retrieve phones currently under PromptPay-only probation (unbanned with cash disabled).
+   * Retrieve phones currently under PromptPay-only probation (Supabase DB-first).
    */
   static async getCashRestrictedPhones(): Promise<CashRestrictedPhoneRecord[]> {
+    const remote = await this.fetchServerBanSnapshot(100);
+    if (remote) {
+      return remote.cash_restricted_phones;
+    }
     try {
       const raw = await AsyncStorage.getItem(STORAGE_KEY_CASH_RESTRICTED_PHONES);
       if (!raw) return [];
@@ -558,19 +632,41 @@ export class PlatformSecurityGuard {
   }
 
   /**
-   * Check whether a phone is currently restricted to PromptPay QR only (after unban probation).
+   * Check whether a phone is currently restricted to PromptPay QR only (Supabase fn_check_phone_status first).
    */
   static async isPhoneCashRestricted(phone?: string | null): Promise<CashRestrictedPhoneRecord | null> {
     const normalized = normalizeThaiPhone(phone);
     if (!normalized || normalized.length < 9) return null;
+    try {
+      const { data, error } = await supabase.rpc('fn_check_phone_status', {
+        p_phone: normalized,
+      });
+      if (!error && data && typeof data === 'object') {
+        const statusRow = data as any;
+        if (Boolean(statusRow.cash_restricted)) {
+          return {
+            phone: String(phone || normalized),
+            normalizedPhone: normalized,
+            reason: String(statusRow.last_reason || 'ปลดแบนแบบบังคับชำระพร้อมเพย์ QR เท่านั้น'),
+            restrictedAt: new Date().toISOString(),
+            actedByAdminName: 'Admin',
+          };
+        }
+        return null;
+      }
+    } catch {}
     const list = await this.getCashRestrictedPhones();
     return list.find((r) => r.normalizedPhone === normalized) || null;
   }
 
   /**
-   * Retrieve all permanently banned no-show customer phone records.
+   * Retrieve all permanently banned no-show customer phone records (Supabase DB-first).
    */
   static async getBannedPhones(): Promise<BannedPhoneRecord[]> {
+    const remote = await this.fetchServerBanSnapshot(100);
+    if (remote) {
+      return remote.banned_phones;
+    }
     try {
       const raw = await AsyncStorage.getItem(STORAGE_KEY_BANNED_PHONES);
       if (!raw) return [];
@@ -687,16 +783,33 @@ export class PlatformSecurityGuard {
       throw new Error('กรุณาระบุเหตุผลการปลดแบนอย่างน้อย 3 ตัวอักษรเพื่อบันทึกประวัติตรวจสอบ');
     }
 
-    const list = await this.getBannedPhones();
-    const target = list.find((b) => b.normalizedPhone === normalizedPhone);
-    if (!target) {
-      throw new Error(`ไม่พบเบอร์ ${params.phone} ในรายการที่ถูกแบน`);
+    const requirePromptPayOnly = params.requirePromptPayOnly !== false;
+
+    // Authoritative server unban first (works across devices even when local AsyncStorage had no entry!)
+    const { error: unbanRpcErr } = await supabase.rpc('fn_admin_unban_phone', {
+      p_phone: params.phone.trim(),
+      p_reason: cleanReason,
+      p_require_promptpay_only: requirePromptPayOnly,
+    });
+    if (unbanRpcErr) {
+      throw new Error(unbanRpcErr.message || 'ไม่สามารถปลดแบนเบอร์โทรศัพท์บนเซิร์ฟเวอร์ได้');
     }
+
+    const list = await this.getBannedPhones();
+    const target: BannedPhoneRecord =
+      list.find((b) => b.normalizedPhone === normalizedPhone) || {
+        phone: params.phone.trim(),
+        normalizedPhone,
+        orderNo: '-',
+        bannedAt: new Date().toISOString(),
+        reason: cleanReason,
+        bannedBy: adminName,
+        banCount: 1,
+      };
 
     const remaining = list.filter((b) => b.normalizedPhone !== normalizedPhone);
     await AsyncStorage.setItem(STORAGE_KEY_BANNED_PHONES, JSON.stringify(remaining));
 
-    const requirePromptPayOnly = params.requirePromptPayOnly !== false;
     const cashList = await this.getCashRestrictedPhones();
     const filteredCash = cashList.filter((r) => r.normalizedPhone !== normalizedPhone);
     if (requirePromptPayOnly) {
@@ -721,15 +834,6 @@ export class PlatformSecurityGuard {
       actedByAdminName: adminName,
     });
 
-    // Best-effort sync unban + probation to PostgreSQL public.banned_phones
-    try {
-      await supabase.rpc('fn_admin_unban_phone', {
-        p_phone: target.phone,
-        p_reason: cleanReason,
-        p_require_promptpay_only: requirePromptPayOnly,
-      });
-    } catch {}
-
     this.notifyBannedPhonesChanged();
     return { unbannedRecord: target, auditEntry, requirePromptPayOnly };
   }
@@ -744,29 +848,36 @@ export class PlatformSecurityGuard {
   }): Promise<void> {
     const { adminId, adminName } = this.assertCanManagePhoneBans(params.actingAdmin);
     const normalizedPhone = normalizeThaiPhone(params.phone);
+    if (!normalizedPhone || normalizedPhone.length < 9) {
+      throw new Error('เบอร์โทรศัพท์ไม่ถูกต้อง');
+    }
+    const cleanReason = params.reason?.trim() || 'แอดมินปลดล็อกสิทธิ์ชำระเงินสดคืนให้ตามปกติ';
+
+    // 1. Server-first: clear cash restriction in PostgreSQL so customer apps across devices unlock immediately
+    const { data: sessionData } = await supabase.auth.getSession();
+    if (sessionData?.session?.user) {
+      const { error: rpcError } = await supabase.rpc('fn_admin_clear_cash_restriction', {
+        p_phone: params.phone.trim(),
+        p_reason: cleanReason,
+      });
+      if (rpcError) {
+        throw new Error(rpcError.message || 'ไม่สามารถปลดล็อกสิทธิ์ชำระเงินสดบนเซิร์ฟเวอร์ได้');
+      }
+    }
+
     const cashList = await this.getCashRestrictedPhones();
     const existing = cashList.find((r) => r.normalizedPhone === normalizedPhone);
-    if (!existing) return;
-
     const updated = cashList.filter((r) => r.normalizedPhone !== normalizedPhone);
     await AsyncStorage.setItem(STORAGE_KEY_CASH_RESTRICTED_PHONES, JSON.stringify(updated));
     await this.appendBanAudit({
       action: 'clear_cash_restriction',
-      phone: existing.phone,
+      phone: existing?.phone || params.phone.trim(),
       normalizedPhone,
-      reason: params.reason?.trim() || 'แอดมินปลดล็อกสิทธิ์ชำระเงินสดคืนให้ตามปกติ',
+      reason: cleanReason,
       requirePromptPayOnly: false,
       actedByAdminId: adminId,
       actedByAdminName: adminName,
     });
-
-    // Best-effort sync to PostgreSQL
-    try {
-      await supabase.rpc('fn_admin_clear_cash_restriction', {
-        p_phone: existing.phone,
-        p_reason: params.reason?.trim() || null,
-      });
-    } catch {}
 
     this.notifyBannedPhonesChanged();
   }

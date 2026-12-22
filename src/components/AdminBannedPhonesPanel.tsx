@@ -10,6 +10,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { AdminManagementService } from '../services/adminManagementService';
 import {
   PlatformSecurityGuard,
   normalizeThaiPhone,
@@ -59,7 +60,8 @@ export const AdminBannedPhonesPanel: React.FC<AdminBannedPhonesPanelProps> = ({
 
   const canManageBans = Boolean(
     adminAccess?.is_active &&
-      (adminAccess.sub_role === 'super_admin' || adminAccess.sub_role === 'support')
+      adminAccess.sub_role !== 'investor' &&
+      AdminManagementService.hasCapability(adminAccess as any, 'handle_complaints')
   );
 
   const loadAll = useCallback(async () => {

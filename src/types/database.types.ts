@@ -338,6 +338,7 @@ export type AdminScopeMode = 'all' | 'province' | 'districts';
 export type AdminCapability =
   | 'view_overview'
   | 'verify_entities'
+  | 'verify_payments'
   | 'handle_complaints'
   | 'approve_withdrawals'
   | 'view_ledger'

@@ -71,6 +71,7 @@ export default function AdminTabsLayout() {
 
   const canAppUsage = AdminManagementService.hasCapability(adminAccess, 'view_app_usage');
   const canVerify = AdminManagementService.hasCapability(adminAccess, 'verify_entities');
+  const canVerifyPayments = AdminManagementService.hasCapability(adminAccess, 'verify_payments');
   const canWithdraw = AdminManagementService.hasCapability(adminAccess, 'approve_withdrawals');
   const canComplaints = AdminManagementService.hasCapability(adminAccess, 'handle_complaints');
   const canLedger = AdminManagementService.hasCapability(adminAccess, 'view_ledger');
@@ -134,7 +135,7 @@ export default function AdminTabsLayout() {
             ? await SuperAdminZoneFilterService.getFilter()
             : null;
         const [verifySnap, compSnap, topupRes, refundRes] = await Promise.all([
-          canVerify || canWithdraw
+          canVerify || canVerifyPayments || canWithdraw
             ? AdminAttentionService.getVerifySnapshot(adminAccess, effectiveZoneFilter)
             : Promise.resolve(null),
           canComplaints
@@ -223,6 +224,9 @@ export default function AdminTabsLayout() {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'complaints' }, () => {
         void checkPending();
       })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'partner_profile_change_requests' }, () => {
+        void checkPending();
+      })
       .subscribe();
 
     const unsubAttention = AdminAttentionService.subscribe(checkPending);
@@ -263,6 +267,7 @@ export default function AdminTabsLayout() {
     (adminAccess?.area_scope?.province_codes || []).join(','),
     (adminAccess?.area_scope?.district_codes || []).join(','),
     canVerify,
+    canVerifyPayments,
     canWithdraw,
     canComplaints,
     canLedger,
@@ -439,11 +444,11 @@ export default function AdminTabsLayout() {
               },
             ]
           : []),
-        ...(canVerify
+        ...(canVerify || canVerifyPayments
           ? [
               {
                 name: 'verify',
-                label: 'ตรวจสมัคร',
+                label: canVerify ? 'ตรวจสมัคร' : 'ตรวจสลิป',
                 icon: 'verifyPayout' as TabIconName,
                 badge: pendingVerifyCount > 0 ? pendingVerifyCount : undefined,
               },
@@ -470,11 +475,11 @@ export default function AdminTabsLayout() {
           : []),
       ]
     : [
-        ...(canVerify
+        ...(canVerify || canVerifyPayments
           ? [
               {
                 name: 'verify',
-                label: 'ตรวจสมัคร',
+                label: canVerify ? 'ตรวจสมัคร' : 'ตรวจสลิป',
                 icon: 'verifyPayout' as TabIconName,
                 badge: pendingVerifyCount > 0 ? pendingVerifyCount : undefined,
               },

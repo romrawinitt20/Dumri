@@ -2,6 +2,11 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../lib/supabase';
 import type { RiderProfile, RiderProfileChangeRequest } from '../types/database.types';
 import { AdminNotificationService } from './adminNotificationService';
+import { StorageUploadService } from './storageUploadService';
+import {
+  extractOwnKycStoragePath,
+  isExistingOwnKycStoragePath,
+} from '../utils/kycStoragePath';
 
 export const STORAGE_KEY_RIDER_CHANGE_REQUESTS = 'dumri_rider_change_requests';
 
@@ -270,6 +275,69 @@ export class RiderProfileService {
     return updatedProfile;
   }
 
+  private static async mapDbChangeRow(row: any): Promise<RiderProfileChangeRequest> {
+    const cd = row?.current_data && typeof row.current_data === 'object' ? row.current_data : {};
+    const rd = row?.requested_data && typeof row.requested_data === 'object' ? row.requested_data : {};
+    const resolveOptionalKyc = async (raw?: string | null) => {
+      if (!raw) return null;
+      const signed = await StorageUploadService.resolveKycPhotoUrl(String(raw), 3600);
+      return signed || String(raw);
+    };
+    const [resolvedLicensePhoto, resolvedVehiclePhoto, resolvedSupportPhoto] = await Promise.all([
+      resolveOptionalKyc(rd.driver_license_photo_url),
+      resolveOptionalKyc(rd.vehicle_photo_url),
+      resolveOptionalKyc(rd.supporting_photo_url),
+    ]);
+    const status =
+      row?.status === 'approved' || row?.status === 'rejected' ? row.status : 'pending';
+    return {
+      id: String(row?.id || ''),
+      rider_id: Number(row?.partner_user_id || 0),
+      rider_name: String(
+        row?.display_name || rd.full_name || cd.full_name || `ไรเดอร์ #${row?.partner_user_id || ''}`
+      ),
+      zone_id: row?.zone_id ?? null,
+      zone: row?.zone_name ?? null,
+      current_data: {
+        full_name: String(cd.full_name || ''),
+        phone: String(cd.phone || ''),
+        national_id: cd.national_id || null,
+        license_no: cd.license_no || '',
+        vehicle_plate: String(cd.vehicle_plate || ''),
+        vehicle_type: String(cd.vehicle_type || ''),
+        vehicle_model: cd.vehicle_model || '',
+        bank_name: String(cd.bank_name || ''),
+        bank_account: String(cd.bank_account || ''),
+        bank_account_name: cd.bank_account_name || cd.full_name || '',
+      },
+      requested_data: {
+        full_name: String(rd.full_name || ''),
+        phone: String(rd.phone || ''),
+        national_id: rd.national_id || null,
+        license_no: rd.license_no || '',
+        vehicle_plate: String(rd.vehicle_plate || ''),
+        vehicle_type: String(rd.vehicle_type || ''),
+        vehicle_model: rd.vehicle_model || '',
+        bank_name: String(rd.bank_name || ''),
+        bank_account: String(rd.bank_account || ''),
+        bank_account_name: rd.bank_account_name || rd.full_name || '',
+        reason: rd.reason ? String(rd.reason) : undefined,
+        driver_license_photo_url: resolvedLicensePhoto,
+        vehicle_photo_url: resolvedVehiclePhoto,
+        supporting_photo_url: resolvedSupportPhoto,
+      },
+      status,
+      rejection_reason: row?.rejection_reason ? String(row.rejection_reason) : undefined,
+      created_at: String(row?.created_at || new Date().toISOString()),
+      reviewed_at: row?.reviewed_at ? String(row.reviewed_at) : undefined,
+      reviewed_by: row?.reviewed_by_name
+        ? String(row.reviewed_by_name)
+        : row?.reviewed_by
+        ? `Admin #${row.reviewed_by}`
+        : undefined,
+    };
+  }
+
   /**
    * Submit sensitive profile update request requiring Admin approval
    * (เบอร์โทร, เลขใบขับขี่, ทะเบียนรถ, บัญชีธนาคาร, ชื่อจริง)
@@ -296,14 +364,102 @@ export class RiderProfileService {
     if (cleanLicense !== (profile.license_no || '')) changedFields.push('เลขที่ใบอนุญาตขับขี่');
     if (cleanPlate !== (profile.vehicle_plate || '')) changedFields.push('หมายเลขทะเบียนรถ');
     if (cleanVehicleType !== (profile.vehicle_type || '')) changedFields.push('ประเภทยานพาหนะ');
-    if (cleanBankName !== (profile.bank_name || '') || cleanBankAccount !== (profile.bank_account || '')) {
+    if (
+      cleanBankName !== (profile.bank_name || '') ||
+      cleanBankAccount !== (profile.bank_account || '') ||
+      cleanAccountName !== (profile.bank_account_name || fullName)
+    ) {
       changedFields.push('ข้อมูลบัญชีธนาคาร');
     }
     if (input.driverLicensePhotoUri) changedFields.push('รูปถ่ายใบขับขี่');
     if (input.vehiclePhotoUri) changedFields.push('รูปถ่ายยานพาหนะ');
+    if (input.supportingPhotoUri) changedFields.push('รูปเอกสาร/หน้าสมุดบัญชี');
 
     if (changedFields.length === 0) {
       throw new Error('ไม่พบการเปลี่ยนแปลงในข้อมูลสำคัญ (ชื่อ, เบอร์โทร, ใบขับขี่, ทะเบียนรถ หรือบัญชีธนาคาร)');
+    }
+
+    const { data: sessData } = await supabase.auth.getSession();
+    const hasLiveSession = Boolean(
+      sessData?.session?.user &&
+        sessData.session.access_token &&
+        !sessData.session.access_token.startsWith('token-')
+    );
+
+    const uploadOrKeepKyc = async (
+      kind: string,
+      rawUri?: string | null
+    ): Promise<string | null> => {
+      if (!rawUri) return null;
+      const existing = isExistingOwnKycStoragePath(rawUri, riderId)
+        ? rawUri.trim()
+        : extractOwnKycStoragePath(rawUri, riderId);
+      if (existing) return existing;
+      if (/^https?:\/\//i.test(rawUri)) return rawUri;
+      if (hasLiveSession) {
+        const uploaded = await StorageUploadService.uploadKycDocument(riderId, kind, rawUri);
+        return uploaded.path;
+      }
+      return rawUri;
+    };
+
+    const [persistedLicensePath, persistedVehiclePath, persistedSupportPath] = await Promise.all([
+      uploadOrKeepKyc('rider_edit_license', input.driverLicensePhotoUri),
+      uploadOrKeepKyc('rider_edit_vehicle', input.vehiclePhotoUri),
+      uploadOrKeepKyc('rider_edit_support', input.supportingPhotoUri),
+    ]);
+
+    const currentData = {
+      full_name: fullName,
+      phone,
+      national_id: profile.national_id,
+      license_no: profile.license_no || '',
+      vehicle_plate: profile.vehicle_plate || '',
+      vehicle_type: profile.vehicle_type || '',
+      vehicle_model: profile.vehicle_model || '',
+      bank_name: profile.bank_name || '',
+      bank_account: profile.bank_account || '',
+      bank_account_name: profile.bank_account_name || fullName,
+    };
+
+    const requestedData = {
+      full_name: cleanFullName,
+      phone: cleanPhone,
+      national_id: input.nationalId?.trim() || profile.national_id,
+      license_no: cleanLicense,
+      vehicle_plate: cleanPlate,
+      vehicle_type: cleanVehicleType,
+      vehicle_model: input.vehicleModel?.trim() || profile.vehicle_model,
+      bank_name: cleanBankName,
+      bank_account: cleanBankAccount,
+      bank_account_name: cleanAccountName,
+      reason: input.reason?.trim() || 'ขอแก้ไขข้อมูลสำคัญเพื่อความถูกต้องในการรับงานและรับเงินค่ารอบ',
+      driver_license_photo_url: persistedLicensePath || profile.driver_license_photo_url,
+      vehicle_photo_url: persistedVehiclePath || profile.vehicle_photo_url,
+      supporting_photo_url: persistedSupportPath,
+    };
+
+    if (hasLiveSession) {
+      const { data: rpcRow, error: rpcErr } = await supabase.rpc(
+        'fn_partner_submit_profile_change_request',
+        {
+          p_partner_role: 'rider',
+          p_current_data: currentData,
+          p_requested_data: requestedData,
+          p_changed_fields: changedFields,
+        }
+      );
+      if (rpcErr) {
+        throw new Error(rpcErr.message || 'ไม่สามารถส่งคำขอแก้ไขข้อมูลสำคัญได้');
+      }
+      const mapped = await this.mapDbChangeRow(rpcRow);
+      const localList = await this.getLocalChangeRequests();
+      const filtered = localList.filter(
+        (r) => !(r.rider_id === riderId && r.status === 'pending') && r.id !== mapped.id
+      );
+      filtered.unshift(mapped);
+      await AsyncStorage.setItem(STORAGE_KEY_RIDER_CHANGE_REQUESTS, JSON.stringify(filtered)).catch(() => {});
+      return mapped;
     }
 
     const nowIso = new Date().toISOString();
@@ -315,48 +471,19 @@ export class RiderProfileService {
       rider_name: fullName,
       zone_id: profile.zone_id ?? null,
       zone: profile.zone ?? null,
-      current_data: {
-        full_name: fullName,
-        phone,
-        national_id: profile.national_id,
-        license_no: profile.license_no || '',
-        vehicle_plate: profile.vehicle_plate || '',
-        vehicle_type: profile.vehicle_type || '',
-        vehicle_model: profile.vehicle_model || '',
-        bank_name: profile.bank_name || '',
-        bank_account: profile.bank_account || '',
-        bank_account_name: profile.bank_account_name || fullName,
-      },
-      requested_data: {
-        full_name: cleanFullName,
-        phone: cleanPhone,
-        national_id: input.nationalId?.trim() || profile.national_id,
-        license_no: cleanLicense,
-        vehicle_plate: cleanPlate,
-        vehicle_type: cleanVehicleType,
-        vehicle_model: input.vehicleModel?.trim() || profile.vehicle_model,
-        bank_name: cleanBankName,
-        bank_account: cleanBankAccount,
-        bank_account_name: cleanAccountName,
-        reason: input.reason?.trim() || 'ขอแก้ไขข้อมูลสำคัญเพื่อความถูกต้องในการรับงานและรับเงินค่ารอบ',
-        driver_license_photo_url: input.driverLicensePhotoUri || profile.driver_license_photo_url,
-        vehicle_photo_url: input.vehiclePhotoUri || profile.vehicle_photo_url,
-        supporting_photo_url: input.supportingPhotoUri || null,
-      },
+      current_data: currentData,
+      requested_data: requestedData,
       status: 'pending',
       created_at: nowIso,
     };
 
-    // 1. Save to pending requests in AsyncStorage
-    const allRequests = await this.getAllChangeRequests();
-    // Replace any existing pending request for this rider
+    const allRequests = await this.getLocalChangeRequests();
     const filtered = allRequests.filter(
       (r) => !(r.rider_id === riderId && r.status === 'pending')
     );
     filtered.unshift(request);
     await AsyncStorage.setItem(STORAGE_KEY_RIDER_CHANGE_REQUESTS, JSON.stringify(filtered));
 
-    // 2. Dispatch real-time alert and push notification to targeted zone Verifiers + Super Admin
     await AdminNotificationService.notifyRiderChangeRequest({
       requestId,
       riderId,
@@ -375,13 +502,37 @@ export class RiderProfileService {
   }
 
   /**
+   * List authenticated rider's own change requests from Supabase DB first
+   */
+  static async getMyChangeRequests(
+    riderId: number
+  ): Promise<RiderProfileChangeRequest[]> {
+    try {
+      const { data: sessData } = await supabase.auth.getSession();
+      if (sessData?.session?.user) {
+        const { data, error } = await supabase.rpc('fn_partner_list_my_change_requests', {
+          p_limit: 20,
+        });
+        if (!error && Array.isArray(data)) {
+          const riderRows = data.filter(
+            (r: any) => !r?.partner_role || r.partner_role === 'rider'
+          );
+          return Promise.all(riderRows.map((r: any) => this.mapDbChangeRow(r)));
+        }
+      }
+    } catch {}
+    const local = await this.getLocalChangeRequests();
+    return local.filter((r) => Number(r.rider_id) === Number(riderId));
+  }
+
+  /**
    * Get active pending change request for a specific rider
    */
   static async getActiveChangeRequest(
     riderId: number
   ): Promise<RiderProfileChangeRequest | null> {
-    const list = await this.getAllChangeRequests();
-    return list.find((r) => r.rider_id === riderId && r.status === 'pending') || null;
+    const list = await this.getMyChangeRequests(riderId);
+    return list.find((r) => r.status === 'pending') || null;
   }
 
   /**
@@ -390,22 +541,37 @@ export class RiderProfileService {
   static async getLatestChangeRequest(
     riderId: number
   ): Promise<RiderProfileChangeRequest | null> {
-    const list = await this.getAllChangeRequests();
-    return list.find((r) => r.rider_id === riderId) || null;
+    const list = await this.getMyChangeRequests(riderId);
+    return list[0] || null;
   }
 
   /**
-   * Get all pending change requests for Admin review
+   * Get all pending change requests for Admin review (cross-device Supabase DB-first)
    */
   static async getPendingChangeRequests(): Promise<RiderProfileChangeRequest[]> {
-    const list = await this.getAllChangeRequests();
+    try {
+      const { data: sessData } = await supabase.auth.getSession();
+      if (sessData?.session?.user) {
+        const { data, error } = await supabase.rpc('fn_admin_list_partner_change_requests', {
+          p_partner_role: 'rider',
+          p_status: 'pending',
+          p_limit: 100,
+        });
+        if (!error && Array.isArray(data)) {
+          const mapped = await Promise.all(data.map((r: any) => this.mapDbChangeRow(r)));
+          await AsyncStorage.setItem(
+            STORAGE_KEY_RIDER_CHANGE_REQUESTS,
+            JSON.stringify(mapped)
+          ).catch(() => {});
+          return mapped;
+        }
+      }
+    } catch {}
+    const list = await this.getLocalChangeRequests();
     return list.filter((r) => r.status === 'pending');
   }
 
-  /**
-   * Get all change requests (internal helper)
-   */
-  static async getAllChangeRequests(): Promise<RiderProfileChangeRequest[]> {
+  private static async getLocalChangeRequests(): Promise<RiderProfileChangeRequest[]> {
     try {
       const raw = await AsyncStorage.getItem(STORAGE_KEY_RIDER_CHANGE_REQUESTS);
       return raw ? JSON.parse(raw) : [];
@@ -415,10 +581,59 @@ export class RiderProfileService {
   }
 
   /**
+   * Get all change requests (internal/admin helper)
+   */
+  static async getAllChangeRequests(): Promise<RiderProfileChangeRequest[]> {
+    try {
+      const { data: sessData } = await supabase.auth.getSession();
+      if (sessData?.session?.user) {
+        const { data, error } = await supabase.rpc('fn_admin_list_partner_change_requests', {
+          p_partner_role: 'rider',
+          p_status: 'all',
+          p_limit: 100,
+        });
+        if (!error && Array.isArray(data)) {
+          return Promise.all(data.map((r: any) => this.mapDbChangeRow(r)));
+        }
+      }
+    } catch {}
+    return this.getLocalChangeRequests();
+  }
+
+  /**
    * Admin approves sensitive rider profile update request
    */
   static async approveChangeRequest(requestId: string, adminId?: number): Promise<void> {
-    const allRequests = await this.getAllChangeRequests();
+    const trimmedId = String(requestId || '').trim();
+    const { data: sessData } = await supabase.auth.getSession();
+    if (sessData?.session?.user && /^\d+$/.test(trimmedId)) {
+      const { error: rpcErr } = await supabase.rpc('fn_admin_resolve_partner_change_request', {
+        p_request_id: Number(trimmedId),
+        p_approve: true,
+        p_reject_reason: null,
+      });
+      if (rpcErr) {
+        throw new Error(rpcErr.message || 'ไม่สามารถอนุมัติคำขอแก้ไขข้อมูลไรเดอร์ได้');
+      }
+      const localList = await this.getLocalChangeRequests();
+      const updatedLocal = localList.map((r) =>
+        r.id === trimmedId
+          ? {
+              ...r,
+              status: 'approved' as const,
+              reviewed_at: new Date().toISOString(),
+              reviewed_by: adminId ? `Admin #${adminId}` : 'Admin',
+            }
+          : r
+      );
+      await AsyncStorage.setItem(
+        STORAGE_KEY_RIDER_CHANGE_REQUESTS,
+        JSON.stringify(updatedLocal)
+      ).catch(() => {});
+      return;
+    }
+
+    const allRequests = await this.getLocalChangeRequests();
     const req = allRequests.find((r) => r.id === requestId);
 
     if (!req) {
@@ -434,69 +649,6 @@ export class RiderProfileService {
     req.reviewed_by = adminId ? `Admin #${adminId}` : 'ผู้ดูแลระบบ ดำริ (Admin)';
 
     await AsyncStorage.setItem(STORAGE_KEY_RIDER_CHANGE_REQUESTS, JSON.stringify(allRequests));
-
-    // Apply the approved changes to the rider's live profile
-    const { profile, email, avatarUrl } = await this.getRiderProfile(req.rider_id);
-
-    const updatedProfile: RiderProfile = {
-      ...profile,
-      license_no: req.requested_data.license_no || profile.license_no,
-      vehicle_plate: req.requested_data.vehicle_plate || profile.vehicle_plate,
-      vehicle_type: req.requested_data.vehicle_type || profile.vehicle_type,
-      vehicle_model: req.requested_data.vehicle_model || profile.vehicle_model,
-      bank_name: req.requested_data.bank_name || profile.bank_name,
-      bank_account: req.requested_data.bank_account || profile.bank_account,
-      bank_account_name: req.requested_data.bank_account_name || req.requested_data.full_name,
-      driver_license_photo_url: req.requested_data.driver_license_photo_url || profile.driver_license_photo_url,
-      vehicle_photo_url: req.requested_data.vehicle_photo_url || profile.vehicle_photo_url,
-    };
-
-    const updatedUser = {
-      full_name: req.requested_data.full_name,
-      phone: req.requested_data.phone,
-      email,
-      avatar_url: avatarUrl,
-    };
-
-    await AsyncStorage.setItem(`dumri_rider_profile_${req.rider_id}`, JSON.stringify(updatedProfile));
-    await AsyncStorage.setItem(`dumri_rider_user_${req.rider_id}`, JSON.stringify(updatedUser));
-
-    // Sync to Supabase
-    try {
-      await supabase
-        .from('rider_profiles')
-        .update({
-          license_no: updatedProfile.license_no,
-          vehicle_plate: updatedProfile.vehicle_plate,
-          vehicle_type: updatedProfile.vehicle_type,
-          vehicle_model: updatedProfile.vehicle_model,
-          bank_name: updatedProfile.bank_name,
-          bank_account: updatedProfile.bank_account,
-          driver_license_photo_url: updatedProfile.driver_license_photo_url,
-          vehicle_photo_url: updatedProfile.vehicle_photo_url,
-        })
-        .eq('user_id', req.rider_id);
-
-      await supabase
-        .from('users')
-        .update({
-          full_name: updatedUser.full_name,
-          phone: updatedUser.phone,
-        })
-        .eq('id', req.rider_id);
-
-      // Notify rider
-      await supabase.from('notifications').insert({
-        user_id: req.rider_id,
-        type: 'approval',
-        title: '✅ อนุมัติการแก้ไขข้อมูลสำคัญเรียบร้อยแล้ว',
-        body: `แอดมินได้อนุมัติการแก้ไขข้อมูลสำคัญ (ใบขับขี่ / ทะเบียนรถ / เบอร์โทร / บัญชีรับเงิน) ของคุณเรียบร้อยแล้ว ข้อมูลใหม่มีผลใช้งานทันที`,
-        is_read: false,
-        created_at: nowIso,
-      });
-    } catch (e) {
-      console.warn('Approve rider change request Supabase sync note:', e);
-    }
   }
 
   /**
@@ -507,7 +659,39 @@ export class RiderProfileService {
     rejectionReason: string,
     adminId?: number
   ): Promise<void> {
-    const allRequests = await this.getAllChangeRequests();
+    const cleanReason =
+      (rejectionReason || '').trim() || 'ข้อมูลไม่ตรงกับหลักฐานหรือเอกสารภาพถ่ายไม่ชัดเจน';
+    const trimmedId = String(requestId || '').trim();
+    const { data: sessData } = await supabase.auth.getSession();
+    if (sessData?.session?.user && /^\d+$/.test(trimmedId)) {
+      const { error: rpcErr } = await supabase.rpc('fn_admin_resolve_partner_change_request', {
+        p_request_id: Number(trimmedId),
+        p_approve: false,
+        p_reject_reason: cleanReason,
+      });
+      if (rpcErr) {
+        throw new Error(rpcErr.message || 'ไม่สามารถปฏิเสธคำขอแก้ไขข้อมูลไรเดอร์ได้');
+      }
+      const localList = await this.getLocalChangeRequests();
+      const updatedLocal = localList.map((r) =>
+        r.id === trimmedId
+          ? {
+              ...r,
+              status: 'rejected' as const,
+              rejection_reason: cleanReason,
+              reviewed_at: new Date().toISOString(),
+              reviewed_by: adminId ? `Admin #${adminId}` : 'Admin',
+            }
+          : r
+      );
+      await AsyncStorage.setItem(
+        STORAGE_KEY_RIDER_CHANGE_REQUESTS,
+        JSON.stringify(updatedLocal)
+      ).catch(() => {});
+      return;
+    }
+
+    const allRequests = await this.getLocalChangeRequests();
     const req = allRequests.find((r) => r.id === requestId);
 
     if (!req) {
@@ -519,25 +703,11 @@ export class RiderProfileService {
 
     const nowIso = new Date().toISOString();
     req.status = 'rejected';
-    req.rejection_reason = rejectionReason.trim() || 'ข้อมูลไม่ตรงกับหลักฐานหรือเอกสารภาพถ่ายไม่ชัดเจน';
+    req.rejection_reason = cleanReason;
     req.reviewed_at = nowIso;
     req.reviewed_by = adminId ? `Admin #${adminId}` : 'ผู้ดูแลระบบ ดำริ (Admin)';
 
     await AsyncStorage.setItem(STORAGE_KEY_RIDER_CHANGE_REQUESTS, JSON.stringify(allRequests));
-
-    // Notify rider about rejection
-    try {
-      await supabase.from('notifications').insert({
-        user_id: req.rider_id,
-        type: 'rejection',
-        title: '❌ คำขอแก้ไขข้อมูลสำคัญไม่ผ่านการอนุมัติ',
-        body: `คำขอแก้ไขข้อมูลสำคัญของคุณถูกปฏิเสธเนื่องจาก: ${req.rejection_reason} กรุณาตรวจสอบและส่งใหม่อีกครั้ง`,
-        is_read: false,
-        created_at: nowIso,
-      });
-    } catch (e) {
-      console.warn('Reject rider change request Supabase sync note:', e);
-    }
   }
 
   /**

@@ -5,6 +5,11 @@ import type { UserProfile, MerchantProfile } from '../types/database.types';
 import { AdminNotificationService } from './adminNotificationService';
 import { KycTokenService } from './kycTokenService';
 import { StorageUploadService } from './storageUploadService';
+import {
+  extractOwnKycStoragePath,
+  isExistingOwnKycStoragePath,
+  isMaskedNationalId,
+} from '../utils/kycStoragePath';
 import { sendUserNotification } from './notificationService';
 import {
   filterOutDisqualifiedPending,
@@ -148,7 +153,12 @@ export class MerchantRegistrationService {
 
     let persistedStorefrontUrl: string | null = null;
     if (input.storefrontPhotoUri) {
-      if (/^https?:\/\//i.test(input.storefrontPhotoUri)) {
+      const existingStorefrontKycPath = isExistingOwnKycStoragePath(input.storefrontPhotoUri, userId)
+        ? input.storefrontPhotoUri.trim()
+        : extractOwnKycStoragePath(input.storefrontPhotoUri, userId);
+      if (existingStorefrontKycPath) {
+        persistedStorefrontUrl = existingStorefrontKycPath;
+      } else if (/^https?:\/\//i.test(input.storefrontPhotoUri)) {
         persistedStorefrontUrl = input.storefrontPhotoUri;
       } else {
         try {
@@ -182,7 +192,12 @@ export class MerchantRegistrationService {
 
     let persistedIdCardPath: string | null = null;
     if (input.idCardPhotoUri) {
-      if (/^https?:\/\//i.test(input.idCardPhotoUri)) {
+      const existingIdKycPath = isExistingOwnKycStoragePath(input.idCardPhotoUri, userId)
+        ? input.idCardPhotoUri.trim()
+        : extractOwnKycStoragePath(input.idCardPhotoUri, userId);
+      if (existingIdKycPath) {
+        persistedIdCardPath = existingIdKycPath;
+      } else if (/^https?:\/\//i.test(input.idCardPhotoUri)) {
         persistedIdCardPath = input.idCardPhotoUri;
       } else {
         try {
@@ -204,7 +219,12 @@ export class MerchantRegistrationService {
 
     let persistedPassbookPath: string | null = null;
     if (input.passbookPhotoUri) {
-      if (/^https?:\/\//i.test(input.passbookPhotoUri)) {
+      const existingPbKycPath = isExistingOwnKycStoragePath(input.passbookPhotoUri, userId)
+        ? input.passbookPhotoUri.trim()
+        : extractOwnKycStoragePath(input.passbookPhotoUri, userId);
+      if (existingPbKycPath) {
+        persistedPassbookPath = existingPbKycPath;
+      } else if (/^https?:\/\//i.test(input.passbookPhotoUri)) {
         persistedPassbookPath = input.passbookPhotoUri;
       } else {
         try {
@@ -225,7 +245,14 @@ export class MerchantRegistrationService {
     }
 
     const cleanBankAccountName = input.bankAccountName.trim();
-    const cleanNationalId = input.nationalId ? input.nationalId.replace(/[^0-9]/g, '') : null;
+    const preservedMaskedMerchantId = isMaskedNationalId(input.nationalId)
+      ? input.nationalId!.trim()
+      : null;
+    const cleanNationalId = preservedMaskedMerchantId
+      ? preservedMaskedMerchantId
+      : input.nationalId
+      ? input.nationalId.replace(/[^0-9]/g, '')
+      : null;
 
     const merchantProfile: MerchantProfile = {
       user_id: userId,
@@ -360,7 +387,11 @@ export class MerchantRegistrationService {
       if (digits.length <= 4) return '*'.repeat(digits.length);
       return `${'*'.repeat(Math.max(4, digits.length - 4))}${digits.slice(-4)}`;
     };
-    const maskedNationalId = cleanNationalId ? KycTokenService.maskNationalId(cleanNationalId) : null;
+    const maskedNationalId = preservedMaskedMerchantId
+      ? preservedMaskedMerchantId
+      : cleanNationalId
+      ? KycTokenService.maskNationalId(cleanNationalId)
+      : null;
     const maskedBankAccount = maskBankAccount(input.bankAccount.trim());
     const localMerchantProfile: MerchantProfile = {
       ...merchantProfile,

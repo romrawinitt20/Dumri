@@ -531,6 +531,8 @@ export class AdminManagementService {
         return admin.permissions?.['usage.read'] === true;
       case 'verify_entities':
         return admin.permissions?.['users.verify'] === true;
+      case 'verify_payments':
+        return admin.permissions?.['payments.verify'] === true;
       case 'handle_complaints':
         return admin.permissions?.['complaints.manage'] === true;
       case 'manage_area_admins':

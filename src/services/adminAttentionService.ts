@@ -357,12 +357,13 @@ export class AdminAttentionService {
     }
 
     const canVerifyEntities = AdminManagementService.hasCapability(admin, 'verify_entities');
+    const canVerifyPayments = AdminManagementService.hasCapability(admin, 'verify_payments');
     const canApproveWithdrawals = AdminManagementService.hasCapability(
       admin,
       'approve_withdrawals'
     );
 
-    if (!canVerifyEntities && !canApproveWithdrawals) {
+    if (!canVerifyEntities && !canApproveWithdrawals && !canVerifyPayments) {
       return emptyVerifySnapshot();
     }
 
@@ -394,8 +395,8 @@ export class AdminAttentionService {
     let pendingWithdrawals: WithdrawalRequest[] = [];
     let completedWithdrawals: WithdrawalRequest[] = [];
 
-    if (canVerifyEntities) {
-      // 1. Pending payment slips (RPC)
+    if (canVerifyPayments) {
+      // 1. Pending payment slips (RPC — strictly gated on payments.verify)
       try {
         const { data: slipsData, error: slipsErr } = await supabase.rpc(
           'fn_admin_pending_payments',
@@ -441,7 +442,9 @@ export class AdminAttentionService {
           });
         }
       } catch {}
+    }
 
+    if (canVerifyEntities) {
       // 2. Pending registrations (Full DB details via fn_admin_pending_details + fallback + signed KYC photo URLs)
       let userList: PendingUserItem[] = [];
       try {
@@ -659,28 +662,30 @@ export class AdminAttentionService {
       merchants = allScopedUsers.filter((u) => u.role === 'merchant');
       riders = allScopedUsers.filter((u) => u.role === 'rider');
 
-      // 3. Pending merchant profile change requests
-      try {
-        const edits = await MerchantProfileService.getPendingChangeRequests();
-        merchantEdits = edits.filter((e: any) =>
-          matchesAdminAndZone({
-            zone_id: e.zone_id,
-            address: `${e.address_text || ''} ${e.shop_name || ''} ${e.requested_data?.address_text || ''}`,
-          })
-        );
-      } catch {}
+      if (admin.sub_role !== 'investor') {
+        // 3. Pending merchant profile change requests
+        try {
+          const edits = await MerchantProfileService.getPendingChangeRequests();
+          merchantEdits = edits.filter((e: any) =>
+            matchesAdminAndZone({
+              zone_id: e.zone_id,
+              address: `${e.address_text || ''} ${e.shop_name || ''} ${e.requested_data?.address_text || ''}`,
+            })
+          );
+        } catch {}
 
-      // 4. Pending rider profile change requests
-      try {
-        const rEdits = await RiderProfileService.getPendingChangeRequests();
-        riderEdits = rEdits.filter((e: any) =>
-          matchesAdminAndZone({
-            zone_id: e.zone_id,
-            zone_name: e.zone || e.requested_data?.zone,
-            address: `${e.rider_name || ''} ${e.zone || ''} ${e.requested_data?.zone || ''}`,
-          })
-        );
-      } catch {}
+        // 4. Pending rider profile change requests
+        try {
+          const rEdits = await RiderProfileService.getPendingChangeRequests();
+          riderEdits = rEdits.filter((e: any) =>
+            matchesAdminAndZone({
+              zone_id: e.zone_id,
+              zone_name: e.zone || e.requested_data?.zone,
+              address: `${e.rider_name || ''} ${e.zone || ''} ${e.requested_data?.zone || ''}`,
+            })
+          );
+        } catch {}
+      }
     }
 
     // 5. Pending withdrawal requests (Super Admin only)

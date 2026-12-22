@@ -5,6 +5,11 @@ import { AdminNotificationService } from './adminNotificationService';
 import { sendUserNotification } from './notificationService';
 import { KycTokenService } from './kycTokenService';
 import { StorageUploadService } from './storageUploadService';
+import {
+  extractOwnKycStoragePath,
+  isExistingOwnKycStoragePath,
+  isMaskedNationalId,
+} from '../utils/kycStoragePath';
 import { AuditLogService } from './auditLogService';
 import {
   filterOutDisqualifiedPending,
@@ -78,8 +83,11 @@ export class RiderRegistrationService {
       throw new Error('กรุณาระบุชื่อ-นามสกุลจริงตามบัตรประชาชน');
     }
 
+    const preservedMaskedNationalId = isMaskedNationalId(input.nationalId)
+      ? input.nationalId.trim()
+      : null;
     const cleanNationalId = input.nationalId.trim().replace(/[^0-9]/g, '');
-    if (!cleanNationalId || cleanNationalId.length !== 13) {
+    if (!preservedMaskedNationalId && (!cleanNationalId || cleanNationalId.length !== 13)) {
       throw new Error('กรุณาระบุเลขประจำตัวประชาชน 13 หลักให้ถูกต้อง');
     }
 
@@ -158,7 +166,9 @@ export class RiderRegistrationService {
 
     const nowIso = new Date().toISOString();
 
-    const maskedNationalId = KycTokenService.maskNationalId(cleanNationalId);
+    const maskedNationalId = preservedMaskedNationalId
+      ? preservedMaskedNationalId
+      : KycTokenService.maskNationalId(cleanNationalId);
     const userProfile: UserProfile = {
       id: userId,
       auth_uid: authUid,
@@ -180,6 +190,13 @@ export class RiderRegistrationService {
       uri?: string
     ): Promise<string | null> => {
       if (!uri) return null;
+      if (isExistingOwnKycStoragePath(uri, userId)) {
+        return uri.trim();
+      }
+      const extractedKycPath = extractOwnKycStoragePath(uri, userId);
+      if (extractedKycPath) {
+        return extractedKycPath;
+      }
       if (/^https?:\/\//i.test(uri)) return uri;
       try {
         const res = await StorageUploadService.uploadKycDocument(userId, kind, uri);
@@ -287,7 +304,7 @@ export class RiderRegistrationService {
     const riderContract = {
       user_id: userId,
       full_name: input.fullName.trim(),
-      national_id: KycTokenService.maskNationalId(cleanNationalId),
+      national_id: maskedNationalId,
       license_no: input.licenseNo?.trim() || '-',
       vehicle_plate: input.vehiclePlate.trim(),
       vehicle_type: input.vehicleType,

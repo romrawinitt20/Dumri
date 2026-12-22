@@ -300,8 +300,29 @@ export default function CustomerRideScreen() {
   );
 
   const fare = selectedVehicle === 'car' ? carFare : bikeFare;
-  // Rule #25: Passenger ride-hailing (!isParcel) has NO cash payment limit; 500 THB limit applies ONLY to Parcel (isParcel) and Food delivery
-  const isCashDisabled = isParcel && hasSelectedDestination && fare.totalAmountToPay > 500;
+  const [isPhoneQrProbation, setIsPhoneQrProbation] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    const customerPhone = profile?.phone?.trim();
+    if (!customerPhone) {
+      setIsPhoneQrProbation(false);
+      return;
+    }
+    PlatformSecurityGuard.isPhoneCashRestricted(customerPhone)
+      .then((restricted) => {
+        if (active) setIsPhoneQrProbation(Boolean(restricted));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [profile?.phone]);
+
+  // Rule #25: Passenger ride-hailing (!isParcel) has NO cash payment limit; 500 THB limit & QR-only probation apply ONLY to Parcel (isParcel) and Food delivery
+  const isCashOverLimit = isParcel && hasSelectedDestination && fare.totalAmountToPay > 500;
+  const isCashProbationLocked = isParcel && isPhoneQrProbation;
+  const isCashDisabled = isCashOverLimit || isCashProbationLocked;
   const effectiveDurationMin = roadDurationMin !== null ? roadDurationMin : fare.durationMinutes;
 
   useEffect(() => {
@@ -3436,10 +3457,20 @@ export default function CustomerRideScreen() {
                   ]}
                   onPress={() => {
                     if (isCashDisabled) {
-                      showAlert(
-                        tr('จำกัดการจ่ายเงินสด', 'Cash Limit Exceeded'),
-                        tr('ยอดรวมเกิน ฿500 กรุณาชำระผ่านระบบพร้อมเพย์ QR', 'Total exceeds ฿500. Please pay via PromptPay QR.')
-                      );
+                      if (isCashProbationLocked) {
+                        showAlert(
+                          tr('จำกัดการจ่ายเงินสด', 'PromptPay QR Required'),
+                          tr(
+                            'บัญชีนี้ได้รับสิทธิ์ปลดแบนแบบชำระผ่านพร้อมเพย์ QR เท่านั้นสำหรับการส่งพัสดุและอาหาร หากต้องการขอเปิดสิทธิ์เงินสดคืน กรุณาติดต่อแอดมิน DUMRI',
+                            'This phone number is restricted to PromptPay QR payment for parcel & food delivery. Please contact DUMRI support to restore cash payment.'
+                          )
+                        );
+                      } else {
+                        showAlert(
+                          tr('จำกัดการจ่ายเงินสด', 'Cash Limit Exceeded'),
+                          tr('ยอดรวมเกิน ฿500 กรุณาชำระผ่านระบบพร้อมเพย์ QR', 'Total exceeds ฿500. Please pay via PromptPay QR.')
+                        );
+                      }
                       return;
                     }
                     setPaymentMethod('cash');

@@ -476,9 +476,52 @@ export async function getOrderDetail(orderId: number | string) {
           { status: 'delivered', title: 'ส่งเรียบร้อย', time: formatTimelineTime(dbData?.delivered_at || demoFound.completed_at) },
         ];
 
+    const resolvedOrderNo = dbData?.order_no || demoFound.order_no || `DMR-${demoFound.id}`;
+    const resolvedDropDetail = dbData?.drop_detail ?? demoFound.delivery_detail;
+    const resolvedContactPhone =
+      dbData?.contact_phone ||
+      dbData?.customer_phone ||
+      (demoFound.customer_phone && demoFound.customer_phone !== '-' ? demoFound.customer_phone : '');
+    const resolvedItems =
+      Array.isArray(dbData?.items) && dbData.items.length > 0
+        ? dbData.items.map((it: any, idx: number) => {
+            const qty = Number(it.quantity ?? it.qty ?? 1) || 1;
+            const unitPrice = Number(it.price ?? it.unit_price ?? 0) || 0;
+            const lineTotal =
+              it.line_total != null && Number.isFinite(Number(it.line_total))
+                ? Number(it.line_total)
+                : unitPrice * qty;
+            return {
+              id: Number(it.id || idx + 1),
+              item_name: String(it.item_name || it.name || 'รายการสินค้า'),
+              quantity: qty,
+              price: unitPrice,
+              line_total: lineTotal,
+              note: it.note || '',
+              options: Array.isArray(it.options)
+                ? it.options.map((opt: any) =>
+                    typeof opt === 'string'
+                      ? opt
+                      : opt?.option_name || opt?.name || String(opt)
+                  )
+                : [],
+            };
+          })
+        : (demoFound.items || []).map((item, idx) => ({
+            id: idx + 1,
+            item_name: item.name,
+            quantity: item.quantity,
+            price: item.price,
+            line_total: item.price * item.quantity,
+            note: item.note,
+            options: (item.options || []).map((opt: any) =>
+              typeof opt === 'string' ? opt : opt?.name || String(opt)
+            ),
+          }));
+
     return {
       id: demoFound.id,
-      order_no: demoFound.order_no || `DMR-${demoFound.id}`,
+      order_no: resolvedOrderNo,
       order_type: resolvedOrderType,
       vehicle_type: demoFound.vehicle_type,
       status: currentStatus,
@@ -516,9 +559,9 @@ export async function getOrderDetail(orderId: number | string) {
       pickup_lng: pickupLng,
       drop_lat: dropLat,
       drop_lng: dropLng,
-      drop_detail: demoFound.delivery_detail,
-      contact_phone: demoFound.customer_phone || dbData?.contact_phone || '',
-      distance_km: Number(demoFound.distance_km) || 0,
+      drop_detail: resolvedDropDetail,
+      contact_phone: resolvedContactPhone,
+      distance_km: Number(dbData?.distance_km ?? demoFound.distance_km) || 0,
       placed_at: orderPlacedAt,
       created_at: orderPlacedAt,
       is_scheduled: Boolean(dbData?.is_scheduled || demoFound.is_scheduled),
@@ -559,20 +602,12 @@ export async function getOrderDetail(orderId: number | string) {
       rider_rating_count: resolvedRiderRatingCount,
       has_review: Boolean(dbData?.has_review || hasReview),
       is_approaching: isApproaching,
-      approaching_at: demoFound.approaching_at,
-      cancel_reason: demoFound.cancel_reason || dbData?.cancel_reason,
-      items: (demoFound.items || []).map((item, idx) => ({
-        id: idx + 1,
-        item_name: item.name,
-        quantity: item.quantity,
-        price: item.price,
-        line_total: item.price * item.quantity,
-        note: item.note,
-        options: (item.options || []).map((opt: any) => (typeof opt === 'string' ? opt : opt?.name || String(opt))),
-      })),
+      approaching_at: dbData?.approaching_at || demoFound.approaching_at,
+      cancel_reason: dbData?.cancel_reason || demoFound.cancel_reason,
+      items: resolvedItems,
       order: {
         id: demoFound.id,
-        order_no: demoFound.order_no || `DMR-${demoFound.id}`,
+        order_no: resolvedOrderNo,
         order_type: resolvedOrderType,
         vehicle_type: demoFound.vehicle_type,
         status: currentStatus,
@@ -605,8 +640,8 @@ export async function getOrderDetail(orderId: number | string) {
         pickup_lng: pickupLng,
         drop_lat: dropLat,
         drop_lng: dropLng,
-        drop_detail: demoFound.delivery_detail,
-        distance_km: Number(demoFound.distance_km) || 0,
+        drop_detail: resolvedDropDetail,
+        distance_km: Number(dbData?.distance_km ?? demoFound.distance_km) || 0,
         placed_at: orderPlacedAt,
         created_at: orderPlacedAt,
         is_scheduled: Boolean(dbData?.is_scheduled || demoFound.is_scheduled),

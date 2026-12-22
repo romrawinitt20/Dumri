@@ -28,6 +28,8 @@ import { BankSelectDropdown } from '../../src/components/BankSelectDropdown';
 import { DumriHeaderLogo } from '../../src/components/DumriBrandHeader';
 import { detectCurrentLocation } from '../../src/utils/userLocation';
 import { RiderRegistrationService } from '../../src/services/riderRegistrationService';
+import { StorageUploadService } from '../../src/services/storageUploadService';
+import { isMaskedNationalId } from '../../src/utils/kycStoragePath';
 import { VehicleSelectAutocomplete } from '../../src/components/VehicleSelectAutocomplete';
 import { PartnerHelpGuideModal } from '../../src/components/PartnerHelpGuideModal';
 import { getSignupClaimHighlights } from '../../src/constants/partnerHelpGuide';
@@ -203,7 +205,7 @@ export default function RiderRegisterScreen() {
           supabase
             .from('rider_profiles')
             .select(
-              'national_id, license_no, vehicle_type, vehicle_plate, vehicle_model, zone_id, bank_name, bank_account, bank_account_name, id_card_photo_url, driver_license_photo_url, vehicle_photo_url, passbook_photo_url'
+              'national_id, license_no, vehicle_type, vehicle_plate, vehicle_model, zone_id, bank_name, bank_account, bank_account_name, id_card_photo_url, driver_license_photo_url, vehicle_photo_url, passbook_photo_url, motorcycle_plate, motorcycle_model, motorcycle_photo_url, motorcycle_license_no, motorcycle_license_photo_url, car_plate, car_model, car_photo_url, car_license_no, car_license_photo_url'
             )
             .eq('user_id', profile.id)
             .maybeSingle(),
@@ -221,14 +223,50 @@ export default function RiderRegisterScreen() {
           }
           if (rpRow.vehicle_plate) setVehiclePlate((prev) => prev || String(rpRow.vehicle_plate));
           if (rpRow.vehicle_model) setVehicleModel((prev) => prev || String(rpRow.vehicle_model));
+          if (rpRow.motorcycle_plate) setMotoPlate((prev) => prev || String(rpRow.motorcycle_plate));
+          if (rpRow.motorcycle_model) setMotoModel((prev) => prev || String(rpRow.motorcycle_model));
+          if (rpRow.motorcycle_license_no) setMotoLicenseNo((prev) => prev || String(rpRow.motorcycle_license_no));
+          if (rpRow.car_plate) setCarPlate((prev) => prev || String(rpRow.car_plate));
+          if (rpRow.car_model) setCarModel((prev) => prev || String(rpRow.car_model));
+          if (rpRow.car_license_no) setCarLicenseNo((prev) => prev || String(rpRow.car_license_no));
           if (Number(rpRow.zone_id) > 0) setZoneId(Number(rpRow.zone_id));
           if (rpRow.bank_name) setSelectedBank(String(rpRow.bank_name));
           if (rpRow.bank_account) setBankAccount((prev) => prev || String(rpRow.bank_account));
           if (rpRow.bank_account_name) setBankAccountName((prev) => prev || String(rpRow.bank_account_name));
-          if (rpRow.id_card_photo_url) setIdCardPhoto((prev) => prev || String(rpRow.id_card_photo_url));
-          if (rpRow.driver_license_photo_url) setDriverLicensePhoto((prev) => prev || String(rpRow.driver_license_photo_url));
-          if (rpRow.vehicle_photo_url) setVehiclePhoto((prev) => prev || String(rpRow.vehicle_photo_url));
-          if (rpRow.passbook_photo_url) setPassbookPhoto((prev) => prev || String(rpRow.passbook_photo_url));
+
+          const signOrKeep = async (raw?: string | null) => {
+            if (!raw) return '';
+            const signed = await StorageUploadService.resolveKycPhotoUrl(String(raw), 3600);
+            return signed || String(raw);
+          };
+          const [
+            resolvedIdCard,
+            resolvedLicense,
+            resolvedVehicle,
+            resolvedPassbook,
+            resolvedMotoPhoto,
+            resolvedMotoLicense,
+            resolvedCarPhoto,
+            resolvedCarLicense,
+          ] = await Promise.all([
+            signOrKeep(rpRow.id_card_photo_url),
+            signOrKeep(rpRow.driver_license_photo_url),
+            signOrKeep(rpRow.vehicle_photo_url),
+            signOrKeep(rpRow.passbook_photo_url),
+            signOrKeep(rpRow.motorcycle_photo_url),
+            signOrKeep(rpRow.motorcycle_license_photo_url),
+            signOrKeep(rpRow.car_photo_url),
+            signOrKeep(rpRow.car_license_photo_url),
+          ]);
+          if (!active) return;
+          if (resolvedIdCard) setIdCardPhoto((prev) => prev || resolvedIdCard);
+          if (resolvedLicense) setDriverLicensePhoto((prev) => prev || resolvedLicense);
+          if (resolvedVehicle) setVehiclePhoto((prev) => prev || resolvedVehicle);
+          if (resolvedPassbook) setPassbookPhoto((prev) => prev || resolvedPassbook);
+          if (resolvedMotoPhoto) setMotoPhoto((prev) => prev || resolvedMotoPhoto);
+          if (resolvedMotoLicense) setMotoLicensePhoto((prev) => prev || resolvedMotoLicense);
+          if (resolvedCarPhoto) setCarPhoto((prev) => prev || resolvedCarPhoto);
+          if (resolvedCarLicense) setCarLicensePhoto((prev) => prev || resolvedCarLicense);
         }
       } catch (prefillErr) {
         console.warn('Rider revision prefill note:', prefillErr);
@@ -384,9 +422,10 @@ export default function RiderRegisterScreen() {
       }
     }
 
-    // 2. National ID (13 digits) Validation
+    // 2. National ID (13 digits, or preserved masked ID when revising existing pending profile)
+    const isPreservedMaskedId = isOAuthLinked && isMaskedNationalId(nationalId);
     const cleanNationalId = nationalId.trim().replace(/[^0-9]/g, '');
-    if (!cleanNationalId || cleanNationalId.length !== 13) {
+    if (!isPreservedMaskedId && (!cleanNationalId || cleanNationalId.length !== 13)) {
       showAlert('เลขบัตรประชาชนไม่ถูกต้อง', 'กรุณาระบุเลขประจำตัวประชาชน 13 หลักให้ครบถ้วน');
       return;
     }
@@ -795,10 +834,16 @@ export default function RiderRegisterScreen() {
                 style={{
                   fontSize: 11,
                   fontWeight: '700',
-                  color: nationalId.trim().replace(/[^0-9]/g, '').length === 13 ? '#0F172A' : '#475569',
+                  color:
+                    isMaskedNationalId(nationalId) ||
+                    nationalId.trim().replace(/[^0-9]/g, '').length === 13
+                      ? '#0F172A'
+                      : '#475569',
                 }}
               >
-                {nationalId.trim().replace(/[^0-9]/g, '').length}/13 หลัก
+                {isMaskedNationalId(nationalId)
+                  ? '✓ ข้อมูลเดิมในระบบ (พิมพ์ใหม่หากต้องการแก้)'
+                  : `${nationalId.trim().replace(/[^0-9]/g, '').length}/13 หลัก`}
               </Text>
             </View>
             <TextInput
@@ -806,7 +851,7 @@ export default function RiderRegisterScreen() {
               placeholder="กรอกเลขบัตรประชาชน 13 หลัก"
               placeholderTextColor="#94A3B8"
               keyboardType="number-pad"
-              maxLength={13}
+              maxLength={isMaskedNationalId(nationalId) ? 17 : 13}
               value={nationalId}
               onChangeText={setNationalId}
             />

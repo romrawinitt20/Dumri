@@ -23,6 +23,7 @@ import {
 } from '../../src/services/platformSettingsService';
 import { MerchantStaffService } from '../../src/services/merchantStaffService';
 import { MerchantProfileService } from '../../src/services/merchantProfileService';
+import type { MerchantProfileChangeRequest } from '../../src/types/database.types';
 import { MerchantPrinterPosModal } from '../../src/components/MerchantPrinterPosModal';
 import { ReportIssueModal } from '../../src/components/ReportIssueModal';
 import { PartnerHelpGuideModal } from '../../src/components/PartnerHelpGuideModal';
@@ -110,6 +111,7 @@ export default function MerchantSettingsScreen() {
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
   const [branches, setBranches] = useState<MerchantBranch[]>([]);
   const [staffList, setStaffList] = useState<MerchantStaffMember[]>([]);
+  const [myChangeRequests, setMyChangeRequests] = useState<MerchantProfileChangeRequest[]>([]);
 
   // Modals
   const [orderSettingsVisible, setOrderSettingsVisible] = useState(false);
@@ -163,14 +165,16 @@ export default function MerchantSettingsScreen() {
       setShopAddress(resolvedAddr);
       setAvatarUrl(profRes.avatarUrl || profRes.profile.cover_url || null);
 
-      const [branchRows, staffRows, resolvedTier] = await Promise.all([
+      const [branchRows, staffRows, resolvedTier, changeReqs] = await Promise.all([
         MerchantStaffService.getBranches(merchantId, resolvedName, resolvedAddr),
         MerchantStaffService.getStaffList(merchantId),
         PlatformSettingsService.resolveMerchantEffectiveTier(merchantId),
+        MerchantProfileService.getMyChangeRequests(merchantId).catch(() => []),
       ]);
       setBranches(branchRows);
       setStaffList(staffRows);
       setEffectiveTier(resolvedTier);
+      setMyChangeRequests(changeReqs);
 
       const curBranch =
         branchRows.find((b) => b.id === session.activeBranchId) || branchRows[0];
@@ -356,7 +360,7 @@ export default function MerchantSettingsScreen() {
           showAlert('สิทธิ์เฉพาะเจ้าของร้าน', 'พนักงานไม่สามารถดูหรือแก้ไขเลขที่บัญชีธนาคารได้');
           return;
         }
-        router.push('/(merchant)/profile?section=info' as any);
+        router.push('/(merchant)/profile?section=bank_kyc' as any);
       },
     },
     {
@@ -376,7 +380,14 @@ export default function MerchantSettingsScreen() {
       id: 'requests',
       label: 'คำขอของฉัน',
       icon: 'book',
-      onPress: () => setRequestsModalVisible(true),
+      onPress: () => {
+        if (merchantId) {
+          MerchantProfileService.getMyChangeRequests(merchantId)
+            .then(setMyChangeRequests)
+            .catch(() => {});
+        }
+        setRequestsModalVisible(true);
+      },
     },
     {
       id: 'help',
@@ -984,22 +995,89 @@ export default function MerchantSettingsScreen() {
         <View style={styles.sheetBackdrop}>
           <View style={[styles.sheetCard, { paddingBottom: sheetBottomPad }]}>
             <View style={styles.sheetHeader}>
-              <Text style={styles.sheetTitle}>คำขอของฉัน ({branches.length} สาขา)</Text>
+              <Text style={styles.sheetTitle}>คำขอของฉัน & สาขา</Text>
               <TouchableOpacity onPress={() => setRequestsModalVisible(false)}>
                 <Text style={styles.sheetClose}>✕</Text>
               </TouchableOpacity>
             </View>
-            {branches.map((b) => (
-              <View key={b.id} style={styles.branchPickRow}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.branchPickName}>{b.branch_name}</Text>
-                  <Text style={styles.branchPickSub}>{b.address_text || b.branch_code}</Text>
-                </View>
-                <View style={styles.activePill}>
-                  <Text style={styles.activePillText}>เปิดใช้งานแล้ว</Text>
-                </View>
+            <ScrollView style={{ maxHeight: 420 }} showsVerticalScrollIndicator={false}>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                <Text style={{ fontSize: 13, fontWeight: '800', color: '#0F172A' }}>
+                  คำขอเปลี่ยนบัญชี / ข้อมูลสำคัญ ({myChangeRequests.length})
+                </Text>
+                {isOwner && (
+                  <TouchableOpacity
+                    onPress={() => {
+                      setRequestsModalVisible(false);
+                      router.push('/(merchant)/profile?section=bank_kyc' as any);
+                    }}
+                  >
+                    <Text style={{ fontSize: 12, fontWeight: '800', color: '#B45309' }}>
+                      + ยื่นคำขอใหม่
+                    </Text>
+                  </TouchableOpacity>
+                )}
               </View>
-            ))}
+              {myChangeRequests.length === 0 ? (
+                <Text style={{ fontSize: 12, color: '#64748B', marginBottom: 12 }}>
+                  ยังไม่มีประวัติคำขอแก้ไขข้อมูลบัญชีธนาคารหรือข้อมูลสำคัญ
+                </Text>
+              ) : (
+                myChangeRequests.map((req) => (
+                  <View key={req.id} style={styles.branchPickRow}>
+                    <View style={{ flex: 1, paddingRight: 8 }}>
+                      <Text style={styles.branchPickName}>
+                        {req.requested_data.bank_name} • {req.requested_data.bank_account}
+                      </Text>
+                      <Text style={styles.branchPickSub}>
+                        {req.requested_data.bank_account_name || req.requested_data.owner_name}
+                      </Text>
+                      {req.status === 'rejected' && req.rejection_reason ? (
+                        <Text style={{ fontSize: 11.5, color: '#DC2626', marginTop: 2 }}>
+                          เหตุผล: {req.rejection_reason}
+                        </Text>
+                      ) : null}
+                    </View>
+                    <View
+                      style={[
+                        styles.activePill,
+                        req.status === 'pending' && { backgroundColor: '#FEF3C7' },
+                        req.status === 'rejected' && { backgroundColor: '#FEE2E2' },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.activePillText,
+                          req.status === 'pending' && { color: '#92400E' },
+                          req.status === 'rejected' && { color: '#991B1B' },
+                        ]}
+                      >
+                        {req.status === 'pending'
+                          ? 'รออนุมัติ'
+                          : req.status === 'approved'
+                          ? 'อนุมัติแล้ว'
+                          : 'ไม่อนุมัติ'}
+                      </Text>
+                    </View>
+                  </View>
+                ))
+              )}
+
+              <Text style={{ fontSize: 13, fontWeight: '800', color: '#0F172A', marginTop: 12, marginBottom: 8 }}>
+                สาขาของร้าน ({branches.length} สาขา)
+              </Text>
+              {branches.map((b) => (
+                <View key={b.id} style={styles.branchPickRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.branchPickName}>{b.branch_name}</Text>
+                    <Text style={styles.branchPickSub}>{b.address_text || b.branch_code}</Text>
+                  </View>
+                  <View style={styles.activePill}>
+                    <Text style={styles.activePillText}>เปิดใช้งานแล้ว</Text>
+                  </View>
+                </View>
+              ))}
+            </ScrollView>
           </View>
         </View>
       </Modal>

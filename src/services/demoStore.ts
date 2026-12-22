@@ -259,7 +259,8 @@ export function normalizeMonthlyOrderNumbers(orders: DemoOrder[]): DemoOrder[] {
     if (assigned) {
       return {
         ...o,
-        order_no: assigned.orderNo,
+        // Never overwrite a real server order_no (e.g. DR... or DMR-...) with local 001/002
+        order_no: o.order_no && !/^\d{3,4}$/.test(o.order_no) ? o.order_no : assigned.orderNo,
         shop_order_seq: assigned.seq,
         shop_month_year: assigned.monthKey,
       };
@@ -442,9 +443,10 @@ export class DemoStore {
                 shop_name: meta?.shop_name || dbo.pickup_address || 'ร้านอาหารพาร์ทเนอร์',
                 shop_address: meta?.shop_address || dbo.pickup_address || 'ที่อยู่ร้านค้า',
                 customer_name: meta?.customer_name || dbo.drop_detail || 'ลูกค้า Dumri',
-                customer_phone: dbo.contact_phone || '-',
+                customer_phone: dbo.contact_phone || '',
                 status: dbo.status,
                 delivery_address: dbo.drop_address || 'ที่อยู่จัดส่งลูกค้า',
+                delivery_detail: dbo.drop_detail || undefined,
                 distance_km: Number.isFinite(Number(dbo.distance_km)) ? Number(dbo.distance_km) : 0,
                 subtotal: Number.isFinite(Number(dbo.subtotal)) ? Number(dbo.subtotal) : 0,
                 delivery_fee: dbo.delivery_fee !== null && dbo.delivery_fee !== undefined && Number.isFinite(Number(dbo.delivery_fee)) ? Number(dbo.delivery_fee) : 0,
@@ -477,6 +479,18 @@ export class DemoStore {
               });
             } else {
               const local = localMap.get(dbo.id)!;
+              if (dbo.order_no && local.order_no !== dbo.order_no) {
+                local.order_no = dbo.order_no;
+                hasChange = true;
+              }
+              if (dbo.drop_detail && local.delivery_detail !== dbo.drop_detail) {
+                local.delivery_detail = dbo.drop_detail;
+                hasChange = true;
+              }
+              if (dbo.contact_phone && local.customer_phone !== dbo.contact_phone) {
+                local.customer_phone = dbo.contact_phone;
+                hasChange = true;
+              }
               if (local.status !== dbo.status) {
                 local.status = dbo.status;
                 if (dbo.delivered_at) local.completed_at = dbo.delivered_at;
@@ -571,10 +585,8 @@ export class DemoStore {
         if (timeoutId) clearTimeout(timeoutId);
       }
 
-      // Ensure all loaded orders have normalized monthly sequential order numbers per shop (001, 002... resetting monthly)
-      const needsSeqMigration = orders.some(
-        (o) => !o.shop_order_seq || (o.order_no && /^DMR-\d{4}-/.test(o.order_no))
-      );
+      // Populate per-shop monthly sequence counters without overwriting authoritative server order_no
+      const needsSeqMigration = orders.some((o) => !o.shop_order_seq);
       if (needsSeqMigration) {
         orders = normalizeMonthlyOrderNumbers(orders);
         await this.saveOrders(orders);

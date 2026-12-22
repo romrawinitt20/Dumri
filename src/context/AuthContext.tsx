@@ -1573,14 +1573,33 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (!isValidThaiProfilePhone(cleanPhone)) {
         throw new Error('กรุณาระบุเบอร์โทรศัพท์ไทยให้ถูกต้อง (9-10 หลัก เช่น 0812345678)');
       }
-      const { data: bannedRow } = await supabase
-        .from('banned_phones')
-        .select('id, reason')
-        .eq('phone', cleanPhone)
-        .eq('status', 'active')
-        .maybeSingle();
-      if (bannedRow) {
-        throw new Error('เบอร์โทรศัพท์นี้ถูกระงับการใช้งานในระบบ DUMRI กรุณาติดต่อฝ่ายสนับสนุน');
+      const currentNormPhone = normalizeProfilePhone(profile.phone || '');
+      if (cleanPhone !== currentNormPhone) {
+        if (currentNormPhone) {
+          const { data: currPhoneStatus } = await supabase.rpc('fn_check_phone_status', {
+            p_phone: currentNormPhone,
+          });
+          if (
+            currPhoneStatus &&
+            (Boolean((currPhoneStatus as any).is_banned) ||
+              Boolean((currPhoneStatus as any).cash_restricted))
+          ) {
+            throw new Error(
+              'ไม่สามารถเปลี่ยนเบอร์โทรศัพท์ได้เนื่องจากบัญชีอยู่ภายใต้เงื่อนไขระงับหรือบังคับชำระพร้อมเพย์ QR กรุณาติดต่อฝ่ายสนับสนุน'
+            );
+          }
+        }
+        const { data: targetPhoneStatus } = await supabase
+          .from('banned_phones')
+          .select('normalized_phone, is_banned, cash_restricted')
+          .eq('normalized_phone', cleanPhone)
+          .maybeSingle();
+        if (
+          targetPhoneStatus &&
+          (Boolean(targetPhoneStatus.is_banned) || Boolean(targetPhoneStatus.cash_restricted))
+        ) {
+          throw new Error('เบอร์โทรศัพท์นี้ถูกระงับหรืออยู่ภายใต้เงื่อนไขจำกัดในระบบ DUMRI กรุณาติดต่อฝ่ายสนับสนุน');
+        }
       }
       safeUpdates.phone = cleanPhone;
     }

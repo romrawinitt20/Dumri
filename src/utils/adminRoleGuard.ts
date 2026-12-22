@@ -111,7 +111,7 @@ export function isAllowedAdminPathname(
       return perms['admins.manage_area'] === true;
     }
     if (normalized === '/(admin)/verify' || normalized === '/verify') {
-      return perms['users.verify'] === true;
+      return perms['users.verify'] === true || perms['payments.verify'] === true;
     }
     if (normalized === '/(admin)/complaints' || normalized === '/complaints') {
       return perms['complaints.manage'] === true;
@@ -171,7 +171,7 @@ export function getDefaultAdminRoute(
 
   if (subRole === 'area_supervisor') {
     if (perms['admins.manage_area'] === true) return '/(admin)/admins';
-    if (perms['users.verify'] === true) return '/(admin)/verify';
+    if (perms['users.verify'] === true || perms['payments.verify'] === true) return '/(admin)/verify';
     if (perms['complaints.manage'] === true) return '/(admin)/complaints';
     if (perms['usage.read'] === true) return '/(admin)/app-usage';
     return '/(admin)/admins';

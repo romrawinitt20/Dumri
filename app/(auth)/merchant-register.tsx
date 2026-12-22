@@ -31,6 +31,8 @@ import { DumriMapWebView } from '../../src/components/DumriMapWebView';
 import { PartnerHelpGuideModal } from '../../src/components/PartnerHelpGuideModal';
 import { getSignupClaimHighlights } from '../../src/constants/partnerHelpGuide';
 import { MerchantRegistrationService } from '../../src/services/merchantRegistrationService';
+import { StorageUploadService } from '../../src/services/storageUploadService';
+import { isMaskedNationalId } from '../../src/utils/kycStoragePath';
 import { LaundryService } from '../../src/services/laundryService';
 import type { LaundryProviderMode } from '../../src/utils/laundryPricing';
 import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
@@ -227,7 +229,7 @@ export default function MerchantRegisterScreen() {
           supabase
             .from('merchant_profiles')
             .select(
-              'shop_name, category, description, address_text, lat, lng, prep_time_min, bank_name, bank_account, bank_account_name, national_id, cover_image_url, id_card_photo_url, passbook_photo_url, business_type'
+              'shop_name, category, description, address_text, lat, lng, prep_time_min, bank_name, bank_account, bank_account_name, national_id, storefront_image_url, cover_url, id_card_photo_url, passbook_photo_url, business_type, vat_enabled, vat_rate, vat_mode, tax_id, tax_registered_name, tax_branch_code'
             )
             .eq('user_id', profile.id)
             .maybeSingle(),
@@ -256,9 +258,35 @@ export default function MerchantRegisterScreen() {
           if (mpRow.bank_account) setBankAccount((prev) => prev || String(mpRow.bank_account));
           if (mpRow.bank_account_name) setBankAccountName((prev) => prev || String(mpRow.bank_account_name));
           if (mpRow.national_id) setNationalId((prev) => prev || String(mpRow.national_id));
-          if (mpRow.cover_image_url) setStorefrontPhoto((prev) => prev || String(mpRow.cover_image_url));
-          if (mpRow.id_card_photo_url) setIdCardPhoto((prev) => prev || String(mpRow.id_card_photo_url));
-          if (mpRow.passbook_photo_url) setPassbookPhoto((prev) => prev || String(mpRow.passbook_photo_url));
+          if (mpRow.vat_enabled) {
+            setVatEnabled(true);
+            if (mpRow.vat_rate !== null && mpRow.vat_rate !== undefined) setVatRate(String(mpRow.vat_rate));
+            if (mpRow.vat_mode === 'inclusive' || mpRow.vat_mode === 'exclusive') setVatMode(mpRow.vat_mode);
+            if (mpRow.tax_id) setTaxId(String(mpRow.tax_id));
+            if (mpRow.tax_registered_name) setTaxRegisteredName(String(mpRow.tax_registered_name));
+            if (mpRow.tax_branch_code) setTaxBranchCode(String(mpRow.tax_branch_code));
+            setConfirmedPorPor20(true);
+          }
+          const rawStorefront = mpRow.storefront_image_url || mpRow.cover_url || null;
+          const [resolvedStorefront, resolvedIdCard, resolvedPassbook] = await Promise.all([
+            rawStorefront ? StorageUploadService.resolveKycPhotoUrl(String(rawStorefront), 3600) : Promise.resolve(''),
+            mpRow.id_card_photo_url
+              ? StorageUploadService.resolveKycPhotoUrl(String(mpRow.id_card_photo_url), 3600)
+              : Promise.resolve(''),
+            mpRow.passbook_photo_url
+              ? StorageUploadService.resolveKycPhotoUrl(String(mpRow.passbook_photo_url), 3600)
+              : Promise.resolve(''),
+          ]);
+          if (!active) return;
+          if (resolvedStorefront || rawStorefront) {
+            setStorefrontPhoto((prev) => prev || resolvedStorefront || String(rawStorefront));
+          }
+          if (resolvedIdCard || mpRow.id_card_photo_url) {
+            setIdCardPhoto((prev) => prev || resolvedIdCard || String(mpRow.id_card_photo_url));
+          }
+          if (resolvedPassbook || mpRow.passbook_photo_url) {
+            setPassbookPhoto((prev) => prev || resolvedPassbook || String(mpRow.passbook_photo_url));
+          }
         }
       } catch (prefillErr) {
         console.warn('Merchant revision prefill note:', prefillErr);
@@ -808,7 +836,7 @@ export default function MerchantRegisterScreen() {
                 placeholder="กรอกเลขบัตรประชาชน 13 หลัก"
                 placeholderTextColor="#94A3B8"
                 keyboardType="number-pad"
-                maxLength={13}
+                maxLength={isMaskedNationalId(nationalId) ? 17 : 13}
                 value={nationalId}
                 onChangeText={setNationalId}
               />
