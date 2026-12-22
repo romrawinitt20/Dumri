@@ -383,7 +383,7 @@ Deno.serve(async (req: Request) => {
             return json(
               {
                 ok: false,
-                error: "บัญชีนี้ผูกกับการเข้าสู่ระบบด้วย Google แล้ว กรุณาเข้าใช้งานผ่านปุ่มดำเนินการต่อด้วย Google",
+                error: "บัญชีนี้ผูกกับการเข้าสู่ระบบด้วย Google หรือ Apple แล้ว กรุณาเข้าใช้งานผ่านปุ่มดำเนินการต่อด้วย Google / Apple",
               },
               409
             );
@@ -589,8 +589,26 @@ Deno.serve(async (req: Request) => {
         ? `0${rawAuthPhone.slice(2)}`.slice(0, 20)
         : rawAuthPhone.slice(0, 20);
       const meta = (authUser.user_metadata || {}) as Record<string, any>;
+      const fullNameHint = String(body?.fullNameHint || "")
+        .trim()
+        .slice(0, 120);
+      const isAppleOAuth =
+        authPrimaryProvider === "apple" ||
+        authProviders.includes("apple") ||
+        authIdentities.some((id: any) => String(id?.provider || "").toLowerCase() === "apple");
+      const oauthProviderDisplay = isAppleOAuth ? "Apple" : "Google";
+      const emailPrefixFallback =
+        email && !email.endsWith("@privaterelay.appleid.com") ? email.split("@")[0] : "";
       const displayName = String(
-        meta.full_name || meta.name || email.split("@")[0] || (normalizedLocalPhone ? `ผู้ใช้ ${normalizedLocalPhone.slice(-4)}` : "ผู้ใช้ Dumri")
+        meta.full_name ||
+          meta.name ||
+          fullNameHint ||
+          emailPrefixFallback ||
+          (normalizedLocalPhone
+            ? `ผู้ใช้ ${normalizedLocalPhone.slice(-4)}`
+            : isAppleOAuth
+            ? "ผู้ใช้ Apple"
+            : "ผู้ใช้ Dumri")
       )
         .trim()
         .slice(0, 120);
@@ -643,11 +661,13 @@ Deno.serve(async (req: Request) => {
             ? lu.app_metadata.providers.map((p: unknown) => String(p).toLowerCase())
             : [];
           const luIdentities = Array.isArray((lu as any).identities) ? (lu as any).identities : [];
-          const luIsGoogle =
-            String(lu.app_metadata?.provider || "").toLowerCase() === "google" ||
-            luProviders.includes("google") ||
-            luIdentities.some((id: any) => String(id?.provider || "").toLowerCase() === "google");
-          return luConfirmed && luIsGoogle && luEmail === expectedEmail;
+          const luIsTrustedOAuth =
+            ["google", "apple"].includes(String(lu.app_metadata?.provider || "").toLowerCase()) ||
+            luProviders.some((p: string) => p === "google" || p === "apple") ||
+            luIdentities.some((id: any) =>
+              ["google", "apple"].includes(String(id?.provider || "").toLowerCase())
+            );
+          return luConfirmed && luIsTrustedOAuth && luEmail === expectedEmail;
         } catch {
           return false;
         }
@@ -857,7 +877,14 @@ Deno.serve(async (req: Request) => {
         }
         const updates: Record<string, any> = { last_login_at: nowIso, updated_at: nowIso };
         if (!byUid.avatar_url && avatarUrl) updates.avatar_url = avatarUrl;
-        if (!byUid.full_name && displayName) updates.full_name = displayName;
+        if (
+          fullNameHint &&
+          (!byUid.full_name || byUid.full_name === "ผู้ใช้ Apple" || byUid.full_name === "ผู้ใช้ Dumri")
+        ) {
+          updates.full_name = fullNameHint;
+        } else if (!byUid.full_name && displayName) {
+          updates.full_name = displayName;
+        }
         if (hasVerifiedEmail) {
           if (!byUid.email) updates.email = email;
           if (String(byUid.email || email).trim().toLowerCase() === email && !byUid.email_verified_at) {
@@ -912,7 +939,7 @@ Deno.serve(async (req: Request) => {
                 code: "ROLE_MISMATCH",
                 actualRole: byUid.role,
                 expectedRole: safeNewRole,
-                error: `บัญชี Google นี้ผูกกับแอป ${matchedAppName} อยู่แล้ว กรุณาเข้าใช้งานผ่านแอป ${matchedAppName}`,
+                error: `บัญชี ${oauthProviderDisplay} นี้ผูกกับแอป ${matchedAppName} อยู่แล้ว กรุณาเข้าใช้งานผ่านแอป ${matchedAppName}`,
               },
               403
             );

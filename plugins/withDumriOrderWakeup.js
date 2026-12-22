@@ -1,6 +1,11 @@
 const fs = require('fs');
 const path = require('path');
-const { withAndroidManifest, withDangerousMod } = require('expo/config-plugins');
+const {
+  IOSConfig,
+  withAndroidManifest,
+  withDangerousMod,
+  withXcodeProject,
+} = require('expo/config-plugins');
 
 /**
  * DUMRI Expo Config Plugin: Native Android Order Wake-Up & Custom Thai Voice Alert Sound (v8+ Prep)
@@ -110,6 +115,39 @@ function withDumriRawVoiceResource(config) {
   ]);
 }
 
+/**
+ * Bundles `dumri_order_alert.wav` (2.80s 16-bit Linear PCM) directly into the iOS Main App Bundle
+ * so APNs push notifications (`sound: "dumri_order_alert.wav"`) play the real Thai voice alert
+ * on iPhone lockscreen and background states.
+ */
+function withDumriIosVoiceResource(config) {
+  config = withDangerousMod(config, [
+    'ios',
+    async (mod) => {
+      const projectRoot = mod.modRequest.projectRoot;
+      const wavBuffer = extractOrderVoiceWavBuffer(projectRoot);
+      const projectName = IOSConfig.XcodeUtils.getHackyProjectName(projectRoot, mod);
+      const targetDir = path.join(mod.modRequest.platformProjectRoot, projectName);
+      fs.mkdirSync(targetDir, { recursive: true });
+      fs.writeFileSync(path.join(targetDir, 'dumri_order_alert.wav'), wavBuffer);
+      return mod;
+    },
+  ]);
+
+  config = withXcodeProject(config, (mod) => {
+    const projectName = IOSConfig.XcodeUtils.getHackyProjectName(mod.modRequest.projectRoot, mod);
+    IOSConfig.XcodeUtils.addResourceFileToGroup({
+      filepath: path.join(projectName, 'dumri_order_alert.wav'),
+      groupName: projectName,
+      project: mod.modResults,
+      isBuildFile: true,
+    });
+    return mod;
+  });
+
+  return config;
+}
+
 function withDumriOrderWakeup(config) {
   config.extra = {
     ...(config.extra || {}),
@@ -117,10 +155,12 @@ function withDumriOrderWakeup(config) {
   };
   config = withDumriWakeupManifest(config);
   config = withDumriRawVoiceResource(config);
+  config = withDumriIosVoiceResource(config);
   return config;
 }
 
 withDumriOrderWakeup.extractOrderVoiceWavBuffer = extractOrderVoiceWavBuffer;
+withDumriOrderWakeup.withDumriIosVoiceResource = withDumriIosVoiceResource;
 withDumriOrderWakeup.WAKEUP_PERMISSIONS = WAKEUP_PERMISSIONS;
 
 module.exports = withDumriOrderWakeup;

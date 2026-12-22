@@ -18,6 +18,7 @@ exports/
 *.mobileprovision
 *.tar.gz.enc
 *.zip.enc
+*.ipa
 credentials.json
 credentials/
 
@@ -31,6 +32,7 @@ founder-mindset/
 legacy-web/
 legal-web/
 play-store-assets/
+ios-store-assets/
 scratch/
 scripts/*
 !scripts/patch-expo-router.js

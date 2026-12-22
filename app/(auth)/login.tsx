@@ -12,6 +12,7 @@ import {
   Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import Svg, { Path } from 'react-native-svg';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useAuth, type OAuthProviderKey } from '../../src/context/AuthContext';
@@ -67,6 +68,20 @@ function GoogleIcon() {
         resizeMode="contain"
         fadeDuration={0}
       />
+    </View>
+  );
+}
+
+/** Monochrome vector Apple mark (renders crisply regardless of custom Thai font) */
+function AppleLogoIcon({ color = '#FFFFFF' }: { color?: string }) {
+  return (
+    <View style={iconStyles.optionIconSlot}>
+      <Svg width={18} height={20} viewBox="0 0 170 170">
+        <Path
+          fill={color}
+          d="M150.37 130.25c-2.45 5.66-5.35 10.87-8.71 15.66-4.58 6.53-8.33 11.05-11.22 13.56-4.48 4.12-9.28 6.23-14.42 6.35-3.69 0-8.14-1.05-13.32-3.18-5.19-2.12-9.97-3.17-14.34-3.17-4.58 0-9.49 1.05-14.75 3.17-5.26 2.13-9.5 3.24-12.74 3.35-4.35.13-9.13-1.9-14.34-6.08-3.69-3.03-7.61-7.81-11.77-14.34-5.03-7.88-9.16-16.99-12.41-27.34-3.47-11.12-5.2-21.84-5.2-32.16 0-11.87 2.97-21.81 8.9-29.83 5.93-8.01 13.43-12.16 22.49-12.44 4.81 0 10.12 1.43 15.94 4.28 5.81 2.85 9.56 4.32 11.24 4.4 1.34 0 5.48-1.69 12.42-5.07 6.93-3.38 12.79-4.82 17.56-4.32 13.31 1.07 23.32 6.32 30.04 15.74-11.97 7.26-17.85 17.43-17.64 30.51.22 10.19 4.02 18.67 11.41 25.44 5.03 4.69 10.97 7.64 17.83 8.85-1.39 4.19-3.03 8.39-4.97 12.62zM119.22 31.01c0 7.98-2.92 15.42-8.75 22.31-7.03 8.23-15.56 12.98-24.82 12.23-.12-.96-.19-1.99-.19-3.09 0-7.66 3.33-15.86 9.25-22.55 2.96-3.4 6.72-6.23 11.28-8.48 4.55-2.22 8.87-3.45 12.95-3.68.19 1.12.28 2.21.28 3.26z"
+        />
+      </Svg>
     </View>
   );
 }
@@ -169,11 +184,19 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
 
   const [focusedField, setFocusedField] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [oauthLoadingProvider, setOauthLoadingProvider] = useState<OAuthProviderKey | null>(null);
+  const [oauthLoadingProvider, setOauthLoadingProvider] = useState<OAuthProviderKey | 'apple' | null>(null);
   const [policyModalVisible, setPolicyModalVisible] = useState(false);
   const [policyTab, setPolicyTab] = useState<PolicyTab>('terms');
   const { tr, isEn } = useLanguage();
-  const { signInWithCredentials, signInWithOAuthProvider, registerCustomUser, signOut } = useAuth();
+  const {
+    signInWithCredentials,
+    signInWithOAuthProvider,
+    signInWithApple,
+    canShowAppleAuth,
+    canShowGoogleAuth,
+    registerCustomUser,
+    signOut,
+  } = useAuth();
   const pendingRegisterPrefillRef = useRef<{ method: 'phone' | 'email'; value: string } | null>(null);
   const effectiveRole = isSingleRoleApp ? getDefaultRoleForCurrentApp() : selectedRole;
   const { locationName, refreshLocation } = useUserLocation({ autoDetect: effectiveRole === 'customer' });
@@ -375,6 +398,78 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
         }
       );
       showAlert(tr(`เชื่อมต่อบัญชี ${providerTitle}`, `Connect ${providerTitle}`), cleanedMsg);
+    } finally {
+      setOauthLoadingProvider(null);
+    }
+  };
+
+  const handleAppleLogin = async () => {
+    if (loading || oauthLoadingProvider) return;
+    if (effectiveRole === 'admin') {
+      showAlert(
+        tr('บัญชีผู้ดูแลระบบ', 'Admin Account'),
+        tr('กรุณาเข้าสู่ระบบผู้ดูแลระบบด้วยอีเมลหรือเบอร์โทรศัพท์และรหัสผ่าน', 'Please sign in as an admin using email/phone and password')
+      );
+      return;
+    }
+    setOauthLoadingProvider('apple');
+    try {
+      const authedProfile = await signInWithApple(effectiveRole);
+      if (authedProfile) {
+        if (!isRoleAllowedInCurrentApp(authedProfile.role)) {
+          await signOut();
+          showAlert(
+            tr('บัญชีไม่ตรงกับแอปนี้', 'Account App Mismatch'),
+            tr(
+              `บัญชี Apple นี้ผูกกับแอป ${getAppNameForRole(authedProfile.role)} อยู่แล้ว กรุณาเข้าใช้งานผ่านแอป ${getAppNameForRole(authedProfile.role)} ครับ`,
+              `This Apple account is linked to ${getAppNameForRole(authedProfile.role)}. Please sign in using ${getAppNameForRole(authedProfile.role)}.`
+            )
+          );
+          return;
+        }
+        if (authedProfile.status === 'suspended') {
+          router.replace('/pending-approval');
+          return;
+        }
+        if (
+          (authedProfile.role === 'merchant' || authedProfile.role === 'rider') &&
+          ['pending', 'rejected', 'needs_revision', 'disqualified'].includes(authedProfile.status)
+        ) {
+          const submitted = await checkPartnerProfileSubmitted(authedProfile.role, authedProfile.id);
+          if (!submitted && authedProfile.status === 'pending') {
+            router.replace(
+              authedProfile.role === 'merchant'
+                ? '/(auth)/merchant-register'
+                : '/(auth)/rider-register'
+            );
+            return;
+          }
+          router.replace('/pending-approval');
+          return;
+        }
+        if (authedProfile.role === 'merchant') {
+          router.replace('/(merchant)');
+        } else if (authedProfile.role === 'rider') {
+          router.replace('/(rider)');
+        } else if (authedProfile.role === 'admin') {
+          router.replace('/(admin)');
+        } else {
+          router.replace('/(customer)');
+        }
+      }
+    } catch (err: any) {
+      const cleanedMsg = formatAuthErrorMessage(
+        err?.message ||
+          tr(
+            'ไม่สามารถเชื่อมต่อกับบัญชี Apple ID ได้ในขณะนี้ กรุณาลองใหม่อีกครั้ง',
+            'Unable to connect with Apple ID right now. Please try again.'
+          ),
+        {
+          expectedRole: effectiveRole,
+          isSingleRoleApp,
+        }
+      );
+      showAlert(tr('เชื่อมต่อบัญชี Apple', 'Connect Apple ID'), cleanedMsg);
     } finally {
       setOauthLoadingProvider(null);
     }
@@ -797,10 +892,35 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                   <View style={styles.dividerHairline} />
                 </View>
 
-                {/* Stacked Action Buttons: Phone OTP, Google, and Email/Phone toggle */}
+                {/* Stacked Action Buttons: Apple (top per Apple HIG), Google, Phone OTP, and Email/Phone toggle */}
                 <View style={styles.stackedActions}>
                   {effectiveRole !== 'admin' && (
                     <>
+                      {canShowAppleAuth && (
+                        <TouchableOpacity
+                          style={[
+                            styles.appleActionBtn,
+                            (loading || Boolean(oauthLoadingProvider)) && { opacity: 0.65 },
+                          ]}
+                          onPress={handleAppleLogin}
+                          disabled={loading || Boolean(oauthLoadingProvider)}
+                          activeOpacity={0.8}
+                          accessibilityRole="button"
+                          accessibilityLabel={tr('ดำเนินการต่อด้วย Apple', 'Continue with Apple')}
+                        >
+                          {oauthLoadingProvider === 'apple' ? (
+                            <ActivityIndicator size="small" color="#FFFFFF" />
+                          ) : (
+                            <AppleLogoIcon color="#FFFFFF" />
+                          )}
+                          <Text style={styles.appleActionText}>
+                            {oauthLoadingProvider === 'apple'
+                              ? tr('กำลังยืนยันตัวตนด้วย Apple...', 'Signing in with Apple...')
+                              : tr('ดำเนินการต่อด้วย Apple', 'Continue with Apple')}
+                          </Text>
+                        </TouchableOpacity>
+                      )}
+
                       <TouchableOpacity
                         style={[
                           styles.grayActionBtn,
@@ -814,26 +934,28 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                         <Text style={styles.grayActionText}>{tr('ดำเนินการต่อด้วยเบอร์โทร OTP', 'Continue with Phone OTP')}</Text>
                       </TouchableOpacity>
 
-                      <TouchableOpacity
-                        style={[
-                          styles.grayActionBtn,
-                          (loading || Boolean(oauthLoadingProvider)) && { opacity: 0.65 },
-                        ]}
-                        onPress={() => handleOAuthLogin('google')}
-                        disabled={loading || Boolean(oauthLoadingProvider)}
-                        activeOpacity={0.75}
-                      >
-                        {oauthLoadingProvider === 'google' ? (
-                          <ActivityIndicator size="small" color="#0B192C" />
-                        ) : (
-                          <GoogleIcon />
-                        )}
-                        <Text style={styles.grayActionText}>
-                          {oauthLoadingProvider === 'google'
-                            ? tr('กำลังเชื่อมต่อบัญชี Google...', 'Connecting Google...')
-                            : tr('ดำเนินการต่อด้วย Google', 'Continue with Google')}
-                        </Text>
-                      </TouchableOpacity>
+                      {canShowGoogleAuth && (
+                        <TouchableOpacity
+                          style={[
+                            styles.grayActionBtn,
+                            (loading || Boolean(oauthLoadingProvider)) && { opacity: 0.65 },
+                          ]}
+                          onPress={() => handleOAuthLogin('google')}
+                          disabled={loading || Boolean(oauthLoadingProvider)}
+                          activeOpacity={0.75}
+                        >
+                          {oauthLoadingProvider === 'google' ? (
+                            <ActivityIndicator size="small" color="#0B192C" />
+                          ) : (
+                            <GoogleIcon />
+                          )}
+                          <Text style={styles.grayActionText}>
+                            {oauthLoadingProvider === 'google'
+                              ? tr('กำลังเชื่อมต่อบัญชี Google...', 'Connecting Google...')
+                              : tr('ดำเนินการต่อด้วย Google', 'Continue with Google')}
+                          </Text>
+                        </TouchableOpacity>
+                      )}
                     </>
                   )}
 
@@ -947,42 +1069,83 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
             ) : (
               /* ==================== UBER-STYLE REGISTER FLOW ==================== */
               <View style={styles.formBlock}>
-                <Text style={styles.registerNote}>
-                  {tr(
-                    'เลือกผูกบัญชีด่วนด้วย Google แบบ 1 แตะ หรือสมัครด้วยอีเมล/เบอร์โทรด้านล่าง',
-                    'Sign up in 1 tap with Google, or register below with email or phone.'
-                  )}
-                </Text>
-
-                {/* 1-Tap Quick Google Signup */}
-                <View style={styles.stackedActions}>
-                  <TouchableOpacity
-                    style={[
-                      styles.grayActionBtn,
-                      (loading || Boolean(oauthLoadingProvider)) && { opacity: 0.65 },
-                    ]}
-                    onPress={() => handleOAuthLogin('google')}
-                    disabled={loading || Boolean(oauthLoadingProvider)}
-                    activeOpacity={0.75}
-                  >
-                    {oauthLoadingProvider === 'google' ? (
-                      <ActivityIndicator size="small" color="#0B192C" />
-                    ) : (
-                      <GoogleIcon />
-                    )}
-                    <Text style={styles.grayActionText}>
-                      {oauthLoadingProvider === 'google'
-                        ? tr('กำลังเชื่อมต่อบัญชี Google...', 'Connecting Google...')
-                        : tr('สมัครด่วนด้วย Google (Gmail)', 'Quick Sign Up with Google')}
+                {(canShowAppleAuth || canShowGoogleAuth) ? (
+                  <>
+                    <Text style={styles.registerNote}>
+                      {canShowAppleAuth
+                        ? tr(
+                            'เลือกผูกบัญชีด่วนด้วย Apple / Google แบบ 1 แตะ หรือสมัครด้วยอีเมล/เบอร์โทรด้านล่าง',
+                            'Sign up in 1 tap with Apple or Google, or register below with email or phone.'
+                          )
+                        : tr(
+                            'เลือกผูกบัญชีด่วนด้วย Google แบบ 1 แตะ หรือสมัครด้วยอีเมล/เบอร์โทรด้านล่าง',
+                            'Sign up in 1 tap with Google, or register below with email or phone.'
+                          )}
                     </Text>
-                  </TouchableOpacity>
-                </View>
 
-                <View style={styles.dividerRow}>
-                  <View style={styles.dividerHairline} />
-                  <Text style={styles.dividerLabel}>{tr('หรือสมัครด้วยอีเมล / เบอร์โทร', 'Or sign up with email / phone')}</Text>
-                  <View style={styles.dividerHairline} />
-                </View>
+                    {/* 1-Tap Quick Social Signup (Apple above Google per Apple HIG) */}
+                    <View style={styles.stackedActions}>
+                      {canShowAppleAuth && (
+                        <TouchableOpacity
+                          style={[
+                            styles.appleActionBtn,
+                            (loading || Boolean(oauthLoadingProvider)) && { opacity: 0.65 },
+                          ]}
+                          onPress={handleAppleLogin}
+                          disabled={loading || Boolean(oauthLoadingProvider)}
+                          activeOpacity={0.8}
+                        >
+                          {oauthLoadingProvider === 'apple' ? (
+                            <ActivityIndicator size="small" color="#FFFFFF" />
+                          ) : (
+                            <AppleLogoIcon color="#FFFFFF" />
+                          )}
+                          <Text style={styles.appleActionText}>
+                            {oauthLoadingProvider === 'apple'
+                              ? tr('กำลังยืนยันตัวตนด้วย Apple...', 'Signing in with Apple...')
+                              : tr('ดำเนินการต่อด้วย Apple', 'Continue with Apple')}
+                          </Text>
+                        </TouchableOpacity>
+                      )}
+
+                      {canShowGoogleAuth && (
+                        <TouchableOpacity
+                          style={[
+                            styles.grayActionBtn,
+                            (loading || Boolean(oauthLoadingProvider)) && { opacity: 0.65 },
+                          ]}
+                          onPress={() => handleOAuthLogin('google')}
+                          disabled={loading || Boolean(oauthLoadingProvider)}
+                          activeOpacity={0.75}
+                        >
+                          {oauthLoadingProvider === 'google' ? (
+                            <ActivityIndicator size="small" color="#0B192C" />
+                          ) : (
+                            <GoogleIcon />
+                          )}
+                          <Text style={styles.grayActionText}>
+                            {oauthLoadingProvider === 'google'
+                              ? tr('กำลังเชื่อมต่อบัญชี Google...', 'Connecting Google...')
+                              : tr('สมัครด่วนด้วย Google (Gmail)', 'Quick Sign Up with Google')}
+                          </Text>
+                        </TouchableOpacity>
+                      )}
+                    </View>
+
+                    <View style={styles.dividerRow}>
+                      <View style={styles.dividerHairline} />
+                      <Text style={styles.dividerLabel}>{tr('หรือสมัครด้วยอีเมล / เบอร์โทร', 'Or sign up with email / phone')}</Text>
+                      <View style={styles.dividerHairline} />
+                    </View>
+                  </>
+                ) : (
+                  <Text style={styles.registerNote}>
+                    {tr(
+                      'สมัครสมาชิกด้วยอีเมลหรือเบอร์โทรศัพท์ของคุณด้านล่าง',
+                      'Create your account with email or phone number below.'
+                    )}
+                  </Text>
+                )}
 
                 {/* Clean 2-way Toggle: Email vs Phone registration */}
                 <View style={styles.regMethodRow}>
@@ -1673,6 +1836,21 @@ const styles = StyleSheet.create({
   grayActionText: {
     fontSize: 15,
     color: '#000000',
+    ...makeFontStyle('600', 'thai'),
+  },
+  appleActionBtn: {
+    height: 52,
+    borderRadius: 10,
+    backgroundColor: '#000000',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    paddingHorizontal: 16,
+  },
+  appleActionText: {
+    fontSize: 15,
+    color: '#FFFFFF',
     ...makeFontStyle('600', 'thai'),
   },
 

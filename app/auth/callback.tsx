@@ -84,7 +84,7 @@ export default function OAuthCallbackScreen() {
         if (mountedRef.current) {
           showAlert(
             'บัญชีไม่ตรงกับแอปนี้',
-            `บัญชี Google นี้ผูกกับแอป ${getAppNameForRole(authedProfile.role)} อยู่แล้ว กรุณาเข้าใช้งานผ่านแอป ${getAppNameForRole(authedProfile.role)} หรือเข้าสู่ระบบด้วยเบอร์โทร/อีเมลและรหัสผ่านสำหรับ ${APP_VARIANT_META.displayName} ครับ`
+            `บัญชีโซเชียลนี้ผูกกับแอป ${getAppNameForRole(authedProfile.role)} อยู่แล้ว กรุณาเข้าใช้งานผ่านแอป ${getAppNameForRole(authedProfile.role)} หรือเข้าสู่ระบบด้วยเบอร์โทร/อีเมลและรหัสผ่านสำหรับ ${APP_VARIANT_META.displayName} ครับ`
           );
           router.replace(loginFallbackRoute);
         }

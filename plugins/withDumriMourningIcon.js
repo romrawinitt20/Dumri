@@ -180,7 +180,64 @@ function encodePngRgba(width, height, rgba) {
   ]);
 }
 
-function resizeRgbaPng(srcPath, sizePx, { round = false } = {}) {
+function parseHexRgb(hex, fallback = [255, 255, 255]) {
+  const clean = String(hex || '')
+    .trim()
+    .replace(/^#/, '');
+  if (/^[0-9a-fA-F]{6}$/.test(clean)) {
+    return [
+      parseInt(clean.slice(0, 2), 16),
+      parseInt(clean.slice(2, 4), 16),
+      parseInt(clean.slice(4, 6), 16),
+    ];
+  }
+  return fallback;
+}
+
+/**
+ * Encodes RGBA pixel buffer into a 24-bit opaque RGB PNG (colorType = 2, no alpha channel).
+ * Required by Apple App Store Connect (ITMS-90717 rejects icons with colorType 6 / alpha channel).
+ */
+function encodePngRgb(width, height, rgba, bgHex = '#FFFFFF') {
+  const [bgR, bgG, bgB] = parseHexRgb(bgHex);
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 2; // 24-bit Truecolor RGB (no alpha)
+  const stride = width * 3;
+  const raw = Buffer.alloc(height * (1 + stride));
+  for (let y = 0; y < height; y++) {
+    const rowStart = y * (1 + stride);
+    raw[rowStart] = 0;
+    for (let x = 0; x < width; x++) {
+      const si = (y * width + x) * 4;
+      const di = rowStart + 1 + x * 3;
+      const a = rgba[si + 3] / 255;
+      if (a >= 1) {
+        raw[di] = rgba[si];
+        raw[di + 1] = rgba[si + 1];
+        raw[di + 2] = rgba[si + 2];
+      } else if (a <= 0) {
+        raw[di] = bgR;
+        raw[di + 1] = bgG;
+        raw[di + 2] = bgB;
+      } else {
+        raw[di] = Math.round(rgba[si] * a + bgR * (1 - a));
+        raw[di + 1] = Math.round(rgba[si + 1] * a + bgG * (1 - a));
+        raw[di + 2] = Math.round(rgba[si + 2] * a + bgB * (1 - a));
+      }
+    }
+  }
+  return Buffer.concat([
+    PNG_SIG,
+    makeChunk('IHDR', ihdr),
+    makeChunk('IDAT', zlib.deflateSync(raw, { level: 6 })),
+    makeChunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+function sampleResizeRgbaBuffer(srcPath, sizePx, { round = false } = {}) {
   const { width: srcW, height: srcH, rgba: src } = decodePngRgba(srcPath);
   const out = Buffer.alloc(sizePx * sizePx * 4);
   const xRatio = srcW / sizePx;
@@ -226,7 +283,15 @@ function resizeRgbaPng(srcPath, sizePx, { round = false } = {}) {
       }
     }
   }
-  return encodePngRgba(sizePx, sizePx, out);
+  return out;
+}
+
+function resizeRgbaPng(srcPath, sizePx, { round = false } = {}) {
+  return encodePngRgba(sizePx, sizePx, sampleResizeRgbaBuffer(srcPath, sizePx, { round }));
+}
+
+function resizeRgbPng(srcPath, sizePx, bgHex = '#111111') {
+  return encodePngRgb(sizePx, sizePx, sampleResizeRgbaBuffer(srcPath, sizePx, { round: false }), bgHex);
 }
 
 // -------------------- Android Manifest Alias Helpers --------------------
@@ -412,7 +477,7 @@ function withMourningIosInfoPlist(config) {
   });
 }
 
-function withMourningIosIconFiles(config, { icon }) {
+function withMourningIosIconFiles(config, { icon, backgroundColor = '#111111' }) {
   config = withDangerousMod(config, [
     'ios',
     async (mod) => {
@@ -426,11 +491,11 @@ function withMourningIosIconFiles(config, { icon }) {
       fs.mkdirSync(targetDir, { recursive: true });
       fs.writeFileSync(
         path.join(targetDir, 'DumriMourningIcon@2x.png'),
-        resizeRgbaPng(srcPath, 120)
+        resizeRgbPng(srcPath, 120, backgroundColor)
       );
       fs.writeFileSync(
         path.join(targetDir, 'DumriMourningIcon@3x.png'),
-        resizeRgbaPng(srcPath, 180)
+        resizeRgbPng(srcPath, 180, backgroundColor)
       );
       return mod;
     },
@@ -461,10 +526,13 @@ function withDumriMourningIcon(config, options = {}) {
   config = withMourningAndroidManifest(config);
   config = withMourningAndroidIcons(config, { icon, foregroundImage });
   config = withMourningIosInfoPlist(config);
-  config = withMourningIosIconFiles(config, { icon });
+  config = withMourningIosIconFiles(config, { icon, backgroundColor });
   return config;
 }
 
 module.exports = withDumriMourningIcon;
 module.exports.applyMourningManifestAliases = applyMourningManifestAliases;
 module.exports.hasMainLauncherIntentFilter = hasMainLauncherIntentFilter;
+module.exports.decodePngRgba = decodePngRgba;
+module.exports.encodePngRgb = encodePngRgb;
+module.exports.resizeRgbPng = resizeRgbPng;

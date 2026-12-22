@@ -2,6 +2,7 @@ import React, { createContext, useContext, useEffect, useState, useMemo, useRef,
 import { AppState, Platform } from 'react-native';
 import * as Linking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
+import * as AppleAuthentication from 'expo-apple-authentication';
 import type { Session, User } from '@supabase/supabase-js';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase, SUPABASE_URL, SUPABASE_ANON_KEY } from '../lib/supabase';
@@ -27,6 +28,12 @@ import {
   isSingleRoleApp,
 } from '../config/appVariant';
 import { formatAuthErrorMessage } from '../utils/authCopy';
+import {
+  evaluateSocialAuthVisibility,
+  formatAppleFullName,
+  generateAppleNoncePair,
+  isAppleCancelError,
+} from '../utils/appleAuthHelper';
 
 export type OAuthProviderKey = 'google';
 
@@ -34,7 +41,9 @@ try {
   WebBrowser.maybeCompleteAuthSession();
 } catch {}
 
-const OAUTH_PROVIDERS: string[] = ['google', 'phone'];
+const OAUTH_PROVIDERS: string[] = ['google', 'apple', 'phone'];
+const STORAGE_KEY_OAUTH_SETTINGS_CACHE = 'dumri_oauth_providers_cache_v1';
+const STORAGE_KEY_APPLE_FULLNAME_PREFIX = 'dumri_apple_fullname_';
 
 export function formatThaiPhoneToE164(raw: string): { e164: string; local: string } | null {
   const digits = normalizeThaiPhone(raw);
@@ -112,7 +121,11 @@ type AuthContextType = {
     roleHint?: AppRole;
   }) => Promise<UserProfile>;
   signInWithGoogle: (roleHint?: AppRole) => Promise<UserProfile | null>;
+  signInWithApple: (roleHint?: AppRole) => Promise<UserProfile | null>;
   signInWithOAuthProvider: (provider: OAuthProviderKey, roleHint?: AppRole) => Promise<UserProfile | null>;
+  appleAuthEnabled: boolean;
+  canShowAppleAuth: boolean;
+  canShowGoogleAuth: boolean;
   requestPhoneOtp: (
     phone: string,
     roleHint?: AppRole
@@ -183,6 +196,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [adminAccess, setAdminAccess] = useState<AdminAccountRecord | null>(null);
   const [adminAccessLoading, setAdminAccessLoading] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [appleAuthEnabled, setAppleAuthEnabled] = useState(false);
+  const [googleAuthEnabled, setGoogleAuthEnabled] = useState(true);
   const oauthSyncInFlightRef = useRef<Map<string, Promise<UserProfile | null>>>(new Map());
   const oauthCallbackInFlightRef = useRef<Promise<UserProfile | null> | null>(null);
   const lastHandledOAuthCodeRef = useRef<string | null>(null);
@@ -690,7 +705,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const syncOAuthSession = useCallback(
-    async (oauthSession: Session, roleHint?: AppRole): Promise<UserProfile | null> => {
+    async (
+      oauthSession: Session,
+      roleHint?: AppRole,
+      fullNameHint?: string | null
+    ): Promise<UserProfile | null> => {
       const authUser = oauthSession?.user;
       if (!authUser || !oauthSession.access_token) return null;
 
@@ -740,13 +759,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 accessToken: oauthSession.access_token,
                 roleHint: effectiveRole,
                 strictRole: isSingleRoleApp,
+                fullNameHint: fullNameHint || undefined,
               }),
               signal: controller.signal,
             });
             const payload = await resp.json().catch(() => null);
+            const isAppleSession =
+              String(authUser.app_metadata?.provider || '').toLowerCase() === 'apple' ||
+              (Array.isArray(authUser.app_metadata?.providers) &&
+                authUser.app_metadata.providers.some((p) => String(p).toLowerCase() === 'apple'));
+            const providerDisplay = isAppleSession ? 'Apple' : 'Google';
             if (!resp.ok && payload?.code === 'ROLE_MISMATCH') {
               strictRoleMismatchError = payload.actualRole
-                ? `บัญชี Google นี้ผูกกับแอป ${getAppNameForRole(payload.actualRole)} อยู่แล้ว กรุณาเข้าใช้งานผ่านแอป ${getAppNameForRole(payload.actualRole)}`
+                ? `บัญชี ${providerDisplay} นี้ผูกกับแอป ${getAppNameForRole(payload.actualRole)} อยู่แล้ว กรุณาเข้าใช้งานผ่านแอป ${getAppNameForRole(payload.actualRole)}`
                 : formatAuthErrorMessage(payload.error, {
                     expectedRole: effectiveRole,
                     isSingleRoleApp,
@@ -1219,6 +1244,204 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const signInWithGoogle = useCallback(
     async (roleHint?: AppRole): Promise<UserProfile | null> => signInWithOAuthProvider('google', roleHint),
     [signInWithOAuthProvider]
+  );
+
+  // Live check of Supabase Auth provider switches (/auth/v1/settings) to power the iOS Guideline 4.8 Smart Gate
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const cached = await AsyncStorage.getItem(STORAGE_KEY_OAUTH_SETTINGS_CACHE);
+        if (cached && active) {
+          const parsed = JSON.parse(cached);
+          if (typeof parsed?.apple === 'boolean') setAppleAuthEnabled(parsed.apple);
+          if (typeof parsed?.google === 'boolean') setGoogleAuthEnabled(parsed.google);
+        }
+      } catch {}
+
+      try {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 4500);
+        const resp = await fetch(`${SUPABASE_URL}/auth/v1/settings`, {
+          headers: { apikey: SUPABASE_ANON_KEY },
+          signal: controller.signal,
+        });
+        clearTimeout(timeoutId);
+        if (resp.ok && active) {
+          const settingsJson = await resp.json().catch(() => null);
+          const appleOn = Boolean(settingsJson?.external?.apple);
+          const googleOn = settingsJson?.external?.google !== false;
+          setAppleAuthEnabled(appleOn);
+          setGoogleAuthEnabled(googleOn);
+          await AsyncStorage.setItem(
+            STORAGE_KEY_OAUTH_SETTINGS_CACHE,
+            JSON.stringify({ apple: appleOn, google: googleOn, ts: Date.now() })
+          ).catch(() => {});
+        }
+      } catch {}
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const signInWithApple = useCallback(
+    async (roleHint?: AppRole): Promise<UserProfile | null> => {
+      if (isSingleRoleApp && getDefaultRoleForCurrentApp() === 'admin') {
+        throw new Error('บัญชีผู้ดูแลระบบกรุณาเข้าสู่ระบบด้วยอีเมลหรือเบอร์โทรศัพท์และรหัสผ่าน');
+      }
+
+      const safeRole: AppRole = isSingleRoleApp
+        ? getDefaultRoleForCurrentApp() === 'admin'
+          ? 'customer'
+          : getDefaultRoleForCurrentApp()
+        : roleHint === 'merchant' || roleHint === 'rider'
+          ? roleHint
+          : 'customer';
+
+      const appleSetupGuide =
+        'ระบบแอปพร้อมเชื่อมต่อ Apple ID (Face ID / Touch ID) แล้ว แต่ยังไม่ได้เปิดสวิตช์ Apple Provider ใน Supabase Dashboard\n\nขั้นตอนเปิดใช้งาน (2 นาที ไม่ต้องใช้ไฟล์ .p8):\n1) ไปที่ Supabase Dashboard → Authentication → Providers → Apple\n2) เปิดสวิตช์ Enable Sign in with Apple\n3) วางรหัสแอปในช่อง Client IDs:\ncom.dumri.app,com.dumri.rider,com.dumri.merchant';
+
+      try {
+        await AsyncStorage.setItem(STORAGE_KEY_PENDING_OAUTH_ROLE, safeRole);
+      } catch {}
+
+      // Verify Apple provider is enabled in Supabase Auth before opening sheet
+      try {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 4500);
+        const settingsResp = await fetch(`${SUPABASE_URL}/auth/v1/settings`, {
+          headers: { apikey: SUPABASE_ANON_KEY },
+          signal: controller.signal,
+        });
+        clearTimeout(timeoutId);
+        if (settingsResp.ok) {
+          const settingsJson = await settingsResp.json().catch(() => null);
+          if (settingsJson?.external && settingsJson.external.apple === false) {
+            setAppleAuthEnabled(false);
+            throw new Error(appleSetupGuide);
+          }
+          if (settingsJson?.external?.apple === true) {
+            setAppleAuthEnabled(true);
+          }
+        }
+      } catch (preCheckErr: any) {
+        if (preCheckErr?.message?.includes('Supabase Dashboard')) {
+          throw preCheckErr;
+        }
+      }
+
+      // 1. Primary on iOS native .ipa build: Native Face ID / Touch ID sheet via expo-apple-authentication
+      if (Platform.OS === 'ios') {
+        let nativeAppleAvailable = false;
+        try {
+          nativeAppleAvailable = await AppleAuthentication.isAvailableAsync();
+        } catch {
+          nativeAppleAvailable = false;
+        }
+
+        if (nativeAppleAvailable) {
+          try {
+            const { rawNonce, hashedNonce } = generateAppleNoncePair();
+            const credential = await AppleAuthentication.signInAsync({
+              requestedScopes: [
+                AppleAuthentication.AppleAuthenticationScope.FULL_NAME,
+                AppleAuthentication.AppleAuthenticationScope.EMAIL,
+              ],
+              nonce: hashedNonce,
+            });
+
+            if (!credential.identityToken) {
+              throw new Error('ไม่ได้รับโทเคนยืนยันตัวตนจาก Apple ID กรุณาลองใหม่อีกครั้ง');
+            }
+
+            // Apple sends fullName ONLY on the user's very first authorization; cache by Apple subject ID
+            let appleFullName = formatAppleFullName(credential.fullName);
+            const cacheKey = credential.user
+              ? `${STORAGE_KEY_APPLE_FULLNAME_PREFIX}${credential.user}`
+              : '';
+            if (appleFullName && cacheKey) {
+              await AsyncStorage.setItem(cacheKey, appleFullName).catch(() => {});
+            } else if (!appleFullName && cacheKey) {
+              const cachedName = await AsyncStorage.getItem(cacheKey).catch(() => null);
+              if (cachedName) appleFullName = cachedName;
+            }
+
+            const { data: idTokenData, error: idTokenErr } = await supabase.auth.signInWithIdToken({
+              provider: 'apple',
+              token: credential.identityToken,
+              nonce: rawNonce,
+            });
+
+            if (idTokenErr || !idTokenData?.session) {
+              const errMsg = String(idTokenErr?.message || '');
+              if (/provider is not enabled|unsupported provider/i.test(errMsg)) {
+                throw new Error(appleSetupGuide);
+              }
+              throw new Error(errMsg || 'ไม่สามารถยืนยันตัวตนด้วย Apple ID ได้ กรุณาลองใหม่อีกครั้ง');
+            }
+
+            if (appleFullName && !idTokenData.session.user?.user_metadata?.full_name) {
+              await supabase.auth
+                .updateUser({
+                  data: { full_name: appleFullName },
+                })
+                .catch(() => {});
+            }
+
+            return await syncOAuthSession(idTokenData.session, safeRole, appleFullName || null);
+          } catch (appleErr: any) {
+            // Apple HIG & Review: user canceling Face ID / Apple sheet must return silently without alert
+            if (isAppleCancelError(appleErr)) {
+              return null;
+            }
+            // If running inside Expo Go on iOS (host entitlement belongs to host.exp.Exponent), fall through to Web OAuth
+            const errStr = String(appleErr?.message || appleErr?.code || '');
+            const isExpoGoEntitlementFallback =
+              /ERR_REQUEST_UNKNOWN|1000|authorization attempt failed/i.test(errStr) &&
+              !errStr.includes('Supabase Dashboard');
+            if (!isExpoGoEntitlementFallback) {
+              throw appleErr;
+            }
+          }
+        }
+      }
+
+      // 2. Fallback (Expo Go on iOS / Web): standard Supabase OAuth session via ASWebAuthenticationSession
+      const redirectTo = getOAuthRedirectUrl();
+      const { data, error } = await supabase.auth.signInWithOAuth({
+        provider: 'apple',
+        options: {
+          redirectTo,
+          skipBrowserRedirect: Platform.OS !== 'web',
+        },
+      });
+
+      if (error) {
+        const msg = String(error.message || '');
+        if (/provider is not enabled|unsupported provider/i.test(msg)) {
+          throw new Error(appleSetupGuide);
+        }
+        throw new Error(msg || 'ไม่สามารถเริ่มต้นการเข้าสู่ระบบด้วย Apple ID ได้');
+      }
+
+      if (Platform.OS !== 'web') {
+        if (!data?.url) {
+          throw new Error('ไม่ได้รับลิงก์ยืนยันตัวตนจาก Apple ID กรุณาลองใหม่อีกครั้ง');
+        }
+        const authResult = await WebBrowser.openAuthSessionAsync(data.url, redirectTo);
+        if (authResult.type === 'success' && authResult.url) {
+          return await completeOAuthCallback(authResult.url);
+        }
+        return null;
+      } else if (data?.url && typeof window !== 'undefined') {
+        if (window.location.href !== data.url) {
+          window.location.assign(data.url);
+        }
+      }
+      return null;
+    },
+    [completeOAuthCallback, syncOAuthSession]
   );
 
   const requestPhoneOtp = useCallback(
@@ -1739,6 +1962,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [session?.access_token, profile?.id, profile?.role]);
 
+  const socialVisibility = useMemo(
+    () =>
+      evaluateSocialAuthVisibility({
+        platformOs: Platform.OS,
+        appleEnabled: appleAuthEnabled,
+        googleEnabled: googleAuthEnabled,
+      }),
+    [appleAuthEnabled, googleAuthEnabled]
+  );
+
   const value = useMemo(
     () => ({
       session,
@@ -1752,7 +1985,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       signOut,
       signInWithCredentials,
       signInWithGoogle,
+      signInWithApple,
       signInWithOAuthProvider,
+      appleAuthEnabled,
+      canShowAppleAuth: socialVisibility.canShowAppleAuth,
+      canShowGoogleAuth: socialVisibility.canShowGoogleAuth,
       requestPhoneOtp,
       verifyPhoneOtp,
       completeOAuthCallback,
@@ -1769,7 +2006,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       loading,
       fetchProfile,
       signInWithGoogle,
+      signInWithApple,
       signInWithOAuthProvider,
+      appleAuthEnabled,
+      socialVisibility.canShowAppleAuth,
+      socialVisibility.canShowGoogleAuth,
       requestPhoneOtp,
       verifyPhoneOtp,
       completeOAuthCallback,

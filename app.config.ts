@@ -142,6 +142,7 @@ export default ({
 } => {
   const v = VARIANT_CONFIG[VARIANT];
   let googleServicesFile: string | undefined;
+  let iosGoogleServicesFile: string | undefined;
   try {
     const fsMod = require('fs');
     const pathMod = require('path');
@@ -155,8 +156,20 @@ export default ({
     googleServicesFile = resolvedGoogleServices
       ? `./${pathMod.relative(__dirname, resolvedGoogleServices).replace(/\\/g, '/')}`
       : undefined;
+
+    const candidateIosGoogleServices = [
+      pathMod.resolve(__dirname, 'firebase', `GoogleService-Info-${VARIANT}.plist`),
+      pathMod.resolve(__dirname, 'GoogleService-Info.plist'),
+    ];
+    const resolvedIosGoogleServices = candidateIosGoogleServices.find((p: string) =>
+      fsMod.existsSync(p)
+    );
+    iosGoogleServicesFile = resolvedIosGoogleServices
+      ? `./${pathMod.relative(__dirname, resolvedIosGoogleServices).replace(/\\/g, '/')}`
+      : undefined;
   } catch {
     googleServicesFile = undefined;
+    iosGoogleServicesFile = undefined;
   }
   const plugins: NonNullable<ExpoConfig['plugins']> = ['expo-router'];
   plugins.push([
@@ -216,13 +229,34 @@ export default ({
     ios: {
       supportsTablet: false,
       bundleIdentifier: v.iosBundleId,
+      buildNumber: '7',
+      usesAppleSignIn: VARIANT !== 'admin',
+      config: {
+        usesNonExemptEncryption: false,
+      },
+      ...(iosGoogleServicesFile ? { googleServicesFile: iosGoogleServicesFile } : {}),
       infoPlist: {
+        ITSAppUsesNonExemptEncryption: false,
         NSCameraUsageDescription:
-          'Dumri ต้องการเข้าถึงกล้องเพื่อถ่ายภาพสลิปการโอนเงิน บัตรประชาชน และใบขับขี่',
+          'Dumri ต้องการเข้าถึงกล้องเพื่อถ่ายภาพสลิปการโอนเงิน รูปยืนยันการส่งงาน รูปโปรไฟล์ และเอกสารยืนยันตัวตนพาร์ทเนอร์',
         NSPhotoLibraryUsageDescription:
-          'Dumri ต้องการเข้าถึงรูปภาพเพื่ออัปโหลดหลักฐานการชำระเงินและเอกสารยืนยันตัวตน',
+          'Dumri ต้องการเข้าถึงคลังรูปภาพเพื่อเลือกสลิปการโอนเงิน รูปเมนูอาหาร รูปโปรไฟล์ และเอกสารยืนยันตัวตน',
+        NSPhotoLibraryAddUsageDescription:
+          'Dumri ต้องการสิทธิ์บันทึกรูปภาพคิวอาร์โค้ดพร้อมเพย์และใบเสร็จลงในอัลบั้มรูปของคุณเพื่อนำไปสแกนจ่ายในแอปธนาคาร',
         NSLocationWhenInUseUsageDescription:
-          'Dumri ใช้ตำแหน่งของคุณเพื่อค้นหาร้านอาหารใกล้เคียงและระบุตำแหน่งจัดส่ง',
+          'Dumri ใช้ตำแหน่งของคุณเพื่อค้นหาร้านอาหารใกล้เคียง ปักหมุดจุดรับ-ส่ง และติดตามสถานะการจัดส่ง',
+        LSApplicationQueriesSchemes: ['comgooglemaps', 'googlegmaps', 'maps', 'tel', 'mailto'],
+        ...(VARIANT === 'admin'
+          ? {
+              NSMicrophoneUsageDescription:
+                'DUMRI BACK ใช้ไมโครโฟนเฉพาะเมื่อผู้ดูแลระบบสั่งงานด้วยเสียงในห้องบริหาร (ตัวเลือกเสริม)',
+            }
+          : {}),
+        ...(v.includeOrderWakeupPlugin
+          ? {
+              UIBackgroundModes: ['remote-notification'],
+            }
+          : {}),
         ...(v.includePrinterPlugin
           ? {
               NSBluetoothAlwaysUsageDescription:
@@ -245,6 +279,29 @@ export default ({
               ],
             }
           : {}),
+      },
+      privacyManifests: {
+        NSPrivacyTracking: false,
+        NSPrivacyTrackingDomains: [],
+        NSPrivacyCollectedDataTypes: [],
+        NSPrivacyAccessedAPITypes: [
+          {
+            NSPrivacyAccessedAPIType: 'NSPrivacyAccessedAPICategoryUserDefaults',
+            NSPrivacyAccessedAPITypeReasons: ['CA92.1'],
+          },
+          {
+            NSPrivacyAccessedAPIType: 'NSPrivacyAccessedAPICategoryFileTimestamp',
+            NSPrivacyAccessedAPITypeReasons: ['C617.1'],
+          },
+          {
+            NSPrivacyAccessedAPIType: 'NSPrivacyAccessedAPICategorySystemBootTime',
+            NSPrivacyAccessedAPITypeReasons: ['35F9.1'],
+          },
+          {
+            NSPrivacyAccessedAPIType: 'NSPrivacyAccessedAPICategoryDiskSpace',
+            NSPrivacyAccessedAPITypeReasons: ['E174.1'],
+          },
+        ],
       },
     },
     android: {

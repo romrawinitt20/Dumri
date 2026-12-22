@@ -87,7 +87,16 @@ export function matchZoneFromGps(lat: number, lng: number): { id: number; name: 
 
 export default function RiderRegisterScreen() {
   const router = useRouter();
-  const { profile, session, refreshProfile, registerCustomUser, signInWithOAuthProvider } = useAuth();
+  const {
+    profile,
+    session,
+    refreshProfile,
+    registerCustomUser,
+    signInWithOAuthProvider,
+    signInWithApple,
+    canShowAppleAuth,
+    canShowGoogleAuth,
+  } = useAuth();
 
   useEffect(() => {
     if (!isRoleAllowedInCurrentApp('rider')) {
@@ -102,7 +111,7 @@ export default function RiderRegisterScreen() {
       profile.id > 0 &&
       profile.role === 'rider'
   );
-  const [oauthConnecting, setOauthConnecting] = useState<OAuthProviderKey | null>(null);
+  const [oauthConnecting, setOauthConnecting] = useState<OAuthProviderKey | 'apple' | null>(null);
 
   // Section 1: Account & Personal Info
   const [fullName, setFullName] = useState('');
@@ -137,6 +146,23 @@ export default function RiderRegisterScreen() {
       showAlert(
         `เชื่อมต่อบัญชี ${providerLabel}`,
         err?.message || `ไม่สามารถเชื่อมต่อบัญชี ${providerLabel} ได้ในขณะนี้`
+      );
+    } finally {
+      await AsyncStorage.removeItem('dumri_oauth_return_route').catch(() => {});
+      setOauthConnecting(null);
+    }
+  };
+
+  const handleConnectAppleAccount = async () => {
+    if (submitting || oauthConnecting) return;
+    setOauthConnecting('apple');
+    try {
+      await AsyncStorage.setItem('dumri_oauth_return_route', '/(auth)/rider-register');
+      await signInWithApple('rider');
+    } catch (err: any) {
+      showAlert(
+        'เชื่อมต่อบัญชี Apple',
+        err?.message || 'ไม่สามารถเชื่อมต่อบัญชี Apple ID ได้ในขณะนี้'
       );
     } finally {
       await AsyncStorage.removeItem('dumri_oauth_return_route').catch(() => {});
@@ -682,25 +708,51 @@ export default function RiderRegisterScreen() {
                   ระบบดึงชื่อและอีเมลให้อัตโนมัติแล้ว ไม่ต้องตั้งรหัสผ่านแยก — กรอกเบอร์โทรและเอกสารใบขับขี่ต่อได้เลยครับ
                 </Text>
               </View>
-            ) : (
+            ) : canShowAppleAuth || canShowGoogleAuth ? (
               <View style={styles.oauthQuickBox}>
-                <Text style={styles.oauthQuickTitle}>ผูกบัญชีด่วนด้วย Google (ดึงชื่อ & อีเมลอัตโนมัติ)</Text>
+                <Text style={styles.oauthQuickTitle}>
+                  {canShowAppleAuth
+                    ? 'ผูกบัญชีด่วนด้วย Apple หรือ Google (ดึงชื่อ & อีเมลอัตโนมัติ)'
+                    : 'ผูกบัญชีด่วนด้วย Google (ดึงชื่อ & อีเมลอัตโนมัติ)'}
+                </Text>
                 <View style={styles.oauthQuickRow}>
-                  <TouchableOpacity
-                    style={[styles.oauthQuickBtn, Boolean(oauthConnecting) && { opacity: 0.65 }]}
-                    onPress={() => handleConnectSocialAccount('google')}
-                    disabled={submitting || Boolean(oauthConnecting)}
-                    activeOpacity={0.8}
-                  >
-                    {oauthConnecting === 'google' ? (
-                      <ActivityIndicator size="small" color="#0F172A" />
-                    ) : (
-                      <Text style={styles.oauthQuickBtnText}>เชื่อม Google (Gmail)</Text>
-                    )}
-                  </TouchableOpacity>
+                  {canShowAppleAuth && (
+                    <TouchableOpacity
+                      style={[
+                        styles.oauthQuickBtn,
+                        { backgroundColor: '#000000', borderColor: '#000000' },
+                        Boolean(oauthConnecting) && { opacity: 0.65 },
+                      ]}
+                      onPress={handleConnectAppleAccount}
+                      disabled={submitting || Boolean(oauthConnecting)}
+                      activeOpacity={0.8}
+                    >
+                      {oauthConnecting === 'apple' ? (
+                        <ActivityIndicator size="small" color="#FFFFFF" />
+                      ) : (
+                        <Text style={[styles.oauthQuickBtnText, { color: '#FFFFFF' }]}>
+                          ดำเนินการต่อด้วย Apple
+                        </Text>
+                      )}
+                    </TouchableOpacity>
+                  )}
+                  {canShowGoogleAuth && (
+                    <TouchableOpacity
+                      style={[styles.oauthQuickBtn, Boolean(oauthConnecting) && { opacity: 0.65 }]}
+                      onPress={() => handleConnectSocialAccount('google')}
+                      disabled={submitting || Boolean(oauthConnecting)}
+                      activeOpacity={0.8}
+                    >
+                      {oauthConnecting === 'google' ? (
+                        <ActivityIndicator size="small" color="#0F172A" />
+                      ) : (
+                        <Text style={styles.oauthQuickBtnText}>เชื่อม Google (Gmail)</Text>
+                      )}
+                    </TouchableOpacity>
+                  )}
                 </View>
               </View>
-            )}
+            ) : null}
 
           <View style={styles.inputGroup}>
             <Text style={styles.label}>
