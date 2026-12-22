@@ -71,6 +71,7 @@ export interface ReceiptOrderInput {
   drop_detail?: string;
   distance_km?: number;
   subtotal: number;
+  merchant_discount_amount?: number;
   vat_enabled?: boolean;
   vat_rate?: number;
   vat_mode?: 'exclusive' | 'inclusive';
@@ -377,6 +378,10 @@ export function normalizeReceiptOrder(raw: any, fallbackShopName = 'ร้าน
   const subtotal = Number(
     raw?.subtotal ?? orderItems.reduce((sum, it) => sum + Number(it.line_total || 0), 0)
   );
+  const merchantDiscountAmount = Math.max(
+    0,
+    Number(Number(raw?.merchant_discount_amount ?? 0).toFixed(2))
+  );
   const vatEnabled = Boolean(raw?.vat_enabled) && Number(raw?.vat_amount ?? 0) > 0;
   const vatRate = vatEnabled ? Number(raw?.vat_rate ?? 7) : 0;
   const vatMode: 'exclusive' | 'inclusive' =
@@ -403,12 +408,17 @@ export function normalizeReceiptOrder(raw: any, fallbackShopName = 'ร้าน
   const merchantPlatformFee = Number(raw?.merchant_platform_fee ?? 2);
   const merchantPayout = Number(
     raw?.merchant_payout ??
-      Number(Math.max(0, preVatSubtotal - gpAmount - merchantPlatformFee + vatAmount).toFixed(2))
+      Number(
+        Math.max(
+          0,
+          preVatSubtotal - merchantDiscountAmount - gpAmount - merchantPlatformFee + vatAmount
+        ).toFixed(2)
+      )
   );
   const foodTotalWithVat =
     vatEnabled && vatMode === 'exclusive'
-      ? Number((preVatSubtotal + vatAmount).toFixed(2))
-      : subtotal;
+      ? Number(Math.max(0, preVatSubtotal - merchantDiscountAmount + vatAmount).toFixed(2))
+      : Math.max(0, Number((subtotal - merchantDiscountAmount).toFixed(2)));
   const totalAmount = Number(
     raw?.total_amount ?? Number((foodTotalWithVat + deliveryFee + platformFee).toFixed(2))
   );
@@ -430,6 +440,7 @@ export function normalizeReceiptOrder(raw: any, fallbackShopName = 'ร้าน
     drop_detail: raw?.drop_detail || raw?.delivery_detail || '',
     distance_km: raw?.distance_km !== undefined && raw?.distance_km !== null ? Number(raw.distance_km) : undefined,
     subtotal,
+    merchant_discount_amount: merchantDiscountAmount,
     vat_enabled: vatEnabled,
     vat_rate: vatRate,
     vat_mode: vatMode,
@@ -987,6 +998,10 @@ export function buildThermalReceiptHtml(
       .join('');
 
     const preVatVal = order.vat_enabled ? Number(order.pre_vat_subtotal ?? order.subtotal) : order.subtotal;
+    const discountLineMerchant =
+      Number(order.merchant_discount_amount || 0) > 0
+        ? `<div class="row"><span>-ส่วนลดโปรโมชั่นร้าน</span><span>-฿${formatBaht(order.merchant_discount_amount || 0)}</span></div>`
+        : '';
     const vatLineMerchant = order.vat_enabled
       ? `<div class="row"><span>ภาษีมูลค่าเพิ่ม (VAT ${order.vat_rate}% คืนร้าน 100%)</span><span>+฿${formatBaht(order.vat_amount || 0)}</span></div>`
       : '';
@@ -1002,6 +1017,7 @@ export function buildThermalReceiptHtml(
       <div class="section divider">${itemsHtml}</div>
       <div class="section divider">
         <div class="row bold"><span>${order.vat_enabled ? 'ยอดขายอาหาร (ก่อน VAT)' : 'ยอดขายค่าอาหาร'}</span><span>฿${formatBaht(preVatVal)}</span></div>
+        ${discountLineMerchant}
         <div class="row"><span>หัก GP (${order.gp_percent}%)</span><span>-฿${formatBaht(order.gp_amount)}</span></div>
         <div class="row"><span>ค่าบริการระบบร้าน</span><span>-฿${formatBaht(order.merchant_platform_fee)}</span></div>
         ${vatLineMerchant}
@@ -1048,11 +1064,17 @@ export function buildThermalReceiptHtml(
          ${order.merchant_tax_id ? `<div class="muted bold">TAX ID: ${escapeHtml(formatReceiptTaxId(order.merchant_tax_id))}</div>` : ''}`
       : `<div class="bold">${escapeHtml(order.shop_name)}</div>`;
 
+    const discountLineBag =
+      Number(order.merchant_discount_amount || 0) > 0
+        ? `<div class="row"><span>-ส่วนลดโปรโมชั่นร้าน</span><span>-฿${formatBaht(order.merchant_discount_amount || 0)}</span></div>`
+        : '';
+
     const foodSummaryLines = isAbb
       ? `<div class="row"><span>ค่าอาหาร (ก่อน VAT • ${totalQty} รายการ)</span><span>฿${formatBaht(order.pre_vat_subtotal ?? order.subtotal)}</span></div>
+         ${discountLineBag}
          <div class="row"><span>ภาษีมูลค่าเพิ่ม (VAT ${order.vat_rate}%)</span><span>฿${formatBaht(order.vat_amount || 0)}</span></div>
-         <div class="row bold"><span>รวมค่าอาหาร (รวม VAT)</span><span>฿${formatBaht(Number((Number(order.pre_vat_subtotal ?? order.subtotal) + Number(order.vat_amount || 0)).toFixed(2)))}</span></div>`
-      : `<div class="row"><span>ค่าอาหาร (${totalQty} รายการ)</span><span>฿${formatBaht(order.subtotal)}</span></div>`;
+         <div class="row bold"><span>รวมค่าอาหาร (รวม VAT)</span><span>฿${formatBaht(Number(Math.max(0, Number(order.pre_vat_subtotal ?? order.subtotal) - Number(order.merchant_discount_amount || 0) + Number(order.vat_amount || 0)).toFixed(2)))}</span></div>`
+      : `<div class="row"><span>ค่าอาหาร (${totalQty} รายการ)</span><span>฿${formatBaht(order.subtotal)}</span></div>${discountLineBag}`;
 
     bodyHtml = `
       <div class="center divider">
@@ -1303,20 +1325,78 @@ export function buildEscPosReceiptBytes(
     pushCmd(0x1b, 0x61, 0x01);
     pushLine(`รวม ${qty} รายการ - ตรวจครบก่อนปิดถุง`);
   } else if (ticketType === 'merchant') {
-    pushLine(padTwoCol('ยอดขายค่าอาหาร', `${formatBaht(order.subtotal)}B`, cols));
+    const preVatEsc =
+      order.vat_enabled && order.vat_mode === 'inclusive'
+        ? Number(order.pre_vat_subtotal ?? order.subtotal)
+        : order.subtotal;
+    pushLine(
+      padTwoCol(
+        order.vat_enabled ? 'ยอดขายอาหาร (ก่อน VAT)' : 'ยอดขายค่าอาหาร',
+        `${formatBaht(preVatEsc)}B`,
+        cols
+      )
+    );
+    if (Number(order.merchant_discount_amount || 0) > 0) {
+      pushLine(
+        padTwoCol(
+          '-ส่วนลดโปรโมชั่นร้าน',
+          `-${formatBaht(order.merchant_discount_amount || 0)}B`,
+          cols
+        )
+      );
+    }
     pushLine(padTwoCol(`หัก GP (${order.gp_percent}%)`, `-${formatBaht(order.gp_amount)}B`, cols));
     pushLine(padTwoCol('ค่าบริการระบบร้าน', `-${formatBaht(order.merchant_platform_fee)}B`, cols));
+    if (order.vat_enabled && order.vat_mode === 'exclusive' && Number(order.vat_amount || 0) > 0) {
+      pushLine(
+        padTwoCol(
+          `+VAT ${order.vat_rate || 7}% (คืนร้าน 100%)`,
+          `+${formatBaht(order.vat_amount || 0)}B`,
+          cols
+        )
+      );
+    } else if (order.vat_enabled && Number(order.vat_amount || 0) > 0) {
+      pushLine(
+        padTwoCol(
+          `+VAT ${order.vat_rate || 7}% (คืนร้าน 100%)`,
+          `+${formatBaht(order.vat_amount || 0)}B`,
+          cols
+        )
+      );
+    }
     pushLine(lineSep);
     pushCmd(0x1b, 0x45, 0x01);
     pushLine(padTwoCol('ร้านรับสุทธิ', `${formatBaht(order.merchant_payout)}B`, cols));
     pushCmd(0x1b, 0x45, 0x00);
   } else {
-    // Bag slip: ZERO GP (with ABB VAT breakdown when VAT enabled)
+    // Bag slip: ZERO GP (with ABB VAT breakdown & merchant promo discount when present)
     if (order.vat_enabled && Number(order.vat_amount || 0) > 0) {
       pushLine(padTwoCol('ค่าอาหาร (ก่อน VAT)', `${formatBaht(order.pre_vat_subtotal ?? order.subtotal)}B`, cols));
-      pushLine(padTwoCol(`VAT ${order.vat_rate}%`, `${formatBaht(order.vat_amount || 0)}B`, cols));
+      if (Number(order.merchant_discount_amount || 0) > 0) {
+        pushLine(
+          padTwoCol(
+            '-ส่วนลดโปรโมชั่นร้าน',
+            `-${formatBaht(order.merchant_discount_amount || 0)}B`,
+            cols
+          )
+        );
+      }
+      if (order.vat_mode === 'exclusive') {
+        pushLine(padTwoCol(`+VAT ${order.vat_rate}%`, `+${formatBaht(order.vat_amount || 0)}B`, cols));
+      } else {
+        pushLine(padTwoCol(`VAT ${order.vat_rate}%`, `${formatBaht(order.vat_amount || 0)}B`, cols));
+      }
     } else {
       pushLine(padTwoCol('ค่าอาหาร', `${formatBaht(order.subtotal)}B`, cols));
+      if (Number(order.merchant_discount_amount || 0) > 0) {
+        pushLine(
+          padTwoCol(
+            '-ส่วนลดโปรโมชั่นร้าน',
+            `-${formatBaht(order.merchant_discount_amount || 0)}B`,
+            cols
+          )
+        );
+      }
     }
     if (order.delivery_mode === 'delivery') {
       pushLine(padTwoCol('ค่าส่ง', `${formatBaht(order.delivery_fee)}B`, cols));

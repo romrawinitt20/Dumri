@@ -436,6 +436,28 @@ export function formatSignedBaht(amount: number): string {
   return n < 0 ? `-฿${absFormatted}` : `฿${absFormatted}`;
 }
 
+export function isOrderCountedInRealizedSystemFinance(order: {
+  status?: string | null;
+  payment_method?: string | null;
+  payment_status?: string | null;
+  gp_excluded?: boolean | null;
+  gp_exclusion_reason?: string | null;
+}): boolean {
+  if (!order) return false;
+  if (order.status !== 'delivered') return false;
+  if (order.payment_status === 'refunded') return false;
+  if (order.payment_method !== 'cash' && order.payment_status && order.payment_status !== 'paid') {
+    return false;
+  }
+  if (
+    order.gp_excluded === true ||
+    order.gp_exclusion_reason === 'DUMRI Laundry GP 0% pass-through'
+  ) {
+    return false;
+  }
+  return true;
+}
+
 export function computeSystemExpenseTotals(params: {
   riderPayouts: number;
   merchantPayouts: number;
@@ -445,25 +467,56 @@ export function computeSystemExpenseTotals(params: {
   customerFees: number;
   merchantFees: number;
   operatingExpenses: ReadonlyArray<{ amount: number; status: OperatingExpenseStatus | string }>;
+  vatMode?: 'inclusive' | 'exclusive';
+  vatRatePercent?: number;
+  claimsLossTotal?: number;
 }) {
-  let totalOperatingBilledCosts = 0;
+  let totalPaidOperatingCosts = 0;
+  let totalPendingOperatingCosts = 0;
   let totalPlannedOperatingCosts = 0;
 
   for (const row of params.operatingExpenses) {
     const amt = Math.max(0, Number(row.amount) || 0);
     if (row.status === 'planned') {
       totalPlannedOperatingCosts += amt;
-    } else {
-      totalOperatingBilledCosts += amt;
+    } else if (row.status === 'pending') {
+      totalPendingOperatingCosts += amt;
+    } else if (row.status === 'paid') {
+      totalPaidOperatingCosts += amt;
     }
   }
+
+  // Deduct ONLY 'paid' operating expenses for realized system expenses & Net Profit
+  const totalOperatingBilledCosts = totalPaidOperatingCosts;
+
+  const grossPlatformRevenue = roundBaht(Math.max(0, Number(params.platformRevenue) || 0));
+  const hasVatConfig = params.vatRatePercent !== undefined || params.vatMode !== undefined;
+  const vatMode: 'inclusive' | 'exclusive' = params.vatMode === 'exclusive' ? 'exclusive' : 'inclusive';
+  const vatRate = hasVatConfig ? Math.max(0, Number(params.vatRatePercent ?? 7) || 0) : 0;
+
+  let vatAmount = 0;
+  let revenueExVat = grossPlatformRevenue;
+  if (hasVatConfig && vatRate > 0 && grossPlatformRevenue > 0) {
+    if (vatMode === 'inclusive') {
+      revenueExVat = roundBaht(grossPlatformRevenue / (1 + vatRate / 100));
+      vatAmount = roundBaht(grossPlatformRevenue - revenueExVat);
+    } else {
+      vatAmount = roundBaht(grossPlatformRevenue * (vatRate / 100));
+      revenueExVat = roundBaht(grossPlatformRevenue - vatAmount);
+    }
+  }
+
+  const claimsLossTotal = roundBaht(Math.max(0, Number(params.claimsLossTotal) || 0));
 
   const totalSystemExpenses =
     (Number(params.riderPayouts) || 0) +
     (Number(params.merchantPayouts) || 0) +
-    totalOperatingBilledCosts;
+    totalPaidOperatingCosts +
+    claimsLossTotal;
 
-  const netOperatingBalance = (Number(params.platformRevenue) || 0) - totalOperatingBilledCosts;
+  const netOperatingBalance = roundBaht(
+    revenueExVat - totalPaidOperatingCosts - claimsLossTotal
+  );
 
   return {
     totalSystemExpenses: roundBaht(totalSystemExpenses),
@@ -471,11 +524,16 @@ export function computeSystemExpenseTotals(params: {
     totalMerchantPayouts: roundBaht(params.merchantPayouts),
     totalWithdrawalsPaid: roundBaht(params.withdrawalsPaid),
     totalOperatingBilledCosts: roundBaht(totalOperatingBilledCosts),
+    totalPaidOperatingCosts: roundBaht(totalPaidOperatingCosts),
+    totalPendingOperatingCosts: roundBaht(totalPendingOperatingCosts),
     totalPlannedOperatingCosts: roundBaht(totalPlannedOperatingCosts),
-    totalPlatformRevenue: roundBaht(params.platformRevenue),
+    totalPlatformRevenue: grossPlatformRevenue,
+    vatAmount,
+    revenueExVat,
+    claimsLossTotal,
     totalGpRevenue: roundBaht(params.gpRevenue),
     totalCustomerPlatformFees: roundBaht(params.customerFees),
     totalMerchantPlatformFees: roundBaht(params.merchantFees),
-    netOperatingBalance: roundBaht(netOperatingBalance),
+    netOperatingBalance,
   };
 }

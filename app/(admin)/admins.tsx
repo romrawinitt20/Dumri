@@ -649,7 +649,7 @@ export default function AdminManagementScreen() {
               style={styles.headerLogoutBtn}
               onPress={async () => {
                 await signOut();
-                router.replace('/(auth)/login');
+                router.replace('/admin/login' as any);
               }}
             >
               <Text style={styles.headerLogoutText}>ออกจากระบบ</Text>
@@ -1370,14 +1370,37 @@ export default function AdminManagementScreen() {
               </TouchableOpacity>
             </View>
 
-            <Text style={styles.fieldLabel}>ชื่อธนาคาร</Text>
-            <TextInput
-              style={styles.fieldInput}
-              value={bankName}
-              onChangeText={setBankName}
-              placeholder="เช่น ธนาคารกสิกรไทย (KBank)"
-              placeholderTextColor="#94A3B8"
-            />
+            <View style={{ marginTop: 4 }}>
+              <CompactSelectDropdown
+                label="ชื่อธนาคาร"
+                title="เลือกธนาคารสำหรับโอนจ่าย"
+                placeholder="แตะเพื่อเลือกธนาคาร..."
+                prefixIcon="🏦"
+                value={bankName}
+                options={(() => {
+                  const baseOpts = THAI_BANKS.map((b: any) => {
+                    const name =
+                      typeof b === 'string'
+                        ? b
+                        : String(b.name || b.label || b.bank_name || '');
+                    const sub =
+                      typeof b === 'object' && b
+                        ? String(b.shortName || b.code || '')
+                        : '';
+                    return {
+                      label: name,
+                      value: name,
+                      ...(sub ? { sublabel: sub } : {}),
+                    };
+                  }).filter((o) => o.value.length > 0);
+                  if (bankName && !baseOpts.some((o) => o.value === bankName)) {
+                    return [{ label: bankName, value: bankName }, ...baseOpts];
+                  }
+                  return baseOpts;
+                })()}
+                onSelect={(val) => setBankName(String(val))}
+              />
+            </View>
 
             <Text style={styles.fieldLabel}>เลขที่บัญชี</Text>
             <TextInput

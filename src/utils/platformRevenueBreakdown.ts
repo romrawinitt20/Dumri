@@ -20,6 +20,8 @@ export interface RevenueOrderInput {
   status?: string | null;
   payment_method?: string | null;
   payment_status?: string | null;
+  gp_excluded?: boolean | null;
+  gp_exclusion_reason?: string | null;
   subtotal?: number | null;
   delivery_fee?: number | null;
   platform_fee?: number | null;
@@ -28,6 +30,8 @@ export interface RevenueOrderInput {
   gp_amount?: number | null;
   merchant_payout?: number | null;
   total_amount?: number | null;
+  delivered_at?: string | null;
+  completed_at?: string | null;
   placed_at?: string | null;
   created_at?: string | null;
 }
@@ -126,17 +130,15 @@ function normalizeRate(raw: number): number {
   return Number(raw.toFixed(2));
 }
 
-export function isOrderEligibleForRevenue(order: RevenueOrderInput): boolean {
-  const status = String(order.status || '').toLowerCase();
-  if (
-    status === 'cancelled' ||
-    status === 'merchant_rejected' ||
-    status === 'rejected' ||
-    status === 'pending_payment'
-  ) {
+export function isOrderEligibleForRevenue(o: RevenueOrderInput): boolean {
+  if (!o) return false;
+  if (o.gp_excluded === true || o.gp_exclusion_reason === 'DUMRI Laundry GP 0% pass-through') {
     return false;
   }
-  return true;
+  if (o.payment_method !== 'cash' && o.payment_status && o.payment_status !== 'paid') {
+    return false;
+  }
+  return o.status === 'delivered' && o.payment_status !== 'refunded';
 }
 
 export function matchesRevenuePeriod(
@@ -213,7 +215,7 @@ export function calculatePlatformRevenueBreakdown(
 
   for (const order of orders || []) {
     if (!isOrderEligibleForRevenue(order)) continue;
-    const ts = order.placed_at || order.created_at;
+    const ts = order.delivered_at || order.completed_at || order.placed_at || order.created_at;
     if (!matchesRevenuePeriod(ts, period, now)) continue;
 
     totalOrders += 1;

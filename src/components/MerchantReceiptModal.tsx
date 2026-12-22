@@ -475,6 +475,14 @@ export function MerchantReceiptModal({
                       ฿{formatBaht(isAbb ? normalized.pre_vat_subtotal ?? normalized.subtotal : normalized.subtotal)}
                     </Text>
                   </View>
+                  {Number(normalized.merchant_discount_amount || 0) > 0 && (
+                    <View style={styles.receiptRow}>
+                      <Text style={styles.receiptMetaLine}>-ส่วนลดโปรโมชั่นร้าน</Text>
+                      <Text style={styles.receiptMetaLine}>
+                        -฿{formatBaht(normalized.merchant_discount_amount || 0)}
+                      </Text>
+                    </View>
+                  )}
                   <View style={styles.receiptRow}>
                     <Text style={styles.receiptMetaLine}>หัก GP ({normalized.gp_percent}%)</Text>
                     <Text style={styles.receiptMetaLine}>-฿{formatBaht(normalized.gp_amount)}</Text>
@@ -518,20 +526,40 @@ export function MerchantReceiptModal({
                           ฿{formatBaht(normalized.pre_vat_subtotal ?? normalized.subtotal)}
                         </Text>
                       </View>
+                      {Number(normalized.merchant_discount_amount || 0) > 0 && (
+                        <View style={styles.receiptRow}>
+                          <Text style={styles.receiptMetaLine}>-ส่วนลดโปรโมชั่นร้าน</Text>
+                          <Text style={styles.receiptMetaLine}>
+                            -฿{formatBaht(normalized.merchant_discount_amount || 0)}
+                          </Text>
+                        </View>
+                      )}
                       <View style={styles.receiptRow}>
                         <Text style={styles.receiptMetaLine}>
-                          ภาษีมูลค่าเพิ่ม (VAT {normalized.vat_rate}%)
+                          {normalized.vat_mode === 'exclusive'
+                            ? `+ภาษีมูลค่าเพิ่ม (+VAT ${normalized.vat_rate}%)`
+                            : `ภาษีมูลค่าเพิ่ม (VAT ${normalized.vat_rate}%)`}
                         </Text>
                         <Text style={styles.receiptMetaLine}>
-                          ฿{formatBaht(normalized.vat_amount || 0)}
+                          {normalized.vat_mode === 'exclusive' ? '+' : ''}฿{formatBaht(normalized.vat_amount || 0)}
                         </Text>
                       </View>
                     </>
                   ) : (
-                    <View style={styles.receiptRow}>
-                      <Text style={styles.receiptMetaLine}>ค่าอาหาร ({totalQty} รายการ)</Text>
-                      <Text style={styles.receiptMetaLine}>฿{formatBaht(normalized.subtotal)}</Text>
-                    </View>
+                    <>
+                      <View style={styles.receiptRow}>
+                        <Text style={styles.receiptMetaLine}>ค่าอาหาร ({totalQty} รายการ)</Text>
+                        <Text style={styles.receiptMetaLine}>฿{formatBaht(normalized.subtotal)}</Text>
+                      </View>
+                      {Number(normalized.merchant_discount_amount || 0) > 0 && (
+                        <View style={styles.receiptRow}>
+                          <Text style={styles.receiptMetaLine}>-ส่วนลดโปรโมชั่นร้าน</Text>
+                          <Text style={styles.receiptMetaLine}>
+                            -฿{formatBaht(normalized.merchant_discount_amount || 0)}
+                          </Text>
+                        </View>
+                      )}
+                    </>
                   )}
                   {!isPickup && (
                     <View style={styles.receiptRow}>

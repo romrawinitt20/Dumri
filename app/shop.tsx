@@ -354,7 +354,7 @@ export default function ShopDetailScreen() {
   useEffect(() => {
     if (!hasValidShopId) return;
     AsyncStorage.getItem(`dumri_fav_shop_${numericShopId}`).then((val) => {
-      setIsFavorite(val === 'true');
+      setIsFavorite(val === 'true' || val === '1');
     }).catch(() => {});
   }, [hasValidShopId, numericShopId]);
 

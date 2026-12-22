@@ -338,14 +338,27 @@ export default function OrderTrackingScreen() {
     try {
       setCancelling(true);
       await cancelOrderByCustomer(orderId, finalReason);
+      const wasPaidOrder =
+        (order?.order?.payment_status || order?.payment_status) === 'paid';
       setOrder((prev: any) => ({
         ...prev,
         status: 'cancelled',
-        order: { ...(prev?.order || prev), status: 'cancelled', cancel_reason: finalReason },
+        ...(wasPaidOrder ? { refund_status: 'requested' } : {}),
+        order: {
+          ...(prev?.order || prev),
+          status: 'cancelled',
+          cancel_reason: finalReason,
+          ...(wasPaidOrder ? { refund_status: 'requested' } : {}),
+        },
       }));
       showAlert(
         tr('ยกเลิกสำเร็จ', 'Order Cancelled'),
-        tr('คำสั่งซื้อของคุณถูกยกเลิกเรียบร้อยแล้ว', 'Your order has been cancelled.')
+        wasPaidOrder
+          ? tr(
+              'คำสั่งซื้อถูกยกเลิกและส่งคำขอคืนเงินให้แอดมินโอนคืนอัตโนมัติเรียบร้อยแล้ว',
+              'Your order has been cancelled and a refund request was automatically submitted to admin.'
+            )
+          : tr('คำสั่งซื้อของคุณถูกยกเลิกเรียบร้อยแล้ว', 'Your order has been cancelled.')
       );
       setShowCancelModal(false);
       setCancelReason('');
@@ -390,10 +403,12 @@ export default function OrderTrackingScreen() {
     isSubmittingReviewRef.current = true;
     try {
       setSubmittingReview(true);
+      const isPickupReview =
+        order?.delivery_mode === 'pickup' || order?.order?.delivery_mode === 'pickup';
       const mRating = merchantRating || 5;
       const mComment = merchantComment.trim();
-      const rRating = riderRating || 5;
-      const rComment = riderComment.trim();
+      const rRating = isPickupReview ? 5 : riderRating || 5;
+      const rComment = isPickupReview ? '' : riderComment.trim();
 
       let uploadedReviewPhotoUrl: string | null = null;
       if (reviewPhoto?.uri) {
@@ -454,25 +469,60 @@ export default function OrderTrackingScreen() {
     }
   };
 
-  const getStatusBadge = (status: OrderStatus) => {
+  const getStatusBadge = (status: OrderStatus, isPickupMode = false) => {
     switch (status) {
       case 'pending_payment':
         return { text: tr('รอชำระเงิน / แนบสลิป', 'Awaiting Payment / Slip'), color: '#B45309', bg: '#FEF3C7', icon: '⏳' };
       case 'placed':
-        return { text: tr('ส่งคำสั่งซื้อแล้ว รอยืนยัน', 'Order Placed • Awaiting Store'), color: '#1D4ED8', bg: '#EFF6FF', icon: '📩' };
+        return {
+          text: isPickupMode
+            ? tr('ส่งคำสั่งซื้อแล้ว รอยืนยันร้าน (รับเอง)', 'Order Placed • Awaiting Store (Pick-up)')
+            : tr('ส่งคำสั่งซื้อแล้ว รอยืนยัน', 'Order Placed • Awaiting Store'),
+          color: '#1D4ED8',
+          bg: '#EFF6FF',
+          icon: '📩',
+        };
       case 'merchant_accepted':
-        return { text: tr('ร้านค้ารับออเดอร์แล้ว', 'Store Accepted Order'), color: '#7C3AED', bg: '#F5F3FF', icon: '👨‍🍳' };
+        return {
+          text: isPickupMode
+            ? tr('ยืนยันร้าน • รับออเดอร์แล้ว', 'Store Confirmed Order')
+            : tr('ร้านค้ารับออเดอร์แล้ว', 'Store Accepted Order'),
+          color: '#7C3AED',
+          bg: '#F5F3FF',
+          icon: '👨‍🍳',
+        };
       case 'preparing':
-        return { text: tr('กำลังปรุงอาหารสดใหม่', 'Preparing Fresh Food'), color: '#C2410C', bg: '#FFF7ED', icon: '🍳' };
+        return {
+          text: isPickupMode
+            ? tr('กำลังเตรียมอาหาร (รับเองที่ร้าน)', 'Preparing Your Pick-up Order')
+            : tr('กำลังปรุงอาหารสดใหม่', 'Preparing Fresh Food'),
+          color: '#C2410C',
+          bg: '#FFF7ED',
+          icon: '🍳',
+        };
       case 'ready_for_pickup':
-        return { text: tr('อาหารพร้อมส่ง รอไรเดอร์', 'Ready for Rider Pick-up'), color: '#0369A1', bg: '#F0F9FF', icon: '📦' };
+        return isPickupMode
+          ? {
+              text: tr('พร้อมรับที่ร้าน • เชิญรับอาหารได้เลย', 'Ready for Pick-up at Store!'),
+              color: '#15803D',
+              bg: '#DCFCE7',
+              icon: '🛍️',
+            }
+          : { text: tr('อาหารพร้อมส่ง รอไรเดอร์', 'Ready for Rider Pick-up'), color: '#0369A1', bg: '#F0F9FF', icon: '📦' };
       case 'rider_assigned':
         return { text: tr('ไรเดอร์กำลังเดินทางไปร้าน', 'Rider Heading to Store'), color: '#0369A1', bg: '#F0F9FF', icon: '🛵' };
       case 'picked_up':
       case 'delivering':
         return { text: tr('ไรเดอร์กำลังนำส่งถึงคุณ', 'Rider On the Way to You'), color: '#B45309', bg: '#FEF9C3', icon: '🚀' };
       case 'delivered':
-        return { text: tr('จัดส่งสำเร็จเรียบร้อยแล้ว', 'Delivered Successfully'), color: '#15803D', bg: '#DCFCE7', icon: '✅' };
+        return {
+          text: isPickupMode
+            ? tr('รับอาหารแล้ว • สำเร็จเรียบร้อย', 'Picked Up Successfully')
+            : tr('จัดส่งสำเร็จเรียบร้อยแล้ว', 'Delivered Successfully'),
+          color: '#15803D',
+          bg: '#DCFCE7',
+          icon: '✅',
+        };
       case 'cancelled':
       case 'merchant_rejected':
         return { text: tr('ยกเลิกคำสั่งซื้อ', 'Order Cancelled'), color: '#B91C1C', bg: '#FEE2E2', icon: '❌' };
@@ -589,10 +639,17 @@ export default function OrderTrackingScreen() {
     }
   };
 
-  const badge = getStatusBadge(orderStatus);
+  const isSelfPickupOrder =
+    order?.delivery_mode === 'pickup' || o?.delivery_mode === 'pickup';
+  const vatEnabled = Boolean(o.vat_enabled ?? order.vat_enabled ?? false);
+  const vatMode = String(o.vat_mode || order.vat_mode || 'exclusive');
+  const vatRate = Number(o.vat_rate ?? order.vat_rate ?? 7);
+  const vatAmount = Number(o.vat_amount ?? order.vat_amount ?? 0);
+
+  const badge = getStatusBadge(orderStatus, isSelfPickupOrder);
+  // Rule #26: Customers can cancel while status is placed or pending_payment, even if payment_status is paid
   const canCancel =
-    paymentStatus !== 'paid' &&
-    (orderStatus === 'placed' || orderStatus === 'pending_payment');
+    orderStatus === 'placed' || orderStatus === 'pending_payment';
   const isPaymentPending =
     orderStatus !== 'cancelled' &&
     orderStatus !== 'merchant_rejected' &&
@@ -704,9 +761,14 @@ export default function OrderTrackingScreen() {
           )}
 
           {/* Delivery estimate note */}
-          {orderStatus !== 'delivered' && orderStatus !== 'cancelled' && (
+          {orderStatus !== 'delivered' && orderStatus !== 'cancelled' && orderStatus !== 'merchant_rejected' && (
             <Text style={styles.statusSub}>
-              {meta.serviceType === 'parcel'
+              {isSelfPickupOrder
+                ? tr(
+                    '🛍️ ออเดอร์รับเองที่ร้าน • เมื่ออาหารเสร็จระบบจะแจ้งเตือนให้คุณไปรับที่หน้าร้านทันที',
+                    '🛍️ Self Pick-up order • You will be notified as soon as your food is ready at the store'
+                  )
+                : meta.serviceType === 'parcel'
                 ? tr('📦 พัสดุกำลังเตรียมการจัดส่งถึงที่อยู่ของคุณอย่างปลอดภัย', '📦 Your parcel is being prepared for safe delivery')
                 : meta.serviceType === 'mart'
                 ? tr('🛒 ไรเดอร์กำลังเลือกซื้อและจัดส่งสินค้าให้คุณ', '🛒 Your rider is shopping and delivering your items')
@@ -715,6 +777,83 @@ export default function OrderTrackingScreen() {
                 : tr('🍲 อาหารกำลังเตรียมการจัดส่งถึงที่อยู่ของคุณอย่างปลอดภัย', '🍲 Your food is being prepared for safe delivery')}
             </Text>
           )}
+
+          {/* Self-Pickup 4-Step Progress Stepper (ยืนยันร้าน -> กำลังเตรียม -> พร้อมรับที่ร้าน -> รับอาหารแล้ว) */}
+          {isSelfPickupOrder && !['cancelled', 'merchant_rejected'].includes(orderStatus) && (() => {
+            const pickupSteps = [
+              { key: 'merchant_accepted', label: tr('ยืนยันร้าน', 'Store Confirmed') },
+              { key: 'preparing', label: tr('กำลังเตรียม', 'Preparing') },
+              { key: 'ready_for_pickup', label: tr('พร้อมรับที่ร้าน', 'Ready at Store') },
+              { key: 'delivered', label: tr('รับอาหารแล้ว', 'Picked Up') },
+            ];
+            const activeStepIdx =
+              orderStatus === 'delivered'
+                ? 3
+                : orderStatus === 'ready_for_pickup'
+                ? 2
+                : orderStatus === 'preparing'
+                ? 1
+                : orderStatus === 'merchant_accepted'
+                ? 0
+                : -1;
+            return (
+              <View
+                style={{
+                  marginTop: 12,
+                  padding: 12,
+                  borderRadius: 12,
+                  backgroundColor: '#F8FAFC',
+                  borderWidth: 1,
+                  borderColor: '#E2E8F0',
+                }}
+              >
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                  {pickupSteps.map((st, idx) => {
+                    const done = idx <= activeStepIdx;
+                    const isCurrent = idx === activeStepIdx;
+                    return (
+                      <View key={st.key} style={{ flex: 1, alignItems: 'center' }}>
+                        <View
+                          style={{
+                            width: 24,
+                            height: 24,
+                            borderRadius: 12,
+                            backgroundColor: done ? '#16A34A' : '#E2E8F0',
+                            borderWidth: isCurrent ? 2 : 0,
+                            borderColor: '#FACC15',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            marginBottom: 4,
+                          }}
+                        >
+                          <Text
+                            style={{
+                              fontSize: 11,
+                              color: done ? '#FFFFFF' : '#64748B',
+                              ...makeFontStyle('800'),
+                            }}
+                          >
+                            {done ? '✓' : idx + 1}
+                          </Text>
+                        </View>
+                        <Text
+                          style={{
+                            fontSize: 10.5,
+                            textAlign: 'center',
+                            color: done ? '#0F172A' : '#94A3B8',
+                            ...makeFontStyle(isCurrent ? '800' : '600'),
+                          }}
+                          numberOfLines={1}
+                        >
+                          {st.label}
+                        </Text>
+                      </View>
+                    );
+                  })}
+                </View>
+              </View>
+            );
+          })()}
 
           {/* Scheduled Pre-order Timeline Card */}
           {(o.is_scheduled || order.is_scheduled) &&
@@ -824,7 +963,14 @@ export default function OrderTrackingScreen() {
             <View style={styles.canCancelNoticeRow}>
               <View style={{ flex: 1, marginRight: 8 }}>
                 <Text style={styles.canCancelNoticeTitle}>{tr('ร้านยังไม่ได้รับออเดอร์', 'Awaiting store confirmation')}</Text>
-                <Text style={styles.canCancelNoticeSub}>{tr('คุณสามารถกดยกเลิกคำสั่งซื้อนี้ได้ทันที', 'You can cancel this order right away for free.')}</Text>
+                <Text style={styles.canCancelNoticeSub}>
+                  {paymentStatus === 'paid'
+                    ? tr(
+                        'ระบบจะยกเลิกออเดอร์และส่งคำขอคืนเงินให้แอดมินโอนคืนอัตโนมัติ',
+                        'Cancelling will automatically submit a refund request to admin.'
+                      )
+                    : tr('คุณสามารถกดยกเลิกคำสั่งซื้อนี้ได้ทันที', 'You can cancel this order right away for free.')}
+                </Text>
               </View>
               <TouchableOpacity
                 style={styles.statusCancelBtn}
@@ -837,8 +983,10 @@ export default function OrderTrackingScreen() {
             </View>
           )}
           {orderStatus === 'delivered' && (
-            <Text style={[styles.statusSub, { color: '#4ADE80' }]}>
-              {meta.serviceType === 'parcel'
+            <Text style={[styles.statusSub, { color: '#15803D' }]}>
+              {isSelfPickupOrder
+                ? tr('✅ รับอาหารที่หน้าร้านเรียบร้อยแล้ว ขอบคุณที่ใช้บริการครับ!', '✅ Picked up at the store! Enjoy your order & thank you.')
+                : meta.serviceType === 'parcel'
                 ? tr('✅ จัดส่งพัสดุถึงมือเรียบร้อยแล้ว ขอบคุณที่ใช้บริการครับ!', '✅ Parcel delivered! Thank you for using DUMRI.')
                 : meta.serviceType === 'car' || meta.serviceType === 'bike'
                 ? tr('✅ เดินทางถึงจุดหมายปลายทางเรียบร้อยแล้ว ปลอดภัยทุกเส้นทาง!', '✅ Arrived safely at your destination!')
@@ -847,8 +995,8 @@ export default function OrderTrackingScreen() {
           )}
         </View>
 
-        {/* 🗺️ Real-Time Rider Tracking Map (ShopeeFood-style: ซ่อนแผนที่จนกว่าไรเดอร์จะใกล้ถึง <= 2 นาที หรือ <= 300 ม.) */}
-        {!['cancelled', 'merchant_rejected', 'delivered', 'pending_payment'].includes(orderStatus) && (
+        {/* 🗺️ Real-Time Rider Tracking Map (Hidden on Self-Pickup orders) */}
+        {!isSelfPickupOrder && !['cancelled', 'merchant_rejected', 'delivered', 'pending_payment'].includes(orderStatus) && (
           <View style={styles.riderMapContainer}>
             <View style={styles.riderMapHeader}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1 }}>
@@ -911,11 +1059,17 @@ export default function OrderTrackingScreen() {
           <View style={styles.reviewBannerCard}>
             <View style={{ flex: 1, marginRight: 10 }}>
               <Text style={styles.reviewBannerTitle}>
-                {hasReview ? tr('✓ ส่งคะแนนรีวิวเรียบร้อยแล้ว', '✓ Review Submitted') : tr('★ ให้คะแนนอาหารและไรเดอร์', '★ Rate Food & Rider')}
+                {hasReview
+                  ? tr('✓ ส่งคะแนนรีวิวเรียบร้อยแล้ว', '✓ Review Submitted')
+                  : isSelfPickupOrder
+                  ? tr('★ ให้คะแนนรสชาติอาหารและร้านค้า', '★ Rate Food & Store')
+                  : tr('★ ให้คะแนนอาหารและไรเดอร์', '★ Rate Food & Rider')}
               </Text>
               <Text style={styles.reviewBannerSub}>
                 {hasReview
                   ? tr('ขอบคุณสำหรับคะแนนและข้อเสนอแนะในการพัฒนาบริการ', 'Thank you for rating and helping us improve!')
+                  : isSelfPickupOrder
+                  ? tr('ช่วยติชมรสชาติอาหารและบริการของร้านค้าเพื่อเป็นกำลังใจให้ร้าน', 'Share your feedback to support the restaurant.')
                   : tr('ช่วยติชมรสชาติอาหารและการจัดส่งเพื่อเป็นกำลังใจให้ร้านค้าและไรเดอร์', 'Share your feedback to support the restaurant and rider.')}
               </Text>
             </View>
@@ -964,10 +1118,19 @@ export default function OrderTrackingScreen() {
                     <View style={styles.prominentCancelBadge}>
                       <Text style={styles.prominentCancelBadgeText}>{tr('ก่อนร้านรับออเดอร์', 'Before Store Accepts')}</Text>
                     </View>
-                    <Text style={styles.prominentCancelTitle}>{tr('กดยกเลิกคำสั่งซื้อได้ฟรี', 'Free Cancellation')}</Text>
+                    <Text style={styles.prominentCancelTitle}>
+                      {paymentStatus === 'paid'
+                        ? tr('ยกเลิกและขอคืนเงินอัตโนมัติ', 'Cancel & Auto-Refund')
+                        : tr('กดยกเลิกคำสั่งซื้อได้ฟรี', 'Free Cancellation')}
+                    </Text>
                   </View>
                   <Text style={styles.prominentCancelSub}>
-                    {tr('ร้านยังไม่ได้กดรับออเดอร์ หากต้องการเปลี่ยนใจ สามารถกดยกเลิกได้ทันที', 'The store has not accepted yet. You can cancel anytime.')}
+                    {paymentStatus === 'paid'
+                      ? tr(
+                          'ร้านยังไม่ได้กดรับออเดอร์ ระบบจะยกเลิกออเดอร์และส่งคำขอคืนเงินให้แอดมินโอนคืนอัตโนมัติ',
+                          'The store has not accepted yet. Cancelling will automatically submit a refund request to admin.'
+                        )
+                      : tr('ร้านยังไม่ได้กดรับออเดอร์ หากต้องการเปลี่ยนใจ สามารถกดยกเลิกได้ทันที', 'The store has not accepted yet. You can cancel anytime.')}
                   </Text>
                 </View>
                 <TouchableOpacity
@@ -1119,7 +1282,9 @@ export default function OrderTrackingScreen() {
           <View style={styles.cardHeaderRow}>
             <Text style={styles.cardTitle}>
               {meta.shopEmoji}{' '}
-              {meta.serviceType === 'parcel'
+              {isSelfPickupOrder
+                ? tr('ร้านอาหาร (จุดรับอาหารด้วยตนเอง)', 'Restaurant (Self Pick-up Location)')
+                : meta.serviceType === 'parcel'
                 ? tr('จุดรับพัสดุ', 'Pickup Point')
                 : meta.serviceType === 'mart'
                 ? tr('สถานที่ซื้อของ', 'Store / Market')
@@ -1162,7 +1327,8 @@ export default function OrderTrackingScreen() {
           <Text style={styles.shopAddrText}>{o.pickup_address || o.shop_address || tr('ที่อยู่ร้านค้าตามพิกัด', 'Store location on map')}</Text>
         </View>
 
-        {/* Rider Info Card */}
+        {/* Rider Info Card (Hidden on Self-Pickup orders) */}
+        {!isSelfPickupOrder && (
         <View style={styles.card}>
           <View style={styles.cardHeaderRow}>
             <Text style={styles.cardTitle}>
@@ -1293,8 +1459,10 @@ export default function OrderTrackingScreen() {
             </View>
           </View>
         </View>
+        )}
 
-        {/* Destination Card */}
+        {/* Destination Card (Hidden on Self-Pickup orders since customer picks up at store) */}
+        {!isSelfPickupOrder && (
         <View style={styles.card}>
           <Text style={styles.cardTitle}>
             📍{' '}
@@ -1312,6 +1480,7 @@ export default function OrderTrackingScreen() {
             <Text style={styles.dropPhoneText}>{tr('เบอร์โทรติดต่อ: ', 'Contact Phone: ')}{contactPhone}</Text>
           )}
         </View>
+        )}
 
         {/* Items Card */}
         <View style={styles.card}>
@@ -1422,11 +1591,23 @@ export default function OrderTrackingScreen() {
               <Text style={[styles.priceVal, { color: '#15803D' }]}>{tr('ฟรี', 'Free')}</Text>
             </View>
           ) : null}
+          {vatEnabled && vatMode === 'exclusive' && vatAmount > 0 && (
+            <View style={styles.priceRow}>
+              <Text style={styles.priceLabel}>
+                {tr(`ภาษีมูลค่าเพิ่ม (VAT ${vatRate}%)`, `VAT (${vatRate}%)`)}
+              </Text>
+              <Text style={styles.priceVal}>{Number(vatAmount.toFixed(2))} ฿</Text>
+            </View>
+          )}
           <View style={styles.priceRow}>
             <Text style={styles.priceLabel}>
-              {tr(`ค่าจัดส่ง (${distanceKm} กม.)`, `Delivery Fee (${distanceKm} km)`)}
+              {isSelfPickupOrder
+                ? tr('ค่ารับเองที่ร้าน (Self Pick-up)', 'Self Pick-up Fee')
+                : tr(`ค่าจัดส่ง (${distanceKm} กม.)`, `Delivery Fee (${distanceKm} km)`)}
             </Text>
-            <Text style={styles.priceVal}>{deliveryFee} ฿</Text>
+            <Text style={styles.priceVal}>
+              {isSelfPickupOrder && deliveryFee === 0 ? tr('ฟรี (0 ฿)', 'Free (0 ฿)') : `${deliveryFee} ฿`}
+            </Text>
           </View>
           <View style={styles.priceRow}>
             <Text style={styles.priceLabel}>{tr('ค่าบริการระบบ', 'Platform Fee')}</Text>
@@ -1478,10 +1659,15 @@ export default function OrderTrackingScreen() {
           <View style={styles.modalBox}>
             <Text style={styles.modalTitle}>{tr('ยืนยันการยกเลิกคำสั่งซื้อ', 'Confirm Order Cancellation')}</Text>
             <Text style={styles.modalSub}>
-              {tr(
-                'ร้านค้ายังไม่ได้รับออเดอร์ คุณสามารถกดยกเลิกคำสั่งซื้อได้ฟรี โปรดเลือกหรือระบุเหตุผล',
-                'The store has not accepted yet. Please select or provide a reason to cancel for free.'
-              )}
+              {paymentStatus === 'paid'
+                ? tr(
+                    'ร้านค้ายังไม่ได้รับออเดอร์ ระบบจะยกเลิกออเดอร์และส่งคำขอคืนเงินให้แอดมินโอนคืนอัตโนมัติ โปรดเลือกหรือระบุเหตุผล',
+                    'The store has not accepted yet. Cancelling will automatically submit a refund request for admin transfer. Please select a reason.'
+                  )
+                : tr(
+                    'ร้านค้ายังไม่ได้รับออเดอร์ คุณสามารถกดยกเลิกคำสั่งซื้อได้ฟรี โปรดเลือกหรือระบุเหตุผล',
+                    'The store has not accepted yet. Please select or provide a reason to cancel for free.'
+                  )}
             </Text>
 
             {/* Compact Cancel Reason Dropdown (Rule #53: >= 5 options) */}
@@ -1650,50 +1836,54 @@ export default function OrderTrackingScreen() {
               </TouchableOpacity>
             </View>
 
-            {/* Rider Rating */}
-            <Text style={[styles.reviewSectionLabel, { marginTop: 14 }]}>
-              {tr(
-                `🛵 บริการของไรเดอร์ (${order.rider_name || o.rider_name || meta.driverLabel})`,
-                `🛵 Rider Service (${order.rider_name || o.rider_name || meta.driverLabel})`
-              )}
-            </Text>
-            <View style={styles.starsRow}>
-              {[1, 2, 3, 4, 5].map((star) => (
-                <TouchableOpacity key={star} onPress={() => setRiderRating(star)}>
-                  <Text style={[styles.starIcon, star <= riderRating && styles.starIconActive]}>
-                    ★
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
+            {/* Rider Rating (Hidden on Self-Pickup orders — rate Store only) */}
+            {!isSelfPickupOrder && (
+              <>
+                <Text style={[styles.reviewSectionLabel, { marginTop: 14 }]}>
+                  {tr(
+                    `🛵 บริการของไรเดอร์ (${order.rider_name || o.rider_name || meta.driverLabel})`,
+                    `🛵 Rider Service (${order.rider_name || o.rider_name || meta.driverLabel})`
+                  )}
+                </Text>
+                <View style={styles.starsRow}>
+                  {[1, 2, 3, 4, 5].map((star) => (
+                    <TouchableOpacity key={star} onPress={() => setRiderRating(star)}>
+                      <Text style={[styles.starIcon, star <= riderRating && styles.starIconActive]}>
+                        ★
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
 
-            {/* Rider Quick Tags */}
-            <View style={styles.reviewChipsRow}>
-              {RIDER_REVIEW_CHIPS.map((chipObj, idx) => {
-                const chip = tr(chipObj.th, chipObj.en);
-                return (
-                <TouchableOpacity
-                  key={idx}
-                  style={styles.reviewChipPill}
-                  onPress={() => {
-                    const textToAdd = chip.replace(/^\+ /, '');
-                    setRiderComment((prev) => (prev ? `${prev}, ${textToAdd}` : textToAdd));
-                  }}
-                >
-                  <Text style={styles.reviewChipPillText}>{chip}</Text>
-                </TouchableOpacity>
-                );
-              })}
-            </View>
+                {/* Rider Quick Tags */}
+                <View style={styles.reviewChipsRow}>
+                  {RIDER_REVIEW_CHIPS.map((chipObj, idx) => {
+                    const chip = tr(chipObj.th, chipObj.en);
+                    return (
+                      <TouchableOpacity
+                        key={idx}
+                        style={styles.reviewChipPill}
+                        onPress={() => {
+                          const textToAdd = chip.replace(/^\+ /, '');
+                          setRiderComment((prev) => (prev ? `${prev}, ${textToAdd}` : textToAdd));
+                        }}
+                      >
+                        <Text style={styles.reviewChipPillText}>{chip}</Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
 
-            <TextInput
-              style={styles.reviewInput}
-              placeholder={tr('ข้อเสนอแนะถึงไรเดอร์ เช่น ส่งไว พูดจาสุภาพ...', 'Feedback for rider...')}
-              placeholderTextColor="#71717A"
-              value={riderComment}
-              onChangeText={setRiderComment}
-              maxLength={500}
-            />
+                <TextInput
+                  style={styles.reviewInput}
+                  placeholder={tr('ข้อเสนอแนะถึงไรเดอร์ เช่น ส่งไว พูดจาสุภาพ...', 'Feedback for rider...')}
+                  placeholderTextColor="#71717A"
+                  value={riderComment}
+                  onChangeText={setRiderComment}
+                  maxLength={500}
+                />
+              </>
+            )}
 
             <View style={[styles.modalActions, { marginTop: 16 }]}>
               <TouchableOpacity

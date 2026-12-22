@@ -183,7 +183,7 @@ export default function CustomerHomeScreen() {
       const pairs = await AsyncStorage.multiGet(favKeys);
       const favSet = new Set<string>();
       for (const [k, v] of pairs) {
-        if (v === '1') {
+        if (v === '1' || v === 'true') {
           favSet.add(k.replace('dumri_fav_shop_', ''));
         }
       }
@@ -336,7 +336,7 @@ export default function CustomerHomeScreen() {
       if (profile?.id) {
         const { data: liveOrders } = await supabase
           .from('orders')
-          .select('id, order_no, status, service_type, vehicle_type, pickup_address, drop_address, total_amount, placed_at')
+          .select('id, order_no, status, service_type, vehicle_type, delivery_mode, pickup_address, drop_address, total_amount, placed_at')
           .eq('customer_id', profile.id)
           .in('status', activeStatuses)
           .order('placed_at', { ascending: false })
@@ -606,36 +606,29 @@ export default function CustomerHomeScreen() {
             )}
           </View>
 
-          {/* Cuisine Categories Row */}
-          <View style={styles.cuisineRow}>
-            {CUISINE_CATEGORIES.map((cat) => {
-              const isSelected = selectedCuisine === cat.id;
-              const catLabel =
-                cat.id === 'Thai'
-                  ? tr('อาหารไทย', 'Thai')
-                  : cat.id === 'Japanese'
-                    ? tr('ญี่ปุ่น', 'Japanese')
-                    : cat.id === 'Pizza'
-                      ? tr('พิซซ่า', 'Pizza')
-                      : cat.id === 'Dessert'
-                        ? tr('ของหวาน', 'Dessert')
-                        : tr('ทั้งหมด', 'All');
-              return (
-                <TouchableOpacity
-                  key={cat.label}
-                  style={styles.cuisineItem}
-                  onPress={() => setSelectedCuisine(cat.id)}
-                  activeOpacity={0.8}
-                >
-                  <View style={[styles.cuisineCircle, isSelected && styles.cuisineCircleActive]}>
-                    <CuisineSvgIcon type={cat.id} size={28} />
-                  </View>
-                  <Text style={[styles.cuisineLabel, isSelected && styles.cuisineLabelActive]}>
-                    {catLabel}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
+          {/* Compact Cuisine Category Dropdown (Rule #53: >= 5 options) */}
+          <View style={{ marginBottom: 12 }}>
+            <CompactSelectDropdown
+              label={tr('หมวดหมู่อาหาร', 'Cuisine Category')}
+              title={tr('เลือกหมวดหมู่อาหาร', 'Select Cuisine Category')}
+              value={selectedCuisine}
+              options={CUISINE_CATEGORIES.map((cat) => ({
+                value: cat.id,
+                label:
+                  cat.id === 'Thai'
+                    ? tr('🍛 อาหารไทย', '🍛 Thai')
+                    : cat.id === 'Japanese'
+                      ? tr('🍣 ญี่ปุ่น', '🍣 Japanese')
+                      : cat.id === 'Pizza'
+                        ? tr('🍕 พิซซ่า', '🍕 Pizza')
+                        : cat.id === 'Dessert'
+                          ? tr('🧋 ของหวาน', '🧋 Dessert')
+                          : tr('🍽️ ทั้งหมด', '🍽️ All Cuisines'),
+              }))}
+              onSelect={(val) =>
+                setSelectedCuisine(val as 'All' | 'Thai' | 'Japanese' | 'Pizza' | 'Dessert')
+              }
+            />
           </View>
 
           {/* Compact Restaurant Filter Dropdown (Rule #53: >= 5 options) */}
@@ -945,6 +938,36 @@ export default function CustomerHomeScreen() {
             </>
           )}
         </ScrollView>
+
+        {/* Sticky Bottom Cart Bar in Food Sub-View when items are in cart */}
+        {itemCount > 0 && (
+          <View style={styles.floatingCartWrap}>
+            <TouchableOpacity
+              style={styles.floatingCartBar}
+              onPress={() => router.push('/cart')}
+              activeOpacity={0.9}
+            >
+              <View style={styles.floatingCartLeft}>
+                <View style={styles.cartBadgeCircle}>
+                  <Text style={styles.cartBadgeCount}>{itemCount}</Text>
+                </View>
+                <Text style={styles.floatingCartPrice}>฿{subtotal}</Text>
+              </View>
+              <View
+                style={[
+                  styles.viewCartPillBtn,
+                  Platform.OS === 'web' &&
+                    ({
+                      backgroundImage:
+                        'linear-gradient(180deg, #FDE047 0%, #FACC15 55%, #F59E0B 100%)',
+                    } as any),
+                ]}
+              >
+                <Text style={styles.viewCartPillText}>{tr('ดูตะกร้าสินค้า', 'View Cart')}</Text>
+              </View>
+            </TouchableOpacity>
+          </View>
+        )}
       </SafeAreaView>
     );
   }
@@ -1135,7 +1158,11 @@ export default function CustomerHomeScreen() {
           >
             <View style={styles.liveOrderIconCircle} pointerEvents="none">
               <ServiceTileSvgIcon
-                type={getOrderDisplayMeta(activeOngoingOrder, language).vehicleTileType}
+                type={
+                  activeOngoingOrder.delivery_mode === 'pickup'
+                    ? 'food'
+                    : getOrderDisplayMeta(activeOngoingOrder, language).vehicleTileType
+                }
                 size={24}
               />
             </View>
@@ -1148,7 +1175,9 @@ export default function CustomerHomeScreen() {
               </Text>
               <Text style={styles.liveOrderBannerSub} numberOfLines={1}>
                 {activeOngoingOrder.shop_name || tr('ร้านอาหารพาร์ทเนอร์', 'Partner Restaurant')} •{' '}
-                {tr('แตะเพื่อดูตำแหน่งไรเดอร์บนแมพ', 'Tap to view rider on map')}
+                {activeOngoingOrder.delivery_mode === 'pickup'
+                  ? tr('รับเองที่ร้าน • แตะเพื่อดูสถานะอาหาร', 'Self Pick-up • Tap to view order status')
+                  : tr('แตะเพื่อดูตำแหน่งไรเดอร์บนแมพ', 'Tap to view rider on map')}
               </Text>
             </View>
             <TouchableOpacity

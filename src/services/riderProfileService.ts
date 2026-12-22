@@ -27,6 +27,12 @@ export interface SensitiveRiderUpdateInput {
   vehiclePlate: string;
   vehicleType: string;
   vehicleModel?: string;
+  motorcyclePlate?: string | null;
+  motorcycleModel?: string | null;
+  motorcycleLicenseNo?: string | null;
+  carPlate?: string | null;
+  carModel?: string | null;
+  carLicenseNo?: string | null;
   bankName: string;
   bankAccount: string;
   bankAccountName?: string;
@@ -117,7 +123,10 @@ export class RiderProfileService {
           national_id: rpData.national_id || '',
           license_no: rpData.license_no || null,
           vehicle_plate: rpData.vehicle_plate || '',
-          vehicle_type: rpData.vehicle_type || '',
+          vehicle_type:
+            rpData.vehicle_type === 'dual' || (rpData.motorcycle_plate && rpData.car_plate)
+              ? 'dual'
+              : rpData.vehicle_type || '',
           vehicle_model: rpData.vehicle_model || null,
           active_vehicle_type:
             rpData.active_vehicle_type === 'car' ? 'car' : 'motorcycle',
@@ -353,6 +362,30 @@ export class RiderProfileService {
     const cleanLicense = input.licenseNo?.trim() || '';
     const cleanPlate = input.vehiclePlate.trim();
     const cleanVehicleType = input.vehicleType.trim();
+    const cleanMotoPlate =
+      input.motorcyclePlate !== undefined
+        ? (input.motorcyclePlate || '').trim()
+        : profile.motorcycle_plate || '';
+    const cleanMotoModel =
+      input.motorcycleModel !== undefined
+        ? (input.motorcycleModel || '').trim()
+        : profile.motorcycle_model || '';
+    const cleanMotoLicense =
+      input.motorcycleLicenseNo !== undefined
+        ? (input.motorcycleLicenseNo || '').trim()
+        : profile.motorcycle_license_no || '';
+    const cleanCarPlate =
+      input.carPlate !== undefined
+        ? (input.carPlate || '').trim()
+        : profile.car_plate || '';
+    const cleanCarModel =
+      input.carModel !== undefined
+        ? (input.carModel || '').trim()
+        : profile.car_model || '';
+    const cleanCarLicense =
+      input.carLicenseNo !== undefined
+        ? (input.carLicenseNo || '').trim()
+        : profile.car_license_no || '';
     const cleanBankName = input.bankName.trim();
     const cleanBankAccount = input.bankAccount.trim().replace(/[^0-9-]/g, '');
     const cleanAccountName = input.bankAccountName?.trim() || cleanFullName;
@@ -364,6 +397,20 @@ export class RiderProfileService {
     if (cleanLicense !== (profile.license_no || '')) changedFields.push('เลขที่ใบอนุญาตขับขี่');
     if (cleanPlate !== (profile.vehicle_plate || '')) changedFields.push('หมายเลขทะเบียนรถ');
     if (cleanVehicleType !== (profile.vehicle_type || '')) changedFields.push('ประเภทยานพาหนะ');
+    if (
+      cleanMotoPlate !== (profile.motorcycle_plate || '') ||
+      cleanMotoModel !== (profile.motorcycle_model || '') ||
+      cleanMotoLicense !== (profile.motorcycle_license_no || '')
+    ) {
+      changedFields.push('ข้อมูลรถจักรยานยนต์ (โหมด 2 คัน)');
+    }
+    if (
+      cleanCarPlate !== (profile.car_plate || '') ||
+      cleanCarModel !== (profile.car_model || '') ||
+      cleanCarLicense !== (profile.car_license_no || '')
+    ) {
+      changedFields.push('ข้อมูลรถยนต์ (โหมด 2 คัน)');
+    }
     if (
       cleanBankName !== (profile.bank_name || '') ||
       cleanBankAccount !== (profile.bank_account || '') ||
@@ -417,6 +464,12 @@ export class RiderProfileService {
       vehicle_plate: profile.vehicle_plate || '',
       vehicle_type: profile.vehicle_type || '',
       vehicle_model: profile.vehicle_model || '',
+      motorcycle_plate: profile.motorcycle_plate || null,
+      motorcycle_model: profile.motorcycle_model || null,
+      motorcycle_license_no: profile.motorcycle_license_no || null,
+      car_plate: profile.car_plate || null,
+      car_model: profile.car_model || null,
+      car_license_no: profile.car_license_no || null,
       bank_name: profile.bank_name || '',
       bank_account: profile.bank_account || '',
       bank_account_name: profile.bank_account_name || fullName,
@@ -430,6 +483,18 @@ export class RiderProfileService {
       vehicle_plate: cleanPlate,
       vehicle_type: cleanVehicleType,
       vehicle_model: input.vehicleModel?.trim() || profile.vehicle_model,
+      motorcycle_plate:
+        cleanVehicleType === 'dual' ? cleanMotoPlate || null : profile.motorcycle_plate || null,
+      motorcycle_model:
+        cleanVehicleType === 'dual' ? cleanMotoModel || null : profile.motorcycle_model || null,
+      motorcycle_license_no:
+        cleanVehicleType === 'dual'
+          ? cleanMotoLicense || null
+          : profile.motorcycle_license_no || null,
+      car_plate: cleanVehicleType === 'dual' ? cleanCarPlate || null : profile.car_plate || null,
+      car_model: cleanVehicleType === 'dual' ? cleanCarModel || null : profile.car_model || null,
+      car_license_no:
+        cleanVehicleType === 'dual' ? cleanCarLicense || null : profile.car_license_no || null,
       bank_name: cleanBankName,
       bank_account: cleanBankAccount,
       bank_account_name: cleanAccountName,
@@ -712,7 +777,8 @@ export class RiderProfileService {
 
   /**
    * Switch active vehicle for dual-vehicle riders (1-second switcher)
-   * Safety rule: Cannot switch vehicle if rider currently has an active delivery!
+   * Safety rule: Cannot switch vehicle if rider currently has an active delivery or laundry leg,
+   * and NEVER overwrites vehicle_type ('dual' is preserved permanently).
    */
   static async switchActiveVehicle(
     userId: number,
@@ -726,7 +792,13 @@ export class RiderProfileService {
     const rData = await this.getRiderProfile(userId);
     const profile = rData.profile;
 
-    const isMotorcycle = targetType === 'motorcycle';
+    const preservedVehicleType =
+      profile.vehicle_type === 'dual' || (profile.motorcycle_plate && profile.car_plate)
+        ? 'dual'
+        : profile.vehicle_type;
+
+    const nextActiveMode: 'motorcycle' | 'car' = targetType;
+    const isMotorcycle = nextActiveMode === 'motorcycle';
     const newPlate = isMotorcycle
       ? (profile.motorcycle_plate || profile.vehicle_plate)
       : (profile.car_plate || profile.vehicle_plate);
@@ -737,29 +809,73 @@ export class RiderProfileService {
       ? (profile.motorcycle_photo_url || profile.vehicle_photo_url)
       : (profile.car_photo_url || profile.vehicle_photo_url);
 
+    let resolvedPlate = newPlate;
+    let resolvedModel = newModel;
+
+    const { data: sessData } = await supabase.auth.getSession();
+    const hasLiveSession = Boolean(
+      sessData?.session?.user &&
+        sessData.session.access_token &&
+        !sessData.session.access_token.startsWith('token-')
+    );
+
+    if (hasLiveSession) {
+      const { data: rpcData, error: rpcErr } = await supabase.rpc(
+        'fn_rider_switch_active_vehicle',
+        { p_target_vehicle: nextActiveMode }
+      );
+      if (rpcErr) {
+        const errMsg = String(rpcErr.message || '');
+        const isMissingFn =
+          rpcErr.code === 'PGRST202' ||
+          /could not find the function|fn_rider_switch_active_vehicle/i.test(errMsg);
+        if (!isMissingFn) {
+          throw new Error(
+            errMsg || 'ไม่สามารถสลับโหมดยานพาหนะได้ กรุณาตรวจสอบงานที่กำลังจัดส่งอยู่ครับ'
+          );
+        }
+        // Fallback only when RPC does not exist yet: update active_vehicle_type/plate/model WITHOUT touching vehicle_type
+        const { error: fbErr } = await supabase
+          .from('rider_profiles')
+          .update({
+            active_vehicle_type: nextActiveMode,
+            vehicle_plate: newPlate,
+            vehicle_model: newModel,
+          })
+          .eq('user_id', userId);
+        if (fbErr) {
+          console.warn('Switch vehicle fallback Supabase update note:', fbErr);
+        }
+      } else if (rpcData && typeof rpcData === 'object') {
+        const row: any = Array.isArray(rpcData) ? rpcData[0] : rpcData;
+        if (row?.vehicle_plate) resolvedPlate = String(row.vehicle_plate);
+        if (row?.vehicle_model) resolvedModel = String(row.vehicle_model);
+      }
+    } else {
+      try {
+        await supabase
+          .from('rider_profiles')
+          .update({
+            active_vehicle_type: nextActiveMode,
+            vehicle_plate: newPlate,
+            vehicle_model: newModel,
+          })
+          .eq('user_id', userId);
+      } catch (e) {
+        console.warn('Switch vehicle Supabase update note:', e);
+      }
+    }
+
     const updatedProfile: RiderProfile = {
       ...profile,
-      active_vehicle_type: targetType,
-      vehicle_type: targetType,
-      vehicle_plate: newPlate,
-      vehicle_model: newModel,
+      vehicle_type: preservedVehicleType,
+      active_vehicle_type: nextActiveMode,
+      vehicle_plate: resolvedPlate,
+      vehicle_model: resolvedModel,
       vehicle_photo_url: newPhoto,
     };
 
     await AsyncStorage.setItem(`dumri_rider_profile_${userId}`, JSON.stringify(updatedProfile));
-
-    try {
-      await supabase
-        .from('rider_profiles')
-        .update({
-          active_vehicle_type: targetType,
-          vehicle_plate: newPlate,
-          vehicle_model: newModel,
-        })
-        .eq('user_id', userId);
-    } catch (e) {
-      console.warn('Switch vehicle Supabase update note:', e);
-    }
 
     return updatedProfile;
   }

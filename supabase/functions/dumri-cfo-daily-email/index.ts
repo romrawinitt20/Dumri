@@ -152,7 +152,7 @@ function buildMerchantMail(r: any) {
   const vatRow = showVat
     ? `<tr><td style="padding:8px 0;color:#047857;font-size:14px;">ภาษีมูลค่าเพิ่ม (VAT ${r.vatRate}% • คืนให้ร้าน 100%)</td><td align="right" style="padding:8px 0;color:#047857;font-weight:700;font-size:14px;">+฿${fmtThb(r.vatAmount)}</td></tr>`
     : "";
-  const merchFee = Number((r.merchantPlatformFee ?? (Number(r.ordersCompleted || 0) * 2)).toFixed(2));
+  const merchFee = Number((r.merchantPlatformFee !== undefined && r.merchantPlatformFee !== null ? Number(r.merchantPlatformFee) : 0).toFixed(2));
   const merchFeeRow = merchFee > 0
     ? `<tr><td style="padding:8px 0;color:#B91C1C;font-size:14px;border-bottom:1px solid #F1F5F9;">หักค่าบริการระบบร้านค้า (2 บาท/ออเดอร์)</td><td align="right" style="padding:8px 0;color:#B91C1C;font-weight:700;font-size:14px;border-bottom:1px solid #F1F5F9;">-฿${fmtThb(merchFee)}</td></tr>`
     : "";

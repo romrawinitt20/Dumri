@@ -5,15 +5,17 @@ import {
   StyleSheet,
   ScrollView,
   TouchableOpacity,
-  Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { DumriLogoWordmark } from '../src/components/CustomerGrabIcons';
+import { LanguageTogglePill } from '../src/components/LanguageTogglePill';
+import { useLanguage } from '../src/context/LanguageContext';
 import { makeFontStyle } from '../src/theme/typography';
 
 export default function TermsOfServiceScreen() {
   const router = useRouter();
+  const { tr } = useLanguage();
 
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.safeArea}>
@@ -23,113 +25,227 @@ export default function TermsOfServiceScreen() {
           <TouchableOpacity
             style={styles.backBtn}
             onPress={() => {
-            if (router.canGoBack()) router.back();
-            else router.replace('/');
-          }}
+              if (router.canGoBack()) router.back();
+              else router.replace('/');
+            }}
             activeOpacity={0.7}
           >
             <Text style={styles.backArrow}>←</Text>
           </TouchableOpacity>
           <DumriLogoWordmark size={24} />
         </View>
-        <Text style={styles.navTitle}>ข้อกำหนดการให้บริการ</Text>
+        <View style={styles.navRight}>
+          <Text style={styles.navTitle} numberOfLines={1}>
+            {tr('ข้อกำหนดการให้บริการ', 'Terms of Service')}
+          </Text>
+          <LanguageTogglePill compact />
+        </View>
       </View>
 
       <ScrollView style={styles.container} contentContainerStyle={styles.content}>
         {/* Intro Card */}
         <View style={styles.introCard}>
-          <Text style={styles.introTitle}>ข้อกำหนดและเงื่อนไขการใช้บริการแพลตฟอร์ม Dumri</Text>
-          <Text style={styles.introDate}>ฉบับปรับปรุงล่าสุด: พฤศจิกายน 2026 • มีผลบังคับใช้ทันที</Text>
+          <Text style={styles.introTitle}>
+            {tr(
+              'ข้อกำหนดและเงื่อนไขการใช้บริการแพลตฟอร์ม Dumri',
+              'DUMRI Platform Terms and Conditions of Service'
+            )}
+          </Text>
+          <Text style={styles.introDate}>
+            {tr(
+              'ฉบับปรับปรุงล่าสุด: ธันวาคม 2026 • มีผลบังคับใช้ทันที',
+              'Last Updated: December 2026 • Effective Immediately'
+            )}
+          </Text>
           <Text style={styles.introDesc}>
-            ยินดีต้อนรับสู่ <Text style={styles.boldText}>Dumri Delivery & Mobility Platform</Text> ข้อกำหนดนี้มีผลผูกพันทางกฎหมายระหว่างผู้ใช้บริการ (ลูกค้า, ร้านค้าพาร์ทเนอร์, และไรเดอร์ผู้ให้บริการ) กับบริษัท ดำริ แพลตฟอร์ม จำกัด
+            {tr('ยินดีต้อนรับสู่ ', 'Welcome to ')}
+            <Text style={styles.boldText}>Dumri Delivery & Mobility Platform</Text>
+            {tr(
+              ' ข้อกำหนดนี้มีผลผูกพันทางกฎหมายระหว่างผู้ใช้บริการ (ลูกค้า, ร้านค้าพาร์ทเนอร์, และไรเดอร์ผู้ให้บริการ) กับแพลตฟอร์ม DUMRI (ดำริ)',
+              '. These terms form a legally binding agreement between users (Customers, Partner Merchants, and Riders) and DUMRI Platform.'
+            )}
           </Text>
         </View>
 
         {/* Highlight Banner */}
         <View style={styles.highlightBanner}>
-          <Text style={styles.highlightBannerTitle}>⭐ สรุปสาระสำคัญตามธรรมภิบาล Dumri</Text>
+          <Text style={styles.highlightBannerTitle}>
+            {tr('⭐ สรุปสาระสำคัญตามธรรมาภิบาล Dumri', '⭐ Key Principles of DUMRI Fair Governance')}
+          </Text>
           <View style={styles.highlightRow}>
             <Text style={styles.highlightDot}>•</Text>
             <Text style={styles.highlightText}>
-              <Text style={styles.boldText}>ค่าส่งอาหารเริ่มต้นที่เป็นธรรม:</Text> ส่งอาหารเริ่มต้น 15 บาท (0–1 กม.), 1.01–1.5 กม. บวก 1 บาททุก 100 เมตร (ถึง 20 บาท), 1.51–2.5 กม. บวก 1 บาททุก 200 เมตร (ถึง 25 บาท), 2.51–5.0 กม. บวก 1 บาททุก 500 เมตร (ถึง 30 บาท), 5.01–10 กม. +5 บ./กม., 10.01–15 กม. +7 บ./กม., เกิน 15 กม. +10 บ./กม., ค่าบริการระบบ 2 บาท (ไรเดอร์รับค่ารอบ 100% ไม่หัก GP)
+              <Text style={styles.boldText}>
+                {tr('ค่าส่งอาหารเริ่มต้นที่เป็นธรรม:', 'Fair Food Delivery Pricing:')}
+              </Text>{' '}
+              {tr(
+                'ส่งอาหารเริ่มต้น 15 บาท (0–1 กม.), 1.01–1.5 กม. +1฿/100 ม. (ถึง 20฿), 1.51–2.5 กม. +1฿/200 ม. (ถึง 25฿), 2.51–5.0 กม. +1฿/500 ม. (ถึง 30฿), 5.01–10 กม. +5฿/กม., 10.01–15 กม. +7฿/กม., เกิน 15 กม. +10฿/กม. และค่าระบบเริ่มต้น 2 บาท',
+                'Food delivery starts at ฿15 (0–1 km), scaling smoothly across 7 transparent distance tiers, with platform fee starting at ฿2.'
+              )}
             </Text>
           </View>
           <View style={styles.highlightRow}>
             <Text style={styles.highlightDot}>•</Text>
             <Text style={styles.highlightText}>
-              <Text style={styles.boldText}>บริการเรียกรถ ฝากซื้อของ และพัสดุด่วน:</Text> มอเตอร์ไซค์เริ่ม 20 บาท (1 กม. แรก +5 บ./กม.), รถยนต์เริ่ม 35 บาท (1 กม. แรก +10 บ./กม.)
+              <Text style={styles.boldText}>
+                {tr('บริการเรียกรถ ฝากซื้อของ และพัสดุด่วน:', 'Rides, Mart Errands & Express Parcel:')}
+              </Text>{' '}
+              {tr(
+                'มอเตอร์ไซค์เริ่ม 20 บาท (1 กม. แรก +5 บ./กม.), รถยนต์เริ่ม 35 บาท (1 กม. แรก +10 บ./กม.) พัสดุเกิน 20 กก. +5 บ./กก.',
+                'Motorcycle starts at ฿20 (first km, +฿5/km); Car starts at ฿35 (first km, +฿10/km); parcels over 20 kg add ฿5/kg.'
+              )}
             </Text>
           </View>
           <View style={styles.highlightRow}>
             <Text style={styles.highlightDot}>•</Text>
             <Text style={styles.highlightText}>
-              <Text style={styles.boldText}>สิทธิของลูกค้า:</Text> ลูกค้าสามารถกดยกเลิกออเดอร์ได้ทันที โดยไม่มีค่าธรรมเนียม ตราบใดที่ร้านอาหารยังไม่ได้กดรับออเดอร์
+              <Text style={styles.boldText}>
+                {tr('สิทธิการยกเลิกของลูกค้า (Rule #26):', 'Customer Pre-Acceptance Cancellation (Rule #26):')}
+              </Text>{' '}
+              {tr(
+                'ลูกค้าสามารถกดยกเลิกออเดอร์ได้ทันทีโดยไม่มีค่าธรรมเนียมตราบใดที่ร้านค้ายังไม่ได้กดรับออเดอร์ (หากชำระผ่านพร้อมเพย์แล้ว ระบบจะสร้างคำขอคืนเงินให้แอดมินโอนคืนอัตโนมัติ)',
+                'Customers may cancel free of charge anytime before the store accepts the order (paid PromptPay orders automatically create an admin refund request).'
+              )}
             </Text>
           </View>
           <View style={styles.highlightRow}>
             <Text style={styles.highlightDot}>•</Text>
             <Text style={styles.highlightText}>
-              <Text style={styles.boldText}>ไรเดอร์รับค่าส่ง 100%:</Text> แพลตฟอร์มไม่หัก GP จากค่ารอบของไรเดอร์ พร้อมระบบเบิกถอนเงิน On-Demand ได้ทุกวัน
+              <Text style={styles.boldText}>
+                {tr('ไรเดอร์รับค่าส่ง 100%:', 'Riders Keep 100% of Delivery Fare:')}
+              </Text>{' '}
+              {tr(
+                'แพลตฟอร์มไม่หัก GP จากค่ารอบของไรเดอร์ พร้อมระบบเบิกถอนเงินได้สะดวกตามรอบสรุปรายวัน',
+                'DUMRI charges 0% GP on rider delivery fares, with daily settled payout withdrawals.'
+              )}
             </Text>
           </View>
           <View style={styles.highlightRow}>
             <Text style={styles.highlightDot}>•</Text>
             <Text style={styles.highlightText}>
-              <Text style={styles.boldText}>ร้านค้า GP ขั้นบันได (5% / 7% / 10%):</Text> คิดค่าบริการตามยอดสั่งซื้อสะสมต่อเดือนอย่างโปร่งใส
+              <Text style={styles.boldText}>
+                {tr('ร้านค้า GP ยุติธรรมเริ่มต้น 5%:', 'Fair Merchant GP Starting at 5%:')}
+              </Text>{' '}
+              {tr(
+                'คิดค่าบริการตามโครงสร้างขั้นบันไดของแพลตฟอร์มอย่างโปร่งใส ขายราคาเท่าหน้าร้าน ไม่บวกเพิ่ม',
+                'Transparent tiered commission starting at 5% so merchants sell at true dine-in prices.'
+              )}
             </Text>
           </View>
         </View>
 
         {/* Section 1 */}
         <View style={styles.sectionBlock}>
-          <Text style={styles.sectionHeading}>1. ขอบเขตการให้บริการในระบบ Dumri</Text>
-          <Text style={styles.sectionParagraph}>
-            แพลตฟอร์ม Dumri ให้บริการระบบเชื่อมต่อเทคโนโลยี ได้แก่:
+          <Text style={styles.sectionHeading}>
+            {tr('1. ขอบเขตการให้บริการในระบบ Dumri', '1. Scope of DUMRI Platform Services')}
           </Text>
-          <Text style={styles.subBullet}>1.1 <Text style={styles.boldText}>Dumri Food:</Text> สั่งอาหารและเครื่องดื่มจากร้านค้าพาร์ทเนอร์ในพื้นที่</Text>
-          <Text style={styles.subBullet}>1.2 <Text style={styles.boldText}>Dumri Ride (Bike / Car):</Text> เรียกรถจักรยานยนต์และรถยนต์เพื่อการเดินทางอย่างปลอดภัย</Text>
-          <Text style={styles.subBullet}>1.3 <Text style={styles.boldText}>Dumri Express:</Text> จัดส่งพัสดุด่วน เอกสาร และสิ่งของชิ้นใหญ่</Text>
-          <Text style={styles.subBullet}>1.4 <Text style={styles.boldText}>Dumri Mart:</Text> บริการฝากซื้อสินค้าตลาดสดและของอุปโภคบริโภค</Text>
+          <Text style={styles.sectionParagraph}>
+            {tr('แพลตฟอร์ม Dumri ให้บริการระบบเชื่อมต่อเทคโนโลยี ได้แก่:', 'DUMRI connects local communities across the following services:')}
+          </Text>
+          <Text style={styles.subBullet}>
+            1.1 <Text style={styles.boldText}>Dumri Food:</Text>{' '}
+            {tr('สั่งอาหารและเครื่องดื่มจากร้านค้าพาร์ทเนอร์ในพื้นที่ (เดลิเวอรี และรับเองที่ร้าน)', 'Food & beverage ordering from local partner stores (Delivery & Self Pick-up).')}
+          </Text>
+          <Text style={styles.subBullet}>
+            1.2 <Text style={styles.boldText}>Dumri Ride (Bike / Car):</Text>{' '}
+            {tr('เรียกรถจักรยานยนต์และรถยนต์เพื่อการเดินทางอย่างปลอดภัย', 'Motorcycle and car ride-hailing services.')}
+          </Text>
+          <Text style={styles.subBullet}>
+            1.3 <Text style={styles.boldText}>Dumri Express & Laundry:</Text>{' '}
+            {tr('จัดส่งพัสดุด่วน เอกสาร สิ่งของ และบริการรับ-ส่งซักอบผ้า', 'Express parcel delivery and laundry pickup/return.')}
+          </Text>
+          <Text style={styles.subBullet}>
+            1.4 <Text style={styles.boldText}>Dumri Mart:</Text>{' '}
+            {tr('บริการฝากซื้อสินค้าตลาดสดและของอุปโภคบริโภค (เมื่อเปิดให้บริการในพื้นที่)', 'Fresh market & everyday errand shopping (where enabled).')}
+          </Text>
         </View>
 
         {/* Section 2 */}
         <View style={styles.sectionBlock}>
-          <Text style={styles.sectionHeading}>2. การยกเลิกคำสั่งซื้อและการคืนเงิน</Text>
-          <Text style={styles.sectionParagraph}>
-            2.1 ลูกค้ามีสิทธิขอยกเลิกคำสั่งซื้ออาหารได้ด้วยตนเองผ่านแอปพลิเคชัน ในขั้นตอนก่อนที่ร้านอาหารจะกด "รับออเดอร์" (สถานะ: กำลังส่งคำสั่งซื้อ รอร้านอาหารยืนยัน)
+          <Text style={styles.sectionHeading}>
+            {tr('2. การยกเลิกคำสั่งซื้อและการคืนเงิน', '2. Order Cancellation & Refund Policy')}
           </Text>
           <Text style={styles.sectionParagraph}>
-            2.2 เมื่อร้านอาหารเริ่มดำเนินการประกอบอาหารแล้ว ลูกค้าจะไม่สามารถยกเลิกคำสั่งซื้อฝ่ายเดียวได้ เว้นแต่กรณีเกิดเหตุสุดวิสัยหรือได้รับการยินยอมจากฝ่ายบริการลูกค้า
+            {tr(
+              '2.1 ลูกค้ามีสิทธิขอยกเลิกคำสั่งซื้ออาหารได้ด้วยตนเองผ่านแอปพลิเคชัน ในขั้นตอนก่อนที่ร้านอาหารจะกด "รับออเดอร์" โดยหากเป็นออเดอร์ที่ชำระเงินผ่านพร้อมเพย์ QR แล้ว ระบบจะคืนสต็อกสินค้าและส่งคำขอคืนเงินให้ผู้ดูแลระบบโอนเงินคืนโดยอัตโนมัติ',
+              '2.1 Customers may cancel an order directly in the app at any point before the store taps "Accept Order". For paid PromptPay QR orders cancelled pre-acceptance, the system automatically restores item stock and queues a refund request for admin transfer.'
+            )}
+          </Text>
+          <Text style={styles.sectionParagraph}>
+            {tr(
+              '2.2 เมื่อร้านอาหารกดรับออเดอร์และเริ่มประกอบอาหารแล้ว ลูกค้าจะไม่สามารถยกเลิกคำสั่งซื้อฝ่ายเดียวได้ เว้นแต่กรณีเกิดเหตุสุดวิสัยหรือได้รับการประสานงานจากฝ่ายบริการลูกค้า',
+              '2.2 Once a restaurant accepts and begins preparing an order, unilateral customer cancellation is disabled except in verified force-majeure cases handled by Customer Support.'
+            )}
           </Text>
         </View>
 
         {/* Section 3 */}
         <View style={styles.sectionBlock}>
-          <Text style={styles.sectionHeading}>3. คุณสมบัติและการตรวจสอบอายุเอกสารของไรเดอร์ (Rider Credential Expiry)</Text>
+          <Text style={styles.sectionHeading}>
+            {tr(
+              '3. คุณสมบัติและการตรวจสอบอายุเอกสารของไรเดอร์ (Rider Credential Expiry)',
+              '3. Rider Qualifications & Credential Expiry Monitoring'
+            )}
+          </Text>
           <View style={styles.noticeBoxWarning}>
-            <Text style={styles.noticeBoxTitle}>⚠️ มาตรการตรวจสอบวันหมดอายุเอกสารไรเดอร์</Text>
-            <Text style={styles.noticeBoxText}>
-              ไรเดอร์ผู้ให้บริการทุกคนต้องถือใบอนุญาตขับขี่และบัตรประจำตัวประชาชนที่ถูกต้องตามกฎหมาย และยังไม่หมดอายุตลอดระยะเวลาการให้บริการบนแพลตฟอร์ม
+            <Text style={styles.noticeBoxTitle}>
+              {tr('⚠️ มาตรการตรวจสอบวันหมดอายุเอกสารไรเดอร์', '⚠️ Automated Credential Expiry Enforcement')}
             </Text>
             <Text style={styles.noticeBoxText}>
-              <Text style={styles.boldText}>เมื่อบัตรหรือใบขับขี่หมดอายุ:</Text> ระบบจะส่งสัญญาณแจ้งเตือนอัตโนมัติไปยังผู้ดูแลระบบ (Admin Alert) ทันที เพื่อดำเนินการระงับสิทธิ์การรับงานชั่วคราว จนกว่าไรเดอร์จะยื่นเอกสารที่ต่ออายุเรียบร้อย ทั้งนี้เพื่อความปลอดภัยสูงสุดของผู้โดยสาร ลูกค้า และความถูกต้องตามกฎหมายจราจรทางบก
+              {tr(
+                'ไรเดอร์ผู้ให้บริการทุกคนต้องถือใบอนุญาตขับขี่และบัตรประจำตัวประชาชนที่ถูกต้องตามกฎหมาย และยังไม่หมดอายุตลอดระยะเวลาการให้บริการบนแพลตฟอร์ม',
+                'All active riders must maintain a valid, non-expired government ID card and driver license throughout their service on the platform.'
+              )}
+            </Text>
+            <Text style={styles.noticeBoxText}>
+              <Text style={styles.boldText}>
+                {tr('เมื่อบัตรหรือใบขับขี่หมดอายุ:', 'Upon Document Expiry:')}
+              </Text>{' '}
+              {tr(
+                'ระบบจะส่งสัญญาณแจ้งเตือนอัตโนมัติไปยังผู้ดูแลระบบ (Admin Alert) ทันที เพื่อดำเนินการระงับสิทธิ์การรับงานชั่วคราว จนกว่าไรเดอร์จะยื่นเอกสารที่ต่ออายุเรียบร้อย ทั้งนี้เพื่อความปลอดภัยสูงสุดของผู้โดยสารและลูกค้า',
+                'The system automatically triggers an Admin Alert to suspend job dispatch until renewed credentials are submitted and verified.'
+              )}
             </Text>
           </View>
         </View>
 
         {/* Section 4 */}
         <View style={styles.sectionBlock}>
-          <Text style={styles.sectionHeading}>4. บันทึกประวัติการใช้งานและหลักฐานทางอิเล็กทรอนิกส์ (Log 3 เดือน)</Text>
+          <Text style={styles.sectionHeading}>
+            {tr(
+              '4. บันทึกประวัติการใช้งานและหลักฐานทางอิเล็กทรอนิกส์ (Log 3 เดือน)',
+              '4. Electronic Logs & 90-Day Retention'
+            )}
+          </Text>
           <Text style={styles.sectionParagraph}>
-            ระบบ Dumri จัดเก็บบันทึกประวัติการใช้งาน (Computer Log & Audit Records) ธุรกรรมทางการเงิน และข้อมูลพิกัด GPS ขณะให้บริการ เป็นระยะเวลา <Text style={styles.boldText}>3 เดือน (90 วัน)</Text> ตามพระราชบัญญัติว่าด้วยการกระทำความผิดเกี่ยวกับคอมพิวเตอร์ เพื่อการตรวจสอบความปลอดภัยและความโปร่งใส
+            {tr(
+              'ระบบ Dumri จัดเก็บบันทึกประวัติการใช้งาน (Computer Log & Audit Records) ธุรกรรมทางการเงิน และข้อมูลพิกัด GPS ขณะให้บริการ เป็นระยะเวลา ',
+              'DUMRI retains computer usage logs, audit records, financial ledger entries, and active-delivery GPS traces for '
+            )}
+            <Text style={styles.boldText}>{tr('3 เดือน (90 วัน)', '3 months (90 days)')}</Text>
+            {tr(
+              ' ตามพระราชบัญญัติว่าด้วยการกระทำความผิดเกี่ยวกับคอมพิวเตอร์ เพื่อการตรวจสอบความปลอดภัยและความโปร่งใส',
+              ' in compliance with the Thai Computer Crime Act for security auditing and dispute transparency.'
+            )}
           </Text>
         </View>
 
-        {/* Section 5 */}
+        {/* Section 5: Rule 16A KYC Storage Accuracy */}
         <View style={styles.sectionBlock}>
-          <Text style={styles.sectionHeading}>5. สิทธิและความเป็นส่วนตัวของเอกสาร (KYC Tokenization)</Text>
+          <Text style={styles.sectionHeading}>
+            {tr(
+              '5. การจัดเก็บและลบทำลายภาพเอกสารยืนยันตัวตนอัตโนมัติ (KYC Auto-Purge — Rule 16A)',
+              '5. Encrypted KYC Review & Immediate Auto-Purge (Rule 16A)'
+            )}
+          </Text>
           <Text style={styles.sectionParagraph}>
-            เอกสารยืนยันตัวตนทั้งหมดถูกเข้ารหัสเป็นรหัสความปลอดภัย (Token Code) และไม่จัดเก็บเป็นไฟล์ภาพดิบบนเซิร์ฟเวอร์ส่วนกลาง ท่านสามารถศึกษารายละเอียดเพิ่มเติมได้ใน <Text style={styles.linkText} onPress={() => router.push('/privacy')}>นโยบายความเป็นส่วนตัว (PDPA)</Text>
+            {tr(
+              'ภาพถ่ายเอกสารยืนยันตัวตน (KYC) จะถูกจัดเก็บแบบเข้ารหัสในพื้นที่ส่วนตัว (Encrypted Private Bucket) เพื่อใช้ตรวจสอบตัวตนโดยผู้ดูแลระบบที่ได้รับอนุญาตเท่านั้น และระบบจะลบทำลายไฟล์ภาพออกจากเซิร์ฟเวอร์โดยอัตโนมัติทันทีที่ผู้ดูแลระบบอนุมัติหรือปฏิเสธคำขอ (หรือลบอัตโนมัติภายใน 14 วันหากคำขอถูกทิ้งค้างไว้) ท่านสามารถศึกษารายละเอียดเพิ่มเติมได้ใน ',
+              'KYC identity verification photos are encrypted in a private storage bucket strictly for authorized admin identity review and are automatically purged immediately after admin approval or rejection (or within 14 days if an application is abandoned). For full details, please review our '
+            )}
+            <Text style={styles.linkText} onPress={() => router.push('/privacy')}>
+              {tr('นโยบายความเป็นส่วนตัว (PDPA)', 'Privacy Policy (PDPA)')}
+            </Text>
           </Text>
         </View>
       </ScrollView>
@@ -151,11 +267,18 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     borderBottomWidth: 1,
     borderBottomColor: '#E2E8F0',
+    gap: 8,
   },
   navLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: 10,
+  },
+  navRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flexShrink: 1,
   },
   backBtn: {
     width: 34,
@@ -171,8 +294,9 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   navTitle: {
-    fontSize: 14,
+    fontSize: 13.5,
     color: '#0F172A',
+    flexShrink: 1,
     ...makeFontStyle('700', 'thai'),
   },
   container: {

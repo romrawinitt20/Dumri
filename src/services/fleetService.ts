@@ -123,12 +123,16 @@ export const FleetService = {
         zone?: string | null;
         is_online?: boolean | null;
         is_verified?: boolean | null;
-        users?: { id?: number; full_name?: string | null; phone?: string | null } | Array<{ id?: number; full_name?: string | null; phone?: string | null }> | null;
+        users?:
+          | { id?: number; full_name?: string | null; phone?: string | null; status?: string | null }
+          | Array<{ id?: number; full_name?: string | null; phone?: string | null; status?: string | null }>
+          | null;
       }> = [];
 
       const joinRes = await supabase
         .from('rider_profiles')
-        .select('user_id, vehicle_plate, vehicle_type, zone, is_online, is_verified, users!rider_profiles_user_id_fkey(id, full_name, phone)')
+        .select('user_id, vehicle_plate, vehicle_type, zone, is_online, is_verified, users!rider_profiles_user_id_fkey(id, full_name, phone, status)')
+        .eq('is_verified', true)
         .limit(200);
 
       if (!joinRes.error && Array.isArray(joinRes.data)) {
@@ -137,16 +141,17 @@ export const FleetService = {
         const rpRes = await supabase
           .from('rider_profiles')
           .select('user_id, vehicle_plate, vehicle_type, zone, is_online, is_verified')
+          .eq('is_verified', true)
           .limit(200);
         if (rpRes.error || !Array.isArray(rpRes.data) || rpRes.data.length === 0) {
           return [];
         }
         const userIds = rpRes.data.map((r: any) => Number(r.user_id)).filter((id) => Number.isFinite(id) && id > 0);
-        const userMap = new Map<number, { id: number; full_name?: string | null; phone?: string | null }>();
+        const userMap = new Map<number, { id: number; full_name?: string | null; phone?: string | null; status?: string | null }>();
         if (userIds.length > 0) {
           const uRes = await supabase
             .from('users')
-            .select('id, full_name, phone')
+            .select('id, full_name, phone, status')
             .in('id', userIds);
           if (!uRes.error && Array.isArray(uRes.data)) {
             uRes.data.forEach((u: any) => userMap.set(Number(u.id), u));
@@ -157,6 +162,13 @@ export const FleetService = {
           users: userMap.get(Number(r.user_id)) || null,
         }));
       }
+
+      rows = rows.filter((r) => {
+        if (r.is_verified !== true) return false;
+        const u = Array.isArray(r.users) ? r.users[0] : r.users;
+        if (u?.status && u.status !== 'active') return false;
+        return true;
+      });
 
       if (rows.length === 0) {
         return [];

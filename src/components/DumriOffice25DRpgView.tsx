@@ -23,6 +23,7 @@ import {
   invokeDumriAutonomousHQDetailed,
 } from '../services/cloudAutonomousClient';
 import { supabase } from '../lib/supabase';
+import { CompactSelectDropdown } from './CompactSelectDropdown';
 import { makeFontStyle } from '../theme/typography';
 import {
   OFFICE_ROOMS,
@@ -1767,7 +1768,7 @@ export function DumriOffice25DRpgView({
             styles.roPanel,
             isWide
               ? { flex: 1, height: Math.max(360, stageHeight) }
-              : { width: '100%', height: 320 },
+              : { width: '100%', height: 370 },
           ]}
         >
           {/* RO Window Title Bar + Filter Tabs */}
@@ -1801,38 +1802,34 @@ export function DumriOffice25DRpgView({
             </View>
           </View>
 
-          {/* Character Target Chips */}
+          {/* Character Target Dropdown (Rule #53: >= 5 options MUST use CompactSelectDropdown) */}
           <View style={styles.chipsRow}>
-            <TouchableOpacity
-              style={[styles.chipBtn, selectedTarget === 'auto' && styles.chipBtnActive]}
-              onPress={() => setSelectedTarget('auto')}
-            >
-              <Text
-                style={[styles.chipText, selectedTarget === 'auto' && styles.chipTextActive]}
-              >
-                อัตโนมัติ
-              </Text>
-            </TouchableOpacity>
-            {(['cto', 'cfo', 'coo', 'cmo', 'cx', 'legal'] as DepartmentKey[]).map((dept) => {
-              const p = OFFICE_CHARACTER_MAP[dept];
-              const active = selectedTarget === dept;
-              return (
-                <TouchableOpacity
-                  key={dept}
-                  style={[styles.chipBtn, active && styles.chipBtnActive]}
-                  onPress={() => handleCharacterPress(dept)}
-                >
-                  <Text
-                    style={[
-                      styles.chipText,
-                      { color: active ? '#0B192C' : p.color },
-                    ]}
-                  >
-                    {p.short}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
+            <View style={{ flex: 1 }}>
+              <CompactSelectDropdown
+                title="เลือกผู้บริหารที่จะสนทนา / สั่งงาน"
+                prefixIcon="🎯"
+                value={selectedTarget}
+                options={[
+                  { value: 'auto', label: 'อัตโนมัติ (ระบบเลือกฝ่ายที่เกี่ยวข้อง)' },
+                  ...(['cto', 'cfo', 'coo', 'cmo', 'cx', 'legal'] as DepartmentKey[]).map(
+                    (dept) => {
+                      const p = OFFICE_CHARACTER_MAP[dept];
+                      return {
+                        value: dept,
+                        label: `${p.short} — ${formatCharacterDisplayName(p)}`,
+                      };
+                    }
+                  ),
+                ]}
+                onSelect={(val) => {
+                  if (val === 'auto') {
+                    setSelectedTarget('auto');
+                  } else {
+                    handleCharacterPress(val as DepartmentKey);
+                  }
+                }}
+              />
+            </View>
             {selectedTarget !== 'auto' && onOpenDepartmentDetail && (
               <TouchableOpacity
                 style={styles.detailLinkBtn}
@@ -1891,32 +1888,42 @@ export function DumriOffice25DRpgView({
             ))}
           </ScrollView>
 
-          {/* Quick 1-Tap Executive Prompts */}
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            style={styles.quickPromptsBar}
-            contentContainerStyle={styles.quickPromptsContent}
-          >
-            {[
-              { label: '📋 มีอะไรต้องอนุมัติบ้าง', msg: 'มีอะไรที่ผมต้องอนุมัติบ้าง' },
-              { label: '🚨 ตรวจปัญหาทั้งหมด', msg: 'ตรวจสอบปัญหาและความเสี่ยงทั้งหมดในระบบตอนนี้' },
-              { label: '💻 CTO รายงาน Play Store', msg: 'CTO รายงานความพร้อมระบบและบล็อกเกอร์ Play Store หน่อยครับ' },
-              { label: '📊 รายงานครบ 6 ฝ่าย', msg: 'รายงานผลการทำงานของแต่ละคนเริ่ม' },
-              { label: '💰 สรุปยอดวันนี้', msg: 'CFO สรุปยอดผู้ใช้งาน ยอดออเดอร์ และตัวเลขเงินวันนี้' },
-              { label: '🛵 สถานะไรเดอร์', msg: 'COO รายงานสถานะไรเดอร์และร้านค้าใน อ.ศรีธาตุ-อ.ท่าคันโท' },
-              { label: '⚖️ ตรวจ PDPA', msg: 'ทนายกฤษดา ตรวจรายการกฎหมาย PDPA และ Play Store ที่ต้องปิดด่วน' },
-            ].map((q) => (
-              <TouchableOpacity
-                key={q.label}
-                style={styles.quickChip}
-                onPress={() => handleCeoSend(q.msg)}
-                activeOpacity={0.8}
-              >
-                <Text style={styles.quickChipText}>{q.label}</Text>
-              </TouchableOpacity>
-            ))}
-          </ScrollView>
+          {/* Quick Executive Prompts Dropdown (Rule #53: >= 5 options MUST use CompactSelectDropdown) */}
+          <View style={styles.quickPromptsBar}>
+            <CompactSelectDropdown
+              title="เลือกคำสั่งด่วนถึงทีมผู้บริหาร"
+              placeholder="⚡ เลือกคำสั่งด่วนถึงทีมบริหาร (7 หัวข้อ)..."
+              prefixIcon="⚡"
+              value=""
+              options={[
+                { label: '📋 มีอะไรต้องอนุมัติบ้าง', value: 'มีอะไรที่ผมต้องอนุมัติบ้าง' },
+                {
+                  label: '🚨 ตรวจปัญหาทั้งหมด',
+                  value: 'ตรวจสอบปัญหาและความเสี่ยงทั้งหมดในระบบตอนนี้',
+                },
+                {
+                  label: '💻 CTO รายงาน Play Store',
+                  value: 'CTO รายงานความพร้อมระบบและบล็อกเกอร์ Play Store หน่อยครับ',
+                },
+                { label: '📊 รายงานครบ 6 ฝ่าย', value: 'รายงานผลการทำงานของแต่ละคนเริ่ม' },
+                {
+                  label: '💰 สรุปยอดวันนี้',
+                  value: 'CFO สรุปยอดผู้ใช้งาน ยอดออเดอร์ และตัวเลขเงินวันนี้',
+                },
+                {
+                  label: '🛵 สถานะไรเดอร์',
+                  value: 'COO รายงานสถานะไรเดอร์และร้านค้าใน อ.ศรีธาตุ-อ.ท่าคันโท',
+                },
+                {
+                  label: '⚖️ ตรวจ PDPA',
+                  value: 'ทนายกฤษดา ตรวจรายการกฎหมาย PDPA และ Play Store ที่ต้องปิดด่วน',
+                },
+              ]}
+              onSelect={(msg) => {
+                if (msg) handleCeoSend(String(msg));
+              }}
+            />
+          </View>
 
           {/* CEO Chat Input Box */}
           <View style={styles.inputRow}>
@@ -2293,7 +2300,8 @@ const styles = StyleSheet.create({
     ...makeFontStyle('500'),
   },
   quickPromptsBar: {
-    maxHeight: 36,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
     borderTopWidth: 1,
     borderTopColor: 'rgba(51, 65, 85, 0.7)',
     backgroundColor: '#0A101E',

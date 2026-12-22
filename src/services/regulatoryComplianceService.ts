@@ -101,7 +101,7 @@ export const RegulatoryComplianceService = {
       supabase
         .from('withdrawal_requests')
         .select('id, status, transfer_reference')
-        .eq('status', 'paid')
+        .eq('status', 'completed')
         .limit(1000),
       supabase.from('users').select('id', { count: 'exact', head: true }).eq('status', 'active'),
     ]);

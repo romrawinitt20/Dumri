@@ -411,7 +411,7 @@ export default function RiderActiveJobScreen() {
       verifyStrictGpsProximity({
         hasLiveGpsFix: effectiveHasLiveGps,
         distanceKm: distanceToShopKm,
-        maxRadiusKm: 0.15,
+        maxRadiusKm: 0.25,
         isGpsSuspicious: isGpsSuspicious || effectiveIsMock,
         gpsSuspicionReason,
       }),
@@ -1198,7 +1198,7 @@ export default function RiderActiveJobScreen() {
       showAlert(
         'พิกัด GPS ยังไม่ยืนยันว่ากลับถึงร้านค้า 🏪',
         shopGpsCheck.errorMessage ||
-          `กรุณาเปิด GPS จริงและนำอาหารกลับไปที่ร้านค้า (รัศมีไม่เกิน 150 เมตร) ก่อนถ่ายรูปคืนอาหารให้ร้านครับ`
+          `กรุณาเปิด GPS จริงและนำอาหารกลับไปที่ร้านค้า (รัศมีไม่เกิน 250 เมตร) ก่อนถ่ายรูปคืนอาหารให้ร้านครับ`
       );
       return;
     }
@@ -1246,8 +1246,9 @@ export default function RiderActiveJobScreen() {
         persistedReturnPhotoUrl = uploadedReturn.url;
       }
 
-      // 3. Authoritative server RPC FIRST: verify GPS return to shop, cancel order, record claim payout,
-      //    credit rider wallet immediately (T+1 withdrawable), credit merchant, and debit platform ledger
+      // 3. Authoritative server RPC FIRST: verify GPS return to shop (<= 0.25 km / 250 เมตร),
+      //    atomically ban customer's phone in SQL (fn_rider_complete_no_show_return -> banned_phones),
+      //    cancel order, record claim payout, credit rider wallet immediately (T+1 withdrawable), and credit merchant
       const claimRes = await ClaimsAccountingService.completeNoShowReturn({
         orderId: Number(activeOrder.id),
         returnPhotoUrl: persistedReturnPhotoUrl,
@@ -1257,7 +1258,8 @@ export default function RiderActiveJobScreen() {
         waitedSeconds: dropWaitSeconds,
       });
 
-      // 4. ONLY AFTER server confirms GPS return & claim: ban normalized customer phone
+      // 4. Server `fn_rider_complete_no_show_return` now atomically bans the customer's phone in SQL (`banned_phones`);
+      //    keep local PlatformSecurityGuard mirror sync best-effort AFTER server confirms GPS return & claim
       try {
         await PlatformSecurityGuard.banCustomerPhone({
           phone: customerPhone,
@@ -2306,7 +2308,7 @@ export default function RiderActiveJobScreen() {
 
                       <Text style={styles.noShowRuleDesc}>
                         • <Text style={{ fontWeight: '800', color: '#15803D' }}>ถ้ารับสาย หรือแจ้งในแชทให้วางไว้จุดใดจุดหนึ่ง:</Text> ให้ถ่ายรูปจุดวางของด้านบน แล้วกดปิดงานรับค่ารอบได้เลยทันที{'\n'}
-                        • <Text style={{ fontWeight: '800', color: '#B91C1C' }}>ถ้าไม่รับสายและไม่แจ้งในแชท:</Text> (1) กดโทรอย่างน้อย 3 สาย + รอหน้าบ้านลูกค้าครบ 10 นาที (เช็ก GPS จริง) ➔ (2) นำอาหารกลับไปที่ร้าน (เช็ก GPS กลับถึงร้าน + ถ่ายรูปคืนอาหารให้ร้าน) แบนเบอร์ลูกค้าทันที และแพลตฟอร์มคืนเงินต้นทุนค่าอาหารที่ไรเดอร์สำรองจ่าย + จ่ายค่ารอบให้ไรเดอร์ครบ
+                        • <Text style={{ fontWeight: '800', color: '#B91C1C' }}>ถ้าไม่รับสายและไม่แจ้งในแชท:</Text> (1) กดโทรอย่างน้อย 3 สาย + รอหน้าบ้านลูกค้าครบ 10 นาที (เช็ก GPS จริง) ➔ (2) นำอาหารกลับไปที่ร้าน (เช็ก GPS กลับถึงร้านในรัศมี 250 เมตร + ถ่ายรูปคืนอาหารให้ร้าน) ระบบเซิร์ฟเวอร์แบนเบอร์ลูกค้าอัตโนมัติทันที และแพลตฟอร์มคืนเงินต้นทุนค่าอาหารที่ไรเดอร์สำรองจ่าย + จ่ายค่ารอบให้ไรเดอร์ครบ
                       </Text>
 
                       {/* Anti-Fake-GPS Warning Banner */}

@@ -134,6 +134,7 @@ export default function AdminDashboardScreen() {
   const canLedger = AdminManagementService.hasCapability(adminAccess, 'view_ledger');
   const canManageAdmins = AdminManagementService.hasCapability(adminAccess, 'manage_admins');
   const [stats, setStats] = useState({
+    today_active_users: 0,
     today_orders: 0,
     today_gmv: 0,
     today_revenue: 0,
@@ -404,7 +405,7 @@ export default function AdminDashboardScreen() {
         const { data: liveDbOrders } = await supabase
           .from('orders')
           .select(
-            'id, order_no, merchant_id, customer_id, rider_id, status, payment_method, payment_status, subtotal, delivery_fee, platform_fee, merchant_platform_fee, gp_percent, gp_amount, merchant_payout, rider_payout, total_amount, placed_at, pickup_lat, pickup_lng, pickup_address, drop_address'
+            'id, order_no, merchant_id, customer_id, rider_id, service_type, status, payment_method, payment_status, gp_excluded, gp_exclusion_reason, subtotal, delivery_fee, platform_fee, merchant_platform_fee, gp_percent, gp_amount, merchant_payout, rider_payout, total_amount, placed_at, delivered_at, pickup_lat, pickup_lng, pickup_address, drop_address'
           )
           .order('placed_at', { ascending: false })
           .limit(500);
@@ -414,10 +415,12 @@ export default function AdminDashboardScreen() {
             if (!existing) {
               mergedOrdersMap.set(Number(dbo.id), {
                 ...dbo,
+                order_type: dbo.service_type || dbo.order_type || 'food',
                 shop_name: dbo.shop_name || (dbo.merchant_id ? `ร้านค้า #${dbo.merchant_id}` : 'บริการเรียกรถ/ฝากซื้อ'),
                 shop_address: dbo.pickup_address || '',
                 delivery_address: dbo.drop_address || '',
                 placed_at: dbo.placed_at || dbo.created_at || new Date().toISOString(),
+                completed_at: dbo.delivered_at || null,
               });
             }
           });
@@ -559,10 +562,17 @@ export default function AdminDashboardScreen() {
         console.warn('Error loading scoped complaints in admin:', compErr);
       }
 
-      // Load pending rider credit top-ups, customer refunds, and live SOS alerts
+      // Load pending rider credit top-ups, customer refunds, live SOS alerts, and Morning KPI #1 DAU
+      let todayActiveUsersCount = 0;
       try {
         const adminCanLedger = AdminManagementService.hasCapability(activeAdmin, 'view_ledger');
-        const [topupCountRes, refundCountRes, sosCountRes] = await Promise.all([
+        const adminCanSos =
+          activeAdmin.sub_role === 'super_admin' ||
+          activeAdmin.sub_role === 'verifier' ||
+          activeAdmin.sub_role === 'support' ||
+          activeAdmin.sub_role === 'area_supervisor' ||
+          adminCanComplaints;
+        const [topupCountRes, refundCountRes, sosCountRes, usageRepRes] = await Promise.all([
           adminCanLedger
             ? supabase
                 .from('rider_credit_topup_requests')
@@ -574,18 +584,45 @@ export default function AdminDashboardScreen() {
                 .then((rows) => ({ count: Array.isArray(rows) ? rows.length : 0 }))
                 .catch(() => ({ count: 0 }))
             : Promise.resolve({ count: 0 }),
-          adminCanComplaints || activeAdmin.sub_role === 'super_admin'
+          adminCanSos
             ? supabase
                 .from('sos_incidents')
                 .select('id', { count: 'exact', head: true })
                 .in('status', ['open', 'accepted', 'arrived'])
             : Promise.resolve({ count: 0 }),
+          supabase.rpc('fn_get_app_usage_report', { p_period: 'daily' }),
         ]);
         setPendingTopupsCount(Number((topupCountRes as any)?.count || 0));
         setPendingRefundsCount(Number((refundCountRes as any)?.count || 0));
         setOpenSosCount(Number((sosCountRes as any)?.count || 0));
+
+        const usageData: any = (usageRepRes as any)?.data;
+        if (usageData) {
+          const root: any = Array.isArray(usageData) ? usageData[0] || {} : usageData;
+          const sumObj: any = root?.summary || root?.totals || root;
+          const directTotal =
+            sumObj?.total_active_users ??
+            sumObj?.active_users_total ??
+            sumObj?.total_users ??
+            sumObj?.active_users ??
+            sumObj?.dau ??
+            root?.total_active_users ??
+            root?.active_users;
+          if (directTotal !== undefined && directTotal !== null && Number.isFinite(Number(directTotal))) {
+            todayActiveUsersCount = Math.max(0, Number(directTotal));
+          } else if (
+            sumObj?.customer_active !== undefined ||
+            sumObj?.merchant_active !== undefined ||
+            sumObj?.rider_active !== undefined
+          ) {
+            todayActiveUsersCount =
+              (Number(sumObj?.customer_active) || 0) +
+              (Number(sumObj?.merchant_active) || 0) +
+              (Number(sumObj?.rider_active) || 0);
+          }
+        }
       } catch (opsErr) {
-        console.warn('Error loading topup/refund/SOS counts in admin:', opsErr);
+        console.warn('Error loading topup/refund/SOS/DAU counts in admin:', opsErr);
       }
 
       // Check and trigger notifications for expired rider documents
@@ -607,6 +644,7 @@ export default function AdminDashboardScreen() {
       }
 
       setStats({
+        today_active_users: todayActiveUsersCount,
         today_orders: todayOrders.length,
         today_gmv: todayGmv,
         today_revenue: todayRevenue,
@@ -1012,6 +1050,11 @@ export default function AdminDashboardScreen() {
 
   const livePlatformSettings = PlatformSettingsService.getSettingsSync();
   const isSuperAdmin = adminAccess?.sub_role === 'super_admin';
+  const canViewCommunitySos =
+    isSuperAdmin ||
+    adminAccess?.sub_role === 'verifier' ||
+    adminAccess?.sub_role === 'support' ||
+    adminAccess?.sub_role === 'area_supervisor';
   const totalVerifyPending =
     (canVerify
       ? pendingMerchantsCount +
@@ -1034,12 +1077,34 @@ export default function AdminDashboardScreen() {
     ...(isSuperAdmin
       ? [
           {
+            id: 'hq',
+            label: 'สำนักงานใหญ่ AI (HQ)',
+            icon: 'home' as TabIconName,
+            iconColor: '#B45309',
+            tileBg: '#FEF9C3',
+            onPress: () => router.push('/(admin)/hq' as any),
+          },
+          {
             id: 'shareholders-report',
             label: 'รายงานผู้ถือหุ้น',
             icon: 'shareholders' as TabIconName,
             iconColor: '#B45309',
             tileBg: '#FEF9C3',
             onPress: () => router.push('/(admin)/investors-manage' as any),
+          },
+        ]
+      : []),
+    ...(canViewCommunitySos
+      ? [
+          {
+            id: 'community-sos',
+            label: 'ศูนย์ SOS & ชุมชน',
+            icon: 'shield' as TabIconName,
+            iconColor: '#DC2626',
+            tileBg: '#FEE2E2',
+            badgeText: openSosCount > 0 ? String(openSosCount) : undefined,
+            badgeColor: MERCHANT_COLORS.red,
+            onPress: () => router.push('/(admin)/community-sos' as any),
           },
         ]
       : []),
@@ -1397,17 +1462,23 @@ export default function AdminDashboardScreen() {
               <TouchableOpacity
                 style={styles.hubMorningCol}
                 onPress={() => {
-                  setMapTab('all');
-                  setShowMapModal(true);
+                  if (canAppUsage) {
+                    router.push('/(admin)/app-usage' as any);
+                  } else {
+                    setMapTab('all');
+                    setShowMapModal(true);
+                  }
                 }}
                 activeOpacity={0.8}
               >
-                <Text style={styles.hubMorningLabel}>ยอดเข้าใช้งาน</Text>
+                <Text style={styles.hubMorningLabel}>ยอดเข้าใช้งานวันนี้</Text>
                 <Text style={styles.hubMorningVal}>
-                  {openShopsCount} <Text style={styles.hubMorningUnit}>ร้าน</Text> •{' '}
-                  {onlineRidersCount} <Text style={styles.hubMorningUnit}>ไรเดอร์</Text>
+                  {Number(stats.today_active_users || 0).toLocaleString()}{' '}
+                  <Text style={styles.hubMorningUnit}>คน</Text>
                 </Text>
-                <Text style={styles.hubMorningHint}>เปิดแผนที่ฟลีทสด ›</Text>
+                <Text style={styles.hubMorningHint}>
+                  เปิด {openShopsCount} ร้าน • ออนไลน์ {onlineRidersCount} ไรเดอร์ ›
+                </Text>
               </TouchableOpacity>
 
               <TouchableOpacity
@@ -1966,24 +2037,38 @@ export default function AdminDashboardScreen() {
               </View>
             )}
 
-            {/* Quick Template Chips */}
-            <Text style={styles.quickChipTitle}>⚡ ข้อความด่วนสำเร็จรูป (คลิกเพื่อเลือก):</Text>
-            <View style={styles.chipRow}>
-              {[
-                '🚀 มีออเดอร์หนาแน่นในโซนคุณ กรุณาสแตนด์บายรับงาน',
-                '📍 ลูกค้าสอบถามตำแหน่งจัดส่ง กำลังรอนำส่งอาหารครับ',
-                '⚠️ สภาพอากาศมีฝนตก โปรดขับขี่ด้วยความระมัดระวัง',
-                '🏪 ร้านค้าเตรียมอาหารพร้อมแล้ว สามารถเข้ารับได้ทันที',
-                '🎉 ทำรอบได้ตามเป้าหมายโบนัสแล้ว ยอดเยี่ยมมากครับ!',
-              ].map((tmpl, idx) => (
-                <TouchableOpacity
-                  key={idx}
-                  style={styles.quickChip}
-                  onPress={() => setMessageText(tmpl)}
-                >
-                  <Text style={styles.quickChipText}>{tmpl}</Text>
-                </TouchableOpacity>
-              ))}
+            {/* Quick Template Dropdown (Founder Rule #53: >= 5 options MUST use CompactSelectDropdown) */}
+            <View style={{ marginBottom: 12 }}>
+              <CompactSelectDropdown
+                label="⚡ ข้อความด่วนสำเร็จรูป (เลือกเพื่อเติมข้อความ):"
+                title="เลือกข้อความด่วนส่งหาไรเดอร์"
+                placeholder="แตะเพื่อเลือกข้อความด่วนสำเร็จรูป..."
+                prefixIcon="⚡"
+                value={messageText}
+                options={[
+                  {
+                    label: '🚀 มีออเดอร์หนาแน่นในโซนคุณ กรุณาสแตนด์บายรับงาน',
+                    value: '🚀 มีออเดอร์หนาแน่นในโซนคุณ กรุณาสแตนด์บายรับงาน',
+                  },
+                  {
+                    label: '📍 ลูกค้าสอบถามตำแหน่งจัดส่ง กำลังรอนำส่งอาหารครับ',
+                    value: '📍 ลูกค้าสอบถามตำแหน่งจัดส่ง กำลังรอนำส่งอาหารครับ',
+                  },
+                  {
+                    label: '⚠️ สภาพอากาศมีฝนตก โปรดขับขี่ด้วยความระมัดระวัง',
+                    value: '⚠️ สภาพอากาศมีฝนตก โปรดขับขี่ด้วยความระมัดระวัง',
+                  },
+                  {
+                    label: '🏪 ร้านค้าเตรียมอาหารพร้อมแล้ว สามารถเข้ารับได้ทันที',
+                    value: '🏪 ร้านค้าเตรียมอาหารพร้อมแล้ว สามารถเข้ารับได้ทันที',
+                  },
+                  {
+                    label: '🎉 ทำรอบได้ตามเป้าหมายโบนัสแล้ว ยอดเยี่ยมมากครับ!',
+                    value: '🎉 ทำรอบได้ตามเป้าหมายโบนัสแล้ว ยอดเยี่ยมมากครับ!',
+                  },
+                ]}
+                onSelect={(val) => setMessageText(String(val))}
+              />
             </View>
 
             {/* Custom Input */}

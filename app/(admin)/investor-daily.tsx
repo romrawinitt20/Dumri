@@ -9,7 +9,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useAuth } from '../../src/context/AuthContext';
 import { DumriHeaderLogo } from '../../src/components/DumriBrandHeader';
 import { InvestorPeriodBar } from '../../src/components/InvestorPeriodBar';
@@ -26,9 +26,20 @@ import {
 
 export default function InvestorDailyReportScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ previewUserId?: string }>();
+  const rawPreviewId = Array.isArray(params.previewUserId)
+    ? params.previewUserId[0]
+    : params.previewUserId;
+  const previewUserId =
+    rawPreviewId && Number.isFinite(Number(rawPreviewId)) && Number(rawPreviewId) > 0
+      ? Number(rawPreviewId)
+      : undefined;
+  const previewQuery = previewUserId ? `?previewUserId=${previewUserId}` : '';
+
   const { adminAccess, adminAccessLoading, signOut } = useAuth();
+  const isSuperAdmin = adminAccess?.sub_role === 'super_admin';
   const isAuthorizedInvestorView =
-    adminAccess?.sub_role === 'investor' || adminAccess?.sub_role === 'super_admin';
+    adminAccess?.sub_role === 'investor' || isSuperAdmin;
 
   useEffect(() => {
     if (!adminAccessLoading && !isAuthorizedInvestorView) {
@@ -54,6 +65,7 @@ export default function InvestorDailyReportScreen() {
           period,
           year,
           month,
+          targetUserId: previewUserId,
         });
         setData(res);
       } catch (err: any) {
@@ -63,7 +75,7 @@ export default function InvestorDailyReportScreen() {
         setRefreshing(false);
       }
     },
-    [period, year, month]
+    [period, year, month, previewUserId]
   );
 
   useEffect(() => {
@@ -87,9 +99,21 @@ export default function InvestorDailyReportScreen() {
       <View style={styles.header}>
         <DumriHeaderLogo
           pageTitle="รายงานรายได้รายวัน"
-          pageSubtitle="มุมมองอ่านอย่างเดียว • คำนวณสด"
+          pageSubtitle={
+            previewUserId
+              ? `โหมดตัวอย่างผู้ถือหุ้น #${previewUserId} • คำนวณสด`
+              : 'มุมมองอ่านอย่างเดียว • คำนวณสด'
+          }
+          style={{ flex: 1 }}
         />
         <View style={styles.headerActions}>
+          <TouchableOpacity
+            style={styles.backBtn}
+            onPress={() => router.replace(`/(admin)/investor${previewQuery}` as any)}
+            activeOpacity={0.8}
+          >
+            <Text style={styles.backBtnText}>← กลับ</Text>
+          </TouchableOpacity>
           <TouchableOpacity
             style={styles.iconBtn}
             onPress={() => {
@@ -100,17 +124,45 @@ export default function InvestorDailyReportScreen() {
           >
             <WhiteRefreshIcon size={16} color="#0F172A" />
           </TouchableOpacity>
-          <TouchableOpacity
-            style={styles.logoutBtn}
-            onPress={() => {
-              void signOut().finally(() => router.replace('/admin/login' as any));
-            }}
-            activeOpacity={0.8}
-          >
-            <TabIcon name="logOut" size={14} color="#DC2626" />
-            <Text style={styles.logoutText}>ออก</Text>
-          </TouchableOpacity>
+          {isSuperAdmin && previewUserId ? (
+            <TouchableOpacity
+              style={styles.backBtn}
+              onPress={() => router.replace('/(admin)/investors-manage' as any)}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.backBtnText}>ผู้ถือหุ้นทั้งหมด</Text>
+            </TouchableOpacity>
+          ) : (
+            <TouchableOpacity
+              style={styles.logoutBtn}
+              onPress={() => {
+                void signOut().finally(() => router.replace('/admin/login' as any));
+              }}
+              activeOpacity={0.8}
+            >
+              <TabIcon name="logOut" size={14} color="#DC2626" />
+              <Text style={styles.logoutText}>ออก</Text>
+            </TouchableOpacity>
+          )}
         </View>
+      </View>
+
+      <View style={styles.subNavRow}>
+        <TouchableOpacity
+          style={styles.subNavPill}
+          onPress={() => router.replace(`/(admin)/investor${previewQuery}` as any)}
+        >
+          <Text style={styles.subNavPillText}>📊 แดชบอร์ดปันผล</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={[styles.subNavPill, styles.subNavPillActive]} disabled>
+          <Text style={[styles.subNavPillText, styles.subNavPillTextActive]}>📆 รายวัน</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={styles.subNavPill}
+          onPress={() => router.replace(`/(admin)/investor-summary${previewQuery}` as any)}
+        >
+          <Text style={styles.subNavPillText}>📑 สรุปรายรับ-รายจ่าย</Text>
+        </TouchableOpacity>
       </View>
 
       <ScrollView
@@ -262,6 +314,50 @@ const styles = StyleSheet.create({
     backgroundColor: '#F1F5F9',
     borderWidth: 1,
     borderColor: '#E2E8F0',
+  },
+  backBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+  },
+  backBtnText: {
+    color: '#0F172A',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  subNavRow: {
+    flexDirection: 'row',
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    backgroundColor: '#FFFFFF',
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+  },
+  subNavPill: {
+    flex: 1,
+    paddingVertical: 7,
+    paddingHorizontal: 8,
+    borderRadius: 9,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    alignItems: 'center',
+  },
+  subNavPillActive: {
+    backgroundColor: '#FACC15',
+    borderColor: '#EAB308',
+  },
+  subNavPillText: {
+    color: '#475569',
+    fontSize: 11.5,
+    fontWeight: '800',
+  },
+  subNavPillTextActive: {
+    color: '#0F172A',
   },
   logoutBtn: {
     flexDirection: 'row',

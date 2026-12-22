@@ -485,6 +485,65 @@ Deno.serve(async (req: Request) => {
     }
 
     // =========================================================================
+    // ACTION 1A: Reset/Set Password with a Cryptographically Verified Session
+    // (Used immediately after Phone SMS OTP or Email OTP verification)
+    // =========================================================================
+    if (action === "user_set_password_with_verified_session") {
+      const authHeader = req.headers.get("authorization") || req.headers.get("Authorization") || "";
+      const bearerToken = authHeader.replace(/^Bearer\s+/i, "").trim();
+      const token = String(body?.accessToken || bearerToken || "").trim();
+      const newPassword = String(body?.new_password || "").trim();
+
+      if (!token || token === anonKey) {
+        return json({ ok: false, error: "กรุณายืนยันรหัส OTP ก่อนตั้งรหัสผ่านใหม่" }, 401);
+      }
+      if (newPassword.length < 6 || newPassword.length > 128) {
+        return json({ ok: false, error: "รหัสผ่านใหม่ต้องมีความยาวอย่างน้อย 6 ตัวอักษร" }, 400);
+      }
+
+      const { data: authData, error: authErr } = await admin.auth.getUser(token);
+      if (authErr || !authData?.user) {
+        return json({ ok: false, error: "เซสชันยืนยันตัวตนหมดอายุ กรุณาขอรหัส OTP ใหม่อีกครั้ง" }, 401);
+      }
+
+      const verifiedAuthUid = authData.user.id;
+      const { data: dbUser } = await admin
+        .from("users")
+        .select("id, auth_uid, role, status, phone, email")
+        .eq("auth_uid", verifiedAuthUid)
+        .maybeSingle();
+
+      if (!dbUser) {
+        return json({ ok: false, error: "ไม่พบบัญชีผู้ใช้ที่ผูกกับการยืนยันตัวตนนี้" }, 404);
+      }
+      if (dbUser.status === "banned" || dbUser.status === "suspended") {
+        return json({ ok: false, error: "บัญชีนี้ถูกระงับสิทธิ์การใช้งาน ไม่สามารถเปลี่ยนรหัสผ่านได้" }, 403);
+      }
+
+      const { error: setHashErr } = await admin.rpc("fn_service_set_user_password", {
+        p_user_id: dbUser.id,
+        p_password: newPassword,
+      });
+      if (setHashErr) {
+        return json({ ok: false, error: setHashErr.message || "ไม่สามารถบันทึกรหัสผ่านใหม่ได้" }, 400);
+      }
+
+      const { error: updAuthErr } = await admin.auth.admin.updateUserById(verifiedAuthUid, {
+        password: newPassword,
+      });
+      if (updAuthErr) {
+        return json({ ok: false, error: `อัปเดตรหัสผ่านระบบยืนยันตัวตนไม่สำเร็จ: ${updAuthErr.message}` }, 400);
+      }
+
+      return json({
+        ok: true,
+        user_id: dbUser.id,
+        role: dbUser.role,
+        message: "เปลี่ยนรหัสผ่านใหม่เรียบร้อยแล้ว สามารถเข้าสู่ระบบด้วยรหัสผ่านใหม่ได้ทันที",
+      });
+    }
+
+    // =========================================================================
     // ACTION 1B: Sync & Isolate Google / Facebook / SMS OAuth Sessions Across Apps
     // =========================================================================
     if (action === "sync_oauth_user") {

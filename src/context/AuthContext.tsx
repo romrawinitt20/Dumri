@@ -622,6 +622,53 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!cleanId) {
       throw new Error('กรุณาระบุเบอร์โทรศัพท์หรืออีเมลที่ใช้ลงทะเบียน');
     }
+
+    const { data: sessData } = await supabase.auth.getSession();
+    const activeAccessToken = sessData?.session?.access_token;
+    const hasVerifiedSession = Boolean(
+      activeAccessToken && !activeAccessToken.startsWith('token-')
+    );
+
+    if (hasVerifiedSession && cleanPass) {
+      if (cleanPass.length < 6) {
+        throw new Error('กรุณากำหนดรหัสผ่านใหม่อย่างน้อย 6 ตัวอักษร');
+      }
+
+      const targetRole = isSingleRoleApp
+        ? getDefaultRoleForCurrentApp()
+        : profile?.role || null;
+
+      const { data: fnRes, error: fnErr } = await supabase.functions.invoke('dumri-admin-auth', {
+        body: {
+          action: 'user_set_password_with_verified_session',
+          new_password: cleanPass,
+          identifier: cleanId,
+          role: targetRole,
+        },
+        headers: {
+          Authorization: `Bearer ${activeAccessToken}`,
+        },
+      });
+
+      if (fnErr || (fnRes && fnRes.ok === false)) {
+        throw new Error(
+          fnRes?.error ||
+            fnRes?.message ||
+            fnErr?.message ||
+            'ไม่สามารถบันทึกรหัสผ่านใหม่ได้ กรุณาลองใหม่อีกครั้ง'
+        );
+      }
+
+      await supabase.auth.updateUser({ password: cleanPass }).catch(() => {});
+
+      return {
+        success: true,
+        message:
+          fnRes?.message ||
+          'ตั้งรหัสผ่านใหม่เรียบร้อยแล้ว สามารถเข้าสู่ระบบด้วยรหัสผ่านใหม่ได้ทันที',
+      };
+    }
+
     if (!cleanId.includes('@')) {
       throw new Error(
         'เพื่อความปลอดภัย ระบบปิดการรีเซ็ตรหัสผ่านด้วยเบอร์โทรโดยตรง กรุณาเข้าสู่ระบบด้วยรหัส OTP หรือติดต่อแอดมิน DUMRI'

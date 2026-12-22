@@ -67,9 +67,13 @@ import {
   type SystemFinancialSummary,
   type SystemExpenseItem,
 } from '../../src/services/systemExpenseService';
+import { PlatformFinanceService } from '../../src/services/platformFinanceService';
 import { SystemExpenseEditorModal } from '../../src/components/SystemExpenseEditorModal';
 import {
+  computeSystemExpenseTotals,
   formatSignedBaht,
+  isDateInExpensePeriod,
+  isOrderCountedInRealizedSystemFinance,
   type SystemOperatingExpenseRecord,
 } from '../../src/utils/systemExpenseRules';
 import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
@@ -149,19 +153,24 @@ export default function AdminVerifyScreen() {
     ? 'slips'
     : canApproveWithdrawals
     ? 'withdrawals'
+    : canViewLedger
+    ? 'expenses'
     : 'merchants';
 
-  // Determine initial tab from query parameter
-  const resolveInitialTab = (): VerifyTab => {
-    if (requestedTab === 'merchants' && canVerifyEntities) return 'merchants';
-    if (requestedTab === 'riders' && canVerifyEntities) return 'riders';
-    if (requestedTab === 'merchant_edits' && canSeeEditRequests) return 'merchant_edits';
-    if (requestedTab === 'rider_edits' && canSeeEditRequests) return 'rider_edits';
-    if (requestedTab === 'withdrawals' && canApproveWithdrawals) return 'withdrawals';
-    if (requestedTab === 'slips' && canSeeSlips) return 'slips';
-    if (requestedTab === 'users' && canVerifyEntities) return 'merchants';
+  // Determine initial tab from query parameter (supports ?tab=expenses)
+  const parseTabParam = (rawTab?: string): VerifyTab => {
+    if (rawTab === 'merchants' && canVerifyEntities) return 'merchants';
+    if (rawTab === 'riders' && canVerifyEntities) return 'riders';
+    if (rawTab === 'merchant_edits' && canSeeEditRequests) return 'merchant_edits';
+    if (rawTab === 'rider_edits' && canSeeEditRequests) return 'rider_edits';
+    if (rawTab === 'withdrawals' && canApproveWithdrawals) return 'withdrawals';
+    if (rawTab === 'expenses' && canViewLedger) return 'expenses';
+    if (rawTab === 'slips' && canSeeSlips) return 'slips';
+    if (rawTab === 'users' && canVerifyEntities) return 'merchants';
     return fallbackVerifyTab;
   };
+
+  const resolveInitialTab = (): VerifyTab => parseTabParam(requestedTab);
 
   const [activeTab, setActiveTab] = useState<VerifyTab>(resolveInitialTab());
   const [pendingPayments, setPendingPayments] = useState<PendingPayment[]>([]);
@@ -280,17 +289,165 @@ export default function AdminVerifyScreen() {
   const [expenseSourceFilter, setExpenseSourceFilter] = useState<'all' | 'manual_operating' | 'auto'>('all');
   const [deletingExpenseId, setDeletingExpenseId] = useState<number | null>(null);
 
+  const fetchReconciledExpensesSummary = useCallback(
+    async (
+      targetPeriod: 'today' | '7days' | 'month' | 'all'
+    ): Promise<SystemFinancialSummary> => {
+      const toBangkokYmd = (iso?: string | null): string => {
+        const ms = iso ? new Date(iso).getTime() : NaN;
+        if (!Number.isFinite(ms)) return '';
+        const shifted = new Date(ms + 7 * 3600 * 1000);
+        const y = shifted.getUTCFullYear();
+        const m = String(shifted.getUTCMonth() + 1).padStart(2, '0');
+        const d = String(shifted.getUTCDate()).padStart(2, '0');
+        return `${y}-${m}-${d}`;
+      };
+
+      const [baseSummary, vatPolicy, ordersRes, opExRes, claimsRes, wdRes] = await Promise.all([
+        SystemExpenseService.getRealSystemExpenses(targetPeriod),
+        PlatformFinanceService.getVatPolicy(),
+        supabase
+          .from('orders')
+          .select(
+            'id, status, service_type, delivery_mode, payment_method, payment_status, gp_excluded, gp_exclusion_reason, subtotal, delivery_fee, platform_fee, merchant_platform_fee, gp_percent, gp_amount, merchant_payout, rider_payout, delivered_at, placed_at, created_at'
+          )
+          .eq('status', 'delivered')
+          .limit(5000),
+        supabase
+          .from('system_operating_expenses')
+          .select('id, amount, status, expense_date')
+          .limit(2000),
+        supabase
+          .from('platform_claim_payouts')
+          .select('*')
+          .eq('status', 'credited')
+          .limit(2000),
+        supabase
+          .from('withdrawal_requests')
+          .select('id, amount, status, completed_at, created_at')
+          .eq('status', 'completed')
+          .limit(2000),
+      ]);
+
+      if (ordersRes.error || opExRes.error) {
+        return baseSummary;
+      }
+
+      const nowDate = new Date();
+      const validOrders = (ordersRes.data || []).filter((o: any) => {
+        if (!isOrderCountedInRealizedSystemFinance(o)) return false;
+        const ymd = toBangkokYmd(o.delivered_at || o.placed_at || o.created_at);
+        return ymd ? isDateInExpensePeriod(ymd, targetPeriod, nowDate) : targetPeriod === 'all';
+      });
+
+      let riderPayouts = 0;
+      let merchantPayouts = 0;
+      let gpRevenue = 0;
+      let customerFees = 0;
+      let merchantFees = 0;
+
+      validOrders.forEach((o: any) => {
+        const isPickup = o.delivery_mode === 'pickup';
+        const isRide = o.service_type === 'ride';
+        const sub = isRide ? 0 : Math.max(0, Number(o.subtotal) || 0);
+        const gpPct =
+          o.gp_percent !== null && o.gp_percent !== undefined
+            ? Number(o.gp_percent)
+            : isRide
+              ? 0
+              : 5;
+        const gp =
+          o.gp_amount !== null && o.gp_amount !== undefined
+            ? Math.max(0, Number(o.gp_amount) || 0)
+            : Number(((sub * gpPct) / 100).toFixed(2));
+        const cFee =
+          o.platform_fee !== null && o.platform_fee !== undefined
+            ? Math.max(0, Number(o.platform_fee) || 0)
+            : 0;
+        const mFee = isRide
+          ? 0
+          : o.merchant_platform_fee !== null && o.merchant_platform_fee !== undefined
+            ? Math.max(0, Number(o.merchant_platform_fee) || 0)
+            : 0;
+        const mPay = isRide
+          ? 0
+          : o.merchant_payout !== null && o.merchant_payout !== undefined
+            ? Math.max(0, Number(o.merchant_payout) || 0)
+            : Math.max(0, Number((sub - gp - mFee).toFixed(2)));
+        const rPay = isPickup
+          ? 0
+          : o.rider_payout !== null && o.rider_payout !== undefined
+            ? Math.max(0, Number(o.rider_payout) || 0)
+            : Math.max(0, Number(o.delivery_fee) || 0);
+
+        riderPayouts += rPay;
+        merchantPayouts += mPay;
+        gpRevenue += gp;
+        customerFees += cFee;
+        merchantFees += mFee;
+      });
+
+      const periodOpEx = (opExRes.data || []).filter((e: any) =>
+        isDateInExpensePeriod(String(e.expense_date || ''), targetPeriod, nowDate)
+      );
+
+      let claimsLossTotal = 0;
+      if (!claimsRes.error && Array.isArray(claimsRes.data)) {
+        claimsRes.data.forEach((c: any) => {
+          const ymd = toBangkokYmd(c.credited_at || c.paid_at || c.created_at);
+          if (!ymd || isDateInExpensePeriod(ymd, targetPeriod, nowDate)) {
+            claimsLossTotal += Math.max(
+              0,
+              Number(c.platform_absorbed_amount ?? c.payout_amount ?? c.amount) || 0
+            );
+          }
+        });
+      }
+
+      let withdrawalsPaid = baseSummary.totalWithdrawalsPaid || 0;
+      if (!wdRes.error && Array.isArray(wdRes.data)) {
+        withdrawalsPaid = wdRes.data
+          .filter((w: any) => {
+            const ymd = toBangkokYmd(w.completed_at || w.created_at);
+            return !ymd || isDateInExpensePeriod(ymd, targetPeriod, nowDate);
+          })
+          .reduce((sum: number, w: any) => sum + Math.max(0, Number(w.amount) || 0), 0);
+      }
+
+      const reconciled = computeSystemExpenseTotals({
+        riderPayouts,
+        merchantPayouts,
+        withdrawalsPaid,
+        platformRevenue: gpRevenue + customerFees + merchantFees,
+        gpRevenue,
+        customerFees,
+        merchantFees,
+        operatingExpenses: periodOpEx,
+        vatMode: vatPolicy.vat_mode,
+        vatRatePercent: vatPolicy.vat_rate_percent,
+        claimsLossTotal,
+      });
+
+      return {
+        ...baseSummary,
+        ...reconciled,
+        totalCompletedOrders: validOrders.length,
+      } as SystemFinancialSummary;
+    },
+    []
+  );
+
   const reloadExpenses = useCallback(
     async (targetPeriod: 'today' | '7days' | 'month' | 'all' = expensePeriod) => {
       setLoadingExpenses(true);
       try {
-        const s = await SystemExpenseService.getRealSystemExpenses(targetPeriod);
+        const s = await fetchReconciledExpensesSummary(targetPeriod);
         setFinancialSummary(s);
       } finally {
         setLoadingExpenses(false);
       }
     },
-    [expensePeriod]
+    [expensePeriod, fetchReconciledExpensesSummary]
   );
 
   const openCreateExpenseModal = useCallback(() => {
@@ -481,28 +638,14 @@ export default function AdminVerifyScreen() {
   }, [generateFinancialReportText]);
 
   useEffect(() => {
-    if (adminAccess && !canVerifyEntities && !canApproveWithdrawals && !canSeeSlips) {
+    if (adminAccess && !canVerifyEntities && !canApproveWithdrawals && !canSeeSlips && !canViewLedger) {
       router.replace(getDefaultAdminRoute(adminAccess) as any);
     }
-  }, [adminAccess, canVerifyEntities, canApproveWithdrawals, canSeeSlips, router]);
+  }, [adminAccess, canVerifyEntities, canApproveWithdrawals, canSeeSlips, canViewLedger, router]);
 
   useEffect(() => {
     if (requestedTab) {
-      if (requestedTab === 'merchants') {
-        setActiveTab(canVerifyEntities ? 'merchants' : fallbackVerifyTab);
-      } else if (requestedTab === 'riders') {
-        setActiveTab(canVerifyEntities ? 'riders' : fallbackVerifyTab);
-      } else if (requestedTab === 'merchant_edits') {
-        setActiveTab(canSeeEditRequests ? 'merchant_edits' : fallbackVerifyTab);
-      } else if (requestedTab === 'rider_edits') {
-        setActiveTab(canSeeEditRequests ? 'rider_edits' : fallbackVerifyTab);
-      } else if (requestedTab === 'withdrawals') {
-        setActiveTab(canApproveWithdrawals ? 'withdrawals' : fallbackVerifyTab);
-      } else if (requestedTab === 'slips') {
-        setActiveTab(canSeeSlips ? 'slips' : fallbackVerifyTab);
-      } else if (requestedTab === 'users') {
-        setActiveTab(canVerifyEntities ? 'merchants' : fallbackVerifyTab);
-      }
+      setActiveTab(parseTabParam(requestedTab));
       return;
     }
     if (!canVerifyEntities && (activeTab === 'merchants' || activeTab === 'riders')) {
@@ -514,6 +657,7 @@ export default function AdminVerifyScreen() {
     canApproveWithdrawals,
     canSeeSlips,
     canSeeEditRequests,
+    canViewLedger,
     fallbackVerifyTab,
     activeTab,
   ]);
@@ -589,13 +733,22 @@ export default function AdminVerifyScreen() {
 
         if (activeTab === 'expenses') return;
 
-        const keys = verifySnapshot.keysByTab[activeTab] || [];
-        const unseenForTab = verifySnapshot.unseenByTab[activeTab] || 0;
+        const baseKeys = verifySnapshot.keysByTab[activeTab] || [];
+        const laundrySlipKeys =
+          activeTab === 'slips'
+            ? pendingLaundrySlips.map((lo) => `laundry_slip:${lo.id}`)
+            : [];
+        const keys = [...baseKeys, ...laundrySlipKeys];
+        const unseenLaundryForTab =
+          activeTab === 'slips'
+            ? laundrySlipKeys.filter((k) => !verifySnapshot.seenKeys.has(k)).length
+            : 0;
+        const unseenForTab = (verifySnapshot.unseenByTab[activeTab] || 0) + unseenLaundryForTab;
         if (keys.length > 0 && unseenForTab > 0) {
           await AdminAttentionService.markVerifyTabSeen(adminAccess, keys);
           if (!cancelled) {
             setVerifySnapshot((prev) => {
-              if (!prev || prev.unseenByTab[activeTab] === 0) return prev;
+              if (!prev) return prev;
               const clearedCount = prev.unseenByTab[activeTab] || 0;
               const nextSeen = new Set(prev.seenKeys);
               keys.forEach((k) => nextSeen.add(k));
@@ -701,7 +854,7 @@ export default function AdminVerifyScreen() {
       setPendingRiderEdits(canSeeEditRequests ? snap.itemsByTab.rider_edits : []);
       if (canViewLedger) {
         try {
-          const expSummary = await SystemExpenseService.getRealSystemExpenses(expensePeriod);
+          const expSummary = await fetchReconciledExpensesSummary(expensePeriod);
           setFinancialSummary(expSummary);
         } catch (e) {
           console.warn('Expense summary load note:', e);
@@ -1380,8 +1533,14 @@ export default function AdminVerifyScreen() {
     }
   };
 
+  const unseenLaundrySlipsCount = pendingLaundrySlips.filter(
+    (lo) => !verifySnapshot?.seenKeys?.has(`laundry_slip:${lo.id}`)
+  ).length;
+  const totalUnseenWithLaundry = (verifySnapshot?.unseenTotal ?? 0) + unseenLaundrySlipsCount;
+
   const renderTabUnseenBadge = (tabKey: VerifyCategoryKey) => {
-    const count = verifySnapshot?.unseenByTab?.[tabKey] ?? 0;
+    const baseCount = verifySnapshot?.unseenByTab?.[tabKey] ?? 0;
+    const count = tabKey === 'slips' ? baseCount + unseenLaundrySlipsCount : baseCount;
     if (count <= 0) return null;
     return (
       <View
@@ -1402,7 +1561,7 @@ export default function AdminVerifyScreen() {
     );
   };
 
-  if (!canVerifyEntities && !canApproveWithdrawals && !canSeeSlips) {
+  if (!canVerifyEntities && !canApproveWithdrawals && !canSeeSlips && !canViewLedger) {
     return (
       <SafeAreaView edges={['top']} style={styles.safeContainer}>
         <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 28, gap: 12 }}>
@@ -1434,13 +1593,21 @@ export default function AdminVerifyScreen() {
           style={{ flex: 1 }}
         />
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          {verifySnapshot && verifySnapshot.unseenTotal > 0 && (
+          {verifySnapshot && totalUnseenWithLaundry > 0 && (
             <TouchableOpacity
-              onPress={handleMarkAllVerifySeen}
+              onPress={async () => {
+                if (adminAccess && pendingLaundrySlips.length > 0) {
+                  await AdminAttentionService.markVerifyTabSeen(
+                    adminAccess,
+                    pendingLaundrySlips.map((lo) => `laundry_slip:${lo.id}`)
+                  ).catch(() => {});
+                }
+                await handleMarkAllVerifySeen();
+              }}
               style={styles.markAllReadBtn}
               activeOpacity={0.8}
             >
-              <Text style={styles.markAllReadBtnText}>✓ อ่านแล้ว ({verifySnapshot.unseenTotal})</Text>
+              <Text style={styles.markAllReadBtnText}>✓ อ่านแล้ว ({totalUnseenWithLaundry})</Text>
             </TouchableOpacity>
           )}
           <TouchableOpacity
@@ -1518,8 +1685,8 @@ export default function AdminVerifyScreen() {
             compact
             summaryText={
               zoneFilter.mode === 'all'
-                ? `ทุกโซน • ร้านรออนุมัติ ${pendingMerchants.length} • ไรเดอร์ ${pendingRiders.length} • ถอนเงิน ${pendingWithdrawals.length}`
-                : `เฉพาะ ${zoneFilter.label} • ร้าน ${pendingMerchants.length} • ไรเดอร์ ${pendingRiders.length} • ถอนเงิน ${pendingWithdrawals.length}`
+                ? `ทุกโซน • ร้านรออนุมัติ ${pendingMerchants.length} • ไรเดอร์ ${pendingRiders.length} • ถอนเงิน ${pendingWithdrawals.length} • สลิป ${pendingPayments.length + pendingLaundrySlips.length}`
+                : `เฉพาะ ${zoneFilter.label} • ร้าน ${pendingMerchants.length} • ไรเดอร์ ${pendingRiders.length} • ถอนเงิน ${pendingWithdrawals.length} • สลิป ${pendingPayments.length + pendingLaundrySlips.length}`
             }
           />
         </View>
@@ -1648,7 +1815,7 @@ export default function AdminVerifyScreen() {
               style={[styles.tabBtn, activeTab === 'expenses' && styles.tabBtnActive]}
               onPress={() => {
                 setActiveTab('expenses');
-                SystemExpenseService.getRealSystemExpenses(expensePeriod).then(setFinancialSummary);
+                void reloadExpenses(expensePeriod);
               }}
               activeOpacity={0.8}
             >
@@ -2939,13 +3106,18 @@ export default function AdminVerifyScreen() {
                   </View>
 
                   <View style={styles.kpiCard}>
-                    <Text style={styles.kpiLabel}>⚙️ ต้นทุนระบบที่บันทึกจริง (จ่ายแล้ว + รอจ่าย)</Text>
+                    <Text style={styles.kpiLabel}>⚙️ ต้นทุนระบบที่จ่ายจริงแล้ว (Paid Operating Expenses)</Text>
                     <Text style={styles.kpiValueOrange}>
                       ฿{financialSummary ? financialSummary.totalOperatingBilledCosts.toLocaleString('en-US', { minimumFractionDigits: 2 }) : '0.00'}
                     </Text>
                     <Text style={styles.kpiSub}>
-                      เงินเดือนพนักงาน/แอดมิน, ค่าเซิร์ฟเวอร์, Maps, Store, SMS OTP และต้นทุนอื่นๆ จากตารางจริง (คำนวณรายรับ-รายจ่ายและปันผลอัตโนมัติ)
+                      หักเฉพาะรายการสถานะ "จ่ายจริงแล้ว" (เงินเดือนพนักงาน/แอดมิน, ค่าเซิร์ฟเวอร์, Maps, Store, SMS OTP และต้นทุนอื่นๆ) ตรงกับหน้าบัญชี & รายงานผู้ถือหุ้น
                     </Text>
+                    {((financialSummary as any)?.totalPendingOperatingCosts ?? 0) > 0 && (
+                      <Text style={[styles.kpiSub, { color: '#B45309', fontWeight: '700', marginTop: 2 }]}>
+                        • มีบิลรอจ่าย (Pending): ฿{Number((financialSummary as any).totalPendingOperatingCosts).toLocaleString('en-US', { minimumFractionDigits: 2 })} (ยังไม่หักจากกำไรจนกว่าจะจ่ายจริง)
+                      </Text>
+                    )}
                     {(financialSummary?.totalPlannedOperatingCosts ?? 0) > 0 && (
                       <Text style={[styles.kpiSub, { color: '#475569', fontWeight: '700', marginTop: 2 }]}>
                         • แผนงบประมาณยังไม่จ่าย: ฿{financialSummary!.totalPlannedOperatingCosts.toLocaleString('en-US', { minimumFractionDigits: 2 })} (ยังไม่หักจากกำไร)
@@ -2958,7 +3130,23 @@ export default function AdminVerifyScreen() {
                     <Text style={styles.kpiValueGreen}>
                       ฿{financialSummary ? financialSummary.totalPlatformRevenue.toLocaleString('en-US', { minimumFractionDigits: 2 }) : '0.00'}
                     </Text>
-                    <Text style={styles.kpiSub}>
+                    {(((financialSummary as any)?.vatAmount ?? 0) > 0 || ((financialSummary as any)?.claimsLossTotal ?? 0) > 0) && (
+                      <Text style={styles.kpiSub}>
+                        รายรับหลังแยก VAT: ฿{Number((financialSummary as any)?.revenueExVat ?? financialSummary?.totalPlatformRevenue ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                        {((financialSummary as any)?.claimsLossTotal ?? 0) > 0
+                          ? ` • หักเคลมที่แอปแบกรับ: -฿${Number((financialSummary as any).claimsLossTotal).toLocaleString('en-US', { minimumFractionDigits: 2 })}`
+                          : ''}
+                      </Text>
+                    )}
+                    <Text
+                      style={[
+                        styles.kpiSub,
+                        {
+                          fontWeight: '800',
+                          color: (financialSummary?.netOperatingBalance ?? 0) < 0 ? '#DC2626' : '#15803D',
+                        },
+                      ]}
+                    >
                       กำไรสุทธิคงเหลือระบบ: {formatSignedBaht(financialSummary?.netOperatingBalance ?? 0)}
                     </Text>
                   </View>

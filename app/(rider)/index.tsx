@@ -152,6 +152,22 @@ export default function RiderHomeScreen() {
         DemoStore.getRiderReviewSummary(riderId)
           .then((rev) => setRiderReview({ average: rev.average, count: rev.count }))
           .catch(() => {});
+        RiderProfileService.getRiderProfile(riderId)
+          .then((res) => {
+            if (res?.profile) {
+              setRiderProfile(res.profile);
+              const dual =
+                res.profile.vehicle_type === 'dual' ||
+                Boolean(res.profile.motorcycle_plate && res.profile.car_plate);
+              const mode: 'motorcycle' | 'car' =
+                res.profile.active_vehicle_type === 'car' ||
+                (!dual && res.profile.vehicle_type === 'car')
+                  ? 'car'
+                  : 'motorcycle';
+              setActiveVehicle(mode);
+            }
+          })
+          .catch(() => {});
         void refreshCreditSnapshot();
       }
     }, [riderId, refreshCreditSnapshot])
@@ -177,6 +193,22 @@ export default function RiderHomeScreen() {
     [activeRiderOrders, laundryActiveLegs]
   );
 
+  const isDualVehicleRider =
+    riderProfile?.vehicle_type === 'dual' ||
+    Boolean(riderProfile?.motorcycle_plate && riderProfile?.car_plate);
+  const activeVehicleMode: 'motorcycle' | 'car' =
+    riderProfile?.active_vehicle_type === 'car' ||
+    (!isDualVehicleRider && riderProfile?.vehicle_type === 'car')
+      ? 'car'
+      : 'motorcycle';
+  const activeVehicleModeRef = useRef<'motorcycle' | 'car'>(activeVehicleMode);
+  activeVehicleModeRef.current = activeVehicleMode;
+
+  const activeOrders = activeRiderOrders;
+  const myLaundryJobs = laundryActiveLegs;
+  const totalActiveWorkloadCount =
+    Math.max(activeJobsCount, activeOrders.length) + myLaundryJobs.length;
+
   useEffect(() => {
     const fetchProfile = async () => {
       if (!riderId) return;
@@ -184,13 +216,14 @@ export default function RiderHomeScreen() {
         const res = await RiderProfileService.getRiderProfile(riderId);
         const p = res.profile;
         setRiderProfile(p);
-        if (p?.active_vehicle_type) {
-          setActiveVehicle(p.active_vehicle_type);
-        } else if (p?.vehicle_type === 'car') {
-          setActiveVehicle('car');
-        } else {
-          setActiveVehicle('motorcycle');
-        }
+        const dual =
+          p?.vehicle_type === 'dual' || Boolean(p?.motorcycle_plate && p?.car_plate);
+        const nextMode: 'motorcycle' | 'car' =
+          p?.active_vehicle_type === 'car' || (!dual && p?.vehicle_type === 'car')
+            ? 'car'
+            : 'motorcycle';
+        activeVehicleModeRef.current = nextMode;
+        setActiveVehicle(nextMode);
       } catch (err) {
         console.warn('Load rider profile in index note:', err);
       }
@@ -199,10 +232,10 @@ export default function RiderHomeScreen() {
   }, [riderId]);
 
   const handleOpenVehicleSwitcher = () => {
-    if (activeJobsCount > 0 || activeOngoingJob) {
+    if (activeOrders.length + myLaundryJobs.length > 0 || activeJobsCount > 0 || activeOngoingJob) {
       showAlert(
         '🔒 ไม่สามารถสลับคันขับได้',
-        'ระบบล็อกเพื่อความปลอดภัยระหว่างจัดส่งออเดอร์ กรุณาส่งมอบงานปัจจุบันให้เสร็จสิ้นก่อนสลับคันขับครับ'
+        'ระบบล็อกเพื่อความปลอดภัยระหว่างจัดส่งออเดอร์หรือรับ-ส่งผ้าซักอบ กรุณาส่งมอบงานปัจจุบันให้เสร็จสิ้นก่อนสลับคันขับครับ'
       );
       return;
     }
@@ -210,15 +243,17 @@ export default function RiderHomeScreen() {
   };
 
   const handleSwitchVehicle = async (targetType: 'motorcycle' | 'car') => {
-    if (!riderId) return;
-    if (targetType === activeVehicle) {
+    if (!riderId || switchingVehicle) return;
+    if (targetType === activeVehicleMode) {
       setShowVehicleSwitcherModal(false);
       return;
     }
-    if (activeJobsCount > 0 || activeOngoingJob) {
+    const combinedActiveCount =
+      Math.max(activeJobsCount, activeOrders.length) + myLaundryJobs.length;
+    if (combinedActiveCount > 0 || activeOngoingJob) {
       showAlert(
         '🔒 ไม่สามารถสลับคันขับได้',
-        'ระบบล็อกเพื่อความปลอดภัยระหว่างจัดส่งออเดอร์ กรุณาส่งมอบงานปัจจุบันให้เสร็จสิ้นก่อนสลับคันขับครับ'
+        'ระบบล็อกเพื่อความปลอดภัยระหว่างจัดส่งออเดอร์หรือรับ-ส่งผ้าซักอบ กรุณาส่งมอบงานปัจจุบันให้เสร็จสิ้นก่อนสลับคันขับครับ'
       );
       return;
     }
@@ -228,17 +263,19 @@ export default function RiderHomeScreen() {
       const updated = await RiderProfileService.switchActiveVehicle(
         riderId,
         targetType,
-        activeJobsCount
+        activeOrders.length + myLaundryJobs.length
       );
+      activeVehicleModeRef.current = targetType;
       setRiderProfile(updated);
       setActiveVehicle(targetType);
       setShowVehicleSwitcherModal(false);
-      await loadAvailableJobs();
+      setIncomingJobAlert(null);
+      await loadAvailableJobs(targetType);
       showAlert(
         'สลับคันขับสำเร็จ ⚡',
         targetType === 'car'
-          ? `🚗 สลับเป็น "รถยนต์: ${updated.car_model || updated.vehicle_model} (${updated.car_plate || updated.vehicle_plate})"\nพร้อมรับงานเรียกรถยนต์ และพัสดุกล่องใหญ่ เริ่มต้น 35 บาท`
-          : `🛵 สลับเป็น "รถจักรยานยนต์: ${updated.motorcycle_model || updated.vehicle_model} (${updated.motorcycle_plate || updated.vehicle_plate})"\nพร้อมรับงานส่งอาหารและพัสดุคล่องตัว เริ่มต้น 15 บาท`
+          ? `🚗 สลับเป็น "โหมดรถยนต์: ${updated.car_model || updated.vehicle_model || 'รถยนต์'} (${updated.car_plate || updated.vehicle_plate || '-'})"\nพร้อมรับงานส่งคน (รถยนต์) • พัสดุใหญ่ >20 กก. เริ่มต้น 35 บาท`
+          : `🏍️ สลับเป็น "โหมดมอเตอร์ไซค์: ${updated.motorcycle_model || updated.vehicle_model || 'มอเตอร์ไซค์'} (${updated.motorcycle_plate || updated.vehicle_plate || '-'})"\nพร้อมรับงานส่งอาหาร • ซักผ้า • พัสดุเล็ก • วิน เริ่มต้น 15 บาท`
       );
     } catch (err: any) {
       showAlert('แจ้งเตือน', err.message || 'ไม่สามารถสลับคันขับได้');
@@ -283,7 +320,29 @@ export default function RiderHomeScreen() {
   const [reportModalVisible, setReportModalVisible] = useState(false);
   const [selectedJobForReport, setSelectedJobForReport] = useState<AvailableJob | null>(null);
 
-  const isJobForMe = (order: any) => {
+  const isJobMatchingVehicleMode = useCallback(
+    (jobOrOrder: any, mode: 'motorcycle' | 'car'): boolean => {
+      const svcType = String(
+        jobOrOrder?.service_type || jobOrOrder?.order_type || 'food'
+      )
+        .trim()
+        .toLowerCase();
+      const rawVeh = String(jobOrOrder?.vehicle_type || '').trim().toLowerCase();
+      const normalizedJobVeh: 'motorcycle' | 'car' =
+        rawVeh === 'car' || rawVeh === 'รถยนต์' ? 'car' : 'motorcycle';
+
+      if (mode === 'car') {
+        // Car mode: ONLY jobs with vehicle_type === 'car'; HIDE motorcycle food delivery
+        if (svcType === 'food') return false;
+        return normalizedJobVeh === 'car';
+      }
+      // Motorcycle mode: food, laundry, and ride/parcel/mart where (job.vehicle_type || 'motorcycle') === 'motorcycle'
+      return normalizedJobVeh === 'motorcycle';
+    },
+    []
+  );
+
+  const isJobForMe = (order: any, modeOverride?: 'motorcycle' | 'car') => {
     if (!order) return false;
     if (!isScheduledOrderReadyForRiderDispatch(order, Date.now())) return false;
     if (order.delivery_mode === 'pickup') return false;
@@ -305,14 +364,14 @@ export default function RiderHomeScreen() {
 
     if (!isRiderMatched) return false;
 
-    // Vehicle compatibility check based on active vehicle
-    const oType = order.order_type || 'food';
-    const oVehicle = order.vehicle_type || 'bike';
-    if (activeVehicle === 'motorcycle' && oType === 'ride' && oVehicle === 'car') {
+    // Strict vehicle compatibility check based on activeVehicleMode
+    const effectiveMode = modeOverride ?? activeVehicleModeRef.current;
+    if (!isJobMatchingVehicleMode(order, effectiveMode)) {
       return false;
     }
 
-    if (['ride', 'mart', 'parcel'].includes(oType)) {
+    const oType = String(order.service_type || order.order_type || 'food').toLowerCase();
+    if (['ride', 'mart', 'parcel', 'express'].includes(oType)) {
       // Offered ride/express/mart order (either 'placed' or unaccepted pre-matched 'rider_assigned')
       return ['placed', 'rider_assigned'].includes(order.status);
     }
@@ -527,8 +586,10 @@ export default function RiderHomeScreen() {
     }
   };
 
-  const loadAvailableJobs = async () => {
+  const loadAvailableJobs = async (vehicleModeOverride?: 'motorcycle' | 'car') => {
     if (!riderId) return;
+    const effectiveMode: 'motorcycle' | 'car' =
+      vehicleModeOverride ?? activeVehicleModeRef.current;
     try {
       let available: AvailableJob[] = [];
       try {
@@ -564,7 +625,7 @@ export default function RiderHomeScreen() {
       const isRiderAtCapacity = totalConcurrentActiveJobs >= 3;
 
       const demoAvailable = orders
-        .filter((o) => isJobForMe(o))
+        .filter((o) => isJobForMe(o, effectiveMode))
         .map((o) => toAvailableJob(o));
 
       const ordersById = new Map(orders.map((o) => [Number(o.id), o]));
@@ -641,6 +702,9 @@ export default function RiderHomeScreen() {
         }
       });
 
+      // Strictly filter available jobs by activeVehicleMode ('car' vs 'motorcycle')
+      available = available.filter((j) => isJobMatchingVehicleMode(j, effectiveMode));
+
       // Reactive bail-out: Do not trigger component re-render if available jobs list is unchanged
       setJobs((prevJobs) => {
         if (
@@ -690,9 +754,12 @@ export default function RiderHomeScreen() {
           OrderVoiceAlertService.triggerRiderJobAlert(topJob).catch(() => {});
         }
       }
-      // Fetch open 2-leg laundry jobs (active legs already loaded above)
+      // Fetch open 2-leg laundry jobs (HIDDEN when activeVehicleMode === 'car')
       try {
-        const openLegs = isOnline ? await LaundryService.listOpenRiderLegJobs() : [];
+        const openLegs =
+          isOnline && effectiveMode === 'motorcycle'
+            ? await LaundryService.listOpenRiderLegJobs()
+            : [];
         setLaundryOpenJobs(openLegs);
       } catch (laundryErr) {
         console.warn('Laundry leg jobs load note:', laundryErr);
@@ -1165,21 +1232,21 @@ export default function RiderHomeScreen() {
 
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
             {/* Quick Switcher for Dual Riders */}
-            {riderProfile?.vehicle_type === 'dual' && (
+            {isDualVehicleRider && (
               <TouchableOpacity
                 style={styles.vehicleQuickSwitcherBtn}
                 onPress={handleOpenVehicleSwitcher}
                 activeOpacity={0.8}
               >
-                <Text style={{ fontSize: 16 }}>{activeVehicle === 'car' ? '🚗' : '🛵'}</Text>
+                <Text style={{ fontSize: 16 }}>{activeVehicleMode === 'car' ? '🚗' : '🏍️'}</Text>
                 <View style={{ maxWidth: 100 }}>
                   <Text style={styles.vehicleSwitcherType}>
-                    {activeVehicle === 'car' ? 'รถยนต์' : 'มอไซค์'}
+                    {activeVehicleMode === 'car' ? 'รถยนต์' : 'มอไซค์'}
                   </Text>
                   <Text style={styles.vehicleSwitcherPlate} numberOfLines={1}>
-                    {activeVehicle === 'car'
-                      ? (riderProfile.car_plate || '-')
-                      : (riderProfile.motorcycle_plate || riderProfile.vehicle_plate || '-')}
+                    {activeVehicleMode === 'car'
+                      ? (riderProfile?.car_plate || '-')
+                      : (riderProfile?.motorcycle_plate || riderProfile?.vehicle_plate || '-')}
                   </Text>
                 </View>
                 <Text style={styles.vehicleSwitcherArrow}>▾</Text>
@@ -1193,6 +1260,86 @@ export default function RiderHomeScreen() {
             />
           </View>
         </View>
+
+        {/* Prominent Dual-Vehicle Mode Selector Card (โหมดมอเตอร์ไซค์ vs โหมดรถยนต์) */}
+        {isDualVehicleRider && (
+          <View style={styles.dualModeCard}>
+            <View style={styles.dualModeHeaderRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.dualModeTitle}>สลับโหมดยานพาหนะรับงาน (2 คัน)</Text>
+                <Text style={styles.dualModeSub}>
+                  {totalActiveWorkloadCount > 0
+                    ? `🔒 ล็อกสลับรถชั่วคราว (มีงานกำลังดำเนินการ ${totalActiveWorkloadCount} งาน)`
+                    : 'แตะเลือกโหมดรถที่ใช้ขับจริง ระบบคัดกรองงานให้ตรงประเภทรถอัตโนมัติ'}
+                </Text>
+              </View>
+              {switchingVehicle && <ActivityIndicator size="small" color="#CA8A04" />}
+            </View>
+
+            <View style={styles.dualModeButtonsRow}>
+              <TouchableOpacity
+                style={[
+                  styles.dualModeOptionBtn,
+                  activeVehicleMode === 'motorcycle' && styles.dualModeOptionBtnActive,
+                ]}
+                onPress={() => handleSwitchVehicle('motorcycle')}
+                disabled={switchingVehicle}
+                activeOpacity={0.85}
+                accessibilityLabel="เลือกโหมดมอเตอร์ไซค์"
+              >
+                <View style={styles.dualModeTopLine}>
+                  <Text
+                    style={[
+                      styles.dualModeOptionTitle,
+                      activeVehicleMode === 'motorcycle' && styles.dualModeOptionTitleActive,
+                    ]}
+                  >
+                    🏍️ โหมดมอเตอร์ไซค์
+                  </Text>
+                  {activeVehicleMode === 'motorcycle' && (
+                    <View style={styles.dualModeActiveDot} />
+                  )}
+                </View>
+                <Text style={styles.dualModePlateText} numberOfLines={1}>
+                  ทะเบียน:{' '}
+                  {riderProfile?.motorcycle_plate || riderProfile?.vehicle_plate || 'ยังไม่ระบุ'}
+                </Text>
+                <Text style={styles.dualModeScopeText}>
+                  รับงานส่งอาหาร • ซักผ้า • พัสดุเล็ก • วิน
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[
+                  styles.dualModeOptionBtn,
+                  activeVehicleMode === 'car' && styles.dualModeOptionBtnActive,
+                ]}
+                onPress={() => handleSwitchVehicle('car')}
+                disabled={switchingVehicle}
+                activeOpacity={0.85}
+                accessibilityLabel="เลือกโหมดรถยนต์"
+              >
+                <View style={styles.dualModeTopLine}>
+                  <Text
+                    style={[
+                      styles.dualModeOptionTitle,
+                      activeVehicleMode === 'car' && styles.dualModeOptionTitleActive,
+                    ]}
+                  >
+                    🚗 โหมดรถยนต์
+                  </Text>
+                  {activeVehicleMode === 'car' && <View style={styles.dualModeActiveDot} />}
+                </View>
+                <Text style={styles.dualModePlateText} numberOfLines={1}>
+                  ทะเบียน: {riderProfile?.car_plate || 'ยังไม่ระบุ'}
+                </Text>
+                <Text style={styles.dualModeScopeText}>
+                  รับงานส่งคน (รถยนต์) • พัสดุใหญ่ &gt;20 กก.
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        )}
 
         {/* Clear Rider Guide & Cash-Job Rules Quick-Access Card */}
         <TouchableOpacity
@@ -1555,39 +1702,59 @@ export default function RiderHomeScreen() {
         )}
 
         {/* Available Jobs Section */}
-        <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>
-            รายการงานที่เปิดรับ ({jobs.length + laundryOpenJobs.length})
-          </Text>
-          <TouchableOpacity onPress={loadAvailableJobs}>
-            <Text style={styles.refreshLink}>รีเฟรชงาน</Text>
-          </TouchableOpacity>
-        </View>
+        {(() => {
+          const displayedJobs = jobs.filter((j) =>
+            isJobMatchingVehicleMode(j, activeVehicleMode)
+          );
+          const displayedLaundryJobs =
+            activeVehicleMode === 'car' ? [] : laundryOpenJobs;
 
-        {!isOnline ? (
-          <View style={styles.offlineBox}>
-            <Text style={styles.offlineIcon}>💤</Text>
-            <Text style={styles.offlineTitle}>คุณกำลังอยู่ในสถานะออฟไลน์</Text>
-            <Text style={styles.offlineSub}>
-              เปิดสวิตช์ด้านบนเพื่อเริ่มต้นรับงานวิ่งส่งอาหาร
-            </Text>
-          </View>
-        ) : loading ? (
-          <View style={styles.centerContainer}>
-            <ActivityIndicator size="large" color="#FACC15" />
-            <Text style={styles.loadingText}>กำลังค้นหางานใกล้คุณ...</Text>
-          </View>
-        ) : jobs.length === 0 && laundryOpenJobs.length === 0 ? (
-          <View style={styles.emptyContainer}>
-            <GrabVehicleIcon type="bike" size={56} badgeBg="#F1F5F9" style={{ marginBottom: 12 }} />
-            <Text style={styles.emptyTitle}>ยังไม่มีงานใหม่ในขณะนี้</Text>
-            <Text style={styles.emptySubtitle}>
-              ระบบจะแสดงงานทันทีที่มีออเดอร์จากร้านค้าในพื้นที่ของคุณ
-            </Text>
-          </View>
-        ) : (
-          <>
-            {laundryOpenJobs.map(({ order, leg }) => {
+          return (
+            <>
+              <View style={styles.sectionHeader}>
+                <Text style={styles.sectionTitle}>
+                  รายการงานที่เปิดรับ ({displayedJobs.length + displayedLaundryJobs.length})
+                </Text>
+                <TouchableOpacity onPress={() => loadAvailableJobs(activeVehicleMode)}>
+                  <Text style={styles.refreshLink}>รีเฟรชงาน</Text>
+                </TouchableOpacity>
+              </View>
+
+              {!isOnline ? (
+                <View style={styles.offlineBox}>
+                  <Text style={styles.offlineIcon}>💤</Text>
+                  <Text style={styles.offlineTitle}>คุณกำลังอยู่ในสถานะออฟไลน์</Text>
+                  <Text style={styles.offlineSub}>
+                    เปิดสวิตช์ด้านบนเพื่อเริ่มต้นรับงานวิ่งส่งอาหาร
+                  </Text>
+                </View>
+              ) : loading ? (
+                <View style={styles.centerContainer}>
+                  <ActivityIndicator size="large" color="#FACC15" />
+                  <Text style={styles.loadingText}>กำลังค้นหางานใกล้คุณ...</Text>
+                </View>
+              ) : displayedJobs.length === 0 && displayedLaundryJobs.length === 0 ? (
+                <View style={styles.emptyContainer}>
+                  <GrabVehicleIcon
+                    type={activeVehicleMode === 'car' ? 'sports_car' : 'bike'}
+                    size={56}
+                    badgeBg="#F1F5F9"
+                    style={{ marginBottom: 12 }}
+                  />
+                  <Text style={styles.emptyTitle}>
+                    {activeVehicleMode === 'car'
+                      ? 'ยังไม่มีงานโหมดรถยนต์ในขณะนี้'
+                      : 'ยังไม่มีงานใหม่ในขณะนี้'}
+                  </Text>
+                  <Text style={styles.emptySubtitle}>
+                    {activeVehicleMode === 'car'
+                      ? 'ระบบแสดงเฉพาะงานเรียกรถยนต์และพัสดุขนาดใหญ่ (>20 กก.) สลับเป็นโหมดมอเตอร์ไซค์เพื่อรับงานส่งอาหารและซักผ้าได้ทันที'
+                      : 'ระบบจะแสดงงานทันทีที่มีออเดอร์จากร้านค้าในพื้นที่ของคุณ'}
+                  </Text>
+                </View>
+              ) : (
+                <>
+                  {displayedLaundryJobs.map(({ order, leg }) => {
               const fee = leg === 'leg1' ? order.leg1_delivery_fee : order.leg2_delivery_fee;
               const weightKg = Number(order.actual_weight_kg || order.estimated_weight_kg || 0);
               const thumbUrl = leg === 'leg1' ? order.basket_photo_url : order.washer_ready_photo_url || order.basket_photo_url;
@@ -1668,7 +1835,7 @@ export default function RiderHomeScreen() {
                 </View>
               );
             })}
-            {jobs.map((job) => {
+                  {displayedJobs.map((job) => {
             const isAccepting = acceptingId === job.id;
             const svcType = String(job.service_type || job.order_type || 'food').toLowerCase();
             const isRide = svcType === 'ride';
@@ -1832,9 +1999,12 @@ export default function RiderHomeScreen() {
                 )}
               </View>
             );
-          })}
-          </>
-        )}
+                  })}
+                </>
+              )}
+            </>
+          );
+        })()}
       </ScrollView>
 
       {/* Incoming Job Modal (เด้งเตือนงานใหม่) */}
@@ -2087,19 +2257,19 @@ export default function RiderHomeScreen() {
             <TouchableOpacity
               style={[
                 styles.switcherOptionCard,
-                activeVehicle === 'motorcycle' && styles.switcherOptionCardActive,
+                activeVehicleMode === 'motorcycle' && styles.switcherOptionCardActive,
               ]}
               onPress={() => handleSwitchVehicle('motorcycle')}
               disabled={switchingVehicle}
               activeOpacity={0.85}
             >
               <View style={styles.switcherOptionIconCircle}>
-                <Text style={{ fontSize: 28 }}>🛵</Text>
+                <Text style={{ fontSize: 28 }}>🏍️</Text>
               </View>
               <View style={{ flex: 1 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 2 }}>
-                  <Text style={styles.switcherOptionName}>รถจักรยานยนต์</Text>
-                  {activeVehicle === 'motorcycle' && (
+                  <Text style={styles.switcherOptionName}>โหมดมอเตอร์ไซค์</Text>
+                  {activeVehicleMode === 'motorcycle' && (
                     <View style={styles.switcherActiveBadge}>
                       <Text style={styles.switcherActiveBadgeText}>กำลังใช้งาน 🟢</Text>
                     </View>
@@ -2112,7 +2282,7 @@ export default function RiderHomeScreen() {
                   ทะเบียน: {riderProfile?.motorcycle_plate || riderProfile?.vehicle_plate || '-'}
                 </Text>
                 <Text style={styles.switcherOptionBenefit}>
-                  ⚡ สิทธิ์งาน: ส่งอาหาร / ส่งพัสดุคล่องตัว (เริ่มต้น 15฿)
+                  ⚡ รับงานส่งอาหาร • ซักผ้า • พัสดุเล็ก • วิน (เริ่มต้น 15฿)
                 </Text>
               </View>
             </TouchableOpacity>
@@ -2121,7 +2291,7 @@ export default function RiderHomeScreen() {
             <TouchableOpacity
               style={[
                 styles.switcherOptionCard,
-                activeVehicle === 'car' && styles.switcherOptionCardActive,
+                activeVehicleMode === 'car' && styles.switcherOptionCardActive,
               ]}
               onPress={() => handleSwitchVehicle('car')}
               disabled={switchingVehicle}
@@ -2132,8 +2302,8 @@ export default function RiderHomeScreen() {
               </View>
               <View style={{ flex: 1 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 2 }}>
-                  <Text style={styles.switcherOptionName}>รถยนต์</Text>
-                  {activeVehicle === 'car' && (
+                  <Text style={styles.switcherOptionName}>โหมดรถยนต์</Text>
+                  {activeVehicleMode === 'car' && (
                     <View style={styles.switcherActiveBadge}>
                       <Text style={styles.switcherActiveBadgeText}>กำลังใช้งาน 🟢</Text>
                     </View>
@@ -2146,7 +2316,7 @@ export default function RiderHomeScreen() {
                   ทะเบียน: {riderProfile?.car_plate || '-'}
                 </Text>
                 <Text style={styles.switcherOptionBenefit}>
-                  💼 สิทธิ์งาน: อาหารกล่องใหญ่ / พัสดุชิ้นใหญ่ / เรียกรถยนต์ (เริ่มต้น 35฿)
+                  💼 รับงานส่งคน (รถยนต์) • พัสดุใหญ่ &gt;20 กก. (เริ่มต้น 35฿)
                 </Text>
               </View>
             </TouchableOpacity>
@@ -2941,6 +3111,86 @@ const styles = StyleSheet.create({
     color: '#6366F1',
   },
   // 1-Second Quick Vehicle Switcher Styles
+  dualModeCard: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1.5,
+    borderColor: '#FDE047',
+    borderRadius: 16,
+    padding: 14,
+    marginBottom: 14,
+    gap: 10,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 6,
+    elevation: 2,
+  },
+  dualModeHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  dualModeTitle: {
+    fontSize: 14,
+    fontWeight: '900',
+    color: '#0F172A',
+  },
+  dualModeSub: {
+    fontSize: 11.5,
+    color: '#475569',
+    marginTop: 2,
+    fontWeight: '600',
+  },
+  dualModeButtonsRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  dualModeOptionBtn: {
+    flex: 1,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1.5,
+    borderColor: '#CBD5E1',
+    borderRadius: 14,
+    padding: 12,
+    gap: 4,
+  },
+  dualModeOptionBtnActive: {
+    backgroundColor: '#FEFCE8',
+    borderColor: '#EAB308',
+    borderWidth: 2,
+  },
+  dualModeTopLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 4,
+  },
+  dualModeOptionTitle: {
+    fontSize: 13.5,
+    fontWeight: '900',
+    color: '#1E293B',
+  },
+  dualModeOptionTitleActive: {
+    color: '#0F172A',
+  },
+  dualModeActiveDot: {
+    width: 9,
+    height: 9,
+    borderRadius: 5,
+    backgroundColor: '#16A34A',
+  },
+  dualModePlateText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#0F172A',
+  },
+  dualModeScopeText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#854D0E',
+    lineHeight: 15,
+  },
   vehicleQuickSwitcherBtn: {
     flexDirection: 'row',
     alignItems: 'center',

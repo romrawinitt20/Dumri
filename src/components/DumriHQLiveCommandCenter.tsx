@@ -15,6 +15,7 @@ import {
   Platform,
 } from 'react-native';
 import { TabIcon } from './TabIcon';
+import { CompactSelectDropdown } from './CompactSelectDropdown';
 import { makeFontStyle } from '../theme/typography';
 import {
   DailyWorkReportService,
@@ -509,27 +510,20 @@ export function DumriHQLiveCommandCenter() {
               <Text style={styles.escalationsBannerSub}>
                 เลือกฝ่ายที่รับผิดชอบ พิมพ์งานที่ต้องการ (เช่น สั่งฝ่ายการตลาดออกแบบโบรชัวร์, สั่ง CFO ปรับค่า GP 5%, สั่งฝ่ายกฎหมายเช็ก PDPA) ระบบจะตอบรับ ปฏิบัติงานจริงบน Supabase Cloud และส่งรายงานผลกลับทันที
               </Text>
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
-                {(['cmo', 'cfo', 'coo', 'cto', 'cx', 'legal'] as DepartmentKey[]).map((dk) => (
-                  <TouchableOpacity
-                    key={dk}
-                    style={[
-                      styles.tabButton,
-                      taskAssignDept === dk && styles.tabButtonActive,
-                      { paddingVertical: 6, paddingHorizontal: 10 },
-                    ]}
-                    onPress={() => setTaskAssignDept(dk)}
-                  >
-                    <Text
-                      style={[
-                        styles.tabButtonText,
-                        taskAssignDept === dk && styles.tabButtonTextActive,
-                      ]}
-                    >
-                      {CHARACTER_PROFILES[dk].avatar} {CHARACTER_PROFILES[dk].title}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
+              <View style={{ marginTop: 6 }}>
+                <CompactSelectDropdown
+                  label="เลือกฝ่ายบริหารที่รับผิดชอบงาน:"
+                  title="เลือกฝ่ายบริหารที่ต้องการสั่งงาน"
+                  prefixIcon="🏢"
+                  value={taskAssignDept}
+                  options={(['cmo', 'cfo', 'coo', 'cto', 'cx', 'legal'] as DepartmentKey[]).map(
+                    (dk) => ({
+                      value: dk,
+                      label: `${CHARACTER_PROFILES[dk].avatar} ${CHARACTER_PROFILES[dk].title} (${CHARACTER_PROFILES[dk].name})`,
+                    })
+                  )}
+                  onSelect={(val) => setTaskAssignDept(val as DepartmentKey)}
+                />
               </View>
               <View style={{ flexDirection: 'row', gap: 8, marginTop: 6, alignItems: 'center' }}>
                 <TextInput
@@ -678,6 +672,13 @@ export function DumriHQLiveCommandCenter() {
           </View>
 
           {/* LIST OF ESCALATIONS */}
+          {escalations.length === 0 ? (
+            <View style={styles.escalationCard}>
+              <Text style={styles.escalationDesc}>
+                ยังไม่มีงานจริงในระบบที่รอการตัดสินใจจาก CEO ในขณะนี้
+              </Text>
+            </View>
+          ) : null}
           {escalations.map((item) => {
             const char = CHARACTER_PROFILES[item.deptKey];
             const isPending = item.status === 'pending';
@@ -1039,27 +1040,17 @@ export function DumriHQLiveCommandCenter() {
           <View style={styles.dispatchLearningCard}>
             <Text style={styles.dispatchLearningTitle}>🔍 สั่งการให้ฝ่ายที่รับผิดชอบออกไปค้นคว้า & เรียนรู้หัวข้อใหม่:</Text>
             <View style={{ marginVertical: 8 }}>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-                {(Object.keys(reports) as DepartmentKey[]).map((k) => (
-                  <TouchableOpacity
-                    key={k}
-                    style={[
-                      styles.deptSelectPill,
-                      selectedLearnDept === k && { backgroundColor: reports[k].badgeColor, borderColor: '#E2E8F0' },
-                    ]}
-                    onPress={() => setSelectedLearnDept(k)}
-                  >
-                    <Text
-                      style={[
-                        styles.deptSelectPillText,
-                        selectedLearnDept === k && { color: '#0F172A', fontWeight: 'bold' },
-                      ]}
-                    >
-                      {CHARACTER_PROFILES[k].avatar} {reports[k].name}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </ScrollView>
+              <CompactSelectDropdown
+                label="เลือกฝ่ายที่ต้องการให้ออกไปค้นคว้า:"
+                title="เลือกฝ่ายบริหารสำหรับค้นคว้าข้อมูลออนไลน์"
+                prefixIcon="🧠"
+                value={selectedLearnDept}
+                options={(Object.keys(reports) as DepartmentKey[]).map((k) => ({
+                  value: k,
+                  label: `${CHARACTER_PROFILES[k].avatar} ${reports[k].name} (${CHARACTER_PROFILES[k].title})`,
+                }))}
+                onSelect={(val) => setSelectedLearnDept(val as DepartmentKey)}
+              />
             </View>
 
             <View style={{ flexDirection: 'row', gap: 8 }}>
@@ -1084,6 +1075,13 @@ export function DumriHQLiveCommandCenter() {
 
           {/* LEARNING CARDS LIST */}
           <View style={{ gap: 12 }}>
+            {learnings.length === 0 ? (
+              <View style={styles.learningCard}>
+                <Text style={styles.learningSummaryText}>
+                  ยังไม่มีงานจริงในระบบ / ยังไม่มีบันทึกการค้นคว้าออนไลน์ในฐานข้อมูล — สามารถสั่งให้ฝ่ายบริหารค้นคว้าข้อมูลออนไลน์จากเจ้าใหญ่ด้านบนได้ทันที
+                </Text>
+              </View>
+            ) : null}
             {learnings.map((item) => (
               <View key={item.id} style={styles.learningCard}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>

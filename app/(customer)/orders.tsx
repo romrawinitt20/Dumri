@@ -33,6 +33,8 @@ type OrderListItem = {
   created_at: string;
   payment_method: string;
   payment_status: string;
+  delivery_mode?: 'delivery' | 'pickup' | string | null;
+  is_scheduled?: boolean | null;
   order_type?: 'food' | 'ride' | 'mart' | 'parcel' | 'laundry';
   isLaundry?: boolean;
   laundryId?: number;
@@ -100,7 +102,7 @@ export default function CustomerOrdersScreen() {
         const { data, error } = await supabase
           .from('orders')
           .select(
-            'id, order_no, merchant_id, service_type, vehicle_type, status, total_amount, placed_at, payment_method, payment_status, pickup_address'
+            'id, order_no, merchant_id, service_type, vehicle_type, delivery_mode, is_scheduled, status, total_amount, placed_at, payment_method, payment_status, pickup_address'
           )
           .eq('customer_id', customerId)
           .order('placed_at', { ascending: false });
@@ -129,6 +131,8 @@ export default function CustomerOrdersScreen() {
               created_at: row.placed_at || new Date().toISOString(),
               payment_method: row.payment_method,
               payment_status: row.payment_status,
+              delivery_mode: row.delivery_mode || 'delivery',
+              is_scheduled: Boolean(row.is_scheduled),
               order_type: svcType,
               shop_name: resolvedName,
               merchant_profiles: { shop_name: resolvedName },
@@ -194,6 +198,8 @@ export default function CustomerOrdersScreen() {
             created_at: d.placed_at || new Date().toISOString(),
             payment_method: d.payment_method,
             payment_status: d.payment_status,
+            delivery_mode: d.delivery_mode || 'delivery',
+            is_scheduled: Boolean(d.is_scheduled),
             order_type: d.order_type,
             shop_name: d.shop_name,
             merchant_profiles: { shop_name: d.shop_name },
@@ -210,12 +216,45 @@ export default function CustomerOrdersScreen() {
     }
   };
 
-  const getStatusChip = (status: OrderStatus) => {
+  const getStatusChip = (status: OrderStatus, item?: Partial<OrderListItem>) => {
     if (['delivered', 'completed'].includes(status)) {
       return { label: tr('สำเร็จแล้ว', 'Completed'), bg: '#DCFCE7', text: '#166534' };
     }
     if (['cancelled', 'rejected', 'merchant_rejected'].includes(status)) {
       return { label: tr('ยกเลิกแล้ว', 'Cancelled'), bg: '#FEE2E2', text: '#991B1B' };
+    }
+    if (status === 'pending_payment') {
+      return { label: tr('รอชำระเงิน', 'Awaiting Payment'), bg: '#FFEDD5', text: '#C2410C' };
+    }
+    if (status === 'placed') {
+      if (item?.is_scheduled) {
+        return {
+          label: tr('สั่งล่วงหน้า (รอถึงเวลานัด)', 'Scheduled'),
+          bg: '#EEF2FF',
+          text: '#3730A3',
+        };
+      }
+      return { label: tr('รอร้านรับออเดอร์', 'Waiting for Store'), bg: '#EFF6FF', text: '#1D4ED8' };
+    }
+    if (status === 'merchant_accepted' || status === 'preparing') {
+      return { label: tr('กำลังเตรียม', 'Preparing'), bg: '#FEF9C3', text: '#92400E' };
+    }
+    if (status === 'ready_for_pickup') {
+      if (item?.delivery_mode === 'pickup') {
+        return {
+          label: tr('อาหารเสร็จแล้ว (รับที่ร้าน)', 'Ready for Pickup'),
+          bg: '#DCFCE7',
+          text: '#15803D',
+        };
+      }
+      return { label: tr('รอไรเดอร์เข้ารับ', 'Ready for Rider'), bg: '#E0F2FE', text: '#0369A1' };
+    }
+    if (status === 'rider_assigned') {
+      return {
+        label: tr('ไรเดอร์กำลังไปรับ', 'Rider Heading to Store'),
+        bg: '#E0E7FF',
+        text: '#4338CA',
+      };
     }
     if (['picked_up', 'delivering', 'arriving'].includes(status)) {
       return { label: tr('กำลังเดินทาง', 'On the way'), bg: '#FEF08A', text: '#854D0E' };
@@ -323,7 +362,7 @@ export default function CustomerOrdersScreen() {
                   bg: item.laundryBadgeBg || '#E0F2FE',
                   text: item.laundryBadgeText || '#0369A1',
                 }
-              : getStatusChip(item.status);
+              : getStatusChip(item.status, item);
             const meta = getOrderDisplayMeta(item, language);
             const title =
               item.merchant_profiles?.shop_name || item.shop_name || tr('ร้านอาหารพาร์ทเนอร์', 'Partner Restaurant');

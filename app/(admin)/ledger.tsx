@@ -983,7 +983,9 @@ export default function AdminLedgerScreen() {
                 💼 บัญชีแยกประเภทระบบ & ภาษีประจำปี {selectedYear} (Platform Ledger)
               </Text>
               <View style={styles.taxBadge}>
-                <Text style={styles.taxBadgeText}>VAT 7% คำนวณอัตโนมัติ</Text>
+                <Text style={styles.taxBadgeText}>
+                  VAT {yearSummary?.tax_rate_percent ?? 7}% ({yearSummary?.vat_mode === 'exclusive' ? '93% / 7%' : '93.46% / 6.54%'})
+                </Text>
               </View>
             </View>
 
@@ -1055,10 +1057,12 @@ export default function AdminLedgerScreen() {
             <View style={styles.summaryRow}>
               <View style={{ flex: 1, marginRight: 8 }}>
                 <Text style={styles.taxLabel}>
-                  🔴 เงินสำรองภาษี (7% Tax Reserve):
+                  🔴 เงินสำรองภาษี ({yearSummary?.tax_rate_percent ?? 7}% Tax Reserve):
                 </Text>
                 <Text style={styles.taxSub}>
-                  คำนวณหัก 7% อัตโนมัติจากรายได้แอปทั้งหมด (กันไว้จ่ายภาษีตามกฎหมาย ห้ามนำไปหมุนเวียน)
+                  {yearSummary?.vat_mode === 'exclusive'
+                    ? 'คำนวณหักภาษี 7% แบบหักตรง (สัดส่วน 93% / 7%) กันไว้จ่ายภาษีตามกฎหมาย ห้ามนำไปหมุนเวียน'
+                    : 'คำนวณแยก VAT 7% ในตัว (สัดส่วน 93.46% / 6.54% = 100/107 vs 7/107) กันไว้จ่ายภาษีตามกฎหมาย ห้ามนำไปหมุนเวียน'}
                 </Text>
               </View>
               <Text style={styles.summaryValTaxRed}>
@@ -1072,10 +1076,12 @@ export default function AdminLedgerScreen() {
             <View style={styles.summaryRow}>
               <View style={{ flex: 1, marginRight: 8 }}>
                 <Text style={styles.netLabel}>
-                  🟢 รายได้บริษัทสุทธิ (Platform Net Wallet):
+                  🟢 รายรับบริษัทสุทธิหลัง VAT (Revenue ex-VAT):
                 </Text>
                 <Text style={styles.netSub}>
-                  รายได้สุทธิหลังหักภาษี 7% (93% ของรายได้ทั้งหมด เข้ากระเป๋าแพลตฟอร์ม)
+                  {yearSummary?.vat_mode === 'exclusive'
+                    ? 'รายรับสุทธิหลังหักภาษี 7% (สัดส่วน 93% / 7% เข้ากระเป๋าแพลตฟอร์ม)'
+                    : 'รายรับสุทธิหลังแยก VAT 7% ในตัว (สัดส่วน 93.46% / 6.54% เข้ากระเป๋าแพลตฟอร์ม)'}
                 </Text>
               </View>
               <Text style={styles.summaryValNetGreen}>
@@ -1084,6 +1090,29 @@ export default function AdminLedgerScreen() {
             </View>
 
             <View style={styles.divider} />
+
+            {/* Real Paid Operating Expenses Deduction */}
+            <View style={styles.summaryRow}>
+              <View style={{ flex: 1, marginRight: 8 }}>
+                <Text style={[styles.taxLabel, { color: '#DC2626' }]}>
+                  ⚙️ หักค่าใช้จ่ายระบบจริง (จ่ายจริงแล้ว):
+                </Text>
+                {zoneFilter.mode !== 'all' ? (
+                  <Text style={styles.taxSub}>
+                    หมายเหตุ: รายจ่ายองค์กรระดับแพลตฟอร์ม หักคำนวณเฉพาะเมื่อดูมุมมองทุกโซน (All Zones)
+                  </Text>
+                ) : (
+                  <TouchableOpacity onPress={() => router.push('/(admin)/verify?tab=expenses' as any)}>
+                    <Text style={{ fontSize: 12, color: '#1D4ED8', fontWeight: '700', marginTop: 2 }}>
+                      ดู/บันทึกรายจ่ายระบบจริง (Server / Maps / Play Store / OTP / เงินเดือน) →
+                    </Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+              <Text style={styles.summaryValTaxRed}>
+                {formatSignedBaht(yearSummary?.operating_expenses_total || 0, '-')}
+              </Text>
+            </View>
 
             {/* Claims Loss Deduction */}
             <View style={styles.summaryRow}>
@@ -1102,21 +1131,37 @@ export default function AdminLedgerScreen() {
               </Text>
             </View>
 
+            <View style={styles.divider} />
+
             <View style={styles.summaryRow}>
               <View style={{ flex: 1, marginRight: 8 }}>
-                <Text style={[styles.netLabel, { color: (yearSummary?.net_after_claims ?? 0) < 0 ? '#DC2626' : '#15803D' }]}>
-                  📊 คงเหลือสุทธิหลังหักภาษี & เคลม:
+                <Text
+                  style={[
+                    styles.netLabel,
+                    {
+                      color:
+                        (yearSummary?.net_profit_before_reserve ?? 0) < 0 ? '#DC2626' : '#15803D',
+                    },
+                  ]}
+                >
+                  📊 กำไร/ขาดทุนสุทธิจริงก่อนสำรอง (หลังหัก VAT + รายจ่ายระบบจริง + เคลม):
+                </Text>
+                <Text style={styles.netSub}>
+                  ตรงกับหน้ารายจ่ายระบบและรายงานผู้ถือหุ้นทุกสตางค์
                 </Text>
               </View>
               <Text
                 style={[
                   styles.summaryValNetGreen,
-                  { color: (yearSummary?.net_after_claims ?? 0) < 0 ? '#DC2626' : '#15803D' },
+                  {
+                    color:
+                      (yearSummary?.net_profit_before_reserve ?? 0) < 0 ? '#DC2626' : '#15803D',
+                  },
                 ]}
               >
-                {(yearSummary?.net_after_claims ?? 0) < 0
-                  ? formatSignedBaht(Math.abs(yearSummary?.net_after_claims ?? 0), '-')
-                  : formatSignedBaht(yearSummary?.net_after_claims ?? 0, '+')}
+                {(yearSummary?.net_profit_before_reserve ?? 0) < 0
+                  ? formatSignedBaht(Math.abs(yearSummary?.net_profit_before_reserve ?? 0), '-')
+                  : formatSignedBaht(yearSummary?.net_profit_before_reserve ?? 0, '+')}
               </Text>
             </View>
           </View>

@@ -15,6 +15,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { useAuth } from '../../src/context/AuthContext';
+import { supabase } from '../../src/lib/supabase';
 import {
   ComplaintService,
   getComplaintCategoryLabel,
@@ -93,8 +94,38 @@ const COMPLAINT_STATUS_EN: Record<string, string> = {
 function getOrderStatusBadge(
   status: string,
   vehicleTileType?: 'bike' | 'car',
-  lang: AppLanguage = 'th'
+  lang: AppLanguage = 'th',
+  isSelfPickup = false
 ): { label: string; bg: string; text: string } {
+  if (isSelfPickup) {
+    switch (status) {
+      case 'ready_for_pickup':
+        return {
+          label: lang === 'en' ? '🛍️ Ready for pickup at store' : '🛍️ อาหารเสร็จแล้ว (รับที่ร้าน)',
+          bg: '#DCFCE7',
+          text: '#15803D',
+        };
+      case 'merchant_accepted':
+      case 'preparing':
+        return {
+          label: lang === 'en' ? '🍳 Preparing your pickup order' : '🍳 กำลังเตรียมอาหาร (รับที่ร้าน)',
+          bg: '#FEF9C3',
+          text: '#A16207',
+        };
+      case 'placed':
+        return {
+          label: lang === 'en' ? '⏳ Awaiting store confirmation' : '⏳ รอร้านค้าตอบรับ',
+          bg: '#F1F5F9',
+          text: '#475569',
+        };
+      default:
+        return {
+          label: lang === 'en' ? '🛍️ Self Pick-up in progress' : '🛍️ รับเองที่ร้าน (กำลังดำเนินการ)',
+          bg: '#FEF08A',
+          text: '#854D0E',
+        };
+    }
+  }
   const isCar = vehicleTileType === 'car';
   const vIcon = isCar ? '🚗' : '🛵';
   const driverWord = lang === 'en' ? (isCar ? 'Driver' : 'Rider') : isCar ? 'คนขับ' : 'ไรเดอร์';
@@ -269,7 +300,47 @@ export default function CustomerSupportScreen() {
         return;
       }
       const all = await DemoStore.getOrders();
-      const myOrders = all.filter((o) => Number(o.customer_id) === Number(activeUserId));
+      const demoMyOrders = all.filter((o) => Number(o.customer_id) === Number(activeUserId));
+      const mergedMap = new Map<number, DemoOrder>();
+      demoMyOrders.forEach((o) => mergedMap.set(Number(o.id), o));
+
+      try {
+        const { data: liveRows } = await supabase
+          .from('orders')
+          .select(
+            'id, order_no, customer_id, merchant_id, rider_id, service_type, vehicle_type, delivery_mode, status, total_amount, distance_km, pickup_address, drop_address, placed_at'
+          )
+          .eq('customer_id', activeUserId)
+          .order('placed_at', { ascending: false })
+          .limit(20);
+        if (Array.isArray(liveRows)) {
+          for (const r of liveRows) {
+            const oid = Number(r.id);
+            const existing = mergedMap.get(oid);
+            mergedMap.set(oid, {
+              ...(existing || ({} as DemoOrder)),
+              id: oid,
+              order_no: r.order_no || existing?.order_no || `DMR-${oid}`,
+              customer_id: Number(r.customer_id || activeUserId),
+              merchant_id: Number(r.merchant_id || existing?.merchant_id || 0),
+              rider_id: r.rider_id ?? existing?.rider_id ?? null,
+              order_type: (r.service_type || existing?.order_type || 'food') as any,
+              vehicle_type: (r.vehicle_type || existing?.vehicle_type || 'motorcycle') as any,
+              delivery_mode: (r.delivery_mode || (existing as any)?.delivery_mode || 'delivery') as any,
+              status: r.status || existing?.status || 'placed',
+              total_amount: Number(r.total_amount ?? existing?.total_amount ?? 0),
+              distance_km: Number(r.distance_km ?? existing?.distance_km ?? 0),
+              shop_name: existing?.shop_name || r.pickup_address || tr('ร้านค้าพาร์ทเนอร์', 'Partner Store'),
+              delivery_address: r.drop_address || existing?.delivery_address || '',
+              placed_at: r.placed_at || existing?.placed_at || new Date().toISOString(),
+            } as DemoOrder);
+          }
+        }
+      } catch {}
+
+      const myOrders = Array.from(mergedMap.values()).sort(
+        (a, b) => new Date(b.placed_at || 0).getTime() - new Date(a.placed_at || 0).getTime()
+      );
       setUserOrders(myOrders.slice(0, 10));
 
       // Filter only orders that are NOT completed yet (not delivered, not cancelled)
@@ -323,6 +394,10 @@ export default function CustomerSupportScreen() {
     const matched = activeOrders.find((o) => String(o.id) === targetId);
     if (matched) {
       autoOpenedOrderIdRef.current = targetId;
+      if ((matched as any).delivery_mode === 'pickup') {
+        router.push(`/chat?orderId=${matched.id}&target=merchant` as any);
+        return;
+      }
       setActiveTab('rider_chat');
       openRiderChat(matched);
     }
@@ -348,8 +423,12 @@ export default function CustomerSupportScreen() {
     };
   }, [riderChatModalVisible, selectedRiderOrder?.id]);
 
-  // Open Rider Chat Modal (strictly isolated to customer_rider channel)
+  // Open Rider Chat Modal (strictly isolated to customer_rider channel; routes pickup orders to Store Chat)
   const openRiderChat = async (order: DemoOrder) => {
+    if ((order as any).delivery_mode === 'pickup') {
+      router.push(`/chat?orderId=${order.id}&target=merchant` as any);
+      return;
+    }
     setSelectedRiderOrder(order);
     const meta = getOrderDisplayMeta(order);
     const msgs = await OrderChatService.getMessages(order.id, {
@@ -650,14 +729,20 @@ export default function CustomerSupportScreen() {
           onPress={() => setActiveTab('rider_chat')}
           activeOpacity={0.8}
         >
-          <Text style={{ fontSize: 15, marginRight: 6 }}>🛵</Text>
+          <Text style={{ fontSize: 15, marginRight: 6 }}>
+            {activeOrders.length > 0 && activeOrders.every((o) => (o as any).delivery_mode === 'pickup')
+              ? '🏪'
+              : '🛵'}
+          </Text>
           <Text
             style={[
               styles.tabPillText,
               activeTab === 'rider_chat' && styles.tabPillTextActive,
             ]}
           >
-            {tr('แชทกับไรเดอร์', 'Rider Chat')}
+            {activeOrders.length > 0 && activeOrders.every((o) => (o as any).delivery_mode === 'pickup')
+              ? tr('แชทกับร้านค้า', 'Store Chat')
+              : tr('แชทกับไรเดอร์', 'Rider Chat')}
           </Text>
           {activeOrders.length > 0 && (
             <View style={styles.countBadge}>
@@ -783,10 +868,16 @@ export default function CustomerSupportScreen() {
               </View>
             ) : (
               activeOrders.map((order) => {
+                const isSelfPickupOrder = (order as any).delivery_mode === 'pickup';
                 const meta = getOrderDisplayMeta(order, language);
-                const badge = getOrderStatusBadge(order.status, meta.vehicleTileType, language);
+                const badge = getOrderStatusBadge(
+                  order.status,
+                  meta.vehicleTileType,
+                  language,
+                  isSelfPickupOrder
+                );
                 const hasAssignedRider = Boolean(order.rider_id);
-                const riderName = hasAssignedRider
+                const riderName = !isSelfPickupOrder && hasAssignedRider
                   ? (order as any).rider_name ||
                     (meta.vehicleTileType === 'car'
                       ? tr('คนขับ Dumri Car', 'Dumri Car Driver')
@@ -802,7 +893,7 @@ export default function CustomerSupportScreen() {
                     <View style={styles.cardHeaderRow}>
                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                         <Text style={styles.orderTypeTag}>
-                          {meta.typeTag}
+                          {isSelfPickupOrder ? tr('รับเองที่ร้าน', 'Self Pick-up') : meta.typeTag}
                         </Text>
                         <Text style={styles.orderNumberText}>
                           #{order.order_no || order.id}
@@ -821,97 +912,165 @@ export default function CustomerSupportScreen() {
                         {meta.shopEmoji} {order.shop_name || tr('ร้านค้าพาร์ทเนอร์', 'Partner Store')}
                       </Text>
                       <Text style={styles.destText} numberOfLines={1}>
-                        {tr(
-                          `📍 ส่งที่: ${order.delivery_address || 'ที่อยู่ของคุณ'} (${order.distance_km ?? 0} กม.)`,
-                          `📍 Deliver to: ${order.delivery_address || 'Your address'} (${order.distance_km ?? 0} km)`
-                        )}
+                        {isSelfPickupOrder
+                          ? tr('🛍️ รับอาหารด้วยตนเองที่หน้าร้าน (Self Pick-up)', '🛍️ Self Pick-up directly at the store')
+                          : tr(
+                              `📍 ส่งที่: ${order.delivery_address || 'ที่อยู่ของคุณ'} (${order.distance_km ?? 0} กม.)`,
+                              `📍 Deliver to: ${order.delivery_address || 'Your address'} (${order.distance_km ?? 0} km)`
+                            )}
                       </Text>
                     </View>
 
-                    {/* Rider Contact Strip */}
-                    <View style={styles.riderInfoStrip}>
-                      <View style={[styles.riderAvatarCircle, { overflow: 'hidden' }]}>
-                        {(order as any).rider_avatar_url ? (
-                          <Image
-                            source={{ uri: (order as any).rider_avatar_url }}
-                            style={{ width: 40, height: 40, borderRadius: 20 }}
-                            resizeMode="cover"
-                          />
-                        ) : (
-                          <ServiceTileSvgIcon type={meta.vehicleTileType} size={24} />
-                        )}
-                      </View>
-                      <View style={{ flex: 1 }}>
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                          <Text style={styles.riderNameText}>{riderName}</Text>
-                          {riderPlate ? <Text style={styles.riderPlateText}>({riderPlate})</Text> : null}
+                    {isSelfPickupOrder ? (
+                      <>
+                        {/* Store Contact Strip for Self-Pickup (No Rider UI) */}
+                        <View style={styles.riderInfoStrip}>
+                          <View style={[styles.riderAvatarCircle, { backgroundColor: '#DCFCE7' }]}>
+                            <Text style={{ fontSize: 20 }}>🏪</Text>
+                          </View>
+                          <View style={{ flex: 1 }}>
+                            <Text style={styles.riderNameText}>
+                              {order.shop_name || tr('ร้านค้าพาร์ทเนอร์', 'Partner Store')}
+                            </Text>
+                            <Text style={styles.riderSubText}>
+                              {tr(
+                                'ออเดอร์รับเองที่ร้าน — แชทหรือโทรติดต่อร้านค้าได้โดยตรง',
+                                'Self Pick-up order — chat or call the store directly'
+                              )}
+                            </Text>
+                          </View>
+                          <TouchableOpacity
+                            style={styles.callCircleBtn}
+                            onPress={() => void initiateShopCall(order)}
+                            activeOpacity={0.8}
+                            accessibilityLabel={tr('โทรหาร้านค้า', 'Call store')}
+                          >
+                            <CleanLineIcon name="phone" size={17} color="#475569" />
+                          </TouchableOpacity>
                         </View>
-                        <Text style={styles.riderSubText}>
-                          {!hasAssignedRider
-                            ? tr(
-                                'รอไรเดอร์รับงาน — ระหว่างนี้แชทหรือโทรหาร้านค้าได้ทันที',
-                                'Waiting for a rider — you can chat or call the store now'
-                              )
-                            : isMart
-                              ? tr('พร้อมส่งรูปสินค้า & ป้าย QR ร้านค้าในแชท', 'Ready to send item photos & store QR code in chat')
-                              : tr(`${meta.driverLabel}ประจำออเดอร์นี้ แชทหรือโทรติดต่อได้ตลอดเวลา`, `Assigned ${meta.driverLabel} — chat or call anytime`)}
-                        </Text>
-                      </View>
 
-                      <TouchableOpacity
-                        style={styles.callCircleBtn}
-                        onPress={() => initiateRiderCall(order)}
-                        activeOpacity={0.8}
-                        accessibilityLabel={tr('โทรหาไรเดอร์', 'Call rider')}
-                      >
-                        <CleanLineIcon name="phone" size={17} color="#475569" />
-                      </TouchableOpacity>
-                    </View>
+                        <View style={styles.cardActionRow}>
+                          <TouchableOpacity
+                            style={styles.openChatMainBtn}
+                            onPress={() =>
+                              router.push(`/chat?orderId=${order.id}&target=merchant` as any)
+                            }
+                            activeOpacity={0.85}
+                          >
+                            <Text style={styles.openChatMainBtnText}>
+                              {tr('💬 แชทกับร้านค้า', '💬 Chat Store')}
+                            </Text>
+                          </TouchableOpacity>
 
-                    {/* Action Buttons */}
-                    <View style={styles.cardActionRow}>
-                      <TouchableOpacity
-                        style={styles.openChatMainBtn}
-                        onPress={() => openRiderChat(order)}
-                        activeOpacity={0.85}
-                      >
-                        <Text style={styles.openChatMainBtnText}>{tr('💬 แชทไรเดอร์', '💬 Chat Rider')}</Text>
-                      </TouchableOpacity>
+                          <TouchableOpacity
+                            style={styles.viewMapSubBtn}
+                            onPress={() => void initiateShopCall(order)}
+                            activeOpacity={0.85}
+                          >
+                            <Text style={styles.viewMapSubBtnText}>
+                              {tr('📞 โทรร้านค้า', '📞 Call Store')}
+                            </Text>
+                          </TouchableOpacity>
 
-                      <TouchableOpacity
-                        style={styles.viewMapSubBtn}
-                        onPress={() => router.push(`/chat?orderId=${order.id}&target=merchant` as any)}
-                        activeOpacity={0.85}
-                      >
-                        <Text style={styles.viewMapSubBtnText}>{tr('💬 แชทร้าน', '💬 Chat Store')}</Text>
-                      </TouchableOpacity>
-                    </View>
+                          <TouchableOpacity
+                            style={styles.viewMapSubBtn}
+                            onPress={() => router.push(`/order?id=${order.id}`)}
+                            activeOpacity={0.85}
+                          >
+                            <Text style={styles.viewMapSubBtnText}>
+                              {tr('🛍️ ออเดอร์', '🛍️ Order')}
+                            </Text>
+                          </TouchableOpacity>
+                        </View>
+                      </>
+                    ) : (
+                      <>
+                        {/* Rider Contact Strip */}
+                        <View style={styles.riderInfoStrip}>
+                          <View style={[styles.riderAvatarCircle, { overflow: 'hidden' }]}>
+                            {(order as any).rider_avatar_url ? (
+                              <Image
+                                source={{ uri: (order as any).rider_avatar_url }}
+                                style={{ width: 40, height: 40, borderRadius: 20 }}
+                                resizeMode="cover"
+                              />
+                            ) : (
+                              <ServiceTileSvgIcon type={meta.vehicleTileType} size={24} />
+                            )}
+                          </View>
+                          <View style={{ flex: 1 }}>
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                              <Text style={styles.riderNameText}>{riderName}</Text>
+                              {riderPlate ? <Text style={styles.riderPlateText}>({riderPlate})</Text> : null}
+                            </View>
+                            <Text style={styles.riderSubText}>
+                              {!hasAssignedRider
+                                ? tr(
+                                    'รอไรเดอร์รับงาน — ระหว่างนี้แชทหรือโทรหาร้านค้าได้ทันที',
+                                    'Waiting for a rider — you can chat or call the store now'
+                                  )
+                                : isMart
+                                  ? tr('พร้อมส่งรูปสินค้า & ป้าย QR ร้านค้าในแชท', 'Ready to send item photos & store QR code in chat')
+                                  : tr(`${meta.driverLabel}ประจำออเดอร์นี้ แชทหรือโทรติดต่อได้ตลอดเวลา`, `Assigned ${meta.driverLabel} — chat or call anytime`)}
+                            </Text>
+                          </View>
 
-                    <View style={[styles.cardActionRow, { marginTop: 8 }]}>
-                      <TouchableOpacity
-                        style={styles.viewMapSubBtn}
-                        onPress={() => void initiateShopCall(order)}
-                        activeOpacity={0.85}
-                      >
-                        <Text style={styles.viewMapSubBtnText}>{tr('📞 โทรร้านค้า', '📞 Call Store')}</Text>
-                      </TouchableOpacity>
+                          <TouchableOpacity
+                            style={styles.callCircleBtn}
+                            onPress={() => initiateRiderCall(order)}
+                            activeOpacity={0.8}
+                            accessibilityLabel={tr('โทรหาไรเดอร์', 'Call rider')}
+                          >
+                            <CleanLineIcon name="phone" size={17} color="#475569" />
+                          </TouchableOpacity>
+                        </View>
 
-                      <TouchableOpacity
-                        style={styles.viewMapSubBtn}
-                        onPress={() => void initiateRiderCall(order)}
-                        activeOpacity={0.85}
-                      >
-                        <Text style={styles.viewMapSubBtnText}>{tr('📞 โทรไรเดอร์', '📞 Call Rider')}</Text>
-                      </TouchableOpacity>
+                        {/* Action Buttons */}
+                        <View style={styles.cardActionRow}>
+                          <TouchableOpacity
+                            style={styles.openChatMainBtn}
+                            onPress={() => openRiderChat(order)}
+                            activeOpacity={0.85}
+                          >
+                            <Text style={styles.openChatMainBtnText}>{tr('💬 แชทไรเดอร์', '💬 Chat Rider')}</Text>
+                          </TouchableOpacity>
 
-                      <TouchableOpacity
-                        style={styles.viewMapSubBtn}
-                        onPress={() => router.push(`/order?id=${order.id}`)}
-                        activeOpacity={0.85}
-                      >
-                        <Text style={styles.viewMapSubBtnText}>{tr('🗺️ ออเดอร์', '🗺️ Order')}</Text>
-                      </TouchableOpacity>
-                    </View>
+                          <TouchableOpacity
+                            style={styles.viewMapSubBtn}
+                            onPress={() => router.push(`/chat?orderId=${order.id}&target=merchant` as any)}
+                            activeOpacity={0.85}
+                          >
+                            <Text style={styles.viewMapSubBtnText}>{tr('💬 แชทร้าน', '💬 Chat Store')}</Text>
+                          </TouchableOpacity>
+                        </View>
+
+                        <View style={[styles.cardActionRow, { marginTop: 8 }]}>
+                          <TouchableOpacity
+                            style={styles.viewMapSubBtn}
+                            onPress={() => void initiateShopCall(order)}
+                            activeOpacity={0.85}
+                          >
+                            <Text style={styles.viewMapSubBtnText}>{tr('📞 โทรร้านค้า', '📞 Call Store')}</Text>
+                          </TouchableOpacity>
+
+                          <TouchableOpacity
+                            style={styles.viewMapSubBtn}
+                            onPress={() => void initiateRiderCall(order)}
+                            activeOpacity={0.85}
+                          >
+                            <Text style={styles.viewMapSubBtnText}>{tr('📞 โทรไรเดอร์', '📞 Call Rider')}</Text>
+                          </TouchableOpacity>
+
+                          <TouchableOpacity
+                            style={styles.viewMapSubBtn}
+                            onPress={() => router.push(`/order?id=${order.id}`)}
+                            activeOpacity={0.85}
+                          >
+                            <Text style={styles.viewMapSubBtnText}>{tr('🗺️ ออเดอร์', '🗺️ Order')}</Text>
+                          </TouchableOpacity>
+                        </View>
+                      </>
+                    )}
                   </View>
                 );
               })

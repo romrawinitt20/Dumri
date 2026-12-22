@@ -184,6 +184,27 @@ export default function MerchantTabsLayout() {
       return true;
     };
 
+    const isActionablePreparingFoodOrder = (row: any): boolean => {
+      if (!row || row.status === 'pending_payment') return false;
+      const inPreparingBucket =
+        ['placed', 'merchant_confirmed', 'merchant_accepted', 'preparing'].includes(row.status) ||
+        (row.status === 'rider_assigned' && !row.ready_at);
+      if (!inPreparingBucket) return false;
+      if (row.status === 'placed') {
+        const paidOrCash =
+          row.payment_method === 'cash' || row.payment_status === 'paid';
+        if (!paidOrCash) return false;
+        if (
+          row.is_scheduled &&
+          ((row.merchant_alert_at && new Date(row.merchant_alert_at).getTime() > Date.now()) ||
+            !isScheduledOrderReadyForMerchantAlert(row, Date.now()))
+        ) {
+          return false;
+        }
+      }
+      return true;
+    };
+
     const autoPopMerchantOrdersIfNeeded = (
       route: '/(merchant)/orders' | '/(merchant)/laundry',
       popKey: string
@@ -313,19 +334,28 @@ export default function MerchantTabsLayout() {
           }
           initializedPollRef.current = true;
         } else {
-          // Query live Supabase directly so badge & alerts stay accurate across all tabs
+          // Query live Supabase directly so badge & alerts stay accurate across all tabs (matching orders.tsx "กำลังเตรียม")
           const { data: liveOrders, error } = await supabase
             .from('orders')
             .select(
-              'id, order_no, merchant_id, status, payment_method, payment_status, total_amount, subtotal, is_scheduled, scheduled_for, merchant_alert_at, placed_at'
+              'id, order_no, merchant_id, status, payment_method, payment_status, total_amount, subtotal, is_scheduled, scheduled_for, merchant_alert_at, placed_at, ready_at'
             )
             .eq('merchant_id', currentMerchantId)
-            .in('status', ['placed', 'merchant_accepted', 'preparing'])
+            .in('status', [
+              'placed',
+              'merchant_confirmed',
+              'merchant_accepted',
+              'preparing',
+              'rider_assigned',
+            ])
             .order('id', { ascending: false })
             .limit(100);
 
           if (!error && Array.isArray(liveOrders)) {
-            if (active) setActiveOrderBadge(liveOrders.length);
+            const actionableOrders = liveOrders.filter((row) =>
+              isActionablePreparingFoodOrder(row)
+            );
+            if (active) setActiveOrderBadge(actionableOrders.length);
             for (const row of liveOrders) {
               const oid = Number(row.id || 0);
               if (!oid) continue;
@@ -348,9 +378,7 @@ export default function MerchantTabsLayout() {
             const activeCount = allOrders.filter(
               (o) =>
                 Number(o.merchant_id) === currentMerchantId &&
-                (o.status === 'placed' ||
-                  o.status === 'merchant_accepted' ||
-                  o.status === 'preparing')
+                isActionablePreparingFoodOrder(o)
             ).length;
             if (active) setActiveOrderBadge(activeCount);
           }

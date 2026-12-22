@@ -57,6 +57,27 @@ const ZONE_OPTIONS = [
   { id: 3, name: 'โซนศรีธาตุ', desc: 'พื้นที่เขตอำเภอศรีธาตุและตลาดชุมชน' },
 ];
 
+function normalizeEditableVehicleType(
+  raw?: string | null,
+  dualHint = false
+): 'motorcycle' | 'car' | 'dual' {
+  const v = String(raw || '').trim().toLowerCase();
+  if (dualHint || v === 'dual') return 'dual';
+  if (v === 'car' || v.includes('รถยนต์')) return 'car';
+  return 'motorcycle';
+}
+
+function formatRiderVehicleTypeLabel(raw?: string | null, dualHint = false): string {
+  const key = normalizeEditableVehicleType(raw, dualHint);
+  if (key === 'dual') {
+    return '2 คัน (มอเตอร์ไซค์ + รถยนต์) • Dual Vehicle (Moto + Car)';
+  }
+  if (key === 'car') {
+    return 'รถยนต์ (Car)';
+  }
+  return 'มอเตอร์ไซค์ (Motorcycle)';
+}
+
 export default function RiderProfileScreen() {
   const router = useRouter();
   const { profile: authProfile, signOut, updateProfile } = useAuth();
@@ -91,12 +112,23 @@ export default function RiderProfileScreen() {
   const [nationalId, setNationalId] = useState('');
   const [licenseNo, setLicenseNo] = useState('');
   const [vehiclePlate, setVehiclePlate] = useState('');
-  const [vehicleType, setVehicleType] = useState('มอเตอร์ไซค์');
+  const [vehicleType, setVehicleType] = useState<'motorcycle' | 'car' | 'dual' | string>('motorcycle');
+  const [motorcyclePlate, setMotorcyclePlate] = useState('');
+  const [motorcycleModel, setMotorcycleModel] = useState('');
+  const [motorcycleLicenseNo, setMotorcycleLicenseNo] = useState('');
+  const [carPlate, setCarPlate] = useState('');
+  const [carModel, setCarModel] = useState('');
+  const [carLicenseNo, setCarLicenseNo] = useState('');
 
+  const isDualProfile =
+    originalProfile?.vehicle_type === 'dual' ||
+    Boolean(originalProfile?.motorcycle_plate && originalProfile?.car_plate);
+  const isEditingDual = normalizeEditableVehicleType(vehicleType) === 'dual';
   const isCar =
-    (originalProfile?.vehicle_type || '').toLowerCase().includes('car') ||
-    (originalProfile?.vehicle_type || '').includes('รถยนต์') ||
-    vehicleType === 'car';
+    !isDualProfile &&
+    ((originalProfile?.vehicle_type || '').toLowerCase().includes('car') ||
+      (originalProfile?.vehicle_type || '').includes('รถยนต์') ||
+      vehicleType === 'car');
 
   const [bankName, setBankName] = useState('ไทยพาณิชย์ (SCB)');
   const [bankAccount, setBankAccount] = useState('');
@@ -175,12 +207,21 @@ export default function RiderProfileScreen() {
       }
 
       // Sensitive
+      const resolvedDual =
+        rProfile.vehicle_type === 'dual' ||
+        Boolean(rProfile.motorcycle_plate && rProfile.car_plate);
       setFullName(data.fullName || '');
       setPhone(data.phone || '');
       setNationalId(rProfile.national_id || '');
       setLicenseNo(rProfile.license_no || '');
       setVehiclePlate(rProfile.vehicle_plate || '');
-      setVehicleType(rProfile.vehicle_type || 'มอเตอร์ไซค์');
+      setVehicleType(normalizeEditableVehicleType(rProfile.vehicle_type, resolvedDual));
+      setMotorcyclePlate(rProfile.motorcycle_plate || rProfile.vehicle_plate || '');
+      setMotorcycleModel(rProfile.motorcycle_model || rProfile.vehicle_model || '');
+      setMotorcycleLicenseNo(rProfile.motorcycle_license_no || rProfile.license_no || '');
+      setCarPlate(rProfile.car_plate || '');
+      setCarModel(rProfile.car_model || '');
+      setCarLicenseNo(rProfile.car_license_no || '');
       setBankName(rProfile.bank_name || 'ไทยพาณิชย์ (SCB)');
       setBankAccount(rProfile.bank_account || '');
       setBankAccountName(rProfile.bank_account_name || data.fullName || '');
@@ -419,13 +460,38 @@ export default function RiderProfileScreen() {
         showAlert('ข้อมูลไม่ครบถ้วน', 'กรุณาระบุชื่อ-นามสกุลจริง');
         return;
       }
-      if (!licenseNo.trim()) {
-        showAlert('ข้อมูลไม่ครบถ้วน', 'กรุณาระบุเลขที่ใบอนุญาตขับขี่ (บังคับต้องมี)');
-        return;
-      }
-      if (!vehiclePlate.trim()) {
-        showAlert('ข้อมูลไม่ครบถ้วน', 'กรุณาระบุหมายเลขทะเบียนรถ');
-        return;
+      const normalizedTargetType = normalizeEditableVehicleType(vehicleType);
+      const cleanMotoPlate = motorcyclePlate.trim();
+      const cleanMotoModel = motorcycleModel.trim();
+      const cleanMotoLicense = motorcycleLicenseNo.trim();
+      const cleanCarPlate = carPlate.trim();
+      const cleanCarModel = carModel.trim();
+      const cleanCarLicense = carLicenseNo.trim();
+
+      if (normalizedTargetType === 'dual') {
+        if (!cleanMotoPlate || !cleanCarPlate) {
+          showAlert(
+            'ข้อมูลไม่ครบถ้วน',
+            'โหมด 2 คัน กรุณาระบุหมายเลขทะเบียนรถทั้งมอเตอร์ไซค์และรถยนต์ให้ครบถ้วน'
+          );
+          return;
+        }
+        if (!cleanMotoLicense || !cleanCarLicense) {
+          showAlert(
+            'ข้อมูลไม่ครบถ้วน',
+            'โหมด 2 คัน กรุณาระบุเลขที่ใบอนุญาตขับขี่ทั้งรถจักรยานยนต์และรถยนต์ให้ครบถ้วน'
+          );
+          return;
+        }
+      } else {
+        if (!licenseNo.trim()) {
+          showAlert('ข้อมูลไม่ครบถ้วน', 'กรุณาระบุเลขที่ใบอนุญาตขับขี่ (บังคับต้องมี)');
+          return;
+        }
+        if (!vehiclePlate.trim()) {
+          showAlert('ข้อมูลไม่ครบถ้วน', 'กรุณาระบุหมายเลขทะเบียนรถ');
+          return;
+        }
       }
       if (!bankAccount.trim()) {
         showAlert('ข้อมูลไม่ครบถ้วน', 'กรุณาระบุเลขที่บัญชีธนาคารสำหรับรับเงินค่ารอบ');
@@ -433,17 +499,32 @@ export default function RiderProfileScreen() {
       }
 
       const cleanName = fullName.trim();
-      const cleanPlate = vehiclePlate.trim();
-      const cleanLicense = licenseNo.trim();
+      const cleanPlate =
+        normalizedTargetType === 'dual' ? cleanMotoPlate : vehiclePlate.trim();
+      const cleanLicense =
+        normalizedTargetType === 'dual' ? cleanMotoLicense : licenseNo.trim();
       const cleanBankName = bankName.trim();
       const cleanBankAccount = bankAccount.trim().replace(/[^0-9-]/g, '');
+
+      const origNormalizedType = normalizeEditableVehicleType(
+        originalProfile?.vehicle_type,
+        isDualProfile
+      );
 
       // Check if anything actually changed compared to current approved data
       const hasChange =
         cleanPhone !== originalPhone.trim().replace(/[^0-9]/g, '') ||
         cleanName !== originalFullName.trim() ||
+        normalizedTargetType !== origNormalizedType ||
         cleanPlate !== (originalProfile?.vehicle_plate || '').trim() ||
         cleanLicense !== (originalProfile?.license_no || '').trim() ||
+        (normalizedTargetType === 'dual' &&
+          (cleanMotoPlate !== (originalProfile?.motorcycle_plate || '').trim() ||
+            cleanMotoModel !== (originalProfile?.motorcycle_model || '').trim() ||
+            cleanMotoLicense !== (originalProfile?.motorcycle_license_no || '').trim() ||
+            cleanCarPlate !== (originalProfile?.car_plate || '').trim() ||
+            cleanCarModel !== (originalProfile?.car_model || '').trim() ||
+            cleanCarLicense !== (originalProfile?.car_license_no || '').trim())) ||
         cleanBankName !== (originalProfile?.bank_name || '').trim() ||
         cleanBankAccount !== (originalProfile?.bank_account || '').trim().replace(/[^0-9-]/g, '') ||
         driverLicensePhoto !== (originalProfile?.driver_license_photo_url || null) ||
@@ -462,8 +543,17 @@ export default function RiderProfileScreen() {
         nationalId: nationalId.trim() || originalProfile?.national_id,
         licenseNo: cleanLicense,
         vehiclePlate: cleanPlate,
-        vehicleType,
-        vehicleModel: vehicleModel.trim(),
+        vehicleType: normalizedTargetType,
+        vehicleModel:
+          normalizedTargetType === 'dual'
+            ? cleanMotoModel || vehicleModel.trim()
+            : vehicleModel.trim(),
+        motorcyclePlate: normalizedTargetType === 'dual' ? cleanMotoPlate : undefined,
+        motorcycleModel: normalizedTargetType === 'dual' ? cleanMotoModel : undefined,
+        motorcycleLicenseNo: normalizedTargetType === 'dual' ? cleanMotoLicense : undefined,
+        carPlate: normalizedTargetType === 'dual' ? cleanCarPlate : undefined,
+        carModel: normalizedTargetType === 'dual' ? cleanCarModel : undefined,
+        carLicenseNo: normalizedTargetType === 'dual' ? cleanCarLicense : undefined,
         bankName: cleanBankName,
         bankAccount: cleanBankAccount,
         bankAccountName: bankAccountName.trim() || cleanName,
@@ -569,7 +659,10 @@ export default function RiderProfileScreen() {
             <View style={{ flex: 1, marginLeft: 16 }}>
               <Text style={styles.avatarNameText}>{originalFullName || authProfile?.full_name || 'ไรเดอร์ DUMRI'}</Text>
               <Text style={styles.avatarSubText}>
-                <Text style={{ color: '#0F172A', fontWeight: '800' }}>Dumri</Text> Rider Partner · {vehicleModel || 'ยังไม่ระบุรุ่นรถ'}
+                <Text style={{ color: '#0F172A', fontWeight: '800' }}>Dumri</Text> Rider Partner ·{' '}
+                {isDualProfile
+                  ? `2 คัน (${originalProfile?.motorcycle_model || 'มอเตอร์ไซค์'} + ${originalProfile?.car_model || 'รถยนต์'})`
+                  : vehicleModel || 'ยังไม่ระบุรุ่นรถ'}
               </Text>
               <TouchableOpacity
                 style={[styles.changeAvatarBtn, uploadingAvatar && { opacity: 0.65 }]}
@@ -653,7 +746,7 @@ export default function RiderProfileScreen() {
                 <View
                   style={[
                     styles.statusDot,
-                    { backgroundColor: isOnline ? '#FFFFFF' : '#71717A' },
+                    { backgroundColor: isOnline ? '#22C55E' : '#94A3B8' },
                   ]}
                 />
                 <Text style={styles.statusText}>
@@ -872,6 +965,20 @@ export default function RiderProfileScreen() {
                 </View>
               )}
 
+              {activeRequest.requested_data.vehicle_type !==
+                activeRequest.current_data.vehicle_type && (
+                <View style={styles.diffRow}>
+                  <Text style={styles.diffLabel}>ประเภทรถ:</Text>
+                  <Text style={styles.diffCurrent}>
+                    {formatRiderVehicleTypeLabel(activeRequest.current_data.vehicle_type)}
+                  </Text>
+                  <Text style={styles.diffArrow}>➔</Text>
+                  <Text style={styles.diffRequested}>
+                    {formatRiderVehicleTypeLabel(activeRequest.requested_data.vehicle_type)}
+                  </Text>
+                </View>
+              )}
+
               {activeRequest.requested_data.vehicle_plate !== activeRequest.current_data.vehicle_plate && (
                 <View style={styles.diffRow}>
                   <Text style={styles.diffLabel}>ทะเบียนรถ:</Text>
@@ -982,11 +1089,28 @@ export default function RiderProfileScreen() {
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.readOnlyLabel}>เลขที่ใบอนุญาตขับขี่รถจักรยานยนต์ / รถยนต์</Text>
-                  <Text style={styles.readOnlyValue}>
-                    {originalProfile?.license_no
-                      ? `${originalProfile.license_no} (มีใบขับขี่ถูกต้อง)`
-                      : 'ยังไม่ระบุเลขที่ใบขับขี่'}
-                  </Text>
+                  {isDualProfile ? (
+                    <View style={{ gap: 2 }}>
+                      <Text style={styles.readOnlyValue}>
+                        🏍️ จยย.:{' '}
+                        {originalProfile?.motorcycle_license_no ||
+                          originalProfile?.license_no ||
+                          'ยังไม่ระบุเลขที่ใบขับขี่'}
+                      </Text>
+                      <Text style={styles.readOnlyValue}>
+                        🚗 รถยนต์:{' '}
+                        {originalProfile?.car_license_no ||
+                          originalProfile?.license_no ||
+                          'ยังไม่ระบุเลขที่ใบขับขี่'}
+                      </Text>
+                    </View>
+                  ) : (
+                    <Text style={styles.readOnlyValue}>
+                      {originalProfile?.license_no
+                        ? `${originalProfile.license_no} (มีใบขับขี่ถูกต้อง)`
+                        : 'ยังไม่ระบุเลขที่ใบขับขี่'}
+                    </Text>
+                  )}
                 </View>
               </View>
 
@@ -1000,9 +1124,37 @@ export default function RiderProfileScreen() {
                 <View style={{ flex: 1 }}>
                   <Text style={styles.readOnlyLabel}>ประเภทยานพาหนะ & หมายเลขทะเบียนรถ</Text>
                   <Text style={styles.readOnlyValue}>
-                    {originalProfile?.vehicle_type || 'มอเตอร์ไซค์'} · {originalProfile?.vehicle_plate || 'ยังไม่ระบุทะเบียน'}
+                    {formatRiderVehicleTypeLabel(originalProfile?.vehicle_type, isDualProfile)}
                   </Text>
-                  <Text style={styles.readOnlySubValue}>{originalProfile?.vehicle_model || 'ยังไม่ระบุรุ่นรถ'}</Text>
+                  {isDualProfile ? (
+                    <View style={{ marginTop: 4, gap: 3 }}>
+                      <Text style={styles.readOnlySubValue}>
+                        🏍️ มอเตอร์ไซค์:{' '}
+                        <Text style={{ color: '#0F172A', fontWeight: '800' }}>
+                          {originalProfile?.motorcycle_plate ||
+                            originalProfile?.vehicle_plate ||
+                            'ยังไม่ระบุทะเบียน'}
+                        </Text>{' '}
+                        • {originalProfile?.motorcycle_model || originalProfile?.vehicle_model || 'ยังไม่ระบุรุ่นรถ'}
+                      </Text>
+                      <Text style={styles.readOnlySubValue}>
+                        🚗 รถยนต์:{' '}
+                        <Text style={{ color: '#0F172A', fontWeight: '800' }}>
+                          {originalProfile?.car_plate || 'ยังไม่ระบุทะเบียน'}
+                        </Text>{' '}
+                        • {originalProfile?.car_model || 'ยังไม่ระบุรุ่นรถ'}
+                      </Text>
+                    </View>
+                  ) : (
+                    <>
+                      <Text style={[styles.readOnlyValue, { marginTop: 2 }]}>
+                        ทะเบียน: {originalProfile?.vehicle_plate || 'ยังไม่ระบุทะเบียน'}
+                      </Text>
+                      <Text style={styles.readOnlySubValue}>
+                        {originalProfile?.vehicle_model || 'ยังไม่ระบุรุ่นรถ'}
+                      </Text>
+                    </>
+                  )}
                 </View>
               </View>
 
@@ -1022,7 +1174,10 @@ export default function RiderProfileScreen() {
                     </Text>
                   </View>
                   <Text style={styles.readOnlyAccountNo}>
-                    เลขที่บัญชี: <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>{originalProfile?.bank_account || 'ยังไม่ระบุเลขที่บัญชี'}</Text>
+                    เลขที่บัญชี:{' '}
+                    <Text style={styles.bankCardNumber}>
+                      {originalProfile?.bank_account || 'ยังไม่ระบุเลขที่บัญชี'}
+                    </Text>
                   </Text>
                   <Text style={styles.readOnlyAccountHolder}>
                     ชื่อบัญชี: {originalProfile?.bank_account_name || originalFullName || 'ยังไม่ระบุชื่อบัญชี'}
@@ -1050,7 +1205,21 @@ export default function RiderProfileScreen() {
                   setNationalId(originalProfile?.national_id || '');
                   setLicenseNo(originalProfile?.license_no || '');
                   setVehiclePlate(originalProfile?.vehicle_plate || '');
-                  setVehicleType(originalProfile?.vehicle_type || 'มอเตอร์ไซค์');
+                  setVehicleType(
+                    normalizeEditableVehicleType(originalProfile?.vehicle_type, isDualProfile)
+                  );
+                  setMotorcyclePlate(
+                    originalProfile?.motorcycle_plate || originalProfile?.vehicle_plate || ''
+                  );
+                  setMotorcycleModel(
+                    originalProfile?.motorcycle_model || originalProfile?.vehicle_model || ''
+                  );
+                  setMotorcycleLicenseNo(
+                    originalProfile?.motorcycle_license_no || originalProfile?.license_no || ''
+                  );
+                  setCarPlate(originalProfile?.car_plate || '');
+                  setCarModel(originalProfile?.car_model || '');
+                  setCarLicenseNo(originalProfile?.car_license_no || '');
                   setBankName(originalProfile?.bank_name || 'ไทยพาณิชย์ (SCB)');
                   setBankAccount(originalProfile?.bank_account || '');
                   setBankAccountName(originalProfile?.bank_account_name || originalFullName);
@@ -1093,7 +1262,7 @@ export default function RiderProfileScreen() {
               <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
                 <TabIcon name="shield" color="#0F172A" size={16} style={{ marginTop: 2 }} />
                 <Text style={[styles.securityBannerText, { flex: 1 }]}>
-                  <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>ข้อกำหนดความปลอดภัย:</Text>{' '}
+                  <Text style={styles.securityCardTitle}>ข้อกำหนดความปลอดภัย:</Text>{' '}
                   การแก้ไขเบอร์โทรศัพท์, ข้อมูลใบขับขี่, ทะเบียนรถ หรือ บัญชีธนาคารรับเงินโอน ต้องผ่านการตรวจสอบและอนุมัติจากแอดมิน เพื่อความถูกต้องในการทำธุรกรรมทางการเงินและความปลอดภัย
                 </Text>
               </View>
@@ -1129,19 +1298,174 @@ export default function RiderProfileScreen() {
               />
             </View>
 
-            {/* Driver License No */}
+            {/* Vehicle Type Selector (Single Moto / Single Car / Dual Vehicle) */}
             <View style={styles.inputGroup}>
               <Text style={styles.label}>
-                เลขที่ใบอนุญาตขับขี่รถจักรยานยนต์ / รถยนต์ <Text style={{ color: '#EF4444' }}>(บังคับต้องมี) *</Text>
+                ประเภทยานพาหนะที่ลงทะเบียน <Text style={{ color: '#EF4444' }}>(ต้องผ่านการอนุมัติ) *</Text>
               </Text>
-              <TextInput
-                style={styles.input}
-                placeholder="กรอกเลขที่ใบอนุญาตขับขี่"
-                placeholderTextColor="#71717A"
-                value={licenseNo}
-                onChangeText={setLicenseNo}
-              />
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                {(
+                  [
+                    { key: 'motorcycle', label: '🏍️ มอเตอร์ไซค์' },
+                    { key: 'car', label: '🚗 รถยนต์' },
+                    { key: 'dual', label: '🏍️+🚗 2 คัน' },
+                  ] as const
+                ).map((vt) => {
+                  const selected = normalizeEditableVehicleType(vehicleType) === vt.key;
+                  return (
+                    <TouchableOpacity
+                      key={vt.key}
+                      style={[
+                        {
+                          flex: 1,
+                          paddingVertical: 10,
+                          paddingHorizontal: 6,
+                          borderRadius: 10,
+                          borderWidth: selected ? 2 : 1,
+                          borderColor: selected ? '#CA8A04' : '#CBD5E1',
+                          backgroundColor: selected ? '#FEF9C3' : '#F8FAFC',
+                          alignItems: 'center',
+                        },
+                      ]}
+                      onPress={() => setVehicleType(vt.key)}
+                      activeOpacity={0.85}
+                    >
+                      <Text
+                        style={{
+                          fontSize: 12,
+                          fontWeight: selected ? '900' : '700',
+                          color: '#0F172A',
+                          textAlign: 'center',
+                        }}
+                      >
+                        {vt.label}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
             </View>
+
+            {isEditingDual ? (
+              <View
+                style={{
+                  backgroundColor: '#F8FAFC',
+                  borderWidth: 1,
+                  borderColor: '#E2E8F0',
+                  borderRadius: 12,
+                  padding: 12,
+                  marginBottom: 14,
+                  gap: 10,
+                }}
+              >
+                <Text style={{ fontSize: 13.5, fontWeight: '900', color: '#0F172A' }}>
+                  🏍️+🚗 ข้อมูลรถทั้ง 2 คัน (2 คัน: มอเตอร์ไซค์ + รถยนต์ / Dual Vehicle)
+                </Text>
+
+                {/* Motorcycle Fields */}
+                <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#1E293B', marginTop: 2 }}>
+                  1) ข้อมูลรถจักรยานยนต์ (Motorcycle)
+                </Text>
+                <View>
+                  <Text style={styles.label}>ทะเบียนรถมอเตอร์ไซค์ *</Text>
+                  <TextInput
+                    style={styles.input}
+                    placeholder="เช่น 1กข 1234 อุดรธานี"
+                    placeholderTextColor="#71717A"
+                    value={motorcyclePlate}
+                    onChangeText={setMotorcyclePlate}
+                  />
+                </View>
+                <View>
+                  <Text style={styles.label}>ยี่ห้อ / รุ่น / สีรถมอเตอร์ไซค์</Text>
+                  <TextInput
+                    style={styles.input}
+                    placeholder="เช่น Honda Wave 110i สีแดง-ดำ"
+                    placeholderTextColor="#71717A"
+                    value={motorcycleModel}
+                    onChangeText={setMotorcycleModel}
+                  />
+                </View>
+                <View>
+                  <Text style={styles.label}>เลขที่ใบอนุญาตขับขี่รถจักรยานยนต์ *</Text>
+                  <TextInput
+                    style={styles.input}
+                    placeholder="กรอกเลขที่ใบขับขี่มอเตอร์ไซค์"
+                    placeholderTextColor="#71717A"
+                    value={motorcycleLicenseNo}
+                    onChangeText={setMotorcycleLicenseNo}
+                  />
+                </View>
+
+                <View style={{ height: 1, backgroundColor: '#E2E8F0', marginVertical: 4 }} />
+
+                {/* Car Fields */}
+                <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#1E293B' }}>
+                  2) ข้อมูลรถยนต์ (Car)
+                </Text>
+                <View>
+                  <Text style={styles.label}>ทะเบียนรถยนต์ *</Text>
+                  <TextInput
+                    style={styles.input}
+                    placeholder="เช่น กข 9876 ขอนแก่น"
+                    placeholderTextColor="#71717A"
+                    value={carPlate}
+                    onChangeText={setCarPlate}
+                  />
+                </View>
+                <View>
+                  <Text style={styles.label}>ยี่ห้อ / รุ่น / สีรถยนต์</Text>
+                  <TextInput
+                    style={styles.input}
+                    placeholder="เช่น Toyota Yaris Ativ สีขาว"
+                    placeholderTextColor="#71717A"
+                    value={carModel}
+                    onChangeText={setCarModel}
+                  />
+                </View>
+                <View>
+                  <Text style={styles.label}>เลขที่ใบอนุญาตขับขี่รถยนต์ *</Text>
+                  <TextInput
+                    style={styles.input}
+                    placeholder="กรอกเลขที่ใบขับขี่รถยนต์"
+                    placeholderTextColor="#71717A"
+                    value={carLicenseNo}
+                    onChangeText={setCarLicenseNo}
+                  />
+                </View>
+              </View>
+            ) : (
+              <>
+                {/* Driver License No */}
+                <View style={styles.inputGroup}>
+                  <Text style={styles.label}>
+                    เลขที่ใบอนุญาตขับขี่รถจักรยานยนต์ / รถยนต์{' '}
+                    <Text style={{ color: '#EF4444' }}>(บังคับต้องมี) *</Text>
+                  </Text>
+                  <TextInput
+                    style={styles.input}
+                    placeholder="กรอกเลขที่ใบอนุญาตขับขี่"
+                    placeholderTextColor="#71717A"
+                    value={licenseNo}
+                    onChangeText={setLicenseNo}
+                  />
+                </View>
+
+                {/* Vehicle Plate */}
+                <View style={styles.inputGroup}>
+                  <Text style={styles.label}>
+                    หมายเลขทะเบียนรถ <Text style={{ color: '#EF4444' }}>(ต้องผ่านการอนุมัติ) *</Text>
+                  </Text>
+                  <TextInput
+                    style={styles.input}
+                    placeholder="กรอกหมายเลขทะเบียนรถและจังหวัด"
+                    placeholderTextColor="#71717A"
+                    value={vehiclePlate}
+                    onChangeText={setVehiclePlate}
+                  />
+                </View>
+              </>
+            )}
 
             {/* Driver License Photo Upload */}
             <View style={styles.inputGroup}>
@@ -1186,20 +1510,6 @@ export default function RiderProfileScreen() {
                   </Text>
                 </TouchableOpacity>
               )}
-            </View>
-
-            {/* Vehicle Plate */}
-            <View style={styles.inputGroup}>
-              <Text style={styles.label}>
-                หมายเลขทะเบียนรถ <Text style={{ color: '#EF4444' }}>(ต้องผ่านการอนุมัติ) *</Text>
-              </Text>
-              <TextInput
-                style={styles.input}
-                placeholder="กรอกหมายเลขทะเบียนรถและจังหวัด"
-                placeholderTextColor="#71717A"
-                value={vehiclePlate}
-                onChangeText={setVehiclePlate}
-              />
             </View>
 
             {/* Vehicle Photo Upload */}
@@ -1583,7 +1893,7 @@ export default function RiderProfileScreen() {
               {activeDetailModal === 'orders' && (
                 <View>
                   <View style={styles.detailScoreBox}>
-                    <Text style={[styles.detailBigScore, { color: '#FFFFFF' }]}>{completedOrdersCount}</Text>
+                    <Text style={[styles.detailBigScore, { color: '#0F172A' }]}>{completedOrdersCount}</Text>
                     <Text style={styles.detailScoreDesc}>ออเดอร์ที่วิ่งส่งสำเร็จทั้งหมด</Text>
                     <Text style={styles.detailDistanceText}>ระยะทางรวมสะสม: {totalDistanceKm} กิโลเมตร</Text>
                   </View>
@@ -1615,19 +1925,19 @@ export default function RiderProfileScreen() {
                   <Text style={styles.detailSectionTitle}>คำมั่นสัญญาธรรมภิบาลของ ดำริ Delivery:</Text>
                   <View style={styles.policyBox}>
                     <Text style={styles.policyItem}>
-                      <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>รับค่าส่งเต็ม 100%:</Text> ค่าจัดส่งที่ลูกค้าชำระจะโอนเข้ากระเป๋าไรเดอร์เต็มจำนวน 100% ทุกบิล ไม่มีการหักค่าธรรมเนียมแม้แต่บาทเดียว
+                      <Text style={{ color: '#0F172A', fontWeight: 'bold' }}>รับค่าส่งเต็ม 100%:</Text> ค่าจัดส่งที่ลูกค้าชำระจะโอนเข้ากระเป๋าไรเดอร์เต็มจำนวน 100% ทุกบิล ไม่มีการหักค่าธรรมเนียมแม้แต่บาทเดียว
                     </Text>
                     <Text style={styles.policyItem}>
-                      <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>โบนัสเงินสดอัตโนมัติ:</Text> วิ่งส่งอาหารสำเร็จครบทุกๆ 2 ออเดอร์ รับเงินโบนัสพิเศษ <Text style={{ color: '#4ADE80', fontWeight: 'bold' }}>+฿1</Text> เข้ากระเป๋าเงินทันที
+                      <Text style={{ color: '#0F172A', fontWeight: 'bold' }}>โบนัสเงินสดอัตโนมัติ:</Text> วิ่งส่งอาหารสำเร็จครบทุกๆ 2 ออเดอร์ รับเงินโบนัสพิเศษ <Text style={{ color: '#15803D', fontWeight: 'bold' }}>+฿1</Text> เข้ากระเป๋าเงินทันที
                     </Text>
                     <Text style={styles.policyItem}>
-                      <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>ถอนเงินรอบ T+1:</Text> แจ้งถอนเข้าบัญชีธนาคารได้ตลอดเวลาในยอดก่อนสรุปรายวัน (ยอดวันนี้ถอนได้พรุ่งนี้หลัง 00:00 น.) และโยกค่ารอบวันนี้เข้ากระเป๋าเติมเงินได้ทันทีฟรี 0฿
+                      <Text style={{ color: '#0F172A', fontWeight: 'bold' }}>ถอนเงินรอบ T+1:</Text> แจ้งถอนเข้าบัญชีธนาคารได้ตลอดเวลาในยอดก่อนสรุปรายวัน (ยอดวันนี้ถอนได้พรุ่งนี้หลัง 00:00 น.) และโยกค่ารอบวันนี้เข้ากระเป๋าเติมเงินได้ทันทีฟรี 0฿
                     </Text>
                     <Text style={styles.policyItem}>
-                      <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>กระเป๋าเติมเงินรับงานเงินสด (Prepaid 100%):</Text> ระบบไม่มีเครดิตฉุกเฉินหรือวงเงินติดลบ งานพร้อมเพย์ QR ใช้ยอด ฿0 รับได้ทันที ส่วนงานเงินสด (Food/Express ≤฿500, Ride ไม่จำกัด) ต้องเติมเงินล่วงหน้าผ่านพร้อมเพย์ QR (฿20–฿50,000 ตรวจสลิปออโต้ 1–3 วิ) หรือโยกค่ารอบวันนี้มาเติมฟรี 0฿
+                      <Text style={{ color: '#0F172A', fontWeight: 'bold' }}>กระเป๋าเติมเงินรับงานเงินสด (Prepaid 100%):</Text> ระบบไม่มีเครดิตฉุกเฉินหรือวงเงินติดลบ งานพร้อมเพย์ QR ใช้ยอด ฿0 รับได้ทันที ส่วนงานเงินสด (Food/Express ≤฿500, Ride ไม่จำกัด) ต้องเติมเงินล่วงหน้าผ่านพร้อมเพย์ QR (฿20–฿50,000 ตรวจสลิปออโต้ 1–3 วิ) หรือโยกค่ารอบวันนี้มาเติมฟรี 0฿
                     </Text>
                     <Text style={styles.policyItem}>
-                      <Text style={{ color: '#FFFFFF', fontWeight: 'bold' }}>กันคิวงานเงินสดอัตโนมัติ:</Text> ระบบคำนวณยอดใช้ได้จากยอดเติมคงเหลือหักงานเงินสดที่ถือค้างในคิว ร้านค้าไม่ต้องจับเงินสดหน้าร้านและรับยอดสุทธิรอบ T+1 ส่วนไรเดอร์เก็บเงินสดลูกค้าและรับค่าส่งเต็ม 100%
+                      <Text style={{ color: '#0F172A', fontWeight: 'bold' }}>กันคิวงานเงินสดอัตโนมัติ:</Text> ระบบคำนวณยอดใช้ได้จากยอดเติมคงเหลือหักงานเงินสดที่ถือค้างในคิว ร้านค้าไม่ต้องจับเงินสดหน้าร้านและรับยอดสุทธิรอบ T+1 ส่วนไรเดอร์เก็บเงินสดลูกค้าและรับค่าส่งเต็ม 100%
                     </Text>
                   </View>
 
@@ -1672,19 +1982,31 @@ export default function RiderProfileScreen() {
                   </View>
 
                   <View style={styles.vehicleInfoList}>
-                    {originalProfile?.vehicle_type === 'dual' ? (
+                    {isDualProfile ? (
                       <>
                         <View style={styles.vehicleInfoRow}>
                           <Text style={styles.vehicleInfoLabel}>ประเภทยานพาหนะ:</Text>
-                          <Text style={[styles.vehicleInfoVal, { color: '#FACC15', fontWeight: 'bold' }]}>🛵+🚗 มีรถ 2 คัน (มอไซค์ + รถยนต์)</Text>
+                          <Text style={[styles.vehicleInfoVal, { color: '#B45309', fontWeight: 'bold' }]}>
+                            2 คัน (มอเตอร์ไซค์ + รถยนต์) / Dual Vehicle (Moto + Car)
+                          </Text>
                         </View>
                         <View style={styles.vehicleInfoRow}>
-                          <Text style={styles.vehicleInfoLabel}>🛵 มอเตอร์ไซค์:</Text>
-                          <Text style={styles.vehicleInfoVal}>{originalProfile?.motorcycle_model || vehicleModel || '—'}</Text>
+                          <Text style={styles.vehicleInfoLabel}>🏍️ มอเตอร์ไซค์:</Text>
+                          <Text style={styles.vehicleInfoVal}>
+                            {originalProfile?.motorcycle_model || vehicleModel || '—'}
+                          </Text>
                         </View>
                         <View style={styles.vehicleInfoRow}>
                           <Text style={styles.vehicleInfoLabel}>ทะเบียน จยย.:</Text>
-                          <Text style={[styles.vehicleInfoVal, { color: '#FFFFFF', fontWeight: 'bold' }]}>{originalProfile?.motorcycle_plate || originalProfile?.vehicle_plate || '—'}</Text>
+                          <Text style={[styles.vehicleInfoVal, { color: '#0F172A', fontWeight: 'bold' }]}>
+                            {originalProfile?.motorcycle_plate || originalProfile?.vehicle_plate || '—'}
+                          </Text>
+                        </View>
+                        <View style={styles.vehicleInfoRow}>
+                          <Text style={styles.vehicleInfoLabel}>ใบขับขี่ จยย.:</Text>
+                          <Text style={[styles.vehicleInfoVal, { color: '#0F172A', fontWeight: 'bold' }]}>
+                            {originalProfile?.motorcycle_license_no || originalProfile?.license_no || '—'}
+                          </Text>
                         </View>
                         <View style={styles.vehicleInfoRow}>
                           <Text style={styles.vehicleInfoLabel}>🚗 รถยนต์:</Text>
@@ -1692,24 +2014,34 @@ export default function RiderProfileScreen() {
                         </View>
                         <View style={styles.vehicleInfoRow}>
                           <Text style={styles.vehicleInfoLabel}>ทะเบียน รถยนต์:</Text>
-                          <Text style={[styles.vehicleInfoVal, { color: '#FFFFFF', fontWeight: 'bold' }]}>{originalProfile?.car_plate || '—'}</Text>
+                          <Text style={[styles.vehicleInfoVal, { color: '#0F172A', fontWeight: 'bold' }]}>
+                            {originalProfile?.car_plate || '—'}
+                          </Text>
+                        </View>
+                        <View style={styles.vehicleInfoRow}>
+                          <Text style={styles.vehicleInfoLabel}>ใบขับขี่ รถยนต์:</Text>
+                          <Text style={[styles.vehicleInfoVal, { color: '#0F172A', fontWeight: 'bold' }]}>
+                            {originalProfile?.car_license_no || originalProfile?.license_no || '—'}
+                          </Text>
                         </View>
                       </>
                     ) : (
                       <>
                         <View style={styles.vehicleInfoRow}>
                           <Text style={styles.vehicleInfoLabel}>ประเภทยานพาหนะ:</Text>
-                          <Text style={styles.vehicleInfoVal}>{originalProfile?.vehicle_type || 'รถจักรยานยนต์'}</Text>
+                          <Text style={styles.vehicleInfoVal}>
+                            {formatRiderVehicleTypeLabel(originalProfile?.vehicle_type)}
+                          </Text>
                         </View>
                         <View style={styles.vehicleInfoRow}>
                           <Text style={styles.vehicleInfoLabel}>หมายเลขทะเบียนรถ:</Text>
-                          <Text style={[styles.vehicleInfoVal, { color: '#FFFFFF', fontWeight: 'bold' }]}>
+                          <Text style={[styles.vehicleInfoVal, { color: '#0F172A', fontWeight: 'bold' }]}>
                             {originalProfile?.vehicle_plate || 'ยังไม่ระบุทะเบียน'}
                           </Text>
                         </View>
                         <View style={styles.vehicleInfoRow}>
                           <Text style={styles.vehicleInfoLabel}>เลขที่ใบอนุญาตขับขี่:</Text>
-                          <Text style={[styles.vehicleInfoVal, { color: '#FFFFFF', fontWeight: 'bold' }]}>
+                          <Text style={[styles.vehicleInfoVal, { color: '#0F172A', fontWeight: 'bold' }]}>
                             {originalProfile?.license_no ? `${originalProfile.license_no} (อนุมัติแล้ว)` : 'ยังไม่ระบุ'}
                           </Text>
                         </View>
@@ -1717,11 +2049,11 @@ export default function RiderProfileScreen() {
                     )}
                     <View style={styles.vehicleInfoRow}>
                       <Text style={styles.vehicleInfoLabel}>สถานะความปลอดภัย:</Text>
-                      <Text style={[styles.vehicleInfoVal, { color: '#22C55E' }]}>✓ ผ่านการตรวจสอบอนุมัติแล้ว</Text>
+                      <Text style={[styles.vehicleInfoVal, { color: '#15803D' }]}>✓ ผ่านการตรวจสอบอนุมัติแล้ว</Text>
                     </View>
                     <View style={styles.vehicleInfoRow}>
                       <Text style={styles.vehicleInfoLabel}>สิทธิ์พื้นที่วิ่งงาน:</Text>
-                      <Text style={[styles.vehicleInfoVal, { color: '#FFFFFF' }]}>ทุกโซนทั่วประเทศ (ไม่จำกัดพื้นที่)</Text>
+                      <Text style={[styles.vehicleInfoVal, { color: '#0F172A' }]}>ทุกโซนทั่วประเทศ (ไม่จำกัดพื้นที่)</Text>
                     </View>
                   </View>
                 </View>
@@ -2276,7 +2608,7 @@ const styles = StyleSheet.create({
     borderRadius: 6,
   },
   verifiedBadgeText: {
-    color: '#4ADE80',
+    color: '#15803D',
     fontSize: 11,
     fontWeight: '800',
   },
@@ -2324,6 +2656,10 @@ const styles = StyleSheet.create({
     fontSize: 13,
     marginTop: 2,
   },
+  bankCardNumber: {
+    color: '#0F172A',
+    fontWeight: '800',
+  },
   readOnlyAccountHolder: {
     color: '#0F172A',
     fontSize: 12,
@@ -2336,7 +2672,7 @@ const styles = StyleSheet.create({
   },
   readOnlyDivider: {
     height: 1,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: '#E2E8F0',
     marginVertical: 12,
   },
   openEditBtn: {
@@ -2389,6 +2725,10 @@ const styles = StyleSheet.create({
     color: '#0F172A',
     fontSize: 12,
     lineHeight: 18,
+  },
+  securityCardTitle: {
+    color: '#0F172A',
+    fontWeight: '800',
   },
   bankGrid: {
     flexDirection: 'row',
@@ -2459,9 +2799,9 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   imageActionBtn: {
-    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+    backgroundColor: '#F1F5F9',
     borderWidth: 1,
-    borderColor: '#475569',
+    borderColor: '#CBD5E1',
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 8,
@@ -2472,11 +2812,11 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   deleteBtn: {
-    backgroundColor: 'rgba(239, 68, 68, 0.8)',
-    borderColor: '#EF4444',
+    backgroundColor: '#FEE2E2',
+    borderColor: '#FCA5A5',
   },
   deleteBtnText: {
-    color: '#EF4444',
+    color: '#B91C1C',
     fontSize: 12,
     fontWeight: '700',
   },
@@ -2727,7 +3067,7 @@ const styles = StyleSheet.create({
   },
   ratingBarFill: {
     height: '100%',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#FACC15',
     borderRadius: 4,
   },
   ratingBarCount: {

@@ -83,8 +83,6 @@ export default function OrderChatScreen() {
     setActiveTarget(targetRole);
   }, [targetRole]);
 
-  const chatChannel: OrderChatChannel = resolveOrderChatChannel(senderRole, activeTarget);
-
   const [order, setOrder] = useState<any | null>(null);
   const [messages, setMessages] = useState<OrderChatMessage[]>([]);
   const [loading, setLoading] = useState(true);
@@ -93,6 +91,30 @@ export default function OrderChatScreen() {
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null);
   const scrollRef = useRef<any>(null);
+
+  const isSelfPickupOrder =
+    String(order?.delivery_mode || order?.order?.delivery_mode || '').toLowerCase() === 'pickup';
+
+  useEffect(() => {
+    if (!isSelfPickupOrder) return;
+    if (senderRole === 'customer' && activeTarget !== 'merchant') {
+      setActiveTarget('merchant');
+    } else if (senderRole === 'merchant' && activeTarget !== 'customer') {
+      setActiveTarget('customer');
+    }
+  }, [isSelfPickupOrder, senderRole, activeTarget]);
+
+  const effectiveTarget: 'merchant' | 'rider' | 'customer' | null = isSelfPickupOrder
+    ? senderRole === 'customer'
+      ? 'merchant'
+      : senderRole === 'merchant'
+        ? 'customer'
+        : activeTarget
+    : activeTarget;
+
+  const chatChannel: OrderChatChannel = isSelfPickupOrder
+    ? 'customer_merchant'
+    : resolveOrderChatChannel(senderRole, activeTarget);
 
   const canChatInActiveChannel = !order
     ? false
@@ -136,7 +158,23 @@ export default function OrderChatScreen() {
         const row = Array.isArray(detailRes.data)
           ? detailRes.data[0]
           : detailRes.data;
-        if (row) setOrder(row);
+        if (row) {
+          setOrder(row);
+          const rowPickup =
+            String((row as any).delivery_mode || (row as any).order?.delivery_mode || '').toLowerCase() ===
+            'pickup';
+          if (rowPickup) {
+            const pickupChannel: OrderChatChannel = 'customer_merchant';
+            if (pickupChannel !== chatChannel) {
+              const pickupMsgs = await OrderChatService.getMessages(orderIdNum, {
+                channel: pickupChannel,
+              });
+              setMessages(pickupMsgs);
+              await OrderChatService.markAsRead(orderIdNum, senderRole, pickupChannel);
+              return;
+            }
+          }
+        }
       }
       setMessages(msgs);
       await OrderChatService.markAsRead(orderIdNum, senderRole, chatChannel);
@@ -312,16 +350,16 @@ export default function OrderChatScreen() {
     target: 'merchant' | 'rider' | 'customer';
     label: string;
     active: boolean;
-  }> =
+  }> = (
     senderRole === 'customer'
       ? [
           {
-            target: 'merchant',
+            target: 'merchant' as const,
             label: tr('🏪 แชทร้านค้า', '🏪 Store Chat'),
             active: chatChannel === 'customer_merchant',
           },
           {
-            target: 'rider',
+            target: 'rider' as const,
             label: order?.rider_id
               ? tr('🛵 แชทไรเดอร์', '🛵 Rider Chat')
               : tr('🛵 แชทไรเดอร์ (รอรับงาน)', '🛵 Rider Chat (Assigning)'),
@@ -331,12 +369,12 @@ export default function OrderChatScreen() {
       : senderRole === 'merchant'
         ? [
             {
-              target: 'customer',
+              target: 'customer' as const,
               label: tr('👤 แชทลูกค้า', '👤 Customer Chat'),
               active: chatChannel === 'customer_merchant',
             },
             {
-              target: 'rider',
+              target: 'rider' as const,
               label: order?.rider_id
                 ? tr('🛵 แชทไรเดอร์', '🛵 Rider Chat')
                 : tr('🛵 แชทไรเดอร์ (รอรับงาน)', '🛵 Rider Chat (Assigning)'),
@@ -345,16 +383,17 @@ export default function OrderChatScreen() {
           ]
         : [
             {
-              target: 'customer',
+              target: 'customer' as const,
               label: tr('👤 แชทลูกค้า', '👤 Customer Chat'),
               active: chatChannel === 'customer_rider',
             },
             {
-              target: 'merchant',
+              target: 'merchant' as const,
               label: tr('🏪 แชทร้านค้า', '🏪 Store Chat'),
               active: chatChannel === 'rider_merchant',
             },
-          ];
+          ]
+  ).filter((tab) => !(isSelfPickupOrder && tab.target === 'rider'));
 
   const counterpartName =
     counterpartRole === 'merchant'
@@ -376,7 +415,7 @@ export default function OrderChatScreen() {
     phone: string;
     targetName: string;
     waitingText?: string;
-  }> =
+  }> = (
     senderRole === 'customer'
       ? [
           {
@@ -428,7 +467,8 @@ export default function OrderChatScreen() {
                 'Assigning a rider. Calling will be available as soon as a rider accepts.'
               ),
             },
-          ];
+          ]
+  ).filter((item) => !(isSelfPickupOrder && item.key === 'rider'));
 
   const handleCallTarget = (item: {
     phone: string;

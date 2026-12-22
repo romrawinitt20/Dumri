@@ -154,6 +154,7 @@ export default function CustomerProfileScreen() {
     setFormLat(userCoords.lat);
     setFormLng(userCoords.lng);
     setFormPinConfirmed(false);
+    setFormIsDefault(addresses.length === 0);
     setFormMapSyncVersion((v) => v + 1);
     formPinTouchedRef.current = false;
     formAddressManuallyEditedRef.current = false;
@@ -168,6 +169,7 @@ export default function CustomerProfileScreen() {
     setFormLat(Number(addr.lat) || userCoords.lat);
     setFormLng(Number(addr.lng) || userCoords.lng);
     setFormPinConfirmed(true);
+    setFormIsDefault(Boolean(addr.is_default));
     setFormMapSyncVersion((v) => v + 1);
     formPinTouchedRef.current = false;
     formAddressManuallyEditedRef.current = false;
@@ -214,10 +216,14 @@ export default function CustomerProfileScreen() {
           contact_phone: profile?.phone || '',
           lat: formLat,
           lng: formLng,
-          is_default: editingAddr.is_default,
+          is_default: formIsDefault || editingAddr.is_default,
         });
+        if (formIsDefault && !editingAddr.is_default) {
+          await setDefaultUserAddress(editingAddr.id);
+        }
       } else {
-        await saveAddress({
+        const shouldDefault = formIsDefault || addresses.length === 0;
+        const created = await saveAddress({
           label: formLabel.trim() || tr('บ้าน / ที่พัก', 'Home / Place'),
           address_text: formAddressText.trim(),
           detail: formDetail.trim() || null,
@@ -225,8 +231,11 @@ export default function CustomerProfileScreen() {
           contact_phone: profile?.phone || '',
           lat: formLat,
           lng: formLng,
-          is_default: addresses.length === 0,
+          is_default: shouldDefault,
         });
+        if (shouldDefault && created?.id && addresses.length > 0) {
+          await setDefaultUserAddress(created.id);
+        }
       }
       setFormModalVisible(false);
       await loadAddresses();
@@ -242,6 +251,26 @@ export default function CustomerProfileScreen() {
       await deleteUserAddress(id);
       await loadAddresses();
     } catch {}
+  };
+
+  const handleSetDefaultAddress = async (addr: Address) => {
+    try {
+      setLoadingAddresses(true);
+      await setDefaultUserAddress(addr.id);
+      if (Number.isFinite(Number(addr.lat)) && Number.isFinite(Number(addr.lng))) {
+        setManualLocation(addr.address_text, {
+          lat: Number(addr.lat),
+          lng: Number(addr.lng),
+        });
+      }
+      await loadAddresses();
+    } catch (err: any) {
+      setLoadingAddresses(false);
+      showAlert(
+        tr('เกิดข้อผิดพลาด', 'Error'),
+        err?.message || tr('ไม่สามารถตั้งเป็นที่อยู่หลักได้', 'Could not set default address.')
+      );
+    }
   };
 
   const handleSignOut = async () => {
@@ -572,12 +601,59 @@ export default function CustomerProfileScreen() {
             ) : (
               <ScrollView style={{ maxHeight: 320 }}>
                 {addresses.map((addr) => (
-                  <View key={addr.id} style={styles.addressCard}>
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.addressLabel}>{addr.label}</Text>
+                  <View
+                    key={addr.id}
+                    style={[
+                      styles.addressCard,
+                      addr.is_default && {
+                        borderColor: '#FACC15',
+                        backgroundColor: '#FFFBEB',
+                      },
+                    ]}
+                  >
+                    <View style={{ flex: 1, marginRight: 8 }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <Text style={styles.addressLabel}>{addr.label}</Text>
+                        {addr.is_default ? (
+                          <View
+                            style={{
+                              backgroundColor: '#FEF08A',
+                              borderWidth: 1,
+                              borderColor: '#FACC15',
+                              borderRadius: 999,
+                              paddingHorizontal: 8,
+                              paddingVertical: 2,
+                            }}
+                          >
+                            <Text style={{ fontSize: 10.5, color: '#854D0E', ...makeFontStyle('800') }}>
+                              {tr('✓ ที่อยู่หลัก', '✓ Default')}
+                            </Text>
+                          </View>
+                        ) : null}
+                      </View>
                       <Text style={styles.addressText}>{addr.address_text}</Text>
+                      {!addr.is_default && (
+                        <TouchableOpacity
+                          style={{
+                            marginTop: 8,
+                            alignSelf: 'flex-start',
+                            backgroundColor: '#FFFFFF',
+                            borderWidth: 1,
+                            borderColor: '#CBD5E1',
+                            borderRadius: 999,
+                            paddingHorizontal: 10,
+                            paddingVertical: 4,
+                          }}
+                          onPress={() => void handleSetDefaultAddress(addr)}
+                          activeOpacity={0.8}
+                        >
+                          <Text style={{ fontSize: 11.5, color: '#0F172A', ...makeFontStyle('700') }}>
+                            {tr('⭐ ตั้งเป็นที่อยู่หลัก', '⭐ Set as Default')}
+                          </Text>
+                        </TouchableOpacity>
+                      )}
                     </View>
-                    <View style={{ flexDirection: 'row', gap: 10 }}>
+                    <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
                       <TouchableOpacity onPress={() => handleOpenEdit(addr)}>
                         <Text style={styles.editText}>{tr('แก้ไข', 'Edit')}</Text>
                       </TouchableOpacity>
@@ -690,6 +766,30 @@ export default function CustomerProfileScreen() {
                 value={formDetail}
                 onChangeText={setFormDetail}
               />
+
+              <TouchableOpacity
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  paddingVertical: 10,
+                  paddingHorizontal: 12,
+                  borderRadius: 12,
+                  backgroundColor: formIsDefault ? '#FEF9C3' : '#F8FAFC',
+                  borderWidth: 1,
+                  borderColor: formIsDefault ? '#FACC15' : '#E2E8F0',
+                  marginBottom: 8,
+                }}
+                onPress={() => setFormIsDefault((prev) => !prev)}
+                activeOpacity={0.8}
+              >
+                <Text style={{ fontSize: 13.5, color: '#0F172A', ...makeFontStyle('700') }}>
+                  {tr('ตั้งเป็นที่อยู่หลัก', 'Set as Default Address')}
+                </Text>
+                <Text style={{ fontSize: 14, color: formIsDefault ? '#15803D' : '#94A3B8', ...makeFontStyle('800') }}>
+                  {formIsDefault ? '✓' : '○'}
+                </Text>
+              </TouchableOpacity>
 
               <TouchableOpacity
                 style={[styles.yellowModalBtn, { marginTop: 8 }]}

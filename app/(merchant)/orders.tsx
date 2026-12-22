@@ -319,6 +319,7 @@ export default function MerchantOrdersScreen() {
           payment_method: o.payment_method,
           payment_status: o.payment_status,
           subtotal: o.subtotal,
+          merchant_discount_amount: (o as any).merchant_discount_amount ?? 0,
           vat_enabled: o.vat_enabled,
           vat_rate: o.vat_rate,
           vat_mode: o.vat_mode,
@@ -537,10 +538,10 @@ export default function MerchantOrdersScreen() {
         throw new Error(rpcErr.message || 'ไม่สามารถอัปเดตสถานะออเดอร์บนเซิร์ฟเวอร์ได้');
       }
 
+      const targetOrder = orders.find((o) => Number(o.id) === Number(orderId));
       await DemoStore.updateOrderStatus(orderId, newStatus, reason ? { cancel_reason: reason } : undefined);
       await loadOrders();
 
-      const targetOrder = orders.find((o) => o.id === orderId);
       if (newStatus === 'merchant_accepted' || newStatus === 'preparing') {
         if (targetOrder) {
           try {
@@ -554,9 +555,12 @@ export default function MerchantOrdersScreen() {
         }
       }
 
+      const isSelfPickup = targetOrder?.delivery_mode === 'pickup';
       const labels: Record<string, string> = {
         preparing: 'รับออเดอร์และเริ่มจัดเตรียมแล้ว ✓',
-        ready_for_pickup: 'เตรียมอาหารเสร็จแล้ว แจ้งไรเดอร์ทันที ✓',
+        ready_for_pickup: isSelfPickup
+          ? 'เตรียมอาหารเสร็จแล้ว แจ้งลูกค้ารับที่ร้านทันที ✓'
+          : 'เตรียมอาหารเสร็จแล้ว แจ้งไรเดอร์ทันที ✓',
         delivered: 'ส่งมอบออเดอร์เรียบร้อยแล้ว ✓',
         merchant_rejected: 'ยกเลิกออเดอร์และคืนสต็อกเมนูแล้ว',
         cancelled: 'ยกเลิกออเดอร์และคืนสต็อกเมนูแล้ว',
@@ -607,7 +611,7 @@ export default function MerchantOrdersScreen() {
   };
 
   const computeNetPayout = (o: any) => {
-    if (typeof o.merchant_payout === 'number' && o.merchant_payout > 0) {
+    if (o.merchant_payout != null && Number.isFinite(Number(o.merchant_payout))) {
       return Number(o.merchant_payout);
     }
     const sub = Number(o.subtotal || 0);
@@ -899,17 +903,26 @@ export default function MerchantOrdersScreen() {
           </View>
         ) : (
           <>
-            {visibleOrders.map((order) => {
+            {visibleOrders.map((item) => {
+              const order = item;
               const statusMeta = getOrderStatusMeta(order.status, order.delivery_mode);
               const items = Array.isArray(order.order_items) ? order.order_items : [];
               const totalQty = items.reduce((s: number, it: any) => s + Number(it.quantity || 1), 0);
               const netPayout = computeNetPayout(order);
               const isNew = order.status === 'placed';
+              const isScheduledNotYetDue =
+                Boolean(item.is_scheduled) &&
+                item.status === 'placed' &&
+                ((item.merchant_alert_at &&
+                  new Date(item.merchant_alert_at).getTime() > nowTick) ||
+                  !isScheduledOrderReadyForMerchantAlert(item, nowTick));
               const isPreparing =
                 ['merchant_confirmed', 'merchant_accepted', 'preparing'].includes(order.status) ||
                 (order.status === 'rider_assigned' && !order.ready_at);
               const isRiderAssignedWhileCooking =
                 order.status === 'rider_assigned' && !order.ready_at;
+              const isSelfPickupReady =
+                item.status === 'ready_for_pickup' && item.delivery_mode === 'pickup';
 
               return (
                 <TouchableOpacity
@@ -1021,7 +1034,18 @@ export default function MerchantOrdersScreen() {
                       </Text>
                     </View>
 
-                    {isNew && (
+                    {isNew && isScheduledNotYetDue && (
+                      <View style={styles.scheduledWaitPill}>
+                        <Text style={styles.scheduledWaitPillText}>
+                          ⏳ เปิดให้กดรับเมื่อถึงเวลาเตรียม
+                          {item.merchant_alert_at
+                            ? ` (${formatClockHHMM(item.merchant_alert_at)} น.)`
+                            : ''}
+                        </Text>
+                      </View>
+                    )}
+
+                    {isNew && !isScheduledNotYetDue && (
                       <TouchableOpacity
                         style={styles.quickAcceptBtn}
                         onPress={() => handleUpdateStatus(order.id, 'preparing')}
@@ -1040,6 +1064,20 @@ export default function MerchantOrdersScreen() {
                         disabled={processingId === order.id}
                       >
                         <Text style={styles.quickReadyText}>เตรียมเสร็จแล้ว</Text>
+                      </TouchableOpacity>
+                    )}
+
+                    {isSelfPickupReady && (
+                      <TouchableOpacity
+                        style={styles.quickPickupHandoverBtn}
+                        onPress={() => handleUpdateStatus(item.id, 'delivered')}
+                        disabled={processingId === item.id}
+                      >
+                        <Text style={styles.quickPickupHandoverText}>
+                          {processingId === item.id
+                            ? 'กำลังส่งมอบ...'
+                            : '🛍️ ส่งมอบให้ลูกค้าแล้ว'}
+                        </Text>
                       </TouchableOpacity>
                     )}
                   </View>
@@ -1441,15 +1479,43 @@ export default function MerchantOrdersScreen() {
                   </TouchableOpacity>
                 )}
 
-                {detailOrder.status === 'placed' && (
-                  <TouchableOpacity
-                    style={styles.stickyPrimaryBtn}
-                    onPress={() => handleUpdateStatus(detailOrder.id, 'preparing')}
-                    disabled={processingId === detailOrder.id}
-                  >
-                    <Text style={styles.stickyPrimaryText}>รับออเดอร์ & เริ่มปรุง</Text>
-                  </TouchableOpacity>
-                )}
+                {detailOrder.status === 'placed' && (() => {
+                  const isDetailScheduledNotYetDue =
+                    Boolean(detailOrder.is_scheduled) &&
+                    ((detailOrder.merchant_alert_at &&
+                      new Date(detailOrder.merchant_alert_at).getTime() > nowTick) ||
+                      !isScheduledOrderReadyForMerchantAlert(detailOrder, nowTick));
+                  return (
+                    <TouchableOpacity
+                      style={[
+                        styles.stickyPrimaryBtn,
+                        isDetailScheduledNotYetDue && styles.stickyPrimaryBtnDisabled,
+                      ]}
+                      onPress={() => {
+                        if (isDetailScheduledNotYetDue) return;
+                        handleUpdateStatus(detailOrder.id, 'preparing');
+                      }}
+                      disabled={
+                        processingId === detailOrder.id || isDetailScheduledNotYetDue
+                      }
+                    >
+                      <Text
+                        style={[
+                          styles.stickyPrimaryText,
+                          isDetailScheduledNotYetDue && styles.stickyPrimaryTextDisabled,
+                        ]}
+                      >
+                        {isDetailScheduledNotYetDue
+                          ? `⏳ เปิดให้กดรับเมื่อถึงเวลาเตรียม${
+                              detailOrder.merchant_alert_at
+                                ? ` (${formatClockHHMM(detailOrder.merchant_alert_at)} น.)`
+                                : ''
+                            }`
+                          : 'รับออเดอร์ & เริ่มปรุง'}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })()}
 
                 {(['merchant_confirmed', 'merchant_accepted', 'preparing'].includes(
                   detailOrder.status
@@ -1471,7 +1537,7 @@ export default function MerchantOrdersScreen() {
                       onPress={() => handleUpdateStatus(detailOrder.id, 'delivered')}
                       disabled={processingId === detailOrder.id}
                     >
-                      <Text style={styles.stickyPrimaryText}>ส่งมอบให้ลูกค้าแล้ว</Text>
+                      <Text style={styles.stickyPrimaryText}>🛍️ ส่งมอบให้ลูกค้าแล้ว</Text>
                     </TouchableOpacity>
                   )}
               </View>
@@ -1876,6 +1942,30 @@ const styles = StyleSheet.create({
     color: MERCHANT_COLORS.gold,
     ...makeFontStyle('800'),
   },
+  quickPickupHandoverBtn: {
+    backgroundColor: MERCHANT_COLORS.emerald,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: MERCHANT_RADIUS.sm,
+  },
+  quickPickupHandoverText: {
+    fontSize: 13,
+    color: '#FFFFFF',
+    ...makeFontStyle('800'),
+  },
+  scheduledWaitPill: {
+    backgroundColor: '#EEF2FF',
+    borderWidth: 1,
+    borderColor: '#C7D2FE',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: MERCHANT_RADIUS.sm,
+  },
+  scheduledWaitPillText: {
+    fontSize: 11.5,
+    color: '#3730A3',
+    ...makeFontStyle('800'),
+  },
   endOfListText: {
     textAlign: 'center',
     fontSize: 13,
@@ -2192,6 +2282,13 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: MERCHANT_COLORS.navy,
     ...makeFontStyle('800'),
+  },
+  stickyPrimaryBtnDisabled: {
+    backgroundColor: '#E2E8F0',
+  },
+  stickyPrimaryTextDisabled: {
+    color: '#475569',
+    fontSize: 12.5,
   },
   modalBackdrop: {
     flex: 1,

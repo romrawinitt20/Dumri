@@ -266,7 +266,7 @@ async function fetchLiveSystemIntelligence(db: ReturnType<typeof createClient>) 
     db.from("orders").select("id, order_no, status, total_amount, delivery_fee, gp_amount, platform_fee, merchant_platform_fee, payment_method, payment_status, rider_id, merchant_id, placed_at, delivered_at", { count: "exact" }).order("placed_at", { ascending: false }).limit(200),
     db.from("payments").select("id, order_id, method, amount, status, slip_url, created_at").eq("status", "pending").order("created_at", { ascending: false }).limit(30),
     db.from("withdrawal_requests").select("id, request_code, requester_type, requester_name, amount, status, created_at").order("created_at", { ascending: false }).limit(50),
-    db.from("company_expenses").select("id, category, amount, vendor, status, expense_date").order("created_at", { ascending: false }).limit(30),
+    db.from("system_operating_expenses").select("id, category, amount, vendor, status, expense_date").order("created_at", { ascending: false }).limit(50),
     db.from("refund_requests").select("id, order_id, amount, reason, status, requested_at").order("requested_at", { ascending: false }).limit(30),
     db.from("complaints").select("id, ticket_code, subject, detail, category, status, priority, order_id, created_at", { count: "exact" }).order("created_at", { ascending: false }).limit(40),
     db.from("merchant_profiles").select("user_id, shop_name, phone, is_open, is_verified, zone_id, rating_avg", { count: "exact" }).limit(100),
@@ -310,14 +310,18 @@ async function fetchLiveSystemIntelligence(db: ReturnType<typeof createClient>) 
   const unassignedOrders = activeOrders.filter((o: any) => !o.rider_id);
   const nowMs = Date.now();
   const stuckOrders = unassignedOrders.filter((o: any) => o.placed_at && nowMs - new Date(o.placed_at).getTime() > 15 * 60 * 1000);
-  const deliveredOrders = orders.filter((o: any) => o.status === "delivered");
-  const todayDelivered = todayOrders.filter((o: any) => o.status === "delivered");
+  const deliveredOrders = orders.filter((o: any) => o.status === "delivered" && o.payment_status !== "refunded");
+  const todayDelivered = todayOrders.filter((o: any) => o.status === "delivered" && o.payment_status !== "refunded");
 
-  const totalRevenueThb = orders.reduce((s: number, o: any) => s + (Number(o.total_amount) || 0), 0);
-  const todayRevenueThb = todayOrders.reduce((s: number, o: any) => s + (Number(o.total_amount) || 0), 0);
-  const totalGpThb = orders.reduce((s: number, o: any) => s + (Number(o.gp_amount) || 0), 0);
-  const todayGpThb = todayOrders.reduce((s: number, o: any) => s + (Number(o.gp_amount) || 0), 0);
-  const totalPlatformFeeThb = orders.reduce((s: number, o: any) => s + (Number(o.platform_fee) || 0) + (Number(o.merchant_platform_fee) || 0), 0);
+  const totalRevenueThb = deliveredOrders.reduce((s: number, o: any) => s + (Number(o.total_amount) || 0), 0);
+  const todayRevenueThb = todayDelivered.reduce((s: number, o: any) => s + (Number(o.total_amount) || 0), 0);
+  const totalGpThb = deliveredOrders.reduce((s: number, o: any) => s + (Number(o.gp_amount) || 0), 0);
+  const todayGpThb = todayDelivered.reduce((s: number, o: any) => s + (Number(o.gp_amount) || 0), 0);
+  const totalPlatformFeeThb = deliveredOrders.reduce(
+    (s: number, o: any) =>
+      s + (Number(o.platform_fee) || 0) + (o.merchant_id ? Number(o.merchant_platform_fee) || 0 : 0),
+    0
+  );
 
   const pendingPayments = pendingPaymentsRes.data || [];
   const withdrawals = withdrawalsRes.data || [];
@@ -326,8 +330,11 @@ async function fetchLiveSystemIntelligence(db: ReturnType<typeof createClient>) 
   const expenses = expensesRes.data || [];
   const pendingExpenses = expenses.filter((e: any) => e.status === "pending");
   const pendingExpensesTotal = pendingExpenses.reduce((s: number, e: any) => s + (Number(e.amount) || 0), 0);
+  const paidExpensesTotal = expenses
+    .filter((e: any) => e.status === "paid")
+    .reduce((s: number, e: any) => s + (Number(e.amount) || 0), 0);
   const refunds = refundsRes.data || [];
-  const pendingRefunds = refunds.filter((r: any) => r.status === "pending");
+  const pendingRefunds = refunds.filter((r: any) => r.status === "requested" || r.status === "pending");
   const pendingRefundsTotal = pendingRefunds.reduce((s: number, r: any) => s + (Number(r.amount) || 0), 0);
 
   const complaints = complaintsRes.data || [];

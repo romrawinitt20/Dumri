@@ -19,6 +19,7 @@ import { showAlert } from '../../src/utils/alert';
 import { pickImageWithSourceChoice } from '../../src/utils/imagePickerHelper';
 import { supabase } from '../../src/lib/supabase';
 import { DemoStore, type DemoOrder } from '../../src/services/demoStore';
+import { LaundryService } from '../../src/services/laundryService';
 import {
   WithdrawalService,
   WithdrawalRequest,
@@ -115,9 +116,14 @@ export default function RiderWalletScreen() {
       loadWalletData();
     });
 
+    const unsubLaundry = LaundryService.subscribeLaundryOrders(() => {
+      loadWalletData();
+    });
+
     return () => {
       unsubOrders();
       unsubWithdrawals();
+      unsubLaundry();
     };
   }, [profile]);
 
@@ -169,20 +175,216 @@ export default function RiderWalletScreen() {
       setWithdrawableBalance(tPlusOne.withdrawableAmount);
       setLockedTodayBalance(tPlusOne.lockedTodayAmount);
 
-      // 2. Load Completed Jobs for ONLY this Rider (Strictly status === 'delivered')
-      const allOrders = await DemoStore.getOrders();
-      const riderJobs = allOrders.filter(
-        (o) => Number(o.rider_id) === Number(riderId) && o.status === 'delivered'
-      );
-      setCompletedJobs(riderJobs);
+      // 2. Load Completed & Active Jobs directly for THIS Rider from Supabase `orders` (.eq('rider_id', riderId))
+      //    AND `laundry_orders` (leg1_rider_id = riderId OR leg2_rider_id = riderId) + DemoStore fallback
+      const allDemoOrders = await DemoStore.getOrders();
+      const completedMap = new Map<string, DemoOrder>();
+      const activeMap = new Map<string, DemoOrder>();
 
-      // 3. Load Active In-Progress Jobs for THIS Rider
-      const inProgress = allOrders.filter(
-        (o) =>
-          Number(o.rider_id) === Number(riderId) &&
-          ['rider_assigned', 'picked_up', 'delivering'].includes(o.status)
+      // Seed local DemoStore fallback first so live Supabase rows overwrite cleanly
+      allDemoOrders.forEach((o) => {
+        if (Number(o.rider_id) !== Number(riderId)) return;
+        if (o.status === 'delivered') {
+          completedMap.set(`order_${o.id}`, o);
+        } else if (['rider_assigned', 'picked_up', 'delivering'].includes(o.status)) {
+          activeMap.set(`order_${o.id}`, o);
+        }
+      });
+
+      try {
+        const { data: liveRiderOrders, error: ordErr } = await supabase
+          .from('orders')
+          .select(
+            'id, order_no, service_type, delivery_mode, status, rider_id, merchant_id, customer_id, pickup_address, drop_address, distance_km, subtotal, delivery_fee, rider_payout, platform_fee, total_amount, payment_method, payment_status, placed_at, created_at, delivered_at, merchant_profiles(shop_name, address_text)'
+          )
+          .eq('rider_id', riderId)
+          .in('status', ['delivered', 'rider_assigned', 'picked_up', 'delivering'])
+          .order('placed_at', { ascending: false })
+          .limit(300);
+
+        if (!ordErr && Array.isArray(liveRiderOrders)) {
+          for (const row of liveRiderOrders as any[]) {
+            const existing = completedMap.get(`order_${row.id}`) || activeMap.get(`order_${row.id}`);
+            const mp = Array.isArray(row.merchant_profiles)
+              ? row.merchant_profiles[0]
+              : row.merchant_profiles;
+            const mappedOrder: DemoOrder = {
+              ...(existing || ({} as DemoOrder)),
+              id: Number(row.id),
+              order_no: String(row.order_no || `#${row.id}`),
+              order_type: (row.service_type || existing?.order_type || 'food') as any,
+              delivery_mode: row.delivery_mode || existing?.delivery_mode || 'delivery',
+              merchant_id: Number(row.merchant_id || existing?.merchant_id || 0),
+              shop_name:
+                mp?.shop_name ||
+                existing?.shop_name ||
+                (row.service_type === 'ride'
+                  ? 'บริการเรียกรถ Dumri Ride'
+                  : row.service_type === 'parcel'
+                  ? 'ส่งพัสดุด่วน Dumri Express'
+                  : 'ร้านค้า DUMRI'),
+              shop_address: mp?.address_text || row.pickup_address || existing?.shop_address || '',
+              customer_id: Number(row.customer_id || existing?.customer_id || 0),
+              customer_name: existing?.customer_name || 'ลูกค้า DUMRI',
+              customer_phone: existing?.customer_phone || '',
+              delivery_address: row.drop_address || existing?.delivery_address || 'จุดส่งลูกค้า',
+              distance_km: Number(row.distance_km ?? existing?.distance_km ?? 0),
+              subtotal: Number(row.subtotal ?? existing?.subtotal ?? 0),
+              delivery_fee: Number(row.delivery_fee ?? existing?.delivery_fee ?? 0),
+              rider_payout: Number(
+                row.rider_payout ?? row.delivery_fee ?? existing?.rider_payout ?? 0
+              ),
+              platform_fee: Number(row.platform_fee ?? existing?.platform_fee ?? 2),
+              gp_percent: Number(existing?.gp_percent ?? 0),
+              gp_amount: Number(existing?.gp_amount ?? 0),
+              merchant_payout: Number(existing?.merchant_payout ?? 0),
+              total_amount: Number(row.total_amount ?? existing?.total_amount ?? 0),
+              payment_method: (row.payment_method || existing?.payment_method || 'promptpay') as any,
+              payment_status: (row.payment_status || existing?.payment_status || 'paid') as any,
+              status: row.status,
+              rider_id: Number(row.rider_id || riderId),
+              items: existing?.items || [],
+              placed_at: String(row.placed_at || row.created_at || existing?.placed_at || new Date().toISOString()),
+              completed_at: row.delivered_at
+                ? String(row.delivered_at)
+                : existing?.completed_at,
+            };
+            if (row.status === 'delivered') {
+              completedMap.set(`order_${row.id}`, mappedOrder);
+              activeMap.delete(`order_${row.id}`);
+            } else if (['rider_assigned', 'picked_up', 'delivering'].includes(row.status)) {
+              activeMap.set(`order_${row.id}`, mappedOrder);
+            }
+          }
+        }
+      } catch (ordFetchErr) {
+        console.warn('Rider wallet orders query note:', ordFetchErr);
+      }
+
+      try {
+        const { data: liveLaundryRows, error: laundryErr } = await supabase
+          .from('laundry_orders')
+          .select('*')
+          .or(`leg1_rider_id.eq.${riderId},leg2_rider_id.eq.${riderId}`)
+          .order('created_at', { ascending: false })
+          .limit(200);
+
+        if (!laundryErr && Array.isArray(liveLaundryRows)) {
+          for (const lo of liveLaundryRows as any[]) {
+            if (lo.status === 'cancelled') continue;
+            const postLeg1Statuses = new Set([
+              'received_inspecting_payment',
+              'waiting_machine',
+              'washing',
+              'drying',
+              'ready_for_return',
+              'returning_to_customer',
+              'completed',
+              'delivered',
+            ]);
+
+            if (Number(lo.leg1_rider_id) === Number(riderId)) {
+              const leg1Done =
+                ['dropped_at_shop', 'completed', 'delivered'].includes(String(lo.leg1_status || '')) ||
+                (postLeg1Statuses.has(String(lo.status || '')) &&
+                  !['assigned', 'picked_up'].includes(String(lo.leg1_status || '')));
+              const leg1Active =
+                !leg1Done && ['assigned', 'picked_up'].includes(String(lo.leg1_status || ''));
+              const leg1Fee = Number(lo.leg1_delivery_fee ?? 0);
+              const leg1Entry: DemoOrder = {
+                id: Number(lo.id) * 10 + 1,
+                order_no: `${lo.order_no || `LND-${lo.id}`} (ซัก-อบ ขา 1)`,
+                order_type: 'parcel' as any,
+                merchant_id: Number(lo.merchant_id || 0),
+                shop_name: `${lo.customer_name || 'ลูกค้า'} → ${lo.shop_name || 'ร้านซัก-อบ'}`,
+                shop_address: lo.pickup_address || '',
+                customer_id: Number(lo.customer_id || 0),
+                customer_name: lo.shop_name || 'ร้านซัก-อบ',
+                customer_phone: lo.customer_phone || '',
+                delivery_address: lo.shop_address || 'ร้านซัก-อบผ้า',
+                distance_km: Number(lo.distance_km ?? 0),
+                subtotal: 0,
+                delivery_fee: leg1Fee,
+                rider_payout: leg1Fee,
+                platform_fee: 0,
+                gp_percent: 0,
+                gp_amount: 0,
+                merchant_payout: 0,
+                total_amount: leg1Fee,
+                payment_method: 'promptpay' as any,
+                payment_status: 'paid' as any,
+                status: leg1Done ? 'delivered' : 'delivering',
+                rider_id: riderId,
+                items: [],
+                placed_at: String(lo.created_at || new Date().toISOString()),
+                completed_at: String(
+                  lo.leg1_dropped_at || lo.updated_at || lo.created_at || new Date().toISOString()
+                ),
+              };
+              if (leg1Done) {
+                completedMap.set(`laundry_leg1_${lo.id}`, leg1Entry);
+              } else if (leg1Active) {
+                activeMap.set(`laundry_leg1_${lo.id}`, leg1Entry);
+              }
+            }
+
+            if (Number(lo.leg2_rider_id) === Number(riderId)) {
+              const leg2Done =
+                ['delivered', 'completed'].includes(String(lo.leg2_status || '')) ||
+                ['completed', 'delivered'].includes(String(lo.status || ''));
+              const leg2Active =
+                !leg2Done &&
+                ['assigned', 'picked_up', 'delivering'].includes(String(lo.leg2_status || ''));
+              const leg2Fee = Number(lo.leg2_delivery_fee ?? 0);
+              const leg2Entry: DemoOrder = {
+                id: Number(lo.id) * 10 + 2,
+                order_no: `${lo.order_no || `LND-${lo.id}`} (ซัก-อบ ขา 2)`,
+                order_type: 'parcel' as any,
+                merchant_id: Number(lo.merchant_id || 0),
+                shop_name: lo.shop_name || 'ร้านซัก-อบผ้า',
+                shop_address: lo.shop_address || '',
+                customer_id: Number(lo.customer_id || 0),
+                customer_name: lo.customer_name || 'ลูกค้า DUMRI',
+                customer_phone: lo.customer_phone || '',
+                delivery_address: lo.pickup_address || 'บ้านลูกค้า',
+                distance_km: Number(lo.distance_km ?? 0),
+                subtotal: 0,
+                delivery_fee: leg2Fee,
+                rider_payout: leg2Fee,
+                platform_fee: 0,
+                gp_percent: 0,
+                gp_amount: 0,
+                merchant_payout: 0,
+                total_amount: leg2Fee,
+                payment_method: 'promptpay' as any,
+                payment_status: 'paid' as any,
+                status: leg2Done ? 'delivered' : 'delivering',
+                rider_id: riderId,
+                items: [],
+                placed_at: String(lo.created_at || new Date().toISOString()),
+                completed_at: String(
+                  lo.leg2_delivered_at || lo.completed_at || lo.updated_at || lo.created_at || new Date().toISOString()
+                ),
+              };
+              if (leg2Done) {
+                completedMap.set(`laundry_leg2_${lo.id}`, leg2Entry);
+              } else if (leg2Active) {
+                activeMap.set(`laundry_leg2_${lo.id}`, leg2Entry);
+              }
+            }
+          }
+        }
+      } catch (laundryFetchErr) {
+        console.warn('Rider wallet laundry query note:', laundryFetchErr);
+      }
+
+      const sortedCompleted = Array.from(completedMap.values()).sort(
+        (a, b) =>
+          new Date(b.completed_at || b.placed_at).getTime() -
+          new Date(a.completed_at || a.placed_at).getTime()
       );
-      setActiveJobs(inProgress);
+      setCompletedJobs(sortedCompleted);
+      setActiveJobs(Array.from(activeMap.values()));
 
       // 3. Load Withdrawal Requests for THIS Rider
       const wList = await WithdrawalService.getAllRequests({
@@ -957,6 +1159,65 @@ export default function RiderWalletScreen() {
           </TouchableOpacity>
         </View>
 
+        {/* Earnings Breakdown Summary Card (Delivery + bonusEarnings + Cash vs T+1) */}
+        <View
+          style={{
+            backgroundColor: '#F8FAFC',
+            borderWidth: 1,
+            borderColor: '#E2E8F0',
+            borderRadius: 14,
+            padding: 14,
+            marginBottom: 16,
+            gap: 6,
+          }}
+        >
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+            <Text style={{ fontSize: 13.5, fontWeight: '900', color: '#0F172A' }}>
+              📊 สรุปรายได้ตามช่วงเวลา ({period === 'today' ? 'วันนี้' : period === 'month' ? 'เดือนนี้' : 'ทั้งหมด'})
+            </Text>
+            <Text style={{ fontSize: 15, fontWeight: '900', color: '#15803D' }}>
+              รวมสุทธิ ฿{totalEarnings.toLocaleString()}
+            </Text>
+          </View>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+            <Text style={{ fontSize: 12.5, color: '#334155', fontWeight: '600' }}>
+              ค่ารอบวิ่งงานสำเร็จ ({filteredJobs.length} งาน • รับเต็ม 100%)
+            </Text>
+            <Text style={{ fontSize: 12.5, color: '#0F172A', fontWeight: '800' }}>
+              ฿{deliveryEarnings.toLocaleString()}
+            </Text>
+          </View>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+            <Text style={{ fontSize: 12.5, color: '#334155', fontWeight: '600' }}>
+              🎁 โบนัสขยันวิ่งงาน (+฿1 ทุก 2 ออเดอร์ ≥฿100)
+            </Text>
+            <Text
+              style={{
+                fontSize: 12.5,
+                color: bonusEarnings > 0 ? '#15803D' : '#64748B',
+                fontWeight: '800',
+              }}
+            >
+              +฿{bonusEarnings.toLocaleString()}
+            </Text>
+          </View>
+          <View
+            style={{
+              height: 1,
+              backgroundColor: '#E2E8F0',
+              marginVertical: 2,
+            }}
+          />
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
+            <Text style={{ fontSize: 11.5, color: '#166534', fontWeight: '700' }}>
+              💵 รับเงินสดหน้างานแล้ว: {cashJobs.length} งาน (เก็บสด ฿{cashCollectedTotal.toLocaleString()})
+            </Text>
+            <Text style={{ fontSize: 11.5, color: '#854D0E', fontWeight: '700' }}>
+              📲 โอนเข้ากระเป๋ารายได้ T+1: {promptpayJobs.length} งาน (+฿{promptpayCredited.toLocaleString()})
+            </Text>
+          </View>
+        </View>
+
         {/* Job History List */}
         <View style={styles.historySection}>
           <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 14 }}>
@@ -994,12 +1255,12 @@ export default function RiderWalletScreen() {
                     <Text
                       style={[
                         styles.payoutText,
-                        job.payment_method === 'cash' && { color: '#22C55E' },
+                        job.payment_method === 'cash' ? { color: '#15803D' } : { color: '#854D0E' },
                       ]}
                     >
                       {job.payment_method === 'cash'
-                        ? `💵 รับสด ฿${job.total_amount || job.rider_payout}`
-                        : `👛 เข้ากระเป๋า +฿${job.rider_payout}`}
+                        ? `💵 รับเงินสดหน้างานแล้ว (฿${job.rider_payout})`
+                        : `📲 โอนเข้ากระเป๋ารายได้ T+1 (+฿${job.rider_payout})`}
                     </Text>
                   </View>
                 </View>
@@ -1025,10 +1286,10 @@ export default function RiderWalletScreen() {
                   <Text style={styles.metaLabel}>ระยะทาง: {job.distance_km} กม.</Text>
                   <Text style={styles.metaLabel}>
                     {job.payment_method === 'cash'
-                      ? `ชำระ: เงินสดรับตรง (ค่ารอบเต็ม ฿${job.rider_payout} • ไม่หักค่าระบบ)`
-                      : `ชำระ: พร้อมเพย์ระบบ (+฿${job.rider_payout})`}
+                      ? `💵 รับเงินสดหน้างานแล้ว (เก็บสด ฿${job.total_amount || job.rider_payout} • ค่ารอบเต็ม ฿${job.rider_payout})`
+                      : `📲 โอนเข้ากระเป๋ารายได้ T+1 (+฿${job.rider_payout})`}
                   </Text>
-                  <Text style={[styles.metaLabel, { color: '#4ADE80', fontWeight: '800' }]}>
+                  <Text style={[styles.metaLabel, { color: '#15803D', fontWeight: '800' }]}>
                     สถานะ: ส่งสำเร็จ
                   </Text>
                 </View>
@@ -1710,7 +1971,7 @@ const styles = StyleSheet.create({
   },
   payoutText: {
     color: '#16A34A',
-    fontSize: 16,
+    fontSize: 12.5,
     fontWeight: '900',
   },
   jobRouteBox: {

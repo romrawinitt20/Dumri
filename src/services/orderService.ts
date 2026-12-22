@@ -391,7 +391,10 @@ export async function getOrderDetail(orderId: number | string) {
       hasReview = reviews.some((r) => Number(r.order_id) === numericId);
     } catch {}
 
-    const isPickup = demoFound.delivery_mode === 'pickup';
+    const row = dbData || demoFound || {};
+    const resolvedDeliveryMode =
+      (row as any).delivery_mode || (demoFound as any)?.delivery_mode || 'delivery';
+    const isPickup = resolvedDeliveryMode === 'pickup';
     const isMartOrder = demoFound.order_type === 'mart';
     const isRideOrder =
       !isMartOrder &&
@@ -467,14 +470,22 @@ export async function getOrderDetail(orderId: number | string) {
 
     const resolvedTimeline = Array.isArray(dbData?.timeline)
       ? dbData.timeline
-      : [
-          { status: 'placed', title: 'สั่งซื้อสำเร็จ', time: formatTimelineTime(dbData?.placed_at || orderPlacedAt) },
-          { status: 'merchant_accepted', title: 'ร้านค้ารับออเดอร์', time: formatTimelineTime(dbData?.accepted_at) },
-          { status: 'preparing', title: 'กำลังปรุงอาหาร', time: formatTimelineTime(dbData?.accepted_at) },
-          { status: 'rider_assigned', title: 'ไรเดอร์รับงาน', time: formatTimelineTime(demoFound.rider_accepted_at || dbData?.rider_accepted_at) },
-          { status: 'delivering', title: 'กำลังนำส่ง', time: formatTimelineTime(dbData?.picked_up_at) },
-          { status: 'delivered', title: 'ส่งเรียบร้อย', time: formatTimelineTime(dbData?.delivered_at || demoFound.completed_at) },
-        ];
+      : isPickup
+        ? [
+            { status: 'placed', title: 'สั่งซื้อสำเร็จ', time: formatTimelineTime(dbData?.placed_at || orderPlacedAt) },
+            { status: 'merchant_accepted', title: 'ยืนยันร้าน', time: formatTimelineTime(dbData?.accepted_at) },
+            { status: 'preparing', title: 'กำลังเตรียม', time: formatTimelineTime(dbData?.accepted_at) },
+            { status: 'ready_for_pickup', title: 'พร้อมรับที่ร้าน', time: formatTimelineTime(dbData?.ready_at || demoFound.ready_at) },
+            { status: 'delivered', title: 'รับอาหารแล้ว', time: formatTimelineTime(dbData?.delivered_at || demoFound.completed_at) },
+          ]
+        : [
+            { status: 'placed', title: 'สั่งซื้อสำเร็จ', time: formatTimelineTime(dbData?.placed_at || orderPlacedAt) },
+            { status: 'merchant_accepted', title: 'ร้านค้ารับออเดอร์', time: formatTimelineTime(dbData?.accepted_at) },
+            { status: 'preparing', title: 'กำลังปรุงอาหาร', time: formatTimelineTime(dbData?.accepted_at) },
+            { status: 'rider_assigned', title: 'ไรเดอร์รับงาน', time: formatTimelineTime(demoFound.rider_accepted_at || dbData?.rider_accepted_at) },
+            { status: 'delivering', title: 'กำลังนำส่ง', time: formatTimelineTime(dbData?.picked_up_at) },
+            { status: 'delivered', title: 'ส่งเรียบร้อย', time: formatTimelineTime(dbData?.delivered_at || demoFound.completed_at) },
+          ];
 
     const resolvedOrderNo = dbData?.order_no || demoFound.order_no || `DMR-${demoFound.id}`;
     const resolvedDropDetail = dbData?.drop_detail ?? demoFound.delivery_detail;
@@ -523,12 +534,18 @@ export async function getOrderDetail(orderId: number | string) {
       id: demoFound.id,
       order_no: resolvedOrderNo,
       order_type: resolvedOrderType,
+      delivery_mode: (row as any).delivery_mode || (demoFound as any)?.delivery_mode || 'delivery',
       vehicle_type: demoFound.vehicle_type,
       status: currentStatus,
       customer_id: demoFound.customer_id,
       merchant_id: demoFound.merchant_id,
       rider_id: resolvedRiderId,
       subtotal: orderSubtotal,
+      vat_enabled: Boolean((row as any).vat_enabled ?? (demoFound as any)?.vat_enabled ?? false),
+      vat_rate: Number((row as any).vat_rate ?? (demoFound as any)?.vat_rate ?? 0),
+      vat_mode: ((row as any).vat_mode || (demoFound as any)?.vat_mode || 'exclusive') as 'exclusive' | 'inclusive',
+      pre_vat_subtotal: Number((row as any).pre_vat_subtotal ?? (demoFound as any)?.pre_vat_subtotal ?? orderSubtotal),
+      vat_amount: Number((row as any).vat_amount ?? (demoFound as any)?.vat_amount ?? 0),
       delivery_fee: orderDeliveryFee,
       platform_fee: orderPlatformFee,
       merchant_platform_fee: isRideOrder ? 0 : (demoFound.merchant_platform_fee ?? 2),
@@ -609,9 +626,15 @@ export async function getOrderDetail(orderId: number | string) {
         id: demoFound.id,
         order_no: resolvedOrderNo,
         order_type: resolvedOrderType,
+        delivery_mode: (row as any).delivery_mode || (demoFound as any)?.delivery_mode || 'delivery',
         vehicle_type: demoFound.vehicle_type,
         status: currentStatus,
         subtotal: orderSubtotal,
+        vat_enabled: Boolean((row as any).vat_enabled ?? (demoFound as any)?.vat_enabled ?? false),
+        vat_rate: Number((row as any).vat_rate ?? (demoFound as any)?.vat_rate ?? 0),
+        vat_mode: ((row as any).vat_mode || (demoFound as any)?.vat_mode || 'exclusive') as 'exclusive' | 'inclusive',
+        pre_vat_subtotal: Number((row as any).pre_vat_subtotal ?? (demoFound as any)?.pre_vat_subtotal ?? orderSubtotal),
+        vat_amount: Number((row as any).vat_amount ?? (demoFound as any)?.vat_amount ?? 0),
         delivery_fee: orderDeliveryFee,
         platform_fee: orderPlatformFee,
         merchant_platform_fee: isRideOrder ? 0 : (demoFound.merchant_platform_fee ?? 2),
@@ -688,8 +711,52 @@ export async function getOrderDetail(orderId: number | string) {
   }
 
   if (dbData) {
+    const row = dbData;
+    const rawSubtotal = Number((row as any).subtotal ?? (row as any).order?.subtotal ?? 0);
+    const resolvedDeliveryMode =
+      (row as any).delivery_mode ||
+      (row as any).order?.delivery_mode ||
+      (demoFound as any)?.delivery_mode ||
+      'delivery';
+    const resolvedVatEnabled = Boolean(
+      (row as any).vat_enabled ?? (row as any).order?.vat_enabled ?? false
+    );
+    const resolvedVatRate = Number(
+      (row as any).vat_rate ?? (row as any).order?.vat_rate ?? 0
+    );
+    const resolvedVatMode = (
+      (row as any).vat_mode ||
+      (row as any).order?.vat_mode ||
+      'exclusive'
+    ) as 'exclusive' | 'inclusive';
+    const resolvedPreVatSubtotal = Number(
+      (row as any).pre_vat_subtotal ??
+        (row as any).order?.pre_vat_subtotal ??
+        rawSubtotal
+    );
+    const resolvedVatAmount = Number(
+      (row as any).vat_amount ?? (row as any).order?.vat_amount ?? 0
+    );
+    const resolvedMerchantDiscount = Number(
+      (row as any).merchant_discount_amount ??
+        (row as any).order?.merchant_discount_amount ??
+        0
+    );
+    const resolvedMerchantPromoTitle =
+      (row as any).merchant_promotion_title ??
+      (row as any).order?.merchant_promotion_title ??
+      null;
+
     return {
       ...dbData,
+      delivery_mode: resolvedDeliveryMode,
+      vat_enabled: resolvedVatEnabled,
+      vat_rate: resolvedVatRate,
+      vat_mode: resolvedVatMode,
+      pre_vat_subtotal: resolvedPreVatSubtotal,
+      vat_amount: resolvedVatAmount,
+      merchant_discount_amount: resolvedMerchantDiscount,
+      merchant_promotion_title: resolvedMerchantPromoTitle,
       has_pending_payment: Boolean(dbData.has_pending_payment),
       latest_payment_status: dbData.latest_payment_status || null,
       refund_status: dbData.refund_status || null,
@@ -705,6 +772,14 @@ export async function getOrderDetail(orderId: number | string) {
       merchant_avatar_url: dbData.merchant_avatar_url || null,
       order: {
         ...(dbData.order || dbData),
+        delivery_mode: resolvedDeliveryMode,
+        vat_enabled: resolvedVatEnabled,
+        vat_rate: resolvedVatRate,
+        vat_mode: resolvedVatMode,
+        pre_vat_subtotal: resolvedPreVatSubtotal,
+        vat_amount: resolvedVatAmount,
+        merchant_discount_amount: resolvedMerchantDiscount,
+        merchant_promotion_title: resolvedMerchantPromoTitle,
         has_pending_payment: Boolean(dbData.has_pending_payment),
         latest_payment_status: dbData.latest_payment_status || null,
         refund_status: dbData.refund_status || null,
@@ -729,17 +804,13 @@ export async function cancelOrderByCustomer(orderId: number | string, reason: st
     throw new Error('รหัสคำสั่งซื้อไม่ถูกต้อง');
   }
 
-  // Strictly enforce business rules:
-  // 1. Customer can cancel ONLY before merchant accepts
-  // 2. Paid orders cannot be silently self-cancelled without refund processing
+  // Rule #26: Customer can cancel ONLY before merchant accepts (status in 'placed', 'pending_payment').
+  // For paid pre-acceptance orders, fn_cancel_order_by_customer atomically restores stock and queues refund_requests.
   const orders = await DemoStore.getOrders();
   const current = orders.find((o) => Number(o.id) === numericId);
   if (current) {
     if (current.status !== 'placed' && current.status !== 'pending_payment') {
       throw new Error('ร้านค้ากดรับออเดอร์และเริ่มดำเนินการแล้ว ไม่สามารถยกเลิกคำสั่งซื้อได้');
-    }
-    if (current.payment_status === 'paid') {
-      throw new Error('คำสั่งซื้อนี้ชำระเงินแล้ว กรุณาแจ้งขอคืนเงินผ่านศูนย์ช่วยเหลือเพื่อให้แอดมินตรวจสอบและคืนเงิน');
     }
   }
 
@@ -752,7 +823,10 @@ export async function cancelOrderByCustomer(orderId: number | string, reason: st
     throw new Error(error.message || 'ไม่สามารถยกเลิกคำสั่งซื้อบนเซิร์ฟเวอร์ได้ กรุณาลองใหม่อีกครั้ง');
   }
 
-  await DemoStore.updateOrderStatus(numericId, 'cancelled', { cancel_reason: reason });
+  await DemoStore.updateOrderStatus(numericId, 'cancelled', {
+    cancel_reason: reason,
+    ...(current?.payment_status === 'paid' ? ({ refund_status: 'requested' } as any) : {}),
+  });
 }
 
 export async function requestOrderRefund(

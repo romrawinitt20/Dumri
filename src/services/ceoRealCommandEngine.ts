@@ -513,14 +513,25 @@ export const CeoRealCommandEngine = {
         query.includes('ชำระเงิน');
 
       if (isPromptPayTransfer) {
-        actionTaken = `[ระบบจริง] ฝ่ายการเงินตรวจสอบระบบชำระเงินพร้อมเพย์ DUMRI Pay (PromptPay Dynamic QR Code EMVCo) พร้อมใช้งานแล้ว`;
-        spokenText = `พิมพ์ใจฝ่ายการเงินขอกราบเรียนค่ะ ระบบพร้อมเพย์ Dynamic QR Code มาตรฐาน EMVCo พร้อมใช้งานจริงในหน้าชำระเงินออเดอร์เรียบร้อยแล้วค่ะ`;
-        replyText = `📱 [สถานะระบบรับชำระเงินพร้อมเพย์ - DUMRI Pay]:\n\n` +
-          `• สถานะระบบ: รองรับการสร้าง PromptPay Dynamic QR Code (EMVCo Tag 29 & Tag 54) และระบบตรวจสลิปอัตโนมัติ (auto-verify-slip) เรียบร้อยแล้ว\n` +
-          `• ช่องทางใช้งานจริง: ลูกค้าสามารถสแกนจ่ายพร้อมเพย์ได้โดยตรงในหน้าชำระเงิน (Checkout) ของทุกบริการ\n` +
-          `• นโยบายความปลอดภัย: หน้าทดสอบภายในถูกถอดออกเพื่อเตรียมขึ้น Google Play Store แล้วค่ะ`;
-        realChanges = { promptpay_gateway: 'active', emvco_dynamic_qr: true };
-        isRealActionExecuted = true;
+        let liveOrdersCount = 0;
+        try {
+          const { count } = await supabase
+            .from('orders')
+            .select('id', { count: 'exact', head: true });
+          liveOrdersCount = Number(count || 0);
+        } catch {}
+        const workloadStatus =
+          liveOrdersCount > 0
+            ? `มีออเดอร์จริงในระบบ ${liveOrdersCount} รายการ`
+            : 'ยังไม่มีงานจริงในระบบ (0 ออเดอร์บน Supabase)';
+        actionTaken = `[รายงานความจริง] ตรวจสอบช่องทางชำระเงินพร้อมเพย์ DUMRI Pay (${workloadStatus})`;
+        spokenText = `พิมพ์ใจขอกราบเรียนตามความจริงค่ะ ${workloadStatus} โดยช่องทางพร้อมเพย์ QR และเงินสดไม่เกิน 500 บาทสำหรับลูกค้าใหม่พร้อมรองรับในหน้าชำระเงินค่ะ`;
+        replyText =
+          `📱 [รายงานสถานะการรับชำระเงินจริง - DUMRI Pay]:\n\n` +
+          `• สถานะงานจริงปัจจุบัน: ${workloadStatus}\n` +
+          `• พร้อมเพย์ QR: รองรับ PromptPay Dynamic QR Code (EMVCo) เข้าแพลตฟอร์มก่อนโอนตามแจ้งถอน T+1\n` +
+          `• กฎเงินสด (Rule #3): ลูกค้าใหม่สามารถเลือกจ่ายเงินสดไม่เกิน 500 บาทได้ทันทีสำหรับงานส่งอาหารและส่งของ (ยกเว้นเบอร์ที่เคยถูกแบนและปลดแบนแบบบังคับพร้อมเพย์ QR) ส่วนงานรับ-ส่งผู้โดยสารไม่มีเพดานจำกัดยอดเงินสดค่ะ`;
+        isRealActionExecuted = false;
       }
       else if (isAdjustingGp && gpMatch) {
         let targetGp = parseFloat(gpMatch[1]);
@@ -581,31 +592,36 @@ export const CeoRealCommandEngine = {
         isRealActionExecuted = true;
       }
       else {
-        // รายงานรายละเอียดโครงสร้างการเงินและการเก็บค่าบริการจริง
+        // รายงานรายละเอียดโครงสร้างการเงินตามค่าตั้งจริงบนฐานข้อมูล (Rule #52: รายงานตามความจริง 100%)
         const current = await PlatformSettingsService.getSettings();
+        let liveOrdersCount = 0;
+        try {
+          const { count } = await supabase
+            .from('orders')
+            .select('id', { count: 'exact', head: true });
+          liveOrdersCount = Number(count || 0);
+        } catch {}
         const gp = current.gp_tier_1_percent ?? 5.0;
         const custFee = current.customer_fee_amount ?? 2.0;
+        const realDataBanner =
+          liveOrdersCount > 0
+            ? `มีออเดอร์จริงในระบบ ${liveOrdersCount} รายการ`
+            : 'ยังไม่มีงานจริงในระบบ (0 ออเดอร์จริงบน Supabase)';
 
-        actionTaken = `[ระบบจริง] ชี้แจงโครงสร้างค่าบริการ: GP ร้านค้า ${gp}%, ค่าบริการลูกค้า ${custFee}฿, ไรเดอร์ 0฿ ค่าระบบ`;
-        spokenText = `พิมพ์ใจขอกราบเรียนรายละเอียดโครงสร้างการเงินค่ะ ปัจจุบันร้านค้าคิด GP เริ่มต้น ${gp}% ฟรีค่าแรกเข้า ลูกค้าคิดค่าบริการระบบ ${custFee} บาทต่อออเดอร์ ส่วนไรเดอร์ไม่หักค่ารอบ 0 บาท ได้รับเงินค่าส่งเต็ม 100% ค่ะ`;
-        replyText = `📊 [กราบเรียนท่าน CEO - โครงสร้างการจัดเก็บค่าบริการจริงของ Dumri]:\n\n` +
+        actionTaken = `[รายงานความจริง] ${realDataBanner} • ค่าตั้งปัจจุบัน GP ${gp}%, ค่าระบบลูกค้า ${custFee}฿, ไรเดอร์รับค่าส่ง 100%`;
+        spokenText = `พิมพ์ใจขอกราบเรียนตามความจริงค่ะ ขณะนี้${realDataBanner} โดยโครงสร้างค่าบริการปัจจุบันคือ ร้านค้าคิด GP เริ่มต้น ${gp}% ลูกค้าคิดค่าระบบ ${custFee} บาท และลูกค้าใหม่สามารถเลือกจ่ายเงินสดไม่เกิน 500 บาทได้ทันทีค่ะ`;
+        replyText =
+          `📊 [กราบเรียนท่าน CEO - รายงานความจริงและโครงสร้างค่าบริการ DUMRI]:\n\n` +
+          `📌 สถานะข้อมูลจริงบน Supabase: ${realDataBanner}\n\n` +
           `1. 🏪 ร้านค้า (Merchant Fee):\n` +
-          `   • อัตรา GP เริ่มต้น: ${gp}% สำหรับร้านค้าเปิดใหม่\n` +
-          `   • ฟรีค่าแรกเข้า 0 บาท / ฟรีค่ารายเดือน 0 บาท\n` +
-          `   • มีแคมเปญโปรโมทร้านค้าฟรีบนโซเชียลมีเดีย\n\n` +
-          `2. 👥 ลูกค้า (Customer Platform Fee):\n` +
-          `   • ค่าบริการระบบ (Platform Fee): ${custFee.toFixed(2)} บาท ต่อ 1 คำสั่งซื้อ (ครอบคลุมต้นทุน Server & SMS OTP)\n` +
-          `   • ค่าจัดส่ง (Delivery Fee): ส่งอาหารเริ่ม 15 บาท (ขั้นบันได 0-1 กม. 15฿, +1฿/100ม., +1฿/200ม.) | เรียกรถ/ซื้อของ/พัสดุ มอเตอร์ไซค์เริ่ม 20 บาท (+5฿/กม.) / รถยนต์เริ่ม 35 บาท (+10฿/กม.) โอนให้ไรเดอร์เต็ม 100%\n\n` +
+          `   • อัตรา GP เริ่มต้น: ${gp}% สำหรับร้านค้าเปิดใหม่ (ฟรีค่าแรกเข้า / ฟรีรายเดือน)\n\n` +
+          `2. 👥 ลูกค้า & กฎเงินสด (Rule #3):\n` +
+          `   • ค่าบริการระบบ: ${custFee.toFixed(2)} บาท/ออเดอร์\n` +
+          `   • ค่าจัดส่งอาหารเริ่ม 15 บาท (ไหลลื่น 7 ช่วง) | เรียกรถ/ซื้อของ/พัสดุ มอเตอร์ไซค์เริ่ม 20 บาท (+5฿/กม.) / รถยนต์เริ่ม 35 บาท (+10฿/กม.)\n` +
+          `   • การชำระเงินสด: ลูกค้าใหม่สามารถเลือกจ่ายเงินสดไม่เกิน 500 บาทได้ทันที (งานส่งอาหารและส่งของจำกัดเงินสด <= 500฿ ยกเว้นเบอร์ที่เคยถูกแบนและปลดแบนแบบบังคับพร้อมเพย์ QR ส่วนงานรับ-ส่งผู้โดยสารไม่มีเพดานจำกัดยอดเงินสด)\n\n` +
           `3. 🛵 ไรเดอร์ (Rider Partner):\n` +
-          `   • ไม่คิดค่าบริการระบบ (0 บาท) ไรเดอร์รับค่ารอบเต็ม 100%\n` +
-          `   • ระบบกระเป๋าเงินถอนเงินสด PromptPay เรียลไทม์\n\n` +
-          `📈 Unit Economics ตัวอย่างออเดอร์ 200 บาท:\n` +
-          `   • รายรับ GP (${gp}%): ${(200 * (gp / 100)).toFixed(2)} บาท\n` +
-          `   • รายรับ Platform Fee: ${custFee.toFixed(2)} บาท\n` +
-          `   • รวมรายรับ Dumri: ${(200 * (gp / 100) + custFee).toFixed(2)} บาท\n` +
-          `   • กำไรสุทธิหลังหักต้นทุน Server/SMS (~2.50฿): ~${(200 * (gp / 100) + custFee - 2.5).toFixed(2)} บาท/ออเดอร์`;
-        realChanges = { gp_percent: gp, customer_fee_amount: custFee, rider_deduction_thb: 0 };
-        isRealActionExecuted = true;
+          `   • รับค่ารอบค่าส่งเต็ม 100% (ไม่หัก GP ค่าส่ง) ถอนเงินได้ตามรอบ T+1`;
+        isRealActionExecuted = false;
       }
     }
 
@@ -669,54 +685,45 @@ export const CeoRealCommandEngine = {
           query.includes('uptime') ||
           query.includes('supabase'));
 
-      if (isStoreRelated) {
-        actionTaken = `[ฝ่ายเทคโนโลยีจัดการสำเร็จ] ตรวจสอบความพร้อมไฟล์ Store: app.json, Permissions, Zero-Mock และ TypeScript 0 Errors สมบูรณ์ 100% พร้อมขึ้นระบบทันที`;
-        spokenText = `กราบเรียนท่าน CEO ก้องภพฝ่ายเทคโนโลยีตรวจสอบไฟล์ขึ้น Store ให้เรียบร้อยทันทีครับ โครงสร้าง app.json รหัสไอคอน สิทธิ์ความปลอดภัย และไวยากรณ์ TypeScript ผ่าน 100% ปลอดข้อมูลจำลอง พร้อมรัน eas build ส่ง App Store และ Google Play ได้ทันทีครับ`;
-        replyText = `📱 [ฝ่ายเทคโนโลยี (CTO) - รายงานความพร้อมไฟล์ขึ้น Store ทันที]:\n\n` +
-          `กราบเรียนท่าน CEO ก้องภพตรวจสอบไฟล์และการคอมไพล์ของระบบจริงทั้งหมดเรียบร้อยแล้วครับ:\n\n` +
-          `1. 📦 ไฟล์คอนฟิกแอปพลิเคชัน (app.json):\n` +
-          `   • Package Name (Android): com.dumri.app (พร้อมสำหรับ Google Play Console)\n` +
-          `   • Bundle Identifier (iOS): com.dumri.app (พร้อมสำหรับ App Store Connect)\n` +
-          `   • App Version: 1.0.0 (Build 1)\n` +
-          `   • ไอคอนแอป (Adaptive Icons) และ Splash Screen ความละเอียดสูงระดับ Retina ครบทุกขนาด\n\n` +
-          `2. 🔒 การขอสิทธิ์การใช้งาน (Store Compliance Permissions):\n` +
-          `   • NSLocationWhenInUseUsageDescription / NSLocationAlwaysUsageDescription: ระบุเหตุผลการใช้ GPS เพื่อการนำทางไรเดอร์และการจัดส่งอาหารชัดเจน\n` +
-          `   • NSCameraUsageDescription & NSPhotoLibraryUsageDescription: สำหรับการอัปโหลดสลิปและถ่ายรูปสินค้า\n\n` +
-          `3. 🧹 สภาพแวดล้อมปลอดข้อมูลจำลอง (Zero-Mock Clean State):\n` +
-          `   • รายการออเดอร์, รีวิว, กระเป๋าเงิน, สถิติร้านค้า รีเซ็ตเป็น 0 ว่างสะอาด 100%\n` +
-          `   • ปิดการแสดงผลเครื่องมือพัฒนา (Dev Tools & Auto OTP Fill) ในโหมด Production\n\n` +
-          `4. ⚡ ความพร้อมของโค้ดโปรแกรม:\n` +
-          `   • TypeScript Verification: ผ่านการตรวจสอบ 0 Errors สมบูรณ์\n` +
-          `   • คำสั่งขึ้นบิลด์: รันคำสั่ง "eas build --platform all --profile production" ได้ทันทีครับ!`;
-        realChanges = { store_files_ready: true, typescript_errors: 0, app_version: '1.0.0' };
-        isRealActionExecuted = true;
-      } else if (isNavOrGps) {
-        actionTaken = `[ฝ่ายเทคโนโลยีจัดการสำเร็จ] ตรวจสอบระบบนำทาง Grab Cockpit: GPS 1s, Truncate Polyline, Thai TTS ทำงานสมบูรณ์`;
-        spokenText = `ระบบ In-App Navigation ของเราอัปเดตพิกัด GPS ทุก 1 วินาทีอย่างแม่นยำ ลบเส้นทางที่รถวิ่งผ่าน และหมุนตามหน้ารถสไตล์ Grab 100% พร้อมเสียงภาษาไทย ทำงานสมบูรณ์แบบครับ`;
-        replyText = `🧭 [ฝ่ายเทคโนโลยี (CTO) - ระบบนำทาง In-App Grab Cockpit]:\n\n` +
-          `• GPS Precision: อัปเดตพิกัดดาวเทียมทุก 1 วินาที (Latency < 100ms)\n` +
-          `• Dynamic Polyline Truncate: ตัดเส้นทางที่ไรเดอร์วิ่งผ่านไปแล้วแบบเรียลไทม์\n` +
-          `• Mode หมุนตามหน้ารถ (Heading-Up): ปรับมุมมอง 3D ตามทิศทางการขับขี่จริง\n` +
-          `• เสียงนำทางภาษาไทย: แจ้งเตือนเลี้ยวซ้าย/ขวา และถึงจุดหมายชัดเจน`;
-        realChanges = { gps_interval_s: 1, nav_engine: 'grab_cockpit' };
-        isRealActionExecuted = true;
-      } else if (isDbOrHealth) {
+      if (isDbOrHealth) {
         const startMs = Date.now();
         let dbOk = false;
         let latencyMs = 0;
+        let realOrderRows = 0;
         try {
-          const { error } = await supabase.from('orders').select('id', { head: true, count: 'exact' });
+          const { count, error } = await supabase
+            .from('orders')
+            .select('id', { head: true, count: 'exact' });
           latencyMs = Date.now() - startMs;
           dbOk = !error;
+          realOrderRows = Number(count || 0);
         } catch {
           latencyMs = Date.now() - startMs;
         }
+        const truthLabel =
+          realOrderRows > 0
+            ? `มีออเดอร์จริงในฐานข้อมูล ${realOrderRows} รายการ`
+            : 'ยังไม่มีงานจริงในระบบ (0 ออเดอร์ในตาราง orders)';
 
-        actionTaken = `[ฝ่ายเทคโนโลยีจัดการสำเร็จ] รัน Real-time Health Check: Supabase Latency ${latencyMs}ms (${dbOk ? 'Connected' : 'Connecting'})`;
-        spokenText = `ก้องภพรันตรวจสอบระบบจริงให้แล้วครับ ฐานข้อมูล Supabase ตอบสนองใน ${latencyMs} มิลลิวินาที ระบบนำทาง GPS 1 วินาทีทำงานปกติครับ`;
-        replyText = `✅ [ผลตรวจระบบจริงโดย CTO]:\n• ฐานข้อมูล Supabase PostgreSQL: ${dbOk ? 'Online 🟢' : 'Connecting 🟡'} (Latency: ${latencyMs}ms)\n• ระบบนำทาง: Grab-Style In-App Turn-by-Turn GPS 1s ทำงานปกติ\n• รหัสข้อผิดพลาด TypeScript: 0 Errors สมบูรณ์`;
-        realChanges = { supabase_latency_ms: latencyMs, health_status: dbOk ? 'healthy' : 'degraded' };
-        isRealActionExecuted = true;
+        actionTaken = `[ผลตรวจฐานข้อมูลจริง] Supabase Latency ${latencyMs}ms (${dbOk ? 'Connected' : 'Error'}) • ${truthLabel}`;
+        spokenText = `ก้องภพรันตรวจสอบฐานข้อมูลจริงแล้วครับ Supabase ตอบสนองใน ${latencyMs} มิลลิวินาที และ${truthLabel}ครับ`;
+        replyText =
+          `✅ [ผลตรวจฐานข้อมูลจริงโดย CTO (Rule #52)]:\n` +
+          `• ฐานข้อมูล Supabase PostgreSQL: ${dbOk ? 'Online 🟢' : 'Unreachable 🔴'} (Latency: ${latencyMs}ms)\n` +
+          `• สถานะงานจริงบนระบบ: ${truthLabel}\n` +
+          `• หมายเหตุ: รายงานจากค่าที่อ่านได้จริงสดๆ ไม่มีการจำลองผลตรวจ`;
+        realChanges = {
+          supabase_latency_ms: latencyMs,
+          health_status: dbOk ? 'healthy' : 'degraded',
+          orders_count: realOrderRows,
+        };
+        isRealActionExecuted = dbOk;
+      } else if (isStoreRelated || isNavOrGps) {
+        const offlineMsg = `⚠️ Supabase Native Brain ฝ่ายเทคโนโลยี (CTO) ยังไม่ตอบสนอง (${lastCloudError || 'เครือข่ายขัดข้อง'}) และยังไม่มีงานจริงในระบบให้ประมวลผลแบบออฟไลน์ — ระบบไม่สร้างรายงานความพร้อมสำเร็จรูปจำลองแทนตามกฎข้อ 52 กรุณาส่งคำสั่งใหม่อีกครั้งครับ`;
+        actionTaken = `[รอเชื่อมต่อคลาวด์] CTO ไม่สร้างรายงานจำลองขณะออฟไลน์ (Rule #52)`;
+        spokenText = offlineMsg;
+        replyText = offlineMsg;
+        isRealActionExecuted = false;
       } else {
         const offlineMsg = `⚠️ Supabase Native Brain ฝ่ายเทคโนโลยี (CTO) ยังไม่ตอบสนอง (${lastCloudError || 'เครือข่ายขัดข้อง'}) — ระบบไม่สร้างคำตอบสำเร็จรูปจำลองแทน กรุณาส่งคำสั่งใหม่อีกครั้งครับ`;
         actionTaken = `[รอเชื่อมต่อคลาวด์] CTO ยังไม่ได้รับคำตอบสดจาก Supabase Native Brain`;
@@ -823,15 +830,29 @@ export const CeoRealCommandEngine = {
     const topic = (problemOrGoal || '').trim() || 'วิเคราะห์จุดอ่อนทั้งระบบและเสนอแนวทางพัฒนาบุก อ.ศรีธาตุ & อ.ท่าคันโท';
     const now = new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' });
 
-    // ดึงข้อมูลจริงในระบบมาประกอบการคิดวิเคราะห์ของแต่ละฝ่าย
-    const allOrders = await DemoStore.getOrders().catch(() => []);
+    // ดึงข้อมูลจริงจาก Supabase `orders` มาประกอบการคิดวิเคราะห์ (Rule #52: ห้ามเมคงานเมื่อ DB มี 0 แถว)
+    let allOrders: Array<{ id: number; status?: string | null; payment_method?: string | null }> = [];
+    try {
+      const { data: dbOrdRows } = await supabase
+        .from('orders')
+        .select('id, status, payment_method')
+        .limit(2000);
+      if (Array.isArray(dbOrdRows)) {
+        allOrders = dbOrdRows as any[];
+      }
+    } catch {}
     const settings = await PlatformSettingsService.getSettings().catch(() => null);
+    const totalRealOrders = allOrders.length;
     const deliveredOrders = allOrders.filter((o) => o.status === 'delivered').length;
     const cancelledOrders = allOrders.filter((o) => o.status === 'cancelled').length;
     const cashOrders = allOrders.filter((o) => o.payment_method === 'cash').length;
     const gpRate = settings?.gp_tier_1_percent ?? 5;
     const bikeBase = settings?.ride_bike_base_fare ?? 20;
     const carBase = settings?.ride_car_base_fare ?? 35;
+    const realWorkloadNote =
+      totalRealOrders === 0
+        ? 'ยังไม่มีงานจริงในระบบ (ออเดอร์จริงบน Supabase 0 รายการ — วิเคราะห์เตรียมความพร้อมก่อนเปิดรับงานจริง)'
+        : `ออเดอร์จริงสะสม ${totalRealOrders} งาน / สำเร็จ ${deliveredOrders} งาน / ยกเลิก ${cancelledOrders} งาน`;
 
     const stamp = Date.now();
     const proposals: CeoEscalationItem[] = [
@@ -839,10 +860,10 @@ export const CeoRealCommandEngine = {
         id: `esc-brain-coo-${stamp}`,
         deptKey: 'coo',
         deptName: 'COO (ฝ่ายปฏิบัติการ - คุณธีรพงษ์)',
-        title: `[วิเคราะห์หน้างาน] แก้คอขวดไรเดอร์รออาหารนานช่วงเที่ยงใน อ.ศรีธาตุ & อ.ท่าคันโท (${topic.slice(0, 36)})`,
+        title: `[วิเคราะห์หน้างาน] เตรียมจุดสแตนด์บายไรเดอร์ลดเวลารออาหารใน อ.ศรีธาตุ & อ.ท่าคันโท (${topic.slice(0, 36)})`,
         category: 'strategic_recommendation',
         description:
-          `🔍 วิเคราะห์จุดอ่อนจากข้อมูลจริง (ออเดอร์สะสม ${allOrders.length} งาน / สำเร็จ ${deliveredOrders} งาน / ยกเลิก ${cancelledOrders} งาน): ช่วงพักเที่ยง 11:30–13:00 น. ร้านตามสั่งใช้เวลาผัด 15–20 นาที หากไรเดอร์ไปยืนรอหน้าร้านตั้งแต่นาทีแรก จะเสียเวลารับงานอื่น\n` +
+          `🔍 สถานะข้อมูลจริง (${realWorkloadNote}): เพื่อเตรียมรับช่วงพักเที่ยง 11:30–13:00 น. ที่ร้านตามสั่งใช้เวลาผัด 15–20 นาที หากไรเดอร์ไปยืนรอหน้าร้านตั้งแต่นาทีแรกจะเสียเวลารับงานอื่น\n` +
           `🌏 แนวคิดจาก Meituan Hyperlocal: ให้ระบบแจ้งเตือนไรเดอร์เข้าจุดรับก่อนเวลาอาหารเสร็จ 3–5 นาที และจัดจุดสแตนด์บายไรเดอร์ที่ตลาดสดเทศบาลศรีธาตุและตลาดท่าคันโท`,
         proposedAction:
           `ทางเลือก A (แนะนำ): เปิดระบบนับถอยหลังเวลาเตรียมอาหารของร้านค้า เพื่อให้ไรเดอร์ไปถึงหน้าร้านพอดีกับตอนอาหารเสร็จ | ทางเลือก B: จำกัดรัศมีรับงานช่วงเที่ยงไม่เกิน 3 กม. รอบตลาดสด`,
@@ -854,14 +875,14 @@ export const CeoRealCommandEngine = {
         id: `esc-brain-cfo-${stamp + 1}`,
         deptKey: 'cfo',
         deptName: 'CFO (ฝ่ายการเงิน - คุณพิมพ์ใจ)',
-        title: `[วิเคราะห์การเงิน] ป้องกันความเสี่ยงเงินสดสำรองจ่าย 500฿ และบริหารสภาพคล่องรอบถอนเงิน`,
+        title: `[วิเคราะห์การเงิน] บริหารความเสี่ยงงานเงินสดไม่เกิน 500฿ และสภาพคล่องรอบถอนเงิน T+1`,
         category: 'strategic_recommendation',
         description:
-          `🔍 วิเคราะห์จุดอ่อนจากข้อมูลจริง (งานเงินสด ${cashOrders} งาน / GP ${gpRate}% / มอเตอร์ไซค์เริ่ม ${bikeBase}฿ / รถยนต์เริ่ม ${carBase}฿): เนื่องจากแพลตฟอร์มเก็บกำไรน้อย (GP 5% + ค่าระบบ 2฿) หากมีออเดอร์เงินสดโดนเทแม้แต่ 1 งาน แพลตฟอร์มต้องใช้กำไรจาก ~18 ออเดอร์มาชดเชยค่าอาหารคืนไรเดอร์\n` +
-          `🌏 แนวคิดจาก Grab & DoorDash: ใช้ระบบปลดล็อกวงเงินสดตามประวัติความน่าเชื่อถือของลูกค้า (Trust Score) คู่กับรอบถอนเงิน "ยอดวันนี้ถอนได้พรุ่งนี้"`,
+          `🔍 สถานะข้อมูลจริง (${totalRealOrders === 0 ? 'ยังไม่มีงานจริงในระบบ • งานเงินสด 0 งาน' : `งานเงินสดจริง ${cashOrders} งาน`} / GP ${gpRate}% / มอเตอร์ไซค์เริ่ม ${bikeBase}฿ / รถยนต์เริ่ม ${carBase}฿): ลูกค้าใหม่สามารถเลือกจ่ายเงินสดไม่เกิน 500฿ ได้ทันทีสำหรับงานส่งอาหารและส่งของ (ส่วนงานเรียกรถรับ-ส่งผู้โดยสารไม่จำกัดเพดานเงินสด) หากมีออเดอร์เงินสดโดนเท แพลตฟอร์มต้องคืนทุนค่าอาหารให้ไรเดอร์เมื่อมี GPS + รูปถ่ายคืนร้าน\n` +
+          `🌏 แนวคิดจาก Grab & DoorDash: คัดกรองเบอร์ที่เคยเทงานเงินสดด้วยการแบนเบอร์อัตโนมัติ และหากแอดมินปลดแบนให้ตั้งค่าเริ่มต้นเป็นโหมดบังคับชำระพร้อมเพย์ QR เท่านั้น`,
         proposedAction:
-          `ทางเลือก A (แนะนำ): ลูกค้าใหม่บังคับพร้อมเพย์ QR 100% ส่วนลูกค้าที่สั่งสำเร็จ 1 ครั้งปลดล็อกเงินสดไม่เกิน 500฿ และกันเงินสำรองความเสี่ยง 0.50฿/ออเดอร์ | ทางเลือก B: ปลดล็อกเงินสดขั้นแรกที่ 250฿ ก่อนขยายเป็น 500฿`,
-        ceoConditionApplied: 'ห้ามเอาเปรียบทุกคน • ลูกค้าใหม่บังคับพร้อมเพย์ QR • คืนทุนไรเดอร์เมื่อมี GPS + รูปถ่ายคืนอาหารที่ร้าน',
+          `ทางเลือก A (แนะนำ): คงสิทธิ์ลูกค้าใหม่จ่ายเงินสด <= 500฿ ได้ทันทีเพื่อความสะดวกในพื้นที่ และใช้ระบบแบนเบอร์ + ปลดแบนแบบบังคับพร้อมเพย์ QR ป้องกันการเทงานซ้ำ | ทางเลือก B: กันสำรองความเสี่ยงเคลมในบัญชีแยกประเภทและตรวจจับเบอร์ที่สั่งเงินสดหลายบิลพร้อมกัน`,
+        ceoConditionApplied: 'ห้ามเอาเปรียบทุกคน • ลูกค้าใหม่เลือกจ่ายเงินสดไม่เกิน 500฿ ได้ทันที (เรียกรถไม่จำกัดเพดานเงินสด) • คืนทุนไรเดอร์เมื่อมี GPS + รูปถ่ายคืนอาหารที่ร้าน',
         status: 'pending',
         createdAt: now,
       },
@@ -872,7 +893,7 @@ export const CeoRealCommandEngine = {
         title: `[วิเคราะห์ระบบ & แผนที่] แคชแผนที่ Google Maps ป้องกันจุดอับสัญญาณเน็ต & เตรียม Closed Testing ขึ้น Play Store ธ.ค. 2569`,
         category: 'store_readiness',
         description:
-          `🔍 วิเคราะห์จุดอ่อนทางเทคนิค: (1) รอยต่อระหว่างหมู่บ้านใน อ.ศรีธาตุ และ อ.ท่าคันโท บางจุดสัญญาณ 4G สลับช้า อาจทำให้หน้าแผนที่โหลดช้าขณะไรเดอร์กดถ่ายรูปส่งงาน (2) กฎ Google Play บังคับทดสอบ 12 คนครบ 14 วันก่อนเปิดดาวน์โหลดจริง\n` +
+          `🔍 วิเคราะห์จุดอ่อนทางเทคนิค (${realWorkloadNote}): (1) รอยต่อระหว่างหมู่บ้านใน อ.ศรีธาตุ และ อ.ท่าคันโท บางจุดสัญญาณ 4G สลับช้า อาจทำให้หน้าแผนที่โหลดช้าขณะไรเดอร์กดถ่ายรูปส่งงาน (2) กฎ Google Play บังคับทดสอบ 12 คนครบ 14 วันก่อนเปิดดาวน์โหลดจริง\n` +
           `🌏 แนวคิดจากวิศวกรรม Grab Mobile: บีบอัดรูปถ่ายยืนยันส่งงานเหลือไม่เกิน 180KB ก่อนอัปโหลด และแคชพิกัดหมุดร้านค้าลงเครื่องอัตโนมัติ`,
         proposedAction:
           `ทางเลือก A (แนะนำ): เปิดระบบบีบอัดรูปถ่ายรับ-ส่งงานอัตโนมัติให้ส่งผ่านเน็ตมือถือได้ใน 1 วินาที และเริ่มรอบทดสอบ Closed Testing 14 วันตั้งแต่ต้น พ.ย. 2569 | ทางเลือก B: เก็บรูปไว้ในเครื่องชั่วคราวแล้วอัปโหลดซ้ำอัตโนมัติเมื่อสัญญาณเน็ตกลับมาเต็ม`,
@@ -887,10 +908,10 @@ export const CeoRealCommandEngine = {
         title: `[วิเคราะห์การตลาด] กลยุทธ์สร้างยอดสั่งทุกวันในศรีธาตุ–ท่าคันโท โดยไม่ใช้โค้ดส่วนลด/ไม่เผาเงิน`,
         category: 'strategic_recommendation',
         description:
-          `🔍 วิเคราะห์ความท้าทาย: เมื่อไม่มีโค้ดส่วนลดและไม่มีโปรส่งฟรี ลูกค้าจะตัดสินใจสั่งซ้ำจาก 2 ปัจจัยหลักคือ "ราคาอาหารเท่าหน้าร้านจริง" และ "ความคุ้มค่าของการสะสมเหรียญทองดำริ (จำกัด 1 ล้านเหรียญ)"\n` +
+          `🔍 วิเคราะห์ความท้าทาย (${realWorkloadNote}): เมื่อไม่มีโค้ดส่วนลดและไม่มีโปรส่งฟรี ลูกค้าจะตัดสินใจสั่งซ้ำจาก 2 ปัจจัยหลักคือ "ราคาอาหารเท่าหน้าร้านจริง" และ "ความคุ้มค่าของการสะสมเหรียญทองดำริ (จำกัด 1 ล้านเหรียญ)"\n` +
           `🌏 แนวคิดจาก Local Hyperlocal Winner: ให้ร้านค้าพาร์ทเนอร์ช่วยติดป้ายหน้าร้าน เพราะร้านเสีย GP แค่ 5% จึงอยากให้ลูกค้าสั่งผ่าน DUMRI มากกว่าเจ้าใหญ่`,
         proposedAction:
-          `ทางเลือก A (แนะนำ): แจกป้ายตั้งโต๊ะหน้าร้านพาร์ทเนอร์ในศรีธาตุ-ท่าคันโท "สั่งร้านนี้ผ่านแอป DUMRI ราคาเท่าหน้าร้าน + สะสมเหรียญทองดำริแลกส่วนลด/สิทธิพิเศษ" | ทางเลือก B: จัดแคมเปญรีวิวร้านเด็ดประจำอำเภอผ่าน TikTok/Facebook ฟรีสัปดาห์ละ 5 ร้าน`,
+          `ทางเลือก A (แนะนำ): แจกป้ายตั้งโต๊ะหน้าร้านพาร์ทเนอร์ในศรีธาตุ-ท่าคันโท "สั่งร้านนี้ผ่านแอป DUMRI ราคาเท่าหน้าร้าน + จ่ายเงินสดได้ไม่เกิน 500฿ หรือพร้อมเพย์ QR + สะสมเหรียญทองดำริ" | ทางเลือก B: จัดแคมเปญรีวิวร้านเด็ดประจำอำเภอผ่าน TikTok/Facebook ฟรีสัปดาห์ละ 5 ร้าน`,
         ceoConditionApplied: 'ไม่มีโค้ดส่วนลด/ไม่มีส่งฟรี • เหรียญดำริจำกัด 1 ล้านเหรียญ (ใช้เป็นส่วนลดและรับสิทธิพิเศษ)',
         status: 'pending',
         createdAt: now,
@@ -899,14 +920,14 @@ export const CeoRealCommandEngine = {
         id: `esc-brain-cx-${stamp + 4}`,
         deptKey: 'cx',
         deptName: 'Head of CX/RX (ฝ่ายบริการ - คุณวาสนา)',
-        title: `[วิเคราะห์บริการ] ลดความกังวลลูกค้าในงานฝากซื้อของตลาด (Mart) และลูกค้าใหม่ที่โอนพร้อมเพย์ QR`,
+        title: `[วิเคราะห์บริการ] มาตรฐานติดต่อลูกค้าไม่รับของ (โทร 3 สาย + รอ 10 นาที) และการชำระเงินสด <= 500฿ / พร้อมเพย์ QR`,
         category: 'strategic_recommendation',
         description:
-          `🔍 วิเคราะห์จุดอ่อนฝั่งผู้ใช้: ในงาน Mart ที่ไม่มีราคาสินค้าล่วงหน้า ลูกค้าอาจกังวลว่าไรเดอร์จะบอกราคาเกินจริงหรือส่ง QR ตัวเองมาให้สแกน ส่วนไรเดอร์อาจกังวลเวลาลูกค้าไม่รับสายหน้าบ้าน\n` +
-          `🌏 แนวคิดจากบริการ Concierge Delivery: ใช้หลักฐานภาพถ่ายคู่ป้ายหน้าร้านและข้อความเตือนอัตโนมัติในห้องแชท`,
+          `🔍 วิเคราะห์จุดอ่อนฝั่งผู้ใช้ (${realWorkloadNote}): ปัจจุบันบริการฝากซื้อของ Mart ปิดให้บริการชั่วคราว (MART_SERVICE_ENABLED = false) เพื่อโฟกัสเรือธงส่งอาหาร โดยลูกค้าใหม่สามารถเลือกจ่ายเงินสดไม่เกิน 500฿ หรือพร้อมเพย์ QR ได้ทันที ส่วนกรณีไรเดอร์ไปถึงจุดส่งแล้วติดต่อลูกค้าไม่ได้ ต้องมีขั้นตอนชัดเจนไม่ให้ไรเดอร์เสียเวลาฟรี\n` +
+          `🌏 แนวคิดจากบริการมาตรฐานเจ้าใหญ่: ใช้หลักฐาน GPS จุดส่ง + บันทึกการโทร 3 สายและรอครบ 10 นาทีก่อนนำอาหารคืนร้าน`,
         proposedAction:
-          `ทางเลือก A (แนะนำ): บังคับไรเดอร์ถ่ายรูป "สินค้าจริงคู่กับป้าย QR พร้อมเพย์หน้าร้าน" พร้อมขึ้นป้ายเตือนสีแดงให้ลูกค้าเช็กชื่อบัญชีตรงกับแม่ค้าทุกครั้ง (ติดตั้งในระบบแล้ว) และเพิ่มปุ่มแจ้งเตือนเสียงเมื่อไรเดอร์ส่งรูปแจ้งยอด | ทางเลือก B: ให้ลูกค้ากดปุ่ม "ยืนยันชื่อบัญชีตรงกับร้านค้า" ก่อนเปิดหน้าสแกน QR`,
-        ceoConditionApplied: 'ถ่ายรูปสินค้าคู่ป้าย QR หน้าร้าน ห้ามโอนเข้าบัญชีไรเดอร์เด็ดขาด • โทร 3 สายรอ 10 นาที',
+          `ทางเลือก A (แนะนำ): ยึดเกณฑ์ GPS ถึงจุดส่งจริง + โทร 3 สาย + รอ 10 นาที หากไม่รับสายและไม่แจ้งในแชท ให้นำอาหารกลับคืนร้าน แบนเบอร์ลูกค้า และคืนเงินทุนค่าอาหาร + ค่ารอบให้ไรเดอร์ทันทีที่มี GPS และรูปถ่ายคืนร้าน | ทางเลือก B: เพิ่มปุ่มส่งข้อความแจ้งเตือนด่วนหาลูกค้าตั้งแต่นาทีที่ 5`,
+        ceoConditionApplied: 'ลูกค้าใหม่จ่ายเงินสด <= 500฿ ได้ทันที • โทร 3 สายรอ 10 นาที • แอดมินปลดแบนเบอร์แบบบังคับพร้อมเพย์ QR ได้พร้อม Audit Log',
         status: 'pending',
         createdAt: now,
       },

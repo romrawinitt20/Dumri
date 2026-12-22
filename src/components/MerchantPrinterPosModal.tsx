@@ -31,6 +31,7 @@ import {
 } from '../utils/thermalReceipt';
 import { MerchantPrinterPosService } from '../services/merchantPrinterPosService';
 import { useSafeSheetPadding } from '../hooks/useSafeSheetPadding';
+import { CompactSelectDropdown } from './CompactSelectDropdown';
 
 interface MerchantPrinterPosModalProps {
   visible: boolean;
@@ -652,32 +653,28 @@ export function MerchantPrinterPosModal({
                           />
                         </View>
 
-                        <View style={styles.gridTwo}>
-                          {CONNECTION_OPTIONS.map((opt) => {
-                            const active = printerCfg.connectionType === opt.id;
-                            return (
-                              <TouchableOpacity
-                                key={opt.id}
-                                style={[styles.connOption, active && styles.connOptionActive]}
-                                onPress={() =>
-                                  setPrinterCfg((prev) => ({
-                                    ...prev,
-                                    autoDetectEnabled: false,
-                                    connectionType: opt.id,
-                                    printerName:
-                                      prev.printerName === DEFAULT_PRINTER_CONFIG.printerName
-                                        ? opt.title
-                                        : prev.printerName,
-                                  }))
-                                }
-                                activeOpacity={0.85}
-                              >
-                                <Text style={styles.connTitle}>{opt.title}</Text>
-                                <Text style={styles.connSub}>{opt.subtitle}</Text>
-                              </TouchableOpacity>
-                            );
-                          })}
-                        </View>
+                        <CompactSelectDropdown<PrinterConnectionType>
+                          label="รูปแบบการเชื่อมต่อเครื่องปริ้น"
+                          placeholder="เลือกรูปแบบการเชื่อมต่อเครื่องปริ้น..."
+                          value={printerCfg.connectionType}
+                          options={CONNECTION_OPTIONS.map((opt) => ({
+                            value: opt.id,
+                            label: `${opt.title} (${opt.subtitle})`,
+                          }))}
+                          onSelect={(val: PrinterConnectionType) => {
+                            const opt = CONNECTION_OPTIONS.find((o) => o.id === val);
+                            if (!opt) return;
+                            setPrinterCfg((prev) => ({
+                              ...prev,
+                              autoDetectEnabled: false,
+                              connectionType: opt.id,
+                              printerName:
+                                prev.printerName === DEFAULT_PRINTER_CONFIG.printerName
+                                  ? opt.title
+                                  : prev.printerName,
+                            }));
+                          }}
+                        />
 
                         <Text style={styles.inputLabel}>ชื่อเครื่องปริ้นในร้าน</Text>
                         <TextInput
@@ -882,23 +879,22 @@ export function MerchantPrinterPosModal({
                       />
                     </View>
 
-                    <Text style={styles.inputLabel}>เลือกค่ายเครื่อง POS ที่ร้านใช้งาน</Text>
-                    <View style={styles.gridTwo}>
-                      {POS_PROVIDER_PRESETS.map((preset) => {
-                        const active = posCfg.provider === preset.id;
-                        return (
-                          <TouchableOpacity
-                            key={preset.id}
-                            style={[styles.connOption, active && styles.connOptionActive]}
-                            onPress={() => handleSelectPosProvider(preset.id)}
-                            activeOpacity={0.85}
-                          >
-                            <Text style={styles.connTitle}>{preset.label}</Text>
-                            <Text style={styles.connSub}>{preset.subtitle}</Text>
-                          </TouchableOpacity>
-                        );
-                      })}
-                    </View>
+                    <CompactSelectDropdown<PosProviderType>
+                      label="เลือกค่ายเครื่อง POS ที่ร้านใช้งาน"
+                      placeholder="เลือกค่ายระบบ POS..."
+                      value={posCfg.provider}
+                      options={[
+                        {
+                          value: 'none',
+                          label: 'ไม่เชื่อมต่อ POS ภายนอก (รับออเดอร์ผ่านแอป DUMRI)',
+                        },
+                        ...POS_PROVIDER_PRESETS.map((preset) => ({
+                          value: preset.id,
+                          label: `${preset.label} — ${preset.subtitle}`,
+                        })),
+                      ]}
+                      onSelect={(val: PosProviderType) => handleSelectPosProvider(val)}
+                    />
 
                     {selectedPreset && (
                       <View style={styles.presetHintBox}>

@@ -251,7 +251,7 @@ export default function MerchantHomeScreen() {
           const { data: liveOrderRows, error: liveOrderErr } = await supabase
             .from('orders')
             .select(
-              'id, order_no, merchant_id, status, payment_method, payment_status, subtotal, merchant_payout, gp_percent, placed_at, accepted_at, delivered_at'
+              'id, order_no, merchant_id, status, payment_method, payment_status, subtotal, merchant_payout, gp_percent, is_scheduled, merchant_alert_at, placed_at, accepted_at, delivered_at'
             )
             .eq('merchant_id', merchantId)
             .order('placed_at', { ascending: false })
@@ -284,7 +284,14 @@ export default function MerchantHomeScreen() {
               Number(o.service_fee || 0),
             0
           );
-          const netL = todayLaundry.reduce((sum, o) => sum + Number(o.merchant_payout || 0), 0);
+          const netL = todayLaundry.reduce(
+            (sum, o) =>
+              sum +
+              (o.merchant_payout != null && Number.isFinite(Number(o.merchant_payout))
+                ? Number(o.merchant_payout)
+                : 0),
+            0
+          );
           setTodaySales(Number(grossL.toFixed(2)));
           setTodayNet(Number(netL.toFixed(2)));
           setTodayOrderCount(todayLaundry.length);
@@ -309,8 +316,8 @@ export default function MerchantHomeScreen() {
           const validToday = todayList.filter((o) => isConfirmedMerchantSale(o));
           const gross = validToday.reduce((sum, o) => sum + Number(o.subtotal || 0), 0);
           const net = validToday.reduce((sum, o) => {
-            if (typeof o.merchant_payout === 'number' && o.merchant_payout > 0) {
-              return sum + o.merchant_payout;
+            if (o.merchant_payout != null && Number.isFinite(Number(o.merchant_payout))) {
+              return sum + Number(o.merchant_payout);
             }
             const sub = Number(o.subtotal || 0);
             const gp = (sub * resolvedTier.gpPercent) / 100;
@@ -318,28 +325,108 @@ export default function MerchantHomeScreen() {
             return sum + Math.max(0, sub - gp - fee);
           }, 0);
 
-          setTodaySales(Number(gross.toFixed(2)));
-          setTodayNet(Number(net.toFixed(2)));
-          setTodayOrderCount(validToday.length);
+          // Include credited platform_claim_payouts (merchant_food_payout_comp) for today so customer-no-show compensations are counted
+          let todayClaimGrossComp = 0;
+          let todayClaimNetComp = 0;
+          let todayClaimCount = 0;
+          try {
+            const startOfTodayIso = new Date(startOfToday).toISOString();
+            const { data: claimRows, error: claimErr } = await supabase
+              .from('platform_claim_payouts')
+              .select('id, order_id, status, merchant_food_payout_comp, created_at')
+              .eq('merchant_id', merchantId)
+              .gte('created_at', startOfTodayIso);
+            if (!claimErr && Array.isArray(claimRows)) {
+              const countedOrderIds = new Set(validToday.map((o) => Number(o.id)));
+              for (const cr of claimRows) {
+                const st = String(cr?.status || 'credited').toLowerCase();
+                if (st === 'rejected' || st === 'cancelled') continue;
+                const comp = Number(cr?.merchant_food_payout_comp ?? 0);
+                if (Number.isFinite(comp) && comp > 0) {
+                  const oid = Number(cr?.order_id || 0);
+                  if (oid > 0 && countedOrderIds.has(oid)) continue;
+                  todayClaimNetComp += comp;
+                  const matchedOrder = myOrders.find((o) => Number(o.id) === oid);
+                  todayClaimGrossComp += matchedOrder
+                    ? Number(matchedOrder.subtotal ?? comp)
+                    : comp;
+                  todayClaimCount += 1;
+                }
+              }
+            }
+          } catch {}
+
+          setTodaySales(Number((gross + todayClaimGrossComp).toFixed(2)));
+          setTodayNet(Number((net + todayClaimNetComp).toFixed(2)));
+          setTodayOrderCount(validToday.length + todayClaimCount);
 
           const waiting = myOrders.filter(
             (o) =>
               o.status === 'placed' &&
-              (o.payment_method === 'cash' || o.payment_status === 'paid')
+              (o.payment_method === 'cash' || o.payment_status === 'paid') &&
+              (!o.is_scheduled ||
+                !o.merchant_alert_at ||
+                new Date(o.merchant_alert_at).getTime() <= Date.now())
           );
           setPendingOrders(waiting);
           setCancelledCount(myOrders.filter((o) => o.status === 'merchant_rejected').length);
         }
 
-        // 6. Real store quality score (based on actual reviews & rejection rate)
-        const reviews = await DemoStore.getReviews();
-        const myReviews = reviews.filter((r) => r.merchant_id === merchantId);
+        // 6. Real store reviews & quality score via Supabase RPC fn_get_merchant_reviews_v2 (with safe fallback)
+        let myReviews: any[] = [];
+        try {
+          const { data: rpcReviews, error: revErr } = await supabase.rpc(
+            'fn_get_merchant_reviews_v2',
+            {
+              p_merchant_id: merchantId,
+              p_limit: 20,
+            }
+          );
+          if (!revErr && rpcReviews) {
+            if (Array.isArray(rpcReviews)) {
+              myReviews = rpcReviews;
+            } else if (Array.isArray((rpcReviews as any).reviews)) {
+              myReviews = (rpcReviews as any).reviews;
+              if (
+                Number.isFinite(Number((rpcReviews as any).avg_rating)) &&
+                Number((rpcReviews as any).review_count) > 0
+              ) {
+                resolvedAvg = Number(Number((rpcReviews as any).avg_rating).toFixed(1));
+                setAvgRating(resolvedAvg);
+                setReviewCount(Number((rpcReviews as any).review_count));
+              }
+            }
+          } else {
+            const fallbackReviews = await DemoStore.getReviews();
+            myReviews = fallbackReviews.filter((r) => Number(r.merchant_id) === merchantId);
+          }
+        } catch {
+          const fallbackReviews = await DemoStore.getReviews();
+          myReviews = fallbackReviews.filter((r) => Number(r.merchant_id) === merchantId);
+        }
         if (myReviews.length > 0) {
+          const rowTotalCount = Number(
+            myReviews[0]?.total_count ?? myReviews[0]?.review_count ?? 0
+          );
+          const rowAvg = Number(
+            myReviews[0]?.avg_rating ?? myReviews[0]?.rating_avg ?? Number.NaN
+          );
           const mean =
-            myReviews.reduce((s, r) => s + Number(r.rating || 5), 0) / myReviews.length;
+            Number.isFinite(rowAvg) && rowAvg > 0
+              ? rowAvg
+              : myReviews.reduce(
+                  (s, r) =>
+                    s + Number(r.food_rating ?? r.merchant_rating ?? r.rating ?? 5),
+                  0
+                ) / myReviews.length;
           resolvedAvg = Number(mean.toFixed(1));
           setAvgRating(resolvedAvg);
-          setReviewCount(myReviews.length);
+          setReviewCount(
+            Math.max(Number(mProf?.rating_count || 0), rowTotalCount, myReviews.length)
+          );
+        } else if (!mProf || !(Number(mProf.rating_count) > 0)) {
+          setAvgRating(0);
+          setReviewCount(0);
         }
 
         let prepSourceOrders: any[] = myOrders;

@@ -13,6 +13,17 @@ import {
 } from '../utils/investorDividendRules';
 import { WithdrawalService, type WithdrawalRequest } from './withdrawalService';
 
+export interface MonthlyFinanceRow {
+  month: number;
+  orders_count: number;
+  gross_revenue: number;
+  tax_amount: number;
+  revenue_ex_vat: number;
+  operating_expenses_total: number;
+  claims_loss_total: number;
+  net_profit_before_reserve: number;
+}
+
 export interface AnnualFinanceSummary {
   year: number;
   year_th: string;
@@ -27,14 +38,20 @@ export interface AnnualFinanceSummary {
   merchant_platform_fee: number;
   total_platform_fee: number;
   gross_revenue: number;
+  vat_mode?: DividendVatMode;
   tax_rate_percent: number;
   tax_amount: number; // สีแดง #EF4444
-  net_revenue: number; // สีเขียว #22C55E
+  net_revenue: number; // สีเขียว #22C55E (revenue_ex_vat)
+  operating_expenses_total: number; // ค่าใช้จ่ายระบบจริง (status = 'paid')
   claims_loss_total?: number; // ยอดเคลมที่แอปแบกรับสุทธิ
-  net_after_claims?: number; // คงเหลือสุทธิหลังหักภาษีและเคลม (ติดลบได้)
+  net_after_claims?: number; // คงเหลือหลังหักภาษีและเคลม (ก่อนรายจ่ายระบบ)
+  net_profit_before_reserve: number; // กำไร/ขาดทุนสุทธิจริง = round2(revenue_ex_vat - operating_expenses_total - claims_loss_total)
+  monthly_rows?: MonthlyFinanceRow[];
   merchant_payout_total: number;
   rider_payout_total: number;
 }
+
+export type FinanceSummary = AnnualFinanceSummary;
 
 export interface FinanceLedgerEntry {
   id: string | number;
@@ -234,6 +251,7 @@ export const PlatformFinanceService = {
         completedOrders = allDbOrders
           .filter((dbo: any) => {
             if (dbo.gp_excluded === true) return false;
+            if (dbo.gp_exclusion_reason === 'DUMRI Laundry GP 0% pass-through') return false;
             if (dbo.payment_status === 'refunded') return false;
             if (dbo.payment_method !== 'cash' && dbo.payment_status && dbo.payment_status !== 'paid') {
               return false;
@@ -345,6 +363,7 @@ export const PlatformFinanceService = {
     year: number,
     zoneFilter?: SuperAdminZoneFilter | null
   ): Promise<AnnualFinanceSummary> {
+    const isAll = !zoneFilter || zoneFilter.mode === 'all';
     const completedOrders = await this.getLiveCompletedOrders(year, zoneFilter);
 
     // Calculate aggregated metrics (separating Customer System Fee vs Merchant System Fee accurately!)
@@ -356,6 +375,9 @@ export const PlatformFinanceService = {
     let total_platform_fee = 0;
     let merchant_payout_total = 0;
     let rider_payout_total = 0;
+
+    const monthlyOrdersCount = new Array<number>(12).fill(0);
+    const monthlyGrossRev = new Array<number>(12).fill(0);
 
     completedOrders.forEach((o) => {
       const isPickup = o.delivery_mode === 'pickup';
@@ -390,6 +412,15 @@ export const PlatformFinanceService = {
       total_platform_fee += fee;
       merchant_payout_total += mPayout;
       rider_payout_total += rPayout;
+
+      const tsMs = new Date(o.completed_at || o.placed_at || Date.now()).getTime();
+      if (Number.isFinite(tsMs)) {
+        const mIdx = new Date(tsMs + 7 * 3600 * 1000).getUTCMonth();
+        if (mIdx >= 0 && mIdx < 12) {
+          monthlyOrdersCount[mIdx] += 1;
+          monthlyGrossRev[mIdx] += gp + fee;
+        }
+      }
     });
 
     // Gross revenue = GP + Customer System Fee + Merchant System Fee
@@ -402,18 +433,122 @@ export const PlatformFinanceService = {
       tax_rate_percent
     );
 
+    // Realized corporate operating expenses (`system_operating_expenses` where status = 'paid').
+    // Platform-wide corporate expenses are deducted only when viewing all zones (`isAll`).
+    let operating_expenses_total = 0;
+    const monthlyOpEx = new Array<number>(12).fill(0);
+    if (isAll) {
+      try {
+        const { data: opExRows } = await supabase
+          .from('system_operating_expenses')
+          .select('amount, status, expense_date')
+          .eq('status', 'paid')
+          .gte('expense_date', `${year}-01-01`)
+          .lte('expense_date', `${year}-12-31`);
+        if (Array.isArray(opExRows)) {
+          opExRows.forEach((row: any) => {
+            const amt = Math.max(0, Number(row.amount) || 0);
+            operating_expenses_total += amt;
+            const mNum = Number(String(row.expense_date || '').slice(5, 7));
+            if (mNum >= 1 && mNum <= 12) {
+              monthlyOpEx[mNum - 1] += amt;
+            }
+          });
+        }
+      } catch {}
+    }
+    operating_expenses_total = roundBaht(operating_expenses_total);
+
     let claims_loss_total = 0;
+    const monthlyClaims = new Array<number>(12).fill(0);
     try {
-      const { data: claimRep } = await supabase.rpc('fn_admin_claims_report', {
-        p_period: 'yearly',
-        p_year: year,
-        p_month: 1,
-      });
-      if (claimRep && typeof claimRep === 'object') {
-        claims_loss_total = Number((claimRep as any).summary?.platform_absorbed_loss || 0);
+      const { data: claimRows, error: claimRowsErr } = await supabase
+        .from('platform_claim_payouts')
+        .select('*')
+        .eq('status', 'credited');
+
+      if (!claimRowsErr && Array.isArray(claimRows)) {
+        let yearClaims = claimRows.filter(
+          (c: any) => this.getBangkokYear(c.credited_at || c.paid_at || c.created_at) === year
+        );
+        if (!isAll && yearClaims.length > 0) {
+          const matchedOrderIds = new Set<number>(completedOrders.map((o) => Number(o.id)));
+          const extraOrderIds = Array.from(
+            new Set(
+              yearClaims
+                .map((c: any) => Number(c.order_id))
+                .filter((id) => Number.isFinite(id) && id > 0 && !matchedOrderIds.has(id))
+            )
+          );
+          if (extraOrderIds.length > 0) {
+            const { data: claimOrderRows } = await supabase
+              .from('orders')
+              .select('id, pickup_address, drop_address, pickup_lat, pickup_lng')
+              .in('id', extraOrderIds);
+            if (Array.isArray(claimOrderRows)) {
+              claimOrderRows.forEach((co: any) => {
+                if (
+                  doesOrderMatchZoneFilter(zoneFilter!, {
+                    ...co,
+                    shop_address: co.pickup_address || '',
+                    delivery_address: co.drop_address || '',
+                  } as any)
+                ) {
+                  matchedOrderIds.add(Number(co.id));
+                }
+              });
+            }
+          }
+          yearClaims = yearClaims.filter((c: any) => matchedOrderIds.has(Number(c.order_id)));
+        }
+        yearClaims.forEach((c: any) => {
+          const amt = Math.max(
+            0,
+            Number(c.platform_absorbed_amount ?? c.payout_amount ?? c.amount) || 0
+          );
+          claims_loss_total += amt;
+          const tsMs = new Date(c.credited_at || c.paid_at || c.created_at || Date.now()).getTime();
+          if (Number.isFinite(tsMs)) {
+            const mIdx = new Date(tsMs + 7 * 3600 * 1000).getUTCMonth();
+            if (mIdx >= 0 && mIdx < 12) {
+              monthlyClaims[mIdx] += amt;
+            }
+          }
+        });
+      } else if (isAll) {
+        const { data: claimRep } = await supabase.rpc('fn_admin_claims_report', {
+          p_period: 'yearly',
+          p_year: year,
+          p_month: 1,
+        });
+        if (claimRep && typeof claimRep === 'object') {
+          claims_loss_total = Number((claimRep as any).summary?.platform_absorbed_loss || 0);
+        }
       }
     } catch {}
-    const net_after_claims = Number((net_revenue - claims_loss_total).toFixed(2));
+    claims_loss_total = roundBaht(claims_loss_total);
+
+    const net_after_claims = roundBaht(net_revenue - claims_loss_total);
+    const net_profit_before_reserve = roundBaht(
+      net_revenue - operating_expenses_total - claims_loss_total
+    );
+
+    const monthly_rows: MonthlyFinanceRow[] = Array.from({ length: 12 }, (_, idx) => {
+      const mGross = roundBaht(monthlyGrossRev[idx]);
+      const mSplit = this.computeVatSplit(mGross, vatPolicy.vat_mode, tax_rate_percent);
+      const mOpEx = roundBaht(monthlyOpEx[idx]);
+      const mClaims = roundBaht(monthlyClaims[idx]);
+      return {
+        month: idx + 1,
+        orders_count: monthlyOrdersCount[idx],
+        gross_revenue: mGross,
+        tax_amount: mSplit.tax_amount,
+        revenue_ex_vat: mSplit.net_revenue,
+        operating_expenses_total: mOpEx,
+        claims_loss_total: mClaims,
+        net_profit_before_reserve: roundBaht(mSplit.net_revenue - mOpEx - mClaims),
+      };
+    });
 
     const isCurrentYear = year === this.CURRENT_YEAR;
     const thYear = year + 543;
@@ -431,11 +566,15 @@ export const PlatformFinanceService = {
       merchant_platform_fee: Number(merchant_platform_fee.toFixed(2)),
       total_platform_fee: Number(total_platform_fee.toFixed(2)),
       gross_revenue,
+      vat_mode: vatPolicy.vat_mode,
       tax_rate_percent,
       tax_amount,
       net_revenue,
-      claims_loss_total: Number(claims_loss_total.toFixed(2)),
+      operating_expenses_total,
+      claims_loss_total,
       net_after_claims,
+      net_profit_before_reserve,
+      monthly_rows,
       merchant_payout_total: Number(merchant_payout_total.toFixed(2)),
       rider_payout_total: Number(rider_payout_total.toFixed(2)),
     };

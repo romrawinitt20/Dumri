@@ -5,6 +5,7 @@ export const SCHEDULED_RIDER_DISPATCH_BEFORE_MIN = 40;
 export const SCHEDULED_MERCHANT_ALERT_BEFORE_RIDER_MIN = 15;
 export const SCHEDULED_MERCHANT_ALERT_BEFORE_DELIVERY_MIN =
   SCHEDULED_RIDER_DISPATCH_BEFORE_MIN + SCHEDULED_MERCHANT_ALERT_BEFORE_RIDER_MIN; // 55 min
+export const MERCHANT_PREP_LEAD_MIN = SCHEDULED_MERCHANT_ALERT_BEFORE_DELIVERY_MIN; // 55 min
 export const SCHEDULED_MIN_LEAD_TIME_MIN = 60;
 export const SCHEDULED_SERVER_GRACE_MIN = 55;
 export const SCHEDULED_MAX_LEAD_TIME_HOURS = 72;
@@ -176,8 +177,10 @@ export function buildScheduledTimeSlots(params: {
     closeMin += 24 * 60;
   }
 
-  // Allow delivery booking starting once kitchen + rider lead fits cleanly inside open hours
-  const firstCandidateMin = Math.ceil(openMin / stepMin) * stepMin;
+  // Earliest selectable slot must be at least openMin + 55 (MERCHANT_PREP_LEAD_MIN)
+  // so merchant_alert_at (scheduled_for - 55m) NEVER fires before store open_time.
+  const earliestOpenSlotMin = openMin + MERCHANT_PREP_LEAD_MIN;
+  const firstCandidateMin = Math.ceil(earliestOpenSlotMin / stepMin) * stepMin;
   const results: ScheduledTimeSlotOption[] = [];
 
   for (let m = firstCandidateMin; m <= closeMin; m += stepMin) {
