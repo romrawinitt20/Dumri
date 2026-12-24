@@ -66,11 +66,21 @@
 1. เปิดเว็บ **Supabase Dashboard** (โปรเจกต์ `yenzejmpdxbocgqpvogu`) → เมนูซ้าย **`Authentication`** → **`Sign In / Providers`**
 2. คลิกเปิดแถว **`Apple`** → กดสวิตช์ **`Enable Sign in with Apple`** เป็น **ON**
 3. ในช่อง **`Client IDs`** วางข้อความนี้ลงไปตรงๆ (คั่นด้วยลูกน้ำ ห้ามเว้นวรรค):
-   ```text
-   com.dumri.app,com.dumri.rider,com.dumri.merchant
-   ```
-   *(ช่อง `Secret Key (for OAuth)` ปล่อยว่างไว้ได้เลย เพราะโหมด Native Face ID ของแอป iOS ใช้การตรวจลายเซ็น JWT ตรงจากเซิร์ฟเวอร์ Apple ไม่ต้องใช้คีย์ `.p8` ที่หมดอายุทุก 180 วัน!)*
-4. กด **`Save`** → เสร็จเรียบร้อย! เปิดแอปบน iPhone อีกครั้ง ปุ่ม **`ดำเนินการต่อด้วย Apple`** และ **`ดำเนินการต่อด้วย Google`** จะพร้อมใช้งานทันที
+   - **สำหรับการผลิตไฟล์ `.ipa` จริงขึ้นเครื่อง / App Store:**
+     ```text
+     com.dumri.app,com.dumri.rider,com.dumri.merchant
+     ```
+   - **หากกำลังทดสอบผ่านแอป `Expo Go` บน iPhone:** ให้เติม `,host.exp.Exponent` ต่อท้ายด้วยเพื่อให้สแกน Face ID ใน Expo Go ผ่านทันที (เมื่อขึ้น Store จริงค่อยลบ `,host.exp.Exponent` ออก):
+     ```text
+     com.dumri.app,com.dumri.rider,com.dumri.merchant,host.exp.Exponent
+     ```
+4. **ระวังเบราว์เซอร์กรอกรหัสผ่านอัตโนมัติในช่อง `Secret Key (for OAuth)`:**
+   - หากในช่อง `Secret Key (for OAuth)` มีจุด `•••••••••••` โผล่ขึ้นมาเองแล้วขึ้นตัวแดง **`Secret key should be a JWT.`** (เกิดจาก Chrome/Edge เอา Password ที่จำไว้มากรอกใส่อัตโนมัติ) ให้คลิกในช่องนั้นแล้วกด **`Ctrl + A` → `Backspace` ลบออกให้ว่างสนิท**
+   - *(กรณีสำรอง: หากหน้าเว็บ Supabase บังคับไม่ให้เว้นว่าง ให้วาง JWT โครงสร้างมาตรฐานสำหรับโหมด Native iOS นี้ลงไปแทนได้เลย เพราะแอป iOS โหมด Native Face ID ไม่ได้ใช้คีย์ช่องนี้)*:
+     ```text
+     eyJhbGciOiJFUzI1NiIsImtpZCI6Ik5BVElWRUlPUzAiLCJ0eXAiOiJKV1QifQ.eyJpc3MiOiJOQVRJVkVJT1MwIiwiaWF0IjoxNzY2NDQ4MDAwLCJleHAiOjE3ODE5OTk5OTksImF1ZCI6Imh0dHBzOi8vYXBwbGVpZC5hcHBsZS5jb20iLCJzdWIiOiJjb20uZHVtcmkuYXBwIn0.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+     ```
+5. กด **`Save`** → เสร็จเรียบร้อย! เปิดแอปบน iPhone อีกครั้ง ปุ่ม **`ดำเนินการต่อด้วย Apple`** และ **`ดำเนินการต่อด้วย Google`** จะพร้อมใช้งานทันที
 
 ---
 

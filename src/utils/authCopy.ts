@@ -88,6 +88,17 @@ export function formatAuthErrorMessage(
 
   const expectedNormalized = normalizeRoleToken(options?.expectedRole);
 
+  // Case 0: Apple Sign-In inside Expo Go on iPhone (id_token audience is host.exp.Exponent)
+  if (/unacceptable audience in id_token/i.test(msg) && /host\.exp\.exponent/i.test(msg)) {
+    return (
+      'ขณะนี้คุณกำลังทดสอบ Apple ID ผ่านแอป Expo Go (รหัส host.exp.Exponent)\n\n' +
+      'วิธีเปิดให้เทสใน Expo Go ได้ทันที:\n' +
+      'ไปที่ Supabase Dashboard → Authentication → Providers → Apple → ช่อง Client IDs แล้วเพิ่ม ,host.exp.Exponent ต่อท้ายเป็น:\n' +
+      'com.dumri.app,com.dumri.rider,com.dumri.merchant,host.exp.Exponent\n' +
+      'จากนั้นกด Save แล้วกลับมาแตะปุ่ม Apple อีกครั้งได้เลยครับ (เมื่อบิลด์ไฟล์ .ipa จริงค่อยลบ ,host.exp.Exponent ออก)'
+    );
+  }
+
   // Case A: Account mismatch across roles (e.g. legacy fn_auth_login_v3 or role_mismatch flag)
   const legacyMismatchMatch = msg.match(
     /ไม่พบบัญชี(?:บทบาท)?\s*["']?([^"'\s()]+)["']?/

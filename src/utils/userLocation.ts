@@ -153,18 +153,61 @@ async function fetchWithTimeout(url: string, timeoutMs: number): Promise<Respons
   }
 }
 
+export function deduplicateLocationLabel(raw?: string | null): string {
+  if (!raw) return '';
+  const seen = new Set<string>();
+  const cleaned: string[] = [];
+  for (const part of String(raw).split(',')) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    const norm = trimmed
+      .toLowerCase()
+      .replace(/^(อำเภอ|อ\.|เขต|จังหวัด|จ\.)\s*/g, '')
+      .trim();
+    if (!norm || seen.has(norm)) continue;
+    seen.add(norm);
+    cleaned.push(trimmed);
+  }
+  return cleaned.join(', ');
+}
+
+export function formatCleanGeocodeParts(item: {
+  street?: string | null;
+  subregion?: string | null;
+  district?: string | null;
+  city?: string | null;
+  region?: string | null;
+}): string {
+  const candidates = [
+    item.street,
+    item.subregion || item.district,
+    item.city,
+    item.region,
+  ]
+    .map((x) => String(x || '').trim())
+    .filter(Boolean);
+  const seen = new Set<string>();
+  const unique: string[] = [];
+  for (const part of candidates) {
+    const norm = part
+      .toLowerCase()
+      .replace(/^(อำเภอ|อ\.|เขต|จังหวัด|จ\.)\s*/g, '')
+      .trim();
+    if (!norm || seen.has(norm)) continue;
+    seen.add(norm);
+    unique.push(part);
+    if (unique.length >= 3) break;
+  }
+  return unique.join(', ');
+}
+
 async function reverseGeocodeViaNative(latitude: number, longitude: number): Promise<string | null> {
   try {
     const rev = await withTimeout(Location.reverseGeocodeAsync({ latitude, longitude }), 2000);
     if (rev && rev[0]) {
-      const item = rev[0];
-      const parts = [
-        item.street,
-        item.subregion || item.district,
-        item.city || item.region,
-      ].filter(Boolean);
-      if (parts.length > 0) {
-        return parts.join(', ');
+      const formatted = formatCleanGeocodeParts(rev[0]);
+      if (formatted) {
+        return formatted;
       }
     }
   } catch {}
@@ -782,7 +825,7 @@ export function useUserLocation(options?: UseUserLocationOptions) {
   }, [autoDetect]);
 
   return {
-    locationName: locationState.locationName,
+    locationName: deduplicateLocationLabel(locationState.locationName) || locationState.locationName,
     coords: locationState.coords,
     accuracy: locationState.accuracy ?? null,
     loading,

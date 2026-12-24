@@ -16,6 +16,7 @@ import { ApplicationPrintModal, ApplicationPrintData } from '../src/components/A
 import { RiderProfileService } from '../src/services/riderProfileService';
 import { MerchantProfileService } from '../src/services/merchantProfileService';
 import { APP_VARIANT, isRoleAllowedInCurrentApp, isSingleRoleApp } from '../src/config/appVariant';
+import { checkPartnerProfileSubmitted } from '../src/utils/partnerOnboardingHelper';
 
 export default function PendingApprovalScreen() {
   const { session, profile, loading, refreshProfile, signOut } = useAuth();
@@ -26,6 +27,7 @@ export default function PendingApprovalScreen() {
   const [showPrintModal, setShowPrintModal] = useState(false);
   const [printData, setPrintData] = useState<ApplicationPrintData | null>(null);
   const [loadingPrint, setLoadingPrint] = useState(false);
+  const [hasSubmittedApplication, setHasSubmittedApplication] = useState<boolean | null>(null);
   const router = useRouter();
 
   const effectiveStatus = dbLiveStatus || profile?.status || 'pending';
@@ -38,6 +40,21 @@ export default function PendingApprovalScreen() {
       effectiveStatus === 'needs_revision') &&
     !isDisqualified &&
     !isSuspended;
+  const isUnsubmittedShell =
+    effectiveStatus === 'pending' &&
+    !isRejected &&
+    !isDisqualified &&
+    !isSuspended &&
+    hasSubmittedApplication === false &&
+    (profile?.role === 'merchant' || profile?.role === 'rider');
+  const displayPhone =
+    profile?.phone && !String(profile.phone).startsWith('g') && !String(profile.phone).startsWith('u')
+      ? profile.phone
+      : '';
+  const activeAccountIdentity =
+    [profile?.email, displayPhone].filter(Boolean).join(' • ') ||
+    profile?.full_name ||
+    `รหัสผู้ใช้ #${profile?.id || '-'}`;
   const roleText =
     profile?.role === 'merchant'
       ? 'ร้านอาหาร'
@@ -55,6 +72,14 @@ export default function PendingApprovalScreen() {
 
   const syncApplicationStatusFromDb = async () => {
     if (!profile?.id) return;
+    if (profile.role === 'merchant' || profile.role === 'rider') {
+      try {
+        const submitted = await checkPartnerProfileSubmitted(profile.role, profile.id);
+        setHasSubmittedApplication(submitted);
+      } catch {
+        setHasSubmittedApplication(null);
+      }
+    }
     try {
       const { data: appRes } = await supabase.rpc('fn_my_application_status');
       if (appRes && typeof appRes === 'object' && (appRes as any).ok) {
@@ -205,7 +230,9 @@ export default function PendingApprovalScreen() {
       <View style={styles.container}>
         <View style={styles.card}>
           <View style={[styles.iconCircle, (isRejected || isDisqualified || isSuspended) && styles.iconCircleRejected]}>
-            <Text style={styles.icon}>{isSuspended ? '🚫' : isDisqualified ? '❌' : isRejected ? '⚠️' : '⏳'}</Text>
+            <Text style={styles.icon}>
+              {isSuspended ? '🚫' : isDisqualified ? '❌' : isRejected ? '⚠️' : isUnsubmittedShell ? '📋' : '⏳'}
+            </Text>
           </View>
 
           <Text style={[styles.title, (isRejected || isDisqualified || isSuspended) && styles.titleRejected]}>
@@ -215,11 +242,40 @@ export default function PendingApprovalScreen() {
               ? 'ใบสมัครไม่ผ่านคุณสมบัติ (ถูกยกเลิก)'
               : isRejected
               ? 'เอกสารไม่ผ่านการอนุมัติ (รอแก้ไข)'
+              : isUnsubmittedShell
+              ? `บัญชีนี้ยังไม่ได้ส่งใบสมัคร${roleText}`
               : 'อยู่ระหว่างการตรวจสอบ (รอตรวจสอบ)'}
           </Text>
           <View style={[styles.roleBadge, (isRejected || isDisqualified || isSuspended) && styles.roleBadgeRejected]}>
             <Text style={[styles.roleBadgeText, (isRejected || isDisqualified || isSuspended) && styles.roleBadgeTextRejected]}>
-              ประเภทบัญชี: {roleText} • สถานะ: {isSuspended ? 'ถูกระงับบัญชี' : isDisqualified ? 'ไม่ผ่านคุณสมบัติ' : isRejected ? 'รอแก้ไข' : 'รอตรวจสอบ'}
+              ประเภทบัญชี: {roleText} • สถานะ:{' '}
+              {isSuspended
+                ? 'ถูกระงับบัญชี'
+                : isDisqualified
+                ? 'ไม่ผ่านคุณสมบัติ'
+                : isRejected
+                ? 'รอแก้ไข'
+                : isUnsubmittedShell
+                ? 'ยังไม่ได้กรอกใบสมัคร'
+                : 'รอตรวจสอบ'}
+            </Text>
+          </View>
+
+          <View
+            style={{
+              backgroundColor: '#FFFFFF',
+              borderWidth: 1,
+              borderColor: '#CBD5E1',
+              borderRadius: 10,
+              paddingHorizontal: 12,
+              paddingVertical: 7,
+              marginBottom: 14,
+              width: '100%',
+            }}
+          >
+            <Text style={{ fontSize: 11.5, color: '#64748B', textAlign: 'center', fontWeight: '600' }}>
+              บัญชีที่เข้าสู่ระบบอยู่:{' '}
+              <Text style={{ color: '#0F172A', fontWeight: '800' }}>{activeAccountIdentity}</Text>
             </Text>
           </View>
 
@@ -239,8 +295,43 @@ export default function PendingApprovalScreen() {
               ? 'ขออภัย ใบสมัครของคุณไม่ผ่านการพิจารณาตามเกณฑ์คุณสมบัติที่ Dumri Delivery กำหนด และระบบได้ยกเลิกใบสมัครของคุณแล้ว'
               : isRejected
               ? 'ผู้ดูแลระบบ (Admin) ได้ตรวจสอบข้อมูลของคุณแล้ว และพบข้อมูลหรือเอกสารที่ต้องดำเนินการแก้ไขเพิ่มเติมเพื่อความถูกต้องและปลอดภัย:'
+              : isUnsubmittedShell
+              ? `อีเมล/บัญชี (${activeAccountIdentity}) นี้ยังไม่มีประวัติส่งใบสมัคร${roleText}ในระบบ — หากคุณมีบัญชี${roleText}ที่อนุมัติแล้ว (เช่น สมัครไว้ด้วยเบอร์โทรหรืออีเมลอื่น) กด "สลับไปล็อกอินบัญชีอื่น" ด้านล่างได้เลยครับ`
               : 'บัญชีของคุณได้รับการลงทะเบียนเรียบร้อยแล้ว ขณะนี้เจ้าหน้าที่ผู้ดูแลระบบ (Admin) กำลังตรวจสอบข้อมูลและเอกสารเพื่อความปลอดภัยและมาตรฐานของระบบ'}
           </Text>
+
+          {isUnsubmittedShell && (
+            <View style={{ width: '100%', gap: 10, marginBottom: 14 }}>
+              <TouchableOpacity
+                style={styles.refreshButton}
+                onPress={async () => {
+                  await signOut();
+                  router.replace(loginFallbackRoute);
+                }}
+                activeOpacity={0.85}
+              >
+                <Text style={styles.refreshButtonText}>
+                  🔑 สลับไปล็อกอินบัญชีอื่น (เบอร์โทร / อีเมลที่อนุมัติแล้ว)
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.printButton}
+                onPress={() => {
+                  if (profile?.role === 'merchant') {
+                    router.replace('/(auth)/merchant-register');
+                  } else {
+                    router.replace('/(auth)/rider-register');
+                  }
+                }}
+                activeOpacity={0.85}
+              >
+                <Text style={styles.printButtonText}>
+                  📝 กรอกใบสมัคร{roleText}ใหม่สำหรับบัญชีนี้ →
+                </Text>
+              </TouchableOpacity>
+            </View>
+          )}
 
           {/* Rejection / Disqualification Reason Notice Box */}
           {(isRejected || isDisqualified) && (
@@ -290,7 +381,7 @@ export default function PendingApprovalScreen() {
             </TouchableOpacity>
           )}
 
-          {!isRejected && !isDisqualified && (
+          {!isRejected && !isDisqualified && !isUnsubmittedShell && (
             <View style={styles.tipBox}>
               <Text style={styles.tipText}>
                 💡 เมื่อได้รับการอนุมัติแล้ว คุณจะสามารถเข้าใช้งานระบบและเริ่มรับออเดอร์/งานส่งอาหารได้ทันที
@@ -299,32 +390,36 @@ export default function PendingApprovalScreen() {
           )}
 
           {/* Print A4 Application Button */}
-          <TouchableOpacity
-            style={styles.printButton}
-            onPress={handleOpenPrintModal}
-            disabled={loadingPrint}
-            activeOpacity={0.85}
-          >
-            {loadingPrint ? (
-              <ActivityIndicator color="#0F172A" size="small" />
-            ) : (
-              <Text style={styles.printButtonText}>🖨️ พิมพ์ใบสมัคร / บันทึก PDF (ขนาด A4)</Text>
-            )}
-          </TouchableOpacity>
+          {!isUnsubmittedShell && (
+            <TouchableOpacity
+              style={styles.printButton}
+              onPress={handleOpenPrintModal}
+              disabled={loadingPrint}
+              activeOpacity={0.85}
+            >
+              {loadingPrint ? (
+                <ActivityIndicator color="#0F172A" size="small" />
+              ) : (
+                <Text style={styles.printButtonText}>🖨️ พิมพ์ใบสมัคร / บันทึก PDF (ขนาด A4)</Text>
+              )}
+            </TouchableOpacity>
+          )}
 
-          <TouchableOpacity
-            style={[styles.refreshButton, isRejected && styles.refreshButtonSecondary]}
-            onPress={handleCheckStatus}
-            disabled={refreshing}
-          >
-            {refreshing ? (
-              <ActivityIndicator color="#0F172A" />
-            ) : (
-              <Text style={[styles.refreshButtonText, isRejected && styles.refreshButtonTextSecondary]}>
-                ตรวจเช็กสถานะการอนุมัติ
-              </Text>
-            )}
-          </TouchableOpacity>
+          {!isUnsubmittedShell && (
+            <TouchableOpacity
+              style={[styles.refreshButton, isRejected && styles.refreshButtonSecondary]}
+              onPress={handleCheckStatus}
+              disabled={refreshing}
+            >
+              {refreshing ? (
+                <ActivityIndicator color="#0F172A" />
+              ) : (
+                <Text style={[styles.refreshButtonText, isRejected && styles.refreshButtonTextSecondary]}>
+                  ตรวจเช็กสถานะการอนุมัติ
+                </Text>
+              )}
+            </TouchableOpacity>
+          )}
 
           <TouchableOpacity
             style={styles.logoutButton}

@@ -647,9 +647,45 @@ Deno.serve(async (req: Request) => {
         }
       };
 
+      const isAdminVerifiedPartnerRow = async (row: any): Promise<boolean> => {
+        if (!row?.id || String(row.status || "") !== "active") return false;
+        const r = String(row.role || "");
+        if (r === "rider") {
+          const { data: rp } = await admin
+            .from("rider_profiles")
+            .select("is_verified")
+            .eq("user_id", row.id)
+            .maybeSingle();
+          return Boolean(rp?.is_verified);
+        }
+        if (r === "merchant") {
+          const { data: mp } = await admin
+            .from("merchant_profiles")
+            .select("is_verified")
+            .eq("user_id", row.id)
+            .maybeSingle();
+          return Boolean(mp?.is_verified);
+        }
+        return false;
+      };
+
       const isRowEmailVerified = async (row: any, expectedEmail: string): Promise<boolean> => {
         if (!row || String(row.email || "").trim().toLowerCase() !== expectedEmail) return false;
         if (row.email_verified_at) return true;
+        if (await isAdminVerifiedPartnerRow(row)) return true;
+        try {
+          const escaped = expectedEmail.replace(/([\\%_])/g, "\\$1");
+          const { data: crossRows } = await admin
+            .from("users")
+            .select("id, email, email_verified_at")
+            .ilike("email", escaped)
+            .not("email_verified_at", "is", null)
+            .limit(3);
+          const crossRoleVerified = (crossRows || []).some(
+            (cr: any) => String(cr?.email || "").trim().toLowerCase() === expectedEmail
+          );
+          if (crossRoleVerified) return true;
+        } catch {}
         if (!row.auth_uid) return false;
         try {
           const { data: linkedAuth } = await admin.auth.admin.getUserById(String(row.auth_uid));
