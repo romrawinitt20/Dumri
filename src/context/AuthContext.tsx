@@ -68,6 +68,8 @@ function isExternalOAuthUser(authUser: User | null | undefined): boolean {
 }
 
 const STORAGE_KEY_PENDING_OAUTH_ROLE = 'dumri_pending_oauth_role';
+const STORAGE_KEY_OAUTH_FLOW_STARTED_AT = 'dumri_oauth_flow_started_at';
+const MAX_OAUTH_IMPLICIT_FLOW_AGE_MS = 10 * 60 * 1000;
 
 function getOAuthRedirectUrl(): string {
   if (Platform.OS === 'web') {
@@ -985,6 +987,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         try {
           await AsyncStorage.setItem('dumri_active_profile', JSON.stringify(resolvedProfile));
           await AsyncStorage.removeItem(STORAGE_KEY_PENDING_OAUTH_ROLE);
+          await AsyncStorage.removeItem(STORAGE_KEY_OAUTH_FLOW_STARTED_AT);
           await AsyncStorage.removeItem('dumri_demo_role');
         } catch {}
 
@@ -1096,13 +1099,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
 
         // 3b. Implicit hash token fallback (#access_token=...&refresh_token=...)
+        // M-3 CSRF Guard: Only accept implicit hash tokens if this device initiated an OAuth/recovery flow within 10 minutes
+        // (or is completing a web password recovery link). Rejects unsolicited deep-link login CSRF (`dumri://auth/callback#access_token=...`).
         if (!activeSession && params.access_token && params.refresh_token) {
-          const { data: setSessData } = await supabase.auth.setSession({
-            access_token: params.access_token,
-            refresh_token: params.refresh_token,
-          });
-          if (setSessData?.session?.user) {
-            activeSession = setSessData.session;
+          let allowImplicitSession = Platform.OS === 'web' && params.type === 'recovery';
+          if (!allowImplicitSession) {
+            try {
+              const startedRaw = await AsyncStorage.getItem(STORAGE_KEY_OAUTH_FLOW_STARTED_AT);
+              const startedMs = startedRaw ? Number(startedRaw) : 0;
+              if (Number.isFinite(startedMs) && startedMs > 0 && Date.now() - startedMs <= MAX_OAUTH_IMPLICIT_FLOW_AGE_MS) {
+                allowImplicitSession = true;
+              }
+            } catch {}
+          }
+          if (allowImplicitSession) {
+            const { data: setSessData } = await supabase.auth.setSession({
+              access_token: params.access_token,
+              refresh_token: params.refresh_token,
+            });
+            if (setSessData?.session?.user) {
+              activeSession = setSessData.session;
+            }
           }
         }
 
@@ -1168,6 +1185,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       try {
         await AsyncStorage.setItem(STORAGE_KEY_PENDING_OAUTH_ROLE, safeRole);
+        await AsyncStorage.setItem(STORAGE_KEY_OAUTH_FLOW_STARTED_AT, String(Date.now()));
       } catch {}
 
       // Pre-check whether the selected OAuth Provider is enabled in Supabase Auth
@@ -1304,6 +1322,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       try {
         await AsyncStorage.setItem(STORAGE_KEY_PENDING_OAUTH_ROLE, safeRole);
+        await AsyncStorage.setItem(STORAGE_KEY_OAUTH_FLOW_STARTED_AT, String(Date.now()));
       } catch {}
 
       // Verify Apple provider is enabled in Supabase Auth before opening sheet
@@ -1458,6 +1477,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         roleHint === 'merchant' || roleHint === 'rider' ? roleHint : 'customer';
       try {
         await AsyncStorage.setItem(STORAGE_KEY_PENDING_OAUTH_ROLE, safeRole);
+        await AsyncStorage.setItem(STORAGE_KEY_OAUTH_FLOW_STARTED_AT, String(Date.now()));
       } catch {}
 
       let phoneProviderEnabled = true;

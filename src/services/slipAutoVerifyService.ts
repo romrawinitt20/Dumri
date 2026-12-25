@@ -9,6 +9,7 @@ export interface SlipAutoVerifyResult {
   mode: 'auto_approved' | 'pending_admin_review';
   provider?: string;
   transRef?: string | null;
+  slipHash?: string | null;
   amount?: number | null;
   senderName?: string | null;
   receiverName?: string | null;
@@ -308,6 +309,9 @@ export class SlipAutoVerifyService {
           mode: 'auto_approved',
           provider: data.provider || 'slipok',
           transRef: finalTransRef,
+          slipHash:
+            (typeof data.slipHash === 'string' && /^[0-9a-f]{64}$/i.test(data.slipHash) ? data.slipHash : null) ||
+            (/^[0-9a-f]{64}$/i.test(slipContentHash) ? slipContentHash : null),
           amount: typeof data.amount === 'number' ? data.amount : expectedAmount,
           senderName: data.senderName || null,
           receiverName: data.receiverName || null,
@@ -326,6 +330,9 @@ export class SlipAutoVerifyService {
         mode: 'pending_admin_review',
         provider: data?.provider || 'manual_fallback',
         transRef: data?.transRef || extractedTransRef,
+        slipHash:
+          (typeof data?.slipHash === 'string' && /^[0-9a-f]{64}$/i.test(data.slipHash) ? data.slipHash : null) ||
+          (/^[0-9a-f]{64}$/i.test(slipContentHash) ? slipContentHash : null),
         sendingBankName: extractedBankName,
         message: fallbackReason,
       };
@@ -337,6 +344,7 @@ export class SlipAutoVerifyService {
         mode: 'pending_admin_review',
         provider: 'manual_fallback',
         transRef: extractedTransRef,
+        slipHash: /^[0-9a-f]{64}$/i.test(slipContentHash) ? slipContentHash : null,
         sendingBankName: extractedBankName,
         message: 'ส่งภาพสลิปเข้าคิวตรวจสอบแล้ว (รอแอดมินยืนยันยอด เนื่องจากระบบธนาคารตอบสนองช้า)',
       };

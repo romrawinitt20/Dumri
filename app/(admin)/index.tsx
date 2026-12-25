@@ -107,14 +107,32 @@ export default function AdminDashboardScreen() {
   const [notifModalVisible, setNotifModalVisible] = useState(false);
 
   const unreadNotifsCount = useMemo(
-    () => scopedNotifications.filter((n) => !n.is_read).length,
-    [scopedNotifications]
+    () =>
+      scopedNotifications.filter((n) =>
+        adminAccess ? !n.is_read && !(Array.isArray(n.read_by_admin_ids) && n.read_by_admin_ids.includes(adminAccess.user_id)) : !n.is_read
+      ).length,
+    [scopedNotifications, adminAccess]
   );
 
   const closeNotifModal = async () => {
     setNotifModalVisible(false);
-    const unreadIds = scopedNotifications.filter((n) => !n.is_read).map((n) => n.id);
+    const unreadIds = scopedNotifications
+      .filter((n) =>
+        adminAccess ? !n.is_read && !(Array.isArray(n.read_by_admin_ids) && n.read_by_admin_ids.includes(adminAccess.user_id)) : !n.is_read
+      )
+      .map((n) => n.id);
     if (unreadIds.length > 0 && adminAccess) {
+      setScopedNotifications((prev) =>
+        prev.map((n) =>
+          unreadIds.includes(n.id)
+            ? {
+                ...n,
+                is_read: true,
+                read_by_admin_ids: Array.from(new Set([...(n.read_by_admin_ids || []), adminAccess.user_id])),
+              }
+            : n
+        )
+      );
       await AdminNotificationService.markNotificationIdsAsReadForAdmin(adminAccess, unreadIds);
       await loadDashboard();
     }
@@ -3320,10 +3338,23 @@ export default function AdminDashboardScreen() {
                       key={item.id}
                       style={[styles.notifItemRow, !item.is_read && styles.notifItemUnread]}
                       onPress={async () => {
-                        await AdminNotificationService.markAsReadForAdmin(adminAccess, item.id);
+                        setScopedNotifications((prev) =>
+                          prev.map((n) =>
+                            n.id === item.id
+                              ? {
+                                  ...n,
+                                  is_read: true,
+                                  read_by_admin_ids: adminAccess
+                                    ? Array.from(new Set([...(n.read_by_admin_ids || []), adminAccess.user_id]))
+                                    : n.read_by_admin_ids,
+                                }
+                              : n
+                          )
+                        );
                         setNotifModalVisible(false);
+                        await AdminNotificationService.markAsReadForAdmin(adminAccess, item.id);
                         await loadDashboard();
-                        if (item.action_url) {
+                        if (item.action_url && /^\/\(admin\)(?:\/[a-zA-Z0-9_-]+)*(?:\?[a-zA-Z0-9_=&%-]*)?$/.test(item.action_url)) {
                           router.push(item.action_url as any);
                         }
                       }}

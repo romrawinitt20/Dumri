@@ -706,6 +706,18 @@ Deno.serve(async (req: Request) => {
         return json({ ok: false, mode: "rejected", error: "กรุณาแนบภาพสลิปการโอนเงินก่อนกดยืนยัน" }, 400);
       }
 
+      if (!isTestOnly && serviceType === "laundry" && !orderRef) {
+        return json(
+          {
+            ok: false,
+            mode: "rejected",
+            code: "MISSING_LAUNDRY_ORDER_REF",
+            error: "กรุณาระบุเลขที่คำสั่งซัก-อบผ้าก่อนตรวจสอบสลิป",
+          },
+          400
+        );
+      }
+
       const isLaundryDiffRef = !isTestOnly && serviceType === "laundry" && orderRef.endsWith("-DIFF");
       if (!isTestOnly && serviceType === "laundry" && orderRef) {
         const lookupOrderNo = isLaundryDiffRef ? orderRef.slice(0, -5) : orderRef;
@@ -813,7 +825,12 @@ Deno.serve(async (req: Request) => {
         );
       }
 
-      const [{ data: dupStandaloneHash }, { data: dupTopupHash }] = await Promise.all([
+      const [
+        { data: dupStandaloneHash },
+        { data: dupTopupHash },
+        { data: dupLaundryInitHash },
+        { data: dupLaundryDiffHash },
+      ] = await Promise.all([
         adminClient
           .from("verified_standalone_slips")
           .select("order_ref")
@@ -825,6 +842,20 @@ Deno.serve(async (req: Request) => {
           .select("request_code")
           .eq("slip_hash", slipHash)
           .in("status", ["pending", "approved"])
+          .limit(1)
+          .maybeSingle(),
+        adminClient
+          .from("laundry_orders")
+          .select("order_no")
+          .eq("payment_slip_hash", slipHash)
+          .or("payment_status.eq.paid,slip_verify_status.eq.pending_admin")
+          .limit(1)
+          .maybeSingle(),
+        adminClient
+          .from("laundry_orders")
+          .select("order_no")
+          .eq("extra_charge_slip_hash", slipHash)
+          .in("extra_charge_status", ["paid", "pending_admin"])
           .limit(1)
           .maybeSingle(),
       ]);
@@ -847,6 +878,18 @@ Deno.serve(async (req: Request) => {
             mode: "rejected",
             code: "DUPLICATE_SLIP_HASH",
             error: `ตรวจพบการใช้รูปสลิปซ้ำกับคำขอเติมเครดิต (${dupTopupHash.request_code}) ระบบไม่อนุญาตให้ใช้สลิปเดิมซ้ำ`,
+          },
+          409
+        );
+      }
+      if (dupLaundryInitHash || dupLaundryDiffHash) {
+        const refNo = dupLaundryInitHash?.order_no || `${dupLaundryDiffHash?.order_no}-DIFF`;
+        return json(
+          {
+            ok: false,
+            mode: "rejected",
+            code: "DUPLICATE_SLIP_HASH",
+            error: `ตรวจพบการใช้รูปสลิปซ้ำกับงานซัก-อบผ้า (${refNo}) ระบบไม่อนุญาตให้ใช้สลิปเดิมซ้ำ`,
           },
           409
         );
@@ -1059,7 +1102,13 @@ Deno.serve(async (req: Request) => {
           .in("status", ["pending", "paid"])
           .limit(1);
         if (order) dupPayHashQ = dupPayHashQ.neq("order_id", order.id);
-        const [{ data: dupHashAfter }, { data: dupStandaloneAfter }, { data: dupTopupAfter }] = await Promise.all([
+        const [
+          { data: dupHashAfter },
+          { data: dupStandaloneAfter },
+          { data: dupTopupAfter },
+          { data: dupLaundryInitAfter },
+          { data: dupLaundryDiffAfter },
+        ] = await Promise.all([
           dupPayHashQ.maybeSingle(),
           adminClient
             .from("verified_standalone_slips")
@@ -1072,6 +1121,20 @@ Deno.serve(async (req: Request) => {
             .select("request_code")
             .eq("slip_hash", effectiveSlipHash)
             .in("status", ["pending", "approved"])
+            .limit(1)
+            .maybeSingle(),
+          adminClient
+            .from("laundry_orders")
+            .select("order_no")
+            .eq("payment_slip_hash", effectiveSlipHash)
+            .or("payment_status.eq.paid,slip_verify_status.eq.pending_admin")
+            .limit(1)
+            .maybeSingle(),
+          adminClient
+            .from("laundry_orders")
+            .select("order_no")
+            .eq("extra_charge_slip_hash", effectiveSlipHash)
+            .in("extra_charge_status", ["paid", "pending_admin"])
             .limit(1)
             .maybeSingle(),
         ]);
@@ -1108,10 +1171,43 @@ Deno.serve(async (req: Request) => {
             409
           );
         }
+        if (dupLaundryInitAfter || dupLaundryDiffAfter) {
+          const refNo = dupLaundryInitAfter?.order_no || `${dupLaundryDiffAfter?.order_no}-DIFF`;
+          return json(
+            {
+              ok: false,
+              mode: "rejected",
+              code: "DUPLICATE_SLIP_HASH",
+              error: `ตรวจพบการใช้รูปสลิปซ้ำกับงานซัก-อบผ้า (${refNo}) ระบบไม่อนุญาตให้ใช้สลิปเดิมซ้ำ`,
+            },
+            409
+          );
+        }
       }
     }
 
     if ((slipOkBranchId && slipOkApiKey) || easySlipApiKey) {
+      // Paid SlipOK / EasySlip Quota Protection (H-3): per-user sliding-window DB rate limit
+      if (!isTestOnly && dbUser?.id) {
+        const { data: rateRes } = await adminClient.rpc("fn_check_and_record_slip_rate_limit", {
+          p_user_id: Number(dbUser.id),
+          p_context: "auto_verify_slip",
+          p_max_10m: 8,
+          p_max_1h: 20,
+        });
+        if (rateRes && rateRes.allowed === false) {
+          return json(
+            {
+              ok: false,
+              mode: "rejected",
+              code: "SLIP_VERIFY_RATE_LIMITED",
+              error: "ส่งคำขอตรวจสอบสลิปถี่เกินกำหนด กรุณารอสักครู่แล้วลองใหม่อีกครั้ง",
+            },
+            429
+          );
+        }
+      }
+
       const imageBlob: Blob | null = activeImageBlob;
       const detectedFileName = decodedInlineImage?.fileName || downloadedFileName;
 
@@ -1440,6 +1536,7 @@ Deno.serve(async (req: Request) => {
         mode: "auto_approved",
         provider: providerResult.provider,
         transRef: bankTransRef,
+        slipHash: effectiveSlipHash,
         amount: actualAmount,
         sendingBank: providerResult.sendingBank || null,
         senderName: providerResult.senderName || null,
@@ -1457,6 +1554,7 @@ Deno.serve(async (req: Request) => {
       mode: "pending_admin_review",
       provider: providerResult.provider,
       transRef: preParsedTransRef,
+      slipHash: effectiveSlipHash,
       reason: providerResult.reason || "ส่งให้แอดมินตรวจสอบ",
     });
   } catch (err: any) {

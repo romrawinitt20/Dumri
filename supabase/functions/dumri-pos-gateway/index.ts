@@ -64,7 +64,8 @@ function randomHex(byteLen = 24): string {
 function isPrivateOrReservedIp(ipRaw: string): boolean {
   const ip = ipRaw.trim().toLowerCase().replace(/^\[|\]$/g, "");
   if (!ip) return true;
-  if (ip === "::1" || ip === "::" || ip.includes("::ffff:")) return true;
+  if (ip === "::1" || ip === "::" || ip.includes("::ffff:") || ip.startsWith("64:ff9b:")) return true;
+  if (/^::\d{1,3}(?:\.\d{1,3}){3}$/.test(ip)) return true;
   if (ip.startsWith("fc") || ip.startsWith("fd") || ip.startsWith("fe80") || ip.startsWith("ff")) return true;
   // Block non-dotted-quad numeric/octal IPv4 encodings
   if (/^\d+$/.test(ip) || /^0x/i.test(ip)) return true;
@@ -400,109 +401,51 @@ Deno.serve(async (req: Request) => {
           return json({ ok: false, error: "Invalid order_id or status" }, 400);
         }
 
-        const { data: orderRow } = await admin
-          .from("orders")
-          .select("id, merchant_id, status, payment_method, payment_status, customer_id")
-          .eq("id", orderId)
-          .eq("merchant_id", merchantId)
-          .maybeSingle();
-
-        if (!orderRow) {
-          return json({ ok: false, error: "Order not found for this merchant" }, 404);
-        }
-
-        // Strict payment verification gate before accepting/preparing non-cash orders
-        if (
-          ["merchant_accepted", "preparing", "ready_for_pickup"].includes(newStatus) &&
-          String(orderRow.payment_method || "cash") !== "cash" &&
-          String(orderRow.payment_status || "unpaid") !== "paid"
-        ) {
-          return json(
-            { ok: false, error: "ออเดอร์นี้ยังไม่ได้รับการยืนยันการชำระเงิน ไม่สามารถกดรับออเดอร์ได้" },
-            409
-          );
-        }
-
-        // Strict Order State Machine: never allow reverting delivered/cancelled/rejected or rejecting after accept!
-        // Includes rider_assigned -> ready_for_pickup so POS kitchen display can mark food ready after rider pre-accepts.
         const ALLOWED_TRANSITIONS: Record<string, string[]> = {
           placed: ["merchant_accepted", "preparing", "merchant_rejected"],
           merchant_accepted: ["preparing", "ready_for_pickup"],
           preparing: ["ready_for_pickup"],
           rider_assigned: ["ready_for_pickup"],
         };
+        const { data: orderRow } = await admin
+          .from("orders")
+          .select("id, status")
+          .eq("id", orderId)
+          .eq("merchant_id", merchantId)
+          .maybeSingle();
+        if (!orderRow) {
+          return json({ ok: false, error: "Order not found for this merchant" }, 404);
+        }
         const validNext = ALLOWED_TRANSITIONS[String(orderRow.status)] || [];
         if (!validNext.includes(newStatus)) {
           return json(
-            {
-              ok: false,
-              error: `ไม่อนุญาตให้เปลี่ยนสถานะจาก ${orderRow.status} เป็น ${newStatus}`,
-            },
+            { ok: false, error: `ไม่อนุญาตให้เปลี่ยนสถานะจาก ${orderRow.status} เป็น ${newStatus}` },
             409
           );
         }
 
-        // When rider already pre-accepted (`rider_assigned`) and POS marks `ready_for_pickup`,
-        // keep status `rider_assigned` while stamping `ready_at` (matching fn_merchant_set_status)!
-        const effectiveDbStatus =
-          String(orderRow.status) === "rider_assigned" && newStatus === "ready_for_pickup"
-            ? "rider_assigned"
-            : newStatus;
-        const updatePayload: Record<string, unknown> = { status: effectiveDbStatus };
-        if (newStatus === "preparing" || newStatus === "merchant_accepted") {
-          updatePayload.accepted_at = new Date().toISOString();
-        } else if (newStatus === "ready_for_pickup") {
-          updatePayload.ready_at = new Date().toISOString();
-        }
-        if (reason && newStatus === "merchant_rejected") {
-          updatePayload.cancel_reason = reason;
-          updatePayload.cancelled_at = new Date().toISOString();
-        }
-        const { data: updatedOrd, error: updErr } = await admin
-          .from("orders")
-          .update(updatePayload)
-          .eq("id", orderId)
-          .eq("merchant_id", merchantId)
-          .eq("status", orderRow.status)
-          .select("id")
-          .maybeSingle();
+        // Delegate to canonical SQL RPC fn_pos_set_order_status so multi-shop bundle rebalance,
+        // automatic refund_requests, stock restoration, and notifications are 100% enforced!
+        const { data: rpcData, error: rpcErr } = await admin.rpc("fn_pos_set_order_status", {
+          p_merchant_id: merchantId,
+          p_order_id: orderId,
+          p_new: newStatus,
+          p_reason: reason,
+        });
 
-        if (updErr) return json({ ok: false, error: updErr.message }, 500);
-        if (!updatedOrd) {
-          return json({ ok: false, error: "สถานะออเดอร์ถูกเปลี่ยนแปลงโดยรายการอื่นแล้ว" }, 409);
-        }
-
-        if (newStatus === "merchant_rejected") {
-          await admin
-            .from("payments")
-            .update({ status: "rejected" })
-            .eq("order_id", orderId)
-            .eq("status", "pending");
-
-          const { data: orderItems } = await admin
-            .from("order_items")
-            .select("item_id, quantity")
-            .eq("order_id", orderId);
-
-          const restoreMap = new Map<number, number>();
-          for (const it of orderItems || []) {
-            const itemId = Number((it as any)?.item_id || 0);
-            const qty = Number((it as any)?.quantity || 0);
-            if (itemId > 0 && qty > 0) {
-              restoreMap.set(itemId, (restoreMap.get(itemId) || 0) + qty);
-            }
-          }
-          if (restoreMap.size > 0) {
-            const pItems = Array.from(restoreMap.entries()).map(([menu_item_id, qty]) => ({
-              menu_item_id,
-              qty,
-            }));
-            try {
-              await admin.rpc("fn_restore_menu_item_stock", { p_items: pItems });
-            } catch (restoreErr: any) {
-              console.error("fn_restore_menu_item_stock error:", restoreErr?.message || restoreErr);
-            }
-          }
+        if (rpcErr || !rpcData?.ok) {
+          const code = String(rpcErr?.code || "");
+          const httpStatus =
+            code === "P0002"
+              ? 404
+              : code === "42501"
+              ? 403
+              : code === "23514"
+              ? 409
+              : code === "22023"
+              ? 400
+              : 500;
+          return json({ ok: false, error: rpcErr?.message || "ไม่สามารถอัปเดตสถานะออเดอร์ผ่าน POS ได้" }, httpStatus);
         }
 
         await admin.from("merchant_pos_webhook_logs").insert({
@@ -662,6 +605,7 @@ Deno.serve(async (req: Request) => {
           merchant_id: merchantId,
           provider,
           webhook_url: urlCheck.normalized,
+          webhook_secret: secret,
           last_ping_status: result.success ? `OK (${result.status})` : `FAIL (${result.status || "ERR"}): ${result.excerpt}`,
           last_ping_at: new Date().toISOString(),
           last_ping_latency_ms: result.latencyMs,

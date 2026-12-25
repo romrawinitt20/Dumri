@@ -168,6 +168,10 @@ export default function AdminTabsLayout() {
     void registerDevicePushToken(profile.id, 'admin');
     void consumeColdStartNotificationResponse('admin', (data) => {
       if (!active) return;
+      const rawNotifId = data?.db_notification_id ?? data?.notification_id;
+      if (adminAccess && rawNotifId) {
+        void AdminNotificationService.markAsReadForAdmin(adminAccess, `db_${rawNotifId}`);
+      }
       const target = resolveAdminNotificationRoute(data);
       router.push(target as any);
     });
@@ -178,6 +182,10 @@ export default function AdminTabsLayout() {
         notifTapSub = Notifications.addNotificationResponseReceivedListener((response) => {
           if (!markNotificationResponseHandled('admin', response)) return;
           const data = (response?.notification?.request?.content?.data || {}) as Record<string, any>;
+          const rawNotifId = data?.db_notification_id ?? data?.notification_id;
+          if (adminAccess && rawNotifId) {
+            void AdminNotificationService.markAsReadForAdmin(adminAccess, `db_${rawNotifId}`);
+          }
           const target = resolveAdminNotificationRoute(data);
           router.push(target as any);
         });
@@ -616,7 +624,11 @@ export default function AdminTabsLayout() {
           ]}
           onPress={() => {
             const target = globalAdminBanner.route;
+            const bannerId = globalAdminBanner.id;
             setGlobalAdminBanner(null);
+            if (adminAccess && typeof bannerId === 'number' && bannerId > 0 && bannerId < 1_000_000_000_000) {
+              void AdminNotificationService.markAsReadForAdmin(adminAccess, `db_${bannerId}`);
+            }
             router.push(target as any);
           }}
         >

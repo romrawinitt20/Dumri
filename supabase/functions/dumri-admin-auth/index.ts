@@ -694,7 +694,7 @@ Deno.serve(async (req: Request) => {
       } else {
         const claims = decodeVerifiedJwtPayload(token);
         const nowSec = Math.floor(Date.now() / 1000);
-        const MAX_STEPUP_AGE_SEC = 20 * 60;
+        const MAX_STEPUP_AGE_SEC = 15 * 60;
         const amrList = Array.isArray(claims?.amr) ? claims.amr : [];
         const hasRecentOtpOrRecoveryAmr = amrList.some((entry: any) => {
           const method = String(entry?.method ?? entry ?? "").toLowerCase();
@@ -705,13 +705,9 @@ Deno.serve(async (req: Request) => {
             nowSec - ts <= MAX_STEPUP_AGE_SEC
           );
         });
-        const recoverySentMs = (authData.user as any)?.recovery_sent_at
-          ? new Date((authData.user as any).recovery_sent_at).getTime()
-          : 0;
-        const hasRecentRecoverySent =
-          Number.isFinite(recoverySentMs) && recoverySentMs > 0 && Date.now() - recoverySentMs <= MAX_STEPUP_AGE_SEC * 1000;
 
-        if (!hasRecentOtpOrRecoveryAmr && !hasRecentRecoverySent) {
+        // STRICT AMR Gate (C-1): Never accept unverified recovery_sent_at timestamps!
+        if (!hasRecentOtpOrRecoveryAmr) {
           return json(
             {
               ok: false,

@@ -57,6 +57,7 @@ import { SuperAdminZoneFilterService } from '../../src/services/superAdminZoneFi
 import { SuperAdminFeeSettingsModal } from '../../src/components/SuperAdminFeeSettingsModal';
 import { AdminClaimsReportPanel } from '../../src/components/AdminClaimsReportPanel';
 import { CompactSelectDropdown } from '../../src/components/CompactSelectDropdown';
+import { AdminNotificationService } from '../../src/services/adminNotificationService';
 import { formatBahtAmount, formatSignedBaht } from '../../src/utils/financeDisplay';
 import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
 
@@ -232,6 +233,11 @@ export default function AdminLedgerScreen() {
       setLoading(false);
       return;
     }
+    if (adminAccess && activeSubTab === 'rider_topups') {
+      void AdminNotificationService.markTypesAsReadForAdmin(adminAccess, ['rider_credit_topup'], zoneFilter);
+    } else if (adminAccess && activeSubTab === 'refunds') {
+      void AdminNotificationService.markTypesAsReadForAdmin(adminAccess, ['refund_request'], zoneFilter);
+    }
     loadData();
   }, [
     canViewLedger,
@@ -242,6 +248,7 @@ export default function AdminLedgerScreen() {
     topupStatusFilter,
     topupSelectedYear,
     topupSelectedMonth,
+    adminAccess?.user_id,
     adminAccess?.sub_role,
     zoneFilterKey,
   ]);

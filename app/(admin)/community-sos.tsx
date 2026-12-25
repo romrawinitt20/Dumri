@@ -24,6 +24,7 @@ import {
   type SosTrackPoint,
 } from '../../src/services/sosService';
 import { AdminManagementService } from '../../src/services/adminManagementService';
+import { AdminNotificationService } from '../../src/services/adminNotificationService';
 import { SosEvidencePrintModal } from '../../src/components/SosEvidencePrintModal';
 import { CompactSelectDropdown } from '../../src/components/CompactSelectDropdown';
 import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
@@ -146,8 +147,11 @@ export default function AdminCommunitySosOversightScreen() {
       setLoading(false);
       return;
     }
+    if (adminAccess && activeTab === 'sos' && canManageSos) {
+      void AdminNotificationService.markTypesAsReadForAdmin(adminAccess, ['sos_incident']);
+    }
     loadData();
-  }, [adminAccess?.sub_role, hasAnyAccess, loadData, router]);
+  }, [adminAccess, activeTab, canManageSos, hasAnyAccess, loadData, router]);
 
   const handleReviewProvider = async (
     providerId: number,

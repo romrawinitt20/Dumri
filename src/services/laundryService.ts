@@ -785,7 +785,7 @@ export class LaundryService {
     });
 
     // Server-authoritative 5-layer SlipOK verification (throws immediately on confirmed fraud!)
-    await SlipAutoVerifyService.verifyStandaloneQrSlip({
+    const verifyRes = await SlipAutoVerifyService.verifyStandaloneQrSlip({
       orderRef: targetOrderRef,
       serviceType: 'laundry',
       expectedAmount: targetAmount,
@@ -797,9 +797,15 @@ export class LaundryService {
         : existing.qr_requested_at || existing.created_at,
     });
 
-    const { data, error } = await supabase.rpc('fn_laundry_submit_payment_proof', {
+    const resolvedHexHash =
+      (verifyRes.slipHash && /^[0-9a-f]{64}$/i.test(verifyRes.slipHash) ? verifyRes.slipHash : null) ||
+      (slipContentHash && /^[0-9a-f]{64}$/i.test(slipContentHash) ? slipContentHash : null);
+
+    const { data, error } = await supabase.rpc('fn_laundry_submit_payment_proof_v2', {
       p_order_id: orderId,
       p_slip_url: uploaded.path,
+      p_slip_hash: resolvedHexHash,
+      p_bank_trans_ref: verifyRes.transRef || null,
     });
 
     if (error || !data) throw new Error(error?.message || 'บันทึกการชำระ PromptPay QR ไม่สำเร็จ');

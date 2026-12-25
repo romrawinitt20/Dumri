@@ -112,7 +112,7 @@ export function resolveAdminNotificationRoute(
   if (actionUrl === '/(admin)/community-sos' && tag.includes('sos')) {
     return '/(admin)/community-sos?tab=sos';
   }
-  if (actionUrl.startsWith('/(admin)')) {
+  if (/^\/\(admin\)(?:\/[a-zA-Z0-9_-]+)*(?:\?[a-zA-Z0-9_=&%-]*)?$/.test(actionUrl)) {
     return actionUrl;
   }
   if (tag.includes('topup') || tag.includes('credit')) {

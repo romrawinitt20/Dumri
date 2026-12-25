@@ -3,6 +3,7 @@ import { Platform } from 'react-native';
 import { supabase } from '../lib/supabase';
 import { scheduleLocalNotificationSafe } from './notificationService';
 import { AdminManagementService } from './adminManagementService';
+import { resolveAdminNotificationRoute } from '../utils/notificationDeepLink';
 import {
   doesLocationMatchZoneFilter,
   isLocationInAdminScope,
@@ -877,6 +878,18 @@ export class AdminNotificationService {
           } else if (ev.includes('complaint') || row.type === 'complaint') {
             mappedType = 'complaint_ticket';
             defaultAction = '/(admin)/complaints';
+          } else if (
+            ev.includes('merchant_change') ||
+            (ev.includes('change_request') && String(nd.partner_type || nd.role || '') === 'merchant')
+          ) {
+            mappedType = 'merchant_change_request';
+            defaultAction = '/(admin)/verify?tab=merchant_edits';
+          } else if (
+            ev.includes('rider_change') ||
+            (ev.includes('change_request') && String(nd.partner_type || nd.role || '') === 'rider')
+          ) {
+            mappedType = 'rider_change_request';
+            defaultAction = '/(admin)/verify?tab=rider_edits';
           } else if (ev.includes('merchant_application')) {
             mappedType = 'merchant_registration';
             defaultAction = '/(admin)/verify?tab=merchants';
@@ -891,6 +904,11 @@ export class AdminNotificationService {
             defaultAction = '/(admin)/verify?tab=slips';
           }
 
+          const safeActionUrl = resolveAdminNotificationRoute({
+            ...nd,
+            action_url: nd.action_url || defaultAction,
+          });
+
           return {
             id: `db_${row.id}`,
             type: mappedType,
@@ -902,7 +920,7 @@ export class AdminNotificationService {
             read_by_admin_ids: row.is_read ? [admin.user_id] : [],
             created_at: String(row.created_at || new Date().toISOString()),
             is_read: Boolean(row.is_read),
-            action_url: String(nd.action_url || defaultAction),
+            action_url: safeActionUrl,
           };
         });
       }
@@ -1071,6 +1089,7 @@ export class AdminNotificationService {
 
   /**
    * Mark notifications of given types (optionally scoped by Super Admin zone filter) as read for a specific admin
+   * across BOTH Supabase `public.notifications` (`db_*`) and local AsyncStorage notifications.
    */
   static async markTypesAsReadForAdmin(
     admin: AdminAccountRecord | null | undefined,
@@ -1081,7 +1100,7 @@ export class AdminNotificationService {
     const typeSet = new Set(types);
     const useSuperAdminZoneFilter =
       admin.sub_role === 'super_admin' && Boolean(zoneFilter && zoneFilter.mode !== 'all');
-    return await this.markMatchingAsReadForAdmin(admin, (n) => {
+    const matchesPredicate = (n: AdminNotification): boolean => {
       if (!typeSet.has(n.type)) return false;
       if (!isNotificationVisibleToAdmin(admin, n)) return false;
       if (
@@ -1091,11 +1110,35 @@ export class AdminNotificationService {
         return false;
       }
       return true;
-    });
+    };
+
+    let dbUpdated = 0;
+    try {
+      const merged = await this.getNotificationsForAdmin(admin, zoneFilter);
+      const dbIds = merged
+        .filter((n) => n.id.startsWith('db_') && !isNotificationReadForAdmin(admin, n) && matchesPredicate(n))
+        .map((n) => Number(n.id.slice(3)))
+        .filter((num) => Number.isFinite(num) && num > 0);
+      if (dbIds.length > 0) {
+        await supabase
+          .from('notifications')
+          .update({ is_read: true })
+          .eq('user_id', admin.user_id)
+          .in('id', dbIds);
+        dbUpdated = dbIds.length;
+      }
+    } catch {}
+
+    const localChanged = await this.markMatchingAsReadForAdmin(admin, matchesPredicate);
+    if (dbUpdated > 0 && localChanged === 0) {
+      this.emitChange();
+    }
+    return localChanged + dbUpdated;
   }
 
   /**
-   * Mark notifications linked to a specific entity/record (registration, change request, withdrawal, slip, or complaint) as read for one admin
+   * Mark notifications linked to a specific entity/record (registration, change request, withdrawal, slip, or complaint)
+   * as read for one admin across BOTH Supabase `public.notifications` (`db_*`) and local AsyncStorage notifications.
    */
   static async markEntityAsReadForAdmin(
     admin: AdminAccountRecord | null | undefined,
@@ -1110,7 +1153,7 @@ export class AdminNotificationService {
     }
   ): Promise<number> {
     if (!admin) return 0;
-    return await this.markMatchingAsReadForAdmin(admin, (n) => {
+    const matchesEntity = (n: AdminNotification): boolean => {
       if (!isNotificationVisibleToAdmin(admin, n)) return false;
       if (matcher.type && n.type !== matcher.type) return false;
       const d = n.data || {};
@@ -1122,37 +1165,71 @@ export class AdminNotificationService {
       if (matcher.ticketCode && String(d.ticket_code ?? d.ticketCode ?? '') === String(matcher.ticketCode)) {
         return true;
       }
-      if (matcher.withdrawalId && String(d.withdrawalId ?? d.withdrawal_id ?? '') === String(matcher.withdrawalId)) {
+      if (matcher.withdrawalId && String(d.withdrawalId ?? d.withdrawal_id ?? d.request_code ?? '') === String(matcher.withdrawalId)) {
         return true;
       }
       if (matcher.requestId && String(d.requestId ?? d.request_id ?? '') === String(matcher.requestId)) {
         return true;
       }
       if (matcher.paymentId !== undefined && matcher.paymentId !== null) {
-        if (String(d.payment_id ?? d.paymentId ?? '') === String(matcher.paymentId)) {
+        if (
+          String(d.payment_id ?? d.paymentId ?? d.laundry_order_id ?? '') === String(matcher.paymentId)
+        ) {
           return true;
         }
       }
       if (matcher.entityId !== undefined && matcher.entityId !== null) {
         const target = String(matcher.entityId);
-        const candidates = [d.userId, d.user_id, d.merchantId, d.merchant_id, d.riderId, d.rider_id, d.id]
+        const candidates = [
+          d.userId,
+          d.user_id,
+          d.merchantId,
+          d.merchant_id,
+          d.riderId,
+          d.rider_id,
+          d.partner_user_id,
+          d.id,
+        ]
           .filter((v) => v !== undefined && v !== null)
           .map((v) => String(v));
         if (candidates.includes(target)) return true;
       }
       return false;
-    });
+    };
+
+    let dbUpdated = 0;
+    try {
+      const merged = await this.getNotificationsForAdmin(admin);
+      const dbIds = merged
+        .filter((n) => n.id.startsWith('db_') && !isNotificationReadForAdmin(admin, n) && matchesEntity(n))
+        .map((n) => Number(n.id.slice(3)))
+        .filter((num) => Number.isFinite(num) && num > 0);
+      if (dbIds.length > 0) {
+        await supabase
+          .from('notifications')
+          .update({ is_read: true })
+          .eq('user_id', admin.user_id)
+          .in('id', dbIds);
+        dbUpdated = dbIds.length;
+      }
+    } catch {}
+
+    const localChanged = await this.markMatchingAsReadForAdmin(admin, matchesEntity);
+    if (dbUpdated > 0 && localChanged === 0) {
+      this.emitChange();
+    }
+    return localChanged + dbUpdated;
   }
 
   /**
-   * Mark single notification as read for a specific admin
+   * Mark single notification as read for a specific admin (updates BOTH Supabase `db_*` row and local cache)
    */
   static async markAsReadForAdmin(
     admin: AdminAccountRecord | null | undefined,
     id: string
   ): Promise<void> {
     if (!admin || !id) return;
-    await this.markMatchingAsReadForAdmin(admin, (n) => n.id === id);
+    await this.markNotificationIdsAsReadForAdmin(admin, [id]);
   }
 
   static async markAllAsRead(): Promise<void> {

@@ -992,6 +992,54 @@ Deno.serve(async (req: Request) => {
       return json({ ok: false, error: "Forbidden: active rider account required" }, 403);
     }
 
+    // H-3: Require verified Rider KYC + cap concurrent pending topup requests + enforce sliding-window rate limit
+    if (!caller.isSuperAdmin) {
+      const [{ data: rpCheck }, { count: pendingTopupCount }] = await Promise.all([
+        db.from("rider_profiles").select("is_verified").eq("user_id", riderId).maybeSingle(),
+        db
+          .from("rider_credit_topup_requests")
+          .select("id", { count: "exact", head: true })
+          .eq("rider_id", riderId)
+          .eq("status", "pending"),
+      ]);
+      if (!rpCheck || rpCheck.is_verified !== true) {
+        return json(
+          {
+            ok: false,
+            code: "RIDER_KYC_REQUIRED",
+            error: "บัญชีไรเดอร์ของคุณต้องผ่านการอนุมัติเอกสาร (KYC) จากแอดมินก่อนเติมเครดิตรับงานเงินสดครับ",
+          },
+          403
+        );
+      }
+      if ((pendingTopupCount || 0) >= 3) {
+        return json(
+          {
+            ok: false,
+            code: "TOO_MANY_PENDING_TOPUPS",
+            error: "คุณมีคำขอเติมเครดิตรอแอดมินตรวจสอบครบ 3 รายการแล้ว กรุณารอผลตรวจสอบก่อนส่งรายการใหม่ครับ",
+          },
+          429
+        );
+      }
+      const { data: topupRate } = await db.rpc("fn_check_and_record_slip_rate_limit", {
+        p_user_id: riderId,
+        p_context: "rider_topup",
+        p_max_10m: 6,
+        p_max_1h: 15,
+      });
+      if (topupRate && topupRate.allowed === false) {
+        return json(
+          {
+            ok: false,
+            code: "TOPUP_RATE_LIMITED",
+            error: "ส่งคำขอเติมเครดิตถี่เกินกำหนด กรุณารอสักครู่แล้วลองใหม่อีกครั้งครับ",
+          },
+          429
+        );
+      }
+    }
+
     const amount = Math.round(Number(body.amount || 0) * 100) / 100;
     const slipUrl = String(body.slipUrl || "").trim();
     const clientSlipHash = String(body.slipHash || "").trim();
@@ -1104,7 +1152,12 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    const [{ data: dupPaymentSlip }, { data: dupStandaloneSlip }] = await Promise.all([
+    const [
+      { data: dupPaymentSlip },
+      { data: dupStandaloneSlip },
+      { data: dupLaundryInitSlip },
+      { data: dupLaundryDiffSlip },
+    ] = await Promise.all([
       db
         .from("payments")
         .select("order_id")
@@ -1116,6 +1169,20 @@ Deno.serve(async (req: Request) => {
         .from("verified_standalone_slips")
         .select("order_ref")
         .eq("slip_hash", slipHash)
+        .limit(1)
+        .maybeSingle(),
+      db
+        .from("laundry_orders")
+        .select("order_no")
+        .eq("payment_slip_hash", slipHash)
+        .or("payment_status.eq.paid,slip_verify_status.eq.pending_admin")
+        .limit(1)
+        .maybeSingle(),
+      db
+        .from("laundry_orders")
+        .select("order_no")
+        .eq("extra_charge_slip_hash", slipHash)
+        .in("extra_charge_status", ["paid", "pending_admin"])
         .limit(1)
         .maybeSingle(),
     ]);
@@ -1136,6 +1203,17 @@ Deno.serve(async (req: Request) => {
           ok: false,
           code: "DUPLICATE_SLIP",
           error: `สลิปนี้เคยถูกใช้ชำระรายการอื่นแล้ว (${dupStandaloneSlip.order_ref}) ระบบไม่อนุญาตให้ใช้สลิปซ้ำครับ`,
+        },
+        409
+      );
+    }
+    if (dupLaundryInitSlip || dupLaundryDiffSlip) {
+      const refNo = dupLaundryInitSlip?.order_no || `${dupLaundryDiffSlip?.order_no}-DIFF`;
+      return json(
+        {
+          ok: false,
+          code: "DUPLICATE_SLIP",
+          error: `สลิปนี้เคยถูกใช้ชำระงานซัก-อบผ้าแล้ว (${refNo}) ระบบไม่อนุญาตให้ใช้สลิปซ้ำครับ`,
         },
         409
       );
@@ -1763,6 +1841,54 @@ Deno.serve(async (req: Request) => {
     const riderId = Number(caller.userRow?.id || 0);
     if (!riderId || (!caller.isSuperAdmin && (caller.userRow?.role !== "rider" || caller.userRow?.status !== "active"))) {
       return json({ ok: false, error: "Forbidden: active rider account required" }, 403);
+    }
+
+    // H-3: Require verified Rider KYC + cap concurrent pending topup requests + enforce sliding-window rate limit
+    if (!caller.isSuperAdmin) {
+      const [{ data: rpCheck }, { count: pendingTopupCount }] = await Promise.all([
+        db.from("rider_profiles").select("is_verified").eq("user_id", riderId).maybeSingle(),
+        db
+          .from("rider_credit_topup_requests")
+          .select("id", { count: "exact", head: true })
+          .eq("rider_id", riderId)
+          .eq("status", "pending"),
+      ]);
+      if (!rpCheck || rpCheck.is_verified !== true) {
+        return json(
+          {
+            ok: false,
+            code: "RIDER_KYC_REQUIRED",
+            error: "บัญชีไรเดอร์ของคุณต้องผ่านการอนุมัติเอกสาร (KYC) จากแอดมินก่อนเติมเครดิตรับงานเงินสดครับ",
+          },
+          403
+        );
+      }
+      if ((pendingTopupCount || 0) >= 3) {
+        return json(
+          {
+            ok: false,
+            code: "TOO_MANY_PENDING_TOPUPS",
+            error: "คุณมีคำขอเติมเครดิตรอแอดมินตรวจสอบครบ 3 รายการแล้ว กรุณารอผลตรวจสอบก่อนส่งรายการใหม่ครับ",
+          },
+          429
+        );
+      }
+      const { data: topupRate } = await db.rpc("fn_check_and_record_slip_rate_limit", {
+        p_user_id: riderId,
+        p_context: "rider_topup",
+        p_max_10m: 6,
+        p_max_1h: 15,
+      });
+      if (topupRate && topupRate.allowed === false) {
+        return json(
+          {
+            ok: false,
+            code: "TOPUP_RATE_LIMITED",
+            error: "ส่งคำขอเติมเครดิตถี่เกินกำหนด กรุณารอสักครู่แล้วลองใหม่อีกครั้งครับ",
+          },
+          429
+        );
+      }
     }
     const amount = Math.round(Number(body.amount || 0) * 100) / 100;
     if (!Number.isFinite(amount) || amount <= 0 || amount > 50000) {

@@ -1364,17 +1364,31 @@ async function handleSupportNative(p: {
   }
 
   if (isHighRisk) {
-    await db.from("hq_ceo_escalations").insert({
-      id: `esc-sup-${Date.now()}`,
-      dept_key: "cx",
-      dept_name: DEPT_META.cx.name,
-      title: `🚨 Support ส่งต่อ CEO (${roleLabel}): ${message.slice(0, 60)}`,
-      category: "exceeds_authority",
-      description: `${orderCtx ? `${orderCtx}\n` : ""}ข้อความ: "${message}"\nตอบเบื้องต้นแล้ว: ${replyText}`,
-      proposed_action: "ท่าน CEO พิจารณาเยียวยา/ตรวจสอบยอดเงิน/ปลดล็อกสิทธิ์ตามข้อเท็จจริง",
-      ceo_condition_applied: "เคสความเสี่ยงสูงแจ้งส่งตรงถึง CEO ทันที",
-      status: "pending",
-    });
+    let allowEscalationInsert = true;
+    if (callerUserId && !callerIsAdmin) {
+      const { data: escRate } = await db.rpc("fn_check_and_record_slip_rate_limit", {
+        p_user_id: Number(callerUserId),
+        p_context: "hq_support_esc",
+        p_max_10m: 3,
+        p_max_1h: 5,
+      });
+      if (escRate && escRate.allowed === false) {
+        allowEscalationInsert = false;
+      }
+    }
+    if (allowEscalationInsert) {
+      await db.from("hq_ceo_escalations").insert({
+        id: `esc-sup-${Date.now()}`,
+        dept_key: "cx",
+        dept_name: DEPT_META.cx.name,
+        title: `🚨 Support ส่งต่อ CEO (${roleLabel}): ${message.slice(0, 60)}`,
+        category: "exceeds_authority",
+        description: `${orderCtx ? `${orderCtx}\n` : ""}ข้อความ: "${message}"\nตอบเบื้องต้นแล้ว: ${replyText}`,
+        proposed_action: "ท่าน CEO พิจารณาเยียวยา/ตรวจสอบยอดเงิน/ปลดล็อกสิทธิ์ตามข้อเท็จจริง",
+        ceo_condition_applied: "เคสความเสี่ยงสูงแจ้งส่งตรงถึง CEO ทันที",
+        status: "pending",
+      });
+    }
   }
 
   return { ok: true, replyText, spokenText: cleanSpeech(replyText), needsCeo: isHighRisk, escalatedToCeo: isHighRisk, hasGeminiApiKey: false, usesExternalLlm: false, aiModel: ENGINE_MODEL_ID };
@@ -1498,6 +1512,20 @@ Deno.serve(async (req: Request) => {
 
   if (action === "tts_thai") {
     if (!caller) return json({ ok: false, error: "Unauthorized: authentication required" }, 401);
+    if (!caller.userRow?.id || ["banned", "suspended"].includes(String(caller.userRow.status || ""))) {
+      return json({ ok: false, error: "Forbidden: active user account required" }, 403);
+    }
+    if (!caller.isSuperAdmin) {
+      const { data: ttsRate } = await db.rpc("fn_check_and_record_slip_rate_limit", {
+        p_user_id: Number(caller.userRow.id),
+        p_context: "hq_tts",
+        p_max_10m: 25,
+        p_max_1h: 80,
+      });
+      if (ttsRate && ttsRate.allowed === false) {
+        return json({ ok: false, error: "เรียกใช้เสียงอ่านถี่เกินกำหนด กรุณารอสักครู่" }, 429);
+      }
+    }
     const chunks = splitChunks(String(body.text || "").slice(0, 800), 165);
     const audioChunks: string[] = [];
     for (const c of chunks) {
@@ -1835,6 +1863,9 @@ Deno.serve(async (req: Request) => {
 
   if (action === "support_ai_reply") {
     if (!caller) return json({ ok: false, error: "Unauthorized: authentication required" }, 401);
+    if (!caller.userRow?.id || ["banned", "suspended"].includes(String(caller.userRow.status || ""))) {
+      return json({ ok: false, error: "Forbidden: active user account required" }, 403);
+    }
     const callerRole = caller.userRow?.role;
     const role = (
       ["customer", "rider", "merchant"].includes(callerRole)
@@ -2031,31 +2062,60 @@ Deno.serve(async (req: Request) => {
       (histWithdrawalsRes.count || 0) > 0;
     let deletionMode: "hard_deleted" | "archived_with_orders" = "hard_deleted";
 
+    const scrubbedPhone = `deleted_${merchantId}_${Date.now().toString().slice(-6)}`;
+    const scrubbedMerchantPatch = {
+      is_open: false,
+      is_verified: false,
+      shop_name: "[ร้านค้าถูกลบแล้ว]",
+      description: null,
+      cover_url: null,
+      bank_name: null,
+      bank_account: null,
+      bank_account_name: null,
+      national_id: null,
+      id_card_photo_url: null,
+      passbook_photo_url: null,
+      tax_id: null,
+      tax_registered_name: null,
+      phone: scrubbedPhone,
+    };
+
     if (!hasHistoricalLedger) {
       const { error: mpDelErr } = await db.from("merchant_profiles").delete().eq("user_id", merchantId);
       if (mpDelErr) {
         deletionMode = "archived_with_orders";
-        await db
-          .from("merchant_profiles")
-          .update({ is_open: false, is_verified: false, shop_name: "[ร้านค้าถูกลบแล้ว]", description: null, cover_url: null, bank_name: null, bank_account: null, phone: "deleted" })
-          .eq("user_id", merchantId);
+        await db.from("merchant_profiles").update(scrubbedMerchantPatch).eq("user_id", merchantId);
       } else if (existingUser && existingUser.role === "merchant") {
         const { error: userDelErr } = await db.from("users").delete().eq("id", merchantId);
         if (userDelErr) {
           await db
             .from("users")
-            .update({ status: "suspended", full_name: "[ร้านค้าถูกลบแล้ว]", phone: `deleted_${merchantId}`, email: null, avatar_url: null })
+            .update({
+              status: "suspended",
+              full_name: "[ร้านค้าถูกลบแล้ว]",
+              phone: scrubbedPhone,
+              email: null,
+              avatar_url: null,
+              auth_uid: null,
+            })
             .eq("id", merchantId);
         }
       }
     } else {
       deletionMode = "archived_with_orders";
-      await db
-        .from("merchant_profiles")
-        .update({ is_open: false, is_verified: false, shop_name: "[ร้านค้าถูกลบแล้ว]", description: null, cover_url: null, bank_name: null, bank_account: null, phone: "deleted" })
-        .eq("user_id", merchantId);
+      await db.from("merchant_profiles").update(scrubbedMerchantPatch).eq("user_id", merchantId);
       if (existingUser && existingUser.role === "merchant") {
-        await db.from("users").update({ status: "suspended", full_name: "[ร้านค้าถูกลบแล้ว]", avatar_url: null }).eq("id", merchantId);
+        await db
+          .from("users")
+          .update({
+            status: "suspended",
+            full_name: "[ร้านค้าถูกลบแล้ว]",
+            phone: scrubbedPhone,
+            email: null,
+            avatar_url: null,
+            auth_uid: null,
+          })
+          .eq("id", merchantId);
       }
     }
 
