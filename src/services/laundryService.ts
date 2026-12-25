@@ -554,15 +554,22 @@ export class LaundryService {
   }
 
   static async listOpenRiderLegJobs(): Promise<Array<{ order: LaundryOrder; leg: 'leg1' | 'leg2' }>> {
-    const { data, error } = await supabase
-      .from('laundry_orders')
-      .select('*')
-      .or('leg1_status.eq.open,leg2_status.eq.open')
-      .order('created_at', { ascending: false });
-    if (error || !Array.isArray(data)) return [];
+    let rows: LaundryOrder[] = [];
+    const rpcRes = await supabase.rpc('fn_laundry_open_rider_legs');
+    if (!rpcRes.error && Array.isArray(rpcRes.data)) {
+      rows = rpcRes.data as LaundryOrder[];
+    } else {
+      const { data, error } = await supabase
+        .from('laundry_orders')
+        .select('*')
+        .or('leg1_status.eq.open,leg2_status.eq.open')
+        .order('created_at', { ascending: false });
+      if (error || !Array.isArray(data)) return [];
+      rows = data as LaundryOrder[];
+    }
 
     const out: Array<{ order: LaundryOrder; leg: 'leg1' | 'leg2' }> = [];
-    for (const row of data as LaundryOrder[]) {
+    for (const row of rows) {
       if (row.leg1_status === 'open' && !row.leg1_rider_id && row.status === 'pickup_in_progress') {
         out.push({ order: row, leg: 'leg1' });
       }

@@ -28,6 +28,9 @@
     "ios:submit:prod": "powershell -ExecutionPolicy Bypass -File scripts/build-ios-ipa.ps1 -Mode submit -App all",
     "backup:vault": "node scripts/backup-local-private-vault.mjs",
     "backup:keystores": "powershell -ExecutionPolicy Bypass -File scripts/backup-4-keystores.ps1",
+    "graph:index": "spannercg index .",
+    "graph:sync": "spannercg sync .",
+    "graph:status": "spannercg status .",
     "typecheck": "tsc --noEmit",
     "postinstall": "node scripts/patch-expo-router.js"
   },

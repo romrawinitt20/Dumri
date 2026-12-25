@@ -41,6 +41,7 @@ import {
   OrderVoiceAlertService,
   ALERT_RIDER_READY_VOICE_TEXT,
 } from '../../src/services/orderVoiceAlertService';
+import { subscribeToUserNotifications } from '../../src/services/notificationService';
 import {
   checkAlertReadiness,
   type AlertReadinessState,
@@ -85,6 +86,8 @@ type AvailableJob = {
   required_credit?: number;
   can_accept_now?: boolean;
   shortfall_amount?: number;
+  dispatch_wave?: number;
+  wave2_opens_at?: string | null;
 };
 
 export default function RiderHomeScreen() {
@@ -307,6 +310,7 @@ export default function RiderHomeScreen() {
     coords,
     accuracy,
     isGpsActive,
+    hasLiveGpsFix,
     detecting: gpsDetecting,
     lastUpdated: gpsLastUpdated,
     nextSyncAt: gpsNextSyncAt,
@@ -451,7 +455,39 @@ export default function RiderHomeScreen() {
     void loadAvailableJobs();
   };
 
-  // Gentle fallback heartbeat every 20 seconds (Instant job arrivals handled via useOrderRealtime)
+  // Refresh available jobs once when live GPS first locks so Wave-1 / distance sorting uses exact coordinates
+  const prevHasLiveGpsRef = useRef(false);
+  useEffect(() => {
+    if (isOnline && hasLiveGpsFix && !prevHasLiveGpsRef.current) {
+      prevHasLiveGpsRef.current = true;
+      loadAvailableJobsRef.current();
+    } else if (!hasLiveGpsFix) {
+      prevHasLiveGpsRef.current = false;
+    }
+  }, [isOnline, hasLiveGpsFix]);
+
+  // Listen to targeted Wave-1 / Wave-2 rider job notifications (zero unfiltered table broadcast overhead on slow phones)
+  useEffect(() => {
+    if (!riderId || !isOnline) return;
+    const unsubWave = subscribeToUserNotifications(
+      riderId,
+      (notif) => {
+        const nd = notif?.data && typeof notif.data === 'object' ? notif.data : {};
+        if (
+          nd.event === 'rider_new_job' ||
+          nd.event === 'laundry_new_leg' ||
+          nd.event === 'rider_cancelled_requeued'
+        ) {
+          void syncRiderLocationOnWakeup(riderJobPhase);
+          loadAvailableJobsRef.current();
+        }
+      },
+      { skipLocalNotification: true }
+    );
+    return () => unsubWave();
+  }, [riderId, isOnline, riderJobPhase]);
+
+  // Gentle fallback heartbeat every 20 seconds
   useEffect(() => {
     if (!isOnline) return;
     const timer = setInterval(() => {
@@ -470,6 +506,7 @@ export default function RiderHomeScreen() {
   }, [riderId, isOnline]);
 
   useOrderRealtime({
+    riderId: riderId || undefined,
     onUpdate: (updatedOrder) => {
       if (isOnline && updatedOrder) {
         loadAvailableJobs();
@@ -481,22 +518,6 @@ export default function RiderHomeScreen() {
             shop_name: updatedOrder.shop_name || 'ร้านค้า',
           });
           OrderVoiceAlertService.triggerRiderFoodReadyAlert(updatedOrder).catch(() => {});
-        } else if (isJobForMe(updatedOrder) && activeJobsCountRef.current < 3) {
-          void syncRiderLocationOnWakeup(riderJobPhase);
-          const jobData = toAvailableJob(updatedOrder);
-          setIncomingJobAlert(jobData);
-          OrderVoiceAlertService.triggerRiderJobAlert(updatedOrder).catch(() => {});
-        }
-      }
-    },
-    onInsert: (newOrder) => {
-      if (isOnline && newOrder) {
-        loadAvailableJobs();
-        if (isJobForMe(newOrder) && activeJobsCountRef.current < 3) {
-          void syncRiderLocationOnWakeup(riderJobPhase);
-          const jobData = toAvailableJob(newOrder);
-          setIncomingJobAlert(jobData);
-          OrderVoiceAlertService.triggerRiderJobAlert(newOrder).catch(() => {});
         }
       }
     },
@@ -596,7 +617,10 @@ export default function RiderHomeScreen() {
     try {
       let available: AvailableJob[] = [];
       try {
-        const { data, error } = await supabase.rpc('fn_rider_available_jobs');
+        let { data, error } = await supabase.rpc('fn_rider_available_jobs_v2');
+        if (error) {
+          ({ data, error } = await supabase.rpc('fn_rider_available_jobs'));
+        }
         if (!error && data && data.length > 0) {
           available = data;
         }
@@ -677,9 +701,19 @@ export default function RiderHomeScreen() {
             is_scheduled: Boolean(matchedOrder?.is_scheduled || j.is_scheduled),
             scheduled_for: matchedOrder?.scheduled_for || j.scheduled_for,
             rider_dispatch_at: matchedOrder?.rider_dispatch_at || j.rider_dispatch_at,
-            rider_to_shop_km: Number(
-              calculateDistanceKm(coords.lat, coords.lng, j.shop_lat || 16.9688, j.shop_lng || 103.2185).toFixed(1)
-            ),
+            rider_to_shop_km:
+              typeof j.rider_to_shop_km === 'number' && Number.isFinite(j.rider_to_shop_km)
+                ? Number(j.rider_to_shop_km.toFixed(1))
+                : Number(
+                    calculateDistanceKm(
+                      coords.lat,
+                      coords.lng,
+                      j.shop_lat || 16.9688,
+                      j.shop_lng || 103.2185
+                    ).toFixed(1)
+                  ),
+            dispatch_wave: j.dispatch_wave === 1 ? 1 : 2,
+            wave2_opens_at: j.wave2_opens_at || null,
           };
         });
 
@@ -705,8 +739,24 @@ export default function RiderHomeScreen() {
         }
       });
 
-      // Strictly filter available jobs by activeVehicleMode ('car' vs 'motorcycle')
-      available = available.filter((j) => isJobMatchingVehicleMode(j, effectiveMode));
+      // Strictly filter available jobs by activeVehicleMode ('car' vs 'motorcycle') and sort nearest shop FIRST
+      available = available
+        .filter((j) => isJobMatchingVehicleMode(j, effectiveMode))
+        .sort((a, b) => {
+          const aCan = a.can_accept_now !== false ? 1 : 0;
+          const bCan = b.can_accept_now !== false ? 1 : 0;
+          if (aCan !== bCan) return bCan - aCan;
+          const aDist =
+            typeof a.rider_to_shop_km === 'number' && Number.isFinite(a.rider_to_shop_km)
+              ? a.rider_to_shop_km
+              : 9999;
+          const bDist =
+            typeof b.rider_to_shop_km === 'number' && Number.isFinite(b.rider_to_shop_km)
+              ? b.rider_to_shop_km
+              : 9999;
+          if (Math.abs(aDist - bDist) >= 0.05) return aDist - bDist;
+          return new Date(a.ready_at || 0).getTime() - new Date(b.ready_at || 0).getTime();
+        });
 
       // Reactive bail-out: Do not trigger component re-render if available jobs list is unchanged
       setJobs((prevJobs) => {
@@ -717,7 +767,9 @@ export default function RiderHomeScreen() {
               pj.id === available[i].id &&
               pj.total_amount === available[i].total_amount &&
               pj.can_accept_now === available[i].can_accept_now &&
-              pj.shortfall_amount === available[i].shortfall_amount
+              pj.shortfall_amount === available[i].shortfall_amount &&
+              pj.dispatch_wave === available[i].dispatch_wave &&
+              pj.rider_to_shop_km === available[i].rider_to_shop_km
           )
         ) {
           return prevJobs;
@@ -1926,7 +1978,7 @@ export default function RiderHomeScreen() {
                 {/* Top Job Header */}
                 <View style={styles.jobTopRow}>
                   <View>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 2 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 2, flexWrap: 'wrap' }}>
                       <Text style={styles.jobNo}>#{job.order_no || job.id}</Text>
                       <View style={{
                         backgroundColor: isRide ? '#2563EB' : isParcel ? '#7C3AED' : isMart ? '#D97706' : '#15803D',
@@ -1946,6 +1998,20 @@ export default function RiderHomeScreen() {
                             : '🍔 ส่งอาหาร'}
                         </Text>
                       </View>
+                      {job.dispatch_wave === 1 && (
+                        <View style={{
+                          backgroundColor: '#FEF9C3',
+                          borderWidth: 1,
+                          borderColor: '#EAB308',
+                          paddingHorizontal: 7,
+                          paddingVertical: 2,
+                          borderRadius: 6,
+                        }}>
+                          <Text style={{ color: '#854D0E', fontSize: 10.5, fontWeight: '900' }}>
+                            ⚡ สิทธิ์ใกล้ร้าน 20 วิ (≤ 3 กม.)
+                          </Text>
+                        </View>
+                      )}
                     </View>
                     <Text style={styles.jobItemsCount}>
                       {isRide

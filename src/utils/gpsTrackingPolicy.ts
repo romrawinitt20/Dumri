@@ -31,8 +31,8 @@ export interface MinimalLaundryLeg {
 }
 
 export const RIDER_GPS_INTERVAL_MINUTES = {
-  ONLINE_IDLE: 60,
-  ONLINE_BACKGROUND: 30,
+  ONLINE_IDLE: 12,
+  ONLINE_BACKGROUND: 15,
   EN_ROUTE_PICKUP: 10,
   DELIVERING: 2,
 } as const;
@@ -156,8 +156,8 @@ export function resolveRiderGpsSchedule(params: {
       phase: 'online_background',
       intervalMs: RIDER_GPS_INTERVAL_MS.ONLINE_BACKGROUND,
       intervalMinutes: RIDER_GPS_INTERVAL_MINUTES.ONLINE_BACKGROUND,
-      label: 'พับแอปขณะเปิดรับงาน (จับพิกัดทันที + ทุก 30 นาที)',
-      shortLabel: 'พับแอป • ทุก 30 นาที',
+      label: 'พับแอปขณะเปิดรับงาน (จับพิกัดทันที + ทุก 15 นาที)',
+      shortLabel: 'พับแอป • ทุก 15 นาที',
       shouldSyncImmediatelyOnEnter: true,
     };
   }
@@ -166,8 +166,8 @@ export function resolveRiderGpsSchedule(params: {
     phase: 'online_idle',
     intervalMs: RIDER_GPS_INTERVAL_MS.ONLINE_IDLE,
     intervalMinutes: RIDER_GPS_INTERVAL_MINUTES.ONLINE_IDLE,
-    label: 'เปิดรับงาน (ว่าง • ส่งพิกัดทุก 60 นาที)',
-    shortLabel: 'ส่งพิกัดทุก 60 นาที',
+    label: 'เปิดรับงาน (ว่าง • ส่งพิกัดทุก 12 นาที เพื่อรับสิทธิ์ใกล้ร้าน)',
+    shortLabel: 'ส่งพิกัดทุก 12 นาที',
     shouldSyncImmediatelyOnEnter: true,
   };
 }
