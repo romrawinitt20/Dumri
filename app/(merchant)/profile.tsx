@@ -47,8 +47,9 @@ import {
 } from '../../src/utils/vat';
 import { isValidEmailAddress } from '../../src/utils/dailyEarningsEmail';
 import { MerchantProfileService } from '../../src/services/merchantProfileService';
-import { getFreshDeviceGps } from '../../src/utils/userLocation';
+import { getFreshDeviceGps, reverseGeocodeThai } from '../../src/utils/userLocation';
 import { CustomerGoogleMapPinPicker } from '../../src/components/CustomerGoogleMapPinPicker';
+import { formatResolvedThaiAreaLabel } from '../../src/constants/thaiGeography';
 import { useMerchantStaffSession } from '../../src/hooks/useMerchantStaffSession';
 import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
 import { makeFontStyle } from '../../src/theme/typography';
@@ -129,6 +130,8 @@ export default function MerchantProfileScreen() {
   const [reqStorefrontPhoto, setReqStorefrontPhoto] = useState<string | null>(null);
   const [showReqMapPicker, setShowReqMapPicker] = useState(false);
   const [reqMapSyncVersion, setReqMapSyncVersion] = useState(0);
+  const [reqMapTouchActive, setReqMapTouchActive] = useState(false);
+  const [reqPinnedResolvedAddr, setReqPinnedResolvedAddr] = useState('');
   const [reqPassbookPhoto, setReqPassbookPhoto] = useState<string | null>(null);
   const [reqReason, setReqReason] = useState('');
   const [submittingKycReq, setSubmittingKycReq] = useState(false);
@@ -246,6 +249,7 @@ export default function MerchantProfileScreen() {
     setReqShopLng(shopLng);
     setReqLocationLandmark('');
     setReqStorefrontPhoto(null);
+    setReqPinnedResolvedAddr('');
     setShowReqMapPicker(focusTarget === 'location');
     setReqPassbookPhoto(null);
     setReqReason('');
@@ -276,7 +280,8 @@ export default function MerchantProfileScreen() {
         setReqShopLat(Number(fresh.coords.lat.toFixed(6)));
         setReqShopLng(Number(fresh.coords.lng.toFixed(6)));
         setReqMapSyncVersion((v) => v + 1);
-        if (!reqAddressText.trim() && fresh.locationName) {
+        if (fresh.locationName) {
+          setReqPinnedResolvedAddr(fresh.locationName);
           setReqAddressText(fresh.locationName);
         }
         showAlert(
@@ -1237,7 +1242,7 @@ export default function MerchantProfileScreen() {
                 <Text style={styles.sheetCloseText}>✕</Text>
               </TouchableOpacity>
             </View>
-            <ScrollView showsVerticalScrollIndicator={false}>
+            <ScrollView showsVerticalScrollIndicator={false} scrollEnabled={!reqMapTouchActive}>
               <Text style={styles.helperText}>
                 ตามมาตรฐานความปลอดภัย การย้ายที่อยู่/หมุด GPS ร้านค้า เปลี่ยนบัญชีธนาคาร หรือเปลี่ยนเบอร์โทรหลัก ต้องผ่านการตรวจสอบและอนุมัติจากแอดมินก่อนมีผลใช้งาน
               </Text>
@@ -1298,34 +1303,71 @@ export default function MerchantProfileScreen() {
                     )}
                   </TouchableOpacity>
 
-                  <CustomerGoogleMapPinPicker
-                    lat={reqShopLat ?? shopLat ?? 16.9688}
-                    lng={reqShopLng ?? shopLng ?? 103.2185}
-                    addressLabel={reqAddressText || 'ตำแหน่งร้านค้าใหม่'}
-                    height={210}
-                    shopLat={reqShopLat ?? shopLat ?? 16.9688}
-                    shopLng={reqShopLng ?? shopLng ?? 103.2185}
-                    shopName={shopName || 'ร้านค้าของฉัน'}
-                    activePinTarget="shop"
-                    syncVersion={reqMapSyncVersion}
-                    isRefreshingGps={fetchingShopGps}
-                    onRequestGpsRefresh={handleDetectReqShopGpsOnce}
-                    onPinChange={(pin) => {
-                      if (pin.isGpsRecenter) return;
-                      setReqShopLat(Number(pin.lat.toFixed(6)));
-                      setReqShopLng(Number(pin.lng.toFixed(6)));
-                      if (pin.addressText && !reqAddressText.trim()) {
-                        setReqAddressText(pin.addressText);
-                      }
-                    }}
-                    onShopPinChange={(pin) => {
-                      setReqShopLat(Number(pin.lat.toFixed(6)));
-                      setReqShopLng(Number(pin.lng.toFixed(6)));
-                      if (pin.addressText && !reqAddressText.trim()) {
-                        setReqAddressText(pin.addressText);
-                      }
-                    }}
-                  />
+                  <View
+                    onTouchStart={() => setReqMapTouchActive(true)}
+                    onTouchEnd={() => setReqMapTouchActive(false)}
+                    onTouchCancel={() => setReqMapTouchActive(false)}
+                  >
+                    <CustomerGoogleMapPinPicker
+                      lat={reqShopLat ?? shopLat ?? 16.4322}
+                      lng={reqShopLng ?? shopLng ?? 103.2586}
+                      addressLabel={reqPinnedResolvedAddr || reqAddressText || shopName || 'ตำแหน่งร้านค้าใหม่'}
+                      height={230}
+                      syncVersion={reqMapSyncVersion}
+                      isRefreshingGps={fetchingShopGps}
+                      pinLockedSubLabel="✓ ล็อกหมุดหน้าร้านแล้ว"
+                      onRequestGpsRefresh={handleDetectReqShopGpsOnce}
+                      onPinChange={(pin) => {
+                        const nLat = Number(pin.lat.toFixed(6));
+                        const nLng = Number(pin.lng.toFixed(6));
+                        setReqShopLat(nLat);
+                        setReqShopLng(nLng);
+                        const bestAddr = pin.fullAddressText || pin.addressText;
+                        const isCoordStr = /^\s*-?\d+\.\d+\s*,\s*-?\d+\.\d+\s*$/.test(String(bestAddr || ''));
+                        if (bestAddr && !isCoordStr) {
+                          setReqPinnedResolvedAddr(bestAddr);
+                          setReqAddressText(bestAddr);
+                        } else {
+                          reverseGeocodeThai(nLat, nLng)
+                            .then((geoAddr) => {
+                              if (geoAddr && !/^ตำแหน่ง GPS\s*\(/i.test(geoAddr)) {
+                                setReqPinnedResolvedAddr(geoAddr);
+                                setReqAddressText(geoAddr);
+                              }
+                            })
+                            .catch(() => {});
+                        }
+                      }}
+                    />
+                  </View>
+
+                  {reqShopLat !== null && reqShopLng !== null && (
+                    <View
+                      style={{
+                        marginTop: 8,
+                        backgroundColor: '#F0FDF4',
+                        borderWidth: 1,
+                        borderColor: '#86EFAC',
+                        borderRadius: 10,
+                        padding: 10,
+                        gap: 3,
+                      }}
+                    >
+                      <Text style={{ fontSize: 12, fontWeight: '800', color: '#15803D' }}>
+                        📍 พื้นที่ตามหมุดใหม่:{' '}
+                        {formatResolvedThaiAreaLabel({
+                          lat: reqShopLat,
+                          lng: reqShopLng,
+                          address: reqPinnedResolvedAddr || reqAddressText,
+                        }) || `${reqShopLat.toFixed(5)}, ${reqShopLng.toFixed(5)}`}
+                      </Text>
+                      {reqPinnedResolvedAddr ? (
+                        <Text style={{ fontSize: 11.5, color: '#334155' }}>
+                          ที่อยู่ตามหมุด: {reqPinnedResolvedAddr}
+                        </Text>
+                      ) : null}
+                    </View>
+                  )}
                 </View>
               )}
 

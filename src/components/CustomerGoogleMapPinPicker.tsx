@@ -24,10 +24,12 @@ export interface CustomerGoogleMapPinPickerProps {
   isRefreshingGps?: boolean;
   confirmButtonLabel?: string;
   refreshGpsLabel?: string;
+  pinLockedSubLabel?: string;
   onPinChange: (newCoords: {
     lat: number;
     lng: number;
     addressText: string;
+    fullAddressText?: string;
     roadDistanceKm?: number;
     isGpsRecenter?: boolean;
     gpsAccuracy?: number | null;
@@ -36,6 +38,7 @@ export interface CustomerGoogleMapPinPickerProps {
     lat: number;
     lng: number;
     addressText: string;
+    fullAddressText?: string;
     target: 'customer' | 'shop';
   }) => void;
   onRequestGpsRefresh?: () => void;
@@ -43,6 +46,7 @@ export interface CustomerGoogleMapPinPickerProps {
     lat: number;
     lng: number;
     addressText: string;
+    fullAddressText?: string;
     roadDistanceKm?: number;
   }) => void;
 }
@@ -67,6 +71,7 @@ export function CustomerGoogleMapPinPicker({
   isRefreshingGps = false,
   confirmButtonLabel = 'ยืนยันตำแหน่งปักหมุดนี้',
   refreshGpsLabel = 'รีเฟรชพิกัด GPS',
+  pinLockedSubLabel = '✓ ล็อกพิกัดจุดส่งแล้ว',
   onPinChange,
   onConfirmPin,
   onRequestGpsRefresh,
@@ -105,11 +110,13 @@ export function CustomerGoogleMapPinPicker({
     lat: number;
     lng: number;
     addressText: string;
+    fullAddressText?: string;
   } | null>(null);
   const [draftShopPin, setDraftShopPin] = useState<{
     lat: number;
     lng: number;
     addressText: string;
+    fullAddressText?: string;
   } | null>(null);
   const [liveIframeAccuracy, setLiveIframeAccuracy] = useState<number | null>(null);
 
@@ -219,6 +226,10 @@ export function CustomerGoogleMapPinPicker({
       if (data.type === 'DUMRI_CUSTOMER_PIN_CHANGE') {
         const isRecenter = Boolean(data.isGpsRecenter);
         currentCoordsRef.current = { lat: nextLat, lng: nextLng };
+        const resolvedFullAddr =
+          typeof data.fullAddressText === 'string' && data.fullAddressText.trim()
+            ? data.fullAddressText.trim()
+            : undefined;
 
         if (isRecenter) {
           userMovedCustomerPinRef.current = false;
@@ -229,6 +240,7 @@ export function CustomerGoogleMapPinPicker({
             lat: nextLat,
             lng: nextLng,
             addressText: data.addressText || `${nextLat.toFixed(6)}, ${nextLng.toFixed(6)}`,
+            fullAddressText: resolvedFullAddr,
           });
         }
 
@@ -236,6 +248,7 @@ export function CustomerGoogleMapPinPicker({
           lat: nextLat,
           lng: nextLng,
           addressText: data.addressText || `${nextLat.toFixed(6)}, ${nextLng.toFixed(6)}`,
+          fullAddressText: resolvedFullAddr,
           roadDistanceKm:
             typeof data.roadDistanceKm === 'number' && !isNaN(data.roadDistanceKm)
               ? Number(data.roadDistanceKm.toFixed(1))
@@ -246,15 +259,21 @@ export function CustomerGoogleMapPinPicker({
       } else if (data.type === 'DUMRI_SHOP_PIN_CHANGE' && onShopPinChangeRef.current) {
         currentShopCoordsRef.current = { lat: nextLat, lng: nextLng };
         userMovedShopPinRef.current = true;
+        const resolvedFullShopAddr =
+          typeof data.fullAddressText === 'string' && data.fullAddressText.trim()
+            ? data.fullAddressText.trim()
+            : undefined;
         setDraftShopPin({
           lat: nextLat,
           lng: nextLng,
           addressText: data.addressText || `${nextLat.toFixed(6)}, ${nextLng.toFixed(6)}`,
+          fullAddressText: resolvedFullShopAddr,
         });
         onShopPinChangeRef.current({
           lat: nextLat,
           lng: nextLng,
           addressText: data.addressText || `${nextLat.toFixed(6)}, ${nextLng.toFixed(6)}`,
+          fullAddressText: resolvedFullShopAddr,
           roadDistanceKm:
             typeof data.roadDistanceKm === 'number' && !isNaN(data.roadDistanceKm)
               ? Number(data.roadDistanceKm.toFixed(1))
@@ -364,6 +383,7 @@ export function CustomerGoogleMapPinPicker({
     const cleanShopNameJson = safeJsonScript(shopName || 'ร้านอาหาร');
     const instanceIdJson = safeJsonScript(instanceId);
     const activeTargetJson = safeJsonScript(initialActiveTarget || 'customer');
+    const pinLockedSubJson = safeJsonScript(pinLockedSubLabel || '✓ ล็อกพิกัดจุดส่งแล้ว');
 
     return `<!DOCTYPE html>
 <html>
@@ -601,6 +621,19 @@ export function CustomerGoogleMapPinPicker({
     .zoom-btn:active {
       background: #FEF9C3;
     }
+    .map-copyright {
+      position: absolute;
+      left: 8px;
+      bottom: 4px;
+      z-index: 800;
+      font-size: 9px;
+      font-weight: 600;
+      color: #374151;
+      background: rgba(255,255,255,0.78);
+      padding: 1px 5px;
+      border-radius: 4px;
+      pointer-events: none;
+    }
   </style>
 </head>
 <body>
@@ -619,17 +652,21 @@ export function CustomerGoogleMapPinPicker({
       <button class="zoom-btn" id="zoomOutBtn" type="button" title="ซูมออก">−</button>
     </div>
   </div>
+  <div class="map-copyright">© Google Maps</div>
   <div id="map"></div>
 
   <script>
     var instanceId = ${instanceIdJson};
     var customerPos = [${initialLat}, ${initialLng}];
     var currentLabel = ${cleanLabelJson};
+    var currentFullAddr = '';
     var hasShop = ${hasShop ? 'true' : 'false'};
     var shopPos = [${hasShop ? (initialShopLat ?? initialLat) : initialLat}, ${hasShop ? (initialShopLng ?? initialLng) : initialLng}];
     var shopTitle = ${cleanShopNameJson};
+    var shopFullAddr = '';
     var activeTarget = ${activeTargetJson};
     var isPinLocked = ${isPinConfirmed ? 'true' : 'false'};
+    var lockedSubLabel = ${pinLockedSubJson};
     var latestRoadKm = null;
     var shopMarker = null;
     var customerReqSeq = 0;
@@ -673,8 +710,8 @@ export function CustomerGoogleMapPinPicker({
       var rawLabel = String(titleText || currentLabel || (Number(latVal).toFixed(5) + ', ' + Number(lngVal).toFixed(5))).trim();
       var isCoord = isCoordOnlyStr(rawLabel);
       var subText = isPinLocked
-        ? '✓ ล็อกพิกัดจุดส่งแล้ว'
-        : (isCoord ? 'พิกัดที่ปัก (ไม่มีชื่อสถานที่)' : 'จุดที่ปักบนแผนที่ (ลากปรับได้)');
+        ? lockedSubLabel
+        : (isCoord ? 'พิกัดที่ปัก (ลากปรับได้)' : 'จุดที่ปักบนแผนที่ (ลากปรับได้)');
 
       return '<div class="pin-anchor-root">' +
         '<div class="pin-bubble-float' + lockClass + '">' +
@@ -710,7 +747,7 @@ export function CustomerGoogleMapPinPicker({
       }
     }
 
-    var map = L.map('map', { zoomControl: false, maxZoom: 20 }).setView(
+    var map = L.map('map', { zoomControl: false, attributionControl: false, maxZoom: 20 }).setView(
       activeTarget === 'shop' && hasShop ? shopPos : customerPos,
       17
     );
@@ -992,14 +1029,42 @@ export function CustomerGoogleMapPinPicker({
         if (!winner) winner = pickBestCandidate(buildingList, 28);
         if (!winner) winner = pickBestCandidate(enclosingAreaList, 300);
 
+        var adminParts = [];
+        if (nom && nom.address) {
+          var na = nom.address;
+          var roadPart = String(na.road || na.residential || na.pedestrian || '').trim();
+          var subPart = String(na.suburb || na.tambon || na.quarter || na.village || na.hamlet || na.neighbourhood || na.town || '').trim();
+          var distPart = String(na.city_district || na.district || na.county || na.municipality || na.city || '').trim();
+          var provPart = String(na.state || na.province || '').trim();
+          var rawAdmin = [roadPart, subPart, distPart, provPart];
+          var seenNorm = {};
+          for (var ai = 0; ai < rawAdmin.length; ai++) {
+            var ap = rawAdmin[ai];
+            if (!ap) continue;
+            var normAp = ap.toLowerCase().replace(/^(ตำบล|ต\.|แขวง|อำเภอ|อ\.|เขต|จังหวัด|จ\.)\s*/g, '').trim();
+            if (!normAp || normAp === 'thailand' || normAp === 'ประเทศไทย' || seenNorm[normAp]) continue;
+            seenNorm[normAp] = true;
+            adminParts.push(ap);
+          }
+        }
+        var adminAddrText = adminParts.join(', ');
+
         if (winner && winner.name) {
-          cb(winner.name);
+          var combinedFull = adminAddrText
+            ? (adminAddrText.indexOf(winner.name) !== -1 ? adminAddrText : (winner.name + ', ' + adminAddrText))
+            : winner.name;
+          cb(winner.name, combinedFull);
           return;
         }
 
-        cb(cleanCoords);
+        if (adminAddrText) {
+          cb(adminAddrText, adminAddrText);
+          return;
+        }
+
+        cb(cleanCoords, '');
       }).catch(function() {
-        cb(cleanCoords);
+        cb(cleanCoords, '');
       });
     }
 
@@ -1100,9 +1165,10 @@ export function CustomerGoogleMapPinPicker({
       });
 
       if (!customLabel) {
-        reverseGeocode(rLat, rLng, function(addrText) {
+        reverseGeocode(rLat, rLng, function(addrText, fullAddrText) {
           if (seq !== customerReqSeq) return;
           currentLabel = addrText;
+          currentFullAddr = fullAddrText || addrText;
           refreshCustomerMarkerIcon();
           if (!skipNotify) {
             sendDumriMapMsg({
@@ -1111,6 +1177,7 @@ export function CustomerGoogleMapPinPicker({
               lat: rLat,
               lng: rLng,
               addressText: addrText,
+              fullAddressText: currentFullAddr,
               roadDistanceKm: latestRoadKm,
               isGpsRecenter: seqIsGps,
               gpsAccuracy: typeof gpsAcc === 'number' ? Math.round(gpsAcc) : null
@@ -1165,9 +1232,10 @@ export function CustomerGoogleMapPinPicker({
       });
 
       if (!customTitle) {
-        reverseGeocode(rLat, rLng, function(addrText) {
+        reverseGeocode(rLat, rLng, function(addrText, fullAddrText) {
           if (seq !== shopReqSeq) return;
           shopTitle = addrText;
+          shopFullAddr = fullAddrText || addrText;
           shopMarker.setIcon(L.divIcon({
             className: '',
             html: buildShopHtml(shopTitle),
@@ -1181,6 +1249,7 @@ export function CustomerGoogleMapPinPicker({
               lat: rLat,
               lng: rLng,
               addressText: addrText,
+              fullAddressText: shopFullAddr,
               roadDistanceKm: latestRoadKm
             });
           }
@@ -1359,6 +1428,10 @@ export function CustomerGoogleMapPinPicker({
     const confirmedLat = roundCoord(displayLat);
     const confirmedLng = roundCoord(displayLng);
     const confirmedAddr = displayAddr || `${confirmedLat.toFixed(6)}, ${confirmedLng.toFixed(6)}`;
+    const confirmedFullAddr =
+      activePinTarget === 'shop'
+        ? (draftShopPin?.fullAddressText || confirmedAddr)
+        : (draftCustomerPin?.fullAddressText || confirmedAddr);
 
     if (activePinTarget === 'shop') {
       setDraftShopPin(null);
@@ -1373,13 +1446,16 @@ export function CustomerGoogleMapPinPicker({
       lat: confirmedLat,
       lng: confirmedLng,
       addressText: confirmedAddr,
+      fullAddressText: confirmedFullAddr,
       target: activePinTarget,
     });
   };
 
   const handlePressRefreshGps = () => {
     userMovedCustomerPinRef.current = false;
+    userMovedShopPinRef.current = false;
     setDraftCustomerPin(null);
+    setDraftShopPin(null);
     if (onRequestGpsRefresh) {
       onRequestGpsRefresh();
     } else {

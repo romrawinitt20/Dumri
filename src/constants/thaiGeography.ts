@@ -288,8 +288,8 @@ export const THAI_PROVINCES: ProvinceEntry[] = [
         name_th: 'ศรีธาตุ',
         name_en: 'Si That',
         linked_zone_id: 3,
-        lat: 17.1856,
-        lng: 103.0234,
+        lat: 16.9688,
+        lng: 103.2185,
         aliases: ["ศรีธาตุ","อำเภอศรีธาตุ","โซนศรีธาตุ","4119"],
       },
       {
@@ -478,7 +478,7 @@ export const THAI_PROVINCES: ProvinceEntry[] = [
         name_en: 'Mueang Maha Sarakham',
         lat: 16.1894,
         lng: 103.2982,
-        aliases: ["เมืองมหาสารคาม","อำเภอเมืองมหาสารคาม","โซนหลัก","ตลาดเกษตร","ท่าขอนยาง","เสริมไทย"],
+        aliases: ["เมืองมหาสารคาม","อำเภอเมืองมหาสารคาม","โซนหลัก","ตลาดเกษตร","เสริมไทย"],
       },
       {
         code: '4402',
@@ -505,7 +505,7 @@ export const THAI_PROVINCES: ProvinceEntry[] = [
         name_en: 'Kantharawichai',
         lat: 16.2442,
         lng: 103.2614,
-        aliases: ["กันทรวิชัย","อำเภอกันทรวิชัย"],
+        aliases: ["กันทรวิชัย","อำเภอกันทรวิชัย","ท่าขอนยาง","ตำบลท่าขอนยาง"],
       },
       {
         code: '4405',
@@ -9478,12 +9478,33 @@ export function resolveGeographyFromInput(input: {
     }
   }
 
+  const hasValidLatLng =
+    typeof input.lat === 'number' &&
+    typeof input.lng === 'number' &&
+    !Number.isNaN(input.lat) &&
+    !Number.isNaN(input.lng);
+
   if (input.address) {
     const addr = input.address;
-    for (const prov of THAI_PROVINCES) {
+    const matchedProvs = THAI_PROVINCES.filter(
+      (p) => addr.includes(p.name_th) || (p.name_en && addr.toLowerCase().includes(p.name_en.toLowerCase()))
+    );
+    const candidateProvs = matchedProvs.length > 0 ? matchedProvs : THAI_PROVINCES;
+
+    // Pass 1: Explicit prefixed district match (อ. / อำเภอ / เขต / โซน) — always wins over loose aliases
+    for (const prov of candidateProvs) {
       for (const dist of prov.districts) {
-        const matches = dist.aliases.some((al) => addr.includes(al)) || addr.includes(dist.name_th);
-        if (matches) {
+        if (hasValidLatLng && matchedProvs.length === 0) {
+          const dSq = Math.pow(input.lat! - dist.lat, 2) + Math.pow(input.lng! - dist.lng, 2);
+          if (dSq > 0.45) continue;
+        }
+        const explicitMatch =
+          addr.includes(`อำเภอ${dist.name_th}`) ||
+          addr.includes(`อ.${dist.name_th}`) ||
+          addr.includes(`อ. ${dist.name_th}`) ||
+          addr.includes(`เขต${dist.name_th}`) ||
+          addr.includes(`โซน${dist.name_th}`);
+        if (explicitMatch) {
           const linkedZone = dist.linked_zone_id ? SYSTEM_ZONES.find((z) => z.id === dist.linked_zone_id) : null;
           return {
             province_code: prov.code,
@@ -9496,33 +9517,75 @@ export function resolveGeographyFromInput(input: {
         }
       }
     }
-    for (const prov of THAI_PROVINCES) {
-      if (addr.includes(prov.name_th) || addr.includes(prov.name_en)) {
-        return {
-          province_code: prov.code,
-          province_name: prov.name_th,
-          district_code: null,
-          district_name: null,
-          zone_id: null,
-          zone_name: input.zone_name ?? null,
-        };
+
+    // Pass 2: Unprefixed district name / alias match (when lat/lng exists, pick closest matching district)
+    let bestTextMatch: { prov: ProvinceEntry; dist: DistrictEntry; dSq: number } | null = null;
+    for (const prov of candidateProvs) {
+      for (const dist of prov.districts) {
+        if (dist.name_th.length < 3 && matchedProvs.length === 0) continue;
+        const dSq = hasValidLatLng
+          ? Math.pow(input.lat! - dist.lat, 2) + Math.pow(input.lng! - dist.lng, 2)
+          : 0;
+        if (hasValidLatLng && dSq > 0.45) continue;
+        const matches = dist.aliases.some((al) => addr.includes(al)) || addr.includes(dist.name_th);
+        if (matches) {
+          if (!hasValidLatLng) {
+            const linkedZone = dist.linked_zone_id ? SYSTEM_ZONES.find((z) => z.id === dist.linked_zone_id) : null;
+            return {
+              province_code: prov.code,
+              province_name: prov.name_th,
+              district_code: dist.code,
+              district_name: dist.name_th,
+              zone_id: dist.linked_zone_id ?? null,
+              zone_name: linkedZone ? linkedZone.name : input.zone_name ?? null,
+            };
+          }
+          if (!bestTextMatch || dSq < bestTextMatch.dSq) {
+            bestTextMatch = { prov, dist, dSq };
+          }
+        }
       }
+    }
+    if (bestTextMatch) {
+      const { prov, dist } = bestTextMatch;
+      const linkedZone = dist.linked_zone_id ? SYSTEM_ZONES.find((z) => z.id === dist.linked_zone_id) : null;
+      return {
+        province_code: prov.code,
+        province_name: prov.name_th,
+        district_code: dist.code,
+        district_name: dist.name_th,
+        zone_id: dist.linked_zone_id ?? null,
+        zone_name: linkedZone ? linkedZone.name : input.zone_name ?? null,
+      };
+    }
+
+    // Only return province-only early if we do NOT have lat/lng to pinpoint the exact district
+    if (!hasValidLatLng && matchedProvs.length > 0) {
+      const prov = matchedProvs[0];
+      return {
+        province_code: prov.code,
+        province_name: prov.name_th,
+        district_code: null,
+        district_name: null,
+        zone_id: null,
+        zone_name: input.zone_name ?? null,
+      };
     }
   }
 
-  if (typeof input.lat === 'number' && typeof input.lng === 'number' && !Number.isNaN(input.lat) && !Number.isNaN(input.lng)) {
+  if (hasValidLatLng) {
     let closestDist: DistrictEntry | null = null;
     let minDistanceSq = Number.MAX_VALUE;
     for (const prov of THAI_PROVINCES) {
       for (const dist of prov.districts) {
-        const dSq = Math.pow(input.lat - dist.lat, 2) + Math.pow(input.lng - dist.lng, 2);
+        const dSq = Math.pow(input.lat! - dist.lat, 2) + Math.pow(input.lng! - dist.lng, 2);
         if (dSq < minDistanceSq) {
           minDistanceSq = dSq;
           closestDist = dist;
         }
       }
     }
-    if (closestDist && minDistanceSq < 0.25) {
+    if (closestDist && minDistanceSq < 0.36) {
       const prov = getProvinceByCode(closestDist.province_code);
       const linkedZone = closestDist.linked_zone_id ? SYSTEM_ZONES.find((z) => z.id === closestDist.linked_zone_id) : null;
       return {
@@ -9726,4 +9789,22 @@ export function getProvincesByRegion(regionId?: string | null): ProvinceEntry[] 
   if (!reg) return [];
   const provSet = new Set(reg.province_codes);
   return THAI_PROVINCES.filter((p) => provSet.has(p.code));
+}
+
+export function formatResolvedThaiAreaLabel(input: LocationMatchInput): string {
+  const geo = resolveGeographyFromInput(input);
+  const isBkk = geo.province_code === '10' || geo.province_name === 'กรุงเทพมหานคร';
+  const distPart = geo.district_name
+    ? isBkk
+      ? geo.district_name.startsWith('เขต')
+        ? geo.district_name
+        : `เขต${geo.district_name}`
+      : `อ.${geo.district_name}`
+    : '';
+  const provPart = geo.province_name
+    ? isBkk
+      ? 'กรุงเทพมหานคร'
+      : `จ.${geo.province_name}`
+    : '';
+  return [distPart, provPart].filter(Boolean).join(' ');
 }

@@ -11,6 +11,7 @@ import {
   Platform,
   Image,
   Switch,
+  Modal,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -19,7 +20,7 @@ import { IMAGE_UPLOAD_SPECS } from '../../src/utils/imageCompression';
 import { useRouter } from 'expo-router';
 import { supabase } from '../../src/lib/supabase';
 import { useAuth, type OAuthProviderKey } from '../../src/context/AuthContext';
-import { getFreshDeviceGps } from '../../src/utils/userLocation';
+import { getFreshDeviceGps, reverseGeocodeThai } from '../../src/utils/userLocation';
 import { showAlert } from '../../src/utils/alert';
 import { TabIcon } from '../../src/components/TabIcon';
 import { BankLogo } from '../../src/components/BankLogo';
@@ -27,7 +28,8 @@ import { BankSelectDropdown } from '../../src/components/BankSelectDropdown';
 import { CompactSelectDropdown } from '../../src/components/CompactSelectDropdown';
 import { PrepTimeSelectDropdown } from '../../src/components/PrepTimeSelectDropdown';
 import { DumriHeaderLogo } from '../../src/components/DumriBrandHeader';
-import { DumriMapWebView } from '../../src/components/DumriMapWebView';
+import { CustomerGoogleMapPinPicker } from '../../src/components/CustomerGoogleMapPinPicker';
+import { formatResolvedThaiAreaLabel } from '../../src/constants/thaiGeography';
 import { PartnerHelpGuideModal } from '../../src/components/PartnerHelpGuideModal';
 import { getSignupClaimHighlights } from '../../src/constants/partnerHelpGuide';
 import { MerchantRegistrationService } from '../../src/services/merchantRegistrationService';
@@ -185,29 +187,98 @@ export default function MerchantRegisterScreen() {
   const [description, setDescription] = useState('');
   const [prepTimeMin, setPrepTimeMin] = useState(10);
 
-  // Section 3: Location & Coordinates & Storefront Photo (Start empty — zero Maha Sarakham/Unsplash mock defaults)
+  // Section 3: Location & Coordinates & Storefront Photo (Start empty — zero hardcoded district presets)
   const [addressText, setAddressText] = useState('');
   const [lat, setLat] = useState('');
   const [lng, setLng] = useState('');
   const [fetchingGps, setFetchingGps] = useState(false);
   const [isPinConfirmed, setIsPinConfirmed] = useState(false);
   const [storefrontPhoto, setStorefrontPhoto] = useState<string>('');
+  const [mapSyncVersion, setMapSyncVersion] = useState(0);
+  const [mapTouchActive, setMapTouchActive] = useState(false);
+  const [fullMapVisible, setFullMapVisible] = useState(false);
+  const [pinnedResolvedAddress, setPinnedResolvedAddress] = useState('');
+  const hasUserTypedAddressRef = useRef(false);
+  const hasCoordinatesRef = useRef(false);
+  const pinGeocodeSeqRef = useRef(0);
 
-  const SI_THAT_CENTER_LAT = 16.9688;
-  const SI_THAT_CENTER_LNG = 103.2185;
+  const INITIAL_MAP_CENTER_LAT = 16.4322;
+  const INITIAL_MAP_CENTER_LNG = 103.2586;
   const parsedLatVal = parseFloat(lat);
   const parsedLngVal = parseFloat(lng);
-  const hasValidCoords = Number.isFinite(parsedLatVal) && Number.isFinite(parsedLngVal);
-  const parsedLat = hasValidCoords ? parsedLatVal : SI_THAT_CENTER_LAT;
-  const parsedLng = hasValidCoords ? parsedLngVal : SI_THAT_CENTER_LNG;
+  const hasValidCoords =
+    Number.isFinite(parsedLatVal) &&
+    Number.isFinite(parsedLngVal) &&
+    Math.abs(parsedLatVal) <= 90 &&
+    Math.abs(parsedLngVal) <= 180;
+  const parsedLat = hasValidCoords ? parsedLatVal : INITIAL_MAP_CENTER_LAT;
+  const parsedLng = hasValidCoords ? parsedLngVal : INITIAL_MAP_CENTER_LNG;
 
-  const applyLandmarkPreset = (_presetName: string, pLat: number, pLng: number, pAddr?: string) => {
-    setLat(pLat.toFixed(6));
-    setLng(pLng.toFixed(6));
-    if (pAddr && !addressText.trim()) {
-      setAddressText(pAddr);
+  const isCoordOnlyText = (txt?: string | null) =>
+    /^\s*-?\d+\.\d+\s*,\s*-?\d+\.\d+\s*$/.test(String(txt || '').trim()) ||
+    /^ตำแหน่ง GPS\s*\(/i.test(String(txt || '').trim());
+
+  const resolvedPinAreaLabel = hasValidCoords
+    ? formatResolvedThaiAreaLabel({
+        lat: parsedLatVal,
+        lng: parsedLngVal,
+        address: pinnedResolvedAddress || (!hasUserTypedAddressRef.current ? addressText : null),
+      })
+    : '';
+
+  const applyPinnedCoordinates = (
+    nextLat: number,
+    nextLng: number,
+    addrCandidate?: string,
+    options?: { forceSyncMap?: boolean; markConfirmed?: boolean }
+  ) => {
+    hasCoordinatesRef.current = true;
+    const fixedLat = nextLat.toFixed(6);
+    const fixedLng = nextLng.toFixed(6);
+    setLat(fixedLat);
+    setLng(fixedLng);
+    if (options?.forceSyncMap) {
+      setMapSyncVersion((v) => v + 1);
     }
-    setIsPinConfirmed(true);
+    if (typeof options?.markConfirmed === 'boolean') {
+      setIsPinConfirmed(options.markConfirmed);
+    }
+
+    const cleanCandidate =
+      addrCandidate && !isCoordOnlyText(addrCandidate) ? addrCandidate.trim() : '';
+    if (cleanCandidate) {
+      setPinnedResolvedAddress(cleanCandidate);
+      if (!hasUserTypedAddressRef.current || !addressText.trim()) {
+        setAddressText(cleanCandidate);
+      }
+    }
+
+    const seq = ++pinGeocodeSeqRef.current;
+    reverseGeocodeThai(nextLat, nextLng)
+      .then((nativeOrOsmAddr) => {
+        if (seq !== pinGeocodeSeqRef.current) return;
+        const cleanGeo =
+          nativeOrOsmAddr && !isCoordOnlyText(nativeOrOsmAddr) ? nativeOrOsmAddr.trim() : '';
+        if (!cleanGeo) return;
+        // Prefer richer administrative string (with Tambon/Amphoe/Province)
+        setPinnedResolvedAddress((prev) => {
+          if (!prev) return cleanGeo;
+          if (cleanCandidate && !cleanGeo.includes(cleanCandidate) && cleanCandidate.length < 36) {
+            return `${cleanCandidate}, ${cleanGeo}`;
+          }
+          return cleanGeo.length >= prev.length ? cleanGeo : prev;
+        });
+        if (!hasUserTypedAddressRef.current) {
+          setAddressText((prev) => {
+            if (!prev.trim() || isCoordOnlyText(prev)) return cleanGeo;
+            if (cleanCandidate && !cleanGeo.includes(cleanCandidate) && cleanCandidate.length < 36) {
+              return `${cleanCandidate}, ${cleanGeo}`;
+            }
+            return cleanGeo;
+          });
+        }
+      })
+      .catch(() => {});
   };
 
   // Section 4: Bank Account for Payouts
@@ -272,13 +343,22 @@ export default function MerchantRegisterScreen() {
           if (mpRow.category) setCategory((prev) => prev || String(mpRow.category));
           if (mpRow.description) setDescription((prev) => prev || String(mpRow.description));
           if (Number(mpRow.prep_time_min) > 0) setPrepTimeMin(Number(mpRow.prep_time_min));
-          if (mpRow.address_text) setAddressText((prev) => prev || String(mpRow.address_text));
-          if (Number.isFinite(Number(mpRow.lat)) && Number(mpRow.lat) !== 0) {
-            setLat(String(mpRow.lat));
+          if (mpRow.address_text) {
+            hasUserTypedAddressRef.current = true;
+            setAddressText((prev) => prev || String(mpRow.address_text));
+            setPinnedResolvedAddress((prev) => prev || String(mpRow.address_text));
           }
-          if (Number.isFinite(Number(mpRow.lng)) && Number(mpRow.lng) !== 0) {
+          if (
+            Number.isFinite(Number(mpRow.lat)) &&
+            Number(mpRow.lat) !== 0 &&
+            Number.isFinite(Number(mpRow.lng)) &&
+            Number(mpRow.lng) !== 0
+          ) {
+            hasCoordinatesRef.current = true;
+            setLat(String(mpRow.lat));
             setLng(String(mpRow.lng));
             setIsPinConfirmed(true);
+            setMapSyncVersion((v) => v + 1);
           }
           if (mpRow.bank_name) setSelectedBank(String(mpRow.bank_name));
           if (mpRow.bank_account) setBankAccount((prev) => prev || String(mpRow.bank_account));
@@ -348,12 +428,11 @@ export default function MerchantRegisterScreen() {
     let active = true;
     getFreshDeviceGps()
       .then((fresh) => {
-        if (!active || !fresh?.coords) return;
-        setLat((prev) => (prev.trim() ? prev : fresh.coords.lat.toFixed(6)));
-        setLng((prev) => (prev.trim() ? prev : fresh.coords.lng.toFixed(6)));
-        if (fresh.locationName) {
-          setAddressText((prev) => (prev.trim() ? prev : fresh.locationName));
-        }
+        if (!active || !fresh?.coords || hasCoordinatesRef.current) return;
+        applyPinnedCoordinates(fresh.coords.lat, fresh.coords.lng, fresh.locationName, {
+          forceSyncMap: true,
+          markConfirmed: false,
+        });
       })
       .catch(() => {});
     return () => {
@@ -367,21 +446,27 @@ export default function MerchantRegisterScreen() {
       setFetchingGps(true);
       const fresh = await getFreshDeviceGps();
       if (fresh?.coords) {
-        setLat(fresh.coords.lat.toFixed(6));
-        setLng(fresh.coords.lng.toFixed(6));
-        if (fresh.locationName) {
-          setAddressText(fresh.locationName);
-        }
-        setIsPinConfirmed(true);
+        hasUserTypedAddressRef.current = false;
+        applyPinnedCoordinates(fresh.coords.lat, fresh.coords.lng, fresh.locationName, {
+          forceSyncMap: true,
+          markConfirmed: true,
+        });
+        const areaName = formatResolvedThaiAreaLabel({
+          lat: fresh.coords.lat,
+          lng: fresh.coords.lng,
+          address: fresh.locationName,
+        });
         showAlert(
-          'พิกัดอัปเดตเรียบร้อย',
-          `ดึงพิกัด GPS: ${fresh.coords.lat.toFixed(4)}, ${fresh.coords.lng.toFixed(4)} สำเร็จ`
+          'จับพิกัด GPS ปัจจุบันสำเร็จ',
+          `พิกัด: ${fresh.coords.lat.toFixed(5)}, ${fresh.coords.lng.toFixed(5)}${
+            areaName ? `\nพื้นที่ตามหมุด: ${areaName}` : ''
+          }${fresh.locationName ? `\nที่อยู่: ${fresh.locationName}` : ''}`
         );
       } else {
-        showAlert('ข้อผิดพลาด', 'ไม่สามารถดึงพิกัดได้ กรุณาเปิดระบบระบุตำแหน่ง GPS');
+        showAlert('ข้อผิดพลาด', 'ไม่สามารถดึงพิกัดได้ กรุณาเปิดระบบระบุตำแหน่ง GPS หรือแตะปักหมุดบนแผนที่');
       }
     } catch {
-      showAlert('ข้อผิดพลาด', 'ไม่สามารถดึงพิกัดได้ กรุณาเปิดระบบระบุตำแหน่ง GPS');
+      showAlert('ข้อผิดพลาด', 'ไม่สามารถดึงพิกัดได้ กรุณาเปิดระบบระบุตำแหน่ง GPS หรือแตะปักหมุดบนแผนที่');
     } finally {
       setFetchingGps(false);
     }
@@ -660,6 +745,7 @@ export default function MerchantRegisterScreen() {
           contentContainerStyle={[styles.scrollContent, { paddingBottom: sheetBottomPad }]}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
+          scrollEnabled={!mapTouchActive}
         >
           {/* Hero Banner */}
           <View style={styles.heroBanner}>
@@ -1016,7 +1102,7 @@ export default function MerchantRegisterScreen() {
                 style={styles.input}
                 placeholder={
                   businessType === 'laundry'
-                    ? 'เช่น ร้านซักอบสะอาด ศรีธาตุ หรือ พี่สมชาย @ ตู้ซัก 24 ชม.'
+                    ? 'เช่น ร้านซักอบสะอาด หรือ พี่สมชาย @ ตู้ซัก 24 ชม.'
                     : 'เช่น ข้าวมันไก่ตอน สูตรโกฮับ (สาขา 1)'
                 }
                 placeholderTextColor="#94A3B8"
@@ -1184,21 +1270,28 @@ export default function MerchantRegisterScreen() {
                 ที่อยู่ร้านค้าอย่างละเอียด <Text style={styles.req}>*</Text>
               </Text>
               <TextInput
-                style={[styles.input, { height: 60, textAlignVertical: 'top', paddingTop: 8 }]}
-                placeholder="เช่น บ้านเลขที่ 128/4 ต.ศรีธาตุ อ.ศรีธาตุ จ.อุดรธานี"
+                style={[styles.input, { height: 64, textAlignVertical: 'top', paddingTop: 8 }]}
+                placeholder="เช่น บ้านเลขที่ 128/4 หมู่ 3 ถนน... ตำบล... อำเภอ... จังหวัด..."
                 placeholderTextColor="#94A3B8"
                 multiline
                 value={addressText}
-                onChangeText={setAddressText}
+                onChangeText={(txt) => {
+                  hasUserTypedAddressRef.current = txt.trim().length > 0;
+                  setAddressText(txt);
+                }}
               />
             </View>
 
-            {/* GPS Coordinates with 1-click location button */}
+            {/* In-App Interactive Map Pin Picker & Dynamic Area Resolution */}
             <View style={styles.gpsCard}>
               <View style={styles.gpsTopRow}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.gpsTitle}>พิกัดแผนที่ & ตำแหน่งหน้าร้าน (Latitude, Longitude)</Text>
-                  <Text style={styles.gpsSub}>พิกัดจริงสำหรับการนำทางของไรเดอร์และคำนวณค่าส่ง</Text>
+                <View style={{ flex: 1, marginRight: 8 }}>
+                  <Text style={styles.gpsTitle}>
+                    ปักหมุดตำแหน่ง{businessType === 'laundry' ? 'ร้านซัก-อบผ้า' : 'หน้าร้าน'}ในแอป (GPS)
+                  </Text>
+                  <Text style={styles.gpsSub}>
+                    แตะหรือลากหมุดบนแผนที่ในแอปได้ทันที (สลับโหมด 🛰️ ดาวเทียม เพื่อดูหลังคาร้านได้)
+                  </Text>
                 </View>
                 <TouchableOpacity
                   style={styles.gpsFetchBtn}
@@ -1207,7 +1300,7 @@ export default function MerchantRegisterScreen() {
                   activeOpacity={0.8}
                 >
                   {fetchingGps ? (
-                    <ActivityIndicator size="small" color="#FFFFFF" />
+                    <ActivityIndicator size="small" color="#0F172A" />
                   ) : (
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
                       <TabIcon name="mapPin" color="#0F172A" size={13} />
@@ -1217,142 +1310,183 @@ export default function MerchantRegisterScreen() {
                 </TouchableOpacity>
               </View>
 
-              <View style={styles.rowInputs}>
-                <View style={[styles.inputGroup, { flex: 1, marginBottom: 0 }]}>
-                  <Text style={styles.gpsInputLabel}>Latitude (ละติจูด)</Text>
-                  <TextInput
-                    style={styles.gpsInput}
-                    value={lat}
-                    onChangeText={(v) => {
-                      setLat(v);
-                      setIsPinConfirmed(false);
-                    }}
-                    keyboardType="numeric"
-                    placeholder="เช่น 16.968800"
-                    placeholderTextColor="#94A3B8"
-                  />
-                </View>
-                <View style={[styles.inputGroup, { flex: 1, marginBottom: 0 }]}>
-                  <Text style={styles.gpsInputLabel}>Longitude (ลองจิจูด)</Text>
-                  <TextInput
-                    style={styles.gpsInput}
-                    value={lng}
-                    onChangeText={(v) => {
-                      setLng(v);
-                      setIsPinConfirmed(false);
-                    }}
-                    keyboardType="numeric"
-                    placeholder="เช่น 103.218500"
-                    placeholderTextColor="#94A3B8"
-                  />
-                </View>
-              </View>
-
-              {/* Launch District Quick Presets (Si That & Tha Khantho) */}
-              <View style={styles.presetsBox}>
-                <Text style={styles.presetsTitle}>📍 เลือกศูนย์กลางพื้นที่เปิดให้บริการด่วน (หรือกดใช้พิกัด GPS ปัจจุบัน):</Text>
-                <View style={styles.presetChipsWrap}>
-                  <TouchableOpacity
-                    style={styles.mapPresetChip}
-                    onPress={() =>
-                      applyLandmarkPreset(
-                        'อ.ศรีธาตุ จ.อุดรธานี',
-                        16.9688,
-                        103.2185,
-                        'ต.ศรีธาตุ อ.ศรีธาตุ จ.อุดรธานี'
-                      )
-                    }
-                    activeOpacity={0.8}
-                  >
-                    <Text style={styles.mapPresetChipText}>📍 อ.ศรีธาตุ จ.อุดรธานี</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={styles.mapPresetChip}
-                    onPress={() =>
-                      applyLandmarkPreset(
-                        'อ.ท่าคันโท จ.กาฬสินธุ์',
-                        16.9450,
-                        103.2380,
-                        'ต.ท่าคันโท อ.ท่าคันโท จ.กาฬสินธุ์'
-                      )
-                    }
-                    activeOpacity={0.8}
-                  >
-                    <Text style={styles.mapPresetChipText}>📍 อ.ท่าคันโท จ.กาฬสินธุ์</Text>
-                  </TouchableOpacity>
-                </View>
-              </View>
-
-              {/* Live Embedded Interactive Map Preview */}
+              {/* In-App Interactive Pin Picker (Never opens external Google Maps) */}
               <View style={styles.liveMapPreviewWrapper}>
                 <View style={styles.liveMapHeader}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
                     <TabIcon name="mapPin" color="#0F172A" size={14} />
-                    <Text style={styles.liveMapTitle}>แผนที่แสดงตำแหน่งหน้าร้านจริง (Google Maps):</Text>
+                    <Text style={styles.liveMapTitle} numberOfLines={1}>
+                      แตะหรือลากหมุดตรงจุดตั้งร้านจริง:
+                    </Text>
                   </View>
-                  <Text style={styles.liveMapCoords}>
-                    {parsedLat.toFixed(5)}, {parsedLng.toFixed(5)}
-                  </Text>
-                </View>
-                <DumriMapWebView
-                  key={`reg-map-${parsedLat}-${parsedLng}`}
-                  title="Store Registration Map Pin"
-                  uri={`https://maps.google.com/maps?q=${parsedLat},${parsedLng}&z=17&output=embed`}
-                  style={{
-                    width: '100%',
-                    height: 220,
-                    borderRadius: 8,
-                    overflow: 'hidden',
-                  }}
-                />
-                {isPinConfirmed ? (
-                  <View style={styles.pinConfirmedInAppCard}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
-                        <View style={styles.checkIconWrap}>
-                          <TabIcon name="check" color="#000000" size={14} />
-                        </View>
-                        <View style={{ flex: 1 }}>
-                          <Text style={styles.pinConfirmedTitle}>
-                            ยืนยันตำแหน่งปักหมุดหน้าร้านค้าเรียบร้อยแล้ว
-                          </Text>
-                          <Text style={styles.pinConfirmedSub}>
-                            พิกัดที่บันทึก: {parsedLat.toFixed(5)}, {parsedLng.toFixed(5)} (ใช้คำนวณระยะทางจริง)
-                          </Text>
-                        </View>
-                      </View>
-                      <TouchableOpacity
-                        style={styles.reAdjustPinBtn}
-                        onPress={() => setIsPinConfirmed(false)}
-                        activeOpacity={0.8}
-                      >
-                        <Text style={styles.reAdjustPinBtnText}>แก้ไขหมุด</Text>
-                      </TouchableOpacity>
-                    </View>
-                  </View>
-                ) : (
                   <TouchableOpacity
-                    style={styles.confirmPinActionBtn}
-                    onPress={() => {
-                      if (!hasValidCoords) {
-                        setLat(SI_THAT_CENTER_LAT.toFixed(6));
-                        setLng(SI_THAT_CENTER_LNG.toFixed(6));
-                      }
-                      setIsPinConfirmed(true);
-                      showAlert(
-                        'ยืนยันตำแหน่งปักหมุดเรียบร้อย',
-                        `บันทึกพิกัดร้านค้า:\nละติจูด (Lat): ${parsedLat.toFixed(5)}\nลองจิจูด (Lng): ${parsedLng.toFixed(5)}\n\nไรเดอร์จะใช้ตำแหน่งนี้ในการนำทางมารับอาหารครับ`
-                      );
+                    style={{
+                      backgroundColor: '#0F172A',
+                      paddingHorizontal: 10,
+                      paddingVertical: 5,
+                      borderRadius: 8,
                     }}
-                    activeOpacity={0.8}
+                    onPress={() => setFullMapVisible(true)}
+                    activeOpacity={0.85}
                   >
-                    <Text style={styles.confirmPinActionBtnText}>
-                      📍 ยืนยันตำแหน่งปักหมุดนี้บนแผนที่
+                    <Text style={{ color: '#FACC15', fontSize: 11, fontWeight: '800' }}>
+                      ⛶ ขยายปักหมุดเต็มจอ
                     </Text>
                   </TouchableOpacity>
-                )}
+                </View>
+
+                <View
+                  onTouchStart={() => setMapTouchActive(true)}
+                  onTouchEnd={() => setMapTouchActive(false)}
+                  onTouchCancel={() => setMapTouchActive(false)}
+                >
+                  <CustomerGoogleMapPinPicker
+                    lat={parsedLat}
+                    lng={parsedLng}
+                    addressLabel={
+                      pinnedResolvedAddress ||
+                      shopName.trim() ||
+                      (businessType === 'laundry' ? 'หมุดร้านซัก-อบผ้าของคุณ' : 'หมุดหน้าร้านค้าของคุณ')
+                    }
+                    height={250}
+                    isPinConfirmed={isPinConfirmed}
+                    syncVersion={mapSyncVersion}
+                    showConfirmBar={true}
+                    isRefreshingGps={fetchingGps}
+                    confirmButtonLabel={
+                      businessType === 'laundry'
+                        ? 'ยืนยันหมุดร้านซัก-อบผ้านี้'
+                        : 'ยืนยันหมุดหน้าร้านค้านี้'
+                    }
+                    refreshGpsLabel="GPS ปัจจุบัน"
+                    pinLockedSubLabel="✓ ล็อกหมุดหน้าร้านแล้ว"
+                    onRequestGpsRefresh={handleUseCurrentLocation}
+                    onPinChange={(pin) => {
+                      const bestAddr = pin.fullAddressText || pin.addressText;
+                      applyPinnedCoordinates(pin.lat, pin.lng, bestAddr, {
+                        forceSyncMap: false,
+                        markConfirmed: Boolean(pin.isGpsRecenter),
+                      });
+                    }}
+                    onConfirmPin={(confirmed) => {
+                      const bestAddr = confirmed.fullAddressText || confirmed.addressText;
+                      applyPinnedCoordinates(confirmed.lat, confirmed.lng, bestAddr, {
+                        forceSyncMap: false,
+                        markConfirmed: true,
+                      });
+                    }}
+                  />
+                </View>
+
+                {/* Dynamic Area & Address Summary Computed from the Selected Pin */}
+                <View
+                  style={{
+                    marginTop: 10,
+                    backgroundColor: hasValidCoords ? '#F0FDF4' : '#F8FAFC',
+                    borderWidth: 1,
+                    borderColor: hasValidCoords ? '#86EFAC' : '#CBD5E1',
+                    borderRadius: 10,
+                    padding: 10,
+                    gap: 4,
+                  }}
+                >
+                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                    <Text style={{ fontSize: 12.5, fontWeight: '900', color: '#0F172A', flex: 1 }}>
+                      📍 พื้นที่ตามตำแหน่งหมุดที่เลือก:{' '}
+                      <Text style={{ color: hasValidCoords ? '#15803D' : '#64748B' }}>
+                        {hasValidCoords
+                          ? resolvedPinAreaLabel || 'กำลังถอดรหัสอำเภอ/จังหวัด...'
+                          : 'รอจับพิกัด GPS หรือแตะปักหมุดบนแผนที่'}
+                      </Text>
+                    </Text>
+                  </View>
+
+                  {hasValidCoords ? (
+                    <>
+                      <Text style={{ fontSize: 11.5, color: '#334155', lineHeight: 17 }}>
+                        ที่อยู่ตามหมุด:{' '}
+                        <Text style={{ fontWeight: '700', color: '#0F172A' }}>
+                          {pinnedResolvedAddress || resolvedPinAreaLabel || `${parsedLatVal.toFixed(6)}, ${parsedLngVal.toFixed(6)}`}
+                        </Text>
+                      </Text>
+                      <Text style={{ fontSize: 11, color: '#64748B', fontWeight: '600' }}>
+                        พิกัดหมุด: {parsedLatVal.toFixed(6)}, {parsedLngVal.toFixed(6)}
+                      </Text>
+
+                      {pinnedResolvedAddress &&
+                        addressText.trim() !== pinnedResolvedAddress.trim() && (
+                          <TouchableOpacity
+                            style={{
+                              marginTop: 6,
+                              alignSelf: 'flex-start',
+                              backgroundColor: '#FFFFFF',
+                              borderWidth: 1,
+                              borderColor: '#16A34A',
+                              borderRadius: 8,
+                              paddingHorizontal: 10,
+                              paddingVertical: 6,
+                            }}
+                            onPress={() => {
+                              hasUserTypedAddressRef.current = false;
+                              setAddressText(pinnedResolvedAddress);
+                            }}
+                            activeOpacity={0.8}
+                          >
+                            <Text style={{ fontSize: 11.5, fontWeight: '800', color: '#15803D' }}>
+                              ↻ ใช้ที่อยู่ตามหมุดนี้ใส่ช่องที่อยู่ร้านค้า
+                            </Text>
+                          </TouchableOpacity>
+                        )}
+                    </>
+                  ) : null}
+                </View>
+
+                {/* Coordinate Fine-Tune Inputs (Collapsed clean row below dynamic area card) */}
+                <View style={[styles.rowInputs, { marginTop: 10 }]}>
+                  <View style={[styles.inputGroup, { flex: 1, marginBottom: 0 }]}>
+                    <Text style={styles.gpsInputLabel}>Latitude (ละติจูด)</Text>
+                    <TextInput
+                      style={styles.gpsInput}
+                      value={lat}
+                      onChangeText={(v) => {
+                        setLat(v);
+                        setIsPinConfirmed(false);
+                        const nLat = parseFloat(v);
+                        const nLng = parseFloat(lng);
+                        if (Number.isFinite(nLat) && Number.isFinite(nLng) && Math.abs(nLat) <= 90 && Math.abs(nLng) <= 180) {
+                          setMapSyncVersion((s) => s + 1);
+                          applyPinnedCoordinates(nLat, nLng, undefined, { forceSyncMap: false, markConfirmed: false });
+                        }
+                      }}
+                      keyboardType="numeric"
+                      placeholder="ละติจูด"
+                      placeholderTextColor="#94A3B8"
+                    />
+                  </View>
+                  <View style={[styles.inputGroup, { flex: 1, marginBottom: 0 }]}>
+                    <Text style={styles.gpsInputLabel}>Longitude (ลองจิจูด)</Text>
+                    <TextInput
+                      style={styles.gpsInput}
+                      value={lng}
+                      onChangeText={(v) => {
+                        setLng(v);
+                        setIsPinConfirmed(false);
+                        const nLat = parseFloat(lat);
+                        const nLng = parseFloat(v);
+                        if (Number.isFinite(nLat) && Number.isFinite(nLng) && Math.abs(nLat) <= 90 && Math.abs(nLng) <= 180) {
+                          setMapSyncVersion((s) => s + 1);
+                          applyPinnedCoordinates(nLat, nLng, undefined, { forceSyncMap: false, markConfirmed: false });
+                        }
+                      }}
+                      keyboardType="numeric"
+                      placeholder="ลองจิจูด"
+                      placeholderTextColor="#94A3B8"
+                    />
+                  </View>
+                </View>
+
                 <Text style={styles.mapPinGuideNote}>
-                  💡 คำแนะนำ: ตรวจสอบให้หมุดสีแดงบนแผนที่ตรงกับอาคารหรือประตูทางเข้าร้านจริง เพื่อให้ไรเดอร์ขับมารับอาหารได้ถูกต้องรวดเร็ว ไม่หลงทาง
+                  💡 คำแนะนำ: แตะบนแผนที่ ลากปลายหมุด หรือกด "⛶ ขยายปักหมุดเต็มจอ" เพื่อวางหมุดตรงจุดตั้ง{businessType === 'laundry' ? 'ร้านซัก-อบผ้า/ตู้สะดวกซัก' : 'หน้าร้าน'}จริง ระบบจะดึงตำบล อำเภอ และจังหวัดตามหมุดให้อัตโนมัติครับ
                 </Text>
               </View>
             </View>
@@ -1890,6 +2024,133 @@ export default function MerchantRegisterScreen() {
         onClose={() => setHelpGuideVisible(false)}
         audience="merchant"
       />
+
+      {/* Full-Screen In-App Map Pin Picker Modal (Zero Scroll Interference) */}
+      <Modal
+        visible={fullMapVisible}
+        animationType="slide"
+        onRequestClose={() => setFullMapVisible(false)}
+      >
+        <SafeAreaView style={{ flex: 1, backgroundColor: '#FFFFFF' }}>
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              paddingHorizontal: 14,
+              paddingVertical: 12,
+              borderBottomWidth: 1,
+              borderBottomColor: '#E2E8F0',
+              backgroundColor: '#FFFFFF',
+            }}
+          >
+            <View style={{ flex: 1, marginRight: 8 }}>
+              <Text style={{ fontSize: 15.5, fontWeight: '900', color: '#0F172A' }}>
+                ปักหมุดตำแหน่ง{businessType === 'laundry' ? 'ร้านซัก-อบผ้า' : 'หน้าร้านค้า'}
+              </Text>
+              <Text style={{ fontSize: 11.5, color: '#64748B', marginTop: 2 }}>
+                แตะแผนที่หรือลากปลายหมุดให้ตรงจุดตั้งร้านจริง (กด 🛰️ ดาวเทียม มุมขวาล่างเพื่อดูหลังคาได้)
+              </Text>
+            </View>
+            <TouchableOpacity
+              onPress={() => setFullMapVisible(false)}
+              style={{
+                paddingHorizontal: 12,
+                paddingVertical: 7,
+                borderRadius: 8,
+                backgroundColor: '#F1F5F9',
+              }}
+            >
+              <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#0F172A' }}>✕ ปิด</Text>
+            </TouchableOpacity>
+          </View>
+
+          <View style={{ flex: 1, padding: 12 }}>
+            <CustomerGoogleMapPinPicker
+              lat={parsedLat}
+              lng={parsedLng}
+              addressLabel={
+                pinnedResolvedAddress ||
+                shopName.trim() ||
+                (businessType === 'laundry' ? 'หมุดร้านซัก-อบผ้าของคุณ' : 'หมุดหน้าร้านค้าของคุณ')
+              }
+              height={460}
+              isPinConfirmed={isPinConfirmed}
+              syncVersion={mapSyncVersion}
+              showConfirmBar={false}
+              isRefreshingGps={fetchingGps}
+              pinLockedSubLabel="✓ ล็อกหมุดหน้าร้านแล้ว"
+              onRequestGpsRefresh={handleUseCurrentLocation}
+              onPinChange={(pin) => {
+                const bestAddr = pin.fullAddressText || pin.addressText;
+                applyPinnedCoordinates(pin.lat, pin.lng, bestAddr, {
+                  forceSyncMap: false,
+                  markConfirmed: Boolean(pin.isGpsRecenter),
+                });
+              }}
+            />
+
+            <View
+              style={{
+                marginTop: 12,
+                backgroundColor: '#F8FAFC',
+                borderWidth: 1,
+                borderColor: '#CBD5E1',
+                borderRadius: 12,
+                padding: 12,
+                gap: 4,
+              }}
+            >
+              <Text style={{ fontSize: 13, fontWeight: '900', color: '#0F172A' }}>
+                📍 พื้นที่ตามหมุด:{' '}
+                <Text style={{ color: '#15803D' }}>
+                  {hasValidCoords
+                    ? resolvedPinAreaLabel || 'กำลังถอดรหัสอำเภอ/จังหวัด...'
+                    : 'แตะบนแผนที่เพื่อเลือกจุดปักหมุด'}
+                </Text>
+              </Text>
+              <Text style={{ fontSize: 12, color: '#334155' }} numberOfLines={2}>
+                {pinnedResolvedAddress || addressText || `${parsedLat.toFixed(6)}, ${parsedLng.toFixed(6)}`}
+              </Text>
+              <Text style={{ fontSize: 11, color: '#64748B', fontWeight: '600' }}>
+                พิกัด: {parsedLat.toFixed(6)}, {parsedLng.toFixed(6)}
+              </Text>
+            </View>
+
+            <TouchableOpacity
+              style={{
+                marginTop: 12,
+                backgroundColor: '#FACC15',
+                borderWidth: 1.5,
+                borderColor: '#CA8A04',
+                borderRadius: 12,
+                paddingVertical: 13,
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+              onPress={() => {
+                if (!hasValidCoords) {
+                  applyPinnedCoordinates(parsedLat, parsedLng, pinnedResolvedAddress, {
+                    forceSyncMap: true,
+                    markConfirmed: true,
+                  });
+                } else {
+                  setIsPinConfirmed(true);
+                  if (pinnedResolvedAddress && !hasUserTypedAddressRef.current) {
+                    setAddressText(pinnedResolvedAddress);
+                  }
+                }
+                setFullMapVisible(false);
+              }}
+              activeOpacity={0.85}
+            >
+              <Text style={{ fontSize: 14, fontWeight: '900', color: '#0F172A' }}>
+                ✅ ยืนยันตำแหน่งปักหมุดร้านนี้
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </SafeAreaView>
+      </Modal>
     </SafeAreaView>
   );
 }

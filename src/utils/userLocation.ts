@@ -180,7 +180,8 @@ export function formatCleanGeocodeParts(item: {
 }): string {
   const candidates = [
     item.street,
-    item.subregion || item.district,
+    item.district,
+    item.subregion || item.city,
     item.city,
     item.region,
   ]
@@ -191,12 +192,12 @@ export function formatCleanGeocodeParts(item: {
   for (const part of candidates) {
     const norm = part
       .toLowerCase()
-      .replace(/^(อำเภอ|อ\.|เขต|จังหวัด|จ\.)\s*/g, '')
+      .replace(/^(ตำบล|ต\.|แขวง|อำเภอ|อ\.|เขต|จังหวัด|จ\.)\s*/g, '')
       .trim();
-    if (!norm || seen.has(norm)) continue;
+    if (!norm || norm === 'thailand' || norm === 'ประเทศไทย' || seen.has(norm)) continue;
     seen.add(norm);
     unique.push(part);
-    if (unique.length >= 3) break;
+    if (unique.length >= 4) break;
   }
   return unique.join(', ');
 }

@@ -33,6 +33,7 @@ import { isMaskedNationalId } from '../../src/utils/kycStoragePath';
 import { VehicleSelectAutocomplete } from '../../src/components/VehicleSelectAutocomplete';
 import { PartnerHelpGuideModal } from '../../src/components/PartnerHelpGuideModal';
 import { getSignupClaimHighlights } from '../../src/constants/partnerHelpGuide';
+import { resolveGeographyFromInput } from '../../src/constants/thaiGeography';
 import { isRoleAllowedInCurrentApp } from '../../src/config/appVariant';
 
 export interface BankOption {
@@ -70,19 +71,37 @@ const DELIVERY_ZONES = [
 ];
 
 /**
- * Match closest delivery zone based on GPS coordinates
+ * Match actual Thai district & province across all 77 provinces / 930 districts based on GPS coordinates
  */
-export function matchZoneFromGps(lat: number, lng: number): { id: number; name: string } {
-  // Tha Khan Tho: 16.9405, 103.2458
-  // Si That: 17.0653, 103.1189
-  const distThaKhanTho = Math.pow(lat - 16.9405, 2) + Math.pow(lng - 103.2458, 2);
-  const distSiThat = Math.pow(lat - 17.0653, 2) + Math.pow(lng - 103.1189, 2);
-
-  if (distSiThat < distThaKhanTho) {
-    return { id: 3, name: 'โซนศรีธาตุ' };
-  } else {
-    return { id: 2, name: 'โซนท่าคันโท' };
+export function matchZoneFromGps(lat: number, lng: number, addressHint?: string): { id: number | null; name: string } {
+  const geo = resolveGeographyFromInput({
+    lat,
+    lng,
+    address: addressHint || null,
+  });
+  if (geo.district_name || geo.province_name) {
+    const isBkk = geo.province_code === '10' || geo.province_name === 'กรุงเทพมหานคร';
+    const distPart = geo.district_name
+      ? isBkk
+        ? geo.district_name.startsWith('เขต')
+          ? geo.district_name
+          : `เขต${geo.district_name}`
+        : `อ.${geo.district_name}`
+      : '';
+    const provPart = geo.province_name
+      ? isBkk
+        ? 'กรุงเทพมหานคร'
+        : `จ.${geo.province_name}`
+      : '';
+    return {
+      id: geo.zone_id ?? null,
+      name: [distPart, provPart].filter(Boolean).join(' '),
+    };
   }
+  return {
+    id: null,
+    name: `${lat.toFixed(5)}, ${lng.toFixed(5)}`,
+  };
 }
 
 export default function RiderRegisterScreen() {
@@ -187,7 +206,7 @@ export default function RiderRegisterScreen() {
   const [vehicleType, setVehicleType] = useState<'motorcycle' | 'car' | 'dual'>('motorcycle');
   const [vehiclePlate, setVehiclePlate] = useState('');
   const [vehicleModel, setVehicleModel] = useState('');
-  const [zoneId, setZoneId] = useState(2);
+  const [zoneId, setZoneId] = useState<number | null>(null);
   const [vehiclePhoto, setVehiclePhoto] = useState<string | null>(null);
 
   // Dual Vehicle states (มีรถทั้ง 2 คัน — start empty, zero mock pre-fills)
@@ -313,10 +332,11 @@ export default function RiderRegisterScreen() {
       setFetchingGps(true);
       const loc = await detectCurrentLocation();
       if (loc && loc.coords) {
+        const resolvedAddr = loc.locationName || `${loc.coords.lat.toFixed(5)}, ${loc.coords.lng.toFixed(5)}`;
         setGpsLat(loc.coords.lat.toFixed(6));
         setGpsLng(loc.coords.lng.toFixed(6));
-        setGpsAddress(loc.locationName || `${loc.coords.lat.toFixed(5)}, ${loc.coords.lng.toFixed(5)}`);
-        const matched = matchZoneFromGps(loc.coords.lat, loc.coords.lng);
+        setGpsAddress(resolvedAddr);
+        const matched = matchZoneFromGps(loc.coords.lat, loc.coords.lng, resolvedAddr);
         setZoneId(matched.id);
         setDetectedZoneName(matched.name);
         setGpsDetected(true);
@@ -331,19 +351,19 @@ export default function RiderRegisterScreen() {
   const handleRefreshGpsManual = async () => {
     try {
       setFetchingGps(true);
-      const loc = await detectCurrentLocation();
+      const loc = await detectCurrentLocation(true);
       if (loc && loc.coords) {
         setGpsLat(loc.coords.lat.toFixed(6));
         setGpsLng(loc.coords.lng.toFixed(6));
         const resolvedAddr = loc.locationName || `${loc.coords.lat.toFixed(5)}, ${loc.coords.lng.toFixed(5)}`;
         setGpsAddress(resolvedAddr);
-        const matched = matchZoneFromGps(loc.coords.lat, loc.coords.lng);
+        const matched = matchZoneFromGps(loc.coords.lat, loc.coords.lng, resolvedAddr);
         setZoneId(matched.id);
         setDetectedZoneName(matched.name);
         setGpsDetected(true);
         showAlert(
           'ตรวจจับพิกัด GPS สำเร็จ',
-          `พิกัด: ${loc.coords.lat.toFixed(4)}, ${loc.coords.lng.toFixed(4)}\nตำแหน่ง: ${resolvedAddr}\nระบบเลือกแนะนำ "${matched.name}" ให้โดยอัตโนมัติ (สามารถแตะเปลี่ยนโซนได้ตามต้องการ)`
+          `พิกัด: ${loc.coords.lat.toFixed(4)}, ${loc.coords.lng.toFixed(4)}\nตำแหน่ง: ${resolvedAddr}\nพื้นที่ตามพิกัด: ${matched.name} (วิ่งรับงานได้ทุกโซนทั่วประเทศ)`
         );
       }
     } catch {
