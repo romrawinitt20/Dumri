@@ -21,7 +21,12 @@ import {
   upsertSpecialAddress,
   type Address,
 } from '../src/services/addressService';
-import { quoteOrder, placeOrder, type OrderQuote } from '../src/services/orderService';
+import {
+  quoteOrder,
+  placeOrder,
+  placeMultiShopBundleOrder,
+  type OrderQuote,
+} from '../src/services/orderService';
 import {
   PlatformSecurityGuard,
 } from '../src/services/platformSecurityGuard';
@@ -56,6 +61,15 @@ import { CleanLineIcon, ServiceTileSvgIcon } from '../src/components/CustomerGra
 import { CustomerGoogleMapPinPicker } from '../src/components/CustomerGoogleMapPinPicker';
 import { CompactSelectDropdown } from '../src/components/CompactSelectDropdown';
 import {
+  MultiShopAddOnBanner,
+  MultiShopAddOnModal,
+} from '../src/components/MultiShopAddOnModal';
+import {
+  calculateMultiShopBundlePricing,
+  MAX_INTER_SHOP_RADIUS_KM,
+  type BundleShopCoordinateInput,
+} from '../src/utils/multiShopBundle';
+import {
   MerchantHoursService,
   type MerchantDaySchedule,
 } from '../src/services/merchantHoursService';
@@ -80,7 +94,12 @@ export default function CustomerCheckoutScreen() {
     subtotal,
     merchantId,
     merchantName,
+    shopBuckets,
+    shopCount,
+    isMultiShop,
+    setCartMerchant,
     toDBPayload,
+    toBundleDBPayload,
     clearCart,
     deliveryMode,
     setDeliveryMode,
@@ -100,6 +119,10 @@ export default function CustomerCheckoutScreen() {
 
   const [showAddressModal, setShowAddressModal] = useState(false);
   const [showPaymentModal, setShowPaymentModal] = useState(false);
+  const [showMultiShopModal, setShowMultiShopModal] = useState(false);
+  const [multiCoordsMap, setMultiCoordsMap] = useState<Record<number, { lat: number; lng: number }>>({});
+  const [multiPromosMap, setMultiPromosMap] = useState<Record<number, StorePromotion[]>>({});
+  const [multiVatMap, setMultiVatMap] = useState<Record<number, MerchantVatConfig>>({});
 
   const [newLabel, setNewLabel] = useState('บ้าน / ที่พัก');
   const [newAddressText, setNewAddressText] = useState('');
@@ -199,23 +222,107 @@ export default function CustomerCheckoutScreen() {
     }
   }, [merchantId]);
 
+  useEffect(() => {
+    if (!isMultiShop || shopBuckets.length < 2) return;
+    let alive = true;
+    (async () => {
+      const nextCoords: Record<number, { lat: number; lng: number }> = {};
+      const nextPromos: Record<number, StorePromotion[]> = {};
+      const nextVat: Record<number, MerchantVatConfig> = {};
+      await Promise.all(
+        shopBuckets.map(async (b) => {
+          const [c, p, v] = await Promise.all([
+            MerchantProfileService.getMerchantCoordinates(b.merchantId).catch(
+              () => LAUNCH_HUB_COORDINATES.siThat
+            ),
+            PromotionService.getActivePromotions(b.merchantId).catch(() => []),
+            MerchantProfileService.getMerchantVatConfig(b.merchantId).catch(
+              () => DEFAULT_MERCHANT_VAT_CONFIG
+            ),
+          ]);
+          nextCoords[b.merchantId] = c;
+          nextPromos[b.merchantId] = p;
+          nextVat[b.merchantId] = v;
+        })
+      );
+      if (alive) {
+        setMultiCoordsMap(nextCoords);
+        setMultiPromosMap(nextPromos);
+        setMultiVatMap(nextVat);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [isMultiShop, shopBuckets]);
+
   // Auto-apply best merchant-funded promotion (mirrors server fn_place_food_order_v2; no promo codes per Rule #30)
   const promoResult = PromotionService.calculateDiscount({
     subtotal,
     items,
     promotions: shopPromos,
   });
-  const discountAmount = promoResult.discountAmount;
-  const appliedPromotion = promoResult.appliedPromotion;
-  const freeGiftText = promoResult.freeGiftText;
-  const netSubtotal = promoResult.netSubtotal;
 
   const safeLiveLat = Number.isFinite(liveUserCoords?.lat) ? liveUserCoords.lat : LAUNCH_HUB_COORDINATES.siThat.lat;
   const safeLiveLng = Number.isFinite(liveUserCoords?.lng) ? liveUserCoords.lng : LAUNCH_HUB_COORDINATES.siThat.lng;
   const userLat = typeof selectedAddress?.lat === 'number' && Number.isFinite(selectedAddress.lat) ? selectedAddress.lat : safeLiveLat;
   const userLng = typeof selectedAddress?.lng === 'number' && Number.isFinite(selectedAddress.lng) ? selectedAddress.lng : safeLiveLng;
 
-  const isPickup = deliveryMode === 'pickup';
+  const multiBundleCalc = React.useMemo(() => {
+    if (!isMultiShop || shopBuckets.length < 2) return null;
+    const coordInputs: BundleShopCoordinateInput[] = shopBuckets.map((b) => {
+      const c =
+        multiCoordsMap[b.merchantId] ||
+        MerchantProfileService.getCachedMerchantCoordinates(b.merchantId) ||
+        LAUNCH_HUB_COORDINATES.siThat;
+      return {
+        merchantId: b.merchantId,
+        merchantName: b.merchantName,
+        lat: c.lat,
+        lng: c.lng,
+      };
+    });
+    const bundleQuote = calculateMultiShopBundlePricing(
+      coordInputs,
+      { lat: userLat, lng: userLng },
+      'delivery'
+    );
+    let totalDiscount = 0;
+    let totalVat = 0;
+    let totalFoodWithVat = 0;
+    for (const b of shopBuckets) {
+      const pr = PromotionService.calculateDiscount({
+        subtotal: b.subtotal,
+        items: b.items,
+        promotions: multiPromosMap[b.merchantId] || [],
+      });
+      totalDiscount = Number((totalDiscount + pr.discountAmount).toFixed(2));
+      const vc = calculateFoodVat(
+        pr.netSubtotal,
+        multiVatMap[b.merchantId] || DEFAULT_MERCHANT_VAT_CONFIG
+      );
+      totalVat = Number((totalVat + vc.vatAmount).toFixed(2));
+      totalFoodWithVat = Number((totalFoodWithVat + vc.foodTotalWithVat).toFixed(2));
+    }
+    return {
+      bundleQuote,
+      totalDiscount,
+      totalVat,
+      totalFoodWithVat,
+      grandTotal: Number(
+        (totalFoodWithVat + bundleQuote.totalDeliveryFee + bundleQuote.platformFee).toFixed(2)
+      ),
+    };
+  }, [isMultiShop, shopBuckets, multiCoordsMap, multiPromosMap, multiVatMap, userLat, userLng]);
+
+  const discountAmount = multiBundleCalc ? multiBundleCalc.totalDiscount : promoResult.discountAmount;
+  const appliedPromotion = isMultiShop ? null : promoResult.appliedPromotion;
+  const freeGiftText = isMultiShop ? null : promoResult.freeGiftText;
+  const netSubtotal = multiBundleCalc
+    ? Number(Math.max(0, subtotal - multiBundleCalc.totalDiscount).toFixed(2))
+    : promoResult.netSubtotal;
+
+  const isPickup = !isMultiShop && deliveryMode === 'pickup';
   const distQuote = resolveFoodDeliveryDistanceAndFee(
     shopCoords,
     { lat: userLat, lng: userLng },
@@ -227,24 +334,52 @@ export default function CustomerCheckoutScreen() {
   const vatBreakdown = calculateFoodVat(netSubtotal, merchantVat);
   const hasPromoDiscount = discountAmount > 0;
   const effectiveVatMode = quote?.vat_mode ?? vatBreakdown.vatMode;
-  const displayVatEnabled = Boolean(
-    (hasPromoDiscount ? vatBreakdown.vatEnabled : (quote?.vat_enabled ?? vatBreakdown.vatEnabled)) &&
-      Number(hasPromoDiscount ? vatBreakdown.vatAmount : (quote?.vat_amount ?? vatBreakdown.vatAmount)) > 0
-  );
+  const displayVatEnabled = multiBundleCalc
+    ? multiBundleCalc.totalVat > 0
+    : Boolean(
+        (hasPromoDiscount ? vatBreakdown.vatEnabled : (quote?.vat_enabled ?? vatBreakdown.vatEnabled)) &&
+          Number(hasPromoDiscount ? vatBreakdown.vatAmount : (quote?.vat_amount ?? vatBreakdown.vatAmount)) > 0
+      );
   const displayVatRate = hasPromoDiscount ? vatBreakdown.vatRate : (quote?.vat_rate ?? vatBreakdown.vatRate);
-  const displayVatAmount = displayVatEnabled
+  const displayVatAmount = multiBundleCalc
+    ? multiBundleCalc.totalVat
+    : displayVatEnabled
     ? Number(hasPromoDiscount ? vatBreakdown.vatAmount : (quote?.vat_amount ?? vatBreakdown.vatAmount))
     : 0;
-  const displayFoodTotalWithVat =
-    displayVatEnabled && effectiveVatMode === 'exclusive'
-      ? Number((netSubtotal + displayVatAmount).toFixed(2))
-      : netSubtotal;
+  const displayFoodTotalWithVat = multiBundleCalc
+    ? multiBundleCalc.totalFoodWithVat
+    : displayVatEnabled && effectiveVatMode === 'exclusive'
+    ? Number((netSubtotal + displayVatAmount).toFixed(2))
+    : netSubtotal;
   const platformFee = calculatePlatformFee(vatBreakdown.preVatAmount);
-  const displayDistanceKm = isPickup ? 0 : (quote ? quote.distance_km : distanceKm);
-  const displayDeliveryFee = isPickup ? 0 : (quote ? quote.delivery_fee : deliveryFee);
-  const isOutOfRange = !isPickup && displayDistanceKm > MAX_FOOD_DELIVERY_DISTANCE_KM;
-  const displayPlatformFee = hasPromoDiscount ? platformFee : (quote ? quote.platform_fee : platformFee);
-  const estimatedTotal = Number((displayFoodTotalWithVat + displayDeliveryFee + displayPlatformFee).toFixed(2));
+  const displayDistanceKm = isPickup
+    ? 0
+    : multiBundleCalc
+    ? multiBundleCalc.bundleQuote.baseDistanceKm
+    : quote
+    ? quote.distance_km
+    : distanceKm;
+  const displayDeliveryFee = isPickup
+    ? 0
+    : multiBundleCalc
+    ? multiBundleCalc.bundleQuote.totalDeliveryFee
+    : quote
+    ? quote.delivery_fee
+    : deliveryFee;
+  const isInterShopOutOfRange = Boolean(multiBundleCalc?.bundleQuote.hasInterShopOutOfRange);
+  const isOutOfRange = multiBundleCalc
+    ? multiBundleCalc.bundleQuote.hasCustomerOutOfRange || isInterShopOutOfRange
+    : !isPickup && displayDistanceKm > MAX_FOOD_DELIVERY_DISTANCE_KM;
+  const displayPlatformFee = multiBundleCalc
+    ? multiBundleCalc.bundleQuote.platformFee
+    : hasPromoDiscount
+    ? platformFee
+    : quote
+    ? quote.platform_fee
+    : platformFee;
+  const estimatedTotal = multiBundleCalc
+    ? multiBundleCalc.grandTotal
+    : Number((displayFoodTotalWithVat + displayDeliveryFee + displayPlatformFee).toFixed(2));
   const isOverCashLimit = estimatedTotal > 500;
 
   useEffect(() => {
@@ -525,6 +660,16 @@ export default function CustomerCheckoutScreen() {
       return;
     }
     if (isOutOfRange) {
+      if (isInterShopOutOfRange) {
+        showAlert(
+          tr(`ร้านค้าอยู่ห่างกันเกิน ${MAX_INTER_SHOP_RADIUS_KM} กม.`, `Stores Exceed ${MAX_INTER_SHOP_RADIUS_KM} km Radius`),
+          tr(
+            `การสั่งพ่วงหลายร้านจำกัดระยะห่างระหว่างร้านไม่เกิน ${MAX_INTER_SHOP_RADIUS_KM} กม. กรุณากลับไปที่ตะกร้าเพื่อลบร้านที่อยู่ไกลออกก่อนครับ`,
+            `Multi-shop bundles require stores to be within ${MAX_INTER_SHOP_RADIUS_KM} km of each other.`
+          )
+        );
+        return;
+      }
       showAlert(
         tr('อยู่นอกพื้นที่ให้บริการของร้าน (เกิน 25 กม.)', 'Outside Delivery Range (> 25 km)'),
         tr(
@@ -580,23 +725,38 @@ export default function CustomerCheckoutScreen() {
       setSubmittingOrder(true);
       const cutleryPrefix = requestCutlery ? '[ขอรับช้อนส้อม]' : '[ไม่รับช้อนส้อม]';
       const composedOrderNote = [cutleryPrefix, orderNote.trim()].filter(Boolean).join(' ');
-      const orderId = await placeOrder(
-        activeMerchantId,
-        activeAddress?.id ?? 999999,
-        toDBPayload(),
-        effectivePaymentMethod,
-        composedOrderNote || undefined,
-        deliveryMode,
-        {
-          discountAmount,
-          merchantName: merchantName || undefined,
+      let orderId: number;
+      if (isMultiShop && shopBuckets.length >= 2) {
+        const bundleRes = await placeMultiShopBundleOrder({
+          shops: toBundleDBPayload(composedOrderNote || undefined),
+          addressId: activeAddress?.id ?? 999999,
+          paymentMethod: effectivePaymentMethod,
+          note: composedOrderNote || undefined,
           customerCoords: { lat: userLat, lng: userLng },
           dropAddress: activeAddress?.address_text || liveUserLocName || undefined,
           dropDetail: resolvedDropDetail,
           contactPhone: resolvedContactPhone,
-          scheduledFor: orderScheduleMode === 'scheduled' ? scheduledForIso : null,
-        }
-      );
+        });
+        orderId = bundleRes.primaryOrderId;
+      } else {
+        orderId = await placeOrder(
+          activeMerchantId,
+          activeAddress?.id ?? 999999,
+          toDBPayload(),
+          effectivePaymentMethod,
+          composedOrderNote || undefined,
+          deliveryMode,
+          {
+            discountAmount,
+            merchantName: merchantName || undefined,
+            customerCoords: { lat: userLat, lng: userLng },
+            dropAddress: activeAddress?.address_text || liveUserLocName || undefined,
+            dropDetail: resolvedDropDetail,
+            contactPhone: resolvedContactPhone,
+            scheduledFor: orderScheduleMode === 'scheduled' ? scheduledForIso : null,
+          }
+        );
+      }
 
       // v7.41: redeem DUMRI Coins BEFORE navigating to the order / QR screen (PromptPay only).
       if (useCoin && effectivePaymentMethod !== 'cash' && maxCoinsUsable > 0 && orderId) {
@@ -653,6 +813,15 @@ export default function CustomerCheckoutScreen() {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
+        {/* Multi-Shop Add-On Banner (Order up to 5 open shops in one delivery!) */}
+        {!isPickup && orderScheduleMode === 'now' && (
+          <MultiShopAddOnBanner
+            onPressAddShop={() => setShowMultiShopModal(true)}
+            onPressSelectExistingShop={(mid) => router.push(`/shop?id=${mid}` as any)}
+            compact
+          />
+        )}
+
         {/* Delivery Mode Toggle: Delivery vs Pick-up */}
         <View style={styles.deliveryModeToggleRow}>
           <TouchableOpacity
@@ -1280,6 +1449,11 @@ export default function CustomerCheckoutScreen() {
             <Text style={styles.summaryLabel}>
               {isPickup
                 ? tr('ค่าจัดส่ง (รับเองที่ร้าน ฟรีค่าส่ง)', 'Delivery Fee (Self Pick-up Free)')
+                : multiBundleCalc
+                ? tr(
+                    `ค่าจัดส่งรวม ${shopCount} ร้าน (ไรเดอร์รับ 100%)`,
+                    `Multi-Shop Delivery (${shopCount} stores • 100% to rider)`
+                  )
                 : tr(`ค่าจัดส่ง (${displayDistanceKm} กม.)`, `Delivery Fee (${displayDistanceKm} km)`)}
             </Text>
             <Text
@@ -1291,6 +1465,36 @@ export default function CustomerCheckoutScreen() {
               {isPickup ? tr('ฟรี ฿0', 'Free ฿0') : `฿${displayDeliveryFee}`}
             </Text>
           </View>
+
+          {multiBundleCalc && (
+            <View
+              style={{
+                backgroundColor: '#F8FAFC',
+                borderRadius: 10,
+                padding: 10,
+                marginVertical: 4,
+                borderWidth: 1,
+                borderColor: '#E2E8F0',
+                gap: 4,
+              }}
+            >
+              {multiBundleCalc.bundleQuote.orderedStops.map((st) => (
+                <View
+                  key={`chk-stop-${st.merchantId}`}
+                  style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8 }}
+                >
+                  <Text style={{ flex: 1, fontSize: 11.5, color: '#475569' }} numberOfLines={1}>
+                    {st.sequence === 1
+                      ? `1. ${st.merchantName} (ค่าส่งหลัก ${multiBundleCalc.bundleQuote.baseDistanceKm} กม.)`
+                      : `${st.sequence}. แวะ ${st.merchantName} (ห่าง ${st.hopDistanceKm} กม.)`}
+                  </Text>
+                  <Text style={{ fontSize: 11.5, color: '#0F172A', ...makeFontStyle('700') }}>
+                    {st.sequence === 1 ? `฿${st.deliveryFeeShare}` : `+฿${st.hopFee}`}
+                  </Text>
+                </View>
+              ))}
+            </View>
+          )}
 
           {displayPlatformFee > 0 && (
             <View style={styles.summaryRow}>
@@ -1586,6 +1790,17 @@ export default function CustomerCheckoutScreen() {
           </View>
         </View>
       </Modal>
+      {/* Multi-Shop Add-On Picker Modal */}
+      <MultiShopAddOnModal
+        visible={showMultiShopModal}
+        onClose={() => setShowMultiShopModal(false)}
+        anchorCoords={shopCoords}
+        onSelectShop={(targetMid, targetShopName) => {
+          setShowMultiShopModal(false);
+          setCartMerchant(targetMid, targetShopName);
+          router.push(`/shop?id=${targetMid}` as any);
+        }}
+      />
     </SafeAreaView>
   );
 }

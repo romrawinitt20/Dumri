@@ -105,6 +105,26 @@ export default function RiderWalletScreen() {
   const [transferAmount, setTransferAmount] = useState('');
   const [transferring, setTransferring] = useState(false);
 
+  // v7.48 Live DB Rider Bonus Wallet (Month-end Bank Payout OR Instant 0฿ Prepaid Cash-Job Credit Conversion)
+  const [bonusWallet, setBonusWallet] = useState<{
+    total_earned: number;
+    converted_to_credit: number;
+    paid_monthly: number;
+    available_balance: number;
+    qualifying_single_count: number;
+    unpaired_single_count: number;
+    multishop_jobs_count: number;
+    events: Array<{
+      id: number;
+      event_type: string;
+      amount: number;
+      balance_after: number;
+      description: string;
+      created_at: string;
+    }>;
+  } | null>(null);
+  const [convertingBonus, setConvertingBonus] = useState(false);
+
   useEffect(() => {
     loadWalletData();
 
@@ -415,6 +435,28 @@ export default function RiderWalletScreen() {
         const claims = await ClaimsAccountingService.getMyPartnerClaims('rider', riderId);
         setClaimPayouts(claims);
       } catch {}
+
+      // 6. Load Authoritative Rider Bonus Wallet (`fn_get_my_rider_bonus_wallet`)
+      try {
+        const { data: bonusData, error: bonusErr } = await supabase.rpc('fn_get_my_rider_bonus_wallet');
+        if (!bonusErr && bonusData) {
+          const bRow: any = Array.isArray(bonusData) ? bonusData[0] : bonusData;
+          if (bRow) {
+            setBonusWallet({
+              total_earned: Number(bRow.total_earned || 0),
+              converted_to_credit: Number(bRow.converted_to_credit || 0),
+              paid_monthly: Number(bRow.paid_monthly || 0),
+              available_balance: Number(bRow.available_balance || 0),
+              qualifying_single_count: Number(bRow.qualifying_single_count || 0),
+              unpaired_single_count: Number(bRow.unpaired_single_count || 0),
+              multishop_jobs_count: Number(bRow.multishop_jobs_count || 0),
+              events: Array.isArray(bRow.events) ? bRow.events : [],
+            });
+          }
+        }
+      } catch (bonusLoadErr: any) {
+        console.warn('Rider bonus wallet load warning:', bonusLoadErr?.message || bonusLoadErr);
+      }
     } catch (err: any) {
       console.warn('Error loading rider wallet:', err.message);
     } finally {
@@ -447,11 +489,45 @@ export default function RiderWalletScreen() {
   const promptpayJobs = filteredJobs.filter((j) => j.payment_method !== 'cash');
   const promptpayCredited = promptpayJobs.reduce((sum, j) => sum + (j.rider_payout || 0), 0);
 
-  // Bonus: 1 THB per 2 qualifying orders (subtotal >= 100 THB)
+  // Bonus: +1 THB per 2 qualifying single orders (subtotal >= 100 THB) + +1 THB immediately per multi-shop bundle job
   const qualifyingOrders = filteredJobs.filter((j) => (j.subtotal || 0) >= 100).length;
-  const bonusEarnings = Math.floor(qualifyingOrders / 2);
+  const periodBonusEstimate = Math.floor(qualifyingOrders / 2);
+  const bonusEarnings =
+    period === 'all' && bonusWallet
+      ? Number(bonusWallet.total_earned || 0)
+      : Math.max(periodBonusEstimate, period === 'all' ? 0 : periodBonusEstimate);
   const totalEarnings = deliveryEarnings + bonusEarnings;
   const pendingEarnings = activeJobs.reduce((sum, j) => sum + (j.rider_payout || 0), 0);
+
+  const handleConvertBonusToCredit = async () => {
+    const avail = Number(bonusWallet?.available_balance || 0);
+    if (convertingBonus || avail < 1) {
+      showAlert(
+        'ยอดโบนัสยังไม่ถึงขั้นต่ำ',
+        'ต้องมียอดโบนัสสะสมคงเหลือตั้งแต่ ฿1.00 ขึ้นไปจึงจะโยกเป็นเครดิตรับงานเงินสดได้ครับ'
+      );
+      return;
+    }
+    try {
+      setConvertingBonus(true);
+      const { data, error } = await supabase.rpc('fn_rider_convert_bonus_to_credit', {
+        p_amount: null,
+      });
+      if (error || !data) {
+        throw new Error(error?.message || 'ไม่สามารถโยกโบนัสเป็นเครดิตได้');
+      }
+      const res: any = Array.isArray(data) ? data[0] : data;
+      await loadWalletData();
+      showAlert(
+        '⚡ โยกโบนัสเป็นเครดิตรับงานเงินสดสำเร็จ!',
+        `โยกโบนัสสะสม ฿${Number(res?.converted_amount || avail).toFixed(2)} เข้ากระเป๋าเติมเงินรับงานเงินสดเรียบร้อยแล้ว (ค่าธรรมเนียม 0฿)\nยอดเครดิตใหม่: ฿${Number(res?.new_credit_balance || 0).toLocaleString()}`
+      );
+    } catch (err: any) {
+      showAlert('โยกโบนัสไม่สำเร็จ', err?.message || 'กรุณาลองใหม่อีกครั้ง');
+    } finally {
+      setConvertingBonus(false);
+    }
+  };
 
   const isWithdrawingRef = useRef(false);
 
@@ -1040,6 +1116,164 @@ export default function RiderWalletScreen() {
               </Text>
             </TouchableOpacity>
           </View>
+        </View>
+
+        {/* DUAL WALLET 3: Live Rider Bonus Wallet (Month-End Payout OR Instant Cash-Job Credit Conversion) */}
+        <View
+          style={[
+            styles.balanceCard,
+            {
+              backgroundColor: '#FFFBEB',
+              borderColor: '#F59E0B',
+              borderWidth: 1.5,
+              marginBottom: 14,
+            },
+          ]}
+        >
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
+            <Text style={{ fontSize: 13.5, fontWeight: '900', color: '#92400E' }}>
+              🎁 กระเป๋าโบนัสสะสมไรเดอร์ (Bonus Wallet)
+            </Text>
+            <View
+              style={{
+                backgroundColor: '#FEF3C7',
+                borderWidth: 1,
+                borderColor: '#F59E0B',
+                paddingHorizontal: 8,
+                paddingVertical: 3,
+                borderRadius: 999,
+              }}
+            >
+              <Text style={{ fontSize: 10.5, fontWeight: '800', color: '#92400E' }}>
+                สรุปโอนทุกสิ้นเดือน
+              </Text>
+            </View>
+          </View>
+
+          <Text style={{ fontSize: 30, fontWeight: '900', color: '#B45309', marginVertical: 4 }}>
+            ฿{Number(bonusWallet?.available_balance ?? 0).toFixed(2)}
+          </Text>
+          <Text style={{ fontSize: 11.5, color: '#78350F', textAlign: 'center', lineHeight: 17, marginBottom: 10 }}>
+            • งานเดี่ยว ≥฿100 ครบทุก 2 งาน รับโบนัส +฿1.00{'\n'}
+            • งานพ่วงหลายร้าน (2–5 ร้าน) รับโบนัส +฿1.00 ทันทีทุกงาน!{'\n'}
+            เก็บสะสมรอโอนเข้าบัญชีอัตโนมัติทุกสิ้นเดือน หรือกดโยกเป็นเครดิตไว้รับงานเงินสดได้ทันที (ฟรี 0฿)
+          </Text>
+
+          <View
+            style={{
+              width: '100%',
+              backgroundColor: '#FFFFFF',
+              borderRadius: 10,
+              borderWidth: 1,
+              borderColor: '#FDE68A',
+              padding: 10,
+              gap: 6,
+              marginBottom: 10,
+            }}
+          >
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+              <Text style={{ fontSize: 12, color: '#334155', fontWeight: '700' }}>
+                ⚡ งานเดี่ยว ≥฿100 (รอบถัดไป):
+              </Text>
+              <Text style={{ fontSize: 12, color: '#0F172A', fontWeight: '900' }}>
+                {bonusWallet?.unpaired_single_count ?? 0}/2 งาน (รวม {bonusWallet?.qualifying_single_count ?? qualifyingOrders} งาน)
+              </Text>
+            </View>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+              <Text style={{ fontSize: 12, color: '#334155', fontWeight: '700' }}>
+                🛍️ งานพ่วงหลายร้าน (+฿1 ทันที):
+              </Text>
+              <Text style={{ fontSize: 12, color: '#15803D', fontWeight: '900' }}>
+                {bonusWallet?.multishop_jobs_count ?? 0} งาน
+              </Text>
+            </View>
+            <View style={{ height: 1, backgroundColor: '#FEF3C7', marginVertical: 2 }} />
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
+              <Text style={{ fontSize: 11, color: '#475569', fontWeight: '700' }}>
+                สะสมรวม: ฿{Number(bonusWallet?.total_earned ?? bonusEarnings).toFixed(2)}
+              </Text>
+              <Text style={{ fontSize: 11, color: '#0369A1', fontWeight: '700' }}>
+                โยกเป็นเครดิตแล้ว: ฿{Number(bonusWallet?.converted_to_credit ?? 0).toFixed(2)}
+              </Text>
+              <Text style={{ fontSize: 11, color: '#15803D', fontWeight: '700' }}>
+                โอนสิ้นเดือนแล้ว: ฿{Number(bonusWallet?.paid_monthly ?? 0).toFixed(2)}
+              </Text>
+            </View>
+          </View>
+
+          <TouchableOpacity
+            style={{
+              width: '100%',
+              backgroundColor:
+                Number(bonusWallet?.available_balance ?? 0) >= 1 ? '#0F172A' : '#CBD5E1',
+              paddingVertical: 12,
+              borderRadius: 10,
+              alignItems: 'center',
+            }}
+            disabled={convertingBonus || Number(bonusWallet?.available_balance ?? 0) < 1}
+            onPress={handleConvertBonusToCredit}
+            activeOpacity={0.85}
+          >
+            {convertingBonus ? (
+              <ActivityIndicator color="#FACC15" size="small" />
+            ) : (
+              <Text
+                style={{
+                  color:
+                    Number(bonusWallet?.available_balance ?? 0) >= 1 ? '#FACC15' : '#64748B',
+                  fontSize: 12.5,
+                  fontWeight: '900',
+                }}
+              >
+                {Number(bonusWallet?.available_balance ?? 0) >= 1
+                  ? `⚡ โยกโบนัส ฿${Number(bonusWallet?.available_balance ?? 0).toFixed(2)} → เป็นเครดิตรับงานเงินสดทันที (0฿)`
+                  : '⏳ สะสมโบนัสครบ ฿1.00 เพื่อโยกเป็นเครดิตรับงานเงินสด (หรือรอรับโอนสิ้นเดือน)'}
+              </Text>
+            )}
+          </TouchableOpacity>
+
+          {bonusWallet && bonusWallet.events.length > 0 && (
+            <View style={{ width: '100%', marginTop: 10, gap: 5 }}>
+              <Text style={{ fontSize: 11.5, fontWeight: '800', color: '#92400E' }}>
+                📜 ประวัติโบนัสล่าสุด ({Math.min(4, bonusWallet.events.length)} รายการ)
+              </Text>
+              {bonusWallet.events.slice(0, 4).map((ev) => {
+                const plus = Number(ev.amount) > 0;
+                return (
+                  <View
+                    key={`bonus-ev-${ev.id}`}
+                    style={{
+                      flexDirection: 'row',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      backgroundColor: '#FFFFFF',
+                      borderRadius: 8,
+                      paddingHorizontal: 10,
+                      paddingVertical: 6,
+                      borderWidth: 1,
+                      borderColor: '#FEF3C7',
+                      gap: 8,
+                    }}
+                  >
+                    <Text style={{ flex: 1, fontSize: 11, color: '#334155', fontWeight: '700' }} numberOfLines={2}>
+                      {ev.description}
+                    </Text>
+                    <Text
+                      style={{
+                        fontSize: 12,
+                        fontWeight: '900',
+                        color: plus ? '#15803D' : Number(ev.amount) < 0 ? '#0369A1' : '#64748B',
+                      }}
+                    >
+                      {Number(ev.amount) === 0
+                        ? '1/2'
+                        : `${plus ? '+' : ''}฿${Number(ev.amount).toFixed(2)}`}
+                    </Text>
+                  </View>
+                );
+              })}
+            </View>
+          )}
         </View>
 
         {/* In-Progress Deliveries (Waiting for Completion) */}

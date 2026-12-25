@@ -1,5 +1,7 @@
 import React, { createContext, useContext, useState, useMemo } from 'react';
-import type { MenuItem, OptionItem } from '../types/database.types';
+import type { MenuItem } from '../types/database.types';
+import { showAlert } from '../utils/alert';
+import { MAX_BUNDLE_SHOPS } from '../utils/multiShopBundle';
 
 export type CartItemOption = {
   id: number;
@@ -10,6 +12,8 @@ export type CartItemOption = {
 export type CartItem = {
   id: string; // unique cart line id
   item: MenuItem;
+  merchantId: number;
+  merchantName: string;
   quantity: number;
   options: CartItemOption[];
   note?: string;
@@ -27,9 +31,27 @@ export type DBOrderItemPayload = {
   options?: CartItemOption[];
 };
 
+export type CartShopBucket = {
+  merchantId: number;
+  merchantName: string;
+  items: CartItem[];
+  itemCount: number;
+  subtotal: number;
+};
+
+export type DBBundleShopPayload = {
+  merchant_id: number;
+  merchant_name: string;
+  items: DBOrderItemPayload[];
+  note?: string;
+};
+
 type CartContextType = {
   merchantId: number | null;
   merchantName: string | null;
+  shopBuckets: CartShopBucket[];
+  shopCount: number;
+  isMultiShop: boolean;
   deliveryMode: 'delivery' | 'pickup';
   setDeliveryMode: (mode: 'delivery' | 'pickup') => void;
   items: CartItem[];
@@ -43,10 +65,12 @@ type CartContextType = {
     merchantNameOverride?: string
   ) => void;
   removeItem: (cartItemId: string) => void;
+  removeShopBucket: (targetMerchantId: number) => void;
   updateQuantity: (cartItemId: string, newQty: number) => void;
   clearCart: () => void;
   setCartMerchant: (id: number, name: string) => void;
-  toDBPayload: () => DBOrderItemPayload[];
+  toDBPayload: (forMerchantId?: number) => DBOrderItemPayload[];
+  toBundleDBPayload: (globalNote?: string) => DBBundleShopPayload[];
   orderNote: string;
   setOrderNote: (note: string) => void;
   requestCutlery: boolean;
@@ -59,31 +83,88 @@ type CartContextType = {
 const CartContext = createContext<CartContextType | undefined>(undefined);
 
 export function CartProvider({ children }: { children: React.ReactNode }) {
-  const [merchantId, setMerchantId] = useState<number | null>(null);
-  const [merchantName, setMerchantName] = useState<string | null>(null);
-  const [deliveryMode, setDeliveryMode] = useState<'delivery' | 'pickup'>('delivery');
+  const [activeMerchantId, setActiveMerchantId] = useState<number | null>(null);
+  const [merchantNameMap, setMerchantNameMap] = useState<Record<number, string>>({});
+  const [deliveryModeState, setDeliveryModeState] = useState<'delivery' | 'pickup'>('delivery');
   const [items, setItems] = useState<CartItem[]>([]);
   const [orderNote, setOrderNote] = useState<string>('');
   const [requestCutlery, setRequestCutlery] = useState<boolean>(false);
-  const [orderScheduleMode, setOrderScheduleMode] = useState<'now' | 'scheduled'>('now');
+  const [orderScheduleModeState, setOrderScheduleModeState] = useState<'now' | 'scheduled'>('now');
   const [scheduledForIso, setScheduledForIso] = useState<string | null>(null);
 
+  const shopBuckets = useMemo<CartShopBucket[]>(() => {
+    const map = new Map<number, CartShopBucket>();
+    for (const ci of items) {
+      const mid = Number(ci.merchantId || ci.item?.merchant_id || 0);
+      if (!mid) continue;
+      let bucket = map.get(mid);
+      if (!bucket) {
+        bucket = {
+          merchantId: mid,
+          merchantName:
+            merchantNameMap[mid] ||
+            (ci.merchantName && ci.merchantName !== 'ร้านอาหาร' ? ci.merchantName : '') ||
+            'ร้านอาหาร',
+          items: [],
+          itemCount: 0,
+          subtotal: 0,
+        };
+        map.set(mid, bucket);
+      }
+      bucket.items.push(ci);
+      bucket.itemCount += ci.quantity;
+      bucket.subtotal = Number((bucket.subtotal + ci.lineTotal).toFixed(2));
+    }
+    return Array.from(map.values());
+  }, [items, merchantNameMap]);
+
+  const shopCount = shopBuckets.length;
+  const isMultiShop = shopCount >= 2;
+
+  // Multi-shop bundles are always immediate rider delivery (open shops only)
+  const deliveryMode: 'delivery' | 'pickup' = isMultiShop ? 'delivery' : deliveryModeState;
+  const orderScheduleMode: 'now' | 'scheduled' = isMultiShop ? 'now' : orderScheduleModeState;
+
+  const setDeliveryMode = (mode: 'delivery' | 'pickup') => {
+    if (isMultiShop && mode === 'pickup') {
+      showAlert(
+        'ออเดอร์สั่งพ่วงหลายร้าน',
+        'การสั่งซื้อหลายร้านในครั้งเดียวรองรับเฉพาะการจัดส่งโดยไรเดอร์ (เดลิเวอรี) เท่านั้นครับ'
+      );
+      setDeliveryModeState('delivery');
+      return;
+    }
+    setDeliveryModeState(mode);
+  };
+
   const setOrderSchedule = (mode: 'now' | 'scheduled', nextIso: string | null) => {
-    setOrderScheduleMode(mode);
+    if (isMultiShop && mode === 'scheduled') {
+      showAlert(
+        'ออเดอร์สั่งพ่วงหลายร้าน',
+        'การสั่งพ่วงหลายร้านรองรับเฉพาะร้านที่เปิดให้บริการทันทีในขณะนี้ครับ'
+      );
+      setOrderScheduleModeState('now');
+      setScheduledForIso(null);
+      return;
+    }
+    setOrderScheduleModeState(mode);
     setScheduledForIso(mode === 'scheduled' ? nextIso : null);
   };
 
+  /**
+   * Preserves existing multi-shop cart items (up to MAX_BUNDLE_SHOPS = 5 merchants)
+   * when browsing another restaurant!
+   */
   const setCartMerchant = (id: number, name: string) => {
-    if (merchantId !== id) {
-      // If switching merchant, clear previous cart items to avoid mixing restaurants
-      setItems([]);
-      setOrderNote('');
-      setRequestCutlery(false);
-      setOrderScheduleMode('now');
-      setScheduledForIso(null);
+    const mid = Number(id);
+    if (!Number.isFinite(mid) || mid <= 0) return;
+    setActiveMerchantId(mid);
+    if (name && name.trim() && name.trim() !== 'ร้านอาหาร') {
+      setMerchantNameMap((prev) => ({
+        ...prev,
+        [mid]: name.trim(),
+      }));
     }
-    setMerchantId(id);
-    setMerchantName(name);
   };
 
   const addItem = (
@@ -93,6 +174,35 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     note?: string,
     merchantNameOverride?: string
   ) => {
+    const targetMid = Number(item.merchant_id || activeMerchantId || 0);
+    if (!Number.isFinite(targetMid) || targetMid <= 0) return;
+
+    const existingMerchants = new Set<number>();
+    for (const ci of items) {
+      const m = Number(ci.merchantId || ci.item?.merchant_id || 0);
+      if (m > 0) existingMerchants.add(m);
+    }
+
+    if (!existingMerchants.has(targetMid) && existingMerchants.size >= MAX_BUNDLE_SHOPS) {
+      showAlert(
+        `เลือกครบสูงสุด ${MAX_BUNDLE_SHOPS} ร้านค้าแล้ว`,
+        `คุณสามารถเลือกสั่งพ่วงได้สูงสุด ${MAX_BUNDLE_SHOPS} ร้านค้าต่อครั้ง หากต้องการเพิ่มร้านนี้ กรุณาลบร้านใดร้านหนึ่งในตะกร้าออกก่อนครับ`
+      );
+      return;
+    }
+
+    const cleanShopName =
+      (merchantNameOverride && merchantNameOverride.trim() !== 'ร้านอาหาร'
+        ? merchantNameOverride.trim()
+        : '') ||
+      merchantNameMap[targetMid] ||
+      'ร้านอาหาร';
+
+    setActiveMerchantId(targetMid);
+    if (cleanShopName && cleanShopName !== 'ร้านอาหาร') {
+      setMerchantNameMap((prev) => ({ ...prev, [targetMid]: cleanShopName }));
+    }
+
     const safeQty = Number.isFinite(quantity) ? Math.min(99, Math.max(1, Math.floor(quantity))) : 1;
     const basePrice = Number.isFinite(Number(item.price)) ? Math.max(0, Number(item.price)) : 0;
     const extra = options.reduce((sum, opt) => {
@@ -103,71 +213,83 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     const normalizedNote = note?.trim() || undefined;
     const sortedOptIds = options.map((o) => o.id).sort((a, b) => a - b).join(',');
 
-    if (merchantId !== item.merchant_id) {
-      setMerchantId(item.merchant_id);
-      setMerchantName((prev) => merchantNameOverride || prev || 'ร้านอาหาร');
-    } else if (merchantNameOverride && (!merchantName || merchantName === 'ร้านอาหาร')) {
-      setMerchantName(merchantNameOverride);
-    }
-
     setItems((prev) => {
-      // If switching merchant, start fresh with only the new merchant's items
-      const baseList =
-        prev.length > 0 && prev[0].item.merchant_id !== item.merchant_id ? [] : prev;
+      const distinctPrev = new Set(prev.map((ci) => Number(ci.merchantId || ci.item?.merchant_id || 0)));
+      if (!distinctPrev.has(targetMid) && distinctPrev.size >= MAX_BUNDLE_SHOPS) {
+        return prev;
+      }
 
       const isTracked = item.track_stock === true;
       const maxStock = isTracked
         ? Math.max(0, Math.min(99, Math.floor(Number(item.stock_quantity ?? 0))))
         : 99;
       if (isTracked && maxStock <= 0) {
-        return baseList;
+        return prev;
       }
 
-      const existingTotalForItem = baseList
-        .filter((ci) => ci.item.id === item.id)
+      const existingTotalForItem = prev
+        .filter((ci) => ci.item.id === item.id && Number(ci.merchantId) === targetMid)
         .reduce((sum, ci) => sum + ci.quantity, 0);
       const remainingCanAdd = Math.max(0, maxStock - existingTotalForItem);
       if (remainingCanAdd <= 0) {
-        return baseList;
+        return prev;
       }
       const allowedAddQty = Math.min(safeQty, remainingCanAdd);
 
-      const existingIndex = baseList.findIndex(
+      const existingIndex = prev.findIndex(
         (ci) =>
+          Number(ci.merchantId) === targetMid &&
           ci.item.id === item.id &&
           ci.options.map((o) => o.id).sort((a, b) => a - b).join(',') === sortedOptIds &&
           (ci.note?.trim() || undefined) === normalizedNote
       );
 
+      let nextList: CartItem[];
       if (existingIndex >= 0) {
-        return baseList.map((ci, idx) => {
+        nextList = prev.map((ci, idx) => {
           if (idx !== existingIndex) return ci;
           const nextQty = Math.min(99, ci.quantity + allowedAddQty);
           return {
             ...ci,
             item,
+            merchantName: cleanShopName !== 'ร้านอาหาร' ? cleanShopName : ci.merchantName,
             quantity: nextQty,
             unitPrice,
             lineTotal: Number((unitPrice * nextQty).toFixed(2)),
           };
         });
+      } else {
+        const newItem: CartItem = {
+          id: `${targetMid}-${item.id}-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+          item,
+          merchantId: targetMid,
+          merchantName: cleanShopName,
+          quantity: allowedAddQty,
+          options,
+          note: normalizedNote,
+          unitPrice,
+          lineTotal: Number((unitPrice * allowedAddQty).toFixed(2)),
+        };
+        nextList = [...prev, newItem];
       }
 
-      const newItem: CartItem = {
-        id: `${item.id}-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
-        item,
-        quantity: allowedAddQty,
-        options,
-        note: normalizedNote,
-        unitPrice,
-        lineTotal: Number((unitPrice * allowedAddQty).toFixed(2)),
-      };
-      return [...baseList, newItem];
+      const nextMerchants = new Set(nextList.map((ci) => Number(ci.merchantId || ci.item?.merchant_id || 0)));
+      if (nextMerchants.size >= 2) {
+        setDeliveryModeState('delivery');
+        setOrderScheduleModeState('now');
+        setScheduledForIso(null);
+      }
+      return nextList;
     });
   };
 
   const removeItem = (cartItemId: string) => {
     setItems((prev) => prev.filter((i) => i.id !== cartItemId));
+  };
+
+  const removeShopBucket = (targetMerchantId: number) => {
+    const mid = Number(targetMerchantId);
+    setItems((prev) => prev.filter((i) => Number(i.merchantId || i.item?.merchant_id) !== mid));
   };
 
   const updateQuantity = (cartItemId: string, newQty: number) => {
@@ -183,7 +305,12 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       if (target.item.track_stock === true) {
         const maxStock = Math.max(0, Math.min(99, Math.floor(Number(target.item.stock_quantity ?? 0))));
         const otherLinesQty = prev
-          .filter((i) => i.item.id === target.item.id && i.id !== cartItemId)
+          .filter(
+            (i) =>
+              i.item.id === target.item.id &&
+              Number(i.merchantId) === Number(target.merchantId) &&
+              i.id !== cartItemId
+          )
           .reduce((sum, i) => sum + i.quantity, 0);
         const maxForLine = Math.max(0, maxStock - otherLinesQty);
         if (maxForLine <= 0) {
@@ -206,13 +333,29 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
 
   const clearCart = () => {
     setItems([]);
-    setMerchantId(null);
-    setMerchantName(null);
+    setActiveMerchantId(null);
     setOrderNote('');
     setRequestCutlery(false);
-    setOrderScheduleMode('now');
+    setOrderScheduleModeState('now');
     setScheduledForIso(null);
   };
+
+  const primaryMerchantId = useMemo(() => {
+    if (shopBuckets.length > 0) {
+      if (activeMerchantId && shopBuckets.some((b) => b.merchantId === activeMerchantId)) {
+        return activeMerchantId;
+      }
+      return shopBuckets[0].merchantId;
+    }
+    return activeMerchantId;
+  }, [shopBuckets, activeMerchantId]);
+
+  const primaryMerchantName = useMemo(() => {
+    if (!primaryMerchantId) return null;
+    const matched = shopBuckets.find((b) => b.merchantId === primaryMerchantId);
+    if (matched?.merchantName) return matched.merchantName;
+    return merchantNameMap[primaryMerchantId] || null;
+  }, [primaryMerchantId, shopBuckets, merchantNameMap]);
 
   const itemCount = useMemo(() => items.reduce((sum, i) => sum + i.quantity, 0), [items]);
 
@@ -221,9 +364,12 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     [items]
   );
 
-  // Formats payload strictly according to Supabase fn_calc_subtotal / fn_place_order
-  const toDBPayload = (): DBOrderItemPayload[] => {
-    return items.map((i) => ({
+  const toDBPayload = (forMerchantId?: number): DBOrderItemPayload[] => {
+    const filtered =
+      forMerchantId && forMerchantId > 0
+        ? items.filter((i) => Number(i.merchantId || i.item?.merchant_id) === Number(forMerchantId))
+        : items;
+    return filtered.map((i) => ({
       item_id: i.item.id,
       quantity: i.quantity,
       option_ids: i.options.map((o) => o.id),
@@ -234,11 +380,31 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     }));
   };
 
+  const toBundleDBPayload = (globalNote?: string): DBBundleShopPayload[] => {
+    return shopBuckets.map((bucket) => ({
+      merchant_id: bucket.merchantId,
+      merchant_name: bucket.merchantName,
+      items: bucket.items.map((i) => ({
+        item_id: i.item.id,
+        quantity: i.quantity,
+        option_ids: i.options.map((o) => o.id),
+        note: i.note?.trim() || undefined,
+        name: i.item.name,
+        price: i.item.price,
+        options: i.options,
+      })),
+      note: globalNote?.trim() || undefined,
+    }));
+  };
+
   return (
     <CartContext.Provider
       value={{
-        merchantId,
-        merchantName,
+        merchantId: primaryMerchantId,
+        merchantName: primaryMerchantName,
+        shopBuckets,
+        shopCount,
+        isMultiShop,
         deliveryMode,
         setDeliveryMode,
         items,
@@ -246,10 +412,12 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         subtotal,
         addItem,
         removeItem,
+        removeShopBucket,
         updateQuantity,
         clearCart,
         setCartMerchant,
         toDBPayload,
+        toBundleDBPayload,
         orderNote,
         setOrderNote,
         requestCutlery,

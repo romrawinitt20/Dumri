@@ -119,7 +119,14 @@ export default function AdminLedgerScreen() {
   const sheetBottomPad = useSafeSheetPadding(16);
   const resolveInitialSubTab = (): 'ledger' | 'claims' | 'settlement' | 'rider_topups' | 'refunds' | 'rider_bonus' => {
     const raw = Array.isArray(routeParams.tab) ? routeParams.tab[0] : routeParams.tab;
-    if (raw === 'claims' || raw === 'settlement' || raw === 'rider_topups' || raw === 'refunds' || raw === 'ledger') {
+    if (
+      raw === 'claims' ||
+      raw === 'settlement' ||
+      raw === 'rider_topups' ||
+      raw === 'refunds' ||
+      raw === 'rider_bonus' ||
+      raw === 'ledger'
+    ) {
       return raw;
     }
     return 'ledger';
@@ -150,9 +157,41 @@ export default function AdminLedgerScreen() {
   const [refundAdminNote, setRefundAdminNote] = useState('');
   const [resolvingRefund, setResolvingRefund] = useState(false);
 
+  // Month-End Rider Bonus Wallet State (🎁 โบนัสไรเดอร์)
+  const [riderBonusWallets, setRiderBonusWallets] = useState<
+    Array<{
+      rider_id: number;
+      full_name: string;
+      phone: string;
+      vehicle_plate: string;
+      bank_name: string;
+      bank_account: string;
+      bank_account_name: string;
+      total_earned: number;
+      converted_to_credit: number;
+      paid_monthly: number;
+      available_balance: number;
+      qualifying_single_count: number;
+      unpaired_single_count: number;
+      multishop_jobs_count: number;
+      updated_at: string;
+    }>
+  >([]);
+  const [bonusSettleTarget, setBonusSettleTarget] = useState<any | null>(null);
+  const [bonusPayoutRef, setBonusPayoutRef] = useState('');
+  const [bonusPayoutNote, setBonusPayoutNote] = useState('');
+  const [settlingRiderBonus, setSettlingRiderBonus] = useState(false);
+
   useEffect(() => {
     const raw = Array.isArray(routeParams.tab) ? routeParams.tab[0] : routeParams.tab;
-    if (raw === 'claims' || raw === 'settlement' || raw === 'rider_topups' || raw === 'refunds' || raw === 'ledger') {
+    if (
+      raw === 'claims' ||
+      raw === 'settlement' ||
+      raw === 'rider_topups' ||
+      raw === 'refunds' ||
+      raw === 'rider_bonus' ||
+      raw === 'ledger'
+    ) {
       setActiveSubTab(raw);
     }
   }, [routeParams.tab]);
@@ -420,7 +459,7 @@ export default function AdminLedgerScreen() {
         }
       }
       try {
-        const [topupHist, accRes, refundList] = await Promise.all([
+        const [topupHist, accRes, refundList, bonusWalletsRes] = await Promise.all([
           RiderCreditWalletService.listTopupHistory({
             status: topupStatusFilter,
             year: topupSelectedYear,
@@ -430,6 +469,7 @@ export default function AdminLedgerScreen() {
           }),
           RiderCreditWalletService.listRiderCreditAccounts().catch(() => null),
           listAdminRefundRequests('all', 200).catch(() => []),
+          supabase.rpc('fn_admin_list_rider_bonus_wallets'),
         ]);
         setCreditTopups(topupHist.items || []);
         setTopupSummary(topupHist.summary || null);
@@ -437,8 +477,29 @@ export default function AdminLedgerScreen() {
           setCreditAccounts(accRes.accounts || []);
         }
         setRefundRequests(Array.isArray(refundList) ? refundList : []);
+        if (!bonusWalletsRes.error && Array.isArray(bonusWalletsRes.data)) {
+          setRiderBonusWallets(
+            bonusWalletsRes.data.map((r: any) => ({
+              rider_id: Number(r.rider_id),
+              full_name: String(r.full_name || `ไรเดอร์ #${r.rider_id}`),
+              phone: String(r.phone || ''),
+              vehicle_plate: String(r.vehicle_plate || ''),
+              bank_name: String(r.bank_name || 'พร้อมเพย์'),
+              bank_account: String(r.bank_account || ''),
+              bank_account_name: String(r.bank_account_name || ''),
+              total_earned: Number(r.total_earned || 0),
+              converted_to_credit: Number(r.converted_to_credit || 0),
+              paid_monthly: Number(r.paid_monthly || 0),
+              available_balance: Number(r.available_balance || 0),
+              qualifying_single_count: Number(r.qualifying_single_count || 0),
+              unpaired_single_count: Number(r.unpaired_single_count || 0),
+              multishop_jobs_count: Number(r.multishop_jobs_count || 0),
+              updated_at: String(r.updated_at || ''),
+            }))
+          );
+        }
       } catch (topupErr: any) {
-        console.warn('Credit topup / refund queue load warning:', topupErr?.message || topupErr);
+        console.warn('Credit topup / refund / bonus queue load warning:', topupErr?.message || topupErr);
       }
     } catch (err: any) {
       console.warn('Admin ledger load error:', err.message);
@@ -514,6 +575,40 @@ export default function AdminLedgerScreen() {
       showAlert('ดำเนินการไม่สำเร็จ', err?.message || 'กรุณาลองใหม่อีกครั้ง');
     } finally {
       setResolvingRefund(false);
+    }
+  };
+
+  const handleConfirmSettleRiderBonus = async () => {
+    if (!bonusSettleTarget || settlingRiderBonus) return;
+    if (bonusPayoutRef.trim().length < 3) {
+      showAlert('ระบุเลขอ้างอิงการโอน', 'กรุณากรอกเลขอ้างอิงสลิปการโอนโบนัสสิ้นเดือนอย่างน้อย 3 ตัวอักษร');
+      return;
+    }
+    try {
+      setSettlingRiderBonus(true);
+      const { data, error } = await supabase.rpc('fn_admin_settle_rider_monthly_bonus', {
+        p_rider_id: Number(bonusSettleTarget.rider_id),
+        p_payout_reference: bonusPayoutRef.trim(),
+        p_note: bonusPayoutNote.trim() || null,
+      });
+      if (error || !data) {
+        throw new Error(error?.message || 'ไม่สามารถบันทึกการโอนโบนัสสิ้นเดือนได้');
+      }
+      const res: any = Array.isArray(data) ? data[0] : data;
+      const paidAmt = Number(res?.paid_amount ?? bonusSettleTarget.available_balance ?? 0);
+      const rName = bonusSettleTarget.full_name;
+      setBonusSettleTarget(null);
+      setBonusPayoutRef('');
+      setBonusPayoutNote('');
+      await loadData();
+      showAlert(
+        '✅ บันทึกโอนโบนัสสิ้นเดือนสำเร็จ!',
+        `บันทึกโอนเงินโบนัส ฿${paidAmt.toFixed(2)} ให้ ${rName} ลงรายจ่ายบริษัทและแจ้งเตือนไรเดอร์เรียบร้อยแล้ว`
+      );
+    } catch (err: any) {
+      showAlert('บันทึกไม่สำเร็จ', err?.message || 'กรุณาลองใหม่อีกครั้ง');
+    } finally {
+      setSettlingRiderBonus(false);
     }
   };
 
@@ -883,6 +978,22 @@ export default function AdminLedgerScreen() {
             💸 คืนเงินลูกค้า
             {refundRequests.filter((r) => r.refund_status === 'requested').length > 0
               ? ` (${refundRequests.filter((r) => r.refund_status === 'requested').length})`
+              : ''}
+          </Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.tabBtn, { flex: 0, paddingHorizontal: 12 }, activeSubTab === 'rider_bonus' && styles.tabBtnActive]}
+          onPress={() => setActiveSubTab('rider_bonus')}
+        >
+          <Text
+            style={[
+              styles.tabBtnText,
+              activeSubTab === 'rider_bonus' && styles.tabBtnTextActive,
+            ]}
+          >
+            🎁 โบนัสไรเดอร์
+            {riderBonusWallets.filter((b) => b.available_balance > 0).length > 0
+              ? ` (${riderBonusWallets.filter((b) => b.available_balance > 0).length})`
               : ''}
           </Text>
         </TouchableOpacity>
@@ -2477,6 +2588,259 @@ export default function AdminLedgerScreen() {
           </ScrollView>
         );
       })()}
+
+      {/* Month-End Rider Bonus Wallet Tab (🎁 โบนัสไรเดอร์) */}
+      {!loading && activeSubTab === 'rider_bonus' && (() => {
+        const totalPendingBonus = riderBonusWallets.reduce((s, r) => s + r.available_balance, 0);
+        const pendingRiderCount = riderBonusWallets.filter((r) => r.available_balance > 0).length;
+        const totalConvertedCredit = riderBonusWallets.reduce((s, r) => s + r.converted_to_credit, 0);
+        const totalPaidMonthly = riderBonusWallets.reduce((s, r) => s + r.paid_monthly, 0);
+        const totalEarnedAll = riderBonusWallets.reduce((s, r) => s + r.total_earned, 0);
+
+        return (
+          <ScrollView
+            style={styles.container}
+            contentContainerStyle={styles.content}
+            refreshControl={
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={() => {
+                  setRefreshing(true);
+                  loadData();
+                }}
+                tintColor="#FACC15"
+              />
+            }
+          >
+            <View style={[styles.balanceCard, { borderColor: '#F59E0B', backgroundColor: '#FFFBEB' }]}>
+              <Text style={[styles.cardHeader, { color: '#92400E', marginBottom: 6 }]}>
+                🎁 สรุปกระเป๋าโบนัสสะสมไรเดอร์ & โอนยอดสิ้นเดือน
+              </Text>
+              <Text style={{ fontSize: 12, color: '#78350F', lineHeight: 18, marginBottom: 12 }}>
+                • งานเดี่ยว ≥฿100 ครบทุก 2 งาน = +฿1.00 เข้ากระเป๋าโบนัสอัตโนมัติ{'\n'}
+                • งานพ่วงหลายร้าน (2–5 ร้าน) = +฿1.00 เข้ากระเป๋าโบนัสทันทีเมื่อส่งสำเร็จ{'\n'}
+                • ไรเดอร์เลือกโยกเป็นเครดิตรับงานเงินสดเองได้ทันที (ระบบลงรายจ่ายบริษัทออโต้ ไม่ตกค้างโอนซ้ำ) ส่วนยอดคงเหลือให้แอดมินโอนสรุปยอดทุกสิ้นเดือน
+              </Text>
+
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
+                <View style={{ flex: 1, minWidth: 140, backgroundColor: '#FFFFFF', borderRadius: 12, padding: 12, borderWidth: 1, borderColor: '#FDE68A' }}>
+                  <Text style={{ fontSize: 11, color: '#92400E', fontWeight: '700' }}>⏳ รอโอนสิ้นเดือน ({pendingRiderCount} คน)</Text>
+                  <Text style={{ fontSize: 20, fontWeight: '900', color: '#B45309', marginTop: 2 }}>
+                    ฿{totalPendingBonus.toFixed(2)}
+                  </Text>
+                </View>
+                <View style={{ flex: 1, minWidth: 140, backgroundColor: '#FFFFFF', borderRadius: 12, padding: 12, borderWidth: 1, borderColor: '#E2E8F0' }}>
+                  <Text style={{ fontSize: 11, color: '#0369A1', fontWeight: '700' }}>⚡ ไรเดอร์โยกเป็นเครดิตแล้ว</Text>
+                  <Text style={{ fontSize: 18, fontWeight: '900', color: '#0369A1', marginTop: 2 }}>
+                    ฿{totalConvertedCredit.toFixed(2)}
+                  </Text>
+                </View>
+                <View style={{ flex: 1, minWidth: 140, backgroundColor: '#FFFFFF', borderRadius: 12, padding: 12, borderWidth: 1, borderColor: '#BBF7D0' }}>
+                  <Text style={{ fontSize: 11, color: '#15803D', fontWeight: '700' }}>✅ โอนสิ้นเดือนแล้ว</Text>
+                  <Text style={{ fontSize: 18, fontWeight: '900', color: '#15803D', marginTop: 2 }}>
+                    ฿{totalPaidMonthly.toFixed(2)}
+                  </Text>
+                </View>
+                <View style={{ flex: 1, minWidth: 140, backgroundColor: '#FFFFFF', borderRadius: 12, padding: 12, borderWidth: 1, borderColor: '#E2E8F0' }}>
+                  <Text style={{ fontSize: 11, color: '#475569', fontWeight: '700' }}>📊 โบนัสสะสมรวมทั้งหมด</Text>
+                  <Text style={{ fontSize: 18, fontWeight: '900', color: '#0F172A', marginTop: 2 }}>
+                    ฿{totalEarnedAll.toFixed(2)}
+                  </Text>
+                </View>
+              </View>
+            </View>
+
+            <View style={{ gap: 12 }}>
+              {riderBonusWallets.length === 0 ? (
+                <View style={{ backgroundColor: '#F8FAFC', borderRadius: 14, padding: 28, alignItems: 'center', borderWidth: 1, borderColor: '#E2E8F0' }}>
+                  <Text style={{ fontSize: 32, marginBottom: 8 }}>🎁</Text>
+                  <Text style={{ fontSize: 14, fontWeight: '800', color: '#0F172A' }}>
+                    ยังไม่มีรายการโบนัสสะสมของไรเดอร์
+                  </Text>
+                </View>
+              ) : (
+                riderBonusWallets.map((rw) => (
+                  <View
+                    key={`admin-rbw-${rw.rider_id}`}
+                    style={{
+                      backgroundColor: '#FFFFFF',
+                      borderRadius: 14,
+                      padding: 14,
+                      borderWidth: 1.5,
+                      borderColor: rw.available_balance > 0 ? '#F59E0B' : '#E2E8F0',
+                      gap: 8,
+                    }}
+                  >
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={{ fontSize: 15, fontWeight: '900', color: '#0F172A' }}>
+                          🛵 {rw.full_name} {rw.vehicle_plate ? `(${rw.vehicle_plate})` : ''}
+                        </Text>
+                        <Text style={{ fontSize: 12, color: '#475569', marginTop: 2 }}>
+                          โทร: {rw.phone || '-'} • บัญชี: {rw.bank_name} {rw.bank_account} ({rw.bank_account_name})
+                        </Text>
+                      </View>
+                      <View style={{ alignItems: 'flex-end' }}>
+                        <Text style={{ fontSize: 11, color: '#92400E', fontWeight: '700' }}>รอโอนสิ้นเดือน</Text>
+                        <Text style={{ fontSize: 18, fontWeight: '900', color: rw.available_balance > 0 ? '#B45309' : '#64748B' }}>
+                          ฿{rw.available_balance.toFixed(2)}
+                        </Text>
+                      </View>
+                    </View>
+
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, backgroundColor: '#F8FAFC', padding: 10, borderRadius: 10 }}>
+                      <Text style={{ fontSize: 11.5, color: '#334155', fontWeight: '700' }}>
+                        งานเดี่ยว ≥฿100: {rw.qualifying_single_count} งาน (ค้างคู่ {rw.unpaired_single_count}/2)
+                      </Text>
+                      <Text style={{ fontSize: 11.5, color: '#15803D', fontWeight: '800' }}>
+                        งานพ่วงหลายร้าน: {rw.multishop_jobs_count} งาน
+                      </Text>
+                      <Text style={{ fontSize: 11.5, color: '#0369A1', fontWeight: '700' }}>
+                        โยกเครดิตแล้ว: ฿{rw.converted_to_credit.toFixed(2)}
+                      </Text>
+                      <Text style={{ fontSize: 11.5, color: '#166534', fontWeight: '700' }}>
+                        โอนแล้ว: ฿{rw.paid_monthly.toFixed(2)}
+                      </Text>
+                    </View>
+
+                    <View style={{ flexDirection: 'row', gap: 8 }}>
+                      {rw.phone ? (
+                        <TouchableOpacity
+                          style={{
+                            backgroundColor: '#EFF6FF',
+                            borderWidth: 1,
+                            borderColor: '#BFDBFE',
+                            paddingHorizontal: 12,
+                            paddingVertical: 9,
+                            borderRadius: 10,
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                          }}
+                          onPress={() => callPhoneNumber(rw.phone, rw.full_name)}
+                        >
+                          <Text style={{ fontSize: 12, fontWeight: '800', color: '#0369A1' }}>📞 โทร</Text>
+                        </TouchableOpacity>
+                      ) : null}
+                      <TouchableOpacity
+                        style={{
+                          flex: 1,
+                          backgroundColor: rw.available_balance > 0 ? '#16A34A' : '#E2E8F0',
+                          paddingVertical: 10,
+                          borderRadius: 10,
+                          alignItems: 'center',
+                        }}
+                        disabled={rw.available_balance <= 0}
+                        onPress={() => {
+                          setBonusSettleTarget(rw);
+                          setBonusPayoutRef('');
+                          setBonusPayoutNote('');
+                        }}
+                      >
+                        <Text
+                          style={{
+                            fontSize: 12.5,
+                            fontWeight: '900',
+                            color: rw.available_balance > 0 ? '#FFFFFF' : '#64748B',
+                          }}
+                        >
+                          {rw.available_balance > 0
+                            ? `✅ บันทึกโอนโบนัสสิ้นเดือน (฿${rw.available_balance.toFixed(2)})`
+                            : 'ไม่มียอดโบนัสค้างโอน'}
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                ))
+              )}
+            </View>
+          </ScrollView>
+        );
+      })()}
+
+      {/* Rider Monthly Bonus Settlement Modal */}
+      <Modal
+        visible={!!bonusSettleTarget}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setBonusSettleTarget(null)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <Text style={styles.modalTitle}>🎁 บันทึกการโอนโบนัสสิ้นเดือนให้ไรเดอร์</Text>
+            <Text style={styles.modalSub}>
+              {bonusSettleTarget?.full_name} • ยอดโอน ฿{Number(bonusSettleTarget?.available_balance || 0).toFixed(2)}{'\n'}
+              บัญชีปลายทาง: {bonusSettleTarget?.bank_name} {bonusSettleTarget?.bank_account} ({bonusSettleTarget?.bank_account_name})
+            </Text>
+
+            <TextInput
+              style={{
+                borderWidth: 1,
+                borderColor: '#CBD5E1',
+                borderRadius: 10,
+                paddingHorizontal: 12,
+                paddingVertical: 10,
+                fontSize: 13.5,
+                color: '#0F172A',
+                marginTop: 10,
+                backgroundColor: '#FFFFFF',
+              }}
+              placeholder="เลขอ้างอิงสลิปธนาคาร / รหัสธุรกรรม (อย่างน้อย 3 ตัวอักษร) *"
+              placeholderTextColor="#94A3B8"
+              value={bonusPayoutRef}
+              onChangeText={setBonusPayoutRef}
+            />
+            <TextInput
+              style={{
+                borderWidth: 1,
+                borderColor: '#CBD5E1',
+                borderRadius: 10,
+                paddingHorizontal: 12,
+                paddingVertical: 10,
+                fontSize: 13,
+                color: '#0F172A',
+                marginTop: 8,
+                backgroundColor: '#FFFFFF',
+              }}
+              placeholder="หมายเหตุรอบเดือน เช่น โบนัสประจำสิ้นเดือน ธ.ค. 2569 (ไม่บังคับ)"
+              placeholderTextColor="#94A3B8"
+              value={bonusPayoutNote}
+              onChangeText={setBonusPayoutNote}
+            />
+
+            <View style={{ flexDirection: 'row', gap: 10, marginTop: 14 }}>
+              <TouchableOpacity
+                style={{
+                  flex: 1,
+                  backgroundColor: '#F1F5F9',
+                  paddingVertical: 11,
+                  borderRadius: 10,
+                  alignItems: 'center',
+                }}
+                onPress={() => setBonusSettleTarget(null)}
+              >
+                <Text style={{ color: '#475569', fontWeight: '800' }}>ยกเลิก</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={{
+                  flex: 1.3,
+                  backgroundColor: '#16A34A',
+                  paddingVertical: 11,
+                  borderRadius: 10,
+                  alignItems: 'center',
+                }}
+                disabled={settlingRiderBonus}
+                onPress={handleConfirmSettleRiderBonus}
+              >
+                {settlingRiderBonus ? (
+                  <ActivityIndicator color="#FFFFFF" size="small" />
+                ) : (
+                  <Text style={{ color: '#FFFFFF', fontWeight: '900' }}>✓ ยืนยันโอนโบนัส</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
 
       {/* Top-Up Receipt & Slip Detail Modal */}
       <Modal

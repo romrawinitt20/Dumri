@@ -651,7 +651,7 @@ Deno.serve(async (req: Request) => {
       }
       const { data: foundOrder } = await adminClient
         .from("orders")
-        .select("id, order_no, customer_id, merchant_id, status, payment_method, payment_status, total_amount, placed_at")
+        .select("id, order_no, bundle_group_id, customer_id, merchant_id, status, payment_method, payment_status, total_amount, placed_at")
         .eq("id", orderId)
         .maybeSingle();
 
@@ -871,7 +871,27 @@ Deno.serve(async (req: Request) => {
       Deno.env.get("SLIPOK_API_KEY") || ""
     );
     const easySlipApiKey = (Deno.env.get("EASYSLIP_API_KEY") || "").trim();
-    const expectedAmount = order ? Number(order.total_amount || 0) : clientExpectedAmount;
+    let bundleExpectedAmount: number | null = null;
+    if (order?.bundle_group_id) {
+      const { data: bundleSibs } = await adminClient
+        .from("orders")
+        .select("id, total_amount, status, payment_status")
+        .eq("bundle_group_id", order.bundle_group_id)
+        .neq("payment_status", "paid")
+        .in("status", ["pending_payment", "placed"]);
+      if (Array.isArray(bundleSibs) && bundleSibs.length > 0) {
+        bundleExpectedAmount = Number(
+          bundleSibs
+            .reduce((sum: number, row: any) => sum + Number(row?.total_amount || 0), 0)
+            .toFixed(2)
+        );
+      }
+    }
+    const expectedAmount = order
+      ? bundleExpectedAmount !== null && bundleExpectedAmount > 0
+        ? bundleExpectedAmount
+        : Number(order.total_amount || 0)
+      : clientExpectedAmount;
 
     let decodedInlineImage: { blob: Blob; fileName: string; mimeType: string } | null = null;
     if (slipBase64) {

@@ -637,17 +637,54 @@ export default function RiderHomeScreen() {
       ]);
       setLaundryActiveLegs(liveLaundryLegs);
 
-      // Check active unclosed jobs for this rider (Strict: max 3 concurrent jobs across food/ride/parcel + laundry legs)
-      const riderActiveOrders = orders.filter(
-        (o) =>
-          o.delivery_mode !== 'pickup' &&
-          ['rider_assigned', 'picked_up', 'delivering'].includes(o.status) &&
-          Number(o.rider_id) === riderId
-      );
-      const totalConcurrentActiveJobs = riderActiveOrders.length + liveLaundryLegs.length;
+      // Check active unclosed jobs for this rider (Strict: max 3 concurrent workload slots; >= 3-shop bundle locks all 3 slots)
+      let liveDbActiveOrders: any[] = [];
+      try {
+        const { data: liveActRows } = await supabase
+          .from('orders')
+          .select('id, status, delivery_mode, rider_id, bundle_group_id, bundle_shop_count, shop_name, order_no')
+          .eq('rider_id', riderId)
+          .in('status', ['rider_assigned', 'picked_up', 'delivering']);
+        if (Array.isArray(liveActRows)) {
+          liveDbActiveOrders = liveActRows;
+        }
+      } catch {}
+
+      const activeMergedById = new Map<number, any>();
+      orders
+        .filter(
+          (o) =>
+            o.delivery_mode !== 'pickup' &&
+            ['rider_assigned', 'picked_up', 'delivering'].includes(o.status) &&
+            Number(o.rider_id) === riderId
+        )
+        .forEach((o) => activeMergedById.set(Number(o.id), o));
+      liveDbActiveOrders
+        .filter((o) => o.delivery_mode !== 'pickup')
+        .forEach((o) =>
+          activeMergedById.set(Number(o.id), {
+            ...(activeMergedById.get(Number(o.id)) || {}),
+            ...o,
+          })
+        );
+
+      const riderActiveOrders = Array.from(activeMergedById.values());
+      const bundleGroupCounts = new Map<string, number>();
+      for (const ao of riderActiveOrders) {
+        const key = ao.bundle_group_id ? `bundle:${ao.bundle_group_id}` : `single:${ao.id}`;
+        bundleGroupCounts.set(key, (bundleGroupCounts.get(key) || 0) + 1);
+      }
+      let orderWorkloadSlots = 0;
+      bundleGroupCounts.forEach((cnt, key) => {
+        if (key.startsWith('single:')) orderWorkloadSlots += 1;
+        else if (cnt >= 3) orderWorkloadSlots += 3;
+        else orderWorkloadSlots += cnt;
+      });
+
+      const totalConcurrentActiveJobs = orderWorkloadSlots + liveLaundryLegs.length;
       activeJobsCountRef.current = totalConcurrentActiveJobs;
       setActiveRiderOrders(riderActiveOrders);
-      setActiveJobsCount(riderActiveOrders.length);
+      setActiveJobsCount(orderWorkloadSlots);
       setActiveOngoingJob(riderActiveOrders[0] || null);
       const isRiderAtCapacity = totalConcurrentActiveJobs >= 3;
 
@@ -1972,22 +2009,41 @@ export default function RiderHomeScreen() {
             const isCashBlocked = job.payment_method === 'cash' && job.can_accept_now === false;
             const reqCredit = Number(job.required_credit || 0);
             const shortfall = Number(job.shortfall_amount || 0);
+            const isMultiShopBundle = String(job.shop_name || '').includes('งานพ่วง');
+            const bundleShopCountMatch = String(job.shop_name || '').match(/งานพ่วง\s*(\d+)\s*ร้าน/);
+            const bundleShopCount = bundleShopCountMatch ? Number(bundleShopCountMatch[1]) : 1;
 
             return (
-              <View key={job.id} style={styles.jobCard}>
+              <View
+                key={job.id}
+                style={[
+                  styles.jobCard,
+                  isMultiShopBundle && { borderColor: '#F59E0B', borderWidth: 1.8 },
+                ]}
+              >
                 {/* Top Job Header */}
                 <View style={styles.jobTopRow}>
                   <View>
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 2, flexWrap: 'wrap' }}>
                       <Text style={styles.jobNo}>#{job.order_no || job.id}</Text>
                       <View style={{
-                        backgroundColor: isRide ? '#2563EB' : isParcel ? '#7C3AED' : isMart ? '#D97706' : '#15803D',
+                        backgroundColor: isMultiShopBundle
+                          ? '#B45309'
+                          : isRide
+                          ? '#2563EB'
+                          : isParcel
+                          ? '#7C3AED'
+                          : isMart
+                          ? '#D97706'
+                          : '#15803D',
                         paddingHorizontal: 8,
                         paddingVertical: 2,
                         borderRadius: 6,
                       }}>
                         <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '800' }}>
-                          {isRide
+                          {isMultiShopBundle
+                            ? `🛍️ งานพ่วง ${bundleShopCount >= 2 ? bundleShopCount : ''} ร้าน`
+                            : isRide
                             ? job.vehicle_type === 'car'
                               ? '🚗 เรียกรถ • รถยนต์'
                               : '🛵 เรียกรถ • รถจักรยานยนต์'
@@ -1998,6 +2054,22 @@ export default function RiderHomeScreen() {
                             : '🍔 ส่งอาหาร'}
                         </Text>
                       </View>
+                      {isMultiShopBundle && (
+                        <View
+                          style={{
+                            backgroundColor: '#DCFCE7',
+                            borderWidth: 1,
+                            borderColor: '#16A34A',
+                            paddingHorizontal: 7,
+                            paddingVertical: 2,
+                            borderRadius: 6,
+                          }}
+                        >
+                          <Text style={{ color: '#166534', fontSize: 10.5, fontWeight: '900' }}>
+                            🎁 โบนัสพิเศษ +฿1 ทันที
+                          </Text>
+                        </View>
+                      )}
                       {job.dispatch_wave === 1 && (
                         <View style={{
                           backgroundColor: '#FEF9C3',
@@ -2031,8 +2103,32 @@ export default function RiderHomeScreen() {
                       {isRide ? 'ค่าโดยสารที่คุณได้รับ (100%)' : 'ค่ารอบที่คุณได้รับ (100%)'}
                     </Text>
                     <Text style={styles.payoutAmount}>฿{job.rider_payout}</Text>
+                    {isMultiShopBundle && (
+                      <Text style={{ fontSize: 10.5, color: '#15803D', fontWeight: '900', marginTop: 1 }}>
+                        + โบนัส ฿1 ทันที
+                      </Text>
+                    )}
                   </View>
                 </View>
+
+                {isMultiShopBundle && (
+                  <View
+                    style={{
+                      backgroundColor: '#FFFBEB',
+                      borderWidth: 1,
+                      borderColor: '#FDE68A',
+                      borderRadius: 10,
+                      paddingHorizontal: 10,
+                      paddingVertical: 7,
+                      marginBottom: 8,
+                    }}
+                  >
+                    <Text style={{ fontSize: 11.5, color: '#92400E', fontWeight: '800' }}>
+                      🛍️ แวะรับอาหารครบ {bundleShopCount >= 2 ? `${bundleShopCount} ร้าน` : 'ทุกร้าน'} → ส่งลูกค้าจุดเดียว (ค่ารอบรวมค่าแวะทุกร้านแล้ว + โบนัส +฿1 ทันทีเข้ากระเป๋าโบนัส)
+                      {bundleShopCount >= 3 ? ' • 🔒 ล็อกคิวส่งชุดนี้ให้จบก่อนรับงานอื่น' : ''}
+                    </Text>
+                  </View>
+                )}
 
                 {/* Route Box */}
                 <View style={styles.routeBox}>

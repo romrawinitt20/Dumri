@@ -278,7 +278,20 @@ export default function OrderTrackingScreen() {
       const uploadedPath = await uploadPaymentSlip(profile.id, orderId, selectedSlipUri, ext);
 
       const orderObj = order?.order || order || {};
-      const expectedTotal = Number(orderObj.total_amount ?? order?.total_amount ?? 0);
+      const bundleStopsForSlip = Array.isArray(orderObj.bundle_orders)
+        ? orderObj.bundle_orders
+        : Array.isArray(order?.bundle_orders)
+        ? order.bundle_orders
+        : [];
+      const rawSingleTotal = Number(orderObj.total_amount ?? order?.total_amount ?? 0);
+      const expectedTotal =
+        bundleStopsForSlip.length >= 2
+          ? Number(
+              orderObj.bundle_payable_total ??
+                order?.bundle_payable_total ??
+                rawSingleTotal
+            )
+          : rawSingleTotal;
       const orderPlacedAt = orderObj.placed_at || order?.placed_at || orderObj.created_at || null;
 
       const verifyResult = await SlipAutoVerifyService.verifyAndSubmitSlip({
@@ -613,6 +626,23 @@ export default function OrderTrackingScreen() {
     rawTotal !== undefined && rawTotal !== null && Number.isFinite(Number(rawTotal))
       ? Number(rawTotal)
       : subtotal + deliveryFee + platformFee;
+  const bundleOrders: any[] = Array.isArray(o.bundle_orders) && o.bundle_orders.length >= 2
+    ? o.bundle_orders
+    : Array.isArray(order.bundle_orders) && order.bundle_orders.length >= 2
+    ? order.bundle_orders
+    : [];
+  const isBundleOrder = bundleOrders.length >= 2;
+  const activeBundleOrders = bundleOrders.filter(
+    (bo: any) => !['cancelled', 'merchant_rejected'].includes(String(bo?.status || ''))
+  );
+  const bundlePayableTotal = isBundleOrder
+    ? Number(
+        o.bundle_payable_total ??
+          order.bundle_payable_total ??
+          activeBundleOrders.reduce((s: number, bo: any) => s + Number(bo?.total_amount || 0), 0)
+      )
+    : totalAmount;
+  const effectivePayableAmount = isBundleOrder ? bundlePayableTotal : totalAmount;
   const dropAddress = o.drop_address || order.drop_address || o.delivery_address || order.delivery_address || tr('ที่อยู่จัดส่งของคุณ', 'Your delivery address');
   const dropDetail = o.drop_detail || order.drop_detail;
   const contactPhone = o.contact_phone || order.contact_phone || '';
@@ -1263,9 +1293,35 @@ export default function OrderTrackingScreen() {
               </View>
             ) : null}
 
+            {isBundleOrder && (
+              <View
+                style={{
+                  backgroundColor: '#ECFDF5',
+                  borderWidth: 1,
+                  borderColor: '#6EE7B7',
+                  borderRadius: 10,
+                  padding: 10,
+                  marginBottom: 10,
+                }}
+              >
+                <Text style={{ fontSize: 12.5, color: '#065F46', ...makeFontStyle('800') }}>
+                  {tr(
+                    `🛍️ ยอดชำระรวมชุดสั่งพ่วง ${activeBundleOrders.length} ร้าน (฿${effectivePayableAmount})`,
+                    `🛍️ Combined Bundle Total for ${activeBundleOrders.length} Stores (฿${effectivePayableAmount})`
+                  )}
+                </Text>
+                <Text style={{ fontSize: 11.5, color: '#047857', marginTop: 2 }}>
+                  {tr(
+                    'สแกน QR ใบเดียวและแนบสลิปครั้งเดียว ระบบปลดล็อกส่งออเดอร์ให้ครบทุกร้านทันที',
+                    'Scan 1 QR and upload 1 slip to unlock all stores in your bundle immediately.'
+                  )}
+                </Text>
+              </View>
+            )}
+
             <PromptPayQRCodeCard
-              amount={totalAmount}
-              orderNo={order?.order_no || `#${orderId}`}
+              amount={effectivePayableAmount}
+              orderNo={isBundleOrder ? String(o.bundle_group_id || order?.bundle_group_id || orderNo) : (order?.order_no || `#${orderId}`)}
               showSaveButton={true}
             />
 
@@ -1274,11 +1330,134 @@ export default function OrderTrackingScreen() {
               onPickSlip={handlePickSlip}
               onSubmitSlip={handleSubmitSlip}
               submitting={uploadingSlip}
-              submitLabel={tr(`⚡ ยืนยันและตรวจสลิปอัตโนมัติ (฿${totalAmount.toFixed(0)})`, `⚡ Verify Payment Slip (฿${totalAmount.toFixed(0)})`)}
+              submitLabel={tr(`⚡ ยืนยันและตรวจสลิปอัตโนมัติ (฿${effectivePayableAmount.toFixed(0)})`, `⚡ Verify Payment Slip (฿${effectivePayableAmount.toFixed(0)})`)}
               disabledLabel={tr('🔒 กรุณาแนบภาพสลิปโอนเงินก่อนยืนยันคำสั่งซื้อ', '🔒 Please attach your bank slip first')}
               statusBanner={slipStatusBanner}
               theme="light"
             />
+          </View>
+        )}
+
+        {/* Multi-Shop Bundle Stops Card (when ordering 2..5 shops in one trip) */}
+        {isBundleOrder && (
+          <View style={[styles.card, { borderColor: '#F59E0B', borderWidth: 1.5 }]}>
+            <View style={styles.cardHeaderRow}>
+              <Text style={styles.cardTitle}>
+                {tr(
+                  `🛍️ ชุดสั่งพ่วง ${bundleOrders.length} ร้านค้า (${o.bundle_group_id || order.bundle_group_id || ''})`,
+                  `🛍️ Multi-Shop Bundle (${bundleOrders.length} Stores)`
+                )}
+              </Text>
+              <Text style={{ fontSize: 12.5, color: '#B45309', ...makeFontStyle('800') }}>
+                {tr(`รวม ฿${bundlePayableTotal}`, `Total ฿${bundlePayableTotal}`)}
+              </Text>
+            </View>
+
+            {bundleOrders.map((bo: any, bIdx: number) => {
+              const boBadge = getStatusBadge((bo.status || 'placed') as OrderStatus, false);
+              const boRejected = ['cancelled', 'merchant_rejected'].includes(String(bo.status || ''));
+              const boItems = Array.isArray(bo.items) ? bo.items : [];
+              return (
+                <View
+                  key={`bundle-stop-${bo.id || bIdx}`}
+                  style={{
+                    marginTop: 10,
+                    padding: 10,
+                    borderRadius: 12,
+                    backgroundColor: boRejected ? '#FEF2F2' : '#F8FAFC',
+                    borderWidth: 1,
+                    borderColor: boRejected ? '#FECACA' : '#E2E8F0',
+                  }}
+                >
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                    <Text
+                      style={{ flex: 1, fontSize: 13.5, color: '#0F172A', ...makeFontStyle('800') }}
+                      numberOfLines={1}
+                    >
+                      {tr(`จุดรับ ${bo.bundle_sequence || bIdx + 1}: `, `Stop ${bo.bundle_sequence || bIdx + 1}: `)}
+                      {bo.shop_name || 'ร้านค้า'}
+                    </Text>
+                    <View
+                      style={{
+                        backgroundColor: boBadge.bg,
+                        paddingHorizontal: 8,
+                        paddingVertical: 3,
+                        borderRadius: 999,
+                      }}
+                    >
+                      <Text style={{ fontSize: 11, color: boBadge.color, ...makeFontStyle('800') }}>
+                        {boBadge.icon} {boBadge.text}
+                      </Text>
+                    </View>
+                  </View>
+
+                  {boItems.map((bit: any, iIdx: number) => (
+                    <Text
+                      key={`bi-${bo.id}-${iIdx}`}
+                      style={{ fontSize: 12, color: '#334155', marginTop: 3 }}
+                      numberOfLines={1}
+                    >
+                      • {bit.quantity}x {bit.item_name} (฿{bit.line_total})
+                    </Text>
+                  ))}
+
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      marginTop: 6,
+                      paddingTop: 6,
+                      borderTopWidth: 1,
+                      borderTopColor: '#E2E8F0',
+                    }}
+                  >
+                    <Text style={{ fontSize: 11.5, color: '#475569', ...makeFontStyle('700') }}>
+                      {boRejected
+                        ? tr('ตัดยอด/คืนเงินเฉพาะร้านนี้อัตโนมัติ (ไม่กระทบร้านอื่น)', 'Auto-removed/refunded without affecting other stores')
+                        : Number(bo.bundle_sequence || bIdx + 1) === 1
+                        ? tr(`อาหาร ฿${bo.subtotal} • ค่าส่งหลัก ฿${bo.delivery_fee} • ค่าระบบ ฿${bo.platform_fee}`, `Food ฿${bo.subtotal} • Base fee ฿${bo.delivery_fee}`)
+                        : tr(`อาหาร ฿${bo.subtotal} • ค่าแวะ +฿${bo.delivery_fee}`, `Food ฿${bo.subtotal} • Hop +฿${bo.delivery_fee}`)}
+                    </Text>
+
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      {bo.pickup_photo_url ? (
+                        <TouchableOpacity
+                          onPress={() => setProofPreviewUrl(String(bo.pickup_photo_url))}
+                          style={{
+                            backgroundColor: '#DCFCE7',
+                            paddingHorizontal: 8,
+                            paddingVertical: 3,
+                            borderRadius: 999,
+                          }}
+                        >
+                          <Text style={{ fontSize: 11, color: '#166534', ...makeFontStyle('800') }}>
+                            📸 รูปรับของ
+                          </Text>
+                        </TouchableOpacity>
+                      ) : null}
+                      {bo.id && (
+                        <TouchableOpacity
+                          onPress={() => router.push(`/chat?orderId=${bo.id}&target=merchant` as any)}
+                          style={{
+                            backgroundColor: '#FFFFFF',
+                            borderWidth: 1,
+                            borderColor: '#CBD5E1',
+                            paddingHorizontal: 8,
+                            paddingVertical: 3,
+                            borderRadius: 999,
+                          }}
+                        >
+                          <Text style={{ fontSize: 11, color: '#0F172A', ...makeFontStyle('700') }}>
+                            💬 แชทร้าน
+                          </Text>
+                        </TouchableOpacity>
+                      )}
+                    </View>
+                  </View>
+                </View>
+              );
+            })}
           </View>
         )}
 

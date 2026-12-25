@@ -1,6 +1,6 @@
 import { supabase } from '../lib/supabase';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import type { DBOrderItemPayload } from '../context/CartContext';
+import type { DBOrderItemPayload, DBBundleShopPayload } from '../context/CartContext';
 import type { PaymentMethod } from '../types/database.types';
 import { DemoStore } from './demoStore';
 import { MenuService } from './menuService';
@@ -303,6 +303,148 @@ export async function placeOrder(
     }
     throw new Error('ไม่สามารถส่งคำสั่งซื้อไปยังเซิร์ฟเวอร์ได้ กรุณาลองใหม่อีกครั้ง');
   }
+}
+
+export interface PlaceMultiShopBundleOrderParams {
+  shops: DBBundleShopPayload[];
+  addressId: number;
+  paymentMethod: PaymentMethod;
+  note?: string;
+  customerCoords?: { lat: number; lng: number } | null;
+  dropAddress?: string;
+  dropDetail?: string;
+  contactPhone?: string;
+}
+
+export interface MultiShopBundlePlacedStop {
+  order_id: number;
+  merchant_id: number;
+  shop_name: string;
+  sequence: number;
+  hop_distance_km: number;
+  delivery_fee: number;
+  food_total: number;
+  platform_fee: number;
+  sub_total_amount: number;
+}
+
+export interface PlaceMultiShopBundleOrderResult {
+  bundleGroupId: string;
+  primaryOrderId: number;
+  orderIds: number[];
+  shopCount: number;
+  baseDistanceKm: number;
+  baseDeliveryFee: number;
+  totalDeliveryFee: number;
+  totalFoodAmount: number;
+  platformFee: number;
+  grandTotal: number;
+  stops: MultiShopBundlePlacedStop[];
+}
+
+export async function placeMultiShopBundleOrder(
+  params: PlaceMultiShopBundleOrderParams
+): Promise<PlaceMultiShopBundleOrderResult> {
+  if (!Array.isArray(params.shops) || params.shops.length < 1 || params.shops.length > 5) {
+    throw new Error('สามารถเลือกสั่งพ่วงได้ตั้งแต่ 1 ถึงสูงสุด 5 ร้านค้าต่อครั้งเท่านั้น');
+  }
+
+  const addressesPreCheck = await DemoStore.getAddresses();
+  const addrPreCheck =
+    addressesPreCheck.find((a) => a.id === params.addressId) || addressesPreCheck[0];
+  let resolvedCustomerId = 0;
+  let resolvedCustomerPhone = params.contactPhone || addrPreCheck?.contact_phone || '';
+  try {
+    const rawProfile = await AsyncStorage.getItem('dumri_active_profile');
+    if (rawProfile) {
+      const p = JSON.parse(rawProfile);
+      if (Number(p.id) > 0) resolvedCustomerId = Number(p.id);
+      if (!resolvedCustomerPhone && p.phone) resolvedCustomerPhone = String(p.phone);
+    }
+  } catch {}
+
+  if (!resolvedCustomerId || !resolvedCustomerPhone) {
+    throw new Error('กรุณาเข้าสู่ระบบและระบุเบอร์โทรศัพท์ติดต่อก่อนทำรายการสั่งซื้อ');
+  }
+
+  await PlatformSecurityGuard.assertCustomerNotBanned(resolvedCustomerPhone);
+  if (addrPreCheck?.contact_phone && addrPreCheck.contact_phone !== resolvedCustomerPhone) {
+    await PlatformSecurityGuard.assertCustomerNotBanned(addrPreCheck.contact_phone);
+  }
+
+  if (params.paymentMethod === 'cash') {
+    const cashRestricted =
+      (await PlatformSecurityGuard.isPhoneCashRestricted(resolvedCustomerPhone)) ||
+      (addrPreCheck?.contact_phone
+        ? await PlatformSecurityGuard.isPhoneCashRestricted(addrPreCheck.contact_phone)
+        : false);
+    if (cashRestricted) {
+      throw new Error(
+        'เบอร์โทรนี้ได้รับการปลดแบนแบบบังคับชำระพร้อมเพย์ QR เท่านั้น กรุณาเลือกชำระผ่านพร้อมเพย์ QR'
+      );
+    }
+  }
+
+  const resolvedDropLat =
+    params.customerCoords?.lat ?? (Number.isFinite(addrPreCheck?.lat) ? addrPreCheck.lat : null);
+  const resolvedDropLng =
+    params.customerCoords?.lng ?? (Number.isFinite(addrPreCheck?.lng) ? addrPreCheck.lng : null);
+  const resolvedDropAddress = params.dropAddress || addrPreCheck?.address_text || null;
+  const resolvedDropDetail = params.dropDetail || addrPreCheck?.detail || null;
+  const resolvedContactPhone =
+    params.contactPhone || addrPreCheck?.contact_phone || resolvedCustomerPhone;
+
+  const rpcShopsPayload = params.shops.map((s) => ({
+    merchant_id: Number(s.merchant_id),
+    note: s.note || '',
+    items: (s.items || []).map((it) => ({
+      item_id: Number(it.item_id),
+      quantity: Math.max(1, Math.floor(Number(it.quantity) || 1)),
+      option_ids: Array.isArray(it.option_ids) ? it.option_ids.map(Number) : [],
+      note: it.note || '',
+    })),
+  }));
+
+  const { data, error } = await supabase.rpc('fn_place_multi_shop_food_order', {
+    p_shops: rpcShopsPayload,
+    p_address_id: params.addressId === 999999 ? null : params.addressId,
+    p_payment_method: params.paymentMethod,
+    p_note: params.note || '',
+    p_drop_lat: resolvedDropLat,
+    p_drop_lng: resolvedDropLng,
+    p_drop_address: resolvedDropAddress,
+    p_drop_detail: resolvedDropDetail,
+    p_contact_phone: resolvedContactPhone,
+  });
+
+  if (error || !data) {
+    throw new Error(
+      error?.message ||
+        'ไม่สามารถสร้างคำสั่งซื้อพ่วงหลายร้านได้ กรุณาตรวจสอบร้านที่เปิดอยู่และระยะห่างแล้วลองใหม่'
+    );
+  }
+
+  const res: any = Array.isArray(data) ? data[0] : data;
+  const primaryOrderId = Number(res?.primary_order_id || 0);
+  if (!primaryOrderId) {
+    throw new Error('ระบบไม่ได้ส่งคืนรหัสคำสั่งซื้อหลักของชุดสั่งพ่วง');
+  }
+
+  return {
+    bundleGroupId: String(res.bundle_group_id || ''),
+    primaryOrderId,
+    orderIds: Array.isArray(res.order_ids)
+      ? res.order_ids.map((oid: any) => Number(oid)).filter((n: number) => n > 0)
+      : [primaryOrderId],
+    shopCount: Number(res.shop_count || params.shops.length),
+    baseDistanceKm: Number(res.base_distance_km || 0),
+    baseDeliveryFee: Number(res.base_delivery_fee || 0),
+    totalDeliveryFee: Number(res.total_delivery_fee || 0),
+    totalFoodAmount: Number(res.total_food_amount || 0),
+    platformFee: Number(res.platform_fee ?? 2),
+    grandTotal: Number(res.grand_total || 0),
+    stops: Array.isArray(res.stops) ? res.stops : [],
+  };
 }
 
 export async function submitPayment(
@@ -679,6 +821,13 @@ export async function getOrderDetail(orderId: number | string) {
       is_approaching: isApproaching,
       approaching_at: dbData?.approaching_at || demoFound.approaching_at,
       cancel_reason: dbData?.cancel_reason || demoFound.cancel_reason,
+      bundle_group_id: dbData?.bundle_group_id || (demoFound as any)?.bundle_group_id || null,
+      bundle_sequence: Number(dbData?.bundle_sequence ?? (demoFound as any)?.bundle_sequence ?? 1),
+      bundle_shop_count: Number(dbData?.bundle_shop_count ?? (demoFound as any)?.bundle_shop_count ?? 1),
+      bundle_hop_distance_km: Number(dbData?.bundle_hop_distance_km ?? 0),
+      bundle_hop_fee: Number(dbData?.bundle_hop_fee ?? 0),
+      bundle_payable_total: Number(dbData?.bundle_payable_total ?? orderTotalAmount),
+      bundle_orders: Array.isArray(dbData?.bundle_orders) ? dbData.bundle_orders : [],
       items: resolvedItems,
       order: {
         id: demoFound.id,
@@ -768,6 +917,13 @@ export async function getOrderDetail(orderId: number | string) {
         rider_rating_count: resolvedRiderRatingCount,
         is_approaching: isApproaching,
         approaching_at: demoFound.approaching_at,
+        bundle_group_id: dbData?.bundle_group_id || (demoFound as any)?.bundle_group_id || null,
+        bundle_sequence: Number(dbData?.bundle_sequence ?? (demoFound as any)?.bundle_sequence ?? 1),
+        bundle_shop_count: Number(dbData?.bundle_shop_count ?? (demoFound as any)?.bundle_shop_count ?? 1),
+        bundle_hop_distance_km: Number(dbData?.bundle_hop_distance_km ?? 0),
+        bundle_hop_fee: Number(dbData?.bundle_hop_fee ?? 0),
+        bundle_payable_total: Number(dbData?.bundle_payable_total ?? orderTotalAmount),
+        bundle_orders: Array.isArray(dbData?.bundle_orders) ? dbData.bundle_orders : [],
       },
       timeline: resolvedTimeline,
     };
@@ -1120,6 +1276,7 @@ export async function updateOrderStatus(orderId: number | string, status: any, p
 export const OrderService = {
   quoteOrder,
   placeOrder,
+  placeMultiShopBundleOrder,
   placeServiceOrder,
   submitPayment,
   getOrderDetail,

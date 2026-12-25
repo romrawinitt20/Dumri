@@ -56,6 +56,10 @@ import { SafeRemoteImage } from '../src/components/SafeRemoteImage';
 import { sanitizeRemoteImageUrl } from '../src/utils/safeImageUrl';
 import { CompactSelectDropdown } from '../src/components/CompactSelectDropdown';
 import {
+  MultiShopAddOnBanner,
+  MultiShopAddOnModal,
+} from '../src/components/MultiShopAddOnModal';
+import {
   MerchantHoursService,
   type MerchantDaySchedule,
 } from '../src/services/merchantHoursService';
@@ -295,6 +299,9 @@ export default function ShopDetailScreen() {
     itemCount,
     subtotal,
     merchantId: cartMerchantId,
+    shopBuckets,
+    shopCount,
+    isMultiShop,
     setCartMerchant,
     deliveryMode,
     orderScheduleMode,
@@ -395,6 +402,7 @@ export default function ShopDetailScreen() {
   const [selectedPromo, setSelectedPromo] = useState<StorePromotion | null>(null);
   const [shopSearch, setShopSearch] = useState('');
   const [menuFilter, setMenuFilter] = useState<'all' | 'recommended' | 'main' | 'drink'>('all');
+  const [showMultiShopModal, setShowMultiShopModal] = useState(false);
 
   useEffect(() => {
     if (!hasValidShopId) {
@@ -551,6 +559,20 @@ export default function ShopDetailScreen() {
 
   const quickAddItem = (item: MenuItem) => {
     if (!liveMerchant) return;
+    if (
+      shopCount >= 1 &&
+      !shopBuckets.some((b) => b.merchantId === liveMerchant.id) &&
+      !liveMerchant.isOpen
+    ) {
+      showAlert(
+        tr('สั่งพ่วงได้เฉพาะร้านที่เปิดอยู่', 'Open Stores Only for Multi-Shop'),
+        tr(
+          'การเลือกซื้อพ่วงหลายร้านในครั้งเดียว รองรับเฉพาะร้านค้าที่เปิดให้บริการอยู่ในขณะนี้ครับ',
+          'Multi-shop bundle ordering is available only for currently open stores.'
+        )
+      );
+      return;
+    }
     if (!liveMerchant.isOpen && orderScheduleMode === 'now') {
       showAlert(
         tr('ร้านปิดให้บริการขณะนี้', 'Store is Currently Closed'),
@@ -604,6 +626,20 @@ export default function ShopDetailScreen() {
 
   const handleConfirmAddToCart = () => {
     if (!selectedItem || !liveMerchant) return;
+    if (
+      shopCount >= 1 &&
+      !shopBuckets.some((b) => b.merchantId === liveMerchant.id) &&
+      !liveMerchant.isOpen
+    ) {
+      showAlert(
+        tr('สั่งพ่วงได้เฉพาะร้านที่เปิดอยู่', 'Open Stores Only for Multi-Shop'),
+        tr(
+          'การเลือกซื้อพ่วงหลายร้านในครั้งเดียว รองรับเฉพาะร้านค้าที่เปิดให้บริการอยู่ในขณะนี้ครับ',
+          'Multi-shop bundle ordering is available only for currently open stores.'
+        )
+      );
+      return;
+    }
     if (!liveMerchant.isOpen && orderScheduleMode === 'now') {
       showAlert(
         tr('ร้านปิดให้บริการขณะนี้', 'Store is Currently Closed'),
@@ -725,7 +761,20 @@ export default function ShopDetailScreen() {
             {tr('กำลังโหลดข้อมูลร้านค้า...', 'Loading store details...')}
           </Text>
         </View>
-      </SafeAreaView>
+        {/* Multi-Shop Add-On Picker Modal (up to 5 open shops within <= 5 km, live +฿5 / +฿... badge) */}
+      <MultiShopAddOnModal
+        visible={showMultiShopModal}
+        onClose={() => setShowMultiShopModal(false)}
+        anchorCoords={shopCoords}
+        onSelectShop={(targetMid, targetShopName) => {
+          setShowMultiShopModal(false);
+          setCartMerchant(targetMid, targetShopName);
+          if (targetMid !== shop.id) {
+            router.push(`/shop?id=${targetMid}` as any);
+          }
+        }}
+      />
+    </SafeAreaView>
     );
   }
 
@@ -763,7 +812,20 @@ export default function ShopDetailScreen() {
             <Text style={styles.viewCartBtnLabel}>{tr('กลับหน้าแรก', 'Back to Home')}</Text>
           </TouchableOpacity>
         </View>
-      </SafeAreaView>
+        {/* Multi-Shop Add-On Picker Modal (up to 5 open shops within <= 5 km, live +฿5 / +฿... badge) */}
+      <MultiShopAddOnModal
+        visible={showMultiShopModal}
+        onClose={() => setShowMultiShopModal(false)}
+        anchorCoords={shopCoords}
+        onSelectShop={(targetMid, targetShopName) => {
+          setShowMultiShopModal(false);
+          setCartMerchant(targetMid, targetShopName);
+          if (targetMid !== shop.id) {
+            router.push(`/shop?id=${targetMid}` as any);
+          }
+        }}
+      />
+    </SafeAreaView>
     );
   }
 
@@ -1137,6 +1199,20 @@ export default function ShopDetailScreen() {
             </View>
           )}
 
+          {/* Multi-Shop Add-On Banner (Order from up to 5 open shops within <= 5 km in one trip!) */}
+          {(shop.isOpen || shopCount > 0) && deliveryMode !== 'pickup' && orderScheduleMode === 'now' && (
+            <MultiShopAddOnBanner
+              currentViewingMerchantId={shop.id}
+              onPressAddShop={() => setShowMultiShopModal(true)}
+              onPressSelectExistingShop={(mid) => {
+                if (mid !== shop.id) {
+                  router.push(`/shop?id=${mid}` as any);
+                }
+              }}
+              compact
+            />
+          )}
+
           {/* 3 Section Tabs: เมนูอาหาร | รีวิวร้านค้า | ข้อมูลร้าน */}
           <View style={styles.tabsBar}>
             <TouchableOpacity
@@ -1411,6 +1487,20 @@ export default function ShopDetailScreen() {
           <View style={{ justifyContent: 'center' }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
               <Text style={styles.bottomTotalText}>฿{shopCartPromoResult.netSubtotal}</Text>
+              {isMultiShop && (
+                <View
+                  style={{
+                    backgroundColor: '#0F172A',
+                    paddingHorizontal: 7,
+                    paddingVertical: 2,
+                    borderRadius: 999,
+                  }}
+                >
+                  <Text style={{ fontSize: 10.5, color: '#FACC15', ...makeFontStyle('800') }}>
+                    {tr(`🛍️ ${shopCount} ร้าน`, `🛍️ ${shopCount} shops`)}
+                  </Text>
+                </View>
+              )}
               {shopCartPromoResult.discountAmount > 0 && (
                 <Text
                   style={{
@@ -1756,6 +1846,19 @@ export default function ShopDetailScreen() {
           </View>
         </View>
       </Modal>
+      {/* Multi-Shop Add-On Picker Modal (up to 5 open shops within <= 5 km, live +฿5 / +฿... badge) */}
+      <MultiShopAddOnModal
+        visible={showMultiShopModal}
+        onClose={() => setShowMultiShopModal(false)}
+        anchorCoords={shopCoords}
+        onSelectShop={(targetMid, targetShopName) => {
+          setShowMultiShopModal(false);
+          setCartMerchant(targetMid, targetShopName);
+          if (targetMid !== shop.id) {
+            router.push(`/shop?id=${targetMid}` as any);
+          }
+        }}
+      />
     </SafeAreaView>
   );
 }

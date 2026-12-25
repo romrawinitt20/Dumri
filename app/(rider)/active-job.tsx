@@ -772,17 +772,43 @@ export default function RiderActiveJobScreen() {
           delivery_photo_url: s.delivery_photo_url || existingLocal?.delivery_photo_url || null,
         });
       });
-      let mergedList = Array.from(mergedMap.values());
+      let mergedList = Array.from(mergedMap.values()).sort((a, b) => {
+        const aBundle = String(a.bundle_group_id || '');
+        const bBundle = String(b.bundle_group_id || '');
+        if (aBundle && aBundle === bBundle) {
+          return Number(a.bundle_sequence || 1) - Number(b.bundle_sequence || 1) || Number(a.id) - Number(b.id);
+        }
+        const aMs = new Date(a.placed_at || 0).getTime() || 0;
+        const bMs = new Date(b.placed_at || 0).getTime() || 0;
+        return aMs - bMs || Number(a.id) - Number(b.id);
+      });
 
-      // Strict hard cap: Maximum 3 active jobs per rider; guarantee requestedOrderId is kept if present
+      // Strict hard cap: Maximum 3 active workload groups (keep ALL 1..5 stops of an accepted multi-shop bundle intact!)
       if (requestedOrderId) {
-        const reqIdx = mergedList.findIndex((o) => Number(o.id) === requestedOrderId);
-        if (reqIdx > 2) {
-          const [reqItem] = mergedList.splice(reqIdx, 1);
-          mergedList = [reqItem, ...mergedList];
+        const reqItemFound = mergedList.find((o) => Number(o.id) === requestedOrderId);
+        if (reqItemFound) {
+          const reqGroupKey = reqItemFound.bundle_group_id
+            ? `bundle:${reqItemFound.bundle_group_id}`
+            : `single:${reqItemFound.id}`;
+          const prioritized = mergedList.filter((o) =>
+            (o.bundle_group_id ? `bundle:${o.bundle_group_id}` : `single:${o.id}`) === reqGroupKey
+          );
+          const others = mergedList.filter((o) =>
+            (o.bundle_group_id ? `bundle:${o.bundle_group_id}` : `single:${o.id}`) !== reqGroupKey
+          );
+          mergedList = [...prioritized, ...others];
         }
       }
-      const activeList = mergedList.slice(0, 3);
+      const allowedGroupKeys = new Set<string>();
+      const activeList: any[] = [];
+      for (const ord of mergedList) {
+        const gk = ord.bundle_group_id ? `bundle:${ord.bundle_group_id}` : `single:${ord.id}`;
+        if (!allowedGroupKeys.has(gk)) {
+          if (allowedGroupKeys.size >= 3) continue;
+          allowedGroupKeys.add(gk);
+        }
+        activeList.push(ord);
+      }
 
       // Reactive state bail-out: If queue list has not changed, do not trigger re-render
       setActiveOrders((prevList) => {
@@ -1091,30 +1117,74 @@ export default function RiderActiveJobScreen() {
       await DemoStore.updateOrderStatus(activeOrder.id, newStatus, patch);
 
       if (newStatus === 'picked_up' || newStatus === 'delivering') {
-        setNavTarget('customer');
-        setIsNavigating(true);
-        setTimeout(() => {
-          if (scrollRef.current && mapY > 0) {
-            scrollRef.current.scrollTo({ y: Math.max(0, mapY - 12), animated: true });
-          }
-        }, 120);
-        showQuickToast('บันทึกรูปรับอาหารแล้ว กำลังนำทางไปส่งลูกค้าทันที ✓', 'success', 2200);
+        const nextUnpickedBundleStop = activeOrder.bundle_group_id
+          ? activeOrders
+              .filter(
+                (o) =>
+                  o.bundle_group_id === activeOrder.bundle_group_id &&
+                  Number(o.id) !== Number(activeOrder.id) &&
+                  o.status === 'rider_assigned'
+              )
+              .sort(
+                (a, b) =>
+                  Number(a.bundle_sequence || 1) - Number(b.bundle_sequence || 1) ||
+                  Number(a.id) - Number(b.id)
+              )[0]
+          : null;
+
+        if (nextUnpickedBundleStop) {
+          selectedOrderIdRef.current = nextUnpickedBundleStop.id;
+          setSelectedOrderId(nextUnpickedBundleStop.id);
+          setActiveOrder(nextUnpickedBundleStop);
+          setPickupPhotoUri(nextUnpickedBundleStop.pickup_photo_url || null);
+          pickupPhotoBase64Ref.current = null;
+          setNavTarget('shop');
+          setIsNavigating(true);
+          showQuickToast(
+            `รับของจุดที่ ${activeOrder.bundle_sequence || 1} แล้ว! นำทางไปจุดรับถัดไป (${nextUnpickedBundleStop.shop_name}) ทันที ✓`,
+            'success',
+            2600
+          );
+        } else {
+          setNavTarget('customer');
+          setIsNavigating(true);
+          setTimeout(() => {
+            if (scrollRef.current && mapY > 0) {
+              scrollRef.current.scrollTo({ y: Math.max(0, mapY - 12), animated: true });
+            }
+          }, 120);
+          showQuickToast('บันทึกรูปรับอาหารครบแล้ว กำลังนำทางไปส่งลูกค้าทันที ✓', 'success', 2200);
+        }
       }
 
       if (newStatus === 'delivered') {
         clearNoShowOrderState(activeOrder.id);
-        const payout = activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder);
-        const remaining = activeOrders.filter((o) => o.id !== activeOrder.id);
+        const sameBundleStops = activeOrder.bundle_group_id
+          ? activeOrders.filter((o) => o.bundle_group_id === activeOrder.bundle_group_id)
+          : [activeOrder];
+        sameBundleStops.forEach((s) => clearNoShowOrderState(s.id));
+        const payout = sameBundleStops.reduce(
+          (sum, s) => sum + Number(s.rider_payout || calculateOrderFallbackFee(s)),
+          0
+        );
+        const isMultiDelivered = sameBundleStops.length >= 2;
+        const remaining = activeOrders.filter(
+          (o) =>
+            o.id !== activeOrder.id &&
+            (!activeOrder.bundle_group_id || o.bundle_group_id !== activeOrder.bundle_group_id)
+        );
 
         if (remaining.length > 0) {
           showAlert(
             '🎉 จัดส่งคิวนี้สำเร็จและปิดงานเรียบร้อย!',
-            `บันทึกรูปส่งของแล้ว คุณได้รับค่ารอบ ฿${payout} เข้ากระเป๋าเงินเรียบร้อยแล้ว (100% เต็มจำนวน)
+            `บันทึกรูปส่งของแล้ว คุณได้รับค่ารอบ ฿${payout} เข้ากระเป๋าเงินเรียบร้อยแล้ว (100% เต็มจำนวน)${
+              isMultiDelivered ? '\n🎁 รับโบนัสงานพ่วงหลายร้าน +฿1.00 เข้ากระเป๋าโบนัสสะสมทันที!' : ''
+            }
 
-📌 คุณยังมีงานคงค้างในคิวอีก ${remaining.length} งาน`,
+📌 คุณยังมีงานคงค้างในคิวอีก ${remaining.length} รายการ`,
             [
               {
-                text: `ทำคิวถัดไป (${remaining.length} งาน) →`,
+                text: `ทำคิวถัดไป (${remaining.length} รายการ) →`,
                 onPress: () => {
                   setSelectedOrderId(remaining[0].id);
                   setActiveOrder(remaining[0]);
@@ -1133,11 +1203,13 @@ export default function RiderActiveJobScreen() {
         } else {
           showAlert(
             '🎉 จัดส่งอาหารสำเร็จและปิดงานเรียบร้อย!',
-            `บันทึกรูปส่งของแล้ว คุณได้รับค่ารอบ ฿${payout} เข้ากระเป๋าเงินเรียบร้อยแล้ว (100% เต็มจำนวน)
+            `บันทึกรูปส่งของแล้ว คุณได้รับค่ารอบ ฿${payout} เข้ากระเป๋าเงินเรียบร้อยแล้ว (100% เต็มจำนวน)${
+              isMultiDelivered ? '\n🎁 รับโบนัสงานพ่วงหลายร้าน +฿1.00 เข้ากระเป๋าโบนัสสะสมทันที!' : ''
+            }
 คุณได้จัดส่งครบทุกคิวงานแล้วครับ`,
             [
               {
-                text: 'ดูกระเป๋าเงิน & สรุปผลงาน',
+                text: 'ดูกระเป๋าเงิน & โบนัสสะสม',
                 onPress: () => router.push('/(rider)/wallet'),
               },
             ]
@@ -1434,6 +1506,39 @@ export default function RiderActiveJobScreen() {
     !isMartJob &&
     (activeOrder?.service_type === 'ride' || classifyRiderServiceType(activeOrder) === 'ride');
   const hasMerchantParty = Boolean(activeOrder?.merchant_id);
+  const activeBundleSiblings = useMemo(() => {
+    if (!activeOrder?.bundle_group_id) return [];
+    return activeOrders
+      .filter((o) => o.bundle_group_id === activeOrder.bundle_group_id)
+      .sort(
+        (a, b) =>
+          Number(a.bundle_sequence || 1) - Number(b.bundle_sequence || 1) ||
+          Number(a.id) - Number(b.id)
+      );
+  }, [activeOrders, activeOrder?.bundle_group_id]);
+  const isMultiStopBundle = activeBundleSiblings.length >= 2;
+  const unpickedBundleStops = useMemo(
+    () => activeBundleSiblings.filter((o) => o.status === 'rider_assigned'),
+    [activeBundleSiblings]
+  );
+  const bundleCombinedPayout = useMemo(
+    () =>
+      isMultiStopBundle
+        ? activeBundleSiblings.reduce(
+            (sum, s) => sum + Number(s.rider_payout || calculateOrderFallbackFee(s)),
+            0
+          )
+        : Number(activeOrder?.rider_payout || calculateOrderFallbackFee(activeOrder)),
+    [isMultiStopBundle, activeBundleSiblings, activeOrder]
+  );
+  const bundleCombinedCashTotal = useMemo(
+    () =>
+      isMultiStopBundle
+        ? activeBundleSiblings.reduce((sum, s) => sum + Number(s.total_amount || 0), 0)
+        : Number(activeOrder?.total_amount || 0),
+    [isMultiStopBundle, activeBundleSiblings, activeOrder]
+  );
+
   const activeDisplayItems = useMemo(
     () => resolveOrderItemsWithMartFallback(activeOrder),
     [activeOrder?.order_items, activeOrder?.shopping_items]
@@ -1958,12 +2063,122 @@ export default function RiderActiveJobScreen() {
 
           {/* Guaranteed Compensation Box */}
           <View style={styles.payoutCard}>
-            <View>
-              <Text style={styles.payoutCardLabel}>ค่ารอบที่ได้รับเมื่อส่งสำเร็จ (100%):</Text>
-              <Text style={styles.payoutCardSub}>ไม่มีการหักค่าบริการแพลตฟอร์ม</Text>
+            <View style={{ flex: 1, marginRight: 8 }}>
+              <Text style={styles.payoutCardLabel}>
+                {isMultiStopBundle
+                  ? `ค่ารอบชุดงานพ่วง ${activeBundleSiblings.length} ร้าน (รับเต็ม 100%):`
+                  : 'ค่ารอบที่ได้รับเมื่อส่งสำเร็จ (100%):'}
+              </Text>
+              <Text style={styles.payoutCardSub}>
+                {isMultiStopBundle
+                  ? `จุดนี้ ฿${activeOrder?.rider_payout || 0} • บวกโบนัสงานพ่วง +฿1.00 เข้ากระเป๋าโบนัสทันทีเมื่อส่งครบ`
+                  : 'ไม่มีการหักค่าบริการแพลตฟอร์ม'}
+              </Text>
             </View>
-            <Text style={styles.payoutCardValue}>฿{activeOrder?.rider_payout || calculateOrderFallbackFee(activeOrder)}</Text>
+            <View style={{ alignItems: 'flex-end' }}>
+              <Text style={styles.payoutCardValue}>฿{bundleCombinedPayout}</Text>
+              {isMultiStopBundle && (
+                <Text style={{ fontSize: 11, fontWeight: '900', color: '#15803D' }}>
+                  +฿1 โบนัสทันที
+                </Text>
+              )}
+            </View>
           </View>
+
+          {/* Multi-Shop Sequential Pickup Stepper (จุดรับ 1/N ➔ จุดรับ 2/N ➔ ... ➔ ส่งลูกค้า) */}
+          {isMultiStopBundle && (
+            <View
+              style={{
+                backgroundColor: '#FFFBEB',
+                borderWidth: 1.5,
+                borderColor: '#F59E0B',
+                borderRadius: 14,
+                padding: 12,
+                marginBottom: 14,
+                gap: 8,
+              }}
+            >
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                <Text style={{ fontSize: 13.5, fontWeight: '900', color: '#0F172A' }}>
+                  🛍️ ลำดับจุดรับงานพ่วง ({activeBundleSiblings.length - unpickedBundleStops.length}/{activeBundleSiblings.length} ร้านรับแล้ว)
+                </Text>
+                <Text style={{ fontSize: 11.5, fontWeight: '800', color: '#B45309' }}>
+                  {activeOrder?.bundle_group_id}
+                </Text>
+              </View>
+
+              {activeBundleSiblings.map((stop, sIdx) => {
+                const isCurrentStop = Number(stop.id) === Number(activeOrder?.id);
+                const isPicked = stop.status === 'picked_up' || stop.status === 'delivering';
+                return (
+                  <TouchableOpacity
+                    key={`bundle-rider-stop-${stop.id}`}
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      padding: 10,
+                      borderRadius: 10,
+                      backgroundColor: isCurrentStop ? '#0F172A' : isPicked ? '#DCFCE7' : '#FFFFFF',
+                      borderWidth: 1,
+                      borderColor: isCurrentStop ? '#0F172A' : isPicked ? '#86EFAC' : '#E2E8F0',
+                      gap: 8,
+                    }}
+                    onPress={() => handleSelectOrder(stop.id)}
+                    activeOpacity={0.85}
+                  >
+                    <View style={{ flex: 1 }}>
+                      <Text
+                        style={{
+                          fontSize: 12.5,
+                          fontWeight: '800',
+                          color: isCurrentStop ? '#FACC15' : '#0F172A',
+                        }}
+                        numberOfLines={1}
+                      >
+                        จุดรับ {stop.bundle_sequence || sIdx + 1}/{activeBundleSiblings.length}:{' '}
+                        {stop.merchant_profiles?.shop_name || stop.shop_name || 'ร้านค้า'}
+                      </Text>
+                      <Text
+                        style={{
+                          fontSize: 11,
+                          color: isCurrentStop ? '#CBD5E1' : '#475569',
+                          marginTop: 1,
+                        }}
+                        numberOfLines={1}
+                      >
+                        {isPicked
+                          ? '✓ ถ่ายรูปรับอาหารเรียบร้อยแล้ว'
+                          : '📷 แตะเพื่อนำทางไปร้านและถ่ายรูปรับอาหาร'}
+                      </Text>
+                    </View>
+                    <Text
+                      style={{
+                        fontSize: 12,
+                        fontWeight: '900',
+                        color: isCurrentStop ? '#4ADE80' : '#15803D',
+                      }}
+                    >
+                      {sIdx === 0 ? `฿${stop.rider_payout}` : `+฿${stop.rider_payout}`}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+
+              {unpickedBundleStops.length > 0 ? (
+                <Text style={{ fontSize: 11.5, color: '#92400E', fontWeight: '700' }}>
+                  💡 กรุณาแวะรับและถ่ายรูปอาหารให้ครบทั้ง {activeBundleSiblings.length} ร้านก่อนเดินทางไปส่งลูกค้าจุดเดียว (เหลืออีก {unpickedBundleStops.length} ร้าน)
+                </Text>
+              ) : (
+                <Text style={{ fontSize: 11.5, color: '#15803D', fontWeight: '800' }}>
+                  ✅ รับอาหารครบทั้ง {activeBundleSiblings.length} ร้านแล้ว! เดินทางไปส่งลูกค้าและถ่ายรูปปิดงานครั้งเดียวได้เลย
+                  {activeOrder?.payment_method === 'cash'
+                    ? ` (เก็บเงินสดรวมทุกร้าน ฿${bundleCombinedCashTotal.toFixed(2)})`
+                    : ''}
+                </Text>
+              )}
+            </View>
+          )}
 
           {/* Direct Google Maps Turn-by-Turn Navigation Hub (Zero WebView — 100% Native Google Maps Thai Voice) */}
           {activeOrder && (() => {

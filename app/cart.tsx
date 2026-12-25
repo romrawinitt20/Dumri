@@ -39,6 +39,15 @@ import {
   getItemPromoShortBadge,
 } from '../src/services/promotionService';
 import { translateFoodOptionText } from '../src/utils/foodOptionTranslator';
+import {
+  MultiShopAddOnBanner,
+  MultiShopAddOnModal,
+} from '../src/components/MultiShopAddOnModal';
+import {
+  calculateMultiShopBundlePricing,
+  MAX_INTER_SHOP_RADIUS_KM,
+  type BundleShopCoordinateInput,
+} from '../src/utils/multiShopBundle';
 import type { StorePromotion } from '../src/types/database.types';
 
 export default function CustomerCartScreen() {
@@ -49,10 +58,14 @@ export default function CustomerCartScreen() {
     subtotal,
     updateQuantity,
     removeItem,
+    removeShopBucket,
     clearCart,
     addItem,
     merchantName,
     merchantId,
+    shopBuckets,
+    shopCount,
+    isMultiShop,
     setCartMerchant,
     deliveryMode,
     setDeliveryMode,
@@ -67,6 +80,10 @@ export default function CustomerCartScreen() {
   const [storeMenu, setStoreMenu] = useState<MenuItem[]>([]);
   const [shopPromos, setShopPromos] = useState<StorePromotion[]>([]);
   const [resolvedShopName, setResolvedShopName] = useState<string>('');
+  const [showMultiShopModal, setShowMultiShopModal] = useState(false);
+  const [multiCoordsMap, setMultiCoordsMap] = useState<Record<number, { lat: number; lng: number }>>({});
+  const [multiPromosMap, setMultiPromosMap] = useState<Record<number, StorePromotion[]>>({});
+  const [multiVatMap, setMultiVatMap] = useState<Record<number, MerchantVatConfig>>({});
 
   useEffect(() => {
     if (!merchantId || merchantId <= 0) {
@@ -141,36 +158,134 @@ export default function CustomerCartScreen() {
     };
   }, [merchantId, merchantName]);
 
-  const displayShopName =
-    (merchantName && merchantName !== 'ร้านอาหาร' ? merchantName : '') ||
-    resolvedShopName ||
-    tr('ร้านอาหารพาร์ทเนอร์', 'Partner Restaurant');
+  const displayShopName = isMultiShop
+    ? tr(`สั่งพ่วง ${shopCount} ร้านค้าในครั้งเดียว`, `Multi-Shop Bundle (${shopCount} Stores)`)
+    : (merchantName && merchantName !== 'ร้านอาหาร' ? merchantName : '') ||
+      resolvedShopName ||
+      tr('ร้านอาหารพาร์ทเนอร์', 'Partner Restaurant');
+
+  useEffect(() => {
+    if (!isMultiShop || shopBuckets.length < 2) return;
+    let alive = true;
+    (async () => {
+      const nextCoords: Record<number, { lat: number; lng: number }> = {};
+      const nextPromos: Record<number, StorePromotion[]> = {};
+      const nextVat: Record<number, MerchantVatConfig> = {};
+      await Promise.all(
+        shopBuckets.map(async (b) => {
+          const [c, p, v] = await Promise.all([
+            MerchantProfileService.getMerchantCoordinates(b.merchantId).catch(
+              () => LAUNCH_HUB_COORDINATES.siThat
+            ),
+            PromotionService.getActivePromotions(b.merchantId).catch(() => []),
+            MerchantProfileService.getMerchantVatConfig(b.merchantId).catch(
+              () => DEFAULT_MERCHANT_VAT_CONFIG
+            ),
+          ]);
+          nextCoords[b.merchantId] = c;
+          nextPromos[b.merchantId] = p;
+          nextVat[b.merchantId] = v;
+        })
+      );
+      if (alive) {
+        setMultiCoordsMap(nextCoords);
+        setMultiPromosMap(nextPromos);
+        setMultiVatMap(nextVat);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [isMultiShop, shopBuckets]);
 
   const promoResult = PromotionService.calculateDiscount({
     subtotal,
     items,
     promotions: shopPromos,
   });
-  const discountAmount = promoResult.discountAmount;
-  const appliedPromotion = promoResult.appliedPromotion;
-  const freeGiftText = promoResult.freeGiftText;
-  const netSubtotal = promoResult.netSubtotal;
 
-  const isPickup = deliveryMode === 'pickup';
   const userLat = coords?.lat ?? LAUNCH_HUB_COORDINATES.siThat.lat;
   const userLng = coords?.lng ?? LAUNCH_HUB_COORDINATES.siThat.lng;
+
+  const multiBundleCalc = useMemo(() => {
+    if (!isMultiShop || shopBuckets.length < 2) return null;
+    const coordInputs: BundleShopCoordinateInput[] = shopBuckets.map((b) => {
+      const c =
+        multiCoordsMap[b.merchantId] ||
+        MerchantProfileService.getCachedMerchantCoordinates(b.merchantId) ||
+        LAUNCH_HUB_COORDINATES.siThat;
+      return {
+        merchantId: b.merchantId,
+        merchantName: b.merchantName,
+        lat: c.lat,
+        lng: c.lng,
+      };
+    });
+    const quote = calculateMultiShopBundlePricing(
+      coordInputs,
+      { lat: userLat, lng: userLng },
+      'delivery'
+    );
+    let totalDiscount = 0;
+    let totalVat = 0;
+    let totalFoodPayable = 0;
+    for (const b of shopBuckets) {
+      const promos = multiPromosMap[b.merchantId] || [];
+      const pr = PromotionService.calculateDiscount({
+        subtotal: b.subtotal,
+        items: b.items,
+        promotions: promos,
+      });
+      totalDiscount = Number((totalDiscount + pr.discountAmount).toFixed(2));
+      const vc = calculateFoodVat(
+        pr.netSubtotal,
+        multiVatMap[b.merchantId] || DEFAULT_MERCHANT_VAT_CONFIG
+      );
+      totalVat = Number((totalVat + vc.vatAmount).toFixed(2));
+      totalFoodPayable = Number((totalFoodPayable + vc.foodTotalWithVat).toFixed(2));
+    }
+    return {
+      quote,
+      totalDiscount,
+      totalVat,
+      totalFoodPayable,
+      grandTotal: Number((totalFoodPayable + quote.totalDeliveryFee + quote.platformFee).toFixed(2)),
+    };
+  }, [isMultiShop, shopBuckets, multiCoordsMap, multiPromosMap, multiVatMap, userLat, userLng]);
+
+  const discountAmount = multiBundleCalc ? multiBundleCalc.totalDiscount : promoResult.discountAmount;
+  const appliedPromotion = isMultiShop ? null : promoResult.appliedPromotion;
+  const freeGiftText = isMultiShop ? null : promoResult.freeGiftText;
+  const netSubtotal = multiBundleCalc
+    ? Number(Math.max(0, subtotal - multiBundleCalc.totalDiscount).toFixed(2))
+    : promoResult.netSubtotal;
+
+  const isPickup = !isMultiShop && deliveryMode === 'pickup';
   const distQuote = resolveFoodDeliveryDistanceAndFee(
     shopCoords,
     { lat: userLat, lng: userLng },
     deliveryMode
   );
-  const estimatedDistance = distQuote.distanceKm;
-  const deliveryFee = distQuote.deliveryFee;
-  const isOutOfRange = distQuote.isOutOfRange;
+  const estimatedDistance = multiBundleCalc
+    ? multiBundleCalc.quote.baseDistanceKm
+    : distQuote.distanceKm;
+  const deliveryFee = multiBundleCalc
+    ? multiBundleCalc.quote.totalDeliveryFee
+    : distQuote.deliveryFee;
+  const isInterShopTooFar = Boolean(multiBundleCalc?.quote.hasInterShopOutOfRange);
+  const isOutOfRange = multiBundleCalc
+    ? multiBundleCalc.quote.hasCustomerOutOfRange || isInterShopTooFar
+    : distQuote.isOutOfRange;
   const vatCalc = calculateFoodVat(netSubtotal, merchantVat);
-  const platformFee = calculatePlatformFee(vatCalc.preVatAmount);
+  const platformFee = multiBundleCalc
+    ? multiBundleCalc.quote.platformFee
+    : calculatePlatformFee(vatCalc.preVatAmount);
   const totalAmount =
-    subtotal > 0 ? Number((vatCalc.foodTotalWithVat + deliveryFee + platformFee).toFixed(2)) : 0;
+    subtotal > 0
+      ? multiBundleCalc
+        ? multiBundleCalc.grandTotal
+        : Number((vatCalc.foodTotalWithVat + deliveryFee + platformFee).toFixed(2))
+      : 0;
 
   if (items.length === 0) {
     return (
@@ -267,7 +382,9 @@ export default function CustomerCartScreen() {
           <TouchableOpacity
             style={styles.addMoreBtn}
             onPress={() => {
-              if (merchantId) {
+              if (isMultiShop) {
+                setShowMultiShopModal(true);
+              } else if (merchantId) {
                 router.push(`/shop?id=${merchantId}`);
               } else {
                 router.push('/(customer)');
@@ -275,9 +392,84 @@ export default function CustomerCartScreen() {
             }}
             activeOpacity={0.8}
           >
-            <Text style={styles.addMoreBtnText}>{tr('+ สั่งเพิ่ม', '+ Add items')}</Text>
+            <Text style={styles.addMoreBtnText}>
+              {isMultiShop ? tr('+ เลือกร้านเพิ่ม', '+ Add Store') : tr('+ สั่งเพิ่ม', '+ Add items')}
+            </Text>
           </TouchableOpacity>
         </View>
+
+        {/* Multi-Shop Add-On Banner (Order up to 5 open shops within <= 5 km) */}
+        {!isPickup && (
+          <MultiShopAddOnBanner
+            onPressAddShop={() => setShowMultiShopModal(true)}
+            onPressSelectExistingShop={(mid) => router.push(`/shop?id=${mid}` as any)}
+            compact
+          />
+        )}
+
+        {isMultiShop && (
+          <View
+            style={{
+              backgroundColor: '#F8FAFC',
+              borderWidth: 1,
+              borderColor: '#E2E8F0',
+              borderRadius: 14,
+              padding: 12,
+              marginBottom: 12,
+              gap: 8,
+            }}
+          >
+            <Text style={{ fontSize: 13, color: '#0F172A', ...makeFontStyle('800') }}>
+              {tr(
+                `🛵 ลำดับจุดแวะรับอัตโนมัติ (${shopCount} ร้าน • ไม่ย้อนศร)`,
+                `🛵 Optimized Multi-Shop Stops (${shopCount} Stores)`
+              )}
+            </Text>
+            {(multiBundleCalc?.quote.orderedStops || []).map((st) => (
+              <View
+                key={`cart-stop-${st.merchantId}`}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 8,
+                }}
+              >
+                <TouchableOpacity
+                  style={{ flex: 1 }}
+                  onPress={() => router.push(`/shop?id=${st.merchantId}` as any)}
+                >
+                  <Text style={{ fontSize: 12.5, color: '#1E293B', ...makeFontStyle('700') }} numberOfLines={1}>
+                    {st.sequence}. {st.merchantName}
+                  </Text>
+                  <Text style={{ fontSize: 11, color: st.exceedsInterShopRadius ? '#DC2626' : '#64748B' }}>
+                    {st.sequence === 1
+                      ? tr(`จุดเริ่มต้น (ห่างจุดส่ง ${st.distToCustomerKm} กม.)`, `Start (${st.distToCustomerKm} km to drop-off)`)
+                      : tr(`ห่างจุดก่อนหน้า ${st.hopDistanceKm} กม.`, `${st.hopDistanceKm} km from prev stop`)}
+                  </Text>
+                </TouchableOpacity>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  <Text style={{ fontSize: 12, color: '#15803D', ...makeFontStyle('800') }}>
+                    {st.sequence === 1 ? `฿${st.deliveryFeeShare}` : `+฿${st.hopFee}`}
+                  </Text>
+                  <TouchableOpacity
+                    onPress={() => removeShopBucket(st.merchantId)}
+                    style={{
+                      backgroundColor: '#FEE2E2',
+                      paddingHorizontal: 8,
+                      paddingVertical: 4,
+                      borderRadius: 8,
+                    }}
+                  >
+                    <Text style={{ fontSize: 11, color: '#B91C1C', ...makeFontStyle('800') }}>
+                      {tr('ลบร้าน', 'Remove')}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            ))}
+          </View>
+        )}
 
         {/* Delivery Mode Toggle: Delivery vs Pick-up */}
         <View style={styles.deliveryModeToggleRow}>
@@ -360,6 +552,19 @@ export default function CustomerCartScreen() {
               )}
 
               <View style={styles.itemMiddle}>
+                {isMultiShop && (
+                  <Text
+                    style={{
+                      fontSize: 11,
+                      color: '#B45309',
+                      marginBottom: 2,
+                      ...makeFontStyle('800'),
+                    }}
+                    numberOfLines={1}
+                  >
+                    🏪 {cartItem.merchantName}
+                  </Text>
+                )}
                 <Text style={styles.itemTitle} numberOfLines={1}>
                   {cartItem.item.name}
                 </Text>
@@ -631,6 +836,11 @@ export default function CustomerCartScreen() {
                 <Text style={styles.summaryLabel}>
                   {isPickup
                     ? tr('ค่าจัดส่ง (รับเองที่ร้าน)', 'Delivery Fee (Self Pick-up)')
+                    : multiBundleCalc
+                    ? tr(
+                        `ค่าจัดส่งรวม ${shopCount} ร้าน (หลัก ฿${multiBundleCalc.quote.baseDeliveryFee} + แวะเพิ่ม ฿${multiBundleCalc.quote.extraStopsFee})`,
+                        `Multi-Shop Delivery (${shopCount} stores)`
+                      )
                     : tr(`ค่าจัดส่งตามระยะทาง (${estimatedDistance} กม.)`, `Delivery Fee (${estimatedDistance} km)`)}
                 </Text>
               </View>
@@ -675,10 +885,15 @@ export default function CustomerCartScreen() {
             }}
           >
             <Text style={{ fontSize: 12.5, color: '#B91C1C', ...makeFontStyle('800') }}>
-              {tr(
-                `⚠️ อยู่นอกพื้นที่ให้บริการของร้าน (เกิน 25 กม.) — ระยะจริง ${estimatedDistance} กม. (ค่าส่ง ฿${distQuote.realDeliveryFee})`,
-                `⚠️ Out of delivery range (>25 km) — actual distance ${estimatedDistance} km (fee ฿${distQuote.realDeliveryFee})`
-              )}
+              {isInterShopTooFar
+                ? tr(
+                    `⚠️ มีร้านค้าในตะกร้าห่างกันเกิน ${MAX_INTER_SHOP_RADIUS_KM} กม. กรุณาลบร้านที่อยู่ไกลออกก่อนสั่งพ่วง`,
+                    `⚠️ Some stores are more than ${MAX_INTER_SHOP_RADIUS_KM} km apart. Please remove the distant store.`
+                  )
+                : tr(
+                    `⚠️ อยู่นอกพื้นที่ให้บริการของร้าน (เกิน 25 กม.) — ระยะจริง ${estimatedDistance} กม. (ค่าส่ง ฿${distQuote.realDeliveryFee})`,
+                    `⚠️ Out of delivery range (>25 km) — actual distance ${estimatedDistance} km (fee ฿${distQuote.realDeliveryFee})`
+                  )}
             </Text>
             <Text style={{ fontSize: 11.5, color: '#7F1D1D', marginTop: 2 }}>
               {tr(
@@ -714,6 +929,17 @@ export default function CustomerCartScreen() {
           </Text>
         </TouchableOpacity>
       </View>
+      {/* Multi-Shop Add-On Picker Modal */}
+      <MultiShopAddOnModal
+        visible={showMultiShopModal}
+        onClose={() => setShowMultiShopModal(false)}
+        anchorCoords={shopCoords}
+        onSelectShop={(targetMid, targetShopName) => {
+          setShowMultiShopModal(false);
+          setCartMerchant(targetMid, targetShopName);
+          router.push(`/shop?id=${targetMid}` as any);
+        }}
+      />
     </SafeAreaView>
   );
 }
