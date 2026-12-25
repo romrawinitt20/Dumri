@@ -89,6 +89,15 @@ export interface LaundryOrder {
   merchant_payout: number;
   payment_method: string;
   payment_status: 'awaiting_inspection' | 'awaiting_qr_payment' | 'paid' | 'refunded';
+  paid_amount?: number;
+  extra_charge_amount?: number;
+  extra_charge_manual_fee?: number;
+  extra_charge_status?: 'none' | 'awaiting_qr' | 'pending_admin' | 'paid' | 'rejected';
+  extra_charge_note?: string | null;
+  extra_charge_slip_url?: string | null;
+  extra_charge_reject_reason?: string | null;
+  extra_charge_requested_at?: string | null;
+  extra_charge_paid_at?: string | null;
   slip_submitted_at?: string | null;
   slip_verify_status?: 'none' | 'pending_admin' | 'auto_verified' | 'admin_verified' | 'rejected';
   slip_reject_reason?: string | null;
@@ -354,6 +363,36 @@ export class LaundryService {
       tiers: LaundryMachineTier[];
     }
   ): Promise<void> {
+    const normalizedTiers = (Array.isArray(cfg.tiers) && cfg.tiers.length > 0
+      ? cfg.tiers
+      : DEFAULT_LAUNDRY_TIERS
+    ).map((t, idx) => ({
+      tier_code:
+        String(t.tier_code || '').trim() ||
+        `drum_${Math.max(1, Number(t.max_weight_kg || 14))}kg_${idx + 1}`,
+      label:
+        String(t.label || '').trim() ||
+        `ถังซักไม่เกิน ${Math.max(1, Number(t.max_weight_kg || 14))} กก.`,
+      max_weight_kg: Math.max(1, Number(t.max_weight_kg || 14)),
+      wash_price: Math.max(0, Number(t.wash_price || 0)),
+      wash_duration_min: Math.max(5, Math.round(Number(t.wash_duration_min || 30))),
+      dry_price: Math.max(0, Number(t.dry_price || 0)),
+      dry_duration_min: Math.max(5, Math.round(Number(t.dry_duration_min || 30))),
+      sort_order: t.sort_order ?? idx + 1,
+    }));
+
+    const { error: setupRpcErr } = await supabase.rpc('fn_save_merchant_laundry_setup', {
+      p_provider_mode: cfg.providerMode,
+      p_detergent_sachet_price: Math.max(0, Number(cfg.detergentSachetPrice || 0)),
+      p_softener_sachet_price: Math.max(0, Number(cfg.softenerSachetPrice || 0)),
+      p_supports_fold: cfg.supportsFold,
+      p_tiers: normalizedTiers,
+    });
+
+    if (!setupRpcErr) {
+      return;
+    }
+
     if (cfg.providerMode === 'open_self_service') {
       const lock = await this.checkSpotLock(cfg.lat, cfg.lng, cfg.spotId);
       if (lock.locked && lock.owner_merchant_id && lock.owner_merchant_id !== merchantId) {
@@ -492,11 +531,13 @@ export class LaundryService {
 
     const created = data as LaundryOrder;
 
+    // DB notification is already inserted inside fn_laundry_create_order; trigger local toast/sound only
     sendUserNotification(payload.provider.user_id, {
       type: 'order',
       title: `🧺 งานซัก-อบผ้าใหม่ ${created.order_no}`,
-      body: `ประมาณ ${payload.estimatedWeightKg} กก. (${payload.serviceMode === 'wash_dry_fold' ? 'ซัก-อบ-พับ 30฿' : 'ซัก-อบ 20฿'}) กดดูรูปตะกร้าและรับงานได้เลย`,
+      body: `${payload.estimatedTier.label} (${payload.serviceMode === 'wash_dry_fold' ? 'ซัก-อบ-พับ 35฿' : 'ซัก-อบ 25฿'}) รับสุทธิ ฿${Number(created.merchant_payout).toFixed(2)}`,
       data: { laundryOrderId: created.id },
+      skipDbInsert: true,
     }).catch(() => {});
 
     return created;
@@ -662,30 +703,49 @@ export class LaundryService {
     return data as LaundryOrder;
   }
 
-  static async merchantConfirmActualDrumAndRequestQR(
+  static async merchantAdjustWeightAndPrice(
     orderId: number,
     _merchantId: number,
     params: {
       actualWeightKg: number;
       actualTier: LaundryMachineTier;
+      extraManualFee?: number;
+      note?: string;
     }
   ): Promise<LaundryOrder> {
-    const { data, error } = await supabase.rpc('fn_laundry_merchant_request_qr', {
+    const { data, error } = await supabase.rpc('fn_laundry_merchant_adjust_weight_price', {
       p_order_id: orderId,
       p_actual_weight_kg: params.actualWeightKg,
       p_actual_tier_code: params.actualTier.tier_code,
+      p_extra_manual_fee: Math.max(0, Number(params.extraManualFee || 0)),
+      p_note: params.note?.trim() || null,
     });
-    if (error || !data) throw new Error(error?.message || 'ส่งแจ้งเตือนยอดจริงไม่สำเร็จ');
+    if (error || !data) {
+      throw new Error(error?.message || 'แจ้งปรับน้ำหนัก/ราคาไม่สำเร็จ');
+    }
+    return data as LaundryOrder;
+  }
 
-    const updated = data as LaundryOrder;
-    sendUserNotification(updated.customer_id, {
-      type: 'payment',
-      title: `ตรวจผ้าจริงแล้ว ${updated.order_no} • ชำระ ${updated.total_amount}฿`,
-      body: `น้ำหนักจริง ${params.actualWeightKg} กก. ใช้ถัง ${params.actualTier.label} กดชำระ PromptPay QR เพื่อเริ่มซักทันที`,
-      data: { laundryOrderId: orderId },
-    }).catch(() => {});
+  static async merchantConfirmActualDrumAndRequestQR(
+    orderId: number,
+    merchantId: number,
+    params: {
+      actualWeightKg: number;
+      actualTier: LaundryMachineTier;
+      extraManualFee?: number;
+      note?: string;
+    }
+  ): Promise<LaundryOrder> {
+    return this.merchantAdjustWeightAndPrice(orderId, merchantId, params);
+  }
 
-    return updated;
+  static async remindCustomerPayment(orderId: number): Promise<void> {
+    const { error } = await supabase.rpc('fn_laundry_remind_customer_payment', {
+      p_order_id: orderId,
+    });
+    if (error) {
+      throw new Error(error.message || 'ส่งแจ้งเตือนชำระเงินให้ลูกค้าไม่สำเร็จ');
+    }
   }
 
   static async customerSubmitPromptPayPayment(
@@ -694,7 +754,11 @@ export class LaundryService {
     slipUri?: string | null,
     slipBase64?: string | null,
     slipContentHash?: string | null
-  ): Promise<{ order: LaundryOrder; verifyMode: 'auto_approved' | 'pending_admin_review' }> {
+  ): Promise<{
+    order: LaundryOrder;
+    verifyMode: 'auto_approved' | 'pending_admin_review';
+    isExtraDifference?: boolean;
+  }> {
     const existing = await this.getOrderById(orderId);
     if (!existing || existing.customer_id !== customerId) {
       throw new Error('ไม่พบคำสั่งซัก-อบผ้าของคุณ');
@@ -703,22 +767,34 @@ export class LaundryService {
       throw new Error('กรุณาแนบรูปสลิปการโอน PromptPay ก่อนยืนยัน');
     }
 
+    const isDiffPayment =
+      existing.payment_status === 'paid' &&
+      ['awaiting_qr', 'rejected'].includes(String(existing.extra_charge_status || 'none')) &&
+      Number(existing.extra_charge_amount || 0) > 0;
+
+    const targetOrderRef = isDiffPayment ? `${existing.order_no}-DIFF` : existing.order_no;
+    const targetAmount = isDiffPayment
+      ? Number(existing.extra_charge_amount || 0)
+      : Number(existing.total_amount || 0);
+
     const uploaded = await StorageUploadService.uploadImageToBucket({
       bucket: 'payment-slips',
-      path: `${customerId}/laundry_${orderId}/qr_${Date.now()}.jpg`,
+      path: `${customerId}/laundry_${orderId}/${isDiffPayment ? 'qr_diff_' : 'qr_'}${Date.now()}.jpg`,
       uri: slipUri || '',
       base64: slipBase64,
     });
 
     // Server-authoritative 5-layer SlipOK verification (throws immediately on confirmed fraud!)
     await SlipAutoVerifyService.verifyStandaloneQrSlip({
-      orderRef: existing.order_no,
+      orderRef: targetOrderRef,
       serviceType: 'laundry',
-      expectedAmount: Number(existing.total_amount),
+      expectedAmount: targetAmount,
       slipUri: uploaded.path,
-      slipContentHash: slipContentHash || `${customerId}:${existing.order_no}:${uploaded.path}`,
+      slipContentHash: slipContentHash || `${customerId}:${targetOrderRef}:${uploaded.path}`,
       slipBase64: slipBase64 || null,
-      placedAt: existing.qr_requested_at || existing.created_at,
+      placedAt: isDiffPayment
+        ? existing.extra_charge_requested_at || existing.created_at
+        : existing.qr_requested_at || existing.created_at,
     });
 
     const { data, error } = await supabase.rpc('fn_laundry_submit_payment_proof', {
@@ -729,20 +805,14 @@ export class LaundryService {
     if (error || !data) throw new Error(error?.message || 'บันทึกการชำระ PromptPay QR ไม่สำเร็จ');
 
     const updated = data as LaundryOrder;
-    const isPaid = updated.payment_status === 'paid';
-
-    if (isPaid) {
-      sendUserNotification(Number(updated.merchant_id), {
-        type: 'payment',
-        title: `ลูกค้าชำระเงินแล้ว ${updated.order_no}`,
-        body: `ชำระ ${updated.total_amount}฿ เรียบร้อย กดถ่ายรูปลงถังเริ่มซักได้เลย`,
-        data: { laundryOrderId: orderId },
-      }).catch(() => {});
-    }
+    const isAutoVerified = isDiffPayment
+      ? updated.extra_charge_status === 'paid'
+      : updated.payment_status === 'paid';
 
     return {
       order: updated,
-      verifyMode: isPaid ? 'auto_approved' : 'pending_admin_review',
+      verifyMode: isAutoVerified ? 'auto_approved' : 'pending_admin_review',
+      isExtraDifference: isDiffPayment,
     };
   }
 

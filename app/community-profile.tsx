@@ -436,6 +436,28 @@ export default function CommunityProviderProfileScreen() {
                   </View>
                 )}
 
+                {myProfile.verification_status === 'rejected' && (
+                  <View
+                    style={{
+                      marginTop: 10,
+                      backgroundColor: '#FFFBEB',
+                      borderWidth: 1.5,
+                      borderColor: '#F59E0B',
+                      borderRadius: 12,
+                      padding: 12,
+                      gap: 4,
+                    }}
+                  >
+                    <Text style={{ fontSize: 13, fontWeight: '800', color: '#B45309' }}>
+                      ⚠️ แอดมินขอให้แก้ไขข้อมูล / แนบเอกสารใหม่
+                    </Text>
+                    <Text style={{ fontSize: 12.5, color: '#78350F', lineHeight: 18 }}>
+                      {myProfile.rejection_reason ||
+                        'กรุณาตรวจสอบความชัดเจนของเอกสาร KYC และข้อมูลจุดประจำการด้านล่าง แล้วกดบันทึกส่งตรวจสอบใหม่อีกครั้ง'}
+                    </Text>
+                  </View>
+                )}
+
                 {myProfile.nominee_flagged && myProfile.nominee_flag_note ? (
                   <Text style={styles.nomineeWarn}>⚠️ {myProfile.nominee_flag_note}</Text>
                 ) : null}

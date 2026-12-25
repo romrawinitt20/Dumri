@@ -1195,11 +1195,13 @@ export default function RiderHomeScreen() {
     const busyKey = `dropoff-leg1-${order.id}`;
     try {
       setLaundryBusyKey(busyKey);
-      await LaundryService.riderCompleteLeg1Dropoff(order.id, riderId, photo.uri, photo.base64);
+      const updated = await LaundryService.riderCompleteLeg1Dropoff(order.id, riderId, photo.uri, photo.base64);
       await loadAvailableJobs();
       showAlert(
         'ส่งผ้าถึงจุดซักเรียบร้อย ✅',
-        `พาร์ทเนอร์จะชั่ง/ตรวจขนาดถังจริงและแจ้งลูกค้าชำระ PromptPay QR ระบบจะโอนค่ารอบขา 1 (฿${order.leg1_delivery_fee}) เข้ากระเป๋าคุณทันทีเมื่อชำระสำเร็จ`
+        updated.payment_status === 'paid'
+          ? `ลูกค้าชำระ PromptPay QR ครบแล้ว ระบบโอนค่ารอบขา 1 (฿${order.leg1_delivery_fee}) เข้ากระเป๋าคุณทันที 100%`
+          : `ส่งมอบผ้าถึงร้านซักแล้ว ระบบแจ้งเตือนให้ลูกค้าสแกนชำระ PromptPay QR และโอนค่ารอบขา 1 (฿${order.leg1_delivery_fee}) เข้ากระเป๋าคุณทันทีเมื่อลูกค้าชำระสำเร็จ`
       );
     } catch (err: any) {
       showAlert('เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถบันทึกการส่งถึงจุดซักได้');
@@ -1844,10 +1846,74 @@ export default function RiderHomeScreen() {
                     </TouchableOpacity>
                   )}
 
+                  {leg === 'leg2' &&
+                    Number(order.extra_charge_amount || 0) > 0 &&
+                    order.extra_charge_status &&
+                    !['none', 'paid'].includes(order.extra_charge_status) && (
+                      <View
+                        style={{
+                          marginTop: 8,
+                          marginBottom: 4,
+                          padding: 10,
+                          borderRadius: 10,
+                          backgroundColor: '#FFFBEB',
+                          borderWidth: 1.5,
+                          borderColor: '#F59E0B',
+                          gap: 8,
+                        }}
+                      >
+                        <Text style={{ fontSize: 12, fontWeight: '800', color: '#B45309', lineHeight: 17 }}>
+                          ⚠️ ลูกค้ามียอดส่วนต่างน้ำหนักผ้าเพิ่มค้างชำระ +฿{Number(order.extra_charge_amount).toFixed(2)} — กรุณาแจ้งลูกค้าสแกนชำระส่วนต่างในแอปให้ครบก่อนกดส่งมอบผ้าคืน
+                        </Text>
+                        <TouchableOpacity
+                          style={{
+                            backgroundColor: '#FACC15',
+                            borderRadius: 8,
+                            paddingVertical: 8,
+                            alignItems: 'center',
+                          }}
+                          onPress={() => {
+                            LaundryService.remindCustomerPayment(order.id)
+                              .then(() =>
+                                showQuickToast('ส่งแจ้งเตือนให้ลูกค้าสแกนชำระยอดส่วนต่างแล้ว ✓', 'success', 2200)
+                              )
+                              .catch((e: any) => showAlert('แจ้งเตือนไม่สำเร็จ', e?.message));
+                          }}
+                        >
+                          <Text style={{ fontSize: 12, fontWeight: '900', color: '#0F172A' }}>
+                            🔔 กดแจ้งเตือนลูกค้าสแกนจ่ายส่วนต่าง (+฿{Number(order.extra_charge_amount).toFixed(2)})
+                          </Text>
+                        </TouchableOpacity>
+                      </View>
+                    )}
+
                   {leg === 'leg2' && (
                     <TouchableOpacity
-                      style={[styles.laundryPrimaryBtn, { backgroundColor: '#15803D' }]}
-                      onPress={() => handleLaundryLeg2Delivery(order)}
+                      style={[
+                        styles.laundryPrimaryBtn,
+                        {
+                          backgroundColor:
+                            Number(order.extra_charge_amount || 0) > 0 &&
+                            order.extra_charge_status &&
+                            !['none', 'paid'].includes(order.extra_charge_status)
+                              ? '#94A3B8'
+                              : '#15803D',
+                        },
+                      ]}
+                      onPress={() => {
+                        if (
+                          Number(order.extra_charge_amount || 0) > 0 &&
+                          order.extra_charge_status &&
+                          !['none', 'paid'].includes(order.extra_charge_status)
+                        ) {
+                          showAlert(
+                            'รอลูกค้าชำระยอดส่วนต่างก่อนส่งมอบ ⚖️',
+                            `ออเดอร์นี้มียอดส่วนต่างน้ำหนักผ้าเพิ่มค้างชำระ +฿${Number(order.extra_charge_amount).toFixed(2)} กรุณาแจ้งลูกค้าเปิดแอปสแกนจ่ายส่วนต่างให้เรียบร้อยก่อนถ่ายรูปส่งมอบผ้าคืนครับ`
+                          );
+                          return;
+                        }
+                        handleLaundryLeg2Delivery(order);
+                      }}
                       disabled={busy}
                       activeOpacity={0.85}
                     >

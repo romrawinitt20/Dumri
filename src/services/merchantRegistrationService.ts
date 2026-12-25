@@ -19,7 +19,11 @@ import {
 import { isSingleRoleApp } from '../config/appVariant';
 import { formatAuthErrorMessage } from '../utils/authCopy';
 import { LaundryService } from './laundryService';
-import { DEFAULT_LAUNDRY_TIERS, type LaundryProviderMode } from '../utils/laundryPricing';
+import {
+  DEFAULT_LAUNDRY_TIERS,
+  type LaundryMachineTier,
+  type LaundryProviderMode,
+} from '../utils/laundryPricing';
 import { sanitizeRemoteImageUrl } from '../utils/safeImageUrl';
 
 export interface MerchantRegisterInput {
@@ -35,6 +39,8 @@ export interface MerchantRegisterInput {
   laundryProviderMode?: LaundryProviderMode;
   detergentSachetPrice?: number;
   softenerSachetPrice?: number;
+  laundrySupportsFold?: boolean;
+  laundryTiers?: LaundryMachineTier[];
   description?: string;
   prepTimeMin?: number;
   addressText: string;
@@ -146,10 +152,14 @@ export class MerchantRegistrationService {
       .replace(/[^a-z0-9]/g, '-')
       .replace(/-+/g, '-') || `shop-${userId}`;
 
+    if (!Number.isFinite(Number(input.lat)) || !Number.isFinite(Number(input.lng)) || (Number(input.lat) === 0 && Number(input.lng) === 0)) {
+      throw new Error('กรุณาปักหมุดตำแหน่งร้านค้าบนแผนที่หรือกดใช้พิกัด GPS ปัจจุบันก่อนส่งใบสมัคร');
+    }
+
     const resolvedGeo = resolveGeographyFromInput({
       address: input.addressText.trim(),
-      lat: input.lat || 16.9688,
-      lng: input.lng || 103.2185,
+      lat: Number(input.lat),
+      lng: Number(input.lng),
     });
 
     let persistedStorefrontUrl: string | null = null;
@@ -266,8 +276,8 @@ export class MerchantRegistrationService {
       description: input.description?.trim() || 'ร้านอาหารพาร์ทเนอร์ Dumri Delivery',
       phone: cleanPhone,
       address_text: input.addressText.trim(),
-      lat: input.lat || 16.9688,
-      lng: input.lng || 103.2185,
+      lat: Number(input.lat),
+      lng: Number(input.lng),
       zone_id: resolvedGeo.zone_id ?? null,
       gp_tier_id: null,
       cover_url: persistedStorefrontUrl,
@@ -365,16 +375,24 @@ export class MerchantRegistrationService {
       }
 
       if (input.businessType === 'laundry' && hasAuthenticatedSession) {
+        const customTiers =
+          Array.isArray(input.laundryTiers) && input.laundryTiers.length > 0
+            ? input.laundryTiers
+            : DEFAULT_LAUNDRY_TIERS;
         await LaundryService.saveMerchantLaundryConfig(userId, {
           providerMode: input.laundryProviderMode || 'open_self_service',
           spotName: input.shopName.trim(),
           addressText: input.addressText.trim(),
-          lat: input.lat || 16.9688,
-          lng: input.lng || 103.2185,
+          lat: Number(input.lat),
+          lng: Number(input.lng),
           detergentSachetPrice: Number(input.detergentSachetPrice ?? 5),
           softenerSachetPrice: Number(input.softenerSachetPrice ?? 5),
-          supportsFold: true,
-          tiers: DEFAULT_LAUNDRY_TIERS.map((t) => ({ ...t, merchant_id: userId })),
+          supportsFold: input.laundrySupportsFold !== false,
+          tiers: customTiers.map((t, idx) => ({
+            ...t,
+            merchant_id: userId,
+            sort_order: idx + 1,
+          })),
         });
       }
     } catch (err: any) {

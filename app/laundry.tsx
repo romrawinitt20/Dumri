@@ -21,7 +21,6 @@ import { LaundryService, type PublicLaundryProvider } from '../src/services/laun
 import {
   DEFAULT_LAUNDRY_TIERS,
   LAUNDRY_SACHET_QTY_OPTIONS,
-  LAUNDRY_WEIGHT_OPTIONS,
   calculateLaundryQuote,
   type LaundryServiceMode,
 } from '../src/utils/laundryPricing';
@@ -66,7 +65,7 @@ export default function LaundryOrderCreateScreen() {
   const [loadingProviders, setLoadingProviders] = useState(true);
   const [selectedProviderId, setSelectedProviderId] = useState<number>(0);
 
-  const [estimatedWeightKg, setEstimatedWeightKg] = useState<number>(14);
+  const [selectedTierCode, setSelectedTierCode] = useState<string>('');
   const [serviceMode, setServiceMode] = useState<LaundryServiceMode>('wash_dry');
   const [detergentQty, setDetergentQty] = useState<number>(2);
   const [softenerQty, setSoftenerQty] = useState<number>(2);
@@ -119,15 +118,31 @@ export default function LaundryOrderCreateScreen() {
     [providers, selectedProviderId]
   );
 
-  const activeTiers = useMemo(
-    () => (selectedProvider?.tiers && selectedProvider.tiers.length > 0 ? selectedProvider.tiers : DEFAULT_LAUNDRY_TIERS),
-    [selectedProvider]
-  );
+  const activeTiers = useMemo(() => {
+    const raw =
+      selectedProvider?.tiers && selectedProvider.tiers.length > 0
+        ? selectedProvider.tiers
+        : DEFAULT_LAUNDRY_TIERS;
+    return [...raw].sort(
+      (a, b) => Number(a.sort_order ?? 0) - Number(b.sort_order ?? 0) || a.max_weight_kg - b.max_weight_kg
+    );
+  }, [selectedProvider]);
+
+  useEffect(() => {
+    if (activeTiers.length === 0) return;
+    if (!selectedTierCode || !activeTiers.some((t) => t.tier_code === selectedTierCode)) {
+      const preferred =
+        activeTiers.find((t) => Number(t.max_weight_kg) >= 12 && Number(t.max_weight_kg) <= 15) ||
+        activeTiers[0];
+      setSelectedTierCode(preferred.tier_code);
+    }
+  }, [activeTiers, selectedTierCode]);
 
   const selectedTier = useMemo(() => {
-    const sorted = [...activeTiers].sort((a, b) => a.max_weight_kg - b.max_weight_kg);
-    return sorted.find((t) => estimatedWeightKg <= t.max_weight_kg) || sorted[sorted.length - 1];
-  }, [activeTiers, estimatedWeightKg]);
+    return activeTiers.find((t) => t.tier_code === selectedTierCode) || activeTiers[0];
+  }, [activeTiers, selectedTierCode]);
+
+  const selectedDrumWeightKg = Number(selectedTier?.max_weight_kg || 14);
 
   const userLat = coords?.lat ?? LAUNCH_HUB_COORDINATES.siThat.lat;
   const userLng = coords?.lng ?? LAUNCH_HUB_COORDINATES.siThat.lng;
@@ -140,7 +155,7 @@ export default function LaundryOrderCreateScreen() {
   const quote = useMemo(() => {
     return calculateLaundryQuote({
       distanceKm,
-      weightKg: estimatedWeightKg,
+      weightKg: selectedDrumWeightKg,
       washCoinFee: selectedTier?.wash_price ?? 50,
       dryCoinFee: selectedTier?.dry_price ?? 40,
       detergentQty,
@@ -148,13 +163,13 @@ export default function LaundryOrderCreateScreen() {
       softenerQty,
       softenerUnitPrice: selectedProvider?.softener_sachet_price ?? 5,
       serviceMode,
-      washDryServiceFee: feeSettings.laundry_wash_dry_fee ?? 20,
-      washDryFoldServiceFee: feeSettings.laundry_wash_dry_fold_fee ?? 30,
+      washDryServiceFee: feeSettings.laundry_wash_dry_fee ?? 25,
+      washDryFoldServiceFee: feeSettings.laundry_wash_dry_fold_fee ?? 35,
       customerPlatformFee: feeSettings.laundry_platform_fee ?? 2,
       merchantPlatformFee: feeSettings.laundry_platform_fee ?? 2,
       overweightRatePerKg: feeSettings.laundry_overweight_per_kg ?? 5,
     });
-  }, [distanceKm, estimatedWeightKg, selectedTier, detergentQty, softenerQty, selectedProvider, serviceMode, feeSettings]);
+  }, [distanceKm, selectedDrumWeightKg, selectedTier, detergentQty, softenerQty, selectedProvider, serviceMode, feeSettings]);
 
   const providerOptions: SelectOption<number>[] = useMemo(
     () =>
@@ -175,24 +190,17 @@ export default function LaundryOrderCreateScreen() {
     [providers, language]
   );
 
-  const weightOptions: SelectOption<number>[] = useMemo(
+  const drumTierOptions: SelectOption<string>[] = useMemo(
     () =>
-      LAUNDRY_WEIGHT_OPTIONS.map((w) => ({
-        value: w.value,
-        label:
-          language === 'en'
-            ? w.value <= 20
-              ? `Up to ${w.value} kg`
-              : `${w.value} kg (+฿5/kg over 20 kg)`
-            : w.label,
-        sublabel:
-          language === 'en'
-            ? w.value > 20
-              ? 'Split drum / car recommended'
-              : `Recommended ${w.tierCode} drum`
-            : w.sublabel,
+      activeTiers.map((t) => ({
+        value: t.tier_code,
+        label: `${t.label} (฿${Number(t.wash_price || 0) + Number(t.dry_price || 0)})`,
+        sublabel: tr(
+          `รองรับไม่เกิน ${t.max_weight_kg} กก. • ซัก ฿${t.wash_price}/${t.wash_duration_min}น. + อบ ฿${t.dry_price}/${t.dry_duration_min}น.`,
+          `Up to ${t.max_weight_kg} kg • Wash ฿${t.wash_price}/${t.wash_duration_min}m + Dry ฿${t.dry_price}/${t.dry_duration_min}m`
+        ),
       })),
-    [language]
+    [activeTiers, language]
   );
 
   const detergentOptions: SelectOption<number>[] = useMemo(
@@ -308,7 +316,7 @@ export default function LaundryOrderCreateScreen() {
         pickupLat: userLat,
         pickupLng: userLng,
         provider: selectedProvider,
-        estimatedWeightKg,
+        estimatedWeightKg: selectedDrumWeightKg,
         estimatedTier: selectedTier,
         serviceMode,
         detergentQty,
@@ -346,7 +354,7 @@ export default function LaundryOrderCreateScreen() {
           <View style={{ flex: 1 }}>
             <Text style={styles.headerTitle}>{tr('บริการซัก-อบผ้า DUMRI', 'DUMRI Wash & Dry')}</Text>
             <Text style={styles.headerSub}>
-              {tr('ค่าส่ง 2 ขาตามเรตส่งอาหาร · จ่าย QR หลังเช็กถังจริง', 'Standard 2-way delivery rate · Pay QR after drum check')}
+              {tr('เลือกถังซักของร้าน · สั่งปุ๊บสแกนจ่าย QR ผ่านระบบได้ทันที', 'Pick drum size · Order & pay PromptPay QR instantly')}
             </Text>
           </View>
         </View>
@@ -467,21 +475,99 @@ export default function LaundryOrderCreateScreen() {
               />
             </View>
 
-            {/* 3. Weight Estimate, Service Mode, Sachets */}
+            {/* 3. Direct Drum Selection (Configured by Washer), Service Mode, Sachets */}
             <View style={styles.card}>
-              <Text style={styles.sectionTitle}>{tr('3. น้ำหนักผ้าคร่าวๆ · โหมดบริการ · ซองน้ำยา', '3. Weight Estimate · Service · Sachets')}</Text>
-              <CompactSelectDropdown
-                label={tr('ประมาณน้ำหนักผ้า (เพื่อเลือกขนาดถังและรถไรเดอร์)', 'Estimated Laundry Weight')}
-                options={weightOptions}
-                value={estimatedWeightKg}
-                onSelect={(v) => setEstimatedWeightKg(Number(v))}
-                title={tr('เลือกช่วงน้ำหนักผ้าคร่าวๆ', 'Select Estimated Weight')}
-              />
+              <Text style={styles.sectionTitle}>
+                {tr('3. เลือกขนาดถังซัก-อบของร้าน · โหมดบริการ · ซองน้ำยา', '3. Select Drum Size · Service · Sachets')}
+              </Text>
+              <Text style={styles.mutedText}>
+                {tr(
+                  'เลือกขนาดถังตามน้ำหนักและราคาที่ร้านตั้งไว้ (หากผ้าจริงน้ำหนักเกินถัง ร้านจะแจ้งปรับเพิ่มยอดส่วนต่างในแอป)',
+                  'Pick from the washer’s configured drum sizes & prices (if actual weight exceeds the drum, a difference QR is sent).'
+                )}
+              </Text>
+
+              {activeTiers.length >= 5 ? (
+                <CompactSelectDropdown
+                  label={tr('เลือกขนาดถังซัก-อบของร้าน', 'Select Washer Drum Size')}
+                  options={drumTierOptions}
+                  value={selectedTier?.tier_code || ''}
+                  onSelect={(v) => setSelectedTierCode(String(v))}
+                  title={tr('เลือกขนาดถังซัก-อบของร้าน', 'Select Drum Size')}
+                />
+              ) : (
+                <View style={{ gap: 8, marginBottom: 6 }}>
+                  {activeTiers.map((tier) => {
+                    const isPicked = selectedTier?.tier_code === tier.tier_code;
+                    const drumCoinSum = Number(tier.wash_price || 0) + Number(tier.dry_price || 0);
+                    return (
+                      <TouchableOpacity
+                        key={tier.tier_code}
+                        style={{
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          paddingHorizontal: 12,
+                          paddingVertical: 11,
+                          borderRadius: 12,
+                          borderWidth: isPicked ? 2 : 1,
+                          borderColor: isPicked ? '#0284C7' : '#CBD5E1',
+                          backgroundColor: isPicked ? '#F0F9FF' : '#FFFFFF',
+                          gap: 10,
+                        }}
+                        onPress={() => setSelectedTierCode(tier.tier_code)}
+                        activeOpacity={0.85}
+                      >
+                        <View style={{ flex: 1 }}>
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                            <Text style={{ fontSize: 13.5, color: '#0F172A', ...makeFontStyle('800') }}>
+                              {tier.label}
+                            </Text>
+                            <View
+                              style={{
+                                backgroundColor: isPicked ? '#0284C7' : '#F1F5F9',
+                                paddingHorizontal: 7,
+                                paddingVertical: 2,
+                                borderRadius: 999,
+                              }}
+                            >
+                              <Text
+                                style={{
+                                  fontSize: 10.5,
+                                  color: isPicked ? '#FFFFFF' : '#475569',
+                                  ...makeFontStyle('800'),
+                                }}
+                              >
+                                {tr(`ไม่เกิน ${tier.max_weight_kg} กก.`, `Up to ${tier.max_weight_kg} kg`)}
+                              </Text>
+                            </View>
+                          </View>
+                          <Text style={{ fontSize: 11.5, color: '#475569', marginTop: 3 }}>
+                            {tr(
+                              `ซัก ฿${tier.wash_price} (${tier.wash_duration_min} นาที) + อบ ฿${tier.dry_price} (${tier.dry_duration_min} นาที)`,
+                              `Wash ฿${tier.wash_price} (${tier.wash_duration_min}m) + Dry ฿${tier.dry_price} (${tier.dry_duration_min}m)`
+                            )}
+                          </Text>
+                        </View>
+                        <View style={{ alignItems: 'flex-end' }}>
+                          <Text style={{ fontSize: 15, color: isPicked ? '#0369A1' : '#0F172A', ...makeFontStyle('900') }}>
+                            ฿{drumCoinSum}
+                          </Text>
+                          <Text style={{ fontSize: 10.5, color: '#64748B' }}>
+                            {tr('ค่าตู้ซัก+อบ', 'Wash+Dry')}
+                          </Text>
+                        </View>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              )}
+
               {quote.overweightKg > 0 && (
                 <View style={styles.warnBanner}>
                   <Text style={styles.warnText}>
                     {tr(
-                      `น้ำหนักเกิน 20 กก. (${quote.overweightKg} กก. × ฿${feeSettings.laundry_overweight_per_kg ?? 5}/กก./ขา) — แนะนำแยกเป็น 2 ถังหรือให้รถยนต์รับงาน`,
+                      `น้ำหนักถังเกิน 20 กก. (${quote.overweightKg} กก. × ฿${feeSettings.laundry_overweight_per_kg ?? 5}/กก./ขา) — แนะนำแยกเป็น 2 ถังหรือให้รถยนต์รับงาน`,
                       `Overweight > 20 kg (${quote.overweightKg} kg × ฿${feeSettings.laundry_overweight_per_kg ?? 5}/kg/leg) — splitting drums or car delivery recommended.`
                     )}
                   </Text>
@@ -498,7 +584,7 @@ export default function LaundryOrderCreateScreen() {
                     {tr('ซัก-อบ', 'Wash & Dry')}
                   </Text>
                   <Text style={[styles.modePrice, serviceMode === 'wash_dry' && styles.modeTitleActive]}>
-                    {tr(`ค่าบริการ ฿${feeSettings.laundry_wash_dry_fee ?? 20}`, `Service fee ฿${feeSettings.laundry_wash_dry_fee ?? 20}`)}
+                    {tr(`ค่าบริการ ฿${feeSettings.laundry_wash_dry_fee ?? 25}`, `Service fee ฿${feeSettings.laundry_wash_dry_fee ?? 25}`)}
                   </Text>
                 </TouchableOpacity>
                 <TouchableOpacity
@@ -524,7 +610,7 @@ export default function LaundryOrderCreateScreen() {
                       serviceMode === 'wash_dry_fold' && styles.modeTitleActive,
                     ]}
                   >
-                    {tr(`ค่าบริการ ฿${feeSettings.laundry_wash_dry_fold_fee ?? 30}`, `Service fee ฿${feeSettings.laundry_wash_dry_fold_fee ?? 30}`)}
+                    {tr(`ค่าบริการ ฿${feeSettings.laundry_wash_dry_fold_fee ?? 35}`, `Service fee ฿${feeSettings.laundry_wash_dry_fold_fee ?? 35}`)}
                   </Text>
                 </TouchableOpacity>
               </View>
@@ -619,7 +705,7 @@ export default function LaundryOrderCreateScreen() {
             {/* 5. Transparent Price Summary Card (Style A) */}
             <View style={styles.card}>
               <View style={styles.rowBetween}>
-                <Text style={styles.sectionTitle}>{tr('สรุปยอดประเมินเบื้องต้น', 'Estimated Cost Summary')}</Text>
+                <Text style={styles.sectionTitle}>{tr('สรุปยอดชำระสุทธิ', 'Order Payment Summary')}</Text>
                 <View style={styles.emeraldPill}>
                   <Text style={styles.emeraldPillText}>{tr('GP 0% ค่าตู้ & ซอง', '0% Machine GP')}</Text>
                 </View>
@@ -628,7 +714,7 @@ export default function LaundryOrderCreateScreen() {
               <View style={styles.billRow}>
                 <Text style={styles.billLabel}>
                   {tr(
-                    `ค่าหยอดตู้จริง (${selectedTier?.label} · ซัก ${quote.washCoinFee}฿ + อบ ${quote.dryCoinFee}฿)`,
+                    `ค่าหยอดตู้ (${selectedTier?.label} · ซัก ${quote.washCoinFee}฿ + อบ ${quote.dryCoinFee}฿)`,
                     `Machine coins (${selectedTier?.tier_code || ''} · Wash ฿${quote.washCoinFee} + Dry ฿${quote.dryCoinFee})`
                   )}
                 </Text>
@@ -669,13 +755,13 @@ export default function LaundryOrderCreateScreen() {
               <View style={styles.billDivider} />
               <View style={styles.rowBetween}>
                 <View style={{ flex: 1, marginRight: 8 }}>
-                  <Text style={styles.totalLabel}>{tr('ยอดประเมินรวม', 'Estimated Total')}</Text>
+                  <Text style={styles.totalLabel}>{tr('ยอดชำระรวมสุทธิ', 'Net Total')}</Text>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 }}>
                     <BankLogo bankId="PROMPTPAY" size={18} style={{ borderRadius: 9 }} />
                     <Text style={[styles.mutedSmall, { flex: 1 }]}>
                       {tr(
-                        'ยังไม่จ่ายตอนนี้ • ชำระ PromptPay QR 100% หลังคนซักเช็กถังจริง',
-                        'Pay ฿0 now • PromptPay QR after washer verifies actual weight'
+                        'กดสั่งแล้วงานเข้าคนซักทันที พร้อมเปิด QR พร้อมเพย์ให้สแกนจ่ายผ่านระบบได้เลย (หากผ้าน้ำหนักเกินถัง ชำระเฉพาะส่วนต่างเพิ่ม)',
+                        'Order dispatches immediately and opens PromptPay QR right away (if overweight, pay only the difference).'
                       )}
                     </Text>
                   </View>
@@ -693,7 +779,10 @@ export default function LaundryOrderCreateScreen() {
                 <ActivityIndicator color="#FFFFFF" />
               ) : (
                 <Text style={styles.submitBtnText}>
-                  {tr('ส่งคำสั่งซัก-อบผ้า (เรียกไรเดอร์ไปรับ)', 'Submit Laundry Order (Call Rider)')}
+                  {tr(
+                    `สั่งซัก-อบผ้า & เปิด QR ชำระเงิน (฿${quote.totalAmount.toFixed(2)})`,
+                    `Place Laundry Order & Open QR (฿${quote.totalAmount.toFixed(2)})`
+                  )}
                 </Text>
               )}
             </TouchableOpacity>

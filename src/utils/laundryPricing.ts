@@ -112,7 +112,7 @@ export const LAUNDRY_STATUS_META: Record<
     stepIndex: 1,
   },
   received_inspecting_payment: {
-    label: 'ตรวจถังจริง & ชำระ QR',
+    label: 'ถึงร้านซัก · รอชำระ QR',
     badgeBg: '#FEF3C7',
     badgeText: '#B45309',
     stepIndex: 2,
@@ -222,8 +222,8 @@ export function calculateLaundryQuote(input: LaundryQuoteInput): LaundryQuoteRes
 
   const serviceFee =
     input.serviceMode === 'wash_dry_fold'
-      ? Number(input.washDryFoldServiceFee ?? 30)
-      : Number(input.washDryServiceFee ?? 20);
+      ? Number(input.washDryFoldServiceFee ?? 35)
+      : Number(input.washDryServiceFee ?? 25);
 
   const customerPlatformFee = Number(input.customerPlatformFee ?? 2);
   const merchantPlatformFee = Number(input.merchantPlatformFee ?? 2);

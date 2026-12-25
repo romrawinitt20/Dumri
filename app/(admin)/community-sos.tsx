@@ -25,6 +25,7 @@ import {
 } from '../../src/services/sosService';
 import { AdminManagementService } from '../../src/services/adminManagementService';
 import { SosEvidencePrintModal } from '../../src/components/SosEvidencePrintModal';
+import { CompactSelectDropdown } from '../../src/components/CompactSelectDropdown';
 import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
 import { SafeRemoteImage } from '../../src/components/SafeRemoteImage';
 import { getCommunityCategoryMeta } from '../../src/utils/communityServiceRules';
@@ -339,24 +340,21 @@ export default function AdminCommunitySosOversightScreen() {
           </View>
         ) : activeTab === 'providers' ? (
           <>
-            {/* 4 filter pills (< 5 options) */}
-            <View style={styles.filterRow}>
-              {[
-                { id: 'pending', label: 'รอตรวจ' },
-                { id: 'approved', label: 'อนุมัติแล้ว' },
-                { id: 'banned_deposit_violation', label: 'แบนมัดจำ' },
-                { id: 'all', label: 'ทั้งหมด' },
-              ].map((f) => (
-                <TouchableOpacity
-                  key={f.id}
-                  style={[styles.filterPill, providerFilter === f.id && styles.filterPillActive]}
-                  onPress={() => setProviderFilter(f.id)}
-                >
-                  <Text style={[styles.filterText, providerFilter === f.id && styles.filterTextActive]}>
-                    {f.label}
-                  </Text>
-                </TouchableOpacity>
-              ))}
+            {/* Compact Status Filter Dropdown (Rule #53: 5 options -> vertical dropdown) */}
+            <View style={{ marginBottom: 12 }}>
+              <CompactSelectDropdown
+                label="กรองสถานะผู้สมัครบริการชุมชน & อาสา"
+                title="เลือกสถานะผู้สมัคร"
+                value={providerFilter}
+                options={[
+                  { value: 'pending', label: '⏳ รอตรวจสอบ (Pending)' },
+                  { value: 'rejected', label: '⚠️ รอแก้ไขเอกสาร (Needs Revision)' },
+                  { value: 'approved', label: '✅ อนุมัติแล้ว (Approved)' },
+                  { value: 'banned_deposit_violation', label: '⛔ แบนเก็บมัดจำ (Banned)' },
+                  { value: 'all', label: '📋 ทั้งหมด (All)' },
+                ]}
+                onSelect={(v) => setProviderFilter(String(v))}
+              />
             </View>
 
             {providers.length === 0 ? (
@@ -449,7 +447,7 @@ export default function AdminCommunitySosOversightScreen() {
                         <Text style={styles.approveBtnText}>✅ อนุมัติ + ลบรูปบัตร 16A</Text>
                       </TouchableOpacity>
                     )}
-                    {canVerify && item.verification_status === 'pending' && (
+                    {canVerify && ['pending', 'rejected'].includes(item.verification_status) && (
                       <TouchableOpacity
                         style={styles.rejectBtn}
                         onPress={() => {
@@ -458,7 +456,9 @@ export default function AdminCommunitySosOversightScreen() {
                         }}
                         disabled={busyId === item.id}
                       >
-                        <Text style={styles.rejectBtnText}>ส่งแก้ไข</Text>
+                        <Text style={styles.rejectBtnText}>
+                          {item.verification_status === 'rejected' ? '✏️ แก้ไขเหตุผล' : 'ขอให้แก้ไข'}
+                        </Text>
                       </TouchableOpacity>
                     )}
                     {canVerify && item.verification_status !== 'banned_deposit_violation' && (
@@ -686,8 +686,31 @@ export default function AdminCommunitySosOversightScreen() {
         >
           <View style={{ backgroundColor: '#FFFFFF', borderRadius: 16, padding: 16, gap: 10 }}>
             <Text style={{ fontSize: 15, fontWeight: '800', color: '#0F172A' }}>
-              📝 ระบุเหตุผลส่งกลับแก้ไข — {rejectModalProvider?.display_name || ''}
+              📝 ขอให้แก้ไขข้อมูล — {rejectModalProvider?.display_name || ''}
             </Text>
+            <View style={{ gap: 6 }}>
+              {[
+                'รูปถ่ายบัตรประชาชนไม่ชัดเจน กรุณาถ่ายใหม่อีกครั้ง',
+                'รูปถ่ายเซลฟี่ยืนยันตัวตนไม่ชัดเจน กรุณาถ่ายในที่สว่าง',
+                'กรุณาแนบใบรับรองการอบรมสำหรับหมวดงานที่เลือก',
+                'ที่อยู่จุดประจำการไม่ชัดเจน กรุณาปักหมุดและระบุตำบล/อำเภอให้ครบถ้วน',
+              ].map((presetText) => (
+                <TouchableOpacity
+                  key={presetText}
+                  onPress={() => setRejectReasonInput(presetText)}
+                  style={{
+                    paddingHorizontal: 10,
+                    paddingVertical: 8,
+                    borderRadius: 8,
+                    borderWidth: 1,
+                    borderColor: rejectReasonInput === presetText ? '#0F172A' : '#E2E8F0',
+                    backgroundColor: rejectReasonInput === presetText ? '#FEF9C3' : '#F8FAFC',
+                  }}
+                >
+                  <Text style={{ fontSize: 12, fontWeight: '700', color: '#0F172A' }}>{presetText}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
             <TextInput
               style={{
                 borderWidth: 1,

@@ -31,6 +31,7 @@ interface Props<T = string | number> {
   placeholder?: string;
   prefixIcon?: string;
   disabled?: boolean;
+  inlineMode?: boolean;
   style?: StyleProp<ViewStyle>;
   buttonStyle?: StyleProp<ViewStyle>;
 }
@@ -44,6 +45,7 @@ export function CompactSelectDropdown<T = string | number>({
   placeholder,
   prefixIcon,
   disabled = false,
+  inlineMode = false,
   style,
   buttonStyle,
 }: Props<T>) {
@@ -88,8 +90,21 @@ export function CompactSelectDropdown<T = string | number>({
 
       {/* Trigger Button */}
       <TouchableOpacity
-        style={[styles.triggerBox, disabled && styles.triggerBoxDisabled, buttonStyle]}
-        onPress={() => !disabled && setModalVisible(true)}
+        style={[
+          styles.triggerBox,
+          inlineMode && modalVisible && styles.triggerBoxOpen,
+          disabled && styles.triggerBoxDisabled,
+          buttonStyle,
+        ]}
+        onPress={() => {
+          if (disabled) return;
+          if (inlineMode) {
+            setModalVisible((prev) => !prev);
+            if (modalVisible) setSearchText('');
+          } else {
+            setModalVisible(true);
+          }
+        }}
         activeOpacity={0.8}
         disabled={disabled}
       >
@@ -102,10 +117,76 @@ export function CompactSelectDropdown<T = string | number>({
             {selectedOption ? selectedOption.label : resolvedPlaceholder}
           </Text>
         </View>
-        <Text style={styles.chevron}>▾</Text>
+        <Text style={styles.chevron}>{inlineMode && modalVisible ? '▴' : '▾'}</Text>
       </TouchableOpacity>
 
+      {/* Inline Dropdown Panel (Modal-safe for iOS when already inside a parent Modal) */}
+      {inlineMode && modalVisible && (
+        <View style={styles.inlinePanel}>
+          {showSearch && (
+            <View style={[styles.searchWrap, { marginHorizontal: 10, marginTop: 10 }]}>
+              <TabIcon name="search" size={15} color="#94A3B8" />
+              <TextInput
+                style={styles.searchInput}
+                value={searchText}
+                onChangeText={setSearchText}
+                placeholder={tr('ค้นหาตัวเลือก...', 'Search options...')}
+                placeholderTextColor="#94A3B8"
+              />
+              {searchText.length > 0 && (
+                <TouchableOpacity onPress={() => setSearchText('')} style={styles.clearBtn}>
+                  <TabIcon name="close" size={13} color="#64748B" />
+                </TouchableOpacity>
+              )}
+            </View>
+          )}
+          <ScrollView
+            style={[styles.optionsList, { maxHeight: 200, paddingHorizontal: 10 }]}
+            showsVerticalScrollIndicator={true}
+            keyboardShouldPersistTaps="handled"
+            nestedScrollEnabled
+          >
+            {filteredOptions.map((opt, idx) => {
+              const isSelected = opt.value === value;
+              return (
+                <TouchableOpacity
+                  key={`inline-${opt.value}-${idx}`}
+                  style={[styles.optionRow, isSelected && styles.optionRowActive]}
+                  onPress={() => handleSelect(opt.value)}
+                  activeOpacity={0.75}
+                >
+                  <View style={styles.optionLeft}>
+                    {opt.icon ? <Text style={styles.optionIcon}>{opt.icon}</Text> : null}
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.optionText, isSelected && styles.optionTextActive]}>
+                        {opt.label}
+                      </Text>
+                      {opt.sublabel ? (
+                        <Text style={styles.optionSubText}>{opt.sublabel}</Text>
+                      ) : null}
+                    </View>
+                  </View>
+                  {isSelected && (
+                    <View style={styles.selectedBadge}>
+                      <TabIcon name="check" size={13} color="#FFFFFF" />
+                    </View>
+                  )}
+                </TouchableOpacity>
+              );
+            })}
+            {filteredOptions.length === 0 && (
+              <View style={styles.emptyBox}>
+                <Text style={styles.emptyText}>
+                  {tr('ไม่พบตัวเลือกที่ตรงกับการค้นหา', 'No matching options found')}
+                </Text>
+              </View>
+            )}
+          </ScrollView>
+        </View>
+      )}
+
       {/* Modal */}
+      {!inlineMode && (
       <Modal
         visible={modalVisible}
         transparent
@@ -205,6 +286,7 @@ export function CompactSelectDropdown<T = string | number>({
           </View>
         </View>
       </Modal>
+      )}
     </View>
   );
 }
@@ -238,6 +320,17 @@ const styles = StyleSheet.create({
   triggerBoxDisabled: {
     backgroundColor: '#F1F5F9',
     opacity: 0.7,
+  },
+  triggerBoxOpen: {
+    borderColor: '#0F172A',
+  },
+  inlinePanel: {
+    marginTop: 6,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 12,
+    overflow: 'hidden',
   },
   triggerLeft: {
     flexDirection: 'row',

@@ -130,7 +130,12 @@ export default function LaundryOrderTrackingScreen() {
       setOrder(updated);
       showAlert(
         tr('ยกเลิกคำสั่งซักแล้ว', 'Laundry Order Cancelled'),
-        tr('ระบบยกเลิกคำสั่งซัก-อบผ้าเรียบร้อย (ยังไม่มีการเรียกเก็บเงิน)', 'Your laundry order has been cancelled with no charge.')
+        order.payment_status === 'paid'
+          ? tr(
+              `ระบบยกเลิกคำสั่งซัก-อบผ้าและแจ้งแอดมินดำเนินการโอนคืนยอด ฿${Number(order.paid_amount ?? order.total_amount).toFixed(2)} ให้คุณเรียบร้อยแล้ว`,
+              'Your laundry order was cancelled and your payment has been queued for refund.'
+            )
+          : tr('ระบบยกเลิกคำสั่งซัก-อบผ้าเรียบร้อย (ยังไม่มีการเรียกเก็บเงิน)', 'Your laundry order has been cancelled with no charge.')
       );
     } catch (err: any) {
       showAlert(
@@ -161,17 +166,28 @@ export default function LaundryOrderTrackingScreen() {
         slipContentHash
       );
       setOrder(res.order);
+      setSlipUri('');
+      setSlipBase64(null);
+      setSlipContentHash('');
       if (res.verifyMode === 'auto_approved') {
         showAlert(
           tr('ชำระเงินสำเร็จ', 'Payment Verified'),
-          tr('ระบบตรวจสลิปอัตโนมัติเรียบร้อยแล้ว พาร์ทเนอร์จะนำผ้าเข้าถังให้ทันที', 'Your slip was auto-verified. The washer will start your laundry right away.')
+          res.isExtraDifference
+            ? tr(
+                'ชำระยอดส่วนต่างน้ำหนักผ้าเพิ่มเรียบร้อยแล้ว ไรเดอร์ขา 2 สามารถส่งมอบผ้าคืนได้ทันที',
+                'Your difference payment was verified. Rider Leg 2 can now complete return delivery.'
+              )
+            : tr(
+                'ระบบตรวจสลิปอัตโนมัติเรียบร้อยแล้ว เมื่อผ้าถึงร้านพาร์ทเนอร์จะนำผ้าเข้าถังให้ทันที',
+                'Your slip was auto-verified. The washer will start your laundry right away.'
+              )
         );
       } else {
         showAlert(
           tr('ส่งสลิปเรียบร้อยแล้ว', 'Slip Submitted'),
           tr(
-            'สลิปถูกส่งให้แอดมินตรวจสอบยอดเงินอย่างละเอียดก่อนเริ่มหยอดเหรียญ (แจ้งเตือนทันทีเมื่อยืนยัน)',
-            'Your slip has been sent for verification before starting the machines.'
+            'สลิปถูกส่งให้แอดมินตรวจสอบยอดเงินอย่างละเอียด (ระบบแจ้งเตือนทันทีเมื่อยืนยัน)',
+            'Your slip has been sent for verification.'
           )
         );
       }
@@ -217,7 +233,18 @@ export default function LaundryOrderTrackingScreen() {
   const statusLabel = language === 'en' ? LAUNDRY_STATUS_EN[order.status] || meta.label : meta.label;
   const washRemSec = order.status === 'washing' ? computeCountdownRemainingSec(order.wash_ends_at, nowMs) : 0;
   const dryRemSec = order.status === 'drying' ? computeCountdownRemainingSec(order.dry_ends_at, nowMs) : 0;
-  const awaitingPayment = order.payment_status === 'awaiting_qr_payment';
+  const awaitingPayment =
+    !['completed', 'cancelled'].includes(order.status) &&
+    (order.payment_status === 'awaiting_qr_payment' || order.payment_status === 'awaiting_inspection');
+  const extraDiffAmount = Number(order.extra_charge_amount || 0);
+  const extraDiffStatus = order.extra_charge_status || 'none';
+  const awaitingExtraDiff =
+    !['completed', 'cancelled'].includes(order.status) &&
+    order.payment_status === 'paid' &&
+    extraDiffAmount > 0 &&
+    (extraDiffStatus === 'awaiting_qr' || extraDiffStatus === 'rejected');
+  const pendingAdminExtraDiff =
+    order.payment_status === 'paid' && extraDiffAmount > 0 && extraDiffStatus === 'pending_admin';
 
   const photoProofs = [
     { key: tr('1. ตะกร้าก่อนส่ง (ลูกค้า)', '1. Basket Before Pickup (Customer)'), url: order.basket_photo_url },
@@ -264,7 +291,7 @@ export default function LaundryOrderTrackingScreen() {
           />
         }
       >
-        {/* Confirm-Before-Wash PromptPay QR Notification Banner */}
+        {/* Immediate PromptPay QR Payment Card (Opened right from order placement, Shopee Food style) */}
         {awaitingPayment && order.slip_verify_status === 'pending_admin' && (
           <View style={styles.pendingVerifyCard}>
             <Text style={styles.qrAlertTitle}>{tr('⏳ ส่งสลิป PromptPay เรียบร้อยแล้ว', '⏳ PromptPay Slip Submitted')}</Text>
@@ -280,9 +307,19 @@ export default function LaundryOrderTrackingScreen() {
         {awaitingPayment && order.slip_verify_status !== 'pending_admin' && (
           <View style={styles.qrAlertCard}>
             <View style={styles.rowBetween}>
-              <Text style={styles.qrAlertTitle}>{tr('แจ้งเตือน: ตรวจน้ำหนัก & ขนาดถังจริงแล้ว', 'Actual Weight & Drum Size Verified')}</Text>
+              <Text style={styles.qrAlertTitle}>
+                {order.status === 'received_inspecting_payment'
+                  ? tr('🔔 ผ้าถึงร้านซักแล้ว · กรุณาสแกนชำระ QR', '🔔 Arrived at Washer · Scan PromptPay QR')
+                  : order.actual_weight_kg
+                  ? tr('⚖️ อัปเดตยอดตามน้ำหนัก/ถังจริงแล้ว', '⚖️ Updated Price for Actual Weight/Drum')
+                  : tr('💳 สแกนชำระค่าซัก-อบผ้าผ่านระบบได้เลย', '💳 Scan PromptPay QR to Pay Now')}
+              </Text>
               <View style={styles.amberPill}>
-                <Text style={styles.amberPillText}>{tr('กรุณาชำระ QR ก่อนหยอดเหรียญ', 'Pay QR Before Wash')}</Text>
+                <Text style={styles.amberPillText}>
+                  {order.status === 'received_inspecting_payment'
+                    ? tr('ชำระก่อนหยอดเหรียญ', 'Pay Before Wash')
+                    : tr('สแกนจ่ายได้ทันที', 'Open for QR Payment')}
+                </Text>
               </View>
             </View>
             {order.slip_verify_status === 'rejected' && order.slip_reject_reason ? (
@@ -292,10 +329,17 @@ export default function LaundryOrderTrackingScreen() {
                 </Text>
               </View>
             ) : null}
+            {order.extra_charge_note ? (
+              <View style={[styles.waitingNote, { backgroundColor: '#FEF3C7' }]}>
+                <Text style={[styles.waitingNoteText, { color: '#92400E', fontWeight: '700' }]}>
+                  📝 {tr('แจ้งจากคนซัก: ', 'Washer note: ')}{order.extra_charge_note}
+                </Text>
+              </View>
+            ) : null}
             <Text style={styles.qrAlertSub}>
               {tr(
-                `น้ำหนักจริง ${order.actual_weight_kg ?? order.estimated_weight_kg} กก. • ถัง ${order.actual_tier_code || order.estimated_tier_code} • ยอดรวมสุทธิ ฿${Number(order.total_amount).toFixed(2)}`,
-                `Actual weight ${order.actual_weight_kg ?? order.estimated_weight_kg} kg • Drum ${order.actual_tier_code || order.estimated_tier_code} • Total ฿${Number(order.total_amount).toFixed(2)}`
+                `ถัง ${order.actual_tier_code || order.estimated_tier_code} (${order.actual_weight_kg ?? order.estimated_weight_kg} กก.) • ยอดชำระสุทธิ ฿${Number(order.total_amount).toFixed(2)} — สแกนจ่ายแล้วแนบสลิปเพื่อให้ร้านกดเริ่มซักได้ทันทีที่ผ้าไปถึง`,
+                `Drum ${order.actual_tier_code || order.estimated_tier_code} (${order.actual_weight_kg ?? order.estimated_weight_kg} kg) • Total ฿${Number(order.total_amount).toFixed(2)} — scan & attach slip so washing starts as soon as your basket arrives.`
               )}
             </Text>
 
@@ -321,7 +365,94 @@ export default function LaundryOrderTrackingScreen() {
                 {paying ? (
                   <ActivityIndicator color="#FFFFFF" />
                 ) : (
-                  <Text style={styles.primaryPayBtnText}>{tr('ยืนยันชำระ 100%', 'Confirm Payment')}</Text>
+                  <Text style={styles.primaryPayBtnText}>{tr('ยืนยันชำระเงิน', 'Confirm Payment')}</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        )}
+
+        {/* Extra-Weight / Larger-Drum Difference QR Card (Washer starts washing immediately; pay difference before Leg 2 handover) */}
+        {pendingAdminExtraDiff && (
+          <View style={styles.pendingVerifyCard}>
+            <Text style={styles.qrAlertTitle}>
+              {tr('⏳ ส่งสลิปยอดส่วนต่างเรียบร้อยแล้ว', '⏳ Difference Slip Submitted')}
+            </Text>
+            <Text style={styles.qrAlertSub}>
+              {tr(
+                `กำลังรอแอดมินยืนยันสลิปส่วนต่าง +฿${extraDiffAmount.toFixed(2)} (พาร์ทเนอร์ซัก-อบผ้าให้ตามปกติ)`,
+                `Verifying difference transfer of +฿${extraDiffAmount.toFixed(2)} while your laundry proceeds.`
+              )}
+            </Text>
+          </View>
+        )}
+
+        {awaitingExtraDiff && (
+          <View style={[styles.qrAlertCard, { borderColor: '#0284C7', backgroundColor: '#F0F9FF' }]}>
+            <View style={styles.rowBetween}>
+              <Text style={styles.qrAlertTitle}>
+                {tr(
+                  `⚖️ แจ้งปรับเพิ่มน้ำหนัก/ขนาดถัง (+฿${extraDiffAmount.toFixed(2)})`,
+                  `⚖️ Extra Weight / Drum Difference (+฿${extraDiffAmount.toFixed(2)})`
+                )}
+              </Text>
+              <View style={styles.amberPill}>
+                <Text style={styles.amberPillText}>
+                  {tr('ชำระก่อนรับผ้าคืน', 'Pay Before Return')}
+                </Text>
+              </View>
+            </View>
+            {extraDiffStatus === 'rejected' && order.extra_charge_reject_reason ? (
+              <View style={styles.rejectSlipBox}>
+                <Text style={styles.rejectSlipText}>
+                  {tr('⚠️ สลิปส่วนต่างไม่ผ่าน: ', '⚠️ Difference slip rejected: ')}
+                  {order.extra_charge_reject_reason}
+                </Text>
+              </View>
+            ) : null}
+            <Text style={styles.qrAlertSub}>
+              {tr(
+                `น้ำหนักจริง ${order.actual_weight_kg ?? order.estimated_weight_kg} กก. (ถัง ${order.actual_tier_code || order.estimated_tier_code}) • ชำระแล้ว ฿${Number(order.paid_amount || 0).toFixed(2)} → ยอดใหม่ ฿${Number(order.total_amount).toFixed(2)}`,
+                `Actual ${order.actual_weight_kg ?? order.estimated_weight_kg} kg (Drum ${order.actual_tier_code || order.estimated_tier_code}) • Paid ฿${Number(order.paid_amount || 0).toFixed(2)} → New total ฿${Number(order.total_amount).toFixed(2)}`
+              )}
+            </Text>
+            {order.extra_charge_note ? (
+              <Text style={[styles.qrAlertSub, { fontWeight: '700', color: '#0369A1' }]}>
+                📝 {tr('รายละเอียดจากคนซัก: ', 'Washer note: ')}{order.extra_charge_note}
+              </Text>
+            ) : null}
+            <Text style={[styles.qrAlertSub, { color: '#0F172A', fontWeight: '700' }]}>
+              {tr(
+                '✅ พาร์ทเนอร์เริ่มซักผ้าให้คุณได้ทันทีโดยไม่ต้องรอ กรุณาสแกนชำระยอดส่วนต่างนี้ก่อนไรเดอร์ขา 2 ส่งมอบผ้าคืน',
+                '✅ The washer can start your laundry immediately. Please pay this difference QR before Rider Leg 2 returns your clean laundry.'
+              )}
+            </Text>
+
+            <View style={{ marginTop: 10 }}>
+              <PromptPayQRCodeCard amount={extraDiffAmount} orderNo={`${order.order_no}-DIFF`} />
+            </View>
+
+            {slipUri ? (
+              <Image source={{ uri: slipUri }} style={styles.slipPreview} resizeMode="contain" />
+            ) : null}
+
+            <View style={styles.twoCol}>
+              <TouchableOpacity style={styles.outlineBtn} onPress={handlePickSlip}>
+                <Text style={styles.outlineBtnText}>
+                  {slipUri ? tr('เปลี่ยนสลิป', 'Change Slip') : tr('แนบสลิปส่วนต่าง', 'Attach Difference Slip')}
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.primaryPayBtn, paying && { opacity: 0.6 }]}
+                onPress={handleSubmitPayment}
+                disabled={paying}
+              >
+                {paying ? (
+                  <ActivityIndicator color="#FFFFFF" />
+                ) : (
+                  <Text style={styles.primaryPayBtnText}>
+                    {tr(`ยืนยันชำระ +฿${extraDiffAmount.toFixed(2)}`, `Pay +฿${extraDiffAmount.toFixed(2)}`)}
+                  </Text>
                 )}
               </TouchableOpacity>
             </View>
@@ -416,6 +547,14 @@ export default function LaundryOrderTrackingScreen() {
               ฿{(Number(order.leg1_delivery_fee) + Number(order.leg2_delivery_fee)).toFixed(2)}
             </Text>
           </View>
+          {Number(order.extra_charge_manual_fee || 0) > 0 && (
+            <View style={styles.billRow}>
+              <Text style={styles.billLabel}>
+                {tr('ค่าซัก/อบเพิ่มเติมตามน้ำหนักผ้าจริง', 'Additional wash/dry fee for extra weight')}
+              </Text>
+              <Text style={styles.billVal}>฿{Number(order.extra_charge_manual_fee).toFixed(2)}</Text>
+            </View>
+          )}
           <View style={styles.billRow}>
             <Text style={styles.billLabel}>{tr('ค่าระบบ DUMRI', 'DUMRI Platform Fee')}</Text>
             <Text style={styles.billVal}>฿{Number(order.customer_platform_fee).toFixed(2)}</Text>
@@ -424,7 +563,12 @@ export default function LaundryOrderTrackingScreen() {
           <View style={styles.rowBetween}>
             <Text style={styles.cardTitle}>
               {tr('ยอดรวมสุทธิ', 'Net Total')} (
-              {order.payment_status === 'paid' ? tr('ชำระแล้ว', 'Paid') : tr('รอชำระ QR', 'Awaiting QR')})
+              {order.payment_status === 'paid'
+                ? extraDiffAmount > 0 && extraDiffStatus !== 'paid'
+                  ? tr(`ค้างส่วนต่าง +฿${extraDiffAmount.toFixed(2)}`, `Diff due +฿${extraDiffAmount.toFixed(2)}`)
+                  : tr('ชำระครบแล้ว', 'Paid in Full')
+                : tr('รอชำระ QR', 'Awaiting QR')}
+              )
             </Text>
             <Text style={styles.totalAmount}>฿{Number(order.total_amount).toFixed(2)}</Text>
           </View>

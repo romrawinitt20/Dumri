@@ -28,6 +28,7 @@ export default function PendingApprovalScreen() {
   const [printData, setPrintData] = useState<ApplicationPrintData | null>(null);
   const [loadingPrint, setLoadingPrint] = useState(false);
   const [hasSubmittedApplication, setHasSubmittedApplication] = useState<boolean | null>(null);
+  const [merchantBusinessType, setMerchantBusinessType] = useState<'food' | 'laundry' | null>(null);
   const router = useRouter();
 
   const effectiveStatus = dbLiveStatus || profile?.status || 'pending';
@@ -57,7 +58,9 @@ export default function PendingApprovalScreen() {
     `รหัสผู้ใช้ #${profile?.id || '-'}`;
   const roleText =
     profile?.role === 'merchant'
-      ? 'ร้านอาหาร'
+      ? merchantBusinessType === 'laundry'
+        ? 'ร้านซัก-อบผ้า DUMRI'
+        : 'ร้านอาหาร'
       : profile?.role === 'rider'
       ? 'ไรเดอร์ส่งอาหาร'
       : 'ผู้ใช้งานระบบ';
@@ -78,6 +81,22 @@ export default function PendingApprovalScreen() {
         setHasSubmittedApplication(submitted);
       } catch {
         setHasSubmittedApplication(null);
+      }
+      if (profile.role === 'merchant') {
+        try {
+          const { data: mpRow } = await supabase
+            .from('merchant_profiles')
+            .select('business_type, category')
+            .eq('user_id', profile.id)
+            .maybeSingle();
+          if (mpRow) {
+            setMerchantBusinessType(
+              mpRow.business_type === 'laundry' || mpRow.category === 'บริการรับซัก-อบผ้า'
+                ? 'laundry'
+                : 'food'
+            );
+          }
+        } catch {}
       }
     }
     try {

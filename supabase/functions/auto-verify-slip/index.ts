@@ -676,6 +676,8 @@ Deno.serve(async (req: Request) => {
     }
 
     const isStandaloneFlow = verifyMode === "standalone";
+    let laundryAuthoritativeAmount: number | null = null;
+    let laundryAuthoritativeRefTime: string | null = null;
 
     if (!isStandaloneFlow) {
       if (order.payment_method === "cash") {
@@ -699,20 +701,87 @@ Deno.serve(async (req: Request) => {
         return json({ ok: false, mode: "rejected", error: "สถานะคำสั่งซื้อนี้ไม่รองรับการส่งสลิปแล้ว" }, 400);
       }
     } else {
-      // Standalone QR verification (Super Admin Test Payment or pre-order Ride/Express) — authenticated user already verified above
+      // Standalone QR verification (Super Admin Test Payment, pre-order Ride/Express, or DUMRI Laundry QR / Difference QR)
       if (!slipBase64 && !qrPayload && slipUrl.length < 5) {
         return json({ ok: false, mode: "rejected", error: "กรุณาแนบภาพสลิปการโอนเงินก่อนกดยืนยัน" }, 400);
       }
-      if (!Number.isFinite(clientExpectedAmount) || clientExpectedAmount <= 0) {
+
+      const isLaundryDiffRef = !isTestOnly && serviceType === "laundry" && orderRef.endsWith("-DIFF");
+      if (!isTestOnly && serviceType === "laundry" && orderRef) {
+        const lookupOrderNo = isLaundryDiffRef ? orderRef.slice(0, -5) : orderRef;
+        const { data: laundryRow } = await adminClient
+          .from("laundry_orders")
+          .select(
+            "id, order_no, customer_id, status, payment_status, total_amount, paid_amount, extra_charge_amount, extra_charge_status, qr_requested_at, extra_charge_requested_at, created_at"
+          )
+          .eq("order_no", lookupOrderNo)
+          .maybeSingle();
+
+        if (!laundryRow) {
+          return json(
+            { ok: false, mode: "rejected", code: "ORDER_NOT_FOUND", error: "ไม่พบคำสั่งซัก-อบผ้าในระบบ" },
+            404
+          );
+        }
+        if (Number(laundryRow.customer_id) !== Number(dbUser.id) && !isSuperAdmin) {
+          return json(
+            {
+              ok: false,
+              mode: "rejected",
+              code: "FORBIDDEN_ORDER",
+              error: "ไม่มีสิทธิ์ส่งสลิปสำหรับคำสั่งซัก-อบผ้าของผู้อื่น",
+            },
+            403
+          );
+        }
+        if (["completed", "cancelled"].includes(String(laundryRow.status || ""))) {
+          return json(
+            { ok: false, mode: "rejected", error: "คำสั่งซัก-อบผ้านี้ปิดงานหรือยกเลิกไปแล้ว" },
+            400
+          );
+        }
+        if (isLaundryDiffRef) {
+          const diffAmt = Number(laundryRow.extra_charge_amount || 0);
+          if (
+            !["awaiting_qr", "rejected"].includes(String(laundryRow.extra_charge_status || "")) ||
+            diffAmt <= 0
+          ) {
+            return json(
+              { ok: false, mode: "rejected", error: "ไม่มียอดส่วนต่างน้ำหนักผ้าเพิ่มที่รอชำระในขณะนี้" },
+              400
+            );
+          }
+          laundryAuthoritativeAmount = Number(diffAmt.toFixed(2));
+          laundryAuthoritativeRefTime = String(
+            laundryRow.extra_charge_requested_at || laundryRow.created_at || ""
+          );
+        } else {
+          if (String(laundryRow.payment_status) === "paid") {
+            return json({
+              ok: true,
+              mode: "auto_approved",
+              message: "คำสั่งซัก-อบผ้านี้ได้รับการยืนยันชำระเงินแล้ว",
+            });
+          }
+          laundryAuthoritativeAmount = Number(Number(laundryRow.total_amount || 0).toFixed(2));
+          laundryAuthoritativeRefTime = String(laundryRow.created_at || "");
+        }
+      }
+
+      const effectiveStandaloneMin = isLaundryDiffRef ? 1 : 20;
+      const effectiveCheckAmt =
+        laundryAuthoritativeAmount !== null ? laundryAuthoritativeAmount : clientExpectedAmount;
+
+      if (!Number.isFinite(effectiveCheckAmt) || effectiveCheckAmt <= 0) {
         return json({ ok: false, mode: "rejected", error: "ไม่พบยอดเงินที่ต้องตรวจสอบ" }, 400);
       }
-      if (!isTestOnly && clientExpectedAmount < 20) {
+      if (!isTestOnly && effectiveCheckAmt < effectiveStandaloneMin) {
         return json(
           {
             ok: false,
             mode: "rejected",
             code: "INVALID_STANDALONE_AMOUNT",
-            error: "ยอดชำระบริการขั้นต่ำต้องไม่น้อยกว่า ฿20 (ไม่สามารถตรวจสอบสลิปยอดต่ำกว่าเกณฑ์ได้)",
+            error: `ยอดชำระบริการขั้นต่ำต้องไม่น้อยกว่า ฿${effectiveStandaloneMin} (ไม่สามารถตรวจสอบสลิปยอดต่ำกว่าเกณฑ์ได้)`,
           },
           400
         );
@@ -891,6 +960,8 @@ Deno.serve(async (req: Request) => {
       ? bundleExpectedAmount !== null && bundleExpectedAmount > 0
         ? bundleExpectedAmount
         : Number(order.total_amount || 0)
+      : laundryAuthoritativeAmount !== null
+      ? laundryAuthoritativeAmount
       : clientExpectedAmount;
 
     let decodedInlineImage: { blob: Blob; fileName: string; mimeType: string } | null = null;
@@ -1170,15 +1241,16 @@ Deno.serve(async (req: Request) => {
         providerResult.transTime
       );
       if (slipMs !== null && !isTestOnly) {
-        if (order?.placed_at) {
-          const orderMs = new Date(order.placed_at).getTime();
+        const authoritativePlacedIso = order?.placed_at || laundryAuthoritativeRefTime;
+        if (authoritativePlacedIso) {
+          const orderMs = new Date(authoritativePlacedIso).getTime();
           if (Number.isFinite(orderMs) && slipMs < orderMs - 5 * 60 * 1000) {
             return json(
               {
                 ok: false,
                 mode: "rejected",
                 code: "SLIP_TOO_OLD",
-                error: "วัน-เวลาโอนบนสลิปเก่ากว่าเวลาที่สร้างคำสั่งซื้อ ไม่สามารถนำสลิปเก่ามาใช้ได้",
+                error: "วัน-เวลาโอนบนสลิปเก่ากว่าเวลาที่สร้างรายการชำระเงิน ไม่สามารถนำสลิปเก่ามาใช้ได้",
               },
               400
             );

@@ -29,14 +29,21 @@ import { CompactSelectDropdown } from '../../src/components/CompactSelectDropdow
 import { PrepTimeSelectDropdown } from '../../src/components/PrepTimeSelectDropdown';
 import { DumriHeaderLogo } from '../../src/components/DumriBrandHeader';
 import { CustomerGoogleMapPinPicker } from '../../src/components/CustomerGoogleMapPinPicker';
-import { formatResolvedThaiAreaLabel } from '../../src/constants/thaiGeography';
+import {
+  formatResolvedThaiAreaLabel,
+  resolveGeographyFromInput,
+} from '../../src/constants/thaiGeography';
 import { PartnerHelpGuideModal } from '../../src/components/PartnerHelpGuideModal';
 import { getSignupClaimHighlights } from '../../src/constants/partnerHelpGuide';
 import { MerchantRegistrationService } from '../../src/services/merchantRegistrationService';
 import { StorageUploadService } from '../../src/services/storageUploadService';
 import { isMaskedNationalId } from '../../src/utils/kycStoragePath';
 import { LaundryService } from '../../src/services/laundryService';
-import type { LaundryProviderMode } from '../../src/utils/laundryPricing';
+import {
+  DEFAULT_LAUNDRY_TIERS,
+  type LaundryMachineTier,
+  type LaundryProviderMode,
+} from '../../src/utils/laundryPricing';
 import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
 import { isRoleAllowedInCurrentApp } from '../../src/config/appVariant';
 import {
@@ -179,6 +186,10 @@ export default function MerchantRegisterScreen() {
   const [laundryProviderMode, setLaundryProviderMode] = useState<LaundryProviderMode>('open_self_service');
   const [detergentSachetPrice, setDetergentSachetPrice] = useState('5');
   const [softenerSachetPrice, setSoftenerSachetPrice] = useState('5');
+  const [laundrySupportsFold, setLaundrySupportsFold] = useState(true);
+  const [laundryTiers, setLaundryTiers] = useState<LaundryMachineTier[]>(() =>
+    DEFAULT_LAUNDRY_TIERS.map((t) => ({ ...t }))
+  );
   const [spotLockInfo, setSpotLockInfo] = useState<{ locked: boolean; spotName?: string | null }>({
     locked: false,
   });
@@ -192,6 +203,7 @@ export default function MerchantRegisterScreen() {
   const [lat, setLat] = useState('');
   const [lng, setLng] = useState('');
   const [fetchingGps, setFetchingGps] = useState(false);
+  const [initialGpsReady, setInitialGpsReady] = useState(false);
   const [isPinConfirmed, setIsPinConfirmed] = useState(false);
   const [storefrontPhoto, setStorefrontPhoto] = useState<string>('');
   const [mapSyncVersion, setMapSyncVersion] = useState(0);
@@ -209,6 +221,7 @@ export default function MerchantRegisterScreen() {
   const hasValidCoords =
     Number.isFinite(parsedLatVal) &&
     Number.isFinite(parsedLngVal) &&
+    (parsedLatVal !== 0 || parsedLngVal !== 0) &&
     Math.abs(parsedLatVal) <= 90 &&
     Math.abs(parsedLngVal) <= 180;
   const parsedLat = hasValidCoords ? parsedLatVal : INITIAL_MAP_CENTER_LAT;
@@ -321,44 +334,124 @@ export default function MerchantRegisterScreen() {
     let active = true;
     (async () => {
       try {
-        const [{ data: statusData }, { data: mpRow }] = await Promise.all([
+        const [{ data: statusData }, { data: mpRow }, { data: tierRows }] = await Promise.all([
           supabase.rpc('fn_my_application_status'),
           supabase
             .from('merchant_profiles')
             .select(
-              'shop_name, category, description, address_text, lat, lng, prep_time_min, bank_name, bank_account, bank_account_name, national_id, storefront_image_url, cover_url, id_card_photo_url, passbook_photo_url, business_type, vat_enabled, vat_rate, vat_mode, tax_id, tax_registered_name, tax_branch_code'
+              'shop_name, category, description, address_text, lat, lng, prep_time_min, bank_name, bank_account, bank_account_name, national_id, storefront_image_url, cover_url, id_card_photo_url, passbook_photo_url, business_type, laundry_provider_mode, detergent_sachet_price, softener_sachet_price, laundry_supports_fold, vat_enabled, vat_rate, vat_mode, tax_id, tax_registered_name, tax_branch_code'
             )
             .eq('user_id', profile.id)
             .maybeSingle(),
+          supabase
+            .from('laundry_machine_tiers')
+            .select('*')
+            .eq('merchant_id', profile.id)
+            .eq('is_active', true)
+            .order('sort_order', { ascending: true }),
         ]);
         if (!active) return;
         const stRow = Array.isArray(statusData) ? statusData[0] : statusData;
+        const hasRevisionRequest = Boolean(stRow?.application_revision_reason);
         if (stRow?.application_revision_reason) {
           setRevisionReason(String(stRow.application_revision_reason));
         }
+        if (Array.isArray(tierRows) && tierRows.length > 0) {
+          setLaundryTiers(
+            tierRows.map((t: any, idx: number) => ({
+              id: Number(t.id),
+              merchant_id: Number(t.merchant_id),
+              tier_code: String(t.tier_code),
+              label: String(t.label),
+              max_weight_kg: Number(t.max_weight_kg || 14),
+              wash_price: Number(t.wash_price || 40),
+              wash_duration_min: Number(t.wash_duration_min || 30),
+              dry_price: Number(t.dry_price || 30),
+              dry_duration_min: Number(t.dry_duration_min || 30),
+              sort_order: Number(t.sort_order ?? idx + 1),
+            }))
+          );
+        }
         if (mpRow) {
-          const bType = mpRow.business_type === 'laundry' ? 'laundry' : 'food';
-          setBusinessType((prev) => prev || bType);
-          if (mpRow.shop_name) setShopName((prev) => prev || String(mpRow.shop_name));
-          if (mpRow.category) setCategory((prev) => prev || String(mpRow.category));
-          if (mpRow.description) setDescription((prev) => prev || String(mpRow.description));
+          const isPlaceholderRow =
+            !mpRow.address_text ||
+            String(mpRow.address_text).trim() === '' ||
+            String(mpRow.address_text).trim() === 'รอระบุที่อยู่ร้าน';
+          if (!isPlaceholderRow || hasRevisionRequest) {
+            const bType =
+              mpRow.business_type === 'laundry' || mpRow.category === 'บริการรับซัก-อบผ้า'
+                ? 'laundry'
+                : 'food';
+            setBusinessType((prev) => prev || bType);
+            if (mpRow.shop_name) setShopName((prev) => prev || String(mpRow.shop_name));
+            if (mpRow.category) setCategory((prev) => prev || String(mpRow.category));
+            if (mpRow.description) setDescription((prev) => prev || String(mpRow.description));
+          }
+          if (mpRow.laundry_provider_mode === 'owner_managed' || mpRow.laundry_provider_mode === 'open_self_service') {
+            setLaundryProviderMode(mpRow.laundry_provider_mode);
+          }
+          if (mpRow.detergent_sachet_price != null) {
+            setDetergentSachetPrice(String(mpRow.detergent_sachet_price));
+          }
+          if (mpRow.softener_sachet_price != null) {
+            setSoftenerSachetPrice(String(mpRow.softener_sachet_price));
+          }
+          if (typeof mpRow.laundry_supports_fold === 'boolean') {
+            setLaundrySupportsFold(mpRow.laundry_supports_fold);
+          }
           if (Number(mpRow.prep_time_min) > 0) setPrepTimeMin(Number(mpRow.prep_time_min));
-          if (mpRow.address_text) {
+
+          const savedLat = Number(mpRow.lat);
+          const savedLng = Number(mpRow.lng);
+          const hasNonZeroSavedCoords =
+            Number.isFinite(savedLat) &&
+            Number.isFinite(savedLng) &&
+            (savedLat !== 0 || savedLng !== 0);
+
+          let hasProvinceMismatch = false;
+          if (!isPlaceholderRow && hasNonZeroSavedCoords) {
+            const addrOnlyGeo = resolveGeographyFromInput({ address: String(mpRow.address_text) });
+            const coordOnlyGeo = resolveGeographyFromInput({ lat: savedLat, lng: savedLng });
+            const addrHasExplicitPlace =
+              /จ\.|จังหวัด|อ\.|อำเภอ/.test(String(mpRow.address_text));
+            if (
+              addrHasExplicitPlace &&
+              addrOnlyGeo.province_code &&
+              coordOnlyGeo.province_code &&
+              addrOnlyGeo.province_code !== coordOnlyGeo.province_code
+            ) {
+              hasProvinceMismatch = true;
+            }
+          }
+
+          if (!isPlaceholderRow && mpRow.address_text) {
             hasUserTypedAddressRef.current = true;
             setAddressText((prev) => prev || String(mpRow.address_text));
             setPinnedResolvedAddress((prev) => prev || String(mpRow.address_text));
           }
-          if (
-            Number.isFinite(Number(mpRow.lat)) &&
-            Number(mpRow.lat) !== 0 &&
-            Number.isFinite(Number(mpRow.lng)) &&
-            Number(mpRow.lng) !== 0
-          ) {
+
+          // ONLY restore saved DB coordinates on genuine submitted/revision profiles without province mismatch!
+          // Never load placeholder shell coords or stale Tha Khantho coords on a fresh application!
+          if (!isPlaceholderRow && hasNonZeroSavedCoords && !hasProvinceMismatch && hasRevisionRequest) {
             hasCoordinatesRef.current = true;
-            setLat(String(mpRow.lat));
-            setLng(String(mpRow.lng));
+            setLat(String(savedLat));
+            setLng(String(savedLng));
             setIsPinConfirmed(true);
+            setInitialGpsReady(true);
             setMapSyncVersion((v) => v + 1);
+          } else {
+            getFreshDeviceGps()
+              .then((fresh) => {
+                if (!active || !fresh?.coords) return;
+                applyPinnedCoordinates(fresh.coords.lat, fresh.coords.lng, fresh.locationName, {
+                  forceSyncMap: true,
+                  markConfirmed: false,
+                });
+              })
+              .catch(() => {})
+              .finally(() => {
+                if (active) setInitialGpsReady(true);
+              });
           }
           if (mpRow.bank_name) setSelectedBank(String(mpRow.bank_name));
           if (mpRow.bank_account) setBankAccount((prev) => prev || String(mpRow.bank_account));
@@ -426,6 +519,9 @@ export default function MerchantRegisterScreen() {
     if (hasAutoCapturedGpsRef.current) return;
     hasAutoCapturedGpsRef.current = true;
     let active = true;
+    const safetyTimer = setTimeout(() => {
+      if (active) setInitialGpsReady(true);
+    }, 3200);
     getFreshDeviceGps()
       .then((fresh) => {
         if (!active || !fresh?.coords || hasCoordinatesRef.current) return;
@@ -434,9 +530,14 @@ export default function MerchantRegisterScreen() {
           markConfirmed: false,
         });
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        clearTimeout(safetyTimer);
+        if (active) setInitialGpsReady(true);
+      });
     return () => {
       active = false;
+      clearTimeout(safetyTimer);
     };
   }, []);
 
@@ -663,6 +764,8 @@ export default function MerchantRegisterScreen() {
         laundryProviderMode: businessType === 'laundry' ? laundryProviderMode : undefined,
         detergentSachetPrice: businessType === 'laundry' ? Number(detergentSachetPrice || 5) : undefined,
         softenerSachetPrice: businessType === 'laundry' ? Number(softenerSachetPrice || 5) : undefined,
+        laundrySupportsFold: businessType === 'laundry' ? laundrySupportsFold : undefined,
+        laundryTiers: businessType === 'laundry' ? laundryTiers : undefined,
         description: description.trim() || undefined,
         prepTimeMin,
         addressText: addressText.trim(),
@@ -1202,6 +1305,214 @@ export default function MerchantRegisterScreen() {
                     />
                   </View>
                 </View>
+
+                <View
+                  style={{
+                    marginTop: 12,
+                    padding: 12,
+                    borderRadius: 12,
+                    backgroundColor: '#F0F9FF',
+                    borderWidth: 1,
+                    borderColor: '#BAE6FD',
+                    gap: 10,
+                  }}
+                >
+                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={{ fontSize: 13, fontWeight: '900', color: '#0C4A6E' }}>
+                        เปิดรับโหมดซัก-อบ-พับ (ค่าบริการคนซัก 35฿)
+                      </Text>
+                      <Text style={{ fontSize: 11.5, color: '#0369A1', marginTop: 2 }}>
+                        โหมดซัก-อบมาตรฐาน 25฿ • หักค่าระบบฝั่งคนซัก 2฿/ออเดอร์ (GP 0% ค่าตู้/ซอง)
+                      </Text>
+                    </View>
+                    <Switch
+                      value={laundrySupportsFold}
+                      onValueChange={setLaundrySupportsFold}
+                      trackColor={{ false: '#CBD5E1', true: '#0284C7' }}
+                    />
+                  </View>
+
+                  <View style={{ height: 1, backgroundColor: '#BAE6FD' }} />
+
+                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={{ fontSize: 13, fontWeight: '900', color: '#0C4A6E' }}>
+                        ตั้งค่าขนาดถังซัก-อบ น้ำหนัก และราคาหยอดตู้ *
+                      </Text>
+                      <Text style={{ fontSize: 11.5, color: '#0369A1', marginTop: 1 }}>
+                        ลูกค้าจะกดเลือกขนาดถังและซองน้ำยาตามที่คุณตั้งไว้ แล้วสแกนจ่าย QR ได้ทันที
+                      </Text>
+                    </View>
+                    <TouchableOpacity
+                      style={{
+                        backgroundColor: '#0F172A',
+                        paddingHorizontal: 10,
+                        paddingVertical: 6,
+                        borderRadius: 8,
+                      }}
+                      onPress={() => {
+                        setLaundryTiers((prev) => {
+                          const nextKg = Math.min(
+                            60,
+                            Math.max(...prev.map((t) => Number(t.max_weight_kg || 0)), 18) + 4
+                          );
+                          return [
+                            ...prev,
+                            {
+                              tier_code: `drum_${nextKg}kg_${Date.now().toString(36).slice(-3)}`,
+                              label: `ถังใหญ่พิเศษ ไม่เกิน ${nextKg} กก.`,
+                              max_weight_kg: nextKg,
+                              wash_price: 80,
+                              wash_duration_min: 35,
+                              dry_price: 60,
+                              dry_duration_min: 40,
+                              sort_order: prev.length + 1,
+                            },
+                          ];
+                        });
+                      }}
+                      activeOpacity={0.85}
+                    >
+                      <Text style={{ color: '#FACC15', fontSize: 11.5, fontWeight: '800' }}>
+                        + เพิ่มขนาดถัง
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+
+                  {laundryTiers.map((tier, idx) => (
+                    <View
+                      key={tier.tier_code || `reg-tier-${idx}`}
+                      style={{
+                        backgroundColor: '#FFFFFF',
+                        borderRadius: 10,
+                        borderWidth: 1,
+                        borderColor: '#BAE6FD',
+                        padding: 10,
+                        gap: 8,
+                      }}
+                    >
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                        <View style={{ flex: 1 }}>
+                          <Text style={{ fontSize: 11, fontWeight: '700', color: '#475569', marginBottom: 3 }}>
+                            ชื่อขนาดถัง #{idx + 1}
+                          </Text>
+                          <TextInput
+                            style={[styles.input, { height: 38, paddingVertical: 6, fontSize: 12.5 }]}
+                            value={tier.label}
+                            onChangeText={(txt) =>
+                              setLaundryTiers((prev) =>
+                                prev.map((t, i) => (i === idx ? { ...t, label: txt } : t))
+                              )
+                            }
+                            placeholder="เช่น ถังกลาง 10–14 กก."
+                          />
+                        </View>
+                        <View style={{ width: 84 }}>
+                          <Text style={{ fontSize: 11, fontWeight: '700', color: '#475569', marginBottom: 3 }}>
+                            รับสูงสุด (กก.)
+                          </Text>
+                          <TextInput
+                            style={[styles.input, { height: 38, paddingVertical: 6, fontSize: 12.5, textAlign: 'center' }]}
+                            keyboardType="decimal-pad"
+                            value={String(tier.max_weight_kg)}
+                            onChangeText={(txt) => {
+                              const num = Number(txt.replace(/[^0-9.]/g, '')) || 0;
+                              setLaundryTiers((prev) =>
+                                prev.map((t, i) => (i === idx ? { ...t, max_weight_kg: num } : t))
+                              );
+                            }}
+                          />
+                        </View>
+                        {laundryTiers.length > 1 && (
+                          <TouchableOpacity
+                            style={{
+                              marginTop: 16,
+                              backgroundColor: '#FEE2E2',
+                              borderWidth: 1,
+                              borderColor: '#FCA5A5',
+                              paddingHorizontal: 8,
+                              paddingVertical: 8,
+                              borderRadius: 8,
+                            }}
+                            onPress={() =>
+                              setLaundryTiers((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                          >
+                            <Text style={{ fontSize: 11, fontWeight: '800', color: '#DC2626' }}>ลบ</Text>
+                          </TouchableOpacity>
+                        )}
+                      </View>
+
+                      <View style={{ flexDirection: 'row', gap: 6 }}>
+                        <View style={{ flex: 1 }}>
+                          <Text style={{ fontSize: 10.5, fontWeight: '700', color: '#64748B', marginBottom: 2 }}>
+                            ราคาซัก (฿)
+                          </Text>
+                          <TextInput
+                            style={[styles.input, { height: 36, paddingVertical: 4, fontSize: 12.5, textAlign: 'center' }]}
+                            keyboardType="numeric"
+                            value={String(tier.wash_price)}
+                            onChangeText={(txt) => {
+                              const num = Number(txt.replace(/[^0-9.]/g, '')) || 0;
+                              setLaundryTiers((prev) =>
+                                prev.map((t, i) => (i === idx ? { ...t, wash_price: num } : t))
+                              );
+                            }}
+                          />
+                        </View>
+                        <View style={{ flex: 1 }}>
+                          <Text style={{ fontSize: 10.5, fontWeight: '700', color: '#64748B', marginBottom: 2 }}>
+                            เวลาซัก (น.)
+                          </Text>
+                          <TextInput
+                            style={[styles.input, { height: 36, paddingVertical: 4, fontSize: 12.5, textAlign: 'center' }]}
+                            keyboardType="numeric"
+                            value={String(tier.wash_duration_min)}
+                            onChangeText={(txt) => {
+                              const num = Number(txt.replace(/[^0-9]/g, '')) || 0;
+                              setLaundryTiers((prev) =>
+                                prev.map((t, i) => (i === idx ? { ...t, wash_duration_min: num } : t))
+                              );
+                            }}
+                          />
+                        </View>
+                        <View style={{ flex: 1 }}>
+                          <Text style={{ fontSize: 10.5, fontWeight: '700', color: '#64748B', marginBottom: 2 }}>
+                            ราคาอบ (฿)
+                          </Text>
+                          <TextInput
+                            style={[styles.input, { height: 36, paddingVertical: 4, fontSize: 12.5, textAlign: 'center' }]}
+                            keyboardType="numeric"
+                            value={String(tier.dry_price)}
+                            onChangeText={(txt) => {
+                              const num = Number(txt.replace(/[^0-9.]/g, '')) || 0;
+                              setLaundryTiers((prev) =>
+                                prev.map((t, i) => (i === idx ? { ...t, dry_price: num } : t))
+                              );
+                            }}
+                          />
+                        </View>
+                        <View style={{ flex: 1 }}>
+                          <Text style={{ fontSize: 10.5, fontWeight: '700', color: '#64748B', marginBottom: 2 }}>
+                            เวลาอบ (น.)
+                          </Text>
+                          <TextInput
+                            style={[styles.input, { height: 36, paddingVertical: 4, fontSize: 12.5, textAlign: 'center' }]}
+                            keyboardType="numeric"
+                            value={String(tier.dry_duration_min)}
+                            onChangeText={(txt) => {
+                              const num = Number(txt.replace(/[^0-9]/g, '')) || 0;
+                              setLaundryTiers((prev) =>
+                                prev.map((t, i) => (i === idx ? { ...t, dry_duration_min: num } : t))
+                              );
+                            }}
+                          />
+                        </View>
+                      </View>
+                    </View>
+                  ))}
+                </View>
               </View>
             ) : (
               /* Category Select Dropdown */
@@ -1340,42 +1651,62 @@ export default function MerchantRegisterScreen() {
                   onTouchEnd={() => setMapTouchActive(false)}
                   onTouchCancel={() => setMapTouchActive(false)}
                 >
-                  <CustomerGoogleMapPinPicker
-                    lat={parsedLat}
-                    lng={parsedLng}
-                    addressLabel={
-                      pinnedResolvedAddress ||
-                      shopName.trim() ||
-                      (businessType === 'laundry' ? 'หมุดร้านซัก-อบผ้าของคุณ' : 'หมุดหน้าร้านค้าของคุณ')
-                    }
-                    height={250}
-                    isPinConfirmed={isPinConfirmed}
-                    syncVersion={mapSyncVersion}
-                    showConfirmBar={true}
-                    isRefreshingGps={fetchingGps}
-                    confirmButtonLabel={
-                      businessType === 'laundry'
-                        ? 'ยืนยันหมุดร้านซัก-อบผ้านี้'
-                        : 'ยืนยันหมุดหน้าร้านค้านี้'
-                    }
-                    refreshGpsLabel="GPS ปัจจุบัน"
-                    pinLockedSubLabel="✓ ล็อกหมุดหน้าร้านแล้ว"
-                    onRequestGpsRefresh={handleUseCurrentLocation}
-                    onPinChange={(pin) => {
-                      const bestAddr = pin.fullAddressText || pin.addressText;
-                      applyPinnedCoordinates(pin.lat, pin.lng, bestAddr, {
-                        forceSyncMap: false,
-                        markConfirmed: Boolean(pin.isGpsRecenter),
-                      });
-                    }}
-                    onConfirmPin={(confirmed) => {
-                      const bestAddr = confirmed.fullAddressText || confirmed.addressText;
-                      applyPinnedCoordinates(confirmed.lat, confirmed.lng, bestAddr, {
-                        forceSyncMap: false,
-                        markConfirmed: true,
-                      });
-                    }}
-                  />
+                  {!initialGpsReady && !hasValidCoords ? (
+                    <View
+                      style={{
+                        height: 250,
+                        borderRadius: 12,
+                        borderWidth: 1,
+                        borderColor: '#CBD5E1',
+                        backgroundColor: '#F8FAFC',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 8,
+                      }}
+                    >
+                      <ActivityIndicator size="small" color="#0F172A" />
+                      <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#0F172A' }}>
+                        กำลังดึงตำแหน่ง GPS ปัจจุบันของคุณ...
+                      </Text>
+                    </View>
+                  ) : (
+                    <CustomerGoogleMapPinPicker
+                      lat={parsedLat}
+                      lng={parsedLng}
+                      addressLabel={
+                        pinnedResolvedAddress ||
+                        shopName.trim() ||
+                        (businessType === 'laundry' ? 'หมุดร้านซัก-อบผ้าของคุณ' : 'หมุดหน้าร้านค้าของคุณ')
+                      }
+                      height={250}
+                      isPinConfirmed={isPinConfirmed}
+                      syncVersion={mapSyncVersion}
+                      showConfirmBar={true}
+                      isRefreshingGps={fetchingGps}
+                      confirmButtonLabel={
+                        businessType === 'laundry'
+                          ? 'ยืนยันหมุดร้านซัก-อบผ้านี้'
+                          : 'ยืนยันหมุดหน้าร้านค้านี้'
+                      }
+                      refreshGpsLabel="GPS ปัจจุบัน"
+                      pinLockedSubLabel="✓ ล็อกหมุดหน้าร้านแล้ว"
+                      onRequestGpsRefresh={handleUseCurrentLocation}
+                      onPinChange={(pin) => {
+                        const bestAddr = pin.fullAddressText || pin.addressText;
+                        applyPinnedCoordinates(pin.lat, pin.lng, bestAddr, {
+                          forceSyncMap: false,
+                          markConfirmed: Boolean(pin.isGpsRecenter),
+                        });
+                      }}
+                      onConfirmPin={(confirmed) => {
+                        const bestAddr = confirmed.fullAddressText || confirmed.addressText;
+                        applyPinnedCoordinates(confirmed.lat, confirmed.lng, bestAddr, {
+                          forceSyncMap: false,
+                          markConfirmed: true,
+                        });
+                      }}
+                    />
+                  )}
                 </View>
 
                 {/* Dynamic Area & Address Summary Computed from the Selected Pin */}
@@ -1834,13 +2165,13 @@ export default function MerchantRegisterScreen() {
               {businessType === 'laundry' ? (
                 <View style={styles.rulesList}>
                   <Text style={styles.ruleItem}>
-                    • <Text style={{ color: '#0369A1', fontWeight: '800' }}>1. ค่าบริการยุติธรรม GP 0% ค่าตู้/ซอง:</Text> แพลตฟอร์มไม่หักส่วนแบ่ง GP จากค่าเครื่องซัก-อบและค่าน้ำยาซัก-ปรับผ้านุ่ม • ค่าบริการหน้าร้านมาตรฐาน ซัก-อบ 20฿ / ซัก-อบ-พับ 30฿ • ค่าระบบ 2฿/ออเดอร์
+                    • <Text style={{ color: '#0369A1', fontWeight: '800' }}>1. ค่าบริการยุติธรรม GP 0% ค่าตู้/ซอง:</Text> แพลตฟอร์มไม่หักส่วนแบ่ง GP จากค่าเครื่องซัก-อบและค่าน้ำยาซัก-ปรับผ้านุ่ม • ค่าบริการคนซักมาตรฐาน ซัก-อบ 25฿ / ซัก-อบ-พับ 35฿ • หักค่าระบบฝั่งคนซัก 2฿/ออเดอร์ (และฝั่งลูกค้า 2฿/ออเดอร์)
                   </Text>
                   <Text style={styles.ruleItem}>
-                    • <Text style={{ color: '#0369A1', fontWeight: '800' }}>2. การรับเงิน & รอบการถอนเงิน:</Text> ลูกค้าชำระผ่านระบบพร้อมเพย์ QR หลังร้านตรวจชั่งน้ำหนักและยืนยันถังจริงก่อนหยอดเหรียญ ยอดสุทธิสะสมในกระเป๋าเงินและแจ้งถอนได้ตามรอบ T+1
+                    • <Text style={{ color: '#0369A1', fontWeight: '800' }}>2. การชำระผ่านระบบ &amp; กรณีน้ำหนักผ้าเพิ่ม:</Text> ลูกค้าเลือกถังซักและน้ำยาตามที่ร้านตั้งไว้ เมื่อกดสั่งระบบเปิด PromptPay QR ให้ชำระผ่านระบบทันที (ระบบล็อกให้เริ่มหยอดเหรียญหลังชำระแล้ว และหากผ้าน้ำหนักเกินถังสามารถกดแจ้งปรับเพิ่มราคา/ส่วนต่างในแอปได้ทันที) ยอดสุทธิถอนได้ตามรอบ T+1
                   </Text>
                   <Text style={styles.ruleItem}>
-                    • <Text style={{ color: '#0369A1', fontWeight: '800' }}>3. มาตรฐานการดูแลผ้า & ถ่ายรูป:</Text> ต้องถ่ายรูปยืนยันก่อนเริ่มซักและก่อนส่งคืนทุกงาน ห้ามสวมรอยพิกัดจุดซักที่มีเจ้าของดูแลอยู่แล้ว หากตรวจพบการทุจริตจะระงับบัญชีถาวรทันที
+                    • <Text style={{ color: '#0369A1', fontWeight: '800' }}>3. มาตรฐานการดูแลผ้า &amp; ถ่ายรูป:</Text> ต้องถ่ายรูปยืนยันก่อนเริ่มซักและก่อนส่งคืนทุกงาน ห้ามสวมรอยพิกัดจุดซักที่มีเจ้าของดูแลอยู่แล้ว หากตรวจพบการทุจริตจะระงับบัญชีถาวรทันที
                   </Text>
                 </View>
               ) : (

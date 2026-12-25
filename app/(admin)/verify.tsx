@@ -156,6 +156,49 @@ const VERIFY_TAB_TO_NOTIF_TYPE: Record<VerifyCategoryKey, AdminNotificationType>
   slips: 'payment_slip',
 };
 
+const RIDER_REJECT_REASON_PRESETS = [
+  { label: 'รูปถ่ายใบขับขี่ไม่ชัดเจน / เบลอ', value: 'รูปถ่ายใบขับขี่ไม่ชัดเจน / เบลอ', icon: '📷' },
+  { label: 'เลขประจำตัวประชาชนหรือใบขับขี่ไม่ถูกต้อง', value: 'เลขประจำตัวประชาชนหรือใบขับขี่ไม่ถูกต้อง', icon: '🪪' },
+  { label: 'ข้อมูลบัญชีธนาคารไม่ตรงกับชื่อบัญชีที่ระบุ', value: 'ข้อมูลบัญชีธนาคารไม่ตรงกับชื่อบัญชีที่ระบุ', icon: '🏦' },
+  { label: 'รูปถ่ายยานพาหนะหรือป้ายทะเบียนไม่ชัดเจน', value: 'รูปถ่ายยานพาหนะหรือป้ายทะเบียนไม่ชัดเจน', icon: '🛵' },
+  { label: 'ข้อมูลที่อยู่หรือพื้นที่วิ่งงานไม่ครบถ้วน', value: 'ข้อมูลที่อยู่หรือพื้นที่วิ่งงานไม่ครบถ้วน', icon: '📍' },
+  { label: 'ไม่ผ่านคุณสมบัติตามเกณฑ์ (ตัดสิทธิ์ถาวร)', value: 'ไม่ผ่านคุณสมบัติตามเกณฑ์ (ตัดสิทธิ์ถาวร)', icon: '🚫' },
+];
+
+const LAUNDRY_REJECT_REASON_PRESETS = [
+  { label: 'รูปถ่ายหน้าร้านซักผ้า/ตู้ซัก-อบไม่ชัดเจน', value: 'รูปถ่ายหน้าร้านซักผ้า/ตู้ซัก-อบไม่ชัดเจน', icon: '🧺' },
+  { label: 'พิกัดหมุดจุดซักไม่ตรงกับที่อยู่จริง', value: 'พิกัดหมุดจุดซักไม่ตรงกับที่อยู่จริง', icon: '📍' },
+  { label: 'ข้อมูลขนาดถังซัก-อบหรือราคาหยอดตู้ไม่ครบถ้วน', value: 'ข้อมูลขนาดถังซัก-อบหรือราคาหยอดตู้ไม่ครบถ้วน', icon: '⚖️' },
+  { label: 'รูปถ่ายบัตรประชาชนเจ้าของ/พาร์ทเนอร์ไม่ชัดเจน', value: 'รูปถ่ายบัตรประชาชนเจ้าของ/พาร์ทเนอร์ไม่ชัดเจน', icon: '🪪' },
+  { label: 'ข้อมูลสมุดบัญชีธนาคารไม่ตรงกับชื่อบัญชีที่ระบุ', value: 'ข้อมูลสมุดบัญชีธนาคารไม่ตรงกับชื่อบัญชีที่ระบุ', icon: '🏦' },
+  { label: 'ไม่ผ่านคุณสมบัติตามเกณฑ์ (ตัดสิทธิ์ถาวร)', value: 'ไม่ผ่านคุณสมบัติตามเกณฑ์ (ตัดสิทธิ์ถาวร)', icon: '🚫' },
+];
+
+const MERCHANT_REJECT_REASON_PRESETS = [
+  { label: 'รูปถ่ายหน้าร้านไม่ชัดเจนหรือไม่ตรงกับชื่อร้าน', value: 'รูปถ่ายหน้าร้านไม่ชัดเจนหรือไม่ตรงกับชื่อร้าน', icon: '🏪' },
+  { label: 'พิกัดหมุดที่ตั้งร้านค้าไม่ตรงกับที่อยู่จริง', value: 'พิกัดหมุดที่ตั้งร้านค้าไม่ตรงกับที่อยู่จริง', icon: '📍' },
+  { label: 'รูปถ่ายบัตรประชาชนเจ้าของร้านไม่ชัดเจน', value: 'รูปถ่ายบัตรประชาชนเจ้าของร้านไม่ชัดเจน', icon: '🪪' },
+  { label: 'ข้อมูลสมุดบัญชีธนาคารไม่ตรงกับชื่อบัญชีที่ระบุ', value: 'ข้อมูลสมุดบัญชีธนาคารไม่ตรงกับชื่อบัญชีที่ระบุ', icon: '🏦' },
+  { label: 'ข้อมูลร้านหรือหมวดหมู่อาหารไม่ชัดเจน', value: 'ข้อมูลร้านหรือหมวดหมู่อาหารไม่ชัดเจน', icon: '📋' },
+  { label: 'ไม่ผ่านคุณสมบัติตามเกณฑ์ (ตัดสิทธิ์ถาวร)', value: 'ไม่ผ่านคุณสมบัติตามเกณฑ์ (ตัดสิทธิ์ถาวร)', icon: '🚫' },
+];
+
+const MERCHANT_EDIT_REJECT_PRESETS = [
+  { label: 'พิกัดหมุดใหม่ไม่ตรงกับที่อยู่ร้านจริง', value: 'พิกัดหมุดใหม่ไม่ตรงกับที่อยู่ร้านจริง', icon: '📍' },
+  { label: 'รูปถ่ายหน้าร้านใหม่ไม่ชัดเจนหรือไม่เห็นป้ายร้าน', value: 'รูปถ่ายหน้าร้านใหม่ไม่ชัดเจนหรือไม่เห็นป้ายร้าน', icon: '🏪' },
+  { label: 'ข้อมูลสมุดบัญชีธนาคารไม่ตรงกับชื่อผู้ถือบัญชี', value: 'ข้อมูลสมุดบัญชีธนาคารไม่ตรงกับชื่อผู้ถือบัญชี', icon: '🏦' },
+  { label: 'เอกสารภาพถ่ายสมุดบัญชีหรือบัตรประชาชนเบลอ/ไม่ชัดเจน', value: 'เอกสารภาพถ่ายสมุดบัญชีหรือบัตรประชาชนเบลอ/ไม่ชัดเจน', icon: '🪪' },
+  { label: 'ข้อมูลที่ขอแก้ไขไม่ครบถ้วน กรุณาระบุรายละเอียดเพิ่ม', value: 'ข้อมูลที่ขอแก้ไขไม่ครบถ้วน กรุณาระบุรายละเอียดเพิ่ม', icon: '📝' },
+];
+
+const RIDER_EDIT_REJECT_PRESETS = [
+  { label: 'รูปถ่ายรถใหม่ไม่เห็นป้ายทะเบียนชัดเจน', value: 'รูปถ่ายรถใหม่ไม่เห็นป้ายทะเบียนชัดเจน', icon: '🛵' },
+  { label: 'รูปถ่ายใบขับขี่ไม่ชัดเจนหรือหมดอายุ', value: 'รูปถ่ายใบขับขี่ไม่ชัดเจนหรือหมดอายุ', icon: '🪪' },
+  { label: 'ข้อมูลยี่ห้อ/รุ่น/สีรถไม่ตรงกับรูปถ่ายจริง', value: 'ข้อมูลยี่ห้อ/รุ่น/สีรถไม่ตรงกับรูปถ่ายจริง', icon: '🚗' },
+  { label: 'เลขบัญชีธนาคารไม่ตรงกับชื่อไรเดอร์', value: 'เลขบัญชีธนาคารไม่ตรงกับชื่อไรเดอร์', icon: '🏦' },
+  { label: 'หลักฐานประกอบการแก้ไขไม่ครบถ้วน กรุณาแนบใหม่', value: 'หลักฐานประกอบการแก้ไขไม่ครบถ้วน กรุณาแนบใหม่', icon: '📝' },
+];
+
 export default function AdminVerifyScreen() {
   const router = useRouter();
   const { adminAccess, signOut } = useAuth();
@@ -242,6 +285,7 @@ export default function AdminVerifyScreen() {
   const [selectedUserForAudit, setSelectedUserForAudit] = useState<PendingUser | null>(null);
   const [auditModalVisible, setAuditModalVisible] = useState(false);
   const [showPrintModal, setShowPrintModal] = useState(false);
+  const [resumeAuditAfterPrint, setResumeAuditAfterPrint] = useState(false);
   const [printData, setPrintData] = useState<ApplicationPrintData | null>(null);
 
   const handleOpenPrintFromAudit = (u: PendingUser | null) => {
@@ -302,13 +346,21 @@ export default function AdminVerifyScreen() {
       approvedAt: new Date().toISOString(),
     };
     setPrintData(pData);
-    setShowPrintModal(true);
+    if (auditModalVisible) {
+      setResumeAuditAfterPrint(true);
+      setAuditModalVisible(false);
+      setTimeout(() => setShowPrintModal(true), 120);
+    } else {
+      setResumeAuditAfterPrint(false);
+      setShowPrintModal(true);
+    }
   };
 
   // User application rejection modal state (ทั้งร้านค้าและไรเดอร์)
   const [userRejectModalVisible, setUserRejectModalVisible] = useState(false);
   const [targetUserForReject, setTargetUserForReject] = useState<PendingUser | null>(null);
   const [userRejectionReason, setUserRejectionReason] = useState('');
+  const [presetDropdownOpen, setPresetDropdownOpen] = useState(false);
 
   // Fullscreen Photo Modal
   const [fullscreenPhotoUrl, setFullscreenPhotoUrl] = useState<string | null>(null);
@@ -1098,7 +1150,8 @@ export default function AdminVerifyScreen() {
   // Open Rejection Modal for User Application
   const handleOpenUserRejectModal = (user: PendingUser) => {
     setTargetUserForReject(user);
-    setUserRejectionReason('');
+    setUserRejectionReason(user.rejection_reason ? String(user.rejection_reason) : '');
+    setPresetDropdownOpen(false);
     setUserRejectModalVisible(true);
   };
 
@@ -2055,7 +2108,7 @@ export default function AdminVerifyScreen() {
                             ]}
                           >
                             {isLaundryMerchant
-                              ? 'บริการซัก-อบผ้า: GP 0% ค่าตู้/ซอง • ค่าบริการ 20฿/30฿ • ค่าระบบ 2฿/ฝั่ง • PromptPay QR 100%'
+                              ? 'บริการซัก-อบผ้า: GP 0% ค่าตู้/ซอง • ค่าบริการ 25฿/35฿ • ค่าระบบคนซัก 2฿ & ลูกค้า 2฿ • PromptPay QR'
                               : 'สัญญา GP ขั้นบันได (5% / 7% / 10%) • ยอดสุทธิโอนตามยอดถอนจริง'}
                           </Text>
                         </View>
@@ -3439,32 +3492,46 @@ export default function AdminVerifyScreen() {
                   </View>
                   {pendingLaundrySlips.map((lo) => {
                     const isProcessing = processingId === `laundry-${lo.id}`;
+                    const isDiffSlip = (lo as any).extra_charge_status === 'pending_admin';
+                    const slipAmount = isDiffSlip
+                      ? Number((lo as any).extra_charge_amount || 0)
+                      : Number(lo.total_amount || 0);
+                    const rawSlipPath = isDiffSlip
+                      ? String((lo as any).extra_charge_slip_url || '').trim()
+                      : String(lo.payment_slip_url || '').trim();
                     return (
-                      <View key={`laundry-slip-${lo.id}`} style={[styles.cardSlip, { borderColor: '#BAE6FD' }]}>
+                      <View key={`laundry-slip-${lo.id}-${isDiffSlip ? 'diff' : 'init'}`} style={[styles.cardSlip, { borderColor: isDiffSlip ? '#FDE68A' : '#BAE6FD' }]}>
                         <View style={styles.cardTopRow}>
-                          <Text style={styles.orderNo}>ซัก-อบ #{lo.order_no}</Text>
-                          <Text style={styles.amountText}>฿{Number(lo.total_amount || 0).toFixed(2)}</Text>
+                          <Text style={styles.orderNo}>
+                            {isDiffSlip ? `⚖️ ส่วนต่างซัก-อบ #${lo.order_no}` : `ซัก-อบ #${lo.order_no}`}
+                          </Text>
+                          <Text style={styles.amountText}>
+                            {isDiffSlip ? `+฿${slipAmount.toFixed(2)}` : `฿${slipAmount.toFixed(2)}`}
+                          </Text>
                         </View>
                         <Text style={styles.customerName}>ลูกค้า: {lo.customer_name} • ร้าน: {lo.shop_name}</Text>
                         <Text style={styles.methodText}>
-                          ถังจริง {lo.actual_tier_code || lo.estimated_tier_code} ({lo.actual_weight_kg || lo.estimated_weight_kg} กก.) • PromptPay QR 100%
+                          ถัง {lo.actual_tier_code || lo.estimated_tier_code} ({lo.actual_weight_kg || lo.estimated_weight_kg} กก.) • {isDiffSlip ? 'สลิปยอดส่วนต่างน้ำหนักผ้าเพิ่ม' : 'สลิปชำระค่าซัก-อบ PromptPay QR'}
                         </Text>
-                        {lo.payment_slip_url && (
+                        {rawSlipPath ? (
                           <TouchableOpacity
                             style={styles.viewSlipBtn}
                             onPress={async () => {
                               const slipUrl = await StorageUploadService.resolvePrivateSlipUrl(
-                                String(lo.payment_slip_url || '').trim(),
+                                rawSlipPath,
                                 300,
                                 Number(lo.customer_id || 0) || null
                               );
-                              handleOpenFullscreenPhoto(slipUrl, `สลิปซัก-อบผ้า #${lo.order_no}`);
+                              handleOpenFullscreenPhoto(
+                                slipUrl,
+                                isDiffSlip ? `สลิปส่วนต่างซัก-อบผ้า #${lo.order_no}` : `สลิปซัก-อบผ้า #${lo.order_no}`
+                              );
                             }}
                             activeOpacity={0.8}
                           >
                             <Text style={styles.viewSlipBtnText}>แตะเพื่อดูภาพสลิปขนาดเต็ม</Text>
                           </TouchableOpacity>
-                        )}
+                        ) : null}
                         <View style={styles.actionsRow}>
                           <TouchableOpacity
                             style={styles.rejectBtn}
@@ -3494,7 +3561,9 @@ export default function AdminVerifyScreen() {
                             {isProcessing ? (
                               <ActivityIndicator color="#000000" />
                             ) : (
-                              <Text style={styles.approveBtnBlueText}>ยืนยันยอด &amp; เริ่มซัก</Text>
+                              <Text style={styles.approveBtnBlueText}>
+                                {isDiffSlip ? 'ยืนยันยอดส่วนต่าง' : 'ยืนยันยอดชำระ'}
+                              </Text>
                             )}
                           </TouchableOpacity>
                         </View>
@@ -3607,7 +3676,10 @@ export default function AdminVerifyScreen() {
               <View style={{ flex: 1 }}>
                 <Text style={styles.auditModalTitle}>
                   {selectedUserForAudit?.role === 'merchant'
-                    ? 'ตรวจสอบข้อมูลใบสมัครร้านอาหารอย่างละเอียด'
+                    ? (selectedUserForAudit?.merchant_profile as any)?.business_type === 'laundry' ||
+                      selectedUserForAudit?.merchant_profile?.category === 'บริการรับซัก-อบผ้า'
+                      ? 'ตรวจสอบข้อมูลใบสมัครร้านซัก-อบผ้าอย่างละเอียด'
+                      : 'ตรวจสอบข้อมูลใบสมัครร้านอาหารอย่างละเอียด'
                     : 'ตรวจสอบข้อมูลผู้สมัครไรเดอร์อย่างละเอียด'}
                 </Text>
                 <Text style={styles.auditModalSub}>
@@ -4536,13 +4608,174 @@ export default function AdminVerifyScreen() {
               </TouchableOpacity>
             </View>
           </SafeAreaView>
+
+          {/* In-Modal Fullscreen Photo Overlay (prevents iOS stacked Modal deadlock when zooming KYC photos inside Audit Modal) */}
+          {photoModalVisible && (
+            <View style={[StyleSheet.absoluteFill, { zIndex: 9998, elevation: 30 }]}>
+              <View style={styles.photoModalOverlay}>
+                <View style={styles.photoModalHeader}>
+                  <Text style={styles.photoModalTitle} numberOfLines={1}>
+                    {fullscreenPhotoTitle || 'รูปภาพประกอบ'}
+                  </Text>
+                  <TouchableOpacity
+                    onPress={() => setPhotoModalVisible(false)}
+                    style={styles.photoCloseBtn}
+                  >
+                    <Text style={styles.photoCloseBtnText}>ปิด</Text>
+                  </TouchableOpacity>
+                </View>
+                {fullscreenPhotoUrl && (
+                  <View style={styles.photoModalBody}>
+                    <Image
+                      source={{ uri: fullscreenPhotoUrl }}
+                      style={styles.fullscreenImage}
+                      resizeMode="contain"
+                    />
+                  </View>
+                )}
+              </View>
+            </View>
+          )}
+
+          {/* In-Modal Request Revision Overlay (prevents iOS stacked Modal deadlock when tapping ขอให้แก้ไข inside Audit Modal) */}
+          {userRejectModalVisible && (
+            <View style={[StyleSheet.absoluteFill, { zIndex: 9999, elevation: 40 }]}>
+              <View style={styles.rejectModalOverlay}>
+                <ScrollView
+                  style={{ width: '100%' }}
+                  contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', alignItems: 'center', paddingVertical: 20 }}
+                  keyboardShouldPersistTaps="handled"
+                >
+                  <View style={styles.rejectModalContent}>
+                    <Text style={styles.rejectModalTitle}>
+                      {targetUserForReject?.role === 'merchant'
+                        ? (targetUserForReject?.merchant_profile as any)?.business_type === 'laundry' ||
+                          targetUserForReject?.merchant_profile?.category === 'บริการรับซัก-อบผ้า'
+                          ? 'ขอให้แก้ไขข้อมูลใบสมัครร้านซัก-อบผ้า'
+                          : 'ขอให้แก้ไขข้อมูลใบสมัครร้านค้า'
+                        : 'ขอให้แก้ไขข้อมูลใบสมัครไรเดอร์'}
+                    </Text>
+                    <Text style={styles.rejectModalShop}>
+                      ผู้สมัคร: {targetUserForReject?.full_name} (ID: #{targetUserForReject?.user_id})
+                    </Text>
+                    <Text style={styles.rejectModalSub}>
+                      กรุณาระบุสิ่งที่ต้องการให้แก้ไข เพื่อส่งแจ้งเตือนให้ผู้สมัครเปิดแอปและแก้ไขเอกสารได้ทันที:
+                    </Text>
+
+                    {/* Modal-safe CompactSelectDropdown (Rule #53: >= 5 options, inlineMode prevents nested iOS Modal!) */}
+                    <CompactSelectDropdown
+                      inlineMode
+                      label="เลือกเหตุผลมาตรฐาน"
+                      title="เลือกเหตุผลที่ต้องการให้ผู้สมัครแก้ไข"
+                      placeholder="แตะเพื่อเลือกเหตุผลมาตรฐาน..."
+                      value={userRejectionReason.trim()}
+                      options={
+                        targetUserForReject?.role === 'rider'
+                          ? RIDER_REJECT_REASON_PRESETS
+                          : (targetUserForReject?.merchant_profile as any)?.business_type === 'laundry' ||
+                            targetUserForReject?.merchant_profile?.category === 'บริการรับซัก-อบผ้า'
+                          ? LAUNDRY_REJECT_REASON_PRESETS
+                          : MERCHANT_REJECT_REASON_PRESETS
+                      }
+                      onSelect={(val) => setUserRejectionReason(String(val))}
+                      style={{ marginBottom: 12 }}
+                    />
+
+                    <TextInput
+                      style={styles.rejectInput}
+                      placeholder="พิมพ์ระบุเหตุผล หรือคำแนะนำในการแก้ไขเอกสาร..."
+                      placeholderTextColor="#94A3B8"
+                      multiline
+                      numberOfLines={3}
+                      value={userRejectionReason}
+                      onChangeText={setUserRejectionReason}
+                    />
+
+                    {canDisqualifyApps && (
+                      <View
+                        style={{
+                          marginTop: 12,
+                          marginBottom: 12,
+                          paddingTop: 12,
+                          borderTopWidth: 1,
+                          borderTopColor: '#E2E8F0',
+                        }}
+                      >
+                        <Text style={{ color: '#475569', fontSize: 11, marginBottom: 8, fontWeight: '600' }}>
+                          หรือ หากผู้สมัครขาดคุณสมบัติ / ไม่ผ่านเกณฑ์ (ยกเลิกถาวร):
+                        </Text>
+                        <TouchableOpacity
+                          style={{
+                            backgroundColor: '#FEE2E2',
+                            borderWidth: 1.5,
+                            borderColor: '#DC2626',
+                            borderRadius: 8,
+                            paddingVertical: 10,
+                            paddingHorizontal: 12,
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            gap: 8,
+                          }}
+                          onPress={handleConfirmDisqualifyUser}
+                          activeOpacity={0.8}
+                        >
+                          <Text style={{ fontSize: 16 }}>🚫</Text>
+                          <View style={{ alignItems: 'center' }}>
+                            <Text style={{ color: '#DC2626', fontSize: 13, fontWeight: '800' }}>
+                              ไม่ผ่านคุณสมบัติ (ยกเลิกแล้วนำออกจากรายการทันที)
+                            </Text>
+                            <Text style={{ color: '#475569', fontSize: 10, marginTop: 1 }}>
+                              ไม่ต้องระบุเหตุผล • ตัดสิทธิ์และลบใบสมัครออกจากหน้านี้ทันที
+                            </Text>
+                          </View>
+                        </TouchableOpacity>
+                      </View>
+                    )}
+
+                    <View style={styles.rejectModalBtns}>
+                      <TouchableOpacity
+                        style={styles.cancelRejectBtn}
+                        onPress={() => {
+                          setPresetDropdownOpen(false);
+                          setUserRejectModalVisible(false);
+                          setTargetUserForReject(null);
+                        }}
+                        activeOpacity={0.8}
+                      >
+                        <Text style={styles.cancelRejectText}>ยกเลิก</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={styles.confirmRejectBtn}
+                        onPress={handleConfirmRejectUserApplication}
+                        disabled={processingId === targetUserForReject?.user_id}
+                        activeOpacity={0.8}
+                      >
+                        {processingId === targetUserForReject?.user_id ? (
+                          <ActivityIndicator size="small" color="#FFFFFF" />
+                        ) : (
+                          <Text style={styles.confirmRejectText}>ยืนยันแจ้งให้แก้ไข</Text>
+                        )}
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                </ScrollView>
+              </View>
+            </View>
+          )}
         </View>
       </Modal>
 
       {/* Official A4 Application Print Modal */}
       <ApplicationPrintModal
         visible={showPrintModal}
-        onClose={() => setShowPrintModal(false)}
+        onClose={() => {
+          setShowPrintModal(false);
+          if (resumeAuditAfterPrint) {
+            setResumeAuditAfterPrint(false);
+            setTimeout(() => setAuditModalVisible(true), 120);
+          }
+        }}
         data={printData}
       />
 
@@ -4550,7 +4783,7 @@ export default function AdminVerifyScreen() {
       {/* FULLSCREEN PHOTO PREVIEW MODAL (ดูภาพขนาดเต็ม)                             */}
       {/* ========================================================================= */}
       <Modal
-        visible={photoModalVisible}
+        visible={photoModalVisible && !auditModalVisible}
         transparent={true}
         animationType="fade"
         onRequestClose={() => setPhotoModalVisible(false)}
@@ -4592,6 +4825,15 @@ export default function AdminVerifyScreen() {
             <Text style={styles.rejectModalSub}>
               กรุณาระบุเหตุผลในการไม่อนุมัติ เพื่อให้ร้านค้าทราบและดำเนินการแก้ไขใหม่:
             </Text>
+            <CompactSelectDropdown
+              inlineMode
+              label="เลือกเหตุผลมาตรฐาน"
+              placeholder="แตะเพื่อเลือกเหตุผล..."
+              value={rejectionReasonText.trim()}
+              options={MERCHANT_EDIT_REJECT_PRESETS}
+              onSelect={(val) => setRejectionReasonText(String(val))}
+              style={{ marginBottom: 10 }}
+            />
             <TextInput
               style={styles.rejectInput}
               placeholder="เช่น เลขบัญชีไม่ตรงกับชื่อผู้ถือ, เอกสารภาพถ่ายสมุดบัญชีไม่ชัดเจน"
@@ -4634,6 +4876,15 @@ export default function AdminVerifyScreen() {
             <Text style={styles.rejectModalSub}>
               กรุณาระบุเหตุผลในการไม่อนุมัติ เพื่อให้ไรเดอร์ทราบและดำเนินการส่งหลักฐานแก้ไขใหม่:
             </Text>
+            <CompactSelectDropdown
+              inlineMode
+              label="เลือกเหตุผลมาตรฐาน"
+              placeholder="แตะเพื่อเลือกเหตุผล..."
+              value={riderRejectionReasonText.trim()}
+              options={RIDER_EDIT_REJECT_PRESETS}
+              onSelect={(val) => setRiderRejectionReasonText(String(val))}
+              style={{ marginBottom: 10 }}
+            />
             <TextInput
               style={styles.rejectInput}
               placeholder="เช่น ภาพถ่ายใบขับขี่ไม่ชัดเจน/หมดอายุ, เลขบัญชีไม่ตรงกับชื่อไรเดอร์"
@@ -4666,131 +4917,137 @@ export default function AdminVerifyScreen() {
       {/* ========================================================================= */}
       {/* REJECTION MODAL FOR USER APPLICATIONS (ระบุเหตุผล / ขอให้แก้ไขเอกสาร)      */}
       {/* ========================================================================= */}
-      <Modal visible={userRejectModalVisible} transparent={true} animationType="fade">
+      <Modal
+        visible={userRejectModalVisible && !auditModalVisible}
+        transparent={true}
+        animationType="fade"
+        onRequestClose={() => {
+          setPresetDropdownOpen(false);
+          setUserRejectModalVisible(false);
+          setTargetUserForReject(null);
+        }}
+      >
         <View style={styles.rejectModalOverlay}>
-          <View style={styles.rejectModalContent}>
-            <Text style={styles.rejectModalTitle}>
-              {targetUserForReject?.role === 'merchant'
-                ? 'ปฏิเสธใบสมัครร้านค้า / ให้แก้ไขเอกสาร'
-                : 'ปฏิเสธใบสมัครไรเดอร์ / ให้แก้ไขเอกสาร'}
-            </Text>
-            <Text style={styles.rejectModalShop}>
-              ผู้สมัคร: {targetUserForReject?.full_name} (ID: #{targetUserForReject?.user_id})
-            </Text>
-            <Text style={styles.rejectModalSub}>
-              กรุณาระบุเหตุผลในการไม่อนุมัติ หรือสิ่งที่ต้องแก้ไข เพื่อส่งแจ้งเตือนให้ผู้สมัครเปิดแอปและแก้ไขเอกสาร:
-            </Text>
+          <ScrollView
+            style={{ width: '100%' }}
+            contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', alignItems: 'center', paddingVertical: 20 }}
+            keyboardShouldPersistTaps="handled"
+          >
+            <View style={styles.rejectModalContent}>
+              <Text style={styles.rejectModalTitle}>
+                {targetUserForReject?.role === 'merchant'
+                  ? (targetUserForReject?.merchant_profile as any)?.business_type === 'laundry' ||
+                    targetUserForReject?.merchant_profile?.category === 'บริการรับซัก-อบผ้า'
+                    ? 'ขอให้แก้ไขข้อมูลใบสมัครร้านซัก-อบผ้า'
+                    : 'ขอให้แก้ไขข้อมูลใบสมัครร้านค้า'
+                  : 'ขอให้แก้ไขข้อมูลใบสมัครไรเดอร์'}
+              </Text>
+              <Text style={styles.rejectModalShop}>
+                ผู้สมัคร: {targetUserForReject?.full_name} (ID: #{targetUserForReject?.user_id})
+              </Text>
+              <Text style={styles.rejectModalSub}>
+                กรุณาระบุสิ่งที่ต้องการให้แก้ไข เพื่อส่งแจ้งเตือนให้ผู้สมัครเปิดแอปและแก้ไขเอกสารได้ทันที:
+              </Text>
 
-            {/* Compact Rejection Preset Dropdown (Rule #53: >= 5 options) */}
-            <View style={{ marginBottom: 12 }}>
+              {/* Modal-safe CompactSelectDropdown (Rule #53: >= 5 options, inlineMode prevents nested iOS Modal!) */}
               <CompactSelectDropdown
+                inlineMode
                 label="เลือกเหตุผลมาตรฐาน"
-                title="เลือกเหตุผลที่ต้องแก้ไขเอกสาร / ไม่อนุมัติ"
-                placeholder={
-                  userRejectionReason.trim()
-                    ? userRejectionReason.trim()
-                    : 'แตะเพื่อเลือกเหตุผลมาตรฐาน...'
+                title="เลือกเหตุผลที่ต้องการให้ผู้สมัครแก้ไข"
+                placeholder="แตะเพื่อเลือกเหตุผลมาตรฐาน..."
+                value={userRejectionReason.trim()}
+                options={
+                  targetUserForReject?.role === 'rider'
+                    ? RIDER_REJECT_REASON_PRESETS
+                    : (targetUserForReject?.merchant_profile as any)?.business_type === 'laundry' ||
+                      targetUserForReject?.merchant_profile?.category === 'บริการรับซัก-อบผ้า'
+                    ? LAUNDRY_REJECT_REASON_PRESETS
+                    : MERCHANT_REJECT_REASON_PRESETS
                 }
-                value={userRejectionReason}
-                options={(targetUserForReject?.role === 'rider'
-                  ? [
-                      '📷 รูปถ่ายใบขับขี่ไม่ชัดเจน / เบลอ',
-                      '🪪 เลขประจำตัวประชาชนหรือใบขับขี่ไม่ถูกต้อง',
-                      '🏦 ข้อมูลบัญชีธนาคารไม่ตรงกับชื่อผู้สมัคร',
-                      '🛵 รูปถ่ายยานพาหนะหรือป้ายทะเบียนไม่ชัดเจน',
-                      '🚫 ไม่ผ่านคุณสมบัติตามเกณฑ์ (ตัดสิทธิ์ถาวร)',
-                    ]
-                  : [
-                      '🏪 รูปถ่ายหน้าร้านไม่ชัดเจนหรือไม่ตรงกับชื่อร้าน',
-                      '📍 พิกัดที่ตั้งร้านค้าไม่ตรงกับที่อยู่จริง',
-                      '🏦 ข้อมูลบัญชีธนาคารไม่ตรงกับชื่อเจ้าของร้าน',
-                      '📋 ข้อมูลเมนูหรือประเภทอาหารไม่ชัดเจน',
-                      '🚫 ไม่ผ่านคุณสมบัติตามเกณฑ์ (ตัดสิทธิ์ถาวร)',
-                    ]
-                ).map((preset) => {
-                  const textOnly = preset.replace(/^[^\s]+\s/, '');
-                  return {
-                    value: textOnly,
-                    label: preset,
-                  };
-                })}
-                onSelect={(val) => setUserRejectionReason(val)}
+                onSelect={(val) => setUserRejectionReason(String(val))}
+                style={{ marginBottom: 12 }}
               />
-            </View>
 
-            <TextInput
-              style={styles.rejectInput}
-              placeholder="พิมพ์ระบุเหตุผล หรือคำแนะนำในการแก้ไขเอกสาร..."
-              placeholderTextColor="#94A3B8"
-              multiline
-              numberOfLines={3}
-              value={userRejectionReason}
-              onChangeText={setUserRejectionReason}
-            />
+              <TextInput
+                style={styles.rejectInput}
+                placeholder="พิมพ์ระบุเหตุผล หรือคำแนะนำในการแก้ไขเอกสาร..."
+                placeholderTextColor="#94A3B8"
+                multiline
+                numberOfLines={3}
+                value={userRejectionReason}
+                onChangeText={setUserRejectionReason}
+              />
 
-            {/* Option: ไม่ผ่านคุณสมบัติ (ยกเลิกแล้วหายไปเลย ไม่ต้องระบุเหตุผล) */}
-            {canDisqualifyApps && (
-              <View
-                style={{
-                  marginTop: 12,
-                  marginBottom: 12,
-                  paddingTop: 12,
-                  borderTopWidth: 1,
-                  borderTopColor: '#E2E8F0',
-                }}
-              >
-                <Text style={{ color: '#475569', fontSize: 11, marginBottom: 8, fontWeight: '600' }}>
-                  หรือ หากผู้สมัครขาดคุณสมบัติ / ไม่ผ่านเกณฑ์ (ยกเลิกถาวร):
-                </Text>
-                <TouchableOpacity
+              {/* Option: ไม่ผ่านคุณสมบัติ (ยกเลิกแล้วหายไปเลย ไม่ต้องระบุเหตุผล) */}
+              {canDisqualifyApps && (
+                <View
                   style={{
-                    backgroundColor: '#FEE2E2',
-                    borderWidth: 1.5,
-                    borderColor: '#DC2626',
-                    borderRadius: 8,
-                    paddingVertical: 10,
-                    paddingHorizontal: 12,
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: 8,
+                    marginTop: 12,
+                    marginBottom: 12,
+                    paddingTop: 12,
+                    borderTopWidth: 1,
+                    borderTopColor: '#E2E8F0',
                   }}
-                  onPress={handleConfirmDisqualifyUser}
+                >
+                  <Text style={{ color: '#475569', fontSize: 11, marginBottom: 8, fontWeight: '600' }}>
+                    หรือ หากผู้สมัครขาดคุณสมบัติ / ไม่ผ่านเกณฑ์ (ยกเลิกถาวร):
+                  </Text>
+                  <TouchableOpacity
+                    style={{
+                      backgroundColor: '#FEE2E2',
+                      borderWidth: 1.5,
+                      borderColor: '#DC2626',
+                      borderRadius: 8,
+                      paddingVertical: 10,
+                      paddingHorizontal: 12,
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 8,
+                    }}
+                    onPress={handleConfirmDisqualifyUser}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={{ fontSize: 16 }}>🚫</Text>
+                    <View style={{ alignItems: 'center' }}>
+                      <Text style={{ color: '#DC2626', fontSize: 13, fontWeight: '800' }}>
+                        ไม่ผ่านคุณสมบัติ (ยกเลิกแล้วนำออกจากรายการทันที)
+                      </Text>
+                      <Text style={{ color: '#475569', fontSize: 10, marginTop: 1 }}>
+                        ไม่ต้องระบุเหตุผล • ตัดสิทธิ์และลบใบสมัครออกจากหน้านี้ทันที
+                      </Text>
+                    </View>
+                  </TouchableOpacity>
+                </View>
+              )}
+
+              <View style={styles.rejectModalBtns}>
+                <TouchableOpacity
+                  style={styles.cancelRejectBtn}
+                  onPress={() => {
+                    setPresetDropdownOpen(false);
+                    setUserRejectModalVisible(false);
+                    setTargetUserForReject(null);
+                  }}
                   activeOpacity={0.8}
                 >
-                  <Text style={{ fontSize: 16 }}>🚫</Text>
-                  <View style={{ alignItems: 'center' }}>
-                    <Text style={{ color: '#DC2626', fontSize: 13, fontWeight: '800' }}>
-                      ไม่ผ่านคุณสมบัติ (ยกเลิกแล้วนำออกจากรายการทันที)
-                    </Text>
-                    <Text style={{ color: '#475569', fontSize: 10, marginTop: 1 }}>
-                      ไม่ต้องระบุเหตุผล • ตัดสิทธิ์และลบใบสมัครออกจากหน้านี้ทันที
-                    </Text>
-                  </View>
+                  <Text style={styles.cancelRejectText}>ยกเลิก</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.confirmRejectBtn}
+                  onPress={handleConfirmRejectUserApplication}
+                  disabled={processingId === targetUserForReject?.user_id}
+                  activeOpacity={0.8}
+                >
+                  {processingId === targetUserForReject?.user_id ? (
+                    <ActivityIndicator size="small" color="#FFFFFF" />
+                  ) : (
+                    <Text style={styles.confirmRejectText}>ยืนยันแจ้งให้แก้ไข</Text>
+                  )}
                 </TouchableOpacity>
               </View>
-            )}
-
-            <View style={styles.rejectModalBtns}>
-              <TouchableOpacity
-                style={styles.cancelRejectBtn}
-                onPress={() => {
-                  setUserRejectModalVisible(false);
-                  setTargetUserForReject(null);
-                }}
-                activeOpacity={0.8}
-              >
-                <Text style={styles.cancelRejectText}>ยกเลิก</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.confirmRejectBtn}
-                onPress={handleConfirmRejectUserApplication}
-                activeOpacity={0.8}
-              >
-                <Text style={styles.confirmRejectText}>ยืนยันปฏิเสธ & ส่งให้แก้ไข</Text>
-              </TouchableOpacity>
             </View>
-          </View>
+          </ScrollView>
         </View>
       </Modal>
 

@@ -1699,6 +1699,43 @@ export default function RiderActiveJobScreen() {
                 <Text style={{ fontSize: 12.5, color: '#334155', marginBottom: 10 }}>
                   🏠 บ้านลูกค้า: {order.customer_name} ({order.pickup_address || '-'})
                 </Text>
+                {leg === 'leg2' &&
+                  Number(order.extra_charge_amount || 0) > 0 &&
+                  order.extra_charge_status &&
+                  !['none', 'paid'].includes(order.extra_charge_status) && (
+                    <View
+                      style={{
+                        marginBottom: 10,
+                        padding: 10,
+                        borderRadius: 10,
+                        backgroundColor: '#FFFBEB',
+                        borderWidth: 1.5,
+                        borderColor: '#F59E0B',
+                        gap: 6,
+                      }}
+                    >
+                      <Text style={{ fontSize: 12, fontWeight: '800', color: '#B45309' }}>
+                        ⚠️ ลูกค้ามียอดส่วนต่างน้ำหนักผ้าเพิ่มค้างชำระ +฿{Number(order.extra_charge_amount).toFixed(2)} — แจ้งลูกค้าสแกนจ่ายในแอปก่อนส่งมอบผ้าคืน
+                      </Text>
+                      <TouchableOpacity
+                        style={{
+                          backgroundColor: '#FACC15',
+                          borderRadius: 8,
+                          paddingVertical: 7,
+                          alignItems: 'center',
+                        }}
+                        onPress={() => {
+                          LaundryService.remindCustomerPayment(order.id)
+                            .then(() => showQuickToast('ส่งแจ้งเตือนให้ลูกค้าสแกนจ่ายส่วนต่างแล้ว ✓', 'success', 2200))
+                            .catch((e: any) => showAlert('แจ้งเตือนไม่สำเร็จ', e?.message));
+                        }}
+                      >
+                        <Text style={{ fontSize: 12, fontWeight: '900', color: '#0F172A' }}>
+                          🔔 แจ้งเตือนลูกค้าจ่ายส่วนต่าง (+฿{Number(order.extra_charge_amount).toFixed(2)})
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  )}
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
                   <TouchableOpacity
                     style={[styles.browseJobsBtn, { flex: 1, minWidth: 130, backgroundColor: '#EFF6FF' }]}
