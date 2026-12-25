@@ -484,96 +484,89 @@ export const AdminBannedPhonesPanel: React.FC<AdminBannedPhonesPanelProps> = ({
               )}
             </ScrollView>
           </View>
-        </View>
-      </Modal>
 
-      {/* Unban Confirmation Modal with Mandatory Reason & PromptPay-Only Safeguard */}
-      <Modal
-        visible={Boolean(unbanTarget)}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setUnbanTarget(null)}
-      >
-        <View style={styles.confirmOverlay}>
-          <View style={styles.confirmCard}>
-            <Text style={styles.confirmTitle}>🔓 ยืนยันปลดแบนเบอร์โทร</Text>
-            {unbanTarget && (
-              <View style={styles.targetBox}>
-                <Text style={styles.targetPhone}>📞 {unbanTarget.phone}</Text>
-                <Text style={styles.targetReason}>
-                  สาเหตุเดิม: {unbanTarget.reason} (ออเดอร์ #{unbanTarget.orderNo})
-                </Text>
-                {(unbanTarget.banCount || 1) > 1 && (
-                  <Text style={styles.repeatWarnText}>
-                    ⚠️ คำเตือน: เบอร์นี้เคยถูกแบนมาแล้ว {unbanTarget.banCount} ครั้ง แนะนำให้เปิดโหมดบังคับชำระพร้อมเพย์ QR เท่านั้น
+          {/* Unban Confirmation In-Modal Overlay (avoids sibling iOS UIKit Modal freeze) */}
+          {unbanTarget ? (
+            <View style={[styles.confirmOverlay, StyleSheet.absoluteFill, { zIndex: 9999 }]}>
+              <View style={styles.confirmCard}>
+                <Text style={styles.confirmTitle}>🔓 ยืนยันปลดแบนเบอร์โทร</Text>
+                <View style={styles.targetBox}>
+                  <Text style={styles.targetPhone}>📞 {unbanTarget.phone}</Text>
+                  <Text style={styles.targetReason}>
+                    สาเหตุเดิม: {unbanTarget.reason} (ออเดอร์ #{unbanTarget.orderNo})
                   </Text>
-                )}
+                  {(unbanTarget.banCount || 1) > 1 && (
+                    <Text style={styles.repeatWarnText}>
+                      ⚠️ คำเตือน: เบอร์นี้เคยถูกแบนมาแล้ว {unbanTarget.banCount} ครั้ง แนะนำให้เปิดโหมดบังคับชำระพร้อมเพย์ QR เท่านั้น
+                    </Text>
+                  )}
+                </View>
+
+                <Text style={styles.inputLabel}>เลือกหรือพิมพ์เหตุผลการปลดแบน (บังคับเพื่อบันทึก Audit):</Text>
+                <View style={styles.presetRow}>
+                  {UNBAN_PRESET_REASONS.map((preset) => (
+                    <TouchableOpacity
+                      key={preset}
+                      style={[
+                        styles.presetChip,
+                        unbanReason === preset && styles.presetChipActive,
+                      ]}
+                      onPress={() => setUnbanReason(preset)}
+                    >
+                      <Text style={styles.presetChipText}>{preset}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+
+                <TextInput
+                  style={styles.reasonInput}
+                  placeholder="พิมพ์เหตุผลการปลดแบนอย่างน้อย 3 ตัวอักษร..."
+                  placeholderTextColor="#94A3B8"
+                  multiline
+                  value={unbanReason}
+                  onChangeText={setUnbanReason}
+                />
+
+                <View style={styles.probationToggleRow}>
+                  <View style={{ flex: 1, marginRight: 10 }}>
+                    <Text style={styles.probationTitle}>
+                      🔒 บังคับชำระพร้อมเพย์ QR เท่านั้นหลังปลดแบน (แนะนำ)
+                    </Text>
+                    <Text style={styles.probationSub}>
+                      ลูกค้ากลับมาสั่งอาหาร/ส่งของได้ทันที แต่ต้องโอนพร้อมเพย์ QR ล่วงหน้า ป้องกันการเทงานเงินสดซ้ำ (ปิดสวิตช์หากเป็นการแบนผิดพลาด)
+                    </Text>
+                  </View>
+                  <Switch
+                    value={requirePromptPayOnly}
+                    onValueChange={setRequirePromptPayOnly}
+                    trackColor={{ false: '#CBD5E1', true: '#FDE047' }}
+                    thumbColor={requirePromptPayOnly ? '#B45309' : '#FFFFFF'}
+                  />
+                </View>
+
+                <View style={styles.confirmBtnRow}>
+                  <TouchableOpacity
+                    style={styles.cancelModalBtn}
+                    onPress={() => setUnbanTarget(null)}
+                    disabled={submitting}
+                  >
+                    <Text style={styles.cancelModalBtnText}>ยกเลิก</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.submitUnbanBtn}
+                    onPress={handleConfirmUnban}
+                    disabled={submitting}
+                  >
+                    {submitting ? (
+                      <ActivityIndicator color="#FFFFFF" size="small" />
+                    ) : (
+                      <Text style={styles.submitUnbanBtnText}>🔓 ยืนยันปลดแบน</Text>
+                    )}
+                  </TouchableOpacity>
+                </View>
               </View>
-            )}
-
-            <Text style={styles.inputLabel}>เลือกหรือพิมพ์เหตุผลการปลดแบน (บังคับเพื่อบันทึก Audit):</Text>
-            <View style={styles.presetRow}>
-              {UNBAN_PRESET_REASONS.map((preset) => (
-                <TouchableOpacity
-                  key={preset}
-                  style={[
-                    styles.presetChip,
-                    unbanReason === preset && styles.presetChipActive,
-                  ]}
-                  onPress={() => setUnbanReason(preset)}
-                >
-                  <Text style={styles.presetChipText}>{preset}</Text>
-                </TouchableOpacity>
-              ))}
             </View>
-
-            <TextInput
-              style={styles.reasonInput}
-              placeholder="พิมพ์เหตุผลการปลดแบนอย่างน้อย 3 ตัวอักษร..."
-              placeholderTextColor="#94A3B8"
-              multiline
-              value={unbanReason}
-              onChangeText={setUnbanReason}
-            />
-
-            <View style={styles.probationToggleRow}>
-              <View style={{ flex: 1, marginRight: 10 }}>
-                <Text style={styles.probationTitle}>
-                  🔒 บังคับชำระพร้อมเพย์ QR เท่านั้นหลังปลดแบน (แนะนำ)
-                </Text>
-                <Text style={styles.probationSub}>
-                  ลูกค้ากลับมาสั่งอาหาร/ส่งของได้ทันที แต่ต้องโอนพร้อมเพย์ QR ล่วงหน้า ป้องกันการเทงานเงินสดซ้ำ (ปิดสวิตช์หากเป็นการแบนผิดพลาด)
-                </Text>
-              </View>
-              <Switch
-                value={requirePromptPayOnly}
-                onValueChange={setRequirePromptPayOnly}
-                trackColor={{ false: '#CBD5E1', true: '#FDE047' }}
-                thumbColor={requirePromptPayOnly ? '#B45309' : '#FFFFFF'}
-              />
-            </View>
-
-            <View style={styles.confirmBtnRow}>
-              <TouchableOpacity
-                style={styles.cancelModalBtn}
-                onPress={() => setUnbanTarget(null)}
-                disabled={submitting}
-              >
-                <Text style={styles.cancelModalBtnText}>ยกเลิก</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.submitUnbanBtn}
-                onPress={handleConfirmUnban}
-                disabled={submitting}
-              >
-                {submitting ? (
-                  <ActivityIndicator color="#FFFFFF" size="small" />
-                ) : (
-                  <Text style={styles.submitUnbanBtnText}>🔓 ยืนยันปลดแบน</Text>
-                )}
-              </TouchableOpacity>
-            </View>
-          </View>
+          ) : null}
         </View>
       </Modal>
     </>

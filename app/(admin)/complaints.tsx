@@ -51,6 +51,7 @@ import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
 import { DumriHeaderLogo } from '../../src/components/DumriBrandHeader';
 import { AdminBannedPhonesPanel } from '../../src/components/AdminBannedPhonesPanel';
 import { showAlert } from '../../src/utils/alert';
+import { callPhoneNumber } from '../../src/utils/phoneCall';
 import { makeFontStyle } from '../../src/theme/typography';
 import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
 import type {
@@ -286,14 +287,7 @@ export default function AdminComplaintsScreen() {
   }, [tickets, statusFilter, searchQuery]);
 
   const handleCallPhone = (phone?: string | null, label?: string) => {
-    if (!phone) {
-      showAlert('ไม่มีหมายเลขโทรศัพท์', `ไม่พบเบอร์โทรติดต่อสำหรับ${label || 'รายการนี้'}`);
-      return;
-    }
-    const digits = phone.replace(/[^0-9+]/g, '');
-    Linking.openURL(`tel:${digits}`).catch(() => {
-      showAlert('เบอร์โทรประสานงาน', `${label || 'เบอร์ติดต่อ'}: ${phone}`);
-    });
+    void callPhoneNumber(phone, label || 'ผู้เกี่ยวข้อง');
   };
 
   const unseenOpenCount = complaintsSnapshot?.unseenOpenCount ?? 0;
@@ -998,6 +992,7 @@ export default function AdminComplaintsScreen() {
                         />
                         <View style={{ marginTop: 8, gap: 8 }}>
                           <CompactSelectDropdown
+                            inlineMode
                             label="ประเภทการเคลม (กรณีจ่ายชดเชยเข้ากระเป๋าพาร์ทเนอร์)"
                             title="เลือกประเภทการเคลม"
                             options={CLAIM_TYPE_OPTIONS}
@@ -1005,6 +1000,7 @@ export default function AdminComplaintsScreen() {
                             onSelect={(v) => setClaimType(v as ClaimType)}
                           />
                           <CompactSelectDropdown
+                            inlineMode
                             label="ฝ่ายรับผิดชอบ"
                             title="เลือกฝ่ายรับผิดชอบ"
                             options={FAULT_PARTY_OPTIONS}
@@ -1066,12 +1062,37 @@ export default function AdminComplaintsScreen() {
               </ScrollView>
             </View>
           )}
+
+          {/* In-Modal Evidence Photo Overlay when opened from inside Ticket Modal */}
+          {previewEvidenceImage && selectedTicket ? (
+            <View style={[styles.modalOverlay, StyleSheet.absoluteFill, { zIndex: 9999 }]}>
+              <View style={[styles.modalBox, { paddingBottom: sheetBottomPad }]}>
+                <View style={styles.modalHeader}>
+                  <Text style={styles.modalTitle}>🖼️ ภาพหลักฐานประกอบคำร้องเรียน</Text>
+                  <TouchableOpacity onPress={() => setPreviewEvidenceImage(null)}>
+                    <TabIcon name="close" size={22} color="#475569" />
+                  </TouchableOpacity>
+                </View>
+                <Image
+                  source={{ uri: previewEvidenceImage }}
+                  style={{ width: '100%', height: 360, borderRadius: 10, backgroundColor: '#F1F5F9', marginVertical: 8 }}
+                  resizeMode="contain"
+                />
+                <TouchableOpacity
+                  style={{ backgroundColor: '#0F172A', paddingVertical: 11, borderRadius: 10, alignItems: 'center' }}
+                  onPress={() => setPreviewEvidenceImage(null)}
+                >
+                  <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>ปิดภาพ</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          ) : null}
         </View>
       </Modal>
 
-      {/* Modal: Log New Hotline Ticket */}
+      {/* Standalone Evidence Preview Modal (only when no Ticket Modal is active) */}
       <Modal
-        visible={Boolean(previewEvidenceImage)}
+        visible={Boolean(previewEvidenceImage) && !selectedTicket}
         transparent
         animationType="fade"
         onRequestClose={() => setPreviewEvidenceImage(null)}
@@ -1117,6 +1138,7 @@ export default function AdminComplaintsScreen() {
             </View>
             <ScrollView style={{ maxHeight: 460 }}>
               <CompactSelectDropdown
+                inlineMode
                 label="หมวดหมู่ปัญหา"
                 title="เลือกหมวดหมู่ปัญหา"
                 options={(

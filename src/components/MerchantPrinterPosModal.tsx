@@ -654,6 +654,7 @@ export function MerchantPrinterPosModal({
                         </View>
 
                         <CompactSelectDropdown<PrinterConnectionType>
+                          inlineMode
                           label="รูปแบบการเชื่อมต่อเครื่องปริ้น"
                           placeholder="เลือกรูปแบบการเชื่อมต่อเครื่องปริ้น..."
                           value={printerCfg.connectionType}
@@ -880,6 +881,7 @@ export function MerchantPrinterPosModal({
                     </View>
 
                     <CompactSelectDropdown<PosProviderType>
+                      inlineMode
                       label="เลือกค่ายเครื่อง POS ที่ร้านใช้งาน"
                       placeholder="เลือกค่ายระบบ POS..."
                       value={posCfg.provider}

@@ -15,6 +15,7 @@ interface Props {
   value: string;
   onChange: (hhmm: string) => void;
   disabled?: boolean;
+  inlineMode?: boolean;
 }
 
 /**
@@ -28,6 +29,7 @@ export function TimeSelectDropdown({
   value,
   onChange,
   disabled = false,
+  inlineMode = false,
 }: Props) {
   const [draftText, setDraftText] = useState(value);
   const [hasError, setHasError] = useState(false);
@@ -82,6 +84,7 @@ export function TimeSelectDropdown({
             value={parseCustomTimeHHMM(value) || value}
             options={dropdownOptions}
             disabled={disabled}
+            inlineMode={inlineMode}
             onSelect={(val) => {
               const str = String(val);
               setDraftText(str);

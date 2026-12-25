@@ -6,7 +6,6 @@ import {
   TouchableOpacity,
   Pressable,
   ScrollView,
-  SafeAreaView,
   KeyboardAvoidingView,
   Platform,
   ActivityIndicator,
@@ -14,6 +13,7 @@ import {
   TextInput,
   Image,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { supabase } from '../../src/lib/supabase';
@@ -1620,6 +1620,7 @@ export default function MerchantMenuScreen() {
             )}
 
             <CompactSelectDropdown
+              inlineMode
               title="เลือกหมวดหมู่เมนู"
               value={itemCategory}
               options={[
@@ -1712,6 +1713,7 @@ export default function MerchantMenuScreen() {
                   <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center', marginBottom: 8 }}>
                     <View style={{ flex: 1 }}>
                       <CompactSelectDropdown
+                        inlineMode
                         title="เลือกจำนวนสต็อกด่วน"
                         placeholder="เลือกจำนวนด่วน..."
                         value={
@@ -2321,6 +2323,7 @@ export default function MerchantMenuScreen() {
             )}
 
             <CompactSelectDropdown
+              inlineMode
               label="ระยะเวลาโปรโมชั่น"
               title="เลือกระยะเวลาโปรโมชั่น"
               options={PROMO_DURATION_OPTIONS}
@@ -2349,68 +2352,63 @@ export default function MerchantMenuScreen() {
               )}
             </TouchableOpacity>
           </ScrollView>
-        </SafeAreaView>
-      </Modal>
 
-      {/* Searchable Menu Picker Modal for Item Special Price Promo (Rule #53) */}
-      <Modal
-        visible={promoMenuPickerOpen}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setPromoMenuPickerOpen(false)}
-      >
-        <View style={styles.promoPickerOverlay}>
-          <Pressable style={StyleSheet.absoluteFill} onPress={() => setPromoMenuPickerOpen(false)} />
-          <View style={[styles.promoPickerSheet, { paddingBottom: sheetBottomPad }]}>
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-              <Text style={{ fontSize: 16, color: MERCHANT_COLORS.navy, ...makeFontStyle('800') }}>
-                เลือกเมนูร่วมโปร ({promoTargetMenuIds.length})
-              </Text>
-              <TouchableOpacity onPress={() => setPromoMenuPickerOpen(false)}>
-                <Text style={{ fontSize: 18, color: MERCHANT_COLORS.textSubtle, ...makeFontStyle('800') }}>✕</Text>
-              </TouchableOpacity>
-            </View>
-            <TextInput
-              style={[styles.textInput, { marginBottom: 8 }]}
-              placeholder="ค้นหาชื่อเมนู..."
-              placeholderTextColor={MERCHANT_COLORS.textSubtle}
-              value={promoMenuSearch}
-              onChangeText={setPromoMenuSearch}
-            />
-            <ScrollView style={{ maxHeight: 320 }}>
-              {filteredPromoPickerItems.map((it) => {
-                const selected = promoTargetMenuIds.includes(it.id);
-                return (
-                  <TouchableOpacity
-                    key={it.id}
-                    style={[styles.promoPickerRow, selected && styles.promoPickerRowActive]}
-                    onPress={() => {
-                      setPromoTargetMenuIds((prev) =>
-                        prev.includes(it.id) ? prev.filter((id) => id !== it.id) : [...prev, it.id]
-                      );
-                    }}
-                  >
-                    <Text style={{ flex: 1, color: MERCHANT_COLORS.textPrimary, fontSize: 14, ...makeFontStyle('700') }}>
-                      {it.name}
-                    </Text>
-                    <Text style={{ color: MERCHANT_COLORS.textSecondary, fontSize: 13, marginRight: 10 }}>
-                      ฿{it.price}
-                    </Text>
-                    <Text style={{ color: selected ? '#047857' : '#94A3B8', fontSize: 16, ...makeFontStyle('900') }}>
-                      {selected ? '☑' : '☐'}
-                    </Text>
+          {/* Searchable Menu Picker In-Modal Overlay (avoids nested iOS UIKit Modal deadlock) */}
+          {promoMenuPickerOpen ? (
+            <View style={[styles.promoPickerOverlay, StyleSheet.absoluteFill, { zIndex: 9999 }]}>
+              <Pressable style={StyleSheet.absoluteFill} onPress={() => setPromoMenuPickerOpen(false)} />
+              <View style={[styles.promoPickerSheet, { paddingBottom: sheetBottomPad }]}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+                  <Text style={{ fontSize: 16, color: MERCHANT_COLORS.navy, ...makeFontStyle('800') }}>
+                    เลือกเมนูร่วมโปร ({promoTargetMenuIds.length})
+                  </Text>
+                  <TouchableOpacity onPress={() => setPromoMenuPickerOpen(false)}>
+                    <Text style={{ fontSize: 18, color: MERCHANT_COLORS.textSubtle, ...makeFontStyle('800') }}>✕</Text>
                   </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
-            <TouchableOpacity
-              style={[styles.toolbarBtn, styles.toolbarAddBtn, { marginTop: 10, paddingVertical: 12 }]}
-              onPress={() => setPromoMenuPickerOpen(false)}
-            >
-              <Text style={styles.toolbarAddLabel}>ตกลง ({promoTargetMenuIds.length} เมนู)</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
+                </View>
+                <TextInput
+                  style={[styles.textInput, { marginBottom: 8 }]}
+                  placeholder="ค้นหาชื่อเมนู..."
+                  placeholderTextColor={MERCHANT_COLORS.textSubtle}
+                  value={promoMenuSearch}
+                  onChangeText={setPromoMenuSearch}
+                />
+                <ScrollView style={{ maxHeight: 320 }}>
+                  {filteredPromoPickerItems.map((it) => {
+                    const selected = promoTargetMenuIds.includes(it.id);
+                    return (
+                      <TouchableOpacity
+                        key={it.id}
+                        style={[styles.promoPickerRow, selected && styles.promoPickerRowActive]}
+                        onPress={() => {
+                          setPromoTargetMenuIds((prev) =>
+                            prev.includes(it.id) ? prev.filter((id) => id !== it.id) : [...prev, it.id]
+                          );
+                        }}
+                      >
+                        <Text style={{ flex: 1, color: MERCHANT_COLORS.textPrimary, fontSize: 14, ...makeFontStyle('700') }}>
+                          {it.name}
+                        </Text>
+                        <Text style={{ color: MERCHANT_COLORS.textSecondary, fontSize: 13, marginRight: 10 }}>
+                          ฿{it.price}
+                        </Text>
+                        <Text style={{ color: selected ? '#047857' : '#94A3B8', fontSize: 16, ...makeFontStyle('900') }}>
+                          {selected ? '☑' : '☐'}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+                <TouchableOpacity
+                  style={[styles.toolbarBtn, styles.toolbarAddBtn, { marginTop: 10, paddingVertical: 12 }]}
+                  onPress={() => setPromoMenuPickerOpen(false)}
+                >
+                  <Text style={styles.toolbarAddLabel}>ตกลง ({promoTargetMenuIds.length} เมนู)</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          ) : null}
+        </SafeAreaView>
       </Modal>
     </SafeAreaView>
   );

@@ -6,7 +6,7 @@ import {
   StyleSheet,
   TouchableOpacity,
   ScrollView,
-  SafeAreaView,
+  KeyboardAvoidingView,
   Platform,
   ActivityIndicator,
   Alert,
@@ -16,6 +16,7 @@ import {
   TextInput,
   Linking,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { supabase } from '../src/lib/supabase';
@@ -1885,6 +1886,7 @@ export default function OrderTrackingScreen() {
             {/* Compact Cancel Reason Dropdown (Rule #53: >= 5 options) */}
             <View style={{ marginBottom: 10 }}>
               <CompactSelectDropdown
+                inlineMode
                 label={tr('เลือกเหตุผลการยกเลิก', 'Select cancellation reason')}
                 title={tr('เลือกเหตุผลการยกเลิกคำสั่งซื้อ', 'Select Cancellation Reason')}
                 placeholder={
@@ -1944,8 +1946,11 @@ export default function OrderTrackingScreen() {
         animationType="slide"
         onRequestClose={() => setShowReviewModal(false)}
       >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalBox}>
+        <KeyboardAvoidingView
+          style={styles.modalOverlay}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
+          <View style={[styles.modalBox, { maxHeight: '90%' }]}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
               <Text style={styles.modalTitle}>
                 <Text style={{ color: '#FACC15' }}>★</Text> {tr('ให้คะแนนและรีวิว', 'Rate & Review')}
@@ -1954,6 +1959,11 @@ export default function OrderTrackingScreen() {
                 <Text style={{ color: '#A1A1AA', fontSize: 18, fontWeight: '700' }}>✕</Text>
               </TouchableOpacity>
             </View>
+
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+            >
 
             {/* Merchant Rating */}
             <Text style={styles.reviewSectionLabel}>
@@ -2096,6 +2106,7 @@ export default function OrderTrackingScreen() {
                 />
               </>
             )}
+            </ScrollView>
 
             <View style={[styles.modalActions, { marginTop: 16 }]}>
               <TouchableOpacity
@@ -2120,7 +2131,7 @@ export default function OrderTrackingScreen() {
               </TouchableOpacity>
             </View>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* Refund Request Modal */}

@@ -30,6 +30,7 @@ interface ProvinceSelectProps {
   allowedProvinceCodes?: string[];
   onToggleProvince: (code: string) => void;
   label?: string;
+  inlineMode?: boolean;
 }
 
 export function ProvinceMultiSelectDropdown({
@@ -38,6 +39,7 @@ export function ProvinceMultiSelectDropdown({
   allowedProvinceCodes,
   onToggleProvince,
   label = 'เลือกจังหวัดที่ดูแล',
+  inlineMode = false,
 }: ProvinceSelectProps) {
   const { height: winHeight } = useWindowDimensions();
   const modalCardMaxHeight = Math.max(380, Math.round(winHeight * 0.82));
@@ -110,8 +112,14 @@ export function ProvinceMultiSelectDropdown({
 
       {/* Dropdown Trigger Box */}
       <TouchableOpacity
-        style={styles.triggerBox}
-        onPress={() => setModalVisible(true)}
+        style={[styles.triggerBox, inlineMode && modalVisible && { borderColor: '#0F172A' }]}
+        onPress={() => {
+          if (inlineMode) {
+            setModalVisible((prev) => !prev);
+          } else {
+            setModalVisible(true);
+          }
+        }}
         activeOpacity={0.8}
       >
         <View style={styles.triggerLeft}>
@@ -127,7 +135,7 @@ export function ProvinceMultiSelectDropdown({
           </Text>
         </View>
         <View style={styles.chevronBox}>
-          <Text style={styles.chevron}>▾</Text>
+          <Text style={styles.chevron}>{inlineMode && modalVisible ? '▴' : '▾'}</Text>
         </View>
       </TouchableOpacity>
 
@@ -149,7 +157,109 @@ export function ProvinceMultiSelectDropdown({
         </View>
       )}
 
+      {/* Inline Dropdown Panel (Modal-safe on iOS when already inside a parent Modal) */}
+      {inlineMode && modalVisible && (
+        <View style={{ marginTop: 8, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#CBD5E1', borderRadius: 14, overflow: 'hidden' }}>
+          <View style={[styles.searchWrap, { marginHorizontal: 10, marginTop: 10 }]}>
+            <TabIcon name="search" size={15} color="#94A3B8" />
+            <TextInput
+              style={styles.searchInput}
+              value={searchText}
+              onChangeText={setSearchText}
+              placeholder="ค้นหาชื่อจังหวัด หรืออำเภอ..."
+              placeholderTextColor="#94A3B8"
+            />
+            {searchText.length > 0 && (
+              <TouchableOpacity onPress={() => setSearchText('')} style={styles.clearBtn}>
+                <TabIcon name="close" size={13} color="#64748B" />
+              </TouchableOpacity>
+            )}
+          </View>
+          <View style={[styles.regionScrollWrap, { paddingHorizontal: 10 }]}>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.regionChipsContainer}>
+              <TouchableOpacity
+                style={[styles.regionChip, selectedRegionId === 'all' && styles.regionChipActive]}
+                onPress={() => setSelectedRegionId('all')}
+              >
+                <Text style={[styles.regionChipText, selectedRegionId === 'all' && styles.regionChipTextActive]}>
+                  🌐 ทั้งหมด (77 จ.)
+                </Text>
+              </TouchableOpacity>
+              {THAI_REGIONS.map((reg) => {
+                const isActive = selectedRegionId === reg.id;
+                return (
+                  <TouchableOpacity
+                    key={`inline-reg-${reg.id}`}
+                    style={[styles.regionChip, isActive && styles.regionChipActive]}
+                    onPress={() => setSelectedRegionId(reg.id)}
+                  >
+                    <Text style={[styles.regionChipText, isActive && styles.regionChipTextActive]}>
+                      {reg.icon} {reg.name_th.split(' ')[0]} ({reg.province_codes.length})
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          </View>
+          <ScrollView
+            style={[styles.optionsList, { maxHeight: 220, paddingHorizontal: 10 }]}
+            showsVerticalScrollIndicator={true}
+            keyboardShouldPersistTaps="handled"
+            nestedScrollEnabled
+          >
+            {filteredProvinces.map((prov) => {
+              const isSelected = selectedCodes.includes(prov.code);
+              const reg = THAI_REGIONS.find((r) => r.id === prov.region_id);
+              const isLaunchProv = prov.code === '46' || prov.code === '41';
+              return (
+                <TouchableOpacity
+                  key={`inline-prov-${prov.code}`}
+                  style={[styles.optionRow, isSelected && styles.optionRowActive]}
+                  onPress={() => handleSelect(prov.code)}
+                  activeOpacity={0.75}
+                >
+                  <View style={styles.optionLeft}>
+                    <Text style={styles.optionIcon}>{reg?.icon || '📍'}</Text>
+                    <View style={{ flex: 1 }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        <Text style={[styles.optionText, isSelected && styles.optionTextActive]}>
+                          จ.{prov.name_th}
+                        </Text>
+                        {isLaunchProv && (
+                          <View style={styles.launchTag}>
+                            <Text style={styles.launchTagText}>พื้นที่เริ่มต้น</Text>
+                          </View>
+                        )}
+                      </View>
+                      <Text style={styles.optionSubText}>
+                        {prov.name_en} • {prov.districts.length} อำเภอ
+                      </Text>
+                    </View>
+                  </View>
+                  <View style={[styles.checkbox, isSelected && styles.checkboxActive]}>
+                    {isSelected ? <TabIcon name="check" size={13} color="#FFFFFF" /> : null}
+                  </View>
+                </TouchableOpacity>
+              );
+            })}
+            {filteredProvinces.length === 0 && (
+              <View style={styles.emptyBox}>
+                <Text style={styles.emptyText}>ไม่พบจังหวัดที่ตรงกับการค้นหา</Text>
+              </View>
+            )}
+          </ScrollView>
+          <View style={[styles.modalFooter, { paddingVertical: 8, paddingHorizontal: 10 }]}>
+            <TouchableOpacity style={styles.doneBtn} onPress={() => setModalVisible(false)} activeOpacity={0.8}>
+              <Text style={styles.doneBtnText}>
+                เสร็จสิ้น (เลือกแล้ว {selectedCodes.length}/{maxProvinces} จังหวัด)
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      )}
+
       {/* Modal Dropdown */}
+      {!inlineMode && (
       <Modal
         visible={modalVisible}
         transparent
@@ -298,6 +408,7 @@ export function ProvinceMultiSelectDropdown({
           </View>
         </View>
       </Modal>
+      )}
     </View>
   );
 }
@@ -312,6 +423,7 @@ interface DistrictSelectProps {
   allowedDistrictCodes?: string[];
   onToggleDistrict: (code: string) => void;
   onSetDistrictsForProvince: (provinceCode: string, nextCodes: string[]) => void;
+  inlineMode?: boolean;
 }
 
 export function DistrictMultiSelectDropdown({
@@ -320,6 +432,7 @@ export function DistrictMultiSelectDropdown({
   allowedDistrictCodes,
   onToggleDistrict,
   onSetDistrictsForProvince,
+  inlineMode = false,
 }: DistrictSelectProps) {
   const { height: winHeight } = useWindowDimensions();
   const modalCardMaxHeight = Math.max(380, Math.round(winHeight * 0.82));
@@ -397,8 +510,14 @@ export function DistrictMultiSelectDropdown({
 
       {/* Trigger Box */}
       <TouchableOpacity
-        style={styles.triggerBox}
-        onPress={() => setModalVisible(true)}
+        style={[styles.triggerBox, inlineMode && modalVisible && { borderColor: '#0F172A' }]}
+        onPress={() => {
+          if (inlineMode) {
+            setModalVisible((prev) => !prev);
+          } else {
+            setModalVisible(true);
+          }
+        }}
         activeOpacity={0.8}
       >
         <View style={styles.triggerLeft}>
@@ -414,7 +533,7 @@ export function DistrictMultiSelectDropdown({
           </Text>
         </View>
         <View style={styles.chevronBox}>
-          <Text style={styles.chevron}>▾</Text>
+          <Text style={styles.chevron}>{inlineMode && modalVisible ? '▴' : '▾'}</Text>
         </View>
       </TouchableOpacity>
 
@@ -457,7 +576,95 @@ export function DistrictMultiSelectDropdown({
         </View>
       )}
 
+      {/* Inline District Dropdown Panel (Modal-safe on iOS when already inside a parent Modal) */}
+      {inlineMode && modalVisible && (
+        <View style={{ marginTop: 8, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#CBD5E1', borderRadius: 14, overflow: 'hidden' }}>
+          <View style={[styles.searchWrap, { marginHorizontal: 10, marginTop: 10 }]}>
+            <TabIcon name="search" size={15} color="#94A3B8" />
+            <TextInput
+              style={styles.searchInput}
+              value={searchText}
+              onChangeText={setSearchText}
+              placeholder={`ค้นหาอำเภอใน จ.${province.name_th}...`}
+              placeholderTextColor="#94A3B8"
+            />
+            {searchText.length > 0 && (
+              <TouchableOpacity onPress={() => setSearchText('')} style={styles.clearBtn}>
+                <TabIcon name="close" size={13} color="#64748B" />
+              </TouchableOpacity>
+            )}
+          </View>
+          <View style={[styles.quickActionBar, { paddingHorizontal: 10 }]}>
+            <TouchableOpacity style={styles.quickActionBtn} onPress={handleSelectAll} activeOpacity={0.7}>
+              <TabIcon name="check" size={13} color="#0284C7" />
+              <Text style={styles.quickActionBtnText}>เลือกทุกอำเภอ ({province.districts.length})</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={[styles.quickActionBtn, styles.quickActionBtnClear]} onPress={handleClearAll} activeOpacity={0.7}>
+              <TabIcon name="close" size={13} color="#DC2626" />
+              <Text style={[styles.quickActionBtnText, { color: '#DC2626' }]}>ล้างที่เลือก</Text>
+            </TouchableOpacity>
+          </View>
+          <ScrollView
+            style={[styles.optionsList, { maxHeight: 220, paddingHorizontal: 10 }]}
+            showsVerticalScrollIndicator={true}
+            keyboardShouldPersistTaps="handled"
+            nestedScrollEnabled
+          >
+            {filteredDistricts.map((dist) => {
+              const isSelected = selectedDistrictCodes.includes(dist.code);
+              const isLaunchDist =
+                dist.code === '4611' || dist.code === '4109' || typeof dist.linked_zone_id === 'number';
+              return (
+                <TouchableOpacity
+                  key={`inline-dist-${dist.code}`}
+                  style={[styles.optionRow, isSelected && styles.optionRowActive]}
+                  onPress={() => onToggleDistrict(dist.code)}
+                  activeOpacity={0.75}
+                >
+                  <View style={styles.optionLeft}>
+                    <Text style={styles.optionIcon}>{isLaunchDist ? '⭐' : '🏢'}</Text>
+                    <View style={{ flex: 1 }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        <Text style={[styles.optionText, isSelected && styles.optionTextActive]}>
+                          อ.{dist.name_th}
+                        </Text>
+                        {isLaunchDist && (
+                          <View style={styles.launchTag}>
+                            <Text style={styles.launchTagText}>
+                              พื้นที่หลัก {dist.linked_zone_id ? `#${dist.linked_zone_id}` : ''}
+                            </Text>
+                          </View>
+                        )}
+                      </View>
+                      <Text style={styles.optionSubText}>
+                        {dist.name_en || ''} • รหัส: {dist.code}
+                      </Text>
+                    </View>
+                  </View>
+                  <View style={[styles.checkbox, isSelected && styles.checkboxActive]}>
+                    {isSelected ? <TabIcon name="check" size={13} color="#FFFFFF" /> : null}
+                  </View>
+                </TouchableOpacity>
+              );
+            })}
+            {filteredDistricts.length === 0 && (
+              <View style={styles.emptyBox}>
+                <Text style={styles.emptyText}>ไม่พบอำเภอที่ตรงกับการค้นหา</Text>
+              </View>
+            )}
+          </ScrollView>
+          <View style={[styles.modalFooter, { paddingVertical: 8, paddingHorizontal: 10 }]}>
+            <TouchableOpacity style={styles.doneBtn} onPress={() => setModalVisible(false)} activeOpacity={0.8}>
+              <Text style={styles.doneBtnText}>
+                เสร็จสิ้น (เลือกแล้ว {selectedInThisProvince.length} อำเภอ)
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      )}
+
       {/* District Modal */}
+      {!inlineMode && (
       <Modal
         visible={modalVisible}
         transparent
@@ -605,6 +812,7 @@ export function DistrictMultiSelectDropdown({
           </View>
         </View>
       </Modal>
+      )}
     </View>
   );
 }

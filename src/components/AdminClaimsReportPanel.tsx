@@ -407,6 +407,7 @@ export function AdminClaimsReportPanel({ onClaimRecorded }: AdminClaimsReportPan
             </View>
             <ScrollView style={{ maxHeight: 460 }} showsVerticalScrollIndicator={false}>
               <CompactSelectDropdown
+                inlineMode
                 label="ประเภทการเคลม *"
                 title="เลือกประเภทการเคลม"
                 options={CLAIM_TYPE_OPTIONS}
@@ -415,6 +416,7 @@ export function AdminClaimsReportPanel({ onClaimRecorded }: AdminClaimsReportPan
               />
               <View style={{ height: 10 }} />
               <CompactSelectDropdown
+                inlineMode
                 label="ฝ่ายที่รับผิดชอบ *"
                 title="เลือกฝ่ายที่รับผิดชอบ"
                 options={FAULT_PARTY_OPTIONS}

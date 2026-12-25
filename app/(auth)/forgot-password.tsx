@@ -17,6 +17,7 @@ import { useRouter } from 'expo-router';
 import { useAuth } from '../../src/context/AuthContext';
 import { supabase } from '../../src/lib/supabase';
 import { showAlert } from '../../src/utils/alert';
+import { callPhoneNumber } from '../../src/utils/phoneCall';
 import { DumriHeaderLogo, DumriLogoImage } from '../../src/components/DumriBrandHeader';
 import { DumriLogoWordmark } from '../../src/components/CustomerGrabIcons';
 import { makeFontStyle } from '../../src/theme/typography';
@@ -63,21 +64,16 @@ export default function ForgotPasswordScreen() {
   }, [otpCooldown]);
 
   const handleOpenHelpCenter = async () => {
-    const supportTelUrl = 'tel:0627627202';
-    try {
-      const supported = await Linking.canOpenURL(supportTelUrl);
-      if (supported) {
-        await Linking.openURL(supportTelUrl);
-        return;
-      }
-    } catch {}
-    showAlert(
-      tr('ศูนย์ช่วยเหลือ Dumri Help Centre', 'Dumri Help Centre'),
-      tr(
-        'ติดต่อฝ่ายดูแลผู้ใช้งาน DUMRI ได้ที่เบอร์ 062-762-7202 (ทุกวัน) เพื่อขอความช่วยเหลือในการกู้คืนบัญชี',
-        'Contact DUMRI Support at 062-762-7202 (daily) for account recovery assistance.'
-      )
-    );
+    const called = await callPhoneNumber('0627627202', tr('ศูนย์ช่วยเหลือ DUMRI', 'DUMRI Help Centre'));
+    if (!called) {
+      showAlert(
+        tr('ศูนย์ช่วยเหลือ Dumri Help Centre', 'Dumri Help Centre'),
+        tr(
+          'ติดต่อฝ่ายดูแลผู้ใช้งาน DUMRI ได้ที่เบอร์ 062-762-7202 (ทุกวัน) เพื่อขอความช่วยเหลือในการกู้คืนบัญชี',
+          'Contact DUMRI Support at 062-762-7202 (daily) for account recovery assistance.'
+        )
+      );
+    }
   };
 
   const handleRequestOtp = async () => {

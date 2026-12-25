@@ -5,7 +5,6 @@ import {
   StyleSheet,
   ScrollView,
   TouchableOpacity,
-  SafeAreaView,
   TextInput,
   Image,
   ActivityIndicator,
@@ -14,6 +13,7 @@ import {
   Modal,
   Switch,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { pickImageWithSourceChoice } from '../../src/utils/imagePickerHelper';
@@ -1863,17 +1863,6 @@ export default function RiderProfileScreen() {
 
         <View style={{ height: sheetBottomPad }} />
       </ScrollView>
-
-      <AlertReadinessGateModal
-        visible={readinessGateVisible}
-        role="rider"
-        userId={riderId}
-        readiness={readinessState}
-        mode="manual"
-        onReadinessChange={setReadinessState}
-        onReadyContinue={() => setReadinessGateVisible(false)}
-        onDismiss={() => setReadinessGateVisible(false)}
-      />
 
       {/* ========================================================================= */}
       {/* STAT & VEHICLE DETAIL MODAL (กดดูข้อมูลรายละเอียดได้)                     */}

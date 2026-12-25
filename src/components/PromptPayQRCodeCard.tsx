@@ -320,12 +320,14 @@ export function PromptPayQRCodeCard({
       await FileSystemLegacy.writeAsStringAsync(localUri, pngBase64, {
         encoding: FileSystemLegacy.EncodingType.Base64,
       });
-      await Share.share({
+      const shareRes = await Share.share({
         url: localUri,
         title: 'PromptPay QR Code',
       });
-      setDownloadSuccess(true);
-      setTimeout(() => setDownloadSuccess(false), 3500);
+      if (shareRes.action !== Share.dismissedAction) {
+        setDownloadSuccess(true);
+        setTimeout(() => setDownloadSuccess(false), 3500);
+      }
     } catch {
       Alert.alert(
         tr('ไม่สามารถบันทึกรูปภาพ QR ได้', 'Could Not Save QR Code'),

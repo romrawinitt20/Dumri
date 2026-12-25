@@ -6,13 +6,13 @@ import {
   StyleSheet,
   TouchableOpacity,
   ScrollView,
-  SafeAreaView,
   Platform,
   ActivityIndicator,
   RefreshControl,
   Modal,
   TextInput,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { useAuth } from '../../src/context/AuthContext';
 import { supabase } from '../../src/lib/supabase';
@@ -23,6 +23,7 @@ import { calculateMerchantPlatformFee, getMerchantGpTier } from '../../src/utils
 import { CustomerNotificationService } from '../../src/services/customerNotificationService';
 import { ReportIssueModal } from '../../src/components/ReportIssueModal';
 import { callPhoneNumber } from '../../src/utils/phoneCall';
+import { switchModalSafely } from '../../src/utils/modalTransition';
 import { MerchantReceiptModal } from '../../src/components/MerchantReceiptModal';
 import { MerchantPrinterPosModal } from '../../src/components/MerchantPrinterPosModal';
 import { MerchantPrinterPosService } from '../../src/services/merchantPrinterPosService';
@@ -1109,7 +1110,13 @@ export default function MerchantOrdersScreen() {
               <Text style={styles.detailTopTitle}>รายละเอียดคำสั่งซื้อ</Text>
               <TouchableOpacity
                 style={styles.detailPrintBtn}
-                onPress={() => setReceiptModalOrder(detailOrder)}
+                onPress={() => {
+                  const targetOrder = detailOrder;
+                  switchModalSafely(
+                    () => setDetailOrderId(null),
+                    () => setReceiptModalOrder(targetOrder)
+                  );
+                }}
                 accessibilityLabel="พิมพ์ใบเสร็จความร้อน"
               >
                 <Text style={styles.detailPrintIcon}>🖨️</Text>
@@ -1454,8 +1461,12 @@ export default function MerchantOrdersScreen() {
                 <TouchableOpacity
                   style={styles.reportOrderLink}
                   onPress={() => {
-                    setSelectedReportOrder(detailOrder);
-                    setReportModalVisible(true);
+                    const targetOrder = detailOrder;
+                    setSelectedReportOrder(targetOrder);
+                    switchModalSafely(
+                      () => setDetailOrderId(null),
+                      () => setReportModalVisible(true)
+                    );
                   }}
                 >
                   <Text style={styles.reportOrderLinkText}>แจ้งปัญหาเกี่ยวกับคำสั่งซื้อนี้</Text>
@@ -1472,7 +1483,13 @@ export default function MerchantOrdersScreen() {
                 {detailOrder.status === 'placed' && (
                   <TouchableOpacity
                     style={styles.stickyCancelBtn}
-                    onPress={() => openRejectModal(detailOrder.id)}
+                    onPress={() => {
+                      const targetId = detailOrder.id;
+                      switchModalSafely(
+                        () => setDetailOrderId(null),
+                        () => openRejectModal(targetId)
+                      );
+                    }}
                     disabled={processingId === detailOrder.id}
                   >
                     <Text style={styles.stickyCancelText}>ยกเลิก</Text>
@@ -1542,13 +1559,30 @@ export default function MerchantOrdersScreen() {
                   )}
               </View>
             )}
+
+            {/* In-Modal Proof Photo Zoom Overlay (avoids stacked iOS UIKit Modal deadlock) */}
+            {proofPreviewUrl ? (
+              <View style={[styles.proofPreviewBackdrop, StyleSheet.absoluteFill, { zIndex: 9999 }]}>
+                <TouchableOpacity
+                  style={styles.proofPreviewCloseBtn}
+                  onPress={() => setProofPreviewUrl(null)}
+                >
+                  <Text style={styles.proofPreviewCloseText}>✕ ปิด</Text>
+                </TouchableOpacity>
+                <Image
+                  source={{ uri: proofPreviewUrl }}
+                  style={styles.proofPreviewFull}
+                  resizeMode="contain"
+                />
+              </View>
+            ) : null}
           </SafeAreaView>
         )}
       </Modal>
 
-      {/* Full-screen Proof Photo Zoom Modal */}
+      {/* Full-screen Proof Photo Zoom Modal (when detailOrder modal is closed) */}
       <Modal
-        visible={Boolean(proofPreviewUrl)}
+        visible={Boolean(proofPreviewUrl) && !detailOrder}
         transparent
         animationType="fade"
         onRequestClose={() => setProofPreviewUrl(null)}
@@ -1593,8 +1627,14 @@ export default function MerchantOrdersScreen() {
                 style={styles.stickyCancelBtn}
                 onPress={() => {
                   const id = incomingOrder?.id;
-                  setIncomingOrder(null);
-                  if (id) openRejectModal(id);
+                  if (!id) {
+                    setIncomingOrder(null);
+                    return;
+                  }
+                  switchModalSafely(
+                    () => setIncomingOrder(null),
+                    () => openRejectModal(id)
+                  );
                 }}
               >
                 <Text style={styles.stickyCancelText}>ปฏิเสธ</Text>
@@ -1697,7 +1737,12 @@ export default function MerchantOrdersScreen() {
         order={receiptModalOrder}
         merchantId={merchantId}
         shopName={shopDisplayName}
-        onOpenPrinterSettings={() => setPrinterModalVisible(true)}
+        onOpenPrinterSettings={() =>
+          switchModalSafely(
+            () => setReceiptModalOrder(null),
+            () => setPrinterModalVisible(true)
+          )
+        }
       />
 
       <MerchantPrinterPosModal

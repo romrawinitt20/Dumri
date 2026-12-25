@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -448,7 +450,15 @@ export default function CommunityAgreementChatScreen() {
         ) : null}
       </View>
 
-      <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={styles.scrollContent}
+        keyboardShouldPersistTaps="handled"
+      >
         {/* Sticky Rule 24 Banner + Violation Report + Mutual Cancel */}
         <View style={styles.noDepositBox}>
           <Text style={styles.noDepositText}>{COMMUNITY_NO_DEPOSIT_BANNER_TH}</Text>
@@ -673,6 +683,7 @@ export default function CommunityAgreementChatScreen() {
           <Text style={styles.sendBtnText}>ส่ง</Text>
         </TouchableOpacity>
       </View>
+      </KeyboardAvoidingView>
 
       {/* Rating Modal */}
       <Modal
@@ -681,7 +692,10 @@ export default function CommunityAgreementChatScreen() {
         animationType="slide"
         onRequestClose={() => setReviewModalVisible(false)}
       >
-        <View style={styles.modalBackdrop}>
+        <KeyboardAvoidingView
+          style={styles.modalBackdrop}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
           <View style={[styles.modalCard, { paddingBottom: sheetBottomPad }]}>
             <Text style={styles.modalTitle}>ให้คะแนนรีวิวงาน</Text>
             <View style={styles.starRow}>
@@ -721,7 +735,7 @@ export default function CommunityAgreementChatScreen() {
               </TouchableOpacity>
             </View>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </SafeAreaView>
   );

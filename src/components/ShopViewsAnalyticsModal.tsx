@@ -6,9 +6,9 @@ import {
   Modal,
   TouchableOpacity,
   ScrollView,
-  SafeAreaView,
   Platform,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { ShopViewStats, ShopViewPeriodData } from '../services/demoStore';
 import { makeFontStyle } from '../theme/typography';
 

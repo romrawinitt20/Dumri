@@ -36,6 +36,7 @@ import { MERCHANT_COLORS, MERCHANT_RADIUS } from '../../src/constants/merchantTh
 import { makeFontStyle } from '../../src/theme/typography';
 import { showAlert } from '../../src/utils/alert';
 import { callPhoneNumber } from '../../src/utils/phoneCall';
+import { switchModalSafely } from '../../src/utils/modalTransition';
 import {
   MerchantBreakdownService,
   ShopBreakdown,
@@ -819,7 +820,14 @@ export default function AdminDashboardScreen() {
       setRiderMessages(msgs);
     } catch {}
     setMessageText('');
-    setShowMessageModal(true);
+    if (showMapModal) {
+      switchModalSafely(
+        () => setShowMapModal(false),
+        () => setShowMessageModal(true)
+      );
+    } else {
+      setShowMessageModal(true);
+    }
   };
 
   const handleSendMessage = async () => {
@@ -991,7 +999,14 @@ export default function AdminDashboardScreen() {
     setCustomLat(item.lat.toString());
     setCustomLng(item.lng.toString());
     setCustomLocName('location_name' in item ? item.location_name : item.address);
-    setShowSetLocModal(true);
+    if (showMapModal) {
+      switchModalSafely(
+        () => setShowMapModal(false),
+        () => setShowSetLocModal(true)
+      );
+    } else {
+      setShowSetLocModal(true);
+    }
   };
 
   const handleSaveLocation = async () => {
@@ -1987,7 +2002,7 @@ export default function AdminDashboardScreen() {
 
                         <TouchableOpacity
                           style={[styles.actionBtn, styles.actionBtnCall]}
-                          onPress={() => Linking.openURL(`tel:${s.phone}`)}
+                          onPress={() => void callPhoneNumber(s.phone, s.name)}
                         >
                           <Text style={styles.actionBtnTextCall}>📞 โทร</Text>
                         </TouchableOpacity>
@@ -2048,6 +2063,7 @@ export default function AdminDashboardScreen() {
             {/* Quick Template Dropdown (Founder Rule #53: >= 5 options MUST use CompactSelectDropdown) */}
             <View style={{ marginBottom: 12 }}>
               <CompactSelectDropdown
+                inlineMode
                 label="⚡ ข้อความด่วนสำเร็จรูป (เลือกเพื่อเติมข้อความ):"
                 title="เลือกข้อความด่วนส่งหาไรเดอร์"
                 placeholder="แตะเพื่อเลือกข้อความด่วนสำเร็จรูป..."
@@ -2695,6 +2711,7 @@ export default function AdminDashboardScreen() {
               {/* Month Selector Dropdown */}
               <View style={styles.monthPillsSection}>
                 <CompactSelectDropdown
+                  inlineMode
                   label="🗓️ เลือกเดือนที่ต้องการดูรายละเอียด (ย้อนหลัง 12 เดือน):"
                   title="เลือกเดือนที่ต้องการดูรายละเอียด"
                   prefixIcon="🗓️"

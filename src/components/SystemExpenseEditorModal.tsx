@@ -212,6 +212,7 @@ export const SystemExpenseEditorModal: React.FC<SystemExpenseEditorModalProps> =
           >
             {!isEditing && (
               <CompactSelectDropdown
+                inlineMode
                 label="เลือกเทมเพลตตั้งต้น (ไม่บังคับ — กรอกตัวเลขจริงเอง)"
                 title="เลือกหัวข้อรายจ่ายมาตรฐาน"
                 options={SYSTEM_EXPENSE_TEMPLATE_DROPDOWN_OPTIONS}
@@ -233,6 +234,7 @@ export const SystemExpenseEditorModal: React.FC<SystemExpenseEditorModalProps> =
             </View>
 
             <CompactSelectDropdown
+              inlineMode
               label="หมวดหมู่รายจ่าย *"
               title="เลือกหมวดหมู่รายจ่ายระบบ"
               options={SYSTEM_EXPENSE_CATEGORY_DROPDOWN_OPTIONS}

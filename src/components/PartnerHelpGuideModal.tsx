@@ -178,6 +178,7 @@ export function PartnerHelpGuideModal({
           <View style={styles.filterBar}>
             <View style={{ flex: 1 }}>
               <CompactSelectDropdown<string>
+                inlineMode
                 options={categoryOptions}
                 value={category}
                 onSelect={(val) => {

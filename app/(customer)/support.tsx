@@ -7,6 +7,7 @@ import {
   TouchableOpacity,
   TextInput,
   Image,
+  KeyboardAvoidingView,
   Platform,
   Modal,
   Linking,
@@ -1347,7 +1348,10 @@ export default function CustomerSupportScreen() {
         transparent
         onRequestClose={() => setRiderChatModalVisible(false)}
       >
-        <View style={styles.chatModalBackdrop}>
+        <KeyboardAvoidingView
+          style={styles.chatModalBackdrop}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
           <View style={styles.chatModalContainer}>
             {/* Modal Top Bar */}
             <View style={styles.chatModalHeader}>
@@ -1784,12 +1788,50 @@ export default function CustomerSupportScreen() {
               );
             })()}
           </View>
-        </View>
+
+          {previewChatImageUrl ? (
+            <View
+              style={[
+                StyleSheet.absoluteFill,
+                {
+                  zIndex: 9999,
+                  backgroundColor: 'rgba(0,0,0,0.92)',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  padding: 16,
+                },
+              ]}
+            >
+              <TouchableOpacity
+                style={{
+                  position: 'absolute',
+                  top: 48,
+                  right: 20,
+                  zIndex: 10,
+                  backgroundColor: 'rgba(255,255,255,0.2)',
+                  paddingHorizontal: 14,
+                  paddingVertical: 8,
+                  borderRadius: 999,
+                }}
+                onPress={() => setPreviewChatImageUrl(null)}
+              >
+                <Text style={{ color: '#FFFFFF', fontSize: 13, ...makeFontStyle('700') }}>
+                  ✕ {tr('ปิด', 'Close')}
+                </Text>
+              </TouchableOpacity>
+              <Image
+                source={{ uri: previewChatImageUrl }}
+                style={{ width: '100%', height: '80%' }}
+                resizeMode="contain"
+              />
+            </View>
+          ) : null}
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* ==================== MODAL 2: TICKET THREAD / ADMIN CHAT MODAL ==================== */}
       <Modal
-        visible={Boolean(previewChatImageUrl)}
+        visible={Boolean(previewChatImageUrl) && !riderChatModalVisible && !ticketReplyModalVisible}
         transparent
         animationType="fade"
         onRequestClose={() => setPreviewChatImageUrl(null)}
@@ -1836,7 +1878,10 @@ export default function CustomerSupportScreen() {
         transparent
         onRequestClose={() => setTicketReplyModalVisible(false)}
       >
-        <View style={styles.chatModalBackdrop}>
+        <KeyboardAvoidingView
+          style={styles.chatModalBackdrop}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
           <View style={styles.chatModalContainer}>
             {/* Modal Top Bar */}
             <View style={styles.chatModalHeader}>
@@ -2002,7 +2047,45 @@ export default function CustomerSupportScreen() {
               </View>
             )}
           </View>
-        </View>
+
+          {previewChatImageUrl ? (
+            <View
+              style={[
+                StyleSheet.absoluteFill,
+                {
+                  zIndex: 9999,
+                  backgroundColor: 'rgba(0,0,0,0.92)',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  padding: 16,
+                },
+              ]}
+            >
+              <TouchableOpacity
+                style={{
+                  position: 'absolute',
+                  top: 48,
+                  right: 20,
+                  zIndex: 10,
+                  backgroundColor: 'rgba(255,255,255,0.2)',
+                  paddingHorizontal: 14,
+                  paddingVertical: 8,
+                  borderRadius: 999,
+                }}
+                onPress={() => setPreviewChatImageUrl(null)}
+              >
+                <Text style={{ color: '#FFFFFF', fontSize: 13, ...makeFontStyle('700') }}>
+                  ✕ {tr('ปิด', 'Close')}
+                </Text>
+              </TouchableOpacity>
+              <Image
+                source={{ uri: previewChatImageUrl }}
+                style={{ width: '100%', height: '80%' }}
+                resizeMode="contain"
+              />
+            </View>
+          ) : null}
+        </KeyboardAvoidingView>
       </Modal>
     </SafeAreaView>
   );

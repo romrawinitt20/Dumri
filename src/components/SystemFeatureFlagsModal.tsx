@@ -356,6 +356,7 @@ export function SystemFeatureFlagsModal({ visible, onClose, adminAccess }: Props
 
                     <View style={{ marginTop: 10 }}>
                       <ProvinceMultiSelectDropdown
+                        inlineMode
                         label="เปิดทั้งจังหวัด (ทุกอำเภอในจังหวัดที่เลือก)"
                         selectedCodes={draftProvinces}
                         maxProvinces={77}
@@ -365,6 +366,7 @@ export function SystemFeatureFlagsModal({ visible, onClose, adminAccess }: Props
 
                     <View style={{ marginTop: 12 }}>
                       <CompactSelectDropdown
+                        inlineMode
                         label="เลือกจังหวัดเพื่อระบุเปิดเฉพาะบางอำเภอ"
                         title="เลือกจังหวัด"
                         options={provinceInspectorOptions}
@@ -377,6 +379,7 @@ export function SystemFeatureFlagsModal({ visible, onClose, adminAccess }: Props
 
                     <View style={{ marginTop: 8 }}>
                       <DistrictMultiSelectDropdown
+                        inlineMode
                         provinceCode={inspectorProvinceCode}
                         selectedDistrictCodes={draftDistricts}
                         onToggleDistrict={handleToggleDistrict}

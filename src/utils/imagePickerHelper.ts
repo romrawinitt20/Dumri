@@ -141,5 +141,10 @@ export async function pickImageWithSourceChoice(
     return null;
   }
 
+  // On iOS (UIKit), wait briefly after Alert dismissal before presenting UIImagePickerController
+  if (Platform.OS === 'ios') {
+    await new Promise((resolve) => setTimeout(resolve, 380));
+  }
+
   return pickImageFromSource(source, options);
 }

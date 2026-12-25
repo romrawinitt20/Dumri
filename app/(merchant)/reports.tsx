@@ -5,7 +5,6 @@ import {
   StyleSheet,
   ScrollView,
   TouchableOpacity,
-  SafeAreaView,
   Platform,
   RefreshControl,
   ActivityIndicator,
@@ -13,6 +12,7 @@ import {
   TextInput,
   Image,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useAuth } from '../../src/context/AuthContext';
 import { supabase } from '../../src/lib/supabase';
@@ -1732,12 +1732,32 @@ export default function MerchantReportsScreen() {
               ))
             )}
           </ScrollView>
+
+          {/* In-Modal Transfer Slip Overlay when opened inside All Withdrawals Modal */}
+          {previewSlipUrl ? (
+            <View style={[styles.modalBackdrop, StyleSheet.absoluteFill, { zIndex: 9999 }]}>
+              <View style={[styles.modalSheet, { alignItems: 'center', paddingBottom: sheetBottomPad }]}>
+                <Text style={styles.modalTitle}>หลักฐานสลิปโอนเงิน</Text>
+                <Image
+                  source={{ uri: previewSlipUrl }}
+                  style={{ width: 260, height: 340, borderRadius: 12, marginVertical: 14 }}
+                  resizeMode="contain"
+                />
+                <TouchableOpacity
+                  style={[styles.modalPrimaryBtn, { width: '100%' }]}
+                  onPress={() => setPreviewSlipUrl(null)}
+                >
+                  <Text style={styles.modalPrimaryText}>ปิด</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          ) : null}
         </SafeAreaView>
       </Modal>
 
-      {/* Transfer Slip Preview Modal */}
+      {/* Transfer Slip Preview Modal (standalone when All Withdrawals Modal is closed) */}
       <Modal
-        visible={!!previewSlipUrl}
+        visible={!!previewSlipUrl && !showAllWithdrawalsModal}
         transparent
         animationType="fade"
         onRequestClose={() => setPreviewSlipUrl(null)}

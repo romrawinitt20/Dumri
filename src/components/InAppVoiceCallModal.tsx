@@ -13,6 +13,7 @@ import {
 import { makeFontStyle } from '../theme/typography';
 import { CleanLineIcon } from './CustomerGrabIcons';
 import { GrabVehicleIcon } from './GrabVehicleIcon';
+import { callPhoneNumber } from '../utils/phoneCall';
 
 export interface InAppVoiceCallModalProps {
   visible: boolean;
@@ -239,10 +240,10 @@ export const InAppVoiceCallModal: React.FC<InAppVoiceCallModalProps> = ({
 
   const handleSwitchToCellular = () => {
     toneGen.stopRinging();
-    if (displayPhone) {
-      Linking.openURL(`tel:${displayPhone}`).catch(() => {});
-    }
     onClose();
+    if (displayPhone) {
+      void callPhoneNumber(displayPhone, displayName || 'คู่สาย');
+    }
   };
 
   const formatTimer = (sec: number) => {

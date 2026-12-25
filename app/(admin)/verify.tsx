@@ -22,6 +22,7 @@ import { StorageUploadService } from '../../src/services/storageUploadService';
 import { LaundryService, type LaundryOrder } from '../../src/services/laundryService';
 import { useAuth } from '../../src/context/AuthContext';
 import { showAlert } from '../../src/utils/alert';
+import { callPhoneNumber } from '../../src/utils/phoneCall';
 import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
 import { TabIcon } from '../../src/components/TabIcon';
 import { CompactSelectDropdown } from '../../src/components/CompactSelectDropdown';
@@ -3813,7 +3814,7 @@ export default function AdminVerifyScreen() {
                         </Text>
                         <TouchableOpacity
                           style={styles.callSmallBtn}
-                          onPress={() => Linking.openURL(`tel:${selectedUserForAudit.phone}`)}
+                          onPress={() => void callPhoneNumber(selectedUserForAudit.phone, selectedUserForAudit.full_name)}
                         >
                           <Text style={styles.callSmallBtnText}>โทรด่วน</Text>
                         </TouchableOpacity>
@@ -4176,7 +4177,7 @@ export default function AdminVerifyScreen() {
                         <Text style={[styles.auditValueBold, { color: '#0F172A' }]}>{selectedUserForAudit.phone}</Text>
                         <TouchableOpacity
                           style={styles.callSmallBtn}
-                          onPress={() => Linking.openURL(`tel:${selectedUserForAudit.phone}`)}
+                          onPress={() => void callPhoneNumber(selectedUserForAudit.phone, selectedUserForAudit.full_name)}
                           activeOpacity={0.7}
                         >
                           <Text style={styles.callSmallBtnText}>โทรด่วน</Text>

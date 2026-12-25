@@ -6,7 +6,6 @@ import {
   Switch,
   TouchableOpacity,
   ScrollView,
-  SafeAreaView,
   Platform,
   ActivityIndicator,
   RefreshControl,
@@ -15,6 +14,7 @@ import {
   Image,
   Linking,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect, useRouter } from 'expo-router';
@@ -35,6 +35,7 @@ import { useRiderLocation, syncRiderLocationOnWakeup } from '../../src/utils/rid
 import { resolveRiderJobPhase } from '../../src/utils/gpsTrackingPolicy';
 import { calculateDistanceKm } from '../../src/utils/pricing';
 import { showAlert } from '../../src/utils/alert';
+import { callPhoneNumber } from '../../src/utils/phoneCall';
 import { showQuickToast } from '../../src/components/QuickToastHost';
 import { ReportIssueModal } from '../../src/components/ReportIssueModal';
 import {
@@ -1784,7 +1785,7 @@ export default function RiderHomeScreen() {
                     {order.customer_phone ? (
                       <TouchableOpacity
                         style={[styles.laundryUtilityBtn, styles.laundryUtilityCallBtn]}
-                        onPress={() => Linking.openURL(`tel:${order.customer_phone}`).catch(() => {})}
+                        onPress={() => void callPhoneNumber(order.customer_phone, order.customer_name || 'ลูกค้า')}
                         activeOpacity={0.8}
                       >
                         <Text style={[styles.laundryUtilityBtnText, { color: '#0369A1' }]}>

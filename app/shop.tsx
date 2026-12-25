@@ -761,20 +761,7 @@ export default function ShopDetailScreen() {
             {tr('กำลังโหลดข้อมูลร้านค้า...', 'Loading store details...')}
           </Text>
         </View>
-        {/* Multi-Shop Add-On Picker Modal (up to 5 open shops within <= 5 km, live +฿5 / +฿... badge) */}
-      <MultiShopAddOnModal
-        visible={showMultiShopModal}
-        onClose={() => setShowMultiShopModal(false)}
-        anchorCoords={shopCoords}
-        onSelectShop={(targetMid, targetShopName) => {
-          setShowMultiShopModal(false);
-          setCartMerchant(targetMid, targetShopName);
-          if (targetMid !== shop.id) {
-            router.push(`/shop?id=${targetMid}` as any);
-          }
-        }}
-      />
-    </SafeAreaView>
+      </SafeAreaView>
     );
   }
 
@@ -812,20 +799,7 @@ export default function ShopDetailScreen() {
             <Text style={styles.viewCartBtnLabel}>{tr('กลับหน้าแรก', 'Back to Home')}</Text>
           </TouchableOpacity>
         </View>
-        {/* Multi-Shop Add-On Picker Modal (up to 5 open shops within <= 5 km, live +฿5 / +฿... badge) */}
-      <MultiShopAddOnModal
-        visible={showMultiShopModal}
-        onClose={() => setShowMultiShopModal(false)}
-        anchorCoords={shopCoords}
-        onSelectShop={(targetMid, targetShopName) => {
-          setShowMultiShopModal(false);
-          setCartMerchant(targetMid, targetShopName);
-          if (targetMid !== shop.id) {
-            router.push(`/shop?id=${targetMid}` as any);
-          }
-        }}
-      />
-    </SafeAreaView>
+      </SafeAreaView>
     );
   }
 

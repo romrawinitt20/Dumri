@@ -6,9 +6,9 @@ import {
   StyleSheet,
   TouchableOpacity,
   ScrollView,
-  SafeAreaView,
   Platform,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { makeFontStyle } from '../theme/typography';
 import { DumriLogoWordmark, DumriTitleWord } from './CustomerGrabIcons';
 import { PlatformSettingsService } from '../services/platformSettingsService';

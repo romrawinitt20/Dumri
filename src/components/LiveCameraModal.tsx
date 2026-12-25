@@ -142,19 +142,31 @@ export const LiveCameraModal: React.FC<LiveCameraModalProps> = ({
   }, [stream]);
 
   const launchNativeCamera = async () => {
+    setCameraError(null);
+    setLoadingCamera(true);
     try {
       const camPerm = await ImagePicker.requestCameraPermissionsAsync();
       if (!camPerm.granted) {
-        setCameraError('กรุณาอนุญาตให้แอปเข้าถึงกล้องถ่ายภาพในการตั้งค่าเครื่อง');
+        setLoadingCamera(false);
+        setCameraError('กรุณาอนุญาตให้แอปเข้าถึงกล้องถ่ายภาพในการตั้งค่าเครื่อง แล้วกดปุ่มถ่ายภาพอีกครั้ง');
         return;
+      }
+
+      if (Platform.OS === 'ios') {
+        await new Promise((r) => setTimeout(r, 280));
       }
 
       const res = await ImagePicker.launchCameraAsync({
         allowsEditing: false,
         quality: 0.38,
         base64: true,
+        cameraType:
+          currentFacingMode === 'user'
+            ? ImagePicker.CameraType.front
+            : ImagePicker.CameraType.back,
       });
 
+      setLoadingCamera(false);
       if (res && !res.canceled && res.assets && res.assets.length > 0) {
         setCapturedPhoto(res.assets[0].uri);
         setCapturedBase64(res.assets[0].base64 ?? null);
@@ -162,7 +174,8 @@ export const LiveCameraModal: React.FC<LiveCameraModalProps> = ({
         onClose();
       }
     } catch (err: any) {
-      setCameraError(err.message || 'ไม่สามารถเปิดกล้องได้');
+      setLoadingCamera(false);
+      setCameraError(err?.message || 'ไม่สามารถเปิดกล้องได้ กรุณากดลองเชื่อมต่อใหม่');
     }
   };
 
@@ -171,6 +184,11 @@ export const LiveCameraModal: React.FC<LiveCameraModalProps> = ({
   };
 
   const handleShutterSnap = () => {
+    if (Platform.OS !== 'web') {
+      void launchNativeCamera();
+      return;
+    }
+
     // Flash animation effect
     setIsFlashActive(true);
     setTimeout(() => setIsFlashActive(false), 120);
@@ -332,7 +350,16 @@ export const LiveCameraModal: React.FC<LiveCameraModalProps> = ({
               {cameraError && (
                 <View style={styles.cameraErrorBanner}>
                   <Text style={styles.cameraErrorText}>⚠️ {cameraError}</Text>
-                  <TouchableOpacity style={styles.retryCameraBtn} onPress={() => startWebCamera()}>
+                  <TouchableOpacity
+                    style={styles.retryCameraBtn}
+                    onPress={() => {
+                      if (Platform.OS === 'web') {
+                        void startWebCamera();
+                      } else {
+                        void launchNativeCamera();
+                      }
+                    }}
+                  >
                     <Text style={styles.retryCameraText}>🔄 ลองเชื่อมต่อใหม่</Text>
                   </TouchableOpacity>
                 </View>

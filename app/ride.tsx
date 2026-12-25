@@ -8,6 +8,7 @@ import {
   TextInput,
   ActivityIndicator,
   Alert,
+  KeyboardAvoidingView,
   Platform,
   Modal,
   Image,
@@ -3671,7 +3672,10 @@ export default function CustomerRideScreen() {
         animationType="slide"
         onRequestClose={() => setDriverChatModal(false)}
       >
-        <View style={styles.modalBackdrop}>
+        <KeyboardAvoidingView
+          style={styles.modalBackdrop}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
           <View style={[styles.modalCard, { paddingBottom: sheetBottomPad }]}>
             <View style={styles.modalHeaderRow}>
               <Text style={styles.modalTitle}>
@@ -3711,7 +3715,7 @@ export default function CustomerRideScreen() {
               </TouchableOpacity>
             </View>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* PromptPay QR Code Modal for Ride (bound to real server order_id) */}

@@ -448,9 +448,9 @@ export const VideoCallModal: React.FC<VideoCallModalProps> = ({
           </View>
         </View>
 
-        {/* PromptPay QR Code Modal for Merchant Payment */}
-        <Modal visible={showQrModal} transparent animationType="fade" onRequestClose={() => setShowQrModal(false)}>
-          <View style={styles.qrModalBackdrop}>
+        {/* PromptPay QR Code In-Modal Overlay (avoids nested iOS UIKit Modal deadlock) */}
+        {showQrModal ? (
+          <View style={[styles.qrModalBackdrop, StyleSheet.absoluteFill, { zIndex: 9999 }]}>
             <View style={styles.qrModalCard}>
               <View style={styles.qrHeaderRow}>
                 <Text style={styles.qrModalTitle}>สแกนจ่ายเงินให้ร้านค้า/แม่ค้า</Text>
@@ -504,7 +504,7 @@ export const VideoCallModal: React.FC<VideoCallModalProps> = ({
               </TouchableOpacity>
             </View>
           </View>
-        </Modal>
+        ) : null}
       </View>
     </Modal>
   );

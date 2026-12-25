@@ -132,16 +132,7 @@ export default function RootLayout() {
             <Stack.Screen
               name="pending-approval"
               options={{
-                title: 'รอการอนุมัติ',
-                headerShown: true,
-                headerStyle: { backgroundColor: '#FFFFFF' },
-                headerTintColor: '#0F172A',
-                headerTitleStyle: {
-                  color: '#0F172A',
-                  ...(fontsLoaded || Platform.OS === 'web'
-                    ? makeFontStyle('800')
-                    : { fontWeight: '800' }),
-                },
+                headerShown: false,
               }}
             />
             </Stack>

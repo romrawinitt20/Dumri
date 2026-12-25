@@ -6,13 +6,13 @@ import {
   ScrollView,
   TouchableOpacity,
   Pressable,
-  SafeAreaView,
   TextInput,
   Image,
   ActivityIndicator,
   Platform,
   Modal,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { pickImageWithSourceChoice } from '../../src/utils/imagePickerHelper';
 import { IMAGE_UPLOAD_SPECS } from '../../src/utils/imageCompression';
@@ -1186,12 +1186,14 @@ export default function MerchantProfileScreen() {
             {editDayOpen && (
               <View style={styles.timeFieldsStack}>
                 <TimeSelectDropdown
+                  inlineMode
                   label="เวลาเปิด (เลือกจากดรอปดาวน์ หรือพิมพ์เอง เช่น 07:35)"
                   title="เลือกเวลาเปิด"
                   value={editOpenTime}
                   onChange={setEditOpenTime}
                 />
                 <TimeSelectDropdown
+                  inlineMode
                   label="เวลาปิด (เลือกจากดรอปดาวน์ หรือพิมพ์เอง เช่น 17:00)"
                   title="เลือกเวลาปิด"
                   value={editCloseTime}
@@ -1423,6 +1425,7 @@ export default function MerchantProfileScreen() {
 
               <View style={{ marginTop: 12 }}>
                 <BankSelectDropdown
+                  inlineMode
                   label="ธนาคารสำหรับรับเงินโอน *"
                   value={reqBankName}
                   onSelect={(bank) => setReqBankName(bank.name)}

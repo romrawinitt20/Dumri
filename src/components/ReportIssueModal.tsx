@@ -235,6 +235,7 @@ export function ReportIssueModal({
           {/* Category Selection (Rule #53 Compact Dropdown) */}
           <ScrollView style={{ maxHeight: 430 }} showsVerticalScrollIndicator={false}>
             <CompactSelectDropdown
+              inlineMode
               label="หมวดหมู่ปัญหา"
               title="เลือกหมวดหมู่ปัญหา"
               options={categories.map((cat) => ({

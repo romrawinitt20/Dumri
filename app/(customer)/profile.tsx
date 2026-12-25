@@ -34,6 +34,7 @@ import {
 } from '../../src/services/dumriCoinService';
 import { useUserLocation, getFreshDeviceGps, reverseGeocodeThai } from '../../src/utils/userLocation';
 import { showAlert } from '../../src/utils/alert';
+import { switchModalSafely } from '../../src/utils/modalTransition';
 import { getNameInitials, IMAGE_UPLOAD_SPECS } from '../../src/utils/imageCompression';
 import { pickImageWithSourceChoice } from '../../src/utils/imagePickerHelper';
 import { StorageUploadService } from '../../src/services/storageUploadService';
@@ -195,6 +196,20 @@ export default function CustomerProfileScreen() {
     }
   };
 
+  const reopenAddressesAfterFormRef = useRef(false);
+
+  const closeFormModal = () => {
+    if (reopenAddressesAfterFormRef.current) {
+      reopenAddressesAfterFormRef.current = false;
+      switchModalSafely(
+        () => setFormModalVisible(false),
+        () => setActiveModal('addresses')
+      );
+    } else {
+      setFormModalVisible(false);
+    }
+  };
+
   const handleOpenAdd = () => {
     setEditingAddr(null);
     setFormLabel('บ้าน / ที่พัก');
@@ -207,7 +222,16 @@ export default function CustomerProfileScreen() {
     setFormMapSyncVersion((v) => v + 1);
     formPinTouchedRef.current = false;
     formAddressManuallyEditedRef.current = false;
-    setFormModalVisible(true);
+    if (activeModal === 'addresses') {
+      reopenAddressesAfterFormRef.current = true;
+      switchModalSafely(
+        () => setActiveModal(null),
+        () => setFormModalVisible(true)
+      );
+    } else {
+      reopenAddressesAfterFormRef.current = false;
+      setFormModalVisible(true);
+    }
   };
 
   const handleOpenEdit = (addr: Address) => {
@@ -222,7 +246,16 @@ export default function CustomerProfileScreen() {
     setFormMapSyncVersion((v) => v + 1);
     formPinTouchedRef.current = false;
     formAddressManuallyEditedRef.current = false;
-    setFormModalVisible(true);
+    if (activeModal === 'addresses') {
+      reopenAddressesAfterFormRef.current = true;
+      switchModalSafely(
+        () => setActiveModal(null),
+        () => setFormModalVisible(true)
+      );
+    } else {
+      reopenAddressesAfterFormRef.current = false;
+      setFormModalVisible(true);
+    }
   };
 
   const handleRefreshFormGps = async () => {
@@ -286,7 +319,7 @@ export default function CustomerProfileScreen() {
           await setDefaultUserAddress(created.id);
         }
       }
-      setFormModalVisible(false);
+      closeFormModal();
       await loadAddresses();
     } catch (err: any) {
       showAlert(tr('เกิดข้อผิดพลาด', 'Error'), err.message);
@@ -745,15 +778,18 @@ export default function CustomerProfileScreen() {
         visible={formModalVisible}
         transparent
         animationType="fade"
-        onRequestClose={() => setFormModalVisible(false)}
+        onRequestClose={closeFormModal}
       >
-        <View style={styles.modalBackdrop}>
+        <KeyboardAvoidingView
+          style={styles.modalBackdrop}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
           <View style={[styles.modalSheet, { maxHeight: '92%', paddingBottom: sheetBottomPadding }]}>
             <View style={styles.modalHeaderRow}>
               <Text style={styles.modalTitle}>
                 {editingAddr ? tr('แก้ไขที่อยู่จัดส่ง', 'Edit Address') : tr('เพิ่มที่อยู่จัดส่งใหม่', 'Add New Address')}
               </Text>
-              <TouchableOpacity onPress={() => setFormModalVisible(false)}>
+              <TouchableOpacity onPress={closeFormModal}>
                 <Text style={styles.modalCloseText}>✕</Text>
               </TouchableOpacity>
             </View>
@@ -851,7 +887,7 @@ export default function CustomerProfileScreen() {
               </TouchableOpacity>
             </ScrollView>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* Payment Methods Modal */}
@@ -1251,7 +1287,12 @@ export default function CustomerProfileScreen() {
                   styles.yellowModalBtn,
                   { backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#FCA5A5' },
                 ]}
-                onPress={() => setActiveModal('delete_account' as any)}
+                onPress={() =>
+                  switchModalSafely(
+                    () => setActiveModal(null),
+                    () => setActiveModal('delete_account' as any)
+                  )
+                }
               >
                 <Text style={[styles.yellowModalBtnText, { color: '#DC2626' }]}>
                   {tr('🗑️ ลบบัญชีผู้ใช้ถาวร', '🗑️ Delete Account Permanently')}

@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import { DumriMapWebView } from './DumriMapWebView';
 import { showAlert } from '../utils/alert';
+import { callPhoneNumber } from '../utils/phoneCall';
 import {
   speakGoogleMapsNav,
   stopGoogleMapsNav,
@@ -912,14 +913,7 @@ export function InAppNavigationMap({
   };
 
   const handleCall = () => {
-    const rawPhone = String(currentTargetPoint.phone || '').replace(/[^0-9+]/g, '');
-    if (!rawPhone) {
-      showAlert('ไม่พบเบอร์โทรศัพท์', 'ไม่มีข้อมูลเบอร์โทรศัพท์ติดต่อสำหรับจุดหมายนี้');
-      return;
-    }
-    Linking.openURL(`tel:${rawPhone}`).catch(() => {
-      showAlert('ไม่สามารถโทรออกได้', `เบอร์โทรศัพท์: ${rawPhone}`);
-    });
+    void callPhoneNumber(currentTargetPoint.phone, currentTargetPoint.name || 'จุดหมาย');
   };
 
   const handleRecenter = () => {

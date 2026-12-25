@@ -1300,6 +1300,7 @@ export default function AdminManagementScreen() {
 
                   {/* Multi-Province Selection Dropdown */}
                   <ProvinceMultiSelectDropdown
+                    inlineMode
                     selectedCodes={formProvinceCodes}
                     maxProvinces={getMaxProvincesForSubRole(formSubRole)}
                     allowedProvinceCodes={allowedProvinceCodes}
@@ -1312,6 +1313,7 @@ export default function AdminManagementScreen() {
                     <View style={{ marginTop: 8, gap: 10 }}>
                       {selectedProvinces.map((prov) => (
                         <DistrictMultiSelectDropdown
+                          inlineMode
                           key={prov.code}
                           provinceCode={prov.code}
                           selectedDistrictCodes={formDistrictCodes}
@@ -1372,6 +1374,7 @@ export default function AdminManagementScreen() {
 
             <View style={{ marginTop: 4 }}>
               <CompactSelectDropdown
+                inlineMode
                 label="ชื่อธนาคาร"
                 title="เลือกธนาคารสำหรับโอนจ่าย"
                 placeholder="แตะเพื่อเลือกธนาคาร..."

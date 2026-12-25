@@ -26,6 +26,7 @@ interface Props {
   label?: string;
   placeholder?: string;
   disabled?: boolean;
+  inlineMode?: boolean;
 }
 
 export function BankSelectDropdown({
@@ -34,6 +35,7 @@ export function BankSelectDropdown({
   label,
   placeholder = 'เลือกธนาคารสำหรับรับเงินโอน...',
   disabled = false,
+  inlineMode = false,
 }: Props) {
   const { height: winHeight } = useWindowDimensions();
   const modalCardMaxHeight = Math.max(360, Math.round(winHeight * 0.8));
@@ -61,8 +63,20 @@ export function BankSelectDropdown({
 
       {/* Sleek Trigger Box */}
       <TouchableOpacity
-        style={[styles.triggerBox, disabled && styles.triggerBoxDisabled]}
-        onPress={() => !disabled && setModalVisible(true)}
+        style={[
+          styles.triggerBox,
+          inlineMode && modalVisible && styles.triggerBoxOpen,
+          disabled && styles.triggerBoxDisabled,
+        ]}
+        onPress={() => {
+          if (disabled) return;
+          if (inlineMode) {
+            setModalVisible((prev) => !prev);
+            if (modalVisible) setSearchText('');
+          } else {
+            setModalVisible(true);
+          }
+        }}
         activeOpacity={0.8}
         disabled={disabled}
       >
@@ -72,10 +86,73 @@ export function BankSelectDropdown({
             {selectedBank.name}
           </Text>
         </View>
-        <Text style={styles.chevron}>▾</Text>
+        <Text style={styles.chevron}>{inlineMode && modalVisible ? '▴' : '▾'}</Text>
       </TouchableOpacity>
 
+      {/* Inline Dropdown Panel (Modal-safe on iOS when already inside a parent Modal) */}
+      {inlineMode && modalVisible && (
+        <View style={styles.inlinePanel}>
+          <View style={[styles.searchWrap, { marginHorizontal: 10, marginTop: 10 }]}>
+            <TabIcon name="search" size={15} color="#94A3B8" />
+            <TextInput
+              style={styles.searchInput}
+              value={searchText}
+              onChangeText={setSearchText}
+              placeholder="ค้นหาชื่อธนาคาร (เช่น กสิกร, ไทยพาณิชย์, kbank, scb)..."
+              placeholderTextColor="#94A3B8"
+            />
+            {searchText.length > 0 && (
+              <TouchableOpacity onPress={() => setSearchText('')} style={styles.clearBtn}>
+                <TabIcon name="close" size={13} color="#64748B" />
+              </TouchableOpacity>
+            )}
+          </View>
+          <ScrollView
+            style={[styles.banksList, { maxHeight: 220, paddingHorizontal: 10 }]}
+            showsVerticalScrollIndicator={true}
+            keyboardShouldPersistTaps="handled"
+            nestedScrollEnabled
+          >
+            {filteredList.map((b) => {
+              const isSelected = selectedBank.id === b.id;
+              return (
+                <TouchableOpacity
+                  key={`inline-${b.id}`}
+                  style={[styles.bankItemRow, isSelected && styles.bankItemRowActive]}
+                  onPress={() => handleSelect(b)}
+                  activeOpacity={0.75}
+                >
+                  <View style={styles.bankItemLeft}>
+                    <BankLogo bankId={b.id} bankName={b.name} size={22} />
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.bankNameText, isSelected && styles.bankNameTextActive]}>
+                        {b.name}
+                      </Text>
+                      <Text style={styles.bankOfficialText}>{b.officialName}</Text>
+                    </View>
+                  </View>
+                  {isSelected && (
+                    <View style={styles.selectedBadge}>
+                      <TabIcon name="check" size={14} color="#FFFFFF" />
+                    </View>
+                  )}
+                </TouchableOpacity>
+              );
+            })}
+            {filteredList.length === 0 && (
+              <View style={styles.emptyBox}>
+                <Text style={styles.emptyText}>ไม่พบธนาคารที่ตรงกับ "{searchText}"</Text>
+                <TouchableOpacity onPress={() => setSearchText('')} style={styles.resetBtn}>
+                  <Text style={styles.resetBtnText}>แสดงธนาคารทั้งหมด</Text>
+                </TouchableOpacity>
+              </View>
+            )}
+          </ScrollView>
+        </View>
+      )}
+
       {/* Dropdown Modal */}
+      {!inlineMode && (
       <Modal
         visible={modalVisible}
         transparent
@@ -169,6 +246,7 @@ export function BankSelectDropdown({
           </View>
         </View>
       </Modal>
+      )}
     </View>
   );
 }
@@ -202,6 +280,17 @@ const styles = StyleSheet.create({
   triggerBoxDisabled: {
     backgroundColor: '#F1F5F9',
     opacity: 0.7,
+  },
+  triggerBoxOpen: {
+    borderColor: '#0F172A',
+  },
+  inlinePanel: {
+    marginTop: 6,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 12,
+    overflow: 'hidden',
   },
   triggerLeft: {
     flexDirection: 'row',

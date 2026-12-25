@@ -1272,6 +1272,7 @@ export default function InvestorsManageScreen() {
                 {invScopeMode !== 'all' && (
                   <View style={{ gap: 8, marginTop: 4 }}>
                     <ProvinceMultiSelectDropdown
+                      inlineMode
                       selectedCodes={invProvinceCodes}
                       maxProvinces={MAX_ADMIN_PROVINCES}
                       onToggleProvince={handleInvToggleProvince}
@@ -1280,6 +1281,7 @@ export default function InvestorsManageScreen() {
                     {invScopeMode === 'districts' &&
                       selectedInvProvinces.map((prov) => (
                         <DistrictMultiSelectDropdown
+                          inlineMode
                           key={prov.code}
                           provinceCode={prov.code}
                           selectedDistrictCodes={invDistrictCodes}
