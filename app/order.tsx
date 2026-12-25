@@ -43,6 +43,7 @@ import { getOrderDisplayMeta } from '../src/utils/orderDisplayHelper';
 import { RealTimeRiderMap } from '../src/components/RealTimeRiderMap';
 import { callPhoneNumber } from '../src/utils/phoneCall';
 import { PromptPayQRCodeCard } from '../src/components/PromptPayQRCodeCard';
+import { BankLogo } from '../src/components/BankLogo';
 import { MerchantProfileService } from '../src/services/merchantProfileService';
 import {
   calculateOrderPrepTargetMinutes,
@@ -1273,7 +1274,12 @@ export default function OrderTrackingScreen() {
         {isPaymentPending && (
           <View style={styles.paymentSection}>
             <View style={styles.paymentHeaderRow}>
-              <Text style={styles.paymentHeaderTitle}>{tr('📱 ชำระเงินผ่านพร้อมเพย์ (QR Code)', '📱 PromptPay QR Payment')}</Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, marginRight: 8 }}>
+                <BankLogo bankId="PROMPTPAY" size={26} style={{ borderRadius: 13 }} />
+                <Text style={[styles.paymentHeaderTitle, { flexShrink: 1 }]}>
+                  {tr('ชำระเงินผ่านพร้อมเพย์ (QR Code)', 'PromptPay QR Payment')}
+                </Text>
+              </View>
               <Text style={styles.unpaidTag}>
                 {hasPendingPayment ? tr('รอตรวจสลิป', 'Slip Under Review') : tr('รอชำระเงิน', 'Awaiting Payment')}
               </Text>
@@ -1816,10 +1822,19 @@ export default function OrderTrackingScreen() {
             <Text style={styles.priceTotalVal}>{tr(`${totalAmount} บาท`, `฿${totalAmount}`)}</Text>
           </View>
           <View style={styles.paymentMethodRow}>
-            <Text style={styles.paymentMethodText}>
-              {tr('วิธีชำระเงิน: ', 'Payment: ')}
-              {paymentMethod === 'cash' ? tr('💵 เงินสด', '💵 Cash') : tr('📱 พร้อมเพย์/โอนเงิน', '📱 PromptPay QR')}
-            </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1, marginRight: 8 }}>
+              <Text style={styles.paymentMethodText}>
+                {tr('วิธีชำระเงิน:', 'Payment:')}
+              </Text>
+              {paymentMethod === 'cash' ? (
+                <Text style={styles.paymentMethodText}>{tr('💵 เงินสด', '💵 Cash')}</Text>
+              ) : (
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                  <BankLogo bankId="PROMPTPAY" size={18} style={{ borderRadius: 9 }} />
+                  <Text style={styles.paymentMethodText}>{tr('พร้อมเพย์ QR', 'PromptPay QR')}</Text>
+                </View>
+              )}
+            </View>
             <Text
               style={[
                 styles.paymentStatusBadge,

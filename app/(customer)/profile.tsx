@@ -25,6 +25,7 @@ import {
   type Address,
 } from '../../src/services/addressService';
 import { GiftBox3DSvg, CleanLineIcon, DumriCoin3DSvg } from '../../src/components/CustomerGrabIcons';
+import { BankLogo } from '../../src/components/BankLogo';
 import { CustomerGoogleMapPinPicker } from '../../src/components/CustomerGoogleMapPinPicker';
 import {
   DumriCoinService,
@@ -871,7 +872,7 @@ export default function CustomerProfileScreen() {
 
             <View style={styles.addressCard}>
               <View style={{ marginRight: 12 }}>
-                <CleanLineIcon name="wallet" size={24} color="#111827" />
+                <BankLogo bankId="PROMPTPAY" size={32} style={{ borderRadius: 16 }} />
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={styles.addressLabel}>

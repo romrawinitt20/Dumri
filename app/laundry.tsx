@@ -27,6 +27,7 @@ import {
 } from '../src/utils/laundryPricing';
 import { CompactSelectDropdown, type SelectOption } from '../src/components/CompactSelectDropdown';
 import { ServiceTileSvgIcon } from '../src/components/CustomerGrabIcons';
+import { BankLogo } from '../src/components/BankLogo';
 import { TabIcon } from '../src/components/TabIcon';
 import { useSafeSheetPadding } from '../src/hooks/useSafeSheetPadding';
 import { useFeatureFlag } from '../src/hooks/useFeatureFlag';
@@ -667,14 +668,17 @@ export default function LaundryOrderCreateScreen() {
 
               <View style={styles.billDivider} />
               <View style={styles.rowBetween}>
-                <View>
+                <View style={{ flex: 1, marginRight: 8 }}>
                   <Text style={styles.totalLabel}>{tr('ยอดประเมินรวม', 'Estimated Total')}</Text>
-                  <Text style={styles.mutedSmall}>
-                    {tr(
-                      'ยังไม่จ่ายตอนนี้ • ชำระ PromptPay QR 100% หลังคนซักเช็กถังจริง',
-                      'Pay ฿0 now • PromptPay QR after washer verifies actual weight'
-                    )}
-                  </Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 }}>
+                    <BankLogo bankId="PROMPTPAY" size={18} style={{ borderRadius: 9 }} />
+                    <Text style={[styles.mutedSmall, { flex: 1 }]}>
+                      {tr(
+                        'ยังไม่จ่ายตอนนี้ • ชำระ PromptPay QR 100% หลังคนซักเช็กถังจริง',
+                        'Pay ฿0 now • PromptPay QR after washer verifies actual weight'
+                      )}
+                    </Text>
+                  </View>
                 </View>
                 <Text style={styles.totalVal}>฿{quote.totalAmount.toFixed(2)}</Text>
               </View>

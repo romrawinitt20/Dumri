@@ -234,5 +234,21 @@ assert(
   'Admin Ledger includes dedicated rider_bonus sub-tab to review and settle month-end rider bonus payouts'
 );
 
+// 13. All QR payment selectors/headers display official PromptPay icon (<BankLogo bankId="PROMPTPAY" ... />)
+const rideSrc = readRel('app/ride.tsx');
+const martSrc = readRel('app/mart.tsx');
+const laundrySrc = readRel('app/laundry.tsx');
+const custProfileSrc = readRel('app/(customer)/profile.tsx');
+assert(
+  checkoutSrc.includes('bankId="PROMPTPAY"') &&
+    !checkoutSrc.includes('👛 ชำระผ่านระบบ') &&
+    orderScreenSrc.includes('bankId="PROMPTPAY"') &&
+    rideSrc.includes('bankId="PROMPTPAY"') &&
+    martSrc.includes('bankId="PROMPTPAY"') &&
+    laundrySrc.includes('bankId="PROMPTPAY"') &&
+    custProfileSrc.includes('bankId="PROMPTPAY"'),
+  'All QR payment option selectors across Checkout, Order, Ride/Express, Mart, Laundry, and Customer Profile display official PromptPay icon'
+);
+
 console.log(`\nSUMMARY: ${passed} passed, ${failed} failed`);
 process.exit(failed > 0 ? 1 : 0);

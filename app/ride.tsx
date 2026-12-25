@@ -28,6 +28,7 @@ import { PlatformSettingsService } from '../src/services/platformSettingsService
 import { PlatformSecurityGuard } from '../src/services/platformSecurityGuard';
 import { calculateDistanceKm, LAUNCH_HUB_COORDINATES } from '../src/utils/pricing';
 import { PromptPayQRCodeCard } from '../src/components/PromptPayQRCodeCard';
+import { BankLogo } from '../src/components/BankLogo';
 import { PromptPaySlipUploader, SlipStatusBanner } from '../src/components/PromptPaySlipUploader';
 import { SlipAutoVerifyService } from '../src/services/slipAutoVerifyService';
 import { callPhoneNumber } from '../src/utils/phoneCall';
@@ -3519,7 +3520,11 @@ export default function CustomerRideScreen() {
                   activeOpacity={0.85}
                 >
                   <View style={styles.paymentCardHeader}>
-                    <Text style={styles.paymentCardEmoji}>📱</Text>
+                    <BankLogo
+                      bankId="PROMPTPAY"
+                      size={24}
+                      style={{ borderRadius: 12, marginRight: 6 }}
+                    />
                     <Text
                       style={[
                         styles.paymentCardTitle,
@@ -3726,7 +3731,12 @@ export default function CustomerRideScreen() {
           <View style={[styles.modalCard, { maxHeight: '90%', paddingBottom: sheetBottomPad }]}>
             <View style={styles.modalHeaderRow}>
               <View style={{ flex: 1 }}>
-                <Text style={styles.modalTitle}>{tr('📱 ชำระผ่านระบบ (พร้อมเพย์ QR)', '📱 Pay via PromptPay QR')}</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  <BankLogo bankId="PROMPTPAY" size={26} style={{ borderRadius: 13 }} />
+                  <Text style={styles.modalTitle}>
+                    {tr('ชำระผ่านระบบ (พร้อมเพย์ QR)', 'Pay via PromptPay QR')}
+                  </Text>
+                </View>
                 <Text style={{ fontSize: 12, color: '#6B7280', marginTop: 2 }}>
                   {tr('กรุณาสแกนชำระเงินและแนบสลิปเพื่อให้ระบบตรวจอัตโนมัติและยืนยันคำสั่งซื้อ', 'Scan QR and attach your transfer slip for automatic verification')}
                 </Text>

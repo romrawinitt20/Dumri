@@ -27,6 +27,7 @@ import { CleanLineIcon, ServiceTileSvgIcon } from '../src/components/CustomerGra
 import { CompactSelectDropdown, type SelectOption } from '../src/components/CompactSelectDropdown';
 import { CustomerGoogleMapPinPicker } from '../src/components/CustomerGoogleMapPinPicker';
 import { PromptPayQRCodeCard } from '../src/components/PromptPayQRCodeCard';
+import { BankLogo } from '../src/components/BankLogo';
 import { PromptPaySlipUploader, SlipStatusBanner } from '../src/components/PromptPaySlipUploader';
 import { pickSlipImageAsset, prepareSlipPayload } from '../src/utils/slipImageHelper';
 import {
@@ -1542,9 +1543,12 @@ export default function CustomerMartScreen() {
                 }}
                 onPress={() => setPaymentMethod('promptpay')}
               >
-                <Text style={{ fontSize: 13.5, fontWeight: '700', color: '#111827' }}>
-                  {tr('📱 พร้อมเพย์ QR', '📱 PromptPay QR')}
-                </Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+                  <BankLogo bankId="PROMPTPAY" size={22} style={{ borderRadius: 11 }} />
+                  <Text style={{ fontSize: 13.5, fontWeight: '700', color: '#111827', flexShrink: 1 }}>
+                    {tr('พร้อมเพย์ QR', 'PromptPay QR')}
+                  </Text>
+                </View>
                 <Text style={{ fontSize: 11, color: '#6B7280', marginTop: 2 }}>
                   {tr('สแกนจ่ายในแอป', 'Scan QR in app')}
                 </Text>
@@ -1589,10 +1593,14 @@ export default function CustomerMartScreen() {
                   borderWidth: 1,
                   borderColor: '#FDE68A',
                   padding: 9,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 8,
                 }}
               >
-                <Text style={{ fontSize: 11.5, color: '#92400E', ...makeFontStyle('700') }}>
-                  {tr('📱 กดยืนยันด้านล่างเพื่อรับ QR พร้อมเพย์และแนบสลิป', '📱 Tap confirm below to get PromptPay QR and upload slip')}
+                <BankLogo bankId="PROMPTPAY" size={20} style={{ borderRadius: 10 }} />
+                <Text style={{ fontSize: 11.5, color: '#92400E', flex: 1, ...makeFontStyle('700') }}>
+                  {tr('กดยืนยันด้านล่างเพื่อรับ QR พร้อมเพย์และแนบสลิป', 'Tap confirm below to get PromptPay QR and upload slip')}
                 </Text>
               </View>
             )}

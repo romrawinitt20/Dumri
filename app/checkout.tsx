@@ -58,6 +58,7 @@ import {
   type MerchantVatConfig,
 } from '../src/utils/vat';
 import { CleanLineIcon, ServiceTileSvgIcon } from '../src/components/CustomerGrabIcons';
+import { BankLogo } from '../src/components/BankLogo';
 import { CustomerGoogleMapPinPicker } from '../src/components/CustomerGoogleMapPinPicker';
 import { CompactSelectDropdown } from '../src/components/CompactSelectDropdown';
 import {
@@ -1209,16 +1210,28 @@ export default function CustomerCheckoutScreen() {
           }}
           activeOpacity={0.85}
         >
-          <View style={[styles.leftIconCircle, { backgroundColor: '#FEF08A' }]}>
-            <CleanLineIcon name="wallet" size={22} color="#111827" />
+          <View
+            style={[
+              styles.leftIconCircle,
+              {
+                backgroundColor:
+                  isPickup || paymentMethod !== 'cash' ? '#EFF6FF' : '#DCFCE7',
+              },
+            ]}
+          >
+            {isPickup || paymentMethod !== 'cash' ? (
+              <BankLogo bankId="PROMPTPAY" size={38} style={{ borderRadius: 19 }} />
+            ) : (
+              <Text style={{ fontSize: 20 }}>💵</Text>
+            )}
           </View>
           <View style={styles.optionMiddle}>
             <Text style={styles.optionPrimaryTitle}>
               {isPickup
-                ? tr('👛 ชำระผ่านระบบ (พร้อมเพย์ QR / วอลเล็ท) • บังคับรับที่ร้าน', '👛 PromptPay QR (In-app) • Required for Pick-up')
+                ? tr('ชำระผ่านระบบ (พร้อมเพย์ QR) • บังคับรับที่ร้าน', 'PromptPay QR (In-app) • Required for Pick-up')
                 : paymentMethod === 'cash'
                 ? tr('💵 จ่ายตรงที่ไรเดอร์ (เงินสด / สแกนคนขับ)', '💵 Cash on Delivery (Pay Rider)')
-                : tr('👛 ชำระผ่านระบบ (พร้อมเพย์ QR / วอลเล็ท)', '👛 PromptPay QR (In-app Transfer)')}
+                : tr('ชำระผ่านระบบ (พร้อมเพย์ QR)', 'PromptPay QR (In-app Transfer)')}
             </Text>
             <Text style={styles.optionSubText}>
               {isPickup
@@ -1719,10 +1732,13 @@ export default function CustomerCheckoutScreen() {
                 setShowPaymentModal(false);
               }}
             >
-              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                <Text style={styles.modalOptionTitle}>
-                  {tr('👛 ชำระผ่านระบบ (พร้อมเพย์ QR / วอลเล็ท)', '👛 PromptPay QR (In-app Transfer)')}
-                </Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
+                  <BankLogo bankId="PROMPTPAY" size={30} style={{ borderRadius: 15 }} />
+                  <Text style={[styles.modalOptionTitle, { flex: 1 }]}>
+                    {tr('ชำระผ่านระบบ (พร้อมเพย์ QR)', 'PromptPay QR (In-app Transfer)')}
+                  </Text>
+                </View>
                 <View style={[styles.recommendedBadge, isPickup && { backgroundColor: '#FACC15' }]}>
                   <Text style={[styles.recommendedBadgeText, isPickup && { color: '#111827' }]}>
                     {isPickup ? tr('บังคับสำหรับรับที่ร้าน', 'Required for Pick-up') : tr('แนะนำ', 'Recommended')}
