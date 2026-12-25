@@ -112,55 +112,65 @@ function parseBangkokTimestampMs(transTimestamp?: string | null, transDate?: str
   return null;
 }
 
-function matchesMaskedReceiverAccount(expectedDigitsRaw: string, candidateRawList: Array<string | null | undefined>): boolean {
-  const expectedDigits = expectedDigitsRaw.replace(/[^0-9]/g, "");
-  if (expectedDigits.length < 4) return false;
+function matchesMaskedReceiverAccount(
+  expectedDigitsRaw: string,
+  candidateRawList: Array<string | null | undefined>
+): boolean {
+  const rawExpected = String(expectedDigitsRaw || "").replace(/[^0-9]/g, "");
+  if (rawExpected.length < 4) return false;
+
+  const expectedVariants = new Set<string>([rawExpected]);
+  if (rawExpected.length === 10 && rawExpected.startsWith("0")) {
+    expectedVariants.add(`66${rawExpected.slice(1)}`);
+    expectedVariants.add(`0066${rawExpected.slice(1)}`);
+  } else if (rawExpected.length === 11 && rawExpected.startsWith("66")) {
+    expectedVariants.add(`0${rawExpected.slice(2)}`);
+    expectedVariants.add(`00${rawExpected}`);
+  } else if (rawExpected.length === 13 && rawExpected.startsWith("0066")) {
+    expectedVariants.add(`0${rawExpected.slice(4)}`);
+    expectedVariants.add(rawExpected.slice(2));
+  }
 
   for (const rawItem of candidateRawList) {
     const cleaned = String(rawItem || "").replace(/[\s-]/g, "");
     if (!cleaned) continue;
 
-    // 1. Exact masked-position match when lengths align (e.g. "08xxxx1234" vs "0815551234" or "xxxxx1234x" vs "1234512349")
-    if (cleaned.length === expectedDigits.length && /^[0-9xX*]+$/.test(cleaned)) {
-      let visibleCount = 0;
-      let allMatch = true;
-      for (let i = 0; i < cleaned.length; i++) {
-        const ch = cleaned[i];
-        if (ch >= "0" && ch <= "9") {
-          visibleCount++;
-          if (ch !== expectedDigits[i]) {
-            allMatch = false;
-            break;
+    if (/[xX*]/.test(cleaned)) {
+      if (!/^[0-9xX*]+$/.test(cleaned)) continue;
+      for (const exp of expectedVariants) {
+        if (cleaned.length === exp.length) {
+          let visibleCount = 0;
+          let allMatch = true;
+          for (let i = 0; i < cleaned.length; i++) {
+            const ch = cleaned[i];
+            if (ch >= "0" && ch <= "9") {
+              visibleCount++;
+              if (ch !== exp[i]) {
+                allMatch = false;
+                break;
+              }
+            }
           }
+          if (allMatch && visibleCount >= 4) return true;
+        }
+        if (cleaned.length < exp.length && /^[xX*]+[0-9]{4,}$/.test(cleaned)) {
+          const tailDigits = cleaned.replace(/^[xX*]+/, "");
+          if (tailDigits.length >= 4 && exp.endsWith(tailDigits)) return true;
+        }
+        if (exp.length <= 6 && /^[xX*]+[0-9]{4,}$/.test(cleaned)) {
+          const tailDigits = cleaned.replace(/^[xX*]+/, "");
+          if (tailDigits === exp) return true;
         }
       }
-      if (allMatch && visibleCount >= 4) return true;
+      continue;
     }
 
-    // 2. Direct substring match (handles founder setting last 4+ digits like "1234" OR full digits when unmasked)
-    const digitsOnly = cleaned.replace(/[^0-9]/g, "");
-    if (digitsOnly.length >= 4) {
-      if (expectedDigits.includes(digitsOnly) || digitsOnly.includes(expectedDigits)) {
-        return true;
+    if (/^[0-9]+$/.test(cleaned) && cleaned.length >= 4) {
+      for (const exp of expectedVariants) {
+        if (cleaned === exp) return true;
+        if (exp.length <= 6 && cleaned.endsWith(exp)) return true;
+        if (cleaned.length <= 6 && exp.endsWith(cleaned)) return true;
       }
-    }
-
-    // 3. Ordered digit-group match for masked formats of different lengths (e.g. "xxxx1234" vs full 10-digit account)
-    const groups = cleaned.split(/[^0-9]+/).filter((g) => g.length >= 2);
-    if (groups.length > 0) {
-      let cursor = 0;
-      let matchedTotalDigits = 0;
-      let allGroupsInOrder = true;
-      for (const g of groups) {
-        const idx = expectedDigits.indexOf(g, cursor);
-        if (idx === -1) {
-          allGroupsInOrder = false;
-          break;
-        }
-        cursor = idx + g.length;
-        matchedTotalDigits += g.length;
-      }
-      if (allGroupsInOrder && matchedTotalDigits >= 4) return true;
     }
   }
   return false;
@@ -885,24 +895,33 @@ Deno.serve(async (req: Request) => {
       reason: "ยังไม่ได้ตั้งค่า SLIPOK_BRANCH_ID / SLIPOK_API_KEY ใน Supabase Secrets — ส่งให้แอดมินตรวจสอบ",
     };
 
-    let effectiveSlipHash: string | null = slipHash || null;
+    let effectiveSlipHash: string | null = null;
     let downloadedStorageBlob: Blob | null = null;
     let downloadedFileName = "slip.jpg";
+    let normalizedStorageSlipPath = "";
+    if (slipUrl && !slipUrl.startsWith("data:") && !slipUrl.startsWith("blob:") && !slipUrl.includes("..")) {
+      const normalizedSupabasePrefix = supabaseUrl.replace(/\/+$/, "");
+      if (slipUrl.startsWith(`${normalizedSupabasePrefix}/storage/v1/object/`)) {
+        const m = slipUrl.match(/\/storage\/v1\/object\/(?:public|sign|authenticated)\/payment-slips\/([^?]+)/);
+        if (m) {
+          try {
+            normalizedStorageSlipPath = decodeURIComponent(m[1]).replace(/^\/+/, "");
+          } catch {}
+        }
+      } else if (!slipUrl.startsWith("http://") && !slipUrl.startsWith("https://") && !slipUrl.startsWith("/") && !slipUrl.startsWith("file:")) {
+        normalizedStorageSlipPath = slipUrl.split("?")[0].replace(/^\/+/, "");
+      }
+    }
 
-    if (
-      !decodedInlineImage &&
-      !qrPayload &&
-      slipUrl &&
-      !slipUrl.startsWith("data:") &&
-      !slipUrl.startsWith("blob:") &&
-      !slipUrl.startsWith("http://") &&
-      !slipUrl.startsWith("https://") &&
-      !slipUrl.startsWith("/") &&
-      !slipUrl.includes("..")
-    ) {
+    if (!decodedInlineImage && normalizedStorageSlipPath && !normalizedStorageSlipPath.includes("..")) {
       // Strict tenant ownership check: caller may ONLY download slips inside their own user folder (prevents cross-tenant IDOR)
       const ownSlipRegex = new RegExp(`^${dbUser.id}/[a-zA-Z0-9_-]+/[^/\\\\]+$`);
-      if (!isSuperAdmin && (!slipUrl.startsWith(`${dbUser.id}/`) || !ownSlipRegex.test(slipUrl))) {
+      const ownFlatRegex = new RegExp(`^${dbUser.id}/[^/\\\\]+$`);
+      if (
+        !isSuperAdmin &&
+        (!normalizedStorageSlipPath.startsWith(`${dbUser.id}/`) ||
+          (!ownSlipRegex.test(normalizedStorageSlipPath) && !ownFlatRegex.test(normalizedStorageSlipPath)))
+      ) {
         return json(
           {
             ok: false,
@@ -913,10 +932,10 @@ Deno.serve(async (req: Request) => {
           403
         );
       }
-      const { data: downloaded } = await adminClient.storage.from("payment-slips").download(slipUrl);
+      const { data: downloaded } = await adminClient.storage.from("payment-slips").download(normalizedStorageSlipPath);
       if (downloaded) {
         downloadedStorageBlob = downloaded;
-        const lowerSlip = slipUrl.toLowerCase();
+        const lowerSlip = normalizedStorageSlipPath.toLowerCase();
         downloadedFileName = lowerSlip.endsWith(".png")
           ? "slip.png"
           : lowerSlip.endsWith(".webp")
@@ -926,6 +945,15 @@ Deno.serve(async (req: Request) => {
     }
 
     const activeImageBlob: Blob | null = decodedInlineImage?.blob || downloadedStorageBlob;
+    if (!isTestOnly && !activeImageBlob) {
+      return json({
+        ok: true,
+        mode: "pending_admin_review",
+        provider: "none",
+        transRef: preParsedTransRef,
+        reason: "ไม่พบไฟล์รูปภาพสลิปต้นฉบับสำหรับคำนวณลายนิ้วมือดิจิทัล (SHA-256) — ส่งให้แอดมินตรวจสอบ",
+      });
+    }
     if (activeImageBlob) {
       const digestBuf = await crypto.subtle.digest("SHA-256", await activeImageBlob.arrayBuffer());
       effectiveSlipHash = Array.from(new Uint8Array(digestBuf))
@@ -1088,10 +1116,19 @@ Deno.serve(async (req: Request) => {
         ];
         const recvNames = `${providerResult.receiverDisplayName || ""} ${providerResult.receiverName || ""}`.toLowerCase();
         const acctOk = expectedAcctDigits.length >= 4 && matchesMaskedReceiverAccount(expectedAcctDigits, candidateAccounts);
-        const nameOk = expectedNameHint.length >= 2 && recvNames.includes(expectedNameHint);
+        const nameTokens = expectedNameHint
+          .replace(/^(นาย|นางสาว|นาง|น\.ส\.|บริษัท|บจก\.|หจก\.|mr\.|mrs\.|ms\.)\s*/i, "")
+          .split(/\s+/)
+          .map((t) => t.trim())
+          .filter((t) => t.length >= 2);
+        const nameOk =
+          expectedNameHint.length >= 2 &&
+          (recvNames.includes(expectedNameHint) ||
+            (nameTokens.length > 0 && nameTokens.some((tok) => recvNames.includes(tok))));
+        const bothSameThaiScript = /[ก-๙]/.test(expectedNameHint) && /[ก-๙]/.test(recvNames);
         const receiverValid =
           expectedAcctDigits.length >= 4 && expectedNameHint.length >= 2
-            ? (acctOk || (candidateAccounts.every((c) => !c.trim()) && nameOk))
+            ? ((acctOk && (!bothSameThaiScript || nameOk)) || (candidateAccounts.every((c) => !c.trim()) && nameOk))
             : (acctOk || nameOk);
         if (!receiverValid) {
           return json(
@@ -1207,57 +1244,14 @@ Deno.serve(async (req: Request) => {
       const nowIso = new Date().toISOString();
 
       if (!isTestOnly && !isStandaloneFlow && order) {
-        const authoritativeMethod = String(order.payment_method || "promptpay");
-        const { error: payInsErr } = await adminClient.from("payments").insert({
-          order_id: order.id,
-          method: authoritativeMethod,
-          amount: actualAmount,
-          status: "paid",
-          slip_url: slipUrl || `inline/${order.id}/${Date.now()}.jpg`,
-          slip_hash: effectiveSlipHash,
-          bank_trans_ref: bankTransRef || null,
-          verified_provider: providerResult.provider,
-          verified_at: nowIso,
-          paid_at: nowIso,
-          payment_part: "full",
-        });
-
-        if (payInsErr) {
-          if (payInsErr.code === "23505") {
-            return json(
-              {
-                ok: false,
-                mode: "rejected",
-                code: "UNIQUE_VIOLATION",
-                error: "ตรวจพบการใช้สลิปซ้ำกับคำสั่งซื้ออื่นในฐานข้อมูล ระบบปฏิเสธเพื่อป้องกันการโอนซ้ำ",
-              },
-              409
-            );
-          }
-          return json({ ok: false, mode: "pending_admin_review", reason: payInsErr.message }, 200);
-        }
-
-        const nextStatus = order.status === "pending_payment" ? "placed" : order.status;
-        const { data: updatedOrd, error: orderUpdErr } = await adminClient
+        const { data: liveOrdCheck } = await adminClient
           .from("orders")
-          .update({ payment_status: "paid", status: nextStatus })
+          .select("id")
           .eq("id", order.id)
           .in("status", ["pending_payment", "placed"])
           .neq("payment_status", "paid")
-          .select("id")
           .maybeSingle();
-
-        if (orderUpdErr) {
-          return json(
-            {
-              ok: false,
-              mode: "pending_admin_review",
-              reason: `บันทึกการชำระแล้ว แต่ปรับสถานะออเดอร์ไม่สำเร็จ: ${orderUpdErr.message}`,
-            },
-            200
-          );
-        }
-        if (!updatedOrd) {
+        if (!liveOrdCheck) {
           return json(
             {
               ok: false,
@@ -1269,46 +1263,70 @@ Deno.serve(async (req: Request) => {
           );
         }
 
-        // Note: UPDATE orders (pending_payment -> placed, paid) above already triggers
-        // trg_orders_notify_events Case A (merchant_new_order_paid) for the merchant.
-        // Only insert the targeted Customer payment confirmation notification here (zero duplicates).
-        const notifRows: Record<string, unknown>[] = [
-          {
-            user_id: order.customer_id,
-            type: "payment",
-            title: "✅ ยืนยันการชำระเงินอัตโนมัติสำเร็จ",
-            body: `ระบบตรวจสลิปกับธนาคารเรียบร้อยแล้ว (฿${actualAmount.toFixed(2)})`,
-            order_id: order.id,
-            data: {
-              event: "payment_approved",
-              order_id: order.id,
-              order_no: order.order_no,
-              target_app_variant: "customer",
-            },
-          },
-        ];
-        await adminClient.from("notifications").insert(notifRows);
-      } else if (!isTestOnly) {
-        // Record standalone Ride/Express slip in server-side anti-replay ledger
-        const { error: standaloneInsErr } = await adminClient.from("verified_standalone_slips").insert({
-          order_ref: orderRef || `QR-${Date.now()}`,
-          service_type: serviceType,
-          amount: actualAmount,
-          slip_hash: effectiveSlipHash,
-          bank_trans_ref: bankTransRef || null,
-          verified_provider: providerResult.provider,
-          customer_user_id: dbUser?.id || null,
-          verified_at: nowIso,
+        const authoritativeMethod = String(order.payment_method || "promptpay");
+        // Atomic advisory-locked payment persistence (emits payment_approved notif with target_app_variant: "customer", no duplicate manual merchant notif)
+        const { data: rpcRes, error: rpcErr } = await adminClient.rpc("fn_service_record_auto_verified_payment", {
+          p_order_id: order.id,
+          p_method: authoritativeMethod,
+          p_amount: actualAmount,
+          p_slip_url: normalizedStorageSlipPath || slipUrl || `inline/${order.id}/${Date.now()}.jpg`,
+          p_slip_hash: effectiveSlipHash,
+          p_bank_trans_ref: bankTransRef || null,
+          p_verified_provider: providerResult.provider,
         });
 
-        if (standaloneInsErr) {
-          if (standaloneInsErr.code === "23505") {
+        if (rpcErr || !rpcRes?.ok) {
+          const errMsg = String(rpcRes?.error || rpcErr?.message || "");
+          const errCode = String(rpcRes?.code || rpcErr?.code || "");
+          if (errCode === "23505" || errCode === "UNIQUE_VIOLATION" || /สลิปซ้ำ|ถูกใช้/i.test(errMsg)) {
             return json(
               {
                 ok: false,
                 mode: "rejected",
                 code: "UNIQUE_VIOLATION",
-                error: "ตรวจพบการใช้สลิปซ้ำกับรายการอื่นในฐานข้อมูล ระบบปฏิเสธเพื่อป้องกันการโอนซ้ำ",
+                error: errMsg || "ตรวจพบการใช้สลิปซ้ำกับคำสั่งซื้ออื่นในฐานข้อมูล ระบบปฏิเสธเพื่อป้องกันการโอนซ้ำ",
+              },
+              409
+            );
+          }
+          if (errCode === "ORDER_STATE_CONFLICT") {
+            return json(
+              {
+                ok: false,
+                mode: "rejected",
+                code: "ORDER_STATE_CONFLICT",
+                error: errMsg || "สถานะออเดอร์เปลี่ยนแปลงระหว่างตรวจสลิป (อาจถูกยกเลิกหรือชำระเงินไปแล้ว)",
+              },
+              409
+            );
+          }
+          return json({ ok: false, mode: "pending_admin_review", reason: errMsg || "บันทึกการชำระไม่สำเร็จ" }, 200);
+        }
+      } else if (!isTestOnly) {
+        // Record standalone Ride/Express/Laundry slip via transactional advisory-locked anti-replay RPC
+        const { data: standaloneRes, error: standaloneErr } = await adminClient.rpc(
+          "fn_service_record_standalone_slip",
+          {
+            p_order_ref: orderRef || `QR-${Date.now()}`,
+            p_service_type: serviceType,
+            p_amount: actualAmount,
+            p_slip_hash: effectiveSlipHash,
+            p_bank_trans_ref: bankTransRef || null,
+            p_verified_provider: providerResult.provider,
+            p_customer_user_id: dbUser?.id || null,
+          }
+        );
+
+        if (standaloneErr || !standaloneRes?.ok) {
+          const errMsg = String(standaloneRes?.error || standaloneErr?.message || "");
+          const errCode = String(standaloneRes?.code || standaloneErr?.code || "");
+          if (errCode === "23505" || errCode === "UNIQUE_VIOLATION" || /สลิปซ้ำ|ถูกใช้/i.test(errMsg)) {
+            return json(
+              {
+                ok: false,
+                mode: "rejected",
+                code: "UNIQUE_VIOLATION",
+                error: errMsg || "ตรวจพบการใช้สลิปซ้ำกับรายการอื่นในฐานข้อมูล ระบบปฏิเสธเพื่อป้องกันการโอนซ้ำ",
               },
               409
             );

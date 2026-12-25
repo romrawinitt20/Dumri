@@ -142,6 +142,7 @@ export const DEFAULT_OWNER_PERSONAL_BANK: OwnerPersonalBankConfig = {
 };
 
 const lastResolvedAdminByUserId = new Map<number, AdminAccountRecord>();
+let ownerBankMemoryCache: OwnerPersonalBankConfig | null = null;
 
 function mapDbAdminRow(row: any): AdminAccountRecord | null {
   if (!row || !row.user_id) return null;
@@ -441,17 +442,17 @@ export class AdminManagementService {
           updated_at: String((data as any).updated_at || new Date().toISOString()),
           updated_by_name: String((data as any).updated_by_name || 'เจ้าของระบบ (Super Admin)'),
         };
-        await AsyncStorage.setItem(STORAGE_KEY_OWNER_BANK_CACHE, JSON.stringify(cfg)).catch(() => {});
+        ownerBankMemoryCache = cfg;
+        await AsyncStorage.removeItem(STORAGE_KEY_OWNER_BANK_CACHE).catch(() => {});
         return cfg;
       }
     } catch (err) {
       console.warn('[AdminManagementService] getOwnerBankConfig live fetch note:', err);
     }
 
-    try {
-      const raw = await AsyncStorage.getItem(STORAGE_KEY_OWNER_BANK_CACHE);
-      if (raw) return JSON.parse(raw);
-    } catch {}
+    if (ownerBankMemoryCache) {
+      return ownerBankMemoryCache;
+    }
     return DEFAULT_OWNER_PERSONAL_BANK;
   }
 
@@ -502,7 +503,8 @@ export class AdminManagementService {
       updated_by_name: String((data as any)?.updated_by_name || actor.full_name),
     };
 
-    await AsyncStorage.setItem(STORAGE_KEY_OWNER_BANK_CACHE, JSON.stringify(saved)).catch(() => {});
+    ownerBankMemoryCache = saved;
+    await AsyncStorage.removeItem(STORAGE_KEY_OWNER_BANK_CACHE).catch(() => {});
     this.notifyChange();
     return saved;
   }
@@ -571,6 +573,8 @@ export class AdminManagementService {
 
   static clearResolvedAdminCache(): void {
     lastResolvedAdminByUserId.clear();
+    ownerBankMemoryCache = null;
+    AsyncStorage.removeItem(STORAGE_KEY_OWNER_BANK_CACHE).catch(() => {});
   }
 
   /**

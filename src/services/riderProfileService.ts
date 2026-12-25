@@ -290,10 +290,15 @@ export class RiderProfileService {
   private static async mapDbChangeRow(row: any): Promise<RiderProfileChangeRequest> {
     const cd = row?.current_data && typeof row.current_data === 'object' ? row.current_data : {};
     const rd = row?.requested_data && typeof row.requested_data === 'object' ? row.requested_data : {};
+    const partnerOwnerId = Number(row?.partner_user_id || 0) || null;
     const resolveOptionalKyc = async (raw?: string | null) => {
       if (!raw) return null;
-      const signed = await StorageUploadService.resolveKycPhotoUrl(String(raw), 3600);
-      return signed || String(raw);
+      const signed = await StorageUploadService.resolveKycPhotoUrl(
+        String(raw),
+        3600,
+        partnerOwnerId
+      );
+      return signed || null;
     };
     const [resolvedLicensePhoto, resolvedVehiclePhoto, resolvedSupportPhoto] = await Promise.all([
       resolveOptionalKyc(rd.driver_license_photo_url),
@@ -463,7 +468,9 @@ export class RiderProfileService {
         ? rawUri.trim()
         : extractOwnKycStoragePath(rawUri, riderId);
       if (existing) return existing;
-      if (/^https?:\/\//i.test(rawUri)) return rawUri;
+      if (/^https?:\/\//i.test(rawUri)) {
+        throw new Error('กรุณาเลือกรูปถ่ายเอกสารจากเครื่องของคุณเพื่ออัปโหลดเข้าสู่ระบบ');
+      }
       if (hasLiveSession) {
         const uploaded = await StorageUploadService.uploadKycDocument(riderId, kind, rawUri);
         return uploaded.path;

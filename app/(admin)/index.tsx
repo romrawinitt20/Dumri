@@ -888,46 +888,34 @@ export default function AdminDashboardScreen() {
     modalScrollRef.current?.scrollTo({ y: 0, animated: true });
   };
 
-  // Listen for actions originating inside the map iframe (e.g. click "ส่งข้อความ" inside marker popup)
-  useEffect(() => {
-    if (Platform.OS !== 'web' || typeof window === 'undefined') return;
-    const handleWindowMessage = (event: MessageEvent) => {
-      if (!event.data) return;
-      if (event.data.type === 'OPEN_MESSAGE' && event.data.riderId) {
-        const targetRider = riders.find((r) => r.id === event.data.riderId);
+  const fleetMapRef = React.useRef<any>(null);
+
+  const handleFleetMapMessage = React.useCallback(
+    (msgData: any) => {
+      if (!msgData || typeof msgData !== 'object') return;
+      if (msgData.type === 'OPEN_MESSAGE' && msgData.riderId) {
+        const targetRider = riders.find((r) => r.id === msgData.riderId);
         if (targetRider) {
           handleOpenMessageModal(targetRider);
         }
-      } else if (event.data.type === 'MAP_READY') {
-        const iframe = document.getElementById('fleet-map-iframe') as HTMLIFrameElement;
-        if (iframe && iframe.contentWindow) {
-          iframe.contentWindow.postMessage(
-            {
-              type: 'SET_TAB_FILTER',
-              tab: mapTab,
-              fit: !focusTarget,
-            },
-            '*'
-          );
-          if (focusTarget) {
-            iframe.contentWindow.postMessage(
-              {
-                type: 'FOCUS_MARKER',
-                targetType: focusTarget.type,
-                targetId: focusTarget.id,
-                zoom: focusTarget.zoom || 16,
-              },
-              '*'
-            );
-          }
+      } else if (msgData.type === 'MAP_READY') {
+        fleetMapRef.current?.postMessage?.({
+          type: 'SET_TAB_FILTER',
+          tab: mapTab,
+          fit: !focusTarget,
+        });
+        if (focusTarget) {
+          fleetMapRef.current?.postMessage?.({
+            type: 'FOCUS_MARKER',
+            targetType: focusTarget.type,
+            targetId: focusTarget.id,
+            zoom: focusTarget.zoom || 16,
+          });
         }
       }
-    };
-    if (Platform.OS === 'web' && typeof window !== 'undefined') {
-      window.addEventListener('message', handleWindowMessage);
-      return () => window.removeEventListener('message', handleWindowMessage);
-    }
-  }, [riders, focusTarget, mapTab]);
+    },
+    [riders, focusTarget, mapTab]
+  );
 
   const activeLat =
     focusTarget?.type === 'shop' && selectedShop
@@ -1746,8 +1734,10 @@ export default function AdminDashboardScreen() {
               {/* Embedded Web Map or Native WebView */}
               {mapViewMode === 'multi' ? (
                 <DumriMapWebView
+                  ref={fleetMapRef}
                   title="All Fleet Markers Map"
                   html={multiMarkerHtml}
+                  onMessage={handleFleetMapMessage}
                   style={{ width: '100%', height: 340, borderRadius: 12, overflow: 'hidden' }}
                 />
               ) : (

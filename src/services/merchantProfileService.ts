@@ -594,10 +594,15 @@ export class MerchantProfileService {
   private static async mapDbChangeRow(row: any): Promise<MerchantProfileChangeRequest> {
     const cd = row?.current_data && typeof row.current_data === 'object' ? row.current_data : {};
     const rd = row?.requested_data && typeof row.requested_data === 'object' ? row.requested_data : {};
-    let resolvedSupportUrl: string | null = rd.supporting_photo_url || null;
-    if (resolvedSupportUrl) {
-      const signed = await StorageUploadService.resolveKycPhotoUrl(String(resolvedSupportUrl), 3600);
-      if (signed) resolvedSupportUrl = signed;
+    const partnerOwnerId = Number(row?.partner_user_id || 0) || null;
+    let resolvedSupportUrl: string | null = null;
+    if (rd.supporting_photo_url) {
+      const signed = await StorageUploadService.resolveKycPhotoUrl(
+        String(rd.supporting_photo_url),
+        3600,
+        partnerOwnerId
+      );
+      resolvedSupportUrl = signed || null;
     }
     const resolvedStorefrontUrl: string | null = sanitizeRemoteImageUrl(rd.storefront_photo_url) || null;
     const status =
@@ -709,32 +714,33 @@ export class MerchantProfileService {
         : extractOwnKycStoragePath(input.supportingPhotoUri, merchantId);
       if (existingPath) {
         persistedSupportPhotoPath = existingPath;
-      } else if (/^https?:\/\//i.test(input.supportingPhotoUri)) {
-        persistedSupportPhotoPath = input.supportingPhotoUri;
-      } else if (hasLiveSession) {
+      } else if (hasLiveSession && !/^https?:\/\//i.test(input.supportingPhotoUri)) {
         const uploaded = await StorageUploadService.uploadKycDocument(
           merchantId,
           'merchant_bank_kyc',
           input.supportingPhotoUri
         );
         persistedSupportPhotoPath = uploaded.path;
-      } else {
+      } else if (!/^https?:\/\//i.test(input.supportingPhotoUri)) {
         persistedSupportPhotoPath = input.supportingPhotoUri;
+      } else {
+        throw new Error('กรุณาเลือกรูปถ่ายหลักฐานจากเครื่องของคุณเพื่ออัปโหลดเข้าสู่ระบบ');
       }
     }
 
     let persistedStorefrontPhotoUrl: string | null = null;
     if (input.storefrontPhotoUri) {
-      if (/^https?:\/\//i.test(input.storefrontPhotoUri)) {
-        persistedStorefrontPhotoUrl = input.storefrontPhotoUri;
-      } else if (hasLiveSession) {
+      const safeRemote = sanitizeRemoteImageUrl(input.storefrontPhotoUri);
+      if (safeRemote && /^https?:\/\//i.test(input.storefrontPhotoUri)) {
+        persistedStorefrontPhotoUrl = safeRemote;
+      } else if (hasLiveSession && !/^https?:\/\//i.test(input.storefrontPhotoUri)) {
         const up = await StorageUploadService.uploadMerchantMedia(
           merchantId,
           'storefront',
           input.storefrontPhotoUri
         );
         persistedStorefrontPhotoUrl = up.url;
-      } else {
+      } else if (!/^https?:\/\//i.test(input.storefrontPhotoUri)) {
         persistedStorefrontPhotoUrl = input.storefrontPhotoUri;
       }
     }

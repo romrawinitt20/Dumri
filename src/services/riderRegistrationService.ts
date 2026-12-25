@@ -197,7 +197,9 @@ export class RiderRegistrationService {
       if (extractedKycPath) {
         return extractedKycPath;
       }
-      if (/^https?:\/\//i.test(uri)) return uri;
+      if (/^https?:\/\//i.test(uri)) {
+        throw new Error(`ไม่อนุญาตให้ใช้ลิงก์ภายนอกสำหรับ${labelTh} กรุณาถ่ายภาพหรือเลือกรูปจากเครื่อง`);
+      }
       try {
         const res = await StorageUploadService.uploadKycDocument(userId, kind, uri);
         return res.path;
@@ -409,6 +411,22 @@ export class RiderRegistrationService {
     }
 
     // 2. Save to pending admin queue in AsyncStorage (masked PII & tokenized KYC refs only)
+    const maskBankAccount = (raw: string): string => {
+      const digits = String(raw || '').replace(/[^0-9]/g, '');
+      if (!digits) return '';
+      if (digits.length <= 4) return '*'.repeat(digits.length);
+      return `${'*'.repeat(Math.max(4, digits.length - 4))}${digits.slice(-4)}`;
+    };
+    const maskedBankAccount = maskBankAccount(input.bankAccount.trim());
+    const localRiderProfile: RiderProfile = {
+      ...riderProfile,
+      bank_account: maskedBankAccount,
+    };
+    const localRiderContract = {
+      ...riderContract,
+      bank_account: maskedBankAccount,
+    };
+
     const pendingItem = {
       user_id: userId,
       full_name: input.fullName.trim(),
@@ -419,9 +437,9 @@ export class RiderRegistrationService {
       title: `${input.fullName.trim()} (ไรเดอร์ใหม่)`,
       info: `บัตร ${maskedNationalId} · ${input.vehicleModel || input.vehicleType} (${input.vehiclePlate.trim()}) · โซน ${input.zoneName}`,
       bank_name: input.bankName.trim(),
-      bank_account: input.bankAccount.trim(),
+      bank_account: maskedBankAccount,
       bank_account_name: input.bankAccountName.trim() || null,
-      bank: `${input.bankName.trim()} (${input.bankAccount.trim()})${input.bankAccountName.trim() ? ` · ${input.bankAccountName.trim()}` : ''}`,
+      bank: `${input.bankName.trim()} (${maskedBankAccount})${input.bankAccountName.trim() ? ` · ${input.bankAccountName.trim()}` : ''}`,
       id_card: maskedNationalId,
       vehicle_plate: input.vehiclePlate.trim(),
       vehicle_type: input.vehicleType,
@@ -446,8 +464,8 @@ export class RiderRegistrationService {
       car_photo_url: riderProfile.car_photo_url,
       car_license_no: riderProfile.car_license_no,
       car_license_photo_url: riderProfile.car_license_photo_url,
-      rider_profile: riderProfile,
-      contract: riderContract,
+      rider_profile: localRiderProfile,
+      contract: localRiderContract,
     };
 
     try {
@@ -485,10 +503,10 @@ export class RiderRegistrationService {
         await AsyncStorage.setItem('dumri_rejected_applications', JSON.stringify(filtered));
       }
 
-      // Set active pending profile
+      // Set active pending profile (masked sensitive fields only)
       await AsyncStorage.setItem('dumri_active_profile', JSON.stringify(userProfile));
-      await AsyncStorage.setItem('dumri_rider_contract', JSON.stringify(riderContract));
-      await AsyncStorage.setItem(`dumri_rider_profile_${userId}`, JSON.stringify(riderProfile));
+      await AsyncStorage.setItem('dumri_rider_contract', JSON.stringify(localRiderContract));
+      await AsyncStorage.setItem(`dumri_rider_profile_${userId}`, JSON.stringify(localRiderProfile));
 
       // Save to registered users registry for authentication
       const rawReg = await AsyncStorage.getItem('dumri_registered_users_v1');

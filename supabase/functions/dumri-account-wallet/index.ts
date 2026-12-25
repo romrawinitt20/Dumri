@@ -15,41 +15,59 @@ const json = (body: unknown, status = 200) =>
 
 const fmtNum = (n: number) => Number(n || 0).toLocaleString("en-US", { maximumFractionDigits: 2 });
 
+function normalizeThaiPhoneDigits(raw: unknown): string {
+  const digits = String(raw || "").replace(/[^0-9]/g, "");
+  if (digits.startsWith("66") && digits.length >= 11) {
+    return `0${digits.slice(2)}`;
+  }
+  return digits;
+}
+
 async function signTopupSlipUrl(
   db: ReturnType<typeof createClient>,
   supabaseUrl: string,
-  rawUrlOrPath: unknown
+  rawUrlOrPath: unknown,
+  expectedRiderId?: number | null
 ): Promise<string> {
   const val = String(rawUrlOrPath || "").trim();
-  if (!val || val.startsWith("data:") || val.startsWith("blob:") || val.includes("..")) {
+  if (!val || val.startsWith("data:") || val.startsWith("blob:")) {
     return val;
+  }
+  if (val.includes("..")) {
+    return "";
   }
   let bucket: "payment-slips" | "kyc-documents" | null = null;
   let relPath = "";
   const normalizedPrefix = supabaseUrl.replace(/\/+$/, "");
   if (val.startsWith(`${normalizedPrefix}/storage/v1/object/`)) {
-    const m = val.match(/\/storage\/v1\/object\/(?:public|sign)\/(payment-slips|kyc-documents)\/([^?]+)/);
+    const m = val.match(/\/storage\/v1\/object\/(?:public|sign|authenticated)\/(payment-slips|kyc-documents)\/([^?]+)/);
     if (m) {
       try {
         bucket = m[1] as "payment-slips" | "kyc-documents";
         relPath = decodeURIComponent(m[2]).replace(/^\/+/, "");
       } catch {
-        return val;
+        return "";
       }
     }
   } else if (!/^https?:\/\//i.test(val) && !val.startsWith("/")) {
     bucket = "payment-slips";
     relPath = val.split("?")[0].replace(/^\/+/, "");
+  } else {
+    // Reject external untrusted HTTP/HTTPS URLs
+    return "";
   }
-  if (!bucket || !relPath) return val;
+  if (!bucket || !relPath || relPath.includes("..")) return "";
+  if (expectedRiderId && Number(expectedRiderId) > 0 && !relPath.startsWith(`${Number(expectedRiderId)}/`)) {
+    return "";
+  }
   try {
     const { data, error } = await db.storage.from(bucket).createSignedUrl(relPath, 3600);
     if (!error && data?.signedUrl) return data.signedUrl;
   } catch {}
-  return val;
+  return "";
 }
 
-async function signTopupRows<T extends { slip_url?: string | null }>(
+async function signTopupRows<T extends { slip_url?: string | null; rider_id?: number | null }>(
   db: ReturnType<typeof createClient>,
   supabaseUrl: string,
   rows: T[]
@@ -57,7 +75,7 @@ async function signTopupRows<T extends { slip_url?: string | null }>(
   return Promise.all(
     rows.map(async (r) => ({
       ...r,
-      slip_url: r.slip_url ? await signTopupSlipUrl(db, supabaseUrl, r.slip_url) : r.slip_url,
+      slip_url: r.slip_url ? await signTopupSlipUrl(db, supabaseUrl, r.slip_url, r.rider_id) : r.slip_url,
     }))
   );
 }
@@ -114,46 +132,65 @@ function parseBangkokTimestampMs(transTimestamp?: string | null, transDate?: str
   return null;
 }
 
-function matchesMaskedReceiverAccount(expectedDigitsRaw: string, candidateRawList: Array<string | null | undefined>): boolean {
-  const expectedDigits = expectedDigitsRaw.replace(/[^0-9]/g, "");
-  if (expectedDigits.length < 4) return false;
+function matchesMaskedReceiverAccount(
+  expectedDigitsRaw: string,
+  candidateRawList: Array<string | null | undefined>
+): boolean {
+  const rawExpected = String(expectedDigitsRaw || "").replace(/[^0-9]/g, "");
+  if (rawExpected.length < 4) return false;
+
+  const expectedVariants = new Set<string>([rawExpected]);
+  if (rawExpected.length === 10 && rawExpected.startsWith("0")) {
+    expectedVariants.add(`66${rawExpected.slice(1)}`);
+    expectedVariants.add(`0066${rawExpected.slice(1)}`);
+  } else if (rawExpected.length === 11 && rawExpected.startsWith("66")) {
+    expectedVariants.add(`0${rawExpected.slice(2)}`);
+    expectedVariants.add(`00${rawExpected}`);
+  } else if (rawExpected.length === 13 && rawExpected.startsWith("0066")) {
+    expectedVariants.add(`0${rawExpected.slice(4)}`);
+    expectedVariants.add(rawExpected.slice(2));
+  }
+
   for (const rawItem of candidateRawList) {
     const cleaned = String(rawItem || "").replace(/[\s-]/g, "");
     if (!cleaned) continue;
-    if (cleaned.length === expectedDigits.length && /^[0-9xX*]+$/.test(cleaned)) {
-      let visibleCount = 0;
-      let allMatch = true;
-      for (let i = 0; i < cleaned.length; i++) {
-        const ch = cleaned[i];
-        if (ch >= "0" && ch <= "9") {
-          visibleCount++;
-          if (ch !== expectedDigits[i]) {
-            allMatch = false;
-            break;
+
+    if (/[xX*]/.test(cleaned)) {
+      if (!/^[0-9xX*]+$/.test(cleaned)) continue;
+      for (const exp of expectedVariants) {
+        if (cleaned.length === exp.length) {
+          let visibleCount = 0;
+          let allMatch = true;
+          for (let i = 0; i < cleaned.length; i++) {
+            const ch = cleaned[i];
+            if (ch >= "0" && ch <= "9") {
+              visibleCount++;
+              if (ch !== exp[i]) {
+                allMatch = false;
+                break;
+              }
+            }
           }
+          if (allMatch && visibleCount >= 4) return true;
+        }
+        if (cleaned.length < exp.length && /^[xX*]+[0-9]{4,}$/.test(cleaned)) {
+          const tailDigits = cleaned.replace(/^[xX*]+/, "");
+          if (tailDigits.length >= 4 && exp.endsWith(tailDigits)) return true;
+        }
+        if (exp.length <= 6 && /^[xX*]+[0-9]{4,}$/.test(cleaned)) {
+          const tailDigits = cleaned.replace(/^[xX*]+/, "");
+          if (tailDigits === exp) return true;
         }
       }
-      if (allMatch && visibleCount >= 4) return true;
+      continue;
     }
-    const digitsOnly = cleaned.replace(/[^0-9]/g, "");
-    if (digitsOnly.length >= 4 && (expectedDigits.includes(digitsOnly) || digitsOnly.includes(expectedDigits))) {
-      return true;
-    }
-    const groups = cleaned.split(/[^0-9]+/).filter((g) => g.length >= 2);
-    if (groups.length > 0) {
-      let cursor = 0;
-      let matchedTotalDigits = 0;
-      let allGroupsInOrder = true;
-      for (const g of groups) {
-        const idx = expectedDigits.indexOf(g, cursor);
-        if (idx === -1) {
-          allGroupsInOrder = false;
-          break;
-        }
-        cursor = idx + g.length;
-        matchedTotalDigits += g.length;
+
+    if (/^[0-9]+$/.test(cleaned) && cleaned.length >= 4) {
+      for (const exp of expectedVariants) {
+        if (cleaned === exp) return true;
+        if (exp.length <= 6 && cleaned.endsWith(exp)) return true;
+        if (cleaned.length <= 6 && exp.endsWith(cleaned)) return true;
       }
-      if (allGroupsInOrder && matchedTotalDigits >= 4) return true;
     }
   }
   return false;
@@ -459,21 +496,70 @@ Deno.serve(async (req: Request) => {
       return json({ ok: false, error: "Forbidden: คุณไม่มีสิทธิ์ลบบัญชีนี้" }, 403);
     }
 
-    // Guard 1: Active Orders Check (role-specific)
-    const orderCol = role === "merchant" ? "merchant_id" : role === "rider" ? "rider_id" : "customer_id";
-    const { count: activeOrdersCount } = await db
-      .from("orders")
-      .select("id", { count: "exact", head: true })
-      .eq(orderCol, targetUser.id)
-      .not("status", "in", '("delivered","cancelled","merchant_rejected")');
+    // Guard 0: Ban-Evasion & Fraud-Hold Protection (Rule #26 / PDPA §26(5)(c) legal claims retention)
+    if (!caller.isSuperAdmin) {
+      const normTargetPhone = normalizeThaiPhoneDigits(targetUser.phone);
+      const [custProfRes, bannedPhoneRes] = await Promise.all([
+        role === "customer"
+          ? db.from("customer_profiles").select("is_blacklisted").eq("user_id", targetUser.id).maybeSingle()
+          : Promise.resolve({ data: null }),
+        normTargetPhone.length >= 9
+          ? db
+              .from("banned_phones")
+              .select("is_banned, cash_restricted")
+              .eq("normalized_phone", normTargetPhone)
+              .maybeSingle()
+          : Promise.resolve({ data: null }),
+      ]);
+      const isRestricted =
+        String(targetUser.status || "") !== "active" ||
+        Boolean((custProfRes.data as any)?.is_blacklisted) ||
+        Boolean((bannedPhoneRes.data as any)?.is_banned) ||
+        Boolean((bannedPhoneRes.data as any)?.cash_restricted);
+      if (isRestricted) {
+        return json(
+          {
+            ok: false,
+            code: "ACCOUNT_RESTRICTED_CONTACT_DPO",
+            error:
+              "บัญชีนี้อยู่ระหว่างระงับสิทธิ์หรือมีข้อจำกัดด้านความปลอดภัยตามกฎข้อ 26 ไม่สามารถกดลบบัญชีอัตโนมัติเพื่อล้างประวัติได้ กรุณาติดต่อเจ้าหน้าที่คุ้มครองข้อมูล (DPO) หรือฝ่ายสนับสนุนแอดมิน",
+          },
+          403
+        );
+      }
+    }
 
-    if ((activeOrdersCount || 0) > 0) {
+    // Guard 1: Active Orders & Active Laundry Orders Check (role-specific)
+    const orderCol = role === "merchant" ? "merchant_id" : role === "rider" ? "rider_id" : "customer_id";
+    let activeLaundryQuery = db
+      .from("laundry_orders")
+      .select("id", { count: "exact", head: true })
+      .not("status", "in", '("completed","cancelled")');
+    if (role === "merchant") {
+      activeLaundryQuery = activeLaundryQuery.eq("merchant_id", targetUser.id);
+    } else if (role === "rider") {
+      activeLaundryQuery = activeLaundryQuery.or(`leg1_rider_id.eq.${targetUser.id},leg2_rider_id.eq.${targetUser.id}`);
+    } else {
+      activeLaundryQuery = activeLaundryQuery.eq("customer_id", targetUser.id);
+    }
+
+    const [{ count: activeOrdersCount }, { count: activeLaundryCount }] = await Promise.all([
+      db
+        .from("orders")
+        .select("id", { count: "exact", head: true })
+        .eq(orderCol, targetUser.id)
+        .not("status", "in", '("delivered","cancelled","merchant_rejected")'),
+      activeLaundryQuery,
+    ]);
+
+    const totalActiveCount = (activeOrdersCount || 0) + (activeLaundryCount || 0);
+    if (totalActiveCount > 0) {
       return json(
         {
           ok: false,
           code: "ACTIVE_ORDERS_EXIST",
-          activeOrdersCount,
-          error: `ไม่สามารถลบบัญชีได้ เนื่องจากยังมีออเดอร์ที่กำลังดำเนินการอยู่ ${activeOrdersCount} รายการ กรุณารอให้จัดส่งหรือยกเลิกเสร็จสิ้นก่อนครับ`,
+          activeOrdersCount: totalActiveCount,
+          error: `ไม่สามารถลบบัญชีได้ เนื่องจากยังมีออเดอร์ที่กำลังดำเนินการอยู่ ${totalActiveCount} รายการ กรุณารอให้จัดส่งหรือยกเลิกเสร็จสิ้นก่อนครับ`,
         },
         409
       );
@@ -550,8 +636,18 @@ Deno.serve(async (req: Request) => {
     // NEVER touch public.banned_phones or public.banned_phone_audit_logs!
 
     // Guard 4: Historical Ledger Check -> Hard Delete vs PDPA PII Anonymization
-    const [histOrdersRes, histWithdrawalsRes, histInvoicesRes, histWalletTxRes] = await Promise.all([
+    let histLaundryQuery = db.from("laundry_orders").select("id", { count: "exact", head: true });
+    if (role === "merchant") {
+      histLaundryQuery = histLaundryQuery.eq("merchant_id", targetUser.id);
+    } else if (role === "rider") {
+      histLaundryQuery = histLaundryQuery.or(`leg1_rider_id.eq.${targetUser.id},leg2_rider_id.eq.${targetUser.id}`);
+    } else {
+      histLaundryQuery = histLaundryQuery.eq("customer_id", targetUser.id);
+    }
+
+    const [histOrdersRes, histLaundryRes, histWithdrawalsRes, histInvoicesRes, histWalletTxRes] = await Promise.all([
       db.from("orders").select("id", { count: "exact", head: true }).eq(orderCol, targetUser.id),
+      histLaundryQuery,
       db.from("withdrawal_requests").select("id", { count: "exact", head: true }).eq("requester_id", targetUser.id),
       role === "merchant"
         ? db.from("merchant_invoices").select("id", { count: "exact", head: true }).eq("merchant_id", targetUser.id)
@@ -563,6 +659,7 @@ Deno.serve(async (req: Request) => {
 
     const hasHistoricalLedger =
       (histOrdersRes.count || 0) > 0 ||
+      (histLaundryRes.count || 0) > 0 ||
       (histWithdrawalsRes.count || 0) > 0 ||
       (histInvoicesRes.count || 0) > 0 ||
       (histWalletTxRes.count || 0) > 0;
@@ -786,6 +883,19 @@ Deno.serve(async (req: Request) => {
   if (action === "get_rider_credit_wallet") {
     if (!hasValidCronKey && !caller) {
       return json({ ok: false, error: "Unauthorized: authentication required" }, 401);
+    }
+    if (!hasValidCronKey && !caller?.isFinanceOrSuperAdmin) {
+      if (caller?.userRow?.role !== "rider" || caller?.userRow?.status !== "active") {
+        return json({ ok: false, code: "RIDER_ROLE_REQUIRED", error: "Forbidden: active verified rider account required" }, 403);
+      }
+      const { data: rpCheck } = await db
+        .from("rider_profiles")
+        .select("is_verified")
+        .eq("user_id", caller.userRow.id)
+        .maybeSingle();
+      if (!rpCheck?.is_verified) {
+        return json({ ok: false, code: "RIDER_ROLE_REQUIRED", error: "บัญชีไรเดอร์ยังไม่ได้รับการอนุมัติ" }, 403);
+      }
     }
     const targetRiderId =
       hasValidCronKey || caller?.isFinanceOrSuperAdmin
@@ -1146,11 +1256,20 @@ Deno.serve(async (req: Request) => {
               expectedDigitsList.length > 0 &&
               candidateAccs.length > 0 &&
               expectedDigitsList.some((exp) => matchesMaskedReceiverAccount(exp, candidateAccs));
-            const nameMatched = Boolean(expectedNameHint) && nameCandidates.includes(expectedNameHint);
+            const nameTokens = expectedNameHint
+              .replace(/^(นาย|นางสาว|นาง|น\.ส\.|บริษัท|บจก\.|หจก\.|mr\.|mrs\.|ms\.)\s*/i, "")
+              .split(/\s+/)
+              .map((t) => t.trim())
+              .filter((t) => t.length >= 2);
+            const nameMatched =
+              Boolean(expectedNameHint) &&
+              (nameCandidates.includes(expectedNameHint) ||
+                (nameTokens.length > 0 && nameTokens.some((tok) => nameCandidates.includes(tok))));
+            const bothSameThaiScript = /[ก-๙]/.test(expectedNameHint) && /[ก-๙]/.test(nameCandidates);
 
             const receiverVerified =
               expectedDigitsList.length > 0 && candidateAccs.length > 0
-                ? accMatched
+                ? (accMatched && (!bothSameThaiScript || !expectedNameHint || nameMatched))
                 : nameMatched;
 
             if (!receiverVerified) {
@@ -1346,12 +1465,25 @@ Deno.serve(async (req: Request) => {
     if (!hasValidCronKey && !caller) {
       return json({ ok: false, error: "Unauthorized: authentication required" }, 401);
     }
+    const isAdminViewer = Boolean(hasValidCronKey || caller?.isFinanceOrSuperAdmin);
+    if (!isAdminViewer) {
+      if (caller?.userRow?.role !== "rider" || caller?.userRow?.status !== "active") {
+        return json({ ok: false, code: "RIDER_ROLE_REQUIRED", error: "Forbidden: active verified rider account required" }, 403);
+      }
+      const { data: rpCheck } = await db
+        .from("rider_profiles")
+        .select("is_verified")
+        .eq("user_id", caller.userRow.id)
+        .maybeSingle();
+      if (!rpCheck?.is_verified) {
+        return json({ ok: false, code: "RIDER_ROLE_REQUIRED", error: "บัญชีไรเดอร์ยังไม่ได้รับการอนุมัติ" }, 403);
+      }
+    }
     const statusFilter = body.status ? String(body.status).trim().toLowerCase() : null;
     const reqYear = Number(body.year || 0);
     const reqMonth = Number(body.month || 0);
     const searchQuery = String(body.search || "").trim().toLowerCase();
     const reqLimit = Math.max(1, Math.min(200, Number(body.limit || 150) || 150));
-    const isAdminViewer = Boolean(hasValidCronKey || caller?.isFinanceOrSuperAdmin);
 
     let q = db
       .from("rider_credit_topup_requests")

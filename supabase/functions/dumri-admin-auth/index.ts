@@ -115,6 +115,32 @@ async function resolveOwnerCaller(
   return { ok: true as const, jwt, userClient, dbUser };
 }
 
+const THAI_PROVINCE_NAMES: Record<string, string> = {
+  "10": "กรุงเทพมหานคร", "11": "สมุทรปราการ", "12": "นนทบุรี", "13": "ปทุมธานี", "14": "พระนครศรีอยุธยา",
+  "15": "อ่างทอง", "16": "ลพบุรี", "17": "สิงห์บุรี", "18": "ชัยนาท", "19": "สระบุรี",
+  "20": "ชลบุรี", "21": "ระยอง", "22": "จันทบุรี", "23": "ตราด", "24": "ฉะเชิงเทรา",
+  "25": "ปราจีนบุรี", "26": "นครนายก", "27": "สระแก้ว", "30": "นครราชสีมา", "31": "บุรีรัมย์",
+  "32": "สุรินทร์", "33": "ศรีสะเกษ", "34": "อุบลราชธานี", "35": "ยโสธร", "36": "ชัยภูมิ",
+  "37": "อำนาจเจริญ", "38": "บึงกาฬ", "39": "หนองบัวลำภู", "40": "ขอนแก่น", "41": "อุดรธานี",
+  "42": "เลย", "43": "หนองคาย", "44": "มหาสารคาม", "45": "ร้อยเอ็ด", "46": "กาฬสินธุ์",
+  "47": "สกลนคร", "48": "นครพนม", "49": "มุกดาหาร", "50": "เชียงใหม่", "51": "ลำพูน",
+  "52": "ลำปาง", "53": "อุตรดิตถ์", "54": "แพร่", "55": "น่าน", "56": "พะเยา",
+  "57": "เชียงราย", "58": "แม่ฮ่องสอน", "60": "นครสวรรค์", "61": "อุทัยธานี", "62": "กำแพงเพชร",
+  "63": "ตาก", "64": "สุโขทัย", "65": "พิษณุโลก", "66": "พิจิตร", "67": "เพชรบูรณ์",
+  "70": "ราชบุรี", "71": "กาญจนบุรี", "72": "สุพรรณบุรี", "73": "นครปฐม", "74": "สมุทรสาคร",
+  "75": "สมุทรสงคราม", "76": "เพชรบุรี", "77": "ประจวบคีรีขันธ์", "80": "นครศรีธรรมราช", "81": "กระบี่",
+  "82": "พังงา", "83": "ภูเก็ต", "84": "สุราษฎร์ธานี", "85": "ระนอง", "86": "ชุมพร",
+  "90": "สงขลา", "91": "สตูล", "92": "ตรัง", "93": "พัทลุง", "94": "ปัตตานี",
+  "95": "ยะลา", "96": "นราธิวาส",
+};
+
+function normalizeDistrictCode(code: string): string {
+  const clean = String(code || "").trim();
+  if (clean === "4610") return "4611";
+  if (clean === "4119") return "4109";
+  return clean;
+}
+
 function normalizeScopeCodes(raw: any): {
   mode: "all" | "province" | "districts" | "";
   provinceCodes: string[];
@@ -132,12 +158,25 @@ function normalizeScopeCodes(raw: any): {
     ? [raw.province_code]
     : [];
   const distArr = Array.isArray(raw.district_codes) ? raw.district_codes : [];
-  const provinceCodes = Array.from(
-    new Set(provArr.map((c: any) => String(c || "").trim()).filter(Boolean))
-  );
   const districtCodes = Array.from(
-    new Set(distArr.map((c: any) => String(c || "").trim()).filter(Boolean))
+    new Set(
+      distArr
+        .map((c: any) => normalizeDistrictCode(String(c || "")))
+        .filter((d) => /^\d{4}$/.test(d) && Boolean(THAI_PROVINCE_NAMES[d.slice(0, 2)]))
+    )
   );
+  const explicitProvs = Array.from(
+    new Set(
+      provArr
+        .map((c: any) => String(c || "").trim())
+        .filter((p) => /^\d{2}$/.test(p) && Boolean(THAI_PROVINCE_NAMES[p]))
+    )
+  );
+  const derivedProvs = Array.from(new Set(districtCodes.map((d) => d.slice(0, 2))));
+  const provinceCodes =
+    mode === "districts"
+      ? Array.from(new Set([...explicitProvs, ...derivedProvs]))
+      : explicitProvs;
   return { mode, provinceCodes, districtCodes };
 }
 
@@ -160,7 +199,7 @@ function isAreaScopeSubset(childRaw: any, parentRaw: any): boolean {
     if (child.mode === "districts") {
       const provsOk = child.provinceCodes.every((p) => parentProvSet.has(p));
       const distsOk = child.districtCodes.every(
-        (d) => d.length >= 2 && parentProvSet.has(d.slice(0, 2))
+        (d) => d.length === 4 && parentProvSet.has(d.slice(0, 2))
       );
       return provsOk && distsOk;
     }
@@ -169,9 +208,121 @@ function isAreaScopeSubset(childRaw: any, parentRaw: any): boolean {
   if (parent.mode === "districts") {
     if (child.mode !== "districts" || parent.districtCodes.length === 0) return false;
     const parentDistSet = new Set(parent.districtCodes);
-    return child.districtCodes.every((d) => parentDistSet.has(d));
+    const parentProvSet = new Set(parent.districtCodes.map((d) => d.slice(0, 2)));
+    return (
+      child.districtCodes.every((d) => parentDistSet.has(d)) &&
+      child.provinceCodes.every((p) => parentProvSet.has(p))
+    );
   }
   return false;
+}
+
+function sanitizeCanonicalAreaScope(rawScope: any, parentScope?: any, allowAll = false) {
+  const parsed = normalizeScopeCodes(rawScope);
+  if (parsed.mode === "all" && allowAll) {
+    return {
+      mode: "all" as const,
+      province_code: null,
+      province_name: null,
+      province_codes: [] as string[],
+      province_names: [] as string[],
+      district_codes: [] as string[],
+      district_names: [] as string[],
+      zone_ids: [] as number[],
+    };
+  }
+  if (parsed.mode === "province" && parsed.provinceCodes.length > 0) {
+    const provCodes = parsed.provinceCodes;
+    const provNames = provCodes.map((c) => THAI_PROVINCE_NAMES[c]).filter(Boolean);
+    const zoneIds: number[] = [];
+    if (provCodes.includes("46")) zoneIds.push(2);
+    if (provCodes.includes("41")) zoneIds.push(3);
+    return {
+      mode: "province" as const,
+      province_code: provCodes[0] || null,
+      province_name: provNames[0] || null,
+      province_codes: provCodes,
+      province_names: provNames,
+      district_codes: [] as string[],
+      district_names: [] as string[],
+      zone_ids: zoneIds,
+    };
+  }
+
+  const distCodes = parsed.districtCodes;
+  const provCodes = Array.from(new Set(distCodes.map((d) => d.slice(0, 2))));
+  const provNames = provCodes.map((c) => THAI_PROVINCE_NAMES[c]).filter(Boolean);
+
+  const parentNameByCode = new Map<string, string>([
+    ["4611", "ท่าคันโท"],
+    ["4109", "ศรีธาตุ"],
+  ]);
+  if (
+    parentScope &&
+    typeof parentScope === "object" &&
+    Array.isArray(parentScope.district_codes) &&
+    Array.isArray(parentScope.district_names)
+  ) {
+    parentScope.district_codes.forEach((c: any, idx: number) => {
+      const code = normalizeDistrictCode(String(c || ""));
+      const name = String(parentScope.district_names[idx] || "")
+        .replace(/[%_\r\n\0]/g, "")
+        .trim()
+        .slice(0, 60);
+      if (code && name && !parentNameByCode.has(code)) {
+        parentNameByCode.set(code, name);
+      }
+    });
+  }
+
+  const rawDistCodesArr = Array.isArray(rawScope?.district_codes) ? rawScope.district_codes : [];
+  const rawDistNamesArr = Array.isArray(rawScope?.district_names) ? rawScope.district_names : [];
+  const clientNameByCode = new Map<string, string>();
+  rawDistCodesArr.forEach((c: any, idx: number) => {
+    const code = normalizeDistrictCode(String(c || ""));
+    const cleanedName = String(rawDistNamesArr[idx] || "")
+      .replace(/^(อำเภอ|เขต|อ\.)\s*/, "")
+      .replace(/[%_\r\n\0]/g, "")
+      .trim()
+      .slice(0, 60);
+    if (code && cleanedName) clientNameByCode.set(code, cleanedName);
+  });
+
+  const parentIsDistricts = String(parentScope?.mode || "").toLowerCase() === "districts";
+  const distNames = distCodes
+    .map((code) => {
+      if (parentNameByCode.has(code)) return parentNameByCode.get(code)!;
+      if (parentIsDistricts) return "";
+      return clientNameByCode.get(code) || "";
+    })
+    .filter(Boolean);
+
+  const zoneIds: number[] = [];
+  if (distCodes.includes("4611")) zoneIds.push(2);
+  if (distCodes.includes("4109")) zoneIds.push(3);
+
+  return {
+    mode: "districts" as const,
+    province_code: provCodes[0] || null,
+    province_name: provNames[0] || null,
+    province_codes: provCodes,
+    province_names: provNames,
+    district_codes: distCodes,
+    district_names: distNames,
+    zone_ids: zoneIds,
+  };
+}
+
+function decodeVerifiedJwtPayload(jwt: string): Record<string, any> | null {
+  try {
+    const parts = jwt.split(".");
+    if (parts.length !== 3) return null;
+    const b64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const padded = b64 + "=".repeat((4 - (b64.length % 4)) % 4);
+    return JSON.parse(atob(padded));
+  } catch {
+    return null;
+  }
 }
 
 function sanitizeStaffPermissions(
@@ -516,8 +667,60 @@ Deno.serve(async (req: Request) => {
       if (!dbUser) {
         return json({ ok: false, error: "ไม่พบบัญชีผู้ใช้ที่ผูกกับการยืนยันตัวตนนี้" }, 404);
       }
+      if (dbUser.role === "admin") {
+        return json(
+          {
+            ok: false,
+            code: "ADMIN_PASSWORD_RESET_FORBIDDEN",
+            error: "บัญชีผู้ดูแลระบบต้องเปลี่ยนรหัสผ่านผ่านหน้าจัดการผู้ดูแลระบบเท่านั้น",
+          },
+          403
+        );
+      }
       if (dbUser.status === "banned" || dbUser.status === "suspended") {
         return json({ ok: false, error: "บัญชีนี้ถูกระงับสิทธิ์การใช้งาน ไม่สามารถเปลี่ยนรหัสผ่านได้" }, 403);
+      }
+
+      const currentPassword = String(body?.current_password || "").trim();
+      if (currentPassword.length > 0) {
+        const { data: checkRes, error: checkErr } = await admin.rpc("fn_auth_login_v3", {
+          p_identifier: dbUser.phone || dbUser.email,
+          p_password: currentPassword,
+          p_role: dbUser.role,
+        });
+        if (checkErr || !checkRes?.ok) {
+          return json({ ok: false, code: "INVALID_CURRENT_PASSWORD", error: "รหัสผ่านปัจจุบันไม่ถูกต้อง" }, 403);
+        }
+      } else {
+        const claims = decodeVerifiedJwtPayload(token);
+        const nowSec = Math.floor(Date.now() / 1000);
+        const MAX_STEPUP_AGE_SEC = 20 * 60;
+        const amrList = Array.isArray(claims?.amr) ? claims.amr : [];
+        const hasRecentOtpOrRecoveryAmr = amrList.some((entry: any) => {
+          const method = String(entry?.method ?? entry ?? "").toLowerCase();
+          const ts = Number(entry?.timestamp || claims?.iat || 0);
+          return (
+            ["otp", "recovery", "magiclink", "sms"].includes(method) &&
+            ts > 0 &&
+            nowSec - ts <= MAX_STEPUP_AGE_SEC
+          );
+        });
+        const recoverySentMs = (authData.user as any)?.recovery_sent_at
+          ? new Date((authData.user as any).recovery_sent_at).getTime()
+          : 0;
+        const hasRecentRecoverySent =
+          Number.isFinite(recoverySentMs) && recoverySentMs > 0 && Date.now() - recoverySentMs <= MAX_STEPUP_AGE_SEC * 1000;
+
+        if (!hasRecentOtpOrRecoveryAmr && !hasRecentRecoverySent) {
+          return json(
+            {
+              ok: false,
+              code: "AMR_VERIFICATION_REQUIRED",
+              error: "เพื่อความปลอดภัย กรุณายืนยันรหัส OTP ล่าสุดภายใน 15 นาที หรือระบุรหัสผ่านปัจจุบันก่อนตั้งรหัสผ่านใหม่",
+            },
+            403
+          );
+        }
       }
 
       const { error: setHashErr } = await admin.rpc("fn_service_set_user_password", {
@@ -534,6 +737,8 @@ Deno.serve(async (req: Request) => {
       if (updAuthErr) {
         return json({ ok: false, error: `อัปเดตรหัสผ่านระบบยืนยันตัวตนไม่สำเร็จ: ${updAuthErr.message}` }, 400);
       }
+
+      await admin.auth.admin.signOut(token, "others").catch(() => {});
 
       return json({
         ok: true,
@@ -647,44 +852,80 @@ Deno.serve(async (req: Request) => {
         }
       };
 
-      const isAdminVerifiedPartnerRow = async (row: any): Promise<boolean> => {
+      const isAdminVerifiedPartnerRow = async (row: any, expectedEmail: string): Promise<boolean> => {
         if (!row?.id || String(row.status || "") !== "active") return false;
         const r = String(row.role || "");
+        let verified = false;
+        let approvedAtMs = 0;
         if (r === "rider") {
           const { data: rp } = await admin
             .from("rider_profiles")
-            .select("is_verified")
+            .select("is_verified, approved_at")
             .eq("user_id", row.id)
             .maybeSingle();
-          return Boolean(rp?.is_verified);
-        }
-        if (r === "merchant") {
+          verified = Boolean(rp?.is_verified);
+          approvedAtMs = rp?.approved_at ? new Date(rp.approved_at).getTime() : 0;
+        } else if (r === "merchant") {
           const { data: mp } = await admin
             .from("merchant_profiles")
-            .select("is_verified")
+            .select("is_verified, approved_at")
             .eq("user_id", row.id)
             .maybeSingle();
-          return Boolean(mp?.is_verified);
+          verified = Boolean(mp?.is_verified);
+          approvedAtMs = mp?.approved_at ? new Date(mp.approved_at).getTime() : 0;
         }
-        return false;
+        if (!verified) return false;
+
+        try {
+          const escaped = expectedEmail.replace(/([\\%_])/g, "\\$1");
+          const { data: verifiedOwners } = await admin
+            .from("users")
+            .select("id, phone, phone_verified_at, email")
+            .ilike("email", escaped)
+            .not("email_verified_at", "is", null)
+            .neq("id", row.id)
+            .limit(5);
+          const rowPhone = normalizePhone(row.phone || "");
+          const hasConflictingOwner = (verifiedOwners || []).some((vo: any) => {
+            if (String(vo?.email || "").trim().toLowerCase() !== expectedEmail) return false;
+            const voPhone = normalizePhone(vo?.phone || "");
+            if (!vo?.phone_verified_at || !row.phone_verified_at) return true;
+            return voPhone !== rowPhone;
+          });
+          if (hasConflictingOwner) return false;
+        } catch {
+          return false;
+        }
+
+        const updatedAtMs = row.updated_at ? new Date(row.updated_at).getTime() : 0;
+        if (!row.email_verified_at && approvedAtMs > 0 && updatedAtMs > approvedAtMs + 15_000) {
+          return false;
+        }
+        return true;
       };
 
       const isRowEmailVerified = async (row: any, expectedEmail: string): Promise<boolean> => {
         if (!row || String(row.email || "").trim().toLowerCase() !== expectedEmail) return false;
         if (row.email_verified_at) return true;
-        if (await isAdminVerifiedPartnerRow(row)) return true;
+        if (await isAdminVerifiedPartnerRow(row, expectedEmail)) return true;
         try {
-          const escaped = expectedEmail.replace(/([\\%_])/g, "\\$1");
-          const { data: crossRows } = await admin
-            .from("users")
-            .select("id, email, email_verified_at")
-            .ilike("email", escaped)
-            .not("email_verified_at", "is", null)
-            .limit(3);
-          const crossRoleVerified = (crossRows || []).some(
-            (cr: any) => String(cr?.email || "").trim().toLowerCase() === expectedEmail
-          );
-          if (crossRoleVerified) return true;
+          const rowNormPhone = normalizePhone(row.phone || "");
+          if (row.phone_verified_at && rowNormPhone.length >= 9) {
+            const escaped = expectedEmail.replace(/([\\%_])/g, "\\$1");
+            const { data: crossRows } = await admin
+              .from("users")
+              .select("id, email, email_verified_at, phone, phone_verified_at")
+              .ilike("email", escaped)
+              .not("email_verified_at", "is", null)
+              .limit(5);
+            const crossRoleVerified = (crossRows || []).some(
+              (cr: any) =>
+                String(cr?.email || "").trim().toLowerCase() === expectedEmail &&
+                Boolean(cr?.phone_verified_at) &&
+                normalizePhone(cr?.phone || "") === rowNormPhone
+            );
+            if (crossRoleVerified) return true;
+          }
         } catch {}
         if (!row.auth_uid) return false;
         try {
@@ -767,7 +1008,11 @@ Deno.serve(async (req: Request) => {
         return null;
       };
 
-      const mintRoleScopedSession = async (targetUser: any, isNewUser: boolean) => {
+      const mintRoleScopedSession = async (
+        targetUser: any,
+        isNewUser: boolean,
+        hadLegacyPasswordHashOverride?: boolean
+      ) => {
         let roleAuthUid: string | null = targetUser.auth_uid || null;
         let roleAuthEmail = `u${targetUser.id}.${safeNewRole}@auth.dumri.app`;
 
@@ -784,7 +1029,8 @@ Deno.serve(async (req: Request) => {
         }
 
         const hadLegacyPasswordHash =
-          !isNewUser && Boolean(String(targetUser.password_hash || "").trim());
+          Boolean(hadLegacyPasswordHashOverride) ||
+          (!isNewUser && Boolean(String(targetUser.password_hash || "").trim()));
 
         if (!roleAuthUid) {
           const randomPwd = `${crypto.randomUUID()}${crypto.randomUUID()}`;
@@ -984,6 +1230,7 @@ Deno.serve(async (req: Request) => {
 
         let targetUser = await findExistingUserForRole();
         let isNewRoleAccount = false;
+        let hadLegacyPasswordHash = false;
 
         if (targetUser) {
           if (targetUser.status === "banned" || targetUser.status === "suspended") {
@@ -998,6 +1245,7 @@ Deno.serve(async (req: Request) => {
               403
             );
           }
+          hadLegacyPasswordHash = Boolean(String(targetUser.password_hash || "").trim());
           const updates: Record<string, any> = {
             last_login_at: nowIso,
             updated_at: nowIso,
@@ -1071,7 +1319,7 @@ Deno.serve(async (req: Request) => {
           await ensureCompanionProfile(targetUser.id);
         }
 
-        return await mintRoleScopedSession(targetUser, isNewRoleAccount);
+        return await mintRoleScopedSession(targetUser, isNewRoleAccount, hadLegacyPasswordHash);
       }
 
       // Case 3: Fresh OAuth uid (not yet bound to any public.users row)
@@ -1089,6 +1337,7 @@ Deno.serve(async (req: Request) => {
             403
           );
         }
+        const hadExistingLegacyPasswordHash = Boolean(String(existingUser.password_hash || "").trim());
         const updates: Record<string, any> = {
           last_login_at: nowIso,
           updated_at: nowIso,
@@ -1115,7 +1364,13 @@ Deno.serve(async (req: Request) => {
         await ensureCompanionProfile(finalRow.id);
 
         if (existingUser.auth_uid && existingUser.auth_uid !== authUid) {
-          return await mintRoleScopedSession(finalRow, false);
+          return await mintRoleScopedSession(finalRow, false, hadExistingLegacyPasswordHash);
+        }
+        if (hadExistingLegacyPasswordHash && finalRow.auth_uid) {
+          const rotatedPwd = `${crypto.randomUUID()}${crypto.randomUUID()}`;
+          await admin.auth.admin
+            .updateUserById(String(finalRow.auth_uid), { password: rotatedPwd })
+            .catch(() => {});
         }
 
         return json({
@@ -1217,9 +1472,9 @@ Deno.serve(async (req: Request) => {
             403
           );
         }
-        const parsedScope = normalizeScopeCodes(areaScope);
+        const canonicalAreaScope = sanitizeCanonicalAreaScope(areaScope, parentScope, false);
         const maxProv = subRole === "area_supervisor" ? 5 : 2;
-        if (parsedScope.provinceCodes.length > maxProv) {
+        if (canonicalAreaScope.province_codes.length > maxProv) {
           return json({ ok: false, error: `ตำแหน่งนี้ดูแลได้สูงสุด ${maxProv} จังหวัด` }, 400);
         }
 
@@ -1294,7 +1549,7 @@ Deno.serve(async (req: Request) => {
             admin_level: "staff",
             sub_role: subRole,
             permissions: cleanPerms,
-            area_scope: areaScope,
+            area_scope: canonicalAreaScope,
             is_active: true,
             created_by_id: manager.dbUser.id,
             updated_at: new Date().toISOString(),
@@ -1330,7 +1585,7 @@ Deno.serve(async (req: Request) => {
           sub_role: subRole,
           admin_level: "staff",
           permissions: cleanPerms,
-          area_scope: areaScope,
+          area_scope: canonicalAreaScope,
           created_by_id: manager.dbUser.id,
           created_at: insertedUser.created_at,
         });
@@ -1388,9 +1643,9 @@ Deno.serve(async (req: Request) => {
         if (!isAreaScopeSubset(areaScope, parentScope)) {
           return json({ ok: false, error: "ขอบเขตพื้นที่ต้องอยู่ภายในพื้นที่ที่คุณได้รับมอบหมายเท่านั้น" }, 403);
         }
-        const parsedScope = normalizeScopeCodes(areaScope);
+        const canonicalAreaScope = sanitizeCanonicalAreaScope(areaScope, parentScope, false);
         const maxProv = subRole === "area_supervisor" ? 5 : 2;
-        if (parsedScope.provinceCodes.length > maxProv) {
+        if (canonicalAreaScope.province_codes.length > maxProv) {
           return json({ ok: false, error: `ตำแหน่งนี้ดูแลได้สูงสุด ${maxProv} จังหวัด` }, 400);
         }
 
@@ -1425,7 +1680,7 @@ Deno.serve(async (req: Request) => {
           .update({
             sub_role: subRole,
             permissions: cleanPerms,
-            area_scope: areaScope,
+            area_scope: canonicalAreaScope,
             is_active: isActive,
             updated_at: new Date().toISOString(),
           })
@@ -1657,11 +1912,15 @@ Deno.serve(async (req: Request) => {
       "complaints.manage": raw && typeof raw === "object" ? raw["complaints.manage"] === true : false,
     });
     const sanitizeInvestorAreaScope = (raw: any, fallback: any = { mode: "all" }) => {
-      if (!raw || typeof raw !== "object") return fallback;
-      const mode = String(raw.mode || "all").toLowerCase();
-      if (mode === "province" && Array.isArray(raw.province_codes) && raw.province_codes.length > 0) return raw;
-      if (mode === "districts" && Array.isArray(raw.district_codes) && raw.district_codes.length > 0) return raw;
-      return { mode: "all" };
+      if (!raw || typeof raw !== "object") return sanitizeCanonicalAreaScope(fallback, { mode: "all" }, true);
+      const parsed = normalizeScopeCodes(raw);
+      if (parsed.mode === "province" && parsed.provinceCodes.length > 0) {
+        return sanitizeCanonicalAreaScope(raw, { mode: "all" }, true);
+      }
+      if (parsed.mode === "districts" && parsed.districtCodes.length > 0) {
+        return sanitizeCanonicalAreaScope(raw, { mode: "all" }, true);
+      }
+      return sanitizeCanonicalAreaScope({ mode: "all" }, { mode: "all" }, true);
     };
 
     if (action === "owner_create_investor") {
@@ -1768,14 +2027,14 @@ Deno.serve(async (req: Request) => {
       });
 
       const cleanPerms = sanitizeInvestorPermissions(body?.permissions);
-      const areaScope = sanitizeInvestorAreaScope(body?.area_scope, { mode: "all" });
+      const canonicalInvestorScope = sanitizeInvestorAreaScope(body?.area_scope, { mode: "all" });
       const { error: apErr } = await admin.from("admin_profiles").upsert(
         {
           user_id: insertedUser.id,
           admin_level: "staff",
           sub_role: "investor",
           permissions: cleanPerms,
-          area_scope: areaScope,
+          area_scope: canonicalInvestorScope,
           is_active: true,
           created_by_id: owner.dbUser.id,
           updated_at: new Date().toISOString(),

@@ -237,11 +237,26 @@ export const CommunityService = {
 
   async getSignedMediaUrl(
     bucket: 'kyc-documents' | 'community-sos-media',
-    path?: string | null
+    path?: string | null,
+    expectedOwnerIds?: ReadonlyArray<number>
   ): Promise<string | null> {
     const clean = String(path || '').trim();
-    if (!clean) return null;
-    return await StorageUploadService.getSignedOrPublicUrl(bucket, clean, 3600);
+    if (!clean || clean.includes('..') || /^https?:\/\//i.test(clean)) return null;
+    const normalizedRel = clean.replace(/^\/+/, '');
+    if (!normalizedRel || normalizedRel.includes('..')) return null;
+    if (Array.isArray(expectedOwnerIds) && expectedOwnerIds.length > 0) {
+      const allowedSet = new Set(
+        expectedOwnerIds
+          .map((id) => Number(id))
+          .filter((n) => Number.isFinite(n) && n > 0)
+          .map((n) => String(n))
+      );
+      const firstSeg = normalizedRel.split('/')[0];
+      if (allowedSet.size > 0 && !allowedSet.has(firstSeg)) {
+        return null;
+      }
+    }
+    return await StorageUploadService.getSignedOrPublicUrl(bucket, normalizedRel, 3600);
   },
 
   async toggleOnline(isOnline: boolean): Promise<{ is_online: boolean; availability_status: 'available' | 'busy' }> {

@@ -20,6 +20,7 @@ import { isSingleRoleApp } from '../config/appVariant';
 import { formatAuthErrorMessage } from '../utils/authCopy';
 import { LaundryService } from './laundryService';
 import { DEFAULT_LAUNDRY_TIERS, type LaundryProviderMode } from '../utils/laundryPricing';
+import { sanitizeRemoteImageUrl } from '../utils/safeImageUrl';
 
 export interface MerchantRegisterInput {
   existingUserId?: number;
@@ -156,11 +157,12 @@ export class MerchantRegistrationService {
       const existingStorefrontKycPath = isExistingOwnKycStoragePath(input.storefrontPhotoUri, userId)
         ? input.storefrontPhotoUri.trim()
         : extractOwnKycStoragePath(input.storefrontPhotoUri, userId);
+      const safeStorefrontRemote = sanitizeRemoteImageUrl(input.storefrontPhotoUri);
       if (existingStorefrontKycPath) {
         persistedStorefrontUrl = existingStorefrontKycPath;
-      } else if (/^https?:\/\//i.test(input.storefrontPhotoUri)) {
-        persistedStorefrontUrl = input.storefrontPhotoUri;
-      } else {
+      } else if (safeStorefrontRemote && /^https?:\/\//i.test(input.storefrontPhotoUri)) {
+        persistedStorefrontUrl = safeStorefrontRemote;
+      } else if (!/^https?:\/\//i.test(input.storefrontPhotoUri)) {
         try {
           const uploadedStorefront = await StorageUploadService.uploadMerchantMedia(
             userId,
@@ -195,10 +197,11 @@ export class MerchantRegistrationService {
       const existingIdKycPath = isExistingOwnKycStoragePath(input.idCardPhotoUri, userId)
         ? input.idCardPhotoUri.trim()
         : extractOwnKycStoragePath(input.idCardPhotoUri, userId);
+      const isExternalIdUri = /^https?:\/\//i.test(input.idCardPhotoUri);
       if (existingIdKycPath) {
         persistedIdCardPath = existingIdKycPath;
-      } else if (/^https?:\/\//i.test(input.idCardPhotoUri)) {
-        persistedIdCardPath = input.idCardPhotoUri;
+      } else if (isExternalIdUri) {
+        throw new Error('ไม่อนุญาตให้ใช้ลิงก์ภายนอกสำหรับรูปถ่ายบัตรประชาชน กรุณาเลือกรูปจากเครื่อง');
       } else {
         try {
           const uploadedId = await StorageUploadService.uploadKycDocument(
@@ -222,10 +225,11 @@ export class MerchantRegistrationService {
       const existingPbKycPath = isExistingOwnKycStoragePath(input.passbookPhotoUri, userId)
         ? input.passbookPhotoUri.trim()
         : extractOwnKycStoragePath(input.passbookPhotoUri, userId);
+      const isExternalPbUri = /^https?:\/\//i.test(input.passbookPhotoUri);
       if (existingPbKycPath) {
         persistedPassbookPath = existingPbKycPath;
-      } else if (/^https?:\/\//i.test(input.passbookPhotoUri)) {
-        persistedPassbookPath = input.passbookPhotoUri;
+      } else if (isExternalPbUri) {
+        throw new Error('ไม่อนุญาตให้ใช้ลิงก์ภายนอกสำหรับรูปถ่ายหน้าสมุดบัญชี กรุณาเลือกรูปจากเครื่อง');
       } else {
         try {
           const uploadedPassbook = await StorageUploadService.uploadKycDocument(
@@ -469,7 +473,7 @@ export class MerchantRegistrationService {
         shopName: input.shopName.trim(),
         category: input.category,
         bankName: input.bankName.trim(),
-        bankAccount: input.bankAccount.trim(),
+        bankAccount: maskedBankAccount,
         storefrontPhotoUri: persistedStorefrontUrl || undefined,
         addressText: merchantProfile.address_text,
         zoneId: merchantProfile.zone_id,

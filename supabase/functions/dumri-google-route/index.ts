@@ -112,6 +112,11 @@ function isValidCoord(lat: number, lng: number): boolean {
   );
 }
 
+function isCoordWithinServiceBounds(lat: number, lng: number): boolean {
+  // Thailand & border operating bounding box (protects Google Routes v2 billing quota)
+  return isValidCoord(lat, lng) && lat >= 5.0 && lat <= 21.0 && lng >= 97.0 && lng <= 106.0;
+}
+
 function pruneCacheIfNeeded(now: number): void {
   for (const [k, v] of routeCache.entries()) {
     if (now - v.createdAt > CACHE_TTL_MS) {
@@ -173,11 +178,14 @@ async function verifyActiveRiderOrAdmin(
     } else if (role === "admin") {
       const { data: ap } = await db
         .from("admin_profiles")
-        .select("is_active")
+        .select("is_active, sub_role")
         .eq("user_id", uRow.id)
         .maybeSingle();
       if (!ap || ap.is_active !== true) {
         return { ok: false, status: 403, error: "Admin inactive" };
+      }
+      if (String(ap.sub_role || "").toLowerCase() === "investor") {
+        return { ok: false, status: 403, error: "Investor accounts cannot invoke rider routing" };
       }
     }
     return { ok: true, userId: Number(uRow.id), role };
@@ -225,11 +233,14 @@ Deno.serve(async (req: Request) => {
   const vehicleType = payload.vehicleType === "car" ? "car" : "bike";
   const forceReroute = payload.forceReroute === true;
 
-  if (!isValidCoord(originLat, originLng) || !isValidCoord(destLat, destLng)) {
-    return json({ ok: false, error: "Invalid coordinates" }, 400);
+  if (!isCoordWithinServiceBounds(originLat, originLng) || !isCoordWithinServiceBounds(destLat, destLng)) {
+    return json({ ok: false, error: "Coordinates outside Thailand service area" }, 400);
   }
 
   const straightDist = haversineMeters(originLat, originLng, destLat, destLng);
+  if (straightDist > 200_000) {
+    return json({ ok: false, error: "Route distance exceeds 200 km service limit" }, 400);
+  }
   if (straightDist <= ARRIVAL_SHORTCIRCUIT_METERS) {
     const arrivedRes: RouteResponseBody = {
       ok: true,

@@ -1916,6 +1916,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const signOut = async () => {
+    const PRESERVED_LOGOUT_STORAGE_KEYS = new Set<string>([
+      'dumri_app_language',
+      'dumri_system_feature_flags_v1',
+      'dumri_operational_zones_cache_v1',
+    ]);
     try {
       const keysToClear = [
         'dumri_active_profile',
@@ -1923,13 +1928,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         STORAGE_KEY_PENDING_OAUTH_ROLE,
         'dumri_pending_merchants_prod_v1',
         'dumri_merchant_contract',
+        'dumri_rider_contract',
         'dumri_rejected_applications',
         'dumri_registered_users_v1',
       ];
       if (profile?.id) {
-        keysToClear.push(`dumri_merchant_profile_${profile.id}`);
+        keysToClear.push(
+          `dumri_merchant_profile_${profile.id}`,
+          `dumri_merchant_user_${profile.id}`,
+          `dumri_rider_profile_${profile.id}`,
+          `dumri_rider_user_${profile.id}`
+        );
       }
-      await AsyncStorage.multiRemove(keysToClear).catch(() => {});
+      let dynamicDumriKeys: string[] = [];
+      try {
+        const allKeys = await AsyncStorage.getAllKeys();
+        dynamicDumriKeys = (allKeys || []).filter(
+          (k) => k.startsWith('dumri_') && !PRESERVED_LOGOUT_STORAGE_KEYS.has(k)
+        );
+      } catch {}
+      const mergedKeysToClear = Array.from(new Set([...keysToClear, ...dynamicDumriKeys]));
+      await AsyncStorage.multiRemove(mergedKeysToClear).catch(() => {});
       await unregisterDevicePushToken().catch(() => {});
       await supabase.auth.signOut();
     } catch (err) {

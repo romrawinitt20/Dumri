@@ -57,6 +57,27 @@ function isNetworkFailureMessage(msg?: string | null): boolean {
   return /failed to fetch|network|fetch failed|timeout/i.test(String(msg || ''));
 }
 
+function maskAccountNumberForLocalCache(raw?: string | null): string {
+  const clean = String(raw || '').trim();
+  if (!clean) return '';
+  if (clean.includes('*')) return clean;
+  const digits = clean.replace(/[^0-9]/g, '');
+  if (!digits) return '';
+  if (digits.length <= 4) return '*'.repeat(digits.length);
+  return `${'*'.repeat(Math.max(4, digits.length - 4))}${digits.slice(-4)}`;
+}
+
+function sanitizeWithdrawalsForLocalCache(items: WithdrawalRequest[]): WithdrawalRequest[] {
+  return (items || []).map((item) => ({
+    ...item,
+    account_number: maskAccountNumberForLocalCache(item.account_number),
+    sender_account_number: item.sender_account_number
+      ? maskAccountNumberForLocalCache(item.sender_account_number)
+      : undefined,
+    transfer_slip_url: undefined,
+  }));
+}
+
 function mapWithdrawalDbRow(row: any): WithdrawalRequest {
   const statusRaw = String(row.status || 'pending');
   const status: WithdrawalStatus =
@@ -178,7 +199,10 @@ export class WithdrawalService {
           })
         );
         if (!filter?.status && !filter?.requester_type && filter?.requester_id === undefined) {
-          await AsyncStorage.setItem(STORAGE_KEY_WITHDRAWALS, JSON.stringify(signed)).catch(() => {});
+          await AsyncStorage.setItem(
+            STORAGE_KEY_WITHDRAWALS,
+            JSON.stringify(sanitizeWithdrawalsForLocalCache(signed))
+          ).catch(() => {});
         }
         return signed;
       }
@@ -377,7 +401,10 @@ export class WithdrawalService {
       };
 
       const updated = [newRequest, ...list];
-      await AsyncStorage.setItem(STORAGE_KEY_WITHDRAWALS, JSON.stringify(updated));
+      await AsyncStorage.setItem(
+        STORAGE_KEY_WITHDRAWALS,
+        JSON.stringify(sanitizeWithdrawalsForLocalCache(updated))
+      );
       this.notifyChange(newRequest, 'created');
 
       // Notify Admin center
@@ -496,7 +523,10 @@ export class WithdrawalService {
       };
 
       list[idx] = completedReq;
-      await AsyncStorage.setItem(STORAGE_KEY_WITHDRAWALS, JSON.stringify(list));
+      await AsyncStorage.setItem(
+        STORAGE_KEY_WITHDRAWALS,
+        JSON.stringify(sanitizeWithdrawalsForLocalCache(list))
+      );
 
       // Notify requester via shared notification service
       try {
@@ -587,7 +617,10 @@ export class WithdrawalService {
         approved_by_admin_id: actingAdmin.user_id,
         approved_by_name: actingAdmin.full_name || 'Super Admin',
       };
-      await AsyncStorage.setItem(STORAGE_KEY_WITHDRAWALS, JSON.stringify(list));
+      await AsyncStorage.setItem(
+        STORAGE_KEY_WITHDRAWALS,
+        JSON.stringify(sanitizeWithdrawalsForLocalCache(list))
+      );
 
       try {
         await sendUserNotification(req.requester_id, {

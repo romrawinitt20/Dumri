@@ -1178,6 +1178,34 @@ export default function RiderActiveJobScreen() {
     }
   };
 
+  const recordNoShowDropoffCheckpoint = (orderIdNum: number) => {
+    const rid = Number(profile?.id || 0);
+    const lat = Number(effectiveRiderCoords?.lat);
+    const lng = Number(effectiveRiderCoords?.lng);
+    if (
+      !Number.isFinite(orderIdNum) ||
+      orderIdNum <= 0 ||
+      !Number.isFinite(rid) ||
+      rid <= 0 ||
+      !effectiveHasLiveGps ||
+      isGpsSuspicious ||
+      effectiveIsMock ||
+      !Number.isFinite(lat) ||
+      !Number.isFinite(lng)
+    ) {
+      return;
+    }
+    void supabase
+      .from('rider_locations')
+      .insert({
+        rider_id: rid,
+        order_id: orderIdNum,
+        lat,
+        lng,
+      })
+      .then(() => {});
+  };
+
   const startNoShowWaitTimerForActiveOrder = () => {
     const oid = Number(activeOrder?.id || 0);
     if (!Number.isFinite(oid) || oid <= 0) return;
@@ -1186,10 +1214,17 @@ export default function RiderActiveJobScreen() {
       waitStartedAtMs: prev.waitStartedAtMs ?? Date.now(),
     }));
     setIsWaitingAtDropoff(true);
+    if (isCustomerGpsArrived) {
+      recordNoShowDropoffCheckpoint(oid);
+    }
   };
 
   const makePhoneCall = (phoneNumber: string, isCustomerCall: boolean = false) => {
     if (isCustomerCall) {
+      const oid = Number(activeOrder?.id || 0);
+      if (isCustomerGpsArrived && oid > 0) {
+        recordNoShowDropoffCheckpoint(oid);
+      }
       const updated = upsertNoShowOrderState(activeOrder?.id, (prev) => ({
         ...prev,
         callCount: prev.callCount + 1,

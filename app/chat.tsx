@@ -28,6 +28,7 @@ import { pickImageFromSource, pickImageWithSourceChoice } from '../src/utils/ima
 import * as ImagePicker from 'expo-image-picker';
 import { showAlert } from '../src/utils/alert';
 import { callPhoneNumber } from '../src/utils/phoneCall';
+import { sanitizeRemoteImageUrl } from '../src/utils/safeImageUrl';
 import { makeFontStyle } from '../src/theme/typography';
 import { useSafeSheetPadding } from '../src/hooks/useSafeSheetPadding';
 
@@ -522,6 +523,7 @@ export default function OrderChatScreen() {
     size: number,
     role: string
   ) => {
+    const safeAvatarUri = sanitizeRemoteImageUrl(uri);
     const bg = role === 'rider' ? '#FEF08A' : role === 'merchant' ? '#DCFCE7' : '#DBEAFE';
     const initial = (name || ROLE_LABEL[role] || 'D').trim().slice(0, 1).toUpperCase();
     return (
@@ -538,9 +540,9 @@ export default function OrderChatScreen() {
           borderColor: '#E2E8F0',
         }}
       >
-        {uri ? (
+        {safeAvatarUri ? (
           <Image
-            source={{ uri }}
+            source={{ uri: safeAvatarUri }}
             style={{ width: size, height: size }}
             resizeMode="cover"
           />
@@ -788,18 +790,22 @@ export default function OrderChatScreen() {
                           {msg.sender_name} ({getRoleLabel(msg.sender)})
                         </Text>
                       )}
-                      {msg.image_url ? (
-                        <TouchableOpacity
-                          onPress={() => setPreviewImageUrl(msg.image_url || null)}
-                          activeOpacity={0.9}
-                        >
-                          <Image
-                            source={{ uri: msg.image_url }}
-                            style={styles.chatImage}
-                            resizeMode="cover"
-                          />
-                        </TouchableOpacity>
-                      ) : null}
+                      {(() => {
+                        const safeChatImg = sanitizeRemoteImageUrl(msg.image_url);
+                        if (!safeChatImg) return null;
+                        return (
+                          <TouchableOpacity
+                            onPress={() => setPreviewImageUrl(safeChatImg)}
+                            activeOpacity={0.9}
+                          >
+                            <Image
+                              source={{ uri: safeChatImg }}
+                              style={styles.chatImage}
+                              resizeMode="cover"
+                            />
+                          </TouchableOpacity>
+                        );
+                      })()}
                       {msg.text ? (
                         <Text
                           style={[
@@ -900,9 +906,9 @@ export default function OrderChatScreen() {
           >
             <Text style={styles.previewCloseText}>{tr('✕ ปิด', '✕ Close')}</Text>
           </TouchableOpacity>
-          {previewImageUrl ? (
+          {sanitizeRemoteImageUrl(previewImageUrl) ? (
             <Image
-              source={{ uri: previewImageUrl }}
+              source={{ uri: sanitizeRemoteImageUrl(previewImageUrl)! }}
               style={styles.previewImage}
               resizeMode="contain"
             />

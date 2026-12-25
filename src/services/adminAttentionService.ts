@@ -482,14 +482,13 @@ export class AdminAttentionService {
         }
       } catch {}
 
-      const resolvePhoto = async (raw?: string | null): Promise<string | undefined> => {
-        if (!raw) return undefined;
-        const resolved = await StorageUploadService.resolveKycPhotoUrl(raw, 3600);
-        return resolved || undefined;
-      };
-
       userList = await Promise.all(
         userList.map(async (item) => {
+          const resolvePhoto = async (raw?: string | null): Promise<string | undefined> => {
+            if (!raw) return undefined;
+            const resolved = await StorageUploadService.resolveKycPhotoUrl(raw, 3600, item.user_id);
+            return resolved || undefined;
+          };
           const [
             storefrontUrl,
             idCardUrl,

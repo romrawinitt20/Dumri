@@ -1917,7 +1917,11 @@ Deno.serve(async (req: Request) => {
     const reason = String(body.reason || "").trim();
     if (!Number.isFinite(merchantId) || merchantId <= 0) return json({ ok: false, error: "รหัสร้านค้าไม่ถูกต้อง" }, 400);
 
-    const { data: existingUser } = await db.from("users").select("id, auth_uid, role").eq("id", merchantId).maybeSingle();
+    const { data: existingUser } = await db
+      .from("users")
+      .select("id, auth_uid, role, status, phone")
+      .eq("id", merchantId)
+      .maybeSingle();
     const isOwnerMerchant = Boolean(
       caller.userRow &&
         caller.userRow.id === merchantId &&
@@ -1929,19 +1933,76 @@ Deno.serve(async (req: Request) => {
       return json({ ok: false, error: "Forbidden: only the store owner or super_admin can delete this merchant store" }, 403);
     }
 
-    const { count: activeOrdersCount } = await db
-      .from("orders")
-      .select("id", { count: "exact", head: true })
-      .eq("merchant_id", merchantId)
-      .not("status", "in", '("delivered","cancelled","merchant_rejected")');
+    if (!caller.isSuperAdmin) {
+      const rawDigits = String(existingUser?.phone || "").replace(/[^0-9]/g, "");
+      const normPhone = rawDigits.startsWith("66") && rawDigits.length >= 11 ? `0${rawDigits.slice(2)}` : rawDigits;
+      const { data: bannedRow } =
+        normPhone.length >= 9
+          ? await db
+              .from("banned_phones")
+              .select("is_banned, cash_restricted")
+              .eq("normalized_phone", normPhone)
+              .maybeSingle()
+          : { data: null };
+      if (
+        String(existingUser?.status || "") !== "active" ||
+        Boolean((bannedRow as any)?.is_banned) ||
+        Boolean((bannedRow as any)?.cash_restricted)
+      ) {
+        return json(
+          {
+            ok: false,
+            code: "ACCOUNT_RESTRICTED_CONTACT_DPO",
+            error:
+              "บัญชีร้านค้านี้อยู่ระหว่างระงับสิทธิ์หรือมีข้อจำกัดด้านความปลอดภัย ไม่สามารถลบร้านค้าอัตโนมัติได้ กรุณาติดต่อผู้ดูแลระบบหรือ DPO",
+          },
+          403
+        );
+      }
+    }
 
-    if ((activeOrdersCount || 0) > 0) {
+    const [
+      { count: activeOrdersCount },
+      { count: activeLaundryCount },
+      { count: pendingWithdrawalsCount },
+    ] = await Promise.all([
+      db
+        .from("orders")
+        .select("id", { count: "exact", head: true })
+        .eq("merchant_id", merchantId)
+        .not("status", "in", '("delivered","cancelled","merchant_rejected")'),
+      db
+        .from("laundry_orders")
+        .select("id", { count: "exact", head: true })
+        .eq("merchant_id", merchantId)
+        .not("status", "in", '("completed","cancelled")'),
+      db
+        .from("withdrawal_requests")
+        .select("id", { count: "exact", head: true })
+        .eq("requester_id", merchantId)
+        .eq("requester_type", "merchant")
+        .eq("status", "pending"),
+    ]);
+
+    const totalActiveCount = (activeOrdersCount || 0) + (activeLaundryCount || 0);
+    if (totalActiveCount > 0) {
       return json(
         {
           ok: false,
           code: "ACTIVE_ORDERS_EXIST",
-          activeOrdersCount,
-          error: `ไม่สามารถลบร้านค้าได้ เนื่องจากยังมีออเดอร์ที่กำลังดำเนินการอยู่ ${activeOrdersCount} รายการ กรุณาจัดส่งหรือยกเลิกออเดอร์ที่ค้างอยู่ให้เรียบร้อยก่อน`,
+          activeOrdersCount: totalActiveCount,
+          error: `ไม่สามารถลบร้านค้าได้ เนื่องจากยังมีออเดอร์ที่กำลังดำเนินการอยู่ ${totalActiveCount} รายการ กรุณาจัดส่งหรือยกเลิกออเดอร์ที่ค้างอยู่ให้เรียบร้อยก่อน`,
+        },
+        409
+      );
+    }
+    if ((pendingWithdrawalsCount || 0) > 0) {
+      return json(
+        {
+          ok: false,
+          code: "PENDING_WITHDRAWAL_EXIST",
+          pendingWithdrawalsCount,
+          error: `ไม่สามารถลบร้านค้าได้ เนื่องจากยังมีคำขอถอนเงินรอดำเนินการอยู่ ${pendingWithdrawalsCount} รายการ`,
         },
         409
       );
@@ -1956,12 +2017,18 @@ Deno.serve(async (req: Request) => {
       db.from("merchant_hours").delete().eq("merchant_id", merchantId),
     ]);
 
-    const [histOrdersRes, histInvoicesRes] = await Promise.all([
+    const [histOrdersRes, histLaundryRes, histInvoicesRes, histWithdrawalsRes] = await Promise.all([
       db.from("orders").select("id", { count: "exact", head: true }).eq("merchant_id", merchantId),
+      db.from("laundry_orders").select("id", { count: "exact", head: true }).eq("merchant_id", merchantId),
       db.from("merchant_invoices").select("id", { count: "exact", head: true }).eq("merchant_id", merchantId),
+      db.from("withdrawal_requests").select("id", { count: "exact", head: true }).eq("requester_id", merchantId),
     ]);
 
-    const hasHistoricalLedger = (histOrdersRes.count || 0) > 0 || (histInvoicesRes.count || 0) > 0;
+    const hasHistoricalLedger =
+      (histOrdersRes.count || 0) > 0 ||
+      (histLaundryRes.count || 0) > 0 ||
+      (histInvoicesRes.count || 0) > 0 ||
+      (histWithdrawalsRes.count || 0) > 0;
     let deletionMode: "hard_deleted" | "archived_with_orders" = "hard_deleted";
 
     if (!hasHistoricalLedger) {

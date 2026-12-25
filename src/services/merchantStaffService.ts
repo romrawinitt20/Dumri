@@ -1,4 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as SecureStore from 'expo-secure-store';
+import { Platform } from 'react-native';
 import { supabase } from '../lib/supabase';
 import {
   clampMerchantPrepMinutes,
@@ -30,6 +32,52 @@ const KEY_OWNER_PIN = (mId: number) => `dumri_merchant_owner_pin_v1_${mId}`;
 type SessionListener = (session: MerchantActiveSession) => void;
 const sessionListeners = new Set<SessionListener>();
 const inFlightBranches = new Map<number, Promise<MerchantBranch[]>>();
+const webOwnerPinMemoryCache = new Map<number, string>();
+
+async function writeOwnerPinHashSecurely(safeId: number, pinHash: string): Promise<void> {
+  const key = KEY_OWNER_PIN(safeId);
+  if (Platform.OS === 'web') {
+    webOwnerPinMemoryCache.set(safeId, pinHash);
+    await AsyncStorage.removeItem(key).catch(() => {});
+    return;
+  }
+  try {
+    await SecureStore.setItemAsync(key, pinHash);
+    await AsyncStorage.removeItem(key).catch(() => {});
+  } catch {
+    webOwnerPinMemoryCache.set(safeId, pinHash);
+  }
+}
+
+async function readOwnerPinHashSecurely(safeId: number): Promise<string> {
+  const key = KEY_OWNER_PIN(safeId);
+  if (Platform.OS === 'web') {
+    const mem = webOwnerPinMemoryCache.get(safeId);
+    if (mem) return mem;
+    try {
+      const legacy = await AsyncStorage.getItem(key);
+      if (legacy) {
+        webOwnerPinMemoryCache.set(safeId, legacy);
+        await AsyncStorage.removeItem(key).catch(() => {});
+        return legacy;
+      }
+    } catch {}
+    return '';
+  }
+  try {
+    const secureVal = await SecureStore.getItemAsync(key);
+    if (secureVal) return secureVal;
+  } catch {}
+  try {
+    const legacy = await AsyncStorage.getItem(key);
+    if (legacy) {
+      await SecureStore.setItemAsync(key, legacy).catch(() => {});
+      await AsyncStorage.removeItem(key).catch(() => {});
+      return legacy;
+    }
+  } catch {}
+  return webOwnerPinMemoryCache.get(safeId) || '';
+}
 
 function normalizePhone(phone: string): string {
   return String(phone || '').replace(/\D/g, '').slice(0, 10);
@@ -514,14 +562,12 @@ export const MerchantStaffService = {
         p_merchant_id: safeId,
       });
       if (!error && typeof data === 'string' && data.trim()) {
-        await AsyncStorage.setItem(KEY_OWNER_PIN(safeId), data.trim()).catch(() => {});
+        await writeOwnerPinHashSecurely(safeId, data.trim());
         return data.trim();
       }
     } catch {}
-    try {
-      const saved = await AsyncStorage.getItem(KEY_OWNER_PIN(safeId));
-      if (saved) return saved;
-    } catch {}
+    const saved = await readOwnerPinHashSecurely(safeId);
+    if (saved) return saved;
     return ''; // Fail closed: no default PIN; owner must configure their own PIN
   },
 
@@ -532,7 +578,7 @@ export const MerchantStaffService = {
     }
     const safeId = requireMerchantId(ownerMerchantId);
     const hashed = hashStaffPin(clean);
-    await AsyncStorage.setItem(KEY_OWNER_PIN(safeId), hashed);
+    await writeOwnerPinHashSecurely(safeId, hashed);
     try {
       await supabase.rpc('fn_merchant_set_owner_pin_hash', {
         p_merchant_id: safeId,
@@ -681,7 +727,7 @@ export const MerchantStaffService = {
       throw new Error('รหัส PIN เจ้าของร้านไม่ถูกต้อง กรุณาลองใหม่อีกครั้ง');
     }
     if (isLegacyStaffPinHash(storedHash)) {
-      await AsyncStorage.setItem(KEY_OWNER_PIN(safeId), hashStaffPin(ownerPin)).catch(() => {});
+      await writeOwnerPinHashSecurely(safeId, hashStaffPin(ownerPin)).catch(() => {});
     }
     const branches = await this.getBranches(safeId);
     const primary = branches.find((b) => b.is_primary) || branches[0];

@@ -1,5 +1,5 @@
 import React, { useRef, useImperativeHandle, forwardRef } from 'react';
-import { View, StyleSheet, StyleProp, ViewStyle, Platform } from 'react-native';
+import { View, StyleSheet, StyleProp, ViewStyle, Linking } from 'react-native';
 import { WebView } from 'react-native-webview';
 
 const NativeWebView = WebView as any;
@@ -21,12 +21,12 @@ export const DumriMapWebView = forwardRef<any, DumriMapWebViewProps>(function Du
 
   const handlePostMessage = (msg: any) => {
     try {
-      const payload = typeof msg === 'string' ? msg : JSON.stringify(msg);
-      // Inject to window.postMessage and document.dispatchEvent inside WebView
+      // Inject to window.postMessage and document.dispatchEvent strictly on trusted inline origin
       const js = `
         (function() {
           try {
-            var data = ${typeof msg === 'string' ? JSON.stringify(msg) : JSON.stringify(msg)};
+            if (location.origin !== 'https://localhost' && location.href !== 'about:blank') return;
+            var data = ${JSON.stringify(msg)};
             window.dispatchEvent(new MessageEvent('message', { data: data }));
             var evt = document.createEvent('Event');
             evt.initEvent('message', true, true);
@@ -56,10 +56,17 @@ export const DumriMapWebView = forwardRef<any, DumriMapWebViewProps>(function Du
     };
   }
 
+  const isTrustedGoogleEmbedUri = Boolean(
+    !html && uri && /^https:\/\/maps\.google\.com\/maps\?/i.test(uri)
+  );
+  const safeEmbedHtml =
+    isTrustedGoogleEmbedUri && uri
+      ? `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1"/><style>html,body,iframe{margin:0;padding:0;width:100%;height:100%;border:0;overflow:hidden;}</style></head><body><iframe src="${uri.replace(/"/g, '&quot;')}" referrerpolicy="no-referrer-when-downgrade" allowfullscreen></iframe></body></html>`
+      : null;
   const source = html
     ? { html, baseUrl: 'https://localhost' }
-    : uri
-    ? { uri }
+    : safeEmbedHtml
+    ? { html: safeEmbedHtml, baseUrl: 'https://localhost' }
     : undefined;
 
   return (
@@ -67,11 +74,14 @@ export const DumriMapWebView = forwardRef<any, DumriMapWebViewProps>(function Du
       {source ? (
         <NativeWebView
           ref={webViewRef}
-          originWhitelist={['https://*', 'about:blank']}
+          originWhitelist={['https://localhost*', 'about:blank']}
           source={source}
           style={styles.webView}
           javaScriptEnabled={true}
-          domStorageEnabled={true}
+          domStorageEnabled={false}
+          allowFileAccess={false}
+          allowUniversalAccessFromFileURLs={false}
+          setSupportMultipleWindows={false}
           geolocationEnabled={true}
           mixedContentMode="never"
           allowsInlineMediaPlayback={true}
@@ -79,7 +89,32 @@ export const DumriMapWebView = forwardRef<any, DumriMapWebViewProps>(function Du
           showsVerticalScrollIndicator={false}
           scrollEnabled={false}
           androidLayerType="hardware"
+          onShouldStartLoadWithRequest={(request: any) => {
+            const reqUrl = String(request?.url || '').trim();
+            if (!reqUrl || reqUrl === 'about:blank' || reqUrl.startsWith('https://localhost')) {
+              return true;
+            }
+            if (
+              isTrustedGoogleEmbedUri &&
+              (/^https:\/\/maps\.google\.com\//i.test(reqUrl) ||
+                /^https:\/\/www\.google\.com\/maps/i.test(reqUrl))
+            ) {
+              return true;
+            }
+            if (/^https:\/\//i.test(reqUrl)) {
+              Linking.openURL(reqUrl).catch(() => {});
+            }
+            return false;
+          }}
           onMessage={(event: any) => {
+            const senderUrl = String(event?.nativeEvent?.url || '');
+            if (
+              senderUrl &&
+              !senderUrl.startsWith('https://localhost') &&
+              senderUrl !== 'about:blank'
+            ) {
+              return;
+            }
             const raw = event?.nativeEvent?.data;
             if (!raw) return;
             try {

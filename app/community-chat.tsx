@@ -110,9 +110,14 @@ export default function CommunityAgreementChatScreen() {
         ...msgs.map((m) => m.media_path),
       ].filter((p): p is string => Boolean(p && p.trim()));
 
+      const allowedOwners = [
+        Number(detail.agreement.customer_id),
+        Number(detail.agreement.provider_user_id),
+      ].filter((n) => Number.isFinite(n) && n > 0);
+
       for (const p of pathsToSign) {
         if (!signedUrls[p]) {
-          CommunityService.getSignedMediaUrl('community-sos-media', p)
+          CommunityService.getSignedMediaUrl('community-sos-media', p, allowedOwners)
             .then((url) => {
               if (url) setSignedUrls((prev) => ({ ...prev, [p]: url }));
             })

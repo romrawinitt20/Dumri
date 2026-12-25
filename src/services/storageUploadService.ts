@@ -1,4 +1,4 @@
-import { supabase } from '../lib/supabase';
+import { supabase, SUPABASE_URL } from '../lib/supabase';
 import {
   detectImageMimeFromBytes,
   extractStorageObjectPath,
@@ -176,6 +176,41 @@ function sanitizeSegment(raw: string | number): string {
   return String(raw || '0').replace(/[^a-zA-Z0-9_-]/g, '');
 }
 
+const FALLBACK_PROJECT_STORAGE_ORIGIN = 'https://yenzejmpdxbocgqpvogu.supabase.co';
+
+function getProjectStoragePrefix(): string {
+  const base = String(SUPABASE_URL || FALLBACK_PROJECT_STORAGE_ORIGIN)
+    .trim()
+    .replace(/\/+$/, '');
+  return `${base}/storage/v1/object/`;
+}
+
+export function isTrustedProjectStorageUrl(
+  rawUrl?: string | null,
+  allowedBuckets?: ReadonlyArray<StorageBucketName>
+): boolean {
+  const val = String(rawUrl || '').trim();
+  if (!val || val.includes('..')) return false;
+  const prefix = getProjectStoragePrefix();
+  if (!val.startsWith(prefix)) return false;
+  const rest = val.slice(prefix.length);
+  const m = rest.match(/^(?:public|sign|authenticated)\/([a-z0-9-]+)\/([^?]+)/i);
+  if (!m) return false;
+  const bucket = m[1].toLowerCase() as StorageBucketName;
+  if (allowedBuckets && allowedBuckets.length > 0 && !allowedBuckets.includes(bucket)) {
+    return false;
+  }
+  try {
+    const decodedPath = decodeURIComponent(m[2]);
+    if (!decodedPath || decodedPath.includes('..') || decodedPath.startsWith('/')) {
+      return false;
+    }
+  } catch {
+    return false;
+  }
+  return true;
+}
+
 export const StorageUploadService = {
   /**
    * Core binary uploader supporting Web + React Native (iOS/Android) against Supabase Storage.
@@ -204,11 +239,8 @@ export const StorageUploadService = {
       throw new Error('ไม่พบไฟล์รูปภาพสำหรับอัปโหลด');
     }
 
-    // If caller already passed a persistent Supabase Storage HTTPS URL, keep it as-is
-    if (
-      uri &&
-      /^https:\/\/[a-z0-9-]+\.supabase\.co\/storage\/v1\/object\//i.test(uri)
-    ) {
+    // If caller already passed a persistent Supabase Storage HTTPS URL on THIS project & bucket, keep it as-is
+    if (uri && isTrustedProjectStorageUrl(uri, [bucket])) {
       return {
         bucket,
         path,
@@ -301,92 +333,150 @@ export const StorageUploadService = {
 
   /**
    * Resolves a stored private slip path or old public-path URL into a working signed URL.
+   * Strictly enforces owner-folder prefix when expectedOwnerUserId (> 0) is supplied and blocks external URLs.
    */
-  async resolvePrivateSlipUrl(rawUrlOrPath: string, expiresInSec: number = 3600): Promise<string> {
+  async resolvePrivateSlipUrl(
+    rawUrlOrPath: string,
+    expiresInSec: number = 3600,
+    expectedOwnerUserId?: number | null
+  ): Promise<string> {
     const val = (rawUrlOrPath || '').trim();
     if (!val) return '';
-    if (val.startsWith('data:')) {
+    if (val.startsWith('data:image/')) {
       return val;
     }
-    // Extract bucket-relative path from old public URL, expired signed URL, or raw relative path
+    if (val.includes('..')) {
+      return '';
+    }
+    if (/^https?:\/\//i.test(val) && !isTrustedProjectStorageUrl(val, ['payment-slips'])) {
+      return '';
+    }
+
     const pubMarker = '/storage/v1/object/public/payment-slips/';
     const signMarker = '/storage/v1/object/sign/payment-slips/';
+    const authMarker = '/storage/v1/object/authenticated/payment-slips/';
     const pubIdx = val.indexOf(pubMarker);
     const signIdx = val.indexOf(signMarker);
+    const authIdx = val.indexOf(authMarker);
     let relativePath = '';
     try {
       if (pubIdx >= 0) {
-        relativePath = decodeURIComponent(val.slice(pubIdx + pubMarker.length).split('?')[0]);
+        relativePath = decodeURIComponent(val.slice(pubIdx + pubMarker.length).split('?')[0]).replace(/^\/+/, '');
       } else if (signIdx >= 0) {
-        relativePath = decodeURIComponent(val.slice(signIdx + signMarker.length).split('?')[0]);
-      } else if (!/^https?:\/\//i.test(val)) {
-        relativePath = val.replace(/^\/+/, '');
+        relativePath = decodeURIComponent(val.slice(signIdx + signMarker.length).split('?')[0]).replace(/^\/+/, '');
+      } else if (authIdx >= 0) {
+        relativePath = decodeURIComponent(val.slice(authIdx + authMarker.length).split('?')[0]).replace(/^\/+/, '');
+      } else if (!/^https?:\/\//i.test(val) && !val.startsWith('file:') && !val.startsWith('blob:')) {
+        relativePath = decodeURIComponent(val.split('?')[0]).replace(/^\/+/, '');
       }
     } catch {
-      relativePath = '';
-    }
-    if (relativePath) {
-      try {
-        return await this.getSignedOrPublicUrl('payment-slips', relativePath, expiresInSec);
-      } catch {
-        return val;
-      }
-    }
-    return val;
-  },
-
-  /**
-   * Resolves a stored KYC / storefront / vehicle / passbook photo path or URL into a loadable URL.
-   * - Filters out dead local `blob:` / `file:` URIs and non-image KYC hash tokens (`DMR-KYC-...`).
-   * - Generates a fresh signed URL for private `kyc-documents` paths so Admins can always view them.
-   */
-  async resolveKycPhotoUrl(rawUrlOrPath: string | null | undefined, expiresInSec: number = 3600): Promise<string> {
-    const val = (rawUrlOrPath || '').trim();
-    if (!val) return '';
-    // Dead local URIs or hash tokens cannot be rendered on another device (Admin)
-    if (
-      val.startsWith('blob:') ||
-      val.startsWith('file:') ||
-      val.startsWith('DMR-KYC-')
-    ) {
       return '';
     }
-    if (val.startsWith('data:')) {
-      return val;
+
+    if (!relativePath || relativePath.includes('..')) {
+      return '';
     }
 
-    // Check if value references private `kyc-documents` bucket (raw path, old public URL, or signed URL)
-    let kycRelativePath = '';
-    const pubMarker = '/storage/v1/object/public/kyc-documents/';
-    const signMarker = '/storage/v1/object/sign/kyc-documents/';
-    const pubIdx = val.indexOf(pubMarker);
-    const signIdx = val.indexOf(signMarker);
-
-    if (pubIdx >= 0) {
-      kycRelativePath = decodeURIComponent(val.slice(pubIdx + pubMarker.length).split('?')[0]);
-    } else if (signIdx >= 0) {
-      kycRelativePath = decodeURIComponent(val.slice(signIdx + signMarker.length).split('?')[0]);
-    } else if (!/^https?:\/\//i.test(val)) {
-      kycRelativePath = val.replace(/^\/+/, '');
-    }
-
-    if (kycRelativePath) {
-      try {
-        return await this.getSignedOrPublicUrl('kyc-documents', kycRelativePath, expiresInSec);
-      } catch {
-        // Fallback: if path was actually stored in menu-items public bucket
-        if (kycRelativePath.includes('/storefront_')) {
-          try {
-            return await this.getSignedOrPublicUrl('menu-items', kycRelativePath, expiresInSec);
-          } catch {
-            return '';
-          }
-        }
+    if (expectedOwnerUserId !== undefined && expectedOwnerUserId !== null && Number(expectedOwnerUserId) > 0) {
+      const firstSeg = relativePath.split('/')[0];
+      if (firstSeg !== String(Number(expectedOwnerUserId)) && firstSeg !== 'admin-payouts') {
         return '';
       }
     }
 
-    return val;
+    try {
+      return await this.getSignedOrPublicUrl('payment-slips', relativePath, expiresInSec);
+    } catch {
+      return '';
+    }
+  },
+
+  /**
+   * Resolves a stored KYC / storefront / vehicle / passbook photo path or URL into a loadable URL.
+   * - Filters out dead local `blob:` / `file:` URIs, non-image KYC hash tokens (`DMR-KYC-...`),
+   *   path traversal (`..`), and external untrusted domains (blocks admin IP beacon SSRF/tracking).
+   * - When `expectedOwnerUserId` (> 0) is provided, strictly requires `<expectedOwnerUserId>/...` prefix
+   *   before calling `createSignedUrl` so an applicant cannot trick an admin into signing another user's KYC!
+   */
+  async resolveKycPhotoUrl(
+    rawUrlOrPath: string | null | undefined,
+    expiresInSec: number = 3600,
+    expectedOwnerUserId?: number | null
+  ): Promise<string> {
+    const val = (rawUrlOrPath || '').trim();
+    if (!val) return '';
+    if (
+      val.startsWith('blob:') ||
+      val.startsWith('file:') ||
+      val.startsWith('DMR-KYC-') ||
+      val.includes('..')
+    ) {
+      return '';
+    }
+    if (val.startsWith('data:image/')) {
+      return val;
+    }
+
+    const ownerIdNum =
+      expectedOwnerUserId !== undefined && expectedOwnerUserId !== null
+        ? Number(expectedOwnerUserId)
+        : 0;
+    const enforceOwnerPrefix = Number.isFinite(ownerIdNum) && ownerIdNum > 0;
+
+    if (/^https?:\/\//i.test(val)) {
+      if (!isTrustedProjectStorageUrl(val, ['kyc-documents', 'menu-items'])) {
+        return '';
+      }
+      const menuMatch = val.match(
+        /\/storage\/v1\/object\/(?:public|sign|authenticated)\/menu-items\/([^?]+)/i
+      );
+      if (menuMatch) {
+        try {
+          const menuRel = decodeURIComponent(menuMatch[1]).replace(/^\/+/, '');
+          if (!menuRel || menuRel.includes('..')) return '';
+          if (enforceOwnerPrefix && menuRel.split('/')[0] !== String(ownerIdNum)) {
+            return '';
+          }
+          return val;
+        } catch {
+          return '';
+        }
+      }
+    }
+
+    let kycRelativePath = '';
+    try {
+      const kycMatch = val.match(
+        /\/storage\/v1\/object\/(?:public|sign|authenticated)\/kyc-documents\/([^?]+)/i
+      );
+      if (kycMatch) {
+        kycRelativePath = decodeURIComponent(kycMatch[1]).replace(/^\/+/, '');
+      } else if (!/^https?:\/\//i.test(val)) {
+        kycRelativePath = decodeURIComponent(val.split('?')[0]).replace(/^\/+/, '');
+      }
+    } catch {
+      return '';
+    }
+
+    if (!kycRelativePath || kycRelativePath.includes('..')) {
+      return '';
+    }
+    if (enforceOwnerPrefix && kycRelativePath.split('/')[0] !== String(ownerIdNum)) {
+      return '';
+    }
+
+    try {
+      return await this.getSignedOrPublicUrl('kyc-documents', kycRelativePath, expiresInSec);
+    } catch {
+      if (kycRelativePath.includes('/storefront_')) {
+        try {
+          return await this.getSignedOrPublicUrl('menu-items', kycRelativePath, expiresInSec);
+        } catch {
+          return '';
+        }
+      }
+      return '';
+    }
   },
 
   // --- RLS-Compliant Bucket Helpers (Verified against live pg_policies) ---

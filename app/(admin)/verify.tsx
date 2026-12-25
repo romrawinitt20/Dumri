@@ -3455,7 +3455,8 @@ export default function AdminVerifyScreen() {
                             onPress={async () => {
                               const slipUrl = await StorageUploadService.resolvePrivateSlipUrl(
                                 String(lo.payment_slip_url || '').trim(),
-                                300
+                                300,
+                                Number(lo.customer_id || 0) || null
                               );
                               handleOpenFullscreenPhoto(slipUrl, `สลิปซัก-อบผ้า #${lo.order_no}`);
                             }}
