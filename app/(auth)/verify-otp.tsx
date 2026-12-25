@@ -25,6 +25,7 @@ import {
   isRoleAllowedInCurrentApp,
   isSingleRoleApp,
 } from '../../src/config/appVariant';
+import { checkPartnerProfileSubmitted } from '../../src/utils/partnerOnboardingHelper';
 
 function ThaiFlagIcon() {
   return (
@@ -151,11 +152,26 @@ export default function VerifyOtpScreen() {
         return;
       }
 
+      if (authedProfile.status === 'suspended') {
+        router.replace('/pending-approval');
+        return;
+      }
+
       if (
-        authedProfile.status === 'suspended' ||
-        (['pending', 'rejected', 'needs_revision', 'disqualified'].includes(authedProfile.status) &&
-          (authedProfile.role === 'merchant' || authedProfile.role === 'rider'))
+        ['pending', 'rejected', 'needs_revision', 'disqualified'].includes(authedProfile.status) &&
+        (authedProfile.role === 'merchant' || authedProfile.role === 'rider')
       ) {
+        if (authedProfile.status === 'pending') {
+          const submitted = await checkPartnerProfileSubmitted(authedProfile.role, authedProfile.id);
+          if (!submitted) {
+            router.replace(
+              authedProfile.role === 'merchant'
+                ? '/(auth)/merchant-register'
+                : '/(auth)/rider-register'
+            );
+            return;
+          }
+        }
         router.replace('/pending-approval');
         return;
       }

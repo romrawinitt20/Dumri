@@ -535,6 +535,26 @@ export default function AdminComplaintsScreen() {
             <TabIcon name="book" size={14} color="#0369A1" />
             <Text style={{ color: '#0369A1', fontSize: 12, fontWeight: '800' }}>เช็กกฎ</Text>
           </TouchableOpacity>
+          {adminAccess?.sub_role !== 'investor' && (
+            <TouchableOpacity
+              style={[
+                styles.iconBtn,
+                {
+                  backgroundColor: '#FEF2F2',
+                  borderColor: '#FECACA',
+                  width: 'auto',
+                  paddingHorizontal: 10,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 4,
+                },
+              ]}
+              onPress={() => router.push('/(admin)/community-sos' as any)}
+              accessibilityLabel="ศูนย์ SOS & ชุมชน"
+            >
+              <Text style={{ color: '#DC2626', fontSize: 12, fontWeight: '800' }}>🆘 SOS/ชุมชน</Text>
+            </TouchableOpacity>
+          )}
           {isOwnHomeRoute ? (
             <TouchableOpacity
               style={[styles.iconBtn, { backgroundColor: '#FEF2F2', borderColor: '#FECACA', width: 'auto', paddingHorizontal: 10 }]}

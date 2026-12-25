@@ -691,7 +691,7 @@ export default function MerchantLaundryControlScreen() {
                   )}
 
                   {order.payment_status === 'paid' && order.status === 'waiting_machine' && (
-                    <View style={{ marginTop: 8, gap: 8 }}>
+                    <View style={{ marginTop: 8 }}>
                       <TouchableOpacity
                         style={[styles.skyBtn, { marginTop: 0 }, isBusy && { opacity: 0.6 }]}
                         onPress={() => handleStartWash(order)}
@@ -701,87 +701,146 @@ export default function MerchantLaundryControlScreen() {
                           📸 ถ่ายรูปนำผ้าลงถัง (จุดที่ 3) &amp; กดเริ่มซักทันที ({order.wash_duration_min} นาที)
                         </Text>
                       </TouchableOpacity>
-
-                      {order.extra_charge_status !== 'paid' && order.extra_charge_status !== 'pending_admin' && (
-                        <>
-                          <TouchableOpacity
-                            style={[styles.outlineAmberBtn, { paddingVertical: 9 }]}
-                            onPress={() =>
-                              setAdjustPanelOpenByOrder((prev) => ({ ...prev, [order.id]: !prev[order.id] }))
-                            }
-                            disabled={isBusy}
-                          >
-                            <Text style={styles.outlineAmberText}>
-                              {adjustPanelOpenByOrder[order.id]
-                                ? 'ซ่อนช่องแจ้งส่วนต่าง ▲'
-                                : Number(order.extra_charge_amount || 0) > 0
-                                ? `⚖️ แก้ไขยอดส่วนต่าง (+฿${Number(order.extra_charge_amount).toFixed(2)}) ▼`
-                                : '⚖️ น้ำหนักผ้าเกินถัง? แจ้งปรับเพิ่มราคาส่วนต่าง ▼'}
-                            </Text>
-                          </TouchableOpacity>
-
-                          {adjustPanelOpenByOrder[order.id] && (
-                            <View style={styles.inspectBox}>
-                              <Text style={styles.inspectTitle}>
-                                แจ้งยอดส่วนต่างน้ำหนักผ้าเพิ่ม (คนซักเริ่มซักได้เลย ลูกค้าจ่ายส่วนต่างก่อนรับผ้าคืน)
-                              </Text>
-                              <View style={{ flexDirection: 'row', gap: 8 }}>
-                                <View style={{ flex: 1 }}>
-                                  <Text style={styles.miniLabel}>น้ำหนักผ้าจริง (กก.)</Text>
-                                  <TextInput
-                                    style={styles.input}
-                                    keyboardType="decimal-pad"
-                                    value={inspectWeightByOrder[order.id] ?? ''}
-                                    onChangeText={(txt) =>
-                                      setInspectWeightByOrder((prev) => ({ ...prev, [order.id]: txt }))
-                                    }
-                                    placeholder="เช่น 18"
-                                  />
-                                </View>
-                                <View style={{ flex: 1 }}>
-                                  <Text style={styles.miniLabel}>ค่าซัก/อบเพิ่มพิเศษ (฿ ถ้ามี)</Text>
-                                  <TextInput
-                                    style={styles.input}
-                                    keyboardType="numeric"
-                                    value={inspectExtraFeeByOrder[order.id] ?? ''}
-                                    onChangeText={(txt) =>
-                                      setInspectExtraFeeByOrder((prev) => ({ ...prev, [order.id]: txt }))
-                                    }
-                                    placeholder="0"
-                                  />
-                                </View>
-                              </View>
-                              <CompactSelectDropdown
-                                options={tierDropdownOptions}
-                                value={inspectTierByOrder[order.id] || order.estimated_tier_code || tiers[0]?.tier_code || '14kg'}
-                                onSelect={(v) =>
-                                  setInspectTierByOrder((prev) => ({ ...prev, [order.id]: String(v) }))
-                                }
-                                title="เลือกขนาดถังที่ต้องขยาย"
-                              />
-                              <TextInput
-                                style={styles.input}
-                                value={inspectNoteByOrder[order.id] ?? ''}
-                                onChangeText={(txt) =>
-                                  setInspectNoteByOrder((prev) => ({ ...prev, [order.id]: txt }))
-                                }
-                                placeholder="หมายเหตุแจ้งลูกค้า (เช่น ผ้าล้นถัง 14 กก. ต้องขยายเป็นถัง 18 กก.)"
-                              />
-                              <TouchableOpacity
-                                style={[styles.goldBtn, isBusy && { opacity: 0.6 }]}
-                                onPress={() => handleSendActualQR(order)}
-                                disabled={isBusy}
-                              >
-                                <Text style={styles.goldBtnText}>
-                                  ส่ง QR ยอดส่วนต่างให้ลูกค้า (เริ่มซักได้ทันที)
-                                </Text>
-                              </TouchableOpacity>
-                            </View>
-                          )}
-                        </>
-                      )}
                     </View>
                   )}
+
+                  {order.payment_status === 'paid' &&
+                    ['waiting_machine', 'washing', 'drying'].includes(order.status) && (
+                      <View style={{ marginTop: 8, gap: 8 }}>
+                        {order.extra_charge_status === 'awaiting_qr' &&
+                          Number(order.extra_charge_amount || 0) > 0 && (
+                            <TouchableOpacity
+                              style={[
+                                styles.outlineAmberBtn,
+                                {
+                                  paddingVertical: 9,
+                                  backgroundColor: '#FFFBEB',
+                                  borderColor: '#F59E0B',
+                                },
+                                isBusy && { opacity: 0.6 },
+                              ]}
+                              onPress={async () => {
+                                try {
+                                  setBusyOrderId(order.id);
+                                  await LaundryService.remindCustomerPayment(order.id);
+                                  showQuickToast(
+                                    `ส่งแจ้งเตือนยอดส่วนต่าง +฿${Number(order.extra_charge_amount).toFixed(2)} ให้ลูกค้าแล้ว`
+                                  );
+                                } catch (err: any) {
+                                  showAlert('แจ้งเตือนไม่สำเร็จ', err?.message || 'กรุณาลองใหม่');
+                                } finally {
+                                  setBusyOrderId(null);
+                                }
+                              }}
+                              disabled={isBusy}
+                            >
+                              <Text style={styles.outlineAmberText}>
+                                🔔 แจ้งเตือนลูกค้าชำระยอดส่วนต่าง (+฿{Number(order.extra_charge_amount).toFixed(2)})
+                              </Text>
+                            </TouchableOpacity>
+                          )}
+
+                        {order.extra_charge_status !== 'paid' &&
+                          order.extra_charge_status !== 'pending_admin' && (
+                            <>
+                              <TouchableOpacity
+                                style={[styles.outlineAmberBtn, { paddingVertical: 9 }]}
+                                onPress={() =>
+                                  setAdjustPanelOpenByOrder((prev) => ({
+                                    ...prev,
+                                    [order.id]: !prev[order.id],
+                                  }))
+                                }
+                                disabled={isBusy}
+                              >
+                                <Text style={styles.outlineAmberText}>
+                                  {adjustPanelOpenByOrder[order.id]
+                                    ? 'ซ่อนช่องแจ้งส่วนต่าง ▲'
+                                    : Number(order.extra_charge_amount || 0) > 0
+                                    ? `⚖️ แก้ไขยอดส่วนต่าง (+฿${Number(order.extra_charge_amount).toFixed(2)}) ▼`
+                                    : '⚖️ น้ำหนักผ้าเกินถัง? แจ้งปรับเพิ่มราคาส่วนต่าง ▼'}
+                                </Text>
+                              </TouchableOpacity>
+
+                              {adjustPanelOpenByOrder[order.id] && (
+                                <View style={styles.inspectBox}>
+                                  <Text style={styles.inspectTitle}>
+                                    แจ้งยอดส่วนต่างน้ำหนักผ้าเพิ่ม (คนซักซัก/อบต่อเนื่องได้เลย ลูกค้าจ่ายส่วนต่างก่อนรับผ้าคืน)
+                                  </Text>
+                                  <View style={{ flexDirection: 'row', gap: 8 }}>
+                                    <View style={{ flex: 1 }}>
+                                      <Text style={styles.miniLabel}>น้ำหนักผ้าจริง (กก.)</Text>
+                                      <TextInput
+                                        style={styles.input}
+                                        keyboardType="decimal-pad"
+                                        value={inspectWeightByOrder[order.id] ?? ''}
+                                        onChangeText={(txt) =>
+                                          setInspectWeightByOrder((prev) => ({
+                                            ...prev,
+                                            [order.id]: txt,
+                                          }))
+                                        }
+                                        placeholder="เช่น 18"
+                                      />
+                                    </View>
+                                    <View style={{ flex: 1 }}>
+                                      <Text style={styles.miniLabel}>ค่าซัก/อบเพิ่มพิเศษ (฿ ถ้ามี)</Text>
+                                      <TextInput
+                                        style={styles.input}
+                                        keyboardType="numeric"
+                                        value={inspectExtraFeeByOrder[order.id] ?? ''}
+                                        onChangeText={(txt) =>
+                                          setInspectExtraFeeByOrder((prev) => ({
+                                            ...prev,
+                                            [order.id]: txt,
+                                          }))
+                                        }
+                                        placeholder="0"
+                                      />
+                                    </View>
+                                  </View>
+                                  <CompactSelectDropdown
+                                    options={tierDropdownOptions}
+                                    value={
+                                      inspectTierByOrder[order.id] ||
+                                      order.estimated_tier_code ||
+                                      tiers[0]?.tier_code ||
+                                      '14kg'
+                                    }
+                                    onSelect={(v) =>
+                                      setInspectTierByOrder((prev) => ({
+                                        ...prev,
+                                        [order.id]: String(v),
+                                      }))
+                                    }
+                                    title="เลือกขนาดถังที่ต้องขยาย"
+                                  />
+                                  <TextInput
+                                    style={styles.input}
+                                    value={inspectNoteByOrder[order.id] ?? ''}
+                                    onChangeText={(txt) =>
+                                      setInspectNoteByOrder((prev) => ({
+                                        ...prev,
+                                        [order.id]: txt,
+                                      }))
+                                    }
+                                    placeholder="หมายเหตุแจ้งลูกค้า (เช่น ผ้าล้นถัง 14 กก. ต้องขยายเป็นถัง 18 กก.)"
+                                  />
+                                  <TouchableOpacity
+                                    style={[styles.goldBtn, isBusy && { opacity: 0.6 }]}
+                                    onPress={() => handleSendActualQR(order)}
+                                    disabled={isBusy}
+                                  >
+                                    <Text style={styles.goldBtnText}>
+                                      ส่ง QR ยอดส่วนต่างให้ลูกค้า (ซัก/อบต่อได้ทันที)
+                                    </Text>
+                                  </TouchableOpacity>
+                                </View>
+                              )}
+                            </>
+                          )}
+                      </View>
+                    )}
 
                   {order.status === 'washing' && (
                     <TouchableOpacity

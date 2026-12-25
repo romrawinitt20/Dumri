@@ -33,7 +33,7 @@ export default function PendingApprovalScreen() {
 
   const effectiveStatus = dbLiveStatus || profile?.status || 'pending';
   const isSuspended = effectiveStatus === 'suspended' || effectiveStatus === 'banned';
-  const isDisqualified = effectiveStatus === 'disqualified';
+  const isDisqualified = effectiveStatus === 'disqualified' && !isSuspended;
   const effectiveRevisionReason = dbRevisionReason || profile?.rejection_reason || null;
   const isRejected =
     (Boolean(dbRevisionReason) ||
@@ -310,7 +310,9 @@ export default function PendingApprovalScreen() {
           )}
 
           <Text style={styles.description}>
-            {isDisqualified
+            {isSuspended
+              ? 'บัญชีของคุณถูกระงับการใช้งานชั่วคราวหรือถูกจำกัดสิทธิ์ตามนโยบายความปลอดภัยของแพลตฟอร์ม กรุณาติดต่อฝ่ายดูแลระบบ DUMRI เพื่อตรวจสอบข้อมูล'
+              : isDisqualified
               ? 'ขออภัย ใบสมัครของคุณไม่ผ่านการพิจารณาตามเกณฑ์คุณสมบัติที่ Dumri Delivery กำหนด และระบบได้ยกเลิกใบสมัครของคุณแล้ว'
               : isRejected
               ? 'ผู้ดูแลระบบ (Admin) ได้ตรวจสอบข้อมูลของคุณแล้ว และพบข้อมูลหรือเอกสารที่ต้องดำเนินการแก้ไขเพิ่มเติมเพื่อความถูกต้องและปลอดภัย:'
@@ -384,7 +386,7 @@ export default function PendingApprovalScreen() {
             </TouchableOpacity>
           )}
 
-          {isDisqualified && (
+          {isDisqualified && !isSuspended && (
             <TouchableOpacity
               style={[styles.editDocsBtn, { backgroundColor: '#FEE2E2', borderWidth: 1, borderColor: '#FCA5A5' }]}
               onPress={() => {

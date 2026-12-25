@@ -40,6 +40,7 @@ import {
 import { SuperAdminZoneFilterService } from '../../src/services/superAdminZoneFilterService';
 import {
   AdminAttentionService,
+  buildLaundrySlipSeenKey,
   type PendingPaymentItem,
   type PendingUserItem,
   type VerifyCategoryKey,
@@ -827,8 +828,8 @@ export default function AdminVerifyScreen() {
         const extraLaundrySlipKeys =
           activeTab === 'slips'
             ? pendingLaundrySlips
-                .map((lo) => `laundry_slip:${lo.id}`)
-                .filter((k) => !baseKeySet.has(k))
+                .map((lo) => buildLaundrySlipSeenKey(lo))
+                .filter((k) => Boolean(k) && !baseKeySet.has(k))
             : [];
         const keys = [...baseKeys, ...extraLaundrySlipKeys];
         const unseenLaundryForTab =
@@ -1264,22 +1265,11 @@ export default function AdminVerifyScreen() {
     }
   };
 
-  // Confirm Reject User Application with reason
+  // Confirm Request Revision on User Application with reason (NEVER auto-disqualifies; disqualification uses dedicated button only)
   const handleConfirmRejectUserApplication = async () => {
     if (!targetUserForReject) return;
     const reasonToSave =
       userRejectionReason.trim() || 'เอกสารภาพถ่ายไม่ชัดเจน หรือข้อมูลไม่ครบถ้วนตามเงื่อนไข กรุณาแก้ไขและส่งใหม่';
-
-    // If reason is "ไม่ผ่านคุณสมบัติ", "ตัดสิทธิ์", or "ยกเลิก", execute disqualify directly only when permitted
-    if (
-      canDisqualifyApps &&
-      (reasonToSave.includes('ไม่ผ่านคุณสมบัติ') ||
-        reasonToSave.includes('ตัดสิทธิ์') ||
-        reasonToSave.includes('ยกเลิก'))
-    ) {
-      await handleDirectDisqualify(targetUserForReject, true);
-      return;
-    }
 
     try {
       setProcessingId(targetUserForReject.user_id);
@@ -1627,11 +1617,14 @@ export default function AdminVerifyScreen() {
   };
 
   const snapshotSlipKeySet = new Set(verifySnapshot?.keysByTab?.slips || []);
-  const unseenLaundrySlipsCount = pendingLaundrySlips.filter(
-    (lo) =>
-      !snapshotSlipKeySet.has(`laundry_slip:${lo.id}`) &&
-      !verifySnapshot?.seenKeys?.has(`laundry_slip:${lo.id}`)
-  ).length;
+  const unseenLaundrySlipsCount = pendingLaundrySlips.filter((lo) => {
+    const key = buildLaundrySlipSeenKey(lo);
+    return (
+      Boolean(key) &&
+      !snapshotSlipKeySet.has(key) &&
+      !verifySnapshot?.seenKeys?.has(key)
+    );
+  }).length;
   const totalUnseenWithLaundry = (verifySnapshot?.unseenTotal ?? 0) + unseenLaundrySlipsCount;
 
   const renderTabUnseenBadge = (tabKey: VerifyCategoryKey) => {
@@ -1695,7 +1688,7 @@ export default function AdminVerifyScreen() {
                 if (adminAccess && pendingLaundrySlips.length > 0) {
                   await AdminAttentionService.markVerifyTabSeen(
                     adminAccess,
-                    pendingLaundrySlips.map((lo) => `laundry_slip:${lo.id}`)
+                    pendingLaundrySlips.map((lo) => buildLaundrySlipSeenKey(lo)).filter(Boolean)
                   ).catch(() => {});
                 }
                 await handleMarkAllVerifySeen();
@@ -1704,6 +1697,26 @@ export default function AdminVerifyScreen() {
               activeOpacity={0.8}
             >
               <Text style={styles.markAllReadBtnText}>✓ อ่านแล้ว ({totalUnseenWithLaundry})</Text>
+            </TouchableOpacity>
+          )}
+          {adminAccess?.sub_role !== 'investor' && (
+            <TouchableOpacity
+              onPress={() => router.push('/(admin)/community-sos' as any)}
+              style={{
+                paddingHorizontal: 9,
+                paddingVertical: 7,
+                borderRadius: 10,
+                backgroundColor: '#FEF2F2',
+                borderWidth: 1,
+                borderColor: '#FECACA',
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 4,
+              }}
+              activeOpacity={0.8}
+              accessibilityLabel="ศูนย์ SOS & ชุมชน"
+            >
+              <Text style={{ fontSize: 12, fontWeight: '800', color: '#DC2626' }}>🆘 SOS/ชุมชน</Text>
             </TouchableOpacity>
           )}
           <TouchableOpacity

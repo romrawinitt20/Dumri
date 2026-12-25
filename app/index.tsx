@@ -18,6 +18,7 @@ import {
 } from '../src/components/DumriOrbitSplashWordmark';
 import { APP_VARIANT, APP_VARIANT_META, isRoleAllowedInCurrentApp } from '../src/config/appVariant';
 import { getDefaultAdminRoute } from '../src/utils/adminRoleGuard';
+import { checkPartnerProfileSubmitted } from '../src/utils/partnerOnboardingHelper';
 
 const DUMRI_BRAND_YELLOW = '#FACC15';
 
@@ -72,10 +73,25 @@ export default function IndexScreen() {
     }
   }, [session, profile, adminAccess]);
 
-  const navigateAway = useCallback(() => {
+  const navigateAway = useCallback(async () => {
     if (hasNavigatedRef.current || authPending) return;
     hasNavigatedRef.current = true;
-    const destination = resolveDestination();
+    let destination: string = resolveDestination();
+
+    if (
+      destination === '/pending-approval' &&
+      profile &&
+      profile.status === 'pending' &&
+      (profile.role === 'merchant' || profile.role === 'rider')
+    ) {
+      const submitted = await checkPartnerProfileSubmitted(profile.role, profile.id);
+      if (!submitted) {
+        destination =
+          profile.role === 'merchant'
+            ? '/(auth)/merchant-register'
+            : '/(auth)/rider-register';
+      }
+    }
 
     Animated.timing(containerOpacity, {
       toValue: 0,
@@ -83,9 +99,9 @@ export default function IndexScreen() {
       easing: Easing.in(Easing.quad),
       useNativeDriver,
     }).start(() => {
-      router.replace(destination);
+      router.replace(destination as any);
     });
-  }, [containerOpacity, authPending, resolveDestination, router, useNativeDriver]);
+  }, [containerOpacity, authPending, resolveDestination, profile, router, useNativeDriver]);
 
   useEffect(() => {
     if (authPending || !splashReadyToExit) return;

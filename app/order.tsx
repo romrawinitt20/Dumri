@@ -27,6 +27,7 @@ import {
   getOrderDetail,
   uploadPaymentSlip,
   cancelOrderByCustomer,
+  cancelBundleUnacceptedOrdersByCustomer,
   requestOrderRefund,
 } from '../src/services/orderService';
 import { SlipAutoVerifyService } from '../src/services/slipAutoVerifyService';
@@ -131,6 +132,8 @@ export default function OrderTrackingScreen() {
   const [showCancelModal, setShowCancelModal] = useState(false);
   const [cancelReason, setCancelReason] = useState('');
   const [cancelling, setCancelling] = useState(false);
+  const [bundleCancelScope, setBundleCancelScope] = useState<'all_unaccepted' | 'single'>('all_unaccepted');
+  const [bundleCancelTargetId, setBundleCancelTargetId] = useState<number | null>(null);
 
   // Review modal state
   const [showReviewModal, setShowReviewModal] = useState(false);
@@ -178,8 +181,24 @@ export default function OrderTrackingScreen() {
   useEffect(() => {
     if (!Number.isFinite(orderId) || orderId <= 0) return;
     const oObj = order?.order || order;
-    const st = String(oObj?.status || order?.status || '');
-    const isTerminal = ['delivered', 'cancelled', 'merchant_rejected'].includes(st);
+    const bList: any[] = Array.isArray(oObj?.bundle_orders)
+      ? oObj.bundle_orders
+      : Array.isArray(order?.bundle_orders)
+      ? order.bundle_orders
+      : [];
+    const survivingBundle = bList.filter(
+      (bo: any) => !['cancelled', 'merchant_rejected'].includes(String(bo?.status || ''))
+    );
+    const st = String(
+      (bList.length >= 2 && survivingBundle.length > 0 ? survivingBundle[0]?.status : null) ||
+        oObj?.status ||
+        order?.status ||
+        ''
+    );
+    const isTerminal =
+      bList.length >= 2 && survivingBundle.length > 0
+        ? survivingBundle.every((bo: any) => String(bo?.status || '') === 'delivered')
+        : ['delivered', 'cancelled', 'merchant_rejected'].includes(st);
 
     const appStateSub =
       Platform.OS !== 'web'
@@ -275,16 +294,25 @@ export default function OrderTrackingScreen() {
     try {
       setUploadingSlip(true);
       setSlipStatusBanner(null);
-      const prepared = await prepareSlipPayload(selectedSlipUri, selectedSlipBase64);
-      const ext = selectedSlipExt === 'png' || prepared.ext === 'png' ? 'png' : 'jpg';
-      const uploadedPath = await uploadPaymentSlip(profile.id, orderId, selectedSlipUri, ext);
-
       const orderObj = order?.order || order || {};
       const bundleStopsForSlip = Array.isArray(orderObj.bundle_orders)
         ? orderObj.bundle_orders
         : Array.isArray(order?.bundle_orders)
         ? order.bundle_orders
         : [];
+      const survivingStopsForSlip = bundleStopsForSlip.filter(
+        (bo: any) => !['cancelled', 'merchant_rejected'].includes(String(bo?.status || ''))
+      );
+      const effectiveSlipOrderId =
+        bundleStopsForSlip.length >= 2 &&
+        ['cancelled', 'merchant_rejected'].includes(String(orderObj.status || order?.status || '')) &&
+        survivingStopsForSlip.length > 0
+          ? Number(survivingStopsForSlip[0]?.id || orderId)
+          : orderId;
+      const prepared = await prepareSlipPayload(selectedSlipUri, selectedSlipBase64);
+      const ext = selectedSlipExt === 'png' || prepared.ext === 'png' ? 'png' : 'jpg';
+      const uploadedPath = await uploadPaymentSlip(profile.id, effectiveSlipOrderId, selectedSlipUri, ext);
+
       const rawSingleTotal = Number(orderObj.total_amount ?? order?.total_amount ?? 0);
       const expectedTotal =
         bundleStopsForSlip.length >= 2
@@ -297,7 +325,7 @@ export default function OrderTrackingScreen() {
       const orderPlacedAt = orderObj.placed_at || order?.placed_at || orderObj.created_at || null;
 
       const verifyResult = await SlipAutoVerifyService.verifyAndSubmitSlip({
-        orderId,
+        orderId: effectiveSlipOrderId,
         paymentMethod: orderObj.payment_method || order?.payment_method || 'promptpay',
         uploadedSlipPath: uploadedPath,
         slipContentHash: prepared.slipContentHash,
@@ -352,28 +380,43 @@ export default function OrderTrackingScreen() {
     isCancellingRef.current = true;
     try {
       setCancelling(true);
-      await cancelOrderByCustomer(orderId, finalReason);
+      const oObj = order?.order || order || {};
+      const bStops: any[] = Array.isArray(oObj.bundle_orders)
+        ? oObj.bundle_orders
+        : Array.isArray(order?.bundle_orders)
+        ? order.bundle_orders
+        : [];
+      const bGroup = String(oObj.bundle_group_id || order?.bundle_group_id || '').trim();
+      const unacceptedStops = bStops.filter(
+        (bo: any) =>
+          ['placed', 'pending_payment'].includes(String(bo?.status || '')) && !bo?.rider_id
+      );
+
+      if (bStops.length >= 2 && bGroup && unacceptedStops.length > 0) {
+        if (bundleCancelScope === 'all_unaccepted' && unacceptedStops.length >= 2) {
+          await cancelBundleUnacceptedOrdersByCustomer(bGroup, finalReason);
+        } else {
+          const targetId =
+            bundleCancelTargetId &&
+            unacceptedStops.some((bo: any) => Number(bo?.id) === Number(bundleCancelTargetId))
+              ? Number(bundleCancelTargetId)
+              : Number(unacceptedStops[0]?.id || orderId);
+          await cancelOrderByCustomer(targetId, finalReason);
+        }
+      } else {
+        await cancelOrderByCustomer(orderId, finalReason);
+      }
+
       const wasPaidOrder =
         (order?.order?.payment_status || order?.payment_status) === 'paid';
-      setOrder((prev: any) => ({
-        ...prev,
-        status: 'cancelled',
-        ...(wasPaidOrder ? { refund_status: 'requested' } : {}),
-        order: {
-          ...(prev?.order || prev),
-          status: 'cancelled',
-          cancel_reason: finalReason,
-          ...(wasPaidOrder ? { refund_status: 'requested' } : {}),
-        },
-      }));
       showAlert(
         tr('ยกเลิกสำเร็จ', 'Order Cancelled'),
         wasPaidOrder
           ? tr(
-              'คำสั่งซื้อถูกยกเลิกและส่งคำขอคืนเงินให้แอดมินโอนคืนอัตโนมัติเรียบร้อยแล้ว',
-              'Your order has been cancelled and a refund request was automatically submitted to admin.'
+              'รายการที่เลือกถูกยกเลิกและส่งคำขอคืนเงินให้แอดมินโอนคืนอัตโนมัติเรียบร้อยแล้ว',
+              'The selected order(s) were cancelled and a refund request was automatically submitted to admin.'
             )
-          : tr('คำสั่งซื้อของคุณถูกยกเลิกเรียบร้อยแล้ว', 'Your order has been cancelled.')
+          : tr('รายการคำสั่งซื้อที่เลือกถูกยกเลิกเรียบร้อยแล้ว', 'Your selected order(s) have been cancelled.')
       );
       setShowCancelModal(false);
       setCancelReason('');
@@ -425,11 +468,27 @@ export default function OrderTrackingScreen() {
       const rRating = isPickupReview ? 5 : riderRating || 5;
       const rComment = isPickupReview ? '' : riderComment.trim();
 
+      const oObjForReview = order?.order || order || {};
+      const bStopsForReview: any[] = Array.isArray(oObjForReview.bundle_orders)
+        ? oObjForReview.bundle_orders
+        : Array.isArray(order?.bundle_orders)
+        ? order.bundle_orders
+        : [];
+      const deliveredStopForReview = bStopsForReview.find(
+        (bo: any) => String(bo?.status || '') === 'delivered'
+      );
+      const effectiveReviewOrderId =
+        bStopsForReview.length >= 2 &&
+        String(oObjForReview.status || order?.status || '') !== 'delivered' &&
+        deliveredStopForReview?.id
+          ? Number(deliveredStopForReview.id)
+          : orderId;
+
       let uploadedReviewPhotoUrl: string | null = null;
       if (reviewPhoto?.uri) {
         const up = await StorageUploadService.uploadReviewPhoto(
           Number(profile.id),
-          orderId,
+          effectiveReviewOrderId,
           reviewPhoto.uri,
           reviewPhoto.base64
         );
@@ -437,7 +496,7 @@ export default function OrderTrackingScreen() {
       }
 
       const { data: reviewData, error: reviewError } = await supabase.rpc('fn_submit_review_v2', {
-        p_order_id: orderId,
+        p_order_id: effectiveReviewOrderId,
         p_merchant_rating: mRating,
         p_merchant_comment: mComment,
         p_rider_rating: rRating,
@@ -590,7 +649,31 @@ export default function OrderTrackingScreen() {
     );
   }
 
-  const o = order?.order || order || {};
+  const rawO = order?.order || order || {};
+  const bundleOrders: any[] = Array.isArray(rawO.bundle_orders) && rawO.bundle_orders.length >= 2
+    ? rawO.bundle_orders
+    : Array.isArray(order.bundle_orders) && order.bundle_orders.length >= 2
+    ? order.bundle_orders
+    : [];
+  const isBundleOrder = bundleOrders.length >= 2;
+  const activeBundleOrders = bundleOrders.filter(
+    (bo: any) => !['cancelled', 'merchant_rejected'].includes(String(bo?.status || ''))
+  );
+  const rawPrimaryStatus: OrderStatus = rawO.status || order.status || 'placed';
+  const primaryWasCancelledWithSurvivors =
+    isBundleOrder &&
+    ['cancelled', 'merchant_rejected'].includes(String(rawPrimaryStatus)) &&
+    activeBundleOrders.length > 0;
+  const leadSurvivingBundleStop = primaryWasCancelledWithSurvivors
+    ? activeBundleOrders[0]
+    : null;
+  const o = leadSurvivingBundleStop
+    ? {
+        ...rawO,
+        pickup_lat: leadSurvivingBundleStop.pickup_lat ?? rawO.pickup_lat,
+        pickup_lng: leadSurvivingBundleStop.pickup_lng ?? rawO.pickup_lng,
+      }
+    : rawO;
   const meta = getOrderDisplayMeta(o, language);
   const orderNo = o.order_no || order.order_no || `DMR-${orderId}`;
   const orderItems = Array.isArray(order.items) && order.items.length > 0
@@ -628,15 +711,15 @@ export default function OrderTrackingScreen() {
     rawTotal !== undefined && rawTotal !== null && Number.isFinite(Number(rawTotal))
       ? Number(rawTotal)
       : subtotal + deliveryFee + platformFee;
-  const bundleOrders: any[] = Array.isArray(o.bundle_orders) && o.bundle_orders.length >= 2
-    ? o.bundle_orders
-    : Array.isArray(order.bundle_orders) && order.bundle_orders.length >= 2
-    ? order.bundle_orders
-    : [];
-  const isBundleOrder = bundleOrders.length >= 2;
-  const activeBundleOrders = bundleOrders.filter(
-    (bo: any) => !['cancelled', 'merchant_rejected'].includes(String(bo?.status || ''))
+  const cancellableBundleOrders = bundleOrders.filter(
+    (bo: any) =>
+      ['placed', 'pending_payment'].includes(String(bo?.status || '')) &&
+      !bo?.rider_id &&
+      !o?.rider_id
   );
+  const effectiveTrackingOrderId = leadSurvivingBundleStop?.id
+    ? Number(leadSurvivingBundleStop.id)
+    : orderId;
   const bundlePayableTotal = isBundleOrder
     ? Number(
         o.bundle_payable_total ??
@@ -649,9 +732,14 @@ export default function OrderTrackingScreen() {
   const dropDetail = o.drop_detail || order.drop_detail;
   const contactPhone = o.contact_phone || order.contact_phone || '';
   const distanceKm = Number(o.distance_km ?? order.distance_km ?? 0);
-  const orderStatus: OrderStatus = o.status || order.status || 'placed';
+  const orderStatus: OrderStatus =
+    (leadSurvivingBundleStop?.status as OrderStatus) || rawPrimaryStatus;
   const paymentMethod = o.payment_method || order.payment_method || 'promptpay';
-  const paymentStatus = o.payment_status || order.payment_status || 'unpaid';
+  const paymentStatus =
+    (leadSurvivingBundleStop?.payment_status as any) ||
+    o.payment_status ||
+    order.payment_status ||
+    'unpaid';
   const hasReview = !!(o.has_review || order.has_review);
   const rawPlacedAt = o.placed_at || order.placed_at || o.created_at || order.created_at;
   const shopPhone = o.shop_phone || o.merchant_phone || order.shop_phone || order.merchant_phone || '';
@@ -685,8 +773,9 @@ export default function OrderTrackingScreen() {
 
   const badge = getStatusBadge(orderStatus, isSelfPickupOrder);
   // Rule #26: Customers can cancel while status is placed or pending_payment, even if payment_status is paid
-  const canCancel =
-    orderStatus === 'placed' || orderStatus === 'pending_payment';
+  const canCancel = isBundleOrder
+    ? cancellableBundleOrders.length > 0
+    : orderStatus === 'placed' || orderStatus === 'pending_payment';
   const isPaymentPending =
     orderStatus !== 'cancelled' &&
     orderStatus !== 'merchant_rejected' &&
@@ -1069,7 +1158,7 @@ export default function OrderTrackingScreen() {
               ]}
             >
               <RealTimeRiderMap
-                orderId={orderId}
+                orderId={effectiveTrackingOrderId}
                 riderId={Number(o.rider_id) || undefined}
                 status={orderStatus}
                 vehicleType={meta.vehicleTileType}
@@ -1081,7 +1170,12 @@ export default function OrderTrackingScreen() {
                 pickupLng={o.pickup_lng}
                 shopLat={o.pickup_lat}
                 shopLng={o.pickup_lng}
-                pickupAddress={o.shop_name || order.shop_name || o.pickup_address}
+                pickupAddress={
+                  leadSurvivingBundleStop?.shop_name ||
+                  o.shop_name ||
+                  order.shop_name ||
+                  o.pickup_address
+                }
                 dropLat={o.drop_lat}
                 dropLng={o.drop_lng}
                 dropAddress={dropAddress}
@@ -1172,7 +1266,15 @@ export default function OrderTrackingScreen() {
                 </View>
                 <TouchableOpacity
                   style={styles.prominentCancelActionBtn}
-                  onPress={() => setShowCancelModal(true)}
+                  onPress={() => {
+                    if (isBundleOrder && cancellableBundleOrders.length > 0) {
+                      setBundleCancelScope(
+                        cancellableBundleOrders.length >= 2 ? 'all_unaccepted' : 'single'
+                      );
+                      setBundleCancelTargetId(Number(cancellableBundleOrders[0]?.id || orderId));
+                    }
+                    setShowCancelModal(true);
+                  }}
                   activeOpacity={0.8}
                   accessibilityLabel={tr('กดยกเลิกคำสั่งซื้อ', 'Cancel order')}
                 >
@@ -1428,6 +1530,29 @@ export default function OrderTrackingScreen() {
                     </Text>
 
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      {['placed', 'pending_payment'].includes(String(bo.status || '')) &&
+                      !bo.rider_id &&
+                      !o.rider_id ? (
+                        <TouchableOpacity
+                          onPress={() => {
+                            setBundleCancelScope('single');
+                            setBundleCancelTargetId(Number(bo.id));
+                            setShowCancelModal(true);
+                          }}
+                          style={{
+                            backgroundColor: '#FEF2F2',
+                            borderWidth: 1,
+                            borderColor: '#FCA5A5',
+                            paddingHorizontal: 8,
+                            paddingVertical: 3,
+                            borderRadius: 999,
+                          }}
+                        >
+                          <Text style={{ fontSize: 11, color: '#DC2626', ...makeFontStyle('800') }}>
+                            {tr('✕ ยกเลิกร้านนี้', '✕ Cancel Store')}
+                          </Text>
+                        </TouchableOpacity>
+                      ) : null}
                       {bo.pickup_photo_url ? (
                         <TouchableOpacity
                           onPress={() => setProofPreviewUrl(String(bo.pickup_photo_url))}
@@ -1882,6 +2007,93 @@ export default function OrderTrackingScreen() {
                     'The store has not accepted yet. Please select or provide a reason to cancel for free.'
                   )}
             </Text>
+
+            {/* Multi-Shop Bundle Cancel Scope Selector */}
+            {isBundleOrder && cancellableBundleOrders.length >= 1 && (
+              <View style={{ marginBottom: 10, gap: 8 }}>
+                {cancellableBundleOrders.length >= 2 && (
+                  <View style={{ flexDirection: 'row', gap: 8 }}>
+                    <TouchableOpacity
+                      style={{
+                        flex: 1,
+                        paddingVertical: 9,
+                        paddingHorizontal: 10,
+                        borderRadius: 10,
+                        borderWidth: 1.5,
+                        borderColor: bundleCancelScope === 'all_unaccepted' ? '#DC2626' : '#E2E8F0',
+                        backgroundColor: bundleCancelScope === 'all_unaccepted' ? '#FEF2F2' : '#F8FAFC',
+                        alignItems: 'center',
+                      }}
+                      onPress={() => setBundleCancelScope('all_unaccepted')}
+                    >
+                      <Text
+                        style={{
+                          fontSize: 12,
+                          color: bundleCancelScope === 'all_unaccepted' ? '#B91C1C' : '#334155',
+                          ...makeFontStyle('800'),
+                        }}
+                      >
+                        {tr(
+                          `ยกเลิกทุกร้านที่ยังไม่รับ (${cancellableBundleOrders.length} ร้าน)`,
+                          `Cancel All Unaccepted (${cancellableBundleOrders.length})`
+                        )}
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={{
+                        flex: 1,
+                        paddingVertical: 9,
+                        paddingHorizontal: 10,
+                        borderRadius: 10,
+                        borderWidth: 1.5,
+                        borderColor: bundleCancelScope === 'single' ? '#DC2626' : '#E2E8F0',
+                        backgroundColor: bundleCancelScope === 'single' ? '#FEF2F2' : '#F8FAFC',
+                        alignItems: 'center',
+                      }}
+                      onPress={() => {
+                        setBundleCancelScope('single');
+                        if (!bundleCancelTargetId) {
+                          setBundleCancelTargetId(Number(cancellableBundleOrders[0]?.id));
+                        }
+                      }}
+                    >
+                      <Text
+                        style={{
+                          fontSize: 12,
+                          color: bundleCancelScope === 'single' ? '#B91C1C' : '#334155',
+                          ...makeFontStyle('800'),
+                        }}
+                      >
+                        {tr('เลือกยกเลิกเฉพาะ 1 ร้าน', 'Cancel Specific Store')}
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
+
+                {(bundleCancelScope === 'single' || cancellableBundleOrders.length === 1) && (
+                  <CompactSelectDropdown
+                    inlineMode
+                    label={tr('ร้านค้าที่จะยกเลิกในชุดพ่วง', 'Store to cancel in bundle')}
+                    title={tr('เลือกร้านค้าที่จะยกเลิก', 'Select Store to Cancel')}
+                    value={
+                      bundleCancelTargetId &&
+                      cancellableBundleOrders.some(
+                        (bo: any) => Number(bo?.id) === Number(bundleCancelTargetId)
+                      )
+                        ? Number(bundleCancelTargetId)
+                        : Number(cancellableBundleOrders[0]?.id)
+                    }
+                    options={cancellableBundleOrders.map((bo: any, idx: number) => ({
+                      value: Number(bo.id),
+                      label: `${tr('จุดรับ', 'Stop')} ${bo.bundle_sequence || idx + 1}: ${
+                        bo.shop_name || 'ร้านค้า'
+                      } (฿${bo.total_amount})`,
+                    }))}
+                    onSelect={(val) => setBundleCancelTargetId(Number(val))}
+                  />
+                )}
+              </View>
+            )}
 
             {/* Compact Cancel Reason Dropdown (Rule #53: >= 5 options) */}
             <View style={{ marginBottom: 10 }}>

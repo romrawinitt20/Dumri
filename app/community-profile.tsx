@@ -183,6 +183,22 @@ export default function CommunityProviderProfileScreen() {
     loadProfileData();
   }, [loadProfileData]);
 
+  // Rule #55: Re-verify cross-role DUMRI Rider KYC automatically when 13-digit National ID is entered
+  useEffect(() => {
+    if (!profile?.id || isVerifiedRider) return;
+    const cleanNid = nationalId.replace(/\D/g, '');
+    if (cleanNid.length !== 13) return;
+    let active = true;
+    CommunityService.checkRiderVerifiedStatus(profile.id, cleanNid)
+      .then((ok) => {
+        if (active && ok) setIsVerifiedRider(true);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [profile?.id, isVerifiedRider, nationalId]);
+
   // Poll SOS Volunteer Queue while approved rescue volunteer
   useEffect(() => {
     const isVolunteer =

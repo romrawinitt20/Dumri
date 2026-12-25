@@ -131,8 +131,19 @@ export interface AdminCommunityProviderRow {
 }
 
 export const CommunityService = {
-  async checkRiderVerifiedStatus(userId: number): Promise<boolean> {
+  async checkRiderVerifiedStatus(userId: number, nationalId?: string | null): Promise<boolean> {
     if (!userId) return false;
+    try {
+      const { data: rpcVerified, error: rpcErr } = await supabase.rpc(
+        'fn_my_verified_rider_kyc_status',
+        {
+          p_national_id: nationalId?.trim() || null,
+        }
+      );
+      if (!rpcErr && typeof rpcVerified === 'boolean') {
+        return rpcVerified;
+      }
+    } catch {}
     const { data } = await supabase
       .from('rider_profiles')
       .select('is_verified')

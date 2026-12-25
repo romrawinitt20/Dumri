@@ -261,23 +261,57 @@ export default function RiderRegisterScreen() {
           setRevisionReason(String(stRow.application_revision_reason));
         }
         if (rpRow) {
-          if (rpRow.national_id) setNationalId((prev) => prev || String(rpRow.national_id));
-          if (rpRow.license_no) setLicenseNo((prev) => prev || String(rpRow.license_no));
+          const isShellPlaceholder = (val?: string | null) => {
+            const s = String(val || '').trim();
+            return (
+              !s ||
+              /^0{10,}$/.test(s) ||
+              s.startsWith('รอระบุ')
+            );
+          };
+          if (!isShellPlaceholder(rpRow.national_id)) {
+            setNationalId((prev) => prev || String(rpRow.national_id));
+          }
+          if (!isShellPlaceholder(rpRow.license_no)) {
+            setLicenseNo((prev) => prev || String(rpRow.license_no));
+          }
           if (rpRow.vehicle_type === 'motorcycle' || rpRow.vehicle_type === 'car' || rpRow.vehicle_type === 'dual') {
             setVehicleType(rpRow.vehicle_type);
           }
-          if (rpRow.vehicle_plate) setVehiclePlate((prev) => prev || String(rpRow.vehicle_plate));
-          if (rpRow.vehicle_model) setVehicleModel((prev) => prev || String(rpRow.vehicle_model));
-          if (rpRow.motorcycle_plate) setMotoPlate((prev) => prev || String(rpRow.motorcycle_plate));
-          if (rpRow.motorcycle_model) setMotoModel((prev) => prev || String(rpRow.motorcycle_model));
-          if (rpRow.motorcycle_license_no) setMotoLicenseNo((prev) => prev || String(rpRow.motorcycle_license_no));
-          if (rpRow.car_plate) setCarPlate((prev) => prev || String(rpRow.car_plate));
-          if (rpRow.car_model) setCarModel((prev) => prev || String(rpRow.car_model));
-          if (rpRow.car_license_no) setCarLicenseNo((prev) => prev || String(rpRow.car_license_no));
+          if (!isShellPlaceholder(rpRow.vehicle_plate)) {
+            setVehiclePlate((prev) => prev || String(rpRow.vehicle_plate));
+          }
+          if (!isShellPlaceholder(rpRow.vehicle_model)) {
+            setVehicleModel((prev) => prev || String(rpRow.vehicle_model));
+          }
+          if (!isShellPlaceholder(rpRow.motorcycle_plate)) {
+            setMotoPlate((prev) => prev || String(rpRow.motorcycle_plate));
+          }
+          if (!isShellPlaceholder(rpRow.motorcycle_model)) {
+            setMotoModel((prev) => prev || String(rpRow.motorcycle_model));
+          }
+          if (!isShellPlaceholder(rpRow.motorcycle_license_no)) {
+            setMotoLicenseNo((prev) => prev || String(rpRow.motorcycle_license_no));
+          }
+          if (!isShellPlaceholder(rpRow.car_plate)) {
+            setCarPlate((prev) => prev || String(rpRow.car_plate));
+          }
+          if (!isShellPlaceholder(rpRow.car_model)) {
+            setCarModel((prev) => prev || String(rpRow.car_model));
+          }
+          if (!isShellPlaceholder(rpRow.car_license_no)) {
+            setCarLicenseNo((prev) => prev || String(rpRow.car_license_no));
+          }
           if (Number(rpRow.zone_id) > 0) setZoneId(Number(rpRow.zone_id));
-          if (rpRow.bank_name) setSelectedBank(String(rpRow.bank_name));
-          if (rpRow.bank_account) setBankAccount((prev) => prev || String(rpRow.bank_account));
-          if (rpRow.bank_account_name) setBankAccountName((prev) => prev || String(rpRow.bank_account_name));
+          if (!isShellPlaceholder(rpRow.bank_name)) {
+            setSelectedBank(String(rpRow.bank_name));
+          }
+          if (!isShellPlaceholder(rpRow.bank_account)) {
+            setBankAccount((prev) => prev || String(rpRow.bank_account));
+          }
+          if (!isShellPlaceholder(rpRow.bank_account_name)) {
+            setBankAccountName((prev) => prev || String(rpRow.bank_account_name));
+          }
 
           const signOrKeep = async (raw?: string | null) => {
             if (!raw) return '';

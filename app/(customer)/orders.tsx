@@ -36,6 +36,10 @@ type OrderListItem = {
   delivery_mode?: 'delivery' | 'pickup' | string | null;
   is_scheduled?: boolean | null;
   order_type?: 'food' | 'ride' | 'mart' | 'parcel' | 'laundry';
+  bundle_group_id?: string | null;
+  bundle_sequence?: number | null;
+  bundle_shop_count?: number | null;
+  isBundle?: boolean;
   isLaundry?: boolean;
   laundryId?: number;
   laundryStatusLabel?: string;
@@ -102,7 +106,7 @@ export default function CustomerOrdersScreen() {
         const { data, error } = await supabase
           .from('orders')
           .select(
-            'id, order_no, merchant_id, service_type, vehicle_type, delivery_mode, is_scheduled, status, total_amount, placed_at, payment_method, payment_status, pickup_address'
+            'id, order_no, merchant_id, service_type, vehicle_type, delivery_mode, is_scheduled, status, total_amount, placed_at, payment_method, payment_status, pickup_address, bundle_group_id, bundle_sequence, bundle_shop_count'
           )
           .eq('customer_id', customerId)
           .order('placed_at', { ascending: false });
@@ -134,6 +138,9 @@ export default function CustomerOrdersScreen() {
               delivery_mode: row.delivery_mode || 'delivery',
               is_scheduled: Boolean(row.is_scheduled),
               order_type: svcType,
+              bundle_group_id: row.bundle_group_id || null,
+              bundle_sequence: row.bundle_sequence != null ? Number(row.bundle_sequence) : null,
+              bundle_shop_count: row.bundle_shop_count != null ? Number(row.bundle_shop_count) : null,
               shop_name: resolvedName,
               merchant_profiles: { shop_name: resolvedName },
             };
@@ -206,7 +213,64 @@ export default function CustomerOrdersScreen() {
           });
         });
 
-      const merged = Array.from(mapById.values()).sort(
+      // Collapse sibling sub-orders sharing a Multi-Shop bundle_group_id into 1 unified bundle card
+      const allItems = Array.from(mapById.values());
+      const bundleGroups = new Map<string, OrderListItem[]>();
+      const standaloneItems: OrderListItem[] = [];
+
+      for (const item of allItems) {
+        const grp = !item.isLaundry && item.bundle_group_id ? String(item.bundle_group_id).trim() : '';
+        if (grp) {
+          const arr = bundleGroups.get(grp) || [];
+          arr.push(item);
+          bundleGroups.set(grp, arr);
+        } else {
+          standaloneItems.push(item);
+        }
+      }
+
+      for (const [grp, members] of bundleGroups.entries()) {
+        if (members.length <= 1) {
+          standaloneItems.push(...members);
+          continue;
+        }
+        const sortedMembers = [...members].sort(
+          (a, b) => (a.bundle_sequence ?? 99) - (b.bundle_sequence ?? 99) || a.id - b.id
+        );
+        const surviving = sortedMembers.filter(
+          (m) => !['cancelled', 'rejected', 'merchant_rejected'].includes(m.status)
+        );
+        const lead = surviving[0] || sortedMembers[0];
+        const displayShops = (surviving.length > 0 ? surviving : sortedMembers)
+          .map((m) => m.shop_name)
+          .filter(Boolean);
+        const combinedTotal = Number(
+          (surviving.length > 0 ? surviving : sortedMembers)
+            .reduce((sum, m) => sum + Number(m.total_amount || 0), 0)
+            .toFixed(2)
+        );
+        const combinedLabel =
+          surviving.length > 0 && surviving.length < sortedMembers.length
+            ? tr(
+                `🛍️ สั่งพ่วง (${surviving.length}/${sortedMembers.length} ร้าน): ${displayShops.join(' + ')}`,
+                `🛍️ Bundle (${surviving.length}/${sortedMembers.length} Stores): ${displayShops.join(' + ')}`
+              )
+            : tr(
+                `🛍️ สั่งพ่วง ${sortedMembers.length} ร้าน: ${displayShops.join(' + ')}`,
+                `🛍️ ${sortedMembers.length}-Store Bundle: ${displayShops.join(' + ')}`
+              );
+
+        standaloneItems.push({
+          ...lead,
+          order_no: grp,
+          total_amount: combinedTotal,
+          isBundle: true,
+          shop_name: combinedLabel,
+          merchant_profiles: { shop_name: combinedLabel },
+        });
+      }
+
+      const merged = standaloneItems.sort(
         (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
       );
       setOrders(merged);

@@ -297,6 +297,15 @@ function emptyVerifySnapshot(): VerifySnapshot {
   };
 }
 
+export function buildLaundrySlipSeenKey(lo: any): string {
+  if (!lo?.id) return '';
+  const phase = lo?.extra_charge_status === 'pending_admin' ? 'diff' : 'init';
+  const submittedStamp = String(lo?.slip_submitted_at || '').trim();
+  return submittedStamp
+    ? `laundry_slip:${lo.id}:${phase}:${submittedStamp}`
+    : `laundry_slip:${lo.id}:${phase}`;
+}
+
 export class AdminAttentionService {
   static subscribe(listener: AttentionListener): () => void {
     attentionListeners.add(listener);
@@ -461,7 +470,7 @@ export class AdminAttentionService {
             })
           );
           laundrySlipKeys = scopedLaundrySlips
-            .map((lo: any) => (lo?.id ? `laundry_slip:${lo.id}` : ''))
+            .map((lo: any) => buildLaundrySlipSeenKey(lo))
             .filter(Boolean);
         }
       } catch {}

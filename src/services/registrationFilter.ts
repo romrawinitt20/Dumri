@@ -17,7 +17,6 @@ export function isDisqualificationReason(reason?: string | null): boolean {
   return (
     text.includes('ไม่ผ่านคุณสมบัติ') ||
     text.includes('ตัดสิทธิ์') ||
-    text.includes('ยกเลิก') ||
     text.includes('disqualified')
   );
 }
@@ -100,6 +99,10 @@ export async function filterOutDisqualifiedPending<T = any>(
   return items.filter((item: any) => {
     if (!item || typeof item !== 'object') return false;
     if (item.status === 'disqualified') return false;
+    // Live Supabase records with explicit status='pending' and unverified flag are authoritative over stale local device cache
+    if (item.status === 'pending' && item.is_verified === false) {
+      return true;
+    }
     if (isDisqualificationReason(item.rejection_reason || item.reason)) {
       return false;
     }

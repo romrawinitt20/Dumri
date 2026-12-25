@@ -1093,6 +1093,33 @@ export async function cancelOrderByCustomer(orderId: number | string, reason: st
   });
 }
 
+export async function cancelBundleUnacceptedOrdersByCustomer(
+  bundleGroupId: string,
+  reason: string
+): Promise<{ cancelled_order_ids: number[]; cancelled_count: number }> {
+  const cleanGroup = String(bundleGroupId || '').trim();
+  if (!cleanGroup) {
+    throw new Error('ไม่พบรหัสชุดคำสั่งซื้อพ่วง');
+  }
+  const { data, error } = await supabase.rpc('fn_cancel_bundle_unaccepted_orders_by_customer', {
+    p_bundle_group_id: cleanGroup,
+    p_reason: reason,
+  });
+  if (error) {
+    throw new Error(error.message || 'ไม่สามารถยกเลิกร้านที่ยังไม่กดรับในชุดสั่งพ่วงได้');
+  }
+  const cancelledIds: number[] = Array.isArray((data as any)?.cancelled_order_ids)
+    ? (data as any).cancelled_order_ids.map((id: any) => Number(id)).filter((id: number) => id > 0)
+    : [];
+  for (const cid of cancelledIds) {
+    await DemoStore.updateOrderStatus(cid, 'cancelled', { cancel_reason: reason }).catch(() => {});
+  }
+  return {
+    cancelled_order_ids: cancelledIds,
+    cancelled_count: Number((data as any)?.cancelled_count || cancelledIds.length),
+  };
+}
+
 export async function requestOrderRefund(
   orderId: number | string,
   reason: string
@@ -1281,6 +1308,7 @@ export const OrderService = {
   submitPayment,
   getOrderDetail,
   cancelOrderByCustomer,
+  cancelBundleUnacceptedOrdersByCustomer,
   uploadPaymentSlip,
   updateOrderStatus,
 };

@@ -186,6 +186,32 @@ export default function RiderActiveJobScreen() {
     const next = updater(prev);
     noShowStateMapRef.current.set(oid, next);
     AsyncStorage.setItem(`dumri_rider_noshow_state_${oid}`, JSON.stringify(next)).catch(() => {});
+
+    // Rule #26 Multi-Shop Bundle: share customer call count & 10-min wait timer across sibling shops in the same bundle
+    const targetBundleGrp = String(
+      (activeOrders.find((ao) => Number(ao?.id) === oid) || activeOrder)?.bundle_group_id || ''
+    ).trim();
+    if (targetBundleGrp) {
+      for (const sib of activeOrders) {
+        const sibId = Number(sib?.id || 0);
+        if (sibId > 0 && sibId !== oid && String(sib?.bundle_group_id || '').trim() === targetBundleGrp) {
+          const sibPrev = noShowStateMapRef.current.get(sibId) || {
+            callCount: 0,
+            accumulatedWaitSec: 0,
+            waitStartedAtMs: null,
+            returnShopPhotoUri: null,
+          };
+          const sibNext = {
+            ...sibPrev,
+            callCount: Math.max(sibPrev.callCount, next.callCount),
+            accumulatedWaitSec: Math.max(sibPrev.accumulatedWaitSec, next.accumulatedWaitSec),
+            waitStartedAtMs: next.waitStartedAtMs ?? sibPrev.waitStartedAtMs,
+          };
+          noShowStateMapRef.current.set(sibId, sibNext);
+          AsyncStorage.setItem(`dumri_rider_noshow_state_${sibId}`, JSON.stringify(sibNext)).catch(() => {});
+        }
+      }
+    }
     return next;
   };
 
@@ -1334,6 +1360,13 @@ export default function RiderActiveJobScreen() {
       setCancellingJob(true);
       await DemoStore.riderCancelOrderWithReason(activeOrder.id, riderId, cleanReason);
       clearNoShowOrderState(activeOrder.id);
+      if (activeOrder.bundle_group_id) {
+        for (const sib of activeOrders) {
+          if (String(sib?.bundle_group_id || '') === String(activeOrder.bundle_group_id)) {
+            clearNoShowOrderState(sib?.id);
+          }
+        }
+      }
       setShowRiderCancelModal(false);
       setRiderCancelReason('');
       showAlert(
@@ -3075,8 +3108,10 @@ export default function RiderActiveJobScreen() {
                           isShopGpsArrived &&
                           !isGpsSuspicious &&
                           !isMockLocation
-                            ? activeOrder.payment_method === 'cash'
-                              ? `↩️ ยืนยันคืนอาหารให้ร้าน (แบนลูกค้า + คืนทุนค่าอาหาร ฿${Math.min(500, Math.max(0, Number(activeOrder.subtotal) || Math.max(0, Number(activeOrder.total_amount || 0) - (activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder)))))} + รับค่ารอบ ฿${activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder)})`
+                            ? activeOrder.payment_method === 'cash' && (isMartJob || isParcelJob)
+                              ? `↩️ ยืนยันคืนสินค้าให้ร้าน (แบนลูกค้า + คืนทุน ฿${Math.min(500, Math.max(0, Number(activeOrder.subtotal) || Math.max(0, Number(activeOrder.total_amount || 0) - (activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder)))))} + รับค่ารอบ ฿${activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder)})`
+                              : activeOrder.payment_method === 'cash'
+                              ? `↩️ ยืนยันคืนอาหารให้ร้าน (แบนเบอร์ลูกค้า + ชดเชยร้านค้า + รับค่ารอบ ฿${activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder)})`
                               : `↩️ ยืนยันคืนอาหารให้ร้าน (แบนเบอร์ลูกค้า + รับค่ารอบ ฿${activeOrder.rider_payout || calculateOrderFallbackFee(activeOrder)})`
                             : `🔒 ยืนยันคืนอาหารให้ร้าน (ต้องครบ: GPS จริง + โทร 3 สาย + รอ 10 นาที + GPS กลับถึงร้าน + ถ่ายรูปคืนอาหาร)`}
                         </Text>

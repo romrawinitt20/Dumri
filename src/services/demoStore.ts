@@ -830,23 +830,25 @@ export class DemoStore {
     }
 
     const numericId = Number(orderId);
+    if (!Number.isFinite(numericId) || numericId <= 0) {
+      throw new Error('รหัสคำสั่งซื้อไม่ถูกต้อง');
+    }
     const orders = await this.getOrders();
     const idx = orders.findIndex((o) => Number(o.id) === numericId);
-    if (idx === -1) {
-      throw new Error('ไม่พบคำสั่งซื้อนี้ในระบบ');
+    const existing = idx >= 0 ? orders[idx] : null;
+
+    if (existing) {
+      if (['delivered', 'cancelled', 'merchant_rejected'].includes(existing.status)) {
+        throw new Error('ออเดอร์นี้ปิดงานหรือยกเลิกไปแล้ว');
+      }
+      if (['picked_up', 'delivering'].includes(existing.status)) {
+        throw new Error(
+          'ไม่สามารถยกเลิกงานหลังรับอาหารจากร้านแล้วได้ (หากติดต่อลูกค้าไม่ได้ กรุณาโทร 3 สาย + รอ 10 นาที และนำอาหารส่งคืนร้าน)'
+        );
+      }
     }
 
-    const existing = orders[idx];
-    if (['delivered', 'cancelled', 'merchant_rejected'].includes(existing.status)) {
-      throw new Error('ออเดอร์นี้ปิดงานหรือยกเลิกไปแล้ว');
-    }
-    if (['picked_up', 'delivering'].includes(existing.status)) {
-      throw new Error(
-        'ไม่สามารถยกเลิกงานหลังรับอาหารจากร้านแล้วได้ (หากติดต่อลูกค้าไม่ได้ กรุณาโทร 3 สาย + รอ 10 นาที และนำอาหารส่งคืนร้าน)'
-      );
-    }
-
-    const prevHistory = Array.isArray(existing.rider_cancel_history)
+    const prevHistory = Array.isArray(existing?.rider_cancel_history)
       ? existing.rider_cancel_history
       : [];
     const nextHistory = [
@@ -859,12 +861,12 @@ export class DemoStore {
     ];
 
     const shopAlreadyWorking =
-      existing.merchant_id > 0 &&
+      Boolean(existing && existing.merchant_id > 0) &&
       ['merchant_accepted', 'preparing', 'ready_for_pickup', 'rider_assigned', 'picked_up', 'delivering'].includes(
-        existing.status
+        existing?.status || 'rider_assigned'
       );
 
-    // Re-queue via authoritative server RPC (NEVER silently swallow DB failures!)
+    // Re-queue via authoritative server RPC (supports live Supabase orders not present in local DemoStore & atomic Multi-Shop bundle unassign)
     let nextStatus: OrderStatus = shopAlreadyWorking ? 'preparing' : 'placed';
     const { data: rpcCancelData, error: cancelRpcErr } = await supabase.rpc(
       'fn_rider_cancel_job_with_reason',
@@ -880,15 +882,39 @@ export class DemoStore {
       nextStatus = rpcCancelData.requeued_status as OrderStatus;
     }
 
-    const updated = await this.updateOrderStatus(numericId, nextStatus, {
-      rider_id: null,
-      rider_accepted_at: undefined,
-      rider_cancel_history: nextHistory,
-      cancel_reason: `ไรเดอร์ขอยกเลิกงานและส่งต่อให้ไรเดอร์ท่านอื่น: ${cleanReason}`,
-    });
+    const unassignedIds: number[] = Array.isArray(rpcCancelData?.unassigned_order_ids)
+      ? rpcCancelData.unassigned_order_ids
+          .map((id: any) => Number(id))
+          .filter((id: number) => Number.isFinite(id) && id > 0)
+      : [numericId];
+
+    let updated: DemoOrder | null = null;
+    for (const targetId of unassignedIds) {
+      const hasLocal = orders.some((o) => Number(o.id) === targetId);
+      if (hasLocal) {
+        const res = await this.updateOrderStatus(targetId, nextStatus, {
+          rider_id: null,
+          rider_accepted_at: undefined,
+          rider_cancel_history: nextHistory,
+          cancel_reason: `ไรเดอร์ขอยกเลิกงานและส่งต่อให้ไรเดอร์ท่านอื่น: ${cleanReason}`,
+        });
+        if (targetId === numericId) updated = res;
+      }
+    }
 
     if (!updated) {
-      throw new Error('ไม่สามารถบันทึกการยกเลิกและส่งต่องานได้');
+      const fallbackOrder = ({
+        ...(existing || {}),
+        id: numericId,
+        status: nextStatus,
+        rider_id: null,
+        cancel_reason: `ไรเดอร์ขอยกเลิกงานและส่งต่อให้ไรเดอร์ท่านอื่น: ${cleanReason}`,
+      } as unknown) as DemoOrder;
+      this.notifyOrderChange(fallbackOrder, 'status_changed');
+      return {
+        order: fallbackOrder,
+        requeuedForNextRider: true,
+      };
     }
 
     return { order: updated, requeuedForNextRider: true };
