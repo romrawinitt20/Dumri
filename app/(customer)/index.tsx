@@ -53,7 +53,7 @@ import { sanitizeRemoteImageUrl } from '../../src/utils/safeImageUrl';
 import { makeFontStyle } from '../../src/theme/typography';
 import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
 import { useFeatureFlag } from '../../src/hooks/useFeatureFlag';
-import { SosHeaderButton } from '../../src/components/SosHeaderButton';
+import { SosHeaderButton, SosHomeEmergencyBar } from '../../src/components/SosHeaderButton';
 import { useLanguage } from '../../src/context/LanguageContext';
 import { LanguageTogglePill } from '../../src/components/LanguageTogglePill';
 
@@ -556,7 +556,7 @@ export default function CustomerHomeScreen() {
           <Text style={styles.foodSubHeaderTitle}>{tr('สั่งอาหาร', 'Order Food')}</Text>
 
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <SosHeaderButton compact />
+            <SosHeaderButton />
             <TouchableOpacity
               style={[
                 styles.headerCircleBtn,
@@ -981,7 +981,6 @@ export default function CustomerHomeScreen() {
 
         <View style={styles.topBarRightActions}>
           <LanguageTogglePill compact />
-          <SosHeaderButton compact />
           {/* Shopping Cart Button */}
           <TouchableOpacity
             style={styles.cartButton}
@@ -1049,6 +1048,7 @@ export default function CustomerHomeScreen() {
         showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#FACC15" />}
       >
+        <SosHomeEmergencyBar />
         {/* Auto-Detected Real GPS Location Row + Interactive Google Maps Pin Check */}
         <View style={[styles.locationSelectorRow, { justifyContent: 'space-between', gap: 8 }]}>
           <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1, minWidth: 0 }}>

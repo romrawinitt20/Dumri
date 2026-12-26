@@ -344,7 +344,7 @@ export default function CustomerOrdersScreen() {
       <View style={styles.topHeader}>
         <Text style={styles.headerTitle}>{tr('รายการคำสั่งซื้อ', 'Your Orders')}</Text>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <SosHeaderButton compact />
+          <SosHeaderButton />
           <TouchableOpacity
             style={styles.refreshBtn}
             onPress={() => {

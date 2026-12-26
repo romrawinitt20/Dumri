@@ -34,6 +34,7 @@ import {
   resolveAdminNotificationRoute,
 } from '../../src/utils/notificationDeepLink';
 import { playWebAudioChime } from '../../src/services/orderVoiceAlertService';
+import { SosAlertSoundService } from '../../src/services/sosAlertSoundService';
 import { ComplaintService } from '../../src/services/complaintService';
 import { getSafeTabBarPaddingBottom } from '../../src/hooks/useSafeSheetPadding';
 import { isRoleAllowedInCurrentApp, isSingleRoleApp } from '../../src/config/appVariant';
@@ -59,6 +60,7 @@ export default function AdminTabsLayout() {
     body: string;
     route: string;
     isUrgent?: boolean;
+    isSos?: boolean;
   } | null>(null);
   const bannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -199,21 +201,39 @@ export default function AdminTabsLayout() {
         const nd = notif?.data && typeof notif.data === 'object' ? notif.data : {};
         const route = resolveAdminNotificationRoute(nd);
         const ev = String(nd.event || '').toLowerCase();
-        const isUrgent = ev.includes('sos') || ev.includes('topup_pending') || ev.includes('refund');
-        try {
-          playWebAudioChime();
-        } catch {}
+        const isSos = ev.includes('sos');
+        const isUrgent = isSos || ev.includes('topup_pending') || ev.includes('refund');
+        if (isSos) {
+          const incId = Number(nd.incident_id ?? nd.incidentId ?? 0) || null;
+          void SosAlertSoundService.triggerSosEmergencyAlert({
+            incidentId: incId,
+            dedupKey:
+              incId && incId > 0
+                ? `admin_sos_${incId}_${ev}`
+                : `admin_sos_notif_${notif?.id ?? Date.now()}`,
+            title: notif?.title,
+            body: notif?.body,
+            voiceBrief: `แจ้งเตือนเหตุฉุกเฉิน เอสโอเอส เข้าศูนย์ควบคุมดำริ ${notif?.body || ''}`,
+            data: nd,
+            scheduleLocalBanner: false,
+          });
+        } else {
+          try {
+            playWebAudioChime();
+          } catch {}
+        }
         setGlobalAdminBanner({
           id: notif?.id ?? Date.now(),
           title: notif?.title || '🔔 แจ้งเตือนใหม่ DUMRI BACK',
           body: notif?.body || 'แตะเพื่อเปิดดูรายละเอียด',
           route,
           isUrgent,
+          isSos,
         });
         if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
         bannerTimerRef.current = setTimeout(() => {
           if (active) setGlobalAdminBanner(null);
-        }, 9000);
+        }, isSos ? 12000 : 9000);
         void checkPending();
       },
       { skipLocalNotification: false }
@@ -597,7 +617,9 @@ export default function AdminTabsLayout() {
           activeOpacity={0.92}
           style={[
             styles.globalBannerCard,
-            globalAdminBanner.isUrgent && { borderColor: '#EF4444' },
+            globalAdminBanner.isSos
+              ? { borderColor: '#EF4444', backgroundColor: '#7F1D1D' }
+              : globalAdminBanner.isUrgent && { borderColor: '#EF4444' },
           ]}
           onPress={() => {
             const target = globalAdminBanner.route;
@@ -612,11 +634,19 @@ export default function AdminTabsLayout() {
           <View
             style={[
               styles.globalBannerDot,
-              globalAdminBanner.isUrgent && { backgroundColor: '#EF4444' },
+              globalAdminBanner.isSos
+                ? { backgroundColor: '#FCA5A5' }
+                : globalAdminBanner.isUrgent && { backgroundColor: '#EF4444' },
             ]}
           />
           <View style={{ flex: 1 }}>
-            <Text style={styles.globalBannerTitle} numberOfLines={1}>
+            <Text
+              style={[
+                styles.globalBannerTitle,
+                globalAdminBanner.isSos && { color: '#FEE2E2' },
+              ]}
+              numberOfLines={1}
+            >
               {globalAdminBanner.title}
             </Text>
             <Text style={styles.globalBannerBody} numberOfLines={2}>

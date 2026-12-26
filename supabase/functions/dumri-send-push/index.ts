@@ -157,7 +157,14 @@ Deno.serve(async (req: Request) => {
     "rider_approaching",
     "admin_dispatch",
   ]);
+  const isSosAlert =
+    type === "sos" ||
+    eventName.startsWith("sos_") ||
+    eventName.startsWith("admin_sos_") ||
+    dataObj.channel_id === "dumri-sos-emergency-v1" ||
+    dataObj.channel_id === "dumri-sos-emergency-v2";
   const isOrderAlert =
+    !isSosAlert &&
     !NON_SIREN_EVENTS.has(eventName) && (
       type === "order" ||
       dataObj.channel_id === "dumri-orders-alert-v2" ||
@@ -170,18 +177,34 @@ Deno.serve(async (req: Request) => {
   const messages = targetTokens.map((row) => {
     const tokenVariant = String(row.app_variant || "").trim().toLowerCase();
     const isPartnerVariant = tokenVariant === "merchant" || tokenVariant === "rider";
+    const isSosVariant = tokenVariant === "customer" || tokenVariant === "admin";
+    const useSosSirenV2 =
+      isSosAlert &&
+      isSosVariant &&
+      (row.supports_custom_sound === true || dataObj.channel_id === "dumri-sos-emergency-v2");
     const useV3VoiceChannel =
+      !isSosAlert &&
       isPartnerVariant &&
       wantsThaiVoiceSound &&
       (row.supports_custom_sound === true || dataObj.channel_id === "dumri-orders-alert-v3");
     const tokenChannelId = !isPartnerVariant
-      ? "default"
+      ? isSosAlert
+        ? useSosSirenV2
+          ? "dumri-sos-emergency-v2"
+          : "dumri-sos-emergency-v1"
+        : "default"
+      : isSosAlert
+      ? "dumri-sos-emergency-v1"
       : useV3VoiceChannel
       ? "dumri-orders-alert-v3"
       : isOrderAlert
       ? "dumri-orders-alert-v2"
       : "default";
-    const tokenSound = useV3VoiceChannel ? "dumri_order_alert.wav" : "default";
+    const tokenSound = useSosSirenV2
+      ? "dumri_sos_siren.wav"
+      : useV3VoiceChannel
+      ? "dumri_order_alert.wav"
+      : "default";
 
     return {
       to: String(row.expo_push_token),
@@ -189,8 +212,8 @@ Deno.serve(async (req: Request) => {
       body,
       sound: tokenSound,
       priority: "high",
-      ttl: isOrderAlert ? 120 : 3600,
-      interruptionLevel: isOrderAlert ? "time-sensitive" : "active",
+      ttl: isSosAlert || isOrderAlert ? 120 : 3600,
+      interruptionLevel: isSosAlert || isOrderAlert ? "time-sensitive" : "active",
       channelId: tokenChannelId,
       badge: 1,
       data: {

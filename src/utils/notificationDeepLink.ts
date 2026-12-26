@@ -142,6 +142,45 @@ export function resolveAdminNotificationRoute(
   return '/(admin)';
 }
 
+export function resolveCustomerNotificationRoute(
+  data: Record<string, any> | null | undefined
+): string {
+  const payload = data && typeof data === 'object' ? data : {};
+  const chatRoute = resolveChatNotificationRoute(payload, 'customer');
+  if (chatRoute) return chatRoute;
+
+  const tag = String(payload.event || payload.type || payload.client_type || '')
+    .trim()
+    .toLowerCase();
+  const incidentId = Number(payload.incident_id ?? payload.incidentId ?? 0);
+  if (
+    tag === 'sos_nearby_alert' ||
+    tag.includes('sos_nearby') ||
+    tag.includes('sos_volunteer')
+  ) {
+    return incidentId > 0
+      ? `/community-profile?incidentId=${incidentId}`
+      : '/community-profile';
+  }
+  if (
+    tag.startsWith('sos_') ||
+    tag === 'sos' ||
+    String(payload.action_url || payload.actionUrl || '').trim() === '/sos'
+  ) {
+    return incidentId > 0 ? `/sos?incidentId=${incidentId}` : '/sos';
+  }
+
+  const laundryId = Number(payload.laundry_order_id ?? payload.laundryOrderId ?? 0);
+  if (laundryId > 0) {
+    return `/laundry-order?id=${laundryId}`;
+  }
+  const orderId = Number(payload.order_id ?? payload.orderId ?? 0);
+  if (orderId > 0) {
+    return `/order?id=${orderId}`;
+  }
+  return '/(customer)/orders';
+}
+
 /**
  * Mark a warm/foreground notification response as handled so the same tap
  * cannot be re-consumed if cold-start check runs concurrently.

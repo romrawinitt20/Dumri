@@ -492,7 +492,7 @@ export default function CustomerProfileScreen() {
           </View>
 
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <SosHeaderButton compact />
+            <SosHeaderButton />
             <TouchableOpacity
               style={styles.gearBtn}
               onPress={openSettingsModal}

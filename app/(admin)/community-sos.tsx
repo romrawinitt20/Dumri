@@ -30,6 +30,8 @@ import { CompactSelectDropdown } from '../../src/components/CompactSelectDropdow
 import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
 import { SafeRemoteImage } from '../../src/components/SafeRemoteImage';
 import { getCommunityCategoryMeta } from '../../src/utils/communityServiceRules';
+import { launchGoogleMapsGpsNavigation } from '../../src/utils/navigationHelper';
+import { callPhoneNumber } from '../../src/utils/phoneCall';
 import { showAlert } from '../../src/utils/alert';
 import { makeFontStyle } from '../../src/theme/typography';
 import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
@@ -558,6 +560,44 @@ export default function AdminCommunitySosOversightScreen() {
                     เวลาแจ้ง: {new Date(inc.created_at).toLocaleString('th-TH')}
                     {inc.response_seconds !== null ? ` • ถึงที่เกิดเหตุใน ${inc.response_seconds} วินาที` : ''}
                   </Text>
+                  <Text style={styles.cardAddr}>
+                    📍 พิกัด GPS สด: {Number(inc.lat || 0).toFixed(6)}, {Number(inc.lng || 0).toFixed(6)}
+                  </Text>
+                  <View style={styles.actionRow}>
+                    <TouchableOpacity
+                      style={[styles.pdfBtn, { backgroundColor: '#1D4ED8' }]}
+                      onPress={async () => {
+                        const fresh = await SosService.resolveLatestIncidentNavPoint(inc);
+                        setIncidents((prev) =>
+                          prev.map((row) =>
+                            row.id === inc.id
+                              ? { ...row, lat: fresh.lat, lng: fresh.lng, address_text: fresh.addressText || row.address_text }
+                              : row
+                          )
+                        );
+                        await launchGoogleMapsGpsNavigation(
+                          {
+                            lat: fresh.lat,
+                            lng: fresh.lng,
+                            name: `จุดเกิดเหตุ ${inc.incident_code}`,
+                            address: fresh.addressText,
+                          },
+                          null,
+                          'car'
+                        );
+                      }}
+                    >
+                      <Text style={[styles.pdfBtnText, { color: '#FFFFFF' }]}>🗺️ นำทาง Google Maps</Text>
+                    </TouchableOpacity>
+                    {inc.reporter_phone ? (
+                      <TouchableOpacity
+                        style={[styles.rejectBtn, { backgroundColor: '#DBEAFE' }]}
+                        onPress={() => callPhoneNumber(inc.reporter_phone, 'ผู้แจ้งเหตุ SOS')}
+                      >
+                        <Text style={[styles.rejectBtnText, { color: '#1E3A8A' }]}>📞 โทรผู้แจ้ง</Text>
+                      </TouchableOpacity>
+                    ) : null}
+                  </View>
                   {inc.admin_alerted_timeout_at && (
                     <Text style={styles.redBadge}>⏱️ เกิน 2 นาที ขยายรัศมีค้นหาเป็น 30 กม. แล้ว</Text>
                   )}

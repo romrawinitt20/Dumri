@@ -720,7 +720,7 @@ export default function CustomerSupportScreen() {
             )}
           </Text>
         </View>
-        <SosHeaderButton compact />
+        <SosHeaderButton />
       </View>
 
       {/* Modern Segmented Navigation Tabs */}

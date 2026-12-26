@@ -4,6 +4,7 @@ import * as Notifications from 'expo-notifications';
 import * as Speech from 'expo-speech';
 import { Platform, Vibration } from 'react-native';
 import { scheduleLocalNotificationSafe } from './notificationService';
+import { setupSosEmergencyChannels } from './sosAlertSoundService';
 import { supabase } from '../lib/supabase';
 import { playNativeAudio, stopNativeAudio } from './nativeAudioBridge';
 import { getExpoSpeechThaiLanguage, resolveBestThaiSpeechVoice } from '../utils/speechLocale';
@@ -94,6 +95,8 @@ export async function setupBackgroundAudioAndChannel(): Promise<void> {
   } catch (err: any) {
     console.warn('setNotificationChannelAsync note:', err?.message);
   }
+
+  await setupSosEmergencyChannels();
 
   // 3. Ensure foreground notification handler shows alerts with sound
   try {

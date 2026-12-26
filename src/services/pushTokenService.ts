@@ -5,6 +5,7 @@ import { Platform } from 'react-native';
 import { supabase } from '../lib/supabase';
 import { registerForPushNotificationsAsync } from './notificationService';
 import { hasNativeOrderAlertSound, setupBackgroundAudioAndChannel } from './orderVoiceAlertService';
+import { hasNativeSosAlertSound } from './sosAlertSoundService';
 
 export type PushAppVariant = 'customer' | 'merchant' | 'rider' | 'admin';
 
@@ -83,7 +84,7 @@ export async function registerDevicePushToken(
     return null;
   }
 
-  const supportsCustomSound = hasNativeOrderAlertSound();
+  const supportsCustomSound = hasNativeOrderAlertSound() || hasNativeSosAlertSound();
 
   // 4. Register on Supabase via RPC (always refresh periodically so last_seen_at & custom sound capability stay fresh)
   try {

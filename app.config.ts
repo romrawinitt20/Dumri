@@ -34,6 +34,7 @@ const VARIANT_CONFIG: Record<
     androidPermissions: string[];
     includePrinterPlugin: boolean;
     includeOrderWakeupPlugin: boolean;
+    includeSosSirenPlugin: boolean;
   }
 > = {
   customer: {
@@ -57,6 +58,7 @@ const VARIANT_CONFIG: Record<
     ],
     includePrinterPlugin: false,
     includeOrderWakeupPlugin: false,
+    includeSosSirenPlugin: true,
   },
   rider: {
     name: 'Dumri Rider',
@@ -80,6 +82,7 @@ const VARIANT_CONFIG: Record<
     ],
     includePrinterPlugin: false,
     includeOrderWakeupPlugin: true,
+    includeSosSirenPlugin: false,
   },
   merchant: {
     name: 'Dumri Merchant',
@@ -109,6 +112,7 @@ const VARIANT_CONFIG: Record<
     ],
     includePrinterPlugin: true,
     includeOrderWakeupPlugin: true,
+    includeSosSirenPlugin: false,
   },
   admin: {
     name: 'DUMRI BACK',
@@ -132,6 +136,7 @@ const VARIANT_CONFIG: Record<
     ],
     includePrinterPlugin: false,
     includeOrderWakeupPlugin: false,
+    includeSosSirenPlugin: true,
   },
 };
 
@@ -185,6 +190,9 @@ export default ({
   }
   if (v.includeOrderWakeupPlugin) {
     plugins.push('./plugins/withDumriOrderWakeup');
+  }
+  if (v.includeSosSirenPlugin) {
+    plugins.push('./plugins/withDumriSosSiren');
   }
   plugins.push(
     [
@@ -252,7 +260,7 @@ export default ({
                 'DUMRI BACK ใช้ไมโครโฟนเฉพาะเมื่อผู้ดูแลระบบสั่งงานด้วยเสียงในห้องบริหาร (ตัวเลือกเสริม)',
             }
           : {}),
-        ...(v.includeOrderWakeupPlugin
+        ...(v.includeOrderWakeupPlugin || v.includeSosSirenPlugin
           ? {
               UIBackgroundModes: ['remote-notification'],
             }

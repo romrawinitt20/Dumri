@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   ActivityIndicator,
   Image,
@@ -92,7 +93,23 @@ export default function CommunityProviderProfileScreen() {
   const [sosQueue, setSosQueue] = useState<SosIncidentRecord[]>([]);
   const [sosSignedUrls, setSosSignedUrls] = useState<Record<string, string>>({});
   const [previewSosPhotoUrl, setPreviewSosPhotoUrl] = useState<string | null>(null);
+  const [sosNavMode, setSosNavMode] = useState<'bike' | 'car'>('car');
   const spokenIdsRef = useRef<Set<number>>(new Set());
+
+  useEffect(() => {
+    AsyncStorage.getItem('dumri_sos_volunteer_nav_mode_v1')
+      .then((saved) => {
+        if (saved === 'bike' || saved === 'car') {
+          setSosNavMode(saved);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleChangeSosNavMode = useCallback((mode: 'bike' | 'car') => {
+    setSosNavMode(mode);
+    void AsyncStorage.setItem('dumri_sos_volunteer_nav_mode_v1', mode).catch(() => {});
+  }, []);
 
   const signSosPhotos = useCallback((items: SosIncidentRecord[]) => {
     for (const item of items) {
@@ -216,7 +233,8 @@ export default function CommunityProviderProfileScreen() {
           spokenIdsRef.current.add(newestOpen.id);
           SosService.speakSosVolunteerAlert(
             newestOpen.voice_brief_th ||
-              `แจ้งเหตุฉุกเฉินดำริ รหัส ${newestOpen.incident_code} ${newestOpen.address_text}`
+              `แจ้งเหตุฉุกเฉินดำริ รหัส ${newestOpen.incident_code} ${newestOpen.address_text}`,
+            newestOpen.id
           );
         }
       } catch {}
@@ -486,6 +504,40 @@ export default function CommunityProviderProfileScreen() {
               sosEnabled && (
                 <View style={styles.volunteerCard}>
                   <Text style={styles.sectionTitle}>🚑 คิวรับแจ้งเหตุ SOS กู้ชีพในพื้นที่ ({sosQueue.length})</Text>
+                  <View style={{ flexDirection: 'row', gap: 8, marginBottom: 8 }}>
+                    <TouchableOpacity
+                      style={[
+                        styles.kindBtn,
+                        sosNavMode === 'bike' && styles.kindBtnActive,
+                      ]}
+                      onPress={() => handleChangeSosNavMode('bike')}
+                    >
+                      <Text
+                        style={[
+                          styles.kindBtnText,
+                          sosNavMode === 'bike' && styles.kindBtnTextActive,
+                        ]}
+                      >
+                        🏍️ มอเตอร์ไซค์
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[
+                        styles.kindBtn,
+                        sosNavMode === 'car' && styles.kindBtnActive,
+                      ]}
+                      onPress={() => handleChangeSosNavMode('car')}
+                    >
+                      <Text
+                        style={[
+                          styles.kindBtnText,
+                          sosNavMode === 'car' && styles.kindBtnTextActive,
+                        ]}
+                      >
+                        🚑 รถยนต์/กู้ชีพ
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
                   {sosQueue.length === 0 ? (
                     <Text style={styles.mutedText}>ยังไม่มีเหตุฉุกเฉินเปิดรับในขณะนี้</Text>
                   ) : (
@@ -496,7 +548,9 @@ export default function CommunityProviderProfileScreen() {
                           <Text style={styles.sosSev}>{sos.ai_severity.toUpperCase()}</Text>
                         </View>
                         <Text style={styles.sosSummary}>{sos.ai_summary_th || sos.description || 'เหตุฉุกเฉิน'}</Text>
-                        <Text style={styles.sosAddr}>📍 {sos.address_text || `${sos.lat}, ${sos.lng}`}</Text>
+                        <Text style={styles.sosAddr}>
+                          📍 {sos.address_text || '-'} ({Number(sos.lat || 0).toFixed(6)}, {Number(sos.lng || 0).toFixed(6)})
+                        </Text>
 
                         {sos.photo_path && sosSignedUrls[sos.photo_path] ? (
                           <TouchableOpacity
@@ -536,15 +590,28 @@ export default function CommunityProviderProfileScreen() {
                           ) : null}
                           <TouchableOpacity
                             style={styles.callBtn}
-                            onPress={() =>
-                              launchGoogleMapsGpsNavigation(
-                                { lat: sos.lat, lng: sos.lng, address: sos.address_text },
+                            onPress={async () => {
+                              const fresh = await SosService.resolveLatestIncidentNavPoint(sos);
+                              setSosQueue((prev) =>
+                                prev.map((row) =>
+                                  row.id === sos.id
+                                    ? { ...row, lat: fresh.lat, lng: fresh.lng, address_text: fresh.addressText || row.address_text }
+                                    : row
+                                )
+                              );
+                              await launchGoogleMapsGpsNavigation(
+                                {
+                                  lat: fresh.lat,
+                                  lng: fresh.lng,
+                                  name: `จุดเกิดเหตุ ${sos.incident_code}`,
+                                  address: fresh.addressText,
+                                },
                                 null,
-                                'car'
-                              )
-                            }
+                                sosNavMode
+                              );
+                            }}
                           >
-                            <Text style={styles.callBtnText}>🗺️ นำทาง</Text>
+                            <Text style={styles.callBtnText}>🗺️ นำทาง Google Maps</Text>
                           </TouchableOpacity>
                         </View>
 

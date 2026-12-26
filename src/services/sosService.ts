@@ -1,12 +1,11 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
-import * as Speech from 'expo-speech';
 import { Platform } from 'react-native';
 import { supabase } from '../lib/supabase';
 import { StorageUploadService } from './storageUploadService';
-import { playWebAudioChime } from './orderVoiceAlertService';
+import { SosAlertSoundService } from './sosAlertSoundService';
+import { parseValidCoord } from '../utils/navigationHelper';
 import { SOS_GPS_INTERVAL_MS } from '../utils/sosIncidentRules';
-import { getExpoSpeechThaiLanguage } from '../utils/speechLocale';
 
 const STORAGE_KEY_DEVICE_ID = 'dumri_install_device_id_v1';
 
@@ -235,24 +234,66 @@ export const SosService = {
     return (data as { stopped: boolean }) || { stopped: false };
   },
 
-  /** Rule 37: Urgent chime + Thai Google-style spoken summary for rescue volunteers. */
-  async speakSosVolunteerAlert(briefText: string): Promise<void> {
+  /**
+   * Fetches the freshest reporter GPS coordinate (5-second heartbeat) right before launching
+   * Google Maps navigation, timing out gracefully in 2.5s so responders are never blocked.
+   */
+  async resolveLatestIncidentNavPoint(
+    fallbackIncident: SosIncidentRecord
+  ): Promise<{ lat: number; lng: number; addressText: string }> {
+    const fallbackLat = parseValidCoord(fallbackIncident?.lat) ?? 0;
+    const fallbackLng = parseValidCoord(fallbackIncident?.lng) ?? 0;
+    const fallbackAddr = String(fallbackIncident?.address_text || '').trim();
+
+    if (!fallbackIncident?.id) {
+      return { lat: fallbackLat, lng: fallbackLng, addressText: fallbackAddr };
+    }
+
+    try {
+      const detail = await Promise.race([
+        this.getIncidentDetail(fallbackIncident.id),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500)),
+      ]);
+      if (detail) {
+        const tracks = Array.isArray(detail.tracks) ? detail.tracks : [];
+        const reporterId = Number(detail.incident?.reporter_user_id || fallbackIncident.reporter_user_id || 0);
+        const reporterTracks = tracks
+          .filter((t) => {
+            const hasCoords = parseValidCoord(t?.lat) !== null && parseValidCoord(t?.lng) !== null;
+            if (!hasCoords) return false;
+            return reporterId > 0 ? Number(t?.user_id || reporterId) === reporterId : true;
+          })
+          .sort(
+            (a, b) =>
+              new Date(b.recorded_at || 0).getTime() - new Date(a.recorded_at || 0).getTime()
+          );
+
+        const latestTrack = reporterTracks[0];
+        const freshLat =
+          parseValidCoord(latestTrack?.lat) ??
+          parseValidCoord(detail.incident?.lat) ??
+          fallbackLat;
+        const freshLng =
+          parseValidCoord(latestTrack?.lng) ??
+          parseValidCoord(detail.incident?.lng) ??
+          fallbackLng;
+        const freshAddr = String(detail.incident?.address_text || fallbackAddr).trim();
+        return { lat: freshLat, lng: freshLng, addressText: freshAddr };
+      }
+    } catch {}
+
+    return { lat: fallbackLat, lng: fallbackLng, addressText: fallbackAddr };
+  },
+
+  /** Dedicated 2-tone Hi-Lo SOS siren + Thai spoken summary for rescue volunteers. */
+  async speakSosVolunteerAlert(briefText: string, incidentId?: number): Promise<void> {
     const text = (briefText || '').trim();
     if (!text) return;
     try {
-      if (Platform.OS === 'web') {
-        playWebAudioChime();
-        if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-          window.speechSynthesis.cancel();
-          const utter = new SpeechSynthesisUtterance(text);
-          utter.lang = 'th-TH';
-          utter.rate = 0.96;
-          window.speechSynthesis.speak(utter);
-        }
-        return;
-      }
-      Speech.stop();
-      Speech.speak(text, { language: getExpoSpeechThaiLanguage(Platform.OS), rate: 0.96, pitch: 1.02 });
+      await SosAlertSoundService.playSosSirenAndSpeak(
+        text,
+        incidentId && incidentId > 0 ? `sos_inc_${incidentId}_sos_nearby_alert` : undefined
+      );
     } catch {}
   },
 

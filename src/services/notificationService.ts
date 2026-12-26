@@ -2,6 +2,11 @@ import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../lib/supabase';
+import {
+  getActiveSosAlertChannelConfig,
+  SOS_ALERT_SIREN_CHANNEL_ID,
+  SOS_SIREN_FILENAME,
+} from './sosAlertSoundService';
 
 const RECENT_NOTIF_TTL_MS = 60_000;
 const recentLocalOsNotifIds = new Map<string, number>();
@@ -337,6 +342,12 @@ export function subscribeToUserNotifications(
               : 'default';
 
           // Trigger native device local notification (deduped globally for OS banner ONLY)
+          const notifEvent = String(notifData.event || '').trim().toLowerCase();
+          const isSosAlert =
+            channelId === 'dumri-sos-emergency-v1' ||
+            channelId === SOS_ALERT_SIREN_CHANNEL_ID ||
+            notifEvent.startsWith('sos_') ||
+            notifEvent.startsWith('admin_sos_');
           const isOrderAlertChannel =
             channelId === 'dumri-orders-alert-v2' ||
             channelId === 'dumri-orders-alert-v3';
@@ -349,20 +360,31 @@ export function subscribeToUserNotifications(
             !isDuplicateLocalOsNotifId(notif?.id)
           ) {
             try {
+              const sosCh = isSosAlert ? getActiveSosAlertChannelConfig() : null;
+              const resolvedChannelId = isSosAlert
+                ? channelId.startsWith('dumri-sos-emergency')
+                  ? channelId
+                  : sosCh!.channelId
+                : channelId;
+              const resolvedSound = isSosAlert
+                ? resolvedChannelId === SOS_ALERT_SIREN_CHANNEL_ID
+                  ? SOS_SIREN_FILENAME
+                  : sosCh!.sound
+                : channelId === 'dumri-orders-alert-v3'
+                ? 'dumri_order_alert.wav'
+                : 'default';
               await scheduleLocalNotificationSafe({
                 content: {
                   title: notif.title || 'อัปเดตคำสั่งซื้อ Dumri',
                   body: notif.body || 'มีข้อมูลใหม่เกี่ยวกับคำสั่งซื้อของคุณ',
                   data: notifData,
-                  sound:
-                    channelId === 'dumri-orders-alert-v3'
-                      ? 'dumri_order_alert.wav'
-                      : 'default',
-                  priority: isOrderAlertChannel
-                    ? Notifications.AndroidNotificationPriority.MAX
-                    : Notifications.AndroidNotificationPriority.HIGH,
+                  sound: resolvedSound,
+                  priority:
+                    isSosAlert || isOrderAlertChannel
+                      ? Notifications.AndroidNotificationPriority.MAX
+                      : Notifications.AndroidNotificationPriority.HIGH,
                 },
-                trigger: Platform.OS === 'android' ? { channelId } : null,
+                trigger: Platform.OS === 'android' ? { channelId: resolvedChannelId } : null,
               });
             } catch (e: any) {
               console.warn('Local notification trigger error:', e.message);

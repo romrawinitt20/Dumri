@@ -16,12 +16,14 @@ import {
   subscribeToUserNotifications,
 } from '../../src/services/notificationService';
 import { OrderVoiceAlertService } from '../../src/services/orderVoiceAlertService';
+import { SosAlertSoundService } from '../../src/services/sosAlertSoundService';
 import { CustomerNotificationService } from '../../src/services/customerNotificationService';
 import { registerDevicePushToken } from '../../src/services/pushTokenService';
 import {
   consumeColdStartNotificationResponse,
   markNotificationResponseHandled,
   resolveChatNotificationRoute,
+  resolveCustomerNotificationRoute,
 } from '../../src/utils/notificationDeepLink';
 import { getSafeTabBarPaddingBottom } from '../../src/hooks/useSafeSheetPadding';
 import { isRoleAllowedInCurrentApp, isSingleRoleApp } from '../../src/config/appVariant';
@@ -158,6 +160,7 @@ export default function CustomerTabsLayout() {
     orderId?: number;
     route?: string;
     isDelivered?: boolean;
+    isSos?: boolean;
   } | null>(null);
   const bannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const deliveredNotifiedOrderIdsRef = useRef<Set<number>>(new Set());
@@ -261,17 +264,8 @@ export default function CustomerTabsLayout() {
     };
 
     const navigateFromCustomerNotifData = (nd: Record<string, any>) => {
-      const chatRoute = resolveChatNotificationRoute(nd, 'customer');
-      if (chatRoute) {
-        router.push(chatRoute as any);
-        return;
-      }
-      const oid = Number(nd?.order_id || nd?.orderId || 0);
-      if (oid > 0) {
-        router.push(`/order?id=${oid}` as any);
-      } else {
-        router.push('/(customer)/orders' as any);
-      }
+      const targetRoute = resolveCustomerNotificationRoute(nd);
+      router.push(targetRoute as any);
     };
 
     if (customerId > 0 && profile?.role === 'customer') {
@@ -299,6 +293,48 @@ export default function CustomerTabsLayout() {
         customerId,
         (notif) => {
           const nd = notif?.data && typeof notif.data === 'object' ? notif.data : {};
+          const ev = String(nd.event || '').trim().toLowerCase();
+          const incId = Number(nd.incident_id ?? nd.incidentId ?? 0) || null;
+          const isSosNotif =
+            ev.startsWith('sos_') ||
+            String(notif?.type || '').toLowerCase() === 'sos' ||
+            String(nd.channel_id || '').startsWith('dumri-sos-emergency');
+
+          if (isSosNotif) {
+            const sosRoute = resolveCustomerNotificationRoute(nd);
+            const dedupKey = incId && incId > 0
+              ? `sos_inc_${incId}_${ev || 'sos'}`
+              : `sos_notif_${notif?.id ?? Date.now()}`;
+            void SosAlertSoundService.triggerSosEmergencyAlert({
+              incidentId: incId,
+              dedupKey,
+              title: notif?.title || '🚨 แจ้งเหตุฉุกเฉิน SOS ดำริ',
+              body: notif?.body || 'แตะเพื่อเปิดรายละเอียดและพิกัดฉุกเฉินทันที',
+              voiceBrief:
+                ev === 'sos_nearby_alert'
+                  ? nd.voice_brief_th ||
+                    `แจ้งเตือนเหตุฉุกเฉินดำริ รหัส ${nd.incident_code || ''} ${notif?.body || ''}`
+                  : `อัปเดตเหตุฉุกเฉินดำริ ${notif?.title || ''} ${notif?.body || ''}`,
+              data: nd,
+              scheduleLocalBanner: true,
+            });
+            if (isMounted) {
+              setGlobalCustomerBanner({
+                id: notif?.id ?? Date.now(),
+                title: notif?.title || '🚨 แจ้งเหตุฉุกเฉิน SOS ดำริ',
+                body: notif?.body || 'แตะเพื่อเปิดพิกัดฉุกเฉินทันที',
+                route: sosRoute,
+                isSos: true,
+              });
+              if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
+              bannerTimerRef.current = setTimeout(() => {
+                if (isMounted) setGlobalCustomerBanner(null);
+              }, 12000);
+            }
+            void checkUnread();
+            return;
+          }
+
           const oid = Number(nd.order_id || notif?.order_id || 0);
           const isDeliveredNotif =
             nd.event === 'order_delivered' ||
@@ -325,7 +361,7 @@ export default function CustomerTabsLayout() {
               title: notif?.title || 'อัปเดตคำสั่งซื้อ Dumri',
               body: notif?.body || 'แตะเพื่อดูรายละเอียด',
               orderId: oid > 0 ? oid : undefined,
-              route: chatRoute || undefined,
+              route: chatRoute || resolveCustomerNotificationRoute(nd),
             });
             if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
             bannerTimerRef.current = setTimeout(() => {
@@ -508,10 +544,15 @@ export default function CustomerTabsLayout() {
             activeOpacity={0.9}
             style={[
               styles.globalBannerCard,
-              globalCustomerBanner.isDelivered && {
-                borderColor: '#22C55E',
-                backgroundColor: '#064E3B',
+              globalCustomerBanner.isSos && {
+                borderColor: '#EF4444',
+                backgroundColor: '#7F1D1D',
               },
+              !globalCustomerBanner.isSos &&
+                globalCustomerBanner.isDelivered && {
+                  borderColor: '#22C55E',
+                  backgroundColor: '#064E3B',
+                },
             ]}
             onPress={() => {
               const targetRoute = globalCustomerBanner.route;
@@ -526,9 +567,20 @@ export default function CustomerTabsLayout() {
               }
             }}
           >
-            <View style={styles.globalBannerDot} />
+            <View
+              style={[
+                styles.globalBannerDot,
+                globalCustomerBanner.isSos && { backgroundColor: '#FCA5A5' },
+              ]}
+            />
             <View style={{ flex: 1 }}>
-              <Text style={styles.globalBannerTitle} numberOfLines={1}>
+              <Text
+                style={[
+                  styles.globalBannerTitle,
+                  globalCustomerBanner.isSos && { color: '#FEE2E2' },
+                ]}
+                numberOfLines={1}
+              >
                 {globalCustomerBanner.title}
               </Text>
               <Text style={styles.globalBannerBody} numberOfLines={2}>
