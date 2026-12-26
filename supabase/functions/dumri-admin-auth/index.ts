@@ -681,6 +681,16 @@ Deno.serve(async (req: Request) => {
         return json({ ok: false, error: "บัญชีนี้ถูกระงับสิทธิ์การใช้งาน ไม่สามารถเปลี่ยนรหัสผ่านได้" }, 403);
       }
 
+      const { data: pwRate } = await admin.rpc("fn_check_and_record_slip_rate_limit", {
+        p_user_id: Number(dbUser.id),
+        p_context: "user_password_change",
+        p_max_10m: 6,
+        p_max_1h: 15,
+      });
+      if (pwRate && pwRate.allowed === false) {
+        return json({ ok: false, error: "ทำรายการเปลี่ยนรหัสผ่านถี่เกินกำหนด กรุณารอสักครู่" }, 429);
+      }
+
       const currentPassword = String(body?.current_password || "").trim();
       if (currentPassword.length > 0) {
         const { data: checkRes, error: checkErr } = await admin.rpc("fn_auth_login_v3", {

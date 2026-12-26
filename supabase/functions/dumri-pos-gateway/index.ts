@@ -352,6 +352,15 @@ Deno.serve(async (req: Request) => {
       }
 
       const merchantId = Number(integration.merchant_id);
+      const { data: posInRate } = await admin.rpc("fn_check_and_record_slip_rate_limit", {
+        p_user_id: merchantId,
+        p_context: "pos_inbound_api",
+        p_max_10m: 120,
+        p_max_1h: 500,
+      });
+      if (posInRate && posInRate.allowed === false) {
+        return json({ ok: false, error: "POS API rate limit exceeded" }, 429);
+      }
       const body = req.method === "GET" ? { action: "list_orders" } : await req.json().catch(() => ({}));
       const action = String(body?.action || "list_orders");
       const started = Date.now();
@@ -542,6 +551,15 @@ Deno.serve(async (req: Request) => {
       return json({ ok: false, error: authRes.error }, authRes.status);
     }
     const merchantId = authRes.merchantId;
+    const { data: posOutRate } = await admin.rpc("fn_check_and_record_slip_rate_limit", {
+      p_user_id: merchantId,
+      p_context: "pos_merchant_action",
+      p_max_10m: 30,
+      p_max_1h: 120,
+    });
+    if (posOutRate && posOutRate.allowed === false) {
+      return json({ ok: false, error: "เรียกใช้งานระบบเชื่อมต่อ POS ถี่เกินกำหนด กรุณารอสักครู่" }, 429);
+    }
 
     if (action === "rotate_credentials") {
       const rawApiKey = `dmr_live_${randomHex(20)}`;

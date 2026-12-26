@@ -87,13 +87,13 @@ if (!target || !validTargets.has(target)) {
 const variantsToPublish = target === 'all' ? Object.keys(envChannels) : [target];
 
 if (!dryRun && !skipGate) {
-  console.log('\n[DUMRI OTA] Running mandatory Security & Founder-Rule Gate (v7.54)...');
-  const gateRes = spawnSync(process.execPath, ['test_v754_security_and_founder_rule_gate.js'], {
+  console.log('\n[DUMRI OTA] Running mandatory 4-Pillar Security & Founder-Rule Gate (scripts/security-gate.mjs)...');
+  const gateRes = spawnSync(process.execPath, ['scripts/security-gate.mjs'], {
     stdio: 'inherit',
   });
   if (gateRes.status !== 0) {
     console.error(
-      '\n[DUMRI OTA] BLOCKED: Security & Founder-Rule Gate failed. Fix violations or escalate Rule conflicts to Founder before publishing OTA.'
+      '\n[DUMRI OTA] BLOCKED: 4-Pillar Security & Founder-Rule Gate failed. Fix violations or escalate Rule conflicts to Founder before publishing OTA.'
     );
     process.exit(1);
   }

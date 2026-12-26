@@ -256,6 +256,19 @@ Deno.serve(async (req: Request) => {
       });
     }
 
+    const { data: qrRate } = await adminClient.rpc('fn_check_and_record_slip_rate_limit', {
+      p_user_id: Number(callerUser.id),
+      p_context: 'promptpay_qr_png',
+      p_max_10m: 40,
+      p_max_1h: 150,
+    });
+    if (qrRate && qrRate.allowed === false) {
+      return new Response(JSON.stringify({ error: 'RATE_LIMITED' }), {
+        status: 429,
+        headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+      });
+    }
+
     const { data: settingRow, error: settingErr } = await adminClient
       .from('app_settings')
       .select('value')

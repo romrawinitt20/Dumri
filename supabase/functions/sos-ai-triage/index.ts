@@ -236,6 +236,19 @@ Deno.serve(async (req: Request) => {
     );
   }
 
+  const { data: sosRate } = await supabaseAdmin.rpc("fn_check_and_record_slip_rate_limit", {
+    p_user_id: Number(dbUser.id),
+    p_context: "sos_ai_triage",
+    p_max_10m: 8,
+    p_max_1h: 20,
+  });
+  if (sosRate && sosRate.allowed === false) {
+    return json(
+      { error: "เรียกใช้งานคัดกรองเหตุฉุกเฉินถี่เกินกำหนด กรุณาโทร 1669 หรือรอสักครู่" },
+      429
+    );
+  }
+
   const triageInput = {
     description: String(incident.description || ""),
     vehicleCount: typeof incident.vehicle_count_estimate === "number" ? incident.vehicle_count_estimate : null,

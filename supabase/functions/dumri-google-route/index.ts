@@ -266,6 +266,15 @@ Deno.serve(async (req: Request) => {
   if (!checkUserRateLimit(authCheck.userId, now)) {
     return json({ ok: false, error: "Rate limit exceeded, please retry shortly" }, 429);
   }
+  const { data: routeDbRate } = await db.rpc("fn_check_and_record_slip_rate_limit", {
+    p_user_id: authCheck.userId,
+    p_context: "google_route_v2",
+    p_max_10m: 60,
+    p_max_1h: 240,
+  });
+  if (routeDbRate && routeDbRate.allowed === false) {
+    return json({ ok: false, error: "Rate limit exceeded, please retry shortly" }, 429);
+  }
 
   const travelMode = vehicleType === "car" ? "DRIVE" : "TWO_WHEELER";
   const routeModifiers =

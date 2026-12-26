@@ -16,6 +16,7 @@
     "ota:merchant": "node scripts/ota-update.mjs merchant",
     "ota:admin": "node scripts/ota-update.mjs admin",
     "ota:all": "node scripts/ota-update.mjs all",
+    "ota:all:lowmem": "node scripts/publish-ota-8ch-lowmem.mjs",
     "ios:icons": "node scripts/convert-ios-icons-rgb.mjs",
     "ios:test:customer": "powershell -ExecutionPolicy Bypass -File scripts/test-iphone-live.ps1 -App customer",
     "ios:test:rider": "powershell -ExecutionPolicy Bypass -File scripts/test-iphone-live.ps1 -App rider",
@@ -31,10 +32,11 @@
     "graph:index": "spannercg index .",
     "graph:sync": "spannercg sync .",
     "graph:status": "spannercg status .",
-    "verify:gate": "node test_v754_security_and_founder_rule_gate.js",
+    "security:gate": "node scripts/security-gate.mjs",
+    "verify:gate": "node scripts/security-gate.mjs",
     "verify:all": "node scripts/run-all-verifications.mjs",
     "typecheck": "tsc --noEmit",
-    "postinstall": "node scripts/patch-expo-router.js"
+    "postinstall": "node scripts/patch-expo-router.js && node scripts/install-git-hooks.mjs"
   },
   "dependencies": {
     "@expo-google-fonts/inter": "^0.4.2",
