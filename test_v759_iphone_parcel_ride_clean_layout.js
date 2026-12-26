@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 /**
- * DUMRI v7.59 Regression Test:
+ * DUMRI v7.59 Regression Test (updated for v7.60 Grab-style 3-step yellow layout):
  * 1. No floating HTML mode switcher / clipped search panel over Google Maps canvas
  *    in app/ride.tsx or src/utils/googleMapsRideHtml.ts; compact pin callouts (<= min(172px, 46vw))
- * 2. Clean 4-zone proportional layout in app/ride.tsx (screenHeaderBar above map,
- *    mapExpandPill, pinModeSegmentRow outside map; removed colliding mapTopBar/mapBottomFloatingBar/pinYellowCircleBtn/chooseDestHeroCard)
- * 3. Top-level Native Place Search Modal (placeSearchModalVisible + searchNearbyPlaces + KeyboardAvoidingView, 0 nested <Modal>)
- * 4. Parcel UX fixes (!isParcel quietRideBar, parcelReceiverNote, QR parcel CTA) & preserved security/pricing contracts
+ * 2. Clean non-overlapping layout in app/ride.tsx (hubYellowHeader, mapFloatBackCircle,
+ *    pickerBottomSheet, confirmBottomSheet; removed colliding mapTopBar/mapBottomFloatingBar/pinYellowCircleBtn/chooseDestHeroCard)
+ * 3. Native Hub search (hubSearchQuery + searchNearbyPlaces + KeyboardAvoidingView, 0 nested <Modal>)
+ * 4. Parcel UX fixes (parcelReceiverNote, no quietRideBar in parcel, clear parcel CTA) & preserved security/pricing contracts
  * 5. OTA native dependency lock preserved (33 package.json deps)
  */
 
@@ -45,8 +45,8 @@ assert.ok(
 );
 console.log('PASS [1/5]: Clean map HTML (no overlapping toolbars/search panels) & compact callouts verified');
 
-// [2/5] Dedicated header, segmented pin bar outside map & colliding styles removed
-for (const token of ['screenHeaderBar', 'pinModeSegmentRow', 'mapExpandPill', 'mapModeHintChip']) {
+// [2/5] Non-overlapping Grab-yellow 3-step controls & colliding styles removed
+for (const token of ['hubYellowHeader', 'mapFloatBackCircle', 'pickerBottomSheet', 'confirmBottomSheet']) {
   assert.ok(rideSrc.includes(token), `app/ride.tsx missing clean layout token: ${token}`);
 }
 for (const removed of [
@@ -57,17 +57,16 @@ for (const removed of [
 ]) {
   assert.ok(!rideSrc.includes(removed), `app/ride.tsx must remove overlapping element: ${removed}`);
 }
-console.log('PASS [2/5]: 4-zone proportional layout & removal of colliding map overlays verified');
+console.log('PASS [2/5]: Clean non-overlapping layout & removal of colliding map overlays verified');
 
-// [3/5] Native place search modal wired cleanly with zero nested <Modal>
+// [3/5] Native search wired cleanly with zero nested <Modal>
 assert.ok(
-  rideSrc.includes('placeSearchModalVisible') &&
+  rideSrc.includes('hubSearchQuery') &&
     rideSrc.includes('searchNearbyPlaces') &&
     rideSrc.includes('<KeyboardAvoidingView'),
-  'app/ride.tsx must use native place search Modal with searchNearbyPlaces and KeyboardAvoidingView'
+  'app/ride.tsx must use native search with searchNearbyPlaces and KeyboardAvoidingView'
 );
 
-// Verify zero nested <Modal> tags inside app/ride.tsx
 let modalDepth = 0;
 let maxModalDepth = 0;
 const modalTagRegex = /<(\/?)Modal\b[^>]*>/g;
@@ -81,14 +80,14 @@ while ((match = modalTagRegex.exec(rideSrc)) !== null) {
   }
 }
 assert.strictEqual(maxModalDepth, 1, `app/ride.tsx must have 0 nested <Modal> tags (got depth ${maxModalDepth})`);
-console.log('PASS [3/5]: Native place search modal & 0 nested <Modal> verified');
+console.log('PASS [3/5]: Native search & 0 nested <Modal> verified');
 
 // [4/5] Parcel UX fixes & preserved business/security invariants
 assert.ok(
-  rideSrc.includes('{!isParcel && (') &&
+  !rideSrc.includes('quietRideBar') &&
     rideSrc.includes('parcelReceiverNote') &&
-    rideSrc.includes('สแกนจ่าย QR ส่งพัสดุ'),
-  'app/ride.tsx must hide quietRideBar for parcel, capture parcelReceiverNote & label QR parcel CTA'
+    rideSrc.includes('ส่งพัสดุ '),
+  'app/ride.tsx must remove quietRideBar clutter, capture parcelReceiverNote & label parcel CTA clearly'
 );
 for (const invariant of [
   'PARCEL_SERVICE_ENABLED',
