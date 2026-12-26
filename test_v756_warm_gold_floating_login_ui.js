@@ -47,10 +47,10 @@ assert.ok(
 );
 console.log('PASS [1/6]: Top pixel rider banner & 7 retired files/assets completely removed');
 
-// [2/6] Design 2 Warm Gold Floating Sheet + Yellow dot on 'i'
+// [2/6] Design 2 Warm Gold Floating Sheet + Wordmark-only Dumri logo (yellow dot on 'i', no coin image)
 for (const token of [
-  '<DumriLogoWordmark size={26} dotColor="#FACC15" />',
-  'DUMRI_COIN_GOLD_IMAGE_SOURCE',
+  '<DumriLogoWordmark',
+  'dotColor="#FACC15"',
   'LinearGradient',
   '#FEF3C7',
   '#FFFBEB',
@@ -67,7 +67,19 @@ for (const token of [
 ]) {
   assert.ok(loginSrc.includes(token), `app/(auth)/login.tsx missing Design 2 token: ${token}`);
 }
-console.log("PASS [2/6]: Warm Gold Floating Sheet UI, animations & yellow-dot 'i' Dumri logo verified");
+for (const loginRel of [
+  'app/(auth)/login.tsx',
+  'app/(auth)/verify-otp.tsx',
+  'app/(auth)/forgot-password.tsx',
+  'app/admin/login.tsx',
+]) {
+  const src = read(loginRel);
+  assert.ok(
+    !src.includes('DUMRI_COIN_GOLD_IMAGE_SOURCE') && !src.includes('brandCoinBadge'),
+    `${loginRel} must not display the coin logo image (wordmark Dumri only)`
+  );
+}
+console.log("PASS [2/6]: Warm Gold Floating Sheet UI, animations & wordmark-only yellow-dot 'i' Dumri logo verified across all login screens");
 
 // [3/6] Zero raw OS emojis in login.tsx & admin/login.tsx
 const adminLoginSrc = read('app/admin/login.tsx');

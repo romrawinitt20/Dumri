@@ -23,7 +23,7 @@ import { useUserLocation, isLocatingPlaceholder } from '../../src/utils/userLoca
 import { showAlert } from '../../src/utils/alert';
 import { TabIcon } from '../../src/components/TabIcon';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { DumriLogoWordmark, DUMRI_COIN_GOLD_IMAGE_SOURCE } from '../../src/components/CustomerGrabIcons';
+import { DumriLogoWordmark } from '../../src/components/CustomerGrabIcons';
 import { DumriPolicyModal, type PolicyTab } from '../../src/components/DumriPolicyModal';
 import { makeFontStyle } from '../../src/theme/typography';
 import {
@@ -979,15 +979,7 @@ export default function LoginScreen({ initialMode }: { initialMode?: 'login' | '
                 activeOpacity={isRoleAllowedInCurrentApp('customer') ? 0.8 : 1}
                 accessibilityLabel={tr('โลโก้ Dumri', 'Dumri logo')}
               >
-                <View style={styles.brandCoinBadge}>
-                  <Image
-                    source={DUMRI_COIN_GOLD_IMAGE_SOURCE}
-                    style={styles.brandCoinImage}
-                    resizeMode="contain"
-                    fadeDuration={0}
-                  />
-                </View>
-                <DumriLogoWordmark size={26} dotColor="#FACC15" />
+                <DumriLogoWordmark size={28} dotColor="#FACC15" />
                 {isSingleRoleApp && APP_VARIANT_META.badgeText ? (
                   <View
                     style={[
@@ -1955,25 +1947,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
     flexShrink: 1,
-  },
-  brandCoinBadge: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#FDE68A',
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: '#CA8A04',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.16,
-    shadowRadius: 6,
-    elevation: 3,
-  },
-  brandCoinImage: {
-    width: 28,
-    height: 28,
   },
   variantBadgePill: {
     backgroundColor: '#FFFFFF',
