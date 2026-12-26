@@ -31,191 +31,7 @@ export function buildNativeGoogleRideMapHtml(params: {
       font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     }
 
-    /* Floating On-Map Mode Selector & Search Bar */
-    .pin-mode-switcher-container {
-      position: absolute;
-      top: 10px;
-      left: 50%;
-      transform: translateX(-50%);
-      z-index: 1000;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      width: calc(100% - 20px);
-      max-width: 480px;
-      pointer-events: none;
-    }
-    .pin-mode-switcher {
-      display: flex;
-      background: rgba(255, 255, 255, 0.98);
-      padding: 4px;
-      border-radius: 24px;
-      box-shadow: 0 4px 16px rgba(0,0,0,0.18);
-      border: 1.5px solid #FACC15;
-      gap: 3px;
-      pointer-events: auto;
-    }
-    .mode-pill-btn {
-      border: none;
-      background: transparent;
-      padding: 6px 11px;
-      border-radius: 20px;
-      font-size: 11px;
-      font-weight: 800;
-      color: #4B5563;
-      cursor: pointer;
-      display: flex;
-      align-items: center;
-      gap: 4px;
-      white-space: nowrap;
-      transition: all 0.2s;
-    }
-    .mode-pill-btn.active {
-      background: #FACC15;
-      color: #111827;
-      box-shadow: 0 2px 6px rgba(245, 158, 11, 0.35);
-    }
-    .mode-pill-btn.search-btn {
-      background: #111827;
-      color: #FFFFFF;
-      font-weight: 800;
-      box-shadow: 0 2px 6px rgba(0,0,0,0.25);
-    }
-    .map-search-panel {
-      width: 100%;
-      margin-top: 8px;
-      background: #FFFFFF;
-      border-radius: 16px;
-      box-shadow: 0 8px 26px rgba(0,0,0,0.25);
-      border: 2px solid #FACC15;
-      overflow: hidden;
-      pointer-events: auto;
-    }
-    .map-search-panel.hidden { display: none; }
-    .search-panel-top-bar {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 8px 12px 6px 14px;
-      background: #FFFBEB;
-      border-bottom: 1px solid #FEF3C7;
-    }
-    .search-panel-title {
-      font-size: 11.5px;
-      font-weight: 900;
-      color: #92400E;
-      display: flex;
-      align-items: center;
-      gap: 5px;
-    }
-    .search-panel-close-btn {
-      background: transparent;
-      border: none;
-      font-size: 14px;
-      font-weight: 900;
-      color: #6B7280;
-      cursor: pointer;
-      padding: 2px 6px;
-      border-radius: 6px;
-    }
-    .search-input-box {
-      display: flex;
-      align-items: center;
-      background: #F3F4F6;
-      border: 1.5px solid #E5E7EB;
-      border-radius: 12px;
-      margin: 8px 12px 6px 12px;
-      padding: 6px 10px;
-      gap: 6px;
-    }
-    .search-input-box:focus-within {
-      border-color: #2563EB;
-      background: #FFFFFF;
-      box-shadow: 0 0 0 3px rgba(37,99,235,0.15);
-    }
-    .search-input-element {
-      flex: 1;
-      border: none;
-      background: transparent;
-      font-size: 13px;
-      font-weight: 700;
-      color: #111827;
-      outline: none;
-    }
-    .search-input-clear {
-      background: #E5E7EB;
-      border: none;
-      color: #4B5563;
-      border-radius: 50%;
-      width: 18px;
-      height: 18px;
-      font-size: 10px;
-      font-weight: 900;
-      cursor: pointer;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-    }
-    .search-target-chips-row {
-      display: flex;
-      align-items: center;
-      padding: 0 12px 8px 12px;
-      gap: 6px;
-    }
-    .search-target-label { font-size: 10.5px; font-weight: 800; color: #6B7280; }
-    .target-pill {
-      border: 1px solid #D1D5DB;
-      background: #F9FAFB;
-      color: #374151;
-      font-size: 10.5px;
-      font-weight: 800;
-      padding: 3px 10px;
-      border-radius: 14px;
-      cursor: pointer;
-    }
-    .target-pill.active {
-      background: #111827;
-      color: #FACC15;
-      border-color: #111827;
-    }
-    .search-results-container {
-      max-height: 220px;
-      overflow-y: auto;
-      border-top: 1px solid #F3F4F6;
-      padding: 4px 6px;
-    }
-    .search-item {
-      display: flex;
-      align-items: flex-start;
-      gap: 10px;
-      padding: 8px 10px;
-      border-radius: 10px;
-      cursor: pointer;
-      border-bottom: 1px solid #F9FAFB;
-    }
-    .search-item:hover { background: #FEF9C3; }
-    .search-item-icon { font-size: 16px; line-height: 1.2; margin-top: 1px; }
-    .search-item-info { flex: 1; min-width: 0; }
-    .search-item-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-    .search-item-title {
-      font-size: 12px; font-weight: 800; color: #111827;
-      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-    }
-    .search-item-dist {
-      font-size: 10px; font-weight: 800; color: #2563EB; background: #EFF6FF;
-      padding: 1px 6px; border-radius: 8px; white-space: nowrap;
-    }
-    .search-item-sub {
-      font-size: 10.5px; color: #6B7280; margin-top: 1px;
-      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-    }
-    .google-maps-external-btn {
-      display: flex; align-items: center; justify-content: center; gap: 6px;
-      padding: 8px; background: #F0FDF4; border-top: 1px solid #BBF7D0;
-      color: #15803D; font-size: 11px; font-weight: 800; text-decoration: none;
-    }
-
-    /* Pickup & Destination Callouts */
+    /* Compact Pickup & Destination Callouts */
     .pickup-wrapper {
       position: relative;
       display: inline-flex;
@@ -228,35 +44,37 @@ export function buildNativeGoogleRideMapHtml(params: {
     }
     .callout-card {
       background: #FFFFFF;
-      border-radius: 22px;
-      padding: 5px 12px 5px 7px;
-      box-shadow: 0 5px 16px rgba(0,0,0,0.18);
+      border-radius: 16px;
+      padding: 4px 10px 4px 6px;
+      box-shadow: 0 3px 12px rgba(0,0,0,0.16);
       white-space: nowrap;
       display: flex;
       align-items: center;
-      gap: 7px;
-      margin-bottom: 6px;
-      border: 2px solid #2563EB;
+      gap: 5px;
+      margin-bottom: 5px;
+      border: 1.5px solid #2563EB;
+      max-width: min(172px, 46vw);
       pointer-events: auto;
     }
     .callout-thumb {
-      width: 28px; height: 28px; border-radius: 50%;
-      background: #DBEAFE; border: 1.5px solid #2563EB;
-      display: flex; align-items: center; justify-content: center; font-size: 13px;
+      width: 20px; height: 20px; border-radius: 50%;
+      background: #DBEAFE; border: 1px solid #2563EB;
+      display: flex; align-items: center; justify-content: center; font-size: 10px;
+      flex-shrink: 0;
     }
     .callout-title {
-      font-size: 11.5px; font-weight: 800; color: #111827;
-      max-width: 245px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      font-size: 11px; font-weight: 800; color: #111827;
+      max-width: 132px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     }
-    .callout-sub { font-size: 9.5px; font-weight: 700; color: #2563EB; }
+    .callout-sub { font-size: 9px; font-weight: 700; color: #2563EB; }
     .blue-halo {
-      width: 36px; height: 36px; border-radius: 50%;
+      width: 32px; height: 32px; border-radius: 50%;
       background: rgba(37, 99, 235, 0.22);
       display: flex; align-items: center; justify-content: center;
     }
     .blue-dot {
-      width: 16px; height: 16px; border-radius: 50%;
-      background: #2563EB; border: 3px solid #FFFFFF;
+      width: 14px; height: 14px; border-radius: 50%;
+      background: #2563EB; border: 2.5px solid #FFFFFF;
       box-shadow: 0 2px 6px rgba(37,99,235,0.5);
     }
     .dest-wrapper {
@@ -264,26 +82,28 @@ export function buildNativeGoogleRideMapHtml(params: {
       display: inline-flex;
       align-items: center;
       width: max-content;
-      transform: translate(-17px, -50%);
+      transform: translate(-15px, -50%);
       cursor: grab;
       user-select: none;
     }
     .red-pin-circle {
-      width: 34px; height: 34px; border-radius: 50%;
-      background: #EF4444; border: 3px solid #FFFFFF;
+      width: 30px; height: 30px; border-radius: 50%;
+      background: #EF4444; border: 2.5px solid #FFFFFF;
       display: flex; align-items: center; justify-content: center;
-      box-shadow: 0 4px 12px rgba(239,68,68,0.45);
+      box-shadow: 0 3px 10px rgba(239,68,68,0.42);
       z-index: 2;
+      flex-shrink: 0;
     }
-    .red-pin-inner { width: 10px; height: 10px; border-radius: 50%; background: #FFFFFF; }
+    .red-pin-inner { width: 9px; height: 9px; border-radius: 50%; background: #FFFFFF; }
     .dest-card {
       background: #FFFFFF; border-radius: 14px;
-      padding: 6px 12px 6px 14px; margin-left: -6px;
-      box-shadow: 0 4px 14px rgba(0,0,0,0.16);
-      white-space: nowrap; display: flex; align-items: center; gap: 8px;
-      border: 2px solid #FACC15; pointer-events: auto;
+      padding: 4px 10px 4px 11px; margin-left: -6px;
+      box-shadow: 0 3px 12px rgba(0,0,0,0.16);
+      white-space: nowrap; display: flex; align-items: center; gap: 6px;
+      border: 1.5px solid #EF4444; pointer-events: auto;
+      max-width: min(172px, 46vw);
     }
-    .dest-sub { font-size: 10px; font-weight: 700; color: #B45309; }
+    .dest-sub { font-size: 9px; font-weight: 700; color: #B91C1C; }
 
     /* Google Maps Style Shortest Route Callout Bubble */
     .gmap-route-callout {
@@ -293,27 +113,27 @@ export function buildNativeGoogleRideMapHtml(params: {
       width: max-content;
       background: #FFFFFF;
       color: #111827;
-      padding: 6px 11px 6px 9px;
-      border-radius: 10px;
-      box-shadow: 0 2px 10px rgba(0,0,0,0.26), 0 1px 3px rgba(0,0,0,0.14);
+      padding: 4px 8px;
+      border-radius: 8px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.22), 0 1px 2px rgba(0,0,0,0.12);
       border: 1px solid rgba(60, 64, 67, 0.14);
       white-space: nowrap;
-      transform: translate(-50%, calc(-100% - 10px));
+      transform: translate(-50%, calc(-100% - 8px));
       pointer-events: none;
     }
     .gmap-route-callout::before {
-      content: ''; position: absolute; left: 50%; bottom: -7px; transform: translateX(-50%);
-      border-left: 7px solid transparent; border-right: 7px solid transparent;
-      border-top: 7px solid rgba(60, 64, 67, 0.18);
-    }
-    .gmap-route-callout::after {
       content: ''; position: absolute; left: 50%; bottom: -6px; transform: translateX(-50%);
       border-left: 6px solid transparent; border-right: 6px solid transparent;
-      border-top: 6px solid #FFFFFF;
+      border-top: 6px solid rgba(60, 64, 67, 0.18);
     }
-    .gmap-route-top { display: flex; align-items: center; gap: 5px; }
-    .gmap-route-time { font-size: 13.5px; font-weight: 800; color: #188038; line-height: 1.15; }
-    .gmap-route-meta { font-size: 11px; font-weight: 600; color: #3C4043; margin-top: 2px; line-height: 1.15; }
+    .gmap-route-callout::after {
+      content: ''; position: absolute; left: 50%; bottom: -5px; transform: translateX(-50%);
+      border-left: 5px solid transparent; border-right: 5px solid transparent;
+      border-top: 5px solid #FFFFFF;
+    }
+    .gmap-route-top { display: flex; align-items: center; gap: 4px; }
+    .gmap-route-time { font-size: 12px; font-weight: 800; color: #188038; line-height: 1.15; }
+    .gmap-route-meta { font-size: 10px; font-weight: 600; color: #3C4043; margin-top: 1px; line-height: 1.15; }
 
     .real-rider-root { position: relative; display: flex; flex-direction: column; align-items: center; transform: translate(-50%, -50%); }
     .gps-pulse-ring {
@@ -335,36 +155,6 @@ export function buildNativeGoogleRideMapHtml(params: {
 </head>
 <body>
   <div id="map"></div>
-
-  <div class="pin-mode-switcher-container">
-    <div class="pin-mode-switcher">
-      <button id="btn-mode-pickup" class="mode-pill-btn" onclick="setPinMode('pickup')">🔵 จิ้มจุดรับต้นทาง</button>
-      <button id="btn-mode-dest" class="mode-pill-btn active" onclick="setPinMode('destination')">🔴 แตะเลือกจุดส่งปลายทาง</button>
-      <button id="btn-mode-search" class="mode-pill-btn search-btn" onclick="toggleSearchBox()">
-        <span style="font-size: 13px;">🔍</span><span>พิมพ์ค้นหา</span>
-      </button>
-    </div>
-
-    <div id="map-search-panel" class="map-search-panel hidden">
-      <div class="search-panel-top-bar">
-        <span class="search-panel-title">🔍 ค้นหาร้านและสถานที่ (Google Maps จริง)</span>
-        <button class="search-panel-close-btn" onclick="closeSearchBox()">✕</button>
-      </div>
-      <div class="search-input-box">
-        <span style="font-size: 14px;">🔍</span>
-        <input id="search-input-field" class="search-input-element" type="text"
-          placeholder="พิมพ์ชื่อร้าน, ตลาด, ห้าง, คาเฟ่ หรือพิกัด..."
-          autocomplete="off" oninput="handleSearchType(this.value)" onkeydown="handleSearchKey(event)" />
-        <button id="search-clear-btn" class="search-input-clear" style="display:none;" onclick="clearSearchText()">✕</button>
-      </div>
-      <div class="search-target-chips-row">
-        <span class="search-target-label">ตั้งหมุดนี้เป็น:</span>
-        <button id="target-btn-pickup" class="target-pill" onclick="setSearchTarget('pickup')">🔵 จุดรับต้นทาง</button>
-        <button id="target-btn-dest" class="target-pill active" onclick="setSearchTarget('destination')">🔴 จุดส่งปลายทาง</button>
-      </div>
-      <div id="search-results-box" class="search-results-container" style="display:none;"></div>
-    </div>
-  </div>
 
   <script>
     function escapeHtml(val) {
@@ -452,9 +242,7 @@ export function buildNativeGoogleRideMapHtml(params: {
       var raw = String(titleText || pickupLabel || 'จุดรับของคุณ');
       var eff = mode || (raw.indexOf('กำลังค้นหา') === 0 ? 'loading' : (isCoordOnlyText(raw) ? 'coords' : 'named'));
       var disp = raw.length > 36 ? raw.substring(0, 34) + '...' : raw;
-      var sub = eff === 'loading' ? 'จุดรับต้นทาง • กำลังตรวจสอบบน Google Maps'
-        : eff === 'coords' ? 'พิกัดจุดรับ (ไม่มีชื่อสถานที่ • ลากปรับได้)'
-        : ('จุดรับต้นทาง • ' + pickup[0].toFixed(5) + ', ' + pickup[1].toFixed(5));
+      var sub = eff === 'loading' ? 'กำลังค้นหา...' : 'จุดรับต้นทาง';
       return '<div class="pickup-wrapper" onclick="setPinMode(&quot;pickup&quot;)">' +
         '<div class="callout-card"><div class="callout-thumb">' + (eff === 'coords' ? '🧭' : '📍') + '</div>' +
         '<div><div class="callout-title">' + escapeHtml(disp) + '</div><div class="callout-sub">' + escapeHtml(sub) + '</div></div></div>' +
@@ -465,9 +253,7 @@ export function buildNativeGoogleRideMapHtml(params: {
       var raw = String(titleText || destLabel || 'จุดส่งปลายทาง');
       var eff = mode || (raw.indexOf('กำลังค้นหา') === 0 ? 'loading' : (isCoordOnlyText(raw) ? 'coords' : 'named'));
       var disp = raw.length > 36 ? raw.substring(0, 34) + '...' : raw;
-      var sub = eff === 'loading' ? 'จุดส่งปลายทาง • กำลังตรวจสอบบน Google Maps'
-        : eff === 'coords' ? 'พิกัดจุดส่ง (ไม่มีชื่อสถานที่ • แตะเปลี่ยนได้)'
-        : ('จุดส่งปลายทาง • ' + (dest ? (dest[0].toFixed(5) + ', ' + dest[1].toFixed(5)) : ''));
+      var sub = eff === 'loading' ? 'กำลังค้นหา...' : 'จุดส่งปลายทาง';
       return '<div class="dest-wrapper" onclick="setPinMode(&quot;destination&quot;)">' +
         '<div class="red-pin-circle"><div class="red-pin-inner"></div></div>' +
         '<div class="dest-card"><div><div class="callout-title" style="color:#991B1B;">' + escapeHtml(disp) + '</div>' +
@@ -634,6 +420,14 @@ export function buildNativeGoogleRideMapHtml(params: {
         routeCalloutOverlay.setMap(gmap);
 
         sendRideMsg({ type: 'DUMRI_OSRM_SHORTEST_ROUTE', distanceKm: distKm, durationMin: durMin });
+        if (!hasUserPannedMap && pickup && dest && window.google && google.maps) {
+          try {
+            var b = new google.maps.LatLngBounds();
+            b.extend({ lat: pickup[0], lng: pickup[1] });
+            b.extend({ lat: dest[0], lng: dest[1] });
+            gmap.fitBounds(b, 42);
+          } catch(err) {}
+        }
       }).catch(function() {});
     }
 
@@ -974,12 +768,25 @@ export function buildNativeGoogleRideMapHtml(params: {
       if (typeof d !== 'object') return;
       if (d.type === 'DUMRI_HOST_UPDATE_DEST' && typeof d.lat === 'number') {
         var isEcho = dest && Math.abs(dest[0] - d.lat) < 0.00005 && Math.abs(dest[1] - d.lng) < 0.00005;
-        if (isEcho && !d.forcePan) return;
+        if (isEcho && !d.forcePan && !d.fitRoute) return;
         dest = [d.lat, d.lng];
         if (d.label && !isResolvingDest) { destLabel = d.label; destLabelMode = isCoordOnlyText(destLabel) ? 'coords' : 'named'; }
         updateDestVisual();
         updateShortestRoadRoute();
-        if (gmap && d.forcePan) { gmap.panTo({ lat: d.lat, lng: d.lng }); }
+        if (gmap && d.fitRoute && pickup && dest) {
+          try {
+            var bounds = new google.maps.LatLngBounds();
+            bounds.extend({ lat: pickup[0], lng: pickup[1] });
+            bounds.extend({ lat: dest[0], lng: dest[1] });
+            gmap.fitBounds(bounds, 42);
+          } catch(err) {}
+        } else if (gmap && d.forcePan) {
+          gmap.panTo({ lat: d.lat, lng: d.lng });
+        }
+      } else if (d.type === 'DUMRI_HOST_RESIZE_MAP') {
+        if (gmap && window.google && google.maps && google.maps.event) {
+          google.maps.event.trigger(gmap, 'resize');
+        }
       } else if (d.type === 'DUMRI_HOST_UPDATE_PICKUP' && typeof d.lat === 'number') {
         var isEchoP = pickup && Math.abs(pickup[0] - d.lat) < 0.00005 && Math.abs(pickup[1] - d.lng) < 0.00005;
         if (isEchoP && !d.forcePan) {

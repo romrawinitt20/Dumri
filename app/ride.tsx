@@ -13,6 +13,7 @@ import {
   Modal,
   Image,
   Linking,
+  useWindowDimensions,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { DumriMapWebView } from '../src/components/DumriMapWebView';
@@ -46,8 +47,10 @@ import { getGoogleMapsApiKey } from '../src/utils/googleMapsConfig';
 import { buildNativeGoogleRideMapHtml } from '../src/utils/googleMapsRideHtml';
 import { useSafeSheetPadding } from '../src/hooks/useSafeSheetPadding';
 import { useFeatureFlag } from '../src/hooks/useFeatureFlag';
+import { searchNearbyPlaces } from '../src/services/nearbyPlaceSearchService';
+import { formatPlaceDistance, type RankedPlaceResult } from '../src/utils/nearbyPlaceSearch';
 
-const RIDE_MAP_HTML_VERSION = 'v6-no-preset-landmarks';
+const RIDE_MAP_HTML_VERSION = 'v7-clean-proportional-ios';
 
 export default function CustomerRideScreen() {
   const router = useRouter();
@@ -131,6 +134,16 @@ export default function CustomerRideScreen() {
   const [showFareDetail, setShowFareDetail] = useState(false);
   const [parcelWeightKg, setParcelWeightKg] = useState<number>(5);
   const [customWeightInput, setCustomWeightInput] = useState<string>('5');
+  const [parcelReceiverNote, setParcelReceiverNote] = useState<string>('');
+  const { height: winHeight } = useWindowDimensions();
+  const [isMapExpanded, setIsMapExpanded] = useState<boolean>(false);
+  const [placeSearchModalVisible, setPlaceSearchModalVisible] = useState<boolean>(false);
+  const [placeSearchTarget, setPlaceSearchTarget] = useState<'pickup' | 'destination'>('destination');
+  const [placeSearchQuery, setPlaceSearchQuery] = useState<string>('');
+  const [placeSearchResults, setPlaceSearchResults] = useState<RankedPlaceResult[]>([]);
+  const [isSearchingPlaces, setIsSearchingPlaces] = useState<boolean>(false);
+  const placeSearchDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const placeSearchSeqRef = useRef<number>(0);
 
   const [settingsVersion, setSettingsVersion] = useState(0);
   const [isSearchingDriver, setIsSearchingDriver] = useState(false);
@@ -183,6 +196,7 @@ export default function CustomerRideScreen() {
     return () => {
       isUnmounted = true;
       unsubSettings();
+      if (placeSearchDebounceRef.current) clearTimeout(placeSearchDebounceRef.current);
     };
   }, []);
 
@@ -340,6 +354,123 @@ export default function CustomerRideScreen() {
       }
     } catch {}
   };
+
+  const openNativePlaceSearch = useCallback(
+    (target: 'pickup' | 'destination') => {
+      setMapClickMode(target);
+      postToMap({ type: 'DUMRI_HOST_SET_MODE', mode: target });
+      setPlaceSearchTarget(target);
+      setPlaceSearchQuery('');
+      setPlaceSearchResults([]);
+      setIsSearchingPlaces(false);
+      setDriverChatModal(false);
+      setPlaceSearchModalVisible(true);
+    },
+    []
+  );
+
+  const handleNativePlaceSearchChange = useCallback(
+    (text: string) => {
+      setPlaceSearchQuery(text);
+      if (placeSearchDebounceRef.current) {
+        clearTimeout(placeSearchDebounceRef.current);
+        placeSearchDebounceRef.current = null;
+      }
+      const trimmed = text.trim();
+      if (!trimmed) {
+        placeSearchSeqRef.current += 1;
+        setPlaceSearchResults([]);
+        setIsSearchingPlaces(false);
+        return;
+      }
+      const coordMatch = trimmed.match(/^(-?\d+(?:\.\d+)?)\s*[,\s]+\s*(-?\d+(?:\.\d+)?)$/);
+      if (coordMatch) {
+        const pLat = parseFloat(coordMatch[1]);
+        const pLng = parseFloat(coordMatch[2]);
+        if (Number.isFinite(pLat) && Number.isFinite(pLng) && Math.abs(pLat) <= 90 && Math.abs(pLng) <= 180) {
+          placeSearchSeqRef.current += 1;
+          setIsSearchingPlaces(false);
+          setPlaceSearchResults([
+            {
+              name: `${pLat.toFixed(5)}, ${pLng.toFixed(5)}`,
+              address: tr('พิกัดที่ระบุตรง (แตะเพื่อปักหมุด)', 'Exact coordinates (tap to pin)'),
+              lat: pLat,
+              lng: pLng,
+              distanceKm: calculateDistanceKm(pickupCoords.lat, pickupCoords.lng, pLat, pLng),
+              source: 'ordered',
+              matchKind: 'exact',
+              similarityScore: 1,
+              icon: '🧭',
+            },
+          ]);
+          return;
+        }
+      }
+      const seq = ++placeSearchSeqRef.current;
+      setIsSearchingPlaces(true);
+      const anchor =
+        placeSearchTarget === 'pickup' ? pickupCoords : destCoords || pickupCoords;
+      placeSearchDebounceRef.current = setTimeout(async () => {
+        try {
+          const resp = await searchNearbyPlaces({
+            query: trimmed,
+            refLat: anchor.lat,
+            refLng: anchor.lng,
+            orderedPlaces: partnerShops.map((s) => ({
+              name: s.name,
+              address: s.sub,
+              lat: s.lat,
+              lng: s.lng,
+            })),
+            maxRadiusKm: 35,
+            limit: 12,
+          });
+          if (placeSearchSeqRef.current === seq) {
+            setPlaceSearchResults(resp.results || []);
+          }
+        } catch {
+          if (placeSearchSeqRef.current === seq) {
+            setPlaceSearchResults([]);
+          }
+        } finally {
+          if (placeSearchSeqRef.current === seq) {
+            setIsSearchingPlaces(false);
+          }
+        }
+      }, 220);
+    },
+    [destCoords, partnerShops, pickupCoords, placeSearchTarget, tr]
+  );
+
+  const handleSelectNativeSearchedPlace = useCallback(
+    (item: { name: string; address?: string; lat: number; lng: number }) => {
+      if (!Number.isFinite(item.lat) || !Number.isFinite(item.lng)) return;
+      if (placeSearchTarget === 'pickup') {
+        setCustomPickupCoords({ lat: item.lat, lng: item.lng });
+        setPickupText(item.name);
+        postToMap({
+          type: 'DUMRI_HOST_UPDATE_PICKUP',
+          lat: item.lat,
+          lng: item.lng,
+          label: item.name,
+          forcePan: true,
+        });
+      } else {
+        setCustomDestCoords({ lat: item.lat, lng: item.lng });
+        setCustomDestName(item.name);
+        postToMap({
+          type: 'DUMRI_HOST_UPDATE_DEST',
+          lat: item.lat,
+          lng: item.lng,
+          label: item.name,
+          forcePan: true,
+          fitRoute: true,
+        });
+      }
+      setPlaceSearchModalVisible(false);
+    },
+    [placeSearchTarget]
+  );
 
   // Proactive shortest road route fetch in React to guarantee exact road distance & fare sync
   useEffect(() => {
@@ -595,251 +726,7 @@ export default function CustomerRideScreen() {
     }
     .leaflet-control-attribution { font-size: 9px !important; opacity: 0.65; }
 
-    /* Floating On-Map Mode Selector & Search Bar */
-    .pin-mode-switcher-container {
-      position: absolute;
-      top: 10px;
-      left: 50%;
-      transform: translateX(-50%);
-      z-index: 1000;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      width: calc(100% - 20px);
-      max-width: 480px;
-      pointer-events: none;
-    }
-    .pin-mode-switcher {
-      display: flex;
-      background: rgba(255, 255, 255, 0.98);
-      padding: 4px;
-      border-radius: 24px;
-      box-shadow: 0 4px 16px rgba(0,0,0,0.18);
-      border: 1.5px solid #FACC15;
-      gap: 3px;
-      pointer-events: auto;
-    }
-    .mode-pill-btn {
-      border: none;
-      background: transparent;
-      padding: 6px 11px;
-      border-radius: 20px;
-      font-size: 11px;
-      font-weight: 800;
-      color: #4B5563;
-      cursor: pointer;
-      display: flex;
-      align-items: center;
-      gap: 4px;
-      white-space: nowrap;
-      transition: all 0.2s;
-    }
-    .mode-pill-btn.active {
-      background: #FACC15;
-      color: #111827;
-      box-shadow: 0 2px 6px rgba(245, 158, 11, 0.35);
-    }
-    .mode-pill-btn.search-btn {
-      background: #111827;
-      color: #FFFFFF;
-      font-weight: 800;
-      box-shadow: 0 2px 6px rgba(0,0,0,0.25);
-    }
-    .mode-pill-btn.search-btn:hover {
-      background: #000000;
-      transform: scale(1.02);
-    }
-
-    /* Google Maps Search Dropdown Panel */
-    .map-search-panel {
-      width: 100%;
-      margin-top: 8px;
-      background: #FFFFFF;
-      border-radius: 16px;
-      box-shadow: 0 8px 26px rgba(0,0,0,0.25);
-      border: 2px solid #FACC15;
-      overflow: hidden;
-      pointer-events: auto;
-      transition: all 0.2s ease-out;
-    }
-    .map-search-panel.hidden {
-      display: none;
-    }
-    .search-panel-top-bar {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 8px 12px 6px 14px;
-      background: #FFFBEB;
-      border-bottom: 1px solid #FEF3C7;
-    }
-    .search-panel-title {
-      font-size: 11.5px;
-      font-weight: 900;
-      color: #92400E;
-      display: flex;
-      align-items: center;
-      gap: 5px;
-    }
-    .search-panel-close-btn {
-      background: transparent;
-      border: none;
-      font-size: 14px;
-      font-weight: 900;
-      color: #6B7280;
-      cursor: pointer;
-      padding: 2px 6px;
-      border-radius: 6px;
-    }
-    .search-panel-close-btn:hover {
-      color: #111827;
-      background: #FEE2E2;
-    }
-    .search-input-box {
-      display: flex;
-      align-items: center;
-      background: #F3F4F6;
-      border: 1.5px solid #E5E7EB;
-      border-radius: 12px;
-      margin: 8px 12px 6px 12px;
-      padding: 6px 10px;
-      gap: 6px;
-    }
-    .search-input-box:focus-within {
-      border-color: #2563EB;
-      background: #FFFFFF;
-      box-shadow: 0 0 0 3px rgba(37,99,235,0.15);
-    }
-    .search-input-element {
-      flex: 1;
-      border: none;
-      background: transparent;
-      font-size: 13px;
-      font-weight: 700;
-      color: #111827;
-      outline: none;
-      padding: 0;
-    }
-    .search-input-clear {
-      background: #E5E7EB;
-      border: none;
-      color: #4B5563;
-      border-radius: 50%;
-      width: 18px;
-      height: 18px;
-      font-size: 10px;
-      font-weight: 900;
-      cursor: pointer;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-    }
-    .search-target-chips-row {
-      display: flex;
-      align-items: center;
-      padding: 0 12px 8px 12px;
-      gap: 6px;
-    }
-    .search-target-label {
-      font-size: 10.5px;
-      font-weight: 800;
-      color: #6B7280;
-    }
-    .target-pill {
-      border: 1px solid #D1D5DB;
-      background: #F9FAFB;
-      color: #374151;
-      font-size: 10.5px;
-      font-weight: 800;
-      padding: 3px 10px;
-      border-radius: 14px;
-      cursor: pointer;
-      transition: all 0.15s;
-    }
-    .target-pill.active {
-      background: #111827;
-      color: #FACC15;
-      border-color: #111827;
-      box-shadow: 0 2px 4px rgba(0,0,0,0.18);
-    }
-    .search-results-container {
-      max-height: 200px;
-      overflow-y: auto;
-      border-top: 1px solid #F3F4F6;
-      padding: 4px 6px;
-    }
-    .search-item {
-      display: flex;
-      align-items: flex-start;
-      gap: 10px;
-      padding: 8px 10px;
-      border-radius: 10px;
-      cursor: pointer;
-      transition: background 0.15s;
-      border-bottom: 1px solid #F9FAFB;
-    }
-    .search-item:hover {
-      background: #FEF9C3;
-    }
-    .search-item-icon {
-      font-size: 16px;
-      line-height: 1.2;
-      margin-top: 1px;
-    }
-    .search-item-info {
-      flex: 1;
-      min-width: 0;
-    }
-    .search-item-top {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 6px;
-    }
-    .search-item-title {
-      font-size: 12px;
-      font-weight: 800;
-      color: #111827;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    .search-item-dist {
-      font-size: 10px;
-      font-weight: 800;
-      color: #2563EB;
-      background: #EFF6FF;
-      padding: 1px 6px;
-      border-radius: 8px;
-      white-space: nowrap;
-    }
-    .search-item-sub {
-      font-size: 10.5px;
-      color: #6B7280;
-      margin-top: 1px;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    .google-maps-external-btn {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      gap: 6px;
-      padding: 8px;
-      background: #F0FDF4;
-      border-top: 1px solid #BBF7D0;
-      color: #15803D;
-      font-size: 11px;
-      font-weight: 800;
-      text-decoration: none;
-      cursor: pointer;
-    }
-    .google-maps-external-btn:hover {
-      background: #DCFCE7;
-    }
-
-    /* Customer Pickup Callout & Draggable Blue Pin */
+    /* Compact Customer Pickup Callout & Draggable Blue Pin */
     .pickup-wrapper {
       position: relative;
       display: inline-flex;
@@ -852,86 +739,89 @@ export default function CustomerRideScreen() {
     }
     .callout-card {
       background: #FFFFFF;
-      border-radius: 22px;
-      padding: 5px 12px 5px 7px;
-      box-shadow: 0 5px 16px rgba(0,0,0,0.18);
+      border-radius: 16px;
+      padding: 4px 10px 4px 6px;
+      box-shadow: 0 3px 12px rgba(0,0,0,0.16);
       white-space: nowrap;
       display: flex;
       align-items: center;
-      gap: 7px;
-      margin-bottom: 6px;
-      border: 2px solid #2563EB;
+      gap: 5px;
+      margin-bottom: 5px;
+      border: 1.5px solid #2563EB;
+      max-width: min(172px, 46vw);
       pointer-events: auto;
     }
     .callout-thumb {
-      width: 28px; height: 28px; border-radius: 50%;
-      background: #DBEAFE; border: 1.5px solid #2563EB;
+      width: 20px; height: 20px; border-radius: 50%;
+      background: #DBEAFE; border: 1px solid #2563EB;
       display: flex; align-items: center; justify-content: center;
-      font-size: 13px;
+      font-size: 10px;
+      flex-shrink: 0;
     }
     .callout-title {
-      font-size: 11.5px;
+      font-size: 11px;
       font-weight: 800;
       color: #111827;
-      max-width: 245px;
+      max-width: 132px;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
     }
     .callout-sub {
-      font-size: 9.5px;
+      font-size: 9px;
       font-weight: 700;
       color: #2563EB;
     }
     .blue-halo {
-      width: 36px; height: 36px; border-radius: 50%;
+      width: 32px; height: 32px; border-radius: 50%;
       background: rgba(37, 99, 235, 0.22);
       display: flex; align-items: center; justify-content: center;
     }
     .blue-dot {
-      width: 16px; height: 16px; border-radius: 50%;
-      background: #2563EB; border: 3px solid #FFFFFF;
+      width: 14px; height: 14px; border-radius: 50%;
+      background: #2563EB; border: 2.5px solid #FFFFFF;
       box-shadow: 0 2px 6px rgba(37,99,235,0.5);
     }
 
-    /* Destination Draggable Red Pin & Callout */
+    /* Compact Destination Draggable Red Pin & Callout */
     .dest-wrapper {
       position: relative;
       display: inline-flex;
       align-items: center;
       width: max-content;
-      transform: translate(-17px, -50%);
+      transform: translate(-15px, -50%);
       cursor: grab;
       user-select: none;
     }
     .red-pin-circle {
-      width: 34px; height: 34px; border-radius: 50%;
-      background: #EF4444; border: 3px solid #FFFFFF;
+      width: 30px; height: 30px; border-radius: 50%;
+      background: #EF4444; border: 2.5px solid #FFFFFF;
       display: flex; align-items: center; justify-content: center;
-      box-shadow: 0 4px 12px rgba(239,68,68,0.45);
+      box-shadow: 0 3px 10px rgba(239,68,68,0.42);
       z-index: 2;
+      flex-shrink: 0;
     }
     .red-pin-inner {
-      width: 10px; height: 10px; border-radius: 50%; background: #FFFFFF;
+      width: 9px; height: 9px; border-radius: 50%; background: #FFFFFF;
     }
     .dest-card {
       background: #FFFFFF;
       border-radius: 14px;
-      padding: 6px 12px;
+      padding: 4px 10px 4px 11px;
       margin-left: -6px;
-      padding-left: 14px;
-      box-shadow: 0 4px 14px rgba(0,0,0,0.16);
+      box-shadow: 0 3px 12px rgba(0,0,0,0.16);
       white-space: nowrap;
       display: flex;
       align-items: center;
-      gap: 8px;
-      border: 2px solid #FACC15;
+      gap: 6px;
+      border: 1.5px solid #EF4444;
+      max-width: min(172px, 46vw);
       pointer-events: auto;
     }
     .dest-sub {
-      font-size: 10px;
+      font-size: 9px;
       font-weight: 700;
-      color: #B45309;
+      color: #B91C1C;
     }
 
     /* Google Maps Style Shortest Route Callout Bubble (Above Yellow Route Line) */
@@ -942,28 +832,16 @@ export default function CustomerRideScreen() {
       width: max-content;
       background: #FFFFFF;
       color: #111827;
-      padding: 6px 11px 6px 9px;
-      border-radius: 10px;
-      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.26), 0 1px 3px rgba(0, 0, 0, 0.14);
+      padding: 4px 8px;
+      border-radius: 8px;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22), 0 1px 2px rgba(0, 0, 0, 0.12);
       border: 1px solid rgba(60, 64, 67, 0.14);
       white-space: nowrap;
-      transform: translate(-50%, calc(-100% - 10px));
+      transform: translate(-50%, calc(-100% - 8px));
       pointer-events: none;
       font-family: 'Roboto', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
     }
     .gmap-route-callout::before {
-      content: '';
-      position: absolute;
-      left: 50%;
-      bottom: -7px;
-      transform: translateX(-50%);
-      width: 0;
-      height: 0;
-      border-left: 7px solid transparent;
-      border-right: 7px solid transparent;
-      border-top: 7px solid rgba(60, 64, 67, 0.18);
-    }
-    .gmap-route-callout::after {
       content: '';
       position: absolute;
       left: 50%;
@@ -973,25 +851,37 @@ export default function CustomerRideScreen() {
       height: 0;
       border-left: 6px solid transparent;
       border-right: 6px solid transparent;
-      border-top: 6px solid #FFFFFF;
+      border-top: 6px solid rgba(60, 64, 67, 0.18);
+    }
+    .gmap-route-callout::after {
+      content: '';
+      position: absolute;
+      left: 50%;
+      bottom: -5px;
+      transform: translateX(-50%);
+      width: 0;
+      height: 0;
+      border-left: 5px solid transparent;
+      border-right: 5px solid transparent;
+      border-top: 5px solid #FFFFFF;
     }
     .gmap-route-top {
       display: flex;
       align-items: center;
-      gap: 5px;
+      gap: 4px;
     }
     .gmap-route-time {
-      font-size: 13.5px;
+      font-size: 12px;
       font-weight: 800;
       color: #188038;
       line-height: 1.15;
       letter-spacing: -0.15px;
     }
     .gmap-route-meta {
-      font-size: 11px;
+      font-size: 10px;
       font-weight: 600;
       color: #3C4043;
-      margin-top: 2px;
+      margin-top: 1px;
       line-height: 1.15;
     }
 
@@ -1057,59 +947,6 @@ export default function CustomerRideScreen() {
 </head>
 <body>
   <div id="map"></div>
-
-  <div class="pin-mode-switcher-container">
-    <div class="pin-mode-switcher">
-      <button id="btn-mode-pickup" class="mode-pill-btn" onclick="setPinMode('pickup')">
-        🔵 จิ้มจุดรับต้นทาง
-      </button>
-      <button id="btn-mode-dest" class="mode-pill-btn active" onclick="setPinMode('destination')">
-        🔴 แตะเลือกจุดส่งปลายทาง
-      </button>
-      <button id="btn-mode-search" class="mode-pill-btn search-btn" onclick="toggleSearchBox()" title="ค้นหาสถานที่ผ่านการพิมพ์">
-        <span style="font-size: 13px;">🔍</span>
-        <span>พิมพ์ค้นหา</span>
-      </button>
-    </div>
-
-    <!-- Dropdown Interactive Google Maps Search Box -->
-    <div id="map-search-panel" class="map-search-panel hidden">
-      <div class="search-panel-top-bar">
-        <span class="search-panel-title">
-          🔍 ค้นหาตำแหน่งและสถานที่ (Google Maps)
-        </span>
-        <button class="search-panel-close-btn" onclick="closeSearchBox()">✕</button>
-      </div>
-
-      <div class="search-input-box">
-        <span style="font-size: 14px;">🔍</span>
-        <input 
-          id="search-input-field" 
-          class="search-input-element"
-          type="text" 
-          placeholder="พิมพ์ชื่อร้าน, คาเฟ่, สถานที่ หรือพิกัด..." 
-          autocomplete="off"
-          oninput="handleSearchType(this.value)"
-          onkeydown="handleSearchKey(event)"
-        />
-        <button id="search-clear-btn" class="search-input-clear" style="display:none;" onclick="clearSearchText()">✕</button>
-      </div>
-
-      <div class="search-target-chips-row">
-        <span class="search-target-label">ตั้งหมุดนี้เป็น:</span>
-        <button id="target-btn-pickup" class="target-pill" onclick="setSearchTarget('pickup')">
-          🔵 จุดรับต้นทาง
-        </button>
-        <button id="target-btn-dest" class="target-pill active" onclick="setSearchTarget('destination')">
-          🔴 จุดส่งปลายทาง
-        </button>
-      </div>
-
-      <div id="search-results-box" class="search-results-container" style="display:none;">
-        <!-- Dynamically populated -->
-      </div>
-    </div>
-  </div>
 
   <script>
     function escapeHtml(val) {
@@ -1315,14 +1152,7 @@ export default function CustomerRideScreen() {
       if (displayTitle.length > 36) {
         displayTitle = displayTitle.substring(0, 34) + '...';
       }
-      var coordHint = (pickup && Number.isFinite(pickup[0]) && Number.isFinite(pickup[1]))
-        ? (' • ' + pickup[0].toFixed(5) + ', ' + pickup[1].toFixed(5))
-        : '';
-      var subText = effMode === 'loading'
-        ? 'จุดรับต้นทาง • กำลังตรวจสอบชื่อบนแผนที่'
-        : effMode === 'coords'
-          ? 'พิกัดจุดรับ (ไม่มีชื่อสถานที่ • ลากปรับได้)'
-          : ('จุดรับต้นทาง' + coordHint);
+      var subText = effMode === 'loading' ? 'กำลังค้นหา...' : 'จุดรับต้นทาง';
       return '<div class="pickup-wrapper" onclick="setPinMode(&quot;pickup&quot;)">' +
         '<div class="callout-card">' +
           '<div class="callout-thumb">' + (effMode === 'coords' ? '🧭' : '📍') + '</div>' +
@@ -1342,14 +1172,7 @@ export default function CustomerRideScreen() {
       if (displayDest.length > 36) {
         displayDest = displayDest.substring(0, 34) + '...';
       }
-      var coordHint = (dest && Number.isFinite(dest[0]) && Number.isFinite(dest[1]))
-        ? (' • ' + dest[0].toFixed(5) + ', ' + dest[1].toFixed(5))
-        : '';
-      var subText = effMode === 'loading'
-        ? 'จุดส่งปลายทาง • กำลังตรวจสอบชื่อบนแผนที่'
-        : effMode === 'coords'
-          ? 'พิกัดจุดส่ง (ไม่มีชื่อสถานที่ • แตะเปลี่ยนได้)'
-          : ('จุดส่งปลายทาง' + coordHint);
+      var subText = effMode === 'loading' ? 'กำลังค้นหา...' : 'จุดส่งปลายทาง';
       return '<div class="dest-wrapper" onclick="setPinMode(&quot;destination&quot;)">' +
         '<div class="red-pin-circle"><div class="red-pin-inner"></div></div>' +
         '<div class="dest-card">' +
@@ -1911,7 +1734,7 @@ export default function CustomerRideScreen() {
         var isEchoDest = dest &&
           Math.abs(dest[0] - d.lat) < 0.00005 &&
           Math.abs(dest[1] - d.lng) < 0.00005;
-        if (isEchoDest && !d.forcePan) {
+        if (isEchoDest && !d.forcePan && !d.fitRoute) {
           if (!isResolvingDest && d.label && d.label !== destLabel) {
             destLabel = d.label;
             destLabelMode = isCoordOnlyText(destLabel) ? 'coords' : 'named';
@@ -1926,13 +1749,19 @@ export default function CustomerRideScreen() {
         }
         createOrUpdateDestMarker(dest, destLabel, destLabelMode);
         updateShortestRoadRoute();
-        if (d.forcePan) {
+        if (d.fitRoute && pickup && dest) {
+          try {
+            map.fitBounds(L.latLngBounds([pickup, dest]), { padding: [38, 38], maxZoom: 17 });
+          } catch(err) {}
+        } else if (d.forcePan) {
           try { map.panTo(dest); } catch(err) {}
         } else if (!hasUserPannedMap && pickup && dest) {
           try {
-            map.fitBounds(L.latLngBounds([pickup, dest]), { padding: [50, 50], maxZoom: 17 });
+            map.fitBounds(L.latLngBounds([pickup, dest]), { padding: [38, 38], maxZoom: 17 });
           } catch(err) {}
         }
+      } else if (d.type === 'DUMRI_HOST_RESIZE_MAP') {
+        try { map.invalidateSize(); } catch(err) {}
       } else if (d.type === 'DUMRI_HOST_UPDATE_PICKUP' && typeof d.lat === 'number') {
         var isEchoPickup = pickup &&
           Math.abs(pickup[0] - d.lat) < 0.00005 &&
@@ -2474,9 +2303,11 @@ export default function CustomerRideScreen() {
     }
 
     const serviceType = isParcel ? 'parcel' : 'ride';
+    const cleanParcelNote = isParcel ? parcelReceiverNote.trim().slice(0, 160) : '';
     const noteDetail = [
       isParcel ? `พัสดุ ${parcelWeightKg} กก.` : '',
-      quietRide ? '[โหมดงดสนทนา]' : '',
+      cleanParcelNote ? `ผู้รับ/หมายเหตุ: ${cleanParcelNote}` : '',
+      !isParcel && quietRide ? '[โหมดงดสนทนา]' : '',
     ]
       .filter(Boolean)
       .join(' • ');
@@ -2633,10 +2464,11 @@ export default function CustomerRideScreen() {
     if (!destCoords || !hasSelectedDestination) {
       showAlert(
         tr('กรุณาเลือกจุดส่งปลายทาง', 'Select a destination'),
-        tr('แตะบนแผนที่หรือพิมพ์ค้นหาสถานที่ปลายทางที่ต้องการไปก่อนเรียกรถ', 'Tap the map or search for your destination before booking')
+        isParcel
+          ? tr('แตะปักหมุดบนแผนที่ หรือค้นหาสถานที่ปลายทางก่อนส่งพัสดุ', 'Tap the map or search for your parcel drop-off destination first')
+          : tr('แตะบนแผนที่หรือพิมพ์ค้นหาสถานที่ปลายทางที่ต้องการไปก่อนเรียกรถ', 'Tap the map or search for your destination before booking')
       );
-      postToMap({ type: 'DUMRI_HOST_SET_MODE', mode: 'destination' });
-      postToMap({ type: 'DUMRI_HOST_TRIGGER_SEARCH' });
+      openNativePlaceSearch('destination');
       return;
     }
 
@@ -2693,7 +2525,9 @@ export default function CustomerRideScreen() {
       });
     } catch (err: any) {
       showAlert(
-        tr('ไม่สามารถเรียกรถได้', 'Booking failed'),
+        isParcel
+          ? tr('ไม่สามารถสร้างคำสั่งส่งพัสดุได้', 'Parcel booking failed')
+          : tr('ไม่สามารถเรียกรถได้', 'Booking failed'),
         err?.message || tr('ไม่สามารถเชื่อมต่อศูนย์เรียกรถได้ กรุณาลองใหม่อีกครั้ง', 'Unable to connect to dispatch server. Please try again.')
       );
     } finally {
@@ -2786,10 +2620,63 @@ export default function CustomerRideScreen() {
     );
   }
 
+  const computedMapHeight = isMapExpanded
+    ? Math.min(430, Math.max(290, Math.round(winHeight * 0.47)))
+    : Math.min(220, Math.max(175, Math.round(winHeight * 0.24)));
+
   return (
     <SafeAreaView edges={['top']} style={styles.safeContainer}>
-      {/* Top Half: Genuine Google Maps with 100% Real Device GPS Master Rider */}
-      <View style={styles.mapArea}>
+      {/* Zone 1: Dedicated Top Header Bar (ABOVE map — zero overlap with pins or buttons) */}
+      <View style={styles.screenHeaderBar}>
+        <TouchableOpacity
+          style={styles.headerBackCircle}
+          onPress={() => {
+            if (bookingConfirmed) {
+              setBookingConfirmed(false);
+              setMatchedDriver(null);
+            } else if (router.canGoBack()) {
+              router.back();
+            } else {
+              router.replace('/(customer)');
+            }
+          }}
+          activeOpacity={0.85}
+          accessibilityLabel={tr('ย้อนกลับ', 'Go back')}
+        >
+          <CleanLineIcon
+            name={bookingConfirmed ? 'chevron-down' : 'arrow-left'}
+            size={19}
+            color="#111827"
+          />
+        </TouchableOpacity>
+
+        <View style={styles.screenHeaderCenter}>
+          <Text style={styles.screenHeaderTitle} numberOfLines={1}>
+            {isParcel
+              ? tr('ส่งพัสดุด่วน (Express)', 'Express Parcel Delivery')
+              : tr('เรียกรถรับ-ส่ง (Ride)', 'Book a Ride')}
+          </Text>
+          <Text style={styles.screenHeaderSub} numberOfLines={1}>
+            {hasSelectedDestination
+              ? `${effectiveDistanceKm} ${tr('กม.', 'km')} • ~${effectiveDurationMin} ${tr('นาที', 'min')}`
+              : isParcel
+              ? tr('รับ-ส่งถึงมือ • เริ่มต้น 20฿', 'Door-to-door • From ฿20')
+              : tr('รับ-ส่งปลอดภัย • เริ่มต้น 20฿', 'Safe local ride • From ฿20')}
+          </Text>
+        </View>
+
+        <TouchableOpacity
+          style={styles.headerGpsPill}
+          onPress={recenterToDeviceGps}
+          activeOpacity={0.85}
+        >
+          <CleanLineIcon name="target" size={14} color="#111827" />
+          <Text style={styles.headerGpsPillText}>{tr('พิกัดฉัน', 'My GPS')}</Text>
+        </TouchableOpacity>
+      </View>
+
+      {/* Zone 2: Clean, Proportional Map Area (only 2 tiny non-colliding edge controls) */}
+      <View style={[styles.mapArea, { height: computedMapHeight }]}>
         <DumriMapWebView
           key={`${RIDE_MAP_HTML_VERSION}-${useNativeGoogleMaps ? 'gmap' : 'leaflet'}`}
           iframeRef={mapIframeRef}
@@ -2799,72 +2686,34 @@ export default function CustomerRideScreen() {
           style={{ width: '100%', height: '100%' }}
         />
 
-        {/* Top Floating Overlay: Back Arrow (Left) & "You ⌄" Pill (Right) */}
-        <View style={styles.mapTopBar} pointerEvents="box-none">
-          <TouchableOpacity
-            style={styles.floatingBackCircle}
-            onPress={() => {
-              if (bookingConfirmed) {
-                setBookingConfirmed(false);
-                setMatchedDriver(null);
-              } else if (router.canGoBack()) {
-                router.back();
-              } else {
-                router.replace('/(customer)');
-              }
-            }}
-            activeOpacity={0.85}
-          >
-            <CleanLineIcon
-              name={bookingConfirmed ? 'chevron-down' : 'arrow-left'}
-              size={20}
-              color="#111827"
-            />
-          </TouchableOpacity>
-
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <TouchableOpacity
-              style={styles.floatingSearchPill}
-              onPress={() => postToMap({ type: 'DUMRI_HOST_TRIGGER_SEARCH' })}
-              activeOpacity={0.85}
-            >
-              <CleanLineIcon name="search" size={15} color="#111827" />
-              <Text style={styles.floatingSearchPillText}>{tr('ค้นหาตำแหน่ง', 'Search')}</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.youPillButton}
-              onPress={recenterToDeviceGps}
-              activeOpacity={0.85}
-            >
-              <Text style={styles.youPillText}>{tr('GPS เครื่องนี้', 'My GPS')}</Text>
-              <CleanLineIcon name="target" size={14} color="#111827" />
-            </TouchableOpacity>
-          </View>
+        <View style={styles.mapModeHintChip} pointerEvents="none">
+          <View
+            style={[
+              styles.mapModeHintDot,
+              { backgroundColor: mapClickMode === 'pickup' ? '#2563EB' : '#EF4444' },
+            ]}
+          />
+          <Text style={styles.mapModeHintText} numberOfLines={1}>
+            {mapClickMode === 'pickup'
+              ? tr('แตะแผนที่เพื่อย้ายจุดรับ', 'Tap map to move pickup')
+              : tr('แตะแผนที่เพื่อปักจุดส่ง', 'Tap map to pin drop-off')}
+          </Text>
         </View>
 
-        {/* Bottom Map Floating Controls: Real Device GPS Status Badge (Left) & Recenter GPS (Right) */}
-        <View style={styles.mapBottomFloatingBar} pointerEvents="box-none">
-          <TouchableOpacity
-            style={styles.safetyCenterPill}
-            onPress={recenterToDeviceGps}
-            activeOpacity={0.8}
-          >
-            <View style={styles.greenLiveDot} />
-            <Text style={styles.safetyCenterText}>
-              {tr('GPS เครื่องจริง:', 'Live GPS:')} {deviceGps.lat.toFixed(5)}, {deviceGps.lng.toFixed(5)}
-              {deviceGps.accuracy ? ` (±${deviceGps.accuracy}m)` : ''}
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={styles.floatingBackCircle}
-            onPress={recenterToDeviceGps}
-            activeOpacity={0.85}
-          >
-            <CleanLineIcon name="target" size={20} color="#111827" />
-          </TouchableOpacity>
-        </View>
+        <TouchableOpacity
+          style={styles.mapExpandPill}
+          onPress={() => {
+            setIsMapExpanded((prev) => !prev);
+            setTimeout(() => {
+              postToMap({ type: 'DUMRI_HOST_RESIZE_MAP' });
+            }, 140);
+          }}
+          activeOpacity={0.85}
+        >
+          <Text style={styles.mapExpandPillText}>
+            {isMapExpanded ? tr('ย่อแมพ', 'Collapse') : tr('ขยายแมพ', 'Expand')}
+          </Text>
+        </TouchableOpacity>
       </View>
 
       {/* ==================== BOTTOM SHEET ==================== */}
@@ -3046,23 +2895,94 @@ export default function CustomerRideScreen() {
             contentContainerStyle={styles.sheetScrollContent}
             showsVerticalScrollIndicator={false}
           >
-            {/* Origin & Destination Route Card with Tap-to-Search */}
+            {/* Zone 3: Segmented 2-Tab Pin Mode Bar (100% OUTSIDE map — zero overlap) */}
+            <View style={styles.pinModeSegmentRow}>
+              <TouchableOpacity
+                style={[
+                  styles.pinModeSegmentBtn,
+                  mapClickMode === 'pickup' && styles.pinModeSegmentBtnPickupActive,
+                ]}
+                onPress={() => {
+                  setMapClickMode('pickup');
+                  postToMap({ type: 'DUMRI_HOST_SET_MODE', mode: 'pickup' });
+                  postToMap({
+                    type: 'DUMRI_HOST_UPDATE_PICKUP',
+                    lat: pickupCoords.lat,
+                    lng: pickupCoords.lng,
+                    label: pickupText,
+                    forcePan: true,
+                  });
+                }}
+                activeOpacity={0.85}
+              >
+                <View style={styles.routeDotBlue} />
+                <Text
+                  style={[
+                    styles.pinModeSegmentText,
+                    mapClickMode === 'pickup' && styles.pinModeSegmentTextPickupActive,
+                  ]}
+                  numberOfLines={1}
+                >
+                  {tr('ปักหมุดต้นทาง (จุดรับ)', 'Pin Pickup')}
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[
+                  styles.pinModeSegmentBtn,
+                  mapClickMode === 'destination' && styles.pinModeSegmentBtnDestActive,
+                ]}
+                onPress={() => {
+                  setMapClickMode('destination');
+                  postToMap({ type: 'DUMRI_HOST_SET_MODE', mode: 'destination' });
+                  if (destCoords) {
+                    postToMap({
+                      type: 'DUMRI_HOST_UPDATE_DEST',
+                      lat: destCoords.lat,
+                      lng: destCoords.lng,
+                      label: customDestName,
+                      forcePan: true,
+                    });
+                  }
+                }}
+                activeOpacity={0.85}
+              >
+                <View style={styles.routeDotRed} />
+                <Text
+                  style={[
+                    styles.pinModeSegmentText,
+                    mapClickMode === 'destination' && styles.pinModeSegmentTextDestActive,
+                  ]}
+                  numberOfLines={1}
+                >
+                  {tr('ปักหมุดปลายทาง (จุดส่ง)', 'Pin Drop-off')}
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            {/* Clean 2-Row Origin → Destination Card (opens Native Search Modal) */}
             <View style={styles.routePointsCard}>
               <TouchableOpacity
                 style={styles.routePointRow}
-                onPress={() => {
-                  postToMap({ type: 'DUMRI_HOST_SET_MODE', mode: 'pickup' });
-                  postToMap({ type: 'DUMRI_HOST_TRIGGER_SEARCH' });
-                }}
+                onPress={() => openNativePlaceSearch('pickup')}
                 activeOpacity={0.75}
               >
-                <View style={styles.routeDotBlue} />
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.routePointLabel}>{tr('จุดรับต้นทาง (แตะเพื่อพิมพ์ค้นหา)', 'Pickup point (tap to search)')}</Text>
-                  <Text style={styles.routePointText} numberOfLines={1}>{pickupText}</Text>
+                <View style={styles.routeConnectorCol}>
+                  <View style={styles.routeDotBlue} />
+                  <View style={styles.routeVLine} />
+                </View>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={styles.routePointLabel}>
+                    {isParcel
+                      ? tr('จุดรับพัสดุ (ต้นทาง)', 'Parcel Pickup')
+                      : tr('จุดรับต้นทาง', 'Pickup Point')}
+                  </Text>
+                  <Text style={styles.routePointText} numberOfLines={1}>
+                    {pickupText}
+                  </Text>
                 </View>
                 <View style={styles.searchPillMini}>
-                  <CleanLineIcon name="search" size={13} color="#D97706" />
+                  <CleanLineIcon name="search" size={12} color="#92400E" />
                   <Text style={styles.searchPillMiniText}>{tr('ค้นหา', 'Search')}</Text>
                 </View>
               </TouchableOpacity>
@@ -3071,19 +2991,17 @@ export default function CustomerRideScreen() {
 
               <TouchableOpacity
                 style={styles.routePointRow}
-                onPress={() => {
-                  postToMap({ type: 'DUMRI_HOST_SET_MODE', mode: 'destination' });
-                  postToMap({ type: 'DUMRI_HOST_TRIGGER_SEARCH' });
-                }}
+                onPress={() => openNativePlaceSearch('destination')}
                 activeOpacity={0.75}
               >
-                <View style={styles.routeDotRed} />
-                <View style={{ flex: 1 }}>
+                <View style={styles.routeConnectorCol}>
+                  <View style={styles.routeDotRed} />
+                </View>
+                <View style={{ flex: 1, minWidth: 0 }}>
                   <Text style={styles.routePointLabel}>
-                    {tr('จุดส่งปลายทาง', 'Drop-off point')}{' '}
-                    {hasSelectedDestination
-                      ? tr('(แตะเพื่อพิมพ์ค้นหา)', '(tap to search)')
-                      : tr('(ยังไม่ได้เลือกจุดส่ง)', '(not selected yet)')}
+                    {isParcel
+                      ? tr('จุดส่งพัสดุ (ปลายทาง)', 'Parcel Drop-off')
+                      : tr('จุดส่งปลายทาง', 'Drop-off Point')}
                   </Text>
                   <Text
                     style={[
@@ -3094,7 +3012,7 @@ export default function CustomerRideScreen() {
                   >
                     {hasSelectedDestination
                       ? customDestName
-                      : tr('🔴 แตะเพื่อเลือกหรือค้นหาจุดส่งปลายทาง', '🔴 Tap to choose or search destination')}
+                      : tr('แตะบนแผนที่ หรือกดค้นหาจุดส่งปลายทาง', 'Tap map or search drop-off destination')}
                   </Text>
                 </View>
                 <View
@@ -3105,8 +3023,8 @@ export default function CustomerRideScreen() {
                 >
                   <CleanLineIcon
                     name="search"
-                    size={13}
-                    color={hasSelectedDestination ? '#D97706' : '#DC2626'}
+                    size={12}
+                    color={hasSelectedDestination ? '#92400E' : '#DC2626'}
                   />
                   <Text
                     style={[
@@ -3119,33 +3037,6 @@ export default function CustomerRideScreen() {
                 </View>
               </TouchableOpacity>
             </View>
-
-            {/* Choose Destination Hero CTA when no destination is chosen yet */}
-            {!hasSelectedDestination && (
-              <TouchableOpacity
-                style={styles.chooseDestHeroCard}
-                onPress={() => {
-                  postToMap({ type: 'DUMRI_HOST_SET_MODE', mode: 'destination' });
-                  postToMap({ type: 'DUMRI_HOST_TRIGGER_SEARCH' });
-                }}
-                activeOpacity={0.85}
-              >
-                <View style={styles.chooseDestHeroIconCircle}>
-                  <CleanLineIcon name="search" size={20} color="#111827" />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.chooseDestHeroTitle}>
-                    {isParcel ? tr('ส่งพัสดุไปที่ไหนดี?', 'Where is the parcel going?') : tr('คุณจะเดินทางไปที่ไหน?', 'Where would you like to go?')}
-                  </Text>
-                  <Text style={styles.chooseDestHeroSub}>
-                    {tr('แตะที่นี่เพื่อพิมพ์ค้นหาสถานที่ หรือจิ้มเลือกหมุดแดงบนแผนที่', 'Tap here to search or place the red pin on the map')}
-                  </Text>
-                </View>
-                <View style={styles.chooseDestHeroBtn}>
-                  <Text style={styles.chooseDestHeroBtnText}>{tr('เลือกจุดส่ง', 'Select')}</Text>
-                </View>
-              </TouchableOpacity>
-            )}
 
             {/* Service Area Status Banner */}
             <View style={styles.nearbyRidersBadgeRow}>
@@ -3255,6 +3146,20 @@ export default function CustomerRideScreen() {
                     />
                     <Text style={styles.customWeightUnit}>{tr('กก.', 'kg')}</Text>
                   </View>
+                </View>
+
+                <View style={styles.parcelNoteBox}>
+                  <Text style={styles.parcelNoteLabel}>
+                    {tr('ผู้รับปลายทาง / จุดสังเกต (ไม่บังคับ)', 'Recipient / Drop-off note (optional)')}
+                  </Text>
+                  <TextInput
+                    style={styles.parcelNoteInput}
+                    value={parcelReceiverNote}
+                    onChangeText={setParcelReceiverNote}
+                    placeholder={tr('ชื่อ-เบอร์ผู้รับปลายทาง / จุดสังเกตพัสดุ (ไม่บังคับ)', 'Recipient name/phone or parcel note (optional)')}
+                    placeholderTextColor="#9CA3AF"
+                    maxLength={160}
+                  />
                 </View>
               </View>
             )}
@@ -3447,64 +3352,25 @@ export default function CustomerRideScreen() {
               </View>
             )}
 
-            {/* Quiet Ride Bar */}
-            <TouchableOpacity
-              style={[styles.quietRideBar, quietRide && styles.quietRideBarActive]}
-              onPress={() => setQuietRide(!quietRide)}
-              activeOpacity={0.8}
-            >
-              <Text style={styles.quietRideText}>
-                {quietRide
-                  ? tr('✓ เปิดโหมดงดสนทนาแล้ว (แจ้งคนขับว่าต้องการความเงียบสงบ)', '✓ Quiet mode ON (driver notified)')
-                  : tr('ต้องการความเงียบสงบระหว่างเดินทาง? แตะเพื่อเลือกโหมดงดสนทนา', 'Prefer a quiet ride? Tap to enable Quiet Mode')}
-              </Text>
-              <Text style={styles.quietRideArrow}>→</Text>
-            </TouchableOpacity>
-          </ScrollView>
-
-          {/* Sticky Bottom Payment & Book CTA Section */}
-          <View style={[styles.stickyFooter, { paddingBottom: sheetBottomPad }]}>
-            {/* Quick Trip & Pin Info Bar */}
-            <View style={styles.tripQuickInfoBar}>
-              <View style={styles.tripDistancePill}>
-                <View
-                  style={[
-                    styles.yellowCheckCircle,
-                    !hasSelectedDestination && { backgroundColor: '#10B981' },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.yellowCheckMark,
-                      !hasSelectedDestination && { color: '#FFFFFF' },
-                    ]}
-                  >
-                    {hasSelectedDestination ? '✓' : '●'}
-                  </Text>
-                </View>
-                <Text style={styles.tripDistanceText}>
-                  {hasSelectedDestination
-                    ? `${effectiveDistanceKm} ${tr('กม.', 'km')} (~${effectiveDurationMin} ${tr('นาที', 'min')})`
-                    : tr('เลือกจุดส่งปลายทางเพื่อเริ่มคำนวณค่าบริการ', 'Select drop-off to calculate fare')}
-                </Text>
-              </View>
-
+            {/* Quiet Ride Bar (passenger ride only — hidden for Parcel Express) */}
+            {!isParcel && (
               <TouchableOpacity
-                style={styles.tripPinSwitchBtn}
-                onPress={() => {
-                  const nextMode = mapClickMode === 'pickup' ? 'destination' : 'pickup';
-                  setMapClickMode(nextMode);
-                  postToMap({ type: 'DUMRI_HOST_SET_MODE', mode: nextMode });
-                }}
+                style={[styles.quietRideBar, quietRide && styles.quietRideBarActive]}
+                onPress={() => setQuietRide(!quietRide)}
                 activeOpacity={0.8}
               >
-                <CleanLineIcon name="pin" size={13} color="#111827" />
-                <Text style={styles.tripPinSwitchText}>
-                  {mapClickMode === 'pickup' ? tr('ปักจุดรับ', 'Pin Pickup') : tr('ปักจุดส่ง', 'Pin Drop-off')}
+                <Text style={styles.quietRideText}>
+                  {quietRide
+                    ? tr('✓ เปิดโหมดงดสนทนาแล้ว (แจ้งคนขับว่าต้องการความเงียบสงบ)', '✓ Quiet mode ON (driver notified)')
+                    : tr('ต้องการความเงียบสงบระหว่างเดินทาง? แตะเพื่อเลือกโหมดงดสนทนา', 'Prefer a quiet ride? Tap to enable Quiet Mode')}
                 </Text>
+                <Text style={styles.quietRideArrow}>→</Text>
               </TouchableOpacity>
-            </View>
+            )}
+          </ScrollView>
 
+          {/* Zone 4: Compact Proportional Sticky Bottom Payment & CTA */}
+          <View style={[styles.stickyFooter, { paddingBottom: sheetBottomPad }]}>
             {/* Payment Method Selector (2 Clear Options: Cash vs System QR) */}
             <View style={styles.paymentMethodSelectorWrap}>
               <Text style={styles.paymentMethodLabel}>{tr('💳 เลือกวิธีชำระเงิน:', '💳 Payment Method:')}</Text>
@@ -3601,18 +3467,6 @@ export default function CustomerRideScreen() {
 
             <View style={styles.bookActionRow}>
               <TouchableOpacity
-                style={styles.pinYellowCircleBtn}
-                onPress={() => {
-                  const nextMode = mapClickMode === 'pickup' ? 'destination' : 'pickup';
-                  setMapClickMode(nextMode);
-                  postToMap({ type: 'DUMRI_HOST_SET_MODE', mode: nextMode });
-                }}
-                activeOpacity={0.8}
-              >
-                <CleanLineIcon name="pin" size={20} color="#111827" />
-              </TouchableOpacity>
-
-              <TouchableOpacity
                 style={[
                   styles.bookYellowPillBtn,
                   !hasSelectedDestination && styles.bookBtnDisabled,
@@ -3645,17 +3499,28 @@ export default function CustomerRideScreen() {
                       !hasSelectedDestination && styles.bookBtnDisabledText,
                       paymentMethod === 'promptpay' && hasSelectedDestination && { color: '#FFFFFF' },
                     ]}
+                    numberOfLines={1}
                   >
                     {!hasSelectedDestination
-                      ? tr('🔴 กรุณาเลือกจุดส่งปลายทางก่อน', '🔴 Select drop-off destination first')
+                      ? tr('เลือกจุดส่งปลายทางก่อน', 'Select drop-off destination first')
                       : paymentMethod === 'cash'
+                      ? isParcel
+                        ? tr(
+                            `ส่งพัสดุทันที (จ่ายเงินสด) • ฿${fare.totalAmountToPay}`,
+                            `Send Parcel Now (Cash) • ฿${fare.totalAmountToPay}`
+                          )
+                        : tr(
+                            `เรียก${selectedVehicle === 'car' ? 'รถยนต์' : 'ไรเดอร์'}ทันที (จ่ายตรงคนขับ) • ฿${fare.totalAmountToPay}`,
+                            `Book ${selectedVehicle === 'car' ? 'Car' : 'Rider'} Now (Cash) • ฿${fare.totalAmountToPay}`
+                          )
+                      : isParcel
                       ? tr(
-                          `เรียก${selectedVehicle === 'car' ? 'รถยนต์' : 'ไรเดอร์'}ทันที (จ่ายตรงคนขับ) • ฿${fare.totalAmountToPay}`,
-                          `Book ${selectedVehicle === 'car' ? 'Car' : 'Rider'} Now (Cash) • ฿${fare.totalAmountToPay}`
+                          `สแกนจ่าย QR ส่งพัสดุ • ฿${fare.totalAmountToPay}`,
+                          `Pay QR & Send Parcel • ฿${fare.totalAmountToPay}`
                         )
                       : tr(
-                          `📱 สแกนจ่าย QR เพื่อเรียกรถ • ฿${fare.totalAmountToPay}`,
-                          `📱 Pay with PromptPay QR • ฿${fare.totalAmountToPay}`
+                          `สแกนจ่าย QR เพื่อเรียกรถ • ฿${fare.totalAmountToPay}`,
+                          `Pay with PromptPay QR • ฿${fare.totalAmountToPay}`
                         )}
                   </Text>
                 )}
@@ -3664,6 +3529,192 @@ export default function CustomerRideScreen() {
           </View>
         </View>
       )}
+
+      {/* Zone 5: Sibling Top-Level Native Place Search Modal (NEVER nested inside another Modal) */}
+      <Modal
+        visible={placeSearchModalVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setPlaceSearchModalVisible(false)}
+      >
+        <KeyboardAvoidingView
+          style={styles.modalBackdrop}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
+          <View style={[styles.searchModalCard, { paddingBottom: sheetBottomPad }]}>
+            <View style={styles.modalHeaderRow}>
+              <Text style={styles.modalTitle}>
+                {placeSearchTarget === 'pickup'
+                  ? tr('ค้นหาจุดรับต้นทาง', 'Search Pickup Location')
+                  : tr('ค้นหาจุดส่งปลายทาง', 'Search Drop-off Location')}
+              </Text>
+              <TouchableOpacity
+                onPress={() => setPlaceSearchModalVisible(false)}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              >
+                <Text style={styles.modalCloseText}>✕</Text>
+              </TouchableOpacity>
+            </View>
+
+            <View style={styles.searchModalTargetRow}>
+              <TouchableOpacity
+                style={[
+                  styles.searchModalTargetPill,
+                  placeSearchTarget === 'pickup' && styles.searchModalTargetPillPickupActive,
+                ]}
+                onPress={() => {
+                  setPlaceSearchTarget('pickup');
+                  setMapClickMode('pickup');
+                  postToMap({ type: 'DUMRI_HOST_SET_MODE', mode: 'pickup' });
+                }}
+                activeOpacity={0.8}
+              >
+                <View style={styles.routeDotBlue} />
+                <Text
+                  style={[
+                    styles.searchModalTargetText,
+                    placeSearchTarget === 'pickup' && { color: '#1D4ED8' },
+                  ]}
+                >
+                  {tr('ต้นทาง (จุดรับ)', 'Pickup')}
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[
+                  styles.searchModalTargetPill,
+                  placeSearchTarget === 'destination' && styles.searchModalTargetPillDestActive,
+                ]}
+                onPress={() => {
+                  setPlaceSearchTarget('destination');
+                  setMapClickMode('destination');
+                  postToMap({ type: 'DUMRI_HOST_SET_MODE', mode: 'destination' });
+                }}
+                activeOpacity={0.8}
+              >
+                <View style={styles.routeDotRed} />
+                <Text
+                  style={[
+                    styles.searchModalTargetText,
+                    placeSearchTarget === 'destination' && { color: '#B91C1C' },
+                  ]}
+                >
+                  {tr('ปลายทาง (จุดส่ง)', 'Drop-off')}
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            <View style={styles.searchModalInputWrap}>
+              <CleanLineIcon name="search" size={16} color="#6B7280" />
+              <TextInput
+                style={styles.searchModalInput}
+                value={placeSearchQuery}
+                onChangeText={handleNativePlaceSearchChange}
+                placeholder={tr('พิมพ์ชื่อร้าน, หมู่บ้าน, ตลาด, สถานที่ หรือพิกัด...', 'Search shop, village, market, place, or lat, lng...')}
+                placeholderTextColor="#9CA3AF"
+                autoFocus
+                returnKeyType="search"
+              />
+              {placeSearchQuery.length > 0 && (
+                <TouchableOpacity
+                  onPress={() => handleNativePlaceSearchChange('')}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                >
+                  <Text style={styles.searchModalClearText}>✕</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+
+            {placeSearchTarget === 'pickup' && (
+              <TouchableOpacity
+                style={styles.gpsQuickUseBtn}
+                onPress={async () => {
+                  setPlaceSearchModalVisible(false);
+                  await recenterToDeviceGps();
+                }}
+                activeOpacity={0.85}
+              >
+                <CleanLineIcon name="target" size={15} color="#1D4ED8" />
+                <Text style={styles.gpsQuickUseBtnText}>
+                  {tr('ใช้พิกัด GPS เครื่องปัจจุบันของฉัน', 'Use my current device GPS')}
+                </Text>
+              </TouchableOpacity>
+            )}
+
+            <ScrollView
+              style={styles.searchModalResultsList}
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+            >
+              {isSearchingPlaces && (
+                <View style={styles.searchModalStatusBox}>
+                  <ActivityIndicator size="small" color="#D97706" />
+                  <Text style={styles.searchModalStatusText}>
+                    {tr('กำลังค้นหาสถานที่ใกล้เคียง...', 'Searching nearby places...')}
+                  </Text>
+                </View>
+              )}
+
+              {!isSearchingPlaces &&
+                placeSearchQuery.trim().length > 0 &&
+                placeSearchResults.length === 0 && (
+                  <View style={styles.searchModalEmptyBox}>
+                    <Text style={styles.searchModalStatusText}>
+                      {tr(
+                        'ไม่พบสถานที่ใกล้เคียงใน 35 กม. ลองเปลี่ยนคำค้นหา หรือแตะปักหมุดตรงบนแผนที่',
+                        'No places found within 35 km. Try another keyword or tap directly on the map.'
+                      )}
+                    </Text>
+                  </View>
+                )}
+
+              {placeSearchResults.map((item, idx) => (
+                <TouchableOpacity
+                  key={`${item.name}-${item.lat}-${item.lng}-${idx}`}
+                  style={styles.searchModalResultItem}
+                  onPress={() => handleSelectNativeSearchedPlace(item)}
+                  activeOpacity={0.78}
+                >
+                  <View style={styles.searchModalResultPin}>
+                    <CleanLineIcon
+                      name="pin"
+                      size={15}
+                      color={placeSearchTarget === 'pickup' ? '#2563EB' : '#EF4444'}
+                    />
+                  </View>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <View style={styles.searchModalResultTop}>
+                      <Text style={styles.searchModalResultName} numberOfLines={1}>
+                        {item.name}
+                      </Text>
+                      <Text style={styles.searchModalResultDist}>
+                        {formatPlaceDistance(item.distanceKm)}
+                      </Text>
+                    </View>
+                    <Text style={styles.searchModalResultAddr} numberOfLines={1}>
+                      {item.address}
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+              ))}
+
+              {placeSearchQuery.trim().length >= 2 && (
+                <TouchableOpacity
+                  style={styles.searchModalExternalBtn}
+                  onPress={() => {
+                    const q = encodeURIComponent(placeSearchQuery.trim());
+                    Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${q}`).catch(() => {});
+                  }}
+                  activeOpacity={0.8}
+                >
+                  <Text style={styles.searchModalExternalBtnText}>
+                    {tr('เปิดค้นหาใน Google Maps ↗', 'Search in Google Maps ↗')}
+                  </Text>
+                </TouchableOpacity>
+              )}
+            </ScrollView>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
 
       {/* Driver Live Chat Modal */}
       <Modal
@@ -3817,11 +3868,65 @@ export default function CustomerRideScreen() {
 const styles = StyleSheet.create({
   safeContainer: {
     flex: 1,
-    backgroundColor: '#E5E7EB',
+    backgroundColor: '#FFFFFF',
+  },
+  screenHeaderBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    backgroundColor: '#FFFFFF',
+    borderBottomWidth: 1,
+    borderBottomColor: '#F1F5F9',
+  },
+  headerBackCircle: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  screenHeaderCenter: {
+    flex: 1,
+    marginHorizontal: 10,
+    minWidth: 0,
+  },
+  screenHeaderTitle: {
+    fontSize: 16.5,
+    color: '#111827',
+    ...makeFontStyle('800'),
+  },
+  screenHeaderSub: {
+    fontSize: 11.5,
+    color: '#64748B',
+    marginTop: 1,
+    ...makeFontStyle('600'),
+  },
+  headerGpsPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+    borderRadius: 999,
+    backgroundColor: '#FEF9C3',
+    borderWidth: 1,
+    borderColor: '#FACC15',
+    flexShrink: 0,
+  },
+  headerGpsPillText: {
+    fontSize: 12,
+    color: '#111827',
+    ...makeFontStyle('800'),
   },
   mapArea: {
-    height: '46%',
-    minHeight: 265,
+    width: '100%',
+    height: 205,
     backgroundColor: '#E5E7EB',
     position: 'relative',
     overflow: 'hidden',
@@ -3837,120 +3942,120 @@ const styles = StyleSheet.create({
     color: '#111827',
     ...makeFontStyle('700'),
   },
-  mapTopBar: {
+  mapModeHintChip: {
     position: 'absolute',
-    top: Platform.OS === 'web' ? 14 : 10,
-    left: 16,
-    right: 16,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    zIndex: 10,
-  },
-  mapBottomFloatingBar: {
-    position: 'absolute',
-    bottom: 24,
-    left: 16,
-    right: 16,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    zIndex: 10,
-  },
-  safetyCenterPill: {
+    top: 8,
+    left: 10,
+    maxWidth: '66%',
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(255,255,255,0.96)',
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 20,
     gap: 6,
-    borderWidth: 1.5,
-    borderColor: '#FACC15',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.15,
-    shadowRadius: 6,
-    elevation: 4,
+    backgroundColor: 'rgba(17, 24, 39, 0.86)',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    zIndex: 10,
   },
-  greenLiveDot: {
+  mapModeHintDot: {
     width: 8,
     height: 8,
     borderRadius: 4,
-    backgroundColor: '#16A34A',
+    flexShrink: 0,
   },
-  safetyCenterText: {
+  mapModeHintText: {
+    fontSize: 11,
+    color: '#FFFFFF',
+    ...makeFontStyle('700'),
+  },
+  mapExpandPill: {
+    position: 'absolute',
+    top: 8,
+    right: 10,
+    backgroundColor: 'rgba(255, 255, 255, 0.96)',
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.12,
+    shadowRadius: 4,
+    elevation: 3,
+    zIndex: 10,
+  },
+  mapExpandPillText: {
     fontSize: 11.5,
-    color: '#111827',
+    color: '#0F172A',
     ...makeFontStyle('800'),
   },
-  floatingBackCircle: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: '#FFFFFF',
+  pinModeSegmentRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 10,
+  },
+  pinModeSegmentBtn: {
+    flex: 1,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.15,
-    shadowRadius: 6,
-    elevation: 4,
+    gap: 6,
+    paddingVertical: 9,
+    paddingHorizontal: 8,
+    borderRadius: 12,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1.5,
+    borderColor: '#E2E8F0',
   },
-  youPillButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 20,
-    gap: 5,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.15,
-    shadowRadius: 6,
-    elevation: 4,
+  pinModeSegmentBtnPickupActive: {
+    backgroundColor: '#EFF6FF',
+    borderColor: '#2563EB',
   },
-  youPillText: {
-    fontSize: 12.5,
-    color: '#111827',
+  pinModeSegmentBtnDestActive: {
+    backgroundColor: '#FEF2F2',
+    borderColor: '#EF4444',
+  },
+  pinModeSegmentText: {
+    fontSize: 12,
+    color: '#475569',
+    flexShrink: 1,
+    ...makeFontStyle('700'),
+  },
+  pinModeSegmentTextPickupActive: {
+    color: '#1D4ED8',
     ...makeFontStyle('800'),
   },
-  floatingSearchPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 20,
-    gap: 6,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.15,
-    shadowRadius: 6,
-    elevation: 4,
-    borderWidth: 1.5,
-    borderColor: '#FACC15',
-  },
-  floatingSearchPillText: {
-    fontSize: 12.5,
-    color: '#111827',
+  pinModeSegmentTextDestActive: {
+    color: '#B91C1C',
     ...makeFontStyle('800'),
   },
   routePointsCard: {
-    backgroundColor: '#F9FAFB',
+    backgroundColor: '#FFFFFF',
     borderRadius: 16,
     borderWidth: 1.5,
     borderColor: '#E5E7EB',
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    marginBottom: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    marginBottom: 10,
   },
   routePointRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    paddingVertical: 6,
+    paddingVertical: 7,
+  },
+  routeConnectorCol: {
+    width: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  routeVLine: {
+    position: 'absolute',
+    top: 12,
+    width: 2,
+    height: 22,
+    backgroundColor: '#CBD5E1',
   },
   routeDotBlue: {
     width: 10,
@@ -3974,27 +4079,28 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   routePointText: {
-    fontSize: 13,
+    fontSize: 13.5,
     color: '#111827',
     fontWeight: '800',
     marginTop: 1,
   },
   routeDividerLine: {
     height: 1,
-    backgroundColor: '#E5E7EB',
-    marginVertical: 4,
-    marginLeft: 20,
+    backgroundColor: '#F1F5F9',
+    marginVertical: 2,
+    marginLeft: 24,
   },
   searchPillMini: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
     backgroundColor: '#FEF3C7',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 12,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 10,
     borderWidth: 1,
     borderColor: '#FCD34D',
+    flexShrink: 0,
   },
   searchPillMiniText: {
     fontSize: 11,
@@ -4004,15 +4110,15 @@ const styles = StyleSheet.create({
   bottomSheet: {
     flex: 1,
     backgroundColor: '#FFFFFF',
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    marginTop: -14,
+    marginTop: 0,
+    borderTopWidth: 1,
+    borderTopColor: '#E2E8F0',
     paddingTop: 10,
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: -4 },
-    shadowOpacity: 0.08,
-    shadowRadius: 12,
-    elevation: 10,
+    shadowOffset: { width: 0, height: -2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    elevation: 6,
   },
   dragHandleBar: {
     width: 38,
@@ -4534,33 +4640,24 @@ const styles = StyleSheet.create({
   bookActionRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-  },
-  pinYellowCircleBtn: {
-    width: 50,
-    height: 50,
-    borderRadius: 25,
-    backgroundColor: '#FEF9C3',
-    borderWidth: 1.5,
-    borderColor: '#FACC15',
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   bookYellowPillBtn: {
     flex: 1,
+    minHeight: 50,
     backgroundColor: '#FACC15',
-    borderRadius: 28,
-    paddingVertical: 15,
+    borderRadius: 16,
+    paddingVertical: 14,
+    paddingHorizontal: 14,
     alignItems: 'center',
     justifyContent: 'center',
     shadowColor: '#EAB308',
     shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 10,
-    elevation: 4,
+    shadowOpacity: 0.25,
+    shadowRadius: 8,
+    elevation: 3,
   },
   bookYellowPillText: {
-    fontSize: 16,
+    fontSize: 15,
     color: '#111827',
     ...makeFontStyle('900'),
   },
@@ -4575,45 +4672,186 @@ const styles = StyleSheet.create({
     color: '#DC2626',
     ...makeFontStyle('800'),
   },
-  chooseDestHeroCard: {
+  parcelNoteBox: {
+    marginTop: 10,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: '#F3F4F6',
+  },
+  parcelNoteLabel: {
+    fontSize: 12,
+    color: '#4B5563',
+    marginBottom: 6,
+    ...makeFontStyle('700'),
+  },
+  parcelNoteInput: {
+    backgroundColor: '#F9FAFB',
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    fontSize: 13.5,
+    color: '#111827',
+  },
+  searchModalCard: {
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    padding: 18,
+    maxHeight: '82%',
+  },
+  searchModalTargetRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 10,
+  },
+  searchModalTargetPill: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FEF9C3',
-    borderWidth: 1.5,
-    borderColor: '#FACC15',
-    borderRadius: 16,
-    padding: 12,
-    marginBottom: 10,
-    gap: 10,
-  },
-  chooseDestHeroIconCircle: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: '#FACC15',
-    alignItems: 'center',
     justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 8,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderColor: '#E2E8F0',
+    backgroundColor: '#F8FAFC',
   },
-  chooseDestHeroTitle: {
-    fontSize: 14.5,
-    color: '#111827',
+  searchModalTargetPillPickupActive: {
+    borderColor: '#2563EB',
+    backgroundColor: '#EFF6FF',
+  },
+  searchModalTargetPillDestActive: {
+    borderColor: '#EF4444',
+    backgroundColor: '#FEF2F2',
+  },
+  searchModalTargetText: {
+    fontSize: 12.5,
+    color: '#475569',
     ...makeFontStyle('800'),
   },
-  chooseDestHeroSub: {
+  searchModalInputWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#F3F4F6',
+    borderWidth: 1.5,
+    borderColor: '#E2E8F0',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: Platform.OS === 'ios' ? 10 : 6,
+    marginBottom: 10,
+  },
+  searchModalInput: {
+    flex: 1,
+    fontSize: 14,
+    color: '#111827',
+    paddingVertical: 0,
+    ...makeFontStyle('600'),
+  },
+  searchModalClearText: {
+    fontSize: 13,
+    color: '#64748B',
+    paddingHorizontal: 4,
+    ...makeFontStyle('800'),
+  },
+  gpsQuickUseBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: '#EFF6FF',
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+    borderRadius: 12,
+    paddingVertical: 10,
+    marginBottom: 10,
+  },
+  gpsQuickUseBtnText: {
+    fontSize: 13,
+    color: '#1D4ED8',
+    ...makeFontStyle('800'),
+  },
+  searchModalResultsList: {
+    maxHeight: 320,
+  },
+  searchModalStatusBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 18,
+  },
+  searchModalEmptyBox: {
+    paddingVertical: 18,
+    paddingHorizontal: 12,
+    alignItems: 'center',
+  },
+  searchModalStatusText: {
+    fontSize: 12.5,
+    color: '#64748B',
+    textAlign: 'center',
+    ...makeFontStyle('600'),
+  },
+  searchModalResultItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 11,
+    paddingHorizontal: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F1F5F9',
+  },
+  searchModalResultPin: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: '#F8FAFC',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  searchModalResultTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  searchModalResultName: {
+    flex: 1,
+    fontSize: 13.5,
+    color: '#0F172A',
+    ...makeFontStyle('700'),
+  },
+  searchModalResultDist: {
+    fontSize: 11,
+    color: '#2563EB',
+    backgroundColor: '#EFF6FF',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 8,
+    flexShrink: 0,
+    ...makeFontStyle('800'),
+  },
+  searchModalResultAddr: {
     fontSize: 11.5,
-    color: '#78350F',
+    color: '#64748B',
     marginTop: 2,
     ...makeFontStyle('500'),
   },
-  chooseDestHeroBtn: {
-    backgroundColor: '#111827',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 20,
+  searchModalExternalBtn: {
+    marginTop: 10,
+    backgroundColor: '#F0FDF4',
+    borderWidth: 1,
+    borderColor: '#BBF7D0',
+    borderRadius: 12,
+    paddingVertical: 10,
+    alignItems: 'center',
   },
-  chooseDestHeroBtnText: {
-    fontSize: 12,
-    color: '#FACC15',
+  searchModalExternalBtnText: {
+    fontSize: 12.5,
+    color: '#15803D',
     ...makeFontStyle('800'),
   },
   nearbyRidersBadgeRow: {
