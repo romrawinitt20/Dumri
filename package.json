@@ -31,6 +31,8 @@
     "graph:index": "spannercg index .",
     "graph:sync": "spannercg sync .",
     "graph:status": "spannercg status .",
+    "verify:gate": "node test_v754_security_and_founder_rule_gate.js",
+    "verify:all": "node scripts/run-all-verifications.mjs",
     "typecheck": "tsc --noEmit",
     "postinstall": "node scripts/patch-expo-router.js"
   },

@@ -29,7 +29,7 @@ const CHANNEL_MAP = {
 function printUsage(exitCode = 1) {
   console.error(`
 Usage:
-  node scripts/ota-update.mjs <customer|rider|merchant|admin|all> [--env preview|production] [--message "..."] [--dry-run]
+  node scripts/ota-update.mjs <customer|rider|merchant|admin|all> [--env preview|production] [--message "..."] [--dry-run] [--skip-gate]
 
 Examples:
   npm run ota:customer -- --message "Fix laundry slip preview"
@@ -48,11 +48,14 @@ let target = '';
 let envName = 'preview';
 let customMessage = '';
 let dryRun = false;
+let skipGate = false;
 
 for (let i = 0; i < rawArgs.length; i++) {
   const arg = rawArgs[i];
   if (arg === '--dry-run') {
     dryRun = true;
+  } else if (arg === '--skip-gate') {
+    skipGate = true;
   } else if (arg === '--env') {
     envName = String(rawArgs[++i] || '').trim().toLowerCase();
   } else if (arg.startsWith('--env=')) {
@@ -82,6 +85,19 @@ if (!target || !validTargets.has(target)) {
 }
 
 const variantsToPublish = target === 'all' ? Object.keys(envChannels) : [target];
+
+if (!dryRun && !skipGate) {
+  console.log('\n[DUMRI OTA] Running mandatory Security & Founder-Rule Gate (v7.54)...');
+  const gateRes = spawnSync(process.execPath, ['test_v754_security_and_founder_rule_gate.js'], {
+    stdio: 'inherit',
+  });
+  if (gateRes.status !== 0) {
+    console.error(
+      '\n[DUMRI OTA] BLOCKED: Security & Founder-Rule Gate failed. Fix violations or escalate Rule conflicts to Founder before publishing OTA.'
+    );
+    process.exit(1);
+  }
+}
 
 for (const variant of variantsToPublish) {
   const channel = envChannels[variant];
