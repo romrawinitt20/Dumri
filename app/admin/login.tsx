@@ -12,6 +12,7 @@ import {
   Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import Svg, { Defs, LinearGradient, Stop, Rect } from 'react-native-svg';
 import { useRouter } from 'expo-router';
 import { useAuth } from '../../src/context/AuthContext';
 import { showAlert } from '../../src/utils/alert';
@@ -31,6 +32,8 @@ import { checkAndApplyUpdateBeforeLogin } from '../../src/utils/otaUpdateHelper'
 const ADMIN_LOGIN_ICONS = {
   mail: require('../../assets/images/icons/login-icon-mail.png'),
   phone: require('../../assets/images/icons/login-icon-phone.png'),
+  eye: require('../../assets/images/icons/login-icon-eye.png'),
+  eyeOff: require('../../assets/images/icons/login-icon-eye-off.png'),
 } as const;
 
 export default function AdminLoginScreen() {
@@ -130,6 +133,20 @@ export default function AdminLoginScreen() {
 
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.safeArea}>
+      {/* Subtle Warm Gold Top Backdrop matching main login screen */}
+      <View style={styles.topGradientBackdrop} pointerEvents="none">
+        <Svg width="100%" height="100%" preserveAspectRatio="none">
+          <Defs>
+            <LinearGradient id="adminWarmGoldTop" x1="0" y1="0" x2="0" y2="1">
+              <Stop offset="0" stopColor="#FEF3C7" stopOpacity="1" />
+              <Stop offset="0.58" stopColor="#FFFBEB" stopOpacity="1" />
+              <Stop offset="1" stopColor="#F8FAFC" stopOpacity="1" />
+            </LinearGradient>
+          </Defs>
+          <Rect x="0" y="0" width="100%" height="100%" fill="url(#adminWarmGoldTop)" />
+        </Svg>
+      </View>
+
       {/* Top Navbar */}
       <View style={styles.navbar}>
         <DumriHeaderLogo
@@ -284,8 +301,14 @@ export default function AdminLoginScreen() {
                     onPress={() => setShowPassword(!showPassword)}
                     style={styles.eyeBtn}
                     activeOpacity={0.7}
+                    accessibilityLabel={showPassword ? 'ซ่อนรหัสผ่าน' : 'แสดงรหัสผ่าน'}
                   >
-                    <Text style={styles.eyeBtnText}>{showPassword ? '👁️' : '🔒'}</Text>
+                    <Image
+                      source={showPassword ? ADMIN_LOGIN_ICONS.eye : ADMIN_LOGIN_ICONS.eyeOff}
+                      style={styles.eyeIconImg}
+                      resizeMode="contain"
+                      fadeDuration={0}
+                    />
                   </TouchableOpacity>
                 </View>
               </View>
@@ -311,21 +334,21 @@ export default function AdminLoginScreen() {
                   onPress={() => router.replace('/(customer)')}
                   activeOpacity={0.7}
                 >
-                  <Text style={styles.backLinkText}>🍽️ หน้าลูกค้า</Text>
+                  <Text style={styles.backLinkText}>หน้าลูกค้า</Text>
                 </TouchableOpacity>
                 <Text style={{ color: '#CBD5E1' }}>•</Text>
                 <TouchableOpacity
                   onPress={() => router.replace('/(merchant)')}
                   activeOpacity={0.7}
                 >
-                  <Text style={styles.backLinkText}>🏪 หน้าร้านค้า</Text>
+                  <Text style={styles.backLinkText}>หน้าร้านค้า</Text>
                 </TouchableOpacity>
                 <Text style={{ color: '#CBD5E1' }}>•</Text>
                 <TouchableOpacity
                   onPress={() => router.replace('/(rider)')}
                   activeOpacity={0.7}
                 >
-                  <Text style={styles.backLinkText}>🛵 หน้าไรเดอร์</Text>
+                  <Text style={styles.backLinkText}>หน้าไรเดอร์</Text>
                 </TouchableOpacity>
               </View>
             )}
@@ -341,11 +364,18 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#F8FAFC',
   },
+  topGradientBackdrop: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 300,
+  },
   navbar: {
     height: 60,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: 'rgba(255,255,255,0.88)',
     borderBottomWidth: 1,
-    borderBottomColor: '#E2E8F0',
+    borderBottomColor: '#FDE68A',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -416,10 +446,15 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 520,
     backgroundColor: '#FFFFFF',
-    borderRadius: 20,
+    borderRadius: 24,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: '#FEF3C7',
     padding: 24,
+    shadowColor: '#0B192C',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.08,
+    shadowRadius: 24,
+    elevation: 6,
   },
   headerTitleBox: {
     marginBottom: 20,
@@ -620,8 +655,9 @@ const styles = StyleSheet.create({
     padding: 6,
     marginLeft: 6,
   },
-  eyeBtnText: {
-    fontSize: 15,
+  eyeIconImg: {
+    width: 20,
+    height: 20,
   },
   input: {
     backgroundColor: '#F8FAFC',
