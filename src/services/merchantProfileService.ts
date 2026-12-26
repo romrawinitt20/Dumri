@@ -7,7 +7,6 @@ import {
   extractOwnKycStoragePath,
   isExistingOwnKycStoragePath,
 } from '../utils/kycStoragePath';
-import { getAutonomousEdgeUrl } from './cloudAutonomousClient';
 import {
   DEFAULT_MERCHANT_VAT_CONFIG,
   MerchantVatConfig,
@@ -1076,11 +1075,14 @@ export class MerchantProfileService {
       }
     } catch {}
 
-    // 1. Delete permanently on Supabase Cloud via Service Role Edge Function
+    // 1. Delete permanently on Supabase Cloud via Service Role Edge Function (dumri-account-wallet)
+    const walletEdgeUrl = `${(
+      process.env.EXPO_PUBLIC_SUPABASE_URL || 'https://yenzejmpdxbocgqpvogu.supabase.co'
+    ).replace(/\/+$/, '')}/functions/v1/dumri-account-wallet`;
     let deletedFromCloud = false;
     let mode = 'local_deleted';
     try {
-      const resp = await fetch(getAutonomousEdgeUrl(), {
+      const resp = await fetch(walletEdgeUrl, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

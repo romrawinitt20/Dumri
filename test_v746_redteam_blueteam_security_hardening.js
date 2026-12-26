@@ -165,9 +165,10 @@ const routeEdgeSrc = read('supabase/functions/dumri-google-route/index.ts');
 assert.ok(
   walletEdgeSrc.includes('ACCOUNT_RESTRICTED_CONTACT_DPO') &&
     walletEdgeSrc.includes('laundry_orders') &&
-    hqEdgeSrc.includes('ACCOUNT_RESTRICTED_CONTACT_DPO') &&
-    hqEdgeSrc.includes('laundry_orders'),
-  'delete_user_account and delete_merchant_store must block banned/blacklisted ban-evasion and active laundry_orders'
+    walletEdgeSrc.includes('action === "delete_merchant_store"') &&
+    hqEdgeSrc.includes('delete_merchant_store') &&
+    hqEdgeSrc.includes('dumri-account-wallet'),
+  'delete_user_account and delete_merchant_store must block banned/blacklisted ban-evasion and active laundry_orders via dumri-account-wallet'
 );
 assert.ok(
   walletEdgeSrc.includes('expectedRiderId') &&

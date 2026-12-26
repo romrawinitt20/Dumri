@@ -91,10 +91,10 @@ assert(posFn.includes('admin.rpc("fn_pos_set_order_status"'), 'POS Gateway must 
 assert(posFn.includes('webhook_secret: secret,'), 'POS Gateway ping must persist generated webhook_secret');
 
 const hqFn = read('supabase/functions/dumri-autonomous-hq/index.ts');
-assert(hqFn.includes('p_context: "hq_tts"'), 'HQ tts_thai must enforce per-user rate limit');
-assert(hqFn.includes('p_context: "hq_support_esc"'), 'HQ support_ai_reply escalations must enforce per-user rate limit');
-assert(hqFn.includes('tax_registered_name: null'), 'HQ delete_merchant_store must scrub all tax/bank/KYC PII fields');
-console.log('  [PASS] 4/6 M-1 & M-4 POS Gateway & Autonomous HQ hardening verified');
+assert(hqFn.includes('retired: true'), 'dumri-autonomous-hq must permanently retire HQ virtual office endpoints');
+assert(walletFn.includes('action === "delete_merchant_store"'), 'dumri-account-wallet must host delete_merchant_store');
+assert(walletFn.includes('tax_registered_name: null'), 'delete_merchant_store must scrub all tax/bank/KYC PII fields');
+console.log('  [PASS] 4/6 M-1 & M-4 POS Gateway & Merchant Store PDPA deletion hardening verified');
 
 // 5. M-3, H-4 Client & L-2: AuthContext OAuth CSRF + Laundry slip_hash forwarding + Admin Deep-Link regex
 const authCtx = read('src/context/AuthContext.tsx');

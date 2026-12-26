@@ -77,7 +77,7 @@ export function isAllowedInvestorPathname(
 /**
  * Strict least-privilege route allowlist for EVERY admin role inside DUMRI BACK.
  * Only Super Admin (`owner`) can access the full control center (`/(admin)` / `index`),
- * ledger, settings, compliance, HQ, community-sos, or investors-manage.
+ * ledger, settings, compliance, community-sos, or investors-manage.
  */
 export function isAllowedAdminPathname(
   pathname: string | null | undefined,
@@ -91,6 +91,11 @@ export function isAllowedAdminPathname(
   const subRole = parseAdminSubRoleFailClosed(adminAccess);
   if (!subRole) return false;
 
+  const normalized = normalizeAdminPathname(pathname);
+  if (normalized === '/(admin)/hq' || normalized === '/hq') {
+    return false;
+  }
+
   if (subRole === 'super_admin') {
     return true;
   }
@@ -99,7 +104,6 @@ export function isAllowedAdminPathname(
     return isAllowedInvestorPathname(pathname, adminAccess);
   }
 
-  const normalized = normalizeAdminPathname(pathname);
   if (!normalized) return false;
 
   const perms = adminAccess.permissions && typeof adminAccess.permissions === 'object'

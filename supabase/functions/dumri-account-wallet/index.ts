@@ -758,21 +758,6 @@ Deno.serve(async (req: Request) => {
       } catch {}
     }
 
-    try {
-      await db.from("hq_autopilot_logs").insert({
-        id: `pdpa-del-${role}-${targetUser.id}-${Date.now()}`,
-        dept_key: "legal",
-        dept_name: "Head of Legal (ฝ่ายกฎหมาย - ทนายกฤษดา)",
-        role_title: "Head of Legal & Regulatory Compliance",
-        action_title: `🗑️ ลบบัญชีตามสิทธิ PDPA (${role.toUpperCase()} #${targetUser.id})`,
-        details: `ประเภทบัญชี: ${role} | โหมด: ${deletionMode} | คงประวัติแบนป้องกันทุจริตตามกฎข้อ 26${reason ? ` | เหตุผล: ${reason}` : ""}`,
-        tier: 2,
-        status: "executed",
-        source_mode: "pdpa_account_deletion",
-        created_at: new Date().toISOString(),
-      });
-    } catch {}
-
     return json({
       ok: true,
       userId: targetUser.id,
@@ -852,21 +837,6 @@ Deno.serve(async (req: Request) => {
     if (insErr) {
       return json({ ok: false, error: `บันทึกคำขอลบบัญชีไม่สำเร็จ: ${insErr.message}` }, 500);
     }
-
-    try {
-      await db.from("hq_autopilot_logs").insert({
-        id: `pdpa-web-${Date.now()}`,
-        dept_key: "legal",
-        dept_name: "Head of Legal (ฝ่ายกฎหมาย - ทนายกฤษดา)",
-        role_title: "Head of Legal & Regulatory Compliance",
-        action_title: `🌐 คำขอลบบัญชีจากหน้าเว็บสาธารณะ (${requestCode})`,
-        details: `ประเภทบัญชี: ${role} | ช่องทางติดต่อ: ${phone || email}${reason ? ` | เหตุผล: ${reason}` : ""}`,
-        tier: 2,
-        status: "executed",
-        source_mode: "public_web_pdpa_deletion",
-        created_at: new Date().toISOString(),
-      });
-    } catch {}
 
     return json({
       ok: true,
@@ -1451,21 +1421,6 @@ Deno.serve(async (req: Request) => {
                   }
                 } catch {}
 
-                try {
-                  await db.from("hq_autopilot_logs").insert({
-                    id: `topup-auto-${Date.now()}`,
-                    dept_key: "cfo",
-                    dept_name: "CFO (ฝ่ายการเงิน - พิมพ์ใจ)",
-                    role_title: "Chief Financial Officer & Comptroller",
-                    action_title: `✅ ไรเดอร์โอนเติมเงินสำเร็จ (ออโต้) +฿${fmtNum(amount)} (${requestCode})`,
-                    details: `ไรเดอร์: ${riderName} (${riderPhone}) | ยอด ฿${fmtNum(amount)} | ตรวจผ่าน ${String(verified.provider || "slipok").toUpperCase()}`,
-                    tier: 1,
-                    status: "executed",
-                    source_mode: "rider_credit_topup",
-                    created_at: new Date().toISOString(),
-                  });
-                } catch {}
-
                 return json({
                   ok: true,
                   autoVerified: true,
@@ -1519,21 +1474,6 @@ Deno.serve(async (req: Request) => {
           }))
         );
       }
-    } catch {}
-
-    try {
-      await db.from("hq_autopilot_logs").insert({
-        id: `topup-req-${Date.now()}`,
-        dept_key: "cfo",
-        dept_name: "CFO (ฝ่ายการเงิน - พิมพ์ใจ)",
-        role_title: "Chief Financial Officer & Comptroller",
-        action_title: `💳 คำขอเติมเครดิตไรเดอร์ใหม่ ฿${fmtNum(amount)} (${requestCode})`,
-        details: `ไรเดอร์: ${riderName} (${riderPhone}) | ยอด ฿${fmtNum(amount)} | รอแอดมินตรวจสลิปอนุมัติ`,
-        tier: 2,
-        status: "executed",
-        source_mode: "rider_credit_topup",
-        created_at: new Date().toISOString(),
-      });
     } catch {}
 
     return json({ ok: true, autoVerified: false, fallbackReason, request: created });
@@ -1908,6 +1848,207 @@ Deno.serve(async (req: Request) => {
     }
     const statusCode = rpcRes?.ok ? 200 : Number(rpcRes?.status_code || 400);
     return json(rpcRes || { ok: false, error: "Empty response" }, statusCode);
+  }
+
+  // ============================================================================
+  // PDPA & STORE POLICY MERCHANT STORE DELETION (Moved from retired Dumri HQ)
+  // ============================================================================
+  if (action === "delete_merchant_store") {
+    if (!caller) return json({ ok: false, error: "Unauthorized: authentication required" }, 401);
+    const merchantId = Number(body.merchantId);
+    const shopName = String(body.shopName || "").trim();
+    if (!Number.isFinite(merchantId) || merchantId <= 0) {
+      return json({ ok: false, error: "รหัสร้านค้าไม่ถูกต้อง" }, 400);
+    }
+
+    const { data: existingUser } = await db
+      .from("users")
+      .select("id, auth_uid, role, status, phone")
+      .eq("id", merchantId)
+      .maybeSingle();
+    const isOwnerMerchant = Boolean(
+      caller.userRow &&
+        Number(caller.userRow.id) === merchantId &&
+        caller.userRow.role === "merchant" &&
+        (!existingUser?.auth_uid || existingUser.auth_uid === caller.authUser.id)
+    );
+
+    if (!caller.isSuperAdmin && !isOwnerMerchant) {
+      return json(
+        { ok: false, error: "Forbidden: only the store owner or super_admin can delete this merchant store" },
+        403
+      );
+    }
+
+    if (!caller.isSuperAdmin) {
+      const normPhone = normalizeThaiPhoneDigits(existingUser?.phone);
+      const { data: bannedRow } =
+        normPhone.length >= 9
+          ? await db
+              .from("banned_phones")
+              .select("is_banned, cash_restricted")
+              .eq("normalized_phone", normPhone)
+              .maybeSingle()
+          : { data: null };
+      if (
+        String(existingUser?.status || "") !== "active" ||
+        Boolean((bannedRow as any)?.is_banned) ||
+        Boolean((bannedRow as any)?.cash_restricted)
+      ) {
+        return json(
+          {
+            ok: false,
+            code: "ACCOUNT_RESTRICTED_CONTACT_DPO",
+            error:
+              "บัญชีร้านค้านี้อยู่ระหว่างระงับสิทธิ์หรือมีข้อจำกัดด้านความปลอดภัย ไม่สามารถลบร้านค้าอัตโนมัติได้ กรุณาติดต่อผู้ดูแลระบบหรือ DPO",
+          },
+          403
+        );
+      }
+    }
+
+    const [
+      { count: activeOrdersCount },
+      { count: activeLaundryCount },
+      { count: pendingWithdrawalsCount },
+    ] = await Promise.all([
+      db
+        .from("orders")
+        .select("id", { count: "exact", head: true })
+        .eq("merchant_id", merchantId)
+        .not("status", "in", '("delivered","cancelled","merchant_rejected")'),
+      db
+        .from("laundry_orders")
+        .select("id", { count: "exact", head: true })
+        .eq("merchant_id", merchantId)
+        .not("status", "in", '("completed","cancelled")'),
+      db
+        .from("withdrawal_requests")
+        .select("id", { count: "exact", head: true })
+        .eq("requester_id", merchantId)
+        .eq("requester_type", "merchant")
+        .eq("status", "pending"),
+    ]);
+
+    const totalActiveCount = (activeOrdersCount || 0) + (activeLaundryCount || 0);
+    if (totalActiveCount > 0) {
+      return json(
+        {
+          ok: false,
+          code: "ACTIVE_ORDERS_EXIST",
+          activeOrdersCount: totalActiveCount,
+          error: `ไม่สามารถลบร้านค้าได้ เนื่องจากยังมีออเดอร์ที่กำลังดำเนินการอยู่ ${totalActiveCount} รายการ กรุณาจัดส่งหรือยกเลิกออเดอร์ที่ค้างอยู่ให้เรียบร้อยก่อน`,
+        },
+        409
+      );
+    }
+    if ((pendingWithdrawalsCount || 0) > 0) {
+      return json(
+        {
+          ok: false,
+          code: "PENDING_WITHDRAWAL_EXIST",
+          pendingWithdrawalsCount,
+          error: `ไม่สามารถลบร้านค้าได้ เนื่องจากยังมีคำขอถอนเงินรอดำเนินการอยู่ ${pendingWithdrawalsCount} รายการ`,
+        },
+        409
+      );
+    }
+
+    const { data: existingMerchant } = await db
+      .from("merchant_profiles")
+      .select("user_id, shop_name")
+      .eq("user_id", merchantId)
+      .maybeSingle();
+    const resolvedShopName = shopName || existingMerchant?.shop_name || `ร้านค้า #${merchantId}`;
+
+    await Promise.all([
+      db.from("menu_items").delete().eq("merchant_id", merchantId),
+      db.from("menu_categories").delete().eq("merchant_id", merchantId),
+      db.from("merchant_hours").delete().eq("merchant_id", merchantId),
+    ]);
+
+    const [histOrdersRes, histLaundryRes, histInvoicesRes, histWithdrawalsRes] = await Promise.all([
+      db.from("orders").select("id", { count: "exact", head: true }).eq("merchant_id", merchantId),
+      db.from("laundry_orders").select("id", { count: "exact", head: true }).eq("merchant_id", merchantId),
+      db.from("merchant_invoices").select("id", { count: "exact", head: true }).eq("merchant_id", merchantId),
+      db.from("withdrawal_requests").select("id", { count: "exact", head: true }).eq("requester_id", merchantId),
+    ]);
+
+    const hasHistoricalLedger =
+      (histOrdersRes.count || 0) > 0 ||
+      (histLaundryRes.count || 0) > 0 ||
+      (histInvoicesRes.count || 0) > 0 ||
+      (histWithdrawalsRes.count || 0) > 0;
+    let deletionMode: "hard_deleted" | "archived_with_orders" = "hard_deleted";
+
+    const scrubbedPhone = `deleted_${merchantId}_${Date.now().toString().slice(-6)}`;
+    const scrubbedMerchantPatch = {
+      is_open: false,
+      is_verified: false,
+      shop_name: "[ร้านค้าถูกลบแล้ว]",
+      description: null,
+      cover_url: null,
+      banner_url: null,
+      storefront_image_url: null,
+      bank_name: null,
+      bank_account: null,
+      bank_account_name: null,
+      national_id: null,
+      id_card_photo_url: null,
+      passbook_photo_url: null,
+      tax_id: null,
+      tax_registered_name: null,
+      report_email: null,
+      phone: scrubbedPhone,
+    };
+
+    if (!hasHistoricalLedger) {
+      const { error: mpDelErr } = await db.from("merchant_profiles").delete().eq("user_id", merchantId);
+      if (mpDelErr) {
+        deletionMode = "archived_with_orders";
+        await db.from("merchant_profiles").update(scrubbedMerchantPatch).eq("user_id", merchantId);
+      } else if (existingUser && existingUser.role === "merchant") {
+        const { error: userDelErr } = await db.from("users").delete().eq("id", merchantId);
+        if (userDelErr) {
+          await db
+            .from("users")
+            .update({
+              status: "suspended",
+              full_name: "[ร้านค้าถูกลบแล้ว]",
+              phone: scrubbedPhone,
+              email: null,
+              avatar_url: null,
+              auth_uid: null,
+            })
+            .eq("id", merchantId);
+        }
+      }
+    } else {
+      deletionMode = "archived_with_orders";
+      await db.from("merchant_profiles").update(scrubbedMerchantPatch).eq("user_id", merchantId);
+      if (existingUser && existingUser.role === "merchant") {
+        await db
+          .from("users")
+          .update({
+            status: "suspended",
+            full_name: "[ร้านค้าถูกลบแล้ว]",
+            phone: scrubbedPhone,
+            email: null,
+            avatar_url: null,
+            auth_uid: null,
+          })
+          .eq("id", merchantId);
+      }
+    }
+
+    const authUid = String(existingUser?.auth_uid || "");
+    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(authUid)) {
+      try {
+        await db.auth.admin.deleteUser(authUid);
+      } catch {}
+    }
+
+    return json({ ok: true, merchantId, shopName: resolvedShopName, mode: deletionMode, deletedFromCloud: true });
   }
 
   return json({ ok: false, error: `Unknown action: ${action}` }, 400);

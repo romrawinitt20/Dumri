@@ -178,14 +178,6 @@ export default function AdminSettingsScreen() {
             tileBg: MERCHANT_COLORS.goldSoft,
             onPress: () => setFeatureFlagsVisible(true),
           },
-          {
-            id: 'hq',
-            label: 'Dumri HQ',
-            icon: 'home' as TabIconName,
-            iconColor: MERCHANT_COLORS.goldDark,
-            tileBg: MERCHANT_COLORS.goldSoft,
-            onPress: () => router.push('/(admin)/hq' as any),
-          },
         ]
       : []),
   ];

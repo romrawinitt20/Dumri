@@ -75,10 +75,8 @@ assert.ok(
 
 const hqFn = read('supabase/functions/dumri-autonomous-hq/index.ts');
 assert.ok(
-  hqFn.includes('system_operating_expenses') &&
-    !hqFn.includes('from("company_expenses")') &&
-    hqFn.includes('"requested"'),
-  'dumri-autonomous-hq must read system_operating_expenses and refund_requests status "requested"'
+  hqFn.includes('retired: true') && !hqFn.includes('from("company_expenses")'),
+  'dumri-autonomous-hq must be retired to a legacy forwarding stub with zero HQ queries'
 );
 
 const invDaily = read('app/(admin)/investor-daily.tsx');

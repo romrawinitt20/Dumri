@@ -9,7 +9,6 @@ import {
 import { AdminManagementService } from './adminManagementService';
 import { AdminNotificationService } from './adminNotificationService';
 import { sendUserNotification } from './notificationService';
-import { CeoRealCommandEngine } from './ceoRealCommandEngine';
 import type {
   AdminAccountRecord,
   ComplaintCategory,
@@ -385,46 +384,6 @@ export class ComplaintService {
         lng: input.lng ?? undefined,
       });
     } catch {}
-
-    // Autonomous CX/RX Cloud Support Brain: analyze issue, reply immediately in Thai, and escalate to CEO if out of authority
-    const supportRole =
-      ticket.reporter_role === 'rider' || ticket.reporter_role === 'merchant'
-        ? ticket.reporter_role
-        : 'customer';
-    CeoRealCommandEngine.askSupportAiBrain({
-      role: supportRole,
-      message: `${ticket.subject}: ${ticket.detail}`,
-      orderId: ticket.order_id,
-    })
-      .then(async (aiRes) => {
-        if (!aiRes?.replyText) return;
-        const current = await this.getAllComplaints();
-        const updatedList = current.map((t) => {
-          if (t.id !== ticket.id) return t;
-          const aiMsg: ComplaintMessage = {
-            id: `cmsg_${ticket.id}_ai_${Date.now()}`,
-            complaint_id: ticket.id,
-            sender_id: 0,
-            sender_name: aiRes.needsCeo
-              ? 'คุณวาสนา (CX/RX • ส่งต่อ CEO แล้ว)'
-              : 'คุณวาสนา (CX/RX ทีมดูแลอัตโนมัติ)',
-            sender_role: 'admin',
-            message: aiRes.replyText,
-            is_internal: false,
-            created_at: new Date().toISOString(),
-          };
-          return {
-            ...t,
-            status: 'in_progress' as ComplaintStatus,
-            assigned_to_name: 'คุณวาสนา (AI Support 24 ชม.)',
-            updated_at: new Date().toISOString(),
-            messages: [...(t.messages || []), aiMsg],
-          };
-        });
-        await AsyncStorage.setItem(STORAGE_KEY_COMPLAINTS, JSON.stringify(updatedList));
-        this.notifyChange();
-      })
-      .catch(() => {});
 
     this.notifyChange();
     return ticket;

@@ -35,7 +35,6 @@ import {
 } from '../../src/utils/notificationDeepLink';
 import { playWebAudioChime } from '../../src/services/orderVoiceAlertService';
 import { ComplaintService } from '../../src/services/complaintService';
-import { ProductionAutonomousEnterpriseDaemon } from '../../src/services/productionAutonomousEnterpriseDaemon';
 import { getSafeTabBarPaddingBottom } from '../../src/hooks/useSafeSheetPadding';
 import { isRoleAllowedInCurrentApp, isSingleRoleApp } from '../../src/config/appVariant';
 import {
@@ -44,7 +43,7 @@ import {
   isAllowedInvestorPathname,
 } from '../../src/utils/adminRoleGuard';
 
-const FULLSCREEN_SUB_ROUTES = new Set(['settings', 'compliance', 'community-sos', 'hq', 'policy-guide']);
+const FULLSCREEN_SUB_ROUTES = new Set(['settings', 'compliance', 'community-sos', 'policy-guide']);
 
 export default function AdminTabsLayout() {
   const { session, profile, adminAccess, adminAccessLoading, loading, signOut } = useAuth();
@@ -295,27 +294,6 @@ export default function AdminTabsLayout() {
       pendingVerifyCount + openComplaintsCount + pendingLedgerActionCount
     );
   }, [loading, adminAccess?.is_active, pendingVerifyCount, openComplaintsCount, pendingLedgerActionCount]);
-
-  // Start Autonomous Enterprise HQ Daemon ONLY for active Super Admin sessions (with cleanup on sign-out/unmount)
-  useEffect(() => {
-    const isActiveSuperAdmin = Boolean(
-      !loading &&
-      sessionUserId &&
-      profile?.role === 'admin' &&
-      adminAccess?.is_active &&
-      adminAccess?.sub_role === 'super_admin'
-    );
-    if (!isActiveSuperAdmin) {
-      ProductionAutonomousEnterpriseDaemon.stop();
-      return;
-    }
-    ProductionAutonomousEnterpriseDaemon.start().catch((err) => {
-      console.warn('Autonomous daemon startup warning:', err);
-    });
-    return () => {
-      ProductionAutonomousEnterpriseDaemon.stop();
-    };
-  }, [loading, sessionUserId, profile?.role, adminAccess?.is_active, adminAccess?.sub_role]);
 
   const hasRealJwt = Boolean(session?.access_token && !session.access_token.startsWith('token-'));
 
@@ -594,9 +572,8 @@ export default function AdminTabsLayout() {
         );
       }}
     >
-      {/* All 8 admin routes declared cleanly without hidden-tab redirects */}
+      {/* All admin routes declared cleanly without hidden-tab redirects */}
       <Tabs.Screen name="index" options={{ title: 'ศูนย์ควบคุม' }} />
-      <Tabs.Screen name="hq" options={{ title: 'Dumri HQ' }} />
       <Tabs.Screen name="verify" options={{ title: 'ตรวจ & โอน' }} />
       <Tabs.Screen name="ledger" options={{ title: 'บัญชี & ภาษี' }} />
       <Tabs.Screen name="complaints" options={{ title: 'เรื่องร้องเรียน' }} />

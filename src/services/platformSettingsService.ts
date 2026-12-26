@@ -1,6 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../lib/supabase';
-import { invokeDumriAutonomousHQ } from './cloudAutonomousClient';
 import { RegulatoryComplianceService } from './regulatoryComplianceService';
 import type { AdminAccountRecord } from '../types/database.types';
 
@@ -424,12 +423,18 @@ export class PlatformSettingsService {
 
     await AsyncStorage.setItem(STORAGE_KEY_PLATFORM_SETTINGS, JSON.stringify(updated));
     cachedSettings = updated;
-    // Sync to Supabase Cloud so every device uses the exact same GP & fees
-    invokeDumriAutonomousHQ({
-      action: 'update_settings',
-      key: CLOUD_SETTING_KEY,
-      value: updated,
-    }).catch(() => {});
+    // Sync directly to Supabase Cloud (public.app_settings via Super Admin RLS) so every device uses the exact same GP & fees
+    try {
+      await supabase.from('app_settings').upsert(
+        {
+          key: CLOUD_SETTING_KEY,
+          value: JSON.stringify(updated),
+          description: `Synced (${CLOUD_SETTING_KEY})`,
+          updated_at: updated.updated_at,
+        },
+        { onConflict: 'key' }
+      );
+    } catch {}
 
     // Record immutable OTCC/ETDA Tariff Audit Log whenever GP or Platform Fee changes
     RegulatoryComplianceService.recordTariffChange({
@@ -467,11 +472,17 @@ export class PlatformSettingsService {
     };
     await AsyncStorage.setItem(STORAGE_KEY_PLATFORM_SETTINGS, JSON.stringify(reset));
     cachedSettings = reset;
-    invokeDumriAutonomousHQ({
-      action: 'update_settings',
-      key: CLOUD_SETTING_KEY,
-      value: reset,
-    }).catch(() => {});
+    try {
+      await supabase.from('app_settings').upsert(
+        {
+          key: CLOUD_SETTING_KEY,
+          value: JSON.stringify(reset),
+          description: `Synced (${CLOUD_SETTING_KEY})`,
+          updated_at: reset.updated_at,
+        },
+        { onConflict: 'key' }
+      );
+    } catch {}
     this.notifyChange(reset);
     return reset;
   }

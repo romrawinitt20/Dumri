@@ -1098,14 +1098,6 @@ export default function AdminDashboardScreen() {
     ...(isSuperAdmin
       ? [
           {
-            id: 'hq',
-            label: 'สำนักงานใหญ่ AI (HQ)',
-            icon: 'home' as TabIconName,
-            iconColor: '#B45309',
-            tileBg: '#FEF9C3',
-            onPress: () => router.push('/(admin)/hq' as any),
-          },
-          {
             id: 'shareholders-report',
             label: 'รายงานผู้ถือหุ้น',
             icon: 'shareholders' as TabIconName,

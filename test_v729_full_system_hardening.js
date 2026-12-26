@@ -156,7 +156,7 @@ assert.ok(rtHook.includes('scheduling reconnect'), 'useOrderRealtime must auto-r
 for (const layoutPath of ['app/(merchant)/_layout.tsx', 'app/(rider)/_layout.tsx', 'app/(admin)/_layout.tsx']) {
   assert.ok(read(layoutPath).includes('const sessionUserId = session?.user?.id'), `${layoutPath} must use stable sessionUserId dep`);
 }
-assert.ok(read('src/services/productionAutonomousEnterpriseDaemon.ts').includes('if (!this.isInitialized) return;'), 'Autonomous daemon must guard interval after await');
+assert.ok(!fs.existsSync(path.join(__dirname, 'src/services/productionAutonomousEnterpriseDaemon.ts')), 'Retired HQ daemon must be removed');
 const storageSvc = read('src/services/storageUploadService.ts');
 assert.ok(storageSvc.includes('15_000'), 'Storage fetch must have 15s timeout');
 assert.ok(storageSvc.includes("const signMarker = '/storage/v1/object/sign/payment-slips/'"), 'resolvePrivateSlipUrl must re-sign expired signed URLs');
