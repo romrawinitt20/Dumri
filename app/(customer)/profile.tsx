@@ -912,13 +912,10 @@ export default function CustomerProfileScreen() {
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={styles.addressLabel}>
-                  {tr('พร้อมเพย์ QR (PromptPay อัตโนมัติ)', 'PromptPay QR (Auto Slip Verify)')}
+                  {tr('พร้อมเพย์ QR', 'PromptPay QR')}
                 </Text>
                 <Text style={styles.addressText}>
-                  {tr(
-                    'โอนตรงตามยอดบิล ตรวจสลิปอัตโนมัติใน 1–3 วินาที • ช่องทางหลัก',
-                    'Exact-amount transfer with instant 1-3s automatic slip verification • Primary'
-                  )}
+                  {tr('สแกนจ่ายตามยอดจริง ตรวจสลิปอัตโนมัติ', 'Auto-verified exact transfer')}
                 </Text>
               </View>
             </View>
@@ -928,17 +925,11 @@ export default function CustomerProfileScreen() {
                 <CleanLineIcon name="card" size={24} color="#111827" />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={styles.addressLabel}>{tr('ชำระเงินสดปลายทาง', 'Cash on Delivery')}</Text>
+                <Text style={styles.addressLabel}>{tr('เงินสดปลายทาง', 'Cash on Delivery')}</Text>
                 <Text style={styles.addressText}>
                   {rideEnabled
-                    ? tr(
-                        'งานรับ-ส่งผู้โดยสารไม่จำกัดยอด • ส่งอาหารและส่งของไม่เกิน ฿500',
-                        'Unlimited for rides • Up to ฿500 for food & parcel delivery'
-                      )
-                    : tr(
-                        'สั่งอาหารและส่งพัสดุด่วนชำระเงินสดปลายทางได้ไม่เกิน ฿500',
-                        'Up to ฿500 for food & express parcel delivery'
-                      )}
+                    ? tr('เรียกรถไม่จำกัดยอด • อาหาร/พัสดุไม่เกิน ฿500', 'Unlimited rides • Food/parcel ≤ ฿500')
+                    : tr('อาหารและพัสดุไม่เกิน ฿500', 'Food & parcel ≤ ฿500')}
                 </Text>
               </View>
             </View>

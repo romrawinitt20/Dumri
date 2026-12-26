@@ -506,8 +506,8 @@ export default function CustomerCartScreen() {
               </Text>
               <Text style={styles.pickupBannerSub}>
                 {tr(
-                  'บังคับชำระเงินผ่านระบบ • ไม่เกี่ยวกับไรเดอร์ • ไปรับที่ร้านได้ทันทีเมื่อปรุงเสร็จ',
-                  'In-app payment required • Pick up directly at the store once ready'
+                  'ชำระพร้อมเพย์ QR ล่วงหน้า • รับที่หน้าร้านเมื่อปรุงเสร็จ',
+                  'Pay PromptPay QR ahead • Pick up when ready'
                 )}
               </Text>
             </View>
@@ -857,7 +857,7 @@ export default function CustomerCartScreen() {
 
           {platformFee > 0 && (
             <View style={styles.summaryRow}>
-              <Text style={styles.summaryLabel}>{tr('ค่าบริการระบบ (2฿/ออเดอร์)', 'Platform Fee (฿2/order)')}</Text>
+              <Text style={styles.summaryLabel}>{tr('ค่าระบบ', 'Platform Fee')}</Text>
               <Text style={styles.summaryValue}>฿{platformFee}</Text>
             </View>
           )}
@@ -865,7 +865,7 @@ export default function CustomerCartScreen() {
           <View style={styles.summaryDivider} />
 
           <View style={styles.totalRow}>
-            <Text style={styles.totalLabel}>{tr('ยอดชำระสุทธิรวมทั้งสิ้น', 'Total Amount')}</Text>
+            <Text style={styles.totalLabel}>{tr('ยอดสุทธิ', 'Total')}</Text>
             <Text style={styles.totalValue}>฿{totalAmount}</Text>
           </View>
         </View>
@@ -922,10 +922,10 @@ export default function CustomerCartScreen() {
         >
           <Text style={[styles.checkoutYellowText, isOutOfRange && { color: '#64748B' }]}>
             {isOutOfRange
-              ? tr(`อยู่นอกพื้นที่ส่ง (เกิน 25 กม.) • ฿${totalAmount}`, `Out of range (>25 km) • ฿${totalAmount}`)
+              ? tr(`นอกพื้นที่ส่ง (>25 กม.) • ฿${totalAmount}`, `Out of range (>25 km) • ฿${totalAmount}`)
               : isPickup
-                ? tr(`ชำระผ่านระบบ & ยืนยันรับที่ร้าน • ฿${totalAmount}`, `Pay in-app & Confirm Pick-up • ฿${totalAmount}`)
-                : tr(`ยืนยันการจัดส่ง • ฿${totalAmount}`, `Checkout • ฿${totalAmount}`)}
+                ? tr(`ชำระเงินรับที่ร้าน • ฿${totalAmount}`, `Pick-up Checkout • ฿${totalAmount}`)
+                : tr(`ไปชำระเงิน • ฿${totalAmount}`, `Checkout • ฿${totalAmount}`)}
           </Text>
         </TouchableOpacity>
       </View>

@@ -1711,15 +1711,13 @@ export default function CustomerMartScreen() {
                 flexDirection: 'row',
                 alignItems: 'center',
                 justifyContent: 'space-between',
-                marginBottom: 12,
+                marginBottom: 8,
               }}
             >
-              <View style={{ flex: 1 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+                <BankLogo bankId="PROMPTPAY" size={24} style={{ borderRadius: 12 }} />
                 <Text style={{ fontSize: 16, color: '#111827', ...makeFontStyle('900') }}>
-                  {tr(`📱 ชำระค่าจัดส่งพร้อมเพย์ (${pendingMartOrder?.orderNo})`, `📱 PromptPay Delivery Fee (${pendingMartOrder?.orderNo})`)}
-                </Text>
-                <Text style={{ fontSize: 12, color: '#6B7280', marginTop: 2 }}>
-                  {tr('สแกนโอนและแนบสลิปเพื่อให้ระบบตรวจอัตโนมัติและยืนยันออเดอร์', 'Scan QR and attach transfer slip for automatic order verification')}
+                  {tr('ชำระพร้อมเพย์ QR', 'PromptPay QR')}
                 </Text>
               </View>
               <TouchableOpacity
@@ -1751,21 +1749,18 @@ export default function CustomerMartScreen() {
                     onSubmitSlip={handleVerifyMartSlip}
                     submitting={verifyingMartSlip}
                     submitLabel={tr(
-                      `⚡ ตรวจสลิปอัตโนมัติ & ยืนยันงานฝากซื้อ (฿${pendingMartOrder.totalAmount})`,
-                      `⚡ Verify Slip & Confirm Mart Order (฿${pendingMartOrder.totalAmount})`
+                      `ยืนยันสลิป • ฿${pendingMartOrder.totalAmount}`,
+                      `Confirm Slip • ฿${pendingMartOrder.totalAmount}`
                     )}
-                    disabledLabel={tr(
-                      `🔒 กรุณาแนบสลิปโอนเงิน ฿${pendingMartOrder.totalAmount} ก่อนยืนยัน`,
-                      `🔒 Attach ฿${pendingMartOrder.totalAmount} transfer slip before confirming`
-                    )}
+                    disabledLabel={tr('เลือกสลิปเพื่อยืนยัน', 'Select slip to confirm')}
                     statusBanner={martSlipStatus}
                     theme="light"
                   />
 
                   <TouchableOpacity
                     style={{
-                      marginTop: 12,
-                      paddingVertical: 10,
+                      marginTop: 10,
+                      paddingVertical: 9,
                       alignItems: 'center',
                       borderRadius: 10,
                       backgroundColor: '#F3F4F6',
@@ -1776,8 +1771,8 @@ export default function CustomerMartScreen() {
                       router.replace(`/order?id=${targetId}`);
                     }}
                   >
-                    <Text style={{ fontSize: 13, color: '#4B5563', ...makeFontStyle('700') }}>
-                      {tr('ไปหน้าติดตามคำสั่งซื้อ (แนบสลิปภายหลัง) ›', 'Go to order tracking (upload slip later) ›')}
+                    <Text style={{ fontSize: 12.5, color: '#4B5563', ...makeFontStyle('700') }}>
+                      {tr('แนบสลิปภายหลัง ›', 'Upload slip later ›')}
                     </Text>
                   </TouchableOpacity>
                 </>

@@ -266,9 +266,69 @@ export function ServiceTileSvgIcon({
   type,
   size = 32,
 }: {
-  type: 'food' | 'bike' | 'car' | 'mart' | 'express' | 'laundry' | 'community';
+  type: 'food' | 'ride' | 'bike' | 'car' | 'mart' | 'express' | 'laundry' | 'community';
   size?: number;
 }) {
+  if (type === 'ride') {
+    return (
+      <Svg width={size} height={size} viewBox="0 0 36 36" fill="none">
+        <Circle cx="18" cy="18" r="15" fill="#FEF9C3" />
+        {/* Passenger Car (Right-Back) */}
+        <Path
+          d="M15 14l2.2-5.2A2.2 2.2 0 0 1 19.2 7.4h7.1a2.2 2.2 0 0 1 2 1.4L30.5 14"
+          fill="#F1F5F9"
+          stroke="#111827"
+          strokeWidth={1.8}
+          strokeLinejoin="round"
+        />
+        <Path d="M22.7 7.6V14" stroke="#CBD5E1" strokeWidth={1.1} strokeLinecap="round" />
+        <Rect
+          x="12.5"
+          y="13.8"
+          width="20.5"
+          height="7.5"
+          rx="2.6"
+          fill="#FFFFFF"
+          stroke="#111827"
+          strokeWidth={1.8}
+        />
+        <Rect x="14.5" y="21" width="3.8" height="2.8" rx="1" fill="#111827" />
+        <Rect x="27" y="21" width="3.8" height="2.8" rx="1" fill="#111827" />
+        <Circle cx="16.4" cy="17.2" r="1.25" fill="#FACC15" stroke="#111827" strokeWidth={0.7} />
+        <Circle cx="29.1" cy="17.2" r="1.25" fill="#FACC15" stroke="#111827" strokeWidth={0.7} />
+        <Line x1="19.6" y1="17.6" x2="25.9" y2="17.6" stroke="#111827" strokeWidth={1.6} strokeLinecap="round" />
+        {/* White separation halo behind Motorcycle */}
+        <Path
+          d="M3 26.8a4.2 4.2 0 0 1 7.6-2.4h3.2l1.6-4.8h1.9l-1-3.2h3.4v2.6l1.3 4.8a4.2 4.2 0 1 1-4.8 4.4H11a4.2 4.2 0 0 1-8-1.4Z"
+          fill="#FFFFFF"
+          stroke="#FFFFFF"
+          strokeWidth={2.2}
+          strokeLinejoin="round"
+        />
+        {/* Passenger Motorcycle / Scooter (Left-Front) */}
+        <Path
+          d="M5.6 25.8h7.5l2.5-6h2.6l1.9 6h-2.6"
+          fill="#FACC15"
+          stroke="#111827"
+          strokeWidth={1.8}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <Path
+          d="M7.2 21.2h5.2l1.1 4.6H6.1l1.1-4.6Z"
+          fill="#FFFFFF"
+          stroke="#111827"
+          strokeWidth={1.6}
+          strokeLinejoin="round"
+        />
+        <Path d="M15.4 16.5h3.2M17 16.5l1.1 3.6" stroke="#111827" strokeWidth={1.8} strokeLinecap="round" />
+        <Circle cx="6.8" cy="26.8" r="3.2" fill="#1F2937" stroke="#111827" strokeWidth={1.6} />
+        <Circle cx="6.8" cy="26.8" r="1.2" fill="#FACC15" />
+        <Circle cx="18.6" cy="26.8" r="3.2" fill="#1F2937" stroke="#111827" strokeWidth={1.6} />
+        <Circle cx="18.6" cy="26.8" r="1.2" fill="#FACC15" />
+      </Svg>
+    );
+  }
   if (type === 'community') {
     return (
       <Svg width={size} height={size} viewBox="0 0 36 36" fill="none">

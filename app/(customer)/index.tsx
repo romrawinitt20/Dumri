@@ -1249,29 +1249,16 @@ export default function CustomerHomeScreen() {
           </TouchableOpacity>
 
           {rideEnabled && (
-            <>
-              <TouchableOpacity
-                style={styles.serviceItem}
-                onPress={() => router.push('/ride?vehicle=bike')}
-                activeOpacity={0.8}
-              >
-                <View style={styles.serviceIconTile}>
-                  <ServiceTileSvgIcon type="bike" size={28} />
-                </View>
-                <Text style={styles.serviceLabel} numberOfLines={1}>{tr('เรียกวิน', 'Bike')}</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.serviceItem}
-                onPress={() => router.push('/ride?vehicle=car')}
-                activeOpacity={0.8}
-              >
-                <View style={styles.serviceIconTile}>
-                  <ServiceTileSvgIcon type="car" size={28} />
-                </View>
-                <Text style={styles.serviceLabel} numberOfLines={1}>{tr('เรียกรถยนต์', 'Car')}</Text>
-              </TouchableOpacity>
-            </>
+            <TouchableOpacity
+              style={styles.serviceItem}
+              onPress={() => router.push('/ride')}
+              activeOpacity={0.8}
+            >
+              <View style={styles.serviceIconTile}>
+                <ServiceTileSvgIcon type="ride" size={30} />
+              </View>
+              <Text style={styles.serviceLabel} numberOfLines={1}>{tr('เรียกรถ', 'Transport')}</Text>
+            </TouchableOpacity>
           )}
 
           {martEnabled && (

@@ -119,7 +119,6 @@ export default function CustomerCheckoutScreen() {
   const [loadingAddresses, setLoadingAddresses] = useState(true);
 
   const [showAddressModal, setShowAddressModal] = useState(false);
-  const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [showMultiShopModal, setShowMultiShopModal] = useState(false);
   const [multiCoordsMap, setMultiCoordsMap] = useState<Record<number, { lat: number; lng: number }>>({});
   const [multiPromosMap, setMultiPromosMap] = useState<Record<number, StorePromotion[]>>({});
@@ -1036,24 +1035,18 @@ export default function CustomerCheckoutScreen() {
             </View>
 
             <View style={styles.pickupNoticeBox}>
-              <Text style={styles.pickupNoticeTitle}>
-                {tr('⚡ กฎการรับเองที่ร้าน (Grab Standard):', '⚡ Self Pick-up Policy:')}
-              </Text>
               <Text style={styles.pickupNoticeItem}>
-                {tr('• บังคับชำระเงินผ่านระบบเท่านั้น (ไม่มีจ่ายเงินสดที่ร้าน)', '• In-app PromptPay payment required (no cash at counter)')}
-              </Text>
-              <Text style={styles.pickupNoticeItem}>
-                {tr('• ข้อมูลและยอดเงินจะบันทึกเข้าระบบร้านค้าทันที (ขั้นตอนนี้ไม่เกี่ยวกับไรเดอร์)', '• Sent directly to the store (no rider needed)')}
-              </Text>
-              <Text style={styles.pickupNoticeItem}>
-                {tr('• เมื่อร้านปรุงเสร็จแล้ว สามารถเดินทางเข้ารับอาหารที่ร้านได้ทันที', '• Collect your food directly when ready')}
+                {tr(
+                  'ชำระพร้อมเพย์ QR ล่วงหน้า และรับอาหารที่หน้าร้านเมื่อปรุงเสร็จ',
+                  'Pay PromptPay QR in advance and pick up directly at the store when ready.'
+                )}
               </Text>
             </View>
           </View>
         ) : (
           <>
             <Text style={styles.sectionHeading}>
-              {tr('ที่อยู่จัดส่ง (เลือกตำแหน่งปัจจุบัน หรือสั่งแทนคนรับ)', 'Delivery Address (Current location or order for someone else)')}
+              {tr('ที่อยู่จัดส่ง', 'Delivery Address')}
             </Text>
             <View style={styles.dropoffModeRow}>
               <TouchableOpacity
@@ -1073,7 +1066,7 @@ export default function CustomerCheckoutScreen() {
                 >
                   {refreshingDropoffGps
                     ? tr('⏳ กำลังจับตำแหน่ง...', '⏳ Locating GPS...')
-                    : tr('📍 ตำแหน่งปัจจุบันของฉัน', '📍 My Current GPS')}
+                    : tr('📍 ตำแหน่งปัจจุบัน', '📍 Current GPS')}
                 </Text>
               </TouchableOpacity>
 
@@ -1091,7 +1084,7 @@ export default function CustomerCheckoutScreen() {
                     dropoffMode === 'custom_recipient' && styles.dropoffModeTextActive,
                   ]}
                 >
-                  {tr('🎁 เลือกจุดส่งเอง / สั่งแทนคนรับ', '🎁 Custom Pin / Order for Others')}
+                  {tr('🎁 ส่งให้คนอื่น / ปักหมุดเอง', '🎁 Custom Pin / Others')}
                 </Text>
               </TouchableOpacity>
             </View>
@@ -1143,14 +1136,8 @@ export default function CustomerCheckoutScreen() {
                 <Text style={styles.optionSubText} numberOfLines={2}>
                   {selectedAddress?.address_text || liveUserLocName || 'อ.ศรีธาตุ, จ.อุดรธานี'}
                 </Text>
-                <Text style={{ fontSize: 11, color: '#B45309', marginTop: 2, ...makeFontStyle('700') }}>
-                  {tr(
-                    `📍 พิกัด: ${userLat.toFixed(5)}, ${userLng.toFixed(5)}`,
-                    `📍 Coords: ${userLat.toFixed(5)}, ${userLng.toFixed(5)}`
-                  )}
-                </Text>
               </View>
-              <Text style={styles.changeLinkText}>{tr('ขยายแมพ / เปลี่ยน ›', 'Map / Change ›')}</Text>
+              <Text style={styles.changeLinkText}>{tr('เปลี่ยน ›', 'Change ›')}</Text>
             </TouchableOpacity>
 
             <View style={{ marginTop: 10, marginBottom: 4 }}>
@@ -1173,103 +1160,75 @@ export default function CustomerCheckoutScreen() {
 
         <View style={styles.sectionDivider} />
 
-        {/* 2. Delivery Option Section (Only for standard delivery) */}
-        {!isPickup && (
-          <>
-            <Text style={styles.sectionHeading}>{tr('รูปแบบการจัดส่ง (คิดตามระยะทาง)', 'Delivery Method (Distance-based)')}</Text>
-            <View style={styles.optionCardRow}>
-              <View style={[styles.leftIconCircle, { backgroundColor: '#FEF9C3' }]}>
-                <ServiceTileSvgIcon type="bike" size={26} />
-              </View>
-              <View style={styles.optionMiddle}>
-                <Text style={styles.optionPrimaryTitle}>
-                  {tr(
-                    `จัดส่งตามระยะทาง (${displayDistanceKm} กม. = ฿${displayDeliveryFee})`,
-                    `Standard Delivery (${displayDistanceKm} km = ฿${displayDeliveryFee})`
-                  )}
-                </Text>
-                <Text style={styles.optionSubText}>
-                  {tr('จัดส่งถึงที่อยู่ของคุณตามระยะทางจริง', 'Delivered straight to your pin based on real distance')}
-                </Text>
-              </View>
-              <View style={styles.singleDeliveryBadge}>
-                <Text style={styles.singleDeliveryBadgeText}>{tr('คิดตามระยะ', 'Distance rate')}</Text>
-              </View>
-            </View>
-
-            <View style={styles.sectionDivider} />
-          </>
-        )}
-
-        {/* 3. Payment Method Section */}
-        <Text style={styles.sectionHeading}>{tr('ช่องทางการชำระเงิน', 'Payment Method')}</Text>
-        <TouchableOpacity
-          style={[styles.optionCardRow, isPickup && { borderColor: '#FACC15', backgroundColor: '#FEFCE8' }]}
-          onPress={() => {
-            if (isPickup) {
-              showAlert(
-                tr('บังคับชำระผ่านระบบ', 'In-App Payment Required'),
-                tr(
-                  'ออเดอร์รับเองที่ร้าน บังคับชำระเงินผ่านระบบเท่านั้น (ไม่มีการจ่ายที่ร้าน เมื่อส่งเสร็จสามารถเข้ารับที่ร้านได้ทันที)',
-                  'Self Pick-up orders require in-app PromptPay payment. You can collect directly once ready.'
-                )
-              );
-            } else {
-              setShowPaymentModal(true);
-            }
-          }}
-          activeOpacity={0.85}
-        >
-          <View
-            style={[
-              styles.leftIconCircle,
-              {
-                backgroundColor:
-                  isPickup || paymentMethod !== 'cash' ? '#EFF6FF' : '#DCFCE7',
-              },
-            ]}
-          >
-            {isPickup || paymentMethod !== 'cash' ? (
-              <BankLogo bankId="PROMPTPAY" size={38} style={{ borderRadius: 19 }} />
-            ) : (
-              <Text style={{ fontSize: 20 }}>💵</Text>
-            )}
-          </View>
-          <View style={styles.optionMiddle}>
-            <Text style={styles.optionPrimaryTitle}>
-              {isPickup
-                ? tr('ชำระผ่านระบบ (พร้อมเพย์ QR) • บังคับรับที่ร้าน', 'PromptPay QR (In-app) • Required for Pick-up')
-                : paymentMethod === 'cash'
-                ? tr('💵 จ่ายตรงที่ไรเดอร์ (เงินสด / สแกนคนขับ)', '💵 Cash on Delivery (Pay Rider)')
-                : tr('ชำระผ่านระบบ (พร้อมเพย์ QR)', 'PromptPay QR (In-app Transfer)')}
-            </Text>
-            <Text style={styles.optionSubText}>
-              {isPickup
-                ? tr('ชำระผ่านระบบเพื่อส่งยอดเข้าร้านค้าทันที (ไม่มีการจ่ายที่ร้าน เมื่ออาหารเสร็จเข้ารับได้ทันที)', 'Pay via app directly to confirm store preparation.')
-                : paymentMethod === 'cash'
-                ? tr('จ่ายตรงกับไรเดอร์เมื่อได้รับสินค้า (จำกัดยอดไม่เกิน ฿500)', 'Pay cash directly to rider on arrival (up to ฿500)')
-                : isCashRestrictedAfterUnban
-                ? tr('🔒 เบอร์นี้ได้รับการปลดแบนแบบบังคับชำระพร้อมเพย์ QR เท่านั้น (ป้องกันการเทงานเงินสดซ้ำ)', '🔒 PromptPay QR is required for this phone number.')
-                : tr('สแกน QR Code และแนบสลิปผ่านระบบกลาง (แตะเพื่อสลับเป็นเงินสดได้ ≤ ฿500)', 'Scan QR code & upload slip (tap to switch to Cash ≤ ฿500)')}
-            </Text>
-          </View>
-          <Text style={styles.changeLinkText}>
-            {isPickup ? tr('ชำระผ่านระบบ ✓', 'In-app ✓') : tr('เปลี่ยน ›', 'Change ›')}
-          </Text>
-        </TouchableOpacity>
-
-        {!isPickup && (
+        {/* 2. Payment Method — Clean 1-Tap Inline Cards (Grab / LINE MAN style) */}
+        <Text style={styles.sectionHeading}>{tr('วิธีชำระเงิน', 'Payment')}</Text>
+        <View style={styles.paymentInlineRow}>
           <TouchableOpacity
-            style={styles.addPaymentRow}
-            onPress={() => setShowPaymentModal(true)}
-            activeOpacity={0.75}
+            style={[
+              styles.paymentInlineCard,
+              (isPickup || paymentMethod !== 'cash') && styles.paymentInlineCardActive,
+            ]}
+            onPress={() => setPaymentMethod('promptpay')}
+            activeOpacity={0.85}
           >
-            <View style={styles.addPaymentIconBox}>
-              <Text style={{ fontSize: 13, color: '#374151', fontWeight: '800' }}>＋</Text>
+            <BankLogo bankId="PROMPTPAY" size={28} style={{ borderRadius: 14 }} />
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={styles.paymentInlineTitle} numberOfLines={1}>
+                {tr('พร้อมเพย์ QR', 'PromptPay QR')}
+              </Text>
+              <Text style={styles.paymentInlineSub} numberOfLines={1}>
+                {isPickup
+                  ? tr('รับที่ร้าน', 'Pick-up')
+                  : tr('สแกนจ่ายอัตโนมัติ', 'Auto-verify')}
+              </Text>
             </View>
-            <Text style={styles.addPaymentLabel}>{tr('เปลี่ยนช่องทางการชำระเงิน', 'Switch payment method')}</Text>
+            {(isPickup || paymentMethod !== 'cash') ? (
+              <Text style={styles.paymentInlineCheck}>✓</Text>
+            ) : null}
           </TouchableOpacity>
-        )}
+
+          <TouchableOpacity
+            style={[
+              styles.paymentInlineCard,
+              paymentMethod === 'cash' && !isCashDisabled && styles.paymentInlineCardActive,
+              isCashDisabled && { opacity: 0.45, backgroundColor: '#F3F4F6', borderColor: '#E5E7EB' },
+            ]}
+            onPress={() => {
+              if (isCashDisabled) {
+                showAlert(
+                  tr('ไม่สามารถเลือกเงินสดได้', 'Cash Unavailable'),
+                  isPickup
+                    ? tr('ออเดอร์รับเองที่ร้านชำระด้วยพร้อมเพย์ QR เท่านั้น', 'Self Pick-up requires PromptPay QR.')
+                    : isCashRestrictedAfterUnban
+                    ? tr('เบอร์นี้จำกัดให้ชำระพร้อมเพย์ QR เท่านั้น', 'This phone number is restricted to PromptPay QR.')
+                    : tr('ยอดเกิน ฿500 ใช้พร้อมเพย์ QR เท่านั้น', 'Orders over ฿500 require PromptPay QR.')
+                );
+                return;
+              }
+              setPaymentMethod('cash');
+            }}
+            activeOpacity={0.85}
+          >
+            <Text style={{ fontSize: 21 }}>💵</Text>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={styles.paymentInlineTitle} numberOfLines={1}>
+                {tr('เงินสด', 'Cash')}
+              </Text>
+              <Text style={styles.paymentInlineSub} numberOfLines={1}>
+                {isPickup
+                  ? tr('งดรับที่ร้าน', 'No pick-up cash')
+                  : isCashRestrictedAfterUnban
+                  ? tr('เฉพาะ QR', 'QR only')
+                  : isOverCashLimit
+                  ? tr('ยอดเกิน ฿500', 'Over ฿500')
+                  : tr('ไม่เกิน ฿500', 'Up to ฿500')}
+              </Text>
+            </View>
+            {paymentMethod === 'cash' && !isCashDisabled ? (
+              <Text style={styles.paymentInlineCheck}>✓</Text>
+            ) : null}
+          </TouchableOpacity>
+        </View>
 
         {/* v7.41 DUMRI Coin redemption toggle (shown only when the customer holds coins) */}
         {coinBalance > 0 && (
@@ -1292,12 +1251,12 @@ export default function CustomerCheckoutScreen() {
             >
               <View style={{ flex: 1, marginRight: 8 }}>
                 <Text style={{ fontSize: 13, color: '#0F172A', ...makeFontStyle('800') }}>
-                  {tr('🪙 ใช้เหรียญดำริเป็นส่วนลด', '🪙 Use DUMRI Coins as discount')}
+                  {tr('🪙 ใช้เหรียญดำริลดราคา', '🪙 Use DUMRI Coins')}
                 </Text>
                 <Text style={{ fontSize: 11.5, color: '#64748B', marginTop: 2, ...makeFontStyle('600') }}>
                   {tr(
-                    `มี ${coinBalance} เหรียญ • 1 เหรียญ ลดได้สูงสุด ฿${coinBahtPerCoin} • ใช้ได้สูงสุด ${MAX_COINS_PER_ORDER} เหรียญ/ออเดอร์`,
-                    `${coinBalance} coins • up to ฿${coinBahtPerCoin}/coin • max ${MAX_COINS_PER_ORDER} coins/order`
+                    `คงเหลือ ${coinBalance} เหรียญ • ลด ฿${coinBahtPerCoin}/เหรียญ`,
+                    `${coinBalance} left • ฿${coinBahtPerCoin}/coin`
                   )}
                 </Text>
               </View>
@@ -1363,12 +1322,6 @@ export default function CustomerCheckoutScreen() {
                     </View>
                   </View>
                 )}
-                <Text style={{ fontSize: 11, color: '#64748B', marginTop: 6, ...makeFontStyle('600') }}>
-                  {tr(
-                    'ส่วนลดจากแพลตฟอร์ม (ร้านค้าและไรเดอร์ได้รับเงินเต็มจำนวน) • หากออเดอร์ถูกยกเลิก ระบบคืนเหรียญอัตโนมัติ',
-                    'Platform-funded discount (store & rider paid in full) • Coins are restored if the order is cancelled'
-                  )}
-                </Text>
               </View>
             ) : null}
           </View>
@@ -1378,7 +1331,7 @@ export default function CustomerCheckoutScreen() {
         {!isPickup && (
           <View style={styles.handoverCard}>
             <Text style={styles.handoverTitle}>
-              {tr('วิธีรับอาหารเมื่อไรเดอร์มาถึง', 'Drop-off Handover Preference')}
+              {tr('วิธีรับอาหาร', 'Drop-off')}
             </Text>
             <View style={styles.dropoffModeRow}>
               <TouchableOpacity
@@ -1395,7 +1348,7 @@ export default function CustomerCheckoutScreen() {
                     handoverMode === 'hand' && styles.dropoffModeTextActive,
                   ]}
                 >
-                  {tr('รับกับมือตัวเอง', 'Hand to me')}
+                  {tr('รับกับมือ', 'Hand to me')}
                 </Text>
               </TouchableOpacity>
 
@@ -1413,19 +1366,13 @@ export default function CustomerCheckoutScreen() {
                     handoverMode === 'dropoff_chat' && styles.dropoffModeTextActive,
                   ]}
                 >
-                  {tr('ฝากวางไว้ (ส่งรูปในแชท)', 'Leave at spot (photo in chat)')}
+                  {tr('ฝากวางไว้ (ส่งรูปแชท)', 'Leave at spot (photo)')}
                 </Text>
               </TouchableOpacity>
             </View>
 
             {handoverMode === 'dropoff_chat' && (
               <View style={styles.handoverBody}>
-                <Text style={styles.handoverHint}>
-                  {tr(
-                    'ไรเดอร์จะวางอาหารไว้ตามจุดที่ระบุและถ่ายรูปส่งให้คุณในแชทอัตโนมัติ',
-                    'Your rider will leave the order at the spot and send a photo in chat automatically.'
-                  )}
-                </Text>
                 <View style={styles.handoverChipsWrap}>
                   {[
                     tr('วางไว้ที่โต๊ะ/กล่องใต้ตึก', 'Table / box downstairs'),
@@ -1617,35 +1564,27 @@ export default function CustomerCheckoutScreen() {
           {displayPlatformFee > 0 && (
             <View style={styles.summaryRow}>
               <Text style={styles.summaryLabel}>
-                {tr(`ค่าบริการระบบ (${displayPlatformFee}฿/ออเดอร์)`, `Platform Fee (฿${displayPlatformFee}/order)`)}
+                {tr('ค่าระบบ', 'Platform Fee')}
               </Text>
               <Text style={styles.summaryVal}>฿{displayPlatformFee}</Text>
             </View>
           )}
 
-          <View style={[styles.summaryRow, { marginTop: 10 }]}>
-            <Text style={styles.totalLabel}>{tr('ยอดชำระสุทธิรวมทั้งสิ้น', 'Total Amount')}</Text>
-            <Text style={styles.totalVal}>฿{finalTotal}</Text>
-          </View>
-
           {coinPreviewDiscount > 0 && (
-            <>
-              <View style={styles.summaryRow}>
-                <Text style={[styles.summaryLabel, { color: '#B45309', flex: 1, marginRight: 8 }]} numberOfLines={1}>
-                  {tr(`🪙 ส่วนลดเหรียญดำริ (${safeCoinCount} เหรียญ)`, `🪙 DUMRI Coin discount (${safeCoinCount})`)}
-                </Text>
-                <Text style={[styles.summaryVal, { color: '#B45309' }]}>-฿{coinPreviewDiscount}</Text>
-              </View>
-              <View style={styles.summaryRow}>
-                <Text style={[styles.summaryLabel, { flex: 1, marginRight: 8 }]} numberOfLines={1}>
-                  {tr('ยอดโอนพร้อมเพย์หลังหักเหรียญ (โดยประมาณ)', 'PromptPay amount after coins (est.)')}
-                </Text>
-                <Text style={[styles.summaryVal, makeFontStyle('800')]}>
-                  ฿{Number((finalTotal - coinPreviewDiscount).toFixed(2))}
-                </Text>
-              </View>
-            </>
+            <View style={styles.summaryRow}>
+              <Text style={[styles.summaryLabel, { color: '#B45309', flex: 1, marginRight: 8 }]} numberOfLines={1}>
+                {tr(`ส่วนลดเหรียญดำริ (${safeCoinCount})`, `DUMRI Coins (${safeCoinCount})`)}
+              </Text>
+              <Text style={[styles.summaryVal, { color: '#B45309' }]}>-฿{coinPreviewDiscount}</Text>
+            </View>
           )}
+
+          <View style={[styles.summaryRow, { marginTop: 8 }]}>
+            <Text style={styles.totalLabel}>{tr('ยอดสุทธิ', 'Total')}</Text>
+            <Text style={styles.totalVal}>
+              ฿{Number((finalTotal - coinPreviewDiscount).toFixed(2))}
+            </Text>
+          </View>
         </View>
       </ScrollView>
 
@@ -1696,10 +1635,10 @@ export default function CustomerCheckoutScreen() {
           ) : (
             <Text style={[styles.placeOrderBtnText, isOutOfRange && { color: '#64748B' }]}>
               {isOutOfRange
-                ? tr(`อยู่นอกพื้นที่ส่ง (เกิน 25 กม.) • ฿${finalTotal}`, `Out of range (>25 km) • ฿${finalTotal}`)
+                ? tr(`นอกพื้นที่ส่ง (>25 กม.) • ฿${Number((finalTotal - coinPreviewDiscount).toFixed(2))}`, `Out of range (>25 km) • ฿${Number((finalTotal - coinPreviewDiscount).toFixed(2))}`)
                 : isPickup
-                  ? tr(`ชำระผ่านระบบ & ยืนยันรับที่ร้าน • ฿${finalTotal}`, `Pay & Confirm Pick-up • ฿${finalTotal}`)
-                  : tr(`ยืนยันการสั่งซื้อ • ฿${finalTotal}`, `Place Order • ฿${finalTotal}`)}
+                  ? tr(`สั่งรับที่ร้าน • ฿${Number((finalTotal - coinPreviewDiscount).toFixed(2))}`, `Order Pick-up • ฿${Number((finalTotal - coinPreviewDiscount).toFixed(2))}`)
+                  : tr(`สั่งซื้อ • ฿${Number((finalTotal - coinPreviewDiscount).toFixed(2))}`, `Place Order • ฿${Number((finalTotal - coinPreviewDiscount).toFixed(2))}`)}
             </Text>
           )}
         </TouchableOpacity>
@@ -1809,108 +1748,6 @@ export default function CustomerCheckoutScreen() {
 
 
 
-      {/* Payment Method Modal */}
-      <Modal
-        visible={showPaymentModal}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setShowPaymentModal(false)}
-      >
-        <View style={styles.modalBackdrop}>
-          <View style={[styles.modalSheet, { paddingBottom: sheetBottomPad }]}>
-            <View style={styles.modalHeaderRow}>
-              <Text style={styles.modalTitle}>{tr('เลือกช่องทางการชำระเงิน', 'Select Payment Method')}</Text>
-              <TouchableOpacity onPress={() => setShowPaymentModal(false)}>
-                <Text style={styles.modalCloseText}>✕</Text>
-              </TouchableOpacity>
-            </View>
-
-            {/* Primary Payment: PromptPay QR via Platform */}
-            <TouchableOpacity
-              style={[
-                styles.modalOptionCard,
-                paymentMethod === 'promptpay' && styles.modalOptionCardActive,
-                isPickup && { borderColor: '#FACC15', backgroundColor: '#FEFCE8' },
-              ]}
-              onPress={() => {
-                setPaymentMethod('promptpay');
-                setShowPaymentModal(false);
-              }}
-            >
-              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
-                  <BankLogo bankId="PROMPTPAY" size={30} style={{ borderRadius: 15 }} />
-                  <Text style={[styles.modalOptionTitle, { flex: 1 }]}>
-                    {tr('ชำระผ่านระบบ (พร้อมเพย์ QR)', 'PromptPay QR (In-app Transfer)')}
-                  </Text>
-                </View>
-                <View style={[styles.recommendedBadge, isPickup && { backgroundColor: '#FACC15' }]}>
-                  <Text style={[styles.recommendedBadgeText, isPickup && { color: '#111827' }]}>
-                    {isPickup ? tr('บังคับสำหรับรับที่ร้าน', 'Required for Pick-up') : tr('แนะนำ', 'Recommended')}
-                  </Text>
-                </View>
-              </View>
-              <Text style={styles.modalOptionSub}>
-                {tr(
-                  'สแกน QR Code และส่งยอดเงินเข้าระบบร้านค้าทันที (ตรวจสลิปอัตโนมัติ 1–3 วิ)',
-                  'Scan PromptPay QR and upload slip for instant confirmation.'
-                )}
-              </Text>
-            </TouchableOpacity>
-
-            {/* Secondary Payment: Pay Direct to Rider (Disabled when in Pick-up Mode OR total > 500 THB OR phone is restricted after unbanning) */}
-            <TouchableOpacity
-              style={[
-                styles.modalOptionCard,
-                paymentMethod === 'cash' && !isCashDisabled && styles.modalOptionCardActive,
-                isCashDisabled && { opacity: 0.45, backgroundColor: '#F3F4F6', borderColor: '#E5E7EB' },
-              ]}
-              onPress={() => {
-                if (isCashDisabled) {
-                  showAlert(
-                    tr('ไม่สามารถเลือกเงินสดได้', 'Cash Unavailable'),
-                    isPickup
-                      ? tr('ออเดอร์รับเองที่ร้าน บังคับชำระเงินผ่านระบบเท่านั้น', 'Self Pick-up requires in-app PromptPay payment.')
-                      : isCashRestrictedAfterUnban
-                      ? tr(
-                          'เบอร์โทรนี้ได้รับการปลดแบนแบบบังคับชำระพร้อมเพย์ QR เท่านั้น เพื่อป้องกันการเทงานเงินสดซ้ำ',
-                          'This phone number is restricted to PromptPay QR only after unbanning.'
-                        )
-                      : tr(
-                          'ออเดอร์ยอดเกิน ฿500 บังคับชำระผ่านระบบพร้อมเพย์ QR เพื่อความปลอดภัยของไรเดอร์',
-                          'Orders over ฿500 require PromptPay QR payment.'
-                        )
-                  );
-                  return;
-                }
-                setPaymentMethod('cash');
-                setShowPaymentModal(false);
-              }}
-            >
-              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                <Text style={styles.modalOptionTitle}>
-                  {tr('💵 จ่ายตรงที่ไรเดอร์ (เงินสด / สแกนคนขับ)', '💵 Cash on Delivery (Pay Rider)')}
-                  {isCashDisabled ? tr(' [ปิดใช้งาน]', ' [Disabled]') : ''}
-                </Text>
-                {!isCashDisabled && (
-                  <View style={styles.recommendedBadge}>
-                    <Text style={styles.recommendedBadgeText}>{tr('ใช้ได้ทันที • ≤ ฿500', 'Available • ≤ ฿500')}</Text>
-                  </View>
-                )}
-              </View>
-              <Text style={styles.modalOptionSub}>
-                {isPickup
-                  ? tr('⚠️ ออเดอร์รับเองที่ร้านไม่สามารถจ่ายเงินสดได้ บังคับชำระผ่านระบบเท่านั้น', '⚠️ Self Pick-up orders cannot pay cash.')
-                  : isCashRestrictedAfterUnban
-                  ? tr('🔒 เบอร์นี้ได้รับการปลดแบนแบบบังคับชำระพร้อมเพย์ QR เท่านั้น', '🔒 PromptPay QR only for this phone number.')
-                  : isOverCashLimit
-                  ? tr('⚠️ ยอดรวมเกิน ฿500 บังคับชำระผ่านระบบพร้อมเพย์ QR เท่านั้น', '⚠️ Orders over ฿500 require PromptPay QR.')
-                  : tr('จ่ายตรงกับไรเดอร์เมื่อได้รับสินค้า • จำกัดยอดไม่เกิน ฿500', 'Pay cash directly to rider on delivery (max ฿500).')}
-              </Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
       {/* Multi-Shop Add-On Picker Modal */}
       <MultiShopAddOnModal
         visible={showMultiShopModal}
@@ -2024,6 +1861,43 @@ const styles = StyleSheet.create({
     height: 1,
     backgroundColor: '#F1F5F9',
     marginVertical: 18,
+  },
+  paymentInlineRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginBottom: 4,
+  },
+  paymentInlineCard: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    borderRadius: 14,
+    borderWidth: 1.5,
+    borderColor: '#E2E8F0',
+    backgroundColor: '#F8FAFC',
+  },
+  paymentInlineCardActive: {
+    borderColor: '#FACC15',
+    backgroundColor: '#FEFCE8',
+  },
+  paymentInlineTitle: {
+    fontSize: 13.5,
+    color: '#0F172A',
+    ...makeFontStyle('800'),
+  },
+  paymentInlineSub: {
+    fontSize: 11,
+    color: '#64748B',
+    marginTop: 1,
+    ...makeFontStyle('600'),
+  },
+  paymentInlineCheck: {
+    fontSize: 14,
+    color: '#B45309',
+    ...makeFontStyle('900'),
   },
   addPaymentRow: {
     flexDirection: 'row',

@@ -2750,15 +2750,10 @@ export default function CustomerRideScreen() {
         <View style={styles.modalBackdrop}>
           <View style={[styles.modalCard, { maxHeight: '90%', paddingBottom: sheetBottomPad }]}>
             <View style={styles.modalHeaderRow}>
-              <View style={{ flex: 1 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                  <BankLogo bankId="PROMPTPAY" size={26} style={{ borderRadius: 13 }} />
-                  <Text style={styles.modalTitle}>
-                    {tr('ชำระผ่านระบบ (พร้อมเพย์ QR)', 'Pay via PromptPay QR')}
-                  </Text>
-                </View>
-                <Text style={{ fontSize: 12, color: '#6B7280', marginTop: 2 }}>
-                  {tr('กรุณาสแกนชำระเงินและแนบสลิปเพื่อให้ระบบตรวจอัตโนมัติ', 'Scan QR and attach your transfer slip for auto verification')}
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+                <BankLogo bankId="PROMPTPAY" size={24} style={{ borderRadius: 12 }} />
+                <Text style={styles.modalTitle}>
+                  {tr('ชำระพร้อมเพย์ QR', 'PromptPay QR')}
                 </Text>
               </View>
               <TouchableOpacity
@@ -2790,22 +2785,19 @@ export default function CustomerRideScreen() {
                     onSubmitSlip={handleVerifyAndConfirmRideSlip}
                     submitting={verifyingRideSlip || isSearchingDriver}
                     submitLabel={tr(
-                      `ตรวจสลิปอัตโนมัติ & ยืนยัน${isParcel ? 'ส่งพัสดุ' : 'เรียกรถ'} (฿${pendingPromptPayOrder.totalAmount})`,
-                      `Verify Slip & Confirm (฿${pendingPromptPayOrder.totalAmount})`
+                      `ยืนยันสลิป • ฿${pendingPromptPayOrder.totalAmount}`,
+                      `Confirm Slip • ฿${pendingPromptPayOrder.totalAmount}`
                     )}
-                    disabledLabel={tr(
-                      `กรุณาแนบสลิปโอนเงิน ฿${pendingPromptPayOrder.totalAmount} ก่อนยืนยัน`,
-                      `Attach ฿${pendingPromptPayOrder.totalAmount} slip before confirming`
-                    )}
+                    disabledLabel={tr('เลือกสลิปเพื่อยืนยัน', 'Select slip to confirm')}
                     statusBanner={rideSlipStatus}
                     theme="light"
                   />
 
                   <TouchableOpacity
                     style={{
-                      marginTop: 12,
+                      marginTop: 10,
                       alignItems: 'center',
-                      paddingVertical: 10,
+                      paddingVertical: 9,
                       backgroundColor: '#F3F4F6',
                       borderRadius: 10,
                     }}
@@ -2816,8 +2808,8 @@ export default function CustomerRideScreen() {
                     }}
                     activeOpacity={0.8}
                   >
-                    <Text style={{ fontSize: 13, color: '#4B5563', fontWeight: '700' }}>
-                      {tr('ไปหน้าติดตามคำสั่งซื้อ (แนบสลิปภายหลัง) ›', 'Go to order tracking (upload slip later) ›')}
+                    <Text style={{ fontSize: 12.5, color: '#4B5563', fontWeight: '700' }}>
+                      {tr('แนบสลิปภายหลัง ›', 'Upload slip later ›')}
                     </Text>
                   </TouchableOpacity>
                 </>

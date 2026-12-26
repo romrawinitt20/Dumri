@@ -1731,15 +1731,15 @@ export default function RiderWalletScreen() {
         <View style={styles.modalOverlay}>
           <View style={[styles.modalCard, { maxHeight: '92%', paddingBottom: sheetBottomPad }]}>
             <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-              <Text style={styles.modalTitle}>➕ เติมเงินรับงานเงินสด (พร้อมเพย์ QR)</Text>
+              <Text style={styles.modalTitle}>➕ เติมเงินรับงานเงินสด</Text>
               <Text style={styles.modalSubtitle}>
-                สแกนโอนเข้าบัญชีกลาง DUMRI แล้วแนบสลิปจริง ระบบเช็กสลิปซ้ำอัตโนมัติ (ห้ามใช้สลิปเดิมซ้ำ)
+                สแกนพร้อมเพย์ QR แล้วแนบสลิป (ตรวจอัตโนมัติ)
               </Text>
 
               <Text style={styles.inputLabel}>
                 {creditBalance < 0
-                  ? 'เลือกหรือระบุยอดโอนคืนค้างส่ง / เติมเงิน (฿1 – ฿50,000)'
-                  : 'เลือกหรือระบุยอดเงินที่ต้องการเติม (฿20 – ฿50,000)'}
+                  ? 'ยอดโอนคืน / เติมเงิน (฿1 – ฿50,000)'
+                  : 'ยอดเติมเงิน (฿20 – ฿50,000)'}
               </Text>
               <TextInput
                 style={styles.modalInput}

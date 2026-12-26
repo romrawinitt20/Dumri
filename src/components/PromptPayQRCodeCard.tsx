@@ -343,7 +343,7 @@ export function PromptPayQRCodeCard({
 
   return (
     <View style={styles.cardContainer}>
-      {/* Official Thai PromptPay Signature Banner */}
+      {/* Compact PromptPay Header with Amount */}
       <View style={styles.promptpayHeader}>
         <View style={styles.brandRow}>
           <Image
@@ -351,48 +351,38 @@ export function PromptPayQRCodeCard({
             style={styles.promptpayLogo}
             resizeMode="contain"
           />
-          <View>
-            <Text style={styles.promptpayTitle}>{tr('พร้อมเพย์ (PromptPay)', 'Thai PromptPay QR')}</Text>
-            <Text style={styles.promptpaySub}>{tr('สแกนจ่ายเงินได้ทุกธนาคาร', 'Scan with any Thai banking app')}</Text>
-          </View>
+          <Text style={styles.promptpayTitle}>{tr('พร้อมเพย์ QR', 'PromptPay QR')}</Text>
         </View>
-        <View style={styles.securityBadge}>
-          <Text style={styles.securityBadgeText}>🔒 EMVCo Validated</Text>
+        <View style={styles.headerAmountPill}>
+          <Text style={styles.headerAmountText}>฿{Number(amount || 0).toFixed(2)}</Text>
         </View>
       </View>
 
-      {/* QR Code Graphic Frame */}
+      {/* QR Code Graphic Frame + Save Button */}
       <View style={styles.qrFrameWrapper}>
         <View style={styles.qrFrame}>
           {!bankLoaded ? (
-            <View style={{ width: 220, height: 220, alignItems: 'center', justifyContent: 'center', gap: 10 }}>
+            <View style={{ width: 206, height: 206, alignItems: 'center', justifyContent: 'center', gap: 8 }}>
               <ActivityIndicator size="large" color="#003B64" />
               <Text style={{ color: '#475569', fontSize: 12, fontWeight: '600' }}>
-                {tr('กำลังโหลดข้อมูลบัญชีพร้อมเพย์จริง...', 'Loading verified PromptPay account...')}
+                {tr('กำลังโหลด QR...', 'Loading QR...')}
               </Text>
             </View>
           ) : isPlaceholderAccount ? (
-            <View style={{ width: 220, height: 220, alignItems: 'center', justifyContent: 'center', padding: 14, gap: 8 }}>
-              <Text style={{ fontSize: 28 }}>⚠️</Text>
+            <View style={{ width: 206, height: 206, alignItems: 'center', justifyContent: 'center', padding: 12, gap: 6 }}>
+              <Text style={{ fontSize: 26 }}>⚠️</Text>
               <Text style={{ color: '#B45309', fontSize: 13, fontWeight: '800', textAlign: 'center' }}>
-                {tr('ยังไม่ได้ตั้งค่าบัญชีรับเงินจริง', 'Receiving account not configured')}
-              </Text>
-              <Text style={{ color: '#64748B', fontSize: 11, textAlign: 'center', lineHeight: 16 }}>
-                {tr(
-                  'Super Admin กรุณาระบุเลขบัญชีและพร้อมเพย์จริงในหน้าจัดการผู้ดูแลระบบก่อนรับโอน',
-                  'Super Admin: please configure the live bank & PromptPay account in Admin Management.'
-                )}
+                {tr('ยังไม่ตั้งค่าบัญชีรับเงิน', 'Account not configured')}
               </Text>
             </View>
           ) : Platform.OS === 'web' ? (
-            // On web render clean responsive HTML image or svg
             // @ts-ignore
             <img
               src={qrDataUri}
               alt={`PromptPay QR Code ฿${Number(amount || 0).toFixed(2)}`}
               style={{
-                width: 220,
-                height: 220,
+                width: 206,
+                height: 206,
                 display: 'block',
                 borderRadius: 8,
               }}
@@ -400,8 +390,8 @@ export function PromptPayQRCodeCard({
           ) : qrMatrix.length > 0 ? (
             <View
               style={{
-                width: 220,
-                height: 220,
+                width: 206,
+                height: 206,
                 backgroundColor: '#FFFFFF',
                 padding: 8,
                 borderRadius: 8,
@@ -410,7 +400,7 @@ export function PromptPayQRCodeCard({
               }}
             >
               {(() => {
-                const cellSize = 204 / qrMatrix.length;
+                const cellSize = 190 / qrMatrix.length;
                 return qrMatrix.map((row, rIdx) => (
                   <View key={rIdx} style={{ flexDirection: 'row', height: cellSize }}>
                     {row.map((dark, cIdx) => (
@@ -428,82 +418,15 @@ export function PromptPayQRCodeCard({
               })()}
             </View>
           ) : (
-            <View style={{ width: 220, height: 220, alignItems: 'center', justifyContent: 'center' }}>
+            <View style={{ width: 206, height: 206, alignItems: 'center', justifyContent: 'center' }}>
               <Text style={{ color: '#64748B', fontSize: 12 }}>
-                {tr('ไม่สามารถสร้าง QR ได้', 'Unable to generate QR')}
+                {tr('สร้าง QR ไม่สำเร็จ', 'Unable to generate QR')}
               </Text>
             </View>
           )}
         </View>
 
-        {/* Dynamic Amount Pill */}
-        <View style={styles.amountPill}>
-          <Text style={styles.amountPillLabel}>
-            {tr('ยอดที่ต้องชำระ (ผูกกับ QR อัตโนมัติ):', 'Amount Due (Embedded in QR):')}
-          </Text>
-          <Text style={styles.amountPillValue}>{Number(amount || 0).toFixed(2)} ฿</Text>
-        </View>
-      </View>
-
-      {/* Recipient Details Card */}
-      <View style={styles.detailsBox}>
-        <View style={styles.detailRow}>
-          <Text style={styles.detailLabel}>{tr('ชื่อบัญชีผู้รับ:', 'Account Name:')}</Text>
-          <Text style={styles.detailValue} numberOfLines={1}>
-            {effectiveRecipientName}
-          </Text>
-        </View>
-
-        <View style={styles.detailRow}>
-          <Text style={styles.detailLabel}>{tr('ธนาคาร / ช่องทาง:', 'Bank / Channel:')}</Text>
-          <Text style={styles.detailValue}>{effectiveBankName}</Text>
-        </View>
-
-        {effectiveAccountNumber ? (
-          <View style={styles.detailRow}>
-            <Text style={styles.detailLabel}>{tr('เลขที่บัญชีธนาคาร:', 'Account No.:')}</Text>
-            <View style={styles.copyRow}>
-              <Text style={styles.accountNumberHighlight}>{effectiveAccountNumber}</Text>
-              <TouchableOpacity
-                style={[styles.copyBtn, copiedAccount && styles.copyBtnSuccess]}
-                onPress={handleCopyAccount}
-                activeOpacity={0.8}
-              >
-                <Text style={styles.copyBtnText}>
-                  {copiedAccount ? tr('✓ คัดลอกแล้ว', '✓ Copied') : tr('📋 คัดลอก', '📋 Copy')}
-                </Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        ) : null}
-
-        <View style={styles.detailRow}>
-          <Text style={styles.detailLabel}>{tr('หมายเลขพร้อมเพย์:', 'PromptPay ID:')}</Text>
-          <View style={styles.copyRow}>
-            <Text style={styles.promptpayIdHighlight}>{formattedPromptPayId}</Text>
-            <TouchableOpacity
-              style={[styles.copyBtn, copied && styles.copyBtnSuccess]}
-              onPress={handleCopyPromptPay}
-              activeOpacity={0.8}
-            >
-              <Text style={styles.copyBtnText}>
-                {copied ? tr('✓ คัดลอกแล้ว', '✓ Copied') : tr('📋 คัดลอก', '📋 Copy')}
-              </Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-
-        {orderNo && (
-          <View style={styles.detailRow}>
-            <Text style={styles.detailLabel}>{tr('เลขอ้างอิงออเดอร์:', 'Order Ref:')}</Text>
-            <Text style={styles.orderNoText}>#{orderNo}</Text>
-          </View>
-        )}
-      </View>
-
-      {/* Action Buttons */}
-      {showSaveButton && (
-        <View style={styles.actionRow}>
+        {showSaveButton && (
           <TouchableOpacity
             style={[
               styles.saveImageBtn,
@@ -514,25 +437,70 @@ export function PromptPayQRCodeCard({
             disabled={savingQr}
             activeOpacity={0.85}
           >
-            <Text style={styles.saveImageBtnText}>
+            <Text style={[styles.saveImageBtnText, downloadSuccess && { color: '#15803D' }]}>
               {savingQr
-                ? tr('กำลังบันทึกรูปภาพ...', 'Saving QR image...')
+                ? tr('กำลังบันทึก...', 'Saving...')
                 : downloadSuccess
-                  ? tr('✓ บันทึกรูปภาพแล้ว', '✓ Saved to Gallery')
-                  : tr('💾 บันทึกรูปภาพ QR Code', '💾 Save QR Code Image')}
+                  ? tr('✓ บันทึกรูปแล้ว', '✓ Saved')
+                  : tr('บันทึกรูป QR', 'Save QR Image')}
+            </Text>
+          </TouchableOpacity>
+        )}
+      </View>
+
+      {/* Minimal Recipient Summary (2-3 crisp lines) */}
+      <View style={styles.detailsBox}>
+        <View style={styles.detailRow}>
+          <Text style={styles.detailValuePrimary} numberOfLines={1}>
+            {effectiveRecipientName}
+          </Text>
+          <Text style={styles.detailBankText} numberOfLines={1}>
+            {effectiveBankName}
+          </Text>
+        </View>
+
+        <View style={styles.detailRow}>
+          <Text style={styles.detailLabel}>
+            {tr('พร้อมเพย์', 'PromptPay')}{' '}
+            <Text style={styles.promptpayIdHighlight}>{formattedPromptPayId}</Text>
+          </Text>
+          <TouchableOpacity
+            style={[styles.copyBtn, copied && styles.copyBtnSuccess]}
+            onPress={handleCopyPromptPay}
+            activeOpacity={0.8}
+          >
+            <Text style={styles.copyBtnText}>
+              {copied ? tr('✓ แล้ว', '✓ Copied') : tr('คัดลอก', 'Copy')}
             </Text>
           </TouchableOpacity>
         </View>
-      )}
 
-      {/* Footer Instructions */}
-      <View style={styles.footerInstruction}>
-        <Text style={styles.footerInstructionText}>
-          {tr(
-            '💡 เปิดแอปธนาคารของคุณ (KBank, SCB, KTB, BBL, TTb ฯลฯ) แล้วกด “สแกนจ่าย” ยอดเงินจะแสดงตามจริงโดยไม่ต้องพิมพ์ตัวเลขเอง',
-            '💡 Open your banking app (KBank, SCB, KTB, BBL, ttb, etc.) and scan this QR — the exact amount is filled in automatically.'
-          )}
-        </Text>
+        {effectiveAccountNumber &&
+        effectiveAccountNumber.replace(/[^0-9]/g, '') !==
+          (effectivePromptPay || '').replace(/[^0-9]/g, '') ? (
+          <View style={styles.detailRow}>
+            <Text style={styles.detailLabel}>
+              {tr('เลขบัญชี', 'Account')}{' '}
+              <Text style={styles.accountNumberHighlight}>{effectiveAccountNumber}</Text>
+            </Text>
+            <TouchableOpacity
+              style={[styles.copyBtn, copiedAccount && styles.copyBtnSuccess]}
+              onPress={handleCopyAccount}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.copyBtnText}>
+                {copiedAccount ? tr('✓ แล้ว', '✓ Copied') : tr('คัดลอก', 'Copy')}
+              </Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
+
+        {orderNo ? (
+          <View style={styles.detailRow}>
+            <Text style={styles.detailLabel}>{tr('อ้างอิง', 'Ref')}</Text>
+            <Text style={styles.orderNoText}>#{orderNo}</Text>
+          </View>
+        ) : null}
       </View>
     </View>
   );
@@ -545,26 +513,28 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#E2E8F0',
     overflow: 'hidden',
-    marginVertical: 12,
+    marginVertical: 8,
   },
   promptpayHeader: {
     backgroundColor: '#003B64',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     borderBottomWidth: 2,
     borderBottomColor: '#00A3E0',
+    gap: 8,
   },
   brandRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 8,
+    flexShrink: 1,
   },
   promptpayLogo: {
-    width: 38,
-    height: 38,
+    width: 30,
+    height: 30,
     borderRadius: 6,
     backgroundColor: '#FFFFFF',
   },
@@ -572,108 +542,84 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 15,
     fontWeight: '800',
-    letterSpacing: 0.3,
   },
-  promptpaySub: {
-    color: '#BAE6FD',
-    fontSize: 11,
-    fontWeight: '500',
-  },
-  securityBadge: {
-    backgroundColor: 'rgba(255, 255, 255, 0.14)',
-    paddingHorizontal: 8,
+  headerAmountPill: {
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 10,
     paddingVertical: 4,
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.25)',
+    borderRadius: 999,
   },
-  securityBadgeText: {
-    color: '#FFFFFF',
-    fontSize: 10,
-    fontWeight: '700',
+  headerAmountText: {
+    color: '#003B64',
+    fontSize: 15.5,
+    fontWeight: '900',
   },
   qrFrameWrapper: {
     alignItems: 'center',
-    paddingVertical: 18,
+    paddingTop: 14,
+    paddingBottom: 12,
     backgroundColor: '#F8FAFC',
+    gap: 10,
   },
   qrFrame: {
     backgroundColor: '#FFFFFF',
-    padding: 10,
+    padding: 8,
     borderRadius: 12,
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
-    elevation: 6,
-  },
-  amountPill: {
-    marginTop: 14,
-    backgroundColor: '#F8FAFC',
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
-    alignItems: 'center',
-  },
-  amountPillLabel: {
-    color: '#475569',
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  amountPillValue: {
-    color: '#B45309',
-    fontSize: 20,
-    fontWeight: '900',
-    marginTop: 2,
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.14,
+    shadowRadius: 6,
+    elevation: 4,
   },
   detailsBox: {
-    paddingHorizontal: 16,
-    paddingVertical: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
     borderTopWidth: 1,
     borderTopColor: '#E2E8F0',
-    backgroundColor: '#F8FAFC',
-    gap: 8,
+    backgroundColor: '#FFFFFF',
+    gap: 6,
   },
   detailRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 8,
+  },
+  detailValuePrimary: {
+    color: '#0F172A',
+    fontSize: 13.5,
+    fontWeight: '800',
+    flex: 1,
+  },
+  detailBankText: {
+    color: '#64748B',
+    fontSize: 11.5,
+    fontWeight: '600',
+    maxWidth: '45%',
+    textAlign: 'right',
   },
   detailLabel: {
     color: '#475569',
     fontSize: 12,
-    fontWeight: '500',
-  },
-  detailValue: {
-    color: '#0F172A',
-    fontSize: 13,
     fontWeight: '600',
-    maxWidth: '65%',
-    textAlign: 'right',
-  },
-  copyRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
+    flexShrink: 1,
   },
   accountNumberHighlight: {
     color: '#047857',
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '800',
     fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
   },
   promptpayIdHighlight: {
     color: '#0369A1',
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '800',
     fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
   },
   copyBtn: {
     backgroundColor: '#F1F5F9',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
     borderRadius: 6,
     borderWidth: 1,
     borderColor: '#CBD5E1',
@@ -689,19 +635,15 @@ const styles = StyleSheet.create({
   },
   orderNoText: {
     color: '#B45309',
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: '700',
     fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
   },
-  actionRow: {
-    paddingHorizontal: 16,
-    paddingBottom: 12,
-    backgroundColor: '#F8FAFC',
-  },
   saveImageBtn: {
-    backgroundColor: '#F1F5F9',
-    borderRadius: 8,
-    paddingVertical: 10,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 999,
+    paddingVertical: 7,
+    paddingHorizontal: 18,
     alignItems: 'center',
     borderWidth: 1,
     borderColor: '#CBD5E1',
@@ -712,20 +654,7 @@ const styles = StyleSheet.create({
   },
   saveImageBtnText: {
     color: '#0F172A',
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  footerInstruction: {
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    backgroundColor: '#FFFFFF',
-    borderTopWidth: 1,
-    borderTopColor: '#E2E8F0',
-  },
-  footerInstructionText: {
-    color: '#64748B',
-    fontSize: 11,
-    lineHeight: 16,
-    textAlign: 'center',
+    fontSize: 12.5,
+    fontWeight: '800',
   },
 });

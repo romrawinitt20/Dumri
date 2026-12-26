@@ -755,14 +755,11 @@ export default function LaundryOrderCreateScreen() {
               <View style={styles.billDivider} />
               <View style={styles.rowBetween}>
                 <View style={{ flex: 1, marginRight: 8 }}>
-                  <Text style={styles.totalLabel}>{tr('ยอดชำระรวมสุทธิ', 'Net Total')}</Text>
+                  <Text style={styles.totalLabel}>{tr('ยอดสุทธิ', 'Total')}</Text>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 }}>
                     <BankLogo bankId="PROMPTPAY" size={18} style={{ borderRadius: 9 }} />
                     <Text style={[styles.mutedSmall, { flex: 1 }]}>
-                      {tr(
-                        'กดสั่งแล้วงานเข้าคนซักทันที พร้อมเปิด QR พร้อมเพย์ให้สแกนจ่ายผ่านระบบได้เลย (หากผ้าน้ำหนักเกินถัง ชำระเฉพาะส่วนต่างเพิ่ม)',
-                        'Order dispatches immediately and opens PromptPay QR right away (if overweight, pay only the difference).'
-                      )}
+                      {tr('ชำระพร้อมเพย์ QR หลังกดสั่ง', 'Pay PromptPay QR after ordering')}
                     </Text>
                   </View>
                 </View>

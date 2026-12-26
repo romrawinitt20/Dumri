@@ -1415,26 +1415,20 @@ export default function OrderTrackingScreen() {
           <View style={styles.paymentSection}>
             <View style={styles.paymentHeaderRow}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, marginRight: 8 }}>
-                <BankLogo bankId="PROMPTPAY" size={26} style={{ borderRadius: 13 }} />
+                <BankLogo bankId="PROMPTPAY" size={24} style={{ borderRadius: 12 }} />
                 <Text style={[styles.paymentHeaderTitle, { flexShrink: 1 }]}>
-                  {tr('ชำระเงินผ่านพร้อมเพย์ (QR Code)', 'PromptPay QR Payment')}
+                  {tr('ชำระพร้อมเพย์ QR', 'PromptPay QR')}
                 </Text>
               </View>
               <Text style={styles.unpaidTag}>
-                {hasPendingPayment ? tr('รอตรวจสลิป', 'Slip Under Review') : tr('รอชำระเงิน', 'Awaiting Payment')}
+                {hasPendingPayment ? tr('รอตรวจสลิป', 'Reviewing') : tr('รอชำระ', 'Unpaid')}
               </Text>
             </View>
 
             {hasPendingPayment ? (
               <View style={styles.pendingSlipBanner}>
                 <Text style={styles.pendingSlipBannerTitle}>
-                  {tr('⏳ แนบสลิปโอนเงินแล้ว • กำลังรอแอดมินตรวจสอบยอด', '⏳ Payment slip uploaded • Admin is verifying')}
-                </Text>
-                <Text style={styles.pendingSlipBannerSub}>
-                  {tr(
-                    'ไม่ต้องโอนเงินซ้ำ ระบบได้รับสลิปของคุณแล้ว เมื่อแอดมินยืนยันยอด ออเดอร์จะส่งเข้าร้านทันที',
-                    'No need to transfer again. Once admin confirms your slip, your order will be sent to the store immediately.'
-                  )}
+                  {tr('⏳ ส่งสลิปแล้ว กำลังตรวจสอบยอด (ไม่ต้องโอนซ้ำ)', '⏳ Slip submitted • Verifying (do not pay again)')}
                 </Text>
               </View>
             ) : null}
@@ -1446,20 +1440,14 @@ export default function OrderTrackingScreen() {
                   borderWidth: 1,
                   borderColor: '#6EE7B7',
                   borderRadius: 10,
-                  padding: 10,
-                  marginBottom: 10,
+                  padding: 9,
+                  marginBottom: 8,
                 }}
               >
                 <Text style={{ fontSize: 12.5, color: '#065F46', ...makeFontStyle('800') }}>
                   {tr(
-                    `🛍️ ยอดชำระรวมชุดสั่งพ่วง ${activeBundleOrders.length} ร้าน (฿${effectivePayableAmount})`,
-                    `🛍️ Combined Bundle Total for ${activeBundleOrders.length} Stores (฿${effectivePayableAmount})`
-                  )}
-                </Text>
-                <Text style={{ fontSize: 11.5, color: '#047857', marginTop: 2 }}>
-                  {tr(
-                    'สแกน QR ใบเดียวและแนบสลิปครั้งเดียว ระบบปลดล็อกส่งออเดอร์ให้ครบทุกร้านทันที',
-                    'Scan 1 QR and upload 1 slip to unlock all stores in your bundle immediately.'
+                    `🛍️ รวม ${activeBundleOrders.length} ร้าน • สแกนจ่ายครั้งเดียว ฿${effectivePayableAmount}`,
+                    `🛍️ ${activeBundleOrders.length} stores • Single QR ฿${effectivePayableAmount}`
                   )}
                 </Text>
               </View>
@@ -1476,8 +1464,8 @@ export default function OrderTrackingScreen() {
               onPickSlip={handlePickSlip}
               onSubmitSlip={handleSubmitSlip}
               submitting={uploadingSlip}
-              submitLabel={tr(`⚡ ยืนยันและตรวจสลิปอัตโนมัติ (฿${effectivePayableAmount.toFixed(0)})`, `⚡ Verify Payment Slip (฿${effectivePayableAmount.toFixed(0)})`)}
-              disabledLabel={tr('🔒 กรุณาแนบภาพสลิปโอนเงินก่อนยืนยันคำสั่งซื้อ', '🔒 Please attach your bank slip first')}
+              submitLabel={tr(`ยืนยันสลิป • ฿${effectivePayableAmount.toFixed(0)}`, `Confirm Slip • ฿${effectivePayableAmount.toFixed(0)}`)}
+              disabledLabel={tr('เลือกสลิปเพื่อยืนยัน', 'Select slip to confirm')}
               statusBanner={slipStatusBanner}
               theme="light"
             />
@@ -1961,7 +1949,7 @@ export default function OrderTrackingScreen() {
             </Text>
           </View>
           <View style={styles.priceRow}>
-            <Text style={styles.priceLabel}>{tr('ค่าบริการระบบ', 'Platform Fee')}</Text>
+            <Text style={styles.priceLabel}>{tr('ค่าระบบ', 'Platform Fee')}</Text>
             <Text style={styles.priceVal}>{platformFee} ฿</Text>
           </View>
           {coinDiscount > 0 && (
@@ -1977,8 +1965,8 @@ export default function OrderTrackingScreen() {
           )}
           <View style={styles.divider} />
           <View style={styles.priceTotalRow}>
-            <Text style={styles.priceTotalLabel}>{tr('ยอดรวมทั้งสิ้น', 'Total Amount')}</Text>
-            <Text style={styles.priceTotalVal}>{tr(`${totalAmount} บาท`, `฿${totalAmount}`)}</Text>
+            <Text style={styles.priceTotalLabel}>{tr('ยอดสุทธิ', 'Total')}</Text>
+            <Text style={styles.priceTotalVal}>฿{totalAmount}</Text>
           </View>
           <View style={styles.paymentMethodRow}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1, marginRight: 8 }}>

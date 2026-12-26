@@ -338,8 +338,8 @@ export default function LaundryOrderTrackingScreen() {
             ) : null}
             <Text style={styles.qrAlertSub}>
               {tr(
-                `ถัง ${order.actual_tier_code || order.estimated_tier_code} (${order.actual_weight_kg ?? order.estimated_weight_kg} กก.) • ยอดชำระสุทธิ ฿${Number(order.total_amount).toFixed(2)} — สแกนจ่ายแล้วแนบสลิปเพื่อให้ร้านกดเริ่มซักได้ทันทีที่ผ้าไปถึง`,
-                `Drum ${order.actual_tier_code || order.estimated_tier_code} (${order.actual_weight_kg ?? order.estimated_weight_kg} kg) • Total ฿${Number(order.total_amount).toFixed(2)} — scan & attach slip so washing starts as soon as your basket arrives.`
+                `ถัง ${order.actual_tier_code || order.estimated_tier_code} (${order.actual_weight_kg ?? order.estimated_weight_kg} กก.) • ยอดชำระ ฿${Number(order.total_amount).toFixed(2)}`,
+                `Drum ${order.actual_tier_code || order.estimated_tier_code} (${order.actual_weight_kg ?? order.estimated_weight_kg} kg) • Total ฿${Number(order.total_amount).toFixed(2)}`
               )}
             </Text>
 
@@ -412,21 +412,15 @@ export default function LaundryOrderTrackingScreen() {
             ) : null}
             <Text style={styles.qrAlertSub}>
               {tr(
-                `น้ำหนักจริง ${order.actual_weight_kg ?? order.estimated_weight_kg} กก. (ถัง ${order.actual_tier_code || order.estimated_tier_code}) • ชำระแล้ว ฿${Number(order.paid_amount || 0).toFixed(2)} → ยอดใหม่ ฿${Number(order.total_amount).toFixed(2)}`,
-                `Actual ${order.actual_weight_kg ?? order.estimated_weight_kg} kg (Drum ${order.actual_tier_code || order.estimated_tier_code}) • Paid ฿${Number(order.paid_amount || 0).toFixed(2)} → New total ฿${Number(order.total_amount).toFixed(2)}`
+                `น้ำหนักจริง ${order.actual_weight_kg ?? order.estimated_weight_kg} กก. • ชำระส่วนต่าง +฿${extraDiffAmount.toFixed(2)} ก่อนรับผ้าคืน`,
+                `Actual ${order.actual_weight_kg ?? order.estimated_weight_kg} kg • Pay +฿${extraDiffAmount.toFixed(2)} before return`
               )}
             </Text>
             {order.extra_charge_note ? (
               <Text style={[styles.qrAlertSub, { fontWeight: '700', color: '#0369A1' }]}>
-                📝 {tr('รายละเอียดจากคนซัก: ', 'Washer note: ')}{order.extra_charge_note}
+                📝 {order.extra_charge_note}
               </Text>
             ) : null}
-            <Text style={[styles.qrAlertSub, { color: '#0F172A', fontWeight: '700' }]}>
-              {tr(
-                '✅ พาร์ทเนอร์เริ่มซักผ้าให้คุณได้ทันทีโดยไม่ต้องรอ กรุณาสแกนชำระยอดส่วนต่างนี้ก่อนไรเดอร์ขา 2 ส่งมอบผ้าคืน',
-                '✅ The washer can start your laundry immediately. Please pay this difference QR before Rider Leg 2 returns your clean laundry.'
-              )}
-            </Text>
 
             <View style={{ marginTop: 10 }}>
               <PromptPayQRCodeCard amount={extraDiffAmount} orderNo={`${order.order_no}-DIFF`} />

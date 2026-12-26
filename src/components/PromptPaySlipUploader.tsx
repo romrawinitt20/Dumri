@@ -7,6 +7,7 @@ import {
   Image,
   ActivityIndicator,
 } from 'react-native';
+import { useLanguage } from '../context/LanguageContext';
 
 export interface SlipStatusBanner {
   tone: 'success' | 'warning' | 'error';
@@ -32,27 +33,32 @@ export function PromptPaySlipUploader({
   onSubmitSlip,
   submitting = false,
   submitLabel,
-  disabledLabel = '🔒 กรุณาแนบภาพสลิปโอนเงินก่อนยืนยัน',
-  helperText = '💡 สแกนจ่ายตามยอดจริง แล้วแนบภาพสลิปเต็มใบด้านล่าง (ห้ามตัด QR มุมขวาล่าง) ระบบจะตรวจสอบอัตโนมัติใน 1–3 วินาที',
+  disabledLabel,
+  helperText = '',
   theme = 'light',
   statusBanner = null,
 }: PromptPaySlipUploaderProps) {
+  const { tr } = useLanguage();
   const isDark = theme === 'dark';
+  const resolvedDisabledLabel =
+    disabledLabel || tr('เลือกสลิปเพื่อยืนยัน', 'Select slip to confirm');
 
   return (
     <View style={[styles.wrapper, isDark && styles.wrapperDark]}>
       <View style={styles.headerRow}>
         <Text style={[styles.title, isDark && styles.titleDark]}>
-          📎 แนบสลิปโอนเงิน (ตรวจอัตโนมัติ 1–3 วิ)
+          {tr('แนบสลิปโอนเงิน', 'Transfer Slip')}
         </Text>
-        <View style={styles.requiredPill}>
-          <Text style={styles.requiredPillText}>บังคับแนบ</Text>
+        <View style={styles.autoPill}>
+          <Text style={styles.autoPillText}>{tr('ตรวจอัตโนมัติ', 'Auto-verify')}</Text>
         </View>
       </View>
 
-      <Text style={[styles.helperText, isDark && styles.helperTextDark]}>
-        {helperText}
-      </Text>
+      {helperText ? (
+        <Text style={[styles.helperText, isDark && styles.helperTextDark]}>
+          {helperText}
+        </Text>
+      ) : null}
 
       {selectedSlipUri ? (
         <View style={[styles.previewCard, isDark && styles.previewCardDark]}>
@@ -62,17 +68,17 @@ export function PromptPaySlipUploader({
             resizeMode="contain"
           />
           <View style={styles.previewFooterRow}>
-            <Text style={[styles.attachedText, isDark && styles.attachedTextDark]}>
-              ✓ แนบรูปสลิปพร้อมตรวจสอบแล้ว
+            <Text style={styles.attachedText}>
+              {tr('✓ แนบสลิปแล้ว', '✓ Slip attached')}
             </Text>
             <TouchableOpacity
-              style={[styles.changeBtn, isDark && styles.changeBtnDark]}
+              style={styles.changeBtn}
               onPress={onPickSlip}
               disabled={submitting}
               activeOpacity={0.8}
             >
-              <Text style={[styles.changeBtnText, isDark && styles.changeBtnTextDark]}>
-                เปลี่ยนรูป
+              <Text style={styles.changeBtnText}>
+                {tr('เปลี่ยนรูป', 'Change')}
               </Text>
             </TouchableOpacity>
           </View>
@@ -84,12 +90,9 @@ export function PromptPaySlipUploader({
           disabled={submitting}
           activeOpacity={0.85}
         >
-          <Text style={styles.pickIcon}>🖼️</Text>
-          <Text style={[styles.pickTitle, isDark && styles.pickTitleDark]}>
-            แตะที่นี่เพื่อเลือกรูปภาพสลิปโอนเงิน
-          </Text>
-          <Text style={[styles.pickSub, isDark && styles.pickSubDark]}>
-            รองรับสลิปทุกธนาคารไทย (JPG / PNG / WEBP)
+          <Text style={styles.pickIcon}>📷</Text>
+          <Text style={styles.pickTitle}>
+            {tr('เลือกรูปสลิปโอนเงิน', 'Choose Slip Photo')}
           </Text>
         </TouchableOpacity>
       )}
@@ -126,7 +129,7 @@ export function PromptPaySlipUploader({
       <TouchableOpacity
         style={[
           styles.submitBtn,
-          !selectedSlipUri && (isDark ? styles.submitBtnDisabledDark : styles.submitBtnDisabled),
+          !selectedSlipUri && styles.submitBtnDisabled,
           submitting && { opacity: 0.75 },
         ]}
         onPress={onSubmitSlip}
@@ -136,16 +139,18 @@ export function PromptPaySlipUploader({
         {submitting ? (
           <View style={styles.loadingRow}>
             <ActivityIndicator color="#FFFFFF" size="small" />
-            <Text style={styles.submitBtnText}>กำลังตรวจสอบสลิปกับธนาคาร (1–3 วิ)...</Text>
+            <Text style={styles.submitBtnText}>
+              {tr('กำลังตรวจสลิป...', 'Verifying slip...')}
+            </Text>
           </View>
         ) : (
           <Text
             style={[
               styles.submitBtnText,
-              !selectedSlipUri && (isDark ? styles.submitBtnTextDisabledDark : styles.submitBtnTextDisabled),
+              !selectedSlipUri && styles.submitBtnTextDisabled,
             ]}
           >
-            {selectedSlipUri ? submitLabel : disabledLabel}
+            {selectedSlipUri ? submitLabel : resolvedDisabledLabel}
           </Text>
         )}
       </TouchableOpacity>
@@ -155,10 +160,10 @@ export function PromptPaySlipUploader({
 
 const styles = StyleSheet.create({
   wrapper: {
-    marginTop: 14,
+    marginTop: 10,
     backgroundColor: '#F8FAFC',
     borderRadius: 14,
-    padding: 14,
+    padding: 12,
     borderWidth: 1,
     borderColor: '#E2E8F0',
   },
@@ -170,11 +175,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 6,
+    marginBottom: 8,
     gap: 8,
   },
   title: {
-    fontSize: 14,
+    fontSize: 13.5,
     fontWeight: '800',
     color: '#0F172A',
     flex: 1,
@@ -182,71 +187,60 @@ const styles = StyleSheet.create({
   titleDark: {
     color: '#0F172A',
   },
-  requiredPill: {
-    backgroundColor: '#FEF2F2',
+  autoPill: {
+    backgroundColor: '#ECFDF5',
     borderWidth: 1,
-    borderColor: '#FECACA',
+    borderColor: '#A7F3D0',
     borderRadius: 999,
     paddingHorizontal: 8,
     paddingVertical: 2,
   },
-  requiredPillText: {
-    fontSize: 11,
+  autoPillText: {
+    fontSize: 10.5,
     fontWeight: '800',
-    color: '#DC2626',
+    color: '#047857',
   },
   helperText: {
-    fontSize: 12,
+    fontSize: 11.5,
     color: '#475569',
-    lineHeight: 18,
-    marginBottom: 10,
+    lineHeight: 16,
+    marginBottom: 8,
   },
   helperTextDark: {
     color: '#334155',
   },
   pickBox: {
+    flexDirection: 'row',
     borderWidth: 1.5,
     borderStyle: 'dashed',
     borderColor: '#EAB308',
     backgroundColor: '#FEFCE8',
     borderRadius: 12,
-    paddingVertical: 18,
+    paddingVertical: 13,
     paddingHorizontal: 14,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 4,
+    gap: 8,
   },
   pickBoxDark: {
     backgroundColor: '#F8FAFC',
     borderColor: '#FACC15',
   },
   pickIcon: {
-    fontSize: 26,
+    fontSize: 18,
   },
   pickTitle: {
-    fontSize: 14,
+    fontSize: 13.5,
     fontWeight: '800',
     color: '#854D0E',
-    textAlign: 'center',
-  },
-  pickTitleDark: {
-    color: '#B45309',
-  },
-  pickSub: {
-    fontSize: 11.5,
-    color: '#713F12',
-    textAlign: 'center',
-  },
-  pickSubDark: {
-    color: '#475569',
   },
   previewCard: {
     backgroundColor: '#FFFFFF',
     borderRadius: 12,
     borderWidth: 1,
     borderColor: '#CBD5E1',
-    padding: 10,
-    gap: 8,
+    padding: 8,
+    gap: 6,
   },
   previewCardDark: {
     backgroundColor: '#F8FAFC',
@@ -254,7 +248,7 @@ const styles = StyleSheet.create({
   },
   previewImage: {
     width: '100%',
-    height: 190,
+    height: 132,
     borderRadius: 8,
     backgroundColor: '#F8FAFC',
   },
@@ -265,11 +259,8 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   attachedText: {
-    fontSize: 12.5,
+    fontSize: 12,
     fontWeight: '700',
-    color: '#15803D',
-  },
-  attachedTextDark: {
     color: '#15803D',
   },
   changeBtn: {
@@ -277,25 +268,18 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#CBD5E1',
     borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-  },
-  changeBtnDark: {
-    backgroundColor: '#DBEAFE',
-    borderColor: '#CBD5E1',
+    paddingHorizontal: 11,
+    paddingVertical: 5,
   },
   changeBtnText: {
-    fontSize: 12,
+    fontSize: 11.5,
     fontWeight: '700',
     color: '#0F172A',
   },
-  changeBtnTextDark: {
-    color: '#0F172A',
-  },
   statusBox: {
-    marginTop: 10,
+    marginTop: 8,
     borderRadius: 10,
-    padding: 10,
+    padding: 9,
     borderWidth: 1,
   },
   statusSuccess: {
@@ -311,7 +295,7 @@ const styles = StyleSheet.create({
     borderColor: '#FCA5A5',
   },
   statusTitle: {
-    fontSize: 13,
+    fontSize: 12.5,
     fontWeight: '800',
   },
   statusTitleSuccess: {
@@ -324,29 +308,22 @@ const styles = StyleSheet.create({
     color: '#B91C1C',
   },
   statusDetail: {
-    fontSize: 12,
+    fontSize: 11.5,
     color: '#334155',
-    marginTop: 3,
-    lineHeight: 17,
+    marginTop: 2,
+    lineHeight: 16,
   },
   submitBtn: {
-    marginTop: 12,
+    marginTop: 10,
     backgroundColor: '#16A34A',
     borderRadius: 12,
-    paddingVertical: 14,
+    paddingVertical: 13,
     paddingHorizontal: 14,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: '#86EFAC',
   },
   submitBtnDisabled: {
     backgroundColor: '#E2E8F0',
-    borderColor: '#CBD5E1',
-  },
-  submitBtnDisabledDark: {
-    backgroundColor: '#DBEAFE',
-    borderColor: '#CBD5E1',
   },
   loadingRow: {
     flexDirection: 'row',
@@ -361,8 +338,5 @@ const styles = StyleSheet.create({
   },
   submitBtnTextDisabled: {
     color: '#64748B',
-  },
-  submitBtnTextDisabledDark: {
-    color: '#475569',
   },
 });
