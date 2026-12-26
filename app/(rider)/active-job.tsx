@@ -24,6 +24,7 @@ import { ClaimsAccountingService } from '../../src/services/claimsAccountingServ
 import { DemoStore, DemoOrder } from '../../src/services/demoStore';
 import { LaundryService, type LaundryOrder } from '../../src/services/laundryService';
 import { FleetService, DispatchMessage, FleetRider } from '../../src/services/fleetService';
+import { OrderChatService } from '../../src/services/orderChatService';
 import { useOrderRealtime } from '../../src/hooks/useOrderRealtime';
 import { WhiteHomeIcon } from '../../src/components/WhiteHomeIcon';
 import { WhiteRefreshIcon } from '../../src/components/WhiteRefreshIcon';
@@ -97,6 +98,11 @@ function resolveOrderItemsWithMartFallback(order: any): Array<{
   return [];
 }
 
+function isUnattendedDropoffOrder(order: any): boolean {
+  const text = `${order?.drop_detail || ''} ${order?.note || ''}`.toLowerCase();
+  return /ฝากวาง|วางไว้|แขวนไว้|ส่งรูปแชท|ใต้ตึก|ล็อบบี้|โต๊ะวาง|ป้อม|หน้าห้อง|leave at/.test(text);
+}
+
 function calculateOrderFallbackFee(order: any): number {
   const dist = Number(order?.distance_km) || 1.0;
   const serviceType = classifyRiderServiceType(order);
@@ -135,6 +141,12 @@ export default function RiderActiveJobScreen() {
   const [pickupPhotoUri, setPickupPhotoUri] = useState<string | null>(null);
   const [deliveryPhotoUri, setDeliveryPhotoUri] = useState<string | null>(null);
   const [returnShopPhotoUri, setReturnShopPhotoUri] = useState<string | null>(null);
+  const [sendPhotoToCustomerChat, setSendPhotoToCustomerChat] = useState<boolean>(false);
+  const [dropoffChatCaption, setDropoffChatCaption] = useState<string>(
+    'วางอาหารไว้ ณ จุดนัดรับเรียบร้อยครับ'
+  );
+  const [sendingDropoffChat, setSendingDropoffChat] = useState<boolean>(false);
+  const sentDropoffPhotoOrderIdsRef = useRef<Set<number>>(new Set());
   const pickupPhotoBase64Ref = useRef<string | null>(null);
   const deliveryPhotoBase64Ref = useRef<string | null>(null);
   const returnShopPhotoBase64Ref = useRef<string | null>(null);
@@ -226,6 +238,53 @@ export default function RiderActiveJobScreen() {
   const [showRiderCancelModal, setShowRiderCancelModal] = useState<boolean>(false);
   const [riderCancelReason, setRiderCancelReason] = useState<string>('');
   const [cancellingJob, setCancellingJob] = useState<boolean>(false);
+
+  useEffect(() => {
+    setSendPhotoToCustomerChat(isUnattendedDropoffOrder(activeOrder));
+  }, [activeOrder?.id, activeOrder?.drop_detail, activeOrder?.note]);
+
+  const handleSendDropoffPhotoToChatNow = async () => {
+    if (!activeOrder || !deliveryPhotoUri || sendingDropoffChat) return;
+    const riderUserId = Number(profile?.id || 0);
+    if (!riderUserId) {
+      showAlert('กรุณาเข้าสู่ระบบ', 'ไม่พบข้อมูลบัญชีไรเดอร์ กรุณาเข้าสู่ระบบใหม่อีกครั้ง');
+      return;
+    }
+    try {
+      setSendingDropoffChat(true);
+      let persistedUrl = deliveryPhotoUri;
+      if (!/^https?:\/\//i.test(deliveryPhotoUri)) {
+        const up = await StorageUploadService.uploadDeliveryProof(
+          riderUserId,
+          Number(activeOrder.id),
+          'delivery',
+          deliveryPhotoUri,
+          deliveryPhotoBase64Ref.current
+        );
+        persistedUrl = up.url;
+        setDeliveryPhotoUri(up.url);
+      }
+      await OrderChatService.sendMessage(
+        Number(activeOrder.id),
+        dropoffChatCaption.trim() || 'วางอาหารไว้ ณ จุดนัดรับเรียบร้อยครับ',
+        'rider',
+        profile?.full_name || 'ไรเดอร์ DUMRI',
+        {
+          imageUrl: persistedUrl,
+          senderUserId: riderUserId,
+          channel: 'customer_rider',
+          targetRole: 'customer',
+        }
+      );
+      sentDropoffPhotoOrderIdsRef.current.add(Number(activeOrder.id));
+      setSendPhotoToCustomerChat(true);
+      showQuickToast('ส่งรูปจุดวางของเข้าแชทลูกค้าแล้ว ✓', 'success', 2400);
+    } catch (err: any) {
+      showAlert('ส่งรูปเข้าแชทไม่สำเร็จ', err?.message || 'กรุณาลองใหม่อีกครั้ง');
+    } finally {
+      setSendingDropoffChat(false);
+    }
+  };
 
   useEffect(() => {
     const oid = Number(activeOrder?.id || 0);
@@ -1118,6 +1177,34 @@ export default function RiderActiveJobScreen() {
         newStatus === 'delivered'
           ? patch.delivery_photo_url || null
           : patch.pickup_photo_url || null;
+
+      // Send unattended drop-off photo into customer_rider chat STRICTLY BEFORE fn_rider_set_status(..., 'delivered')
+      // so DB trigger fn_validate_order_chat_insert allows the message and trg_order_chat_notify pings the customer.
+      if (
+        newStatus === 'delivered' &&
+        !isRideJob &&
+        patch.delivery_photo_url &&
+        (sendPhotoToCustomerChat || isUnattendedDropoffOrder(activeOrder)) &&
+        !sentDropoffPhotoOrderIdsRef.current.has(Number(activeOrder.id))
+      ) {
+        try {
+          await OrderChatService.sendMessage(
+            Number(activeOrder.id),
+            dropoffChatCaption.trim() || 'วางอาหารไว้ ณ จุดนัดรับเรียบร้อยครับ',
+            'rider',
+            profile?.full_name || 'ไรเดอร์ DUMRI',
+            {
+              imageUrl: String(patch.delivery_photo_url),
+              senderUserId: riderUserId || undefined,
+              channel: 'customer_rider',
+              targetRole: 'customer',
+            }
+          );
+          sentDropoffPhotoOrderIdsRef.current.add(Number(activeOrder.id));
+        } catch (chatErr: any) {
+          console.warn('Auto drop-off chat photo skipped:', chatErr?.message || chatErr);
+        }
+      }
 
       const { error: rpcError } = await supabase.rpc('fn_rider_set_status', {
         p_order_id: activeOrder.id,
@@ -2872,6 +2959,101 @@ export default function RiderActiveJobScreen() {
                         <Text style={styles.cameraActionSub}>เปิดกล้องถ่ายภาพส่งมอบสดทันที (เชื่อมต่อกล้องเรียบร้อย)</Text>
                       </TouchableOpacity>
                     )}
+
+                    {/* Unattended Drop-off -> Auto Photo to Customer Chat */}
+                    {!isRideJob && (
+                      <View style={styles.dropoffChatBox}>
+                        {isUnattendedDropoffOrder(activeOrder) ? (
+                          <View style={styles.dropoffChatAlert}>
+                            <Text style={styles.dropoffChatAlertText}>
+                              ลูกค้าแจ้งฝากวางไว้: {String(activeOrder?.drop_detail || activeOrder?.note || '').trim()}
+                            </Text>
+                          </View>
+                        ) : null}
+
+                        <TouchableOpacity
+                          style={styles.dropoffChatToggleRow}
+                          onPress={() => setSendPhotoToCustomerChat((prev) => !prev)}
+                          activeOpacity={0.8}
+                        >
+                          <View
+                            style={[
+                              styles.dropoffCheckbox,
+                              sendPhotoToCustomerChat && styles.dropoffCheckboxChecked,
+                            ]}
+                          >
+                            {sendPhotoToCustomerChat ? (
+                              <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '900' }}>✓</Text>
+                            ) : null}
+                          </View>
+                          <Text style={styles.dropoffChatToggleLabel}>
+                            ลูกค้าไม่ได้ลงมารับเอง / ฝากวางไว้ (ส่งรูปถ่ายเข้าแชทลูกค้าอัตโนมัติ)
+                          </Text>
+                        </TouchableOpacity>
+
+                        {sendPhotoToCustomerChat && (
+                          <View style={{ gap: 8, marginTop: 8 }}>
+                            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                              {[
+                                'วางอาหารไว้ ณ จุดนัดรับเรียบร้อยครับ',
+                                'วางไว้ที่โต๊ะ/กล่องใต้ตึกเรียบร้อยครับ',
+                                'แขวนไว้ที่รั้วหน้าบ้านเรียบร้อยครับ',
+                              ].map((cap) => {
+                                const selected = dropoffChatCaption === cap;
+                                return (
+                                  <TouchableOpacity
+                                    key={cap}
+                                    onPress={() => setDropoffChatCaption(cap)}
+                                    style={[
+                                      styles.dropoffCaptionChip,
+                                      selected && styles.dropoffCaptionChipActive,
+                                    ]}
+                                  >
+                                    <Text
+                                      style={[
+                                        styles.dropoffCaptionChipText,
+                                        selected && { color: '#854D0E' },
+                                      ]}
+                                    >
+                                      {cap}
+                                    </Text>
+                                  </TouchableOpacity>
+                                );
+                              })}
+                            </View>
+
+                            {deliveryPhotoUri ? (
+                              <TouchableOpacity
+                                style={[
+                                  styles.sendDropoffChatBtn,
+                                  sentDropoffPhotoOrderIdsRef.current.has(Number(activeOrder.id)) && {
+                                    backgroundColor: '#DCFCE7',
+                                    borderColor: '#16A34A',
+                                  },
+                                ]}
+                                onPress={() => void handleSendDropoffPhotoToChatNow()}
+                                disabled={sendingDropoffChat}
+                                activeOpacity={0.85}
+                              >
+                                {sendingDropoffChat ? (
+                                  <ActivityIndicator size="small" color="#0F172A" />
+                                ) : (
+                                  <Text style={styles.sendDropoffChatBtnText}>
+                                    {sentDropoffPhotoOrderIdsRef.current.has(Number(activeOrder.id))
+                                      ? '✓ ส่งรูปเข้าแชทลูกค้าแล้ว (แตะส่งซ้ำได้)'
+                                      : 'ส่งรูปจุดวางของเข้าแชทลูกค้าทันที'}
+                                  </Text>
+                                )}
+                              </TouchableOpacity>
+                            ) : (
+                              <Text style={{ fontSize: 11.5, color: '#64748B' }}>
+                                ถ่ายรูปด้านบนครั้งเดียว ระบบจะใช้ปิดงานและส่งรูปเข้าแชทลูกค้าให้อัตโนมัติ
+                              </Text>
+                            )}
+                          </View>
+                        )}
+                      </View>
+                    )}
                   </View>
 
                   {/* Customer No-Show / Cannot Contact at Drop-off (3 Calls + 10-Min GPS Wait) */}
@@ -4581,5 +4763,85 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     marginTop: 3,
     textAlign: 'center',
+  },
+  dropoffChatBox: {
+    marginTop: 12,
+    padding: 12,
+    borderRadius: 12,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+  },
+  dropoffChatAlert: {
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    marginBottom: 8,
+  },
+  dropoffChatAlertText: {
+    fontSize: 12,
+    color: '#92400E',
+    fontWeight: '700',
+    lineHeight: 17,
+  },
+  dropoffChatToggleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  dropoffCheckbox: {
+    width: 22,
+    height: 22,
+    borderRadius: 6,
+    borderWidth: 1.8,
+    borderColor: '#94A3B8',
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dropoffCheckboxChecked: {
+    backgroundColor: '#16A34A',
+    borderColor: '#16A34A',
+  },
+  dropoffChatToggleLabel: {
+    flex: 1,
+    fontSize: 12.5,
+    color: '#0F172A',
+    fontWeight: '700',
+    lineHeight: 18,
+  },
+  dropoffCaptionChip: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  dropoffCaptionChipActive: {
+    backgroundColor: '#FEF9C3',
+    borderColor: '#FACC15',
+  },
+  dropoffCaptionChipText: {
+    fontSize: 11.5,
+    color: '#334155',
+    fontWeight: '600',
+  },
+  sendDropoffChatBtn: {
+    backgroundColor: '#FACC15',
+    borderWidth: 1.5,
+    borderColor: '#EAB308',
+    borderRadius: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    alignItems: 'center',
+  },
+  sendDropoffChatBtnText: {
+    fontSize: 13,
+    color: '#0F172A',
+    fontWeight: '800',
   },
 });

@@ -445,7 +445,7 @@ export function CustomerGoogleMapPinPicker({
       padding: 4px 9px;
       box-shadow: 0 5px 14px rgba(0,0,0,0.20);
       white-space: nowrap;
-      max-width: 230px;
+      max-width: min(215px, 64vw);
       overflow: hidden;
       text-overflow: ellipsis;
       pointer-events: none;
@@ -524,21 +524,25 @@ export function CustomerGoogleMapPinPicker({
       right: 8px;
       z-index: 900;
       display: flex;
-      justify-content: space-between;
+      justify-content: flex-end;
       align-items: center;
       gap: 6px;
       pointer-events: none;
     }
     .hint-pill {
-      background: rgba(24,24,27,0.9);
+      position: absolute;
+      left: 8px;
+      bottom: 20px;
+      z-index: 880;
+      background: rgba(24,24,27,0.88);
       color: #FEF08A;
-      font-size: 11px;
+      font-size: 10.5px;
       font-weight: 700;
-      padding: 5px 10px;
-      border-radius: 18px;
-      box-shadow: 0 4px 10px rgba(0,0,0,0.2);
-      pointer-events: auto;
-      max-width: 64%;
+      padding: 4px 9px;
+      border-radius: 14px;
+      box-shadow: 0 3px 8px rgba(0,0,0,0.2);
+      pointer-events: none;
+      max-width: calc(100% - 88px);
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
@@ -638,13 +642,13 @@ export function CustomerGoogleMapPinPicker({
 </head>
 <body>
   <div class="top-bar">
-    <div class="hint-pill" id="hintPill">${
-      initialActiveTarget === 'shop'
-        ? '🏪 แตะหรือลากหมุดร้านค้า เพื่อปักจุดซื้อของ'
-        : '📍 แตะแผนที่หรือลากหมุด ให้ปลายหมุดตรงจุด'
-    }</div>
     <button class="gps-btn" id="recenterBtn" type="button">🎯 พิกัด GPS ฉัน</button>
   </div>
+  <div class="hint-pill" id="hintPill">${
+    initialActiveTarget === 'shop'
+      ? '🏪 แตะหรือลากหมุดร้านค้า เพื่อปักจุดซื้อของ'
+      : '📍 แตะแผนที่หรือลากหมุด ให้ปลายหมุดตรงจุด'
+  }</div>
   <div class="map-right-controls">
     <button class="layer-toggle-btn" id="layerToggleBtn" type="button">🛰️ ดาวเทียม</button>
     <div class="zoom-group">
@@ -751,6 +755,13 @@ export function CustomerGoogleMapPinPicker({
       activeTarget === 'shop' && hasShop ? shopPos : customerPos,
       17
     );
+
+    function offsetPinCamera() {
+      try {
+        map.panBy([0, -16], { animate: false });
+      } catch (e) {}
+    }
+    offsetPinCamera();
 
     // Genuine Google Maps Roadmap & Hybrid Satellite Tile Layers (exact WGS-84 in Thailand)
     var roadLayer = L.tileLayer('https://mt{s}.google.com/vt/lyrs=m&x={x}&y={y}&z={z}', {
@@ -1278,6 +1289,7 @@ export function CustomerGoogleMapPinPicker({
         var gLng = pos.coords.longitude;
         var gAcc = pos.coords.accuracy;
         map.setView([gLat, gLng], Math.max(map.getZoom(), 17));
+        offsetPinCamera();
         if (activeTarget === 'shop') {
           ensureShopMarker(gLat, gLng, shopTitle);
           moveShopPinTo(gLat, gLng, false, false);

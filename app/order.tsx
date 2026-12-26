@@ -17,6 +17,8 @@ import {
   Linking,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import Svg, { Path } from 'react-native-svg';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { supabase } from '../src/lib/supabase';
@@ -150,6 +152,7 @@ export default function OrderTrackingScreen() {
   const [showRefundModal, setShowRefundModal] = useState(false);
   const [refundReasonInput, setRefundReasonInput] = useState('');
   const [refundSubmitting, setRefundSubmitting] = useState(false);
+  const [isFavoriteShop, setIsFavoriteShop] = useState(false);
 
   const isSubmittingSlipRef = useRef(false);
   const isCancellingRef = useRef(false);
@@ -238,6 +241,30 @@ export default function OrderTrackingScreen() {
       active = false;
     };
   }, [order?.merchant_id, order?.order?.merchant_id, order?.service_type, order?.order?.service_type]);
+
+  useEffect(() => {
+    const oObj = order?.order || order;
+    const mId = Number(oObj?.merchant_id || order?.merchant_id);
+    if (!Number.isFinite(mId) || mId <= 0) return;
+    AsyncStorage.getItem(`dumri_fav_shop_${mId}`)
+      .then((val) => {
+        setIsFavoriteShop(val === '1' || val === 'true');
+      })
+      .catch(() => {});
+  }, [order?.merchant_id, order?.order?.merchant_id]);
+
+  const handleToggleFavoriteShop = async (merchantUserId: number) => {
+    if (!Number.isFinite(merchantUserId) || merchantUserId <= 0) return;
+    const next = !isFavoriteShop;
+    setIsFavoriteShop(next);
+    try {
+      if (next) {
+        await AsyncStorage.setItem(`dumri_fav_shop_${merchantUserId}`, '1');
+      } else {
+        await AsyncStorage.removeItem(`dumri_fav_shop_${merchantUserId}`);
+      }
+    } catch {}
+  };
 
   useEffect(() => {
     const oObj = order?.order || order;
@@ -1154,7 +1181,9 @@ export default function OrderTrackingScreen() {
             <View
               style={[
                 styles.mapFrame,
-                !mapProximityState.showLiveMap && { height: undefined, backgroundColor: '#FFFFFF' },
+                mapProximityState.showLiveMap
+                  ? { height: undefined, backgroundColor: '#FFFFFF' }
+                  : !mapProximityState.showLiveMap && { height: undefined, backgroundColor: '#FFFFFF' },
               ]}
             >
               <RealTimeRiderMap
@@ -1166,6 +1195,14 @@ export default function OrderTrackingScreen() {
                 serviceType={meta.serviceType}
                 isApproaching={Boolean(o.is_approaching)}
                 onProximityStateChange={setMapProximityState}
+                placedAt={rawPlacedAt}
+                acceptedAt={o.accepted_at || order.accepted_at}
+                prepTimeMin={calculateOrderPrepTargetMinutes(
+                  countOrderTotalItems({ items: orderItems }),
+                  merchantPrepTimeMin
+                )}
+                orderNo={String(orderNo || '')}
+                dropNote={dropDetail || o.note || order.note || null}
                 pickupLat={o.pickup_lat}
                 pickupLng={o.pickup_lng}
                 shopLat={o.pickup_lat}
@@ -1593,92 +1630,138 @@ export default function OrderTrackingScreen() {
           </View>
         )}
 
-        {/* Shop / Pickup Info Card */}
+        {/* Shop / Pickup Info Card (Grab-style with favorite heart toggle) */}
         <View style={styles.card}>
-          <View style={styles.cardHeaderRow}>
-            <Text style={styles.cardTitle}>
-              {meta.shopEmoji}{' '}
-              {isSelfPickupOrder
-                ? tr('ร้านอาหาร (จุดรับอาหารด้วยตนเอง)', 'Restaurant (Self Pick-up Location)')
-                : meta.serviceType === 'parcel'
-                ? tr('จุดรับพัสดุ', 'Pickup Point')
-                : meta.serviceType === 'mart'
-                ? tr('สถานที่ซื้อของ', 'Store / Market')
-                : meta.serviceType === 'car' || meta.serviceType === 'bike'
-                ? tr('จุดรับผู้โดยสาร', 'Pickup Point')
-                : tr('ร้านอาหาร', 'Restaurant')}
-            </Text>
+          <View style={styles.grabEntityTopRow}>
+            <View style={styles.grabShopAvatar}>
+              <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
+                <Path d="M4 9l1.5-5h13L20 9v2a2.5 2.5 0 0 1-5 0 2.5 2.5 0 0 1-5 0 2.5 2.5 0 0 1-5 0V9z" fill="#0B192C" />
+                <Path d="M5 13v7a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-7" stroke="#0B192C" strokeWidth={1.8} />
+              </Svg>
+            </View>
+            <View style={{ flex: 1, marginRight: 8 }}>
+              <Text style={styles.shopNameText} numberOfLines={2}>
+                {o.shop_name || order.shop_name || tr('ร้านอาหาร Dumri', 'Dumri Restaurant')}
+              </Text>
+              <Text style={styles.shopAddrText} numberOfLines={2}>
+                {o.pickup_address || o.shop_address || tr('ที่อยู่ร้านค้าตามพิกัด', 'Store location on map')}
+              </Text>
+            </View>
             {hasMerchantParty && (
-              <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+              <View style={styles.grabCircleBtnRow}>
                 <TouchableOpacity
-                  style={{
-                    backgroundColor: '#F1F5F9',
-                    borderWidth: 1,
-                    borderColor: '#CBD5E1',
-                    paddingHorizontal: 10,
-                    paddingVertical: 5,
-                    borderRadius: 999,
-                  }}
+                  style={styles.grabCircleBtn}
                   onPress={() => router.push(`/chat?orderId=${orderId}&target=merchant` as any)}
                   activeOpacity={0.8}
+                  accessibilityLabel={tr('แชทร้านค้า', 'Chat with store')}
                 >
-                  <Text style={styles.callLink}>{tr('💬 แชท', '💬 Chat')}</Text>
+                  <Svg width={19} height={19} viewBox="0 0 24 24" fill="none">
+                    <Path d="M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9l-4.5 3.5A.5.5 0 0 1 3.7 20V6H4z" stroke="#0F172A" strokeWidth={1.9} strokeLinejoin="round" />
+                  </Svg>
                 </TouchableOpacity>
                 <TouchableOpacity
-                  style={{
-                    backgroundColor: '#FEF9C3',
-                    borderWidth: 1,
-                    borderColor: '#FACC15',
-                    paddingHorizontal: 10,
-                    paddingVertical: 5,
-                    borderRadius: 999,
-                  }}
+                  style={styles.grabCircleBtn}
                   onPress={() => callPhoneNumber(shopPhone, o.shop_name || tr('ร้านค้า', 'Store'))}
                   activeOpacity={0.8}
+                  accessibilityLabel={tr('โทรร้านค้า', 'Call store')}
                 >
-                  <Text style={styles.callLink}>{tr('📞 โทร', '📞 Call')}</Text>
+                  <Svg width={18} height={18} viewBox="0 0 24 24" fill="none">
+                    <Path d="M6.6 10.8a15.05 15.05 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1.02-.24c1.12.37 2.33.57 3.58.57a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.46.57 3.58a1 1 0 0 1-.25 1.02l-2.22 2.2z" stroke="#0F172A" strokeWidth={1.8} strokeLinejoin="round" />
+                  </Svg>
                 </TouchableOpacity>
               </View>
             )}
           </View>
-          <Text style={styles.shopNameText}>{o.shop_name || order.shop_name || tr('ร้านอาหาร Dumri', 'Dumri Restaurant')}</Text>
-          <Text style={styles.shopAddrText}>{o.pickup_address || o.shop_address || tr('ที่อยู่ร้านค้าตามพิกัด', 'Store location on map')}</Text>
+
+          {hasMerchantParty && Number(o.merchant_id || order.merchant_id) > 0 && (
+            <View style={styles.grabFavoriteBox}>
+              <Text style={styles.grabFavoriteText}>
+                {tr(
+                  'บันทึกร้านนี้เป็นรายการโปรดได้นะ สั่งครั้งหน้าจะได้หาง่าย',
+                  'Save this store to Favorites for quick ordering next time'
+                )}
+              </Text>
+              <TouchableOpacity
+                style={[styles.grabFavHeartBtn, isFavoriteShop && styles.grabFavHeartBtnActive]}
+                onPress={() => void handleToggleFavoriteShop(Number(o.merchant_id || order.merchant_id))}
+                activeOpacity={0.8}
+                accessibilityLabel={isFavoriteShop ? tr('ลบออกจากร้านโปรด', 'Remove favorite') : tr('เพิ่มเป็นร้านโปรด', 'Save favorite')}
+              >
+                <Svg width={19} height={19} viewBox="0 0 24 24" fill={isFavoriteShop ? '#DC2626' : 'none'}>
+                  <Path
+                    d="M12 21s-7.5-4.35-9.5-8.5C.9 9.2 2.6 5.5 6.3 5.5c2 0 3.5 1.1 4.4 2.5L12 9.8l1.3-1.8c.9-1.4 2.4-2.5 4.4-2.5 3.7 0 5.4 3.7 3.8 7-2 4.15-9.5 8.5-9.5 8.5z"
+                    stroke={isFavoriteShop ? '#DC2626' : '#0F172A'}
+                    strokeWidth={1.9}
+                    strokeLinejoin="round"
+                  />
+                </Svg>
+              </TouchableOpacity>
+            </View>
+          )}
         </View>
 
-        {/* Rider Info Card (Hidden on Self-Pickup orders) */}
+        {/* Rider Info Card (Grab-style with circular Chat/Call icon buttons) */}
         {!isSelfPickupOrder && (
         <View style={styles.card}>
-          <View style={styles.cardHeaderRow}>
-            <Text style={styles.cardTitle}>
-              {meta.vehicleTileType === 'car' ? '🚗' : '🛵'} {meta.driverLabel}{tr('ผู้ให้บริการ', '')}
-            </Text>
-            <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+          <View style={styles.grabEntityTopRow}>
+            <View style={styles.grabRiderAvatar}>
+              {riderAvatarUrl ? (
+                <Image
+                  source={{ uri: riderAvatarUrl }}
+                  style={{ width: 52, height: 52 }}
+                  resizeMode="cover"
+                />
+              ) : (
+                <Text style={{ fontSize: 19, fontWeight: '800', color: '#0F172A' }}>
+                  {riderName
+                    ? String(riderName).trim().slice(0, 1).toUpperCase()
+                    : 'D'}
+                </Text>
+              )}
+            </View>
+            <View style={{ flex: 1, marginRight: 8 }}>
+              <Text style={styles.riderNameText} numberOfLines={1}>
+                {riderName || o.rider_name || order.rider_name || tr(`กำลังจัดสรร${meta.driverLabel}...`, `Assigning ${meta.driverLabel}...`)}
+                {(riderName || o.rider_name || order.rider_name) ? (
+                  <Text style={{ color: '#0F172A', ...makeFontStyle('700', 'thai') }}>
+                    {` · ${riderRatingCount > 0 ? riderRatingAvg.toFixed(2) : '5.00'} `}
+                    <Text style={{ color: '#EAB308' }}>★</Text>
+                  </Text>
+                ) : null}
+              </Text>
+              {(riderPlate || o.rider_plate || order.rider_plate || riderModel) ? (
+                <Text style={styles.grabRiderVehicleText} numberOfLines={1}>
+                  {[
+                    riderModel || null,
+                    (riderPlate || o.rider_plate || order.rider_plate)
+                      ? String(riderPlate || o.rider_plate || order.rider_plate)
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </Text>
+              ) : (
+                <Text style={styles.grabRiderVehicleText}>
+                  {tr('พาร์ทเนอร์จัดส่ง Dumri', 'Dumri Delivery Partner')}
+                </Text>
+              )}
+            </View>
+            <View style={styles.grabCircleBtnRow}>
               <TouchableOpacity
-                style={{
-                  backgroundColor: '#F1F5F9',
-                  borderWidth: 1,
-                  borderColor: '#CBD5E1',
-                  paddingHorizontal: 10,
-                  paddingVertical: 5,
-                  borderRadius: 999,
-                }}
+                style={styles.grabCircleBtn}
                 onPress={() => router.push(`/chat?orderId=${orderId}&target=rider` as any)}
                 activeOpacity={0.8}
+                accessibilityLabel={tr('แชทกับไรเดอร์', 'Chat with rider')}
               >
-                <Text style={styles.callLink}>{tr('💬 แชท', '💬 Chat')}</Text>
+                <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
+                  <Path d="M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9l-4.5 3.5A.5.5 0 0 1 3.7 20V6H4z" stroke="#0F172A" strokeWidth={1.9} strokeLinejoin="round" />
+                </Svg>
               </TouchableOpacity>
               {(() => {
                 const resolvedRiderPhone = riderPhone || o.rider_phone || order.rider_phone || '';
                 return (
                   <TouchableOpacity
-                    style={{
-                      backgroundColor: resolvedRiderPhone ? '#FEF9C3' : '#F8FAFC',
-                      borderWidth: 1,
-                      borderColor: resolvedRiderPhone ? '#FACC15' : '#E2E8F0',
-                      paddingHorizontal: 10,
-                      paddingVertical: 5,
-                      borderRadius: 999,
-                    }}
+                    style={[styles.grabCircleBtn, !resolvedRiderPhone && { opacity: 0.45 }]}
                     onPress={() => {
                       if (resolvedRiderPhone) {
                         void callPhoneNumber(resolvedRiderPhone, riderName || meta.driverLabel);
@@ -1693,87 +1776,14 @@ export default function OrderTrackingScreen() {
                       }
                     }}
                     activeOpacity={0.8}
+                    accessibilityLabel={tr('โทรหาไรเดอร์', 'Call rider')}
                   >
-                    <Text
-                      style={[
-                        styles.callLink,
-                        !resolvedRiderPhone && { color: '#94A3B8' },
-                      ]}
-                    >
-                      {tr('📞 โทร', '📞 Call')}
-                    </Text>
+                    <Svg width={19} height={19} viewBox="0 0 24 24" fill="none">
+                      <Path d="M6.6 10.8a15.05 15.05 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1.02-.24c1.12.37 2.33.57 3.58.57a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.46.57 3.58a1 1 0 0 1-.25 1.02l-2.22 2.2z" stroke="#0F172A" strokeWidth={1.8} strokeLinejoin="round" />
+                    </Svg>
                   </TouchableOpacity>
                 );
               })()}
-            </View>
-          </View>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 6 }}>
-            <View
-              style={{
-                width: 48,
-                height: 48,
-                borderRadius: 24,
-                overflow: 'hidden',
-                borderWidth: 1.5,
-                borderColor: '#E2E8F0',
-                backgroundColor: '#FEF9C3',
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              {riderAvatarUrl ? (
-                <Image
-                  source={{ uri: riderAvatarUrl }}
-                  style={{ width: 48, height: 48 }}
-                  resizeMode="cover"
-                />
-              ) : (
-                <Text style={{ fontSize: 18, fontWeight: '800', color: '#0F172A' }}>
-                  {riderName
-                    ? String(riderName).trim().slice(0, 1).toUpperCase()
-                    : meta.vehicleTileType === 'car'
-                    ? '🚗'
-                    : '🛵'}
-                </Text>
-              )}
-            </View>
-            <View style={{ flex: 1 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <Text style={styles.riderNameText}>
-                  {riderName || o.rider_name || order.rider_name || tr(`กำลังจัดสรร${meta.driverLabel}...`, `Assigning ${meta.driverLabel}...`)}
-                </Text>
-                {riderRatingCount > 0 && (
-                  <View
-                    style={{
-                      backgroundColor: '#FEF9C3',
-                      borderWidth: 1,
-                      borderColor: '#FACC15',
-                      borderRadius: 999,
-                      paddingHorizontal: 8,
-                      paddingVertical: 2,
-                    }}
-                  >
-                    <Text style={{ fontSize: 11.5, color: '#854D0E', ...makeFontStyle('800') }}>
-                      ⭐ {riderRatingAvg.toFixed(1)} ({riderRatingCount})
-                    </Text>
-                  </View>
-                )}
-              </View>
-              {(riderPlate || o.rider_plate || order.rider_plate || riderModel) ? (
-                <View style={{ marginTop: 4 }}>
-                  <Text style={[styles.riderPlateText, { fontWeight: '700', color: '#1E293B', fontSize: 13 }]}>
-                    {meta.vehicleTileType === 'car' ? '🚗' : '🛵'}{' '}
-                    {[
-                      riderModel || null,
-                      (riderPlate || o.rider_plate || order.rider_plate)
-                        ? `${tr('ทะเบียน', 'Plate')} ${riderPlate || o.rider_plate || order.rider_plate}`
-                        : null,
-                    ]
-                      .filter(Boolean)
-                      .join(' • ')}
-                  </Text>
-                </View>
-              ) : null}
             </View>
           </View>
         </View>
@@ -1783,7 +1793,6 @@ export default function OrderTrackingScreen() {
         {!isSelfPickupOrder && (
         <View style={styles.card}>
           <Text style={styles.cardTitle}>
-            📍{' '}
             {meta.serviceType === 'car' || meta.serviceType === 'bike'
               ? tr('จุดหมายปลายทางของคุณ', 'Your Destination')
               : meta.serviceType === 'parcel'
@@ -1791,12 +1800,36 @@ export default function OrderTrackingScreen() {
               : tr('ที่อยู่จัดส่งของคุณ', 'Delivery Address')}
           </Text>
           <Text style={styles.dropAddrText}>{dropAddress}</Text>
-          {dropDetail && (
-            <Text style={styles.dropDetailText}>{tr('รายละเอียด: ', 'Details: ')}{dropDetail}</Text>
-          )}
-          {contactPhone && (
+          {dropDetail ? (
+            <View style={styles.grabDropNoteBox}>
+              <Text style={styles.grabDropNoteText}>{dropDetail}</Text>
+            </View>
+          ) : null}
+          {contactPhone ? (
             <Text style={styles.dropPhoneText}>{tr('เบอร์โทรติดต่อ: ', 'Contact Phone: ')}{contactPhone}</Text>
-          )}
+          ) : null}
+          {(deliveryPhotoUrl || /ฝากวาง|วางไว้|แขวนไว้|ส่งรูปแชท|ใต้ตึก|ล็อบบี้/.test(`${dropDetail || ''} ${o.note || order.note || ''}`)) ? (
+            <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
+              {deliveryPhotoUrl ? (
+                <TouchableOpacity
+                  style={styles.grabQuickProofBtn}
+                  onPress={() => setProofPreviewUrl(deliveryPhotoUrl)}
+                  activeOpacity={0.8}
+                >
+                  <Text style={styles.grabQuickProofBtnText}>{tr('ดูรูปจุดวางของ', 'View Drop-off Photo')}</Text>
+                </TouchableOpacity>
+              ) : null}
+              <TouchableOpacity
+                style={[styles.grabQuickProofBtn, { backgroundColor: '#F1F5F9', borderColor: '#CBD5E1' }]}
+                onPress={() => router.push(`/chat?orderId=${orderId}&target=rider` as any)}
+                activeOpacity={0.8}
+              >
+                <Text style={[styles.grabQuickProofBtnText, { color: '#0F172A' }]}>
+                  {tr('เปิดดูรูปในแชทไรเดอร์', 'Open Rider Chat Photo')}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          ) : null}
         </View>
         )}
 
@@ -2511,7 +2544,7 @@ const styles = StyleSheet.create({
     ...makeFontStyle('800', 'thai'),
   },
   content: {
-    padding: 16,
+    padding: 14,
   },
 
   /* Status Card */
@@ -2944,6 +2977,122 @@ const styles = StyleSheet.create({
     fontSize: 12,
     marginTop: 4,
     ...makeFontStyle('500', 'thai'),
+  },
+  grabEntityTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  grabShopAvatar: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: '#FEF9C3',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  grabRiderAvatar: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    overflow: 'hidden',
+    borderWidth: 1.5,
+    borderColor: '#E2E8F0',
+    backgroundColor: '#FEF9C3',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  grabRiderVehicleText: {
+    fontSize: 12.5,
+    color: '#64748B',
+    marginTop: 2,
+    ...makeFontStyle('500', 'thai'),
+  },
+  grabCircleBtnRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  grabCircleBtn: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05,
+    shadowRadius: 3,
+    elevation: 1,
+  },
+  grabFavoriteBox: {
+    marginTop: 12,
+    backgroundColor: '#F0FDFA',
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    borderWidth: 1,
+    borderColor: '#CCFBF1',
+  },
+  grabFavoriteText: {
+    flex: 1,
+    fontSize: 12.5,
+    lineHeight: 18,
+    color: '#0F172A',
+    ...makeFontStyle('600', 'thai'),
+  },
+  grabFavHeartBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  grabFavHeartBtnActive: {
+    borderColor: '#FECACA',
+    backgroundColor: '#FEF2F2',
+  },
+  grabDropNoteBox: {
+    marginTop: 6,
+    backgroundColor: '#F8FAFC',
+    borderRadius: 10,
+    borderLeftWidth: 3,
+    borderLeftColor: '#FACC15',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  grabDropNoteText: {
+    color: '#334155',
+    fontSize: 12.5,
+    lineHeight: 18,
+    ...makeFontStyle('600', 'thai'),
+  },
+  grabQuickProofBtn: {
+    flex: 1,
+    backgroundColor: '#FEF9C3',
+    borderWidth: 1,
+    borderColor: '#FACC15',
+    borderRadius: 10,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    alignItems: 'center',
+  },
+  grabQuickProofBtnText: {
+    fontSize: 11.5,
+    color: '#854D0E',
+    ...makeFontStyle('800', 'thai'),
   },
   orderItemRow: {
     flexDirection: 'row',

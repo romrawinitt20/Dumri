@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useMemo, useRef } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, AppState, Platform } from 'react-native';
+import Svg, { Path, Circle, Rect } from 'react-native-svg';
 import { supabase } from '../lib/supabase';
 import { calculateDistanceKm, LAUNCH_HUB_COORDINATES } from '../utils/pricing';
 import { makeFontStyle } from '../theme/typography';
@@ -39,6 +40,11 @@ export interface RealTimeRiderMapProps {
   destLng?: number | string | null;
   etaMinutesText?: string;
   distanceKm?: number;
+  placedAt?: string | null;
+  acceptedAt?: string | null;
+  prepTimeMin?: number;
+  orderNo?: string;
+  dropNote?: string | null;
   onProgressChange?: (
     progress: number,
     remainingKm: number,
@@ -72,6 +78,11 @@ export function RealTimeRiderMap({
   destLat,
   destLng,
   distanceKm = 0,
+  placedAt,
+  acceptedAt,
+  prepTimeMin = 15,
+  orderNo,
+  dropNote,
   onProgressChange,
   onProximityStateChange,
 }: RealTimeRiderMapProps) {
@@ -429,6 +440,19 @@ export function RealTimeRiderMap({
         )
       )
     );
+    const cleanDropNote = String(dropNote || '')
+      .replace(/\[(?:ขอรับช้อนส้อม|ไม่รับช้อนส้อม)\]/g, '')
+      .replace(/\[ฝากวาง-ส่งรูปแชท:\s*([^\]]*)\]/g, '$1')
+      .trim();
+    const dropSpeechText =
+      cleanDropNote.length > 0
+        ? cleanDropNote.length > 34
+          ? cleanDropNote.slice(0, 32) + '…'
+          : cleanDropNote
+        : String(dropAddress || '').trim().length > 34
+          ? String(dropAddress || '').trim().slice(0, 32) + '…'
+          : String(dropAddress || '').trim();
+    const dropSpeechJson = JSON.stringify(esc(dropSpeechText));
     const isEn = language === 'en';
 
     return `<!DOCTYPE html>
@@ -625,6 +649,34 @@ export function RealTimeRiderMap({
       border: 1.5px solid #FFFFFF;
       box-shadow: 0 3px 8px rgba(0,0,0,0.22);
     }
+    .drop-speech-bubble {
+      position: relative;
+      background: #FFFFFF;
+      color: #0F172A;
+      font-size: 11px;
+      font-weight: 800;
+      padding: 6px 11px;
+      border-radius: 12px;
+      white-space: nowrap;
+      max-width: 210px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      margin-bottom: 6px;
+      border: 1px solid #E2E8F0;
+      box-shadow: 0 6px 16px rgba(15,23,42,0.18);
+    }
+    .drop-speech-bubble::after {
+      content: '';
+      position: absolute;
+      bottom: -6px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 0;
+      height: 0;
+      border-left: 6px solid transparent;
+      border-right: 6px solid transparent;
+      border-top: 6px solid #FFFFFF;
+    }
   </style>
 </head>
 <body>
@@ -667,6 +719,7 @@ export function RealTimeRiderMap({
     var hasRiderAssigned = ${hasRiderAssigned ? 'true' : 'false'};
     var pickupLabelText = ${pickupLabelJson};
     var dropLabelText = ${dropLabelJson};
+    var dropSpeechText = ${dropSpeechJson};
     var followRider = true;
     var hasRoutedRealRider = ${hasRealRiderGpsRef.current ? 'true' : 'false'};
     var CUSTOMER_DRIFT_DEADBAND_M = 4;
@@ -768,9 +821,9 @@ export function RealTimeRiderMap({
       var dropActive = activePhase === 'to_dropoff';
       var sameSpot = haversineM(pickupPoint[0], pickupPoint[1], dropPoint[0], dropPoint[1]) < 15;
       var dropHtml = '<div class="drop-pin-wrap" style="opacity:' + (dropActive ? '1' : '0.9') + (sameSpot && pickupActive ? ';margin-left:44px;' : '') + ';">' +
-        '<div class="pin-label-pill" style="background:' + (dropActive ? '#DC2626' : '#991B1B') + ';color:#FFFFFF;">' +
-          dropLabelText +
-        '</div>' +
+        (dropSpeechText
+          ? '<div class="drop-speech-bubble">' + dropSpeechText + '</div>'
+          : '<div class="pin-label-pill" style="background:' + (dropActive ? '#DC2626' : '#991B1B') + ';color:#FFFFFF;">' + dropLabelText + '</div>') +
         '<div class="drop-core" style="width:' + (dropActive ? '40' : '30') + 'px;height:' + (dropActive ? '40' : '30') + 'px;font-size:' + (dropActive ? '19' : '14') + 'px;">' +
           '🏠' +
           (dropActive ? '<div class="drop-pulse"></div>' : '') +
@@ -1000,8 +1053,8 @@ export function RealTimeRiderMap({
       activeRoadCoords = roadWaypoints;
       activeTotalDistM = bestDistM;
       activeTotalDurS = bestDurS;
-      activeRouteBorder = L.polyline(roadWaypoints, { color: '#B45309', weight: 9, opacity: 0.85, lineCap: 'round', lineJoin: 'round' }).addTo(routeLayer);
-      activeRouteLine = L.polyline(roadWaypoints, { color: '#FACC15', weight: 5.5, opacity: 1, lineCap: 'round', lineJoin: 'round' }).addTo(routeLayer);
+      activeRouteBorder = L.polyline(roadWaypoints, { color: '#059669', weight: 9, opacity: 0.32, lineCap: 'round', lineJoin: 'round' }).addTo(routeLayer);
+      activeRouteLine = L.polyline(roadWaypoints, { color: '#10B981', weight: 5.5, opacity: 1, lineCap: 'round', lineJoin: 'round' }).addTo(routeLayer);
       updateRouteCallout(roadWaypoints, bestDistM, bestDurS);
       if (!skipFitBounds) {
         try {
@@ -1270,6 +1323,7 @@ export function RealTimeRiderMap({
     resolvedDropLng,
     pickupAddress,
     dropAddress,
+    dropNote,
     vehicleType,
     language,
     tr,
@@ -1303,34 +1357,139 @@ export function RealTimeRiderMap({
     }
   };
 
-  // ShopeeFood-style Lightweight Delivery Status Card (ZERO WebView, ZERO map tiles, ZERO routing API until <= 2 min or <= 300m)
+  const formatClock = (ms: number) => {
+    const d = new Date(ms);
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  };
+
+  const computeEtaWindow = () => {
+    const liveMin =
+      liveMetrics.etaMin !== null
+        ? Math.max(1, Math.round(liveMetrics.etaMin))
+        : revealState.etaMin !== null
+          ? Math.max(1, Math.ceil(revealState.etaMin))
+          : null;
+    const travelMin = Math.max(4, Math.ceil(Math.max(0.5, distanceKm || 1.2) * 2.8));
+    const safePrep = Math.max(10, Math.min(60, Number(prepTimeMin) || 15));
+    const baseMs = (() => {
+      const candidate = acceptedAt || placedAt;
+      if (candidate) {
+        const parsed = new Date(candidate).getTime();
+        if (Number.isFinite(parsed) && parsed > 0) return parsed;
+      }
+      return Date.now();
+    })();
+    const nowMs = Date.now();
+    const stLower = String(status || '').toLowerCase();
+    if (stLower === 'delivering' || stLower === 'picked_up') {
+      const eta = liveMin ?? Math.max(2, Math.min(travelMin, 15));
+      return {
+        primary: tr(`จะถึงภายใน ${formatClock(nowMs + eta * 60_000)}`, `Arriving by ${formatClock(nowMs + eta * 60_000)}`),
+        isArrivingSingle: true,
+      };
+    }
+    const startMs = Math.max(nowMs + 5 * 60_000, baseMs + (safePrep + travelMin) * 60_000);
+    const endMs = startMs + 15 * 60_000;
+    return {
+      primary: `${formatClock(startMs)} - ${formatClock(endMs)}`,
+      isArrivingSingle: false,
+    };
+  };
+
+  const computeGrabBarProgress = () => {
+    const stLower = String(status || '').toLowerCase();
+    if (stLower === 'delivered') return 3;
+    if (stLower === 'delivering' || stLower === 'picked_up') {
+      if (revealState.showLiveMap || (liveMetrics.distM !== null && liveMetrics.distM <= 300)) return 2.72;
+      return 2.25;
+    }
+    if (stLower === 'rider_assigned' || stLower === 'ready_for_pickup') return 1.55;
+    if (stLower === 'merchant_accepted' || stLower === 'preparing') return 1.1;
+    return 0.35;
+  };
+
+  const renderGrabProgressBar = () => {
+    const prog = computeGrabBarProgress();
+    const segFill = (segIdx: number) => Math.max(0, Math.min(1, prog - segIdx));
+    const iconColor = (nodeIdx: number) => (prog >= nodeIdx ? '#059669' : '#94A3B8');
+    return (
+      <View style={styles.grabProgressRow}>
+        {/* Node 0: Dumri D */}
+        <View style={[styles.grabNodeD, prog >= 0 && styles.grabNodeDActive]}>
+          <Text style={styles.grabNodeDText}>D</Text>
+        </View>
+        <View style={styles.grabSegTrack}>
+          <View style={[styles.grabSegFill, { width: `${Math.round(segFill(0) * 100)}%` }]} />
+        </View>
+        {/* Node 1: Cooking Pot / Store */}
+        <View style={styles.grabNodeIconWrap}>
+          <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
+            <Rect x="4" y="10" width="16" height="9" rx="2.5" fill={iconColor(1)} />
+            <Path d="M2.5 10h19M9 6.5c0-1 .8-1.8 1.5-1.8M13.5 6.5c0-1 .8-1.8 1.5-1.8" stroke={iconColor(1)} strokeWidth={2} strokeLinecap="round" />
+          </Svg>
+        </View>
+        <View style={styles.grabSegTrack}>
+          <View style={[styles.grabSegFill, { width: `${Math.round(segFill(1) * 100)}%` }]} />
+        </View>
+        {/* Node 2: Scooter / Car */}
+        <View style={styles.grabNodeIconWrap}>
+          {vehicleType === 'car' ? (
+            <Svg width={22} height={22} viewBox="0 0 24 24" fill="none">
+              <Path d="M5 11l1.6-4.5A2 2 0 0 1 8.5 5h7a2 2 0 0 1 1.9 1.5L19 11v6a1.5 1.5 0 0 1-1.5 1.5h-.5a1.5 1.5 0 0 1-1.5-1.5v-.5h-7v.5A1.5 1.5 0 0 1 7 18.5h-.5A1.5 1.5 0 0 1 5 17v-6z" fill={iconColor(2)} />
+              <Circle cx="8.5" cy="14" r="1.2" fill="#FFFFFF" />
+              <Circle cx="15.5" cy="14" r="1.2" fill="#FFFFFF" />
+            </Svg>
+          ) : (
+            <Svg width={22} height={22} viewBox="0 0 24 24" fill="none">
+              <Circle cx="6.5" cy="16.5" r="2.7" stroke={iconColor(2)} strokeWidth={2.2} />
+              <Circle cx="17.5" cy="16.5" r="2.7" stroke={iconColor(2)} strokeWidth={2.2} />
+              <Path d="M9 16.5h4.5l2.5-6h-3l-1.5 3.5H8.5M14.5 7.5h3l1 3" stroke={iconColor(2)} strokeWidth={2.1} strokeLinecap="round" strokeLinejoin="round" />
+              <Rect x="4.5" y="9" width="4.8" height="4" rx="1" fill={iconColor(2)} />
+            </Svg>
+          )}
+        </View>
+        <View style={styles.grabSegTrack}>
+          <View style={[styles.grabSegFill, { width: `${Math.round(segFill(2) * 100)}%` }]} />
+        </View>
+        {/* Node 3: Home Destination */}
+        <View style={styles.grabNodeIconWrap}>
+          <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
+            <Path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6h-5v6H4a1 1 0 0 1-1-1v-9.5z" fill={iconColor(3)} />
+          </Svg>
+        </View>
+      </View>
+    );
+  };
+
+  // ShopeeFood-style Proximity Gate + Grab-style Clean Status Card (ZERO WebView/tiles/routing API until <= 2 min or <= 300m)
   if (!revealState.showLiveMap) {
     const stLower = String(status || '').toLowerCase();
-    const stepIdx =
-      stLower === 'delivered'
-        ? 4
-        : stLower === 'delivering' || stLower === 'picked_up'
-        ? 3
-        : stLower === 'ready_for_pickup' || stLower === 'rider_assigned'
-        ? 2
-        : stLower === 'merchant_accepted' || stLower === 'preparing'
-        ? 1
-        : 0;
+    const etaWin = computeEtaWindow();
+    const shortOrderCode = orderNo ? String(orderNo).replace(/^DMR-/, '').slice(-8) : '';
 
-    const statusHeadline =
+    const statusSubDesc =
       stLower === 'delivering' || stLower === 'picked_up'
         ? isRideOrder
-          ? tr('🚗 คนขับกำลังนำส่งคุณสู่จุดหมาย', '🚗 Driver is taking you to your destination')
-          : tr('🛵 ไรเดอร์กำลังนำส่งอาหารมาหาคุณ', '🛵 Rider is on the way with your order')
+          ? tr('คนขับกำลังนำส่งคุณสู่จุดหมาย', 'Driver is taking you to your destination')
+          : tr('ไรเดอร์รับอาหารแล้ว กำลังนำส่งให้คุณ', 'Rider picked up your order and is on the way')
+        : stLower === 'ready_for_pickup'
+        ? tr('อาหารทำเสร็จแล้ว รอไรเดอร์เข้ารับ', 'Food is ready, waiting for rider pick-up')
         : stLower === 'rider_assigned'
         ? isPassengerRide
-          ? tr('🚗 คนขับรับงานแล้ว กำลังมารับคุณ', '🚗 Driver accepted and is heading to you')
-          : tr('🛵 ไรเดอร์กำลังเดินทางไปรับอาหารที่ร้าน', '🛵 Rider is heading to the restaurant')
-        : stLower === 'ready_for_pickup'
-        ? tr('🍱 อาหารทำเสร็จแล้ว กำลังรอไรเดอร์เข้ารับ', '🍱 Food is ready, waiting for rider pick-up')
+          ? tr('คนขับรับงานแล้ว กำลังมารับคุณ', 'Driver accepted and is heading to you')
+          : tr('ร้านกำลังจัดเตรียมอาหารให้คุณ', 'Restaurant is preparing your order')
         : stLower === 'merchant_accepted' || stLower === 'preparing'
-        ? tr('👨‍🍳 ร้านกำลังจัดเตรียมอาหารของคุณ', '👨‍🍳 Restaurant is preparing your order')
-        : tr('📩 ส่งคำสั่งซื้อแล้ว กำลังรอร้านยืนยัน', '📩 Order sent, waiting for store confirmation');
+        ? tr('ร้านกำลังจัดเตรียมอาหารให้คุณ', 'Restaurant is preparing your order')
+        : tr('ส่งคำสั่งซื้อแล้ว รอร้านค้ายืนยัน', 'Order sent, awaiting store confirmation');
+
+    const driverActionCaption =
+      stLower === 'delivering' || stLower === 'picked_up'
+        ? tr('คนขับกำลังเดินทางมาส่งคุณ', 'Your rider is on the way to you')
+        : stLower === 'rider_assigned'
+        ? tr('คนขับกำลังไปที่ร้าน', 'Rider is heading to the restaurant')
+        : Number(riderId || 0) > 0
+        ? tr('มีคนขับรับออเดอร์นี้แล้ว', 'A rider has been assigned')
+        : tr('กำลังจัดหาคนขับในพื้นที่ใกล้ร้าน', 'Looking for a nearby rider');
 
     const distText =
       revealState.straightDistM !== null
@@ -1352,98 +1511,70 @@ export function RealTimeRiderMap({
           )
         : null;
 
-    const steps = isPassengerRide
-      ? [
-          tr('รับงาน', 'Accepted'),
-          tr('กำลังมารับ', 'Picking up'),
-          tr('กำลังเดินทาง', 'On trip'),
-          tr('ใกล้ถึงแล้ว', 'Arriving'),
-        ]
-      : [
-          tr('ยืนยันร้าน', 'Confirmed'),
-          tr('เตรียมอาหาร', 'Preparing'),
-          tr('กำลังนำส่ง', 'On the way'),
-          tr('ใกล้ถึงแล้ว', 'Arriving'),
-        ];
-
     return (
       <View style={styles.proximityStatusCard}>
-        <View style={styles.proximityTopRow}>
-          <View style={styles.proximityIconBubble}>
-            <Text style={{ fontSize: 22 }}>
-              {stLower === 'delivering' || stLower === 'picked_up'
-                ? vehicleType === 'car'
-                  ? '🚗'
-                  : '🛵'
-                : stLower === 'merchant_accepted' || stLower === 'preparing'
-                ? '🍳'
-                : '📦'}
+        <View style={styles.grabHeaderTopRow}>
+          <View style={{ flex: 1, marginRight: 12 }}>
+            <View style={styles.grabBadgeRow}>
+              <View style={styles.grabServicePill}>
+                <Text style={styles.grabServicePillText}>
+                  {isRideOrder
+                    ? tr('เรียกรถ', 'Ride')
+                    : serviceType === 'parcel'
+                    ? tr('ส่งพัสดุ', 'Express')
+                    : tr('ส่งอาหาร', 'Food Delivery')}
+                </Text>
+              </View>
+              {shortOrderCode ? (
+                <View style={styles.grabOrderCodePill}>
+                  <Text style={styles.grabOrderCodeText}>#{shortOrderCode}</Text>
+                </View>
+              ) : null}
+            </View>
+            <Text style={styles.grabEtaHeadline}>{etaWin.primary}</Text>
+            <Text style={styles.grabOnTimeLine}>
+              <Text style={styles.grabOnTimeStrong}>{tr('ตรงเวลา', 'On time')}</Text>
+              {' · '}
+              {statusSubDesc}
             </Text>
           </View>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.proximityHeadline}>{statusHeadline}</Text>
-            {revealState.shouldTrack && distText && etaText ? (
-              <View style={styles.proximityMetricRow}>
-                <View style={styles.proximityMetricBadge}>
-                  <Text style={styles.proximityMetricText}>
-                    {tr(`📍 ห่างจากคุณ ${distText} • ${etaText}`, `📍 ${distText} away • ${etaText}`)}
-                  </Text>
-                </View>
-              </View>
+
+          <View style={styles.grabIllustCircle}>
+            {stLower === 'delivering' || stLower === 'picked_up' ? (
+              <Svg width={34} height={34} viewBox="0 0 24 24" fill="none">
+                <Circle cx="6.5" cy="16.5" r="2.6" stroke="#0B192C" strokeWidth={2.2} />
+                <Circle cx="17.5" cy="16.5" r="2.6" stroke="#0B192C" strokeWidth={2.2} />
+                <Path d="M9 16.5h4.5l2.5-6h-3l-1.5 3.5H8.5M14.5 7.5h3l1 3" stroke="#0B192C" strokeWidth={2.1} strokeLinecap="round" strokeLinejoin="round" />
+                <Rect x="4" y="8.5" width="5" height="4.5" rx="1.2" fill="#FACC15" stroke="#0B192C" strokeWidth={1.3} />
+              </Svg>
             ) : (
-              <Text style={styles.proximitySub}>
-                {revealState.shouldTrack
-                  ? tr(
-                      'กำลังคำนวณระยะทางจริงจากพิกัด GPS ไรเดอร์...',
-                      'Calculating live distance from rider GPS...'
-                    )
-                  : tr(
-                      'ระบบจะอัปเดตสถานะให้อัตโนมัติทุกขั้นตอน',
-                      'Status updates automatically at every step'
-                    )}
-              </Text>
+              <Svg width={32} height={32} viewBox="0 0 24 24" fill="none">
+                <Rect x="4" y="10" width="16" height="9" rx="2.5" fill="#0B192C" />
+                <Path d="M2.5 10h19" stroke="#0B192C" strokeWidth={2.2} strokeLinecap="round" />
+                <Path d="M9.5 6.8c0-1.1.8-1.9 1.5-1.9M14 6.8c0-1.1.8-1.9 1.5-1.9" stroke="#CA8A04" strokeWidth={2.2} strokeLinecap="round" />
+              </Svg>
             )}
           </View>
         </View>
 
-        {/* ShopeeFood-style 4-step Delivery Stepper */}
-        <View style={styles.stepperRow}>
-          {steps.map((label, idx) => {
-            const done = idx < stepIdx;
-            const active = idx === stepIdx || (stepIdx === 3 && idx === 2);
-            return (
-              <View key={label} style={styles.stepItem}>
-                <View style={styles.stepTrackRow}>
-                  <View
-                    style={[
-                      styles.stepDot,
-                      done && styles.stepDotDone,
-                      active && styles.stepDotActive,
-                    ]}
-                  />
-                  {idx < steps.length - 1 && (
-                    <View style={[styles.stepLine, done && styles.stepLineDone]} />
-                  )}
-                </View>
-                <Text
-                  style={[
-                    styles.stepLabel,
-                    (done || active) && styles.stepLabelActive,
-                  ]}
-                  numberOfLines={1}
-                >
-                  {label}
-                </Text>
-              </View>
-            );
-          })}
+        {renderGrabProgressBar()}
+
+        <View style={styles.grabCaptionRow}>
+          <Text style={styles.grabCaptionText}>{driverActionCaption}</Text>
+          {revealState.shouldTrack && distText && etaText ? (
+            <View style={styles.proximityMetricBadge}>
+              <Text style={styles.proximityMetricText}>
+                {tr(`ห่าง ${distText} • ${etaText}`, `${distText} • ${etaText}`)}
+              </Text>
+            </View>
+          ) : null}
         </View>
 
         <View style={styles.proximityAutoRevealHint}>
           <Text style={styles.proximityAutoRevealHintText}>
             {tr(
-              `🗺️ แผนที่สดพร้อมรูปรถไรเดอร์จะเด้งแสดงอัตโนมัติเมื่อเข้าใกล้ ≤ ${CUSTOMER_MAP_REVEAL_ETA_MIN} นาที หรือ ≤ ${CUSTOMER_MAP_REVEAL_DISTANCE_M} เมตร`,
-              `🗺️ Live map & rider icon pop up automatically within ≤ ${CUSTOMER_MAP_REVEAL_ETA_MIN} min or ≤ ${CUSTOMER_MAP_REVEAL_DISTANCE_M} m`
+              `แผนที่สดจะเด้งแสดงอัตโนมัติเมื่อไรเดอร์เข้าใกล้ ≤ ${CUSTOMER_MAP_REVEAL_ETA_MIN} นาที หรือ ≤ ${CUSTOMER_MAP_REVEAL_DISTANCE_M} เมตร`,
+              `Live map auto-opens within ≤ ${CUSTOMER_MAP_REVEAL_ETA_MIN} min or ≤ ${CUSTOMER_MAP_REVEAL_DISTANCE_M} m`
             )}
           </Text>
         </View>
@@ -1451,96 +1582,120 @@ export function RealTimeRiderMap({
     );
   }
 
+  const liveEtaWin = computeEtaWindow();
+  const liveShortCode = orderNo ? String(orderNo).replace(/^DMR-/, '').slice(-8) : '';
+
   return (
-    <View style={[styles.mapContainer, { height: isExpanded ? 500 : 350 }]}>
-      <DumriMapWebView
-        ref={mapWebViewRef}
-        title="Google Maps Real Device GPS Rider"
-        html={googleMapHtml}
-        style={{ width: '100%', height: '100%' }}
-        onMessage={handleWebViewMessage}
-      />
+    <View style={styles.liveGrabOuter}>
+      <View style={[styles.mapContainer, { height: isExpanded ? 460 : 300 }]}>
+        <DumriMapWebView
+          ref={mapWebViewRef}
+          title="Google Maps Real Device GPS Rider"
+          html={googleMapHtml}
+          style={{ width: '100%', height: '100%' }}
+          onMessage={handleWebViewMessage}
+        />
 
-      {/* Top-Left Approaching Live Pill */}
-      <View style={styles.approachingBadgePill}>
-        <View style={styles.livePulseDot} />
-        <Text style={styles.approachingBadgeText}>
-          {vehicleType === 'car' ? '🚗' : '🛵'}{' '}
-          {tr('ใกล้ถึงแล้ว • ติดตามสด', 'Approaching • Live')}
-        </Text>
+        {/* Top-Left Approaching Live Pill */}
+        <View style={styles.approachingBadgePill}>
+          <View style={styles.livePulseDot} />
+          <Text style={styles.approachingBadgeText}>
+            {tr('ใกล้ถึงแล้ว • ติดตามสด', 'Approaching • Live')}
+          </Text>
+        </View>
+
+        {/* Clean Right-Side Map Controls (Follow Rider / Fit All / Expand) */}
+        <View style={styles.customerMapControls}>
+          <TouchableOpacity
+            style={[styles.customerMapBtn, followRider && styles.customerMapBtnActive]}
+            onPress={() => {
+              setFollowRider(true);
+              try {
+                mapWebViewRef.current?.postMessage({ type: 'RECENTER_RIDER' });
+              } catch {}
+            }}
+            activeOpacity={0.85}
+            accessibilityLabel={tr('ตามตำแหน่งไรเดอร์', 'Follow rider')}
+          >
+            <Text style={{ fontSize: 15 }}>◎</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.customerMapBtn}
+            onPress={() => {
+              setFollowRider(false);
+              try {
+                mapWebViewRef.current?.postMessage({ type: 'FIT_ALL' });
+              } catch {}
+            }}
+            activeOpacity={0.85}
+            accessibilityLabel={tr('ดูภาพรวมร้าน-ไรเดอร์-จุดส่ง', 'Fit all pins')}
+          >
+            <Text style={{ fontSize: 13, fontWeight: '800', color: '#0F172A' }}>⇔</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.customerMapBtn, isExpanded && styles.customerMapBtnActive]}
+            onPress={() => setIsExpanded((prev) => !prev)}
+            activeOpacity={0.85}
+            accessibilityLabel={
+              isExpanded ? tr('ย่อแผนที่', 'Collapse map') : tr('ขยายแผนที่', 'Expand map')
+            }
+          >
+            <Text style={{ fontSize: 14, color: '#0F172A' }}>{isExpanded ? '↙' : '⛶'}</Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* Friendly Live Status Pill */}
+        <TouchableOpacity
+          style={styles.liveGpsPill}
+          activeOpacity={0.85}
+          onPress={() => {
+            showAlert(
+              tr('พิกัด GPS สดจากระบบ', 'Live Rider GPS Coordinates'),
+              `${tr('ละติจูด', 'Latitude')}: ${deviceGps.lat.toFixed(6)}\n${tr('ลองจิจูด', 'Longitude')}: ${deviceGps.lng.toFixed(6)}${
+                deviceGps.accuracy
+                  ? `\n${tr('ความแม่นยำ', 'Accuracy')}: ±${deviceGps.accuracy} ${tr('เมตร', 'm')}`
+                  : ''
+              }`
+            );
+          }}
+        >
+          <View style={styles.livePulseDot} />
+          <Text style={styles.liveGpsText}>
+            {activePhase === 'arrived'
+              ? tr('ไรเดอร์ถึงจุดหมายแล้ว', 'Rider arrived')
+              : !hasRiderAssigned
+              ? tr('กำลังรอไรเดอร์รับงาน...', 'Waiting for rider...')
+              : liveMetrics.distM !== null && liveMetrics.distM <= 40
+              ? tr('ใกล้ถึงจุดหมายแล้ว', 'Almost there')
+              : liveMetrics.distM !== null && liveMetrics.etaMin !== null
+              ? tr(
+                  `เหลือ ${(liveMetrics.distM / 1000).toFixed(liveMetrics.distM >= 1000 ? 1 : 2)} กม. (~${liveMetrics.etaMin} นาที)`,
+                  `${(liveMetrics.distM / 1000).toFixed(liveMetrics.distM >= 1000 ? 1 : 2)} km (~${liveMetrics.etaMin} min)`
+                )
+              : tr('อัปเดตพิกัดไรเดอร์สด', 'Live rider GPS')}
+          </Text>
+        </TouchableOpacity>
       </View>
 
-      {/* Clean Right-Side Map Controls (Follow Rider / Fit All / Expand) */}
-      <View style={styles.customerMapControls}>
-        <TouchableOpacity
-          style={[styles.customerMapBtn, followRider && styles.customerMapBtnActive]}
-          onPress={() => {
-            setFollowRider(true);
-            try {
-              mapWebViewRef.current?.postMessage({ type: 'RECENTER_RIDER' });
-            } catch {}
-          }}
-          activeOpacity={0.85}
-          accessibilityLabel={tr('ตามตำแหน่งไรเดอร์', 'Follow rider')}
-        >
-          <Text style={{ fontSize: 15 }}>🎯</Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={styles.customerMapBtn}
-          onPress={() => {
-            setFollowRider(false);
-            try {
-              mapWebViewRef.current?.postMessage({ type: 'FIT_ALL' });
-            } catch {}
-          }}
-          activeOpacity={0.85}
-          accessibilityLabel={tr('ดูภาพรวมร้าน-ไรเดอร์-จุดส่ง', 'Fit all pins')}
-        >
-          <Text style={{ fontSize: 15 }}>🛣️</Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={[styles.customerMapBtn, isExpanded && styles.customerMapBtnActive]}
-          onPress={() => setIsExpanded((prev) => !prev)}
-          activeOpacity={0.85}
-          accessibilityLabel={
-            isExpanded ? tr('ย่อแผนที่', 'Collapse map') : tr('ขยายแผนที่', 'Expand map')
-          }
-        >
-          <Text style={{ fontSize: 14 }}>{isExpanded ? '↙' : '⛶'}</Text>
-        </TouchableOpacity>
+      {/* Grab-style floating white status card anchored under the live map */}
+      <View style={styles.grabFloatingBottomCard}>
+        <View style={styles.grabFloatingHeaderRow}>
+          <View style={{ flex: 1, marginRight: 8 }}>
+            <Text style={styles.grabFloatingEta}>{liveEtaWin.primary}</Text>
+            <Text style={styles.grabOnTimeLine}>
+              <Text style={styles.grabOnTimeStrong}>{tr('ตรงเวลา', 'On time')}</Text>
+              {' · '}
+              {tr('เตรียมรับความอร่อยได้เลย!', 'Get ready to enjoy your order!')}
+            </Text>
+          </View>
+          {liveShortCode ? (
+            <View style={styles.grabOrderCodePillBlue}>
+              <Text style={styles.grabOrderCodePillBlueText}>{liveShortCode}</Text>
+            </View>
+          ) : null}
+        </View>
+        {renderGrabProgressBar()}
       </View>
-
-      {/* Friendly Live Status Pill (tap to inspect exact GPS coordinates) */}
-      <TouchableOpacity
-        style={styles.liveGpsPill}
-        activeOpacity={0.85}
-        onPress={() => {
-          showAlert(
-            tr('พิกัด GPS สดจากระบบ', 'Live Rider GPS Coordinates'),
-            `${tr('ละติจูด', 'Latitude')}: ${deviceGps.lat.toFixed(6)}\n${tr('ลองจิจูด', 'Longitude')}: ${deviceGps.lng.toFixed(6)}${
-              deviceGps.accuracy
-                ? `\n${tr('ความแม่นยำ', 'Accuracy')}: ±${deviceGps.accuracy} ${tr('เมตร', 'm')}`
-                : ''
-            }`
-          );
-        }}
-      >
-        <View style={styles.livePulseDot} />
-        <Text style={styles.liveGpsText}>
-          {activePhase === 'arrived'
-            ? tr('ไรเดอร์ถึงจุดหมายแล้ว', 'Rider arrived')
-            : !hasRiderAssigned
-            ? tr('กำลังรอไรเดอร์รับงาน...', 'Waiting for rider...')
-            : liveMetrics.distM !== null && liveMetrics.distM <= 40
-            ? tr('อัปเดตสด • ไรเดอร์อยู่ใกล้จุดหมายแล้ว', 'Live • Rider is almost here')
-            : liveMetrics.distM !== null && liveMetrics.etaMin !== null
-            ? tr(
-                `อัปเดตสด • เหลือ ${(liveMetrics.distM / 1000).toFixed(liveMetrics.distM >= 1000 ? 1 : 2)} กม. (~${liveMetrics.etaMin} นาที)`,
-                `Live • ${(liveMetrics.distM / 1000).toFixed(liveMetrics.distM >= 1000 ? 1 : 2)} km left (~${liveMetrics.etaMin} min)`
-              )
-            : tr('อัปเดตพิกัดไรเดอร์สด', 'Live rider GPS')}
-        </Text>
-      </TouchableOpacity>
     </View>
   );
 }
@@ -1758,5 +1913,152 @@ const styles = StyleSheet.create({
     color: '#475569',
     lineHeight: 16,
     ...makeFontStyle('600'),
+  },
+  grabHeaderTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  grabBadgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginBottom: 6,
+  },
+  grabServicePill: {
+    backgroundColor: '#065F46',
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  grabServicePillText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    ...makeFontStyle('800'),
+  },
+  grabOrderCodePill: {
+    backgroundColor: '#F1F5F9',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  grabOrderCodeText: {
+    color: '#334155',
+    fontSize: 11,
+    ...makeFontStyle('700'),
+  },
+  grabEtaHeadline: {
+    fontSize: 23,
+    lineHeight: 28,
+    color: '#0F172A',
+    ...makeFontStyle('900'),
+  },
+  grabOnTimeLine: {
+    fontSize: 13,
+    color: '#334155',
+    marginTop: 3,
+    ...makeFontStyle('500'),
+  },
+  grabOnTimeStrong: {
+    color: '#059669',
+    ...makeFontStyle('800'),
+  },
+  grabIllustCircle: {
+    width: 62,
+    height: 62,
+    borderRadius: 31,
+    backgroundColor: '#E0F2FE',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 2,
+    borderColor: '#FFFFFF',
+  },
+  grabProgressRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 6,
+    marginBottom: 4,
+    paddingHorizontal: 2,
+  },
+  grabNodeD: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: '#E2E8F0',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  grabNodeDActive: {
+    backgroundColor: '#059669',
+  },
+  grabNodeDText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    ...makeFontStyle('900'),
+  },
+  grabNodeIconWrap: {
+    width: 26,
+    height: 26,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  grabSegTrack: {
+    flex: 1,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: '#E2E8F0',
+    overflow: 'hidden',
+    marginHorizontal: 2,
+  },
+  grabSegFill: {
+    height: '100%',
+    borderRadius: 2,
+    backgroundColor: '#10B981',
+  },
+  grabCaptionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  grabCaptionText: {
+    fontSize: 13.5,
+    color: '#334155',
+    ...makeFontStyle('600'),
+    flexShrink: 1,
+  },
+  liveGrabOuter: {
+    width: '100%',
+    backgroundColor: '#FFFFFF',
+  },
+  grabFloatingBottomCard: {
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderTopWidth: 1,
+    borderTopColor: '#E2E8F0',
+    gap: 6,
+  },
+  grabFloatingHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  grabFloatingEta: {
+    fontSize: 20,
+    lineHeight: 25,
+    color: '#0F172A',
+    ...makeFontStyle('900'),
+  },
+  grabOrderCodePillBlue: {
+    backgroundColor: '#0284C7',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 10,
+  },
+  grabOrderCodePillBlueText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    ...makeFontStyle('800'),
   },
 });

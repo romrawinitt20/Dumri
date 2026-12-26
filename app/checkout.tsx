@@ -135,6 +135,8 @@ export default function CustomerCheckoutScreen() {
   const [roadDistanceKm, setRoadDistanceKm] = useState<number | null>(null);
   const [savingAddress, setSavingAddress] = useState(false);
   const [dropoffMode, setDropoffMode] = useState<'current_gps' | 'custom_recipient'>('current_gps');
+  const [handoverMode, setHandoverMode] = useState<'hand' | 'dropoff_chat'>('hand');
+  const [dropoffSpotNote, setDropoffSpotNote] = useState('');
   const [recipientName, setRecipientName] = useState('');
   const [recipientPhone, setRecipientPhone] = useState('');
   const [refreshingDropoffGps, setRefreshingDropoffGps] = useState(false);
@@ -712,10 +714,16 @@ export default function CustomerCheckoutScreen() {
     const effectivePaymentMethod: PaymentMethod = isCashDisabled ? 'promptpay' : paymentMethod;
 
     const cleanedRecipientPhone = recipientPhone.replace(/[^0-9+]/g, '').trim();
-    const resolvedDropDetail =
+    const unattendedSpotTag =
+      !isPickup && handoverMode === 'dropoff_chat'
+        ? `[ฝากวาง-ส่งรูปแชท: ${dropoffSpotNote.trim() || 'จุดนัดรับ'}]`
+        : '';
+    const baseDropDetail =
       dropoffMode === 'custom_recipient' && recipientName.trim()
         ? [`ผู้รับ: ${recipientName.trim()}`, activeAddress?.detail].filter(Boolean).join(' • ')
         : activeAddress?.detail || undefined;
+    const resolvedDropDetail =
+      [unattendedSpotTag, baseDropDetail].filter(Boolean).join(' • ') || undefined;
     const resolvedContactPhone =
       dropoffMode === 'custom_recipient' && cleanedRecipientPhone.length >= 9
         ? cleanedRecipientPhone
@@ -725,7 +733,9 @@ export default function CustomerCheckoutScreen() {
       isSubmittingOrderRef.current = true;
       setSubmittingOrder(true);
       const cutleryPrefix = requestCutlery ? '[ขอรับช้อนส้อม]' : '[ไม่รับช้อนส้อม]';
-      const composedOrderNote = [cutleryPrefix, orderNote.trim()].filter(Boolean).join(' ');
+      const composedOrderNote = [cutleryPrefix, unattendedSpotTag, orderNote.trim()]
+        .filter(Boolean)
+        .join(' ');
       let orderId: number;
       if (isMultiShop && shopBuckets.length >= 2) {
         const bundleRes = await placeMultiShopBundleOrder({
@@ -1361,6 +1371,101 @@ export default function CustomerCheckoutScreen() {
                 </Text>
               </View>
             ) : null}
+          </View>
+        )}
+
+        {/* Handover Mode (Direct vs Leave at Spot with Rider Chat Photo) */}
+        {!isPickup && (
+          <View style={styles.handoverCard}>
+            <Text style={styles.handoverTitle}>
+              {tr('วิธีรับอาหารเมื่อไรเดอร์มาถึง', 'Drop-off Handover Preference')}
+            </Text>
+            <View style={styles.dropoffModeRow}>
+              <TouchableOpacity
+                style={[
+                  styles.dropoffModePill,
+                  handoverMode === 'hand' && styles.dropoffModePillActive,
+                ]}
+                onPress={() => setHandoverMode('hand')}
+                activeOpacity={0.85}
+              >
+                <Text
+                  style={[
+                    styles.dropoffModeText,
+                    handoverMode === 'hand' && styles.dropoffModeTextActive,
+                  ]}
+                >
+                  {tr('รับกับมือตัวเอง', 'Hand to me')}
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[
+                  styles.dropoffModePill,
+                  handoverMode === 'dropoff_chat' && styles.dropoffModePillActive,
+                ]}
+                onPress={() => setHandoverMode('dropoff_chat')}
+                activeOpacity={0.85}
+              >
+                <Text
+                  style={[
+                    styles.dropoffModeText,
+                    handoverMode === 'dropoff_chat' && styles.dropoffModeTextActive,
+                  ]}
+                >
+                  {tr('ฝากวางไว้ (ส่งรูปในแชท)', 'Leave at spot (photo in chat)')}
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            {handoverMode === 'dropoff_chat' && (
+              <View style={styles.handoverBody}>
+                <Text style={styles.handoverHint}>
+                  {tr(
+                    'ไรเดอร์จะวางอาหารไว้ตามจุดที่ระบุและถ่ายรูปส่งให้คุณในแชทอัตโนมัติ',
+                    'Your rider will leave the order at the spot and send a photo in chat automatically.'
+                  )}
+                </Text>
+                <View style={styles.handoverChipsWrap}>
+                  {[
+                    tr('วางไว้ที่โต๊ะ/กล่องใต้ตึก', 'Table / box downstairs'),
+                    tr('แขวนไว้ที่รั้ว/ประตูหน้าบ้าน', 'Hang at front gate'),
+                    tr('ฝากไว้ที่ป้อม รปภ./ประชาสัมพันธ์', 'Security / reception desk'),
+                    tr('วางไว้หน้าห้อง', 'Leave at door'),
+                  ].map((chip) => {
+                    const active = dropoffSpotNote.trim() === chip;
+                    return (
+                      <TouchableOpacity
+                        key={chip}
+                        style={[styles.handoverChip, active && styles.handoverChipActive]}
+                        onPress={() => setDropoffSpotNote(chip)}
+                        activeOpacity={0.8}
+                      >
+                        <Text
+                          style={[
+                            styles.handoverChipText,
+                            active && styles.handoverChipTextActive,
+                          ]}
+                        >
+                          {chip}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+                <TextInput
+                  style={styles.recipientInput}
+                  placeholder={tr(
+                    'ระบุจุดวางของ เช่น ตึก D กล่องรับอาหารใต้ตึก...',
+                    'Specify drop-off spot (e.g. Building D lobby table)...'
+                  )}
+                  placeholderTextColor="#9CA3AF"
+                  value={dropoffSpotNote}
+                  onChangeText={setDropoffSpotNote}
+                  maxLength={140}
+                />
+              </View>
+            )}
           </View>
         )}
 
@@ -2356,5 +2461,55 @@ const styles = StyleSheet.create({
     color: '#1E40AF',
     lineHeight: 16,
     ...makeFontStyle('500'),
+  },
+  handoverCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    padding: 12,
+    marginTop: 10,
+    marginBottom: 4,
+    gap: 8,
+  },
+  handoverTitle: {
+    fontSize: 13,
+    color: '#0F172A',
+    ...makeFontStyle('800'),
+  },
+  handoverBody: {
+    gap: 8,
+  },
+  handoverHint: {
+    fontSize: 11.5,
+    color: '#64748B',
+    lineHeight: 16,
+    ...makeFontStyle('500'),
+  },
+  handoverChipsWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  handoverChip: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  handoverChipActive: {
+    backgroundColor: '#FEF9C3',
+    borderColor: '#FACC15',
+  },
+  handoverChipText: {
+    fontSize: 11.5,
+    color: '#334155',
+    ...makeFontStyle('600'),
+  },
+  handoverChipTextActive: {
+    color: '#854D0E',
+    ...makeFontStyle('800'),
   },
 });

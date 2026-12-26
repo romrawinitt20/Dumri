@@ -70,7 +70,7 @@ const trackSrc = read('src/components/RealTimeRiderMap.tsx');
 assert.ok(trackSrc.includes('&hl=th'), 'Customer map must request Thai Google Maps tiles');
 assert.ok(trackSrc.includes('gmap-route-callout'), 'Customer map must include Round 2 Google route callout');
 assert.ok(trackSrc.includes('เส้นทางสั้นที่สุด'), 'Customer callout must include shortest route text');
-assert.ok(trackSrc.includes('#FACC15') && trackSrc.includes('#B45309'), 'Customer route must keep yellow/amber palette');
+assert.ok(trackSrc.includes('#10B981') && trackSrc.includes('#059669'), 'Customer route must keep Grab-style emerald palette (updated v7.58)');
 assert.ok(trackSrc.includes('drawShortestRoad(true)'), 'Live UPDATE_RIDER_POS must trigger route redraw');
 assert.ok(trackSrc.includes('RECENTER_RIDER') && trackSrc.includes('FIT_ALL'), 'Customer map must support recenter and fit-all');
 assert.ok(trackSrc.includes('isExpanded'), 'Customer map must support expand toggle');

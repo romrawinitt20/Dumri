@@ -1050,9 +1050,9 @@ export default function CustomerHomeScreen() {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#FACC15" />}
       >
         {/* Auto-Detected Real GPS Location Row + Interactive Google Maps Pin Check */}
-        <View style={[styles.locationSelectorRow, { justifyContent: 'space-between' }]}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1, marginRight: 8 }}>
-            <View style={{ marginRight: 6 }}>
+        <View style={[styles.locationSelectorRow, { justifyContent: 'space-between', gap: 8 }]}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1, minWidth: 0 }}>
+            <View style={{ marginRight: 6, flexShrink: 0 }}>
               <CleanLineIcon name="pin" size={18} color="#111827" />
             </View>
             <Text style={styles.locationCityText} numberOfLines={1}>
@@ -1070,6 +1070,7 @@ export default function CustomerHomeScreen() {
               paddingHorizontal: 10,
               paddingVertical: 5,
               borderRadius: 14,
+              flexShrink: 0,
             }}
             activeOpacity={0.8}
           >
@@ -1080,12 +1081,12 @@ export default function CustomerHomeScreen() {
         </View>
 
         {showHomeMapPin && (
-          <View style={{ paddingHorizontal: 20, marginBottom: 12 }}>
+          <View style={{ marginBottom: 14 }}>
             <CustomerGoogleMapPinPicker
               lat={currentCoords.lat}
               lng={currentCoords.lng}
               addressLabel={locationName}
-              height={185}
+              height={205}
               onPinChange={({ lat, lng, addressText, isGpsRecenter }) => {
                 if (isGpsRecenter) {
                   refreshLocation(true);
@@ -1880,7 +1881,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 20,
+    paddingHorizontal: 15,
     paddingTop: Platform.OS === 'web' ? 14 : 8,
     paddingBottom: 6,
     backgroundColor: '#FFFFFF',
@@ -1942,7 +1943,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
   },
   scrollContent: {
-    paddingHorizontal: 20,
+    paddingHorizontal: 15,
     paddingBottom: 116,
   },
   locationSelectorRow: {
@@ -1952,9 +1953,10 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   locationCityText: {
-    fontSize: 16,
+    fontSize: 15.5,
     color: '#111827',
-    maxWidth: 260,
+    flex: 1,
+    flexShrink: 1,
     ...makeFontStyle('700'),
   },
   searchBarContainer: {
@@ -2050,13 +2052,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     backgroundColor: '#FDE047',
     borderRadius: 22,
-    paddingLeft: 22,
-    paddingRight: 0,
-    paddingVertical: 10,
+    paddingLeft: 18,
+    paddingRight: 6,
+    paddingVertical: 14,
     marginBottom: 22,
     overflow: 'hidden',
     alignItems: 'center',
-    minHeight: 184,
+    minHeight: 172,
     shadowColor: '#F59E0B',
     shadowOffset: { width: 0, height: 6 },
     shadowOpacity: 0.16,
@@ -2065,12 +2067,13 @@ const styles = StyleSheet.create({
   },
   heroBannerLeft: {
     flex: 1,
+    minWidth: 0,
     zIndex: 2,
-    paddingRight: 8,
+    paddingRight: 6,
   },
   heroBannerTitle: {
-    fontSize: 22,
-    lineHeight: 28,
+    fontSize: 20,
+    lineHeight: 26,
     color: '#111827',
     ...makeFontStyle('900'),
   },
@@ -2094,11 +2097,11 @@ const styles = StyleSheet.create({
     ...makeFontStyle('700'),
   },
   heroBannerRight: {
-    flex: 1.4,
+    flexShrink: 0,
     alignItems: 'flex-end',
     justifyContent: 'center',
     marginRight: 0,
-    overflow: 'visible',
+    overflow: 'hidden',
   },
   servicesRow: {
     flexDirection: 'row',
@@ -2518,8 +2521,8 @@ const styles = StyleSheet.create({
   floatingCartWrap: {
     position: 'absolute',
     bottom: 14,
-    left: 20,
-    right: 20,
+    left: 15,
+    right: 15,
   },
   floatingCartBar: {
     flexDirection: 'row',
