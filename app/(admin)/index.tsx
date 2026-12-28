@@ -95,6 +95,11 @@ import {
   type RevenuePeriodFilter,
 } from '../../src/utils/platformRevenueBreakdown';
 import { SuperAdminZoneFilterService } from '../../src/services/superAdminZoneFilterService';
+import {
+  CloudWatchdogService,
+  type CloudWatchdogStatus,
+  type CloudWatchdogSuspendedAccount,
+} from '../../src/services/cloudWatchdogService';
 import { CompactSelectDropdown } from '../../src/components/CompactSelectDropdown';
 import { getMerchantGpTier } from '../../src/utils/pricing';
 import { useSafeSheetPadding } from '../../src/hooks/useSafeSheetPadding';
@@ -192,6 +197,12 @@ export default function AdminDashboardScreen() {
   const [showRevenueDetailModal, setShowRevenueDetailModal] = useState(false);
   const [showZoneUnlockModal, setShowZoneUnlockModal] = useState(false);
   const [showFeeSettingsModal, setShowFeeSettingsModal] = useState(false);
+  const [watchdogStatus, setWatchdogStatus] = useState<CloudWatchdogStatus | null>(null);
+  const [showWatchdogModal, setShowWatchdogModal] = useState(false);
+  const [triggeringWatchdog, setTriggeringWatchdog] = useState(false);
+  const [resolvingSuspendedId, setResolvingSuspendedId] = useState<number | null>(null);
+  const [suspendActionNotes, setSuspendActionNotes] = useState<Record<number, string>>({});
+  const watchdogActionLockRef = useRef(false);
   const [revenueModalPeriod, setRevenueModalPeriod] = useState<RevenuePeriodFilter>('today');
   const todayRevenueReport = useMemo(
     () => calculatePlatformRevenueBreakdown(revenueOrders, 'today'),
@@ -1136,7 +1147,7 @@ export default function AdminDashboardScreen() {
           activeAdmin.sub_role === 'support' ||
           activeAdmin.sub_role === 'area_supervisor' ||
           adminCanComplaints;
-        const [topupCountRes, refundCountRes, sosCountRes, usageRepRes] = await Promise.all([
+        const [topupCountRes, refundCountRes, sosCountRes, usageRepRes, watchdogRes] = await Promise.all([
           adminCanLedger
             ? supabase
                 .from('rider_credit_topup_requests')
@@ -1155,10 +1166,16 @@ export default function AdminDashboardScreen() {
                 .in('status', ['open', 'accepted', 'arrived'])
             : Promise.resolve({ count: 0 }),
           supabase.rpc('fn_get_app_usage_report', { p_period: 'daily' }),
+          activeAdmin.sub_role === 'super_admin'
+            ? CloudWatchdogService.getStatus().catch(() => null)
+            : Promise.resolve(null),
         ]);
         setPendingTopupsCount(Number((topupCountRes as any)?.count || 0));
         setPendingRefundsCount(Number((refundCountRes as any)?.count || 0));
         setOpenSosCount(Number((sosCountRes as any)?.count || 0));
+        if (watchdogRes) {
+          setWatchdogStatus(watchdogRes);
+        }
 
         const usageData: any = (usageRepRes as any)?.data;
         if (usageData) {
@@ -1709,6 +1726,101 @@ export default function AdminDashboardScreen() {
     setCustomLng((curLng + lngDelta).toFixed(4));
   };
 
+  const handleTriggerWatchdogNow = async () => {
+    if (!isSuperAdmin || watchdogActionLockRef.current) return;
+    watchdogActionLockRef.current = true;
+    setTriggeringWatchdog(true);
+    try {
+      const next = await CloudWatchdogService.triggerNow();
+      setWatchdogStatus(next);
+      if (next.throttled) {
+        showAlert(
+          'เพิ่งตรวจระบบไปเมื่อสักครู่',
+          'กรุณารออย่างน้อย 10 วินาทีก่อนกดสั่งตรวจสดซ้ำครับ (ระบบคลาวด์ตรวจอัตโนมัติทุก 5 นาที)'
+        );
+      } else {
+        const healed = next.latest_run?.auto_healed_count ?? 0;
+        const blocked = next.latest_run?.threats_blocked_count ?? 0;
+        const stLabel =
+          next.latest_run?.status === 'critical'
+            ? 'พบเรื่องเร่งด่วน'
+            : next.latest_run?.status === 'warning'
+            ? 'มีคิวรอตรวจสอบ'
+            : next.latest_run?.status === 'healed'
+            ? `ซ่อมค้างแล้ว ${healed} รายการ`
+            : 'ปกติทุกจุด';
+        showAlert(
+          'ตรวจระบบสดเรียบร้อย',
+          `สถานะ: ${stLabel}\n• ซ่อมค้าง: ${healed} รายการ\n• ระงับต้องสงสัย: ${blocked} บัญชี\n• DB: ${next.db_size_mb.toFixed(2)} MB | Storage: ${next.storage_size_mb.toFixed(2)} MB`
+        );
+      }
+    } catch (err: any) {
+      showAlert('ตรวจระบบสดไม่สำเร็จ', err?.message || 'กรุณาลองใหม่อีกครั้ง');
+    } finally {
+      setTriggeringWatchdog(false);
+      watchdogActionLockRef.current = false;
+    }
+  };
+
+  const executeResolveSuspendedAccount = async (
+    account: CloudWatchdogSuspendedAccount,
+    decision: 'restore_active' | 'ban_permanent'
+  ) => {
+    if (!isSuperAdmin || watchdogActionLockRef.current) return;
+    watchdogActionLockRef.current = true;
+    setResolvingSuspendedId(account.user_id);
+    try {
+      const note = (suspendActionNotes[account.user_id] || '').trim();
+      await CloudWatchdogService.resolveSuspendedUser(account.user_id, decision, note);
+      setSuspendActionNotes((prev) => {
+        const copy = { ...prev };
+        delete copy[account.user_id];
+        return copy;
+      });
+      const updated = await CloudWatchdogService.getStatus();
+      setWatchdogStatus(updated);
+      await loadDashboard();
+      showAlert(
+        decision === 'restore_active' ? 'ปลดล็อกบัญชีเรียบร้อย' : 'แบนบัญชีถาวรเรียบร้อย',
+        `${account.full_name} (${account.role}) อัปเดตสถานะแล้วและบันทึกประวัติ Audit Log เรียบร้อย`
+      );
+    } catch (err: any) {
+      showAlert('ดำเนินการไม่สำเร็จ', err?.message || 'กรุณาลองใหม่อีกครั้ง');
+    } finally {
+      setResolvingSuspendedId(null);
+      watchdogActionLockRef.current = false;
+    }
+  };
+
+  const handleResolveSuspendedAccount = (
+    account: CloudWatchdogSuspendedAccount,
+    decision: 'restore_active' | 'ban_permanent'
+  ) => {
+    if (!isSuperAdmin || watchdogActionLockRef.current) return;
+    const title =
+      decision === 'restore_active'
+        ? `ปลดล็อกบัญชี ${account.full_name}?`
+        : `ยืนยันแบนถาวร ${account.full_name}?`;
+    const desc =
+      decision === 'restore_active'
+        ? 'บัญชีจะกลับมาใช้งานได้ตามปกติและล้างหน้าต่างบล็อก 20 นาทีล่าสุด'
+        : 'บัญชีจะถูกแบนถาวร ปิดออนไลน์ไรเดอร์/ปิดร้านทันที และบันทึกประวัติตรวจสอบ';
+    if (Platform.OS === 'web' && typeof window !== 'undefined' && typeof window.confirm === 'function') {
+      if (window.confirm(`${title}\n\n${desc}`)) {
+        void executeResolveSuspendedAccount(account, decision);
+      }
+      return;
+    }
+    Alert.alert(title, desc, [
+      { text: 'ยกเลิก', style: 'cancel' },
+      {
+        text: decision === 'restore_active' ? 'ปลดล็อก' : 'แบนถาวร',
+        style: decision === 'ban_permanent' ? 'destructive' : 'default',
+        onPress: () => void executeResolveSuspendedAccount(account, decision),
+      },
+    ]);
+  };
+
   const livePlatformSettings = PlatformSettingsService.getSettingsSync();
   const isSuperAdmin = adminAccess?.sub_role === 'super_admin';
   const canViewCommunitySos =
@@ -2192,6 +2304,90 @@ export default function AdminDashboardScreen() {
               </Text>
             </TouchableOpacity>
           </View>
+
+          {/* Clean 24/7 Cloud Watchdog Compact Control Strip (Super Admin Only — 0 Token) */}
+          {isSuperAdmin &&
+            (() => {
+              const suspendedCount = watchdogStatus?.suspended_accounts.length || 0;
+              const runStatus = watchdogStatus?.latest_run?.status || 'healthy';
+              const isCritical = runStatus === 'critical' || suspendedCount > 0;
+              const isWarning = !isCritical && runStatus === 'warning';
+              const dotColor = isCritical ? '#DC2626' : isWarning ? '#D97706' : '#16A34A';
+              const stripBorderColor = isCritical ? '#FCA5A5' : isWarning ? '#FCD34D' : '#BBF7D0';
+              const stripBgColor = isCritical ? '#FEF2F2' : isWarning ? '#FFFBEB' : '#F0FDF4';
+              const lastRanText = watchdogStatus?.latest_run?.ran_at
+                ? new Date(watchdogStatus.latest_run.ran_at).toLocaleTimeString('th-TH', {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  }) + ' น.'
+                : '';
+              const titleText =
+                suspendedCount > 0
+                  ? `🛡️ ยามเฝ้าระบบ 24 ชม. • บล็อกต้องสงสัย ${suspendedCount} บัญชี`
+                  : isCritical
+                  ? '🛡️ ยามเฝ้าระบบ 24 ชม. • พบเหตุเร่งด่วน'
+                  : isWarning
+                  ? '🛡️ ยามเฝ้าระบบ 24 ชม. • มีคิวรอตรวจสอบ'
+                  : '🛡️ ยามเฝ้าระบบ 24 ชม. • ทำงานปกติ (0 Token)';
+              const subText = watchdogStatus
+                ? `ซ่อมค้าง ${watchdogStatus.last_24h_summary.total_auto_heals} • บล็อกโจมตี ${watchdogStatus.last_24h_summary.total_threats_blocked} • DB ${watchdogStatus.db_size_mb.toFixed(1)} MB${lastRanText ? ` • ${lastRanText}` : ''}`
+                : 'กำลังเชื่อมต่อสถานะคลาวด์ Supabase...';
+              return (
+                <View
+                  style={[
+                    styles.watchdogStripCard,
+                    { backgroundColor: stripBgColor, borderColor: stripBorderColor },
+                  ]}
+                >
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <View style={[styles.watchdogLiveDot, { backgroundColor: dotColor }]} />
+                      <Text
+                        style={[
+                          styles.watchdogStripTitle,
+                          { color: isCritical ? '#991B1B' : isWarning ? '#92400E' : '#14532D' },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {titleText}
+                      </Text>
+                    </View>
+                    <Text style={styles.watchdogStripSub} numberOfLines={1}>
+                      {subText}
+                    </Text>
+                  </View>
+                  <View style={styles.watchdogStripActions}>
+                    <TouchableOpacity
+                      style={[
+                        styles.watchdogScanBtn,
+                        triggeringWatchdog && { opacity: 0.6 },
+                      ]}
+                      onPress={() => void handleTriggerWatchdogNow()}
+                      disabled={triggeringWatchdog}
+                      activeOpacity={0.8}
+                      accessibilityLabel="สั่งตรวจระบบสดเดี๋ยวนี้"
+                    >
+                      <Text style={styles.watchdogScanBtnText}>
+                        {triggeringWatchdog ? '⏳ ตรวจ...' : '🔄 ตรวจสด'}
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={styles.watchdogOpenBtn}
+                      onPress={() => {
+                        setShowWatchdogModal(true);
+                        void CloudWatchdogService.getStatus()
+                          .then(setWatchdogStatus)
+                          .catch(() => {});
+                      }}
+                      activeOpacity={0.8}
+                      accessibilityLabel="เปิดศูนย์ควบคุมยามเฝ้าระบบ 24 ชม."
+                    >
+                      <Text style={styles.watchdogOpenBtnText}>จัดการ ›</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              );
+            })()}
 
           {/* Clean 4×3 12-Icon Executive Control Grid (Option A — Exact Match to Merchant Hub) */}
           <View style={styles.hubGridCard}>
@@ -4327,6 +4523,289 @@ export default function AdminDashboardScreen() {
             </ScrollView>
           </View>
         </View>
+      </Modal>
+
+      {/* Top-Level Modal: 24/7 Cloud Watchdog Mobile Control Center (Super Admin Only) */}
+      <Modal
+        visible={showWatchdogModal && isSuperAdmin}
+        animationType="slide"
+        transparent={false}
+        onRequestClose={() => setShowWatchdogModal(false)}
+      >
+        <SafeAreaView edges={['top', 'bottom']} style={styles.modalSafeContainer}>
+          <View style={styles.modalHeader}>
+            <View style={{ flex: 1, marginRight: 10 }}>
+              <Text style={styles.modalTitle}>🛡️ ศูนย์ควบคุมยามเฝ้าระบบ 24 ชม.</Text>
+              <Text style={styles.modalSubtitle}>
+                {`ทำงานบนคลาวด์ Supabase ทุก 5 นาทีแม้ปิดคอม • 0 Token${
+                  watchdogStatus?.watchdog_cron_active ? ' • Cron ทำงานปกติ' : ''
+                }`}
+              </Text>
+            </View>
+            <TouchableOpacity
+              style={styles.modalCloseBtn}
+              onPress={() => setShowWatchdogModal(false)}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.modalCloseText}>✕</Text>
+            </TouchableOpacity>
+          </View>
+
+          <ScrollView
+            style={styles.modalBody}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{ paddingBottom: sheetBottomPad + 48, gap: 12 }}
+          >
+            <TouchableOpacity
+              style={[
+                styles.watchdogPrimaryScanBtn,
+                triggeringWatchdog && { opacity: 0.65 },
+              ]}
+              onPress={() => void handleTriggerWatchdogNow()}
+              disabled={triggeringWatchdog}
+              activeOpacity={0.85}
+            >
+              <Text style={styles.watchdogPrimaryScanBtnText}>
+                {triggeringWatchdog
+                  ? '⏳ กำลังตรวจและซ่อมระบบสด...'
+                  : '🔄 สั่งตรวจและซ่อมระบบสดเดี๋ยวนี้ (0 Token)'}
+              </Text>
+            </TouchableOpacity>
+
+            {/* 24h KPI Summary */}
+            <View style={styles.watchdogKpiRow}>
+              <View style={styles.watchdogKpiBox}>
+                <Text style={styles.watchdogKpiVal}>
+                  {watchdogStatus?.last_24h_summary.runs ?? 0}
+                </Text>
+                <Text style={styles.watchdogKpiLabel}>รอบตรวจ 24 ชม.</Text>
+              </View>
+              <View style={styles.watchdogKpiBox}>
+                <Text style={[styles.watchdogKpiVal, { color: '#047857' }]}>
+                  {watchdogStatus?.last_24h_summary.total_auto_heals ?? 0}
+                </Text>
+                <Text style={styles.watchdogKpiLabel}>ซ่อมค้างอัตโนมัติ</Text>
+              </View>
+              <View style={styles.watchdogKpiBox}>
+                <Text
+                  style={[
+                    styles.watchdogKpiVal,
+                    {
+                      color:
+                        (watchdogStatus?.last_24h_summary.total_threats_blocked ?? 0) > 0
+                          ? '#DC2626'
+                          : '#0F172A',
+                    },
+                  ]}
+                >
+                  {watchdogStatus?.last_24h_summary.total_threats_blocked ?? 0}
+                </Text>
+                <Text style={styles.watchdogKpiLabel}>ระงับต้องสงสัย</Text>
+              </View>
+            </View>
+
+            {/* Auto-Suspended Accounts Management */}
+            <View style={styles.watchdogSectionCard}>
+              <Text style={styles.watchdogSectionTitle}>
+                {`🔒 บัญชีที่ถูกระงับชั่วคราว (${watchdogStatus?.suspended_accounts.length ?? 0})`}
+              </Text>
+              {(watchdogStatus?.suspended_accounts.length ?? 0) === 0 ? (
+                <Text style={styles.watchdogEmptyText}>
+                  ✅ ไม่มีบัญชีที่ถูกระงับชั่วคราวในขณะนี้
+                </Text>
+              ) : (
+                watchdogStatus!.suspended_accounts.map((acc) => {
+                  const isBusy = resolvingSuspendedId === acc.user_id;
+                  return (
+                    <View key={`susp-${acc.user_id}`} style={styles.watchdogSuspendItem}>
+                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8 }}>
+                        <Text style={styles.watchdogSuspendName} numberOfLines={1}>
+                          {`${acc.full_name} (${acc.role})`}
+                        </Text>
+                        <Text style={styles.watchdogSuspendMeta}>
+                          {acc.phone || `#${acc.user_id}`}
+                        </Text>
+                      </View>
+                      <Text style={styles.watchdogSuspendReason}>
+                        {`เหตุผล: ${acc.suspend_audit?.reason || 'ถูกระงับโดยระบบหรือผู้ดูแล'}`}
+                      </Text>
+                      <TextInput
+                        style={styles.watchdogNoteInput}
+                        value={suspendActionNotes[acc.user_id] || ''}
+                        onChangeText={(txt) =>
+                          setSuspendActionNotes((prev) => ({ ...prev, [acc.user_id]: txt }))
+                        }
+                        placeholder="หมายเหตุการปลดล็อก / แบนถาวร (ถ้ามี)"
+                        placeholderTextColor="#64748B"
+                      />
+                      <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
+                        <TouchableOpacity
+                          style={[styles.watchdogRestoreBtn, isBusy && { opacity: 0.6 }]}
+                          disabled={isBusy}
+                          onPress={() => handleResolveSuspendedAccount(acc, 'restore_active')}
+                          activeOpacity={0.85}
+                        >
+                          <Text style={styles.watchdogRestoreBtnText}>
+                            {isBusy ? 'กำลังบันทึก...' : '✅ ปลดล็อกคืนปกติ'}
+                          </Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={[styles.watchdogBanBtn, isBusy && { opacity: 0.6 }]}
+                          disabled={isBusy}
+                          onPress={() => handleResolveSuspendedAccount(acc, 'ban_permanent')}
+                          activeOpacity={0.85}
+                        >
+                          <Text style={styles.watchdogBanBtnText}>🚫 แบนถาวร</Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  );
+                })
+              )}
+            </View>
+
+            {/* 6 Live Queues (1-Tap Jump) */}
+            <View style={styles.watchdogSectionCard}>
+              <Text style={styles.watchdogSectionTitle}>📋 คิวงานเฝ้าระวังสด</Text>
+              {[
+                {
+                  label: '🚨 SOS รอรับเคส',
+                  count: watchdogStatus?.live_queues.open_sos ?? 0,
+                  route: '/(admin)/community-sos?tab=sos',
+                },
+                {
+                  label: '🧾 สลิปอาหาร/ซักผ้ารอตรวจ',
+                  count: watchdogStatus?.live_queues.pending_slips ?? 0,
+                  route: '/(admin)/verify',
+                },
+                {
+                  label: '💳 เติมเครดิตไรเดอร์รอตรวจ',
+                  count: watchdogStatus?.live_queues.pending_topups ?? 0,
+                  route: '/(admin)/ledger?tab=rider_topups',
+                },
+                {
+                  label: '💸 คำขอคืนเงินลูกค้า',
+                  count: watchdogStatus?.live_queues.pending_refunds ?? 0,
+                  route: '/(admin)/ledger?tab=refunds',
+                },
+                {
+                  label: '🏦 คำขอถอนเงินพาร์ทเนอร์',
+                  count: watchdogStatus?.live_queues.pending_withdrawals ?? 0,
+                  route: '/(admin)/verify?tab=withdrawals',
+                },
+                {
+                  label: '⚙️ Cron ล้มเหลว (24 ชม.)',
+                  count: watchdogStatus?.live_queues.failed_crons_24h ?? 0,
+                  route: null,
+                },
+              ].map((qItem) => (
+                <TouchableOpacity
+                  key={qItem.label}
+                  style={styles.watchdogQueueRow}
+                  disabled={!qItem.route}
+                  onPress={() => {
+                    if (!qItem.route) return;
+                    setShowWatchdogModal(false);
+                    router.push(qItem.route as any);
+                  }}
+                  activeOpacity={qItem.route ? 0.75 : 1}
+                >
+                  <Text style={styles.watchdogQueueLabel}>{qItem.label}</Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    <View
+                      style={[
+                        styles.watchdogQueuePill,
+                        { backgroundColor: qItem.count > 0 ? '#FEE2E2' : '#DCFCE7' },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.watchdogQueuePillText,
+                          { color: qItem.count > 0 ? '#B91C1C' : '#15803D' },
+                        ]}
+                      >
+                        {String(qItem.count)}
+                      </Text>
+                    </View>
+                    {qItem.route ? <Text style={{ color: '#64748B', fontSize: 14 }}>›</Text> : null}
+                  </View>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            {/* Supabase Capacity Bars */}
+            <View style={styles.watchdogSectionCard}>
+              <Text style={styles.watchdogSectionTitle}>💾 พื้นที่คลาวด์ Supabase</Text>
+              {[
+                {
+                  label: 'Database',
+                  used: watchdogStatus?.db_size_mb ?? 0,
+                  limit: 8192,
+                },
+                {
+                  label: 'Storage (รูปสลิป/หลักฐาน)',
+                  used: watchdogStatus?.storage_size_mb ?? 0,
+                  limit: 102400,
+                },
+              ].map((cap) => {
+                const pct = Math.min(100, cap.limit > 0 ? (cap.used / cap.limit) * 100 : 0);
+                return (
+                  <View key={cap.label} style={{ marginTop: 8 }}>
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 4 }}>
+                      <Text style={styles.watchdogCapLabel}>{cap.label}</Text>
+                      <Text style={styles.watchdogCapVal}>
+                        {`${cap.used.toFixed(2)} / ${cap.limit.toLocaleString()} MB (${pct.toFixed(1)}%)`}
+                      </Text>
+                    </View>
+                    <View style={styles.watchdogCapTrack}>
+                      <View
+                        style={[
+                          styles.watchdogCapFill,
+                          {
+                            width: `${Math.max(pct, cap.used > 0 ? 1.5 : 0)}%`,
+                            backgroundColor: pct >= 70 ? '#DC2626' : pct >= 50 ? '#D97706' : '#16A34A',
+                          },
+                        ]}
+                      />
+                    </View>
+                  </View>
+                );
+              })}
+            </View>
+
+            {/* Recent 429 Security Blocks */}
+            <View style={styles.watchdogSectionCard}>
+              <Text style={styles.watchdogSectionTitle}>
+                {`🚨 บันทึกบล็อกการยิงถี่ล่าสุด (${watchdogStatus?.recent_security_blocks.length ?? 0})`}
+              </Text>
+              {(watchdogStatus?.recent_security_blocks.length ?? 0) === 0 ? (
+                <Text style={styles.watchdogEmptyText}>
+                  ✅ ยังไม่พบพฤติกรรมยิงถี่ผิดปกติ (rate_limit_429)
+                </Text>
+              ) : (
+                watchdogStatus!.recent_security_blocks.map((blk) => (
+                  <View key={`blk-${blk.id}`} style={styles.watchdogBlockRow}>
+                    <Text style={styles.watchdogBlockTitle} numberOfLines={1}>
+                      {`${blk.signal_type} • ${blk.context}`}
+                    </Text>
+                    <Text style={styles.watchdogBlockSub} numberOfLines={1}>
+                      {`${blk.user_name || (blk.user_id ? `ผู้ใช้ #${blk.user_id}` : 'ไม่ระบุ')} • ${
+                        blk.created_at
+                          ? new Date(blk.created_at).toLocaleString('th-TH', {
+                              day: '2-digit',
+                              month: 'short',
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })
+                          : '-'
+                      }`}
+                    </Text>
+                  </View>
+                ))
+              )}
+            </View>
+          </ScrollView>
+        </SafeAreaView>
       </Modal>
 
       {/* Zone Unlock Modal (6 Regions, 77 Provinces, 930 Districts) */}
@@ -7755,5 +8234,236 @@ const styles = StyleSheet.create({
     fontSize: 18,
     color: MERCHANT_COLORS.textSubtle,
     ...makeFontStyle('700'),
+  },
+  watchdogStripCard: {
+    borderWidth: 1,
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  watchdogLiveDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    flexShrink: 0,
+  },
+  watchdogStripTitle: {
+    fontSize: 12.5,
+    flexShrink: 1,
+    ...makeFontStyle('800', 'thai'),
+  },
+  watchdogStripSub: {
+    fontSize: 11,
+    color: '#475569',
+    marginTop: 2,
+    ...makeFontStyle('500', 'thai'),
+  },
+  watchdogStripActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  watchdogScanBtn: {
+    backgroundColor: '#0F172A',
+    paddingHorizontal: 9,
+    paddingVertical: 7,
+    borderRadius: 8,
+  },
+  watchdogScanBtnText: {
+    color: '#FACC15',
+    fontSize: 11,
+    ...makeFontStyle('800', 'thai'),
+  },
+  watchdogOpenBtn: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    paddingHorizontal: 9,
+    paddingVertical: 7,
+    borderRadius: 8,
+  },
+  watchdogOpenBtnText: {
+    color: '#0F172A',
+    fontSize: 11,
+    ...makeFontStyle('800', 'thai'),
+  },
+  watchdogPrimaryScanBtn: {
+    backgroundColor: '#0F172A',
+    borderRadius: 12,
+    paddingVertical: 13,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  watchdogPrimaryScanBtnText: {
+    color: '#FACC15',
+    fontSize: 13.5,
+    ...makeFontStyle('900', 'thai'),
+  },
+  watchdogKpiRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  watchdogKpiBox: {
+    flex: 1,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 12,
+    paddingVertical: 12,
+    alignItems: 'center',
+  },
+  watchdogKpiVal: {
+    fontSize: 20,
+    color: '#0F172A',
+    ...makeFontStyle('900'),
+  },
+  watchdogKpiLabel: {
+    fontSize: 11,
+    color: '#475569',
+    marginTop: 2,
+    ...makeFontStyle('600', 'thai'),
+  },
+  watchdogSectionCard: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 14,
+    padding: 14,
+  },
+  watchdogSectionTitle: {
+    fontSize: 13.5,
+    color: '#0F172A',
+    marginBottom: 8,
+    ...makeFontStyle('800', 'thai'),
+  },
+  watchdogEmptyText: {
+    fontSize: 12,
+    color: '#15803D',
+    paddingVertical: 4,
+    ...makeFontStyle('600', 'thai'),
+  },
+  watchdogSuspendItem: {
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    borderRadius: 10,
+    padding: 10,
+    marginTop: 6,
+  },
+  watchdogSuspendName: {
+    flex: 1,
+    fontSize: 13,
+    color: '#991B1B',
+    ...makeFontStyle('800', 'thai'),
+  },
+  watchdogSuspendMeta: {
+    fontSize: 11.5,
+    color: '#7F1D1D',
+    ...makeFontStyle('600'),
+  },
+  watchdogSuspendReason: {
+    fontSize: 11.5,
+    color: '#475569',
+    marginTop: 4,
+    ...makeFontStyle('500', 'thai'),
+  },
+  watchdogNoteInput: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    fontSize: 12,
+    color: '#0F172A',
+    marginTop: 8,
+  },
+  watchdogRestoreBtn: {
+    flex: 1,
+    backgroundColor: '#15803D',
+    borderRadius: 8,
+    paddingVertical: 9,
+    alignItems: 'center',
+  },
+  watchdogRestoreBtnText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    ...makeFontStyle('800', 'thai'),
+  },
+  watchdogBanBtn: {
+    flex: 1,
+    backgroundColor: '#DC2626',
+    borderRadius: 8,
+    paddingVertical: 9,
+    alignItems: 'center',
+  },
+  watchdogBanBtnText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    ...makeFontStyle('800', 'thai'),
+  },
+  watchdogQueueRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 9,
+    borderTopWidth: 1,
+    borderTopColor: '#F1F5F9',
+  },
+  watchdogQueueLabel: {
+    fontSize: 12.5,
+    color: '#0F172A',
+    ...makeFontStyle('600', 'thai'),
+  },
+  watchdogQueuePill: {
+    minWidth: 26,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    alignItems: 'center',
+  },
+  watchdogQueuePillText: {
+    fontSize: 11.5,
+    ...makeFontStyle('800'),
+  },
+  watchdogCapLabel: {
+    fontSize: 12,
+    color: '#334155',
+    ...makeFontStyle('600', 'thai'),
+  },
+  watchdogCapVal: {
+    fontSize: 11.5,
+    color: '#475569',
+    ...makeFontStyle('700'),
+  },
+  watchdogCapTrack: {
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#E2E8F0',
+    overflow: 'hidden',
+  },
+  watchdogCapFill: {
+    height: '100%',
+    borderRadius: 4,
+  },
+  watchdogBlockRow: {
+    paddingVertical: 8,
+    borderTopWidth: 1,
+    borderTopColor: '#F1F5F9',
+  },
+  watchdogBlockTitle: {
+    fontSize: 12,
+    color: '#991B1B',
+    ...makeFontStyle('700'),
+  },
+  watchdogBlockSub: {
+    fontSize: 11,
+    color: '#64748B',
+    marginTop: 2,
+    ...makeFontStyle('500', 'thai'),
   },
 });
