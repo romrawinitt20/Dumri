@@ -52,6 +52,10 @@ import { getOrderDisplayMeta } from '../src/utils/orderDisplayHelper';
 import { RealTimeRiderMap } from '../src/components/RealTimeRiderMap';
 import { callPhoneNumber } from '../src/utils/phoneCall';
 import { resolveCanonicalBundleRiderChatOrderId } from '../src/services/orderChatService';
+import {
+  DumriCoinService,
+  MAX_COINS_PER_ORDER,
+} from '../src/services/dumriCoinService';
 import { PromptPayQRCodeCard } from '../src/components/PromptPayQRCodeCard';
 import { BankLogo } from '../src/components/BankLogo';
 import { MerchantProfileService } from '../src/services/merchantProfileService';
@@ -163,7 +167,35 @@ export default function OrderTrackingScreen() {
   const isSubmittingSlipRef = useRef(false);
   const isCancellingRef = useRef(false);
   const isSubmittingReviewRef = useRef(false);
+  const isRedeemingOrderCoinRef = useRef(false);
   const loadOrderRef = useRef<() => void>(() => {});
+
+  const [orderCoinBalance, setOrderCoinBalance] = useState<number>(0);
+  const [orderCoinCap, setOrderCoinCap] = useState<number>(10);
+  const [selectedOrderCoins, setSelectedOrderCoins] = useState<number>(1);
+  const [redeemingOrderCoins, setRedeemingOrderCoins] = useState<boolean>(false);
+
+  useEffect(() => {
+    let alive = true;
+    if (!profile?.id) {
+      setOrderCoinBalance(0);
+      return;
+    }
+    DumriCoinService.getCoinSummary(Number(profile.id))
+      .then((s) => {
+        if (!alive) return;
+        const bal = Math.max(0, Math.floor(Number(s.coins) || 0));
+        setOrderCoinBalance(bal);
+        setOrderCoinCap(Math.max(0, Number(s.maxRedemptionBahtPerCoin) || 0));
+        if (bal > 0) {
+          setSelectedOrderCoins(Math.min(MAX_COINS_PER_ORDER, bal));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [profile?.id]);
 
   useEffect(() => {
     setMapProximityState({
@@ -854,6 +886,58 @@ export default function OrderTrackingScreen() {
     paymentMethod !== 'cash' &&
     (orderStatus === 'cancelled' || orderStatus === 'merchant_rejected');
 
+  const minOrderRemaining = isBundleOrder ? Math.max(1, activeBundleOrders.length) : 1;
+  const maxOrderCoinsUsable = Math.max(0, Math.min(MAX_COINS_PER_ORDER, orderCoinBalance));
+  const safeOrderCoinCount = Math.max(1, Math.min(selectedOrderCoins, Math.max(1, maxOrderCoinsUsable)));
+  const calcOrderCoinDiscount = (coins: number) =>
+    Number(
+      Math.max(
+        0,
+        Math.min(
+          Math.max(0, Math.min(MAX_COINS_PER_ORDER, Math.floor(Number(coins) || 0))) *
+            Math.max(0, orderCoinCap),
+          Math.max(0, effectivePayableAmount - minOrderRemaining)
+        )
+      ).toFixed(2)
+    );
+  const orderCoinPreview = calcOrderCoinDiscount(safeOrderCoinCount);
+  const canRedeemCoinsOnOrder =
+    Boolean(profile?.id) &&
+    maxOrderCoinsUsable > 0 &&
+    orderCoinCap > 0 &&
+    coinRedeemed <= 0 &&
+    coinDiscount <= 0 &&
+    isPaymentPending &&
+    !hasPendingPayment &&
+    (orderStatus === 'placed' || orderStatus === 'pending_payment') &&
+    orderCoinPreview > 0;
+
+  const handleRedeemCoinsOnOrder = async () => {
+    if (isRedeemingOrderCoinRef.current || redeemingOrderCoins) return;
+    isRedeemingOrderCoinRef.current = true;
+    try {
+      setRedeemingOrderCoins(true);
+      const res = await DumriCoinService.redeemCoinsOnOrder(Number(orderId), safeOrderCoinCount);
+      setOrderCoinBalance(res.balance_after);
+      await loadOrder();
+      showAlert(
+        tr('🪙 ใช้เหรียญดำริสำเร็จ', '🪙 DUMRI Coins Applied'),
+        tr(
+          `ลดยอดชำระลง ฿${Number(res.discount_amount).toFixed(2)} แล้ว ยอด QR พร้อมเพย์อัปเดตเป็น ฿${Number(res.new_total_amount).toFixed(2)}`,
+          `Discounted -฿${Number(res.discount_amount).toFixed(2)}. Your PromptPay QR is now ฿${Number(res.new_total_amount).toFixed(2)}.`
+        )
+      );
+    } catch (err: any) {
+      showAlert(
+        tr('ใช้เหรียญดำริไม่สำเร็จ', 'Coin Discount Failed'),
+        err?.message || tr('กรุณาลองใหม่อีกครั้ง', 'Please try again')
+      );
+    } finally {
+      isRedeemingOrderCoinRef.current = false;
+      setRedeemingOrderCoins(false);
+    }
+  };
+
   const handleSubmitRefundRequest = async () => {
     if (refundSubmitting) return;
     try {
@@ -1460,6 +1544,121 @@ export default function OrderTrackingScreen() {
               </View>
             )}
 
+            {canRedeemCoinsOnOrder && (
+              <View
+                style={{
+                  backgroundColor: '#FFFBEB',
+                  borderWidth: 1.5,
+                  borderColor: '#F59E0B',
+                  borderRadius: 12,
+                  padding: 12,
+                  marginBottom: 10,
+                  gap: 8,
+                }}
+              >
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontSize: 13, color: '#0F172A', ...makeFontStyle('800') }}>
+                    {tr(
+                      `🪙 ใช้เหรียญดำริลดค่าอาหาร / ค่าส่ง (คงเหลือ ${orderCoinBalance} เหรียญ)`,
+                      `🪙 Apply DUMRI Coins to Food / Delivery (${orderCoinBalance} left)`
+                    )}
+                  </Text>
+                  <Text style={{ fontSize: 11.5, color: '#92400E', marginTop: 2, ...makeFontStyle('600') }}>
+                    {tr(
+                      `สูงสุด ${MAX_COINS_PER_ORDER} เหรียญ/ออเดอร์ • ลด ฿${orderCoinCap}/เหรียญ (ไม่หักเงินร้าน/ไรเดอร์)`,
+                      `Up to ${MAX_COINS_PER_ORDER} coins/order • ฿${orderCoinCap}/coin (platform-funded)`
+                    )}
+                  </Text>
+                </View>
+
+                {maxOrderCoinsUsable >= 5 ? (
+                  <CompactSelectDropdown
+                    label={tr('จำนวนเหรียญที่ใช้', 'Coins to use')}
+                    title={tr('เลือกจำนวนเหรียญดำริ', 'Choose number of coins')}
+                    options={Array.from({ length: maxOrderCoinsUsable }, (_, i) => ({
+                      value: i + 1,
+                      label: tr(`${i + 1} เหรียญ`, `${i + 1} coin(s)`),
+                      sublabel: tr(
+                        `ลดสูงสุด ฿${calcOrderCoinDiscount(i + 1)}`,
+                        `Save up to ฿${calcOrderCoinDiscount(i + 1)}`
+                      ),
+                    }))}
+                    value={safeOrderCoinCount}
+                    onSelect={(val) => setSelectedOrderCoins(Number(val))}
+                  />
+                ) : maxOrderCoinsUsable > 1 ? (
+                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <Text style={{ fontSize: 12.5, color: '#0F172A', ...makeFontStyle('700') }}>
+                      {tr('จำนวนเหรียญที่ใช้', 'Coins to use')}
+                    </Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                      <TouchableOpacity
+                        onPress={() => setSelectedOrderCoins(Math.max(1, safeOrderCoinCount - 1))}
+                        disabled={safeOrderCoinCount <= 1 || redeemingOrderCoins}
+                        style={{
+                          width: 30,
+                          height: 30,
+                          borderRadius: 8,
+                          borderWidth: 1,
+                          borderColor: '#D97706',
+                          backgroundColor: '#FFFFFF',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          opacity: safeOrderCoinCount <= 1 ? 0.4 : 1,
+                        }}
+                      >
+                        <Text style={{ fontSize: 16, color: '#0F172A', ...makeFontStyle('800') }}>−</Text>
+                      </TouchableOpacity>
+                      <Text style={{ minWidth: 26, textAlign: 'center', fontSize: 14, color: '#0F172A', ...makeFontStyle('800') }}>
+                        {safeOrderCoinCount}
+                      </Text>
+                      <TouchableOpacity
+                        onPress={() => setSelectedOrderCoins(Math.min(maxOrderCoinsUsable, safeOrderCoinCount + 1))}
+                        disabled={safeOrderCoinCount >= maxOrderCoinsUsable || redeemingOrderCoins}
+                        style={{
+                          width: 30,
+                          height: 30,
+                          borderRadius: 8,
+                          borderWidth: 1,
+                          borderColor: '#D97706',
+                          backgroundColor: '#FFFFFF',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          opacity: safeOrderCoinCount >= maxOrderCoinsUsable ? 0.4 : 1,
+                        }}
+                      >
+                        <Text style={{ fontSize: 16, color: '#0F172A', ...makeFontStyle('800') }}>+</Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                ) : null}
+
+                <TouchableOpacity
+                  onPress={() => void handleRedeemCoinsOnOrder()}
+                  disabled={redeemingOrderCoins}
+                  activeOpacity={0.85}
+                  style={{
+                    backgroundColor: '#FACC15',
+                    borderRadius: 10,
+                    paddingVertical: 9,
+                    alignItems: 'center',
+                    opacity: redeemingOrderCoins ? 0.65 : 1,
+                  }}
+                >
+                  {redeemingOrderCoins ? (
+                    <ActivityIndicator color="#0F172A" size="small" />
+                  ) : (
+                    <Text style={{ fontSize: 13, color: '#0F172A', ...makeFontStyle('900') }}>
+                      {tr(
+                        `ใช้ ${safeOrderCoinCount} เหรียญ (ลด -฿${orderCoinPreview})`,
+                        `Apply ${safeOrderCoinCount} Coin(s) (-฿${orderCoinPreview})`
+                      )}
+                    </Text>
+                  )}
+                </TouchableOpacity>
+              </View>
+            )}
+
             <PromptPayQRCodeCard
               amount={effectivePayableAmount}
               orderNo={isBundleOrder ? String(o.bundle_group_id || order?.bundle_group_id || orderNo) : (order?.order_no || `#${orderId}`)}
@@ -1979,7 +2178,7 @@ export default function OrderTrackingScreen() {
             <Text style={styles.priceLabel}>{tr('ค่าระบบ', 'Platform Fee')}</Text>
             <Text style={styles.priceVal}>{platformFee} ฿</Text>
           </View>
-          {coinDiscount > 0 && (
+          {coinDiscount > 0 ? (
             <View style={styles.priceRow}>
               <Text style={[styles.priceLabel, { color: '#B45309', flex: 1, marginRight: 8 }]} numberOfLines={1}>
                 {tr(
@@ -1989,7 +2188,49 @@ export default function OrderTrackingScreen() {
               </Text>
               <Text style={[styles.priceVal, { color: '#B45309' }]}>-{coinDiscount} ฿</Text>
             </View>
-          )}
+          ) : canRedeemCoinsOnOrder ? (
+            <View
+              style={[
+                styles.priceRow,
+                {
+                  alignItems: 'center',
+                  backgroundColor: '#FFFBEB',
+                  borderWidth: 1,
+                  borderColor: '#FCD34D',
+                  borderRadius: 10,
+                  paddingHorizontal: 10,
+                  paddingVertical: 8,
+                  marginVertical: 4,
+                  gap: 8,
+                },
+              ]}
+            >
+              <Text
+                style={{ flex: 1, fontSize: 12, color: '#92400E', lineHeight: 16, ...makeFontStyle('700') }}
+              >
+                {tr(
+                  `🪙 มีเหรียญดำริ ${orderCoinBalance} เหรียญ (ลดค่าอาหาร/ค่าส่ง -฿${orderCoinPreview})`,
+                  `🪙 ${orderCoinBalance} DUMRI Coin(s) (save -฿${orderCoinPreview})`
+                )}
+              </Text>
+              <TouchableOpacity
+                onPress={() => void handleRedeemCoinsOnOrder()}
+                disabled={redeemingOrderCoins}
+                activeOpacity={0.85}
+                style={{
+                  backgroundColor: '#FACC15',
+                  borderRadius: 8,
+                  paddingHorizontal: 10,
+                  paddingVertical: 5,
+                  flexShrink: 0,
+                }}
+              >
+                <Text style={{ fontSize: 11.5, color: '#0F172A', ...makeFontStyle('800') }}>
+                  {redeemingOrderCoins ? '...' : tr('ใช้เหรียญ', 'Apply')}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          ) : null}
           <View style={styles.divider} />
           <View style={styles.priceTotalRow}>
             <Text style={styles.priceTotalLabel}>{tr('ยอดสุทธิ', 'Total')}</Text>

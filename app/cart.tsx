@@ -34,6 +34,12 @@ import { MenuService } from '../src/services/menuService';
 import { getMaxOrderableQuantity, isMenuItemSoldOut } from '../src/utils/menuStock';
 import type { MenuItem } from '../src/types/database.types';
 import { useLanguage } from '../src/context/LanguageContext';
+import { useAuth } from '../src/context/AuthContext';
+import {
+  DumriCoinService,
+  MAX_COINS_PER_ORDER,
+  previewCoinDiscount,
+} from '../src/services/dumriCoinService';
 import {
   PromotionService,
   getItemPromoShortBadge,
@@ -57,6 +63,27 @@ import type { StorePromotion } from '../src/types/database.types';
 export default function CustomerCartScreen() {
   const router = useRouter();
   const { language, tr } = useLanguage();
+  const { profile } = useAuth();
+  const [coinBalance, setCoinBalance] = useState<number>(0);
+  const [coinBahtPerCoin, setCoinBahtPerCoin] = useState<number>(0);
+
+  useEffect(() => {
+    let alive = true;
+    if (!profile?.id) {
+      setCoinBalance(0);
+      return;
+    }
+    DumriCoinService.getCoinSummary(Number(profile.id))
+      .then((s) => {
+        if (!alive) return;
+        setCoinBalance(Math.max(0, Math.floor(Number(s.coins) || 0)));
+        setCoinBahtPerCoin(Math.max(0, Number(s.maxRedemptionBahtPerCoin) || 0));
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [profile?.id]);
   const {
     items,
     subtotal,
@@ -865,6 +892,42 @@ export default function CustomerCartScreen() {
               <Text style={styles.summaryValue}>฿{platformFee}</Text>
             </View>
           )}
+
+          {coinBalance > 0 && coinBahtPerCoin > 0 && totalAmount > 0 && (() => {
+            const cartMaxCoins = Math.min(MAX_COINS_PER_ORDER, coinBalance);
+            const cartMaxCoinDiscount = previewCoinDiscount(
+              cartMaxCoins,
+              coinBahtPerCoin,
+              Math.max(1, totalAmount - (isMultiShop ? Math.max(0, shopCount - 1) : 0))
+            );
+            if (cartMaxCoinDiscount <= 0) return null;
+            return (
+              <View
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 8,
+                  backgroundColor: '#FFFBEB',
+                  borderWidth: 1,
+                  borderColor: '#FCD34D',
+                  borderRadius: 10,
+                  paddingHorizontal: 10,
+                  paddingVertical: 8,
+                  marginVertical: 4,
+                }}
+              >
+                <Text
+                  style={{ flex: 1, fontSize: 12, color: '#92400E', lineHeight: 17, ...makeFontStyle('700') }}
+                >
+                  {tr(
+                    `🪙 มีเหรียญดำริ ${coinBalance} เหรียญ • ใช้ลดค่าอาหาร/ค่าส่งหน้าชำระเงินได้สูงสุด -฿${cartMaxCoinDiscount}`,
+                    `🪙 ${coinBalance} DUMRI Coin(s) • Save up to -฿${cartMaxCoinDiscount} at checkout (PromptPay QR)`
+                  )}
+                </Text>
+              </View>
+            );
+          })()}
 
           <View style={styles.summaryDivider} />
 

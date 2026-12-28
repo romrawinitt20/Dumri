@@ -43,6 +43,11 @@ import {
   CleanLineIcon,
 } from '../src/components/CustomerGrabIcons';
 import { CompactSelectDropdown } from '../src/components/CompactSelectDropdown';
+import {
+  DumriCoinService,
+  MAX_COINS_PER_ORDER,
+  previewCoinDiscount,
+} from '../src/services/dumriCoinService';
 import { makeFontStyle } from '../src/theme/typography';
 import { getGoogleMapsApiKey } from '../src/utils/googleMapsConfig';
 import { buildNativeGoogleRideMapHtml } from '../src/utils/googleMapsRideHtml';
@@ -206,6 +211,10 @@ export default function CustomerRideScreen() {
   const [customWeightInput, setCustomWeightInput] = useState<string>('5');
   const [parcelReceiverNote, setParcelReceiverNote] = useState<string>('');
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'promptpay'>('promptpay');
+  const [rideCoinBalance, setRideCoinBalance] = useState<number>(0);
+  const [rideCoinCap, setRideCoinCap] = useState<number>(0);
+  const [useRideCoin, setUseRideCoin] = useState<boolean>(false);
+  const [rideCoinCount, setRideCoinCount] = useState<number>(1);
   const [showFareDetail, setShowFareDetail] = useState(false);
 
   // PromptPay QR modal & order state
@@ -514,6 +523,36 @@ export default function CustomerRideScreen() {
       setPaymentMethod('promptpay');
     }
   }, [isCashDisabled, paymentMethod]);
+
+  useEffect(() => {
+    let alive = true;
+    if (!profile?.id) {
+      setRideCoinBalance(0);
+      return;
+    }
+    DumriCoinService.getCoinSummary(Number(profile.id))
+      .then((s) => {
+        if (!alive) return;
+        const bal = Math.max(0, Math.floor(Number(s.coins) || 0));
+        setRideCoinBalance(bal);
+        setRideCoinCap(Math.max(0, Number(s.maxRedemptionBahtPerCoin) || 0));
+        if (bal > 0) setRideCoinCount(Math.min(MAX_COINS_PER_ORDER, bal));
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [profile?.id]);
+
+  const maxRideCoinsUsable = Math.max(0, Math.min(MAX_COINS_PER_ORDER, rideCoinBalance));
+  const safeRideCoinCount = Math.max(1, Math.min(rideCoinCount, Math.max(1, maxRideCoinsUsable)));
+  const rideCoinEligible = (isCashDisabled ? 'promptpay' : paymentMethod) === 'promptpay';
+  const rideCoinActive =
+    useRideCoin && rideCoinEligible && maxRideCoinsUsable > 0 && rideCoinCap > 0;
+  const rideCoinDiscount = rideCoinActive
+    ? Number(previewCoinDiscount(safeRideCoinCount, rideCoinCap, fare.totalAmountToPay).toFixed(2))
+    : 0;
+  const netRideTotalToPay = Number(Math.max(1, fare.totalAmountToPay - rideCoinDiscount).toFixed(2));
 
   const postToMap = useCallback((msg: any) => {
     try {
@@ -1596,10 +1635,32 @@ export default function CustomerRideScreen() {
       const created = await createServerServiceOrder(effectiveMethod);
 
       if (effectiveMethod === 'promptpay') {
+        let finalQrAmount = created.totalAmount;
+        if (rideCoinActive && rideCoinDiscount > 0) {
+          try {
+            const coinRes = await DumriCoinService.redeemCoinsOnOrder(
+              created.orderId,
+              safeRideCoinCount
+            );
+            setRideCoinBalance(coinRes.balance_after);
+            setUseRideCoin(false);
+            if (Number.isFinite(Number(coinRes.new_total_amount))) {
+              finalQrAmount = Number(coinRes.new_total_amount);
+            }
+          } catch (coinErr: any) {
+            showAlert(
+              tr('ใช้เหรียญดำริไม่สำเร็จ', 'Coin discount not applied'),
+              tr(
+                `${coinErr?.message || 'ไม่สามารถหักเหรียญได้'}\nรายการส่งของคุณยังสร้างสำเร็จตามปกติ (ไม่มีส่วนลดเหรียญ)`,
+                `${coinErr?.message || 'Could not redeem coins'}\nYour order was created without coin discount.`
+              )
+            );
+          }
+        }
         setPendingPromptPayOrder({
           orderId: created.orderId,
           orderNo: created.orderNo,
-          totalAmount: created.totalAmount,
+          totalAmount: finalQrAmount,
           placedAt: created.placedAt,
         });
         setRideSlipUri(null);
@@ -1752,12 +1813,12 @@ export default function CustomerRideScreen() {
 
   const ctaLabelText = isParcel
     ? tr(
-        `ส่งพัสดุ ${selectedVehicle === 'car' ? 'รถยนต์' : 'มอเตอร์ไซค์'} • ฿${fare.totalAmountToPay}`,
-        `Send Parcel ${selectedVehicle === 'car' ? 'Car' : 'Bike'} • ฿${fare.totalAmountToPay}`
+        `ส่งพัสดุ ${selectedVehicle === 'car' ? 'รถยนต์' : 'มอเตอร์ไซค์'} • ฿${netRideTotalToPay}`,
+        `Send Parcel ${selectedVehicle === 'car' ? 'Car' : 'Bike'} • ฿${netRideTotalToPay}`
       )
     : tr(
-        `เรียกรถ ${selectedVehicle === 'car' ? 'รถยนต์' : 'มอเตอร์ไซค์'} • ฿${fare.totalAmountToPay}`,
-        `Book ${selectedVehicle === 'car' ? 'Car' : 'Bike'} • ฿${fare.totalAmountToPay}`
+        `เรียกรถ ${selectedVehicle === 'car' ? 'รถยนต์' : 'มอเตอร์ไซค์'} • ฿${netRideTotalToPay}`,
+        `Book ${selectedVehicle === 'car' ? 'Car' : 'Bike'} • ฿${netRideTotalToPay}`
       );
 
   const showCashOptionLockAlert = () => {
@@ -2680,12 +2741,118 @@ export default function CustomerRideScreen() {
                         `• Platform fee +฿${Math.max(0, fare.totalAmountToPay - (fare.baseFare + fare.distanceFare + Number(fare.weightFare || 0)))}`
                       )}
                     </Text>
+                    {rideCoinDiscount > 0 && (
+                      <Text style={[styles.fareDetailLine, { color: '#B45309', ...makeFontStyle('800') }]}>
+                        {tr(
+                          `• ส่วนลดเหรียญดำริ (${safeRideCoinCount} เหรียญ) -฿${rideCoinDiscount}`,
+                          `• DUMRI Coin Discount (${safeRideCoinCount}) -฿${rideCoinDiscount}`
+                        )}
+                      </Text>
+                    )}
                   </View>
                 )}
               </ScrollView>
 
               {/* Minimal Sticky Payment + Yellow CTA Bar */}
               <View style={[styles.stickyFooter, { paddingBottom: sheetBottomPad }]}>
+                {rideCoinBalance > 0 && rideCoinCap > 0 && (
+                  <View
+                    style={{
+                      backgroundColor: rideCoinActive ? '#FFFBEB' : '#F8FAFC',
+                      borderWidth: 1,
+                      borderColor: rideCoinActive ? '#F59E0B' : '#E2E8F0',
+                      borderRadius: 12,
+                      paddingHorizontal: 10,
+                      paddingVertical: 8,
+                      marginBottom: 8,
+                      gap: 6,
+                    }}
+                  >
+                    <TouchableOpacity
+                      activeOpacity={0.8}
+                      onPress={() => {
+                        if (useRideCoin && rideCoinEligible) {
+                          setUseRideCoin(false);
+                        } else {
+                          setPaymentMethod('promptpay');
+                          setUseRideCoin(true);
+                        }
+                      }}
+                      style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}
+                    >
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <Text style={{ fontSize: 12.5, color: '#0F172A', ...makeFontStyle('800') }} numberOfLines={1}>
+                          {tr(`🪙 ใช้เหรียญดำริลดค่าส่ง (${rideCoinBalance} เหรียญ)`, `🪙 Use DUMRI Coins (${rideCoinBalance})`)}
+                        </Text>
+                        <Text style={{ fontSize: 11, color: '#92400E', ...makeFontStyle('600') }} numberOfLines={1}>
+                          {rideCoinActive && rideCoinDiscount > 0
+                            ? tr(`ลด -฿${rideCoinDiscount} (เหลือ ฿${netRideTotalToPay})`, `Save -฿${rideCoinDiscount} (Net ฿${netRideTotalToPay})`)
+                            : tr(
+                                `ลดสูงสุด -฿${previewCoinDiscount(maxRideCoinsUsable, rideCoinCap, fare.totalAmountToPay)} • พร้อมเพย์ QR`,
+                                `Up to -฿${previewCoinDiscount(maxRideCoinsUsable, rideCoinCap, fare.totalAmountToPay)} off • PromptPay QR`
+                              )}
+                        </Text>
+                      </View>
+                      <View
+                        style={{
+                          width: 42,
+                          height: 24,
+                          borderRadius: 12,
+                          padding: 3,
+                          backgroundColor: rideCoinActive ? '#D4AF37' : '#CBD5E1',
+                          alignItems: rideCoinActive ? 'flex-end' : 'flex-start',
+                          flexShrink: 0,
+                        }}
+                      >
+                        <View style={{ width: 18, height: 18, borderRadius: 9, backgroundColor: '#FFFFFF' }} />
+                      </View>
+                    </TouchableOpacity>
+                    {rideCoinActive && maxRideCoinsUsable > 1 && (
+                      maxRideCoinsUsable >= 5 ? (
+                        <CompactSelectDropdown
+                          label={tr('จำนวนเหรียญที่ใช้', 'Coins to use')}
+                          title={tr('เลือกจำนวนเหรียญดำริ', 'Choose number of coins')}
+                          options={Array.from({ length: maxRideCoinsUsable }, (_, i) => ({
+                            value: i + 1,
+                            label: tr(`${i + 1} เหรียญ`, `${i + 1} coin(s)`),
+                            sublabel: tr(
+                              `ลดสูงสุด ฿${previewCoinDiscount(i + 1, rideCoinCap, fare.totalAmountToPay)}`,
+                              `Up to ฿${previewCoinDiscount(i + 1, rideCoinCap, fare.totalAmountToPay)} off`
+                            ),
+                          }))}
+                          value={safeRideCoinCount}
+                          onSelect={(val) => setRideCoinCount(Number(val))}
+                          buttonStyle={{ paddingVertical: 6, paddingHorizontal: 10 }}
+                        />
+                      ) : (
+                        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                          <Text style={{ fontSize: 12, color: '#0F172A', ...makeFontStyle('700') }}>
+                            {tr('จำนวนเหรียญที่ใช้', 'Coins to use')}
+                          </Text>
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                            <TouchableOpacity
+                              onPress={() => setRideCoinCount(Math.max(1, safeRideCoinCount - 1))}
+                              disabled={safeRideCoinCount <= 1}
+                              style={{ width: 28, height: 28, borderRadius: 7, borderWidth: 1, borderColor: '#D97706', backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center', opacity: safeRideCoinCount <= 1 ? 0.4 : 1 }}
+                            >
+                              <Text style={{ fontSize: 15, color: '#0F172A', ...makeFontStyle('800') }}>−</Text>
+                            </TouchableOpacity>
+                            <Text style={{ minWidth: 22, textAlign: 'center', fontSize: 13, color: '#0F172A', ...makeFontStyle('800') }}>
+                              {safeRideCoinCount}
+                            </Text>
+                            <TouchableOpacity
+                              onPress={() => setRideCoinCount(Math.min(maxRideCoinsUsable, safeRideCoinCount + 1))}
+                              disabled={safeRideCoinCount >= maxRideCoinsUsable}
+                              style={{ width: 28, height: 28, borderRadius: 7, borderWidth: 1, borderColor: '#D97706', backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center', opacity: safeRideCoinCount >= maxRideCoinsUsable ? 0.4 : 1 }}
+                            >
+                              <Text style={{ fontSize: 15, color: '#0F172A', ...makeFontStyle('800') }}>+</Text>
+                            </TouchableOpacity>
+                          </View>
+                        </View>
+                      )
+                    )}
+                  </View>
+                )}
                 <View style={styles.slimPaymentBar}>
                   <TouchableOpacity
                     style={[
@@ -2719,6 +2886,7 @@ export default function CustomerRideScreen() {
                         showCashOptionLockAlert();
                         return;
                       }
+                      setUseRideCoin(false);
                       setPaymentMethod('cash');
                     }}
                     activeOpacity={0.8}

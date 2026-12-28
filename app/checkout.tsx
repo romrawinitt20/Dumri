@@ -417,11 +417,23 @@ export default function CustomerCheckoutScreen() {
     }
   }, [isCashDisabled, paymentMethod]);
 
+  const minRemainingAfterCoin = isMultiShop ? Math.max(1, shopCount) : 1;
+  const calcCheckoutCoinDiscount = (coins: number) =>
+    Number(
+      Math.max(
+        0,
+        Math.min(
+          Math.max(0, Math.min(MAX_COINS_PER_ORDER, Math.floor(Number(coins) || 0))) *
+            Math.max(0, coinBahtPerCoin),
+          Math.max(0, estimatedTotal - minRemainingAfterCoin)
+        )
+      ).toFixed(2)
+    );
   const coinPaymentEligible = (isCashDisabled ? 'promptpay' : paymentMethod) !== 'cash';
   const coinActive = useCoin && coinPaymentEligible && maxCoinsUsable > 0 && coinBahtPerCoin > 0;
-  const coinPreviewDiscount = coinActive
-    ? Number(previewCoinDiscount(safeCoinCount, coinBahtPerCoin, estimatedTotal).toFixed(2))
-    : 0;
+  const coinPreviewDiscount = coinActive ? calcCheckoutCoinDiscount(safeCoinCount) : 0;
+  const maxPossibleCoinDiscount =
+    maxCoinsUsable > 0 && coinBahtPerCoin > 0 ? calcCheckoutCoinDiscount(maxCoinsUsable) : 0;
 
   useEffect(() => {
     loadAddresses();
@@ -1209,6 +1221,7 @@ export default function CustomerCheckoutScreen() {
                 );
                 return;
               }
+              setUseCoin(false);
               setPaymentMethod('cash');
             }}
             activeOpacity={0.85}
@@ -1249,18 +1262,24 @@ export default function CustomerCheckoutScreen() {
           >
             <TouchableOpacity
               activeOpacity={0.8}
-              disabled={!coinPaymentEligible}
-              onPress={() => setUseCoin((v) => !v)}
+              onPress={() => {
+                if (coinActive) {
+                  setUseCoin(false);
+                } else {
+                  if (paymentMethod === 'cash') setPaymentMethod('promptpay');
+                  setUseCoin(true);
+                }
+              }}
               style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}
             >
               <View style={{ flex: 1, marginRight: 8 }}>
                 <Text style={{ fontSize: 13, color: '#0F172A', ...makeFontStyle('800') }}>
-                  {tr('🪙 ใช้เหรียญดำริลดราคา', '🪙 Use DUMRI Coins')}
+                  {tr('🪙 ใช้เหรียญดำริลดค่าอาหาร / ค่าจัดส่ง', '🪙 Use DUMRI Coins on Food & Delivery')}
                 </Text>
                 <Text style={{ fontSize: 11.5, color: '#64748B', marginTop: 2, ...makeFontStyle('600') }}>
                   {tr(
-                    `คงเหลือ ${coinBalance} เหรียญ • ลด ฿${coinBahtPerCoin}/เหรียญ`,
-                    `${coinBalance} left • ฿${coinBahtPerCoin}/coin`
+                    `คงเหลือ ${coinBalance} เหรียญ • ลด ฿${coinBahtPerCoin}/เหรียญ (พร้อมเพย์ QR)`,
+                    `${coinBalance} left • ฿${coinBahtPerCoin}/coin (PromptPay QR)`
                   )}
                 </Text>
               </View>
@@ -1272,7 +1291,6 @@ export default function CustomerCheckoutScreen() {
                   padding: 3,
                   backgroundColor: coinActive ? '#D4AF37' : '#CBD5E1',
                   alignItems: coinActive ? 'flex-end' : 'flex-start',
-                  opacity: coinPaymentEligible ? 1 : 0.5,
                 }}
               >
                 <View style={{ width: 20, height: 20, borderRadius: 10, backgroundColor: '#FFFFFF' }} />
@@ -1281,7 +1299,10 @@ export default function CustomerCheckoutScreen() {
 
             {!coinPaymentEligible ? (
               <Text style={{ fontSize: 11.5, color: '#B45309', marginTop: 6, ...makeFontStyle('700') }}>
-                {tr('ใช้เหรียญได้เฉพาะชำระพร้อมเพย์ QR', 'Coins can only be used with PromptPay QR')}
+                {tr(
+                  'แตะเปิดเพื่อสลับเป็นพร้อมเพย์ QR และใช้ส่วนลดเหรียญดำริทันที',
+                  'Tap to switch to PromptPay QR and apply your coin discount'
+                )}
               </Text>
             ) : coinActive ? (
               <View style={{ marginTop: 8 }}>
@@ -1293,8 +1314,8 @@ export default function CustomerCheckoutScreen() {
                       value: i + 1,
                       label: tr(`${i + 1} เหรียญ`, `${i + 1} coin(s)`),
                       sublabel: tr(
-                        `ลดสูงสุด ฿${previewCoinDiscount(i + 1, coinBahtPerCoin, estimatedTotal)}`,
-                        `Up to ฿${previewCoinDiscount(i + 1, coinBahtPerCoin, estimatedTotal)} off`
+                        `ลดสูงสุด ฿${calcCheckoutCoinDiscount(i + 1)}`,
+                        `Up to ฿${calcCheckoutCoinDiscount(i + 1)} off`
                       ),
                     }))}
                     value={safeCoinCount}
@@ -1575,14 +1596,79 @@ export default function CustomerCheckoutScreen() {
             </View>
           )}
 
-          {coinPreviewDiscount > 0 && (
-            <View style={styles.summaryRow}>
-              <Text style={[styles.summaryLabel, { color: '#B45309', flex: 1, marginRight: 8 }]} numberOfLines={1}>
-                {tr(`ส่วนลดเหรียญดำริ (${safeCoinCount})`, `DUMRI Coins (${safeCoinCount})`)}
+          {coinActive && coinPreviewDiscount > 0 ? (
+            <View style={[styles.summaryRow, { alignItems: 'center' }]}>
+              <Text style={[styles.summaryLabel, { color: '#B45309', flex: 1, marginRight: 8 }]} numberOfLines={2}>
+                {tr(
+                  `🪙 ส่วนลดเหรียญดำริ (${safeCoinCount} เหรียญ • ลดค่าอาหาร/ค่าส่ง)`,
+                  `🪙 DUMRI Coins (${safeCoinCount} • Food/Delivery)`
+                )}
               </Text>
-              <Text style={[styles.summaryVal, { color: '#B45309' }]}>-฿{coinPreviewDiscount}</Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <Text style={[styles.summaryVal, { color: '#B45309' }]}>-฿{coinPreviewDiscount}</Text>
+                <TouchableOpacity
+                  onPress={() => setUseCoin(false)}
+                  activeOpacity={0.75}
+                  style={{
+                    paddingHorizontal: 7,
+                    paddingVertical: 2,
+                    borderRadius: 6,
+                    backgroundColor: '#FEF3C7',
+                    borderWidth: 1,
+                    borderColor: '#F59E0B',
+                  }}
+                >
+                  <Text style={{ fontSize: 10.5, color: '#92400E', ...makeFontStyle('800') }}>
+                    {tr('ไม่ใช้', 'Remove')}
+                  </Text>
+                </TouchableOpacity>
+              </View>
             </View>
-          )}
+          ) : coinBalance > 0 && coinBahtPerCoin > 0 && maxPossibleCoinDiscount > 0 ? (
+            <View
+              style={[
+                styles.summaryRow,
+                {
+                  alignItems: 'center',
+                  backgroundColor: '#FFFBEB',
+                  borderWidth: 1,
+                  borderColor: '#FCD34D',
+                  borderRadius: 10,
+                  paddingHorizontal: 10,
+                  paddingVertical: 8,
+                  marginVertical: 4,
+                  gap: 8,
+                },
+              ]}
+            >
+              <Text
+                style={{ flex: 1, fontSize: 12, color: '#92400E', lineHeight: 16, ...makeFontStyle('700') }}
+              >
+                {tr(
+                  `🪙 มีเหรียญดำริ ${coinBalance} เหรียญ (ลดค่าอาหาร/ค่าส่งสูงสุด -฿${maxPossibleCoinDiscount})`,
+                  `🪙 ${coinBalance} DUMRI Coin(s) available (save up to -฿${maxPossibleCoinDiscount})`
+                )}
+              </Text>
+              <TouchableOpacity
+                onPress={() => {
+                  if (paymentMethod === 'cash') setPaymentMethod('promptpay');
+                  setUseCoin(true);
+                }}
+                activeOpacity={0.8}
+                style={{
+                  backgroundColor: '#FACC15',
+                  borderRadius: 8,
+                  paddingHorizontal: 10,
+                  paddingVertical: 5,
+                  flexShrink: 0,
+                }}
+              >
+                <Text style={{ fontSize: 11.5, color: '#0F172A', ...makeFontStyle('800') }}>
+                  {tr('ใช้ส่วนลด', 'Apply')}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          ) : null}
 
           <View style={[styles.summaryRow, { marginTop: 8 }]}>
             <Text style={styles.totalLabel}>{tr('ยอดสุทธิ', 'Total')}</Text>
