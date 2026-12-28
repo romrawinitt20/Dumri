@@ -72,11 +72,18 @@ import {
 import { ComplaintService } from '../../src/services/complaintService';
 import type { ComplaintTicket } from '../../src/types/database.types';
 import {
+  THAI_PROVINCES,
+  THAI_REGIONS,
+  doesLocationMatchFleetMapScope,
   doesLocationMatchZoneFilter,
   doesOrderMatchZoneFilter,
   formatAdminAreaScope,
+  getProvinceByCode,
   isLocationInAdminScope,
+  resolveFleetMapScopeViewport,
+  resolveGeographyFromInput,
 } from '../../src/constants/thaiGeography';
+import { OperationalZoneService } from '../../src/services/operationalZoneService';
 import {
   SuperAdminZoneFilterBar,
   useSuperAdminZoneFilter,
@@ -255,6 +262,15 @@ export default function AdminDashboardScreen() {
   // Fleet & Google Maps state
   const [riders, setRiders] = useState<FleetRider[]>([]);
   const [shops, setShops] = useState<FleetShop[]>([]);
+  const [allScopedRiders, setAllScopedRiders] = useState<FleetRider[]>([]);
+  const [allScopedShops, setAllScopedShops] = useState<FleetShop[]>([]);
+  const [unlockedDistrictCodes, setUnlockedDistrictCodes] = useState<string[]>(
+    () => OperationalZoneService.getCachedConfig().unlocked_districts || ['4611', '4109']
+  );
+  const [mapScopeKey, setMapScopeKey] = useState<string>('all_thailand');
+  const [lastFleetSyncText, setLastFleetSyncText] = useState<string>('');
+  const [syncingFleetLive, setSyncingFleetLive] = useState<boolean>(false);
+  const [mapHtmlSessionKey, setMapHtmlSessionKey] = useState<number>(0);
   const [showMapModal, setShowMapModal] = useState(false);
   const [mapTab, setMapTab] = useState<'all' | 'riders' | 'shops'>('riders');
   const [mapViewMode, setMapViewMode] = useState<'multi' | 'single'>('multi');
@@ -264,6 +280,14 @@ export default function AdminDashboardScreen() {
     type: 'rider' | 'shop';
     id: number;
     zoom?: number;
+  } | null>(null);
+  const fleetRefreshInFlightRef = useRef(false);
+  const prevShowMapModalRef = useRef(false);
+  const mapOpenInitRef = useRef<{
+    riders: FleetRider[];
+    shops: FleetShop[];
+    tab: 'all' | 'riders' | 'shops';
+    viewport: ReturnType<typeof resolveFleetMapScopeViewport>;
   } | null>(null);
 
   // Set Location modal state
@@ -352,6 +376,146 @@ export default function AdminDashboardScreen() {
   const openShopsCount = useMemo(() => {
     return shops.length > 0 ? shops.filter((s) => s.is_open).length : stats.open_merchants;
   }, [shops, stats.open_merchants]);
+
+  const mapRiders = useMemo(() => {
+    return allScopedRiders.filter((r) =>
+      doesLocationMatchFleetMapScope(
+        mapScopeKey,
+        { address: r.location_name, lat: r.lat, lng: r.lng },
+        unlockedDistrictCodes
+      )
+    );
+  }, [allScopedRiders, mapScopeKey, unlockedDistrictCodes]);
+
+  const mapShops = useMemo(() => {
+    return allScopedShops.filter((s) =>
+      doesLocationMatchFleetMapScope(
+        mapScopeKey,
+        { address: s.address, lat: s.lat, lng: s.lng },
+        unlockedDistrictCodes
+      )
+    );
+  }, [allScopedShops, mapScopeKey, unlockedDistrictCodes]);
+
+  const mapOnlineRidersCount = useMemo(
+    () => mapRiders.filter((r) => r.status !== 'offline').length,
+    [mapRiders]
+  );
+  const mapOpenShopsCount = useMemo(
+    () => mapShops.filter((s) => s.is_open).length,
+    [mapShops]
+  );
+
+  const activeMapViewport = useMemo(
+    () => resolveFleetMapScopeViewport(mapScopeKey, unlockedDistrictCodes),
+    [mapScopeKey, unlockedDistrictCodes]
+  );
+
+  const selectedProvinceForMap = useMemo(() => {
+    if (mapScopeKey.startsWith('province:')) {
+      return getProvinceByCode(mapScopeKey.slice('province:'.length)) || null;
+    }
+    if (mapScopeKey.startsWith('district:')) {
+      const dCode = mapScopeKey.slice('district:'.length);
+      return THAI_PROVINCES.find((p) => p.districts.some((d) => d.code === dCode)) || null;
+    }
+    return null;
+  }, [mapScopeKey]);
+
+  const mapPrimaryScopeOptions = useMemo(() => {
+    const provCounts = new Map<string, { riders: number; shops: number }>();
+    for (const r of allScopedRiders) {
+      const geo = resolveGeographyFromInput({ address: r.location_name, lat: r.lat, lng: r.lng });
+      if (geo.province_code) {
+        const prev = provCounts.get(geo.province_code) || { riders: 0, shops: 0 };
+        prev.riders += 1;
+        provCounts.set(geo.province_code, prev);
+      }
+    }
+    for (const s of allScopedShops) {
+      const geo = resolveGeographyFromInput({ address: s.address, lat: s.lat, lng: s.lng });
+      if (geo.province_code) {
+        const prev = provCounts.get(geo.province_code) || { riders: 0, shops: 0 };
+        prev.shops += 1;
+        provCounts.set(geo.province_code, prev);
+      }
+    }
+    const unlockedProvSet = new Set(unlockedDistrictCodes.map((c) => c.slice(0, 2)));
+    const allOnline = allScopedRiders.filter((r) => r.status !== 'offline').length;
+    const allOpen = allScopedShops.filter((s) => s.is_open).length;
+    const regionItems = THAI_REGIONS.map((reg) => {
+      let rSum = 0;
+      let sSum = 0;
+      for (const pc of reg.province_codes) {
+        const cnt = provCounts.get(pc);
+        if (cnt) {
+          rSum += cnt.riders;
+          sSum += cnt.shops;
+        }
+      }
+      return {
+        value: `region:${reg.id}`,
+        label: `${reg.icon} ${reg.name_th} (${reg.province_codes.length} จังหวัด)`,
+        sublabel: `ไรเดอร์ ${rSum} คน • ร้านค้า ${sSum} ร้าน`,
+      };
+    });
+    const provinceItems = [...THAI_PROVINCES]
+      .sort((a, b) => {
+        const ca = provCounts.get(a.code);
+        const cb = provCounts.get(b.code);
+        const scoreA = (ca ? ca.riders + ca.shops : 0) * 10 + (unlockedProvSet.has(a.code) ? 5 : 0);
+        const scoreB = (cb ? cb.riders + cb.shops : 0) * 10 + (unlockedProvSet.has(b.code) ? 5 : 0);
+        if (scoreA !== scoreB) return scoreB - scoreA;
+        return a.name_th.localeCompare(b.name_th, 'th');
+      })
+      .map((prov) => {
+        const cnt = provCounts.get(prov.code);
+        const isUnlocked = unlockedProvSet.has(prov.code);
+        const labelPrefix = prov.code === '10' ? '🏙️ ' : isUnlocked ? '🟢 ' : '📍 ';
+        const labelName = prov.code === '10' ? 'กรุงเทพมหานคร' : `จ.${prov.name_th}`;
+        return {
+          value: `province:${prov.code}`,
+          label: `${labelPrefix}${labelName}`,
+          sublabel: cnt
+            ? `🛵 ไรเดอร์ ${cnt.riders} • 🏪 ร้านค้า ${cnt.shops} • ${prov.name_en}`
+            : `${isUnlocked ? 'เปิดให้บริการ • ' : ''}${prov.districts.length} อำเภอ • ${prov.name_en}`,
+        };
+      });
+
+    return [
+      {
+        value: 'all_thailand',
+        label: '🇹🇭 ทั้งประเทศ (ครบ 77 จังหวัด)',
+        sublabel: `ไรเดอร์ออนไลน์ ${allOnline}/${allScopedRiders.length} • ร้านเปิด ${allOpen}/${allScopedShops.length}`,
+      },
+      {
+        value: 'unlocked_zones',
+        label: '🟢 โซนเปิดให้บริการปัจจุบัน',
+        sublabel: `พื้นที่เปิดบริการจริง (${unlockedDistrictCodes.length} อำเภอ)`,
+      },
+      ...regionItems,
+      ...provinceItems,
+    ];
+  }, [allScopedRiders, allScopedShops, unlockedDistrictCodes]);
+
+  const mapDistrictScopeOptions = useMemo(() => {
+    if (!selectedProvinceForMap) return [];
+    const isBkk = selectedProvinceForMap.code === '10';
+    const provTitle = isBkk ? 'กรุงเทพมหานคร' : `จ.${selectedProvinceForMap.name_th}`;
+    const distPrefix = isBkk ? 'เขต' : 'อ.';
+    return [
+      {
+        value: `province:${selectedProvinceForMap.code}`,
+        label: `📍 ทั้ง${provTitle} (${selectedProvinceForMap.districts.length} อำเภอ/เขต)`,
+        sublabel: 'แสดงทุกโซนในจังหวัดนี้',
+      },
+      ...selectedProvinceForMap.districts.map((d) => ({
+        value: `district:${d.code}`,
+        label: `${d.linked_zone_id ? '⭐ ' : ''}${distPrefix}${d.name_th}`,
+        sublabel: d.name_en || provTitle,
+      })),
+    ];
+  }, [selectedProvinceForMap]);
 
   const handleHomePress = () => {
     scrollRef.current?.scrollTo({ y: 0, animated: true });
@@ -442,10 +606,160 @@ export default function AdminDashboardScreen() {
   }, [isNotSuperAdmin]);
 
   useEffect(() => {
-    if (showMapModal && !isNotSuperAdmin) {
-      loadDashboard();
+    const unsubZones = OperationalZoneService.subscribe((cfg) => {
+      if (Array.isArray(cfg?.unlocked_districts)) {
+        setUnlockedDistrictCodes(cfg.unlocked_districts);
+      }
+    });
+    return () => {
+      unsubZones();
+    };
+  }, []);
+
+  const refreshFleetLive = React.useCallback(
+    async (manualRefreshTiles = false) => {
+      if (fleetRefreshInFlightRef.current) return;
+      fleetRefreshInFlightRef.current = true;
+      if (manualRefreshTiles) setSyncingFleetLive(true);
+      try {
+        const activeAdmin =
+          adminAccess || (await AdminManagementService.resolveAdminByUserProfile(profile));
+        if (!activeAdmin || activeAdmin.sub_role === 'investor') return;
+        const effectiveZoneFilter =
+          activeAdmin.sub_role === 'super_admin'
+            ? await SuperAdminZoneFilterService.getFilter()
+            : null;
+        const hasZoneFilter = Boolean(effectiveZoneFilter && effectiveZoneFilter.mode !== 'all');
+        const [rawRidersList, rawShopsList] = await Promise.all([
+          FleetService.getOnlineRiders(),
+          FleetService.getPartnerShops(),
+        ]);
+        const scopedRiders = rawRidersList.filter((r) =>
+          isLocationInAdminScope(activeAdmin, { address: r.location_name, lat: r.lat, lng: r.lng })
+        );
+        const scopedShops = rawShopsList.filter((s) =>
+          isLocationInAdminScope(activeAdmin, { address: s.address, lat: s.lat, lng: s.lng })
+        );
+        setAllScopedRiders(scopedRiders);
+        setAllScopedShops(scopedShops);
+        const zoneRiders = hasZoneFilter
+          ? scopedRiders.filter((r) =>
+              doesLocationMatchZoneFilter(effectiveZoneFilter, {
+                address: r.location_name,
+                lat: r.lat,
+                lng: r.lng,
+              })
+            )
+          : scopedRiders;
+        const zoneShops = hasZoneFilter
+          ? scopedShops.filter((s) =>
+              doesLocationMatchZoneFilter(effectiveZoneFilter, {
+                address: s.address,
+                lat: s.lat,
+                lng: s.lng,
+              })
+            )
+          : scopedShops;
+        setRiders(zoneRiders);
+        setShops(zoneShops);
+        const nowStr =
+          new Date().toLocaleTimeString('th-TH', {
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+          }) + ' น.';
+        setLastFleetSyncText(nowStr);
+        if (manualRefreshTiles) {
+          fleetMapRef.current?.postMessage?.({ type: 'REFRESH_GOOGLE_TILES' });
+        }
+      } catch (err) {
+        console.warn('Live fleet refresh note:', err);
+      } finally {
+        fleetRefreshInFlightRef.current = false;
+        if (manualRefreshTiles) setSyncingFleetLive(false);
+      }
+    },
+    [adminAccess, profile]
+  );
+
+  useEffect(() => {
+    const wasOpen = prevShowMapModalRef.current;
+    prevShowMapModalRef.current = showMapModal;
+    if (showMapModal && !wasOpen && !isNotSuperAdmin) {
+      let initScope = 'all_thailand';
+      if (zoneFilter.mode === 'district' && zoneFilter.district_code) {
+        initScope = `district:${zoneFilter.district_code}`;
+      } else if (zoneFilter.mode === 'province' && zoneFilter.province_code) {
+        initScope = `province:${zoneFilter.province_code}`;
+      } else if (
+        adminAccess?.sub_role !== 'super_admin' &&
+        adminAccess?.area_scope?.province_codes?.length === 1
+      ) {
+        initScope = `province:${adminAccess.area_scope.province_codes[0]}`;
+      }
+      const initVp = resolveFleetMapScopeViewport(initScope, unlockedDistrictCodes);
+      const initRiders = allScopedRiders.filter((r) =>
+        doesLocationMatchFleetMapScope(
+          initScope,
+          { address: r.location_name, lat: r.lat, lng: r.lng },
+          unlockedDistrictCodes
+        )
+      );
+      const initShops = allScopedShops.filter((s) =>
+        doesLocationMatchFleetMapScope(
+          initScope,
+          { address: s.address, lat: s.lat, lng: s.lng },
+          unlockedDistrictCodes
+        )
+      );
+      mapOpenInitRef.current = {
+        riders: initRiders,
+        shops: initShops,
+        tab: mapTab,
+        viewport: initVp,
+      };
+      setMapScopeKey(initScope);
+      setFocusTarget(null);
+      setMapHtmlSessionKey((k) => k + 1);
+      void OperationalZoneService.getConfig().then((cfg) => {
+        if (Array.isArray(cfg?.unlocked_districts)) {
+          setUnlockedDistrictCodes(cfg.unlocked_districts);
+        }
+      });
+      void refreshFleetLive(false);
     }
   }, [showMapModal, isNotSuperAdmin]);
+
+  useEffect(() => {
+    if (!showMapModal || isNotSuperAdmin) return;
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleLive = () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        debounceTimer = null;
+        void refreshFleetLive(false);
+      }, 600);
+    };
+    const channel = supabase
+      .channel('admin-live-fleet-gps')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'rider_profiles' }, scheduleLive)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'merchant_profiles' },
+        scheduleLive
+      )
+      .subscribe();
+    const interval = setInterval(() => {
+      if (AppState.currentState === 'active') {
+        void refreshFleetLive(false);
+      }
+    }, 15000);
+    return () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      clearInterval(interval);
+      supabase.removeChannel(channel);
+    };
+  }, [showMapModal, isNotSuperAdmin, refreshFleetLive]);
 
   const loadDashboard = async () => {
     if (adminAccess?.sub_role === 'investor') {
@@ -581,19 +895,42 @@ export default function AdminDashboardScreen() {
       const yearTax = Number(((yearGross * 7) / 100).toFixed(2));
       const yearNet = Number((yearGross - yearTax).toFixed(2));
 
-      // 2. Load live fleet riders and partner shops (enforces admin area scope + Super Admin zone filter)
+      // 2. Load live fleet riders and partner shops (store admin-scoped nationwide list + dashboard zone-filtered list)
       const [rawRidersList, rawShopsList] = await Promise.all([
         FleetService.getOnlineRiders(),
         FleetService.getPartnerShops(),
       ]);
-      const ridersList = rawRidersList.filter((r) =>
+      const adminScopedRiders = rawRidersList.filter((r) =>
+        isLocationInAdminScope(activeAdmin, {
+          address: r.location_name,
+          lat: r.lat,
+          lng: r.lng,
+        })
+      );
+      const adminScopedShops = rawShopsList.filter((s) =>
+        isLocationInAdminScope(activeAdmin, {
+          address: s.address,
+          lat: s.lat,
+          lng: s.lng,
+        })
+      );
+      setAllScopedRiders(adminScopedRiders);
+      setAllScopedShops(adminScopedShops);
+      setLastFleetSyncText(
+        new Date().toLocaleTimeString('th-TH', {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        }) + ' น.'
+      );
+      const ridersList = adminScopedRiders.filter((r) =>
         matchesAdminAndZoneScope({
           address: r.location_name,
           lat: r.lat,
           lng: r.lng,
         })
       );
-      const shopsList = rawShopsList.filter((s) =>
+      const shopsList = adminScopedShops.filter((s) =>
         matchesAdminAndZoneScope({
           address: s.address,
           lat: s.lat,
@@ -869,24 +1206,22 @@ export default function AdminDashboardScreen() {
   const handleTabChange = (newTab: 'riders' | 'shops' | 'all') => {
     setMapTab(newTab);
     setFocusTarget(null);
+    fleetMapRef.current?.postMessage?.({
+      type: 'SET_TAB_FILTER',
+      tab: newTab,
+      fit: false,
+    });
+  };
 
-    if (Platform.OS === 'web' && typeof window !== 'undefined') {
-      try {
-        const iframe = document.getElementById('fleet-map-iframe') as HTMLIFrameElement;
-        if (iframe && iframe.contentWindow) {
-          iframe.contentWindow.postMessage(
-            {
-              type: 'SET_TAB_FILTER',
-              tab: newTab,
-              fit: true,
-            },
-            '*'
-          );
-        }
-      } catch (e) {
-        console.warn('postMessage tab filter error:', e);
-      }
-    }
+  const handleSelectMapScope = (nextScopeKey: string) => {
+    setMapScopeKey(nextScopeKey);
+    setFocusTarget(null);
+    const vp = resolveFleetMapScopeViewport(nextScopeKey, unlockedDistrictCodes);
+    fleetMapRef.current?.postMessage?.({
+      type: 'SET_VIEWPORT_BOUNDS',
+      ...vp,
+      forceFullBounds: nextScopeKey === 'all_thailand',
+    });
   };
 
   const openMapForRiders = () => {
@@ -951,72 +1286,62 @@ export default function AdminDashboardScreen() {
   const handleFocusRider = (rider: FleetRider) => {
     setSelectedRider(rider);
     setFocusTarget({ type: 'rider', id: rider.id, zoom: 16 });
-
-    // Send postMessage to Leaflet iframe for instant smooth flyTo + popup
-    if (Platform.OS === 'web' && typeof window !== 'undefined') {
-      const sendPost = () => {
-        try {
-          const iframe = document.getElementById('fleet-map-iframe') as HTMLIFrameElement;
-          if (iframe && iframe.contentWindow) {
-            iframe.contentWindow.postMessage(
-              {
-                type: 'FOCUS_MARKER',
-                targetType: 'rider',
-                targetId: rider.id,
-                zoom: 16,
-              },
-              '*'
-            );
-          }
-        } catch (e) {
-          console.warn('postMessage to map iframe error:', e);
-        }
-      };
-      sendPost();
-      setTimeout(sendPost, 150);
-    }
-
-    // Scroll up smoothly so the admin sees the map focused
+    const sendFocus = () => {
+      fleetMapRef.current?.postMessage?.({
+        type: 'FOCUS_MARKER',
+        targetType: 'rider',
+        targetId: rider.id,
+        zoom: 16,
+      });
+    };
+    sendFocus();
+    setTimeout(sendFocus, 150);
     modalScrollRef.current?.scrollTo({ y: 0, animated: true });
   };
 
   const handleFocusShop = (shop: FleetShop) => {
     setSelectedShop(shop);
     setFocusTarget({ type: 'shop', id: shop.id, zoom: 16 });
-
-    if (Platform.OS === 'web' && typeof window !== 'undefined') {
-      const sendPost = () => {
-        try {
-          const iframe = document.getElementById('fleet-map-iframe') as HTMLIFrameElement;
-          if (iframe && iframe.contentWindow) {
-            iframe.contentWindow.postMessage(
-              {
-                type: 'FOCUS_MARKER',
-                targetType: 'shop',
-                targetId: shop.id,
-                zoom: 16,
-              },
-              '*'
-            );
-          }
-        } catch (e) {
-          console.warn('postMessage to map iframe error:', e);
-        }
-      };
-      sendPost();
-      setTimeout(sendPost, 150);
-    }
-
+    const sendFocus = () => {
+      fleetMapRef.current?.postMessage?.({
+        type: 'FOCUS_MARKER',
+        targetType: 'shop',
+        targetId: shop.id,
+        zoom: 16,
+      });
+    };
+    sendFocus();
+    setTimeout(sendFocus, 150);
     modalScrollRef.current?.scrollTo({ y: 0, animated: true });
   };
 
   const fleetMapRef = React.useRef<any>(null);
 
+  useEffect(() => {
+    if (!showMapModal) return;
+    fleetMapRef.current?.postMessage?.({
+      type: 'UPDATE_FLEET_DATA',
+      riders: mapRiders,
+      shops: mapShops,
+    });
+  }, [showMapModal, mapRiders, mapShops]);
+
+  useEffect(() => {
+    if (!showMapModal) return;
+    fleetMapRef.current?.postMessage?.({
+      type: 'SET_VIEWPORT_BOUNDS',
+      ...activeMapViewport,
+      forceFullBounds: mapScopeKey === 'all_thailand',
+    });
+  }, [showMapModal, mapScopeKey, activeMapViewport]);
+
   const handleFleetMapMessage = React.useCallback(
     (msgData: any) => {
       if (!msgData || typeof msgData !== 'object') return;
       if (msgData.type === 'OPEN_MESSAGE' && msgData.riderId) {
-        const targetRider = riders.find((r) => r.id === msgData.riderId);
+        const targetRider =
+          allScopedRiders.find((r) => r.id === msgData.riderId) ||
+          riders.find((r) => r.id === msgData.riderId);
         if (targetRider) {
           handleOpenMessageModal(targetRider);
         }
@@ -1024,9 +1349,14 @@ export default function AdminDashboardScreen() {
         void callPhoneNumber(msgData.phone, msgData.name || 'ร้านค้าพาร์ทเนอร์');
       } else if (msgData.type === 'MAP_READY') {
         fleetMapRef.current?.postMessage?.({
+          type: 'UPDATE_FLEET_DATA',
+          riders: mapRiders,
+          shops: mapShops,
+        });
+        fleetMapRef.current?.postMessage?.({
           type: 'SET_TAB_FILTER',
           tab: mapTab,
-          fit: !focusTarget,
+          fit: false,
         });
         if (focusTarget) {
           fleetMapRef.current?.postMessage?.({
@@ -1035,10 +1365,16 @@ export default function AdminDashboardScreen() {
             targetId: focusTarget.id,
             zoom: focusTarget.zoom || 16,
           });
+        } else {
+          fleetMapRef.current?.postMessage?.({
+            type: 'SET_VIEWPORT_BOUNDS',
+            ...activeMapViewport,
+            forceFullBounds: mapScopeKey === 'all_thailand',
+          });
         }
       }
     },
-    [riders, focusTarget, mapTab]
+    [allScopedRiders, riders, mapRiders, mapShops, focusTarget, mapTab, activeMapViewport, mapScopeKey]
   );
 
   const activeLat =
@@ -1046,46 +1382,43 @@ export default function AdminDashboardScreen() {
       ? selectedShop.lat
       : focusTarget?.type === 'rider' && selectedRider
       ? selectedRider.lat
-      : mapTab === 'shops' && selectedShop
-      ? selectedShop.lat
-      : selectedRider
-      ? selectedRider.lat
-      : riders[0]?.lat || 16.9688;
+      : activeMapViewport.centerLat;
 
   const activeLng =
     focusTarget?.type === 'shop' && selectedShop
       ? selectedShop.lng
       : focusTarget?.type === 'rider' && selectedRider
       ? selectedRider.lng
-      : mapTab === 'shops' && selectedShop
-      ? selectedShop.lng
-      : selectedRider
-      ? selectedRider.lng
-      : riders[0]?.lng || 103.2185;
+      : activeMapViewport.centerLng;
 
   const activeTitle =
     focusTarget?.type === 'shop' && selectedShop
       ? selectedShop.name
       : focusTarget?.type === 'rider' && selectedRider
       ? selectedRider.name
-      : mapTab === 'shops' && selectedShop
-      ? selectedShop.name
-      : selectedRider
-      ? selectedRider.name
-      : 'ตำแหน่งกองยานพาหนะ Dumri';
+      : activeMapViewport.label;
 
   const multiMarkerHtml = useMemo(() => {
-    const centerLat = riders[0]?.lat || 16.9688;
-    const centerLng = riders[0]?.lng || 103.2185;
+    const snap = mapOpenInitRef.current;
+    const initR = snap ? snap.riders : mapRiders;
+    const initS = snap ? snap.shops : mapShops;
+    const initVp = snap ? snap.viewport : activeMapViewport;
+    const initTab = snap ? snap.tab : mapTab;
     return FleetService.generateMultiMarkerMapHtml(
-      riders,
-      shops,
-      centerLat,
-      centerLng,
+      initR,
+      initS,
+      initVp.centerLat,
+      initVp.centerLng,
       null,
-      mapTab
+      initTab,
+      {
+        zoom: initVp.zoom,
+        bounds: initVp.bounds,
+        scopeKey: initVp.scopeKey,
+        scopeLabel: initVp.label,
+      }
     );
-  }, [riders, shops, mapTab]);
+  }, [mapHtmlSessionKey]);
 
   const handleOpenSetLocation = (item: FleetRider | FleetShop, type: 'rider' | 'shop') => {
     if (!canManageAdmins) {
@@ -1128,13 +1461,12 @@ export default function AdminDashboardScreen() {
         await FleetService.updateShopLocation(targetItem.id, latNum, lngNum, customLocName.trim());
       }
 
-      // Reload fleet
+      // Reload fleet (refresh both admin-scoped nationwide list & dashboard zone-filtered list)
+      await refreshFleetLive(false);
       const [newRiders, newShops] = await Promise.all([
         FleetService.getOnlineRiders(),
         FleetService.getPartnerShops(),
       ]);
-      setRiders(newRiders);
-      setShops(newShops);
 
       // Keep selected references up to date
       if (targetType === 'rider') {
@@ -1740,6 +2072,105 @@ export default function AdminDashboardScreen() {
             </View>
           </View>
 
+          {/* Zone / Province / Nationwide Selector & Google Live Sync Bar */}
+          <View style={styles.mapScopeBar}>
+            <View style={styles.mapScopeQuickRow}>
+              <TouchableOpacity
+                style={[
+                  styles.mapScopeQuickBtn,
+                  mapScopeKey === 'all_thailand' && styles.mapScopeQuickBtnActive,
+                ]}
+                onPress={() => handleSelectMapScope('all_thailand')}
+                activeOpacity={0.8}
+              >
+                <Text
+                  style={[
+                    styles.mapScopeQuickText,
+                    mapScopeKey === 'all_thailand' && styles.mapScopeQuickTextActive,
+                  ]}
+                  numberOfLines={1}
+                >
+                  🇹🇭 ทั้งประเทศ
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[
+                  styles.mapScopeQuickBtn,
+                  mapScopeKey === 'unlocked_zones' && styles.mapScopeQuickBtnActive,
+                ]}
+                onPress={() => handleSelectMapScope('unlocked_zones')}
+                activeOpacity={0.8}
+              >
+                <Text
+                  style={[
+                    styles.mapScopeQuickText,
+                    mapScopeKey === 'unlocked_zones' && styles.mapScopeQuickTextActive,
+                  ]}
+                  numberOfLines={1}
+                >
+                  🟢 โซนเปิดบริการ
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.mapScopeQuickBtn}
+                onPress={() => {
+                  setFocusTarget(null);
+                  fleetMapRef.current?.postMessage?.({
+                    type: 'SET_VIEWPORT_BOUNDS',
+                    ...activeMapViewport,
+                    fitMarkersOnly: true,
+                    forceFullBounds: false,
+                  });
+                }}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.mapScopeQuickText} numberOfLines={1}>
+                  🎯 พอดีหมุด
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.mapScopeQuickBtn, styles.mapScopeSyncBtn]}
+                onPress={() => void refreshFleetLive(true)}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.mapScopeSyncText} numberOfLines={1}>
+                  {syncingFleetLive ? '⏳ ซิงก์...' : '🔄 ซิงก์สด'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            <View style={{ gap: 6, marginTop: 6 }}>
+              <CompactSelectDropdown
+                inlineMode={true}
+                value={
+                  selectedProvinceForMap && mapScopeKey.startsWith('district:')
+                    ? `province:${selectedProvinceForMap.code}`
+                    : mapScopeKey
+                }
+                options={mapPrimaryScopeOptions}
+                onSelect={(val) => handleSelectMapScope(String(val))}
+                title="เลือกพื้นที่ดูแผนที่ (ทั้งประเทศ / ภาค / 77 จังหวัด)"
+                placeholder="เลือกพื้นที่ / จังหวัด..."
+                buttonStyle={{ paddingVertical: 8, paddingHorizontal: 10 }}
+              />
+              {selectedProvinceForMap && mapDistrictScopeOptions.length > 0 && (
+                <CompactSelectDropdown
+                  inlineMode={true}
+                  value={mapScopeKey}
+                  options={mapDistrictScopeOptions}
+                  onSelect={(val) => handleSelectMapScope(String(val))}
+                  title={`เลือกโซนอำเภอใน${selectedProvinceForMap.code === '10' ? 'กรุงเทพมหานคร' : `จ.${selectedProvinceForMap.name_th}`}`}
+                  placeholder="ทุกอำเภอในจังหวัด..."
+                  buttonStyle={{ paddingVertical: 7, paddingHorizontal: 10 }}
+                />
+              )}
+            </View>
+            <Text style={styles.mapScopeSyncHint} numberOfLines={1}>
+              {`📍 ${activeMapViewport.label} • เชื่อม Google Maps ภาษาไทย & จราจรสด`}
+              {lastFleetSyncText ? ` • อัปเดต ${lastFleetSyncText}` : ''}
+            </Text>
+          </View>
+
           {/* Map Tabs (All / Riders / Shops) */}
           <View style={styles.tabContainer}>
             <TouchableOpacity
@@ -1747,7 +2178,7 @@ export default function AdminDashboardScreen() {
               onPress={() => handleTabChange('riders')}
             >
               <Text style={[styles.tabText, mapTab === 'riders' && styles.tabTextActive]}>
-                🛵 ไรเดอร์ ({onlineRidersCount}/{riders.length})
+                🛵 ไรเดอร์ ({mapOnlineRidersCount}/{mapRiders.length})
               </Text>
             </TouchableOpacity>
             <TouchableOpacity
@@ -1755,7 +2186,7 @@ export default function AdminDashboardScreen() {
               onPress={() => handleTabChange('shops')}
             >
               <Text style={[styles.tabText, mapTab === 'shops' && styles.tabTextActive]}>
-                🏪 ร้านค้า ({openShopsCount}/{shops.length})
+                🏪 ร้านค้า ({mapOpenShopsCount}/{mapShops.length})
               </Text>
             </TouchableOpacity>
             <TouchableOpacity
@@ -1763,7 +2194,7 @@ export default function AdminDashboardScreen() {
               onPress={() => handleTabChange('all')}
             >
               <Text style={[styles.tabText, mapTab === 'all' && styles.tabTextActive]}>
-                🌐 ทั้งหมด ({onlineRidersCount + openShopsCount}/{riders.length + shops.length})
+                🌐 ทั้งหมด ({mapOnlineRidersCount + mapOpenShopsCount}/{mapRiders.length + mapShops.length})
               </Text>
             </TouchableOpacity>
           </View>
@@ -1779,10 +2210,10 @@ export default function AdminDashboardScreen() {
             >
               <Text style={[styles.viewModeText, mapViewMode === 'multi' && styles.viewModeTextActive]}>
                 {mapTab === 'riders'
-                  ? `🛵 แผนที่ Google สดเฉพาะไรเดอร์ (${onlineRidersCount}/${riders.length} คันออนไลน์)`
+                  ? `🛵 Google สดไรเดอร์ (${mapOnlineRidersCount}/${mapRiders.length})`
                   : mapTab === 'shops'
-                  ? `🏪 แผนที่ Google สดเฉพาะร้านค้า (${openShopsCount}/${shops.length} ร้านเปิดอยู่)`
-                  : `🌐 แผนที่ Google สดรวมทุกคน (${onlineRidersCount + openShopsCount}/${riders.length + shops.length} ออนไลน์)`}
+                  ? `🏪 Google สดร้านค้า (${mapOpenShopsCount}/${mapShops.length})`
+                  : `🌐 Google สดรวม (${mapOnlineRidersCount + mapOpenShopsCount}/${mapRiders.length + mapShops.length})`}
               </Text>
             </TouchableOpacity>
             <TouchableOpacity
@@ -1806,23 +2237,19 @@ export default function AdminDashboardScreen() {
                       {focusTarget
                         ? `📍 กำลังชี้พิกัด: ${activeTitle}`
                         : mapViewMode === 'multi'
-                        ? mapTab === 'riders'
-                          ? `🛵 แผนที่พิกัดสดเฉพาะไรเดอร์ (${onlineRidersCount}/${riders.length} คัน)`
-                          : mapTab === 'shops'
-                          ? `🏪 แผนที่พิกัดสดเฉพาะร้านค้า (${openShopsCount}/${shops.length} ร้านเปิดอยู่)`
-                          : `🌐 แผนที่พิกัดสดรวมทุกคน (${onlineRidersCount + openShopsCount}/${riders.length + shops.length} ออนไลน์)`
+                        ? `${activeMapViewport.label} • ${
+                            mapTab === 'riders'
+                              ? `ไรเดอร์ ${mapOnlineRidersCount}/${mapRiders.length}`
+                              : mapTab === 'shops'
+                              ? `ร้านค้า ${mapOpenShopsCount}/${mapShops.length}`
+                              : `รวม ${mapOnlineRidersCount + mapOpenShopsCount}/${mapRiders.length + mapShops.length}`
+                          }`
                         : activeTitle}
                     </Text>
-                    <Text style={styles.mapCoordsText}>
+                    <Text style={styles.mapCoordsText} numberOfLines={1}>
                       {focusTarget
-                        ? `พิกัด GPS: ${activeLat.toFixed(4)}, ${activeLng.toFixed(4)} (ซูมเจาะจงระดับ 16)`
-                        : mapViewMode === 'multi'
-                        ? mapTab === 'riders'
-                          ? `แสดงเฉพาะตำแหน่งไรเดอร์ ${onlineRidersCount} คันที่ออนไลน์อยู่บน Google Maps`
-                          : mapTab === 'shops'
-                          ? `แสดงตำแหน่งร้านค้าพาร์ทเนอร์ (เปิดอยู่ ${openShopsCount}/${shops.length} ร้าน)`
-                          : `ออนไลน์ในแมพจริงบน Google พร้อมเรดาร์สัญญาณสด (กด "ชี้พิกัด" เพื่อซูมเจาะจง)`
-                        : `พิกัด GPS: ${activeLat.toFixed(4)}, ${activeLng.toFixed(4)}`}
+                        ? `พิกัด GPS: ${activeLat.toFixed(5)}, ${activeLng.toFixed(5)} (ซูมระดับ 16)`
+                        : `ขอบเขตแผนที่ Google Maps (ซูม ${activeMapViewport.zoom}) • แตะหมุดเพื่อดูรายละเอียดสด`}
                     </Text>
                   </View>
                 </View>
@@ -1833,24 +2260,27 @@ export default function AdminDashboardScreen() {
                       style={styles.resetFocusBtn}
                       onPress={() => {
                         setFocusTarget(null);
-                        if (Platform.OS === 'web' && typeof window !== 'undefined') {
-                          const iframe = document.getElementById('fleet-map-iframe') as HTMLIFrameElement;
-                          iframe?.contentWindow?.postMessage({ type: 'FIT_ALL_BOUNDS' }, '*');
-                        }
+                        fleetMapRef.current?.postMessage?.({
+                          type: 'SET_VIEWPORT_BOUNDS',
+                          ...activeMapViewport,
+                          forceFullBounds: mapScopeKey === 'all_thailand',
+                        });
                       }}
                       activeOpacity={0.8}
                     >
-                      <Text style={styles.resetFocusText}>🌐 รวมทุกคน</Text>
+                      <Text style={styles.resetFocusText}>🌐 รวมพื้นที่</Text>
                     </TouchableOpacity>
                   )}
                   <TouchableOpacity
                     style={styles.openExternalMapBtn}
                     onPress={() =>
-                      FleetService.openInGoogleMaps(
-                        focusTarget ? activeLat : (mapViewMode === 'multi' ? (riders[0]?.lat || 16.9688) : activeLat),
-                        focusTarget ? activeLng : (mapViewMode === 'multi' ? (riders[0]?.lng || 103.2185) : activeLng),
-                        focusTarget ? activeTitle : (mapViewMode === 'multi' ? 'Dumri Live Fleet Center' : activeTitle)
-                      )
+                      focusTarget
+                        ? FleetService.openInGoogleMaps(activeLat, activeLng, activeTitle)
+                        : FleetService.openAreaInGoogleMaps(
+                            activeMapViewport.centerLat,
+                            activeMapViewport.centerLng,
+                            activeMapViewport.zoom
+                          )
                     }
                     activeOpacity={0.8}
                   >
@@ -1866,13 +2296,13 @@ export default function AdminDashboardScreen() {
                   title="All Fleet Markers Map"
                   html={multiMarkerHtml}
                   onMessage={handleFleetMapMessage}
-                  style={{ width: '100%', height: 340, borderRadius: 12, overflow: 'hidden' }}
+                  style={{ width: '100%', height: 360, borderRadius: 12, overflow: 'hidden' }}
                 />
               ) : (
                 <DumriMapWebView
                   title="Google Maps Fleet View"
-                  uri={`https://maps.google.com/maps?q=${activeLat},${activeLng}&z=16&output=embed`}
-                  style={{ width: '100%', height: 340, borderRadius: 12, overflow: 'hidden' }}
+                  uri={`https://maps.google.com/maps?q=${focusTarget ? `${activeLat},${activeLng}` : `${activeMapViewport.centerLat},${activeMapViewport.centerLng}`}&ll=${focusTarget ? `${activeLat},${activeLng}` : `${activeMapViewport.centerLat},${activeMapViewport.centerLng}`}&z=${focusTarget ? 16 : activeMapViewport.zoom}&hl=th&gl=TH&t=h&output=embed`}
+                  style={{ width: '100%', height: 360, borderRadius: 12, overflow: 'hidden' }}
                 />
               )}
             </View>
@@ -1881,11 +2311,24 @@ export default function AdminDashboardScreen() {
             {(mapTab === 'riders' || mapTab === 'all') && (
               <View style={styles.fleetListSection}>
                 <View style={styles.listSectionHeader}>
-                  <Text style={styles.listSectionTitle}>🛵 รายชื่อไรเดอร์ในระบบ ({onlineRidersCount}/{riders.length} ออนไลน์)</Text>
+                  <Text style={styles.listSectionTitle}>
+                    🛵 ไรเดอร์ในพื้นที่ {activeMapViewport.label} ({mapOnlineRidersCount}/{mapRiders.length} ออนไลน์)
+                  </Text>
                   <Text style={styles.listSectionHint}>คลิกเลือกเพื่อดูพิกัดสด หรือกดส่งข้อความ</Text>
                 </View>
 
-                {riders.map((r) => {
+                {mapRiders.length === 0 && (
+                  <View style={styles.mapEmptyStateCard}>
+                    <Text style={styles.mapEmptyStateTitle}>
+                      ยังไม่มีไรเดอร์ในพื้นที่ {activeMapViewport.label}
+                    </Text>
+                    <Text style={styles.mapEmptyStateSub}>
+                      แผนที่ Google Maps ด้านบนแสดงขอบเขตพื้นที่ปัจจุบันของโซนนี้แล้ว กดเลือก &quot;ทั้งประเทศ&quot; เพื่อดูไรเดอร์ทั้งหมด
+                    </Text>
+                  </View>
+                )}
+
+                {mapRiders.map((r) => {
                   const isSelected = selectedRider?.id === r.id;
                   const isOffline = r.status === 'offline';
                   const isFocused = focusTarget?.type === 'rider' && focusTarget.id === r.id;
@@ -2007,11 +2450,24 @@ export default function AdminDashboardScreen() {
             {(mapTab === 'shops' || mapTab === 'all') && (
               <View style={styles.fleetListSection}>
                 <View style={styles.listSectionHeader}>
-                  <Text style={styles.listSectionTitle}>🏪 ร้านค้าพาร์ทเนอร์ในระบบ ({openShopsCount}/{shops.length} เปิดร้าน)</Text>
+                  <Text style={styles.listSectionTitle}>
+                    🏪 ร้านค้าพาร์ทเนอร์ในพื้นที่ {activeMapViewport.label} ({mapOpenShopsCount}/{mapShops.length} เปิดร้าน)
+                  </Text>
                   <Text style={styles.listSectionHint}>คลิกเลือกเพื่อดูพิกัดร้านบนแผนที่</Text>
                 </View>
 
-                {shops.map((s) => {
+                {mapShops.length === 0 && (
+                  <View style={styles.mapEmptyStateCard}>
+                    <Text style={styles.mapEmptyStateTitle}>
+                      ยังไม่มีร้านค้าพาร์ทเนอร์ในพื้นที่ {activeMapViewport.label}
+                    </Text>
+                    <Text style={styles.mapEmptyStateSub}>
+                      แผนที่ Google Maps ด้านบนแสดงขอบเขตพื้นที่ปัจจุบันของโซนนี้แล้ว กดเลือก &quot;ทั้งประเทศ&quot; เพื่อดูร้านค้าทั้งหมด
+                    </Text>
+                  </View>
+                )}
+
+                {mapShops.map((s) => {
                   const isSelected = selectedShop?.id === s.id;
                   const isFocused = focusTarget?.type === 'shop' && focusTarget.id === s.id;
                   const isClosed = !s.is_open;
@@ -4638,6 +5094,77 @@ const styles = StyleSheet.create({
   viewModeTextActive: {
     color: '#B45309',
     fontWeight: '800',
+  },
+  mapScopeBar: {
+    backgroundColor: '#F8FAFC',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+  },
+  mapScopeQuickRow: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  mapScopeQuickBtn: {
+    flex: 1,
+    paddingVertical: 6,
+    paddingHorizontal: 6,
+    borderRadius: 8,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mapScopeQuickBtnActive: {
+    backgroundColor: '#0F172A',
+    borderColor: '#0F172A',
+  },
+  mapScopeQuickText: {
+    fontSize: 11,
+    color: '#334155',
+    ...makeFontStyle('800', 'thai'),
+  },
+  mapScopeQuickTextActive: {
+    color: '#FACC15',
+  },
+  mapScopeSyncBtn: {
+    backgroundColor: '#ECFDF5',
+    borderColor: '#6EE7B7',
+  },
+  mapScopeSyncText: {
+    fontSize: 11,
+    color: '#047857',
+    ...makeFontStyle('800', 'thai'),
+  },
+  mapScopeSyncHint: {
+    marginTop: 5,
+    fontSize: 11,
+    color: '#475569',
+    ...makeFontStyle('600', 'thai'),
+  },
+  mapEmptyStateCard: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 12,
+    padding: 16,
+    alignItems: 'center',
+    marginBottom: 10,
+  },
+  mapEmptyStateTitle: {
+    fontSize: 13.5,
+    color: '#0F172A',
+    textAlign: 'center',
+    ...makeFontStyle('800', 'thai'),
+  },
+  mapEmptyStateSub: {
+    fontSize: 11.5,
+    color: '#64748B',
+    marginTop: 4,
+    textAlign: 'center',
+    ...makeFontStyle('500', 'thai'),
   },
   actionBtnSetLoc: {
     backgroundColor: '#DBEAFE',

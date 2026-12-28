@@ -9808,3 +9808,249 @@ export function formatResolvedThaiAreaLabel(input: LocationMatchInput): string {
     : '';
   return [distPart, provPart].filter(Boolean).join(' ');
 }
+
+export const THAILAND_NATIONWIDE_BOUNDS: [[number, number], [number, number]] = [
+  [5.61, 97.34],
+  [20.46, 105.64],
+];
+
+export const THAILAND_NATIONWIDE_CENTER = { lat: 13.2, lng: 101.2, zoom: 6 };
+
+export interface FleetMapViewportSpec {
+  scopeKey: string;
+  mode: 'all_thailand' | 'unlocked_zones' | 'region' | 'province' | 'district';
+  label: string;
+  centerLat: number;
+  centerLng: number;
+  zoom: number;
+  bounds: [[number, number], [number, number]] | null;
+  provinceCode?: string | null;
+  districtCode?: string | null;
+  regionId?: string | null;
+}
+
+function normalizeFleetDistrictCodes(codes?: string[]): string[] {
+  const raw = Array.isArray(codes) && codes.length > 0 ? codes : ['4611', '4109'];
+  return Array.from(
+    new Set(
+      raw
+        .map((c) => String(c || '').trim())
+        .filter(Boolean)
+        .map((c) => (c === '4610' ? '4611' : c === '4119' ? '4109' : c))
+    )
+  );
+}
+
+function computeDistrictsBounds(
+  districts: DistrictEntry[],
+  pad: number
+): { centerLat: number; centerLng: number; bounds: [[number, number], [number, number]] } | null {
+  const valid = districts.filter(
+    (d) => Number.isFinite(d.lat) && Number.isFinite(d.lng) && !(d.lat === 0 && d.lng === 0)
+  );
+  if (valid.length === 0) return null;
+  let minLat = valid[0].lat;
+  let maxLat = valid[0].lat;
+  let minLng = valid[0].lng;
+  let maxLng = valid[0].lng;
+  for (let i = 1; i < valid.length; i += 1) {
+    const d = valid[i];
+    if (d.lat < minLat) minLat = d.lat;
+    if (d.lat > maxLat) maxLat = d.lat;
+    if (d.lng < minLng) minLng = d.lng;
+    if (d.lng > maxLng) maxLng = d.lng;
+  }
+  return {
+    centerLat: Number(((minLat + maxLat) / 2).toFixed(5)),
+    centerLng: Number(((minLng + maxLng) / 2).toFixed(5)),
+    bounds: [
+      [Number((minLat - pad).toFixed(5)), Number((minLng - pad).toFixed(5))],
+      [Number((maxLat + pad).toFixed(5)), Number((maxLng + pad).toFixed(5))],
+    ],
+  };
+}
+
+export function resolveFleetMapScopeViewport(
+  scopeKey: string,
+  unlockedDistrictCodes?: string[]
+): FleetMapViewportSpec {
+  const key = String(scopeKey || 'all_thailand').trim();
+
+  if (!key || key === 'all_thailand') {
+    return {
+      scopeKey: 'all_thailand',
+      mode: 'all_thailand',
+      label: 'ทั้งประเทศ (77 จังหวัด)',
+      centerLat: THAILAND_NATIONWIDE_CENTER.lat,
+      centerLng: THAILAND_NATIONWIDE_CENTER.lng,
+      zoom: THAILAND_NATIONWIDE_CENTER.zoom,
+      bounds: THAILAND_NATIONWIDE_BOUNDS,
+    };
+  }
+
+  if (key === 'unlocked_zones') {
+    const codes = normalizeFleetDistrictCodes(unlockedDistrictCodes);
+    const matched = codes
+      .map((c) => getDistrictByCode(c))
+      .filter((d): d is DistrictEntry => Boolean(d));
+    const box = computeDistrictsBounds(matched, 0.08);
+    return {
+      scopeKey: 'unlocked_zones',
+      mode: 'unlocked_zones',
+      label: 'โซนเปิดให้บริการปัจจุบัน',
+      centerLat: box ? box.centerLat : 17.063,
+      centerLng: box ? box.centerLng : 103.1346,
+      zoom: 10,
+      bounds: box ? box.bounds : [[16.86, 102.94], [17.27, 103.33]],
+    };
+  }
+
+  if (key.startsWith('region:')) {
+    const regionId = key.slice('region:'.length);
+    const reg = getRegionById(regionId);
+    if (reg) {
+      const provs = getProvincesByRegion(regionId);
+      const dists = provs.flatMap((p) => p.districts);
+      const box = computeDistrictsBounds(dists, 0.14);
+      return {
+        scopeKey: `region:${reg.id}`,
+        mode: 'region',
+        label: `${reg.icon} ${reg.name_th}`,
+        centerLat: box ? box.centerLat : THAILAND_NATIONWIDE_CENTER.lat,
+        centerLng: box ? box.centerLng : THAILAND_NATIONWIDE_CENTER.lng,
+        zoom: 7,
+        bounds: box ? box.bounds : THAILAND_NATIONWIDE_BOUNDS,
+        regionId: reg.id,
+      };
+    }
+  }
+
+  if (key.startsWith('province:')) {
+    const provinceCode = key.slice('province:'.length);
+    const prov = getProvinceByCode(provinceCode);
+    if (prov) {
+      const box = computeDistrictsBounds(prov.districts, 0.08);
+      const label = prov.code === '10' ? 'กรุงเทพมหานคร' : `จ.${prov.name_th}`;
+      return {
+        scopeKey: `province:${prov.code}`,
+        mode: 'province',
+        label,
+        centerLat: box ? box.centerLat : THAILAND_NATIONWIDE_CENTER.lat,
+        centerLng: box ? box.centerLng : THAILAND_NATIONWIDE_CENTER.lng,
+        zoom: 10,
+        bounds: box ? box.bounds : THAILAND_NATIONWIDE_BOUNDS,
+        provinceCode: prov.code,
+      };
+    }
+  }
+
+  if (key.startsWith('district:')) {
+    const districtCode = key.slice('district:'.length);
+    const dist = getDistrictByCode(districtCode);
+    if (dist) {
+      const prov = getProvinceByCode(dist.province_code);
+      const box = computeDistrictsBounds([dist], 0.045);
+      const prefix = prov?.code === '10' ? 'เขต' : 'อ.';
+      const label = `${prefix}${dist.name_th}${prov ? ` (${prov.name_th})` : ''}`;
+      return {
+        scopeKey: `district:${dist.code}`,
+        mode: 'district',
+        label,
+        centerLat: box ? box.centerLat : dist.lat,
+        centerLng: box ? box.centerLng : dist.lng,
+        zoom: 13,
+        bounds: box ? box.bounds : null,
+        provinceCode: dist.province_code,
+        districtCode: dist.code,
+      };
+    }
+  }
+
+  return {
+    scopeKey: 'all_thailand',
+    mode: 'all_thailand',
+    label: 'ทั้งประเทศ (77 จังหวัด)',
+    centerLat: THAILAND_NATIONWIDE_CENTER.lat,
+    centerLng: THAILAND_NATIONWIDE_CENTER.lng,
+    zoom: THAILAND_NATIONWIDE_CENTER.zoom,
+    bounds: THAILAND_NATIONWIDE_BOUNDS,
+  };
+}
+
+export function doesLocationMatchFleetMapScope(
+  scopeKey: string,
+  location: LocationMatchInput,
+  unlockedDistrictCodes?: string[]
+): boolean {
+  const key = String(scopeKey || 'all_thailand').trim();
+  if (!key || key === 'all_thailand') return true;
+
+  if (key === 'unlocked_zones') {
+    const codes = normalizeFleetDistrictCodes(unlockedDistrictCodes);
+    const codeSet = new Set(codes);
+    const geo = resolveGeographyFromInput(location);
+    if (geo.district_code && codeSet.has(geo.district_code)) {
+      return true;
+    }
+    if (
+      typeof location.lat === 'number' &&
+      typeof location.lng === 'number' &&
+      Number.isFinite(location.lat) &&
+      Number.isFinite(location.lng) &&
+      !(location.lat === 0 && location.lng === 0)
+    ) {
+      for (const code of codes) {
+        const d = getDistrictByCode(code);
+        if (!d) continue;
+        const dSq = Math.pow(location.lat - d.lat, 2) + Math.pow(location.lng - d.lng, 2);
+        if (dSq <= 0.065) return true;
+      }
+    }
+    return false;
+  }
+
+  if (key.startsWith('region:')) {
+    const regionId = key.slice('region:'.length);
+    const reg = getRegionById(regionId);
+    if (!reg) return false;
+    const geo = resolveGeographyFromInput(location);
+    return Boolean(geo.province_code && reg.province_codes.includes(geo.province_code));
+  }
+
+  if (key.startsWith('province:')) {
+    const provinceCode = key.slice('province:'.length);
+    const prov = getProvinceByCode(provinceCode);
+    if (!prov) return false;
+    return doesLocationMatchZoneFilter(
+      {
+        mode: 'province',
+        province_code: prov.code,
+        province_name: prov.name_th,
+        label: prov.name_th,
+      },
+      location
+    );
+  }
+
+  if (key.startsWith('district:')) {
+    const districtCode = key.slice('district:'.length);
+    const dist = getDistrictByCode(districtCode);
+    if (!dist) return false;
+    const prov = getProvinceByCode(dist.province_code);
+    if (!prov) return false;
+    return doesLocationMatchZoneFilter(
+      {
+        mode: 'district',
+        province_code: prov.code,
+        province_name: prov.name_th,
+        district_code: dist.code,
+        district_name: dist.name_th,
+        zone_id: dist.linked_zone_id ?? null,
+        label: dist.name_th,
+      },
+      location
+    );
+  }
+
+  return true;
+}

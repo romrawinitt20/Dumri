@@ -123,6 +123,9 @@ export const FleetService = {
         zone?: string | null;
         is_online?: boolean | null;
         is_verified?: boolean | null;
+        last_lat?: number | null;
+        last_lng?: number | null;
+        last_location_at?: string | null;
         users?:
           | { id?: number; full_name?: string | null; phone?: string | null; status?: string | null }
           | Array<{ id?: number; full_name?: string | null; phone?: string | null; status?: string | null }>
@@ -131,18 +134,22 @@ export const FleetService = {
 
       const joinRes = await supabase
         .from('rider_profiles')
-        .select('user_id, vehicle_plate, vehicle_type, zone, is_online, is_verified, users!rider_profiles_user_id_fkey(id, full_name, phone, status)')
+        .select(
+          'user_id, vehicle_plate, vehicle_type, zone, is_online, is_verified, last_lat, last_lng, last_location_at, users!rider_profiles_user_id_fkey(id, full_name, phone, status)'
+        )
         .eq('is_verified', true)
-        .limit(200);
+        .limit(1000);
 
       if (!joinRes.error && Array.isArray(joinRes.data)) {
         rows = joinRes.data as any[];
       } else {
         const rpRes = await supabase
           .from('rider_profiles')
-          .select('user_id, vehicle_plate, vehicle_type, zone, is_online, is_verified')
+          .select(
+            'user_id, vehicle_plate, vehicle_type, zone, is_online, is_verified, last_lat, last_lng, last_location_at'
+          )
           .eq('is_verified', true)
-          .limit(200);
+          .limit(1000);
         if (rpRes.error || !Array.isArray(rpRes.data) || rpRes.data.length === 0) {
           return [];
         }
@@ -175,18 +182,26 @@ export const FleetService = {
       }
 
       const riderIds = rows.map((r) => Number(r.user_id)).filter((id) => Number.isFinite(id) && id > 0);
+      const missingLocRiderIds = rows
+        .filter((r) => {
+          const la = Number(r.last_lat);
+          const ln = Number(r.last_lng);
+          return !Number.isFinite(la) || !Number.isFinite(ln) || (la === 0 && ln === 0);
+        })
+        .map((r) => Number(r.user_id))
+        .filter((id) => Number.isFinite(id) && id > 0);
 
-      // Load latest live GPS coordinates and active orders for these riders from Supabase
+      // Load fallback GPS only for riders missing trigger-synced last_lat/last_lng, plus active food & laundry orders
       const latestLocMap = new Map<number, { lat: number; lng: number; recorded_at?: string | null }>();
       const activeOrderMap = new Map<number, string>();
 
       try {
-        const [locRes, ordRes] = await Promise.all([
-          riderIds.length > 0
+        const [locRes, ordRes, laundryOrdRes] = await Promise.all([
+          missingLocRiderIds.length > 0
             ? supabase
                 .from('rider_locations')
                 .select('rider_id, lat, lng, recorded_at')
-                .in('rider_id', riderIds)
+                .in('rider_id', missingLocRiderIds)
                 .order('recorded_at', { ascending: false })
                 .limit(300)
             : Promise.resolve({ data: [], error: null }),
@@ -196,6 +211,13 @@ export const FleetService = {
                 .select('id, order_no, rider_id, status')
                 .in('rider_id', riderIds)
                 .not('status', 'in', '(delivered,cancelled,merchant_rejected)')
+                .limit(300)
+            : Promise.resolve({ data: [], error: null }),
+          riderIds.length > 0
+            ? supabase
+                .from('laundry_orders')
+                .select('id, order_no, leg1_rider_id, leg2_rider_id, status')
+                .not('status', 'in', '(completed,cancelled)')
                 .limit(200)
             : Promise.resolve({ data: [], error: null }),
         ]);
@@ -221,6 +243,20 @@ export const FleetService = {
             }
           }
         }
+
+        if (!laundryOrdRes.error && Array.isArray(laundryOrdRes.data)) {
+          for (const lo of laundryOrdRes.data as any[]) {
+            const label = `Laundry #${lo.order_no || lo.id}`;
+            const r1 = Number(lo.leg1_rider_id);
+            const r2 = Number(lo.leg2_rider_id);
+            if (r1 && riderIds.includes(r1) && !activeOrderMap.has(r1)) {
+              activeOrderMap.set(r1, label);
+            }
+            if (r2 && riderIds.includes(r2) && !activeOrderMap.has(r2)) {
+              activeOrderMap.set(r2, label);
+            }
+          }
+        }
       } catch {}
 
       let customRiders: Record<number, { lat: number; lng: number; location_name?: string }> = {};
@@ -242,19 +278,29 @@ export const FleetService = {
           ? 'delivering'
           : 'available';
 
+        const cachedLat = Number(row.last_lat);
+        const cachedLng = Number(row.last_lng);
+        const hasCachedCoords =
+          Number.isFinite(cachedLat) && Number.isFinite(cachedLng) && !(cachedLat === 0 && cachedLng === 0);
+
         const lat = customLoc && Number.isFinite(Number(customLoc.lat))
           ? Number(customLoc.lat)
+          : hasCachedCoords
+          ? cachedLat
           : latestLoc
           ? latestLoc.lat
           : 0;
         const lng = customLoc && Number.isFinite(Number(customLoc.lng))
           ? Number(customLoc.lng)
+          : hasCachedCoords
+          ? cachedLng
           : latestLoc
           ? latestLoc.lng
           : 0;
 
-        const lastUpdated = latestLoc?.recorded_at
-          ? new Date(latestLoc.recorded_at).toLocaleTimeString('th-TH', {
+        const recordedAt = (hasCachedCoords && row.last_location_at) || latestLoc?.recorded_at || null;
+        const lastUpdated = recordedAt
+          ? new Date(recordedAt).toLocaleTimeString('th-TH', {
               hour: '2-digit',
               minute: '2-digit',
               second: '2-digit',
@@ -304,11 +350,11 @@ export const FleetService = {
     try {
       const [foodRes, laundryRes] = await Promise.all([
         supabase.rpc('fn_list_public_merchants', {
-          p_limit: 200,
+          p_limit: 500,
           p_only_open: false,
         }),
         supabase.rpc('fn_list_public_laundry_providers', {
-          p_limit: 100,
+          p_limit: 200,
           p_only_open: false,
         }),
       ]);
@@ -512,7 +558,13 @@ export const FleetService = {
     centerLat: number,
     centerLng: number,
     focusTarget?: { type: 'rider' | 'shop'; id: number; zoom?: number } | null,
-    initialTab: 'all' | 'riders' | 'shops' = 'riders'
+    initialTab: 'all' | 'riders' | 'shops' = 'riders',
+    initialViewport?: {
+      zoom?: number;
+      bounds?: [[number, number], [number, number]] | null;
+      scopeKey?: string;
+      scopeLabel?: string;
+    } | null
   ): string {
     const safeJson = (v: unknown) =>
       JSON.stringify(v)
@@ -524,8 +576,12 @@ export const FleetService = {
     const shopsJson = safeJson(shops);
     const focusTargetJson = safeJson(focusTarget || null);
     const initialTabJson = safeJson(initialTab || 'riders');
+    const initialViewportJson = safeJson(initialViewport || null);
     const safeCenterLat = Number.isFinite(centerLat) ? centerLat : DEFAULT_LAUNCH_CENTER_LAT;
     const safeCenterLng = Number.isFinite(centerLng) ? centerLng : DEFAULT_LAUNCH_CENTER_LNG;
+    const initialZoom = Number.isFinite(Number(initialViewport?.zoom))
+      ? Math.max(5, Math.min(18, Math.round(Number(initialViewport?.zoom))))
+      : 14;
 
     return `<!DOCTYPE html>
 <html>
@@ -561,7 +617,7 @@ export const FleetService = {
       right: 10px;
       z-index: 1000;
       display: flex;
-      gap: 6px;
+      gap: 4px;
       background: rgba(18, 18, 20, 0.92);
       padding: 4px;
       border-radius: 8px;
@@ -572,17 +628,44 @@ export const FleetService = {
       background: #27272A;
       color: #D4D4D8;
       border: none;
-      padding: 6px 10px;
+      padding: 5px 8px;
       border-radius: 6px;
-      font-size: 11px;
+      font-size: 10.5px;
       font-weight: 700;
       cursor: pointer;
       transition: all 0.2s;
+      white-space: nowrap;
     }
     .layer-btn.active {
       background: #FACC15;
       color: #000;
       font-weight: 900;
+    }
+    .scope-status-pill {
+      position: absolute;
+      top: 52px;
+      left: 10px;
+      z-index: 990;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      background: rgba(15, 23, 42, 0.92);
+      color: #FFFFFF;
+      border: 1px solid rgba(250, 204, 21, 0.45);
+      border-radius: 999px;
+      padding: 4px 10px;
+      font-size: 10.5px;
+      font-weight: 800;
+      max-width: calc(100% - 20px);
+      pointer-events: none;
+      box-shadow: 0 3px 10px rgba(0,0,0,0.45);
+    }
+    .scope-live-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #22C55E;
+      flex-shrink: 0;
     }
 
     /* Live Online Radar & Marker Styling */
@@ -809,10 +892,15 @@ export const FleetService = {
 <body>
   <div id="map"></div>
 
-  <!-- Layer Switcher (Google Roadmap / Google Satellite) -->
+  <!-- Layer Switcher (Google Roadmap / Live Traffic / Satellite) -->
   <div class="layer-controls">
-    <button id="btn-roadmap" class="layer-btn active" onclick="switchLayer('roadmap')">🗺️ Google แผนที่ถนน</button>
-    <button id="btn-satellite" class="layer-btn" onclick="switchLayer('satellite')">🛰️ Google ดาวเทียม</button>
+    <button id="btn-roadmap" class="layer-btn active" onclick="switchLayer('roadmap')">🗺️ Google ถนน</button>
+    <button id="btn-traffic" class="layer-btn" onclick="switchLayer('traffic')">🚦 จราจรสด</button>
+    <button id="btn-satellite" class="layer-btn" onclick="switchLayer('satellite')">🛰️ ดาวเทียม</button>
+  </div>
+  <div id="scope-status-pill" class="scope-status-pill">
+    <span class="scope-live-dot"></span>
+    <span id="scope-status-text">Google Maps สด</span>
   </div>
 
   <script>
@@ -827,17 +915,44 @@ export const FleetService = {
     function safeTel(val) {
       return String(val == null ? '' : val).replace(/[^0-9+]/g, '');
     }
+    function sendToHost(payload) {
+      try {
+        if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+          window.ReactNativeWebView.postMessage(JSON.stringify(payload));
+        } else if (window.parent) {
+          window.parent.postMessage(payload, '*');
+        }
+      } catch (e) {}
+    }
 
     var riders = ${ridersJson};
     var shops = ${shopsJson};
     var centerLat = ${safeCenterLat};
     var centerLng = ${safeCenterLng};
+    var initialZoom = ${initialZoom};
     var initialFocus = ${focusTargetJson};
     var initialTab = ${initialTabJson};
+    var currentViewport = ${initialViewportJson} || {
+      scopeKey: 'all_thailand',
+      scopeLabel: 'ทั้งประเทศ (77 จังหวัด)',
+      bounds: null,
+      zoom: initialZoom,
+      centerLat: centerLat,
+      centerLng: centerLng
+    };
+    var focusedKey = initialFocus ? (initialFocus.type + '_' + initialFocus.id) : null;
 
-    var map = L.map('map', { zoomControl: true }).setView([centerLat, centerLng], 14);
+    var map = L.map('map', { zoomControl: true }).setView([centerLat, centerLng], initialZoom);
 
-    // Invalidate size once DOM layout is settled inside iframe
+    function updateScopePill() {
+      var el = document.getElementById('scope-status-text');
+      if (!el) return;
+      var lbl = (currentViewport && currentViewport.scopeLabel) ? currentViewport.scopeLabel : 'ทั้งประเทศ (77 จังหวัด)';
+      el.textContent = lbl + ' • Google Maps สด';
+    }
+    updateScopePill();
+
+    // Invalidate size once DOM layout is settled inside WebView/iframe
     setTimeout(function() {
       try { map.invalidateSize(); } catch (e) {}
     }, 200);
@@ -845,180 +960,299 @@ export const FleetService = {
       try { map.invalidateSize(); } catch (e) {}
     });
 
-    // Genuine Google Maps Tile Layers
-    var googleRoadmap = L.tileLayer('https://mt{s}.google.com/vt/lyrs=m&x={x}&y={y}&z={z}', {
+    // Live Up-to-Date Google Maps Thailand Tile Layers (Thai labels, Retina 2x, Live Traffic)
+    var tileBucket = Math.floor(Date.now() / (60 * 60 * 1000));
+    var trafficBucket = Math.floor(Date.now() / 60000);
+
+    function buildGoogleUrl(lyrs, bucket) {
+      return 'https://mt{s}.google.com/vt/lyrs=' + lyrs + '&hl=th&gl=TH&scale=2&x={x}&y={y}&z={z}&ts=' + bucket;
+    }
+
+    var googleRoadmap = L.tileLayer(buildGoogleUrl('m', tileBucket), {
       maxZoom: 20,
       subdomains: ['0', '1', '2', '3'],
       attribution: '© Google Maps'
     });
 
-    var googleSatellite = L.tileLayer('https://mt{s}.google.com/vt/lyrs=y&x={x}&y={y}&z={z}', {
+    var googleTraffic = L.tileLayer(buildGoogleUrl('m,traffic', trafficBucket), {
+      maxZoom: 20,
+      subdomains: ['0', '1', '2', '3'],
+      attribution: '© Google Maps Traffic'
+    });
+
+    var googleSatellite = L.tileLayer(buildGoogleUrl('y', tileBucket), {
       maxZoom: 20,
       subdomains: ['0', '1', '2', '3'],
       attribution: '© Google Maps Satellite'
     });
 
-    // Default to Google Maps Roadmap
+    var allTileLayers = {
+      roadmap: googleRoadmap,
+      traffic: googleTraffic,
+      satellite: googleSatellite
+    };
+
     googleRoadmap.addTo(map);
-    var currentLayer = googleRoadmap;
+    var activeLayerKey = 'roadmap';
 
     function switchLayer(type) {
-      if (type === 'roadmap') {
-        map.removeLayer(googleSatellite);
-        map.addLayer(googleRoadmap);
-        currentLayer = googleRoadmap;
-        document.getElementById('btn-roadmap').classList.add('active');
-        document.getElementById('btn-satellite').classList.remove('active');
-      } else {
-        map.removeLayer(googleRoadmap);
-        map.addLayer(googleSatellite);
-        currentLayer = googleSatellite;
-        document.getElementById('btn-satellite').classList.add('active');
-        document.getElementById('btn-roadmap').classList.remove('active');
+      var target = allTileLayers[type] || googleRoadmap;
+      ['roadmap', 'traffic', 'satellite'].forEach(function(k) {
+        if (k === type) {
+          if (!map.hasLayer(allTileLayers[k])) map.addLayer(allTileLayers[k]);
+        } else if (map.hasLayer(allTileLayers[k])) {
+          map.removeLayer(allTileLayers[k]);
+        }
+        var btn = document.getElementById('btn-' + k);
+        if (btn) {
+          if (k === type) btn.classList.add('active');
+          else btn.classList.remove('active');
+        }
+      });
+      activeLayerKey = type;
+      if (type === 'traffic') {
+        trafficBucket = Math.floor(Date.now() / 60000);
+        target.setUrl(buildGoogleUrl('m,traffic', trafficBucket));
       }
     }
+
+    function refreshGoogleTiles() {
+      tileBucket = Math.floor(Date.now() / 60000);
+      trafficBucket = tileBucket;
+      googleRoadmap.setUrl(buildGoogleUrl('m', tileBucket));
+      googleTraffic.setUrl(buildGoogleUrl('m,traffic', trafficBucket));
+      googleSatellite.setUrl(buildGoogleUrl('y', tileBucket));
+      try { map.invalidateSize(); } catch (e) {}
+    }
+
+    setInterval(function() {
+      var nextBucket = Math.floor(Date.now() / 60000);
+      if (nextBucket !== trafficBucket) {
+        trafficBucket = nextBucket;
+        if (activeLayerKey === 'traffic') {
+          googleTraffic.setUrl(buildGoogleUrl('m,traffic', trafficBucket));
+        }
+      }
+    }, 60000);
 
     var riderMarkers = [];
     var shopMarkers = [];
     var markerMap = {};
     var coordMap = {};
-
-    // Build Live Online Rider Markers
-    riders.forEach(function(r) {
-      var rLat = Number(r.lat);
-      var rLng = Number(r.lng);
-      if (!isFinite(rLat) || !isFinite(rLng) || (rLat === 0 && rLng === 0)) return;
-      var rId = Number(r.id) || 0;
-      var isOffline = r.status === 'offline';
-      var isDelivering = r.status === 'delivering';
-      var radarCls = isOffline ? '' : (isDelivering ? 'radar-yellow' : 'radar-green');
-      var pinCls = isOffline ? 'pin-rider-offline' : (isDelivering ? 'pin-rider-delivering' : 'pin-rider-avail');
-      var safeName = escapeHtml(r.name || 'ไรเดอร์');
-      var shortName = escapeHtml(String(r.name || 'ไรเดอร์').split(' ')[0]);
-      var safeLoc = escapeHtml(r.location_name || '-');
-      var safePlate = escapeHtml(r.plate || '-');
-      var safePhone = escapeHtml(r.phone || '-');
-      var safeBatt = Number.isFinite(Number(r.battery)) ? Math.round(Number(r.battery)) : 0;
-      var safeSpeed = Number.isFinite(Number(r.speed_kmh)) ? Math.round(Number(r.speed_kmh)) : 0;
-
-      var iconHtml =
-        '<div class="custom-marker-wrapper" id="marker-wrapper-rider-' + rId + '">' +
-          (!isOffline ? '<div class="radar-pulse ' + radarCls + '"></div>' : '') +
-          '<div class="pin-circle ' + pinCls + '">🛵</div>' +
-          '<div class="pin-label-pill">' +
-            '<span class="' + (isOffline ? 'offline-indicator' : 'online-indicator') + '"></span>' +
-            '<span>' + shortName + (isOffline ? ' (ปิดรับงาน)' : '') + '</span>' +
-          '</div>' +
-        '</div>';
-
-      var icon = L.divIcon({
-        className: 'rider-marker-container',
-        html: iconHtml,
-        iconSize: [60, 52],
-        iconAnchor: [30, 20]
-      });
-
-      var m = L.marker([rLat, rLng], { icon: icon });
-
-      var popupHtml =
-        '<div class="popup-container">' +
-          '<div class="popup-header">' +
-            '<span class="popup-title">🛵 ' + safeName + '</span>' +
-            '<span class="popup-badge ' + (isOffline ? 'badge-grey' : r.status === 'available' ? 'badge-green' : 'badge-yellow') + '">' +
-              (isOffline ? '🔴 ปิดรับงาน (ปิดแชร์พิกัด)' : r.status === 'available' ? '🟢 ออนไลน์พร้อมวิ่ง' : '⚡ กำลังส่ง') +
-            '</span>' +
-          '</div>' +
-          '<div class="popup-row">📍 <b>จุดประจำการ:</b> ' + safeLoc + '</div>' +
-          '<div class="popup-row">🌐 <b>พิกัด Google:</b> ' + (isOffline ? 'ปิดการแชร์พิกัด' : rLat.toFixed(4) + ', ' + rLng.toFixed(4)) + '</div>' +
-          (isOffline
-            ? '<div class="popup-sub" style="color: #F87171; margin-top: 6px;">🛑 ไรเดอร์ปิดรับงานแล้ว ระบบหยุดการติดตามตำแหน่งเรียลไทม์</div>'
-            : '<div class="popup-row">🔋 <b>แบตเตอรี่:</b> ' + safeBatt + '% | ⚡ <b>ความเร็ว:</b> ' + safeSpeed + ' กม./ชม.</div>' +
-              '<div class="popup-sub">ทะเบียน: ' + safePlate + ' • โทร: ' + safePhone + ' • อัปเดตพิกัดสดทุก 5 นาที</div>') +
-          '<button type="button" class="popup-action-btn popup-msg-btn" data-rider-id="' + rId + '">' +
-            '💬 ส่งข้อความวิทยุสื่อสารหาไรเดอร์' +
-          '</button>' +
-          '<a href="https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(rLat + ',' + rLng) + '" target="_blank" rel="noopener noreferrer" class="popup-gmap-btn">' +
-            '🗺️ เปิดดูบน Google Maps เต็มจอ ↗' +
-          '</a>' +
-        '</div>';
-
-      m.bindPopup(popupHtml, { minWidth: 230 });
-      riderMarkers.push(m);
-      markerMap['rider_' + rId] = m;
-      coordMap['rider_' + rId] = [rLat, rLng];
-    });
-
-    // Build Live Partner Shop Markers
-    shops.forEach(function(s) {
-      var sLat = Number(s.lat);
-      var sLng = Number(s.lng);
-      if (!isFinite(sLat) || !isFinite(sLng) || (sLat === 0 && sLng === 0)) return;
-      var sId = Number(s.id) || 0;
-      var safeShopName = escapeHtml(s.name || 'ร้านค้า');
-      var safeShopShort = escapeHtml(String(s.name || 'ร้านค้า').split(' ')[0]);
-      var safeCategory = escapeHtml(s.category || 'ร้านอาหาร');
-      var safeRating = escapeHtml(s.rating != null ? s.rating : '-');
-      var safeAddress = escapeHtml(s.address || '-');
-      var safeActiveOrders = Number.isFinite(Number(s.active_orders)) ? Math.round(Number(s.active_orders)) : 0;
-      var safeShopPhoneText = escapeHtml(s.phone || '-');
-      var telHref = safeTel(s.phone);
-      var isShopOpen = s.is_open !== false;
-
-      var iconHtml =
-        '<div class="custom-marker-wrapper" id="marker-wrapper-shop-' + sId + '">' +
-          '<div class="pin-circle ' + (isShopOpen ? 'pin-shop' : 'pin-shop-closed') + '">🏪</div>' +
-          '<div class="pin-label-pill">' +
-            '<span class="' + (isShopOpen ? 'online-indicator' : 'offline-indicator') + '"></span>' +
-            '<span>' + safeShopShort + (isShopOpen ? '' : ' (ปิดร้าน)') + '</span>' +
-          '</div>' +
-        '</div>';
-
-      var icon = L.divIcon({
-        className: 'shop-marker-container',
-        html: iconHtml,
-        iconSize: [60, 52],
-        iconAnchor: [30, 20]
-      });
-
-      var m = L.marker([sLat, sLng], { icon: icon });
-
-      var popupHtml =
-        '<div class="popup-container">' +
-          '<div class="popup-header">' +
-            '<span class="popup-title">🏪 ' + safeShopName + '</span>' +
-            '<span class="popup-badge ' + (isShopOpen ? 'badge-green' : 'badge-red') + '">' +
-              (isShopOpen ? '🟢 เปิดร้านค้า' : '🔴 ปิดร้าน') +
-            '</span>' +
-          '</div>' +
-          '<div class="popup-row">🍽️ <b>หมวดหมู่:</b> ' + safeCategory + ' | <span style="color: #FACC15;">★</span> ' + safeRating + '</div>' +
-          '<div class="popup-row">📍 <b>ที่อยู่:</b> ' + safeAddress + '</div>' +
-          '<div class="popup-row">🌐 <b>พิกัด Google:</b> ' + sLat.toFixed(4) + ', ' + sLng.toFixed(4) + '</div>' +
-          (isShopOpen
-            ? ''
-            : '<div class="popup-sub" style="color: #F87171; margin-top: 4px;">🛑 ร้านค้าปิดรับออเดอร์อยู่ในขณะนี้</div>') +
-          '<div class="popup-sub">📦 ออเดอร์กำลังทำ: ' + safeActiveOrders + ' รายการ • โทร: ' + safeShopPhoneText + '</div>' +
-          (telHref
-            ? '<button type="button" class="popup-action-btn popup-call-btn" data-phone="' + escapeHtml(telHref) + '" data-name="' + safeShopName + '">' +
-                '📞 โทรหาร้านค้า (' + safeShopPhoneText + ')' +
-              '</button>'
-            : '') +
-          '<a href="https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(sLat + ',' + sLng) + '" target="_blank" rel="noopener noreferrer" class="popup-gmap-btn">' +
-            '🗺️ เปิดดูบน Google Maps เต็มจอ ↗' +
-          '</a>' +
-        '</div>';
-
-      m.bindPopup(popupHtml, { minWidth: 230 });
-      shopMarkers.push(m);
-      markerMap['shop_' + sId] = m;
-      coordMap['shop_' + sId] = [sLat, sLng];
-    });
-
-    var riderLayerGroup = L.featureGroup(riderMarkers);
-    var shopLayerGroup = L.featureGroup(shopMarkers);
+    var riderLayerGroup = L.featureGroup();
+    var shopLayerGroup = L.featureGroup();
     var currentTab = initialTab || 'riders';
+
+    function rebuildMarkers(nextRiders, nextShops) {
+      riders = Array.isArray(nextRiders) ? nextRiders : [];
+      shops = Array.isArray(nextShops) ? nextShops : [];
+      riderLayerGroup.clearLayers();
+      shopLayerGroup.clearLayers();
+      riderMarkers = [];
+      shopMarkers = [];
+      markerMap = {};
+      coordMap = {};
+
+      // Build Live Online Rider Markers
+      riders.forEach(function(r) {
+        var rLat = Number(r.lat);
+        var rLng = Number(r.lng);
+        if (!isFinite(rLat) || !isFinite(rLng) || (rLat === 0 && rLng === 0)) return;
+        var rId = Number(r.id) || 0;
+        var isOffline = r.status === 'offline';
+        var isDelivering = r.status === 'delivering';
+        var radarCls = isOffline ? '' : (isDelivering ? 'radar-yellow' : 'radar-green');
+        var pinCls = isOffline ? 'pin-rider-offline' : (isDelivering ? 'pin-rider-delivering' : 'pin-rider-avail');
+        var safeName = escapeHtml(r.name || 'ไรเดอร์');
+        var shortName = escapeHtml(String(r.name || 'ไรเดอร์').split(' ')[0]);
+        var safeLoc = escapeHtml(r.location_name || '-');
+        var safePlate = escapeHtml(r.plate || '-');
+        var safePhone = escapeHtml(r.phone || '-');
+        var safeUpdated = escapeHtml(r.last_updated || '-');
+        var safeBatt = Number.isFinite(Number(r.battery)) ? Math.round(Number(r.battery)) : 0;
+        var safeSpeed = Number.isFinite(Number(r.speed_kmh)) ? Math.round(Number(r.speed_kmh)) : 0;
+
+        var iconHtml =
+          '<div class="custom-marker-wrapper" id="marker-wrapper-rider-' + rId + '">' +
+            (!isOffline ? '<div class="radar-pulse ' + radarCls + '"></div>' : '') +
+            '<div class="pin-circle ' + pinCls + '">🛵</div>' +
+            '<div class="pin-label-pill">' +
+              '<span class="' + (isOffline ? 'offline-indicator' : 'online-indicator') + '"></span>' +
+              '<span>' + shortName + (isOffline ? ' (ปิดรับงาน)' : '') + '</span>' +
+            '</div>' +
+          '</div>';
+
+        var icon = L.divIcon({
+          className: 'rider-marker-container',
+          html: iconHtml,
+          iconSize: [60, 52],
+          iconAnchor: [30, 20]
+        });
+
+        var m = L.marker([rLat, rLng], { icon: icon });
+
+        var popupHtml =
+          '<div class="popup-container">' +
+            '<div class="popup-header">' +
+              '<span class="popup-title">🛵 ' + safeName + '</span>' +
+              '<span class="popup-badge ' + (isOffline ? 'badge-grey' : r.status === 'available' ? 'badge-green' : 'badge-yellow') + '">' +
+                (isOffline ? '🔴 ปิดรับงาน (ปิดแชร์พิกัด)' : r.status === 'available' ? '🟢 ออนไลน์พร้อมวิ่ง' : '⚡ กำลังส่ง') +
+              '</span>' +
+            '</div>' +
+            '<div class="popup-row">📍 <b>จุดประจำการ:</b> ' + safeLoc + '</div>' +
+            '<div class="popup-row">🌐 <b>พิกัด Google:</b> ' + (isOffline ? 'ปิดการแชร์พิกัด' : rLat.toFixed(5) + ', ' + rLng.toFixed(5)) + '</div>' +
+            (isOffline
+              ? '<div class="popup-sub" style="color: #F87171; margin-top: 6px;">🛑 ไรเดอร์ปิดรับงานแล้ว • ล่าสุด ' + safeUpdated + '</div>'
+              : '<div class="popup-row">🔋 <b>แบตเตอรี่:</b> ' + safeBatt + '% | ⚡ <b>ความเร็ว:</b> ' + safeSpeed + ' กม./ชม.</div>' +
+                '<div class="popup-sub">ทะเบียน: ' + safePlate + ' • โทร: ' + safePhone + ' • อัปเดต ' + safeUpdated + '</div>') +
+            '<button type="button" class="popup-action-btn popup-msg-btn" data-rider-id="' + rId + '">' +
+              '💬 ส่งข้อความวิทยุสื่อสารหาไรเดอร์' +
+            '</button>' +
+            '<a href="https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(rLat + ',' + rLng) + '" target="_blank" rel="noopener noreferrer" class="popup-gmap-btn">' +
+              '🗺️ เปิดดูบน Google Maps เต็มจอ ↗' +
+            '</a>' +
+          '</div>';
+
+        m.bindPopup(popupHtml, { minWidth: 230 });
+        riderMarkers.push(m);
+        riderLayerGroup.addLayer(m);
+        markerMap['rider_' + rId] = m;
+        coordMap['rider_' + rId] = [rLat, rLng];
+      });
+
+      // Build Live Partner Shop Markers
+      shops.forEach(function(s) {
+        var sLat = Number(s.lat);
+        var sLng = Number(s.lng);
+        if (!isFinite(sLat) || !isFinite(sLng) || (sLat === 0 && sLng === 0)) return;
+        var sId = Number(s.id) || 0;
+        var safeShopName = escapeHtml(s.name || 'ร้านค้า');
+        var safeShopShort = escapeHtml(String(s.name || 'ร้านค้า').split(' ')[0]);
+        var safeCategory = escapeHtml(s.category || 'ร้านอาหาร');
+        var safeRating = escapeHtml(s.rating != null ? s.rating : '-');
+        var safeAddress = escapeHtml(s.address || '-');
+        var safeActiveOrders = Number.isFinite(Number(s.active_orders)) ? Math.round(Number(s.active_orders)) : 0;
+        var safeShopPhoneText = escapeHtml(s.phone || '-');
+        var telHref = safeTel(s.phone);
+        var isShopOpen = s.is_open !== false;
+
+        var iconHtml =
+          '<div class="custom-marker-wrapper" id="marker-wrapper-shop-' + sId + '">' +
+            '<div class="pin-circle ' + (isShopOpen ? 'pin-shop' : 'pin-shop-closed') + '">🏪</div>' +
+            '<div class="pin-label-pill">' +
+              '<span class="' + (isShopOpen ? 'online-indicator' : 'offline-indicator') + '"></span>' +
+              '<span>' + safeShopShort + (isShopOpen ? '' : ' (ปิดร้าน)') + '</span>' +
+            '</div>' +
+          '</div>';
+
+        var icon = L.divIcon({
+          className: 'shop-marker-container',
+          html: iconHtml,
+          iconSize: [60, 52],
+          iconAnchor: [30, 20]
+        });
+
+        var m = L.marker([sLat, sLng], { icon: icon });
+
+        var popupHtml =
+          '<div class="popup-container">' +
+            '<div class="popup-header">' +
+              '<span class="popup-title">🏪 ' + safeShopName + '</span>' +
+              '<span class="popup-badge ' + (isShopOpen ? 'badge-green' : 'badge-red') + '">' +
+                (isShopOpen ? '🟢 เปิดร้านค้า' : '🔴 ปิดร้าน') +
+              '</span>' +
+            '</div>' +
+            '<div class="popup-row">🍽️ <b>หมวดหมู่:</b> ' + safeCategory + ' | <span style="color: #FACC15;">★</span> ' + safeRating + '</div>' +
+            '<div class="popup-row">📍 <b>ที่อยู่:</b> ' + safeAddress + '</div>' +
+            '<div class="popup-row">🌐 <b>พิกัด Google:</b> ' + sLat.toFixed(5) + ', ' + sLng.toFixed(5) + '</div>' +
+            (isShopOpen
+              ? ''
+              : '<div class="popup-sub" style="color: #F87171; margin-top: 4px;">🛑 ร้านค้าปิดรับออเดอร์อยู่ในขณะนี้</div>') +
+            '<div class="popup-sub">📦 ออเดอร์กำลังทำ: ' + safeActiveOrders + ' รายการ • โทร: ' + safeShopPhoneText + '</div>' +
+            (telHref
+              ? '<button type="button" class="popup-action-btn popup-call-btn" data-phone="' + escapeHtml(telHref) + '" data-name="' + safeShopName + '">' +
+                  '📞 โทรหาร้านค้า (' + safeShopPhoneText + ')' +
+                '</button>'
+              : '') +
+            '<a href="https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(sLat + ',' + sLng) + '" target="_blank" rel="noopener noreferrer" class="popup-gmap-btn">' +
+              '🗺️ เปิดดูบน Google Maps เต็มจอ ↗' +
+            '</a>' +
+          '</div>';
+
+        m.bindPopup(popupHtml, { minWidth: 230 });
+        shopMarkers.push(m);
+        shopLayerGroup.addLayer(m);
+        markerMap['shop_' + sId] = m;
+        coordMap['shop_' + sId] = [sLat, sLng];
+      });
+
+      if (focusedKey && markerMap[focusedKey]) {
+        var fEl = markerMap[focusedKey].getElement();
+        if (fEl) fEl.classList.add('focused-ring');
+      }
+    }
+
+    function getVisibleMarkers() {
+      if (currentTab === 'riders') return riderMarkers;
+      if (currentTab === 'shops') return shopMarkers;
+      return riderMarkers.concat(shopMarkers);
+    }
+
+    function applyViewport(vp, fitMarkersOnly, forceFullBounds) {
+      if (vp) {
+        currentViewport = vp;
+        updateScopePill();
+      }
+      var activeVp = currentViewport || {};
+      var visible = getVisibleMarkers();
+      var sKey = activeVp.scopeKey || '';
+      var hasBounds = Array.isArray(activeVp.bounds) && activeVp.bounds.length === 2;
+
+      if (sKey === 'all_thailand' && hasBounds && forceFullBounds !== false && !fitMarkersOnly) {
+        map.flyToBounds(activeVp.bounds, { padding: [18, 18], maxZoom: 6, duration: 0.6 });
+        return;
+      }
+
+      if (fitMarkersOnly && visible.length > 0) {
+        map.flyToBounds(L.featureGroup(visible).getBounds().pad(0.16), { maxZoom: 15, duration: 0.6 });
+        return;
+      }
+
+      if (visible.length >= 2 && !hasBounds) {
+        map.flyToBounds(L.featureGroup(visible).getBounds().pad(0.16), { maxZoom: 14, duration: 0.6 });
+        return;
+      }
+
+      if (hasBounds) {
+        var targetBounds = L.latLngBounds(activeVp.bounds);
+        if (visible.length >= 1) {
+          var markerBounds = L.featureGroup(visible).getBounds();
+          if (markerBounds.isValid()) targetBounds.extend(markerBounds);
+        }
+        map.flyToBounds(targetBounds, {
+          padding: [22, 22],
+          maxZoom: Number(activeVp.zoom) || 13,
+          duration: 0.6
+        });
+        return;
+      }
+
+      if (visible.length === 1) {
+        map.flyTo(visible[0].getLatLng(), Math.min(14, Number(activeVp.zoom) || 13), { duration: 0.6 });
+        return;
+      }
+
+      var cLat = Number(activeVp.centerLat);
+      var cLng = Number(activeVp.centerLng);
+      var cZoom = Number(activeVp.zoom) || 10;
+      if (isFinite(cLat) && isFinite(cLng)) {
+        map.flyTo([cLat, cLng], cZoom, { duration: 0.6 });
+      }
+    }
 
     function applyTabFilter(tab, shouldFit) {
       currentTab = tab || currentTab;
+      focusedKey = null;
       document.querySelectorAll('.focused-ring').forEach(function(el) {
         el.classList.remove('focused-ring');
       });
@@ -1026,32 +1260,23 @@ export const FleetService = {
       if (currentTab === 'riders') {
         if (!map.hasLayer(riderLayerGroup)) map.addLayer(riderLayerGroup);
         if (map.hasLayer(shopLayerGroup)) map.removeLayer(shopLayerGroup);
-        if (shouldFit && riderMarkers.length > 0) {
-          map.fitBounds(riderLayerGroup.getBounds().pad(0.12));
-        }
       } else if (currentTab === 'shops') {
         if (!map.hasLayer(shopLayerGroup)) map.addLayer(shopLayerGroup);
         if (map.hasLayer(riderLayerGroup)) map.removeLayer(riderLayerGroup);
-        if (shouldFit && shopMarkers.length > 0) {
-          map.fitBounds(shopLayerGroup.getBounds().pad(0.12));
-        }
-      } else { // 'all'
+      } else {
         if (!map.hasLayer(riderLayerGroup)) map.addLayer(riderLayerGroup);
         if (!map.hasLayer(shopLayerGroup)) map.addLayer(shopLayerGroup);
-        if (shouldFit) {
-          var allMarkers = riderMarkers.concat(shopMarkers);
-          if (allMarkers.length > 0) {
-            map.fitBounds(L.featureGroup(allMarkers).getBounds().pad(0.12));
-          }
-        }
+      }
+
+      if (shouldFit) {
+        applyViewport(currentViewport, false, currentViewport && currentViewport.scopeKey === 'all_thailand');
       }
     }
 
-    // Apply initial tab filter
+    rebuildMarkers(riders, shops);
     applyTabFilter(currentTab, false);
 
     function focusOn(type, id, zoom) {
-      // Ensure target layer group is visible
       if (type === 'rider' && !map.hasLayer(riderLayerGroup)) {
         map.addLayer(riderLayerGroup);
       }
@@ -1063,11 +1288,9 @@ export const FleetService = {
       var marker = markerMap[key];
       var coords = coordMap[key];
       if (marker && coords) {
+        focusedKey = key;
         var z = zoom || 16;
-        map.flyTo(coords, z, {
-          animate: true,
-          duration: 0.75
-        });
+        map.flyTo(coords, z, { animate: true, duration: 0.75 });
         setTimeout(function() {
           marker.openPopup();
         }, 400);
@@ -1075,27 +1298,25 @@ export const FleetService = {
         document.querySelectorAll('.focused-ring').forEach(function(el) {
           el.classList.remove('focused-ring');
         });
-
         var el = marker.getElement();
-        if (el) {
-          el.classList.add('focused-ring');
-        }
+        if (el) el.classList.add('focused-ring');
       }
     }
 
     function fitAll() {
-      applyTabFilter(currentTab, true);
+      focusedKey = null;
+      applyViewport(currentViewport, false, currentViewport && currentViewport.scopeKey === 'all_thailand');
     }
 
-    // Delegated click listener for popup buttons (avoids nested quote escaping)
+    // Delegated click listener for popup buttons (cross-platform iOS / Android / Web)
     document.addEventListener('click', function(e) {
       var target = e.target;
       if (!target) return;
       var msgBtn = target.closest ? target.closest('.popup-msg-btn') : null;
       if (msgBtn) {
         var rId = parseInt(msgBtn.getAttribute('data-rider-id'), 10);
-        if (!isNaN(rId) && window.parent) {
-          window.parent.postMessage({ type: 'OPEN_MESSAGE', riderId: rId }, '*');
+        if (!isNaN(rId)) {
+          sendToHost({ type: 'OPEN_MESSAGE', riderId: rId });
         }
         return;
       }
@@ -1103,24 +1324,52 @@ export const FleetService = {
       if (callBtn) {
         var callPhone = callBtn.getAttribute('data-phone') || '';
         var callName = callBtn.getAttribute('data-name') || '';
-        var callMsg = { type: 'CALL_SHOP', phone: callPhone, name: callName };
-        if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
-          window.ReactNativeWebView.postMessage(JSON.stringify(callMsg));
-        } else if (window.parent) {
-          window.parent.postMessage(callMsg, '*');
-        }
+        sendToHost({ type: 'CALL_SHOP', phone: callPhone, name: callName });
       }
     });
 
-    window.addEventListener('message', function(event) {
-      if (!event.data) return;
-      if (event.data.type === 'FOCUS_MARKER') {
-        focusOn(event.data.targetType, event.data.targetId, event.data.zoom);
-      } else if (event.data.type === 'FIT_ALL_BOUNDS') {
-        fitAll();
-      } else if (event.data.type === 'SET_TAB_FILTER') {
-        applyTabFilter(event.data.tab, event.data.fit !== false);
+    function handleIncomingHostMessage(data) {
+      if (!data) return;
+      var payload = data;
+      if (typeof payload === 'string') {
+        try { payload = JSON.parse(payload); } catch (e) { return; }
       }
+      if (!payload || typeof payload !== 'object') return;
+      if (payload.type === 'FOCUS_MARKER') {
+        focusOn(payload.targetType, payload.targetId, payload.zoom);
+      } else if (payload.type === 'FIT_ALL_BOUNDS') {
+        fitAll();
+      } else if (payload.type === 'SET_TAB_FILTER') {
+        applyTabFilter(payload.tab, payload.fit !== false);
+      } else if (payload.type === 'UPDATE_FLEET_DATA') {
+        rebuildMarkers(payload.riders || [], payload.shops || []);
+      } else if (payload.type === 'SET_VIEWPORT_BOUNDS') {
+        focusedKey = null;
+        document.querySelectorAll('.focused-ring').forEach(function(el) {
+          el.classList.remove('focused-ring');
+        });
+        applyViewport(
+          {
+            scopeKey: payload.scopeKey || currentViewport.scopeKey,
+            scopeLabel: payload.label || payload.scopeLabel || currentViewport.scopeLabel,
+            bounds: payload.bounds || null,
+            centerLat: payload.centerLat,
+            centerLng: payload.centerLng,
+            zoom: payload.zoom
+          },
+          payload.fitMarkersOnly === true,
+          payload.forceFullBounds !== false
+        );
+      } else if (payload.type === 'REFRESH_GOOGLE_TILES') {
+        refreshGoogleTiles();
+      }
+    }
+
+    window.addEventListener('message', function(event) {
+      handleIncomingHostMessage(event.data);
+    });
+    document.addEventListener('message', function(event) {
+      handleIncomingHostMessage(event.data);
     });
 
     if (initialFocus && markerMap[initialFocus.type + '_' + initialFocus.id]) {
@@ -1129,18 +1378,27 @@ export const FleetService = {
       }, 350);
     } else {
       setTimeout(function() {
-        applyTabFilter(currentTab, true);
+        applyViewport(currentViewport, false, currentViewport && currentViewport.scopeKey === 'all_thailand');
       }, 250);
     }
 
-    if (window.parent) {
-      try {
-        window.parent.postMessage({ type: 'MAP_READY' }, '*');
-      } catch (e) {}
-    }
+    sendToHost({ type: 'MAP_READY' });
   </script>
 </body>
 </html>`;
+  },
+
+  /**
+   * Open an area or province viewport in Google Maps directly (Thai locale)
+   */
+  openAreaInGoogleMaps(lat: number, lng: number, zoom: number = 10) {
+    const safeZoom = Math.max(5, Math.min(18, Math.round(Number(zoom) || 10)));
+    const safeLat = Number.isFinite(lat) ? lat : 13.2;
+    const safeLng = Number.isFinite(lng) ? lng : 101.2;
+    const url = `https://www.google.com/maps/@${safeLat},${safeLng},${safeZoom}z?hl=th`;
+    Linking.openURL(url).catch(() => {
+      Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${safeLat},${safeLng}`).catch(() => {});
+    });
   },
 
   /**
