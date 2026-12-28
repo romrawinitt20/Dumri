@@ -831,6 +831,15 @@ export default function OrderTrackingScreen() {
   const canCancel = isBundleOrder
     ? cancellableBundleOrders.length > 0
     : orderStatus === 'placed' || orderStatus === 'pending_payment';
+  const handleOpenMainCancelModal = () => {
+    if (isBundleOrder && cancellableBundleOrders.length > 0) {
+      setBundleCancelScope(
+        cancellableBundleOrders.length >= 2 ? 'all_unaccepted' : 'single'
+      );
+      setBundleCancelTargetId(Number(cancellableBundleOrders[0]?.id || orderId));
+    }
+    setShowCancelModal(true);
+  };
   const isPaymentPending =
     orderStatus !== 'cancelled' &&
     orderStatus !== 'merchant_rejected' &&
@@ -1156,7 +1165,7 @@ export default function OrderTrackingScreen() {
           {/* Cancel Order Notice Row before merchant accepts */}
           {canCancel && (
             <View style={styles.canCancelNoticeRow}>
-              <View style={{ flex: 1, marginRight: 8 }}>
+              <View style={{ flex: 1, minWidth: 0, marginRight: 10 }}>
                 <Text style={styles.canCancelNoticeTitle}>{tr('ร้านยังไม่ได้รับออเดอร์', 'Awaiting store confirmation')}</Text>
                 <Text style={styles.canCancelNoticeSub}>
                   {paymentStatus === 'paid'
@@ -1169,7 +1178,7 @@ export default function OrderTrackingScreen() {
               </View>
               <TouchableOpacity
                 style={styles.statusCancelBtn}
-                onPress={() => setShowCancelModal(true)}
+                onPress={handleOpenMainCancelModal}
                 activeOpacity={0.75}
                 accessibilityLabel={tr('ยกเลิกออเดอร์ก่อนร้านรับ', 'Cancel order before acceptance')}
               >
@@ -1318,51 +1327,7 @@ export default function OrderTrackingScreen() {
               </View>
             )}
           </View>
-        ) : (
-          <>
-            {/* Prominent Cancel Card before merchant accepts */}
-            {canCancel && (
-              <View style={styles.prominentCancelCard}>
-                <View style={{ flex: 1, marginRight: 10 }}>
-                  <View style={styles.prominentCancelHeaderRow}>
-                    <View style={styles.prominentCancelBadge}>
-                      <Text style={styles.prominentCancelBadgeText}>{tr('ก่อนร้านรับออเดอร์', 'Before Store Accepts')}</Text>
-                    </View>
-                    <Text style={styles.prominentCancelTitle}>
-                      {paymentStatus === 'paid'
-                        ? tr('ยกเลิกและขอคืนเงินอัตโนมัติ', 'Cancel & Auto-Refund')
-                        : tr('กดยกเลิกคำสั่งซื้อได้ฟรี', 'Free Cancellation')}
-                    </Text>
-                  </View>
-                  <Text style={styles.prominentCancelSub}>
-                    {paymentStatus === 'paid'
-                      ? tr(
-                          'ร้านยังไม่ได้กดรับออเดอร์ ระบบจะยกเลิกออเดอร์และส่งคำขอคืนเงินให้แอดมินโอนคืนอัตโนมัติ',
-                          'The store has not accepted yet. Cancelling will automatically submit a refund request to admin.'
-                        )
-                      : tr('ร้านยังไม่ได้กดรับออเดอร์ หากต้องการเปลี่ยนใจ สามารถกดยกเลิกได้ทันที', 'The store has not accepted yet. You can cancel anytime.')}
-                  </Text>
-                </View>
-                <TouchableOpacity
-                  style={styles.prominentCancelActionBtn}
-                  onPress={() => {
-                    if (isBundleOrder && cancellableBundleOrders.length > 0) {
-                      setBundleCancelScope(
-                        cancellableBundleOrders.length >= 2 ? 'all_unaccepted' : 'single'
-                      );
-                      setBundleCancelTargetId(Number(cancellableBundleOrders[0]?.id || orderId));
-                    }
-                    setShowCancelModal(true);
-                  }}
-                  activeOpacity={0.8}
-                  accessibilityLabel={tr('กดยกเลิกคำสั่งซื้อ', 'Cancel order')}
-                >
-                  <Text style={styles.prominentCancelActionText}>{tr('✕ ยกเลิกออเดอร์', '✕ Cancel Order')}</Text>
-                </TouchableOpacity>
-              </View>
-            )}
-          </>
-        )}
+        ) : null}
 
         {/* Proof Photos Card (Delivery / Pickup Photos from Rider) */}
         {(deliveryPhotoUrl || pickupPhotoUrl) ? (
@@ -2059,7 +2024,7 @@ export default function OrderTrackingScreen() {
         {canCancel && (
           <TouchableOpacity
             style={styles.cancelOrderBtn}
-            onPress={() => setShowCancelModal(true)}
+            onPress={handleOpenMainCancelModal}
             activeOpacity={0.8}
           >
             <Text style={styles.cancelOrderBtnText}>
@@ -3255,6 +3220,7 @@ const styles = StyleSheet.create({
   cancelOrderBtnText: {
     color: '#DC2626',
     fontSize: 13.5,
+    textAlign: 'center',
     ...makeFontStyle('800', 'thai'),
   },
 
@@ -3263,6 +3229,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
     backgroundColor: '#FEF2F2',
     borderWidth: 1,
     borderColor: '#FECACA',
@@ -3287,6 +3254,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 7,
     borderRadius: 10,
+    flexShrink: 0,
+    alignSelf: 'center',
     shadowColor: '#DC2626',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.2,
@@ -3297,68 +3266,6 @@ const styles = StyleSheet.create({
   statusCancelBtnText: {
     color: '#FFFFFF',
     fontSize: 12,
-    ...makeFontStyle('800', 'thai'),
-  },
-
-  /* Prominent Cancel Card below map */
-  prominentCancelCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1.5,
-    borderColor: '#FCA5A5',
-    borderRadius: 16,
-    padding: 14,
-    marginBottom: 12,
-    shadowColor: '#EF4444',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.1,
-    shadowRadius: 8,
-    elevation: 3,
-  },
-  prominentCancelHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginBottom: 3,
-  },
-  prominentCancelBadge: {
-    backgroundColor: '#FEE2E2',
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: 6,
-  },
-  prominentCancelBadgeText: {
-    color: '#DC2626',
-    fontSize: 10.5,
-    ...makeFontStyle('800', 'thai'),
-  },
-  prominentCancelTitle: {
-    fontSize: 14,
-    color: '#0F172A',
-    ...makeFontStyle('800', 'thai'),
-  },
-  prominentCancelSub: {
-    fontSize: 11.5,
-    color: '#64748B',
-    ...makeFontStyle('500', 'thai'),
-  },
-  prominentCancelActionBtn: {
-    backgroundColor: '#DC2626',
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    borderRadius: 12,
-    shadowColor: '#DC2626',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.25,
-    shadowRadius: 4,
-    elevation: 3,
-    ...(Platform.OS === 'web' && ({ cursor: 'pointer' } as any)),
-  },
-  prominentCancelActionText: {
-    color: '#FFFFFF',
-    fontSize: 12.5,
     ...makeFontStyle('800', 'thai'),
   },
 
