@@ -17,6 +17,10 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  assertFounderReleaseUnlocked,
+  getFounderReleaseLockStatus,
+} from './founder-release-lock.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -275,9 +279,26 @@ function collectChangedFiles(isPrePush) {
 
 function main() {
   const isPrePush = process.argv.includes('--pre-push');
+  const requireFounderUnlock = process.argv.includes('--require-founder-unlock');
   console.log(
-    `=== DUMRI 4-Pillar Automated Security Gate (v7.55${isPrePush ? ' • pre-push' : ''}) ===`
+    `=== DUMRI 4-Pillar Automated Security Gate (v7.55${isPrePush ? ' • pre-push' : ''}${requireFounderUnlock ? ' • founder-lock' : ''}) ===`
   );
+
+  // Pillar 0: Cryptographic Founder Release Lock (blocks unauthorized git push / OTA even via AI chat)
+  const lockStatus = getFounderReleaseLockStatus();
+  if (isPrePush || requireFounderUnlock) {
+    try {
+      const res = assertFounderReleaseUnlocked(isPrePush ? 'git push' : 'OTA publish');
+      console.log(
+        `PASS [Founder Lock]: ${res.status}${res.remainingMs ? ` (${Math.ceil(res.remainingMs / 60000)}m remaining)` : ''}`
+      );
+    } catch (err) {
+      console.error(`\n${err?.message || err}`);
+      process.exit(1);
+    }
+  } else {
+    console.log(`INFO [Founder Lock]: ${lockStatus.status}`);
+  }
 
   const violations = [];
 

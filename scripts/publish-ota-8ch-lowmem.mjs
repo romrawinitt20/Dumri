@@ -14,6 +14,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { assertFounderReleaseUnlocked } from './founder-release-lock.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -63,11 +64,21 @@ function runShell(cmd, args, extraEnv = {}) {
   return res.status === 0;
 }
 
+if (!dryRun) {
+  // Always enforce Founder Release Lock unconditionally (even when --skip-gate is passed!)
+  try {
+    assertFounderReleaseUnlocked('8-Channel EAS OTA Publish');
+  } catch (err) {
+    console.error(`\n${err?.message || err}`);
+    process.exit(1);
+  }
+}
+
 if (!dryRun && !skipGate) {
   console.log('\n[2-PHASE LOW-MEM OTA] Step 0: Running mandatory 4-Pillar Security Gate (scripts/security-gate.mjs)...');
   const gateRes = spawnSync(
     process.execPath,
-    [path.join(WORKDIR, 'scripts', 'security-gate.mjs')],
+    [path.join(WORKDIR, 'scripts', 'security-gate.mjs'), '--require-founder-unlock'],
     { cwd: WORKDIR, stdio: 'inherit' }
   );
   if (gateRes.status !== 0) {

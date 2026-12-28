@@ -47,5 +47,6 @@ verify_*.js
 .DS_Store
 Thumbs.db
 start.bat
+founder-*.bat
 AGENTS.md
 README.md

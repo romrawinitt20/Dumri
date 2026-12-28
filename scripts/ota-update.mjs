@@ -10,6 +10,7 @@
  */
 
 import { spawnSync } from 'node:child_process';
+import { assertFounderReleaseUnlocked } from './founder-release-lock.mjs';
 
 const CHANNEL_MAP = {
   preview: {
@@ -86,9 +87,19 @@ if (!target || !validTargets.has(target)) {
 
 const variantsToPublish = target === 'all' ? Object.keys(envChannels) : [target];
 
+if (!dryRun) {
+  // Always enforce Founder Release Lock unconditionally (even when --skip-gate is passed!)
+  try {
+    assertFounderReleaseUnlocked('EAS OTA Publish');
+  } catch (err) {
+    console.error(`\n${err?.message || err}`);
+    process.exit(1);
+  }
+}
+
 if (!dryRun && !skipGate) {
   console.log('\n[DUMRI OTA] Running mandatory 4-Pillar Security & Founder-Rule Gate (scripts/security-gate.mjs)...');
-  const gateRes = spawnSync(process.execPath, ['scripts/security-gate.mjs'], {
+  const gateRes = spawnSync(process.execPath, ['scripts/security-gate.mjs', '--require-founder-unlock'], {
     stdio: 'inherit',
   });
   if (gateRes.status !== 0) {
