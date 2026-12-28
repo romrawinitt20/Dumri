@@ -544,7 +544,7 @@ export function RealTimeRiderMap({
     /* Live Rider Marker & Bubble */
     .rider-live-wrap {
       display: flex; flex-direction: column; align-items: center;
-      transform: translate(-50%, -86%);
+      transform: translate(-50%, -50%);
       pointer-events: none;
     }
     .rider-eta-bubble {
@@ -560,9 +560,11 @@ export function RealTimeRiderMap({
     .rider-coords-text { font-size: 11px; color: #111827; font-weight: 900; }
 
     .topdown-rotator {
-      width: 44px; height: 44px;
+      width: 50px; height: 50px;
       display: flex; align-items: center; justify-content: center;
-      filter: drop-shadow(0 4px 10px rgba(0,0,0,0.35));
+      will-change: transform;
+      transition: transform 0.24s linear;
+      filter: drop-shadow(0 4px 8px rgba(15, 23, 42, 0.34));
     }
 
     /* Phase Banner at Top of Map */
@@ -846,22 +848,107 @@ export function RealTimeRiderMap({
     function getTopDownVehicleSvg(angleDeg) {
       if (isCarMode) {
         return '<div class="topdown-rotator" style="transform: rotate(' + angleDeg + 'deg);">' +
-          '<svg width="40" height="40" viewBox="0 0 40 40" fill="none">' +
-            '<rect x="11" y="4" width="18" height="32" rx="7" fill="#FFFFFF" stroke="#111827" stroke-width="2.2"/>' +
-            '<rect x="13" y="10" width="14" height="16" rx="3" fill="#18181B"/>' +
-            '<path d="M13 11L20 9L27 11V15H13V11Z" fill="#FFFFFF"/>' +
-            '<circle cx="15" cy="33" r="2" fill="#EF4444"/>' +
-            '<circle cx="25" cy="33" r="2" fill="#EF4444"/>' +
+          '<svg width="50" height="50" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">' +
+            '<defs>' +
+              '<linearGradient id="dmr-cbody" x1="0" y1="0" x2="1" y2="1">' +
+                '<stop offset="0%" stop-color="#FEF08A"/>' +
+                '<stop offset="48%" stop-color="#FACC15"/>' +
+                '<stop offset="100%" stop-color="#CA8A04"/>' +
+              '</linearGradient>' +
+              '<radialGradient id="dmr-csh" cx="50%" cy="50%" r="50%">' +
+                '<stop offset="0%" stop-color="#0F172A" stop-opacity="0.40"/>' +
+                '<stop offset="72%" stop-color="#0F172A" stop-opacity="0.16"/>' +
+                '<stop offset="100%" stop-color="#0F172A" stop-opacity="0"/>' +
+              '</radialGradient>' +
+            '</defs>' +
+            '<ellipse cx="32" cy="34" rx="18" ry="26" fill="url(#dmr-csh)"/>' +
+            '<rect x="17.5" y="7.5" width="29" height="49" rx="11" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="2.6"/>' +
+            '<path d="M14.5 23.5 L18 22.5 L18 26.5 L14.5 25.5 Z M49.5 23.5 L46 22.5 L46 26.5 L49.5 25.5 Z" fill="#0F172A" stroke="#FFFFFF" stroke-width="1.4" stroke-linejoin="round"/>' +
+            '<rect x="18" y="8" width="28" height="48" rx="10.5" fill="url(#dmr-cbody)" stroke="#0F172A" stroke-width="1.8"/>' +
+            '<path d="M22.5 9.2 C25.5 8.3 38.5 8.3 41.5 9.2" stroke="#FEF9C3" stroke-width="2" stroke-linecap="round"/>' +
+            '<ellipse cx="22.5" cy="10.5" rx="2.6" ry="1.3" fill="#FEF9C3"/>' +
+            '<ellipse cx="41.5" cy="10.5" rx="2.6" ry="1.3" fill="#FEF9C3"/>' +
+            '<path d="M21 23 C22.2 17.5 25.2 15.8 32 15.8 C38.8 15.8 41.8 17.5 43 23 L41.6 44.5 C40.4 47.8 37.5 49 32 49 C26.5 49 23.6 47.8 22.4 44.5 Z" fill="#0F172A"/>' +
+            '<path d="M23.5 20.5 C26.5 18.6 31.5 18.2 36.5 18.8" stroke="#64748B" stroke-width="1.3" stroke-linecap="round" opacity="0.85"/>' +
+            '<rect x="23" y="25.5" width="18" height="14.5" rx="3.5" fill="url(#dmr-cbody)" stroke="#0F172A" stroke-width="1.1"/>' +
+            '<rect x="30.6" y="26.5" width="2.8" height="12.5" rx="1.2" fill="#0F172A"/>' +
+            '<rect x="21.5" y="53.4" width="6.2" height="2.2" rx="1.1" fill="#EF4444"/>' +
+            '<rect x="36.3" y="53.4" width="6.2" height="2.2" rx="1.1" fill="#EF4444"/>' +
           '</svg>' +
         '</div>';
       }
       return '<div class="topdown-rotator" style="transform: rotate(' + angleDeg + 'deg);">' +
-        '<svg width="40" height="40" viewBox="0 0 40 40" fill="none">' +
-          '<circle cx="20" cy="20" r="16" fill="#FFFFFF" stroke="#FACC15" stroke-width="2.5"/>' +
-          '<rect x="17" y="6" width="6" height="26" rx="3" fill="#111827"/>' +
-          '<line x1="12" y1="13" x2="28" y2="13" stroke="#111827" stroke-width="2.5" stroke-linecap="round"/>' +
-          '<circle cx="20" cy="18" r="5" fill="#FACC15" stroke="#111827" stroke-width="1.8"/>' +
-          '<rect x="15" y="24" width="10" height="8" rx="2" fill="#FACC15" stroke="#111827" stroke-width="1.8"/>' +
+        '<svg width="50" height="50" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">' +
+          '<defs>' +
+            '<linearGradient id="dmr-ybody" x1="0" y1="0" x2="1" y2="1">' +
+              '<stop offset="0%" stop-color="#FEF08A"/>' +
+              '<stop offset="45%" stop-color="#FACC15"/>' +
+              '<stop offset="100%" stop-color="#CA8A04"/>' +
+            '</linearGradient>' +
+            '<radialGradient id="dmr-yhelm" cx="38%" cy="32%" r="65%">' +
+              '<stop offset="0%" stop-color="#FEF9C3"/>' +
+              '<stop offset="35%" stop-color="#FACC15"/>' +
+              '<stop offset="82%" stop-color="#EAB308"/>' +
+              '<stop offset="100%" stop-color="#A16207"/>' +
+            '</radialGradient>' +
+            '<linearGradient id="dmr-bbox" x1="0" y1="0" x2="0" y2="1">' +
+              '<stop offset="0%" stop-color="#334155"/>' +
+              '<stop offset="35%" stop-color="#0F172A"/>' +
+              '<stop offset="100%" stop-color="#020617"/>' +
+            '</linearGradient>' +
+            '<radialGradient id="dmr-sh" cx="50%" cy="50%" r="50%">' +
+              '<stop offset="0%" stop-color="#0F172A" stop-opacity="0.42"/>' +
+              '<stop offset="72%" stop-color="#0F172A" stop-opacity="0.18"/>' +
+              '<stop offset="100%" stop-color="#0F172A" stop-opacity="0"/>' +
+            '</radialGradient>' +
+          '</defs>' +
+          '<ellipse cx="32" cy="34.5" rx="17" ry="25" fill="url(#dmr-sh)"/>' +
+          '<g stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">' +
+            '<rect x="29" y="5" width="6" height="10.5" rx="3" fill="#FFFFFF"/>' +
+            '<path d="M21.4 22.8 C21.4 14.8 26 11.4 32 11.4 C38 11.4 42.6 14.8 42.6 22.8 L40 27.8 L24 27.8 Z" fill="#FFFFFF"/>' +
+            '<ellipse cx="14.2" cy="16.4" rx="2.9" ry="1.8" transform="rotate(-18 14.2 16.4)" fill="#FFFFFF"/>' +
+            '<ellipse cx="49.8" cy="16.4" rx="2.9" ry="1.8" transform="rotate(18 49.8 16.4)" fill="#FFFFFF"/>' +
+            '<path d="M15.2 21.6 Q23.8 18.8 32 18.8 Q40.2 18.8 48.8 21.6" fill="none"/>' +
+            '<path d="M21.2 31.2 C19.2 28.4 18.4 25.4 18.6 21.4" fill="none" stroke-width="7.8"/>' +
+            '<path d="M42.8 31.2 C44.8 28.4 45.6 25.4 45.4 21.4" fill="none" stroke-width="7.8"/>' +
+            '<path d="M19.2 33 C19.2 27.4 24.4 25.2 32 25.2 C39.6 25.2 44.8 27.4 44.8 33 C44.8 37.6 40.6 40.4 32 40.4 C23.4 40.4 19.2 37.6 19.2 33 Z" fill="#FFFFFF"/>' +
+            '<rect x="22.2" y="40.2" width="19.6" height="15" rx="3.8" fill="#FFFFFF"/>' +
+            '<rect x="28.3" y="55.6" width="7.4" height="2.3" rx="1.15" fill="#FFFFFF"/>' +
+          '</g>' +
+          '<rect x="29.3" y="51.5" width="5.4" height="7.5" rx="2.6" fill="#0F172A"/>' +
+          '<rect x="29" y="5" width="6" height="10.5" rx="3" fill="#0F172A"/>' +
+          '<rect x="30.8" y="6" width="2.4" height="4.8" rx="1.2" fill="#334155"/>' +
+          '<path d="M27.3 15.2 C27.3 9.2 36.7 9.2 36.7 15.2 Z" fill="url(#dmr-ybody)" stroke="#0F172A" stroke-width="1"/>' +
+          '<ellipse cx="32" cy="11.4" rx="3.2" ry="1.4" fill="#FEF9C3" stroke="#EAB308" stroke-width="0.6"/>' +
+          '<path d="M22.5 23.5 H41.5 V43 H22.5 Z" fill="#1E293B"/>' +
+          '<ellipse cx="23.8" cy="27.8" rx="3.1" ry="5" transform="rotate(-14 23.8 27.8)" fill="#0F172A"/>' +
+          '<ellipse cx="40.2" cy="27.8" rx="3.1" ry="5" transform="rotate(14 40.2 27.8)" fill="#0F172A"/>' +
+          '<path d="M21.4 22.8 C21.4 14.8 26 11.4 32 11.4 C38 11.4 42.6 14.8 42.6 22.8 L40 27.8 L24 27.8 Z" fill="url(#dmr-ybody)" stroke="#0F172A" stroke-width="1.15"/>' +
+          '<path d="M27.8 14 L32 18.8 L36.2 14" fill="#0F172A"/>' +
+          '<path d="M24.2 17.5 C26 15 27.8 13.8 29.2 13.4" stroke="#FEF9C3" stroke-width="1.2" stroke-linecap="round" opacity="0.8"/>' +
+          '<path d="M18.2 20.6 L15.2 17.2 M45.8 20.6 L48.8 17.2" stroke="#0F172A" stroke-width="1.35" stroke-linecap="round"/>' +
+          '<ellipse cx="14.2" cy="16.4" rx="2.9" ry="1.8" transform="rotate(-18 14.2 16.4)" fill="#0F172A" stroke="#FACC15" stroke-width="0.7"/>' +
+          '<ellipse cx="49.8" cy="16.4" rx="2.9" ry="1.8" transform="rotate(18 49.8 16.4)" fill="#0F172A" stroke="#FACC15" stroke-width="0.7"/>' +
+          '<path d="M15.2 21.6 Q23.8 18.8 32 18.8 Q40.2 18.8 48.8 21.6" fill="none" stroke="#0F172A" stroke-width="3.2" stroke-linecap="round"/>' +
+          '<path d="M21.2 31.2 C19.2 28.4 18.4 25.4 18.6 21.4" fill="none" stroke="#111827" stroke-width="5.2" stroke-linecap="round"/>' +
+          '<path d="M42.8 31.2 C44.8 28.4 45.6 25.4 45.4 21.4" fill="none" stroke="#111827" stroke-width="5.2" stroke-linecap="round"/>' +
+          '<path d="M20.4 29.8 C19.2 27.6 18.8 25.6 18.8 23.6" fill="none" stroke="#FACC15" stroke-width="1.3" stroke-linecap="round"/>' +
+          '<path d="M43.6 29.8 C44.8 27.6 45.2 25.6 45.2 23.6" fill="none" stroke="#FACC15" stroke-width="1.3" stroke-linecap="round"/>' +
+          '<circle cx="18.6" cy="21" r="2.6" fill="#0F172A" stroke="#334155" stroke-width="0.7"/>' +
+          '<circle cx="45.4" cy="21" r="2.6" fill="#0F172A" stroke="#334155" stroke-width="0.7"/>' +
+          '<path d="M19.2 33 C19.2 27.4 24.4 25.2 32 25.2 C39.6 25.2 44.8 27.4 44.8 33 C44.8 37.6 40.6 40.4 32 40.4 C23.4 40.4 19.2 37.6 19.2 33 Z" fill="#111827" stroke="#020617" stroke-width="0.9"/>' +
+          '<path d="M21 30.2 C22.4 27.8 25 26.7 27.6 26.6 L26.5 35.8 C23.4 35.2 21.3 33.4 21 30.2 Z" fill="url(#dmr-ybody)"/>' +
+          '<path d="M43 30.2 C41.6 27.8 39 26.7 36.4 26.6 L37.5 35.8 C40.6 35.2 42.7 33.4 43 30.2 Z" fill="url(#dmr-ybody)"/>' +
+          '<ellipse cx="32" cy="31.5" rx="8.6" ry="8.4" fill="#020617" opacity="0.28"/>' +
+          '<circle cx="32" cy="30.2" r="8.2" fill="url(#dmr-yhelm)" stroke="#0F172A" stroke-width="1.15"/>' +
+          '<path d="M24.8 27.6 C27.2 23.3 36.8 23.3 39.2 27.6 C36.5 26 27.5 26 24.8 27.6 Z" fill="#0F172A"/>' +
+          '<path d="M26.8 26.2 C28.6 24.8 31.2 24.4 33.5 24.7" stroke="#94A3B8" stroke-width="0.9" stroke-linecap="round" opacity="0.8"/>' +
+          '<rect x="30.7" y="26.5" width="2.6" height="11.6" rx="1.2" fill="#0F172A"/>' +
+          '<path d="M26.8 31.2 C27.2 33.2 28.1 34.8 29.4 35.8" stroke="#FFFFFF" stroke-width="1.25" stroke-linecap="round" opacity="0.72"/>' +
+          '<rect x="22.2" y="40.2" width="19.6" height="15" rx="3.8" fill="url(#dmr-bbox)" stroke="#FACC15" stroke-width="1.7"/>' +
+          '<rect x="24.2" y="42.1" width="15.6" height="11.2" rx="2.3" fill="none" stroke="#334155" stroke-width="0.8"/>' +
+          '<g transform="translate(32.1 47.7) scale(0.92)"><path d="M-3.5 -4.2 H0.4 C3.1 -4.2 4.6 -2.5 4.6 0 C4.6 2.5 3.1 4.2 0.4 4.2 H-3.5 Z M-1.4 -2.2 V2.2 H0.3 C1.7 2.2 2.4 1.3 2.4 0 C2.4 -1.3 1.7 -2.2 0.3 -2.2 Z" fill="#FACC15" fill-rule="evenodd"/></g>' +
+          '<rect x="28.3" y="55.6" width="7.4" height="2.3" rx="1.15" fill="#EF4444" stroke="#7F1D1D" stroke-width="0.5"/>' +
         '</svg>' +
       '</div>';
     }
@@ -1053,8 +1140,8 @@ export function RealTimeRiderMap({
       activeRoadCoords = roadWaypoints;
       activeTotalDistM = bestDistM;
       activeTotalDurS = bestDurS;
-      activeRouteBorder = L.polyline(roadWaypoints, { color: '#059669', weight: 9, opacity: 0.32, lineCap: 'round', lineJoin: 'round' }).addTo(routeLayer);
-      activeRouteLine = L.polyline(roadWaypoints, { color: '#10B981', weight: 5.5, opacity: 1, lineCap: 'round', lineJoin: 'round' }).addTo(routeLayer);
+      activeRouteBorder = L.polyline(roadWaypoints, { color: '#B45309', weight: 9.5, opacity: 0.88, lineCap: 'round', lineJoin: 'round' }).addTo(routeLayer);
+      activeRouteLine = L.polyline(roadWaypoints, { color: '#FACC15', weight: 5.5, opacity: 1, lineCap: 'round', lineJoin: 'round' }).addTo(routeLayer);
       updateRouteCallout(roadWaypoints, bestDistM, bestDurS);
       if (!skipFitBounds) {
         try {
@@ -1730,8 +1817,8 @@ const styles = StyleSheet.create({
     elevation: 4,
   },
   customerMapBtnActive: {
-    backgroundColor: '#DCFCE7',
-    borderColor: '#86EFAC',
+    backgroundColor: '#FEF9C3',
+    borderColor: '#FACC15',
   },
   nativeFallback: {
     flex: 1,
